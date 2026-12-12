@@ -7,7 +7,7 @@ import { route, go, hasUnsaved } from './router.svelte.js';
 import { session } from './session.svelte.js';
 import { toast } from './toast.svelte.js';
 import { t } from './i18n.svelte.js';
-import { cameraNames, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
+import { camera, streamFrame, cameraNames, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
 
 export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false });
 /** the last request to the AI from this tab: {id, state: queued|taken|expired|error, error} */
@@ -56,6 +56,7 @@ function connect() {
       if (m.code === 'token' || m.code === 'network') stopped = true;
     }
     else if (m.type === 'cmd') run(m);
+    else if (m.type === 'stream') streamControl(m);
     else if (m.type === 'ask' && (m.state === 'queued' || m.state === 'error' || m.id === askState.id)) {
       Object.assign(askState, { id: m.id ?? askState.id, state: m.state, error: m.error || '' });
       settled(m.state);
@@ -67,6 +68,8 @@ function connect() {
   sock.onclose = () => {
     if (ws !== sock) return;
     ws = null;
+    // a new connection is a new tab for the server: it asks again if somebody watches
+    stopStreams();
     remote.connected = false;
     // the server forgets the requests of a closed connection
     if (askState.state === 'sending' || askState.state === 'queued') setAsk('lost');
@@ -167,6 +170,64 @@ async function exec(cmd, a, id) {
   }
 }
 
+// Live view (GET /api/camera/stream): the server asks for a stream of all cameras combined
+// ('all') or of one camera, renews the request every few seconds (lease) and says "on: false"
+// when nobody watches any more. Frames go as binary messages: marker byte (0xFF all, else the
+// camera index), then the JPEG.
+/** stream key ('all' or index) → {fps, maxWidth, until, timer, busy} */
+const live = new Map();
+/** without a renewed lease the tab stops sending by itself */
+const LEASE_MS = 10000;
+/** frames are skipped while this much is still waiting in the socket */
+const BUFFER_MAX = 512 * 1024;
+
+function streamControl(m) {
+  const key = m.camera === 'all' ? 'all' : Number.isInteger(m.camera) && m.camera >= 0 && m.camera < 4 ? m.camera : null;
+  if (key === null) return;
+  if (!m.on) return stopStream(key);
+  const fps = Math.min(15, Math.max(1, Number(m.fps) || 10));
+  const maxWidth = Math.min(1920, Math.max(160, Number(m.max_width) || 800));
+  const s = live.get(key);
+  if (s) return Object.assign(s, { fps, maxWidth, until: Date.now() + LEASE_MS });
+  const st = { fps, maxWidth, until: Date.now() + LEASE_MS, timer: 0, busy: false };
+  live.set(key, st);
+  tick(key, st);
+}
+
+function stopStream(key) {
+  const s = live.get(key);
+  if (!s) return;
+  clearTimeout(s.timer);
+  live.delete(key);
+}
+
+function stopStreams() {
+  for (const key of [...live.keys()]) stopStream(key);
+}
+
+async function tick(key, s) {
+  if (live.get(key) !== s) return;
+  const started = Date.now();
+  const gone = key === 'all' ? !camera.live.length : !camera.live[key];
+  if (started > s.until || gone || ws?.readyState !== WebSocket.OPEN) return stopStream(key);
+  // the previous frame still on its way: skip this one
+  if (!s.busy && ws.bufferedAmount < BUFFER_MAX) {
+    s.busy = true;
+    try {
+      const blob = await streamFrame(key, s.maxWidth);
+      if (blob && live.get(key) === s && ws?.readyState === WebSocket.OPEN) {
+        const jpeg = new Uint8Array(await blob.arrayBuffer());
+        const msg = new Uint8Array(jpeg.length + 1);
+        msg[0] = key === 'all' ? 0xff : key;
+        msg.set(jpeg, 1);
+        ws.send(msg);
+      }
+    } catch { /* one lost frame; the next tick tries again */ }
+    s.busy = false;
+  }
+  if (live.get(key) === s) s.timer = setTimeout(() => tick(key, s), Math.max(0, 1000 / s.fps - (Date.now() - started)));
+}
+
 let askTimer;
 function setAsk(state) {
   clearTimeout(askTimer);
@@ -199,6 +260,7 @@ export function startRemote() {
 
 export function stopRemote() {
   stopped = true;
+  stopStreams();
   clearTimeout(timer);
   const s = ws;
   ws = null;

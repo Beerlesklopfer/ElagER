@@ -568,6 +568,8 @@ pub fn router(state: Shared) -> Router {
         .route("/ai/vision-test", post(ai_vision_test))
         .route("/ai/chat", post(ai_chat).layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024)))
         .route("/ai/ocr", post(ai_ocr).layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
+        .route("/camera/stream", get(camera_stream))
+        .route("/camera/tabs", get(camera_tabs))
         .route("/ui/frame", post(ui_frame).layer(axum::extract::DefaultBodyLimit::max(crate::uihub::FRAME_MAX + 64 * 1024)))
         .route("/files/upload", post(files_upload).layer(axum::extract::DefaultBodyLimit::max(crate::files::UPLOAD_MAX + 64 * 1024)))
         .route("/files/model", get(files_model))
@@ -605,6 +607,8 @@ pub fn router(state: Shared) -> Router {
         )
         // WebSockets: the GUI tab (auth in its first message) and MCP for AI clients
         .route("/api/ui/ws", get(ui_ws))
+        // live view of the workstation cameras (MJPEG in a page of its own)
+        .route("/camera", get(camera_page))
         .route("/mcp/ws", get(crate::mcp::ws_handler))
         // events for AI clients (Server-Sent Events): new requests from the GUI
         .route("/mcp/events", get(crate::mcp::events_handler))
@@ -633,7 +637,8 @@ async fn ui_ws(State(st): State<Shared>, headers: HeaderMap, ws: axum::extract::
         Some(id) => st.auth.lookup(&st.db, &id).await,
         None => None,
     };
-    ws.max_message_size(64 * 1024).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session))
+    // live frames come as binary messages up to 1 MiB; text stays limited in serve_tab
+    ws.max_message_size(crate::uihub::WS_MESSAGE_MAX).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session))
 }
 
 #[derive(Deserialize)]
@@ -656,6 +661,103 @@ async fn ui_frame(State(st): State<Shared>, Query(q): Query<FrameQ>, body: axum:
         .map_err(|_| DomainError::Invalid("Bild zu groß".into()))?;
     st.ui.add_frame(q.client, q.cmd, &q.key, jpeg).map_err(|e| DomainError::Invalid(e.into()))?;
     Ok(ok())
+}
+
+#[derive(Deserialize)]
+struct StreamQ {
+    /// `all` (default): all cameras of the tab combined; or a camera index.
+    camera: Option<String>,
+    /// The tab (default: the visible own tab used last with a camera on).
+    client: Option<u64>,
+}
+
+/// Most live viewers open at once, all streams together (each holds a task; the tab uploads
+/// once per stream however many watch).
+const CAMERA_STREAMS: usize = 16;
+/// Separates the pictures of the MJPEG answer.
+const MJPEG_BOUNDARY: &str = "elagerframe";
+
+/// Tabs with a camera on, of all users (the live page lets another station pick one).
+async fn camera_tabs(State(st): State<Shared>, User(u): User) -> R<J> {
+    crate::uihub::allowed(&st).map_err(|e| DomainError::Conflict(e.into()))?;
+    Ok(Json(json!({"tabs": st.ui.camera_tabs(&u.user)})))
+}
+
+/// Live view of a tab's cameras as MJPEG (`multipart/x-mixed-replace`, one JPEG per
+/// part), which an `<img>` shows as video. Any authenticated caller may watch any camera
+/// tab (several stations at once); without `client` the caller's own camera tab comes first
+/// (session user, else `X-ElageR-User` or the default user). A slow viewer only skips
+/// frames itself: each keeps just the latest one. Ends when
+/// the tab goes or switches the camera off, and when the instance shuts down.
+async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<StreamQ>) -> Response {
+    if let Err(e) = crate::uihub::allowed(&st) {
+        return (StatusCode::CONFLICT, Json(json!({"error": e}))).into_response();
+    }
+    let Some(cam) = crate::uihub::StreamCam::parse(q.camera.as_deref()) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("camera: all oder 0 bis {}", crate::uihub::FRAMES_MAX - 1)}))).into_response();
+    };
+    static STREAMS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let Ok(permit) = STREAMS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(CAMERA_STREAMS))).clone().try_acquire_owned() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "Zu viele offene Kamera-Livebilder"}))).into_response();
+    };
+    let shutdown = crate::instance::shutdown_watch();
+    if *shutdown.borrow() {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "ElageR wird beendet"}))).into_response();
+    }
+    let viewer = match st.ui.watch_stream(q.client, &u.user, cam) {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
+    };
+    let name = match cam {
+        crate::uihub::StreamCam::All => viewer.cameras.join(" | "),
+        crate::uihub::StreamCam::One(i) => viewer.cameras.get(i as usize).cloned().unwrap_or_default(),
+    };
+    let client = viewer.client;
+    let body = futures_util::stream::unfold((viewer, shutdown, permit), |(mut viewer, mut shutdown, permit)| async move {
+        loop {
+            tokio::select! {
+                changed = viewer.rx.changed() => if changed.is_err() {
+                    return None; // the tab went or switched the camera off
+                },
+                // the instance stops: end the answer, or the graceful shutdown waits for it
+                _ = shutdown.wait_for(|stop| *stop) => return None,
+            }
+            let Some(jpeg) = viewer.rx.borrow_and_update().clone() else { continue };
+            let head = format!("--{MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len());
+            let mut part = Vec::with_capacity(head.len() + jpeg.len() + 2);
+            part.extend_from_slice(head.as_bytes());
+            part.extend_from_slice(&jpeg);
+            part.extend_from_slice(b"\r\n");
+            return Some((Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(part)), (viewer, shutdown, permit)));
+        }
+    });
+    let mut res = axum::body::Body::from_stream(body).into_response();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_str(&format!("multipart/x-mixed-replace; boundary={MJPEG_BOUNDARY}")).unwrap());
+    h.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    // a reverse proxy (nginx) must pass each picture on at once instead of buffering
+    h.insert("x-accel-buffering", axum::http::HeaderValue::from_static("no"));
+    h.insert("x-elager-client", client.into());
+    // camera names may hold any characters: percent-encoded
+    let name = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    if let Ok(v) = axum::http::HeaderValue::from_str(&name) {
+        h.insert("x-elager-camera", v);
+    }
+    res
+}
+
+/// The live page (`/camera`): the MJPEG stream full-size on a dark background, for any
+/// browser or VS Code's Simple Browser. With the login on, a visitor without session
+/// goes to the login first; with a token, the page takes the one the GUI stored.
+async fn camera_page(State(st): State<Shared>, headers: HeaderMap) -> Response {
+    if resolve_access(&st, &headers, true).await.is_none() && st.auth.login_enabled(&st.db).await {
+        return axum::response::Redirect::to("/").into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
+        include_str!("camera_page.html"),
+    )
+        .into_response()
 }
 
 async fn info(State(st): State<Shared>, access: Access) -> R<J> {

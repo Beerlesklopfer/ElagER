@@ -326,6 +326,94 @@ export async function takePictures(index, maxWidth = 1600, format = 'jpeg') {
   return out;
 }
 
+/** Largest live frame the server takes (bytes). */
+const STREAM_FRAME_MAX = 1024 * 1024;
+
+/** Draws `video` letterboxed into the box x, y, w, h; enhanced if asked. */
+function drawFitted(ctx, video, x, y, w, h, enhanced) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const f = Math.min(w / vw, h / vh);
+  const dw = Math.max(1, Math.round(vw * f)), dh = Math.max(1, Math.round(vh * f));
+  const dx = Math.round(x + (w - dw) / 2), dy = Math.round(y + (h - dh) / 2);
+  if (!enhanced) { ctx.drawImage(video, dx, dy, dw, dh); return; }
+  // enhance works on a whole canvas: draw the tile on its own first
+  const tile = document.createElement('canvas');
+  tile.width = dw;
+  tile.height = dh;
+  const tctx = tile.getContext('2d', { willReadFrequently: true });
+  tctx.drawImage(video, 0, 0, dw, dh);
+  enhance(tctx, dw, dh);
+  ctx.drawImage(tile, dx, dy);
+}
+
+/** A CCTV-style caption (name, time) in the lower left corner of a tile. */
+function caption(ctx, text, x, y, h) {
+  const size = Math.max(11, Math.round(h / 22));
+  ctx.font = `${size}px system-ui, sans-serif`;
+  const pad = Math.round(size / 3);
+  const w = ctx.measureText(text).width + 2 * pad;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  ctx.fillRect(x + pad, y + h - size - 3 * pad, w, size + 2 * pad);
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'top';
+  ctx.fillText(text, x + 2 * pad, y + h - size - 2 * pad);
+}
+
+const two = (n) => String(n).padStart(2, '0');
+
+/**
+ * One live frame for the server's camera stream (JPEG, ~0.7): camera `index` alone, or with
+ * `index` 'all' all running cameras in one picture like a surveillance monitor (1: full frame,
+ * 2: side by side, 3–4: 2×2), each with its name and the time. At most `maxWidth` wide.
+ * null: no camera (any more) or no picture yet.
+ */
+export async function streamFrame(index, maxWidth = 800) {
+  const all = index === 'all';
+  const ids = all ? camera.live.slice(0, 4) : [camera.live[index]].filter(Boolean);
+  const vids = ids.map((id) => ({ id, video: streams.get(id)?.video })).filter((v) => v.video && v.video.readyState >= 2 && v.video.videoWidth);
+  if (!vids.length) return null;
+  const canvas = document.createElement('canvas');
+  if (!all) {
+    const { id, video } = vids[0];
+    const f = Math.min(1, maxWidth / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * f);
+    canvas.height = Math.round(video.videoHeight * f);
+    drawFitted(canvas.getContext('2d'), video, 0, 0, canvas.width, canvas.height, camera.enhance.includes(id));
+  } else {
+    const n = ids.length;
+    const cols = n === 1 ? 1 : 2, rows = n <= 2 ? 1 : 2;
+    // the tile takes the tallest camera's proportions; the others are letterboxed
+    const aspect = Math.max(...vids.map((v) => v.video.videoHeight / v.video.videoWidth));
+    const width = Math.min(maxWidth, cols * Math.max(...vids.map((v) => v.video.videoWidth)));
+    const tw = Math.floor(width / cols), th = Math.round(tw * aspect);
+    canvas.width = tw * cols;
+    canvas.height = th * rows;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const names = cameraNames();
+    const now = new Date();
+    const time = `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
+    ids.forEach((id, i) => {
+      const x = (i % cols) * tw, y = Math.floor(i / cols) * th;
+      const video = streams.get(id)?.video;
+      const enhanced = camera.enhance.includes(id);
+      if (video && video.readyState >= 2 && video.videoWidth) drawFitted(ctx, video, x, y, tw, th, enhanced);
+      const name = names[camera.live.indexOf(id)];
+      caption(ctx, `${enhanced ? t('camera.enhanced_name', { name }) : name}  ${time}`, x, y, th);
+    });
+    // a thin line between the tiles
+    ctx.fillStyle = '#000';
+    if (cols > 1) ctx.fillRect(tw - 1, 0, 2, canvas.height);
+    if (rows > 1) ctx.fillRect(0, th - 1, canvas.width, 2);
+  }
+  for (const q of [0.7, 0.5]) {
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+    if (blob && blob.size <= STREAM_FRAME_MAX) return blob;
+  }
+  return null;
+}
+
 /**
  * Pictures frozen for the AI (button Snapshot, or automatically when asking): camera_snapshot
  * returns these instead of live ones until they are let go. {at, auto, pics: [{id, name, url}]};

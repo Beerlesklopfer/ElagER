@@ -19,6 +19,14 @@
 //! The AI polls `take_asks` (MCP `ui_requests`), takes the requests of its own
 //! user and answers through the usual commands; `/mcp/events` tells it at once
 //! that a request is waiting (see [`UiHub::subscribe`]).
+//!
+//! Live view: `GET /api/camera/stream` watches the cameras of a tab as MJPEG. The
+//! first viewer of a stream (tab, all cameras combined or one camera) tells the tab
+//! `{"type":"stream","camera":"all"|i,"on":true,"fps","max_width"}`, renewed every
+//! few seconds as a lease (the tab stops by itself without one); the last viewer
+//! gone sends `"on": false`. The tab sends JPEG frames as binary WebSocket messages
+//! with a one-byte stream marker (see [`StreamCam::marker`]); each stream keeps only
+//! the latest frame in a `watch` channel that all its viewers read.
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
@@ -26,7 +34,7 @@ use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 /// MIME type of a camera picture by its first bytes: JPEG, PNG, or None.
 pub fn frame_mime(b: &[u8]) -> Option<&'static str> {
@@ -72,6 +80,115 @@ const PING_EVERY: Duration = Duration::from_secs(25);
 const IDLE_LIMIT: Duration = Duration::from_secs(60);
 /// Longest wait for one send to a tab.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Largest live frame (JPEG) a tab may send.
+pub const STREAM_FRAME_MAX: usize = 1024 * 1024;
+/// Largest WebSocket message from a tab: a live frame with its marker byte.
+pub const WS_MESSAGE_MAX: usize = STREAM_FRAME_MAX + 1;
+/// Frames faster than this are dropped (about 15 per second at most).
+const STREAM_MIN_GAP: Duration = Duration::from_millis(60);
+/// Frames per second the tab is asked for.
+pub const STREAM_FPS: u32 = 10;
+/// Width of a live picture: one camera, all cameras combined (split screen).
+pub const STREAM_WIDTH_ONE: u32 = 800;
+pub const STREAM_WIDTH_ALL: u32 = 1280;
+/// How often a streaming tab hears its lease again (it stops after ~10 s without).
+pub const STREAM_LEASE_EVERY: Duration = Duration::from_secs(3);
+
+/// Which picture of a tab a live stream shows: all cameras combined, or one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StreamCam {
+    All,
+    One(u8),
+}
+
+impl StreamCam {
+    /// From the query parameter: missing or `all`, or a camera index.
+    pub fn parse(v: Option<&str>) -> Option<StreamCam> {
+        match v.map(str::trim) {
+            None | Some("") | Some("all") => Some(StreamCam::All),
+            Some(n) => n.parse::<u8>().ok().filter(|i| (*i as usize) < FRAMES_MAX).map(StreamCam::One),
+        }
+    }
+    /// First byte of a frame message: 0xFF all cameras, else the camera index
+    /// (the tab sets it, see remote.svelte.js; used here by the tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn marker(self) -> u8 {
+        match self {
+            StreamCam::All => 0xFF,
+            StreamCam::One(i) => i,
+        }
+    }
+    fn from_marker(b: u8) -> Option<StreamCam> {
+        match b {
+            0xFF => Some(StreamCam::All),
+            i if (i as usize) < FRAMES_MAX => Some(StreamCam::One(i)),
+            _ => None,
+        }
+    }
+    fn json(self) -> J {
+        match self {
+            StreamCam::All => json!("all"),
+            StreamCam::One(i) => json!(i),
+        }
+    }
+    fn width(self) -> u32 {
+        match self {
+            StreamCam::All => STREAM_WIDTH_ALL,
+            StreamCam::One(_) => STREAM_WIDTH_ONE,
+        }
+    }
+}
+
+/// One live stream of a tab.
+struct Stream {
+    /// Distinguishes a stream from a later one under the same key.
+    id: u64,
+    viewers: usize,
+    /// The latest frame; viewers wait on it. Dropped: the stream is over.
+    tx: watch::Sender<Option<Bytes>>,
+    /// When the last frame was taken (frames faster than [`STREAM_MIN_GAP`] are dropped).
+    last: Option<Instant>,
+}
+
+fn stream_msg(cam: StreamCam, on: bool) -> String {
+    if on {
+        json!({"type": "stream", "camera": cam.json(), "on": true, "fps": STREAM_FPS, "max_width": cam.width()}).to_string()
+    } else {
+        json!({"type": "stream", "camera": cam.json(), "on": false}).to_string()
+    }
+}
+
+/// A viewer of a live stream; dropping it counts the viewer off (the last one stops the tab).
+pub struct StreamViewer {
+    hub: std::sync::Arc<UiHub>,
+    pub client: u64,
+    pub cam: StreamCam,
+    /// The camera names the tab reported when the stream was opened.
+    pub cameras: Vec<String>,
+    pub rx: watch::Receiver<Option<Bytes>>,
+    stream: u64,
+}
+
+impl Drop for StreamViewer {
+    fn drop(&mut self) {
+        let mut g = self.hub.lock();
+        let key = (self.client, self.cam);
+        let last = match g.streams.get_mut(&key) {
+            // a newer stream under the same key (the old one ended) is not ours to count down
+            Some(s) if s.id == self.stream => {
+                s.viewers = s.viewers.saturating_sub(1);
+                s.viewers == 0
+            }
+            _ => false,
+        };
+        if last {
+            g.streams.remove(&key);
+            if let Some(c) = g.clients.get(&self.client) {
+                let _ = c.tx.try_send(stream_msg(self.cam, false));
+            }
+        }
+    }
+}
 
 struct Client {
     user: String,
@@ -106,6 +223,8 @@ struct Inner {
     asks: VecDeque<Ask>,
     /// Snapshot command id → (client id, key, pictures posted so far).
     frames: HashMap<u64, (u64, String, Vec<Bytes>)>,
+    /// Live streams by (client id, picture).
+    streams: HashMap<(u64, StreamCam), Stream>,
 }
 
 #[derive(Default)]
@@ -140,6 +259,8 @@ impl UiHub {
         let mut g = self.lock();
         g.clients.remove(&id);
         g.asks.retain(|a| a.client != id);
+        // its live streams end: their viewers see the closed channel
+        g.streams.retain(|(c, _), _| *c != id);
         let gone: Vec<u64> = g.pending.iter().filter(|(_, (c, _))| *c == id).map(|(k, _)| *k).collect();
         for k in gone {
             if let Some((_, tx)) = g.pending.remove(&k) {
@@ -183,13 +304,116 @@ impl UiHub {
     }
 
     pub fn update(&self, id: u64, state: J) {
-        let mut g = self.lock();
+        let mut guard = self.lock();
+        let g = &mut *guard;
         if let Some(c) = g.clients.get_mut(&id) {
             if is_visible(&state) {
                 c.seen = Some(Instant::now());
             }
             c.state = state;
+            // cameras switched off: their live streams end
+            let cams = camera_count(&c.state);
+            g.streams.retain(|(cl, cam), _| {
+                *cl != id
+                    || match cam {
+                        StreamCam::All => cams > 0,
+                        StreamCam::One(i) => (*i as usize) < cams,
+                    }
+            });
         }
+    }
+
+    /// Starts watching a live stream of tab `target`, by default the camera tab of
+    /// `user` used last, else any tab with a camera on (other stations may watch, too:
+    /// the caller is an authenticated ElageR user). The first viewer tells the tab to
+    /// start sending; every further viewer reads the same frames (one upload per stream).
+    pub fn watch_stream(self: &std::sync::Arc<Self>, target: Option<u64>, user: &str, cam: StreamCam) -> Result<StreamViewer, StreamError> {
+        let mut g = self.lock();
+        let client = match target {
+            Some(t) => {
+                g.clients.get(&t).ok_or_else(|| StreamError::NotFound(format!("Oberfläche #{t} ist nicht verbunden")))?;
+                t
+            }
+            None => g
+                .clients
+                .iter()
+                .filter(|(_, c)| has_camera(&c.state))
+                .max_by_key(|(_, c)| (c.user.eq_ignore_ascii_case(user), rank(c)))
+                .map(|(id, _)| *id)
+                .ok_or_else(|| StreamError::NotFound("Keine Oberfläche mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten".into()))?,
+        };
+        let c = &g.clients[&client];
+        let cameras: Vec<String> = c.state.get("cameras").and_then(J::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        match cam {
+            _ if cameras.is_empty() => return Err(StreamError::NotFound(format!("Oberfläche #{client} hat keine Kamera eingeschaltet"))),
+            StreamCam::One(i) if i as usize >= cameras.len() => return Err(StreamError::NotFound(format!("Oberfläche #{client} hat keine Kamera Nr. {i}"))),
+            _ => {}
+        }
+        let tab = c.tx.clone();
+        let key = (client, cam);
+        let (rx, stream) = match g.streams.get_mut(&key) {
+            Some(s) => {
+                s.viewers += 1;
+                (s.tx.subscribe(), s.id)
+            }
+            None => {
+                g.next += 1;
+                let id = g.next;
+                let (tx, rx) = watch::channel(None);
+                g.streams.insert(key, Stream { id, viewers: 1, tx, last: None });
+                // a full queue loses the start; the next lease repeats it
+                let _ = tab.try_send(stream_msg(cam, true));
+                (rx, id)
+            }
+        };
+        drop(g);
+        Ok(StreamViewer { hub: self.clone(), client, cam, cameras, rx, stream })
+    }
+
+    /// Renews the leases of tab `client`'s live streams (called regularly by its loop).
+    pub fn stream_lease(&self, client: u64) {
+        let g = self.lock();
+        let Some(c) = g.clients.get(&client) else { return };
+        for (_, cam) in g.streams.keys().filter(|(cl, _)| *cl == client) {
+            let _ = c.tx.try_send(stream_msg(*cam, true));
+        }
+    }
+
+    /// A live frame from tab `client`: marker byte, then a JPEG. Frames for streams
+    /// nobody watches, too fast or not JPEG are dropped (Err says why, for tests).
+    pub fn stream_frame(&self, client: u64, msg: Bytes) -> Result<(), &'static str> {
+        if msg.len() < 2 || msg.len() > WS_MESSAGE_MAX {
+            return Err("Bildgröße");
+        }
+        let cam = StreamCam::from_marker(msg[0]).ok_or("Kamera")?;
+        let jpeg = msg.slice(1..);
+        if frame_mime(&jpeg) != Some("image/jpeg") {
+            return Err("kein JPEG");
+        }
+        let mut g = self.lock();
+        let s = g.streams.get_mut(&(client, cam)).ok_or("niemand sieht zu")?;
+        if s.last.is_some_and(|t| t.elapsed() < STREAM_MIN_GAP) {
+            return Err("zu schnell");
+        }
+        s.last = Some(Instant::now());
+        s.tx.send_replace(Some(jpeg));
+        Ok(())
+    }
+
+    /// Tabs with a camera on (all users; `user`'s own first, then most recently used):
+    /// client id, user, camera names and how many viewers watch it now.
+    pub fn camera_tabs(&self, user: &str) -> Vec<J> {
+        let mut tabs: Vec<J> = self.list(None).into_iter().filter(|c| has_camera(&c["state"])).collect();
+        // stable sort: within each group the order of `list` (visible, most recent) stays
+        tabs.sort_by_key(|c| !c["user"].as_str().is_some_and(|u| u.eq_ignore_ascii_case(user)));
+        let g = self.lock();
+        tabs.into_iter()
+            .map(|c| {
+                let id = c["client_id"].as_u64().unwrap_or(0);
+                let viewers: usize = g.streams.iter().filter(|((cl, _), _)| *cl == id).map(|(_, s)| s.viewers).sum();
+                json!({"client_id": id, "user": c["user"], "cameras": c["state"]["cameras"], "visible": c["state"]["visible"].as_bool().unwrap_or(false), "viewers": viewers})
+            })
+            .collect()
     }
 
     /// Answer of a tab to command `cmd`; only the tab that got it may answer.
@@ -469,7 +693,25 @@ fn plain_text(s: &str, max: usize) -> String {
 }
 
 fn has_camera(state: &J) -> bool {
-    state.get("cameras").and_then(J::as_array).is_some_and(|a| !a.is_empty())
+    camera_count(state) > 0
+}
+
+fn camera_count(state: &J) -> usize {
+    state.get("cameras").and_then(J::as_array).map_or(0, |a| a.len())
+}
+
+/// Why a live stream cannot be watched.
+#[derive(Debug)]
+pub enum StreamError {
+    NotFound(String),
+}
+
+impl std::fmt::Display for StreamError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StreamError::NotFound(m) => f.write_str(m),
+        }
+    }
 }
 
 fn is_visible(state: &J) -> bool {
@@ -530,8 +772,10 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
     let mut ok = send(&mut ws, Message::Text(welcome.into())).await;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
     let mut last_heard = tokio::time::Instant::now();
+    let mut lease = tokio::time::interval_at(tokio::time::Instant::now() + STREAM_LEASE_EVERY, STREAM_LEASE_EVERY);
     while ok {
         tokio::select! {
+            _ = lease.tick() => st.ui.stream_lease(id),
             out = rx.recv() => match out {
                 Some(m) => ok = send(&mut ws, Message::Text(m.into())).await,
                 None => break,
@@ -568,6 +812,11 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
                         }
                         _ => {}
                     }
+                }
+                // a live frame: marker byte + JPEG; one that does not fit is simply dropped
+                Some(Ok(Message::Binary(b))) => {
+                    last_heard = tokio::time::Instant::now();
+                    let _ = st.ui.stream_frame(id, b);
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => last_heard = tokio::time::Instant::now(),
                 Some(Ok(Message::Text(_))) => break, // too long
@@ -728,6 +977,104 @@ mod tests {
         hub.unregister(cam);
         assert!(call.await.unwrap().unwrap_err().to_string().contains("geschlossen"));
         assert!(hub.add_frame(cam, cmd, &key, jpeg).is_err());
+    }
+
+    fn next_msg(rx: &mut mpsc::Receiver<String>) -> J {
+        serde_json::from_str(&rx.try_recv().expect("a message for the tab")).unwrap()
+    }
+
+    fn frame(cam: StreamCam, n: u8) -> Bytes {
+        Bytes::from(vec![cam.marker(), 0xFF, 0xD8, 0xFF, 0xE0, n])
+    }
+
+    /// The gap check would drop frames sent back to back in a test.
+    fn forget_gap(hub: &UiHub) {
+        hub.lock().streams.values_mut().for_each(|s| s.last = None);
+    }
+
+    #[test]
+    fn stream_keys_parse() {
+        assert_eq!(StreamCam::parse(None), Some(StreamCam::All));
+        assert_eq!(StreamCam::parse(Some("all")), Some(StreamCam::All));
+        assert_eq!(StreamCam::parse(Some("2")), Some(StreamCam::One(2)));
+        assert_eq!(StreamCam::parse(Some("4")), None);
+        assert_eq!(StreamCam::parse(Some("x")), None);
+        assert_eq!((StreamCam::All.marker(), StreamCam::One(1).marker()), (0xFF, 1));
+    }
+
+    #[tokio::test]
+    async fn live_stream_viewers_leases_and_frames() {
+        let hub = std::sync::Arc::new(UiHub::default());
+        let (_plain, _rx_p) = hub.register("anna", json!({"visible": true})).unwrap();
+        assert!(matches!(hub.watch_stream(None, "anna", StreamCam::All), Err(StreamError::NotFound(_))), "no camera on anywhere");
+        let (cam, mut rx) = hub.register("anna", json!({"cameras": ["Mikroskop", "Übersicht"]})).unwrap();
+        let (bert, _rx_b) = hub.register("bert", json!({"cameras": ["Cam"]})).unwrap();
+        // another station may watch bert's camera; by default anna gets her own tab
+        let other = hub.watch_stream(Some(bert), "anna", StreamCam::All).unwrap();
+        assert_eq!(other.client, bert);
+        drop(other);
+        assert_eq!(hub.camera_tabs("anna")[0]["client_id"].as_u64(), Some(cam), "own tab first");
+        assert_eq!(hub.camera_tabs("anna").len(), 2);
+        assert!(hub.watch_stream(Some(cam), "anna", StreamCam::One(2)).is_err(), "no camera 2");
+
+        // first viewer of "all" starts it; a second viewer does not ask again
+        let mut v1 = hub.watch_stream(None, "ANNA", StreamCam::All).unwrap();
+        assert_eq!((v1.client, v1.cameras.len()), (cam, 2));
+        let m = next_msg(&mut rx);
+        assert_eq!((m["type"].as_str(), m["camera"].as_str(), m["on"].as_bool(), m["max_width"].as_u64()), (Some("stream"), Some("all"), Some(true), Some(STREAM_WIDTH_ALL as u64)), "{m}");
+        let mut v2 = hub.watch_stream(Some(cam), "anna", StreamCam::All).unwrap();
+        assert!(rx.try_recv().is_err());
+        // a single camera is a stream of its own
+        let mut one = hub.watch_stream(Some(cam), "anna", StreamCam::One(1)).unwrap();
+        let m = next_msg(&mut rx);
+        assert_eq!((m["camera"].as_u64(), m["max_width"].as_u64()), (Some(1), Some(STREAM_WIDTH_ONE as u64)), "{m}");
+
+        // leases repeat "on" for every running stream of the tab
+        hub.stream_lease(cam);
+        let mut cams: Vec<String> = (0..2).map(|_| next_msg(&mut rx)["camera"].to_string()).collect();
+        cams.sort();
+        assert_eq!(cams, ["\"all\"", "1"]);
+        assert!(rx.try_recv().is_err());
+
+        // a frame reaches all viewers of its stream, only of its stream
+        hub.stream_frame(cam, frame(StreamCam::All, 1)).unwrap();
+        v1.rx.changed().await.unwrap();
+        v2.rx.changed().await.unwrap();
+        assert_eq!(v1.rx.borrow_and_update().as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 1][..]));
+        assert_eq!(v2.rx.borrow_and_update().as_deref(), Some(&[0xFF, 0xD8, 0xFF, 0xE0, 1][..]));
+        assert!(!one.rx.has_changed().unwrap());
+        // too fast, not JPEG, nobody watching, wrong tab, unknown marker: dropped
+        assert_eq!(hub.stream_frame(cam, frame(StreamCam::All, 2)), Err("zu schnell"));
+        forget_gap(&hub);
+        assert!(hub.stream_frame(cam, Bytes::from_static(b"\xFF\x89PNG\r\n\x1a\n")).is_err());
+        assert_eq!(hub.stream_frame(cam, frame(StreamCam::One(0), 3)), Err("niemand sieht zu"));
+        assert!(hub.stream_frame(bert, frame(StreamCam::All, 3)).is_err());
+        assert!(hub.stream_frame(cam, Bytes::from(vec![7, 0xFF, 0xD8, 0xFF])).is_err());
+        assert!(hub.stream_frame(cam, Bytes::from(vec![0xFF; WS_MESSAGE_MAX + 1])).is_err(), "too large");
+        hub.stream_frame(cam, frame(StreamCam::One(1), 4)).unwrap();
+        one.rx.changed().await.unwrap();
+        assert!(!v1.rx.has_changed().unwrap());
+
+        // last viewer gone: "off"
+        drop(v2);
+        assert!(rx.try_recv().is_err(), "one viewer left");
+        drop(v1);
+        let m = next_msg(&mut rx);
+        assert_eq!((m["camera"].as_str(), m["on"].as_bool()), (Some("all"), Some(false)), "{m}");
+        assert_eq!(hub.stream_frame(cam, frame(StreamCam::All, 5)), Err("niemand sieht zu"));
+
+        // camera 1 switched off: its stream ends, the viewer sees the closed channel
+        hub.update(cam, json!({"cameras": ["Mikroskop"]}));
+        assert!(one.rx.changed().await.is_err());
+        drop(one);
+        assert!(rx.try_recv().is_err(), "the tab knows it has no camera 1");
+        // the tab goes: its streams end
+        let mut v = hub.watch_stream(None, "anna", StreamCam::All).unwrap();
+        next_msg(&mut rx);
+        hub.unregister(cam);
+        assert!(v.rx.changed().await.is_err());
+        drop(v);
+        assert!(hub.lock().streams.is_empty());
     }
 
     #[test]

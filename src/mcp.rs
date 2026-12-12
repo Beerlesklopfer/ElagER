@@ -2948,6 +2948,163 @@ mod tests {
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("\"requests\": []"), "{r}");
     }
 
+    /// Live view end to end: `/api/camera/stream` with the token, a fake tab answers the
+    /// start message with binary JPEG frames, the MJPEG answer carries them.
+    #[tokio::test]
+    async fn camera_live_stream_over_http() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = (*state(crate::db::test_db(dir.path()).await, false)).clone();
+        s.token = Some("geheim".into());
+        let st = Arc::new(s);
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        let app = crate::api::router(st.clone());
+        tokio::spawn(async move { axum::serve(tcp, app).await });
+        let next = |m: Option<Result<Message, _>>| -> J { serde_json::from_str(m.unwrap().unwrap().to_text().unwrap()).unwrap() };
+        let tab = |user: &'static str, cams: J| async move {
+            let mut req = format!("ws://{addr}/api/ui/ws").into_client_request().unwrap();
+            req.headers_mut().insert("Origin", format!("http://{addr}").parse().unwrap());
+            let (mut tab, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+            tab.send(Message::text(json!({"type": "hello", "token": "geheim", "user": user, "state": {"visible": true, "cameras": cams}}).to_string())).await.unwrap();
+            let id = serde_json::from_str::<J>(tab.next().await.unwrap().unwrap().to_text().unwrap()).unwrap()["client_id"].as_u64().unwrap();
+            (tab, id)
+        };
+        // a GET with its answer head; the connection stays open for the body
+        let open = |path: String, token: Option<&'static str>| async move {
+            let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let auth = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
+            c.write_all(format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}\r\n").as_bytes()).await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut b = [0u8; 1];
+                assert_eq!(c.read(&mut b).await.unwrap(), 1, "answer head");
+                head.push(b[0]);
+            }
+            (String::from_utf8(head).unwrap(), c)
+        };
+
+        let (mut own, own_id) = tab("tester", json!(["Mikroskop", "Lupe"])).await;
+        let (_anna, anna_id) = tab("anna", json!(["Cam"])).await;
+        // without the token: 401; the token in the URL does not count
+        let (head, _) = open("/api/camera/stream".into(), None).await;
+        assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+        let (head, _) = open("/api/camera/stream?token=geheim".into(), None).await;
+        assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+        // a camera that is not there, a tab that is not there, a bad camera value
+        let (head, _) = open("/api/camera/stream?client=999999".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+        let (head, _) = open("/api/camera/stream?camera=3".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+        let (head, _) = open("/api/camera/stream?camera=9".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+        // the own tabs with a camera, for the live page
+        let (head, mut c) = open("/api/camera/tabs".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let mut body = vec![0u8; 512];
+        let n = c.read(&mut body).await.unwrap();
+        let text = String::from_utf8_lossy(&body[..n]).to_string();
+        // all camera tabs, so another station can pick one; the own tab first
+        assert!(text.contains("Mikroskop") && text.contains("\"Cam\"") && text.find("Mikroskop") < text.find("\"Cam\""), "{text}");
+
+        // the default stream: all cameras combined, of the instance user's camera tab;
+        // a second station watches at the same time
+        let (head, mut stream) = open("/api/camera/stream".into(), Some("geheim")).await;
+        let (head2, mut stream2) = open(format!("/api/camera/stream?client={own_id}&camera=all"), Some("geheim")).await;
+        assert!(head2.starts_with("HTTP/1.1 200"), "{head2}");
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let lower = head.to_ascii_lowercase();
+        assert!(lower.contains("content-type: multipart/x-mixed-replace; boundary=elagerframe") && lower.contains("x-accel-buffering: no") && lower.contains("cache-control: no-store"), "{head}");
+        assert!(lower.contains("x-elager-camera: mikroskop%20%7c%20lupe"), "{head}");
+        let start = next(own.next().await);
+        assert_eq!((start["type"].as_str(), start["camera"].as_str(), start["on"].as_bool()), (Some("stream"), Some("all"), Some(true)), "{start}");
+        let jpeg = |n: u8| vec![0xFF, 0xD8, 0xFF, 0xE0, b'L', b'I', b'V', b'E', n, 0xFF, 0xD9];
+        let mut got = Vec::new();
+        for n in 1..=2u8 {
+            let mut msg = vec![0xFF];
+            msg.extend(jpeg(n));
+            own.send(Message::binary(msg)).await.unwrap();
+            let want = jpeg(n);
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !got.windows(want.len()).any(|w| w == want.as_slice()) {
+                    let mut b = [0u8; 1024];
+                    let k = stream.read(&mut b).await.unwrap();
+                    assert!(k > 0, "stream ended");
+                    got.extend_from_slice(&b[..k]);
+                }
+            })
+            .await
+            .expect("frame in time");
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+        let text = String::from_utf8_lossy(&got);
+        assert!(text.contains("--elagerframe\r\nContent-Type: image/jpeg\r\nContent-Length: 11\r\n\r\n"), "{text}");
+        // the second viewer got the same frames from the one upload
+        let mut got2 = Vec::new();
+        let want = jpeg(2);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !got2.windows(want.len()).any(|w| w == want.as_slice()) {
+                let mut b = [0u8; 1024];
+                let k = stream2.read(&mut b).await.unwrap();
+                assert!(k > 0, "stream ended");
+                got2.extend_from_slice(&b[..k]);
+            }
+        })
+        .await
+        .expect("frame for the second viewer");
+        // exactly one start for both viewers: nothing else is waiting for the tab
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(200), own.next()).await.is_err(), "one start only");
+        // another station watches anna's camera tab as well
+        let (head, _anna_view) = open(format!("/api/camera/stream?client={anna_id}"), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 200") && head.to_ascii_lowercase().contains("x-elager-camera: cam"), "{head}");
+
+        // one camera alone is a stream of its own
+        let (head, _single) = open("/api/camera/stream?camera=1".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 200") && head.to_ascii_lowercase().contains("x-elager-camera: lupe"), "{head}");
+        let start = next(own.next().await);
+        assert_eq!((start["camera"].as_u64(), start["on"].as_bool()), (Some(1), Some(true)), "{start}");
+
+        // the first viewer of "all" leaves: no "off" while the second still watches
+        drop(stream);
+        for n in 0..5u8 {
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            let mut msg = vec![0xFF];
+            msg.extend(jpeg(10 + n));
+            own.send(Message::binary(msg)).await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(st.ui.camera_tabs("tester")[0]["viewers"].as_u64(), Some(2), "all (1) + single camera (1)");
+        // the last viewer of "all" leaves: once the server notices, the tab hears "off"
+        drop(stream2);
+        let off = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let mut msg = vec![0xFF];
+                msg.extend(jpeg(3));
+                own.send(Message::binary(msg)).await.unwrap();
+                if let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_millis(100), own.next()).await {
+                    if let Ok(v) = serde_json::from_str::<J>(m.to_text().unwrap_or("")) {
+                        if v["camera"] == "all" && v["on"] == false {
+                            return v;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .expect("off in time");
+        assert_eq!(off["type"], "stream");
+
+        // the live page itself (no login configured: served; it takes the token from the GUI)
+        let (head, mut c) = open("/camera".into(), None).await;
+        assert!(head.starts_with("HTTP/1.1 200") && head.to_ascii_lowercase().contains("text/html"), "{head}");
+        let mut body = vec![0u8; 4096];
+        let n = c.read(&mut body).await.unwrap();
+        assert!(String::from_utf8_lossy(&body[..n]).contains("Kamera live"));
+        let _ = own_id;
+    }
+
     #[test]
     fn time_stamp_lets_only_time_stamps_through() {
         assert_eq!(time_stamp(Some(&json!("2026-12-10T09:30:00.000Z"))), json!("2026-12-10T09:30:00.000Z"));
