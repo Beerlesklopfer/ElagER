@@ -7,10 +7,9 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 ### 2026-12-12 – ElageR Kamera: Bild kommt wieder im Claude-Chat an (PR `fix/kamera-anhang-pfad`)
 
 - **Ursache:** „KI fragen“ übergab das Bild als URI aus dem Speicher der Erweiterung. Der hat in VS Code (Desktop) das Schema `vscode-userdata:`, und Claude Code nimmt für `claude-vscode.addToChat` nur `file://` und `vscode-remote://` an – das Bild wurde mit „1 selected path was not added to the message box“ verworfen, ohne Fehler, also meldete die Erweiterung trotzdem „Kamerabild an den Claude-Chat angehängt“. Am Pfad selbst lag es nicht: Claude Code nimmt auch absolute Pfade außerhalb des Arbeitsbereichs an.
-- **Behoben:** Das Bild geht als `file:`-URI an Claude Code, auch ohne geöffneten Ordner.
-- **Ablage:** Ist Claude Code installiert und ein lokaler Ordner geöffnet (Schema `file`, im Remote-Fenster auch `vscode-remote`; bei mehreren der erste solche), liegen die Bilder in `.elager-kamera/` dort; beim Anlegen kommt eine `.gitignore` mit `*` hinein, die `.gitignore` des Projekts bleibt unberührt. Sonst, und wenn der Ordner nicht beschreibbar ist (mit Warnung), im Speicher der Erweiterung. Wie bisher bleiben die letzten 20 Bilder, rotiert werden nur PNG/JPG.
+- **Behoben:** Das Bild liegt wie bisher im Speicher der Erweiterung (`snapshots/`, die letzten 20 bleiben, rotiert werden nur PNG/JPG) und geht als `file:`-URI an Claude Code – mit oder ohne geöffneten Ordner. Im Arbeitsbereich wird nichts abgelegt.
 - **Keine falsche Erfolgsmeldung mehr:** Vor dem Anhängen prüft die Erweiterung den Pfad mit denselben Regeln wie Claude Code (Schema, `#`, `"`, „ @“, Leerzeichen am Anfang/Ende eines Namens, Ordner `~`). Würde Claude Code ihn verwerfen, nennt eine Meldung Grund und Pfad mit Knopf „Bild öffnen“. Der Snapshot-Knopf ist unverändert.
-- Pfadwahl, Ausweichen, Pfadprüfung und Rotation liegen in `vscode-extension/lib/attach.js` mit Node-Tests; Version der Erweiterung 0.1.2.
+- URI-Umwandlung, Pfadprüfung und Rotation liegen in `vscode-extension/lib/attach.js` mit Node-Tests; Version der Erweiterung 0.1.2.
 
 ### 2026-12-12 – Datenblatt per URL herunterladen, Datenblatt-Suche über SearXNG (PR `feat/datasheet-from-url`)
 

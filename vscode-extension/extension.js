@@ -13,7 +13,7 @@ const { StreamGroup, socketPathFor, privateSocketDir } = require('./lib/single')
 const { fetchTabs, defaultTab, mcpCall, imagesOf, runStream, HttpError } = require('./lib/elager');
 const { viewHtml } = require('./lib/view');
 const { safeName } = require('./lib/names');
-const { ATTACH_GITIGNORE, attachLocation, storageDir, saveWithFallback, mentionUri, mentionProblem, isPicture, staleFiles } = require('./lib/attach');
+const { mentionUri, mentionProblem, isPicture, staleFiles } = require('./lib/attach');
 
 const VIEW_ID = 'elagerKamera.view';
 const SECRET_KEY = 'elagerKamera.token';
@@ -445,25 +445,14 @@ async function askAi(kv) {
   if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
   const commands = await vscode.commands.getCommands(true);
   const claude = commands.includes('claude-vscode.addToChat');
-  const storage = storageDir(kv.context.globalStorageUri, vscode.Uri.joinPath);
-  // without Claude Code the pictures do not belong in the workspace
-  const where = claude
-    ? attachLocation(vscode.workspace.workspaceFolders, kv.context.globalStorageUri, vscode.Uri.joinPath, vscode.env.remoteName)
-    : { dir: storage, inWorkspace: false };
   const saved = await kv.withBusy('Bild für die KI …', async () => {
     const content = await mcpCall(cfg.url, token, 'camera_snapshot', { format: 'png', live: !kv.held, max_width: 1600, ...kv.target(), ...kv.cameraArg() });
     const images = imagesOf(content);
     if (!images.length) throw new HttpError(0, 'Kein Bild erhalten');
-    const names = pictureNames(kv, content, images.length);
-    return saveWithFallback(where, storage, (dir, inWorkspace) => saveSnapshots(dir, images, names, inWorkspace));
+    return saveSnapshots(kv.context.globalStorageUri, images, pictureNames(kv, content, images.length));
   });
-  if (!saved?.files.length) return;
-  if (saved.fallbackError) {
-    void vscode.window.showWarningMessage(
-      `ElageR Kamera: Ordner „.elager-kamera“ im Arbeitsbereich nicht beschreibbar (${saved.fallbackError.message}) – Bild liegt im Speicher der Erweiterung.`,
-    );
-  }
-  const files = saved.files.map((f) => mentionUri(f, vscode.Uri.file));
+  if (!saved?.length) return;
+  const files = saved.map((f) => mentionUri(f, vscode.Uri.file));
   const paths = files.map((f) => f.fsPath).join(', ');
   if (!claude) return void offerOpen(`Claude Code ist nicht installiert. Kamerabild gespeichert unter: ${paths}`, files[0]);
   const problem = files.map(mentionProblem).find((p) => p);
@@ -510,23 +499,18 @@ function pictureNames(kv, content, count) {
 }
 
 /**
- * Writes the pictures to <dir>/<camera>_<HH-MM-SS>.png and keeps only the newest
- * SNAPSHOTS_KEEP pictures there. A folder inside the workspace gets a .gitignore
- * ignoring everything in it (written when missing).
- * @param {vscode.Uri} dir
+ * Writes the pictures to <globalStorage>/snapshots/<camera>_<HH-MM-SS>.png and keeps only
+ * the newest SNAPSHOTS_KEEP pictures there.
+ * @param {vscode.Uri} storage
  * @param {Array<{data: string, mime: string}>} images
  * @param {string[]} names camera name per picture
- * @param {boolean} inWorkspace
  */
-async function saveSnapshots(dir, images, names, inWorkspace) {
+async function saveSnapshots(storage, images, names) {
+  const dir = vscode.Uri.joinPath(storage, 'snapshots');
   await vscode.workspace.fs.createDirectory(dir);
-  const exists = async (/** @type {vscode.Uri} */ u) => vscode.workspace.fs.stat(u).then(() => true, () => false);
-  if (inWorkspace) {
-    const ignore = vscode.Uri.joinPath(dir, '.gitignore');
-    if (!(await exists(ignore))) await vscode.workspace.fs.writeFile(ignore, Buffer.from(ATTACH_GITIGNORE, 'utf8'));
-  }
   const now = new Date();
   const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, '0')).join('-');
+  const exists = async (/** @type {vscode.Uri} */ u) => vscode.workspace.fs.stat(u).then(() => true, () => false);
   /** @type {vscode.Uri[]} */
   const out = [];
   for (const [i, img] of images.entries()) {
@@ -537,8 +521,8 @@ async function saveSnapshots(dir, images, names, inWorkspace) {
     await vscode.workspace.fs.writeFile(uri, Buffer.from(img.data, 'base64'));
     out.push(uri);
   }
-  // keep the newest pictures (by modification time); the pictures are written, so a
-  // failing listing is no reason to save them elsewhere
+  // keep the newest pictures (by modification time); the pictures are written, a failing
+  // listing only skips the cleanup
   /** @type {Array<{ key: string, mtime: number, item: vscode.Uri }>} */
   const files = [];
   const entries = await vscode.workspace.fs.readDirectory(dir).then((e) => e, () => []);
