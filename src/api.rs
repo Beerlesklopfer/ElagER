@@ -606,6 +606,8 @@ pub fn router(state: Shared) -> Router {
         // WebSockets: the GUI tab (auth in its first message) and MCP for AI clients
         .route("/api/ui/ws", get(ui_ws))
         .route("/mcp/ws", get(crate::mcp::ws_handler))
+        // events for AI clients (Server-Sent Events): new requests from the GUI
+        .route("/mcp/events", get(crate::mcp::events_handler))
         // WebDAV on the document roots (own auth: Basic, cookie, token; streams PUT bodies itself)
         .route("/dav", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/dav/", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))

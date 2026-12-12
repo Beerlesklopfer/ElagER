@@ -25,7 +25,7 @@ use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// MIME type of a camera picture by its first bytes: JPEG, PNG, or None.
 pub fn frame_mime(b: &[u8]) -> Option<&'static str> {
@@ -63,6 +63,8 @@ const ASK_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_TABS: usize = 64;
 /// Messages queued for one tab; a tab that does not read gets no more commands.
 const QUEUE: usize = 32;
+/// Events kept for a slow AI client before it misses some (it is told: `lagged`).
+const EVENTS_QUEUE: usize = 64;
 /// Server ping interval; keeps proxies from cutting the line and finds dead tabs.
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// A tab that sends nothing (not even a pong) this long is gone.
@@ -108,6 +110,8 @@ struct Inner {
 #[derive(Default)]
 pub struct UiHub {
     inner: Mutex<Inner>,
+    /// Events for AI clients (`/mcp/events`): new requests from a tab, with the user they belong to.
+    events: std::sync::OnceLock<broadcast::Sender<J>>,
 }
 
 impl UiHub {
@@ -197,6 +201,22 @@ impl UiHub {
         }
     }
 
+    fn events(&self) -> &broadcast::Sender<J> {
+        self.events.get_or_init(|| broadcast::channel(EVENTS_QUEUE).0)
+    }
+
+    /// The events for AI clients from now on: `{"type": "ask", "user", "request_id", "client_id"}`.
+    pub fn subscribe(&self) -> broadcast::Receiver<J> {
+        self.events().subscribe()
+    }
+
+    /// How many requests of `user` wait for the AI.
+    pub fn pending_asks(&self, user: &str) -> usize {
+        let mut g = self.lock();
+        expire(&mut g);
+        g.asks.iter().filter(|a| a.user.eq_ignore_ascii_case(user)).count()
+    }
+
     /// Tab `client` asks the AI (`text`, optionally about camera `camera`).
     pub fn ask(&self, client: u64, text: &str, camera: Option<u64>) -> Result<u64, &'static str> {
         let mut g = self.lock();
@@ -211,7 +231,11 @@ impl UiHub {
         let id = g.next;
         let text = plain_text(text, 200);
         let since = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let event = json!({"type": "ask", "user": user, "request_id": id, "client_id": client});
         g.asks.push_back(Ask { id, client, user, text, camera: camera.filter(|c| (*c as usize) < cams), at: Instant::now(), since });
+        drop(g);
+        // nobody listening is fine: the AI may still poll ui_requests
+        let _ = self.events().send(event);
         Ok(id)
     }
 
@@ -273,6 +297,12 @@ impl UiHub {
             anyhow::bail!("Die Oberfläche hat kein Bild geliefert");
         }
         Ok((answer, frames))
+    }
+
+    /// A command to the camera of a tab, without pictures (camera_hold): the same choice of tab
+    /// as [`Self::snapshot`] (own tabs with a camera on), the tab's answer.
+    pub async fn camera_command(&self, target: Option<u64>, user: Option<&str>, cmd: &str, args: J) -> anyhow::Result<J> {
+        Ok(self.command_inner(target, user, cmd, args, true).await?.0)
     }
 
     async fn command_inner(&self, target: Option<u64>, user: Option<&str>, cmd: &str, args: J, camera: bool) -> anyhow::Result<(J, Vec<Bytes>)> {
