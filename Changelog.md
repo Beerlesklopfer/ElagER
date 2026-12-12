@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Kamera für das Claude-Code-Plugin: Festhalten und Ereignisse (PR `feat/camera-hold`)
+
+- **MCP `camera_hold`:** Hält die Kamerabilder fest wie der Knopf „Snapshot“ in der Oberfläche (`hold: true`, Standard). Der Kamerareiter nimmt sofort ein Bild je Kamera auf und zeigt es als eingefroren; `camera_snapshot` liefert danach diese Bilder (`held: true`), bis sie mit `hold: false` freigegeben werden. Die Antwort nennt `held`, `taken_at` und die Kameras. Nur eigene Oberflächen mit eingeschalteter Kamera, wie bei `camera_snapshot`; ändert keine Daten.
+- **Ereignisstrom `GET /mcp/events`:** Server-Sent Events für KI-Clients, mit demselben Bearer-Token wie `/mcp`. Eine neue Anfrage aus der Oberfläche („KI fragen“) der Person, für die die KI arbeitet, kommt sofort als Ereignis `ask` (`request_id`, `client_id`, ohne den Fragetext); die Anfragen selbst holt die KI wie bisher mit `ui_requests`. Das erste Ereignis `ready` nennt die schon wartenden Anfragen, `lagged` sagt, dass Ereignisse verpasst wurden. Damit muss ein Client nicht mehr minütlich abfragen. Aus dem Browser (mit Origin-Kopfzeile) abgewiesen; ein Reverse-Proxy soll die Ereignisse nicht puffern (`X-Accel-Buffering: no`).
+- Nach dem Review: Beim Beenden von ElageR schließen sich offene Ereignisströme sofort, statt das Herunterfahren aufzuhalten; höchstens 16 Ströme gleichzeitig (sonst 503). `camera_hold` behält schon eingefrorene Bilder (auch die zu einer Frage, die sonst mit der Antwort gingen) und hält sie bis zur Freigabe; `fresh: true` nimmt stattdessen neue auf. Der Strom folgt wie `/mcp` über HTTP dem Benutzer der Instanz.
+
 ### 2026-12-12 – Kistenraster nutzt die volle Breite (PR `fix/box-grid-full-width`)
 
 - **Raster einer Kiste in voller Breite:** Auf der Seite „Lager“ war das Fachraster einer Kiste fest auf höchstens 1100 px begrenzt. Eine breite Kiste wie die „SMD-Box 12x8“ (12 Spalten, Fächer 01–96) braucht aber mindestens rund 1530 px; sie wurde deshalb in einem schmalen Feld gescrollt, links waren Spalten abgeschnitten und rechts daneben blieb mehr als die halbe Seite leer. Jetzt füllt das Raster die verfügbare Breite, jedes Fach wird bis etwa 240 px breit. Gescrollt wird nur noch, wenn das Fenster wirklich zu schmal ist.

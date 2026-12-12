@@ -788,6 +788,12 @@ pub fn announce_shutdown() {
     shutdown_flag().send_replace(true);
 }
 
+/// Turns true when the instance shuts down in order: long-lived answers (`/mcp/events`)
+/// end then, so the graceful shutdown does not wait for them.
+pub fn shutdown_watch() -> watch::Receiver<bool> {
+    shutdown_flag().subscribe()
+}
+
 /// Serves one MCP session; its answers pass through here so that a
 /// shutdown notice can be put in between whole lines.
 async fn serve_mcp<R, W>(st: &Shared, session: &crate::mcp::Session, r: R, mut w: W)

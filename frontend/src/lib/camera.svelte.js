@@ -359,6 +359,18 @@ export function holdPictures(auto = false) {
   return holding;
 }
 
+/**
+ * Keeps the pictures frozen now (or being frozen) until they are let go, also those frozen
+ * for a question, which would go with its answer. False: nothing is held.
+ */
+export async function keepPictures() {
+  if (holding) await holding.catch(() => {});
+  if (!heldBlobs.length) return false;
+  clearTimeout(staleTimer);
+  held.auto = false;
+  return true;
+}
+
 /** A hold is being taken right now. */
 export function isHolding() { return !!holding; }
 
