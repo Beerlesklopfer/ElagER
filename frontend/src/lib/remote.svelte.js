@@ -12,6 +12,13 @@ import { camera, streamFrame, cameraNames, takePictures, held, heldPictures, hol
 export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false });
 /** the last request to the AI from this tab: {id, state: queued|taken|expired|error, error} */
 export const askState = $state({ id: null, state: '', error: '' });
+/**
+ * The camera chat of this user, kept by the server (questions from the camera window and the
+ * AI's answers, ui_notify): entries [{id, kind: question|answer, request_id, client_id, text,
+ * at, state}], oldest first. Comes with every connection and on chat_load; new entries are
+ * added (a question's state is updated in place), never replaced by the next answer.
+ */
+export const chat = $state({ entries: [] });
 // the global search watches this (ui_search)
 export const remoteSearch = $state({ text: '', n: 0 });
 
@@ -29,6 +36,8 @@ function where() {
     visible: document.visibilityState === 'visible', focused: document.hasFocus(),
     // cameras this tab shares (switched on with the camera button)
     cameras: cameraNames(),
+    // pictures frozen for the AI (Snapshot, or for a question): camera_read_code reads those
+    held: held.pics.length > 0,
   };
 }
 
@@ -57,6 +66,8 @@ function connect() {
     }
     else if (m.type === 'cmd') run(m);
     else if (m.type === 'stream') streamControl(m);
+    else if (m.type === 'chat_history') chat.entries = Array.isArray(m.entries) ? m.entries : [];
+    else if (m.type === 'chat' && m.entry) putChat(m.entry);
     else if (m.type === 'ask' && (m.state === 'queued' || m.state === 'error' || m.id === askState.id)) {
       Object.assign(askState, { id: m.id ?? askState.id, state: m.state, error: m.error || '' });
       settled(m.state);
@@ -163,7 +174,8 @@ async function exec(cmd, a, id) {
     }
     case 'notify':
       if (askState.state === 'taken') setAsk('answered');
-      toast(t('remote.from_ai', { text: String(a.text ?? '') }), 'ok', 8000);
+      // the answer stands in the camera chat; a toast only when the camera window is not open
+      if (!document.querySelector('dialog[open] .camwin')) toast(t('remote.from_ai', { text: String(a.text ?? '') }), 'ok', 8000);
       return { shown: true };
     default:
       throw new Error(`Unbekannter Befehl: ${cmd}`);
@@ -239,6 +251,26 @@ function setAsk(state) {
 function settled(state) {
   // while a new question's pictures are being taken, the old answer must not cancel them
   if (held.auto && !isHolding() && /^(answered|expired|lost|error)$/.test(state)) releasePictures();
+}
+
+/** A chat entry from the server: a new one is appended, a known one (question state) updated. */
+function putChat(e) {
+  const i = chat.entries.findIndex((x) => x.id === e.id);
+  if (i >= 0) chat.entries[i] = e;
+  else {
+    chat.entries.push(e);
+    chat.entries.sort((a, b) => a.id - b.id);
+  }
+}
+
+/** Fetches the camera chat again (camera window opened). */
+export function loadChat() {
+  send({ type: 'chat_load' });
+}
+
+/** Empties the camera chat of this user (all their tabs). */
+export function clearChat() {
+  send({ type: 'chat_clear' });
 }
 
 /** Asks the AI (it picks the request up when it next looks, ui_requests). */

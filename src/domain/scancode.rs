@@ -194,6 +194,29 @@ fn lcsc(text: &str) -> Option<Label> {
     (known && !l.is_empty()).then_some(l)
 }
 
+/// All fields of an LCSC label as written, by key in label order (empty and `null` values
+/// as None), for showing the label as it is: `pc` LCSC part number, `pm` manufacturer part
+/// number, `qty` quantity, `on` order number, `pbn` picking batch, `mc` manufacturer code,
+/// `cc`, `pdi`, `hp`, `wc` (LCSC internal). None when the text is no LCSC label.
+pub fn lcsc_fields(text: &str) -> Option<indexmap::IndexMap<String, Option<String>>> {
+    lcsc(text)?;
+    let t = text.trim();
+    let inner = t.strip_prefix('{')?;
+    let inner = inner.strip_suffix('}').unwrap_or(inner);
+    let mut out = indexmap::IndexMap::new();
+    for pair in inner.split(',') {
+        let Some((k, v)) = pair.split_once(':') else { continue };
+        let k = clean(k.trim().trim_matches('"')).to_ascii_lowercase();
+        let v = clean(v.trim().trim_matches('"'));
+        if k.is_empty() || k.len() > 16 || out.len() >= 32 {
+            continue;
+        }
+        let v = (!v.is_empty() && !v.eq_ignore_ascii_case("null")).then(|| v.chars().take(200).collect());
+        out.entry(k).or_insert(v);
+    }
+    Some(out)
+}
+
 /// TME: `QTY:100 PN:… MFR:… MPN:… PO:…` (the link after it is ignored). The manufacturer
 /// may have spaces (`MFR:Texas Instruments`): words up to the next field belong to it.
 fn tme(text: &str) -> Option<Label> {
@@ -326,6 +349,23 @@ mod tests {
         // a JSON-like variant with quotes
         let l = label("{\"pc\":\"C2040\",\"pm\":\"RP2040\",\"qty\":\"10\"}");
         assert_eq!((l.supplier_pn.as_deref(), l.mpn.as_deref(), l.quantity), (Some("C2040"), Some("RP2040"), Some(10.0)));
+    }
+
+    #[test]
+    fn lcsc_fields_as_written() {
+        let f = lcsc_fields("{pbn:PICK2506210121,on:WM2506210141,pc:C114584,pm:WS2812S,qty:10,mc:,cc:1,pdi:163352065,hp:null,wc:ZH}").unwrap();
+        let keys: Vec<&str> = f.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["pbn", "on", "pc", "pm", "qty", "mc", "cc", "pdi", "hp", "wc"]);
+        let get = |k: &str| f[k].as_deref();
+        assert_eq!((get("pc"), get("pm"), get("qty"), get("on")), (Some("C114584"), Some("WS2812S"), Some("10"), Some("WM2506210141")));
+        assert_eq!((get("pbn"), get("cc"), get("pdi"), get("wc")), (Some("PICK2506210121"), Some("1"), Some("163352065"), Some("ZH")));
+        assert_eq!((get("mc"), get("hp")), (None, None), "empty and null are no value");
+        // quoted keys and values, no LCSC label at all
+        let f = lcsc_fields("{\"pc\":\"C2040\",\"pm\":\"RP2040\"}").unwrap();
+        assert_eq!(f["pm"].as_deref(), Some("RP2040"));
+        assert_eq!(lcsc_fields("{hello}"), None);
+        assert_eq!(lcsc_fields("EL-K12"), None);
+        assert_eq!(lcsc_fields("QTY:50 PN:X MPN:Y"), None);
     }
 
     #[test]

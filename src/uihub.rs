@@ -68,6 +68,16 @@ const ASKS_PER_TAB: usize = 3;
 const ASKS_PER_USER: usize = 8;
 /// A request nobody took is dropped after this.
 const ASK_TTL: Duration = Duration::from_secs(15 * 60);
+/// Camera chat entries kept per user (questions and answers).
+const CHAT_PER_USER: usize = 100;
+/// Camera chat entries older than this are dropped.
+const CHAT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Camera chat entries kept in all (many user names: the oldest go first).
+const CHAT_MAX: usize = 2000;
+/// Requests remembered (request id → user, tab) for answers whose question left the chat.
+const REQUESTS_KEPT: usize = 512;
+/// Longest answer of the AI kept in the camera chat (characters).
+const CHAT_ANSWER_MAX: usize = 2000;
 /// Tabs connected at once.
 const MAX_TABS: usize = 64;
 /// Messages queued for one tab; a tab that does not read gets no more commands.
@@ -93,6 +103,8 @@ pub const STREAM_WIDTH_ONE: u32 = 800;
 pub const STREAM_WIDTH_ALL: u32 = 1280;
 /// How often a streaming tab hears its lease again (it stops after ~10 s without).
 pub const STREAM_LEASE_EVERY: Duration = Duration::from_secs(3);
+/// A live frame older than this is not served in place of a snapshot ([`UiHub::live_frames`]).
+pub const LIVE_FRAME_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// Which picture of a tab a live stream shows: all cameras combined, or one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +149,15 @@ impl StreamCam {
             StreamCam::One(_) => STREAM_WIDTH_ONE,
         }
     }
+}
+
+/// The latest frame of a running live stream (see [`UiHub::live_frames`]).
+#[derive(Debug, Clone)]
+pub struct LiveFrame {
+    pub cam: StreamCam,
+    /// Name of what the frame shows: the camera, or all cameras joined with " | ".
+    pub name: String,
+    pub jpeg: Bytes,
 }
 
 /// One live stream of a tab.
@@ -213,6 +234,30 @@ struct Ask {
     since: String,
 }
 
+/// One entry of the camera chat: a question a tab sent to the AI, or an answer of the AI
+/// (`ui_notify`). Kept per user in memory, so a reloaded tab or a reopened camera window
+/// shows the conversation again.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ChatEntry {
+    /// Order of the entries; a question's entry is updated in place (its state).
+    pub id: u64,
+    /// `question` or `answer`.
+    pub kind: &'static str,
+    /// The request a question is, or an answer belongs to.
+    pub request_id: Option<u64>,
+    pub client_id: u64,
+    pub text: String,
+    /// Local time stamp (RFC 3339).
+    pub at: String,
+    /// Questions: `waiting`, `taken`, `answered`, `expired`, `lost`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<&'static str>,
+    #[serde(skip)]
+    user: String,
+    #[serde(skip)]
+    when: Option<Instant>,
+}
+
 #[derive(Default)]
 struct Inner {
     next: u64,
@@ -225,6 +270,75 @@ struct Inner {
     frames: HashMap<u64, (u64, String, Vec<Bytes>)>,
     /// Live streams by (client id, picture).
     streams: HashMap<(u64, StreamCam), Stream>,
+    /// Camera chat by user (lower case), oldest first.
+    chat: HashMap<String, VecDeque<ChatEntry>>,
+    /// Request id → (user, tab) of every request asked lately: an answer finds its owner
+    /// also after the chat was emptied or the question pushed out.
+    requests: BTreeMap<u64, (String, u64)>,
+}
+
+fn now_stamp() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// Sends `msg` to every tab of `user`.
+fn to_user_tabs(g: &Inner, user: &str, msg: &str) {
+    for c in g.clients.values().filter(|c| c.user.eq_ignore_ascii_case(user)) {
+        let _ = c.tx.try_send(msg.to_string());
+    }
+}
+
+/// Drops chat entries older than [`CHAT_TTL`] (and users left without entries).
+fn chat_expire(g: &mut Inner) {
+    for list in g.chat.values_mut() {
+        while list.front().is_some_and(|c| c.when.is_some_and(|t| t.elapsed() >= CHAT_TTL)) {
+            list.pop_front();
+        }
+    }
+    g.chat.retain(|_, l| !l.is_empty());
+}
+
+/// Adds a chat entry (or replaces the one with its id), drops old ones and tells the
+/// user's tabs.
+fn chat_put(g: &mut Inner, e: ChatEntry) {
+    chat_expire(g);
+    let list = g.chat.entry(e.user.to_lowercase()).or_default();
+    match list.iter_mut().find(|c| c.id == e.id) {
+        Some(c) => *c = e.clone(),
+        None => {
+            list.push_back(e.clone());
+            if list.len() > CHAT_PER_USER {
+                list.pop_front();
+            }
+            // all users together: the oldest entry anywhere goes
+            while g.chat.values().map(VecDeque::len).sum::<usize>() > CHAT_MAX {
+                let oldest = g.chat.iter().filter_map(|(u, l)| l.front().map(|c| (c.id, u.clone()))).min();
+                match oldest {
+                    Some((_, u)) => {
+                        if let Some(l) = g.chat.get_mut(&u) {
+                            l.pop_front();
+                        }
+                    }
+                    None => break,
+                }
+            }
+            g.chat.retain(|_, l| !l.is_empty());
+        }
+    }
+    to_user_tabs(g, &e.user, &json!({"type": "chat", "entry": e}).to_string());
+}
+
+/// Sets the state of question `request_id` in its user's chat.
+fn chat_state(g: &mut Inner, request_id: u64, state: &'static str) {
+    let Some((user, _)) = g.requests.get(&request_id).cloned() else { return };
+    let found = g.chat.get(&user.to_lowercase()).and_then(|l| l.iter().find(|c| c.kind == "question" && c.request_id == Some(request_id)).cloned());
+    if let Some(mut e) = found {
+        // an answered question stays answered
+        if e.state != Some("answered") && e.state != Some(state) {
+            e.state = Some(state);
+            chat_put(g, e);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -258,7 +372,11 @@ impl UiHub {
     pub fn unregister(&self, id: u64) {
         let mut g = self.lock();
         g.clients.remove(&id);
+        let lost: Vec<u64> = g.asks.iter().filter(|a| a.client == id).map(|a| a.id).collect();
         g.asks.retain(|a| a.client != id);
+        for r in lost {
+            chat_state(&mut g, r, "lost");
+        }
         // its live streams end: their viewers see the closed channel
         g.streams.retain(|(c, _), _| *c != id);
         let gone: Vec<u64> = g.pending.iter().filter(|(_, (c, _))| *c == id).map(|(k, _)| *k).collect();
@@ -372,6 +490,136 @@ impl UiHub {
         Ok(StreamViewer { hub: self.clone(), client, cam, cameras, rx, stream })
     }
 
+    /// The latest frames of the running live streams of `user`'s camera tab (`target`, by
+    /// default the one used last with a camera on, as for a snapshot): the tab's id, its
+    /// camera names and the frames not older than [`LIVE_FRAME_MAX_AGE`], single cameras
+    /// first. While a tab streams, these are served instead of asking it for a snapshot,
+    /// which would compete with the stream. None: no such tab or no fresh frame; the
+    /// caller falls back to a snapshot (and its error messages).
+    pub fn live_frames(&self, target: Option<u64>, user: &str, cam: Option<StreamCam>) -> Option<(u64, Vec<String>, Vec<LiveFrame>)> {
+        let g = self.lock();
+        let client = match target {
+            Some(t) => t,
+            None => g.clients.iter().filter(|(_, c)| c.user.eq_ignore_ascii_case(user) && has_camera(&c.state)).max_by_key(|(_, c)| rank(c)).map(|(id, _)| *id)?,
+        };
+        let c = g.clients.get(&client).filter(|c| c.user.eq_ignore_ascii_case(user) && has_camera(&c.state))?;
+        let cameras: Vec<String> = c.state.get("cameras").and_then(J::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut frames: Vec<LiveFrame> = g
+            .streams
+            .iter()
+            .filter(|((cl, k), s)| *cl == client && cam.is_none_or(|want| want == *k) && s.last.is_some_and(|t| t.elapsed() <= LIVE_FRAME_MAX_AGE))
+            .filter_map(|((_, k), s)| {
+                let jpeg = s.tx.borrow().clone()?;
+                let name = match k {
+                    StreamCam::All => cameras.join(" | "),
+                    StreamCam::One(i) => cameras.get(*i as usize).cloned().unwrap_or_default(),
+                };
+                Some(LiveFrame { cam: *k, name, jpeg })
+            })
+            .collect();
+        frames.sort_by_key(|f| match f.cam {
+            StreamCam::One(i) => i as u16,
+            StreamCam::All => u16::MAX,
+        });
+        (!frames.is_empty()).then_some((client, cameras, frames))
+    }
+
+    /// Whether `user`'s camera tab (`target`, by default the one a snapshot would use) has
+    /// pictures frozen for the AI (it reports `held`); those come before the live view.
+    pub fn holds_pictures(&self, target: Option<u64>, user: &str) -> bool {
+        let g = self.lock();
+        let Ok(client) = pick(&g, target, Some(user), true) else { return false };
+        g.clients.get(&client).is_some_and(|c| c.state.get("held").and_then(J::as_bool) == Some(true))
+    }
+
+    /// The camera chat of `user`, oldest first.
+    pub fn chat_history(&self, user: &str) -> Vec<J> {
+        let mut g = self.lock();
+        chat_expire(&mut g);
+        g.chat.get(&user.to_lowercase()).map(|l| l.iter().map(|c| serde_json::to_value(c).unwrap_or(J::Null)).collect()).unwrap_or_default()
+    }
+
+    /// Empties the camera chat of `user` (button in the camera window); its tabs hear it.
+    pub fn chat_clear(&self, user: &str) {
+        let mut g = self.lock();
+        g.chat.remove(&user.to_lowercase());
+        to_user_tabs(&g, user, &json!({"type": "chat_history", "entries": []}).to_string());
+    }
+
+    /// An answer of the AI (`ui_notify`): kept in the camera chat of the tab's user and sent
+    /// to all their tabs, then shown as a message on the tab. With `request_id` it belongs to
+    /// that question (of `user`, if given) and goes to its tab, or, when that tab is gone
+    /// (reloaded), to another tab of the same user; without one to `target`, else the tab of
+    /// `user` used last. A tab that cannot show it does not lose it: the answer stays in the
+    /// chat (`stored`), the tab gets it when it connects again.
+    pub async fn notify(&self, target: Option<u64>, user: Option<&str>, text: &str, request_id: Option<u64>) -> anyhow::Result<J> {
+        let text: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).take(CHAT_ANSWER_MAX).collect();
+        let client = {
+            let mut g = self.lock();
+            let (client, owner) = match request_id {
+                Some(r) => {
+                    // the owner is remembered apart from the chat: emptied or full, the answer still lands
+                    let (owner, asked_on) = g
+                        .requests
+                        .get(&r)
+                        .filter(|(u, _)| user.is_none_or(|w| u.eq_ignore_ascii_case(w)))
+                        .cloned()
+                        .ok_or_else(|| anyhow::anyhow!("Anfrage #{r} unbekannt – request_id aus ui_requests nehmen"))?;
+                    // a tab of someone else is no place for the answer
+                    let own_tab = |c: &u64| g.clients.get(c).is_some_and(|t| t.user.eq_ignore_ascii_case(&owner));
+                    let mut client = target.filter(own_tab).or(Some(asked_on).filter(own_tab));
+                    if client.is_none() {
+                        client = pick(&g, None, Some(&owner), false).ok();
+                    }
+                    // answered: not handed out again by ui_requests
+                    g.asks.retain(|a| a.id != r);
+                    (client, owner)
+                }
+                None => {
+                    let c = pick(&g, target, user, false)?;
+                    (Some(c), g.clients[&c].user.clone())
+                }
+            };
+            g.next += 1;
+            let id = g.next;
+            let entry = ChatEntry { id, kind: "answer", request_id, client_id: client.unwrap_or(0), text: text.clone(), at: now_stamp(), state: None, user: owner, when: Some(Instant::now()) };
+            chat_put(&mut g, entry);
+            if let Some(r) = request_id {
+                chat_state(&mut g, r, "answered");
+            }
+            client
+        };
+        let Some(client) = client else {
+            return Ok(json!({"shown": false, "stored": true, "note": "Keine Oberfläche verbunden: die Antwort steht im Kamera-Chat, sobald ElageR wieder offen ist"}));
+        };
+        let mut args = json!({"text": text.chars().take(500).collect::<String>()});
+        if let Some(r) = request_id {
+            args["request_id"] = json!(r);
+        }
+        match self.command(Some(client), None, "notify", args).await {
+            Ok(mut v) => {
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("stored".into(), json!(true));
+                    o.insert("client_id".into(), json!(client));
+                }
+                Ok(v)
+            }
+            Err(e) => Ok(json!({"shown": false, "stored": true, "client_id": client, "note": format!("{e} – die Antwort steht im Kamera-Chat")})),
+        }
+    }
+
+    /// Forgets pending snapshots (tests).
+    #[cfg(test)]
+    pub fn clear_frames_for_test(&self) {
+        self.lock().frames.clear();
+    }
+
+    /// Marks a snapshot of tab `client` as pending (tests: the tab does not deliver one now).
+    #[cfg(test)]
+    pub fn lock_frames_for_test(&self, client: u64) {
+        self.lock().frames.insert(u64::MAX, (client, String::new(), Vec::new()));
+    }
+
     /// Renews the leases of tab `client`'s live streams (called regularly by its loop).
     pub fn stream_lease(&self, client: u64) {
         let g = self.lock();
@@ -459,7 +707,13 @@ impl UiHub {
         let text = plain_text(text, 200);
         let since = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let event = json!({"type": "ask", "user": user, "request_id": id, "client_id": client});
+        let entry = ChatEntry { id, kind: "question", request_id: Some(id), client_id: client, text: text.clone(), at: now_stamp(), state: Some("waiting"), user: user.clone(), when: Some(Instant::now()) };
         g.asks.push_back(Ask { id, client, user, text, camera: camera.filter(|c| (*c as usize) < cams), at: Instant::now(), since });
+        g.requests.insert(id, (entry.user.clone(), client));
+        while g.requests.len() > REQUESTS_KEPT {
+            g.requests.pop_first();
+        }
+        chat_put(&mut g, entry);
         drop(g);
         // nobody listening is fine: the AI may still poll ui_requests
         let _ = self.events().send(event);
@@ -473,6 +727,9 @@ impl UiHub {
         expire(&mut g);
         let (mine, rest): (Vec<Ask>, Vec<Ask>) = g.asks.drain(..).partition(|a| a.user.eq_ignore_ascii_case(user));
         g.asks = rest.into();
+        for a in &mine {
+            chat_state(&mut g, a.id, "taken");
+        }
         mine.into_iter()
             .map(|a| {
                 let tab = g.clients.get(&a.client);
@@ -535,52 +792,7 @@ impl UiHub {
     async fn command_inner(&self, target: Option<u64>, user: Option<&str>, cmd: &str, args: J, camera: bool) -> anyhow::Result<(J, Vec<Bytes>)> {
         let (rx, cmd_id) = {
             let mut g = self.lock();
-            let client = match target {
-                Some(t) => {
-                    let c = g.clients.get(&t).ok_or_else(|| {
-                        anyhow::anyhow!("Oberfläche #{t} ist nicht verbunden – ui_status zeigt die verbundenen")
-                    })?;
-                    if camera {
-                        // pictures only of the asked user's own tabs, and only with a camera on
-                        if user.is_some_and(|u| !c.user.eq_ignore_ascii_case(u)) {
-                            anyhow::bail!("Oberfläche #{t} gehört {} – Kamerabilder nur von eigenen Oberflächen", c.user);
-                        }
-                        if !has_camera(&c.state) {
-                            anyhow::bail!("Oberfläche #{t} hat keine Kamera eingeschaltet – in ElageR über den Kamera-Knopf oben rechts einschalten");
-                        }
-                    }
-                    t
-                }
-                None if camera => g
-                    .clients
-                    .iter()
-                    .filter(|(_, c)| user.is_none_or(|u| c.user.eq_ignore_ascii_case(u)) && has_camera(&c.state))
-                    .max_by_key(|(_, c)| rank(c))
-                    .map(|(id, _)| *id)
-                    .ok_or_else(|| match user {
-                        Some(u) => anyhow::anyhow!("Keine Oberfläche von {u} mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
-                        None => anyhow::anyhow!("Keine Oberfläche mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
-                    })?,
-                None => g
-                    .clients
-                    .iter()
-                    .filter(|(_, c)| user.is_none_or(|u| c.user.eq_ignore_ascii_case(u)))
-                    .max_by_key(|(_, c)| rank(c))
-                    .map(|(id, _)| *id)
-                    .ok_or_else(|| match user {
-                        Some(u) if !g.clients.is_empty() => {
-                            let mut others: Vec<&str> = g.clients.values().map(|c| c.user.as_str()).collect();
-                            others.sort_unstable();
-                            others.dedup();
-                            anyhow::anyhow!(
-                                "Keine ElageR-Oberfläche von {u} verbunden (verbunden: {}) – mit user oder client_id eine andere wählen",
-                                others.join(", ")
-                            )
-                        }
-                        Some(u) => anyhow::anyhow!("Keine ElageR-Oberfläche von {u} verbunden"),
-                        None => anyhow::anyhow!("Keine ElageR-Oberfläche verbunden – ElageR im Browser öffnen"),
-                    })?,
-            };
+            let client = pick(&g, target, user, camera)?;
             if camera && g.frames.values().any(|(c, _, _)| *c == client) {
                 anyhow::bail!("Die Oberfläche #{client} nimmt gerade schon Bilder auf");
             }
@@ -628,6 +840,58 @@ impl UiHub {
             Err(_) => Err(anyhow::anyhow!("Die Oberfläche antwortet nicht (nach {} s)", wait.as_secs())),
         }
     }
+}
+
+/// The tab a command goes to: `target`, else the visible tab of `user` used last (with a
+/// camera on, for `camera` commands).
+fn pick(g: &Inner, target: Option<u64>, user: Option<&str>, camera: bool) -> anyhow::Result<u64> {
+    let client = match target {
+        Some(t) => {
+            let c = g.clients.get(&t).ok_or_else(|| {
+                anyhow::anyhow!("Oberfläche #{t} ist nicht verbunden – ui_status zeigt die verbundenen")
+            })?;
+            if camera {
+                // pictures only of the asked user's own tabs, and only with a camera on
+                if user.is_some_and(|u| !c.user.eq_ignore_ascii_case(u)) {
+                    anyhow::bail!("Oberfläche #{t} gehört {} – Kamerabilder nur von eigenen Oberflächen", c.user);
+                }
+                if !has_camera(&c.state) {
+                    anyhow::bail!("Oberfläche #{t} hat keine Kamera eingeschaltet – in ElageR über den Kamera-Knopf oben rechts einschalten");
+                }
+            }
+            t
+        }
+        None if camera => g
+            .clients
+            .iter()
+            .filter(|(_, c)| user.is_none_or(|u| c.user.eq_ignore_ascii_case(u)) && has_camera(&c.state))
+            .max_by_key(|(_, c)| rank(c))
+            .map(|(id, _)| *id)
+            .ok_or_else(|| match user {
+                Some(u) => anyhow::anyhow!("Keine Oberfläche von {u} mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
+                None => anyhow::anyhow!("Keine Oberfläche mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
+            })?,
+        None => g
+            .clients
+            .iter()
+            .filter(|(_, c)| user.is_none_or(|u| c.user.eq_ignore_ascii_case(u)))
+            .max_by_key(|(_, c)| rank(c))
+            .map(|(id, _)| *id)
+            .ok_or_else(|| match user {
+                Some(u) if !g.clients.is_empty() => {
+                    let mut others: Vec<&str> = g.clients.values().map(|c| c.user.as_str()).collect();
+                    others.sort_unstable();
+                    others.dedup();
+                    anyhow::anyhow!(
+                        "Keine ElageR-Oberfläche von {u} verbunden (verbunden: {}) – mit user oder client_id eine andere wählen",
+                        others.join(", ")
+                    )
+                }
+                Some(u) => anyhow::anyhow!("Keine ElageR-Oberfläche von {u} verbunden"),
+                None => anyhow::anyhow!("Keine ElageR-Oberfläche verbunden – ElageR im Browser öffnen"),
+            })?,
+    };
+    Ok(client)
 }
 
 /// Fields a tab may report (state) or answer with (result).
@@ -679,6 +943,7 @@ fn expire(g: &mut Inner) {
         if let Some(c) = g.clients.get(&a.client) {
             let _ = c.tx.try_send(json!({"type": "ask", "id": a.id, "state": "expired"}).to_string());
         }
+        chat_state(g, a.id, "expired");
     }
 }
 
@@ -768,6 +1033,9 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
     };
     let welcome = json!({"type": "welcome", "client_id": id}).to_string();
     let mut ok = send(&mut ws, Message::Text(welcome.into())).await;
+    // the camera chat so far (a reloaded tab shows it again)
+    let history = json!({"type": "chat_history", "entries": st.ui.chat_history(&user)}).to_string();
+    ok = ok && send(&mut ws, Message::Text(history.into())).await;
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
     let mut last_heard = tokio::time::Instant::now();
     let mut lease = tokio::time::interval_at(tokio::time::Instant::now() + STREAM_LEASE_EVERY, STREAM_LEASE_EVERY);
@@ -791,6 +1059,11 @@ pub async fn serve_tab(st: crate::api::Shared, mut ws: WebSocket, session: Optio
                     let Ok(m) = serde_json::from_str::<J>(&t) else { continue };
                     match m["type"].as_str() {
                         Some("state") => st.ui.update(id, clean(&m["state"])),
+                        Some("chat_load") => {
+                            let history = json!({"type": "chat_history", "entries": st.ui.chat_history(&user)}).to_string();
+                            ok = send(&mut ws, Message::Text(history.into())).await;
+                        }
+                        Some("chat_clear") => st.ui.chat_clear(&user),
                         Some("ask") => {
                             let reply = match st.ui.ask(id, m["text"].as_str().unwrap_or(""), m["camera"].as_u64()) {
                                 Ok(n) => json!({"type": "ask", "id": n, "state": "queued"}),
@@ -885,6 +1158,15 @@ mod tests {
     #[test]
     fn requests_go_to_the_ai_of_their_user_once() {
         let hub = UiHub::default();
+        // the tab's messages about its request (chat entries go along, see camera_chat_keeps_every_answer)
+        let next_ask = |rx: &mut mpsc::Receiver<String>| -> J {
+            loop {
+                let m: J = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+                if m["type"] == "ask" {
+                    return m;
+                }
+            }
+        };
         let (anna, mut rx_a) = hub.register("anna", json!({"cameras": ["Mikroskop"]})).unwrap();
         let (bert, _rx_b) = hub.register("bert", json!({})).unwrap();
         let n = hub.ask(anna, "Was ist\ndas?\u{202E}\u{E0041}\u{200B}", Some(0)).unwrap();
@@ -895,7 +1177,7 @@ mod tests {
         assert_eq!((got[0]["request_id"].as_u64(), got[0]["client_id"].as_u64(), got[0]["user_text"].as_str()), (Some(n), Some(anna), Some("Was istdas?")));
         assert_eq!(got[0]["cameras"], json!(["Mikroskop"]));
         // the tab hears that the AI took it; taken once only
-        let m: J = serde_json::from_str(&rx_a.try_recv().unwrap()).unwrap();
+        let m: J = next_ask(&mut rx_a);
         assert_eq!((m["id"].as_u64(), m["state"].as_str()), (Some(n), Some("taken")));
         assert!(hub.take_asks("anna").is_empty());
         // bert's tab has no camera: the index is dropped
@@ -904,7 +1186,7 @@ mod tests {
         let old = hub.ask(anna, "x", None).unwrap();
         hub.lock().asks.iter_mut().for_each(|a| a.at = Instant::now().checked_sub(ASK_TTL).unwrap());
         hub.expire_asks();
-        let m: J = serde_json::from_str(&rx_a.try_recv().unwrap()).unwrap();
+        let m: J = next_ask(&mut rx_a);
         assert_eq!((m["id"].as_u64(), m["state"].as_str()), (Some(old), Some("expired")));
         assert!(hub.take_asks("anna").is_empty());
         // a tab may not flood the queue; a closed tab's requests go
@@ -915,6 +1197,158 @@ mod tests {
         hub.unregister(anna);
         assert!(hub.take_asks("anna").is_empty());
         assert!(hub.ask(anna, "x", None).is_err());
+    }
+
+    /// Answers the next `notify` command waiting in `rx` (the tab shows it).
+    async fn answer_notify(hub: &UiHub, client: u64, rx: &mut mpsc::Receiver<String>) -> J {
+        loop {
+            let m: J = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            if m["type"] == "cmd" {
+                assert_eq!(m["cmd"], "notify");
+                hub.resolve(client, m["id"].as_u64().unwrap(), Ok(json!({"shown": true})));
+                return m;
+            }
+        }
+    }
+
+    /// The camera chat: questions and every answer kept in order, linked by request_id, sent
+    /// to the user's tabs, there again after a reload, an answer without request_id too.
+    #[tokio::test]
+    async fn camera_chat_keeps_every_answer() {
+        let hub = std::sync::Arc::new(UiHub::default());
+        let (tab, mut rx) = hub.register("anna", json!({"cameras": ["Mikroskop"], "visible": true})).unwrap();
+        let (_bert, _rx_b) = hub.register("bert", json!({"visible": true})).unwrap();
+        let q1 = hub.ask(tab, "Was ist das?", None).unwrap();
+        let q2 = hub.ask(tab, "Und das?", None).unwrap();
+        let pushed: J = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!((pushed["type"].as_str(), pushed["entry"]["kind"].as_str(), pushed["entry"]["state"].as_str()), (Some("chat"), Some("question"), Some("waiting")), "{pushed}");
+        while rx.try_recv().is_ok() {}
+        hub.take_asks("anna");
+        assert_eq!(hub.chat_history("anna")[0]["state"], "taken");
+
+        // two answers to two requests, in the order given: both stay
+        for (r, text) in [(q2, "Ein WS2812S"), (q1, "Ein 10k-Widerstand")] {
+            let h = hub.clone();
+            let call = tokio::spawn(async move { h.notify(None, Some("anna"), text, Some(r)).await });
+            let cmd = answer_notify(&hub, tab, &mut rx).await;
+            assert_eq!(cmd["args"]["request_id"].as_u64(), Some(r));
+            let v = call.await.unwrap().unwrap();
+            assert_eq!((v["shown"].as_bool(), v["stored"].as_bool()), (Some(true), Some(true)), "{v}");
+        }
+        let h = hub.chat_history("anna");
+        let got: Vec<(&str, Option<u64>, &str, Option<&str>)> = h.iter().map(|e| (e["kind"].as_str().unwrap(), e["request_id"].as_u64(), e["text"].as_str().unwrap(), e["state"].as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("question", Some(q1), "Was ist das?", Some("answered")),
+                ("question", Some(q2), "Und das?", Some("answered")),
+                ("answer", Some(q2), "Ein WS2812S", None),
+                ("answer", Some(q1), "Ein 10k-Widerstand", None),
+            ]
+        );
+        assert!(hub.chat_history("bert").is_empty(), "only the user's own chat");
+        assert!(hub.notify(None, Some("bert"), "x", Some(q1)).await.is_err(), "not bert's question");
+        assert!(hub.notify(None, Some("anna"), "x", Some(9999)).await.unwrap_err().to_string().contains("unbekannt"));
+
+        // the tab reloads (new connection): the chat is still there; an answer to the old tab's
+        // question reaches the new tab
+        hub.unregister(tab);
+        let (tab2, mut rx2) = hub.register("anna", json!({"visible": true})).unwrap();
+        assert_eq!(hub.chat_history("ANNA").len(), 4);
+        let h2 = hub.clone();
+        let call = tokio::spawn(async move { h2.notify(None, Some("anna"), "Nachtrag", Some(q1)).await });
+        answer_notify(&hub, tab2, &mut rx2).await;
+        assert_eq!(call.await.unwrap().unwrap()["client_id"].as_u64(), Some(tab2));
+        // without request_id: shown on the tab and kept as well
+        let h2 = hub.clone();
+        let call = tokio::spawn(async move { h2.notify(None, Some("anna"), "Hallo\nzweite Zeile", None).await });
+        answer_notify(&hub, tab2, &mut rx2).await;
+        call.await.unwrap().unwrap();
+        let last = hub.chat_history("anna").last().cloned().unwrap();
+        assert_eq!((last["kind"].as_str(), last["request_id"].clone(), last["text"].as_str()), (Some("answer"), J::Null, Some("Hallo\nzweite Zeile")));
+        assert_eq!(hub.chat_history("anna").len(), 6);
+
+        // no tab at all: the answer to a question is kept, not lost
+        hub.unregister(tab2);
+        let v = hub.notify(None, Some("anna"), "später", Some(q2)).await.unwrap();
+        assert_eq!((v["shown"].as_bool(), v["stored"].as_bool()), (Some(false), Some(true)), "{v}");
+        assert_eq!(hub.chat_history("anna").len(), 7);
+
+        // a question of a tab closed before the AI took it is marked lost
+        let (tab3, mut rx3) = hub.register("anna", json!({})).unwrap();
+        let q3 = hub.ask(tab3, "weg?", None).unwrap();
+        hub.unregister(tab3);
+        let q = hub.chat_history("anna").into_iter().find(|e| e["request_id"].as_u64() == Some(q3)).unwrap();
+        assert_eq!(q["state"], "lost");
+        while rx3.try_recv().is_ok() {}
+
+        // an answer finds its question's owner also after the chat was emptied
+        let (tab5, mut rx5) = hub.register("anna", json!({})).unwrap();
+        let q5 = hub.ask(tab5, "noch da?", None).unwrap();
+        hub.chat_clear("anna");
+        // answered before ui_requests took it: not handed out again; a foreign tab given is ignored
+        let (bert2, _rx_b2) = hub.register("bert", json!({})).unwrap();
+        let h5 = hub.clone();
+        let call = tokio::spawn(async move { h5.notify(Some(bert2), None, "ja", Some(q5)).await });
+        answer_notify(&hub, tab5, &mut rx5).await;
+        assert_eq!(call.await.unwrap().unwrap()["client_id"].as_u64(), Some(tab5), "the owner's tab, not bert's");
+        assert!(hub.take_asks("anna").is_empty(), "answered requests are not handed out again");
+        let h = hub.chat_history("anna");
+        assert_eq!((h.len(), h[0]["kind"].as_str(), h[0]["text"].as_str(), h[0]["request_id"].as_u64()), (1, Some("answer"), Some("ja"), Some(q5)));
+        assert!(hub.chat_history("bert").is_empty());
+        hub.unregister(tab5);
+        hub.unregister(bert2);
+
+        // clearing: empty, the user's tabs hear it; at most CHAT_PER_USER entries
+        let (tab4, mut rx4) = hub.register("anna", json!({})).unwrap();
+        hub.chat_clear("anna");
+        assert!(hub.chat_history("anna").is_empty());
+        let m: J = serde_json::from_str(&rx4.try_recv().unwrap()).unwrap();
+        assert_eq!((m["type"].as_str(), m["entries"].as_array().map(Vec::len)), (Some("chat_history"), Some(0)));
+        for i in 0..CHAT_PER_USER + 5 {
+            let h = hub.clone();
+            let call = tokio::spawn(async move { h.notify(Some(tab4), None, &format!("n{i}"), None).await });
+            answer_notify(&hub, tab4, &mut rx4).await;
+            call.await.unwrap().unwrap();
+        }
+        let h = hub.chat_history("anna");
+        assert_eq!((h.len(), h[0]["text"].as_str()), (CHAT_PER_USER, Some("n5")));
+        // a question pushed out of the chat by the cap can still be answered
+        let h6 = hub.clone();
+        let call = tokio::spawn(async move { h6.notify(None, Some("anna"), "spät", Some(q1)).await });
+        answer_notify(&hub, tab4, &mut rx4).await;
+        call.await.unwrap().unwrap();
+        assert_eq!(hub.chat_history("anna").last().unwrap()["text"], "spät");
+        // stale entries expire, a user without entries is gone
+        hub.lock().chat.values_mut().flatten().for_each(|c| c.when = Instant::now().checked_sub(CHAT_TTL));
+        assert!(hub.chat_history("anna").is_empty());
+        assert!(hub.lock().chat.is_empty());
+    }
+
+    /// The chat of all users together keeps at most CHAT_MAX entries, the oldest go first.
+    #[test]
+    fn camera_chat_global_cap() {
+        let hub = UiHub::default();
+        let mut g = hub.lock();
+        for i in 0..(CHAT_MAX + 50) as u64 {
+            let user = format!("u{}", i % 40);
+            let e = ChatEntry { id: i + 1, kind: "answer", request_id: None, client_id: 0, text: format!("{i}"), at: String::new(), state: None, user, when: Some(Instant::now()) };
+            chat_put(&mut g, e);
+        }
+        let total: usize = g.chat.values().map(VecDeque::len).sum();
+        assert_eq!(total, CHAT_MAX);
+        assert!(g.chat.values().flatten().all(|c| c.id > 50), "the oldest went");
+    }
+
+    /// A tab reporting frozen pictures (held) is known to hold them.
+    #[test]
+    fn holds_pictures_from_the_tab_state() {
+        let hub = UiHub::default();
+        let (tab, _rx) = hub.register("anna", json!({"cameras": ["Mikroskop"], "visible": true})).unwrap();
+        assert!(!hub.holds_pictures(None, "anna"));
+        hub.update(tab, json!({"cameras": ["Mikroskop"], "visible": true, "held": true}));
+        assert!(hub.holds_pictures(None, "anna") && hub.holds_pictures(Some(tab), "anna"));
+        assert!(!hub.holds_pictures(Some(tab), "bert"), "only own tabs");
     }
 
     #[tokio::test]
@@ -988,6 +1422,36 @@ mod tests {
     /// The gap check would drop frames sent back to back in a test.
     fn forget_gap(hub: &UiHub) {
         hub.lock().streams.values_mut().for_each(|s| s.last = None);
+    }
+
+    /// The latest live frames of a user's own camera tab, fresh ones only, single cameras first.
+    #[test]
+    fn live_frames_of_own_streaming_tab() {
+        let hub = std::sync::Arc::new(UiHub::default());
+        let (cam, _rx) = hub.register("anna", json!({"cameras": ["Mikroskop", "Übersicht"], "visible": true})).unwrap();
+        let (bert, _rx_b) = hub.register("bert", json!({"cameras": ["Cam"]})).unwrap();
+        assert!(hub.live_frames(None, "anna", None).is_none(), "no stream running");
+        let all = hub.watch_stream(Some(cam), "anna", StreamCam::All).unwrap();
+        assert!(hub.live_frames(None, "anna", None).is_none(), "stream without a frame yet");
+        let one = hub.watch_stream(Some(cam), "anna", StreamCam::One(0)).unwrap();
+        hub.stream_frame(cam, frame(StreamCam::All, 1)).unwrap();
+        hub.stream_frame(cam, frame(StreamCam::One(0), 2)).unwrap();
+        let (client, cameras, frames) = hub.live_frames(None, "ANNA", None).unwrap();
+        assert_eq!((client, cameras.len()), (cam, 2));
+        let got: Vec<(StreamCam, &str, u8)> = frames.iter().map(|f| (f.cam, f.name.as_str(), f.jpeg[4])).collect();
+        assert_eq!(got, [(StreamCam::One(0), "Mikroskop", 2), (StreamCam::All, "Mikroskop | Übersicht", 1)]);
+        // one camera asked for, an unknown or foreign tab, another user: nothing
+        let (_, _, frames) = hub.live_frames(Some(cam), "anna", Some(StreamCam::All)).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert!(hub.live_frames(Some(cam), "anna", Some(StreamCam::One(1))).is_none());
+        assert!(hub.live_frames(Some(cam), "bert", None).is_none(), "pictures only of own tabs");
+        assert!(hub.live_frames(Some(99), "anna", None).is_none());
+        assert!(hub.live_frames(None, "bert", None).is_none(), "bert's tab does not stream");
+        drop(bert);
+        // stale frames are not served
+        hub.lock().streams.values_mut().for_each(|s| s.last = Instant::now().checked_sub(LIVE_FRAME_MAX_AGE * 2));
+        assert!(hub.live_frames(None, "anna", None).is_none());
+        drop((all, one));
     }
 
     #[test]
