@@ -4,12 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
-### 2026-12-12 – ElageR Kamera: Bild für den Claude-Chat im Arbeitsbereich ablegen (PR `fix/kamera-anhang-pfad`)
+### 2026-12-12 – ElageR Kamera: Bild kommt wieder im Claude-Chat an (PR `fix/kamera-anhang-pfad`)
 
-- **Fehler behoben:** „KI fragen“ legte das Kamerabild im globalen Speicher von VS Code ab (`~/.config/Code/User/globalStorage/bernau.elager-kamera/snapshots/`). Claude Code nimmt aber nur Pfade aus dem geöffneten Arbeitsbereich an („1 selected path was not added to the message box“), ohne einen Fehler zu werfen – die Erweiterung meldete trotzdem „Kamerabild an den Claude-Chat angehängt“.
-- **Neu:** Mit geöffnetem Ordner landen die Bilder in `.elager-kamera/` im ersten Arbeitsbereichsordner. Beim Anlegen schreibt die Erweiterung dort eine `.gitignore` mit `*`, die `.gitignore` des Projekts bleibt unberührt. Wie bisher bleiben die letzten 20 Bilder, rotiert werden nur PNG/JPG.
-- **Ohne geöffneten Ordner** bleibt das Bild im globalen Speicher; statt einer falschen Erfolgsmeldung nennt eine Meldung den Pfad, mit Knopf „Bild öffnen“. Der Snapshot-Knopf ist unverändert.
-- Pfadwahl und Rotation liegen in `vscode-extension/lib/attach.js` mit Node-Tests; Version der Erweiterung 0.1.2.
+- **Ursache:** „KI fragen“ übergab das Bild als URI aus dem Speicher der Erweiterung. Der hat in VS Code (Desktop) das Schema `vscode-userdata:`, und Claude Code nimmt für `claude-vscode.addToChat` nur `file://` und `vscode-remote://` an – das Bild wurde mit „1 selected path was not added to the message box“ verworfen, ohne Fehler, also meldete die Erweiterung trotzdem „Kamerabild an den Claude-Chat angehängt“. Am Pfad selbst lag es nicht: Claude Code nimmt auch absolute Pfade außerhalb des Arbeitsbereichs an.
+- **Behoben:** Das Bild geht als `file:`-URI an Claude Code, auch ohne geöffneten Ordner.
+- **Ablage:** Ist Claude Code installiert und ein lokaler Ordner geöffnet (Schema `file`, im Remote-Fenster auch `vscode-remote`; bei mehreren der erste solche), liegen die Bilder in `.elager-kamera/` dort; beim Anlegen kommt eine `.gitignore` mit `*` hinein, die `.gitignore` des Projekts bleibt unberührt. Sonst, und wenn der Ordner nicht beschreibbar ist (mit Warnung), im Speicher der Erweiterung. Wie bisher bleiben die letzten 20 Bilder, rotiert werden nur PNG/JPG.
+- **Keine falsche Erfolgsmeldung mehr:** Vor dem Anhängen prüft die Erweiterung den Pfad mit denselben Regeln wie Claude Code (Schema, `#`, `"`, „ @“, Leerzeichen am Anfang/Ende eines Namens, Ordner `~`). Würde Claude Code ihn verwerfen, nennt eine Meldung Grund und Pfad mit Knopf „Bild öffnen“. Der Snapshot-Knopf ist unverändert.
+- Pfadwahl, Ausweichen, Pfadprüfung und Rotation liegen in `vscode-extension/lib/attach.js` mit Node-Tests; Version der Erweiterung 0.1.2.
 
 ### 2026-12-12 – Datenblatt per URL herunterladen, Datenblatt-Suche über SearXNG (PR `feat/datasheet-from-url`)
 

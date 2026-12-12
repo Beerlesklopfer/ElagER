@@ -13,7 +13,7 @@ const { StreamGroup, socketPathFor, privateSocketDir } = require('./lib/single')
 const { fetchTabs, defaultTab, mcpCall, imagesOf, runStream, HttpError } = require('./lib/elager');
 const { viewHtml } = require('./lib/view');
 const { safeName } = require('./lib/names');
-const { ATTACH_GITIGNORE, attachLocation, isPicture, staleFiles } = require('./lib/attach');
+const { ATTACH_GITIGNORE, attachLocation, storageDir, saveWithFallback, mentionUri, mentionProblem, isPicture, staleFiles } = require('./lib/attach');
 
 const VIEW_ID = 'elagerKamera.view';
 const SECRET_KEY = 'elagerKamera.token';
@@ -434,33 +434,40 @@ class KameraView {
 /**
  * Button "KI fragen" / command "Bild an Claude anhängen": the picture of the camera shown
  * (one PNG per camera for "Alle Kameras") into files, then attached to the Claude Code
- * chat input (claude-vscode.addToChat) as mentions (@file), all in one call. Claude Code
- * refuses paths outside the open workspace (without throwing), so the files go into
- * <workspace>/.elager-kamera/; without a workspace folder they stay in the global storage
- * and only their path is shown.
+ * chat input (claude-vscode.addToChat) as mentions (@file), all in one call.
+ * claude-vscode.addToChat refuses paths it cannot mention without throwing, so they are
+ * handed over as file: URIs and checked beforehand (see lib/attach.js).
  * @param {KameraView} kv
  */
 async function askAi(kv) {
   const cfg = config();
   const token = await kv.token();
   if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
-  const where = attachLocation(vscode.workspace.workspaceFolders, kv.context.globalStorageUri, vscode.Uri.joinPath);
-  const files = await kv.withBusy('Bild für die KI …', async () => {
+  const commands = await vscode.commands.getCommands(true);
+  const claude = commands.includes('claude-vscode.addToChat');
+  const storage = storageDir(kv.context.globalStorageUri, vscode.Uri.joinPath);
+  // without Claude Code the pictures do not belong in the workspace
+  const where = claude
+    ? attachLocation(vscode.workspace.workspaceFolders, kv.context.globalStorageUri, vscode.Uri.joinPath, vscode.env.remoteName)
+    : { dir: storage, inWorkspace: false };
+  const saved = await kv.withBusy('Bild für die KI …', async () => {
     const content = await mcpCall(cfg.url, token, 'camera_snapshot', { format: 'png', live: !kv.held, max_width: 1600, ...kv.target(), ...kv.cameraArg() });
     const images = imagesOf(content);
     if (!images.length) throw new HttpError(0, 'Kein Bild erhalten');
-    return saveSnapshots(where.dir, images, pictureNames(kv, content, images.length), where.inWorkspace);
+    const names = pictureNames(kv, content, images.length);
+    return saveWithFallback(where, storage, (dir, inWorkspace) => saveSnapshots(dir, images, names, inWorkspace));
   });
-  if (!files?.length) return;
-  const paths = files.map((f) => f.fsPath).join(', ');
-  const commands = await vscode.commands.getCommands(true);
-  if (!commands.includes('claude-vscode.addToChat')) return void offerOpen(`Claude Code ist nicht installiert. Kamerabild gespeichert unter: ${paths}`, files[0]);
-  if (!where.inWorkspace) {
-    return void offerOpen(
-      `Kein Ordner geöffnet – Claude Code nimmt nur Bilder aus dem geöffneten Arbeitsbereich an. Kamerabild gespeichert unter: ${paths}`,
-      files[0],
+  if (!saved?.files.length) return;
+  if (saved.fallbackError) {
+    void vscode.window.showWarningMessage(
+      `ElageR Kamera: Ordner „.elager-kamera“ im Arbeitsbereich nicht beschreibbar (${saved.fallbackError.message}) – Bild liegt im Speicher der Erweiterung.`,
     );
   }
+  const files = saved.files.map((f) => mentionUri(f, vscode.Uri.file));
+  const paths = files.map((f) => f.fsPath).join(', ');
+  if (!claude) return void offerOpen(`Claude Code ist nicht installiert. Kamerabild gespeichert unter: ${paths}`, files[0]);
+  const problem = files.map(mentionProblem).find((p) => p);
+  if (problem) return void offerOpen(`Claude Code kann das Kamerabild nicht anhängen (${problem}). Gespeichert unter: ${paths}`, files[0]);
   try {
     await vscode.commands.executeCommand('claude-vscode.addToChat', files[0], files);
     if (commands.includes('claude-vscode.focus')) await vscode.commands.executeCommand('claude-vscode.focus');
@@ -530,10 +537,12 @@ async function saveSnapshots(dir, images, names, inWorkspace) {
     await vscode.workspace.fs.writeFile(uri, Buffer.from(img.data, 'base64'));
     out.push(uri);
   }
-  // keep the newest pictures (by modification time)
+  // keep the newest pictures (by modification time); the pictures are written, so a
+  // failing listing is no reason to save them elsewhere
   /** @type {Array<{ key: string, mtime: number, item: vscode.Uri }>} */
   const files = [];
-  for (const [name, type] of await vscode.workspace.fs.readDirectory(dir)) {
+  const entries = await vscode.workspace.fs.readDirectory(dir).then((e) => e, () => []);
+  for (const [name, type] of entries) {
     if (type !== vscode.FileType.File || !isPicture(name)) continue;
     const uri = vscode.Uri.joinPath(dir, name);
     const st = await vscode.workspace.fs.stat(uri).then((s) => s, () => null);
