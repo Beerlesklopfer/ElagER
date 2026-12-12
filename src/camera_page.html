@@ -55,7 +55,7 @@
   function headers() {
     const s = stored();
     const h = {};
-    const token = s.token || sessionStorage.getItem('elager.camera.token') || '';
+    const token = s.token || localStorage.getItem('elager.camera.token') || '';
     if (token) h['Authorization'] = `Bearer ${token}`;
     if (s.user) h['X-ElageR-User'] = encodeURIComponent(s.user);
     return h;
@@ -73,14 +73,11 @@
   }
 
   // 401: login page (login on) or a token field (server with token)
+  // An embedded view (VS Code Simple Browser) never gets the login cookie (SameSite=Strict),
+  // so the page also connects with the ElageR token, kept for this page in localStorage.
   function needAuth(login) {
-    if (login) {
-      const a = document.createElement('a');
-      a.href = '/';
-      a.textContent = 'Zur Anmeldung';
-      show('Anmeldung erforderlich. ', a);
-      return;
-    }
+    const rejected = !!localStorage.getItem('elager.camera.token');
+    if (rejected) localStorage.removeItem('elager.camera.token');
     const f = document.createElement('form');
     const i = document.createElement('input');
     i.type = 'password';
@@ -88,8 +85,13 @@
     const b = document.createElement('button');
     b.textContent = 'Verbinden';
     f.append(document.createElement('br'), i, b);
-    f.onsubmit = (e) => { e.preventDefault(); sessionStorage.setItem('elager.camera.token', i.value); start(); };
-    show('Dieser Server verlangt ein Token (wie in den ElageR-Einstellungen).', f);
+    f.onsubmit = (e) => { e.preventDefault(); localStorage.setItem('elager.camera.token', i.value.trim()); start(); };
+    const text = rejected
+      ? 'Token abgelehnt. Bitte erneut eingeben.'
+      : login
+        ? 'Nicht angemeldet. In einem eingebetteten Fenster (z. B. VS Code Simple Browser) klappt die Anmeldung nicht: hier das ElageR-Token eingeben.'
+        : 'Dieser Server verlangt ein Token (wie in den ElageR-Einstellungen).';
+    show(text, f);
     status.textContent = 'Nicht angemeldet';
   }
 
@@ -106,7 +108,11 @@
     let tab = tabs.find((t) => String(t.client_id) === client);
     buttons.textContent = '';
     if (!tab && pinned) return { status: 410 };
-    if (!tab) { tab = tabs[0]; client = tab ? String(tab.client_id) : ''; }
+    if (!tab) {
+      // the station with the most cameras (the workshop, not a laptop with its webcam alone); visible tabs first on a tie
+      tab = [...tabs].sort((a, b) => (b.cameras || []).length - (a.cameras || []).length || (b.visible ? 1 : 0) - (a.visible ? 1 : 0))[0];
+      client = tab ? String(tab.client_id) : '';
+    }
     if (!tab) return res;
     const setQuery = (k, v) => {
       const p = new URLSearchParams(location.search);

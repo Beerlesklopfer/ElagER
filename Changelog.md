@@ -4,6 +4,11 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Livebild-Seite: Token statt Anmeldung im eingebetteten Fenster, Arbeitsplatz mit den meisten Kameras (PR `fix/camera-page-token-login`)
+
+- Im VS-Code-Simple-Browser (eingebettetes Fenster) speichert der Browser das Anmelde-Cookie nicht (SameSite=Strict); die Anmeldung schlug dort immer fehl. `/camera` fragt bei fehlender Anmeldung jetzt immer nach dem ElageR-Token und merkt es sich für diese Seite (localStorage). Ein abgelehntes Token wird verworfen und erneut abgefragt.
+- Ohne `?client=` zeigt die Seite den Arbeitsplatz mit den meisten Kameras (bei Gleichstand den sichtbaren), nicht mehr einfach den ersten.
+
 ### 2026-12-12 – Livebild-Seite ohne Umleitung zur Anmeldung (PR `fix/camera-page-no-redirect`)
 
 - Livebild-Seite `/camera` leitet nicht mehr zur Anmeldung um: Aus VS Code oder einer Mail geöffnet, schickt der Browser das Anmelde-Cookie (SameSite=Strict) beim ersten Aufruf nicht mit, und die Seite landete auf der Übersicht statt beim Stream. Die Seite selbst enthält keine Daten; ihre eigenen Abfragen melden sich wie bisher an.
