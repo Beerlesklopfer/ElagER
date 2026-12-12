@@ -464,6 +464,8 @@ pub fn router(state: Shared) -> Router {
             post(datasheet_add_file).layer(axum::extract::DefaultBodyLimit::max(domain::datasheets::MAX_BYTES + 64 * 1024)),
         )
         .route("/datasheets/link", post(datasheet_add_link))
+        .route("/datasheets/fetch", post(datasheet_fetch))
+        .route("/datasheets/search", get(datasheets_search))
         .route("/datasheets/import", post(datasheets_import))
         .route("/datasheets/{id}", put(datasheet_update).delete(datasheet_delete))
         .route("/datasheets/{id}/file", get(datasheet_file))
@@ -806,6 +808,8 @@ async fn info(State(st): State<Shared>, access: Access) -> R<J> {
         "ai_readonly": st.ai_readonly,
         "ini_path": st.ini_path,
         "files_enabled": st.files.enabled(),
+        // a SearXNG address is set ([KI] Suche): the datasheet search can be offered
+        "search_enabled": crate::settings::ElagerIni::load(st.elager_ini.clone()).is_ok_and(|i| crate::websearch::base(&i).is_ok()),
         "manuals_enabled": st.files.handbuch.is_some(),
         // the upload writes onto the server: locally or with a token, not read-only
         "upload_enabled": st.files.handbuch.is_some() && !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
@@ -1800,7 +1804,7 @@ async fn files_local(State(st): State<Shared>, access: Access, Query(q): Query<S
 /// EleLa's `Handbuch` columns are VARCHAR(250).
 const HANDBUCH_MAX: usize = 250;
 /// Uploads stored at the same time (each may hold up to 64 MB in memory).
-static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+pub(crate) static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[derive(Deserialize)]
 struct UploadQ {
@@ -3043,6 +3047,43 @@ async fn datasheet_add_link(State(st): State<Shared>, User(a): User, Json(b): Js
     let owner = domain::datasheets::Owner::from_ids(b.part_id, b.variant_id)?;
     let id = domain::datasheets::add_link(&st.db, &a, owner, &b.url, b.bezeichnung, b.info).await?;
     Ok(Json(serde_json::to_value(domain::datasheets::get(&st.db, id).await?)?))
+}
+
+/// Downloads the file at an http(s) address and stores it like an upload; the
+/// address stays in `url` as its source. The server reaches an address of the
+/// caller's choice: like the import only locally, with a token or for a
+/// logged-in user with the parts right.
+async fn datasheet_fetch(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<DatasheetLinkB>) -> R<J> {
+    let owner = domain::datasheets::Owner::from_ids(b.part_id, b.variant_id)?;
+    server_tools_allowed(&st, &access, &[crate::auth::Right::Teile])?;
+    datasheets_ready(&st, true).await?;
+    // the download is held in memory like an upload: same slots
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let f = domain::datasheets::fetch(&b.url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT).await?;
+    let id = domain::datasheets::add_fetched(&st.db, &a, owner, f, b.bezeichnung, b.info).await?;
+    Ok(Json(serde_json::to_value(domain::datasheets::get(&st.db, id).await?)?))
+}
+
+#[derive(Deserialize)]
+struct DatasheetSearchQ {
+    /// own search words; else built from the part
+    q: Option<String>,
+    part_id: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// Datasheet candidates from the configured SearXNG ([KI] Suche): for `q` or,
+/// without it, the name and article numbers of part `part_id`; PDF addresses first.
+async fn datasheets_search(State(st): State<Shared>, Query(q): Query<DatasheetSearchQ>) -> R<J> {
+    let ini = crate::settings::ElagerIni::load(st.elager_ini.clone())?;
+    let base = crate::websearch::base(&ini)?;
+    let query = match (q.q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()), q.part_id) {
+        (Some(s), _) => s,
+        (None, Some(id)) => domain::datasheets::search_query(&st.db, id).await?,
+        (None, None) => return Err(DomainError::Invalid("Suchbegriff (q) oder Bauteil (part_id) angeben".into()).into()),
+    };
+    let hits = crate::websearch::search(&base, &query, q.limit.unwrap_or(10), true).await?;
+    Ok(Json(json!({"query": query, "results": hits})))
 }
 
 #[derive(Deserialize)]

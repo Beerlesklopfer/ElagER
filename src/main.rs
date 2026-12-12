@@ -23,6 +23,7 @@ mod tls;
 mod uihub;
 mod settings;
 mod web;
+mod websearch;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};

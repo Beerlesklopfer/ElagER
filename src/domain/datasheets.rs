@@ -10,7 +10,8 @@
 //! with the same ID (triggers on `bauteil`/`bauteilvariante` remove them anyway).
 //! An entry is either a file stored in the database (`Daten` with name, MIME
 //! type, size and SHA-256) or a reference (`Url`: http(s) URL or a path as
-//! EleLa stores it), never both.
+//! EleLa stores it). A file downloaded from an http(s) address ([`fetch`])
+//! keeps that address in `Url` as its source; it still counts as a file.
 //!
 //! EleLa's own single datasheet field (`Handbuch` of `bauteil` and
 //! `bauteilvariante`) stays as it is: [`import_handbuch`] copies the files it
@@ -257,7 +258,8 @@ pub async fn list_of(db: &Db, part_id: i64) -> Result<Vec<Row>> {
 }
 
 fn decorate(r: &mut Row) {
-    let file = r.text("dateiname").is_some() && r.text("url").is_none();
+    // a stored file has a file name; its Url, if any, is the address it was downloaded from
+    let file = r.text("dateiname").is_some();
     r.insert("art".into(), Value::Text(if file { "datei" } else { "link" }.into()));
     let shown = r.text("dateiname").or_else(|| r.text("url")).unwrap_or_default();
     r.insert("kind".into(), Value::Text(crate::files::classify(&shown).into()));
@@ -354,9 +356,18 @@ pub async fn add_file(db: &Db, actor: &Actor, owner: Owner, name: &str, bytes: V
         let n = r.text("bezeichnung").or_else(|| r.text("dateiname")).unwrap_or_default();
         return Err(conflict(format!("Diese Datei ist bei {} #{} schon als Datenblatt hinterlegt: „{n}“", owner.label(), owner.id())));
     }
-    let id = insert_file(&mut tx, owner, guid, &name, bytes, sha, bezeichnung).await?;
+    let id = insert_file(&mut tx, owner, guid, &name, bytes, sha, FileMeta { bezeichnung, ..FileMeta::default() }).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// Caption, note and source address of a stored file.
+#[derive(Default)]
+struct FileMeta {
+    bezeichnung: Option<String>,
+    info: Option<String>,
+    /// the http(s) address a downloaded file came from
+    source: Option<String>,
 }
 
 async fn insert_file(
@@ -366,15 +377,21 @@ async fn insert_file(
     name: &str,
     bytes: Vec<u8>,
     sha: String,
-    bezeichnung: Option<String>,
+    meta: FileMeta,
 ) -> Result<i64> {
     let stem = name.rsplit_once('.').map(|(s, _)| s).filter(|s| !s.is_empty()).unwrap_or(name).to_string();
     let mut d = owner_data(owner, guid);
-    d.insert("bezeichnung".into(), Value::Text(caption(bezeichnung).unwrap_or(stem)));
+    d.insert("bezeichnung".into(), Value::Text(caption(meta.bezeichnung).unwrap_or(stem)));
     d.insert("dateiname".into(), Value::Text(name.to_string()));
     d.insert("mime".into(), Value::Text(detect_mime(&bytes, name).into()));
     d.insert("groesse".into(), Value::Int(bytes.len() as i64));
     d.insert("sha256".into(), Value::Text(sha));
+    if let Some(u) = meta.source {
+        d.insert("url".into(), Value::Text(u));
+    }
+    if let Some(i) = caption(meta.info) {
+        d.insert("info".into(), Value::Text(i));
+    }
     check_lengths(tx, &d)?;
     d.insert("daten".into(), Value::Blob(bytes));
     // moved into the statement, not copied
@@ -404,6 +421,181 @@ async fn insert_link(tx: &mut Tx, owner: Owner, guid: Option<String>, url: &str,
     }
     check_lengths(tx, &d)?;
     crud::insert(tx, TABLE, &d).await
+}
+
+// ---------------------------------------------------------------------------
+// Download from an http(s) address
+// ---------------------------------------------------------------------------
+
+/// Time limit of a whole download (all redirects included).
+pub const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A datasheet file fetched from an address, checked, not yet stored.
+#[derive(Debug)]
+pub struct Fetched {
+    /// the address as given (normalised): stored as source in `Url`
+    pub url: String,
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Fetches the file at `url` (http/https only, at most `max` bytes, 5 redirects,
+/// [`FETCH_TIMEOUT`] in all) and checks it: a web page (bot block, login page)
+/// is refused with its own message, as is anything that is not a datasheet type
+/// that would be shown or offered as download (PDF, picture, Office, ZIP, text).
+pub async fn fetch(url: &str, max: usize, timeout: std::time::Duration) -> Result<Fetched> {
+    let raw = url.trim();
+    if raw.chars().count() > URL_MAX {
+        return Err(invalid(format!("Adresse zu lang (höchstens {URL_MAX} Zeichen)")));
+    }
+    let src = crate::httpc::download_url(raw).map_err(|e| invalid(e.to_string()))?;
+    let d = crate::httpc::download(src.as_str(), max, crate::httpc::Opts::timeout(timeout)).await.map_err(|e| {
+        if e.downcast_ref::<crate::httpc::TooLarge>().is_some() {
+            invalid(e.to_string())
+        } else {
+            invalid(format!("Download fehlgeschlagen: {e:#}"))
+        }
+    })?;
+    if d.bytes.is_empty() {
+        return Err(invalid("Die Adresse liefert eine leere Datei"));
+    }
+    if looks_like_html(d.content_type.as_deref(), &d.bytes) {
+        return Err(invalid("Die Adresse liefert kein PDF, sondern eine Webseite (vermutlich eine Download-Sperre des Anbieters)"));
+    }
+    let mut name = d
+        .disposition
+        .as_deref()
+        .and_then(disposition_name)
+        .or_else(|| url_name(&d.url))
+        .map(|n| clean_name(&n))
+        .unwrap_or_else(|| "Datenblatt".into());
+    let mime = detect_mime(&d.bytes, &name);
+    if mime == "application/octet-stream" {
+        return Err(invalid(format!(
+            "Die Adresse liefert keine Datenblatt-Datei (PDF, Bild, Office-Dokument, ZIP oder Text erwartet, erhalten: {})",
+            d.content_type.as_deref().unwrap_or("unbekannter Typ")
+        )));
+    }
+    if mime == "application/pdf" && !name.to_ascii_lowercase().ends_with(".pdf") {
+        name.push_str(".pdf");
+    }
+    Ok(Fetched { url: src.to_string(), name: clean_name(&name), bytes: d.bytes })
+}
+
+/// A web page instead of a file: declared as HTML/XHTML, or its start looks
+/// like markup (some servers send pages as `application/octet-stream`).
+fn looks_like_html(content_type: Option<&str>, b: &[u8]) -> bool {
+    if matches!(content_type, Some("text/html" | "application/xhtml+xml")) && !b.starts_with(b"%PDF-") {
+        return true;
+    }
+    let head = &b[..b.len().min(512)];
+    let text = String::from_utf8_lossy(head);
+    let t = text.trim_start_matches('\u{feff}').trim_start().to_ascii_lowercase();
+    ["<!doctype html", "<html", "<head", "<body", "<script", "<meta", "<title"].iter().any(|p| t.starts_with(p))
+        || (t.starts_with("<?xml") && t.contains("<html"))
+}
+
+/// The file name of a `Content-Disposition` header: `filename*=UTF-8''…` wins
+/// over `filename="…"`.
+fn disposition_name(h: &str) -> Option<String> {
+    let mut plain = None;
+    for part in h.split(';').map(str::trim) {
+        let Some((k, v)) = part.split_once('=') else { continue };
+        let k = k.trim().to_ascii_lowercase();
+        let v = v.trim();
+        if k == "filename*" {
+            // charset'language'percent-encoded
+            let enc = v.splitn(3, '\'').nth(2).unwrap_or(v);
+            if let Ok(s) = percent_encoding::percent_decode_str(enc).decode_utf8() {
+                let s = s.trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        } else if k == "filename" {
+            let s = v.trim_matches('"').trim().to_string();
+            if !s.is_empty() {
+                plain = Some(s);
+            }
+        }
+    }
+    plain
+}
+
+/// The last path segment of an address, percent-decoded (None without one).
+fn url_name(u: &str) -> Option<String> {
+    let u = url::Url::parse(u).ok()?;
+    let last = u.path_segments()?.rev().find(|s| !s.is_empty())?;
+    let s = percent_encoding::percent_decode_str(last).decode_utf8_lossy().trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Search words for the datasheet of part `part_id`: its name, the
+/// manufacturer article numbers of its variants (at most three, each once) and
+/// `datasheet pdf`.
+pub async fn search_query(db: &Db, part_id: i64) -> Result<String> {
+    let part = crud::get(db, "bauteil", part_id).await?.ok_or_else(|| not_found(format!("Bauteil #{part_id} nicht gefunden")))?;
+    let mut words: Vec<String> = Vec::new();
+    if let Some(b) = part.text("bezeichnung").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        words.push(b);
+    }
+    let rows = db.query("SELECT ArtikelNr FROM bauteilvariante WHERE Bauteil_ID = ? ORDER BY ID", &[Value::Int(part_id)]).await?;
+    for nr in rows.iter().filter_map(|r| r.text("artikelnr")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        let have = words.iter().any(|w| w.to_lowercase().contains(&nr.to_lowercase()));
+        if !have && words.len() < 4 {
+            words.push(nr);
+        }
+    }
+    if words.is_empty() {
+        return Err(invalid(format!("Bauteil #{part_id} hat keine Bezeichnung zum Suchen")));
+    }
+    words.push("datasheet pdf".into());
+    Ok(words.join(" "))
+}
+
+/// Candidates tried at most by [`find_pdf`].
+pub const FIND_TRIES: usize = 5;
+
+/// The first search hit that downloads as a PDF: the hits (PDF addresses
+/// first) go one after the other through [`fetch`]; web pages (download
+/// blocks), errors and files that are not PDF are skipped, at most
+/// [`FIND_TRIES`] of them. Returns the file and the addresses skipped with
+/// their reason.
+pub async fn find_pdf(hits: &[crate::websearch::Hit], max: usize, timeout: std::time::Duration) -> Result<(Fetched, Vec<(String, String)>)> {
+    let mut skipped = Vec::new();
+    for h in hits.iter().take(FIND_TRIES) {
+        match fetch(&h.url, max, timeout).await {
+            Ok(f) if f.bytes.starts_with(b"%PDF-") => return Ok((f, skipped)),
+            Ok(_) => skipped.push((h.url.clone(), "kein PDF".to_string())),
+            Err(e) => skipped.push((h.url.clone(), e.to_string())),
+        }
+    }
+    let why = skipped.iter().map(|(u, e)| format!("{u}: {e}")).collect::<Vec<_>>().join("; ");
+    Err(invalid(if hits.is_empty() {
+        "Die Suche fand keine Treffer".to_string()
+    } else {
+        format!("Kein herunterladbares PDF unter den ersten {} Treffern ({why})", skipped.len())
+    }))
+}
+
+/// Stores a fetched file as datasheet of `owner` (as [`add_file`]: MIME type
+/// from the content, the same file at the same owner refused); `Url` keeps the
+/// address it came from. Returns the new ID.
+pub async fn add_fetched(db: &Db, actor: &Actor, owner: Owner, f: Fetched, bezeichnung: Option<String>, info: Option<String>) -> Result<i64> {
+    if f.bytes.len() > MAX_BYTES {
+        return Err(invalid(format!("Die Datei ist zu groß ({} MB, höchstens {} MB)", f.bytes.len() >> 20, MAX_BYTES >> 20)));
+    }
+    let name = clean_name(&f.name);
+    let sha = sha256_hex(&f.bytes);
+    let (mut tx, guid) = begin_owner(db, actor, owner).await?;
+    if let Some(r) = existing(&mut tx, owner, &guid, "Sha256", &sha).await? {
+        let n = r.text("bezeichnung").or_else(|| r.text("dateiname")).unwrap_or_default();
+        return Err(conflict(format!("Diese Datei ist bei {} #{} schon als Datenblatt hinterlegt: „{n}“", owner.label(), owner.id())));
+    }
+    let meta = FileMeta { bezeichnung, info, source: Some(f.url) };
+    let id = insert_file(&mut tx, owner, guid, &name, f.bytes, sha, meta).await?;
+    tx.commit().await?;
+    Ok(id)
 }
 
 /// Locks entry `id` (its owner must still exist).
@@ -673,19 +865,19 @@ async fn import_one(db: &Db, actor: &Actor, fa: &FileAccess, ph: &Placeholders, 
         return Ok(Step::Present);
     }
     let name = clean_name(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    let id = insert_file(&mut tx, owner, guid, &name, bytes, sha, None).await?;
+    let id = insert_file(&mut tx, owner, guid, &name, bytes, sha, FileMeta::default()).await?;
     crud::update(&mut tx, TABLE, id, &crate::data! {"info" => "aus EleLa-Handbuch"}).await?;
     tx.commit().await?;
     Ok(Step::Added)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
+    pub(crate) const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
 
-    async fn part_with_variants(db: &Db, name: &str) -> (i64, i64, i64) {
+    pub(crate) async fn part_with_variants(db: &Db, name: &str) -> (i64, i64, i64) {
         let mut tx = db.begin("test").await.unwrap();
         let typ = crud::insert(&mut tx, "tree_typ", &crate::data! {"bezeichnung" => format!("ICs {name}")}).await.unwrap();
         let b = crud::insert(&mut tx, "bauteil", &crate::data! {"bezeichnung" => name, "tree_typ_id" => typ}).await.unwrap();
@@ -836,6 +1028,146 @@ mod tests {
         crate::domain::parts::delete_part(&db, &actor, b).await.unwrap();
         assert_eq!(db.scalar(&format!("SELECT COUNT(*) FROM {TABLE}"), &[]).await.unwrap().as_i64(), Some(0));
         assert!(list(&db, b).await.is_err());
+    }
+
+    /// A local HTTP server on 127.0.0.1:0 for the download tests (no internet).
+    pub(crate) async fn test_server() -> String {
+        use axum::{
+            http::header,
+            response::{IntoResponse, Redirect},
+            routing::get,
+            Router,
+        };
+        let app = Router::new()
+            .route("/files/ne555.pdf", get(|| async { ([(header::CONTENT_TYPE, "application/pdf")], PDF) }))
+            .route(
+                "/download",
+                get(|| async { ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CONTENT_DISPOSITION, "attachment; filename=\"alt.pdf\"; filename*=UTF-8''LM358%20Datenblatt")], [PDF, b"lm358"].concat()) }),
+            )
+            .route("/blocked", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], "<!DOCTYPE html><html><body>Access denied</body></html>") }))
+            .route("/sneaky.pdf", get(|| async { ([(header::CONTENT_TYPE, "application/octet-stream")], "\u{feff}  <html><head><title>Login</title>") }))
+            .route("/blob.bin", get(|| async { ([(header::CONTENT_TYPE, "application/octet-stream")], vec![1u8, 2, 3, 4]) }))
+            .route("/big-declared", get(|| async { ([(header::CONTENT_TYPE, "application/pdf")], [PDF, &[b'x'; 4096]].concat()) }))
+            .route(
+                "/big-stream",
+                get(|| async {
+                    // chunked, no Content-Length: only the streaming limit stops it
+                    let chunks = futures_util::stream::iter((0..64).map(|i| Ok::<_, std::io::Error>(bytes::Bytes::from(if i == 0 { PDF.to_vec() } else { vec![b'x'; 1024] }))));
+                    ([(header::CONTENT_TYPE, "application/pdf")], axum::body::Body::from_stream(chunks)).into_response()
+                }),
+            )
+            .route("/missing", get(|| async { (axum::http::StatusCode::NOT_FOUND, "nope") }))
+            .route("/r1", get(|| async { Redirect::temporary("/r2") }))
+            .route("/r2", get(|| async { Redirect::permanent("files/ne555.pdf") }))
+            .route("/loop", get(|| async { Redirect::temporary("/loop") }))
+            .route("/to-ftp", get(|| async { Redirect::temporary("ftp://example.invalid/x.pdf") }))
+            .route("/slow", get(|| async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                PDF
+            }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn download_names_and_html() {
+        assert_eq!(disposition_name("attachment; filename=\"a b.pdf\"").as_deref(), Some("a b.pdf"));
+        assert_eq!(disposition_name("attachment; filename=x.pdf; filename*=UTF-8''%C3%A4.pdf").as_deref(), Some("ä.pdf"));
+        assert_eq!(disposition_name("inline"), None);
+        assert_eq!(url_name("https://x.example/a/NE555%20TI.pdf?x=1").as_deref(), Some("NE555 TI.pdf"));
+        assert_eq!(url_name("https://x.example/"), None);
+        assert!(looks_like_html(Some("text/html"), b"whatever"));
+        assert!(!looks_like_html(Some("text/html"), PDF), "a PDF with a wrong type stays a PDF");
+        assert!(looks_like_html(None, b"\n  <!doctype HTML><p>"));
+        assert!(looks_like_html(Some("application/pdf"), b"<?xml version=\"1.0\"?><html xmlns=\"x\">"));
+        assert!(!looks_like_html(Some("application/pdf"), PDF));
+    }
+
+    #[tokio::test]
+    async fn fetch_from_local_server() {
+        let srv = test_server().await;
+        let t = std::time::Duration::from_secs(10);
+        let max = 16 * 1024;
+
+        // a PDF: name from the path, the given address as source
+        let f = fetch(&format!("{srv}/files/ne555.pdf#page=2"), max, t).await.unwrap();
+        assert_eq!((f.name.as_str(), f.bytes.as_slice()), ("ne555.pdf", PDF));
+        assert_eq!(f.url, format!("{srv}/files/ne555.pdf"), "without fragment");
+        // the name from Content-Disposition (filename* wins), .pdf added
+        let f = fetch(&format!("{srv}/download"), max, t).await.unwrap();
+        assert_eq!(f.name, "LM358 Datenblatt.pdf");
+        // redirects (relative ones too) are followed, the name comes from the final address
+        let f = fetch(&format!("{srv}/r1"), max, t).await.unwrap();
+        assert_eq!((f.name.as_str(), f.url.as_str()), ("ne555.pdf", format!("{srv}/r1").as_str()));
+
+        // web pages are refused with their own message, also when sent as octet-stream
+        for path in ["/blocked", "/sneaky.pdf"] {
+            let e = fetch(&format!("{srv}{path}"), max, t).await.unwrap_err().to_string();
+            assert!(e.contains("kein PDF, sondern eine Webseite"), "{path}: {e}");
+        }
+        let e = fetch(&format!("{srv}/blob.bin"), max, t).await.unwrap_err().to_string();
+        assert!(e.contains("keine Datenblatt-Datei"), "{e}");
+        // too large: refused by Content-Length or aborted while streaming
+        for path in ["/big-declared", "/big-stream"] {
+            let e = fetch(&format!("{srv}{path}"), 2048, t).await.unwrap_err().to_string();
+            assert!(e.contains("zu groß") && e.contains("abgebrochen"), "{path}: {e}");
+        }
+        // HTTP errors, redirect loops and redirects to other schemes
+        let e = fetch(&format!("{srv}/missing"), max, t).await.unwrap_err().to_string();
+        assert!(e.contains("HTTP 404"), "{e}");
+        let e = fetch(&format!("{srv}/loop"), max, t).await.unwrap_err().to_string();
+        assert!(e.contains("Zu viele Weiterleitungen"), "{e}");
+        let e = fetch(&format!("{srv}/to-ftp"), max, t).await.unwrap_err().to_string();
+        assert!(e.contains("Nur http- und https-Adressen"), "{e}");
+        // time limit for the whole download
+        let e = fetch(&format!("{srv}/slow"), max, std::time::Duration::from_millis(300)).await.unwrap_err().to_string();
+        assert!(e.contains("Zeitlimit"), "{e}");
+        // other schemes and credentials never leave the server
+        for bad in ["ftp://example.invalid/a.pdf", "file:///etc/passwd", "javascript:alert(1)", "($H)\\ICs\\a.pdf"] {
+            let e = fetch(bad, max, t).await.unwrap_err().to_string();
+            assert!(e.contains("http") || e.contains("Ungültige Adresse"), "{bad}: {e}");
+        }
+        let e = fetch(&srv.replace("http://", "http://user:pw@"), max, t).await.unwrap_err().to_string();
+        assert!(e.contains("Zugangsdaten"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn fetched_file_is_stored_with_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let actor = Actor::new("tester");
+        let (b, v1, _) = part_with_variants(&db, "NE555").await;
+        let srv = test_server().await;
+        let url = format!("{srv}/files/ne555.pdf");
+        let f = fetch(&url, MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        let id = add_fetched(&db, &actor, Owner::Part(b), f, None, Some("TI".into())).await.unwrap();
+        let r = get(&db, id).await.unwrap();
+        assert_eq!(r.text("art").as_deref(), Some("datei"), "a downloaded file counts as file");
+        assert_eq!(r.text("url"), Some(url.clone()));
+        assert_eq!(r.text("mime").as_deref(), Some("application/pdf"));
+        assert_eq!(r.text("sha256").unwrap(), sha256_hex(PDF));
+        assert_eq!((r.text("bezeichnung").as_deref(), r.text("info").as_deref()), (Some("ne555"), Some("TI")));
+        assert_eq!(r.int("groesse"), Some(PDF.len() as i64));
+        assert_eq!(get_file(&db, id).await.unwrap().bytes, PDF);
+        // the same file again (also by another address) is refused
+        let again = fetch(&format!("{srv}/r1"), MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        let e = add_fetched(&db, &actor, Owner::Part(b), again, None, None).await.unwrap_err().to_string();
+        assert!(e.contains("schon als Datenblatt hinterlegt"), "{e}");
+
+        // search words from the part; the first hit that downloads as PDF wins
+        db.execute_raw(&format!("UPDATE bauteilvariante SET ArtikelNr = 'NE555P' WHERE ID = {v1}")).await.unwrap();
+        assert_eq!(search_query(&db, b).await.unwrap(), "NE555 NE555P datasheet pdf");
+        let hit = |u: String| crate::websearch::Hit { pdf: crate::websearch::is_pdf_url(&u), url: u, title: String::new(), content: String::new() };
+        let hits = vec![hit(format!("{srv}/blocked")), hit(format!("{srv}/blob.bin")), hit(format!("{srv}/download"))];
+        let (f, skipped) = find_pdf(&hits, MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        assert_eq!(f.url, format!("{srv}/download"));
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped[0].1.contains("Webseite"), "{skipped:?}");
+        let e = find_pdf(&hits[..2], MAX_BYTES, FETCH_TIMEOUT).await.unwrap_err().to_string();
+        assert!(e.contains("Kein herunterladbares PDF"), "{e}");
+        assert!(find_pdf(&[], MAX_BYTES, FETCH_TIMEOUT).await.unwrap_err().to_string().contains("keine Treffer"));
     }
 
     #[tokio::test]

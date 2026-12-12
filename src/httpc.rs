@@ -98,43 +98,168 @@ impl Opts<'_> {
     }
 }
 
+/// Connects to `t` and sends `req`; the connection task is pushed to `conns`
+/// so the caller can end it (a timeout must not leave it running).
+async fn send(t: &Target, req: hyper::Request<Full<Bytes>>, ca: Option<&Path>, conns: &mut Vec<tokio::task::JoinHandle<()>>) -> Result<hyper::Response<hyper::body::Incoming>> {
+    let tcp = tokio::net::TcpStream::connect((t.host.as_str(), t.port)).await.with_context(|| format!("{}:{} nicht erreichbar", t.host, t.port))?;
+    if t.tls {
+        let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|_| anyhow!("Ungültiger Hostname: {}", t.host))?;
+        let stream = tokio_rustls::TlsConnector::from(tls_config(ca)?).connect(name, tcp).await.with_context(|| format!("TLS mit {} fehlgeschlagen", t.host))?;
+        let (mut send, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        conns.push(tokio::spawn(async move { let _ = conn.await; }));
+        Ok(send.send_request(req).await?)
+    } else {
+        let (mut send, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp)).await?;
+        conns.push(tokio::spawn(async move { let _ = conn.await; }));
+        Ok(send.send_request(req).await?)
+    }
+}
+
+/// A request to `t` with Host and our neutral User-Agent (no cookies, no credentials).
+fn builder(t: &Target, method: &str) -> hyper::http::request::Builder {
+    let host = if t.host.contains(':') { format!("[{}]", t.host) } else { t.host.clone() };
+    let host_header = if (t.tls && t.port == 443) || (!t.tls && t.port == 80) { host } else { format!("{host}:{}", t.port) };
+    hyper::Request::builder().method(method).uri(&t.path).header("host", host_header).header("user-agent", USER_AGENT)
+}
+
+/// The User-Agent of all outbound requests.
+pub const USER_AGENT: &str = concat!("ElageR/", env!("CARGO_PKG_VERSION"));
+
 /// One request; returns status and body.
 pub async fn request(method: &str, url: &str, headers: &[(&str, String)], body: Option<Vec<u8>>, o: Opts<'_>) -> Result<(u16, Bytes)> {
     let t = parse(url)?;
     let timeout = o.timeout;
     // the connection task is ended with the request (a timeout must not leave the
     // remote side generating for nobody)
-    let mut conn_task: Option<tokio::task::JoinHandle<()>> = None;
-    let conn_slot = &mut conn_task;
+    let mut conns = Vec::new();
+    let conns_slot = &mut conns;
     let fut = async {
-        let tcp = tokio::net::TcpStream::connect((t.host.as_str(), t.port)).await.with_context(|| format!("{}:{} nicht erreichbar", t.host, t.port))?;
-        let host = if t.host.contains(':') { format!("[{}]", t.host) } else { t.host.clone() };
-        let host_header = if (t.tls && t.port == 443) || (!t.tls && t.port == 80) { host } else { format!("{host}:{}", t.port) };
-        let mut req = hyper::Request::builder().method(method).uri(&t.path).header("host", host_header).header("user-agent", concat!("ElageR/", env!("CARGO_PKG_VERSION")));
+        let mut req = builder(&t, method);
         for (k, v) in headers {
             req = req.header(*k, v.as_str());
         }
         let req = req.body(Full::new(Bytes::from(body.unwrap_or_default())))?;
-        let resp = if t.tls {
-            let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|_| anyhow!("Ungültiger Hostname: {}", t.host))?;
-            let stream = tokio_rustls::TlsConnector::from(tls_config(o.ca)?).connect(name, tcp).await.with_context(|| format!("TLS mit {} fehlgeschlagen", t.host))?;
-            let (mut send, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
-            *conn_slot = Some(tokio::spawn(async move { let _ = conn.await; }));
-            send.send_request(req).await?
-        } else {
-            let (mut send, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp)).await?;
-            *conn_slot = Some(tokio::spawn(async move { let _ = conn.await; }));
-            send.send_request(req).await?
-        };
+        let resp = send(&t, req, o.ca, conns_slot).await?;
         let status = resp.status().as_u16();
         let bytes = Limited::new(resp.into_body(), MAX_BODY).collect().await.map_err(|e| anyhow!("Antwort nicht lesbar: {e}"))?.to_bytes();
         Ok::<_, anyhow::Error>((status, bytes))
     };
     let r = tokio::time::timeout(timeout, fut).await;
-    if let Some(c) = conn_task {
+    for c in conns {
         c.abort();
     }
     r.map_err(|_| anyhow!("Keine Antwort von {} nach {} s", t.host, timeout.as_secs()))?
+}
+
+/// Most redirects a download follows.
+pub const MAX_REDIRECTS: usize = 5;
+
+/// A file fetched with [`download`].
+#[derive(Debug)]
+pub struct Download {
+    /// the address the file finally came from (after redirects)
+    pub url: String,
+    /// `Content-Type` as sent (lower case, without parameters)
+    pub content_type: Option<String>,
+    /// `Content-Disposition` as sent
+    pub disposition: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// The answer of a download is larger than allowed (aborted while streaming).
+#[derive(Debug)]
+pub struct TooLarge {
+    pub max: usize,
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Die Datei ist zu groß (höchstens {} MB) – Download abgebrochen", self.max >> 20)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
+/// Normalises a download address: http(s) only, no credentials, no fragment;
+/// spaces and non-ASCII characters percent-encoded.
+pub fn download_url(raw: &str) -> Result<url::Url> {
+    let raw = raw.trim();
+    let mut u = url::Url::parse(raw).map_err(|_| anyhow!("Ungültige Adresse: {raw}"))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        bail!("Nur http- und https-Adressen können heruntergeladen werden (nicht „{}:“)", u.scheme());
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        bail!("Adressen mit Zugangsdaten werden nicht heruntergeladen (keine Weitergabe von Benutzer/Passwort)");
+    }
+    if u.host_str().is_none_or(str::is_empty) {
+        bail!("Ungültige Adresse (kein Rechner): {raw}");
+    }
+    u.set_fragment(None);
+    Ok(u)
+}
+
+/// GET of a file: http or https only, at most [`MAX_REDIRECTS`] redirects (each
+/// checked like the first address), `o.timeout` for the whole download, at most
+/// `max` bytes (a larger `Content-Length` is refused at once, a body growing
+/// past it is aborted while streaming: [`TooLarge`]). Sends no cookies and no
+/// credentials, only our User-Agent. Answers other than 2xx are errors.
+pub async fn download(url: &str, max: usize, o: Opts<'_>) -> Result<Download> {
+    let mut u = download_url(url)?;
+    let host = u.host_str().unwrap_or_default().to_string();
+    let timeout = o.timeout;
+    let mut conns = Vec::new();
+    let conns_slot = &mut conns;
+    let fut = async {
+        let mut hops = 0;
+        loop {
+            let t = parse(u.as_str())?;
+            let req = builder(&t, "GET").header("accept", "application/pdf, */*;q=0.8").body(Full::new(Bytes::new()))?;
+            let resp = send(&t, req, o.ca, conns_slot).await?;
+            let status = resp.status();
+            if status.is_redirection() && status != hyper::StatusCode::NOT_MODIFIED {
+                let loc = resp
+                    .headers()
+                    .get(hyper::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| anyhow!("Weiterleitung (HTTP {}) ohne Ziel", status.as_u16()))?;
+                hops += 1;
+                if hops > MAX_REDIRECTS {
+                    bail!("Zu viele Weiterleitungen (mehr als {MAX_REDIRECTS})");
+                }
+                let next = u.join(loc).map_err(|_| anyhow!("Ungültiges Weiterleitungsziel: {loc}"))?;
+                u = download_url(next.as_str())?;
+                continue;
+            }
+            if !status.is_success() {
+                bail!("Die Adresse antwortet mit HTTP {}", status.as_u16());
+            }
+            let header = |h: hyper::header::HeaderName| resp.headers().get(h).and_then(|v| v.to_str().ok()).map(str::to_string);
+            let content_type = header(hyper::header::CONTENT_TYPE).map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+            let disposition = header(hyper::header::CONTENT_DISPOSITION);
+            if let Some(len) = header(hyper::header::CONTENT_LENGTH).and_then(|l| l.trim().parse::<u64>().ok()) {
+                if len > max as u64 {
+                    return Err(TooLarge { max }.into());
+                }
+            }
+            let mut body = resp.into_body();
+            let mut bytes = Vec::new();
+            while let Some(frame) = body.frame().await {
+                let frame = frame.map_err(|e| anyhow!("Download abgebrochen: {e}"))?;
+                if let Ok(data) = frame.into_data() {
+                    if bytes.len() + data.len() > max {
+                        return Err(TooLarge { max }.into());
+                    }
+                    bytes.extend_from_slice(&data);
+                }
+            }
+            return Ok::<_, anyhow::Error>(Download { url: u.to_string(), content_type, disposition, bytes });
+        }
+    };
+    let r = tokio::time::timeout(timeout, fut).await;
+    for c in conns {
+        c.abort();
+    }
+    r.map_err(|_| anyhow!("Download von {host} nach {} s abgebrochen (Zeitlimit)", timeout.as_secs()))?
 }
 
 /// The server's error text of a failed request: `error.message`, else the start of the body.
