@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – QR-Codes aus dem Kamerabild lesen: MCP-Werkzeug `camera_read_code` (PR `feat/camera-qr`)
+
+- **Neues MCP-Werkzeug `camera_read_code`:** Liest QR-Codes, Data Matrix, PDF417 und Barcodes im aktuellen Kamerabild des Arbeitsplatzes auf dem Server (rein in Rust, ohne zbar o. Ä.), etwa das Etikett einer LCSC-Tüte beim Einsortieren. Läuft das Livebild (`/api/camera/stream`), nimmt es sofort dessen neuestes Bild, ohne den Reiter um einen Schnappschuss zu bitten; sonst holt es ein Bild wie `camera_snapshot` (PNG, festgehaltene Bilder zuerst, `live: true` erzwingt ein aktuelles). Antwort je Code: Format, Rohtext, Kamera, Bedeutung (Lieferant, Bestellnummer, Hersteller-Teilenummer, Menge, Auftrag …) und bei LCSC-Etiketten alle Felder wie geschrieben (`pc`, `pm`, `qty`, `on`, `pbn`, `mc`, `cc`, `pdi`, `hp`, `wc`). Findet es nichts, sagt es das mit dem Hinweis, scharf zu stellen, näher heranzugehen und den Filter „SW, Kanten“ auszuschalten. Nur lesend: es legt keine Teile an und bucht nichts.
+- **Gründlicheres Lesen:** Findet der normale Durchgang nichts, probiert der Server eine Leiter vorverarbeiteter Bilder (Ruhezone um das Bild für Codes am Bildrand, Kontrast strecken, leicht weichzeichnen, verdoppeln, mehrere Schwellwerte). Damit liest er auch das unscharfe Mikroskopbild eines LCSC-Etiketts mit eingeschaltetem Kantenfilter. Der Knopf „Code lesen“ im Kamerafenster nutzt die Leiter (`POST /api/scan?thorough=1`), das Dauerlesen bleibt beim schnellen Durchgang.
+- `/api/scan` nimmt jetzt auch JPEG an (Graustufen direkt beim Entpacken, Crate `zune-jpeg`).
+- **`camera_snapshot` während des Livebilds:** Liefert der Reiter keinen Schnappschuss (z. B. „Die Oberfläche #N nimmt gerade schon Bilder auf“), kommt das neueste Bild des laufenden Livebilds zurück (`source: "stream"`, kleiner, ohne festgehaltene Bilder) statt eines Fehlers.
+- Tests mit zwei echten Mikroskopbildern eines LCSC-Etiketts (`tests/fixtures/qr/`), dem Zerlegen der LCSC-Felder, den Bildoperationen der Leiter, den Livebildern des Hubs und dem Werkzeug über ein laufendes Livebild.
+
 ### 2026-12-12 – VS-Code-Erweiterung „ElageR Kamera“: Livebild neben dem Claude-Chat (PR `feat/vscode-kamera`)
 
 - **Neue Erweiterung im Ordner `vscode-extension/`:** Eine eigene Ansicht „ElageR Kamera“ (Symbol in der Aktivitätsleiste) zeigt das Livebild der ElageR-Kameras; sie lässt sich in die sekundäre Seitenleiste neben den Claude-Chat ziehen. Befehl „ElageR Kamera: Öffnen“. Bauen mit `npx --yes @vscode/vsce package --skip-license`, installieren mit `code --install-extension elager-kamera-<version>.vsix` (README im Ordner).

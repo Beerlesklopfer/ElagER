@@ -93,6 +93,8 @@ pub const STREAM_WIDTH_ONE: u32 = 800;
 pub const STREAM_WIDTH_ALL: u32 = 1280;
 /// How often a streaming tab hears its lease again (it stops after ~10 s without).
 pub const STREAM_LEASE_EVERY: Duration = Duration::from_secs(3);
+/// A live frame older than this is not served in place of a snapshot ([`UiHub::live_frames`]).
+pub const LIVE_FRAME_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// Which picture of a tab a live stream shows: all cameras combined, or one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +139,15 @@ impl StreamCam {
             StreamCam::One(_) => STREAM_WIDTH_ONE,
         }
     }
+}
+
+/// The latest frame of a running live stream (see [`UiHub::live_frames`]).
+#[derive(Debug, Clone)]
+pub struct LiveFrame {
+    pub cam: StreamCam,
+    /// Name of what the frame shows: the camera, or all cameras joined with " | ".
+    pub name: String,
+    pub jpeg: Bytes,
 }
 
 /// One live stream of a tab.
@@ -370,6 +381,46 @@ impl UiHub {
         };
         drop(g);
         Ok(StreamViewer { hub: self.clone(), client, cam, cameras, rx, stream })
+    }
+
+    /// The latest frames of the running live streams of `user`'s camera tab (`target`, by
+    /// default the one used last with a camera on, as for a snapshot): the tab's id, its
+    /// camera names and the frames not older than [`LIVE_FRAME_MAX_AGE`], single cameras
+    /// first. While a tab streams, these are served instead of asking it for a snapshot,
+    /// which would compete with the stream. None: no such tab or no fresh frame; the
+    /// caller falls back to a snapshot (and its error messages).
+    pub fn live_frames(&self, target: Option<u64>, user: &str, cam: Option<StreamCam>) -> Option<(u64, Vec<String>, Vec<LiveFrame>)> {
+        let g = self.lock();
+        let client = match target {
+            Some(t) => t,
+            None => g.clients.iter().filter(|(_, c)| c.user.eq_ignore_ascii_case(user) && has_camera(&c.state)).max_by_key(|(_, c)| rank(c)).map(|(id, _)| *id)?,
+        };
+        let c = g.clients.get(&client).filter(|c| c.user.eq_ignore_ascii_case(user) && has_camera(&c.state))?;
+        let cameras: Vec<String> = c.state.get("cameras").and_then(J::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut frames: Vec<LiveFrame> = g
+            .streams
+            .iter()
+            .filter(|((cl, k), s)| *cl == client && cam.is_none_or(|want| want == *k) && s.last.is_some_and(|t| t.elapsed() <= LIVE_FRAME_MAX_AGE))
+            .filter_map(|((_, k), s)| {
+                let jpeg = s.tx.borrow().clone()?;
+                let name = match k {
+                    StreamCam::All => cameras.join(" | "),
+                    StreamCam::One(i) => cameras.get(*i as usize).cloned().unwrap_or_default(),
+                };
+                Some(LiveFrame { cam: *k, name, jpeg })
+            })
+            .collect();
+        frames.sort_by_key(|f| match f.cam {
+            StreamCam::One(i) => i as u16,
+            StreamCam::All => u16::MAX,
+        });
+        (!frames.is_empty()).then_some((client, cameras, frames))
+    }
+
+    /// Marks a snapshot of tab `client` as pending (tests: the tab does not deliver one now).
+    #[cfg(test)]
+    pub fn lock_frames_for_test(&self, client: u64) {
+        self.lock().frames.insert(u64::MAX, (client, String::new(), Vec::new()));
     }
 
     /// Renews the leases of tab `client`'s live streams (called regularly by its loop).
@@ -988,6 +1039,36 @@ mod tests {
     /// The gap check would drop frames sent back to back in a test.
     fn forget_gap(hub: &UiHub) {
         hub.lock().streams.values_mut().for_each(|s| s.last = None);
+    }
+
+    /// The latest live frames of a user's own camera tab, fresh ones only, single cameras first.
+    #[test]
+    fn live_frames_of_own_streaming_tab() {
+        let hub = std::sync::Arc::new(UiHub::default());
+        let (cam, _rx) = hub.register("anna", json!({"cameras": ["Mikroskop", "Übersicht"], "visible": true})).unwrap();
+        let (bert, _rx_b) = hub.register("bert", json!({"cameras": ["Cam"]})).unwrap();
+        assert!(hub.live_frames(None, "anna", None).is_none(), "no stream running");
+        let all = hub.watch_stream(Some(cam), "anna", StreamCam::All).unwrap();
+        assert!(hub.live_frames(None, "anna", None).is_none(), "stream without a frame yet");
+        let one = hub.watch_stream(Some(cam), "anna", StreamCam::One(0)).unwrap();
+        hub.stream_frame(cam, frame(StreamCam::All, 1)).unwrap();
+        hub.stream_frame(cam, frame(StreamCam::One(0), 2)).unwrap();
+        let (client, cameras, frames) = hub.live_frames(None, "ANNA", None).unwrap();
+        assert_eq!((client, cameras.len()), (cam, 2));
+        let got: Vec<(StreamCam, &str, u8)> = frames.iter().map(|f| (f.cam, f.name.as_str(), f.jpeg[4])).collect();
+        assert_eq!(got, [(StreamCam::One(0), "Mikroskop", 2), (StreamCam::All, "Mikroskop | Übersicht", 1)]);
+        // one camera asked for, an unknown or foreign tab, another user: nothing
+        let (_, _, frames) = hub.live_frames(Some(cam), "anna", Some(StreamCam::All)).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert!(hub.live_frames(Some(cam), "anna", Some(StreamCam::One(1))).is_none());
+        assert!(hub.live_frames(Some(cam), "bert", None).is_none(), "pictures only of own tabs");
+        assert!(hub.live_frames(Some(99), "anna", None).is_none());
+        assert!(hub.live_frames(None, "bert", None).is_none(), "bert's tab does not stream");
+        drop(bert);
+        // stale frames are not served
+        hub.lock().streams.values_mut().for_each(|s| s.last = Instant::now().checked_sub(LIVE_FRAME_MAX_AGE * 2));
+        assert!(hub.live_frames(None, "anna", None).is_none());
+        drop((all, one));
     }
 
     #[test]

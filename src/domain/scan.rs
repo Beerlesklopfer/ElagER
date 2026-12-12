@@ -79,6 +79,82 @@ impl Gray {
         let px = self.px.iter().map(|&p| ((p as f32 - lo as f32) * scale).clamp(0.0, 255.0) as u8).collect();
         Some(Gray { w: self.w, h: self.h, px })
     }
+
+    /// Grey value below which the share `q` (0…1) of the pixels lies.
+    fn percentile(&self, q: f32) -> u8 {
+        let mut hist = [0usize; 256];
+        for &p in &self.px {
+            hist[p as usize] += 1;
+        }
+        let want = (self.px.len() as f32 * q) as usize;
+        let mut acc = 0;
+        for (v, n) in hist.iter().enumerate() {
+            acc += n;
+            if acc > want {
+                return v as u8;
+            }
+        }
+        255
+    }
+
+    /// The picture with a border of `pad` pixels of `value` around it: the quiet zone a
+    /// code touching the image edge lacks.
+    fn padded(&self, pad: u32, value: u8) -> Gray {
+        let (w, h) = (self.w + 2 * pad, self.h + 2 * pad);
+        let mut px = vec![value; (w * h) as usize];
+        for y in 0..self.h as usize {
+            let dst = (y + pad as usize) * w as usize + pad as usize;
+            px[dst..dst + self.w as usize].copy_from_slice(&self.px[y * self.w as usize..(y + 1) * self.w as usize]);
+        }
+        Gray { w, h, px }
+    }
+
+    /// Doubled in both directions (bilinear): small modules of a blurry code get more pixels.
+    fn doubled(&self) -> Gray {
+        let (sw, sh) = (self.w as usize, self.h as usize);
+        let (w, h) = (sw * 2, sh * 2);
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            // source position of the pixel centre
+            let fy = ((y as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (sh - 1) as f32);
+            let (y0, ty) = (fy as usize, fy.fract());
+            let y1 = (y0 + 1).min(sh - 1);
+            for x in 0..w {
+                let fx = ((x as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (sw - 1) as f32);
+                let (x0, tx) = (fx as usize, fx.fract());
+                let x1 = (x0 + 1).min(sw - 1);
+                let p = |xx: usize, yy: usize| self.px[yy * sw + xx] as f32;
+                let top = p(x0, y0) * (1.0 - tx) + p(x1, y0) * tx;
+                let bottom = p(x0, y1) * (1.0 - tx) + p(x1, y1) * tx;
+                px.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+            }
+        }
+        Gray { w: w as u32, h: h as u32, px }
+    }
+
+    /// 3×3 box blur: takes the edge off sensor noise and JPEG blocks.
+    fn blurred(&self) -> Gray {
+        let (w, h) = (self.w as usize, self.h as usize);
+        let mut px = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (mut sum, mut n) = (0u32, 0u32);
+                for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                    for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                        sum += self.px[yy * w + xx] as u32;
+                        n += 1;
+                    }
+                }
+                px[y * w + x] = (sum / n) as u8;
+            }
+        }
+        Gray { w: self.w, h: self.h, px }
+    }
+
+    /// Black and white at `level`: brighter pixels white, the others black.
+    fn thresholded(&self, level: u8) -> Gray {
+        Gray { w: self.w, h: self.h, px: self.px.iter().map(|&p| if p > level { 255 } else { 0 }).collect() }
+    }
 }
 
 /// Reads the picture: PNG (any colour type) or binary PGM (`P5`, what the camera window
@@ -89,10 +165,30 @@ pub fn load_image(bytes: &[u8]) -> Result<Gray> {
     } else if bytes.starts_with(b"P5") {
         pgm_gray(bytes)
     } else if bytes.starts_with(&[0xff, 0xd8]) {
-        Err(invalid("JPEG wird zum Code-Lesen nicht unterstützt, bitte PNG oder PGM schicken"))
+        jpeg_gray(bytes)
     } else {
-        Err(invalid("Unbekanntes Bildformat (erwartet PNG oder PGM)"))
+        Err(invalid("Unbekanntes Bildformat (erwartet PNG, JPEG oder PGM)"))
     }
+}
+
+/// Reads a JPEG (live stream frames, camera snapshots) straight into grey (luma only).
+fn jpeg_gray(bytes: &[u8]) -> Result<Gray> {
+    use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let unreadable = |e: zune_jpeg::errors::DecodeErrors| invalid(format!("JPEG nicht lesbar: {e}"));
+    let opts = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::Luma)
+        .set_max_width(MAX_SIDE as usize)
+        .set_max_height(MAX_SIDE as usize);
+    let mut dec = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
+    dec.decode_headers().map_err(unreadable)?;
+    let info = dec.info().ok_or_else(|| invalid("JPEG nicht lesbar"))?;
+    let (w, h) = (info.width as u32, info.height as u32);
+    check_size(w, h)?;
+    let px = dec.decode().map_err(unreadable)?;
+    if px.len() != w as usize * h as usize {
+        return Err(invalid("JPEG unvollständig"));
+    }
+    Ok(Gray { w, h, px })
 }
 
 fn check_size(w: u32, h: u32) -> Result<()> {
@@ -242,6 +338,52 @@ pub fn decode(g: &Gray) -> Vec<Code> {
     codes
 }
 
+/// Pictures up to this long side are doubled before thresholding in [`decode_thorough`].
+const DOUBLE_UP_TO: u32 = 1200;
+/// Global thresholds tried by [`decode_thorough`], in tenths of the grey range (60 % first:
+/// what read a blurry microscope frame of an LCSC label).
+const THRESHOLDS: [u8; 5] = [6, 5, 7, 4, 8];
+
+/// Like [`decode`], and when that finds nothing a ladder of preprocessed pictures, each
+/// tried until one reads: quiet zone added around the picture (a code touching the image
+/// edge), stretched contrast, slight blur, doubled size, global thresholds. For a single
+/// frame read on request (MCP `camera_read_code`, the button in the camera window): it
+/// costs several decoder runs when the picture holds no code.
+pub fn decode_thorough(g: &Gray) -> Vec<Code> {
+    let codes = decode(g);
+    if !codes.is_empty() {
+        return codes;
+    }
+    let mut g = Cow::Borrowed(g);
+    while g.w.max(g.h) > WORK_SIDE {
+        g = Cow::Owned(g.half());
+    }
+    let pad = (g.w.min(g.h) / 10).clamp(16, 120);
+    let s = g.stretched().unwrap_or_else(|| g.as_ref().clone());
+    // the quiet zone in the colour of the paper around the code
+    let paper = s.percentile(0.95);
+    let codes = detect(&s.padded(pad, paper));
+    if !codes.is_empty() {
+        return codes;
+    }
+    let soft = s.blurred();
+    let codes = detect(&soft.padded(pad, paper));
+    if !codes.is_empty() {
+        return codes;
+    }
+    for base in [&s, &soft] {
+        let big = if base.w.max(base.h) <= DOUBLE_UP_TO { Cow::Owned(base.doubled()) } else { Cow::Borrowed(base) };
+        let pad = if matches!(big, Cow::Owned(_)) { pad * 2 } else { pad };
+        for t in THRESHOLDS {
+            let codes = detect(&big.thresholded((t as u32 * 255 / 10) as u8).padded(pad, 255));
+            if !codes.is_empty() {
+                return codes;
+            }
+        }
+    }
+    Vec::new()
+}
+
 // ---------------------------------------------------------------------------
 // What the codes are in the inventory
 // ---------------------------------------------------------------------------
@@ -300,10 +442,12 @@ pub static GATE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> = s
 /// Decodes the picture `bytes` and looks every code up (read only). `permit` limits the
 /// pictures decoded at the same time; it is held by the decoding thread, so a client that
 /// gives up does not free it while the CPU is still busy. The lookup runs without it.
-pub async fn scan(db: &Db, bytes: axum::body::Bytes, permit: tokio::sync::OwnedSemaphorePermit) -> Result<Vec<ScanHit>> {
+/// `thorough`: with the preprocessing ladder of [`decode_thorough`] (a single read on request).
+pub async fn scan(db: &Db, bytes: axum::body::Bytes, permit: tokio::sync::OwnedSemaphorePermit, thorough: bool) -> Result<Vec<ScanHit>> {
     let codes = tokio::task::spawn_blocking(move || -> Result<Vec<Code>> {
         let _permit = permit;
-        Ok(decode(&load_image(&bytes)?))
+        let g = load_image(&bytes)?;
+        Ok(if thorough { decode_thorough(&g) } else { decode(&g) })
     })
     .await??;
     let mut out = Vec::new();
@@ -634,6 +778,53 @@ mod tests {
         }
         let codes = decode(&Gray { w: c.h, h: c.w, px });
         assert_eq!(codes.first().map(|c| c.text.as_str()), Some("EL-V7"));
+    }
+
+    fn fixture(name: &str) -> Gray {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qr").join(name);
+        load_image(&std::fs::read(p).unwrap()).unwrap()
+    }
+
+    const LCSC_WS2812S: &str = "{pbn:PICK2506210121,on:WM2506210141,pc:C114584,pm:WS2812S,qty:10,mc:,cc:1,pdi:163352065,hp:null,wc:ZH}";
+
+    fn texts(codes: &[Code]) -> Vec<&str> {
+        codes.iter().map(|c| c.text.as_str()).collect()
+    }
+
+    /// A blurry USB microscope frame (800 × 600 JPEG, warm tint) of an LCSC bag label, the
+    /// QR code touching the bottom edge (no quiet zone).
+    #[test]
+    fn reads_lcsc_label_from_microscope_frame() {
+        let g = fixture("qr-lcsc-ws2812s.jpg");
+        assert_eq!((g.w, g.h), (800, 600));
+        let codes = decode_thorough(&g);
+        assert_eq!(texts(&codes), [LCSC_WS2812S]);
+        assert_eq!(codes[0].format, "qrcode");
+    }
+
+    /// The same label with the GUI's edge filter on ("SW, Kanten"): the plain pass reads
+    /// nothing, the ladder (doubled, thresholded, quiet zone) does.
+    #[test]
+    fn reads_edge_filtered_frame_through_the_ladder() {
+        let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
+        assert!(decode(&g).is_empty());
+        assert_eq!(texts(&decode_thorough(&g)), [LCSC_WS2812S]);
+    }
+
+    /// The ladder's picture operations keep sizes and values where they belong.
+    #[test]
+    fn ladder_operations() {
+        let g = Gray { w: 2, h: 2, px: vec![0, 100, 200, 255] };
+        let p = g.padded(1, 9);
+        assert_eq!((p.w, p.h), (4, 4));
+        assert_eq!(p.px, [9, 9, 9, 9, 9, 0, 100, 9, 9, 200, 255, 9, 9, 9, 9, 9]);
+        let d = g.doubled();
+        assert_eq!((d.w, d.h, d.px[0], d.px[15]), (4, 4, 0, 255));
+        assert_eq!(g.thresholded(150).px, [0, 0, 255, 255]);
+        assert_eq!(g.blurred().px, [138; 4]);
+        assert_eq!(g.percentile(0.5), 200);
+        // nothing to read in an empty picture: no false code
+        assert!(decode_thorough(&Gray { w: 64, h: 48, px: vec![128; 64 * 48] }).is_empty());
     }
 
     #[test]

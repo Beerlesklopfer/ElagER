@@ -538,7 +538,7 @@ export default {
   'scan.now': "Leer ahora",
   'scan.now_key': "Leer ahora el código de la imagen (espacio)",
   'scan.reading': "Leyendo …",
-  'scan.empty': "Ningún código en la imagen.",
+  'scan.empty': "Ningún código en la imagen – enfoque y acerque el código al centro.",
   'scan.hint': "Lee los códigos de las etiquetas (QR, Data Matrix, código de barras) de la cámara mostrada en grande. Teclas: 1 vista general, 2 microscopio, espacio lee.",
   'scan.no_camera': "Ninguna cámara encendida",
   'scan.kanban': "Tarjeta Kanban",
