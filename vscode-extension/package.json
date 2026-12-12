@@ -1,0 +1,92 @@
+{
+  "name": "elager-kamera",
+  "displayName": "ElageR Kamera",
+  "description": "Livebild der ElageR-Kameras in VS Code, z. B. neben dem Claude-Chat; hängt das aktuelle Bild an den Chat an.",
+  "version": "0.1.0",
+  "publisher": "bernau",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Beerlesklopfer/ElageR.git",
+    "directory": "vscode-extension"
+  },
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "elagerKamera",
+          "title": "ElageR Kamera",
+          "icon": "media/kamera.svg"
+        }
+      ]
+    },
+    "views": {
+      "elagerKamera": [
+        {
+          "type": "webview",
+          "id": "elagerKamera.view",
+          "name": "ElageR Kamera",
+          "icon": "media/kamera.svg"
+        }
+      ]
+    },
+    "commands": [
+      { "command": "elagerKamera.open", "title": "Öffnen", "category": "ElageR Kamera" },
+      { "command": "elagerKamera.attach", "title": "Bild an Claude anhängen", "category": "ElageR Kamera" },
+      { "command": "elagerKamera.setToken", "title": "Token eintragen", "category": "ElageR Kamera" },
+      { "command": "elagerKamera.clearToken", "title": "Token löschen", "category": "ElageR Kamera" }
+    ],
+    "keybindings": [
+      {
+        "command": "elagerKamera.attach",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k",
+        "when": "!terminalFocus"
+      }
+    ],
+    "configuration": {
+      "title": "ElageR Kamera",
+      "properties": {
+        "elagerKamera.url": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Adresse des ElageR-Servers, z. B. `https://elager.local` (ohne `/camera`). Das Token wird nicht hier gespeichert, sondern mit dem Befehl **ElageR Kamera: Token eintragen**."
+        },
+        "elagerKamera.camera": {
+          "type": "string",
+          "default": "all",
+          "markdownDescription": "Kamera beim Start: `all` (alle Kameras als ein Bild) oder die Nummer einer Kamera ab 0 (`0` bis `3`)."
+        },
+        "elagerKamera.client": {
+          "type": ["number", "null"],
+          "default": null,
+          "markdownDescription": "Fester Arbeitsplatz (`client_id` des ElageR-Reiters). Leer: der Arbeitsplatz mit den meisten Kameras."
+        },
+        "elagerKamera.maxFps": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 30,
+          "description": "Höchstens so viele Bilder pro Sekunde in der Ansicht."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "check": "tsc --noEmit -p .",
+    "package": "vsce package --skip-license --out elager-kamera-0.1.0.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "~1.146.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# only extension.js, lib/, media/, package.json and README go into the .vsix
+test/**
+node_modules/**
+tsconfig.json
+package-lock.json
+*.vsix
