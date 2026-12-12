@@ -19,7 +19,7 @@ code --install-extension elager-kamera-0.1.0.vsix
 
 ## Bedienung
 
-- **KI fragen** (Hauptknopf) bzw. Befehl **„ElageR Kamera: Bild an Claude anhängen“** (Strg+Alt+K, auf dem Mac Cmd+Alt+K): holt das Bild der gezeigten Kamera als PNG (bis 1600 px breit) über `camera_snapshot`, legt es im Speicher der Erweiterung ab (`snapshots/<Kamera>_<HH-MM-SS>.png`, die letzten 20 bleiben) und hängt es an den Claude-Chat an. Bei „Alle Kameras“ kommt je Kamera ein Bild. Ist ein Bild festgehalten, geht das festgehaltene an Claude. Ohne Claude Code nennt eine Meldung den Pfad der Datei.
+- **KI fragen** (Hauptknopf) bzw. Befehl **„ElageR Kamera: Bild an Claude anhängen“** (Strg+Alt+K, auf dem Mac Cmd+Alt+K): holt das Bild der gezeigten Kamera als PNG (bis 1600 px breit) über `camera_snapshot`, legt es im Speicher der Erweiterung ab (`snapshots/<Kamera>_<HH-MM-SS>.png`, die letzten 20 bleiben) und hängt es als `file:`-Pfad an den Claude-Chat an. Bei „Alle Kameras“ kommt je Kamera ein Bild. Ist ein Bild festgehalten, geht das festgehaltene an Claude. Ohne Claude Code, oder wenn Claude Code den Pfad nicht annehmen würde (z. B. `#` oder `"` im Pfad), nennt eine Meldung den Pfad mit Knopf „Bild öffnen“.
 - **Snapshot / Freigeben:** hält das Bild an der Werkbank fest wie der Snapshot-Knopf in ElageR (`camera_hold`) und zeigt es, bis es freigegeben wird.
 - **Arbeitsplatz** (Liste, wenn mehrere ElageR-Reiter eine Kamera haben) und **Alle Kameras** / je Kamera ein Knopf. Standard ist der Arbeitsplatz mit den meisten Kameras.
 - Status unten: verbunden / getrennt: Grund / Token fehlt / Adresse fehlt / 401 Token abgelehnt. Das Livebild verbindet sich von selbst neu.

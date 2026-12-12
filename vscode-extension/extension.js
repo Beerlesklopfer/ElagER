@@ -13,6 +13,7 @@ const { StreamGroup, socketPathFor, privateSocketDir } = require('./lib/single')
 const { fetchTabs, defaultTab, mcpCall, imagesOf, runStream, HttpError } = require('./lib/elager');
 const { viewHtml } = require('./lib/view');
 const { safeName } = require('./lib/names');
+const { mentionUri, mentionProblem, isPicture, staleFiles } = require('./lib/attach');
 
 const VIEW_ID = 'elagerKamera.view';
 const SECRET_KEY = 'elagerKamera.token';
@@ -434,29 +435,28 @@ class KameraView {
  * Button "KI fragen" / command "Bild an Claude anhängen": the picture of the camera shown
  * (one PNG per camera for "Alle Kameras") into files, then attached to the Claude Code
  * chat input (claude-vscode.addToChat) as mentions (@file), all in one call.
+ * claude-vscode.addToChat refuses paths it cannot mention without throwing, so they are
+ * handed over as file: URIs and checked beforehand (see lib/attach.js).
  * @param {KameraView} kv
  */
 async function askAi(kv) {
   const cfg = config();
   const token = await kv.token();
   if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
-  const files = await kv.withBusy('Bild für die KI …', async () => {
+  const commands = await vscode.commands.getCommands(true);
+  const claude = commands.includes('claude-vscode.addToChat');
+  const saved = await kv.withBusy('Bild für die KI …', async () => {
     const content = await mcpCall(cfg.url, token, 'camera_snapshot', { format: 'png', live: !kv.held, max_width: 1600, ...kv.target(), ...kv.cameraArg() });
     const images = imagesOf(content);
     if (!images.length) throw new HttpError(0, 'Kein Bild erhalten');
     return saveSnapshots(kv.context.globalStorageUri, images, pictureNames(kv, content, images.length));
   });
-  if (!files?.length) return;
-  const commands = await vscode.commands.getCommands(true);
-  if (!commands.includes('claude-vscode.addToChat')) {
-    const open = 'Bild öffnen';
-    const pick = await vscode.window.showInformationMessage(
-      `Claude Code ist nicht installiert. Kamerabild gespeichert unter: ${files.map((f) => f.fsPath).join(', ')}`,
-      open,
-    );
-    if (pick === open) void vscode.commands.executeCommand('vscode.open', files[0]);
-    return;
-  }
+  if (!saved?.length) return;
+  const files = saved.map((f) => mentionUri(f, vscode.Uri.file));
+  const paths = files.map((f) => f.fsPath).join(', ');
+  if (!claude) return void offerOpen(`Claude Code ist nicht installiert. Kamerabild gespeichert unter: ${paths}`, files[0]);
+  const problem = files.map(mentionProblem).find((p) => p);
+  if (problem) return void offerOpen(`Claude Code kann das Kamerabild nicht anhängen (${problem}). Gespeichert unter: ${paths}`, files[0]);
   try {
     await vscode.commands.executeCommand('claude-vscode.addToChat', files[0], files);
     if (commands.includes('claude-vscode.focus')) await vscode.commands.executeCommand('claude-vscode.focus');
@@ -466,6 +466,17 @@ async function askAi(kv) {
   } catch (e) {
     void vscode.window.showErrorMessage(`ElageR Kamera: Anhängen an den Claude-Chat fehlgeschlagen (${/** @type {Error} */ (e).message}). Bild: ${files[0].fsPath}`);
   }
+}
+
+/**
+ * Info message with the button "Bild öffnen" for the saved picture.
+ * @param {string} message
+ * @param {vscode.Uri} file
+ */
+async function offerOpen(message, file) {
+  const open = 'Bild öffnen';
+  const pick = await vscode.window.showInformationMessage(message, open);
+  if (pick === open) void vscode.commands.executeCommand('vscode.open', file);
 }
 
 /**
@@ -510,18 +521,19 @@ async function saveSnapshots(storage, images, names) {
     await vscode.workspace.fs.writeFile(uri, Buffer.from(img.data, 'base64'));
     out.push(uri);
   }
-  // keep the newest pictures (by modification time)
+  // keep the newest pictures (by modification time); the pictures are written, a failing
+  // listing only skips the cleanup
+  /** @type {Array<{ key: string, mtime: number, item: vscode.Uri }>} */
   const files = [];
-  for (const [name, type] of await vscode.workspace.fs.readDirectory(dir)) {
-    if (type !== vscode.FileType.File || !/\.(png|jpg)$/.test(name)) continue;
+  const entries = await vscode.workspace.fs.readDirectory(dir).then((e) => e, () => []);
+  for (const [name, type] of entries) {
+    if (type !== vscode.FileType.File || !isPicture(name)) continue;
     const uri = vscode.Uri.joinPath(dir, name);
     const st = await vscode.workspace.fs.stat(uri).then((s) => s, () => null);
-    if (st) files.push({ uri, mtime: st.mtime });
+    if (st) files.push({ key: uri.path, mtime: st.mtime, item: uri });
   }
-  files.sort((a, b) => b.mtime - a.mtime);
-  for (const f of files.slice(SNAPSHOTS_KEEP)) {
-    if (out.some((o) => o.path === f.uri.path)) continue;
-    await vscode.workspace.fs.delete(f.uri).then(undefined, () => undefined);
+  for (const uri of staleFiles(files, SNAPSHOTS_KEEP, out.map((o) => o.path))) {
+    await vscode.workspace.fs.delete(uri).then(undefined, () => undefined);
   }
   return out;
 }
