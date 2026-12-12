@@ -10,3 +10,5 @@ EleLa.ini
 /site/public
 /site/resources
 /site/.hugo_build.lock
+/vscode-extension/node_modules
+/vscode-extension/*.vsix
