@@ -16,8 +16,9 @@
 //! of that very tab are accepted.
 //!
 //! Requests: a tab can ask the AI for something (camera popup: "what is this?").
-//! The AI is not pushed; it polls `take_asks` (MCP `ui_requests`), takes the
-//! requests of its own user and answers through the usual commands.
+//! The AI polls `take_asks` (MCP `ui_requests`), takes the requests of its own
+//! user and answers through the usual commands; `/mcp/events` tells it at once
+//! that a request is waiting (see [`UiHub::subscribe`]).
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};

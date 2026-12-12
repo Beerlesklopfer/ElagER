@@ -7,7 +7,7 @@ import { route, go, hasUnsaved } from './router.svelte.js';
 import { session } from './session.svelte.js';
 import { toast } from './toast.svelte.js';
 import { t } from './i18n.svelte.js';
-import { cameraNames, takePictures, held, heldPictures, holdPictures, releasePictures, isHolding } from './camera.svelte.js';
+import { cameraNames, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
 
 export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false });
 /** the last request to the AI from this tab: {id, state: queued|taken|expired|error, error} */
@@ -151,7 +151,11 @@ async function exec(cmd, a, id) {
         releasePictures();
         return { held: false };
       }
-      await holdPictures(false);
+      // pictures already frozen (also for a question) stay; fresh: new ones instead
+      if (a.fresh === true) releasePictures();
+      if (!(await keepPictures())) await holdPictures(false);
+      // let go in the meantime (Snapshot button, answer): say so instead of an empty hold
+      if (!held.pics.length) throw new Error('Kein Bild festgehalten');
       return { held: true, taken_at: held.at, cameras: held.pics.map((p) => p.name) };
     }
     case 'notify':
