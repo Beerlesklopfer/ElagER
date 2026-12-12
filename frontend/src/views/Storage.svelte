@@ -263,9 +263,11 @@
     const misfit = new Set(rest);
     if (placed.length && placed.every((e) => misfit.has(e))) return null;
     // The whole front should about fit the screen height (width = 80vh × w : h), but never
-    // narrower than the drawers' minimum width (120px each, 6px gaps, 10px padding).
+    // narrower than the drawers' minimum width (120px each, 6px gaps, 10px padding). No fixed
+    // pixel cap: a wide box (12 columns) must use the full content width when it is there;
+    // drawers grow to about 240px each at most (as .trayscroll does without a front size).
     const minW = cols * 120 + (cols - 1) * 6 + 20;
-    const fit = w > 0 && h > 0 ? `min(1100px, max(${minW}px, calc(80vh * ${(w / h).toFixed(3)})))` : null;
+    const fit = w > 0 && h > 0 ? `min(${cols * 240}px, max(${minW}px, calc(80vh * ${(w / h).toFixed(3)})))` : null;
     return { cols, rows, cells, rest, ar, fit };
   });
 
@@ -405,6 +407,8 @@
   let saving = $state(false); // one change at a time: each builds on the saved layout
   let menuEl = $state(null);
   let menuReturn = null; // focus goes back here when the menu closes
+  // another box (also via ui_open or a link): a menu or drag of the old box must not save into the new one
+  $effect(() => { sel; menu = null; menuReturn = null; drag = null; });
   const dragSet = $derived(drag && sorter && drag.from !== drag.to ? new Set(members(...growRect(drag.from, drag.to, fitLayout(layout, sorter.cols, sorter.rows), sorter.cols), sorter.cols)) : new Set());
   // the stored layout without what the current box size no longer has
   const copyLayout = () => fitLayout(layout, sorter.cols, sorter.rows);
@@ -598,8 +602,10 @@
         {/if}
       </header>
 
+      <!-- keyed by box: a new box starts scrolled to its left edge, not where the last one was -->
+      {#key sel}
       {#if grid}
-        <div class="tray" style:--cols={grid.cols} role="group" aria-label={t('storage.compartments')}>
+        <div class="trayscroll" style:--cols={grid.cols}><div class="tray" style:--cols={grid.cols} role="group" aria-label={t('storage.compartments')}>
           {#each grid.cells as c (c.x + ':' + c.y)}
             <div class="cell" class:filled={c.items.length} class:low={c.items.some(low)} class:hl={c.items.some((e) => e.id === hover)}>
               {#each c.items as e (e.id)}
@@ -614,11 +620,11 @@
               {#if !c.items.length}<span class="pos mono">{c.x}/{c.y}</span>{:else if valueOf(c.items) > 0}<span class="dval mono" title={t('storage.drawer_value')}>{euro(valueOf(c.items))}</span>{/if}
             </div>
           {/each}
-        </div>
+        </div></div>
       {/if}
 
       {#if sorter}
-        <div class="trayscroll" style:max-width={sorter.fit}><div class="tray sorter" style:--cols={sorter.cols} role="list" style:--ar={sorter.ar} class:prop={sorter.ar} aria-label={t('storage.drawers')}>
+        <div class="trayscroll" style:--cols={sorter.cols} style:max-width={sorter.fit}><div class="tray sorter" style:--cols={sorter.cols} role="list" style:--ar={sorter.ar} class:prop={sorter.ar} aria-label={t('storage.drawers')}>
           {#each sorter.cells as c (c.nr)}
             <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the menu also opens from the drawer's button by keyboard) -->
             <div class="cell drawer" role="listitem" aria-label={`${t('storage.drawer')} ${c.nr}${c.blocked ? ': ' + t('storage.blocked') : c.label ? ' – ' + c.label : ''}`}
@@ -648,6 +654,7 @@
         {#if sel > 0}<p class="muted small">{t('storage.grid_hint')}</p>{/if}
         {#if sorter.rest.length}<p class="muted small">{t('storage.no_drawer', { n: sorter.rest.length })}</p>{/if}
       {/if}
+      {/key}
 
       {#if contents.length}
         <table class="data">
@@ -805,7 +812,6 @@
     display: grid; grid-template-columns: repeat(var(--cols), minmax(84px, 1fr)); gap: 6px;
     padding: 10px; background: #2a3532; border-radius: var(--r-m);
     box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
-    max-width: 1100px;
   }
   .cell {
     grid-template-columns: minmax(0, 1fr); min-height: 64px; border-radius: 3px; padding: 6px; display: grid; align-content: space-between; gap: 2px;
@@ -815,7 +821,9 @@
   .cell.low { background: var(--amber-tint); box-shadow: inset 0 0 0 2px var(--amber); }
   .cell.hl { box-shadow: inset 0 0 0 2px var(--copper); }
   .cell a { color: inherit; text-decoration: none; display: grid; gap: 2px; min-width: 0; }
-  .trayscroll { overflow-x: auto; max-width: 1100px; }
+  /* The tray fills the content width (cells grow up to about 240px each); only when the
+     window is too narrow for the cells' minimum width does it scroll, starting at the left. */
+  .trayscroll { overflow-x: auto; min-width: 0; max-width: calc(var(--cols) * 240px); }
   .trayscroll .tray { min-width: min-content; max-width: none; box-sizing: border-box; }
   .tray.sorter { grid-template-columns: repeat(var(--cols), minmax(120px, 1fr)); }
   .drawer { align-content: start; min-height: 72px; }
