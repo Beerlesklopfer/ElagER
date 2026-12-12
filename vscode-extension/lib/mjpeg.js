@@ -38,9 +38,13 @@ class MjpegParser {
         const head = this.peek(Math.min(this.size, this.maxHeader));
         const end = head.indexOf('\r\n\r\n');
         if (end < 0) {
-          // no end of headers in sight: drop junk, keep the last 3 bytes (a split CRLFCRLF)
-          if (this.size >= this.maxHeader) this.take(this.size - 3);
-          return;
+          if (this.size < this.maxHeader) return; // headers not complete yet
+          // a full header window without an end: junk. Drop up to the last boundary
+          // start ("--") in the window (a part may begin there), else the window but its
+          // last 3 bytes (a split CRLFCRLF), and scan the rest that is already here.
+          const b = head.lastIndexOf('--');
+          this.take(b > 0 ? b : this.maxHeader - 3);
+          continue;
         }
         const text = head.subarray(0, end).toString('latin1');
         this.take(end + 4);

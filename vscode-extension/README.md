@@ -35,7 +35,9 @@ code --install-extension elager-kamera-0.1.0.vsix
 
 ## Ein Livebild für alle Fenster
 
-Wie ElageR selbst hält die Erweiterung je Rechner, Server, Kamera und Arbeitsplatz nur **eine** Verbindung zum Livebild. Das erste VS-Code-Fenster holt den Stream und reicht die Bilder über einen lokalen Socket (Linux/macOS: `$XDG_RUNTIME_DIR/elager-kamera-<hash>.sock`, Windows: Named Pipe) an die anderen Fenster weiter; schließt es, übernimmt ein anderes.
+Wie ElageR selbst hält die Erweiterung je Benutzer, Rechner, Server, Kamera und Arbeitsplatz nur **eine** Verbindung zum Livebild. Das erste VS-Code-Fenster holt den Stream und reicht die Bilder über einen lokalen Socket an die anderen Fenster weiter; schließt es, übernimmt ein anderes. Der Socket liegt in `$XDG_RUNTIME_DIR` oder, wenn es das nicht gibt, in einem eigenen Ordner `<tmp>/elager-kamera-<uid>` (nur für den Benutzer, 0700); unter Windows ist es eine Named Pipe mit dem Benutzer im Namen. Gehört der Ordner jemand anderem, ist er für andere offen oder klappt die Abstimmung nicht, holt das Fenster sein eigenes Livebild (Hinweis unter dem Status).
+
+Ist die Ansicht 10 s lang verdeckt, endet ihr Livebild (der Platz auf dem Server wird frei); beim Wiederzeigen verbindet sie neu. Bei einer Adresse mit `http://` steht der Hinweis „Achtung: unverschlüsselt (http)“ unter dem Status.
 
 ## Entwickeln
 

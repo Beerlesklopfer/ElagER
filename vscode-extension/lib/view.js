@@ -33,6 +33,7 @@ function viewHtml(cspSource, nonce) {
   #pics.held img { outline: 2px solid var(--vscode-charts-orange, #b87333); }
   #status { color: var(--vscode-descriptionForeground); }
   #status.error, #status.auth { color: var(--vscode-errorForeground); }
+  #notes { color: var(--vscode-editorWarning-foreground, #c90); }
   #status.live { color: var(--vscode-charts-green, #3a3); }
   .muted { color: var(--vscode-descriptionForeground); }
   a { color: var(--vscode-textLink-foreground); cursor: pointer; }
@@ -52,6 +53,7 @@ function viewHtml(cspSource, nonce) {
 <div class="row">
   <span id="status">getrennt</span>
 </div>
+<div class="row" id="notes"></div>
 <div class="row muted">
   <span id="addr"></span>
   <span id="token"></span>
@@ -88,6 +90,7 @@ function viewHtml(cspSource, nonce) {
     $('token').textContent = s.tokenSet ? 'Token: **********' : 'Token fehlt';
     $('tokenBtn').textContent = s.tokenSet ? 'Token ändern' : 'Token eintragen';
     $('busy').textContent = s.busy || '';
+    $('notes').textContent = (s.notes || []).join(' · ');
     const ready = !!(s.url && s.tokenSet) && !s.busy;
     $('ask').disabled = !ready;
     $('snap').disabled = !ready;
@@ -144,7 +147,8 @@ function viewHtml(cspSource, nonce) {
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (m.type === 'frame') {
-      if (held) return vscode.postMessage({ type: 'ack' });
+      // held picture shown, or the same picture again (no load event follows): confirm now
+      if (held || m.data === live.src) return vscode.postMessage({ type: 'ack' });
       live.src = m.data;
       live.hidden = false;
     } else if (m.type === 'state') {

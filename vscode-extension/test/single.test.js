@@ -8,7 +8,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { StreamGroup, socketPathFor, encode, decoder } = require('../lib/single');
+const { StreamGroup, socketPathFor, privateSocketDir, encode, decoder } = require('../lib/single');
 
 const win = process.platform === 'win32';
 const dir = win ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'elager-kamera-test-'));
@@ -44,11 +44,86 @@ function makeGroup(socketPath, sources) {
   return g;
 }
 
-test('socket path: hashed, per URL/camera/client, pipe on Windows', () => {
-  const a = socketPathFor('https://elager.local', 'all', null, { platform: 'linux', dir: '/run/user/1' });
+test('socket path: hashed per user, URL, camera and client; pipe on Windows', () => {
+  const o = { platform: 'linux', dir: '/run/user/1', user: '1000' };
+  const a = socketPathFor('https://elager.local', 'all', null, o);
   assert.match(a, /^\/run\/user\/1\/elager-kamera-[0-9a-f]{16}\.sock$/);
-  assert.notEqual(a, socketPathFor('https://elager.local', '0', null, { platform: 'linux', dir: '/run/user/1' }));
-  assert.match(socketPathFor('https://x', 'all', 5, { platform: 'win32' }), /^\\\\\.\\pipe\\elager-kamera-[0-9a-f]{16}$/);
+  assert.notEqual(a, socketPathFor('https://elager.local', '0', null, o));
+  assert.notEqual(a, socketPathFor('https://elager.local', 'all', null, { ...o, user: '1001' }), 'another user, another socket');
+  assert.equal(a, socketPathFor('https://elager.local', 'all', null, o));
+  const w = socketPathFor('https://x', 'all', 5, { platform: 'win32', user: 'DOM\\anna' });
+  assert.match(w, /^\\\\\.\\pipe\\elager-kamera-[0-9a-f]{16}$/);
+  assert.notEqual(w, socketPathFor('https://x', 'all', 5, { platform: 'win32', user: 'DOM\\bert' }));
+});
+
+test('private socket directory: created 0700, foreign or open ones refused', { skip: win }, () => {
+  const base = fs.mkdtempSync(path.join(dir, 'tmp-'));
+  const uid = os.userInfo().uid;
+  assert.equal(privateSocketDir({ runtimeDir: '/run/user/x' }).dir, '/run/user/x');
+  const ok = privateSocketDir({ runtimeDir: '', tmpdir: base, uid });
+  assert.equal(ok.dir, path.join(base, `elager-kamera-${uid}`));
+  assert.equal(fs.statSync(ok.dir).mode & 0o777, 0o700);
+  assert.equal(privateSocketDir({ runtimeDir: '', tmpdir: base, uid }).dir, ok.dir, 'existing own dir is fine');
+  fs.chmodSync(ok.dir, 0o755);
+  assert.match(privateSocketDir({ runtimeDir: '', tmpdir: base, uid }).error, /für andere offen/);
+  // a directory that belongs to someone else (here: claimed uid differs from the owner)
+  fs.mkdirSync(path.join(base, 'elager-kamera-4242'), { mode: 0o700 });
+  assert.match(privateSocketDir({ runtimeDir: '', tmpdir: base, uid: 4242 }).error, /anderen Benutzer/);
+  // a symlink planted in place of the directory
+  fs.symlinkSync(ok.dir, path.join(base, 'elager-kamera-777'));
+  assert.ok(privateSocketDir({ runtimeDir: '', tmpdir: base, uid: 777 }).error);
+});
+
+test('no socket path: streams alone', async () => {
+  const sources = [];
+  const g = new StreamGroup({ socketPath: null, alone: 'Ordner gehört einem anderen Benutzer', startSource: (sink) => { sources.push(sink); return { stop() {} }; } });
+  g.start();
+  await until(() => g.role === 'leader');
+  assert.equal(g.alone, 'Ordner gehört einem anderen Benutzer');
+  assert.equal(sources.length, 1);
+  g.stop();
+});
+
+test('EACCES on connect: streams alone', { skip: win || process.getuid?.() === 0 }, async () => {
+  const locked = fs.mkdtempSync(path.join(dir, 'locked-'));
+  fs.chmodSync(locked, 0o000);
+  const sources = [];
+  const g = makeGroup(path.join(locked, 'x.sock'), sources);
+  g.start();
+  await until(() => g.role === 'leader');
+  assert.equal(g.alone, 'kein Zugriff auf den lokalen Socket');
+  assert.equal(sources.length, 1);
+  g.stop();
+  fs.chmodSync(locked, 0o700);
+});
+
+test('election that never settles: streams alone after maxTries', async () => {
+  const sources = [];
+  let rounds = 0;
+  const g = new StreamGroup({ socketPath: sockPath(), jitter: 1, maxTries: 5, startSource: (sink) => { sources.push(sink); return { stop() {} }; } });
+  g.tryConnect = async () => 'none';
+  g.tryListen = async () => { rounds++; return 'busy'; };
+  g.start();
+  await until(() => g.role === 'leader');
+  assert.equal(rounds, 5);
+  assert.equal(g.alone, 'Abstimmung mit anderen Fenstern gescheitert');
+  assert.equal(sources.length, 1);
+  g.stop();
+});
+
+test('broken leader: follower reconnects only after a backoff', async () => {
+  const p = sockPath();
+  let conns = 0;
+  const bad = net.createServer((s) => { conns++; s.on('error', () => {}); s.write(Buffer.from([0xff, 0xff, 0xff, 0xff, 1])); });
+  await new Promise((r) => bad.listen(p, r));
+  const g = makeGroup(p, []);
+  g.start();
+  await until(() => conns === 1);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(conns, 1, 'no tight reconnect loop');
+  await until(() => conns >= 2, 3000);
+  g.stop();
+  await new Promise((r) => bad.close(r));
 });
 
 test('protocol: messages survive any chunking', () => {
@@ -57,6 +132,20 @@ test('protocol: messages survive any chunking', () => {
   const bytes = Buffer.concat([...encode(1, Buffer.from('abc')), ...encode(2, Buffer.from('{"x":1}')), ...encode(1, Buffer.alloc(0))]);
   for (const b of bytes) feed(Buffer.from([b]));
   assert.deepEqual(msgs, [[1, 'abc'], [2, '{"x":1}'], [1, '']]);
+  // all two-chunk splits
+  for (let i = 0; i <= bytes.length; i++) {
+    const got = [];
+    const f = decoder((t, p) => got.push([t, p.toString()]), () => assert.fail('error'));
+    f(bytes.subarray(0, i));
+    f(bytes.subarray(i));
+    assert.deepEqual(got, msgs, `split at ${i}`);
+  }
+  // a broken length reports once, then the decoder stays quiet
+  let errors = 0;
+  const f = decoder(() => assert.fail('message'), () => errors++);
+  f(Buffer.from([0, 0, 0, 0]));
+  f(Buffer.from([0, 0, 0, 1, 1]));
+  assert.equal(errors, 1);
 });
 
 test('leader streams, follower gets frames, follower takes over when the leader leaves', async () => {

@@ -9,7 +9,7 @@
 
 const vscode = require('vscode');
 const crypto = require('crypto');
-const { StreamGroup, socketPathFor } = require('./lib/single');
+const { StreamGroup, socketPathFor, privateSocketDir } = require('./lib/single');
 const { fetchTabs, defaultTab, mcpCall, imagesOf, runStream, HttpError } = require('./lib/elager');
 const { viewHtml } = require('./lib/view');
 const { safeName } = require('./lib/names');
@@ -20,6 +20,8 @@ const SNAPSHOTS_KEEP = 20;
 const TABS_REFRESH_MS = 10000;
 /** a webview that does not confirm a picture this long gets the next one anyway */
 const ACK_TIMEOUT_MS = 2000;
+/** a hidden view keeps its stream this long (quick tab switches do not reconnect) */
+const HIDDEN_GRACE_MS = 10000;
 
 /**
  * @typedef {import('./lib/elager').CameraTab} CameraTab
@@ -58,6 +60,8 @@ class KameraView {
     this.tokenSet = false;
     /** @type {string[]|null} frozen pictures shown instead of the live stream */
     this.held = null;
+    /** @type {{ url: string, token: string, target: Record<string, any> }|null} where the pictures are held (to let go there) */
+    this.heldAt = null;
     this.busy = '';
     // frame throttle: only the newest picture waits, none queue up
     /** @type {Buffer|null} */
@@ -70,6 +74,8 @@ class KameraView {
     this.ackTimer = null;
     /** @type {NodeJS.Timeout|null} */
     this.tabsTimer = null;
+    /** @type {NodeJS.Timeout|null} */
+    this.hideTimer = null;
   }
 
   async token() {
@@ -86,17 +92,26 @@ class KameraView {
     view.webview.html = viewHtml(view.webview.cspSource, nonce);
     view.webview.onDidReceiveMessage((m) => this.onMessage(m));
     view.onDidChangeVisibility(() => {
+      if (this.hideTimer) clearTimeout(this.hideTimer);
+      this.hideTimer = null;
       if (view.visible) {
         this.inflight = false;
+        if (this.tabs.length) this.applySelection();
         void this.refreshTabs();
+      } else {
+        // nobody looks: stop the stream after a grace period (frees the server's viewer slot)
+        this.hideTimer = setTimeout(() => {
+          this.hideTimer = null;
+          if (!this.view?.visible) this.stopGroup();
+        }, HIDDEN_GRACE_MS);
       }
     });
     view.onDidDispose(() => {
       if (this.view !== view) return;
       this.view = null;
+      void this.release(true);
+      this.clearTimers();
       this.stopGroup();
-      if (this.tabsTimer) clearInterval(this.tabsTimer);
-      this.tabsTimer = null;
     });
     if (this.tabsTimer) clearInterval(this.tabsTimer);
     this.tabsTimer = setInterval(() => {
@@ -167,15 +182,40 @@ class KameraView {
       camera: this.camera,
       held: !!this.held,
       busy: this.busy,
+      notes: this.notes(),
     });
+  }
+
+  /** Warnings shown under the status. */
+  notes() {
+    const url = config().url;
+    /** @type {string[]} */
+    const out = [];
+    if (url && !/^https:/i.test(url)) out.push('Achtung: unverschlüsselt (http)');
+    if (this.group?.alone) out.push(`Livebild ohne Teilen mit anderen Fenstern: ${this.group.alone}`);
+    return out;
+  }
+
+  clearTimers() {
+    for (const t of [this.sendTimer, this.ackTimer, this.hideTimer]) if (t) clearTimeout(t);
+    if (this.tabsTimer) clearInterval(this.tabsTimer);
+    this.sendTimer = this.ackTimer = this.hideTimer = this.tabsTimer = null;
+  }
+
+  /** Window closes / extension stops: let held pictures go (best effort), stop everything. */
+  async dispose() {
+    this.clearTimers();
+    this.stopGroup();
+    await this.release(true);
   }
 
   /** Settings changed (or the token): start over with them. */
   async reload() {
+    // held pictures are let go where they were held (old address, old station)
+    void this.release(true);
     const cfg = config();
     this.client = cfg.client;
     this.camera = cfg.camera;
-    this.held = null;
     this.stopGroup();
     await this.refreshTabs();
   }
@@ -231,6 +271,8 @@ class KameraView {
       return this.postState();
     }
     if (this.camera !== 'all' && !(Number(this.camera) < (tab.cameras || []).length)) this.camera = 'all';
+    // a hidden view starts no stream (one still running in its grace period may switch)
+    if (!this.view?.visible && !this.group) return this.postState();
     this.startGroup(cfg.url, this.camera, this.client);
     this.postState();
   }
@@ -245,8 +287,11 @@ class KameraView {
     if (this.group && this.groupKey === key) return;
     this.stopGroup();
     this.groupKey = key;
+    // socket only in a directory of this user; without one: stream alone
+    const where = process.platform === 'win32' ? { dir: '' } : privateSocketDir();
     const group = new StreamGroup({
-      socketPath: socketPathFor(url, camera, client),
+      socketPath: where.dir === undefined ? null : socketPathFor(url, camera, client, process.platform === 'win32' ? { platform: 'win32' } : { dir: where.dir }),
+      alone: where.error,
       startSource: (sink) => runStream({ url, camera, client, getToken: () => this.token() }, sink),
     });
     group.on('frame', (/** @type {Buffer} */ jpeg) => {
@@ -300,6 +345,7 @@ class KameraView {
     this.pending = null;
     this.inflight = true;
     this.lastSent = Date.now();
+    if (this.ackTimer) clearTimeout(this.ackTimer);
     this.ackTimer = setTimeout(() => {
       this.ackTimer = null;
       this.inflight = false;
@@ -346,29 +392,39 @@ class KameraView {
     const cfg = config();
     const token = await this.token();
     if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
+    const target = this.target();
     await this.withBusy('Snapshot …', async () => {
-      await mcpCall(cfg.url, token, 'camera_hold', { hold: true, fresh: true, ...this.target() });
-      const content = await mcpCall(cfg.url, token, 'camera_snapshot', { format: 'jpeg', live: false, max_width: 1600, ...this.target(), ...this.cameraArg() });
-      const images = imagesOf(content).map((i) => `data:${i.mime};base64,${i.data}`);
-      if (!images.length) throw new HttpError(0, 'Kein Bild erhalten');
-      this.held = images;
-      this.post({ type: 'held', images });
+      await mcpCall(cfg.url, token, 'camera_hold', { hold: true, fresh: true, ...target });
+      try {
+        const content = await mcpCall(cfg.url, token, 'camera_snapshot', { format: 'jpeg', live: false, max_width: 1600, ...target, ...this.cameraArg() });
+        const images = imagesOf(content).map((i) => `data:${i.mime};base64,${i.data}`);
+        if (!images.length) throw new HttpError(0, 'Kein Bild erhalten');
+        this.held = images;
+        this.heldAt = { url: cfg.url, token, target };
+        this.post({ type: 'held', images });
+      } catch (e) {
+        // held at the workstation but nothing to show here: let it go again
+        await mcpCall(cfg.url, token, 'camera_hold', { hold: false, ...target }).catch(() => undefined);
+        throw e;
+      }
     });
   }
 
   /**
-   * Button Freigeben: let the frozen pictures go, back to the live stream.
+   * Button Freigeben: let the frozen pictures go, back to the live stream. Always at the
+   * station (and server, with the token) where they were held, captured at Snapshot
+   * time, not the one selected now.
    * @param {boolean} quiet
+   * @param {{ url: string, token: string, target: Record<string, any> }|null} [at]
    */
-  async release(quiet) {
+  async release(quiet, at = this.heldAt) {
     if (!this.held) return;
-    const cfg = config();
-    const token = await this.token();
     this.held = null;
+    this.heldAt = null;
     this.post({ type: 'held', images: null });
     if (this.group?.lastFrame) this.offerFrame(this.group.lastFrame);
-    if (!cfg.url || !token) return;
-    const call = () => mcpCall(cfg.url, token, 'camera_hold', { hold: false, ...this.target() });
+    if (!at?.url || !at.token) return;
+    const call = () => mcpCall(at.url, at.token, 'camera_hold', { hold: false, ...at.target });
     if (quiet) await call().catch(() => undefined);
     else await this.withBusy('Freigeben …', call);
   }
@@ -501,10 +557,19 @@ function activate(context) {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('elagerKamera')) void kv.reload();
     }),
-    { dispose: () => kv.stopGroup() },
+    { dispose: () => void kv.dispose() },
   );
+  active = kv;
 }
 
-function deactivate() { /* the subscriptions stop the stream group */ }
+/** @type {KameraView|null} */
+let active = null;
+
+/** Lets held pictures go (VS Code waits for the promise a short while) and stops the stream. */
+function deactivate() {
+  const kv = active;
+  active = null;
+  return kv?.dispose();
+}
 
 module.exports = { activate, deactivate };

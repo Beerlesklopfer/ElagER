@@ -4,8 +4,13 @@
 'use strict';
 
 /*
- * One stream per machine: all VS Code windows watching the same server, camera and
- * station share ONE HTTP connection to ElageR (like ElageR's own single-instance rule).
+ * One stream per user and machine: all VS Code windows of one user watching the same
+ * server, camera and station share ONE HTTP connection to ElageR (like ElageR's own
+ * single-instance rule). The user is part of the socket name, and the socket lives in a
+ * directory only this user can enter ($XDG_RUNTIME_DIR, else a private 0700 directory in
+ * tmpdir whose owner and mode are checked). Without such a directory, when the socket
+ * cannot be opened (EACCES/EPERM) or the election does not settle after MAX_TRIES
+ * rounds, the window streams alone (note in `alone`) instead of not at all.
  *
  * Election over a local IPC socket (Linux/macOS: unix socket file, Windows: named pipe):
  *  - try to connect: success -> follower (shows what the leader sends);
@@ -38,20 +43,63 @@ const TYPE_STATUS = 2;
 const SLOW_FOLLOWER = 2 * 1024 * 1024;
 /** larger messages are a broken peer */
 const MAX_MESSAGE = 32 * 1024 * 1024;
+/** election rounds before a window gives up and streams alone */
+const MAX_TRIES = 20;
+/** delay before a follower reconnects after a broken message from the leader */
+const PROTOCOL_BACKOFF = 1000;
 
 /**
- * Socket path (or pipe name) for one server URL + camera + station.
+ * The user, for the socket name: uid on Linux/macOS, DOMAIN\\user on Windows.
+ * @param {string} [platform]
+ */
+function userTag(platform = process.platform) {
+  const u = os.userInfo();
+  if (platform === 'win32') return `${process.env.USERDOMAIN || ''}\\${u.username}`;
+  return String(u.uid);
+}
+
+/**
+ * The directory for the socket file (not on Windows): $XDG_RUNTIME_DIR, else
+ * <tmpdir>/elager-kamera-<uid>, created 0700. Refuses a directory of another owner, a
+ * symlink, or one others may enter.
+ * @param {{ runtimeDir?: string, tmpdir?: string, uid?: number }} [opts]
+ * @returns {{ dir: string, error?: undefined } | { dir?: undefined, error: string }}
+ */
+function privateSocketDir(opts = {}) {
+  const runtime = opts.runtimeDir ?? process.env.XDG_RUNTIME_DIR;
+  if (runtime) return { dir: runtime };
+  const uid = opts.uid ?? os.userInfo().uid;
+  const dir = path.join(opts.tmpdir ?? os.tmpdir(), `elager-kamera-${uid}`);
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') return { error: `Socket-Ordner nicht anlegbar (${/** @type {Error} */ (e).message})` };
+  }
+  try {
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory() || st.isSymbolicLink()) return { error: `${dir} ist kein Ordner` };
+    if (st.uid !== uid) return { error: `${dir} gehört einem anderen Benutzer` };
+    if (st.mode & 0o077) return { error: `${dir} ist für andere offen` };
+  } catch (e) {
+    return { error: `Socket-Ordner nicht prüfbar (${/** @type {Error} */ (e).message})` };
+  }
+  return { dir };
+}
+
+/**
+ * Socket path (or pipe name) for one user + server URL + camera + station.
  * @param {string} url
  * @param {string} camera
  * @param {string|number|null|undefined} client
- * @param {{ platform?: string, dir?: string }} [opts]
+ * @param {{ platform?: string, dir: string, user?: string } | { platform: 'win32', dir?: string, user?: string }} opts
  */
-function socketPathFor(url, camera, client, opts = {}) {
-  const hash = crypto.createHash('sha256').update(`${url}${camera}${client ?? ''}`).digest('hex').slice(0, 16);
+function socketPathFor(url, camera, client, opts) {
+  const platform = opts.platform ?? process.platform;
+  const user = opts.user ?? userTag(platform);
+  const hash = crypto.createHash('sha256').update(`${user}\n${url}${camera}${client ?? ''}`).digest('hex').slice(0, 16);
   const name = `elager-kamera-${hash}`;
-  if ((opts.platform ?? process.platform) === 'win32') return `\\\\.\\pipe\\${name}`;
-  const dir = opts.dir ?? (process.env.XDG_RUNTIME_DIR || os.tmpdir());
-  return path.join(dir, `${name}.sock`);
+  if (platform === 'win32') return `\\\\.\\pipe\\${name}`;
+  return path.join(/** @type {string} */ (opts.dir), `${name}.sock`);
 }
 
 /**
@@ -71,16 +119,46 @@ function encode(type, payload) {
  * @param {() => void} onError
  */
 function decoder(onMessage, onError) {
-  /** @type {Buffer} */
-  let buf = Buffer.alloc(0);
+  // chunks kept in a list, joined once per message (not once per chunk)
+  /** @type {Buffer[]} */
+  let chunks = [];
+  let size = 0;
+  let broken = false;
+  const take = (/** @type {number} */ n) => {
+    /** @type {Buffer[]} */
+    const parts = [];
+    let left = n;
+    while (left > 0) {
+      const c = chunks[0];
+      if (c.length <= left) {
+        parts.push(c);
+        chunks.shift();
+        left -= c.length;
+      } else {
+        parts.push(c.subarray(0, left));
+        chunks[0] = c.subarray(left);
+        left = 0;
+      }
+    }
+    size -= n;
+    return parts.length === 1 ? parts[0] : Buffer.concat(parts, n);
+  };
   return (/** @type {Buffer} */ chunk) => {
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-    while (buf.length >= 4) {
-      const len = buf.readUInt32BE(0);
-      if (len < 1 || len > MAX_MESSAGE) return onError();
-      if (buf.length < 4 + len) return;
-      onMessage(buf[4], buf.subarray(5, 4 + len));
-      buf = buf.subarray(4 + len);
+    if (broken) return;
+    chunks.push(chunk);
+    size += chunk.length;
+    while (size >= 4) {
+      const head = chunks[0].length >= 4 ? chunks[0] : Buffer.concat(chunks, 4);
+      const len = head.readUInt32BE(0);
+      if (len < 1 || len > MAX_MESSAGE) {
+        broken = true;
+        chunks = [];
+        return onError();
+      }
+      if (size < 4 + len) return;
+      take(4);
+      const msg = take(len);
+      onMessage(msg[0], msg.subarray(1));
     }
   };
 }
@@ -99,11 +177,15 @@ const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)
  */
 class StreamGroup extends EventEmitter {
   /**
-   * @param {{ socketPath: string, startSource: (sink: Sink) => Source, windows?: boolean, jitter?: number, inodeCheckMs?: number }} opts
+   * @param {{ socketPath: string|null, alone?: string, startSource: (sink: Sink) => Source, windows?: boolean, jitter?: number, inodeCheckMs?: number, maxTries?: number }} opts
+   *   socketPath null: no IPC possible (reason in `alone`), this window streams alone
    */
   constructor(opts) {
     super();
-    this.socketPath = opts.socketPath;
+    this.socketPath = opts.socketPath ?? '';
+    /** why this window streams alone ('' while sharing works) */
+    this.alone = opts.socketPath ? '' : opts.alone || 'kein lokaler Socket';
+    this.maxTries = opts.maxTries ?? MAX_TRIES;
     this.startSource = opts.startSource;
     this.windows = opts.windows ?? process.platform === 'win32';
     this.jitter = opts.jitter ?? 300;
@@ -127,6 +209,7 @@ class StreamGroup extends EventEmitter {
     this.inodeTimer = null;
     this.inode = 0;
     this.joining = false;
+    this.retryDelay = 0;
   }
 
   start() {
@@ -146,13 +229,16 @@ class StreamGroup extends EventEmitter {
     if (this.joining) return;
     this.joining = true;
     try {
-      while (!this.stopped) {
+      if (this.alone) return this.becomeAlone(this.alone);
+      for (let tries = 0; !this.stopped; tries++) {
+        if (tries >= this.maxTries) return this.becomeAlone('Abstimmung mit anderen Fenstern gescheitert');
         const sock = await this.tryConnect();
         if (this.stopped) {
-          sock?.destroy();
+          if (sock instanceof net.Socket) sock.destroy();
           return;
         }
-        if (sock) return this.becomeFollower(sock);
+        if (sock instanceof net.Socket) return this.becomeFollower(sock);
+        if (sock === 'denied') return this.becomeAlone('kein Zugriff auf den lokalen Socket');
         if (!this.windows) {
           try {
             fs.unlinkSync(this.socketPath); // stale file of a window that is gone
@@ -164,11 +250,7 @@ class StreamGroup extends EventEmitter {
           return;
         }
         if (res === 'ok') return this.becomeLeader();
-        if (res === 'other') {
-          // no IPC possible here (permissions?): stream alone instead of not at all
-          this.server = null;
-          return this.becomeLeader();
-        }
+        if (res === 'other') return this.becomeAlone('lokaler Socket nicht anlegbar');
         await sleep(50 + Math.random() * this.jitter);
       }
     } finally {
@@ -176,13 +258,23 @@ class StreamGroup extends EventEmitter {
     }
   }
 
-  /** @returns {Promise<net.Socket|null>} a connected socket, or null when nobody listens */
+  /**
+   * No IPC possible: stream alone instead of not at all.
+   * @param {string} reason
+   */
+  becomeAlone(reason) {
+    this.alone = reason;
+    this.server = null;
+    this.becomeLeader();
+  }
+
+  /** @returns {Promise<net.Socket|'none'|'denied'>} a connected socket; 'none' when nobody listens */
   tryConnect() {
     return new Promise((resolve) => {
       const sock = net.createConnection(this.socketPath);
-      const fail = () => {
+      const fail = (/** @type {NodeJS.ErrnoException} */ e) => {
         sock.destroy();
-        resolve(null);
+        resolve(e.code === 'EACCES' || e.code === 'EPERM' ? 'denied' : 'none');
       };
       sock.once('error', fail);
       sock.once('connect', () => {
@@ -258,7 +350,11 @@ class StreamGroup extends EventEmitter {
           } catch { /* ignore a broken status */ }
         }
       },
-      () => sock.destroy(),
+      () => {
+        // broken message: reconnect later, not in a tight loop
+        this.retryDelay = PROTOCOL_BACKOFF;
+        sock.destroy();
+      },
     );
     sock.on('data', onData);
     sock.on('error', () => { /* close follows */ });
@@ -267,7 +363,9 @@ class StreamGroup extends EventEmitter {
       this.upstream = null;
       this.role = 'idle';
       // the leader is gone: elect a new one after a random delay
-      if (!this.stopped) setTimeout(() => void this.join(), Math.random() * this.jitter);
+      const delay = this.retryDelay + Math.random() * this.jitter;
+      this.retryDelay = 0;
+      if (!this.stopped) setTimeout(() => void this.join(), delay);
     });
   }
 
@@ -336,4 +434,4 @@ class StreamGroup extends EventEmitter {
   }
 }
 
-module.exports = { StreamGroup, socketPathFor, encode, decoder, TYPE_FRAME, TYPE_STATUS };
+module.exports = { StreamGroup, socketPathFor, privateSocketDir, userTag, encode, decoder, TYPE_FRAME, TYPE_STATUS };

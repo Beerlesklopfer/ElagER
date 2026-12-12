@@ -66,6 +66,17 @@ test('padding: empty lines, a part without length, junk without headers', () => 
   assert.deepEqual(parseAll([junk, part(a)]), [a]);
 });
 
+test('resync: junk and a part in the same chunk, small header window', () => {
+  const a = jpeg(1, 50);
+  for (const junkLen of [10, 127, 128, 129, 200, 1000, 5000]) {
+    const got = [];
+    const p = new MjpegParser((f) => got.push(Buffer.from(f)), { maxHeader: 128 });
+    // junk without CRLFCRLF, then a whole part, all in one chunk
+    p.push(Buffer.concat([Buffer.alloc(junkLen, 0x41), part(a), part(a)]));
+    assert.deepEqual(got, [a, a], `junk ${junkLen}`);
+  }
+});
+
 test('reset forgets a half-read part', () => {
   const got = [];
   const p = new MjpegParser((f) => got.push(f));
