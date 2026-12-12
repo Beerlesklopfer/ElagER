@@ -10,6 +10,7 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - Es gelten dieselben Regeln wie im Rechtsklick-Menü: Teilen und Aufheben gehen nur bei einem leeren Fach; sonst ist der Button gesperrt und der Tooltip nennt den Grund. Während eine Rasteränderung gespeichert wird, ist er ebenfalls gesperrt.
 - Der Button nutzt denselben Speicherweg wie das Menü (`PUT /boxes/{id}/raster`); Raster und Fenster zeigen danach sofort den neuen Zustand; bei einem geteilten Fach bietet „Einlagern“ die Hälften vorne/hinten (z. B. 14v/14h) an.
 - Neue Texte in allen fünf Sprachen (DE/EN/FR/ES/PT).
+- Nach dem Review: Ein einziger Knopf wechselt seine Beschriftung, so bleibt der Tastaturfokus nach dem Teilen auf ihm.
 
 ### 2026-12-12 – Kamera für das Claude-Code-Plugin: Festhalten und Ereignisse (PR `feat/camera-hold`)
 
