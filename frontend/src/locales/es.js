@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export default {
   'app.tagline': 'Inventario de electrónica',
+  'app.updated': "ElageR se ha actualizado. Esta página aún usa la interfaz antigua: vuelva a cargarla.",
+  'app.reload': "Recargar",
   'nav.overview': 'Resumen',
   'nav.parts': 'Componentes',
   'nav.storage': 'Almacén',

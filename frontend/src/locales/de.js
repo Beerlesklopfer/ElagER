@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export default {
   'app.tagline': 'Elektronik-Lagerverwaltung',
+  'app.updated': "ElageR wurde aktualisiert. Diese Seite läuft noch mit der alten Oberfläche – bitte neu laden.",
+  'app.reload': "Neu laden",
   'nav.overview': 'Übersicht',
   'nav.parts': 'Bauteile',
   'nav.storage': 'Lager',

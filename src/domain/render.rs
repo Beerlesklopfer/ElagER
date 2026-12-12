@@ -1255,6 +1255,45 @@ fn four() -> u32 {
     4
 }
 
+/// Compartment labels: one per physical drawer. Halves of a split drawer
+/// ("43v", "43h", as older browser tabs still send them) become one cell with
+/// the plain number at the place of the first half; their texts are joined
+/// once each ("ESP 8266 ESP32" twice stays one). A lone half is named by its
+/// drawer as well.
+pub fn merge_halves(cells: &mut Vec<Cell>) {
+    fn half_of(nr: &str) -> Option<&str> {
+        let t = nr.trim();
+        let base = t.strip_suffix(['v', 'V', 'h', 'H'])?.trim_end();
+        (!base.is_empty() && base.chars().all(|c| c.is_ascii_digit())).then_some(base)
+    }
+    if !cells.iter().any(|c| half_of(&c.nr).is_some()) {
+        return;
+    }
+    let mut out: Vec<Cell> = Vec::with_capacity(cells.len());
+    // drawer number → index in out of the cell made from its first half
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for c in cells.drain(..) {
+        let Some(base) = half_of(&c.nr).map(str::to_string) else {
+            out.push(c);
+            continue;
+        };
+        let text = c.text.trim().to_string();
+        match seen.get(&base) {
+            Some(&i) => {
+                let t = &mut out[i].text;
+                if !text.is_empty() && !t.split(" / ").any(|p| p == text) {
+                    *t = if t.is_empty() { text } else { format!("{t} / {text}") };
+                }
+            }
+            None => {
+                seen.insert(base.clone(), out.len());
+                out.push(Cell { nr: base, text, ..c });
+            }
+        }
+    }
+    *cells = out;
+}
+
 impl Layout {
     /// Refuses what would take unbounded time or memory to draw, and shortens
     /// texts to what a label can show.
@@ -1313,6 +1352,7 @@ impl Layout {
                 }
             }
             Layout::Fach { cells, .. } => {
+                merge_halves(cells);
                 if cells.len() > MAX_LABELS {
                     return Err(anyhow!("Höchstens {MAX_LABELS} Fachetiketten in einem Auftrag"));
                 }
@@ -1581,6 +1621,14 @@ mod tests {
         assert!(thick.warn.is_none());
         assert!(ink(&thick.shown[0]) > ink(&render(&plain, big, 2).unwrap().shown[0]) + 3000);
         assert!(serde_json::from_value::<Job>(serde_json::json!({"art": "kiste", "code": "x".repeat(81)})).unwrap().layout.bounded().is_err());
+        // compartment labels: halves of a split drawer from an older browser tab become one field
+        let mut j = serde_json::from_value::<Job>(serde_json::json!({"art": "fach", "cells": [
+            {"nr": "42", "text": "PIR"}, {"nr": "43v", "text": "ESP 8266 ESP32"}, {"nr": "43h", "text": "ESP 8266 ESP32"},
+            {"nr": "44v", "text": "CAN"}, {"nr": "44h", "text": "RS485"}, {"nr": "45h", "text": ""}]})).unwrap();
+        j.layout.bounded().unwrap();
+        let Layout::Fach { cells, .. } = &j.layout else { panic!() };
+        let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
+        assert_eq!(got, vec![("42", "PIR"), ("43", "ESP 8266 ESP32"), ("44", "CAN / RS485"), ("45", "")]);
     }
 
     #[test]

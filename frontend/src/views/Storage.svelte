@@ -19,7 +19,7 @@
   import PutAway from '../components/PutAway.svelte';
   import { parseSize, formatSize } from '../lib/boxsize.js';
   import LabelPrint from '../components/LabelPrint.svelte';
-  import { parseLayout, parseNames, layoutTexts, drawers, fachOf, members, growRect, joinOf, fitLayout } from '../lib/fachraster.js';
+  import { parseLayout, parseNames, layoutTexts, drawers, members, growRect, joinOf, fitLayout, fillDrawers, derivedText, drawerText, fachLabelCells, drawerLabelPick } from '../lib/fachraster.js';
   import { boxFromTemplate } from '../lib/boxtemplate.svelte.js';
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
 
@@ -39,16 +39,12 @@
   let printOpen = $state(false);
   let printKind = $state('kiste');
   let printDrawers = $state(null); // compartment labels: the drawers to print (null = all)
-  // what the contents suggest for a drawer (or a half): its contents label, else the parts in it
-  const derivedOf = (c) => c.label || [...new Set(c.items.map((e) => e.bauteil))].join(', ');
-  // a drawer's text: its own stored designation, else what its contents suggest
-  const textOf = (c) => c.name || derivedOf(c);
+  const derivedOf = derivedText;
+  const textOf = drawerText;
   // a drawer split front/back: both halves in one text (unless the drawer has its own designation)
   const cellText = (c) => c.name ? c.name : c.halves ? c.halves.filter((x) => x.items.length).map((x) => `${x.half}: ${textOf(x)}`).join(' ') : textOf(c);
-  // compartment labels: one per drawer, also for a split one (its front carries one label,
-  // with the plain drawer number); none for a blocked drawer. `n` and `stored` let the
-  // dialog save changed texts back as the drawers' designations.
-  const fachCells = (cells) => cells.filter((c) => !c.blocked).map((c) => ({ nr: c.nr, n: c.n, text: textOf(c), stored: c.name || null }));
+  // compartment labels: one per physical drawer (see lib/fachraster.js)
+  const fachCells = fachLabelCells;
   const printDefaults = $derived(
     printKind === 'inhalt' && sorter
       ? {
@@ -245,25 +241,7 @@
     // With the front size known, drawers keep their real proportions (width : height).
     const ar = w > 0 && h > 0 ? Math.min(6, Math.max(0.3, (w / cols) / (h / rows))) : null;
     const cells = drawers(cols, rows, layout);
-    const byN = new Map(cells.map((c) => [c.n, c]));
-    const rest = [];
-    for (const e of contents) {
-      const f = fachOf(e.lagernr);
-      const c = f && byN.get(f.nr);
-      const half = c?.halves?.find((x) => x.half === f.half);
-      if (c && !c.blocked && (half || (!c.halves && !f.half))) { c.items.push(e); half?.items.push(e); }
-      else rest.push(e);
-    }
-    const labelOf = (x) => x.items.map((e) => e.bezeichnung?.trim()).find(Boolean) ?? '';
-    for (const c of cells) {
-      // a split drawer: front half first (the contents come sorted by number, "13h" before
-      // "13v"), as the server does for the drawer label
-      if (c.halves) c.items = c.halves.flatMap((x) => x.items);
-      c.label = labelOf(c);
-      // the drawer's own designation, one for both halves of a split one
-      c.name = c.blocked ? '' : (names.get(c.n) ?? '');
-      for (const x of c.halves ?? []) x.label = labelOf(x);
-    }
+    const rest = fillDrawers(cells, contents, names);
     // Compartments that fit no drawer at all mean the size is not a drawer layout; entries
     // without any compartment (not sorted in yet) say nothing about it. "A3" does count.
     const placed = contents.filter((e) => String(e.lagernr ?? '').trim());
@@ -751,7 +729,7 @@
       <!-- one button for both, so keyboard focus stays on it when the label changes -->
       <button class="btn small" onclick={() => act(drawer.halves ? 'unsplit' : 'split', drawer)} disabled={saving || drawer.items.length > 0} title={drawer.items.length ? t('storage.split_needs_empty') : drawer.halves ? t('storage.menu_unsplit') : t('storage.menu_split')}>{drawer.halves ? t('storage.menu_unsplit') : t('storage.drawer_split')}</button>
       <!-- the label prints what is stored: save typed labels first -->
-      <button class="btn small" onclick={() => printLabel('fach', [drawer.nr])} disabled={dirty} title={dirty ? t('storage.save_before_print') : undefined}>{t('print.drawer_label')}</button>
+      <button class="btn small" onclick={() => printLabel('fach', drawerLabelPick(drawer))} disabled={dirty} title={dirty ? t('storage.save_before_print') : undefined}>{t('print.drawer_label')}</button>
     </div>
     {#if drawer.items.length}
       <table class="data">

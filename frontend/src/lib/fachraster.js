@@ -153,3 +153,49 @@ export function drawers(cols, rows, layout) {
   }
   return out;
 }
+
+/**
+ * Puts the contents of a box into its drawers (from drawers()): an entry goes to the drawer
+ * its Lagernr names, in a split drawer to its half. Sets per drawer `items` (a split one:
+ * front half first), `label` (the first contents label), `name` (its own designation from
+ * `names`, one for both halves) and per half `label`. Returns the entries that fit no drawer.
+ */
+export function fillDrawers(cells, contents, names = new Map()) {
+  const byN = new Map(cells.map((c) => [c.n, c]));
+  const rest = [];
+  for (const e of contents) {
+    const f = fachOf(e.lagernr);
+    const c = f && byN.get(f.nr);
+    const half = c?.halves?.find((x) => x.half === f.half);
+    if (c && !c.blocked && (half || (!c.halves && !f.half))) { c.items.push(e); half?.items.push(e); }
+    else rest.push(e);
+  }
+  const labelOf = (x) => x.items.map((e) => e.bezeichnung?.trim()).find(Boolean) ?? '';
+  for (const c of cells) {
+    // a split drawer: front half first (the contents come sorted by number, "13h" before
+    // "13v"), as the server does for the drawer label
+    if (c.halves) c.items = c.halves.flatMap((x) => x.items);
+    c.label = labelOf(c);
+    c.name = c.blocked ? '' : (names.get(c.n) ?? '');
+    for (const x of c.halves ?? []) x.label = labelOf(x);
+  }
+  return rest;
+}
+
+/** What the contents suggest for a drawer (or a half): its contents label, else the parts in it. */
+export const derivedText = (c) => c.label || [...new Set(c.items.map((e) => e.bauteil))].join(', ');
+
+/** A drawer's text: its own stored designation, else what its contents suggest. */
+export const drawerText = (c) => c.name || derivedText(c);
+
+/**
+ * The fields of the compartment labels: one per physical drawer with its plain number, also
+ * for a split one (never one per half, "43v"/"43h"); none for a blocked drawer. `n` and
+ * `stored` let the print dialog save changed texts back as the drawers' designations.
+ */
+export function fachLabelCells(cells) {
+  return cells.filter((c) => !c.blocked).map((c) => ({ nr: c.nr, n: c.n, text: drawerText(c), stored: c.name || null }));
+}
+
+/** The compartment label printed from a drawer's own window: that one drawer, by its plain number. */
+export const drawerLabelPick = (c) => [c.nr];

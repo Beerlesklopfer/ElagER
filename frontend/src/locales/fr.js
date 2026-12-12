@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export default {
   'app.tagline': 'Stock de composants électroniques',
+  'app.updated': "ElageR a été mis à jour. Cette page utilise encore l’ancienne interface – veuillez la recharger.",
+  'app.reload': "Recharger",
   'nav.overview': 'Aperçu',
   'nav.parts': 'Composants',
   'nav.storage': 'Stockage',

@@ -1166,6 +1166,12 @@ mod tests {
         };
         // without a designation: one field "43", the halves' text once
         assert_eq!(fach_cells(db.clone()).await, vec![("43".to_string(), "ESP 8266 ESP32".to_string())]);
+        // asked for by both halves (as from an older compartment window) or for the whole box: still one field "43"
+        let one = |cells: Vec<crate::domain::render::Cell>| cells.into_iter().filter(|c| c.nr.starts_with("43")).map(|c| c.nr).collect::<Vec<_>>();
+        for wanted in [vec!["43v".to_string(), "43h".to_string()], vec![]] {
+            let crate::domain::render::Layout::Fach { cells, .. } = super::super::boxlabel::job(&db, k, "fach", &wanted).await.unwrap().layout else { unreachable!() };
+            assert_eq!(one(cells), vec!["43".to_string()], "{wanted:?}");
+        }
 
         // set via the half's number: stored for drawer 43, used by the label
         assert_eq!(set_name(&db, &actor, k, "43v", Some("  ESP-Module ")).await.unwrap(), (43, Some("ESP-Module".into())));

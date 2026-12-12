@@ -95,10 +95,27 @@
     };
   });
 
+  // The build this page was loaded with. After an update the server runs a new build
+  // while a tab left open still runs the old GUI (it may print labels the old way):
+  // checked when the tab comes back into view and every few minutes, a bar asks to reload.
+  const buildOf = (i) => (i?.build ? `${i.build.git_hash ?? ''}|${i.build.build_time ?? ''}|${i.build.version ?? ''}` : null);
+  let loadedBuild = null;
+  let updated = $state(false);
+  function checkBuild() {
+    if (updated || loadedBuild === null || document.visibilityState === 'hidden') return;
+    api.get('/info').then((i) => { const b = buildOf(i); if (b && b !== loadedBuild) updated = true; }).catch(() => {});
+  }
+  $effect(() => {
+    const timer = setInterval(checkBuild, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', checkBuild);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', checkBuild); };
+  });
+
   // Load server info once (DB, read-only flag, default user).
   $effect(() => {
     api.get('/info').then((i) => {
       app.info = i;
+      loadedBuild = buildOf(i);
       if (!session.user) {
         session.user = i.default_user;
         saveSession();
@@ -184,6 +201,13 @@
 <ConfirmHost />
 {/if}
 
+{#if updated}
+  <div class="updbar" role="alert">
+    <span>{t('app.updated')}</span>
+    <button class="btn small primary" onclick={() => location.reload()}>{t('app.reload')}</button>
+  </div>
+{/if}
+
 <div class="toasts" role="status" aria-live="polite">
   {#each toasts as m (m.id)}
     <div class="toast" class:error={m.kind === 'error'}>{m.text}</div>
@@ -191,6 +215,8 @@
 </div>
 
 <style>
+  .updbar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; gap: var(--s3); align-items: center;
+    background: var(--copper); color: #fff; padding: 6px var(--s3); border-radius: 6px; box-shadow: 0 2px 10px rgba(0,0,0,.3); font-size: 0.9rem; }
   .shell { display: grid; grid-template-columns: 208px 1fr; height: 100%; }
   .rail {
     background: var(--mask); color: var(--mask-ink);
