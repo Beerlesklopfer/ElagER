@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Livebild mit 30 Bildern pro Sekunde (PR `feat/stream-30fps`)
+
+- Der Server fordert vom Kamera-Tab jetzt 30 statt 10 Bilder pro Sekunde an; der Tab nimmt bis zu 30 (bisher höchstens 15).
+- VS-Code-Erweiterung „ElageR Kamera“ 0.1.1: `elagerKamera.maxFps` steht ab Werk auf 30.
+- Mehr Bilder heißen mehr Netzlast und mehr Rechenzeit im Kamera-Tab, vor allem in der Ansicht „Alle Kameras“ und mit „SW, Kanten“.
+
 ### 2026-12-12 – QR-Codes aus dem Kamerabild lesen (MCP `camera_read_code`), Kamera-Chat mit Verlauf (PR `feat/camera-qr`)
 
 - **Neues MCP-Werkzeug `camera_read_code`:** Liest QR-Codes, Data Matrix, PDF417 und Barcodes im aktuellen Kamerabild des Arbeitsplatzes auf dem Server (rein in Rust, ohne zbar o. Ä.), etwa das Etikett einer LCSC-Tüte beim Einsortieren. Läuft das Livebild (`/api/camera/stream`), nimmt es sofort dessen neuestes Bild, ohne den Reiter um einen Schnappschuss zu bitten; sonst holt es ein Bild wie `camera_snapshot` (PNG, festgehaltene Bilder zuerst, `live: true` erzwingt ein aktuelles). Antwort je Code: Format, Rohtext, Kamera, Bedeutung (Lieferant, Bestellnummer, Hersteller-Teilenummer, Menge, Auftrag …) und bei LCSC-Etiketten alle Felder wie geschrieben (`pc`, `pm`, `qty`, `on`, `pbn`, `mc`, `cc`, `pdi`, `hp`, `wc`). Findet es nichts, sagt es das mit dem Hinweis, scharf zu stellen, näher heranzugehen und den Filter „SW, Kanten“ auszuschalten. Nur lesend: es legt keine Teile an und bucht nichts.

@@ -2,7 +2,7 @@
   "name": "elager-kamera",
   "displayName": "ElageR Kamera",
   "description": "Livebild der ElageR-Kameras in VS Code, z. B. neben dem Claude-Chat; hängt das aktuelle Bild an den Chat an.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "bernau",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -70,7 +70,7 @@
         },
         "elagerKamera.maxFps": {
           "type": "number",
-          "default": 10,
+          "default": 30,
           "minimum": 1,
           "maximum": 30,
           "description": "Höchstens so viele Bilder pro Sekunde in der Ansicht."

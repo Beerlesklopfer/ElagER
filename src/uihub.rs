@@ -97,7 +97,7 @@ pub const WS_MESSAGE_MAX: usize = STREAM_FRAME_MAX + 1;
 /// Frames faster than this are dropped (about 15 per second at most).
 const STREAM_MIN_GAP: Duration = Duration::from_millis(60);
 /// Frames per second the tab is asked for.
-pub const STREAM_FPS: u32 = 10;
+pub const STREAM_FPS: u32 = 30;
 /// Width of a live picture: one camera, all cameras combined (split screen).
 pub const STREAM_WIDTH_ONE: u32 = 800;
 pub const STREAM_WIDTH_ALL: u32 = 1280;

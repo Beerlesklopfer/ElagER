@@ -31,7 +31,7 @@ code --install-extension elager-kamera-0.1.0.vsix
 | `elagerKamera.url` | leer | Adresse des ElageR-Servers |
 | `elagerKamera.camera` | `all` | Kamera beim Start: `all` oder `0`–`3` |
 | `elagerKamera.client` | leer | fester Arbeitsplatz (`client_id`) |
-| `elagerKamera.maxFps` | `10` | höchstens so viele Bilder/s in der Ansicht |
+| `elagerKamera.maxFps` | `30` | höchstens so viele Bilder/s in der Ansicht |
 
 ## Ein Livebild für alle Fenster
 

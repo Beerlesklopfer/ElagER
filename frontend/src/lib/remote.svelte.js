@@ -197,7 +197,7 @@ function streamControl(m) {
   const key = m.camera === 'all' ? 'all' : Number.isInteger(m.camera) && m.camera >= 0 && m.camera < 4 ? m.camera : null;
   if (key === null) return;
   if (!m.on) return stopStream(key);
-  const fps = Math.min(15, Math.max(1, Number(m.fps) || 10));
+  const fps = Math.min(30, Math.max(1, Number(m.fps) || 10));
   const maxWidth = Math.min(1920, Math.max(160, Number(m.max_width) || 800));
   const s = live.get(key);
   if (s) return Object.assign(s, { fps, maxWidth, until: Date.now() + LEASE_MS });
