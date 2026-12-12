@@ -638,7 +638,7 @@ async fn ui_ws(State(st): State<Shared>, headers: HeaderMap, ws: axum::extract::
         None => None,
     };
     // live frames come as binary messages up to 1 MiB; text stays limited in serve_tab
-    ws.max_message_size(crate::uihub::WS_MESSAGE_MAX).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session))
+    ws.max_message_size(crate::uihub::WS_MESSAGE_MAX).max_frame_size(crate::uihub::WS_MESSAGE_MAX).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session))
 }
 
 #[derive(Deserialize)]
@@ -676,6 +676,16 @@ struct StreamQ {
 const CAMERA_STREAMS: usize = 16;
 /// Separates the pictures of the MJPEG answer.
 const MJPEG_BOUNDARY: &str = "elagerframe";
+/// A live view without a new frame this long writes the last one again (finds viewers that left).
+const STREAM_HEARTBEAT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 200 } else { 3000 });
+/// A live view without any frame this long ends (the page connects again).
+const STREAM_SILENCE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 2000 } else { 30_000 });
+
+/// One MJPEG part as chunks: head, the picture (shared by all viewers, not copied), CRLF.
+fn mjpeg_part(jpeg: axum::body::Bytes) -> Vec<axum::body::Bytes> {
+    let head = format!("--{MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len());
+    vec![head.into(), jpeg, axum::body::Bytes::from_static(b"\r\n")]
+}
 
 /// Tabs with a camera on, of all users (the live page lets another station pick one).
 async fn camera_tabs(State(st): State<Shared>, User(u): User) -> R<J> {
@@ -713,24 +723,40 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
         crate::uihub::StreamCam::One(i) => viewer.cameras.get(i as usize).cloned().unwrap_or_default(),
     };
     let client = viewer.client;
-    let body = futures_util::stream::unfold((viewer, shutdown, permit), |(mut viewer, mut shutdown, permit)| async move {
+    let since = tokio::time::Instant::now();
+    let body = futures_util::stream::unfold((viewer, shutdown, permit, since), |(mut viewer, mut shutdown, permit, mut last_frame)| async move {
+        use axum::body::Bytes;
         loop {
-            tokio::select! {
-                changed = viewer.rx.changed() => if changed.is_err() {
-                    return None; // the tab went or switched the camera off
-                },
+            let chunks = tokio::select! {
+                changed = viewer.rx.changed() => {
+                    if changed.is_err() {
+                        return None; // the tab went or switched the camera off
+                    }
+                    last_frame = tokio::time::Instant::now();
+                    let Some(jpeg) = viewer.rx.borrow_and_update().clone() else { continue };
+                    mjpeg_part(jpeg)
+                }
                 // the instance stops: end the answer, or the graceful shutdown waits for it
                 _ = shutdown.wait_for(|stop| *stop) => return None,
-            }
-            let Some(jpeg) = viewer.rx.borrow_and_update().clone() else { continue };
-            let head = format!("--{MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len());
-            let mut part = Vec::with_capacity(head.len() + jpeg.len() + 2);
-            part.extend_from_slice(head.as_bytes());
-            part.extend_from_slice(&jpeg);
-            part.extend_from_slice(b"\r\n");
-            return Some((Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(part)), (viewer, shutdown, permit)));
+                // no frame for a while (camera stalled): write anyway, so a viewer that left is
+                // noticed (the write fails) and counted off; give up after a long silence
+                _ = tokio::time::sleep(STREAM_HEARTBEAT) => {
+                    if last_frame.elapsed() >= STREAM_SILENCE {
+                        return None;
+                    }
+                    match viewer.rx.borrow().clone() {
+                        // the last picture again: a valid part for any MJPEG reader
+                        Some(jpeg) => mjpeg_part(jpeg),
+                        // nothing shown yet: an empty line in the preamble, which readers skip
+                        None => vec![Bytes::from_static(b"\r\n")],
+                    }
+                }
+            };
+            return Some((futures_util::stream::iter(chunks.into_iter().map(Ok::<_, std::convert::Infallible>)), (viewer, shutdown, permit, last_frame)));
         }
     });
+    use futures_util::StreamExt;
+    let body = body.flatten();
     let mut res = axum::body::Body::from_stream(body).into_response();
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, axum::http::HeaderValue::from_str(&format!("multipart/x-mixed-replace; boundary={MJPEG_BOUNDARY}")).unwrap());

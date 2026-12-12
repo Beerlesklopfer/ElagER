@@ -310,16 +310,18 @@ impl UiHub {
             if is_visible(&state) {
                 c.seen = Some(Instant::now());
             }
+            let before = c.state.get("cameras").cloned();
             c.state = state;
-            // cameras switched off: their live streams end
-            let cams = camera_count(&c.state);
-            g.streams.retain(|(cl, cam), _| {
-                *cl != id
-                    || match cam {
-                        StreamCam::All => cams > 0,
-                        StreamCam::One(i) => (*i as usize) < cams,
-                    }
-            });
+            // the cameras changed (off, other ones, other order): the tab's live streams end,
+            // since a stream is keyed by index; viewers connect again and see the new names
+            if c.state.get("cameras") != before.as_ref() {
+                let tab = c.tx.clone();
+                let gone: Vec<(u64, StreamCam)> = g.streams.keys().filter(|(cl, _)| *cl == id).copied().collect();
+                for key in gone {
+                    g.streams.remove(&key);
+                    let _ = tab.try_send(stream_msg(key.1, false));
+                }
+            }
         }
     }
 
@@ -693,11 +695,7 @@ fn plain_text(s: &str, max: usize) -> String {
 }
 
 fn has_camera(state: &J) -> bool {
-    camera_count(state) > 0
-}
-
-fn camera_count(state: &J) -> usize {
-    state.get("cameras").and_then(J::as_array).map_or(0, |a| a.len())
+    state.get("cameras").and_then(J::as_array).is_some_and(|a| !a.is_empty())
 }
 
 /// Why a live stream cannot be watched.
@@ -1063,11 +1061,26 @@ mod tests {
         assert_eq!((m["camera"].as_str(), m["on"].as_bool()), (Some("all"), Some(false)), "{m}");
         assert_eq!(hub.stream_frame(cam, frame(StreamCam::All, 5)), Err("niemand sieht zu"));
 
-        // camera 1 switched off: its stream ends, the viewer sees the closed channel
-        hub.update(cam, json!({"cameras": ["Mikroskop"]}));
+        // a state report with the same cameras changes nothing
+        hub.update(cam, json!({"cameras": ["Mikroskop", "Übersicht"], "view": "orders"}));
+        assert!(rx.try_recv().is_err());
+        let mut all = hub.watch_stream(Some(cam), "anna", StreamCam::All).unwrap();
+        next_msg(&mut rx);
+        // other order of the cameras: camera 1 would now be another one, so every stream of
+        // the tab ends (viewers see the closed channel) and the tab hears "off"
+        hub.update(cam, json!({"cameras": ["Übersicht", "Mikroskop"]}));
         assert!(one.rx.changed().await.is_err());
+        assert!(all.rx.changed().await.is_err());
+        let mut offs: Vec<String> = (0..2).map(|_| { let m = next_msg(&mut rx); assert_eq!(m["on"], false); m["camera"].to_string() }).collect();
+        offs.sort();
+        assert_eq!(offs, ["\"all\"", "1"]);
         drop(one);
-        assert!(rx.try_recv().is_err(), "the tab knows it has no camera 1");
+        drop(all);
+        assert!(rx.try_recv().is_err(), "ended streams send no second off");
+        assert!(hub.lock().streams.is_empty());
+        // camera 1 switched off: no camera 1 any more
+        hub.update(cam, json!({"cameras": ["Mikroskop"]}));
+        assert!(hub.watch_stream(Some(cam), "anna", StreamCam::One(1)).is_err());
         // the tab goes: its streams end
         let mut v = hub.watch_stream(None, "anna", StreamCam::All).unwrap();
         next_msg(&mut rx);

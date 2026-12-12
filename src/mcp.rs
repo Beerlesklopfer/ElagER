@@ -3096,6 +3096,42 @@ mod tests {
         .expect("off in time");
         assert_eq!(off["type"], "stream");
 
+        // a viewer that leaves while the camera sends nothing is still noticed (heartbeat writes)
+        async fn off_for<S>(own: &mut S, cam: J)
+        where
+            S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+        {
+            use futures_util::StreamExt;
+            loop {
+                let m = own.next().await.unwrap().unwrap();
+                if let Ok(v) = serde_json::from_str::<J>(m.to_text().unwrap_or("")) {
+                    if v["camera"] == cam && v["on"] == false {
+                        return;
+                    }
+                }
+            }
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), off_for(&mut own, json!(1))).await.expect("silent single camera stream ends");
+        let (head, quiet) = open("/api/camera/stream".into(), Some("geheim")).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        drop(quiet);
+        tokio::time::timeout(std::time::Duration::from_millis(1500), off_for(&mut own, json!("all"))).await.expect("off soon after the silent viewer left");
+        // a stream that never gets a frame ends by itself, the viewer is counted off
+        let (_, mut silent) = open("/api/camera/stream".into(), Some("geheim")).await;
+        let mut rest = Vec::new();
+        // the connection stays open (keep-alive): the chunked end marks the end of the body
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !rest.ends_with(b"\r\n0\r\n\r\n") {
+                let mut b = [0u8; 256];
+                let k = silent.read(&mut b).await.unwrap();
+                assert!(k > 0, "closed without chunked end: {:?}", String::from_utf8_lossy(&rest));
+                rest.extend_from_slice(&b[..k]);
+            }
+        })
+        .await
+        .expect("body ends");
+        tokio::time::timeout(std::time::Duration::from_secs(2), off_for(&mut own, json!("all"))).await.expect("off after silence");
+
         // the live page itself (no login configured: served; it takes the token from the GUI)
         let (head, mut c) = open("/camera".into(), None).await;
         assert!(head.starts_with("HTTP/1.1 200") && head.to_ascii_lowercase().contains("text/html"), "{head}");

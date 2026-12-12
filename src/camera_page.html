@@ -43,6 +43,8 @@
   const params = new URLSearchParams(location.search);
   let camera = params.get('camera') || 'all';
   let client = params.get('client') || '';
+  // a station named in the address stays the one shown, also while it is gone
+  let pinned = !!client;
   let abort = null;
   let retryTimer = null;
   let shownUrl = null;
@@ -102,8 +104,9 @@
     if (!res.ok) return res;
     const tabs = (await res.json()).tabs || [];
     let tab = tabs.find((t) => String(t.client_id) === client);
-    if (!tab) { tab = tabs[0]; client = tab ? String(tab.client_id) : ''; }
     buttons.textContent = '';
+    if (!tab && pinned) return { status: 410 };
+    if (!tab) { tab = tabs[0]; client = tab ? String(tab.client_id) : ''; }
     if (!tab) return res;
     const setQuery = (k, v) => {
       const p = new URLSearchParams(location.search);
@@ -120,7 +123,7 @@
         o.selected = t === tab;
         sel.append(o);
       }
-      sel.onchange = () => { client = sel.value; camera = 'all'; setQuery('client', client); setQuery('camera', 'all'); start(); };
+      sel.onchange = () => { client = sel.value; pinned = true; camera = 'all'; setQuery('client', client); setQuery('camera', 'all'); start(); };
       buttons.append(sel);
     }
     const add = (label, cam) => {
@@ -144,6 +147,7 @@
     try {
       const tabs = await loadTabs();
       if (tabs.status === 401) { needAuth((await errorOf(tabs)).login); return; }
+      if (tabs.status === 410) { show('Arbeitsplatz nicht mehr verbunden'); return retry('Warte auf den Arbeitsplatz …', 5000); }
       const q = new URLSearchParams({ camera });
       if (client) q.set('client', client);
       res = await fetch(`/api/camera/stream?${q}`, { headers: headers(), signal: ctl.signal, cache: 'no-store' });
@@ -167,34 +171,60 @@
     if (!ctl.signal.aborted) retry('Livebild beendet – neuer Versuch …', 2000);
   }
 
-  // multipart/x-mixed-replace: each part has headers with Content-Length, then the JPEG
+  // multipart/x-mixed-replace: each part has headers with Content-Length, then the JPEG.
+  // Chunks are kept in a list and joined only when needed (no copy of the whole buffer per chunk).
   async function read(reader, ctl) {
-    let buf = new Uint8Array(0);
-    const sep = new TextEncoder().encode('\r\n\r\n');
-    const find = (a, b, from = 0) => {
-      outer: for (let i = from; i <= a.length - b.length; i++) {
-        for (let j = 0; j < b.length; j++) if (a[i + j] !== b[j]) continue outer;
-        return i;
+    let chunks = [], size = 0;
+    const take = (n) => {
+      // the first n bytes out of the chunk list, as one array
+      const out = new Uint8Array(n);
+      let at = 0;
+      while (at < n) {
+        const c = chunks[0];
+        const k = Math.min(c.length, n - at);
+        out.set(c.subarray(0, k), at);
+        at += k;
+        if (k === c.length) chunks.shift(); else chunks[0] = c.subarray(k);
       }
-      return -1;
+      size -= n;
+      return out;
     };
+    const peek = (n) => {
+      // up to n bytes from the start, joined (headers only: small)
+      if (chunks[0]?.length >= n) return chunks[0].subarray(0, n);
+      const out = new Uint8Array(Math.min(n, size));
+      let at = 0;
+      for (const c of chunks) {
+        if (at >= out.length) break;
+        const k = Math.min(c.length, out.length - at);
+        out.set(c.subarray(0, k), at);
+        at += k;
+      }
+      return out;
+    };
+    let need = 0; // bytes of the picture still awaited (0: reading headers)
     for (;;) {
       const { value, done } = await reader.read();
       if (done || ctl.signal.aborted) return;
-      const n = new Uint8Array(buf.length + value.length);
-      n.set(buf);
-      n.set(value, buf.length);
-      buf = n;
+      chunks.push(value);
+      size += value.length;
       for (;;) {
-        const end = find(buf, sep);
-        if (end < 0) break;
-        const head = new TextDecoder().decode(buf.subarray(0, end));
-        const m = /content-length:\s*(\d+)/i.exec(head);
-        if (!m) { buf = buf.subarray(end + 4); continue; }
-        const len = Number(m[1]);
-        if (buf.length < end + 4 + len) break;
-        const jpeg = buf.slice(end + 4, end + 4 + len);
-        buf = buf.subarray(end + 4 + len);
+        if (!need) {
+          // the headers of the next part end with an empty line (at most a few hundred bytes)
+          const head = new TextDecoder().decode(peek(Math.min(size, 1024)));
+          const end = head.indexOf('\r\n\r\n');
+          if (end < 0) {
+            if (size > 1024) take(size - 3); // no headers in sight: drop the junk
+            break;
+          }
+          take(end + 4);
+          const m = /content-length:\s*(\d+)/i.exec(head.slice(0, end));
+          if (!m) continue; // an empty line (keep-alive) or a part without length
+          need = Number(m[1]);
+        }
+        if (size < need) break;
+        const jpeg = take(need);
+        need = 0;
         const url = URL.createObjectURL(new Blob([jpeg], { type: 'image/jpeg' }));
         const old = shownUrl;
         shownUrl = url;
