@@ -77,6 +77,9 @@ pub enum DomainError {
     /// the project folder is locked by another user (423)
     #[error("{0}")]
     Locked(String),
+    /// a limited resource is in use right now, try again shortly (429)
+    #[error("{0}")]
+    Busy(String),
 }
 
 pub fn not_found(msg: impl Into<String>) -> anyhow::Error {

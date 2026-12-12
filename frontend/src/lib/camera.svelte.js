@@ -441,6 +441,8 @@ export function holdPictures(auto = false) {
         Object.assign(held, { at: new Date().toISOString(), auto, pics: pics.map((p) => ({ id: p.id, name: p.name, url: URL.createObjectURL(p.blob) })) });
         // a question nobody answers in this tab must not keep its picture for good
         if (auto) staleTimer = setTimeout(() => gen === generation && held.auto && releasePictures(), 16 * 60 * 1000);
+        // the server learns that pictures are frozen (camera_read_code reads them, not the live view)
+        onChange?.();
       })
       .finally(() => { holding = null; });
   }
@@ -467,8 +469,10 @@ export function releasePictures() {
   generation++;
   clearTimeout(staleTimer);
   for (const p of held.pics) URL.revokeObjectURL(p.url);
+  const had = heldBlobs.length > 0;
   heldBlobs = [];
   Object.assign(held, { at: '', auto: false, pics: [] });
+  if (had) onChange?.();
 }
 
 /**

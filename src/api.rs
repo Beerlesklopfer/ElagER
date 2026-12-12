@@ -83,6 +83,7 @@ impl IntoResponse for ApiError {
             Some(DomainError::Conflict(_)) => StatusCode::CONFLICT,
             Some(DomainError::Forbidden(_)) => StatusCode::FORBIDDEN,
             Some(DomainError::Locked(_)) => StatusCode::LOCKED,
+            Some(DomainError::Busy(_)) => StatusCode::TOO_MANY_REQUESTS,
             None => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -1407,14 +1408,24 @@ async fn boxes(State(st): State<Shared>) -> R<Vec<crate::db::Row>> {
     Ok(Json(misc::boxes(&st.db).await?))
 }
 
-/// Codes in a camera frame (PNG or PGM as body) with what they are in the inventory.
+#[derive(Deserialize, Default)]
+struct ScanQ {
+    /// `?thorough=1`: a single read on request (button), with the preprocessing ladder
+    /// when the plain pass finds nothing; continuous reading leaves it off (CPU).
+    #[serde(default)]
+    thorough: Option<String>,
+}
+
+/// Codes in a camera frame (PNG, JPEG or PGM as body) with what they are in the inventory.
 /// At most two pictures are decoded at the same time (CPU); the rest wait.
-async fn scan(State(st): State<Shared>, body: axum::body::Bytes) -> R<Vec<domain::scan::ScanHit>> {
+async fn scan(State(st): State<Shared>, Query(q): Query<ScanQ>, body: axum::body::Bytes) -> R<Vec<domain::scan::ScanHit>> {
     if body.is_empty() {
         return Err(DomainError::Invalid("Kein Bild geschickt".into()).into());
     }
-    let permit = domain::scan::GATE.clone().acquire_owned().await.map_err(anyhow::Error::from)?;
-    Ok(Json(domain::scan::scan(&st.db, body, permit).await?))
+    let thorough = q.thorough.as_deref().is_some_and(|v| matches!(v, "1" | "true"));
+    // a thorough read has its own single permit: busy is answered at once (429), not queued
+    let permit = if thorough { domain::scan::thorough_permit()? } else { domain::scan::GATE.clone().acquire_owned().await.map_err(anyhow::Error::from)? };
+    Ok(Json(domain::scan::scan(&st.db, body, permit, thorough).await?))
 }
 
 #[derive(Deserialize)]
@@ -2598,16 +2609,24 @@ mod scan_tests {
                 body.push(if dark { 0 } else { 255 });
             }
         }
-        let Json(hits) = scan(State(st.clone()), axum::body::Bytes::from(body)).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        let Json(hits) = scan(State(st.clone()), Query(ScanQ::default()), axum::body::Bytes::from(body)).await.unwrap_or_else(|e| panic!("{}", e.message()));
         let v = serde_json::to_value(&hits).unwrap();
         assert_eq!(v[0]["format"], "qrcode", "{v}");
         assert_eq!(v[0]["meaning"], json!({"kind": "box", "id": k}));
         assert_eq!(v[0]["box"]["bezeichnung"], "Kiste 22");
-        // no picture, a JPEG: refused with a message
-        let e = scan(State(st.clone()), axum::body::Bytes::new()).await.err().unwrap();
+        // no picture, a broken JPEG: refused with a message
+        let e = scan(State(st.clone()), Query(ScanQ::default()), axum::body::Bytes::new()).await.err().unwrap();
         assert_eq!(e.into_response().status(), StatusCode::BAD_REQUEST);
-        let e = scan(State(st.clone()), axum::body::Bytes::from_static(&[0xff, 0xd8, 0xff])).await.err().unwrap();
+        let e = scan(State(st.clone()), Query(ScanQ::default()), axum::body::Bytes::from_static(&[0xff, 0xd8, 0xff])).await.err().unwrap();
         assert!(e.message().contains("JPEG"));
+        // the edge-filtered microscope frame of an LCSC label (JPEG): only the thorough read finds it
+        let jpeg = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/qr/qr-lcsc-ws2812s-kantenfilter.jpg")).unwrap();
+        let Json(hits) = scan(State(st.clone()), Query(ScanQ::default()), axum::body::Bytes::from(jpeg.clone())).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        assert!(hits.is_empty());
+        let thorough = ScanQ { thorough: Some("1".into()) };
+        let Json(hits) = scan(State(st.clone()), Query(thorough), axum::body::Bytes::from(jpeg)).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        let v = serde_json::to_value(&hits).unwrap();
+        assert_eq!((v[0]["meaning"]["kind"].as_str(), v[0]["meaning"]["supplier_pn"].as_str(), v[0]["meaning"]["mpn"].as_str()), (Some("label"), Some("C114584"), Some("WS2812S")), "{v}");
         // looking a code up again without a picture
         let Json(hits) = scan_resolve(State(st), Json(ScanResolveB { codes: vec![ScanCodeB { format: "qrcode".into(), text: format!("EL-K{k}") }] }))
             .await

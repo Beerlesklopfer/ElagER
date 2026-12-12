@@ -65,6 +65,9 @@ dav-server = { version = "0.12", default-features = false, features = ["localfs"
 url = "2.5"
 # Reading barcodes and 2D codes from camera frames (/api/scan): only the decoders needed, no image codecs
 rxing = { version = "0.9", default-features = false, features = ["decoders", "multi_barcode_readers", "encoding_rs", "qrcode", "datamatrix", "oned", "pdf417"] }
+# JPEG camera pictures (live stream frames, snapshots) to grey for reading codes; pure Rust
+zune-jpeg = "0.5"
+zune-core = { version = "0.5", default-features = false, features = ["std"] }
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]
