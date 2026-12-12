@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Livebild-Seite ohne Umleitung zur Anmeldung (PR `fix/camera-page-no-redirect`)
+
+- Livebild-Seite `/camera` leitet nicht mehr zur Anmeldung um: Aus VS Code oder einer Mail geöffnet, schickt der Browser das Anmelde-Cookie (SameSite=Strict) beim ersten Aufruf nicht mit, und die Seite landete auf der Übersicht statt beim Stream. Die Seite selbst enthält keine Daten; ihre eigenen Abfragen melden sich wie bisher an.
+
 ### 2026-12-12 – Kamera als Livebild (MJPEG) wie ein Überwachungsmonitor (PR `feat/camera-livestream`)
 
 - **Seite `/camera`:** Zeigt die Kameras eines ElageR-Browserreiters (standardmäßig des eigenen) als echtes Livebild (etwa 10 Bilder/s) auf dunklem Hintergrund, statt alle 2 s ein Standbild. Standard ist ein **Gesamtbild aller Kameras wie auf einem Überwachungsmonitor**: 1 Kamera füllt das Bild, 2 stehen nebeneinander, 3–4 im 2×2-Raster (freie Felder dunkel). Jede Kamera behält ihr Seitenverhältnis und trägt unten links ihren Namen (mit „(SW, Kanten)“, wenn die Hervorhebung an ist) und die Uhrzeit (HH:MM:SS). Knöpfe oben schalten auf eine einzelne Kamera um; gibt es mehrere Arbeitsplätze mit Kamera, wählt eine Liste oben den Arbeitsplatz (Benutzer und Reiter). Endet das Livebild, verbindet sich die Seite von selbst neu.

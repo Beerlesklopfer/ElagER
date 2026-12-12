@@ -775,10 +775,11 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
 /// The live page (`/camera`): the MJPEG stream full-size on a dark background, for any
 /// browser or VS Code's Simple Browser. With the login on, a visitor without session
 /// goes to the login first; with a token, the page takes the one the GUI stored.
-async fn camera_page(State(st): State<Shared>, headers: HeaderMap) -> Response {
-    if resolve_access(&st, &headers, true).await.is_none() && st.auth.login_enabled(&st.db).await {
-        return axum::response::Redirect::to("/").into_response();
-    }
+/// The live page is static and holds no data: it is always served. A redirect to
+/// the login would fire on every link opened from outside the browser (an editor,
+/// a mail), since the SameSite=Strict session cookie is not sent on such a
+/// navigation; the page's own same-origin requests send it and handle a 401.
+async fn camera_page() -> Response {
     (
         [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         include_str!("camera_page.html"),
