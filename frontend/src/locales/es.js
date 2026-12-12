@@ -225,6 +225,8 @@ export default {
   'storage.menu_unblock': "Desbloquear",
   'storage.menu_split': "Dividir delante/detrás",
   'storage.menu_unsplit': "Quitar división",
+  'storage.drawer_split': "Dividir",
+  'storage.split_needs_empty': "Solo un compartimento vacío se puede dividir o unir.",
   'storage.menu_separate': "Separar",
   'storage.join_blocked': "Los compartimentos bloqueados no se pueden unir.",
   'storage.grid_hint': "Unir compartimentos: arrastre el ratón sobre varios. Clic derecho en un compartimento: bloquear, dividir delante/detrás, separar.",

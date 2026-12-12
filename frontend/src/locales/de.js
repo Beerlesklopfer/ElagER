@@ -225,6 +225,8 @@ export default {
   'storage.menu_unblock': "Sperre aufheben",
   'storage.menu_split': "Vorne/hinten teilen",
   'storage.menu_unsplit': "Teilung aufheben",
+  'storage.drawer_split': "Teilen",
+  'storage.split_needs_empty': "Nur ein leeres Fach lässt sich teilen oder zusammenlegen.",
   'storage.menu_separate': "Verbindung trennen",
   'storage.join_blocked': "Gesperrte Fächer lassen sich nicht verbinden.",
   'storage.grid_hint': "Fächer verbinden: mit der Maus über mehrere Fächer ziehen. Rechtsklick auf ein Fach: sperren, vorne/hinten teilen, Verbindung trennen.",

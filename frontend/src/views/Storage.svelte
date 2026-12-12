@@ -467,9 +467,10 @@
       items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : items.length - 1)) % items.length]?.focus();
     } else if (ev.key === 'Escape' || ev.key === 'Tab') { ev.preventDefault(); closeMenu(); }
   }
-  async function act(kind) {
-    const c = menu.c;
-    closeMenu();
+  // from the context menu (its drawer) or from the drawer window's split button (c given)
+  async function act(kind, c = menu?.c) {
+    if (menu) closeMenu();
+    if (!c || !sorter || saving) return;
     const l = copyLayout();
     const cols = sorter.cols;
     const join = joinOf(l, c.n, cols);
@@ -714,6 +715,9 @@
       <!-- one label per drawer, also for a split one -->
       {#if labelPlace(drawer)}{@const p = labelPlace(drawer)}<input id={`${uid}-drawerlabel`} class="drawerlabel small" type="text" form={formId} value={labels.form[p.id].bezeichnung ?? ''} oninput={(ev) => setDrawerLabel(drawer, ev.currentTarget.value)} placeholder={t('storage.drawer_label_field')} aria-label={t('storage.drawer_label_field')} title={t('storage.drawer_label_field_hint')} />{/if}
       <button class="btn small primary" onclick={() => (putOpen = true)}>{t('putaway.title')}</button>
+      <!-- the same split / unsplit as the grid's context menu, under the same rule: only an empty drawer -->
+      <!-- one button for both, so keyboard focus stays on it when the label changes -->
+      <button class="btn small" onclick={() => act(drawer.halves ? 'unsplit' : 'split', drawer)} disabled={saving || drawer.items.length > 0} title={drawer.items.length ? t('storage.split_needs_empty') : drawer.halves ? t('storage.menu_unsplit') : t('storage.menu_split')}>{drawer.halves ? t('storage.menu_unsplit') : t('storage.drawer_split')}</button>
       <!-- the label prints what is stored: save typed labels first -->
       <button class="btn small" onclick={() => printLabel('fach', [drawer.nr])} disabled={dirty} title={dirty ? t('storage.save_before_print') : undefined}>{t('print.drawer_label')}</button>
     </div>

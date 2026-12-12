@@ -225,6 +225,8 @@ export default {
   'storage.menu_unblock': "Unblock",
   'storage.menu_split': "Split front/back",
   'storage.menu_unsplit': "Remove split",
+  'storage.drawer_split': "Split",
+  'storage.split_needs_empty': "Only an empty compartment can be split or rejoined.",
   'storage.menu_separate': "Separate",
   'storage.join_blocked': "Blocked compartments cannot be joined.",
   'storage.grid_hint': "Join compartments: drag the mouse across several of them. Right-click a compartment: block, split front/back, separate.",
