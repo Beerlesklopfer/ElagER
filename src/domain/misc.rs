@@ -124,6 +124,10 @@ pub async fn boxes(db: &Db) -> Result<Vec<Row>> {
     if schema.has_table(super::fachraster::TABLE) {
         cols.push_str(", r.Gesperrt AS gesperrt, r.Verbunden AS verbunden, r.Geteilt AS geteilt");
         join.push_str(" LEFT JOIN elager_fachraster r ON r.Kiste_ID = x.ID AND (r.Kiste_GUID IS NULL OR r.Kiste_GUID = x.IDGUID)");
+        // the compartments' own designations (v16)
+        if schema.has_col(super::fachraster::TABLE, super::fachraster::NAMES_COL) {
+            cols.push_str(", r.Namen AS fachnamen");
+        }
         if schema.has_col(super::fachraster::TABLE, "Kistenart_ID") && schema.has_table(super::fachraster::KINDS) {
             cols.push_str(", r.Kistenart_ID AS kistenart_id, a.Bezeichnung AS kistenart, a.Deckel_Breite AS deckel_breite, a.Deckel_Hoehe AS deckel_hoehe");
             join.push_str(" LEFT JOIN elager_kistenart a ON a.ID = r.Kistenart_ID");
@@ -171,6 +175,12 @@ pub async fn boxes(db: &Db) -> Result<Vec<Row>> {
         r.insert("wert".into(), Value::Float(t.wert));
         r.insert("plaetze_bestand".into(), Value::Int(t.plaetze));
         r.insert("plaetze_bepreist".into(), Value::Int(t.plaetze_bepreist));
+        // designations as an object {"43": "ESP8266"} (none: an empty one)
+        if r.contains_key("fachnamen") {
+            let names = super::fachraster::parse_names(r.text("fachnamen").as_deref());
+            let m: serde_json::Map<String, serde_json::Value> = names.into_iter().map(|(k, v)| (k.to_string(), serde_json::Value::String(v))).collect();
+            r.insert("fachnamen".into(), Value::Json(serde_json::Value::Object(m)));
+        }
         effective_photo(r);
     }
     Ok(rows)

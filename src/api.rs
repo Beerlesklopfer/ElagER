@@ -2732,6 +2732,47 @@ mod stock_place_tests {
 }
 
 #[cfg(test)]
+mod compartment_name_tests {
+    use super::*;
+    use crate::db::RowExt;
+
+    /// `PUT /boxes/{id}/raster` with `namen` stores a drawer's designation,
+    /// `GET /boxes` returns it as `fachnamen`; a refused one names the reason.
+    #[tokio::test]
+    async fn names_through_the_raster_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let k = misc::generic_save(&db, &Actor::new("t"), "kiste", None, data_from_json(&json!({"bezeichnung": "Allit Sorter 2", "groesse": "8x6"})).unwrap()).await.unwrap();
+        let st: Shared = Arc::new(AppState {
+            db,
+            loopback_only: true,
+            ini_path: None,
+            files: Default::default(),
+            default_user: "tester".into(),
+            ai_user: "KI-Test".into(),
+            ai_readonly: false,
+            token: None,
+            read_token: "x".into(),
+            elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
+            settings_locked: None,
+            ui: Default::default(),
+            auth: Default::default(),
+        });
+        let user = || User(Actor::new("tester"));
+        let input = |v: J| Json(serde_json::from_value::<domain::fachraster::LayoutInput>(v).unwrap());
+        let Json(l) = box_raster(State(st.clone()), user(), Path(k), input(json!({"geteilt": "43", "namen": {"43v": "ESP 8266 ESP32"}}))).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        assert_eq!(serde_json::to_value(&l).unwrap()["namen"], json!({"43": "ESP 8266 ESP32"}));
+        // renamed; the layout given before stays
+        box_raster(State(st.clone()), user(), Path(k), input(json!({"namen": {"43": "ESP-Module"}}))).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        let Json(bx) = boxes(State(st.clone())).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        let b = serde_json::to_value(bx.iter().find(|r| r.int("id") == Some(k)).unwrap()).unwrap();
+        assert_eq!((b["geteilt"].as_str(), &b["fachnamen"]), (Some("43"), &json!({"43": "ESP-Module"})));
+        let e = box_raster(State(st.clone()), user(), Path(k), input(json!({"namen": {"99": "x"}}))).await.unwrap_err().message().to_string();
+        assert!(e.contains("Fach 99 gibt es nicht"), "{e}");
+    }
+}
+
+#[cfg(test)]
 mod box_offer_tests {
     use super::*;
 

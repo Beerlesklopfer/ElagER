@@ -21,6 +21,19 @@ export function parseLayout(box) {
   return { gesperrt, verbunden, geteilt };
 }
 
+/**
+ * The compartments' own designations of a box row (fachnamen {"43": "ESP8266"}, see
+ * src/domain/fachraster.rs): a Map compartment number → text, one per physical drawer.
+ */
+export function parseNames(box) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(box?.fachnamen ?? {})) {
+    const n = Number(k), text = String(v ?? '').trim();
+    if (n > 0 && text) out.set(n, text);
+  }
+  return out;
+}
+
 /** The texts to store ("44 45 46", "3-4 11-13", "15 16"). */
 export function layoutTexts(l) {
   const nums = (s) => [...s].sort((a, b) => a - b).join(' ');
@@ -138,5 +151,88 @@ export function drawers(cols, rows, layout) {
     if (l.geteilt.has(n) && !d.blocked) d.halves = ['v', 'h'].map((x) => ({ half: x, nr: d.nr + x, items: [] }));
     out.push(d);
   }
+  return out;
+}
+
+/**
+ * Puts the contents of a box into its drawers (from drawers()): an entry goes to the drawer
+ * its Lagernr names, in a split drawer to its half. Sets per drawer `items` (a split one:
+ * front half first), `label` (the first contents label), `name` (its own designation from
+ * `names`, one for both halves) and per half `label`. Returns the entries that fit no drawer.
+ */
+export function fillDrawers(cells, contents, names = new Map()) {
+  const byN = new Map(cells.map((c) => [c.n, c]));
+  const rest = [];
+  for (const e of contents) {
+    const f = fachOf(e.lagernr);
+    const c = f && byN.get(f.nr);
+    const half = c?.halves?.find((x) => x.half === f.half);
+    if (c && !c.blocked && (half || (!c.halves && !f.half))) { c.items.push(e); half?.items.push(e); }
+    else rest.push(e);
+  }
+  const labelOf = (x) => x.items.map((e) => e.bezeichnung?.trim()).find(Boolean) ?? '';
+  for (const c of cells) {
+    // a split drawer: front half first (the contents come sorted by number, "13h" before
+    // "13v"), as the server does for the drawer label
+    if (c.halves) c.items = c.halves.flatMap((x) => x.items);
+    c.label = labelOf(c);
+    c.name = c.blocked ? '' : (names.get(c.n) ?? '');
+    for (const x of c.halves ?? []) x.label = labelOf(x);
+  }
+  return rest;
+}
+
+/** What the contents suggest for a drawer (or a half): its contents label, else the parts in it. */
+export const derivedText = (c) => c.label || [...new Set(c.items.map((e) => e.bauteil))].join(', ');
+
+/** A drawer's text: its own stored designation, else what its contents suggest. */
+export const drawerText = (c) => c.name || derivedText(c);
+
+/**
+ * The fields of the compartment labels: one per physical drawer with its plain number, also
+ * for a split one (never one per half, "43v"/"43h"); none for a blocked drawer. `n` and
+ * `stored` let the print dialog save changed texts back as the drawers' designations.
+ */
+export function fachLabelCells(cells) {
+  return cells.filter((c) => !c.blocked).map((c) => ({ nr: c.nr, n: c.n, text: drawerText(c), stored: c.name || null }));
+}
+
+/** The compartment label printed from a drawer's own window: that one drawer, by its plain number. */
+export const drawerLabelPick = (c) => [c.nr];
+
+/** Longest designation of a compartment (characters), as the server keeps it (MAX_NAME). */
+export const NAME_MAX = 100;
+
+/**
+ * The texts of the compartment label fields when the print dialog opens (number → trimmed
+ * text), taken from the same snapshot the dialog edits: what counts as "changed" later. A
+ * reload of the caller's data while the dialog is open must not make texts look changed.
+ */
+export function nameBaseline(cells) {
+  return new Map((cells ?? []).map((c) => [c.nr, String(c.text ?? '').trim()]));
+}
+
+/**
+ * The fields whose text differs from `baseline` and is to be saved as the drawer's
+ * designation: only real drawers (n > 0); an emptied field only where one is stored (it
+ * removes it). Returns `{ namen, tooLong }`: namen { n: text | null } for the server, tooLong
+ * the numbers of fields over `max` characters (printed, but not saved).
+ */
+export function namesToSave(cells, baseline, max = NAME_MAX) {
+  const namen = {};
+  const tooLong = [];
+  for (const c of cells ?? []) {
+    const text = String(c.text ?? '').trim();
+    if (!(c.n > 0) || text === (baseline.get(c.nr) ?? '') || (!text && !c.stored)) continue;
+    if ([...text].length > max) tooLong.push(c.nr);
+    else namen[c.n] = text || null;
+  }
+  return { namen, tooLong };
+}
+
+/** The baseline after `namen` (from namesToSave) were stored for `cells`. */
+export function baselineAfterSave(baseline, cells, namen) {
+  const out = new Map(baseline);
+  for (const c of cells ?? []) if (c.n in namen) out.set(c.nr, namen[c.n] ?? '');
   return out;
 }

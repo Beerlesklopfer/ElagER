@@ -29,8 +29,12 @@ pub struct Drawer {
     pub text: String,
     /// Split front/back: (lagernr, text) of `v` and `h`
     pub halves: Option<Vec<(String, String)>>,
-    /// Text of the drawer label: one per drawer, a split one too (both halves together)
+    /// Text of the drawer label: one per drawer, a split one too (both halves
+    /// together); the drawer's stored designation if it has one
     pub label: String,
+    /// The drawer's own designation (extension v16), if one is stored
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub name: Option<String>,
 }
 
 /// The layout made to fit the grid: numbers outside it and joins that are no
@@ -55,6 +59,7 @@ fn fit(l: &Raster, cols: u32, rows: u32) -> Raster {
         gesperrt: l.gesperrt.iter().copied().filter(|&g| g >= 1 && g <= n).collect(),
         verbunden,
         geteilt: l.geteilt.iter().copied().filter(|&g| g >= 1 && g <= n).collect(),
+        namen: l.namen.iter().filter(|(&k, _)| k >= 1 && k <= n).map(|(k, v)| (*k, v.clone())).collect(),
     }
 }
 
@@ -80,7 +85,8 @@ fn text_of(items: &[&Row]) -> String {
 }
 
 /// The compartments of a box laid out like its front, with their contents.
-/// None: the box has no grid ("C x R" in Groesse).
+/// A drawer with a stored designation (`raster.namen`) shows it instead of what
+/// its contents suggest. None: the box has no grid ("C x R" in Groesse).
 pub fn drawers(groesse: &str, raster: &Raster, contents: &[Row]) -> Option<(u32, u32, Vec<Drawer>)> {
     let (cols, rows) = grid_of(groesse)?;
     // as large as a contents list may be drawn
@@ -109,18 +115,21 @@ pub fn drawers(groesse: &str, raster: &Raster, contents: &[Row]) -> Option<(u32,
                 .filter(|e| e.text("lagernr").as_deref().and_then(super::fachraster::fach_nr) == Some((n, half)))
                 .collect()
         };
+        let name = (!blocked).then(|| l.namen.get(&n).cloned()).flatten();
         let halves = (l.geteilt.contains(&n) && !blocked).then(|| ['v', 'h'].iter().map(|&x| (format!("{nr}{x}"), text_of(&in_cell(Some(x))))).collect::<Vec<_>>());
         let label = match &halves {
+            _ if name.is_some() => name.clone().unwrap_or_default(),
             Some(_) => text_of(&[in_cell(Some('v')), in_cell(Some('h'))].concat()),
             None if blocked => String::new(),
             None => text_of(&in_cell(None)),
         };
         let text = match &halves {
+            _ if name.is_some() => name.clone().unwrap_or_default(),
             Some(hs) => hs.iter().filter(|(_, t)| !t.is_empty()).map(|(l, t)| format!("{}: {t}", l.chars().last().unwrap_or(' '))).collect::<Vec<_>>().join(" "),
             None if blocked => String::new(),
             None => text_of(&in_cell(None)),
         };
-        out.push(Drawer { n, nr, col: (n - 1) % cols + 1, row: (n - 1) / cols + 1, w, h, blocked, text, halves, label });
+        out.push(Drawer { n, nr, col: (n - 1) % cols + 1, row: (n - 1) / cols + 1, w, h, blocked, text, halves, label, name });
     }
     Some((cols, rows, out))
 }
@@ -137,6 +146,7 @@ async fn load(db: &Db, box_id: i64) -> Result<(Row, Raster, Vec<Row>, Option<(f6
         let guid = k.text("idguid");
         if let Some(r) = rows.iter().find(|r| r.text("kiste_guid").is_none() || r.text("kiste_guid") == guid) {
             raster = Raster::parse(r.text("gesperrt").as_deref(), r.text("verbunden").as_deref(), r.text("geteilt").as_deref()).unwrap_or_default();
+            raster.namen = super::fachraster::parse_names(r.text("namen").as_deref());
             if let (Some(kind), true) = (r.int("kistenart_id"), schema.has_table("elager_kistenart")) {
                 if let Some(a) = crate::db::crud::get(db, "elager_kistenart", kind).await? {
                     let mm = |c: &str| a.float(c).filter(|v| *v > 0.0);
@@ -252,9 +262,34 @@ mod tests {
         assert_eq!(ds.iter().find(|d| d.n == 2).unwrap().label, "Widerstände");
     }
 
+    /// A split drawer gives one field with the plain number; a stored designation
+    /// wins over what its contents suggest, for the label and the contents list.
+    #[test]
+    fn split_drawer_one_field_and_stored_name() {
+        let mut raster = Raster::parse(None, None, Some("43")).unwrap();
+        let contents = vec![
+            data! {"lagernr" => "43v", "bauteil" => "ESP 8266", "bezeichnung" => "ESP 8266 ESP32"},
+            data! {"lagernr" => "43h", "bauteil" => "ESP32", "bezeichnung" => "ESP 8266 ESP32"},
+        ];
+        let (_, _, ds) = drawers("8x6", &raster, &contents).unwrap();
+        let d = ds.iter().find(|d| d.n == 43).unwrap();
+        assert_eq!((d.nr.as_str(), d.label.as_str(), d.name.as_deref()), ("43", "ESP 8266 ESP32", None));
+        assert!(ds.iter().all(|d| !d.nr.ends_with('v') && !d.nr.ends_with('h')));
+        raster.namen.insert(43, "ESP-Module".into());
+        // a designation of a compartment outside the grid is dropped
+        raster.namen.insert(99, "weg".into());
+        let (_, _, ds) = drawers("8x6", &raster, &contents).unwrap();
+        let d = ds.iter().find(|d| d.n == 43).unwrap();
+        assert_eq!((d.label.as_str(), d.text.as_str(), d.name.as_deref()), ("ESP-Module", "ESP-Module", Some("ESP-Module")));
+        // an empty drawer can carry a designation as well
+        raster.namen.insert(2, "Reserve".into());
+        let (_, _, ds) = drawers("8x6", &raster, &contents).unwrap();
+        assert_eq!(ds.iter().find(|d| d.n == 2).unwrap().label, "Reserve");
+    }
+
     #[test]
     fn overlapping_or_outside_joins_are_dropped() {
-        let l = Raster { gesperrt: vec![99], verbunden: vec![(1, 2), (2, 6), (3, 13)], geteilt: vec![] };
+        let l = Raster { gesperrt: vec![99], verbunden: vec![(1, 2), (2, 6), (3, 13)], geteilt: vec![], namen: Default::default() };
         let f = fit(&l, 4, 3);
         assert_eq!(f.verbunden, vec![(1, 2)]);
         assert!(f.gesperrt.is_empty());

@@ -1255,6 +1255,55 @@ fn four() -> u32 {
     4
 }
 
+/// Compartment labels: one per physical drawer. Halves of a split drawer
+/// ("43v", "43h", as older browser tabs still send them) become one cell with
+/// the plain number at the place of the first one; so does the whole drawer
+/// "43" asked for together with a half. Their texts are joined once each
+/// ("ESP 8266 ESP32" twice stays one). A lone half is named by its drawer as well.
+pub fn merge_halves(cells: &mut Vec<Cell>) {
+    /// The drawer a cell's number names (leading zeros dropped) and whether it is a half.
+    fn drawer_of(nr: &str) -> Option<(String, bool)> {
+        let t = nr.trim();
+        let (base, half) = match t.strip_suffix(['v', 'V', 'h', 'H']) {
+            Some(b) => (b.trim_end(), true),
+            None => (t, false),
+        };
+        if base.is_empty() || !base.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let key = base.trim_start_matches('0');
+        Some((if key.is_empty() { "0".to_string() } else { key.to_string() }, half))
+    }
+    if !cells.iter().any(|c| drawer_of(&c.nr).is_some_and(|(_, half)| half)) {
+        return;
+    }
+    let mut out: Vec<Cell> = Vec::with_capacity(cells.len());
+    // drawer number → index in out of the cell made for it
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for c in cells.drain(..) {
+        let Some((key, half)) = drawer_of(&c.nr) else {
+            out.push(c);
+            continue;
+        };
+        let text = c.text.trim().to_string();
+        match seen.get(&key) {
+            Some(&i) => {
+                let t = &mut out[i].text;
+                if !text.is_empty() && !t.split(" / ").any(|p| p == text) {
+                    *t = if t.is_empty() { text } else { format!("{t} / {text}") };
+                }
+            }
+            None => {
+                seen.insert(key, out.len());
+                // a half is named by its drawer; a whole drawer keeps its number as given
+                let nr = if half { c.nr.trim()[..c.nr.trim().len() - 1].trim_end().to_string() } else { c.nr.trim().to_string() };
+                out.push(Cell { nr, text, ..c });
+            }
+        }
+    }
+    *cells = out;
+}
+
 impl Layout {
     /// Refuses what would take unbounded time or memory to draw, and shortens
     /// texts to what a label can show.
@@ -1313,6 +1362,7 @@ impl Layout {
                 }
             }
             Layout::Fach { cells, .. } => {
+                merge_halves(cells);
                 if cells.len() > MAX_LABELS {
                     return Err(anyhow!("Höchstens {MAX_LABELS} Fachetiketten in einem Auftrag"));
                 }
@@ -1581,6 +1631,21 @@ mod tests {
         assert!(thick.warn.is_none());
         assert!(ink(&thick.shown[0]) > ink(&render(&plain, big, 2).unwrap().shown[0]) + 3000);
         assert!(serde_json::from_value::<Job>(serde_json::json!({"art": "kiste", "code": "x".repeat(81)})).unwrap().layout.bounded().is_err());
+        // compartment labels: halves of a split drawer from an older browser tab become one field
+        let mut j = serde_json::from_value::<Job>(serde_json::json!({"art": "fach", "cells": [
+            {"nr": "42", "text": "PIR"}, {"nr": "43v", "text": "ESP 8266 ESP32"}, {"nr": "43h", "text": "ESP 8266 ESP32"},
+            {"nr": "44v", "text": "CAN"}, {"nr": "44h", "text": "RS485"}, {"nr": "45h", "text": ""}]})).unwrap();
+        j.layout.bounded().unwrap();
+        let Layout::Fach { cells, .. } = &j.layout else { panic!() };
+        let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
+        assert_eq!(got, vec![("42", "PIR"), ("43", "ESP 8266 ESP32"), ("44", "CAN / RS485"), ("45", "")]);
+        // the whole drawer "43" together with a half (old and new tab in one job): one cell "43"
+        let mut j = serde_json::from_value::<Job>(serde_json::json!({"art": "fach", "cells": [
+            {"nr": "43", "text": "ESP 8266 ESP32"}, {"nr": "43v", "text": "ESP 8266 ESP32"}, {"nr": "46h", "text": "Taster"}, {"nr": "046", "text": "Taster"}]})).unwrap();
+        j.layout.bounded().unwrap();
+        let Layout::Fach { cells, .. } = &j.layout else { panic!() };
+        let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
+        assert_eq!(got, vec![("43", "ESP 8266 ESP32"), ("46", "Taster")]);
     }
 
     #[test]
