@@ -51,10 +51,13 @@
   const stamp = (at) => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
   const short = (s) => (s.length > 40 ? `${s.slice(0, 40)}…` : s);
   let logEl = $state(null);
-  // newest at the bottom: follow new entries
+  /** the log was at (or near) its end before the last change: follow new entries */
+  let atEnd = true;
+  const onLogScroll = () => { if (logEl) atEnd = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40; };
+  // newest at the bottom: follow new entries, unless the user scrolled up to read older ones
   $effect(() => {
     void chat.entries.length;
-    if (logEl) queueMicrotask(() => { logEl.scrollTop = logEl.scrollHeight; });
+    if (logEl && atEnd) queueMicrotask(() => { logEl.scrollTop = logEl.scrollHeight; });
   });
   async function clearHistory() {
     if (await confirmAsk({ title: t('camera.chat_clear'), text: t('camera.chat_clear_confirm'), ok: t('camera.chat_clear'), danger: true })) clearChat();
@@ -114,7 +117,7 @@
       <strong class="small">{t('camera.chat_title')}</strong>
       {#if chat.entries.length}<button type="button" class="btn small" onclick={clearHistory}>{t('camera.chat_clear')}</button>{/if}
     </div>
-    <ol class="log" bind:this={logEl} aria-live="polite">
+    <ol class="log" bind:this={logEl} onscroll={onLogScroll} aria-live="polite">
       {#each chat.entries as e (e.id)}
         {@const q = e.kind === 'answer' ? questionOf(e) : null}
         <li class={e.kind}>

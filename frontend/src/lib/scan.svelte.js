@@ -87,7 +87,8 @@ export async function readNow(force = true) {
   lastSig = f.sig;
   scan.busy = true;
   try {
-    // a button press reads thoroughly (preprocessing ladder on the server); continuous reading stays cheap
+    // a button press reads thoroughly (preprocessing ladder on the server; from the ladder the server
+    // takes 2D codes only, so a 1D barcode still comes from the plain pass alone); continuous reading stays cheap
     let hits = await api.upload(force ? '/scan?thorough=1' : '/scan', pgm(f));
     scan.error = '';
     // a 1D code read alone may be texture: on its own, reading waits for a second frame

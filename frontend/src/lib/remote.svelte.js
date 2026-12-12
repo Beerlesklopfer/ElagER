@@ -36,6 +36,8 @@ function where() {
     visible: document.visibilityState === 'visible', focused: document.hasFocus(),
     // cameras this tab shares (switched on with the camera button)
     cameras: cameraNames(),
+    // pictures frozen for the AI (Snapshot, or for a question): camera_read_code reads those
+    held: held.pics.length > 0,
   };
 }
 

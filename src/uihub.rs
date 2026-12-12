@@ -72,6 +72,10 @@ const ASK_TTL: Duration = Duration::from_secs(15 * 60);
 const CHAT_PER_USER: usize = 100;
 /// Camera chat entries older than this are dropped.
 const CHAT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Camera chat entries kept in all (many user names: the oldest go first).
+const CHAT_MAX: usize = 2000;
+/// Requests remembered (request id → user, tab) for answers whose question left the chat.
+const REQUESTS_KEPT: usize = 512;
 /// Longest answer of the AI kept in the camera chat (characters).
 const CHAT_ANSWER_MAX: usize = 2000;
 /// Tabs connected at once.
@@ -266,8 +270,11 @@ struct Inner {
     frames: HashMap<u64, (u64, String, Vec<Bytes>)>,
     /// Live streams by (client id, picture).
     streams: HashMap<(u64, StreamCam), Stream>,
-    /// Camera chat of all users, oldest first.
-    chat: VecDeque<ChatEntry>,
+    /// Camera chat by user (lower case), oldest first.
+    chat: HashMap<String, VecDeque<ChatEntry>>,
+    /// Request id → (user, tab) of every request asked lately: an answer finds its owner
+    /// also after the chat was emptied or the question pushed out.
+    requests: BTreeMap<u64, (String, u64)>,
 }
 
 fn now_stamp() -> String {
@@ -281,30 +288,51 @@ fn to_user_tabs(g: &Inner, user: &str, msg: &str) {
     }
 }
 
+/// Drops chat entries older than [`CHAT_TTL`] (and users left without entries).
+fn chat_expire(g: &mut Inner) {
+    for list in g.chat.values_mut() {
+        while list.front().is_some_and(|c| c.when.is_some_and(|t| t.elapsed() >= CHAT_TTL)) {
+            list.pop_front();
+        }
+    }
+    g.chat.retain(|_, l| !l.is_empty());
+}
+
 /// Adds a chat entry (or replaces the one with its id), drops old ones and tells the
 /// user's tabs.
 fn chat_put(g: &mut Inner, e: ChatEntry) {
-    while g.chat.front().is_some_and(|c| c.when.is_some_and(|t| t.elapsed() >= CHAT_TTL)) {
-        g.chat.pop_front();
-    }
-    match g.chat.iter_mut().find(|c| c.id == e.id) {
+    chat_expire(g);
+    let list = g.chat.entry(e.user.to_lowercase()).or_default();
+    match list.iter_mut().find(|c| c.id == e.id) {
         Some(c) => *c = e.clone(),
         None => {
-            g.chat.push_back(e.clone());
-            let n = g.chat.iter().filter(|c| c.user.eq_ignore_ascii_case(&e.user)).count();
-            if n > CHAT_PER_USER {
-                if let Some(i) = g.chat.iter().position(|c| c.user.eq_ignore_ascii_case(&e.user)) {
-                    g.chat.remove(i);
+            list.push_back(e.clone());
+            if list.len() > CHAT_PER_USER {
+                list.pop_front();
+            }
+            // all users together: the oldest entry anywhere goes
+            while g.chat.values().map(VecDeque::len).sum::<usize>() > CHAT_MAX {
+                let oldest = g.chat.iter().filter_map(|(u, l)| l.front().map(|c| (c.id, u.clone()))).min();
+                match oldest {
+                    Some((_, u)) => {
+                        if let Some(l) = g.chat.get_mut(&u) {
+                            l.pop_front();
+                        }
+                    }
+                    None => break,
                 }
             }
+            g.chat.retain(|_, l| !l.is_empty());
         }
     }
     to_user_tabs(g, &e.user, &json!({"type": "chat", "entry": e}).to_string());
 }
 
-/// Sets the state of question `request_id` in the chat.
+/// Sets the state of question `request_id` in its user's chat.
 fn chat_state(g: &mut Inner, request_id: u64, state: &'static str) {
-    if let Some(mut e) = g.chat.iter().find(|c| c.kind == "question" && c.request_id == Some(request_id)).cloned() {
+    let Some((user, _)) = g.requests.get(&request_id).cloned() else { return };
+    let found = g.chat.get(&user.to_lowercase()).and_then(|l| l.iter().find(|c| c.kind == "question" && c.request_id == Some(request_id)).cloned());
+    if let Some(mut e) = found {
         // an answered question stays answered
         if e.state != Some("answered") && e.state != Some(state) {
             e.state = Some(state);
@@ -496,20 +524,25 @@ impl UiHub {
         (!frames.is_empty()).then_some((client, cameras, frames))
     }
 
+    /// Whether `user`'s camera tab (`target`, by default the one a snapshot would use) has
+    /// pictures frozen for the AI (it reports `held`); those come before the live view.
+    pub fn holds_pictures(&self, target: Option<u64>, user: &str) -> bool {
+        let g = self.lock();
+        let Ok(client) = pick(&g, target, Some(user), true) else { return false };
+        g.clients.get(&client).is_some_and(|c| c.state.get("held").and_then(J::as_bool) == Some(true))
+    }
+
     /// The camera chat of `user`, oldest first.
     pub fn chat_history(&self, user: &str) -> Vec<J> {
-        let g = self.lock();
-        g.chat
-            .iter()
-            .filter(|c| c.user.eq_ignore_ascii_case(user) && c.when.is_none_or(|t| t.elapsed() < CHAT_TTL))
-            .map(|c| serde_json::to_value(c).unwrap_or(J::Null))
-            .collect()
+        let mut g = self.lock();
+        chat_expire(&mut g);
+        g.chat.get(&user.to_lowercase()).map(|l| l.iter().map(|c| serde_json::to_value(c).unwrap_or(J::Null)).collect()).unwrap_or_default()
     }
 
     /// Empties the camera chat of `user` (button in the camera window); its tabs hear it.
     pub fn chat_clear(&self, user: &str) {
         let mut g = self.lock();
-        g.chat.retain(|c| !c.user.eq_ignore_ascii_case(user));
+        g.chat.remove(&user.to_lowercase());
         to_user_tabs(&g, user, &json!({"type": "chat_history", "entries": []}).to_string());
     }
 
@@ -525,16 +558,21 @@ impl UiHub {
             let mut g = self.lock();
             let (client, owner) = match request_id {
                 Some(r) => {
-                    let q = g
-                        .chat
-                        .iter()
-                        .find(|c| c.kind == "question" && c.request_id == Some(r) && user.is_none_or(|u| c.user.eq_ignore_ascii_case(u)))
+                    // the owner is remembered apart from the chat: emptied or full, the answer still lands
+                    let (owner, asked_on) = g
+                        .requests
+                        .get(&r)
+                        .filter(|(u, _)| user.is_none_or(|w| u.eq_ignore_ascii_case(w)))
+                        .cloned()
                         .ok_or_else(|| anyhow::anyhow!("Anfrage #{r} unbekannt – request_id aus ui_requests nehmen"))?;
-                    let owner = q.user.clone();
-                    let mut client = target.or(Some(q.client_id)).filter(|c| g.clients.contains_key(c));
+                    // a tab of someone else is no place for the answer
+                    let own_tab = |c: &u64| g.clients.get(c).is_some_and(|t| t.user.eq_ignore_ascii_case(&owner));
+                    let mut client = target.filter(own_tab).or(Some(asked_on).filter(own_tab));
                     if client.is_none() {
                         client = pick(&g, None, Some(&owner), false).ok();
                     }
+                    // answered: not handed out again by ui_requests
+                    g.asks.retain(|a| a.id != r);
                     (client, owner)
                 }
                 None => {
@@ -568,6 +606,12 @@ impl UiHub {
             }
             Err(e) => Ok(json!({"shown": false, "stored": true, "client_id": client, "note": format!("{e} – die Antwort steht im Kamera-Chat")})),
         }
+    }
+
+    /// Forgets pending snapshots (tests).
+    #[cfg(test)]
+    pub fn clear_frames_for_test(&self) {
+        self.lock().frames.clear();
     }
 
     /// Marks a snapshot of tab `client` as pending (tests: the tab does not deliver one now).
@@ -665,6 +709,10 @@ impl UiHub {
         let event = json!({"type": "ask", "user": user, "request_id": id, "client_id": client});
         let entry = ChatEntry { id, kind: "question", request_id: Some(id), client_id: client, text: text.clone(), at: now_stamp(), state: Some("waiting"), user: user.clone(), when: Some(Instant::now()) };
         g.asks.push_back(Ask { id, client, user, text, camera: camera.filter(|c| (*c as usize) < cams), at: Instant::now(), since });
+        g.requests.insert(id, (entry.user.clone(), client));
+        while g.requests.len() > REQUESTS_KEPT {
+            g.requests.pop_first();
+        }
         chat_put(&mut g, entry);
         drop(g);
         // nobody listening is fine: the AI may still poll ui_requests
@@ -1234,6 +1282,23 @@ mod tests {
         assert_eq!(q["state"], "lost");
         while rx3.try_recv().is_ok() {}
 
+        // an answer finds its question's owner also after the chat was emptied
+        let (tab5, mut rx5) = hub.register("anna", json!({})).unwrap();
+        let q5 = hub.ask(tab5, "noch da?", None).unwrap();
+        hub.chat_clear("anna");
+        // answered before ui_requests took it: not handed out again; a foreign tab given is ignored
+        let (bert2, _rx_b2) = hub.register("bert", json!({})).unwrap();
+        let h5 = hub.clone();
+        let call = tokio::spawn(async move { h5.notify(Some(bert2), None, "ja", Some(q5)).await });
+        answer_notify(&hub, tab5, &mut rx5).await;
+        assert_eq!(call.await.unwrap().unwrap()["client_id"].as_u64(), Some(tab5), "the owner's tab, not bert's");
+        assert!(hub.take_asks("anna").is_empty(), "answered requests are not handed out again");
+        let h = hub.chat_history("anna");
+        assert_eq!((h.len(), h[0]["kind"].as_str(), h[0]["text"].as_str(), h[0]["request_id"].as_u64()), (1, Some("answer"), Some("ja"), Some(q5)));
+        assert!(hub.chat_history("bert").is_empty());
+        hub.unregister(tab5);
+        hub.unregister(bert2);
+
         // clearing: empty, the user's tabs hear it; at most CHAT_PER_USER entries
         let (tab4, mut rx4) = hub.register("anna", json!({})).unwrap();
         hub.chat_clear("anna");
@@ -1248,6 +1313,42 @@ mod tests {
         }
         let h = hub.chat_history("anna");
         assert_eq!((h.len(), h[0]["text"].as_str()), (CHAT_PER_USER, Some("n5")));
+        // a question pushed out of the chat by the cap can still be answered
+        let h6 = hub.clone();
+        let call = tokio::spawn(async move { h6.notify(None, Some("anna"), "spät", Some(q1)).await });
+        answer_notify(&hub, tab4, &mut rx4).await;
+        call.await.unwrap().unwrap();
+        assert_eq!(hub.chat_history("anna").last().unwrap()["text"], "spät");
+        // stale entries expire, a user without entries is gone
+        hub.lock().chat.values_mut().flatten().for_each(|c| c.when = Instant::now().checked_sub(CHAT_TTL));
+        assert!(hub.chat_history("anna").is_empty());
+        assert!(hub.lock().chat.is_empty());
+    }
+
+    /// The chat of all users together keeps at most CHAT_MAX entries, the oldest go first.
+    #[test]
+    fn camera_chat_global_cap() {
+        let hub = UiHub::default();
+        let mut g = hub.lock();
+        for i in 0..(CHAT_MAX + 50) as u64 {
+            let user = format!("u{}", i % 40);
+            let e = ChatEntry { id: i + 1, kind: "answer", request_id: None, client_id: 0, text: format!("{i}"), at: String::new(), state: None, user, when: Some(Instant::now()) };
+            chat_put(&mut g, e);
+        }
+        let total: usize = g.chat.values().map(VecDeque::len).sum();
+        assert_eq!(total, CHAT_MAX);
+        assert!(g.chat.values().flatten().all(|c| c.id > 50), "the oldest went");
+    }
+
+    /// A tab reporting frozen pictures (held) is known to hold them.
+    #[test]
+    fn holds_pictures_from_the_tab_state() {
+        let hub = UiHub::default();
+        let (tab, _rx) = hub.register("anna", json!({"cameras": ["Mikroskop"], "visible": true})).unwrap();
+        assert!(!hub.holds_pictures(None, "anna"));
+        hub.update(tab, json!({"cameras": ["Mikroskop"], "visible": true, "held": true}));
+        assert!(hub.holds_pictures(None, "anna") && hub.holds_pictures(Some(tab), "anna"));
+        assert!(!hub.holds_pictures(Some(tab), "bert"), "only own tabs");
     }
 
     #[tokio::test]

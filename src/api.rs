@@ -83,6 +83,7 @@ impl IntoResponse for ApiError {
             Some(DomainError::Conflict(_)) => StatusCode::CONFLICT,
             Some(DomainError::Forbidden(_)) => StatusCode::FORBIDDEN,
             Some(DomainError::Locked(_)) => StatusCode::LOCKED,
+            Some(DomainError::Busy(_)) => StatusCode::TOO_MANY_REQUESTS,
             None => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -1422,7 +1423,8 @@ async fn scan(State(st): State<Shared>, Query(q): Query<ScanQ>, body: axum::body
         return Err(DomainError::Invalid("Kein Bild geschickt".into()).into());
     }
     let thorough = q.thorough.as_deref().is_some_and(|v| matches!(v, "1" | "true"));
-    let permit = domain::scan::GATE.clone().acquire_owned().await.map_err(anyhow::Error::from)?;
+    // a thorough read has its own single permit: busy is answered at once (429), not queued
+    let permit = if thorough { domain::scan::thorough_permit()? } else { domain::scan::GATE.clone().acquire_owned().await.map_err(anyhow::Error::from)? };
     Ok(Json(domain::scan::scan(&st.db, body, permit, thorough).await?))
 }
 

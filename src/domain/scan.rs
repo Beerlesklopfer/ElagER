@@ -22,6 +22,8 @@ const MAX_SIDE: u32 = 8192;
 /// Most pixels a picture may have (4096 × 4096, i.e. 16 MB grey); a picture of a few
 /// kilobytes could otherwise claim gigabytes when decoded.
 const MAX_PIXELS: u64 = 4096 * 4096;
+/// Most pixels of a JPEG (camera frames are far smaller; like the PNG decoder's 8 MB limit).
+const JPEG_MAX_PIXELS: u64 = 2400 * 2400;
 /// Longest side the decoder works on (larger frames are scaled down first). The camera
 /// window sends frames of this size.
 pub const WORK_SIDE: u32 = 2400;
@@ -184,6 +186,10 @@ fn jpeg_gray(bytes: &[u8]) -> Result<Gray> {
     let info = dec.info().ok_or_else(|| invalid("JPEG nicht lesbar"))?;
     let (w, h) = (info.width as u32, info.height as u32);
     check_size(w, h)?;
+    // a progressive JPEG keeps all its coefficients while decoding: smaller pictures only
+    if w as u64 * h as u64 > JPEG_MAX_PIXELS {
+        return Err(invalid(format!("JPEG {w} × {h} zu groß zum Code-Lesen (höchstens 2400 × 2400 Pixel)")));
+    }
     let px = dec.decode().map_err(unreadable)?;
     if px.len() != w as usize * h as usize {
         return Err(invalid("JPEG unvollständig"));
@@ -338,47 +344,63 @@ pub fn decode(g: &Gray) -> Vec<Code> {
     codes
 }
 
-/// Pictures up to this long side are doubled before thresholding in [`decode_thorough`].
-const DOUBLE_UP_TO: u32 = 1200;
+/// Longest side the ladder of [`decode_thorough`] works on (larger pictures are halved
+/// first); it doubles pictures up to this size before thresholding.
+const LADDER_SIDE: u32 = 1200;
 /// Global thresholds tried by [`decode_thorough`], in tenths of the grey range (60 % first:
 /// what read a blurry microscope frame of an LCSC label).
 const THRESHOLDS: [u8; 5] = [6, 5, 7, 4, 8];
+/// Time one thorough read may take at most (checked between the rungs of the ladder).
+#[cfg(not(test))]
+pub const THOROUGH_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Unoptimised test builds run the ladder about ten times slower, in parallel.
+#[cfg(test)]
+pub const THOROUGH_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Like [`decode`], and when that finds nothing a ladder of preprocessed pictures, each
-/// tried until one reads: quiet zone added around the picture (a code touching the image
-/// edge), stretched contrast, slight blur, doubled size, global thresholds. For a single
-/// frame read on request (MCP `camera_read_code`, the button in the camera window): it
-/// costs several decoder runs when the picture holds no code.
-pub fn decode_thorough(g: &Gray) -> Vec<Code> {
+/// 2D symbologies: the only ones taken from the preprocessed pictures of the ladder, where
+/// thresholds and blur make bars out of texture far too easily.
+fn is_2d(format: &str) -> bool {
+    matches!(format, "qrcode" | "datamatrix" | "aztec" | "pdf417")
+}
+
+/// Like [`decode`], and when that finds nothing a ladder of preprocessed pictures, tried
+/// one after the other until one reads: quiet zone added around the picture (a code
+/// touching the image edge), stretched contrast, slight blur, doubled size, global
+/// thresholds. For a single frame read on request (MCP `camera_read_code`, the button in
+/// the camera window). Gives up at `deadline` (checked between the rungs); from the ladder
+/// only 2D codes count, 1D barcodes only from the plain pass.
+pub fn decode_thorough(g: &Gray, deadline: std::time::Instant) -> Vec<Code> {
     let codes = decode(g);
     if !codes.is_empty() {
         return codes;
     }
     let mut g = Cow::Borrowed(g);
-    while g.w.max(g.h) > WORK_SIDE {
+    while g.w.max(g.h) > LADDER_SIDE {
         g = Cow::Owned(g.half());
     }
-    let pad = (g.w.min(g.h) / 10).clamp(16, 120);
-    let s = g.stretched().unwrap_or_else(|| g.as_ref().clone());
+    // a uniform picture (no contrast to stretch) holds no code
+    let Some(s) = g.stretched() else { return Vec::new() };
+    let pad = (s.w.min(s.h) / 10).clamp(16, 120);
     // the quiet zone in the colour of the paper around the code
     let paper = s.percentile(0.95);
-    let codes = detect(&s.padded(pad, paper));
-    if !codes.is_empty() {
-        return codes;
-    }
     let soft = s.blurred();
-    let codes = detect(&soft.padded(pad, paper));
-    if !codes.is_empty() {
-        return codes;
+    let big_s = s.doubled();
+    let mut rungs: Vec<Box<dyn Fn() -> Gray + '_>> = vec![Box::new(|| s.padded(pad, paper)), Box::new(|| soft.padded(pad, paper))];
+    for t in THRESHOLDS {
+        let big_s = &big_s;
+        rungs.push(Box::new(move || big_s.thresholded((t as u32 * 255 / 10) as u8).padded(pad * 2, 255)));
     }
-    for base in [&s, &soft] {
-        let big = if base.w.max(base.h) <= DOUBLE_UP_TO { Cow::Owned(base.doubled()) } else { Cow::Borrowed(base) };
-        let pad = if matches!(big, Cow::Owned(_)) { pad * 2 } else { pad };
-        for t in THRESHOLDS {
-            let codes = detect(&big.thresholded((t as u32 * 255 / 10) as u8).padded(pad, 255));
-            if !codes.is_empty() {
-                return codes;
-            }
+    for t in THRESHOLDS {
+        let soft = &soft;
+        rungs.push(Box::new(move || soft.doubled().thresholded((t as u32 * 255 / 10) as u8).padded(pad * 2, 255)));
+    }
+    for rung in rungs {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        let codes: Vec<Code> = detect(&rung()).into_iter().filter(|c| is_2d(&c.format)).collect();
+        if !codes.is_empty() {
+            return codes;
         }
     }
     Vec::new()
@@ -439,6 +461,33 @@ pub struct ScanHit {
 /// shared, so a decoding thread can own its permit beyond the request.
 pub static GATE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)));
 
+/// Thorough reads (the ladder, [`decode_thorough`]) at the same time: one. A second one is
+/// refused at once ([`thorough_permit`]) instead of queueing behind the others.
+pub static THOROUGH: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> = std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)));
+
+/// The permit for a thorough read, or "busy" (429) while another one runs.
+#[cfg(not(test))]
+pub fn thorough_permit() -> Result<tokio::sync::OwnedSemaphorePermit> {
+    try_permit(&THOROUGH)
+}
+
+/// Tests run in parallel and share the permit: they wait for it instead (the refusal itself
+/// is tested with [`try_permit`] on a semaphore of its own).
+#[cfg(test)]
+pub fn thorough_permit() -> Result<tokio::sync::OwnedSemaphorePermit> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        match try_permit(&THOROUGH) {
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(5)),
+            r => return r,
+        }
+    }
+}
+
+fn try_permit(sem: &std::sync::Arc<tokio::sync::Semaphore>) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    sem.clone().try_acquire_owned().map_err(|_| super::DomainError::Busy("Codeleser beschäftigt, gleich nochmal".into()).into())
+}
+
 /// Decodes the picture `bytes` and looks every code up (read only). `permit` limits the
 /// pictures decoded at the same time; it is held by the decoding thread, so a client that
 /// gives up does not free it while the CPU is still busy. The lookup runs without it.
@@ -447,7 +496,7 @@ pub async fn scan(db: &Db, bytes: axum::body::Bytes, permit: tokio::sync::OwnedS
     let codes = tokio::task::spawn_blocking(move || -> Result<Vec<Code>> {
         let _permit = permit;
         let g = load_image(&bytes)?;
-        Ok(if thorough { decode_thorough(&g) } else { decode(&g) })
+        Ok(if thorough { decode_thorough(&g, std::time::Instant::now() + THOROUGH_BUDGET) } else { decode(&g) })
     })
     .await??;
     let mut out = Vec::new();
@@ -785,6 +834,55 @@ mod tests {
         load_image(&std::fs::read(p).unwrap()).unwrap()
     }
 
+    /// A deadline that does not end a test's read (debug builds are slow).
+    fn far() -> std::time::Instant {
+        std::time::Instant::now() + std::time::Duration::from_secs(120)
+    }
+
+    /// A deadline already past: the ladder stops before its first rung, the plain pass still runs.
+    #[test]
+    fn ladder_stops_at_the_deadline() {
+        let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
+        assert!(decode_thorough(&g, std::time::Instant::now()).is_empty());
+        assert_eq!(texts(&decode_thorough(&fixture("qr-lcsc-ws2812s.jpg"), std::time::Instant::now())), [LCSC_WS2812S]);
+    }
+
+    /// How long the ladder takes on the edge-filtered frame (run with `--release --ignored`).
+    #[test]
+    #[ignore]
+    fn ladder_timing() {
+        let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
+        let t = std::time::Instant::now();
+        let codes = decode_thorough(&g, std::time::Instant::now() + std::time::Duration::from_millis(1500));
+        eprintln!("ladder: {:?} in {:?}", texts(&codes), t.elapsed());
+    }
+
+    /// One thorough read at a time; a second is refused as busy (429), not queued.
+    #[test]
+    fn one_thorough_read_at_a_time() {
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let first = try_permit(&sem).unwrap();
+        let e = try_permit(&sem).unwrap_err();
+        assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::Busy(m)) if m.contains("beschäftigt")), "{e}");
+        drop(first);
+        drop(try_permit(&sem).unwrap());
+        assert!(THOROUGH.available_permits() <= 1);
+    }
+
+    /// JPEGs larger than 2400 × 2400 are refused before decoding.
+    #[test]
+    fn refuses_huge_jpeg() {
+        // SOF0 header of a 3000 × 3000 grey JPEG is enough to be refused
+        let mut j = vec![0xFF, 0xD8];
+        j.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x43, 0x00]);
+        j.extend_from_slice(&[1u8; 64]);
+        j.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x0B, 0xB8, 0x0B, 0xB8, 0x01, 0x01, 0x11, 0x00]);
+        j.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x14, 0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        j.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xFF, 0xD9]);
+        let e = load_image(&j).unwrap_err().to_string();
+        assert!(e.contains("zu groß") || e.contains("nicht unterstützt"), "{e}");
+    }
+
     const LCSC_WS2812S: &str = "{pbn:PICK2506210121,on:WM2506210141,pc:C114584,pm:WS2812S,qty:10,mc:,cc:1,pdi:163352065,hp:null,wc:ZH}";
 
     fn texts(codes: &[Code]) -> Vec<&str> {
@@ -797,7 +895,7 @@ mod tests {
     fn reads_lcsc_label_from_microscope_frame() {
         let g = fixture("qr-lcsc-ws2812s.jpg");
         assert_eq!((g.w, g.h), (800, 600));
-        let codes = decode_thorough(&g);
+        let codes = decode_thorough(&g, far());
         assert_eq!(texts(&codes), [LCSC_WS2812S]);
         assert_eq!(codes[0].format, "qrcode");
     }
@@ -808,7 +906,7 @@ mod tests {
     fn reads_edge_filtered_frame_through_the_ladder() {
         let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
         assert!(decode(&g).is_empty());
-        assert_eq!(texts(&decode_thorough(&g)), [LCSC_WS2812S]);
+        assert_eq!(texts(&decode_thorough(&g, far())), [LCSC_WS2812S]);
     }
 
     /// The ladder's picture operations keep sizes and values where they belong.
@@ -824,7 +922,8 @@ mod tests {
         assert_eq!(g.blurred().px, [138; 4]);
         assert_eq!(g.percentile(0.5), 200);
         // nothing to read in an empty picture: no false code
-        assert!(decode_thorough(&Gray { w: 64, h: 48, px: vec![128; 64 * 48] }).is_empty());
+        assert!(decode_thorough(&Gray { w: 64, h: 48, px: vec![128; 64 * 48] }, far()).is_empty());
+        assert!(is_2d("qrcode") && is_2d("datamatrix") && !is_2d("code 128") && !is_2d("ean 13"));
     }
 
     #[test]
