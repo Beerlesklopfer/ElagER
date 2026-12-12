@@ -35,7 +35,7 @@ function config() {
     url: String(c.get('url') || '').trim().replace(/\/+$/, ''),
     camera: String(c.get('camera') || 'all'),
     client: typeof client === 'number' && Number.isFinite(client) ? String(client) : '',
-    maxFps: Math.max(1, Math.min(30, Number(c.get('maxFps')) || 10)),
+    maxFps: Math.max(1, Math.min(30, Number(c.get('maxFps')) || 30)),
   };
 }
 
