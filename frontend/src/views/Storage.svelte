@@ -407,6 +407,8 @@
   let saving = $state(false); // one change at a time: each builds on the saved layout
   let menuEl = $state(null);
   let menuReturn = null; // focus goes back here when the menu closes
+  // another box (also via ui_open or a link): a menu or drag of the old box must not save into the new one
+  $effect(() => { sel; menu = null; menuReturn = null; drag = null; });
   const dragSet = $derived(drag && sorter && drag.from !== drag.to ? new Set(members(...growRect(drag.from, drag.to, fitLayout(layout, sorter.cols, sorter.rows), sorter.cols), sorter.cols)) : new Set());
   // the stored layout without what the current box size no longer has
   const copyLayout = () => fitLayout(layout, sorter.cols, sorter.rows);

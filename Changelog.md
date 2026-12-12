@@ -9,6 +9,7 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - **Raster einer Kiste in voller Breite:** Auf der Seite „Lager“ war das Fachraster einer Kiste fest auf höchstens 1100 px begrenzt. Eine breite Kiste wie die „SMD-Box 12x8“ (12 Spalten, Fächer 01–96) braucht aber mindestens rund 1530 px; sie wurde deshalb in einem schmalen Feld gescrollt, links waren Spalten abgeschnitten und rechts daneben blieb mehr als die halbe Seite leer. Jetzt füllt das Raster die verfügbare Breite, jedes Fach wird bis etwa 240 px breit. Gescrollt wird nur noch, wenn das Fenster wirklich zu schmal ist.
 - Beim Wechsel zu einer anderen Kiste beginnt das Raster wieder am linken Rand (Fach 01 sichtbar); vorher blieb die Scrollposition der zuletzt gezeigten Kiste stehen.
 - Kisten mit Fächern nach Position (LagerPosX/LagerPosY) scrollen bei Platzmangel jetzt ebenfalls, statt aus dem Inhaltsbereich zu ragen. Kisten mit bekannter Frontgröße (Allit-Sortierkasten 5x10, geteilte Schubladen) behalten ihre echten Proportionen.
+- Nach dem Review: Wechselt die Kiste (auch über die KI oder einen Link), schließt ein offenes Fach-Menü und ein laufendes Ziehen; vorher konnte eine Aktion der alten Kiste in die neue gespeichert werden.
 
 ### 2026-12-12 – Kamerabild auch als PNG (PR `feat/camera-snapshot-png`)
 
