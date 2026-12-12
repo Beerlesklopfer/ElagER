@@ -4,6 +4,7 @@
 //! Small outbound HTTP/1.1 client (AI endpoints, web search): one request per
 //! connection, http or https (system-independent Mozilla roots), JSON in and out.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,8 +101,14 @@ impl Opts<'_> {
 
 /// Connects to `t` and sends `req`; the connection task is pushed to `conns`
 /// so the caller can end it (a timeout must not leave it running).
-async fn send(t: &Target, req: hyper::Request<Full<Bytes>>, ca: Option<&Path>, conns: &mut Vec<tokio::task::JoinHandle<()>>) -> Result<hyper::Response<hyper::body::Incoming>> {
-    let tcp = tokio::net::TcpStream::connect((t.host.as_str(), t.port)).await.with_context(|| format!("{}:{} nicht erreichbar", t.host, t.port))?;
+/// With `addrs` the connection goes to exactly these (already checked)
+/// addresses, else the host name is resolved by the system.
+async fn send(t: &Target, addrs: Option<&[SocketAddr]>, req: hyper::Request<Full<Bytes>>, ca: Option<&Path>, conns: &mut Vec<tokio::task::JoinHandle<()>>) -> Result<hyper::Response<hyper::body::Incoming>> {
+    let tcp = match addrs {
+        Some(a) => tokio::net::TcpStream::connect(a).await,
+        None => tokio::net::TcpStream::connect((t.host.as_str(), t.port)).await,
+    }
+    .with_context(|| format!("{}:{} nicht erreichbar", t.host, t.port))?;
     if t.tls {
         let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|_| anyhow!("Ungültiger Hostname: {}", t.host))?;
         let stream = tokio_rustls::TlsConnector::from(tls_config(ca)?).connect(name, tcp).await.with_context(|| format!("TLS mit {} fehlgeschlagen", t.host))?;
@@ -139,7 +146,7 @@ pub async fn request(method: &str, url: &str, headers: &[(&str, String)], body: 
             req = req.header(*k, v.as_str());
         }
         let req = req.body(Full::new(Bytes::from(body.unwrap_or_default())))?;
-        let resp = send(&t, req, o.ca, conns_slot).await?;
+        let resp = send(&t, None, req, o.ca, conns_slot).await?;
         let status = resp.status().as_u16();
         let bytes = Limited::new(resp.into_body(), MAX_BODY).collect().await.map_err(|e| anyhow!("Antwort nicht lesbar: {e}"))?.to_bytes();
         Ok::<_, anyhow::Error>((status, bytes))
@@ -203,7 +210,13 @@ pub fn download_url(raw: &str) -> Result<url::Url> {
 /// `max` bytes (a larger `Content-Length` is refused at once, a body growing
 /// past it is aborted while streaming: [`TooLarge`]). Sends no cookies and no
 /// credentials, only our User-Agent. Answers other than 2xx are errors.
-pub async fn download(url: &str, max: usize, o: Opts<'_>) -> Result<Download> {
+///
+/// Without `allow_internal` every address a host name resolves to must be
+/// public ([`is_internal`]: loopback, private, link-local, CGNAT, ULA,
+/// multicast … refused), and the connection goes to exactly the checked
+/// addresses (no second lookup that DNS rebinding could change); on every
+/// redirect again.
+pub async fn download(url: &str, max: usize, o: Opts<'_>, allow_internal: bool) -> Result<Download> {
     let mut u = download_url(url)?;
     let host = u.host_str().unwrap_or_default().to_string();
     let timeout = o.timeout;
@@ -213,8 +226,9 @@ pub async fn download(url: &str, max: usize, o: Opts<'_>) -> Result<Download> {
         let mut hops = 0;
         loop {
             let t = parse(u.as_str())?;
+            let addrs = if allow_internal { None } else { Some(public_addrs(&t.host, t.port).await?) };
             let req = builder(&t, "GET").header("accept", "application/pdf, */*;q=0.8").body(Full::new(Bytes::new()))?;
-            let resp = send(&t, req, o.ca, conns_slot).await?;
+            let resp = send(&t, addrs.as_deref(), req, o.ca, conns_slot).await?;
             let status = resp.status();
             if status.is_redirection() && status != hyper::StatusCode::NOT_MODIFIED {
                 let loc = resp
@@ -260,6 +274,73 @@ pub async fn download(url: &str, max: usize, o: Opts<'_>) -> Result<Download> {
         c.abort();
     }
     r.map_err(|_| anyhow!("Download von {host} nach {} s abgebrochen (Zeitlimit)", timeout.as_secs()))?
+}
+
+/// The download target lies in an internal network (see [`is_internal`]).
+#[derive(Debug)]
+pub struct Internal {
+    pub host: String,
+}
+
+impl std::fmt::Display for Internal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Adressen im internen Netz darf nur die Verwaltung abrufen ({})", self.host)
+    }
+}
+
+impl std::error::Error for Internal {}
+
+/// An address that is not reachable on the public internet: loopback,
+/// unspecified, private (RFC 1918), link-local (with 169.254.169.254),
+/// CGNAT 100.64.0.0/10, 0.0.0.0/8, broadcast, multicast, ULA fc00::/7,
+/// fe80::/10; IPv4-mapped IPv6 addresses as their IPv4 address.
+pub fn is_internal(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_loopback()
+                || v.is_unspecified()
+                || v.is_private()
+                || v.is_link_local()
+                || v.is_broadcast()
+                || v.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xC0) == 64)
+        }
+        IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return is_internal(IpAddr::V4(v4));
+            }
+            let first = v.segments()[0];
+            v.is_loopback() || v.is_unspecified() || v.is_multicast() || (first & 0xFE00) == 0xFC00 || (first & 0xFFC0) == 0xFE80
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: host names resolved to these addresses and treated as public
+    /// (the test servers all live on 127.0.0.1).
+    pub static TEST_PUBLIC_HOSTS: std::cell::RefCell<Vec<(String, SocketAddr)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Resolves `host` and checks every address: all must be public.
+async fn public_addrs(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+    #[cfg(test)]
+    if let Some(a) = TEST_PUBLIC_HOSTS.with(|h| h.borrow().iter().find(|(n, _)| n == host).map(|(_, a)| *a)) {
+        return Ok(vec![a]);
+    }
+    let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((host, port)).await.with_context(|| format!("{host} nicht auflösbar"))?.collect(),
+    };
+    if addrs.is_empty() {
+        bail!("{host} nicht auflösbar");
+    }
+    if addrs.iter().any(|a| is_internal(a.ip())) {
+        return Err(Internal { host: host.to_string() }.into());
+    }
+    Ok(addrs)
 }
 
 /// The server's error text of a failed request: `error.message`, else the start of the body.

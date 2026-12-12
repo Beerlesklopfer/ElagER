@@ -443,14 +443,22 @@ pub struct Fetched {
 /// [`FETCH_TIMEOUT`] in all) and checks it: a web page (bot block, login page)
 /// is refused with its own message, as is anything that is not a datasheet type
 /// that would be shown or offered as download (PDF, picture, Office, ZIP, text).
-pub async fn fetch(url: &str, max: usize, timeout: std::time::Duration) -> Result<Fetched> {
+/// Without `allow_internal` (callers without the administration right) targets
+/// in internal networks are refused, also after a redirect.
+pub async fn fetch(url: &str, max: usize, timeout: std::time::Duration, allow_internal: bool) -> Result<Fetched> {
     let raw = url.trim();
     if raw.chars().count() > URL_MAX {
         return Err(invalid(format!("Adresse zu lang (höchstens {URL_MAX} Zeichen)")));
     }
     let src = crate::httpc::download_url(raw).map_err(|e| invalid(e.to_string()))?;
-    let d = crate::httpc::download(src.as_str(), max, crate::httpc::Opts::timeout(timeout)).await.map_err(|e| {
-        if e.downcast_ref::<crate::httpc::TooLarge>().is_some() {
+    // percent-encoding may make it longer: it must still fit into `Url`
+    if src.as_str().chars().count() > URL_MAX {
+        return Err(invalid(format!("Adresse zu lang (höchstens {URL_MAX} Zeichen, kodiert)")));
+    }
+    let d = crate::httpc::download(src.as_str(), max, crate::httpc::Opts::timeout(timeout), allow_internal).await.map_err(|e| {
+        if e.downcast_ref::<crate::httpc::Internal>().is_some() {
+            super::DomainError::Forbidden(e.to_string()).into()
+        } else if e.downcast_ref::<crate::httpc::TooLarge>().is_some() {
             invalid(e.to_string())
         } else {
             invalid(format!("Download fehlgeschlagen: {e:#}"))
@@ -477,7 +485,8 @@ pub async fn fetch(url: &str, max: usize, timeout: std::time::Duration) -> Resul
         )));
     }
     if mime == "application/pdf" && !name.to_ascii_lowercase().ends_with(".pdf") {
-        name.push_str(".pdf");
+        // shorten the stem first: the name stays within 255 characters with its extension
+        name = name.chars().take(251).collect::<String>() + ".pdf";
     }
     Ok(Fetched { url: src.to_string(), name: clean_name(&name), bytes: d.bytes })
 }
@@ -555,16 +564,35 @@ pub async fn search_query(db: &Db, part_id: i64) -> Result<String> {
 
 /// Candidates tried at most by [`find_pdf`].
 pub const FIND_TRIES: usize = 5;
+/// Time limit of [`find_pdf`] for all its tries together.
+pub const FIND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The first search hit that downloads as a PDF: the hits (PDF addresses
 /// first) go one after the other through [`fetch`]; web pages (download
 /// blocks), errors and files that are not PDF are skipped, at most
-/// [`FIND_TRIES`] of them. Returns the file and the addresses skipped with
-/// their reason.
-pub async fn find_pdf(hits: &[crate::websearch::Hit], max: usize, timeout: std::time::Duration) -> Result<(Fetched, Vec<(String, String)>)> {
+/// [`FIND_TRIES`] of them and `total` time for all (each try gets what is
+/// left, at most [`FETCH_TIMEOUT`]). Each try takes a slot of `slots` only
+/// while it runs. Returns the file and the addresses skipped with their reason.
+pub async fn find_pdf(
+    hits: &[crate::websearch::Hit],
+    max: usize,
+    total: std::time::Duration,
+    allow_internal: bool,
+    slots: &tokio::sync::Semaphore,
+) -> Result<(Fetched, Vec<(String, String)>)> {
+    let deadline = tokio::time::Instant::now() + total;
     let mut skipped = Vec::new();
     for h in hits.iter().take(FIND_TRIES) {
-        match fetch(&h.url, max, timeout).await {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            skipped.push((h.url.clone(), "Zeitlimit der Suche erreicht".to_string()));
+            break;
+        }
+        let r = {
+            let _slot = slots.acquire().await?;
+            fetch(&h.url, max, left.min(FETCH_TIMEOUT), allow_internal).await
+        };
+        match r {
             Ok(f) if f.bytes.starts_with(b"%PDF-") => return Ok((f, skipped)),
             Ok(_) => skipped.push((h.url.clone(), "kein PDF".to_string())),
             Err(e) => skipped.push((h.url.clone(), e.to_string())),
@@ -1057,10 +1085,16 @@ pub(crate) mod tests {
                 }),
             )
             .route("/missing", get(|| async { (axum::http::StatusCode::NOT_FOUND, "nope") }))
+            .route("/long-name", get(|| async { ([(header::CONTENT_TYPE, "application/pdf".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"", "n".repeat(300)))], PDF) }))
             .route("/r1", get(|| async { Redirect::temporary("/r2") }))
             .route("/r2", get(|| async { Redirect::permanent("files/ne555.pdf") }))
             .route("/loop", get(|| async { Redirect::temporary("/loop") }))
             .route("/to-ftp", get(|| async { Redirect::temporary("ftp://example.invalid/x.pdf") }))
+            .route("/to-creds", get(|req: axum::extract::Request| async move {
+                let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
+                Redirect::temporary(&format!("http://user:pw@{host}/files/ne555.pdf"))
+            }))
+            .route("/to-internal", get(|| async { Redirect::temporary("http://127.0.0.1:9/files/ne555.pdf") }))
             .route("/slow", get(|| async {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 PDF
@@ -1092,45 +1126,112 @@ pub(crate) mod tests {
         let max = 16 * 1024;
 
         // a PDF: name from the path, the given address as source
-        let f = fetch(&format!("{srv}/files/ne555.pdf#page=2"), max, t).await.unwrap();
+        let f = fetch(&format!("{srv}/files/ne555.pdf#page=2"), max, t, true).await.unwrap();
         assert_eq!((f.name.as_str(), f.bytes.as_slice()), ("ne555.pdf", PDF));
         assert_eq!(f.url, format!("{srv}/files/ne555.pdf"), "without fragment");
         // the name from Content-Disposition (filename* wins), .pdf added
-        let f = fetch(&format!("{srv}/download"), max, t).await.unwrap();
+        let f = fetch(&format!("{srv}/download"), max, t, true).await.unwrap();
         assert_eq!(f.name, "LM358 Datenblatt.pdf");
         // redirects (relative ones too) are followed, the name comes from the final address
-        let f = fetch(&format!("{srv}/r1"), max, t).await.unwrap();
+        let f = fetch(&format!("{srv}/r1"), max, t, true).await.unwrap();
         assert_eq!((f.name.as_str(), f.url.as_str()), ("ne555.pdf", format!("{srv}/r1").as_str()));
 
         // web pages are refused with their own message, also when sent as octet-stream
         for path in ["/blocked", "/sneaky.pdf"] {
-            let e = fetch(&format!("{srv}{path}"), max, t).await.unwrap_err().to_string();
+            let e = fetch(&format!("{srv}{path}"), max, t, true).await.unwrap_err().to_string();
             assert!(e.contains("kein PDF, sondern eine Webseite"), "{path}: {e}");
         }
-        let e = fetch(&format!("{srv}/blob.bin"), max, t).await.unwrap_err().to_string();
+        let e = fetch(&format!("{srv}/blob.bin"), max, t, true).await.unwrap_err().to_string();
         assert!(e.contains("keine Datenblatt-Datei"), "{e}");
         // too large: refused by Content-Length or aborted while streaming
         for path in ["/big-declared", "/big-stream"] {
-            let e = fetch(&format!("{srv}{path}"), 2048, t).await.unwrap_err().to_string();
+            let e = fetch(&format!("{srv}{path}"), 2048, t, true).await.unwrap_err().to_string();
             assert!(e.contains("zu groß") && e.contains("abgebrochen"), "{path}: {e}");
         }
         // HTTP errors, redirect loops and redirects to other schemes
-        let e = fetch(&format!("{srv}/missing"), max, t).await.unwrap_err().to_string();
+        let e = fetch(&format!("{srv}/missing"), max, t, true).await.unwrap_err().to_string();
         assert!(e.contains("HTTP 404"), "{e}");
-        let e = fetch(&format!("{srv}/loop"), max, t).await.unwrap_err().to_string();
+        let e = fetch(&format!("{srv}/loop"), max, t, true).await.unwrap_err().to_string();
         assert!(e.contains("Zu viele Weiterleitungen"), "{e}");
-        let e = fetch(&format!("{srv}/to-ftp"), max, t).await.unwrap_err().to_string();
+        let e = fetch(&format!("{srv}/to-ftp"), max, t, true).await.unwrap_err().to_string();
         assert!(e.contains("Nur http- und https-Adressen"), "{e}");
         // time limit for the whole download
-        let e = fetch(&format!("{srv}/slow"), max, std::time::Duration::from_millis(300)).await.unwrap_err().to_string();
+        let e = fetch(&format!("{srv}/slow"), max, std::time::Duration::from_millis(300), true).await.unwrap_err().to_string();
         assert!(e.contains("Zeitlimit"), "{e}");
         // other schemes and credentials never leave the server
         for bad in ["ftp://example.invalid/a.pdf", "file:///etc/passwd", "javascript:alert(1)", "($H)\\ICs\\a.pdf"] {
-            let e = fetch(bad, max, t).await.unwrap_err().to_string();
+            let e = fetch(bad, max, t, true).await.unwrap_err().to_string();
             assert!(e.contains("http") || e.contains("Ungültige Adresse"), "{bad}: {e}");
         }
-        let e = fetch(&srv.replace("http://", "http://user:pw@"), max, t).await.unwrap_err().to_string();
+        let e = fetch(&srv.replace("http://", "http://user:pw@"), max, t, true).await.unwrap_err().to_string();
         assert!(e.contains("Zugangsdaten"), "{e}");
+        // also not handed on by a redirect
+        let e = fetch(&format!("{srv}/to-creds"), max, t, true).await.unwrap_err().to_string();
+        assert!(e.contains("Zugangsdaten"), "{e}");
+        // the encoded address must fit into `Url` (1000 characters)
+        let long = format!("{srv}/{}", "ä".repeat(400));
+        let e = fetch(&long, max, t, true).await.unwrap_err().to_string();
+        assert!(e.contains("zu lang"), "{e}");
+    }
+
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+    /// Without the administration right internal targets are refused: directly,
+    /// by name and after a redirect from a public address; with it they work.
+    #[tokio::test]
+    async fn internal_targets_need_the_admin_right() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        let srv = test_server().await;
+        let t = std::time::Duration::from_secs(10);
+        let max = 16 * 1024;
+        for ip in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.24.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255"] {
+            assert!(crate::httpc::is_internal(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["::1", "::", "fc00::1", "fd12::1", "fe80::1", "ff02::1", "::ffff:192.168.1.1"] {
+            assert!(crate::httpc::is_internal(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1)), IpAddr::V6(Ipv6Addr::new(0x2a00, 0x1450, 0, 0, 0, 0, 0, 1))] {
+            assert!(!crate::httpc::is_internal(ip), "{ip}");
+        }
+
+        let e = fetch(&format!("{srv}/files/ne555.pdf"), max, t, false).await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::Forbidden(_))), "{e}");
+        assert!(e.to_string().contains("Adressen im internen Netz darf nur die Verwaltung abrufen"), "{e}");
+        let port = srv.rsplit(':').next().unwrap();
+        let e = fetch(&format!("http://localhost:{port}/files/ne555.pdf"), max, t, false).await.unwrap_err().to_string();
+        assert!(e.contains("internen Netz"), "{e}");
+        assert!(fetch(&format!("{srv}/files/ne555.pdf"), max, t, true).await.is_ok());
+
+        // a "public" name (test resolver) is allowed; its redirect into the internal network is not
+        let addr: std::net::SocketAddr = srv.trim_start_matches("http://").parse().unwrap();
+        crate::httpc::TEST_PUBLIC_HOSTS.with(|h| h.borrow_mut().push(("public.test".into(), addr)));
+        let f = fetch(&format!("http://public.test:{port}/files/ne555.pdf"), max, t, false).await.unwrap();
+        assert_eq!(f.bytes, PDF);
+        // relative redirects stay on the checked public host
+        assert!(fetch(&format!("http://public.test:{port}/r1"), max, t, false).await.is_ok());
+        let e = fetch(&format!("http://public.test:{port}/to-internal"), max, t, false).await.unwrap_err().to_string();
+        assert!(e.contains("internen Netz") && e.contains("127.0.0.1"), "{e}");
+        // search hits go through the same check
+        let hit = |u: String| crate::websearch::Hit { pdf: true, url: u, title: String::new(), content: String::new() };
+        let hits = vec![hit(format!("{srv}/files/ne555.pdf")), hit(format!("http://public.test:{port}/download"))];
+        let (f, skipped) = find_pdf(&hits, max, FIND_TIMEOUT, false, &SLOTS).await.unwrap();
+        assert_eq!(f.url, format!("http://public.test:{port}/download"));
+        assert!(skipped[0].1.contains("internen Netz"), "{skipped:?}");
+        crate::httpc::TEST_PUBLIC_HOSTS.with(|h| h.borrow_mut().clear());
+    }
+
+    /// find_pdf keeps to its overall time limit and long names stay within 255 characters.
+    #[tokio::test]
+    async fn find_pdf_deadline_and_long_names() {
+        let srv = test_server().await;
+        let hit = |u: String| crate::websearch::Hit { pdf: true, url: u, title: String::new(), content: String::new() };
+        let hits: Vec<_> = (0..5).map(|_| hit(format!("{srv}/slow"))).collect();
+        let started = std::time::Instant::now();
+        let e = find_pdf(&hits, 16 * 1024, std::time::Duration::from_millis(600), true, &SLOTS).await.unwrap_err().to_string();
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+        assert!(e.contains("Zeitlimit"), "{e}");
+        let f = fetch(&format!("{srv}/long-name"), 16 * 1024, std::time::Duration::from_secs(10), true).await.unwrap();
+        assert!(f.name.ends_with(".pdf") && f.name.chars().count() == 255, "{}", f.name.chars().count());
     }
 
     #[tokio::test]
@@ -1141,7 +1242,7 @@ pub(crate) mod tests {
         let (b, v1, _) = part_with_variants(&db, "NE555").await;
         let srv = test_server().await;
         let url = format!("{srv}/files/ne555.pdf");
-        let f = fetch(&url, MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        let f = fetch(&url, MAX_BYTES, FETCH_TIMEOUT, true).await.unwrap();
         let id = add_fetched(&db, &actor, Owner::Part(b), f, None, Some("TI".into())).await.unwrap();
         let r = get(&db, id).await.unwrap();
         assert_eq!(r.text("art").as_deref(), Some("datei"), "a downloaded file counts as file");
@@ -1152,7 +1253,7 @@ pub(crate) mod tests {
         assert_eq!(r.int("groesse"), Some(PDF.len() as i64));
         assert_eq!(get_file(&db, id).await.unwrap().bytes, PDF);
         // the same file again (also by another address) is refused
-        let again = fetch(&format!("{srv}/r1"), MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        let again = fetch(&format!("{srv}/r1"), MAX_BYTES, FETCH_TIMEOUT, true).await.unwrap();
         let e = add_fetched(&db, &actor, Owner::Part(b), again, None, None).await.unwrap_err().to_string();
         assert!(e.contains("schon als Datenblatt hinterlegt"), "{e}");
 
@@ -1161,13 +1262,13 @@ pub(crate) mod tests {
         assert_eq!(search_query(&db, b).await.unwrap(), "NE555 NE555P datasheet pdf");
         let hit = |u: String| crate::websearch::Hit { pdf: crate::websearch::is_pdf_url(&u), url: u, title: String::new(), content: String::new() };
         let hits = vec![hit(format!("{srv}/blocked")), hit(format!("{srv}/blob.bin")), hit(format!("{srv}/download"))];
-        let (f, skipped) = find_pdf(&hits, MAX_BYTES, FETCH_TIMEOUT).await.unwrap();
+        let (f, skipped) = find_pdf(&hits, MAX_BYTES, FIND_TIMEOUT, true, &SLOTS).await.unwrap();
         assert_eq!(f.url, format!("{srv}/download"));
         assert_eq!(skipped.len(), 2);
         assert!(skipped[0].1.contains("Webseite"), "{skipped:?}");
-        let e = find_pdf(&hits[..2], MAX_BYTES, FETCH_TIMEOUT).await.unwrap_err().to_string();
+        let e = find_pdf(&hits[..2], MAX_BYTES, FIND_TIMEOUT, true, &SLOTS).await.unwrap_err().to_string();
         assert!(e.contains("Kein herunterladbares PDF"), "{e}");
-        assert!(find_pdf(&[], MAX_BYTES, FETCH_TIMEOUT).await.unwrap_err().to_string().contains("keine Treffer"));
+        assert!(find_pdf(&[], MAX_BYTES, FIND_TIMEOUT, true, &SLOTS).await.unwrap_err().to_string().contains("keine Treffer"));
     }
 
     #[tokio::test]

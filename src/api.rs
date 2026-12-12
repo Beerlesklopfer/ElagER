@@ -359,6 +359,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         return Some(match seg.as_slice() {
             ["settings"] => Some(Einstellungen),
             ["printers", "discover"] => Some(Benutzer),
+            // the server asks the search engine: for those who maintain parts
+            ["datasheets", "search"] => Some(Teile),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
             _ => None,
         });
@@ -810,6 +812,8 @@ async fn info(State(st): State<Shared>, access: Access) -> R<J> {
         "files_enabled": st.files.enabled(),
         // a SearXNG address is set ([KI] Suche): the datasheet search can be offered
         "search_enabled": crate::settings::ElagerIni::load(st.elager_ini.clone()).is_ok_and(|i| crate::websearch::base(&i).is_ok()),
+        // downloading a datasheet from an address: allowed for this caller, database writable
+        "fetch_enabled": !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
         "manuals_enabled": st.files.handbuch.is_some(),
         // the upload writes onto the server: locally or with a token, not read-only
         "upload_enabled": st.files.handbuch.is_some() && !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
@@ -3049,6 +3053,17 @@ async fn datasheet_add_link(State(st): State<Shared>, User(a): User, Json(b): Js
     Ok(Json(serde_json::to_value(domain::datasheets::get(&st.db, id).await?)?))
 }
 
+/// Targets in internal networks (loopback, private, link-local …) only for
+/// callers that may make the server reach any address: the administration
+/// right (`PROBE`), a token or this computer.
+fn may_reach_internal(access: &Access) -> bool {
+    match access {
+        Access::Session(u) => PROBE.iter().any(|r| u.may(*r)),
+        Access::Local | Access::Token => true,
+        Access::Open => false,
+    }
+}
+
 /// Downloads the file at an http(s) address and stores it like an upload; the
 /// address stays in `url` as its source. The server reaches an address of the
 /// caller's choice: like the import only locally, with a token or for a
@@ -3059,7 +3074,7 @@ async fn datasheet_fetch(State(st): State<Shared>, access: Access, User(a): User
     datasheets_ready(&st, true).await?;
     // the download is held in memory like an upload: same slots
     let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
-    let f = domain::datasheets::fetch(&b.url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT).await?;
+    let f = domain::datasheets::fetch(&b.url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT, may_reach_internal(&access)).await?;
     let id = domain::datasheets::add_fetched(&st.db, &a, owner, f, b.bezeichnung, b.info).await?;
     Ok(Json(serde_json::to_value(domain::datasheets::get(&st.db, id).await?)?))
 }
@@ -3538,6 +3553,60 @@ mod login_tests {
 
     /// Project folder as ZIP over REST: `lesen` gets 403, a write without Origin is
     /// refused (CSRF), `projekte` unpacks and links; the folder name is taken then.
+    /// Datasheet download over REST: locked in an open network without token;
+    /// with users the parts right, internal targets only with the administration
+    /// right; the search needs the parts right; /api/info tells the GUI.
+    #[tokio::test]
+    async fn datasheet_fetch_rights_and_internal_targets() {
+        use crate::domain::datasheets::tests::{part_with_variants, test_server};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let (b, _, _) = part_with_variants(&db, "NE555").await;
+        let srv = test_server().await;
+        let st = state(db.clone(), false, None);
+        let addr = serve(st.clone()).await;
+        let body = json!({"part_id": b, "url": format!("{srv}/files/ne555.pdf")}).to_string();
+
+        // open network operation (no token, no users): refused
+        let r = http(addr, "POST", "/api/datasheets/fetch", &[], &body).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("ohne --token"), "{}", r.body);
+        let r = http(addr, "GET", "/api/info", &[], "").await;
+        assert_eq!(r.json()["fetch_enabled"].as_bool(), Some(false));
+
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lena", "lager").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let origin = format!("http://{addr}");
+        let (anna, lena, lea) = (login(addr, "Anna").await, login(addr, "Lena").await, login(addr, "Lea").await);
+        // parts right but no administration right: the test server on 127.0.0.1 is internal
+        let r = http(addr, "POST", "/api/datasheets/fetch", &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("Adressen im internen Netz darf nur die Verwaltung abrufen"), "{}", r.body);
+        let r = http(addr, "GET", "/api/info", &[("Cookie", lena.as_str())], "").await;
+        assert_eq!(r.json()["fetch_enabled"].as_bool(), Some(true));
+        // no parts right at all
+        let r = http(addr, "POST", "/api/datasheets/fetch", &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "GET", "/api/datasheets/search?q=NE555", &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "GET", "/api/info", &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.json()["fetch_enabled"].as_bool(), Some(false));
+        // parts right: may search (no search engine set up here)
+        let r = http(addr, "GET", "/api/datasheets/search?q=NE555", &[("Cookie", lena.as_str())], "").await;
+        assert!(r.body.contains("Keine Suchmaschine eingerichtet"), "{}", r.body);
+        // the administrator may fetch from the internal network
+        let r = http(addr, "POST", "/api/datasheets/fetch", &[("Cookie", anna.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = r.json();
+        assert_eq!((v["art"].as_str(), v["url"].as_str()), (Some("datei"), Some(format!("{srv}/files/ne555.pdf").as_str())));
+        // the same address as link: already there (the downloaded file keeps it as source)
+        let link = json!({"part_id": b, "url": format!("{srv}/files/ne555.pdf")}).to_string();
+        let r = http(addr, "POST", "/api/datasheets/link", &[("Cookie", anna.as_str()), ("Origin", origin.as_str())], &link).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+    }
+
     #[tokio::test]
     async fn project_folder_zip_rights_and_round_trip() {
         use std::io::Write;

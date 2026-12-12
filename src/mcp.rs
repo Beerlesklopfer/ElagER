@@ -1278,11 +1278,22 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "add_datasheet" => {
             let owner = domain::datasheets::Owner::from_ids(arg_i(a, "part_id"), arg_i(a, "variant_id"))?;
             let (bez, info) = (arg_s(a, "bezeichnung"), arg_s(a, "info"));
-            match arg_s(a, "url").filter(|u| !u.trim().is_empty()) {
+            let url = arg_s(a, "url").filter(|u| !u.trim().is_empty());
+            // the server fetches an address of the caller's choice: like the REST route
+            // not in an open network without token. MCP clients come with the token or
+            // locally, so internal targets are allowed to them.
+            let downloads = match &url {
+                Some(_) => arg_b(a, "download").unwrap_or(true),
+                None => arg_b(a, "search") == Some(true),
+            };
+            if downloads && !st.loopback_only && st.token.is_none() {
+                return Err(domain::conflict("Im Netzwerk ohne --token kein Download von Datenblättern"));
+            }
+            match url {
                 Some(url) if arg_b(a, "download").unwrap_or(true) => {
                     // held in memory like an upload: same slots
                     let _slot = crate::api::UPLOADS.acquire().await?;
-                    let f = domain::datasheets::fetch(&url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT).await?;
+                    let f = domain::datasheets::fetch(&url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT, true).await?;
                     let id = domain::datasheets::add_fetched(db, &actor, owner, f, bez, info).await?;
                     serde_json::to_value(domain::datasheets::get(db, id).await?)?
                 }
@@ -1307,8 +1318,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                         }
                     };
                     let hits = crate::websearch::search(&base, &query, 10, true).await?;
-                    let _slot = crate::api::UPLOADS.acquire().await?;
-                    let (f, skipped) = domain::datasheets::find_pdf(&hits, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT).await?;
+                    let (f, skipped) = domain::datasheets::find_pdf(&hits, domain::datasheets::MAX_BYTES, domain::datasheets::FIND_TIMEOUT, true, &crate::api::UPLOADS).await?;
                     let from = f.url.clone();
                     let id = domain::datasheets::add_fetched(db, &actor, owner, f, bez, info).await?;
                     let skipped: Vec<J> = skipped.into_iter().map(|(u, e)| json!({"url": u, "reason": e})).collect();
@@ -2329,6 +2339,21 @@ mod tests {
         assert!(!err && v["art"] == "link", "{v}");
         let (err, v) = call(&st, "add_datasheet", json!({"part_id": b})).await;
         assert!(err && v.as_str().unwrap().contains("url fehlt"), "{v}");
+
+        // in the network without a token: no download, no search-and-download; a link still works
+        let mut n = (*st).clone();
+        n.loopback_only = false;
+        let net = Arc::new(n);
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "url": format!("{srv}/files/ne555.pdf")})).await;
+        assert!(err && v.as_str().unwrap().contains("ohne --token kein Download"), "{v}");
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "search": true})).await;
+        assert!(err && v.as_str().unwrap().contains("ohne --token kein Download"), "{v}");
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "url": "https://example.invalid/y.pdf", "download": false})).await;
+        assert!(!err && v["art"] == "link", "{v}");
+        let mut n = (*net).clone();
+        n.token = Some("geheim".into());
+        let (err, v) = call(&Arc::new(n), "add_datasheet", json!({"variant_id": v1, "url": format!("{srv}/download"), "bezeichnung": "mit Token"})).await;
+        assert!(err && v.as_str().unwrap().contains("schon als Datenblatt hinterlegt"), "token: passes the lock, then the duplicate check: {v}");
 
         // a read-only AI interface may search, not add
         let ro = state(db, true);

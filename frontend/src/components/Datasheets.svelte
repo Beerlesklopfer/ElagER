@@ -51,7 +51,8 @@
   const linkFields = $derived([
     { key: 'owner', label: t('datasheets.for'), type: 'select', options: ownerOpts, always: true },
     { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000 },
-    { key: 'download', label: t('datasheets.fetch'), type: 'checkbox', wide: true, hint: t('datasheets.fetch_hint') },
+    // only offered when this caller may make the server download (server tools allowed, writable)
+    ...(app.info?.fetch_enabled ? [{ key: 'download', label: t('datasheets.fetch'), type: 'checkbox', wide: true, hint: t('datasheets.fetch_hint') }] : []),
     { key: 'bezeichnung', label: t('common.name'), wide: true, max: 255 },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },
   ]);
@@ -177,7 +178,7 @@
               <div class="mono muted small url" title={h.url}>{h.url}</div>
               {#if h.content}<div class="small">{h.content}</div>{/if}
             </div>
-            <button class="btn small" onclick={() => fetchHit(h)} disabled={!!fetching}>{fetching === h.url ? t('datasheets.fetching') : t('datasheets.fetch')}</button>
+            {#if app.info?.fetch_enabled}<button class="btn small" onclick={() => fetchHit(h)} disabled={!!fetching}>{fetching === h.url ? t('datasheets.fetching') : t('datasheets.fetch')}</button>{/if}
           </li>
         {/each}
       </ul>
