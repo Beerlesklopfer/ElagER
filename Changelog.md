@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – ElageR Kamera: Bild für den Claude-Chat im Arbeitsbereich ablegen (PR `fix/kamera-anhang-pfad`)
+
+- **Fehler behoben:** „KI fragen“ legte das Kamerabild im globalen Speicher von VS Code ab (`~/.config/Code/User/globalStorage/bernau.elager-kamera/snapshots/`). Claude Code nimmt aber nur Pfade aus dem geöffneten Arbeitsbereich an („1 selected path was not added to the message box“), ohne einen Fehler zu werfen – die Erweiterung meldete trotzdem „Kamerabild an den Claude-Chat angehängt“.
+- **Neu:** Mit geöffnetem Ordner landen die Bilder in `.elager-kamera/` im ersten Arbeitsbereichsordner. Beim Anlegen schreibt die Erweiterung dort eine `.gitignore` mit `*`, die `.gitignore` des Projekts bleibt unberührt. Wie bisher bleiben die letzten 20 Bilder, rotiert werden nur PNG/JPG.
+- **Ohne geöffneten Ordner** bleibt das Bild im globalen Speicher; statt einer falschen Erfolgsmeldung nennt eine Meldung den Pfad, mit Knopf „Bild öffnen“. Der Snapshot-Knopf ist unverändert.
+- Pfadwahl und Rotation liegen in `vscode-extension/lib/attach.js` mit Node-Tests; Version der Erweiterung 0.1.2.
+
 ### 2026-12-12 – Datenblatt per URL herunterladen, Datenblatt-Suche über SearXNG (PR `feat/datasheet-from-url`)
 
 - **Herunterladen und speichern:** Ein Datenblatt lässt sich per http(s)-Adresse als Datei in die Datenbank holen, nicht nur als Verweis. Neue Route `POST /api/datasheets/fetch` (gleicher JSON-Körper wie `/datasheets/link`); gespeichert wird wie beim Hochladen (SHA-256, MIME-Typ aus dem Inhalt, Größe, gleiche Datei beim selben Eintrag abgelehnt), die Quelladresse steht im Feld `Url` und wird in der Liste als „Quelle“ angezeigt. Ein Eintrag mit Datei gilt auch mit `Url` als Datei. Weil die Quelladresse gespeichert ist, lässt sich dieselbe Adresse beim selben Eintrag nicht noch einmal als Verweis anlegen, und der Handbuch-Import überspringt ein EleLa-Feld mit genau dieser Adresse.

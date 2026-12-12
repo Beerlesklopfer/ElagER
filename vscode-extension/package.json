@@ -2,7 +2,7 @@
   "name": "elager-kamera",
   "displayName": "ElageR Kamera",
   "description": "Livebild der ElageR-Kameras in VS Code, z. B. neben dem Claude-Chat; hängt das aktuelle Bild an den Chat an.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "bernau",
   "license": "AGPL-3.0-only",
   "repository": {
