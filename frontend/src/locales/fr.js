@@ -975,6 +975,7 @@ export default {
   'print.save_names_hint': "À l’impression, les textes modifiés sont enregistrés comme noms des tiroirs ; un champ vidé supprime le nom.",
   'print.save_names_now': "Enregistrer maintenant",
   'print.names_saved': "{n} nom(s) de tiroir enregistré(s)",
+  'print.names_too_long': "Les textes de plus de {max} caractères sont imprimés mais pas enregistrés comme nom de tiroir (tiroir {nrs})",
   'print.all': "Tous",
   'print.none': "Aucun",
   'print.no_drawer': "Aucun tiroir choisi",

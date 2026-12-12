@@ -975,6 +975,7 @@ export default {
   'print.save_names_hint': "Al imprimir, los textos cambiados se guardan como nombres de los cajones; un campo vaciado elimina el nombre.",
   'print.save_names_now': "Guardar ahora",
   'print.names_saved': "{n} nombre(s) de cajón guardado(s)",
+  'print.names_too_long': "Los textos de más de {max} caracteres se imprimen, pero no se guardan como nombre de cajón (cajón {nrs})",
   'print.all': "Todos",
   'print.none': "Ninguno",
   'print.no_drawer': "Ningún cajón elegido",

@@ -975,6 +975,7 @@ export default {
   'print.save_names_hint': "Ao imprimir, os textos alterados são guardados como nomes das gavetas; um campo esvaziado remove o nome.",
   'print.save_names_now': "Guardar agora",
   'print.names_saved': "{n} nome(s) de gaveta guardado(s)",
+  'print.names_too_long': "Textos com mais de {max} caracteres são impressos, mas não guardados como nome da gaveta (gaveta {nrs})",
   'print.all': "Todas",
   'print.none': "Nenhuma",
   'print.no_drawer': "Nenhuma gaveta escolhida",

@@ -975,6 +975,7 @@ export default {
   'print.save_names_hint': "Beim Drucken werden die geänderten Texte als Bezeichnung der Fächer gespeichert; ein geleertes Feld entfernt die Bezeichnung.",
   'print.save_names_now': "Jetzt speichern",
   'print.names_saved': "{n} Fach-Bezeichnung(en) gespeichert",
+  'print.names_too_long': "Texte über {max} Zeichen werden gedruckt, aber nicht als Fach-Bezeichnung gespeichert (Fach {nrs})",
   'print.all': "Alle",
   'print.none': "Keine",
   'print.no_drawer': "Kein Fach gewählt",

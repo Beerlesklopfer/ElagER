@@ -199,3 +199,40 @@ export function fachLabelCells(cells) {
 
 /** The compartment label printed from a drawer's own window: that one drawer, by its plain number. */
 export const drawerLabelPick = (c) => [c.nr];
+
+/** Longest designation of a compartment (characters), as the server keeps it (MAX_NAME). */
+export const NAME_MAX = 100;
+
+/**
+ * The texts of the compartment label fields when the print dialog opens (number → trimmed
+ * text), taken from the same snapshot the dialog edits: what counts as "changed" later. A
+ * reload of the caller's data while the dialog is open must not make texts look changed.
+ */
+export function nameBaseline(cells) {
+  return new Map((cells ?? []).map((c) => [c.nr, String(c.text ?? '').trim()]));
+}
+
+/**
+ * The fields whose text differs from `baseline` and is to be saved as the drawer's
+ * designation: only real drawers (n > 0); an emptied field only where one is stored (it
+ * removes it). Returns `{ namen, tooLong }`: namen { n: text | null } for the server, tooLong
+ * the numbers of fields over `max` characters (printed, but not saved).
+ */
+export function namesToSave(cells, baseline, max = NAME_MAX) {
+  const namen = {};
+  const tooLong = [];
+  for (const c of cells ?? []) {
+    const text = String(c.text ?? '').trim();
+    if (!(c.n > 0) || text === (baseline.get(c.nr) ?? '') || (!text && !c.stored)) continue;
+    if ([...text].length > max) tooLong.push(c.nr);
+    else namen[c.n] = text || null;
+  }
+  return { namen, tooLong };
+}
+
+/** The baseline after `namen` (from namesToSave) were stored for `cells`. */
+export function baselineAfterSave(baseline, cells, namen) {
+  const out = new Map(baseline);
+  for (const c of cells ?? []) if (c.n in namen) out.set(c.nr, namen[c.n] ?? '');
+  return out;
+}

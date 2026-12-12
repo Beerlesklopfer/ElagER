@@ -975,6 +975,7 @@ export default {
   'print.save_names_hint': "When printing, the changed texts are saved as the drawers' names; an emptied field removes the name.",
   'print.save_names_now': "Save now",
   'print.names_saved': "{n} drawer name(s) saved",
+  'print.names_too_long': "Texts over {max} characters are printed but not saved as drawer names (drawer {nrs})",
   'print.all': "All",
   'print.none': "None",
   'print.no_drawer': "No drawer chosen",

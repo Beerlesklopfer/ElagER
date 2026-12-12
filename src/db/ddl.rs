@@ -442,10 +442,13 @@ pub fn raster_statements(backend: Backend) -> Vec<String> {
             Backend::Postgres => "ALTER TABLE elager_fachraster ADD COLUMN IF NOT EXISTS Kistenart_ID INTEGER".into(),
             _ => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Kistenart_ID INTEGER"),
         },
-        // v16: the compartments' designations (fails harmlessly where the column exists)
+        // v16: the compartments' designations (fails harmlessly where the column exists);
+        // MySQL's TEXT ends at 64 KiB, too little for a full 100 × 100 grid of 100
+        // characters each (4 bytes in utf8mb4), so MEDIUMTEXT (16 MiB) there
         match backend {
             Backend::Postgres => "ALTER TABLE elager_fachraster ADD COLUMN IF NOT EXISTS Namen TEXT".into(),
-            _ => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Namen TEXT"),
+            Backend::MySql => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Namen MEDIUMTEXT"),
+            Backend::Sqlite => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Namen TEXT"),
         },
         format!(
             "CREATE TABLE IF NOT EXISTS elager_kistenart ({id}, IDGUID VARCHAR(38), IDGUIDT {real}, AendDatum {ts}, \

@@ -13,6 +13,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast } from '../lib/toast.svelte.js';
   import { dots, mm } from '../lib/labels.js';
+  import { nameBaseline, namesToSave, baselineAfterSave, NAME_MAX } from '../lib/fachraster.js';
 
   /**
    * kind: 'kiste' | 'inhalt' | 'fach' | 'projekt' | 'kanban'; owner: { tabelle, id };
@@ -106,19 +107,27 @@
   // designations (stored with the box's grid); a cleared text removes a stored one
   let saveNames = $state(true);
   const canSaveNames = $derived(fach && owner?.tabelle === 'kiste');
-  const initialText = (c) => (defaults.cells ?? []).find((d) => d.nr === c.nr)?.text ?? '';
-  const changedNames = $derived(canSaveNames ? (v.cells ?? []).filter((c) => c.n > 0 && String(c.text ?? '').trim() !== String(initialText(c)).trim() && (String(c.text ?? '').trim() || c.stored)) : []);
+  // the texts as the dialog opened (from the same snapshot as v), updated after saving: a
+  // reload of the caller's data meanwhile neither reverts a rename nor makes texts "changed"
+  let baseline = $state.raw(new Map());
+  const pending = $derived(canSaveNames ? namesToSave(v.cells, baseline) : { namen: {}, tooLong: [] });
+  const changedCount = $derived(Object.keys(pending.namen).length + pending.tooLong.length);
+  // saves the changed texts (those over NAME_MAX characters are skipped with a warning, the
+  // label still prints them); returns how many were saved
   async function storeNames() {
-    if (!changedNames.length) return;
-    const namen = Object.fromEntries(changedNames.map((c) => [c.n, String(c.text ?? '').trim() || null]));
+    const { namen, tooLong } = namesToSave(v.cells, baseline);
+    if (tooLong.length) toast(t('print.names_too_long', { max: NAME_MAX, nrs: tooLong.join(', ') }), 'error');
+    const n = Object.keys(namen).length;
+    if (!n) return 0;
     await api.put(`/boxes/${owner.id}/raster`, { namen });
+    baseline = baselineAfterSave(baseline, v.cells, namen);
     for (const c of v.cells ?? []) if (c.n in namen) c.stored = namen[c.n];
     await onnames?.();
+    return n;
   }
   async function saveNamesNow() {
-    const n = changedNames.length;
     error = null;
-    try { await storeNames(); toast(t('print.names_saved', { n })); } catch (e) { error = e.message; }
+    try { const n = await storeNames(); if (n) toast(t('print.names_saved', { n })); } catch (e) { error = e.message; }
   }
   // default: a Kanban card lies with its long side level, the others across
   const alongText = $derived(orient ? orient === 'laengs' : (kind === 'kanban' || kind === 'kiste') && along > across);
@@ -139,6 +148,7 @@
     if (!open) { untrack(() => { rev = 0; changed.clear(); }); return; }
     untrack(() => {
       v = structuredClone($state.snapshot(defaults));
+      baseline = nameBaseline(v.cells);
       memKey = `${STORE}.${kind}`;
       selKey = owner?.tabelle === 'kiste' ? `${STORE}.fach.kiste.${owner.id}` : null;
       keepSel = kind === 'fach' && !!defaults.keep && selKey != null;
@@ -581,8 +591,9 @@
             {/each}
           </ul>
         </div>
-        {#if canSaveNames && changedNames.length}
-          <label class="row small" title={t('print.save_names_hint')}><input type="checkbox" bind:checked={saveNames} /> {t('print.save_names', { n: changedNames.length })}</label>
+        {#if canSaveNames && changedCount}
+          <label class="row small" title={t('print.save_names_hint')}><input type="checkbox" bind:checked={saveNames} /> {t('print.save_names', { n: changedCount })}</label>
+          {#if pending.tooLong.length}<p class="small bad">{t('print.names_too_long', { max: NAME_MAX, nrs: pending.tooLong.join(', ') })}</p>{/if}
           <p class="small"><button type="button" class="link" onclick={saveNamesNow}>{t('print.save_names_now')}</button></p>
         {/if}
       {:else if sheet}

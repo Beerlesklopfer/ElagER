@@ -65,7 +65,12 @@
     const filled = cells.filter((c) => String(c.text ?? '').trim()).map((c) => c.nr);
     return { cells, selected: drawers ?? filled, keep: !drawers, hint: !drawers && !filled.length ? t('print.no_filled_drawers') : null };
   }
-  function printLabel(kind, drawers = null) { printKind = kind; printDrawers = drawers; printOpen = true; }
+  // a designation still being saved (drawer window) is awaited first: the dialog then opens
+  // with the saved text instead of the old one
+  async function printLabel(kind, drawers = null) {
+    await nameSave;
+    printKind = kind; printDrawers = drawers; printOpen = true;
+  }
   let boxError = $state(null);
 
   // route.id: box id, "0" = entries without box
@@ -391,6 +396,7 @@
     if (!c || c.blocked || !(sel > 0)) return;
     renameFor = c; renameValues = { id: c.n, bezeichnung: c.name || null }; renameError = null; renameOpen = true;
   }
+  let nameSave = null; // the designation being saved from the drawer window, if any
   async function saveName(c, value) {
     const text = String(value ?? '').trim();
     if (!c || text === (c.name || '')) return;
@@ -400,6 +406,22 @@
       await loadBoxes();
       toast(text ? t('storage.fach_name_saved', { nr: c.nr }) : t('storage.fach_name_removed', { nr: c.nr }));
     } finally { saving = false; }
+  }
+  // from the drawer window: kept as pending, so printing waits for it
+  function saveDrawerName(c, value) {
+    // one at a time: closing by Esc saves, and the field's change on losing focus follows
+    if (saving) return nameSave ?? Promise.resolve();
+    const p = saveName(c, value).catch(fail);
+    nameSave = p;
+    p.finally(() => { if (nameSave === p) nameSave = null; });
+    return p;
+  }
+  // the drawer window closed without the field losing focus (Esc): a typed name is saved too
+  let drawerNameEl = $state(null);
+  function closeDrawer() {
+    const c = drawer;
+    if (c && drawerNameEl && drawerNameEl.value.trim() !== (c.name || '')) saveDrawerName(c, drawerNameEl.value);
+    drawerOpen = false;
   }
   async function renameSave(v) {
     renameError = null;
@@ -712,7 +734,7 @@
     {/if}
   </div>
 {/if}
-<Window bind:open={drawerOpen} width={820} name="drawer" trail={drawer ? [{ label: box?.bezeichnung ?? '', onclick: () => (drawerOpen = false) }, { label: drawerTitle(drawer) }] : []}>
+<Window bind:open={drawerOpen} width={820} name="drawer" onclose={closeDrawer} trail={drawer ? [{ label: box?.bezeichnung ?? '', onclick: () => (drawerOpen = false) }, { label: drawerTitle(drawer) }] : []}>
   {#if drawer}
     <div class="drawerbar">
       {#if dirty}
@@ -721,15 +743,15 @@
         <span class="grow"></span>
       {/if}
       <!-- the drawer's own designation: one per drawer, also for a split one; saved when it changes -->
-      {#key drawer.name}<input id={`${uid}-drawerlabel`} class="drawerlabel small" type="text" value={drawer.name ?? ''} disabled={saving}
-        onchange={(ev) => saveName(drawer, ev.currentTarget.value).catch(fail)} onkeydown={(ev) => { if (ev.key === 'Enter') ev.currentTarget.blur(); }}
+      {#key drawer.name}<input id={`${uid}-drawerlabel`} class="drawerlabel small" type="text" value={drawer.name ?? ''} disabled={saving} bind:this={drawerNameEl}
+        onchange={(ev) => saveDrawerName(drawer, ev.currentTarget.value)} onkeydown={(ev) => { if (ev.key === 'Enter') ev.currentTarget.blur(); }}
         placeholder={derivedOf(drawer) || t('storage.drawer_label_field')} aria-label={t('storage.drawer_label_field')} title={t('storage.drawer_label_field_hint')} />{/key}
       <button class="btn small primary" onclick={() => (putOpen = true)}>{t('putaway.title')}</button>
       <!-- the same split / unsplit as the grid's context menu, under the same rule: only an empty drawer -->
       <!-- one button for both, so keyboard focus stays on it when the label changes -->
       <button class="btn small" onclick={() => act(drawer.halves ? 'unsplit' : 'split', drawer)} disabled={saving || drawer.items.length > 0} title={drawer.items.length ? t('storage.split_needs_empty') : drawer.halves ? t('storage.menu_unsplit') : t('storage.menu_split')}>{drawer.halves ? t('storage.menu_unsplit') : t('storage.drawer_split')}</button>
       <!-- the label prints what is stored: save typed labels first -->
-      <button class="btn small" onclick={() => printLabel('fach', drawerLabelPick(drawer))} disabled={dirty} title={dirty ? t('storage.save_before_print') : undefined}>{t('print.drawer_label')}</button>
+      <button class="btn small" onclick={() => printLabel('fach', drawerLabelPick(drawer))} disabled={dirty || saving} title={dirty ? t('storage.save_before_print') : undefined}>{t('print.drawer_label')}</button>
     </div>
     {#if drawer.items.length}
       <table class="data">

@@ -640,6 +640,20 @@ pub async fn save(db: &Db, actor: &Actor, kiste_id: i64, input: &LayoutInput) ->
             }
         }
     }
+    // other columns renumber the compartments: stored designations would name other
+    // drawers (refused like the storage places above, never moved or dropped silently)
+    let old_cols = before.as_deref().and_then(grid_of).map(|(c, _)| c);
+    let new_cols = groesse.as_deref().and_then(grid_of).map(|(c, _)| c);
+    if let (Some(oc), Some(nc)) = (old_cols, new_cols) {
+        if oc != nc && tx.schema.has_col(TABLE, NAMES_COL) {
+            if let Some((n, name)) = parse_names(stored.and_then(|r| r.text("namen")).as_deref()).into_iter().next() {
+                let by = if tpl.is_some() { "Die Vorlage hat" } else { "Die Größe hat" };
+                return Err(conflict(format!(
+                    "{by} {nc} statt {oc} Spalten, die Fach-Bezeichnungen lägen dann an anderer Stelle (z. B. „{name}“ an Fach {n:02}): zuerst die Bezeichnungen entfernen"
+                )));
+            }
+        }
+    }
     let kind = kind_of(&mut tx, input, stored).await?;
     let mut l = l;
     l.namen = merge_names(&tx, input, stored, groesse.as_deref(), &l)?;
@@ -1214,6 +1228,46 @@ mod tests {
         let k3 = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Tüte"})).unwrap()).await.unwrap();
         let e = set_name(&db, &actor, k3, "1", Some("A")).await.unwrap_err().to_string();
         assert!(e.contains("kein Fachraster"), "{e}");
+    }
+
+    /// `Namen` is MEDIUMTEXT on MySQL (TEXT stops at 64 KiB), TEXT elsewhere.
+    #[test]
+    fn names_column_per_dialect() {
+        use crate::db::Backend;
+        let col = |b| crate::db::ddl::raster_statements(b).into_iter().find(|s| s.contains("ADD COLUMN") && s.contains("Namen")).unwrap();
+        assert!(col(Backend::MySql).ends_with("Namen MEDIUMTEXT"), "{}", col(Backend::MySql));
+        assert!(col(Backend::Sqlite).ends_with("Namen TEXT"));
+        assert!(col(Backend::Postgres).ends_with("Namen TEXT"));
+    }
+
+    /// A template with other columns renumbers the drawers: refused while the box
+    /// has designations (like storage places), allowed once they are removed; a
+    /// template with the same columns keeps them.
+    #[tokio::test]
+    async fn template_with_other_columns_refused_over_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let actor = Actor::new("test");
+        let tpl = |v: serde_json::Value| {
+            let (db, actor) = (db.clone(), actor.clone());
+            async move { super::super::misc::generic_save(&db, &actor, KINDS, None, crud::data_from_json(&v).unwrap()).await.unwrap() }
+        };
+        let narrow = tpl(serde_json::json!({"bezeichnung": "Schmal", "spalten": 4, "zeilen": 12})).await;
+        let same = tpl(serde_json::json!({"bezeichnung": "Gleich", "spalten": 8, "zeilen": 3})).await;
+        let k = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Sorter", "groesse": "8x6"})).unwrap()).await.unwrap();
+        set_name(&db, &actor, k, "10", Some("Dioden")).await.unwrap();
+        let e = save(&db, &actor, k, &LayoutInput { kistenart_id: Some(Some(narrow)), ..Default::default() }).await.unwrap_err().to_string();
+        assert!(e.contains("4 statt 8 Spalten") && e.contains("„Dioden“ an Fach 10") && e.contains("Bezeichnungen entfernen"), "{e}");
+        // nothing changed
+        assert_eq!(crud::get(&db, "kiste", k).await.unwrap().unwrap().text("groesse").as_deref(), Some("8x6"));
+        assert_eq!(names(&db, k).await.unwrap().get(&10).map(String::as_str), Some("Dioden"));
+        // the same columns (fewer rows): the designation stays
+        let l = save(&db, &actor, k, &LayoutInput { kistenart_id: Some(Some(same)), ..Default::default() }).await.unwrap();
+        assert_eq!(l.namen.get(&10).map(String::as_str), Some("Dioden"));
+        // removed: the narrow template applies
+        set_name(&db, &actor, k, "10", None).await.unwrap();
+        save(&db, &actor, k, &LayoutInput { kistenart_id: Some(Some(narrow)), ..Default::default() }).await.unwrap();
+        assert!(crud::get(&db, "kiste", k).await.unwrap().unwrap().text("groesse").unwrap().starts_with("4x12"));
     }
 
     /// A v15 database has no `elager_fachraster.Namen`: naming is refused with a

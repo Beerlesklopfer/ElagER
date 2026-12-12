@@ -1257,28 +1257,36 @@ fn four() -> u32 {
 
 /// Compartment labels: one per physical drawer. Halves of a split drawer
 /// ("43v", "43h", as older browser tabs still send them) become one cell with
-/// the plain number at the place of the first half; their texts are joined
-/// once each ("ESP 8266 ESP32" twice stays one). A lone half is named by its
-/// drawer as well.
+/// the plain number at the place of the first one; so does the whole drawer
+/// "43" asked for together with a half. Their texts are joined once each
+/// ("ESP 8266 ESP32" twice stays one). A lone half is named by its drawer as well.
 pub fn merge_halves(cells: &mut Vec<Cell>) {
-    fn half_of(nr: &str) -> Option<&str> {
+    /// The drawer a cell's number names (leading zeros dropped) and whether it is a half.
+    fn drawer_of(nr: &str) -> Option<(String, bool)> {
         let t = nr.trim();
-        let base = t.strip_suffix(['v', 'V', 'h', 'H'])?.trim_end();
-        (!base.is_empty() && base.chars().all(|c| c.is_ascii_digit())).then_some(base)
+        let (base, half) = match t.strip_suffix(['v', 'V', 'h', 'H']) {
+            Some(b) => (b.trim_end(), true),
+            None => (t, false),
+        };
+        if base.is_empty() || !base.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let key = base.trim_start_matches('0');
+        Some((if key.is_empty() { "0".to_string() } else { key.to_string() }, half))
     }
-    if !cells.iter().any(|c| half_of(&c.nr).is_some()) {
+    if !cells.iter().any(|c| drawer_of(&c.nr).is_some_and(|(_, half)| half)) {
         return;
     }
     let mut out: Vec<Cell> = Vec::with_capacity(cells.len());
-    // drawer number → index in out of the cell made from its first half
+    // drawer number → index in out of the cell made for it
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for c in cells.drain(..) {
-        let Some(base) = half_of(&c.nr).map(str::to_string) else {
+        let Some((key, half)) = drawer_of(&c.nr) else {
             out.push(c);
             continue;
         };
         let text = c.text.trim().to_string();
-        match seen.get(&base) {
+        match seen.get(&key) {
             Some(&i) => {
                 let t = &mut out[i].text;
                 if !text.is_empty() && !t.split(" / ").any(|p| p == text) {
@@ -1286,8 +1294,10 @@ pub fn merge_halves(cells: &mut Vec<Cell>) {
                 }
             }
             None => {
-                seen.insert(base.clone(), out.len());
-                out.push(Cell { nr: base, text, ..c });
+                seen.insert(key, out.len());
+                // a half is named by its drawer; a whole drawer keeps its number as given
+                let nr = if half { c.nr.trim()[..c.nr.trim().len() - 1].trim_end().to_string() } else { c.nr.trim().to_string() };
+                out.push(Cell { nr, text, ..c });
             }
         }
     }
@@ -1629,6 +1639,13 @@ mod tests {
         let Layout::Fach { cells, .. } = &j.layout else { panic!() };
         let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
         assert_eq!(got, vec![("42", "PIR"), ("43", "ESP 8266 ESP32"), ("44", "CAN / RS485"), ("45", "")]);
+        // the whole drawer "43" together with a half (old and new tab in one job): one cell "43"
+        let mut j = serde_json::from_value::<Job>(serde_json::json!({"art": "fach", "cells": [
+            {"nr": "43", "text": "ESP 8266 ESP32"}, {"nr": "43v", "text": "ESP 8266 ESP32"}, {"nr": "46h", "text": "Taster"}, {"nr": "046", "text": "Taster"}]})).unwrap();
+        j.layout.bounded().unwrap();
+        let Layout::Fach { cells, .. } = &j.layout else { panic!() };
+        let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
+        assert_eq!(got, vec![("43", "ESP 8266 ESP32"), ("46", "Taster")]);
     }
 
     #[test]

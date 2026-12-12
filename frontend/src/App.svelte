@@ -111,8 +111,11 @@
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', checkBuild); };
   });
 
-  // Load server info once (DB, read-only flag, default user).
-  $effect(() => {
+  // Load server info once (DB, read-only flag, default user). If the server cannot be
+  // reached right then, it is asked again later (5 s, doubling up to 5 min): else the tab
+  // would never learn its build and the reload prompt above could not work.
+  let infoTimer = null;
+  function loadInfo(delay = 5000) {
     api.get('/info').then((i) => {
       app.info = i;
       loadedBuild = buildOf(i);
@@ -120,7 +123,11 @@
         session.user = i.default_user;
         saveSession();
       }
-    }).catch(() => {});
+    }).catch(() => { infoTimer = setTimeout(() => loadInfo(Math.min(delay * 2, 5 * 60 * 1000)), delay); });
+  }
+  $effect(() => {
+    untrack(() => loadInfo());
+    return () => clearTimeout(infoTimer);
   });
 </script>
 
