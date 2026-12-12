@@ -4,6 +4,15 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Eigene, editierbare Fach-Bezeichnung; Fachetikett ein Feld je Schublade (PR `fix/fach-etikett-bezeichnung`)
+
+- **Ein Fachetikett je physischer Schublade:** Eine vorne/hinten geteilte Schublade ergibt ein Feld mit der Nummer ohne v/h (z. B. „43“) und einem Text, ebenso ein verbundenes Fach; die Liste im Dialog „Fachetiketten drucken“ hat eine Zeile je Schublade. Eine gemerkte Auswahl „43v“/„43h“ trifft Schublade 43. (Stand von `development` seit PR #111, mit Tests für 43v/43h → „43“ abgesichert.)
+- **Fach-Bezeichnung:** Jedes Fach kann eine eigene Bezeichnung tragen, unabhängig vom Inhalt (auch ein leeres Fach). Sie steht auf dem Fachetikett, in der Inhaltsliste und als Überschrift im Kistenraster. Ohne Bezeichnung bleibt es wie bisher: Inhaltsetikett bzw. Bauteilnamen, bei einer geteilten Schublade beide Hälften zusammen ohne doppelten Text.
+- **Bearbeiten:** Rechtsklick auf ein Fach → „Bezeichnung ändern …“; im Fach-Fenster ersetzt das Feld „Fach-Bezeichnung“ die bisherige Fachbeschriftung und speichert beim Verlassen bzw. mit Enter. Im Dialog „Fachetiketten drucken“ sind die Textfelder mit der Bezeichnung vorbelegt; geänderte Texte werden beim Drucken als Bezeichnung gespeichert (abschaltbar) oder sofort mit „Jetzt speichern“; ein geleertes Feld entfernt die Bezeichnung.
+- **Speicherung:** ElageR-Erweiterung v16, neue Spalte `Namen` (JSON, Fachnummer → Text) in der ElageR-Tabelle `elager_fachraster`, keine Änderung an EleLa-Tabellen; das Upgrade läuft beim Start. Wird ein Fach gesperrt oder von einer Verbindung überdeckt, entfällt seine Bezeichnung. Gesperrte, überdeckte Fächer und Kisten ohne Raster werden mit deutscher Meldung abgelehnt, höchstens 100 Zeichen.
+- **API/MCP:** `PUT /boxes/{id}/raster` nimmt `namen` (`{"43": "ESP 8266"}`, null/leer entfernt), `GET /boxes` liefert `fachnamen`. MCP: neues Werkzeug `set_compartment_name`, `set_box_grid` mit `names`, `list_boxes` mit `fachnamen`, `box_contents` mit `fach_bezeichnung` je Eintrag; `print_box_label` (fach) druckt die Bezeichnung.
+- Neue und geänderte Texte in allen fünf Sprachen (DE/EN/FR/ES/PT).
+
 ### 2026-12-12 – VS-Code-Erweiterung „ElageR Kamera“: Livebild neben dem Claude-Chat (PR `feat/vscode-kamera`)
 
 - **Neue Erweiterung im Ordner `vscode-extension/`:** Eine eigene Ansicht „ElageR Kamera“ (Symbol in der Aktivitätsleiste) zeigt das Livebild der ElageR-Kameras; sie lässt sich in die sekundäre Seitenleiste neben den Claude-Chat ziehen. Befehl „ElageR Kamera: Öffnen“. Bauen mit `npx --yes @vscode/vsce package --skip-license`, installieren mit `code --install-extension elager-kamera-<version>.vsix` (README im Ordner).

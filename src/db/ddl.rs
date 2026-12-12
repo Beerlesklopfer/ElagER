@@ -20,7 +20,8 @@
 //!   eines Projekts (Projekt, Gerät) mit ihrem Medium; vor dem Druck prüft
 //!   ElageR, ob es eingelegt ist
 //! * `elager_fachraster` – (ab v6) Fachraster einer Kiste (1:1): gesperrte,
-//!   verbundene und vorne/hinten geteilte Fächer; ab v7 auch ihre Kistenart
+//!   verbundene und vorne/hinten geteilte Fächer; ab v7 auch ihre Kistenart,
+//!   ab v16 die Bezeichnungen der Fächer (`Namen`)
 //! * `elager_kistenart` – (ab v7) Kistenvorlagen (z. B. WORKZONE-Koffer) mit
 //!   Fächern und Innenmaß des Deckels, für die Inhaltsliste in echter Größe;
 //!   ab v10 mit ganzem Raster und Bezugsweg (Lieferant, Bestellnummer, URL, Preis)
@@ -55,7 +56,7 @@
 //! `elager_kistenart_angebot` (mehrere Lieferanten je Kistenvorlage); v13 das Hauptbild `Foto_ID` einer
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
-//! Projektordnern). Eine ältere Datenbank wird beim Start (nicht
+//! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -66,7 +67,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 15;
+pub const DDL_VERSION: i64 = 16;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -189,7 +190,7 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// cleanup triggers; v11 → v12: `elager_kistenart.Hersteller_ID`/`Hersteller_Url`,
 /// `elager_kistenart_angebot` with the old procurement fields taken over; v12 → v13:
 /// `elager_kistenart.Foto_ID`; v13 → v14: `elager_rolle`, `elager_benutzer`; v14 → v15:
-/// `elager_ordnersperre`). Does nothing in read-only mode or without
+/// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -235,6 +236,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(user_statements(backend));
     v.extend(folder_lock_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
+    v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(meta_upsert(backend, DDL_VERSION));
     v
 }
@@ -406,7 +408,9 @@ pub fn label_statements(backend: Backend) -> Vec<String> {
 /// a new box with the same ID). Gesperrt: blocked compartment numbers ("44 45
 /// 46"); Verbunden: joins as top left-bottom right ("3-4 11-13"); Geteilt:
 /// compartments split front/back ("15 16"); Kistenart_ID (v7): the box's kind
-/// (`elager_kistenart`). See `domain::fachraster`. Removed with its box.
+/// (`elager_kistenart`); Namen (v16): the designations of its compartments as a
+/// JSON object keyed by compartment number (`{"43": "ESP8266"}`), independent of
+/// what lies inside. See `domain::fachraster`. Removed with its box.
 ///
 /// `elager_kistenart` (v7): kinds of boxes with their compartments (Spalten ×
 /// Zeilen) and the inner size of the lid in mm (Deckel_Breite × Deckel_Hoehe),
@@ -437,6 +441,11 @@ pub fn raster_statements(backend: Backend) -> Vec<String> {
         match backend {
             Backend::Postgres => "ALTER TABLE elager_fachraster ADD COLUMN IF NOT EXISTS Kistenart_ID INTEGER".into(),
             _ => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Kistenart_ID INTEGER"),
+        },
+        // v16: the compartments' designations (fails harmlessly where the column exists)
+        match backend {
+            Backend::Postgres => "ALTER TABLE elager_fachraster ADD COLUMN IF NOT EXISTS Namen TEXT".into(),
+            _ => format!("{TRY}ALTER TABLE elager_fachraster ADD COLUMN Namen TEXT"),
         },
         format!(
             "CREATE TABLE IF NOT EXISTS elager_kistenart ({id}, IDGUID VARCHAR(38), IDGUIDT {real}, AendDatum {ts}, \
@@ -473,6 +482,11 @@ pub fn raster_statements(backend: Backend) -> Vec<String> {
 /// them must exist, else the version stays where it was (see [`CHECK`]).
 pub const KINDS_COLUMNS_CHECK: &str = "-- elager:check Spalten von elager_kistenart fehlen nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\n\
     SELECT Gesperrt, Verbunden, Geteilt, Lieferant_ID, Bestellnr, Url, Preis, Produkttyp, Hersteller_ID, Hersteller_Url, Foto_ID FROM elager_kistenart WHERE 1 = 0";
+
+/// After the TRY `ADD COLUMN`s of `elager_fachraster` (MySQL, SQLite): they
+/// must exist, else the version stays where it was (see [`CHECK`]).
+pub const RASTER_COLUMNS_CHECK: &str = "-- elager:check Spalten von elager_fachraster fehlen nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\n\
+    SELECT Kistenart_ID, Namen FROM elager_fachraster WHERE 1 = 0";
 
 /// Name of the `elager_meta` row set once the single procurement fields of the
 /// templates were taken over into `elager_kistenart_angebot` (v12).

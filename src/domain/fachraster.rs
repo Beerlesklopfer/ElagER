@@ -12,13 +12,23 @@
 //! numbers of the others are not used. A split compartment (drawers with a
 //! divider, front/back) holds two places, `15v` (vorne) and `15h` (hinten).
 //! Stored readable: `Gesperrt` "44 45 46", `Verbunden` "3-4 11-13", `Geteilt` "15 16".
+//! From extension v16 every compartment may carry its own designation (`Namen`,
+//! a JSON object keyed by compartment number, `{"43": "ESP8266"}`): one per
+//! physical drawer, also for a split or joined one, independent of its contents.
 
 use super::{conflict, invalid, not_found, Actor};
 use crate::db::{crud, Db, Row, RowExt, Tx, Value};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const TABLE: &str = "elager_fachraster";
+
+/// Column of the compartment designations (extension v16).
+pub const NAMES_COL: &str = "Namen";
+
+/// Longest designation of a compartment (characters).
+pub const MAX_NAME: usize = 100;
 
 /// Largest number of columns or rows taken as a compartment grid.
 pub const MAX_SIDE: u32 = 100;
@@ -111,6 +121,38 @@ pub struct Layout {
     pub verbunden: Vec<(u32, u32)>,
     /// split front/back: places `<nr>v` and `<nr>h`
     pub geteilt: Vec<u32>,
+    /// designations of compartments (v16), keyed by number; not part of the layout
+    /// proper ([`Layout::is_empty`] ignores them)
+    pub namen: BTreeMap<u32, String>,
+}
+
+/// Reads the stored designations (`{"43": "ESP8266"}`); entries that are no
+/// compartment number or carry no text are dropped, so is a text that does not parse.
+pub fn parse_names(s: Option<&str>) -> BTreeMap<u32, String> {
+    let Some(s) = s.map(str::trim).filter(|s| !s.is_empty()) else { return BTreeMap::new() };
+    let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(s) else { return BTreeMap::new() };
+    m.into_iter()
+        .filter_map(|(k, v)| {
+            let n = k.trim().parse::<u32>().ok().filter(|n| *n > 0)?;
+            let t = v.as_str()?.trim().to_string();
+            (!t.is_empty()).then_some((n, t))
+        })
+        .collect()
+}
+
+/// The designations as stored (None: none left).
+pub fn names_text(names: &BTreeMap<u32, String>) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let m: serde_json::Map<String, serde_json::Value> = names.iter().map(|(k, v)| (k.to_string(), serde_json::Value::String(v.clone()))).collect();
+    Some(serde_json::Value::Object(m).to_string())
+}
+
+/// The compartment a designation is given for: "43", "043", "43v" and "43h" all
+/// name drawer 43 (a split drawer has one designation).
+pub fn name_key(k: &str) -> Result<u32> {
+    fach_nr(k).map(|(n, _)| n).filter(|n| *n > 0).ok_or_else(|| invalid(format!("„{}“ ist keine Fachnummer", k.trim())))
 }
 
 /// What a compartment number is in a layout.
@@ -329,6 +371,11 @@ pub struct LayoutInput {
     pub apply_template: bool,
     #[serde(default)]
     pub kiste: Option<serde_json::Value>,
+    /// Designations of compartments to set (extension v16), keyed by number
+    /// ("43"; "43v"/"43h" mean drawer 43); an empty text or null removes one,
+    /// compartments not named keep theirs.
+    #[serde(default)]
+    pub namen: Option<BTreeMap<String, Option<String>>>,
 }
 
 /// A field given (also as null) is `Some`, a missing one `None`.
@@ -594,6 +641,8 @@ pub async fn save(db: &Db, actor: &Actor, kiste_id: i64, input: &LayoutInput) ->
         }
     }
     let kind = kind_of(&mut tx, input, stored).await?;
+    let mut l = l;
+    l.namen = merge_names(&tx, input, stored, groesse.as_deref(), &l)?;
     let mut current = None;
     for r in &rows {
         let Some(id) = r.int("id") else { continue };
@@ -616,8 +665,11 @@ pub async fn save(db: &Db, actor: &Actor, kiste_id: i64, input: &LayoutInput) ->
     if tx.schema.has_col(TABLE, "Kistenart_ID") {
         d.insert("kistenart_id".into(), kind.map(Value::Int).unwrap_or_else(|| tx.schema.coerce(TABLE, "kistenart_id", Value::Null)));
     }
-    // the row stays while it holds a layout or the box's kind
-    match (current, l.is_empty() && kind.is_none()) {
+    if tx.schema.has_col(TABLE, NAMES_COL) {
+        d.insert("namen".into(), names_text(&l.namen).map(Value::Text).unwrap_or_else(|| tx.schema.coerce(TABLE, "namen", Value::Null)));
+    }
+    // the row stays while it holds a layout, the box's kind or a designation
+    match (current, l.is_empty() && kind.is_none() && l.namen.is_empty()) {
         (Some(id), true) => {
             crud::delete(&mut tx, TABLE, id).await?;
         }
@@ -634,6 +686,71 @@ pub async fn save(db: &Db, actor: &Actor, kiste_id: i64, input: &LayoutInput) ->
     }
     tx.commit().await?;
     Ok(l)
+}
+
+/// The designations kept with the layout `l` (checked against the grid in
+/// `groesse`): the stored ones of compartments that still are drawers, with the
+/// ones given in `input` set or removed.
+fn merge_names(tx: &Tx, input: &LayoutInput, stored: Option<&Row>, groesse: Option<&str>, l: &Layout) -> Result<BTreeMap<u32, String>> {
+    let has = tx.schema.has_col(TABLE, NAMES_COL);
+    if !has {
+        if input.namen.as_ref().is_some_and(|m| !m.is_empty()) {
+            return Err(invalid("Fach-Bezeichnungen gibt es erst mit der ElageR-Erweiterung v16 (Server neu starten)"));
+        }
+        return Ok(BTreeMap::new());
+    }
+    let mut names = parse_names(stored.and_then(|r| r.text("namen")).as_deref());
+    let grid = groesse.and_then(grid_of);
+    // a drawer that is gone (blocked, covered by a join, outside the grid) loses its designation
+    if let Some((cols, rows)) = grid {
+        names.retain(|&n, _| n <= cols * rows && l.cell(n, cols) == Cell::Free);
+    }
+    for (k, v) in input.namen.iter().flatten() {
+        let n = name_key(k)?;
+        let text = v.as_deref().map(str::trim).unwrap_or("");
+        if text.is_empty() {
+            names.remove(&n);
+            continue;
+        }
+        let Some((cols, rows)) = grid else {
+            return Err(invalid("Die Kiste hat kein Fachraster: zuerst in der Größe Spalten × Reihen angeben, z. B. „8x6“"));
+        };
+        if n > cols * rows {
+            return Err(invalid(format!("Fach {n:02} gibt es nicht: die Kiste hat {cols} × {rows} = {} Fächer", cols * rows)));
+        }
+        match l.cell(n, cols) {
+            Cell::Blocked => return Err(invalid(format!("Fach {n:02} ist gesperrt und bekommt keine Bezeichnung"))),
+            Cell::Covered(a) => return Err(invalid(format!("Fach {n:02} gehört zum verbundenen Fach {a:02}: dieses benennen"))),
+            Cell::Free => {}
+        }
+        if text.chars().count() > MAX_NAME {
+            return Err(invalid(format!("Bezeichnung von Fach {n:02} zu lang ({} Zeichen, höchstens {MAX_NAME})", text.chars().count())));
+        }
+        names.insert(n, text.to_string());
+    }
+    Ok(names)
+}
+
+/// The stored designations of the compartments of box `kiste_id` (empty without
+/// extension v16 or without any).
+pub async fn names(db: &Db, kiste_id: i64) -> Result<BTreeMap<u32, String>> {
+    if !db.schema().await.has_col(TABLE, NAMES_COL) {
+        return Ok(BTreeMap::new());
+    }
+    let Some(k) = crud::get(db, "kiste", kiste_id).await? else { return Ok(BTreeMap::new()) };
+    let rows = db.query(&format!("SELECT * FROM {TABLE} WHERE Kiste_ID = ?"), &[Value::Int(kiste_id)]).await?;
+    Ok(own(&rows, &k.text("idguid")).map(|r| parse_names(r.text("namen").as_deref())).unwrap_or_default())
+}
+
+/// Sets (or with an empty `name` removes) the designation of one compartment
+/// of box `kiste_id`; returns the designation now stored (None: none, the label
+/// then follows the contents).
+pub async fn set_name(db: &Db, actor: &Actor, kiste_id: i64, fach: &str, name: Option<&str>) -> Result<(u32, Option<String>)> {
+    let n = name_key(fach)?;
+    let mut m = BTreeMap::new();
+    m.insert(n.to_string(), name.map(str::to_string));
+    let l = save(db, actor, kiste_id, &LayoutInput { namen: Some(m), ..Default::default() }).await?;
+    Ok((n, l.namen.get(&n).cloned()))
 }
 
 #[cfg(test)]
@@ -1019,5 +1136,102 @@ mod tests {
         save(&db, &actor, k, &input("1", "")).await.unwrap();
         super::super::misc::generic_delete(&db, &actor, "kiste", k).await.unwrap();
         assert!(db.query(&format!("SELECT * FROM {TABLE}"), &[]).await.unwrap().is_empty());
+    }
+
+    /// Every drawer keeps its own designation: set, renamed and removed, one for
+    /// a split drawer ("43v" names drawer 43), refused for blocked or covered
+    /// compartments, dropped when its drawer goes; it is the compartment label's text.
+    #[tokio::test]
+    async fn compartment_names_are_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let actor = Actor::new("test");
+        assert!(db.schema().await.has_col(TABLE, NAMES_COL));
+        let k = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Allit Sorter 2", "groesse": "8x6"})).unwrap()).await.unwrap();
+        // contents in both halves of split drawer 43, labelled alike
+        save(&db, &actor, k, &LayoutInput { geteilt: Some("43".into()), ..Default::default() }).await.unwrap();
+        let mut tx = db.begin("test").await.unwrap();
+        let typ = crud::insert(&mut tx, "tree_typ", &crate::data! {"bezeichnung" => "Module"}).await.unwrap();
+        for (nr, part) in [("43v", "ESP 8266"), ("43h", "ESP32")] {
+            let b = crud::insert(&mut tx, "bauteil", &crate::data! {"bezeichnung" => part, "tree_typ_id" => typ}).await.unwrap();
+            let v = crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => b, "smd" => 0, "status" => 0}).await.unwrap();
+            crud::insert(&mut tx, "bauteilkiste", &crate::data! {"kiste_id" => k, "bauteil_id" => b, "bauteilvariante_id" => v, "lagernr" => nr, "bezeichnung" => "ESP 8266 ESP32"}).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let fach_cells = |db: Db| async move {
+            match super::super::boxlabel::job(&db, k, "fach", &["43".to_string()]).await.unwrap().layout {
+                crate::domain::render::Layout::Fach { cells, .. } => cells.into_iter().map(|c| (c.nr, c.text)).collect::<Vec<_>>(),
+                _ => unreachable!(),
+            }
+        };
+        // without a designation: one field "43", the halves' text once
+        assert_eq!(fach_cells(db.clone()).await, vec![("43".to_string(), "ESP 8266 ESP32".to_string())]);
+
+        // set via the half's number: stored for drawer 43, used by the label
+        assert_eq!(set_name(&db, &actor, k, "43v", Some("  ESP-Module ")).await.unwrap(), (43, Some("ESP-Module".into())));
+        assert_eq!(names(&db, k).await.unwrap().get(&43).map(String::as_str), Some("ESP-Module"));
+        assert_eq!(fach_cells(db.clone()).await, vec![("43".to_string(), "ESP-Module".to_string())]);
+        // renamed: persists, the layout stays
+        set_name(&db, &actor, k, "43", Some("ESP 8266 / ESP32")).await.unwrap();
+        assert_eq!(names(&db, k).await.unwrap().get(&43).map(String::as_str), Some("ESP 8266 / ESP32"));
+        let bx = super::super::misc::boxes(&db).await.unwrap();
+        let r = bx.iter().find(|r| r.int("id") == Some(k)).unwrap();
+        assert_eq!(r.text("geteilt").as_deref(), Some("43"));
+        assert_eq!(serde_json::to_value(r.get("fachnamen").unwrap()).unwrap(), serde_json::json!({"43": "ESP 8266 / ESP32"}));
+        // an empty drawer gets one too; several at once through the layout input
+        let mut m = BTreeMap::new();
+        m.insert("2".to_string(), Some("Reserve".to_string()));
+        m.insert("7".to_string(), Some("Sensoren".to_string()));
+        let l = save(&db, &actor, k, &LayoutInput { namen: Some(m), ..Default::default() }).await.unwrap();
+        assert_eq!(l.namen.len(), 3);
+        // refused: outside the grid, blocked, covered, too long, no number
+        save(&db, &actor, k, &LayoutInput { gesperrt: Some("48".into()), verbunden: Some("11-12".into()), ..Default::default() }).await.unwrap();
+        for (f, msg) in [("49", "gibt es nicht"), ("48", "gesperrt"), ("12", "verbundenen Fach 11"), ("x", "keine Fachnummer")] {
+            let e = set_name(&db, &actor, k, f, Some("A")).await.unwrap_err().to_string();
+            assert!(e.contains(msg), "{f}: {e}");
+        }
+        let e = set_name(&db, &actor, k, "11", Some(&"x".repeat(MAX_NAME + 1))).await.unwrap_err().to_string();
+        assert!(e.contains("zu lang"), "{e}");
+        // a drawer that gets blocked loses its designation
+        let l = save(&db, &actor, k, &LayoutInput { gesperrt: Some("2 48".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(l.namen.keys().copied().collect::<Vec<_>>(), vec![7, 43]);
+        // removed: the label follows the contents again
+        assert_eq!(set_name(&db, &actor, k, "43", Some("")).await.unwrap(), (43, None));
+        assert_eq!(fach_cells(db.clone()).await, vec![("43".to_string(), "ESP 8266 ESP32".to_string())]);
+        // a box with designations only keeps its row
+        let k2 = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Leer", "groesse": "2x2"})).unwrap()).await.unwrap();
+        set_name(&db, &actor, k2, "1", Some("Kleinkram")).await.unwrap();
+        assert_eq!(names(&db, k2).await.unwrap().get(&1).map(String::as_str), Some("Kleinkram"));
+        set_name(&db, &actor, k2, "1", None).await.unwrap();
+        assert!(db.query("SELECT * FROM elager_fachraster WHERE Kiste_ID = ?", &[Value::Int(k2)]).await.unwrap().is_empty());
+        // without a grid nothing can be named
+        let k3 = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Tüte"})).unwrap()).await.unwrap();
+        let e = set_name(&db, &actor, k3, "1", Some("A")).await.unwrap_err().to_string();
+        assert!(e.contains("kein Fachraster"), "{e}");
+    }
+
+    /// A v15 database has no `elager_fachraster.Namen`: naming is refused with a
+    /// clear message, the layout still saves; the upgrade to v16 adds the column.
+    #[tokio::test]
+    async fn compartment_names_need_v16() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let actor = Actor::new("test");
+        db.execute_raw("ALTER TABLE elager_fachraster DROP COLUMN Namen; UPDATE elager_meta SET val = 15 WHERE name = 'ddl_version'").await.unwrap();
+        db.reload_schema().await.unwrap();
+        let k = super::super::misc::generic_save(&db, &actor, "kiste", None, crud::data_from_json(&serde_json::json!({"bezeichnung": "Alt", "groesse": "4x3"})).unwrap()).await.unwrap();
+        save(&db, &actor, k, &LayoutInput { geteilt: Some("5".into()), ..Default::default() }).await.unwrap();
+        assert!(set_name(&db, &actor, k, "5", Some("A")).await.unwrap_err().to_string().contains("v16"));
+        assert!(names(&db, k).await.unwrap().is_empty());
+        assert!(super::super::misc::boxes(&db).await.unwrap()[0].get("fachnamen").is_none());
+        assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), Some(15));
+        // as after a restart: pooled SQLite connections keep statements prepared
+        // for the table without the column
+        let url = format!("sqlite://{}", dir.path().join("test.sq3").display());
+        let db = crate::db::Db::connect(crate::db::ConnectOptions { url, readonly: false, create: false }).await.unwrap();
+        assert!(db.schema().await.has_col(TABLE, NAMES_COL));
+        set_name(&db, &actor, k, "5", Some("A")).await.unwrap();
+        let l = save(&db, &actor, k, &LayoutInput::default()).await.unwrap();
+        assert_eq!((l.geteilt_text().as_str(), l.namen.get(&5).map(String::as_str)), ("5", Some("A")));
     }
 }

@@ -21,6 +21,19 @@ export function parseLayout(box) {
   return { gesperrt, verbunden, geteilt };
 }
 
+/**
+ * The compartments' own designations of a box row (fachnamen {"43": "ESP8266"}, see
+ * src/domain/fachraster.rs): a Map compartment number → text, one per physical drawer.
+ */
+export function parseNames(box) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(box?.fachnamen ?? {})) {
+    const n = Number(k), text = String(v ?? '').trim();
+    if (n > 0 && text) out.set(n, text);
+  }
+  return out;
+}
+
 /** The texts to store ("44 45 46", "3-4 11-13", "15 16"). */
 export function layoutTexts(l) {
   const nums = (s) => [...s].sort((a, b) => a - b).join(' ');

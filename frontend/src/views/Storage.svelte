@@ -19,7 +19,7 @@
   import PutAway from '../components/PutAway.svelte';
   import { parseSize, formatSize } from '../lib/boxsize.js';
   import LabelPrint from '../components/LabelPrint.svelte';
-  import { parseLayout, layoutTexts, drawers, fachOf, members, growRect, joinOf, fitLayout } from '../lib/fachraster.js';
+  import { parseLayout, parseNames, layoutTexts, drawers, fachOf, members, growRect, joinOf, fitLayout } from '../lib/fachraster.js';
   import { boxFromTemplate } from '../lib/boxtemplate.svelte.js';
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
 
@@ -39,12 +39,16 @@
   let printOpen = $state(false);
   let printKind = $state('kiste');
   let printDrawers = $state(null); // compartment labels: the drawers to print (null = all)
-  const textOf = (c) => c.label || [...new Set(c.items.map((e) => e.bauteil))].join(', ');
-  // a drawer split front/back: both halves in one text
-  const cellText = (c) => c.halves ? c.halves.filter((x) => x.items.length).map((x) => `${x.half}: ${textOf(x)}`).join(' ') : textOf(c);
+  // what the contents suggest for a drawer (or a half): its contents label, else the parts in it
+  const derivedOf = (c) => c.label || [...new Set(c.items.map((e) => e.bauteil))].join(', ');
+  // a drawer's text: its own stored designation, else what its contents suggest
+  const textOf = (c) => c.name || derivedOf(c);
+  // a drawer split front/back: both halves in one text (unless the drawer has its own designation)
+  const cellText = (c) => c.name ? c.name : c.halves ? c.halves.filter((x) => x.items.length).map((x) => `${x.half}: ${textOf(x)}`).join(' ') : textOf(c);
   // compartment labels: one per drawer, also for a split one (its front carries one label,
-  // with the plain drawer number); none for a blocked drawer
-  const fachCells = (cells) => cells.filter((c) => !c.blocked).map((c) => ({ nr: c.nr, text: textOf(c) }));
+  // with the plain drawer number); none for a blocked drawer. `n` and `stored` let the
+  // dialog save changed texts back as the drawers' designations.
+  const fachCells = (cells) => cells.filter((c) => !c.blocked).map((c) => ({ nr: c.nr, n: c.n, text: textOf(c), stored: c.name || null }));
   const printDefaults = $derived(
     printKind === 'inhalt' && sorter
       ? {
@@ -232,6 +236,7 @@
   // an entry sits in the drawer its compartment number (Lagernr) names. The
   // box's layout blocks, joins and splits drawers (see lib/fachraster.js).
   const layout = $derived(parseLayout(box));
+  const names = $derived(parseNames(box));
   const sorter = $derived.by(() => {
     if (grid || !box) return null;
     // Groesse: "5x10 Einschübe, 230x420 mm" (see lib/boxsize.js).
@@ -255,6 +260,8 @@
       // "13v"), as the server does for the drawer label
       if (c.halves) c.items = c.halves.flatMap((x) => x.items);
       c.label = labelOf(c);
+      // the drawer's own designation, one for both halves of a split one
+      c.name = c.blocked ? '' : (names.get(c.n) ?? '');
       for (const x of c.halves ?? []) x.label = labelOf(x);
     }
     // Compartments that fit no drawer at all mean the size is not a drawer layout; entries
@@ -379,10 +386,9 @@
   // the drawer vanished or was blocked (box layout changed, entries moved): close its window
   $effect(() => { if (drawerOpen && (!drawer || drawer.blocked)) drawerOpen = false; });
   function openDrawer(c) { drawerNr = c.nr; drawerOpen = true; }
-  // the place whose content label names the drawer (the first one with a label, else the
-  // first place); an empty drawer has no place to carry a label
-  const labelPlace = (c) => c.items.find((e) => labels.form[e.id] && e.bezeichnung?.trim()) ?? c.items.find((e) => labels.form[e.id]) ?? null;
-  const drawerTitle = (c) => `${t('storage.drawer')} ${c.nr}${c.label ? ' – ' + c.label : ''}`;
+  // the heading of a drawer: its own designation, else its contents label
+  const headOf = (c) => c.name || c.label;
+  const drawerTitle = (c) => `${t('storage.drawer')} ${c.nr}${headOf(c) ? ' – ' + headOf(c) : ''}`;
   function trailFor(c, e) {
     const boxName = box?.bezeichnung ?? '';
     if (!c) return [{ label: boxName, onclick: closePart }, { label: e.bauteil }];
@@ -394,10 +400,33 @@
     ];
   }
   const cellOf = (e) => sorter?.cells.find((c) => c.items.includes(e)) ?? null;
-  // the drawer label: one per drawer; a split drawer has one label for both halves, so the
-  // text goes to every place in it (else the first labelled place would win)
-  function setDrawerLabel(c, v) {
-    for (const e of c.halves ? c.items : [labelPlace(c)]) if (e && labels.form[e.id]) labels.form[e.id].bezeichnung = v;
+  // The drawer's own designation (one per physical drawer, also for a split or joined one),
+  // stored with the box's grid and saved at once; empty removes it (the label then follows
+  // the contents again).
+  let renameFor = $state(null); // the drawer whose designation the dialog edits
+  let renameOpen = $state(false);
+  let renameError = $state(null);
+  let renameValues = $state({});
+  const renameFields = $derived(renameFor ? [{ key: 'bezeichnung', label: t('storage.drawer_label_field'), wide: true, hint: t('storage.drawer_label_field_hint') + (derivedOf(renameFor) ? ` ${t('storage.fach_name_default', { text: derivedOf(renameFor) })}` : '') }] : []);
+  function askRename(c = menu?.c) {
+    if (menu) closeMenu(false);
+    if (!c || c.blocked || !(sel > 0)) return;
+    renameFor = c; renameValues = { id: c.n, bezeichnung: c.name || null }; renameError = null; renameOpen = true;
+  }
+  async function saveName(c, value) {
+    const text = String(value ?? '').trim();
+    if (!c || text === (c.name || '')) return;
+    saving = true;
+    try {
+      await api.put(`/boxes/${sel}/raster`, { namen: { [c.n]: text || null } });
+      await loadBoxes();
+      toast(text ? t('storage.fach_name_saved', { nr: c.nr }) : t('storage.fach_name_removed', { nr: c.nr }));
+    } finally { saving = false; }
+  }
+  async function renameSave(v) {
+    renameError = null;
+    if (!('bezeichnung' in v)) return;
+    try { await saveName(renameFor, v.bezeichnung); } catch (e) { renameError = e.message ?? String(e); throw e; }
   }
 
   // Managing the grid with the mouse, saved at once: drag across drawers to join
@@ -628,7 +657,7 @@
         <div class="trayscroll" style:--cols={sorter.cols} style:max-width={sorter.fit}><div class="tray sorter" style:--cols={sorter.cols} role="list" style:--ar={sorter.ar} class:prop={sorter.ar} aria-label={t('storage.drawers')}>
           {#each sorter.cells as c (c.nr)}
             <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the menu also opens from the drawer's button by keyboard) -->
-            <div class="cell drawer" role="listitem" aria-label={`${t('storage.drawer')} ${c.nr}${c.blocked ? ': ' + t('storage.blocked') : c.label ? ' – ' + c.label : ''}`}
+            <div class="cell drawer" role="listitem" aria-label={`${t('storage.drawer')} ${c.nr}${c.blocked ? ': ' + t('storage.blocked') : headOf(c) ? ' – ' + headOf(c) : ''}`}
               style:grid-column={`${c.col} / span ${c.w}`} style:grid-row={`${c.row} / span ${c.h}`}
               class:span={c.w * c.h > 1} class:blocked={c.blocked} class:dragsel={dragSet.has(c.n)}
               class:filled={c.items.length} class:low={c.items.some(low)} class:hl={c.items.some((e) => e.id === hover)}
@@ -636,7 +665,7 @@
               {#if c.blocked}
                 <button type="button" class="dhead" onclick={(ev) => openMenu(ev, c)} title={t('storage.blocked')}><span class="dnr mono">{c.nr}</span></button>
               {:else}
-                <button type="button" class="dhead" onclick={() => openDrawer(c)} title={drawerTitle(c)}><span class="dnr mono">{c.nr}</span>{#if c.label}<span class="dlabel">{c.label}</span>{/if}{#if valueOf(c.items) > 0}<span class="dval mono" title={t('storage.drawer_value')}>{euro(valueOf(c.items))}</span>{/if}</button>
+                <button type="button" class="dhead" onclick={() => openDrawer(c)} title={drawerTitle(c)}><span class="dnr mono">{c.nr}</span>{#if headOf(c)}<span class="dlabel">{headOf(c)}</span>{/if}{#if valueOf(c.items) > 0}<span class="dval mono" title={t('storage.drawer_value')}>{euro(valueOf(c.items))}</span>{/if}</button>
                 {#each c.halves ?? [{ half: '', items: c.items }] as x (x.half)}
                   <div class:half={x.half}>
                     {#if x.half}<span class="hnr small">{x.half === 'v' ? t('storage.front') : t('storage.back')}{#if x.label} – {x.label}{/if}</span>{/if}
@@ -701,6 +730,7 @@
         <button type="button" role="menuitem" onclick={() => act('split')} disabled={menu.c.items.length > 0}>{t('storage.menu_split')}</button>
       {/if}
       {#if menu.c.w * menu.c.h > 1}<button type="button" role="menuitem" onclick={() => act('separate')}>{t('storage.menu_separate')}</button>{/if}
+      <button type="button" role="menuitem" onclick={() => askRename()}>{t('storage.menu_rename')}</button>
     {/if}
   </div>
 {/if}
@@ -712,8 +742,10 @@
         <button class="btn small" type="button" onclick={discard}>{t('common.discard')}</button>
         <span class="grow"></span>
       {/if}
-      <!-- one label per drawer, also for a split one -->
-      {#if labelPlace(drawer)}{@const p = labelPlace(drawer)}<input id={`${uid}-drawerlabel`} class="drawerlabel small" type="text" form={formId} value={labels.form[p.id].bezeichnung ?? ''} oninput={(ev) => setDrawerLabel(drawer, ev.currentTarget.value)} placeholder={t('storage.drawer_label_field')} aria-label={t('storage.drawer_label_field')} title={t('storage.drawer_label_field_hint')} />{/if}
+      <!-- the drawer's own designation: one per drawer, also for a split one; saved when it changes -->
+      {#key drawer.name}<input id={`${uid}-drawerlabel`} class="drawerlabel small" type="text" value={drawer.name ?? ''} disabled={saving}
+        onchange={(ev) => saveName(drawer, ev.currentTarget.value).catch(fail)} onkeydown={(ev) => { if (ev.key === 'Enter') ev.currentTarget.blur(); }}
+        placeholder={derivedOf(drawer) || t('storage.drawer_label_field')} aria-label={t('storage.drawer_label_field')} title={t('storage.drawer_label_field_hint')} />{/key}
       <button class="btn small primary" onclick={() => (putOpen = true)}>{t('putaway.title')}</button>
       <!-- the same split / unsplit as the grid's context menu, under the same rule: only an empty drawer -->
       <!-- one button for both, so keyboard focus stays on it when the label changes -->
@@ -752,7 +784,8 @@
   {/if}
 </Window>
 <FormDialog bind:open={boxOpen} title={editId ? t('common.edit') : t('storage.new_box')} fields={boxFields} values={boxValues} error={boxError} onsave={saveBox} />
-{#if sel > 0}<LabelPrint bind:open={printOpen} kind={printKind} owner={{ tabelle: 'kiste', id: sel }} defaults={printDefaults} />{/if}
+{#if sel > 0}<LabelPrint bind:open={printOpen} kind={printKind} owner={{ tabelle: 'kiste', id: sel }} defaults={printDefaults} onnames={loadBoxes} />{/if}
+<FormDialog bind:open={renameOpen} title={renameFor ? t('storage.rename_title', { nr: renameFor.nr }) : ''} fields={renameFields} values={renameValues} error={renameError} onsave={renameSave} width={480} />
 {#if drawer}<PutAway bind:open={putOpen} box={box} places={drawer.halves ? drawer.halves.map((x) => x.nr) : [drawer.nr]} ondone={refresh} />{/if}
 <StockDialog bind:open={stockOpen} mode={stockMode} entry={stockEntry} boxes={lookups.boxes} />
 <Modal bind:open={leaveOpen} title={t('settings.leave_title')} width={440} name="storage-leave">

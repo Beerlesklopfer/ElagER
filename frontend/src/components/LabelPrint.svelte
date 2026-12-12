@@ -17,12 +17,15 @@
   /**
    * kind: 'kiste' | 'inhalt' | 'fach' | 'projekt' | 'kanban'; owner: { tabelle, id };
    * defaults: the texts; for 'inhalt' cols, rows, cells; for 'fach' cells
-   * [{ nr, text }], selected (the drawer numbers to print, null = all), keep (the choice of
+   * [{ nr, text, n, stored }] (n: the drawer number, stored: its saved designation, if any),
+   * selected (the drawer numbers to print, null = all), keep (the choice of
    * drawers is restored from and kept for this box) and hint (a note shown above the drawer
    * list when nothing is preselected);
-   * for 'kanban' title, rows [[label, value, short label]], note and code
+   * for 'kanban' title, rows [[label, value, short label]], note and code.
+   * onnames: called after compartment texts changed here were saved as the drawers'
+   * designations (box compartment labels only)
    */
-  let { open = $bindable(false), kind = 'kiste', owner, defaults = {} } = $props();
+  let { open = $bindable(false), kind = 'kiste', owner, defaults = {}, onnames = null } = $props();
 
   let printers = $state([]);
   let printerId = $state(null);
@@ -99,6 +102,24 @@
   const across = $derived(geo?.dots ?? 0);
   const along = $derived(geo ? (geo.length ?? dots(Math.min(300, Math.max(13, Number(lengthMm) || 0)), geo.dpi)) : 0);
   const cells = $derived(fach ? (v.cells ?? []).filter((c) => picked.includes(c.nr)) : []);
+  // compartment labels of a box: texts changed here can be saved as the drawers' own
+  // designations (stored with the box's grid); a cleared text removes a stored one
+  let saveNames = $state(true);
+  const canSaveNames = $derived(fach && owner?.tabelle === 'kiste');
+  const initialText = (c) => (defaults.cells ?? []).find((d) => d.nr === c.nr)?.text ?? '';
+  const changedNames = $derived(canSaveNames ? (v.cells ?? []).filter((c) => c.n > 0 && String(c.text ?? '').trim() !== String(initialText(c)).trim() && (String(c.text ?? '').trim() || c.stored)) : []);
+  async function storeNames() {
+    if (!changedNames.length) return;
+    const namen = Object.fromEntries(changedNames.map((c) => [c.n, String(c.text ?? '').trim() || null]));
+    await api.put(`/boxes/${owner.id}/raster`, { namen });
+    for (const c of v.cells ?? []) if (c.n in namen) c.stored = namen[c.n];
+    await onnames?.();
+  }
+  async function saveNamesNow() {
+    const n = changedNames.length;
+    error = null;
+    try { await storeNames(); toast(t('print.names_saved', { n })); } catch (e) { error = e.message; }
+  }
   // default: a Kanban card lies with its long side level, the others across
   const alongText = $derived(orient ? orient === 'laengs' : (kind === 'kanban' || kind === 'kiste') && along > across);
 
@@ -149,6 +170,7 @@
     changed.clear();
     rev = 0;
     picked = fach ? defaultPicks(useMemory) : [];
+    saveNames = true;
     copies = num(mem.copies, 1, 50) ?? 1;
     orient = null;
     cutMode = CUTS.includes(mem.cutMode) ? mem.cutMode : 'jedes';
@@ -454,6 +476,8 @@
         ...(sheet ? {} : { schnitt: cutMode, ...(cutMode === 'alle' ? { schnitt_alle: cutEvery } : {}), halbschnitt: halfOn }),
       };
       body.medium_id = mediumId;
+      // the designations first: a refused one stops before anything is printed
+      if (saveNames) await storeNames();
       const r = await api.post('/printers/print', body);
       // the printer is kept either way; a sheet keeps nothing else: its size
       // comes from the box kind, and medium and length belong to the label printer
@@ -557,6 +581,10 @@
             {/each}
           </ul>
         </div>
+        {#if canSaveNames && changedNames.length}
+          <label class="row small" title={t('print.save_names_hint')}><input type="checkbox" bind:checked={saveNames} /> {t('print.save_names', { n: changedNames.length })}</label>
+          <p class="small"><button type="button" class="link" onclick={saveNamesNow}>{t('print.save_names_now')}</button></p>
+        {/if}
       {:else if sheet}
         <div class="size">
           <label>{t('print.sheet_width')}<input type="number" min="10" max="1000" step="0.5" bind:value={sheetW} oninput={() => mark('sheetW')} /></label>
