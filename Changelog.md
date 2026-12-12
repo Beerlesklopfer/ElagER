@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-12 – Fach teilen direkt im Fach-Fenster (PR `feat/fach-dialog-teilen`)
+
+- **Button „Teilen“ im Fach-Fenster:** Auf der Seite „Lager“ hat das Fenster eines Fachs („<Kiste> / Fach <Nr>“) neben „Einlagern“ und „Etikett drucken“ jetzt einen Button „Teilen“, der das Fach in vorne/hinten teilt. Bei einem schon geteilten Fach heißt der Button „Teilung aufheben“. Bisher ging das nur über das Rechtsklick-Menü im Raster.
+- Es gelten dieselben Regeln wie im Rechtsklick-Menü: Teilen und Aufheben gehen nur bei einem leeren Fach; sonst ist der Button gesperrt und der Tooltip nennt den Grund. Während eine Rasteränderung gespeichert wird, ist er ebenfalls gesperrt.
+- Der Button nutzt denselben Speicherweg wie das Menü (`PUT /boxes/{id}/raster`); Raster und Fenster zeigen danach sofort den neuen Zustand; bei einem geteilten Fach bietet „Einlagern“ die Hälften vorne/hinten (z. B. 14v/14h) an.
+- Neue Texte in allen fünf Sprachen (DE/EN/FR/ES/PT).
+
 ### 2026-12-12 – Kamera für das Claude-Code-Plugin: Festhalten und Ereignisse (PR `feat/camera-hold`)
 
 - **MCP `camera_hold`:** Hält die Kamerabilder fest wie der Knopf „Snapshot“ in der Oberfläche (`hold: true`, Standard). Der Kamerareiter nimmt sofort ein Bild je Kamera auf und zeigt es als eingefroren; `camera_snapshot` liefert danach diese Bilder (`held: true`), bis sie mit `hold: false` freigegeben werden. Die Antwort nennt `held`, `taken_at` und die Kameras. Nur eigene Oberflächen mit eingeschalteter Kamera, wie bei `camera_snapshot`; ändert keine Daten.
