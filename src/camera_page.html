@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ElageR – Kamera live</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .4rem .6rem; background: #1b1b1b; border-bottom: 1px solid #333; }
+  header b { margin-right: .5rem; }
+  header select, header button { background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .2rem .6rem; cursor: pointer; font: inherit; }
+  header button[aria-pressed="true"] { background: #b87333; border-color: #b87333; color: #111; }
+  #status { margin-left: auto; color: #999; }
+  main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #msg { padding: 2rem; text-align: center; max-width: 40rem; }
+  #msg a { color: #e0a060; }
+  #msg input { background: #222; color: #ddd; border: 1px solid #444; padding: .3rem; margin: .5rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <b>ElageR – Kamera live</b>
+  <span id="buttons"></span>
+  <span id="status">Verbinde …</span>
+</header>
+<main>
+  <img id="view" alt="Kamerabild" hidden>
+  <div id="msg" hidden></div>
+</main>
+<script>
+// Live view of the workstation cameras: reads the MJPEG stream with fetch (so a stored
+// API token can go in the Authorization header, never in the URL) and shows each JPEG.
+(() => {
+  const view = document.getElementById('view');
+  const msg = document.getElementById('msg');
+  const status = document.getElementById('status');
+  const buttons = document.getElementById('buttons');
+  const params = new URLSearchParams(location.search);
+  let camera = params.get('camera') || 'all';
+  let client = params.get('client') || '';
+  // a station named in the address stays the one shown, also while it is gone
+  let pinned = !!client;
+  let abort = null;
+  let retryTimer = null;
+  let shownUrl = null;
+
+  function stored() {
+    try { return JSON.parse(localStorage.getItem('elager.session') || '{}'); } catch { return {}; }
+  }
+  function headers() {
+    const s = stored();
+    const h = {};
+    const token = s.token || sessionStorage.getItem('elager.camera.token') || '';
+    if (token) h['Authorization'] = `Bearer ${token}`;
+    if (s.user) h['X-ElageR-User'] = encodeURIComponent(s.user);
+    return h;
+  }
+  function show(text, html) {
+    view.hidden = true;
+    msg.hidden = false;
+    msg.textContent = text;
+    if (html) msg.append(html);
+  }
+  function retry(text, ms = 3000) {
+    status.textContent = text;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(start, ms);
+  }
+
+  // 401: login page (login on) or a token field (server with token)
+  function needAuth(login) {
+    if (login) {
+      const a = document.createElement('a');
+      a.href = '/';
+      a.textContent = 'Zur Anmeldung';
+      show('Anmeldung erforderlich. ', a);
+      return;
+    }
+    const f = document.createElement('form');
+    const i = document.createElement('input');
+    i.type = 'password';
+    i.placeholder = 'API-Token';
+    const b = document.createElement('button');
+    b.textContent = 'Verbinden';
+    f.append(document.createElement('br'), i, b);
+    f.onsubmit = (e) => { e.preventDefault(); sessionStorage.setItem('elager.camera.token', i.value); start(); };
+    show('Dieser Server verlangt ein Token (wie in den ElageR-Einstellungen).', f);
+    status.textContent = 'Nicht angemeldet';
+  }
+
+  async function errorOf(res) {
+    const j = await res.json().catch(() => null);
+    return { text: j?.error || `HTTP ${res.status}`, login: !!j?.login };
+  }
+
+  // camera tabs of all stations (own first), then: all cameras combined, each camera alone
+  async function loadTabs() {
+    const res = await fetch('/api/camera/tabs', { headers: headers() });
+    if (!res.ok) return res;
+    const tabs = (await res.json()).tabs || [];
+    let tab = tabs.find((t) => String(t.client_id) === client);
+    buttons.textContent = '';
+    if (!tab && pinned) return { status: 410 };
+    if (!tab) { tab = tabs[0]; client = tab ? String(tab.client_id) : ''; }
+    if (!tab) return res;
+    const setQuery = (k, v) => {
+      const p = new URLSearchParams(location.search);
+      p.set(k, v);
+      history.replaceState(null, '', `?${p}`);
+    };
+    if (tabs.length > 1) {
+      const sel = document.createElement('select');
+      sel.title = 'Arbeitsplatz (ElageR-Reiter mit Kamera)';
+      for (const t of tabs) {
+        const o = document.createElement('option');
+        o.value = String(t.client_id);
+        o.textContent = `${t.user} #${t.client_id} – ${(t.cameras || []).join(', ')}`;
+        o.selected = t === tab;
+        sel.append(o);
+      }
+      sel.onchange = () => { client = sel.value; pinned = true; camera = 'all'; setQuery('client', client); setQuery('camera', 'all'); start(); };
+      buttons.append(sel);
+    }
+    const add = (label, cam) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(cam === camera));
+      b.onclick = () => { camera = cam; setQuery('camera', cam); start(); };
+      buttons.append(b);
+    };
+    add('Alle Kameras', 'all');
+    (tab.cameras || []).forEach((name, i) => add(name, String(i)));
+    return res;
+  }
+
+  async function start() {
+    clearTimeout(retryTimer);
+    abort?.abort();
+    const ctl = (abort = new AbortController());
+    status.textContent = 'Verbinde …';
+    let res;
+    try {
+      const tabs = await loadTabs();
+      if (tabs.status === 401) { needAuth((await errorOf(tabs)).login); return; }
+      if (tabs.status === 410) { show('Arbeitsplatz nicht mehr verbunden'); return retry('Warte auf den Arbeitsplatz …', 5000); }
+      const q = new URLSearchParams({ camera });
+      if (client) q.set('client', client);
+      res = await fetch(`/api/camera/stream?${q}`, { headers: headers(), signal: ctl.signal, cache: 'no-store' });
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      return retry('Keine Verbindung – neuer Versuch …');
+    }
+    if (res.status === 401) { needAuth((await errorOf(res)).login); return; }
+    if (!res.ok) {
+      const e = await errorOf(res);
+      show(e.text);
+      return retry('Kein Livebild – neuer Versuch …', 5000);
+    }
+    const name = decodeURIComponent(res.headers.get('x-elager-camera') || '');
+    document.title = name ? `${name} – ElageR live` : 'ElageR – Kamera live';
+    status.textContent = name ? `Live: ${name}` : 'Live';
+    msg.hidden = true;
+    try {
+      await read(res.body.getReader(), ctl);
+    } catch { /* connection lost */ }
+    if (!ctl.signal.aborted) retry('Livebild beendet – neuer Versuch …', 2000);
+  }
+
+  // multipart/x-mixed-replace: each part has headers with Content-Length, then the JPEG.
+  // Chunks are kept in a list and joined only when needed (no copy of the whole buffer per chunk).
+  async function read(reader, ctl) {
+    let chunks = [], size = 0;
+    const take = (n) => {
+      // the first n bytes out of the chunk list, as one array
+      const out = new Uint8Array(n);
+      let at = 0;
+      while (at < n) {
+        const c = chunks[0];
+        const k = Math.min(c.length, n - at);
+        out.set(c.subarray(0, k), at);
+        at += k;
+        if (k === c.length) chunks.shift(); else chunks[0] = c.subarray(k);
+      }
+      size -= n;
+      return out;
+    };
+    const peek = (n) => {
+      // up to n bytes from the start, joined (headers only: small)
+      if (chunks[0]?.length >= n) return chunks[0].subarray(0, n);
+      const out = new Uint8Array(Math.min(n, size));
+      let at = 0;
+      for (const c of chunks) {
+        if (at >= out.length) break;
+        const k = Math.min(c.length, out.length - at);
+        out.set(c.subarray(0, k), at);
+        at += k;
+      }
+      return out;
+    };
+    let need = 0; // bytes of the picture still awaited (0: reading headers)
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done || ctl.signal.aborted) return;
+      chunks.push(value);
+      size += value.length;
+      for (;;) {
+        if (!need) {
+          // the headers of the next part end with an empty line (at most a few hundred bytes)
+          const head = new TextDecoder().decode(peek(Math.min(size, 1024)));
+          const end = head.indexOf('\r\n\r\n');
+          if (end < 0) {
+            if (size > 1024) take(size - 3); // no headers in sight: drop the junk
+            break;
+          }
+          take(end + 4);
+          const m = /content-length:\s*(\d+)/i.exec(head.slice(0, end));
+          if (!m) continue; // an empty line (keep-alive) or a part without length
+          need = Number(m[1]);
+        }
+        if (size < need) break;
+        const jpeg = take(need);
+        need = 0;
+        const url = URL.createObjectURL(new Blob([jpeg], { type: 'image/jpeg' }));
+        const old = shownUrl;
+        shownUrl = url;
+        view.src = url;
+        view.hidden = false;
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+      }
+    }
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
