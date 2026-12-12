@@ -9,6 +9,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { app } from '../lib/app.svelte.js';
   import FormDialog from './FormDialog.svelte';
+  import Modal from './Modal.svelte';
 
   // rows: metadata from the part detail; variants with a label function for their names
   let { partId, rows = [], variants = [], vlabel, onchange } = $props();
@@ -50,6 +51,8 @@
   const linkFields = $derived([
     { key: 'owner', label: t('datasheets.for'), type: 'select', options: ownerOpts, always: true },
     { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000 },
+    // only offered when this caller may make the server download (server tools allowed, writable)
+    ...(app.info?.fetch_enabled ? [{ key: 'download', label: t('datasheets.fetch'), type: 'checkbox', wide: true, hint: t('datasheets.fetch_hint') }] : []),
     { key: 'bezeichnung', label: t('common.name'), wide: true, max: 255 },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },
   ]);
@@ -57,10 +60,39 @@
   async function saveLink(v) {
     linkError = null;
     try {
-      await api.post('/datasheets/link', { ...ownerQuery(v.owner ?? ''), url: v.url ?? '', bezeichnung: v.bezeichnung ?? null, info: v.info ?? null });
-      toast(t('common.saved'));
+      // "download and store": the server fetches the file (http/https) and keeps it in the database
+      const r = await api.post(v.download ? '/datasheets/fetch' : '/datasheets/link', { ...ownerQuery(v.owner ?? ''), url: v.url ?? '', bezeichnung: v.bezeichnung ?? null, info: v.info ?? null });
+      toast(v.download ? t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }) : t('common.saved'));
       onchange?.();
     } catch (e) { linkError = e.message; throw e; }
+  }
+
+  // datasheet search through the server's SearXNG ([KI] Suche), only when one is set up
+  let searchOpen = $state(false);
+  let searchQ = $state('');
+  let searchBusy = $state(false);
+  let searchError = $state(null);
+  let hits = $state(null);
+  // url of the hit being downloaded
+  let fetching = $state(null);
+  function openSearch() { searchOpen = true; searchError = null; hits = null; searchQ = ''; runSearch(); }
+  async function runSearch() {
+    if (searchBusy) return;
+    searchBusy = true; searchError = null;
+    try {
+      const r = await api.get(`/datasheets/search${qs(searchQ.trim() ? { q: searchQ.trim() } : { part_id: partId })}`);
+      searchQ = r.query;
+      hits = r.results;
+    } catch (e) { searchError = e.message; hits = null; } finally { searchBusy = false; }
+  }
+  async function fetchHit(h) {
+    if (fetching) return;
+    fetching = h.url; searchError = null;
+    try {
+      const r = await api.post('/datasheets/fetch', { ...ownerQuery(owner), url: h.url });
+      toast(t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }));
+      onchange?.();
+    } catch (e) { searchError = e.message; } finally { fetching = null; }
   }
 
   let editOpen = $state(false);
@@ -91,7 +123,8 @@
             {#if href(r)}<a href={href(r)} target="_blank" rel="noopener noreferrer"><strong>{r.bezeichnung || r.dateiname || r.url}</strong></a>
             {:else}<strong>{r.bezeichnung || r.url}</strong>{/if}
             {#if r.art === 'datei' && r.dateiname && r.dateiname !== r.bezeichnung}<div class="mono muted small">{r.dateiname}</div>{/if}
-            {#if r.art === 'link'}<div class="mono muted small url" title={r.url}>{r.url}</div>{/if}
+            {#if r.art === 'link'}<div class="mono muted small url" title={r.url}>{r.url}</div>
+            {:else if r.url}<div class="muted small url" title={r.url}>{t('datasheets.source')}: <a class="mono" href={isUrl(r.url) ? r.url : null} target="_blank" rel="noopener noreferrer">{r.url}</a></div>{/if}
             {#if r.info}<div class="muted small">{r.info}</div>{/if}
           </td>
           <td class:muted={r.variante_id == null}>{forText(r)}</td>
@@ -123,8 +156,37 @@
       <input type="file" disabled={uploading} onchange={upload} />
     </label>
     <button class="btn" onclick={newLink}>{t('datasheets.add_link')}</button>
+    {#if app.info?.search_enabled}<button class="btn" onclick={openSearch}>{t('datasheets.search')}</button>{/if}
   </div>
 {/if}
+
+<Modal bind:open={searchOpen} title={t('datasheets.search')} width={760} name="datasheet-search">
+  <form class="row searchbar" onsubmit={(e) => { e.preventDefault(); runSearch(); }}>
+    <input type="search" bind:value={searchQ} placeholder={t('datasheets.search_placeholder')} aria-label={t('datasheets.search')} />
+    <button class="btn" type="submit" disabled={searchBusy}>{searchBusy ? t('labels.searching') : t('datasheets.search_go')}</button>
+  </form>
+  <p class="muted small">{t('datasheets.search_hint', { for: ownerOpts.find((o) => o.value === owner)?.label ?? '' })}</p>
+  {#if searchError}<p class="error" role="alert">{searchError}</p>{/if}
+  {#if hits}
+    {#if hits.length}
+      <ul class="hits">
+        {#each hits as h (h.url)}
+          <li>
+            <div class="hit">
+              <a href={h.url} target="_blank" rel="noopener noreferrer"><strong>{h.title || h.url}</strong></a>
+              {#if h.pdf}<span class="chip">PDF</span>{/if}
+              <div class="mono muted small url" title={h.url}>{h.url}</div>
+              {#if h.content}<div class="small">{h.content}</div>{/if}
+            </div>
+            {#if app.info?.fetch_enabled}<button class="btn small" onclick={() => fetchHit(h)} disabled={!!fetching}>{fetching === h.url ? t('datasheets.fetching') : t('datasheets.fetch')}</button>{/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">{t('datasheets.search_none')}</p>
+    {/if}
+  {/if}
+</Modal>
 
 <FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} />
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} error={editError} />
@@ -132,6 +194,13 @@
 <style>
   .add { gap: var(--s2); flex-wrap: wrap; align-items: center; }
   .rowbtns { white-space: nowrap; }
+  .searchbar { gap: var(--s2); }
+  .searchbar input { flex: 1; }
+  .hits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); max-height: 60vh; overflow: auto; }
+  .hits li { display: flex; gap: var(--s3); align-items: flex-start; justify-content: space-between; }
+  .hit { min-width: 0; flex: 1; }
+  .hit .url { max-width: 100%; }
+  .error { color: var(--danger, #b00); margin: 0; }
   .url { max-width: 36rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .upload { position: relative; }
   .upload input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }

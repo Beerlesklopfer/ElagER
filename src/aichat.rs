@@ -997,14 +997,9 @@ fn build_messages(history: &[Msg], instead: Option<&str>) -> Result<Vec<J>> {
 }
 
 async fn web_search(ini: &ElagerIni, q: &str) -> Result<J> {
-    let base = ini.get("KI", "Suche").ok_or_else(|| anyhow!("Keine Websuche eingerichtet (Einstellungen: [KI] Suche = SearXNG-Adresse)"))?;
-    let url = format!("{}/search?format=json&q={}", base.trim_end_matches('/'), percent_encoding::utf8_percent_encode(q, percent_encoding::NON_ALPHANUMERIC));
-    let r = crate::httpc::get_json(&url, &[], crate::httpc::Opts::timeout(Duration::from_secs(20))).await?;
-    let hits: Vec<J> = r
-        .get("results")
-        .and_then(J::as_array)
-        .map(|a| a.iter().take(6).map(|h| json!({"title": h.get("title"), "url": h.get("url"), "snippet": h.get("content")})).collect())
-        .unwrap_or_default();
+    let base = crate::websearch::base(ini)?;
+    let hits = crate::websearch::search(&base, q, 6, false).await?;
+    let hits: Vec<J> = hits.into_iter().map(|h| json!({"title": h.title, "url": h.url, "snippet": h.content})).collect();
     Ok(json!({"results": hits}))
 }
 

@@ -103,6 +103,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "update_package", description: "Change fields of a package by id; only the given fields change (null or an empty string clears a field; the name cannot be cleared).", schema: || obj(package_props(Some("package_id")), &["package_id"]), read_only: false, destructive: false },
         Tool { name: "add_photo", description: "Store a picture (JPG, PNG, GIF or BMP, max. 10 MiB) for a part, variant, package, box, box template (box_kind, see list_box_kinds), address, project or category. Exactly one source: path (file on the server, as for read_file), data (base64) or clipboard: true (the clipboard of the server's desktop session, e.g. after the user copied a picture). The first picture becomes the main picture; main: true makes a later one the main picture. Returns the photo id.", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}, "path": {"type": "string"}, "data": {"type": "string", "description": "base64, optionally as data: URL"}, "clipboard": {"type": "boolean"}, "name": {"type": "string", "description": "caption"}, "main": {"type": "boolean"}}), &["kind", "id"]), read_only: false, destructive: false },
         Tool { name: "list_datasheets", description: "Datasheets of a part and its variants (ElageR table elager_datenblatt): id, bezeichnung, variante_id (null = valid for all variants of the part) with variant name, art 'datei' (file stored in the database: dateiname, mime, groesse in bytes, sha256, download = REST path to fetch it) or 'link' (url: http(s) address or file path as EleLa stores it), info. EleLa's own single datasheet field is 'handbuch' of the part/variant.", schema: || obj(json!({"part_id": {"type": "integer"}}), &["part_id"]), read_only: true, destructive: false },
+        Tool { name: "add_datasheet", description: "Add a datasheet to a part (valid for all its variants) or to one variant (variant_id instead of part_id). url: http(s) address; with download: true (default) ElageR fetches the file (PDF, picture, Office document, ZIP or text; max. 64 MiB, 30 s, up to 5 redirects) and stores it in the database, the address is kept as its source; a web page instead of a file (download block, login page) is refused. download: false only stores the address (or a file path as EleLa stores it) as a link. Without url, search: true looks the datasheet up with the configured SearXNG (query, default: part name, article numbers and 'datasheet pdf') and stores the first hit that downloads as a PDF (PDF addresses first, web pages skipped, up to 5 tried). bezeichnung: caption (default: file name), info: note. Returns the new entry as list_datasheets shows it (with search also the address used and the skipped ones).", schema: || obj(json!({"part_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "url": {"type": "string"}, "download": {"type": "boolean", "default": true}, "search": {"type": "boolean", "description": "find the PDF with web search instead of url"}, "query": {"type": "string", "description": "search words for search: true"}, "bezeichnung": {"type": "string"}, "info": {"type": "string"}}), &[]), read_only: false, destructive: false },
+        Tool { name: "web_search", description: "Web search with the SearXNG instance configured in ElageR's settings ([KI] Suche; error if none is set): url, title, content (snippet) and pdf (address names a PDF) of the hits. pdf_first: true (default) lists PDF addresses first, e.g. to find datasheets ('<part number> datasheet pdf'); store one with add_datasheet.", schema: || obj(json!({"query": {"type": "string"}, "limit": {"type": "integer", "default": 10}, "pdf_first": {"type": "boolean", "default": true}}), &["query"]), read_only: true, destructive: false },
         Tool { name: "list_photos", description: "Pictures of a part, variant, package, box, box template (box_kind), address, project or category (id, caption, type, main flag; no image data).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}}), &["kind", "id"]), read_only: true, destructive: false },
         Tool { name: "set_photo", description: "Make a picture the main picture of a row (photo_id from add_photo or list_photos; a picture of another entry is copied, pictures are never shared); photo_id null removes the main picture (the picture itself stays).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}, "photo_id": {"type": ["integer", "null"]}}), &["kind", "id", "photo_id"]), read_only: false, destructive: false },
         Tool { name: "delete_photo", description: "Delete a picture; rows that use it as main picture lose it.", schema: || obj(json!({"photo_id": {"type": "integer"}}), &["photo_id"]), read_only: false, destructive: true },
@@ -1273,6 +1275,65 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             json!({"photo_id": fid, "photos": rows(domain::photos::list(db, &kind, id).await?)})
         }
         "list_datasheets" => rows(domain::datasheets::list(db, need_i(a, "part_id")?).await?),
+        "add_datasheet" => {
+            let owner = domain::datasheets::Owner::from_ids(arg_i(a, "part_id"), arg_i(a, "variant_id"))?;
+            let (bez, info) = (arg_s(a, "bezeichnung"), arg_s(a, "info"));
+            let url = arg_s(a, "url").filter(|u| !u.trim().is_empty());
+            // the server fetches an address of the caller's choice: like the REST route
+            // not in an open network without token. MCP clients come with the token or
+            // locally, so internal targets are allowed to them.
+            let downloads = match &url {
+                Some(_) => arg_b(a, "download").unwrap_or(true),
+                None => arg_b(a, "search") == Some(true),
+            };
+            if downloads && !st.loopback_only && st.token.is_none() {
+                return Err(domain::conflict("Im Netzwerk ohne --token kein Download von Datenblättern"));
+            }
+            match url {
+                Some(url) if arg_b(a, "download").unwrap_or(true) => {
+                    // held in memory like an upload: same slots
+                    let _slot = crate::api::UPLOADS.acquire().await?;
+                    let f = domain::datasheets::fetch(&url, domain::datasheets::MAX_BYTES, domain::datasheets::FETCH_TIMEOUT, true).await?;
+                    let id = domain::datasheets::add_fetched(db, &actor, owner, f, bez, info).await?;
+                    serde_json::to_value(domain::datasheets::get(db, id).await?)?
+                }
+                Some(url) => {
+                    let id = domain::datasheets::add_link(db, &actor, owner, &url, bez, info).await?;
+                    serde_json::to_value(domain::datasheets::get(db, id).await?)?
+                }
+                None if arg_b(a, "search") == Some(true) => {
+                    let ini = crate::settings::ElagerIni::load(st.elager_ini.clone())?;
+                    let base = crate::websearch::base(&ini)?;
+                    let query = match arg_s(a, "query").filter(|q| !q.trim().is_empty()) {
+                        Some(q) => q,
+                        None => {
+                            let part = match owner {
+                                domain::datasheets::Owner::Part(p) => p,
+                                domain::datasheets::Owner::Variant(v) => crate::db::crud::get(db, "bauteilvariante", v)
+                                    .await?
+                                    .and_then(|r| r.int("bauteil_id"))
+                                    .ok_or_else(|| domain::not_found(format!("Variante #{v} nicht gefunden")))?,
+                            };
+                            domain::datasheets::search_query(db, part).await?
+                        }
+                    };
+                    let hits = crate::websearch::search(&base, &query, 10, true).await?;
+                    let (f, skipped) = domain::datasheets::find_pdf(&hits, domain::datasheets::MAX_BYTES, domain::datasheets::FIND_TIMEOUT, true, &crate::api::UPLOADS).await?;
+                    let from = f.url.clone();
+                    let id = domain::datasheets::add_fetched(db, &actor, owner, f, bez, info).await?;
+                    let skipped: Vec<J> = skipped.into_iter().map(|(u, e)| json!({"url": u, "reason": e})).collect();
+                    json!({"datasheet": domain::datasheets::get(db, id).await?, "query": query, "url": from, "skipped": skipped})
+                }
+                None => return Err(domain::invalid("Parameter url fehlt (oder search: true für die Websuche)")),
+            }
+        }
+        "web_search" => {
+            let ini = crate::settings::ElagerIni::load(st.elager_ini.clone())?;
+            let base = crate::websearch::base(&ini)?;
+            let q = arg_s(a, "query").unwrap_or_default();
+            let limit = arg_i(a, "limit").unwrap_or(10).clamp(1, crate::websearch::MAX_HITS as i64) as usize;
+            json!({"results": crate::websearch::search(&base, &q, limit, arg_b(a, "pdf_first").unwrap_or(true)).await?})
+        }
         "list_photos" => {
             let kind = arg_s(a, "kind").ok_or_else(|| domain::invalid("Parameter kind fehlt"))?;
             rows(domain::photos::list(db, &kind, need_i(a, "id")?).await?)
@@ -2212,6 +2273,92 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// add_datasheet downloads a PDF (or stores only the link), finds one with the
+    /// configured SearXNG (fake on 127.0.0.1:0) and skips download blocks;
+    /// web_search lists PDF addresses first; without a search address a clear message.
+    #[tokio::test]
+    async fn add_datasheet_and_web_search() {
+        use crate::domain::datasheets::tests::{part_with_variants, test_server, PDF};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let (b, v1, _) = part_with_variants(&db, "NE555").await;
+        let srv = test_server().await;
+
+        // without a search address
+        let st = state(db.clone(), false);
+        let (err, v) = call(&st, "web_search", json!({"query": "NE555"})).await;
+        assert!(err && v.as_str().unwrap().contains("Keine Suchmaschine eingerichtet"), "{v}");
+        let (err, v) = call(&st, "add_datasheet", json!({"part_id": b, "search": true})).await;
+        assert!(err && v.as_str().unwrap().contains("Keine Suchmaschine eingerichtet"), "{v}");
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let body = json!({"results": [
+            {"url": format!("{srv}/download"), "title": "LM358 Shop", "content": "kein .pdf in der Adresse"},
+            {"url": format!("{srv}/blocked"), "title": "Hersteller", "content": ""},
+            {"url": format!("{srv}/files/ne555.pdf"), "title": "NE555 datasheet", "content": "PDF"}
+        ]});
+        let searx = crate::websearch::tests::fake_searx(body, seen.clone()).await;
+        let ini = dir.path().join("ElageR.ini");
+        std::fs::write(&ini, format!("[KI]\nSuche={searx}\n")).unwrap();
+        let mut s = Arc::try_unwrap(state(db.clone(), false)).ok().unwrap();
+        s.elager_ini = ini;
+        let st = Arc::new(s);
+
+        let (err, v) = call(&st, "web_search", json!({"query": "NE555 datasheet"})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["results"][0]["url"], format!("{srv}/files/ne555.pdf"));
+        assert_eq!(v["results"][0]["pdf"], true);
+        assert_eq!(v["results"].as_array().unwrap().len(), 3);
+
+        // search mode: query from the part, the PDF address first
+        let (err, v) = call(&st, "add_datasheet", json!({"part_id": b, "search": true})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["url"], format!("{srv}/files/ne555.pdf"));
+        assert_eq!(v["query"], "NE555 datasheet pdf");
+        assert_eq!(v["datasheet"]["art"], "datei");
+        assert!(seen.lock().unwrap().last().unwrap().contains("q=NE555%20datasheet%20pdf"));
+        // a download block is skipped, the next hit that is a PDF is taken
+        let body2 = json!({"results": [{"url": format!("{srv}/blocked.pdf")}, {"url": format!("{srv}/blocked")}, {"url": format!("{srv}/download")}]});
+        let searx2 = crate::websearch::tests::fake_searx(body2, seen.clone()).await;
+        std::fs::write(&st.elager_ini, format!("[KI]\nSuche={searx2}\n")).unwrap();
+        let (err, v) = call(&st, "add_datasheet", json!({"variant_id": v1, "search": true, "query": "LM358"})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["url"], format!("{srv}/download"));
+        assert_eq!(v["skipped"].as_array().unwrap().len(), 2, "{v}");
+        assert_eq!(v["datasheet"]["variante_id"], v1);
+
+        // download by address (default) and link only
+        let (err, v) = call(&st, "add_datasheet", json!({"variant_id": v1, "url": format!("{srv}/files/ne555.pdf"), "bezeichnung": "TI"})).await;
+        assert!(!err, "{v}");
+        assert_eq!((v["art"].as_str(), v["bezeichnung"].as_str(), v["groesse"].as_i64()), (Some("datei"), Some("TI"), Some(PDF.len() as i64)));
+        let (err, v) = call(&st, "add_datasheet", json!({"part_id": b, "url": format!("{srv}/blocked")})).await;
+        assert!(err && v.as_str().unwrap().contains("kein PDF, sondern eine Webseite"), "{v}");
+        let (err, v) = call(&st, "add_datasheet", json!({"part_id": b, "url": "https://example.invalid/x.pdf", "download": false})).await;
+        assert!(!err && v["art"] == "link", "{v}");
+        let (err, v) = call(&st, "add_datasheet", json!({"part_id": b})).await;
+        assert!(err && v.as_str().unwrap().contains("url fehlt"), "{v}");
+
+        // in the network without a token: no download, no search-and-download; a link still works
+        let mut n = (*st).clone();
+        n.loopback_only = false;
+        let net = Arc::new(n);
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "url": format!("{srv}/files/ne555.pdf")})).await;
+        assert!(err && v.as_str().unwrap().contains("ohne --token kein Download"), "{v}");
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "search": true})).await;
+        assert!(err && v.as_str().unwrap().contains("ohne --token kein Download"), "{v}");
+        let (err, v) = call(&net, "add_datasheet", json!({"part_id": b, "url": "https://example.invalid/y.pdf", "download": false})).await;
+        assert!(!err && v["art"] == "link", "{v}");
+        let mut n = (*net).clone();
+        n.token = Some("geheim".into());
+        let (err, v) = call(&Arc::new(n), "add_datasheet", json!({"variant_id": v1, "url": format!("{srv}/download"), "bezeichnung": "mit Token"})).await;
+        assert!(err && v.as_str().unwrap().contains("schon als Datenblatt hinterlegt"), "token: passes the lock, then the duplicate check: {v}");
+
+        // a read-only AI interface may search, not add
+        let ro = state(db, true);
+        let (err, v) = call(&ro, "add_datasheet", json!({"part_id": b, "url": format!("{srv}/files/ne555.pdf")})).await;
+        assert!(err && v.as_str().unwrap().contains("schreibgeschützt"), "{v}");
     }
 
     /// camera_read_code reads the LCSC label in the latest frame of a running live stream (no
