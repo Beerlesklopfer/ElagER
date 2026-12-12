@@ -10,7 +10,8 @@
   import { session, saveSession } from '../lib/session.svelte.js';
   import { camera, askPermission, refreshDevices, toggleCamera, cameraStream, held, holdPictures, releasePictures, setEnhance, currentId, showCamera, roleOf, roleDevice, setRole, showRole } from '../lib/camera.svelte.js';
   import { scan, readNow, setContinuous, run, refreshHits } from '../lib/scan.svelte.js';
-  import { remote, askState, askAI } from '../lib/remote.svelte.js';
+  import { remote, askState, askAI, chat, loadChat, clearChat } from '../lib/remote.svelte.js';
+  import { ask as confirmAsk } from '../lib/confirm.svelte.js';
   let question = $state('');
   let snapError = $state('');
   let snapping = $state(false);
@@ -43,6 +44,21 @@
   try { localStorage.removeItem('elager.window.camera'); } catch { /* storage off */ }
 
   $effect(() => { if (open) untrack(refreshDevices); });
+  // the camera chat as the server keeps it (answers that came while the window was closed)
+  $effect(() => { if (open && remote.connected) untrack(loadChat); });
+  /** the question an answer belongs to */
+  const questionOf = (e) => e.request_id != null ? chat.entries.find((q) => q.kind === 'question' && q.request_id === e.request_id) : null;
+  const stamp = (at) => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  const short = (s) => (s.length > 40 ? `${s.slice(0, 40)}…` : s);
+  let logEl = $state(null);
+  // newest at the bottom: follow new entries
+  $effect(() => {
+    void chat.entries.length;
+    if (logEl) queueMicrotask(() => { logEl.scrollTop = logEl.scrollHeight; });
+  });
+  async function clearHistory() {
+    if (await confirmAsk({ title: t('camera.chat_clear'), text: t('camera.chat_clear_confirm'), ok: t('camera.chat_clear'), danger: true })) clearChat();
+  }
   // the last read stays while the window is closed: on opening it shows today's stock
   // (bookings in the storage view or part window meanwhile)
   $effect(() => { if (open) untrack(refreshHits); });
@@ -92,6 +108,27 @@
 <!-- wide: camera and controls on the left, the AI chat as a column on the right at full height;
      narrow: stacked, each part scrolls on its own (the window itself never needs scrolling) -->
 <Modal bind:open title={t('camera.title')} width={1400} passive name="camera-chat">
+{#snippet chatlog()}
+  <section class="camchat" aria-label={t('camera.chat_title')}>
+    <div class="chathead">
+      <strong class="small">{t('camera.chat_title')}</strong>
+      {#if chat.entries.length}<button type="button" class="btn small" onclick={clearHistory}>{t('camera.chat_clear')}</button>{/if}
+    </div>
+    <ol class="log" bind:this={logEl} aria-live="polite">
+      {#each chat.entries as e (e.id)}
+        {@const q = e.kind === 'answer' ? questionOf(e) : null}
+        <li class={e.kind}>
+          <span class="meta">{e.kind === 'question' ? t('camera.chat_you') : t('camera.chat_ai')} · {stamp(e.at)}</span>
+          {#if q && chat.entries[chat.entries.indexOf(e) - 1]?.id !== q.id}<span class="reply">{t('camera.chat_reply_to', { text: short(q.text) })}</span>{/if}
+          <span class="text">{e.text}</span>
+          {#if e.kind === 'question' && e.state && e.state !== 'answered'}<span class="state" class:copper={e.state === 'waiting' || e.state === 'taken'}>{t(`camera.chat_${e.state}`)}</span>{/if}
+        </li>
+      {:else}
+        <li class="none hint">{t('camera.chat_empty')}</li>
+      {/each}
+    </ol>
+  </section>
+{/snippet}
 {#if open}
   <div class="camwrap">
   <div class="camwin">
@@ -158,11 +195,14 @@
           <span class="hint">{snapError || (held.pics.length ? t('camera.snap_question') : t('camera.snap_hint'))}</span>
         {/if}
       </div>
+      {@render chatlog()}
       <div class="ask">
         <input type="text" bind:value={question} placeholder={t('camera.ask_ai_default')} maxlength="200" onkeydown={(e) => e.key === 'Enter' && !e.isComposing && ask()} />
         <button type="button" class="btn" disabled={!canAsk} onclick={ask}>{t('camera.ask_ai')}</button>
       </div>
       <span class="hint" class:copper={askState.state === 'taken'} role="status">{askHint}</span>
+    {:else if chat.entries.length}
+      {@render chatlog()}
     {/if}
   {/if}
   </div>
@@ -191,6 +231,15 @@
   .cams { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s3); }
   .cams li { display: flex; flex-direction: column; gap: 0.35rem; }
   .ask { display: flex; gap: var(--s2); }
+  .camchat { display: grid; gap: var(--s1); }
+  .chathead { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
+  .log { list-style: none; margin: 0; padding: var(--s2); display: flex; flex-direction: column; gap: var(--s2); max-height: 18rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .log li { display: flex; flex-direction: column; gap: 2px; max-width: 85%; padding: 0.35rem 0.6rem; border-radius: 8px; }
+  .log li.question { align-self: flex-end; background: color-mix(in srgb, var(--copper-2) 14%, transparent); }
+  .log li.answer { align-self: flex-start; background: color-mix(in srgb, var(--line) 45%, transparent); }
+  .log li.none { max-width: none; }
+  .log .meta, .log .reply, .log .state { font-size: 0.78em; opacity: 0.75; }
+  .log .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .snap { display: flex; gap: var(--s2); align-items: center; }
   .ask input { flex: 1; }
   .copper { color: var(--copper-2); }
