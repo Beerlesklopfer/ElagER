@@ -34,6 +34,28 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .IR project\-id | path
 .RB [ \-\-force ]
 .YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library
+.BR clone " | " status " | " sync
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library import
+.I folder
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B projects
+.BR status " | " push
+.I id
+.RB "| " discard
+.I id
+.RB [ \-\-yes ]
+.YS
 .SH DESCRIPTION
 .B elager-cli
 is the ElageR program of a workstation (package
@@ -61,6 +83,11 @@ started by the systemd user unit
 .IR elager\-cli.service )
 runs once per user and workstation, renews the session while the server
 allows it and answers the client on a local socket.
+.PP
+With a valid session the daemon also keeps the user's own KiCad libraries in
+a local git clone in sync and runs \(lqOpen in KiCad\(rq with a git checkout
+of the project (lock, KiCad, commit, push, release); see
+.BR "LIBRARY AND PROJECTS" .
 .SH COMMANDS
 .TP
 .B login
@@ -120,7 +147,15 @@ file.
 Mounts the server's
 .B /dav/
 with gvfs and starts the local KiCad with the file from the mount.
-Needs neither a login nor the daemon.
+A link without
+.B project=
+needs neither a login nor the daemon.
+With
+.BI project= id
+(servers with project repositories) the daemon opens the project from a git
+checkout instead, see
+.BR "LIBRARY AND PROJECTS" ;
+the daemon is started in the background when none runs.
 .TP
 .B server status
 State of the server: version, uptime, database, sessions, folder locks, git
@@ -149,6 +184,114 @@ the lock of another user with the right
 A lock taken on another workstation stays unless
 .B \-\-force
 is given.
+.TP
+.B library clone
+Clone the server's library into
+.B [Bibliothek] Ordner
+(default
+.IR ~/.local/share/elager\-cli/library );
+the daemon does this by itself when the folder is missing or empty.
+.TP
+.B library status
+Folder, state against the server, uncommitted changes, conflict (exit status 1
+while the sync is stopped by a conflict, with instructions).
+.TP
+.B library sync
+Sync now: commit, fetch, rebase, push.
+After a conflict was resolved by hand it pushes and lifts the stop.
+.TP
+.BI "library import " folder
+Copy an existing library folder into the clone (without hidden, lock, backup
+and settings files) and push it.
+Refuses, copying nothing, when a file exists in the clone with other content.
+.TP
+.B projects status
+Project copies of this workstation (KiCad open, not yet pushed, error).
+.TP
+.BI "projects push " id
+Push the copy of project
+.IR id ,
+release the lock and delete the copy.
+.TP
+.BI "projects discard " id
+Release the lock and delete the copy with all changes not pushed; asks first
+(without a terminal only with
+.BR \-\-yes ).
+Both refuse while KiCad still has the project open, also without a running
+daemon; a copy still marked open is taken over by the daemon only.
+.B discard
+leaves a lock that someone else holds by now.
+Copies moved aside
+.RI ( id .rescued\- time )
+are listed with hints for recovery and never pushed or deleted automatically.
+.SH LIBRARY AND PROJECTS
+git is the system's
+.BR git (1);
+it authenticates with the session, never with a password.
+The secret reaches only the single git process, through its environment
+.RB ( GIT_CONFIG_COUNT ,
+.BR GIT_CONFIG_KEY_ \fIn\fR,
+.BR GIT_CONFIG_VALUE_ \fIn\fR
+set
+.B http.<server>/.extraHeader
+to the bearer header and
+.BR "X\-ElageR\-Workstation" ),
+never in its arguments or in a file; credential helpers and prompts are off.
+Lock files, backups, hidden and settings files are never committed.
+.PP
+.B Library:
+the daemon looks at the clone every few seconds; after a change and
+.B Ruhezeit
+seconds of quiet it commits (author: the ElageR user,
+.IR user@workstation ),
+fetches, rebases its own commits onto the server's and pushes, and fetches
+every
+.B Abgleich
+seconds.
+While KiCad uses the library (a KiCad lock file in the clone, a process with
+files in it open, or any KiCad of the user running) the files in the clone
+are not changed: own changes are committed locally, fetch and push wait.
+Files with an unresolved conflict are never committed.
+When the server's changes do not fit, the rebase is aborted, the files stay as
+saved, the sync stops and the user is told (desktop notification,
+.BR status ,
+.BR "library status" ).
+Resolve with
+.B git rebase origin/main
+in the clone (works offline), then
+.BR "elager\-cli library sync" .
+When elager-cli starts KiCad it sets
+.B ELAGER_LIB
+to the clone; for KiCad started otherwise set the path variable
+.B ELAGER_LIB
+in KiCad (Preferences \(-> Configure Paths) yourself.
+.PP
+.B Projects:
+for
+.BI elager://kicad?url= URL &project= id
+the daemon takes the project's lock (held by someone else: refused, naming
+holder, workstation and time), clones or fetches into
+.IR ~/.cache/elager\-cli/projects/<server>/<id> ,
+starts KiCad with the project file and
+.BR ELAGER_LIB ,
+refreshes the lock while KiCad runs, and when KiCad has ended commits, pushes,
+releases the lock and deletes the copy.
+KiCad counts as running while a process of the user has files in the copy
+open, or a KiCad lock file lies in the copy while a KiCad process (or one
+with the copy in its command line) runs; the command line alone counts only
+during
+.B Nachlauf
+seconds after the started program ended quickly.
+KiCad runs in its own systemd scope (or session) and survives a restart of
+the daemon.
+A folder without valid state is moved aside, never deleted; so is a copy
+with files git did not take (hidden, ignored, stash) after the push.
+A link outside the project folder or to a missing file opens nothing and
+leaves no lock.
+When pushing fails, copy and lock stay; the daemon retries every
+.B Wiederholen
+seconds, at its start and after a login, see
+.BR projects .
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"
@@ -178,6 +321,13 @@ KiCad program for
 .TP
 .BR XDG_CONFIG_HOME ", " XDG_RUNTIME_DIR ", " XDG_STATE_HOME
 Folders, see
+.BR FILES .
+.TP
+.B ELAGER_LIB
+Set by elager-cli for the KiCad it starts: the library clone.
+.TP
+.BR XDG_DATA_HOME ", " XDG_CACHE_HOME
+Library clone and project copies, see
 .BR FILES .
 .SH FILES
 .TP
@@ -237,6 +387,33 @@ or
 Handler of
 .B elager://
 links.
+.TP
+.I ~/.config/elager\-cli/elager\-cli.ini
+also (seconds):
+.B [Bibliothek] Ordner
+(clone),
+.B Automatisch
+(ja/nein, default ja),
+.B Ruhezeit
+(5),
+.B Abgleich
+(180);
+.B [Projekte] Erneuern
+(lock refresh, 120),
+.B Wiederholen
+(retry, 300),
+.B Nachlauf
+(15: after a quick exit of the started program, look this long for KiCad).
+.TP
+.I ~/.local/share/elager\-cli/library
+Library clone (default).
+.TP
+.I ~/.cache/elager\-cli/projects/
+Project copies while KiCad runs and until pushed (persistent, never
+.IR /tmp ).
+.TP
+.I ~/.local/state/elager\-cli/library\-conflict.txt
+Library sync stopped by a conflict.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -265,6 +442,8 @@ elager\-cli login \-\-server https://elager.example.org \-\-user lea
 elager\-cli status
 elager\-cli server unlock 42 \-\-force
 elager\-cli logout
+elager\-cli library status
+elager\-cli projects push 42
 .EE
 .SH SEE ALSO
 .BR elager (1),

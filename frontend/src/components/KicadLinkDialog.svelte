@@ -2,8 +2,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // "Open in KiCad" when ElageR runs on a server: the browser hands an elager://kicad link
-  // to the ElageR link helper on this computer (`elager open-url`), which mounts the WebDAV
-  // folder and starts the local KiCad. Whether a helper is installed cannot be seen from
+  // to the ElageR link helper on this computer (`elager-cli open-url`), which checks the
+  // project out with git (or mounts the WebDAV folder) and starts the local KiCad. Whether a helper is installed cannot be seen from
   // the page, so this dialog says what to do when nothing happens.
   import Modal from './Modal.svelte';
   import { t } from '../lib/i18n.svelte.js';

@@ -34,6 +34,28 @@ elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant d
 .IR id\-projet | chemin
 .RB [ \-\-force ]
 .YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library
+.BR clone " | " status " | " sync
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library import
+.I dossier
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B projects
+.BR status " | " push
+.I id
+.RB "| " discard
+.I id
+.RB [ \-\-yes ]
+.YS
 .SH DESCRIPTION
 .B elager-cli
 est le programme ElageR d'un poste de travail (paquet
@@ -61,6 +83,12 @@ lancé par l'unité utilisateur systemd
 .IR elager\-cli.service )
 tourne une fois par utilisateur et poste, renouvelle la session tant que le
 serveur le permet et répond au client sur un socket local.
+.PP
+Avec une session valide, le démon synchronise aussi les bibliothèques KiCad
+propres dans un clone git local et exécute \(Fo\ Ouvrir dans KiCad\ \(Fc
+avec une copie git du projet (verrou, KiCad, commit, envoi, libération) ;
+voir
+.BR "BIBLIOTHÈQUE ET PROJETS" .
 .SH COMMANDES
 .TP
 .B login
@@ -120,7 +148,15 @@ ou
 Monte
 .B /dav/
 du serveur avec gvfs et lance le KiCad local avec le fichier monté.
-Ne demande ni connexion ni démon.
+Un lien sans
+.B project=
+ne demande ni connexion ni démon.
+Avec
+.BI project= id
+(serveurs avec dépôts de projets), c'est le démon qui ouvre le projet depuis
+une copie git, voir
+.BR "BIBLIOTHÈQUE ET PROJETS" ;
+le démon est lancé en arrière-plan s'il ne tourne pas.
 .TP
 .B server status
 État du serveur : version, durée de fonctionnement, base de données,
@@ -148,6 +184,123 @@ celui d'un autre utilisateur avec le droit
 .BR Benutzer .
 Un verrou pris sur un autre poste reste, sauf avec
 .BR \-\-force .
+.TP
+.B library clone
+Cloner la bibliothèque du serveur dans
+.B [Bibliothek] Ordner
+(par défaut
+.IR ~/.local/share/elager\-cli/library ) ;
+le démon le fait seul si le dossier manque ou est vide.
+.TP
+.B library status
+Dossier, état par rapport au serveur, modifications non validées, conflit
+(code 1 tant qu'un conflit arrête la synchronisation, avec instructions).
+.TP
+.B library sync
+Synchroniser maintenant : commit, récupération, rebase, envoi.
+Après un conflit résolu à la main, envoie et lève l'arrêt.
+.TP
+.BI "library import " dossier
+Copier un dossier de bibliothèque existant dans le clone (sans fichiers
+cachés, de verrou, de sauvegarde ni de réglages) et l'envoyer.
+Refuse, sans rien copier, si un fichier existe déjà avec un autre contenu.
+.TP
+.B projects status
+Copies de projets de ce poste (KiCad ouvert, pas encore envoyée, erreur).
+.TP
+.BI "projects push " id
+Envoyer la copie du projet
+.IR id ,
+libérer le verrou et supprimer la copie.
+.TP
+.BI "projects discard " id
+Libérer le verrou et supprimer la copie avec toutes les modifications non
+envoyées ; demande confirmation (sans terminal seulement avec
+.BR \-\-yes ).
+Les deux refusent tant que KiCad a encore le projet ouvert, même sans démon
+en marche ; une copie encore marquée ouverte n'est reprise que par le démon.
+.B discard
+laisse un verrou que quelqu'un d'autre détient entre-temps.
+Les copies mises de côté
+.RI ( id .rescued\- heure )
+sont listées avec des indications ; elles ne sont jamais envoyées ni
+supprimées automatiquement.
+.SH BIBLIOTHÈQUE ET PROJETS
+git est le
+.BR git (1)
+du système ; il s'authentifie avec la session, jamais avec un mot de passe.
+Le secret n'atteint que le processus git, par son environnement
+.RB ( GIT_CONFIG_COUNT ,
+.BR GIT_CONFIG_KEY_ \fIn\fR,
+.BR GIT_CONFIG_VALUE_ \fIn\fR
+fixent
+.B http.<serveur>/.extraHeader
+à l'en-tête Bearer et
+.BR "X\-ElageR\-Workstation" ),
+jamais dans ses arguments ni dans un fichier ; assistants d'identification et
+questions sont désactivés.
+Fichiers de verrou, sauvegardes, fichiers cachés et de réglages ne sont
+jamais validés.
+.PP
+.B Bibliothèque :
+le démon regarde le clone toutes les quelques secondes ; après une
+modification et
+.B Ruhezeit
+secondes de calme il valide (auteur : l'utilisateur ElageR,
+.IR utilisateur@poste ),
+récupère, rebase ses commits sur ceux du serveur et envoie ; il récupère
+toutes les
+.B Abgleich
+secondes.
+Tant que KiCad utilise la bibliothèque (fichier de verrou KiCad dans le
+clone, processus y ayant des fichiers ouverts, ou tout KiCad de
+l'utilisateur en marche), les fichiers du clone ne sont pas modifiés : les
+modifications locales sont validées localement, récupération et envoi
+attendent.
+Des fichiers avec un conflit non résolu ne sont jamais validés.
+Si les modifications du serveur ne s'accordent pas, le rebase est annulé, les
+fichiers restent tels qu'enregistrés, la synchronisation s'arrête et
+l'utilisateur est prévenu (notification,
+.BR status ,
+.BR "library status" ).
+Résoudre avec
+.B git rebase origin/main
+dans le clone (hors ligne), puis
+.BR "elager\-cli library sync" .
+Quand elager-cli lance KiCad, il fixe
+.B ELAGER_LIB
+au clone ; pour un KiCad lancé autrement, définir soi-même la variable de
+chemin
+.B ELAGER_LIB
+dans KiCad (Préférences \(-> Configurer les chemins).
+.PP
+.B Projets :
+pour
+.BI elager://kicad?url= URL &project= id
+le démon prend le verrou du projet (tenu par quelqu'un d'autre : refus avec
+détenteur, poste et heure), clone ou récupère dans
+.IR ~/.cache/elager\-cli/projects/<serveur>/<id> ,
+lance KiCad avec le fichier du projet et
+.BR ELAGER_LIB ,
+renouvelle le verrou tant que KiCad tourne, puis valide, envoie, libère le
+verrou et supprime la copie.
+KiCad compte comme ouvert tant qu'un processus de l'utilisateur a des
+fichiers de la copie ouverts, ou qu'un fichier de verrou KiCad est dans la
+copie pendant qu'un processus KiCad (ou un processus avec la copie dans sa
+ligne de commande) tourne ; la ligne de commande seule ne compte que pendant
+.B Nachlauf
+secondes après une fin rapide du programme lancé.
+KiCad tourne dans sa propre portée systemd (ou session) et survit à un
+redémarrage du démon.
+Un dossier sans état valide est mis de côté, jamais supprimé ; de même une
+copie contenant des fichiers que git n'a pas pris (cachés, ignorés, stash)
+après l'envoi.
+Un lien hors du dossier du projet ou vers un fichier absent n'ouvre rien et
+ne laisse aucun verrou.
+Si l'envoi échoue, copie et verrou restent ; le démon réessaie toutes les
+.B Wiederholen
+secondes, à son démarrage et après une connexion, voir
+.BR projects .
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"
@@ -177,6 +330,13 @@ Programme KiCad pour
 .TP
 .BR XDG_CONFIG_HOME ", " XDG_RUNTIME_DIR ", " XDG_STATE_HOME
 Dossiers, voir
+.BR FICHIERS .
+.TP
+.B ELAGER_LIB
+Fixée par elager-cli pour le KiCad qu'il lance : le clone de la bibliothèque.
+.TP
+.BR XDG_DATA_HOME ", " XDG_CACHE_HOME
+Clone de la bibliothèque et copies de projets, voir
 .BR FICHIERS .
 .SH FICHIERS
 .TP
@@ -235,6 +395,33 @@ ou
 .I /usr/share/applications/elager\-cli\-url.desktop
 Gestionnaire des liens
 .BR elager:// .
+.TP
+.I ~/.config/elager\-cli/elager\-cli.ini
+en outre (secondes) :
+.B [Bibliothek] Ordner
+(clone),
+.B Automatisch
+(ja/nein, par défaut ja),
+.B Ruhezeit
+(5),
+.B Abgleich
+(180) ;
+.B [Projekte] Erneuern
+(renouveler le verrou, 120),
+.B Wiederholen
+(nouvel essai, 300),
+.B Nachlauf
+(15 : après une fin rapide du programme lancé, guetter KiCad aussi longtemps).
+.TP
+.I ~/.local/share/elager\-cli/library
+Clone de la bibliothèque (par défaut).
+.TP
+.I ~/.cache/elager\-cli/projects/
+Copies de projets tant que KiCad tourne et jusqu'à l'envoi (durables, jamais
+.IR /tmp ).
+.TP
+.I ~/.local/state/elager\-cli/library\-conflict.txt
+Synchronisation de la bibliothèque arrêtée par un conflit.
 .SH CODE DE RETOUR
 .TP
 .B 0
@@ -263,6 +450,8 @@ elager\-cli login \-\-server https://elager.example.org \-\-user lea
 elager\-cli status
 elager\-cli server unlock 42 \-\-force
 elager\-cli logout
+elager\-cli library status
+elager\-cli projects push 42
 .EE
 .SH VOIR AUSSI
 .BR elager (1),

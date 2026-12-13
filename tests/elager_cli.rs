@@ -8,113 +8,11 @@
 //! server listens on a free loopback port chosen at run time.
 #![cfg(target_os = "linux")]
 
+mod common;
+
+use common::*;
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
-
-const ELAGER: &str = env!("CARGO_BIN_EXE_elager");
-const CLI: &str = env!("CARGO_BIN_EXE_elager-cli");
-
-struct Env {
-    dir: tempfile::TempDir,
-}
-
-fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
-}
-
-impl Env {
-    fn new() -> Env {
-        let dir = tempfile::tempdir().unwrap();
-        for d in ["run", "state", "home", "config", "cache", "bin"] {
-            std::fs::create_dir_all(dir.path().join(d)).unwrap();
-        }
-        std::fs::set_permissions(dir.path().join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let shim = dir.path().join("bin/notify-send");
-        std::fs::write(&shim, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        std::fs::write(dir.path().join("ElageR.ini"), "").unwrap();
-        Env { dir }
-    }
-    fn path(&self, p: &str) -> PathBuf {
-        self.dir.path().join(p)
-    }
-    fn setup(&self, mut c: Command) -> Command {
-        for (k, _) in std::env::vars_os() {
-            if k.to_string_lossy().starts_with("ELAGER_") {
-                c.env_remove(k);
-            }
-        }
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut dirs = vec![self.path("bin")];
-        dirs.extend(std::env::split_paths(&path));
-        c.env("PATH", std::env::join_paths(dirs).unwrap())
-            .env("HOME", self.path("home"))
-            .env("XDG_RUNTIME_DIR", self.path("run"))
-            .env("XDG_STATE_HOME", self.path("state"))
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .env("XDG_CACHE_HOME", self.path("cache"))
-            .env("ELAGER_CLI_STORE", "file")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_DISPLAY");
-        c
-    }
-    fn elager(&self) -> Command {
-        let mut c = self.setup(Command::new(ELAGER));
-        c.arg("--config").arg(self.path("ElageR.ini")).arg("--no-browser");
-        c
-    }
-    fn cli(&self) -> Command {
-        self.setup(Command::new(CLI))
-    }
-    fn cli_with_stdin(&self, args: &[&str], input: &str) -> Output {
-        let mut child = self.cli().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        child.wait_with_output().unwrap()
-    }
-}
-
-struct Proc(Child, PathBuf);
-
-impl Proc {
-    fn log(&self) -> String {
-        std::fs::read_to_string(&self.1).unwrap_or_default()
-    }
-    fn wait_log(&self, what: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !self.log().contains(what) {
-            assert!(Instant::now() < deadline, "'{what}' fehlt im Log:\n{}", self.log());
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-
-impl Drop for Proc {
-    fn drop(&mut self) {
-        if let Ok(None) = self.0.try_wait() {
-            let _ = Command::new("kill").args(["-TERM", &self.0.id().to_string()]).status();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while let Ok(None) = self.0.try_wait() {
-                if Instant::now() > deadline {
-                    let _ = self.0.kill();
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
-fn spawn(mut c: Command, log: PathBuf) -> Proc {
-    let f = std::fs::File::create(&log).unwrap();
-    let child = c.stdin(Stdio::null()).stdout(f.try_clone().unwrap()).stderr(f).spawn().unwrap();
-    Proc(child, log)
-}
+use std::process::{Command, Stdio};
 
 #[test]
 fn login_status_admin_logout_and_one_daemon() {

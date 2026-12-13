@@ -1297,7 +1297,7 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             } else {
                 return json_error(StatusCode::FORBIDDEN, "Sperren aufheben nur mit Anmeldung");
             };
-            match fl::release_from(&st.db, &st.files, &folder, &by, workstation.as_deref(), force).await {
+            match fl::release_from(&st.db, &st.files, &folder, &by, workstation.as_deref(), client_id.as_deref(), force).await {
                 Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "released": l.is_some(), "lock": l })),
                 Err(e) => db_error(e),
             }

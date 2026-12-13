@@ -302,7 +302,7 @@ Architecture: amd64
 Maintainer: ElageR contributors
 Installed-Size: $csize
 Depends: libc6${cglibc:+ (>= $cglibc)}
-Recommends: libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin
+Recommends: git, libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR

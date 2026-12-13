@@ -161,9 +161,62 @@ pub fn candidates(tool: Tool) -> Vec<Program> {
 
 /// Start `tool` with `files`, detached; returns the program that was started.
 pub fn launch(tool: Tool, files: &[PathBuf]) -> std::io::Result<String> {
+    let (how, mut child) = try_spawn(candidates(tool), tool, files, &[], &[])?;
+    // reap the child when it exits, so no zombie is left behind
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(how)
+}
+
+/// Start `tool` with `files` and the extra environment `env`; returns the
+/// program that was started and its process, which the caller waits for (it
+/// may have ended already, successfully, e.g. after handing over to a running
+/// instance). A program named in the tool's environment variable
+/// (`ELAGER_KICAD`, …) is the only one tried: no fall back to another installed
+/// version that the caller would then watch instead. `prefix`: a command the
+/// program is started through (e.g. `systemd-run --user --scope … --`, so it
+/// does not live in the caller's service and survives its end); when that
+/// fails, the program is started directly. On Unix it gets its own session.
+/// (Used by elager-cli.)
+#[allow(dead_code)]
+pub fn spawn(tool: Tool, files: &[PathBuf], env: &[(&str, &std::ffi::OsStr)], prefix: &[String]) -> std::io::Result<(String, std::process::Child)> {
+    let mut list = candidates(tool);
+    if std::env::var_os(tool.env()).is_some_and(|p| !p.is_empty()) {
+        list.truncate(1);
+    }
+    try_spawn(list, tool, files, env, prefix)
+}
+
+fn try_spawn(list: Vec<Program>, tool: Tool, files: &[PathBuf], env: &[(&str, &std::ffi::OsStr)], prefix: &[String]) -> std::io::Result<(String, std::process::Child)> {
     let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} nicht gefunden", tool.name()));
-    for p in candidates(tool) {
-        match Command::new(&p.prog).args(&p.pre).args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    let attempts: Vec<&[String]> = if prefix.is_empty() { vec![&[]] } else { vec![prefix, &[]] };
+    for p in list {
+      for pre in &attempts {
+        let mut cmd = match pre.split_first() {
+            Some((first, rest)) => {
+                let mut c = Command::new(first);
+                c.args(rest).arg(&p.prog);
+                c
+            }
+            None => Command::new(&p.prog),
+        };
+        cmd.args(&p.pre).args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        #[cfg(unix)]
+        if !prefix.is_empty() || !env.is_empty() {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid() is async-signal-safe and touches no Rust state.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+        }
+        match cmd.spawn() {
             Ok(mut child) => {
                 // a program that dies right away (no display when ElageR runs as a service,
                 // broken install) has not opened anything: try the next one, report the error
@@ -184,14 +237,11 @@ pub fn launch(tool: Tool, files: &[PathBuf]) -> std::io::Result<String> {
                     last = std::io::Error::other(format!("{} endete sofort ({st}) – fehlt die grafische Sitzung (DISPLAY/WAYLAND_DISPLAY)?", p.display()));
                     continue;
                 }
-                // reap the child when it exits, so no zombie is left behind
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Ok(p.display());
+                return Ok((p.display(), child));
             }
             Err(e) => last = e,
         }
+      }
     }
     Err(last)
 }

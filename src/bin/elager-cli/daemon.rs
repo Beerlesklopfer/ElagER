@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `elager-cli daemon`: one per user and workstation (systemd user unit
-//! `elager-cli.service`). For now it keeps the session alive – renews it with
-//! the server while that is allowed, notices when it ended (logout elsewhere,
+//! `elager-cli.service`). It keeps the session alive – renews it with the
+//! server while that is allowed, notices when it ended (logout elsewhere,
 //! server restart, password change) and tells the user once – and answers the
-//! client on its socket. The sync of the library and the project checkouts of a
-//! later version runs from [`hooks`].
+//! client on its socket. With a valid session ([`hooks`] hand it on as
+//! [`creds`]) it keeps the library clone in sync ([`crate::libsync`]), opens
+//! projects in KiCad from a git checkout and pushes them when KiCad ends
+//! ([`crate::projsync`]).
 
 use crate::client::Server;
 use crate::paths::{Paths, Settings};
@@ -56,20 +58,50 @@ fn now_local() -> String {
     chrono::Local::now().format("%d.%m.%Y %H:%M:%S").to_string()
 }
 
-/// Hook points for the sync (library commit/pull/push after saving, project
-/// checkout on open and push when KiCad ends). Empty for now; each gets the
-/// server with a valid session.
+/// The session for the sync tasks: set while it is valid, None otherwise.
+fn creds_cell() -> &'static Mutex<Option<crate::gitc::Creds>> {
+    static C: std::sync::OnceLock<Mutex<Option<crate::gitc::Creds>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+/// The valid session of the daemon (None: not logged in, expired).
+pub fn creds() -> Option<crate::gitc::Creds> {
+    creds_cell().lock().unwrap().clone()
+}
+
+/// Hook points of the sync: they hand the session to the library loop and the
+/// project tasks ([`creds`]).
 pub mod hooks {
-    use crate::client::Server;
+    use crate::paths::Settings;
+    use crate::store::Session;
+
+    fn set(s: &Session, token: &str, settings: &Settings) {
+        *super::creds_cell().lock().unwrap() = Some(crate::gitc::Creds {
+            server: s.server.clone(),
+            token: token.to_string(),
+            user: s.user.clone(),
+            workstation: s.client.clone(),
+            ca: settings.ca.clone(),
+            ca_http: settings.ca_file(),
+        });
+    }
 
     /// After every look at the session, while it is valid.
-    pub async fn tick(_server: &Server) {}
+    pub async fn tick(s: &Session, token: &str, settings: &Settings) {
+        set(s, token, settings);
+    }
 
-    /// The session became valid (login, daemon start with a valid session).
-    pub async fn session_started(_server: &Server) {}
+    /// The session became valid (login, daemon start with a valid session):
+    /// leftover project copies are pushed right away.
+    pub async fn session_started(s: &Session, token: &str, settings: &Settings) {
+        set(s, token, settings);
+        crate::projsync::retry_now().notify_one();
+    }
 
     /// The session ended (logout, expiry): stop talking to the server.
-    pub async fn session_ended() {}
+    pub async fn session_ended() {
+        *super::creds_cell().lock().unwrap() = None;
+    }
 }
 
 /// How the daemon tells the user something (desktop notification; tests record).
@@ -132,9 +164,9 @@ pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, cac
     let s = store.meta().unwrap_or(s);
     set_session(state, Some(&s), SessionState::Valid);
     if !was_valid {
-        hooks::session_started(&server).await;
+        hooks::session_started(&s, &token, settings).await;
     }
-    hooks::tick(&server).await;
+    hooks::tick(&s, &token, settings).await;
 }
 
 fn set_session(state: &Mutex<State>, s: Option<&Session>, st: SessionState) {
@@ -186,16 +218,64 @@ pub fn desktop_notify(title: &str, body: &str) {
         .status();
 }
 
+/// What the answers of the daemon look at.
+pub struct Ctx {
+    pub paths: Paths,
+    pub state: Arc<Mutex<State>>,
+    pub library: Arc<Mutex<crate::libsync::LibState>>,
+    pub wake: Arc<tokio::sync::Notify>,
+    pub notify: Notifier,
+}
+
 /// The answer to one request of the client.
-pub async fn answer(req: J, state: &Arc<Mutex<State>>, wake: &tokio::sync::Notify) -> J {
+pub async fn answer(req: J, ctx: &Ctx) -> J {
     match req["cmd"].as_str() {
         Some("ping") => json!({"ok": true, "pid": std::process::id(), "version": crate::buildinfo::VERSION}),
-        Some("status") => json!({"ok": true, "state": *state.lock().unwrap()}),
+        Some("status") => json!({"ok": true, "state": *ctx.state.lock().unwrap(), "library": *ctx.library.lock().unwrap(), "projects": crate::projsync::active_list()}),
         Some("refresh") => {
-            wake.notify_one();
+            ctx.wake.notify_one();
             json!({"ok": true})
         }
+        Some("open_project") => open_project(req["link"].as_str().unwrap_or(""), ctx).await,
         _ => json!({"ok": false, "error": "Unbekannter Befehl"}),
+    }
+}
+
+/// `{"cmd":"open_project","link":"elager://kicad?url=…&project=<id>"}` from
+/// `elager-cli open-url`: checked again here (the socket is this user's only,
+/// but the session's secret is at stake), then [`crate::projsync::open`].
+async fn open_project(link: &str, ctx: &Ctx) -> J {
+    let l = match crate::linkhelper::parse_link(link) {
+        Ok(l) if l.project.is_some() => l,
+        Ok(_) => return json!({"ok": false, "error": "Der Link nennt kein Projekt"}),
+        Err(e) => return json!({"ok": false, "error": format!("{e:#}")}),
+    };
+    // a daemon started just now for this link looks at the session first
+    if creds().is_none() {
+        ctx.wake.notify_one();
+        for _ in 0..50 {
+            if creds().is_some() || ctx.state.lock().unwrap().session != SessionState::NotLoggedIn {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let Some(creds) = creds() else {
+        return json!({"ok": false, "kind": "login", "error": "Nicht angemeldet oder Sitzung abgelaufen – bitte: elager-cli login"});
+    };
+    match crate::projsync::open(&ctx.paths, &creds, &l, ctx.notify).await {
+        Ok(msg) => json!({"ok": true, "message": msg}),
+        Err(crate::projsync::OpenError::Locked(m)) => json!({"ok": false, "kind": "locked", "error": m}),
+        Err(crate::projsync::OpenError::NoGit(m)) => json!({"ok": false, "kind": "nogit", "error": m}),
+        Err(crate::projsync::OpenError::Other(e)) => {
+            let kind = match crate::exit_code(&e) {
+                crate::exit::NOT_LOGGED_IN => "login",
+                crate::exit::FORBIDDEN => "forbidden",
+                crate::exit::UNREACHABLE => "unreachable",
+                _ => "error",
+            };
+            json!({"ok": false, "kind": kind, "error": format!("{e:#}")})
+        }
     }
 }
 
@@ -204,18 +284,22 @@ pub async fn run(paths: Paths) -> Result<()> {
     let claim = Arc::new(crate::ipc::claim(&paths)?);
     let state = Arc::new(Mutex::new(State { pid: std::process::id(), version: crate::buildinfo::VERSION, since: now_local(), ..Default::default() }));
     let wake = Arc::new(tokio::sync::Notify::new());
+    let library = Arc::new(Mutex::new(crate::libsync::LibState::default()));
     eprintln!("elager-cli-Daemon läuft (PID {}, Socket {})", std::process::id(), paths.socket().display());
+    let ctx = Arc::new(Ctx { paths: paths.clone(), state: state.clone(), library: library.clone(), wake: wake.clone(), notify: desktop_notify });
     #[cfg(unix)]
     {
-        let (c, st, w) = (claim.clone(), state.clone(), wake.clone());
+        let (c, ctx) = (claim.clone(), ctx.clone());
         tokio::spawn(async move {
             crate::ipc::serve(&c, move |req| {
-                let (st, w) = (st.clone(), w.clone());
-                async move { answer(req, &st, &w).await }
+                let ctx = ctx.clone();
+                async move { answer(req, &ctx).await }
             })
             .await
         });
     }
+    tokio::spawn(crate::libsync::run_loop(paths.clone(), library, desktop_notify));
+    tokio::spawn(crate::projsync::retry_loop(paths.clone(), desktop_notify));
     let store = Store::open(&paths);
     let looping = async {
         let mut force = true;
@@ -292,10 +376,13 @@ mod tests {
         assert_eq!(st.session, SessionState::Valid);
         assert!(st.last_error.is_some() && !st.told);
         // the client's requests
-        let state = Arc::new(Mutex::new(st));
-        let wake = tokio::sync::Notify::new();
-        assert_eq!(answer(json!({"cmd": "ping"}), &state, &wake).await["ok"], true);
-        assert_eq!(answer(json!({"cmd": "status"}), &state, &wake).await["state"]["session"], "valid");
-        assert_eq!(answer(json!({"cmd": "x"}), &state, &wake).await["ok"], false);
+        let ctx = Ctx { paths: p.clone(), state: Arc::new(Mutex::new(st)), library: Default::default(), wake: Default::default(), notify: record };
+        assert_eq!(answer(json!({"cmd": "ping"}), &ctx).await["ok"], true);
+        assert_eq!(answer(json!({"cmd": "status"}), &ctx).await["state"]["session"], "valid");
+        assert_eq!(answer(json!({"cmd": "x"}), &ctx).await["ok"], false);
+        // a link without project, or a foreign one, opens nothing here
+        assert_eq!(answer(json!({"cmd": "open_project", "link": "elager://kicad?url=x"}), &ctx).await["ok"], false);
+        let a = answer(json!({"cmd": "open_project", "link": "elager://kicad?url=https%3A%2F%2Fe.lan%2Fdav%2Fp%2FN%2FN.kicad_pro&project=3"}), &ctx).await;
+        assert_eq!(a["ok"], false, "{a}");
     }
 }

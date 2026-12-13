@@ -16,6 +16,7 @@ mod db;
 mod domain;
 mod files;
 mod githttp;
+mod gitpaths;
 mod gitrepo;
 mod httpc;
 mod instance;

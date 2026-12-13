@@ -350,9 +350,7 @@ impl FileAccess {
 /// Files never served, even inside a document root: settings (with passwords and
 /// keys), their backups and temp files, database files.
 pub fn sensitive_name(name: &str) -> bool {
-    let n = name.to_lowercase();
-    n.contains(".elager-tmp")
-        || [".ini", ".ini.bak", ".sq3", ".sqlite", ".sqlite3", ".db", ".env", ".pem"].iter().any(|e| n.ends_with(e))
+    crate::gitpaths::sensitive_name(name)
 }
 
 /// Windows: hidden or system entries and anything below `AppData` (browser

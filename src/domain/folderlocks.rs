@@ -69,7 +69,7 @@ pub fn keys(fa: &FileAccess, real: &Path) -> Vec<PathBuf> {
 /// A KiCad lock file: `~<name>.lck` (KiCad's `LOCKFILE`: prefix `~`, the file's
 /// full name, extension `lck`).
 pub fn is_lock_file(name: &str) -> bool {
-    name.len() > 5 && name.starts_with('~') && name.get(name.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(".lck"))
+    crate::gitpaths::is_lock_file(name)
 }
 
 /// Most entries [`lock_files`] looks at (a project folder is far smaller).
@@ -570,8 +570,30 @@ pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, cle
 
 /// [`release`] by a client: a lock taken on another workstation than
 /// `workstation` stays (a client that ends late must not release the lock its
-/// user took meanwhile elsewhere), unless `force`.
-pub async fn release_from(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, workstation: Option<&str>, force: bool) -> Result<Option<FolderLock>> {
+/// user took meanwhile elsewhere), unless `force`. A client that names its
+/// instance (`client_id`, elager-cli after KiCad) releases only its own lock:
+/// held by the releasing user, on that workstation, with that client id (or
+/// none) – an administrator is no holder here, and a lock without workstation
+/// (KiCad over WebDAV, the GUI) is not the client's.
+pub async fn release_from(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, workstation: Option<&str>, client_id: Option<&str>, force: bool) -> Result<Option<FolderLock>> {
+    if let (false, Some(cid)) = (force, client_id.map(str::trim).filter(|c| !c.is_empty())) {
+        if let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? {
+            let who = match by {
+                Releaser::Admin(n) | Releaser::User(n) => n,
+            };
+            let own = l.held_by(who)
+                && l.workstation.is_some()
+                && l.on_workstation(workstation)
+                && l.client_id.as_deref().is_none_or(|c| c == cid);
+            if !own {
+                return Err(conflict(format!(
+                    "Die Sperre des Projektordners „{}“ gehört zu {} (nicht zu diesem Client) – nicht aufgehoben (erzwingen mit force=1)",
+                    l.name,
+                    l.holder_shown()
+                )));
+            }
+        }
+    }
     if !force && workstation.is_some_and(|w| !w.trim().is_empty()) {
         if let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? {
             if l.workstation.is_some() && !l.on_workstation(workstation) {
