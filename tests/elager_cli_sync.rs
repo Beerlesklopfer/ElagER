@@ -83,9 +83,10 @@ impl World {
         std::fs::write(
             &fake,
             format!(
-                "#!/bin/sh\nf=\"$1\"\nd=$(dirname \"$f\")\nprintf '%s\\n' \"$ELAGER_LIB\" > \"$d/lib.txt\"\nif [ -e '{mode}' ]; then\n  ( while [ ! -e '{go}' ]; do sleep 0.2; done; echo zwei >> \"$d/notiz.txt\"; : \"$f\" ) >/dev/null 2>&1 &\n  exit 0\nfi\necho geaendert >> \"$d/notiz.txt\"\nexit 0\n",
+                "#!/bin/sh\nf=\"$1\"\nd=$(dirname \"$f\")\nprintf '%s\\n' \"$ELAGER_LIB\" > \"$d/lib.txt\"\nif [ -e '{mode}' ]; then\n  ( while [ ! -e '{go}' ] && [ -e '{fake}' ]; do sleep 0.2; done; echo zwei >> \"$d/notiz.txt\"; : \"$f\" ) >/dev/null 2>&1 &\n  exit 0\nfi\necho geaendert >> \"$d/notiz.txt\"\nexit 0\n",
                 mode = env.path("kicad-wait").display(),
-                go = env.path("kicad-go").display()
+                go = env.path("kicad-go").display(),
+                fake = env.path("fake-kicad").display()
             ),
         )
         .unwrap();
