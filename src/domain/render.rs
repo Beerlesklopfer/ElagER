@@ -1560,9 +1560,8 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
                 _ if g.serie == SHEET => false,
                 Some("laengs") => true,
                 Some("quer") => false,
-                // a card, box or project label with a code longer than wide: text (and
-                // QR code) along it
-                _ => (matches!(layout, Layout::Kanban { .. } | Layout::Kiste { .. }) || matches!(layout, Layout::Projekt { code, .. } if !code.is_empty())) && along > across,
+                // a card or box label longer than wide: text (and QR code) along it
+                _ => matches!(layout, Layout::Kanban { .. } | Layout::Kiste { .. }) && along > across,
             };
             // PT tapes are narrow: the label is drawn along the tape; a card on
             // QL with its text along the tape is drawn turned and laid across
@@ -1720,7 +1719,8 @@ mod tests {
     #[test]
     fn project_label_with_qr() {
         let ink = |m: &Mask| m.m.iter().filter(|&&b| b == 1).count();
-        let g = Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 };
+        // 62 mm endless tape, 30 mm long (the project label's default)
+        let g = Geometry { serie: "QL", dots: 696, length: None, dpi: 300 };
         let job = |code: &str, frame: bool| -> Job {
             serde_json::from_value(serde_json::json!({"art": "projekt", "name": "PiZero-Audio\nNetzwerklautsprecher", "subtitle": "Yocto", "version": "V1.2", "code": code, "umriss": frame})).unwrap()
         };
@@ -1740,10 +1740,19 @@ mod tests {
         let r = render(&job("EL-P7", true), pt, 0).unwrap();
         assert_eq!(r.warn, Some("qr"));
         assert_eq!(ink(&r.shown[0]), ink(&render(&job("", true), pt, 0).unwrap().shown[0]));
-        // a project label on 29 mm tape: text and code along it
+        // ... and still prints (the dialog only hints at it)
+        assert!(!r.send.is_empty() && black(&r.send[0]) > 100);
+        // a project label on 29 mm tape keeps its orientation with the code (across)
         let narrow = Geometry { serie: "QL", dots: 306, length: None, dpi: 300 };
         let r = render(&job("EL-P7", false), narrow, 0).unwrap();
         assert!(r.warn.is_none());
+        let plain = render(&job("", false), narrow, 0).unwrap();
+        assert_eq!((r.send[0].w, r.send[0].h), (plain.send[0].w, plain.send[0].h));
+        assert_eq!((r.send[0].w, r.send[0].h), (306, dots(30.0, 300)));
+        // "Text längs" chosen by hand: along
+        let mut along = job("EL-P7", false);
+        along.ausrichtung = Some("laengs".into());
+        assert!(render(&along, narrow, 0).unwrap().warn.is_none());
         assert!(serde_json::from_value::<Job>(serde_json::json!({"art": "projekt", "code": "x".repeat(81)})).unwrap().layout.bounded().is_err());
     }
 
@@ -1972,7 +1981,7 @@ mod tests {
                           {"nr":9,"text":"x","col":1,"row":3},{"nr":10,"text":"RPi TFT 3,5 Zoll","col":2,"row":3}], "laenge": 60}), ql, 0),
             ("fach", serde_json::json!({"art": "fach", "fw": 27, "fh": 12, "cells": [{"nr": 1, "text": "LED 5 mm rot"}, {"nr": 23, "text": "Widerstand 10 kΩ 0,25 W"}]}), ql, 0),
             ("projekt_pt", serde_json::json!({"art": "projekt", "name": "PiZero-Audio", "subtitle": "Netzwerklautsprecher", "version": "V1.2", "laenge": 50}), Geometry { serie: "PT", dots: 128, length: None, dpi: 180 }, 0),
-            ("projekt_qr", serde_json::json!({"art": "projekt", "name": "PiZero-Audio", "subtitle": "Netzwerklautsprecher", "version": "V1.2", "code": "EL-P7", "umriss": true}), Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 }, 0),
+            ("projekt_qr", serde_json::json!({"art": "projekt", "name": "PiZero-Audio", "subtitle": "Netzwerklautsprecher", "version": "V1.2", "code": "EL-P7", "umriss": true, "ausrichtung": "laengs"}), Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 }, 0),
         ];
         for (name, j, g, spread) in jobs {
             let job: Job = serde_json::from_value(j).unwrap();

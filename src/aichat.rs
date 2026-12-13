@@ -1118,8 +1118,18 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     if !ep.image_model.is_empty() && !ep.image_model.eq_ignore_ascii_case(&ep.model) && ep.vision_of(&ep.image_model) != Some(false) {
         with_pics.push(ep.image_model.clone());
     }
+    // ElageR's own codes the browser read in the picture: what they stand for, beside the picture
+    let own = match &req.codes {
+        Some(c) => own_codes_note(&st.db, &c.iter().take(MAX_CODES).map(ChatCode::clipped).collect::<Vec<_>>()).await,
+        None => String::new(),
+    };
     for model in with_pics {
-        let messages = build_messages(&req.messages, None)?;
+        let mut messages = build_messages(&req.messages, None)?;
+        if !own.is_empty() {
+            if let Some(parts) = messages.iter_mut().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_array_mut()) {
+                parts.push(json!({"type": "text", "text": format!("[ElageR-Codes im Bild:{own}]")}));
+            }
+        }
         match model_turn(st, &ini, ep, &model, messages).await {
             Err(TurnError::NoImages(_)) => {
                 remember_vision(&ep.url, &model, false);
@@ -1163,11 +1173,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     }
     note.push_str(&format!(" Im Bild erkannte Codes: {codes_text}."));
     // ElageR's own codes (Kanban card, box, project label) looked up for the model
-    for c in &codes {
-        if let Some(t) = own_code_text(&st.db, &c.text).await {
-            note.push_str(&format!(" {}: {t}.", c.text));
-        }
-    }
+    note.push_str(&own_codes_note(&st.db, &codes).await);
     note.push(']');
     let mut shown = if ocr.is_some() {
         format!("Dieses Modell kann keine Bilder lesen – Aufdruck per OCR-Modell „{}“ gelesen, Frage ohne Bild gesendet (erkannte Codes: {codes_text})", ep.ocr_model)
@@ -1184,6 +1190,17 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     notes.extend(r.notice.take());
     r.notice = Some(notes.join("\n"));
     Ok(r)
+}
+
+/// " <code>: <meaning>." for each of ElageR's own codes among `codes`; empty if none.
+async fn own_codes_note(db: &crate::db::Db, codes: &[ChatCode]) -> String {
+    let mut out = String::new();
+    for c in codes {
+        if let Some(t) = own_code_text(db, &c.text).await {
+            out.push_str(&format!(" {}: {t}.", c.text));
+        }
+    }
+    out
 }
 
 /// What one of ElageR's own codes (`EL-V`, `EL-K`, `EL-P`) stands for, for the model
@@ -1855,6 +1872,34 @@ mod tests {
         let l = log.lock().unwrap();
         assert_eq!(l.len(), 1);
         assert!(!had_image(&l[0]));
+    }
+
+    /// ElageR's own codes read in the picture reach the model with what they stand for:
+    /// beside the picture for a model that reads images, in the text for one that does not.
+    #[tokio::test]
+    async fn own_codes_are_looked_up_for_the_model() {
+        use crate::data;
+        let (url, log) = ai_server(Kind::Plain).await;
+        let dir = tempfile::tempdir().unwrap();
+        let st = chat_state(dir.path(), &format!("[KI T]\nUrl={url}\nModell1=vl\nModell1.Kann=text,bild\nModell1.Rollen=chat\n[KI Text]\nUrl={url}\nModell=text-chat\n")).await;
+        let mut tx = st.db.begin("t").await.unwrap();
+        let p = crate::db::crud::insert(&mut tx, "projekt", &data! {"bezeichnung" => "PiZero-Audio"}).await.unwrap();
+        tx.commit().await.unwrap();
+        let r = chat(&st, ask(qr(&format!("EL-P{p}")))).await.unwrap();
+        assert!(r.reply.starts_with("vl|img=true"), "{}", r.reply);
+        let sent = log.lock().unwrap().last().cloned().unwrap();
+        let parts = sent["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "user").unwrap()["content"].clone();
+        let want = format!("Projektetikett von Projekt #{p} „PiZero-Audio“ (Seite #/projects/{p})");
+        assert!(parts.as_array().unwrap().iter().any(|x| x["text"].as_str().is_some_and(|t| t.contains(&want))), "{parts}");
+        // a plain code adds nothing beside the picture
+        chat(&st, ask(qr("4016138112238"))).await.unwrap();
+        let sent = log.lock().unwrap().last().cloned().unwrap();
+        assert!(!sent.to_string().contains("ElageR-Codes im Bild"), "{sent}");
+        // a model without images: in the text sent instead of the picture
+        let mut q = ask(qr(&format!("EL-P{p}")));
+        q.endpoint = Some("Text".into());
+        let r = chat(&st, q).await.unwrap();
+        assert!(r.reply.starts_with("text-chat|img=false") && r.reply.contains(&want), "{}", r.reply);
     }
 
     #[tokio::test]

@@ -942,7 +942,7 @@ export default {
   'print.title_projekt': "Print project label",
   'print.label': "Label",
   'print.box_label': "Box label",
-  'print.qr_too_small': 'Label too low for the QR code: use a taller medium (e.g. DK-11204, 17 mm)',
+  'print.qr_too_small': 'Label too low for the QR code: use a taller medium (e.g. DK-11204, 17 mm) – it is printed without the code',
   'print.contents': "Contents list",
   'print.printer': "Printer",
   'print.medium': "Medium",

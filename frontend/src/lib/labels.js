@@ -6,3 +6,15 @@
 
 export const mm = (dots, dpi) => (dots * 25.4) / dpi;
 export const dots = (mm_, dpi) => Math.round((mm_ * dpi) / 25.4);
+
+/**
+ * What a warning of the preview means for the dialog: the locale key of its text
+ * and whether it blocks printing. A box or project label too low for its QR code is
+ * printed without the code (the server leaves it out): only a hint. A Kanban card too
+ * small for its barcode is not printed. null: no warning.
+ */
+export function previewWarning(kind, warnung) {
+  if (!warnung) return null;
+  if (kind === 'kiste' || kind === 'projekt') return { key: 'print.qr_too_small', blocks: false };
+  return { key: 'kanban.too_small', blocks: true };
+}

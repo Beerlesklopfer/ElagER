@@ -942,7 +942,7 @@ export default {
   'print.title_projekt': "Projektetikett drucken",
   'print.label': "Etikett",
   'print.box_label': "Kistenetikett",
-  'print.qr_too_small': 'Etikett zu niedrig für den QR-Code: ein höheres Medium nehmen (z. B. DK-11204, 17 mm)',
+  'print.qr_too_small': 'Etikett zu niedrig für den QR-Code: ein höheres Medium nehmen (z. B. DK-11204, 17 mm) – es wird ohne Code gedruckt',
   'print.contents': "Inhaltsliste",
   'print.printer': "Drucker",
   'print.medium': "Medium",

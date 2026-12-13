@@ -2672,6 +2672,8 @@ mod scan_tests {
         let proj = crate::db::crud::insert(&mut tx, "projekt", &data! {"bezeichnung" => "PiZero-Audio"}).await.unwrap();
         // an older version row of it ("Neue Revision beginnen" keeps the old state in a new row)
         let old = crate::db::crud::insert(&mut tx, "projekt", &data! {"bezeichnung" => "PiZero-Audio (alt)", "id_id_version" => proj}).await.unwrap();
+        // a version row whose original is gone
+        let orphan = crate::db::crud::insert(&mut tx, "projekt", &data! {"bezeichnung" => "Waise", "id_id_version" => 888_888}).await.unwrap();
         tx.commit().await.unwrap();
         let st: Shared = Arc::new(AppState {
             db,
@@ -2722,7 +2724,7 @@ mod scan_tests {
         assert_eq!(hits[0].box_.as_ref().map(|b| b.id), Some(k));
         // a project label EL-P<id>: the project with its page; an older version row
         // leads to the current project; an unknown one to nothing
-        let codes = [proj, old, 999_999].iter().map(|p| ScanCodeB { format: "qrcode".into(), text: format!("EL-P{p}") }).collect();
+        let codes = [proj, old, 999_999, orphan].iter().map(|p| ScanCodeB { format: "qrcode".into(), text: format!("EL-P{p}") }).collect();
         let Json(hits) = scan_resolve(State(st.clone()), Json(ScanResolveB { codes })).await.unwrap_or_else(|e| panic!("{}", e.message()));
         let v = serde_json::to_value(&hits).unwrap();
         assert_eq!(v[0]["meaning"], json!({"kind": "project", "id": proj}));
@@ -2730,6 +2732,7 @@ mod scan_tests {
         assert_eq!(v[1]["meaning"], json!({"kind": "project", "id": old}));
         assert_eq!(v[1]["project"]["id"], json!(proj));
         assert!(v[2]["project"].is_null(), "{v}");
+        assert_eq!((v[3]["project"]["id"].as_i64(), v[3]["project"]["bezeichnung"].as_str()), (Some(orphan), Some("Waise")), "{v}");
         // typed by a scanner into the search: the project first
         let found = domain::search::search(&st.db, &format!("EL-P{old}"), 12).await.unwrap();
         assert_eq!((found[0].kind, found[0].id), ("projekt", proj));

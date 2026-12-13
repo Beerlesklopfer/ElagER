@@ -41,8 +41,10 @@ pub fn scan_code(q: &str) -> Option<(char, i64)> {
 }
 
 /// The project of a code `EL-P<id>`: the row itself, or for an older version row
-/// (`ID_ID_Version` set) the original project it belongs to.
-pub const PROJECT_OF_CODE: &str = "SELECT p.ID, p.Bezeichnung, p.Auftrag FROM projekt o JOIN projekt p ON p.ID = COALESCE(o.ID_ID_Version, o.ID) WHERE o.ID = ?";
+/// (`ID_ID_Version` set) the original project it belongs to; a version row whose
+/// original is gone stands for itself.
+pub const PROJECT_OF_CODE: &str = "SELECT COALESCE(p.ID, o.ID) AS ID, COALESCE(p.Bezeichnung, o.Bezeichnung) AS Bezeichnung, COALESCE(p.Auftrag, o.Auftrag) AS Auftrag \
+     FROM projekt o LEFT JOIN projekt p ON p.ID = o.ID_ID_Version WHERE o.ID = ?";
 
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let q = q.trim();

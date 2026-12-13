@@ -942,7 +942,7 @@ export default {
   'print.title_projekt': "Imprimir etiqueta do projeto",
   'print.label': "Etiqueta",
   'print.box_label': "Etiqueta da caixa",
-  'print.qr_too_small': 'Etiqueta demasiado baixa para o código QR: usar um suporte mais alto (p. ex. DK-11204, 17 mm)',
+  'print.qr_too_small': 'Etiqueta demasiado baixa para o código QR: usar um suporte mais alto (p. ex. DK-11204, 17 mm) – é impressa sem o código',
   'print.contents': "Lista de conteúdo",
   'print.printer': "Impressora",
   'print.medium': "Suporte",
