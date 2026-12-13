@@ -15,7 +15,8 @@
 # Packages:
 #   elager-<v>-linux-x86_64.tar.gz, elager_<v>_amd64.deb, elager-<v>-1.x86_64.rpm,
 #   elager-cli-<v>-linux-x86_64.tar.gz, elager-cli_<v>_amd64.deb, elager-cli-<v>-1.x86_64.rpm,
-#   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip
+#   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip,
+#   elager-cli-<v>-windows-x86_64-setup.exe
 # Afterwards the Website workflow (pages.yml) rebuilds the apt and dnf
 # repositories, which take the packages of all releases.
 name: Release
@@ -210,6 +211,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           & $env:ISCC "/DAppVersion=$env:PKGVERSION" "/DAppVersionNumeric=$env:NUMERIC" "/DFileVersion=$env:FILEVER" "/DExe=$root\target\release\elager.exe" "/DOutDir=$root\dist" packaging\windows\elager.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen ($LASTEXITCODE)" }
+          & $env:ISCC "/DAppVersion=$env:PKGVERSION" "/DAppVersionNumeric=$env:NUMERIC" "/DFileVersion=$env:FILEVER" "/DExe=$root\target\release\elager-cli.exe" "/DOutDir=$root\dist" packaging\windows\elager-cli.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC elager-cli fehlgeschlagen ($LASTEXITCODE)" }
       - name: zip packen
         shell: pwsh
         run: |
