@@ -138,13 +138,16 @@ trap 'rm -rf "$work"' EXIT
 umask 022
 
 # Workstation pieces (package elager-cli) below root $1 (empty = /); $2 = optional "sudo":
-# handler of elager:// links, icon, systemd user unit of the daemon. The local
+# handler of elager:// links, icon, systemd user unit of the daemon. Own file
+# names (elager-cli-url.desktop, elager-cli.svg): the former single package
+# elager shipped elager-url.desktop and elager.svg, so the two packages share
+# no file and install in any order, without Breaks/Replaces. The local
 # GUI launcher elager.desktop and the user service elager.service are no longer
 # packaged (ElageR runs as a server; the files stay in packaging/linux/).
 install_desktop() {
     local root=$1 sudo=${2:-}
-    $sudo install -Dm644 packaging/linux/elager-url.desktop "$root/usr/share/applications/elager-url.desktop"
-    $sudo install -Dm644 packaging/linux/elager.svg "$root/usr/share/icons/hicolor/scalable/apps/elager.svg"
+    $sudo install -Dm644 packaging/linux/elager-cli-url.desktop "$root/usr/share/applications/elager-cli-url.desktop"
+    $sudo install -Dm644 packaging/linux/elager-cli.svg "$root/usr/share/icons/hicolor/scalable/apps/elager-cli.svg"
     $sudo install -Dm644 packaging/linux/elager-cli.service "$root/usr/lib/systemd/user/elager-cli.service"
 }
 
@@ -217,7 +220,7 @@ if [[ $build -eq 1 ]]; then
     mkdir -p "$work/$clitarname/linux"
     install -m755 "$clibin" "$work/$clitarname/elager-cli"
     install -m644 README.md LICENSE Changelog.md "$work/$clitarname/"
-    install -m644 packaging/linux/elager-url.desktop packaging/linux/elager.svg packaging/linux/elager-cli.service "$work/$clitarname/linux/"
+    install -m644 packaging/linux/elager-cli-url.desktop packaging/linux/elager-cli.svg packaging/linux/elager-cli.service "$work/$clitarname/linux/"
     for entry in "${cli_man_pages[@]}"; do
         src=${entry%%:*}
         if [[ -f $src ]]; then install -Dm644 "$src" "$work/$clitarname/$src"; fi
@@ -300,8 +303,6 @@ Maintainer: ElageR contributors
 Installed-Size: $csize
 Depends: libc6${cglibc:+ (>= $cglibc)}
 Recommends: libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin
-Replaces: elager (<< $version)
-Breaks: elager (<< $version)
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR
@@ -333,13 +334,21 @@ fi
 if [[ $install -eq 1 ]]; then
     if [[ $use_deb -eq 1 ]]; then
         command -v dpkg >/dev/null || die "dpkg nicht gefunden – ohne --deb installieren"
-        debs=("$clidebfile")
+        # server first: dpkg configures in this order
+        debs=()
         [[ $deb_server -eq 1 ]] && debs+=("$debfile")
+        debs+=("$clidebfile")
         for d in "${debs[@]}"; do
             [[ -f $d ]] || die "$d fehlt – erst ohne --install-only bauen"
         done
         step "Installieren: sudo dpkg -i ${debs[*]}"
         sudo dpkg -i "${debs[@]}"
+        # the former single package elager (local GUI, own link helper) stays
+        # until it is upgraded to the server package or removed
+        if [[ $deb_server -eq 0 ]] && dpkg-query -L elager 2>/dev/null | grep -qx /usr/share/applications/elager-url.desktop; then
+            echo "Hinweis: Das alte Paket elager (lokale Oberfläche, eigener Link-Helfer) ist noch installiert."
+            echo "  Entfernen: sudo dpkg -r elager   ·   oder zum Server-Paket machen: $0 --deb --server --install-only"
+        fi
     else
         [[ -x $bin ]] || die "$bin fehlt – erst ohne --install-only bauen"
         [[ -x $clibin ]] || die "$clibin fehlt – erst ohne --install-only bauen"

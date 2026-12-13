@@ -78,7 +78,11 @@ if [[ $name == elager-cli ]]; then
     description="elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an
 (wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet
 den Server (Status, Konfiguration neu laden, Sperren aufheben). Ohne Datenbank."
-    extra="Obsoletes:      elager < $rpmversion"
+    # no Obsoletes/Conflicts: the former single package elager shipped
+    # elager-url.desktop and elager.svg, elager-cli ships elager-cli-url.desktop
+    # and elager-cli.svg, so both install side by side in any order
+    extra=""
+    posttrans='exit 0'
     post='# $1: 1 = first installation, 2 or more = upgrade
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
@@ -102,7 +106,23 @@ else
 PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
 KI-Schnittstelle (MCP). Dieses Paket ist der Server; Arbeitsplätze
 installieren elager-cli."
-    extra=""
+    extra="Suggests:       elager-cli"
+    # after the old package's files are gone (in %post of an upgrade the old
+    # elager.service still exists): earlier packages enabled the local user
+    # service elager.service for all users; that link marks an upgrade from the
+    # former single package (once): tell a workstation what to install
+    posttrans='wants=/etc/systemd/user/default.target.wants/elager.service
+if [ -L "$wants" ] && [ ! -e /usr/lib/systemd/user/elager.service ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --global disable elager.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$wants"
+    if [ ! -x /usr/bin/elager-cli ]; then
+        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElageR-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
+        echo "Auf einem Arbeitsplatz (Link-Helfer, Anmeldung am Server) das Paket elager-cli installieren: sudo dnf install elager-cli"
+    fi
+fi
+exit 0'
     post='# $1: 1 = first installation, 2 or more = upgrade (Debian: configure / configure <old>)
 if command -v systemd-sysusers >/dev/null 2>&1; then
     systemd-sysusers elager.conf >/dev/null 2>&1 || true
@@ -111,8 +131,6 @@ install -d -m 0755 -o root -g root /etc/elager
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     if [ "$1" -ge 2 ]; then
-        # earlier packages enabled the local user service elager.service for all users
-        [ -e /usr/lib/systemd/user/elager.service ] || systemctl --global disable elager.service >/dev/null 2>&1 || true
         systemctl try-restart elager-server.service >/dev/null 2>&1 || true
     fi
 fi
@@ -156,6 +174,9 @@ $post
 
 %preun
 $preun
+
+%posttrans
+$posttrans
 
 %postun
 if command -v systemctl >/dev/null 2>&1; then

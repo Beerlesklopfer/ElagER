@@ -117,8 +117,10 @@ async fn login(paths: &Paths, store: &Store, settings: &Settings, flag: Option<&
     let last = store.last();
     let server = login_server(flag, &last, settings)?;
     let user = user.map(String::from).or(last.user.clone()).unwrap_or_else(whoami::username);
-    if server.starts_with("http://") && !is_loopback(&server) {
-        eprintln!("Warnung: {server} ist unverschlüsselt (http://) – der Server nimmt Kennwörter nur über HTTPS an");
+    // the server takes passwords only over HTTPS or from itself: never send one
+    // in clear text over the network (the same rule, decided before the prompt)
+    if !password_transport_ok(&server) {
+        bail!("{server} ist unverschlüsselt (http://) – Kennwörter gehen nur über HTTPS oder an einen Server auf diesem Rechner: elager-cli login --server https://…");
     }
     let pw = read_password(&format!("Kennwort für {user} auf {server}: "))?;
     let client = workstation();
@@ -132,9 +134,10 @@ async fn login(paths: &Paths, store: &Store, settings: &Settings, flag: Option<&
     };
     let token = v["token"].as_str().filter(|t| !t.is_empty()).ok_or_else(|| anyhow::anyhow!("Antwort des Servers ohne Sitzung"))?.to_string();
     let s = session_from(&server, &client, &v)?;
-    // a session elsewhere is replaced: end it on its server first
+    // the previous session is replaced: end it on its server (best effort),
+    // also on the same server – a new login never leaves an old secret valid
     if let Some((old, old_token)) = store.load() {
-        if old.server != s.server || !old.user.eq_ignore_ascii_case(&s.user) {
+        if old_token != token {
             let o = Server::new(&old.server, settings.ca_file()).with_token(&old_token);
             let _ = o.raw("POST", "/api/cli/logout", None, Duration::from_secs(5)).await;
         }
@@ -156,10 +159,21 @@ async fn login(paths: &Paths, store: &Store, settings: &Settings, flag: Option<&
     Ok(())
 }
 
+/// Whether `server` names this computer (loopback address or `localhost`).
 fn is_loopback(server: &str) -> bool {
-    let host = server.split("://").nth(1).unwrap_or("").rsplit_once(':').map(|(h, _)| h).unwrap_or(server.split("://").nth(1).unwrap_or(""));
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    let Ok(u) = url::Url::parse(server) else { return false };
+    match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Whether a password may go to `server`: HTTPS, or plain HTTP to this
+/// computer only (like the server's `basic_transport_ok`).
+pub fn password_transport_ok(server: &str) -> bool {
+    server.starts_with("https://") || (server.starts_with("http://") && is_loopback(server))
 }
 
 /// `elager-cli status`
@@ -402,6 +416,9 @@ mod tests {
         assert!(login_server(None, &Last::default(), &Settings::default()).is_err());
         assert!(is_loopback("http://127.0.0.1:8484") && is_loopback("http://localhost") && is_loopback("http://[::1]:80"));
         assert!(!is_loopback("http://e.lan:8484"));
+        assert!(is_loopback("http://[::1]") && !is_loopback("http://127.0.0.1.evil.example"));
+        assert!(password_transport_ok("https://e.lan") && password_transport_ok("http://127.0.0.1:8484"));
+        assert!(!password_transport_ok("http://e.lan") && !password_transport_ok("http://192.168.1.5:8484"));
         let r = reload_text(&json!({"file": "/etc/elager/ElageR.ini", "applied": ["[Server] CliSitzung = 10 h"], "live": ["[Mouser]"], "restart_needed": ["[Server] Bind"], "warnings": []}));
         assert!(r.contains("übernommen:    [Server] CliSitzung") && r.contains("Neustart") && r.contains("[Server] Bind"), "{r}");
         let r = reload_text(&json!({"file": "x", "applied": [], "live": [], "restart_needed": [], "warnings": ["kaputt"]}));

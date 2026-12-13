@@ -28,16 +28,41 @@ fn env_dir(var: &str) -> Option<PathBuf> {
 }
 
 impl Paths {
-    /// The folders of the current user (XDG variables, else below HOME).
-    pub fn from_env() -> Paths {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let config = env_dir("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-        let run_dir = match env_dir("XDG_RUNTIME_DIR") {
-            Some(d) => d.join("elager-cli"),
-            None => env_dir("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache")).join("elager-cli"),
+    /// The folders of the current user (XDG variables, else below HOME). The
+    /// session never lands in a shared folder such as /tmp: without
+    /// `XDG_RUNTIME_DIR` it goes to `/run/user/<uid>`, else below HOME; without
+    /// HOME and the XDG variables elager-cli refuses.
+    pub fn from_env() -> anyhow::Result<Paths> {
+        #[cfg(unix)]
+        let user_run = Some(PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))).filter(|d| d.is_dir());
+        #[cfg(not(unix))]
+        let user_run = None;
+        Paths::from_vars(env_dir, user_run)
+    }
+
+    /// [`Paths::from_env`] with the variables from `var` and the user's
+    /// runtime folder `user_run` (tests).
+    pub fn from_vars(var: impl Fn(&str) -> Option<PathBuf>, user_run: Option<PathBuf>) -> anyhow::Result<Paths> {
+        let home = var("HOME");
+        let below_home = |rel: &str, what: &str| -> anyhow::Result<PathBuf> {
+            home.as_ref().map(|h| h.join(rel)).ok_or_else(|| anyhow::anyhow!("HOME ist nicht gesetzt – kein Ort für {what} (HOME oder die XDG-Variablen setzen)"))
         };
-        let state = env_dir("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local/state"));
-        Paths { config_dir: config.join("elager-cli"), run_dir, state_dir: state.join("elager-cli"), legacy_ini: Some(config.join("elager").join("ElageR.ini")) }
+        let config = match var("XDG_CONFIG_HOME") {
+            Some(d) => d,
+            None => below_home(".config", "die Einstellungen")?,
+        };
+        let run_dir = match var("XDG_RUNTIME_DIR").or(user_run) {
+            Some(d) => d.join("elager-cli"),
+            None => match var("XDG_CACHE_HOME") {
+                Some(d) => d.join("elager-cli"),
+                None => below_home(".cache/elager-cli", "die Sitzung")?,
+            },
+        };
+        let state = match var("XDG_STATE_HOME") {
+            Some(d) => d,
+            None => below_home(".local/state", "den letzten Server")?,
+        };
+        Ok(Paths { config_dir: config.join("elager-cli"), run_dir, state_dir: state.join("elager-cli"), legacy_ini: Some(config.join("elager").join("ElageR.ini")) })
     }
 
     /// All folders below `root` (tests).
@@ -205,6 +230,24 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn folders_from_the_environment() {
+        let vars = |m: &'static [(&'static str, &'static str)]| move |k: &str| m.iter().find(|(n, _)| *n == k).map(|(_, v)| PathBuf::from(v));
+        let p = Paths::from_vars(vars(&[("HOME", "/home/a"), ("XDG_RUNTIME_DIR", "/run/user/7")]), None).unwrap();
+        assert_eq!(p.run_dir, PathBuf::from("/run/user/7/elager-cli"));
+        assert_eq!(p.config_dir, PathBuf::from("/home/a/.config/elager-cli"));
+        // no XDG_RUNTIME_DIR: the user's runtime folder, else below HOME – never /tmp
+        let p = Paths::from_vars(vars(&[("HOME", "/home/a")]), Some(PathBuf::from("/run/user/7"))).unwrap();
+        assert_eq!(p.run_dir, PathBuf::from("/run/user/7/elager-cli"));
+        let p = Paths::from_vars(vars(&[("HOME", "/home/a")]), None).unwrap();
+        assert_eq!(p.run_dir, PathBuf::from("/home/a/.cache/elager-cli"));
+        // no HOME: refused, unless the XDG variables say everything
+        let e = Paths::from_vars(vars(&[("XDG_RUNTIME_DIR", "/run/user/7")]), None).unwrap_err();
+        assert!(format!("{e}").contains("HOME"));
+        let all = &[("XDG_CONFIG_HOME", "/c"), ("XDG_STATE_HOME", "/s"), ("XDG_RUNTIME_DIR", "/r")];
+        assert_eq!(Paths::from_vars(vars(all), None).unwrap().state_dir, PathBuf::from("/s/elager-cli"));
+    }
+
     #[test]
     fn private_dirs() {
         use std::os::unix::fs::PermissionsExt;

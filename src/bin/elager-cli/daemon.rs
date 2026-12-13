@@ -9,7 +9,7 @@
 
 use crate::client::Server;
 use crate::paths::{Paths, Settings};
-use crate::store::{Session, Store};
+use crate::store::{Cached, Session, Store};
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::{json, Value as J};
@@ -72,10 +72,16 @@ pub mod hooks {
     pub async fn session_ended() {}
 }
 
+/// How the daemon tells the user something (desktop notification; tests record).
+pub type Notifier = fn(&str, &str);
+
 /// One look at the session: renew when due, ask the server now and then
-/// whether it still knows it, update `state`.
-pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, force_verify: bool) {
-    let Some((s, token)) = store.load() else {
+/// whether it still knows it, update `state`. `cache` keeps the secret between
+/// looks (the key store is asked again only when the session file changed or
+/// `force` is set, i.e. after a refresh from the client).
+pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, cache: &mut Option<Cached>, force: bool, notify: Notifier) {
+    let force_verify = force;
+    let Some((s, token)) = store.load_cached(cache, force) else {
         let was = std::mem::take(&mut state.lock().unwrap().session);
         set_session(state, None, SessionState::NotLoggedIn);
         if was == SessionState::Valid {
@@ -85,7 +91,7 @@ pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, for
     };
     let server = Server::new(&s.server, settings.ca_file()).with_token(&token);
     if !s.valid() {
-        expired(state, &s, "Sitzung abgelaufen").await;
+        expired(state, &s, "Sitzung abgelaufen", notify).await;
         return;
     }
     let was_valid = state.lock().unwrap().session == SessionState::Valid;
@@ -94,13 +100,16 @@ pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, for
             Ok((200, v)) => {
                 let info = &v["session"];
                 let (e, r) = (info["expires_at"].as_str().unwrap_or(&s.expires_at), info["renew_until"].as_str().unwrap_or(&s.renew_until));
-                let _ = store.update_times(e, r, s.lifetime_s);
+                // only while the file still holds the renewed session (a login meanwhile wins)
+                if let Ok(true) = store.update_times(&s, e, r, s.lifetime_s) {
+                    store.recache(cache);
+                }
                 let mut st = state.lock().unwrap();
                 st.renewed = Some(now_local());
                 st.last_error = None;
                 st.verified = Some(std::time::Instant::now());
             }
-            Ok((401, _)) => return expired(state, &s, "Der Server kennt die Sitzung nicht mehr").await,
+            Ok((401, _)) => return expired(state, &s, "Der Server kennt die Sitzung nicht mehr", notify).await,
             Ok((code, v)) => state.lock().unwrap().last_error = Some(format!("Verlängern: {}", v["error"].as_str().map(String::from).unwrap_or_else(|| format!("Status {code}")))),
             Err(e) => state.lock().unwrap().last_error = Some(format!("{e:#}")),
         }
@@ -113,7 +122,7 @@ pub async fn check(store: &Store, settings: &Settings, state: &Mutex<State>, for
                     st.verified = Some(std::time::Instant::now());
                     st.last_error = None;
                 }
-                Ok((401, _)) => return expired(state, &s, "Der Server kennt die Sitzung nicht mehr (Neustart, Abmeldung oder neues Kennwort)").await,
+                Ok((401, _)) => return expired(state, &s, "Der Server kennt die Sitzung nicht mehr (Neustart, Abmeldung oder neues Kennwort)", notify).await,
                 Ok((code, _)) => state.lock().unwrap().last_error = Some(format!("Server antwortet mit Status {code}")),
                 // not reachable: the session may still be fine, try again later
                 Err(e) => state.lock().unwrap().last_error = Some(format!("{e:#}")),
@@ -139,7 +148,7 @@ fn set_session(state: &Mutex<State>, s: Option<&Session>, st: SessionState) {
     g.expires_at = s.map(|s| s.expires_at.clone());
 }
 
-async fn expired(state: &Mutex<State>, s: &Session, why: &str) {
+async fn expired(state: &Mutex<State>, s: &Session, why: &str, notify: Notifier) {
     let (tell, was_valid) = {
         let mut g = state.lock().unwrap();
         let tell = !g.told;
@@ -163,12 +172,12 @@ fn tracing_line(msg: &str) {
 }
 
 /// Desktop notification (best effort; the session of a user service usually has one).
-fn notify(title: &str, body: &str) {
+pub fn desktop_notify(title: &str, body: &str) {
     if cfg!(any(windows, target_os = "macos")) {
         return;
     }
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager", "--"])
+        .args(["--app-name=ElageR", "--icon=elager-cli", "--"])
         .arg(title)
         .arg(crate::linkhelper::escape_markup(body))
         .stdin(std::process::Stdio::null())
@@ -210,9 +219,10 @@ pub async fn run(paths: Paths) -> Result<()> {
     let store = Store::open(&paths);
     let looping = async {
         let mut force = true;
+        let mut cache = None;
         loop {
             let settings = Settings::load(&paths);
-            check(&store, &settings, &state, force).await;
+            check(&store, &settings, &state, &mut cache, force, desktop_notify).await;
             force = tokio::select! {
                 _ = tokio::time::sleep(TICK) => false,
                 _ = wake.notified() => true,
@@ -247,6 +257,12 @@ mod tests {
     use super::*;
     use crate::store::tests::session;
 
+    static TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn record(_title: &str, body: &str) {
+        assert!(body.contains("elager-cli login"));
+        TOLD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
     #[tokio::test]
     async fn states_without_a_server() {
         let d = tempfile::tempdir().unwrap();
@@ -254,20 +270,24 @@ mod tests {
         let store = Store::with(&p, None);
         let state = Mutex::new(State::default());
         let settings = Settings::default();
-        check(&store, &settings, &state, false).await;
+        let mut cache = None;
+        check(&store, &settings, &state, &mut cache, false, record).await;
         assert_eq!(state.lock().unwrap().session, SessionState::NotLoggedIn);
         // over locally: expired, without asking anybody
         store.save(&session(-5, 36000), "x").unwrap();
-        check(&store, &settings, &state, false).await;
+        check(&store, &settings, &state, &mut cache, false, record).await;
         let s = state.lock().unwrap().clone();
         assert_eq!(s.session, SessionState::Expired);
         assert!(s.told && s.last_error.unwrap().contains("abgelaufen"));
+        // told once, not on every look
+        check(&store, &settings, &state, &mut cache, false, record).await;
+        assert_eq!(TOLD.load(std::sync::atomic::Ordering::SeqCst), 1);
         // valid, server not reachable: stays valid, the error is noted
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut s = session(5 * 3600, 36000);
         s.server = format!("http://127.0.0.1:{port}");
         store.save(&s, "x").unwrap();
-        check(&store, &settings, &state, true).await;
+        check(&store, &settings, &state, &mut cache, true, record).await;
         let st = state.lock().unwrap().clone();
         assert_eq!(st.session, SessionState::Valid);
         assert!(st.last_error.is_some() && !st.told);

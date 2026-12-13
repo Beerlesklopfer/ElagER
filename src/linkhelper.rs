@@ -527,7 +527,7 @@ fn notify(title: &str, body: &str, critical: bool) {
     }
     let body: String = escape_markup(&body.lines().take(8).collect::<Vec<_>>().join("\n"));
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager"])
+        .args(["--app-name=ElageR", "--icon=elager-cli"])
         .arg(if critical { "--urgency=critical" } else { "--urgency=low" })
         .arg("--")
         .arg(title)

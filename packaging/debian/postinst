@@ -26,9 +26,20 @@ if [ "$1" = configure ]; then
     fi
 fi
 # earlier packages shipped the local user service elager.service and enabled it
-# for all users; the unit file is gone now, so its global enablement goes too
-if [ "$1" = configure ] && [ -n "$2" ] && [ ! -e /usr/lib/systemd/user/elager.service ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl --global disable elager.service >/dev/null 2>&1 || true
+# for all users; the unit file is gone now, so its global enablement goes too.
+# That link marks an upgrade from the former single package (once): tell a
+# workstation, which loses the link helper and the local GUI, what to install.
+wants=/etc/systemd/user/default.target.wants/elager.service
+if [ "$1" = configure ] && [ -n "$2" ] && [ -L "$wants" ] && [ ! -e /usr/lib/systemd/user/elager.service ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --global disable elager.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$wants"
+    if [ ! -x /usr/bin/elager-cli ]; then
+        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElageR-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
+        echo "Auf einem Arbeitsplatz (Link-Helfer \"In KiCad öffnen\", Anmeldung am Server) das Paket elager-cli installieren:"
+        echo "  sudo apt install elager-cli"
+    fi
 fi
 if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true

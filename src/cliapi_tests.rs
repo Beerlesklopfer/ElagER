@@ -76,6 +76,10 @@ async fn cli_login_session_renew_logout() {
     // never as a cookie
     let (_, me) = call(addr, "GET", "/api/me", None, &[("cookie", format!("elager_session={token}"))]).await;
     assert_eq!(me["authenticated"], false, "{me}");
+    // never for /mcp (the AI interface takes only the token)
+    let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let (st, _) = call(addr, "POST", "/mcp", Some(rpc), &bearer(&token)).await;
+    assert_eq!(st, 401, "a workstation session opens no MCP");
     // renew: still valid, not shorter
     let (st, v) = call(addr, "POST", "/api/cli/renew", None, &bearer(&token)).await;
     assert_eq!(st, 200, "{v}");

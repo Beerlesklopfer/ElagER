@@ -62,11 +62,32 @@ impl Session {
         let (Some(end), Some(limit)) = (parse_time(&self.expires_at), parse_time(&self.renew_until)) else { return false };
         self.valid() && limit > end + chrono::Duration::seconds(60)
     }
+    /// The same session as `o` (same login): server, user, workstation, end
+    /// times and – in the file – the secret.
+    pub fn same_as(&self, o: &Session) -> bool {
+        self.server == o.server
+            && self.user == o.user
+            && self.client == o.client
+            && self.expires_at == o.expires_at
+            && self.renew_until == o.renew_until
+            && self.backend == o.backend
+            && (self.backend != Backend::File || self.token == o.token)
+    }
     /// Time to renew: less than half the lifetime left (at most 2 h before the end).
     pub fn renew_due(&self) -> bool {
         let threshold = Duration::from_secs((self.lifetime_s / 2).clamp(60, 2 * 3600));
         self.renewable() && self.left() < threshold
     }
+}
+
+type Stamp = (std::time::SystemTime, u64);
+
+/// The session and secret the daemon keeps between two looks.
+#[derive(Clone, Debug)]
+pub struct Cached {
+    stamp: Stamp,
+    session: Session,
+    secret: String,
 }
 
 /// A key store for the secret (Secret Service, a mock in tests).
@@ -238,13 +259,65 @@ impl Store {
         Some((s, secret))
     }
 
-    /// Takes the times of a renewal over (the secret stays where it is).
-    pub fn update_times(&self, expires_at: &str, renew_until: &str, lifetime_s: u64) -> Result<()> {
-        let Some(mut s) = self.meta() else { return Ok(()) };
+    /// Takes the times of a renewal of `renewed` over (the secret stays where it
+    /// is) – only while the file still holds that session: a login or logout
+    /// meanwhile wins. Ok(false): the session changed, nothing written.
+    pub fn update_times(&self, renewed: &Session, expires_at: &str, renew_until: &str, lifetime_s: u64) -> Result<bool> {
+        let Some(mut s) = self.meta() else { return Ok(false) };
+        if !s.same_as(renewed) {
+            return Ok(false);
+        }
         s.expires_at = expires_at.into();
         s.renew_until = renew_until.into();
         s.lifetime_s = lifetime_s;
-        write_private(&self.session_file(), serde_json::to_string_pretty(&s)?.as_bytes())
+        write_private(&self.session_file(), serde_json::to_string_pretty(&s)?.as_bytes())?;
+        Ok(true)
+    }
+
+    /// Modification time and file number of the session file (None: no
+    /// session). Every write replaces the file, so the number changes even
+    /// within one tick of the file system clock.
+    fn stamp(&self) -> Option<Stamp> {
+        let m = std::fs::metadata(self.session_file()).ok()?;
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(&m);
+        #[cfg(not(unix))]
+        let ino = m.len();
+        Some((m.modified().ok()?, ino))
+    }
+
+    /// Like [`Store::load`], but asks the key store only when the session file
+    /// changed since the last call or `force` is set (the daemon looks every
+    /// minute; `secret-tool` is a process each time).
+    pub fn load_cached(&self, cache: &mut Option<Cached>, force: bool) -> Option<(Session, String)> {
+        let Some(stamp) = self.stamp() else {
+            *cache = None;
+            return None;
+        };
+        if let Some(c) = cache.as_ref().filter(|c| !force && c.stamp == stamp) {
+            return Some((c.session.clone(), c.secret.clone()));
+        }
+        let loaded = self.load();
+        *cache = loaded.as_ref().map(|(s, t)| Cached { stamp, session: s.clone(), secret: t.clone() });
+        loaded
+    }
+
+    /// After the daemon itself rewrote the file (renewal): the cache follows
+    /// without asking the key store again. (A login at that very moment sends
+    /// the daemon a refresh, which reloads with `force`.)
+    pub fn recache(&self, cache: &mut Option<Cached>) {
+        match (cache.as_mut(), self.stamp(), self.meta()) {
+            (Some(c), Some(stamp), Some(meta)) => {
+                c.stamp = stamp;
+                if meta.backend == Backend::File {
+                    if let Some(t) = &meta.token {
+                        c.secret = t.clone();
+                    }
+                }
+                c.session = meta;
+            }
+            _ => *cache = None,
+        }
     }
 
     /// Removes the session here (secret and file).
@@ -284,6 +357,8 @@ pub mod tests {
     pub struct Mem {
         pub map: Arc<Mutex<HashMap<String, String>>>,
         pub fail: bool,
+        /// number of lookups
+        pub gets: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     fn key(s: &Session) -> String {
@@ -299,6 +374,7 @@ pub mod tests {
             Ok(())
         }
         fn get(&self, s: &Session) -> Result<Option<String>> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(self.map.lock().unwrap().get(&key(s)).cloned())
         }
         fn delete(&self, s: &Session) -> Result<()> {
@@ -337,9 +413,16 @@ pub mod tests {
             assert_eq!(std::fs::metadata(p.session_file()).unwrap().permissions().mode() & 0o777, 0o600);
             assert_eq!(std::fs::metadata(&p.run_dir).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        st.update_times("2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z", 60).unwrap();
-        let (s, t) = st.load().unwrap();
-        assert_eq!((s.expires_at.as_str(), s.lifetime_s, t.as_str()), ("2030-01-01T00:00:00Z", 60, "geheim"));
+        assert!(st.update_times(&s, "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z", 60).unwrap());
+        let (s2, t) = st.load().unwrap();
+        assert_eq!((s2.expires_at.as_str(), s2.lifetime_s, t.as_str()), ("2030-01-01T00:00:00Z", 60, "geheim"));
+        // a renewal of a session that was replaced meanwhile (new login) writes nothing
+        let mut newer = session(7200, 36000);
+        newer.renew_until = "2031-01-01T00:00:00Z".into();
+        st.save(&newer, "neu").unwrap();
+        assert!(!st.update_times(&s2, "2030-06-01T00:00:00Z", "2030-06-02T00:00:00Z", 60).unwrap());
+        let (s3, t) = st.load().unwrap();
+        assert_eq!((s3.renew_until.as_str(), t.as_str()), ("2031-01-01T00:00:00Z", "neu"));
         st.clear().unwrap();
         assert!(st.load().is_none() && !p.session_file().exists());
         st.clear().unwrap();
@@ -369,6 +452,36 @@ pub mod tests {
         st2.save(&session(3600, 36000), "x").unwrap();
         let st3 = Store::with(&p, Some(Box::new(Mem::default())));
         assert!(st3.load().is_none());
+    }
+
+    #[test]
+    fn the_daemon_cache_asks_the_key_store_only_after_changes() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths::below(d.path());
+        let mem = Mem::default();
+        let st = Store::with(&p, Some(Box::new(mem.clone())));
+        let mut cache = None;
+        assert!(st.load_cached(&mut cache, false).is_none());
+        let s = session(3600, 36000);
+        st.save(&s, "geheim").unwrap();
+        assert_eq!(st.load_cached(&mut cache, false).unwrap().1, "geheim");
+        for _ in 0..5 {
+            assert_eq!(st.load_cached(&mut cache, false).unwrap().1, "geheim");
+        }
+        assert_eq!(mem.gets.load(SeqCst), 1, "one lookup for six looks");
+        // own renewal: the cache follows without a lookup
+        let s = st.meta().unwrap();
+        assert!(st.update_times(&s, "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z", 60).unwrap());
+        st.recache(&mut cache);
+        assert_eq!(st.load_cached(&mut cache, false).unwrap().0.expires_at, "2030-01-01T00:00:00Z");
+        assert_eq!(mem.gets.load(SeqCst), 1);
+        // refresh (login told the daemon): looks again
+        assert_eq!(st.load_cached(&mut cache, true).unwrap().1, "geheim");
+        assert_eq!(mem.gets.load(SeqCst), 2);
+        // logout: gone
+        st.clear().unwrap();
+        assert!(st.load_cached(&mut cache, false).is_none() && cache.is_none());
     }
 
     #[test]

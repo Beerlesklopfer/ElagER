@@ -143,7 +143,7 @@ fn main() {
     let cli = Cli::parse();
     // the link helper is started by the browser: no runtime needed, errors as notification
     if let Cmd::OpenUrl { url } = &cli.cmd {
-        let r = commands::open_url(&paths::Paths::from_env(), cli.server.as_deref(), url);
+        let r = paths::Paths::from_env().and_then(|p| commands::open_url(&p, cli.server.as_deref(), url));
         if let Err(e) = r {
             eprintln!("Fehler: {e:#}");
             std::process::exit(exit_code(&e));
@@ -157,7 +157,8 @@ fn main() {
             std::process::exit(exit::ERROR);
         }
     };
-    if let Err(e) = rt.block_on(commands::run(cli, paths::Paths::from_env())) {
+    let r = paths::Paths::from_env().and_then(|p| rt.block_on(commands::run(cli, p)));
+    if let Err(e) = r {
         eprintln!("Fehler: {e:#}");
         std::process::exit(exit_code(&e));
     }
