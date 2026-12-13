@@ -257,6 +257,20 @@ pub async fn list_of(db: &Db, part_id: i64) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// Adds to each variant row how many datasheets apply to it, from the part's
+/// list ([`list_of`]): `datenblaetter_eigen` (its own), `datenblaetter_bauteil`
+/// (the part's, valid for all variants) and `datenblaetter` (both together).
+pub fn count_per_variant(variants: &mut [Row], sheets: &[Row]) {
+    let part_wide = sheets.iter().filter(|s| s.int("variante_id").is_none()).count() as i64;
+    for v in variants {
+        let id = v.int("id");
+        let own = sheets.iter().filter(|s| id.is_some() && s.int("variante_id") == id).count() as i64;
+        v.insert("datenblaetter_eigen".into(), Value::Int(own));
+        v.insert("datenblaetter_bauteil".into(), Value::Int(part_wide));
+        v.insert("datenblaetter".into(), Value::Int(own + part_wide));
+    }
+}
+
 fn decorate(r: &mut Row) {
     // a stored file has a file name; its Url, if any, is the address it was downloaded from
     let file = r.text("dateiname").is_some();
@@ -1056,6 +1070,53 @@ pub(crate) mod tests {
         crate::domain::parts::delete_part(&db, &actor, b).await.unwrap();
         assert_eq!(db.scalar(&format!("SELECT COUNT(*) FROM {TABLE}"), &[]).await.unwrap().as_i64(), Some(0));
         assert!(list(&db, b).await.is_err());
+    }
+
+    /// The part detail counts per variant its own datasheets plus the part's.
+    #[tokio::test]
+    async fn counts_per_variant_in_part_detail() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let actor = Actor::new("tester");
+        let (b, v1, v2) = part_with_variants(&db, "LM358").await;
+        let counts = |d: &crate::domain::parts::PartDetail, v: i64| {
+            let r = d.varianten.iter().find(|r| r.int("id") == Some(v)).unwrap();
+            (r.int("datenblaetter_eigen"), r.int("datenblaetter_bauteil"), r.int("datenblaetter"))
+        };
+        // none yet: 0 is there, not absent
+        let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
+        assert_eq!(counts(&d, v1), (Some(0), Some(0), Some(0)));
+
+        add_file(&db, &actor, Owner::Part(b), "lm358.pdf", PDF.to_vec(), None).await.unwrap();
+        add_link(&db, &actor, Owner::Variant(v1), "https://example.com/dip8.pdf", None, None).await.unwrap();
+        add_link(&db, &actor, Owner::Variant(v1), "https://example.com/dip8-app.pdf", None, None).await.unwrap();
+        let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
+        assert_eq!(counts(&d, v1), (Some(2), Some(1), Some(3)));
+        assert_eq!(counts(&d, v2), (Some(0), Some(1), Some(1)));
+        // stale entries are not counted: one whose variant was deleted by plain SQL
+        // (as EleLa does) and one whose owner's GUID differs (ID handed out again)
+        let mut tx = db.begin("test").await.unwrap();
+        let v3 = crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => b, "bezeichnung" => "TSSOP-8", "smd" => 1, "status" => 0}).await.unwrap();
+        tx.commit().await.unwrap();
+        add_link(&db, &actor, Owner::Variant(v3), "https://example.com/tssop8.pdf", None, None).await.unwrap();
+        db.execute_raw(&format!("DELETE FROM bauteilvariante WHERE ID = {v3}")).await.unwrap();
+        let stale = add_link(&db, &actor, Owner::Variant(v2), "https://example.com/so8.pdf", None, None).await.unwrap();
+        db.execute_raw(&format!("UPDATE {TABLE} SET Variante_GUID = '{{OTHER}}' WHERE ID = {stale}")).await.unwrap();
+        let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
+        assert!(d.varianten.iter().all(|r| r.int("id") != Some(v3)));
+        assert_eq!(counts(&d, v1), (Some(2), Some(1), Some(3)));
+        assert_eq!(counts(&d, v2), (Some(0), Some(1), Some(1)));
+        // MCP get_part serialises the same rows
+        let j = serde_json::to_value(&d).unwrap();
+        let v = j["varianten"].as_array().unwrap().iter().find(|x| x["id"] == v2).unwrap();
+        assert_eq!((v["datenblaetter"].as_i64(), v["datenblaetter_bauteil"].as_i64()), (Some(1), Some(1)));
+
+        // without the table (EleLa without the extension) the counts are absent, no error
+        db.execute_raw(&format!("DROP TABLE {TABLE}")).await.unwrap();
+        db.reload_schema().await.unwrap();
+        let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
+        assert_eq!(counts(&d, v1), (None, None, None));
+        assert!(d.datenblaetter.is_empty());
     }
 
     /// A local HTTP server on 127.0.0.1:0 for the download tests (no internet).

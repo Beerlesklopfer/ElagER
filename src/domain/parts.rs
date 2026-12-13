@@ -366,6 +366,12 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
         )
         .await?;
     let menge_gesamt = lager.iter().filter_map(|l| l.float("menge")).sum();
+    let datenblaetter = super::datasheets::list_of(db, id).await?;
+    let mut varianten = varianten;
+    // counts only with the datasheet table (without the extension they are absent, not 0)
+    if super::datasheets::available(&*db.schema().await) {
+        super::datasheets::count_per_variant(&mut varianten, &datenblaetter);
+    }
     Ok(PartDetail {
         bauteil,
         typ_pfad,
@@ -376,7 +382,7 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
         fotos,
         projekte,
         bestellungen,
-        datenblaetter: super::datasheets::list_of(db, id).await?,
+        datenblaetter,
         menge_gesamt,
     })
 }

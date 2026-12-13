@@ -29,6 +29,10 @@
   let { id, onchange, onclose = null } = $props();
   let d = $state(null);
   let tab = $state('variants');
+  // variant whose datasheets the Datasheets tab shows (with the part's); null = all
+  let sheetsFor = $state(null);
+  $effect(() => { id; sheetsFor = null; });
+  function showSheets(v) { sheetsFor = v.id; tab = 'datasheets'; }
   // variants whose CAD data (symbol, footprints, 3D models) is unfolded below their row
   let cadOpen = $state({});
   // CAD data of the part: loaded once for all open variant rows (GET /parts/{id}/cad
@@ -394,6 +398,8 @@
     stockMode = mode; stockEntry = entry; stockVariant = variant; stockOpen = true;
   }
 
+  // per-variant datasheet counts come only with the datasheet table (ElageR extension)
+  const sheetCounts = $derived(!!d?.varianten?.some((v) => v.datenblaetter != null));
   const tabs = ['variants', 'storage', 'suppliers', 'movements', 'usage', 'photos', 'datasheets', 'history'];
   const count = (k) => ({ datasheets: d?.datenblaetter?.length, variants: d?.varianten.length, storage: d?.lager.length, suppliers: d?.lieferanten.length, movements: d?.bewegungen.length, usage: (d?.projekte.length ?? 0) + (d?.bestellungen.length ?? 0), photos: d?.fotos.length })[k];
   const statusClass = (s) => (s === 0 || s === 1 ? 'ok' : s >= 6 ? 'bad' : s === 2 || s === 3 || s === 4 ? 'warn' : '');
@@ -421,7 +427,7 @@
                 {#if r.art !== 'datei'}<span class="muted">({t('datasheets.link')})</span>{/if}
               {/each}
               {#if sheets.length > SHEETS_SHOWN}
-                <button type="button" class="btn small quiet" onclick={() => (tab = 'datasheets')} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>
+                <button type="button" class="btn small quiet" onclick={() => { tab = 'datasheets'; sheetsFor = null; }} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>
               {/if}
             </span>
           {:else}
@@ -466,7 +472,7 @@
 
     <div class="tabs" role="tablist">
       {#each tabs as k}
-        <button role="tab" aria-selected={tab === k} class:on={tab === k} onclick={() => (tab = k)}>
+        <button role="tab" aria-selected={tab === k} class:on={tab === k} onclick={() => { tab = k; sheetsFor = null; }}>
           {t(`part.tab.${k}`)}{#if count(k)}<span class="n">{count(k)}</span>{/if}
         </button>
       {/each}
@@ -476,7 +482,7 @@
       {#if tab === 'variants'}
         {#if d.varianten.length}
           <table class="data">
-            <thead><tr><th>{t('variant.name')}</th><th>{t('variant.manufacturer')}</th><th>{t('common.status')}</th><th class="num">{t('variant.stock')}</th><th class="num">{t('variant.available')}</th><th></th></tr></thead>
+            <thead><tr><th>{t('variant.name')}</th><th>{t('variant.manufacturer')}</th><th>{t('common.status')}</th><th class="num">{t('variant.stock')}</th><th class="num">{t('variant.available')}</th>{#if sheetCounts}<th class="num">{t('part.tab.datasheets')}</th>{/if}<th></th></tr></thead>
             <tbody>
               {#each d.varianten as v (v.id)}
                 {@const vf = varEdits.form[v.id]}
@@ -511,6 +517,7 @@
                   </select>{/if}</td>
                   <td class="num mono">{qty(v.menge)}{#if v.menge_min > 0}<div class="muted small">min {qty(v.menge_min)}</div>{/if}</td>
                   <td class="num mono">{qty(v.menge_verfuegbar)}</td>
+                  {#if sheetCounts}<td class="num">{#if v.datenblaetter != null}<button type="button" class="btn small quiet mono sheetn" class:none={!v.datenblaetter} onclick={() => showSheets(v)} title={t('variant.sheets_hint', { own: v.datenblaetter_eigen ?? 0, part: v.datenblaetter_bauteil ?? 0 })} aria-label={`${t('part.tab.datasheets')}: ${v.datenblaetter} – ${vlabel(v)}`}>{v.datenblaetter}</button>{/if}</td>{/if}
                   <td class="num rowbtns">
                     <button class="btn small quiet" onclick={() => stock('in', null, v)}>{t('storage.book_in')}</button>
                     <button class="btn small quiet" onclick={() => countVariant(v)} title={t('variant.count_hint')}>{t('storage.count')}</button>
@@ -523,7 +530,7 @@
                   </td>
                 </tr>
                 {#if cadOpen[v.id]}
-                  <tr class="cadrow"><td colspan="6"><CadVariant {cad} variantId={v.id} onsaved={() => { load(); onchange?.(); return loadCad(); }} /></td></tr>
+                  <tr class="cadrow"><td colspan={sheetCounts ? 7 : 6}><CadVariant {cad} variantId={v.id} onsaved={() => { load(); onchange?.(); return loadCad(); }} /></td></tr>
                 {/if}
               {/each}
             </tbody>
@@ -542,7 +549,7 @@
         </div>
 
       {:else if tab === 'datasheets'}
-        <Datasheets partId={id} rows={d.datenblaetter ?? []} variants={d.varianten} {vlabel} onchange={refresh} />
+        <Datasheets partId={id} rows={d.datenblaetter ?? []} variants={d.varianten} {vlabel} onchange={refresh} bind:variantFilter={sheetsFor} />
 
       {:else if tab === 'storage'}
         {#if d.lager.length}
@@ -717,6 +724,8 @@
   .tabs button.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--copper); }
   .n { margin-left: 6px; font-size: 0.8rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
   .tab { display: grid; gap: var(--s3); }
+  .sheetn { min-width: 2.2em; justify-content: center; }
+  .sheetn.none { opacity: .55; }
   .rowbtns { white-space: nowrap; }
   .big { font-size: 1.05rem; font-weight: 700; }
   tr.low td { background: var(--amber-tint); }
