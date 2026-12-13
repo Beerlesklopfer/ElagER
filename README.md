@@ -37,6 +37,8 @@ elager new-db Lager.sq3
 elager status
 ```
 
+`elager --help` und `elager-cli --help` (auch für jeden Befehl, z. B. `elager-cli library setup --help`) erscheinen wie die Handbuchseiten in der Sprache des Systems: Deutsch, Englisch, Französisch, Spanisch oder Portugiesisch, sonst Englisch. Maßgeblich ist die erste gesetzte Variable aus `LC_ALL`, `LC_MESSAGES`, `LANG` (`C`/`POSIX` = Englisch); ist keine gesetzt, unter Windows die Anzeigesprache des Benutzers, unter macOS die bevorzugte Sprache (`defaults read -g AppleLanguages`). Beispiel: `LANG=fr_FR.UTF-8 elager-cli --help`. Meldungen der Befehle selbst und clap-Fehlermeldungen bei falschem Aufruf bleiben wie bisher.
+
 Wichtige Optionen von `elager serve`:
 
 | Option | Bedeutung |
