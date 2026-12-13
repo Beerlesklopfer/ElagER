@@ -4,6 +4,15 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-13
+
+Dritte Veröffentlichung. Server und Arbeitsplatz sind jetzt getrennte Pakete: `elager` (Server) und neu `elager-cli` (Arbeitsplatz-Client ohne eigene Datenbank, mit Anmeldung wie kinit, Daemon und Link-Helfer „In KiCad öffnen“) für Linux, Windows und macOS. Eigene KiCad-Bibliotheken und Projekte liegen als Git-Repositories auf dem Server; elager-cli gleicht die Bibliothek automatisch ab, holt Projekte zum Bearbeiten in KiCad, sperrt sie und lädt sie danach wieder hoch. Dazu Datenblätter in der Datenbank mit Suche über SearXNG, Livebild der Kameras (auch in VS Code), QR-Codes aus dem Kamerabild, bearbeitbare Fachbezeichnungen und Projekt-Kopfzeile. Pakete: .deb, .rpm, tar.gz (Linux x86_64), Windows-Installer für Server und elager-cli, macOS-App für elager-cli; apt- und dnf-Paketquellen auf elager.bernau.family.
+
+### 2026-12-13 – Release 0.3.0 (PR `release/v0.3.0`)
+
+- Versionsstand 0.3.0 (Cargo.toml, frontend/package.json) statt der zwischenzeitlichen 0.2.1, Changelog-Abschnitt für die Veröffentlichung.
+- **Release-Workflow:** neuer Job „macOS (elager-cli, App-Bündel)“ auf `macos-latest` baut `elager-cli` und mit `packaging/macos/build-app.sh` das Paket `elager-cli-<Version>-macos-<Architektur>.tar.gz`/`.zip` (ElageR-Link.app, unsigniert); es kommt mit in das Release und in `SHA256SUMS`.
+
 ### 2026-12-13 – `elager-cli` unter Windows und macOS voll nutzbar (PR #138, `feat/cli-windows-macos`)
 
 - **Daemon-Verbindung:** Windows nutzt statt des Unix-Sockets eine Named Pipe `\\.\pipe\elager-cli-<Hash des Laufzeitordners>` (je Benutzer): nur der Benutzer selbst und SYSTEM dürfen sie öffnen (geschützte DACL), keine Verbindungen übers Netz, der Daemon legt die erste Instanz exklusiv an (eine schon vorhandene Pipe gleichen Namens wird abgelehnt), und der Client prüft vor dem Senden, dass der Prozess am anderen Ende demselben Benutzer gehört. Ein Daemon je Benutzer über `LockFileEx` auf `daemon.lock` (PID in `daemon.pid`). macOS nutzt den Unix-Socket wie Linux; ein Socket-Pfad über 103 Bytes (Linux 107) wird mit Hinweis abgelehnt.
