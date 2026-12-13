@@ -468,7 +468,7 @@
       const i = cellAt.findIndex((a) => a.page === page && x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h);
       if (i >= 0) input = side?.querySelector(`[data-nr="${CSS.escape(String(cells[i].nr))}"]`);
     } else {
-      input = side?.querySelector('input[type="text"]');
+      input = side?.querySelector('textarea.lines, input[type="text"]');
     }
     await tick();
     input?.focus();
@@ -514,6 +514,8 @@
       ? [['name', t('print.name')], ['subtitle', t('print.subtitle')], ['version', t('print.version')]]
       : kind === 'fach' ? [] : kind === 'kanban' ? [['title', t('kanban.part')]] : [['title', t('print.text')], ...(kind === 'kiste' ? [['subtitle', t('print.subtitle')]] : [])],
   );
+  // the main text of project and box labels can be broken into lines by hand
+  const multiline = (k) => (kind === 'projekt' && k === 'name') || (kind === 'kiste' && k === 'title');
   // the drawers picked by hand are kept for this box
   function pick(list) {
     picked = list;
@@ -554,7 +556,13 @@
       {#if previewError}<p class="small bad">{previewError}</p>{/if}
 
       {#each fields as [k, l] (k)}
-        <label>{l}<input type="text" bind:value={v[k]} /></label>
+        {#if multiline(k)}
+          <!-- Shift+Enter breaks the line by hand; Enter alone adds nothing -->
+          <label>{l}<textarea class="lines" rows={Math.max(1, String(v[k] ?? '').split('\n').length)} bind:value={v[k]} title={t('print.newline_hint')}
+            onkeydown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) e.preventDefault(); }}></textarea></label>
+        {:else}
+          <label>{l}<input type="text" bind:value={v[k]} /></label>
+        {/if}
       {/each}
       {#if kind === 'kanban'}
         {#each v.rows ?? [] as r, i (i)}
@@ -659,6 +667,8 @@
   .drawers li { display: grid; grid-template-columns: auto 2.2em minmax(0, 1fr); gap: var(--s2); align-items: center; }
   .drawers li.off .nr, .drawers li.off input[type='text'] { opacity: 0.45; }
   .nr { text-align: right; font-weight: 700; }
+  /* grows with soft-wrapped text too (field-sizing); rows is the fallback */
+  textarea.lines { resize: vertical; field-sizing: content; min-height: 2.2em; overflow: auto; }
   .preview { min-width: 0; }
   .empty { padding: var(--s5) var(--s3); border: 1px dashed var(--line, #ccc); border-radius: 6px; text-align: center; }
   .good { color: var(--green, #2e7d32); }
