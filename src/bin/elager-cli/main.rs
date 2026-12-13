@@ -62,6 +62,8 @@ use clap::{Parser, Subcommand};
 #[derive(Parser, Debug)]
 #[command(
     name = "elager-cli",
+    // help text wrapped at the terminal width, at most 80 columns
+    max_term_width = 80,
     version = buildinfo::long_static(),
     about = "ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für KiCad, Verwaltung des Servers",
     after_help = "Rückgabewerte: 0 in Ordnung, 1 Fehler, 2 Aufruf falsch, 3 nicht angemeldet oder Sitzung abgelaufen, \

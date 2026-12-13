@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-14 – Hilfetexte von `elager` und `elager-cli` umbrechen nach höchstens 80 Zeichen (PR `fix/cli-hilfe-umbruch`)
+
+- `--help` bricht jetzt an der Breite des Terminals um, höchstens nach 80 Zeichen (auch ohne Terminal, z. B. in einer Pipe), mit eingerückten Folgezeilen; vorher liefen lange Beschreibungen über die ganze Zeile. clap-Feature `wrap_help` (zieht `terminal_size` nach), `max_term_width = 80` – gilt für alle Unterbefehle.
+
 ### 2026-12-13 – Projektetikett mit QR-Code `EL-P<Projekt>` (PR `feat/projekt-qr`)
 
 - **QR-Code am Projektetikett:** Das Projektetikett trägt jetzt wie das Kistenetikett einen QR-Code vor dem Text, Inhalt `EL-P<Projekt-ID>` (bei einem älteren Versionsstand die ID des aktuellen Projekts). Der Druckdialog der Projektansicht schickt ihn immer mit; mit Code gilt wie beim Kistenetikett ein einfacher Rahmen bis an den Code, ohne Code bleibt der Doppelrahmen. Die Ausrichtung bleibt wie bisher (quer); „Text längs“ lässt sich im Dialog wählen. Zeilenumbrüche von Hand bleiben erhalten.
