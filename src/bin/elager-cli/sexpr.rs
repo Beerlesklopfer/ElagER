@@ -4,11 +4,12 @@
 //! library tables (`sym-lib-table`, `fp-lib-table`) need it.
 //!
 //! - **Reading** gives a tree of atoms (`name`, `7`, `${KICAD9_SYMBOL_DIR}/x`),
-//!   quoted strings (escapes `\"`, `\\`, `\n`, `\r`, `\t` decoded) and lists,
+//!   quoted strings (escapes decoded like KiCad's lexer: `\"`, `\\`, `\a`,
+//!   `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\xNN`, octal `\NNN`) and lists,
 //!   plus the byte positions of the top-level list's children and of its
-//!   closing parenthesis. Anything unbalanced, a second top-level form or an
-//!   unterminated string is an error: a file that is not understood is never
-//!   changed.
+//!   closing parenthesis. Anything unbalanced, a second top-level form, an
+//!   unterminated string or a `#` comment line (KiCad's tables have none) is an
+//!   error: a file that is not understood is never changed.
 //! - **Writing** emits KiCad's own layout for a lib-table entry
 //!   (`(lib (name "x")(type "KiCad")(uri "…")(options "")(descr "…"))`).
 //!
@@ -71,9 +72,14 @@ struct Reader<'a> {
     pos: usize,
 }
 
+/// Whitespace for KiCad's lexer: also the vertical tab.
+fn is_ws(b: u8) -> bool {
+    b.is_ascii_whitespace() || b == 0x0b
+}
+
 impl Reader<'_> {
     fn skip_ws(&mut self) {
-        while self.pos < self.b.len() && self.b[self.pos].is_ascii_whitespace() {
+        while self.pos < self.b.len() && is_ws(self.b[self.pos]) {
             self.pos += 1;
         }
     }
@@ -130,13 +136,32 @@ impl Reader<'_> {
                         }
                         Some(b'\\') => {
                             let c = *self.b.get(self.pos + 1).ok_or_else(|| anyhow::anyhow!("Zeichenkette nicht abgeschlossen"))?;
-                            out.push(match c {
-                                b'n' => b'\n',
-                                b'r' => b'\r',
-                                b't' => b'\t',
-                                other => other,
-                            });
                             self.pos += 2;
+                            let digits = |r: &mut Self, radix: u32, max: usize| -> Option<u8> {
+                                let start = r.pos;
+                                while r.pos < r.b.len() && r.pos - start < max && (r.b[r.pos] as char).is_digit(radix) {
+                                    r.pos += 1;
+                                }
+                                (r.pos > start).then(|| u32::from_str_radix(std::str::from_utf8(&r.b[start..r.pos]).unwrap_or("0"), radix).unwrap_or(0) as u8)
+                            };
+                            match c {
+                                b'a' => out.push(0x07),
+                                b'b' => out.push(0x08),
+                                b'f' => out.push(0x0c),
+                                b'n' => out.push(b'\n'),
+                                b'r' => out.push(b'\r'),
+                                b't' => out.push(b'\t'),
+                                b'v' => out.push(0x0b),
+                                b'x' => match digits(self, 16, 2) {
+                                    Some(v) => out.push(v),
+                                    None => out.push(b'x'),
+                                },
+                                b'0'..=b'7' => {
+                                    self.pos -= 1;
+                                    out.push(digits(self, 8, 3).unwrap_or(0));
+                                }
+                                other => out.push(other),
+                            }
                         }
                         Some(c) => {
                             out.push(*c);
@@ -146,9 +171,12 @@ impl Reader<'_> {
                 }
                 Ok(Sexp::Str(String::from_utf8(out).map_err(|_| anyhow::anyhow!("kein UTF-8"))?))
             }
+            Some(b'#') if self.pos == 0 || self.b[..self.pos].iter().rev().take_while(|c| **c != b'\n').all(|c| is_ws(*c)) => {
+                bail!("Kommentarzeile (#) in Zeile {} – wird nicht unterstützt", self.line())
+            }
             Some(_) => {
                 let start = self.pos;
-                while self.pos < self.b.len() && !self.b[self.pos].is_ascii_whitespace() && !matches!(self.b[self.pos], b'(' | b')' | b'"') {
+                while self.pos < self.b.len() && !is_ws(self.b[self.pos]) && !matches!(self.b[self.pos], b'(' | b')' | b'"') {
                     self.pos += 1;
                 }
                 Ok(Sexp::Atom(String::from_utf8(self.b[start..self.pos].to_vec()).map_err(|_| anyhow::anyhow!("kein UTF-8"))?))
@@ -278,15 +306,17 @@ pub fn insert_entries(text: &str, doc: &Doc, add: &[LibEntry]) -> String {
             }
         })
         .unwrap_or_else(|| "  ".to_string());
+    // the file's own line ending (CRLF tables from Windows stay CRLF)
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let before = text[..doc.close].trim_end_matches([' ', '\t', '\r', '\n']);
     let mut o = String::with_capacity(text.len() + add.len() * 160);
     o.push_str(before);
     for e in add {
-        o.push('\n');
+        o.push_str(nl);
         o.push_str(&indent);
         o.push_str(&emit(&e.to_sexp()));
     }
-    o.push('\n');
+    o.push_str(nl);
     o.push_str(&text[doc.close..]);
     o
 }
@@ -363,6 +393,11 @@ mod tests {
         assert!(out.starts_with("(sym_lib_table\n  (lib "), "{out}");
         // nothing to add: unchanged
         assert_eq!(insert_entries(KICAD9, &d, &[]), KICAD9);
+        // CRLF tables get CRLF lines
+        let crlf = KICAD9.replace('\n', "\r\n");
+        let out = insert_entries(&crlf, &parse(&crlf).unwrap(), std::slice::from_ref(&e));
+        assert!(out.contains("\r\n  (lib (name \"ElageR_Eigen\")") && out.ends_with("\r\n)\r\n"), "{out:?}");
+        assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
     }
 
     #[test]
@@ -370,6 +405,12 @@ mod tests {
         for bad in ["", "sym_lib_table", "(sym_lib_table", "(a))", "(a) (b)", "(a \"offen)", "(a \"x\\", ")("] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+        // a comment line is refused; a # inside an atom or string is fine
+        assert!(parse("(t\n  # Kommentar\n  (lib (name x)))").is_err());
+        assert!(parse("(t (lib (name a#b)(descr \"# nein\")))").is_ok());
+        // escapes as KiCad's lexer reads them; a vertical tab is whitespace
+        let d = parse("(t\u{0b}(x \"\\x41\\101\\a\\q\\x\"))").unwrap();
+        assert_eq!(d.root.items()[1].items()[1], Sexp::Str("AA\u{7}qx".into()));
         // a BOM is tolerated, the offsets still point into the original text
         let t = "\u{feff}(t (lib (name x)))";
         let d = parse(t).unwrap();

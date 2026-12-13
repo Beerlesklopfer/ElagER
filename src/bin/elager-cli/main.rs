@@ -161,6 +161,10 @@ pub enum LibraryCmd {
         /// KiCad-Version der Einstellungen (z. B. 9.0); sonst von kicad-cli oder der neueste Ordner.
         #[arg(long, value_name = "X.Y")]
         kicad_version: Option<String>,
+        /// Bestätigt, dass kein KiCad-Programm läuft – nur nötig, wo elager-cli die Prozesse
+        /// nicht auflisten kann.
+        #[arg(long, requires = "apply")]
+        kicad_closed: bool,
     },
 }
 
@@ -261,9 +265,10 @@ mod tests {
         assert!(matches!(parse(&["status"]).unwrap().cmd, Cmd::Status));
         assert!(matches!(parse(&["open-url", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { .. }));
         assert!(matches!(parse(&["library", "import", "/x"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Import { .. } }));
-        assert!(matches!(parse(&["library", "setup"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, dry_run: false, kicad_version: None } }));
+        assert!(matches!(parse(&["library", "setup"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, dry_run: false, kicad_version: None, kicad_closed: false } }));
         assert!(matches!(parse(&["library", "setup", "--apply", "--kicad-version", "9.0"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: true, .. } }));
         assert!(parse(&["library", "setup", "--apply", "--dry-run"]).is_err());
+        assert!(parse(&["library", "setup", "--kicad-closed"]).is_err());
         assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
         assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
         assert!(parse(&["projects", "push", "x"]).is_err());

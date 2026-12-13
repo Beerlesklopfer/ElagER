@@ -56,8 +56,21 @@ pub fn major_minor(text: &str) -> Option<String> {
     })
 }
 
-/// The version of the installed KiCad, asked from `kicad-cli version`.
+/// The version of the installed KiCad, asked from `kicad-cli version`; the
+/// answer is kept for an hour (the daemon asks after every pull from the server).
 fn installed_version() -> Option<String> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(3600) {
+            return v.clone();
+        }
+    }
+    let v = ask_kicad_cli();
+    *CACHE.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+fn ask_kicad_cli() -> Option<String> {
     for p in crate::kicadprog::candidates(crate::kicadprog::Tool::Cli) {
         let mut c = std::process::Command::new(&p.prog);
         c.args(&p.pre).arg("version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -176,6 +189,24 @@ impl Plan {
     }
 }
 
+/// Why a library cannot be registered under its nickname (KiCad splits a
+/// library id at `:` and expands `${…}`), None when it can.
+pub fn unfit_name(nick: &str, rel: &str) -> Option<&'static str> {
+    if nick.trim() != nick {
+        return Some("Leerzeichen am Anfang oder Ende");
+    }
+    if nick.contains(':') {
+        return Some("Doppelpunkt im Namen");
+    }
+    if nick.chars().any(|c| c.is_control() || matches!(c, '"' | '\\' | '$' | '/')) {
+        return Some("Steuerzeichen, \", \\, $ oder / im Namen");
+    }
+    if rel.contains("${") || rel.chars().any(|c| c.is_control()) {
+        return Some("${ oder Steuerzeichen im Pfad");
+    }
+    None
+}
+
 fn plan_table(file: PathBuf, libs: &[(String, String)], kind: &str) -> Result<TablePlan> {
     let mut tp = TablePlan { file, ..Default::default() };
     let existing = match std::fs::read(&tp.file) {
@@ -193,6 +224,10 @@ fn plan_table(file: PathBuf, libs: &[(String, String)], kind: &str) -> Result<Ta
     };
     let mut seen = std::collections::HashSet::new();
     for (nick, rel) in libs {
+        if let Some(why) = unfit_name(nick, rel) {
+            tp.clashes.push(format!("{rel}: {why} – übersprungen (Datei umbenennen)"));
+            continue;
+        }
         let uri = format!("${{{VAR}}}/{rel}");
         if !seen.insert(nick.clone()) {
             tp.clashes.push(format!("{nick}: zweimal in der Bibliothek ({rel} übersprungen)"));
@@ -209,6 +244,9 @@ fn plan_table(file: PathBuf, libs: &[(String, String)], kind: &str) -> Result<Ta
 
 /// Works out the changes for KiCad in `config_dir` and the clone `lib`.
 pub fn plan(config_dir: &Path, kicad: &str, lib: &Path) -> Result<Plan> {
+    if !lib.is_absolute() {
+        bail!("Der Bibliotheksordner {} ist kein absoluter Pfad – [Bibliothek] Ordner mit vollem Pfad (oder ~/…) angeben", lib.display());
+    }
     let common = config_dir.join("kicad_common.json");
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&common).map_err(|e| anyhow!("{}: {e}", common.display()))?)
         .map_err(|e| anyhow!("{} ist kein gültiges JSON ({e}) – nicht angefasst", common.display()))?;
@@ -264,7 +302,11 @@ pub fn describe(p: &Plan) -> String {
     o
 }
 
-/// `<file>.elager-backup-<time>` next to the file (a number appended when taken).
+/// Backups kept per file (older ones are removed).
+pub const KEEP_BACKUPS: usize = 5;
+
+/// `<file>.elager-backup-<time>` next to the file (a number appended when
+/// taken); only the newest [`KEEP_BACKUPS`] stay.
 fn backup(file: &Path) -> Result<PathBuf> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -275,6 +317,21 @@ fn backup(file: &Path) -> Result<PathBuf> {
         to = file.with_file_name(format!("{name}.elager-backup-{ts}-{n}"));
     }
     std::fs::copy(file, &to).map_err(|e| anyhow!("Sicherung {} nicht anlegbar: {e}", to.display()))?;
+    let prefix = format!("{name}.elager-backup-");
+    let mut old: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(file.parent().unwrap_or(Path::new(".")))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        .collect();
+    // newest first: modification time, then name (same second)
+    old.sort_by(|a, b| b.cmp(a));
+    for (_, p) in old.into_iter().skip(KEEP_BACKUPS) {
+        if p != to {
+            let _ = std::fs::remove_file(p);
+        }
+    }
     Ok(to)
 }
 
@@ -306,10 +363,16 @@ fn write_atomic(file: &Path, content: &[u8]) -> Result<()> {
 }
 
 /// Carries out `p`: backups first, then each file atomically. Returns the
-/// backups made.
-pub fn apply(p: &Plan) -> Result<Vec<PathBuf>> {
-    if crate::projsync::kicad_running() {
-        bail!("KiCad läuft – es schreibt diese Dateien beim Schließen neu und würde die Änderung überschreiben. Erst alle KiCad-Fenster schließen, dann erneut");
+/// backups made. A file that is a symlink (dotfile managers) is changed at
+/// its target: backup, temporary file and rename in the target's folder, the
+/// link stays. `kicad_closed`: the user says KiCad is closed – only needed
+/// where the processes cannot be listed.
+pub fn apply(p: &Plan, kicad_closed: bool) -> Result<Vec<PathBuf>> {
+    match crate::projsync::kicad_running_checked() {
+        Some(true) => bail!("KiCad läuft – es schreibt diese Dateien beim Schließen neu und würde die Änderung überschreiben. Erst alle KiCad-Fenster schließen, dann erneut"),
+        Some(false) => {}
+        None if kicad_closed => {}
+        None => bail!("Ob KiCad läuft, lässt sich hier nicht feststellen – alle KiCad-Programme schließen und mit --kicad-closed bestätigen"),
     }
     let mut backups = Vec::new();
     // everything prepared before the first write: a table that cannot be read stops all
@@ -350,6 +413,11 @@ pub fn apply(p: &Plan) -> Result<Vec<PathBuf>> {
         }
         writes.push((t.file.clone(), out.into_bytes()));
     }
+    // through symlinks to the real files
+    let writes: Vec<(PathBuf, Vec<u8>)> = writes
+        .into_iter()
+        .map(|(f, c)| Ok((std::fs::canonicalize(&f).map_err(|e| anyhow!("{}: {e}", f.display()))?, c)))
+        .collect::<Result<_>>()?;
     for (f, _) in &writes {
         backups.push(backup(f)?);
     }
@@ -389,6 +457,10 @@ mod tests {
         assert_eq!(major_minor("9.99.0-123-gabc").as_deref(), Some("9.99"));
         assert_eq!(major_minor("kaputt"), None);
         let d = tempfile::tempdir().unwrap();
+        assert_eq!(unfit_name("Eigen", "sym/Eigen.kicad_sym"), None);
+        for (n, r) in [("A:B", "A:B.kicad_sym"), (" A", " A.kicad_sym"), ("A ", "A .kicad_sym"), ("$X", "$X.kicad_sym"), ("A\"B", "x"), ("A\\B", "x"), ("A\tB", "x"), ("A", "${HOME}/A.kicad_sym")] {
+            assert!(unfit_name(n, r).is_some(), "{n:?} {r:?}");
+        }
         for v in ["7.0", "9.0", "10.0", "8.0", "nix", "colors"] {
             std::fs::create_dir_all(d.path().join(v)).unwrap();
         }

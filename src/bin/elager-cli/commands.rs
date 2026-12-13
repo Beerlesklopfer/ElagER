@@ -31,7 +31,7 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
             LibraryCmd::Clone => library_clone(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Sync => library_sync(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Import { ordner } => library_import(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings, &ordner).await,
-            LibraryCmd::Setup { apply, kicad_version, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref()).await,
+            LibraryCmd::Setup { apply, kicad_version, kicad_closed, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref(), kicad_closed).await,
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
@@ -458,7 +458,7 @@ async fn print_unregistered(dir: &std::path::Path) {
 }
 
 /// `elager-cli library setup [--dry-run|--apply]`
-async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version: Option<&str>) -> Result<()> {
+async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version: Option<&str>, kicad_closed: bool) -> Result<()> {
     let lib = settings.library(paths);
     if !lib.join(".git").is_dir() {
         bail!("{} ist noch kein Klon der Bibliothek – zuerst: elager-cli library clone", lib.display());
@@ -485,7 +485,7 @@ async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version:
         }
         return Ok(());
     }
-    let backups = tokio::task::spawn_blocking(move || crate::kicadsetup::apply(&plan)).await??;
+    let backups = tokio::task::spawn_blocking(move || crate::kicadsetup::apply(&plan, kicad_closed)).await??;
     for b in &backups {
         println!("Sicherung: {}", b.display());
     }
@@ -639,6 +639,19 @@ async fn projects_status(paths: &Paths) -> Result<()> {
             }
             println!("       Ordner: {}", dir.display());
             recover(&dir);
+            continue;
+        }
+        if crate::projsync::is_readonly_rescued(&dir) {
+            match &m {
+                Some(m) => println!("#{:<5} {}  –  nur lesen, aufbewahrt: neue Dateien in der Kopie", m.project, m.name),
+                None => println!("?      aufbewahrte Nur-lesen-Kopie ohne Zustand"),
+            }
+            if let Some(e) = m.as_ref().and_then(|m| m.error.as_ref()) {
+                println!("       {e}");
+            }
+            println!("       Ordner: {}", dir.display());
+            println!("       Neue Dateien:  git -C '{}' status --ignored", dir.display());
+            println!("       Die Dateien bei Bedarf herauskopieren, danach den Ordner löschen; er wird nie hochgeladen oder automatisch gelöscht.");
             continue;
         }
         if let Some(m) = m.as_ref().filter(|m| m.readonly) {

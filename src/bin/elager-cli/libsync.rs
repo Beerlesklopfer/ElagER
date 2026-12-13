@@ -13,7 +13,9 @@
 //!   be set up (inotify limit, a file system without notifications) or
 //!   `[Bibliothek] Beobachtung=Abfrage` says so, it computes the fingerprint
 //!   every couple of seconds instead; the log and `library status` name the
-//!   mode. After
+//!   mode. With events it still looks every `[Bibliothek] Nachsehen` seconds
+//!   (default 60): events lost on network homes, or saves made while a sync
+//!   ran, are found that way and then follow the quiet time as usual. After
 //!   `[Bibliothek] Ruhezeit` seconds without a further change it commits
 //!   (author = ElageR user, `<user>@<workstation>`, message
 //!   "Bibliothek: <files> (<user>@<workstation>)"), fetches, rebases its own
@@ -402,6 +404,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
     let mut watcher: Option<crate::watch::DirWatcher> = None;
     // an event arrived since the last look (or there was no look yet)
     let mut event_seen = true;
+    // last look at the clone (with events: a safety look every `Nachsehen` s)
+    let mut last_look = Instant::now();
     loop {
         let settings = Settings::load(&paths);
         let dir = settings.library(&paths);
@@ -501,8 +505,12 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
             }
             let by_events = watcher.as_ref().is_some_and(|w| w.events());
             // with events the folder is only looked at after one (or on the first round)
-            let look = !by_events || event_seen || last_fp.as_ref().is_none_or(|(pd, _)| *pd != dir);
+            let safety = settings.library_safety();
+            let look = !by_events || event_seen || last_look.elapsed() >= safety || last_fp.as_ref().is_none_or(|(pd, _)| *pd != dir);
             event_seen = false;
+            if look {
+                last_look = Instant::now();
+            }
             let fp = if look {
                 let d = dir.clone();
                 let Ok(fp) = tokio::task::spawn_blocking(move || fingerprint(&d)).await else { break 'round };
@@ -583,7 +591,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
             Some(w) => {
                 // until an event, the end of the quiet time or the next fetch; at
                 // the latest after a few seconds (session, settings, conflict note)
-                let mut next = Duration::from_secs(5);
+                let mut next = Duration::from_secs(5).min(settings.library_safety().saturating_sub(last_look.elapsed()));
                 if let Some(t) = changed_at {
                     next = next.min(quiet.saturating_sub(t.elapsed()));
                 }
