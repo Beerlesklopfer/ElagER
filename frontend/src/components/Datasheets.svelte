@@ -22,7 +22,16 @@
   let owner = $state('');
   $effect(() => { partId; owner = ''; });
   // a new entry goes to the variant shown
-  $effect(() => { const f = variantFilter; owner = f == null ? '' : String(f); });
+  $effect(() => { const f = variantFilter; if (f != null) owner = String(f); });
+  // the filtered variant is gone (deleted, moved): show all, new entries go to the part
+  $effect(() => {
+    if (variantFilter != null && !variants.some((v) => v.id === variantFilter)) { variantFilter = null; owner = ''; }
+  });
+  // saved for another owner than the filtered variant: show all, so the new entry is visible
+  function saved(o) {
+    if (variantFilter != null && o !== String(variantFilter)) variantFilter = null;
+    onchange?.();
+  }
   const ownerOpts = $derived([{ value: '', label: t('datasheets.all_variants') }, ...variants.map((v) => ({ value: String(v.id), label: vlabel(v) }))]);
   const ownerQuery = (o) => (o ? { variant_id: Number(o) } : { part_id: partId });
   const forText = (r) => {
@@ -42,9 +51,10 @@
     if (!f || uploading) return;
     uploading = true;
     try {
-      await api.upload(`/datasheets/file${qs({ ...ownerQuery(owner), name: f.name })}`, f);
+      const o = owner;
+      await api.upload(`/datasheets/file${qs({ ...ownerQuery(o), name: f.name })}`, f);
       toast(t('datasheets.stored', { name: f.name }));
-      onchange?.();
+      saved(o);
     } catch (err) { fail(err); } finally { uploading = false; }
   }
 
@@ -86,7 +96,7 @@
         // the server downloads the file and stores it; the address stays as its source
         const r = await api.post('/datasheets/fetch', body);
         toast(t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }));
-        onchange?.();
+        saved(v.owner ?? '');
         return;
       } catch (e) {
         failedUrl = url;
@@ -98,7 +108,7 @@
     try {
       await api.post('/datasheets/link', body);
       toast(t('common.saved'));
-      onchange?.();
+      saved(v.owner ?? '');
     } catch (e) { linkError = e.message; throw e; }
   }
 
@@ -124,9 +134,10 @@
     if (fetching) return;
     fetching = h.url; searchError = null;
     try {
-      const r = await api.post('/datasheets/fetch', { ...ownerQuery(owner), url: h.url });
+      const o = owner;
+      const r = await api.post('/datasheets/fetch', { ...ownerQuery(o), url: h.url });
       toast(t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }));
-      onchange?.();
+      saved(o);
     } catch (e) { searchError = e.message; } finally { fetching = null; }
   }
 

@@ -427,7 +427,7 @@
                 {#if r.art !== 'datei'}<span class="muted">({t('datasheets.link')})</span>{/if}
               {/each}
               {#if sheets.length > SHEETS_SHOWN}
-                <button type="button" class="btn small quiet" onclick={() => (tab = 'datasheets')} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>
+                <button type="button" class="btn small quiet" onclick={() => { tab = 'datasheets'; sheetsFor = null; }} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>
               {/if}
             </span>
           {:else}

@@ -7,10 +7,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 ### 2026-12-13 – Bauteilfenster: Anzahl der Datenblätter je Variante (PR `feat/datenblatt-anzahl-variante`)
 
 - **Reiter „Varianten“:** neue Spalte „Datenblätter“ mit der Anzahl, die für die Variante gilt – eigene plus die des Bauteils (für alle Varianten). Der Tooltip nennt die Aufteilung („1 eigene, 1 vom Bauteil“); eine 0 steht gedämpft da, damit fehlende Datenblätter auffallen.
-- **Klick auf die Zahl** öffnet den Reiter „Datenblätter“ gefiltert auf diese Variante (ihre Einträge und die des Bauteils), mit „Alle anzeigen (n)“ zum Aufheben; „Für“ beim Hochladen/Speichern steht dann auf dieser Variante. Ein Wechsel des Reiters oder des Bauteils hebt den Filter auf.
+- **Klick auf die Zahl** öffnet den Reiter „Datenblätter“ gefiltert auf diese Variante (ihre Einträge und die des Bauteils), mit „Alle anzeigen (n)“ zum Aufheben; „Für“ beim Hochladen/Speichern steht dann auf dieser Variante. Ein Wechsel des Reiters oder des Bauteils, „+n“ in der Kopfzeile, ein neues Datenblatt für einen anderen Eintrag als die gefilterte Variante oder eine inzwischen gelöschte Variante heben den Filter auf (dann geht „Für“ zurück auf das Bauteil).
 - **Server:** Das Teiledetail (`GET /api/parts/{id}`, MCP `get_part`) liefert je Variante `datenblaetter` (gesamt), `datenblaetter_eigen` und `datenblaetter_bauteil`, gezählt aus der ohnehin geladenen Datenblatt-Liste – keine zusätzliche Abfrage. Ohne die Tabelle `elager_datenblatt` (EleLa ohne ElageR-Erweiterung) fehlen die Felder, die Spalte wird nicht gezeigt, kein Fehler.
 - **Teileliste unverändert:** Sie zeigt Bauteile, keine Varianten; eine Zählung dort ist bewusst weggelassen.
-- Neuer Test `counts_per_variant_in_part_detail` (0 ohne Einträge, eigene + Bauteil, JSON wie bei `get_part`, ohne Tabelle keine Felder).
+- Neuer Test `counts_per_variant_in_part_detail` (0 ohne Einträge, eigene + Bauteil, JSON wie bei `get_part`, Einträge gelöschter Varianten oder mit fremder IDGUID zählen nicht, ohne Tabelle keine Felder).
 
 ### 2026-12-13 – Bauteilfenster: Datenblätter in der Kopfzeile, „Hochladen“ und URLs speichern in die Datenbank (PR `fix/datenblatt-kopfzeile`)
 

@@ -1093,6 +1093,19 @@ pub(crate) mod tests {
         let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
         assert_eq!(counts(&d, v1), (Some(2), Some(1), Some(3)));
         assert_eq!(counts(&d, v2), (Some(0), Some(1), Some(1)));
+        // stale entries are not counted: one whose variant was deleted by plain SQL
+        // (as EleLa does) and one whose owner's GUID differs (ID handed out again)
+        let mut tx = db.begin("test").await.unwrap();
+        let v3 = crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => b, "bezeichnung" => "TSSOP-8", "smd" => 1, "status" => 0}).await.unwrap();
+        tx.commit().await.unwrap();
+        add_link(&db, &actor, Owner::Variant(v3), "https://example.com/tssop8.pdf", None, None).await.unwrap();
+        db.execute_raw(&format!("DELETE FROM bauteilvariante WHERE ID = {v3}")).await.unwrap();
+        let stale = add_link(&db, &actor, Owner::Variant(v2), "https://example.com/so8.pdf", None, None).await.unwrap();
+        db.execute_raw(&format!("UPDATE {TABLE} SET Variante_GUID = '{{OTHER}}' WHERE ID = {stale}")).await.unwrap();
+        let d = crate::domain::parts::part_detail(&db, b).await.unwrap();
+        assert!(d.varianten.iter().all(|r| r.int("id") != Some(v3)));
+        assert_eq!(counts(&d, v1), (Some(2), Some(1), Some(3)));
+        assert_eq!(counts(&d, v2), (Some(0), Some(1), Some(1)));
         // MCP get_part serialises the same rows
         let j = serde_json::to_value(&d).unwrap();
         let v = j["varianten"].as_array().unwrap().iter().find(|x| x["id"] == v2).unwrap();
