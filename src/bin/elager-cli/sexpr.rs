@@ -1,0 +1,378 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A small reader and writer for KiCad's S-expression files, as far as the
+//! library tables (`sym-lib-table`, `fp-lib-table`) need it.
+//!
+//! - **Reading** gives a tree of atoms (`name`, `7`, `${KICAD9_SYMBOL_DIR}/x`),
+//!   quoted strings (escapes `\"`, `\\`, `\n`, `\r`, `\t` decoded) and lists,
+//!   plus the byte positions of the top-level list's children and of its
+//!   closing parenthesis. Anything unbalanced, a second top-level form or an
+//!   unterminated string is an error: a file that is not understood is never
+//!   changed.
+//! - **Writing** emits KiCad's own layout for a lib-table entry
+//!   (`(lib (name "x")(type "KiCad")(uri "…")(options "")(descr "…"))`).
+//!
+//! Changing a table never re-emits the whole file: new entries are inserted
+//! before the closing parenthesis of the top-level list (found by the reader),
+//! so every byte the user or KiCad wrote stays as it was.
+
+use anyhow::{bail, Result};
+
+/// One node of an S-expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sexp {
+    /// an unquoted token
+    Atom(String),
+    /// a quoted string (decoded)
+    Str(String),
+    List(Vec<Sexp>),
+}
+
+impl Sexp {
+    /// The text of an atom or string.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Sexp::Atom(s) | Sexp::Str(s) => Some(s),
+            Sexp::List(_) => None,
+        }
+    }
+    /// The children of a list (empty for atoms).
+    pub fn items(&self) -> &[Sexp] {
+        match self {
+            Sexp::List(v) => v,
+            _ => &[],
+        }
+    }
+    /// The head atom of a list: `lib` for `(lib …)`.
+    pub fn head(&self) -> Option<&str> {
+        self.items().first().and_then(|h| match h {
+            Sexp::Atom(s) => Some(s.as_str()),
+            _ => None,
+        })
+    }
+    /// The value of the field `(key value)` among the children of this list.
+    pub fn field(&self, key: &str) -> Option<&str> {
+        self.items().iter().find(|c| c.head() == Some(key)).and_then(|c| c.items().get(1)).and_then(Sexp::text)
+    }
+}
+
+/// The top-level form of a file and where its parts are.
+#[derive(Debug, Clone)]
+pub struct Doc {
+    pub root: Sexp,
+    /// byte offset of each child of the top-level list (after its head)
+    pub child_starts: Vec<usize>,
+    /// byte offset of the top-level list's closing `)`
+    pub close: usize,
+}
+
+struct Reader<'a> {
+    b: &'a [u8],
+    pos: usize,
+}
+
+impl Reader<'_> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.b.len() && self.b[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn line(&self) -> usize {
+        self.b[..self.pos.min(self.b.len())].iter().filter(|c| **c == b'\n').count() + 1
+    }
+
+    /// One node at the current position; `starts` collects the offsets of the
+    /// children when this is the top-level list.
+    fn node(&mut self, depth: usize, mut starts: Option<&mut Vec<usize>>, close: &mut usize) -> Result<Sexp> {
+        if depth > 256 {
+            bail!("zu tief verschachtelt (Zeile {})", self.line());
+        }
+        self.skip_ws();
+        match self.b.get(self.pos) {
+            None => bail!("unerwartetes Dateiende"),
+            Some(b'(') => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                loop {
+                    self.skip_ws();
+                    match self.b.get(self.pos) {
+                        None => bail!("Klammer nicht geschlossen (Datei endet vorher)"),
+                        Some(b')') => {
+                            if starts.is_some() {
+                                *close = self.pos;
+                            }
+                            self.pos += 1;
+                            return Ok(Sexp::List(items));
+                        }
+                        Some(_) => {
+                            if let Some(s) = starts.as_deref_mut() {
+                                if !items.is_empty() {
+                                    s.push(self.pos);
+                                }
+                            }
+                            let mut ignored = 0;
+                            items.push(self.node(depth + 1, None, &mut ignored)?);
+                        }
+                    }
+                }
+            }
+            Some(b')') => bail!("überzählige schließende Klammer (Zeile {})", self.line()),
+            Some(b'"') => {
+                self.pos += 1;
+                let mut out = Vec::new();
+                loop {
+                    match self.b.get(self.pos) {
+                        None => bail!("Zeichenkette nicht abgeschlossen"),
+                        Some(b'"') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        Some(b'\\') => {
+                            let c = *self.b.get(self.pos + 1).ok_or_else(|| anyhow::anyhow!("Zeichenkette nicht abgeschlossen"))?;
+                            out.push(match c {
+                                b'n' => b'\n',
+                                b'r' => b'\r',
+                                b't' => b'\t',
+                                other => other,
+                            });
+                            self.pos += 2;
+                        }
+                        Some(c) => {
+                            out.push(*c);
+                            self.pos += 1;
+                        }
+                    }
+                }
+                Ok(Sexp::Str(String::from_utf8(out).map_err(|_| anyhow::anyhow!("kein UTF-8"))?))
+            }
+            Some(_) => {
+                let start = self.pos;
+                while self.pos < self.b.len() && !self.b[self.pos].is_ascii_whitespace() && !matches!(self.b[self.pos], b'(' | b')' | b'"') {
+                    self.pos += 1;
+                }
+                Ok(Sexp::Atom(String::from_utf8(self.b[start..self.pos].to_vec()).map_err(|_| anyhow::anyhow!("kein UTF-8"))?))
+            }
+        }
+    }
+}
+
+/// Reads a file with exactly one top-level list.
+pub fn parse(text: &str) -> Result<Doc> {
+    let mut r = Reader { b: text.trim_start_matches('\u{feff}').as_bytes(), pos: 0 };
+    let bom = text.len() - text.trim_start_matches('\u{feff}').len();
+    r.skip_ws();
+    if r.b.get(r.pos) != Some(&b'(') {
+        bail!("Datei beginnt nicht mit einer Liste");
+    }
+    let mut starts = Vec::new();
+    let mut close = 0;
+    let root = r.node(0, Some(&mut starts), &mut close)?;
+    r.skip_ws();
+    if r.pos != r.b.len() {
+        bail!("Text nach dem Ende der Liste (Zeile {})", r.line());
+    }
+    Ok(Doc { root, child_starts: starts.into_iter().map(|s| s + bom).collect(), close: close + bom })
+}
+
+/// Whether `s` can be written without quotes.
+fn plain(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_graphic() && !matches!(b, b'(' | b')' | b'"' | b'\\'))
+}
+
+/// A quoted string with KiCad's escapes.
+pub fn quote(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    o.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// One node in KiCad's compact layout: children separated by a space, but
+/// a list directly after a list without one (`(name "x")(type "KiCad")`).
+pub fn emit(n: &Sexp) -> String {
+    match n {
+        Sexp::Atom(s) if plain(s) => s.clone(),
+        Sexp::Atom(s) | Sexp::Str(s) => quote(s),
+        Sexp::List(items) => {
+            let mut o = String::from("(");
+            for (i, c) in items.iter().enumerate() {
+                if i > 0 && !(matches!(c, Sexp::List(_)) && matches!(items[i - 1], Sexp::List(_))) {
+                    o.push(' ');
+                }
+                o.push_str(&emit(c));
+            }
+            o.push(')');
+            o
+        }
+    }
+}
+
+/// A whole document: the head line, then every child on its own line,
+/// indented by two spaces (the layout of KiCad's tables).
+/// (Used by the round-trip tests; changes to a table only insert lines.)
+#[allow(dead_code)]
+pub fn emit_doc(root: &Sexp) -> String {
+    let items = root.items();
+    let mut o = String::from("(");
+    if let Some(h) = items.first() {
+        o.push_str(&emit(h));
+    }
+    for c in items.iter().skip(1) {
+        o.push_str("\n  ");
+        o.push_str(&emit(c));
+    }
+    o.push_str("\n)\n");
+    o
+}
+
+/// One entry of a library table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibEntry {
+    pub name: String,
+    pub uri: String,
+    pub kind: String,
+    pub descr: String,
+}
+
+impl LibEntry {
+    pub fn to_sexp(&self) -> Sexp {
+        let f = |k: &str, v: &str| Sexp::List(vec![Sexp::Atom(k.into()), Sexp::Str(v.into())]);
+        Sexp::List(vec![Sexp::Atom("lib".into()), f("name", &self.name), f("type", &self.kind), f("uri", &self.uri), f("options", ""), f("descr", &self.descr)])
+    }
+}
+
+/// The `(lib …)` entries of a table: (nickname, URI).
+pub fn lib_entries(doc: &Doc) -> Vec<(String, String)> {
+    doc.root.items().iter().filter(|c| c.head() == Some("lib")).filter_map(|c| Some((c.field("name")?.to_string(), c.field("uri").unwrap_or("").to_string()))).collect()
+}
+
+/// `text` (a table read into `doc`) with `add` inserted before the closing
+/// parenthesis of the top-level list, each on its own line, indented like the
+/// last existing entry (two spaces when there is none). Everything else stays
+/// byte for byte.
+pub fn insert_entries(text: &str, doc: &Doc, add: &[LibEntry]) -> String {
+    if add.is_empty() {
+        return text.to_string();
+    }
+    let indent = doc
+        .child_starts
+        .last()
+        .map(|&s| {
+            let line_start = text[..s].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let ws = &text[line_start..s];
+            if !ws.is_empty() && ws.chars().all(|c| c == ' ' || c == '\t') {
+                ws.to_string()
+            } else {
+                "  ".to_string()
+            }
+        })
+        .unwrap_or_else(|| "  ".to_string());
+    let before = text[..doc.close].trim_end_matches([' ', '\t', '\r', '\n']);
+    let mut o = String::with_capacity(text.len() + add.len() * 160);
+    o.push_str(before);
+    for e in add {
+        o.push('\n');
+        o.push_str(&indent);
+        o.push_str(&emit(&e.to_sexp()));
+    }
+    o.push('\n');
+    o.push_str(&text[doc.close..]);
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sym-lib-table as KiCad 8/9 writes it.
+    const KICAD9: &str = r#"(sym_lib_table
+  (version 7)
+  (lib (name "4xxx")(type "KiCad")(uri "${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym")(options "")(descr "4xxx series symbols"))
+  (lib (name "Audio")(type "KiCad")(uri "${KICAD9_SYMBOL_DIR}/Audio.kicad_sym")(options "")(descr "Audio related symbols"))
+  (lib (name "Mein \"Zeug\"")(type "KiCad")(uri "/home/a/My Libs/x.kicad_sym")(options "")(descr "C:\\Pfad\nzwei"))
+)
+"#;
+
+    /// The older unquoted style of KiCad 5/6, with a fp table's `(version …)` missing.
+    const KICAD5: &str = "(fp_lib_table\n\t(lib (name Audio_Module)(type KiCad)(uri ${KISYSMOD}/Audio_Module.pretty)(options \"\")(descr \"Audio Module footprints\"))\n\t(lib (name Battery)(type KiCad)(uri ${KISYSMOD}/Battery.pretty)(options \"\")(descr \"\"))\n)\n";
+
+    #[test]
+    fn reads_real_tables() {
+        let d = parse(KICAD9).unwrap();
+        assert_eq!(d.root.head(), Some("sym_lib_table"));
+        let e = lib_entries(&d);
+        assert_eq!(e.len(), 3);
+        assert_eq!(e[0], ("4xxx".to_string(), "${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym".to_string()));
+        assert_eq!(e[2].0, "Mein \"Zeug\"");
+        assert_eq!(d.root.items()[4].field("descr"), Some("C:\\Pfad\nzwei"));
+        assert_eq!(&KICAD9[d.close..], ")\n");
+        assert_eq!(d.child_starts.len(), 4);
+        assert!(KICAD9[d.child_starts[0]..].starts_with("(version 7)"));
+        let d = parse(KICAD5).unwrap();
+        assert_eq!(lib_entries(&d)[1], ("Battery".to_string(), "${KISYSMOD}/Battery.pretty".to_string()));
+    }
+
+    #[test]
+    fn round_trip() {
+        for t in [KICAD9, KICAD5, "(sym_lib_table)", "(sym_lib_table\n  (version 7)\n)\n"] {
+            let d = parse(t).unwrap();
+            // emitted and read again: the same tree
+            let again = parse(&emit_doc(&d.root)).unwrap();
+            assert_eq!(again.root, d.root, "{t}");
+            let one = parse(&emit(&d.root)).unwrap();
+            assert_eq!(one.root, d.root, "{t}");
+        }
+        // KiCad's own layout of an entry comes out exactly
+        let line = "(lib (name \"4xxx\")(type \"KiCad\")(uri \"${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym\")(options \"\")(descr \"4xxx series symbols\"))";
+        let d = parse(&format!("(t\n  {line}\n)")).unwrap();
+        assert_eq!(emit(&d.root.items()[1]), line);
+        // escapes both ways
+        let s = Sexp::Str("a\"b\\c\nd\te".into());
+        assert_eq!(parse(&format!("(x {})", emit(&s))).unwrap().root.items()[1], s);
+    }
+
+    #[test]
+    fn inserting_keeps_everything_else() {
+        let d = parse(KICAD9).unwrap();
+        let e = LibEntry { name: "ElageR_Eigen".into(), uri: "${ELAGER_LIB}/sym/Eigen.kicad_sym".into(), kind: "KiCad".into(), descr: "ElageR-Bibliothek".into() };
+        let out = insert_entries(KICAD9, &d, std::slice::from_ref(&e));
+        // the old text is a prefix (up to the closing parenthesis), the end stays
+        assert!(out.starts_with(KICAD9[..d.close].trim_end()));
+        assert!(out.ends_with("\n)\n"));
+        assert!(out.contains("\n  (lib (name \"ElageR_Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek\"))\n)"));
+        let d2 = parse(&out).unwrap();
+        let mut want = d.root.items().to_vec();
+        want.push(e.to_sexp());
+        assert_eq!(d2.root, Sexp::List(want));
+        // tab-indented tables get a tab, empty ones two spaces
+        let out = insert_entries(KICAD5, &parse(KICAD5).unwrap(), std::slice::from_ref(&e));
+        assert!(out.contains("\n\t(lib (name \"ElageR_Eigen\")"), "{out}");
+        let out = insert_entries("(sym_lib_table)", &parse("(sym_lib_table)").unwrap(), std::slice::from_ref(&e));
+        assert_eq!(parse(&out).unwrap().root.items().len(), 2);
+        assert!(out.starts_with("(sym_lib_table\n  (lib "), "{out}");
+        // nothing to add: unchanged
+        assert_eq!(insert_entries(KICAD9, &d, &[]), KICAD9);
+    }
+
+    #[test]
+    fn refuses_what_it_does_not_understand() {
+        for bad in ["", "sym_lib_table", "(sym_lib_table", "(a))", "(a) (b)", "(a \"offen)", "(a \"x\\", ")("] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        // a BOM is tolerated, the offsets still point into the original text
+        let t = "\u{feff}(t (lib (name x)))";
+        let d = parse(t).unwrap();
+        assert_eq!(&t[d.close..], ")");
+    }
+}

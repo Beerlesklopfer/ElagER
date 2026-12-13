@@ -196,7 +196,9 @@
   // project repositories (project_git) the link carries the project ID and elager-cli
   // locks the project, checks it out with git and pushes it after KiCad; the url
   // parameter stays for older clients, which open the file over WebDAV
-  // (elager://kicad?url=…&project=<id>).
+  // (elager://kicad?url=…&project=<id>). A project someone holds (folder lock) can be
+  // opened read-only besides: `&readonly=1` makes elager-cli clone it without the lock
+  // into its own copy, which is deleted after KiCad and never uploaded.
   async function openKicad() {
     if (!app.info?.local) return openKicadLink();
     try { const r = await api.post('/open-kicad', { path: viewPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
@@ -205,24 +207,26 @@
   // itself hands the link over (browsers want a user gesture for other schemes)
   let kicadDav = $state(null);
   let kicadLinkOpen = $state(false);
+  let kicadReadonly = $state(false);
   // the repository is the original project's (older version rows have none)
   const gitProject = $derived(app.info?.project_git && d?.projekt ? (d.projekt.id_id_version ?? d.projekt.id ?? sel) : null);
-  const kicadLinkHref = (url) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}` : ''}`;
+  const kicadLinkHref = (url, readonly = false) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${readonly ? '&readonly=1' : ''}` : ''}`;
   $effect(() => {
     const p = viewPath;
     kicadDav = null;
     if (!p || app.info?.local !== false || !app.info?.files_enabled) return;
     api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === viewPath) kicadDav = r.project ? `${location.origin}${r.project}` : null; }).catch(() => {});
   });
-  function openKicadLink() {
+  function openKicadLink(readonly = false) {
     if (!kicadDav) return;
+    kicadReadonly = readonly;
     // the link helper only takes https addresses: over plain http just the dialog with a hint
     if (location.protocol === 'https:') {
       // a hidden frame: without a handler the page stays as it is (no error page); the
       // dialog offers the same link as a plain link for a second try
       const f = document.createElement('iframe');
       f.style.display = 'none';
-      f.src = kicadLinkHref(kicadDav);
+      f.src = kicadLinkHref(kicadDav, readonly);
       document.body.appendChild(f);
       setTimeout(() => f.remove(), 10000);
     }
@@ -481,6 +485,9 @@
         {#if viewPath && (app.info?.local || kicadDav)}
           <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}</button>
         {/if}
+        {#if folderLock && gitProject && kicadDav && !app.info?.local}
+          <button class="btn" onclick={() => openKicadLink(true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>
+        {/if}
         <button class="btn" onclick={() => (printOpen = true)}>{t('print.label')}</button>
         <button class="btn" onclick={() => (moveOpen = true)}>{t('projects.move')}</button>
         <button class="btn" onclick={() => newProject(sel)}>{t('projects.new_sub')}</button>
@@ -640,7 +647,7 @@
   </section>
 </div>
 
-<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav) : ''} />
+<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '' }} />{/if}
 {#snippet zipField()}

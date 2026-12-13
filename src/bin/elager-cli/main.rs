@@ -46,10 +46,13 @@ mod commands;
 mod daemon;
 mod gitc;
 mod ipc;
+mod kicadsetup;
 mod libsync;
 mod paths;
 mod projsync;
+mod sexpr;
 mod store;
+mod watch;
 
 use clap::{Parser, Subcommand};
 
@@ -87,8 +90,13 @@ pub enum Cmd {
     Daemon,
     /// Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop
     /// für Links aus dem Browser aufgerufen. Mit project=<ID> sperrt der Daemon das
-    /// Projekt, holt es per Git und lädt es nach KiCad wieder hoch.
+    /// Projekt, holt es per Git und lädt es nach KiCad wieder hoch; mit readonly=1
+    /// (oder --read-only) nur lesend, ohne Sperre.
     OpenUrl {
+        /// Nur lesen: eigene Kopie ohne Sperre, wird nach KiCad gelöscht, nie hochgeladen
+        /// (auch für ein Projekt, das jemand anderes gerade bearbeitet).
+        #[arg(long)]
+        read_only: bool,
         /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…&project=12
         url: String,
     },
@@ -139,6 +147,20 @@ pub enum LibraryCmd {
     Import {
         /// Der Ordner mit den Bibliotheken (Symbole, Footprints, 3D-Modelle).
         ordner: std::path::PathBuf,
+    },
+    /// KiCad auf die Bibliothek einrichten: Pfadvariable ELAGER_LIB und die Symbol- und
+    /// Footprint-Bibliotheken des Klons in den globalen Bibliothekstabellen. Ohne
+    /// --apply wird nur gezeigt, was sich ändern würde.
+    Setup {
+        /// Nur zeigen, was sich ändern würde (Standard).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Ändern: Sicherung jeder Datei, dann atomar schreiben (nicht, solange KiCad läuft).
+        #[arg(long)]
+        apply: bool,
+        /// KiCad-Version der Einstellungen (z. B. 9.0); sonst von kicad-cli oder der neueste Ordner.
+        #[arg(long, value_name = "X.Y")]
+        kicad_version: Option<String>,
     },
 }
 
@@ -196,8 +218,8 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
 fn main() {
     let cli = Cli::parse();
     // the link helper is started by the browser: no runtime needed, errors as notification
-    if let Cmd::OpenUrl { url } = &cli.cmd {
-        let r = paths::Paths::from_env().and_then(|p| commands::open_url(&p, cli.server.as_deref(), url));
+    if let Cmd::OpenUrl { url, read_only } = &cli.cmd {
+        let r = paths::Paths::from_env().and_then(|p| commands::open_url(&p, cli.server.as_deref(), url, *read_only));
         if let Err(e) = r {
             eprintln!("Fehler: {e:#}");
             std::process::exit(exit_code(&e));
@@ -239,6 +261,10 @@ mod tests {
         assert!(matches!(parse(&["status"]).unwrap().cmd, Cmd::Status));
         assert!(matches!(parse(&["open-url", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { .. }));
         assert!(matches!(parse(&["library", "import", "/x"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Import { .. } }));
+        assert!(matches!(parse(&["library", "setup"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, dry_run: false, kicad_version: None } }));
+        assert!(matches!(parse(&["library", "setup", "--apply", "--kicad-version", "9.0"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: true, .. } }));
+        assert!(parse(&["library", "setup", "--apply", "--dry-run"]).is_err());
+        assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
         assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
         assert!(parse(&["projects", "push", "x"]).is_err());
         // wrong calls: clap's exit code 2

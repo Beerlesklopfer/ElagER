@@ -68,6 +68,8 @@ rxing = { version = "0.9", default-features = false, features = ["decoders", "mu
 # JPEG camera pictures (live stream frames, snapshots) to grey for reading codes; pure Rust
 zune-jpeg = "0.5"
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
+# File-system notifications for the library watcher of elager-cli (inotify, FSEvents, ReadDirectoryChangesW)
+notify = "8"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

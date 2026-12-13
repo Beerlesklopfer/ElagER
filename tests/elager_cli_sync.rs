@@ -7,7 +7,10 @@
 //! conflict that stops the sync and keeps the local file, "In KiCad öffnen"
 //! with a fake KiCad (lock, checkout, commit, push, release, cache removed), a
 //! failed push that keeps lock and copy until `projects push`, a lock held by
-//! someone else, and the session secret never in a git argv or a file.
+//! someone else, and the session secret never in a git argv or a file; a
+//! read-only open of a project someone else holds (no lock, nothing pushed,
+//! copy removed), the library watcher with file-system events and its poll
+//! fallback, and `library setup` against a fake KiCad settings folder.
 //! Everything lives in a temporary directory; git calls of elager-cli go
 //! through a wrapper that records their arguments.
 #![cfg(target_os = "linux")]
@@ -167,8 +170,16 @@ impl World {
     }
 
     fn daemon(&self, name: &str) -> Proc {
+        self.daemon_env(name, &[])
+    }
+
+    /// The daemon with extra environment variables.
+    fn daemon_env(&self, name: &str, vars: &[(&str, String)]) -> Proc {
         let mut c = self.env.cli();
         c.arg("daemon").env("ELAGER_KICAD", self.env.path("fake-kicad"));
+        for (k, v) in vars {
+            c.env(k, v);
+        }
         let d = spawn(c, self.env.path(name));
         d.wait_log("Daemon läuft");
         d
@@ -557,4 +568,250 @@ fn url_enc(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()
+}
+
+/// A fake KiCad settings folder `<root>/kicadcfg/<version>` with a
+/// kicad_common.json and both global library tables, and a fake kicad-cli
+/// that says `version`; returns the environment for elager-cli.
+fn fake_kicad_config(env: &Env, version: &str) -> Vec<(&'static str, String)> {
+    let base = env.path("kicadcfg");
+    let dir = base.join(version);
+    std::fs::create_dir_all(&dir).unwrap();
+    // an older version that must not be chosen
+    std::fs::create_dir_all(base.join("8.0")).unwrap();
+    std::fs::write(base.join("8.0/kicad_common.json"), "{}\n").unwrap();
+    std::fs::write(
+        dir.join("kicad_common.json"),
+        "{\n  \"api\": {\n    \"enable_server\": false\n  },\n  \"environment\": {\n    \"show_warning_dialog\": true,\n    \"vars\": null\n  },\n  \"system\": {\n    \"first_run_shown\": true\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("sym-lib-table"),
+        "(sym_lib_table\n  (version 7)\n  (lib (name \"4xxx\")(type \"KiCad\")(uri \"${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym\")(options \"\")(descr \"4xxx series symbols\"))\n  (lib (name \"Fremd\")(type \"KiCad\")(uri \"/home/x/Fremd.kicad_sym\")(options \"\")(descr \"\"))\n)\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("fp-lib-table"), "(fp_lib_table\n  (version 7)\n  (lib (name \"Battery\")(type \"KiCad\")(uri \"${KICAD9_FOOTPRINT_DIR}/Battery.pretty\")(options \"\")(descr \"\"))\n)\n").unwrap();
+    let cli = env.path("bin/fake-kicad-cli");
+    std::fs::write(&cli, format!("#!/bin/sh\n[ \"$1\" = version ] && echo '{version}.2'\n")).unwrap();
+    std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    vec![
+        ("KICAD_CONFIG_HOME", base.display().to_string()),
+        ("ELAGER_KICAD_CLI", cli.display().to_string()),
+        // only the tests' own fake counts as a running KiCad (not one of the person running them)
+        ("ELAGER_CLI_KICAD_NAMES", "elager-kicadtst".to_string()),
+    ]
+}
+
+/// Backups `<file>.elager-backup-*` next to `file`.
+fn backups_of(file: &Path) -> Vec<PathBuf> {
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}.elager-backup-"))))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn library_setup_dry_run_apply_backup_clash_and_kicad_running() {
+    if !have("git") {
+        return;
+    }
+    let env = Env::new();
+    let vars = fake_kicad_config(&env, "9.0");
+    let cli = |args: &[&str]| {
+        let mut c = env.cli();
+        c.args(args);
+        for (k, v) in &vars {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    };
+    // no clone yet: refused
+    let o = cli(&["library", "setup"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("library clone"), "{}", text(&o));
+    // a clone with two symbol libraries, a footprint library, one name already used
+    let lib = env.path("data/elager-cli/library");
+    for f in ["sym/Eigen.kicad_sym", "Fremd.kicad_sym", "fp/Eigen.pretty/R_0603.kicad_mod", "~Eigen.kicad_sym.lck", "3d/R.step"] {
+        std::fs::create_dir_all(lib.join(f).parent().unwrap()).unwrap();
+        std::fs::write(lib.join(f), "x\n").unwrap();
+    }
+    git_out(&lib, &["init", "-q"]);
+    let cfg = env.path("kicadcfg/9.0");
+    let files = ["kicad_common.json", "sym-lib-table", "fp-lib-table"].map(|f| cfg.join(f));
+    let before: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+
+    // dry run (the default): every change shown, nothing written
+    let o = cli(&["library", "setup"]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("KiCad 9.0 (kicad-cli version)"), "{t}");
+    assert!(t.contains(&format!("Pfadvariable ELAGER_LIB = {} neu anlegen", lib.display())), "{t}");
+    assert!(t.contains("+ Eigen → ${ELAGER_LIB}/sym/Eigen.kicad_sym"), "{t}");
+    assert!(t.contains("+ Eigen → ${ELAGER_LIB}/fp/Eigen.pretty"), "{t}");
+    assert!(t.contains("! Fremd: schon eingetragen mit /home/x/Fremd.kicad_sym"), "{t}");
+    assert!(!t.contains("Eigen.kicad_sym.lck") && t.contains("Probelauf"), "{t}");
+    for (f, b) in files.iter().zip(&before) {
+        assert_eq!(&std::fs::read_to_string(f).unwrap(), b, "{}", f.display());
+        assert!(backups_of(f).is_empty());
+    }
+
+    // KiCad runs: --apply refused, nothing written
+    let fake = env.path("bin/elager-kicadtst");
+    std::fs::write(&fake, "#!/bin/sh\nsleep 60\n:\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut running = Command::new(&fake).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let o = cli(&["library", "setup", "--apply"]);
+    let _ = Command::new("kill").args(["-TERM", &running.id().to_string()]).status();
+    let _ = running.wait();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("KiCad läuft"), "{}", text(&o));
+    for (f, b) in files.iter().zip(&before) {
+        assert_eq!(&std::fs::read_to_string(f).unwrap(), b);
+        assert!(backups_of(f).is_empty());
+    }
+
+    // --apply: backups of the old files, tables only got lines inserted
+    let o = cli(&["library", "setup", "--apply"]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    for (f, b) in files.iter().zip(&before) {
+        let bk = backups_of(f);
+        assert_eq!(bk.len(), 1, "{}", f.display());
+        assert_eq!(&std::fs::read_to_string(&bk[0]).unwrap(), b);
+        assert!(t.contains(&bk[0].display().to_string()), "{t}");
+    }
+    let sym = std::fs::read_to_string(&files[1]).unwrap();
+    let old_body = before[1].trim_end().trim_end_matches(')').trim_end();
+    assert!(sym.starts_with(old_body), "{sym}");
+    assert!(sym.contains("\n  (lib (name \"Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek (elager-cli)\"))\n)\n"), "{sym}");
+    // the clashing name keeps its path, and is not added twice
+    assert_eq!(sym.matches("(name \"Fremd\")").count(), 1);
+    assert!(sym.contains("/home/x/Fremd.kicad_sym"));
+    let fp = std::fs::read_to_string(&files[2]).unwrap();
+    assert!(fp.contains("(uri \"${ELAGER_LIB}/fp/Eigen.pretty\")") && fp.contains("Battery.pretty"), "{fp}");
+    let common: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&files[0]).unwrap()).unwrap();
+    assert_eq!(common["environment"]["vars"]["ELAGER_LIB"], lib.display().to_string());
+    assert_eq!(common["system"]["first_run_shown"], true);
+    assert_eq!(common["environment"]["show_warning_dialog"], true);
+    // no temporary files left; the older version untouched
+    let left: Vec<String> = std::fs::read_dir(&cfg).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains("elager-tmp")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(std::fs::read_to_string(env.path("kicadcfg/8.0/kicad_common.json")).unwrap(), "{}\n");
+
+    // again: nothing to do, no further backup
+    let o = cli(&["library", "setup", "--apply"]);
+    assert!(o.status.success() && text(&o).contains("Nichts zu ändern"), "{}", text(&o));
+    for f in &files {
+        assert_eq!(backups_of(f).len(), 1);
+    }
+    // a version KiCad never set up here: refused
+    let o = cli(&["library", "setup", "--kicad-version", "7.0"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("noch nicht eingerichtet"), "{}", text(&o));
+}
+
+#[test]
+fn library_watcher_events_poll_fallback_and_setup_hint() {
+    let Some(w) = World::new("[Bibliothek]\nRuhezeit=1\nAbgleich=600\n") else { return };
+    let bare = w.env.path("srv/library.git");
+    let clone = w.env.path("data/elager-cli/library");
+    let vars = fake_kicad_config(&w.env, "9.0");
+    let d = w.daemon_env("daemon.log", &vars);
+    wait_log("Klon der Bibliothek", 30, Some(&d), || clone.join("Basis.kicad_sym").is_file());
+    wait_log("Beobachtung mit Ereignissen", 10, Some(&d), || d.log().contains("Änderungen per Dateisystem-Ereignisse beobachtet"));
+    // the new library is not in KiCad's tables yet: the user is told about setup (not applied)
+    wait_log("Hinweis auf library setup", 10, Some(&d), || w.notifications().contains("library setup"));
+    assert!(w.notifications().contains("Basis"), "{}", w.notifications());
+    assert!(!std::fs::read_to_string(w.env.path("kicadcfg/9.0/sym-lib-table")).unwrap().contains("ELAGER_LIB"));
+    let o = w.env.cli().args(["library", "status"]).output().unwrap();
+    assert!(text(&o).contains("Beobachtung:   Dateisystem-Ereignisse"), "{}", text(&o));
+    // fetching every 600 s, no polling: only the event can bring this up within seconds
+    let log = || git_out(&bare, &["log", "--format=%s", "main"]);
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(clone.join("Ereignis.kicad_sym"), "e\n").unwrap();
+    wait_log("Commit nach Ereignis", 20, Some(&d), || log().contains("Ereignis.kicad_sym"));
+
+    // polling instead (as when no watcher can be set up): the setting is picked up live
+    let ini = w.env.path("config/elager-cli/elager-cli.ini");
+    let text_ini = std::fs::read_to_string(&ini).unwrap();
+    std::fs::write(&ini, text_ini.replace("[Bibliothek]\n", "[Bibliothek]\nBeobachtung=Abfrage\n")).unwrap();
+    wait_log("Umschalten auf Abfrage", 15, Some(&d), || d.log().contains("Änderungen per Abfrage alle"));
+    let o = w.env.cli().args(["library", "status"]).output().unwrap();
+    assert!(text(&o).contains("Beobachtung:   Abfrage alle"), "{}", text(&o));
+    std::fs::write(clone.join("Abfrage.kicad_sym"), "a\n").unwrap();
+    wait_log("Commit nach Abfrage", 20, Some(&d), || log().contains("Abfrage.kicad_sym"));
+    drop(d);
+}
+
+#[test]
+fn project_read_only_open_of_a_locked_project() {
+    let Some(w) = World::new("[Bibliothek]\nAutomatisch=nein\n[Projekte]\nErneuern=1\nNachlauf=1\nWiederholen=600\n") else { return };
+    let folder = std::fs::canonicalize(w.docs.join("projects/Netzteil")).unwrap();
+    let auth = w.bearer();
+    let auth: Vec<&str> = auth.iter().map(String::as_str).collect();
+    let (code, v) = w.curl("POST", "/api/projects", &auth, Some(&serde_json::json!({"bezeichnung": "Netzteil", "handbuch": folder.display().to_string()}).to_string()));
+    assert_eq!(code, 200, "{v}");
+    let id = v["id"].as_i64().unwrap();
+    let inner = format!("{}/dav/docs/projects/Netzteil/Netzteil.kicad_pro", w.url());
+    let link = format!("elager://kicad?url={}&project={id}", url_enc(&inner));
+    let ro = w.env.path(&format!("cache/elager-cli/projects/127.0.0.1_{}/{id}.ro", w.port));
+    let rw = w.env.path(&format!("cache/elager-cli/projects/127.0.0.1_{}/{id}", w.port));
+    let lock_state = || w.curl("GET", &format!("/api/folder-lock?project={id}"), &auth, None).1;
+    let d = w.daemon_env("daemon.log", &[("ELAGER_CLI_KICAD_NAMES", "elager-kicadtst".to_string())]);
+    // ben works on it
+    let (code, v) = w.curl("POST", &format!("/api/folder-lock?project={id}&workstation=PC-Ben&client_id=ben-1"), &["-u", "ben:geheim123"], None);
+    assert_eq!(code, 200, "{v}");
+    let head = git_out(&folder, &["rev-parse", "HEAD"]);
+
+    // 1. without read-only (no terminal to ask): refused, the holder and the way to read-only named
+    let o = w.env.cli().args(["open-url", &link]).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("gesperrt von ben am Arbeitsplatz PC-Ben seit") && text(&o).contains("--read-only"), "{}", text(&o));
+    assert!(!ro.exists() && !rw.exists());
+
+    // 2. the link with readonly=1 (KiCad hands over and keeps running): own read-only copy, no lock
+    std::fs::write(w.env.path("kicad-wait"), "").unwrap();
+    let o = w.env.cli().args(["open-url", &format!("{link}&readonly=1")]).output().unwrap();
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("nur lesen") && t.contains("in Bearbeitung von ben am Arbeitsplatz PC-Ben seit"), "{t}");
+    assert!(ro.join("Netzteil.kicad_pro").is_file() && !rw.exists());
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(ro.join("Netzteil.kicad_pro")).unwrap().permissions());
+    assert_eq!(mode & 0o222, 0, "Datei beschreibbar: {mode:o}");
+    let l = lock_state();
+    assert_eq!(l["lock"]["user"], "ben", "{l}");
+    assert_eq!(l["lock"]["workstation"], "PC-Ben", "{l}");
+    let o = w.env.cli().args(["projects", "status"]).output().unwrap();
+    assert!(text(&o).contains("nur lesen"), "{}", text(&o));
+    // never pushed
+    let o = w.env.cli().args(["projects", "push", &id.to_string()]).output().unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("nur lesend geöffnet"), "{}", text(&o));
+    // KiCad ends: the copy is gone, nothing committed or pushed, ben's lock untouched
+    std::fs::write(w.env.path("kicad-go"), "").unwrap();
+    wait_log("Nur-lesen-Kopie gelöscht", 30, Some(&d), || !ro.exists());
+    std::fs::remove_file(w.env.path("kicad-wait")).unwrap();
+    std::fs::remove_file(w.env.path("kicad-go")).unwrap();
+    assert_eq!(git_out(&folder, &["rev-parse", "HEAD"]), head);
+    assert!(!std::fs::read_to_string(folder.join("notiz.txt")).unwrap().contains("zwei"));
+    let l = lock_state();
+    assert_eq!((l["locked"].clone(), l["lock"]["user"].clone()), (serde_json::json!(true), serde_json::json!("ben")), "{l}");
+
+    // 3. --read-only at the command line: the fake KiCad cannot write into the read-only file
+    let o = w.env.cli().args(["open-url", "--read-only", &link]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    wait_log("zweite Nur-lesen-Kopie gelöscht", 30, Some(&d), || !ro.exists());
+    assert_eq!(git_out(&folder, &["rev-parse", "HEAD"]), head);
+    assert!(!std::fs::read_to_string(folder.join("notiz.txt")).unwrap().contains("geaendert"));
+    assert_eq!(lock_state()["lock"]["user"], "ben");
+    assert!(d.log().contains("Nur-lesen-Kopie gelöscht"), "{}", d.log());
+    let (code, _) = w.curl("DELETE", &format!("/api/folder-lock?project={id}&workstation=PC-Ben&client_id=ben-1"), &["-u", "ben:geheim123"], None);
+    assert_eq!(code, 200);
+    drop(d);
 }

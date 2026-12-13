@@ -9,7 +9,8 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { copyText } from '../lib/clipboard.js';
-  let { open = $bindable(false), url = '', link = '' } = $props();
+  // readonly: the link asks for a read-only copy (`&readonly=1`, no lock)
+  let { open = $bindable(false), url = '', link = '', readonly = false } = $props();
 
   const host = location.host;
   const https = location.protocol === 'https:';
@@ -18,7 +19,8 @@
   }
 </script>
 
-<Modal bind:open title={t('projects.open_kicad')} width={560} name="kicad-link">
+<Modal bind:open title={t(readonly ? 'projects.open_kicad_readonly' : 'projects.open_kicad')} width={560} name="kicad-link">
+  {#if readonly}<p class="small">{t('projects.open_kicad_readonly_hint')}</p>{/if}
   {#if https && link}
     <p>{t('kicadlink.started')}</p>
     <p class="muted small">{t('kicadlink.no_helper', { host })}</p>

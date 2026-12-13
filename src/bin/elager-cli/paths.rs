@@ -200,6 +200,9 @@ pub struct Settings {
     pub library_quiet: Option<u64>,
     /// `[Bibliothek] Abgleich` (seconds, default 180): fetch from the server this often
     pub library_fetch: Option<u64>,
+    /// `[Bibliothek] Beobachtung` (`Ereignisse`, default, or `Abfrage`): how
+    /// saved files are noticed – file-system events, or a look every couple of seconds
+    pub library_watch_poll: bool,
     /// `[Projekte] Erneuern` (seconds, default 120): refresh the lock this often while KiCad runs
     pub project_refresh: Option<u64>,
     /// `[Projekte] Wiederholen` (seconds, default 300): retry pushing leftover checkouts this often
@@ -241,6 +244,10 @@ impl Settings {
             library_auto: flag(ini.get("Bibliothek", "Automatisch")),
             library_quiet: secs("Bibliothek", "Ruhezeit"),
             library_fetch: secs("Bibliothek", "Abgleich"),
+            library_watch_poll: ini.get("Bibliothek", "Beobachtung").is_some_and(|v| {
+                let v = v.trim().to_lowercase();
+                v.starts_with("abfrag") || v == "poll" || v == "polling"
+            }),
             project_refresh: secs("Projekte", "Erneuern"),
             project_retry: secs("Projekte", "Wiederholen"),
             project_grace: secs("Projekte", "Nachlauf"),
@@ -306,10 +313,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = Paths::below(d.path());
         std::fs::create_dir_all(&p.config_dir).unwrap();
-        std::fs::write(p.ini(), "\u{feff}; Kommentar\n[server]\nURL = https://e.lan\nCA=ca.pem\n[KiCad]\nServer=a.lan; b.lan:8443 ;\n[Bibliothek]\nOrdner=/srv/lib\nAutomatisch=nein\nRuhezeit=2\n[Projekte]\nNachlauf=0\n").unwrap();
+        std::fs::write(p.ini(), "\u{feff}; Kommentar\n[server]\nURL = https://e.lan\nCA=ca.pem\n[KiCad]\nServer=a.lan; b.lan:8443 ;\n[Bibliothek]\nOrdner=/srv/lib\nAutomatisch=nein\nRuhezeit=2\nBeobachtung=Abfrage\n[Projekte]\nNachlauf=0\n").unwrap();
         let s = Settings::load(&p);
         assert_eq!(s.library(&p), PathBuf::from("/srv/lib"));
         assert!(!s.library_auto());
+        assert!(s.library_watch_poll && !Settings::default().library_watch_poll);
         assert_eq!(s.library_quiet().as_secs(), 2);
         assert_eq!(s.library_fetch().as_secs(), 180);
         // 0 is no interval: the default

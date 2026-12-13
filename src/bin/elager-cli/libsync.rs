@@ -6,9 +6,14 @@
 //! - **Where:** `[Bibliothek] Ordner` of the elager-cli.ini, default
 //!   `~/.local/share/elager-cli/library`; KiCad finds it as `${ELAGER_LIB}`
 //!   (set by elager-cli when it starts KiCad).
-//! - **Automatic after saving:** the daemon looks at the clone every couple of
-//!   seconds (a fingerprint of names, sizes and modification times, no
-//!   inotify: no extra crate, also works on network homes); after
+//! - **Automatic after saving:** the daemon notices saved files by
+//!   file-system events ([`crate::watch`]: inotify and friends; events in
+//!   `.git` and for files never committed are ignored) and then compares a
+//!   fingerprint of names, sizes and modification times. When no watcher can
+//!   be set up (inotify limit, a file system without notifications) or
+//!   `[Bibliothek] Beobachtung=Abfrage` says so, it computes the fingerprint
+//!   every couple of seconds instead; the log and `library status` name the
+//!   mode. After
 //!   `[Bibliothek] Ruhezeit` seconds without a further change it commits
 //!   (author = ElageR user, `<user>@<workstation>`, message
 //!   "Bibliothek: <files> (<user>@<workstation>)"), fetches, rebases its own
@@ -52,6 +57,8 @@ pub struct LibState {
     pub last_sync: Option<String>,
     /// message of the last commit made here
     pub last_commit: Option<String>,
+    /// how saved files are noticed (events or polling, with the reason)
+    pub watch: Option<String>,
 }
 
 /// A failed sync.
@@ -390,7 +397,11 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
     let mut changed_at: Option<Instant> = None;
     let mut last_sync: Option<Instant> = None;
     let mut told: Option<String> = None;
+    let mut hinted: Option<String> = None;
     let mut clone_tried: Option<Instant> = None;
+    let mut watcher: Option<crate::watch::DirWatcher> = None;
+    // an event arrived since the last look (or there was no look yet)
+    let mut event_seen = true;
     loop {
         let settings = Settings::load(&paths);
         let dir = settings.library(&paths);
@@ -410,6 +421,18 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 told = Some(msg.to_string());
             }
         };
+        // libraries KiCad does not know yet (after a clone or changes from the server)
+        let mut hint_new = |names: Vec<String>| {
+            if names.is_empty() {
+                return;
+            }
+            let msg = crate::kicadsetup::hint(&names);
+            if hinted.as_deref() != Some(msg.as_str()) {
+                eprintln!("{msg}");
+                notify("ElageR: neue Bibliotheken", &msg);
+                hinted = Some(msg);
+            }
+        };
         'round: {
             if !settings.library_auto() {
                 set("aus", Some("[Bibliothek] Automatisch=nein".into()));
@@ -426,6 +449,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 break 'round;
             }
             if !dir.join(".git").is_dir() {
+                // a watcher of a former clone in this folder sees nothing of a new one
+                watcher = None;
                 if !empty_or_missing(&dir) {
                     set("kein_klon", Some(format!("{} ist kein Klon – elager-cli library import <Ordner> oder [Bibliothek] Ordner ändern", dir.display())));
                     break 'round;
@@ -453,6 +478,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 match tokio::task::spawn_blocking(move || clone(&d, &c)).await {
                     Ok(Ok(())) => {
                         eprintln!("Bibliothek nach {} geklont", dir.display());
+                        let d = dir.clone();
+                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await.unwrap_or_default());
                         set("bereit", None);
                         state.lock().unwrap().last_sync = Some(now_local());
                         last_sync = Some(Instant::now());
@@ -463,8 +490,26 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 }
                 break 'round;
             }
-            let d = dir.clone();
-            let Ok(fp) = tokio::task::spawn_blocking(move || fingerprint(&d)).await else { break 'round };
+            // watch the clone (again, when the folder or the setting changed)
+            if watcher.as_ref().is_none_or(|w| w.dir != dir || w.forced_poll != settings.library_watch_poll) {
+                let w = crate::watch::DirWatcher::new(&dir, settings.library_watch_poll);
+                let how = w.mode.describe(poll);
+                eprintln!("Bibliothek {}: Änderungen per {how} beobachtet", dir.display());
+                state.lock().unwrap().watch = Some(how);
+                watcher = Some(w);
+                event_seen = true;
+            }
+            let by_events = watcher.as_ref().is_some_and(|w| w.events());
+            // with events the folder is only looked at after one (or on the first round)
+            let look = !by_events || event_seen || last_fp.as_ref().is_none_or(|(pd, _)| *pd != dir);
+            event_seen = false;
+            let fp = if look {
+                let d = dir.clone();
+                let Ok(fp) = tokio::task::spawn_blocking(move || fingerprint(&d)).await else { break 'round };
+                fp
+            } else {
+                last_fp.as_ref().map(|(_, f)| *f).unwrap_or_default()
+            };
             match &last_fp {
                 Some((pd, old)) if *pd == dir => {
                     if *old != fp {
@@ -500,11 +545,17 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                         let again = Duration::from_secs(15).max(quiet);
                         last_sync = Instant::now().checked_sub(fetch.saturating_sub(again));
                     }
-                    let mut g = state.lock().unwrap();
-                    g.last_sync = Some(now_local());
-                    if let Some(m) = o.committed {
-                        eprintln!("{m}");
-                        g.last_commit = Some(m);
+                    {
+                        let mut g = state.lock().unwrap();
+                        g.last_sync = Some(now_local());
+                        if let Some(m) = o.committed {
+                            eprintln!("{m}");
+                            g.last_commit = Some(m);
+                        }
+                    }
+                    if o.pulled {
+                        let d = dir.clone();
+                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await.unwrap_or_default());
                     }
                 }
                 Ok(Err(e)) if e.msg.contains("läuft gerade schon") => changed_at = Some(Instant::now()),
@@ -528,7 +579,23 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 last_fp = Some((dir.clone(), fp));
             }
         }
-        tokio::time::sleep(poll).await;
+        match watcher.as_mut().filter(|w| w.events() && w.dir == dir && dir.join(".git").is_dir()) {
+            Some(w) => {
+                // until an event, the end of the quiet time or the next fetch; at
+                // the latest after a few seconds (session, settings, conflict note)
+                let mut next = Duration::from_secs(5);
+                if let Some(t) = changed_at {
+                    next = next.min(quiet.saturating_sub(t.elapsed()));
+                }
+                if let Some(t) = last_sync {
+                    next = next.min(fetch.saturating_sub(t.elapsed()));
+                }
+                if w.wait(next.max(Duration::from_millis(100))).await {
+                    event_seen = true;
+                }
+            }
+            None => tokio::time::sleep(poll).await,
+        }
     }
 }
 
