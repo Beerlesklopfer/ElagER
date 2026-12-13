@@ -15,7 +15,8 @@
   // `error`: message shown inside the dialog (toasts sit behind the modal backdrop).
   // A text field may carry `max` (column length, e.g. VARCHAR(50)): the input takes no more.
   // Type `markdown`: a text area with live preview (wiki text of the knowledge base).
-  let { open = $bindable(false), title, fields, values = {}, onsave, saveLabel, ondelete = null, error = null, extra = null, width = 560 } = $props();
+  // `oninput(values)`: called with the current inputs whenever one changes while open
+  let { open = $bindable(false), title, fields, values = {}, onsave, saveLabel, ondelete = null, error = null, extra = null, width = 560, oninput = null } = $props();
   // the window size is remembered per kind of form (same fields = same kind)
   const sizeName = $derived('form:' + fields.map((f) => f.key).join(','));
   // grid rows as the browser places the fields (two columns, wide ones alone); the row of the
@@ -65,6 +66,11 @@
       for (const f of untrack(() => fields)) if (f.type === 'date') w[f.key] = dateOf(values[f.key]);
       v = w;
     }
+  });
+  $effect(() => {
+    if (!open || !oninput) return;
+    const now = { ...v }; // reads every input: runs again when one changes
+    untrack(() => oninput(now));
   });
   // Unchanged fields are not sent, so EleLa's stored values (NULL flags, -1 …) stay as they are.
   function unchanged(f, x) {

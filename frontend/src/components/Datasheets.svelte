@@ -49,21 +49,34 @@
   let linkOpen = $state(false);
   let linkValues = $state({});
   let linkError = $state(null);
-  // the download of the entered address failed: "save the reference only" is offered
-  let fetchFailed = $state(false);
+  // this caller may let the server download (server tools allowed, writable)
+  const fetchAllowed = $derived(!!app.info?.fetch_enabled);
+  // the address whose download failed: "save the reference only" is offered for it
+  let failedUrl = $state(null);
+  const offerLinkOnly = $derived(!fetchAllowed || failedUrl !== null);
   const linkFields = $derived([
     { key: 'owner', label: t('datasheets.for'), type: 'select', options: ownerOpts, always: true },
     { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000, always: true },
-    ...(fetchFailed ? [{ key: 'link_only', label: t('datasheets.link_only'), type: 'checkbox', wide: true, hint: t('datasheets.link_only_hint') }] : []),
+    ...(offerLinkOnly ? [{ key: 'link_only', label: t('datasheets.link_only'), type: 'checkbox', wide: true, hint: t(fetchAllowed ? 'datasheets.link_only_hint' : 'datasheets.fetch_unavailable') }] : []),
     { key: 'bezeichnung', label: t('common.name'), wide: true, max: 255 },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },
   ]);
-  function newLink() { linkError = null; fetchFailed = false; linkValues = { owner }; linkOpen = true; }
+  function newLink() { linkError = null; failedUrl = null; linkValues = { owner }; linkOpen = true; }
+  // another address is tried as download again
+  function linkInput(v) {
+    if (failedUrl !== null && (v.url ?? '').trim() !== failedUrl) { failedUrl = null; linkError = null; }
+  }
   async function saveLink(v) {
     linkError = null;
     const url = (v.url ?? '').trim();
     const body = { ...ownerQuery(v.owner ?? ''), url, bezeichnung: v.bezeichnung || null, info: v.info || null };
-    if (isUrl(url) && !v.link_only) {
+    // the checkbox counts only while it is offered
+    const linkOnly = offerLinkOnly && !!v.link_only;
+    if (isUrl(url) && !linkOnly) {
+      if (!fetchAllowed) {
+        linkError = t('datasheets.fetch_unavailable');
+        throw new Error(linkError);
+      }
       try {
         // the server downloads the file and stores it; the address stays as its source
         const r = await api.post('/datasheets/fetch', body);
@@ -71,8 +84,9 @@
         onchange?.();
         return;
       } catch (e) {
-        fetchFailed = true;
-        linkError = t('datasheets.fetch_failed', { error: e.message });
+        failedUrl = url;
+        // refused (no right, already stored, read-only …): trying again does not help
+        linkError = t(e.status === 403 || e.status === 409 ? 'datasheets.fetch_refused' : 'datasheets.fetch_failed', { error: e.message });
         throw e;
       }
     }
@@ -204,7 +218,7 @@
   {/if}
 </Modal>
 
-<FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} />
+<FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} oninput={linkInput} />
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} error={editError} />
 
 <style>

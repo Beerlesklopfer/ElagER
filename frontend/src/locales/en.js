@@ -1426,6 +1426,8 @@ export default {
   'datasheets.fetch': "Download and store",
   'datasheets.fetching': "Downloading …",
   'datasheets.fetch_failed': "Download failed: {error} – try again or tick “Save reference only”.",
+  'datasheets.fetch_refused': "Download refused: {error} – trying again will not help; “Save reference only” saves just the address.",
+  'datasheets.fetch_unavailable': "Downloading is not possible here (missing right, open network without token or read-only database). “Save reference only” saves just the address.",
   'datasheets.link_only_hint': "The file is then not kept in the database, only the address is saved.",
   'datasheets.link_only': "Save reference only",
   'datasheets.source': "Source",

@@ -68,7 +68,12 @@
   let dFor = null;
   async function load() {
     const want = id;
-    try { const r = await api.get(`/parts/${want}`); dFor = want; d = r; } catch (e) { fail(e); }
+    try {
+      const r = await api.get(`/parts/${want}`);
+      // a late answer for the part shown before must not land in this one (a save would write it here)
+      if (want !== id) return;
+      dFor = want; d = r;
+    } catch (e) { if (want === id) fail(e); }
   }
   $effect(() => { load(); });
 
@@ -117,24 +122,26 @@
   });
   // datasheet upload into the database (elager_datenblatt), for the whole part, like the
   // upload of the Datasheets tab; EleLa's "Handbuch" path stays as it is
-  let uploading = $state(false);
+  // per part: another part opened meanwhile in this popup is not shown as uploading
+  let uploadingFor = $state(null);
+  const uploading = $derived(uploadingFor !== null && uploadingFor === id);
   async function uploadDatasheet(e) {
     const f = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
     if (!f || uploading) return;
-    uploading = true;
     const pid = id; // the popup may switch to another part meanwhile
+    uploadingFor = pid;
     try {
       await api.upload(`/datasheets/file${qs({ part_id: pid, name: f.name })}`, f);
       toast(t('datasheets.stored', { name: f.name }));
       if (id === pid) refresh();
-    } catch (err) { fail(err); } finally { uploading = false; }
+    } catch (err) { fail(err); } finally { if (uploadingFor === pid) uploadingFor = null; }
   }
   // datasheets of the table shown in the header: the first few by name, the rest as "+n"
   const SHEETS_SHOWN = 2;
   // files stored in the database are the datasheet (their URL is only the source); pure
   // references come after them
-  const sheets = $derived((d?.datenblaetter ?? []).toSorted((a, b) => (a.art === 'datei' ? 0 : 1) - (b.art === 'datei' ? 0 : 1)));
+  const sheets = $derived([...(d?.datenblaetter ?? [])].sort((a, b) => (a.art === 'datei' ? 0 : 1) - (b.art === 'datei' ? 0 : 1)));
   const sheetName = (r) => r.bezeichnung || r.dateiname || r.url || `#${r.id}`;
   const sheetTitle = (r) => r.art === 'datei'
     ? [r.dateiname, r.url && `${t('datasheets.source')}: ${r.url}`].filter(Boolean).join('\n')

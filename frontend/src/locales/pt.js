@@ -1380,6 +1380,8 @@ export default {
   'datasheets.fetch': "Transferir e guardar",
   'datasheets.fetching': "A transferir …",
   'datasheets.fetch_failed': "Falha ao descarregar: {error} – tente de novo ou marque «Guardar só a referência».",
+  'datasheets.fetch_refused': "Descarga recusada: {error} – tentar de novo não ajuda; «Guardar só a referência» guarda apenas o endereço.",
+  'datasheets.fetch_unavailable': "Aqui não é possível descarregar (falta a permissão, rede aberta sem token ou base de dados só de leitura). «Guardar só a referência» guarda apenas o endereço.",
   'datasheets.link_only_hint': "O arquivo não fica então na base de dados, só o endereço é guardado.",
   'datasheets.link_only': "Guardar só a referência",
   'datasheets.source': "Origem",

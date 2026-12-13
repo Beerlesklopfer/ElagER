@@ -1380,6 +1380,8 @@ export default {
   'datasheets.fetch': "Télécharger et enregistrer",
   'datasheets.fetching': "Téléchargement …",
   'datasheets.fetch_failed': "Échec du téléchargement : {error} – réessayer ou cocher « Enregistrer seulement la référence ».",
+  'datasheets.fetch_refused': "Téléchargement refusé : {error} – réessayer n’y changera rien ; « Enregistrer seulement la référence » n’enregistre que l’adresse.",
+  'datasheets.fetch_unavailable': "Le téléchargement n’est pas possible ici (droit manquant, réseau ouvert sans jeton ou base de données en lecture seule). « Enregistrer seulement la référence » n’enregistre que l’adresse.",
   'datasheets.link_only_hint': "Le fichier n’est alors pas gardé dans la base de données, seule l’adresse est enregistrée.",
   'datasheets.link_only': "Enregistrer seulement la référence",
   'datasheets.source': "Source",

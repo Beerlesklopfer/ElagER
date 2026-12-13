@@ -1426,6 +1426,8 @@ export default {
   'datasheets.fetch': "Herunterladen und speichern",
   'datasheets.fetching': "Lädt herunter …",
   'datasheets.fetch_failed': "Herunterladen fehlgeschlagen: {error} – erneut versuchen oder „Nur Verweis speichern“ ankreuzen.",
+  'datasheets.fetch_refused': "Herunterladen abgelehnt: {error} – erneutes Versuchen hilft nicht; „Nur Verweis speichern“ trägt nur die Adresse ein.",
+  'datasheets.fetch_unavailable': "Herunterladen ist hier nicht möglich (fehlendes Recht, offenes Netz ohne Token oder schreibgeschützte Datenbank). Mit „Nur Verweis speichern“ wird nur die Adresse eingetragen.",
   'datasheets.link_only_hint': "Die Datei liegt dann nicht in der Datenbank, nur die Adresse wird eingetragen.",
   'datasheets.link_only': "Nur Verweis speichern",
   'datasheets.source': "Quelle",
