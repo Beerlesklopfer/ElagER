@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from 'svelte';
-  import { api, qs, storedPath, localPath } from '../lib/api.js';
+  import { api, qs, storedPath, localPath, datasheetHref } from '../lib/api.js';
   import { t, codeText } from '../lib/i18n.svelte.js';
   import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { qty, money, dateTime } from '../lib/format.js';
@@ -115,7 +115,8 @@
     // scope popup: closing this window asks only this guard, not the page's below it
     return setLeaveGuard(leaveGuard(t('parts.leave_q', { name: d?.bauteil?.bezeichnung ?? '' })), 'popup');
   });
-  // datasheet upload into the manuals folder ($H); the server links it to the part
+  // datasheet upload into the database (elager_datenblatt), for the whole part, like the
+  // upload of the Datasheets tab; EleLa's "Handbuch" path stays as it is
   let uploading = $state(false);
   async function uploadDatasheet(e) {
     const f = e.currentTarget.files?.[0];
@@ -124,13 +125,15 @@
     uploading = true;
     const pid = id; // the popup may switch to another part meanwhile
     try {
-      const r = await api.upload(`/files/upload${qs({ name: f.name, part_id: pid })}`, f);
-      if (id !== pid) return;
-      form.handbuch = r.stored; // the reload then counts it as saved
-      await load();
-      toast(t(r.reused ? 'upload.reused' : 'upload.done', { path: r.stored }));
+      await api.upload(`/datasheets/file${qs({ part_id: pid, name: f.name })}`, f);
+      toast(t('datasheets.stored', { name: f.name }));
+      if (id === pid) refresh();
     } catch (err) { fail(err); } finally { uploading = false; }
   }
+  // datasheets of the table shown in the header: the first few by name, the rest as "+n"
+  const SHEETS_SHOWN = 2;
+  const sheets = $derived(d?.datenblaetter ?? []);
+  const sheetName = (r) => r.bezeichnung || r.dateiname || r.url || `#${r.id}`;
   let saving = $state(false);
   async function savePart(e) {
     e?.preventDefault();
@@ -396,15 +399,36 @@
         <input class="info" type="text" bind:value={form.info} aria-label={t('common.info')} placeholder={t('common.info')} />
         <textarea class="desc" rows="1" bind:this={descEl} bind:value={form.beschreibung} aria-label={t('common.description')} placeholder={t('common.description')}></textarea>
         <div class="row ds">
-          <div class="grow"><PathField mode="file" bind:value={form.handbuch} placeholder="" label={t('common.datasheet')} buttonClass="btn small quiet" toServer={localPath} fromServer={storedPath} /></div>
-          {#if app.info?.upload_enabled}
-            <label class="btn small upload" class:busy={uploading} title={t('upload.hint')}>
+          {#if sheets.length}
+            <span class="sheets small">
+              <span class="muted">{t('common.datasheet')}:</span>
+              {#each sheets.slice(0, SHEETS_SHOWN) as r (r.id)}
+                {@const href = datasheetHref(r)}
+                {#if href}<a {href} target="_blank" rel="noopener noreferrer" title={r.dateiname || r.url}>{sheetName(r)}</a>
+                {:else}<span title={r.url}>{sheetName(r)}</span>{/if}
+              {/each}
+              {#if sheets.length > SHEETS_SHOWN}
+                <button type="button" class="btn small quiet" onclick={() => (tab = 'datasheets')} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>
+              {/if}
+            </span>
+          {:else}
+            <div class="grow"><PathField mode="file" bind:value={form.handbuch} placeholder="" label={t('common.datasheet')} buttonClass="btn small quiet" toServer={localPath} fromServer={storedPath} /></div>
+          {/if}
+          {#if !app.info?.readonly}
+            <label class="btn small upload" class:busy={uploading} title={t('part.sheet_upload_hint')}>
               <span aria-live="polite">{uploading ? t('upload.busy') : t('upload.button')}</span>
               <input type="file" accept={UPLOAD_ACCEPT} disabled={uploading} onchange={uploadDatasheet} />
             </label>
           {/if}
-          <DocLink href={d.bauteil.handbuch} />
+          {#if !sheets.length}<DocLink href={d.bauteil.handbuch} />{/if}
         </div>
+        {#if sheets.length}
+          <!-- EleLa's single "Handbuch" path stays editable next to the datasheet table -->
+          <div class="row ds">
+            <div class="grow"><PathField mode="file" bind:value={form.handbuch} placeholder={t('part.handbuch_legacy')} label={t('part.handbuch_legacy')} buttonClass="btn small quiet" toServer={localPath} fromServer={storedPath} /></div>
+            <DocLink href={d.bauteil.handbuch} label={t('part.handbuch_legacy')} />
+          </div>
+        {/if}
       </form>
       <div class="total">
         <span class="muted small">{t('part.total')}</span>
@@ -653,6 +677,8 @@
   .edit .info { font-weight: 700; color: var(--ink-2); }
   .edit .desc { resize: none; field-sizing: content; min-height: calc(1lh + 6px); overflow: hidden; color: var(--ink); }
   .ds { gap: var(--s2); }
+  .sheets { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); flex: 1; min-width: 0; }
+  .sheets a { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* blocked "Remove": looks disabled but keeps its tooltip (aria-disabled, the click is ignored) */
   .rowbtns .blocked { opacity: 0.5; cursor: not-allowed; }
   /* the datasheet path field (PathField) looks like the other header fields: no box until hover */

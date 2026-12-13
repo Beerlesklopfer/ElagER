@@ -3,7 +3,7 @@
 <script>
   // Datasheets of a part and its variants (ElageR table elager_datenblatt): files stored
   // in the database or references (URL, path). EleLa's single "Handbuch" field stays apart.
-  import { api, qs, datasheetUrl, fileUrl } from '../lib/api.js';
+  import { api, qs, datasheetUrl, datasheetHref } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { askDelete } from '../lib/confirm.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
@@ -28,9 +28,7 @@
   const size = (n) => (n == null ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
   const typeText = (r) => (r.art === 'link' ? t('datasheets.link') : (r.dateiname?.split('.').pop() ?? '').toUpperCase() || r.mime);
   const isUrl = (s) => /^https?:\/\//i.test(s ?? '');
-  // where an entry opens: a stored file through ElageR, an http(s) link directly, a path
-  // through the document access of the server (if set up)
-  const href = (r) => (r.art === 'datei' ? datasheetUrl(r.id) : isUrl(r.url) ? r.url : app.info?.files_enabled ? fileUrl(r.url) : null);
+  const href = datasheetHref;
 
   let uploading = $state(false);
   async function upload(e) {

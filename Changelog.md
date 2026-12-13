@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Bauteilfenster: Datenblätter in der Kopfzeile, „Hochladen“ speichert in die Datenbank (PR `fix/datenblatt-kopfzeile`)
+
+- **Ursache:** Die Kopfzeile „Datenblatt“ zeigte nur das alte EleLa-Feld `bauteil.handbuch` (ein Dateipfad). Datenblätter aus der Tabelle `elager_datenblatt` (Reiter „Datenblätter“, MCP `add_datasheet`) erschienen dort nie – bei leerem Handbuch-Feld blieb die Zeile leer, obwohl der Reiter „1“ zählte. Der Knopf „Hochladen“ der Kopfzeile legte die Datei per `/files/upload` in den Handbuch-Ordner ($H) und trug nur den Pfad ein, er erschien auch nur bei eingerichtetem Handbuch-Ordner – in die Datenblatt-Tabelle kam so nichts.
+- **Kopfzeile:** zeigt die Datenblätter des Bauteils und seiner Varianten als Links (gespeicherte Datei über `/api/datasheets/{id}/file`, http(s)-Verweis direkt, Pfad über den Dokumentzugriff), die ersten zwei mit Namen, weitere als „+n“ (öffnet den Reiter „Datenblätter“). Ohne Einträge in der Tabelle bleibt es beim Handbuch-Pfad wie bisher.
+- **EleLa-Feld bleibt:** Gibt es Tabellen-Einträge, steht das Handbuch-Feld als „EleLa-Handbuch (Pfad)“ in einer eigenen Zeile darunter und bleibt bearbeitbar; es wird nichts gelöscht oder umgeschrieben.
+- **„Hochladen“ in der Kopfzeile** speichert die Datei wie der Reiter über `POST /api/datasheets/file` als Datenblatt des Bauteils (alle Varianten) in der Datenbank und lädt das Fenster neu; sichtbar, sobald die Datenbank beschreibbar ist (wie im Reiter), Rechte prüft der Server (`teile`).
+- Upload des Reiters geprüft: Server und Übertragung funktionieren; neuer REST-Test `datasheet_upload_round_trip` (Rohdatei hochladen, Doppel abgelehnt, Variante, Teiledetail `datenblaetter`, Datei unverändert zurück). Die Link-Logik liegt jetzt gemeinsam in `datasheetHref` (`frontend/src/lib/api.js`); die nicht mehr benutzten Texte `upload.hint/done/reused` sind entfernt.
+
 ### 2026-12-12 – ElageR Kamera: Bild kommt wieder im Claude-Chat an (PR `fix/kamera-anhang-pfad`)
 
 - **Ursache:** „KI fragen“ übergab das Bild als URI aus dem Speicher der Erweiterung. Der hat in VS Code (Desktop) das Schema `vscode-userdata:`, und Claude Code nimmt für `claude-vscode.addToChat` nur `file://` und `vscode-remote://` an – das Bild wurde mit „1 selected path was not added to the message box“ verworfen, ohne Fehler, also meldete die Erweiterung trotzdem „Kamerabild an den Claude-Chat angehängt“. Am Pfad selbst lag es nicht: Claude Code nimmt auch absolute Pfade außerhalb des Arbeitsbereichs an.
