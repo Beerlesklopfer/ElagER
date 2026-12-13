@@ -948,6 +948,7 @@ export default {
   'print.name': "Nome",
   'print.text': "Texto",
   'print.subtitle': "Segunda linha",
+  'print.newline_hint': "Shift+Enter começa uma nova linha",
   'print.version': "Versão",
   'print.cells': "{n} compartimentos, numerados por linhas a partir do canto superior esquerdo",
   'print.length': "Comprimento (mm)",

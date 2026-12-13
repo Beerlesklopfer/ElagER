@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Projekt- und Kistenetikett: Zeilenumbruch von Hand, Doppelrahmen auch am Projektetikett (PR `feat/etikett-zeilenumbruch`)
+
+- **Zeilenumbruch:** Im Druckdialog sind „Name“ (Projektetikett) und „Text“ (Kistenetikett) jetzt mehrzeilig: **Umschalt+Enter** beginnt eine neue Zeile, Enter allein fügt nichts ein. Das Etikett druckt die Zeilen genau so, alle fett in derselben Größe; leere Zeilen und Leerzeichen am Rand fallen weg. Ohne Umbruch bricht das Kistenetikett wie bisher selbst um.
+- **Rahmen am Projektetikett:** „Rahmen drucken“ zeichnet jetzt den Doppelrahmen des Kistenetiketts (kräftiger Außen-, feiner Innenrahmen) statt des einfachen Rahmens.
+- Test: Zeilen aus Umbrüchen (auch CRLF), Projektetikett ein- und zweizeilig, mit Rahmen, Kistentitel mit Umbruch.
+
 ## [0.3.0] – 2026-12-13
 
 Dritte Veröffentlichung. Server und Arbeitsplatz sind jetzt getrennte Pakete: `elager` (Server) und neu `elager-cli` (Arbeitsplatz-Client ohne eigene Datenbank, mit Anmeldung wie kinit, Daemon und Link-Helfer „In KiCad öffnen“) für Linux, Windows und macOS. Eigene KiCad-Bibliotheken und Projekte liegen als Git-Repositories auf dem Server; elager-cli gleicht die Bibliothek automatisch ab, holt Projekte zum Bearbeiten in KiCad, sperrt sie und lädt sie danach wieder hoch. Dazu Datenblätter in der Datenbank mit Suche über SearXNG, Livebild der Kameras (auch in VS Code), QR-Codes aus dem Kamerabild, bearbeitbare Fachbezeichnungen und Projekt-Kopfzeile. Pakete: .deb, .rpm, tar.gz (Linux x86_64), Windows-Installer für Server und elager-cli, macOS-App für elager-cli; apt- und dnf-Paketquellen auf elager.bernau.family.

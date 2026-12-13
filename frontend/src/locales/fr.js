@@ -948,6 +948,7 @@ export default {
   'print.name': "Nom",
   'print.text': "Texte",
   'print.subtitle': "Deuxième ligne",
+  'print.newline_hint': "Maj+Entrée commence une nouvelle ligne",
   'print.version': "Version",
   'print.cells': "{n} compartiments, numérotés ligne par ligne depuis le haut à gauche",
   'print.length': "Longueur (mm)",

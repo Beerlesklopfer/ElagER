@@ -948,6 +948,7 @@ export default {
   'print.name': "Name",
   'print.text': "Text",
   'print.subtitle': "Zweite Zeile",
+  'print.newline_hint': "Umschalt+Enter beginnt eine neue Zeile",
   'print.version': "Version",
   'print.cells': "{n} Fächer, zeilenweise von oben links nummeriert",
   'print.length': "Länge (mm)",

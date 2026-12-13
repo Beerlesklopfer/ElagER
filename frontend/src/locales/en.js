@@ -948,6 +948,7 @@ export default {
   'print.name': "Name",
   'print.text': "Text",
   'print.subtitle': "Second line",
+  'print.newline_hint': "Shift+Enter starts a new line",
   'print.version': "Version",
   'print.cells': "{n} compartments, numbered row by row from the top left",
   'print.length': "Length (mm)",

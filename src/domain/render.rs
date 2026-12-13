@@ -411,7 +411,8 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
         fit_size(&refs, Weight::Bold, tw, (th * 0.82 / (lines.len() as f64 + sub) * 0.86).floor())
     };
     let fits = |ls: &[String], px: f64| ls.iter().all(|l| Canvas::measure(l, Weight::Bold, px) <= tw);
-    let lines = (1..=3)
+    let manual = manual_lines(title);
+    let lines = if manual.len() > 1 { manual } else { (1..=3)
         .map(|k| balanced_lines(title, k, Weight::Bold))
         .fold(None::<(f64, bool, Vec<String>)>, |best, ls| {
             let px = size(&ls);
@@ -424,27 +425,34 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
             }
         })
         .map(|(_, _, ls)| ls)
-        .unwrap_or_default();
+        .unwrap_or_default() };
     let mut items: Vec<Item> = lines.iter().map(|l| Item { text: l, weight: Weight::Bold, rel: 1.0 }).collect();
     items.push(Item { text: subtitle, weight: Weight::Regular, rel: 0.5 });
     centred(cv, &items, x, pad, tw, th);
     Ok(())
 }
 
-/// Project label: name (bold), an extra line and the version.
+/// Lines of a text broken by hand (line feeds, Shift+Enter in the print
+/// dialog), trimmed, empty ones left out.
+fn manual_lines(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+/// Project label: name (bold, lines broken by hand kept), an extra line and
+/// the version. The frame is the double frame of the box label.
 pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, version: &str, frame: bool) {
     let (w, h) = (cv.w as f64, cv.h as f64);
     let u = dpi as f64 / 300.0;
     let mut pad = 14.0 * u;
     if frame {
-        cv.stroke_rect(6.0 * u, 6.0 * u, w - 12.0 * u, h - 12.0 * u, 4.0 * u);
-        pad = 24.0 * u;
+        cv.stroke_rect(7.0 * u, 7.0 * u, w - 14.0 * u, h - 14.0 * u, 6.0 * u);
+        cv.stroke_rect(20.0 * u, 20.0 * u, w - 40.0 * u, h - 40.0 * u, 2.5 * u);
+        pad = 34.0 * u;
     }
-    let items = [
-        Item { text: name, weight: Weight::Bold, rel: 1.0 },
-        Item { text: subtitle, weight: Weight::Regular, rel: 0.55 },
-        Item { text: version, weight: Weight::Regular, rel: 0.55 },
-    ];
+    let lines = manual_lines(name);
+    let mut items: Vec<Item> = lines.iter().map(|l| Item { text: l, weight: Weight::Bold, rel: 1.0 }).collect();
+    items.push(Item { text: subtitle, weight: Weight::Regular, rel: 0.55 });
+    items.push(Item { text: version, weight: Weight::Regular, rel: 0.55 });
     centred(cv, &items, pad, pad, w - 2.0 * pad, h - 2.0 * pad);
 }
 
@@ -1585,6 +1593,23 @@ mod tests {
         // both title lines share the size of the longer one, the subtitle stays at half of it
         assert_eq!(sizes[0], sizes[1]);
         assert!(sizes[2] <= (sizes[1] * 0.5).floor(), "{sizes:?}");
+    }
+
+    #[test]
+    fn lines_broken_by_hand() {
+        assert_eq!(manual_lines("Mikrofonverstärker\nmit Phantomspeisung"), ["Mikrofonverstärker", "mit Phantomspeisung"]);
+        assert_eq!(manual_lines(" A \r\n\n B\n"), ["A", "B"]);
+        assert_eq!(manual_lines("Kiste 22"), ["Kiste 22"]);
+        // a project name in two lines prints both, with the double frame
+        let g = Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 };
+        let one: Job = serde_json::from_value(serde_json::json!({"art": "projekt", "name": "Mikrofonverstärker mit Phantomspeisung"})).unwrap();
+        let two: Job = serde_json::from_value(serde_json::json!({"art": "projekt", "name": "Mikrofonverstärker\nmit Phantomspeisung"})).unwrap();
+        let (a, b) = (render(&one, g, 0).unwrap(), render(&two, g, 0).unwrap());
+        assert_ne!(a.shown[0].m, b.shown[0].m);
+        let framed: Job = serde_json::from_value(serde_json::json!({"art": "projekt", "name": "Mikrofonverstärker\nmit Phantomspeisung", "umriss": true})).unwrap();
+        assert!(black(&render(&framed, g, 0).unwrap().shown[0]) > black(&b.shown[0]));
+        let boxed: Job = serde_json::from_value(serde_json::json!({"art": "kiste", "title": "Kleine\nModule"})).unwrap();
+        assert!(render(&boxed, g, 0).is_ok());
     }
 
     #[test]
