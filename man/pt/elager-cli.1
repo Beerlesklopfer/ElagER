@@ -53,6 +53,7 @@ elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, a
 .RB [ \-\-kicad\-version
 .IR X.Y ]
 .RB [ \-\-kicad\-closed ]
+.RB [ \-\-keep\-stale ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -213,7 +214,7 @@ Copiar uma pasta de biblioteca existente para o clone (sem ficheiros ocultos,
 de bloqueio, de cópia de segurança ou de configuração) e enviá-la.
 Se um ficheiro já existir com outro conteúdo, nada é copiado.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR] [\fB\-\-keep\-stale\fR]
 Configurar o KiCad para o clone da biblioteca.
 Sem
 .B \-\-apply
@@ -359,8 +360,16 @@ endereço fica, uma com a mesma alcunha e outro endereço é indicada e nunca
 sobrescrita.
 Antes de cada alteração é escrita ao lado uma cópia
 .IB ficheiro .elager\-backup\- hora\fR;
-os ficheiros são substituídos de forma atómica e as tabelas só recebem linhas
-inseridas antes do parêntese de fecho.
+os três ficheiros são alterados juntos ou nenhum: os novos conteúdos e os
+seus ficheiros temporários são primeiro preparados e verificados e depois
+\(em logo após verificar que nenhum ficheiro mudou desde a leitura (data de
+modificação e SHA\-256) \(em renomeados um após o outro; se uma renomeação
+falhar, os ficheiros já substituídos são repostos a partir das cópias desta
+execução e a mensagem indica\-o.
+As novas entradas são inseridas como linhas antes do parêntese de fecho; uma
+entrada removida é cortada exatamente pelos seus próprios bytes (com a sua
+linha, se estiver sozinha nela); o resultado tem de se ler como as entradas
+antigas menos as removidas mais as adicionadas.
 .B \-\-apply
 recusa enquanto corre um programa do KiCad (o KiCad reescreve estes ficheiros
 ao fechar).
@@ -390,6 +399,23 @@ trazem bibliotecas que o KiCad ainda não conhece, o serviço e os comandos
 remetem para
 .BR "library setup" ;
 sem ele nada é registado.
+Uma entrada cujo endereço começa por
+.B ${ELAGER_LIB}/
+mas cujo destino já não existe no clone aparece como
+.RB \(Fo "\- \fInome\fR \(-> \fIendereço\fR: entfernen" \(Fc
+e é removida com
+.BR \-\-apply ;
+.B \-\-keep\-stale
+mantém essas entradas.
+Entradas sem
+.B ${ELAGER_LIB}
+nunca são tocadas.
+Uma entrada obsoleta com a alcunha de uma biblioteca movida no clone dá lugar
+à nova entrada.
+Depois de uma sincronização ou de um commit, o serviço e os comandos remetem
+também para
+.B library setup
+quando as tabelas têm entradas obsoletas; sem ele nada é removido.
 .PP
 .B Só leitura:
 com
