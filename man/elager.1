@@ -195,6 +195,11 @@ List the running ElageR instances of this user with PID, address, mode,
 database, state and IPC endpoint.
 .TP
 .BI "open\-url " link
+Moved to
+.BR "elager\-cli open\-url" ,
+see
+.BR elager\-cli (1);
+kept hidden for desktop files of earlier packages.
 Link helper for
 .B elager://
 links on the workstation, called by the desktop (\fIelager\-url.desktop\fP) when the button
@@ -1270,6 +1275,7 @@ elager \-\-db sqlite:///tmp/Test.sq3 db info
 .EE
 .in
 .SH SEE ALSO
+.BR elager\-cli (1),
 .BR elager.ini (5),
 .BR kill (1),
 .BR systemd.service (5),

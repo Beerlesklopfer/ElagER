@@ -226,6 +226,14 @@ Zertifikatskette und privater Schlüssel (PEM) für HTTPS/WSS, relativ zu
 dieser Datei.
 Kommandozeile:
 .BR \-\-tls\-cert ", " \-\-tls\-key .
+.TP
+.BR CliSitzung " (Stunden, 1\(en168; Standard: " 10 )
+Dauer einer Arbeitsplatz-Sitzung
+.RB ( "elager\-cli login" ).
+Der Client verlängert sie, solange sie gilt, höchstens bis sieben Tage nach der
+Anmeldung.
+.B elager\-cli server reload
+übernimmt sie ohne Neustart.
 .SS [Dateien]
 .TP
 .BR DocRoot " (Liste von Ordnern; Standard: leer)"
@@ -303,7 +311,7 @@ Kommandozeile:
 .TP
 .BR Server " (Liste von Servernamen; Standard: leer)"
 Nur auf dem Arbeitsplatz, für den Link-Helfer
-.RB ( "elager open\-url" ):
+.RB ( "elager\-cli open\-url" ):
 ElageR-Server, getrennt durch
 .BR ; ,
 deren Knopf „In KiCad öffnen“ auf diesem Rechner KiCad starten darf, als

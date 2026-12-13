@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 ElageR contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Build ElageR (frontend + release binary), package it into dist/
-# (tar.gz and .deb) and install it to /usr/bin/elager.
+# Build ElageR (frontend + release binaries), package it into dist/
+# (tar.gz and .deb, each for the server `elager` and the workstation client
+# `elager-cli`) and install both to /usr/bin.
 # Same behaviour as deploy.fish.
 
 set -euo pipefail
@@ -12,15 +13,16 @@ usage() {
     cat <<'EOF'
 Aufruf: ./deploy.sh [OPTION] [-- ELAGER-ARGUMENTE]
 
-Baut die Oberfläche (frontend/dist) und das Programm (cargo build --release),
-legt Pakete in dist/ ab und installiert nach /usr/bin/elager (fragt nach dem
-sudo-Passwort).
+Baut die Oberfläche (frontend/dist) und die Programme elager und elager-cli
+(cargo build --release), legt Pakete in dist/ ab und installiert nach
+/usr/bin/elager und /usr/bin/elager-cli (fragt nach dem sudo-Passwort).
 
   --no-install    nur bauen und Pakete erzeugen, nicht installieren
   --install-only  nicht bauen, vorhandenes target/release/elager installieren
                   (mit --deb: vorhandenes Paket aus dist/)
-  --deb           über das Debian-Paket installieren (sudo dpkg -i) statt
-                  sudo install
+  --deb           über das Debian-Paket elager-cli installieren (sudo dpkg -i;
+                  der Arbeitsplatz) statt sudo install
+  --server        mit --deb: auch das Server-Paket elager installieren
   --run           danach /usr/bin/elager im Hintergrund starten, mit den
                   Argumenten nach -- (z. B. -- --ini /opt/EleLa/EleLa.ini)
   --rerun         laufende ElageR-Server aus /usr/bin/elager beenden und mit
@@ -31,8 +33,10 @@ sudo-Passwort).
   -h, --help      diese Hilfe
 
 Pakete:
-  dist/elager-<version>-linux-x86_64.tar.gz   Programm, README, LICENSE, Changelog, man/, linux/
-  dist/elager_<version>_amd64.deb             /usr/bin/elager, Handbuch, Starter, systemd-Dienste, nginx-Site (nur mit dpkg-deb)
+  dist/elager-<version>-linux-x86_64.tar.gz       Server: Programm, README, LICENSE, Changelog, man/, linux/
+  dist/elager-cli-<version>-linux-x86_64.tar.gz   Arbeitsplatz: elager-cli, Handbuch, Benutzer-Dienst, Link-Helfer
+  dist/elager_<version>_amd64.deb                 Server: /usr/bin/elager, systemd-Dienst, nginx-Site (nur mit dpkg-deb)
+  dist/elager-cli_<version>_amd64.deb             Arbeitsplatz: /usr/bin/elager-cli, Benutzer-Dienst, Link-Helfer
   dist/SHA256SUMS
 EOF
 }
@@ -43,6 +47,7 @@ step() { printf '\n==> %s\n' "$*"; }
 build=1
 install=1
 use_deb=0
+deb_server=0
 run=0
 rerun=0
 run_args=()
@@ -51,6 +56,7 @@ while [[ $# -gt 0 ]]; do
         --no-install) install=0 ;;
         --install-only) build=0 ;;
         --deb) use_deb=1 ;;
+        --server) deb_server=1 ;;
         --run) run=1 ;;
         --rerun) rerun=1 ;;
         --) shift; run_args=("$@"); break ;;
@@ -61,6 +67,9 @@ while [[ $# -gt 0 ]]; do
 done
 if [[ ${#run_args[@]} -gt 0 && $run -eq 0 && $rerun -eq 0 ]]; then
     die "Argumente nach -- gibt es nur mit --run oder --rerun"
+fi
+if [[ $deb_server -eq 1 && $use_deb -eq 0 ]]; then
+    die "--server gibt es nur mit --deb"
 fi
 if [[ $run -eq 1 && $rerun -eq 1 ]]; then
     die "--run und --rerun schließen sich aus"
@@ -95,9 +104,12 @@ version+=${ELAGER_VERSION_SUFFIX:-}
 filever=${version//+/.}
 
 bin=target/release/elager
+clibin=target/release/elager-cli
 dist=dist
 tarname="elager-$filever-linux-x86_64"
+clitarname="elager-cli-$filever-linux-x86_64"
 debfile="$dist/elager_${filever}_amd64.deb"
+clidebfile="$dist/elager-cli_${filever}_amd64.deb"
 
 # Man pages: source in man/ -> path below /usr/share/man (gzipped).
 man_pages=(
@@ -112,19 +124,28 @@ man_pages=(
     "man/pt/elager.1:pt/man1/elager.1.gz"
     "man/pt/elager.ini.5:pt/man5/elager.ini.5.gz"
 )
+# the workstation client's man pages (package elager-cli)
+cli_man_pages=(
+    "man/elager-cli.1:man1/elager-cli.1.gz"
+    "man/de/elager-cli.1:de/man1/elager-cli.1.gz"
+    "man/fr/elager-cli.1:fr/man1/elager-cli.1.gz"
+    "man/es/elager-cli.1:es/man1/elager-cli.1.gz"
+    "man/pt/elager-cli.1:pt/man1/elager-cli.1.gz"
+)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/elager-deploy.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 umask 022
 
-# Desktop launcher, icon and systemd user service below root $1 (empty = /); $2 = optional "sudo".
+# Workstation pieces (package elager-cli) below root $1 (empty = /); $2 = optional "sudo":
+# handler of elager:// links, icon, systemd user unit of the daemon. The local
+# GUI launcher elager.desktop and the user service elager.service are no longer
+# packaged (ElageR runs as a server; the files stay in packaging/linux/).
 install_desktop() {
     local root=$1 sudo=${2:-}
-    $sudo install -Dm644 packaging/linux/elager.desktop "$root/usr/share/applications/elager.desktop"
-    # handler of elager:// links (elager open-url, "In KiCad öffnen" from a server)
     $sudo install -Dm644 packaging/linux/elager-url.desktop "$root/usr/share/applications/elager-url.desktop"
     $sudo install -Dm644 packaging/linux/elager.svg "$root/usr/share/icons/hicolor/scalable/apps/elager.svg"
-    $sudo install -Dm644 packaging/linux/elager.service "$root/usr/lib/systemd/user/elager.service"
+    $sudo install -Dm644 packaging/linux/elager-cli.service "$root/usr/lib/systemd/user/elager-cli.service"
 }
 
 # Server pieces below root $1 (Debian package only): system service, its system
@@ -140,9 +161,11 @@ install_server() {
 }
 
 # Write the gzipped man pages that exist below $1; prints their relative paths.
+# $2: "cli" for the pages of elager-cli, else those of elager.
 gzip_man() {
-    local entry src dst
-    for entry in "${man_pages[@]}"; do
+    local entry src dst list=("${man_pages[@]}")
+    [[ ${2:-} == cli ]] && list=("${cli_man_pages[@]}")
+    for entry in "${list[@]}"; do
         src=${entry%%:*}
         dst=${entry#*:}
         if [[ -f $src ]]; then
@@ -165,10 +188,11 @@ if [[ $build -eq 1 ]]; then
         npm run build
     )
 
-    step "Programm bauen (cargo build --release)"
+    step "Programme bauen (cargo build --release: elager, elager-cli)"
     command -v cargo >/dev/null || die "cargo nicht gefunden"
-    cargo build --release
+    cargo build --release --bins
     [[ -x $bin ]] || die "$bin wurde nicht erzeugt"
+    [[ -x $clibin ]] || die "$clibin wurde nicht erzeugt"
 
     step "Pakete erzeugen ($dist/)"
     mkdir -p "$dist"
@@ -182,14 +206,24 @@ if [[ $build -eq 1 ]]; then
     else
         echo "Hinweis: Ordner man/ fehlt – keine Handbuchseiten im tar.gz."
     fi
-    # Desktop launcher, icon and systemd user service.
-    install -d -m755 "$work/$tarname/linux"
-    install -m644 packaging/linux/elager.desktop packaging/linux/elager-url.desktop packaging/linux/elager.svg packaging/linux/elager.service "$work/$tarname/linux/"
     # server: system service, system user, nginx site, example elager.ini
+    install -d -m755 "$work/$tarname/linux"
     install -m644 packaging/linux/elager-server.service packaging/linux/elager.sysusers packaging/linux/nginx-elager.conf packaging/linux/elager-server.ini packaging/linux/sudoers-elager "$work/$tarname/linux/"
     install -m755 packaging/linux/elager-install-deb "$work/$tarname/linux/"
     tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$dist/$tarname.tar.gz" "$tarname"
     echo "  $dist/$tarname.tar.gz"
+
+    # tar.gz of the workstation client
+    mkdir -p "$work/$clitarname/linux"
+    install -m755 "$clibin" "$work/$clitarname/elager-cli"
+    install -m644 README.md LICENSE Changelog.md "$work/$clitarname/"
+    install -m644 packaging/linux/elager-url.desktop packaging/linux/elager.svg packaging/linux/elager-cli.service "$work/$clitarname/linux/"
+    for entry in "${cli_man_pages[@]}"; do
+        src=${entry%%:*}
+        if [[ -f $src ]]; then install -Dm644 "$src" "$work/$clitarname/$src"; fi
+    done
+    tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$dist/$clitarname.tar.gz" "$clitarname"
+    echo "  $dist/$clitarname.tar.gz"
 
     # .deb: built with plain dpkg-deb, no further tools.
     if command -v dpkg-deb >/dev/null; then
@@ -211,7 +245,6 @@ if [[ $build -eq 1 ]]; then
         install -d -m755 "$pkg/usr/share/man"
         gzip_man "$pkg/usr/share/man" >/dev/null
         rmdir "$pkg/usr/share/man" 2>/dev/null || true
-        install_desktop "$pkg"
         install_server "$pkg"
 
         # Minimum glibc version the binary needs (highest GLIBC_x.y symbol).
@@ -228,16 +261,17 @@ Depends: $depends
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR
-Description: Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa
+Description: Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa (Server)
  ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
  PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
- KI-Schnittstelle (MCP).
+ KI-Schnittstelle (MCP). Dieses Paket ist der Server (systemd-Dienst
+ elager-server, nginx-Site); Arbeitsplätze installieren elager-cli.
 EOF
         chmod 644 "$pkg/DEBIAN/control"
         # the nginx site is the admin's to edit: dpkg keeps their changes on upgrades
         echo /etc/nginx/sites-available/elager.conf >"$pkg/DEBIAN/conffiles"
         chmod 644 "$pkg/DEBIAN/conffiles"
-        # maintainer scripts: enable/disable the user service for all users
+        # maintainer scripts: system user, /etc/elager, the server service
         install -m755 packaging/debian/postinst packaging/debian/prerm "$pkg/DEBIAN/"
         dpkg-deb --build --root-owner-group "$pkg" "$debfile" >/dev/null
         echo "  $debfile"
@@ -248,15 +282,49 @@ EOF
                 || die "Paket kann nicht signiert werden (ELAGER_SIGN_KEY=$ELAGER_SIGN_KEY)"
             echo "  $debfile.asc"
         fi
+
+        # .deb of the workstation client: no database, no server pieces
+        cpkg="$work/deb-cli"
+        install -d -m755 "$cpkg/DEBIAN" "$cpkg/usr/bin" "$cpkg/usr/share/doc/elager-cli" "$cpkg/usr/share/man"
+        install -m755 "$clibin" "$cpkg/usr/bin/elager-cli"
+        install -m644 "$pkg/usr/share/doc/elager/copyright" "$cpkg/usr/share/doc/elager-cli/copyright"
+        gzip_man "$cpkg/usr/share/man" cli >/dev/null
+        install_desktop "$cpkg"
+        cglibc=$(grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$clibin" | sed 's/GLIBC_//' | sort -uV | tail -n1 || true)
+        csize=$(du -sk "$cpkg/usr" | cut -f1)
+        cat >"$cpkg/DEBIAN/control" <<CONTROL
+Package: elager-cli
+Version: $version
+Architecture: amd64
+Maintainer: ElageR contributors
+Installed-Size: $csize
+Depends: libc6${cglibc:+ (>= $cglibc)}
+Recommends: libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin
+Replaces: elager (<< $version)
+Breaks: elager (<< $version)
+Section: misc
+Priority: optional
+Homepage: https://github.com/Beerlesklopfer/ElageR
+Description: ElageR-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung
+ elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an
+ (wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet
+ den Server (Status, Konfiguration neu laden, Sperren aufheben). Ein
+ Benutzer-Dienst hält die Anmeldung aktuell. Ohne Datenbank.
+CONTROL
+        chmod 644 "$cpkg/DEBIAN/control"
+        install -m755 packaging/debian-cli/postinst packaging/debian-cli/prerm "$cpkg/DEBIAN/"
+        dpkg-deb --build --root-owner-group "$cpkg" "$clidebfile" >/dev/null
+        echo "  $clidebfile"
     else
-        echo "Hinweis: dpkg-deb nicht gefunden – das Debian-Paket wird übersprungen."
-        rm -f "$debfile"
+        echo "Hinweis: dpkg-deb nicht gefunden – die Debian-Pakete werden übersprungen."
+        rm -f "$debfile" "$clidebfile"
     fi
 
     (
         cd "$dist"
-        files=("$tarname.tar.gz")
+        files=("$tarname.tar.gz" "$clitarname.tar.gz")
         [[ -f ${debfile##*/} ]] && files+=("${debfile##*/}")
+        [[ -f ${clidebfile##*/} ]] && files+=("${clidebfile##*/}")
         sha256sum "${files[@]}" >SHA256SUMS
     )
     ls -lh "$dist"
@@ -265,15 +333,21 @@ fi
 if [[ $install -eq 1 ]]; then
     if [[ $use_deb -eq 1 ]]; then
         command -v dpkg >/dev/null || die "dpkg nicht gefunden – ohne --deb installieren"
-        [[ -f $debfile ]] || die "$debfile fehlt – erst ohne --install-only bauen"
-        step "Installieren: sudo dpkg -i $debfile"
-        sudo dpkg -i "$debfile"
+        debs=("$clidebfile")
+        [[ $deb_server -eq 1 ]] && debs+=("$debfile")
+        for d in "${debs[@]}"; do
+            [[ -f $d ]] || die "$d fehlt – erst ohne --install-only bauen"
+        done
+        step "Installieren: sudo dpkg -i ${debs[*]}"
+        sudo dpkg -i "${debs[@]}"
     else
         [[ -x $bin ]] || die "$bin fehlt – erst ohne --install-only bauen"
-        step "Installieren: sudo install -m755 $bin /usr/bin/elager"
+        [[ -x $clibin ]] || die "$clibin fehlt – erst ohne --install-only bauen"
+        step "Installieren: sudo install -m755 $bin /usr/bin/elager, $clibin /usr/bin/elager-cli"
         sudo install -m755 "$bin" /usr/bin/elager
+        sudo install -m755 "$clibin" /usr/bin/elager-cli
 
-        mapfile -t pages < <(gzip_man "$work/man")
+        mapfile -t pages < <(gzip_man "$work/man"; gzip_man "$work/man" cli)
         if [[ ${#pages[@]} -gt 0 ]]; then
             step "Handbuchseiten installieren (/usr/share/man)"
             for page in "${pages[@]}"; do
@@ -282,7 +356,7 @@ if [[ $install -eq 1 ]]; then
             if command -v mandb >/dev/null; then sudo mandb -q || true; fi
         fi
 
-        step "Starter und Dienst installieren (/usr/share/applications, /usr/lib/systemd/user)"
+        step "Link-Helfer und Benutzer-Dienst elager-cli installieren (/usr/share/applications, /usr/lib/systemd/user; nicht eingeschaltet)"
         install_desktop "" sudo
         if command -v update-desktop-database >/dev/null; then sudo update-desktop-database -q /usr/share/applications || true; fi
         if command -v gtk-update-icon-cache >/dev/null; then sudo gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true; fi
@@ -290,6 +364,7 @@ if [[ $install -eq 1 ]]; then
 
     step "Installiert"
     /usr/bin/elager --version
+    if [[ -x /usr/bin/elager-cli ]]; then /usr/bin/elager-cli --version; fi
     pidfile="${XDG_STATE_HOME:-$HOME/.local/state}/elager/elager.pid"
     [[ $run -eq 1 || $rerun -eq 1 ]] || cat <<EOF
 

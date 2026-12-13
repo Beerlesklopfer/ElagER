@@ -218,6 +218,14 @@ Cadeia de certificados e chave privada (PEM) para HTTPS/WSS, relativos a
 este ficheiro.
 Linha de comandos:
 .BR \-\-tls\-cert ", " \-\-tls\-key .
+.TP
+.BR CliSitzung " (horas, 1\(en168; por omissão: " 10 )
+Duração de uma sessão de posto de trabalho
+.RB ( "elager\-cli login" ).
+O cliente renova-a enquanto é válida, no máximo sete dias depois do início de
+sessão.
+.B elager\-cli server reload
+aplica-a sem reiniciar.
 .SS [Dateien]
 .TP
 .BR DocRoot " (lista de pastas; predefinição: vazio)"
@@ -281,7 +289,7 @@ Linha de comandos:
 .TP
 .BR Server " (lista de nomes de host; padrão: vazia)"
 Somente na estação de trabalho, para o assistente de links
-.RB ( "elager open\-url" ):
+.RB ( "elager\-cli open\-url" ):
 servidores ElageR, separados por
 .BR ; ,
 cujo botão \(lqAbrir no KiCad\(rq pode iniciar o KiCad neste computador, como

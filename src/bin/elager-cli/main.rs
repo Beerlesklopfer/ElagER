@@ -83,7 +83,7 @@ pub enum Cmd {
         /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
         url: String,
     },
-    /// Den ElageR-Server verwalten (Recht „Einstellungen“, Sperren aufheben: „Benutzer“).
+    /// Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
     Server {
         #[command(subcommand)]
         cmd: ServerCmd,
@@ -97,11 +97,11 @@ pub enum ServerCmd {
     /// Konfiguration neu laden: übernimmt, was im Betrieb änderbar ist, und nennt
     /// die Schlüssel, die einen Neustart brauchen.
     Reload,
-    /// Sperre eines Projektordners aufheben.
+    /// Sperre eines Projektordners aufheben (eigene: Recht „Projekte“, fremde: „Benutzer“).
     Unlock {
         /// Projekt-ID oder Pfad des Ordners unter /dav/ (auch als volle Adresse).
         target: String,
-        /// Auch eine eigene Sperre eines anderen Arbeitsplatzes aufheben.
+        /// Auch eine Sperre aufheben, die an einem anderen Arbeitsplatz genommen wurde.
         #[arg(long)]
         force: bool,
     },

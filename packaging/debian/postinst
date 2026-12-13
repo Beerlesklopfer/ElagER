@@ -1,9 +1,8 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 ElageR contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# Enable the ElageR user service for all users (starts at their next login),
-# only on the first installation: an upgrade keeps an admin's
-# "systemctl --global disable elager".
+# Package elager: the server (system service elager-server, nginx site,
+# /etc/elager). Workstations install the package elager-cli instead.
 set -e
 # system user of the server service (elager-server.service, not enabled here)
 if [ "$1" = configure ] && command -v systemd-sysusers >/dev/null 2>&1; then
@@ -26,10 +25,10 @@ if [ "$1" = configure ]; then
         echo "Die alten Dateien in $old enthalten weiter Token und Passwort: nach dem Prüfen löschen."
     fi
 fi
-# elager:// links (elager-url.desktop): refresh the handler list where no
-# trigger of desktop-file-utils does it
-if [ "$1" = configure ] && command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+# earlier packages shipped the local user service elager.service and enabled it
+# for all users; the unit file is gone now, so its global enablement goes too
+if [ "$1" = configure ] && [ -n "$2" ] && [ ! -e /usr/lib/systemd/user/elager.service ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable elager.service >/dev/null 2>&1 || true
 fi
 if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
@@ -38,11 +37,9 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
         systemctl try-restart elager-server.service >/dev/null 2>&1 || true
     fi
 fi
-if [ "$1" = configure ] && [ -z "$2" ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl --global enable elager.service >/dev/null 2>&1 || true
-    echo "ElageR-Dienst eingeschaltet: startet bei der nächsten Anmeldung."
-    echo "Sofort starten: systemctl --user start elager  ·  Für einen Benutzer abschalten: systemctl --user mask --now elager"
-    echo "Mehrere Benutzer: jedem einen eigenen Port geben ([Server] Bind in ~/.config/elager/ElageR.ini)."
-    echo "Als Server hinter nginx: siehe /usr/lib/systemd/system/elager-server.service und /etc/nginx/sites-available/elager.conf."
+if [ "$1" = configure ] && [ -z "$2" ]; then
+    echo "ElageR-Server installiert (nicht eingeschaltet). Einrichten: /usr/share/doc/elager/examples/elager-server.ini nach /etc/elager/elager.ini,"
+    echo "dann systemctl enable --now elager-server und die nginx-Site /etc/nginx/sites-available/elager.conf."
+    echo "Arbeitsplätze installieren das Paket elager-cli."
 fi
 exit 0

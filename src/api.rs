@@ -4067,7 +4067,7 @@ mod login_tests {
         for chunk in body.split(".route(").skip(1) {
             let Some(path) = chunk.split('"').nth(1) else { continue };
             let Some(rel) = path.strip_prefix('/') else { continue };
-            if path.starts_with("/api/") || path.starts_with("/mcp") || ["login", "logout", "me"].contains(&rel) {
+            if path.starts_with("/api/") || path.starts_with("/mcp") || ["login", "logout", "me"].contains(&rel) || rel.starts_with("cli/") {
                 continue; // outside the auth layer
             }
             let concrete = path.replace("{table}", "kiste").replace(|c: char| c == '{' || c == '}', "");
