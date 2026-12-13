@@ -471,8 +471,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn launcher_without_console() {
-        // target\debug\deps\elager_cli-….exe -> target\debug
-        let dir = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+        // the test exe lies below target\debug (deps\ or build\<pkg>\<hash>\out\,
+        // depending on the cargo layout): the nearest ancestor with the launcher
+        let me = std::env::current_exe().unwrap();
+        let dir = me.ancestors().skip(1).find(|d| d.join(LAUNCHER).is_file()).unwrap_or_else(|| me.parent().unwrap().parent().unwrap()).to_path_buf();
         let launcher = dir.join(LAUNCHER);
         let cli = dir.join("elager-cli.exe");
         if !launcher.is_file() || !cli.is_file() {
