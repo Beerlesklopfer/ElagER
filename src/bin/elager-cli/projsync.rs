@@ -304,7 +304,7 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
             let _ = lock_call(creds, "DELETE", id, Some(&client_id)).await;
         }
         if old.is_none() {
-            let _ = std::fs::remove_dir_all(dir);
+            let _ = remove_tree(dir);
         }
         return Err(anyhow!("{} ist im Repository von Projekt „{name}“ nicht zu finden", link.file_name()).into());
     };
@@ -446,8 +446,57 @@ fn make_readonly(dir: &Path) {
             }
         }
     }
+    // Windows: the read-only attribute (KiCad then opens the files read-only)
     #[cfg(not(unix))]
-    let _ = dir;
+    {
+        let mut stack = vec![(dir.to_path_buf(), 0usize)];
+        while let Some((d, depth)) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                if t.is_dir() {
+                    if depth < 32 && e.file_name() != ".git" {
+                        stack.push((e.path(), depth + 1));
+                    }
+                } else if t.is_file() {
+                    if let Ok(m) = e.metadata() {
+                        let mut perm = m.permissions();
+                        perm.set_readonly(true);
+                        let _ = std::fs::set_permissions(e.path(), perm);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Deletes a folder tree; Windows: files with the read-only attribute (the
+/// read-only copy's files, git's object files) lose it first when the plain
+/// removal fails.
+pub fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        #[cfg(not(unix))]
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(d) = stack.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let Ok(t) = e.file_type() else { continue };
+                    if t.is_dir() {
+                        stack.push(e.path());
+                    } else if let Ok(m) = e.metadata() {
+                        let mut perm = m.permissions();
+                        if perm.readonly() {
+                            #[allow(clippy::permissions_set_readonly_false)]
+                            perm.set_readonly(false);
+                            let _ = std::fs::set_permissions(e.path(), perm);
+                        }
+                    }
+                }
+            }
+            std::fs::remove_dir_all(dir)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Files in a read-only copy that would get lost with it: new or changed
@@ -533,7 +582,7 @@ pub fn remove_readonly(paths: &Paths, dir: &Path) -> Result<()> {
     if !dir.starts_with(&root) || !is_readonly_name(dir) {
         bail!("{} ist keine Nur-lesen-Kopie", dir.display());
     }
-    if let Err(e) = std::fs::remove_dir_all(dir) {
+    if let Err(e) = remove_tree(dir) {
         // folders made read-only by hand: give the write permission back, then again
         #[cfg(unix)]
         {
@@ -548,7 +597,7 @@ pub fn remove_readonly(paths: &Paths, dir: &Path) -> Result<()> {
                 }
             }
         }
-        std::fs::remove_dir_all(dir).map_err(|_| anyhow!("Nur-lesen-Kopie {} nicht löschbar: {e}", dir.display()))?;
+        remove_tree(dir).map_err(|_| anyhow!("Nur-lesen-Kopie {} nicht löschbar: {e}", dir.display()))?;
     }
     Ok(())
 }
@@ -603,7 +652,7 @@ fn prepare(dir: &Path, creds: &Creds, id: i64, old: Option<&Checkout>) -> Result
     let target = dir.to_string_lossy().into_owned();
     let o = gitc::run(parent, Some(creds), &["clone", "-q", &url, &target], gitc::NETWORK)?;
     if !o.ok {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = remove_tree(dir);
         bail!("Klonen von Projekt #{id}: {}", o.reason());
     }
     let branch = gitc::branch(dir).ok_or_else(|| anyhow!("Das Repository von Projekt #{id} hat keinen Zweig"))?;
@@ -873,7 +922,7 @@ fn remove_checkout(paths: &Paths, dir: &Path) -> Result<Option<(PathBuf, String)
         let to = rescue(dir)?;
         return Ok(Some((to, gitc::files_summary(&lose))));
     }
-    std::fs::remove_dir_all(dir)?;
+    remove_tree(dir)?;
     if let Some(p) = dir.parent() {
         let _ = std::fs::remove_dir(p);
     }
@@ -921,7 +970,7 @@ pub async fn discard(paths: &Paths, dir: &Path, creds: &Creds) -> Result<String>
     if !dir.starts_with(&root) || dir == root {
         bail!("{} liegt nicht im Ordner der Projektkopien", dir.display());
     }
-    std::fs::remove_dir_all(dir)?;
+    remove_tree(dir)?;
     Ok(format!("Kopie von Projekt „{}“ gelöscht, {note}", m.name))
 }
 
@@ -1079,9 +1128,73 @@ pub fn processes(dir: &Path) -> (Vec<u32>, Vec<u32>) {
     (cmds, fd_users)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Processes of this user (not this one) with `dir` in their command line
+/// (`ps -x -o pid=,command=`); open files are not looked at on macOS (a
+/// `lsof` every second would cost too much) – the command line and KiCad's
+/// lock files decide.
+#[cfg(target_os = "macos")]
+pub fn processes(dir: &Path) -> (Vec<u32>, Vec<u32>) {
+    let mut cmd = std::process::Command::new("ps");
+    cmd.args(["-x", "-o", "pid=,command="]);
+    let crate::linkhelper::Ran::Done(o) = crate::linkhelper::run_limited(&mut cmd, Duration::from_secs(5)) else { return (Vec::new(), Vec::new()) };
+    if !o.status.success() {
+        return (Vec::new(), Vec::new());
+    }
+    (command_lines_with(&ps_pid_commands(&String::from_utf8_lossy(&o.stdout)), dir), Vec::new())
+}
+
+/// Processes of this user (not this one) with `dir` in their command line
+/// (read through the Win32 API); open files are not looked at on Windows –
+/// the command line and KiCad's lock files decide.
+#[cfg(windows)]
+pub fn processes(dir: &Path) -> (Vec<u32>, Vec<u32>) {
+    let list = crate::win::my_processes().unwrap_or_default();
+    let lines: Vec<(u32, String)> = list.into_iter().map(|(pid, _, cmd)| (pid, cmd)).collect();
+    (command_lines_with(&lines, dir), Vec::new())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn processes(_dir: &Path) -> (Vec<u32>, Vec<u32>) {
     (Vec::new(), Vec::new())
+}
+
+/// The pids among `lines` (pid, command line as one string) whose command
+/// line names `dir` or something below it: the path followed by a separator,
+/// a blank, a quote or the end (Windows: case-insensitive, `\` and `/`).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn command_lines_with(lines: &[(u32, String)], dir: &Path) -> Vec<u32> {
+    let me = std::process::id();
+    let windows = cfg!(windows);
+    let norm = |s: &str| if windows { s.replace('/', "\\").to_lowercase() } else { s.to_string() };
+    let needle = norm(&dir.to_string_lossy());
+    let needle = needle.trim_end_matches(['/', '\\']);
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    lines
+        .iter()
+        .filter(|(pid, _)| *pid != me)
+        .filter(|(_, cmd)| {
+            let hay = norm(cmd);
+            hay.match_indices(needle).any(|(i, _)| {
+                let next = hay[i + needle.len()..].chars().next();
+                matches!(next, None | Some('/' | '\\' | ' ' | '"' | '\''))
+            })
+        })
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
+/// The lines of `ps -x -o pid=,command=`: (pid, command line).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn ps_pid_commands(text: &str) -> Vec<(u32, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, rest) = l.split_once(char::is_whitespace)?;
+            Some((pid.parse().ok()?, rest.trim().to_string()))
+        })
+        .collect()
 }
 
 /// Programs that count as KiCad (any of them may write KiCad's settings when
@@ -1134,18 +1247,33 @@ pub fn kicad_running_checked() -> Option<bool> {
 /// the processes cannot be listed.
 #[cfg(not(target_os = "linux"))]
 pub fn kicad_running_checked() -> Option<bool> {
-    let names = kicad_names();
-    let out = if cfg!(windows) {
-        std::process::Command::new("tasklist").args(["/FO", "CSV", "/NH"]).output().ok()?
+    kicad_running_named(&kicad_names())
+}
+
+/// Whether a program named like one of `names` runs for this user (macOS:
+/// `ps -x`, only the own processes; Windows: `tasklist` filtered to
+/// `%USERDOMAIN%\%USERNAME%`); None when the processes cannot be listed.
+#[cfg(not(target_os = "linux"))]
+pub fn kicad_running_named(names: &[String]) -> Option<bool> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("tasklist");
+        c.args(["/FO", "CSV", "/NH"]);
+        if let (Some(dom), Some(user)) = (std::env::var_os("USERDOMAIN"), std::env::var_os("USERNAME")) {
+            c.arg("/FI").arg(format!("USERNAME eq {}\\{}", dom.to_string_lossy(), user.to_string_lossy()));
+        }
+        c
     } else {
-        std::process::Command::new("ps").args(["-x", "-o", "comm="]).output().ok()?
+        let mut c = std::process::Command::new("ps");
+        c.args(["-x", "-o", "comm="]);
+        c
     };
+    let crate::linkhelper::Ran::Done(out) = crate::linkhelper::run_limited(&mut cmd, Duration::from_secs(10)) else { return None };
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let seen = if cfg!(windows) { tasklist_images(&text) } else { ps_commands(&text) };
-    Some(seen.iter().any(|s| is_kicad_name(s, &names)))
+    Some(seen.iter().any(|s| is_kicad_name(s, names)))
 }
 
 /// The image names (`kicad.exe`) in the output of `tasklist /FO CSV /NH`:
@@ -1282,17 +1410,25 @@ mod tests {
         assert!(ps_commands("").is_empty());
     }
 
-    #[cfg(target_os = "linux")]
+    /// A process with the checkout in its command line, on every system
+    /// (Linux: /proc, macOS: ps, Windows: the Win32 process list); open files
+    /// are looked at on Linux only.
     #[test]
     fn a_process_with_the_checkout_in_its_command_line() {
         let d = tempfile::tempdir().unwrap();
         let dir = std::fs::canonicalize(d.path()).unwrap();
+        // Windows: canonicalize gives a \\?\ path, the command line has the plain one
+        #[cfg(windows)]
+        let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\").to_string());
         assert!(processes_using(&dir).is_empty());
         let file = dir.join("x.kicad_pro");
         std::fs::write(&file, "{}").unwrap();
+        #[cfg(unix)]
         let mut ch = std::process::Command::new("sh").arg("-c").arg("sleep 30; : \"$0\"").arg(&file).spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(processes_using(&dir).contains(&ch.id()));
+        #[cfg(windows)]
+        let mut ch = std::process::Command::new("cmd").arg("/c").arg(format!("ping -n 30 127.0.0.1 >nul & rem {}", file.display())).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(processes_using(&dir).contains(&ch.id()), "{:?}", processes(&dir));
         // the command line alone: only during the grace period
         assert!(still_running(&dir, true));
         assert!(!still_running(&dir, false));
@@ -1300,17 +1436,86 @@ mod tests {
         std::fs::write(dir.join("~x.kicad_pro.lck"), "{}").unwrap();
         assert!(still_running(&dir, false));
         std::fs::remove_file(dir.join("~x.kicad_pro.lck")).unwrap();
-        // open files count always
-        let mut holder = std::process::Command::new("sh").arg("-c").arg("exec 3<\"$0\"; sleep 30").arg(dir.join("x.kicad_pro")).spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(still_running(&dir, false));
-        holder.kill().unwrap();
-        holder.wait().unwrap();
+        // open files count always (Linux)
+        #[cfg(target_os = "linux")]
+        {
+            let mut holder = std::process::Command::new("sh").arg("-c").arg("exec 3<\"$0\"; sleep 30").arg(dir.join("x.kicad_pro")).spawn().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(still_running(&dir, false));
+            holder.kill().unwrap();
+            holder.wait().unwrap();
+        }
         ch.kill().unwrap();
         ch.wait().unwrap();
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(300));
         assert!(!processes_using(&dir).contains(&ch.id()));
         // a lock file without a KiCad process is left over from a crash
         std::fs::write(dir.join("~x.kicad_pro.lck"), "{}").unwrap();
         assert!(has_lock_files(&dir));
+    }
+
+    #[test]
+    fn command_lines_naming_a_folder() {
+        let dir = if cfg!(windows) { PathBuf::from(r"C:\Users\a\AppData\Local\elager-cli\projects\e.lan\7") } else { PathBuf::from("/home/a/.cache/elager-cli/projects/e.lan/7") };
+        let d = dir.to_string_lossy().to_string();
+        let lines = vec![
+            (10, format!("kicad {d}/N.kicad_pro")),
+            (11, format!("kicad \"{d}\"")),
+            (12, format!("{d}0/x")),
+            (13, format!("vim {d}")),
+            (14, "bash".to_string()),
+            (std::process::id(), format!("selbst {d}")),
+        ];
+        assert_eq!(command_lines_with(&lines, &dir), [10, 11, 13]);
+        if cfg!(windows) {
+            let upper = vec![(20, format!("KICAD.EXE {}", d.to_uppercase().replace('\\', "/")))];
+            assert_eq!(command_lines_with(&upper, &dir), [20]);
+        }
+        let ps = "  501 /Applications/KiCad/KiCad.app/Contents/MacOS/kicad /Users/a/Library/Caches/elager-cli/projects/e.lan/7/N.kicad_pro\n 77 -zsh\nkaputt\n";
+        assert_eq!(ps_pid_commands(ps), [(501, "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad /Users/a/Library/Caches/elager-cli/projects/e.lan/7/N.kicad_pro".to_string()), (77, "-zsh".to_string())]);
+    }
+
+    /// The process list of this system answers (macOS: ps, Windows: tasklist for
+    /// this user) and finds a program by its name.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_running_program_is_found_by_name() {
+        let names = vec!["elager-kein-solches-programm".to_string()];
+        assert_eq!(kicad_running_named(&names), Some(false));
+        #[cfg(unix)]
+        let (mut ch, name) = (std::process::Command::new("sleep").arg("30").spawn().unwrap(), "sleep");
+        #[cfg(windows)]
+        let (mut ch, name) = (std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap(), "ping");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(kicad_running_named(&[name.to_string()]), Some(true));
+        ch.kill().unwrap();
+        ch.wait().unwrap();
+        // the real check answers, too (no KiCad on the build machines)
+        assert!(kicad_running_checked().is_some());
+    }
+
+    /// The read-only copy: files lose the write permission (Windows: the
+    /// read-only attribute), git's folder does not, and the copy can still be deleted.
+    #[test]
+    fn read_only_copy_and_its_removal() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths::below(d.path());
+        let dir = readonly_dir(&p, "https://e.lan", 7);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        std::fs::write(dir.join("N.kicad_pro"), "{}").unwrap();
+        std::fs::write(dir.join("sub/T.kicad_sch"), "x").unwrap();
+        std::fs::write(dir.join(".git/objects/o"), "x").unwrap();
+        make_readonly(&dir);
+        assert!(std::fs::metadata(dir.join("N.kicad_pro")).unwrap().permissions().readonly());
+        assert!(std::fs::metadata(dir.join("sub/T.kicad_sch")).unwrap().permissions().readonly());
+        assert!(!std::fs::metadata(dir.join(".git/objects/o")).unwrap().permissions().readonly());
+        // git marks its object files read-only on Windows: deleting still works
+        let mut perm = std::fs::metadata(dir.join(".git/objects/o")).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(dir.join(".git/objects/o"), perm).unwrap();
+        remove_readonly(&p, &dir).unwrap();
+        assert!(!dir.exists());
     }
 }

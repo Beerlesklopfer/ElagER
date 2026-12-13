@@ -150,7 +150,7 @@ pub fn clone_lock(dir: &Path) -> Result<std::fs::File> {
     lock_file(&parent.join(format!(".{name}.elager-clone.lock")))
 }
 
-/// An exclusive `flock` on `path` (created), held while the file lives.
+/// An exclusive lock on `path` (created; `flock`, Windows `LockFileEx`), held while the file lives.
 fn lock_file(path: &Path) -> Result<std::fs::File> {
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
     #[cfg(unix)]
@@ -161,6 +161,9 @@ fn lock_file(path: &Path) -> Result<std::fs::File> {
             bail!("{} nicht sperrbar", path.display());
         }
     }
+    // Windows: LockFileEx
+    #[cfg(not(unix))]
+    f.lock().map_err(|e| anyhow::anyhow!("{} nicht sperrbar: {e}", path.display()))?;
     Ok(f)
 }
 

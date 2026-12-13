@@ -38,6 +38,14 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
             ProjectsCmd::Push { id } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id).await,
             ProjectsCmd::Discard { id, yes } => projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, yes).await,
         },
+        Cmd::RegisterUrl { remove } => {
+            println!("{}", crate::desktop::register_url(remove)?);
+            Ok(())
+        }
+        Cmd::Autostart { action } => {
+            println!("{}", crate::desktop::autostart(&action)?);
+            Ok(())
+        }
         Cmd::OpenUrl { .. } => unreachable!("handled in main"),
     }
 }
@@ -766,7 +774,7 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
             let until = std::time::Instant::now() + Duration::from_secs(10);
             while ping().await.is_err() {
                 if std::time::Instant::now() > until {
-                    bail!("Der elager-cli-Daemon läuft nicht und ließ sich nicht starten – einschalten: systemctl --user enable --now elager-cli.service");
+                    bail!("Der elager-cli-Daemon läuft nicht und ließ sich nicht starten – einschalten: elager-cli autostart on");
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
@@ -790,7 +798,7 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
 
 /// Starts `elager-cli daemon` in the background, in its own session (it
 /// outlives the URL handler).
-fn start_daemon() -> Result<()> {
+pub fn start_daemon() -> Result<()> {
     let exe = std::env::current_exe()?;
     let mut c = std::process::Command::new(exe);
     c.arg("daemon").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -804,6 +812,14 @@ fn start_daemon() -> Result<()> {
                 Ok(())
             });
         }
+    }
+    // Windows: no console window, its own process group
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        c.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
     let mut child = c.spawn()?;
     std::thread::spawn(move || {
@@ -865,7 +881,7 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) 
         }
     })();
     if let Err(e) = &r {
-        crate::linkhelper::notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true);
+        crate::desktop::notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true, true);
     }
     r
 }

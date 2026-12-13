@@ -739,6 +739,7 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "whoami",
+ "windows-sys 0.61.2",
  "winresource",
  "zip",
  "zune-core",

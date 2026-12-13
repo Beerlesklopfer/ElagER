@@ -340,9 +340,20 @@ pub fn lock_repo(dir: &Path, wait: bool) -> Result<Option<std::fs::File>> {
     Ok(Some(f))
 }
 
+/// [`lock_repo`] elsewhere (Windows: `LockFileEx`, a real exclusive lock
+/// that ends with the handle, also when the process dies).
 #[cfg(not(unix))]
-pub fn lock_repo(dir: &Path, _wait: bool) -> Result<Option<std::fs::File>> {
-    Ok(Some(std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(".git").join("elager-cli.lock"))?))
+pub fn lock_repo(dir: &Path, wait: bool) -> Result<Option<std::fs::File>> {
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(".git").join("elager-cli.lock"))?;
+    if wait {
+        f.lock()?;
+        return Ok(Some(f));
+    }
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
 }
 
 #[cfg(test)]
@@ -374,6 +385,30 @@ mod tests {
         assert!(format!("{c:?}").find("GEHEIM").is_none());
         // without a session: no header at all
         assert_eq!(config_entries(None).len(), 2);
+    }
+
+    /// One sync at a time: a second lock is refused while the first is held,
+    /// waits for it with `wait`, and is free again after the first is dropped
+    /// (Linux and macOS: flock, Windows: LockFileEx).
+    #[test]
+    fn repo_lock_is_exclusive() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join(".git")).unwrap();
+        let first = lock_repo(d.path(), false).unwrap().expect("free");
+        assert!(lock_repo(d.path(), false).unwrap().is_none(), "held");
+        // another thread waits until the first is released
+        let dir = d.path().to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let l = lock_repo(&dir, true).unwrap();
+            tx.send(()).unwrap();
+            l.is_some()
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err(), "still waiting");
+        drop(first);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).expect("got the lock after the release");
+        assert!(waiter.join().unwrap());
+        assert!(lock_repo(d.path(), false).unwrap().is_some());
     }
 
     #[test]

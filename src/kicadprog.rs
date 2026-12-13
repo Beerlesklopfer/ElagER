@@ -119,7 +119,16 @@ pub fn candidates(tool: Tool) -> Vec<Program> {
     if cfg!(target_os = "macos") {
         let base = Path::new("/Applications/KiCad");
         match tool {
-            Tool::Kicad => out.push(Program::new("/usr/bin/open", &["-a", "KiCad"])),
+            Tool::Kicad => {
+                // the program inside the bundle first: a child that can be waited
+                // for and that has the project file in its command line (elager-cli
+                // watches it); `open -a` hands over and ends at once
+                out.push(Program::new(base.join("KiCad.app/Contents/MacOS/kicad"), &[]));
+                if let Some(h) = std::env::var_os("HOME") {
+                    out.push(Program::new(Path::new(&h).join("Applications/KiCad/KiCad.app/Contents/MacOS/kicad"), &[]));
+                }
+                out.push(Program::new("/usr/bin/open", &["-a", "KiCad"]));
+            }
             Tool::Gerbview => out.push(Program::new(base.join("GerbView.app/Contents/MacOS/gerbview"), &[])),
             Tool::Cli => out.push(Program::new(base.join("KiCad.app/Contents/MacOS/kicad-cli"), &[])),
             Tool::SolidCraft => {} // handled above
@@ -215,6 +224,15 @@ fn try_spawn(list: Vec<Program>, tool: Tool, files: &[PathBuf], env: &[(&str, &s
                     Ok(())
                 });
             }
+        }
+        // Windows: its own process group, no console – it outlives the daemon
+        // and a Ctrl-C in the daemon's terminal does not reach it
+        #[cfg(windows)]
+        if !prefix.is_empty() || !env.is_empty() {
+            use std::os::windows::process::CommandExt;
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+            cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
         }
         match cmd.spawn() {
             Ok(mut child) => {
