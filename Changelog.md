@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Version 0.2.1 (`chore/version-0.2.1`)
+
+- Version auf 0.2.1 erhöht (`Cargo.toml`, `frontend/package.json`). Die Paketquelle (apt/dnf) bietet nur Pakete veröffentlichter Releases an; mit dem nächsten Release v0.2.1 kommen dort `elager` (Server) und erstmals `elager-cli` (Arbeitsplatz) als Update, statt mit 0.2.0 gleichzuziehen.
+
 ### 2026-12-13 – `elager-cli library setup`: veraltete Einträge entfernen, ganz oder gar nicht schreiben; KiCad-Prüfung unter Windows/macOS getestet (PR #136, `feat/cli-setup-cleanup`)
 
 - **Veraltete Einträge:** Einträge in `sym-lib-table`/`fp-lib-table`, deren Adresse mit `${ELAGER_LIB}/` beginnt, deren Ziel es im Klon aber nicht mehr gibt, zeigt `library setup` im Probelauf als „entfernen“; `--apply` entfernt sie, `--keep-stale` lässt sie stehen. Einträge ohne `${ELAGER_LIB}` werden nie angefasst. Entfernt wird genau der Byte-Bereich des Eintrags samt eigener Einrückung und eigenem Zeilenende (auch CRLF); der Rest der Datei bleibt Byte für Byte, und das Ergebnis muss sich als alte Einträge ohne die entfernten plus die neuen zurücklesen. Veraltet heißt: Ziel fehlt (nicht bloß unlesbar – dann bleibt der Eintrag mit Hinweis) und ist im Stand `HEAD` des Klons nicht committet; ein gerade entstehender oder abgebrochener Klon hat keine veralteten Einträge, `library setup` hält Klon- und Abgleichsperre. Adressen mit `..` oder leeren Abschnitten bleiben unangetastet. Bei einer im Klon verschobenen Bibliothek wird nur die Adresse ihres Eintrags geändert (Optionen, Beschreibung, `(disabled)`, Platz bleiben). Nach Klonen, Holen oder einem Commit (Daemon, `library sync`) weist ein Hinweis auch auf veraltete Einträge hin – entfernt wird nur auf Befehl.
