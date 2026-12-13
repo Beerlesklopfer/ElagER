@@ -236,12 +236,16 @@ fn sync_locked(dir: &Path, creds: &Creds) -> std::result::Result<Outcome, SyncEr
             let ok = if ahead == 0 {
                 gitc::run(dir, None, &["merge", "-q", "--ff-only", &upstream], gitc::LOCAL).map_err(other)?
             } else {
-                gitc::run(dir, None, &["rebase", "-q", &upstream], gitc::LOCAL).map_err(other)?
+                gitc::run_as(dir, creds, &["rebase", "-q", &upstream], gitc::LOCAL).map_err(other)?
             };
             if !ok.ok {
-                if gitc::operation_in_progress(dir) {
+                let stuck = gitc::operation_in_progress(dir);
+                if stuck {
                     let _ = gitc::run(dir, None, &["rebase", "--abort"], gitc::LOCAL);
                     let _ = gitc::run(dir, None, &["merge", "--abort"], gitc::LOCAL);
+                } else {
+                    // git refused before touching anything: not a conflict of contents
+                    return Err(SyncError { kind: Kind::Other, msg: format!("Übernehmen der Änderungen vom Server: {}", ok.reason()) });
                 }
                 return Err(conflict(format!("Änderungen auf dem Server passen nicht zu den lokalen ({}) – Abgleich angehalten, lokale Dateien unverändert", ok.reason())));
             }

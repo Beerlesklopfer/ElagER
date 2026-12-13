@@ -155,6 +155,20 @@ pub fn run(dir: &Path, creds: Option<&Creds>, args: &[&str], limit: Duration) ->
     }
 }
 
+/// A local call that may write commits (rebase): the user as author and
+/// committer – a workstation need not have a git identity – but no session in
+/// the environment.
+pub fn run_as(dir: &Path, creds: &Creds, args: &[&str], limit: Duration) -> Result<Out> {
+    let mut c = command(dir, None);
+    author(&mut c, creds);
+    c.args(args);
+    match crate::linkhelper::run_limited(&mut c, limit) {
+        crate::linkhelper::Ran::Done(o) => Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: String::from_utf8_lossy(&o.stderr).into_owned() }),
+        crate::linkhelper::Ran::Timeout => bail!("git {} dauerte zu lange und wurde abgebrochen", args.first().copied().unwrap_or("")),
+        crate::linkhelper::Ran::Failed(e) => bail!("git nicht startbar ({e}) – Paket git installieren"),
+    }
+}
+
 /// Like [`run`], Err with git's message when it fails.
 pub fn must(dir: &Path, creds: Option<&Creds>, args: &[&str], limit: Duration) -> Result<Out> {
     let o = run(dir, creds, args, limit)?;
