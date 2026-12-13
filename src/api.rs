@@ -2226,6 +2226,11 @@ async fn project_release(
     Json(b): Json<domain::revisions::NewRevision>,
 ) -> R<domain::revisions::Released> {
     let dir = if b.ohne_tag { None } else { project_folder(&st, id).await? };
+    // no push into the folder's repository and no lock change while the tag is made
+    let _g = match &dir {
+        Some(d) => domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, d).unwrap_or_else(|| d.clone())]).await,
+        None => Vec::new(),
+    };
     if dir.is_some() {
         // the tag is written into the folder's repository
         domain::folderlocks::check_project(&st.db, &st.files, id, lock_writer(&access).as_deref()).await?;
@@ -2392,6 +2397,7 @@ async fn project_repo_init(State(st): State<Shared>, access: Access, User(a): Us
         .await?
         .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
     refuse_doc_root(&st, &dir)?;
+    let _g = domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, &dir).unwrap_or_else(|| dir.clone())]).await;
     domain::folderlocks::check_project(&st.db, &st.files, id, lock_writer(&access).as_deref()).await?;
     let commit = domain::revisions::init_repo(&st.db, &a, id, &dir).await?;
     Ok(Json(json!({"ok": true, "commit": commit, "folder": dir.display().to_string()})))

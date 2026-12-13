@@ -294,13 +294,13 @@ fn now() -> String {
 }
 
 /// Removes an `index.lock` left over from an update that was aborted (crash, kill).
-async fn clear_stale_lock(checkout: &Path) {
+pub(crate) async fn clear_stale_lock(checkout: &Path) {
     let lock = checkout.join(".git").join("index.lock");
     let Ok(meta) = tokio::fs::metadata(&lock).await else { return };
     if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_LOCK) {
         match tokio::fs::remove_file(&lock).await {
-            Ok(()) => tracing::warn!("Bibliothek: veraltete Sperrdatei {} entfernt", lock.display()),
-            Err(e) => tracing::error!("Bibliothek: veraltete Sperrdatei {} lässt sich nicht entfernen: {e}", lock.display()),
+            Ok(()) => tracing::warn!("Veraltete Git-Sperrdatei {} entfernt", lock.display()),
+            Err(e) => tracing::error!("Veraltete Git-Sperrdatei {} lässt sich nicht entfernen: {e}", lock.display()),
         }
     }
 }
@@ -389,13 +389,16 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
         config: Vec::new(),
     };
     let (user, ip) = (caller.user.name.clone(), caller.ip.clone());
-    let after: crate::githttp::AfterPush = Box::pin(async move {
-        match update_checkout(&lib).await {
-            Ok(head) if !head.is_empty() => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen, Arbeitskopie auf {}", &head[..head.len().min(12)]),
-            Ok(_) => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen"),
-            // logged as error by refresh, visible in library_status
-            Err(_) => {}
-        }
+    let after: crate::githttp::AfterPush = Box::new(move |report| {
+        Box::pin(async move {
+            match update_checkout(&lib).await {
+                Ok(head) if !head.is_empty() => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen, Arbeitskopie auf {}", &head[..head.len().min(12)]),
+                Ok(_) => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen"),
+                // logged as error by refresh, visible in library_status
+                Err(_) => {}
+            }
+            report
+        })
     });
     match crate::githttp::backend(&target, req, sub, query, &caller, push, Some(after)).await {
         Ok(r) => r,

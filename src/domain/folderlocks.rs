@@ -419,6 +419,13 @@ pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Clai
             _ => Ok((touch(db, fa, &l, claim).await?, false)),
         }
     };
+    // a lock on a folder around this one (nested DavSchreibbar/ProjektRoot) held by someone else
+    let around: Vec<PathBuf> = keys(fa, folder).into_iter().filter(|k| k != folder).collect();
+    if let Some(l) = find(db, fa, &around).await? {
+        if !l.held_by(user) {
+            return Err(locked_error(&l));
+        }
+    }
     if let Some(l) = find(db, fa, &folders).await? {
         return held(l).await;
     }
@@ -509,7 +516,9 @@ pub enum Releaser {
     User(String),
 }
 
-/// Releases the lock on `folder`. Ok(None): there was none. `clean`: also remove
+/// Releases the lock on `folder`. Ok(None): there was none. With `clean` it
+/// takes the folder's [`guard`] (no push, tag or lock file in between); without,
+/// the caller holds it already (WebDAV). `clean`: also remove
 /// the KiCad lock files left in it, so that the next KiCad does not report the
 /// folder as open (a release in ElageR after a crashed or forgotten KiCad).
 pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, clean: bool) -> Result<Option<FolderLock>> {

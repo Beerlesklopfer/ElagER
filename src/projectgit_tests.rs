@@ -67,7 +67,7 @@ async fn fixture() -> Option<Fixture> {
     ] {
         std::fs::write(folder.join(n), c).unwrap();
     }
-    let (mut files, w) = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projects")).with_dav_writable(&[]);
+    let (mut files, w) = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projects")).with_dav_writable(&[docs.join("projects")]);
     assert!(w.is_empty(), "{w:?}");
     assert!(files.project_root.is_some(), "{:?}", files.project_root_error);
     files.project_git = true;
@@ -118,11 +118,17 @@ async fn first_access_imports_with_filter() {
     // without login: 401, so git asks
     let (st, _, _) = request(f.addr, "GET", &format!("{}/info/refs?service=git-upload-pack", url_path(f.id)), None, &[]).await;
     assert_eq!(st, 401);
-    // a reader does not create the repository
-    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Lea"), "lea0"]).await;
-    assert!(!ok, "{out}");
+    // a read never creates the repository, also not with the right `projekte`
+    for u in ["Lea", "Anna"] {
+        let (ok, out) = git(&home, &work, &["clone", "-q", &f.url(u), "x"]).await;
+        assert!(!ok && out.contains("noch kein Git-Repository"), "{u}: {out}");
+    }
     assert!(!f.folder.join(".git").exists());
-    // the first access with the right `projekte` does
+    // taking the lock does
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A").await;
+    assert_eq!((st, &v["repo_error"]), (200, &serde_json::Value::Null), "{v}");
+    assert!(f.folder.join(".git").is_dir());
+    f.lock("DELETE", "Anna", "&workstation=PC-A").await;
     let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
     assert!(ok, "{out}");
     let ls = f.server_git(&["ls-tree", "-r", "--name-only", "HEAD"]).await;
@@ -131,13 +137,23 @@ async fn first_access_imports_with_filter() {
     }
     for p in ["~Netzteil.kicad_pro.lck", "Netzteil-backups/Netzteil-2026.zip", "notiz.txt~", ".env", "EleLa.ini", "fp-info-cache"] {
         assert!(!ls.lines().any(|l| l == p), "{p} must not be committed: {ls}");
-        assert!(f.folder.join(p).is_file(), "{p} stays in the folder");
+        // (the release of the lock removed the KiCad lock file, as every release in ElageR does)
+        assert!(p.ends_with(".lck") || f.folder.join(p).is_file(), "{p} stays in the folder");
     }
     assert!(work.join("anna/Netzteil.kicad_pro").is_file());
     assert!(!work.join("anna/EleLa.ini").exists());
     // now a reader may clone
     let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Lea"), "lea"]).await;
     assert!(ok, "{out}");
+    // the withheld files left in the folder do not block a release tag
+    crate::gitrepo::create_tag(&f.folder, "v1.0-A", "Rev A", "T", "pc").await.unwrap();
+    let (ok, out) = git(&home, &work.join("lea"), &["fetch", "-q", "--tags", "origin"]).await;
+    assert!(ok, "{out}");
+    let (_, tags) = git(&home, &work.join("lea"), &["tag", "-l"]).await;
+    assert_eq!(tags.trim(), "v1.0-A");
+    // only the branch and the revision tags are shown
+    let (_, refs) = git(&home, &work.join("lea"), &["ls-remote", "origin"]).await;
+    assert!(!refs.contains("refs/elager") && !refs.contains("incoming"), "{refs}");
     // a reader does not even get the push advertisement
     let (st, _, _) = request(f.addr, "GET", &format!("{}/info/refs?service=git-receive-pack", url_path(f.id)), Some("Lea"), &[]).await;
     assert_eq!(st, 403);
@@ -147,6 +163,9 @@ async fn first_access_imports_with_filter() {
 async fn push_needs_the_lock_of_the_pusher() {
     let Some(f) = fixture().await else { return };
     let (home, work) = (f.home(), f.work());
+    // the repository comes with the first lock
+    f.lock("POST", "Anna", "").await;
+    f.lock("DELETE", "Anna", "").await;
     let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
     assert!(ok, "{out}");
     let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna2"]).await;
@@ -214,6 +233,41 @@ async fn push_needs_the_lock_of_the_pusher() {
     assert_eq!(std::fs::read_to_string(f.folder.join("notiz.txt")).unwrap(), "auf dem Server geändert");
     // the backups stay where they are
     assert!(f.folder.join("Netzteil-backups/Netzteil-2026.zip").is_file());
+    std::fs::write(f.folder.join("notiz.txt"), "Notiz").unwrap();
+    git(&home, &anna, &["reset", "-q", "--hard", "HEAD~1"]).await;
+    let head = f.server_git(&["rev-parse", "HEAD"]).await;
+    // a pushed file over an ignored one on the server: refused, the server's file stays
+    std::fs::write(anna.join("fp-info-cache"), "vom Client").unwrap();
+    git(&home, &anna, &["add", "-f", "fp-info-cache"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Cache"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(!ok, "push over an ignored server file must fail: {out}");
+    assert!(out.contains("Projektordner auf dem Server"), "{out}");
+    assert_eq!(std::fs::read_to_string(f.folder.join("fp-info-cache")).unwrap(), "cache");
+    assert_eq!(f.server_git(&["rev-parse", "HEAD"]).await, head, "branch did not move");
+    git(&home, &anna, &["reset", "-q", "--hard", "HEAD~1"]).await;
+    // withheld paths never reach the folder: settings, hidden entries, backups
+    for (name, what) in [("EleLa.ini", "Password=client"), (".env", "X=1"), ("Netzteil-backups", "Datei statt Ordner"), ("sub/.ssh/id", "k")] {
+        let p = anna.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, what).unwrap();
+        git(&home, &anna, &["add", "-f", name]).await;
+        git(&home, &anna, &["commit", "-q", "-m", name]).await;
+        let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+        assert!(!ok && out.contains("gesperrte Pfade"), "{name}: {out}");
+        assert_eq!(f.server_git(&["rev-parse", "HEAD"]).await, head, "{name}: branch did not move");
+        git(&home, &anna, &["reset", "-q", "--hard", "HEAD~1"]).await;
+        std::fs::remove_file(&p).ok();
+    }
+    assert_eq!(std::fs::read_to_string(f.folder.join("EleLa.ini")).unwrap(), "Password=x");
+    assert!(f.folder.join("Netzteil-backups/Netzteil-2026.zip").is_file());
+    // after all refusals a good push still goes through
+    std::fs::write(anna.join("gut.txt"), "ok").unwrap();
+    git(&home, &anna, &["add", "gut.txt"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Gut"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(ok, "{out}");
+    assert!(f.folder.join("gut.txt").is_file());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -344,4 +398,26 @@ async fn project_detail_has_git_url() {
     let none = crate::domain::projects::create(&f.st.db, &Actor::new("t"), crate::data! {"bezeichnung" => "Ohne"}).await.unwrap();
     let (_, _, body) = request(addr, "GET", &format!("/api/projects/{none}"), None, &bearer).await;
     assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["git_url"].is_null(), "{body}");
+}
+
+/// Deleting a KiCad lock file over WebDAV does not end a lock a client took for
+/// its workstation (only locks that came from lock files end that way).
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_file_removal_keeps_a_client_lock() {
+    let Some(f) = fixture().await else { return };
+    let lck = "/dav/docs/projects/Netzteil/~Netzteil.kicad_sch.lck";
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A").await;
+    assert_eq!(st, 200, "{v}");
+    let (st, _, body) = request(f.addr, "PUT", lck, Some("Anna"), &[]).await;
+    assert!((200..300).contains(&st), "{st} {body}");
+    let (st, _, body) = request(f.addr, "DELETE", lck, Some("Anna"), &[]).await;
+    assert!((200..300).contains(&st), "{st} {body}");
+    let (_, v) = f.lock("GET", "Anna", "").await;
+    assert_eq!((v["locked"].as_bool(), v["lock"]["workstation"].as_str()), (Some(true), Some("PC-A")), "{v}");
+    // a lock taken by a lock file still ends with it
+    f.lock("DELETE", "Anna", "&workstation=PC-A").await;
+    request(f.addr, "PUT", lck, Some("Anna"), &[]).await;
+    assert_eq!(f.lock("GET", "Anna", "").await.1["locked"].as_bool(), Some(true));
+    request(f.addr, "DELETE", lck, Some("Anna"), &[]).await;
+    assert_eq!(f.lock("GET", "Anna", "").await.1["locked"].as_bool(), Some(false));
 }

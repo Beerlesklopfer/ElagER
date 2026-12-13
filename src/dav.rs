@@ -1057,12 +1057,15 @@ async fn release_taken(st: &Shared, taken: &[PathBuf], holder: &str) {
 }
 
 /// After `holder` removed a KiCad lock file: releases their lock on each folder
-/// in `keys` that has no KiCad lock file left (KiCad closed the project).
+/// in `keys` that has no KiCad lock file left (KiCad closed the project); never
+/// a lock bound to a workstation (taken by a client, released by it).
 async fn release_without_lock_files(st: &Shared, keys: &[PathBuf], holder: &str) {
     use crate::domain::folderlocks as fl;
     for k in keys {
         match fl::find(&st.db, &st.files, std::slice::from_ref(k)).await {
-            Ok(Some(l)) if l.held_by(holder) => {}
+            // a lock a client took for a workstation (elager-cli) is not KiCad's over
+            // WebDAV: deleting a lock file does not end it
+            Ok(Some(l)) if l.held_by(holder) && l.workstation.is_none() => {}
             Ok(_) => continue,
             Err(e) => {
                 tracing::error!("Ordnersperre {} nicht lesbar: {e:#}", k.display());
@@ -1271,7 +1274,14 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                 };
             }
             match fl::acquire_claim(&st.db, &st.files, &folder, &claim).await {
-                Ok((l, new)) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true, "git_url": git_url })),
+                Ok((l, new)) => {
+                    // the project's repository, created with the lock when there is none yet
+                    let repo_error = match project {
+                        Some(id) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
+                        None => None,
+                    };
+                    json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true, "git_url": git_url, "repo_error": repo_error }))
+                }
                 Err(e) => locked(e).await,
             }
         }

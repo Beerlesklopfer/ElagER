@@ -148,8 +148,10 @@ fn kill_group(child: &mut tokio::process::Child, pgid: Option<u32>) {
     let _ = child.start_kill();
 }
 
-/// Work done after an accepted push, before the client gets the answer.
-pub type AfterPush = Pin<Box<dyn Future<Output = ()> + Send>>;
+/// Work done after a push git took (git ended well, the whole body was read),
+/// before the client gets the answer: gets git's status report and returns the
+/// one to send (e.g. with the update refused, [`reject_report`]).
+pub type AfterPush = Box<dyn FnOnce(Vec<u8>) -> Pin<Box<dyn Future<Output = Vec<u8>> + Send>> + Send>;
 
 /// The repository one request goes to.
 pub struct Target {
@@ -169,7 +171,7 @@ pub struct Target {
 
 /// Runs `git http-backend` for one request (CGI) and turns its output into the
 /// response. `after_push` runs when a push was taken (git ended well, the whole
-/// body was read), before the answer goes out.
+/// body was read), before the answer goes out, and may change git's report.
 pub async fn backend(t: &Target, req: Request, sub: &str, query: &str, caller: &Caller, push: bool, after_push: Option<AfterPush>) -> Result<Response> {
     let (user, ip, declared) = (caller.user.name.as_str(), caller.ip.as_str(), caller.declared);
     let label = t.label.as_str();
@@ -379,11 +381,10 @@ pub async fn backend(t: &Target, req: Request, sub: &str, query: &str, caller: &
         if !err.trim().is_empty() {
             tracing::warn!("{label}: git receive-pack ({user}): {}", err.trim());
         }
-        if ok && fed {
-            if let Some(f) = after_push {
-                f.await;
-            }
-        }
+        let rest = match after_push {
+            Some(f) if ok && fed => f(rest).await,
+            _ => rest,
+        };
         Response::new(Body::from(rest))
     } else {
         let wlabel = t.label.clone();
@@ -409,6 +410,77 @@ pub async fn backend(t: &Target, req: Request, sub: &str, query: &str, caller: &
     }
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     Ok(resp)
+}
+
+/// pkt-lines of `b` (None: flush); None when `b` is not a pkt-line stream.
+fn pkt_parse(mut b: &[u8]) -> Option<Vec<Option<Vec<u8>>>> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let n = usize::from_str_radix(std::str::from_utf8(b.get(..4)?).ok()?, 16).ok()?;
+        match n {
+            0 => {
+                out.push(None);
+                b = &b[4..];
+            }
+            1..=3 => return None,
+            n => {
+                out.push(Some(b.get(4..n)?.to_vec()));
+                b = &b[n..];
+            }
+        }
+    }
+    Some(out)
+}
+
+fn pkt_push(out: &mut Vec<u8>, data: Option<&[u8]>) {
+    match data {
+        None => out.extend_from_slice(b"0000"),
+        Some(d) => {
+            out.extend_from_slice(format!("{:04x}", d.len() + 4).as_bytes());
+            out.extend_from_slice(d);
+        }
+    }
+}
+
+/// Rewrites receive-pack's status report so every updated ref reads as refused
+/// with `reason` (`ok <ref>` → `ng <ref> <reason>`), with the reason also as a
+/// progress message (`remote: …`) when side-band is on. None when the report
+/// cannot be read.
+pub fn reject_report(report: &[u8], reason: &str) -> Option<Vec<u8>> {
+    let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let outer = pkt_parse(report)?;
+    let sideband = outer.iter().flatten().next().is_some_and(|p| matches!(p.first(), Some(1..=3)));
+    let inner_bytes: Vec<u8> = if sideband { outer.iter().flatten().filter(|p| p.first() == Some(&1)).flat_map(|p| p[1..].to_vec()).collect() } else { report.to_vec() };
+    let inner = pkt_parse(&inner_bytes)?;
+    let mut new_inner = Vec::new();
+    for p in &inner {
+        match p {
+            Some(l) if l.starts_with(b"ok ") => {
+                let name = String::from_utf8_lossy(&l[3..]).trim().to_string();
+                pkt_push(&mut new_inner, Some(format!("ng {name} {reason}\n").as_bytes()));
+            }
+            // report-status-v2 options belong to the ref that is now refused
+            Some(l) if l.starts_with(b"option ") => {}
+            other => pkt_push(&mut new_inner, other.as_deref()),
+        }
+    }
+    if !sideband {
+        return Some(new_inner);
+    }
+    let mut out = Vec::new();
+    for p in outer.iter().flatten().filter(|p| p.first() == Some(&2)) {
+        pkt_push(&mut out, Some(p));
+    }
+    let mut msg = vec![2u8];
+    msg.extend_from_slice(format!("{reason}\n").as_bytes());
+    pkt_push(&mut out, Some(&msg));
+    for chunk in new_inner.chunks(65000) {
+        let mut d = vec![1u8];
+        d.extend_from_slice(chunk);
+        pkt_push(&mut out, Some(&d));
+    }
+    pkt_push(&mut out, None);
+    Some(out)
 }
 
 /// Turns a backend failure into a 500 with the reason (logged).
@@ -510,5 +582,36 @@ pub mod testutil {
         let headers = r.headers().clone();
         let body = r.into_body().collect().await.unwrap().to_bytes();
         (status, headers, String::from_utf8_lossy(&body).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pkts(lines: &[Option<&[u8]>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for l in lines {
+            pkt_push(&mut out, *l);
+        }
+        out
+    }
+
+    #[test]
+    fn report_rewritten_to_refused() {
+        // without side-band
+        let plain = pkts(&[Some(b"unpack ok\n"), Some(b"ok refs/heads/main\n"), Some(b"option refname refs/heads/main\n"), None]);
+        let r = reject_report(&plain, "nein\nwirklich").unwrap();
+        assert_eq!(r, pkts(&[Some(b"unpack ok\n"), Some(b"ng refs/heads/main nein wirklich\n"), None]));
+        // with side-band: the report in band 1, the reason also in band 2
+        let mut band1 = vec![1u8];
+        band1.extend_from_slice(&plain);
+        let sb = pkts(&[Some(&band1), None]);
+        let r = reject_report(&sb, "nein").unwrap();
+        let outer = pkt_parse(&r).unwrap();
+        assert!(outer.iter().flatten().any(|p| p == b"\x02nein\n"));
+        let inner: Vec<u8> = outer.iter().flatten().filter(|p| p[0] == 1).flat_map(|p| p[1..].to_vec()).collect();
+        assert_eq!(inner, pkts(&[Some(b"unpack ok\n"), Some(b"ng refs/heads/main nein\n"), None]));
+        assert_eq!(reject_report(b"kaputt", "x"), None);
     }
 }

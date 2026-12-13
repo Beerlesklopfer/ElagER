@@ -364,7 +364,9 @@ Im Serverbetrieb gibt es jeden Projektordner direkt darunter als Git-Repository 
 (Projekt-ID; Lesen: jede Anmeldung, Hochladen: Recht
 .B projekte
 und die Sperre des Projekts, nur Fast-Forward des ausgecheckten Zweigs; der
-Push aktualisiert den Ordner).
+Push wird von ElageR geprüft und erst dann in den Ordner übernommen; die
+Kopfzeile X\-ElageR\-Workstation gibt der Client selbst an und schützt nur vor
+Versehen).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP
