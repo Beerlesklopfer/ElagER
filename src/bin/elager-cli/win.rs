@@ -60,8 +60,9 @@ impl Drop for Owned {
     }
 }
 
-/// The TOKEN_USER of a process (its user's SID inside the returned buffer).
-fn token_user(process: HANDLE) -> Result<Vec<u8>> {
+/// The TOKEN_USER of a process. The SID pointer inside points into the
+/// returned buffer itself: keep the buffer, never copy it.
+fn token_user(process: HANDLE) -> Result<Vec<u64>> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: valid process handle, out pointer to a local.
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
@@ -77,27 +78,19 @@ fn token_user(process: HANDLE) -> Result<Vec<u8>> {
     if unsafe { GetTokenInformation(token.0, TokenUser, buf.as_mut_ptr() as *mut c_void, len, &mut len) } == 0 {
         bail!("GetTokenInformation: Fehler {}", unsafe { GetLastError() });
     }
-    // SAFETY: plain bytes of an initialised buffer.
-    Ok(unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 8) }.to_vec())
+    Ok(buf)
 }
 
-/// The SID inside a TOKEN_USER buffer from [`token_user`] (aligned copy kept by the caller).
+/// The SID inside a TOKEN_USER buffer from [`token_user`] (valid while the buffer lives).
 fn sid_of(buf: &[u64]) -> *mut c_void {
     // SAFETY: the buffer holds a TOKEN_USER written by GetTokenInformation.
     unsafe { (*(buf.as_ptr() as *const TOKEN_USER)).User.Sid }
 }
 
-fn aligned(bytes: &[u8]) -> Vec<u64> {
-    let mut v = vec![0u64; bytes.len().div_ceil(8).max(1)];
-    // SAFETY: v has at least bytes.len() bytes.
-    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), v.as_mut_ptr() as *mut u8, bytes.len()) };
-    v
-}
-
 /// The SID of the current user as text (`S-1-5-21-…`).
 pub fn user_sid() -> Result<String> {
     // SAFETY: the pseudo handle of this process needs no closing.
-    let buf = aligned(&token_user(unsafe { GetCurrentProcess() })?);
+    let buf = token_user(unsafe { GetCurrentProcess() })?;
     let mut s: *mut u16 = std::ptr::null_mut();
     // SAFETY: valid SID, out pointer to a local; the string is freed in take_local_wstr.
     if unsafe { ConvertSidToStringSidW(sid_of(&buf), &mut s) } == 0 {
@@ -113,9 +106,9 @@ pub fn process_is_mine(pid: u32) -> Result<bool> {
     if h.0.is_null() {
         bail!("Prozess {pid} nicht prüfbar: Fehler {}", unsafe { GetLastError() });
     }
-    let theirs = aligned(&token_user(h.0)?);
+    let theirs = token_user(h.0)?;
     // SAFETY: pseudo handle.
-    let mine = aligned(&token_user(unsafe { GetCurrentProcess() })?);
+    let mine = token_user(unsafe { GetCurrentProcess() })?;
     // SAFETY: two valid SIDs.
     Ok(unsafe { EqualSid(sid_of(&theirs), sid_of(&mine)) } != 0)
 }
@@ -368,7 +361,7 @@ pub fn my_processes() -> Result<Vec<(u32, String, String)>> {
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
     // SAFETY: pseudo handle.
-    let mine = aligned(&token_user(unsafe { GetCurrentProcess() })?);
+    let mine = token_user(unsafe { GetCurrentProcess() })?;
     let me = std::process::id();
     let mut out = Vec::new();
     let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
@@ -385,7 +378,7 @@ pub fn my_processes() -> Result<Vec<(u32, String, String)>> {
             // SAFETY: plain call; closed by Owned.
             let h = Owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
             if !h.0.is_null() {
-                let same = token_user(h.0).map(|b| aligned(&b)).is_ok_and(|theirs| unsafe { EqualSid(sid_of(&theirs), sid_of(&mine)) } != 0);
+                let same = token_user(h.0).is_ok_and(|theirs| unsafe { EqualSid(sid_of(&theirs), sid_of(&mine)) } != 0);
                 if same {
                     out.push((pid, image, command_line(h.0).unwrap_or_default()));
                 }
