@@ -109,6 +109,11 @@ export const photoUrl = (id) =>
 
 // File of a datasheet stored in the database (elager_datenblatt).
 export const datasheetUrl = (id) => `/api/datasheets/${id}/file${readKey() ? `?token=${encodeURIComponent(readKey())}` : ''}`;
+// Where a datasheet entry opens: a stored file through ElageR, an http(s) link directly,
+// a path through the document access of the server (if set up); null: nowhere.
+export const datasheetHref = (r) => (r.art === 'datei' ? datasheetUrl(r.id)
+  : /^https?:\/\//i.test(r.url ?? '') ? r.url
+  : app.info?.files_enabled && r.url ? fileUrl(r.url) : null);
 
 // Document file (PDF, KiCad, Gerber …) by the path EleLa stores; zip = folder as ZIP.
 export const fileUrl = (path, zip = false) => {

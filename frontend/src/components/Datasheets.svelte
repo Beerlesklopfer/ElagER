@@ -3,7 +3,7 @@
 <script>
   // Datasheets of a part and its variants (ElageR table elager_datenblatt): files stored
   // in the database or references (URL, path). EleLa's single "Handbuch" field stays apart.
-  import { api, qs, datasheetUrl, fileUrl } from '../lib/api.js';
+  import { api, qs, datasheetUrl, datasheetHref } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { askDelete } from '../lib/confirm.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
@@ -28,9 +28,7 @@
   const size = (n) => (n == null ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
   const typeText = (r) => (r.art === 'link' ? t('datasheets.link') : (r.dateiname?.split('.').pop() ?? '').toUpperCase() || r.mime);
   const isUrl = (s) => /^https?:\/\//i.test(s ?? '');
-  // where an entry opens: a stored file through ElageR, an http(s) link directly, a path
-  // through the document access of the server (if set up)
-  const href = (r) => (r.art === 'datei' ? datasheetUrl(r.id) : isUrl(r.url) ? r.url : app.info?.files_enabled ? fileUrl(r.url) : null);
+  const href = datasheetHref;
 
   let uploading = $state(false);
   async function upload(e) {
@@ -45,24 +43,56 @@
     } catch (err) { fail(err); } finally { uploading = false; }
   }
 
+  // "from URL": the address is only the source, the file is kept in the database; a pure
+  // reference is saved only when the download failed and the user then asks for it
+  // (a path as in EleLa, ($H)\…, stays a reference: the server cannot download it)
   let linkOpen = $state(false);
   let linkValues = $state({});
   let linkError = $state(null);
+  // this caller may let the server download (server tools allowed, writable)
+  const fetchAllowed = $derived(!!app.info?.fetch_enabled);
+  // the address whose download failed: "save the reference only" is offered for it
+  let failedUrl = $state(null);
+  const offerLinkOnly = $derived(!fetchAllowed || failedUrl !== null);
   const linkFields = $derived([
     { key: 'owner', label: t('datasheets.for'), type: 'select', options: ownerOpts, always: true },
-    { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000 },
-    // only offered when this caller may make the server download (server tools allowed, writable)
-    ...(app.info?.fetch_enabled ? [{ key: 'download', label: t('datasheets.fetch'), type: 'checkbox', wide: true, hint: t('datasheets.fetch_hint') }] : []),
+    { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000, always: true },
+    ...(offerLinkOnly ? [{ key: 'link_only', label: t('datasheets.link_only'), type: 'checkbox', wide: true, hint: t(fetchAllowed ? 'datasheets.link_only_hint' : 'datasheets.fetch_unavailable') }] : []),
     { key: 'bezeichnung', label: t('common.name'), wide: true, max: 255 },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },
   ]);
-  function newLink() { linkError = null; linkValues = { owner }; linkOpen = true; }
+  function newLink() { linkError = null; failedUrl = null; linkValues = { owner }; linkOpen = true; }
+  // another address is tried as download again
+  function linkInput(v) {
+    if (failedUrl !== null && (v.url ?? '').trim() !== failedUrl) { failedUrl = null; linkError = null; }
+  }
   async function saveLink(v) {
     linkError = null;
+    const url = (v.url ?? '').trim();
+    const body = { ...ownerQuery(v.owner ?? ''), url, bezeichnung: v.bezeichnung || null, info: v.info || null };
+    // the checkbox counts only while it is offered
+    const linkOnly = offerLinkOnly && !!v.link_only;
+    if (isUrl(url) && !linkOnly) {
+      if (!fetchAllowed) {
+        linkError = t('datasheets.fetch_unavailable');
+        throw new Error(linkError);
+      }
+      try {
+        // the server downloads the file and stores it; the address stays as its source
+        const r = await api.post('/datasheets/fetch', body);
+        toast(t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }));
+        onchange?.();
+        return;
+      } catch (e) {
+        failedUrl = url;
+        // refused (no right, already stored, read-only …): trying again does not help
+        linkError = t(e.status === 403 || e.status === 409 ? 'datasheets.fetch_refused' : 'datasheets.fetch_failed', { error: e.message });
+        throw e;
+      }
+    }
     try {
-      // "download and store": the server fetches the file (http/https) and keeps it in the database
-      const r = await api.post(v.download ? '/datasheets/fetch' : '/datasheets/link', { ...ownerQuery(v.owner ?? ''), url: v.url ?? '', bezeichnung: v.bezeichnung ?? null, info: v.info ?? null });
-      toast(v.download ? t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }) : t('common.saved'));
+      await api.post('/datasheets/link', body);
+      toast(t('common.saved'));
       onchange?.();
     } catch (e) { linkError = e.message; throw e; }
   }
@@ -188,7 +218,7 @@
   {/if}
 </Modal>
 
-<FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} />
+<FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} oninput={linkInput} />
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} error={editError} />
 
 <style>

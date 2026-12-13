@@ -3607,6 +3607,57 @@ mod login_tests {
         assert_eq!(r.status, 409, "{}", r.body);
     }
 
+    /// Datasheet upload as the GUI sends it (raw file body with its own type, owner and
+    /// name in the query): stored in the table, listed in the part detail
+    /// (`datenblaetter`, what the header and the tab show) and served back unchanged.
+    #[tokio::test]
+    async fn datasheet_upload_round_trip() {
+        use crate::domain::datasheets::tests::{part_with_variants, PDF};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let (b, v1, _) = part_with_variants(&db, "NE555").await;
+        let addr = serve(state(db.clone(), false, None)).await;
+        let post = |path: String| async move {
+            let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/pdf\r\nContent-Length: {}\r\n\r\n",
+                PDF.len()
+            );
+            tcp.write_all(head.as_bytes()).await.unwrap();
+            tcp.write_all(PDF).await.unwrap();
+            let mut buf = Vec::new();
+            tcp.read_to_end(&mut buf).await.unwrap();
+            let text = String::from_utf8_lossy(&buf).to_string();
+            let status: u16 = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+            (status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+        };
+
+        let (status, body) = post(format!("/api/datasheets/file?part_id={b}&name=NE555%20Datenblatt.pdf")).await;
+        assert_eq!(status, 200, "{body}");
+        let row: J = serde_json::from_str(&body).unwrap();
+        assert_eq!((row["art"].as_str(), row["dateiname"].as_str()), (Some("datei"), Some("NE555 Datenblatt.pdf")));
+        // the same file again for the part: refused, nothing doubled
+        let (status, body) = post(format!("/api/datasheets/file?part_id={b}&name=x.pdf")).await;
+        assert_eq!(status, 409, "{body}");
+        // for a variant it may be stored once more
+        let (status, body) = post(format!("/api/datasheets/file?variant_id={v1}&name=dip.pdf")).await;
+        assert_eq!(status, 200, "{body}");
+
+        let r = http(addr, "GET", &format!("/api/parts/{b}"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let sheets = r.json()["datenblaetter"].as_array().cloned().unwrap_or_default();
+        assert_eq!(sheets.len(), 2, "{}", r.body);
+        assert!(sheets[0]["variante_id"].is_null() && sheets[1]["variante_id"].as_i64() == Some(v1), "{}", r.body);
+
+        let id = row["id"].as_i64().unwrap();
+        let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tcp.write_all(format!("GET /api/datasheets/{id}/file HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        tcp.read_to_end(&mut buf).await.unwrap();
+        assert!(buf.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&buf));
+        assert!(buf.ends_with(PDF), "{}", String::from_utf8_lossy(&buf));
+    }
+
     #[tokio::test]
     async fn project_folder_zip_rights_and_round_trip() {
         use std::io::Write;
