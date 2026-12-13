@@ -716,11 +716,21 @@ async fn watch(paths: &Paths, dir: &Path, mut child: Option<std::process::Child>
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+    // macOS and Windows read the process list through other programs or many
+    // system calls: "ended" counts only when seen twice in a row
+    let needed = if cfg!(target_os = "linux") { 1 } else { 2 };
+    let mut ended = 0;
     loop {
         let d = dir.to_path_buf();
         if !tokio::task::spawn_blocking(move || still_running(&d, false)).await.unwrap_or(false) {
-            break;
+            ended += 1;
+            if ended >= needed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
         }
+        ended = 0;
         if !ro {
             refresh!();
         }
@@ -1148,7 +1158,8 @@ pub fn processes(dir: &Path) -> (Vec<u32>, Vec<u32>) {
 /// the command line and KiCad's lock files decide.
 #[cfg(windows)]
 pub fn processes(dir: &Path) -> (Vec<u32>, Vec<u32>) {
-    let list = crate::win::my_processes().unwrap_or_default();
+    // a list that cannot be read at all counts as "nobody" only after a second try
+    let list = crate::win::my_processes().or_else(|_| crate::win::my_processes()).unwrap_or_default();
     let lines: Vec<(u32, String)> = list.into_iter().map(|(pid, _, cmd)| (pid, cmd)).collect();
     (command_lines_with(&lines, dir), Vec::new())
 }

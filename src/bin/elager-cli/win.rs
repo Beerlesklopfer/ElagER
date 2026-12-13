@@ -352,11 +352,21 @@ pub fn reg_delete_tree(key: &str) -> Result<()> {
 /// The command line is empty when it cannot be read.
 pub fn my_processes() -> Result<Vec<(u32, String, String)>> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-    // SAFETY: plain call; closed by Owned.
-    let snap = Owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) });
-    if snap.0 == INVALID_HANDLE_VALUE {
-        bail!("Prozessliste nicht lesbar: Fehler {}", unsafe { GetLastError() });
-    }
+    // ERROR_BAD_LENGTH while processes are being created: try again (as documented)
+    let mut tries = 0;
+    let snap = loop {
+        // SAFETY: plain call; closed by Owned.
+        let snap = Owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) });
+        if snap.0 != INVALID_HANDLE_VALUE {
+            break snap;
+        }
+        let e = unsafe { GetLastError() };
+        tries += 1;
+        if e != windows_sys::Win32::Foundation::ERROR_BAD_LENGTH || tries > 20 {
+            bail!("Prozessliste nicht lesbar: Fehler {e}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     // SAFETY: pseudo handle.
     let mine = aligned(&token_user(unsafe { GetCurrentProcess() })?);
     let me = std::process::id();
@@ -364,6 +374,9 @@ pub fn my_processes() -> Result<Vec<(u32, String, String)>> {
     let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
     // SAFETY: valid snapshot, entry with dwSize set.
     let mut more = unsafe { Process32FirstW(snap.0, &mut e) } != 0;
+    if !more {
+        bail!("Prozessliste leer: Fehler {}", unsafe { GetLastError() });
+    }
     while more {
         let pid = e.th32ProcessID;
         let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
@@ -416,17 +429,21 @@ fn command_line(h: HANDLE) -> Option<String> {
 
 /// Leaves the console when it was opened only for this process (started from
 /// the Run key, the URL protocol or a shortcut, not from a terminal): its
-/// window closes right away. `log`: from then on stderr goes to this file.
+/// window closes right away. `log`: from then on stderr goes to this file
+/// (also when there was no console at all).
 pub fn leave_own_console(log: Option<&Path>) {
     use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList, SetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
     let mut pids = [0u32; 4];
     // SAFETY: buffer of 4 entries.
     let n = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
-    if n != 1 {
-        return; // a terminal (or no console at all)
+    if n > 1 {
+        return; // a terminal
     }
-    // SAFETY: plain call.
-    unsafe { FreeConsole() };
+    if n == 1 {
+        // SAFETY: plain call.
+        unsafe { FreeConsole() };
+    }
+    // n == 0: started without any console (DETACHED_PROCESS): nothing to leave, but the log applies
     if let Some(log) = log {
         if let Some(dir) = log.parent() {
             let _ = std::fs::create_dir_all(dir);
