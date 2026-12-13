@@ -16,7 +16,8 @@
 #   elager-<v>-linux-x86_64.tar.gz, elager_<v>_amd64.deb, elager-<v>-1.x86_64.rpm,
 #   elager-cli-<v>-linux-x86_64.tar.gz, elager-cli_<v>_amd64.deb, elager-cli-<v>-1.x86_64.rpm,
 #   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip,
-#   elager-cli-<v>-windows-x86_64-setup.exe
+#   elager-cli-<v>-windows-x86_64-setup.exe,
+#   elager-cli-<v>-macos-<arch>.tar.gz and .zip (ElageR-Link.app, unsigned)
 # Afterwards the Website workflow (pages.yml) rebuilds the apt and dnf
 # repositories, which take the packages of all releases.
 name: Release
@@ -230,9 +231,39 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
+  macos:
+    name: macOS (elager-cli, App-Bündel)
+    needs: check
+    runs-on: macos-latest
+    env:
+      ELAGER_VERSION: ${{ needs.check.outputs.filever }}
+      ELAGER_VERSION_SUFFIX: ${{ needs.check.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # elager-cli only: the server with its embedded frontend is not shipped for macOS
+      - name: cargo build --release --bin elager-cli
+        run: cargo build --release --locked --bin elager-cli
+      - name: App-Bündel bauen
+        run: |
+          packaging/macos/build-app.sh target/release/elager-cli dist
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
   publish:
     name: Release veröffentlichen
-    needs: [check, linux, windows]
+    needs: [check, linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -255,6 +286,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows
+          path: upload
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
           path: upload
       - name: Prüfsummen
         working-directory: upload

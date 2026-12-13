@@ -11,6 +11,7 @@ Dritte Veröffentlichung. Server und Arbeitsplatz sind jetzt getrennte Pakete: `
 ### 2026-12-13 – Release 0.3.0 (PR `release/v0.3.0`)
 
 - Versionsstand 0.3.0 (Cargo.toml, frontend/package.json) statt der zwischenzeitlichen 0.2.1, Changelog-Abschnitt für die Veröffentlichung.
+- **Release-Workflow:** neuer Job „macOS (elager-cli, App-Bündel)“ auf `macos-latest` baut `elager-cli` und mit `packaging/macos/build-app.sh` das Paket `elager-cli-<Version>-macos-<Architektur>.tar.gz`/`.zip` (ElageR-Link.app, unsigniert); es kommt mit in das Release und in `SHA256SUMS`.
 
 ### 2026-12-13 – `elager-cli` unter Windows und macOS voll nutzbar (PR #138, `feat/cli-windows-macos`)
 
