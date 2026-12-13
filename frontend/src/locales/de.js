@@ -1375,6 +1375,7 @@ export default {
   'projects.parent_hint': "Ordnet das Projekt im Projektbaum ein, z. B. alle ESP32-Platinen unter „ESP32“.",
   'projects.move': "Verschieben",
   'projects.locked_by': "Gesperrt von {user} seit {since}",
+  'projects.locked_at': "(Arbeitsplatz {workstation})",
   'projects.inline_hint': "Hier direkt ändern: Name, Info, Beschreibung und Bestellnummer. Übergeordnetes Projekt, Kunde, Termin und Ordner über „Bearbeiten“.",
   'projects.leave_q': "Ungespeicherte Änderungen an „{name}“ verwerfen? Sie gehen verloren und lassen sich nicht wiederherstellen.",
   'projects.name_required': "Der Name darf nicht leer sein.",

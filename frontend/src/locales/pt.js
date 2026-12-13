@@ -1329,6 +1329,7 @@ export default {
   'projects.parent_hint': "Coloca o projeto na árvore, p. ex. todas as placas ESP32 sob «ESP32».",
   'projects.move': "Mover",
   'projects.locked_by': "Bloqueado por {user} desde {since}",
+  'projects.locked_at': "(estação {workstation})",
   'projects.inline_hint': "Editar aqui mesmo: nome, info, descrição e n.º de encomenda. Projeto superior, cliente, prazo e pasta em «Editar».",
   'projects.leave_q': "Descartar as alterações não guardadas de «{name}»? Perdem-se e não podem ser recuperadas.",
   'projects.name_required': "O nome não pode estar vazio.",

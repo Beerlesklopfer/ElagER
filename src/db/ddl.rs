@@ -39,7 +39,8 @@
 //!   Kennworts (argon2id, verlässt den Server nie), Rolle, Aktiv
 //! * `elager_ordnersperre` – (ab v15) Sperren von Projektordnern gegen
 //!   gleichzeitiges Bearbeiten: Ordner (oberster Ordner unter DavSchreibbar),
-//!   Benutzer, seit wann, Projekt; bleibt bis zur Freigabe
+//!   Benutzer, seit wann, Projekt; bleibt bis zur Freigabe; ab v17 auch
+//!   Arbeitsplatz, Client-Kennung und letzte Erneuerung (Sperren von `elager-cli`)
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -56,7 +57,8 @@
 //! `elager_kistenart_angebot` (mehrere Lieferanten je Kistenvorlage); v13 das Hauptbild `Foto_ID` einer
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
-//! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`. Eine ältere Datenbank wird beim Start (nicht
+//! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
+//! `elager_ordnersperre`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -67,7 +69,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 16;
+pub const DDL_VERSION: i64 = 17;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -190,7 +192,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// cleanup triggers; v11 → v12: `elager_kistenart.Hersteller_ID`/`Hersteller_Url`,
 /// `elager_kistenart_angebot` with the old procurement fields taken over; v12 → v13:
 /// `elager_kistenart.Foto_ID`; v13 → v14: `elager_rolle`, `elager_benutzer`; v14 → v15:
-/// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`). Does nothing in read-only mode or without
+/// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`; v16 → v17: workstation,
+/// client id and refresh time of `elager_ordnersperre`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -237,6 +240,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(folder_lock_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
+    v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
     v.push(meta_upsert(backend, DDL_VERSION));
     v
 }
@@ -620,9 +624,11 @@ pub fn user_statements(backend: Backend) -> Vec<String> {
 /// the canonical local path, Ordner_Hash its SHA-256 (hex) and unique: a second
 /// lock of the same folder fails in the database, also between two servers.
 /// Benutzer/Benutzer_ID name the holder, Seit when it was taken, Projekt_ID the
-/// project whose folder it is (if one was found then). No expiry: a row stays
-/// until the holder or an administrator releases it. Like the label tables
-/// without stamp/audit triggers.
+/// project whose folder it is (if one was found then). v17: Arbeitsplatz (the
+/// holder's workstation), Client_ID (the client instance) and Erneuert (last
+/// refresh) of a lock taken by a client such as `elager-cli`; NULL for locks of
+/// KiCad lock files and the GUI. No expiry: a row stays until the holder or an
+/// administrator releases it. Like the label tables without stamp/audit triggers.
 pub fn folder_lock_statements(backend: Backend) -> Vec<String> {
     let (id, real, ts, big) = match backend {
         Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
@@ -630,7 +636,7 @@ pub fn folder_lock_statements(backend: Backend) -> Vec<String> {
         Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
     };
     let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
-    vec![
+    let mut v = vec![
         format!(
             "CREATE TABLE IF NOT EXISTS elager_ordnersperre ({id}, IDGUID VARCHAR(38), IDGUIDT {real}, AendDatum {ts}, \
              Ordner VARCHAR(1000) NOT NULL, Ordner_Hash VARCHAR(64) NOT NULL, Benutzer VARCHAR(50) NOT NULL, \
@@ -640,8 +646,22 @@ pub fn folder_lock_statements(backend: Backend) -> Vec<String> {
             Backend::MySql => format!("{TRY}CREATE UNIQUE INDEX elager_ordnersperre_ux ON elager_ordnersperre (Ordner_Hash)"),
             _ => "CREATE UNIQUE INDEX IF NOT EXISTS elager_ordnersperre_ux ON elager_ordnersperre (Ordner_Hash)".to_string(),
         },
-    ]
+    ];
+    // v17: workstation, client id and last refresh of a lock taken by a client
+    // (elager-cli); fail harmlessly where the column exists
+    for (col, ty) in [("Arbeitsplatz", "VARCHAR(100)"), ("Client_ID", "VARCHAR(64)"), ("Erneuert", ts)] {
+        v.push(match backend {
+            Backend::Postgres => format!("ALTER TABLE elager_ordnersperre ADD COLUMN IF NOT EXISTS {col} {ty}"),
+            _ => format!("{TRY}ALTER TABLE elager_ordnersperre ADD COLUMN {col} {ty}"),
+        });
+    }
+    v
 }
+
+/// After the TRY `ADD COLUMN`s of `elager_ordnersperre` (MySQL, SQLite): they
+/// must exist, else the version stays where it was (see [`CHECK`]).
+pub const FOLDER_LOCK_COLUMNS_CHECK: &str = "-- elager:check Spalten von elager_ordnersperre fehlen nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\n\
+    SELECT Arbeitsplatz, Client_ID, Erneuert FROM elager_ordnersperre WHERE 1 = 0";
 
 // ---------------------------------------------------------------------------
 // elager_datenblatt (v11): datasheets of a part or a variant

@@ -277,7 +277,7 @@ async fn identity_for(dir: &Path, user: &str, computer: &str) -> Result<Option<(
 }
 
 /// Creates a repository in `dir`: `.gitignore` for KiCad (unless present),
-/// all files added, first commit. Refuses a folder inside another repository.
+/// all files added except [`withheld_import`] ones, first commit. Refuses a folder inside another repository.
 pub async fn init(dir: &Path, user: &str, computer: &str, message: &str) -> Result<String> {
     if !dir.is_dir() {
         bail!("Projektordner {} existiert nicht", dir.display());
@@ -301,6 +301,11 @@ pub async fn init(dir: &Path, user: &str, computer: &str, message: &str) -> Resu
             tokio::fs::write(&gi, KICAD_GITIGNORE).await?;
         }
         must_t(dir, &["add", "-A"], None, TIMEOUT_LONG).await?;
+        // hidden entries, lock/backup and settings/database files stay out (and in the folder)
+        let skipped = unstage_withheld(dir, &[]).await?;
+        if skipped > 0 {
+            tracing::info!("Repository {}: {skipped} versteckte, Sperr-/Sicherungs- bzw. Einstellungs-/Datenbankdateien nicht übernommen (bleiben im Ordner)", dir.display());
+        }
         let id = identity_for(dir, user, computer).await?;
         must_t(dir, &["commit", "-q", "--allow-empty", "-m", message], id.as_ref(), TIMEOUT_LONG).await?;
         Ok::<_, anyhow::Error>(must(dir, &["rev-parse", "HEAD"], None).await?.text())
@@ -412,7 +417,51 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
 fn withheld(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     parts.iter().any(|c| c.starts_with('.') && !matches!(*c, ".gitignore" | ".gitattributes"))
-        || parts.last().is_some_and(|n| crate::files::sensitive_name(n))
+        || parts.iter().any(|n| crate::files::sensitive_name(n))
+}
+
+/// A path of a folder ElageR never commits when it imports the folder (library,
+/// project folder), whatever its `.gitignore` says: everything [`withheld`],
+/// KiCad lock files (`~<file>.lck`, `*.lck`), backup folders (`*-backups/`) and
+/// backup/temp files (`*~`, `~*`, `*.bak`, `_autosave-*`).
+pub(crate) fn withheld_import(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let dirs = &parts[..parts.len().saturating_sub(1)];
+    let name = parts.last().copied().unwrap_or("");
+    let lower = name.to_lowercase();
+    withheld(path)
+        || dirs.iter().any(|d| d.to_lowercase().ends_with("-backups"))
+        || crate::domain::folderlocks::is_lock_file(name)
+        || lower.ends_with(".lck")
+        || name.starts_with('~')
+        || name.ends_with('~')
+        || lower.ends_with(".bak")
+        || name.starts_with("_autosave-")
+}
+
+/// Takes the [`withheld_import`] paths out of the index of `dir` again after
+/// `git add -A` (they stay in the folder); returns how many.
+pub(crate) async fn unstage_withheld(dir: &Path, env: &[(&str, &std::ffi::OsStr)]) -> Result<usize> {
+    let listed = run_env(dir, &["ls-files", "-z"], None, TIMEOUT_LONG, env).await?;
+    if !listed.ok {
+        bail!("git ls-files: {}", listed.reason());
+    }
+    let skip: Vec<String> = listed
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .filter(|p| withheld_import(p))
+        .collect();
+    for chunk in skip.chunks(200) {
+        let mut args = vec!["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--"];
+        args.extend(chunk.iter().map(String::as_str));
+        let o = run_env(dir, &args, None, TIMEOUT_LONG, env).await?;
+        if !o.ok {
+            bail!("git rm --cached: {}", o.reason());
+        }
+    }
+    Ok(skip.len())
 }
 
 /// Refuses repositories that could make git run programs or act on another

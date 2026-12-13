@@ -709,7 +709,9 @@ async fn folder_locks_over_api_and_dav() {
         assert_eq!(r.status, status, "{p}: {}", r.text());
     }
     assert_eq!(call(addr, "GET", "/api/folder-lock", &[basic("Anna")], b"").await.status, 400);
-    assert_eq!(call(addr, "PUT", &url, &[basic("Anna")], b"").await.status, 405);
+    // PUT refreshes the holder's lock; other methods are not offered
+    assert_eq!(call(addr, "PUT", &url, &[basic("Anna")], b"").await.status, 200);
+    assert_eq!(call(addr, "PATCH", &url, &[basic("Anna")], b"").await.status, 405);
 }
 
 /// KiCad on a mounted share takes the lock with its lock files `~<file>.lck` and

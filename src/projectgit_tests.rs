@@ -1,0 +1,347 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Tests of the project repositories and the client lock API over real HTTP
+//! (in-process server, ephemeral port) with the real `git` program.
+
+use super::*;
+use crate::domain::Actor;
+use crate::githttp::testutil::{add_user, git, git_available, request, serve, state};
+use crate::gitrepo::TIMEOUT;
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    /// the project folder (canonical)
+    folder: PathBuf,
+    id: i64,
+    addr: std::net::SocketAddr,
+    st: Shared,
+}
+
+impl Fixture {
+    fn home(&self) -> PathBuf {
+        let h = self.dir.path().join("home");
+        std::fs::create_dir_all(&h).unwrap();
+        h
+    }
+    fn work(&self) -> PathBuf {
+        let w = self.dir.path().join("work");
+        std::fs::create_dir_all(&w).unwrap();
+        w
+    }
+    fn url(&self, user: &str) -> String {
+        format!("http://{user}:geheim123@{}{}", self.addr, url_path(self.id))
+    }
+    async fn lock(&self, method: &str, user: &str, query: &str) -> (u16, serde_json::Value) {
+        let (st, _, body) = request(self.addr, method, &format!("/api/folder-lock?project={}{query}", self.id), Some(user), &[]).await;
+        (st, serde_json::from_str(&body).unwrap_or(serde_json::Value::Null))
+    }
+    async fn server_git(&self, args: &[&str]) -> String {
+        crate::gitrepo::run_env(&self.folder, args, None, TIMEOUT, &isolated()).await.unwrap().text()
+    }
+}
+
+/// A project folder `Netzteil` directly below the project root, with files
+/// that must never be committed; users Root (admin), Anna and Ben (entwickler:
+/// may push) and Lea (lesen: may only read).
+async fn fixture() -> Option<Fixture> {
+    if !git_available() {
+        eprintln!("git fehlt – Test übersprungen");
+        return None;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let folder = docs.join("projects/Netzteil");
+    std::fs::create_dir_all(folder.join("Netzteil-backups")).unwrap();
+    std::fs::create_dir_all(docs.join("anderswo/Fremd")).unwrap();
+    for (n, c) in [
+        ("Netzteil.kicad_pro", "{}"),
+        ("Netzteil.kicad_sch", "(kicad_sch)"),
+        ("notiz.txt", "Notiz"),
+        ("~Netzteil.kicad_pro.lck", "{}"),
+        ("Netzteil-backups/Netzteil-2026.zip", "zip"),
+        ("notiz.txt~", "alt"),
+        (".env", "TOKEN=x"),
+        ("EleLa.ini", "Password=x"),
+        ("fp-info-cache", "cache"),
+    ] {
+        std::fs::write(folder.join(n), c).unwrap();
+    }
+    let (mut files, w) = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projects")).with_dav_writable(&[]);
+    assert!(w.is_empty(), "{w:?}");
+    assert!(files.project_root.is_some(), "{:?}", files.project_root_error);
+    files.project_git = true;
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let dbdir = dir.path().join("db");
+    std::fs::create_dir_all(&dbdir).unwrap();
+    let db = crate::db::test_db(&dbdir).await;
+    for (n, r) in [("Root", "admin"), ("Anna", "entwickler"), ("Ben", "entwickler"), ("Lea", "lesen")] {
+        add_user(&db, n, r).await;
+    }
+    let id = crate::domain::projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil", "handbuch" => folder.to_string_lossy().into_owned()}).await.unwrap();
+    let st = state(db, files);
+    let addr = serve(st.clone()).await;
+    Some(Fixture { dir, folder, id, addr, st })
+}
+
+#[test]
+fn addresses() {
+    assert_eq!(parse("/git/projects/12.git/info/refs"), Some((12, "/info/refs")));
+    assert_eq!(parse("/git/projects/7.git/git-receive-pack"), Some((7, "/git-receive-pack")));
+    for bad in [
+        "/git/projects/0.git/info/refs",
+        "/git/projects/012.git/info/refs",
+        "/git/projects/-1.git/info/refs",
+        "/git/projects/+1.git/info/refs",
+        "/git/projects/1a.git/info/refs",
+        "/git/projects/%31.git/info/refs",
+        "/git/projects/../1.git/info/refs",
+        "/git/projects/.git/info/refs",
+        "/git/projects/99999999999999999999.git/info/refs",
+        "/git/projects/Netzteil.git/info/refs",
+        "/git/library.git/info/refs",
+    ] {
+        assert_eq!(parse(bad), None, "{bad}");
+    }
+    // what follows the ID only passes as one of the smart-HTTP endpoints
+    let (_, rest) = parse("/git/projects/1.git/../2.git/info/refs").unwrap();
+    assert_eq!(crate::githttp::endpoint(&axum::http::Method::GET, rest, Some("service=git-upload-pack")), None);
+    let (_, rest) = parse("/git/projects/1.git.git/info/refs").unwrap();
+    assert_eq!(crate::githttp::endpoint(&axum::http::Method::GET, rest, Some("service=git-upload-pack")), None);
+    assert_eq!(url_path(5), "/git/projects/5.git");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_access_imports_with_filter() {
+    let Some(f) = fixture().await else { return };
+    let (home, work) = (f.home(), f.work());
+    // without login: 401, so git asks
+    let (st, _, _) = request(f.addr, "GET", &format!("{}/info/refs?service=git-upload-pack", url_path(f.id)), None, &[]).await;
+    assert_eq!(st, 401);
+    // a reader does not create the repository
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Lea"), "lea0"]).await;
+    assert!(!ok, "{out}");
+    assert!(!f.folder.join(".git").exists());
+    // the first access with the right `projekte` does
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
+    assert!(ok, "{out}");
+    let ls = f.server_git(&["ls-tree", "-r", "--name-only", "HEAD"]).await;
+    for p in ["Netzteil.kicad_pro", "Netzteil.kicad_sch", "notiz.txt", ".gitignore"] {
+        assert!(ls.lines().any(|l| l == p), "{p} missing: {ls}");
+    }
+    for p in ["~Netzteil.kicad_pro.lck", "Netzteil-backups/Netzteil-2026.zip", "notiz.txt~", ".env", "EleLa.ini", "fp-info-cache"] {
+        assert!(!ls.lines().any(|l| l == p), "{p} must not be committed: {ls}");
+        assert!(f.folder.join(p).is_file(), "{p} stays in the folder");
+    }
+    assert!(work.join("anna/Netzteil.kicad_pro").is_file());
+    assert!(!work.join("anna/EleLa.ini").exists());
+    // now a reader may clone
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Lea"), "lea"]).await;
+    assert!(ok, "{out}");
+    // a reader does not even get the push advertisement
+    let (st, _, _) = request(f.addr, "GET", &format!("{}/info/refs?service=git-receive-pack", url_path(f.id)), Some("Lea"), &[]).await;
+    assert_eq!(st, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_needs_the_lock_of_the_pusher() {
+    let Some(f) = fixture().await else { return };
+    let (home, work) = (f.home(), f.work());
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
+    assert!(ok, "{out}");
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna2"]).await;
+    assert!(ok, "{out}");
+    let anna = work.join("anna");
+    std::fs::write(anna.join("neu.txt"), "von Anna").unwrap();
+    git(&home, &anna, &["add", "-A"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Neu"]).await;
+    // without the lock
+    let (ok, out) = git(&home, &anna, &["push", "-q", "origin", "HEAD"]).await;
+    assert!(!ok, "push without lock must fail: {out}");
+    assert!(out.contains("nicht gesperrt"), "{out}");
+    assert!(!f.folder.join("neu.txt").exists());
+    // with the lock held by Ben
+    let (st, v) = f.lock("POST", "Ben", "&workstation=PC-B").await;
+    assert_eq!(st, 200, "{v}");
+    let (ok, out) = git(&home, &anna, &["push", "-q", "origin", "HEAD"]).await;
+    assert!(!ok, "push under Ben's lock must fail: {out}");
+    assert!(out.contains("Ben"), "{out}");
+    assert!(!f.folder.join("neu.txt").exists());
+    let (st, v) = f.lock("DELETE", "Ben", "&workstation=PC-B").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    // Anna's lock on workstation PC-A: only from there
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A&client_id=c-1").await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["git_url"], url_path(f.id));
+    let (ok, out) = git(&home, &anna, &["push", "-q", "origin", "HEAD"]).await;
+    assert!(!ok, "push without workstation must fail: {out}");
+    assert!(out.contains("PC-A"), "{out}");
+    let (ok, out) = git(&home, &anna, &["-c", "http.extraHeader=X-ElageR-Workstation: PC-B", "push", "-q", "origin", "HEAD"]).await;
+    assert!(!ok, "push from another workstation must fail: {out}");
+    let ws = ["-c", "http.extraHeader=X-ElageR-Workstation: PC-A"];
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(ok, "{out}");
+    // the folder follows the push
+    assert_eq!(std::fs::read_to_string(f.folder.join("neu.txt")).unwrap(), "von Anna");
+    assert_eq!(f.server_git(&["status", "--porcelain", "--untracked-files=no"]).await, "");
+    // and the reflog names Anna
+    assert_eq!(f.server_git(&["log", "-g", "-1", "--format=%gn", "HEAD@{0}"]).await.lines().next().unwrap_or(""), "Anna");
+    // the second clone is behind: a forced push would throw the commit away
+    let anna2 = work.join("anna2");
+    std::fs::write(anna2.join("anders.txt"), "y").unwrap();
+    git(&home, &anna2, &["add", "-A"]).await;
+    git(&home, &anna2, &["commit", "-q", "-m", "Anders"]).await;
+    let (ok, out) = git(&home, &anna2, &[&ws[..], &["push", "-q", "--force", "origin", "HEAD"]].concat()).await;
+    assert!(!ok, "non-fast-forward must be refused: {out}");
+    assert!(!f.folder.join("anders.txt").exists());
+    let branch = f.server_git(&["symbolic-ref", "--short", "HEAD"]).await;
+    // no deletion, no tags (revisions are ElageR's), no other branches
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", &format!(":{branch}")]].concat()).await;
+    assert!(!ok, "deleting the branch must be refused: {out}");
+    git(&home, &anna, &["tag", "v9-Z"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "v9-Z"]].concat()).await;
+    assert!(!ok, "tags must be refused: {out}");
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD:refs/heads/neben"]].concat()).await;
+    assert!(!ok, "other branches must be refused: {out}");
+    assert_eq!(f.server_git(&["tag", "-l"]).await, "");
+    assert_eq!(f.server_git(&["branch", "--format=%(refname:short)"]).await, branch);
+    // a change in the server's folder that is not committed: the push is refused, nothing overwritten
+    std::fs::write(f.folder.join("notiz.txt"), "auf dem Server geändert").unwrap();
+    std::fs::write(anna.join("notiz.txt"), "vom Client").unwrap();
+    git(&home, &anna, &["commit", "-q", "-am", "Notiz"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(!ok, "push into a changed folder must fail: {out}");
+    assert_eq!(std::fs::read_to_string(f.folder.join("notiz.txt")).unwrap(), "auf dem Server geändert");
+    // the backups stay where they are
+    assert!(f.folder.join("Netzteil-backups/Netzteil-2026.zip").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_api_acquire_conflict_refresh_release() {
+    let Some(f) = fixture().await else { return };
+    // GET: free
+    let (st, v) = f.lock("GET", "Lea", "").await;
+    assert_eq!((st, v["locked"].as_bool()), (200, Some(false)), "{v}");
+    // a reader may not lock
+    let (st, _) = f.lock("POST", "Lea", "&workstation=PC-L").await;
+    assert_eq!(st, 403);
+    // Anna takes it on PC-A
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A&client_id=c-1").await;
+    assert_eq!((st, v["new"].as_bool()), (200, Some(true)), "{v}");
+    assert_eq!((v["lock"]["user"].as_str(), v["lock"]["workstation"].as_str(), v["lock"]["client_id"].as_str()), (Some("Anna"), Some("PC-A"), Some("c-1")));
+    assert_eq!(v["lock"]["project_id"].as_i64(), Some(f.id));
+    // again from there: kept (refresh)
+    let (st, v) = f.lock("POST", "Anna", "&workstation=pc-a").await;
+    assert_eq!((st, v["new"].as_bool()), (200, Some(false)), "{v}");
+    // Ben: 423 with the holder and workstation
+    let (st, v) = f.lock("POST", "Ben", "&workstation=PC-B").await;
+    assert_eq!(st, 423, "{v}");
+    assert_eq!((v["lock"]["user"].as_str(), v["lock"]["workstation"].as_str()), (Some("Anna"), Some("PC-A")));
+    assert!(v["error"].as_str().unwrap().contains("Anna (Arbeitsplatz PC-A)"), "{v}");
+    // Anna on another workstation: 423 as well
+    let (st, _) = f.lock("POST", "Anna", "&workstation=PC-X").await;
+    assert_eq!(st, 423);
+    // refresh: the holder on the workstation; not Ben, not another workstation
+    let (st, v) = f.lock("PUT", "Anna", "&workstation=PC-A").await;
+    assert_eq!(st, 200, "{v}");
+    assert!(v["lock"]["refreshed"].as_str().is_some_and(|s| s.len() == 19), "{v}");
+    assert_eq!(f.lock("PUT", "Ben", "&workstation=PC-B").await.0, 423);
+    assert_eq!(f.lock("PUT", "Anna", "&workstation=PC-X").await.0, 423);
+    // the project shows it (GUI), with the workstation
+    let shown = crate::api::project_with_lock(&f.st, f.id).await.unwrap();
+    assert_eq!(shown["lock"]["workstation"].as_str(), Some("PC-A"));
+    // release: not from another workstation unless forced, not by Ben; the admin may
+    let (st, v) = f.lock("DELETE", "Anna", "&workstation=PC-X").await;
+    assert_eq!(st, 409, "{v}");
+    let (st, _) = f.lock("DELETE", "Ben", "").await;
+    assert_eq!(st, 403);
+    let (st, v) = f.lock("DELETE", "Root", "").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    // forced release by the holder from elsewhere
+    f.lock("POST", "Anna", "&workstation=PC-A").await;
+    let (st, v) = f.lock("DELETE", "Anna", "&workstation=PC-X&force=1").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    // refresh without a lock
+    assert_eq!(f.lock("PUT", "Anna", "&workstation=PC-A").await.0, 409);
+    // a lock without workstation (KiCad over WebDAV, the GUI) is taken over by the holder's client
+    crate::domain::folderlocks::acquire(&f.st.db, &f.st.files, &f.folder, "Anna", None).await.unwrap();
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A").await;
+    assert_eq!((st, v["new"].as_bool(), v["lock"]["workstation"].as_str()), (200, Some(false), Some("PC-A")), "{v}");
+    // bad input
+    let (st, _, _) = request(f.addr, "GET", "/api/folder-lock?project=abc", Some("Anna"), &[]).await;
+    assert_eq!(st, 400);
+    let (st, _, _) = request(f.addr, "GET", "/api/folder-lock?project=99999", Some("Anna"), &[]).await;
+    assert_eq!(st, 404);
+    let long = "x".repeat(101);
+    assert_eq!(f.lock("POST", "Ben", &format!("&workstation={long}")).await.0, 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_project_folders_below_the_root() {
+    let Some(f) = fixture().await else { return };
+    let db = &f.st.db;
+    let actor = Actor::new("t");
+    // a project whose folder lies elsewhere, one with a subfolder of a project folder
+    let elsewhere = std::fs::canonicalize(f.dir.path().join("docs/anderswo/Fremd")).unwrap();
+    let other = crate::domain::projects::create(db, &actor, crate::data! {"bezeichnung" => "Fremd", "handbuch" => elsewhere.to_string_lossy().into_owned()}).await.unwrap();
+    std::fs::create_dir_all(f.folder.join("sub")).unwrap();
+    let sub = crate::domain::projects::create(db, &actor, crate::data! {"bezeichnung" => "Sub", "handbuch" => f.folder.join("sub").to_string_lossy().into_owned()}).await.unwrap();
+    let none = crate::domain::projects::create(db, &actor, crate::data! {"bezeichnung" => "Ohne"}).await.unwrap();
+    for id in [other, sub, none, 999_999] {
+        let (st, _, body) = request(f.addr, "GET", &format!("/git/projects/{id}.git/info/refs?service=git-upload-pack"), Some("Anna"), &[]).await;
+        assert_eq!(st, 404, "#{id}: {body}");
+    }
+    assert!(!elsewhere.join(".git").exists() && !f.folder.join("sub/.git").exists());
+    // nothing but the smart-HTTP endpoints, nothing outside the repository
+    for p in [
+        format!("/git/projects/{}.git/config", f.id),
+        format!("/git/projects/{}.git/HEAD", f.id),
+        format!("/git/projects/{}.git/info/refs", f.id),
+        format!("/git/projects/{}.git/../../library.git/info/refs?service=git-upload-pack", f.id),
+        format!("/git/projects/{}.git/%2e%2e/%2e%2e/db/test.sq3", f.id),
+        "/git/projects/%2e%2e/library.git/info/refs?service=git-upload-pack".to_string(),
+        "/git/projects/Netzteil.git/info/refs?service=git-upload-pack".to_string(),
+        "/git/projects/".to_string(),
+    ] {
+        let (st, _, body) = request(f.addr, "GET", &p, Some("Anna"), &[]).await;
+        assert_eq!(st, 404, "{p}: {body}");
+    }
+    // an older version row points at the current project
+    let old = crate::domain::projects::create(db, &actor, crate::data! {"bezeichnung" => "Netzteil alt", "handbuch" => f.folder.to_string_lossy().into_owned()}).await.unwrap();
+    db.execute_raw(&format!("UPDATE projekt SET ID_ID_Version = {} WHERE ID = {old}", f.id)).await.unwrap();
+    let (st, _, body) = request(f.addr, "GET", &format!("/git/projects/{old}.git/info/refs?service=git-upload-pack"), Some("Anna"), &[]).await;
+    assert_eq!(st, 404, "{body}");
+    assert!(body.contains(&format!("Projekt #{}", f.id)), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn absent_in_local_mode() {
+    let Some(f) = fixture().await else { return };
+    let mut files = f.st.files.clone();
+    files.project_git = false;
+    let dbdir = f.dir.path().join("db2");
+    std::fs::create_dir_all(&dbdir).unwrap();
+    let db = crate::db::test_db(&dbdir).await;
+    let addr = serve(state(db, files)).await;
+    let (st, _, _) = request(addr, "GET", &format!("{}/info/refs?service=git-upload-pack", url_path(f.id)), None, &[]).await;
+    assert_eq!(st, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_detail_has_git_url() {
+    let Some(f) = fixture().await else { return };
+    let mut s = std::sync::Arc::try_unwrap(state(f.st.db.clone(), f.st.files.clone())).ok().unwrap();
+    s.token = Some("tok".into());
+    let addr = serve(std::sync::Arc::new(s)).await;
+    let bearer = [("authorization", "Bearer tok")];
+    let (st, _, body) = request(addr, "GET", &format!("/api/projects/{}", f.id), None, &bearer).await;
+    assert_eq!(st, 200, "{body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["git_url"].as_str(), Some(format!("http://{addr}/git/projects/{}.git", f.id).as_str()), "{v}");
+    let (_, _, body) = request(addr, "GET", "/api/info", None, &bearer).await;
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["project_git"], true);
+    // a project without folder has none
+    let none = crate::domain::projects::create(&f.st.db, &Actor::new("t"), crate::data! {"bezeichnung" => "Ohne"}).await.unwrap();
+    let (_, _, body) = request(addr, "GET", &format!("/api/projects/{none}"), None, &bearer).await;
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["git_url"].is_null(), "{body}");
+}

@@ -270,6 +270,9 @@ Must lie inside a
 .B DocRoot
 folder and must not be hidden; a missing folder is created there.
 Empty or unusable: the upload is switched off.
+In server mode every project folder directly below it is a git repository at
+.BI /git/projects/ id .git
+(push only with the project's lock).
 Command line:
 .BR \-\-project\-root .
 .TP

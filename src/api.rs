@@ -621,8 +621,8 @@ pub fn router(state: Shared) -> Router {
         .route("/dav", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/dav/", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))
         .route("/dav/{*rest}", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))
-        // git smart HTTP of the library (own auth like /dav; streams bodies itself)
-        .route("/git/{*rest}", axum::routing::any(crate::library::handle).layer(axum::extract::DefaultBodyLimit::disable()))
+        // git smart HTTP of the library and the project folders (own auth like /dav; streams bodies itself)
+        .route("/git/{*rest}", axum::routing::any(crate::githttp::dispatch).layer(axum::extract::DefaultBodyLimit::disable()))
         .fallback(crate::web::static_handler)
         .layer(axum::middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -824,6 +824,8 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "project_zip_enabled": st.files.project_root.is_some() && !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Projekte]).is_ok(),
         // why a configured ProjektRoot is unusable (None: not configured at all, or fine)
         "project_zip_reason": st.files.project_root_error,
+        // project folders as git repositories at /git/projects/<id>.git (server mode with ProjektRoot)
+        "project_git": crate::projectgit::active(&st.files),
         // clone URL of the users' own KiCad libraries (server mode, else null)
         "library_git_url": st.files.library.as_ref().map(|_| library_git_url(&st, &headers)),
         // state of the server checkout (ok / behind with the last error), for logged-in callers
@@ -840,14 +842,20 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
 /// Address of the library repository as the client reached ElageR (its Host;
 /// behind the proxy the scheme it reports); only the path without a Host header.
 fn library_git_url(st: &AppState, headers: &HeaderMap) -> String {
+    server_url(st, headers, crate::library::URL_PATH)
+}
+
+/// `path` on this server as the client reached it (its Host; behind the proxy
+/// the scheme it reports); only the path without a usable Host header.
+pub fn server_url(st: &AppState, headers: &HeaderMap, path: &str) -> String {
     let get = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or("").trim().to_string()).filter(|v| !v.is_empty());
     let proxied = st.auth.behind_proxy;
     let host = get("host");
     let https = st.auth.tls || (proxied && get("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")));
     let ok_host = host.filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')));
     match ok_host {
-        Some(h) => format!("{}://{h}{}", if https { "https" } else { "http" }, crate::library::URL_PATH),
-        None => crate::library::URL_PATH.to_string(),
+        Some(h) => format!("{}://{h}{path}", if https { "https" } else { "http" }),
+        None => path.to_string(),
     }
 }
 
@@ -1134,8 +1142,15 @@ async fn list_projects(State(st): State<Shared>, Query(q): Query<SearchQ>) -> R<
     Ok(Json(projects::list(&st.db, q.q.as_deref()).await?))
 }
 
-async fn get_project(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
-    Ok(Json(project_with_lock(&st, id).await?))
+async fn get_project(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<i64>) -> R<J> {
+    let mut v = project_with_lock(&st, id).await?;
+    // clone address of the project folder's repository (server mode, folder below ProjektRoot)
+    let git = crate::projectgit::active(&st.files) && crate::projectgit::folder(&st, id).await.is_ok();
+    v["git_url"] = match git {
+        true => json!(server_url(&st, &headers, &crate::projectgit::url_path(id))),
+        false => J::Null,
+    };
+    Ok(Json(v))
 }
 
 /// The project detail with the lock of its folder (`lock`, null when free): who

@@ -353,6 +353,13 @@ Must lie inside a
 .B \-\-doc\-root
 and must not be hidden; otherwise the upload stays switched off (warning in
 the log).
+In server mode every project folder directly below it is served as a git
+repository at
+.BI /git/projects/ id .git
+(project ID; read: any login, push: the right
+.B projekte
+and the project's lock, fast-forward of the checked-out branch only; the push
+updates the folder).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP
