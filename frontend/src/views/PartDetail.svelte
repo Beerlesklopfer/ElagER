@@ -132,8 +132,13 @@
   }
   // datasheets of the table shown in the header: the first few by name, the rest as "+n"
   const SHEETS_SHOWN = 2;
-  const sheets = $derived(d?.datenblaetter ?? []);
+  // files stored in the database are the datasheet (their URL is only the source); pure
+  // references come after them
+  const sheets = $derived((d?.datenblaetter ?? []).toSorted((a, b) => (a.art === 'datei' ? 0 : 1) - (b.art === 'datei' ? 0 : 1)));
   const sheetName = (r) => r.bezeichnung || r.dateiname || r.url || `#${r.id}`;
+  const sheetTitle = (r) => r.art === 'datei'
+    ? [r.dateiname, r.url && `${t('datasheets.source')}: ${r.url}`].filter(Boolean).join('\n')
+    : `${t('datasheets.link')}: ${r.url}`;
   let saving = $state(false);
   async function savePart(e) {
     e?.preventDefault();
@@ -404,8 +409,9 @@
               <span class="muted">{t('common.datasheet')}:</span>
               {#each sheets.slice(0, SHEETS_SHOWN) as r (r.id)}
                 {@const href = datasheetHref(r)}
-                {#if href}<a {href} target="_blank" rel="noopener noreferrer" title={r.dateiname || r.url}>{sheetName(r)}</a>
-                {:else}<span title={r.url}>{sheetName(r)}</span>{/if}
+                {#if href}<a {href} target="_blank" rel="noopener noreferrer" title={sheetTitle(r)}>{sheetName(r)}</a>
+                {:else}<span title={sheetTitle(r)}>{sheetName(r)}</span>{/if}
+                {#if r.art !== 'datei'}<span class="muted">({t('datasheets.link')})</span>{/if}
               {/each}
               {#if sheets.length > SHEETS_SHOWN}
                 <button type="button" class="btn small quiet" onclick={() => (tab = 'datasheets')} title={t('part.sheets_all')}>+{sheets.length - SHEETS_SHOWN}</button>

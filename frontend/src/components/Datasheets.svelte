@@ -43,24 +43,42 @@
     } catch (err) { fail(err); } finally { uploading = false; }
   }
 
+  // "from URL": the address is only the source, the file is kept in the database; a pure
+  // reference is saved only when the download failed and the user then asks for it
+  // (a path as in EleLa, ($H)\…, stays a reference: the server cannot download it)
   let linkOpen = $state(false);
   let linkValues = $state({});
   let linkError = $state(null);
+  // the download of the entered address failed: "save the reference only" is offered
+  let fetchFailed = $state(false);
   const linkFields = $derived([
     { key: 'owner', label: t('datasheets.for'), type: 'select', options: ownerOpts, always: true },
-    { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000 },
-    // only offered when this caller may make the server download (server tools allowed, writable)
-    ...(app.info?.fetch_enabled ? [{ key: 'download', label: t('datasheets.fetch'), type: 'checkbox', wide: true, hint: t('datasheets.fetch_hint') }] : []),
+    { key: 'url', label: t('datasheets.url'), wide: true, required: true, hint: t('datasheets.url_hint'), max: 1000, always: true },
+    ...(fetchFailed ? [{ key: 'link_only', label: t('datasheets.link_only'), type: 'checkbox', wide: true, hint: t('datasheets.link_only_hint') }] : []),
     { key: 'bezeichnung', label: t('common.name'), wide: true, max: 255 },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },
   ]);
-  function newLink() { linkError = null; linkValues = { owner }; linkOpen = true; }
+  function newLink() { linkError = null; fetchFailed = false; linkValues = { owner }; linkOpen = true; }
   async function saveLink(v) {
     linkError = null;
+    const url = (v.url ?? '').trim();
+    const body = { ...ownerQuery(v.owner ?? ''), url, bezeichnung: v.bezeichnung || null, info: v.info || null };
+    if (isUrl(url) && !v.link_only) {
+      try {
+        // the server downloads the file and stores it; the address stays as its source
+        const r = await api.post('/datasheets/fetch', body);
+        toast(t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }));
+        onchange?.();
+        return;
+      } catch (e) {
+        fetchFailed = true;
+        linkError = t('datasheets.fetch_failed', { error: e.message });
+        throw e;
+      }
+    }
     try {
-      // "download and store": the server fetches the file (http/https) and keeps it in the database
-      const r = await api.post(v.download ? '/datasheets/fetch' : '/datasheets/link', { ...ownerQuery(v.owner ?? ''), url: v.url ?? '', bezeichnung: v.bezeichnung ?? null, info: v.info ?? null });
-      toast(v.download ? t('datasheets.stored', { name: r.dateiname ?? r.bezeichnung }) : t('common.saved'));
+      await api.post('/datasheets/link', body);
+      toast(t('common.saved'));
       onchange?.();
     } catch (e) { linkError = e.message; throw e; }
   }
