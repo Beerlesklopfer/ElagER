@@ -52,6 +52,7 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .RB [ \-\-dry\-run | \-\-apply ]
 .RB [ \-\-kicad\-version
 .IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -215,7 +216,7 @@ Einen vorhandenen Bibliotheksordner in den Klon kopieren (ohne versteckte,
 Sperr-, Sicherungs- und Einstellungsdateien) und hochladen.
 Gibt es eine Datei im Klon schon mit anderem Inhalt, wird nichts kopiert.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 KiCad auf den Bibliotheksklon einrichten.
 Ohne
 .B \-\-apply
@@ -282,7 +283,9 @@ oder
 .B Beobachtung=Abfrage
 gesetzt ist \(en durch Nachsehen alle paar Sekunden (Journal und
 .B library status
-nennen den Weg); nach einer Änderung und
+nennen den Weg; auch mit Ereignissen schaut er alle
+.B Nachsehen
+Sekunden nach); nach einer Änderung und
 .B Ruhezeit
 Sekunden Ruhe committet er (Autor: der ElageR-Benutzer,
 .IR benutzer@arbeitsplatz ),
@@ -361,6 +364,26 @@ schließenden Klammer eingefügt.
 .B \-\-apply
 verweigert, solange ein KiCad-Programm läuft (KiCad schreibt diese Dateien
 beim Schließen neu).
+Ist eine Datei ein Symlink (Dotfile-Verwaltung), wird ihr Ziel geändert;
+Sicherung und temporäre Datei liegen neben dem Ziel, der Link bleibt.
+Je Datei bleiben höchstens fünf Sicherungen.
+Eingefügte Zeilen haben das Zeilenende der Datei (CRLF bleibt CRLF).
+Dateien, deren Name als Spitzname nicht taugt (\(Bq:\(lq, \(Bq$\(lq, \(Bq"\(lq,
+\(Bq\e\(lq, \(Bq/\(lq, Steuerzeichen, Leerzeichen am Anfang oder Ende,
+\(Bq${\(lq im Pfad), werden übersprungen und gemeldet.
+Als KiCad-Programme zählen
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+und
+.BR bitmap2component ;
+wo sich die Prozesse nicht auflisten lassen, braucht
+.B \-\-apply
+die Bestätigung
+.BR \-\-kicad\-closed .
 Bringen ein Klon, ein Holen oder
 .B library import
 Bibliotheken, die KiCad noch nicht kennt, weisen Daemon und Befehle auf
@@ -378,6 +401,17 @@ hält, nimmt der Daemon keine Sperre, klont nach
 nimmt den Dateien das Schreibrecht (nach Möglichkeit), startet KiCad und
 löscht die Kopie, wenn KiCad zu Ende ist: nie committet, nie hochgeladen, die
 Sperre unangetastet.
+Sind in der Kopie neue Dateien entstanden (Plots, Gerber, Stückliste,
+\(BqSpeichern unter\(lq; KiCads Sperr-, Sicherungs- und Autosicherungsdateien,
+.B fp\-info\-cache
+und
+.B *.kicad_prl
+zählen nicht), wird sie stattdessen nach
+.IB ID .ro\- Zeit
+gelegt, die Benachrichtigung nennt die Dateien, und sie wird nie automatisch
+gelöscht.
+Eine Kopie, deren KiCad nach einem Neustart des Daemons noch läuft, wird
+weiter beobachtet, nicht gelöscht.
 Die Meldung nennt, wer das Projekt bearbeitet (Benutzer, Arbeitsplatz, seit).
 .B projects push
 verweigert eine solche Kopie,
@@ -504,7 +538,9 @@ außerdem (Sekunden):
 .B Abgleich
 (180),
 .B Beobachtung
-(Ereignisse oder Abfrage);
+(Ereignisse oder Abfrage),
+.B Nachsehen
+(60: mit Ereignissen trotzdem so oft nachsehen);
 .B [Projekte] Erneuern
 (Sperre erneuern, 120),
 .B Wiederholen

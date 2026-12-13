@@ -52,6 +52,7 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .RB [ \-\-dry\-run | \-\-apply ]
 .RB [ \-\-kicad\-version
 .IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -212,7 +213,7 @@ Copy an existing library folder into the clone (without hidden, lock, backup
 and settings files) and push it.
 Refuses, copying nothing, when a file exists in the clone with other content.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 Set up KiCad for the library clone.
 Without
 .B \-\-apply
@@ -273,7 +274,9 @@ can be set up (inotify limit, file system without events) or
 .B Beobachtung=Abfrage
 is set, by looking every few seconds (journal and
 .B library status
-name the mode); after a change and
+name the mode; with events it still looks every
+.B Nachsehen
+seconds); after a change and
 .B Ruhezeit
 seconds of quiet it commits (author: the ElageR user,
 .IR user@workstation ),
@@ -351,6 +354,26 @@ lines inserted before their closing parenthesis.
 .B \-\-apply
 refuses while a KiCad program runs (KiCad rewrites these files when it
 closes).
+A file that is a symlink (dotfile managers) is changed at its target, where
+the backup and the temporary file go; the link stays.
+At most five backups per file are kept.
+Inserted lines use the file's line ending (CRLF stays CRLF).
+Files whose name is no usable nickname (\(oq:\(cq, \(oq$\(cq, \(oq"\(cq,
+\(oq\e\(cq, \(oq/\(cq, control characters, leading or trailing blanks,
+\(oq${\(cq in the path) are skipped and reported.
+KiCad programs are
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+and
+.BR bitmap2component ;
+where the processes cannot be listed,
+.B \-\-apply
+needs
+.BR \-\-kicad\-closed .
 When a clone, a fetch or
 .B library import
 brings libraries KiCad does not know yet, the daemon and the commands point to
@@ -368,6 +391,16 @@ lock, the daemon takes no lock, clones into
 takes the write permission from its files (best effort), starts KiCad and
 deletes the copy when KiCad has ended: never committed, never pushed, the lock
 untouched.
+When new files appeared in the copy (plots, Gerber, BOM, \(lqSave as\(rq;
+KiCad's lock, backup and autosave files,
+.B fp\-info\-cache
+and
+.B *.kicad_prl
+do not count) it is moved to
+.IB id .ro\- time
+instead, the user is told which files, and it is never deleted automatically.
+A copy whose KiCad still runs after a daemon restart is watched again, not
+deleted.
 The message names the holder (user, workstation, since).
 .B projects push
 refuses such a copy,
@@ -495,7 +528,9 @@ also (seconds):
 .B Abgleich
 (180),
 .B Beobachtung
-(Ereignisse or Abfrage);
+(Ereignisse or Abfrage),
+.B Nachsehen
+(60: safety look with events);
 .B [Projekte] Erneuern
 (lock refresh, 120),
 .B Wiederholen

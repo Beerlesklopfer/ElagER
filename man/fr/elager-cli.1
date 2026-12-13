@@ -52,6 +52,7 @@ elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant d
 .RB [ \-\-dry\-run | \-\-apply ]
 .RB [ \-\-kicad\-version
 .IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -212,7 +213,7 @@ Copier un dossier de bibliothèque existant dans le clone (sans fichiers
 cachés, de verrou, de sauvegarde ni de réglages) et l'envoyer.
 Refuse, sans rien copier, si un fichier existe déjà avec un autre contenu.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 Configurer KiCad pour le clone de la bibliothèque.
 Sans
 .B \-\-apply
@@ -279,7 +280,9 @@ ne peut être mis en place (limite inotify, système de fichiers sans
 .B Beobachtung=Abfrage
 est réglé, en regardant toutes les quelques secondes (le journal et
 .B library status
-nomment le mode) ; après une
+nomment le mode ; avec les événements il regarde quand même toutes les
+.B Nachsehen
+secondes) ; après une
 modification et
 .B Ruhezeit
 secondes de calme il valide (auteur : l'utilisateur ElageR,
@@ -364,6 +367,27 @@ ne reçoivent que des lignes insérées avant leur parenthèse fermante.
 .B \-\-apply
 refuse tant qu'un programme KiCad tourne (KiCad réécrit ces fichiers à la
 fermeture).
+Un fichier qui est un lien symbolique (gestionnaire de dotfiles) est modifié
+à sa cible, à côté de laquelle vont la sauvegarde et le fichier temporaire ;
+le lien reste.
+Au plus cinq sauvegardes par fichier sont gardées.
+Les lignes insérées prennent la fin de ligne du fichier (CRLF reste CRLF).
+Les fichiers dont le nom ne convient pas comme surnom (\(Fo:\(Fc, \(Fo$\(Fc,
+\(Fo"\(Fc, \(Fo\e\(Fc, \(Fo/\(Fc, caractères de contrôle, espaces au début ou à
+la fin, \(Fo${\(Fc dans le chemin) sont ignorés et signalés.
+Comptent comme programmes KiCad
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+et
+.BR bitmap2component ;
+là où les processus ne peuvent pas être listés,
+.B \-\-apply
+demande
+.BR \-\-kicad\-closed .
 Quand un clone, une récupération ou
 .B library import
 apporte des bibliothèques que KiCad ne connaît pas encore, le démon et les
@@ -382,6 +406,18 @@ d'autre détient le verrou, le démon ne prend aucun verrou, clone dans
 retire le droit d'écriture à ses fichiers (si possible), lance KiCad et
 supprime la copie quand KiCad est terminé : jamais validée, jamais envoyée, le
 verrou intact.
+Si de nouveaux fichiers sont apparus dans la copie (tracés, Gerber,
+nomenclature, \(Fo\ Enregistrer sous\ \(Fc ; fichiers de verrou, de sauvegarde et
+d'enregistrement automatique de KiCad,
+.B fp\-info\-cache
+et
+.B *.kicad_prl
+ne comptent pas), elle est déplacée vers
+.IB id .ro\- heure
+à la place, la notification nomme les fichiers, et elle n'est jamais
+supprimée automatiquement.
+Une copie dont le KiCad tourne encore après un redémarrage du démon est de
+nouveau surveillée, pas supprimée.
 Le message nomme le détenteur (utilisateur, poste, depuis).
 .B projects push
 refuse une telle copie,
@@ -509,7 +545,9 @@ en outre (secondes) :
 .B Abgleich
 (180),
 .B Beobachtung
-(Ereignisse ou Abfrage) ;
+(Ereignisse ou Abfrage),
+.B Nachsehen
+(60 : regarder quand même avec les événements) ;
 .B [Projekte] Erneuern
 (renouveler le verrou, 120),
 .B Wiederholen

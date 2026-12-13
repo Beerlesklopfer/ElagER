@@ -52,6 +52,7 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .RB [ \-\-dry\-run | \-\-apply ]
 .RB [ \-\-kicad\-version
 .IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -212,7 +213,7 @@ Copiar una carpeta de biblioteca existente al clon (sin archivos ocultos, de
 bloqueo, de copia de seguridad ni de configuración) y subirla.
 Si un archivo ya existe con otro contenido, no copia nada.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 Configurar KiCad para el clon de la biblioteca.
 Sin
 .B \-\-apply
@@ -278,7 +279,9 @@ crear un observador (límite de inotify, sistema de archivos sin eventos) o est�
 .BR Beobachtung=Abfrage ,
 mirando cada pocos segundos (el registro y
 .B library status
-indican el modo); tras un cambio y
+indican el modo; con eventos mira igualmente cada
+.B Nachsehen
+segundos); tras un cambio y
 .B Ruhezeit
 segundos de calma hace commit (autor: el usuario de ElageR,
 .IR usuario@puesto ),
@@ -357,6 +360,26 @@ insertadas antes de su paréntesis de cierre.
 .B \-\-apply
 se niega mientras corre un programa de KiCad (KiCad reescribe estos archivos
 al cerrarse).
+Un archivo que es un enlace simbólico (gestor de dotfiles) se cambia en su
+destino, junto al que van la copia y el archivo temporal; el enlace se queda.
+Se guardan como mucho cinco copias por archivo.
+Las líneas insertadas usan el fin de línea del archivo (CRLF sigue CRLF).
+Los archivos cuyo nombre no sirve como alias (\(Fo:\(Fc, \(Fo$\(Fc, \(Fo"\(Fc,
+\(Fo\e\(Fc, \(Fo/\(Fc, caracteres de control, espacios al principio o al final,
+\(Fo${\(Fc en la ruta) se saltan y se informan.
+Cuentan como programas de KiCad
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+y
+.BR bitmap2component ;
+donde no se pueden listar los procesos,
+.B \-\-apply
+necesita
+.BR \-\-kicad\-closed .
 Cuando un clon, una descarga o
 .B library import
 traen bibliotecas que KiCad aún no conoce, el demonio y las órdenes remiten a
@@ -374,6 +397,17 @@ bloqueo, el demonio no toma ningún bloqueo, clona en
 quita el permiso de escritura a sus archivos (si es posible), inicia KiCad y
 borra la copia cuando KiCad termina: nunca commit, nunca subida, el bloqueo
 intacto.
+Si en la copia han aparecido archivos nuevos (trazados, Gerber, lista de
+materiales, \(FoGuardar como\(Fc; los archivos de bloqueo, copia de seguridad y
+autoguardado de KiCad,
+.B fp\-info\-cache
+y
+.B *.kicad_prl
+no cuentan), se mueve en su lugar a
+.IB id .ro\- hora\fR,
+el aviso nombra los archivos y nunca se borra automáticamente.
+Una copia cuyo KiCad sigue abierto tras reiniciar el demonio se vuelve a
+vigilar, no se borra.
 El mensaje nombra a quien lo tiene (usuario, puesto, desde).
 .B projects push
 rechaza esa copia,
@@ -500,7 +534,9 @@ además (segundos):
 .B Abgleich
 (180),
 .B Beobachtung
-(Ereignisse o Abfrage);
+(Ereignisse o Abfrage),
+.B Nachsehen
+(60: mirar igualmente con eventos);
 .B [Projekte] Erneuern
 (renovar bloqueo, 120),
 .B Wiederholen
