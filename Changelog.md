@@ -4,7 +4,7 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
-### 2026-12-13 – Eigene KiCad-Bibliotheken als Git-Repository auf dem Server (PR `feat/library-git`)
+### 2026-12-13 – Eigene KiCad-Bibliotheken als Git-Repository auf dem Server (PR #131, `feat/library-git`)
 
 - **Neue Einstellung `[Dateien] Library`** (`--library`, Einstellungsseite „Bibliotheken (Git)“): Ordner der eigenen KiCad-Bibliotheken. Im Serverbetrieb (im Netz oder hinter dem Proxy) legt ElageR beim Start daneben das bare Repository `<Ordner>.git` an (Zweig `main`) und führt den Ordner als dessen Arbeitskopie. Vorhandene Dateien werden der erste Commit (Autor „ElageR“); nichts wird gelöscht oder überschrieben. Die Vorlage `elager-server.ini` setzt `Library=/var/lib/elager/library` (Repository `/var/lib/elager/library.git`).
 - **Git über HTTPS durch ElageR:** `/git/library.git` reicht die Smart-HTTP-Endpunkte an `git http-backend` weiter (Anfrage und Antwort gestreamt, gzip-Anfragen, CGI-Status). Anmeldung wie bei WebDAV: HTTP Basic mit ElageR-Benutzer (sonst 401 mit `WWW-Authenticate: Basic realm="ElageR"`, damit `git clone` nachfragt), Sitzung oder Token. Lesen braucht eine Anmeldung, `git push` das Recht `projekte`. Nur Fast-Forward, keine gelöschten Zweige; jeder andere Pfad (Dumb-HTTP, `config`, `..`) antwortet 404; Hooks laufen nicht; Anfragen bis 512 MiB, höchstens eine Stunde. Auf einem lokalen ElageR antwortet `/git/…` mit 404.
