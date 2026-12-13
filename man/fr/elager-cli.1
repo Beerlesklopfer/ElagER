@@ -217,7 +217,14 @@ libérer le verrou et supprimer la copie.
 Libérer le verrou et supprimer la copie avec toutes les modifications non
 envoyées ; demande confirmation (sans terminal seulement avec
 .BR \-\-yes ).
-Les deux refusent tant que KiCad a encore le projet ouvert.
+Les deux refusent tant que KiCad a encore le projet ouvert, même sans démon
+en marche ; une copie encore marquée ouverte n'est reprise que par le démon.
+.B discard
+laisse un verrou que quelqu'un d'autre détient entre-temps.
+Les copies mises de côté
+.RI ( id .rescued\- heure )
+sont listées avec des indications ; elles ne sont jamais envoyées ni
+supprimées automatiquement.
 .SH BIBLIOTHÈQUE ET PROJETS
 git est le
 .BR git (1)
@@ -245,6 +252,12 @@ récupère, rebase ses commits sur ceux du serveur et envoie ; il récupère
 toutes les
 .B Abgleich
 secondes.
+Tant que KiCad utilise la bibliothèque (fichier de verrou KiCad dans le
+clone, processus y ayant des fichiers ouverts, ou tout KiCad de
+l'utilisateur en marche), les fichiers du clone ne sont pas modifiés : les
+modifications locales sont validées localement, récupération et envoi
+attendent.
+Des fichiers avec un conflit non résolu ne sont jamais validés.
 Si les modifications du serveur ne s'accordent pas, le rebase est annulé, les
 fichiers restent tels qu'enregistrés, la synchronisation s'arrête et
 l'utilisateur est prévenu (notification,
@@ -271,9 +284,19 @@ lance KiCad avec le fichier du projet et
 .BR ELAGER_LIB ,
 renouvelle le verrou tant que KiCad tourne, puis valide, envoie, libère le
 verrou et supprime la copie.
-KiCad compte comme ouvert tant qu'un processus de l'utilisateur a la copie
-dans sa ligne de commande ou ses fichiers ouverts, ou qu'un fichier de verrou
-KiCad est dans la copie pendant qu'un processus KiCad tourne.
+KiCad compte comme ouvert tant qu'un processus de l'utilisateur a des
+fichiers de la copie ouverts, ou qu'un fichier de verrou KiCad est dans la
+copie pendant qu'un processus KiCad (ou un processus avec la copie dans sa
+ligne de commande) tourne ; la ligne de commande seule ne compte que pendant
+.B Nachlauf
+secondes après une fin rapide du programme lancé.
+KiCad tourne dans sa propre portée systemd (ou session) et survit à un
+redémarrage du démon.
+Un dossier sans état valide est mis de côté, jamais supprimé ; de même une
+copie contenant des fichiers que git n'a pas pris (cachés, ignorés, stash)
+après l'envoi.
+Un lien hors du dossier du projet ou vers un fichier absent n'ouvre rien et
+ne laisse aucun verrou.
 Si l'envoi échoue, copie et verrou restent ; le démon réessaie toutes les
 .B Wiederholen
 secondes, à son démarrage et après une connexion, voir

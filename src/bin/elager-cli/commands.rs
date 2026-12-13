@@ -500,6 +500,10 @@ fn print_outcome(o: &crate::libsync::Outcome) {
     if let Some(m) = &o.committed {
         println!("Committet: {m}");
     }
+    if let Some(d) = &o.deferred {
+        println!("Änderungen vom Server noch nicht übernommen: {d}.");
+        return;
+    }
     println!(
         "{}",
         match (o.pulled, o.pushed) {
@@ -560,8 +564,25 @@ async fn projects_status(paths: &Paths) -> Result<()> {
         return Ok(());
     }
     let active = daemon_active(paths).await;
+    let recover = |dir: &std::path::Path| {
+        println!("       Nicht hochgeladene Commits: git -C '{}' log --oneline @{{u}}..HEAD", dir.display());
+        println!("       Geänderte Dateien:          git -C '{}' status --ignored", dir.display());
+        println!("       Die Änderungen von Hand übernehmen (z. B. in einer frischen Kopie), danach den Ordner löschen.");
+    };
     for (dir, m) in left {
         let busy = active.contains(&dir.display().to_string());
+        if crate::projsync::is_rescued(&dir) {
+            match &m {
+                Some(m) => println!("#{:<5} {}  –  beiseitegelegt (wird nicht automatisch hochgeladen)", m.project, m.name),
+                None => println!("?      beiseitegelegte Kopie ohne Zustand"),
+            }
+            if let Some(e) = m.as_ref().and_then(|m| m.error.as_ref()) {
+                println!("       Grund: {e}");
+            }
+            println!("       Ordner: {}", dir.display());
+            recover(&dir);
+            continue;
+        }
         match m {
             Some(m) => {
                 let st = match (busy, m.state.as_str()) {
@@ -570,6 +591,7 @@ async fn projects_status(paths: &Paths) -> Result<()> {
                     (false, "offen") => "offen (Daemon beobachtet sie nicht – läuft er?)",
                     (false, "beendet") => "KiCad beendet, noch nicht hochgeladen",
                     (false, "fehler") => "nicht hochgeladen",
+                    (false, "gerettet") => "beiseitegelegt",
                     (false, o) => o,
                 };
                 println!("#{:<5} {}  –  {st}", m.project, m.name);
@@ -582,7 +604,10 @@ async fn projects_status(paths: &Paths) -> Result<()> {
                     println!("       Hochladen: elager-cli projects push {}   Verwerfen: elager-cli projects discard {}", m.project, m.project);
                 }
             }
-            None => println!("?      {} – ohne Zustand (abgebrochener Klon?)", dir.display()),
+            None => {
+                println!("?      {} – ohne Zustand (abgebrochener Klon oder beschädigte Zustandsdatei); wird nicht automatisch hochgeladen oder gelöscht", dir.display());
+                recover(&dir);
+            }
         }
     }
     Ok(())
@@ -603,7 +628,7 @@ async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<
 /// `elager-cli projects push <id>`
 async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<()> {
     let dir = leftover(paths, creds, id).await?;
-    let msg = crate::projsync::finish(paths, &dir, creds, true).await?;
+    let msg = crate::projsync::finish(paths, &dir, creds, true, false).await?;
     println!("{msg}.");
     Ok(())
 }

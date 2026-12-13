@@ -220,7 +220,14 @@ hochladen, die Sperre freigeben und die Kopie löschen.
 Sperre freigeben und die Kopie samt nicht hochgeladener Änderungen löschen;
 fragt nach (ohne Terminal nur mit
 .BR \-\-yes ).
-Beide verweigern, solange KiCad das Projekt noch offen hat.
+Beide verweigern, solange KiCad das Projekt noch offen hat, auch ohne
+laufenden Daemon; eine Kopie im Zustand „offen“ übernimmt nur der Daemon.
+.B discard
+lässt eine Sperre, die inzwischen jemand anderes hält, stehen.
+Beiseitegelegte Kopien
+.RI ( id .rescued\- Zeit )
+zeigt der Befehl mit Anleitung; sie werden nie automatisch hochgeladen oder
+gelöscht.
 .SH BIBLIOTHEK UND PROJEKTE
 Git ist das
 .BR git (1)
@@ -246,6 +253,11 @@ Sekunden Ruhe committet er (Autor: der ElageR-Benutzer,
 holt, setzt die eigenen Commits auf die des Servers und lädt hoch; alle
 .B Abgleich
 Sekunden holt er.
+Solange KiCad die Bibliothek benutzt (KiCad-Sperrdatei im Klon, ein Prozess
+mit Dateien darin offen oder überhaupt ein laufendes KiCad des Benutzers),
+bleiben die Dateien im Klon unverändert: Eigene Änderungen werden lokal
+committet, Holen und Hochladen warten.
+Dateien mit ungelöstem Konflikt werden nie committet.
 Passen die Änderungen des Servers nicht, wird das Umsetzen abgebrochen, die
 Dateien bleiben wie gespeichert, der Abgleich hält an und der Benutzer wird
 benachrichtigt (Desktop-Benachrichtigung,
@@ -271,9 +283,19 @@ startet KiCad mit der Projektdatei und
 .BR ELAGER_LIB ,
 erneuert die Sperre, solange KiCad läuft, und committet nach dem Ende von
 KiCad, lädt hoch, gibt die Sperre frei und löscht die Kopie.
-KiCad gilt als offen, solange ein Prozess des Benutzers die Kopie in seiner
-Kommandozeile oder seinen offenen Dateien hat, oder eine KiCad-Sperrdatei in
-der Kopie liegt, während ein KiCad-Prozess läuft.
+KiCad gilt als offen, solange ein Prozess des Benutzers Dateien in der Kopie
+offen hat, oder eine KiCad-Sperrdatei in der Kopie liegt, während ein
+KiCad-Prozess (oder einer mit der Kopie in der Kommandozeile) läuft; die
+Kommandozeile allein zählt nur in den ersten
+.B Nachlauf
+Sekunden nach einem schnellen Ende des Startprogramms.
+KiCad läuft in einem eigenen systemd-Bereich (oder einer eigenen Sitzung) und
+übersteht einen Neustart des Daemons.
+Ein Ordner ohne gültigen Zustand wird beiseitegelegt, nie gelöscht; ebenso
+eine Kopie mit Dateien, die git nicht mitgenommen hat (versteckt, ignoriert,
+Stash), nach dem Hochladen.
+Ein Link außerhalb des Projektordners oder auf eine fehlende Datei öffnet
+nichts und hinterlässt keine Sperre.
 Scheitert das Hochladen, bleiben Kopie und Sperre; der Daemon versucht es alle
 .B Wiederholen
 Sekunden, bei seinem Start und nach einer Anmeldung erneut, siehe

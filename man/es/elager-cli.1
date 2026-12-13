@@ -217,7 +217,14 @@ liberar el bloqueo y borrar la copia.
 Liberar el bloqueo y borrar la copia con todos los cambios no subidos;
 pregunta antes (sin terminal solo con
 .BR \-\-yes ).
-Ambos se niegan mientras KiCad tenga el proyecto abierto.
+Ambos se niegan mientras KiCad tenga el proyecto abierto, también sin el
+demonio en marcha; una copia todavía marcada como abierta solo la retoma el
+demonio.
+.B discard
+deja un bloqueo que entretanto tiene otra persona.
+Las copias apartadas
+.RI ( id .rescued\- hora )
+se listan con indicaciones; nunca se suben ni se borran automáticamente.
 .SH BIBLIOTECA Y PROYECTOS
 git es el
 .BR git (1)
@@ -243,6 +250,11 @@ segundos de calma hace commit (autor: el usuario de ElageR,
 trae, hace rebase de sus commits sobre los del servidor y sube; trae cada
 .B Abgleich
 segundos.
+Mientras KiCad usa la biblioteca (archivo de bloqueo de KiCad en el clon,
+un proceso con archivos abiertos en él o cualquier KiCad del usuario en
+marcha), los archivos del clon no se cambian: los cambios propios se
+incluyen en un commit local, traer y subir esperan.
+Los archivos con un conflicto sin resolver nunca se incluyen en un commit.
 Si los cambios del servidor no encajan, el rebase se cancela, los archivos
 quedan como se guardaron, la sincronización se detiene y se avisa al usuario
 (notificación,
@@ -268,9 +280,18 @@ inicia KiCad con el archivo del proyecto y
 .BR ELAGER_LIB ,
 renueva el bloqueo mientras KiCad funciona y, al terminar KiCad, hace commit,
 sube, libera el bloqueo y borra la copia.
-KiCad cuenta como abierto mientras un proceso del usuario tenga la copia en
-su línea de órdenes o en sus archivos abiertos, o haya un archivo de bloqueo
-de KiCad en la copia mientras funciona un proceso KiCad.
+KiCad cuenta como abierto mientras un proceso del usuario tenga archivos de
+la copia abiertos, o haya un archivo de bloqueo de KiCad en la copia
+mientras funciona un proceso KiCad (o uno con la copia en su línea de
+órdenes); la línea de órdenes sola solo cuenta durante
+.B Nachlauf
+segundos tras un fin rápido del programa iniciado.
+KiCad funciona en su propio ámbito de systemd (o sesión) y sobrevive a un
+reinicio del demonio.
+Una carpeta sin estado válido se aparta, nunca se borra; igual una copia con
+archivos que git no tomó (ocultos, ignorados, stash) tras la subida.
+Un enlace fuera de la carpeta del proyecto o a un archivo inexistente no abre
+nada y no deja bloqueo.
 Si la subida falla, copia y bloqueo se quedan; el demonio reintenta cada
 .B Wiederholen
 segundos, al iniciarse y tras un inicio de sesión, véase

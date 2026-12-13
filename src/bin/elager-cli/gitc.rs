@@ -92,8 +92,13 @@ pub fn config_entries(creds: Option<&Creds>) -> Vec<(String, String)> {
 pub fn command(dir: &Path, creds: Option<&Creds>) -> Command {
     let mut c = Command::new("git");
     c.current_dir(dir);
-    for v in ["GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_CURL_NO_DATA", "GIT_TRACE_PACKET", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF", "GIT_CURL_VERBOSE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+    for v in ["GIT_CURL_VERBOSE", "GIT_TRACE_CURL_NO_DATA", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         c.env_remove(v);
+    }
+    // set to 0 rather than removed: the variables win over trace2 targets in a
+    // ~/.gitconfig, which could otherwise log the extra headers
+    for v in ["GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_PACKET", "GIT_TRACE_SETUP", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
+        c.env(v, "0");
     }
     c.env("GIT_TERMINAL_PROMPT", "0").env("GIT_ASKPASS", "false").env("LC_ALL", "C.UTF-8").env("LANGUAGE", "C");
     let cfg = config_entries(creds);
@@ -209,6 +214,10 @@ pub fn classify(stderr: &str) -> Failure {
 /// `git add -A`, then the [`crate::gitpaths::withheld_import`] paths taken out
 /// of the index again (they stay in the folder). Returns the staged paths.
 pub fn stage(dir: &Path) -> Result<Vec<String>> {
+    let u = unmerged(dir)?;
+    if !u.is_empty() {
+        bail!("{} Datei(en) mit ungelöstem Konflikt ({}) – erst bereinigen, nichts committet", u.len(), files_summary(&u));
+    }
     must(dir, None, &["add", "-A"], LOCAL)?;
     let o = must(dir, None, &["diff", "--cached", "--name-status", "-z", "--no-renames"], LOCAL)?;
     let fields: Vec<String> = o.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned()).collect();
@@ -236,6 +245,19 @@ pub fn stage(dir: &Path) -> Result<Vec<String>> {
         must(dir, None, &a, LOCAL)?;
     }
     Ok(staged)
+}
+
+/// Paths with an unresolved conflict in the index (never committed as they are).
+pub fn unmerged(dir: &Path) -> Result<Vec<String>> {
+    let o = must(dir, None, &["diff", "--name-only", "-z", "--diff-filter=U"], LOCAL)?;
+    Ok(o.stdout.split(|b| *b == 0).filter(|f| !f.is_empty()).map(|f| String::from_utf8_lossy(f).into_owned()).collect())
+}
+
+/// Whether the working tree has changes that may be committed (after a commit:
+/// something was saved meanwhile).
+pub fn dirty(dir: &Path) -> Result<bool> {
+    let o = must(dir, None, &["status", "--porcelain", "-z", "--untracked-files=all"], LOCAL)?;
+    Ok(o.stdout.split(|b| *b == 0).any(|l| l.len() > 3 && !crate::gitpaths::withheld_import(&String::from_utf8_lossy(&l[3..]))))
 }
 
 /// "a.kicad_sym, b.kicad_mod und 3 weitere"
@@ -333,6 +355,8 @@ mod tests {
         assert_eq!(get("GIT_CONFIG_KEY_4").as_deref(), Some("http.https://e.lan:8443/.sslCAInfo"));
         assert_eq!(get("GIT_CONFIG_KEY_0").as_deref(), Some("credential.helper"));
         assert_eq!(get("GIT_AUTHOR_EMAIL").as_deref(), Some("Anna@PC_3"));
+        assert_eq!(get("GIT_TRACE2_EVENT").as_deref(), Some("0"));
+        assert_eq!(get("GIT_TRACE_CURL").as_deref(), Some("0"));
         assert!(format!("{c:?}").find("GEHEIM").is_none());
         // without a session: no header at all
         assert_eq!(config_entries(None).len(), 2);

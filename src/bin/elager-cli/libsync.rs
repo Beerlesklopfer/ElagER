@@ -87,6 +87,9 @@ pub struct Outcome {
     pub committed: Option<String>,
     pub pulled: bool,
     pub pushed: bool,
+    /// why the server's changes were not taken over this time (KiCad open,
+    /// saved again meanwhile): another round follows
+    pub deferred: Option<String>,
 }
 
 /// Whether `dir` is missing or an empty folder.
@@ -99,18 +102,28 @@ pub fn empty_or_missing(dir: &Path) -> bool {
 
 /// `git clone` of the library into `dir` (missing or empty).
 pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
+    let parent = dir.parent().ok_or_else(|| anyhow::anyhow!("Ungültiger Ordner {}", dir.display()))?;
+    std::fs::create_dir_all(parent)?;
+    // one clone at a time (the daemon and `library clone`): the second waits and
+    // then finds the first one's clone
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let _lock = lock_file(&parent.join(format!(".{name}.elager-clone.lock")))?;
+    if dir.join(".git").is_dir() {
+        return Ok(());
+    }
     if !empty_or_missing(dir) {
         bail!("{} ist nicht leer – ein Klon braucht einen leeren Ordner (vorhandene Bibliothek übernehmen: elager-cli library import <Ordner>)", dir.display());
     }
-    let parent = dir.parent().ok_or_else(|| anyhow::anyhow!("Ungültiger Ordner {}", dir.display()))?;
-    std::fs::create_dir_all(parent)?;
+    let existed = dir.exists();
     let u = url(creds);
     let target = dir.to_string_lossy().into_owned();
     let o = gitc::run(parent, Some(creds), &["clone", "-q", "--origin", REMOTE, &u, &target], gitc::NETWORK)?;
     if !o.ok {
-        // a half-made clone goes again, the folder was empty before
-        if dir.join(".git").exists() {
+        // only what this clone made goes again (under the lock nobody else cloned)
+        if !existed {
             let _ = std::fs::remove_dir_all(dir);
+        } else if dir.join(".git").is_dir() {
+            let _ = std::fs::remove_dir_all(dir.join(".git"));
         }
         bail!("Klonen der Bibliothek von {u}: {}", o.reason());
     }
@@ -119,6 +132,28 @@ pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
         gitc::must(dir, None, &["symbolic-ref", "HEAD", &format!("refs/heads/{BRANCH}")], gitc::LOCAL)?;
     }
     Ok(())
+}
+
+/// An exclusive `flock` on `path` (created), held while the file lives.
+fn lock_file(path: &Path) -> Result<std::fs::File> {
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: valid open file descriptor.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            bail!("{} nicht sperrbar", path.display());
+        }
+    }
+    Ok(f)
+}
+
+/// KiCad works with the library: a lock file in it, a process with it in its
+/// command line or open files, or a running KiCad program (which may have any
+/// library file loaded). Then the working tree is not updated from the server:
+/// KiCad would write its stale copy back and revert the other change.
+pub fn kicad_uses(dir: &Path) -> bool {
+    crate::projsync::has_lock_files(dir) || !crate::projsync::processes_using(dir).is_empty() || crate::projsync::kicad_running()
 }
 
 /// Local time for the status.
@@ -160,6 +195,11 @@ fn sync_locked(dir: &Path, creds: &Creds) -> std::result::Result<Outcome, SyncEr
         return Err(conflict(format!("In {} ist ein Rebase oder Merge nicht abgeschlossen – erst beenden (git rebase --continue oder --abort)", dir.display())));
     }
     let branch = gitc::branch(dir).ok_or_else(|| conflict(format!("{}: kein Zweig ausgecheckt (losgelöster HEAD)", dir.display())))?;
+    // files left with conflict markers are never committed
+    let unmerged = gitc::unmerged(dir).map_err(other)?;
+    if !unmerged.is_empty() {
+        return Err(conflict(format!("{} Datei(en) mit ungelöstem Konflikt ({}) – erst bereinigen", unmerged.len(), gitc::files_summary(&unmerged))));
+    }
     let staged = gitc::stage(dir).map_err(other)?;
     if !staged.is_empty() {
         let msg = format!("Bibliothek: {} ({}@{})", gitc::files_summary(&staged), creds.user, gitc::header_safe(&creds.workstation));
@@ -179,10 +219,24 @@ fn sync_locked(dir: &Path, creds: &Creds) -> std::result::Result<Outcome, SyncEr
             None => (1, 0),
         };
         if behind > 0 {
+            // the working tree is only updated when nothing can get lost: saved
+            // again since the commit (no autostash: a failed pop would leave
+            // conflict markers to be committed), or KiCad has the library open
+            let why = if gitc::dirty(dir).map_err(other)? {
+                Some("seit dem Commit wieder gespeichert".to_string())
+            } else if kicad_uses(dir) {
+                Some("KiCad ist offen – Änderungen vom Server werden übernommen, sobald KiCad geschlossen ist".to_string())
+            } else {
+                None
+            };
+            if let Some(w) = why {
+                out.deferred = Some(w);
+                return Ok(out);
+            }
             let ok = if ahead == 0 {
                 gitc::run(dir, None, &["merge", "-q", "--ff-only", &upstream], gitc::LOCAL).map_err(other)?
             } else {
-                gitc::run(dir, None, &["rebase", "-q", "--autostash", &upstream], gitc::LOCAL).map_err(other)?
+                gitc::run(dir, None, &["rebase", "-q", &upstream], gitc::LOCAL).map_err(other)?
             };
             if !ok.ok {
                 if gitc::operation_in_progress(dir) {
@@ -436,7 +490,12 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
             match r {
                 Ok(Ok(o)) => {
                     told = None;
-                    set("bereit", None);
+                    set("bereit", o.deferred.clone());
+                    if o.deferred.is_some() {
+                        // again in a little while (not every few seconds for a whole KiCad session)
+                        let again = Duration::from_secs(15).max(quiet);
+                        last_sync = Instant::now().checked_sub(fetch.saturating_sub(again));
+                    }
                     let mut g = state.lock().unwrap();
                     g.last_sync = Some(now_local());
                     if let Some(m) = o.committed {

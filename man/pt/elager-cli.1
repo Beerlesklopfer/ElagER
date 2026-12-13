@@ -217,7 +217,14 @@ libertar o bloqueio e apagar a cópia.
 Libertar o bloqueio e apagar a cópia com todas as alterações não enviadas;
 pergunta antes (sem terminal só com
 .BR \-\-yes ).
-Ambos recusam enquanto o KiCad tiver o projeto aberto.
+Ambos recusam enquanto o KiCad tiver o projeto aberto, também sem o serviço
+a correr; uma cópia ainda marcada como aberta só é retomada pelo serviço.
+.B discard
+deixa um bloqueio que entretanto outra pessoa detém.
+As cópias postas de lado
+.RI ( id .rescued\- hora )
+são listadas com indicações; nunca são enviadas nem apagadas
+automaticamente.
 .SH BIBLIOTECA E PROJETOS
 O git é o
 .BR git (1)
@@ -244,6 +251,11 @@ segundos de calma faz commit (autor: o utilizador ElageR,
 obtém, faz rebase dos seus commits sobre os do servidor e envia; obtém a cada
 .B Abgleich
 segundos.
+Enquanto o KiCad usa a biblioteca (ficheiro de bloqueio do KiCad no clone,
+um processo com ficheiros abertos nele ou qualquer KiCad do utilizador a
+correr), os ficheiros do clone não são alterados: as alterações próprias
+entram num commit local, obter e enviar esperam.
+Ficheiros com um conflito por resolver nunca entram num commit.
 Se as alterações do servidor não encaixarem, o rebase é cancelado, os
 ficheiros ficam como foram gravados, a sincronização para e o utilizador é
 avisado (notificação,
@@ -270,9 +282,19 @@ inicia o KiCad com o ficheiro do projeto e
 .BR ELAGER_LIB ,
 renova o bloqueio enquanto o KiCad corre e, quando o KiCad termina, faz
 commit, envia, liberta o bloqueio e apaga a cópia.
-O KiCad conta como aberto enquanto um processo do utilizador tiver a cópia na
-sua linha de comandos ou nos ficheiros abertos, ou houver um ficheiro de
-bloqueio do KiCad na cópia enquanto corre um processo KiCad.
+O KiCad conta como aberto enquanto um processo do utilizador tiver ficheiros
+da cópia abertos, ou houver um ficheiro de bloqueio do KiCad na cópia
+enquanto corre um processo KiCad (ou um com a cópia na linha de comandos); a
+linha de comandos sozinha só conta durante
+.B Nachlauf
+segundos após um fim rápido do programa iniciado.
+O KiCad corre no seu próprio âmbito systemd (ou sessão) e sobrevive a um
+reinício do serviço.
+Uma pasta sem estado válido é posta de lado, nunca apagada; tal como uma
+cópia com ficheiros que o git não levou (ocultos, ignorados, stash) após o
+envio.
+Uma ligação fora da pasta do projeto ou para um ficheiro inexistente não
+abre nada e não deixa bloqueio.
 Se o envio falhar, cópia e bloqueio ficam; o serviço tenta de novo a cada
 .B Wiederholen
 segundos, ao iniciar e após um início de sessão, ver

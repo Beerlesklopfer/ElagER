@@ -217,7 +217,13 @@ release the lock and delete the copy.
 Release the lock and delete the copy with all changes not pushed; asks first
 (without a terminal only with
 .BR \-\-yes ).
-Both refuse while KiCad still has the project open.
+Both refuse while KiCad still has the project open, also without a running
+daemon; a copy still marked open is taken over by the daemon only.
+.B discard
+leaves a lock that someone else holds by now.
+Copies moved aside
+.RI ( id .rescued\- time )
+are listed with hints for recovery and never pushed or deleted automatically.
 .SH LIBRARY AND PROJECTS
 git is the system's
 .BR git (1);
@@ -242,6 +248,10 @@ fetches, rebases its own commits onto the server's and pushes, and fetches
 every
 .B Abgleich
 seconds.
+While KiCad uses the library (a KiCad lock file in the clone, a process with
+files in it open, or any KiCad of the user running) the files in the clone
+are not changed: own changes are committed locally, fetch and push wait.
+Files with an unresolved conflict are never committed.
 When the server's changes do not fit, the rebase is aborted, the files stay as
 saved, the sync stops and the user is told (desktop notification,
 .BR status ,
@@ -266,9 +276,18 @@ starts KiCad with the project file and
 .BR ELAGER_LIB ,
 refreshes the lock while KiCad runs, and when KiCad has ended commits, pushes,
 releases the lock and deletes the copy.
-KiCad counts as running while a process of the user has the copy in its
-command line or open files, or a KiCad lock file lies in the copy while a
-KiCad process runs.
+KiCad counts as running while a process of the user has files in the copy
+open, or a KiCad lock file lies in the copy while a KiCad process (or one
+with the copy in its command line) runs; the command line alone counts only
+during
+.B Nachlauf
+seconds after the started program ended quickly.
+KiCad runs in its own systemd scope (or session) and survives a restart of
+the daemon.
+A folder without valid state is moved aside, never deleted; so is a copy
+with files git did not take (hidden, ignored, stash) after the push.
+A link outside the project folder or to a missing file opens nothing and
+leaves no lock.
 When pushing fails, copy and lock stay; the daemon retries every
 .B Wiederholen
 seconds, at its start and after a login, see
