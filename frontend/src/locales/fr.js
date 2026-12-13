@@ -708,6 +708,7 @@ export default {
   'kicadlink.started': "Le lien a été transmis à l'assistant de liens ElageR de cet ordinateur : il monte le dossier du projet via WebDAV et lance KiCad. La première fois, cela peut prendre quelques secondes.",
   'kicadlink.no_helper': "Rien ne se passe ? L'assistant de liens manque ici : installer le paquet ElageR sur cet ordinateur et autoriser le serveur dans son ElageR.ini sous [KiCad] : Server={host}",
   'kicadlink.manual': "Ou monter le dossier du projet à la main (voir « Adresse WebDAV pour KiCad ») et ouvrir le fichier à cette adresse dans KiCad.",
+  'kicadlink.retry': "Rien ne se passe ? Ouvrir à nouveau ici",
   'kicadlink.https_needed': "L'assistant de liens n'ouvre que des adresses en HTTPS : ouvrir ElageR via https://.",
   'projects.folder_hint': "Comme dans EleLa, p. ex. ($P)\\Mon projet\\ – ($P) est le répertoire des projets des paramètres EleLa.",
   'projects.no_pictures': "Aucune image pour ce projet.",

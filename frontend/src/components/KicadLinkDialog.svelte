@@ -9,7 +9,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { copyText } from '../lib/clipboard.js';
-  let { open = $bindable(false), url = '' } = $props();
+  let { open = $bindable(false), url = '', link = '' } = $props();
 
   const host = location.host;
   const https = location.protocol === 'https:';
@@ -19,8 +19,12 @@
 </script>
 
 <Modal bind:open title={t('projects.open_kicad')} width={560} name="kicad-link">
-  <p>{t('kicadlink.started')}</p>
-  <p class="muted small">{t('kicadlink.no_helper', { host })}</p>
+  {#if https && link}
+    <p>{t('kicadlink.started')}</p>
+    <p class="muted small">{t('kicadlink.no_helper', { host })}</p>
+    <!-- second try as a plain link (top-level navigation by the user's click) -->
+    <p class="small"><a href={link}>{t('kicadlink.retry')}</a></p>
+  {/if}
   <div class="line">
     <code class="mono small">{url}</code>
     <button class="btn small quiet" onclick={() => copy(url)}>{t('dav.copy')}</button>

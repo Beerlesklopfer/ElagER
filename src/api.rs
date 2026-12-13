@@ -1766,7 +1766,8 @@ struct StoredQ {
 /// WebDAV address (`/dav/<root>/<rel>/`) of a project folder or file given in EleLa's
 /// form; `path: null` when it is not inside a document root. `writable`: below a
 /// folder of `[Dateien] DavSchreibbar`. `project`: WebDAV address of the KiCad project
-/// file in it (`.kicad_pro`, else a lone schematic or board), for the link helper
+/// file (the folder's `.kicad_pro`; a stored schematic or board path gives its
+/// `.kicad_pro` if there is one, else the file itself), for the link helper
 /// (`elager://kicad?url=…`); null when there is none.
 async fn files_dav(State(st): State<Shared>, Query(q): Query<StoredQ>) -> R<J> {
     if !st.files.enabled() {

@@ -190,6 +190,7 @@
   // itself hands the link over (browsers want a user gesture for other schemes)
   let kicadDav = $state(null);
   let kicadLinkOpen = $state(false);
+  const kicadLinkHref = (url) => `elager://kicad?url=${encodeURIComponent(url)}`;
   $effect(() => {
     const p = viewPath;
     kicadDav = null;
@@ -198,12 +199,16 @@
   });
   function openKicadLink() {
     if (!kicadDav) return;
-    // a hidden frame: without a handler the page stays as it is (no error page)
-    const f = document.createElement('iframe');
-    f.style.display = 'none';
-    f.src = `elager://kicad?url=${encodeURIComponent(kicadDav)}`;
-    document.body.appendChild(f);
-    setTimeout(() => f.remove(), 10000);
+    // the link helper only takes https addresses: over plain http just the dialog with a hint
+    if (location.protocol === 'https:') {
+      // a hidden frame: without a handler the page stays as it is (no error page); the
+      // dialog offers the same link as a plain link for a second try
+      const f = document.createElement('iframe');
+      f.style.display = 'none';
+      f.src = kicadLinkHref(kicadDav);
+      document.body.appendChild(f);
+      setTimeout(() => f.remove(), 10000);
+    }
     kicadLinkOpen = true;
   }
   async function saveProject(v) {
@@ -511,7 +516,7 @@
   </section>
 </div>
 
-<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} />
+<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '' }} />{/if}
 {#snippet zipField()}

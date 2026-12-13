@@ -97,6 +97,16 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
     parse_inner(&inner)
 }
 
+/// Invisible format characters (Unicode category Cf: zero-width, bidi overrides, BOM …)
+/// that make a name look different from what it is.
+pub fn is_format_char(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x180E
+        | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F | 0xFEFF
+        | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F | 0x1BCA0..=0x1BCA3
+        | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
 /// Checks the WebDAV URL inside the link.
 fn parse_inner(raw: &str) -> Result<KicadLink> {
     if !plain_ascii(raw) || raw.contains('\\') {
@@ -108,8 +118,11 @@ fn parse_inner(raw: &str) -> Result<KicadLink> {
     let lower = raw.to_ascii_lowercase();
     // encoded dots, slashes, backslashes, NUL and double encoding: no reason in a project
     // path, only in tricks
-    if ["%2e", "%2f", "%5c", "%00", "%25"].iter().any(|bad| lower.contains(bad)) {
-        bail!("Die Projektadresse enthält kodierte Punkte, Schrägstriche oder Prozentzeichen");
+    if lower.contains("%25") {
+        bail!("Prozentzeichen (%) in Datei- oder Ordnernamen werden nicht unterstützt");
+    }
+    if ["%2e", "%2f", "%5c", "%00"].iter().any(|bad| lower.contains(bad)) {
+        bail!("Die Projektadresse enthält kodierte Punkte oder Schrägstriche");
     }
     let (authority, raw_path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -143,7 +156,7 @@ fn parse_inner(raw: &str) -> Result<KicadLink> {
         if dec == "." || dec == ".." || dec.starts_with('.') {
             bail!("Die Projektadresse enthält versteckte oder ./..-Abschnitte");
         }
-        if dec.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
+        if dec.chars().any(|c| c == '/' || c == '\\' || c.is_control() || is_format_char(c)) {
             bail!("Die Projektadresse enthält unzulässige Zeichen");
         }
         segments.push(dec.into_owned());
@@ -282,12 +295,14 @@ fn open(link: &str, ini: &crate::settings::ElagerIni) -> Result<()> {
     let l = parse_link(link)?;
     let allow = ini.list(ALLOW_SECTION, ALLOW_KEY);
     if !host_allowed(&allow, &l) {
-        bail!(
-            "Der Server „{a}“ ist nicht freigegeben. KiCad-Links öffnet ElageR nur von Servern aus [{ALLOW_SECTION}] {ALLOW_KEY} in {p}. \
-             Zum Freigeben dort eintragen:\n[{ALLOW_SECTION}]\n{ALLOW_KEY}={a}\n(mehrere mit ; getrennt)",
-            a = l.authority(),
-            p = ini.path.display()
+        // the host comes from whatever page made the link: never offer it as a ready
+        // line to copy in the notification, details only on stderr
+        eprintln!(
+            "Server „{}“ steht nicht unter [{ALLOW_SECTION}] {ALLOW_KEY} in {} (siehe README, Abschnitt Link-Helfer, oder man elager.ini)",
+            l.authority(),
+            ini.path.display()
         );
+        bail!("Link von nicht freigegebenem Server abgelehnt");
     }
     open_platform(&l)
 }
@@ -295,15 +310,27 @@ fn open(link: &str, ini: &crate::settings::ElagerIni) -> Result<()> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_platform(l: &KicadLink) -> Result<()> {
     let root = gvfs_root();
-    let local = match locate(&root, l) {
+    // the same link twice within a few seconds (double click, a page firing it in a
+    // loop): opened once
+    if let Some(stamp) = root.parent().map(|d| d.join("elager-open-url.stamp")) {
+        let now = now_ms();
+        let old = std::fs::read_to_string(&stamp).unwrap_or_default();
+        if recently_opened(&old, &l.davs_uri(), now, DEBOUNCE_MS) {
+            eprintln!("{} wurde eben schon geöffnet – übersprungen", l.file_name());
+            return Ok(());
+        }
+        let _ = std::fs::write(&stamp, stamp_line(&l.davs_uri(), now));
+    }
+    let gio = Path::new("gio");
+    let local = match locate(gio, &root, l, GIO_INFO_LIMIT)? {
         Some(p) => p,
         None => {
             let note = format!("Projektordner auf {} wird eingebunden …", l.authority());
             eprintln!("{note}");
             notify("ElageR", &note, false);
-            let mounted = mount(l);
+            let mounted = mount(gio, l, GIO_MOUNT_LIMIT);
             // a mount that appeared meanwhile (second click, file manager) is fine too
-            let found = locate(&root, l);
+            let found = locate(gio, &root, l, GIO_INFO_LIMIT)?;
             if let (Err(e), None) = (mounted, &found) {
                 return Err(e);
             }
@@ -316,10 +343,107 @@ fn open_platform(l: &KicadLink) -> Result<()> {
             })?
         }
     };
-    let how = crate::kicadapp::launch(crate::kicadapp::Tool::Kicad, std::slice::from_ref(&local))
-        .map_err(|e| anyhow!("KiCad nicht startbar: {e} (Pfad mit ELAGER_KICAD setzen)"))?;
+    let flatpak = || crate::kicadapp::candidates(crate::kicadapp::Tool::Kicad).iter().any(|p| p.display().contains("flatpak"));
+    let how = crate::kicadapp::launch(crate::kicadapp::Tool::Kicad, std::slice::from_ref(&local)).map_err(|e| {
+        let hint = if flatpak() { format!(" – {FLATPAK_HINT}") } else { String::new() };
+        anyhow!("KiCad nicht startbar: {e} (Pfad mit ELAGER_KICAD setzen){hint}")
+    })?;
     eprintln!("KiCad geöffnet ({how}): {}", local.display());
+    if how.contains("flatpak") {
+        eprintln!("Hinweis: {FLATPAK_HINT}");
+    }
     Ok(())
+}
+
+/// KiCad as Flatpak sees the gvfs folder only with this permission.
+const FLATPAK_HINT: &str =
+    "KiCad als Flatpak braucht Zugriff auf die gvfs-Einbindung: flatpak override --user --filesystem=xdg-run/gvfs org.kicad.KiCad";
+
+/// Same link again within this time: not opened a second time.
+const DEBOUNCE_MS: u128 = 5000;
+/// Limits for asking gio about an existing mount and for mounting.
+const GIO_INFO_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+const GIO_MOUNT_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn now_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// Content of the debounce stamp: `<unix ms> <davs uri>`.
+pub fn stamp_line(uri: &str, now_ms: u128) -> String {
+    format!("{now_ms} {uri}\n")
+}
+
+/// The stamp names `uri`, opened less than `window_ms` before `now_ms`.
+pub fn recently_opened(stamp: &str, uri: &str, now_ms: u128, window_ms: u128) -> bool {
+    let Some((t, u)) = stamp.trim_end().split_once(' ') else { return false };
+    let Ok(t) = t.parse::<u128>() else { return false };
+    u == uri && t <= now_ms && now_ms - t < window_ms
+}
+
+/// Result of a program run with a time limit.
+#[derive(Debug)]
+pub enum Ran {
+    Done(std::process::Output),
+    Timeout,
+    Failed(std::io::Error),
+}
+
+/// Runs `cmd` (stdin closed, output collected) and kills it after `limit`.
+pub fn run_limited(cmd: &mut std::process::Command, limit: std::time::Duration) -> Ran {
+    use std::io::Read;
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut tries = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(c) => break c,
+            // "text file busy": a just written program still open in another fork
+            Err(e) if e.raw_os_error() == Some(26) && cfg!(unix) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => return Ran::Failed(e),
+        }
+    };
+    // read both pipes meanwhile, so a chatty program never blocks on a full pipe
+    let reader = |p: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut v);
+            }
+            v
+        })
+    };
+    let out = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let until = std::time::Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // the readers end with the pipes; a grandchild holding them is not waited for
+                return Ran::Timeout;
+            }
+            Err(e) => return Ran::Failed(e),
+        }
+    };
+    Ran::Done(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+}
+
+/// `f(p)` in a thread, None when it takes longer than `limit` (a FUSE path of a
+/// server that does not answer can block for minutes).
+pub fn fs_limited<T: Send + 'static>(p: &Path, limit: std::time::Duration, f: fn(&Path) -> T) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let p = p.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(f(&p));
+    });
+    rx.recv_timeout(limit).ok()
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -328,68 +452,62 @@ fn open_platform(_l: &KicadLink) -> Result<()> {
 }
 
 /// The local file of `l` in an existing gvfs mount: asked from gio, else found by name.
-/// Only paths inside this user's gvfs directory count.
-#[cfg(all(unix, not(target_os = "macos")))]
-fn locate(root: &Path, l: &KicadLink) -> Option<PathBuf> {
-    let inside = |p: &PathBuf| p.starts_with(root) && p.is_file();
-    let from_gio = std::process::Command::new("gio")
-        .args(["info", "-a", "standard::type"])
-        .arg(l.davs_uri())
-        .env("LC_ALL", "C.UTF-8")
-        .env("LANGUAGE", "C")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| parse_gio_local_path(&String::from_utf8_lossy(&o.stdout)));
-    if let Some(p) = from_gio.filter(inside) {
-        return Some(p);
+/// Only paths inside this user's gvfs directory count. Error: gio or the mount does
+/// not answer within `limit`.
+#[cfg(unix)]
+fn locate(gio: &Path, root: &Path, l: &KicadLink, limit: std::time::Duration) -> Result<Option<PathBuf>> {
+    let slow = || anyhow!("Der Server {} antwortet nicht (Netz oder Server hängt?)", l.authority());
+    let is_file = |p: &PathBuf| -> Result<bool> {
+        if !p.starts_with(root) {
+            return Ok(false);
+        }
+        fs_limited(p, limit, |p| p.is_file()).ok_or_else(slow)
+    };
+    let mut cmd = std::process::Command::new(gio);
+    cmd.args(["info", "-a", "standard::type"]).arg(l.davs_uri()).env("LC_ALL", "C.UTF-8").env("LANGUAGE", "C");
+    let from_gio = match run_limited(&mut cmd, limit) {
+        Ran::Done(o) if o.status.success() => parse_gio_local_path(&String::from_utf8_lossy(&o.stdout)),
+        Ran::Timeout => return Err(slow()),
+        _ => None,
+    };
+    if let Some(p) = from_gio {
+        if is_file(&p)? {
+            return Ok(Some(p));
+        }
     }
-    let names: Vec<String> = std::fs::read_dir(root).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
-    find_in_mounts(root, &names, l).filter(inside)
+    let Some(entries) = fs_limited(root, limit, |r| std::fs::read_dir(r).map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>()))
+    else {
+        return Err(slow());
+    };
+    let Ok(names) = entries else { return Ok(None) };
+    match find_in_mounts(root, &names, l) {
+        Some(p) if is_file(&p)? => Ok(Some(p)),
+        _ => Ok(None),
+    }
 }
 
 /// `gio mount davs://host/dav/`: gvfs takes the password from the keyring (or fails
-/// without asking, stdin is closed). Gives up after two minutes.
-#[cfg(all(unix, not(target_os = "macos")))]
-fn mount(l: &KicadLink) -> Result<()> {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+/// without asking, stdin is closed). Gives up after `limit`.
+#[cfg(unix)]
+fn mount(gio: &Path, l: &KicadLink, limit: std::time::Duration) -> Result<()> {
     let uri = l.davs_root();
     // in the user's language: the message goes to the user
-    let mut child = Command::new("gio")
-        .args(["mount"])
-        .arg(&uri)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| anyhow!("gio nicht startbar ({e}): Paket gvfs bzw. libglib2.0-bin installieren"))?;
-    let until = Instant::now() + Duration::from_secs(120);
-    let status = loop {
-        if let Some(st) = child.try_wait()? {
-            break st;
-        }
-        if Instant::now() > until {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("Einbinden von {uri} dauert zu lange (keine Antwort vom Server?)");
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    if status.success() {
-        return Ok(());
+    let mut cmd = std::process::Command::new(gio);
+    cmd.arg("mount").arg(&uri);
+    match run_limited(&mut cmd, limit) {
+        Ran::Done(o) if o.status.success() => Ok(()),
+        Ran::Done(o) => bail!(
+            "{uri} lässt sich nicht einbinden: {}\nEinmal in „Dateien“ → Andere Orte → Mit Server verbinden „{uri}“ öffnen, mit ElageR-Benutzer und Kennwort anmelden und „Passwort dauerhaft speichern“ wählen; danach öffnet der Link ohne Nachfrage.",
+            String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("unbekannter Fehler")
+        ),
+        Ran::Timeout => bail!("Einbinden von {uri} dauert zu lange (keine Antwort vom Server?)"),
+        Ran::Failed(e) => bail!("gio nicht startbar ({e}): Paket gvfs bzw. libglib2.0-bin installieren"),
     }
-    let mut err = String::new();
-    if let Some(mut s) = child.stderr.take() {
-        use std::io::Read;
-        let _ = s.read_to_string(&mut err);
-    }
-    bail!(
-        "{uri} lässt sich nicht einbinden: {}\nEinmal in „Dateien“ → Andere Orte → Mit Server verbinden „{uri}“ öffnen, mit ElageR-Benutzer und Kennwort anmelden und „Passwort dauerhaft speichern“ wählen; danach öffnet der Link ohne Nachfrage.",
-        err.trim().lines().last().unwrap_or("unbekannter Fehler")
-    )
+}
+
+/// Text for a notification body: notification servers read a subset of HTML.
+pub fn escape_markup(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// Desktop notification (Linux/BSD, best effort). Errors reach stderr through `main` as well.
@@ -397,7 +515,7 @@ fn notify(title: &str, body: &str, critical: bool) {
     if cfg!(any(windows, target_os = "macos")) {
         return;
     }
-    let body: String = body.lines().take(8).collect::<Vec<_>>().join("\n");
+    let body: String = escape_markup(&body.lines().take(8).collect::<Vec<_>>().join("\n"));
     let _ = std::process::Command::new("notify-send")
         .args(["--app-name=ElageR", "--icon=elager"])
         .arg(if critical { "--urgency=critical" } else { "--urgency=low" })
@@ -640,4 +758,127 @@ mod tests {
         );
         assert_eq!(parse_gio_local_path("uri: davs://x/y\n"), None);
     }
+
+    #[test]
+    fn real_gvfs_mount_name() {
+        // as gvfs names it after mounting davs://elager.intranet.bernau.family/dav/ in Nautilus:
+        // no user= and no port
+        let root = Path::new("/run/user/10001/gvfs");
+        let name = "dav:host=elager.intranet.bernau.family,ssl=true,prefix=%2Fdav";
+        assert_eq!(
+            parse_gvfs_name(name),
+            Some(GvfsDav { host: "elager.intranet.bernau.family".into(), port: None, prefix: "/dav".into() })
+        );
+        let l = parse_link(&link("https://elager.intranet.bernau.family/dav/projects/encoder/encoder.kicad_pro")).unwrap();
+        assert_eq!(find_in_mounts(root, [name], &l), Some(root.join(name).join("projects/encoder/encoder.kicad_pro")));
+        assert_eq!(
+            find_in_mounts(root, [name], &l).unwrap().to_str().unwrap(),
+            "/run/user/10001/gvfs/dav:host=elager.intranet.bernau.family,ssl=true,prefix=%2Fdav/projects/encoder/encoder.kicad_pro"
+        );
+    }
+
+    #[test]
+    fn trailing_dot_host_is_another_host() {
+        let l = parse_link(&link("https://elager.lan./dav/p/a.kicad_pro")).unwrap();
+        assert!(!host_allowed(&["elager.lan".to_string()], &l));
+        let root = Path::new("/run/user/1/gvfs");
+        assert_eq!(find_in_mounts(root, ["dav:host=elager.lan,ssl=true,prefix=%2Fdav"], &l), None);
+    }
+
+    #[test]
+    fn format_characters_refused() {
+        for c in ["%E2%80%8B", "%E2%80%8F", "%E2%80%AE", "%E2%81%A6", "%E2%81%A9", "%EF%BB%BF", "%C2%AD"] {
+            let u = format!("https://elager.lan/dav/p/a{c}b.kicad_pro");
+            assert!(parse_link(&link(&u)).is_err(), "{u}");
+        }
+        // the extension hidden behind a right-to-left override
+        assert!(parse_link(&link("https://elager.lan/dav/p/x%E2%80%AEorp_dacik.sh")).is_err());
+        assert!(parse_link(&link("https://elager.lan/dav/p/Verst%C3%A4rker.kicad_pro")).is_ok());
+        assert!(is_format_char('\u{200B}') && is_format_char('\u{FEFF}') && !is_format_char('ä') && !is_format_char(' '));
+    }
+
+    #[test]
+    fn percent_sign_message() {
+        assert!(err(&link("https://elager.lan/dav/p/100%25.kicad_pro")).contains("Prozentzeichen (%)"));
+    }
+
+    #[test]
+    fn markup_escaped() {
+        assert_eq!(escape_markup("<b>a&b</b>"), "&lt;b&gt;a&amp;b&lt;/b&gt;");
+        assert_eq!(escape_markup("Netzteil.kicad_pro"), "Netzteil.kicad_pro");
+    }
+
+    #[test]
+    fn debounce() {
+        let u = "davs://elager.lan/dav/p/a.kicad_pro";
+        let st = stamp_line(u, 10_000);
+        assert!(recently_opened(&st, u, 10_000, DEBOUNCE_MS));
+        assert!(recently_opened(&st, u, 14_999, DEBOUNCE_MS));
+        assert!(!recently_opened(&st, u, 15_000, DEBOUNCE_MS));
+        assert!(!recently_opened(&st, "davs://elager.lan/dav/p/b.kicad_pro", 11_000, DEBOUNCE_MS));
+        // clock went back, empty or broken stamp
+        assert!(!recently_opened(&st, u, 9_000, DEBOUNCE_MS));
+        assert!(!recently_opened("", u, 1, DEBOUNCE_MS));
+        assert!(!recently_opened("abc", u, 1, DEBOUNCE_MS));
+    }
+
+    /// A fake `gio` (shell script) in a temporary folder.
+    #[cfg(unix)]
+    fn fake_gio(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("gio");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gio_that_hangs_times_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let gio = fake_gio(dir.path(), "sleep 30");
+        let root = dir.path().join("gvfs");
+        let l = parse_link(&link(GOOD)).unwrap();
+        let limit = std::time::Duration::from_millis(300);
+        let t = std::time::Instant::now();
+        let r = locate(&gio, &root, &l, limit);
+        assert!(r.unwrap_err().to_string().contains("antwortet nicht"));
+        let r = mount(&gio, &l, limit);
+        assert!(r.unwrap_err().to_string().contains("dauert zu lange"));
+        assert!(t.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gio_answers_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("gvfs");
+        let name = "dav:host=elager.lan,ssl=true,prefix=%2Fdav";
+        let file = root.join(name).join("projects/Netzteil/Netzteil.kicad_pro");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}").unwrap();
+        let l = parse_link(&link(GOOD)).unwrap();
+        let limit = std::time::Duration::from_secs(10);
+        // gio names the local path
+        let gio = fake_gio(dir.path(), &format!("echo 'local path: {}'", file.display()));
+        assert_eq!(locate(&gio, &root, &l, limit).unwrap(), Some(file.clone()));
+        // gio fails (not mounted): found by the directory name
+        let gio2_dir = dir.path().join("g2");
+        std::fs::create_dir_all(&gio2_dir).unwrap();
+        let gio2 = fake_gio(&gio2_dir, "exit 2");
+        assert_eq!(locate(&gio2, &root, &l, limit).unwrap(), Some(file.clone()));
+        // a path outside the gvfs folder from gio does not count
+        let gio3_dir = dir.path().join("g3");
+        std::fs::create_dir_all(&gio3_dir).unwrap();
+        let gio3 = fake_gio(&gio3_dir, "echo 'local path: /etc/hostname'");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(locate(&gio3, &root, &l, limit).unwrap(), None);
+        // mount: failure carries gio's message
+        let gio4_dir = dir.path().join("g4");
+        std::fs::create_dir_all(&gio4_dir).unwrap();
+        let gio4 = fake_gio(&gio4_dir, "echo 'gio: kaputt' >&2; exit 1");
+        let e = mount(&gio4, &l, limit).unwrap_err().to_string();
+        assert!(e.contains("gio: kaputt") && e.contains("Passwort dauerhaft speichern"), "{e}");
+    }
+
 }
