@@ -505,6 +505,15 @@ Das Ende von KiCad erkennt der Daemon weiter durch Nachsehen jede Sekunde
 .SH WINDOWS UND MACOS
 elager\-cli arbeitet dort wie unter Linux; anders ist:
 .TP
+.B elager\-cli\-launch.exe
+(Windows) ein kleines Programm des GUI\-Subsystems neben
+.BR elager\-cli.exe :
+startet es mit denselben Argumenten ohne Konsolenfenster, wartet und endet mit dessen Rückgabewert; lässt sich elager\-cli nicht starten, sagt es das in einem Meldungsfenster.
+.B register\-url
+und
+.B autostart on
+tragen es für den Link\-Befehl und den Run\-Wert ein, wenn es da ist \(en so blitzt weder bei der Anmeldung noch beim Klick im Browser ein Konsolenfenster auf.
+.TP
 .B Ordner
 macOS: Einstellungen, letzter Server und Bibliothek in
 .IR "~/Library/Application Support/elager\-cli/" ,
@@ -543,6 +552,12 @@ die nur dieser Benutzer öffnen darf; der Client prüft, dass der Daemon am ande
 Ohne Terminal gestartet schließt er sein Konsolenfenster sofort und schreibt sein Protokoll nach
 .I daemon.log
 im Laufzeitordner.
+Beim Abmelden beendet Windows den losgelösten Daemon ohne Signal; noch nicht hochgeladene Kopien lädt er beim nächsten Start hoch.
+.B autostart off
+entfernt nur den Run\-Wert; ein laufender Daemon läuft weiter.
+macOS: launchd startet den Daemon nur nach einem Absturz neu, nicht nach einem regulären Ende oder wenn schon ein Daemon läuft;
+.B autostart off
+beendet den von launchd gestarteten Daemon.
 .TP
 .B KiCad
 Windows:

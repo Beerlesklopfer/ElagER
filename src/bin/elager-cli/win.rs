@@ -176,8 +176,34 @@ pub fn restrict_to_me(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The DACL of `path` as SDDL (tests).
-#[cfg(test)]
+/// Whether `dir` already has the DACL of [`restrict_to_me`]: protected, and
+/// only the current user and SYSTEM in it.
+pub fn is_only_me(dir: &Path) -> bool {
+    let (Ok(sddl), Ok(me)) = (dacl_sddl(dir), me_in_sddl()) else { return false };
+    let t = trustees(&sddl);
+    sddl.starts_with("D:P") && t.contains(&me) && t.iter().all(|x| *x == me || x == "SY")
+}
+
+/// How SDDL writes the current user: the SID, or an alias such as `LA`
+/// (the built-in administrator, as on the CI runners).
+pub fn me_in_sddl() -> Result<String> {
+    let sd = SecurityDescriptor::from_sddl(&format!("D:(A;;GA;;;{})", user_sid()?))?;
+    use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+    let mut s: *mut u16 = std::ptr::null_mut();
+    // SAFETY: valid descriptor; freed in take_local_wstr.
+    if unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(sd.0, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut s, std::ptr::null_mut()) } == 0 {
+        bail!("ConvertSecurityDescriptorToStringSecurityDescriptor: Fehler {}", unsafe { GetLastError() });
+    }
+    let text = unsafe { take_local_wstr(s) };
+    Ok(text.rsplit(";;;").next().unwrap_or("").trim_end_matches(')').to_string())
+}
+
+/// The trustees of all ACEs of an SDDL DACL.
+pub fn trustees(sddl: &str) -> Vec<String> {
+    sddl.split('(').skip(1).map(|ace| ace.trim_end_matches(')').rsplit(';').next().unwrap_or("").to_string()).collect()
+}
+
+/// The DACL of `path` as SDDL.
 pub fn dacl_sddl(path: &Path) -> Result<String> {
     use windows_sys::Win32::Security::Authorization::{ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW};
     let w = wide(path.as_os_str());
@@ -250,7 +276,9 @@ pub fn cred_read(target: &str) -> Result<Option<Vec<u8>>> {
     }
     // SAFETY: CredReadW returned a valid credential.
     let v = unsafe {
-        let blob = std::slice::from_raw_parts((*c).CredentialBlob, (*c).CredentialBlobSize as usize).to_vec();
+        let (p, n) = ((*c).CredentialBlob, (*c).CredentialBlobSize as usize);
+        // an empty credential may have no blob at all
+        let blob = if p.is_null() || n == 0 { Vec::new() } else { std::slice::from_raw_parts(p, n).to_vec() };
         CredFree(c as *const c_void);
         blob
     };
@@ -421,38 +449,44 @@ fn command_line(h: HANDLE) -> Option<String> {
 // ------------------------------------------------------------------ console, messages
 
 /// Leaves the console when it was opened only for this process (started from
-/// the Run key, the URL protocol or a shortcut, not from a terminal): its
-/// window closes right away. `log`: from then on stderr goes to this file
-/// (also when there was no console at all).
-pub fn leave_own_console(log: Option<&Path>) {
-    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList, SetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+/// the Run key, the URL protocol or a shortcut without the launcher, not from
+/// a terminal): its window closes right away.
+pub fn leave_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
     let mut pids = [0u32; 4];
     // SAFETY: buffer of 4 entries.
     let n = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
-    if n > 1 {
-        return; // a terminal
-    }
     if n == 1 {
         // SAFETY: plain call.
         unsafe { FreeConsole() };
     }
-    // n == 0: started without any console (DETACHED_PROCESS): nothing to leave, but the log applies
-    if let Some(log) = log {
-        if let Some(dir) = log.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // a log that grew too big starts anew (the previous one kept as .old)
-        if std::fs::metadata(log).is_ok_and(|m| m.len() > 1 << 20) {
-            let _ = std::fs::rename(log, log.with_extension("log.old"));
-        }
-        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-            use std::os::windows::io::IntoRawHandle;
-            let h = f.into_raw_handle();
-            // SAFETY: a file handle that stays open for the rest of the process.
-            unsafe {
-                SetStdHandle(STD_ERROR_HANDLE, h as HANDLE);
-                SetStdHandle(STD_OUTPUT_HANDLE, h as HANDLE);
-            }
+}
+
+/// Whether this process has no console window to write to (started by the
+/// launcher, detached, or after [`leave_own_console`]).
+pub fn without_console() -> bool {
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+    // SAFETY: plain call.
+    unsafe { GetConsoleWindow() }.is_null()
+}
+
+/// From now on stderr and stdout go to the file `log` (appended; a log over
+/// 1 MiB is kept as `.log.old` and started anew).
+pub fn log_to(log: &Path) {
+    use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+    if let Some(dir) = log.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(log).is_ok_and(|m| m.len() > 1 << 20) {
+        let _ = std::fs::rename(log, log.with_extension("log.old"));
+    }
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+        use std::os::windows::io::IntoRawHandle;
+        let h = f.into_raw_handle();
+        // SAFETY: a file handle that stays open for the rest of the process.
+        unsafe {
+            SetStdHandle(STD_ERROR_HANDLE, h as HANDLE);
+            SetStdHandle(STD_OUTPUT_HANDLE, h as HANDLE);
         }
     }
 }
@@ -483,31 +517,16 @@ pub mod tests {
         assert!(process_is_mine(std::process::id()).unwrap());
     }
 
-    /// How SDDL writes the current user: the SID, or an alias such as `LA`
-    /// (the built-in administrator, as on the CI runners).
-    pub fn me_in_sddl() -> String {
-        let sd = SecurityDescriptor::from_sddl(&format!("D:(A;;GA;;;{})", user_sid().unwrap())).unwrap();
-        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
-        let mut s: *mut u16 = std::ptr::null_mut();
-        // SAFETY: valid descriptor; freed in take_local_wstr.
-        assert!(unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(sd.0, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut s, std::ptr::null_mut()) } != 0);
-        let text = unsafe { take_local_wstr(s) };
-        text.rsplit(";;;").next().unwrap().trim_end_matches(')').to_string()
-    }
-
-    /// The trustees of all ACEs of an SDDL DACL.
-    pub fn trustees(sddl: &str) -> Vec<String> {
-        sddl.split('(').skip(1).map(|ace| ace.trim_end_matches(')').rsplit(';').next().unwrap_or("").to_string()).collect()
-    }
-
     #[test]
     fn folders_only_for_me() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path().join("privat");
         std::fs::create_dir(&dir).unwrap();
+        assert!(!is_only_me(&dir), "inherited rights of the temp folder");
         restrict_to_me(&dir).unwrap();
+        assert!(is_only_me(&dir));
         let sddl = dacl_sddl(&dir).unwrap();
-        let me = me_in_sddl();
+        let me = me_in_sddl().unwrap();
         // protected (not inherited from the temp folder), the user and SYSTEM only
         assert!(sddl.starts_with("D:P"), "{sddl}");
         let t = trustees(&sddl);

@@ -506,6 +506,15 @@ a cópia).
 .SH WINDOWS E MACOS
 O elager\-cli funciona aí como no Linux; o que muda:
 .TP
+.B elager\-cli\-launch.exe
+(Windows) um pequeno programa do subsistema gráfico ao lado de
+.BR elager\-cli.exe :
+inicia\-o com os mesmos argumentos sem janela de consola, espera e termina com o seu código de saída; uma caixa de mensagem avisa se o elager\-cli não puder ser iniciado.
+.B register\-url
+e
+.B autostart on
+registam\-no para o comando das ligações e o valor Run se estiver presente: nenhuma janela de consola aparece no início de sessão nem ao clicar no navegador.
+.TP
 .B Pastas
 macOS: definições, último servidor e biblioteca em
 .IR "~/Library/Application Support/elager\-cli/" ,
@@ -544,6 +553,12 @@ que só este utilizador pode abrir; o cliente verifica que o daemon do outro lad
 Iniciado sem terminal, fecha logo a sua janela de consola e regista em
 .I daemon.log
 na pasta de execução.
+Ao terminar a sessão, o Windows termina o daemon destacado sem sinal; as cópias ainda não enviadas são enviadas no próximo arranque.
+.B autostart off
+apenas remove o valor Run; um daemon em execução continua.
+macOS: o launchd só reinicia o daemon após uma falha, não após um fim normal nem se já houver um daemon em execução;
+.B autostart off
+termina o daemon iniciado pelo launchd.
 .TP
 .B KiCad
 Windows:

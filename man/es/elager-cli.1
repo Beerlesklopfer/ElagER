@@ -499,6 +499,15 @@ eventos del sistema de archivos no dicen si un proceso aún usa la copia).
 .SH WINDOWS Y MACOS
 elager\-cli funciona allí como en Linux; lo que cambia:
 .TP
+.B elager\-cli\-launch.exe
+(Windows) un pequeño programa del subsistema gráfico junto a
+.BR elager\-cli.exe :
+lo inicia con los mismos argumentos sin ventana de consola, espera y termina con su código de salida; un cuadro de mensaje avisa si elager\-cli no puede iniciarse.
+.B register\-url
+y
+.B autostart on
+lo registran para la orden de los enlaces y el valor Run si está presente: no aparece ninguna ventana de consola al iniciar sesión ni al hacer clic en el navegador.
+.TP
 .B Carpetas
 macOS: ajustes, último servidor y biblioteca en
 .IR "~/Library/Application Support/elager\-cli/" ,
@@ -537,6 +546,12 @@ que solo este usuario puede abrir; el cliente comprueba que el demonio del otro 
 Iniciado sin terminal, cierra enseguida su ventana de consola y registra en
 .I daemon.log
 de la carpeta de ejecución.
+Al cerrar la sesión, Windows termina el demonio desvinculado sin señal; las copias aún no subidas se suben en su siguiente inicio.
+.B autostart off
+solo quita el valor Run; un demonio en marcha sigue funcionando.
+macOS: launchd reinicia el demonio solo tras un fallo, no tras un final normal ni si ya hay un demonio en marcha;
+.B autostart off
+detiene el demonio iniciado por launchd.
 .TP
 .B KiCad
 Windows:

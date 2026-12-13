@@ -1254,7 +1254,7 @@ pub fn kicad_running_checked() -> Option<bool> {
     }))
 }
 
-/// Whether a KiCad program runs (macOS: `ps`, Windows: `tasklist`); None when
+/// Whether a KiCad program runs (macOS: `ps`, Windows: the process list); None when
 /// the processes cannot be listed.
 #[cfg(not(target_os = "linux"))]
 pub fn kicad_running_checked() -> Option<bool> {
@@ -1262,29 +1262,26 @@ pub fn kicad_running_checked() -> Option<bool> {
 }
 
 /// Whether a program named like one of `names` runs for this user (macOS:
-/// `ps -x`, only the own processes; Windows: `tasklist` filtered to
-/// `%USERDOMAIN%\%USERNAME%`); None when the processes cannot be listed.
+/// `ps -x`, only the own processes; Windows: the Win32 process list, owner
+/// compared by SID – a `tasklist /FI USERNAME` filter may miss Microsoft and
+/// Entra ID accounts); None when the processes cannot be listed.
 #[cfg(not(target_os = "linux"))]
 pub fn kicad_running_named(names: &[String]) -> Option<bool> {
-    let mut cmd = if cfg!(windows) {
-        let mut c = std::process::Command::new("tasklist");
-        c.args(["/FO", "CSV", "/NH"]);
-        if let (Some(dom), Some(user)) = (std::env::var_os("USERDOMAIN"), std::env::var_os("USERNAME")) {
-            c.arg("/FI").arg(format!("USERNAME eq {}\\{}", dom.to_string_lossy(), user.to_string_lossy()));
-        }
-        c
-    } else {
-        let mut c = std::process::Command::new("ps");
-        c.args(["-x", "-o", "comm="]);
-        c
-    };
-    let crate::linkhelper::Ran::Done(out) = crate::linkhelper::run_limited(&mut cmd, Duration::from_secs(10)) else { return None };
-    if !out.status.success() {
-        return None;
+    #[cfg(windows)]
+    {
+        let list = crate::win::my_processes().or_else(|_| crate::win::my_processes()).ok()?;
+        Some(list.iter().any(|(_, image, _)| is_kicad_name(image, names)))
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let seen = if cfg!(windows) { tasklist_images(&text) } else { ps_commands(&text) };
-    Some(seen.iter().any(|s| is_kicad_name(s, names)))
+    #[cfg(not(windows))]
+    {
+        let mut cmd = std::process::Command::new("ps");
+        cmd.args(["-x", "-o", "comm="]);
+        let crate::linkhelper::Ran::Done(out) = crate::linkhelper::run_limited(&mut cmd, Duration::from_secs(10)) else { return None };
+        if !out.status.success() {
+            return None;
+        }
+        Some(ps_commands(&String::from_utf8_lossy(&out.stdout)).iter().any(|s| is_kicad_name(s, names)))
+    }
 }
 
 /// The image names (`kicad.exe`) in the output of `tasklist /FO CSV /NH`:
@@ -1292,7 +1289,8 @@ pub fn kicad_running_named(names: &[String]) -> Option<bool> {
 /// that are no such record – `INFO: No tasks are running …` (localized), a
 /// header line in any language – are skipped. Fields are quoted, may contain
 /// commas, and `""` stands for a quote.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+// (kept for diagnostics; the process check uses the Win32 list since PR #138)
+#[allow(dead_code)]
 pub fn tasklist_images(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| {
@@ -1304,7 +1302,7 @@ pub fn tasklist_images(text: &str) -> Vec<String> {
 
 /// The fields of one CSV line (RFC 4180 quoting); empty for a line that is
 /// not CSV at all (unbalanced quotes).
-#[cfg_attr(target_os = "linux", allow(dead_code))]
+#[allow(dead_code)]
 fn csv_fields(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut cur = String::new();
@@ -1330,7 +1328,7 @@ fn csv_fields(line: &str) -> Vec<String> {
 
 /// The program names in the output of `ps -x -o comm=` (macOS: the path of
 /// the executable, which may contain blanks, e.g. inside `KiCad.app`), one
-/// per line.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn ps_commands(text: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()

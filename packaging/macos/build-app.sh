@@ -17,13 +17,17 @@
 #   xattr -dr com.apple.quarantine ElageR-Link.app
 #
 # Usage: packaging/macos/build-app.sh [path/to/elager-cli] [outdir]
-#   default binary: target/release/elager-cli, default outdir: dist
+#   default binary: target/release/elager-cli, default outdir: dist (both in the
+#   repository; paths given are taken relative to the current folder)
 #   the version comes from Cargo.toml (ELAGER_VERSION overrides it)
 set -euo pipefail
+# arguments relative to where the script is called from, defaults relative to the repository
+abs() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$PWD/$1" ;; esac; }
+bin="${1:+$(abs "$1")}"
+out="${2:+$(abs "$2")}"
 cd "$(dirname "$0")/../.."
-
-bin="${1:-target/release/elager-cli}"
-out="${2:-dist}"
+bin="${bin:-$PWD/target/release/elager-cli}"
+out="${out:-$PWD/dist}"
 [[ "$(uname -s)" == Darwin ]] || { echo "build-app.sh läuft nur unter macOS (osacompile, plutil, codesign)" >&2; exit 2; }
 [[ -x "$bin" ]] || { echo "Programm fehlt: $bin (erst: cargo build --release --bin elager-cli)" >&2; exit 2; }
 version="${ELAGER_VERSION:-$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)}"

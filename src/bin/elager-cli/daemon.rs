@@ -276,6 +276,12 @@ async fn open_project(link: &str, readonly: bool, ctx: &Ctx) -> J {
 /// `elager-cli daemon`: runs until SIGTERM/Ctrl-C.
 pub async fn run(paths: Paths) -> Result<()> {
     let claim = Arc::new(crate::ipc::claim(&paths)?);
+    // Windows without a console (launcher, autostart): the log goes to a file,
+    // only now that this is the one daemon of the user (no second one rotates it)
+    #[cfg(windows)]
+    if crate::win::without_console() {
+        crate::win::log_to(&paths.run_dir.join("daemon.log"));
+    }
     let state = Arc::new(Mutex::new(State { pid: std::process::id(), version: crate::buildinfo::VERSION, since: now_local(), ..Default::default() }));
     let wake = Arc::new(tokio::sync::Notify::new());
     let library = Arc::new(Mutex::new(crate::libsync::LibState::default()));

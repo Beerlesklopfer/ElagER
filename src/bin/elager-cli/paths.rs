@@ -55,7 +55,7 @@ fn env_dir(var: &str) -> Option<PathBuf> {
 pub enum Os {
     /// Linux and the other Unix systems: XDG base directories
     Unix,
-    MacOs,
+    Mac,
     Windows,
 }
 
@@ -63,7 +63,7 @@ impl Os {
     pub const CURRENT: Os = if cfg!(windows) {
         Os::Windows
     } else if cfg!(target_os = "macos") {
-        Os::MacOs
+        Os::Mac
     } else {
         Os::Unix
     };
@@ -130,7 +130,7 @@ impl Paths {
                     var("XDG_CONFIG_HOME").map_or_else(config, Ok)?.join("elager").join("ElageR.ini"),
                 )
             }
-            Os::MacOs => {
+            Os::Mac => {
                 let support = || below_home("Library/Application Support", "die Einstellungen");
                 let caches = || below_home("Library/Caches", "die Projektkopien");
                 (
@@ -228,13 +228,20 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
     }
     #[cfg(windows)]
     {
+        let existed = dir.exists();
         std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("Ordner {} nicht anlegbar: {e}", dir.display()))?;
         let m = std::fs::symlink_metadata(dir)?;
         if !m.is_dir() {
             anyhow::bail!("{} ist kein Ordner – bitte prüfen", dir.display());
         }
-        // the counterpart of mode 0700: only this user and SYSTEM
-        crate::win::restrict_to_me(dir)?;
+        // the counterpart of mode 0700: only this user and SYSTEM – set when the
+        // folder is new or has other rights (setting it walks the whole tree);
+        // a file system without ACLs keeps working, with a note
+        if !existed || !crate::win::is_only_me(dir) {
+            if let Err(e) = crate::win::restrict_to_me(dir) {
+                eprintln!("Hinweis: Rechte von {} nicht auf diesen Benutzer beschränkbar ({e:#})", dir.display());
+            }
+        }
     }
     Ok(())
 }
@@ -484,19 +491,19 @@ mod tests {
         // macOS: Application Support, Caches, the user's temporary folder for the session
         let home = PathBuf::from("/Users/a");
         let support = home.join("Library/Application Support/elager-cli");
-        let p = Paths::for_os(Os::MacOs, vars(&[("HOME", "/Users/a")]), Some(PathBuf::from("/var/folders/x/T"))).unwrap();
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a")]), Some(PathBuf::from("/var/folders/x/T"))).unwrap();
         assert_eq!(p.config_dir, support);
         assert_eq!((p.state_dir.clone(), p.data_dir.clone()), (support.clone(), support.clone()));
         assert_eq!(p.cache_dir, home.join("Library/Caches/elager-cli"));
         assert_eq!(p.run_dir, PathBuf::from("/var/folders/x/T/elager-cli"));
         assert_eq!(p.legacy_ini, Some(home.join("Library/Application Support/ElageR/ElageR.ini")));
         assert_eq!(p.projects_dir(), home.join("Library/Caches/elager-cli/projects"));
-        let p = Paths::for_os(Os::MacOs, vars(&[("HOME", "/Users/a")]), None).unwrap();
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a")]), None).unwrap();
         assert_eq!(p.run_dir, home.join("Library/Caches/elager-cli"));
         // an XDG variable wins
-        let p = Paths::for_os(Os::MacOs, vars(&[("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/Users/a/.config")]), None).unwrap();
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/Users/a/.config")]), None).unwrap();
         assert_eq!(p.config_dir, PathBuf::from("/Users/a/.config/elager-cli"));
-        assert!(Paths::for_os(Os::MacOs, vars(&[]), None).unwrap_err().to_string().contains("HOME"));
+        assert!(Paths::for_os(Os::Mac, vars(&[]), None).unwrap_err().to_string().contains("HOME"));
         // Windows: settings roaming, everything else local
         let (local, roaming) = (PathBuf::from("C:\\Users\\a\\AppData\\Local"), PathBuf::from("C:\\Users\\a\\AppData\\Roaming"));
         let w = &[("LOCALAPPDATA", "C:\\Users\\a\\AppData\\Local"), ("APPDATA", "C:\\Users\\a\\AppData\\Roaming"), ("USERPROFILE", "C:\\Users\\a")];
@@ -546,8 +553,8 @@ mod tests {
         let dir = d.path().join("a").join("b");
         private_dir(&dir).unwrap();
         let sddl = crate::win::dacl_sddl(&dir).unwrap();
-        let me = crate::win::tests::me_in_sddl();
-        let t = crate::win::tests::trustees(&sddl);
+        let me = crate::win::me_in_sddl().unwrap();
+        let t = crate::win::trustees(&sddl);
         assert!(sddl.starts_with("D:P") && t.contains(&me) && t.iter().all(|x| *x == me || x == "SY"), "{sddl}");
         // again: fine
         private_dir(&dir).unwrap();

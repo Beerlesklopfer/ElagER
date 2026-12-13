@@ -4,14 +4,17 @@
 ; Inno Setup 6 script for the Windows installer of elager-cli, the ElageR
 ; workstation client. Installs per user (no admin rights) to
 ; %LOCALAPPDATA%\Programs\elager-cli, adds that folder to the user's PATH,
-; registers elager:// links (HKCU\Software\Classes\elager -> elager-cli
+; registers elager:// links (HKCU\Software\Classes\elager -> elager-cli-launch
 ; open-url) and, as a task, the daemon's autostart (HKCU\...\Run, value
-; elager-cli -> elager-cli daemon), and starts the daemon at the end.
+; elager-cli -> elager-cli-launch daemon), and starts the daemon at the end.
+; elager-cli-launch.exe is a GUI-subsystem program that starts elager-cli.exe
+; without a console window (no flash at logon or on a click in the browser).
 ; The same entries are written by `elager-cli register-url` and
 ; `elager-cli autostart on`; uninstalling removes them.
 ;
 ; Build (from the repository root, see .github/workflows/release.yml):
-; iscc /DAppVersion=0.2.1 [/DAppVersionNumeric=0.2.1.5 /DFileVersion=...] /DExe=C:\...\target\release\elager-cli.exe /DOutDir=C:\...\dist packaging\windows\elager-cli.iss
+; iscc /DAppVersion=0.2.1 [/DAppVersionNumeric=0.2.1.5 /DFileVersion=...] /DExe=C:\...\target\release\elager-cli.exe [/DLauncher=C:\...\target\release\elager-cli-launch.exe] /DOutDir=C:\...\dist packaging\windows\elager-cli.iss
+; Launcher defaults to elager-cli-launch.exe next to Exe.
 ; AppVersion is the version of Cargo.toml. Relative paths are taken from the
 ; folder of this script, so pass Exe and OutDir as absolute paths.
 
@@ -26,6 +29,9 @@
 #endif
 #ifndef Exe
   #define Exe "..\..\target\release\elager-cli.exe"
+#endif
+#ifndef Launcher
+  #define Launcher AddBackslash(ExtractFileDir(Exe)) + "elager-cli-launch.exe"
 #endif
 #ifndef OutDir
   #define OutDir "..\..\dist"
@@ -92,6 +98,7 @@ Name: "autostart"; Description: "{cm:AutostartTask}"
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Launcher}"; DestDir: "{app}"; DestName: "elager-cli-launch.exe"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\Changelog.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -101,19 +108,15 @@ Source: "..\..\Changelog.md"; DestDir: "{app}"; Flags: ignoreversion
 Root: HKCU; Subkey: "Software\Classes\elager"; ValueType: string; ValueName: ""; ValueData: "URL:ElageR-Link"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\elager"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\elager\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\elager-cli.exe"",0"
-Root: HKCU; Subkey: "Software\Classes\elager\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\elager-cli.exe"" open-url -- ""%1"""
+Root: HKCU; Subkey: "Software\Classes\elager\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\elager-cli-launch.exe"" open-url -- ""%1"""
 ; autostart of the daemon (the same as `elager-cli autostart on`)
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "elager-cli"; ValueData: """{app}\elager-cli.exe"" daemon"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "elager-cli"; ValueData: """{app}\elager-cli-launch.exe"" daemon"; Flags: uninsdeletevalue; Tasks: autostart
 ; elager-cli in the user's PATH (for `elager-cli login` in a terminal)
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Run]
-; runhidden: no console window for the daemon
-Filename: "{app}\elager-cli.exe"; Parameters: "daemon"; Description: "{cm:StartDaemon}"; Flags: nowait runhidden postinstall skipifsilent
-
-[UninstallRun]
-; the daemon of this user ends before its program is removed
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM elager-cli.exe"; Flags: runhidden; RunOnceId: "StopDaemon"
+; through the launcher: no console window for the daemon
+Filename: "{app}\elager-cli-launch.exe"; Parameters: "daemon"; Description: "{cm:StartDaemon}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function NeedsAddPath(Dir: string): Boolean;
@@ -138,7 +141,9 @@ begin
   P := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';');
   if P = 0 then
     exit;
-  // P points into ';' + Path: the entry starts at P - 1 in Path, a ';' before it (if any) goes with it
+  // P is the position of ';' + Dir + ';' in ';' + Path, i.e. of the ';' that
+  // precedes the entry in Path (P - 1 in Path itself): delete that ';' with the
+  // entry; an entry at the very start (P = 1) goes with the ';' after it
   if P > 1 then
     Delete(Path, P - 1, Length(Dir) + 1)
   else
@@ -146,8 +151,43 @@ begin
   RegWriteExpandStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', Path);
 end;
 
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+// Ends the daemon of this user only: its PID is in daemon.pid of its runtime
+// folder (other users' elager-cli processes and this user's commands stay).
+procedure StopDaemon();
+var
+  Pid: AnsiString;
+  Code: Integer;
+begin
+  if LoadStringFromFile(ExpandConstant('{localappdata}\elager-cli\run\daemon.pid'), Pid) then
+  begin
+    Pid := Trim(Pid);
+    if Pid <> '' then
+    begin
+      Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /PID ' + Pid, '', SW_HIDE, ewWaitUntilTerminated, Code);
+      // the launcher waiting for it ends with it
+      Sleep(1000);
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // an upgrade with the task unticked: no autostart left from before
+  if (CurStep = ssPostInstall) and not WizardIsTaskSelected('autostart') then
+    RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'elager-cli');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    StopDaemon();
+    // also when the task was not ticked at this installation
+    RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'elager-cli');
+  end;
   if CurUninstallStep = usPostUninstall then
     RemoveFromPath(ExpandConstant('{app}'));
 end;

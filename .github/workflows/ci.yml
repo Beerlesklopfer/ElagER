@@ -88,8 +88,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # elager-cli-launch: the Windows launcher without console (the tests
+      # look for it next to elager-cli.exe)
       - name: elager-cli bauen
-        run: cargo build --locked --bin elager-cli
+        run: cargo build --locked --bin elager-cli --bin elager-cli-launch
 
       - name: cargo test --bin elager-cli
         run: cargo test --locked --bin elager-cli
@@ -105,7 +107,7 @@ jobs:
           }
           $root = (Get-Location).Path
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          & $iscc "/DAppVersion=$version" "/DExe=$root\target\debug\elager-cli.exe" "/DOutDir=$env:RUNNER_TEMP\iss" packaging\windows\elager-cli.iss
+          & $iscc "/DAppVersion=$version" "/DExe=$root\target\debug\elager-cli.exe" "/DLauncher=$root\target\debug\elager-cli-launch.exe" "/DOutDir=$env:RUNNER_TEMP\iss" packaging\windows\elager-cli.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen ($LASTEXITCODE)" }
           Get-ChildItem "$env:RUNNER_TEMP\iss"
 

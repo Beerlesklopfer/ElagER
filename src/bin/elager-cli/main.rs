@@ -244,14 +244,13 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
 
 fn main() {
     let cli = Cli::parse();
-    // Windows: started from the Run key or by the browser, the daemon and the
-    // link helper get a console window of their own – leave it at once (the
-    // daemon logs to daemon.log in its runtime folder from then on)
+    // Windows: started without the launcher (elager-cli-launch.exe) from the Run
+    // key or by the browser, the daemon and the link helper get a console window
+    // of their own – leave it at once (the daemon logs to daemon.log in its
+    // runtime folder once it is the one daemon of the user)
     #[cfg(windows)]
-    match &cli.cmd {
-        Cmd::Daemon => win::leave_own_console(paths::Paths::from_env().ok().map(|p| p.run_dir.join("daemon.log")).as_deref()),
-        Cmd::OpenUrl { .. } => win::leave_own_console(None),
-        _ => {}
+    if matches!(cli.cmd, Cmd::Daemon | Cmd::OpenUrl { .. }) {
+        win::leave_own_console();
     }
     // the link helper is started by the browser: no runtime needed, errors as notification
     if let Cmd::OpenUrl { url, read_only } = &cli.cmd {
@@ -269,10 +268,17 @@ fn main() {
             std::process::exit(exit::ERROR);
         }
     };
+    let daemon = matches!(cli.cmd, Cmd::Daemon);
     let r = paths::Paths::from_env().and_then(|p| rt.block_on(commands::run(cli, p)));
     if let Err(e) = r {
         eprintln!("Fehler: {e:#}");
-        std::process::exit(exit_code(&e));
+        let code = exit_code(&e);
+        // under launchd (LaunchAgent of `autostart on`) "another daemon runs" is
+        // no failure: exit 0, so KeepAlive does not restart it every few seconds
+        if daemon && code == exit::ALREADY_RUNNING && std::env::var_os("ELAGER_CLI_UNDER_LAUNCHD").is_some_and(|v| v == "1") {
+            std::process::exit(0);
+        }
+        std::process::exit(code);
     }
 }
 

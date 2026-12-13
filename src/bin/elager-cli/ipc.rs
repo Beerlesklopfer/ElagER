@@ -127,13 +127,14 @@ pub fn claim(p: &Paths) -> Result<Claim> {
         Err(std::fs::TryLockError::WouldBlock) => return Err(already_running(&std::fs::read_to_string(p.pid_file()).unwrap_or_default())),
         Err(std::fs::TryLockError::Error(e)) => return Err(anyhow::anyhow!("{} nicht sperrbar: {e}", p.lock_file().display())),
     }
-    let mut f = std::fs::File::create(p.pid_file())?;
-    let _ = writeln!(f, "{}", std::process::id());
     let name = p.pipe_name();
     let security = crate::win::SecurityDescriptor::only_me(false)?;
     let first = pipe_instance(&name, &security, true).map_err(|e| {
         anyhow::anyhow!("Pipe {name} nicht anlegbar ({e}) – ein anderes Programm hat sie schon geöffnet; bitte prüfen, welcher Prozess sie hält")
     })?;
+    // the PID only once the pipe is ours
+    let mut f = std::fs::File::create(p.pid_file())?;
+    let _ = writeln!(f, "{}", std::process::id());
     Ok(Claim { _lock: lock, name, first: std::sync::Mutex::new(Some(first)), security, pid_file: p.pid_file() })
 }
 

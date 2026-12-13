@@ -80,9 +80,28 @@ pub fn this_exe() -> Result<PathBuf> {
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     // Windows: no \\?\ prefix in registry entries
     #[cfg(windows)]
-    let exe = PathBuf::from(exe.to_string_lossy().trim_start_matches(r"\\?\").to_string());
+    let exe = PathBuf::from(plain_windows_path(&exe.to_string_lossy()));
     Ok(exe)
 }
+
+/// A verbatim Windows path as other programs read it: `\\?\UNC\srv\share\x`
+/// → `\\srv\share\x`, `\\?\C:\x` → `C:\x`.
+pub fn plain_windows_path(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
+    }
+}
+
+/// The launcher without a console window next to elager-cli
+/// (`elager-cli-launch.exe`), when it is there.
+pub fn launcher_next_to(exe: &Path) -> Option<PathBuf> {
+    Some(exe.with_file_name(LAUNCHER)).filter(|l| l.is_file())
+}
+
+/// File name of the Windows launcher.
+pub const LAUNCHER: &str = "elager-cli-launch.exe";
 
 // ------------------------------------------------------------------ Windows registry entries
 
@@ -94,26 +113,28 @@ pub fn win_protocol_key(scheme: &str) -> String {
 pub const WIN_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The values of the URL protocol: (subkey below the protocol key, value name
-/// (None: default), data).
-pub fn win_protocol_values(exe: &Path) -> Vec<(&'static str, Option<&'static str>, String)> {
-    let e = exe.display();
+/// (None: default), data). `run`: the program the command starts – the
+/// launcher without console when there is one, else elager-cli itself.
+pub fn win_protocol_values(exe: &Path, run: &Path) -> Vec<(&'static str, Option<&'static str>, String)> {
+    let (e, r) = (exe.display(), run.display());
     vec![
         ("", None, "URL:ElageR-Link".to_string()),
         ("", Some("URL Protocol"), String::new()),
         ("DefaultIcon", None, format!("\"{e}\",0")),
-        (r"shell\open\command", None, format!("\"{e}\" open-url -- \"%1\"")),
+        (r"shell\open\command", None, format!("\"{r}\" open-url -- \"%1\"")),
     ]
 }
 
-/// The command of the autostart entry.
-pub fn win_run_command(exe: &Path) -> String {
-    format!("\"{}\" daemon", exe.display())
+/// The command of the autostart entry (`run`: launcher or elager-cli).
+pub fn win_run_command(run: &Path) -> String {
+    format!("\"{}\" daemon", run.display())
 }
 
 #[cfg(windows)]
 fn win_register(scheme: &str, exe: &Path) -> Result<()> {
     let key = win_protocol_key(scheme);
-    for (sub, name, data) in win_protocol_values(exe) {
+    let run = launcher_next_to(exe).unwrap_or_else(|| exe.to_path_buf());
+    for (sub, name, data) in win_protocol_values(exe, &run) {
         let k = if sub.is_empty() { key.clone() } else { format!(r"{key}\{sub}") };
         crate::win::reg_set(&k, name, &data)?;
     }
@@ -198,7 +219,8 @@ pub fn mac_launch_agent(exe: &Path, log: &Path) -> String {
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
-	<!-- restart after a crash, not after a clean end (exit 6: another daemon runs) -->
+	<!-- restart after a crash or an error, not after a clean end; "another daemon
+	     runs" ends with 0 here (ELAGER_CLI_UNDER_LAUNCHD) -->
 	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>
@@ -212,6 +234,9 @@ pub fn mac_launch_agent(exe: &Path, log: &Path) -> String {
 	<dict>
 		<key>PATH</key>
 		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<!-- another daemon already runs: end with 0, not 6, so launchd does not restart it -->
+		<key>ELAGER_CLI_UNDER_LAUNCHD</key>
+		<string>1</string>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>{}</string>
@@ -262,6 +287,10 @@ pub fn register_url(remove: bool) -> Result<String> {
     {
         let own = home()?.join("Applications").join(MAC_APP);
         if remove {
+            // the packaged bundle elager-cli lies in, too
+            if let Some(app) = enclosing_app(&exe) {
+                let _ = std::process::Command::new(LSREGISTER).arg("-u").arg(&app).status();
+            }
             let _ = std::process::Command::new(LSREGISTER).arg("-u").arg(&own).status();
             if own.exists() {
                 std::fs::remove_dir_all(&own)?;
@@ -303,7 +332,8 @@ pub fn autostart(action: &str) -> Result<String> {
     {
         match action {
             "on" => {
-                crate::win::reg_set(WIN_RUN_KEY, Some(AUTOSTART_NAME), &win_run_command(&exe))?;
+                let run = launcher_next_to(&exe).unwrap_or_else(|| exe.clone());
+                crate::win::reg_set(WIN_RUN_KEY, Some(AUTOSTART_NAME), &win_run_command(&run))?;
                 crate::commands::start_daemon()?;
                 Ok(format!("Daemon startet bei jeder Anmeldung (HKCU\\{WIN_RUN_KEY}, {AUTOSTART_NAME}) und läuft jetzt"))
             }
@@ -343,7 +373,7 @@ pub fn autostart(action: &str) -> Result<String> {
                 if plist.exists() {
                     std::fs::remove_file(&plist)?;
                 }
-                Ok("Autostart aus, Daemon beendet".into())
+                Ok("Autostart aus; der Daemon von launchd ist beendet (ein von Hand gestarteter läuft weiter)".into())
             }
             _ => Ok(if plist.exists() { format!("Autostart an: {}", plist.display()) } else { "Autostart aus".into() }),
         }
@@ -374,9 +404,18 @@ mod tests {
     #[test]
     fn entries_of_each_system() {
         let exe = Path::new(r"C:\Users\a b\AppData\Local\Programs\elager-cli\elager-cli.exe");
-        let v = win_protocol_values(exe);
+        let v = win_protocol_values(exe, exe);
         assert!(v.contains(&("", Some("URL Protocol"), String::new())));
         assert!(v.contains(&(r"shell\open\command", None, r#""C:\Users\a b\AppData\Local\Programs\elager-cli\elager-cli.exe" open-url -- "%1""#.to_string())));
+        // with the launcher: the command starts it, the icon stays elager-cli's
+        let l = Path::new(r"C:\P\elager-cli-launch.exe");
+        let v = win_protocol_values(exe, l);
+        assert!(v.contains(&(r"shell\open\command", None, r#""C:\P\elager-cli-launch.exe" open-url -- "%1""#.to_string())));
+        assert!(v.iter().any(|(k, _, d)| *k == "DefaultIcon" && d.contains("elager-cli.exe")));
+        assert_eq!(win_run_command(l), r#""C:\P\elager-cli-launch.exe" daemon"#);
+        assert_eq!(plain_windows_path(r"\\?\UNC\srv\share\x\elager-cli.exe"), r"\\srv\share\x\elager-cli.exe");
+        assert_eq!(plain_windows_path(r"\\?\C:\x\elager-cli.exe"), r"C:\x\elager-cli.exe");
+        assert_eq!(plain_windows_path(r"C:\x"), r"C:\x");
         assert_eq!(win_protocol_key("elager"), r"Software\Classes\elager");
         assert_eq!(win_run_command(exe), r#""C:\Users\a b\AppData\Local\Programs\elager-cli\elager-cli.exe" daemon"#);
         // the applet: the link only as a quoted word; a path with quotes stays a string
@@ -388,6 +427,7 @@ mod tests {
         assert!(e.iter().any(|(k, _, v)| *k == "CFBundleURLTypes" && v.contains("\"elager\"")));
         let la = mac_launch_agent(Path::new("/Applications/ElageR-Link.app/Contents/MacOS/elager-cli"), Path::new("/Users/a/Library/Logs/elager-cli.log"));
         assert!(la.contains("<string>io.github.beerlesklopfer.elager-cli</string>") && la.contains("<string>daemon</string>"), "{la}");
+        assert!(la.contains("<key>ELAGER_CLI_UNDER_LAUNCHD</key>") && la.contains("<key>SuccessfulExit</key>"), "{la}");
         assert_eq!(enclosing_app(Path::new("/Applications/ElageR-Link.app/Contents/MacOS/elager-cli")), Some(PathBuf::from("/Applications/ElageR-Link.app")));
         assert_eq!(enclosing_app(Path::new("/usr/local/bin/elager-cli")), None);
     }
@@ -410,6 +450,55 @@ mod tests {
         assert!(crate::win::reg_get(WIN_RUN_KEY, Some(&name)).unwrap().unwrap().ends_with("\" daemon"));
         crate::win::reg_delete_value(WIN_RUN_KEY, &name).unwrap();
         assert_eq!(crate::win::reg_get(WIN_RUN_KEY, Some(&name)).unwrap(), None);
+    }
+
+    /// The PE subsystem of a Windows program (2: GUI, 3: console).
+    #[cfg(windows)]
+    fn pe_subsystem(path: &Path) -> u16 {
+        let b = std::fs::read(path).unwrap();
+        assert_eq!(&b[..2], b"MZ");
+        let pe = u32::from_le_bytes(b[0x3c..0x40].try_into().unwrap()) as usize;
+        assert_eq!(&b[pe..pe + 4], b"PE\0\0");
+        // optional header after the 4-byte signature and the 20-byte file header;
+        // Subsystem at offset 68 for PE32 and PE32+ alike
+        let opt = pe + 24;
+        u16::from_le_bytes(b[opt + 68..opt + 70].try_into().unwrap())
+    }
+
+    /// The launcher (built next to elager-cli by `cargo build --bin elager-cli
+    /// --bin elager-cli-launch`, as the CI does): a GUI-subsystem program that
+    /// hands its arguments on and ends with the exit code of what it started.
+    #[cfg(windows)]
+    #[test]
+    fn launcher_without_console() {
+        // target\debug\deps\elager_cli-….exe -> target\debug
+        let dir = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
+        let launcher = dir.join(LAUNCHER);
+        let cli = dir.join("elager-cli.exe");
+        if !launcher.is_file() || !cli.is_file() {
+            assert!(std::env::var_os("CI").is_none(), "{} or {} missing – the CI builds both before the tests", launcher.display(), cli.display());
+            eprintln!("übersprungen: {} nicht gebaut", launcher.display());
+            return;
+        }
+        assert_eq!(pe_subsystem(&launcher), 2, "GUI subsystem: no console window");
+        assert_eq!(pe_subsystem(&cli), 3, "elager-cli stays a console program");
+        assert_eq!(launcher_next_to(&cli), Some(launcher.clone()));
+        // arguments and exit code pass through (a stand-in program in debug builds)
+        let st = std::process::Command::new(&launcher).args(["/c", "exit", "7"]).env("ELAGER_CLI_LAUNCH_TARGET", "cmd.exe").status().unwrap();
+        assert_eq!(st.code(), Some(7));
+        let marker = std::env::temp_dir().join(format!("elager-launch-{}.txt", std::process::id()));
+        let st = std::process::Command::new(&launcher)
+            .args(["/c", &format!("echo weiter> \"{}\"", marker.display())])
+            .env("ELAGER_CLI_LAUNCH_TARGET", "cmd.exe")
+            .status()
+            .unwrap();
+        assert_eq!(st.code(), Some(0));
+        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "weiter");
+        let _ = std::fs::remove_file(&marker);
+        // the real elager-cli next to it: a wrong call gives clap's 2, --version 0
+        let run = |args: &[&str]| std::process::Command::new(&launcher).args(args).env_remove("ELAGER_CLI_LAUNCH_TARGET").status().unwrap().code();
+        assert_eq!(run(&["--version"]), Some(0));
+        assert_eq!(run(&["autostart", "vielleicht"]), Some(2));
     }
 
     /// The applet builds and declares the scheme; the LaunchAgent is a valid plist.

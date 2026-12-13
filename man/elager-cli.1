@@ -492,6 +492,15 @@ The end of KiCad is still detected by looking at the processes every second
 .SH WINDOWS AND MACOS
 elager\-cli works there like on Linux; what differs:
 .TP
+.B elager\-cli\-launch.exe
+(Windows) a small GUI\-subsystem program next to
+.BR elager\-cli.exe :
+starts it with the same arguments without a console window, waits and ends with its exit status; a message box tells when elager\-cli cannot be started.
+.B register\-url
+and
+.B autostart on
+point the link command and the Run value to it when it is there, so no console window flashes at logon or on a click in the browser.
+.TP
 .B Folders
 macOS: settings, last server and library in
 .IR "~/Library/Application Support/elager\-cli/" ,
@@ -530,6 +539,12 @@ that only this user may open; the client checks that the daemon at the other end
 Started without a terminal it closes its console window at once and logs to
 .IR daemon.log
 in the runtime folder.
+At logoff Windows ends the detached daemon without a signal; copies it had not pushed yet are pushed at its next start.
+.B autostart off
+only removes the Run value; a running daemon keeps running.
+macOS: launchd restarts the daemon only after a crash, not after a regular end or when another daemon already runs;
+.B autostart off
+stops the daemon started by launchd.
 .TP
 .B KiCad
 Windows:

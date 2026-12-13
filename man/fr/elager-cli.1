@@ -512,6 +512,15 @@ utilise encore la copie).
 .SH WINDOWS ET MACOS
 elager\-cli y fonctionne comme sous Linux ; les différences :
 .TP
+.B elager\-cli\-launch.exe
+(Windows) un petit programme du sous\-système graphique à côté de
+.BR elager\-cli.exe :
+il le lance avec les mêmes arguments sans fenêtre de console, attend et se termine avec son code de retour ; une boîte de message signale si elager\-cli ne peut pas être lancé.
+.B register\-url
+et
+.B autostart on
+l'inscrivent pour la commande des liens et la valeur Run s'il est présent : aucune fenêtre de console n'apparaît à l'ouverture de session ni lors d'un clic dans le navigateur.
+.TP
 .B Dossiers
 macOS : réglages, dernier serveur et bibliothèque dans
 .IR "~/Library/Application Support/elager\-cli/" ,
@@ -550,6 +559,12 @@ que seul cet utilisateur peut ouvrir ; le client vérifie que le démon à l'aut
 Lancé sans terminal, il ferme aussitôt sa fenêtre de console et journalise dans
 .I daemon.log
 du dossier d'exécution.
+À la fermeture de session, Windows termine le démon détaché sans signal ; les copies pas encore envoyées le sont à son prochain démarrage.
+.B autostart off
+ne retire que la valeur Run ; un démon en cours continue.
+macOS : launchd ne relance le démon qu'après un plantage, pas après une fin normale ni si un démon tourne déjà ;
+.B autostart off
+arrête le démon lancé par launchd.
 .TP
 .B KiCad
 Windows :

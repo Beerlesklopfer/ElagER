@@ -39,7 +39,7 @@ Pakete:
   dist/SHA256SUMS
 
 Windows und macOS (elager-cli, nicht von diesem Skript gebaut):
-  Windows: auf dem Windows-Rechner cargo build --release --bin elager-cli, dann
+  Windows: auf dem Windows-Rechner cargo build --release --bin elager-cli --bin elager-cli-launch, dann
            iscc /DAppVersion=<Version aus Cargo.toml> /DExe=<Pfad>\\target\\release\\elager-cli.exe
                 /DOutDir=<Pfad>\\dist packaging\\windows\\elager-cli.iss
            -> elager-cli-<version>-windows-x86_64-setup.exe
