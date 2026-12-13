@@ -108,6 +108,11 @@ impl Fixture {
 /// A library folder with files, set up, served; users Anna (entwickler: may
 /// push) and Lea (lesen: may only read).
 async fn fixture() -> Option<Fixture> {
+    fixture_with(|_| {}).await
+}
+
+/// [`fixture`] with the served library adjusted (time limit, size limit).
+async fn fixture_with(adjust: impl FnOnce(&mut Library)) -> Option<Fixture> {
     if !git_available() {
         eprintln!("git fehlt – Test übersprungen");
         return None;
@@ -117,7 +122,13 @@ async fn fixture() -> Option<Fixture> {
     std::fs::create_dir_all(libdir.join("3d")).unwrap();
     std::fs::write(libdir.join("README.md"), "Eigene Bibliotheken\n").unwrap();
     std::fs::write(libdir.join("3d/model.txt"), "kein echtes Modell\n").unwrap();
-    let lib = setup(&libdir).await.unwrap();
+    std::fs::create_dir_all(libdir.join(".ssh")).unwrap();
+    std::fs::write(libdir.join(".ssh/id_ed25519"), "privat").unwrap();
+    std::fs::write(libdir.join(".env"), "TOKEN=x").unwrap();
+    std::fs::write(libdir.join("3d/ElageR.ini"), "Token=geheim").unwrap();
+    std::fs::write(libdir.join("teile.sqlite"), "db").unwrap();
+    let mut lib = setup(&libdir).await.unwrap();
+    adjust(&mut lib);
     let dbdir = dir.path().join("db");
     std::fs::create_dir_all(&dbdir).unwrap();
     let db = crate::db::test_db(&dbdir).await;
@@ -137,18 +148,27 @@ async fn setup_imports_existing_files_once() {
     assert_eq!(lib.bare, lib.checkout.parent().unwrap().join("library.git"));
     // the files stay, and are the first commit in the bare repository
     assert_eq!(std::fs::read_to_string(lib.checkout.join("README.md")).unwrap(), "Eigene Bibliotheken\n");
-    let ls = must_t(&lib.bare, &["ls-tree", "-r", "--name-only", "main"], None, TIMEOUT).await.unwrap().text();
+    let ls = must(&lib.bare, &["ls-tree", "-r", "--name-only", "main"], None, TIMEOUT).await.unwrap().text();
     assert!(ls.lines().any(|l| l == "README.md") && ls.lines().any(|l| l == "3d/model.txt"), "{ls}");
-    let author = must_t(&lib.bare, &["log", "-1", "--format=%an", "main"], None, TIMEOUT).await.unwrap().text();
+    assert!(ls.lines().any(|l| l == ".gitignore"), "{ls}");
+    // hidden entries and settings/database files are not handed out, but stay in the folder
+    for p in [".ssh/id_ed25519", ".env", "3d/ElageR.ini", "teile.sqlite"] {
+        assert!(!ls.lines().any(|l| l == p), "{p} must not be imported: {ls}");
+        assert!(lib.checkout.join(p).is_file(), "{p} stays");
+    }
+    assert_eq!(must(&lib.bare, &["config", "receive.maxInputSize"], None, TIMEOUT).await.unwrap().text(), BODY_MAX.to_string());
+    assert_eq!(must(&lib.checkout, &["config", "core.symlinks"], None, TIMEOUT).await.unwrap().text(), "false");
+    assert_eq!(lib.status().state, "ok");
+    let author = must(&lib.bare, &["log", "-1", "--format=%an", "main"], None, TIMEOUT).await.unwrap().text();
     assert_eq!(author, "ElageR");
     for k in ["receive.denyNonFastForwards", "receive.denyDeletes"] {
-        assert_eq!(must_t(&lib.bare, &["config", k], None, TIMEOUT).await.unwrap().text(), "true", "{k}");
+        assert_eq!(must(&lib.bare, &["config", k], None, TIMEOUT).await.unwrap().text(), "true", "{k}");
     }
     // a second start changes nothing and keeps a local file that is not committed
     std::fs::write(lib.checkout.join("notiz.txt"), "lokal").unwrap();
     let again = setup(&lib.checkout).await.unwrap();
     assert_eq!(again.bare, lib.bare);
-    assert_eq!(must_t(&lib.bare, &["rev-list", "--count", "main"], None, TIMEOUT).await.unwrap().text(), "1");
+    assert_eq!(must(&lib.bare, &["rev-list", "--count", "main"], None, TIMEOUT).await.unwrap().text(), "1");
     assert_eq!(std::fs::read_to_string(lib.checkout.join("notiz.txt")).unwrap(), "lokal");
 }
 
@@ -163,20 +183,27 @@ async fn setup_keeps_files_when_repository_exists() {
     setup(&f.lib.checkout).await.unwrap();
     assert_eq!(std::fs::read_to_string(f.lib.checkout.join("README.md")).unwrap(), "geändert");
     assert!(f.lib.checkout.join("3d/model.txt").is_file(), "missing files are restored");
-    assert_eq!(must_t(&f.lib.bare, &["rev-list", "--count", "main"], None, TIMEOUT).await.unwrap().text(), "1");
+    assert_eq!(must(&f.lib.bare, &["rev-list", "--count", "main"], None, TIMEOUT).await.unwrap().text(), "1");
 }
 
 #[test]
 fn only_smart_http_endpoints() {
     let g = Method::GET;
     let p = Method::POST;
-    assert_eq!(endpoint(&g, "/git/library.git/info/refs", Some("service=git-upload-pack")), Some(("/info/refs", Service::UploadPack)));
-    assert_eq!(endpoint(&g, "/git/library.git/info/refs", Some("service=git-receive-pack")), Some(("/info/refs", Service::ReceivePack)));
-    assert_eq!(endpoint(&p, "/git/library.git/git-upload-pack", None), Some(("/git-upload-pack", Service::UploadPack)));
-    assert_eq!(endpoint(&p, "/git/library.git/git-receive-pack", None), Some(("/git-receive-pack", Service::ReceivePack)));
+    // git gets the query in its canonical form only
+    assert_eq!(endpoint(&g, "/git/library.git/info/refs", Some("service=git-upload-pack")), Some(("/info/refs", "service=git-upload-pack", Service::UploadPack)));
+    assert_eq!(endpoint(&g, "/git/library.git/info/refs", Some("service=git-receive-pack")), Some(("/info/refs", "service=git-receive-pack", Service::ReceivePack)));
+    assert_eq!(endpoint(&p, "/git/library.git/git-upload-pack", None), Some(("/git-upload-pack", "", Service::UploadPack)));
+    assert_eq!(endpoint(&p, "/git/library.git/git-receive-pack", None), Some(("/git-receive-pack", "", Service::ReceivePack)));
     for (m, path, q) in [
         (&g, "/git/library.git/info/refs", None),
         (&g, "/git/library.git/info/refs", Some("service=git-evil")),
+        // repeated or extra parameters: git would read another service than the one checked
+        (&g, "/git/library.git/info/refs", Some("service=git-upload-pack&service=git-receive-pack")),
+        (&g, "/git/library.git/info/refs", Some("service=git-receive-pack&service=git-upload-pack")),
+        (&g, "/git/library.git/info/refs", Some("service=git-upload-pack&x=1")),
+        (&g, "/git/library.git/info/refs", Some("x=1&service=git-upload-pack")),
+        (&p, "/git/library.git/git-upload-pack", Some("service=git-receive-pack")),
         (&g, "/git/library.git/HEAD", None),
         (&g, "/git/library.git/config", None),
         (&g, "/git/library.git/objects/info/packs", None),
@@ -271,7 +298,7 @@ async fn clone_push_rights_and_fast_forward() {
     assert!(ok, "{out}");
     assert_eq!(std::fs::read(f.lib.checkout.join("sym/gross.bin")).unwrap(), big);
     // the push is in the reflog under Anna's name
-    let log = must_t(&f.lib.bare, &["log", "-g", "-1", "--format=%gn", "main"], None, TIMEOUT).await.unwrap().text();
+    let log = must(&f.lib.bare, &["log", "-g", "-1", "--format=%gn", "main"], None, TIMEOUT).await.unwrap().text();
     assert_eq!(log, "Anna");
     // the second clone is behind: a forced push would throw the commit away
     let anna2 = work.join("anna2");
@@ -300,4 +327,141 @@ async fn absent_without_library() {
     let addr = serve(state(db, crate::files::FileAccess::default())).await;
     let (st, _, _) = get(addr, "/git/library.git/info/refs?service=git-upload-pack", None).await;
     assert_eq!(st, 404);
+}
+
+#[test]
+fn refused_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    for d in ["lib", "lib/sub", "proj", "home", "etc", "dav/projects"] {
+        std::fs::create_dir_all(base.join(d)).unwrap();
+    }
+    let f = Forbidden {
+        doc_roots: vec![base.join("lib"), base.join("proj")],
+        project_root: Some(base.join("proj")),
+        dav_writable: vec![base.join("dav/projects")],
+        protected: vec![base.join("home"), base.join("etc")],
+    };
+    // the library may itself be a shared folder (WebDAV shows it), or a new one
+    assert_eq!(check_location(&base.join("lib"), &f), Ok(()));
+    assert_eq!(check_location(&base.join("neu/library"), &f), Ok(()));
+    assert_eq!(check_location(&base.join("lib/sub"), &f), Ok(()));
+    // never a folder that holds others, nor one in or around the writable/project folders
+    for bad in [base.to_path_buf(), base.join("proj"), base.join("proj/x"), base.join("dav"), base.join("dav/projects"), base.join("dav/projects/lib"), base.join("home"), base.join("etc"), PathBuf::from("/")] {
+        let e = check_location(&bad, &f).expect_err(&bad.display().to_string());
+        assert!(e.starts_with("Bibliothek "), "{e}");
+    }
+}
+
+#[tokio::test]
+async fn failed_update_is_reported() {
+    let Some(f) = fixture().await else { return };
+    let home = f.home();
+    let work = f.dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
+    assert!(ok, "{out}");
+    let anna = work.join("anna");
+    // someone put a file of the same name into the server's folder by hand
+    std::fs::write(f.lib.checkout.join("konflikt.txt"), "von Hand").unwrap();
+    std::fs::write(anna.join("konflikt.txt"), "gepusht").unwrap();
+    git(&home, &anna, &["add", "-A"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Konflikt"]).await;
+    let (ok, out) = git(&home, &anna, &["push", "-q", "origin", "main"]).await;
+    assert!(ok, "the repository takes the push: {out}");
+    let st = f.lib.status();
+    assert_eq!(st.state, "behind");
+    assert!(st.error.as_deref().is_some_and(|e| e.contains("im Weg")), "{st:?}");
+    assert_eq!(std::fs::read_to_string(f.lib.checkout.join("konflikt.txt")).unwrap(), "von Hand", "nothing overwritten");
+    // cleared up by hand (and a stale lock from an aborted update): the next update catches up
+    std::fs::remove_file(f.lib.checkout.join("konflikt.txt")).unwrap();
+    let lock = f.lib.checkout.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    std::fs::File::options().write(true).open(&lock).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    let head = update_checkout(&f.lib).await.unwrap();
+    let st = f.lib.status();
+    assert_eq!((st.state, st.error.as_deref(), st.head.as_deref()), ("ok", None, Some(head.as_str())));
+    assert_eq!(std::fs::read_to_string(f.lib.checkout.join("konflikt.txt")).unwrap(), "gepusht");
+    assert!(!lock.exists());
+}
+
+/// Processes of this test's git http-backend (and its children): they carry its
+/// GIT_PROJECT_ROOT in their environment.
+#[cfg(target_os = "linux")]
+fn git_processes(root: &Path) -> usize {
+    let needle = format!("GIT_PROJECT_ROOT={}", root.display());
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit()))
+        .filter(|e| std::fs::read(e.path().join("environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == needle.as_bytes())))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for(mut cond: impl FnMut() -> bool) -> bool {
+    for _ in 0..100 {
+        if cond() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    cond()
+}
+
+/// A push whose body never completes: after the time limit git and receive-pack are gone.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn timeout_kills_the_whole_group() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(f) = fixture_with(|l| l.timeout = Duration::from_secs(2)).await else { return };
+    let root = f.lib.bare.parent().unwrap().to_path_buf();
+    let mut tcp = tokio::net::TcpStream::connect(f.addr).await.unwrap();
+    let auth = base64::engine::general_purpose::STANDARD.encode("Anna:geheim123");
+    let head = format!(
+        "POST {URL_PATH}/git-receive-pack HTTP/1.1\r\nHost: {}\r\nAuthorization: Basic {auth}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: 100000\r\n\r\n",
+        f.addr
+    );
+    tcp.write_all(head.as_bytes()).await.unwrap();
+    tcp.write_all(b"0000").await.unwrap();
+    assert!(wait_for(|| git_processes(&root) > 0).await, "git did not start");
+    // the connection stays open, the body never ends: the deadline ends it
+    let mut resp = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(15), tcp.read_to_end(&mut resp)).await;
+    let resp = String::from_utf8_lossy(&resp);
+    assert!(resp.starts_with("HTTP/1.1 504"), "{resp}");
+    assert!(wait_for(|| git_processes(&root) == 0).await, "git processes left: {}", git_processes(&root));
+}
+
+/// A push over the size limit is cut off: no new state, no processes left.
+#[tokio::test(flavor = "multi_thread")]
+async fn too_big_push_is_cut_off() {
+    let Some(f) = fixture_with(|l| l.body_max = 1024 * 1024).await else { return };
+    let home = f.home();
+    let work = f.dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
+    assert!(ok, "{out}");
+    let anna = work.join("anna");
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let big: Vec<u8> = (0..3 * 1024 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect();
+    std::fs::write(anna.join("gross.bin"), &big).unwrap();
+    git(&home, &anna, &["add", "-A"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Zu groß"]).await;
+    let (ok, out) = git(&home, &anna, &["push", "-q", "origin", "main"]).await;
+    assert!(!ok, "a push over the limit must fail: {out}");
+    assert!(!f.lib.checkout.join("gross.bin").exists());
+    assert_eq!(must(&f.lib.bare, &["rev-list", "--count", "main"], None, TIMEOUT).await.unwrap().text(), "1");
+    #[cfg(target_os = "linux")]
+    {
+        let root = f.lib.bare.parent().unwrap().to_path_buf();
+        assert!(wait_for(|| git_processes(&root) == 0).await, "git processes left");
+    }
 }

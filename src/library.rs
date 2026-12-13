@@ -8,31 +8,44 @@
 //!   `/var/lib/elager/library.git`. On start ElageR creates what is missing: the
 //!   bare repository (branch `main`, non-fast-forward pushes and deletions
 //!   refused) and the checkout; files already in the folder become the first
-//!   commit (author "ElageR"). Nothing in the folder is deleted or overwritten.
+//!   commit (author "ElageR"), except hidden entries and settings/database files
+//!   ([`crate::files::sensitive_name`]). Nothing in the folder is deleted or
+//!   overwritten. A folder that holds other shared, writable or protected folders
+//!   is refused ([`check_location`]).
 //! - `/git/library.git` serves the bare repository over git's smart HTTP
 //!   protocol through `git http-backend`, with ElageR's own authentication (like
 //!   `/dav`: HTTP Basic with an ElageR user, session, token). Reading needs a
 //!   login, pushing the right `projekte`. Only the smart-HTTP endpoints are
 //!   passed on (`info/refs?service=…`, `git-upload-pack`, `git-receive-pack`):
-//!   no other path, no dumb HTTP, nothing outside the repository.
+//!   no other path, no dumb HTTP, nothing outside the repository. git runs in a
+//!   process group of its own, killed as a whole on timeout, oversize or when the
+//!   client goes away.
 //! - After every push the checkout is fast-forwarded, so kicad-cli and WebDAV see
-//!   the current state. KiCad finds it as `${ELAGER_LIB}` ([`checkout_dir`]).
+//!   the current state ([`Library::status`] says whether that worked). KiCad finds
+//!   it as `${ELAGER_LIB}` ([`checkout_dir`]).
+//! - Every git call of this module ignores the system and global git
+//!   configuration (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`): the repositories
+//!   are ElageR's own, and nothing configured for people (aliases, hooks paths,
+//!   default branch, credential helpers) should change what happens to them.
 //! - In local mode (loopback server without proxy) nothing of this is set up and
 //!   `/git/…` answers 404.
 
 use crate::api::Shared;
 use crate::auth::{Peer, Right};
 use crate::dav::text;
-use crate::gitrepo::{must_t, run_t, TIMEOUT, TIMEOUT_LONG};
+use crate::gitrepo::{run_env, Out, TIMEOUT, TIMEOUT_LONG};
 use anyhow::{bail, Result};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::Response;
 use futures_util::StreamExt;
+use serde::Serialize;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
@@ -42,10 +55,27 @@ pub const URL_PATH: &str = "/git/library.git";
 pub const BODY_MAX: u64 = 512 * 1024 * 1024;
 /// Longest one `git http-backend` call may run (clone of a big library over a slow line).
 const BACKEND_TIMEOUT: Duration = Duration::from_secs(3600);
+/// After the response is done or the client is gone, git gets this long to exit.
+const GRACE: Duration = Duration::from_secs(2);
+/// An `index.lock` older than this in the checkout is left over from an aborted update.
+const STALE_LOCK: Duration = Duration::from_secs(300);
 /// Name of the bare repository in the checkout's remotes.
 const REMOTE: &str = "elager";
 /// Identity of the commits ElageR makes itself (import of existing files).
 const ELAGER_ID: (&str, &str) = ("ElageR", "elager@localhost");
+
+/// State of the server checkout after the last update.
+#[derive(Debug, Clone, Serialize)]
+pub struct Status {
+    /// "ok": at `main` of the repository; "behind": the last update failed
+    pub state: &'static str,
+    /// commit of the checkout (after the last successful update)
+    pub head: Option<String>,
+    /// why the last update failed
+    pub error: Option<String>,
+    /// time of the last update attempt (RFC 3339)
+    pub checked: String,
+}
 
 /// The library: bare repository and the server's working checkout.
 #[derive(Debug, Clone)]
@@ -54,6 +84,18 @@ pub struct Library {
     pub checkout: PathBuf,
     /// bare repository served at [`URL_PATH`]
     pub bare: PathBuf,
+    /// longest one git call over HTTP may run ([`BACKEND_TIMEOUT`])
+    pub timeout: Duration,
+    /// largest request body ([`BODY_MAX`])
+    pub body_max: u64,
+    status: Arc<std::sync::Mutex<Status>>,
+}
+
+impl Library {
+    /// State of the checkout after the last update.
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
 }
 
 static CHECKOUT: OnceLock<PathBuf> = OnceLock::new();
@@ -78,11 +120,96 @@ fn id() -> (String, String) {
     (ELAGER_ID.0.to_string(), ELAGER_ID.1.to_string())
 }
 
+/// Environment of every git call here: no system or global configuration.
+fn isolated() -> [(&'static str, &'static OsStr); 2] {
+    [("GIT_CONFIG_NOSYSTEM", OsStr::new("1")), ("GIT_CONFIG_GLOBAL", OsStr::new(crate::gitrepo::NO_HOOKS))]
+}
+
+async fn run(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
+    run_env(dir, args, identity, timeout, &isolated()).await
+}
+
+async fn must(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
+    let o = run(dir, args, identity, timeout).await?;
+    if !o.ok {
+        bail!("git {}: {}", args.iter().find(|a| !a.starts_with('-')).unwrap_or(&""), o.reason());
+    }
+    Ok(o)
+}
+
+// ---------------------------------------------------------------- location
+
+/// Folders the library must stay clear of (all canonical where they exist).
+#[derive(Debug, Default)]
+pub struct Forbidden {
+    /// document roots (`DocRoot`): the library may be one of them, never hold one
+    pub doc_roots: Vec<PathBuf>,
+    /// project folder storage (`ProjektRoot`)
+    pub project_root: Option<PathBuf>,
+    /// folders WebDAV writes below (`DavSchreibbar`)
+    pub dav_writable: Vec<PathBuf>,
+    /// HOME, configuration and database folders: never the library or inside it
+    pub protected: Vec<PathBuf>,
+}
+
+/// Canonical path, or the absolute one for a path that does not exist (yet).
+fn canon(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
+}
+
+/// Refuses a library folder whose import or clone would hand out more than the
+/// libraries: one that holds another shared folder, the project storage, a
+/// WebDAV-writable folder (or lies in one), HOME or a configuration/database folder.
+pub fn check_location(dir: &Path, f: &Forbidden) -> std::result::Result<(), String> {
+    let lib = canon(dir);
+    let shown = dir.display();
+    let holds = |p: &Path| p.starts_with(&lib);
+    if lib.parent().is_none() {
+        return Err(format!("Bibliothek {shown}: das Wurzelverzeichnis ist kein Bibliotheksordner"));
+    }
+    for r in &f.doc_roots {
+        let r = canon(r);
+        if r != lib && holds(&r) {
+            return Err(format!("Bibliothek {shown} enthält den freigegebenen Ordner {} – einen eigenen Unterordner wählen", r.display()));
+        }
+    }
+    if let Some(p) = &f.project_root {
+        let p = canon(p);
+        if holds(&p) || lib.starts_with(&p) {
+            return Err(format!("Bibliothek {shown} überschneidet sich mit der Projektordner-Ablage {}", p.display()));
+        }
+    }
+    for d in &f.dav_writable {
+        let d = canon(d);
+        if holds(&d) || lib.starts_with(&d) {
+            return Err(format!("Bibliothek {shown} überschneidet sich mit dem über WebDAV beschreibbaren Ordner {}", d.display()));
+        }
+    }
+    for p in &f.protected {
+        let p = canon(p);
+        if holds(&p) {
+            return Err(format!("Bibliothek {shown} enthält {} (Heimat-, Einstellungs- oder Datenbankordner)", p.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A path of the folder that is never imported: hidden components (`.ssh/…`,
+/// `.env`; `.gitignore`/`.gitattributes` excepted) and settings/database files.
+fn withheld(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.iter().any(|c| c.starts_with('.') && !matches!(*c, ".gitignore" | ".gitattributes"))
+        || parts.iter().any(|n| crate::files::sensitive_name(n))
+}
+
+// ---------------------------------------------------------------- setup
+
 /// Serialises everything that changes the checkout (setup, update after a push).
 static CHECKOUT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Creates what is missing (folder, bare repository, checkout) and brings the
 /// checkout up to date. Never deletes or overwrites files in the folder.
+/// The caller checks the location first ([`check_location`]).
 pub async fn setup(dir: &Path) -> Result<Library> {
     let _g = CHECKOUT_LOCK.lock().await;
     if !dir.exists() {
@@ -101,48 +228,64 @@ pub async fn setup(dir: &Path) -> Result<Library> {
     // the bare repository
     if !bare.exists() {
         let b = bare.to_string_lossy().into_owned();
-        must_t(&parent, &["init", "-q", "--bare", "-b", "main", &b], None, TIMEOUT).await?;
+        must(&parent, &["init", "-q", "--bare", "-b", "main", &b], None, TIMEOUT).await?;
         tracing::info!("Bibliothek: Repository {} angelegt", bare.display());
     } else {
-        let o = run_t(&bare, &["rev-parse", "--is-bare-repository"], None, TIMEOUT).await?;
+        let o = run(&bare, &["rev-parse", "--is-bare-repository"], None, TIMEOUT).await?;
         if !o.ok || o.text() != "true" {
             bail!("{} ist kein (bares) Git-Repository – bitte von Hand prüfen", bare.display());
         }
     }
+    let max_input = BODY_MAX.to_string();
     for (k, v) in [
         ("receive.denyNonFastForwards", "true"),
         ("receive.denyDeletes", "true"),
         ("receive.fsckObjects", "true"),
+        ("receive.maxInputSize", max_input.as_str()),
         ("http.receivepack", "true"),
         ("http.uploadpack", "true"),
         // who pushed what: the reflog keeps the committer set from the login
         ("core.logAllRefUpdates", "true"),
     ] {
-        must_t(&bare, &["config", k, v], None, TIMEOUT).await?;
+        must(&bare, &["config", k, v], None, TIMEOUT).await?;
     }
     let bare_s = bare.to_string_lossy().into_owned();
-    let bare_main = run_t(&bare, &["rev-parse", "-q", "--verify", "refs/heads/main"], None, TIMEOUT).await?.ok;
+    let bare_main = run(&bare, &["rev-parse", "-q", "--verify", "refs/heads/main"], None, TIMEOUT).await?.ok;
     // the checkout
     if tokio::fs::symlink_metadata(checkout.join(".git")).await.is_err() {
         let wrote_gi = !bare_main && !checkout.join(".gitignore").exists();
         let done = async {
-            must_t(&checkout, &["init", "-q", "-b", "main"], None, TIMEOUT).await?;
-            must_t(&checkout, &["remote", "add", REMOTE, &bare_s], None, TIMEOUT).await?;
+            must(&checkout, &["init", "-q", "-b", "main"], None, TIMEOUT).await?;
+            // a pushed symlink must not point the server's checkout elsewhere
+            must(&checkout, &["config", "core.symlinks", "false"], None, TIMEOUT).await?;
+            must(&checkout, &["remote", "add", REMOTE, &bare_s], None, TIMEOUT).await?;
             if bare_main {
                 // the repository has history: take it without touching the files there
-                must_t(&checkout, &["fetch", "-q", REMOTE], None, TIMEOUT_LONG).await?;
-                must_t(&checkout, &["reset", "-q", "--mixed", &format!("{REMOTE}/main")], None, TIMEOUT_LONG).await?;
+                must(&checkout, &["fetch", "-q", REMOTE], None, TIMEOUT_LONG).await?;
+                must(&checkout, &["reset", "-q", "--mixed", &format!("{REMOTE}/main")], None, TIMEOUT_LONG).await?;
                 // only files that are missing (existing ones stay as they are)
-                let _ = run_t(&checkout, &["checkout-index", "-a"], None, TIMEOUT_LONG).await?;
+                let _ = run(&checkout, &["checkout-index", "-a"], None, TIMEOUT_LONG).await?;
             } else {
                 if wrote_gi {
                     tokio::fs::write(checkout.join(".gitignore"), crate::gitrepo::KICAD_GITIGNORE).await?;
                 }
-                must_t(&checkout, &["add", "-A"], None, TIMEOUT_LONG).await?;
-                must_t(&checkout, &["commit", "-q", "--allow-empty", "-m", "Bibliothek übernommen (ElageR)"], Some(&id()), TIMEOUT_LONG).await?;
-                must_t(&checkout, &["push", "-q", REMOTE, "main:main"], None, TIMEOUT_LONG).await?;
+                must(&checkout, &["add", "-A"], None, TIMEOUT_LONG).await?;
+                // never hand out hidden entries and settings/database files to every login
+                let listed = must(&checkout, &["ls-files", "-z"], None, TIMEOUT_LONG).await?;
+                let skip: Vec<String> =
+                    listed.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| withheld(p)).collect();
+                for chunk in skip.chunks(200) {
+                    let mut args = vec!["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--"];
+                    args.extend(chunk.iter().map(String::as_str));
+                    must(&checkout, &args, None, TIMEOUT_LONG).await?;
+                }
+                if !skip.is_empty() {
+                    tracing::info!("Bibliothek: {} versteckte bzw. Einstellungs-/Datenbankdateien nicht übernommen (bleiben im Ordner)", skip.len());
+                }
+                must(&checkout, &["commit", "-q", "--allow-empty", "-m", "Bibliothek übernommen (ElageR)"], Some(&id()), TIMEOUT_LONG).await?;
+                must(&checkout, &["push", "-q", REMOTE, "main:main"], None, TIMEOUT_LONG).await?;
             }
-            must_t(&checkout, &["branch", "-q", "--set-upstream-to", &format!("{REMOTE}/main"), "main"], None, TIMEOUT).await?;
+            must(&checkout, &["branch", "-q", "--set-upstream-to", &format!("{REMOTE}/main"), "main"], None, TIMEOUT).await?;
             Ok::<_, anyhow::Error>(())
         }
         .await;
@@ -156,45 +299,90 @@ pub async fn setup(dir: &Path) -> Result<Library> {
         }
         tracing::info!("Bibliothek: Arbeitskopie {} eingerichtet", checkout.display());
     } else {
-        let top = run_t(&checkout, &["rev-parse", "--show-toplevel"], None, TIMEOUT).await?;
+        let top = run(&checkout, &["rev-parse", "--show-toplevel"], None, TIMEOUT).await?;
         if !top.ok || !crate::gitrepo::same_dir(Path::new(&top.text()), &checkout) {
             bail!("{} enthält .git, ist aber kein eigenes Git-Repository – bitte von Hand prüfen", checkout.display());
         }
-        let url = run_t(&checkout, &["remote", "get-url", REMOTE], None, TIMEOUT).await?;
+        must(&checkout, &["config", "core.symlinks", "false"], None, TIMEOUT).await?;
+        let url = run(&checkout, &["remote", "get-url", REMOTE], None, TIMEOUT).await?;
         if !url.ok {
-            must_t(&checkout, &["remote", "add", REMOTE, &bare_s], None, TIMEOUT).await?;
+            must(&checkout, &["remote", "add", REMOTE, &bare_s], None, TIMEOUT).await?;
         } else if url.text() != bare_s {
-            must_t(&checkout, &["remote", "set-url", REMOTE, &bare_s], None, TIMEOUT).await?;
+            must(&checkout, &["remote", "set-url", REMOTE, &bare_s], None, TIMEOUT).await?;
         }
-        if !bare_main && run_t(&checkout, &["rev-parse", "-q", "--verify", "HEAD"], None, TIMEOUT).await?.ok {
-            must_t(&checkout, &["push", "-q", REMOTE, "HEAD:refs/heads/main"], None, TIMEOUT_LONG).await?;
+        if !bare_main && run(&checkout, &["rev-parse", "-q", "--verify", "HEAD"], None, TIMEOUT).await?.ok {
+            must(&checkout, &["push", "-q", REMOTE, "HEAD:refs/heads/main"], None, TIMEOUT_LONG).await?;
         }
     }
-    let lib = Library { checkout, bare };
-    if let Err(e) = fast_forward(&lib).await {
-        tracing::warn!("Bibliothek: Arbeitskopie nicht aktualisiert: {e:#}");
-    }
+    let status = Status { state: "ok", head: None, error: None, checked: now() };
+    let lib = Library { checkout, bare, timeout: BACKEND_TIMEOUT, body_max: BODY_MAX, status: Arc::new(std::sync::Mutex::new(status)) };
+    let _ = refresh(&lib).await;
     Ok(lib)
+}
+
+fn now() -> String {
+    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// Removes an `index.lock` left over from an update that was aborted (crash, kill).
+async fn clear_stale_lock(checkout: &Path) {
+    let lock = checkout.join(".git").join("index.lock");
+    let Ok(meta) = tokio::fs::metadata(&lock).await else { return };
+    if meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_LOCK) {
+        match tokio::fs::remove_file(&lock).await {
+            Ok(()) => tracing::warn!("Bibliothek: veraltete Sperrdatei {} entfernt", lock.display()),
+            Err(e) => tracing::error!("Bibliothek: veraltete Sperrdatei {} lässt sich nicht entfernen: {e}", lock.display()),
+        }
+    }
 }
 
 /// Fast-forwards the checkout to `main` of the bare repository; returns the new HEAD.
 async fn fast_forward(lib: &Library) -> Result<String> {
-    must_t(&lib.checkout, &["fetch", "-q", REMOTE], None, TIMEOUT_LONG).await?;
+    clear_stale_lock(&lib.checkout).await;
+    must(&lib.checkout, &["fetch", "-q", REMOTE], None, TIMEOUT_LONG).await?;
     let target = format!("{REMOTE}/main");
-    if !run_t(&lib.checkout, &["rev-parse", "-q", "--verify", &target], None, TIMEOUT).await?.ok {
+    if !run(&lib.checkout, &["rev-parse", "-q", "--verify", &target], None, TIMEOUT).await?.ok {
         return Ok(String::new());
     }
-    let o = run_t(&lib.checkout, &["merge", "-q", "--ff-only", &target], None, TIMEOUT_LONG).await?;
+    let o = run(&lib.checkout, &["merge", "-q", "--ff-only", &target], None, TIMEOUT_LONG).await?;
     if !o.ok {
         bail!("Änderungen im Bibliotheksordner stehen dem neuen Stand im Weg ({})", o.reason());
     }
-    Ok(must_t(&lib.checkout, &["rev-parse", "HEAD"], None, TIMEOUT).await?.text())
+    Ok(must(&lib.checkout, &["rev-parse", "HEAD"], None, TIMEOUT).await?.text())
 }
 
-/// Updates the checkout after a push.
+/// [`fast_forward`] and record the outcome in the status (a failure is logged as error).
+async fn refresh(lib: &Library) -> Result<String> {
+    let r = fast_forward(lib).await;
+    let mut st = lib.status.lock().unwrap();
+    st.checked = now();
+    match &r {
+        Ok(head) => {
+            st.state = "ok";
+            st.error = None;
+            if !head.is_empty() {
+                st.head = Some(head.clone());
+            }
+        }
+        Err(e) => {
+            tracing::error!("Bibliothek: Arbeitskopie {} nicht aktualisiert, sie bleibt auf dem alten Stand: {e:#}", lib.checkout.display());
+            st.state = "behind";
+            st.error = Some(format!("{e:#}"));
+        }
+    }
+    r
+}
+
+/// Updates the checkout after a push. Runs as a task of its own: a client that
+/// goes away meanwhile does not cut the update short (no half merge, no stale lock).
 pub async fn update_checkout(lib: &Library) -> Result<String> {
-    let _g = CHECKOUT_LOCK.lock().await;
-    fast_forward(lib).await
+    let lib = lib.clone();
+    tokio::spawn(async move {
+        let _g = CHECKOUT_LOCK.lock().await;
+        refresh(&lib).await
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("Aktualisierung abgebrochen: {e}"))?
 }
 
 // ---------------------------------------------------------------- smart HTTP
@@ -206,21 +394,17 @@ enum Service {
     ReceivePack,
 }
 
-/// Checks path, method and query: only git's smart-HTTP endpoints. Returns the
-/// path below the repository (for PATH_INFO) and the service.
-fn endpoint(method: &Method, path: &str, query: Option<&str>) -> Option<(&'static str, Service)> {
+/// Checks path, method and query: only git's smart-HTTP endpoints, the query
+/// exactly as git sends it. Returns the path below the repository (for
+/// PATH_INFO), the canonical query for git and the service.
+fn endpoint(method: &Method, path: &str, query: Option<&str>) -> Option<(&'static str, &'static str, Service)> {
     let rest = path.strip_prefix(URL_PATH)?;
-    let service = || {
-        query?.split('&').find_map(|kv| match kv {
-            "service=git-upload-pack" => Some(Service::UploadPack),
-            "service=git-receive-pack" => Some(Service::ReceivePack),
-            _ => None,
-        })
-    };
-    match (method.as_str(), rest) {
-        ("GET", "/info/refs") => service().map(|s| ("/info/refs", s)),
-        ("POST", "/git-upload-pack") => Some(("/git-upload-pack", Service::UploadPack)),
-        ("POST", "/git-receive-pack") => Some(("/git-receive-pack", Service::ReceivePack)),
+    let query = query.unwrap_or("");
+    match (method.as_str(), rest, query) {
+        ("GET", "/info/refs", "service=git-upload-pack") => Some(("/info/refs", "service=git-upload-pack", Service::UploadPack)),
+        ("GET", "/info/refs", "service=git-receive-pack") => Some(("/info/refs", "service=git-receive-pack", Service::ReceivePack)),
+        ("POST", "/git-upload-pack", "") => Some(("/git-upload-pack", "", Service::UploadPack)),
+        ("POST", "/git-receive-pack", "") => Some(("/git-receive-pack", "", Service::ReceivePack)),
         _ => None,
     }
 }
@@ -232,8 +416,7 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     };
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    let query = req.uri().query().map(str::to_string);
-    let Some((sub, service)) = endpoint(&method, &path, query.as_deref()) else {
+    let Some((sub, query, service)) = endpoint(&method, &path, req.uri().query()) else {
         return text(StatusCode::NOT_FOUND, "Nicht gefunden (nur Git über Smart-HTTP)");
     };
     let push = service == Service::ReceivePack;
@@ -260,18 +443,45 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     if push && user.via == "session" && !req.headers().contains_key(header::ORIGIN) {
         return text(StatusCode::FORBIDDEN, "Änderung ohne passende Herkunft (Origin) abgelehnt");
     }
-    let declared = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
-    if declared.is_some_and(|n| n > BODY_MAX) {
-        return text(StatusCode::PAYLOAD_TOO_LARGE, &format!("Anfrage zu groß (höchstens {} MiB)", BODY_MAX / 1024 / 1024));
+    // a chunked body has no length, whatever Content-Length says
+    let declared = if req.headers().contains_key(header::TRANSFER_ENCODING) {
+        None
+    } else {
+        req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok())
+    };
+    if declared.is_some_and(|n| n > lib.body_max) {
+        return too_big(&lib);
     }
     let ip = crate::auth::client_ip(&st.auth, req.headers(), peer);
-    match backend(&lib, req, sub, query.as_deref().unwrap_or(""), declared, &user.name, &ip, push).await {
+    match backend(&lib, req, sub, query, declared, &user.name, &ip, push).await {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("Bibliothek (git http-backend): {e:#}");
             text(StatusCode::INTERNAL_SERVER_ERROR, &format!("Git-Fehler: {e}"))
         }
     }
+}
+
+fn too_big(lib: &Library) -> Response {
+    text(StatusCode::PAYLOAD_TOO_LARGE, &format!("Anfrage zu groß (höchstens {} MiB)", lib.body_max / 1024 / 1024))
+}
+
+/// Why git was stopped.
+const KILLED_TIMEOUT: u8 = 1;
+const KILLED_TOO_BIG: u8 = 2;
+
+/// Kills git http-backend and everything it started (its process group).
+fn kill_group(child: &mut tokio::process::Child, pgid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(p) = pgid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) {
+        // SAFETY: plain syscall; the group was created for this child (process_group(0))
+        unsafe {
+            libc::killpg(p, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pgid;
+    let _ = child.start_kill();
 }
 
 /// Runs `git http-backend` for one request (CGI) and turns its output into the response.
@@ -286,9 +496,10 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_CONFIG_PARAMETERS")
+        .envs(isolated())
         .env("GIT_PROJECT_ROOT", root)
         .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("GIT_HTTP_MAX_REQUEST_BUFFER", "100M")
+        .env("GIT_HTTP_MAX_REQUEST_BUFFER", "10M")
         .env("PATH_INFO", format!("/{repo}{sub}"))
         .env("QUERY_STRING", query)
         .env("REQUEST_METHOD", parts.method.as_str())
@@ -306,6 +517,9 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // its own process group: upload-pack/receive-pack die with it
+    #[cfg(unix)]
+    cmd.process_group(0);
     if let Some(ct) = hv(header::CONTENT_TYPE) {
         cmd.env("CONTENT_TYPE", ct);
     }
@@ -330,20 +544,24 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!("git nicht gefunden (Git installieren oder ELAGER_GIT auf das Programm setzen)"),
         Err(e) => bail!("git http-backend konnte nicht gestartet werden: {e}"),
     };
+    let pgid = child.id();
     let (Some(mut stdin), Some(stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        kill_group(&mut child, pgid);
         bail!("git http-backend ohne Ein-/Ausgabe");
     };
+    // why git was killed (0: it was not)
+    let killed = Arc::new(AtomicU8::new(0));
     // request body → stdin, with the size limit
-    let too_big = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let tb = too_big.clone();
+    let body_max = lib.body_max;
+    let (big_tx, big_rx) = tokio::sync::oneshot::channel::<()>();
     let mut body = body.into_data_stream();
     let feeder = tokio::spawn(async move {
         let mut n: u64 = 0;
         while let Some(chunk) = body.next().await {
             let Ok(chunk) = chunk else { return false };
             n += chunk.len() as u64;
-            if n > BODY_MAX {
-                tb.store(true, std::sync::atomic::Ordering::SeqCst);
+            if n > body_max {
+                let _ = big_tx.send(());
                 return false;
             }
             if stdin.write_all(&chunk).await.is_err() {
@@ -353,36 +571,68 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
         let _ = stdin.shutdown().await;
         true
     });
+    let feeder_abort = feeder.abort_handle();
     let errlog = tokio::spawn(async move {
         let mut s = String::new();
         let _ = (&mut stderr).take(64 * 1024).read_to_string(&mut s).await;
         s
     });
-    // the process with its time limit (killed when the limit passes or the body is too big)
+    // The process group with one deadline over everything (headers, body, the
+    // streamed response); killed as well when the body is too big or when the
+    // response is dropped (client gone) and git does not end by itself.
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<bool>();
-    let tb = too_big.clone();
+    let deadline = lib.timeout;
+    let k = killed.clone();
     tokio::spawn(async move {
-        let deadline = tokio::time::sleep(BACKEND_TIMEOUT);
-        tokio::pin!(deadline);
-        let mut tick = tokio::time::interval(Duration::from_millis(200));
+        let sleep = tokio::time::sleep(deadline);
+        tokio::pin!(sleep);
+        let mut big_rx = big_rx;
+        let mut cancel_rx = cancel_rx;
+        let mut big_open = true;
         let ok = loop {
             tokio::select! {
-                s = child.wait() => break s.is_ok_and(|s| s.success()),
-                _ = &mut deadline => {
-                    tracing::warn!("Bibliothek: git http-backend nach {} s abgebrochen", BACKEND_TIMEOUT.as_secs());
-                    let _ = child.kill().await;
+                s = child.wait() => {
+                    let ok = s.is_ok_and(|s| s.success());
+                    if !ok {
+                        // leftovers of a failed http-backend
+                        kill_group(&mut child, pgid);
+                    }
+                    break ok;
+                }
+                _ = &mut sleep => {
+                    tracing::warn!("Bibliothek: git http-backend nach {} s abgebrochen", deadline.as_secs());
+                    k.store(KILLED_TIMEOUT, Ordering::SeqCst);
+                    kill_group(&mut child, pgid);
                     break false;
                 }
-                _ = tick.tick() => {
-                    if tb.load(std::sync::atomic::Ordering::SeqCst) {
-                        let _ = child.kill().await;
+                r = &mut big_rx, if big_open => {
+                    if r.is_ok() {
+                        k.store(KILLED_TOO_BIG, Ordering::SeqCst);
+                        kill_group(&mut child, pgid);
                         break false;
+                    }
+                    // the feeder ended normally
+                    big_open = false;
+                }
+                _ = &mut cancel_rx => {
+                    // response done or client gone: a short grace, then the whole group goes
+                    match tokio::time::timeout(GRACE, child.wait()).await {
+                        Ok(s) => break s.is_ok_and(|s| s.success()),
+                        Err(_) => {
+                            kill_group(&mut child, pgid);
+                            break false;
+                        }
                     }
                 }
             }
         };
+        feeder_abort.abort();
+        let _ = child.wait().await;
         let _ = done_tx.send(ok);
     });
+    // dropping this (end of the response, or the request future dropped) cancels
+    let guard = cancel_tx;
     // CGI headers
     let mut out = tokio::io::BufReader::new(stdout);
     let mut status = StatusCode::OK;
@@ -390,10 +640,13 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
     let mut line = String::new();
     loop {
         line.clear();
-        let n = tokio::time::timeout(BACKEND_TIMEOUT, out.read_line(&mut line)).await.map_err(|_| anyhow::anyhow!("git http-backend antwortet nicht"))??;
+        let n = out.read_line(&mut line).await?;
         if n == 0 {
-            if too_big.load(std::sync::atomic::Ordering::SeqCst) {
-                return Ok(text(StatusCode::PAYLOAD_TOO_LARGE, &format!("Anfrage zu groß (höchstens {} MiB)", BODY_MAX / 1024 / 1024)));
+            let _ = done_rx.await;
+            match killed.load(Ordering::SeqCst) {
+                KILLED_TOO_BIG => return Ok(too_big(lib)),
+                KILLED_TIMEOUT => return Ok(text(StatusCode::GATEWAY_TIMEOUT, "Git hat zu lange gebraucht – abgebrochen")),
+                _ => {}
             }
             let err = errlog.await.unwrap_or_default();
             bail!("git http-backend ohne Antwort: {}", err.trim());
@@ -414,11 +667,25 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
     }
     let mut resp = if push && status == StatusCode::OK && sub == "/git-receive-pack" {
         // a push: the status report is small – read it all, update the checkout, then answer
+        // (http-backend sends its headers before it reads the body, so a too big or too
+        // slow push only shows here)
         let mut rest = Vec::new();
-        out.read_to_end(&mut rest).await?;
+        let _ = out.read_to_end(&mut rest).await;
         let ok = done_rx.await.unwrap_or(false);
         let fed = feeder.await.unwrap_or(false);
+        drop(guard);
         let err = errlog.await.unwrap_or_default();
+        match killed.load(Ordering::SeqCst) {
+            KILLED_TOO_BIG => {
+                tracing::warn!("Bibliothek: Push von {user} ({ip}) zu groß – abgebrochen");
+                return Ok(too_big(lib));
+            }
+            KILLED_TIMEOUT => {
+                tracing::warn!("Bibliothek: Push von {user} ({ip}) dauerte zu lange – abgebrochen");
+                return Ok(text(StatusCode::GATEWAY_TIMEOUT, "Git hat zu lange gebraucht – abgebrochen"));
+            }
+            _ => {}
+        }
         if !err.trim().is_empty() {
             tracing::warn!("Bibliothek: git receive-pack ({user}): {}", err.trim());
         }
@@ -426,7 +693,8 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
             match update_checkout(lib).await {
                 Ok(head) if !head.is_empty() => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen, Arbeitskopie auf {}", &head[..head.len().min(12)]),
                 Ok(_) => tracing::info!("Bibliothek: Push von {user} ({ip}) angenommen"),
-                Err(e) => tracing::warn!("Bibliothek: Push von {user} angenommen, Arbeitskopie nicht aktualisiert: {e:#}"),
+                // logged as error by refresh, visible in library_status
+                Err(_) => {}
             }
         }
         Response::new(Body::from(rest))
@@ -439,7 +707,12 @@ async fn backend(lib: &Library, req: Request, sub: &str, query: &str, declared: 
                 tracing::debug!("Bibliothek: git http-backend: {}", err.trim());
             }
         });
-        Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(out)))
+        // the stream owns the guard: dropping the response stops git
+        let stream = tokio_util::io::ReaderStream::new(out).map(move |chunk| {
+            let _ = &guard;
+            chunk
+        });
+        Response::new(Body::from_stream(stream))
     };
     *resp.status_mut() = status;
     let h = resp.headers_mut();

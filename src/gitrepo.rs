@@ -91,6 +91,11 @@ pub(crate) const NO_HOOKS: &str = "/dev/null";
 pub(crate) const NO_HOOKS: &str = "NUL";
 
 pub(crate) async fn run_t(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
+    run_env(dir, args, identity, timeout, &[]).await
+}
+
+/// [`run_t`] with extra environment variables.
+pub(crate) async fn run_env(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration, env: &[(&str, &std::ffi::OsStr)]) -> Result<Out> {
     let mut cmd = tokio::process::Command::new(program());
     cmd.arg("-C")
         .arg(dir)
@@ -111,6 +116,9 @@ pub(crate) async fn run_t(dir: &Path, args: &[&str], identity: Option<&(String, 
         .env_remove("GIT_WORK_TREE")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;

@@ -826,6 +826,8 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "project_zip_reason": st.files.project_root_error,
         // clone URL of the users' own KiCad libraries (server mode, else null)
         "library_git_url": st.files.library.as_ref().map(|_| library_git_url(&st, &headers)),
+        // state of the server checkout (ok / behind with the last error), for logged-in callers
+        "library_status": st.files.library.as_ref().filter(|_| !matches!(access, Access::Open)).map(|l| l.status()),
         // ElageR runs on this machine: desktop actions (open in KiCad) make sense
         "local": st.loopback_only,
         // the read key (photo URLs for the AI) only for token clients: a session
@@ -835,12 +837,12 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
     })))
 }
 
-/// Address of the library repository as the client reached ElageR (behind a
-/// proxy its forwarded host and scheme); only the path without a Host header.
+/// Address of the library repository as the client reached ElageR (its Host;
+/// behind the proxy the scheme it reports); only the path without a Host header.
 fn library_git_url(st: &AppState, headers: &HeaderMap) -> String {
     let get = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(|v| v.split(',').next().unwrap_or("").trim().to_string()).filter(|v| !v.is_empty());
     let proxied = st.auth.behind_proxy;
-    let host = proxied.then(|| get("x-forwarded-host")).flatten().or_else(|| get("host"));
+    let host = get("host");
     let https = st.auth.tls || (proxied && get("x-forwarded-proto").is_some_and(|p| p.eq_ignore_ascii_case("https")));
     let ok_host = host.filter(|h| h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')));
     match ok_host {

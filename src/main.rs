@@ -192,6 +192,25 @@ const DEFAULT_BIND: &str = "127.0.0.1:8484";
 /// Requests count as local (no token needed, server tools allowed, loopback Host
 /// required) only on a loopback address without a reverse proxy in front: behind
 /// nginx every request arrives from 127.0.0.1 but comes from the network.
+/// Folders the library folder must never hold: HOME, the folders of the
+/// settings files and of an SQLite database.
+fn protected_dirs(elager_ini: &std::path::Path, elela_ini: Option<&str>, db_url: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(h) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        out.push(PathBuf::from(h));
+    }
+    out.extend(elager_ini.parent().map(PathBuf::from));
+    out.extend(elela_ini.and_then(|p| std::path::Path::new(p).parent().map(PathBuf::from)));
+    if let Some(rest) = db_url.strip_prefix("sqlite:") {
+        let file = rest.trim_start_matches("//").split('?').next().unwrap_or("");
+        if !file.is_empty() && file != ":memory:" {
+            out.extend(std::path::Path::new(file).parent().map(PathBuf::from));
+        }
+    }
+    out.retain(|p| !p.as_os_str().is_empty());
+    out
+}
+
 fn local_only(bind: SocketAddr, behind_proxy: bool) -> bool {
     bind.ip().is_loopback() && !behind_proxy
 }
@@ -548,14 +567,25 @@ async fn run(mut cli: Cli) -> Result<()> {
             // the library repository: server mode only (network or behind a proxy)
             let mut files = files;
             match (&cli.library, loopback_only) {
-                (Some(d), false) => match library::setup(d).await {
-                    Ok(lib) => {
-                        tracing::info!("Bibliothek: {} unter /git/library.git (Repository {})", lib.checkout.display(), lib.bare.display());
-                        library::set_checkout_dir(&lib.checkout);
-                        files.library = Some(lib);
+                (Some(d), false) => {
+                    let forbidden = library::Forbidden {
+                        doc_roots: files.roots.clone(),
+                        project_root: files.project_root.clone(),
+                        dav_writable: files.dav_writable.clone(),
+                        protected: protected_dirs(&elager_ini.path, ini_path.as_deref(), &db.display_url),
+                    };
+                    match library::check_location(d, &forbidden) {
+                        Err(e) => tracing::error!("{e} – Git-Ablage der Bibliothek ausgeschaltet"),
+                        Ok(()) => match library::setup(d).await {
+                            Ok(lib) => {
+                                tracing::info!("Bibliothek: {} unter /git/library.git (Repository {})", lib.checkout.display(), lib.bare.display());
+                                library::set_checkout_dir(&lib.checkout);
+                                files.library = Some(lib);
+                            }
+                            Err(e) => tracing::error!("Bibliothek {} nicht eingerichtet: {e:#}", d.display()),
+                        },
                     }
-                    Err(e) => tracing::warn!("Bibliothek {} nicht eingerichtet: {e:#}", d.display()),
-                },
+                }
                 (Some(d), true) => tracing::info!("Bibliothek {}: Git-Ablage nur im Serverbetrieb (Netzwerk oder hinter Proxy)", d.display()),
                 (None, _) => {}
             }
