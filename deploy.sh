@@ -121,6 +121,8 @@ umask 022
 install_desktop() {
     local root=$1 sudo=${2:-}
     $sudo install -Dm644 packaging/linux/elager.desktop "$root/usr/share/applications/elager.desktop"
+    # handler of elager:// links (elager open-url, "In KiCad öffnen" from a server)
+    $sudo install -Dm644 packaging/linux/elager-url.desktop "$root/usr/share/applications/elager-url.desktop"
     $sudo install -Dm644 packaging/linux/elager.svg "$root/usr/share/icons/hicolor/scalable/apps/elager.svg"
     $sudo install -Dm644 packaging/linux/elager.service "$root/usr/lib/systemd/user/elager.service"
 }
@@ -182,7 +184,7 @@ if [[ $build -eq 1 ]]; then
     fi
     # Desktop launcher, icon and systemd user service.
     install -d -m755 "$work/$tarname/linux"
-    install -m644 packaging/linux/elager.desktop packaging/linux/elager.svg packaging/linux/elager.service "$work/$tarname/linux/"
+    install -m644 packaging/linux/elager.desktop packaging/linux/elager-url.desktop packaging/linux/elager.svg packaging/linux/elager.service "$work/$tarname/linux/"
     # server: system service, system user, nginx site, example elager.ini
     install -m644 packaging/linux/elager-server.service packaging/linux/elager.sysusers packaging/linux/nginx-elager.conf packaging/linux/elager-server.ini packaging/linux/sudoers-elager "$work/$tarname/linux/"
     install -m755 packaging/linux/elager-install-deb "$work/$tarname/linux/"

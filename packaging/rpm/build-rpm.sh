@@ -94,6 +94,10 @@ if command -v systemd-sysusers >/dev/null 2>&1; then
     systemd-sysusers elager.conf >/dev/null 2>&1 || true
 fi
 install -d -m 0755 -o root -g root /etc/elager
+# elager:// links (elager-url.desktop)
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     if [ "\$1" -ge 2 ]; then
@@ -121,6 +125,9 @@ exit 0
 %postun
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
 fi
 exit 0
 

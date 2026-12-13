@@ -894,3 +894,26 @@ async fn folder_lock_session_needs_origin() {
     let r = call(addr, "DELETE", &url, &[("cookie", cookie), ("origin", format!("http://{addr}"))], b"").await;
     assert_eq!((r.status, json(&r)["released"].as_bool()), (200, Some(true)), "{}", r.text());
 }
+
+/// `/api/files/dav` names the project file for the link helper (`elager://kicad?url=…`).
+#[tokio::test]
+async fn files_dav_names_the_project_file() {
+    let f = fixture().await;
+    let dir = f.root.join("Mein Netzteil");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Netzteil.kicad_sch"), "(kicad_sch)").unwrap();
+    std::fs::write(dir.join("Netzteil.kicad_pro"), "{}").unwrap();
+    std::fs::write(dir.join("~Netzteil.kicad_pro.lck"), "").unwrap();
+    let addr = serve(state(f.db.clone(), f.files.clone(), true)).await;
+    let q = |p: &Path| format!("/api/files/dav?path={}", url::form_urlencoded::byte_serialize(p.to_string_lossy().as_bytes()).collect::<String>());
+    let r = call(addr, "GET", &q(&dir), &[], b"").await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(json(&r)["path"], "/dav/proj/Mein%20Netzteil/");
+    assert_eq!(json(&r)["project"], "/dav/proj/Mein%20Netzteil/Netzteil.kicad_pro");
+    // a folder without KiCad project
+    let r = call(addr, "GET", &q(&f.root.join("board")), &[], b"").await;
+    assert_eq!((json(&r)["path"].as_str(), json(&r)["project"].as_str()), (Some("/dav/proj/board/"), None));
+    // outside the shared folders: nothing
+    let r = call(addr, "GET", &q(&f.outside), &[], b"").await;
+    assert!(json(&r)["path"].is_null() && json(&r)["project"].is_null(), "{}", r.text());
+}

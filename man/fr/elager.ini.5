@@ -266,6 +266,21 @@ fait correspondre le paramètre substituable du répertoire des projets d'EleLa
 lorsque ce répertoire n'est pas défini dans EleLa.
 Ligne de commande\~:
 .BR \-\-path\-map .
+.SS [KiCad]
+.TP
+.BR Server " (liste de noms d'hôte ; par défaut : vide)"
+Uniquement sur le poste de travail, pour l'assistant de liens
+.RB ( "elager open\-url" ) :
+serveurs ElageR, séparés par
+.BR ; ,
+dont le bouton « Ouvrir dans KiCad » peut lancer KiCad sur cet ordinateur, sous la forme
+.I hôte
+ou
+.IR hôte : port ,
+p.\~ex.
+.BR elager.example.org .
+Les liens de tout autre hôte sont refusés.
+Vide : aucun serveur.
 .SS Interfaces avec les distributeurs
 Ces sections contiennent les identifiants des interfaces prévues avec les
 distributeurs (prix, stocks et références directement chez le distributeur\~;
