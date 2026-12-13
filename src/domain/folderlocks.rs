@@ -69,7 +69,7 @@ pub fn keys(fa: &FileAccess, real: &Path) -> Vec<PathBuf> {
 /// A KiCad lock file: `~<name>.lck` (KiCad's `LOCKFILE`: prefix `~`, the file's
 /// full name, extension `lck`).
 pub fn is_lock_file(name: &str) -> bool {
-    name.len() > 5 && name.starts_with('~') && name.get(name.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(".lck"))
+    crate::gitpaths::is_lock_file(name)
 }
 
 /// Most entries [`lock_files`] looks at (a project folder is far smaller).

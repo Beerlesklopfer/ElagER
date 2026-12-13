@@ -192,8 +192,11 @@
   // unsaved header edits go into the dialog, so its save includes them (and the header is clean after)
   function editProject() { projId = sel; projValues = { ...d.projekt, ...headChanges }; projOpen = true; }
   // KiCad opens on the machine ElageR runs on when that is this one (loopback). From a
-  // server, the link helper on this computer opens the project file over WebDAV
-  // (elager://kicad?url=…, `elager open-url`).
+  // server, the link helper on this computer (`elager-cli open-url`) opens it: with
+  // project repositories (project_git) the link carries the project ID and elager-cli
+  // locks the project, checks it out with git and pushes it after KiCad; the url
+  // parameter stays for older clients, which open the file over WebDAV
+  // (elager://kicad?url=…&project=<id>).
   async function openKicad() {
     if (!app.info?.local) return openKicadLink();
     try { const r = await api.post('/open-kicad', { path: viewPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
@@ -202,7 +205,9 @@
   // itself hands the link over (browsers want a user gesture for other schemes)
   let kicadDav = $state(null);
   let kicadLinkOpen = $state(false);
-  const kicadLinkHref = (url) => `elager://kicad?url=${encodeURIComponent(url)}`;
+  // the repository is the original project's (older version rows have none)
+  const gitProject = $derived(app.info?.project_git && d?.projekt ? (d.projekt.id_id_version ?? d.projekt.id ?? sel) : null);
+  const kicadLinkHref = (url) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}` : ''}`;
   $effect(() => {
     const p = viewPath;
     kicadDav = null;

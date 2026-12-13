@@ -9,17 +9,22 @@
 //!   (`server status|reload|unlock`) over its API;
 //! - **daemon** (`elager-cli daemon`, run by the systemd user unit
 //!   `elager-cli.service`): one per user and workstation, keeps the session
-//!   renewed and answers the client on a local socket; the place where the
-//!   library and project sync of a later version hooks in ([`daemon::hooks`]).
+//!   renewed, answers the client on a local socket, keeps the library clone in
+//!   sync ([`libsync`]) and runs "In KiCad öffnen" with a git checkout of the
+//!   project ([`projsync`]).
 //!
 //! It has no database and reads no database configuration: everything goes
-//! through the server's HTTP API. Modules shared with the server (`httpc`,
-//! `linkhelper`, `kicadprog`, `prompt`, `buildinfo`) are included from `src/`
-//! as files; none of them touches the database.
+//! through the server's HTTP API (git over its smart-HTTP endpoints). Modules
+//! shared with the server (`httpc`, `linkhelper`, `kicadprog`, `gitpaths`,
+//! `prompt`, `buildinfo`) are included from `src/` as files; none of them
+//! touches the database.
 
 #[allow(dead_code)]
 #[path = "../../buildinfo.rs"]
 mod buildinfo;
+#[allow(dead_code)]
+#[path = "../../gitpaths.rs"]
+mod gitpaths;
 #[allow(dead_code)]
 #[path = "../../httpc.rs"]
 mod httpc;
@@ -39,8 +44,11 @@ mod tls;
 mod client;
 mod commands;
 mod daemon;
+mod gitc;
 mod ipc;
+mod libsync;
 mod paths;
+mod projsync;
 mod store;
 
 use clap::{Parser, Subcommand};
@@ -78,10 +86,21 @@ pub enum Cmd {
     /// Den Daemon im Vordergrund starten (das macht die Benutzer-Unit elager-cli.service).
     Daemon,
     /// Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop
-    /// für Links aus dem Browser aufgerufen.
+    /// für Links aus dem Browser aufgerufen. Mit project=<ID> sperrt der Daemon das
+    /// Projekt, holt es per Git und lädt es nach KiCad wieder hoch.
     OpenUrl {
-        /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
+        /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…&project=12
         url: String,
+    },
+    /// Die eigenen KiCad-Bibliotheken (Git-Klon, vom Daemon nach dem Speichern abgeglichen).
+    Library {
+        #[command(subcommand)]
+        cmd: LibraryCmd,
+    },
+    /// Projektkopien, die nach KiCad nicht hochgeladen werden konnten.
+    Projects {
+        #[command(subcommand)]
+        cmd: ProjectsCmd,
     },
     /// Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
     Server {
@@ -104,6 +123,41 @@ pub enum ServerCmd {
         /// Auch eine Sperre aufheben, die an einem anderen Arbeitsplatz genommen wurde.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LibraryCmd {
+    /// Die Bibliothek des Servers in den Ordner klonen ([Bibliothek] Ordner, Standard
+    /// ~/.local/share/elager-cli/library); macht der Daemon auch von selbst.
+    Clone,
+    /// Ordner, Stand gegenüber dem Server, Änderungen, Konflikt.
+    Status,
+    /// Jetzt abgleichen: committen, holen, hochladen; hebt nach gelöstem Konflikt den Stopp auf.
+    Sync,
+    /// Einen vorhandenen Bibliotheksordner in den Klon kopieren und hochladen.
+    Import {
+        /// Der Ordner mit den Bibliotheken (Symbole, Footprints, 3D-Modelle).
+        ordner: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProjectsCmd {
+    /// Projektkopien dieses Arbeitsplatzes mit Zustand (offen, nicht hochgeladen, Fehler).
+    Status,
+    /// Eine Kopie jetzt hochladen, Sperre freigeben und Kopie löschen.
+    Push {
+        /// Projekt-ID
+        id: i64,
+    },
+    /// Eine Kopie verwerfen: Sperre freigeben und Kopie samt nicht hochgeladener Änderungen löschen.
+    Discard {
+        /// Projekt-ID
+        id: i64,
+        /// Ohne Rückfrage.
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 
@@ -184,6 +238,9 @@ mod tests {
         assert!(matches!(parse(&["server", "reload"]).unwrap().cmd, Cmd::Server { cmd: ServerCmd::Reload }));
         assert!(matches!(parse(&["status"]).unwrap().cmd, Cmd::Status));
         assert!(matches!(parse(&["open-url", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { .. }));
+        assert!(matches!(parse(&["library", "import", "/x"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Import { .. } }));
+        assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
+        assert!(parse(&["projects", "push", "x"]).is_err());
         // wrong calls: clap's exit code 2
         for bad in [&["server"][..], &["server", "unlock"], &["login", "extra"], &["gibtsnicht"]] {
             let e = parse(bad).unwrap_err();

@@ -34,6 +34,28 @@ elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, a
 .IR id\-projeto | caminho
 .RB [ \-\-force ]
 .YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library
+.BR clone " | " status " | " sync
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B library import
+.I pasta
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B projects
+.BR status " | " push
+.I id
+.RB "| " discard
+.I id
+.RB [ \-\-yes ]
+.YS
 .SH DESCRIÇÃO
 .B elager-cli
 é o programa ElageR de um posto de trabalho (pacote
@@ -62,6 +84,11 @@ iniciado pela unidade de utilizador do systemd
 .IR elager\-cli.service )
 corre uma vez por utilizador e posto, renova a sessão enquanto o servidor o
 permitir e responde ao cliente num socket local.
+.PP
+Com uma sessão válida, o serviço também mantém sincronizadas as bibliotecas
+KiCad próprias num clone git local e executa \(lqAbrir no KiCad\(rq com uma
+cópia git do projeto (bloqueio, KiCad, commit, envio, libertação); ver
+.BR "BIBLIOTECA E PROJETOS" .
 .SH COMANDOS
 .TP
 .B login
@@ -121,7 +148,15 @@ ou
 Monta
 .B /dav/
 do servidor com gvfs e inicia o KiCad local com o ficheiro montado.
-Não precisa de sessão nem do serviço.
+Uma ligação sem
+.B project=
+não precisa de sessão nem do serviço.
+Com
+.BI project= id
+(servidores com repositórios de projetos) é o serviço que abre o projeto a
+partir de uma cópia git, ver
+.BR "BIBLIOTECA E PROJETOS" ;
+se o serviço não estiver a correr, é iniciado em segundo plano.
 .TP
 .B server status
 Estado do servidor: versão, tempo em funcionamento, base de dados, sessões,
@@ -149,6 +184,99 @@ o de outro utilizador com o direito
 .BR Benutzer .
 Um bloqueio feito noutro posto mantém-se, exceto com
 .BR \-\-force .
+.TP
+.B library clone
+Clonar a biblioteca do servidor para
+.B [Bibliothek] Ordner
+(por omissão
+.IR ~/.local/share/elager\-cli/library );
+o serviço fá-lo sozinho se a pasta faltar ou estiver vazia.
+.TP
+.B library status
+Pasta, estado face ao servidor, alterações sem commit, conflito (código 1
+enquanto um conflito parar a sincronização, com instruções).
+.TP
+.B library sync
+Sincronizar agora: commit, obter, rebase, enviar.
+Depois de um conflito resolvido à mão, envia e levanta a paragem.
+.TP
+.BI "library import " pasta
+Copiar uma pasta de biblioteca existente para o clone (sem ficheiros ocultos,
+de bloqueio, de cópia de segurança ou de configuração) e enviá-la.
+Se um ficheiro já existir com outro conteúdo, nada é copiado.
+.TP
+.B projects status
+Cópias de projetos deste posto (KiCad aberto, ainda não enviada, erro).
+.TP
+.BI "projects push " id
+Enviar a cópia do projeto
+.IR id ,
+libertar o bloqueio e apagar a cópia.
+.TP
+.BI "projects discard " id
+Libertar o bloqueio e apagar a cópia com todas as alterações não enviadas;
+pergunta antes (sem terminal só com
+.BR \-\-yes ).
+Ambos recusam enquanto o KiCad tiver o projeto aberto.
+.SH BIBLIOTECA E PROJETOS
+O git é o
+.BR git (1)
+do sistema; autentica-se com a sessão, nunca com uma palavra-passe.
+O segredo chega apenas ao processo git, pelo seu ambiente
+.RB ( GIT_CONFIG_COUNT ,
+.BR GIT_CONFIG_KEY_ \fIn\fR,
+.BR GIT_CONFIG_VALUE_ \fIn\fR
+definem
+.B http.<servidor>/.extraHeader
+com o cabeçalho Bearer e
+.BR "X\-ElageR\-Workstation" ),
+nunca nos argumentos nem num ficheiro; ajudantes de credenciais e perguntas
+estão desligados.
+Ficheiros de bloqueio, cópias de segurança, ocultos e de configuração nunca
+entram num commit.
+.PP
+.B Biblioteca:
+o serviço olha para o clone de poucos em poucos segundos; após uma alteração
+e
+.B Ruhezeit
+segundos de calma faz commit (autor: o utilizador ElageR,
+.IR utilizador@posto ),
+obtém, faz rebase dos seus commits sobre os do servidor e envia; obtém a cada
+.B Abgleich
+segundos.
+Se as alterações do servidor não encaixarem, o rebase é cancelado, os
+ficheiros ficam como foram gravados, a sincronização para e o utilizador é
+avisado (notificação,
+.BR status ,
+.BR "library status" ).
+Resolver com
+.B git rebase origin/main
+no clone (sem rede) e depois
+.BR "elager\-cli library sync" .
+Quando o elager-cli inicia o KiCad, define
+.B ELAGER_LIB
+com o clone; para um KiCad iniciado de outra forma, definir a variável de
+caminho
+.B ELAGER_LIB
+no KiCad (Preferências \(-> Configurar caminhos).
+.PP
+.B Projetos:
+para
+.BI elager://kicad?url= URL &project= id
+o serviço toma o bloqueio do projeto (se outra pessoa o tiver: recusa com
+titular, posto e hora), clona ou obtém para
+.IR ~/.cache/elager\-cli/projects/<servidor>/<id> ,
+inicia o KiCad com o ficheiro do projeto e
+.BR ELAGER_LIB ,
+renova o bloqueio enquanto o KiCad corre e, quando o KiCad termina, faz
+commit, envia, liberta o bloqueio e apaga a cópia.
+O KiCad conta como aberto enquanto um processo do utilizador tiver a cópia na
+sua linha de comandos ou nos ficheiros abertos, ou houver um ficheiro de
+bloqueio do KiCad na cópia enquanto corre um processo KiCad.
+Se o envio falhar, cópia e bloqueio ficam; o serviço tenta de novo a cada
+.B Wiederholen
+segundos, ao iniciar e após um início de sessão, ver
+.BR projects .
 .SH OPÇÕES
 .TP
 .BI \-\-server " URL"
@@ -178,6 +306,13 @@ Programa KiCad para
 .TP
 .BR XDG_CONFIG_HOME ", " XDG_RUNTIME_DIR ", " XDG_STATE_HOME
 Pastas, ver
+.BR FICHEIROS .
+.TP
+.B ELAGER_LIB
+Definida pelo elager-cli para o KiCad que inicia: o clone da biblioteca.
+.TP
+.BR XDG_DATA_HOME ", " XDG_CACHE_HOME
+Clone da biblioteca e cópias de projetos, ver
 .BR FICHEIROS .
 .SH FICHEIROS
 .TP
@@ -236,6 +371,34 @@ ou
 .I /usr/share/applications/elager\-cli\-url.desktop
 Gestor das ligações
 .BR elager:// .
+.TP
+.I ~/.config/elager\-cli/elager\-cli.ini
+além disso (segundos):
+.B [Bibliothek] Ordner
+(clone),
+.B Automatisch
+(ja/nein, por omissão ja),
+.B Ruhezeit
+(5),
+.B Abgleich
+(180);
+.B [Projekte] Erneuern
+(renovar bloqueio, 120),
+.B Wiederholen
+(nova tentativa, 300),
+.B Nachlauf
+(15: após um fim rápido do programa iniciado, vigiar o KiCad durante esse tempo).
+.TP
+.I ~/.local/share/elager\-cli/library
+Clone da biblioteca (por omissão).
+.TP
+.I ~/.cache/elager\-cli/projects/
+Cópias de projetos enquanto o KiCad corre e até serem enviadas (duradouras,
+nunca em
+.IR /tmp ).
+.TP
+.I ~/.local/state/elager\-cli/library\-conflict.txt
+Sincronização da biblioteca parada por um conflito.
 .SH ESTADO DE SAÍDA
 .TP
 .B 0
@@ -264,6 +427,8 @@ elager\-cli login \-\-server https://elager.example.org \-\-user lea
 elager\-cli status
 elager\-cli server unlock 42 \-\-force
 elager\-cli logout
+elager\-cli library status
+elager\-cli projects push 42
 .EE
 .SH VEJA TAMBÉM
 .BR elager (1),

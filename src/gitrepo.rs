@@ -441,30 +441,14 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
     Ok(o.stdout)
 }
 
-/// A file of the repository ElageR does not hand out: hidden components
-/// (`.ssh/…`, `.env`; `.gitignore`/`.gitattributes` excepted) and sensitive names.
+/// A file of the repository ElageR does not hand out ([`crate::gitpaths::withheld`]).
 fn withheld(path: &str) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    parts.iter().any(|c| c.starts_with('.') && !matches!(*c, ".gitignore" | ".gitattributes"))
-        || parts.iter().any(|n| crate::files::sensitive_name(n))
+    crate::gitpaths::withheld(path)
 }
 
-/// A path of a folder ElageR never commits when it imports the folder (library,
-/// project folder), whatever its `.gitignore` says: everything [`withheld`],
-/// KiCad lock files (`~<file>.lck`, `*.lck`), backups (`*-backups`, folder or file) and
-/// backup/temp files (`*~`, `~*`, `*.bak`, `_autosave-*`).
+/// A path never committed on import ([`crate::gitpaths::withheld_import`]).
 pub(crate) fn withheld_import(path: &str) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    let name = parts.last().copied().unwrap_or("");
-    let lower = name.to_lowercase();
-    withheld(path)
-        || parts.iter().any(|d| d.to_lowercase().ends_with("-backups"))
-        || crate::domain::folderlocks::is_lock_file(name)
-        || lower.ends_with(".lck")
-        || name.starts_with('~')
-        || name.ends_with('~')
-        || lower.ends_with(".bak")
-        || name.starts_with("_autosave-")
+    crate::gitpaths::withheld_import(path)
 }
 
 /// Takes the [`withheld_import`] paths out of the index of `dir` again after

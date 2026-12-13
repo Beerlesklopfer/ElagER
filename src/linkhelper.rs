@@ -8,7 +8,9 @@
 //! strictly (any web page can produce such a link), mounts the server's `/dav/` with
 //! gvfs and starts the local KiCad with the file from the mount.
 //!
-//! Rules for a link: scheme `elager`, action `kicad`, exactly one parameter `url`;
+//! Rules for a link: scheme `elager`, action `kicad`, the parameter `url` and
+//! optionally `project=<ID>` (servers from PR C on: elager-cli then opens a git
+//! checkout of the project instead of the WebDAV mount, [`KicadLink::project`]);
 //! the inner URL is `https`, its host is allowed on this workstation (`[KiCad] Server`
 //! of the elager-cli.ini, the server logged in to), its path lies below `/dav/` without dot segments, encoded slashes,
 //! dots or percent signs, and names a `.kicad_pro`, `.kicad_sch` or `.kicad_pcb`.
@@ -42,6 +44,8 @@ pub struct KicadLink {
     pub path: String,
     /// Decoded path segments: `dav`, the shared folder, subfolders, the file.
     pub segments: Vec<String>,
+    /// Project ID of `project=` (a plain positive number), when the link names one.
+    pub project: Option<i64>,
 }
 
 impl KicadLink {
@@ -90,11 +94,22 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
         bail!("Unbekannte Aktion: nur elager://kicad?url=… wird unterstützt");
     }
     let pairs: Vec<(String, String)> = outer.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    let inner = match pairs.as_slice() {
-        [(k, v)] if k == "url" => v.clone(),
-        _ => bail!("Der Link braucht genau einen Parameter url=…"),
+    let (inner, project) = match pairs.as_slice() {
+        [(k, v)] if k == "url" => (v.clone(), None),
+        [(k, v), (p, id)] | [(p, id), (k, v)] if k == "url" && p == "project" => (v.clone(), Some(parse_project(id)?)),
+        _ => bail!("Der Link braucht genau einen Parameter url=… (und höchstens project=…)"),
     };
-    parse_inner(&inner)
+    let mut l = parse_inner(&inner)?;
+    l.project = project;
+    Ok(l)
+}
+
+/// `project=`: a plain positive decimal number (no sign, no leading zero).
+fn parse_project(raw: &str) -> Result<i64> {
+    if raw.is_empty() || raw.len() > 18 || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("Der Parameter project=… muss eine Projekt-ID (Zahl) sein");
+    }
+    raw.parse::<i64>().ok().filter(|i| *i > 0).ok_or_else(|| anyhow!("Der Parameter project=… muss eine Projekt-ID (Zahl) sein"))
 }
 
 /// Invisible format characters (Unicode category Cf: zero-width, bidi overrides, BOM …)
@@ -174,7 +189,7 @@ fn parse_inner(raw: &str) -> Result<KicadLink> {
     if !ext_ok {
         bail!("Nur .kicad_pro-, .kicad_sch- und .kicad_pcb-Dateien werden geöffnet");
     }
-    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments })
+    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments, project: None })
 }
 
 /// One entry of `[KiCad] Server`: `host`, `host:port`, also written as `https://host/`.
@@ -521,7 +536,7 @@ pub fn escape_markup(s: &str) -> String {
 }
 
 /// Desktop notification (Linux/BSD, best effort). Errors reach stderr through `main` as well.
-fn notify(title: &str, body: &str, critical: bool) {
+pub fn notify(title: &str, body: &str, critical: bool) {
     if cfg!(any(windows, target_os = "macos")) {
         return;
     }
@@ -596,6 +611,12 @@ mod tests {
             format!("elager://kicad?url={enc}&url={enc}"),
             format!("elager://kicad?url={enc}&arg=--help"),
             format!("elager://kicad?file={enc}"),
+            format!("elager://kicad?url={enc}&project=0"),
+            format!("elager://kicad?url={enc}&project=012"),
+            format!("elager://kicad?url={enc}&project=-1"),
+            format!("elager://kicad?url={enc}&project=1a"),
+            format!("elager://kicad?url={enc}&project=1&project=2"),
+            format!("elager://kicad?project=3"),
             "elager://kicad".to_string(),
             "elager://kicad?url=".to_string(),
             "kein link".to_string(),
@@ -603,6 +624,10 @@ mod tests {
             assert!(parse_link(&bad).is_err(), "{bad}");
         }
         assert!(err(&format!("elager://kicad?url={enc} x")).contains("Leer"));
+        // the project ID of newer servers, in either order
+        assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=12")).unwrap().project, Some(12));
+        assert_eq!(parse_link(&format!("elager://kicad?project=7&url={enc}")).unwrap().project, Some(7));
+        assert_eq!(parse_link(&format!("elager://kicad?url={enc}")).unwrap().project, None);
         assert!(err(&"x".repeat(MAX_LEN + 1)).contains("zu lang"));
     }
 

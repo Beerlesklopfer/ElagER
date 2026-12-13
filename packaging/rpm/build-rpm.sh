@@ -81,7 +81,7 @@ den Server (Status, Konfiguration neu laden, Sperren aufheben). Ohne Datenbank."
     # no Obsoletes/Conflicts: the former single package elager shipped
     # elager-url.desktop and elager.svg, elager-cli ships elager-cli-url.desktop
     # and elager-cli.svg, so both install side by side in any order
-    extra=""
+    extra="Recommends:     git"
     posttrans='exit 0'
     post='# $1: 1 = first installation, 2 or more = upgrade
 if command -v update-desktop-database >/dev/null 2>&1; then
