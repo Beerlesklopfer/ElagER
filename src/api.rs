@@ -1765,20 +1765,31 @@ struct StoredQ {
 
 /// WebDAV address (`/dav/<root>/<rel>/`) of a project folder or file given in EleLa's
 /// form; `path: null` when it is not inside a document root. `writable`: below a
-/// folder of `[Dateien] DavSchreibbar`.
+/// folder of `[Dateien] DavSchreibbar`. `project`: WebDAV address of the KiCad project
+/// file in it (`.kicad_pro`, else a lone schematic or board), for the link helper
+/// (`elager://kicad?url=…`); null when there is none.
 async fn files_dav(State(st): State<Shared>, Query(q): Query<StoredQ>) -> R<J> {
     if !st.files.enabled() {
-        return Ok(Json(json!({ "path": null, "writable": false })));
+        return Ok(Json(json!({ "path": null, "writable": false, "project": null })));
     }
     let local = resolve_blocking(&st, &q.path).await?;
     let fa = st.files.clone();
-    let (loc, writable) = tokio::task::spawn_blocking(move || match local {
-        Some(p) => (crate::dav::location(&fa, &p), crate::dav::writable(&fa, &p)),
-        None => (None, false),
+    let (loc, writable, project) = tokio::task::spawn_blocking(move || match local {
+        Some(p) => {
+            let loc = crate::dav::location(&fa, &p);
+            let project = loc
+                .as_ref()
+                .and_then(|_| crate::domain::kicad::project_file(&p))
+                .and_then(|f| std::fs::canonicalize(f).ok())
+                .filter(|f| fa.allowed(f))
+                .and_then(|f| crate::dav::location(&fa, &f));
+            (loc, crate::dav::writable(&fa, &p), project)
+        }
+        None => (None, false, None),
     })
     .await
     .map_err(anyhow::Error::from)?;
-    Ok(Json(json!({ "path": loc, "writable": writable })))
+    Ok(Json(json!({ "path": loc, "writable": writable, "project": project })))
 }
 
 /// EleLa form of a path chosen on the server (`($H)\…`, `\\PDC\…`), for the database.

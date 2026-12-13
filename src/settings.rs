@@ -450,6 +450,8 @@ pub const ELAGER: &[Param] = &[
     pe("Dateien", "Handbuch", DIR, ""),
     pe("Dateien", "ProjektRoot", DIR, ""),
     pe("Dateien", "DavSchreibbar", Kind::Dirs, ""),
+    // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
+    pe("KiCad", "Server", TEXT, ""),
     pe("Mouser", "ApiKey", SECRET, ""),
     pe("DigiKey", "ClientId", TEXT, ""),
     pe("DigiKey", "ClientSecret", SECRET, ""),
@@ -550,6 +552,13 @@ fn validate(p: &Param, v: &str) -> Result<()> {
     }
     if p.section == "Server" && p.key == "Bind" {
         v.parse::<std::net::SocketAddr>().map_err(|_| anyhow::anyhow!("Bind: „{v}“ ist keine Adresse wie 127.0.0.1:8484"))?;
+    }
+    if p.section == crate::linkhelper::ALLOW_SECTION && p.key == crate::linkhelper::ALLOW_KEY {
+        for h in v.split(';').map(str::trim).filter(|h| !h.is_empty()) {
+            if crate::linkhelper::allow_entry(h).is_none() {
+                bail!("Server: „{h}“ ist kein Servername wie elager.example.org oder elager.example.org:8443");
+            }
+        }
     }
     if p.section == "Dateien" && p.key == "PathMap" {
         for m in v.split(';').filter(|m| !m.trim().is_empty()) {
@@ -1139,6 +1148,10 @@ mod tests {
         assert!(validate(&port, "5432").is_ok());
         assert!(validate(&port, "70000").is_err());
         assert!(validate(&find_param(ELAGER, "Server", "Bind").unwrap(), "localhost").is_err());
+        let kicad = find_param(ELAGER, "KiCad", "Server").unwrap();
+        assert!(validate(&kicad, "elager.example.org; elager2.lan:8443;").is_ok());
+        assert!(validate(&kicad, "elager.example.org/dav").is_err());
+        assert!(validate(&kicad, "a b").is_err());
         assert!(validate(&find_param(ELELA, "Programm", "Version").unwrap(), "1").is_err());
     }
 

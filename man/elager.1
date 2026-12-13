@@ -46,6 +46,11 @@ elager \- electronics inventory server compatible with EleLa, with web GUI, REST
 .B user list
 .YS
 .SY elager
+.RI [ options ]
+.B open\-url
+.I link
+.YS
+.SY elager
 .BR \-h " | " \-\-help " | " \-V " | " \-\-version
 .YS
 .SH DESCRIPTION
@@ -188,6 +193,31 @@ at it.
 .B status
 List the running ElageR instances of this user with PID, address, mode,
 database, state and IPC endpoint.
+.TP
+.BI "open\-url " link
+Link helper for
+.B elager://
+links on the workstation, called by the desktop (\fIelager\-url.desktop\fP) when the button
+\(lqOpen in KiCad\(rq of an ElageR server is clicked.
+Accepts only
+.BI elager://kicad?url= https\-URL
+whose host is listed in
+.B [KiCad] Server
+of the local ElageR.ini, whose path lies below
+.B /dav/
+and which names a
+.BR .kicad_pro ,
+.B .kicad_sch
+or
+.B .kicad_pcb
+file.
+Mounts the server's
+.B /dav/
+with
+.B gio mount
+(gvfs; the password comes from the keyring) and starts KiCad with the file from the mount.
+Errors are shown as a desktop notification; exit status 1.
+Needs neither database nor server.
 .TP
 .BI "user add " name " \fR[\fP\-\-role " role \fR]\fP
 Create a user of the GUI login with the given role (default: admin for the first user, otherwise

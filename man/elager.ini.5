@@ -272,6 +272,21 @@ folder and must not be hidden; a missing folder is created there.
 Empty or unusable: the upload is switched off.
 Command line:
 .BR \-\-project\-root .
+.SS [KiCad]
+.TP
+.BR Server " (list of hosts; default: empty)"
+Only on the workstation, for the link helper
+.RB ( "elager open\-url" ):
+ElageR servers, separated by
+.BR ; ,
+whose button \(lqOpen in KiCad\(rq may start KiCad on this computer, as
+.I host
+or
+.IR host : port ,
+for example
+.BR elager.example.org .
+Links from any other host are refused.
+Empty: no server.
 .SS Distributor interfaces
 These sections hold the credentials for the planned distributor interfaces
 (prices, stock and order numbers directly from the distributor; see

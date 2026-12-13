@@ -18,6 +18,7 @@
   import DocLink from '../components/DocLink.svelte';
   import FileBrowser from '../components/FileBrowser.svelte';
   import DavAddress from '../components/DavAddress.svelte';
+  import KicadLinkDialog from '../components/KicadLinkDialog.svelte';
   import SumBom from '../components/SumBom.svelte';
   import PartAssign from '../components/PartAssign.svelte';
   import Board3D from '../components/Board3D.svelte';
@@ -178,9 +179,32 @@
     try { await api.put(`/projects/${sel}/parent`, { parent_id: v.id_id ?? null }); toast(t('projects.moved')); refresh(); } catch (e) { fail(e); throw e; }
   }
   function editProject() { projId = sel; projValues = { ...d.projekt }; projOpen = true; }
-  // KiCad opens on the machine ElageR runs on: only offered when that is this one (loopback)
+  // KiCad opens on the machine ElageR runs on when that is this one (loopback). From a
+  // server, the link helper on this computer opens the project file over WebDAV
+  // (elager://kicad?url=…, `elager open-url`).
   async function openKicad() {
+    if (!app.info?.local) return openKicadLink();
     try { const r = await api.post('/open-kicad', { path: viewPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
+  }
+  // WebDAV address of the project file (server mode only), fetched ahead so the click
+  // itself hands the link over (browsers want a user gesture for other schemes)
+  let kicadDav = $state(null);
+  let kicadLinkOpen = $state(false);
+  $effect(() => {
+    const p = viewPath;
+    kicadDav = null;
+    if (!p || app.info?.local !== false || !app.info?.files_enabled) return;
+    api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === viewPath) kicadDav = r.project ? `${location.origin}${r.project}` : null; }).catch(() => {});
+  });
+  function openKicadLink() {
+    if (!kicadDav) return;
+    // a hidden frame: without a handler the page stays as it is (no error page)
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    f.src = `elager://kicad?url=${encodeURIComponent(kicadDav)}`;
+    document.body.appendChild(f);
+    setTimeout(() => f.remove(), 10000);
+    kicadLinkOpen = true;
   }
   async function saveProject(v) {
     try {
@@ -325,7 +349,7 @@
             </select>
           </label>
         {/if}
-        {#if app.info?.local && viewPath}
+        {#if viewPath && (app.info?.local || kicadDav)}
           <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}</button>
         {/if}
         <button class="btn" onclick={() => (printOpen = true)}>{t('print.label')}</button>
@@ -487,6 +511,7 @@
   </section>
 </div>
 
+<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '' }} />{/if}
 {#snippet zipField()}
