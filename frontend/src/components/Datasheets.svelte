@@ -12,12 +12,17 @@
   import Modal from './Modal.svelte';
 
   // rows: metadata from the part detail; variants with a label function for their names
-  let { partId, rows = [], variants = [], vlabel, onchange } = $props();
+  // variantFilter: a variant id shows only that variant's entries and the part's (bindable, null = all)
+  let { partId, rows = [], variants = [], vlabel, onchange, variantFilter = $bindable(null) } = $props();
+  const filterVariant = $derived(variantFilter == null ? null : variants.find((v) => v.id === variantFilter) ?? null);
+  const shown = $derived(filterVariant ? rows.filter((r) => r.variante_id == null || r.variante_id === filterVariant.id) : rows);
 
   const writable = $derived(!app.info?.readonly);
   // owner of a new entry: '' = the part (all variants), else a variant id
   let owner = $state('');
   $effect(() => { partId; owner = ''; });
+  // a new entry goes to the variant shown
+  $effect(() => { const f = variantFilter; owner = f == null ? '' : String(f); });
   const ownerOpts = $derived([{ value: '', label: t('datasheets.all_variants') }, ...variants.map((v) => ({ value: String(v.id), label: vlabel(v) }))]);
   const ownerQuery = (o) => (o ? { variant_id: Number(o) } : { part_id: partId });
   const forText = (r) => {
@@ -143,11 +148,17 @@
   }
 </script>
 
-{#if rows.length}
+{#if filterVariant}
+  <div class="row filter">
+    <span class="chip">{t('datasheets.filter', { variant: vlabel(filterVariant), n: shown.length })}</span>
+    <button type="button" class="btn small quiet" onclick={() => (variantFilter = null)}>{t('datasheets.show_all', { n: rows.length })}</button>
+  </div>
+{/if}
+{#if shown.length}
   <table class="data">
     <thead><tr><th>{t('common.name')}</th><th>{t('datasheets.for')}</th><th>{t('datasheets.type')}</th><th class="num">{t('datasheets.size')}</th><th></th></tr></thead>
     <tbody>
-      {#each rows as r (r.id)}
+      {#each shown as r (r.id)}
         <tr>
           <td>
             {#if href(r)}<a href={href(r)} target="_blank" rel="noopener noreferrer"><strong>{r.bezeichnung || r.dateiname || r.url}</strong></a>
@@ -222,6 +233,7 @@
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} error={editError} />
 
 <style>
+  .filter { gap: var(--s2); align-items: center; flex-wrap: wrap; }
   .add { gap: var(--s2); flex-wrap: wrap; align-items: center; }
   .rowbtns { white-space: nowrap; }
   .searchbar { gap: var(--s2); }
