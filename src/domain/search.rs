@@ -20,7 +20,7 @@ pub struct Hit {
     pub subtitle: String,
 }
 
-/// Reads an ElageR code (Kanban card `EL-V<variant>`, box `EL-K<box>`) as a scanner types it. A scanner set to a US layout
+/// Reads an ElageR code (Kanban card `EL-V<variant>`, box `EL-K<box>`, project `EL-P<project>`) as a scanner types it. A scanner set to a US layout
 /// on a German keyboard types the dash as `ß` (and lower case with Caps
 /// Lock), so any single separator and either case are accepted.
 pub fn scan_code(q: &str) -> Option<(char, i64)> {
@@ -34,11 +34,15 @@ pub fn scan_code(q: &str) -> Option<(char, i64)> {
     }
     let kind = kind.to_ascii_uppercase();
     let digits = ch.as_str();
-    if !matches!(kind, 'V' | 'K') || digits.is_empty() || digits.len() > 12 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !matches!(kind, 'V' | 'K' | 'P') || digits.is_empty() || digits.len() > 12 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().map(|id| (kind, id))
 }
+
+/// The project of a code `EL-P<id>`: the row itself, or for an older version row
+/// (`ID_ID_Version` set) the original project it belongs to.
+pub const PROJECT_OF_CODE: &str = "SELECT p.ID, p.Bezeichnung, p.Auftrag FROM projekt o JOIN projekt p ON p.ID = COALESCE(o.ID_ID_Version, o.ID) WHERE o.ID = ?";
 
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let q = q.trim();
@@ -49,7 +53,7 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let p1 = [like(q)];
     let mut hits = Vec::new();
 
-    // ElageR's own codes (Kanban card, box label) lead straight to their record.
+    // ElageR's own codes (Kanban card, box and project label) lead straight to their record.
     match scan_code(q) {
         Some(('V', id)) => {
             let rows = db
@@ -68,6 +72,21 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
                     subtitle: match r.text("bezeichnung").filter(|b| !b.trim().is_empty()) {
                         Some(b) => format!("Kanban-Karte · {b}"),
                         None => "Kanban-Karte".into(),
+                    },
+                });
+            }
+        }
+        Some(('P', id)) => {
+            // an older version row stands for its project (the original row)
+            for r in db.query(PROJECT_OF_CODE, &[Value::Int(id)]).await? {
+                hits.push(Hit {
+                    kind: "projekt",
+                    id: r.int("id").unwrap_or(id),
+                    bauteil_id: None,
+                    title: r.text("bezeichnung").unwrap_or_default(),
+                    subtitle: match r.text("auftrag").filter(|a| !a.trim().is_empty()) {
+                        Some(a) => format!("Projekt · {a}"),
+                        None => "Projekt".into(),
                     },
                 });
             }
@@ -193,6 +212,8 @@ mod tests {
         assert_eq!(scan_code(" el-k5 "), Some(('K', 5)));
         assert_eq!(scan_code("ELßV399"), Some(('V', 399)));
         assert_eq!(scan_code("ELV12"), Some(('V', 12)));
+        assert_eq!(scan_code("EL-P7"), Some(('P', 7)));
+        assert_eq!(scan_code("elßp12"), Some(('P', 12)));
         for bad in ["EL-X1", "EL-V", "EL-V12a", "ELKO 10uF", "EL--V1", "V399", ""] {
             assert_eq!(scan_code(bad), None, "{bad}");
         }

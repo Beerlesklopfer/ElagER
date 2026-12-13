@@ -341,10 +341,11 @@ fn balanced_lines(text: &str, k: usize, weight: Weight) -> Vec<String> {
     edges.windows(2).map(|e| words[e[0]..e[1]].join(" ")).collect()
 }
 
-/// Box front label: title (bold, broken into up to three lines where that makes
-/// it larger) and an optional small line, in a double frame. With `code` a QR
-/// code stands before the text, as high as the label allows, in a single frame.
-pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &str, frame: bool, spread: u32) -> Result<()> {
+/// Frame and QR code of a box or project label: with `code` the QR code stands
+/// at the left, as high as the label allows (at most half its width), in a
+/// single frame; without it the double frame. `plain_pad`: the padding without
+/// a frame. Returns the padding and the left edge of the text.
+fn frame_and_code(cv: &mut Canvas, dpi: u32, code: &str, frame: bool, spread: u32, plain_pad: f64) -> Result<(f64, f64)> {
     let (w, h) = (cv.w as f64, cv.h as f64);
     let u = dpi as f64 / 300.0;
     // the QR code reaches up to the frame: its quiet zone is the white inside it
@@ -363,7 +364,7 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
             let mw = (side / total as f64).floor() as i64;
             if mw < 3.max((3.0 * u).round() as i64) + narrow {
                 // a module below 3 dots does not scan: no code (e.g. on a narrow
-                // tape), the title keeps the room
+                // tape), the text keeps the room
                 cv.warn = Some("qr");
                 None
             } else {
@@ -371,7 +372,7 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
             }
         }
     };
-    let mut pad = 10.0 * u;
+    let mut pad = plain_pad;
     if frame {
         if qr_code.is_none() {
             pad = double_frame(cv, u);
@@ -402,6 +403,16 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
         // the code's own quiet zone (2 modules) already separates it from the text
         x = qx + qs;
     }
+    Ok((pad, x))
+}
+
+/// Box front label: title (bold, broken into up to three lines where that makes
+/// it larger) and an optional small line, in a double frame. With `code` a QR
+/// code stands before the text, as high as the label allows, in a single frame.
+pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &str, frame: bool, spread: u32) -> Result<()> {
+    let (w, h) = (cv.w as f64, cv.h as f64);
+    let u = dpi as f64 / 300.0;
+    let (pad, x) = frame_and_code(cv, dpi, code, frame, spread, 10.0 * u)?;
     let (tw, th) = (w - pad - x, h - 2.0 * pad);
     // the number of title lines that gives the largest type
     let sub = if subtitle.trim().is_empty() { 0.0 } else { 0.5 };
@@ -460,19 +471,19 @@ fn double_frame(cv: &mut Canvas, u: f64) -> f64 {
 }
 
 /// Project label: name (bold, lines broken by hand kept), an extra line and
-/// the version. The frame is the double frame of the box label.
-pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, version: &str, frame: bool) {
+/// the version. The frame is the double frame of the box label; with `code`
+/// (`EL-P<project>`) a QR code stands before the text as on the box label.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, version: &str, code: &str, frame: bool, spread: u32) -> Result<()> {
     let (w, h) = (cv.w as f64, cv.h as f64);
     let u = dpi as f64 / 300.0;
-    let mut pad = 14.0 * u;
-    if frame {
-        pad = double_frame(cv, u);
-    }
+    let (pad, x) = frame_and_code(cv, dpi, code, frame, spread, 14.0 * u)?;
     let lines = manual_lines(name);
     let mut items: Vec<Item> = lines.iter().map(|l| Item { text: l, weight: Weight::Bold, rel: 1.0 }).collect();
     items.push(Item { text: subtitle, weight: Weight::Regular, rel: 0.55 });
     items.push(Item { text: version, weight: Weight::Regular, rel: 0.55 });
-    centred(cv, &items, pad, pad, w - 2.0 * pad, h - 2.0 * pad);
+    centred(cv, &items, x, pad, w - pad - x, h - 2.0 * pad);
+    Ok(())
 }
 
 /// One cell of a contents list. With `col`/`row` (1-based) and `w`/`h` (span)
@@ -1241,6 +1252,9 @@ pub enum Layout {
         subtitle: String,
         #[serde(default, deserialize_with = "text_or_number")]
         version: String,
+        /// QR code content (e.g. `EL-P<project>`), empty = none
+        #[serde(default, deserialize_with = "text_or_number")]
+        code: String,
     },
     Kanban {
         #[serde(default, deserialize_with = "text_or_number")]
@@ -1348,10 +1362,13 @@ impl Layout {
                     return Err(anyhow!("QR-Code: höchstens 80 Zeichen"));
                 }
             }
-            Layout::Projekt { name, subtitle, version } => {
+            Layout::Projekt { name, subtitle, version, code } => {
                 clip(name, 200);
                 clip(subtitle, 200);
                 clip(version, 100);
+                if code.chars().count() > 80 {
+                    return Err(anyhow!("QR-Code: höchstens 80 Zeichen"));
+                }
             }
             Layout::Inhalt { title, cols, rows, cells } => {
                 if *cols == 0 || *rows == 0 || *cols > MAX_GRID || *rows > MAX_GRID {
@@ -1543,8 +1560,9 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
                 _ if g.serie == SHEET => false,
                 Some("laengs") => true,
                 Some("quer") => false,
-                // a card or box label longer than wide: text (and QR code) along it
-                _ => matches!(layout, Layout::Kanban { .. } | Layout::Kiste { .. }) && along > across,
+                // a card, box or project label with a code longer than wide: text (and
+                // QR code) along it
+                _ => (matches!(layout, Layout::Kanban { .. } | Layout::Kiste { .. }) || matches!(layout, Layout::Projekt { code, .. } if !code.is_empty())) && along > across,
             };
             // PT tapes are narrow: the label is drawn along the tape; a card on
             // QL with its text along the tape is drawn turned and laid across
@@ -1553,7 +1571,7 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
             let mut cv = if turned { Canvas::new(along, across) } else { Canvas::new(across, along) };
             match layout {
                 Layout::Kiste { title, subtitle, code } => draw_box(&mut cv, g.dpi, title, subtitle, code, outline, spread)?,
-                Layout::Projekt { name, subtitle, version } => draw_project(&mut cv, g.dpi, name, subtitle, version, outline),
+                Layout::Projekt { name, subtitle, version, code } => draw_project(&mut cv, g.dpi, name, subtitle, version, code, outline, spread)?,
                 Layout::Inhalt { title, cols, rows, cells } => draw_contents(&mut cv, g.dpi, title, *cols, *rows, cells, outline),
                 Layout::Kanban { title, rows, note, code } => draw_kanban(&mut cv, g.dpi, title, rows, note, code, outline, spread)?,
                 Layout::Fach { .. } => unreachable!(),
@@ -1697,6 +1715,36 @@ mod tests {
         let Layout::Fach { cells, .. } = &j.layout else { panic!() };
         let got: Vec<(&str, &str)> = cells.iter().map(|c| (c.nr.as_str(), c.text.as_str())).collect();
         assert_eq!(got, vec![("43", "ESP 8266 ESP32"), ("46", "Taster")]);
+    }
+
+    #[test]
+    fn project_label_with_qr() {
+        let ink = |m: &Mask| m.m.iter().filter(|&&b| b == 1).count();
+        let g = Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 };
+        let job = |code: &str, frame: bool| -> Job {
+            serde_json::from_value(serde_json::json!({"art": "projekt", "name": "PiZero-Audio\nNetzwerklautsprecher", "subtitle": "Yocto", "version": "V1.2", "code": code, "umriss": frame})).unwrap()
+        };
+        // without a frame and with one: the code adds ink, no warning
+        for frame in [false, true] {
+            let r = render(&job("EL-P7", frame), g, 0).unwrap();
+            assert!(r.warn.is_none(), "{:?}", r.warn);
+            assert!(ink(&r.shown[0]) > ink(&render(&job("", frame), g, 0).unwrap().shown[0]) + 1000);
+            // a strong medium: the code stays whole
+            assert!(render(&job("EL-P7", frame), g, 2).unwrap().warn.is_none());
+        }
+        // older jobs without a code stay as they were
+        let old: Job = serde_json::from_value(serde_json::json!({"art": "projekt", "name": "PiZero-Audio\nNetzwerklautsprecher", "subtitle": "Yocto", "version": "V1.2", "umriss": true})).unwrap();
+        assert_eq!(render(&old, g, 0).unwrap().shown[0].m, render(&job("", true), g, 0).unwrap().shown[0].m);
+        // a narrow tape: a warning instead of a code too small to scan
+        let pt = Geometry { serie: "PT", dots: 32, length: None, dpi: 180 };
+        let r = render(&job("EL-P7", true), pt, 0).unwrap();
+        assert_eq!(r.warn, Some("qr"));
+        assert_eq!(ink(&r.shown[0]), ink(&render(&job("", true), pt, 0).unwrap().shown[0]));
+        // a project label on 29 mm tape: text and code along it
+        let narrow = Geometry { serie: "QL", dots: 306, length: None, dpi: 300 };
+        let r = render(&job("EL-P7", false), narrow, 0).unwrap();
+        assert!(r.warn.is_none());
+        assert!(serde_json::from_value::<Job>(serde_json::json!({"art": "projekt", "code": "x".repeat(81)})).unwrap().layout.bounded().is_err());
     }
 
     #[test]
@@ -1924,6 +1972,7 @@ mod tests {
                           {"nr":9,"text":"x","col":1,"row":3},{"nr":10,"text":"RPi TFT 3,5 Zoll","col":2,"row":3}], "laenge": 60}), ql, 0),
             ("fach", serde_json::json!({"art": "fach", "fw": 27, "fh": 12, "cells": [{"nr": 1, "text": "LED 5 mm rot"}, {"nr": 23, "text": "Widerstand 10 kΩ 0,25 W"}]}), ql, 0),
             ("projekt_pt", serde_json::json!({"art": "projekt", "name": "PiZero-Audio", "subtitle": "Netzwerklautsprecher", "version": "V1.2", "laenge": 50}), Geometry { serie: "PT", dots: 128, length: None, dpi: 180 }, 0),
+            ("projekt_qr", serde_json::json!({"art": "projekt", "name": "PiZero-Audio", "subtitle": "Netzwerklautsprecher", "version": "V1.2", "code": "EL-P7", "umriss": true}), Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 }, 0),
         ];
         for (name, j, g, spread) in jobs {
             let job: Job = serde_json::from_value(j).unwrap();

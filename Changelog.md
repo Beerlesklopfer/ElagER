@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Projektetikett mit QR-Code `EL-P<Projekt>` (PR `feat/projekt-qr`)
+
+- **QR-Code am Projektetikett:** Das Projektetikett trägt jetzt wie das Kistenetikett einen QR-Code vor dem Text, Inhalt `EL-P<Projekt-ID>` (bei einem älteren Versionsstand die ID des aktuellen Projekts). Der Druckdialog der Projektansicht schickt ihn immer mit; mit Code gilt wie beim Kistenetikett ein einfacher Rahmen bis an den Code, ohne Code bleibt der Doppelrahmen. Ein Etikett, das länger als breit ist, legt Text und Code längs. Ist das Etikett zu schmal für lesbare Module (z. B. schmales PT-Band), bleibt der Code weg und der Dialog warnt. Zeilenumbrüche von Hand bleiben erhalten.
+- **Renderer:** `Layout::Projekt` hat ein optionales Feld `code` (fehlt es, druckt das Etikett wie bisher); QR-Code, Rahmen, Schmälern nach Farbverlauf (`spread`) und Ausnahme vom Ausdünnen teilen sich Kisten- und Projektetikett (`frame_and_code`).
+- **Scannen:** `EL-P<ID>` wird als Projektetikett erkannt (`Meaning::Project`, auch mit `ß` statt Bindestrich und in Kleinbuchstaben). Der Scan-Bereich im Kamerafenster zeigt das Projekt mit „Projekt öffnen“, `/api/scan` und `/api/scan/resolve` liefern `project` (ID, Bezeichnung, Link `#/projects/<ID>`); ein älterer Versionsstand führt zum aktuellen Projekt. Ein Scanner, der den Code in die Suche tippt, landet mit Enter direkt im Projekt. Der KI-Chat im Kamerafenster bekommt zu erkannten ElageR-Codes (EL-V, EL-K, EL-P) dazu, wofür sie stehen.
+- **MCP:** `print_label` nennt `code` für `projekt` (und `kiste`), `camera_read_code` die Bedeutung `project` für EL-P.
+- Test: Projektetikett mit QR mit und ohne Rahmen, starkes Medium, schmales Band mit Warnung statt Code, altes Etikett ohne `code` unverändert; `interpret("EL-P7")`, Scan-Auflösung inkl. älterem Versionsstand und unbekanntem Projekt, Suche nach `EL-P`.
+
 ### 2026-12-13 – Projekt- und Kistenetikett: Zeilenumbruch von Hand, Doppelrahmen auch am Projektetikett (PR `feat/etikett-zeilenumbruch`)
 
 - **Zeilenumbruch:** Im Druckdialog sind „Name“ (Projektetikett) und „Text“ (Kistenetikett) jetzt mehrzeilig: **Umschalt+Enter** beginnt eine neue Zeile, Enter allein fügt nichts ein. Das Etikett druckt die Zeilen genau so, alle fett in derselben Größe; leere Zeilen und Leerzeichen am Rand fallen weg. Ohne Umbruch bricht das Kistenetikett wie bisher selbst um.

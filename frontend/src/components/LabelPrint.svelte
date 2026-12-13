@@ -22,7 +22,8 @@
    * selected (the drawer numbers to print, null = all), keep (the choice of
    * drawers is restored from and kept for this box) and hint (a note shown above the drawer
    * list when nothing is preselected);
-   * for 'kanban' title, rows [[label, value, short label]], note and code.
+   * for 'kanban' title, rows [[label, value, short label]], note and code;
+   * for 'kiste' and 'projekt' also code (QR code EL-K<box> / EL-P<project>).
    * onnames: called after compartment texts changed here were saved as the drawers'
    * designations (box compartment labels only)
    */
@@ -130,7 +131,7 @@
     try { const n = await storeNames(); if (n) toast(t('print.names_saved', { n })); } catch (e) { error = e.message; }
   }
   // default: a Kanban card lies with its long side level, the others across
-  const alongText = $derived(orient ? orient === 'laengs' : (kind === 'kanban' || kind === 'kiste') && along > across);
+  const alongText = $derived(orient ? orient === 'laengs' : (kind === 'kanban' || kind === 'kiste' || (kind === 'projekt' && !!v.code)) && along > across);
 
   // a box label is 55 mm long: along a narrow tape; where that fits across (62 mm)
   // it lies across, 25 mm long. Follows the medium until a length is saved.

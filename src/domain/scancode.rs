@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a read code means: ElageR's own codes (`EL-V<variant>`, `EL-K<box>`) or the
+//! What a read code means: ElageR's own codes (`EL-V<variant>`, `EL-K<box>`, `EL-P<project>`) or the
 //! label of a supplier's bag. Pure parsing, no database:
 //!
 //! - ISO/IEC 15434 (DigiKey, Mouser and others, Data Matrix or PDF417):
@@ -52,6 +52,8 @@ pub enum Meaning {
     Variant { id: i64 },
     /// Box label `EL-K<box>`.
     Box { id: i64 },
+    /// Project label `EL-P<project>`.
+    Project { id: i64 },
     /// A supplier's bag label.
     Label(Label),
     /// Plain text (EAN, article number, …).
@@ -65,7 +67,11 @@ const EOT: char = '\u{04}';
 /// Reads what the text of one code means.
 pub fn interpret(text: &str) -> Meaning {
     if let Some((kind, id)) = super::search::scan_code(text) {
-        return if kind == 'V' { Meaning::Variant { id } } else { Meaning::Box { id } };
+        return match kind {
+            'V' => Meaning::Variant { id },
+            'P' => Meaning::Project { id },
+            _ => Meaning::Box { id },
+        };
     }
     if let Some(l) = iso15434(text).or_else(|| lcsc(text)).or_else(|| tme(text)) {
         return Meaning::Label(l);
@@ -267,6 +273,9 @@ mod tests {
     fn el_codes() {
         assert_eq!(interpret("EL-V399"), Meaning::Variant { id: 399 });
         assert_eq!(interpret("EL-K22"), Meaning::Box { id: 22 });
+        assert_eq!(interpret("EL-P7"), Meaning::Project { id: 7 });
+        assert_eq!(interpret(" el-p12 "), Meaning::Project { id: 12 });
+        assert_eq!(serde_json::to_value(interpret("EL-P7")).unwrap(), serde_json::json!({"kind": "project", "id": 7}));
         assert_eq!(interpret(" el-k5\n"), Meaning::Box { id: 5 });
         assert_eq!(interpret("EL-X1"), Meaning::Plain { text: "EL-X1".into() });
     }
