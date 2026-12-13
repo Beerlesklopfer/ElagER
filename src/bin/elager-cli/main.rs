@@ -149,8 +149,9 @@ pub enum LibraryCmd {
         ordner: std::path::PathBuf,
     },
     /// KiCad auf die Bibliothek einrichten: Pfadvariable ELAGER_LIB und die Symbol- und
-    /// Footprint-Bibliotheken des Klons in den globalen Bibliothekstabellen. Ohne
-    /// --apply wird nur gezeigt, was sich ändern würde.
+    /// Footprint-Bibliotheken des Klons in den globalen Bibliothekstabellen; Einträge, deren
+    /// Bibliothek es im Klon nicht mehr gibt, werden entfernt. Ohne --apply wird nur
+    /// gezeigt, was sich ändern würde.
     Setup {
         /// Nur zeigen, was sich ändern würde (Standard).
         #[arg(long, conflicts_with = "apply")]
@@ -165,6 +166,10 @@ pub enum LibraryCmd {
         /// nicht auflisten kann.
         #[arg(long, requires = "apply")]
         kicad_closed: bool,
+        /// Einträge mit ${ELAGER_LIB}, deren Bibliothek es im Klon nicht mehr gibt, stehen lassen
+        /// (sonst werden sie entfernt).
+        #[arg(long)]
+        keep_stale: bool,
     },
 }
 
@@ -265,10 +270,11 @@ mod tests {
         assert!(matches!(parse(&["status"]).unwrap().cmd, Cmd::Status));
         assert!(matches!(parse(&["open-url", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { .. }));
         assert!(matches!(parse(&["library", "import", "/x"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Import { .. } }));
-        assert!(matches!(parse(&["library", "setup"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, dry_run: false, kicad_version: None, kicad_closed: false } }));
+        assert!(matches!(parse(&["library", "setup"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, dry_run: false, kicad_version: None, kicad_closed: false, keep_stale: false } }));
         assert!(matches!(parse(&["library", "setup", "--apply", "--kicad-version", "9.0"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: true, .. } }));
         assert!(parse(&["library", "setup", "--apply", "--dry-run"]).is_err());
         assert!(parse(&["library", "setup", "--kicad-closed"]).is_err());
+        assert!(matches!(parse(&["library", "setup", "--keep-stale"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, keep_stale: true, .. } }));
         assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
         assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
         assert!(parse(&["projects", "push", "x"]).is_err());

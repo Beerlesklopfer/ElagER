@@ -31,7 +31,7 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
             LibraryCmd::Clone => library_clone(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Sync => library_sync(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Import { ordner } => library_import(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings, &ordner).await,
-            LibraryCmd::Setup { apply, kicad_version, kicad_closed, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref(), kicad_closed).await,
+            LibraryCmd::Setup { apply, kicad_version, kicad_closed, keep_stale, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref(), kicad_closed, keep_stale).await,
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
@@ -447,26 +447,31 @@ async fn library_clone(paths: &Paths, creds: &crate::gitc::Creds, settings: &Set
     Ok(())
 }
 
-/// The hint when the clone has libraries KiCad does not know yet.
+/// The hint when the clone has libraries KiCad does not know yet, or KiCad's
+/// tables have entries whose library is gone from the clone (never applied).
 async fn print_unregistered(dir: &std::path::Path) {
     let d = dir.to_path_buf();
-    if let Ok(names) = tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await {
-        if !names.is_empty() {
-            println!("Hinweis: {}.", crate::kicadsetup::hint(&names));
+    if let Ok(p) = tokio::task::spawn_blocking(move || crate::kicadsetup::pending(&d)).await {
+        if !p.is_empty() {
+            println!("Hinweis: {}.", crate::kicadsetup::hint(&p));
         }
     }
 }
 
-/// `elager-cli library setup [--dry-run|--apply]`
-async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version: Option<&str>, kicad_closed: bool) -> Result<()> {
+/// `elager-cli library setup [--dry-run|--apply] [--keep-stale]`
+async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version: Option<&str>, kicad_closed: bool, keep_stale: bool) -> Result<()> {
     let lib = settings.library(paths);
     if !lib.join(".git").is_dir() {
         bail!("{} ist noch kein Klon der Bibliothek – zuerst: elager-cli library clone", lib.display());
     }
     let version = version.map(String::from);
-    let (plan, running) = tokio::task::spawn_blocking(move || -> Result<_> {
+    // no clone being made and no sync running while the plan is made and
+    // carried out: a half-made clone must not make every entry look stale
+    let (plan, running, _locks) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let clone_lock = crate::libsync::clone_lock(&lib)?;
+        let sync_lock = crate::gitc::lock_repo(&lib, true)?.ok_or_else(|| anyhow::anyhow!("Ein Abgleich der Bibliothek läuft gerade – bitte gleich erneut"))?;
         let (dir, kicad) = crate::kicadsetup::find_config(version.as_deref())?;
-        Ok((crate::kicadsetup::plan(&dir, &kicad, &lib)?, crate::projsync::kicad_running()))
+        Ok((crate::kicadsetup::plan(&dir, &kicad, &lib, keep_stale)?, crate::projsync::kicad_running(), (clone_lock, sync_lock)))
     })
     .await??;
     print!("{}", crate::kicadsetup::describe(&plan));
@@ -576,7 +581,7 @@ async fn library_sync(paths: &Paths, creds: &crate::gitc::Creds, settings: &Sett
     match tokio::task::spawn_blocking(move || crate::libsync::sync(&p, &d, &c, true)).await? {
         Ok(o) => {
             print_outcome(&o);
-            if o.pulled {
+            if o.pulled || o.committed.is_some() {
                 print_unregistered(&dir).await;
             }
             Ok(())

@@ -755,6 +755,22 @@ fn library_watcher_events_poll_fallback_and_setup_hint() {
     assert!(text(&o).contains("Beobachtung:   Abfrage alle"), "{}", text(&o));
     std::fs::write(clone.join("Abfrage.kicad_sym"), "a\n").unwrap();
     wait_log("Commit nach Abfrage", 20, Some(&d), || log().contains("Abfrage.kicad_sym"));
+
+    // set up, then a library goes away: the user is told about the stale entry (not removed)
+    let mut c = w.env.cli();
+    c.args(["library", "setup", "--apply"]);
+    for (k, v) in &vars {
+        c.env(k, v);
+    }
+    let o = c.output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    let sym = std::fs::read_to_string(w.env.path("kicadcfg/9.0/sym-lib-table")).unwrap();
+    assert!(sym.contains("${ELAGER_LIB}/Basis.kicad_sym"), "{sym}");
+    std::fs::remove_file(clone.join("Basis.kicad_sym")).unwrap();
+    wait_log("Commit nach Löschen", 20, Some(&d), || git_out(&bare, &["show", "--stat", "--format=", "main"]).contains("Basis.kicad_sym"));
+    wait_log("Hinweis auf veralteten Eintrag", 10, Some(&d), || w.notifications().contains("nicht mehr (oder an anderer Stelle) gibt"));
+    assert!(w.notifications().contains("veraltete Bibliothekseinträge"), "{}", w.notifications());
+    assert_eq!(std::fs::read_to_string(w.env.path("kicadcfg/9.0/sym-lib-table")).unwrap(), sym);
     drop(d);
 }
 
@@ -988,6 +1004,88 @@ fn library_setup_symlinks_crlf_and_odd_names() {
     assert_eq!(backups_of(&dots.join("sym-lib-table")).len(), 5);
     let sym = std::fs::read_to_string(dots.join("sym-lib-table")).unwrap();
     assert!((0..6).all(|i| sym.contains(&format!("(name \"Neu{i}\")"))), "{sym}");
+}
+
+#[test]
+fn library_setup_stale_entries_keep_stale_and_rollback() {
+    if !have("git") {
+        return;
+    }
+    let env = Env::new();
+    let vars = fake_kicad_config(&env, "9.0");
+    let cli = |args: &[&str], extra: &[(&str, &str)]| {
+        let mut c = env.cli();
+        c.args(args);
+        for (k, v) in &vars {
+            c.env(k, v);
+        }
+        for (k, v) in extra {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    };
+    let lib = env.path("data/elager-cli/library");
+    for f in ["Gut.kicad_sym", "Alt.kicad_sym", "fp/Gut.pretty/R.kicad_mod", "fp/Alt.pretty/R.kicad_mod"] {
+        std::fs::create_dir_all(lib.join(f).parent().unwrap()).unwrap();
+        std::fs::write(lib.join(f), "x\n").unwrap();
+    }
+    git_out(&lib, &["init", "-q"]);
+    let commit = || {
+        git_out(&lib, &["add", "-A"]);
+        git_out(&lib, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+    };
+    commit();
+    let o = cli(&["library", "setup", "--apply"], &[]);
+    assert!(o.status.success(), "{}", text(&o));
+    let cfg = env.path("kicadcfg/9.0");
+    let files = ["kicad_common.json", "sym-lib-table", "fp-lib-table"].map(|f| cfg.join(f));
+    // the symbol table now in CRLF, as a Windows KiCad would leave it
+    let crlf = std::fs::read_to_string(&files[1]).unwrap().replace('\n', "\r\n");
+    std::fs::write(&files[1], &crlf).unwrap();
+    let read = || files.iter().map(|f| std::fs::read(f).unwrap()).collect::<Vec<_>>();
+    let before = read();
+    let line = |t: &str, name: &str| t.split_inclusive('\n').find(|l| l.contains(&format!("(name \"{name}\")"))).unwrap().to_string();
+    let sym_alt = line(&crlf, "Alt");
+    let fp_text = String::from_utf8(before[2].clone()).unwrap();
+    let fp_alt = line(&fp_text, "Alt");
+
+    // Alt goes away from the working tree only: still committed, nothing is stale
+    std::fs::remove_file(lib.join("Alt.kicad_sym")).unwrap();
+    std::fs::remove_dir_all(lib.join("fp/Alt.pretty")).unwrap();
+    let o = cli(&["library", "setup"], &[]);
+    assert!(o.status.success() && !text(&o).contains("entfernen") && text(&o).contains("Nichts zu ändern"), "{}", text(&o));
+    // committed: the dry run shows the removal
+    commit();
+    let o = cli(&["library", "setup"], &[]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("- Alt → ${ELAGER_LIB}/Alt.kicad_sym: entfernen") && t.contains("- Alt → ${ELAGER_LIB}/fp/Alt.pretty: entfernen") && t.contains("Probelauf"), "{t}");
+    assert!(!t.contains("Fremd →") && !t.contains("- Gut"), "{t}");
+    assert_eq!(read(), before);
+    // --keep-stale: nothing to change
+    let o = cli(&["library", "setup", "--keep-stale", "--apply"], &[]);
+    let t = text(&o);
+    assert!(o.status.success() && t.contains("bleibt (--keep-stale)") && t.contains("Nichts zu ändern"), "{t}");
+    assert_eq!(read(), before);
+
+    // the second rename fails: the first table is put back, nothing changed
+    let o = cli(&["library", "setup", "--apply"], &[("ELAGER_CLI_TEST_FAIL_RENAME", "2")]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("fp-lib-table nicht geschrieben") && t.contains("aus der Sicherung zurückgeholt") && t.contains("sym-lib-table"), "{t}");
+    assert_eq!(read(), before);
+    let left: Vec<String> = std::fs::read_dir(&cfg).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains("elager-tmp") || n.contains("elager-restore")).collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // --apply: exactly the two lines go, everything else byte for byte
+    let o = cli(&["library", "setup", "--apply"], &[]);
+    assert!(o.status.success(), "{}", text(&o));
+    let now = read();
+    assert_eq!(now[0], before[0]);
+    assert_eq!(String::from_utf8(now[1].clone()).unwrap(), crlf.replace(&sym_alt, ""));
+    assert_eq!(String::from_utf8(now[2].clone()).unwrap(), fp_text.replace(&fp_alt, ""));
+    let o = cli(&["library", "setup"], &[]);
+    assert!(o.status.success() && text(&o).contains("Nichts zu ändern"), "{}", text(&o));
 }
 
 #[test]

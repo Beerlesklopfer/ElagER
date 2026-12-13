@@ -53,6 +53,7 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .RB [ \-\-kicad\-version
 .IR X.Y ]
 .RB [ \-\-kicad\-closed ]
+.RB [ \-\-keep\-stale ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -216,7 +217,7 @@ Einen vorhandenen Bibliotheksordner in den Klon kopieren (ohne versteckte,
 Sperr-, Sicherungs- und Einstellungsdateien) und hochladen.
 Gibt es eine Datei im Klon schon mit anderem Inhalt, wird nichts kopiert.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR] [\fB\-\-keep\-stale\fR]
 KiCad auf den Bibliotheksklon einrichten.
 Ohne
 .B \-\-apply
@@ -359,8 +360,16 @@ gleicher Adresse bleibt, einer mit gleichem Spitznamen und anderer Adresse
 wird gemeldet und nie überschrieben.
 Vor jeder Änderung entsteht daneben eine Sicherung
 .IB Datei .elager\-backup\- Zeit\fR;
-Dateien werden atomar ersetzt, in die Tabellen werden nur Zeilen vor der
-schließenden Klammer eingefügt.
+bei Fehlern bleiben alle drei Dateien, wie sie waren: Neue Inhalte und
+ihre temporären Dateien werden zuerst vorbereitet und geprüft, dann \(em direkt
+nach der Prüfung, dass sich keine Datei seit dem Lesen geändert hat
+(Änderungszeit und SHA\-256) \(em nacheinander umbenannt; schlägt eine
+Umbenennung fehl, werden die schon ersetzten Dateien aus den Sicherungen
+dieses Laufs zurückgeholt, und die Meldung sagt es.
+Neue Einträge werden als Zeilen vor der schließenden Klammer eingefügt, ein
+entfernter Eintrag wird als genau seine eigenen Bytes herausgeschnitten (mit
+seiner Zeile, wenn er allein auf einer steht); das Ergebnis muss sich als alte
+Einträge ohne die entfernten plus die neuen zurücklesen.
 .B \-\-apply
 verweigert, solange ein KiCad-Programm läuft (KiCad schreibt diese Dateien
 beim Schließen neu).
@@ -389,6 +398,33 @@ Bringen ein Klon, ein Holen oder
 Bibliotheken, die KiCad noch nicht kennt, weisen Daemon und Befehle auf
 .B library setup
 hin; eingetragen wird nur auf Befehl.
+Ein Eintrag, dessen Adresse mit
+.B ${ELAGER_LIB}/
+beginnt, dessen Ziel es im Klon aber nicht mehr gibt, erscheint als
+.RB \(Bq "\- \fIName\fR \(-> \fIAdresse\fR: entfernen" \(lq
+und wird mit
+.B \-\-apply
+entfernt;
+.B \-\-keep\-stale
+lässt solche Einträge stehen.
+Einträge ohne
+.B ${ELAGER_LIB}
+werden nie angefasst.
+Veraltet ist ein Eintrag nur, wenn sein Ziel fehlt (nicht bloß unlesbar ist
+\(em dann bleibt er, mit Hinweis) und es im Stand HEAD des Klons nicht
+committet ist; solange kein vollständiger Klon da ist (wird gerade angelegt,
+kein Commit), ist nichts veraltet, und setup wartet auf einen laufenden Klon
+oder Abgleich.
+Adressen, die aus dem Klon hinausführen
+.RB ( .. ,
+leere Abschnitte), werden nie angefasst.
+Ein Eintrag, dessen Bibliothek im Klon verschoben wurde, behält Spitznamen,
+Optionen, Beschreibung, Schalter und Platz; nur seine Adresse ändert sich
+.RB ( \(Bq~\(lq ).
+Temporäre Dateien eines abgebrochenen früheren Laufs werden zuerst entfernt.
+Nach einem Abgleich oder Commit weisen Daemon und Befehle auch auf
+.B library setup
+hin, wenn die Tabellen veraltete Einträge haben; entfernt wird nur auf Befehl.
 .PP
 .B Nur lesen:
 Mit

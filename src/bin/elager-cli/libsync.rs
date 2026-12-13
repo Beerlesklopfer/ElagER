@@ -115,8 +115,7 @@ pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
     std::fs::create_dir_all(parent)?;
     // one clone at a time (the daemon and `library clone`): the second waits and
     // then finds the first one's clone
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let _lock = lock_file(&parent.join(format!(".{name}.elager-clone.lock")))?;
+    let _lock = clone_lock(dir)?;
     if dir.join(".git").is_dir() {
         return Ok(());
     }
@@ -141,6 +140,14 @@ pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
         gitc::must(dir, None, &["symbolic-ref", "HEAD", &format!("refs/heads/{BRANCH}")], gitc::LOCAL)?;
     }
     Ok(())
+}
+
+/// The lock a clone of `dir` holds while it runs (`.<name>.elager-clone.lock`
+/// next to it): whoever holds it sees no clone half made.
+pub fn clone_lock(dir: &Path) -> Result<std::fs::File> {
+    let parent = dir.parent().ok_or_else(|| anyhow::anyhow!("Ungültiger Ordner {}", dir.display()))?;
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    lock_file(&parent.join(format!(".{name}.elager-clone.lock")))
 }
 
 /// An exclusive `flock` on `path` (created), held while the file lives.
@@ -425,15 +432,16 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 told = Some(msg.to_string());
             }
         };
-        // libraries KiCad does not know yet (after a clone or changes from the server)
-        let mut hint_new = |names: Vec<String>| {
-            if names.is_empty() {
+        // libraries KiCad does not know yet, stale entries in its tables (after a
+        // clone, changes from the server or a local commit); never applied
+        let mut hint_new = |p: crate::kicadsetup::Pending| {
+            if p.is_empty() {
                 return;
             }
-            let msg = crate::kicadsetup::hint(&names);
+            let msg = crate::kicadsetup::hint(&p);
             if hinted.as_deref() != Some(msg.as_str()) {
                 eprintln!("{msg}");
-                notify("ElageR: neue Bibliotheken", &msg);
+                notify(if p.new.is_empty() { "ElageR: veraltete Bibliothekseinträge" } else { "ElageR: neue Bibliotheken" }, &msg);
                 hinted = Some(msg);
             }
         };
@@ -483,7 +491,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                     Ok(Ok(())) => {
                         eprintln!("Bibliothek nach {} geklont", dir.display());
                         let d = dir.clone();
-                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await.unwrap_or_default());
+                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::pending(&d)).await.unwrap_or_default());
                         set("bereit", None);
                         state.lock().unwrap().last_sync = Some(now_local());
                         last_sync = Some(Instant::now());
@@ -553,6 +561,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                         let again = Duration::from_secs(15).max(quiet);
                         last_sync = Instant::now().checked_sub(fetch.saturating_sub(again));
                     }
+                    // libraries came or went: from the server or by a local commit
+                    let libs_may_differ = o.pulled || o.committed.is_some();
                     {
                         let mut g = state.lock().unwrap();
                         g.last_sync = Some(now_local());
@@ -561,9 +571,9 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                             g.last_commit = Some(m);
                         }
                     }
-                    if o.pulled {
+                    if libs_may_differ {
                         let d = dir.clone();
-                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await.unwrap_or_default());
+                        hint_new(tokio::task::spawn_blocking(move || crate::kicadsetup::pending(&d)).await.unwrap_or_default());
                     }
                 }
                 Ok(Err(e)) if e.msg.contains("läuft gerade schon") => changed_at = Some(Instant::now()),

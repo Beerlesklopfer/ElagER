@@ -53,6 +53,7 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .RB [ \-\-kicad\-version
 .IR X.Y ]
 .RB [ \-\-kicad\-closed ]
+.RB [ \-\-keep\-stale ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -213,7 +214,7 @@ Copy an existing library folder into the clone (without hidden, lock, backup
 and settings files) and push it.
 Refuses, copying nothing, when a file exists in the clone with other content.
 .TP
-\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR] [\fB\-\-keep\-stale\fR]
 Set up KiCad for the library clone.
 Without
 .B \-\-apply
@@ -349,8 +350,16 @@ and URI stays, one with the same nickname and another URI is reported and
 never overwritten.
 Before a file is changed a backup
 .IB file .elager\-backup\- time
-is written next to it; files are replaced atomically, and the tables only get
-lines inserted before their closing parenthesis.
+is written next to it.
+On errors all three files stay as they were: the new contents and
+their temporary files are prepared and checked first, then \(em right after
+checking that no file changed since it was read (modification time and
+SHA\-256) \(em renamed one after the other; if a rename fails, the files
+already replaced are put back from this run's backups and the error says so.
+New entries are inserted as lines before the table's closing parenthesis, a
+removed entry is cut out as exactly its own bytes (with its line when it
+stands alone on one); the result must read back as the old entries minus the
+removed plus the added ones.
 .B \-\-apply
 refuses while a KiCad program runs (KiCad rewrites these files when it
 closes).
@@ -379,6 +388,31 @@ When a clone, a fetch or
 brings libraries KiCad does not know yet, the daemon and the commands point to
 .BR "library setup" ;
 nothing is registered without it.
+An entry whose URI starts with
+.B ${ELAGER_LIB}/
+but whose target no longer exists in the clone is shown as
+.RB \(oq "\- \fIname\fR \(-> \fIURI\fR: entfernen" \(cq
+and removed by
+.BR \-\-apply ;
+.B \-\-keep\-stale
+keeps such entries.
+Entries without
+.B ${ELAGER_LIB}
+are never touched.
+An entry counts as stale only when its target is missing (not merely
+unreadable \(em then it stays, with a note) and is not committed at HEAD of
+the clone; while no complete clone is there (being made, no commit) nothing
+is stale, and setup waits for a running clone or sync.
+URIs leaving the clone
+.RB ( .. ,
+empty segments) are never touched.
+An entry whose library moved in the clone keeps its nickname, options,
+description, flags and place; only its URI is changed
+.RB ( \(oq~\(cq ).
+Temporary files left by an interrupted earlier run are removed first.
+After a sync or a commit the daemon and the commands also point to
+.B library setup
+when the tables have stale entries; nothing is removed without it.
 .PP
 .B Read-only:
 with
