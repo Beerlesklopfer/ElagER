@@ -15,7 +15,9 @@
 //!
 //! Changing a table never re-emits the whole file: new entries are inserted
 //! before the closing parenthesis of the top-level list (found by the reader),
-//! so every byte the user or KiCad wrote stays as it was.
+//! and an entry is removed by cutting out exactly its own bytes (with its line
+//! when it stands alone on one), so every other byte the user or KiCad wrote
+//! stays as it was.
 
 use anyhow::{bail, Result};
 
@@ -63,6 +65,8 @@ pub struct Doc {
     pub root: Sexp,
     /// byte offset of each child of the top-level list (after its head)
     pub child_starts: Vec<usize>,
+    /// byte offset just after each of these children
+    pub child_ends: Vec<usize>,
     /// byte offset of the top-level list's closing `)`
     pub close: usize,
 }
@@ -90,7 +94,7 @@ impl Reader<'_> {
 
     /// One node at the current position; `starts` collects the offsets of the
     /// children when this is the top-level list.
-    fn node(&mut self, depth: usize, mut starts: Option<&mut Vec<usize>>, close: &mut usize) -> Result<Sexp> {
+    fn node(&mut self, depth: usize, mut spans: Option<&mut (Vec<usize>, Vec<usize>)>, close: &mut usize) -> Result<Sexp> {
         if depth > 256 {
             bail!("zu tief verschachtelt (Zeile {})", self.line());
         }
@@ -105,20 +109,22 @@ impl Reader<'_> {
                     match self.b.get(self.pos) {
                         None => bail!("Klammer nicht geschlossen (Datei endet vorher)"),
                         Some(b')') => {
-                            if starts.is_some() {
+                            if spans.is_some() {
                                 *close = self.pos;
                             }
                             self.pos += 1;
                             return Ok(Sexp::List(items));
                         }
                         Some(_) => {
-                            if let Some(s) = starts.as_deref_mut() {
-                                if !items.is_empty() {
-                                    s.push(self.pos);
-                                }
+                            let child = !items.is_empty();
+                            if let Some(s) = spans.as_deref_mut().filter(|_| child) {
+                                s.0.push(self.pos);
                             }
                             let mut ignored = 0;
                             items.push(self.node(depth + 1, None, &mut ignored)?);
+                            if let Some(s) = spans.as_deref_mut().filter(|_| child) {
+                                s.1.push(self.pos);
+                            }
                         }
                     }
                 }
@@ -193,14 +199,14 @@ pub fn parse(text: &str) -> Result<Doc> {
     if r.b.get(r.pos) != Some(&b'(') {
         bail!("Datei beginnt nicht mit einer Liste");
     }
-    let mut starts = Vec::new();
+    let mut spans = (Vec::new(), Vec::new());
     let mut close = 0;
-    let root = r.node(0, Some(&mut starts), &mut close)?;
+    let root = r.node(0, Some(&mut spans), &mut close)?;
     r.skip_ws();
     if r.pos != r.b.len() {
         bail!("Text nach dem Ende der Liste (Zeile {})", r.line());
     }
-    Ok(Doc { root, child_starts: starts.into_iter().map(|s| s + bom).collect(), close: close + bom })
+    Ok(Doc { root, child_starts: spans.0.into_iter().map(|s| s + bom).collect(), child_ends: spans.1.into_iter().map(|s| s + bom).collect(), close: close + bom })
 }
 
 /// Whether `s` can be written without quotes.
@@ -281,6 +287,8 @@ impl LibEntry {
 }
 
 /// The `(lib …)` entries of a table: (nickname, URI).
+/// (Used by the tests; setup reads the entries with their positions.)
+#[allow(dead_code)]
 pub fn lib_entries(doc: &Doc) -> Vec<(String, String)> {
     doc.root.items().iter().filter(|c| c.head() == Some("lib")).filter_map(|c| Some((c.field("name")?.to_string(), c.field("uri").unwrap_or("").to_string()))).collect()
 }
@@ -318,6 +326,56 @@ pub fn insert_entries(text: &str, doc: &Doc, add: &[LibEntry]) -> String {
     }
     o.push_str(nl);
     o.push_str(&text[doc.close..]);
+    o
+}
+
+/// `text` (a table read into `doc`) without the top-level children at the
+/// item indices `remove` (1 = the first child after the head, as in
+/// `doc.root.items()`). An entry alone on its line goes with its indentation
+/// and its line ending (`\n` or `\r\n`); one sharing a line goes with the
+/// blanks after it (or, at the end of a line, before it). Every other byte
+/// stays as it was.
+pub fn remove_entries(text: &str, doc: &Doc, remove: &[usize]) -> String {
+    let b = text.as_bytes();
+    let hblank = |c: u8| c == b' ' || c == b'\t';
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    for &i in remove {
+        let (Some(&s), Some(&e)) = (i.checked_sub(1).and_then(|k| doc.child_starts.get(k)), i.checked_sub(1).and_then(|k| doc.child_ends.get(k))) else { continue };
+        let line_start = text[..s].rfind('\n').map(|p| p + 1).unwrap_or(0);
+        let alone_before = line_start > 0 && b[line_start..s].iter().all(|c| hblank(*c));
+        let mut j = e;
+        while j < b.len() && hblank(b[j]) {
+            j += 1;
+        }
+        let eol = if text[j..].starts_with("\r\n") {
+            Some(2)
+        } else if text[j..].starts_with('\n') {
+            Some(1)
+        } else {
+            None
+        };
+        cuts.push(match eol {
+            Some(n) if alone_before => (line_start, j + n),
+            Some(_) => {
+                let mut k = s;
+                while k > line_start && hblank(b[k - 1]) {
+                    k -= 1;
+                }
+                (k, e)
+            }
+            None => (s, j),
+        });
+    }
+    cuts.sort();
+    let mut o = String::with_capacity(text.len());
+    let mut at = 0;
+    for (s, e) in cuts {
+        if s > at {
+            o.push_str(&text[at..s]);
+        }
+        at = at.max(e);
+    }
+    o.push_str(&text[at..]);
     o
 }
 
@@ -398,6 +456,54 @@ mod tests {
         let out = insert_entries(&crlf, &parse(&crlf).unwrap(), std::slice::from_ref(&e));
         assert!(out.contains("\r\n  (lib (name \"ElageR_Eigen\")") && out.ends_with("\r\n)\r\n"), "{out:?}");
         assert!(!out.replace("\r\n", "").contains('\n'), "{out:?}");
+    }
+
+    #[test]
+    fn removing_cuts_only_the_entry() {
+        let d = parse(KICAD9).unwrap();
+        assert_eq!(d.child_ends.len(), d.child_starts.len());
+        assert!(KICAD9[d.child_starts[1]..d.child_ends[1]].starts_with("(lib (name \"4xxx\")") && KICAD9[..d.child_ends[1]].ends_with("symbols\"))"));
+        // the middle entry: exactly its line goes
+        let out = remove_entries(KICAD9, &d, &[3]);
+        let audio = KICAD9.lines().find(|l| l.contains("Audio")).unwrap();
+        assert_eq!(out, KICAD9.replace(&format!("{audio}\n"), ""));
+        let mut want = d.root.items().to_vec();
+        want.remove(3);
+        assert_eq!(parse(&out).unwrap().root, Sexp::List(want));
+        // first and last together; nothing else changes
+        let out = remove_entries(KICAD9, &d, &[2, 4]);
+        assert_eq!(out, "(sym_lib_table\n  (version 7)\n  (lib (name \"Audio\")(type \"KiCad\")(uri \"${KICAD9_SYMBOL_DIR}/Audio.kicad_sym\")(options \"\")(descr \"Audio related symbols\"))\n)\n");
+        // all entries; the table stays a table
+        let out = remove_entries(KICAD9, &d, &[2, 3, 4]);
+        assert_eq!(out, "(sym_lib_table\n  (version 7)\n)\n");
+        // CRLF: the CRLF of the line goes too, the other lines keep theirs
+        let crlf = KICAD9.replace('\n', "\r\n");
+        let out = remove_entries(&crlf, &parse(&crlf).unwrap(), &[3]);
+        assert_eq!(out, crlf.replace(&format!("{audio}\r\n"), ""));
+        // tabs (KiCad 5)
+        let out = remove_entries(KICAD5, &parse(KICAD5).unwrap(), &[1]);
+        assert_eq!(out, "(fp_lib_table\n\t(lib (name Battery)(type KiCad)(uri ${KISYSMOD}/Battery.pretty)(options \"\")(descr \"\"))\n)\n");
+        // entries sharing a line
+        let t = "(t (version 7) (lib (name a)) (lib (name b))\n  (lib (name c)))";
+        let d = parse(t).unwrap();
+        assert_eq!(remove_entries(t, &d, &[2]), "(t (version 7) (lib (name b))\n  (lib (name c)))");
+        assert_eq!(remove_entries(t, &d, &[3]), "(t (version 7) (lib (name a))\n  (lib (name c)))");
+        // (the blank before the second goes with the first)
+        assert_eq!(remove_entries(t, &d, &[2, 3]), "(t (version 7) \n  (lib (name c)))");
+        assert_eq!(remove_entries(t, &d, &[4]), "(t (version 7) (lib (name a)) (lib (name b))\n  )");
+        for r in [&[2][..], &[3], &[4], &[2, 3], &[2, 4], &[2, 3, 4]] {
+            let mut want = d.root.items().to_vec();
+            for i in r.iter().rev() {
+                want.remove(*i);
+            }
+            assert_eq!(parse(&remove_entries(t, &d, r)).unwrap().root, Sexp::List(want), "{r:?}");
+        }
+        // a BOM in front
+        let t = "\u{feff}(t\n  (lib (name a))\n  (lib (name b))\n)\n";
+        assert_eq!(remove_entries(t, &parse(t).unwrap(), &[1]), "\u{feff}(t\n  (lib (name b))\n)\n");
+        // nothing (or the head) to remove: unchanged
+        assert_eq!(remove_entries(KICAD9, &parse(KICAD9).unwrap(), &[]), KICAD9);
+        assert_eq!(remove_entries(KICAD9, &parse(KICAD9).unwrap(), &[0, 99]), KICAD9);
     }
 
     #[test]

@@ -14,15 +14,29 @@
 //!   `sym-lib-table` / `fp-lib-table` as `${ELAGER_LIB}/<path>`. An entry with
 //!   the same nickname and URI is left as it is; one with the same nickname and
 //!   another URI is reported and never overwritten.
+//! - **Stale entries:** an entry whose URI starts with `${ELAGER_LIB}/` but
+//!   whose target is no longer in the clone is removed (`--keep-stale` keeps
+//!   it); entries without `${ELAGER_LIB}` are never touched. A stale entry
+//!   with the nickname of a library of the clone (the library moved) makes
+//!   room for the new entry.
 //! - **How:** default is a dry run that shows every change. `--apply` refuses
-//!   while a KiCad program runs (KiCad writes these files when it closes),
-//!   writes a timestamped backup of each file before changing it and replaces
-//!   the file atomically (temporary file, fsync, rename). The tables are read
-//!   with [`crate::sexpr`] and only get new lines inserted.
+//!   while a KiCad program runs (KiCad writes these files when it closes).
+//!   All three files are changed together or not at all: the new contents
+//!   and their temporary files (in the real file's folder, through symlinks)
+//!   are prepared and checked first, a timestamped backup of each file is
+//!   taken, then – right after checking that no file changed since it was
+//!   read (time and SHA-256) – the temporary files are renamed one after the
+//!   other; when a rename fails, the files already replaced are put back
+//!   from this run's backups. The tables are read with [`crate::sexpr`]; an
+//!   entry is cut out as exactly its own bytes, new ones are inserted as new
+//!   lines, and the result must read back as the old entries minus the
+//!   removed plus the added ones.
 
 use crate::sexpr::{self, LibEntry};
 use anyhow::{anyhow, bail, Result};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The name of the path variable.
 pub const VAR: &str = "ELAGER_LIB";
@@ -157,17 +171,73 @@ pub fn clone_libraries(lib: &Path) -> (Vec<(String, String)>, Vec<(String, Strin
     (sym, fp)
 }
 
+/// A file as it was read for the plan: content, modification time and
+/// SHA-256, to find out later whether it changed in between.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub bytes: Vec<u8>,
+    pub mtime: Option<SystemTime>,
+    pub hash: [u8; 32],
+}
+
+impl Snapshot {
+    fn read(file: &Path) -> std::io::Result<Snapshot> {
+        let mtime = std::fs::metadata(file)?.modified().ok();
+        let bytes = std::fs::read(file)?;
+        Ok(Snapshot { hash: sha256(&bytes), bytes, mtime })
+    }
+
+    /// Whether `file` is still exactly as read (time and content).
+    fn unchanged(&self, file: &Path) -> bool {
+        std::fs::metadata(file).ok().and_then(|m| m.modified().ok()) == self.mtime && std::fs::read(file).is_ok_and(|b| sha256(&b) == self.hash)
+    }
+}
+
+fn sha256(b: &[u8]) -> [u8; 32] {
+    Sha256::digest(b).into()
+}
+
+/// An entry of a table that points into the clone at something no longer there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stale {
+    /// index among the table's top-level items (`doc.root.items()`)
+    pub index: usize,
+    pub name: String,
+    pub uri: String,
+}
+
 /// What setup would do with one library table.
 #[derive(Debug, Default)]
 pub struct TablePlan {
     pub file: PathBuf,
     /// the table's text as read (None: missing)
     pub text: Option<String>,
+    /// the file as read, for the check before writing
+    pub snap: Option<Snapshot>,
     pub add: Vec<LibEntry>,
     /// nicknames already there with the same URI
     pub present: Vec<String>,
     /// nicknames there with another URI (or twice in the clone): not touched
     pub clashes: Vec<String>,
+    /// `${ELAGER_LIB}/…` entries whose target is gone from the clone
+    pub stale: Vec<Stale>,
+    /// `--keep-stale`: the stale entries stay
+    pub keep_stale: bool,
+}
+
+impl TablePlan {
+    /// The stale entries that are removed.
+    pub fn remove(&self) -> &[Stale] {
+        if self.keep_stale {
+            &[]
+        } else {
+            &self.stale
+        }
+    }
+
+    fn changes(&self) -> bool {
+        !self.add.is_empty() || !self.remove().is_empty()
+    }
 }
 
 /// What setup would do.
@@ -177,6 +247,8 @@ pub struct Plan {
     pub kicad: String,
     pub lib: PathBuf,
     pub common: PathBuf,
+    /// kicad_common.json as read
+    pub common_snap: Snapshot,
     /// ELAGER_LIB: (old value, new value) when it changes
     pub var_change: Option<(Option<String>, String)>,
     pub sym: TablePlan,
@@ -185,7 +257,7 @@ pub struct Plan {
 
 impl Plan {
     pub fn changes(&self) -> bool {
-        self.var_change.is_some() || !self.sym.add.is_empty() || !self.fp.add.is_empty()
+        self.var_change.is_some() || self.sym.changes() || self.fp.changes()
     }
 }
 
@@ -207,21 +279,40 @@ pub fn unfit_name(nick: &str, rel: &str) -> Option<&'static str> {
     None
 }
 
-fn plan_table(file: PathBuf, libs: &[(String, String)], kind: &str) -> Result<TablePlan> {
-    let mut tp = TablePlan { file, ..Default::default() };
-    let existing = match std::fs::read(&tp.file) {
-        Ok(b) => {
-            let text = String::from_utf8(b).map_err(|_| anyhow!("{} ist kein UTF-8 – nicht angefasst", tp.file.display()))?;
+/// The path of a `${ELAGER_LIB}/…` URI inside the clone (None for any other URI).
+pub fn clone_path(uri: &str) -> Option<&str> {
+    uri.strip_prefix(&format!("${{{VAR}}}/")[..])
+}
+
+fn plan_table(file: PathBuf, lib: &Path, libs: &[(String, String)], kind: &str, keep_stale: bool) -> Result<TablePlan> {
+    let mut tp = TablePlan { file, keep_stale, ..Default::default() };
+    // (item index, nickname, URI) of every entry
+    let existing: Vec<(usize, String, String)> = match Snapshot::read(&tp.file) {
+        Ok(snap) => {
+            let text = String::from_utf8(snap.bytes.clone()).map_err(|_| anyhow!("{} ist kein UTF-8 – nicht angefasst", tp.file.display()))?;
             let doc = sexpr::parse(&text).map_err(|e| anyhow!("{} ist nicht lesbar ({e}) – nicht angefasst", tp.file.display()))?;
             if doc.root.head() != Some(kind) {
                 bail!("{} ist keine {kind}-Datei – nicht angefasst", tp.file.display());
             }
             tp.text = Some(text);
-            sexpr::lib_entries(&doc)
+            tp.snap = Some(snap);
+            lib_items(&doc)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => bail!("{}: {e}", tp.file.display()),
     };
+    // stale: points into the clone at nothing (only while the clone is there at all)
+    if lib.is_dir() {
+        for (index, name, uri) in &existing {
+            if let Some(rel) = clone_path(uri) {
+                if !rel.is_empty() && std::fs::symlink_metadata(lib.join(rel)).is_err() {
+                    tp.stale.push(Stale { index: *index, name: name.clone(), uri: uri.clone() });
+                }
+            }
+        }
+    }
+    // entries that are removed make room for their nickname
+    let existing: Vec<(String, String)> = existing.into_iter().filter(|(i, _, _)| !tp.remove().iter().any(|s| s.index == *i)).map(|(_, n, u)| (n, u)).collect();
     let mut seen = std::collections::HashSet::new();
     for (nick, rel) in libs {
         if let Some(why) = unfit_name(nick, rel) {
@@ -242,14 +333,26 @@ fn plan_table(file: PathBuf, libs: &[(String, String)], kind: &str) -> Result<Ta
     Ok(tp)
 }
 
-/// Works out the changes for KiCad in `config_dir` and the clone `lib`.
-pub fn plan(config_dir: &Path, kicad: &str, lib: &Path) -> Result<Plan> {
+/// The `(lib …)` entries of a table with their item index: (index, nickname, URI).
+fn lib_items(doc: &sexpr::Doc) -> Vec<(usize, String, String)> {
+    doc.root
+        .items()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.head() == Some("lib"))
+        .filter_map(|(i, c)| Some((i, c.field("name")?.to_string(), c.field("uri").unwrap_or("").to_string())))
+        .collect()
+}
+
+/// Works out the changes for KiCad in `config_dir` and the clone `lib`;
+/// `keep_stale`: leave stale `${ELAGER_LIB}` entries in the tables.
+pub fn plan(config_dir: &Path, kicad: &str, lib: &Path, keep_stale: bool) -> Result<Plan> {
     if !lib.is_absolute() {
         bail!("Der Bibliotheksordner {} ist kein absoluter Pfad – [Bibliothek] Ordner mit vollem Pfad (oder ~/…) angeben", lib.display());
     }
     let common = config_dir.join("kicad_common.json");
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&common).map_err(|e| anyhow!("{}: {e}", common.display()))?)
-        .map_err(|e| anyhow!("{} ist kein gültiges JSON ({e}) – nicht angefasst", common.display()))?;
+    let common_snap = Snapshot::read(&common).map_err(|e| anyhow!("{}: {e}", common.display()))?;
+    let v: serde_json::Value = serde_json::from_slice(&common_snap.bytes).map_err(|e| anyhow!("{} ist kein gültiges JSON ({e}) – nicht angefasst", common.display()))?;
     let want = lib.to_string_lossy().into_owned();
     let old = v.pointer(&format!("/environment/vars/{VAR}")).and_then(|x| x.as_str()).map(String::from);
     let var_change = (old.as_deref() != Some(want.as_str())).then(|| (old, want));
@@ -261,9 +364,10 @@ pub fn plan(config_dir: &Path, kicad: &str, lib: &Path) -> Result<Plan> {
         kicad: kicad.to_string(),
         lib: lib.to_path_buf(),
         common,
+        common_snap,
         var_change,
-        sym: plan_table(sym_t, &sym, "sym_lib_table")?,
-        fp: plan_table(fp_t, &fp, "fp_lib_table")?,
+        sym: plan_table(sym_t, lib, &sym, "sym_lib_table", keep_stale)?,
+        fp: plan_table(fp_t, lib, &fp, "fp_lib_table", keep_stale)?,
     };
     for t in [&plan.sym, &plan.fp] {
         if t.text.is_none() && !t.add.is_empty() {
@@ -286,6 +390,13 @@ pub fn describe(p: &Plan) -> String {
     }
     for t in [&p.sym, &p.fp] {
         o += &format!("{}:\n", t.file.display());
+        for s in &t.stale {
+            if t.keep_stale {
+                o += &format!("  = {} → {}: gibt es im Klon nicht mehr – bleibt (--keep-stale)\n", s.name, s.uri);
+            } else {
+                o += &format!("  - {} → {}: entfernen (gibt es im Klon nicht mehr)\n", s.name, s.uri);
+            }
+        }
         for e in &t.add {
             o += &format!("  + {} → {}\n", e.name, e.uri);
         }
@@ -295,7 +406,7 @@ pub fn describe(p: &Plan) -> String {
         for c in &t.clashes {
             o += &format!("  ! {c}\n");
         }
-        if t.add.is_empty() && t.present.is_empty() && t.clashes.is_empty() {
+        if t.add.is_empty() && t.present.is_empty() && t.clashes.is_empty() && t.stale.is_empty() {
             o += "  keine Bibliotheken dieser Art im Klon\n";
         }
     }
@@ -306,7 +417,7 @@ pub fn describe(p: &Plan) -> String {
 pub const KEEP_BACKUPS: usize = 5;
 
 /// `<file>.elager-backup-<time>` next to the file (a number appended when
-/// taken); only the newest [`KEEP_BACKUPS`] stay.
+/// taken).
 fn backup(file: &Path) -> Result<PathBuf> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -317,8 +428,14 @@ fn backup(file: &Path) -> Result<PathBuf> {
         to = file.with_file_name(format!("{name}.elager-backup-{ts}-{n}"));
     }
     std::fs::copy(file, &to).map_err(|e| anyhow!("Sicherung {} nicht anlegbar: {e}", to.display()))?;
+    Ok(to)
+}
+
+/// Only the newest [`KEEP_BACKUPS`] backups of `file` stay (`keep` in any case).
+fn prune_backups(file: &Path, keep: &Path) {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let prefix = format!("{name}.elager-backup-");
-    let mut old: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(file.parent().unwrap_or(Path::new(".")))
+    let mut old: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(file.parent().unwrap_or(Path::new(".")))
         .into_iter()
         .flatten()
         .flatten()
@@ -328,45 +445,185 @@ fn backup(file: &Path) -> Result<PathBuf> {
     // newest first: modification time, then name (same second)
     old.sort_by(|a, b| b.cmp(a));
     for (_, p) in old.into_iter().skip(KEEP_BACKUPS) {
-        if p != to {
+        if p != keep {
             let _ = std::fs::remove_file(p);
         }
     }
-    Ok(to)
 }
 
-/// Replaces `file` with `content` atomically (temporary file in the same
-/// folder, fsync, rename), keeping its permissions.
-fn write_atomic(file: &Path, content: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let dir = file.parent().ok_or_else(|| anyhow!("Ungültiger Pfad {}", file.display()))?;
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.elager-tmp-{}", std::process::id()));
+/// One file to replace: the real file (symlinks resolved), its new content
+/// and how it was read for the plan.
+#[derive(Debug)]
+struct Write {
+    target: PathBuf,
+    content: Vec<u8>,
+    snap: Snapshot,
+}
+
+/// Writes `content` to the new file `tmp` (fsync, permissions of `like`)
+/// and reads it back.
+fn write_temp(tmp: &Path, content: &[u8], like: &Path) -> Result<()> {
+    use std::io::Write as _;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(tmp)?;
+    f.write_all(content)?;
+    f.sync_all()?;
+    drop(f);
+    if let Ok(m) = std::fs::metadata(like) {
+        std::fs::set_permissions(tmp, m.permissions())?;
+    }
+    if std::fs::read(tmp)? != content {
+        bail!("liest sich nicht so zurück, wie geschrieben");
+    }
+    Ok(())
+}
+
+fn temp_name(target: &Path, what: &str) -> Result<PathBuf> {
+    let dir = target.parent().ok_or_else(|| anyhow!("Ungültiger Pfad {}", target.display()))?;
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(dir.join(format!(".{name}.elager-{what}-{}", std::process::id())))
+}
+
+fn sync_dir(file: &Path) {
+    if let Some(d) = file.parent().and_then(|d| std::fs::File::open(d).ok()) {
+        let _ = d.sync_all();
+    }
+}
+
+/// Test hook: the rename with this number (1 = first) fails. Only in debug
+/// builds (the tests); a release build ignores it.
+fn fail_rename_at() -> Option<usize> {
+    if cfg!(debug_assertions) {
+        std::env::var("ELAGER_CLI_TEST_FAIL_RENAME").ok().and_then(|v| v.trim().parse().ok())
+    } else {
+        None
+    }
+}
+
+/// Replaces all `writes` or none: temporary files next to each target
+/// (written, synced, read back), backups of each target, then – right after
+/// checking that no target changed since it was read – the renames, one
+/// after the other. When a rename fails, the targets already replaced are
+/// put back from the backups of this run. Returns the backups.
+fn commit(writes: &[Write], fail_at: Option<usize>) -> Result<Vec<PathBuf>> {
+    let mut temps: Vec<PathBuf> = Vec::new();
+    let mut backups: Vec<PathBuf> = Vec::new();
+    let undo = |temps: &[PathBuf], backups: &[PathBuf]| {
+        for p in temps.iter().chain(backups) {
+            let _ = std::fs::remove_file(p);
+        }
+    };
+    // 1. temporary files
+    for w in writes {
+        let tmp = temp_name(&w.target, "tmp")?;
+        let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = write_temp(&tmp, &w.content, &w.target) {
+            let _ = std::fs::remove_file(&tmp);
+            undo(&temps, &backups);
+            bail!("{} nicht geschrieben (Zwischendatei {}: {e:#}) – keine Datei geändert", w.target.display(), tmp.display());
+        }
+        temps.push(tmp);
+    }
+    // 2. backups, each as read for the plan
+    for w in writes {
+        match backup(&w.target) {
+            Ok(b) if std::fs::read(&b).is_ok_and(|x| sha256(&x) == w.snap.hash) => backups.push(b),
+            Ok(b) => {
+                backups.push(b);
+                undo(&temps, &backups);
+                bail!("{} hat sich inzwischen geändert – keine Datei geändert, bitte erneut aufrufen", w.target.display());
+            }
+            Err(e) => {
+                undo(&temps, &backups);
+                return Err(e.context("keine Datei geändert"));
+            }
+        }
+    }
+    // 3. nothing changed since it was read (KiCad or the user may have saved)
+    for w in writes {
+        if !w.snap.unchanged(&w.target) {
+            undo(&temps, &backups);
+            bail!("{} hat sich inzwischen geändert – keine Datei geändert, bitte erneut aufrufen", w.target.display());
+        }
+    }
+    // 4. the renames
+    for (i, w) in writes.iter().enumerate() {
+        let r = if fail_at == Some(i + 1) { Err(std::io::Error::other("Testfehler (ELAGER_CLI_TEST_FAIL_RENAME)")) } else { std::fs::rename(&temps[i], &w.target) };
+        if let Err(e) = r {
+            for t in &temps[i..] {
+                let _ = std::fs::remove_file(t);
+            }
+            let mut msg = format!("{} nicht geschrieben: {e}", w.target.display());
+            let mut lost = Vec::new();
+            let mut back = Vec::new();
+            for (j, done) in writes[..i].iter().enumerate() {
+                match restore(&backups[j], &done.target) {
+                    Ok(()) => back.push(done.target.display().to_string()),
+                    Err(e) => lost.push(format!("{} ({e:#}; Sicherung: {})", done.target.display(), backups[j].display())),
+                }
+            }
+            if !back.is_empty() {
+                msg += &format!(". Schon geschriebene Dateien aus der Sicherung zurückgeholt: {}", back.join(", "));
+            }
+            if !lost.is_empty() {
+                msg += &format!(". ACHTUNG – nicht zurückgeholt, bitte von Hand aus der Sicherung kopieren: {}", lost.join(", "));
+            } else {
+                msg += ". KiCads Einstellungen sind unverändert";
+            }
+            bail!("{msg}");
+        }
+        sync_dir(&w.target);
+    }
+    for (w, b) in writes.iter().zip(&backups) {
+        prune_backups(&w.target, b);
+    }
+    Ok(backups)
+}
+
+/// Puts `backup` back in place of `target` (temporary copy, rename).
+fn restore(backup: &Path, target: &Path) -> Result<()> {
+    let tmp = temp_name(target, "restore")?;
+    let _ = std::fs::remove_file(&tmp);
     let r = (|| -> Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(content)?;
-        f.sync_all()?;
-        drop(f);
-        if let Ok(m) = std::fs::metadata(file) {
-            std::fs::set_permissions(&tmp, m.permissions())?;
-        }
-        std::fs::rename(&tmp, file)?;
-        if let Ok(d) = std::fs::File::open(dir) {
-            let _ = d.sync_all();
-        }
+        let bytes = std::fs::read(backup)?;
+        write_temp(&tmp, &bytes, target)?;
+        std::fs::rename(&tmp, target)?;
+        sync_dir(target);
         Ok(())
     })();
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    r.map_err(|e| anyhow!("{} nicht geschrieben: {e:#}", file.display()))
+    r
 }
 
-/// Carries out `p`: backups first, then each file atomically. Returns the
-/// backups made. A file that is a symlink (dotfile managers) is changed at
-/// its target: backup, temporary file and rename in the target's folder, the
-/// link stays. `kicad_closed`: the user says KiCad is closed – only needed
-/// where the processes cannot be listed.
+/// The new text of table `t`: the stale entries cut out, the new ones
+/// inserted; checked by reading it back (old entries minus removed plus added).
+fn new_table(t: &TablePlan) -> Result<String> {
+    let text = t.text.as_deref().ok_or_else(|| anyhow!("{} fehlt", t.file.display()))?;
+    let doc = sexpr::parse(text)?;
+    let remove: Vec<usize> = t.remove().iter().map(|s| s.index).collect();
+    // the plan's indices must still name the entries it showed
+    for s in t.remove() {
+        let item = doc.root.items().get(s.index);
+        if item.and_then(|c| c.field("name")) != Some(s.name.as_str()) || item.and_then(|c| c.field("uri")) != Some(s.uri.as_str()) {
+            bail!("{}: Eintrag {} nicht mehr an seiner Stelle – nicht geschrieben", t.file.display(), s.name);
+        }
+    }
+    let cut = sexpr::remove_entries(text, &doc, &remove);
+    let out = sexpr::insert_entries(&cut, &sexpr::parse(&cut)?, &t.add);
+    let mut want: Vec<sexpr::Sexp> = doc.root.items().iter().enumerate().filter(|(i, _)| !remove.contains(i)).map(|(_, c)| c.clone()).collect();
+    want.extend(t.add.iter().map(LibEntry::to_sexp));
+    match sexpr::parse(&out) {
+        Ok(check) if check.root == sexpr::Sexp::List(want) => Ok(out),
+        _ => bail!("{}: Ergebnis der Änderung nicht stimmig – nicht geschrieben", t.file.display()),
+    }
+}
+
+/// Carries out `p`: all three files or none (see the module doc). Returns
+/// the backups made. A file that is a symlink (dotfile managers) is changed
+/// at its target: backup, temporary file and rename in the target's folder,
+/// the link stays. `kicad_closed`: the user says KiCad is closed – only
+/// needed where the processes cannot be listed.
 pub fn apply(p: &Plan, kicad_closed: bool) -> Result<Vec<PathBuf>> {
     match crate::projsync::kicad_running_checked() {
         Some(true) => bail!("KiCad läuft – es schreibt diese Dateien beim Schließen neu und würde die Änderung überschreiben. Erst alle KiCad-Fenster schließen, dann erneut"),
@@ -374,12 +631,15 @@ pub fn apply(p: &Plan, kicad_closed: bool) -> Result<Vec<PathBuf>> {
         None if kicad_closed => {}
         None => bail!("Ob KiCad läuft, lässt sich hier nicht feststellen – alle KiCad-Programme schließen und mit --kicad-closed bestätigen"),
     }
-    let mut backups = Vec::new();
+    commit(&prepare(p)?, fail_rename_at())
+}
+
+/// The new contents of the files `p` changes, at their real paths, checked.
+fn prepare(p: &Plan) -> Result<Vec<Write>> {
     // everything prepared before the first write: a table that cannot be read stops all
-    let mut writes: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut writes: Vec<(PathBuf, Vec<u8>, Snapshot)> = Vec::new();
     if let Some((_, new)) = &p.var_change {
-        let text = std::fs::read(&p.common)?;
-        let mut v: serde_json::Value = serde_json::from_slice(&text)?;
+        let mut v: serde_json::Value = serde_json::from_slice(&p.common_snap.bytes)?;
         let obj = v.as_object_mut().ok_or_else(|| anyhow!("{} ist kein JSON-Objekt", p.common.display()))?;
         let env = obj.entry("environment").or_insert_with(|| serde_json::json!({}));
         if !env.is_object() {
@@ -393,56 +653,77 @@ pub fn apply(p: &Plan, kicad_closed: bool) -> Result<Vec<PathBuf>> {
         vars.as_object_mut().expect("object").insert(VAR.to_string(), serde_json::Value::String(new.clone()));
         let mut out = serde_json::to_vec_pretty(&v)?;
         out.push(b'\n');
-        writes.push((p.common.clone(), out));
+        // what is written must read back with the new value
+        let check: serde_json::Value = serde_json::from_slice(&out)?;
+        if check.pointer(&format!("/environment/vars/{VAR}")).and_then(|x| x.as_str()) != Some(new.as_str()) {
+            bail!("{}: Ergebnis der Änderung nicht stimmig – nicht geschrieben", p.common.display());
+        }
+        writes.push((p.common.clone(), out, p.common_snap.clone()));
     }
     for t in [&p.sym, &p.fp] {
-        if t.add.is_empty() {
+        if !t.changes() {
             continue;
         }
-        let text = t.text.as_deref().ok_or_else(|| anyhow!("{} fehlt", t.file.display()))?;
-        // read again: unchanged since the plan (else the plan is stale)
-        if std::fs::read_to_string(&t.file).ok().as_deref() != Some(text) {
-            bail!("{} hat sich inzwischen geändert – bitte erneut aufrufen", t.file.display());
-        }
-        let doc = sexpr::parse(text)?;
-        let out = sexpr::insert_entries(text, &doc, &t.add);
-        // what is written must read back as the old table plus the new entries
-        let check = sexpr::parse(&out)?;
-        if sexpr::lib_entries(&check).len() != sexpr::lib_entries(&doc).len() + t.add.len() {
-            bail!("{}: Ergebnis der Änderung nicht stimmig – nicht geschrieben", t.file.display());
-        }
-        writes.push((t.file.clone(), out.into_bytes()));
+        let snap = t.snap.clone().ok_or_else(|| anyhow!("{} fehlt", t.file.display()))?;
+        writes.push((t.file.clone(), new_table(t)?.into_bytes(), snap));
     }
-    // through symlinks to the real files
-    let writes: Vec<(PathBuf, Vec<u8>)> = writes
+    // through symlinks to the real files; unchanged since the plan (else the plan is stale)
+    writes
         .into_iter()
-        .map(|(f, c)| Ok((std::fs::canonicalize(&f).map_err(|e| anyhow!("{}: {e}", f.display()))?, c)))
-        .collect::<Result<_>>()?;
-    for (f, _) in &writes {
-        backups.push(backup(f)?);
-    }
-    for (f, content) in &writes {
-        write_atomic(f, content)?;
-    }
-    Ok(backups)
+        .map(|(f, content, snap)| {
+            let target = std::fs::canonicalize(&f).map_err(|e| anyhow!("{}: {e}", f.display()))?;
+            if !snap.unchanged(&target) {
+                bail!("{} hat sich inzwischen geändert – bitte erneut aufrufen", f.display());
+            }
+            Ok(Write { target, content, snap })
+        })
+        .collect()
 }
 
-/// Libraries of the clone not yet in KiCad's tables (by nickname) – for the
-/// hint after a clone or sync. Empty when KiCad is not set up here or the
-/// tables cannot be read.
-pub fn unregistered(lib: &Path) -> Vec<String> {
-    let Ok((dir, kicad)) = find_config(None) else { return Vec::new() };
-    let Ok(p) = plan(&dir, &kicad, lib) else { return Vec::new() };
-    p.sym.add.iter().chain(p.fp.add.iter()).map(|e| e.name.clone()).collect()
+/// What the tables lack or carry too much – for the hint after a clone or
+/// sync: libraries of the clone not yet registered and stale entries (by
+/// nickname).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub new: Vec<String>,
+    pub stale: Vec<String>,
 }
 
-/// The hint for new, unregistered libraries.
-pub fn hint(names: &[String]) -> String {
-    format!(
-        "{} Bibliothek(en) der ElageR-Bibliothek sind in KiCad noch nicht eingetragen ({}) – „elager-cli library setup“ zeigt, was es eintragen würde",
-        names.len(),
-        crate::gitc::files_summary(names)
-    )
+impl Pending {
+    pub fn is_empty(&self) -> bool {
+        self.new.is_empty() && self.stale.is_empty()
+    }
+}
+
+/// [`Pending`] for the clone `lib`; empty when KiCad is not set up here or
+/// the tables cannot be read. Never changes anything.
+pub fn pending(lib: &Path) -> Pending {
+    let Ok((dir, kicad)) = find_config(None) else { return Pending::default() };
+    let Ok(p) = plan(&dir, &kicad, lib, false) else { return Pending::default() };
+    Pending {
+        new: p.sym.add.iter().chain(p.fp.add.iter()).map(|e| e.name.clone()).collect(),
+        stale: p.sym.stale.iter().chain(p.fp.stale.iter()).map(|s| s.name.clone()).collect(),
+    }
+}
+
+/// The hint for new, unregistered libraries and stale entries.
+pub fn hint(p: &Pending) -> String {
+    let mut parts = Vec::new();
+    if !p.new.is_empty() {
+        parts.push(format!(
+            "{} Bibliothek(en) der ElageR-Bibliothek sind in KiCad noch nicht eingetragen ({}) – „elager-cli library setup“ zeigt, was es eintragen würde",
+            p.new.len(),
+            crate::gitc::files_summary(&p.new)
+        ));
+    }
+    if !p.stale.is_empty() {
+        parts.push(format!(
+            "{} Eintrag/Einträge in KiCads Bibliothekstabellen zeigen auf Bibliotheken, die es in der ElageR-Bibliothek nicht mehr gibt ({}) – „elager-cli library setup“ zeigt, was es entfernen würde",
+            p.stale.len(),
+            crate::gitc::files_summary(&p.stale)
+        ));
+    }
+    parts.join("; ")
 }
 
 #[cfg(test)]
@@ -478,5 +759,160 @@ mod tests {
         let (sym, fp) = clone_libraries(l);
         assert_eq!(sym, vec![("Top".to_string(), "Top.kicad_sym".to_string()), ("Eigen".to_string(), "sym/Eigen.kicad_sym".to_string())]);
         assert_eq!(fp, vec![("Eigen".to_string(), "fp/Eigen.pretty".to_string())]);
+    }
+
+    const COMMON: &str = "{\n  \"environment\": {\n    \"vars\": null\n  }\n}\n";
+
+    /// A KiCad settings folder and a clone: Gut and neu/Moved in the clone; the
+    /// symbol table (CRLF) has Alt (gone), Gut, Moved at its old place and two
+    /// entries without ${ELAGER_LIB}; the footprint table has Weg.pretty (gone).
+    fn world() -> (tempfile::TempDir, PathBuf, PathBuf, String, String) {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("kicad/9.0");
+        let lib = d.path().join("lib");
+        std::fs::create_dir_all(&cfg).unwrap();
+        for f in ["Gut.kicad_sym", "neu/Moved.kicad_sym", "fp/Da.pretty/R.kicad_mod"] {
+            std::fs::create_dir_all(lib.join(f).parent().unwrap()).unwrap();
+            std::fs::write(lib.join(f), "x").unwrap();
+        }
+        std::fs::write(cfg.join("kicad_common.json"), COMMON).unwrap();
+        let sym = [
+            "(sym_lib_table",
+            "  (version 7)",
+            "  (lib (name \"4xxx\")(type \"KiCad\")(uri \"${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym\")(options \"\")(descr \"\"))",
+            "  (lib (name \"Alt\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Alt.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek (elager-cli)\"))",
+            "  (lib (name \"Gut\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Gut.kicad_sym\")(options \"\")(descr \"\"))",
+            "  (lib (name \"Fremd\")(type \"KiCad\")(uri \"/weg/${ELAGER_LIB}/Fremd.kicad_sym\")(options \"\")(descr \"\"))",
+            "  (lib (name \"Moved\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Moved.kicad_sym\")(options \"\")(descr \"\"))",
+            "  (lib (name \"Var\")(type \"KiCad\")(uri \"${ELAGER_LIBX}/Var.kicad_sym\")(options \"\")(descr \"\"))",
+            ")",
+            "",
+        ]
+        .join("\r\n");
+        let fp = "(fp_lib_table\n  (version 7)\n  (lib (name \"Weg\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Weg.pretty\")(options \"\")(descr \"\"))\n  (lib (name \"Da\")(type \"KiCad\")(uri \"${ELAGER_LIB}/fp/Da.pretty\")(options \"\")(descr \"\"))\n)\n".to_string();
+        std::fs::write(cfg.join("sym-lib-table"), &sym).unwrap();
+        std::fs::write(cfg.join("fp-lib-table"), &fp).unwrap();
+        (d, cfg, lib, sym, fp)
+    }
+
+    fn line_of(text: &str, name: &str) -> String {
+        text.split_inclusive('\n').find(|l| l.contains(&format!("(name \"{name}\")"))).unwrap().to_string()
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".elager-")).collect()
+    }
+
+    #[test]
+    fn stale_entries_are_removed_byte_exactly() {
+        let (_d, cfg, lib, sym, fp) = world();
+        let p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
+        let names = |v: &[Stale]| v.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&p.sym.stale), ["Alt", "Moved"]);
+        assert_eq!(names(&p.fp.stale), ["Weg"]);
+        // the moved library takes its nickname over, the rest stays
+        assert_eq!(p.sym.add.iter().map(|e| (e.name.as_str(), e.uri.as_str())).collect::<Vec<_>>(), [("Moved", "${ELAGER_LIB}/neu/Moved.kicad_sym")]);
+        assert_eq!(p.sym.present, ["Gut"]);
+        assert!(p.sym.clashes.is_empty(), "{:?}", p.sym.clashes);
+        let t = describe(&p);
+        assert!(t.contains("  - Alt → ${ELAGER_LIB}/Alt.kicad_sym: entfernen"), "{t}");
+        assert!(t.contains("  - Weg → ${ELAGER_LIB}/Weg.pretty: entfernen"), "{t}");
+        assert!(!t.contains("Fremd") && !t.contains("Var"), "{t}");
+
+        let backups = commit(&prepare(&p).unwrap(), None).unwrap();
+        assert_eq!(backups.len(), 3);
+        let new_sym = std::fs::read_to_string(cfg.join("sym-lib-table")).unwrap();
+        // exactly the two lines out, the new one in before the closing parenthesis, CRLF kept
+        let mut want = sym.replace(&line_of(&sym, "Alt"), "").replace(&line_of(&sym, "Moved"), "");
+        want = want.replace(
+            "\r\n)\r\n",
+            "\r\n  (lib (name \"Moved\")(type \"KiCad\")(uri \"${ELAGER_LIB}/neu/Moved.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek (elager-cli)\"))\r\n)\r\n",
+        );
+        assert_eq!(new_sym, want);
+        assert_eq!(std::fs::read_to_string(cfg.join("fp-lib-table")).unwrap(), fp.replace(&line_of(&fp, "Weg"), ""));
+        assert!(leftovers(&cfg).iter().all(|n| n.contains(".elager-backup-")), "{:?}", leftovers(&cfg));
+        // now nothing to do
+        let p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
+        assert!(!p.changes() && p.sym.stale.is_empty());
+    }
+
+    #[test]
+    fn keep_stale_leaves_them() {
+        let (_d, cfg, lib, sym, fp) = world();
+        let p = plan(&cfg, "KiCad 9.0", &lib, true).unwrap();
+        assert_eq!(p.sym.stale.len(), 2);
+        assert!(p.sym.remove().is_empty() && p.sym.add.is_empty() && !p.fp.changes());
+        // the moved library cannot take the nickname while the old entry stays
+        assert!(p.sym.clashes.iter().any(|c| c.starts_with("Moved: schon eingetragen")), "{:?}", p.sym.clashes);
+        assert!(describe(&p).contains("Alt → ${ELAGER_LIB}/Alt.kicad_sym: gibt es im Klon nicht mehr – bleibt (--keep-stale)"));
+        commit(&prepare(&p).unwrap(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(cfg.join("sym-lib-table")).unwrap(), sym);
+        assert_eq!(std::fs::read_to_string(cfg.join("fp-lib-table")).unwrap(), fp);
+        // without the clone folder nothing counts as stale
+        let p = plan(&cfg, "KiCad 9.0", &lib.join("fehlt"), false).unwrap();
+        assert!(p.sym.stale.is_empty() && p.fp.stale.is_empty());
+    }
+
+    #[test]
+    fn all_or_nothing() {
+        let (_d, cfg, lib, sym, fp) = world();
+        let files = ["kicad_common.json", "sym-lib-table", "fp-lib-table"].map(|f| cfg.join(f));
+        let before: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+        let same = || files.iter().zip(&before).all(|(f, b)| std::fs::read(f).unwrap() == *b);
+        let p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
+        let w = prepare(&p).unwrap();
+        assert_eq!(w.len(), 3);
+        // the third rename fails: the first two are put back from the backups
+        let e = commit(&w, Some(3)).unwrap_err().to_string();
+        assert!(e.contains("fp-lib-table nicht geschrieben: Testfehler") && e.contains("aus der Sicherung zurückgeholt") && e.contains("kicad_common.json") && e.contains("unverändert"), "{e}");
+        assert!(same());
+        // the backups of the run stay, no temporary file is left
+        let left = leftovers(&cfg);
+        assert_eq!(left.iter().filter(|n| n.contains(".elager-backup-")).count(), 3, "{left:?}");
+        assert!(left.iter().all(|n| n.contains(".elager-backup-")), "{left:?}");
+        // put back means written anew: a plan read before is stale now
+        assert!(commit(&w, None).unwrap_err().to_string().contains("inzwischen geändert"));
+        assert!(same());
+        // the first one fails: nothing to put back
+        let p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
+        let w = prepare(&p).unwrap();
+        let e = commit(&w, Some(1)).unwrap_err().to_string();
+        assert!(e.contains("kicad_common.json nicht geschrieben") && !e.contains("zurückgeholt"), "{e}");
+        assert!(same());
+        for b in leftovers(&cfg) {
+            std::fs::remove_file(cfg.join(b)).unwrap();
+        }
+        // a file saved after the plan was read: nothing written, nothing left behind
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&files[2], fp.replace("Da", "Do")).unwrap();
+        let e = commit(&w, None).unwrap_err().to_string();
+        assert!(e.contains("fp-lib-table hat sich inzwischen geändert"), "{e}");
+        assert!(leftovers(&cfg).is_empty(), "{:?}", leftovers(&cfg));
+        assert_eq!(std::fs::read(&files[0]).unwrap(), before[0]);
+        assert_eq!(std::fs::read_to_string(&files[1]).unwrap(), sym);
+        // also caught while preparing; then the same content with only a new time
+        assert!(prepare(&p).unwrap_err().to_string().contains("inzwischen geändert"));
+        std::fs::write(&files[2], &fp).unwrap();
+        let w = prepare(&plan(&cfg, "KiCad 9.0", &lib, false).unwrap()).unwrap();
+        let f = std::fs::File::options().write(true).open(&files[1]).unwrap();
+        f.set_modified(SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        drop(f);
+        let e = commit(&w, None).unwrap_err().to_string();
+        assert!(e.contains("sym-lib-table hat sich inzwischen geändert"), "{e}");
+        assert!(leftovers(&cfg).is_empty());
+        // a table whose plan no longer fits its entries is refused
+        let mut p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
+        p.sym.stale[0].index = 2;
+        assert!(new_table(&p.sym).unwrap_err().to_string().contains("nicht mehr an seiner Stelle"));
+    }
+
+    #[test]
+    fn hints() {
+        let p = Pending { new: vec!["A".into()], stale: vec![] };
+        assert!(hint(&p).contains("noch nicht eingetragen") && !hint(&p).contains("nicht mehr gibt"));
+        let p = Pending { new: vec![], stale: vec!["Alt".into(), "Weg".into()] };
+        let h = hint(&p);
+        assert!(h.starts_with("2 Eintrag/Einträge") && h.contains("nicht mehr gibt") && h.contains("entfernen würde") && h.contains("Alt"), "{h}");
+        assert!(Pending::default().is_empty());
     }
 }

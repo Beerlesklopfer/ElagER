@@ -1144,11 +1144,57 @@ pub fn kicad_running_checked() -> Option<bool> {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    Some(text.lines().any(|l| {
-        // tasklist: "kicad.exe","1234",…
-        let first = if cfg!(windows) { l.trim().trim_start_matches('"').split('"').next().unwrap_or("") } else { l };
-        is_kicad_name(first, &names)
-    }))
+    let seen = if cfg!(windows) { tasklist_images(&text) } else { ps_commands(&text) };
+    Some(seen.iter().any(|s| is_kicad_name(s, &names)))
+}
+
+/// The image names (`kicad.exe`) in the output of `tasklist /FO CSV /NH`:
+/// the first field of every CSV record whose second field is a PID. Lines
+/// that are no such record – `INFO: No tasks are running …` (localized), a
+/// header line in any language – are skipped. Fields are quoted, may contain
+/// commas, and `""` stands for a quote.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn tasklist_images(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let f = csv_fields(l.trim_start_matches('\u{feff}').trim());
+            (f.len() >= 2 && !f[0].is_empty() && f[1].trim().parse::<u32>().is_ok()).then(|| f[0].clone())
+        })
+        .collect()
+}
+
+/// The fields of one CSV line (RFC 4180 quoting); empty for a line that is
+/// not CSV at all (unbalanced quotes).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cur.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(std::mem::take(&mut cur)),
+            c => cur.push(c),
+        }
+    }
+    if quoted {
+        return Vec::new();
+    }
+    fields.push(cur);
+    fields
+}
+
+/// The program names in the output of `ps -x -o comm=` (macOS: the path of
+/// the executable, which may contain blanks, e.g. inside `KiCad.app`), one
+/// per line.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn ps_commands(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
 }
 
 #[cfg(test)]
@@ -1184,7 +1230,55 @@ mod tests {
         }
         for seen in ["kicad-cli", "kicadx", "bitmap2", "sh", ""] {
             assert!(!is_kicad_name(seen, &names), "{seen}");
+        }    }
+
+    /// Output of `tasklist /FO CSV /NH` as Windows prints it (also in German,
+    /// with names containing commas and quotes).
+    const TASKLIST: &str = "\r\n\"System Idle Process\",\"0\",\"Services\",\"0\",\"8 K\"\r\n\"svchost.exe\",\"1044\",\"Services\",\"0\",\"21.344 K\"\r\n\"Some, Tool.exe\",\"4711\",\"Console\",\"1\",\"1,234 K\"\r\n\"say \"\"hi\"\".exe\",\"4712\",\"Console\",\"1\",\"12 K\"\r\n\"kicad.exe\",\"8120\",\"Console\",\"1\",\"312.400 K\"\r\n\"EESCHEMA.EXE\",\"8124\",\"Console\",\"1\",\"98.000 K\"\r\n";
+
+    #[test]
+    fn tasklist_output() {
+        let names = kicad_names();
+        let seen = tasklist_images(TASKLIST);
+        assert_eq!(seen, ["System Idle Process", "svchost.exe", "Some, Tool.exe", "say \"hi\".exe", "kicad.exe", "EESCHEMA.EXE"]);
+        assert!(seen.iter().any(|s| is_kicad_name(s, &names)));
+        assert_eq!(seen.iter().filter(|s| is_kicad_name(s, &names)).count(), 2);
+        // nothing of KiCad running
+        let none = "\"explorer.exe\",\"5000\",\"Console\",\"1\",\"80.000 K\"\r\n\"kicad-cli.exe\",\"5001\",\"Console\",\"1\",\"9.000 K\"\r\n\"kicad.exe.bak\",\"5002\",\"Console\",\"1\",\"1 K\"\r\n";
+        assert!(!tasklist_images(none).iter().any(|s| is_kicad_name(s, &names)));
+        // no tasks (English, German), a header line in another language, a BOM, garbage
+        for empty in [
+            "INFO: No tasks are running which match the specified criteria.\r\n",
+            "INFORMATION: Es werden keine Aufgaben mit den angegebenen Kriterien ausgeführt.\r\n",
+            "\"Abbildname\",\"PID\",\"Sitzungsname\",\"Sitz.-Nr.\",\"Speichernutzung\"\r\n",
+            "\"Nom de l'image\",\"PID\",\"Nom de la session\",\"Numéro de session\",\"Utilisation\"\r\n",
+            "\"kicad.exe,\"1\"\r\n",
+            "",
+        ] {
+            assert!(tasklist_images(empty).is_empty(), "{empty:?}");
         }
+        assert_eq!(tasklist_images("\u{feff}\"pcbnew.exe\",\"77\",\"Console\",\"1\",\"1 K\""), ["pcbnew.exe"]);
+        // a name with commas does not shift the PID check
+        assert_eq!(csv_fields("\"a,b\",\"7\""), ["a,b", "7"]);
+        assert_eq!(csv_fields("x,,y"), ["x", "", "y"]);
+    }
+
+    #[test]
+    fn ps_output() {
+        let names = kicad_names();
+        // macOS `ps -x -o comm=`: executable paths, some with blanks
+        let mac = "/sbin/launchd\n/usr/libexec/UserEventAgent\n/Applications/KiCad/KiCad.app/Contents/MacOS/kicad\n/Applications/KiCad 9/KiCad.app/Contents/Applications/pcbnew.app/Contents/MacOS/pcbnew\n/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder\n-zsh\n  \n";
+        let seen = ps_commands(mac);
+        assert_eq!(seen.len(), 6);
+        assert_eq!(seen[3], "/Applications/KiCad 9/KiCad.app/Contents/Applications/pcbnew.app/Contents/MacOS/pcbnew");
+        assert_eq!(seen.iter().filter(|s| is_kicad_name(s, &names)).count(), 2);
+        // case, the CLI, look-alikes, the app bundle folder itself
+        assert!(is_kicad_name("/Applications/KiCad/KiCad.app/Contents/MacOS/KiCad", &names));
+        for no in ["/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli", "/Applications/KiCad/KiCad.app", "/usr/local/bin/kicadx", "eeschema-helper"] {
+            assert!(!is_kicad_name(no, &names), "{no}");
+        }
+        assert!(!ps_commands("/bin/bash\n/usr/bin/ssh-agent\n").iter().any(|s| is_kicad_name(s, &names)));
+        assert!(ps_commands("").is_empty());
     }
 
     #[cfg(target_os = "linux")]
