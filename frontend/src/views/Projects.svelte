@@ -1,13 +1,15 @@
 <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { untrack } from 'svelte';
   import { partClick } from '../lib/partpopup.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { ask, askDelete } from '../lib/confirm.svelte.js';
+  import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { qty, date, dateTime, pic } from '../lib/format.js';
   import { can, loginName } from '../lib/auth.svelte.js';
-  import { route, go } from '../lib/router.svelte.js';
+  import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
+  import { pickFields, fieldChanges, reloadForm } from '../lib/headedit.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups, opts } from '../lib/lookups.svelte.js';
   import { createAddress } from '../lib/addressDialog.svelte.js';
@@ -132,7 +134,13 @@
   async function loadDetail() {
     avail = null;
     if (!sel) { d = null; return; }
-    try { d = await api.get(`/projects/${sel}`); loadVersions(); } catch (e) { fail(e); }
+    const want = sel;
+    try {
+      const r = await api.get(`/projects/${want}`);
+      // a late answer for the project shown before must not land in this one (a save would write it here)
+      if (want !== sel) return;
+      d = r; loadVersions();
+    } catch (e) { if (want === sel) fail(e); }
   }
   $effect(() => { loadList(); if (!lookups.addresses.length) loadLookups().catch(() => {}); });
   $effect(() => { sel; tab = 'bom'; ver = ''; verPath = null; tagged = []; loadDetail(); });
@@ -255,6 +263,83 @@
   const tabs = ['bom', 'sum', 'revisions', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
+  // the project's own text fields are edited right in the header, like the part window:
+  // text until hovered, a field when focused; Save/Discard appear once changed.
+  // Everything else (parent, customer, due date, folder) stays in the "Edit" dialog.
+  const HEAD_KEYS = ['bezeichnung', 'info', 'beschreibung', 'auftrag'];
+  const uid = $props.id();
+  const headFormId = `${uid}-head`;
+  let form = $state({});
+  let base = $state.raw({});
+  let formFor = $state(null); // the project the form shows
+  $effect.pre(() => {
+    if (!d) return;
+    const p = d.projekt;
+    untrack(() => {
+      const fresh = pickFields(p, HEAD_KEYS);
+      form = reloadForm(form, base, fresh, HEAD_KEYS, formFor === p.id);
+      base = fresh;
+      formFor = p.id;
+    });
+  });
+  const headChanges = $derived(d && formFor === d.projekt.id ? fieldChanges(form, base, HEAD_KEYS) : {});
+  const headDirty = $derived(!locked && Object.keys(headChanges).length > 0);
+  // the name must not be empty (EleLa: Bezeichnung NOT NULL)
+  const nameBlank = $derived(headDirty && !String(form.bezeichnung ?? '').trim());
+  let savingHead = $state(false);
+  async function saveHead(e) {
+    e?.preventDefault();
+    if (!headDirty || savingHead || nameBlank) return;
+    const pid = formFor;
+    const changes = headChanges;
+    savingHead = true;
+    try {
+      await api.put(`/projects/${pid}`, changes);
+      // what was sent counts as saved; the reload brings the stored values
+      if (formFor === pid) base = { ...base, ...changes };
+      toast(t('common.saved'));
+    } catch (err) { fail(err); } finally { savingHead = false; refresh(); }
+  }
+  function discardHead() { form = { ...base }; }
+  // Enter in a one-line field saves (the browser checks the required name first)
+  function enterSaves(e) {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    e.currentTarget.form?.requestSubmit();
+  }
+  // leaving the project with unsaved header fields asks first; the same project passes
+  function guardHead(retry) {
+    const [view, id] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
+    if (view === 'projects' && id !== undefined && Number(id) === formFor) return true;
+    return leaveGuard(t('projects.leave_q', { name: base.bezeichnung ?? '' }), discardHead)(retry);
+  }
+  $effect(() => {
+    if (!headDirty) return;
+    const h = (ev) => { ev.preventDefault(); ev.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    const unguard = setLeaveGuard(guardHead);
+    return () => { window.removeEventListener('beforeunload', h); unguard(); };
+  });
+  // the description grows with its text (one line when empty); field-sizing where supported,
+  // else measured again on every change of text or width (as in the part window)
+  let descEl = $state();
+  const fitDesc = () => {
+    if (!descEl) return;
+    descEl.style.height = 'auto';
+    descEl.style.height = `${descEl.scrollHeight + 2}px`;
+  };
+  $effect(() => {
+    form.beschreibung;
+    if (descEl && !CSS.supports?.('field-sizing', 'content')) fitDesc();
+  });
+  $effect(() => {
+    if (!descEl || CSS.supports?.('field-sizing', 'content') || typeof ResizeObserver === 'undefined') return;
+    let w = descEl.clientWidth;
+    // only a change of width re-wraps the text (own height changes would loop)
+    const ro = new ResizeObserver(() => { if (descEl && descEl.clientWidth !== w) { w = descEl.clientWidth; fitDesc(); } });
+    ro.observe(descEl);
+    return () => ro.disconnect();
+  });
   // the folder lock (taken by KiCad lock files ~*.lck over WebDAV): the holder or an administrator lifts it
   const folderLock = $derived(d?.lock ?? null);
   const mayUnlock = $derived(!!folderLock && (can('benutzer') || (loginName() ?? '').toLowerCase() === folderLock.user.toLowerCase()));
@@ -307,8 +392,21 @@
         <div class="grow">
           {#if d.pfad.length}<nav class="crumbs small" aria-label={t('projects.parent')}>{#each d.pfad as a (a.id)}<a href={`#/projects/${a.id}`}>{a.bezeichnung}</a> › {/each}</nav>{/if}
           {#if d.projekt.kunde}<p class="muted small">{d.projekt.kunde}</p>{/if}
-          <h1>{d.projekt.bezeichnung}</h1>
-          {#if d.projekt.beschreibung}<p class="desc">{d.projekt.beschreibung}</p>{/if}
+          {#if !locked && formFor === d.projekt.id}
+            <form id={headFormId} class="edit" onsubmit={saveHead}>
+              <h1 class="sr-only">{d.projekt.bezeichnung}</h1>
+              <input id={`${uid}-name`} class="name" type="text" bind:value={form.bezeichnung} required spellcheck="false" aria-label={t('common.name')} placeholder={t('common.name')} title={t('projects.inline_hint')} onkeydown={enterSaves} />
+              <input id={`${uid}-info`} class="info" type="text" bind:value={form.info} aria-label={t('common.info')} placeholder={t('common.info')} onkeydown={enterSaves} />
+              <textarea id={`${uid}-desc`} class="desc" rows="1" bind:this={descEl} bind:value={form.beschreibung} aria-label={t('common.description')} placeholder={t('common.description')}></textarea>
+              <input id={`${uid}-auftrag`} class="auftrag small" type="text" bind:value={form.auftrag} aria-label={t('orders.order_no')} placeholder={t('orders.order_no')} onkeydown={enterSaves} />
+            </form>
+          {:else}
+            <!-- frozen revision: plain text, not editable -->
+            <h1>{d.projekt.bezeichnung}</h1>
+            {#if d.projekt.info}<p class="info">{d.projekt.info}</p>{/if}
+            {#if d.projekt.beschreibung}<p class="desc">{d.projekt.beschreibung}</p>{/if}
+            {#if d.projekt.auftrag}<p class="muted small">{t('orders.order_no')}: {d.projekt.auftrag}</p>{/if}
+          {/if}
           {#if d.frozen}<p class="frozen small">{t('revisions.frozen', { v: d.frozen.label })}</p>{/if}
           {#if folderLock}
             <p class="frozen small folderlock" title={folderLock.path ?? ''}>
@@ -317,6 +415,10 @@
             </p>
           {/if}
         </div>
+        {#if headDirty}
+          <button class="btn primary" type="submit" form={headFormId} disabled={savingHead || nameBlank}>{t('common.save')}</button>
+          <button class="btn" type="button" onclick={discardHead}>{t('common.discard')}</button>
+        {/if}
         {#if tagged.length}
           <label class="row small vsel">{t('revisions.version')}
             <select value={ver} onchange={(e) => pickVersion(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))} disabled={verBusy}>
@@ -516,6 +618,17 @@
   .detail { padding: var(--s5); display: grid; gap: var(--s4); align-content: start; }
   .head { display: flex; gap: var(--s3); align-items: flex-start; }
   .desc { color: var(--ink-2); white-space: pre-line; max-width: 70ch; }
+  .info { font-weight: 700; color: var(--ink-2); }
+  /* inline editing like the part window: text until hovered, a field when focused */
+  .edit { display: grid; gap: 4px; max-width: 80ch; min-width: 0; }
+  .edit input, .edit textarea { border: 1px solid transparent; background: transparent; border-radius: var(--r-s); padding: 2px var(--s2); margin-left: calc(-1 * var(--s2)); font: inherit; color: inherit; min-width: 0; }
+  .edit input:hover, .edit textarea:hover { border-color: var(--line-2); background: var(--silk); }
+  .edit input:focus, .edit textarea:focus { border-color: var(--copper); background: #fff; outline: none; }
+  .edit .name { font-size: 1.6rem; font-weight: 700; }
+  .edit .info { font-weight: 700; color: var(--ink-2); }
+  .edit .desc { resize: none; field-sizing: content; min-height: calc(1lh + 6px); overflow: hidden; color: var(--ink); white-space: pre-wrap; max-width: none; }
+  .edit .auftrag { font-size: 0.86rem; color: var(--ink-2); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .check { padding: var(--s4); display: grid; gap: var(--s3); }
   .wrap { flex-wrap: wrap; gap: var(--s3); }
   .verdict { padding: var(--s2) var(--s3); border-left: 4px solid; border-radius: var(--r-s); }

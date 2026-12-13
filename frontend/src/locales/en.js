@@ -1365,6 +1365,8 @@ export default {
   'projects.parent_hint': "Places the project in the project tree, e.g. all ESP32 boards under “ESP32”.",
   'projects.move': "Move",
   'projects.locked_by': "Locked by {user} since {since}",
+  'projects.inline_hint': "Edit right here: name, info, description and order number. Parent project, customer, due date and folder via “Edit”.",
+  'projects.leave_q': "Discard unsaved changes to “{name}”? They will be lost and cannot be restored.",
   'projects.lock_release': "Release lock",
   'projects.lock_release_q': "Release the lock {user} holds on the project folder “{name}”? Others can then write to the folder again; changes {user} has not saved yet may then clash with theirs. The KiCad lock files (~*.lck) in the folder are deleted as well.",
   'projects.lock_released': "Lock released",

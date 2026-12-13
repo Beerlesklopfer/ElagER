@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Projektseite: Name, Info, Beschreibung und Bestellnummer direkt in der Kopfzeile bearbeiten (PR `feat/projekt-beschreibung-inline`)
+
+- **Kopfzeile wie im Bauteilfenster:** Name, Info, Beschreibung und Bestellnummer (`projekt.auftrag`) stehen als Text da, zeigen beim Überfahren einen Rahmen und werden beim Anklicken zum Eingabefeld (gleiches Muster und CSS wie Bauteilfenster und Kistenkopf). Leere Felder zeigen ihre Bezeichnung als Platzhalter – die Beschreibung ist damit immer sichtbar, nicht mehr nur wenn sie gefüllt ist.
+- **Beschreibung mehrzeilig:** Textfeld, das mit dem Text mitwächst (`field-sizing`, sonst gemessen wie im Bauteilfenster); Zeilenumbrüche bleiben erhalten.
+- **Speichern wie im Bauteilfenster:** Sobald etwas geändert ist, erscheinen „Speichern“ und „Verwerfen“; Enter in einem einzeiligen Feld speichert. Gesendet werden nur die geänderten Felder über das bestehende `PUT /api/projects/{id}`; danach werden Projektliste und Detail neu geladen. Ein leerer Name lässt sich nicht speichern. Wer das Projekt mit ungespeicherten Änderungen verlässt, wird gefragt.
+- **Eingefrorene Revision:** Ist das Projekt als Version eingefroren, bleibt die Kopfzeile reiner Text (nicht bearbeitbar); der Server lehnt Änderungen dort ohnehin ab.
+- **„Bearbeiten“ bleibt** für übergeordnetes Projekt, Kunde, Termin und Ordner (und weiterhin auch für Name/Beschreibung).
+- Eine späte Antwort beim Wechsel des Projekts landet nicht mehr im neu gewählten Projekt.
+- Neuer Frontend-Test `headedit.test.js` (nur geänderte Felder, leer = null, Neuladen behält Ungespeichertes nur beim selben Projekt). Neue Texte `projects.inline_hint`/`projects.leave_q` in allen Sprachen.
+
 ### 2026-12-13 – Bauteilfenster: Anzahl der Datenblätter je Variante (PR `feat/datenblatt-anzahl-variante`)
 
 - **Reiter „Varianten“:** neue Spalte „Datenblätter“ mit der Anzahl, die für die Variante gilt – eigene plus die des Bauteils (für alle Varianten). Der Tooltip nennt die Aufteilung („1 eigene, 1 vom Bauteil“); eine 0 steht gedämpft da, damit fehlende Datenblätter auffallen.
