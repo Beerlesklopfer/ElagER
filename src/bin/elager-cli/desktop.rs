@@ -488,15 +488,18 @@ mod tests {
         // arguments and exit code pass through (a stand-in program in debug builds)
         let st = std::process::Command::new(&launcher).args(["/c", "exit", "7"]).env("ELAGER_CLI_LAUNCH_TARGET", "cmd.exe").status().unwrap();
         assert_eq!(st.code(), Some(7));
-        let marker = std::env::temp_dir().join(format!("elager-launch-{}.txt", std::process::id()));
+        // an argument with a space reaches cmd as one (relative file name in the
+        // working directory: cmd does not understand the \" escapes of embedded
+        // quotes that Rust and the CRT use)
+        let wd = tempfile::tempdir().unwrap();
         let st = std::process::Command::new(&launcher)
-            .args(["/c", &format!("echo weiter> \"{}\"", marker.display())])
+            .args(["/c", "echo weiter>marker.txt"])
+            .current_dir(wd.path())
             .env("ELAGER_CLI_LAUNCH_TARGET", "cmd.exe")
             .status()
             .unwrap();
         assert_eq!(st.code(), Some(0));
-        assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "weiter");
-        let _ = std::fs::remove_file(&marker);
+        assert_eq!(std::fs::read_to_string(wd.path().join("marker.txt")).unwrap().trim(), "weiter");
         // the real elager-cli next to it: a wrong call gives clap's 2, --version 0
         let run = |args: &[&str]| std::process::Command::new(&launcher).args(args).env_remove("ELAGER_CLI_LAUNCH_TARGET").status().unwrap().code();
         assert_eq!(run(&["--version"]), Some(0));
