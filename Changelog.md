@@ -4,7 +4,7 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
-### 2026-12-13 – Projektordner als Git-Repositories und Sperr-API für `elager-cli` (PR `feat/project-git`)
+### 2026-12-13 – Projektordner als Git-Repositories und Sperr-API für `elager-cli` (PR #132, `feat/project-git`)
 
 - **Git für Projekte:** Im Serverbetrieb gibt ElageR jeden Projektordner direkt unter `[Dateien] ProjektRoot` als Git-Repository unter `/git/projects/<Projekt-ID>.git` heraus – die Serverseite für den kommenden Arbeitsplatz-Client `elager-cli` (sperren, klonen/holen, KiCad, committen, hochladen, Sperre aufheben). Adressiert wird über die Projekt-ID: Sie bleibt über Revisionen und Umbenennungen gleich und enthält nichts, woraus sich ein Pfad bauen ließe; ältere Versionsstände antworten 404 mit der ID des aktuellen Projekts. `GET /api/projects/{id}` liefert `git_url`, `GET /api/info` `project_git`.
 - **Das Repository ist der Projektordner selbst**, wie bei den Revisions-Tags: Ein Push aktualisiert die Dateien im selben Schritt (`receive.denyCurrentBranch=updateInstead`), WebDAV, 3D- und Gerber-Ansicht sehen sofort den neuen Stand. Hat der Ordner auf dem Server nicht committete Änderungen, lehnt git den Push ab – überschrieben wird nichts.
