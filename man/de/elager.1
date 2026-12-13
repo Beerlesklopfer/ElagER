@@ -47,6 +47,11 @@ elager \- EleLa-kompatibler Server für die Elektronik-Lagerverwaltung mit Web-O
 .B user list
 .YS
 .SY elager
+.RI [ Optionen ]
+.B open\-url
+.I link
+.YS
+.SY elager
 .BR \-h " | " \-\-help " | " \-V " | " \-\-version
 .YS
 .SH BESCHREIBUNG
@@ -193,6 +198,31 @@ auf sie zeigen.
 .B status
 Listet die laufenden ElageR-Instanzen dieses Benutzers mit PID, Adresse,
 Modus, Datenbank, Zustand und IPC-Endpunkt.
+.TP
+.BI "open\-url " Link
+Link-Helfer für
+.BR elager:// -Links
+auf dem Arbeitsplatz, vom Desktop aufgerufen (\fIelager\-url.desktop\fP), wenn der Knopf
+„In KiCad öffnen“ eines ElageR-Servers angeklickt wird.
+Nimmt nur
+.BI elager://kicad?url= https\-Adresse
+an, deren Server unter
+.B [KiCad] Server
+in der lokalen ElageR.ini steht, deren Pfad unter
+.B /dav/
+liegt und die eine
+.BR .kicad_pro -,
+.BR .kicad_sch -
+oder
+.BR .kicad_pcb -Datei
+nennt.
+Bindet
+.B /dav/
+des Servers mit
+.B gio mount
+ein (gvfs; das Kennwort kommt aus dem Schlüsselbund) und startet KiCad mit der Datei aus der Einbindung.
+Fehler erscheinen als Desktop-Benachrichtigung; Exit-Status 1.
+Braucht weder Datenbank noch Server.
 .TP
 .BI "user add " Name " \fR[\fP\-\-role " Rolle \fR]\fP
 Legt einen Benutzer für die Anmeldung an der Oberfläche mit der angegebenen Rolle an (Standard: admin für den ersten Benutzer, sonst

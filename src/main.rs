@@ -18,6 +18,7 @@ mod gitrepo;
 mod httpc;
 mod instance;
 mod kicadapp;
+mod linkhelper;
 mod mcp;
 mod tls;
 mod uihub;
@@ -131,6 +132,13 @@ enum Cmd {
     NewDb { path: PathBuf },
     /// List the running ElageR instances of this user.
     Status,
+    /// Open an elager:// link (KiCad project from an ElageR server, via WebDAV);
+    /// called by the desktop for links from the browser. Only servers listed in
+    /// [KiCad] Server of the ElageR.ini are accepted.
+    OpenUrl {
+        /// The link, e.g. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
+        url: String,
+    },
     /// Users of the GUI login (ElageR's own users with a role each).
     User {
         #[command(subcommand)]
@@ -326,6 +334,11 @@ async fn run(mut cli: Cli) -> Result<()> {
     let explicit_ai_user = cli.ai_user.clone();
     let elager_ini = settings::ElagerIni::load(settings::elager_ini_path(cli.config.as_deref()))?;
     check_explicit_config(cli.config.as_deref(), &elager_ini.path)?;
+    // the link helper needs no database, server or log: only the allowlist
+    if let Some(Cmd::OpenUrl { url }) = &cli.cmd {
+        let (url, ini) = (url.clone(), elager_ini.clone());
+        return tokio::task::spawn_blocking(move || linkhelper::run(&url, &ini)).await?;
+    }
     apply_elager_ini(&mut cli, &elager_ini)?;
     // URLs printed by the starter (background start) already carry https://
     daemon::set_tls(cli.tls_cert.is_some() && cli.tls_key.is_some());
@@ -702,7 +715,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
             println!("{}", auth::run_op(&db, None, op).await.map_err(db::user_error)?);
         }
-        Cmd::NewDb { .. } | Cmd::Status => unreachable!(),
+        Cmd::NewDb { .. } | Cmd::Status | Cmd::OpenUrl { .. } => unreachable!(),
     }
     drop(ipc);
     drop(lock);

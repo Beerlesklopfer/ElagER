@@ -47,6 +47,11 @@ elager \- serveur d'inventaire de composants électroniques compatible avec EleL
 .B user list
 .YS
 .SY elager
+.RI [ options ]
+.B open\-url
+.I link
+.YS
+.SY elager
 .BR \-h " | " \-\-help " | " \-V " | " \-\-version
 .YS
 .SH DESCRIPTION
@@ -191,6 +196,30 @@ vers elle.
 .B status
 Liste les instances ElageR en cours de cet utilisateur avec PID, adresse,
 mode, base, état et point de terminaison IPC.
+.TP
+.BI "open\-url " lien
+Assistant de liens
+.B elager://
+du poste de travail, appelé par le bureau (\fIelager\-url.desktop\fP) quand on clique sur le bouton
+« Ouvrir dans KiCad » d'un serveur ElageR.
+N'accepte que
+.BI elager://kicad?url= adresse\-https
+dont le serveur figure sous
+.B [KiCad] Server
+dans l'ElageR.ini local, dont le chemin est sous
+.B /dav/
+et qui désigne un fichier
+.BR .kicad_pro ,
+.B .kicad_sch
+ou
+.BR .kicad_pcb .
+Monte
+.B /dav/
+du serveur avec
+.B gio mount
+(gvfs ; le mot de passe vient du trousseau) et lance KiCad avec le fichier monté.
+Les erreurs s'affichent en notification de bureau ; code de sortie 1.
+N'a besoin ni de base de données ni de serveur.
 .TP
 .BI "user add " nom " \fR[\fP\-\-role " rôle \fR]\fP
 Crée un utilisateur pour la connexion à l'interface avec le rôle indiqué (par défaut : admin pour le premier utilisateur, sinon

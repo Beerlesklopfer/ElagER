@@ -26,6 +26,11 @@ if [ "$1" = configure ]; then
         echo "Die alten Dateien in $old enthalten weiter Token und Passwort: nach dem Prüfen löschen."
     fi
 fi
+# elager:// links (elager-url.desktop): refresh the handler list where no
+# trigger of desktop-file-utils does it
+if [ "$1" = configure ] && command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
 if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     # an upgrade: a running server service picks up the new program

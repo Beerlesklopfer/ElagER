@@ -47,6 +47,11 @@ elager \- servidor de inventario de electrónica compatible con EleLa, con inter
 .B user list
 .YS
 .SY elager
+.RI [ opciones ]
+.B open\-url
+.I link
+.YS
+.SY elager
 .BR \-h " | " \-\-help " | " \-V " | " \-\-version
 .YS
 .SH DESCRIPCIÓN
@@ -193,6 +198,30 @@ apunte a ella.
 .B status
 Lista las instancias de ElageR en ejecución de este usuario con PID,
 dirección, modo, base de datos, estado y punto de conexión IPC.
+.TP
+.BI "open\-url " enlace
+Asistente de enlaces
+.B elager://
+del puesto de trabajo, llamado por el escritorio (\fIelager\-url.desktop\fP) al pulsar el botón
+«Abrir en KiCad» de un servidor ElageR.
+Solo acepta
+.BI elager://kicad?url= dirección\-https
+cuyo servidor figura en
+.B [KiCad] Server
+del ElageR.ini local, cuya ruta está bajo
+.B /dav/
+y que nombra un archivo
+.BR .kicad_pro ,
+.B .kicad_sch
+o
+.BR .kicad_pcb .
+Monta
+.B /dav/
+del servidor con
+.B gio mount
+(gvfs; la contraseña viene del llavero) e inicia KiCad con el archivo montado.
+Los errores se muestran como notificación de escritorio; código de salida 1.
+No necesita base de datos ni servidor.
 .TP
 .BI "user add " nombre " \fR[\fP\-\-role " rol \fR]\fP
 Crea un usuario para el inicio de sesión en la interfaz con el rol indicado (por defecto: admin para el primer usuario, si no
