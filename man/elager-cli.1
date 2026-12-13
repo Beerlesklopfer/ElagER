@@ -19,6 +19,7 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .YS
 .SY elager-cli
 .B open\-url
+.RB [ \-\-read\-only ]
 .I link
 .YS
 .SY elager-cli
@@ -45,6 +46,13 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .IR URL ]
 .B library import
 .I folder
+.YS
+.SY elager-cli
+.B library setup
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -205,6 +213,25 @@ Copy an existing library folder into the clone (without hidden, lock, backup
 and settings files) and push it.
 Refuses, copying nothing, when a file exists in the clone with other content.
 .TP
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+Set up KiCad for the library clone.
+Without
+.B \-\-apply
+only shows what would change.
+.B \-\-apply
+sets the path variable
+.B ELAGER_LIB
+in KiCad's
+.I kicad_common.json
+to the clone and adds the clone's symbol and footprint libraries to the global
+.I sym\-lib\-table
+and
+.I fp\-lib\-table
+as
+.BI ${ELAGER_LIB}/ path\fR;
+see
+.BR "LIBRARY AND PROJECTS" .
+.TP
 .B projects status
 Project copies of this workstation (KiCad open, not yet pushed, error).
 .TP
@@ -240,7 +267,16 @@ never in its arguments or in a file; credential helpers and prompts are off.
 Lock files, backups, hidden and settings files are never committed.
 .PP
 .B Library:
-the daemon looks at the clone every few seconds; after a change and
+the daemon notices saved files by file-system events (inotify; events in
+.B .git
+and for files that are never committed do not count) or, when no watcher
+can be set up (inotify limit, file system without events) or
+.B Beobachtung=Abfrage
+is set, by looking every few seconds (journal and
+.B library status
+name the mode; with events it still looks every
+.B Nachsehen
+seconds); after a change and
 .B Ruhezeit
 seconds of quiet it commits (author: the ElageR user,
 .IR user@workstation ),
@@ -292,6 +328,90 @@ When pushing fails, copy and lock stay; the daemon retries every
 .B Wiederholen
 seconds, at its start and after a login, see
 .BR projects .
+.PP
+.B KiCad setup
+.RB ( "library setup" ):
+the settings folder is
+.IB $KICAD_CONFIG_HOME / version
+or
+.IB ~/.config/kicad/ version\fR,
+the version from
+.B kicad\-cli version
+(else the newest version folder, or
+.BR \-\-kicad\-version );
+KiCad must have been started there once.
+Only libraries present in the clone are added
+.RB ( *.kicad_sym
+files,
+.B *.pretty
+folders; nickname = name without extension); an entry with the same nickname
+and URI stays, one with the same nickname and another URI is reported and
+never overwritten.
+Before a file is changed a backup
+.IB file .elager\-backup\- time
+is written next to it; files are replaced atomically, and the tables only get
+lines inserted before their closing parenthesis.
+.B \-\-apply
+refuses while a KiCad program runs (KiCad rewrites these files when it
+closes).
+A file that is a symlink (dotfile managers) is changed at its target, where
+the backup and the temporary file go; the link stays.
+At most five backups per file are kept.
+Inserted lines use the file's line ending (CRLF stays CRLF).
+Files whose name is no usable nickname (\(oq:\(cq, \(oq$\(cq, \(oq"\(cq,
+\(oq\e\(cq, \(oq/\(cq, control characters, leading or trailing blanks,
+\(oq${\(cq in the path) are skipped and reported.
+KiCad programs are
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+and
+.BR bitmap2component ;
+where the processes cannot be listed,
+.B \-\-apply
+needs
+.BR \-\-kicad\-closed .
+When a clone, a fetch or
+.B library import
+brings libraries KiCad does not know yet, the daemon and the commands point to
+.BR "library setup" ;
+nothing is registered without it.
+.PP
+.B Read-only:
+with
+.B readonly=1
+in the link (button \(lqNur lesen öffnen\(rq of a locked project),
+.B open\-url \-\-read\-only
+or after confirming the question a terminal asks when someone else holds the
+lock, the daemon takes no lock, clones into
+.IR ~/.cache/elager\-cli/projects/<server>/<id>.ro ,
+takes the write permission from its files (best effort), starts KiCad and
+deletes the copy when KiCad has ended: never committed, never pushed, the lock
+untouched.
+When new files appeared in the copy (plots, Gerber, BOM, \(lqSave as\(rq;
+KiCad's lock, backup and autosave files,
+.B fp\-info\-cache
+and
+.B *.kicad_prl
+do not count) it is moved to
+.IB id .ro\- time
+instead, the user is told which files, and it is never deleted automatically.
+A copy whose KiCad still runs after a daemon restart is watched again, not
+deleted.
+The message names the holder (user, workstation, since).
+.B projects push
+refuses such a copy,
+.B projects status
+lists it as
+.IR "nur lesen" .
+From the browser a link without
+.B readonly=1
+never opens read-only silently.
+The end of KiCad is still detected by looking at the processes every second
+(file-system events cannot tell whether a process still uses the copy).
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"
@@ -325,6 +445,15 @@ Folders, see
 .TP
 .B ELAGER_LIB
 Set by elager-cli for the KiCad it starts: the library clone.
+.TP
+.B KICAD_CONFIG_HOME
+Base folder of KiCad's settings for
+.B library setup
+(default
+.IR ~/.config/kicad ).
+.TP
+.B ELAGER_KICAD_CLI
+kicad-cli asked for the installed KiCad version.
 .TP
 .BR XDG_DATA_HOME ", " XDG_CACHE_HOME
 Library clone and project copies, see
@@ -397,7 +526,11 @@ also (seconds):
 .B Ruhezeit
 (5),
 .B Abgleich
-(180);
+(180),
+.B Beobachtung
+(Ereignisse or Abfrage),
+.B Nachsehen
+(60: safety look with events);
 .B [Projekte] Erneuern
 (lock refresh, 120),
 .B Wiederholen
@@ -444,6 +577,8 @@ elager\-cli server unlock 42 \-\-force
 elager\-cli logout
 elager\-cli library status
 elager\-cli projects push 42
+elager\-cli library setup \-\-apply
+elager\-cli open\-url \-\-read\-only 'elager://kicad?url=...&project=42'
 .EE
 .SH SEE ALSO
 .BR elager (1),

@@ -30,6 +30,17 @@
 //! one left by a crash and does not hold anything back. After a quick exit of
 //! the started program (shorter than `[Projekte] Nachlauf` s) the daemon looks
 //! that long for one of these signs before it concludes that KiCad has ended.
+//! (This stays a poll of `/proc` every second: what decides is whether a
+//! process still uses the copy, which file-system notifications cannot see; a
+//! lock file alone is no proof, see above.)
+//!
+//! **Read-only** (`readonly=1` in the link, `elager-cli open-url --read-only`,
+//! or confirmed at the prompt when the lock is someone else's): no lock is
+//! taken or touched; the project is cloned into its own folder
+//! `~/.cache/elager-cli/projects/<server>/<id>.ro`, its files are made
+//! read-only (`chmod a-w`, best effort; folders stay writable for KiCad's lock
+//! and backup files), KiCad starts, and when it has ended the copy is simply
+//! deleted – never committed, never pushed. `projects push` refuses such a copy.
 
 use crate::gitc::{self, Creds, Failure};
 use crate::linkhelper::KicadLink;
@@ -58,6 +69,9 @@ pub struct Checkout {
     /// offen (KiCad runs), beendet (to be pushed), fehler (push or release failed)
     pub state: String,
     pub error: Option<String>,
+    /// a read-only copy (`<id>.ro`): never committed or pushed, deleted after KiCad
+    #[serde(default)]
+    pub readonly: bool,
 }
 
 fn meta_path(dir: &Path) -> PathBuf {
@@ -111,6 +125,16 @@ pub fn checkout_dir(paths: &Paths, server: &str, id: i64) -> PathBuf {
     paths.projects_dir().join(server_key(server)).join(id.to_string())
 }
 
+/// The read-only copy of project `id` from `server` (`<id>.ro`).
+pub fn readonly_dir(paths: &Paths, server: &str, id: i64) -> PathBuf {
+    paths.projects_dir().join(server_key(server)).join(format!("{id}.ro"))
+}
+
+/// A folder name of a read-only copy (`<id>.ro`).
+pub fn is_readonly_name(dir: &Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".ro")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Checkouts this daemon currently watches (KiCad open or being pushed).
 fn active() -> &'static Mutex<HashSet<PathBuf>> {
     static A: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -148,12 +172,18 @@ fn since_shown(s: &str) -> String {
     chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").map(|t| t.format("%d.%m.%Y %H:%M").to_string()).unwrap_or_else(|_| s.to_string())
 }
 
-/// The German refusal for a lock held by someone else.
-pub fn locked_message(name: &str, lock: &serde_json::Value) -> String {
+/// The holder of a lock: `ben am Arbeitsplatz PC-7 seit 13.12.2026 20:15`.
+pub fn holder_text(lock: &serde_json::Value) -> String {
     let user = lock["user"].as_str().unwrap_or("jemand anderem");
     let ws = lock["workstation"].as_str().map(|w| format!(" am Arbeitsplatz {w}")).unwrap_or_default();
     let since = lock["since"].as_str().map(|s| format!(" seit {}", since_shown(s))).unwrap_or_default();
-    format!("Projekt „{name}“ ist gesperrt von {user}{ws}{since} – nicht geöffnet. Bitte {user} um Freigabe (oder einen Administrator).")
+    format!("{user}{ws}{since}")
+}
+
+/// The German refusal for a lock held by someone else.
+pub fn locked_message(name: &str, lock: &serde_json::Value) -> String {
+    let user = lock["user"].as_str().unwrap_or("jemand anderem");
+    format!("Projekt „{name}“ ist gesperrt von {} – nicht geöffnet. Bitte {user} um Freigabe (oder einen Administrator) – oder nur lesend öffnen.", holder_text(lock))
 }
 
 /// The project file in the checkout: the link's path below the project folder
@@ -191,8 +221,9 @@ async fn lock_call(creds: &Creds, method: &str, id: i64, client_id: Option<&str>
 
 /// Opens project `link.project` in KiCad from a git checkout (see the module
 /// documentation). Returns the message for the user once KiCad runs; the rest
-/// (refreshing, push, release) goes on in a task of the daemon.
-pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, notify: crate::daemon::Notifier) -> std::result::Result<String, OpenError> {
+/// (refreshing, push, release) goes on in a task of the daemon. `readonly`:
+/// a read-only copy without lock (also when the link says `readonly=1`).
+pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, readonly: bool, notify: crate::daemon::Notifier) -> std::result::Result<String, OpenError> {
     let id = link.project.ok_or_else(|| anyhow!("Der Link nennt kein Projekt"))?;
     // the session's secret goes to the session's server only: the link must point there
     let own = crate::paths::allow_entry_of(&creds.server);
@@ -215,6 +246,17 @@ pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, notify: crate:
         if !link.segments[..n.saturating_sub(1)].iter().any(|s| s == f) {
             return Err(anyhow!("Der Link zeigt nicht in den Projektordner von Projekt „{name}“ ({f}) – nicht geöffnet").into());
         }
+    }
+    if readonly || link.readonly {
+        let dir = readonly_dir(paths, &creds.server, id);
+        if !active().lock().unwrap().insert(dir.clone()) {
+            return Err(anyhow!("Projekt „{name}“ ist an diesem Arbeitsplatz schon nur lesend in KiCad geöffnet").into());
+        }
+        let r = open_readonly(paths, creds, link, id, &name, folder.as_deref(), &dir, notify).await;
+        if r.is_err() {
+            active().lock().unwrap().remove(&dir);
+        }
+        return r;
     }
     let dir = checkout_dir(paths, &creds.server, id);
     if !active().lock().unwrap().insert(dir.clone()) {
@@ -279,6 +321,7 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
         opened: crate::libsync::now_local(),
         state: "offen".into(),
         error: None,
+        readonly: false,
     };
     save_meta(dir, &meta)?;
     let settings = Settings::load(paths);
@@ -303,6 +346,211 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
         watch(&p, &d, Some(child), started, notify).await;
     });
     Ok(format!("KiCad geöffnet: {rel} (Projekt „{name}“, gesperrt für Arbeitsplatz {})", creds.workstation))
+}
+
+/// A read-only copy: no lock, own folder, files read-only, deleted after KiCad.
+#[allow(clippy::too_many_arguments)]
+async fn open_readonly(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, name: &str, folder: Option<&str>, dir: &Path, notify: crate::daemon::Notifier) -> std::result::Result<String, OpenError> {
+    // who works on it (only shown; the lock is never touched)
+    let holder = match lock_call(creds, "GET", id, None).await {
+        Ok((200, v)) if v["locked"] == true => Some(holder_text(&v["lock"])),
+        _ => None,
+    };
+    let (d, c, p) = (dir.to_path_buf(), creds.clone(), paths.clone());
+    tokio::task::spawn_blocking(move || prepare_readonly(&p, &d, &c, id)).await.map_err(|e| anyhow!("{e}"))??;
+    let Some(file) = locate_file(dir, &link.segments, folder) else {
+        let _ = remove_readonly(paths, dir);
+        return Err(anyhow!("{} ist im Repository von Projekt „{name}“ nicht zu finden", link.file_name()).into());
+    };
+    let rel = file.strip_prefix(dir).unwrap_or(&file).to_string_lossy().into_owned();
+    let meta = Checkout {
+        server: creds.server.clone(),
+        project: id,
+        name: name.to_string(),
+        file: rel.clone(),
+        branch: gitc::branch(dir).unwrap_or_default(),
+        user: creds.user.clone(),
+        workstation: creds.workstation.clone(),
+        client_id: String::new(),
+        opened: crate::libsync::now_local(),
+        state: "nur_lesen".into(),
+        error: None,
+        readonly: true,
+    };
+    save_meta(dir, &meta)?;
+    make_readonly(dir);
+    let lib = Settings::load(paths).library(paths);
+    let started = Instant::now();
+    let spawned = crate::kicadprog::spawn(crate::kicadprog::Tool::Kicad, std::slice::from_ref(&file), &[("ELAGER_LIB", lib.as_os_str())], &scope_prefix());
+    let (how, child) = match spawned {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = remove_readonly(paths, dir);
+            return Err(anyhow!("KiCad nicht startbar: {e} (Pfad mit ELAGER_KICAD setzen)").into());
+        }
+    };
+    eprintln!("Projekt #{id} „{name}“: KiCad nur lesend gestartet ({how}) mit {}", file.display());
+    let (p, d) = (paths.clone(), dir.to_path_buf());
+    tokio::spawn(async move {
+        watch(&p, &d, Some(child), started, notify).await;
+    });
+    let by = holder.map(|h| format!(", in Bearbeitung von {h}")).unwrap_or_default();
+    Ok(format!("KiCad geöffnet, nur lesen: {rel} (Projekt „{name}“{by}) – Änderungen werden nicht hochgeladen, die Kopie wird nach KiCad gelöscht"))
+}
+
+/// A fresh clone into the read-only folder. A leftover one is closed first
+/// (deleted, or moved aside when it holds new files) – but never while a
+/// KiCad still works on it (a daemon restarted under a running KiCad).
+fn prepare_readonly(paths: &Paths, dir: &Path, creds: &Creds, id: i64) -> Result<()> {
+    if dir.exists() {
+        if still_running(dir, false) {
+            bail!("Eine Nur-lesen-Kopie von Projekt #{id} ist noch in KiCad offen ({}) – erst dieses KiCad schließen", dir.display());
+        }
+        if let Some((to, files)) = close_readonly(paths, dir)? {
+            eprintln!("Projekt #{id}: alte Nur-lesen-Kopie mit neuen Dateien ({}) nach {} gelegt", gitc::files_summary(&files), to.display());
+        }
+    }
+    let parent = dir.parent().ok_or_else(|| anyhow!("Ungültiger Ordner"))?;
+    crate::paths::private_dir(parent)?;
+    let url = format!("{}/git/projects/{id}.git", creds.server.trim_end_matches('/'));
+    let target = dir.to_string_lossy().into_owned();
+    let o = gitc::run(parent, Some(creds), &["clone", "-q", &url, &target], gitc::NETWORK)?;
+    if !o.ok {
+        let _ = remove_readonly(paths, dir);
+        bail!("Klonen von Projekt #{id}: {}", o.reason());
+    }
+    Ok(())
+}
+
+/// Takes the write permission from the copy's files (`chmod a-w`, best
+/// effort); git's folder and the folders themselves stay writable (KiCad's
+/// lock and backup files, deleting the copy).
+fn make_readonly(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut stack = vec![(dir.to_path_buf(), 0usize)];
+        while let Some((d, depth)) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                if t.is_dir() {
+                    if depth < 32 && e.file_name() != ".git" {
+                        stack.push((e.path(), depth + 1));
+                    }
+                } else if t.is_file() {
+                    if let Ok(m) = e.metadata() {
+                        let mode = m.permissions().mode() & !0o222;
+                        let _ = std::fs::set_permissions(e.path(), std::fs::Permissions::from_mode(mode));
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Files in a read-only copy that would get lost with it: new or changed
+/// files (plots, Gerber, BOM, "Save as" – the folders are writable), ignored
+/// ones included. KiCad's lock files, backups, autosaves, `fp-info-cache` and
+/// the local view settings (`*.kicad_prl`) do not count.
+pub fn readonly_new_files(dir: &Path) -> Result<Vec<String>> {
+    let o = gitc::must(dir, None, &["status", "--porcelain", "-z", "--ignored", "--untracked-files=all"], gitc::LOCAL)?;
+    Ok(o.stdout
+        .split(|b| *b == 0)
+        .filter(|l| l.len() > 3)
+        .map(|l| String::from_utf8_lossy(&l[3..]).into_owned())
+        .filter(|p| {
+            let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            let lower = name.to_lowercase();
+            !(crate::gitpaths::is_lock_file(name)
+                || lower.ends_with(".lck")
+                || name == "fp-info-cache"
+                || name.starts_with("_autosave-")
+                || name.starts_with("#auto_saved_files")
+                || lower.ends_with(".kicad_prl")
+                || lower.ends_with(".bak")
+                || name.ends_with('~')
+                || p.split('/').any(|c| c.to_lowercase().ends_with("-backups")))
+        })
+        .collect())
+}
+
+/// Ends a read-only copy whose KiCad is closed: deleted, unless it holds new
+/// files ([`readonly_new_files`]) – then it is moved to `<id>.ro-<time>`
+/// (Some((folder, files))) and never deleted automatically.
+pub fn close_readonly(paths: &Paths, dir: &Path) -> Result<Option<(PathBuf, Vec<String>)>> {
+    let root = paths.projects_dir();
+    if !dir.starts_with(&root) || !is_readonly_name(dir) {
+        bail!("{} ist keine Nur-lesen-Kopie", dir.display());
+    }
+    let new = if dir.join(".git").is_dir() { readonly_new_files(dir)? } else { Vec::new() };
+    if new.is_empty() {
+        remove_readonly(paths, dir)?;
+        return Ok(None);
+    }
+    if let Some(mut m) = load_meta(dir) {
+        m.state = "gerettet".into();
+        m.error = Some(format!("Neue Dateien: {}", gitc::files_summary(&new)));
+        let _ = save_meta(dir, &m);
+    }
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut to = dir.with_file_name(format!("{name}-{ts}"));
+    let mut n = 1;
+    while to.exists() {
+        n += 1;
+        to = dir.with_file_name(format!("{name}-{ts}-{n}"));
+    }
+    std::fs::rename(dir, &to)?;
+    Ok(Some((to, new)))
+}
+
+/// A read-only copy moved aside because of new files (`<id>.ro-<time>`).
+pub fn is_readonly_rescued(dir: &Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.split_once(".ro-")).is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// [`close_readonly`] with the outcome in the log and, when files were kept,
+/// told to the user.
+fn close_readonly_reported(paths: &Paths, dir: &Path, notify: crate::daemon::Notifier) {
+    let m = load_meta(dir);
+    let what = m.as_ref().map(|m| format!("Projekt #{} „{}“", m.project, m.name)).unwrap_or_else(|| dir.display().to_string());
+    match close_readonly(paths, dir) {
+        Ok(None) => eprintln!("{what}: Nur-lesen-Kopie gelöscht"),
+        Ok(Some((to, files))) => {
+            let msg = format!("In der Nur-lesen-Kopie sind neue Dateien entstanden ({}); sie liegt jetzt in {} und wird nicht gelöscht (elager-cli projects status)", gitc::files_summary(&files), to.display());
+            eprintln!("{what}: {msg}");
+            notify(&format!("ElageR: Nur-lesen-Kopie von {what} aufbewahrt"), &msg);
+        }
+        Err(e) => eprintln!("{what}: {e:#}"),
+    }
+}
+
+/// Deletes a read-only copy (only a `<id>.ro` folder below the projects folder).
+pub fn remove_readonly(paths: &Paths, dir: &Path) -> Result<()> {
+    let root = paths.projects_dir();
+    if !dir.starts_with(&root) || !is_readonly_name(dir) {
+        bail!("{} ist keine Nur-lesen-Kopie", dir.display());
+    }
+    if let Err(e) = std::fs::remove_dir_all(dir) {
+        // folders made read-only by hand: give the write permission back, then again
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(d) = stack.pop() {
+                let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        stack.push(e.path());
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).map_err(|_| anyhow!("Nur-lesen-Kopie {} nicht löschbar: {e}", dir.display()))?;
+    }
+    Ok(())
 }
 
 /// How KiCad is started: in its own transient systemd scope when the daemon
@@ -398,12 +646,15 @@ async fn watch(paths: &Paths, dir: &Path, mut child: Option<std::process::Child>
             }
         };
     }
+    let ro = meta.readonly;
     // the started program
     while let Some(c) = child.as_mut() {
         if !matches!(c.try_wait(), Ok(None)) {
             break;
         }
-        refresh!();
+        if !ro {
+            refresh!();
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     let grace = Settings::load(paths).project_grace();
@@ -421,8 +672,17 @@ async fn watch(paths: &Paths, dir: &Path, mut child: Option<std::process::Child>
         if !tokio::task::spawn_blocking(move || still_running(&d, false)).await.unwrap_or(false) {
             break;
         }
-        refresh!();
+        if !ro {
+            refresh!();
+        }
         tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    if ro {
+        // nothing is committed, pushed or released: the copy goes (new files kept aside)
+        eprintln!("Projekt #{} „{}“: KiCad beendet (nur lesen)", meta.project, meta.name);
+        close_readonly_reported(paths, dir, notify);
+        active().lock().unwrap().remove(dir);
+        return;
     }
     let mut m = meta.clone();
     m.state = "beendet".into();
@@ -511,6 +771,9 @@ fn ensure_closed(dir: &Path, m: &Checkout, by_daemon: bool) -> Result<()> {
 /// called by the daemon after it saw KiCad end.
 pub async fn finish(paths: &Paths, dir: &Path, creds: &Creds, wait: bool, by_daemon: bool) -> Result<String> {
     let m = load_meta(dir).ok_or_else(|| anyhow!("{} ist keine Projektkopie von elager-cli", dir.display()))?;
+    if m.readonly || is_readonly_name(dir) {
+        bail!("{}", readonly_refusal(&m));
+    }
     if m.server != creds.server {
         bail!("Die Kopie gehört zum Server {}, angemeldet ist {} – dort anmelden: elager-cli login --server {}", m.server, creds.server, m.server);
     }
@@ -535,6 +798,11 @@ pub async fn finish(paths: &Paths, dir: &Path, creds: &Creds, wait: bool, by_dae
         msg += &format!("; nicht hochgeladene Dateien ({what}) liegen in {}", to.display());
     }
     Ok(msg)
+}
+
+/// Why a read-only copy is not pushed.
+pub fn readonly_refusal(m: &Checkout) -> String {
+    format!("Projekt #{} „{}“ ist nur lesend geöffnet – eine Nur-lesen-Kopie wird nie hochgeladen (zum Bearbeiten die Freigabe abwarten und normal öffnen)", m.project, m.name)
 }
 
 /// Commits the changes of the copy and pushes what the server does not have
@@ -619,6 +887,13 @@ pub async fn discard(paths: &Paths, dir: &Path, creds: &Creds) -> Result<String>
     if m.server != creds.server {
         bail!("Die Kopie gehört zum Server {}, angemeldet ist {}", m.server, creds.server);
     }
+    if m.readonly || is_readonly_name(dir) {
+        // no lock of ours: only the copy goes (discarding means: with new files)
+        let (d, mm) = (dir.to_path_buf(), m.clone());
+        tokio::task::spawn_blocking(move || ensure_closed(&d, &mm, true)).await??;
+        remove_readonly(paths, dir)?;
+        return Ok(format!("Nur-lesen-Kopie von Projekt „{}“ gelöscht", m.name));
+    }
     let (d, mm) = (dir.to_path_buf(), m.clone());
     tokio::task::spawn_blocking(move || ensure_closed(&d, &mm, false)).await??;
     // a lock that is somebody else's by now is left alone
@@ -680,6 +955,30 @@ pub async fn retry_loop(paths: Paths, notify: crate::daemon::Notifier) {
         let base = paths.projects_dir().join(server_key(&creds.server));
         for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
             let dir = e.path();
+            // a read-only copy nobody watches: watched again while its KiCad runs, else deleted
+            if is_readonly_name(&dir) {
+                if !active().lock().unwrap().insert(dir.clone()) {
+                    continue;
+                }
+                let d = dir.clone();
+                if tokio::task::spawn_blocking(move || still_running(&d, false)).await.unwrap_or(false) {
+                    if load_meta(&dir).is_some_and(|m| m.readonly) {
+                        eprintln!("Nur-lesen-Kopie {}: KiCad läuft noch – wird weiter beobachtet", dir.display());
+                        let p = paths.clone();
+                        tokio::spawn(async move {
+                            watch(&p, &dir, None, Instant::now() - Duration::from_secs(86400), notify).await;
+                        });
+                    } else {
+                        // no state, but in use: left alone
+                        active().lock().unwrap().remove(&dir);
+                    }
+                    continue;
+                }
+                eprintln!("Liegengebliebene Nur-lesen-Kopie {}", dir.display());
+                close_readonly_reported(&paths, &dir, notify);
+                active().lock().unwrap().remove(&dir);
+                continue;
+            }
             // only the copies themselves (`<id>`), not the ones moved aside
             if !e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
                 continue;
@@ -785,22 +1084,71 @@ pub fn processes(_dir: &Path) -> (Vec<u32>, Vec<u32>) {
     (Vec::new(), Vec::new())
 }
 
-/// A KiCad program of this user runs.
-#[cfg(target_os = "linux")]
-pub fn kicad_running() -> bool {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    std::fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
-        e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-            && std::fs::metadata(e.path()).map(|m| m.uid()).ok() == Some(uid)
-            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| matches!(c.trim(), "kicad" | "eeschema" | "pcbnew"))
+/// Programs that count as KiCad (any of them may write KiCad's settings when
+/// it closes): `kicad`, `eeschema`, `pcbnew`, `gerbview`, `pl_editor`,
+/// `pcb_calculator`, `bitmap2component` (`kicad-cli` does not count). The
+/// tests name their own fake with `ELAGER_CLI_KICAD_NAMES` (comma-separated),
+/// so a real KiCad of the person running them does not count.
+fn kicad_names() -> Vec<String> {
+    match std::env::var("ELAGER_CLI_KICAD_NAMES") {
+        Ok(v) if !v.trim().is_empty() => v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        _ => ["kicad", "eeschema", "pcbnew", "gerbview", "pl_editor", "pcb_calculator", "bitmap2component"].iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// Whether the process name `seen` (Linux `comm`: at most 15 bytes; a path
+/// or `.exe` elsewhere) is one of `names`.
+pub fn is_kicad_name(seen: &str, names: &[String]) -> bool {
+    let base = seen.trim().rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    let base = base.strip_suffix(".exe").unwrap_or(&base);
+    names.iter().any(|n| {
+        let n = n.to_lowercase();
+        // the kernel cuts `comm` to 15 bytes (bitmap2component → bitmap2componen)
+        base == n || (base.len() == 15 && n.len() > 15 && n.starts_with(base))
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+/// A KiCad program of this user runs (false when that cannot be found out;
+/// [`kicad_running_checked`] tells the difference).
 pub fn kicad_running() -> bool {
-    false
+    kicad_running_checked().unwrap_or(false)
+}
+
+/// Whether a KiCad program of this user runs; None when the processes cannot
+/// be listed.
+#[cfg(target_os = "linux")]
+pub fn kicad_running_checked() -> Option<bool> {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let names = kicad_names();
+    let rd = std::fs::read_dir("/proc").ok()?;
+    Some(rd.flatten().any(|e| {
+        e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            && std::fs::metadata(e.path()).map(|m| m.uid()).ok() == Some(uid)
+            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| is_kicad_name(&c, &names))
+    }))
+}
+
+/// Whether a KiCad program runs (macOS: `ps`, Windows: `tasklist`); None when
+/// the processes cannot be listed.
+#[cfg(not(target_os = "linux"))]
+pub fn kicad_running_checked() -> Option<bool> {
+    let names = kicad_names();
+    let out = if cfg!(windows) {
+        std::process::Command::new("tasklist").args(["/FO", "CSV", "/NH"]).output().ok()?
+    } else {
+        std::process::Command::new("ps").args(["-x", "-o", "comm="]).output().ok()?
+    };
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(text.lines().any(|l| {
+        // tasklist: "kicad.exe","1234",…
+        let first = if cfg!(windows) { l.trim().trim_start_matches('"').split('"').next().unwrap_or("") } else { l };
+        is_kicad_name(first, &names)
+    }))
 }
 
 #[cfg(test)]
@@ -820,7 +1168,23 @@ mod tests {
         assert_eq!(locate_file(d.path(), &segs("dav/projects/Netzteil/sub/Teil.kicad_sch"), None), Some(d.path().join("sub/Teil.kicad_sch")));
         assert_eq!(locate_file(d.path(), &segs("dav/projects/Netzteil/Fehlt.kicad_pro"), Some("Netzteil")), None);
         let m = locked_message("Netzteil", &serde_json::json!({"user": "Ben", "workstation": "PC-7", "since": "2026-12-13 20:15:00"}));
-        assert!(m.contains("gesperrt von Ben am Arbeitsplatz PC-7 seit 13.12.2026 20:15"), "{m}");
+        assert!(m.contains("gesperrt von Ben am Arbeitsplatz PC-7 seit 13.12.2026 20:15") && m.contains("nur lesend"), "{m}");
+        assert!(is_readonly_name(Path::new("/x/12.ro")) && !is_readonly_name(Path::new("/x/12")) && !is_readonly_name(Path::new("/x/.ro")) && !is_readonly_name(Path::new("/x/a.ro")));
+        let p = Paths::below(d.path());
+        assert_eq!(readonly_dir(&p, "https://e.lan", 7), p.projects_dir().join("e.lan/7.ro"));
+        // only read-only folders below the projects folder are deleted
+        assert!(remove_readonly(&p, d.path()).is_err());
+        assert!(remove_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
+        assert!(close_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
+        assert!(is_readonly_rescued(Path::new("/x/7.ro-20261213-210000")) && !is_readonly_rescued(Path::new("/x/7.ro")) && !is_readonly_rescued(Path::new("/x/7.rescued-1")));
+        // KiCad's programs, also as cut by the kernel, as a path or with .exe
+        let names = kicad_names();
+        for seen in ["kicad\n", "pcbnew", "gerbview", "pl_editor", "pcb_calculator", "bitmap2componen", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad", "KiCad.EXE", "C:\\Program Files\\KiCad\\bin\\eeschema.exe"] {
+            assert!(is_kicad_name(seen, &names), "{seen}");
+        }
+        for seen in ["kicad-cli", "kicadx", "bitmap2", "sh", ""] {
+            assert!(!is_kicad_name(seen, &names), "{seen}");
+        }
     }
 
     #[cfg(target_os = "linux")]

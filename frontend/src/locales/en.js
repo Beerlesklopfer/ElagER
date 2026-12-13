@@ -704,6 +704,8 @@ export default {
   'projects.tab.folder': "Project folder",
   'projects.folder': "Project folder",
   'projects.open_kicad': "Open in KiCad",
+  'projects.open_kicad_readonly': "Open read-only",
+  'projects.open_kicad_readonly_hint': "Open a copy in KiCad just for viewing: no lock, changes are not uploaded, the copy is deleted after KiCad.",
   'projects.kicad_opened': "Opened in KiCad: {file}",
   'kicadlink.started': "The link was handed to the ElageR link helper on this computer: it mounts the project folder over WebDAV and starts KiCad. The first time this can take a few seconds.",
   'kicadlink.no_helper': "Nothing happens? Then the link helper is missing here: install the ElageR package on this computer and allow the server in its ElageR.ini under [KiCad]: Server={host}",

@@ -10,7 +10,9 @@
 //!
 //! Rules for a link: scheme `elager`, action `kicad`, the parameter `url` and
 //! optionally `project=<ID>` (servers from PR C on: elager-cli then opens a git
-//! checkout of the project instead of the WebDAV mount, [`KicadLink::project`]);
+//! checkout of the project instead of the WebDAV mount, [`KicadLink::project`]),
+//! and with it optionally `readonly=1` (a read-only copy without taking the
+//! project's lock, [`KicadLink::readonly`]);
 //! the inner URL is `https`, its host is allowed on this workstation (`[KiCad] Server`
 //! of the elager-cli.ini, the server logged in to), its path lies below `/dav/` without dot segments, encoded slashes,
 //! dots or percent signs, and names a `.kicad_pro`, `.kicad_sch` or `.kicad_pcb`.
@@ -46,6 +48,8 @@ pub struct KicadLink {
     pub segments: Vec<String>,
     /// Project ID of `project=` (a plain positive number), when the link names one.
     pub project: Option<i64>,
+    /// `readonly=1` (only together with `project=`): open a read-only copy.
+    pub readonly: bool,
 }
 
 impl KicadLink {
@@ -94,13 +98,31 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
         bail!("Unbekannte Aktion: nur elager://kicad?url=… wird unterstützt");
     }
     let pairs: Vec<(String, String)> = outer.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    let (inner, project) = match pairs.as_slice() {
-        [(k, v)] if k == "url" => (v.clone(), None),
-        [(k, v), (p, id)] | [(p, id), (k, v)] if k == "url" && p == "project" => (v.clone(), Some(parse_project(id)?)),
-        _ => bail!("Der Link braucht genau einen Parameter url=… (und höchstens project=…)"),
-    };
+    let usage = "Der Link braucht genau einen Parameter url=… (und höchstens project=… und readonly=1)";
+    let (mut inner, mut project, mut readonly) = (None, None, None);
+    for (k, v) in &pairs {
+        let slot_taken = match k.as_str() {
+            "url" => inner.replace(v.clone()).is_some(),
+            "project" => project.replace(parse_project(v)?).is_some(),
+            "readonly" => {
+                if v != "1" {
+                    bail!("Der Parameter readonly=… kennt nur den Wert 1");
+                }
+                readonly.replace(true).is_some()
+            }
+            _ => bail!("{usage}"),
+        };
+        if slot_taken {
+            bail!("{usage}");
+        }
+    }
+    let Some(inner) = inner else { bail!("{usage}") };
+    if readonly.is_some() && project.is_none() {
+        bail!("readonly=1 gibt es nur zusammen mit project=…");
+    }
     let mut l = parse_inner(&inner)?;
     l.project = project;
+    l.readonly = readonly.unwrap_or(false);
     Ok(l)
 }
 
@@ -189,7 +211,7 @@ fn parse_inner(raw: &str) -> Result<KicadLink> {
     if !ext_ok {
         bail!("Nur .kicad_pro-, .kicad_sch- und .kicad_pcb-Dateien werden geöffnet");
     }
-    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments, project: None })
+    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments, project: None, readonly: false })
 }
 
 /// One entry of `[KiCad] Server`: `host`, `host:port`, also written as `https://host/`.
@@ -617,6 +639,11 @@ mod tests {
             format!("elager://kicad?url={enc}&project=1a"),
             format!("elager://kicad?url={enc}&project=1&project=2"),
             format!("elager://kicad?project=3"),
+            format!("elager://kicad?url={enc}&readonly=1"),
+            format!("elager://kicad?url={enc}&project=3&readonly=0"),
+            format!("elager://kicad?url={enc}&project=3&readonly=true"),
+            format!("elager://kicad?url={enc}&project=3&readonly=1&readonly=1"),
+            format!("elager://kicad?project=3&readonly=1"),
             "elager://kicad".to_string(),
             "elager://kicad?url=".to_string(),
             "kein link".to_string(),
@@ -628,6 +655,10 @@ mod tests {
         assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=12")).unwrap().project, Some(12));
         assert_eq!(parse_link(&format!("elager://kicad?project=7&url={enc}")).unwrap().project, Some(7));
         assert_eq!(parse_link(&format!("elager://kicad?url={enc}")).unwrap().project, None);
+        // read-only, in any order
+        let l = parse_link(&format!("elager://kicad?readonly=1&url={enc}&project=4")).unwrap();
+        assert!(l.readonly && l.project == Some(4));
+        assert!(!parse_link(&format!("elager://kicad?url={enc}&project=4")).unwrap().readonly);
         assert!(err(&"x".repeat(MAX_LEN + 1)).contains("zu lang"));
     }
 

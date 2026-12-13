@@ -19,6 +19,7 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .YS
 .SY elager-cli
 .B open\-url
+.RB [ \-\-read\-only ]
 .I Link
 .YS
 .SY elager-cli
@@ -45,6 +46,13 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .IR URL ]
 .B library import
 .I Ordner
+.YS
+.SY elager-cli
+.B library setup
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -208,6 +216,26 @@ Einen vorhandenen Bibliotheksordner in den Klon kopieren (ohne versteckte,
 Sperr-, Sicherungs- und Einstellungsdateien) und hochladen.
 Gibt es eine Datei im Klon schon mit anderem Inhalt, wird nichts kopiert.
 .TP
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+KiCad auf den Bibliotheksklon einrichten.
+Ohne
+.B \-\-apply
+nur zeigen, was sich ändern würde.
+.B \-\-apply
+setzt die Pfadvariable
+.B ELAGER_LIB
+in KiCads
+.I kicad_common.json
+auf den Klon und trägt die Symbol- und Footprint-Bibliotheken des Klons in die
+globalen Tabellen
+.I sym\-lib\-table
+und
+.I fp\-lib\-table
+ein, als
+.BI ${ELAGER_LIB}/ Pfad\fR;
+siehe
+.BR "BIBLIOTHEK UND PROJEKTE" .
+.TP
 .B projects status
 Projektkopien dieses Arbeitsplatzes (KiCad offen, nicht hochgeladen, Fehler).
 .TP
@@ -246,7 +274,18 @@ Sperrdateien, Sicherungen, versteckte und Einstellungsdateien werden nie
 committet.
 .PP
 .B Bibliothek:
-Der Daemon schaut alle paar Sekunden in den Klon; nach einer Änderung und
+Der Daemon bemerkt gespeicherte Dateien über Dateisystem-Ereignisse (inotify;
+Ereignisse in
+.B .git
+und für Dateien, die nie committet werden, zählen nicht), oder \(en wenn sich
+kein Beobachter einrichten lässt (inotify-Grenze, Dateisystem ohne Ereignisse)
+oder
+.B Beobachtung=Abfrage
+gesetzt ist \(en durch Nachsehen alle paar Sekunden (Journal und
+.B library status
+nennen den Weg; auch mit Ereignissen schaut er alle
+.B Nachsehen
+Sekunden nach); nach einer Änderung und
 .B Ruhezeit
 Sekunden Ruhe committet er (Autor: der ElageR-Benutzer,
 .IR benutzer@arbeitsplatz ),
@@ -300,6 +339,90 @@ Scheitert das Hochladen, bleiben Kopie und Sperre; der Daemon versucht es alle
 .B Wiederholen
 Sekunden, bei seinem Start und nach einer Anmeldung erneut, siehe
 .BR projects .
+.PP
+.B KiCad einrichten
+.RB ( "library setup" ):
+Der Einstellungsordner ist
+.IB $KICAD_CONFIG_HOME / Version
+oder
+.IB ~/.config/kicad/ Version\fR,
+die Version kommt von
+.B kicad\-cli version
+(sonst der neueste Versionsordner, oder
+.BR \-\-kicad\-version );
+KiCad muss dort einmal gestartet worden sein.
+Eingetragen werden nur Bibliotheken, die im Klon liegen
+.RB ( *.kicad_sym -Dateien,
+.BR *.pretty -Ordner;
+Spitzname = Name ohne Endung); ein Eintrag mit gleichem Spitznamen und
+gleicher Adresse bleibt, einer mit gleichem Spitznamen und anderer Adresse
+wird gemeldet und nie überschrieben.
+Vor jeder Änderung entsteht daneben eine Sicherung
+.IB Datei .elager\-backup\- Zeit\fR;
+Dateien werden atomar ersetzt, in die Tabellen werden nur Zeilen vor der
+schließenden Klammer eingefügt.
+.B \-\-apply
+verweigert, solange ein KiCad-Programm läuft (KiCad schreibt diese Dateien
+beim Schließen neu).
+Ist eine Datei ein Symlink (Dotfile-Verwaltung), wird ihr Ziel geändert;
+Sicherung und temporäre Datei liegen neben dem Ziel, der Link bleibt.
+Je Datei bleiben höchstens fünf Sicherungen.
+Eingefügte Zeilen haben das Zeilenende der Datei (CRLF bleibt CRLF).
+Dateien, deren Name als Spitzname nicht taugt (\(Bq:\(lq, \(Bq$\(lq, \(Bq"\(lq,
+\(Bq\e\(lq, \(Bq/\(lq, Steuerzeichen, Leerzeichen am Anfang oder Ende,
+\(Bq${\(lq im Pfad), werden übersprungen und gemeldet.
+Als KiCad-Programme zählen
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+und
+.BR bitmap2component ;
+wo sich die Prozesse nicht auflisten lassen, braucht
+.B \-\-apply
+die Bestätigung
+.BR \-\-kicad\-closed .
+Bringen ein Klon, ein Holen oder
+.B library import
+Bibliotheken, die KiCad noch nicht kennt, weisen Daemon und Befehle auf
+.B library setup
+hin; eingetragen wird nur auf Befehl.
+.PP
+.B Nur lesen:
+Mit
+.B readonly=1
+im Link (Knopf \(BqNur lesen öffnen\(lq eines gesperrten Projekts), mit
+.B open\-url \-\-read\-only
+oder nach Bestätigen der Rückfrage im Terminal, wenn jemand anderes die Sperre
+hält, nimmt der Daemon keine Sperre, klont nach
+.IR ~/.cache/elager\-cli/projects/<Server>/<ID>.ro ,
+nimmt den Dateien das Schreibrecht (nach Möglichkeit), startet KiCad und
+löscht die Kopie, wenn KiCad zu Ende ist: nie committet, nie hochgeladen, die
+Sperre unangetastet.
+Sind in der Kopie neue Dateien entstanden (Plots, Gerber, Stückliste,
+\(BqSpeichern unter\(lq; KiCads Sperr-, Sicherungs- und Autosicherungsdateien,
+.B fp\-info\-cache
+und
+.B *.kicad_prl
+zählen nicht), wird sie stattdessen nach
+.IB ID .ro\- Zeit
+gelegt, die Benachrichtigung nennt die Dateien, und sie wird nie automatisch
+gelöscht.
+Eine Kopie, deren KiCad nach einem Neustart des Daemons noch läuft, wird
+weiter beobachtet, nicht gelöscht.
+Die Meldung nennt, wer das Projekt bearbeitet (Benutzer, Arbeitsplatz, seit).
+.B projects push
+verweigert eine solche Kopie,
+.B projects status
+zeigt sie als
+.IR "nur lesen" .
+Aus dem Browser öffnet ein Link ohne
+.B readonly=1
+nie stillschweigend nur lesend.
+Das Ende von KiCad erkennt der Daemon weiter durch Nachsehen jede Sekunde
+(Dateisystem-Ereignisse sagen nicht, ob ein Prozess die Kopie noch benutzt).
 .SH OPTIONEN
 .TP
 .BI \-\-server " URL"
@@ -333,6 +456,15 @@ Ordner, siehe
 .TP
 .B ELAGER_LIB
 Setzt elager-cli für das KiCad, das es startet: der Bibliotheksklon.
+.TP
+.B KICAD_CONFIG_HOME
+Basisordner der KiCad-Einstellungen für
+.B library setup
+(Standard
+.IR ~/.config/kicad ).
+.TP
+.B ELAGER_KICAD_CLI
+kicad-cli, das nach der installierten KiCad-Version gefragt wird.
 .TP
 .BR XDG_DATA_HOME ", " XDG_CACHE_HOME
 Bibliotheksklon und Projektkopien, siehe
@@ -404,7 +536,11 @@ außerdem (Sekunden):
 .B Ruhezeit
 (5),
 .B Abgleich
-(180);
+(180),
+.B Beobachtung
+(Ereignisse oder Abfrage),
+.B Nachsehen
+(60: mit Ereignissen trotzdem so oft nachsehen);
 .B [Projekte] Erneuern
 (Sperre erneuern, 120),
 .B Wiederholen
@@ -452,6 +588,8 @@ elager\-cli server unlock 42 \-\-force
 elager\-cli logout
 elager\-cli library status
 elager\-cli projects push 42
+elager\-cli library setup \-\-apply
+elager\-cli open\-url \-\-read\-only 'elager://kicad?url=...&project=42'
 .EE
 .SH SIEHE AUCH
 .BR elager (1),

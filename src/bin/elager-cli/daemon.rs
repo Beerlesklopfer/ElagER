@@ -236,15 +236,18 @@ pub async fn answer(req: J, ctx: &Ctx) -> J {
             ctx.wake.notify_one();
             json!({"ok": true})
         }
-        Some("open_project") => open_project(req["link"].as_str().unwrap_or(""), ctx).await,
+        Some("open_project") => open_project(req["link"].as_str().unwrap_or(""), req["readonly"] == true, ctx).await,
         _ => json!({"ok": false, "error": "Unbekannter Befehl"}),
     }
 }
 
-/// `{"cmd":"open_project","link":"elager://kicad?url=…&project=<id>"}` from
-/// `elager-cli open-url`: checked again here (the socket is this user's only,
-/// but the session's secret is at stake), then [`crate::projsync::open`].
-async fn open_project(link: &str, ctx: &Ctx) -> J {
+/// `{"cmd":"open_project","link":"elager://kicad?url=…&project=<id>","readonly":false}`
+/// from `elager-cli open-url`: checked again here (the socket is this user's
+/// only, but the session's secret is at stake), then [`crate::projsync::open`].
+/// Read-only when the link says `readonly=1` or the request `readonly` (the
+/// user confirmed it at the command line); a lock held by someone else is
+/// answered with `kind: locked` and the holder in the message.
+async fn open_project(link: &str, readonly: bool, ctx: &Ctx) -> J {
     let l = match crate::linkhelper::parse_link(link) {
         Ok(l) if l.project.is_some() => l,
         Ok(_) => return json!({"ok": false, "error": "Der Link nennt kein Projekt"}),
@@ -263,7 +266,7 @@ async fn open_project(link: &str, ctx: &Ctx) -> J {
     let Some(creds) = creds() else {
         return json!({"ok": false, "kind": "login", "error": "Nicht angemeldet oder Sitzung abgelaufen – bitte: elager-cli login"});
     };
-    match crate::projsync::open(&ctx.paths, &creds, &l, ctx.notify).await {
+    match crate::projsync::open(&ctx.paths, &creds, &l, readonly, ctx.notify).await {
         Ok(msg) => json!({"ok": true, "message": msg}),
         Err(crate::projsync::OpenError::Locked(m)) => json!({"ok": false, "kind": "locked", "error": m}),
         Err(crate::projsync::OpenError::NoGit(m)) => json!({"ok": false, "kind": "nogit", "error": m}),

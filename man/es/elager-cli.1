@@ -19,6 +19,7 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .YS
 .SY elager-cli
 .B open\-url
+.RB [ \-\-read\-only ]
 .I enlace
 .YS
 .SY elager-cli
@@ -45,6 +46,13 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .IR URL ]
 .B library import
 .I carpeta
+.YS
+.SY elager-cli
+.B library setup
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
 .YS
 .SY elager-cli
 .RB [ \-\-server
@@ -205,6 +213,26 @@ Copiar una carpeta de biblioteca existente al clon (sin archivos ocultos, de
 bloqueo, de copia de seguridad ni de configuración) y subirla.
 Si un archivo ya existe con otro contenido, no copia nada.
 .TP
+\fBlibrary setup\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+Configurar KiCad para el clon de la biblioteca.
+Sin
+.B \-\-apply
+solo muestra lo que cambiaría.
+.B \-\-apply
+pone la variable de ruta
+.B ELAGER_LIB
+en
+.I kicad_common.json
+de KiCad al clon y añade las bibliotecas de símbolos y huellas del clon a las
+tablas globales
+.I sym\-lib\-table
+y
+.I fp\-lib\-table
+como
+.BI ${ELAGER_LIB}/ ruta\fR;
+ver
+.BR "BIBLIOTECA Y PROYECTOS" .
+.TP
 .B projects status
 Copias de proyectos de este puesto (KiCad abierto, sin subir, error).
 .TP
@@ -243,7 +271,17 @@ Archivos de bloqueo, copias de seguridad, ocultos y de configuración nunca se
 incluyen en un commit.
 .PP
 .B Biblioteca:
-el demonio mira el clon cada pocos segundos; tras un cambio y
+el demonio detecta los archivos guardados por eventos del sistema de archivos
+(inotify; los de
+.B .git
+y los de archivos que nunca van a un commit no cuentan) o, si no se puede
+crear un observador (límite de inotify, sistema de archivos sin eventos) o está
+.BR Beobachtung=Abfrage ,
+mirando cada pocos segundos (el registro y
+.B library status
+indican el modo; con eventos mira igualmente cada
+.B Nachsehen
+segundos); tras un cambio y
 .B Ruhezeit
 segundos de calma hace commit (autor: el usuario de ElageR,
 .IR usuario@puesto ),
@@ -296,6 +334,91 @@ Si la subida falla, copia y bloqueo se quedan; el demonio reintenta cada
 .B Wiederholen
 segundos, al iniciarse y tras un inicio de sesión, véase
 .BR projects .
+.PP
+.B Configurar KiCad
+.RB ( "library setup" ):
+la carpeta de configuración es
+.IB $KICAD_CONFIG_HOME / versión
+o
+.IB ~/.config/kicad/ versión\fR,
+la versión sale de
+.B kicad\-cli version
+(si no, la carpeta de versión más reciente, o
+.BR \-\-kicad\-version );
+KiCad debe haberse iniciado allí una vez.
+Solo se añaden bibliotecas presentes en el clon (archivos
+.BR *.kicad_sym ,
+carpetas
+.BR *.pretty ;
+alias = nombre sin extensión); una entrada con el mismo alias y la misma
+dirección se queda, una con el mismo alias y otra dirección se informa y nunca
+se sobrescribe.
+Antes de cada cambio se escribe al lado una copia
+.IB archivo .elager\-backup\- hora\fR;
+los archivos se sustituyen de forma atómica y las tablas solo reciben líneas
+insertadas antes de su paréntesis de cierre.
+.B \-\-apply
+se niega mientras corre un programa de KiCad (KiCad reescribe estos archivos
+al cerrarse).
+Un archivo que es un enlace simbólico (gestor de dotfiles) se cambia en su
+destino, junto al que van la copia y el archivo temporal; el enlace se queda.
+Se guardan como mucho cinco copias por archivo.
+Las líneas insertadas usan el fin de línea del archivo (CRLF sigue CRLF).
+Los archivos cuyo nombre no sirve como alias (\(Fo:\(Fc, \(Fo$\(Fc, \(Fo"\(Fc,
+\(Fo\e\(Fc, \(Fo/\(Fc, caracteres de control, espacios al principio o al final,
+\(Fo${\(Fc en la ruta) se saltan y se informan.
+Cuentan como programas de KiCad
+.BR kicad ,
+.BR eeschema ,
+.BR pcbnew ,
+.BR gerbview ,
+.BR pl_editor ,
+.B pcb_calculator
+y
+.BR bitmap2component ;
+donde no se pueden listar los procesos,
+.B \-\-apply
+necesita
+.BR \-\-kicad\-closed .
+Cuando un clon, una descarga o
+.B library import
+traen bibliotecas que KiCad aún no conoce, el demonio y las órdenes remiten a
+.BR "library setup" ;
+sin ella no se registra nada.
+.PP
+.B Solo lectura:
+con
+.B readonly=1
+en el enlace (botón \(FoNur lesen öffnen\(Fc de un proyecto bloqueado),
+.B open\-url \-\-read\-only
+o tras confirmar la pregunta que hace un terminal cuando otra persona tiene el
+bloqueo, el demonio no toma ningún bloqueo, clona en
+.IR ~/.cache/elager\-cli/projects/<servidor>/<id>.ro ,
+quita el permiso de escritura a sus archivos (si es posible), inicia KiCad y
+borra la copia cuando KiCad termina: nunca commit, nunca subida, el bloqueo
+intacto.
+Si en la copia han aparecido archivos nuevos (trazados, Gerber, lista de
+materiales, \(FoGuardar como\(Fc; los archivos de bloqueo, copia de seguridad y
+autoguardado de KiCad,
+.B fp\-info\-cache
+y
+.B *.kicad_prl
+no cuentan), se mueve en su lugar a
+.IB id .ro\- hora\fR,
+el aviso nombra los archivos y nunca se borra automáticamente.
+Una copia cuyo KiCad sigue abierto tras reiniciar el demonio se vuelve a
+vigilar, no se borra.
+El mensaje nombra a quien lo tiene (usuario, puesto, desde).
+.B projects push
+rechaza esa copia,
+.B projects status
+la muestra como
+.IR "nur lesen" .
+Desde el navegador, un enlace sin
+.B readonly=1
+nunca abre en solo lectura sin avisar.
+El final de KiCad se sigue detectando mirando los procesos cada segundo (los
+eventos del sistema de archivos no dicen si un proceso aún usa la copia).
 .SH OPCIONES
 .TP
 .BI \-\-server " URL"
@@ -329,6 +452,15 @@ Carpetas, véase
 .TP
 .B ELAGER_LIB
 La pone elager-cli para el KiCad que inicia: el clon de la biblioteca.
+.TP
+.B KICAD_CONFIG_HOME
+Carpeta base de la configuración de KiCad para
+.B library setup
+(por defecto
+.IR ~/.config/kicad ).
+.TP
+.B ELAGER_KICAD_CLI
+kicad-cli al que se pregunta la versión instalada de KiCad.
 .TP
 .BR XDG_DATA_HOME ", " XDG_CACHE_HOME
 Clon de la biblioteca y copias de proyectos, véase
@@ -400,7 +532,11 @@ además (segundos):
 .B Ruhezeit
 (5),
 .B Abgleich
-(180);
+(180),
+.B Beobachtung
+(Ereignisse o Abfrage),
+.B Nachsehen
+(60: mirar igualmente con eventos);
 .B [Projekte] Erneuern
 (renovar bloqueo, 120),
 .B Wiederholen
@@ -448,6 +584,8 @@ elager\-cli server unlock 42 \-\-force
 elager\-cli logout
 elager\-cli library status
 elager\-cli projects push 42
+elager\-cli library setup \-\-apply
+elager\-cli open\-url \-\-read\-only 'elager://kicad?url=...&project=42'
 .EE
 .SH VÉASE TAMBIÉN
 .BR elager (1),

@@ -704,6 +704,8 @@ export default {
   'projects.tab.folder': "Dossier du projet",
   'projects.folder': "Dossier du projet",
   'projects.open_kicad': "Ouvrir dans KiCad",
+  'projects.open_kicad_readonly': "Ouvrir en lecture seule",
+  'projects.open_kicad_readonly_hint': "Ouvrir une copie dans KiCad uniquement pour la consulter : sans verrou, les modifications ne sont pas envoyées, la copie est supprimée après KiCad.",
   'projects.kicad_opened': "Ouvert dans KiCad : {file}",
   'kicadlink.started': "Le lien a été transmis à l'assistant de liens ElageR de cet ordinateur : il monte le dossier du projet via WebDAV et lance KiCad. La première fois, cela peut prendre quelques secondes.",
   'kicadlink.no_helper': "Rien ne se passe ? L'assistant de liens manque ici : installer le paquet ElageR sur cet ordinateur et autoriser le serveur dans son ElageR.ini sous [KiCad] : Server={host}",

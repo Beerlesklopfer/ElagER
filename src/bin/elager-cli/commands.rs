@@ -31,6 +31,7 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
             LibraryCmd::Clone => library_clone(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Sync => library_sync(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Import { ordner } => library_import(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings, &ordner).await,
+            LibraryCmd::Setup { apply, kicad_version, kicad_closed, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref(), kicad_closed).await,
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
@@ -442,6 +443,56 @@ async fn library_clone(paths: &Paths, creds: &crate::gitc::Creds, settings: &Set
     tokio::task::spawn_blocking(move || crate::libsync::clone(&d, &c)).await??;
     println!("Bibliothek geklont nach {}.", dir.display());
     println!("KiCad findet sie als ${{ELAGER_LIB}}, wenn elager-cli KiCad startet (sonst ELAGER_LIB={} setzen).", dir.display());
+    print_unregistered(&dir).await;
+    Ok(())
+}
+
+/// The hint when the clone has libraries KiCad does not know yet.
+async fn print_unregistered(dir: &std::path::Path) {
+    let d = dir.to_path_buf();
+    if let Ok(names) = tokio::task::spawn_blocking(move || crate::kicadsetup::unregistered(&d)).await {
+        if !names.is_empty() {
+            println!("Hinweis: {}.", crate::kicadsetup::hint(&names));
+        }
+    }
+}
+
+/// `elager-cli library setup [--dry-run|--apply]`
+async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version: Option<&str>, kicad_closed: bool) -> Result<()> {
+    let lib = settings.library(paths);
+    if !lib.join(".git").is_dir() {
+        bail!("{} ist noch kein Klon der Bibliothek – zuerst: elager-cli library clone", lib.display());
+    }
+    let version = version.map(String::from);
+    let (plan, running) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let (dir, kicad) = crate::kicadsetup::find_config(version.as_deref())?;
+        Ok((crate::kicadsetup::plan(&dir, &kicad, &lib)?, crate::projsync::kicad_running()))
+    })
+    .await??;
+    print!("{}", crate::kicadsetup::describe(&plan));
+    let clashes = plan.sym.clashes.len() + plan.fp.clashes.len();
+    if !plan.changes() {
+        println!("Nichts zu ändern – KiCad ist schon auf die Bibliothek eingerichtet.");
+        if clashes > 0 {
+            println!("{clashes} Bibliothek(en) mit gleichem Namen und anderem Pfad wurden nicht angetastet (siehe „!“).");
+        }
+        return Ok(());
+    }
+    if !apply {
+        println!("Probelauf – nichts geändert. Übernehmen mit: elager-cli library setup --apply");
+        if running {
+            println!("Achtung: KiCad läuft – vor --apply alle KiCad-Fenster schließen.");
+        }
+        return Ok(());
+    }
+    let backups = tokio::task::spawn_blocking(move || crate::kicadsetup::apply(&plan, kicad_closed)).await??;
+    for b in &backups {
+        println!("Sicherung: {}", b.display());
+    }
+    println!("KiCad ist eingerichtet; die Bibliotheken erscheinen beim nächsten Start von KiCad.");
+    if clashes > 0 {
+        println!("{clashes} Bibliothek(en) mit gleichem Namen und anderem Pfad wurden nicht angetastet (siehe „!“).");
+    }
     Ok(())
 }
 
@@ -489,6 +540,9 @@ async fn library_status(paths: &Paths, settings: &Settings) -> Result<()> {
     if let Some(c) = daemon.as_ref().and_then(|d| d["library"]["last_commit"].as_str()) {
         println!("Letzter Commit: {c}");
     }
+    if let Some(w) = daemon.as_ref().and_then(|d| d["library"]["watch"].as_str()) {
+        println!("Beobachtung:   {w}");
+    }
     println!("KiCad:         ${{ELAGER_LIB}} = {} (setzt elager-cli beim Start von KiCad)", dir.display());
     if conflict {
         bail!("Abgleich der Bibliothek ist wegen eines Konflikts angehalten");
@@ -522,6 +576,9 @@ async fn library_sync(paths: &Paths, creds: &crate::gitc::Creds, settings: &Sett
     match tokio::task::spawn_blocking(move || crate::libsync::sync(&p, &d, &c, true)).await? {
         Ok(o) => {
             print_outcome(&o);
+            if o.pulled {
+                print_unregistered(&dir).await;
+            }
             Ok(())
         }
         Err(e) if e.kind == crate::libsync::Kind::Conflict => {
@@ -541,6 +598,7 @@ async fn library_import(paths: &Paths, creds: &crate::gitc::Creds, settings: &Se
     match r {
         Ok(o) => {
             print_outcome(&o);
+            print_unregistered(&dir).await;
             Ok(())
         }
         Err(e) => bail!("Kopiert, aber nicht abgeglichen: {e} (später: elager-cli library sync)"),
@@ -583,6 +641,26 @@ async fn projects_status(paths: &Paths) -> Result<()> {
             recover(&dir);
             continue;
         }
+        if crate::projsync::is_readonly_rescued(&dir) {
+            match &m {
+                Some(m) => println!("#{:<5} {}  –  nur lesen, aufbewahrt: neue Dateien in der Kopie", m.project, m.name),
+                None => println!("?      aufbewahrte Nur-lesen-Kopie ohne Zustand"),
+            }
+            if let Some(e) = m.as_ref().and_then(|m| m.error.as_ref()) {
+                println!("       {e}");
+            }
+            println!("       Ordner: {}", dir.display());
+            println!("       Neue Dateien:  git -C '{}' status --ignored", dir.display());
+            println!("       Die Dateien bei Bedarf herauskopieren, danach den Ordner löschen; er wird nie hochgeladen oder automatisch gelöscht.");
+            continue;
+        }
+        if let Some(m) = m.as_ref().filter(|m| m.readonly) {
+            let st = if busy { "nur lesen – KiCad offen" } else { "nur lesen – wird gelöscht, sobald der Daemon sie sieht" };
+            println!("#{:<5} {}  –  {st}", m.project, m.name);
+            println!("       Server {}, geöffnet {}; wird nie hochgeladen", m.server, m.opened);
+            println!("       Kopie: {}", dir.display());
+            continue;
+        }
         match m {
             Some(m) => {
                 let st = match (busy, m.state.as_str()) {
@@ -613,11 +691,18 @@ async fn projects_status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// The copy of project `id` on the session's server; refuses while the daemon works on it.
-async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<std::path::PathBuf> {
-    let dir = crate::projsync::checkout_dir(paths, &creds.server, id);
+/// The copy of project `id` on the session's server (the read-only one
+/// `<id>.ro` only when `readonly_ok` and there is no other); refuses while the
+/// daemon works on it.
+async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, readonly_ok: bool) -> Result<std::path::PathBuf> {
+    let mut dir = crate::projsync::checkout_dir(paths, &creds.server, id);
     if crate::projsync::load_meta(&dir).is_none() {
-        bail!("Keine Kopie von Projekt #{id} (Server {}) auf diesem Arbeitsplatz", creds.server);
+        let ro = crate::projsync::readonly_dir(paths, &creds.server, id);
+        match crate::projsync::load_meta(&ro) {
+            Some(m) if !readonly_ok => bail!("{}", crate::projsync::readonly_refusal(&m)),
+            Some(_) => dir = ro,
+            None => bail!("Keine Kopie von Projekt #{id} (Server {}) auf diesem Arbeitsplatz", creds.server),
+        }
     }
     if daemon_active(paths).await.contains(&dir.display().to_string()) {
         bail!("Projekt #{id} ist noch in KiCad offen (oder wird gerade hochgeladen) – erst KiCad schließen");
@@ -627,7 +712,7 @@ async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<
 
 /// `elager-cli projects push <id>`
 async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<()> {
-    let dir = leftover(paths, creds, id).await?;
+    let dir = leftover(paths, creds, id, false).await?;
     let msg = crate::projsync::finish(paths, &dir, creds, true, false).await?;
     println!("{msg}.");
     Ok(())
@@ -636,9 +721,9 @@ async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Re
 /// `elager-cli projects discard <id>`
 async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool) -> Result<()> {
     use std::io::{BufRead, IsTerminal, Write};
-    let dir = leftover(paths, creds, id).await?;
+    let dir = leftover(paths, creds, id, true).await?;
     let name = crate::projsync::load_meta(&dir).map(|m| m.name).unwrap_or_default();
-    if !yes {
+    if !yes && !crate::projsync::is_readonly_name(&dir) {
         if !std::io::stdin().is_terminal() {
             bail!("Verwerfen löscht nicht hochgeladene Änderungen – ohne Terminal nur mit --yes");
         }
@@ -661,10 +746,12 @@ enum Opened {
     Done(String),
     /// no repository on the server: the WebDAV way
     NoGit(String),
+    /// someone else holds the lock (message names the holder)
+    Locked(String),
 }
 
 /// Hands a project link to the daemon (starting it when none runs).
-fn open_in_daemon(paths: &Paths, link: &str) -> Result<Opened> {
+fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let req = json!({"cmd": "ping"});
@@ -680,13 +767,14 @@ fn open_in_daemon(paths: &Paths, link: &str) -> Result<Opened> {
             }
         }
         // a first clone of a big project may take a while
-        let a = crate::ipc::ask(paths, &json!({"cmd": "open_project", "link": link}), Duration::from_secs(1800)).await?;
+        let a = crate::ipc::ask(paths, &json!({"cmd": "open_project", "link": link, "readonly": readonly}), Duration::from_secs(1800)).await?;
         if a["ok"] == true {
             return Ok(Opened::Done(a["message"].as_str().unwrap_or("KiCad geöffnet").to_string()));
         }
         let msg = a["error"].as_str().unwrap_or("Öffnen fehlgeschlagen").to_string();
         match a["kind"].as_str() {
             Some("nogit") => Ok(Opened::NoGit(msg)),
+            Some("locked") => Ok(Opened::Locked(msg)),
             Some("login") => Err(CliError::NotLoggedIn(msg).into()),
             Some("forbidden") => Err(CliError::Forbidden(msg).into()),
             Some("unreachable") => Err(CliError::Unreachable(msg).into()),
@@ -723,8 +811,11 @@ fn start_daemon() -> Result<()> {
 /// that of an ElageR.ini of a former local installation, and the server logged in to.
 /// A link with `project=<id>` goes to the daemon (git checkout, lock, push after
 /// KiCad); one without (older servers) or for a project without repository opens
-/// over the WebDAV mount as before.
-pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str) -> Result<()> {
+/// over the WebDAV mount as before. `readonly` (`--read-only`, or `readonly=1` in
+/// the link): a read-only copy without lock. When someone else holds the lock, a
+/// terminal asks whether to open read-only; from the browser the notification
+/// names the holder and how to open read-only.
+pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) -> Result<()> {
     let settings = Settings::load(paths);
     let mut entries = settings.kicad_servers.clone();
     let mut sources = vec![format!("[KiCad] Server in {}", paths.ini().display())];
@@ -744,13 +835,24 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str) -> Result<()> {
     let r = (|| {
         let l = crate::linkhelper::check(link, &allow)?;
         if l.project.is_none() {
+            if readonly {
+                bail!("Nur lesen geht nur mit einem Link, der ein Projekt nennt (project=…)");
+            }
             return crate::linkhelper::open_via_dav(&l);
         }
-        match open_in_daemon(paths, link)? {
+        let mut answer = open_in_daemon(paths, link, readonly)?;
+        if let Opened::Locked(msg) = &answer {
+            if !ask_readonly(msg)? {
+                bail!("{msg}\nNur lesen öffnen: in ElageR „Nur lesen öffnen“ oder elager-cli open-url --read-only '{link}'");
+            }
+            answer = open_in_daemon(paths, link, true)?;
+        }
+        match answer {
             Opened::Done(msg) => {
                 eprintln!("{msg}");
                 Ok(())
             }
+            Opened::Locked(msg) => bail!("{msg}"),
             Opened::NoGit(msg) => {
                 eprintln!("{msg} – wird über WebDAV geöffnet");
                 crate::linkhelper::open_via_dav(&l)
@@ -761,6 +863,21 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str) -> Result<()> {
         crate::linkhelper::notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true);
     }
     r
+}
+
+/// At a terminal: asks whether to open a project locked by someone else
+/// read-only. Without a terminal (from the browser): false.
+fn ask_readonly(msg: &str) -> Result<bool> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Ok(false);
+    }
+    eprintln!("{msg}");
+    eprint!("Nur lesend öffnen (eigene Kopie ohne Sperre, Änderungen werden nicht hochgeladen)? [j/N] ");
+    std::io::stderr().flush()?;
+    let mut a = String::new();
+    std::io::stdin().lock().read_line(&mut a)?;
+    Ok(matches!(a.trim().to_lowercase().as_str(), "j" | "ja" | "y" | "yes"))
 }
 
 #[cfg(test)]
