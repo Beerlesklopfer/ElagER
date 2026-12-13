@@ -4,7 +4,7 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
-### 2026-12-13 – `elager-cli`: Arbeitsplatz-Client mit Anmeldung, Daemon und Serververwaltung; Pakete `elager` und `elager-cli` getrennt (PR B, `feat/elager-cli`)
+### 2026-12-13 – `elager-cli`: Arbeitsplatz-Client mit Anmeldung, Daemon und Serververwaltung; Pakete `elager` und `elager-cli` getrennt (PR #133, `feat/elager-cli`)
 
 - **Neues Programm `elager-cli`** (eigenes Binary im selben Crate, ohne Datenbank und ohne Datenbankeinstellungen) für die Arbeitsplätze: `login`, `status`, `logout` wie kinit/klist/kdestroy, `daemon`, `open-url` (Link-Helfer) und `server status|reload|unlock`. Deutsche Meldungen und Hilfe, Rückgabewerte 0/1/2, 3 (nicht angemeldet oder abgelaufen), 4 (keine Berechtigung), 5 (Server nicht erreichbar), 6 (Daemon läuft bereits).
 - **Arbeitsplatz-Sitzungen auf dem Server:** `POST /api/cli/login` (Name, Kennwort, Arbeitsplatz; gleiche Fehlversuchs-Sperre wie die Anmeldeseite, nur über HTTPS oder vom Server selbst), `GET /api/cli/session`, `POST /api/cli/renew`, `POST /api/cli/logout`. Die Sitzung ist ein zufälliges Geheimnis, das nur als `Authorization: Bearer` gilt (nie als Cookie, nie für `/mcp`), mit fester Laufzeit aus der neuen Einstellung `[Server] CliSitzung` (Stunden, Standard 10, 1–168), verlängerbar bis 7 Tage nach der Anmeldung. Gesperrter Benutzer oder neues Kennwort beenden sie sofort.
