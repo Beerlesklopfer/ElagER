@@ -18,6 +18,7 @@ mod gitrepo;
 mod httpc;
 mod instance;
 mod kicadapp;
+mod library;
 mod linkhelper;
 mod mcp;
 mod tls;
@@ -67,6 +68,10 @@ struct Cli {
     /// Without it WebDAV is read-only.
     #[arg(long = "dav-writable", global = true, value_name = "DIR")]
     dav_writable: Vec<PathBuf>,
+    /// Folder of the users' own KiCad libraries (server mode): ElageR keeps it as a
+    /// git checkout of `<DIR>.git` and serves that at /git/library.git.
+    #[arg(long = "library", global = true, value_name = "DIR")]
+    library: Option<PathBuf>,
     /// MCP server on stdin/stdout only (same as the `mcp` command): never starts
     /// the HTTP server and never detaches. For Claude Code, Claude Desktop & co.
     #[arg(short = 'm', long = "mcp", global = true)]
@@ -187,6 +192,25 @@ const DEFAULT_BIND: &str = "127.0.0.1:8484";
 /// Requests count as local (no token needed, server tools allowed, loopback Host
 /// required) only on a loopback address without a reverse proxy in front: behind
 /// nginx every request arrives from 127.0.0.1 but comes from the network.
+/// Folders the library folder must never hold: HOME, the folders of the
+/// settings files and of an SQLite database.
+fn protected_dirs(elager_ini: &std::path::Path, elela_ini: Option<&str>, db_url: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(h) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        out.push(PathBuf::from(h));
+    }
+    out.extend(elager_ini.parent().map(PathBuf::from));
+    out.extend(elela_ini.and_then(|p| std::path::Path::new(p).parent().map(PathBuf::from)));
+    if let Some(rest) = db_url.strip_prefix("sqlite:") {
+        let file = rest.trim_start_matches("//").split('?').next().unwrap_or("");
+        if !file.is_empty() && file != ":memory:" {
+            out.extend(std::path::Path::new(file).parent().map(PathBuf::from));
+        }
+    }
+    out.retain(|p| !p.as_os_str().is_empty());
+    out
+}
+
 fn local_only(bind: SocketAddr, behind_proxy: bool) -> bool {
     bind.ip().is_loopback() && !behind_proxy
 }
@@ -287,6 +311,9 @@ fn apply_elager_ini(cli: &mut Cli, ini: &settings::ElagerIni) -> Result<()> {
     }
     if cli.project_root.is_none() {
         cli.project_root = ini.get("Dateien", "ProjektRoot").filter(|v| !v.trim().is_empty()).map(rel);
+    }
+    if cli.library.is_none() {
+        cli.library = ini.get("Dateien", "Library").filter(|v| !v.trim().is_empty()).map(rel);
     }
     cli.readonly |= ini.flag("Server", "Readonly");
     if cli.cmd.is_none() {
@@ -537,6 +564,31 @@ async fn run(mut cli: Cli) -> Result<()> {
             };
             daemon::set_tls(tls.is_some());
             let loopback_only = local_only(bind, cli.behind_proxy);
+            // the library repository: server mode only (network or behind a proxy)
+            let mut files = files;
+            match (&cli.library, loopback_only) {
+                (Some(d), false) => {
+                    let forbidden = library::Forbidden {
+                        doc_roots: files.roots.clone(),
+                        project_root: files.project_root.clone(),
+                        dav_writable: files.dav_writable.clone(),
+                        protected: protected_dirs(&elager_ini.path, ini_path.as_deref(), &db.display_url),
+                    };
+                    match library::check_location(d, &forbidden) {
+                        Err(e) => tracing::error!("{e} – Git-Ablage der Bibliothek ausgeschaltet"),
+                        Ok(()) => match library::setup(d).await {
+                            Ok(lib) => {
+                                tracing::info!("Bibliothek: {} unter /git/library.git (Repository {})", lib.checkout.display(), lib.bare.display());
+                                library::set_checkout_dir(&lib.checkout);
+                                files.library = Some(lib);
+                            }
+                            Err(e) => tracing::error!("Bibliothek {} nicht eingerichtet: {e:#}", d.display()),
+                        },
+                    }
+                }
+                (Some(d), true) => tracing::info!("Bibliothek {}: Git-Ablage nur im Serverbetrieb (Netzwerk oder hinter Proxy)", d.display()),
+                (None, _) => {}
+            }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
             let users = login.login_enabled(&db).await;
             if !loopback_only && token.is_none() && users {
@@ -890,6 +942,9 @@ fn serve_passthrough(cli: &Cli) -> (Vec<std::ffi::OsString>, Vec<(&'static str, 
     }
     for d in &cli.dav_writable {
         opt("--dav-writable", abs(d));
+    }
+    if let Some(d) = &cli.library {
+        opt("--library", abs(d));
     }
     if let Some(b) = cli.bind {
         opt("--bind", b.to_string().into());

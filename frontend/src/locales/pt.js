@@ -1220,6 +1220,8 @@ export default {
   'projectzip.new_hint': "Enviada e descompactada logo após a criação do projeto.",
   'ini.elager.Dateien.DavSchreibbar': "WebDAV: pastas graváveis",
   'ini.elager.Dateien.DavSchreibbar.hint': "Pastas dentro das pastas compartilhadas que podem ser gravadas via WebDAV (/dav/), p. ex. a pasta de projetos. Sem nenhuma, o WebDAV é somente leitura.",
+  'ini.elager.Dateien.Library': "Bibliotecas (Git)",
+  'ini.elager.Dateien.Library.hint': "Pasta das suas próprias bibliotecas do KiCad (símbolos, footprints, modelos 3D). No modo servidor, o ElageR a mantém como cópia de trabalho Git de <pasta>.git e serve o repositório em /git/library.git; no KiCad como ELAGER_LIB. Reiniciar o ElageR após alterar.",
   'ini.elager.KiCad.Server': "Links do KiCad: servidores permitidos",
   'ini.elager.KiCad.Server.hint': "Para o assistente de links da estação de trabalho (elager open-url): servidores cujo botão “Abrir no KiCad” pode iniciar o KiCad aqui, p. ex. elager.example.org ou elager.example.org:8443, vários separados por ;. Vazio: nenhum servidor.",
   'upload.button': "Enviar",

@@ -265,6 +265,20 @@ asigna el marcador del directorio de proyectos de EleLa cuando el directorio
 de proyectos no está establecido en EleLa.
 Línea de órdenes:
 .BR \-\-path\-map .
+.TP
+.BR Library " (carpeta; por defecto: vacío)"
+Carpeta de las bibliotecas propias de KiCad.
+En modo servidor, copia de trabajo Git de
+.IB carpeta .git
+a su lado, servida en
+.B /git/library.git
+(inicio de sesión como WebDAV; push con el derecho
+.BR projekte );
+en KiCad como
+.BR ${ELAGER_LIB} .
+Las bibliotecas estándar vienen del paquete de KiCad.
+Línea de órdenes:
+.BR \-\-library .
 .SS [KiCad]
 .TP
 .BR Server " (lista de nombres de host; por defecto: vacía)"

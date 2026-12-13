@@ -137,8 +137,9 @@ fn newest_config(root: &Path) -> Option<(PathBuf, u32)> {
 }
 
 /// Install defaults for KiCad's library variables (used when neither the
-/// environment nor kicad_common.json set them).
-fn default_vars(major: u32) -> Vec<(String, String)> {
+/// environment nor kicad_common.json set them), and `ELAGER_LIB` for the users'
+/// own libraries when this server keeps them ([`crate::library`]).
+fn default_vars(major: u32, elager_lib: Option<&Path>) -> Vec<(String, String)> {
     let share = if cfg!(windows) {
         format!("C:\\Program Files\\KiCad\\{major}.0\\share\\kicad")
     } else if cfg!(target_os = "macos") {
@@ -147,10 +148,14 @@ fn default_vars(major: u32) -> Vec<(String, String)> {
         "/usr/share/kicad".to_string()
     };
     let sep = if cfg!(windows) { "\\" } else { "/" };
-    [("SYMBOL_DIR", "symbols"), ("FOOTPRINT_DIR", "footprints"), ("3DMODEL_DIR", "3dmodels")]
+    let mut out: Vec<(String, String)> = [("SYMBOL_DIR", "symbols"), ("FOOTPRINT_DIR", "footprints"), ("3DMODEL_DIR", "3dmodels")]
         .iter()
         .map(|(k, d)| (format!("KICAD{major}_{k}"), format!("{share}{sep}{d}")))
-        .collect()
+        .collect();
+    if let Some(lib) = elager_lib {
+        out.push(("ELAGER_LIB".into(), lib.display().to_string()));
+    }
+    out
 }
 
 /// Reads `(lib (name …) (type …) (uri …))` entries; nested tables (type "Table") are followed.
@@ -206,7 +211,7 @@ pub fn expand(s: &str, vars: &HashMap<String, String>) -> Option<String> {
 impl KicadLibs {
     pub fn load() -> KicadLibs {
         let Some((dir, major)) = config_root().as_deref().and_then(newest_config) else { return KicadLibs::default() };
-        let mut vars: HashMap<String, String> = default_vars(major).into_iter().collect();
+        let mut vars: HashMap<String, String> = default_vars(major, crate::library::checkout_dir()).into_iter().collect();
         if let Ok(text) = std::fs::read_to_string(dir.join("kicad_common.json")) {
             if let Ok(j) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(m) = j.pointer("/environment/vars").and_then(|v| v.as_object()) {
@@ -220,7 +225,7 @@ impl KicadLibs {
         }
         // the process environment overrides KiCad's settings, as in KiCad
         for (k, v) in std::env::vars() {
-            if k.starts_with("KICAD") && !v.is_empty() {
+            if (k.starts_with("KICAD") || k == "ELAGER_LIB") && !v.is_empty() {
                 vars.insert(k, v);
             }
         }
@@ -453,6 +458,16 @@ pub async fn part_cad(db: &Db, fa: &FileAccess, id: i64, resolve: bool) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elager_lib_in_default_vars() {
+        let v: HashMap<String, String> = default_vars(10, Some(Path::new("/var/lib/elager/library"))).into_iter().collect();
+        assert_eq!(v.get("ELAGER_LIB").map(String::as_str), Some("/var/lib/elager/library"));
+        assert!(v.contains_key("KICAD10_3DMODEL_DIR"));
+        assert_eq!(expand("${ELAGER_LIB}/3d/X.step", &v).as_deref(), Some("/var/lib/elager/library/3d/X.step"));
+        // without a library on this server the variable is not there
+        assert!(!default_vars(10, None).iter().any(|(k, _)| k == "ELAGER_LIB"));
+    }
 
     #[test]
     fn expands_variables() {

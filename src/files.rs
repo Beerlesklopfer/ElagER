@@ -38,6 +38,9 @@ pub struct FileAccess {
     /// Canonical folders WebDAV may write below (`[Dateien] DavSchreibbar`); without
     /// any, WebDAV is read-only.
     pub dav_writable: Vec<PathBuf>,
+    /// The users' own KiCad libraries under git (server mode, `[Dateien] Library`):
+    /// served at `/git/library.git`, checkout is `${ELAGER_LIB}`.
+    pub library: Option<crate::library::Library>,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.

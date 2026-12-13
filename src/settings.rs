@@ -450,6 +450,7 @@ pub const ELAGER: &[Param] = &[
     pe("Dateien", "Handbuch", DIR, ""),
     pe("Dateien", "ProjektRoot", DIR, ""),
     pe("Dateien", "DavSchreibbar", Kind::Dirs, ""),
+    pe("Dateien", "Library", DIR, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
     pe("KiCad", "Server", TEXT, ""),
     pe("Mouser", "ApiKey", SECRET, ""),

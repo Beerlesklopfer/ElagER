@@ -1220,6 +1220,8 @@ export default {
   'projectzip.new_hint': "Se sube y descomprime justo después de crear el proyecto.",
   'ini.elager.Dateien.DavSchreibbar': "WebDAV: carpetas con escritura",
   'ini.elager.Dateien.DavSchreibbar.hint': "Carpetas dentro de las carpetas compartidas que pueden escribirse por WebDAV (/dav/), p. ej. la carpeta de proyectos. Sin ninguna, WebDAV es de solo lectura.",
+  'ini.elager.Dateien.Library': "Bibliotecas (Git)",
+  'ini.elager.Dateien.Library.hint': "Carpeta de sus propias bibliotecas de KiCad (símbolos, huellas, modelos 3D). En modo servidor, ElageR la mantiene como copia de trabajo Git de <carpeta>.git y sirve el repositorio en /git/library.git; en KiCad como ELAGER_LIB. Reiniciar ElageR tras cambiarla.",
   'ini.elager.KiCad.Server': "Enlaces de KiCad: servidores permitidos",
   'ini.elager.KiCad.Server.hint': "Para el asistente de enlaces del puesto de trabajo (elager open-url): servidores cuyo botón «Abrir en KiCad» puede iniciar KiCad aquí, p. ej. elager.example.org o elager.example.org:8443, varios separados por ;. Vacío: ningún servidor.",
   'upload.button': "Subir",

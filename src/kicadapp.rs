@@ -309,6 +309,10 @@ pub async fn board_glb(pcb: &Path) -> anyhow::Result<Board3d> {
             .arg(pcb)
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        // the users' own libraries: models written as ${ELAGER_LIB}/… resolve on the server
+        if let Some(lib) = crate::library::checkout_dir().filter(|_| std::env::var_os("ELAGER_LIB").is_none()) {
+            cmd.env("ELAGER_LIB", lib);
+        }
         let out = match tokio::time::timeout(std::time::Duration::from_secs(300), cmd.output()).await {
             Err(_) => {
                 err = "kicad-cli hat nach 5 Minuten nicht geantwortet".into();

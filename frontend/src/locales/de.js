@@ -1251,6 +1251,8 @@ export default {
   'projectzip.new_hint': "Wird gleich nach dem Anlegen hochgeladen und entpackt.",
   'ini.elager.Dateien.DavSchreibbar': "WebDAV: beschreibbare Ordner",
   'ini.elager.Dateien.DavSchreibbar.hint': "Ordner innerhalb der freigegebenen Ordner, die über WebDAV (/dav/) beschrieben werden dürfen, z. B. der Projekte-Ordner. Ohne Eintrag ist WebDAV nur lesbar.",
+  'ini.elager.Dateien.Library': "Bibliotheken (Git)",
+  'ini.elager.Dateien.Library.hint': "Ordner der eigenen KiCad-Bibliotheken (Symbole, Footprints, 3D-Modelle). Im Serverbetrieb führt ElageR ihn als Git-Arbeitskopie von <Ordner>.git und stellt das Repository unter /git/library.git bereit; in KiCad als ELAGER_LIB. Nach einer Änderung ElageR neu starten.",
   'ini.elager.KiCad.Server': "KiCad-Links: freigegebene Server",
   'ini.elager.KiCad.Server.hint': "Für den Link-Helfer auf dem Arbeitsplatz (elager open-url): Server, deren Knopf „In KiCad öffnen“ hier KiCad starten darf, z. B. elager.example.org oder elager.example.org:8443, mehrere mit ; getrennt. Leer: kein Server.",
   'upload.button': "Hochladen",

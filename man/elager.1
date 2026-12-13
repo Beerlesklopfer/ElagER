@@ -371,6 +371,23 @@ anyone else are refused with 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-library " folder"
+Folder of the users' own KiCad libraries (symbols, footprints, 3D models).
+Server mode only (on the network or with
+.BR \-\-behind\-proxy ):
+ElageR keeps it as a git checkout of
+.IB folder .git
+next to it (created on start; existing files become the first commit) and
+serves the repository at
+.B /git/library.git
+(read: any login, push: right
+.BR projekte ;
+fast-forward only, no branch deletion).
+After every push the checkout is updated; kicad\-cli finds it as
+.BR ${ELAGER_LIB} .
+ElageR.ini:
+.BR "[Dateien] Library" .
+.TP
 .BR \-m ", " \-\-mcp
 MCP on stdin/stdout, the same as the
 .B mcp
