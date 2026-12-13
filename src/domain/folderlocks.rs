@@ -4,7 +4,16 @@
 //! Locks of project folders against concurrent editing (`elager_ordnersperre`).
 //!
 //! - A lock covers one project folder: the top-level folder below a folder of
-//!   `[Dateien] DavSchreibbar` (`--dav-writable`), with everything inside it.
+//!   `[Dateien] DavSchreibbar` (`--dav-writable`) or below `[Dateien] ProjektRoot`,
+//!   with everything inside it.
+//! - A client (`elager-cli`, "open in KiCad" on a workstation) takes it through
+//!   `/api/folder-lock?project=<id>` with its workstation name (and a client id);
+//!   then only that workstation may push into the project's repository
+//!   ([`crate::projectgit`]). The client refreshes it while KiCad runs and releases
+//!   it after the last push; a release naming another workstation is refused
+//!   unless forced. Workstation, client id and refresh time are kept in the
+//!   columns `Arbeitsplatz`, `Client_ID`, `Erneuert` (extension v17); without them
+//!   (older database opened read-only) locks work as before, without workstation.
 //! - KiCad takes it: a user who creates a KiCad lock file `~<file>.lck` (e.g.
 //!   `~Board.kicad_pro.lck`, `~Board.kicad_sch.lck`, `~Board.kicad_pcb.lck`) in a
 //!   project folder over WebDAV locks the folder; a mounted share (gvfs, rclone,
@@ -39,11 +48,11 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 }
 
 /// The lockable folders that contain the canonical path `real` (or are it): for
-/// every `DavSchreibbar` folder strictly above it, the folder directly below that
-/// one on the way to `real`. The most specific comes first; empty outside the
-/// writable folders and for a writable folder itself.
+/// every `DavSchreibbar` folder (and the `ProjektRoot`) strictly above it, the
+/// folder directly below that one on the way to `real`. The most specific comes
+/// first; empty outside these folders and for one of them itself.
 pub fn keys(fa: &FileAccess, real: &Path) -> Vec<PathBuf> {
-    let mut ws: Vec<&PathBuf> = fa.dav_writable.iter().filter(|w| real.starts_with(w) && real != w.as_path()).collect();
+    let mut ws: Vec<&PathBuf> = fa.dav_writable.iter().chain(fa.project_root.iter()).filter(|w| real.starts_with(w) && real != w.as_path()).collect();
     ws.sort_by_key(|w| std::cmp::Reverse(w.components().count()));
     let mut out: Vec<PathBuf> = Vec::new();
     for w in ws {
@@ -87,7 +96,7 @@ pub fn lock_files(fa: &FileAccess, folder: &Path) -> Option<Vec<PathBuf>> {
             }
             let name = e.file_name().to_string_lossy().into_owned();
             let t = e.file_type().ok()?;
-            if t.is_dir() && !name.starts_with('.') && !fa.dav_writable.contains(&e.path()) {
+            if t.is_dir() && !name.starts_with('.') && !fa.dav_writable.contains(&e.path()) && fa.project_root.as_ref() != Some(&e.path()) {
                 todo.push(e.path());
             } else if t.is_file() && is_lock_file(&name) {
                 out.push(e.path());
@@ -148,6 +157,12 @@ pub struct FolderLock {
     pub since: String,
     /// Project whose folder it is (found when the lock was taken).
     pub project_id: Option<i64>,
+    /// Workstation the lock was taken from by a client (None: KiCad over WebDAV, the GUI).
+    pub workstation: Option<String>,
+    /// Client instance that took it (free text of the client, e.g. a UUID).
+    pub client_id: Option<String>,
+    /// Last refresh by the client (local time, `YYYY-MM-DD HH:MM:SS`).
+    pub refreshed: Option<String>,
 }
 
 impl FolderLock {
@@ -163,12 +178,29 @@ impl FolderLock {
             .unwrap_or_else(|_| self.since.clone())
     }
 
+    /// Whether the lock belongs to workstation `ws` (case-insensitive), or to none.
+    pub fn on_workstation(&self, ws: Option<&str>) -> bool {
+        match (&self.workstation, ws.map(str::trim).filter(|w| !w.is_empty())) {
+            (None, _) => true,
+            (Some(own), Some(w)) => own.to_lowercase() == w.to_lowercase(),
+            (Some(_), None) => false,
+        }
+    }
+
+    /// The holder, with the workstation when there is one ("Anna (Arbeitsplatz PC-3)").
+    pub fn holder_shown(&self) -> String {
+        match &self.workstation {
+            Some(w) => format!("{} (Arbeitsplatz {w})", self.user),
+            None => self.user.clone(),
+        }
+    }
+
     /// Why a write is refused, naming the holder.
     pub fn message(&self) -> String {
         format!(
             "Der Projektordner „{}“ ist gesperrt von {} seit {} – Änderungen sind erst möglich, wenn {} die Sperre freigibt (oder ein Administrator sie aufhebt)",
             self.name,
-            self.user,
+            self.holder_shown(),
             self.since_shown(),
             self.user
         )
@@ -190,14 +222,34 @@ fn folder_text(p: &Path) -> String {
 }
 
 const COLUMNS: &str = "ID, Ordner, Benutzer, Benutzer_ID, Seit, Projekt_ID";
+/// With the client columns of v17.
+const COLUMNS_V17: &str = "ID, Ordner, Benutzer, Benutzer_ID, Seit, Projekt_ID, Arbeitsplatz, Client_ID, Erneuert";
+
+/// Whether the table has the client columns (extension v17).
+fn has_client_columns(schema: &crate::db::Schema) -> bool {
+    ["arbeitsplatz", "client_id", "erneuert"].iter().all(|c| schema.has_col(TABLE, c))
+}
+
+async fn columns(db: &Db) -> &'static str {
+    if has_client_columns(&*db.schema().await) {
+        COLUMNS_V17
+    } else {
+        COLUMNS
+    }
+}
+
+fn stamp(r: &crate::db::Row, col: &str) -> Option<String> {
+    match r.get(col) {
+        Some(Value::DateTime(d)) => Some(d.format("%Y-%m-%d %H:%M:%S").to_string()),
+        Some(Value::Null) | Some(Value::NullOf(_)) | None => None,
+        Some(v) => v.to_text().map(|s| s.chars().take(19).collect::<String>().replace('T', " ")),
+    }
+}
 
 fn from_row(fa: &FileAccess, r: &crate::db::Row) -> FolderLock {
     let folder = PathBuf::from(r.text("ordner").unwrap_or_default());
-    let since = match r.get("seit") {
-        Some(Value::DateTime(d)) => d.format("%Y-%m-%d %H:%M:%S").to_string(),
-        Some(v) => v.to_text().map(|s| s.chars().take(19).collect::<String>().replace('T', " ")).unwrap_or_default(),
-        None => String::new(),
-    };
+    let since = stamp(r, "seit").unwrap_or_default();
+    let opt = |c: &str| r.text(c).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     FolderLock {
         id: r.int("id").unwrap_or(0),
         name: folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -207,6 +259,9 @@ fn from_row(fa: &FileAccess, r: &crate::db::Row) -> FolderLock {
         user_id: r.int("benutzer_id"),
         since,
         project_id: r.int("projekt_id"),
+        workstation: opt("arbeitsplatz"),
+        client_id: opt("client_id"),
+        refreshed: stamp(r, "erneuert"),
     }
 }
 
@@ -217,7 +272,8 @@ pub async fn find(db: &Db, fa: &FileAccess, folders: &[PathBuf]) -> Result<Optio
     }
     let marks = vec!["?"; folders.len()].join(", ");
     let params: Vec<Value> = folders.iter().map(|f| Value::Text(hash(f))).collect();
-    let rows = db.query(&format!("SELECT {COLUMNS} FROM {TABLE} WHERE Ordner_Hash IN ({marks}) ORDER BY ID"), &params).await?;
+    let cols = columns(db).await;
+    let rows = db.query(&format!("SELECT {cols} FROM {TABLE} WHERE Ordner_Hash IN ({marks}) ORDER BY ID"), &params).await?;
     // in the order asked (the most specific folder first)
     let locks: Vec<FolderLock> = rows.iter().map(|r| from_row(fa, r)).collect();
     Ok(folders.iter().find_map(|f| locks.iter().find(|l| &l.folder == f).cloned()).or_else(|| locks.into_iter().next()))
@@ -228,7 +284,8 @@ pub async fn list(db: &Db, fa: &FileAccess) -> Result<Vec<FolderLock>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    let rows = db.query(&format!("SELECT {COLUMNS} FROM {TABLE} ORDER BY Seit, ID"), &[]).await?;
+    let cols = columns(db).await;
+    let rows = db.query(&format!("SELECT {cols} FROM {TABLE} ORDER BY Seit, ID"), &[]).await?;
     Ok(rows.iter().map(|r| from_row(fa, r)).collect())
 }
 
@@ -284,9 +341,56 @@ pub async fn project_of(db: &Db, fa: &FileAccess, folder: &Path) -> Result<Optio
     Ok(found)
 }
 
+/// Who takes a lock: the ElageR user, and for a client its workstation and id.
+#[derive(Debug, Clone, Default)]
+pub struct Claim {
+    pub user: String,
+    pub user_id: Option<i64>,
+    /// Workstation name (elager-cli); None for KiCad lock files and the GUI.
+    pub workstation: Option<String>,
+    /// Client instance (free text, e.g. a UUID).
+    pub client_id: Option<String>,
+}
+
+impl Claim {
+    pub fn user(user: &str, user_id: Option<i64>) -> Claim {
+        Claim { user: user.to_string(), user_id, ..Default::default() }
+    }
+}
+
+/// Longest workstation name and client id kept (column widths).
+const WORKSTATION_MAX: usize = 100;
+const CLIENT_ID_MAX: usize = 64;
+
+/// Checks and trims workstation name and client id (printable, no control characters).
+pub fn clean_claim(mut c: Claim) -> Result<Claim> {
+    fn field(v: Option<String>, max: usize, what: &str) -> Result<Option<String>> {
+        let Some(v) = v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else { return Ok(None) };
+        if v.chars().count() > max || v.chars().any(char::is_control) {
+            return Err(super::invalid(format!("{what}: höchstens {max} Zeichen, keine Steuerzeichen")));
+        }
+        Ok(Some(v))
+    }
+    c.workstation = field(c.workstation, WORKSTATION_MAX, "Arbeitsplatz")?;
+    c.client_id = field(c.client_id, CLIENT_ID_MAX, "Client-Kennung")?;
+    Ok(c)
+}
+
 /// Locks `folder` (a [`key`]) for `user`. Returns the lock and whether it is new;
 /// a lock the user already holds is kept as it is.
 pub async fn acquire(db: &Db, fa: &FileAccess, folder: &Path, user: &str, user_id: Option<i64>) -> Result<(FolderLock, bool)> {
+    acquire_claim(db, fa, folder, &Claim::user(user, user_id)).await
+}
+
+/// Locks `folder` (a [`key`]) for a claim. Returns the lock and whether it is new.
+///
+/// - free: taken, with workstation and client id when given;
+/// - held by the same user without workstation (KiCad over WebDAV, the GUI): a
+///   claim with workstation takes it over for that workstation;
+/// - held by the same user on the same workstation (or a claim without one):
+///   kept, a client claim refreshes it;
+/// - held by someone else, or by the same user on another workstation: 423 with the holder.
+pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Claim) -> Result<(FolderLock, bool)> {
     if !available(&*db.schema().await) {
         return Err(conflict(format!(
             "Sperren von Projektordnern sind nicht verfügbar: die Tabelle {TABLE} fehlt (ElageR-Erweiterung v{MIN_DDL_VERSION} nicht installiert)"
@@ -295,9 +399,35 @@ pub async fn acquire(db: &Db, fa: &FileAccess, folder: &Path, user: &str, user_i
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet – es lässt sich nichts sperren"));
     }
+    let client_cols = has_client_columns(&*db.schema().await);
+    if claim.workstation.is_some() && !client_cols {
+        return Err(conflict(format!(
+            "Sperren mit Arbeitsplatz brauchen die ElageR-Erweiterung v17 (Spalte Arbeitsplatz in {TABLE}) – ElageR einmal mit beschreibbarer Datenbank starten"
+        )));
+    }
+    let user = claim.user.as_str();
     let folders = [folder.to_path_buf()];
+    let held = |l: FolderLock| async move {
+        if !l.held_by(user) {
+            return Err(locked_error(&l));
+        }
+        match (&l.workstation, &claim.workstation) {
+            // a claim without workstation (KiCad lock file, GUI): the user's lock is enough
+            (_, None) => Ok((l, false)),
+            (Some(_), Some(w)) if !l.on_workstation(Some(w)) => Err(locked_error(&l)),
+            // the same workstation refreshes; a lock without workstation is taken over
+            _ => Ok((touch(db, fa, &l, claim).await?, false)),
+        }
+    };
+    // a lock on a folder around this one (nested DavSchreibbar/ProjektRoot) held by someone else
+    let around: Vec<PathBuf> = keys(fa, folder).into_iter().filter(|k| k != folder).collect();
+    if let Some(l) = find(db, fa, &around).await? {
+        if !l.held_by(user) {
+            return Err(locked_error(&l));
+        }
+    }
     if let Some(l) = find(db, fa, &folders).await? {
-        return if l.held_by(user) { Ok((l, false)) } else { Err(locked_error(&l)) };
+        return held(l).await;
     }
     let project = project_of(db, fa, folder).await.unwrap_or_else(|e| {
         tracing::warn!("Ordnersperre: Projekt zu {} nicht ermittelbar: {e:#}", folder.display());
@@ -305,35 +435,76 @@ pub async fn acquire(db: &Db, fa: &FileAccess, folder: &Path, user: &str, user_i
     });
     let now = crate::db::value::now();
     let name: String = user.trim().chars().take(50).collect();
+    let null_int = || Value::NullOf(crate::db::ColKind::Int);
+    let opt_text = |v: &Option<String>| v.clone().map(Value::Text).unwrap_or(Value::NullOf(crate::db::ColKind::Text));
+    let mut params = vec![
+        Value::DateTime(now),
+        Value::Text(folder_text(folder)),
+        Value::Text(hash(folder)),
+        Value::Text(name.clone()),
+        claim.user_id.map(Value::Int).unwrap_or_else(null_int),
+        Value::DateTime(now),
+        project.map(Value::Int).unwrap_or_else(null_int),
+    ];
+    let sql = if client_cols {
+        params.push(opt_text(&claim.workstation));
+        params.push(opt_text(&claim.client_id));
+        params.push(if claim.workstation.is_some() { Value::DateTime(now) } else { Value::NullOf(crate::db::ColKind::DateTime) });
+        format!("INSERT INTO {TABLE} (AendDatum, Ordner, Ordner_Hash, Benutzer, Benutzer_ID, Seit, Projekt_ID, Arbeitsplatz, Client_ID, Erneuert) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    } else {
+        format!("INSERT INTO {TABLE} (AendDatum, Ordner, Ordner_Hash, Benutzer, Benutzer_ID, Seit, Projekt_ID) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    };
     let mut tx = db.begin(&name).await?;
-    let ins = tx
-        .execute(
-            &format!("INSERT INTO {TABLE} (AendDatum, Ordner, Ordner_Hash, Benutzer, Benutzer_ID, Seit, Projekt_ID) VALUES (?, ?, ?, ?, ?, ?, ?)"),
-            &[
-                Value::DateTime(now),
-                Value::Text(folder_text(folder)),
-                Value::Text(hash(folder)),
-                Value::Text(name.clone()),
-                user_id.map(Value::Int).unwrap_or(Value::NullOf(crate::db::ColKind::Int)),
-                Value::DateTime(now),
-                project.map(Value::Int).unwrap_or(Value::NullOf(crate::db::ColKind::Int)),
-            ],
-        )
-        .await;
+    let ins = tx.execute(&sql, &params).await;
     match ins {
         Ok(_) => tx.commit().await?,
         Err(e) => {
             drop(tx);
             // taken at the same moment by another request: whoever won holds it
             if let Some(l) = find(db, fa, &folders).await? {
-                return if l.held_by(user) { Ok((l, false)) } else { Err(locked_error(&l)) };
+                return held(l).await;
             }
             return Err(e);
         }
     }
     let l = find(db, fa, &folders).await?.ok_or_else(|| anyhow::anyhow!("Sperre nach dem Anlegen nicht gefunden"))?;
-    tracing::info!("Projektordner {} gesperrt von {}", folder.display(), l.user);
+    tracing::info!("Projektordner {} gesperrt von {}", folder.display(), l.holder_shown());
     Ok((l, true))
+}
+
+/// Sets workstation (if the lock has none yet), client id and refresh time of
+/// lock `l` from a client claim; returns the lock as it is now.
+async fn touch(db: &Db, fa: &FileAccess, l: &FolderLock, claim: &Claim) -> Result<FolderLock> {
+    if !has_client_columns(&*db.schema().await) || claim.workstation.is_none() {
+        return Ok(l.clone());
+    }
+    let now = crate::db::value::now();
+    let ws = l.workstation.clone().or_else(|| claim.workstation.clone());
+    let client = claim.client_id.clone().or_else(|| l.client_id.clone());
+    let text = |v: Option<String>| v.map(Value::Text).unwrap_or(Value::NullOf(crate::db::ColKind::Text));
+    let mut tx = db.begin(&claim.user).await?;
+    tx.execute(
+        &format!("UPDATE {TABLE} SET AendDatum = ?, Arbeitsplatz = ?, Client_ID = ?, Erneuert = ? WHERE ID = ?"),
+        &[Value::DateTime(now), text(ws), text(client), Value::DateTime(now), Value::Int(l.id)],
+    )
+    .await?;
+    tx.commit().await?;
+    if l.workstation.is_none() {
+        tracing::info!("Sperre des Projektordners {} von {} jetzt für Arbeitsplatz {}", l.folder.display(), l.user, claim.workstation.as_deref().unwrap_or(""));
+    }
+    find(db, fa, std::slice::from_ref(&l.folder)).await?.ok_or_else(|| super::not_found("Die Sperre gibt es nicht mehr"))
+}
+
+/// Refreshes the lock on `folder` for a client: it must exist and be held by the
+/// claim's user (on its workstation, when the lock has one).
+pub async fn refresh(db: &Db, fa: &FileAccess, folder: &Path, claim: &Claim) -> Result<FolderLock> {
+    let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? else {
+        return Err(conflict("Der Projektordner ist nicht gesperrt – erst sperren (POST)"));
+    };
+    if !l.held_by(&claim.user) || !l.on_workstation(claim.workstation.as_deref()) {
+        return Err(locked_error(&l));
+    }
+    touch(db, fa, &l, claim).await
 }
 
 /// Who releases a lock.
@@ -345,7 +516,9 @@ pub enum Releaser {
     User(String),
 }
 
-/// Releases the lock on `folder`. Ok(None): there was none. `clean`: also remove
+/// Releases the lock on `folder`. Ok(None): there was none. With `clean` it
+/// takes the folder's [`guard`] (no push, tag or lock file in between); without,
+/// the caller holds it already (WebDAV). `clean`: also remove
 /// the KiCad lock files left in it, so that the next KiCad does not report the
 /// folder as open (a release in ElageR after a crashed or forgotten KiCad).
 pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, clean: bool) -> Result<Option<FolderLock>> {
@@ -395,16 +568,58 @@ pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, cle
     Ok(Some(l))
 }
 
-/// The lock on the folder of project `id` (its `Handbuch`), if any.
-pub async fn of_project(db: &Db, fa: &FileAccess, id: i64) -> Result<Option<FolderLock>> {
-    if !available(&*db.schema().await) || fa.dav_writable.is_empty() {
-        return Ok(None);
+/// [`release`] by a client: a lock taken on another workstation than
+/// `workstation` stays (a client that ends late must not release the lock its
+/// user took meanwhile elsewhere), unless `force`.
+pub async fn release_from(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, workstation: Option<&str>, force: bool) -> Result<Option<FolderLock>> {
+    if !force && workstation.is_some_and(|w| !w.trim().is_empty()) {
+        if let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? {
+            if l.workstation.is_some() && !l.on_workstation(workstation) {
+                return Err(conflict(format!(
+                    "Die Sperre des Projektordners „{}“ gehört zu {} – nicht aufgehoben (erzwingen mit force=1)",
+                    l.name,
+                    l.holder_shown()
+                )));
+            }
+        }
     }
-    let Some(p) = crate::db::crud::get(db, "projekt", id).await? else { return Ok(None) };
-    let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else { return Ok(None) };
+    release(db, fa, folder, by, true).await
+}
+
+/// The lockable folders of project `id`'s folder (its `Handbuch`), most specific first.
+async fn project_keys(db: &Db, fa: &FileAccess, id: i64) -> Result<Vec<PathBuf>> {
+    let Some(p) = crate::db::crud::get(db, "projekt", id).await? else { return Ok(Vec::new()) };
+    let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else { return Ok(Vec::new()) };
     let ph = super::projects::placeholders(db).await?;
     let fa2 = fa.clone();
-    let keys = tokio::task::spawn_blocking(move || fa2.resolve(&raw, &ph).map(|real| keys(&fa2, &real)).unwrap_or_default()).await?;
+    Ok(tokio::task::spawn_blocking(move || fa2.resolve(&raw, &ph).map(|real| keys(&fa2, &real)).unwrap_or_default()).await?)
+}
+
+/// The folder a lock of project `id` covers: its project folder must itself be
+/// lockable (directly below `DavSchreibbar` or `ProjektRoot`).
+pub async fn project_key(db: &Db, fa: &FileAccess, id: i64) -> Result<PathBuf> {
+    let p = crate::db::crud::get(db, "projekt", id).await?.ok_or_else(|| super::not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else {
+        return Err(conflict(format!("Projekt #{id} hat keinen Projektordner")));
+    };
+    let ph = super::projects::placeholders(db).await?;
+    let fa2 = fa.clone();
+    let found = tokio::task::spawn_blocking(move || fa2.resolve(&raw, &ph).map(|real| (key(&fa2, &real), real))).await?;
+    match found {
+        None => Err(super::not_found(format!("Der Projektordner von Projekt #{id} ist nicht erreichbar (nicht freigegeben oder nicht vorhanden)"))),
+        Some((Some(k), real)) if k == real => Ok(k),
+        Some(_) => Err(conflict(format!(
+            "Der Projektordner von Projekt #{id} lässt sich nicht sperren: nur Ordner direkt unter [Dateien] ProjektRoot oder DavSchreibbar"
+        ))),
+    }
+}
+
+/// The lock on the folder of project `id` (its `Handbuch`), if any.
+pub async fn of_project(db: &Db, fa: &FileAccess, id: i64) -> Result<Option<FolderLock>> {
+    if !available(&*db.schema().await) || (fa.dav_writable.is_empty() && fa.project_root.is_none()) {
+        return Ok(None);
+    }
+    let keys = project_keys(db, fa, id).await?;
     find(db, fa, &keys).await
 }
 

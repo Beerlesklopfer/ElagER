@@ -388,9 +388,11 @@
   const mayUnlock = $derived(!!folderLock && (can('benutzer') || (loginName() ?? '').toLowerCase() === folderLock.user.toLowerCase()));
   async function releaseLock() {
     const l = folderLock;
-    if (!l?.path) return;
+    if (!l) return;
     if (!(await ask({ title: t('projects.lock_release'), text: t('projects.lock_release_q', { user: l.user, name: l.name }), ok: t('projects.lock_release'), danger: true }))) return;
-    try { await api.del(`/folder-lock${qs({ path: l.path })}`); toast(t('projects.lock_released')); loadDetail(); } catch (e) { fail(e); }
+    // by WebDAV path, or by project when the folder is not reachable over WebDAV (ProjektRoot only)
+    const where = l.path ? { path: l.path } : { project: sel };
+    try { await api.del(`/folder-lock${qs(where)}`); toast(t('projects.lock_released')); loadDetail(); } catch (e) { fail(e); }
   }
   const count = (k) => (k === 'bom' ? d?.positionen.length : k === 'docs' ? d?.dokumente.length : k === 'pictures' ? fotos.length : 0);
   const short = $derived(avail ? avail.lines.filter((l) => l.missing > 0).length : 0);
@@ -454,8 +456,8 @@
           {#if d.frozen}<p class="frozen small">{t('revisions.frozen', { v: d.frozen.label })}</p>{/if}
           {#if folderLock}
             <p class="frozen small folderlock" title={folderLock.path ?? ''}>
-              🔒 {t('projects.locked_by', { user: folderLock.user, since: dateTime(folderLock.since) })}
-              {#if mayUnlock && folderLock.path}<button class="btn small quiet" onclick={releaseLock}>{t('projects.lock_release')}</button>{/if}
+              🔒 {t('projects.locked_by', { user: folderLock.user, since: dateTime(folderLock.since) })}{#if folderLock.workstation} {t('projects.locked_at', { workstation: folderLock.workstation })}{/if}
+              {#if mayUnlock}<button class="btn small quiet" onclick={releaseLock}>{t('projects.lock_release')}</button>{/if}
             </p>
           {/if}
         </div>

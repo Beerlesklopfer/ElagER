@@ -359,6 +359,14 @@ Muss in einem
 .B \-\-doc\-root
 liegen und darf nicht versteckt sein, sonst bleibt das Hochladen
 ausgeschaltet (Warnung im Log).
+Im Serverbetrieb gibt es jeden Projektordner direkt darunter als Git-Repository unter
+.BI /git/projects/ id .git
+(Projekt-ID; Lesen: jede Anmeldung, Hochladen: Recht
+.B projekte
+und die Sperre des Projekts, nur Fast-Forward des ausgecheckten Zweigs; der
+Push wird von ElageR geprüft und erst dann in den Ordner übernommen; die
+Kopfzeile X\-ElageR\-Workstation gibt der Client selbst an und schützt nur vor
+Versehen).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP

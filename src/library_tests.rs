@@ -5,87 +5,12 @@
 //! (in-process server, ephemeral port) with the real `git` program.
 
 use super::*;
-use crate::api::AppState;
-use crate::auth::{hash_password, NewUser};
-use crate::domain::Actor;
 use base64::Engine;
-use std::sync::Arc;
 
-fn git_available() -> bool {
-    std::process::Command::new(crate::gitrepo::program()).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-/// The git client of a test: no user or system configuration, no credential
-/// helper, never a prompt.
-async fn git(home: &Path, dir: &Path, args: &[&str]) -> (bool, String) {
-    let o = tokio::process::Command::new(crate::gitrepo::program())
-        .arg("-C")
-        .arg(dir)
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "credential.helper=", "-c", "protocol.version=2"])
-        .args(args)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .unwrap();
-    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
-}
-
-fn state(db: crate::db::Db, files: crate::files::FileAccess) -> Shared {
-    Arc::new(AppState {
-        db,
-        // a network server: login decides, not "this computer"
-        loopback_only: false,
-        ini_path: None,
-        files,
-        default_user: "tester".into(),
-        ai_user: "KI-Test".into(),
-        ai_readonly: false,
-        token: None,
-        read_token: "lesekey".into(),
-        elager_ini: PathBuf::from("/nonexistent/ElageR.ini"),
-        settings_locked: None,
-        ui: Default::default(),
-        auth: Arc::new(crate::auth::Auth::new(false, false)),
-    })
-}
-
-/// Served like `main` does: with the peer address (loopback, so Basic is allowed over HTTP).
-async fn serve(st: Shared) -> std::net::SocketAddr {
-    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = tcp.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(tcp, crate::api::router(st).into_make_service_with_connect_info::<Peer>()).await });
-    addr
-}
-
-async fn add_user(db: &crate::db::Db, name: &str, role: &str) {
-    let h = hash_password("geheim123").unwrap();
-    crate::auth::create_user(db, &Actor::new("t"), &NewUser { name: name.into(), rolle: Some(serde_json::json!(role)), ..Default::default() }, h).await.unwrap();
-}
+use crate::githttp::testutil::{add_user, git, git_available, serve, state};
 
 async fn get(addr: std::net::SocketAddr, path: &str, auth: Option<&str>) -> (u16, axum::http::HeaderMap, String) {
-    use http_body_util::BodyExt;
-    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let (mut s, conn) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tcp)).await.unwrap();
-    tokio::spawn(conn);
-    let mut b = axum::http::Request::builder().method("GET").uri(path).header("host", addr.to_string());
-    if let Some(user) = auth {
-        b = b.header("authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:geheim123"))));
-    }
-    let r = s.send_request(b.body(http_body_util::Empty::<bytes::Bytes>::new()).unwrap()).await.unwrap();
-    let status = r.status().as_u16();
-    let headers = r.headers().clone();
-    let body = r.into_body().collect().await.unwrap().to_bytes();
-    (status, headers, String::from_utf8_lossy(&body).into_owned())
+    crate::githttp::testutil::request(addr, "GET", path, auth, &[]).await
 }
 
 struct Fixture {

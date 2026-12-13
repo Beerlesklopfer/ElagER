@@ -632,15 +632,15 @@ pub(crate) struct DavUser {
     pub(crate) write: bool,
     pub(crate) via: &'static str,
     /// ElageR user id (Basic, session)
-    id: Option<i64>,
+    pub(crate) id: Option<i64>,
     /// may release any folder lock: the right `benutzer`, the token, this computer
-    admin: bool,
+    pub(crate) admin: bool,
 }
 
 impl DavUser {
     /// The ElageR user writing, for folder locks: None for the token and this
     /// computer (no user), which never hold a lock.
-    fn writer(&self) -> Option<&str> {
+    pub(crate) fn writer(&self) -> Option<&str> {
         matches!(self.via, "basic" | "session").then_some(self.name.as_str())
     }
 }
@@ -1057,12 +1057,15 @@ async fn release_taken(st: &Shared, taken: &[PathBuf], holder: &str) {
 }
 
 /// After `holder` removed a KiCad lock file: releases their lock on each folder
-/// in `keys` that has no KiCad lock file left (KiCad closed the project).
+/// in `keys` that has no KiCad lock file left (KiCad closed the project); never
+/// a lock bound to a workstation (taken by a client, released by it).
 async fn release_without_lock_files(st: &Shared, keys: &[PathBuf], holder: &str) {
     use crate::domain::folderlocks as fl;
     for k in keys {
         match fl::find(&st.db, &st.files, std::slice::from_ref(k)).await {
-            Ok(Some(l)) if l.held_by(holder) => {}
+            // a lock a client took for a workstation (elager-cli) is not KiCad's over
+            // WebDAV: deleting a lock file does not end it
+            Ok(Some(l)) if l.held_by(holder) && l.workstation.is_none() => {}
             Ok(_) => continue,
             Err(e) => {
                 tracing::error!("Ordnersperre {} nicht lesbar: {e:#}", k.display());
@@ -1142,10 +1145,17 @@ fn lock_folder(fa: &crate::files::FileAccess, raw: &str) -> Result<PathBuf, (Sta
     }
 }
 
-/// `/api/folder-lock?path=/dav/<root>/<folder>/…`: the lock of the project folder
-/// the path lies in. GET shows it, POST takes it for the user (idempotent; 423 with
-/// the holder when someone else has it), DELETE releases it (the holder, an
+/// `/api/folder-lock?path=/dav/<root>/<folder>/…` or `?project=<id>`: the lock
+/// of a project folder (the one the path lies in, or the project's folder). GET
+/// shows it, POST takes it for the user (idempotent; 423 with the holder when
+/// someone else has it), PUT refreshes it, DELETE releases it (the holder, an
 /// administrator, the token or this computer).
+///
+/// A client (`elager-cli`) names its workstation (`workstation=` or the header
+/// `X-ElageR-Workstation`) and optionally itself (`client_id=`): the lock then
+/// belongs to that workstation; taking it from another workstation of the same
+/// user fails with 423, a release from another workstation with 409 unless
+/// `force=1` ([`crate::domain::folderlocks::acquire_claim`]).
 ///
 /// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElageR
 /// user (only over HTTPS or on this machine, with the login lockout), else the
@@ -1156,9 +1166,9 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
     use crate::domain::DomainError;
     let method = req.method().clone();
     let write = !matches!(method, Method::GET | Method::HEAD);
-    if !matches!(method, Method::GET | Method::HEAD | Method::POST | Method::DELETE) {
-        let mut r = json_error(StatusCode::METHOD_NOT_ALLOWED, "Erlaubt sind GET, POST und DELETE");
-        r.headers_mut().insert(header::ALLOW, HeaderValue::from_static("GET, HEAD, POST, DELETE"));
+    if !matches!(method, Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::DELETE) {
+        let mut r = json_error(StatusCode::METHOD_NOT_ALLOWED, "Erlaubt sind GET, POST, PUT und DELETE");
+        r.headers_mut().insert(header::ALLOW, HeaderValue::from_static("GET, HEAD, POST, PUT, DELETE"));
         return r;
     }
     if !crate::api::origin_allowed(req.headers(), st.loopback_only) {
@@ -1176,26 +1186,74 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
     if write && user.via == "session" && !req.headers().contains_key(header::ORIGIN) {
         return json_error(StatusCode::FORBIDDEN, "Änderung ohne passende Herkunft (Origin) abgelehnt");
     }
-    let raw = req.uri().query().and_then(|q| url::form_urlencoded::parse(q.as_bytes()).find(|(k, _)| k == "path").map(|(_, v)| v.into_owned()));
-    let Some(raw) = raw else {
-        return json_error(StatusCode::BAD_REQUEST, "Parameter path fehlt (Pfad des Projektordners unter /dav/)");
+    let params: Vec<(String, String)> =
+        req.uri().query().map(|q| url::form_urlencoded::parse(q.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect()).unwrap_or_default();
+    let param = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    let workstation = param("workstation")
+        .or_else(|| req.headers().get(crate::projectgit::WORKSTATION_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string))
+        .map(|w| w.trim().to_string())
+        .filter(|w| !w.is_empty());
+    let client_id = param("client_id");
+    let force = param("force").is_some_and(|v| matches!(v.as_str(), "1" | "true" | "ja"));
+    let project = match param("project") {
+        None => None,
+        Some(v) => match v.trim().parse::<i64>() {
+            Ok(id) if id > 0 => Some(id),
+            _ => return json_error(StatusCode::BAD_REQUEST, "Parameter project: Projekt-ID (Zahl) erwartet"),
+        },
     };
-    let fa = st.files.clone();
-    let folder = match tokio::task::spawn_blocking(move || lock_folder(&fa, &raw)).await {
-        Ok(Ok(f)) => f,
-        Ok(Err((status, msg))) => return json_error(status, msg),
-        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Prüfung fehlgeschlagen"),
+    let folder = match (project, param("path")) {
+        (Some(id), None) => match fl::project_key(&st.db, &st.files, id).await {
+            Ok(f) => f,
+            Err(e) => {
+                return match e.downcast_ref::<DomainError>() {
+                    Some(DomainError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
+                    Some(DomainError::Conflict(m)) => json_error(StatusCode::CONFLICT, m),
+                    _ => {
+                        tracing::error!("Ordnersperre von Projekt #{id}: {e:#}");
+                        json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler")
+                    }
+                }
+            }
+        },
+        (None, Some(raw)) => {
+            let fa = st.files.clone();
+            match tokio::task::spawn_blocking(move || lock_folder(&fa, &raw)).await {
+                Ok(Ok(f)) => f,
+                Ok(Err((status, msg))) => return json_error(status, msg),
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Prüfung fehlgeschlagen"),
+            }
+        }
+        (Some(_), Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Entweder path oder project angeben, nicht beides"),
+        (None, None) => return json_error(StatusCode::BAD_REQUEST, "Parameter path fehlt (Pfad des Projektordners unter /dav/, oder project=<Projekt-ID>)"),
     };
     let db_error = |e: anyhow::Error| match e.downcast_ref::<DomainError>() {
         Some(DomainError::Forbidden(m)) => json_error(StatusCode::FORBIDDEN, m),
         Some(DomainError::Conflict(m)) => json_error(StatusCode::CONFLICT, m),
+        Some(DomainError::Invalid(m)) => json_error(StatusCode::BAD_REQUEST, m),
+        Some(DomainError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
         _ => {
             tracing::error!("Ordnersperre {}: {e:#}", folder.display());
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler")
         }
     };
+    // 423 with the lock that is in the way
+    let locked = |e: anyhow::Error| {
+        let st = st.clone();
+        let folder = folder.clone();
+        async move {
+            match e.downcast_ref::<DomainError>() {
+                Some(DomainError::Locked(m)) => {
+                    let lock = fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await.ok().flatten();
+                    json_answer(StatusCode::LOCKED, serde_json::json!({ "error": m, "lock": lock }))
+                }
+                _ => db_error(e),
+            }
+        }
+    };
+    let git_url = project.filter(|_| crate::projectgit::active(&st.files)).map(crate::projectgit::url_path);
     match method {
-        Method::POST => {
+        Method::POST | Method::PUT => {
             let Some(holder) = user.writer() else {
                 return json_error(
                     StatusCode::FORBIDDEN,
@@ -1205,15 +1263,26 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             if !user.write {
                 return json_error(StatusCode::FORBIDDEN, &format!("Keine Berechtigung: zum Sperren fehlt das Recht „{}“", Right::Projekte.label()));
             }
-            match fl::acquire(&st.db, &st.files, &folder, holder, user.id).await {
-                Ok((l, new)) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true })),
-                Err(e) => match e.downcast_ref::<DomainError>() {
-                    Some(DomainError::Locked(m)) => {
-                        let lock = fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await.ok().flatten();
-                        json_answer(StatusCode::LOCKED, serde_json::json!({ "error": m, "lock": lock }))
-                    }
-                    _ => db_error(e),
-                },
+            let claim = match fl::clean_claim(fl::Claim { user: holder.to_string(), user_id: user.id, workstation, client_id }) {
+                Ok(c) => c,
+                Err(e) => return db_error(e),
+            };
+            if method == Method::PUT {
+                return match fl::refresh(&st.db, &st.files, &folder, &claim).await {
+                    Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "lock": l, "mine": true, "git_url": git_url })),
+                    Err(e) => locked(e).await,
+                };
+            }
+            match fl::acquire_claim(&st.db, &st.files, &folder, &claim).await {
+                Ok((l, new)) => {
+                    // the project's repository, created with the lock when there is none yet
+                    let repo_error = match project {
+                        Some(id) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
+                        None => None,
+                    };
+                    json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true, "git_url": git_url, "repo_error": repo_error }))
+                }
+                Err(e) => locked(e).await,
             }
         }
         Method::DELETE => {
@@ -1224,7 +1293,7 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             } else {
                 return json_error(StatusCode::FORBIDDEN, "Sperren aufheben nur mit Anmeldung");
             };
-            match fl::release(&st.db, &st.files, &folder, &by, true).await {
+            match fl::release_from(&st.db, &st.files, &folder, &by, workstation.as_deref(), force).await {
                 Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "released": l.is_some(), "lock": l })),
                 Err(e) => db_error(e),
             }
@@ -1244,6 +1313,8 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                         "mine": mine,
                         "may_release": may_release,
                         "user": user.writer(),
+                        "project_id": project,
+                        "git_url": git_url,
                     }),
                 )
             }

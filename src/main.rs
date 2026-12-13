@@ -14,6 +14,7 @@ mod dav;
 mod db;
 mod domain;
 mod files;
+mod githttp;
 mod gitrepo;
 mod httpc;
 mod instance;
@@ -21,6 +22,7 @@ mod kicadapp;
 mod library;
 mod linkhelper;
 mod mcp;
+mod projectgit;
 mod tls;
 mod uihub;
 mod settings;
@@ -588,6 +590,11 @@ async fn run(mut cli: Cli) -> Result<()> {
                 }
                 (Some(d), true) => tracing::info!("Bibliothek {}: Git-Ablage nur im Serverbetrieb (Netzwerk oder hinter Proxy)", d.display()),
                 (None, _) => {}
+            }
+            // project repositories: server mode only, below the project folder storage
+            if !loopback_only && files.project_root.is_some() {
+                files.project_git = true;
+                tracing::info!("Projekt-Repositories unter /git/projects/<Projekt-ID>.git (Projektordner unter {})", files.project_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
             }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
             let users = login.login_enabled(&db).await;

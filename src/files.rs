@@ -41,6 +41,9 @@ pub struct FileAccess {
     /// The users' own KiCad libraries under git (server mode, `[Dateien] Library`):
     /// served at `/git/library.git`, checkout is `${ELAGER_LIB}`.
     pub library: Option<crate::library::Library>,
+    /// Project folders below `project_root` are served as git repositories at
+    /// `/git/projects/<id>.git` (server mode only, [`crate::projectgit`]).
+    pub project_git: bool,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.

@@ -378,6 +378,11 @@ avance rapide uniquement, pas de suppression de branche).
 Après chaque push, la copie de travail est mise à jour\~; kicad\-cli la trouve
 comme
 .BR ${ELAGER_LIB} .
+Les dossiers de projet directement sous
+.B [Dateien] ProjektRoot
+sont servis de la même façon sous
+.BI /git/projects/ id .git
+(ID du projet\~; push uniquement avec le verrou du projet).
 ElageR.ini\~:
 .BR "[Dateien] Library" .
 .TP

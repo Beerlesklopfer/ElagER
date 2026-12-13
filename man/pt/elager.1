@@ -378,6 +378,11 @@ e serve o repositório em
 apenas avanço rápido, sem apagar ramos).
 Após cada push a cópia de trabalho é atualizada; o kicad\-cli encontra-a como
 .BR ${ELAGER_LIB} .
+As pastas de projeto diretamente sob
+.B [Dateien] ProjektRoot
+são servidas da mesma forma em
+.BI /git/projects/ id .git
+(ID do projeto; push apenas com o bloqueio do projeto).
 ElageR.ini:
 .BR "[Dateien] Library" .
 .TP

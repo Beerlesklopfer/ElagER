@@ -280,6 +280,9 @@ Muss in einem
 .BR DocRoot -Ordner
 liegen und darf nicht versteckt sein; fehlt er, wird er dort angelegt.
 Leer oder unbrauchbar: Das Hochladen ist ausgeschaltet.
+Im Serverbetrieb ist jeder Projektordner direkt darunter ein Git-Repository unter
+.BI /git/projects/ id .git
+(Push nur mit der Sperre des Projekts).
 Kommandozeile:
 .BR \-\-project\-root .
 .TP

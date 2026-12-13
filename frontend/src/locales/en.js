@@ -1375,6 +1375,7 @@ export default {
   'projects.parent_hint': "Places the project in the project tree, e.g. all ESP32 boards under “ESP32”.",
   'projects.move': "Move",
   'projects.locked_by': "Locked by {user} since {since}",
+  'projects.locked_at': "(workstation {workstation})",
   'projects.inline_hint': "Edit right here: name, info, description and order number. Parent project, customer, due date and folder via “Edit”.",
   'projects.leave_q': "Discard unsaved changes to “{name}”? They will be lost and cannot be restored.",
   'projects.name_required': "The name must not be empty.",
