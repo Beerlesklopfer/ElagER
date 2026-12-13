@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 ElageR contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # Handler of elager:// links (button "Open in KiCad" of an ElageR server):
-# `elager open-url` checks the link, mounts the WebDAV folder and starts KiCad.
+# `elager-cli open-url` (package elager-cli) checks the link, mounts the WebDAV folder and starts KiCad.
 [Desktop Entry]
 Type=Application
 Version=1.5
@@ -15,9 +15,9 @@ Comment[de]=KiCad-Projekte von einem ElageR-Server öffnen
 Comment[fr]=Ouvrir des projets KiCad depuis un serveur ElageR
 Comment[es]=Abrir proyectos de KiCad desde un servidor ElageR
 Comment[pt]=Abrir projetos do KiCad de um servidor ElageR
-Exec=elager open-url -- %u
-TryExec=elager
-Icon=elager
+Exec=elager-cli open-url -- %u
+TryExec=elager-cli
+Icon=elager-cli
 Terminal=false
 NoDisplay=true
 MimeType=x-scheme-handler/elager;

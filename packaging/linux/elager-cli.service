@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The elager-cli daemon of a workstation as a systemd user service (package
+# elager-cli): one per user, keeps the session of `elager-cli login` renewed
+# and answers `elager-cli status` on $XDG_RUNTIME_DIR/elager-cli/daemon.sock.
+# The package enables it for all users on its first installation
+# (systemctl --global enable); it then starts at the next login. Per user:
+#   systemctl --user start elager-cli          # start now
+#   systemctl --user mask --now elager-cli     # switch off for this user
+#   journalctl --user -u elager-cli            # log
+# Without a login it waits; after `elager-cli login` it picks the session up.
+
+[Unit]
+Description=ElageR workstation daemon (elager-cli)
+Documentation=man:elager-cli(1)
+After=graphical-session.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/elager-cli daemon
+Restart=on-failure
+RestartSec=5
+# 6 = another daemon of this user already runs: restarting does not help
+RestartPreventExitStatus=6
+SuccessExitStatus=6
+
+[Install]
+WantedBy=default.target

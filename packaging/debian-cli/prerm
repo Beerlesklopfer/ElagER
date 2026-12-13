@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# elager-cli: disable the workstation daemon for all users when the package is removed.
+set -e
+if [ "$1" = remove ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable elager-cli.service >/dev/null 2>&1 || true
+fi
+exit 0

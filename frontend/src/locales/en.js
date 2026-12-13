@@ -1227,6 +1227,8 @@ export default {
   'ini.elager.Server.Token.hint': "Required for GUI, API and MCP when set.",
   'ini.elager.Server.Proxy': "Behind a reverse proxy (nginx)",
   'ini.elager.Server.Proxy.hint': "Every request counts as coming from the network, even on 127.0.0.1: access key required. Only switch on when nginx or similar is in front. Takes effect after a restart.",
+  'ini.elager.Server.CliSitzung': "Workstation session (hours)",
+  'ini.elager.Server.CliSitzung.hint': "How long a login with elager-cli login lasts (1–168 hours, default 10); while valid it can be renewed up to 7 days after the login. Applies to new sessions after elager-cli server reload.",
   'ini.elager.Dateien.DocRoot': "Folders ElageR may serve",
   'ini.elager.Dateien.DocRoot.hint': "Project PDFs, datasheets, KiCad files. Nothing outside is delivered.",
   'ini.elager.Dateien.PathMap': "Path translation",

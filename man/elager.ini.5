@@ -217,6 +217,14 @@ process list.
 Certificate chain and private key (PEM) for HTTPS/WSS, relative to this file.
 Command line:
 .BR \-\-tls\-cert ", " \-\-tls\-key .
+.TP
+.BR CliSitzung " (hours, 1\(en168; default: " 10 )
+Lifetime of a workstation session
+.RB ( "elager\-cli login" ).
+The client renews it while it is valid, at most seven days after the login.
+Applied by
+.B elager\-cli server reload
+without a restart.
 .SS [Dateien]
 .TP
 .BR DocRoot " (list of folders; default: empty)"
@@ -293,7 +301,7 @@ Command line:
 .TP
 .BR Server " (list of hosts; default: empty)"
 Only on the workstation, for the link helper
-.RB ( "elager open\-url" ):
+.RB ( "elager\-cli open\-url" ):
 ElageR servers, separated by
 .BR ; ,
 whose button \(lqOpen in KiCad\(rq may start KiCad on this computer, as

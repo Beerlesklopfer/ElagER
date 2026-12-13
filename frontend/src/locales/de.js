@@ -1227,6 +1227,8 @@ export default {
   'ini.elager.Server.Token.hint': "Wenn gesetzt, für GUI, API und MCP nötig.",
   'ini.elager.Server.Proxy': "Hinter einem Reverse-Proxy (nginx)",
   'ini.elager.Server.Proxy.hint': "Jede Anfrage gilt als aus dem Netz, auch auf 127.0.0.1: Zugriffsschlüssel nötig. Nur einschalten, wenn nginx o. ä. davorsteht. Wirkt nach einem Neustart.",
+  'ini.elager.Server.CliSitzung': "Arbeitsplatz-Sitzung (Stunden)",
+  'ini.elager.Server.CliSitzung.hint': "Wie lange eine Anmeldung mit elager-cli login gilt (1–168 Stunden, Standard 10); solange sie gilt, lässt sie sich bis 7 Tage nach der Anmeldung verlängern. Wirkt für neue Sitzungen nach elager-cli server reload.",
   'ini.elager.Dateien.DocRoot': "Freigegebene Ordner",
   'ini.elager.Dateien.DocRoot.hint': "Projekt-PDFs, Datenblätter, KiCad-Dateien. Außerhalb wird nichts ausgeliefert.",
   'ini.elager.Dateien.PathMap': "Pfadübersetzung",

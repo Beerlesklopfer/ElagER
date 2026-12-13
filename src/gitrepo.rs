@@ -231,11 +231,12 @@ pub async fn state(dir: &Path) -> Result<RepoState> {
     Ok(st)
 }
 
-/// Uncommitted changes (porcelain v1 lines, untracked files included), at most 50.
+/// Uncommitted changes (porcelain v1 lines, untracked files included, each file
+/// of a new folder on its own line), at most 50.
 /// Untracked files ElageR never commits ([`withheld_import`]: lock and backup
 /// files, settings, hidden entries) do not count: they stay in the folder.
 pub async fn changes(dir: &Path) -> Result<Vec<String>> {
-    let o = must(dir, &["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"], None).await?;
+    let o = must(dir, &["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"], None).await?;
     Ok(o
         .text()
         .lines()

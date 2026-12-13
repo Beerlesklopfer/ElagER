@@ -1,0 +1,273 @@
+.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-License-Identifier: AGPL-3.0-only
+.\"
+.\" Manual page for elager-cli(1), man(7) format.
+.TH ELAGER-CLI 1 2026-12-13 "ElageR" "User Commands"
+.nh
+.SH NAME
+elager-cli \- ElageR workstation client: login to an ElageR server, link helper for KiCad, server administration
+.SH SYNOPSIS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B login
+.RB [ \-u | \-\-user
+.IR name ]
+.YS
+.SY elager-cli
+.BR status " | " logout " | " daemon
+.YS
+.SY elager-cli
+.B open\-url
+.I link
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B server
+.BR status " | " reload
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B server unlock
+.IR project\-id | path
+.RB [ \-\-force ]
+.YS
+.SH DESCRIPTION
+.B elager-cli
+is the ElageR program of a workstation (package
+.BR elager\-cli ).
+It has no database and reads no database configuration; everything goes
+through the HTTP API of an ElageR server (package
+.BR elager ).
+.PP
+The login works like
+.BR kinit (1):
+.B login
+asks for the password without echo, opens a session of limited lifetime on
+the server and keeps only the session secret, never the password.
+The secret goes into the desktop's key store (Secret Service, through
+.BR secret\-tool (1)
+from libsecret-tools) when one answers, otherwise into a file of mode 0600 in
+.IR $XDG_RUNTIME_DIR/elager\-cli/ .
+All commands and the daemon use that session; when it has expired they say so
+and ask for
+.BR "elager\-cli login" .
+.PP
+The daemon
+.RB ( "elager\-cli daemon" ,
+started by the systemd user unit
+.IR elager\-cli.service )
+runs once per user and workstation, renews the session while the server
+allows it and answers the client on a local socket.
+.SH COMMANDS
+.TP
+.B login
+Log in to the server given by
+.BR \-\-server ,
+else the last one, else
+.B [Server] Url
+of
+.IR elager\-cli.ini .
+The user name is
+.BR \-\-user ,
+else the last one, else the login name on this computer.
+The password is read from the terminal without echo, or as one line from
+standard input when that is no terminal.
+The session lasts as long as
+.B [Server] CliSitzung
+of the server's
+.I elager.ini
+says (default 10 hours) and can be renewed up to seven days after the login.
+A previous session on another server is revoked first.
+The server accepts the login only over https (or from its own loopback).
+.TP
+.B status
+Show server, user, role, valid until, renewable until, where the secret lies
+and the state of the daemon (like
+.BR klist (1)).
+Asks the server whether the session is still valid.
+Exit status 3 without a valid session.
+.TP
+.B logout
+End the session on the server and delete it here (like
+.BR kdestroy (1)).
+The local copy is deleted even when the server cannot be reached.
+.TP
+.B daemon
+Run the daemon in the foreground.
+A second daemon of the same user ends at once with exit status 6.
+.TP
+.BI "open\-url " link
+Link helper for
+.B elager://
+links, called by the desktop
+.RI ( elager\-cli\-url.desktop )
+when the button \(lqOpen in KiCad\(rq of an ElageR server is clicked.
+Accepts only
+.BI elager://kicad?url= https\-URL
+whose host is allowed (see
+.BR FILES ),
+whose path lies below
+.B /dav/
+and which names a
+.BR .kicad_pro ,
+.B .kicad_sch
+or
+.B .kicad_pcb
+file.
+Mounts the server's
+.B /dav/
+with gvfs and starts the local KiCad with the file from the mount.
+Needs neither a login nor the daemon.
+.TP
+.B server status
+State of the server: version, uptime, database, sessions, folder locks, git
+state of projects and library.
+Needs the right
+.BR Einstellungen .
+.TP
+.B server reload
+Re-read the server's configuration: applies what can change while running
+(currently the session lifetime
+.BR "[Server] CliSitzung" ;
+the AI and shop groups are read on every request anyway) and lists the keys
+whose change needs a restart of the server.
+Needs the right
+.BR Einstellungen .
+.TP
+.BI "server unlock " "project\-id" | path
+Release the lock of a project folder.
+A number is a project ID, anything else a path below
+.B /dav/
+(also as a full address).
+Your own lock is released with the right
+.BR Projekte ,
+the lock of another user with the right
+.BR Benutzer .
+A lock taken on another workstation stays unless
+.B \-\-force
+is given.
+.SH OPTIONS
+.TP
+.BI \-\-server " URL"
+Address of the ElageR server, e.g.
+.BR https://elager.example.org .
+Environment:
+.BR ELAGER_SERVER .
+.TP
+.BR \-h ", " \-\-help
+Help (German).
+.TP
+.BR \-V ", " \-\-version
+Version.
+.SH ENVIRONMENT
+.TP
+.B ELAGER_SERVER
+Like
+.BR \-\-server .
+.TP
+.B ELAGER_CLI_STORE
+.B file
+never uses the key store, only the session file.
+.TP
+.BR ELAGER_KICAD
+KiCad program for
+.BR open\-url .
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_RUNTIME_DIR ", " XDG_STATE_HOME
+Folders, see
+.BR FILES .
+.SH FILES
+.TP
+.I ~/.config/elager\-cli/elager\-cli.ini
+Settings (only read):
+.RS
+.TP
+.B [Server] Url
+default server,
+.TP
+.B [Server] CA
+CA file for https (relative to this folder); without it the system's bundle,
+.TP
+.B [KiCad] Server
+further servers for
+.BR open\-url ,
+separated by
+.BR ; ,
+as
+.I host
+or
+.IR host:port .
+.RE
+.IP
+.B open\-url
+also accepts the https server of the current login and the entries of
+.B [KiCad] Server
+in
+.I ~/.config/elager/ElageR.ini
+of a former local installation.
+.TP
+.I $XDG_RUNTIME_DIR/elager\-cli/
+Session file
+.RI ( session.json ,
+0600), daemon socket
+.RI ( daemon.sock )
+and lock
+.RI ( daemon.lock );
+folder mode 0700.
+Without
+.B XDG_RUNTIME_DIR
+.IR ~/.cache/elager\-cli/ .
+.TP
+.I ~/.local/state/elager\-cli/last.json
+Last server and user (no secret).
+.TP
+.I /usr/lib/systemd/user/elager\-cli.service
+User unit of the daemon; the package enables it for all users on its first
+installation
+.RB ( "systemctl \-\-global enable" ).
+Per user:
+.B systemctl \-\-user start elager\-cli
+or
+.BR "systemctl \-\-user mask \-\-now elager\-cli" .
+.TP
+.I /usr/share/applications/elager\-cli\-url.desktop
+Handler of
+.B elager://
+links.
+.SH EXIT STATUS
+.TP
+.B 0
+success
+.TP
+.B 1
+error
+.TP
+.B 2
+wrong command line
+.TP
+.B 3
+not logged in or session expired
+.TP
+.B 4
+not allowed (right missing)
+.TP
+.B 5
+server not reachable
+.TP
+.B 6
+daemon already running
+.SH EXAMPLES
+.EX
+elager\-cli login \-\-server https://elager.example.org \-\-user lea
+elager\-cli status
+elager\-cli server unlock 42 \-\-force
+elager\-cli logout
+.EE
+.SH SEE ALSO
+.BR elager (1),
+.BR elager.ini (5),
+.BR secret\-tool (1),
+.BR gio (1)

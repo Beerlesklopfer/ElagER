@@ -1,0 +1,212 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `elager-cli` – the ElageR client of a workstation (package `elager-cli`).
+//!
+//! One program, two roles:
+//! - **client** (the commands): login/status/logout like kinit/klist/kdestroy,
+//!   the link helper `open-url`, and ElageR-level administration of the server
+//!   (`server status|reload|unlock`) over its API;
+//! - **daemon** (`elager-cli daemon`, run by the systemd user unit
+//!   `elager-cli.service`): one per user and workstation, keeps the session
+//!   renewed and answers the client on a local socket; the place where the
+//!   library and project sync of a later version hooks in ([`daemon::hooks`]).
+//!
+//! It has no database and reads no database configuration: everything goes
+//! through the server's HTTP API. Modules shared with the server (`httpc`,
+//! `linkhelper`, `kicadprog`, `prompt`, `buildinfo`) are included from `src/`
+//! as files; none of them touches the database.
+
+#[allow(dead_code)]
+#[path = "../../buildinfo.rs"]
+mod buildinfo;
+#[allow(dead_code)]
+#[path = "../../httpc.rs"]
+mod httpc;
+#[allow(dead_code)]
+#[path = "../../kicadprog.rs"]
+mod kicadprog;
+#[allow(dead_code)]
+#[path = "../../linkhelper.rs"]
+mod linkhelper;
+#[allow(dead_code)]
+#[path = "../../prompt.rs"]
+mod prompt;
+#[allow(dead_code)]
+#[path = "../../tls.rs"]
+mod tls;
+
+mod client;
+mod commands;
+mod daemon;
+mod ipc;
+mod paths;
+mod store;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "elager-cli",
+    version = buildinfo::long_static(),
+    about = "ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für KiCad, Verwaltung des Servers",
+    after_help = "Rückgabewerte: 0 in Ordnung, 1 Fehler, 2 Aufruf falsch, 3 nicht angemeldet oder Sitzung abgelaufen, \
+                  4 keine Berechtigung, 5 Server nicht erreichbar, 6 Daemon läuft bereits"
+)]
+pub struct Cli {
+    /// Adresse des ElageR-Servers (z. B. https://elager.example); sonst die der Anmeldung
+    /// oder [Server] Url der elager-cli.ini.
+    #[arg(long, global = true, env = "ELAGER_SERVER", value_name = "URL")]
+    pub server: Option<String>,
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Cmd {
+    /// Am Server anmelden (wie kinit): fragt das Kennwort ab und legt nur eine
+    /// befristete Sitzung ab, nie das Kennwort.
+    Login {
+        /// ElageR-Benutzername (Standard: der zuletzt angemeldete, sonst der Anmeldename am Rechner).
+        #[arg(long, short = 'u', value_name = "NAME")]
+        user: Option<String>,
+    },
+    /// Anmeldung und Daemon anzeigen (wie klist); Rückgabewert 3 ohne gültige Sitzung.
+    Status,
+    /// Abmelden (wie kdestroy): Sitzung auf dem Server beenden und hier löschen.
+    Logout,
+    /// Den Daemon im Vordergrund starten (das macht die Benutzer-Unit elager-cli.service).
+    Daemon,
+    /// Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop
+    /// für Links aus dem Browser aufgerufen.
+    OpenUrl {
+        /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
+        url: String,
+    },
+    /// Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
+    Server {
+        #[command(subcommand)]
+        cmd: ServerCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ServerCmd {
+    /// Zustand des Servers: Version, Laufzeit, Datenbank, Sitzungen, Sperren.
+    Status,
+    /// Konfiguration neu laden: übernimmt, was im Betrieb änderbar ist, und nennt
+    /// die Schlüssel, die einen Neustart brauchen.
+    Reload,
+    /// Sperre eines Projektordners aufheben (eigene: Recht „Projekte“, fremde: „Benutzer“).
+    Unlock {
+        /// Projekt-ID oder Pfad des Ordners unter /dav/ (auch als volle Adresse).
+        target: String,
+        /// Auch eine Sperre aufheben, die an einem anderen Arbeitsplatz genommen wurde.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// Exit codes (also in `--help` and the man page).
+pub mod exit {
+    pub const ERROR: i32 = 1;
+    pub const NOT_LOGGED_IN: i32 = 3;
+    pub const FORBIDDEN: i32 = 4;
+    pub const UNREACHABLE: i32 = 5;
+    pub const ALREADY_RUNNING: i32 = 6;
+}
+
+/// Errors with their own exit code.
+#[derive(Debug, thiserror::Error)]
+pub enum CliError {
+    #[error("{0}")]
+    NotLoggedIn(String),
+    #[error("{0}")]
+    Forbidden(String),
+    #[error("{0}")]
+    Unreachable(String),
+    #[error("{0}")]
+    AlreadyRunning(String),
+}
+
+pub fn exit_code(e: &anyhow::Error) -> i32 {
+    match e.downcast_ref::<CliError>() {
+        Some(CliError::NotLoggedIn(_)) => exit::NOT_LOGGED_IN,
+        Some(CliError::Forbidden(_)) => exit::FORBIDDEN,
+        Some(CliError::Unreachable(_)) => exit::UNREACHABLE,
+        Some(CliError::AlreadyRunning(_)) => exit::ALREADY_RUNNING,
+        None => exit::ERROR,
+    }
+}
+
+fn main() {
+    let cli = Cli::parse();
+    // the link helper is started by the browser: no runtime needed, errors as notification
+    if let Cmd::OpenUrl { url } = &cli.cmd {
+        let r = paths::Paths::from_env().and_then(|p| commands::open_url(&p, cli.server.as_deref(), url));
+        if let Err(e) = r {
+            eprintln!("Fehler: {e:#}");
+            std::process::exit(exit_code(&e));
+        }
+        return;
+    }
+    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("Fehler: Laufzeitumgebung nicht startbar: {e}");
+            std::process::exit(exit::ERROR);
+        }
+    };
+    let r = paths::Paths::from_env().and_then(|p| rt.block_on(commands::run(cli, p)));
+    if let Err(e) = r {
+        eprintln!("Fehler: {e:#}");
+        std::process::exit(exit_code(&e));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("elager-cli").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn arguments() {
+        let c = parse(&["login", "--server", "https://e.lan", "--user", "anna"]).unwrap();
+        assert_eq!(c.server.as_deref(), Some("https://e.lan"));
+        assert!(matches!(c.cmd, Cmd::Login { user: Some(ref u) } if u == "anna"));
+        // --server is global: also after the subcommand of a subcommand
+        let c = parse(&["server", "unlock", "12", "--force", "--server", "https://x"]).unwrap();
+        assert!(matches!(c.cmd, Cmd::Server { cmd: ServerCmd::Unlock { ref target, force: true } } if target == "12"));
+        assert_eq!(c.server.as_deref(), Some("https://x"));
+        assert!(matches!(parse(&["server", "reload"]).unwrap().cmd, Cmd::Server { cmd: ServerCmd::Reload }));
+        assert!(matches!(parse(&["status"]).unwrap().cmd, Cmd::Status));
+        assert!(matches!(parse(&["open-url", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { .. }));
+        // wrong calls: clap's exit code 2
+        for bad in [&["server"][..], &["server", "unlock"], &["login", "extra"], &["gibtsnicht"]] {
+            let e = parse(bad).unwrap_err();
+            assert_eq!(e.exit_code(), 2, "{bad:?}");
+        }
+        Cli::command_for_tests().debug_assert();
+    }
+
+    impl Cli {
+        fn command_for_tests() -> clap::Command {
+            <Cli as clap::CommandFactory>::command()
+        }
+    }
+
+    #[test]
+    fn exit_codes() {
+        assert_eq!(exit_code(&CliError::NotLoggedIn("x".into()).into()), 3);
+        assert_eq!(exit_code(&CliError::Forbidden("x".into()).into()), 4);
+        assert_eq!(exit_code(&CliError::Unreachable("x".into()).into()), 5);
+        assert_eq!(exit_code(&CliError::AlreadyRunning("x".into()).into()), 6);
+        assert_eq!(exit_code(&anyhow::anyhow!("x")), 1);
+        // through a context, too
+        let e = anyhow::Error::from(CliError::Forbidden("x".into())).context("y");
+        assert_eq!(exit_code(&e), 4);
+    }
+}

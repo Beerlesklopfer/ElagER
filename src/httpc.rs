@@ -61,20 +61,40 @@ fn parse(url: &str) -> Result<Target> {
     Ok(Target { tls, host, port, path })
 }
 
-/// Mozilla's roots plus the certificates of `ca` (PEM file, e.g. an intranet CA).
+/// Mozilla's roots plus the certificates of `ca` (PEM file, e.g. an intranet CA
+/// or the system's bundle). Entries that do not parse are skipped (a system
+/// bundle may hold certificates rustls does not take); the file must yield at
+/// least one. Built once per file and kept until the file changes.
 fn tls_config(ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Cache = Mutex<HashMap<Option<std::path::PathBuf>, (Option<std::time::SystemTime>, Arc<rustls::ClientConfig>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = ca.map(Path::to_path_buf);
+    let stamp = ca.and_then(|c| std::fs::metadata(c).and_then(|m| m.modified()).ok());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((s, cfg)) = cache.lock().unwrap().get(&key) {
+        if *s == stamp {
+            return Ok(cfg.clone());
+        }
+    }
+    let cfg = build_tls_config(ca)?;
+    cache.lock().unwrap().insert(key, (stamp, cfg.clone()));
+    Ok(cfg)
+}
+
+fn build_tls_config(ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>> {
     use rustls::pki_types::pem::PemObject;
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     if let Some(ca) = ca {
-        let certs = rustls::pki_types::CertificateDer::pem_file_iter(ca)
-            .and_then(|i| i.collect::<Result<Vec<_>, _>>())
-            .with_context(|| format!("CA-Zertifikat {} nicht lesbar (PEM erwartet)", ca.display()))?;
-        if certs.is_empty() {
-            bail!("CA-Zertifikat {}: kein Zertifikat gefunden", ca.display());
-        }
-        for c in certs {
-            roots.add(c).with_context(|| format!("CA-Zertifikat {} ungültig", ca.display()))?;
+        let certs: Vec<_> = rustls::pki_types::CertificateDer::pem_file_iter(ca)
+            .with_context(|| format!("CA-Zertifikat {} nicht lesbar (PEM erwartet)", ca.display()))?
+            .filter_map(|c| c.ok())
+            .collect();
+        let (added, _skipped) = roots.add_parsable_certificates(certs);
+        if added == 0 {
+            bail!("CA-Zertifikat {}: kein brauchbares Zertifikat gefunden (PEM erwartet)", ca.display());
         }
     }
     Ok(Arc::new(
@@ -394,6 +414,21 @@ pub async fn get_json(url: &str, headers: &[(&str, String)], o: Opts<'_>) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ca_files_skip_unusable_entries_and_are_cached() {
+        let d = tempfile::tempdir().unwrap();
+        let bad = d.path().join("bad.pem");
+        std::fs::write(&bad, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n").unwrap();
+        assert!(format!("{:#}", tls_config(Some(&bad)).unwrap_err()).contains("kein brauchbares Zertifikat"));
+        // the system bundle (when there is one), with a broken entry appended
+        let Ok(bundle) = std::fs::read_to_string("/etc/ssl/certs/ca-certificates.crt") else { return };
+        let mixed = d.path().join("mixed.pem");
+        std::fs::write(&mixed, format!("{bundle}\n-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")).unwrap();
+        let a = tls_config(Some(&mixed)).unwrap();
+        let b = tls_config(Some(&mixed)).unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "built once");
+    }
 
     #[test]
     fn urls_are_split() {

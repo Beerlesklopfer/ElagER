@@ -2,14 +2,15 @@
 # SPDX-FileCopyrightText: 2026 ElageR contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Build an RPM package from the Debian package that deploy.sh made, so both
-# carry exactly the same files. Needs dpkg-deb and rpmbuild (Debian/Ubuntu:
-# apt install rpm). Used by .github/workflows/release.yml.
+# Build an RPM package from a Debian package that deploy.sh made (the server
+# package elager or the workstation package elager-cli), so both carry exactly
+# the same files. Needs dpkg-deb and rpmbuild (Debian/Ubuntu: apt install rpm).
+# Used by .github/workflows/release.yml.
 #
 # Differences to the .deb:
 #  - no /usr/sbin/elager-install-deb (installs signed .deb files only);
 #    the sudoers example still mentions it
-#  - licence in /usr/share/licenses/elager/LICENSE instead of the Debian
+#  - licence in /usr/share/licenses/<package>/LICENSE instead of the Debian
 #    copyright file
 #  - the nginx site lies in /etc/nginx/sites-available like on Debian; nginx
 #    on Fedora/RHEL/openSUSE reads conf.d/ instead, so link or copy it there
@@ -21,7 +22,7 @@ set -euo pipefail
 
 die() { echo "Fehler: $*" >&2; exit 1; }
 
-[[ $# -eq 2 ]] || die "Aufruf: $0 <elager_VERSION_amd64.deb> <Zielordner>"
+[[ $# -eq 2 ]] || die "Aufruf: $0 <elager[-cli]_VERSION_amd64.deb> <Zielordner>"
 deb=$1
 out=$2
 command -v dpkg-deb >/dev/null || die "dpkg-deb nicht gefunden"
@@ -30,6 +31,11 @@ command -v rpmbuild >/dev/null || die "rpmbuild nicht gefunden (Debian/Ubuntu: a
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$(dpkg-deb -f "$deb" Version)
+name=$(dpkg-deb -f "$deb" Package)
+case "$name" in
+    elager | elager-cli) ;;
+    *) die "unbekanntes Paket $name" ;;
+esac
 [[ -n $version ]] || die "Version im Debian-Paket nicht gefunden"
 # RPM versions must not contain '-': a pre-release (0.2.0-rc1) becomes
 # 0.2.0~rc1, which sorts before 0.2.0. A build between releases keeps
@@ -45,9 +51,9 @@ umask 022
 
 tree="$work/tree"
 dpkg-deb -x "$deb" "$tree"
-rm -f "$tree/usr/sbin/elager-install-deb" "$tree/usr/share/doc/elager/copyright"
-rmdir "$tree/usr/sbin" 2>/dev/null || true
-install -Dm644 "$root/LICENSE" "$tree/usr/share/licenses/elager/LICENSE"
+rm -f "$tree/usr/sbin/elager-install-deb" "$tree/usr/share/doc/$name/copyright"
+rmdir "$tree/usr/sbin" "$tree/usr/share/doc/$name" 2>/dev/null || true
+install -Dm644 "$root/LICENSE" "$tree/usr/share/licenses/$name/LICENSE"
 
 # file list: every file of the tree, the nginx site as an admin-owned config
 files="$work/files.txt"
@@ -60,67 +66,117 @@ files="$work/files.txt"
             *) echo "$f" ;;
         esac
     done
-    # directories that belong to ElageR alone
-    echo "%dir /usr/share/doc/elager"
-    echo "%dir /usr/share/doc/elager/examples"
-    echo "%dir /usr/share/licenses/elager"
+    # directories that belong to the package alone
+    [[ -d usr/share/doc/$name ]] && echo "%dir /usr/share/doc/$name"
+    [[ -d usr/share/doc/$name/examples ]] && echo "%dir /usr/share/doc/$name/examples"
+    echo "%dir /usr/share/licenses/$name"
 ) >"$files"
 
-spec="$work/elager.spec"
+# scriptlets: the server's system user and service, or the workstation daemon
+if [[ $name == elager-cli ]]; then
+    summary="ElageR-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung"
+    description="elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an
+(wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet
+den Server (Status, Konfiguration neu laden, Sperren aufheben). Ohne Datenbank."
+    # no Obsoletes/Conflicts: the former single package elager shipped
+    # elager-url.desktop and elager.svg, elager-cli ships elager-cli-url.desktop
+    # and elager-cli.svg, so both install side by side in any order
+    extra=""
+    posttrans='exit 0'
+    post='# $1: 1 = first installation, 2 or more = upgrade
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global enable elager-cli.service >/dev/null 2>&1 || true
+    echo "elager-cli-Daemon eingeschaltet: startet bei der nächsten Anmeldung."
+    echo "Anmelden: elager-cli login --server https://<ElageR-Server>"
+fi
+exit 0'
+    preun='if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --global disable elager-cli.service >/dev/null 2>&1 || true
+fi
+exit 0'
+else
+    summary="Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa (Server)"
+    description="ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
+PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
+KI-Schnittstelle (MCP). Dieses Paket ist der Server; Arbeitsplätze
+installieren elager-cli."
+    extra="Suggests:       elager-cli"
+    # after the old package's files are gone (in %post of an upgrade the old
+    # elager.service still exists): earlier packages enabled the local user
+    # service elager.service for all users; that link marks an upgrade from the
+    # former single package (once): tell a workstation what to install
+    posttrans='wants=/etc/systemd/user/default.target.wants/elager.service
+if [ -L "$wants" ] && [ ! -e /usr/lib/systemd/user/elager.service ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --global disable elager.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$wants"
+    if [ ! -x /usr/bin/elager-cli ]; then
+        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElageR-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
+        echo "Auf einem Arbeitsplatz (Link-Helfer, Anmeldung am Server) das Paket elager-cli installieren: sudo dnf install elager-cli"
+    fi
+fi
+exit 0'
+    post='# $1: 1 = first installation, 2 or more = upgrade (Debian: configure / configure <old>)
+if command -v systemd-sysusers >/dev/null 2>&1; then
+    systemd-sysusers elager.conf >/dev/null 2>&1 || true
+fi
+install -d -m 0755 -o root -g root /etc/elager
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ "$1" -ge 2 ]; then
+        systemctl try-restart elager-server.service >/dev/null 2>&1 || true
+    fi
+fi
+if [ "$1" -eq 1 ]; then
+    echo "ElageR-Server installiert (nicht eingeschaltet): /etc/elager/elager.ini anlegen (Vorlage in /usr/share/doc/elager/examples),"
+    echo "dann systemctl enable --now elager-server; nginx: /etc/nginx/sites-available/elager.conf (ohne sites-enabled nach /etc/nginx/conf.d/ verlinken)."
+    echo "Arbeitsplätze installieren das Paket elager-cli."
+fi
+exit 0'
+    preun='# $1: 0 = removal, 1 or more = upgrade (Debian: remove)
+if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+    # the server service, if an admin switched it on; /var/lib/elager stays
+    systemctl disable --now elager-server.service >/dev/null 2>&1 || true
+fi
+exit 0'
+fi
+
+spec="$work/$name.spec"
 cat >"$spec" <<EOF
 # the tree is already built and stripped: no debuginfo, no post-processing
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 
-Name:           elager
+Name:           $name
 Version:        $rpmversion
 Release:        1
-Summary:        Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa
+Summary:        $summary
 License:        AGPL-3.0-only
 URL:            https://github.com/Beerlesklopfer/ElageR
+$extra
 
 %description
-ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
-PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
-KI-Schnittstelle (MCP).
+$description
 
 %install
 mkdir -p "%{buildroot}"
 cp -a "$tree/." "%{buildroot}/"
 
 %post
-# \$1: 1 = first installation, 2 or more = upgrade (Debian: configure / configure <old>)
-if command -v systemd-sysusers >/dev/null 2>&1; then
-    systemd-sysusers elager.conf >/dev/null 2>&1 || true
-fi
-install -d -m 0755 -o root -g root /etc/elager
-# elager:// links (elager-url.desktop)
-if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
-fi
-if command -v systemctl >/dev/null 2>&1; then
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    if [ "\$1" -ge 2 ]; then
-        systemctl try-restart elager-server.service >/dev/null 2>&1 || true
-    fi
-fi
-if [ "\$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl --global enable elager.service >/dev/null 2>&1 || true
-    echo "ElageR-Dienst eingeschaltet: startet bei der nächsten Anmeldung."
-    echo "Sofort starten: systemctl --user start elager  ·  Für einen Benutzer abschalten: systemctl --user mask --now elager"
-    echo "Mehrere Benutzer: jedem einen eigenen Port geben ([Server] Bind in ~/.config/elager/ElageR.ini)."
-    echo "Als Server hinter nginx: siehe /usr/lib/systemd/system/elager-server.service und /etc/nginx/sites-available/elager.conf (bei nginx ohne sites-enabled nach /etc/nginx/conf.d/ verlinken)."
-fi
-exit 0
+$post
 
 %preun
-# \$1: 0 = removal, 1 or more = upgrade (Debian: remove)
-if [ "\$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
-    systemctl --global disable elager.service >/dev/null 2>&1 || true
-    # the server service, if an admin switched it on; /var/lib/elager stays
-    systemctl disable --now elager-server.service >/dev/null 2>&1 || true
-fi
-exit 0
+$preun
+
+%posttrans
+$posttrans
 
 %postun
 if command -v systemctl >/dev/null 2>&1; then
@@ -142,6 +198,6 @@ rpmbuild -bb --target x86_64 \
     "$spec" >"$work/rpmbuild.log" 2>&1 || { cat "$work/rpmbuild.log" >&2; die "rpmbuild fehlgeschlagen"; }
 rpm=$(find "$work/rpms" -name '*.rpm' | head -n1)
 [[ -n $rpm ]] || die "rpmbuild hat kein Paket erzeugt"
-target="$out/elager-$filever-1.x86_64.rpm"
+target="$out/$name-$filever-1.x86_64.rpm"
 install -m644 "$rpm" "$target"
 echo "  $target"

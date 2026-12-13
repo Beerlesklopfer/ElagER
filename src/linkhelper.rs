@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `elager open-url <link>`: the handler of `elager://` links on the workstation.
+//! `elager-cli open-url <link>`: the handler of `elager://` links on the workstation.
 //!
 //! An ElageR server in the network cannot start KiCad on the user's computer, so its
 //! button "In KiCad öffnen" navigates to `elager://kicad?url=<https WebDAV URL of the
@@ -9,8 +9,8 @@
 //! gvfs and starts the local KiCad with the file from the mount.
 //!
 //! Rules for a link: scheme `elager`, action `kicad`, exactly one parameter `url`;
-//! the inner URL is `https`, its host is listed in `[KiCad] Server` of the local
-//! ElageR.ini, its path lies below `/dav/` without dot segments, encoded slashes,
+//! the inner URL is `https`, its host is allowed on this workstation (`[KiCad] Server`
+//! of the elager-cli.ini, the server logged in to), its path lies below `/dav/` without dot segments, encoded slashes,
 //! dots or percent signs, and names a `.kicad_pro`, `.kicad_sch` or `.kicad_pcb`.
 //! KiCad gets the local file and nothing else; no shell is involved.
 
@@ -281,34 +281,44 @@ fn gvfs_root() -> PathBuf {
 
 // ------------------------------------------------------------------ the command
 
-/// `elager open-url <link>`: checks the link, mounts and opens KiCad. Errors are also
+/// Where the allowlist of a link check came from, for the message on stderr.
+pub struct Allow<'a> {
+    /// `host[:port]` entries (see [`allow_entry`])
+    pub entries: &'a [String],
+    /// e.g. "[KiCad] Server in ~/.config/elager-cli/elager-cli.ini"
+    pub source: &'a str,
+}
+
+/// `open-url <link>`: checks the link, mounts and opens KiCad. Errors are also
 /// shown as a desktop notification (started by the browser, nobody sees stderr).
-pub fn run(link: &str, ini: &crate::settings::ElagerIni) -> Result<()> {
-    let r = open(link, ini);
+pub fn run(link: &str, allow: &Allow) -> Result<()> {
+    let r = check(link, allow).and_then(|l| open_via_dav(&l));
     if let Err(e) = &r {
         notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true);
     }
     r
 }
 
-fn open(link: &str, ini: &crate::settings::ElagerIni) -> Result<()> {
+/// Parses `link` and checks its server against the allowlist.
+pub fn check(link: &str, allow: &Allow) -> Result<KicadLink> {
     let l = parse_link(link)?;
-    let allow = ini.list(ALLOW_SECTION, ALLOW_KEY);
-    if !host_allowed(&allow, &l) {
+    if !host_allowed(allow.entries, &l) {
         // the host comes from whatever page made the link: never offer it as a ready
         // line to copy in the notification, details only on stderr
         eprintln!(
-            "Server „{}“ steht nicht unter [{ALLOW_SECTION}] {ALLOW_KEY} in {} (siehe README, Abschnitt Link-Helfer, oder man elager.ini)",
+            "Server „{}“ ist nicht freigegeben ({}; siehe README, Abschnitt Link-Helfer, oder man elager-cli)",
             l.authority(),
-            ini.path.display()
+            allow.source
         );
         bail!("Link von nicht freigegebenem Server abgelehnt");
     }
-    open_platform(&l)
+    Ok(l)
 }
 
+/// Opens a checked link through the gvfs WebDAV mount of the server (the
+/// current way; a git checkout per project replaces it later).
 #[cfg(all(unix, not(target_os = "macos")))]
-fn open_platform(l: &KicadLink) -> Result<()> {
+pub fn open_via_dav(l: &KicadLink) -> Result<()> {
     let root = gvfs_root();
     // the same link twice within a few seconds (double click, a page firing it in a
     // loop): opened once
@@ -343,8 +353,8 @@ fn open_platform(l: &KicadLink) -> Result<()> {
             })?
         }
     };
-    let flatpak = || crate::kicadapp::candidates(crate::kicadapp::Tool::Kicad).iter().any(|p| p.display().contains("flatpak"));
-    let how = crate::kicadapp::launch(crate::kicadapp::Tool::Kicad, std::slice::from_ref(&local)).map_err(|e| {
+    let flatpak = || crate::kicadprog::candidates(crate::kicadprog::Tool::Kicad).iter().any(|p| p.display().contains("flatpak"));
+    let how = crate::kicadprog::launch(crate::kicadprog::Tool::Kicad, std::slice::from_ref(&local)).map_err(|e| {
         let hint = if flatpak() { format!(" – {FLATPAK_HINT}") } else { String::new() };
         anyhow!("KiCad nicht startbar: {e} (Pfad mit ELAGER_KICAD setzen){hint}")
     })?;
@@ -447,7 +457,7 @@ pub fn fs_limited<T: Send + 'static>(p: &Path, limit: std::time::Duration, f: fn
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn open_platform(_l: &KicadLink) -> Result<()> {
+pub fn open_via_dav(_l: &KicadLink) -> Result<()> {
     bail!("KiCad-Links öffnet ElageR bisher nur unter Linux; bitte die WebDAV-Adresse von Hand einbinden")
 }
 
@@ -517,7 +527,7 @@ fn notify(title: &str, body: &str, critical: bool) {
     }
     let body: String = escape_markup(&body.lines().take(8).collect::<Vec<_>>().join("\n"));
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager"])
+        .args(["--app-name=ElageR", "--icon=elager-cli"])
         .arg(if critical { "--urgency=critical" } else { "--urgency=low" })
         .arg("--")
         .arg(title)

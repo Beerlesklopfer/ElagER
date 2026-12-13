@@ -1198,6 +1198,8 @@ export default {
   'ini.elager.Server.Token': "Token de acesso",
   'ini.elager.Server.Proxy': "Atrás de um proxy reverso (nginx)",
   'ini.elager.Server.Proxy.hint': "Cada pedido conta como vindo da rede, mesmo em 127.0.0.1: é necessária a chave de acesso. Ative apenas se houver nginx ou semelhante à frente. Tem efeito após reiniciar.",
+  'ini.elager.Server.CliSitzung': "Sessão do posto de trabalho (horas)",
+  'ini.elager.Server.CliSitzung.hint': "Quanto tempo dura um início de sessão com elager-cli login (1–168 horas, 10 por omissão); enquanto for válido pode ser renovado até 7 dias após o início. Aplica-se às novas sessões após elager-cli server reload.",
   'ini.elager.Dateien.DocRoot': "Pastas compartilhadas",
   'ini.elager.Dateien.PathMap': "Tradução de caminhos",
   'ini.elager.Dateien.Handbuch': "Pasta de manuais",

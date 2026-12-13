@@ -14,6 +14,7 @@
 #    stay. Without that release the run fails (no tag or release is created).
 # Packages:
 #   elager-<v>-linux-x86_64.tar.gz, elager_<v>_amd64.deb, elager-<v>-1.x86_64.rpm,
+#   elager-cli-<v>-linux-x86_64.tar.gz, elager-cli_<v>_amd64.deb, elager-cli-<v>-1.x86_64.rpm,
 #   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip
 # Afterwards the Website workflow (pages.yml) rebuilds the apt and dnf
 # repositories, which take the packages of all releases.
@@ -155,8 +156,10 @@ jobs:
       # same packages as a local ./deploy.sh --no-install (builds the GUI too)
       - name: deploy.sh --no-install
         run: ./deploy.sh --no-install
-      - name: RPM aus dem Debian-Paket
-        run: packaging/rpm/build-rpm.sh "dist/elager_${FILEVER}_amd64.deb" dist
+      - name: RPM aus den Debian-Paketen
+        run: |
+          packaging/rpm/build-rpm.sh "dist/elager_${FILEVER}_amd64.deb" dist
+          packaging/rpm/build-rpm.sh "dist/elager-cli_${FILEVER}_amd64.deb" dist
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -301,7 +304,7 @@ jobs:
           ls upload >"$RUNNER_TEMP/new"
           prefix=$(printf '%s' "$VERSION" | sed 's/[.[\*^$+?(){}|]/\\&/g')
           gh release view "$TAG" --json assets --jq '.assets[].name' >"$RUNNER_TEMP/assets"
-          { grep -E "^elager[-_]${prefix}\.git[0-9]+\.[0-9a-f]+[-_.]" "$RUNNER_TEMP/assets" || true; } \
+          { grep -E "^elager(-cli)?[-_]${prefix}\.git[0-9]+\.[0-9a-f]+[-_.]" "$RUNNER_TEMP/assets" || true; } \
             | { grep -vxF -f "$RUNNER_TEMP/new" || true; } >"$RUNNER_TEMP/old"
           while read -r old; do
             echo "entferne $old"

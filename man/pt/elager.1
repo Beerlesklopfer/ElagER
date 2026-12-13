@@ -199,6 +199,11 @@ Lista as instâncias do ElageR em execução deste utilizador com PID,
 endereço, modo, base de dados, estado e ponto de ligação IPC.
 .TP
 .BI "open\-url " link
+Movido para
+.BR "elager\-cli open\-url" ,
+ver
+.BR elager\-cli (1);
+mantém-se oculto para os ficheiros desktop de pacotes anteriores.
 Assistente de links
 .B elager://
 da estação de trabalho, chamado pelo desktop (\fIelager\-url.desktop\fP) ao clicar no botão
@@ -1272,6 +1277,7 @@ elager \-\-db sqlite:///tmp/Test.sq3 db info
 .EE
 .in
 .SH VEJA TAMBÉM
+.BR elager\-cli (1),
 .BR elager.ini (5),
 .BR kill (1),
 .BR systemd.service (5),

@@ -641,7 +641,7 @@ impl DavUser {
     /// The ElageR user writing, for folder locks: None for the token and this
     /// computer (no user), which never hold a lock.
     pub(crate) fn writer(&self) -> Option<&str> {
-        matches!(self.via, "basic" | "session").then_some(self.name.as_str())
+        matches!(self.via, "basic" | "session" | "cli").then_some(self.name.as_str())
     }
 }
 
@@ -673,7 +673,7 @@ fn basic_credentials(headers: &HeaderMap) -> Option<(String, String)> {
 /// A password may travel in Basic auth only encrypted or on this machine: the server
 /// speaks TLS itself, or a reverse proxy on this machine forwards it and reports
 /// `X-Forwarded-Proto: https`, or the client is this machine (without a proxy).
-fn basic_transport_ok(auth: &crate::auth::Auth, headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> bool {
+pub(crate) fn basic_transport_ok(auth: &crate::auth::Auth, headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> bool {
     let loopback = peer.is_some_and(|p| p.ip().is_loopback());
     if auth.tls {
         return true;
@@ -718,7 +718,11 @@ pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std
     match crate::api::resolve_access(st, headers, true).await {
         Some(Access::Token) => Ok(DavUser { name: st.default_user.clone(), write: true, via: "token", id: None, admin: true }),
         Some(Access::Local) => Ok(DavUser { name: st.default_user.clone(), write: true, via: "local", id: None, admin: true }),
-        Some(Access::Session(u)) => Ok(DavUser { write: u.may(Right::Projekte), admin: u.may(Right::Benutzer), id: Some(u.id), name: u.name, via: "session" }),
+        // a workstation session (bearer secret of `elager-cli login`) needs no Origin: no browser sends it by itself
+        Some(Access::Session(u)) => {
+            let via = if u.client.is_some() { "cli" } else { "session" };
+            Ok(DavUser { write: u.may(Right::Projekte), admin: u.may(Right::Benutzer), id: Some(u.id), name: u.name, via })
+        }
         // network server without users and token: reading as before, never anonymous writes
         Some(Access::Open) => Ok(DavUser { name: "anonym".into(), write: false, via: "open", id: None, admin: false }),
         None => Err(challenge("Anmeldung erforderlich (ElageR-Benutzer)")),

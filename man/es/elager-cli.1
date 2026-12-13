@@ -1,0 +1,271 @@
+.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-License-Identifier: AGPL-3.0-only
+.\"
+.\" Página de manual de elager-cli(1), formato man(7).
+.TH ELAGER-CLI 1 2026-12-13 "ElageR" "Órdenes de usuario"
+.nh
+.SH NOMBRE
+elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR, asistente de enlaces para KiCad, administración del servidor
+.SH SINOPSIS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B login
+.RB [ \-u | \-\-user
+.IR nombre ]
+.YS
+.SY elager-cli
+.BR status " | " logout " | " daemon
+.YS
+.SY elager-cli
+.B open\-url
+.I enlace
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B server
+.BR status " | " reload
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
+.B server unlock
+.IR id\-proyecto | ruta
+.RB [ \-\-force ]
+.YS
+.SH DESCRIPCIÓN
+.B elager-cli
+es el programa ElageR de un puesto de trabajo (paquete
+.BR elager\-cli ).
+No tiene base de datos ni lee su configuración; todo pasa por la API HTTP de
+un servidor ElageR (paquete
+.BR elager ).
+.PP
+El inicio de sesión funciona como
+.BR kinit (1):
+.B login
+pide la contraseña sin eco, abre en el servidor una sesión de duración
+limitada y guarda solo el secreto de la sesión, nunca la contraseña.
+El secreto va al llavero del escritorio (Secret Service, mediante
+.BR secret\-tool (1)
+de libsecret-tools) si responde; si no, a un archivo con modo 0600 en
+.IR $XDG_RUNTIME_DIR/elager\-cli/ .
+Todas las órdenes y el demonio usan esa sesión; cuando ha caducado lo dicen y
+piden
+.BR "elager\-cli login" .
+.PP
+El demonio
+.RB ( "elager\-cli daemon" ,
+iniciado por la unidad de usuario de systemd
+.IR elager\-cli.service )
+se ejecuta una vez por usuario y puesto, renueva la sesión mientras el
+servidor lo permite y responde al cliente por un socket local.
+.SH ÓRDENES
+.TP
+.B login
+Iniciar sesión en el servidor indicado con
+.BR \-\-server ,
+si no en el último, si no en
+.B [Server] Url
+de
+.IR elager\-cli.ini .
+El nombre de usuario es
+.BR \-\-user ,
+si no el último, si no el nombre de acceso en este ordenador.
+La contraseña se lee sin eco del terminal, o como una línea de la entrada
+estándar si no es un terminal.
+La sesión dura lo que indica
+.B [Server] CliSitzung
+en el
+.I elager.ini
+del servidor (10 horas por defecto) y se puede renovar hasta siete días
+después del inicio de sesión.
+Una sesión anterior en otro servidor se revoca primero.
+El servidor solo acepta el inicio de sesión por https (o desde su propia máquina).
+.TP
+.B status
+Mostrar servidor, usuario, rol, válida hasta, renovable hasta, dónde está el
+secreto y el estado del demonio (como
+.BR klist (1)).
+Pregunta al servidor si la sesión sigue siendo válida.
+Estado de salida 3 sin sesión válida.
+.TP
+.B logout
+Terminar la sesión en el servidor y borrarla aquí (como
+.BR kdestroy (1)).
+La copia local se borra aunque el servidor no responda.
+.TP
+.B daemon
+Ejecutar el demonio en primer plano.
+Un segundo demonio del mismo usuario termina enseguida con el estado 6.
+.TP
+.BI "open\-url " enlace
+Asistente para enlaces
+.BR elager:// ,
+llamado por el escritorio
+.RI ( elager\-cli\-url.desktop )
+al pulsar el botón «Abrir en KiCad» de un servidor ElageR.
+Solo acepta
+.BI elager://kicad?url= dirección\-https
+cuyo servidor está permitido (véase
+.BR ARCHIVOS ),
+cuya ruta está bajo
+.B /dav/
+y que nombra un archivo
+.BR .kicad_pro ,
+.B .kicad_sch
+o
+.BR .kicad_pcb .
+Monta
+.B /dav/
+del servidor con gvfs e inicia el KiCad local con el archivo montado.
+No necesita sesión ni demonio.
+.TP
+.B server status
+Estado del servidor: versión, tiempo en marcha, base de datos, sesiones,
+bloqueos de carpetas, estado git de proyectos y biblioteca.
+Necesita el derecho
+.BR Einstellungen .
+.TP
+.B server reload
+Volver a leer la configuración del servidor: aplica lo que puede cambiar en
+marcha (por ahora la duración de sesión
+.BR "[Server] CliSitzung" ;
+los grupos de IA y tiendas se leen en cada petición) y lista las claves cuyo
+cambio necesita reiniciar el servidor.
+Necesita el derecho
+.BR Einstellungen .
+.TP
+.BI "server unlock " "id\-proyecto" | ruta
+Quitar el bloqueo de una carpeta de proyecto.
+Un número es un identificador de proyecto, lo demás una ruta bajo
+.B /dav/
+(también como dirección completa).
+El bloqueo propio se quita con el derecho
+.BR Projekte ,
+el de otro usuario con el derecho
+.BR Benutzer .
+Un bloqueo tomado en otro puesto se mantiene, salvo con
+.BR \-\-force .
+.SH OPCIONES
+.TP
+.BI \-\-server " URL"
+Dirección del servidor ElageR, p.\~ej.
+.BR https://elager.example.org .
+Entorno:
+.BR ELAGER_SERVER .
+.TP
+.BR \-h ", " \-\-help
+Ayuda (en alemán).
+.TP
+.BR \-V ", " \-\-version
+Versión.
+.SH ENTORNO
+.TP
+.B ELAGER_SERVER
+Como
+.BR \-\-server .
+.TP
+.B ELAGER_CLI_STORE
+.B file
+nunca usa el llavero, solo el archivo de sesión.
+.TP
+.B ELAGER_KICAD
+Programa KiCad para
+.BR open\-url .
+.TP
+.BR XDG_CONFIG_HOME ", " XDG_RUNTIME_DIR ", " XDG_STATE_HOME
+Carpetas, véase
+.BR ARCHIVOS .
+.SH ARCHIVOS
+.TP
+.I ~/.config/elager\-cli/elager\-cli.ini
+Ajustes (solo lectura):
+.RS
+.TP
+.B [Server] Url
+servidor por defecto,
+.TP
+.B [Server] CA
+archivo CA para https (relativo a esta carpeta); si no, el del sistema,
+.TP
+.B [KiCad] Server
+otros servidores para
+.BR open\-url ,
+separados por
+.BR ; ,
+como
+.I nombre
+o
+.IR nombre:puerto .
+.RE
+.IP
+.B open\-url
+acepta además el servidor https de la sesión actual y las entradas
+.B [KiCad] Server
+de
+.I ~/.config/elager/ElageR.ini
+de una instalación local anterior.
+.TP
+.I $XDG_RUNTIME_DIR/elager\-cli/
+Archivo de sesión
+.RI ( session.json ,
+0600), socket del demonio
+.RI ( daemon.sock )
+y bloqueo
+.RI ( daemon.lock );
+carpeta con modo 0700.
+Sin
+.B XDG_RUNTIME_DIR
+.IR ~/.cache/elager\-cli/ .
+.TP
+.I ~/.local/state/elager\-cli/last.json
+Último servidor y usuario (sin secreto).
+.TP
+.I /usr/lib/systemd/user/elager\-cli.service
+Unidad de usuario del demonio; el paquete la activa para todos los usuarios
+en su primera instalación
+.RB ( "systemctl \-\-global enable" ).
+Por usuario:
+.B systemctl \-\-user start elager\-cli
+o
+.BR "systemctl \-\-user mask \-\-now elager\-cli" .
+.TP
+.I /usr/share/applications/elager\-cli\-url.desktop
+Manejador de los enlaces
+.BR elager:// .
+.SH ESTADO DE SALIDA
+.TP
+.B 0
+correcto
+.TP
+.B 1
+error
+.TP
+.B 2
+línea de órdenes incorrecta
+.TP
+.B 3
+sin sesión o sesión caducada
+.TP
+.B 4
+sin permiso (falta un derecho)
+.TP
+.B 5
+servidor inalcanzable
+.TP
+.B 6
+el demonio ya está en marcha
+.SH EJEMPLOS
+.EX
+elager\-cli login \-\-server https://elager.example.org \-\-user lea
+elager\-cli status
+elager\-cli server unlock 42 \-\-force
+elager\-cli logout
+.EE
+.SH VÉASE TAMBIÉN
+.BR elager (1),
+.BR elager.ini (5),
+.BR secret\-tool (1),
+.BR gio (1)

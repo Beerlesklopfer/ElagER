@@ -421,3 +421,84 @@ async fn lock_file_removal_keeps_a_client_lock() {
     request(f.addr, "DELETE", lck, Some("Anna"), &[]).await;
     assert_eq!(f.lock("GET", "Anna", "").await.1["locked"].as_bool(), Some(false));
 }
+
+/// Follow-ups of the #132 review: symlinks and submodules are refused, a
+/// detached HEAD on the server refuses the push, a damaged staging repository
+/// is rebuilt, new folders holding only withheld files are no change.
+#[tokio::test(flavor = "multi_thread")]
+async fn push_refuses_links_and_detached_head_and_repairs_staging() {
+    let Some(f) = fixture().await else { return };
+    let (home, work) = (f.home(), f.work());
+    let (st, v) = f.lock("POST", "Anna", "&workstation=PC-A").await;
+    assert_eq!(st, 200, "{v}");
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Anna"), "anna"]).await;
+    assert!(ok, "{out}");
+    let anna = work.join("anna");
+    let ws = ["-c", "http.extraHeader=X-ElageR-Workstation: PC-A"];
+    let head = f.server_git(&["rev-parse", "HEAD"]).await;
+    // a symlink (made in the index: works on every system)
+    std::fs::write(anna.join("ziel.txt"), "/etc/passwd").unwrap();
+    let (_, sha) = git(&home, &anna, &["hash-object", "-w", "ziel.txt"]).await;
+    std::fs::remove_file(anna.join("ziel.txt")).unwrap();
+    git(&home, &anna, &["update-index", "--add", "--cacheinfo", &format!("120000,{},link", sha.trim())]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Link"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(!ok && out.contains("symbolische Links"), "{out}");
+    assert_eq!(f.server_git(&["rev-parse", "HEAD"]).await, head);
+    git(&home, &anna, &["reset", "-q", "--hard", "HEAD~1"]).await;
+    // a submodule entry
+    let (ok, out) = git(&home, &anna, &["update-index", "--add", "--cacheinfo", &format!("160000,{},modul", head.trim())]).await;
+    assert!(ok, "{out}");
+    let (ok, out) = git(&home, &anna, &["commit", "-q", "-m", "Modul"]).await;
+    assert!(ok, "{out}");
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(!ok && out.contains("Submodule"), "{out}");
+    assert_eq!(f.server_git(&["rev-parse", "HEAD"]).await, head);
+    git(&home, &anna, &["reset", "-q", "--hard", "HEAD~1"]).await;
+    // a detached HEAD on the server: refused before anything is received
+    let branch = f.server_git(&["symbolic-ref", "--short", "HEAD"]).await;
+    f.server_git(&["checkout", "-q", "--detach"]).await;
+    std::fs::write(anna.join("neu.txt"), "x").unwrap();
+    git(&home, &anna, &["add", "neu.txt"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "Neu"]).await;
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(!ok && out.contains("detached HEAD"), "{out}");
+    assert!(!f.folder.join("neu.txt").exists());
+    f.server_git(&["checkout", "-q", &branch]).await;
+    // the staging repository lost its alternates: rebuilt, the push goes through
+    let alternates = f.folder.join(".git/elager-incoming.git/objects/info/alternates");
+    assert!(alternates.is_file(), "staging exists after the advertisement");
+    std::fs::remove_file(&alternates).unwrap();
+    let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", "HEAD"]].concat()).await;
+    assert!(ok, "{out}");
+    assert!(f.folder.join("neu.txt").is_file());
+    assert!(alternates.is_file());
+    // a new folder with only a backup file in it: no change that blocks a release
+    std::fs::create_dir_all(f.folder.join("Neu")).unwrap();
+    std::fs::write(f.folder.join("Neu/notiz.txt~"), "alt").unwrap();
+    assert_eq!(crate::gitrepo::changes(&f.folder).await.unwrap(), Vec::<String>::new());
+    std::fs::write(f.folder.join("Neu/echt.txt"), "neu").unwrap();
+    assert_eq!(crate::gitrepo::changes(&f.folder).await.unwrap(), vec!["?? Neu/echt.txt".to_string()]);
+}
+
+/// A lock on a project folder that is writable over WebDAV but does not lie
+/// below ProjektRoot: the lock works, no repository, no repo_error.
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_outside_the_root_has_no_repo_error() {
+    let Some(f) = fixture().await else { return };
+    let docs = f.dir.path().join("docs");
+    let (mut files, w) = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[])
+        .unwrap()
+        .with_project_root(&docs.join("projects"))
+        .with_dav_writable(&[docs.join("projects"), docs.join("anderswo")]);
+    assert!(w.is_empty(), "{w:?}");
+    files.project_git = true;
+    let elsewhere = std::fs::canonicalize(docs.join("anderswo/Fremd")).unwrap();
+    let other = crate::domain::projects::create(&f.st.db, &Actor::new("t"), crate::data! {"bezeichnung" => "Fremd", "handbuch" => elsewhere.to_string_lossy().into_owned()}).await.unwrap();
+    let addr = serve(state(f.st.db.clone(), files)).await;
+    let (st, _, body) = request(addr, "POST", &format!("/api/folder-lock?project={other}&workstation=PC-A"), Some("Anna"), &[]).await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    assert_eq!(st, 200, "{body}");
+    assert!(v["repo_error"].is_null(), "{v}");
+    assert!(!elsewhere.join(".git").exists());
+}
