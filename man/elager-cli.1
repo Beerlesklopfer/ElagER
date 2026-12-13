@@ -23,6 +23,14 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .I link
 .YS
 .SY elager-cli
+.B register\-url
+.RB [ \-\-remove ]
+.YS
+.SY elager-cli
+.B autostart
+.RB [ on " | " off " | " status ]
+.YS
+.SY elager-cli
 .RB [ \-\-server
 .IR URL ]
 .B server
@@ -165,6 +173,41 @@ With
 checkout instead, see
 .BR "LIBRARY AND PROJECTS" ;
 the daemon is started in the background when none runs.
+.TP
+.B register\-url \fR[\fB\-\-remove\fR]
+Make this elager\-cli the handler of
+.B elager://
+links for the current user: Windows
+.BR "HKCU\eSoftware\eClasses\eelager" ,
+command
+.BR "\(dq<exe>\(dq open\-url \-\- \(dq%1\(dq" ;
+macOS: the app bundle
+.B ElageR\-Link.app
+(the packaged one when elager\-cli lies inside it, otherwise one built with
+.BR osacompile (1)
+in
+.IR ~/Applications )
+registered with LaunchServices; Linux:
+.BR "xdg\-mime default elager\-cli\-url.desktop x\-scheme\-handler/elager" .
+.B \-\-remove
+takes the entry away again (Windows, macOS).
+.TP
+.BR autostart " [" on | off | status ]
+Start the daemon at every login of this user, and now
+.RB ( on ),
+or no more
+.RB ( off ).
+Windows: value
+.B elager\-cli
+in
+.BR "HKCU\eSoftware\eMicrosoft\eWindows\eCurrentVersion\eRun" ;
+macOS: LaunchAgent
+.I ~/Library/LaunchAgents/io.github.beerlesklopfer.elager\-cli.plist
+.RB ( "launchctl bootstrap gui/<uid>" ,
+log in
+.IR ~/Library/Logs/elager\-cli.log );
+Linux:
+.BR "systemctl \-\-user enable \-\-now elager\-cli.service" .
 .TP
 .B server status
 State of the server: version, uptime, database, sessions, folder locks, git
@@ -446,6 +489,74 @@ From the browser a link without
 never opens read-only silently.
 The end of KiCad is still detected by looking at the processes every second
 (file-system events cannot tell whether a process still uses the copy).
+.SH WINDOWS AND MACOS
+elager\-cli works there like on Linux; what differs:
+.TP
+.B elager\-cli\-launch.exe
+(Windows) a small GUI\-subsystem program next to
+.BR elager\-cli.exe :
+starts it with the same arguments without a console window, waits and ends with its exit status; a message box tells when elager\-cli cannot be started.
+.B register\-url
+and
+.B autostart on
+point the link command and the Run value to it when it is there, so no console window flashes at logon or on a click in the browser.
+.TP
+.B Folders
+macOS: settings, last server and library in
+.IR "~/Library/Application Support/elager\-cli/" ,
+project copies in
+.IR ~/Library/Caches/elager\-cli/ ,
+session and socket in the user's own temporary folder
+.RI ( /var/folders/.../T/elager\-cli/ ,
+mode 0700, emptied at a restart).
+Windows: settings in
+.IR %APPDATA%\eelager\-cli\e ,
+everything else in
+.I %LOCALAPPDATA%\eelager\-cli\e
+.RB ( run\e ,
+.BR state\e ,
+.BR library\e ,
+.BR projects\e );
+private folders get a protected ACL for the user and SYSTEM only.
+An XDG variable that is set wins on every system.
+.TP
+.B Session secret
+macOS: login keychain (generic password, service
+.BR elager\-cli ),
+written through the standard input of
+.B security \-i
+so that it never appears in an argument list.
+Windows: Credential Manager, generic credential
+.BR "elager\-cli:<server>|<user>" ,
+kept on this machine only.
+.B ELAGER_CLI_STORE=file
+uses the session file instead.
+.TP
+.B Daemon
+Windows: a named pipe
+.B \e\e.\epipe\eelager\-cli\-<hash>
+that only this user may open; the client checks that the daemon at the other end runs as the same user.
+Started without a terminal it closes its console window at once and logs to
+.IR daemon.log
+in the runtime folder.
+At logoff Windows ends the detached daemon without a signal; copies it had not pushed yet are pushed at its next start.
+.B autostart off
+only removes the Run value; a running daemon keeps running.
+macOS: launchd restarts the daemon only after a crash, not after a regular end or when another daemon already runs;
+.B autostart off
+stops the daemon started by launchd.
+.TP
+.B KiCad
+Windows:
+.IR "C:\eProgram Files\eKiCad\e<version>\ebin\ekicad.exe" ,
+started detached; macOS: the program inside
+.IR /Applications/KiCad/KiCad.app ,
+so that its end can be awaited.
+Whether KiCad still uses a copy is decided by the command lines of this user's processes and KiCad's lock files (open files are looked at on Linux only).
+Read\-only copies get the read\-only attribute on Windows.
+Links without
+.B project=
+(WebDAV) open on Linux only.
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"

@@ -23,6 +23,14 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .I enlace
 .YS
 .SY elager-cli
+.B register\-url
+.RB [ \-\-remove ]
+.YS
+.SY elager-cli
+.B autostart
+.RB [ on " | " off " | " status ]
+.YS
+.SY elager-cli
 .RB [ \-\-server
 .IR URL ]
 .B server
@@ -166,6 +174,41 @@ Con
 una copia git, véase
 .BR "BIBLIOTECA Y PROYECTOS" ;
 si no hay demonio, se inicia en segundo plano.
+.TP
+.B register\-url \fR[\fB\-\-remove\fR]
+Registrar este elager\-cli como gestor de los enlaces
+.B elager://
+del usuario: Windows
+.BR "HKCU\eSoftware\eClasses\eelager" ,
+orden
+.BR "\(dq<exe>\(dq open\-url \-\- \(dq%1\(dq" ;
+macOS: el paquete de aplicación
+.B ElageR\-Link.app
+(el incluido si elager\-cli está dentro, si no uno creado con
+.BR osacompile (1)
+en
+.IR ~/Applications )
+registrado en LaunchServices; Linux:
+.BR "xdg\-mime default elager\-cli\-url.desktop x\-scheme\-handler/elager" .
+.B \-\-remove
+quita la entrada (Windows, macOS).
+.TP
+.BR autostart " [" on | off | status ]
+Iniciar el demonio en cada inicio de sesión de este usuario, y ahora mismo
+.RB ( on ),
+o dejar de hacerlo
+.RB ( off ).
+Windows: valor
+.B elager\-cli
+en
+.BR "HKCU\eSoftware\eMicrosoft\eWindows\eCurrentVersion\eRun" ;
+macOS: LaunchAgent
+.I ~/Library/LaunchAgents/io.github.beerlesklopfer.elager\-cli.plist
+.RB ( "launchctl bootstrap gui/<uid>" ,
+registro en
+.IR ~/Library/Logs/elager\-cli.log );
+Linux:
+.BR "systemctl \-\-user enable \-\-now elager\-cli.service" .
 .TP
 .B server status
 Estado del servidor: versión, tiempo en marcha, base de datos, sesiones,
@@ -453,6 +496,74 @@ Desde el navegador, un enlace sin
 nunca abre en solo lectura sin avisar.
 El final de KiCad se sigue detectando mirando los procesos cada segundo (los
 eventos del sistema de archivos no dicen si un proceso aún usa la copia).
+.SH WINDOWS Y MACOS
+elager\-cli funciona allí como en Linux; lo que cambia:
+.TP
+.B elager\-cli\-launch.exe
+(Windows) un pequeño programa del subsistema gráfico junto a
+.BR elager\-cli.exe :
+lo inicia con los mismos argumentos sin ventana de consola, espera y termina con su código de salida; un cuadro de mensaje avisa si elager\-cli no puede iniciarse.
+.B register\-url
+y
+.B autostart on
+lo registran para la orden de los enlaces y el valor Run si está presente: no aparece ninguna ventana de consola al iniciar sesión ni al hacer clic en el navegador.
+.TP
+.B Carpetas
+macOS: ajustes, último servidor y biblioteca en
+.IR "~/Library/Application Support/elager\-cli/" ,
+copias de proyectos en
+.IR ~/Library/Caches/elager\-cli/ ,
+sesión y socket en la carpeta temporal propia del usuario
+.RI ( /var/folders/.../T/elager\-cli/ ,
+modo 0700, vaciada al reiniciar).
+Windows: ajustes en
+.IR %APPDATA%\eelager\-cli\e ,
+todo lo demás en
+.I %LOCALAPPDATA%\eelager\-cli\e
+.RB ( run\e ,
+.BR state\e ,
+.BR library\e ,
+.BR projects\e );
+las carpetas privadas reciben una ACL protegida solo para el usuario y SYSTEM.
+Una variable XDG definida tiene prioridad en todos los sistemas.
+.TP
+.B Secreto de sesión
+macOS: llavero de inicio de sesión (contraseña genérica, servicio
+.BR elager\-cli ),
+escrito por la entrada estándar de
+.B security \-i
+para que nunca aparezca en una lista de argumentos.
+Windows: Administrador de credenciales, credencial genérica
+.BR "elager\-cli:<servidor>|<usuario>" ,
+guardada solo en este equipo.
+.B ELAGER_CLI_STORE=file
+usa el archivo de sesión en su lugar.
+.TP
+.B Demonio
+Windows: una tubería con nombre
+.B \e\e.\epipe\eelager\-cli\-<hash>
+que solo este usuario puede abrir; el cliente comprueba que el demonio del otro extremo se ejecuta como el mismo usuario.
+Iniciado sin terminal, cierra enseguida su ventana de consola y registra en
+.I daemon.log
+de la carpeta de ejecución.
+Al cerrar la sesión, Windows termina el demonio desvinculado sin señal; las copias aún no subidas se suben en su siguiente inicio.
+.B autostart off
+solo quita el valor Run; un demonio en marcha sigue funcionando.
+macOS: launchd reinicia el demonio solo tras un fallo, no tras un final normal ni si ya hay un demonio en marcha;
+.B autostart off
+detiene el demonio iniciado por launchd.
+.TP
+.B KiCad
+Windows:
+.IR "C:\eProgram Files\eKiCad\e<versión>\ebin\ekicad.exe" ,
+iniciado desacoplado; macOS: el programa dentro de
+.IR /Applications/KiCad/KiCad.app ,
+para poder esperar su fin.
+Si KiCad sigue usando una copia lo deciden las líneas de órdenes de los procesos del usuario y los archivos de bloqueo de KiCad (archivos abiertos: solo en Linux).
+Las copias de solo lectura reciben el atributo de solo lectura en Windows.
+Los enlaces sin
+.B project=
+(WebDAV) solo se abren en Linux.
 .SH OPCIONES
 .TP
 .BI \-\-server " URL"

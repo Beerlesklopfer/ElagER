@@ -203,19 +203,10 @@ fn tracing_line(msg: &str) {
     eprintln!("{msg}");
 }
 
-/// Desktop notification (best effort; the session of a user service usually has one).
+/// Desktop notification (best effort; the session of a user service usually
+/// has one): notify-send, macOS notification centre, Windows message box.
 pub fn desktop_notify(title: &str, body: &str) {
-    if cfg!(any(windows, target_os = "macos")) {
-        return;
-    }
-    let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager-cli", "--"])
-        .arg(title)
-        .arg(crate::linkhelper::escape_markup(body))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    crate::desktop::notify(title, body, false, false);
 }
 
 /// What the answers of the daemon look at.
@@ -285,12 +276,21 @@ async fn open_project(link: &str, readonly: bool, ctx: &Ctx) -> J {
 /// `elager-cli daemon`: runs until SIGTERM/Ctrl-C.
 pub async fn run(paths: Paths) -> Result<()> {
     let claim = Arc::new(crate::ipc::claim(&paths)?);
+    // Windows without a console (launcher, autostart): the log goes to a file,
+    // only now that this is the one daemon of the user (no second one rotates it)
+    #[cfg(windows)]
+    if crate::win::without_console() {
+        crate::win::log_to(&paths.run_dir.join("daemon.log"));
+    }
     let state = Arc::new(Mutex::new(State { pid: std::process::id(), version: crate::buildinfo::VERSION, since: now_local(), ..Default::default() }));
     let wake = Arc::new(tokio::sync::Notify::new());
     let library = Arc::new(Mutex::new(crate::libsync::LibState::default()));
-    eprintln!("elager-cli-Daemon läuft (PID {}, Socket {})", std::process::id(), paths.socket().display());
+    #[cfg(windows)]
+    let endpoint = format!("Pipe {}", paths.pipe_name());
+    #[cfg(not(windows))]
+    let endpoint = format!("Socket {}", paths.socket().display());
+    eprintln!("elager-cli-Daemon läuft (PID {}, {endpoint})", std::process::id());
     let ctx = Arc::new(Ctx { paths: paths.clone(), state: state.clone(), library: library.clone(), wake: wake.clone(), notify: desktop_notify });
-    #[cfg(unix)]
     {
         let (c, ctx) = (claim.clone(), ctx.clone());
         tokio::spawn(async move {
@@ -333,7 +333,24 @@ async fn shutdown() {
             _ = term.recv() => {}
         }
     }
-    #[cfg(not(unix))]
+    // Windows: Ctrl-C/Ctrl-Break in a terminal, its window closed, logoff and
+    // shutdown (a daemon without console – autostart – simply ends with the session)
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows as w;
+        let (Ok(mut brk), Ok(mut close), Ok(mut logoff), Ok(mut down)) = (w::ctrl_break(), w::ctrl_close(), w::ctrl_logoff(), w::ctrl_shutdown()) else {
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+            _ = logoff.recv() => {}
+            _ = down.recv() => {}
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = tokio::signal::ctrl_c().await;
     }

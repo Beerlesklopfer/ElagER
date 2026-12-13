@@ -61,10 +61,14 @@ jobs:
 
   # elager-cli runs on the workstations, also under Windows and macOS: build
   # the elager-cli binary there and run its unit tests only (`cargo test
-  # --bin elager-cli`: process check via tasklist/ps, library tables, paths,
-  # watcher). The end-to-end tests (tests/elager_cli*.rs) need the server and
-  # Linux and run in the job above; the server and the GUI are not built here
-  # (the binary embeds no frontend/dist).
+  # --bin elager-cli`: daemon endpoint – named pipe / Unix socket – round
+  # trip, key store – Credential Manager / login keychain – with a test
+  # name, repository lock, folders, process list and command lines, read-only
+  # copy, registry entries / app bundle, library tables, watcher), then build
+  # the packaging from the debug binary (Inno Setup script, macOS app bundle)
+  # so both stay buildable. The end-to-end tests (tests/elager_cli*.rs) need
+  # the server and Linux and run in the job above; the server and the GUI are
+  # not built here (the binary embeds no frontend/dist).
   cli:
     name: elager-cli auf ${{ matrix.os }}
     strategy:
@@ -84,8 +88,35 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # elager-cli-launch: the Windows launcher without console (the tests
+      # look for it next to elager-cli.exe)
       - name: elager-cli bauen
-        run: cargo build --locked --bin elager-cli
+        run: cargo build --locked --bin elager-cli --bin elager-cli-launch
 
       - name: cargo test --bin elager-cli
         run: cargo test --locked --bin elager-cli
+
+      - name: Inno-Setup-Skript elager-cli.iss übersetzen (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup konnte nicht installiert werden' }
+          }
+          $root = (Get-Location).Path
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$version" "/DExe=$root\target\debug\elager-cli.exe" "/DLauncher=$root\target\debug\elager-cli-launch.exe" "/DOutDir=$env:RUNNER_TEMP\iss" packaging\windows\elager-cli.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen ($LASTEXITCODE)" }
+          Get-ChildItem "$env:RUNNER_TEMP\iss"
+
+      - name: App-Bündel ElageR-Link.app bauen (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/build-app.sh target/debug/elager-cli "$RUNNER_TEMP/app"
+          cd "$RUNNER_TEMP/app" && tar -xzf elager-cli-*.tar.gz
+          app=$(ls -d elager-cli-*/ElageR-Link.app)
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$app/Contents/Info.plist")" = elager
+          codesign --verify --deep "$app"
+          "$app/Contents/MacOS/elager-cli" --version

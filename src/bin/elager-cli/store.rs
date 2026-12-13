@@ -3,11 +3,24 @@
 //! The local session (like a Kerberos ticket cache).
 //!
 //! Only the session secret the server handed out is kept, never the password.
-//! The secret goes into the desktop's key store (Secret Service through
-//! `secret-tool`, package libsecret-tools) when one answers, else into the
-//! session file (mode 0600, in `$XDG_RUNTIME_DIR/elager-cli/`). The session file
-//! always holds what is no secret: server, user, end of the session.
-//! `ELAGER_CLI_STORE=file` never uses the key store.
+//! The secret goes into the key store of the system when one answers, else
+//! into the session file (mode 0600, in `$XDG_RUNTIME_DIR/elager-cli/`;
+//! Windows: owner-only ACL). The session file always holds what is no secret:
+//! server, user, end of the session. `ELAGER_CLI_STORE=file` never uses the
+//! key store.
+//!
+//! - **Linux:** Secret Service through `secret-tool` (package libsecret-tools),
+//!   the secret on its stdin.
+//! - **macOS:** the login keychain through `/usr/bin/security`, generic
+//!   password of service `elager-cli`. The secret never appears in an argument
+//!   list (which `ps` shows every user): it is written as an
+//!   `add-generic-password … -w <secret>` command line to the stdin of
+//!   `security -i` (interactive mode). The item is created by `security`, so
+//!   reading it back later needs no confirmation dialog, also after an update
+//!   of elager-cli (an unsigned binary would be asked about again each time).
+//! - **Windows:** the Credential Manager (generic credential
+//!   `elager-cli:<server>|<user>`, persisted on this machine only, never
+//!   roaming), through the Win32 API (`CredWriteW`/`CredReadW`/`CredDeleteW`).
 
 use crate::paths::{private_dir, Paths};
 use anyhow::{Context, Result};
@@ -99,12 +112,14 @@ pub trait Secrets: Send + Sync {
 
 /// The Secret Service through `secret-tool` (libsecret-tools): no D-Bus code in
 /// this program, and a locked or missing key store simply fails (then the file is used).
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 pub struct SecretTool {
     program: PathBuf,
 }
 
 const SECRET_TOOL_LIMIT: Duration = Duration::from_secs(10);
 
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 impl SecretTool {
     /// `secret-tool` on PATH and a session bus to reach the key store.
     pub fn find() -> Option<SecretTool> {
@@ -175,6 +190,157 @@ impl Secrets for SecretTool {
     }
 }
 
+/// The key-store name of a session: `<server>|<user in lower case>`.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn account(s: &Session) -> String {
+    format!("{}|{}", s.server, s.user.to_lowercase())
+}
+
+/// The secrets the server hands out: hex. Anything else is not put into a
+/// command line of `security -i` (no quoting needed, nothing to inject).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn plain_secret(secret: &str) -> bool {
+    !secret.is_empty() && secret.len() <= 512 && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `text` with everything outside `[A-Za-z0-9._:/|@-]` percent-encoded – a
+/// single word for the command line of `security -i`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn keychain_word(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b".:/|@-_".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The macOS keychain through `/usr/bin/security` (see the module documentation).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Keychain {
+    program: PathBuf,
+    /// service name of the items (`elager-cli`; tests use their own)
+    service: String,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Keychain {
+    pub fn find(service: &str) -> Option<Keychain> {
+        let program = PathBuf::from("/usr/bin/security");
+        program.is_file().then(|| Keychain { program, service: service.to_string() })
+    }
+
+    fn run(&self, args: &[&str], input: Option<&str>) -> Result<std::process::Output> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(&self.program)
+            .args(args)
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("security nicht startbar")?;
+        if let (Some(i), Some(mut stdin)) = (input, child.stdin.take()) {
+            stdin.write_all(i.as_bytes())?;
+            // stdin closes here: `security -i` ends after the last line
+        }
+        let until = std::time::Instant::now() + SECRET_TOOL_LIMIT;
+        loop {
+            if child.try_wait()?.is_some() {
+                return Ok(child.wait_with_output()?);
+            }
+            if std::time::Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                anyhow::bail!("Schlüsselbund antwortet nicht (gesperrt?)");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn put_raw(&self, account: &str, secret: &str) -> Result<()> {
+        if !plain_secret(secret) {
+            anyhow::bail!("Geheimnis hat unerwartete Zeichen");
+        }
+        // -U: replace an existing item; the secret only on stdin
+        let line = format!("add-generic-password -U -s {} -a {} -l {} -w {secret}\n", keychain_word(&self.service), keychain_word(account), keychain_word(&format!("ElageR-Sitzung:{account}")));
+        let o = self.run(&["-i"], Some(&line))?;
+        // interactive mode does not always fail with its commands: read back
+        match self.get_raw(account)? {
+            Some(v) if v == secret => Ok(()),
+            _ => anyhow::bail!("Schlüsselbund: {}", String::from_utf8_lossy(&o.stderr).trim()),
+        }
+    }
+
+    fn get_raw(&self, account: &str) -> Result<Option<String>> {
+        let (svc, acc) = (keychain_word(&self.service), keychain_word(account));
+        let o = self.run(&["find-generic-password", "-s", &svc, "-a", &acc, "-w"], None)?;
+        let v = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        Ok((o.status.success() && !v.is_empty()).then_some(v))
+    }
+
+    fn delete_raw(&self, account: &str) -> Result<()> {
+        let (svc, acc) = (keychain_word(&self.service), keychain_word(account));
+        self.run(&["delete-generic-password", "-s", &svc, "-a", &acc], None)?;
+        Ok(())
+    }
+}
+
+impl Secrets for Keychain {
+    fn put(&self, s: &Session, secret: &str) -> Result<()> {
+        self.put_raw(&account(s), secret)
+    }
+    fn get(&self, s: &Session) -> Result<Option<String>> {
+        self.get_raw(&account(s))
+    }
+    fn delete(&self, s: &Session) -> Result<()> {
+        self.delete_raw(&account(s))
+    }
+}
+
+/// The Windows Credential Manager (see the module documentation).
+#[cfg(windows)]
+pub struct WinCred {
+    /// prefix of the credential names (`elager-cli`; tests use their own)
+    service: String,
+}
+
+#[cfg(windows)]
+impl WinCred {
+    pub fn new(service: &str) -> WinCred {
+        WinCred { service: service.to_string() }
+    }
+    fn target(&self, s: &Session) -> String {
+        format!("{}:{}", self.service, account(s))
+    }
+}
+
+#[cfg(windows)]
+impl Secrets for WinCred {
+    fn put(&self, s: &Session, secret: &str) -> Result<()> {
+        crate::win::cred_write(&self.target(s), &s.user, secret.as_bytes())
+    }
+    fn get(&self, s: &Session) -> Result<Option<String>> {
+        Ok(crate::win::cred_read(&self.target(s))?.map(|b| String::from_utf8_lossy(&b).into_owned()).filter(|v| !v.is_empty()))
+    }
+    fn delete(&self, s: &Session) -> Result<()> {
+        crate::win::cred_delete(&self.target(s))
+    }
+}
+
+/// The key store of this system (None: none answers here).
+fn system_secrets() -> Option<Box<dyn Secrets>> {
+    #[cfg(windows)]
+    return Some(Box::new(WinCred::new("elager-cli")));
+    #[cfg(target_os = "macos")]
+    return Keychain::find("elager-cli").map(|k| Box::new(k) as Box<dyn Secrets>);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return SecretTool::find().map(|s| Box::new(s) as Box<dyn Secrets>);
+}
+
 /// Last server and user (defaults of the next login; no secret).
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Last {
@@ -210,7 +376,7 @@ impl Store {
     /// The store of this user: key store unless `ELAGER_CLI_STORE=file`.
     pub fn open(paths: &Paths) -> Store {
         let file_only = std::env::var("ELAGER_CLI_STORE").is_ok_and(|v| v.eq_ignore_ascii_case("file"));
-        let secrets: Option<Box<dyn Secrets>> = if file_only { None } else { SecretTool::find().map(|s| Box::new(s) as Box<dyn Secrets>) };
+        let secrets: Option<Box<dyn Secrets>> = if file_only { None } else { system_secrets() };
         Store { paths: paths.clone(), secrets }
     }
 
@@ -276,13 +442,20 @@ impl Store {
 
     /// Modification time and file number of the session file (None: no
     /// session). Every write replaces the file, so the number changes even
-    /// within one tick of the file system clock.
+    /// within one tick of the file system clock. Windows has no inode number
+    /// in std: there a hash of the (small) file's content stands in, so two
+    /// writes within one tick of the clock are told apart all the same.
     fn stamp(&self) -> Option<Stamp> {
         let m = std::fs::metadata(self.session_file()).ok()?;
         #[cfg(unix)]
         let ino = std::os::unix::fs::MetadataExt::ino(&m);
         #[cfg(not(unix))]
-        let ino = m.len();
+        let ino = {
+            use sha2::Digest;
+            let bytes = std::fs::read(self.session_file()).ok()?;
+            let h = sha2::Sha256::digest(&bytes);
+            u64::from_le_bytes(h[..8].try_into().ok()?)
+        };
         Some((m.modified().ok()?, ino))
     }
 
@@ -482,6 +655,86 @@ pub mod tests {
         // logout: gone
         st.clear().unwrap();
         assert!(st.load_cached(&mut cache, false).is_none() && cache.is_none());
+    }
+
+    /// Two sessions written within the same tick of the file-system clock are
+    /// still told apart (Unix: the inode of the replaced file, Windows: a hash
+    /// of the content).
+    #[test]
+    fn a_change_within_one_clock_tick_is_noticed() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths::below(d.path());
+        let mem = Mem::default();
+        let st = Store::with(&p, Some(Box::new(mem.clone())));
+        let mut cache = None;
+        let a = session(3600, 36000);
+        st.save(&a, "eins").unwrap();
+        let t = std::fs::metadata(p.session_file()).unwrap().modified().unwrap();
+        assert_eq!(st.load_cached(&mut cache, false).unwrap().1, "eins");
+        let mut b = a.clone();
+        b.user = "Bert".into();
+        st.save(&b, "zwei").unwrap();
+        // same modification time as before, as within one clock tick
+        std::fs::File::options().write(true).open(p.session_file()).unwrap().set_modified(t).unwrap();
+        assert_eq!(std::fs::metadata(p.session_file()).unwrap().modified().unwrap(), t);
+        let (s, secret) = st.load_cached(&mut cache, false).unwrap();
+        assert_eq!((s.user.as_str(), secret.as_str()), ("Bert", "zwei"));
+    }
+
+    #[test]
+    fn keychain_words_and_secrets() {
+        assert_eq!(keychain_word("https://e.lan:8443|anna"), "https://e.lan:8443|anna");
+        assert_eq!(keychain_word("https://e.lan|anna maria\"x"), "https://e.lan|anna%20maria%22x");
+        assert_eq!(keychain_word("jörg\n-w"), "j%C3%B6rg%0A-w");
+        assert!(plain_secret("0123abcdef") && plain_secret("A-b_9"));
+        for bad in ["", "a b", "a\nb", "a\"b", "x;y", "-w x"] {
+            assert!(!plain_secret(bad), "{bad:?}");
+        }
+    }
+
+    /// The real key store of this system with its own service name (removed
+    /// again): macOS keychain, Windows Credential Manager. Linux uses the
+    /// Secret Service only through the desktop's `secret-tool`, which the tests
+    /// leave alone (the user's real key ring).
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_system_key_store_round_trip() {
+        let service = format!("elager-cli-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        #[cfg(windows)]
+        let k: Box<dyn Secrets> = Box::new(WinCred::new(&service));
+        #[cfg(target_os = "macos")]
+        let k: Box<dyn Secrets> = Box::new(Keychain::find(&service).expect("/usr/bin/security"));
+        let mut s = session(3600, 36000);
+        s.user = "Anna Maria".into();
+        let _ = k.delete(&s);
+        assert_eq!(k.get(&s).unwrap(), None);
+        k.put(&s, "0123456789abcdef").unwrap();
+        assert_eq!(k.get(&s).unwrap().as_deref(), Some("0123456789abcdef"));
+        // a new login replaces it
+        k.put(&s, "fedcba9876543210").unwrap();
+        assert_eq!(k.get(&s).unwrap().as_deref(), Some("fedcba9876543210"));
+        // another user on the same server is another entry
+        let mut other = s.clone();
+        other.user = "Bert".into();
+        assert_eq!(k.get(&other).unwrap(), None);
+        // through the store: only metadata in the file
+        let d = tempfile::tempdir().unwrap();
+        let p = Paths::below(d.path());
+        let st = Store::with(&p, Some(k));
+        assert_eq!(st.save(&s, "00ff00ff").unwrap(), Backend::Keyring);
+        assert!(!std::fs::read_to_string(p.session_file()).unwrap().contains("00ff00ff"));
+        assert_eq!(st.load().unwrap().1, "00ff00ff");
+        st.clear().unwrap();
+        assert!(st.load().is_none());
+        #[cfg(windows)]
+        let k = WinCred::new(&service);
+        #[cfg(target_os = "macos")]
+        let k = Keychain::find(&service).unwrap();
+        assert_eq!(k.get(&s).unwrap(), None, "removed with the logout");
+        // a secret with unexpected characters never reaches the keychain's command line
+        #[cfg(target_os = "macos")]
+        assert!(k.put(&s, "a b -w x").is_err());
+        let _ = k.delete(&s);
     }
 
     #[test]

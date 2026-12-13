@@ -44,6 +44,7 @@ mod tls;
 mod client;
 mod commands;
 mod daemon;
+mod desktop;
 mod gitc;
 mod ipc;
 mod kicadsetup;
@@ -53,6 +54,8 @@ mod projsync;
 mod sexpr;
 mod store;
 mod watch;
+#[cfg(windows)]
+mod win;
 
 use clap::{Parser, Subcommand};
 
@@ -109,6 +112,21 @@ pub enum Cmd {
     Projects {
         #[command(subcommand)]
         cmd: ProjectsCmd,
+    },
+    /// Diesen elager-cli als Öffner der elager://-Links des Benutzers eintragen (Windows:
+    /// HKCU\Software\Classes\elager, macOS: App ElageR-Link.app bei LaunchServices,
+    /// Linux: xdg-mime für elager-cli-url.desktop).
+    RegisterUrl {
+        /// Den Eintrag wieder entfernen (Windows, macOS).
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Den Daemon bei jeder Anmeldung starten (Windows: HKCU\…\Run, macOS: LaunchAgent,
+    /// Linux: systemd-Benutzer-Unit elager-cli.service).
+    Autostart {
+        /// on: einschalten und jetzt starten, off: ausschalten, status: anzeigen.
+        #[arg(value_parser = ["on", "off", "status"], default_value = "status")]
+        action: String,
     },
     /// Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
     Server {
@@ -226,6 +244,14 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
 
 fn main() {
     let cli = Cli::parse();
+    // Windows: started without the launcher (elager-cli-launch.exe) from the Run
+    // key or by the browser, the daemon and the link helper get a console window
+    // of their own – leave it at once (the daemon logs to daemon.log in its
+    // runtime folder once it is the one daemon of the user)
+    #[cfg(windows)]
+    if matches!(cli.cmd, Cmd::Daemon | Cmd::OpenUrl { .. }) {
+        win::leave_own_console();
+    }
     // the link helper is started by the browser: no runtime needed, errors as notification
     if let Cmd::OpenUrl { url, read_only } = &cli.cmd {
         let r = paths::Paths::from_env().and_then(|p| commands::open_url(&p, cli.server.as_deref(), url, *read_only));
@@ -242,10 +268,17 @@ fn main() {
             std::process::exit(exit::ERROR);
         }
     };
+    let daemon = matches!(cli.cmd, Cmd::Daemon);
     let r = paths::Paths::from_env().and_then(|p| rt.block_on(commands::run(cli, p)));
     if let Err(e) = r {
         eprintln!("Fehler: {e:#}");
-        std::process::exit(exit_code(&e));
+        let code = exit_code(&e);
+        // under launchd (LaunchAgent of `autostart on`) "another daemon runs" is
+        // no failure: exit 0, so KeepAlive does not restart it every few seconds
+        if daemon && code == exit::ALREADY_RUNNING && std::env::var_os("ELAGER_CLI_UNDER_LAUNCHD").is_some_and(|v| v == "1") {
+            std::process::exit(0);
+        }
+        std::process::exit(code);
     }
 }
 
@@ -278,6 +311,11 @@ mod tests {
         assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
         assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
         assert!(parse(&["projects", "push", "x"]).is_err());
+        assert!(matches!(parse(&["register-url"]).unwrap().cmd, Cmd::RegisterUrl { remove: false }));
+        assert!(matches!(parse(&["register-url", "--remove"]).unwrap().cmd, Cmd::RegisterUrl { remove: true }));
+        assert!(matches!(parse(&["autostart"]).unwrap().cmd, Cmd::Autostart { ref action } if action == "status"));
+        assert!(matches!(parse(&["autostart", "on"]).unwrap().cmd, Cmd::Autostart { ref action } if action == "on"));
+        assert!(parse(&["autostart", "vielleicht"]).is_err());
         // wrong calls: clap's exit code 2
         for bad in [&["server"][..], &["server", "unlock"], &["login", "extra"], &["gibtsnicht"]] {
             let e = parse(bad).unwrap_err();

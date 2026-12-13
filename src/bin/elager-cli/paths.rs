@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where elager-cli keeps things, and its settings file.
 //!
+//! Linux (and other Unix systems):
 //! - settings: `$XDG_CONFIG_HOME/elager-cli/elager-cli.ini` (`[Server] Url`, `CA`;
 //!   `[KiCad] Server` for the link helper), only read;
 //! - session and daemon socket: `$XDG_RUNTIME_DIR/elager-cli/` (memory, ends
@@ -12,6 +13,20 @@
 //! - the library clone: `$XDG_DATA_HOME/elager-cli/library` (`[Bibliothek] Ordner`);
 //! - project checkouts while KiCad runs (and until they are pushed):
 //!   `$XDG_CACHE_HOME/elager-cli/projects/<server>/<id>` – persistent, never /tmp.
+//!
+//! macOS: settings, last server and the library in `~/Library/Application
+//! Support/elager-cli/`, project checkouts in `~/Library/Caches/elager-cli/`,
+//! session and socket in the user's own temporary folder
+//! (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, `/var/folders/…/T/elager-cli`: mode
+//! 0700, emptied at a restart – the counterpart of `$XDG_RUNTIME_DIR`), else
+//! `~/Library/Caches/elager-cli/`.
+//!
+//! Windows: settings in `%APPDATA%\elager-cli\`; session (`run\`), last
+//! server (`state\`), library and project checkouts in
+//! `%LOCALAPPDATA%\elager-cli\` (never roaming). Private folders get a
+//! protected ACL: only the user and SYSTEM.
+//!
+//! An XDG variable that is set wins on every system.
 
 use std::path::{Path, PathBuf};
 
@@ -35,57 +50,117 @@ fn env_dir(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+/// The kind of system whose folder conventions apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    /// Linux and the other Unix systems: XDG base directories
+    Unix,
+    Mac,
+    Windows,
+}
+
+impl Os {
+    pub const CURRENT: Os = if cfg!(windows) {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::Mac
+    } else {
+        Os::Unix
+    };
+}
+
+/// The user's own temporary folder on macOS (`/var/folders/…/T/`), the same
+/// for a terminal and a LaunchAgent (unlike `$TMPDIR`, which launchd may not set).
+#[cfg(target_os = "macos")]
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: buffer of buf.len() bytes; confstr NUL-terminates within it.
+    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr() as *mut libc::c_char, buf.len()) };
+    if n == 0 || n > buf.len() {
+        return None;
+    }
+    buf.truncate(n - 1);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf))).filter(|p| p.is_absolute() && p.is_dir())
+}
+
 impl Paths {
-    /// The folders of the current user (XDG variables, else below HOME). The
-    /// session never lands in a shared folder such as /tmp: without
-    /// `XDG_RUNTIME_DIR` it goes to `/run/user/<uid>`, else below HOME; without
-    /// HOME and the XDG variables elager-cli refuses.
+    /// The folders of the current user (XDG variables, else the conventions of
+    /// the system, see the module documentation). The session never lands in a
+    /// shared folder such as /tmp: on Linux without `XDG_RUNTIME_DIR` it goes to
+    /// `/run/user/<uid>`, else below HOME; without HOME (Windows: without
+    /// `%LOCALAPPDATA%`/`%APPDATA%`) and the XDG variables elager-cli refuses.
     pub fn from_env() -> anyhow::Result<Paths> {
-        #[cfg(unix)]
+        #[cfg(target_os = "macos")]
+        let user_run = darwin_user_temp_dir();
+        #[cfg(all(unix, not(target_os = "macos")))]
         let user_run = Some(PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))).filter(|d| d.is_dir());
         #[cfg(not(unix))]
         let user_run = None;
-        Paths::from_vars(env_dir, user_run)
+        Paths::for_os(Os::CURRENT, env_dir, user_run)
     }
 
     /// [`Paths::from_env`] with the variables from `var` and the user's
-    /// runtime folder `user_run` (tests).
+    /// runtime folder `user_run` (tests); Linux conventions.
+    #[cfg(all(test, unix))]
     pub fn from_vars(var: impl Fn(&str) -> Option<PathBuf>, user_run: Option<PathBuf>) -> anyhow::Result<Paths> {
-        let home = var("HOME");
+        Paths::for_os(Os::Unix, var, user_run)
+    }
+
+    /// The folders by the conventions of `os`, with the variables from `var`
+    /// and the user's runtime folder `user_run` (Linux: `/run/user/<uid>`,
+    /// macOS: the user's temporary folder).
+    pub fn for_os(os: Os, var: impl Fn(&str) -> Option<PathBuf>, user_run: Option<PathBuf>) -> anyhow::Result<Paths> {
+        // Windows has no HOME as a rule: USERPROFILE stands in
+        let home = var("HOME").or_else(|| if os == Os::Windows { var("USERPROFILE") } else { None });
         let below_home = |rel: &str, what: &str| -> anyhow::Result<PathBuf> {
             home.as_ref().map(|h| h.join(rel)).ok_or_else(|| anyhow::anyhow!("HOME ist nicht gesetzt – kein Ort für {what} (HOME oder die XDG-Variablen setzen)"))
         };
-        let config = match var("XDG_CONFIG_HOME") {
-            Some(d) => d,
-            None => below_home(".config", "die Einstellungen")?,
+        // the base folders of the system (Linux: XDG defaults below HOME)
+        let (config, run_fallback, state, data, cache, legacy) = match os {
+            Os::Unix => {
+                let config = || below_home(".config", "die Einstellungen");
+                let cache = || below_home(".cache", "die Projektkopien");
+                (
+                    var("XDG_CONFIG_HOME").map_or_else(config, Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map(|d| d.join("elager-cli")).map_or_else(|| below_home(".cache/elager-cli", "die Sitzung"), Ok)?,
+                    var("XDG_STATE_HOME").map_or_else(|| below_home(".local/state", "den letzten Server"), Ok)?.join("elager-cli"),
+                    var("XDG_DATA_HOME").map_or_else(|| below_home(".local/share", "die Bibliothek"), Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map_or_else(cache, Ok)?.join("elager-cli"),
+                    var("XDG_CONFIG_HOME").map_or_else(config, Ok)?.join("elager").join("ElageR.ini"),
+                )
+            }
+            Os::Mac => {
+                let support = || below_home("Library/Application Support", "die Einstellungen");
+                let caches = || below_home("Library/Caches", "die Projektkopien");
+                (
+                    var("XDG_CONFIG_HOME").map_or_else(support, Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map_or_else(caches, Ok)?.join("elager-cli"),
+                    var("XDG_STATE_HOME").map_or_else(support, Ok)?.join("elager-cli"),
+                    var("XDG_DATA_HOME").map_or_else(support, Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map_or_else(caches, Ok)?.join("elager-cli"),
+                    var("XDG_CONFIG_HOME").map(|d| d.join("elager")).map_or_else(|| support().map(|s| s.join("ElageR")), Ok)?.join("ElageR.ini"),
+                )
+            }
+            Os::Windows => {
+                let need = |v: &str, what: &str| var(v).ok_or_else(|| anyhow::anyhow!("%{v}% ist nicht gesetzt – kein Ort für {what}"));
+                let local = || need("LOCALAPPDATA", "die Sitzung und die Bibliothek");
+                let roaming = || need("APPDATA", "die Einstellungen");
+                (
+                    var("XDG_CONFIG_HOME").map_or_else(roaming, Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map(|d| d.join("elager-cli")).map_or_else(|| local().map(|l| l.join("elager-cli").join("run")), Ok)?,
+                    var("XDG_STATE_HOME").map(|d| d.join("elager-cli")).map_or_else(|| local().map(|l| l.join("elager-cli").join("state")), Ok)?,
+                    var("XDG_DATA_HOME").map_or_else(local, Ok)?.join("elager-cli"),
+                    var("XDG_CACHE_HOME").map_or_else(local, Ok)?.join("elager-cli"),
+                    var("XDG_CONFIG_HOME").map(|d| d.join("elager")).map_or_else(|| roaming().map(|r| r.join("ElageR")), Ok)?.join("ElageR.ini"),
+                )
+            }
         };
         let run_dir = match var("XDG_RUNTIME_DIR").or(user_run) {
             Some(d) => d.join("elager-cli"),
-            None => match var("XDG_CACHE_HOME") {
-                Some(d) => d.join("elager-cli"),
-                None => below_home(".cache/elager-cli", "die Sitzung")?,
-            },
+            None => run_fallback,
         };
-        let state = match var("XDG_STATE_HOME") {
-            Some(d) => d,
-            None => below_home(".local/state", "den letzten Server")?,
-        };
-        let data = match var("XDG_DATA_HOME") {
-            Some(d) => d,
-            None => below_home(".local/share", "die Bibliothek")?,
-        };
-        let cache = match var("XDG_CACHE_HOME") {
-            Some(d) => d,
-            None => below_home(".cache", "die Projektkopien")?,
-        };
-        Ok(Paths {
-            config_dir: config.join("elager-cli"),
-            run_dir,
-            state_dir: state.join("elager-cli"),
-            legacy_ini: Some(config.join("elager").join("ElageR.ini")),
-            data_dir: data.join("elager-cli"),
-            cache_dir: cache.join("elager-cli"),
-        })
+        Ok(Paths { config_dir: config, run_dir, state_dir: state, legacy_ini: Some(legacy), data_dir: data, cache_dir: cache })
     }
 
     /// All folders below `root` (tests).
@@ -100,11 +175,27 @@ impl Paths {
     pub fn session_file(&self) -> PathBuf {
         self.run_dir.join("session.json")
     }
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn socket(&self) -> PathBuf {
         self.run_dir.join("daemon.sock")
     }
     pub fn lock_file(&self) -> PathBuf {
         self.run_dir.join("daemon.lock")
+    }
+    /// Process id of the running daemon (Windows: the locked `daemon.lock`
+    /// cannot be read by others).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn pid_file(&self) -> PathBuf {
+        self.run_dir.join("daemon.pid")
+    }
+    /// The daemon's named pipe (Windows): one per runtime folder, i.e. per
+    /// user (`\\.\pipe\elager-cli-<hash of the folder>`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn pipe_name(&self) -> String {
+        use sha2::Digest;
+        let h = sha2::Sha256::digest(self.run_dir.to_string_lossy().to_lowercase().as_bytes());
+        let hex: String = h.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        format!(r"\\.\pipe\elager-cli-{hex}")
     }
     pub fn last_file(&self) -> PathBuf {
         self.state_dir.join("last.json")
@@ -119,7 +210,8 @@ impl Paths {
     }
 }
 
-/// Creates `dir` (and parents) with mode 0700 and refuses one owned by someone else.
+/// Creates `dir` (and parents) with mode 0700 and refuses one owned by someone
+/// else (Windows: a protected ACL for this user and SYSTEM only).
 pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
@@ -134,8 +226,23 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
     }
-    #[cfg(not(unix))]
-    std::fs::create_dir_all(dir)?;
+    #[cfg(windows)]
+    {
+        let existed = dir.exists();
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("Ordner {} nicht anlegbar: {e}", dir.display()))?;
+        let m = std::fs::symlink_metadata(dir)?;
+        if !m.is_dir() {
+            anyhow::bail!("{} ist kein Ordner – bitte prüfen", dir.display());
+        }
+        // the counterpart of mode 0700: only this user and SYSTEM – set when the
+        // folder is new or has other rights (setting it walks the whole tree);
+        // a file system without ACLs keeps working, with a note
+        if !existed || !crate::win::is_only_me(dir) {
+            if let Err(e) = crate::win::restrict_to_me(dir) {
+                eprintln!("Hinweis: Rechte von {} nicht auf diesen Benutzer beschränkbar ({e:#})", dir.display());
+            }
+        }
+    }
     Ok(())
 }
 
@@ -229,7 +336,7 @@ impl Settings {
         let ini = Ini::load(&p.ini());
         let base = p.config_dir.clone();
         let secs = |s: &str, k: &str| ini.get(s, k).and_then(|v| v.trim().parse::<u64>().ok()).filter(|n| *n > 0);
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = std::env::var_os("HOME").or_else(|| if cfg!(windows) { std::env::var_os("USERPROFILE") } else { None }).map(PathBuf::from);
         Settings {
             server: ini.get("Server", "Url"),
             ca: ini.get("Server", "CA").map(|c| base.join(c)),
@@ -237,7 +344,7 @@ impl Settings {
             // `~/…` and relative paths are below HOME
             library_dir: ini.get("Bibliothek", "Ordner").and_then(|o| {
                 let o = o.trim().to_string();
-                let rel = o.strip_prefix("~/").unwrap_or(&o).to_string();
+                let rel = o.strip_prefix("~/").or_else(|| o.strip_prefix("~\\")).unwrap_or(&o).to_string();
                 if Path::new(&o).is_absolute() {
                     Some(PathBuf::from(o))
                 } else {
@@ -378,6 +485,53 @@ mod tests {
         assert_eq!(p.projects_dir(), PathBuf::from("/home/a/.cache/elager-cli/projects"));
     }
 
+    #[test]
+    fn folders_of_macos_and_windows() {
+        let vars = |m: &'static [(&'static str, &'static str)]| move |k: &str| m.iter().find(|(n, _)| *n == k).map(|(_, v)| PathBuf::from(v));
+        // macOS: Application Support, Caches, the user's temporary folder for the session
+        let home = PathBuf::from("/Users/a");
+        let support = home.join("Library/Application Support/elager-cli");
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a")]), Some(PathBuf::from("/var/folders/x/T"))).unwrap();
+        assert_eq!(p.config_dir, support);
+        assert_eq!((p.state_dir.clone(), p.data_dir.clone()), (support.clone(), support.clone()));
+        assert_eq!(p.cache_dir, home.join("Library/Caches/elager-cli"));
+        assert_eq!(p.run_dir, PathBuf::from("/var/folders/x/T/elager-cli"));
+        assert_eq!(p.legacy_ini, Some(home.join("Library/Application Support/ElageR/ElageR.ini")));
+        assert_eq!(p.projects_dir(), home.join("Library/Caches/elager-cli/projects"));
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a")]), None).unwrap();
+        assert_eq!(p.run_dir, home.join("Library/Caches/elager-cli"));
+        // an XDG variable wins
+        let p = Paths::for_os(Os::Mac, vars(&[("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/Users/a/.config")]), None).unwrap();
+        assert_eq!(p.config_dir, PathBuf::from("/Users/a/.config/elager-cli"));
+        assert!(Paths::for_os(Os::Mac, vars(&[]), None).unwrap_err().to_string().contains("HOME"));
+        // Windows: settings roaming, everything else local
+        let (local, roaming) = (PathBuf::from("C:\\Users\\a\\AppData\\Local"), PathBuf::from("C:\\Users\\a\\AppData\\Roaming"));
+        let w = &[("LOCALAPPDATA", "C:\\Users\\a\\AppData\\Local"), ("APPDATA", "C:\\Users\\a\\AppData\\Roaming"), ("USERPROFILE", "C:\\Users\\a")];
+        let p = Paths::for_os(Os::Windows, vars(w), None).unwrap();
+        assert_eq!(p.config_dir, roaming.join("elager-cli"));
+        assert_eq!(p.ini(), roaming.join("elager-cli").join("elager-cli.ini"));
+        assert_eq!(p.run_dir, local.join("elager-cli").join("run"));
+        assert_eq!(p.state_dir, local.join("elager-cli").join("state"));
+        assert_eq!(p.data_dir, local.join("elager-cli"));
+        assert_eq!(p.cache_dir, local.join("elager-cli"));
+        assert_eq!(Settings::default().library(&p), local.join("elager-cli").join("library"));
+        assert_eq!(p.legacy_ini, Some(roaming.join("ElageR").join("ElageR.ini")));
+        let e = Paths::for_os(Os::Windows, vars(&[("APPDATA", "C:\\r")]), None).unwrap_err();
+        assert!(e.to_string().contains("LOCALAPPDATA"), "{e}");
+        assert!(Paths::for_os(Os::Windows, vars(&[("LOCALAPPDATA", "C:\\l")]), None).unwrap_err().to_string().contains("APPDATA"));
+        // the folders of this very system resolve (CI: Linux, macOS, Windows)
+        let here = Paths::from_env().unwrap();
+        assert!(here.run_dir.is_absolute() && here.config_dir.ends_with("elager-cli"), "{here:?}");
+        if cfg!(windows) {
+            assert!(here.run_dir.ends_with("elager-cli\\run") || std::env::var_os("XDG_RUNTIME_DIR").is_some(), "{here:?}");
+        }
+        if cfg!(target_os = "macos") && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+            // the user's own temporary folder, short enough for a socket address
+            assert!(here.run_dir.starts_with("/var/folders") || here.run_dir.starts_with("/private/var/folders"), "{here:?}");
+            assert!(here.socket().as_os_str().len() < 104, "{here:?}");
+        }
+    }
+
     // permission bits exist on Unix only
     #[cfg(unix)]
     #[test]
@@ -390,5 +544,21 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         private_dir(&dir).unwrap();
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_dirs_on_windows() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("a").join("b");
+        private_dir(&dir).unwrap();
+        let sddl = crate::win::dacl_sddl(&dir).unwrap();
+        let me = crate::win::me_in_sddl().unwrap();
+        let t = crate::win::trustees(&sddl);
+        assert!(sddl.starts_with("D:P") && t.contains(&me) && t.iter().all(|x| *x == me || x == "SY"), "{sddl}");
+        // again: fine
+        private_dir(&dir).unwrap();
+        std::fs::write(d.path().join("datei"), "x").unwrap();
+        assert!(private_dir(&d.path().join("datei")).is_err());
     }
 }
