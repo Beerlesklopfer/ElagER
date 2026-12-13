@@ -131,16 +131,19 @@
   async function loadList() {
     try { list = await api.get(`/projects${qs({ q })}`); } catch (e) { fail(e); }
   }
+  let loadSeq = 0;
   async function loadDetail() {
     avail = null;
+    const seq = ++loadSeq;
     if (!sel) { d = null; return; }
     const want = sel;
     try {
       const r = await api.get(`/projects/${want}`);
-      // a late answer for the project shown before must not land in this one (a save would write it here)
-      if (want !== sel) return;
+      // only the latest request counts: a late answer (another project, or an older load of
+      // this one) must not land in the form (a save would write it here)
+      if (seq !== loadSeq) return;
       d = r; loadVersions();
-    } catch (e) { if (want === sel) fail(e); }
+    } catch (e) { if (seq === loadSeq && want === sel) fail(e); }
   }
   $effect(() => { loadList(); if (!lookups.addresses.length) loadLookups().catch(() => {}); });
   $effect(() => { sel; tab = 'bom'; ver = ''; verPath = null; tagged = []; loadDetail(); });
@@ -185,14 +188,19 @@
   async function moveProject(v) {
     try { await api.put(`/projects/${sel}/parent`, { parent_id: v.id_id ?? null }); toast(t('projects.moved')); refresh(); } catch (e) { fail(e); throw e; }
   }
-  function editProject() { projId = sel; projValues = { ...d.projekt }; projOpen = true; }
+  // unsaved header edits go into the dialog, so its save includes them (and the header is clean after)
+  function editProject() { projId = sel; projValues = { ...d.projekt, ...headChanges }; projOpen = true; }
   // KiCad opens on the machine ElageR runs on: only offered when that is this one (loopback)
   async function openKicad() {
     try { const r = await api.post('/open-kicad', { path: viewPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
   }
   async function saveProject(v) {
     try {
-      if (projId) await api.put(`/projects/${projId}`, v);
+      if (projId) {
+        await api.put(`/projects/${projId}`, v);
+        // the dialog carried the header edits: they are saved (or replaced) now
+        if (projId === formFor) discardHead();
+      }
       else {
         const r = await api.post('/projects', v);
         go('projects', r.id);
@@ -267,6 +275,7 @@
   // text until hovered, a field when focused; Save/Discard appear once changed.
   // Everything else (parent, customer, due date, folder) stays in the "Edit" dialog.
   const HEAD_KEYS = ['bezeichnung', 'info', 'beschreibung', 'auftrag'];
+  const HEAD_TRIM = ['bezeichnung', 'info', 'auftrag'];
   const uid = $props.id();
   const headFormId = `${uid}-head`;
   let form = $state({});
@@ -282,14 +291,19 @@
       formFor = p.id;
     });
   });
-  const headChanges = $derived(d && formFor === d.projekt.id ? fieldChanges(form, base, HEAD_KEYS) : {});
-  const headDirty = $derived(!locked && Object.keys(headChanges).length > 0);
-  // the name must not be empty (EleLa: Bezeichnung NOT NULL)
+  const headChanges = $derived(d && formFor === d.projekt.id ? fieldChanges(form, base, HEAD_KEYS, HEAD_TRIM) : {});
+  // editable only once the shown data belongs to the selected project, and not when frozen
+  const headEditable = $derived(!!d && !locked && sel === d.projekt.id && formFor === d.projekt.id);
+  const headDirty = $derived(headEditable && Object.keys(headChanges).length > 0);
+  // the name must not be empty (EleLa: Bezeichnung NOT NULL; the server refuses it too)
   const nameBlank = $derived(headDirty && !String(form.bezeichnung ?? '').trim());
+  // frozen meanwhile (revision released): the unsaved header edits cannot be saved any more
+  $effect(() => { if (locked) untrack(() => { if (formFor !== null) discardHead(); }); });
   let savingHead = $state(false);
   async function saveHead(e) {
     e?.preventDefault();
-    if (!headDirty || savingHead || nameBlank) return;
+    if (!headDirty || savingHead) return;
+    if (nameBlank) return fail(t('projects.name_required'));
     const pid = formFor;
     const changes = headChanges;
     savingHead = true;
@@ -392,16 +406,17 @@
         <div class="grow">
           {#if d.pfad.length}<nav class="crumbs small" aria-label={t('projects.parent')}>{#each d.pfad as a (a.id)}<a href={`#/projects/${a.id}`}>{a.bezeichnung}</a> › {/each}</nav>{/if}
           {#if d.projekt.kunde}<p class="muted small">{d.projekt.kunde}</p>{/if}
-          {#if !locked && formFor === d.projekt.id}
+          {#if headEditable}
             <form id={headFormId} class="edit" onsubmit={saveHead}>
               <h1 class="sr-only">{d.projekt.bezeichnung}</h1>
-              <input id={`${uid}-name`} class="name" type="text" bind:value={form.bezeichnung} required spellcheck="false" aria-label={t('common.name')} placeholder={t('common.name')} title={t('projects.inline_hint')} onkeydown={enterSaves} />
-              <input id={`${uid}-info`} class="info" type="text" bind:value={form.info} aria-label={t('common.info')} placeholder={t('common.info')} onkeydown={enterSaves} />
+              <input id={`${uid}-name`} class="name" type="text" bind:value={form.bezeichnung} required spellcheck="false" aria-label={t('common.name')} placeholder={t('common.name')} title={t('projects.inline_hint')} maxlength="100" aria-invalid={nameBlank} onkeydown={enterSaves} />
+              {#if nameBlank}<p class="err small" role="alert">{t('projects.name_required')}</p>{/if}
+              <input id={`${uid}-info`} class="info" type="text" bind:value={form.info} aria-label={t('common.info')} placeholder={t('common.info')} maxlength="255" onkeydown={enterSaves} />
               <textarea id={`${uid}-desc`} class="desc" rows="1" bind:this={descEl} bind:value={form.beschreibung} aria-label={t('common.description')} placeholder={t('common.description')}></textarea>
-              <input id={`${uid}-auftrag`} class="auftrag small" type="text" bind:value={form.auftrag} aria-label={t('orders.order_no')} placeholder={t('orders.order_no')} onkeydown={enterSaves} />
+              <input id={`${uid}-auftrag`} class="auftrag small" type="text" bind:value={form.auftrag} aria-label={t('orders.order_no')} placeholder={t('orders.order_no')} maxlength="50" onkeydown={enterSaves} />
             </form>
           {:else}
-            <!-- frozen revision: plain text, not editable -->
+            <!-- frozen revision (or the next project still loading): plain text, not editable -->
             <h1>{d.projekt.bezeichnung}</h1>
             {#if d.projekt.info}<p class="info">{d.projekt.info}</p>{/if}
             {#if d.projekt.beschreibung}<p class="desc">{d.projekt.beschreibung}</p>{/if}
@@ -627,6 +642,7 @@
   .edit .name { font-size: 1.6rem; font-weight: 700; }
   .edit .info { font-weight: 700; color: var(--ink-2); }
   .edit .desc { resize: none; field-sizing: content; min-height: calc(1lh + 6px); overflow: hidden; color: var(--ink); white-space: pre-wrap; max-width: none; }
+  .edit .err { margin: 0; color: var(--red); }
   .edit .auftrag { font-size: 0.86rem; color: var(--ink-2); }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .check { padding: var(--s4); display: grid; gap: var(--s3); }

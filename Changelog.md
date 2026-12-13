@@ -11,8 +11,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - **Speichern wie im Bauteilfenster:** Sobald etwas geändert ist, erscheinen „Speichern“ und „Verwerfen“; Enter in einem einzeiligen Feld speichert. Gesendet werden nur die geänderten Felder über das bestehende `PUT /api/projects/{id}`; danach werden Projektliste und Detail neu geladen. Ein leerer Name lässt sich nicht speichern. Wer das Projekt mit ungespeicherten Änderungen verlässt, wird gefragt.
 - **Eingefrorene Revision:** Ist das Projekt als Version eingefroren, bleibt die Kopfzeile reiner Text (nicht bearbeitbar); der Server lehnt Änderungen dort ohnehin ab.
 - **„Bearbeiten“ bleibt** für übergeordnetes Projekt, Kunde, Termin und Ordner (und weiterhin auch für Name/Beschreibung).
-- Eine späte Antwort beim Wechsel des Projekts landet nicht mehr im neu gewählten Projekt.
-- Neuer Frontend-Test `headedit.test.js` (nur geänderte Felder, leer = null, Neuladen behält Ungespeichertes nur beim selben Projekt). Neue Texte `projects.inline_hint`/`projects.leave_q` in allen Sprachen.
+- Eine späte Antwort beim Laden (anderes Projekt oder ältere Anfrage desselben Projekts) landet nicht mehr im Formular; nur die jüngste Anfrage zählt. Solange das nächste Projekt lädt, ist die Kopfzeile reiner Text.
+- **„Bearbeiten“ übernimmt ungespeicherte Kopfzeilen-Änderungen**, sein Speichern schließt sie ein; danach ist die Kopfzeile wieder sauber (kein späteres Überschreiben).
+- Wird das Projekt eingefroren, während in der Kopfzeile Ungespeichertes steht, wird es verworfen (eingefroren lässt es sich nicht mehr speichern).
+- Längen wie in EleLa begrenzt (Name 100, Info 255, Bestellnummer 50 Zeichen); einzeilige Felder werden ohne umgebende Leerzeichen gespeichert. Ein leerer Name zeigt „Der Name darf nicht leer sein.“ statt still nichts zu tun.
+- **Server:** `projects::update` (`PUT /api/projects/{id}`) lehnt einen leeren, nur aus Leerzeichen bestehenden oder `null`-Namen ab („Bezeichnung fehlt“), wie schon das Anlegen; fehlt der Name in der Anfrage, bleibt er unverändert. Neuer Test `update_partial_and_name_required`.
+- Neuer Frontend-Test `headedit.test.js` (nur geänderte Felder, leer = null, Neuladen behält Ungespeichertes nur beim selben Projekt). Neue Texte `projects.inline_hint`/`projects.leave_q`/`projects.name_required` in allen Sprachen.
 
 ### 2026-12-13 – Bauteilfenster: Anzahl der Datenblätter je Variante (PR `feat/datenblatt-anzahl-variante`)
 

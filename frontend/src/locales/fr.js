@@ -1321,6 +1321,7 @@ export default {
   'projects.locked_by': "Verrouillé par {user} depuis {since}",
   'projects.inline_hint': "Modifier ici même : nom, info, description et n° de commande. Projet parent, client, échéance et dossier via « Modifier ».",
   'projects.leave_q': "Abandonner les modifications non enregistrées de « {name} » ? Elles seront perdues et ne pourront pas être restaurées.",
+  'projects.name_required': "Le nom ne doit pas être vide.",
   'projects.lock_release': "Lever le verrou",
   'projects.lock_release_q': "Lever le verrou de {user} sur le dossier de projet « {name} » ? D’autres pourront alors de nouveau écrire dans le dossier ; les modifications de {user} pas encore enregistrées risquent d’entrer en conflit avec les leurs. Les fichiers de verrou KiCad (~*.lck) du dossier sont supprimés aussi.",
   'projects.lock_released': "Verrou levé",

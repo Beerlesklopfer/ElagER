@@ -29,3 +29,14 @@ test('a reload of the same project keeps unsaved input, another project starts f
   assert.deepEqual(reloadForm(form, base, fresh, KEYS, true), { bezeichnung: 'A2', info: 'x', beschreibung: 'neu, ungespeichert' });
   assert.deepEqual(reloadForm(form, base, fresh, KEYS, false), fresh);
 });
+
+test('one-line fields are compared and sent trimmed; a blank name becomes null', () => {
+  const base = { bezeichnung: 'Netzteil', info: null, beschreibung: 'alt' };
+  const trim = ['bezeichnung', 'info'];
+  assert.deepEqual(fieldChanges({ ...base, bezeichnung: '  Netzteil ' }, base, KEYS, trim), {});
+  assert.deepEqual(fieldChanges({ ...base, info: '   ' }, base, KEYS, trim), {});
+  assert.deepEqual(fieldChanges({ ...base, bezeichnung: ' Netzteil 2 ' }, base, KEYS, trim), { bezeichnung: 'Netzteil 2' });
+  assert.deepEqual(fieldChanges({ ...base, bezeichnung: '   ' }, base, KEYS, trim), { bezeichnung: null });
+  // the description keeps its spaces and line breaks
+  assert.deepEqual(fieldChanges({ ...base, beschreibung: '  eingerückt\n' }, base, KEYS, trim), { beschreibung: '  eingerückt\n' });
+});

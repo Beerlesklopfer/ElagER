@@ -1321,6 +1321,7 @@ export default {
   'projects.locked_by': "Bloqueado por {user} desde {since}",
   'projects.inline_hint': "Editar aquí mismo: nombre, info, descripción y n.º de pedido. Proyecto superior, cliente, fecha y carpeta con «Editar».",
   'projects.leave_q': "¿Descartar los cambios no guardados de «{name}»? Se perderán y no se podrán recuperar.",
+  'projects.name_required': "El nombre no puede estar vacío.",
   'projects.lock_release': "Quitar bloqueo",
   'projects.lock_release_q': "¿Quitar el bloqueo de {user} sobre la carpeta del proyecto «{name}»? Después otros podrán volver a escribir en la carpeta; los cambios de {user} aún no guardados pueden entrar en conflicto con los suyos. También se borran los archivos de bloqueo de KiCad (~*.lck) de la carpeta.",
   'projects.lock_released': "Bloqueo quitado",

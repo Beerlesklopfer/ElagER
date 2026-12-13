@@ -704,6 +704,12 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
 }
 
 pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<()> {
+    // the name may be left out (partial update) but not emptied (EleLa: Bezeichnung NOT NULL)
+    if let Some(v) = data.get("bezeichnung") {
+        if v.to_text().map(|s| s.trim().is_empty()).unwrap_or(true) {
+            return Err(invalid("Bezeichnung fehlt"));
+        }
+    }
     // versioning columns only change through freezing/unfreezing
     for k in ["id_id_version", "projektversion_id"] {
         data.shift_remove(k);
@@ -1095,6 +1101,31 @@ mod tests {
         // frozen projects cannot be changed
         super::super::revisions::freeze(&db, &a, p, &super::super::revisions::NewRevision { version: "1".into(), revision: "A".into(), ..Default::default() }, None).await.unwrap();
         assert!(assign_positions(&db, &a, p, &[r5], None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn update_partial_and_name_required() {
+        use super::*;
+        use crate::data;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("tester");
+        let p = create(&db, &a, data! {"bezeichnung" => "Netzteil", "beschreibung" => "alt", "auftrag" => "A-1"}).await.unwrap();
+        // only the description (inline editing of the header): the other fields stay
+        update(&db, &a, p, data! {"beschreibung" => "Zeile 1\nZeile 2"}).await.unwrap();
+        let r = crud::get(&db, "projekt", p).await.unwrap().unwrap();
+        assert_eq!(r.text("beschreibung").as_deref(), Some("Zeile 1\nZeile 2"));
+        assert_eq!(r.text("bezeichnung").as_deref(), Some("Netzteil"));
+        assert_eq!(r.text("auftrag").as_deref(), Some("A-1"));
+        // the name cannot be emptied: blank, whitespace or null is refused, nothing changes
+        for v in [Value::from("".to_string()), Value::from("   ".to_string()), Value::Null] {
+            let e = update(&db, &a, p, data! {"bezeichnung" => v, "beschreibung" => "neu"}).await.unwrap_err();
+            assert!(e.to_string().contains("Bezeichnung fehlt"), "{e}");
+        }
+        let r = crud::get(&db, "projekt", p).await.unwrap().unwrap();
+        assert_eq!((r.text("bezeichnung").as_deref(), r.text("beschreibung").as_deref()), (Some("Netzteil"), Some("Zeile 1\nZeile 2")));
+        update(&db, &a, p, data! {"bezeichnung" => "Netzteil 2"}).await.unwrap();
+        assert_eq!(crud::get(&db, "projekt", p).await.unwrap().unwrap().text("bezeichnung").as_deref(), Some("Netzteil 2"));
     }
 
     #[tokio::test]
