@@ -373,11 +373,10 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
     };
     let mut pad = 10.0 * u;
     if frame {
-        cv.stroke_rect(7.0 * u, 7.0 * u, w - 14.0 * u, h - 14.0 * u, 6.0 * u);
         if qr_code.is_none() {
-            cv.stroke_rect(20.0 * u, 20.0 * u, w - 40.0 * u, h - 40.0 * u, 2.5 * u);
-            pad = 34.0 * u;
+            pad = double_frame(cv, u);
         } else {
+            cv.stroke_rect(7.0 * u, 7.0 * u, w - 14.0 * u, h - 14.0 * u, 6.0 * u);
             pad = 24.0 * u;
         }
     }
@@ -434,8 +433,30 @@ pub fn draw_box(cv: &mut Canvas, dpi: u32, title: &str, subtitle: &str, code: &s
 
 /// Lines of a text broken by hand (line feeds, Shift+Enter in the print
 /// dialog), trimmed, empty ones left out.
+/// At most [`MAX_LINES`]: further lines join the last one (the type would
+/// shrink to a few dots otherwise).
+const MAX_LINES: usize = 4;
 fn manual_lines(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+    let mut lines: Vec<String> = text.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    if lines.len() > MAX_LINES {
+        let rest = lines.split_off(MAX_LINES - 1).join(" ");
+        lines.push(rest);
+    }
+    lines
+}
+
+/// Double frame (strong outer, fine inner line) where the label has room for
+/// it, else the single outer frame. Returns the padding for the content.
+fn double_frame(cv: &mut Canvas, u: f64) -> f64 {
+    let (w, h) = (cv.w as f64, cv.h as f64);
+    cv.stroke_rect(7.0 * u, 7.0 * u, w - 14.0 * u, h - 14.0 * u, 6.0 * u);
+    // the inner frame needs about 70 dots (at 300 dpi) of text height left inside
+    if h.min(w) >= 140.0 * u {
+        cv.stroke_rect(20.0 * u, 20.0 * u, w - 40.0 * u, h - 40.0 * u, 2.5 * u);
+        34.0 * u
+    } else {
+        24.0 * u
+    }
 }
 
 /// Project label: name (bold, lines broken by hand kept), an extra line and
@@ -445,9 +466,7 @@ pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, versi
     let u = dpi as f64 / 300.0;
     let mut pad = 14.0 * u;
     if frame {
-        cv.stroke_rect(7.0 * u, 7.0 * u, w - 14.0 * u, h - 14.0 * u, 6.0 * u);
-        cv.stroke_rect(20.0 * u, 20.0 * u, w - 40.0 * u, h - 40.0 * u, 2.5 * u);
-        pad = 34.0 * u;
+        pad = double_frame(cv, u);
     }
     let lines = manual_lines(name);
     let mut items: Vec<Item> = lines.iter().map(|l| Item { text: l, weight: Weight::Bold, rel: 1.0 }).collect();
@@ -1600,6 +1619,13 @@ mod tests {
         assert_eq!(manual_lines("Mikrofonverstärker\nmit Phantomspeisung"), ["Mikrofonverstärker", "mit Phantomspeisung"]);
         assert_eq!(manual_lines(" A \r\n\n B\n"), ["A", "B"]);
         assert_eq!(manual_lines("Kiste 22"), ["Kiste 22"]);
+        assert_eq!(manual_lines("A\rB"), ["A", "B"]);
+        assert_eq!(manual_lines("1\n2\n3\n4\n5\n6"), ["1", "2", "3", "4 5 6"]);
+        // narrow tape (PT 9 mm, about 50 dots at 180 dpi): single frame, the text keeps its room
+        let mut cv = Canvas::new(300, 50);
+        assert!((double_frame(&mut cv, 0.6) - 24.0 * 0.6).abs() < 1e-9);
+        let mut cv = Canvas::new(600, 201);
+        assert_eq!(double_frame(&mut cv, 1.0), 34.0);
         // a project name in two lines prints both, with the double frame
         let g = Geometry { serie: "QL", dots: 201, length: Some(638), dpi: 300 };
         let one: Job = serde_json::from_value(serde_json::json!({"art": "projekt", "name": "Mikrofonverstärker mit Phantomspeisung"})).unwrap();
