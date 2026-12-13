@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Projektseite: kein waagerechter Rollbalken mehr unter dem Fenster (PR `fix/projekt-rollbalken`)
+
+- **Ursache gefunden (nachgestellt mit Headless-Chromium bei 3440 px):** Solange die 3D-Ansicht lädt oder einen Fehler zeigt, liegt die (unsichtbare) Zeichenfläche `position: absolute; width: 100%` ohne positionierten Vorfahren im Dokument. Damit war sie so breit wie das ganze Fenster, begann aber erst rechts von Navigation und Projektliste – die Seite wurde um diese ~530 px breiter (`scrollWidth` 3972 statt 3440) und bekam unten einen Rollbalken.
+- **Behebung:** Die Zeichenfläche steckt jetzt in einer eigenen, relativ positionierten Box; unsichtbar misst sie die Breite der Spalte statt des Fensters und ragt nicht mehr heraus. Lade- und Fehlertext stehen in derselben Box, das Aussehen bleibt gleich.
+- **Bauteilfenster:** Die 3D-Ansicht der CAD-Modelle (`Model3D`, Bauteilvariante und Dateibrowser) hatte dasselbe Muster und ist genauso behoben.
+
 ### 2026-12-13 – Projektseite: Name, Info, Beschreibung und Bestellnummer direkt in der Kopfzeile bearbeiten (PR `feat/projekt-beschreibung-inline`)
 
 - **Kopfzeile wie im Bauteilfenster:** Name, Info, Beschreibung und Bestellnummer (`projekt.auftrag`) stehen als Text da, zeigen beim Überfahren einen Rahmen und werden beim Anklicken zum Eingabefeld (gleiches Muster und CSS wie Bauteilfenster und Kistenkopf). Leere Felder zeigen ihre Bezeichnung als Platzhalter – die Beschreibung ist damit immer sichtbar, nicht mehr nur wenn sie gefüllt ist.

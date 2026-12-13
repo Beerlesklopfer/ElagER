@@ -241,12 +241,17 @@
   {/each}
 </div>
 
-<div class="stage" bind:this={host} class:hidden={status !== 'ready'}></div>
-{#if status === 'loading'}
-  <p class="empty">{t('model3d.loading')}</p>
-{:else if status === 'error'}
-  <p class="empty">{error}</p>
-{:else if status === 'ready'}
+<!-- the box is the hidden stage's containing block: it measures the column's width and
+     stays inside it, instead of a viewport-wide box that widened the page -->
+<div class="stagebox" class:pending={status !== 'ready'}>
+  <div class="stage" bind:this={host} class:hidden={status !== 'ready'}></div>
+  {#if status === 'loading'}
+    <p class="empty">{t('model3d.loading')}</p>
+  {:else if status === 'error'}
+    <p class="empty">{error}</p>
+  {/if}
+</div>
+{#if status === 'ready'}
   <p class="muted small">{t('model3d.hint')}</p>
 {/if}
 
@@ -254,5 +259,8 @@
   .bar { margin-bottom: var(--s2); gap: var(--s2); }
   .stage { height: min(62vh, 600px); border: 1px solid var(--line-2); border-radius: var(--r-m); overflow: hidden; }
   .stage :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
-  .hidden { position: absolute; visibility: hidden; width: 100%; }
+  .stagebox { position: relative; min-width: 0; }
+  /* while hidden the stage keeps its size for the renderer but must not stretch the page */
+  .stagebox.pending { overflow: hidden; }
+  .hidden { position: absolute; top: 0; left: 0; visibility: hidden; width: 100%; }
 </style>
