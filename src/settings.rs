@@ -445,6 +445,8 @@ pub const ELAGER: &[Param] = &[
     pe("Server", "Readonly", BOOL, "0"),
     pe("Server", "Token", SECRET, ""),
     pe("Server", "Proxy", BOOL, "0"),
+    // lifetime of workstation sessions (`elager-cli login`) in hours; applied by a reload
+    pe("Server", "CliSitzung", Kind::Int { min: 1, max: 168 }, "10"),
     pe("Dateien", "DocRoot", Kind::Dirs, ""),
     pe("Dateien", "PathMap", TEXT, ""),
     pe("Dateien", "Handbuch", DIR, ""),
@@ -969,6 +971,11 @@ impl ElagerIni {
 
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
         self.doc.get(section, key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    }
+
+    /// The parsed file.
+    pub fn doc(&self) -> &IniDoc {
+        &self.doc
     }
 
     pub fn flag(&self, section: &str, key: &str) -> bool {

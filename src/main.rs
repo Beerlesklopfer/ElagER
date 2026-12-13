@@ -8,6 +8,7 @@ mod aichat;
 mod api;
 mod auth;
 mod buildinfo;
+mod cliapi;
 mod config;
 mod daemon;
 mod dav;
@@ -19,10 +20,12 @@ mod gitrepo;
 mod httpc;
 mod instance;
 mod kicadapp;
+mod kicadprog;
 mod library;
 mod linkhelper;
 mod mcp;
 mod projectgit;
+mod reload;
 mod tls;
 mod uihub;
 mod settings;
@@ -139,9 +142,10 @@ enum Cmd {
     NewDb { path: PathBuf },
     /// List the running ElageR instances of this user.
     Status,
-    /// Open an elager:// link (KiCad project from an ElageR server, via WebDAV);
-    /// called by the desktop for links from the browser. Only servers listed in
+    /// Old place of the link helper, now `elager-cli open-url` (package elager-cli);
+    /// kept hidden for links registered before. Only servers listed in
     /// [KiCad] Server of the ElageR.ini are accepted.
+    #[command(hide = true)]
     OpenUrl {
         /// The link, e.g. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
         url: String,
@@ -366,7 +370,12 @@ async fn run(mut cli: Cli) -> Result<()> {
     // the link helper needs no database, server or log: only the allowlist
     if let Some(Cmd::OpenUrl { url }) = &cli.cmd {
         let (url, ini) = (url.clone(), elager_ini.clone());
-        return tokio::task::spawn_blocking(move || linkhelper::run(&url, &ini)).await?;
+        return tokio::task::spawn_blocking(move || {
+            let entries = ini.list(linkhelper::ALLOW_SECTION, linkhelper::ALLOW_KEY);
+            let source = format!("[{}] {} in {}", linkhelper::ALLOW_SECTION, linkhelper::ALLOW_KEY, ini.path.display());
+            linkhelper::run(&url, &linkhelper::Allow { entries: &entries, source: &source })
+        })
+        .await?;
     }
     apply_elager_ini(&mut cli, &elager_ini)?;
     // URLs printed by the starter (background start) already carry https://
@@ -597,6 +606,14 @@ async fn run(mut cli: Cli) -> Result<()> {
                 tracing::info!("Projekt-Repositories unter /git/projects/<Projekt-ID>.git (Projektordner unter {})", files.project_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
             }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
+            // lifetime of workstation sessions, and the start values a reload compares with
+            match reload::cli_lifetime(&elager_ini) {
+                Ok(Some(d)) => login.set_cli_lifetime(d),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("{e} – Standard {} h", auth::CLI_LIFETIME.as_secs() / 3600),
+            }
+            reload::remember_start(&elager_ini.path, ini_path.as_deref().map(std::path::Path::new));
+            cliapi::mark_started();
             let users = login.login_enabled(&db).await;
             if !loopback_only && token.is_none() && users {
                 tracing::info!("Anmeldung mit ElageR-Benutzern; MCP-Clients aus dem Netz brauchen --token");

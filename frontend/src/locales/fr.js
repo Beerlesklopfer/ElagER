@@ -1198,6 +1198,8 @@ export default {
   'ini.elager.Server.Token': "Jeton d’accès",
   'ini.elager.Server.Proxy': "Derrière un proxy inverse (nginx)",
   'ini.elager.Server.Proxy.hint': "Chaque requête compte comme venant du réseau, même sur 127.0.0.1 : clé d’accès requise. À activer seulement si nginx ou similaire est devant. Effectif après un redémarrage.",
+  'ini.elager.Server.CliSitzung': "Session de poste de travail (heures)",
+  'ini.elager.Server.CliSitzung.hint': "Durée de validité d’une connexion avec elager-cli login (1–168 heures, 10 par défaut) ; tant qu’elle est valide, elle peut être prolongée jusqu’à 7 jours après la connexion. S’applique aux nouvelles sessions après elager-cli server reload.",
   'ini.elager.Dateien.DocRoot': "Dossiers partagés",
   'ini.elager.Dateien.PathMap': "Traduction de chemins",
   'ini.elager.Dateien.Handbuch': "Dossier des manuels",

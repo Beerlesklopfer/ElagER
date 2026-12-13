@@ -30,6 +30,16 @@ pub const COOKIE: &str = "elager_session";
 pub const IDLE: Duration = Duration::from_secs(12 * 3600);
 /// … and in any case this long after the login.
 pub const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Default lifetime of a workstation session (`elager-cli login`), like a
+/// Kerberos ticket; `[Server] CliSitzung` (hours) changes it.
+pub const CLI_LIFETIME: Duration = Duration::from_secs(10 * 3600);
+/// A workstation session can be renewed while valid, up to this long after the login.
+pub const CLI_RENEW_MAX: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Bounds of `[Server] CliSitzung`.
+pub const CLI_LIFETIME_MIN: Duration = Duration::from_secs(5 * 60);
+pub const CLI_LIFETIME_MAX: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Longest workstation label kept.
+const MAX_CLIENT: usize = 80;
 /// User, role and rights of a session are re-read from the database this often.
 const RECHECK: Duration = Duration::from_secs(60);
 /// Failed logins are counted over this window …
@@ -667,6 +677,10 @@ pub struct SessionUser {
     pub name: String,
     pub rolle: Option<String>,
     pub rechte: Vec<Right>,
+    /// Workstation label of a workstation session (`elager-cli login`, sent as
+    /// `Authorization: Bearer`); None for a browser session (cookie).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 impl SessionUser {
@@ -681,6 +695,49 @@ struct Session {
     last: Instant,
     checked: Instant,
     generation: u64,
+    /// a workstation session: fixed end instead of the idle limit
+    cli: Option<CliTimes>,
+}
+
+#[derive(Clone, Copy)]
+struct CliTimes {
+    expires: Instant,
+    renew_until: Instant,
+}
+
+/// A workstation session as the client sees it (login, renew, `GET /api/cli/session`).
+#[derive(Clone, Debug, Serialize)]
+pub struct CliSessionInfo {
+    pub user: SessionUser,
+    /// end of the session (UTC, RFC 3339)
+    pub expires_at: String,
+    /// renewable up to then (UTC, RFC 3339)
+    pub renew_until: String,
+    /// seconds left
+    pub expires_in: u64,
+}
+
+fn wall(at: Instant) -> String {
+    let left = at.saturating_duration_since(Instant::now());
+    (chrono::Utc::now() + chrono::Duration::from_std(left).unwrap_or_default()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+impl CliTimes {
+    fn info(&self, user: SessionUser) -> CliSessionInfo {
+        CliSessionInfo {
+            user,
+            expires_at: wall(self.expires),
+            renew_until: wall(self.renew_until),
+            expires_in: self.expires.saturating_duration_since(Instant::now()).as_secs(),
+        }
+    }
+}
+
+/// Cleans the workstation label sent by a client: printable, at most [`MAX_CLIENT`] characters.
+pub fn clean_client(label: &str) -> String {
+    let s: String = label.chars().filter(|c| !c.is_control()).take(MAX_CLIENT).collect();
+    let s = s.trim();
+    if s.is_empty() { "unbekannt".into() } else { s.to_string() }
 }
 
 #[derive(Default)]
@@ -746,6 +803,9 @@ pub struct Auth {
     pub tls: bool,
     /// good Basic logins (WebDAV), see [`BASIC_TTL`]
     basic: Mutex<BasicCache>,
+    /// lifetime of new workstation sessions in seconds (0: [`CLI_LIFETIME`]);
+    /// `[Server] CliSitzung`, applied again by a reload
+    cli_lifetime: AtomicU64,
 }
 
 /// Keys: SHA-256 over a per-process salt, the name and the password; never stored.
@@ -811,17 +871,109 @@ impl Auth {
         if m.len() > 10_000 {
             m.retain(|_, s| s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE);
         }
-        m.insert(key_of(&id), Session { user, created: now, last: now, checked: now, generation: self.generation.load(Ordering::SeqCst) });
+        m.insert(key_of(&id), Session { user, created: now, last: now, checked: now, generation: self.generation.load(Ordering::SeqCst), cli: None });
         id
     }
 
-    pub fn remove(&self, id: &str) {
-        self.sessions.lock().unwrap().remove(&key_of(id));
+    /// Lifetime of new workstation sessions.
+    pub fn cli_lifetime(&self) -> Duration {
+        match self.cli_lifetime.load(Ordering::SeqCst) {
+            0 => CLI_LIFETIME,
+            s => Duration::from_secs(s),
+        }
     }
 
-    /// The user of a valid session; refreshes user, role and rights from the
-    /// database now and then (a disabled or deleted user ends the session).
+    /// Sets the lifetime of new workstation sessions (clamped to the allowed range).
+    pub fn set_cli_lifetime(&self, d: Duration) {
+        let d = d.clamp(CLI_LIFETIME_MIN, CLI_LIFETIME_MAX);
+        self.cli_lifetime.store(d.as_secs(), Ordering::SeqCst);
+    }
+
+    /// New workstation session for `user` from `client` (label): valid for
+    /// [`Auth::cli_lifetime`], renewable up to [`CLI_RENEW_MAX`] after now.
+    /// Returns the secret (64 hex digits) the client sends as bearer token.
+    pub fn create_cli(&self, mut user: SessionUser, client: &str) -> (String, CliSessionInfo) {
+        use rand_core::RngCore;
+        let mut b = [0u8; 32];
+        rand_core::OsRng.fill_bytes(&mut b);
+        let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        let now = Instant::now();
+        let renew_until = now + CLI_RENEW_MAX;
+        let times = CliTimes { expires: (now + self.cli_lifetime()).min(renew_until), renew_until };
+        user.client = Some(clean_client(client));
+        let mut m = self.sessions.lock().unwrap();
+        if m.len() > 10_000 {
+            m.retain(|_, s| match s.cli {
+                Some(t) => t.expires > Instant::now(),
+                None => s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE,
+            });
+        }
+        m.insert(key_of(&id), Session { user: user.clone(), created: now, last: now, checked: now, generation: self.generation.load(Ordering::SeqCst), cli: Some(times) });
+        (id, times.info(user))
+    }
+
+    /// The workstation session of `id` (None: unknown, expired, or a browser session).
+    pub async fn cli_info(&self, db: &Db, id: &str) -> Option<CliSessionInfo> {
+        let user = self.lookup_kind(db, id, true).await?;
+        let m = self.sessions.lock().unwrap();
+        m.get(&key_of(id)).and_then(|s| s.cli).map(|t| t.info(user))
+    }
+
+    /// Extends a valid workstation session by the lifetime, at most up to its renewal limit.
+    pub async fn renew_cli(&self, db: &Db, id: &str) -> Option<CliSessionInfo> {
+        let user = self.lookup_kind(db, id, true).await?;
+        let lifetime = self.cli_lifetime();
+        let mut m = self.sessions.lock().unwrap();
+        let s = m.get_mut(&key_of(id))?;
+        let t = s.cli.as_mut()?;
+        t.expires = (Instant::now() + lifetime).min(t.renew_until).max(t.expires);
+        Some(t.info(user))
+    }
+
+    /// Ends a workstation session; false when it was not one (or not known).
+    pub fn remove_cli(&self, id: &str) -> bool {
+        let mut m = self.sessions.lock().unwrap();
+        let key = key_of(id);
+        match m.get(&key) {
+            Some(s) if s.cli.is_some() => {
+                m.remove(&key);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Sessions open now: (browser, workstation).
+    pub fn session_counts(&self) -> (usize, usize) {
+        let m = self.sessions.lock().unwrap();
+        let cli = m.values().filter(|s| s.cli.is_some_and(|t| t.expires > Instant::now())).count();
+        let browser = m.values().filter(|s| s.cli.is_none() && s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE).count();
+        (browser, cli)
+    }
+
+    /// Ends a browser session (a workstation session is left alone: it ends with `remove_cli`).
+    pub fn remove(&self, id: &str) {
+        let mut m = self.sessions.lock().unwrap();
+        let key = key_of(id);
+        if m.get(&key).is_some_and(|s| s.cli.is_none()) {
+            m.remove(&key);
+        }
+    }
+
+    /// The user of a valid browser session (cookie); refreshes user, role and
+    /// rights from the database now and then (a disabled or deleted user ends the session).
     pub async fn lookup(&self, db: &Db, id: &str) -> Option<SessionUser> {
+        self.lookup_kind(db, id, false).await
+    }
+
+    /// The user of a valid workstation session (bearer secret of `elager-cli login`).
+    pub async fn lookup_cli(&self, db: &Db, id: &str) -> Option<SessionUser> {
+        self.lookup_kind(db, id, true).await
+    }
+
+    /// A session of the given kind only: a cookie never opens a workstation
+    /// session and a bearer secret never a browser session.
+    async fn lookup_kind(&self, db: &Db, id: &str, cli: bool) -> Option<SessionUser> {
         if id.len() != 64 {
             return None;
         }
@@ -830,7 +982,14 @@ impl Auth {
         let (user, stale) = {
             let mut m = self.sessions.lock().unwrap();
             let s = m.get_mut(&key)?;
-            if s.last.elapsed() >= IDLE || s.created.elapsed() >= MAX_AGE {
+            if s.cli.is_some() != cli {
+                return None;
+            }
+            let over = match s.cli {
+                Some(t) => Instant::now() >= t.expires,
+                None => s.last.elapsed() >= IDLE || s.created.elapsed() >= MAX_AGE,
+            };
+            if over {
                 m.remove(&key);
                 return None;
             }
@@ -842,7 +1001,7 @@ impl Auth {
         }
         match user_access(db, user.id).await {
             Ok(Some((u, rechte))) if u.aktiv => {
-                let fresh = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte };
+                let fresh = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: user.client.clone() };
                 if let Some(s) = self.sessions.lock().unwrap().get_mut(&key) {
                     s.user = fresh.clone();
                     s.checked = Instant::now();
@@ -993,7 +1152,7 @@ impl Auth {
             key
         };
         let (u, rechte) = self.verify(db, name, password, ip, true).await?;
-        let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte };
+        let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: None };
         let mut c = self.basic.lock().unwrap();
         if c.map.len() > 1000 {
             c.map.retain(|_, (_, t, g)| t.elapsed() < BASIC_TTL && *g == gen);
@@ -1002,11 +1161,20 @@ impl Auth {
         Ok(su)
     }
 
+    /// Checks name and password (same limits as the browser login) and opens a
+    /// workstation session for `client`.
+    pub async fn login_cli(&self, db: &Db, name: &str, password: &str, ip: &str, client: &str) -> std::result::Result<(String, CliSessionInfo), LoginError> {
+        let (u, rechte) = self.verify(db, name, password, ip, true).await?;
+        let _ = touch_login(db, &u.name, u.id).await;
+        let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: None };
+        Ok(self.create_cli(su, client))
+    }
+
     /// Checks name and password and opens a session (id for the cookie).
     pub async fn login(&self, db: &Db, name: &str, password: &str, ip: &str) -> std::result::Result<(String, SessionUser), LoginError> {
         let (u, rechte) = self.verify(db, name, password, ip, true).await?;
         let _ = touch_login(db, &u.name, u.id).await;
-        let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte };
+        let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: None };
         Ok((self.create(su.clone()), su))
     }
 }
@@ -1407,7 +1575,7 @@ mod tests {
         for i in 0..BRAKE_FREE + 2 {
             let _ = auth.login(&db, "Anna", "falsch!!", &format!("10.4.0.{i}")).await;
         }
-        let su = SessionUser { id: anna.id, name: "Anna".into(), rolle: None, rechte: vec![] };
+        let su = SessionUser { id: anna.id, name: "Anna".into(), rolle: None, rechte: vec![], client: None };
         assert!(auth.check_own_password(&db, &su, "geheim123").await);
     }
 
@@ -1480,5 +1648,64 @@ mod review_tests {
         assert!(too_many > 0, "the queue must overflow");
         assert_eq!(auth.verifier.permits.available_permits(), VERIFY_PARALLEL);
         assert_eq!(auth.verifier.waiting.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[cfg(test)]
+mod cli_session_tests {
+    use super::*;
+
+    fn anna() -> SessionUser {
+        SessionUser { id: 1, name: "Anna".into(), rolle: Some("admin".into()), rechte: Right::ALL.to_vec(), client: None }
+    }
+
+    /// Workstation sessions: only as bearer, fixed end, renewal bounded, revoked
+    /// by logout and by the user's password change; browser sessions untouched.
+    #[tokio::test]
+    async fn cli_sessions_expire_renew_and_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let auth = Auth::new(false, false);
+        let (id, info) = auth.create_cli(anna(), "PC-A");
+        assert_eq!(info.user.client.as_deref(), Some("PC-A"));
+        // the user row does not exist in this database: keep the session as long as it is not re-read
+        assert_eq!(auth.lookup_cli(&db, &id).await.map(|u| u.name), Some("Anna".into()));
+        assert!(auth.lookup(&db, &id).await.is_none(), "never as cookie");
+        let browser = auth.create(anna());
+        assert!(auth.lookup_cli(&db, &browser).await.is_none(), "a browser session is no bearer");
+        assert_eq!(auth.session_counts(), (1, 1));
+        // over: gone
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = Instant::now();
+        assert!(auth.lookup_cli(&db, &id).await.is_none());
+        assert!(!auth.sessions.lock().unwrap().contains_key(&key_of(&id)));
+        assert!(auth.renew_cli(&db, &id).await.is_none());
+        // renewal never beyond the renewal limit
+        let (id, _) = auth.create_cli(anna(), "PC-A");
+        let limit = Instant::now() + Duration::from_secs(60);
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().renew_until = limit;
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = Instant::now() + Duration::from_secs(10);
+        let r = auth.renew_cli(&db, &id).await.unwrap();
+        assert!(r.expires_in <= 60 && r.expires_in >= 50, "{r:?}");
+        // the browser logout cannot end it, the workstation logout can
+        auth.remove(&id);
+        assert!(auth.lookup_cli(&db, &id).await.is_some());
+        assert!(!auth.remove_cli(&browser), "not a workstation session");
+        assert!(auth.remove_cli(&id));
+        assert!(auth.lookup_cli(&db, &id).await.is_none());
+        // a password change (end_user) ends workstation sessions too
+        let (id, _) = auth.create_cli(anna(), "PC-B");
+        auth.end_user(1);
+        assert!(auth.lookup_cli(&db, &id).await.is_none());
+        // lifetime: default, set, clamped
+        assert_eq!(auth.cli_lifetime(), CLI_LIFETIME);
+        auth.set_cli_lifetime(Duration::from_secs(2 * 3600));
+        let (_, info) = auth.create_cli(anna(), "");
+        assert!(info.expires_in <= 7200 && info.expires_in > 7190);
+        assert_eq!(info.user.client.as_deref(), Some("unbekannt"));
+        auth.set_cli_lifetime(Duration::from_secs(1));
+        assert_eq!(auth.cli_lifetime(), CLI_LIFETIME_MIN);
+        auth.set_cli_lifetime(Duration::from_secs(u64::MAX / 4));
+        assert_eq!(auth.cli_lifetime(), CLI_LIFETIME_MAX);
+        assert_eq!(clean_client(&"x".repeat(200)).len(), MAX_CLIENT);
     }
 }

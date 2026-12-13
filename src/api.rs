@@ -168,13 +168,25 @@ fn bearer_ok(state: &AppState, headers: &HeaderMap) -> bool {
     state.token.is_some() && check_token(state, headers)
 }
 
-/// Who sends this request (None: nobody we let in). `cookie`: a session cookie
-/// counts (never on /mcp).
+/// The value of `Authorization: Bearer …`.
+pub fn bearer_value(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim)
+}
+
+/// Who sends this request (None: nobody we let in). `cookie`: a session counts,
+/// the browser's cookie or a workstation session (`elager-cli login`) as bearer
+/// secret (never on /mcp).
 pub async fn resolve_access(st: &AppState, headers: &HeaderMap, cookie: bool) -> Option<Access> {
     if bearer_ok(st, headers) {
         return Some(Access::Token);
     }
     if cookie {
+        // a bearer that is not the token: the secret of a workstation session
+        if let Some(id) = bearer_value(headers) {
+            if let Some(u) = st.auth.lookup_cli(&st.db, id).await {
+                return Some(Access::Session(u));
+            }
+        }
         if let Some(id) = crate::auth::cookie_value(headers) {
             if let Some(u) = st.auth.lookup(&st.db, &id).await {
                 return Some(Access::Session(u));
@@ -314,7 +326,10 @@ async fn auth(
         let full = req.uri().path().to_string();
         let path = full.strip_prefix("/api").unwrap_or(&full);
         // CSRF: the cookie comes along by itself, a write needs our own page as Origin
-        if !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
+        // (a workstation session travels in the Authorization header, which no
+        // browser adds by itself)
+        if u.client.is_none()
+            && !matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
             && !(req.headers().contains_key(header::ORIGIN) && origin_allowed(req.headers(), st.loopback_only))
         {
             return (StatusCode::FORBIDDEN, Json(json!({"error": "Änderung ohne passende Herkunft (Origin) abgelehnt"}))).into_response();
@@ -358,6 +373,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // reading; settings and administration lists need their right
         return Some(match seg.as_slice() {
             ["settings"] => Some(Einstellungen),
+            ["admin", ..] => Some(Einstellungen),
             ["printers", "discover"] => Some(Benutzer),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
@@ -401,6 +417,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["printers", "status"] => Some(Einstellungen),
         ["ai", "test"] | ["ai", "models"] | ["ai", "vision-test"] => Some(Benutzer),
         ["settings", ..] => Some(Einstellungen),
+        ["admin", "reload"] => Some(Einstellungen),
         // users and roles
         ["users", ..] | ["roles", ..] => Some(Benutzer),
         _ => return None,
@@ -422,7 +439,7 @@ fn generic_right(table: &str) -> crate::auth::Right {
 /// Server tools (settings, folder chooser, connection tests, printer address):
 /// locally, with the token, or for a logged-in user with one of `rights`; never
 /// on an open network server.
-fn server_tools_allowed(st: &AppState, access: &Access, rights: &[crate::auth::Right]) -> Result<(), ApiError> {
+pub(crate) fn server_tools_allowed(st: &AppState, access: &Access, rights: &[crate::auth::Right]) -> Result<(), ApiError> {
     match access {
         Access::Session(u) => match rights.iter().any(|r| u.may(*r)) {
             true => Ok(()),
@@ -581,6 +598,8 @@ pub fn router(state: Shared) -> Router {
         .route("/files/sc", get(files_sc))
         .route("/files/sc/thumb", get(files_sc_thumb))
         .route("/audit", get(audit))
+        .route("/admin/status", get(crate::cliapi::admin_status))
+        .route("/admin/reload", post(crate::cliapi::admin_reload))
         .route("/folder-locks", get(folder_locks))
         .route("/settings", get(settings_get))
         .route("/settings/{file}", put(settings_put))
@@ -601,6 +620,11 @@ pub fn router(state: Shared) -> Router {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        // workstation sessions of elager-cli (bearer secret, checked by the handlers)
+        .route("/cli/login", post(crate::cliapi::login))
+        .route("/cli/session", get(crate::cliapi::session))
+        .route("/cli/renew", post(crate::cliapi::renew))
+        .route("/cli/logout", post(crate::cliapi::logout))
         // project folder locks: own auth like /dav (HTTP Basic, session, token)
         .route("/folder-lock", axum::routing::any(crate::dav::folder_lock));
     Router::new()
@@ -4024,7 +4048,7 @@ mod login_tests {
         let (mut parts, _) = axum::http::Request::builder().header("x-elager-user", "Mallory").body(()).unwrap().into_parts();
         let User(a) = User::from_request_parts(&mut parts, &st).await.unwrap_or_else(|_| panic!());
         assert_eq!(a.user, "Mallory");
-        parts.extensions.insert(Access::Session(crate::auth::SessionUser { id: 1, name: "Anna".into(), rolle: None, rechte: vec![] }));
+        parts.extensions.insert(Access::Session(crate::auth::SessionUser { id: 1, name: "Anna".into(), rolle: None, rechte: vec![], client: None }));
         let User(a) = User::from_request_parts(&mut parts, &st).await.unwrap_or_else(|_| panic!());
         assert_eq!(a.user, "Anna");
     }

@@ -1,0 +1,218 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Finding and starting the local KiCad programs (KiCad, GerbView, kicad-cli)
+//! and SolidCraft, plus the per-user cache folder. Free of database and server
+//! code: shared by the server (`kicadapp`) and the workstation client
+//! (`elager-cli`, which includes this file as its own module).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tool {
+    Kicad,
+    Gerbview,
+    Cli,
+    SolidCraft,
+}
+
+impl Tool {
+    fn name(self) -> &'static str {
+        match self {
+            Tool::Kicad => "kicad",
+            Tool::Gerbview => "gerbview",
+            Tool::Cli => "kicad-cli",
+            Tool::SolidCraft => "solidcraft",
+        }
+    }
+    /// Environment variable that names the program explicitly.
+    fn env(self) -> &'static str {
+        match self {
+            Tool::Kicad => "ELAGER_KICAD",
+            Tool::Gerbview => "ELAGER_GERBVIEW",
+            Tool::Cli => "ELAGER_KICAD_CLI",
+            Tool::SolidCraft => "ELAGER_SOLIDCRAFT",
+        }
+    }
+}
+
+/// A program plus the arguments that come before the files
+/// (AppImage applet name, `flatpak run …`, `open -a …`).
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub prog: PathBuf,
+    pub pre: Vec<String>,
+}
+
+impl Program {
+    fn new(prog: impl Into<PathBuf>, pre: &[&str]) -> Self {
+        Program { prog: prog.into(), pre: pre.iter().map(|s| s.to_string()).collect() }
+    }
+    pub fn display(&self) -> String {
+        std::iter::once(self.prog.display().to_string()).chain(self.pre.iter().cloned()).collect::<Vec<_>>().join(" ")
+    }
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(Path::new(&h).join(".local/bin"));
+    }
+    dirs.extend(["/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    dirs
+}
+
+/// KiCad AppImages (`/opt`, `~/Applications`, `~/.local/bin`), newest name last.
+fn appimages() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/opt")];
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(Path::new(&h).join("Applications"));
+        dirs.push(Path::new(&h).join(".local/bin"));
+    }
+    let mut found: Vec<PathBuf> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    let n = n.to_ascii_lowercase();
+                    n.starts_with("kicad") && n.ends_with(".appimage")
+                })
+        })
+        .collect();
+    found.sort_by_key(|p| natural(&p.file_name().unwrap_or_default().to_string_lossy()));
+    found
+}
+
+fn flatpak_installed() -> bool {
+    let mut roots = vec![PathBuf::from("/var/lib/flatpak/app/org.kicad.KiCad")];
+    if let Some(h) = std::env::var_os("HOME") {
+        roots.push(Path::new(&h).join(".local/share/flatpak/app/org.kicad.KiCad"));
+    }
+    roots.iter().any(|r| r.is_dir())
+}
+
+/// Every way to start `tool` on this machine, best first.
+pub fn candidates(tool: Tool) -> Vec<Program> {
+    let mut out = Vec::new();
+    if let Some(p) = std::env::var_os(tool.env()).filter(|p| !p.is_empty()) {
+        out.push(Program::new(p, &[]));
+    }
+    if tool == Tool::SolidCraft {
+        if cfg!(target_os = "macos") {
+            out.push(Program::new("/Applications/SolidCraft.app/Contents/MacOS/solidcraft", &[]));
+        } else if cfg!(windows) {
+            for (var, sub) in [("LOCALAPPDATA", "Programs\\SolidCraft"), ("ProgramFiles", "SolidCraft"), ("ProgramW6432", "SolidCraft")] {
+                if let Some(base) = std::env::var_os(var) {
+                    out.push(Program::new(Path::new(&base).join(sub).join("solidcraft.exe"), &[]));
+                }
+            }
+        } else {
+            out.extend(search_dirs().into_iter().map(|d| d.join("solidcraft")).find(|p| p.is_file()).map(|p| Program::new(p, &[])));
+        }
+        out.retain(|p| p.prog.is_file());
+        return out;
+    }
+    if cfg!(target_os = "macos") {
+        let base = Path::new("/Applications/KiCad");
+        match tool {
+            Tool::Kicad => out.push(Program::new("/usr/bin/open", &["-a", "KiCad"])),
+            Tool::Gerbview => out.push(Program::new(base.join("GerbView.app/Contents/MacOS/gerbview"), &[])),
+            Tool::Cli => out.push(Program::new(base.join("KiCad.app/Contents/MacOS/kicad-cli"), &[])),
+            Tool::SolidCraft => {} // handled above
+        }
+        out.retain(|p| p.prog.is_file());
+    } else if cfg!(windows) {
+        for base in ["ProgramFiles", "ProgramW6432"].iter().filter_map(std::env::var_os) {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(Path::new(&base).join("KiCad"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path().join("bin").join(format!("{}.exe", tool.name())))
+                .filter(|p| p.is_file())
+                .collect();
+            found.sort_by_key(|p| natural(&p.display().to_string()));
+            if let Some(p) = found.pop() {
+                out.push(Program::new(p, &[]));
+            }
+        }
+    } else {
+        if let Some(p) = search_dirs().into_iter().map(|d| d.join(tool.name())).find(|p| p.is_file()) {
+            out.push(Program::new(p, &[]));
+        }
+        if let Some(a) = appimages().pop() {
+            out.push(Program::new(a, &[tool.name()]));
+        }
+        if flatpak_installed() {
+            if let Some(fp) = search_dirs().into_iter().map(|d| d.join("flatpak")).find(|p| p.is_file()) {
+                let cmd = format!("--command={}", tool.name());
+                match tool {
+                    Tool::Kicad => out.push(Program::new(fp, &["run", "org.kicad.KiCad"])),
+                    _ => out.push(Program::new(fp, &["run", &cmd, "org.kicad.KiCad"])),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Start `tool` with `files`, detached; returns the program that was started.
+pub fn launch(tool: Tool, files: &[PathBuf]) -> std::io::Result<String> {
+    let mut last = std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} nicht gefunden", tool.name()));
+    for p in candidates(tool) {
+        match Command::new(&p.prog).args(&p.pre).args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(mut child) => {
+                // a program that dies right away (no display when ElageR runs as a service,
+                // broken install) has not opened anything: try the next one, report the error
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+                let mut failed = None;
+                while std::time::Instant::now() < until {
+                    match child.try_wait() {
+                        Ok(Some(st)) if !st.success() => {
+                            failed = Some(st);
+                            break;
+                        }
+                        Ok(Some(_)) => break,
+                        Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                        Err(_) => break,
+                    }
+                }
+                if let Some(st) = failed {
+                    last = std::io::Error::other(format!("{} endete sofort ({st}) – fehlt die grafische Sitzung (DISPLAY/WAYLAND_DISPLAY)?", p.display()));
+                    continue;
+                }
+                // reap the child when it exits, so no zombie is left behind
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(p.display());
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Per-user cache folder of ElageR.
+pub fn cache_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        home.map(|h| h.join("Library/Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or(home.map(|h| h.join(".cache")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("elager")
+}
+
+/// Sort key "name, number, rest" (KiCad 8 before KiCad 10).
+fn natural(r: &str) -> (String, u64, String) {
+    let prefix: String = r.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let rest = &r[prefix.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (prefix, digits.parse().unwrap_or(0), rest[digits.len()..].to_string())
+}

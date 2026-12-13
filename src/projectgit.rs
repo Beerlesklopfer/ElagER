@@ -22,7 +22,8 @@
 //!   [`folderlocks::guard`], to the end even when the client goes away): lock
 //!   holder and frozen state checked again, fast-forward, no changed path that
 //!   ElageR never hands out ([`crate::gitrepo::withheld_import`]: hidden entries,
-//!   settings/database files, lock and backup files) – then it fetches the commit
+//!   settings/database files, lock and backup files; a damaged staging
+//!   repository is built again) – then it fetches the commit
 //!   into the folder and fast-forwards its branch and files with
 //!   `merge --ff-only --no-overwrite-ignore`: local changes, untracked or ignored
 //!   files in the way refuse the push, nothing is overwritten. A refusal turns
@@ -40,7 +41,9 @@
 //! - **What a push may change:** only the branch checked out in the folder,
 //!   fast-forward only; no deletions, no tags (those are the revisions, made by
 //!   ElageR), no other branches (`receive.hideRefs`); objects are checked
-//!   (`receive.fsckObjects`), symlinks arrive as plain files. Clients see only
+//!   (`receive.fsckObjects`); symlinks and submodules are refused, as is a
+//!   push while the folder has a detached HEAD. The path checks look at the
+//!   final diff (folder state → pushed state), not at every commit in between. Clients see only
 //!   that branch and the `v*` tags (`uploadpack.hideRefs`). All this is passed
 //!   as configuration of the single call, above the repository's own;
 //!   repositories with their own filter drivers are refused.
@@ -163,12 +166,18 @@ async fn create_repo(st: &Shared, id: i64, dir: &Path, user: &str, writer: Optio
 }
 
 /// After `user` took the lock of project `id`: creates its repository when
-/// project repositories are served and it has none. Ok(false): not served.
+/// project repositories are served and it has none. Ok(false): not served
+/// (no project repositories on this server, or the project's folder does not
+/// lie directly below `ProjektRoot`: such a folder is locked, never a repository).
 pub async fn ensure_for_lock(st: &Shared, id: i64, user: &str) -> Result<bool, String> {
     if !active(&st.files) {
         return Ok(false);
     }
-    let (dir, _) = folder(st, id).await.map_err(|(_, m)| m)?;
+    let dir = match folder(st, id).await {
+        Ok((dir, _)) => dir,
+        Err((StatusCode::NOT_FOUND, _)) => return Ok(false),
+        Err((_, m)) => return Err(m),
+    };
     let _g = folderlocks::guard(std::slice::from_ref(&dir)).await;
     create_repo(st, id, &dir, user, Some(user)).await.map_err(|(_, m)| m)?;
     Ok(true)
@@ -230,12 +239,27 @@ async fn may_push(st: &Shared, id: i64, dir: &Path, writer: Option<&str>, workst
     }
 }
 
-/// Branch checked out in the folder (the one a push may update).
-async fn current_branch(dir: &Path) -> String {
+/// Branch checked out in the folder (the one a push may update); None with a
+/// detached HEAD (or when git cannot tell).
+async fn checked_out_branch(dir: &Path) -> Option<String> {
     match git(dir, &["symbolic-ref", "--short", "-q", "HEAD"]).await {
-        Ok(o) if o.ok && !o.text().is_empty() => o.text(),
-        _ => "main".into(),
+        Ok(o) if o.ok && !o.text().is_empty() => Some(o.text()),
+        _ => None,
     }
+}
+
+/// Branch shown to readers: the checked-out one, else `main`.
+async fn current_branch(dir: &Path) -> String {
+    checked_out_branch(dir).await.unwrap_or_else(|| "main".into())
+}
+
+/// The staging repository is usable: a bare repository whose object store
+/// borrows the folder's objects (`objects/info/alternates`).
+async fn staging_intact(sp: &Path) -> bool {
+    let alternates = tokio::fs::read_to_string(sp.join("objects").join("info").join("alternates")).await.unwrap_or_default();
+    tokio::fs::metadata(sp.join("HEAD")).await.is_ok_and(|m| m.is_file())
+        && tokio::fs::metadata(sp.join("refs")).await.is_ok_and(|m| m.is_dir())
+        && alternates.lines().any(|l| l.trim() == "../../objects")
 }
 
 async fn branch_head(repo: &Path, branch: &str) -> Option<String> {
@@ -247,6 +271,14 @@ async fn branch_head(repo: &Path, branch: &str) -> Option<String> {
 /// (nothing else in it). The caller holds the folder's guard.
 async fn prepare_staging(dir: &Path, branch: &str) -> anyhow::Result<PathBuf> {
     let sp = dir.join(".git").join(STAGING);
+    // damaged (alternates gone, half removed): built again; it holds nothing of its own
+    if tokio::fs::symlink_metadata(&sp).await.is_ok() && !staging_intact(&sp).await {
+        tracing::warn!("{}: Zwischen-Repository beschädigt (z. B. alternates fehlt) – wird neu angelegt", sp.display());
+        match tokio::fs::symlink_metadata(&sp).await {
+            Ok(m) if m.is_dir() => tokio::fs::remove_dir_all(&sp).await?,
+            _ => tokio::fs::remove_file(&sp).await?,
+        }
+    }
     if tokio::fs::symlink_metadata(&sp).await.is_err() {
         must(&dir.join(".git"), &["init", "-q", "--bare", STAGING]).await?;
         let info = sp.join("objects").join("info");
@@ -351,17 +383,26 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
     // lock and frozen state again, right before the branch moves
     may_push(st, id, dir, writer, ws).await.map_err(|(_, m)| m)?;
     let failed = |e: anyhow::Error| format!("Prüfung fehlgeschlagen: {e}");
-    let paths = match &old {
+    // the checks below look at the change from the folder's state to the pushed
+    // one as a whole (the final diff): a path added and removed again in between
+    // never reaches the folder and is not looked at
+    let entries = match &old {
         Some(o) => {
             if !git(sp, &["merge-base", "--is-ancestor", o, &new]).await.map_err(failed)?.ok {
                 return Err("kein Fast-Forward – erst holen (git pull --rebase)".into());
             }
-            must(sp, &["diff", "--name-only", "-z", "--no-renames", o, &new]).await.map_err(failed)?
+            raw_diff_entries(&must(sp, &["diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", o, &new]).await.map_err(failed)?.stdout)
         }
-        None => must(sp, &["ls-tree", "-r", "-z", "--name-only", &new]).await.map_err(failed)?,
+        None => ls_tree_entries(&must(sp, &["ls-tree", "-r", "-z", &new]).await.map_err(failed)?.stdout),
     };
-    let bad: Vec<String> =
-        paths.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| crate::gitrepo::withheld_import(p)).collect();
+    // (`--ignore-submodules=none`: the git calls of ElageR hide submodules by default)
+    // symlinks and submodules: the folder would get a plain file or an empty
+    // directory instead, and the next revision release would stumble on it
+    let links: Vec<&str> = entries.iter().filter(|(m, _)| m == "120000" || m == "160000").map(|(_, p)| p.as_str()).take(3).collect();
+    if !links.is_empty() {
+        return Err(format!("symbolische Links und Submodule gehören nicht in den Projektordner: {}", links.join(", ")));
+    }
+    let bad: Vec<String> = entries.iter().map(|(_, p)| p).filter(|p| crate::gitrepo::withheld_import(p)).cloned().collect();
     if !bad.is_empty() {
         let shown: Vec<&str> = bad.iter().take(3).map(String::as_str).collect();
         return Err(format!(
@@ -389,6 +430,33 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
         return Err("Projektordner nach der Übernahme nicht auf dem gesendeten Stand".into());
     }
     Ok(Some(head))
+}
+
+/// (new mode, path) of `git diff --raw -z --no-renames` (a deleted path has mode `000000`).
+fn raw_diff_entries(out: &[u8]) -> Vec<(String, String)> {
+    let mut v = Vec::new();
+    let mut it = out.split(|b| *b == 0).filter(|t| !t.is_empty());
+    while let Some(head) = it.next() {
+        let head = String::from_utf8_lossy(head);
+        let Some(meta) = head.strip_prefix(':') else { continue };
+        let mode = meta.split(' ').nth(1).unwrap_or("").to_string();
+        if let Some(p) = it.next() {
+            v.push((mode, String::from_utf8_lossy(p).into_owned()));
+        }
+    }
+    v
+}
+
+/// (mode, path) of `git ls-tree -r -z`.
+fn ls_tree_entries(out: &[u8]) -> Vec<(String, String)> {
+    out.split(|b| *b == 0)
+        .filter(|t| !t.is_empty())
+        .filter_map(|t| {
+            let t = String::from_utf8_lossy(t);
+            let (meta, path) = t.split_once('\t')?;
+            Some((meta.split(' ').next().unwrap_or("").to_string(), path.to_string()))
+        })
+        .collect()
 }
 
 /// Every request below `/git/projects/`.
@@ -451,7 +519,13 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     if let Err((s, m)) = create_repo(&st, id, &dir, &caller.user.name, writer.as_deref()).await {
         return text(s, &m);
     }
-    let branch = current_branch(&dir).await;
+    // a detached HEAD (someone checked out a revision by hand): no branch a push could move
+    let Some(branch) = checked_out_branch(&dir).await else {
+        return text(
+            StatusCode::CONFLICT,
+            &format!("Der Projektordner von Projekt #{id} auf dem Server hat keinen Zweig ausgecheckt (detached HEAD) – dort erst wieder einen Zweig auschecken (git switch main), dann hochladen"),
+        );
+    };
     if let Err(e) = prepare_staging(&dir, &branch).await {
         return crate::githttp::failed(&label, e);
     }
