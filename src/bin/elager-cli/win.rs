@@ -463,7 +463,7 @@ pub fn last_error() -> anyhow::Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -473,6 +473,23 @@ mod tests {
         assert!(process_is_mine(std::process::id()).unwrap());
     }
 
+    /// How SDDL writes the current user: the SID, or an alias such as `LA`
+    /// (the built-in administrator, as on the CI runners).
+    pub fn me_in_sddl() -> String {
+        let sd = SecurityDescriptor::from_sddl(&format!("D:(A;;GA;;;{})", user_sid().unwrap())).unwrap();
+        use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+        let mut s: *mut u16 = std::ptr::null_mut();
+        // SAFETY: valid descriptor; freed in take_local_wstr.
+        assert!(unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(sd.0, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut s, std::ptr::null_mut()) } != 0);
+        let text = unsafe { take_local_wstr(s) };
+        text.rsplit(";;;").next().unwrap().trim_end_matches(')').to_string()
+    }
+
+    /// The trustees of all ACEs of an SDDL DACL.
+    pub fn trustees(sddl: &str) -> Vec<String> {
+        sddl.split('(').skip(1).map(|ace| ace.trim_end_matches(')').rsplit(';').next().unwrap_or("").to_string()).collect()
+    }
+
     #[test]
     fn folders_only_for_me() {
         let d = tempfile::tempdir().unwrap();
@@ -480,17 +497,16 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         restrict_to_me(&dir).unwrap();
         let sddl = dacl_sddl(&dir).unwrap();
-        let sid = user_sid().unwrap();
+        let me = me_in_sddl();
         // protected (not inherited from the temp folder), the user and SYSTEM only
         assert!(sddl.starts_with("D:P"), "{sddl}");
-        assert!(sddl.contains(&sid) && sddl.contains(";;;SY)"), "{sddl}");
-        for other in [";;;WD)", ";;;BU)", ";;;AU)", ";;;BA)"] {
-            assert!(!sddl.contains(other), "{other} in {sddl}");
-        }
+        let t = trustees(&sddl);
+        assert!(t.contains(&me) && t.contains(&"SY".to_string()), "{sddl} ({me})");
+        assert!(t.iter().all(|x| *x == me || x == "SY"), "{sddl} ({me})");
         // a file created inside inherits it
         std::fs::write(dir.join("f"), "x").unwrap();
         let f = dacl_sddl(&dir.join("f")).unwrap();
-        assert!(f.contains(&sid) && !f.contains(";;;BU)"), "{f}");
+        assert!(trustees(&f).iter().all(|x| *x == me || x == "SY") && trustees(&f).contains(&me), "{f}");
     }
 
     #[test]

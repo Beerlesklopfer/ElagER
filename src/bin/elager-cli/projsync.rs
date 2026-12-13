@@ -1434,7 +1434,7 @@ mod tests {
         assert!(!still_running(&dir, false));
         // with a KiCad lock file it is a KiCad at work
         std::fs::write(dir.join("~x.kicad_pro.lck"), "{}").unwrap();
-        assert!(still_running(&dir, false));
+        assert!(still_running(&dir, false), "{:?} {} {:?}", processes(&dir), has_lock_files(&dir), ch.try_wait());
         std::fs::remove_file(dir.join("~x.kicad_pro.lck")).unwrap();
         // open files count always (Linux)
         #[cfg(target_os = "linux")]

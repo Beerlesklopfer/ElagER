@@ -23,6 +23,14 @@ elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, a
 .I ligação
 .YS
 .SY elager-cli
+.B register\-url
+.RB [ \-\-remove ]
+.YS
+.SY elager-cli
+.B autostart
+.RB [ on " | " off " | " status ]
+.YS
+.SY elager-cli
 .RB [ \-\-server
 .IR URL ]
 .B server
@@ -166,6 +174,41 @@ Com
 partir de uma cópia git, ver
 .BR "BIBLIOTECA E PROJETOS" ;
 se o serviço não estiver a correr, é iniciado em segundo plano.
+.TP
+.B register\-url \fR[\fB\-\-remove\fR]
+Registar este elager\-cli como gestor das ligações
+.B elager://
+do utilizador: Windows
+.BR "HKCU\eSoftware\eClasses\eelager" ,
+comando
+.BR "\(dq<exe>\(dq open\-url \-\- \(dq%1\(dq" ;
+macOS: o pacote de aplicação
+.B ElageR\-Link.app
+(o incluído se o elager\-cli estiver lá dentro, senão um criado com
+.BR osacompile (1)
+em
+.IR ~/Applications )
+registado no LaunchServices; Linux:
+.BR "xdg\-mime default elager\-cli\-url.desktop x\-scheme\-handler/elager" .
+.B \-\-remove
+remove a entrada (Windows, macOS).
+.TP
+.BR autostart " [" on | off | status ]
+Iniciar o daemon em cada início de sessão deste utilizador, e já agora
+.RB ( on ),
+ou deixar de o fazer
+.RB ( off ).
+Windows: valor
+.B elager\-cli
+em
+.BR "HKCU\eSoftware\eMicrosoft\eWindows\eCurrentVersion\eRun" ;
+macOS: LaunchAgent
+.I ~/Library/LaunchAgents/io.github.beerlesklopfer.elager\-cli.plist
+.RB ( "launchctl bootstrap gui/<uid>" ,
+registo em
+.IR ~/Library/Logs/elager\-cli.log );
+Linux:
+.BR "systemctl \-\-user enable \-\-now elager\-cli.service" .
 .TP
 .B server status
 Estado do servidor: versão, tempo em funcionamento, base de dados, sessões,
@@ -460,6 +503,59 @@ nunca abre só para leitura sem aviso.
 O fim do KiCad continua a ser detetado olhando para os processos a cada
 segundo (os eventos do sistema de ficheiros não dizem se um processo ainda usa
 a cópia).
+.SH WINDOWS E MACOS
+O elager\-cli funciona aí como no Linux; o que muda:
+.TP
+.B Pastas
+macOS: definições, último servidor e biblioteca em
+.IR "~/Library/Application Support/elager\-cli/" ,
+cópias de projetos em
+.IR ~/Library/Caches/elager\-cli/ ,
+sessão e socket na pasta temporária própria do utilizador
+.RI ( /var/folders/.../T/elager\-cli/ ,
+modo 0700, esvaziada ao reiniciar).
+Windows: definições em
+.IR %APPDATA%\eelager\-cli\e ,
+tudo o resto em
+.I %LOCALAPPDATA%\eelager\-cli\e
+.RB ( run\e ,
+.BR state\e ,
+.BR library\e ,
+.BR projects\e );
+as pastas privadas recebem uma ACL protegida apenas para o utilizador e SYSTEM.
+Uma variável XDG definida tem prioridade em todos os sistemas.
+.TP
+.B Segredo da sessão
+macOS: porta\-chaves de sessão (palavra\-passe genérica, serviço
+.BR elager\-cli ),
+escrito pela entrada padrão de
+.B security \-i
+para nunca aparecer numa lista de argumentos.
+Windows: Gestor de Credenciais, credencial genérica
+.BR "elager\-cli:<servidor>|<utilizador>" ,
+guardada só nesta máquina.
+.B ELAGER_CLI_STORE=file
+usa o ficheiro de sessão em vez disso.
+.TP
+.B Daemon
+Windows: um pipe com nome
+.B \e\e.\epipe\eelager\-cli\-<hash>
+que só este utilizador pode abrir; o cliente verifica que o daemon do outro lado corre como o mesmo utilizador.
+Iniciado sem terminal, fecha logo a sua janela de consola e regista em
+.I daemon.log
+na pasta de execução.
+.TP
+.B KiCad
+Windows:
+.IR "C:\eProgram Files\eKiCad\e<versão>\ebin\ekicad.exe" ,
+iniciado desligado; macOS: o programa dentro de
+.IR /Applications/KiCad/KiCad.app ,
+para se poder esperar pelo seu fim.
+Se o KiCad ainda usa uma cópia decidem as linhas de comando dos processos do utilizador e os ficheiros de bloqueio do KiCad (ficheiros abertos: só no Linux).
+As cópias só de leitura recebem o atributo só de leitura no Windows.
+As ligações sem
+.B project=
+(WebDAV) só abrem no Linux.
 .SH OPÇÕES
 .TP
 .BI \-\-server " URL"

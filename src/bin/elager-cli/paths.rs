@@ -546,7 +546,9 @@ mod tests {
         let dir = d.path().join("a").join("b");
         private_dir(&dir).unwrap();
         let sddl = crate::win::dacl_sddl(&dir).unwrap();
-        assert!(sddl.starts_with("D:P") && sddl.contains(&crate::win::user_sid().unwrap()) && !sddl.contains(";;;BU)"), "{sddl}");
+        let me = crate::win::tests::me_in_sddl();
+        let t = crate::win::tests::trustees(&sddl);
+        assert!(sddl.starts_with("D:P") && t.contains(&me) && t.iter().all(|x| *x == me || x == "SY"), "{sddl}");
         // again: fine
         private_dir(&dir).unwrap();
         std::fs::write(d.path().join("datei"), "x").unwrap();

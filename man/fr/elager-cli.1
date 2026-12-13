@@ -23,6 +23,14 @@ elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant d
 .I lien
 .YS
 .SY elager-cli
+.B register\-url
+.RB [ \-\-remove ]
+.YS
+.SY elager-cli
+.B autostart
+.RB [ on " | " off " | " status ]
+.YS
+.SY elager-cli
 .RB [ \-\-server
 .IR URL ]
 .B server
@@ -166,6 +174,41 @@ Avec
 une copie git, voir
 .BR "BIBLIOTHÈQUE ET PROJETS" ;
 le démon est lancé en arrière-plan s'il ne tourne pas.
+.TP
+.B register\-url \fR[\fB\-\-remove\fR]
+Faire de cet elager\-cli le gestionnaire des liens
+.B elager://
+de l'utilisateur : Windows
+.BR "HKCU\eSoftware\eClasses\eelager" ,
+commande
+.BR "\(dq<exe>\(dq open\-url \-\- \(dq%1\(dq" ;
+macOS : le paquet d'application
+.B ElageR\-Link.app
+(celui fourni si elager\-cli s'y trouve, sinon un paquet construit avec
+.BR osacompile (1)
+dans
+.IR ~/Applications )
+enregistré auprès de LaunchServices ; Linux :
+.BR "xdg\-mime default elager\-cli\-url.desktop x\-scheme\-handler/elager" .
+.B \-\-remove
+retire l'entrée (Windows, macOS).
+.TP
+.BR autostart " [" on | off | status ]
+Démarrer le démon à chaque ouverture de session de cet utilisateur, et tout de suite
+.RB ( on ),
+ou ne plus le faire
+.RB ( off ).
+Windows : valeur
+.B elager\-cli
+sous
+.BR "HKCU\eSoftware\eMicrosoft\eWindows\eCurrentVersion\eRun" ;
+macOS : LaunchAgent
+.I ~/Library/LaunchAgents/io.github.beerlesklopfer.elager\-cli.plist
+.RB ( "launchctl bootstrap gui/<uid>" ,
+journal dans
+.IR ~/Library/Logs/elager\-cli.log ) ;
+Linux :
+.BR "systemctl \-\-user enable \-\-now elager\-cli.service" .
 .TP
 .B server status
 État du serveur : version, durée de fonctionnement, base de données,
@@ -466,6 +509,59 @@ n'ouvre jamais en lecture seule en silence.
 La fin de KiCad est toujours détectée en regardant les processus chaque
 seconde (les événements du système de fichiers ne disent pas si un processus
 utilise encore la copie).
+.SH WINDOWS ET MACOS
+elager\-cli y fonctionne comme sous Linux ; les différences :
+.TP
+.B Dossiers
+macOS : réglages, dernier serveur et bibliothèque dans
+.IR "~/Library/Application Support/elager\-cli/" ,
+copies de projets dans
+.IR ~/Library/Caches/elager\-cli/ ,
+session et socket dans le dossier temporaire propre à l'utilisateur
+.RI ( /var/folders/.../T/elager\-cli/ ,
+mode 0700, vidé au redémarrage).
+Windows : réglages dans
+.IR %APPDATA%\eelager\-cli\e ,
+tout le reste dans
+.I %LOCALAPPDATA%\eelager\-cli\e
+.RB ( run\e ,
+.BR state\e ,
+.BR library\e ,
+.BR projects\e ) ;
+les dossiers privés reçoivent une ACL protégée réservée à l'utilisateur et à SYSTEM.
+Une variable XDG définie l'emporte sur tous les systèmes.
+.TP
+.B Secret de session
+macOS : trousseau de session (mot de passe générique, service
+.BR elager\-cli ),
+écrit par l'entrée standard de
+.B security \-i
+pour qu'il n'apparaisse jamais dans une liste d'arguments.
+Windows : gestionnaire d'identification, identifiant générique
+.BR "elager\-cli:<serveur>|<utilisateur>" ,
+conservé sur cette machine uniquement.
+.B ELAGER_CLI_STORE=file
+utilise le fichier de session à la place.
+.TP
+.B Démon
+Windows : un tube nommé
+.B \e\e.\epipe\eelager\-cli\-<hash>
+que seul cet utilisateur peut ouvrir ; le client vérifie que le démon à l'autre bout tourne sous le même utilisateur.
+Lancé sans terminal, il ferme aussitôt sa fenêtre de console et journalise dans
+.I daemon.log
+du dossier d'exécution.
+.TP
+.B KiCad
+Windows :
+.IR "C:\eProgram Files\eKiCad\e<version>\ebin\ekicad.exe" ,
+lancé détaché ; macOS : le programme dans
+.IR /Applications/KiCad/KiCad.app ,
+afin de pouvoir attendre sa fin.
+Les lignes de commande des processus de l'utilisateur et les fichiers de verrou de KiCad décident si KiCad utilise encore une copie (fichiers ouverts : sous Linux uniquement).
+Les copies en lecture seule reçoivent l'attribut lecture seule sous Windows.
+Les liens sans
+.B project=
+(WebDAV) ne s'ouvrent que sous Linux.
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"

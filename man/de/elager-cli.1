@@ -23,6 +23,14 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .I Link
 .YS
 .SY elager-cli
+.B register\-url
+.RB [ \-\-remove ]
+.YS
+.SY elager-cli
+.B autostart
+.RB [ on " | " off " | " status ]
+.YS
+.SY elager-cli
 .RB [ \-\-server
 .IR URL ]
 .B server
@@ -169,6 +177,41 @@ Mit
 aus einem Git-Checkout, siehe
 .BR "BIBLIOTHEK UND PROJEKTE" ;
 läuft kein Daemon, wird er im Hintergrund gestartet.
+.TP
+.B register\-url \fR[\fB\-\-remove\fR]
+Diesen elager\-cli als Öffner der
+.BR elager:// \-Links
+des Benutzers eintragen: Windows
+.BR "HKCU\eSoftware\eClasses\eelager" ,
+Befehl
+.BR "\(dq<exe>\(dq open\-url \-\- \(dq%1\(dq" ;
+macOS: das App\-Bündel
+.B ElageR\-Link.app
+(das mitgelieferte, wenn elager\-cli darin liegt, sonst eines, das
+.BR osacompile (1)
+in
+.I ~/Applications
+baut) bei LaunchServices angemeldet; Linux:
+.BR "xdg\-mime default elager\-cli\-url.desktop x\-scheme\-handler/elager" .
+.B \-\-remove
+entfernt den Eintrag wieder (Windows, macOS).
+.TP
+.BR autostart " [" on | off | status ]
+Den Daemon bei jeder Anmeldung dieses Benutzers starten, und gleich jetzt
+.RB ( on ),
+oder nicht mehr
+.RB ( off ).
+Windows: Wert
+.B elager\-cli
+unter
+.BR "HKCU\eSoftware\eMicrosoft\eWindows\eCurrentVersion\eRun" ;
+macOS: LaunchAgent
+.I ~/Library/LaunchAgents/io.github.beerlesklopfer.elager\-cli.plist
+.RB ( "launchctl bootstrap gui/<uid>" ,
+Protokoll in
+.IR ~/Library/Logs/elager\-cli.log );
+Linux:
+.BR "systemctl \-\-user enable \-\-now elager\-cli.service" .
 .TP
 .B server status
 Zustand des Servers: Version, Laufzeit, Datenbank, Sitzungen, Ordnersperren,
@@ -459,6 +502,59 @@ Aus dem Browser öffnet ein Link ohne
 nie stillschweigend nur lesend.
 Das Ende von KiCad erkennt der Daemon weiter durch Nachsehen jede Sekunde
 (Dateisystem-Ereignisse sagen nicht, ob ein Prozess die Kopie noch benutzt).
+.SH WINDOWS UND MACOS
+elager\-cli arbeitet dort wie unter Linux; anders ist:
+.TP
+.B Ordner
+macOS: Einstellungen, letzter Server und Bibliothek in
+.IR "~/Library/Application Support/elager\-cli/" ,
+Projektkopien in
+.IR ~/Library/Caches/elager\-cli/ ,
+Sitzung und Socket im eigenen temporären Ordner des Benutzers
+.RI ( /var/folders/.../T/elager\-cli/ ,
+Modus 0700, beim Neustart geleert).
+Windows: Einstellungen in
+.IR %APPDATA%\eelager\-cli\e ,
+alles andere in
+.I %LOCALAPPDATA%\eelager\-cli\e
+.RB ( run\e ,
+.BR state\e ,
+.BR library\e ,
+.BR projects\e );
+private Ordner bekommen eine geschützte ACL nur für den Benutzer und SYSTEM.
+Eine gesetzte XDG\-Variable gilt auf jedem System vorrangig.
+.TP
+.B Sitzungsgeheimnis
+macOS: Anmelde\-Schlüsselbund (generisches Kennwort, Dienst
+.BR elager\-cli ),
+geschrieben über die Standardeingabe von
+.BR "security \-i" ,
+damit es nie in einer Argumentliste steht.
+Windows: Anmeldeinformationsverwaltung, generische Anmeldeinformation
+.BR "elager\-cli:<Server>|<Benutzer>" ,
+nur auf diesem Rechner.
+.B ELAGER_CLI_STORE=file
+nimmt stattdessen die Sitzungsdatei.
+.TP
+.B Daemon
+Windows: eine Named Pipe
+.BR \e\e.\epipe\eelager\-cli\-<Hash> ,
+die nur dieser Benutzer öffnen darf; der Client prüft, dass der Daemon am anderen Ende als derselbe Benutzer läuft.
+Ohne Terminal gestartet schließt er sein Konsolenfenster sofort und schreibt sein Protokoll nach
+.I daemon.log
+im Laufzeitordner.
+.TP
+.B KiCad
+Windows:
+.IR "C:\eProgram Files\eKiCad\e<Version>\ebin\ekicad.exe" ,
+losgelöst gestartet; macOS: das Programm in
+.IR /Applications/KiCad/KiCad.app ,
+damit sein Ende abgewartet werden kann.
+Ob KiCad eine Kopie noch nutzt, entscheiden die Befehlszeilen der Prozesse dieses Benutzers und KiCads Sperrdateien (offene Dateien nur unter Linux).
+Nur\-lesen\-Kopien bekommen unter Windows das Schreibschutz\-Attribut.
+Links ohne
+.B project=
+(WebDAV) öffnen nur unter Linux.
 .SH OPTIONEN
 .TP
 .BI \-\-server " URL"
