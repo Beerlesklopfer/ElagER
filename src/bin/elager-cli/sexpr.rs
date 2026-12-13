@@ -379,6 +379,21 @@ pub fn remove_entries(text: &str, doc: &Doc, remove: &[usize]) -> String {
     o
 }
 
+/// `text` (a table read into `doc`) with the value of the field `(key …)` of
+/// the top-level child at item index `index` replaced by `value` (quoted);
+/// every other byte – the entry's other fields, its place, the rest of the
+/// file – stays as it was. None when there is no such child or field.
+pub fn replace_field(text: &str, doc: &Doc, index: usize, key: &str, value: &str) -> Option<String> {
+    let k = index.checked_sub(1)?;
+    let (s, e) = (*doc.child_starts.get(k)?, *doc.child_ends.get(k)?);
+    let child = parse(&text[s..e]).ok()?;
+    let f = child.root.items().iter().position(|c| c.head() == Some(key))?.checked_sub(1)?;
+    let (fs, fe) = (s + child.child_starts[f], s + child.child_ends[f]);
+    let field = parse(&text[fs..fe]).ok()?;
+    let (vs, ve) = (fs + *field.child_starts.first()?, fs + *field.child_ends.first()?);
+    Some(format!("{}{}{}", &text[..vs], quote(value), &text[ve..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,6 +519,21 @@ mod tests {
         // nothing (or the head) to remove: unchanged
         assert_eq!(remove_entries(KICAD9, &parse(KICAD9).unwrap(), &[]), KICAD9);
         assert_eq!(remove_entries(KICAD9, &parse(KICAD9).unwrap(), &[0, 99]), KICAD9);
+    }
+
+    #[test]
+    fn replacing_one_field() {
+        let d = parse(KICAD9).unwrap();
+        let out = replace_field(KICAD9, &d, 3, "uri", "${ELAGER_LIB}/neu/Audio.kicad_sym").unwrap();
+        assert_eq!(out, KICAD9.replace("${KICAD9_SYMBOL_DIR}/Audio.kicad_sym", "${ELAGER_LIB}/neu/Audio.kicad_sym"));
+        // unquoted values (KiCad 5), extra fields like (disabled) stay
+        let t = "(fp_lib_table\r\n\t(lib (name A)(type KiCad)(uri ${ELAGER_LIB}/a.pretty)(options \"x=1\")(descr \"d\")(disabled))\r\n)\r\n";
+        let out = replace_field(t, &parse(t).unwrap(), 1, "uri", "${ELAGER_LIB}/b c.pretty").unwrap();
+        assert_eq!(out, t.replace("${ELAGER_LIB}/a.pretty", "\"${ELAGER_LIB}/b c.pretty\""));
+        assert_eq!(parse(&out).unwrap().root.items()[1].field("uri"), Some("${ELAGER_LIB}/b c.pretty"));
+        assert!(replace_field(KICAD9, &d, 1, "uri", "x").is_none());
+        assert!(replace_field(KICAD9, &d, 9, "uri", "x").is_none());
+        assert!(replace_field(KICAD9, &d, 0, "uri", "x").is_none());
     }
 
     #[test]

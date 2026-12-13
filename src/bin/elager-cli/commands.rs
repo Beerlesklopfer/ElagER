@@ -465,9 +465,13 @@ async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version:
         bail!("{} ist noch kein Klon der Bibliothek – zuerst: elager-cli library clone", lib.display());
     }
     let version = version.map(String::from);
-    let (plan, running) = tokio::task::spawn_blocking(move || -> Result<_> {
+    // no clone being made and no sync running while the plan is made and
+    // carried out: a half-made clone must not make every entry look stale
+    let (plan, running, _locks) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let clone_lock = crate::libsync::clone_lock(&lib)?;
+        let sync_lock = crate::gitc::lock_repo(&lib, true)?.ok_or_else(|| anyhow::anyhow!("Ein Abgleich der Bibliothek läuft gerade – bitte gleich erneut"))?;
         let (dir, kicad) = crate::kicadsetup::find_config(version.as_deref())?;
-        Ok((crate::kicadsetup::plan(&dir, &kicad, &lib, keep_stale)?, crate::projsync::kicad_running()))
+        Ok((crate::kicadsetup::plan(&dir, &kicad, &lib, keep_stale)?, crate::projsync::kicad_running(), (clone_lock, sync_lock)))
     })
     .await??;
     print!("{}", crate::kicadsetup::describe(&plan));

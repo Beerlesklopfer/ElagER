@@ -46,14 +46,17 @@ pub struct DirWatcher {
 }
 
 /// Whether an event for `path` matters for a commit of the folder `root`.
+/// The folder itself and paths outside it do not: FSEvents (macOS) also
+/// reports the watched folder when something inside changes – including
+/// git's own writes to `.git` and KiCad's lock files –, and a change that
+/// matters always comes with its own path (lost events come as a rescan).
 pub fn relevant(root: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
-        // the folder itself (or something outside reported for it): look again
-        return true;
+        return false;
     };
     let rel = rel.to_string_lossy().replace('\\', "/");
     if rel.is_empty() {
-        return true;
+        return false;
     }
     if rel == ".git" || rel.starts_with(".git/") {
         return false;
@@ -146,7 +149,16 @@ mod tests {
     fn what_counts() {
         let root = Path::new("/lib");
         assert!(relevant(root, Path::new("/lib/sym/Eigen.kicad_sym")));
-        assert!(relevant(root, Path::new("/lib")));
+        // the folder itself (FSEvents reports it along) and paths outside: nothing
+        assert!(!relevant(root, Path::new("/lib")));
+        assert!(!relevant(root, Path::new("/elsewhere/a.kicad_sym")));
+        // as FSEvents delivers them: the root along with .git and a lock file – no reason to look;
+        // a library file among them, or lost events – look again
+        use notify::event::{Event, EventKind, ModifyKind};
+        let ev = |paths: &[&str]| paths.iter().fold(Event::new(EventKind::Modify(ModifyKind::Any)), |e, p| e.add_path(PathBuf::from(p)));
+        assert!(!wanted(root, &Ok(ev(&["/lib", "/lib/.git/index", "/lib/~a.kicad_sym.lck"]))));
+        assert!(wanted(root, &Ok(ev(&["/lib", "/lib/a.kicad_sym"]))));
+        assert!(wanted(root, &Ok(ev(&["/lib"]).set_flag(notify::event::Flag::Rescan))));
         for p in ["/lib/.git/index", "/lib/.git", "/lib/~Eigen.kicad_sym.lck", "/lib/x-backups/a.zip", "/lib/a.kicad_sym.bak", "/lib/.hidden"] {
             assert!(!relevant(root, Path::new(p)), "{p}");
         }

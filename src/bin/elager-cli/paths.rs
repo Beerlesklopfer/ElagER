@@ -320,9 +320,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = Paths::below(d.path());
         std::fs::create_dir_all(&p.config_dir).unwrap();
-        std::fs::write(p.ini(), "\u{feff}; Kommentar\n[server]\nURL = https://e.lan\nCA=ca.pem\n[KiCad]\nServer=a.lan; b.lan:8443 ;\n[Bibliothek]\nOrdner=/srv/lib\nAutomatisch=nein\nRuhezeit=2\nBeobachtung=Abfrage\n[Projekte]\nNachlauf=0\n").unwrap();
+        // an absolute folder of this system (Windows: with a drive)
+        let abs = d.path().join("srv").join("lib");
+        std::fs::write(
+            p.ini(),
+            format!("{}; Kommentar\n[server]\nURL = https://e.lan\nCA=ca.pem\n[KiCad]\nServer=a.lan; b.lan:8443 ;\n[Bibliothek]\nOrdner={}\nAutomatisch=nein\nRuhezeit=2\nBeobachtung=Abfrage\n[Projekte]\nNachlauf=0\n", "\u{feff}", abs.display()),
+        )
+        .unwrap();
         let s = Settings::load(&p);
-        assert_eq!(s.library(&p), PathBuf::from("/srv/lib"));
+        assert_eq!(s.library(&p), abs);
         assert!(!s.library_auto());
         assert!(s.library_watch_poll && !Settings::default().library_watch_poll);
         assert_eq!(Settings::default().library_safety().as_secs(), 60);

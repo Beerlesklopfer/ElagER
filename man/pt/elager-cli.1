@@ -360,7 +360,7 @@ endereço fica, uma com a mesma alcunha e outro endereço é indicada e nunca
 sobrescrita.
 Antes de cada alteração é escrita ao lado uma cópia
 .IB ficheiro .elager\-backup\- hora\fR;
-os três ficheiros são alterados juntos ou nenhum: os novos conteúdos e os
+em caso de erro os três ficheiros ficam como estavam: os novos conteúdos e os
 seus ficheiros temporários são primeiro preparados e verificados e depois
 \(em logo após verificar que nenhum ficheiro mudou desde a leitura (data de
 modificação e SHA\-256) \(em renomeados um após o outro; se uma renomeação
@@ -410,8 +410,17 @@ mantém essas entradas.
 Entradas sem
 .B ${ELAGER_LIB}
 nunca são tocadas.
-Uma entrada obsoleta com a alcunha de uma biblioteca movida no clone dá lugar
-à nova entrada.
+Uma entrada só é obsoleta se o destino faltar (não apenas ilegível \(em
+então fica, com um aviso) e não estiver no commit HEAD do clone; enquanto não
+houver um clone completo (em curso, sem commit) nada é obsoleto, e o setup
+espera por uma clonagem ou sincronização em curso.
+Endereços que saem do clone
+.RB ( .. ,
+segmentos vazios) nunca são tocados.
+Uma entrada cuja biblioteca foi movida no clone mantém alcunha, opções,
+descrição, marcas e posição; só muda o endereço
+.RB ( \(Fo~\(Fc ).
+Ficheiros temporários de uma execução interrompida são removidos primeiro.
 Depois de uma sincronização ou de um commit, o serviço e os comandos remetem
 também para
 .B library setup

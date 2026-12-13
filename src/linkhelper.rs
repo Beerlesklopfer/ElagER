@@ -837,6 +837,8 @@ mod tests {
         );
         let l = parse_link(&link("https://elager.intranet.bernau.family/dav/projects/encoder/encoder.kicad_pro")).unwrap();
         assert_eq!(find_in_mounts(root, [name], &l), Some(root.join(name).join("projects/encoder/encoder.kicad_pro")));
+        // the literal path of a gvfs mount: Linux only (elsewhere joined with \\)
+        #[cfg(unix)]
         assert_eq!(
             find_in_mounts(root, [name], &l).unwrap().to_str().unwrap(),
             "/run/user/10001/gvfs/dav:host=elager.intranet.bernau.family,ssl=true,prefix=%2Fdav/projects/encoder/encoder.kicad_pro"

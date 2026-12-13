@@ -351,7 +351,7 @@ never overwritten.
 Before a file is changed a backup
 .IB file .elager\-backup\- time
 is written next to it.
-The three files are changed together or not at all: the new contents and
+On errors all three files stay as they were: the new contents and
 their temporary files are prepared and checked first, then \(em right after
 checking that no file changed since it was read (modification time and
 SHA\-256) \(em renamed one after the other; if a rename fails, the files
@@ -399,8 +399,17 @@ keeps such entries.
 Entries without
 .B ${ELAGER_LIB}
 are never touched.
-A stale entry with the nickname of a library that moved in the clone makes
-room for the new entry.
+An entry counts as stale only when its target is missing (not merely
+unreadable \(em then it stays, with a note) and is not committed at HEAD of
+the clone; while no complete clone is there (being made, no commit) nothing
+is stale, and setup waits for a running clone or sync.
+URIs leaving the clone
+.RB ( .. ,
+empty segments) are never touched.
+An entry whose library moved in the clone keeps its nickname, options,
+description, flags and place; only its URI is changed
+.RB ( \(oq~\(cq ).
+Temporary files left by an interrupted earlier run are removed first.
 After a sync or a commit the daemon and the commands also point to
 .B library setup
 when the tables have stale entries; nothing is removed without it.

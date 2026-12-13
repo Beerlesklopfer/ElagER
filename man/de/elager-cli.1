@@ -360,7 +360,7 @@ gleicher Adresse bleibt, einer mit gleichem Spitznamen und anderer Adresse
 wird gemeldet und nie überschrieben.
 Vor jeder Änderung entsteht daneben eine Sicherung
 .IB Datei .elager\-backup\- Zeit\fR;
-die drei Dateien werden gemeinsam oder gar nicht geändert: Neue Inhalte und
+bei Fehlern bleiben alle drei Dateien, wie sie waren: Neue Inhalte und
 ihre temporären Dateien werden zuerst vorbereitet und geprüft, dann \(em direkt
 nach der Prüfung, dass sich keine Datei seit dem Lesen geändert hat
 (Änderungszeit und SHA\-256) \(em nacheinander umbenannt; schlägt eine
@@ -410,8 +410,18 @@ lässt solche Einträge stehen.
 Einträge ohne
 .B ${ELAGER_LIB}
 werden nie angefasst.
-Ein veralteter Eintrag mit dem Spitznamen einer im Klon verschobenen
-Bibliothek macht dem neuen Eintrag Platz.
+Veraltet ist ein Eintrag nur, wenn sein Ziel fehlt (nicht bloß unlesbar ist
+\(em dann bleibt er, mit Hinweis) und es im Stand HEAD des Klons nicht
+committet ist; solange kein vollständiger Klon da ist (wird gerade angelegt,
+kein Commit), ist nichts veraltet, und setup wartet auf einen laufenden Klon
+oder Abgleich.
+Adressen, die aus dem Klon hinausführen
+.RB ( .. ,
+leere Abschnitte), werden nie angefasst.
+Ein Eintrag, dessen Bibliothek im Klon verschoben wurde, behält Spitznamen,
+Optionen, Beschreibung, Schalter und Platz; nur seine Adresse ändert sich
+.RB ( \(Bq~\(lq ).
+Temporäre Dateien eines abgebrochenen früheren Laufs werden zuerst entfernt.
 Nach einem Abgleich oder Commit weisen Daemon und Befehle auch auf
 .B library setup
 hin, wenn die Tabellen veraltete Einträge haben; entfernt wird nur auf Befehl.

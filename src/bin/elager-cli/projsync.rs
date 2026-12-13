@@ -1230,7 +1230,8 @@ mod tests {
         }
         for seen in ["kicad-cli", "kicadx", "bitmap2", "sh", ""] {
             assert!(!is_kicad_name(seen, &names), "{seen}");
-        }    }
+        }
+    }
 
     /// Output of `tasklist /FO CSV /NH` as Windows prints it (also in German,
     /// with names containing commas and quotes).

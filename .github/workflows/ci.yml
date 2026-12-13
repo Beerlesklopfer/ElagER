@@ -60,9 +60,11 @@ jobs:
         run: cargo test --locked
 
   # elager-cli runs on the workstations, also under Windows and macOS: build
-  # it there and run its unit tests (process check via tasklist/ps, library
-  # tables, paths). Only the elager-cli binary – the server and the GUI are
-  # not built here (the binary embeds no frontend/dist).
+  # the elager-cli binary there and run its unit tests only (`cargo test
+  # --bin elager-cli`: process check via tasklist/ps, library tables, paths,
+  # watcher). The end-to-end tests (tests/elager_cli*.rs) need the server and
+  # Linux and run in the job above; the server and the GUI are not built here
+  # (the binary embeds no frontend/dist).
   cli:
     name: elager-cli auf ${{ matrix.os }}
     strategy:

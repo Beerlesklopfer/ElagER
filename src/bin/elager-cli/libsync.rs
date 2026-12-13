@@ -115,8 +115,7 @@ pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
     std::fs::create_dir_all(parent)?;
     // one clone at a time (the daemon and `library clone`): the second waits and
     // then finds the first one's clone
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let _lock = lock_file(&parent.join(format!(".{name}.elager-clone.lock")))?;
+    let _lock = clone_lock(dir)?;
     if dir.join(".git").is_dir() {
         return Ok(());
     }
@@ -141,6 +140,14 @@ pub fn clone(dir: &Path, creds: &Creds) -> Result<()> {
         gitc::must(dir, None, &["symbolic-ref", "HEAD", &format!("refs/heads/{BRANCH}")], gitc::LOCAL)?;
     }
     Ok(())
+}
+
+/// The lock a clone of `dir` holds while it runs (`.<name>.elager-clone.lock`
+/// next to it): whoever holds it sees no clone half made.
+pub fn clone_lock(dir: &Path) -> Result<std::fs::File> {
+    let parent = dir.parent().ok_or_else(|| anyhow::anyhow!("Ungültiger Ordner {}", dir.display()))?;
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    lock_file(&parent.join(format!(".{name}.elager-clone.lock")))
 }
 
 /// An exclusive `flock` on `path` (created), held while the file lives.

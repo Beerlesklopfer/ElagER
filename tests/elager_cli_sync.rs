@@ -768,7 +768,7 @@ fn library_watcher_events_poll_fallback_and_setup_hint() {
     assert!(sym.contains("${ELAGER_LIB}/Basis.kicad_sym"), "{sym}");
     std::fs::remove_file(clone.join("Basis.kicad_sym")).unwrap();
     wait_log("Commit nach Löschen", 20, Some(&d), || git_out(&bare, &["show", "--stat", "--format=", "main"]).contains("Basis.kicad_sym"));
-    wait_log("Hinweis auf veralteten Eintrag", 10, Some(&d), || w.notifications().contains("nicht mehr gibt"));
+    wait_log("Hinweis auf veralteten Eintrag", 10, Some(&d), || w.notifications().contains("nicht mehr (oder an anderer Stelle) gibt"));
     assert!(w.notifications().contains("veraltete Bibliothekseinträge"), "{}", w.notifications());
     assert_eq!(std::fs::read_to_string(w.env.path("kicadcfg/9.0/sym-lib-table")).unwrap(), sym);
     drop(d);
@@ -1030,6 +1030,11 @@ fn library_setup_stale_entries_keep_stale_and_rollback() {
         std::fs::write(lib.join(f), "x\n").unwrap();
     }
     git_out(&lib, &["init", "-q"]);
+    let commit = || {
+        git_out(&lib, &["add", "-A"]);
+        git_out(&lib, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+    };
+    commit();
     let o = cli(&["library", "setup", "--apply"], &[]);
     assert!(o.status.success(), "{}", text(&o));
     let cfg = env.path("kicadcfg/9.0");
@@ -1044,9 +1049,13 @@ fn library_setup_stale_entries_keep_stale_and_rollback() {
     let fp_text = String::from_utf8(before[2].clone()).unwrap();
     let fp_alt = line(&fp_text, "Alt");
 
-    // Alt goes away from the clone: the dry run shows the removal
+    // Alt goes away from the working tree only: still committed, nothing is stale
     std::fs::remove_file(lib.join("Alt.kicad_sym")).unwrap();
     std::fs::remove_dir_all(lib.join("fp/Alt.pretty")).unwrap();
+    let o = cli(&["library", "setup"], &[]);
+    assert!(o.status.success() && !text(&o).contains("entfernen") && text(&o).contains("Nichts zu ändern"), "{}", text(&o));
+    // committed: the dry run shows the removal
+    commit();
     let o = cli(&["library", "setup"], &[]);
     let t = text(&o);
     assert!(o.status.success(), "{t}");

@@ -364,7 +364,7 @@ reste, une entrée de même surnom et d'autre adresse est signalée et jamais
 Avant chaque modification une sauvegarde
 .IB fichier .elager\-backup\- heure
 est écrite à côté.
-Les trois fichiers sont modifiés ensemble ou pas du tout : les nouveaux
+En cas d'erreur les trois fichiers restent tels quels : les nouveaux
 contenus et leurs fichiers temporaires sont d'abord préparés et vérifiés,
 puis \(em juste après avoir vérifié qu'aucun fichier n'a changé depuis sa
 lecture (date de modification et SHA\-256) \(em renommés l'un après l'autre ;
@@ -415,8 +415,17 @@ garde ces entrées.
 Les entrées sans
 .B ${ELAGER_LIB}
 ne sont jamais touchées.
-Une entrée périmée portant le surnom d'une bibliothèque déplacée dans le clone
-laisse la place à la nouvelle entrée.
+Une entrée n'est périmée que si sa cible manque (pas seulement illisible
+\(em elle reste alors, avec une remarque) et n'est pas committée dans HEAD du
+clone ; tant qu'aucun clone complet n'existe (en cours, sans commit), rien
+n'est périmé, et setup attend un clonage ou une synchronisation en cours.
+Les adresses qui sortent du clone
+.RB ( .. ,
+segments vides) ne sont jamais touchées.
+Une entrée dont la bibliothèque a été déplacée dans le clone garde surnom,
+options, description, drapeaux et place ; seule son adresse change
+.RB ( \(Fo~\(Fc ).
+Les fichiers temporaires d'une exécution interrompue sont d'abord supprimés.
 Après une synchronisation ou un commit, le démon et les commandes renvoient
 aussi à
 .B library setup

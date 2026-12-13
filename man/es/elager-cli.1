@@ -356,7 +356,7 @@ dirección se queda, una con el mismo alias y otra dirección se informa y nunca
 se sobrescribe.
 Antes de cada cambio se escribe al lado una copia
 .IB archivo .elager\-backup\- hora\fR;
-los tres archivos se cambian juntos o ninguno: los contenidos nuevos y sus
+ante errores los tres archivos quedan como estaban: los contenidos nuevos y sus
 archivos temporales se preparan y comprueban primero, y luego \(em justo después
 de comprobar que ningún archivo cambió desde que se leyó (fecha de
 modificación y SHA\-256) \(em se renombran uno tras otro; si falla un
@@ -405,8 +405,17 @@ conserva esas entradas.
 Las entradas sin
 .B ${ELAGER_LIB}
 nunca se tocan.
-Una entrada obsoleta con el alias de una biblioteca movida en el clon deja
-sitio a la entrada nueva.
+Una entrada solo está obsoleta si falta su destino (no solo ilegible \(em
+entonces se queda, con un aviso) y no está en el commit HEAD del clon;
+mientras no hay un clon completo (en curso, sin commit) nada está obsoleto, y
+setup espera a un clonado o sincronización en curso.
+Las direcciones que salen del clon
+.RB ( .. ,
+segmentos vacíos) nunca se tocan.
+Una entrada cuya biblioteca se movió en el clon conserva alias, opciones,
+descripción, marcas y posición; solo cambia su dirección
+.RB ( \(Fo~\(Fc ).
+Los archivos temporales de una ejecución interrumpida se eliminan primero.
 Tras una sincronización o un commit, el demonio y las órdenes remiten también a
 .B library setup
 cuando las tablas tienen entradas obsoletas; sin ella no se elimina nada.
