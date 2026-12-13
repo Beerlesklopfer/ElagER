@@ -3,7 +3,7 @@
 
 [package]
 name = "elager"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "ElageR – moderne, plattformunabhängige Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)"
 license = "AGPL-3.0-only"
