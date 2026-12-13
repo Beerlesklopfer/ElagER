@@ -282,6 +282,20 @@ liegen und darf nicht versteckt sein; fehlt er, wird er dort angelegt.
 Leer oder unbrauchbar: Das Hochladen ist ausgeschaltet.
 Kommandozeile:
 .BR \-\-project\-root .
+.TP
+.BR Library " (Ordner; Standard: leer)"
+Ordner der eigenen KiCad-Bibliotheken.
+Im Serverbetrieb eine Git-Arbeitskopie von
+.IB Ordner .git
+daneben, bereitgestellt unter
+.B /git/library.git
+(Anmeldung wie WebDAV; Push mit dem Recht
+.BR projekte );
+in KiCad als
+.BR ${ELAGER_LIB} .
+Die Standardbibliotheken kommen aus dem KiCad-Paket.
+Kommandozeile:
+.BR \-\-library .
 .SS [KiCad]
 .TP
 .BR Server " (Liste von Servernamen; Standard: leer)"

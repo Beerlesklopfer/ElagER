@@ -364,6 +364,23 @@ as gravações de qualquer outro são recusadas com 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-library " pasta"
+Pasta das bibliotecas próprias do KiCad (símbolos, footprints, modelos 3D).
+Apenas no modo servidor (na rede ou com
+.BR \-\-behind\-proxy ):
+o ElageR mantém-na como cópia de trabalho Git de
+.IB pasta .git
+ao lado (criada no arranque; os ficheiros existentes formam o primeiro commit)
+e serve o repositório em
+.B /git/library.git
+(leitura: qualquer sessão, envio: direito
+.BR projekte ;
+apenas avanço rápido, sem apagar ramos).
+Após cada push a cópia de trabalho é atualizada; o kicad\-cli encontra-a como
+.BR ${ELAGER_LIB} .
+ElageR.ini:
+.BR "[Dateien] Library" .
+.TP
 .BR \-m ", " \-\-mcp
 MCP por stdin/stdout, equivale ao comando
 .BR mcp :

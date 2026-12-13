@@ -627,10 +627,10 @@ impl Drop for AtomicFile {
 
 /// Who sends a DAV request and whether they may write.
 #[derive(Debug, Clone)]
-struct DavUser {
-    name: String,
-    write: bool,
-    via: &'static str,
+pub(crate) struct DavUser {
+    pub(crate) name: String,
+    pub(crate) write: bool,
+    pub(crate) via: &'static str,
     /// ElageR user id (Basic, session)
     id: Option<i64>,
     /// may release any folder lock: the right `benutzer`, the token, this computer
@@ -645,12 +645,12 @@ impl DavUser {
     }
 }
 
-fn text(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn text(status: StatusCode, msg: &str) -> Response {
     (status, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{msg}\n")).into_response()
 }
 
 /// 401 that makes DAV clients ask for name and password.
-fn challenge(msg: &str) -> Response {
+pub(crate) fn challenge(msg: &str) -> Response {
     let mut r = text(StatusCode::UNAUTHORIZED, msg);
     r.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"ElageR\", charset=\"UTF-8\""));
     r
@@ -686,7 +686,7 @@ fn basic_transport_ok(auth: &crate::auth::Auth, headers: &HeaderMap, peer: Optio
     loopback
 }
 
-async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> Result<DavUser, Response> {
+pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std::net::SocketAddr>) -> Result<DavUser, Response> {
     if let Some((name, pw)) = basic_credentials(headers) {
         if !basic_transport_ok(&st.auth, headers, peer) {
             return Err(text(

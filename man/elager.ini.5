@@ -272,6 +272,20 @@ folder and must not be hidden; a missing folder is created there.
 Empty or unusable: the upload is switched off.
 Command line:
 .BR \-\-project\-root .
+.TP
+.BR Library " (folder; default: empty)"
+Folder of the users' own KiCad libraries.
+In server mode a git checkout of
+.IB folder .git
+next to it, served at
+.B /git/library.git
+(login like WebDAV; push with the right
+.BR projekte );
+in KiCad as
+.BR ${ELAGER_LIB} .
+The standard libraries come from the KiCad package.
+Command line:
+.BR \-\-library .
 .SS [KiCad]
 .TP
 .BR Server " (list of hosts; default: empty)"

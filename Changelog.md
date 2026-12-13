@@ -4,6 +4,15 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-13 – Eigene KiCad-Bibliotheken als Git-Repository auf dem Server (PR `feat/library-git`)
+
+- **Neue Einstellung `[Dateien] Library`** (`--library`, Einstellungsseite „Bibliotheken (Git)“): Ordner der eigenen KiCad-Bibliotheken. Im Serverbetrieb (im Netz oder hinter dem Proxy) legt ElageR beim Start daneben das bare Repository `<Ordner>.git` an (Zweig `main`) und führt den Ordner als dessen Arbeitskopie. Vorhandene Dateien werden der erste Commit (Autor „ElageR“); nichts wird gelöscht oder überschrieben. Die Vorlage `elager-server.ini` setzt `Library=/var/lib/elager/library` (Repository `/var/lib/elager/library.git`).
+- **Git über HTTPS durch ElageR:** `/git/library.git` reicht die Smart-HTTP-Endpunkte an `git http-backend` weiter (Anfrage und Antwort gestreamt, gzip-Anfragen, CGI-Status). Anmeldung wie bei WebDAV: HTTP Basic mit ElageR-Benutzer (sonst 401 mit `WWW-Authenticate: Basic realm="ElageR"`, damit `git clone` nachfragt), Sitzung oder Token. Lesen braucht eine Anmeldung, `git push` das Recht `projekte`. Nur Fast-Forward, keine gelöschten Zweige; jeder andere Pfad (Dumb-HTTP, `config`, `..`) antwortet 404; Hooks laufen nicht; Anfragen bis 512 MiB, höchstens eine Stunde. Auf einem lokalen ElageR antwortet `/git/…` mit 404.
+- **Arbeitskopie folgt jedem Push:** Nach einem angenommenen Push zieht ElageR den Bibliotheksordner per Fast-Forward nach (mit Eintrag im Log), bevor der Client die Antwort bekommt; kicad-cli und WebDAV sehen so den aktuellen Stand. Der Reflog des Repositorys nennt den Benutzer.
+- **`${ELAGER_LIB}`:** Auf dem Server zeigt `ELAGER_LIB` auf die Arbeitskopie – für kicad-cli beim 3D-Export und für die Auflösung von Symbolen, Footprints und 3D-Modellen. `GET /api/info` liefert `library_git_url`.
+- **nginx:** neuer Block `location /git/` in `nginx-elager.conf` (`client_max_body_size 520m`, ohne Puffern der Anfrage). README-Abschnitt „Bibliotheken (Git)“, Handbuchseiten (5 Sprachen) und Einstellungstexte ergänzt.
+- Tests mit echtem `git` gegen den Server im Prozess: 401 ohne Anmeldung, Klonen mit Basic, Push mit Recht aktualisiert die Arbeitskopie (auch ein großer, gestückelt gesendeter Push), Push ohne Recht abgelehnt, Non-Fast-Forward und Löschen von `main` abgelehnt, nur die Smart-HTTP-Pfade erreichbar, Übernahme vorhandener Dateien ohne Verlust, `ELAGER_LIB` in den KiCad-Variablen.
+
 ### 2026-12-13 – Projektseite: kein waagerechter Rollbalken mehr unter dem Fenster (PR `fix/projekt-rollbalken`)
 
 - **Ursache gefunden (nachgestellt mit Headless-Chromium bei 3440 px):** Solange die 3D-Ansicht lädt oder einen Fehler zeigt, liegt die (unsichtbare) Zeichenfläche `position: absolute; width: 100%` ohne positionierten Vorfahren im Dokument. Damit war sie so breit wie das ganze Fenster, begann aber erst rechts von Navigation und Projektliste – die Seite wurde um diese ~530 px breiter (`scrollWidth` 3972 statt 3440) und bekam unten einen Rollbalken.

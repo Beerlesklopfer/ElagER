@@ -263,6 +263,20 @@ mapeia o marcador do diretório de projetos do EleLa quando esse diretório não
 está definido no EleLa.
 Linha de comandos:
 .BR \-\-path\-map .
+.TP
+.BR Library " (pasta; predefinição: vazio)"
+Pasta das bibliotecas próprias do KiCad.
+No modo servidor, cópia de trabalho Git de
+.IB pasta .git
+ao lado, servida em
+.B /git/library.git
+(sessão como no WebDAV; push com o direito
+.BR projekte );
+no KiCad como
+.BR ${ELAGER_LIB} .
+As bibliotecas padrão vêm do pacote do KiCad.
+Linha de comandos:
+.BR \-\-library .
 .SS [KiCad]
 .TP
 .BR Server " (lista de nomes de host; padrão: vazia)"

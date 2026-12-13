@@ -1220,6 +1220,8 @@ export default {
   'projectzip.new_hint': "Téléversé et décompressé juste après la création du projet.",
   'ini.elager.Dateien.DavSchreibbar': "WebDAV : dossiers modifiables",
   'ini.elager.Dateien.DavSchreibbar.hint': "Dossiers à l'intérieur des dossiers partagés modifiables via WebDAV (/dav/), p. ex. le dossier des projets. Sans entrée, WebDAV est en lecture seule.",
+  'ini.elager.Dateien.Library': "Bibliothèques (Git)",
+  'ini.elager.Dateien.Library.hint': "Dossier de vos propres bibliothèques KiCad (symboles, empreintes, modèles 3D). En mode serveur, ElageR le tient comme copie de travail Git de <dossier>.git et sert le dépôt sous /git/library.git ; dans KiCad : ELAGER_LIB. Redémarrer ElageR après une modification.",
   'ini.elager.KiCad.Server': "Liens KiCad : serveurs autorisés",
   'ini.elager.KiCad.Server.hint': "Pour l'assistant de liens du poste de travail (elager open-url) : serveurs dont le bouton « Ouvrir dans KiCad » peut lancer KiCad ici, p. ex. elager.example.org ou elager.example.org:8443, plusieurs séparés par ;. Vide : aucun serveur.",
   'upload.button': "Téléverser",

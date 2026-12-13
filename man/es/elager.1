@@ -365,6 +365,23 @@ las escrituras de cualquier otro se rechazan con 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-library " carpeta"
+Carpeta de las bibliotecas propias de KiCad (símbolos, huellas, modelos 3D).
+Solo en modo servidor (en la red o con
+.BR \-\-behind\-proxy ):
+ElageR la mantiene como copia de trabajo Git de
+.IB carpeta .git
+a su lado (creada al arrancar; los archivos existentes forman el primer commit)
+y sirve el repositorio en
+.B /git/library.git
+(lectura: cualquier inicio de sesión, envío: derecho
+.BR projekte ;
+solo avance rápido, sin borrar ramas).
+Tras cada push se actualiza la copia de trabajo; kicad\-cli la encuentra como
+.BR ${ELAGER_LIB} .
+ElageR.ini:
+.BR "[Dateien] Library" .
+.TP
 .BR \-m ", " \-\-mcp
 MCP por stdin/stdout, equivale a la orden
 .BR mcp :

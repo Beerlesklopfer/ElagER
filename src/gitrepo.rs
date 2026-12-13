@@ -18,9 +18,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 /// Longest a git call may take (network shares can be slow).
-const TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(120);
 /// Longest for calls that read every file (`add -A`, `archive`).
-const TIMEOUT_LONG: Duration = Duration::from_secs(900);
+pub(crate) const TIMEOUT_LONG: Duration = Duration::from_secs(900);
 
 /// `.gitignore` written into a new repository: KiCad's local and generated files.
 pub const KICAD_GITIGNORE: &str = "\
@@ -57,23 +57,23 @@ Thumbs.db
 desktop.ini
 ";
 
-fn program() -> String {
+pub(crate) fn program() -> String {
     std::env::var("ELAGER_GIT").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "git".into())
 }
 
 /// Output of one git call.
-struct Out {
-    ok: bool,
-    stdout: Vec<u8>,
-    stderr: String,
+pub(crate) struct Out {
+    pub(crate) ok: bool,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: String,
 }
 
 impl Out {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.stdout).trim_end().to_string()
     }
     /// Last lines of stderr for an error message.
-    fn reason(&self) -> String {
+    pub(crate) fn reason(&self) -> String {
         let lines: Vec<&str> = self.stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         lines[lines.len().saturating_sub(2)..].join(" / ")
     }
@@ -86,11 +86,11 @@ async fn run(dir: &Path, args: &[&str], identity: Option<&(String, String)>) -> 
 
 /// Hooks directory nobody can create files in: no hook can run.
 #[cfg(not(windows))]
-const NO_HOOKS: &str = "/dev/null";
+pub(crate) const NO_HOOKS: &str = "/dev/null";
 #[cfg(windows)]
-const NO_HOOKS: &str = "NUL";
+pub(crate) const NO_HOOKS: &str = "NUL";
 
-async fn run_t(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
+pub(crate) async fn run_t(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
     let mut cmd = tokio::process::Command::new(program());
     cmd.arg("-C")
         .arg(dir)
@@ -131,7 +131,7 @@ async fn must(dir: &Path, args: &[&str], identity: Option<&(String, String)>) ->
     must_t(dir, args, identity, TIMEOUT).await
 }
 
-async fn must_t(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
+pub(crate) async fn must_t(dir: &Path, args: &[&str], identity: Option<&(String, String)>, timeout: Duration) -> Result<Out> {
     let o = run_t(dir, args, identity, timeout).await?;
     if !o.ok {
         bail!("git {}: {}", args.first().unwrap_or(&""), o.reason());
@@ -166,7 +166,7 @@ pub struct RepoState {
     pub tags: Vec<Tag>,
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
     match (dunce_canon(a), dunce_canon(b)) {
         (Some(a), Some(b)) => a == b,
         _ => false,

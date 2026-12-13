@@ -377,6 +377,23 @@ lehnt ElageR das Schreiben aller anderen mit 423 Locked ab.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-library " ordner"
+Ordner der eigenen KiCad-Bibliotheken (Symbole, Footprints, 3D-Modelle).
+Nur im Serverbetrieb (im Netz oder mit
+.BR \-\-behind\-proxy ):
+ElageR führt ihn als Git-Arbeitskopie von
+.IB ordner .git
+daneben (beim Start angelegt; vorhandene Dateien werden der erste Commit) und
+stellt das Repository unter
+.B /git/library.git
+bereit (Lesen: jede Anmeldung, Hochladen: Recht
+.BR projekte ;
+nur Fast-Forward, kein Löschen von Zweigen).
+Nach jedem Push wird die Arbeitskopie nachgezogen; kicad\-cli findet sie als
+.BR ${ELAGER_LIB} .
+ElageR.ini:
+.BR "[Dateien] Library" .
+.TP
 .BR \-m ", " \-\-mcp
 MCP über stdin/stdout, gleichbedeutend mit dem Befehl
 .BR mcp :

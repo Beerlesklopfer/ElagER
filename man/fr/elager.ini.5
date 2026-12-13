@@ -266,6 +266,20 @@ fait correspondre le paramètre substituable du répertoire des projets d'EleLa
 lorsque ce répertoire n'est pas défini dans EleLa.
 Ligne de commande\~:
 .BR \-\-path\-map .
+.TP
+.BR Library " (dossier\~; par défaut\~: vide)"
+Dossier des bibliothèques KiCad propres.
+En mode serveur, copie de travail Git de
+.IB dossier .git
+à côté, servie sous
+.B /git/library.git
+(connexion comme WebDAV\~; push avec le droit
+.BR projekte )\~;
+dans KiCad\~:
+.BR ${ELAGER_LIB} .
+Les bibliothèques standard viennent du paquet KiCad.
+Ligne de commande\~:
+.BR \-\-library .
 .SS [KiCad]
 .TP
 .BR Server " (liste de noms d'hôte ; par défaut : vide)"
