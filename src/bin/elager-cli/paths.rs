@@ -372,6 +372,8 @@ mod tests {
         assert_eq!(p.projects_dir(), PathBuf::from("/home/a/.cache/elager-cli/projects"));
     }
 
+    // permission bits exist on Unix only
+    #[cfg(unix)]
     #[test]
     fn private_dirs() {
         use std::os::unix::fs::PermissionsExt;
