@@ -12,7 +12,7 @@
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { toast } from '../lib/toast.svelte.js';
-  import { dots, mm } from '../lib/labels.js';
+  import { dots, mm, previewWarning } from '../lib/labels.js';
   import { nameBaseline, namesToSave, baselineAfterSave, NAME_MAX } from '../lib/fachraster.js';
 
   /**
@@ -22,7 +22,8 @@
    * selected (the drawer numbers to print, null = all), keep (the choice of
    * drawers is restored from and kept for this box) and hint (a note shown above the drawer
    * list when nothing is preselected);
-   * for 'kanban' title, rows [[label, value, short label]], note and code.
+   * for 'kanban' title, rows [[label, value, short label]], note and code;
+   * for 'kiste' and 'projekt' also code (QR code EL-K<box> / EL-P<project>).
    * onnames: called after compartment texts changed here were saved as the drawers'
    * designations (box compartment labels only)
    */
@@ -414,7 +415,8 @@
   const mmIn = (x, dflt) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(5, n)) : dflt; };
   const sheetMm = (x, dflt) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? Math.min(1000, Math.max(10, n)) : dflt; };
   let drawing = $state(false);
-  let warning = $state(null); // the layout does not fit (e.g. card too small for its code)
+  let warning = $state(null); // the layout does not fit (e.g. card too small for its code): no printing
+  let hint = $state(null); // the label is printed, but without its QR code (too low for it)
 
   // the label as the server draws it: layout, texts, frame, length, orientation
   function jobOf() {
@@ -435,7 +437,7 @@
   let pseq = 0;
   let previewError = $state(null); // the preview could not be drawn (kept apart from print errors)
   $effect(() => {
-    if (!geo || !across || !printerId || (mediumId == null && !sheet)) { ++pseq; shown = []; cellAt = []; warning = null; previewError = null; drawing = false; return; }
+    if (!geo || !across || !printerId || (mediumId == null && !sheet)) { ++pseq; shown = []; cellAt = []; warning = null; hint = null; previewError = null; drawing = false; return; }
     const job = jobOf();
     const body = { medium_id: mediumId, etikett: job };
     const p = printerId;
@@ -447,7 +449,9 @@
         if (n !== pseq) return;
         shown = r.seiten.map((p) => ({ w: p.width, h: p.height, png: p.png }));
         cellAt = r.at ?? [];
-        warning = r.warnung ? t(kind === 'kiste' ? 'print.qr_too_small' : 'kanban.too_small') : null;
+        const w = previewWarning(kind, r.warnung);
+        warning = w?.blocks ? t(w.key) : null;
+        hint = w && !w.blocks ? t(w.key) : null;
         previewError = null;
       } catch (e) {
         if (n !== pseq) return;
@@ -553,6 +557,7 @@
       {#if mediumError}<p class="small bad">{mediumError}</p>{/if}
       {#if ready}<p class="small" class:good={ready.ok} class:bad={!ready.ok}>{ready.meldung}</p>{/if}
       {#if warning}<p class="small bad">{warning}</p>{/if}
+      {#if hint}<p class="small muted" role="status">{hint}</p>{/if}
       {#if previewError}<p class="small bad">{previewError}</p>{/if}
 
       {#each fields as [k, l] (k)}

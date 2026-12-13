@@ -808,6 +808,7 @@ const SYSTEM: &str = "Du bist der Bauteil-Assistent der Lagerverwaltung ElageR. 
 1. Bauteil bestimmen: Gehäuse (Pinzahl, Bauform, z. B. SOT-23, SOIC-8, TSSOP-16, 0805), Aufdruck lesen, Hersteller-Logo erkennen. \
 SMD-Codes und Aufdrucke mit web_search nachschlagen (z. B. „SMD code A7 SOT-23“ oder die Teilenummer mit „datasheet“). \
 2. Im Bestand suchen (search, get_part, list_parts) und sagen, ob und wo es liegt (Kiste, Fach, Menge). \
+ElageRs eigene Codes: EL-V<Nr> Kanban-Karte einer Variante, EL-K<Nr> Kistenetikett, EL-P<Nr> Projektetikett (Seite #/projects/<Nr>) – search findet sie. \
 3. Beim Einlagern einen Platz vorschlagen: passende vorhandene Variante und Kiste/Fach (box_contents, list_boxes), dann propose_putaway aufrufen. Du buchst nie selbst. \
 Wenn du dir nicht sicher bist (Aufdruck unlesbar, mehrere Kandidaten, Menge unbekannt), frag mit ask_user nach, statt zu raten — z. B. „Bitte schräg beleuchten“ oder „Wie viele Stück?“. \
 Antworte kurz und auf Deutsch. Nenne Unsicherheit offen. Erfinde keine Lagerplätze oder Bestände: nur, was die Werkzeuge liefern.";
@@ -1117,8 +1118,18 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     if !ep.image_model.is_empty() && !ep.image_model.eq_ignore_ascii_case(&ep.model) && ep.vision_of(&ep.image_model) != Some(false) {
         with_pics.push(ep.image_model.clone());
     }
+    // ElageR's own codes the browser read in the picture: what they stand for, beside the picture
+    let own = match &req.codes {
+        Some(c) => own_codes_note(&st.db, &c.iter().take(MAX_CODES).map(ChatCode::clipped).collect::<Vec<_>>()).await,
+        None => String::new(),
+    };
     for model in with_pics {
-        let messages = build_messages(&req.messages, None)?;
+        let mut messages = build_messages(&req.messages, None)?;
+        if !own.is_empty() {
+            if let Some(parts) = messages.iter_mut().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_array_mut()) {
+                parts.push(json!({"type": "text", "text": format!("[ElageR-Codes im Bild:{own}]")}));
+            }
+        }
         match model_turn(st, &ini, ep, &model, messages).await {
             Err(TurnError::NoImages(_)) => {
                 remember_vision(&ep.url, &model, false);
@@ -1160,7 +1171,10 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     if let Some(t) = &ocr {
         note.push_str(&format!(" Aufdruck (per OCR gelesen): {}.", if t.is_empty() { "kein Text erkannt" } else { t }));
     }
-    note.push_str(&format!(" Im Bild erkannte Codes: {codes_text}.]"));
+    note.push_str(&format!(" Im Bild erkannte Codes: {codes_text}."));
+    // ElageR's own codes (Kanban card, box, project label) looked up for the model
+    note.push_str(&own_codes_note(&st.db, &codes).await);
+    note.push(']');
     let mut shown = if ocr.is_some() {
         format!("Dieses Modell kann keine Bilder lesen – Aufdruck per OCR-Modell „{}“ gelesen, Frage ohne Bild gesendet (erkannte Codes: {codes_text})", ep.ocr_model)
     } else {
@@ -1176,6 +1190,43 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     notes.extend(r.notice.take());
     r.notice = Some(notes.join("\n"));
     Ok(r)
+}
+
+/// " <code>: <meaning>." for each of ElageR's own codes among `codes`; empty if none.
+async fn own_codes_note(db: &crate::db::Db, codes: &[ChatCode]) -> String {
+    let mut out = String::new();
+    for c in codes {
+        if let Some(t) = own_code_text(db, &c.text).await {
+            out.push_str(&format!(" {}: {t}.", c.text));
+        }
+    }
+    out
+}
+
+/// What one of ElageR's own codes (`EL-V`, `EL-K`, `EL-P`) stands for, for the model
+/// (German); None for other codes or a failed lookup.
+async fn own_code_text(db: &crate::db::Db, text: &str) -> Option<String> {
+    use crate::domain::scancode::Meaning;
+    let meaning = crate::domain::scancode::interpret(text);
+    if !matches!(meaning, Meaning::Variant { .. } | Meaning::Box { .. } | Meaning::Project { .. }) {
+        return None;
+    }
+    let hit = crate::domain::scan::resolve(db, crate::domain::scan::Code { format: String::new(), text: text.to_string() }).await.ok()?;
+    Some(match meaning {
+        Meaning::Project { id } => match hit.project {
+            Some(p) => format!("Projektetikett von Projekt #{} „{}“ (Seite {})", p.id, p.bezeichnung, p.link),
+            None => format!("Projektetikett, Projekt #{id} gibt es nicht"),
+        },
+        Meaning::Box { id } => match hit.box_ {
+            Some(b) => format!("Kistenetikett von Kiste #{} „{}“", b.id, b.bezeichnung),
+            None => format!("Kistenetikett, Kiste #{id} gibt es nicht"),
+        },
+        Meaning::Variant { id } => match hit.candidates.first() {
+            Some(c) => format!("Kanban-Karte der Variante #{id} von „{}“ (Bauteil #{})", c.part, c.part_id),
+            None => format!("Kanban-Karte, Variante #{id} gibt es nicht"),
+        },
+        _ => return None,
+    })
 }
 
 /// Longest text taken from the OCR model.
@@ -1821,6 +1872,34 @@ mod tests {
         let l = log.lock().unwrap();
         assert_eq!(l.len(), 1);
         assert!(!had_image(&l[0]));
+    }
+
+    /// ElageR's own codes read in the picture reach the model with what they stand for:
+    /// beside the picture for a model that reads images, in the text for one that does not.
+    #[tokio::test]
+    async fn own_codes_are_looked_up_for_the_model() {
+        use crate::data;
+        let (url, log) = ai_server(Kind::Plain).await;
+        let dir = tempfile::tempdir().unwrap();
+        let st = chat_state(dir.path(), &format!("[KI T]\nUrl={url}\nModell1=vl\nModell1.Kann=text,bild\nModell1.Rollen=chat\n[KI Text]\nUrl={url}\nModell=text-chat\n")).await;
+        let mut tx = st.db.begin("t").await.unwrap();
+        let p = crate::db::crud::insert(&mut tx, "projekt", &data! {"bezeichnung" => "PiZero-Audio"}).await.unwrap();
+        tx.commit().await.unwrap();
+        let r = chat(&st, ask(qr(&format!("EL-P{p}")))).await.unwrap();
+        assert!(r.reply.starts_with("vl|img=true"), "{}", r.reply);
+        let sent = log.lock().unwrap().last().cloned().unwrap();
+        let parts = sent["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "user").unwrap()["content"].clone();
+        let want = format!("Projektetikett von Projekt #{p} „PiZero-Audio“ (Seite #/projects/{p})");
+        assert!(parts.as_array().unwrap().iter().any(|x| x["text"].as_str().is_some_and(|t| t.contains(&want))), "{parts}");
+        // a plain code adds nothing beside the picture
+        chat(&st, ask(qr("4016138112238"))).await.unwrap();
+        let sent = log.lock().unwrap().last().cloned().unwrap();
+        assert!(!sent.to_string().contains("ElageR-Codes im Bild"), "{sent}");
+        // a model without images: in the text sent instead of the picture
+        let mut q = ask(qr(&format!("EL-P{p}")));
+        q.endpoint = Some("Text".into());
+        let r = chat(&st, q).await.unwrap();
+        assert!(r.reply.starts_with("text-chat|img=false") && r.reply.contains(&want), "{}", r.reply);
     }
 
     #[tokio::test]

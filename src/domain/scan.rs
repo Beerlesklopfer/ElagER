@@ -446,6 +446,15 @@ pub struct BoxInfo {
     pub lagerort: Option<String>,
 }
 
+/// The project of a project label (`EL-P<id>`): an older version row resolves to
+/// its project (the original row); `link` is the page in the web interface.
+#[derive(Debug, Serialize)]
+pub struct ProjectInfo {
+    pub id: i64,
+    pub bezeichnung: String,
+    pub link: String,
+}
+
 /// One read code with its meaning and what the inventory holds for it.
 #[derive(Debug, Serialize)]
 pub struct ScanHit {
@@ -454,6 +463,7 @@ pub struct ScanHit {
     pub meaning: Meaning,
     #[serde(rename = "box")]
     pub box_: Option<BoxInfo>,
+    pub project: Option<ProjectInfo>,
     pub candidates: Vec<Candidate>,
 }
 
@@ -509,7 +519,7 @@ pub async fn scan(db: &Db, bytes: axum::body::Bytes, permit: tokio::sync::OwnedS
 /// What one code is in the inventory.
 pub async fn resolve(db: &Db, c: Code) -> Result<ScanHit> {
     let meaning = interpret(&c.text);
-    let mut hit = ScanHit { format: c.format, text: c.text, meaning: meaning.clone(), box_: None, candidates: vec![] };
+    let mut hit = ScanHit { format: c.format, text: c.text, meaning: meaning.clone(), box_: None, project: None, candidates: vec![] };
     let mut found = Found::default();
     match &meaning {
         Meaning::Variant { id } => found.add(db, "v.ID = ?", vec![Value::Int(*id)], "kanban").await?,
@@ -517,6 +527,12 @@ pub async fn resolve(db: &Db, c: Code) -> Result<ScanHit> {
             if let Some(r) = db.query_one("SELECT ID, Bezeichnung, Lagerort FROM kiste WHERE ID = ?", &[Value::Int(*id)]).await? {
                 hit.box_ =
                     Some(BoxInfo { id: *id, bezeichnung: r.text("bezeichnung").unwrap_or_default(), lagerort: r.text("lagerort").filter(|s| !s.is_empty()) });
+            }
+        }
+        Meaning::Project { id } => {
+            if let Some(r) = db.query_one(super::search::PROJECT_OF_CODE, &[Value::Int(*id)]).await? {
+                let pid = r.int("id").unwrap_or(*id);
+                hit.project = Some(ProjectInfo { id: pid, bezeichnung: r.text("bezeichnung").unwrap_or_default(), link: format!("#/projects/{pid}") });
             }
         }
         Meaning::Label(l) => label_candidates(db, l, &mut found).await?,

@@ -649,7 +649,9 @@
 
 <KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
-  defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '' }} />{/if}
+  defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '',
+    // the QR code EL-P<project> opens the project when scanned (an older version row: its project)
+    code: `EL-P${d.projekt.id_id_version || d.projekt.id}` }} />{/if}
 {#snippet zipField()}
   <label class="zipfield small">{t('projectzip.new_field')}
     <input type="file" accept=".zip,application/zip" disabled={!!zipBlocked()} onchange={(e) => (newZip = e.currentTarget.files?.[0] ?? null)} />

@@ -64,6 +64,7 @@
   function summary(h) {
     const l = label(h);
     if (h.meaning.kind === 'variant') return t('scan.kanban');
+    if (h.meaning.kind === 'project') return t('scan.project_label');
     if (l) {
       return [l.supplier, l.mpn, l.supplier_pn && l.supplier_pn !== l.mpn ? l.supplier_pn : null, l.quantity != null ? `${qty(l.quantity)} ${t('assign.pcs')}` : null]
         .filter(Boolean).join(' · ');
@@ -111,6 +112,7 @@
     wasOpen = now;
   });
   function openBox(id) { onleave?.(); go('storage', id); }
+  function openProject(id) { onleave?.(); go('projects', id); }
   function openPart(id) { onleave?.(); go('parts', id); }
   function askAi(h) {
     const l = label(h);
@@ -138,6 +140,13 @@
             <div><button type="button" class="btn primary" onclick={() => openBox(h.box.id)}>{t('scan.open_box')}</button></div>
           {:else}
             <p class="bad">{t('scan.box_unknown', { id: h.meaning.id })}</p>
+          {/if}
+        {:else if h.meaning.kind === 'project'}
+          {#if h.project}
+            <div class="where big">{t('scan.project', { project: h.project.bezeichnung })}</div>
+            <div><button type="button" class="btn primary" onclick={() => openProject(h.project.id)}>{t('scan.open_project')}</button></div>
+          {:else}
+            <p class="bad">{t('scan.project_unknown', { id: h.meaning.id })}</p>
           {/if}
         {:else}
           {#each h.candidates.slice(0, 5) as c (c.variant_id)}
