@@ -29,6 +29,7 @@ mod library;
 mod linkhelper;
 mod mcp;
 mod projectgit;
+mod projectwiki;
 mod prompt;
 mod reload;
 mod releasefiles;

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js"
+    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js src/lib/projectWiki.test.js src/lib/wikiMarkdown.test.js"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

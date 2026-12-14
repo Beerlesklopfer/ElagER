@@ -27,6 +27,17 @@ export function ownImage(url) {
   return u.startsWith('#/') || (u.startsWith('/') && !u.startsWith('//') && !u.includes('\\'));
 }
 
+/**
+ * A relative picture path (`bilder/a.png`, `../bilder/a.png`): no scheme, not absolute.
+ * Kept by the project wiki (resolved inside wiki/ by the server, which refuses the rest).
+ */
+export function relativeImage(url) {
+  const u = (url ?? '').trim();
+  return u !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^[/\\#?]/.test(u) && !u.includes('\\');
+}
+// relative picture paths kept in the current conversion (htmlToMarkdown's option)
+let keepRelative = false;
+
 // marks a text node that begins a line (only there "# ", "- ", "1. " … mean something)
 const LINE_START = '\uE000';
 // stands for the text of a code block until the clean-up of the Markdown is done
@@ -301,7 +312,7 @@ export function createTurndown() {
       const src = (node.getAttribute('src') ?? '').trim();
       const alt = escapeText((node.getAttribute('alt') ?? '').replace(/\s+/g, ' ')).replace(/\]/g, '\\]');
       const url = mdUrl(src);
-      if (src && ownImage(src)) return `![${alt}](${url}${mdTitle(node.getAttribute('title'))})`;
+      if (src && (ownImage(src) || (keepRelative && relativeImage(src)))) return `![${alt}](${url}${mdTitle(node.getAttribute('title'))})`;
       // a picture from another server becomes a link, as the server shows it
       if (src && safeUrl(src)) return `[${alt || url}](${url})`;
       return alt;
@@ -378,9 +389,14 @@ export function hasBlankRuns(md) {
 }
 
 let shared;
-/** Markdown of the editor's HTML. */
-export function htmlToMarkdown(html) {
+/**
+ * Markdown of the editor's HTML. `relativeImages`: pictures with a relative path stay
+ * pictures (project wiki: `bilder/a.png` next to the page); else they are dropped as
+ * the knowledge base's server would not show them.
+ */
+export function htmlToMarkdown(html, { relativeImages = false } = {}) {
   shared ??= createTurndown();
+  keepRelative = relativeImages;
   let input = html ?? '';
   if (typeof DOMParser !== 'undefined') {
     const body = new DOMParser().parseFromString(`<!DOCTYPE html><html><body>${input}</body></html>`, 'text/html').body;
@@ -397,6 +413,7 @@ export function htmlToMarkdown(html) {
       .trimEnd();
     return restoreCode(md);
   } finally {
+    keepRelative = false;
     codes = [];
   }
 }

@@ -139,6 +139,11 @@ fn tools() -> Vec<Tool> {
         Tool { name: "firmware_releases", description: "Firmware of a project: its own git repository (clone address /git/projects/<id>/firmware.git, next to the hardware repository of the project folder), the firmware releases (annotated tags fw-<major>.<minor>.<patch> with commit, note, who/when) and the hardware revisions (projektversion) each release is compatible with. With version_id (a hardware revision from project_revisions): only the releases compatible with it. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "hardware revision (projektversion ID)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "init_firmware_repo", description: "Create the firmware git repository of a project (empty, branch main with a .gitignore for build outputs); served at /git/projects/<id>/firmware.git (read: any login, push: right projekte, no project lock). Does nothing when it exists. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "release_firmware", description: "Release firmware: creates the annotated tag fw-<version> in the project's firmware repository on a commit (default: tip of main; or a commit ID / branch) and records the release with a note and the compatible hardware revisions (projektversion IDs of the same project, from project_revisions). version is strict semver major.minor.patch without leading zeros (e.g. 1.2.0). Refused for an existing tag. Tags cannot be pushed by users – this is the only way. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "version": {"type": "string", "description": "e.g. 1.2.0"}, "note": {"type": "string"}, "commit": {"type": "string", "description": "commit ID or branch; default: main"}, "hardware_revisions": {"type": "array", "items": {"type": "integer"}, "description": "compatible projektversion IDs of this project"}}), &["project_id", "version"]), read_only: false, destructive: false },
+        Tool { name: "wiki_pages", description: "Pages of a project's wiki: Markdown files in wiki/ of the project folder (its git repository; the start page is \"index\" = wiki/index.md, pictures in wiki/bilder/). Returns the page names (paths below wiki/ without .md), whether the wiki can be changed now (readonly: the reason why not, e.g. frozen project, older version, folder locked, no repository) and the folder's lock. version_id (projektversion ID from project_revisions): the wiki as tagged in that revision, read-only.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "wiki_read", description: "One page of a project's wiki: its Markdown, the rendered HTML, the wiki links ([[Seite]] = page of this wiki, [[bauteil:548]] = part, [[kiste:5]] = box; relative links like [x](Seite.md) and pictures like ![](bilder/x.png) resolve inside wiki/) and base (SHA-256 of the content, needed by wiki_write). A missing page comes back with exists false. version_id: as tagged in that revision; commit: as in that commit of wiki_history.", schema: || obj(json!({"project_id": {"type": "integer"}, "page": {"type": "string", "description": "page name below wiki/ without .md, default index"}, "version_id": {"type": "integer"}, "commit": {"type": "string"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "wiki_write", description: "Write a page of a project's wiki (Markdown, at most 1 MiB): the file wiki/<page>.md in the project folder is written and committed (\"Wiki: <page> geändert\", author = the AI's user). expected_base: the base wiki_read returned for this page; omit it (or pass null) only for a new page. A page changed meanwhile, or a new page that exists, is refused (409) – read it again. Refused while the project folder is locked by someone (e.g. checked out in KiCad), for frozen projects and without repository. Page names: folders allowed (Platine/Bestückung), no hidden names, no \"..\". Links between pages: [[Seite]] or [Text](Seite.md). Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "page": {"type": "string"}, "markdown": {"type": "string"}, "expected_base": {"type": ["string", "null"]}}), &["project_id", "page", "markdown"]), read_only: false, destructive: false },
+        Tool { name: "wiki_append", description: "Note a learning or finding in a project's wiki: appends a section \"## <YYYY-MM-DD HH:MM> – <title>\" with the line \"Notiert von KI (<user>)\" and the text (Markdown) to the end of wiki/<page>.md, creating the page if missing, and commits it (\"Wiki: <page> ergänzt (KI)\"). No expected_base: the text is appended to the current content, so concurrent edits are never overwritten. You may call this WITHOUT asking the user first, but only to record learnings and findings (what worked, what failed, measured values, fixes) – rewriting, renaming or deleting pages needs wiki_write and the user's consent. Refused while the project folder is locked (e.g. checked out in KiCad), for frozen projects, without repository, and when the page would exceed 1 MiB. page: default \"Learnings\".", schema: || obj(json!({"project_id": {"type": "integer"}, "page": {"type": "string", "description": "page name below wiki/ without .md, default Learnings"}, "text": {"type": "string", "description": "Markdown of the note"}, "title": {"type": "string", "description": "short heading of the note"}}), &["project_id", "text"]), read_only: false, destructive: false },
+        Tool { name: "wiki_history", description: "History of a page of a project's wiki (git log of wiki/<page>.md, newest first, at most 200): commit, author, date, subject. Read an old state with wiki_read and commit.", schema: || obj(json!({"project_id": {"type": "integer"}, "page": {"type": "string"}, "version_id": {"type": "integer"}}), &["project_id", "page"]), read_only: true, destructive: false },
         Tool { name: "release_files", description: "Files attached to a release (build outputs kept by ElageR outside the repositories: Gerber ZIPs, drill and pick-and-place files, BOM exports, schematic PDFs, firmware images): name, size, sha256, type, note, who/when, download path (GET with login). kind: hw = hardware revision (release_id = projektversion ID from project_revisions), fw = firmware release (release_id = ID from firmware_releases). Without kind/release_id: all files of the project. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer", "description": "projektversion ID (hw) or firmware release ID (fw)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "add_release_file", description: "Attach a file (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger files go through the GUI, up to 256 MiB per file, 1 GiB per release) to a release: kind hw = hardware revision (release_id = projektversion ID; frozen revisions take files too), fw = firmware release (release_id = firmware release ID). name: file name without folders (no hidden names, unique per release; an existing name is refused, files are never replaced). Build outputs belong here, never into a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer"}, "name": {"type": "string"}, "data_base64": {"type": "string", "description": "the file, base64 (optionally as data: URL)"}, "note": {"type": "string"}}), &["project_id", "kind", "release_id", "name", "data_base64"]), read_only: false, destructive: false },
         Tool { name: "project_summary", description: "Summed bill of materials (Summenstückliste) for N boards: one line per part variant with designators, values, package, quantity per board and total, stock, shortfall, cheapest supplier offer (supplier, order number, piece price, order quantity, cost) and the total cost of the missing parts.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}}), &["project_id"]), read_only: true, destructive: false },
@@ -1753,6 +1758,40 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let r = domain::firmware::NewRelease { version: arg_s(a, "version").unwrap_or_default(), note: arg_s(a, "note"), commit: arg_s(a, "commit"), hardware };
             serde_json::to_value(crate::firmwaregit::release(st, &actor, id, &r).await?)?
         }
+        "wiki_pages" => {
+            let w = crate::projectwiki::Wiki::open(st, need_i(a, "project_id")?, arg_i(a, "version_id")).await?;
+            let mut o = serde_json::to_value(crate::projectwiki::overview(st, &w, !sess.readonly(st)).await?)?;
+            if let Some(m) = o.as_object_mut() {
+                m.remove("can_init_repo");
+            }
+            o
+        }
+        "wiki_read" => {
+            let w = crate::projectwiki::Wiki::open(st, need_i(a, "project_id")?, arg_i(a, "version_id")).await?;
+            let page = arg_s(a, "page").unwrap_or_else(|| crate::projectwiki::START.into());
+            serde_json::to_value(crate::projectwiki::page(st, &w, &page, arg_s(a, "commit").as_deref()).await?)?
+        }
+        "wiki_write" => {
+            use crate::projectwiki as pw;
+            let w = pw::Wiki::open(st, need_i(a, "project_id")?, None).await?;
+            let name = arg_s(a, "page").ok_or_else(|| domain::invalid("Parameter page fehlt"))?;
+            let markdown = a.get("markdown").and_then(|v| v.as_str()).ok_or_else(|| domain::invalid("Parameter markdown fehlt"))?.to_string();
+            let ed = pw::Editor { actor: actor.clone(), writer: None };
+            serde_json::to_value(pw::apply(st, &w, &ed, pw::Op::Save { name, markdown, base: arg_s(a, "expected_base") }).await?)?
+        }
+        "wiki_append" => {
+            use crate::projectwiki as pw;
+            let w = pw::Wiki::open(st, need_i(a, "project_id")?, None).await?;
+            let name = arg_s(a, "page").unwrap_or_else(|| pw::APPEND_PAGE.into());
+            let text = a.get("text").and_then(|v| v.as_str()).ok_or_else(|| domain::invalid("Parameter text fehlt"))?.to_string();
+            let ed = pw::Editor { actor: actor.clone(), writer: None };
+            serde_json::to_value(pw::apply(st, &w, &ed, pw::Op::Append { name, text, title: arg_s(a, "title"), ai: true }).await?)?
+        }
+        "wiki_history" => {
+            let w = crate::projectwiki::Wiki::open(st, need_i(a, "project_id")?, arg_i(a, "version_id")).await?;
+            let page = crate::projectwiki::clean_page(&arg_s(a, "page").unwrap_or_else(|| crate::projectwiki::START.into()))?;
+            serde_json::to_value(w.history(&page).await?)?
+        }
         "release_files" => {
             use crate::releasefiles as rf;
             let id = need_i(a, "project_id")?;
@@ -2581,6 +2620,78 @@ mod tests {
         ro.ai_readonly = true;
         let (err, _) = call(&Arc::new(ro), "upload_project_zip", json!({"project_id": id, "zip_base64": b64, "name": "Zwei"})).await;
         assert!(err, "read-only");
+    }
+
+    /// The project wiki over MCP: pages, read, write with the expected base
+    /// (author = the AI's user), 409 on a stale base, 423 under a lock, history;
+    /// a read-only AI does not write.
+    #[tokio::test]
+    async fn wiki_tools() {
+        if !crate::githttp::testutil::git_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        std::fs::create_dir_all(docs.join("projekte/Mini")).unwrap();
+        let (files, w) = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap().with_project_root(&docs.join("projekte")).with_dav_writable(&[]);
+        assert!(w.is_empty(), "{w:?}");
+        let mut s = (*state(db.clone(), false)).clone();
+        s.files = files.clone();
+        let st = Arc::new(s);
+        let mini = std::fs::canonicalize(docs.join("projekte/Mini")).unwrap();
+        let (_, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        let id = r["projekt"]["id"].as_i64().unwrap();
+        crate::domain::projects::update(&db, &crate::domain::Actor::new("t"), id, crate::data! {"handbuch" => mini.to_string_lossy().into_owned()}).await.unwrap();
+        // without repository: read-only with the reason
+        let (err, r) = call(&st, "wiki_pages", json!({"project_id": id})).await;
+        assert!(!err && r["readonly"].as_str().unwrap().contains("Repository"), "{r}");
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "x"})).await;
+        assert!(err, "{r}");
+        crate::domain::revisions::init_repo(&db, &crate::domain::Actor::new("t"), id, &mini).await.unwrap();
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "# Mini\n\n[[Aufbau]]"})).await;
+        assert!(!err, "{r}");
+        let author = crate::gitrepo::run_env(&mini, &["log", "-1", "--format=%an"], None, crate::gitrepo::TIMEOUT, &crate::githttp::isolated()).await.unwrap().text();
+        assert_eq!(author, "KI-Test");
+        let (err, r) = call(&st, "wiki_read", json!({"project_id": id})).await;
+        assert!(!err && r["markdown"] == "# Mini\n\n[[Aufbau]]" && r["links"][0]["exists"] == false, "{r}");
+        let base = r["base"].as_str().unwrap().to_string();
+        // a new page that exists, a stale base
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "y"})).await;
+        assert!(err && r.to_string().contains("gibt es schon"), "{r}");
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "y", "expected_base": "00"})).await;
+        assert!(err && r.to_string().contains("inzwischen geändert"), "{r}");
+        // under someone's lock (the AI has no user: any lock refuses)
+        crate::domain::folderlocks::acquire(&db, &files, &mini, "Anna", None).await.unwrap();
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "y", "expected_base": base})).await;
+        assert!(err && r.to_string().contains("Anna"), "{r}");
+        crate::domain::folderlocks::release(&db, &files, &mini, &crate::domain::folderlocks::Releaser::Admin("t".into()), false).await.unwrap();
+        let (err, r) = call(&st, "wiki_write", json!({"project_id": id, "page": "index", "markdown": "y", "expected_base": base})).await;
+        assert!(!err, "{r}");
+        let (err, r) = call(&st, "wiki_history", json!({"project_id": id, "page": "index"})).await;
+        assert!(!err && r.as_array().map(Vec::len) == Some(2), "{r}");
+        // learnings: created when missing, appended without a base, committed as the AI
+        let (err, r) = call(&st, "wiki_append", json!({"project_id": id, "text": "Lötbrücke an U3", "title": "Erste Inbetriebnahme"})).await;
+        assert!(!err, "{r}");
+        let (err, r) = call(&st, "wiki_append", json!({"project_id": id, "text": "Strom 120 mA"})).await;
+        assert!(!err, "{r}");
+        let md = std::fs::read_to_string(mini.join("wiki/Learnings.md")).unwrap();
+        assert!(md.starts_with("# Learnings\n\n## ") && md.contains("– Erste Inbetriebnahme\n\n*Notiert von KI (KI-Test)*\n\nLötbrücke an U3") && md.ends_with("Strom 120 mA\n"), "{md}");
+        let subject = crate::gitrepo::run_env(&mini, &["log", "-1", "--format=%an|%s"], None, crate::gitrepo::TIMEOUT, &crate::githttp::isolated()).await.unwrap().text();
+        assert_eq!(subject, "KI-Test|Wiki: Learnings ergänzt (KI)");
+        let (err, r) = call(&st, "wiki_pages", json!({"project_id": id})).await;
+        assert!(!err && r["pages"][0]["name"] == "index" && r["writable"] == true, "{r}");
+        // read-only AI
+        let mut ro = (*st).clone();
+        ro.ai_readonly = true;
+        let ro = Arc::new(ro);
+        let (err, _) = call(&ro, "wiki_write", json!({"project_id": id, "page": "neu", "markdown": "z"})).await;
+        assert!(err, "read-only");
+        let (err, _) = call(&ro, "wiki_append", json!({"project_id": id, "page": "neu", "text": "z"})).await;
+        assert!(err, "read-only append");
+        let (err, r) = call(&ro, "wiki_pages", json!({"project_id": id})).await;
+        assert!(!err && r["writable"] == false, "{r}");
+        assert!(!mini.join("wiki/neu.md").exists());
     }
 
     /// The lock of a project folder: shown by get_project, refuses upload_project_zip

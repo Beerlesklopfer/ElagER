@@ -568,6 +568,30 @@ pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, cle
     Ok(Some(l))
 }
 
+/// Releases exactly the lock `l` that the caller took without workstation (a
+/// short write by ElageR itself): only that row, and only while it still has
+/// no workstation. A client of the same user that took it over meanwhile
+/// ([`acquire_claim`]) keeps it. Ok(false): nothing released.
+pub async fn release_taken(db: &Db, l: &FolderLock, who: &str) -> Result<bool> {
+    if !available(&*db.schema().await) {
+        return Ok(false);
+    }
+    let sql = if has_client_columns(&*db.schema().await) {
+        format!("DELETE FROM {TABLE} WHERE ID = ? AND Arbeitsplatz IS NULL")
+    } else {
+        format!("DELETE FROM {TABLE} WHERE ID = ?")
+    };
+    let mut tx = db.begin(who).await?;
+    let n = tx.execute(&sql, &[Value::Int(l.id)]).await?.rows_affected;
+    tx.commit().await?;
+    if n > 0 {
+        tracing::info!("Sperre des Projektordners {} (von {}) aufgehoben durch {who}", l.folder.display(), l.user);
+    } else {
+        tracing::info!("Sperre des Projektordners {} bleibt: inzwischen von einem Arbeitsplatz übernommen oder schon aufgehoben", l.folder.display());
+    }
+    Ok(n > 0)
+}
+
 /// [`release`] by a client: a lock taken on another workstation than
 /// `workstation` stays (a client that ends late must not release the lock its
 /// user took meanwhile elsewhere), unless `force`. A client that names its
