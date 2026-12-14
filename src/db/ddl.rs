@@ -522,8 +522,10 @@ pub const BOX_OFFERS_MIGRATED: &str = "kistenart_angebot";
 /// (Hersteller_Url) and Bestellnr/Preis, if any, an offer without supplier.
 /// The old columns stay for older readers.
 pub fn box_offer_statements(backend: Backend) -> Vec<String> {
+    // SQLite: AUTOINCREMENT, so an ID is never given again after a delete (a
+    // stale page must not delete a newer file under the same ID)
     let (id, real, ts, big) = match backend {
-        Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "REAL", "DATETIME", "INTEGER"),
         Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP(3)", "BIGINT"),
         Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
     };
@@ -584,8 +586,10 @@ pub const ROLES_SEEDED: &str = "rollen";
 /// label tables without stamp/audit triggers. EleLa's own `storeuser` is
 /// unrelated. Once (marker [`ROLES_SEEDED`]) the default roles are created.
 pub fn user_statements(backend: Backend) -> Vec<String> {
+    // SQLite: AUTOINCREMENT, so an ID is never given again after a delete (a
+    // stale page must not delete a newer file under the same ID)
     let (id, real, ts, big) = match backend {
-        Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "REAL", "DATETIME", "INTEGER"),
         Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP(3)", "BIGINT"),
         Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
     };
@@ -642,8 +646,10 @@ pub fn user_statements(backend: Backend) -> Vec<String> {
 /// KiCad lock files and the GUI. No expiry: a row stays until the holder or an
 /// administrator releases it. Like the label tables without stamp/audit triggers.
 pub fn folder_lock_statements(backend: Backend) -> Vec<String> {
+    // SQLite: AUTOINCREMENT, so an ID is never given again after a delete (a
+    // stale page must not delete a newer file under the same ID)
     let (id, real, ts, big) = match backend {
-        Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "REAL", "DATETIME", "INTEGER"),
         Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP(3)", "BIGINT"),
         Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
     };
@@ -726,8 +732,10 @@ pub fn firmware_statements(backend: Backend) -> Vec<String> {
 /// in the database: it lies below the server's `releases` folder. Like the label
 /// tables without stamp/audit triggers.
 pub fn release_file_statements(backend: Backend) -> Vec<String> {
+    // SQLite: AUTOINCREMENT, so an ID is never given again after a delete (a
+    // stale page must not delete a newer file under the same ID)
     let (id, real, ts, big) = match backend {
-        Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "REAL", "DATETIME", "INTEGER"),
         Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP(3)", "BIGINT"),
         Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
     };

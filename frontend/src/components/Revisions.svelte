@@ -33,10 +33,14 @@
 
   // files attached to the releases (hardware and firmware) of the project
   let relfiles = $state(null);
+  let relfilesError = $state(null);
+  // upload after "Revision freigeben": progress 0..1, null when none runs
+  let relUp = $state(null);
   let fseq = 0;
   async function loadFiles() {
     const n = ++fseq, id = projectId;
-    try { const r = await api.get(`/projects/${id}/release-files`); if (n === fseq) relfiles = r; } catch (e) { if (n === fseq) relfiles = null; }
+    try { const r = await api.get(`/projects/${id}/release-files`); if (n === fseq) { relfiles = r; relfilesError = null; } }
+    catch (e) { if (n === fseq) { relfiles = null; relfilesError = e.message; } }
   }
   // files chosen in the release dialog, attached once the revision exists
   let relPick = $state([]);
@@ -75,17 +79,19 @@
     const pick = relPick;
     const bad = checkFiles(pick, [], relfiles);
     if (bad) { relError = bad; throw new Error(bad); }
+    let r;
     try {
-      const r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag });
-      toast(r.tag ? t('revisions.released_tag', { tag: r.tag }) : t('revisions.released'));
-      await load(); onchange();
-      // the revision exists: a failed upload leaves it as it is (attach again in the list)
-      if (pick.length) {
-        try { await uploadFiles(projectId, 'hw', r.version_id, pick); toast(t('relfiles.uploaded', { n: pick.length })); }
-        catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
-        await loadFiles();
-      }
+      r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag });
     } catch (e) { relError = e.message; throw e; }
+    // the revision exists from here on: nothing below may let "save" release it a second time
+    toast(r.tag ? t('revisions.released_tag', { tag: r.tag }) : t('revisions.released'));
+    if (pick.length) {
+      relUp = 0;
+      try { await uploadFiles(projectId, 'hw', r.version_id, pick, { onProgress: (p) => (relUp = p) }); toast(t('relfiles.uploaded', { n: pick.length })); }
+      catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
+      finally { relUp = null; }
+    }
+    try { await load(); await loadFiles(); onchange(); } catch (e) { fail(e); }
   }
   async function unfreeze() {
     if (!(await ask({ title: t('revisions.unfreeze'), text: t('revisions.unfreeze_confirm', { v: ov.frozen.label }), ok: t('revisions.unfreeze') }))) return;
@@ -162,6 +168,7 @@
     {/if}
   </section>
 
+  {#if relfilesError}<p class="bad small">{t('relfiles.title')}: {relfilesError}</p>{/if}
   {#if ov.versions.length}
     <table class="data">
       <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
@@ -206,13 +213,13 @@
   <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} {relfiles} onfiles={loadFiles} projectName={name} />
 {/if}
 
-<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.writable ? pickFiles : null} />
+<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
 
 {#snippet pickFiles()}
   <label class="pickfiles">
     {t('relfiles.at_release')}
     <input type="file" multiple onchange={(e) => (relPick = [...(e.currentTarget.files ?? [])])} />
-    <small class="muted">{pickNames || t('relfiles.at_release_hint')}</small>
+    <small class="muted">{relUp !== null ? t('relfiles.uploading', { p: Math.round(relUp * 100) }) : pickNames || t('relfiles.at_release_hint')}</small>
   </label>
 {/snippet}
 

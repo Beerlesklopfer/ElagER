@@ -1397,6 +1397,7 @@ export default {
   'relfiles.total_too_big': "Demasiados dados para uma liberação (no máximo {max} no total)",
   'relfiles.too_many': "No máximo {n} ficheiros por liberação",
   'relfiles.duplicate': "«{name}» já está anexado a esta liberação – os ficheiros nunca são substituídos",
+  'relfiles.uploading': "a enviar … {p} %",
   'settings.build_time': "Compilado",
   'settings.build_dirty': "alterações não confirmadas",
   'assign.title': "Atribuir componente",

@@ -305,10 +305,24 @@ pub struct Overview {
     pub table: bool,
     /// uploads possible (folder, table, database writable)
     pub writable: bool,
+    /// this caller may attach and delete (right `projekte`; on a network
+    /// server never without login or token) – set by the REST handler
+    pub upload_allowed: bool,
     pub file_max: u64,
     pub total_max: u64,
     pub files_max: usize,
     pub files: Vec<ReleaseFile>,
+    /// releases whose stored files belong to another release with the same ID
+    /// (GUID differs): their files are hidden, nothing can be attached
+    pub conflicts: Vec<Conflict>,
+}
+
+/// A release whose file rows do not match it (ID reused after a delete).
+#[derive(Debug, Serialize)]
+pub struct Conflict {
+    pub kind: Kind,
+    pub ref_id: i64,
+    pub error: String,
 }
 
 /// Files of all releases of project `id` (original row). Rows whose project
@@ -319,6 +333,7 @@ pub async fn overview(db: &Db, fa: &FileAccess, id: i64) -> Result<Overview> {
     let guid = fwdb::project_guid(&p);
     let table = available(&*db.schema().await);
     let mut files = Vec::new();
+    let mut conflicts: Vec<Conflict> = Vec::new();
     if table {
         let rows = db.query(&format!("SELECT * FROM {TABLE} WHERE Projekt_ID = ? ORDER BY Art, Ref_ID, Dateiname, ID"), &[Value::Int(id)]).await?;
         let g = |r: &Row, k: &str| r.text(k).map(|g| g.trim().to_string()).unwrap_or_default();
@@ -340,7 +355,14 @@ pub async fn overview(db: &Db, fa: &FileAccess, id: i64) -> Result<Overview> {
             let ref_id = r.int("ref_id").unwrap_or(0);
             match refs.get(&(kind, ref_id)) {
                 Some(rg) if *rg == g(r, "ref_guid") => files.push(to_file(r, kind, id, ref_id)),
-                _ => tracing::warn!("Projekt #{id}: Freigabe-Datei #{} gehört zu keiner aktuellen Freigabe ({} #{ref_id}) – ausgelassen", r.int("id").unwrap_or(0), kind.as_str()),
+                Some(rg) => {
+                    if !conflicts.iter().any(|c| c.kind == kind && c.ref_id == ref_id) {
+                        tracing::warn!("Projekt #{id}: Freigabe-Datei #{} gehört zu {} #{ref_id} mit anderer GUID als „{rg}“", r.int("id").unwrap_or(0), kind.as_str());
+                        let t = Target { kind, projekt_id: id, projekt_guid: guid.clone(), ref_id, ref_guid: rg.clone(), label: String::new(), projekt_name: String::new() };
+                        conflicts.push(Conflict { kind, ref_id, error: foreign_files(&t).to_string() });
+                    }
+                }
+                None => tracing::warn!("Projekt #{id}: Freigabe-Datei #{} gehört zu keiner aktuellen Freigabe ({} #{ref_id}) – ausgelassen", r.int("id").unwrap_or(0), kind.as_str()),
             }
         }
     }
@@ -353,6 +375,8 @@ pub async fn overview(db: &Db, fa: &FileAccess, id: i64) -> Result<Overview> {
         total_max: TOTAL_MAX,
         files_max: FILES_MAX,
         files,
+        conflicts,
+        upload_allowed: false,
     })
 }
 
@@ -531,7 +555,12 @@ pub async fn prepare(db: &Db, fa: &FileAccess, kind: Kind, id: i64, ref_id: i64)
     }
     let dir = target.dir(&root);
     let d = dir.clone();
-    tokio::task::spawn_blocking(move || make_dir(&d)).await??;
+    tokio::task::spawn_blocking(move || {
+        make_dir(&d)?;
+        remove_stale_parts(&d, STALE_PART);
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
     Ok(Prepared {
         target,
         dir,
@@ -539,6 +568,27 @@ pub async fn prepare(db: &Db, fa: &FileAccess, kind: Kind, id: i64, ref_id: i64)
         count: have.len(),
         bytes: have.iter().map(|f| f.size).sum(),
     })
+}
+
+/// Age after which a temporary upload file is left over (server stopped mid-upload).
+const STALE_PART: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Removes temporary upload files (`.upload-*.part`) older than `age` in `dir`.
+fn remove_stale_parts(dir: &Path, age: std::time::Duration) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !(n.starts_with(".upload-") && n.ends_with(".part")) {
+            continue;
+        }
+        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|el| el >= age);
+        if old {
+            match std::fs::remove_file(e.path()) {
+                Ok(()) => tracing::info!("Liegengebliebene Upload-Datei {} entfernt", e.path().display()),
+                Err(er) => tracing::warn!("Upload-Datei {} nicht entfernt: {er}", e.path().display()),
+            }
+        }
+    }
 }
 
 /// Checks a name against the release and the files of this request (case-insensitive).
@@ -567,6 +617,11 @@ pub async fn commit(db: &Db, actor: &Actor, p: &Prepared, mut items: Vec<Incomin
     }
     let t = &p.target;
     let _g = folderlocks::guard(std::slice::from_ref(&p.dir)).await;
+    // the release may have gone (or its ID been given to another) during the upload
+    let now = resolve(db, t.kind, t.projekt_id, t.ref_id).await?;
+    if now.projekt_guid != t.projekt_guid || now.ref_guid != t.ref_guid {
+        return Err(conflict(format!("{} #{} hat sich während des Hochladens geändert – nichts angehängt", if t.kind == Kind::Hw { "Hardware-Revision" } else { "Firmware-Freigabe" }, t.ref_id)));
+    }
     let have = list(db, t).await?;
     let mut names: Vec<String> = have.iter().map(|f| f.name.to_lowercase()).collect();
     if have.len() + items.len() > FILES_MAX {
@@ -647,12 +702,23 @@ pub async fn commit(db: &Db, actor: &Actor, p: &Prepared, mut items: Vec<Incomin
     Ok(list(db, t).await?.into_iter().filter(|f| ids.contains(&f.id)).collect())
 }
 
+/// The path of a stored file. The name comes from the database: a row edited
+/// by hand (`../x`, a hidden or otherwise unclean name) is refused (409), never
+/// followed outside the release folder.
+fn stored_path(t: &Target, dir: &Path, f: &ReleaseFile) -> Result<PathBuf> {
+    if clean_name(&f.name).ok().as_deref() != Some(f.name.as_str()) {
+        tracing::error!("Projekt #{}: Freigabe-Datei #{} hat den unzulässigen Namen {:?} in {TABLE} – bitte von Hand prüfen", t.projekt_id, f.id, f.name);
+        return Err(conflict(format!("Datei #{} hat einen unzulässigen Namen in der Datenbank – bitte von Hand prüfen", f.id)));
+    }
+    Ok(dir.join(&f.name))
+}
+
 /// One stored file, with its path on disk. The file must be there with the
 /// stored size (else 409: changed or lost outside ElageR).
 pub async fn locate(db: &Db, fa: &FileAccess, t: &Target, fid: i64) -> Result<(ReleaseFile, PathBuf)> {
     let f = list(db, t).await?.into_iter().find(|f| f.id == fid).ok_or_else(|| not_found(format!("Datei #{fid} gehört nicht zu dieser Freigabe")))?;
     let root = fa.release_root.as_deref().ok_or_else(|| conflict("Keine Ablage für Freigabe-Dateien auf diesem Server"))?;
-    let path = t.dir(root).join(&f.name);
+    let path = stored_path(t, &t.dir(root), &f)?;
     match tokio::fs::symlink_metadata(&path).await {
         Ok(m) if m.is_file() && m.len() == f.size => Ok((f, path)),
         Ok(_) | Err(_) => {
@@ -662,8 +728,10 @@ pub async fn locate(db: &Db, fa: &FileAccess, t: &Target, fid: i64) -> Result<(R
     }
 }
 
-/// Deletes a file (row, then file) and journals it in the log.
-pub async fn delete(db: &Db, fa: &FileAccess, actor: &Actor, t: &Target, fid: i64) -> Result<ReleaseFile> {
+/// Deletes a file (row, then file) and journals it in the log. `expect_sha256`:
+/// the checksum the caller saw – a different file under the same ID (reused
+/// after a delete, a stale page) is refused (409).
+pub async fn delete(db: &Db, fa: &FileAccess, actor: &Actor, t: &Target, fid: i64, expect_sha256: Option<&str>) -> Result<ReleaseFile> {
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet"));
     }
@@ -671,10 +739,15 @@ pub async fn delete(db: &Db, fa: &FileAccess, actor: &Actor, t: &Target, fid: i6
     let dir = t.dir(&root);
     let _g = folderlocks::guard(std::slice::from_ref(&dir)).await;
     let f = list(db, t).await?.into_iter().find(|f| f.id == fid).ok_or_else(|| not_found(format!("Datei #{fid} gehört nicht zu dieser Freigabe")))?;
+    if let Some(want) = expect_sha256.map(str::trim).filter(|w| !w.is_empty()) {
+        if !want.eq_ignore_ascii_case(&f.sha256) {
+            return Err(conflict(format!("Datei #{fid} ist inzwischen eine andere („{}“) – Liste neu laden", f.name)));
+        }
+    }
+    let path = stored_path(t, &dir, &f)?;
     let mut tx = db.begin(&actor.user).await?;
     crate::db::crud::delete(&mut tx, TABLE, fid).await?;
     tx.commit().await?;
-    let path = dir.join(&f.name);
     if let Err(e) = tokio::fs::remove_file(&path).await {
         tracing::warn!("Projekt #{}: Freigabe-Datei {} nicht entfernt: {e}", t.projekt_id, path.display());
     }
@@ -730,7 +803,7 @@ pub mod http {
     use crate::api::{server_tools_allowed, Access, ApiError, Shared, User};
     use crate::domain::DomainError;
     use axum::body::Body;
-    use axum::extract::{Multipart, Path as P, State};
+    use axum::extract::{Multipart, Path as P, Query, State};
     use axum::http::{header, HeaderMap, StatusCode};
     use axum::response::{IntoResponse, Response};
     use axum::routing::get;
@@ -752,8 +825,21 @@ pub mod http {
             .route("/projects/{id}/firmware/releases/{rid}/files/{fid}", get(fw_get).delete(fw_delete))
     }
 
-    async fn overview_h(State(st): State<Shared>, P(id): P<i64>) -> R<Overview> {
-        Ok(Json(overview(&st.db, &st.files, id).await?))
+    async fn overview_h(State(st): State<Shared>, access: Access, P(id): P<i64>) -> R<Overview> {
+        let mut o = overview(&st.db, &st.files, id).await?;
+        o.upload_allowed = o.writable && server_tools_allowed(&st, &access, &[crate::auth::Right::Projekte]).is_ok();
+        Ok(Json(o))
+    }
+
+    /// Longest pause between two pieces of an upload: a client that stalls
+    /// does not hold a slot ([`SLOTS`]) for ever.
+    const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+    async fn next_chunk(field: &mut axum::extract::multipart::Field<'_>) -> std::result::Result<Option<bytes::Bytes>, ApiError> {
+        match tokio::time::timeout(IDLE, field.chunk()).await {
+            Err(_) => Err(DomainError::Invalid(format!("Upload abgebrochen: {} s lang kamen keine Daten", IDLE.as_secs())).into()),
+            Ok(r) => r.map_err(|e| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text())).into()),
+        }
     }
 
     async fn hw_list(State(st): State<Shared>, P((id, vid)): P<(i64, i64)>) -> R<Vec<ReleaseFile>> {
@@ -784,13 +870,15 @@ pub mod http {
         let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
         let (mut items, mut taken, mut note): (Vec<Incoming>, Vec<String>, Option<String>) = (Vec::new(), Vec::new(), None);
         let mut bytes = p.bytes;
-        while let Some(mut field) = form.next_field().await.map_err(bad)? {
+        loop {
+            let next = tokio::time::timeout(IDLE, form.next_field()).await.map_err(|_| DomainError::Invalid(format!("Upload abgebrochen: {} s lang kamen keine Daten", IDLE.as_secs())))?;
+            let Some(mut field) = next.map_err(bad)? else { break };
             match field.name().unwrap_or("") {
                 "file" => {
                     let name = clean_name(field.file_name().unwrap_or(""))?;
                     check_new_name(&p, &taken, &name)?;
                     let mut r = Receiver::new(&p.dir, name.clone(), bytes).await?;
-                    while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                    while let Some(chunk) = next_chunk(&mut field).await? {
                         r.write(&chunk).await?;
                     }
                     let inc = r.finish().await?;
@@ -800,7 +888,7 @@ pub mod http {
                 }
                 "note" => {
                     let mut v = Vec::new();
-                    while let Some(chunk) = field.chunk().await.map_err(bad)? {
+                    while let Some(chunk) = next_chunk(&mut field).await? {
                         v.extend_from_slice(&chunk);
                         if v.len() > NOTE_MAX * 4 {
                             return Err(DomainError::Invalid(format!("Notiz: höchstens {NOTE_MAX} Zeichen")).into());
@@ -808,7 +896,7 @@ pub mod http {
                     }
                     note = Some(String::from_utf8_lossy(&v).into_owned());
                 }
-                _ => while field.chunk().await.map_err(bad)?.is_some() {},
+                _ => while next_chunk(&mut field).await?.is_some() {},
             }
         }
         let db = st.db.clone();
@@ -867,17 +955,23 @@ pub mod http {
         Ok(r)
     }
 
-    async fn hw_delete(State(st): State<Shared>, access: Access, User(a): User, P((id, vid, fid)): P<(i64, i64, i64)>) -> R<ReleaseFile> {
-        delete_h(&st, &access, &a, Kind::Hw, id, vid, fid).await
+    /// `?sha256=…`: the checksum of the file the caller means (recommended).
+    #[derive(serde::Deserialize)]
+    struct DelQ {
+        sha256: Option<String>,
     }
-    async fn fw_delete(State(st): State<Shared>, access: Access, User(a): User, P((id, rid, fid)): P<(i64, i64, i64)>) -> R<ReleaseFile> {
-        delete_h(&st, &access, &a, Kind::Fw, id, rid, fid).await
+
+    async fn hw_delete(State(st): State<Shared>, access: Access, User(a): User, P((id, vid, fid)): P<(i64, i64, i64)>, Query(q): Query<DelQ>) -> R<ReleaseFile> {
+        delete_h(&st, &access, &a, Kind::Hw, id, vid, fid, q.sha256.as_deref()).await
+    }
+    async fn fw_delete(State(st): State<Shared>, access: Access, User(a): User, P((id, rid, fid)): P<(i64, i64, i64)>, Query(q): Query<DelQ>) -> R<ReleaseFile> {
+        delete_h(&st, &access, &a, Kind::Fw, id, rid, fid, q.sha256.as_deref()).await
     }
     #[allow(clippy::too_many_arguments)]
-    async fn delete_h(st: &Shared, access: &Access, a: &Actor, kind: Kind, id: i64, rid: i64, fid: i64) -> R<ReleaseFile> {
+    async fn delete_h(st: &Shared, access: &Access, a: &Actor, kind: Kind, id: i64, rid: i64, fid: i64, sha: Option<&str>) -> R<ReleaseFile> {
         server_tools_allowed(st, access, &[crate::auth::Right::Projekte])?;
         let t = resolve(&st.db, kind, id, rid).await?;
-        Ok(Json(delete(&st.db, &st.files, a, &t, fid).await?))
+        Ok(Json(delete(&st.db, &st.files, a, &t, fid, sha).await?))
     }
 
     async fn hw_zip(State(st): State<Shared>, P((id, vid)): P<(i64, i64)>) -> std::result::Result<Response, ApiError> {

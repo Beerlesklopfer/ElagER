@@ -13,7 +13,9 @@
   // overview: GET /projects/{id}/release-files; label: name of the release (for the ZIP)
   let { projectId, kind, refId, overview = null, label = '', projectName = '', onchange = () => {} } = $props();
   const files = $derived(filesOf(overview, kind, refId));
-  const writable = $derived(!!overview?.writable && can('projekte'));
+  // a release whose stored files belong to another one (ID reused): error, no attaching
+  const conflict = $derived((overview?.conflicts ?? []).find((c) => c.kind === kind && c.ref_id === refId));
+  const writable = $derived(!!overview?.writable && !!overview?.upload_allowed && can('projekte') && !conflict);
   let busy = $state(false);
   let progress = $state(null);
   let input = $state(null);
@@ -48,7 +50,9 @@
   }
 </script>
 
-{#if overview?.table}
+{#if conflict}
+  <span class="bad" title={conflict.error}>⚠ {conflict.error}</span>
+{:else if overview?.table}
   <div class="relfiles">
     {#each files as f (f.id)}
       <span class="file">
@@ -78,5 +82,6 @@
   .file .link:hover { text-decoration: underline; }
   .x { background: none; border: 0; padding: 0 2px; color: var(--ink-3); cursor: pointer; font: inherit; }
   .x:hover { color: var(--red); }
+  .bad { color: var(--red); }
   .acts { display: inline-flex; gap: var(--s1, 4px); }
 </style>

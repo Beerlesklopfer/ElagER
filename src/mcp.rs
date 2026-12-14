@@ -1768,13 +1768,14 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             if b64.len() / 4 * 3 > rf::MCP_MAX + 3 {
                 return Err(too_big());
             }
+            // the slot before decoding: no more than SLOTS decoded files in memory
+            let _slot = rf::SLOTS.acquire().await?;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(b64.as_bytes())
                 .map_err(|e| domain::invalid(format!("data_base64 ist kein gültiges Base64: {e}")))?;
             if bytes.len() > rf::MCP_MAX {
                 return Err(too_big());
             }
-            let _slot = rf::SLOTS.acquire().await?;
             let p = rf::prepare(db, &st.files, kind, id, rid).await?;
             rf::check_new_name(&p, &[], &name)?;
             let mut r = rf::Receiver::new(&p.dir, name, p.bytes).await?;

@@ -1443,6 +1443,7 @@ export default {
   'relfiles.total_too_big': "Zu viele Daten für eine Freigabe (höchstens {max} zusammen)",
   'relfiles.too_many': "Höchstens {n} Dateien je Freigabe",
   'relfiles.duplicate': "„{name}“ gibt es an dieser Freigabe schon – Dateien werden nie ersetzt",
+  'relfiles.uploading': "lädt hoch … {p} %",
   'settings.build_time': "Gebaut",
   'settings.build_dirty': "mit ungespeicherten Änderungen",
   'assign.title': "Bauteil zuweisen",

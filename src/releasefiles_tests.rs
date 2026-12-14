@@ -238,6 +238,8 @@ async fn round_trip_frozen_revision() {
     assert_eq!((v["available"].as_bool(), v["table"].as_bool(), v["writable"].as_bool()), (Some(true), Some(true), Some(true)), "{v}");
     assert_eq!(v["files"].as_array().map(Vec::len), Some(2));
     assert_eq!(v["file_max"], FILE_MAX);
+    assert_eq!(v["upload_allowed"], false, "Lea may not attach: {v}");
+    assert_eq!(f.get(&format!("/projects/{}/release-files", f.id), "Anna").await.json()["upload_allowed"], true);
     assert_eq!(v["total_max"], TOTAL_MAX);
     // never served as a file (also if the folder were inside a document root)
     let mut fa = f.st.files.clone();
@@ -288,7 +290,9 @@ async fn rights_names_duplicates_delete() {
     let fid = list[0]["id"].as_i64().unwrap();
     let r = f.delete(&format!("{path}/{fid}"), "Lea").await;
     assert_eq!(r.status, 403);
-    let r = f.delete(&format!("{path}/{fid}"), "Anna").await;
+    let r = f.delete(&format!("{path}/{fid}?sha256={}", sha(b"anders")), "Anna").await;
+    assert_eq!(r.status, 409, "another file under this ID: {}", r.text());
+    let r = f.delete(&format!("{path}/{fid}?sha256={}", sha(b"123")), "Anna").await;
     assert_eq!(r.status, 200, "{}", r.text());
     assert!(!dir.join("a.bin").exists());
     assert_eq!(f.get(&path, "Lea").await.json().as_array().map(Vec::len), Some(0));
@@ -308,6 +312,8 @@ async fn rights_names_duplicates_delete() {
     fa.release_root = Some(setup_root(&dir2.path().join(DIR_NAME)).unwrap());
     let st2 = state(db2, fa);
     let addr2 = serve(st2).await;
+    let r = send(addr2, "GET", &format!("/api/projects/{id2}/release-files"), None, &[], None).await;
+    assert_eq!((r.json()["writable"].as_bool(), r.json()["upload_allowed"].as_bool()), (Some(true), Some(false)), "{}", r.text());
     let r = send(addr2, "POST", &format!("/api/projects/{id2}/revisions/{v2}/files"), None, &[], Some((multipart(&[("file", Some("a.bin"), b"1")]), &format!("multipart/form-data; boundary={BOUNDARY}")))).await;
     assert_eq!(r.status, 409, "{}", r.text());
     assert!(r.text().contains("ohne --token"), "{}", r.text());
@@ -421,6 +427,8 @@ async fn ids_and_guids() {
     assert!(r.text().contains("anderen Freigabe"), "{}", r.text());
     let v = f.get(&format!("/projects/{}/release-files", f.id), "Lea").await.json();
     assert_eq!(v["files"].as_array().map(Vec::len), Some(0), "left out of the overview: {v}");
+    assert_eq!(v["conflicts"][0]["ref_id"], f.v1, "and named as conflict: {v}");
+    assert!(v["conflicts"][0]["error"].as_str().unwrap_or_default().contains("anderen Freigabe"), "{v}");
     // a firmware release made for another project (GUID): 409
     f.st.db.execute_raw(&format!("UPDATE {} SET Projekt_GUID = 'fremd' WHERE ID = {}", fwdb::TABLE, f.fw)).await.unwrap();
     let r = f.get(&f.fwp(), "Lea").await;
@@ -546,4 +554,55 @@ async fn mcp_tools() {
     assert!(err, "read-only");
     let (err, _) = mcp(&ro, "release_files", serde_json::json!({"project_id": f.id})).await;
     assert!(!err, "listing is read-only");
+}
+
+/// A row edited by hand with a path as name is never followed (409 for
+/// download, ZIP and delete); stale temporary uploads are cleared; a release
+/// deleted during an upload gets nothing; IDs are not reused after a delete.
+#[tokio::test(flavor = "multi_thread")]
+async fn hardening() {
+    let f = fixture().await;
+    let path = f.hw(f.v1);
+    let r = f.upload(&path, "Anna", &[("file", Some("a.bin"), b"123")]).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let fid = r.json()[0]["id"].as_i64().unwrap();
+    // outside the release folder: a file that must stay untouched
+    let victim = f.root().join("hw").join("geheim.txt");
+    std::fs::write(&victim, b"x").unwrap();
+    f.st.db.execute_raw(&format!("UPDATE {TABLE} SET Dateiname = '../geheim.txt' WHERE ID = {fid}")).await.unwrap();
+    assert_eq!(f.get(&format!("{path}/{fid}"), "Lea").await.status, 409);
+    assert_eq!(f.get(&format!("{path}/zip"), "Lea").await.status, 409);
+    assert_eq!(f.delete(&format!("{path}/{fid}"), "Anna").await.status, 409);
+    assert!(victim.exists());
+    f.st.db.execute_raw(&format!("UPDATE {TABLE} SET Dateiname = 'a.bin' WHERE ID = {fid}")).await.unwrap();
+
+    // no ID twice (SQLite AUTOINCREMENT): delete the newest, upload again
+    assert_eq!(f.delete(&format!("{path}/{fid}"), "Anna").await.status, 200);
+    let r = f.upload(&path, "Anna", &[("file", Some("b.bin"), b"456")]).await;
+    assert!(r.json()[0]["id"].as_i64().unwrap() > fid, "{}", r.text());
+
+    // stale temporary files go, fresh ones stay
+    let t = resolve(&f.st.db, Kind::Hw, f.id, f.v1).await.unwrap();
+    let dir = t.dir(&f.root());
+    std::fs::write(dir.join(".upload-alt.part"), b"x").unwrap();
+    std::fs::write(dir.join(".upload-neu.part"), b"x").unwrap();
+    std::fs::write(dir.join(".andere"), b"x").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::options().write(true).open(dir.join(".upload-alt.part")).unwrap().set_modified(old).unwrap();
+    prepare(&f.st.db, &f.st.files, Kind::Hw, f.id, f.v1).await.unwrap();
+    assert!(!dir.join(".upload-alt.part").exists());
+    assert!(dir.join(".upload-neu.part").exists() && dir.join(".andere").exists());
+    std::fs::remove_file(dir.join(".upload-neu.part")).unwrap();
+    std::fs::remove_file(dir.join(".andere")).unwrap();
+
+    // the revision gets another GUID while the upload runs: nothing is stored
+    let p = prepare(&f.st.db, &f.st.files, Kind::Hw, f.id, f.v1).await.unwrap();
+    let mut rc = Receiver::new(&p.dir, "c.bin".into(), p.bytes).await.unwrap();
+    rc.write(b"789").await.unwrap();
+    let inc = rc.finish().await.unwrap();
+    f.st.db.execute_raw(&format!("UPDATE projektversion SET IDGUID = '{{00000000-0000-0000-0000-0000000000bb}}' WHERE ID = {}", f.v1)).await.unwrap();
+    let e = commit(&f.st.db, &Actor::new("Anna"), &p, vec![inc], None).await.err().unwrap().to_string();
+    assert!(e.contains("während des Hochladens"), "{e}");
+    assert!(!p.dir.join("c.bin").exists());
+    assert!(std::fs::read_dir(&p.dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".upload-")));
 }

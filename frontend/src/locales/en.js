@@ -1443,6 +1443,7 @@ export default {
   'relfiles.total_too_big': "Too much data for one release (at most {max} together)",
   'relfiles.too_many': "At most {n} files per release",
   'relfiles.duplicate': "“{name}” is already attached to this release – files are never replaced",
+  'relfiles.uploading': "uploading … {p} %",
   'settings.build_time': "Built",
   'settings.build_dirty': "uncommitted changes",
   'assign.title': "Assign part",

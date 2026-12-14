@@ -71,4 +71,5 @@ export const downloadFile = (f) => save(f.url.replace(/^\/api/, ''), f.name);
 // Downloads all files of a release as one ZIP
 export const downloadZip = (projectId, kind, refId, name) => save(`${filesPath(projectId, kind, refId)}/zip`, name);
 
-export const deleteFile = (f) => api.del(f.url.replace(/^\/api/, ''));
+// with the checksum the list showed: a different file under the same ID is refused
+export const deleteFile = (f) => api.del(`${f.url.replace(/^\/api/, '')}?sha256=${encodeURIComponent(f.sha256)}`);

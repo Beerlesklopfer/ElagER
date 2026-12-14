@@ -20,6 +20,8 @@
   let { projectId, refresh = 0, onload = () => {}, relfiles = null, onfiles = () => {}, projectName = '' } = $props();
   // files chosen in the release dialog, attached once the release exists
   let relPick = $state([]);
+  // upload after "Firmware freigeben": progress 0..1, null when none runs
+  let relUp = $state(null);
   const pickNames = $derived(relPick.map((f) => f.name).join(', '));
   let fw = $state(null);
   let err = $state(null);
@@ -79,17 +81,19 @@
     const pick = relPick;
     const bad = checkFiles(pick, [], relfiles);
     if (bad) { relError = bad; throw new Error(bad); }
+    let r;
     try {
-      const r = await api.post(`/projects/${projectId}/firmware/releases`, { version: all.version, commit: all.commit || null, note: all.note || null, hardware });
-      toast(t('firmware.released', { tag: r.tag }));
-      await load();
-      // the release exists: a failed upload leaves it as it is (attach again in the list)
-      if (pick.length) {
-        try { await uploadFiles(projectId, 'fw', r.id, pick); toast(t('relfiles.uploaded', { n: pick.length })); }
-        catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
-      }
-      onfiles();
+      r = await api.post(`/projects/${projectId}/firmware/releases`, { version: all.version, commit: all.commit || null, note: all.note || null, hardware });
     } catch (e) { relError = e.message; throw e; }
+    // the release exists from here on: nothing below may let "save" release it a second time
+    toast(t('firmware.released', { tag: r.tag }));
+    if (pick.length) {
+      relUp = 0;
+      try { await uploadFiles(projectId, 'fw', r.id, pick, { onProgress: (p) => (relUp = p) }); toast(t('relfiles.uploaded', { n: pick.length })); }
+      catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
+      finally { relUp = null; }
+    }
+    try { await load(); onfiles(); } catch (e) { fail(e); }
   }
 </script>
 
@@ -142,13 +146,13 @@
   {/if}
 {/if}
 
-<FormDialog bind:open={relOpen} title={t('firmware.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('firmware.release')} error={relError} extra={relfiles?.writable ? pickFiles : null} />
+<FormDialog bind:open={relOpen} title={t('firmware.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('firmware.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
 
 {#snippet pickFiles()}
   <label class="pickfiles">
     {t('relfiles.at_release')}
     <input type="file" multiple onchange={(e) => (relPick = [...(e.currentTarget.files ?? [])])} />
-    <small class="muted">{pickNames || t('relfiles.at_release_hint')}</small>
+    <small class="muted">{relUp !== null ? t('relfiles.uploading', { p: Math.round(relUp * 100) }) : pickNames || t('relfiles.at_release_hint')}</small>
   </label>
 {/snippet}
 

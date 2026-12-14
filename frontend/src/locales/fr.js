@@ -1397,6 +1397,7 @@ export default {
   'relfiles.total_too_big': "Trop de données pour une publication (au plus {max} au total)",
   'relfiles.too_many': "Au plus {n} fichiers par publication",
   'relfiles.duplicate': "« {name} » est déjà joint à cette publication – les fichiers ne sont jamais remplacés",
+  'relfiles.uploading': "envoi en cours … {p} %",
   'settings.build_time': "Compilé",
   'settings.build_dirty': "modifications non validées",
   'assign.title': "Attribuer un composant",
