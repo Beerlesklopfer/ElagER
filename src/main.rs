@@ -9,6 +9,7 @@ mod api;
 mod auth;
 mod buildinfo;
 mod cliapi;
+mod clihelp;
 mod config;
 mod daemon;
 mod dav;
@@ -18,6 +19,7 @@ mod files;
 mod githttp;
 mod gitpaths;
 mod gitrepo;
+mod helptexts;
 mod httpc;
 mod instance;
 mod kicadapp;
@@ -41,7 +43,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElageR – Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)")]
+#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElageR – electronics inventory, drop-in compatible with EleLa, with AI interface (MCP)")]
+// The help shown comes from helptexts (five languages, see clihelp); the doc
+// comments below are the English source of those texts.
 struct Cli {
     /// ElageR's own settings file (default: ElageR.ini next to the program if present,
     /// else ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR).
@@ -52,7 +56,7 @@ struct Cli {
     #[arg(long, global = true, env = "ELAGER_INI")]
     ini: Option<PathBuf>,
     /// Database URL, overrides EleLa.ini (sqlite://…, postgres://…, mysql://…).
-    #[arg(long, global = true, env = "ELAGER_DB_URL")]
+    #[arg(long, global = true, env = "ELAGER_DB_URL", hide_env_values = true)]
     db: Option<String>,
     /// Open the database read-only.
     #[arg(long, global = true)]
@@ -111,7 +115,7 @@ struct Cli {
     #[arg(long, global = true, env = "ELAGER_USER")]
     user: Option<String>,
     /// Bearer token required for /api and /mcp (serve; recommended when binding to the network).
-    #[arg(long, global = true, env = "ELAGER_TOKEN")]
+    #[arg(long, global = true, env = "ELAGER_TOKEN", hide_env_values = true)]
     token: Option<String>,
     /// TLS certificate chain (PEM): serve HTTPS/WSS instead of HTTP (serve; with --tls-key).
     #[arg(long, global = true, env = "ELAGER_TLS_CERT", value_name = "PEM")]
@@ -247,7 +251,8 @@ async fn shutdown_signal() {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    // help in the system language (clihelp)
+    let cli: Cli = clihelp::parse(helptexts::TEXTS);
     // Secrets read from the environment must not reach child processes
     // (browser, KiCad, SolidCraft …); our own children get them explicitly.
     // Removed before the runtime starts: no other thread may read the
@@ -991,6 +996,53 @@ pub(crate) async fn new_db(path: &std::path::Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::db::RowExt;
+
+    /// Every help text in all five languages, rendered within 80 columns.
+    #[test]
+    fn help_languages() {
+        use crate::clihelp::{self, Lang};
+        let cmd = <super::Cli as clap::CommandFactory>::command();
+        let problems = clihelp::check_table(&cmd, crate::helptexts::TEXTS);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let problems = clihelp::check_rendered(&cmd, crate::helptexts::TEXTS);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let root = |lang| clihelp::render_all(&cmd, crate::helptexts::TEXTS, lang).remove(0).1;
+        assert!(root(Lang::En).starts_with("ElageR – electronics inventory"));
+        assert!(root(Lang::De).starts_with("ElageR – Elektronik-Lagerverwaltung"));
+        assert!(root(Lang::Fr).starts_with("ElageR – gestion de stock"));
+        assert!(root(Lang::Es).starts_with("ElageR – inventario de electrónica"));
+        assert!(root(Lang::Pt).starts_with("ElageR – inventário de eletrónica"));
+        let es = root(Lang::Es);
+        assert!(es.contains("Uso: elager [OPTIONS] [COMANDO]"), "{es}");
+        assert!(es.contains("--bind <DIRECCIÓN:PUERTO>"), "{es}");
+        // the variable's name only, never its value
+        assert!(es.contains("[entorno: ELAGER_TOKEN]"), "{es}");
+        // never a variable's value in the help
+        std::env::set_var("ELAGER_TOKEN", "geheim-123");
+        let all = clihelp::render_all(&cmd, crate::helptexts::TEXTS, Lang::En);
+        let raw = <super::Cli as clap::CommandFactory>::command().render_help().to_string();
+        std::env::remove_var("ELAGER_TOKEN");
+        assert!(all.iter().all(|(_, h)| !h.contains("geheim-123")) && !raw.contains("geheim-123"));
+        // the real path: --help ends in DisplayHelp with the localized text,
+        // a wrong call in clap's usage error (exit code 2)
+        let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
+            .try_get_matches_from(["elager", "--help"])
+            .unwrap_err();
+        assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(e.exit_code(), 0);
+        assert!(e.to_string().starts_with("ElageR – Elektronik-Lagerverwaltung") && e.to_string().contains("Aufruf: elager"), "{e}");
+        let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
+            .try_get_matches_from(["elager", "--gibtsnicht"])
+            .unwrap_err();
+        assert_eq!(e.exit_code(), 2);
+        // the localized command parses like the derived one
+        let m = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
+            .try_get_matches_from(["elager", "user", "add", "anna", "--role", "lager", "--readonly"])
+            .unwrap();
+        let c = <super::Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap();
+        assert!(c.readonly);
+        assert!(matches!(c.cmd, Some(super::Cmd::User { cmd: super::UserCmd::Add { ref name, role: Some(ref r) } }) if name == "anna" && r == "lager"));
+    }
 
     /// Behind a reverse proxy a loopback address no longer means "local".
     #[test]

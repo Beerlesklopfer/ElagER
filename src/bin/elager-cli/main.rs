@@ -15,13 +15,15 @@
 //!
 //! It has no database and reads no database configuration: everything goes
 //! through the server's HTTP API (git over its smart-HTTP endpoints). Modules
-//! shared with the server (`httpc`, `linkhelper`, `kicadprog`, `gitpaths`,
+//! shared with the server (`httpc`, `linkhelper`, `kicadprog`, `gitpaths`, `clihelp`,
 //! `prompt`, `buildinfo`) are included from `src/` as files; none of them
 //! touches the database.
 
 #[allow(dead_code)]
 #[path = "../../buildinfo.rs"]
 mod buildinfo;
+#[path = "../../clihelp.rs"]
+mod clihelp;
 #[allow(dead_code)]
 #[path = "../../gitpaths.rs"]
 mod gitpaths;
@@ -46,6 +48,7 @@ mod commands;
 mod daemon;
 mod desktop;
 mod gitc;
+mod helptexts;
 mod ipc;
 mod kicadsetup;
 mod libsync;
@@ -69,6 +72,8 @@ use clap::{Parser, Subcommand};
     after_help = "Rückgabewerte: 0 in Ordnung, 1 Fehler, 2 Aufruf falsch, 3 nicht angemeldet oder Sitzung abgelaufen, \
                   4 keine Berechtigung, 5 Server nicht erreichbar, 6 Daemon läuft bereits"
 )]
+// The help shown comes from helptexts (five languages, see clihelp); the doc
+// comments below are the German source of those texts.
 pub struct Cli {
     /// Adresse des ElageR-Servers (z. B. https://elager.example); sonst die der Anmeldung
     /// oder [Server] Url der elager-cli.ini.
@@ -98,12 +103,12 @@ pub enum Cmd {
     /// Projekt, holt es per Git und lädt es nach KiCad wieder hoch; mit readonly=1
     /// (oder --read-only) nur lesend, ohne Sperre.
     OpenUrl {
+        /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…&project=12
+        url: String,
         /// Nur lesen: eigene Kopie ohne Sperre, wird nach KiCad gelöscht, nie hochgeladen
         /// (auch für ein Projekt, das jemand anderes gerade bearbeitet).
         #[arg(long)]
         read_only: bool,
-        /// Der Link, z. B. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…&project=12
-        url: String,
     },
     /// Die eigenen KiCad-Bibliotheken (Git-Klon, vom Daemon nach dem Speichern abgeglichen).
     Library {
@@ -245,7 +250,8 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    // help in the system language (clihelp)
+    let cli: Cli = clihelp::parse(helptexts::TEXTS);
     // Windows: started without the launcher (elager-cli-launch.exe) from the Run
     // key or by the browser, the daemon and the link helper get a console window
     // of their own – leave it at once (the daemon logs to daemon.log in its
@@ -330,6 +336,53 @@ mod tests {
         fn command_for_tests() -> clap::Command {
             <Cli as clap::CommandFactory>::command()
         }
+    }
+
+    /// Every help text in all five languages, rendered within 80 columns.
+    #[test]
+    fn help_languages() {
+        let cmd = Cli::command_for_tests();
+        let problems = clihelp::check_table(&cmd, helptexts::TEXTS);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let problems = clihelp::check_rendered(&cmd, helptexts::TEXTS);
+        assert!(problems.is_empty(), "{problems:#?}");
+        let root = |lang| clihelp::render_all(&cmd, helptexts::TEXTS, lang).remove(0).1;
+        assert!(root(clihelp::Lang::En).starts_with("ElageR workstation client:"));
+        assert!(root(clihelp::Lang::De).starts_with("ElageR-Arbeitsplatz:"));
+        assert!(root(clihelp::Lang::Fr).starts_with("Poste de travail ElageR\u{a0}: connexion"));
+        assert!(root(clihelp::Lang::Es).starts_with("Puesto de trabajo ElageR:"));
+        assert!(root(clihelp::Lang::Pt).starts_with("Posto de trabalho ElageR:"));
+        let de = root(clihelp::Lang::De);
+        assert!(de.contains("Aufruf: elager-cli [OPTIONS] <BEFEHL>"), "{de}");
+        assert!(de.contains("Befehle:\n") && de.contains("Optionen:\n"), "{de}");
+        assert!(de.contains("[Umgebung: ELAGER_SERVER]"), "{de}");
+        assert!(de.contains("Rückgabewerte: 0 in Ordnung"), "{de}");
+        let all = clihelp::render_all(&cmd, helptexts::TEXTS, clihelp::Lang::Fr);
+        let autostart = &all.iter().find(|(p, _)| p == "autostart").unwrap().1;
+        assert!(autostart.contains("[valeurs possibles\u{a0}: on, off, status] [par défaut\u{a0}: status]"), "{autostart}");
+        assert!(autostart.contains("Utilisation\u{a0}: elager-cli autostart"), "{autostart}");
+        assert!(autostart.contains("Arguments\u{a0}:\n  [ACTION]"), "{autostart}");
+        // `help help` localized as well
+        let help = &all.iter().find(|(p, _)| p == "help").unwrap().1;
+        assert!(help.contains("Utilisation\u{a0}: elager-cli help [COMMANDE]") && help.contains("Commandes\u{a0}:\n"), "{help}");
+        // the real path: --help ends in DisplayHelp with the localized text,
+        // a wrong call in clap's usage error (exit code 2)
+        let e = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Es)
+            .try_get_matches_from(["elager-cli", "library", "--help"])
+            .unwrap_err();
+        assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(e.exit_code(), 0);
+        assert!(e.to_string().contains("Las bibliotecas KiCad propias") && e.to_string().contains("Uso: elager-cli library"), "{e}");
+        let e = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Es)
+            .try_get_matches_from(["elager-cli", "gibtsnicht"])
+            .unwrap_err();
+        assert_eq!(e.exit_code(), 2);
+        // the localized command parses like the derived one
+        let m = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Pt)
+            .try_get_matches_from(["elager-cli", "open-url", "--read-only", "elager://kicad?url=x"])
+            .unwrap();
+        let c = <Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap();
+        assert!(matches!(c.cmd, Cmd::OpenUrl { read_only: true, ref url } if url == "elager://kicad?url=x"));
     }
 
     #[test]
