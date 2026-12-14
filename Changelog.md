@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **Kategorien zeigen ihre Bauteile** (`feat/kategorie-bauteilliste`): Die Detailansicht einer Kategorie listet jetzt die zugehörigen Bauteile einschließlich Unterkategorien (Name, Kategorie, Varianten, Bestand; Klick öffnet das Bauteil), statt nur die Anzahl und einen Knopf „Bauteile anzeigen“. Bis 500 Einträge, darüber Hinweis auf die vollständige Liste.
+
 ### 2026-12-14 – Datenblätter für KIs lesbar: `read_datasheet` (PR `feat/datenblatt-text`)
 
 - **„LLMs sollten die Datenblätter lesen können!“** Neues MCP-Werkzeug `read_datasheet` (nur lesend, auch im KI-Chat): liefert den Text eines in der Datenbank gespeicherten Datenblatts (`elager_datenblatt`, id aus `list_datasheets`/`get_part`) seitenweise mit Seitennummern – ohne Browser-Login und ohne Download. Bisher scheiterte eine KI am PDF: der REST-Download braucht eine Anmeldung, `read_file` lehnt PDFs ab.
