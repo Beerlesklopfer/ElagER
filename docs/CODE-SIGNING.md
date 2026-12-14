@@ -21,7 +21,7 @@ Nach jeder Anfrage prüft der Workflow mit `Get-AuthenticodeSignature`, dass jed
 - **Der Deinstaller** (`unins000.exe`), den Inno Setup in das Setup einbettet. Inno Setup signiert ihn nur über die Direktive `SignTool` (Signieren während des Übersetzens) oder über `SignedUninstaller` mit einer vorher signierten Kopie (`SignedUninstallerDir`, die Kopie entsteht beim ersten Übersetzen und muss dann extern signiert werden). Beides setzt ein Signierwerkzeug voraus, das ISCC selbst aufruft; die SignPath-Action signiert dagegen nur hochgeladene GitHub-Artefakte (nur so prüft SignPath die Herkunft). Ein dreistufiger Ablauf (ISCC → Deinstaller-Kopie über SignPath signieren → ISCC erneut) wäre denkbar, ist aber nicht umgesetzt und nicht erprobt (ungeklärt: ob SignPath die `.e32`-Kopie als PE-Datei annimmt). Folge: Beim Deinstallieren kann Windows „Unbekannter Herausgeber“ zeigen; Defender-Fehlalarme betrafen bisher das Setup selbst.
 - macOS (`ElageR-Link.app`) und die Linux-Pakete; die Linux-Paketquellen signiert weiterhin `pages.yml` mit GPG.
 
-Ohne das Secret `SIGNPATH_API_TOKEN` baut der Workflow wie bisher, nur unsigniert, und meldet `::warning::Windows-Dateien unsigniert …`. Ist das Secret gesetzt, fehlt aber eine der Variablen unten, bricht der Job ab, statt still unsigniert zu veröffentlichen.
+Ohne das Secret `SIGNPATH_API_TOKEN` baut der Workflow wie bisher, nur unsigniert, und meldet `::warning::Windows-Dateien unsigniert …`. Ist das Secret gesetzt, fehlt aber eine der Variablen unten, bricht ein Tag-Build ab, statt still unsigniert zu veröffentlichen; main-Builds prüfen die Variablen nicht und bleiben mit Warnung unsigniert. Tag-Builds bauen außerdem mit `ELAGER_REQUIRE_WINRES=1`: Fehlen die Windows-Versionsangaben (`ProductName` „ElageR“, von `build.rs` über `winresource` eingebunden), bricht der Bau ab statt nur zu warnen – SignPath verlangt sie. Lokale Builds warnen weiterhin nur.
 
 ## Bei der SignPath Foundation bewerben
 
@@ -30,10 +30,10 @@ Antrag: <https://signpath.org/apply>, Bedingungen: <https://signpath.org/terms>.
 - **OSI-Lizenz ohne kommerzielle Doppellizenz:** AGPL-3.0-only (erfüllt).
 - **Öffentliches Repository, eigener Code:** Signiert wird nur, was das Team selbst pflegt; Bibliotheken anderer werden mitgeliefert, aber nicht eigens signiert.
 - **Builds durch CI, nachvollziehbar aus dem Quelltext:** Der Release-Workflow baut auf GitHub-gehosteten Runnern (`ubuntu-latest`, `windows-latest`) im Original-Repository `Beerlesklopfer/ElageR`. SignPath prüft das: Alle Jobs bis zur Signieranfrage müssen auf GitHub-gehosteten Runnern laufen; Builds aus Forks oder auf eigenen Runnern werden nicht signiert. Die Herkunftsdaten liefert GitHub, nicht das Build-Skript.
-- **Freigabe von Hand:** Jede Signieranfrage gibt ein Approver bei SignPath frei. Der Job wartet darauf höchstens `SIGNPATH_WAIT_SECONDS` (Standard 3600 s) je Anfrage, insgesamt höchstens 180 Minuten. Ein Release braucht zwei Freigaben (Programme, dann Setups).
+- **Freigabe von Hand:** Jede Signieranfrage gibt ein Approver bei SignPath frei. Der Job wartet darauf höchstens `SIGNPATH_WAIT_SECONDS` (Standard 3600 s) je Anfrage; größere Werte kürzt der Workflow mit Warnung auf 4500 s, damit zwei Wartezeiten und der Bau in die 180 Minuten des Jobs passen. Ein Release braucht zwei Freigaben (Programme, dann Setups). Solange ein Tag-Lauf auf Freigaben wartet, blockiert er die Concurrency-Gruppe `release` (`cancel-in-progress: false`): GitHub hält dahinter nur einen wartenden Lauf; kommt ein weiterer dazu (etwa ein zweiter main-Push), wird der ältere wartende Lauf abgebrochen.
 - **Produktname und Version:** Die Metadaten müssen den Projektnamen tragen. Die Programme haben `ProductName` „ElageR“ (`build.rs`); die Setups tragen ihren `AppName` („ElageR“ bzw. „elager-cli“). Verlangt SignPath für das Setup von `elager-cli` den Projektnamen, `VersionInfoProductName=ElageR` in `packaging/windows/elager-cli.iss` setzen.
 - **Zwei-Faktor-Anmeldung** für alle Beteiligten bei GitHub und SignPath.
-- **Seite „Code signing policy“**, verlinkt von der Startseite und den Download-Seiten (README und Download-Seite der Website `site/`). Entwurf siehe unten; die Website verlinkt sie noch nicht.
+- **Seite „Code signing policy“**, verlinkt von der Startseite und den Download-Seiten (README und Download-Seite der Website `site/`). Entwurf siehe unten. Bis zur Aufnahme heißt der Link in der README „Code-Signatur“, die Website verlinkt noch nicht; nach der Aufnahme wird der Link in README und Website zu „Code signing policy“.
 - Re-Runs: SignPath kann für GitHub die Regel `disallow_reruns` setzen; dann wird ein neu gestarteter fehlgeschlagener Release-Lauf nicht signiert – stattdessen einen neuen Tag-Build anstoßen (Tag nur nach Absprache).
 
 ### Entwurf: Code signing policy
@@ -68,7 +68,7 @@ Nach der Aufnahme legt SignPath (bzw. der Projektinhaber im SignPath-Portal) ein
 | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | Slug der Signierrichtlinie (z. B. `release-signing`) |
 | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_EXES` | Slug der Konfiguration aus `exes.xml` |
 | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS` | Slug der Konfiguration aus `installers.xml` |
-| Variable (optional) | `SIGNPATH_WAIT_SECONDS` | Wartezeit je Anfrage auf Freigabe, Standard `3600` |
+| Variable (optional) | `SIGNPATH_WAIT_SECONDS` | Wartezeit je Anfrage auf Freigabe, Standard `3600`, höchstens `4500` |
 
 Rechte des Workflows bleiben knapp: global `contents: read`, der Job `windows` zusätzlich `actions: read` (der SignPath-Connector liest damit den Job und lädt das Artefakt mit dem Workflow-Token); nur `publish` darf schreiben. Die Action ist auf einen Commit festgelegt (`signpath/github-action-submit-signing-request` v3.2).
 
