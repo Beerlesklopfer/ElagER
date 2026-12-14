@@ -8,7 +8,6 @@
 use crate::clihelp::Entry;
 
 const FILE: [&str; 5] = ["FILE", "DATEI", "FICHIER", "ARCHIVO", "FICHEIRO"];
-const DIR: [&str; 5] = ["DIR", "VERZEICHNIS", "RÉPERTOIRE", "DIRECTORIO", "DIRETÓRIO"];
 const FOLDER: [&str; 5] = ["DIR", "ORDNER", "DOSSIER", "CARPETA", "PASTA"];
 const NAME: [&str; 5] = ["NAME", "NAME", "NOM", "NOMBRE", "NOME"];
 const URL: [&str; 5] = ["URL"; 5];
@@ -70,7 +69,7 @@ pub const TEXTS: &[Entry] = &[
             "Abrir a base de dados só para leitura",
         ],
     ),
-    ("/doc_root#value", DIR),
+    ("/doc_root#value", FOLDER),
     (
         "/doc_root",
         [

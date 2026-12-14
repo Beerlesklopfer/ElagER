@@ -359,9 +359,24 @@ mod tests {
         assert!(de.contains("Rückgabewerte: 0 in Ordnung"), "{de}");
         let all = clihelp::render_all(&cmd, helptexts::TEXTS, clihelp::Lang::Fr);
         let autostart = &all.iter().find(|(p, _)| p == "autostart").unwrap().1;
-        assert!(autostart.contains("[valeurs possibles : on, off, status]") || autostart.contains("[valeurs possibles: on, off, status]"), "{autostart}");
-        assert!(autostart.contains("[par défaut: status]"), "{autostart}");
-        assert!(autostart.contains("Arguments:\n  [ACTION]"), "{autostart}");
+        assert!(autostart.contains("[valeurs possibles\u{a0}: on, off, status] [par défaut\u{a0}: status]"), "{autostart}");
+        assert!(autostart.contains("Utilisation\u{a0}: elager-cli autostart"), "{autostart}");
+        assert!(autostart.contains("Arguments\u{a0}:\n  [ACTION]"), "{autostart}");
+        // `help help` localized as well
+        let help = &all.iter().find(|(p, _)| p == "help").unwrap().1;
+        assert!(help.contains("Utilisation\u{a0}: elager-cli help [COMMANDE]") && help.contains("Commandes\u{a0}:\n"), "{help}");
+        // the real path: --help ends in DisplayHelp with the localized text,
+        // a wrong call in clap's usage error (exit code 2)
+        let e = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Es)
+            .try_get_matches_from(["elager-cli", "library", "--help"])
+            .unwrap_err();
+        assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(e.exit_code(), 0);
+        assert!(e.to_string().contains("Las bibliotecas KiCad propias") && e.to_string().contains("Uso: elager-cli library"), "{e}");
+        let e = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Es)
+            .try_get_matches_from(["elager-cli", "gibtsnicht"])
+            .unwrap_err();
+        assert_eq!(e.exit_code(), 2);
         // the localized command parses like the derived one
         let m = clihelp::localize(Cli::command_for_tests(), helptexts::TEXTS, clihelp::Lang::Pt)
             .try_get_matches_from(["elager-cli", "open-url", "--read-only", "elager://kicad?url=x"])

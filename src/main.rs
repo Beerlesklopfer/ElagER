@@ -56,7 +56,7 @@ struct Cli {
     #[arg(long, global = true, env = "ELAGER_INI")]
     ini: Option<PathBuf>,
     /// Database URL, overrides EleLa.ini (sqlite://…, postgres://…, mysql://…).
-    #[arg(long, global = true, env = "ELAGER_DB_URL")]
+    #[arg(long, global = true, env = "ELAGER_DB_URL", hide_env_values = true)]
     db: Option<String>,
     /// Open the database read-only.
     #[arg(long, global = true)]
@@ -115,7 +115,7 @@ struct Cli {
     #[arg(long, global = true, env = "ELAGER_USER")]
     user: Option<String>,
     /// Bearer token required for /api and /mcp (serve; recommended when binding to the network).
-    #[arg(long, global = true, env = "ELAGER_TOKEN")]
+    #[arg(long, global = true, env = "ELAGER_TOKEN", hide_env_values = true)]
     token: Option<String>,
     /// TLS certificate chain (PEM): serve HTTPS/WSS instead of HTTP (serve; with --tls-key).
     #[arg(long, global = true, env = "ELAGER_TLS_CERT", value_name = "PEM")]
@@ -1017,6 +1017,24 @@ mod tests {
         assert!(es.contains("--bind <DIRECCIÓN:PUERTO>"), "{es}");
         // the variable's name only, never its value
         assert!(es.contains("[entorno: ELAGER_TOKEN]"), "{es}");
+        // never a variable's value in the help
+        std::env::set_var("ELAGER_TOKEN", "geheim-123");
+        let all = clihelp::render_all(&cmd, crate::helptexts::TEXTS, Lang::En);
+        let raw = <super::Cli as clap::CommandFactory>::command().render_help().to_string();
+        std::env::remove_var("ELAGER_TOKEN");
+        assert!(all.iter().all(|(_, h)| !h.contains("geheim-123")) && !raw.contains("geheim-123"));
+        // the real path: --help ends in DisplayHelp with the localized text,
+        // a wrong call in clap's usage error (exit code 2)
+        let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
+            .try_get_matches_from(["elager", "--help"])
+            .unwrap_err();
+        assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(e.exit_code(), 0);
+        assert!(e.to_string().starts_with("ElageR – Elektronik-Lagerverwaltung") && e.to_string().contains("Aufruf: elager"), "{e}");
+        let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
+            .try_get_matches_from(["elager", "--gibtsnicht"])
+            .unwrap_err();
+        assert_eq!(e.exit_code(), 2);
         // the localized command parses like the derived one
         let m = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
             .try_get_matches_from(["elager", "user", "add", "anna", "--role", "lager", "--readonly"])

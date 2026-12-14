@@ -3,15 +3,16 @@
 
 //! `--help` in the system language, shared by `elager` and `elager-cli`.
 //!
-//! Parsing stays with clap derive. Only when parsing ends in help or version
-//! is the command built a second time, here, with every text taken from the
+//! Parsing stays with clap derive. Only when parsing ends in help is the
+//! command built a second time, here, with every text taken from the
 //! binary's text table (one entry per stable id, five languages) and clap's
 //! own headings and notes replaced; a normal run never pays for it.
 //!
 //! Language: the first non-empty of `LC_ALL`, `LC_MESSAGES`, `LANG` (POSIX
 //! order; `C`/`POSIX` and unknown languages mean English). Without any of
 //! them: Windows asks for the user's UI language, macOS reads
-//! `defaults read -g AppleLanguages` (then `AppleLocale`), elsewhere English.
+//! `defaults read -g AppleLanguages` (then `AppleLocale`; at most a second
+//! each, else English), elsewhere English. GNU's `LANGUAGE` is not read.
 //!
 //! Ids of a text table:
 //! - `""` the program's about, `"db uninstall"` the about of a subcommand
@@ -82,23 +83,45 @@ fn platform_lang() -> Option<Lang> {
 
 #[cfg(target_os = "macos")]
 fn platform_lang() -> Option<Lang> {
-    use std::process::{Command, Stdio};
     for key in ["AppleLanguages", "AppleLocale"] {
-        let Ok(out) = Command::new("/usr/bin/defaults")
-            .args(["read", "-g", key])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        else {
-            return None;
-        };
-        if out.status.success() {
-            if let Some(first) = first_apple_language(&String::from_utf8_lossy(&out.stdout)) {
+        if let Some(out) = defaults_read(key) {
+            if let Some(first) = first_apple_language(&out) {
                 return Some(lang_of_locale(first));
             }
         }
     }
     None
+}
+
+/// `defaults read -g <key>`, given at most a second (a hanging `defaults`
+/// must not hold up `--help`; it is killed and the help comes in English).
+#[cfg(target_os = "macos")]
+fn defaults_read(key: &str) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new("/usr/bin/defaults")
+        .args(["read", "-g", key])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    status.success().then_some(out)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -172,9 +195,10 @@ const BUILTINS: [Builtins; 5] = [
     },
     Builtins {
         usage: "Utilisation",
-        commands: "Commandes",
-        arguments: "Arguments",
-        options: "Options",
+        // clap adds the colon to a heading: French's no-break space is part of it
+        commands: "Commandes\u{a0}",
+        arguments: "Arguments\u{a0}",
+        options: "Options\u{a0}",
         command: "COMMANDE",
         help: "Afficher l'aide",
         version: "Afficher la version",
@@ -214,6 +238,15 @@ const BUILTINS: [Builtins; 5] = [
     },
 ];
 
+/// What goes between a word and its colon: French has a no-break space.
+fn sep(lang: Lang) -> &'static str {
+    if lang == Lang::Fr {
+        "\u{a0}"
+    } else {
+        ""
+    }
+}
+
 fn lookup(texts: &[Entry], id: &str, lang: Lang) -> Option<&'static str> {
     texts.iter().find(|(k, _)| *k == id).map(|(_, t)| t[lang as usize])
 }
@@ -251,19 +284,20 @@ fn is_builtin(a: &Arg) -> bool {
     matches!(a.get_id().as_str(), "help" | "version")
 }
 
-/// Parses the command line like `T::parse()`; help and version come in the
-/// system language with the texts of `texts`.
+/// Parses the command line like `T::parse()`; the help comes in the system
+/// language with the texts of `texts`.
 pub fn parse<T: clap::Parser>(texts: &[Entry]) -> T {
     use clap::error::ErrorKind;
     match T::try_parse() {
         Ok(t) => t,
-        Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand | ErrorKind::DisplayVersion) => {
-            // the same again, localized: prints help or version and exits
+        Err(e) if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand) => {
+            // the same again, localized: prints the help and exits
             let mut cmd = localize(T::command(), texts, detect());
             let m = cmd.get_matches_mut();
             T::from_arg_matches(&m).unwrap_or_else(|e| e.format(&mut cmd).exit())
         }
-        // clap's error messages are English only: keep them whole
+        // the version needs no language; clap's error messages are English
+        // only: keep them whole
         Err(e) => e.exit(),
     }
 }
@@ -273,24 +307,33 @@ pub fn parse<T: clap::Parser>(texts: &[Entry]) -> T {
 /// keep what clap derive gave them.
 pub fn localize(mut cmd: Command, texts: &[Entry], lang: Lang) -> Command {
     cmd.build();
-    let template = {
-        let s = cmd.get_styles().get_usage();
-        format!(
-            "{{before-help}}{{about-with-newline}}\n{}{}:{} {{usage}}\n\n{{all-args}}{{after-help}}",
-            s.render(),
-            BUILTINS[lang as usize].usage,
-            s.render_reset()
-        )
+    let s = cmd.get_styles().get_usage();
+    let usage = format!("{}{}{}:{}", s.render(), BUILTINS[lang as usize].usage, sep(lang), s.render_reset());
+    let t = Templates {
+        full: format!("{{before-help}}{{about-with-newline}}\n{usage} {{usage}}\n\n{{all-args}}{{after-help}}"),
+        bare: format!("{{before-help}}{{about-with-newline}}\n{usage} {{usage}}{{after-help}}"),
     };
-    apply(cmd, "", texts, lang, &template)
+    apply(cmd, "", texts, lang, &t)
 }
 
-fn apply(cmd: Command, path: &str, texts: &[Entry], lang: Lang, template: &str) -> Command {
+/// clap's help templates with the usage heading translated: `bare` for a
+/// command with nothing to list (clap's own choice then).
+struct Templates {
+    full: String,
+    bare: String,
+}
+
+/// Template and clap's headings of one command.
+fn frame(cmd: Command, lang: Lang, t: &Templates) -> Command {
     let b = &BUILTINS[lang as usize];
-    let mut cmd = cmd
-        .help_template(template.to_owned())
+    let lists = cmd.get_arguments().any(|a| !a.is_hide_set()) || cmd.has_subcommands();
+    cmd.help_template(if lists { t.full.clone() } else { t.bare.clone() })
         .subcommand_help_heading(b.commands)
-        .subcommand_value_name(b.command);
+        .subcommand_value_name(b.command)
+}
+
+fn apply(cmd: Command, path: &str, texts: &[Entry], lang: Lang, t: &Templates) -> Command {
+    let mut cmd = frame(cmd, lang, t);
     if let Some(t) = text(texts, path, lang) {
         cmd = cmd.about(t).long_about(None);
     }
@@ -300,10 +343,10 @@ fn apply(cmd: Command, path: &str, texts: &[Entry], lang: Lang, template: &str) 
     cmd = cmd.mut_args(|a| localize_arg(a, path, texts, lang));
     cmd.mut_subcommands(|sc| {
         if sc.get_name() == "help" {
-            help_subcommand(sc, path, texts, lang)
+            help_subcommand(sc, path, texts, lang, t)
         } else {
             let p = child_path(path, sc.get_name());
-            apply(sc, &p, texts, lang, template)
+            apply(sc, &p, texts, lang, t)
         }
     })
 }
@@ -320,42 +363,49 @@ fn localize_arg(mut a: Arg, path: &str, texts: &[Entry], lang: Lang) -> Arg {
     if let Some(v) = lookup(texts, &format!("{key}#value"), lang) {
         a = a.value_name(v);
     }
-    if let Some(mut help) = text(texts, &key, lang) {
+    // the variable's name only: clap would also print its value (a token,
+    // say); always hidden, a text from the table or not
+    let env = a.get_env().filter(|_| !a.is_hide_env_set()).map(|e| e.to_string_lossy().into_owned());
+    a = a.hide_env(true);
+    let c = format!("{}:", sep(lang));
+    let help = text(texts, &key, lang).or_else(|| env.as_ref().map(|_| a.get_help().map(ToString::to_string).unwrap_or_default()));
+    if let Some(mut help) = help {
         // clap's bracketed notes after the help, translated
         if a.get_action().takes_values() {
             let pv: Vec<String> =
                 a.get_possible_values().iter().filter(|p| !p.is_hide_set()).map(PossibleValue::get_name).map(str::to_owned).collect();
             if !pv.is_empty() && !a.is_hide_possible_values_set() {
-                help.push_str(&format!(" [{}: {}]", b.possible, pv.join(", ")));
+                help.push_str(&format!(" [{}{c} {}]", b.possible, pv.join(", ")));
                 a = a.hide_possible_values(true);
             }
             let dv: Vec<String> = a.get_default_values().iter().map(|v| v.to_string_lossy().into_owned()).collect();
             if !dv.is_empty() && !a.is_hide_default_value_set() {
-                help.push_str(&format!(" [{}: {}]", b.default, dv.join(", ")));
+                help.push_str(&format!(" [{}{c} {}]", b.default, dv.join(", ")));
                 a = a.hide_default_value(true);
             }
         }
-        // the variable's name only: clap would also print its value (a token, say)
-        if let Some(env) = a.get_env().map(|e| e.to_string_lossy().into_owned()) {
-            if !a.is_hide_env_set() {
-                help.push_str(&format!(" [{}: {env}]", b.env));
-                a = a.hide_env(true);
-            }
+        if let Some(env) = env {
+            help.push_str(&format!(" [{}{c} {env}]", b.env));
         }
-        a = a.help(help).long_help(None);
+        a = a.help(help.trim_start().to_owned()).long_help(None);
     }
     a.help_heading(heading)
 }
 
 /// The help subcommand mirrors the tree of subcommands (for `help <cmd>`).
-fn help_subcommand(sc: Command, path: &str, texts: &[Entry], lang: Lang) -> Command {
+fn help_subcommand(sc: Command, path: &str, texts: &[Entry], lang: Lang, t: &Templates) -> Command {
     let b = &BUILTINS[lang as usize];
-    sc.about(b.help_cmd)
-        .mut_args(|a| if a.get_id() == "subcommand" { a.help(b.help_cmd_arg).value_name(b.command) } else { a })
-        .mut_subcommands(|c| mirror(c, path, texts, lang))
+    frame(sc, lang, t)
+        .about(b.help_cmd)
+        .mut_args(|a| {
+            let h = if a.is_positional() { b.arguments } else { b.options };
+            if a.get_id() == "subcommand" { a.help(b.help_cmd_arg).value_name(b.command).help_heading(h) } else { a.help_heading(h) }
+        })
+        .mut_subcommands(|c| mirror(c, path, texts, lang, t))
 }
 
-fn mirror(c: Command, parent: &str, texts: &[Entry], lang: Lang) -> Command {
+fn mirror(c: Command, parent: &str, texts: &[Entry], lang: Lang, t: &Templates) -> Command {
+    let c = frame(c, lang, t);
     if c.get_name() == "help" {
         return c.about(BUILTINS[lang as usize].help_cmd);
     }
@@ -364,7 +414,7 @@ fn mirror(c: Command, parent: &str, texts: &[Entry], lang: Lang) -> Command {
         Some(t) => c.about(t),
         None => c,
     };
-    c.mut_subcommands(|g| mirror(g, &p, texts, lang))
+    c.mut_subcommands(|g| mirror(g, &p, texts, lang, t))
 }
 
 /// All ids `cmd` needs in a text table (for the tests of each binary).
@@ -444,8 +494,14 @@ pub fn render_all(cmd: &Command, texts: &[Entry], lang: Lang) -> Vec<(String, St
     fn walk(cmd: &Command, path: &str, out: &mut Vec<(String, String)>) {
         let mut c = cmd.clone().term_width(80);
         out.push((path.to_owned(), c.render_help().to_string()));
-        for sc in cmd.get_subcommands().filter(|sc| sc.get_name() != "help") {
-            walk(sc, &child_path(path, sc.get_name()), out);
+        for sc in cmd.get_subcommands() {
+            if sc.get_name() == "help" {
+                // `help help`; its mirrored subtree is never shown (`help db`
+                // shows the real `db`)
+                out.push((child_path(path, "help"), sc.clone().term_width(80).render_help().to_string()));
+            } else {
+                walk(sc, &child_path(path, sc.get_name()), out);
+            }
         }
     }
     let cmd = localize(cmd.clone(), texts, lang);
@@ -468,8 +524,17 @@ pub fn check_rendered(cmd: &Command, texts: &[Entry]) -> Vec<String> {
                     problems.push(format!("{lang:?} {path:?}: line longer than 80: {line:?}"));
                 }
             }
-            if !help.contains(&format!("{}: ", b.usage)) || !help.contains(&format!("{}:\n", b.options)) || !help.contains(b.help) {
+            let help_node = path == "help" || path.ends_with(" help");
+            let headings = if help_node {
+                help.contains(&format!("{}:\n", b.commands))
+            } else {
+                help.contains(&format!("{}:\n", b.options)) && help.contains(b.help)
+            };
+            if !help.contains(&format!("{}{}: ", b.usage, sep(lang))) || !headings {
                 problems.push(format!("{lang:?} {path:?}: clap headings not translated"));
+            }
+            if help.contains(&format!("<{}>", BUILTINS[0].command)) && lang != Lang::En {
+                problems.push(format!("{lang:?} {path:?}: English placeholder left"));
             }
             let en = &BUILTINS[0];
             let pairs = [
@@ -485,7 +550,7 @@ pub fn check_rendered(cmd: &Command, texts: &[Entry]) -> Vec<String> {
             ];
             for (english, local) in pairs.into_iter().filter(|(e, l)| e != l) {
                 for left in [format!("{english}:"), format!("[{english}"), format!("  {english}\n")] {
-                    if help.contains(&left) && !help.contains(&format!("{local}:")) {
+                    if help.contains(&left) && !help.contains(&format!("{}:", local)) {
                         problems.push(format!("{lang:?} {path:?}: English {left:?} left"));
                     }
                 }
