@@ -43,8 +43,14 @@ pub fn scan_code(q: &str) -> Option<(char, i64)> {
 /// The project of a code `EL-P<id>`: the row itself, or for an older version row
 /// (`ID_ID_Version` set) the original project it belongs to; a version row whose
 /// original is gone stands for itself.
-pub const PROJECT_OF_CODE: &str = "SELECT COALESCE(p.ID, o.ID) AS ID, COALESCE(p.Bezeichnung, o.Bezeichnung) AS Bezeichnung, COALESCE(p.Auftrag, o.Auftrag) AS Auftrag \
-     FROM projekt o LEFT JOIN projekt p ON p.ID = o.ID_ID_Version WHERE o.ID = ?";
+/// Projects in the trash give nothing.
+pub fn project_of_code(schema: &crate::db::Schema) -> String {
+    format!(
+        "SELECT COALESCE(p.ID, o.ID) AS ID, COALESCE(p.Bezeichnung, o.Bezeichnung) AS Bezeichnung, COALESCE(p.Auftrag, o.Auftrag) AS Auftrag \
+         FROM projekt o LEFT JOIN projekt p ON p.ID = o.ID_ID_Version WHERE o.ID = ?{}",
+        super::projects::not_trashed_expr(schema, "COALESCE(p.ID, o.ID)", "CASE WHEN p.ID IS NULL THEN o.IDGUID ELSE p.IDGUID END")
+    )
+}
 
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let q = q.trim();
@@ -80,7 +86,8 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
         }
         Some(('P', id)) => {
             // an older version row stands for its project (the original row)
-            for r in db.query(PROJECT_OF_CODE, &[Value::Int(id)]).await? {
+            let sql = project_of_code(&*db.schema().await);
+            for r in db.query(&sql, &[Value::Int(id)]).await? {
                 hits.push(Hit {
                     kind: "projekt",
                     id: r.int("id").unwrap_or(id),
@@ -191,12 +198,14 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
 
     for (kind, sql, subcol) in [
         ("kiste", "SELECT ID, Bezeichnung, Lagerort AS sub FROM kiste WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Lagerort) LIKE ? OR LOWER(Barcode) LIKE ?", 3),
-        ("projekt", "SELECT ID, Bezeichnung, Auftrag AS sub FROM projekt WHERE ID_ID_Version IS NULL AND (LOWER(Bezeichnung) LIKE ? OR LOWER(Auftrag) LIKE ? OR LOWER(SNr) LIKE ?)", 3),
+        ("projekt", "SELECT ID, Bezeichnung, Auftrag AS sub FROM projekt WHERE ID_ID_Version IS NULL{TRASH} AND (LOWER(Bezeichnung) LIKE ? OR LOWER(Auftrag) LIKE ? OR LOWER(SNr) LIKE ?)", 3),
         ("adresse", "SELECT ID, Bezeichnung, Firma AS sub FROM adr WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Firma) LIKE ? OR LOWER(Name) LIKE ?", 3),
         ("gehaeuse", "SELECT ID, Bezeichnung, Typ AS sub FROM gehause WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Normbez) LIKE ? OR LOWER(Herstellerbez) LIKE ?", 3),
         ("wissen", "SELECT ID, Bezeichnung, Thema AS sub FROM wissen WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Thema) LIKE ? OR LOWER(Beschreibung) LIKE ?", 3),
     ] {
         let params: Vec<Value> = (0..subcol).map(|_| like(q)).collect();
+        // projects in the trash are not found
+        let sql = sql.replace("{TRASH}", &super::projects::not_trashed(&*db.schema().await, "projekt"));
         let rows = db.query(&format!("{sql} ORDER BY Bezeichnung LIMIT {lim}"), &params).await?;
         add(&mut hits, rows, kind, &|r| r.text("sub").unwrap_or_default());
     }

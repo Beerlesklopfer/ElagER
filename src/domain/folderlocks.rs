@@ -327,7 +327,14 @@ pub async fn check_project(db: &Db, fa: &FileAccess, id: i64, writer: Option<&st
 /// working copy before older version rows.
 pub async fn project_of(db: &Db, fa: &FileAccess, folder: &Path) -> Result<Option<i64>> {
     let rows = db
-        .query("SELECT ID, Handbuch, ID_ID_Version FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' ORDER BY ID", &[])
+        .query(
+            &format!(
+                "SELECT p.ID, p.Handbuch, p.ID_ID_Version FROM projekt p LEFT JOIN projekt o ON o.ID = p.ID_ID_Version \
+                 WHERE p.Handbuch IS NOT NULL AND p.Handbuch <> ''{} ORDER BY p.ID",
+                super::projects::not_trashed_expr(&*db.schema().await, "COALESCE(o.ID, p.ID)", "CASE WHEN o.ID IS NULL THEN p.IDGUID ELSE o.IDGUID END")
+            ),
+            &[],
+        )
         .await?;
     let ph = super::projects::placeholders(db).await?;
     let cand: Vec<(i64, String, bool)> = rows.iter().filter_map(|r| Some((r.int("id")?, r.text("handbuch")?, r.int("id_id_version").is_some()))).collect();
@@ -644,7 +651,8 @@ async fn project_keys(db: &Db, fa: &FileAccess, id: i64) -> Result<Vec<PathBuf>>
 /// The folder a lock of project `id` covers: its project folder must itself be
 /// lockable (directly below `DavSchreibbar` or `ProjektRoot`).
 pub async fn project_key(db: &Db, fa: &FileAccess, id: i64) -> Result<PathBuf> {
-    let p = crate::db::crud::get(db, "projekt", id).await?.ok_or_else(|| super::not_found(format!("Projekt #{id} nicht gefunden")))?;
+    // a project in the trash is not locked (nor checked out)
+    let p = super::projects::ensure_live(db, id).await?;
     let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else {
         return Err(conflict(format!("Projekt #{id} hat keinen Projektordner")));
     };

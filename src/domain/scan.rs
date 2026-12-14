@@ -530,7 +530,7 @@ pub async fn resolve(db: &Db, c: Code) -> Result<ScanHit> {
             }
         }
         Meaning::Project { id } => {
-            if let Some(r) = db.query_one(super::search::PROJECT_OF_CODE, &[Value::Int(*id)]).await? {
+            if let Some(r) = db.query_one(&super::search::project_of_code(&*db.schema().await), &[Value::Int(*id)]).await? {
                 let pid = r.int("id").unwrap_or(*id);
                 hit.project = Some(ProjectInfo { id: pid, bezeichnung: r.text("bezeichnung").unwrap_or_default(), link: format!("#/projects/{pid}") });
             }

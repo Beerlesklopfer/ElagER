@@ -77,6 +77,9 @@ impl IntoResponse for ApiError {
         if let Some(c) = e.downcast_ref::<stock::StockChanged>() {
             return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "stock_changed", "menge": c.menge }))).into_response();
         }
+        if let Some(f) = e.downcast_ref::<domain::projecttrash::NeedsForce>() {
+            return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "needs_force", "revisions": f.revisions, "firmware": f.firmware }))).into_response();
+        }
         let status = match e.downcast_ref::<DomainError>() {
             Some(DomainError::NotFound(_)) => StatusCode::NOT_FOUND,
             Some(DomainError::Invalid(_)) => StatusCode::BAD_REQUEST,
@@ -539,7 +542,9 @@ pub fn router(state: Shared) -> Router {
         .route("/orders/{id}/receive", post(order_receive))
         .route("/orders/{id}/archive", post(order_archive))
         .route("/projects", get(list_projects).post(create_project))
-        .route("/projects/{id}", get(get_project).put(update_project))
+        .route("/projects/trash", get(projects_trash))
+        .route("/projects/{id}", get(get_project).put(update_project).delete(delete_project))
+        .route("/projects/{id}/restore", post(restore_project))
         .route("/projects/{id}/availability", get(project_availability))
         .route("/projects/{id}/summary", get(project_summary))
         .route("/projects/{id}/produce", post(project_produce))
@@ -1251,6 +1256,45 @@ async fn create_project(State(st): State<Shared>, User(a): User, Json(b): Json<J
 async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {
     projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
     Ok(ok())
+}
+
+/// Deleting into the trash and restoring move files on the server: the right
+/// `projekte` for a logged-in user (also checked by [`route_right`]), locally or
+/// with the token; never on an open network server.
+fn trash_allowed(access: &Access) -> Result<(), ApiError> {
+    match access {
+        Access::Session(u) if !u.may(crate::auth::Right::Projekte) => Err(DomainError::Forbidden(format!(
+            "Keine Berechtigung: dafür fehlt das Recht „{}“ (Rolle {})",
+            crate::auth::Right::Projekte.label(),
+            u.rolle.as_deref().unwrap_or("keine")
+        ))
+        .into()),
+        Access::Open => Err(DomainError::Conflict("Im Netzwerk ohne --token gesperrt: Projekte löschen und wiederherstellen nur lokal, mit Token oder angemeldet".into()).into()),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Deserialize)]
+struct DeleteProjectQ {
+    /// confirms deleting a project with revisions or firmware releases
+    force: Option<bool>,
+}
+
+/// "Projekt löschen": into the trash (see [`domain::projecttrash`]).
+async fn delete_project(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Query(q): Query<DeleteProjectQ>) -> R<domain::projecttrash::Outcome> {
+    trash_allowed(&access)?;
+    Ok(Json(domain::projecttrash::delete(&st.db, &st.files, &a, id, q.force.unwrap_or(false)).await?))
+}
+
+/// "Wiederherstellen" from the trash.
+async fn restore_project(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<domain::projecttrash::Outcome> {
+    trash_allowed(&access)?;
+    Ok(Json(domain::projecttrash::restore(&st.db, &st.files, &a, id).await?))
+}
+
+/// The projects in the trash and orphaned trash folders.
+async fn projects_trash(State(st): State<Shared>) -> R<domain::projecttrash::Trash> {
+    Ok(Json(domain::projecttrash::list(&st.db, &st.files).await?))
 }
 
 #[derive(Deserialize)]
@@ -2279,9 +2323,8 @@ async fn project_dir(st: &AppState, raw: &str) -> Result<std::path::PathBuf, Api
 /// Folder of project `id`: None when none is stored, an error when it cannot be used.
 pub async fn project_folder(st: &AppState, id: i64) -> Result<Option<std::path::PathBuf>, ApiError> {
     use crate::db::RowExt;
-    let p = crate::db::crud::get(&st.db, "projekt", id)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(format!("Projekt #{id} nicht gefunden")))?;
+    // a project in the trash has no folder to show (snapshots, archives, wiki)
+    let p = projects::ensure_live(&st.db, id).await?;
     let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else { return Ok(None) };
     let dir = project_dir(st, &raw).await?;
     if !dir.is_dir() {

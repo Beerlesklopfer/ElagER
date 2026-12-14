@@ -52,6 +52,9 @@
 //! * `elager_cli_sitzung` – (ab v20) Arbeitsplatz-Sitzungen von `elager-cli`:
 //!   SHA-256 des Sitzungsschlüssels (nie der Schlüssel selbst), Benutzer,
 //!   Arbeitsplatz, Ende und Verlängerungsgrenze; überstehen einen Neustart des Servers
+//! * `elager_projekt_papierkorb` – (ab v21) Projekte im Papierkorb: Projekt (ID
+//!   und GUID), wann und von wem gelöscht, Ordner im Papierkorb (`.elager-trash/<Schlüssel>`)
+//!   und Hinweise; EleLas eigene Spalte `projekt.Geloescht` (Abgleich) bleibt unberührt
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -69,7 +72,7 @@
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
-//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -80,7 +83,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 20;
+pub const DDL_VERSION: i64 = 21;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -160,8 +163,8 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
             }
         }
     }
-    // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release and
-    // elager_release_file hold user data and stay, also with purge.
+    // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
+    // elager_release_file and elager_projekt_papierkorb hold user data and stay, also with purge.
     if purge {
         v.push("DROP TABLE IF EXISTS elager_audit".into());
         v.push("DROP TABLE IF EXISTS elager_session".into());
@@ -209,7 +212,7 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`; v16 → v17: workstation,
 /// client id and refresh time of `elager_ordnersperre`; v17 → v18:
 /// `elager_firmware_release`; v18 → v19: `elager_release_file`; v19 → v20:
-/// `elager_cli_sitzung`). Does nothing in read-only mode or without
+/// `elager_cli_sitzung`; v20 → v21: `elager_projekt_papierkorb`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -257,6 +260,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(firmware_statements(backend));
     v.extend(release_file_statements(backend));
     v.extend(cli_session_statements(backend));
+    v.extend(project_trash_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
@@ -789,6 +793,39 @@ pub fn cli_session_statements(backend: Backend) -> Vec<String> {
         match backend {
             Backend::MySql => format!("{TRY}CREATE UNIQUE INDEX elager_cli_sitzung_ux ON elager_cli_sitzung (Hash)"),
             _ => "CREATE UNIQUE INDEX IF NOT EXISTS elager_cli_sitzung_ux ON elager_cli_sitzung (Hash)".to_string(),
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// elager_projekt_papierkorb (v21): projects in the trash
+// ---------------------------------------------------------------------------
+
+/// `elager_projekt_papierkorb`: one row per project in the trash
+/// (`domain::projecttrash`). Projekt_ID and Projekt_GUID name the original
+/// project row (`ID_ID_Version` NULL); a row counts only while both match, so a
+/// project ID given again after a delete in EleLa is never taken for trashed.
+/// Schluessel is the folder `.elager-trash/<Schluessel>` its files went to,
+/// Geloescht_Am/Geloescht_Von when and by whom (ElageR's clock, local time),
+/// Notiz what stayed where it was. EleLa's own `projekt.Geloescht` (a tombstone
+/// for EleLa's sync) is not used. Without stamp/audit triggers like the label
+/// tables; stays with `--purge` (user data).
+pub fn project_trash_statements(backend: Backend) -> Vec<String> {
+    let (id, ts) = match backend {
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "DATETIME"),
+        Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "TIMESTAMP(3)"),
+        Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DATETIME(3)"),
+    };
+    let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS elager_projekt_papierkorb ({id}, Projekt_ID INTEGER NOT NULL, Projekt_GUID VARCHAR(38), \
+             Bezeichnung VARCHAR(100), Schluessel VARCHAR(120) NOT NULL, Geloescht_Am {ts} NOT NULL, Geloescht_Von VARCHAR(100), \
+             Notiz VARCHAR(2000)){cs}"
+        ),
+        match backend {
+            Backend::MySql => format!("{TRY}CREATE INDEX elager_projekt_papierkorb_ix ON elager_projekt_papierkorb (Projekt_ID)"),
+            _ => "CREATE INDEX IF NOT EXISTS elager_projekt_papierkorb_ix ON elager_projekt_papierkorb (Projekt_ID)".to_string(),
         },
     ]
 }

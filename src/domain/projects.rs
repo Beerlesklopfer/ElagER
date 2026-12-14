@@ -21,6 +21,7 @@ pub async fn list(db: &Db, query: Option<&str>) -> Result<Vec<Row>> {
                    (SELECT COUNT(*) FROM projektpos pp WHERE pp.Projekt_ID = p.ID AND pp.ID_ID_Version IS NULL AND COALESCE(pp.Geloescht, 0) = 0) AS positionen \
                    FROM projekt p LEFT JOIN adr a ON a.ID = p.Adr_ID WHERE p.ID_ID_Version IS NULL"
         .to_string();
+    sql.push_str(&not_trashed(&*db.schema().await, "p"));
     let mut params = Vec::new();
     if let Some(q) = query.filter(|q| !q.trim().is_empty()) {
         sql.push_str(" AND (LOWER(p.Bezeichnung) LIKE ? OR LOWER(p.Beschreibung) LIKE ? OR LOWER(p.Auftrag) LIKE ?)");
@@ -65,7 +66,84 @@ pub async fn placeholders(db: &Db) -> Result<crate::files::Placeholders> {
     Ok(ph)
 }
 
+/// ElageR's own table of the projects in the trash ([`super::projecttrash`],
+/// extension v21). EleLa's `projekt.Geloescht` is its sync tombstone, never used.
+pub const TRASH_TABLE: &str = "elager_projekt_papierkorb";
+
+/// Whether the trash table exists (extension v21).
+pub fn trash_available(schema: &crate::db::Schema) -> bool {
+    schema.has_table(TRASH_TABLE)
+}
+
+/// SQL condition, with a leading " AND ", that the project with ID expression
+/// `id` and GUID expression `guid` is not in the trash; empty without the table.
+/// A trash row counts only while ID and GUID both match.
+pub fn not_trashed_expr(schema: &crate::db::Schema, id: &str, guid: &str) -> String {
+    match trash_available(schema) {
+        true => format!(
+            " AND NOT EXISTS (SELECT 1 FROM {TRASH_TABLE} pk WHERE pk.Projekt_ID = {id} AND COALESCE(pk.Projekt_GUID, '') = TRIM(COALESCE({guid}, '')))"
+        ),
+        false => String::new(),
+    }
+}
+
+/// [`not_trashed_expr`] for the project rows of alias (or table name) `a`.
+pub fn not_trashed(schema: &crate::db::Schema, a: &str) -> String {
+    not_trashed_expr(schema, &format!("{a}.ID"), &format!("{a}.IDGUID"))
+}
+
+fn guid_value(p: &Row) -> Value {
+    Value::Text(p.text("idguid").map(|g| g.trim().to_string()).unwrap_or_default())
+}
+
+const TRASHED_SQL: &str = "SELECT COUNT(*) AS n FROM elager_projekt_papierkorb WHERE Projekt_ID = ? AND COALESCE(Projekt_GUID, '') = ?";
+
+/// Whether project row `p` (an original row) lies in the trash.
+pub async fn trashed(db: &Db, p: &Row) -> Result<bool> {
+    if !trash_available(&*db.schema().await) {
+        return Ok(false);
+    }
+    let id = p.int("id").unwrap_or(0);
+    Ok(db.scalar(TRASHED_SQL, &[Value::Int(id), guid_value(p)]).await?.as_i64().unwrap_or(0) > 0)
+}
+
+/// [`trashed`] inside a transaction.
+pub async fn trashed_tx(tx: &mut crate::db::Tx, p: &Row) -> Result<bool> {
+    if !trash_available(&tx.schema) {
+        return Ok(false);
+    }
+    let id = p.int("id").unwrap_or(0);
+    Ok(tx.scalar(TRASHED_SQL, &[Value::Int(id), guid_value(p)]).await?.as_i64().unwrap_or(0) > 0)
+}
+
+/// The refusal for a project in the trash: it is not shown nor changed until restored.
+pub fn in_trash(id: i64, name: Option<String>) -> anyhow::Error {
+    match name.filter(|n| !n.trim().is_empty()) {
+        Some(n) => not_found(format!("Projekt #{id} „{n}“ liegt im Papierkorb – erst wiederherstellen")),
+        None => not_found(format!("Projekt #{id} liegt im Papierkorb – erst wiederherstellen")),
+    }
+}
+
+/// Project row `id`; refused when it does not exist or lies in the trash (an
+/// older version row: when its project does).
+pub async fn ensure_live(db: &Db, id: i64) -> Result<Row> {
+    let p = crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    match p.int("id_id_version").filter(|o| *o > 0) {
+        None if trashed(db, &p).await? => return Err(in_trash(id, p.text("bezeichnung"))),
+        None => {}
+        Some(orig) => {
+            if let Some(o) = crud::get(db, "projekt", orig).await? {
+                if trashed(db, &o).await? {
+                    return Err(in_trash(orig, o.text("bezeichnung")));
+                }
+            }
+        }
+    }
+    Ok(p)
+}
+
 pub async fn detail(db: &Db, id: i64) -> Result<ProjectDetail> {
+    ensure_live(db, id).await?;
     let projekt = db
         .query_one(
             "SELECT p.*, a.Bezeichnung AS kunde, k.Bezeichnung AS kiste FROM projekt p \
@@ -114,12 +192,16 @@ pub async fn detail(db: &Db, id: i64) -> Result<ProjectDetail> {
     };
     let frozen = super::revisions::frozen(db, &projekt).await?;
     let pfad = ancestors(db, projekt.int("id_id")).await?;
+    let (kt, pt) = {
+        let schema = db.schema().await;
+        (not_trashed(&schema, "c"), not_trashed(&schema, "p"))
+    };
     let kinder = db
         .query(
-            "SELECT p.ID, p.Bezeichnung, p.Beschreibung, p.ProjektVersion_ID, \
-             (SELECT COUNT(*) FROM projekt c WHERE c.ID_ID = p.ID AND c.ID_ID_Version IS NULL) AS kinder, \
+            &format!("SELECT p.ID, p.Bezeichnung, p.Beschreibung, p.ProjektVersion_ID, \
+             (SELECT COUNT(*) FROM projekt c WHERE c.ID_ID = p.ID AND c.ID_ID_Version IS NULL{kt}) AS kinder, \
              (SELECT COUNT(*) FROM projektpos pp WHERE pp.Projekt_ID = p.ID AND pp.ID_ID_Version IS NULL AND COALESCE(pp.Geloescht, 0) = 0) AS positionen \
-             FROM projekt p WHERE p.ID_ID = ? AND p.ID_ID_Version IS NULL ORDER BY p.Bezeichnung",
+             FROM projekt p WHERE p.ID_ID = ? AND p.ID_ID_Version IS NULL{pt} ORDER BY p.Bezeichnung"),
             &[Value::Int(id)],
         )
         .await?;
@@ -135,10 +217,7 @@ pub async fn detail(db: &Db, id: i64) -> Result<ProjectDetail> {
 /// project's picture group as a further picture (EleLa: `ID_ID` = new main
 /// picture). Returns (project id the picture went to, picture id).
 pub async fn set_photo(db: &Db, actor: &Actor, id: i64, bytes: Vec<u8>, name: Option<String>, file: Option<String>) -> Result<(i64, i64)> {
-    let p = db
-        .query_one("SELECT ID, ID_ID_Version FROM projekt WHERE ID = ?", &[Value::Int(id)])
-        .await?
-        .ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let p = ensure_live(db, id).await?;
     let target = p.int("id_id_version").filter(|o| *o > 0).unwrap_or(id);
     let photo = super::photos::NewPhoto { bytes, name, file, main: Some(true) };
     let fid = super::photos::add(db, actor, "project", target, photo).await?;
@@ -172,6 +251,9 @@ async fn check_parent(tx: &mut crate::db::Tx, id: Option<i64>, typ: Option<i64>,
     let p = crud::lock_row(tx, "projekt", parent).await?.ok_or_else(|| not_found(format!("Übergeordnetes Projekt #{parent} nicht gefunden")))?;
     if p.int("id_id_version").is_some() {
         return Err(invalid(format!("Projekt #{parent} ist ein älterer Versionsstand und kann keine Unterprojekte haben")));
+    }
+    if trashed_tx(tx, &p).await? {
+        return Err(conflict(format!("Das übergeordnete Projekt #{parent} liegt im Papierkorb")));
     }
     if p.int("typ").unwrap_or(0) != typ.unwrap_or(0) {
         return Err(invalid("Projekte und Geräte haben getrennte Bäume: das übergeordnete Projekt muss vom selben Typ sein"));
@@ -207,6 +289,9 @@ async fn move_in_tx(tx: &mut crate::db::Tx, id: i64, parent: Option<i64>) -> Res
     let p = crud::lock_row(tx, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
     if p.int("id_id_version").is_some() {
         return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand und wird mit seinem Projekt verschoben")));
+    }
+    if trashed_tx(tx, &p).await? {
+        return Err(in_trash(id, p.text("bezeichnung")));
     }
     if p.int("id_id") == parent {
         return Ok(());
@@ -287,6 +372,7 @@ pub async fn availability(db: &Db, id: i64, quantity: f64) -> Result<Availabilit
     if quantity <= 0.0 {
         return Err(invalid("Anzahl muss größer 0 sein"));
     }
+    ensure_live(db, id).await?;
     let positions = db
         .query(
             &format!(
@@ -303,9 +389,6 @@ pub async fn availability(db: &Db, id: i64, quantity: f64) -> Result<Availabilit
             &[Value::Int(id)],
         )
         .await?;
-    if positions.is_empty() && crud::get(db, "projekt", id).await?.is_none() {
-        return Err(not_found(format!("Projekt #{id} nicht gefunden")));
-    }
     let mut lines: BTreeMap<i64, NeedLine> = BTreeMap::new();
     let mut unlinked = Vec::new();
     for p in positions {
@@ -699,7 +782,8 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
     if data.get("bezeichnung").and_then(Value::to_text).map(|s| s.trim().is_empty()).unwrap_or(true) {
         return Err(invalid("Bezeichnung fehlt"));
     }
-    for k in ["id_id_version", "projektversion_id"] {
+    // EleLa's sync tombstone `Geloescht` is not ElageR's to set (the trash is projecttrash)
+    for k in ["id_id_version", "projektversion_id", "geloescht"] {
         data.shift_remove(k);
     }
     let parent = match data.shift_remove("id_id") {
@@ -729,8 +813,9 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<(
             return Err(invalid("Bezeichnung fehlt"));
         }
     }
-    // versioning columns only change through freezing/unfreezing
-    for k in ["id_id_version", "projektversion_id"] {
+    // versioning columns only change through freezing/unfreezing; EleLa's sync
+    // tombstone `Geloescht` is not ElageR's to set (the trash is projecttrash)
+    for k in ["id_id_version", "projektversion_id", "geloescht"] {
         data.shift_remove(k);
     }
     // the tree position is organisation, not content: allowed when frozen
@@ -976,9 +1061,7 @@ fn csv_rows(imp: &BomImport) -> Result<Vec<BomRow>> {
 }
 
 pub async fn import_bom(db: &Db, actor: &Actor, id: i64, imp: &BomImport) -> Result<BomResult> {
-    if crud::get(db, "projekt", id).await?.is_none() {
-        return Err(not_found(format!("Projekt #{id} nicht gefunden")));
-    }
+    ensure_live(db, id).await?;
     let rows = match &imp.rows {
         Some(r) => r.clone(),
         None => csv_rows(imp)?,

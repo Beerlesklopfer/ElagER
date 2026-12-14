@@ -139,6 +139,9 @@ pub async fn precheck(db: &Db, fa: &FileAccess, id: i64, replace_link: Option<bo
     if let Some(orig) = p.int("id_id_version") {
         return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand von Projekt #{orig} und kann nicht geändert werden")));
     }
+    if super::projects::trashed(db, &p).await? {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
+    }
     if let Some(f) = super::revisions::frozen(db, &p).await? {
         return Err(conflict(format!(
             "Projekt ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann den Projektordner hochladen",
@@ -260,14 +263,20 @@ fn check_length(value: &str) -> Result<()> {
 async fn linked_elsewhere(db: &Db, fa: &FileAccess, ph: &crate::files::Placeholders, id: i64, dir: &Path) -> Result<Option<String>> {
     let rows = db
         .query(
-            "SELECT ID, Bezeichnung, Handbuch FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID <> ?",
+            &format!(
+                "SELECT p.ID, p.Bezeichnung, p.Handbuch, CASE WHEN 1 = 1{} THEN 0 ELSE 1 END AS papierkorb FROM projekt p \
+                 WHERE p.Handbuch IS NOT NULL AND p.Handbuch <> '' AND p.ID <> ?",
+                projects::not_trashed(&*db.schema().await, "p")
+            ),
             &[crate::db::Value::Int(id)],
         )
         .await?;
     Ok(rows.iter().find_map(|r| {
         let h = r.text("handbuch")?;
         let t = fa.translate(&h, ph)?;
-        same_path(&t, dir).then(|| format!("„{}“ (#{})", r.text("bezeichnung").unwrap_or_default(), r.int("id").unwrap_or(0)))
+        // a project in the trash still owns its folder name: restoring brings the folder back there
+        let trash = if r.int("papierkorb").unwrap_or(0) != 0 { " im Papierkorb" } else { "" };
+        same_path(&t, dir).then(|| format!("„{}“ (#{}{trash})", r.text("bezeichnung").unwrap_or_default(), r.int("id").unwrap_or(0)))
     }))
 }
 

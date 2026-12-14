@@ -199,6 +199,8 @@ async fn create_once(db: &Db, actor: &Actor, n: &NewOrder) -> Result<Option<Orde
         "info" => v.text("info"),
     };
     if let Some(p) = n.projekt_id {
+        // no new order lines for a project in the trash
+        super::projects::ensure_live(db, p).await?;
         d.insert("projekt_id".into(), Value::Int(p));
     }
     if let Some(k) = n.bauteilkiste_id {

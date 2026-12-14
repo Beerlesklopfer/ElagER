@@ -137,6 +137,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "project_files", description: "Files in the project folder (projekt.Handbuch), recursive, each with kind pdf|kicad|gerber|image|cad|doc|archive|other. Optional kind filter. With version_id (from project_revisions): the files of that released version (its git tag) from a read-only copy, so read_file reads the released state. Needs a server started with --doc-root.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["pdf", "kicad", "gerber", "image", "cad", "doc", "archive", "other"]}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "read_file", description: "Text content of a document file (KiCad schematic/PCB, Gerber, CSV, TXT …) by path as returned by project_files or stored in EleLa. Max 512 KiB; binary files (PDF, images) are refused – for datasheets stored in the database use read_datasheet (reads PDFs as text).", schema: || obj(json!({"path": {"type": "string"}}), &["path"]), read_only: true, destructive: false },
         Tool { name: "get_project", description: "Project with its BOM positions and available stock per position, its path in the project tree (pfad, root first), its direct sub-projects (kinder), whether it is frozen and the lock of its folder (lock: user, since, path; null when free). While another user holds the lock, nobody else can write into the folder (WebDAV, ZIP upload).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "delete_project", description: "Move a project into the trash (Papierkorb): it disappears from every list, search and tool, its folder (with its git repository), firmware repository and release files are moved into an archive on the server, nothing is destroyed; restore_project brings it back. ALWAYS ask the user first and name the project (name and id) in the question. Refused while its folder is locked (KiCad/elager-cli) or it has sub-projects; a project with revisions or firmware releases needs force=true, only after the user confirmed exactly that. Returns what was moved and what stayed (notes).", schema: || obj(json!({"project_id": {"type": "integer"}, "force": {"type": "boolean", "default": false, "description": "confirm deleting a project with revisions or firmware releases"}}), &["project_id"]), read_only: false, destructive: true },
+        Tool { name: "restore_project", description: "Take a project out of the trash (Papierkorb) and move its files back. Without project_id: list the projects in the trash (id, bezeichnung, geloescht_am, geloescht_von, notiz; fehlt = 1: the project row is gone from the database and cannot be restored) and orphaned trash folders without an entry (read-only, for the administrator). Refused while its parent project is in the trash too or a folder of the same name exists again. Ask the user before restoring.", schema: || obj(json!({"project_id": {"type": "integer"}}), &[]), read_only: false, destructive: false },
         Tool { name: "release_project_lock", description: "Release the lock of a project's folder, so others can write into it again. KiCad takes the lock when a user opens the project from the mounted WebDAV share (its lock files ~<file>.lck); releasing also deletes these lock files. Use only when the user asks, e.g. after KiCad crashed or the holder forgot to close the project; ask the user before calling. Returns the released lock (null when the folder was not locked).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "assign_positions", description: "Link BOM positions of a project to a part variant (search → get_part for the variant id), e.g. all 10k resistors at once; variant_id null removes the link. Only the project's current, editable positions; all or nothing. Returns the number of changed positions.", schema: || obj(json!({"project_id": {"type": "integer"}, "position_ids": {"type": "array", "items": {"type": "integer"}}, "variant_id": {"type": ["integer", "null"]}}), &["project_id", "position_ids", "variant_id"]), read_only: false, destructive: false },
         Tool { name: "project_revisions", description: "Revisions of a project (EleLa projektversion, each tagged v<Version>-<Revision> in the project folder's git repository): versions with status, tag and commit, the repository state (branch, uncommitted changes, tags) and whether the project is frozen. With version_id: the BOM positions as frozen in that version.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
@@ -1670,6 +1672,17 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             serde_json::to_value(projects::detail(db, id).await?)?
         }
         "get_project" => crate::api::project_with_lock(st, need_i(a, "project_id")?).await?,
+        "delete_project" => {
+            let id = need_i(a, "project_id")?;
+            serde_json::to_value(domain::projecttrash::delete(db, &st.files, &actor, id, arg_b(a, "force").unwrap_or(false)).await?)?
+        }
+        "restore_project" => match arg_i(a, "project_id") {
+            Some(id) => serde_json::to_value(domain::projecttrash::restore(db, &st.files, &actor, id).await?)?,
+            None => {
+                let t = domain::projecttrash::list(db, &st.files).await?;
+                json!({"trash": rows(t.projekte), "orphaned_trash_folders": t.verwaist})
+            }
+        },
         "release_project_lock" => {
             use domain::folderlocks as fl;
             let id = need_i(a, "project_id")?;
@@ -2438,6 +2451,37 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// delete_project / restore_project: refused for the read-only AI, the project
+    /// disappears from list_projects, search and get_project, restore_project
+    /// without id lists the trash and with id brings it back.
+    #[tokio::test]
+    async fn project_trash_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let (err, r) = call(&st, "create_project", json!({"name": "Doppelt importiert"})).await;
+        assert!(!err, "{r}");
+        let id = r["projekt"]["id"].as_i64().unwrap();
+        let mut ro = (*st).clone();
+        ro.ai_readonly = true;
+        let (err, _) = call(&Arc::new(ro), "delete_project", json!({"project_id": id})).await;
+        assert!(err, "read-only");
+        let (err, r) = call(&st, "delete_project", json!({"project_id": id})).await;
+        assert!(!err && r["bezeichnung"] == "Doppelt importiert", "{r}");
+        let (err, r) = call(&st, "list_projects", json!({})).await;
+        assert!(!err && r.as_array().is_some_and(|a| a.is_empty()), "{r}");
+        let (_, r) = call(&st, "search", json!({"query": "Doppelt"})).await;
+        assert!(!r.to_string().contains("Doppelt"), "{r}");
+        let (err, r) = call(&st, "get_project", json!({"project_id": id})).await;
+        assert!(err && r.to_string().contains("Papierkorb"), "{r}");
+        let (err, r) = call(&st, "restore_project", json!({})).await;
+        assert!(!err && r["trash"][0]["id"].as_i64() == Some(id), "{r}");
+        let (err, r) = call(&st, "restore_project", json!({"project_id": id})).await;
+        assert!(!err, "{r}");
+        let (err, r) = call(&st, "get_project", json!({"project_id": id})).await;
+        assert!(!err && r["projekt"]["id"].as_i64() == Some(id), "{r}");
     }
 
     /// read_datasheet reads a stored PDF as text (pages, query, hint for the next

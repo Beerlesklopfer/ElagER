@@ -153,7 +153,7 @@ pub fn active(fa: &FileAccess) -> bool {
 }
 
 /// Folder name for a GUID (braces dropped, lower case), or `id-<id>` for a row without one.
-fn key(guid: &str, id: i64) -> String {
+pub(crate) fn key(guid: &str, id: i64) -> String {
     let g = guid.trim().trim_start_matches('{').trim_end_matches('}').to_ascii_lowercase();
     if !g.is_empty() && g.len() <= 64 && g.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         g
@@ -616,8 +616,9 @@ pub async fn commit(db: &Db, actor: &Actor, p: &Prepared, mut items: Vec<Incomin
         return Err(invalid(format!("Notiz: höchstens {NOTE_MAX} Zeichen")));
     }
     let t = &p.target;
-    let _g = folderlocks::guard(std::slice::from_ref(&p.dir)).await;
-    // the release may have gone (or its ID been given to another) during the upload
+    // with the project key (see projecttrash): no move into the trash meanwhile
+    let _g = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(t.projekt_id), p.dir.clone()]).await;
+    // the release (or its project, into the trash) may have gone (or its ID been given to another) during the upload
     let now = resolve(db, t.kind, t.projekt_id, t.ref_id).await?;
     if now.projekt_guid != t.projekt_guid || now.ref_guid != t.ref_guid {
         return Err(conflict(format!("{} #{} hat sich während des Hochladens geändert – nichts angehängt", if t.kind == Kind::Hw { "Hardware-Revision" } else { "Firmware-Freigabe" }, t.ref_id)));
@@ -737,7 +738,8 @@ pub async fn delete(db: &Db, fa: &FileAccess, actor: &Actor, t: &Target, fid: i6
     }
     let root = fa.release_root.clone().ok_or_else(|| conflict("Keine Ablage für Freigabe-Dateien auf diesem Server"))?;
     let dir = t.dir(&root);
-    let _g = folderlocks::guard(std::slice::from_ref(&dir)).await;
+    let _g = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(t.projekt_id), dir.clone()]).await;
+    crate::domain::projects::ensure_live(db, t.projekt_id).await?;
     let f = list(db, t).await?.into_iter().find(|f| f.id == fid).ok_or_else(|| not_found(format!("Datei #{fid} gehört nicht zu dieser Freigabe")))?;
     if let Some(want) = expect_sha256.map(str::trim).filter(|w| !w.is_empty()) {
         if !want.eq_ignore_ascii_case(&f.sha256) {

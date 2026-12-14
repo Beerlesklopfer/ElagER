@@ -58,6 +58,9 @@ pub async fn original_project(db: &Db, id: i64) -> Result<Row> {
     if let Some(orig) = p.int("id_id_version") {
         return Err(not_found(format!("Projekt #{id} ist ein älterer Versionsstand – die Firmware gehört zu Projekt #{orig}")));
     }
+    if super::projects::trashed(db, &p).await? {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
+    }
     Ok(p)
 }
 
