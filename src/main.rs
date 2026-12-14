@@ -254,6 +254,13 @@ async fn shutdown_signal() {
 }
 
 fn main() {
+    // the PDF reader child of read_datasheet (hidden, before anything else:
+    // no runtime, no logging, no configuration)
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new(domain::datasheet_text::CHILD_ARG)) {
+        let limits = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
+        std::process::exit(domain::datasheet_text::child_main(&limits));
+    }
     // help in the system language (clihelp)
     let cli: Cli = clihelp::parse(helptexts::TEXTS);
     // Secrets read from the environment must not reach child processes
@@ -414,7 +421,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     // Logs go to stderr so the stdio MCP transport stays clean (and into the log file in the background).
     use std::io::IsTerminal;
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn,pdf_extract=error,lopdf=error".into()))
         .with_writer(std::io::stderr)
         .with_ansi(!stdio_mcp && std::io::stderr().is_terminal())
         .init();

@@ -141,6 +141,56 @@
     } catch (e) { searchError = e.message; } finally { fetching = null; }
   }
 
+  // extracted text (GET /datasheets/{id}/text, as MCP read_datasheet): pages, more on demand, search
+  const hasText = (r) => r.art === 'datei' && (/^(application\/pdf|text\/)/.test(r.mime ?? '') || /\.(pdf|txt|md|csv|tsv|log|html?|xhtml)$/i.test(r.dateiname ?? ''));
+  let textOpen = $state(false);
+  let textRow = $state(null);
+  let textBusy = $state(false);
+  let textError = $state(null);
+  let textRes = $state(null);
+  let textPages = $state([]);
+  let textQ = $state('');
+  let textHits = $state(null);
+  // each opened entry gets a number: an answer for an entry opened before is dropped
+  let textSeq = 0;
+  function openText(r) {
+    textSeq++;
+    textRow = r; textRes = null; textPages = []; textHits = null; textQ = ''; textError = null; textBusy = false; textOpen = true;
+    loadText();
+  }
+  // pages/offset: the next piece as the server named it (offset = rest of a page cut at the limit)
+  async function loadText(pages, offset) {
+    if (textBusy || !textRow) return;
+    const seq = textSeq;
+    textBusy = true; textError = null;
+    try {
+      const r = await api.get(`/datasheets/${textRow.id}/text${qs(pages ? { pages, ...(offset ? { offset } : {}) } : {})}`);
+      if (seq !== textSeq) return;
+      textRes = r;
+      const got = r.pages ?? [];
+      if (!pages) textPages = got;
+      else {
+        // the rest of a cut page goes onto that page
+        const last = textPages[textPages.length - 1];
+        if (offset && last && got[0]?.page === last.page) {
+          textPages = [...textPages.slice(0, -1), { ...last, text: last.text + got[0].text }, ...got.slice(1)];
+        } else textPages = [...textPages, ...got];
+      }
+    } catch (e) { if (seq === textSeq) textError = e.message; } finally { if (seq === textSeq) textBusy = false; }
+  }
+  async function searchText() {
+    const q = textQ.trim();
+    if (!q) { textHits = null; return; }
+    if (textBusy || !textRow) return;
+    const seq = textSeq;
+    textBusy = true; textError = null;
+    try {
+      const r = await api.get(`/datasheets/${textRow.id}/text${qs({ query: q })}`);
+      if (seq === textSeq) textHits = r;
+    } catch (e) { if (seq === textSeq) textError = e.message; } finally { if (seq === textSeq) textBusy = false; }
+  }
+  const unitText = (n) => t(textRes?.page_unit === 'section' ? 'datasheets.text_section' : 'datasheets.text_page', { n });
+
   let editOpen = $state(false);
   let editValues = $state({});
   let editError = $state(null);
@@ -183,6 +233,7 @@
           <td><span class="chip">{typeText(r)}</span></td>
           <td class="num mono">{size(r.groesse)}</td>
           <td class="num rowbtns">
+            {#if hasText(r)}<button class="btn small quiet" onclick={() => openText(r)} title={t('datasheets.text_hint')}>{t('datasheets.text')}</button>{/if}
             {#if r.art === 'datei'}<a class="btn small quiet" href={datasheetUrl(r.id)} download={r.dateiname}>{t('datasheets.download')}</a>{/if}
             {#if writable}
               <button class="btn small quiet" onclick={() => edit(r)}>{t('common.edit')}</button>
@@ -240,6 +291,31 @@
   {/if}
 </Modal>
 
+<Modal bind:open={textOpen} title={t('datasheets.text_title', { name: textRow?.bezeichnung || textRow?.dateiname || '' })} width={860} name="datasheet-text">
+  <form class="row searchbar" onsubmit={(e) => { e.preventDefault(); searchText(); }}>
+    <input type="search" bind:value={textQ} placeholder={t('datasheets.text_search')} aria-label={t('datasheets.text_search')} />
+    <button class="btn" type="submit" disabled={textBusy}>{t('datasheets.text_search_go')}</button>
+    {#if textHits}<button class="btn quiet" type="button" onclick={() => { textHits = null; textQ = ''; }}>{t('datasheets.text_reset')}</button>{/if}
+  </form>
+  {#if textError}<p class="error" role="alert">{textError}</p>{/if}
+  {#if textBusy && !textRes}<p class="muted" aria-live="polite">{t('datasheets.text_loading')}</p>{/if}
+  {#if textHits}
+    <p class="muted small">{t('datasheets.text_hits', { n: textHits.match_count })}</p>
+    {#each textHits.matches as m, i (i)}
+      <section class="textpage"><div class="muted small">{unitText(m.page)}</div><pre>{m.text}</pre></section>
+    {/each}
+  {:else if textRes}
+    {#if textRes.hint && !textPages.length}<p class="muted">{textRes.hint}</p>{/if}
+    {#if textPages.length}<p class="muted small">{t('datasheets.text_pages', { shown: textPages.length, total: textRes.total_pages })}</p>{/if}
+    {#each textPages as p (p.page)}
+      <section class="textpage"><div class="muted small">{unitText(p.page)}</div><pre>{p.text}</pre></section>
+    {/each}
+    {#if textRes.more && textRes.next_pages}
+      <button class="btn" onclick={() => loadText(textRes.next_pages, textRes.next_offset)} disabled={textBusy}>{textBusy ? t('datasheets.text_loading') : t('datasheets.text_more', { pages: textRes.next_pages })}</button>
+    {/if}
+  {/if}
+</Modal>
+
 <FormDialog bind:open={linkOpen} title={t('datasheets.add_link')} fields={linkFields} values={linkValues} onsave={saveLink} error={linkError} oninput={linkInput} />
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} error={editError} />
 
@@ -248,6 +324,8 @@
   .add { gap: var(--s2); flex-wrap: wrap; align-items: center; }
   .rowbtns { white-space: nowrap; }
   .searchbar { gap: var(--s2); }
+  .textpage { margin: var(--s2) 0; }
+  .textpage pre { white-space: pre-wrap; word-break: break-word; margin: 0; font-size: 0.85rem; }
   .searchbar input { flex: 1; }
   .hits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); max-height: 60vh; overflow: auto; }
   .hits li { display: flex; gap: var(--s3); align-items: flex-start; justify-content: space-between; }

@@ -41,6 +41,10 @@ use crate::settings::ElagerIni;
 const MAX_ROUNDS: usize = 8;
 /// A tool result is cut to this many characters (small local models, context).
 const MAX_TOOL_CHARS: usize = 6000;
+/// Characters of datasheet text per read_datasheet call in the chat (below
+/// [`MAX_TOOL_CHARS`], room for escaping, page numbers and the hint; the rest
+/// of a longer page follows with `offset`, as the hint says).
+const DATASHEET_CHARS: usize = 4000;
 /// Earlier messages kept.
 const MAX_HISTORY: usize = 30;
 /// One request to the model may take this long.
@@ -51,7 +55,7 @@ const TURN_DEADLINE: Duration = Duration::from_secs(600);
 const MAX_TEXT: usize = 4000;
 
 /// The inventory tools the model gets (all read-only MCP tools).
-const STOCK_TOOLS: &[&str] = &["search", "get_part", "box_contents", "list_boxes", "list_packages", "list_parts", "knowledge_page", "list_datasheets"];
+const STOCK_TOOLS: &[&str] = &["search", "get_part", "box_contents", "list_boxes", "list_packages", "list_parts", "knowledge_page", "list_datasheets", "read_datasheet"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Endpoint {
@@ -1404,6 +1408,13 @@ async fn model_turn(st: &Shared, ini: &ElagerIni, ep: &Endpoint, model: &str, mu
                     proposals.push(p);
                     v
                 }),
+                // a datasheet in pieces that fit the cut tool result (a cut JSON loses the hint for the next pages)
+                "read_datasheet" => {
+                    let mut a = if args.is_object() { args.clone() } else { json!({}) };
+                    let max = a.get("max_chars").and_then(J::as_u64).unwrap_or(u64::MAX).min(DATASHEET_CHARS as u64);
+                    a["max_chars"] = json!(max);
+                    crate::mcp::call_readonly(st, "read_datasheet", &a).await
+                }
                 n if STOCK_TOOLS.contains(&n) => crate::mcp::call_readonly(st, n, &args).await,
                 n => Err(anyhow!("Unbekanntes Werkzeug: {n}")),
             };
