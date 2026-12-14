@@ -401,6 +401,14 @@ sin bloqueo, rama
 solo por avance rápido; las etiquetas
 .BI fw\- x.y.z
 solo las pone ElageR).
+Los archivos adjuntos a las liberaciones (salidas de compilación como Gerber,
+taladrado, montaje, imágenes de firmware; nunca en un repositorio) están en la
+carpeta
+.B releases
+al lado (\fBreleases/hw\fR|\fBfw/\fR\fIGUID-proyecto\fB/\fR\fIGUID-liberación\fR),
+nunca se sirven como archivos y solo salen por la API REST (lectura: cualquier
+sesión, adjuntar y borrar: derecho
+.BR projekte ).
 ElageR.ini:
 .BR "[Dateien] Library" .
 .TP

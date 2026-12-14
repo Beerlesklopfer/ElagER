@@ -11,6 +11,8 @@
   import FormDialog from './FormDialog.svelte';
   import Modal from './Modal.svelte';
   import Firmware from './Firmware.svelte';
+  import ReleaseFiles from './ReleaseFiles.svelte';
+  import { checkFiles, uploadFiles } from '../lib/releasefiles.js';
 
   let { projectId, name = '', onchange = () => {} } = $props();
   let ov = $state(null);
@@ -27,7 +29,22 @@
     const n = ++seq, id = projectId;
     try { const r = await api.get(`/projects/${id}/revisions`); if (n === seq) ov = r; } catch (e) { if (n === seq) fail(e); }
   }
-  $effect(() => { projectId; ov = null; load(); });
+  $effect(() => { projectId; ov = null; load(); loadFiles(); });
+
+  // files attached to the releases (hardware and firmware) of the project
+  let relfiles = $state(null);
+  let relfilesError = $state(null);
+  // upload after "Revision freigeben": progress 0..1, null when none runs
+  let relUp = $state(null);
+  let fseq = 0;
+  async function loadFiles() {
+    const n = ++fseq, id = projectId;
+    try { const r = await api.get(`/projects/${id}/release-files`); if (n === fseq) { relfiles = r; relfilesError = null; } }
+    catch (e) { if (n === fseq) { relfiles = null; relfilesError = e.message; } }
+  }
+  // files chosen in the release dialog, attached once the revision exists
+  let relPick = $state([]);
+  const pickNames = $derived(relPick.map((f) => f.name).join(', '));
 
   const repo = $derived(ov?.repo);
   const statusOpts = $derived((ov?.status_codes ?? []).map((c) => ({ value: c.code, label: `${c.kurz} – ${c.text}` })));
@@ -54,15 +71,27 @@
     relError = null;
     withoutTag = without;
     relValues = { ...suggest(), status: 2 };
+    relPick = [];
     relOpen = true;
   }
   async function release(v) {
     relError = null;
+    const pick = relPick;
+    const bad = checkFiles(pick, [], relfiles);
+    if (bad) { relError = bad; throw new Error(bad); }
+    let r;
     try {
-      const r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag });
-      toast(r.tag ? t('revisions.released_tag', { tag: r.tag }) : t('revisions.released'));
-      await load(); onchange();
+      r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag });
     } catch (e) { relError = e.message; throw e; }
+    // the revision exists from here on: nothing below may let "save" release it a second time
+    toast(r.tag ? t('revisions.released_tag', { tag: r.tag }) : t('revisions.released'));
+    if (pick.length) {
+      relUp = 0;
+      try { await uploadFiles(projectId, 'hw', r.version_id, pick, { onProgress: (p) => (relUp = p) }); toast(t('relfiles.uploaded', { n: pick.length })); }
+      catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
+      finally { relUp = null; }
+    }
+    try { await load(); await loadFiles(); onchange(); } catch (e) { fail(e); }
   }
   async function unfreeze() {
     if (!(await ask({ title: t('revisions.unfreeze'), text: t('revisions.unfreeze_confirm', { v: ov.frozen.label }), ok: t('revisions.unfreeze') }))) return;
@@ -139,9 +168,10 @@
     {/if}
   </section>
 
+  {#if relfilesError}<p class="bad small">{t('relfiles.title')}: {relfilesError}</p>{/if}
   {#if ov.versions.length}
     <table class="data">
-      <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th></th></tr></thead>
+      <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
       <tbody>
         {#each ov.versions as v (v.row.id)}
           <tr class:current={ov.frozen?.version_id === v.row.id}>
@@ -161,6 +191,7 @@
             <td>{v.row.bearbeiter ?? ''}</td>
             <td>{v.row.bezeichnung ?? ''}{#if v.row.beschreibung}<div class="muted small pre">{v.row.beschreibung}</div>{/if}</td>
             <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
+            <td class="small"><ReleaseFiles {projectId} kind="hw" refId={v.row.id} overview={relfiles} label={v.tag ?? v.label} projectName={name} onchange={loadFiles} /></td>
             <td class="num rowbtns">
               <button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>
               {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
@@ -179,10 +210,18 @@
     <ul class="mono small">{#each ov.foreign_tags as g}<li>{g.name} · {short(g.commit)} · {date(g.date)} {g.subject}</li>{/each}</ul>
   {/if}
 
-  <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} />
+  <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} {relfiles} onfiles={loadFiles} projectName={name} />
 {/if}
 
-<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} />
+<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
+
+{#snippet pickFiles()}
+  <label class="pickfiles">
+    {t('relfiles.at_release')}
+    <input type="file" multiple onchange={(e) => (relPick = [...(e.currentTarget.files ?? [])])} />
+    <small class="muted">{relUp !== null ? t('relfiles.uploading', { p: Math.round(relUp * 100) }) : pickNames || t('relfiles.at_release_hint')}</small>
+  </label>
+{/snippet}
 
 {#if bom}
   <Modal bind:open={bomOpen} width={760} name="revision-bom" title={`${t('projects.bom')} ${bom.v.label}`}>
@@ -216,4 +255,5 @@
   tr.current td { background: var(--copper-tint); }
   .rowbtns { white-space: nowrap; }
   .pre { white-space: pre-line; }
+  .pickfiles { display: grid; gap: 2px; font-size: 0.86rem; color: var(--ink-2); margin-top: var(--s3); }
 </style>

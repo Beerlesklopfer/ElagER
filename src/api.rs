@@ -526,6 +526,8 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/firmware/repo", post(firmware_repo_init))
         .route("/projects/{id}/firmware/releases", get(firmware_releases).post(firmware_release))
         .route("/projects/{id}/revisions/{vid}/firmware", get(firmware_compatible))
+        // files attached to releases (hardware revisions, firmware releases)
+        .merge(crate::releasefiles::http::routes())
         .route("/projects/{id}/parent", put(project_move))
         .route(
             "/projects/{id}/folder-zip",

@@ -400,6 +400,13 @@ sem bloqueio, ramo
 só por avanço rápido; as tags
 .BI fw\- x.y.z
 só são criadas pelo ElageR).
+Os ficheiros anexados às liberações (saídas de compilação como Gerber,
+furação, montagem, imagens de firmware; nunca num repositório) ficam na pasta
+.B releases
+ao lado (\fBreleases/hw\fR|\fBfw/\fR\fIGUID-projeto\fB/\fR\fIGUID-liberação\fR),
+nunca são servidos como ficheiros e só saem pela API REST (leitura: qualquer
+sessão, anexar e apagar: direito
+.BR projekte ).
 ElageR.ini:
 .BR "[Dateien] Library" .
 .TP
