@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-14 – 3D-Ansicht: zwei gleichzeitige „Neu erzeugen“ zuverlässig ein Export (PR `fix/board3d-refresh-flake`)
+
+- Ursache des sporadisch roten Tests `board3d_cache_and_refresh` (CI nach PR #147): Der Test nahm an, dass bei `tokio::join!` beide Anfragen ankommen, bevor der erste Export startet. Liegen die Dateiabfragen der ersten Anfrage schon bereit, läuft sie aber in einem Zug bis zum Exportstart durch; die zweite kommt dann *nach* dem Start an und exportiert nach der Regel aus PR #145 (L1) richtigerweise noch einmal. Kein Fehler im Ablauf, aber eine Annahme im Test, die nicht immer galt.
+- Wann eine Anfrage „angekommen“ ist, steht jetzt eindeutig fest: Sie zieht vor ihrem ersten `await` eine Nummer, und je Platine zählt ElageR die gestarteten Exporte. Eine Neu-Erzeugung übernimmt einen Export nur, wenn er nach ihrer Nummer gestartet ist. Damit hängt die Entscheidung nicht mehr an der Uhr (kein gleicher Zeitstempel bei grober `Instant`-Auflösung), und L1 bleibt: Ein Export, der vor der Anfrage begann, wird nicht ausgeliefert.
+- Der Test stellt „gleichzeitig“ jetzt gezielt her: Ein älterer Export wird festgehalten, beide Anfragen kommen währenddessen an, dann wird er freigegeben. Geprüft wird, dass keine den älteren Export übernimmt und beide sich den nächsten teilen – ohne Verlass auf Wartezeiten. 50 Läufe hintereinander grün.
+- Keine neuen Texte, keine Änderung am Verhalten für Nutzer.
+
 ### 2026-12-14 – Projektbild im Kopf der Projektansicht (PR `feat/projektbild-kopf`)
 
 - Die Projektansicht zeigt das Projektbild (`projekt.Foto_ID`) jetzt im Kopf links neben dem Titel – wie das Hauptbild im Bauteilfenster: 88 Pixel, beim Überfahren eine größere Vorschau, Klick öffnet das Bild groß. Lässt sich das Hauptbild nicht laden, kommt wie beim Bauteil das nächste Bild der Projektgruppe; ohne Bild bleibt der Platz leer (kein leerer Rahmen).

@@ -183,25 +183,34 @@ pub async fn board_glb(pcb: &Path, refresh: bool) -> anyhow::Result<Board3d> {
     .await
 }
 
-type Started = std::sync::Mutex<Option<std::collections::HashMap<u64, (std::sync::Arc<tokio::sync::Mutex<()>>, Option<std::time::Instant>)>>>;
+type Started = std::sync::Mutex<Option<std::collections::HashMap<u64, (std::sync::Arc<tokio::sync::Mutex<()>>, u64)>>>;
 
-/// Per board (cache key): the lock that queues its exports and when its last
-/// export started.
+/// Per board (cache key): the lock that queues its exports and how many of
+/// its exports have started so far. A counter, not a clock: "started after
+/// the request" is `starts > ticket`, with no tick in which both look equal.
 static BOARDS: Started = std::sync::Mutex::new(None);
 
-fn board_lock(key: u64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+fn board_entry<R>(key: u64, f: impl FnOnce(&mut (std::sync::Arc<tokio::sync::Mutex<()>>, u64)) -> R) -> R {
     let mut m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
-    m.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (Default::default(), None)).0.clone()
+    f(m.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (Default::default(), 0)))
 }
 
-fn started_after(key: u64, t: std::time::Instant) -> bool {
-    let m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
-    m.as_ref().and_then(|m| m.get(&key)).and_then(|e| e.1).is_some_and(|s| s >= t)
+fn board_lock(key: u64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    board_entry(key, |e| e.0.clone())
+}
+
+/// The ticket of a request: the number of exports of the board started so far.
+fn board_ticket(key: u64) -> u64 {
+    board_entry(key, |e| e.1)
+}
+
+/// Whether an export of the board started after the request with `ticket` came in.
+fn started_after(key: u64, ticket: u64) -> bool {
+    board_entry(key, |e| e.1 > ticket)
 }
 
 fn mark_started(key: u64) {
-    let mut m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
-    m.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (Default::default(), None)).1 = Some(std::time::Instant::now());
+    board_entry(key, |e| e.1 += 1);
 }
 
 /// Writes `data` to `path` through a temporary file and a rename (readers see
@@ -222,10 +231,12 @@ where
 {
     // one export at a time: kicad-cli loads every 3D model of the board
     static EXPORTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let asked = std::time::Instant::now();
+    // the moment the request came in: before the first await, so a request is
+    // registered before any export it may share can start
+    let path_key = hash(&[pcb.as_os_str().as_encoded_bytes()]);
+    let asked = board_ticket(path_key);
     let meta = tokio::fs::metadata(pcb).await?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-    let path_key = hash(&[pcb.as_os_str().as_encoded_bytes()]);
     let ver_key = hash(&[&mtime.to_le_bytes(), &meta.len().to_le_bytes()]);
     let glb = dir.join(format!("{path_key:016x}-{ver_key:016x}.glb"));
     let side = glb.with_extension("missing");
@@ -391,10 +402,11 @@ mod tests {
 
     /// The 3D cache: a cached board is not exported again, "Neu erzeugen"
     /// (refresh) exports anew, missing models are retried once the model
-    /// folders change, a complete export is not, two forced refreshes at once
-    /// export only once (the second waits past the other-board limit), a
-    /// refresh right after an export answers with it (`recent`), and the
-    /// served file is replaced, never missing.
+    /// folders change, a complete export is not, two forced refreshes that
+    /// came in before an export started share one export (the second waits
+    /// past the other-board limit) but never take one that started before
+    /// them, a refresh right after an export answers with it (`recent`), and
+    /// the served file is replaced, never missing.
     #[tokio::test]
     async fn board3d_cache_and_refresh() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -408,13 +420,18 @@ mod tests {
         std::fs::write(&pcb, "(kicad_pcb)").unwrap();
         let runs = Arc::new(AtomicUsize::new(0));
         let log = Arc::new(Mutex::new(String::from("Could not add 3D model for R1.\nFile not found: /x/R.step\n")));
+        // `hold` (write-locked) keeps an export from finishing, `entered` counts the exports begun
+        let hold = Arc::new(tokio::sync::RwLock::new(()));
+        let entered = Arc::new(AtomicUsize::new(0));
         // the fake export takes longer than a request waits for another board
         let slow = Timing { other_board_wait: Duration::from_millis(100), cooldown: Duration::ZERO };
         let export = || {
-            let (runs, log) = (runs.clone(), log.clone());
+            let (runs, log, hold, entered) = (runs.clone(), log.clone(), hold.clone(), entered.clone());
             move |tmp: PathBuf| {
-                let (runs, log) = (runs.clone(), log.clone());
+                let (runs, log, hold, entered) = (runs.clone(), log.clone(), hold.clone(), entered.clone());
                 async move {
+                    entered.fetch_add(1, Ordering::SeqCst);
+                    drop(hold.read().await);
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     runs.fetch_add(1, Ordering::SeqCst);
                     std::fs::write(&tmp, b"glTF").unwrap();
@@ -459,15 +476,27 @@ mod tests {
         std::fs::create_dir(models.join("Capacitor_SMD.3dshapes")).unwrap();
         get(false, slow).await;
         assert_eq!(n(), 3);
-        // two forced refreshes at once: one export; the second waits longer than
-        // the other-board limit for it and takes it
-        let (a, b) = tokio::join!(get(true, slow), get(true, slow));
-        assert_eq!(n(), 4);
+        // two forced refreshes at once, both in while an older export runs: they do
+        // not take that one (it started before them), they share the next one; the
+        // second waits longer than the other-board limit for it and takes it
+        let gate = hold.clone().write_owned().await;
+        let begun = entered.load(Ordering::SeqCst);
+        let (_, (a, b, ())) = tokio::join!(get(true, slow), async {
+            while entered.load(Ordering::SeqCst) == begun {
+                tokio::task::yield_now().await;
+            }
+            tokio::join!(get(true, slow), get(true, slow), async move {
+                // both requests have been polled (came in) before the gate opens
+                tokio::task::yield_now().await;
+                drop(gate);
+            })
+        });
+        assert_eq!(n(), 5, "older export not taken, the two share one");
         assert_eq!(a.glb, b.glb);
         // a changed board is exported, older exports are removed
         std::fs::write(&pcb, "(kicad_pcb (version 2))").unwrap();
         let b = get(false, slow).await;
-        assert_eq!(n(), 5);
+        assert_eq!(n(), 6);
         let glbs = std::fs::read_dir(&cache).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "glb")).count();
         assert_eq!(glbs, 1);
         assert!(b.glb.is_file());
