@@ -18,6 +18,12 @@
 #   elager-<v>-windows-x86_64-setup.exe, elager-<v>-windows-x86_64.zip,
 #   elager-cli-<v>-windows-x86_64-setup.exe,
 #   elager-cli-<v>-macos-<arch>.tar.gz and .zip (ElageR-Link.app, unsigned)
+# Windows code signing (Authenticode, SignPath Foundation, docs/CODE-SIGNING.md):
+#   tag builds only, and only with the secret SIGNPATH_API_TOKEN and the
+#   SIGNPATH_* repository variables. The exes are signed before Inno Setup and
+#   the zip take them, the setups afterwards; SHA256SUMS is computed in the
+#   publish job over the signed files. Without the secret the files stay
+#   unsigned (warning in the run).
 # Afterwards the Website workflow (pages.yml) rebuilds the apt and dnf
 # repositories, which take the packages of all releases.
 name: Release
@@ -174,8 +180,15 @@ jobs:
   windows:
     name: Windows (Setup, zip)
     needs: [check, frontend]
+    # SignPath accepts signing requests only from GitHub-hosted runners
     runs-on: windows-latest
-    timeout-minutes: 60
+    # two signing requests, each waiting for a manual approval at SignPath
+    timeout-minutes: 180
+    # actions: read lets the SignPath connector read the job and download the
+    # unsigned artifact with the workflow token
+    permissions:
+      contents: read
+      actions: read
     env:
       PKGVERSION: ${{ needs.check.outputs.pkgversion }}
       FILEVER: ${{ needs.check.outputs.filever }}
@@ -195,6 +208,81 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: cargo build --release
         run: cargo build --release --locked
+      # Sign only when the secret and all variables are there (secrets cannot be
+      # used in `if:`, hence the step output). Main builds stay unsigned: every
+      # signing request needs a manual approval at SignPath.
+      - id: signpath
+        name: Signieren prüfen (SignPath)
+        shell: pwsh
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          KIND: ${{ needs.check.outputs.kind }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_EXES: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_EXES }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS }}
+        run: |
+          $enabled = 'false'
+          if ($env:HAS_TOKEN -ne 'true') {
+            Write-Output '::warning::Windows-Dateien unsigniert: Secret SIGNPATH_API_TOKEN fehlt (siehe docs/CODE-SIGNING.md)'
+          } else {
+            $names = 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG',
+                     'SIGNPATH_ARTIFACT_CONFIGURATION_EXES', 'SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS'
+            $missing = @($names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+            if ($missing.Count -gt 0) {
+              # half configured: fail instead of publishing unsigned files by mistake
+              Write-Output "::error::SIGNPATH_API_TOKEN ist gesetzt, es fehlen aber die Repository-Variablen: $($missing -join ', ')"
+              exit 1
+            }
+            if ($env:KIND -eq 'tag') {
+              $enabled = 'true'
+              Write-Output 'Windows-Dateien werden über SignPath signiert.'
+            } else {
+              Write-Output '::warning::Windows-Dateien unsigniert: main-Builds werden nicht signiert, nur Tags'
+            }
+          }
+          "enabled=$enabled" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      # zip root: elager.exe, elager-cli.exe, elager-cli-launch.exe
+      # (.signpath/artifact-configurations/exes.xml)
+      - id: upload-exes
+        name: Programme zum Signieren hochladen
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exes-unsigned
+          path: |
+            target/release/elager.exe
+            target/release/elager-cli.exe
+            target/release/elager-cli-launch.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Programme signieren (SignPath)
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_EXES }}
+          github-artifact-id: ${{ steps.upload-exes.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ vars.SIGNPATH_WAIT_SECONDS || '3600' }}
+          output-artifact-directory: ${{ runner.temp }}/signed-exes
+      - name: Signierte Programme übernehmen
+        if: steps.signpath.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'signed-exes'
+          foreach ($name in 'elager.exe', 'elager-cli.exe', 'elager-cli-launch.exe') {
+            $file = Join-Path $src $name
+            if (-not (Test-Path $file)) { throw "Signierte Datei fehlt: $name" }
+            $sig = Get-AuthenticodeSignature -FilePath $file
+            if ($sig.Status -ne 'Valid') { throw "Signatur von $name ungültig: $($sig.Status) $($sig.StatusMessage)" }
+            Write-Output "$name signiert von $($sig.SignerCertificate.Subject)"
+            Copy-Item -Force $file (Join-Path 'target\release' $name)
+          }
       - name: Inno Setup bereitstellen
         shell: pwsh
         run: |
@@ -223,6 +311,44 @@ jobs:
           Copy-Item target\release\elager.exe, README.md, Changelog.md -Destination $dir
           Copy-Item LICENSE -Destination (Join-Path $dir 'LICENSE.txt')
           Compress-Archive -Path $dir -DestinationPath "dist\$name.zip" -Force
+      # zip root: the two setups (.signpath/artifact-configurations/installers.xml)
+      - id: upload-setups
+        name: Setups zum Signieren hochladen
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setups-unsigned
+          path: dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Setups signieren (SignPath)
+        if: steps.signpath.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS }}
+          github-artifact-id: ${{ steps.upload-setups.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: ${{ vars.SIGNPATH_WAIT_SECONDS || '3600' }}
+          output-artifact-directory: ${{ runner.temp }}/signed-setups
+      - name: Signierte Setups übernehmen
+        if: steps.signpath.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'signed-setups'
+          $setups = @(Get-ChildItem -Path dist -Filter '*-setup.exe')
+          if ($setups.Count -ne 2) { throw "Erwartet 2 Setups in dist, gefunden: $($setups.Count)" }
+          foreach ($setup in $setups) {
+            $file = Join-Path $src $setup.Name
+            if (-not (Test-Path $file)) { throw "Signierte Datei fehlt: $($setup.Name)" }
+            $sig = Get-AuthenticodeSignature -FilePath $file
+            if ($sig.Status -ne 'Valid') { throw "Signatur von $($setup.Name) ungültig: $($sig.Status) $($sig.StatusMessage)" }
+            Write-Output "$($setup.Name) signiert von $($sig.SignerCertificate.Subject)"
+            Copy-Item -Force $file $setup.FullName
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -291,6 +417,7 @@ jobs:
         with:
           name: macos
           path: upload
+      # over the final files: the Windows ones are already signed here
       - name: Prüfsummen
         working-directory: upload
         run: |
