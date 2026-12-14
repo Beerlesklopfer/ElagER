@@ -401,6 +401,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["datasheets", ..] | ["files", "upload"] => Some(Teile),
         ["packages", "families", "rename"] | ["packages", "family"] => Some(Teile),
         ["knowledge", "topics", "rename"] | ["knowledge", "topic"] => Some(Teile),
+        ["knowledge", id] if num(id) => Some(Teile),
         ["photos", ..] => Some(Teile),
         ["t", table] | ["t", table, _] => Some(generic_right(table)),
         // stock
@@ -576,6 +577,7 @@ pub fn router(state: Shared) -> Router {
         .route("/knowledge/page", get(knowledge_page_by_title))
         .route("/knowledge/preview", post(knowledge_preview))
         .route("/knowledge/{id}/html", get(knowledge_page))
+        .route("/knowledge/{id}", put(knowledge_save))
         .route("/printers", get(printers_list))
         .route("/printers/media", get(printers_media))
         .route("/printers/media/import", post(printers_media_import))
@@ -1691,6 +1693,16 @@ async fn knowledge_topics(State(st): State<Shared>) -> R<Vec<misc::Family>> {
 async fn knowledge_topic_set(State(st): State<Shared>, User(a): User, Json(b): Json<FamilySetB>) -> R<J> {
     let n = misc::set_group(&st.db, &a, misc::KNOWLEDGE_TOPICS, &b.ids, &b.family).await?;
     Ok(Json(json!({"changed": n})))
+}
+
+/// The editor's save of a knowledge entry: the fields as for `PUT /t/wissen/{id}`
+/// plus `base` (from `/knowledge/{id}/html`); changed meanwhile (e.g. a note of
+/// the AI) → 409, nothing written.
+async fn knowledge_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<crate::domain::knowledge::Saved> {
+    let mut b = b;
+    let base = b.as_object_mut().and_then(|o| o.remove("base")).and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.trim().is_empty());
+    let base = base.ok_or_else(|| domain::invalid("Stand der Seite (base) fehlt – Seite neu laden"))?;
+    Ok(Json(crate::domain::knowledge::save_gui(&st.db, &a, id, data_from_json(&b)?, &base).await?))
 }
 
 async fn knowledge_topic_rename(State(st): State<Shared>, User(a): User, Json(b): Json<FamilyRenameB>) -> R<J> {

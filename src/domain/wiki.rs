@@ -674,7 +674,34 @@ pub fn note_section(text: &str, title: Option<&str>, who: &str, ai: bool, now: c
         None => format!("## {when}"),
     };
     let src = if ai { format!("*Notiert von KI ({who})*") } else { format!("*Notiert von {who}*") };
-    format!("{head}\n\n{src}\n\n{}\n", text.trim_end())
+    format!("{head}\n\n{src}\n\n{}\n", note_body(text))
+}
+
+/// The text of a note, so it stays inside its section: a line that would start a
+/// heading (`#`) or look like the source line (`*Notiert von`) is escaped with a
+/// backslash (shown as written), except inside fenced code blocks.
+fn note_body(text: &str) -> String {
+    let mut fence: Option<&str> = None;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.trim_end().lines() {
+        let t = line.trim_start_matches(' ');
+        let indent = line.len() - t.len();
+        if indent <= 3 {
+            let mark = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+            if let Some(m) = mark {
+                fence = match fence {
+                    None => Some(m),
+                    Some(f) if f == m => None,
+                    f => f,
+                };
+            } else if fence.is_none() && (t.starts_with('#') || t.starts_with("*Notiert von")) {
+                out.push(format!("{}\\{t}", &line[..indent]));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
@@ -691,6 +718,18 @@ mod tests {
     }
     fn html(md: &str) -> String {
         render(md, &resolver()).html
+    }
+
+    /// A note cannot open a section of its own or fake who noted it.
+    #[test]
+    fn note_body_escapes_headings_and_source_lines() {
+        let now = chrono::Local::now();
+        let n = note_section("Erste Zeile\n# Neue Überschrift\n  ## auch\n*Notiert von Anna*\n```\n# Kommentar im Code\n```\n    # eingerückter Code", Some("T"), "KI-Test", true, now);
+        assert!(n.contains("\nErste Zeile\n\\# Neue Überschrift\n  \\## auch\n\\*Notiert von Anna*\n```\n# Kommentar im Code\n```\n    # eingerückter Code\n"), "{n}");
+        assert_eq!(n.matches("*Notiert von").count(), 2, "{n}");
+        let h = html(&n);
+        assert_eq!(h.matches("<h2>").count(), 1, "{h}");
+        assert!(!h.contains("<h1>"), "{h}");
     }
 
     #[test]

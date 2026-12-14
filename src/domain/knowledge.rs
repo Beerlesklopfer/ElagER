@@ -23,7 +23,7 @@
 
 use super::{conflict, invalid, misc, not_found, Actor};
 use crate::db::crud::{self, Data};
-use crate::db::{Db, Row, RowExt, Tx, Value};
+use crate::db::{Backend, Db, Row, RowExt, Tx, Value};
 use anyhow::Result;
 use serde::Serialize;
 use sha2::Digest;
@@ -113,28 +113,54 @@ fn clean_title(t: &str) -> Result<String> {
     Ok(t.to_string())
 }
 
-fn check_size(text: &str, what: &str) -> Result<()> {
-    if text.len() > TEXT_MAX {
-        return Err(invalid(format!("{what} ist zu groß (höchstens {} KiB)", TEXT_MAX >> 10)));
+/// Largest text in bytes the column `wissen.Beschreibung` of this database
+/// holds, at most [`TEXT_MAX`]: EleLa's `TEXT` ends at 64 KiB on MySQL (strict
+/// mode refuses more, otherwise MySQL cuts it off).
+pub fn text_limit(backend: Backend, schema: &crate::db::Schema) -> usize {
+    let ty = schema.table(TABLE).and_then(|t| t.col("beschreibung")).map(|c| c.sql_type.to_lowercase()).unwrap_or_default();
+    let col = match (backend, ty.as_str()) {
+        (Backend::MySql, "tinytext") => 255,
+        (Backend::MySql, "text") => 65_535,
+        (Backend::MySql, "mediumtext") => 16_777_215,
+        _ => usize::MAX,
+    };
+    col.min(TEXT_MAX)
+}
+
+fn limit_text(limit: usize) -> String {
+    match limit < TEXT_MAX {
+        true => format!("höchstens {limit} Bytes – mehr nimmt die Spalte Beschreibung in dieser Datenbank nicht auf"),
+        false => format!("höchstens {} KiB", limit >> 10),
+    }
+}
+
+fn check_size(text: &str, limit: usize, what: &str) -> Result<()> {
+    if text.len() > limit {
+        return Err(invalid(format!("{what} ist zu groß ({})", limit_text(limit))));
     }
     Ok(())
 }
 
-/// The id of the page with this title (case-insensitive; the oldest of equal ones).
-async fn find_title(tx: &mut Tx, title: &str, except: Option<i64>) -> Result<Option<i64>> {
+/// The id of the page with this title among `rows` (case-insensitive; the oldest of equal ones).
+fn pick_title(rows: &[Row], title: &str, except: Option<i64>) -> Option<i64> {
     let k = super::wiki::title_key(title);
-    let rows = tx.query("SELECT ID, Bezeichnung FROM wissen ORDER BY ID", &[]).await?;
-    Ok(rows
-        .iter()
+    rows.iter()
         .filter(|r| r.int("id") != except)
         .find(|r| super::wiki::title_key(&r.text("bezeichnung").unwrap_or_default()) == k)
-        .and_then(|r| r.int("id")))
+        .and_then(|r| r.int("id"))
+}
+
+const TITLES: &str = "SELECT ID, Bezeichnung FROM wissen ORDER BY ID";
+
+async fn find_title(tx: &mut Tx, title: &str, except: Option<i64>) -> Result<Option<i64>> {
+    Ok(pick_title(&tx.query(TITLES, &[]).await?, title, except))
 }
 
 /// The page by id or title, locked until the end of the transaction. None: no page
 /// of that title (a missing id is an error).
 async fn locate(tx: &mut Tx, id: Option<i64>, title: Option<&str>) -> Result<Option<Row>> {
-    let id = match (id, title.map(str::trim).filter(|t| !t.is_empty())) {
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
+    let id = match (id, title) {
         (Some(id), _) => id,
         (None, Some(t)) => match find_title(tx, t, None).await? {
             Some(id) => id,
@@ -142,10 +168,15 @@ async fn locate(tx: &mut Tx, id: Option<i64>, title: Option<&str>) -> Result<Opt
         },
         (None, None) => return Err(invalid("Id oder Titel des Wissenseintrags fehlt")),
     };
-    match crud::lock_row(tx, TABLE, id).await? {
-        Some(r) => Ok(Some(r)),
-        None => Err(not_found(format!("Wissenseintrag #{id} nicht gefunden"))),
+    let row = crud::lock_row(tx, TABLE, id).await?.ok_or_else(|| not_found(format!("Wissenseintrag #{id} nicht gefunden")))?;
+    // both given: they must name the same page (a rename is new_title)
+    if let Some(t) = title {
+        let name = row.text("bezeichnung").unwrap_or_default();
+        if super::wiki::title_key(t) != super::wiki::title_key(&name) {
+            return Err(invalid(format!("Id #{id} ist der Wissenseintrag „{name}“, nicht „{t}“ – nur eins angeben (umbenennen: new_title)")));
+        }
     }
+    Ok(Some(row))
 }
 
 fn topic_value(tx: &Tx, topic: Option<&str>) -> Value {
@@ -163,8 +194,16 @@ async fn store(tx: &mut Tx, id: Option<i64>, mut data: Data) -> Result<i64> {
     misc::generic_save_tx(tx, TABLE, id, &mut data).await
 }
 
-async fn finish(mut tx: Tx, id: i64, created: bool, unchanged: bool) -> Result<Saved> {
+/// Re-reads the page, checks that the database kept the text `written` as it was
+/// sent (no column cut it off; otherwise rolled back) and commits.
+async fn finish(mut tx: Tx, id: i64, created: bool, unchanged: bool, written: Option<&str>) -> Result<Saved> {
     let row = crud::lock_row(&mut tx, TABLE, id).await?.ok_or_else(|| not_found(format!("Wissenseintrag #{id} nicht gefunden")))?;
+    if let Some(w) = written {
+        if row.text("beschreibung").as_deref() != Some(w) {
+            // dropping the transaction rolls it back
+            return Err(invalid("Die Datenbank hat den Text nicht vollständig gespeichert (Spalte Beschreibung zu klein?) – nichts gespeichert"));
+        }
+    }
     tx.commit().await?;
     Ok(Saved { id, title: row.text("bezeichnung").unwrap_or_default(), base: base_of(&row), created, unchanged })
 }
@@ -173,7 +212,7 @@ async fn finish(mut tx: Tx, id: i64, created: bool, unchanged: bool) -> Result<S
 /// needs the base it was read with; changed meanwhile → conflict, nothing written.
 pub async fn write(db: &Db, actor: &Actor, w: Write) -> Result<Saved> {
     if let Some(m) = &w.markdown {
-        check_size(m, "Der Text")?;
+        check_size(m, TEXT_MAX, "Der Text")?;
     }
     if w.new_title.is_none() && w.topic.is_none() && w.markdown.is_none() {
         return Err(invalid("Nichts zu ändern: markdown, new_title oder topic angeben"));
@@ -181,6 +220,9 @@ pub async fn write(db: &Db, actor: &Actor, w: Write) -> Result<Saved> {
     let new_title = w.new_title.as_deref().map(clean_title).transpose()?;
     let _one = WRITE_LOCK.lock().await;
     let mut tx = db.begin(&actor.user).await?;
+    if let Some(m) = &w.markdown {
+        check_size(m, text_limit(tx.backend, &tx.schema), "Der Text")?;
+    }
     let expected = w.expected_base.as_deref().map(str::trim).filter(|b| !b.is_empty());
     match locate(&mut tx, w.id, w.title.as_deref()).await? {
         Some(row) => {
@@ -210,26 +252,29 @@ pub async fn write(db: &Db, actor: &Actor, w: Write) -> Result<Saved> {
                     data.insert("thema".into(), v);
                 }
             }
-            if let Some(m) = w.markdown.filter(|m| Some(m) != row.text("beschreibung").as_ref()) {
-                data.insert("beschreibung".into(), Value::Text(m));
+            let written = w.markdown.filter(|m| Some(m) != row.text("beschreibung").as_ref());
+            if let Some(m) = &written {
+                data.insert("beschreibung".into(), Value::Text(m.clone()));
             }
             let unchanged = data.is_empty();
             if !unchanged {
                 store(&mut tx, Some(id), data).await?;
             }
-            finish(tx, id, false, unchanged).await
+            finish(tx, id, false, unchanged, written.as_deref()).await
         }
         None => {
             let title = w.title.as_deref().map(clean_title).transpose()?.ok_or_else(|| invalid("Titel des neuen Wissenseintrags fehlt"))?;
             if expected.is_some() {
                 return Err(conflict(format!("Den Wissenseintrag „{title}“ gibt es nicht (mehr) – ohne expected_base neu anlegen oder neu suchen; nichts gespeichert")));
             }
-            let title = new_title.unwrap_or(title);
+            if new_title.is_some() {
+                return Err(not_found(format!("Den Wissenseintrag „{title}“ gibt es nicht – new_title benennt nur vorhandene Seiten um; eine neue Seite mit title anlegen")));
+            }
             if let Some(other) = find_title(&mut tx, &title, None).await? {
                 return Err(conflict(format!("Einen Wissenseintrag „{title}“ gibt es schon (#{other})")));
             }
             let markdown = w.markdown.ok_or_else(|| invalid("Parameter markdown fehlt (Text der neuen Seite)"))?;
-            let mut data = crate::data! {"bezeichnung" => title, "beschreibung" => markdown};
+            let mut data = crate::data! {"bezeichnung" => title, "beschreibung" => markdown.clone()};
             if let Some(Some(t)) = &w.topic {
                 let v = topic_value(&tx, Some(t));
                 if v.to_text().is_some() {
@@ -237,7 +282,7 @@ pub async fn write(db: &Db, actor: &Actor, w: Write) -> Result<Saved> {
                 }
             }
             let id = store(&mut tx, None, data).await?;
-            finish(tx, id, true, false).await
+            finish(tx, id, true, false, Some(&markdown)).await
         }
     }
 }
@@ -249,35 +294,63 @@ pub async fn append(db: &Db, actor: &Actor, id: Option<i64>, title: Option<&str>
     if text.trim().is_empty() {
         return Err(invalid("Der Text zum Ergänzen ist leer"));
     }
-    check_size(text, "Der Text")?;
+    check_size(text, TEXT_MAX, "Der Text")?;
     let heading = heading.and_then(super::wiki::note_title);
     let section = super::wiki::note_section(text, heading.as_deref(), &actor.user, ai, chrono::Local::now());
     let _one = WRITE_LOCK.lock().await;
     let mut tx = db.begin(&actor.user).await?;
+    let limit = text_limit(tx.backend, &tx.schema);
     match locate(&mut tx, id, title).await? {
         Some(row) => {
             let id = row.int("id").unwrap_or(0);
             let name = row.text("bezeichnung").unwrap_or_default();
+            if matches!(row.get("beschreibung"), Some(Value::Blob(_))) {
+                return Err(invalid(format!("Der Text von „{name}“ ist binär gespeichert, nicht als Text – nichts ergänzt")));
+            }
             let old = row.text("beschreibung").unwrap_or_default();
             let old = old.trim_end();
             let content = if old.is_empty() { section } else { format!("{old}\n\n{section}") };
-            if content.len() > TEXT_MAX {
-                return Err(invalid(format!("Der Wissenseintrag „{name}“ würde zu groß (höchstens {} KiB) – einen neuen Eintrag nehmen", TEXT_MAX >> 10)));
+            if content.len() > limit {
+                return Err(invalid(format!("Der Wissenseintrag „{name}“ würde zu groß ({}) – einen neuen Eintrag nehmen", limit_text(limit))));
             }
-            store(&mut tx, Some(id), crate::data! {"beschreibung" => content}).await?;
-            finish(tx, id, false, false).await
+            store(&mut tx, Some(id), crate::data! {"beschreibung" => content.clone()}).await?;
+            finish(tx, id, false, false, Some(&content)).await
         }
         None => {
             let title = clean_title(title.unwrap_or_default())?;
-            let mut data = crate::data! {"bezeichnung" => title, "beschreibung" => section};
+            check_size(&section, limit, "Der Text")?;
+            let mut data = crate::data! {"bezeichnung" => title, "beschreibung" => section.clone()};
             let v = topic_value(&tx, topic);
             if v.to_text().is_some() {
                 data.insert("thema".into(), v);
             }
             let id = store(&mut tx, None, data).await?;
-            finish(tx, id, true, false).await
+            finish(tx, id, true, false, Some(&section)).await
         }
     }
+}
+
+/// A save from the GUI's dialog (`PUT /api/knowledge/{id}`): the fields of the
+/// generic endpoint, but only while the page is still in the state `base` it
+/// was read in – otherwise conflict, nothing written (no AI note is lost).
+pub async fn save_gui(db: &Db, actor: &Actor, id: i64, mut data: Data, base: &str) -> Result<Saved> {
+    misc::prepare_generic(TABLE, Some(id), &mut data)?;
+    let _one = WRITE_LOCK.lock().await;
+    let mut tx = db.begin(&actor.user).await?;
+    let row = crud::lock_row(&mut tx, TABLE, id).await?.ok_or_else(|| not_found(format!("Wissenseintrag #{id} nicht gefunden")))?;
+    if base.trim() != base_of(&row) {
+        let when = row.text("aenddatum").map(|d| format!(" (zuletzt am {d})")).unwrap_or_default();
+        return Err(conflict(format!("Die Seite wurde inzwischen geändert{when} – neu laden; nichts gespeichert")));
+    }
+    if data.is_empty() {
+        return finish(tx, id, false, true, None).await;
+    }
+    let written = data.get("beschreibung").and_then(Value::to_text);
+    if let Some(t) = &written {
+        check_size(t, text_limit(tx.backend, &tx.schema), "Der Text")?;
+    }
+    misc::generic_save_tx(&mut tx, TABLE, Some(id), &mut data).await?;
+    finish(tx, id, false, false, written.as_deref()).await
 }
 
 /// One change of a page in the audit trail.
@@ -305,7 +378,7 @@ pub struct History {
 pub async fn history(db: &Db, id: Option<i64>, title: Option<&str>, limit: i64) -> Result<History> {
     let id = match (id, title.map(str::trim).filter(|t| !t.is_empty())) {
         (Some(id), _) => id,
-        (None, Some(t)) => super::wiki::page(db, None, Some(t)).await?.row.int("id").unwrap_or(0),
+        (None, Some(t)) => pick_title(&db.query(TITLES, &[]).await?, t, None).ok_or_else(|| not_found(format!("Wissenseintrag '{t}' nicht gefunden")))?,
         (None, None) => return Err(invalid("Id oder Titel des Wissenseintrags fehlt")),
     };
     let title = db.query_one("SELECT Bezeichnung FROM wissen WHERE ID = ?", &[Value::Int(id)]).await?.and_then(|r| r.text("bezeichnung"));
@@ -332,4 +405,143 @@ pub async fn history(db: &Db, id: Option<i64>, title: Option<&str>, limit: i64) 
         "Kein Änderungsprotokoll: die ElageR-Erweiterung ist nicht installiert"
     };
     Ok(History { id, title, available, changes, note })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::{ColKind, ColumnInfo, TableInfo};
+    use crate::db::Schema;
+
+    fn schema(ty: &str) -> Schema {
+        let mut columns = indexmap::IndexMap::new();
+        columns.insert("beschreibung".to_string(), ColumnInfo { name: "Beschreibung".into(), sql_type: ty.into(), kind: ColKind::Text, auto: false, max_len: None });
+        let mut s = Schema::default();
+        s.tables.insert("wissen".into(), TableInfo { name: "wissen".into(), columns, stamped: false });
+        s
+    }
+
+    /// EleLa's TEXT holds 64 KiB on MySQL; elsewhere (and wider MySQL types) 1 MiB.
+    #[test]
+    fn text_limit_per_backend() {
+        assert_eq!(text_limit(Backend::MySql, &schema("text")), 65_535);
+        assert_eq!(text_limit(Backend::MySql, &schema("TINYTEXT")), 255);
+        assert_eq!(text_limit(Backend::MySql, &schema("mediumtext")), TEXT_MAX);
+        assert_eq!(text_limit(Backend::MySql, &schema("longtext")), TEXT_MAX);
+        assert_eq!(text_limit(Backend::Postgres, &schema("text")), TEXT_MAX);
+        assert_eq!(text_limit(Backend::Sqlite, &schema("TEXT")), TEXT_MAX);
+        assert!(limit_text(65_535).contains("65535 Bytes"));
+    }
+
+    /// The GUI's save names the base it opened the page with: a note appended
+    /// meanwhile is not overwritten (conflict), a fresh base saves; no change: unchanged.
+    #[tokio::test]
+    async fn gui_save_with_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let anna = Actor::new("anna");
+        let ki = Actor::new("KI-Test");
+        let s = append(&db, &ki, None, Some("Pixel-LEDs"), "erste Notiz", None, None, true).await.unwrap();
+        let page = super::super::wiki::page(&db, Some(s.id), None).await.unwrap();
+        assert_eq!(page.base, s.base);
+        // the AI notes something while Anna edits
+        append(&db, &ki, Some(s.id), None, "zweite Notiz", None, None, true).await.unwrap();
+        let e = save_gui(&db, &anna, s.id, crate::data! {"beschreibung" => "Annas Fassung"}, &page.base).await.unwrap_err();
+        assert!(e.to_string().starts_with("Die Seite wurde inzwischen geändert"), "{e}");
+        assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::Conflict(_))));
+        let now = super::super::wiki::page(&db, Some(s.id), None).await.unwrap();
+        assert!(now.row.text("beschreibung").unwrap().contains("zweite Notiz"));
+        // with the fresh base it saves; an empty change is no write
+        let r = save_gui(&db, &anna, s.id, crate::data! {"beschreibung" => "Annas Fassung", "thema" => "Bauteile"}, &now.base).await.unwrap();
+        assert!(!r.unchanged && r.base != now.base);
+        let r2 = save_gui(&db, &anna, s.id, Data::new(), &r.base).await.unwrap();
+        assert!(r2.unchanged && r2.base == r.base);
+        // the GUI refuses a second page of the same title, also through the generic endpoint
+        let e = misc::generic_save(&db, &anna, "wissen", None, crate::data! {"bezeichnung" => "pixel-leds"}).await.unwrap_err();
+        assert!(e.to_string().contains("existiert bereits"), "{e}");
+        let e = save_gui(&db, &anna, 999_999, Data::new(), "x").await.unwrap_err();
+        assert!(e.to_string().contains("nicht gefunden"), "{e}");
+    }
+
+    /// Duplicates that exist already (EleLa data) stay editable; only a new name is checked.
+    #[tokio::test]
+    async fn existing_duplicates_stay_editable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let mut tx = db.begin("t").await.unwrap();
+        let a = crud::insert(&mut tx, "wissen", &crate::data! {"bezeichnung" => "Doppelt"}).await.unwrap();
+        crud::insert(&mut tx, "wissen", &crate::data! {"bezeichnung" => "Doppelt"}).await.unwrap();
+        tx.commit().await.unwrap();
+        let anna = Actor::new("anna");
+        misc::generic_save(&db, &anna, "wissen", Some(a), crate::data! {"bezeichnung" => "Doppelt", "beschreibung" => "x"}).await.unwrap();
+        misc::generic_save(&db, &anna, "wissen", Some(a), crate::data! {"bezeichnung" => "Einzeln"}).await.unwrap();
+        let e = misc::generic_save(&db, &anna, "wissen", Some(a), crate::data! {"bezeichnung" => "DOPPELT"}).await.unwrap_err();
+        assert!(e.to_string().contains("existiert bereits"), "{e}");
+    }
+
+    /// 20 notes at once on one page: all there; 10 notes at once creating the same
+    /// new page: exactly one page with all ten.
+    #[tokio::test]
+    async fn concurrent_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ki = Actor::new("KI-Test");
+        let s = append(&db, &ki, None, Some("Viele"), "Start", None, None, true).await.unwrap();
+        let tasks: Vec<_> = (0..20)
+            .map(|i| {
+                let (db, ki) = (db.clone(), ki.clone());
+                tokio::spawn(async move { append(&db, &ki, Some(s.id), None, &format!("Notiz-{i:02}"), None, None, true).await })
+            })
+            .collect();
+        for t in tasks {
+            t.await.unwrap().unwrap();
+        }
+        let text = crud::get(&db, "wissen", s.id).await.unwrap().unwrap().text("beschreibung").unwrap();
+        for i in 0..20 {
+            assert_eq!(text.matches(&format!("Notiz-{i:02}")).count(), 1, "{i}: {text}");
+        }
+        let tasks: Vec<_> = (0..10)
+            .map(|i| {
+                let (db, ki) = (db.clone(), ki.clone());
+                tokio::spawn(async move { append(&db, &ki, None, Some("Neu und gleich"), &format!("Neu-{i}"), None, None, true).await })
+            })
+            .collect();
+        let mut created = 0;
+        for t in tasks {
+            created += t.await.unwrap().unwrap().created as usize;
+        }
+        assert_eq!(created, 1);
+        let rows = db.query("SELECT Beschreibung FROM wissen WHERE Bezeichnung = 'Neu und gleich'", &[]).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let t = rows[0].text("beschreibung").unwrap();
+        assert!((0..10).all(|i| t.contains(&format!("Neu-{i}"))), "{t}");
+    }
+
+    /// A text the database does not keep as sent (here a trigger cuts it, as
+    /// non-strict MySQL does with TEXT) is rolled back with an error.
+    #[tokio::test]
+    async fn truncated_text_is_rolled_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ki = Actor::new("KI-Test");
+        let s = append(&db, &ki, None, Some("Kurz"), "Start", None, None, true).await.unwrap();
+        let before = crud::get(&db, "wissen", s.id).await.unwrap().unwrap().text("beschreibung").unwrap();
+        db.execute_raw("CREATE TRIGGER elager_test_cut AFTER UPDATE OF Beschreibung ON wissen WHEN length(NEW.Beschreibung) > 60 BEGIN UPDATE wissen SET Beschreibung = substr(NEW.Beschreibung, 1, 60) WHERE ID = NEW.ID; END").await.unwrap();
+        db.reload_schema().await.unwrap();
+        let e = append(&db, &ki, Some(s.id), None, "eine längere Notiz", None, None, true).await.unwrap_err();
+        assert!(e.to_string().contains("nicht vollständig gespeichert"), "{e}");
+        assert_eq!(crud::get(&db, "wissen", s.id).await.unwrap().unwrap().text("beschreibung").unwrap(), before);
+    }
+
+    /// A text stored as binary is not appended to.
+    #[tokio::test]
+    async fn blob_text_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ki = Actor::new("KI-Test");
+        let s = append(&db, &ki, None, Some("Binär"), "Start", None, None, true).await.unwrap();
+        db.execute_raw(&format!("UPDATE wissen SET Beschreibung = X'414243' WHERE ID = {}", s.id)).await.unwrap();
+        let e = append(&db, &ki, Some(s.id), None, "x", None, None, true).await.unwrap_err();
+        assert!(e.to_string().contains("binär gespeichert"), "{e}");
+    }
 }

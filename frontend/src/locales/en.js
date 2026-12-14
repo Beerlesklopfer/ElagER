@@ -435,6 +435,8 @@ export default {
   'knowledge.title': 'Knowledge',
   'knowledge.family': "Category",
   'knowledge.family_hint': "\"/\" separates sub-categories, e.g. Components/Crystals",
+  'knowledge.conflict_title': 'Page changed meanwhile',
+  'knowledge.conflict_reload': 'Reload (discard changes)',
   'knowledge.families': "Categories",
   'knowledge.all': "All entries",
   'knowledge.no_family': "Without category",
