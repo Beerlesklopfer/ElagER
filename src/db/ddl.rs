@@ -49,6 +49,9 @@
 //!   `projektversion`) oder `fw` (Firmware-Freigabe), Name, Größe, SHA-256, wer
 //!   und wann; die Dateien selbst liegen außerhalb der Repositories im Ordner
 //!   `releases` des Servers
+//! * `elager_cli_sitzung` – (ab v20) Arbeitsplatz-Sitzungen von `elager-cli`:
+//!   SHA-256 des Sitzungsschlüssels (nie der Schlüssel selbst), Benutzer,
+//!   Arbeitsplatz, Ende und Verlängerungsgrenze; überstehen einen Neustart des Servers
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -66,7 +69,7 @@
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
-//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -77,7 +80,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 19;
+pub const DDL_VERSION: i64 = 20;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -162,6 +165,8 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     if purge {
         v.push("DROP TABLE IF EXISTS elager_audit".into());
         v.push("DROP TABLE IF EXISTS elager_session".into());
+        // workstation sessions are no user data: everybody logs in again
+        v.push("DROP TABLE IF EXISTS elager_cli_sitzung".into());
         v.push("DROP TABLE IF EXISTS elager_meta".into());
     } else {
         v.push("DELETE FROM elager_meta WHERE name = 'ddl_version'".into());
@@ -203,7 +208,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_kistenart.Foto_ID`; v13 → v14: `elager_rolle`, `elager_benutzer`; v14 → v15:
 /// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`; v16 → v17: workstation,
 /// client id and refresh time of `elager_ordnersperre`; v17 → v18:
-/// `elager_firmware_release`; v18 → v19: `elager_release_file`). Does nothing in read-only mode or without
+/// `elager_firmware_release`; v18 → v19: `elager_release_file`; v19 → v20:
+/// `elager_cli_sitzung`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -250,6 +256,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(folder_lock_statements(backend));
     v.extend(firmware_statements(backend));
     v.extend(release_file_statements(backend));
+    v.extend(cli_session_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
@@ -750,6 +757,38 @@ pub fn release_file_statements(backend: Backend) -> Vec<String> {
         match backend {
             Backend::MySql => format!("{TRY}CREATE INDEX elager_release_file_ref ON elager_release_file (Art, Projekt_ID, Ref_ID)"),
             _ => "CREATE INDEX IF NOT EXISTS elager_release_file_ref ON elager_release_file (Art, Projekt_ID, Ref_ID)".to_string(),
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// elager_cli_sitzung (v20): workstation sessions of elager-cli
+// ---------------------------------------------------------------------------
+
+/// `elager_cli_sitzung`: one row per workstation session (`elager-cli login`,
+/// see `auth`). Hash is the SHA-256 (hex) of the session secret – the secret
+/// itself is never stored, a copy of the table opens no session; unique.
+/// Benutzer_ID the `elager_benutzer.ID`, Arbeitsplatz the workstation label,
+/// Erstellt, Ablauf (end) and Erneuerbar_Bis (renewal limit) in Unix seconds
+/// (UTC, no time zone questions between the backends). Rows past Ablauf are
+/// deleted at the server start and with every login; a new password or a
+/// disabled user deletes the user's rows. No IDGUID/AendDatum: nothing outside
+/// ElageR reads or syncs it. Without stamp/audit triggers like the label tables.
+pub fn cli_session_statements(backend: Backend) -> Vec<String> {
+    let (id, big) = match backend {
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER"),
+        Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "BIGINT"),
+        Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "BIGINT"),
+    };
+    let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS elager_cli_sitzung ({id}, Hash VARCHAR(64) NOT NULL, Benutzer_ID {big} NOT NULL, \
+             Arbeitsplatz VARCHAR(100), Erstellt {big} NOT NULL, Ablauf {big} NOT NULL, Erneuerbar_Bis {big} NOT NULL){cs}"
+        ),
+        match backend {
+            Backend::MySql => format!("{TRY}CREATE UNIQUE INDEX elager_cli_sitzung_ux ON elager_cli_sitzung (Hash)"),
+            _ => "CREATE UNIQUE INDEX IF NOT EXISTS elager_cli_sitzung_ux ON elager_cli_sitzung (Hash)".to_string(),
         },
     ]
 }

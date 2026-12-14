@@ -3,7 +3,9 @@
 
 //! Login of browser users: ElageR's own users (`elager_benutzer`) with a
 //! configurable role each (`elager_rolle`, a set of [`Right`]s), passwords
-//! hashed with argon2id, sessions in memory, failed logins rate-limited.
+//! hashed with argon2id, browser sessions in memory, workstation sessions
+//! (`elager-cli login`) in memory and, hashed, in `elager_cli_sitzung` (they
+//! survive a restart of the server), failed logins rate-limited.
 //!
 //! MCP/AI clients and scripts keep the bearer token; a loopback server without
 //! proxy and token stays open as before. Reading needs no right; every write
@@ -23,6 +25,10 @@ use std::time::{Duration, Instant};
 
 pub const USERS: &str = "elager_benutzer";
 pub const ROLES: &str = "elager_rolle";
+/// Workstation sessions (v20): SHA-256 of the secret, user, workstation, end and
+/// renewal limit (Unix seconds). Read when a bearer secret is not in memory (after
+/// a restart), so a package update no longer logs out every `elager-cli`.
+pub const CLI_SESSIONS: &str = "elager_cli_sitzung";
 
 /// Name of the session cookie.
 pub const COOKIE: &str = "elager_session";
@@ -547,6 +553,9 @@ pub async fn update_user(db: &Db, actor: &Actor, id: i64, p: &UserPatch) -> Resu
     }
     if let Some(a) = aktiv {
         d.insert("aktiv".into(), Value::Int(a as i64));
+        if !a {
+            delete_cli_rows(db, &mut tx, id).await?;
+        }
     }
     if let Some(i) = info {
         d.insert("info".into(), i.into());
@@ -566,6 +575,8 @@ pub async fn set_password(db: &Db, actor: &Actor, id: i64, hash: String) -> Resu
         return Err(not_found(format!("Benutzer #{id} nicht gefunden")));
     }
     crate::db::crud::update(&mut tx, USERS, id, &crate::data! {"passwort_hash" => hash}).await?;
+    // a new password ends the user's workstation sessions, also the stored ones
+    delete_cli_rows(db, &mut tx, id).await?;
     tx.commit().await
 }
 
@@ -699,10 +710,19 @@ struct Session {
     cli: Option<CliTimes>,
 }
 
+/// Times of a workstation session in Unix seconds (wall clock: they are stored
+/// and survive a restart, unlike an `Instant`).
 #[derive(Clone, Copy)]
 struct CliTimes {
-    expires: Instant,
-    renew_until: Instant,
+    expires: i64,
+    renew_until: i64,
+    /// the session has its row in [`CLI_SESSIONS`] (false: the database is
+    /// read-only or older than v20, the session lives in memory only)
+    stored: bool,
+}
+
+fn now_s() -> i64 {
+    chrono::Utc::now().timestamp()
 }
 
 /// A workstation session as the client sees it (login, renew, `GET /api/cli/session`).
@@ -717,19 +737,16 @@ pub struct CliSessionInfo {
     pub expires_in: u64,
 }
 
-fn wall(at: Instant) -> String {
-    let left = at.saturating_duration_since(Instant::now());
-    (chrono::Utc::now() + chrono::Duration::from_std(left).unwrap_or_default()).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+fn wall(at: i64) -> String {
+    chrono::DateTime::<chrono::Utc>::from_timestamp(at, 0).unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 impl CliTimes {
     fn info(&self, user: SessionUser) -> CliSessionInfo {
-        CliSessionInfo {
-            user,
-            expires_at: wall(self.expires),
-            renew_until: wall(self.renew_until),
-            expires_in: self.expires.saturating_duration_since(Instant::now()).as_secs(),
-        }
+        CliSessionInfo { user, expires_at: wall(self.expires), renew_until: wall(self.renew_until), expires_in: (self.expires - now_s()).max(0) as u64 }
+    }
+    fn over(&self) -> bool {
+        now_s() >= self.expires
     }
 }
 
@@ -806,6 +823,41 @@ pub struct Auth {
     /// lifetime of new workstation sessions in seconds (0: [`CLI_LIFETIME`]);
     /// `[Server] CliSitzung`, applied again by a reload
     cli_lifetime: AtomicU64,
+    /// bearer secrets looked up in [`CLI_SESSIONS`] in vain (a random secret is
+    /// never created later): not asked again for [`CLI_MISS_TTL`]
+    cli_misses: Mutex<HashMap<[u8; 32], Instant>>,
+}
+
+/// How long an unknown bearer secret is not looked up in the database again.
+const CLI_MISS_TTL: Duration = Duration::from_secs(300);
+
+fn hex(key: &[u8; 32]) -> String {
+    key.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Workstation sessions can be stored: the table exists and the database is writable.
+async fn cli_store_ok(db: &Db) -> bool {
+    !db.readonly && db.schema().await.has_table(CLI_SESSIONS)
+}
+
+/// Deletes the stored workstation sessions of a user (new password, disabled), in `tx`.
+async fn delete_cli_rows(db: &Db, tx: &mut crate::db::Tx, user_id: i64) -> Result<()> {
+    if db.schema().await.has_table(CLI_SESSIONS) {
+        tx.execute(&format!("DELETE FROM {CLI_SESSIONS} WHERE Benutzer_ID = ?"), &[Value::Int(user_id)]).await?;
+    }
+    Ok(())
+}
+
+/// Deletes expired workstation sessions from [`CLI_SESSIONS`] (server start,
+/// every login); returns how many. Nothing to do without the table or read-only.
+pub async fn cleanup_cli_sessions(db: &Db) -> Result<u64> {
+    if !cli_store_ok(db).await {
+        return Ok(0);
+    }
+    let mut tx = db.begin("elager").await?;
+    let r = tx.execute(&format!("DELETE FROM {CLI_SESSIONS} WHERE Ablauf <= ?"), &[Value::Int(now_s())]).await?;
+    tx.commit().await?;
+    Ok(r.rows_affected)
 }
 
 /// Keys: SHA-256 over a per-process salt, the name and the password; never stored.
@@ -892,24 +944,155 @@ impl Auth {
     /// New workstation session for `user` from `client` (label): valid for
     /// [`Auth::cli_lifetime`], renewable up to [`CLI_RENEW_MAX`] after now.
     /// Returns the secret (64 hex digits) the client sends as bearer token.
+    /// In memory only: [`Auth::login_cli`] stores it in the database as well.
     pub fn create_cli(&self, mut user: SessionUser, client: &str) -> (String, CliSessionInfo) {
         use rand_core::RngCore;
         let mut b = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut b);
         let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
         let now = Instant::now();
-        let renew_until = now + CLI_RENEW_MAX;
-        let times = CliTimes { expires: (now + self.cli_lifetime()).min(renew_until), renew_until };
+        let renew_until = now_s() + CLI_RENEW_MAX.as_secs() as i64;
+        let times = CliTimes { expires: (now_s() + self.cli_lifetime().as_secs() as i64).min(renew_until), renew_until, stored: false };
         user.client = Some(clean_client(client));
         let mut m = self.sessions.lock().unwrap();
         if m.len() > 10_000 {
             m.retain(|_, s| match s.cli {
-                Some(t) => t.expires > Instant::now(),
+                Some(t) => !t.over(),
                 None => s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE,
             });
         }
         m.insert(key_of(&id), Session { user: user.clone(), created: now, last: now, checked: now, generation: self.generation.load(Ordering::SeqCst), cli: Some(times) });
         (id, times.info(user))
+    }
+
+    /// Writes the workstation session of `id` into [`CLI_SESSIONS`] (and deletes
+    /// expired ones); false when it stays in memory only (read-only database,
+    /// extension older than v20, database error – then it ends with a restart, as before).
+    async fn store_cli(&self, db: &Db, id: &str) -> bool {
+        if !cli_store_ok(db).await {
+            return false;
+        }
+        let key = key_of(id);
+        let Some((user, t)) = self.sessions.lock().unwrap().get(&key).and_then(|s| s.cli.map(|t| (s.user.clone(), t))) else { return false };
+        let res = async {
+            let mut tx = db.begin(&user.name).await?;
+            tx.execute(&format!("DELETE FROM {CLI_SESSIONS} WHERE Ablauf <= ?"), &[Value::Int(now_s())]).await?;
+            tx.execute(
+                &format!("INSERT INTO {CLI_SESSIONS} (Hash, Benutzer_ID, Arbeitsplatz, Erstellt, Ablauf, Erneuerbar_Bis) VALUES (?, ?, ?, ?, ?, ?)"),
+                &[Value::Text(hex(&key)), Value::Int(user.id), Value::Text(user.client.clone().unwrap_or_default()), Value::Int(now_s()), Value::Int(t.expires), Value::Int(t.renew_until)],
+            )
+            .await?;
+            tx.commit().await
+        }
+        .await;
+        match res {
+            Ok(()) => {
+                let still = match self.sessions.lock().unwrap().get_mut(&key).and_then(|s| s.cli.as_mut()) {
+                    Some(t) => {
+                        t.stored = true;
+                        true
+                    }
+                    None => false,
+                };
+                if !still {
+                    // ended meanwhile (new password, user disabled, logout): the
+                    // row written after that must not bring it back
+                    self.forget_cli_row(db, key, false).await;
+                    return false;
+                }
+                true
+            }
+            Err(e) => {
+                tracing::warn!("Arbeitsplatz-Sitzung nicht gespeichert ({e:#}) – sie endet mit einem Neustart des Servers");
+                false
+            }
+        }
+    }
+
+    /// A workstation session from [`CLI_SESSIONS`] that is not in memory (the
+    /// server restarted, or another server opened it): loaded with the user's
+    /// current role and rights. None: unknown, expired (its row is deleted), or
+    /// the user is gone or disabled.
+    async fn load_cli(&self, db: &Db, key: [u8; 32]) -> Option<()> {
+        if !db.schema().await.has_table(CLI_SESSIONS) {
+            return None;
+        }
+        {
+            let mut miss = self.cli_misses.lock().unwrap();
+            if miss.get(&key).is_some_and(|t| t.elapsed() < CLI_MISS_TTL) {
+                return None;
+            }
+            if miss.len() > 10_000 {
+                miss.clear();
+            }
+        }
+        let missed = || {
+            self.cli_misses.lock().unwrap().insert(key, Instant::now());
+            None
+        };
+        let row = match db
+            .query_one(&format!("SELECT Benutzer_ID, Arbeitsplatz, Ablauf, Erneuerbar_Bis FROM {CLI_SESSIONS} WHERE Hash = ?"), &[Value::Text(hex(&key))])
+            .await
+        {
+            Ok(Some(r)) => r,
+            Ok(None) => return missed(),
+            Err(e) => {
+                tracing::warn!("Arbeitsplatz-Sitzung nicht lesbar: {e:#}");
+                return None;
+            }
+        };
+        let times = CliTimes { expires: row.int("ablauf").unwrap_or(0), renew_until: row.int("erneuerbar_bis").unwrap_or(0), stored: true };
+        // a final outcome is remembered like an unknown secret: a read-only
+        // database cannot delete the row, it would be read on every request
+        let gone = |what: &str| {
+            tracing::debug!("Gespeicherte Arbeitsplatz-Sitzung verworfen: {what}");
+            self.cli_misses.lock().unwrap().insert(key, Instant::now());
+            None
+        };
+        if times.over() {
+            self.forget_cli_row(db, key, true).await;
+            return gone("abgelaufen");
+        }
+        let (u, rechte) = match user_access(db, row.int("benutzer_id").unwrap_or(0)).await {
+            Ok(Some(x)) if x.0.aktiv => x,
+            Ok(_) => {
+                self.forget_cli_row(db, key, false).await;
+                return gone("Benutzer fehlt oder ist gesperrt");
+            }
+            Err(e) => {
+                tracing::warn!("Arbeitsplatz-Sitzung: Benutzer nicht lesbar: {e:#}");
+                return None;
+            }
+        };
+        let user = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: Some(row.text("arbeitsplatz").map(|c| clean_client(&c)).unwrap_or_else(|| clean_client(""))) };
+        let now = Instant::now();
+        let gen = self.generation.load(Ordering::SeqCst);
+        self.sessions.lock().unwrap().entry(key).or_insert(Session { user, created: now, last: now, checked: now, generation: gen, cli: Some(times) });
+        Some(())
+    }
+
+    /// Deletes the row of a workstation session (best effort; read-only:
+    /// nothing). `only_expired`: only while its end has passed in the database
+    /// (another server may have renewed it meanwhile).
+    async fn forget_cli_row(&self, db: &Db, key: [u8; 32], only_expired: bool) -> bool {
+        if !cli_store_ok(db).await {
+            return false;
+        }
+        let res = async {
+            let mut tx = db.begin("elager").await?;
+            let r = if only_expired {
+                tx.execute(&format!("DELETE FROM {CLI_SESSIONS} WHERE Hash = ? AND Ablauf <= ?"), &[Value::Text(hex(&key)), Value::Int(now_s())]).await?
+            } else {
+                tx.execute(&format!("DELETE FROM {CLI_SESSIONS} WHERE Hash = ?"), &[Value::Text(hex(&key))]).await?
+            };
+            tx.commit().await?;
+            anyhow::Ok(r.rows_affected > 0)
+        }
+        .await;
+        res.unwrap_or_else(|e| {
+            tracing::warn!("Arbeitsplatz-Sitzung nicht gelöscht: {e:#}");
+            false
+        })
     }
 
     /// The workstation session of `id` (None: unknown, expired, or a browser session).
@@ -922,32 +1105,76 @@ impl Auth {
     /// Extends a valid workstation session by the lifetime, at most up to its renewal limit.
     pub async fn renew_cli(&self, db: &Db, id: &str) -> Option<CliSessionInfo> {
         let user = self.lookup_kind(db, id, true).await?;
-        let lifetime = self.cli_lifetime();
-        let mut m = self.sessions.lock().unwrap();
-        let s = m.get_mut(&key_of(id))?;
-        let t = s.cli.as_mut()?;
-        t.expires = (Instant::now() + lifetime).min(t.renew_until).max(t.expires);
+        let lifetime = self.cli_lifetime().as_secs() as i64;
+        let key = key_of(id);
+        let t = {
+            let mut m = self.sessions.lock().unwrap();
+            let s = m.get_mut(&key)?;
+            let t = s.cli.as_mut()?;
+            t.expires = (now_s() + lifetime).min(t.renew_until).max(t.expires);
+            *t
+        };
+        if t.stored && cli_store_ok(db).await {
+            let res = async {
+                let mut tx = db.begin(&user.name).await?;
+                let r = tx.execute(&format!("UPDATE {CLI_SESSIONS} SET Ablauf = ? WHERE Hash = ?"), &[Value::Int(t.expires), Value::Text(hex(&key))]).await?;
+                tx.commit().await?;
+                anyhow::Ok(r.rows_affected)
+            }
+            .await;
+            match res {
+                // no row changed: gone (revoked elsewhere – logout on another
+                // server, new password)? MySQL may also count an unchanged row as 0
+                Ok(0) => {
+                    let gone = db.query_one(&format!("SELECT ID FROM {CLI_SESSIONS} WHERE Hash = ?"), &[Value::Text(hex(&key))]).await.is_ok_and(|r| r.is_none());
+                    if gone {
+                        self.sessions.lock().unwrap().remove(&key);
+                        return None;
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("Verlängerung der Arbeitsplatz-Sitzung nicht gespeichert: {e:#}"),
+            }
+        }
         Some(t.info(user))
     }
 
-    /// Ends a workstation session; false when it was not one (or not known).
-    pub fn remove_cli(&self, id: &str) -> bool {
-        let mut m = self.sessions.lock().unwrap();
+    /// Ends a workstation session, in memory and in the database; false when
+    /// it was not one (or not known).
+    pub async fn remove_cli(&self, db: &Db, id: &str) -> bool {
         let key = key_of(id);
-        match m.get(&key) {
-            Some(s) if s.cli.is_some() => {
-                m.remove(&key);
-                true
+        let in_memory = {
+            let mut m = self.sessions.lock().unwrap();
+            match m.get(&key) {
+                Some(s) if s.cli.is_some() => {
+                    m.remove(&key);
+                    true
+                }
+                Some(_) => return false,
+                None => false,
             }
-            _ => false,
-        }
+        };
+        let in_db = id.len() == 64 && self.forget_cli_row(db, key, false).await;
+        in_memory || in_db
     }
 
-    /// Sessions open now: (browser, workstation).
-    pub fn session_counts(&self) -> (usize, usize) {
-        let m = self.sessions.lock().unwrap();
-        let cli = m.values().filter(|s| s.cli.is_some_and(|t| t.expires > Instant::now())).count();
-        let browser = m.values().filter(|s| s.cli.is_none() && s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE).count();
+    /// Sessions open now: (browser, workstation). Workstation sessions are
+    /// counted in the database when it has them (also those not used since a restart).
+    pub async fn session_counts(&self, db: &Db) -> (usize, usize) {
+        let (browser, cli) = {
+            let m = self.sessions.lock().unwrap();
+            let cli = m.values().filter(|s| s.cli.is_some_and(|t| !t.over())).count();
+            let browser = m.values().filter(|s| s.cli.is_none() && s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE).count();
+            (browser, cli)
+        };
+        if db.schema().await.has_table(CLI_SESSIONS) {
+            let memory_only = self.sessions.lock().unwrap().values().filter(|s| s.cli.is_some_and(|t| !t.over() && !t.stored)).count();
+            if let Ok(n) = db.scalar(&format!("SELECT COUNT(*) AS n FROM {CLI_SESSIONS} WHERE Ablauf > ?"), &[Value::Int(now_s())]).await {
+                if let Some(n) = n.as_i64() {
+                    return (browser, n as usize + memory_only);
+                }
+            }
+        }
         (browser, cli)
     }
 
@@ -972,32 +1199,69 @@ impl Auth {
     }
 
     /// A session of the given kind only: a cookie never opens a workstation
-    /// session and a bearer secret never a browser session.
+    /// session and a bearer secret never a browser session. A workstation
+    /// session not in memory is looked up in [`CLI_SESSIONS`] (after a restart).
     async fn lookup_kind(&self, db: &Db, id: &str, cli: bool) -> Option<SessionUser> {
         if id.len() != 64 {
             return None;
         }
         let key = key_of(id);
+        if cli && !self.sessions.lock().unwrap().contains_key(&key) {
+            self.load_cli(db, key).await?;
+        }
         let gen = self.generation.load(Ordering::SeqCst);
-        let (user, stale) = {
+        // Err(stored): the session is over (removed from memory)
+        let found = {
             let mut m = self.sessions.lock().unwrap();
             let s = m.get_mut(&key)?;
             if s.cli.is_some() != cli {
                 return None;
             }
             let over = match s.cli {
-                Some(t) => Instant::now() >= t.expires,
+                Some(t) => t.over(),
                 None => s.last.elapsed() >= IDLE || s.created.elapsed() >= MAX_AGE,
             };
             if over {
+                let stored = s.cli.is_some_and(|t| t.stored);
                 m.remove(&key);
+                Err(stored)
+            } else {
+                s.last = Instant::now();
+                Ok((s.user.clone(), s.checked.elapsed() >= RECHECK || s.generation != gen, s.cli.is_some_and(|t| t.stored)))
+            }
+        };
+        let (user, stale, stored) = match found {
+            Ok(x) => x,
+            Err(stored) => {
+                // only if it is over in the database too: another server may
+                // have renewed it (then the next request loads the later end)
+                if stored {
+                    self.forget_cli_row(db, key, true).await;
+                }
                 return None;
             }
-            s.last = Instant::now();
-            (s.user.clone(), s.checked.elapsed() >= RECHECK || s.generation != gen)
         };
         if !stale {
             return Some(user);
+        }
+        // a stored workstation session whose row is gone was revoked elsewhere
+        // (`elager user passwd`, another server, a logout there)
+        if stored {
+            match db.query_one(&format!("SELECT Ablauf FROM {CLI_SESSIONS} WHERE Hash = ?"), &[Value::Text(hex(&key))]).await {
+                Ok(None) => {
+                    self.sessions.lock().unwrap().remove(&key);
+                    return None;
+                }
+                Ok(Some(r)) => {
+                    // renewed by another server: take over its end
+                    if let Some(a) = r.int("ablauf") {
+                        if let Some(t) = self.sessions.lock().unwrap().get_mut(&key).and_then(|s| s.cli.as_mut()) {
+                            t.expires = t.expires.max(a);
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
         }
         match user_access(db, user.id).await {
             Ok(Some((u, rechte))) if u.aktiv => {
@@ -1011,6 +1275,9 @@ impl Auth {
             }
             Ok(_) => {
                 self.sessions.lock().unwrap().remove(&key);
+                if stored {
+                    self.forget_cli_row(db, key, false).await;
+                }
                 None
             }
             // database briefly unreachable: keep the known state
@@ -1167,7 +1434,9 @@ impl Auth {
         let (u, rechte) = self.verify(db, name, password, ip, true).await?;
         let _ = touch_login(db, &u.name, u.id).await;
         let su = SessionUser { id: u.id, name: u.name, rolle: u.rolle, rechte, client: None };
-        Ok(self.create_cli(su, client))
+        let (id, info) = self.create_cli(su, client);
+        self.store_cli(db, &id).await;
+        Ok((id, info))
     }
 
     /// Checks name and password and opens a session (id for the cookie).
@@ -1673,24 +1942,23 @@ mod cli_session_tests {
         assert!(auth.lookup(&db, &id).await.is_none(), "never as cookie");
         let browser = auth.create(anna());
         assert!(auth.lookup_cli(&db, &browser).await.is_none(), "a browser session is no bearer");
-        assert_eq!(auth.session_counts(), (1, 1));
+        assert_eq!(auth.session_counts(&db).await, (1, 1));
         // over: gone
-        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = Instant::now();
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = now_s();
         assert!(auth.lookup_cli(&db, &id).await.is_none());
         assert!(!auth.sessions.lock().unwrap().contains_key(&key_of(&id)));
         assert!(auth.renew_cli(&db, &id).await.is_none());
         // renewal never beyond the renewal limit
         let (id, _) = auth.create_cli(anna(), "PC-A");
-        let limit = Instant::now() + Duration::from_secs(60);
-        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().renew_until = limit;
-        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = Instant::now() + Duration::from_secs(10);
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().renew_until = now_s() + 60;
+        auth.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = now_s() + 10;
         let r = auth.renew_cli(&db, &id).await.unwrap();
         assert!(r.expires_in <= 60 && r.expires_in >= 50, "{r:?}");
         // the browser logout cannot end it, the workstation logout can
         auth.remove(&id);
         assert!(auth.lookup_cli(&db, &id).await.is_some());
-        assert!(!auth.remove_cli(&browser), "not a workstation session");
-        assert!(auth.remove_cli(&id));
+        assert!(!auth.remove_cli(&db, &browser).await, "not a workstation session");
+        assert!(auth.remove_cli(&db, &id).await);
         assert!(auth.lookup_cli(&db, &id).await.is_none());
         // a password change (end_user) ends workstation sessions too
         let (id, _) = auth.create_cli(anna(), "PC-B");
@@ -1707,5 +1975,143 @@ mod cli_session_tests {
         auth.set_cli_lifetime(Duration::from_secs(u64::MAX / 4));
         assert_eq!(auth.cli_lifetime(), CLI_LIFETIME_MAX);
         assert_eq!(clean_client(&"x".repeat(200)).len(), MAX_CLIENT);
+    }
+
+    async fn rows(db: &Db) -> i64 {
+        db.scalar(&format!("SELECT COUNT(*) AS n FROM {CLI_SESSIONS}"), &[]).await.unwrap().as_i64().unwrap()
+    }
+
+    /// A workstation session survives a restart of the server (a new `Auth`):
+    /// stored hashed, loaded on the first request, renewal and logout reach the
+    /// database; a new password, a disabled user and expiry end the stored ones.
+    #[tokio::test]
+    async fn cli_sessions_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("t");
+        let h = hash_password("geheim123").unwrap();
+        create_user(&db, &a, &NewUser { name: "Root".into(), rolle: Some(json!("admin")), ..Default::default() }, h.clone()).await.unwrap();
+        let u = create_user(&db, &a, &NewUser { name: "Anna".into(), rolle: Some(json!("lesen")), ..Default::default() }, h.clone()).await.unwrap();
+        let first = Auth::new(false, false);
+        let (id, info) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        assert_eq!(rows(&db).await, 1);
+        // only the hash is stored, never the secret
+        let stored = db.scalar(&format!("SELECT Hash AS h FROM {CLI_SESSIONS}"), &[]).await.unwrap().as_str().map(String::from).unwrap();
+        assert_eq!(stored, hex(&key_of(&id)));
+        assert_ne!(stored, id);
+
+        // "restart": a new Auth knows nothing in memory
+        let second = Auth::new(false, false);
+        assert_eq!(second.session_counts(&db).await, (0, 1), "counted in the database");
+        let back = second.cli_info(&db, &id).await.expect("session after the restart");
+        assert_eq!(back.user.name, "Anna");
+        assert_eq!(back.user.client.as_deref(), Some("PC-A"));
+        assert_eq!(back.expires_at, info.expires_at);
+        assert_eq!(back.renew_until, info.renew_until);
+        assert!(second.lookup(&db, &id).await.is_none(), "never as cookie");
+        // a renewal is stored: a third start sees the new end
+        let key = key_of(&id);
+        second.sessions.lock().unwrap().get_mut(&key).unwrap().cli.as_mut().unwrap().expires = now_s() + 30;
+        let r = second.renew_cli(&db, &id).await.unwrap();
+        assert!(r.expires_in > 30);
+        let third = Auth::new(false, false);
+        assert_eq!(third.cli_info(&db, &id).await.unwrap().expires_at, r.expires_at);
+        // an unknown secret: None, and not asked again for a while
+        let bogus = "ab".repeat(32);
+        assert!(third.lookup_cli(&db, &bogus).await.is_none());
+        assert!(third.cli_misses.lock().unwrap().contains_key(&key_of(&bogus)));
+
+        // logout on another instance deletes the row; the first instance, which
+        // still has the session in memory, notices at its next check
+        assert!(third.remove_cli(&db, &id).await);
+        assert_eq!(rows(&db).await, 0);
+        assert!(Auth::new(false, false).lookup_cli(&db, &id).await.is_none());
+        first.sessions.lock().unwrap().get_mut(&key).unwrap().checked = Instant::now() - RECHECK - Duration::from_secs(1);
+        assert!(first.lookup_cli(&db, &id).await.is_none(), "revoked elsewhere");
+
+        // L2: a renewal of a session whose row is gone ends it
+        let (id, _) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        db.execute_raw(&format!("DELETE FROM {CLI_SESSIONS}")).await.unwrap();
+        assert!(first.renew_cli(&db, &id).await.is_none());
+        assert!(!first.sessions.lock().unwrap().contains_key(&key_of(&id)));
+        // L3: over in memory, but renewed in the database by another server: the row stays
+        // and the next request loads the later end
+        let (id, _) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        first.sessions.lock().unwrap().get_mut(&key_of(&id)).unwrap().cli.as_mut().unwrap().expires = now_s();
+        assert!(first.lookup_cli(&db, &id).await.is_none());
+        assert_eq!(rows(&db).await, 1, "renewed elsewhere: not deleted");
+        assert!(first.lookup_cli(&db, &id).await.is_some(), "loaded again with the later end");
+        assert!(first.remove_cli(&db, &id).await);
+        // L1: a session ended while its row was being written does not come back
+        let (id, _) = first.create_cli(SessionUser { id: u.id, name: "Anna".into(), rolle: None, rechte: vec![], client: None }, "PC-X");
+        first.sessions.lock().unwrap().remove(&key_of(&id));
+        assert!(!first.store_cli(&db, &id).await);
+        assert_eq!(rows(&db).await, 0);
+        let (id, _) = first.create_cli(SessionUser { id: u.id, name: "Anna".into(), rolle: None, rechte: vec![], client: None }, "PC-Y");
+        assert!(first.store_cli(&db, &id).await);
+        assert_eq!(rows(&db).await, 1);
+        assert!(first.remove_cli(&db, &id).await);
+        // a new password and a disabled user delete the stored sessions
+        let (id, _) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        set_password(&db, &a, u.id, h.clone()).await.unwrap();
+        assert_eq!(rows(&db).await, 0);
+        assert!(Auth::new(false, false).lookup_cli(&db, &id).await.is_none());
+        let (id, _) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        update_user(&db, &a, u.id, &UserPatch { aktiv: Some(false), ..Default::default() }).await.unwrap();
+        assert_eq!(rows(&db).await, 0);
+        assert!(Auth::new(false, false).lookup_cli(&db, &id).await.is_none());
+        update_user(&db, &a, u.id, &UserPatch { aktiv: Some(true), ..Default::default() }).await.unwrap();
+
+        // expired rows: not loaded (and deleted), cleaned up at the start and with a login
+        let (id, _) = first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        db.execute_raw(&format!("UPDATE {CLI_SESSIONS} SET Ablauf = 1")).await.unwrap();
+        let fresh = Auth::new(false, false);
+        assert!(fresh.lookup_cli(&db, &id).await.is_none());
+        assert!(fresh.cli_misses.lock().unwrap().contains_key(&key_of(&id)), "not read again on every request");
+        assert_eq!(rows(&db).await, 0);
+        first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-B").await.unwrap();
+        db.execute_raw(&format!("UPDATE {CLI_SESSIONS} SET Ablauf = 1 WHERE Arbeitsplatz = 'PC-A'")).await.unwrap();
+        assert_eq!(cleanup_cli_sessions(&db).await.unwrap(), 1);
+        assert_eq!(rows(&db).await, 1);
+        db.execute_raw(&format!("UPDATE {CLI_SESSIONS} SET Ablauf = 1")).await.unwrap();
+        first.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-C").await.unwrap();
+        assert_eq!(rows(&db).await, 1, "the login removed the expired row");
+    }
+
+    /// v19 → v20 adds the table (all backends get it, MySQL with its TRY index).
+    #[tokio::test]
+    async fn upgrade_adds_the_session_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        assert!(db.schema().await.has_table(CLI_SESSIONS));
+        db.execute_raw(&format!("DROP TABLE {CLI_SESSIONS}")).await.unwrap();
+        db.execute_raw("UPDATE elager_meta SET val = 19 WHERE name = 'ddl_version'").await.unwrap();
+        db.reload_schema().await.unwrap();
+        assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), Some(19));
+        assert!(db.schema().await.has_table(CLI_SESSIONS));
+        for b in [crate::db::Backend::Sqlite, crate::db::Backend::Postgres, crate::db::Backend::MySql] {
+            let s = crate::db::ddl::upgrade_statements(b).join(";\n");
+            assert!(s.contains("CREATE TABLE IF NOT EXISTS elager_cli_sitzung") && s.contains("elager_cli_sitzung_ux"), "{b:?}");
+            let purge = crate::db::ddl::uninstall_statements(b, &[], true).join(";\n");
+            assert!(purge.contains("DROP TABLE IF EXISTS elager_cli_sitzung"), "{b:?}");
+        }
+    }
+
+    /// Without the table (extension older than v20) sessions stay in memory, as before.
+    #[tokio::test]
+    async fn cli_sessions_without_the_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        create_user(&db, &Actor::new("t"), &NewUser { name: "Anna".into(), rolle: Some(json!("admin")), ..Default::default() }, hash_password("geheim123").unwrap()).await.unwrap();
+        db.execute_raw(&format!("DROP TABLE {CLI_SESSIONS}")).await.unwrap();
+        db.reload_schema().await.unwrap();
+        let auth = Auth::new(false, false);
+        let (id, _) = auth.login_cli(&db, "anna", "geheim123", "10.0.0.1", "PC-A").await.unwrap();
+        assert!(auth.lookup_cli(&db, &id).await.is_some());
+        assert_eq!(auth.session_counts(&db).await, (0, 1));
+        assert!(Auth::new(false, false).lookup_cli(&db, &id).await.is_none());
+        assert_eq!(cleanup_cli_sessions(&db).await.unwrap(), 0);
+        assert!(auth.remove_cli(&db, &id).await);
     }
 }

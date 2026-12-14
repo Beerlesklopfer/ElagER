@@ -72,6 +72,7 @@ elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, a
 .RB "| " discard
 .I id
 .RB [ \-\-yes ]
+.RB [ \-\-force ]
 .YS
 .SH DESCRIÇÃO
 .B elager-cli
@@ -127,6 +128,8 @@ no
 do servidor (10 horas por omissão) e pode ser renovada até sete dias depois do
 início de sessão.
 Uma sessão anterior noutro servidor é revogada primeiro.
+O servidor mantém a sessão após um reinício (só é guardado um hash do
+segredo, extensão ElageR v20).
 O servidor só aceita o início de sessão por https (ou a partir da própria máquina).
 .TP
 .B status
@@ -297,6 +300,14 @@ As cópias postas de lado
 .RI ( id .rescued\- hora )
 são listadas com indicações; nunca são enviadas nem apagadas
 automaticamente.
+Sem cópia normal ou só de leitura,
+.B discard
+mostra o que as cópias postas de lado do projeto ainda contêm (commits e
+ficheiros que o servidor não tem) e apaga-as depois de perguntar (ou com
+.BR \-\-yes );
+as cópias com commits não enviados só com
+.BR \-\-force .
+Não detêm bloqueio; nenhum é tocado.
 .SH BIBLIOTECA E PROJETOS
 O git é o
 .BR git (1)
@@ -374,8 +385,17 @@ segundos após um fim rápido do programa iniciado.
 O KiCad corre no seu próprio âmbito systemd (ou sessão) e sobrevive a um
 reinício do serviço.
 Uma pasta sem estado válido é posta de lado, nunca apagada; tal como uma
-cópia com ficheiros que o git não levou (ocultos, ignorados, stash) após o
-envio.
+cópia com commits ou ficheiros que o git não levou após o envio (ficheiros
+ocultos ou ignorados, stash; o ficheiro global de exclusões não se aplica).
+Só o que o KiCad regenera não conta:
+.BR *.kicad_prl ,
+.BR *\-backups/ ,
+.B .history/
+(histórico local do KiCad),
+ficheiros de bloqueio,
+.BR fp\-info\-cache ,
+gravações automáticas e ficheiros
+.BR *\-bak .
 Uma ligação fora da pasta do projeto ou para um ficheiro inexistente não
 abre nada e não deixa bloqueio.
 Se o envio falhar, cópia e bloqueio ficam; o serviço tenta de novo a cada

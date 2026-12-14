@@ -114,6 +114,72 @@ pub fn is_rescued(dir: &Path) -> bool {
     dir.file_name().is_some_and(|n| n.to_string_lossy().contains(".rescued-"))
 }
 
+/// The project ID in the folder name of a rescued copy (`<id>.rescued-<time>`).
+pub fn rescued_id(dir: &Path) -> Option<i64> {
+    let n = dir.file_name()?.to_str()?;
+    let (id, _) = n.split_once(".rescued-")?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    id.parse().ok()
+}
+
+/// The rescued copies of project `id` from `server` (`<id>.rescued-…`), oldest first.
+pub fn rescued_dirs(paths: &Paths, server: &str, id: i64) -> Vec<PathBuf> {
+    let base = paths.projects_dir().join(server_key(server));
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && rescued_id(p) == Some(id))
+        .collect();
+    v.sort();
+    v
+}
+
+/// What a rescued copy still holds that the server does not have.
+#[derive(Debug, Default)]
+pub struct Unsaved {
+    /// commits no remote branch has ("<hash> <subject>")
+    pub commits: Vec<String>,
+    /// changed or new files that are not ignored, and stashes ([`would_lose`])
+    pub files: Vec<String>,
+}
+
+/// [`Unsaved`] of a rescued copy; a folder git cannot read (no `.git`) holds
+/// files only, listed as such.
+pub fn unsaved(dir: &Path) -> Unsaved {
+    if !dir.join(".git").exists() {
+        let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        return Unsaved { commits: Vec::new(), files };
+    }
+    Unsaved {
+        commits: unpushed_commits(dir).unwrap_or_else(|e| vec![format!("(Commits nicht lesbar: {e:#})")]),
+        files: would_lose(dir).unwrap_or_else(|e| vec![format!("(Dateien nicht lesbar: {e:#})")]),
+    }
+}
+
+/// Deletes a rescued copy (`projects discard`). It holds no lock (the lock went
+/// with the copy it was rescued from), so the server is not asked. Refused
+/// outside the projects folder, for any other folder name, while a program
+/// still uses it, and – unless `force` – when it has commits the server lacks.
+pub fn remove_rescued(paths: &Paths, dir: &Path, force: bool) -> Result<()> {
+    let root = paths.projects_dir();
+    if !dir.starts_with(&root) || dir == root || !is_rescued(dir) {
+        bail!("{} ist keine beiseitegelegte Projektkopie", dir.display());
+    }
+    if still_running(dir, false) {
+        bail!("{} ist noch in KiCad offen – erst KiCad schließen", dir.display());
+    }
+    let u = unsaved(dir);
+    if !u.commits.is_empty() && !force {
+        bail!("{} enthält {} nicht hochgeladene(n) Commit(s) – nur mit --force löschen", dir.display(), u.commits.len());
+    }
+    remove_tree(dir)?;
+    Ok(())
+}
+
 /// Folder name of a server address: `https://e.lan:8443` → `e.lan_8443`.
 pub fn server_key(server: &str) -> String {
     let rest = server.split_once("://").map(|(_, r)| r).unwrap_or(server).trim_end_matches('/');
@@ -891,21 +957,22 @@ fn commit_and_push(dir: &Path, creds: &Creds, m: &Checkout) -> Result<Option<Str
     Ok(Some(if staged.is_empty() { format!("{ahead} Commit(s)") } else { summary }))
 }
 
-/// What would get lost with the copy after a push: ignored and untracked
-/// files git did not take (hidden, settings, outputs, autosaves) and stashes.
-/// KiCad's own lock files, `fp-info-cache` and the automatic backups
-/// (`*-backups/`, redundant once the state is pushed) do not count.
+/// What would get lost with the copy after a push: everything git did not
+/// take – untracked and ignored files (hidden files, settings, databases,
+/// keys, outputs, `*.bak`, …), anything left uncommitted – and
+/// stashes. Only files KiCad regenerates and that never hold work count as
+/// nothing to lose ([`regenerable`]): `*.kicad_prl` (rewritten on every
+/// close), backups, KiCad's local history `.history/`, lock files, `fp-info-cache`, autosaves. The user's global
+/// excludes (`core.excludesFile`) never hide a file. Commits not pushed:
+/// [`unpushed_commits`].
 pub fn would_lose(dir: &Path) -> Result<Vec<String>> {
-    let o = gitc::must(dir, None, &["status", "--porcelain", "-z", "--ignored", "--untracked-files=all"], gitc::LOCAL)?;
+    let o = gitc::must(dir, None, &["-c", "core.excludesFile=", "status", "--porcelain", "-z", "--ignored", "--untracked-files=all"], gitc::LOCAL)?;
     let mut out: Vec<String> = o
         .stdout
         .split(|b| *b == 0)
         .filter(|l| l.len() > 3)
         .map(|l| String::from_utf8_lossy(&l[3..]).into_owned())
-        .filter(|p| {
-            let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-            !(crate::gitpaths::is_lock_file(name) || name == "fp-info-cache" || p.split('/').any(|c| c.to_lowercase().ends_with("-backups")))
-        })
+        .filter(|p| !regenerable(p))
         .collect();
     let stash = gitc::must(dir, None, &["stash", "list"], gitc::LOCAL)?;
     if !stash.stdout.is_empty() {
@@ -914,15 +981,57 @@ pub fn would_lose(dir: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// A file of a project copy that KiCad writes by itself and that holds no
+/// work: `*.kicad_prl`, anything in `*-backups/` and in `.history/` (KiCad's
+/// local history, a repository of its own), lock files (`~*.lck`,
+/// `*.lck`), `fp-info-cache`, autosaves (`_autosave-*`, `#auto_saved_files#`)
+/// and KiCad's `*-bak` files. Not lost when the copy is deleted after a push.
+pub fn regenerable(path: &str) -> bool {
+    let p = path.trim_end_matches('/');
+    let name = p.rsplit('/').next().unwrap_or("");
+    let lower = name.to_lowercase();
+    p.split('/').any(|c| c.to_lowercase().ends_with("-backups") || c == ".history")
+        || crate::gitpaths::is_lock_file(name)
+        || lower.ends_with(".lck")
+        || lower.ends_with(".kicad_prl")
+        || name == "fp-info-cache"
+        || name.starts_with("_autosave-")
+        || name == "#auto_saved_files#"
+        || lower.ends_with("-bak")
+}
+
+/// Commits of the copy that no remote branch has (`git log HEAD --branches
+/// --not --remotes`: also a detached HEAD), newest first as "<short hash>
+/// <subject>". Without any remote-tracking branch (an aborted clone) every
+/// commit counts; with an unborn HEAD only the branches.
+pub fn unpushed_commits(dir: &Path) -> Result<Vec<String>> {
+    let base = ["log", "--oneline", "--no-decorate"];
+    let tail = ["--branches", "--not", "--remotes"];
+    let with_head: Vec<&str> = base.iter().chain(["HEAD"].iter()).chain(tail.iter()).copied().collect();
+    let o = gitc::run(dir, None, &with_head, gitc::LOCAL)?;
+    let o = if o.ok {
+        o
+    } else {
+        // HEAD unborn (no commit yet): the branches alone
+        let only: Vec<&str> = base.iter().chain(tail.iter()).copied().collect();
+        gitc::must(dir, None, &only, gitc::LOCAL)?
+    };
+    Ok(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
 /// Deletes a checkout below the projects folder (and nothing else) – unless
-/// something in it would get lost ([`would_lose`]): then it is moved aside
-/// (Some((folder, what))).
+/// something in it would get lost ([`unpushed_commits`], [`would_lose`]): then
+/// it is moved aside (Some((folder, what))).
 fn remove_checkout(paths: &Paths, dir: &Path) -> Result<Option<(PathBuf, String)>> {
     let root = paths.projects_dir();
     if !dir.starts_with(&root) || dir == root {
         bail!("{} liegt nicht im Ordner der Projektkopien", dir.display());
     }
-    let lose = would_lose(dir)?;
+    let mut lose = would_lose(dir)?;
+    let commits = unpushed_commits(dir)?;
+    if !commits.is_empty() {
+        lose.insert(0, format!("{} Commit(s)", commits.len()));
+    }
     if !lose.is_empty() {
         if let Some(mut m) = load_meta(dir) {
             m.state = "gerettet".into();
@@ -1360,6 +1469,11 @@ mod tests {
         assert!(remove_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
         assert!(close_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
         assert!(is_readonly_rescued(Path::new("/x/7.ro-20261213-210000")) && !is_readonly_rescued(Path::new("/x/7.ro")) && !is_readonly_rescued(Path::new("/x/7.rescued-1")));
+        assert_eq!(rescued_id(Path::new("/x/7.rescued-20261213-210000")), Some(7));
+        assert_eq!(rescued_id(Path::new("/x/12.rescued-20261213-210000-2")), Some(12));
+        for n in ["/x/7", "/x/7.ro-20261213", "/x/a.rescued-1", "/x/.rescued-1", "/x/7.ro.rescued-1"] {
+            assert_eq!(rescued_id(Path::new(n)), None, "{n}");
+        }
         // KiCad's programs, also as cut by the kernel, as a path or with .exe
         let names = kicad_names();
         for seen in ["kicad\n", "pcbnew", "gerbview", "pl_editor", "pcb_calculator", "bitmap2componen", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad", "KiCad.EXE", "C:\\Program Files\\KiCad\\bin\\eeschema.exe"] {
@@ -1506,6 +1620,131 @@ mod tests {
 
     /// The read-only copy: files lose the write permission (Windows: the
     /// read-only attribute), git's folder does not, and the copy can still be deleted.
+    #[test]
+    fn rescue_only_for_what_would_be_lost_and_discard_of_rescued_copies() {
+        let have_git = std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
+        if !have_git {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        // an empty global configuration (works on every system, unlike /dev/null)
+        let cfg = d.path().join("gitconfig");
+        std::fs::write(&cfg, "").unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", &cfg)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
+        let bare = d.path().join("origin.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare"]);
+        let p = Paths::below(&d.path().join("home"));
+        let copy = checkout_dir(&p, "https://e.lan", 7);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        git(d.path(), &["clone", "-q", bare.to_str().unwrap(), copy.to_str().unwrap()]);
+        std::fs::write(copy.join(".gitignore"), "# as ElageR writes it (gitrepo::KICAD_GITIGNORE, excerpt)\n*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n").unwrap();
+        std::fs::write(copy.join("N.kicad_pro"), "{}").unwrap();
+        git(&copy, &["add", "-A"]);
+        git(&copy, &["commit", "-qm", "erst"]);
+        git(&copy, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        // what KiCad leaves behind and the .gitignore excludes is never uploaded: nothing to lose
+        std::fs::write(copy.join("N.kicad_prl"), "{\"board\": 1}").unwrap();
+        std::fs::create_dir_all(copy.join("N-backups")).unwrap();
+        std::fs::write(copy.join("N-backups/N-2026.zip"), "z").unwrap();
+        std::fs::write(copy.join("fp-info-cache"), "c").unwrap();
+        std::fs::write(copy.join("~N.kicad_pro.lck"), "{}").unwrap();
+        assert_eq!(would_lose(&copy).unwrap(), Vec::<String>::new());
+        assert_eq!(unpushed_commits(&copy).unwrap(), Vec::<String>::new());
+        // (a lock file next to a KiCad running elsewhere on this machine would count as "open")
+        std::fs::remove_file(copy.join("~N.kicad_pro.lck")).unwrap();
+        // an ignored file that is not KiCad's own regenerable output counts: a
+        // database, settings, also via .git/info/exclude and a configured
+        // core.excludesFile (never trusted to hide anything)
+        for f in ["messung.db", "geraet.ini", "export.pdf", "notiz.local"] {
+            std::fs::write(copy.join(f), "x").unwrap();
+        }
+        std::fs::write(copy.join(".git/info/exclude"), "*.local\n").unwrap();
+        std::fs::write(d.path().join("excludes"), "*.pdf\n").unwrap();
+        git(&copy, &["config", "core.excludesFile", d.path().join("excludes").to_str().unwrap()]);
+        let mut lost = would_lose(&copy).unwrap();
+        lost.sort();
+        assert_eq!(lost, ["export.pdf", "geraet.ini", "messung.db", "notiz.local"]);
+        for f in ["messung.db", "geraet.ini", "export.pdf", "notiz.local"] {
+            std::fs::remove_file(copy.join(f)).unwrap();
+        }
+        assert!(regenerable("Board-backups/x.zip") && regenerable("B.kicad_prl") && regenerable("_autosave-B.kicad_sch") && regenerable("B.kicad_pcb-bak"));
+        assert!(regenerable("#auto_saved_files#") && regenerable("sub/~B.kicad_sch.lck") && regenerable("fp-info-cache"));
+        assert!(regenerable(".history/") && regenerable(".history/a") && regenerable("sub/.history/x"));
+        assert!(!regenerable("B.kicad_pcb") && !regenerable("x.ini") && !regenerable("x.history") && !regenerable("x.bak"));
+        // KiCad 10's local history: a folder with a repository of its own and a
+        // .gitignore – alone nothing to lose, next to a database the copy is kept
+        let hist = copy.join(".history");
+        std::fs::create_dir_all(&hist).unwrap();
+        git(&hist, &["init", "-q"]);
+        std::fs::write(hist.join(".gitignore"), "*.lck\n").unwrap();
+        std::fs::write(hist.join("N.kicad_sch"), "s").unwrap();
+        git(&hist, &["add", "-A"]);
+        git(&hist, &["commit", "-qm", "lokale Historie"]);
+        assert_eq!(would_lose(&copy).unwrap(), Vec::<String>::new());
+        std::fs::write(copy.join(".gitignore"), "*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n.history/\n").unwrap();
+        git(&copy, &["commit", "-qam", "history ignoriert"]);
+        git(&copy, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        assert_eq!(would_lose(&copy).unwrap(), Vec::<String>::new(), "also as an ignored folder");
+        std::fs::write(copy.join("messung.db"), "x").unwrap();
+        assert_eq!(would_lose(&copy).unwrap(), vec!["messung.db".to_string()]);
+        std::fs::remove_file(copy.join("messung.db")).unwrap();
+        // a file git did not take although nothing ignores it counts, an unpushed commit too
+        std::fs::write(copy.join(".notizen"), "privat").unwrap();
+        assert_eq!(would_lose(&copy).unwrap(), vec![".notizen".to_string()]);
+        std::fs::write(copy.join("N.kicad_pro"), "{\"x\": 1}").unwrap();
+        git(&copy, &["commit", "-qam", "lokaler Stand"]);
+        let c = unpushed_commits(&copy).unwrap();
+        assert!(c.len() == 1 && c[0].ends_with("lokaler Stand"), "{c:?}");
+        // a commit on a detached HEAD (on no branch) counts too
+        git(&copy, &["checkout", "-q", "--detach"]);
+        std::fs::write(copy.join("N.kicad_pro"), "{\"x\": 2}").unwrap();
+        git(&copy, &["commit", "-qam", "abgehaengt"]);
+        let c = unpushed_commits(&copy).unwrap();
+        assert!(c.len() == 2 && c[0].ends_with("abgehaengt"), "{c:?}");
+
+        // rescued: found by project and server, refused with commits unless forced
+        let r = rescue(&copy).unwrap();
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7), vec![r.clone()]);
+        assert!(rescued_dirs(&p, "https://e.lan", 8).is_empty() && rescued_dirs(&p, "https://other", 7).is_empty());
+        let u = unsaved(&r);
+        assert_eq!((u.commits.len(), u.files.clone()), (2, vec![".notizen".to_string()]));
+        let e = remove_rescued(&p, &r, false).unwrap_err();
+        assert!(format!("{e}").contains("--force"), "{e}");
+        assert!(r.exists());
+        // never anything that is not a rescued copy below the projects folder
+        assert!(remove_rescued(&p, &bare, true).is_err());
+        let other = checkout_dir(&p, "https://e.lan", 9);
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(remove_rescued(&p, &other, true).is_err());
+        remove_rescued(&p, &r, true).unwrap();
+        assert!(!r.exists() && bare.exists() && other.exists());
+
+        // a rescued copy whose only unpushed commit sits on a detached HEAD: --force needed
+        let copy = checkout_dir(&p, "https://e.lan", 7);
+        git(d.path(), &["clone", "-q", bare.to_str().unwrap(), copy.to_str().unwrap()]);
+        git(&copy, &["checkout", "-q", "--detach"]);
+        std::fs::write(copy.join("N.kicad_pro"), "{\"y\": 1}").unwrap();
+        git(&copy, &["commit", "-qam", "nur abgehaengt"]);
+        let r = rescue(&copy).unwrap();
+        assert!(format!("{}", remove_rescued(&p, &r, false).unwrap_err()).contains("--force"));
+        remove_rescued(&p, &r, true).unwrap();
+        // an unborn HEAD (empty clone) has nothing to lose in commits
+        let empty = d.path().join("empty");
+        git(d.path(), &["init", "-q", empty.to_str().unwrap()]);
+        assert_eq!(unpushed_commits(&empty).unwrap(), Vec::<String>::new());
+    }
+
     #[test]
     fn read_only_copy_and_its_removal() {
         let d = tempfile::tempdir().unwrap();
