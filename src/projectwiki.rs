@@ -590,18 +590,6 @@ pub enum Op {
 /// Default page of [`Op::Append`].
 pub const APPEND_PAGE: &str = "Learnings";
 
-/// The section [`Op::Append`] adds: `## <YYYY-MM-DD HH:MM> – <title>`, a line
-/// naming who noted it, then the text.
-fn append_section(text: &str, title: Option<&str>, who: &str, ai: bool, now: chrono::DateTime<chrono::Local>) -> String {
-    let when = now.format("%Y-%m-%d %H:%M");
-    let head = match title {
-        Some(t) => format!("## {when} – {t}"),
-        None => format!("## {when}"),
-    };
-    let src = if ai { format!("*Notiert von KI ({who})*") } else { format!("*Notiert von {who}*") };
-    format!("{head}\n\n{src}\n\n{}\n", text.trim_end())
-}
-
 /// What a change did.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Saved {
@@ -671,10 +659,7 @@ pub async fn apply(st: &crate::api::Shared, w: &Wiki, ed: &Editor, op: Op) -> Re
             if text.len() > PAGE_MAX {
                 return Err(invalid(format!("Der Text ist zu groß (höchstens {} KiB)", PAGE_MAX >> 10)));
             }
-            // one line, no Markdown heading markup of its own
-            let title: Option<String> = title
-                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").trim_start_matches('#').trim().chars().take(200).collect())
-                .filter(|t: &String| !t.is_empty());
+            let title = title.as_deref().and_then(crate::domain::wiki::note_title);
             Op::Append { name: clean_page(&name)?, text, title, ai }
         }
         Op::Image { name, bytes } => {
@@ -977,7 +962,7 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             if old.is_none() {
                 refuse_twin(dir, &rel, None)?;
             }
-            let section = append_section(&text, title.as_deref(), &ed.actor.user, ai, chrono::Local::now());
+            let section = crate::domain::wiki::note_section(&text, title.as_deref(), &ed.actor.user, ai, chrono::Local::now());
             let content = match &old {
                 Some(b) => {
                     let s = String::from_utf8_lossy(b);

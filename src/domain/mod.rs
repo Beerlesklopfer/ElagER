@@ -17,6 +17,7 @@ pub mod firmware;
 pub mod folderlocks;
 pub mod kanban;
 pub mod kicad;
+pub mod knowledge;
 pub mod misc;
 pub mod orders;
 pub mod parts;

@@ -58,6 +58,9 @@ pub struct WikiPage {
     pub row: Row,
     pub html: String,
     pub links: Vec<WikiLink>,
+    /// State of the entry (name, category, text) a change names to refuse
+    /// overwriting a newer one, see [`super::knowledge::base_of`].
+    pub base: String,
 }
 
 enum Target {
@@ -91,7 +94,7 @@ fn parse_target(t: &str) -> Target {
 }
 
 /// Titles compare trimmed and with Unicode case folding (SQLite's LOWER only folds ASCII).
-fn title_key(t: &str) -> String {
+pub(crate) fn title_key(t: &str) -> String {
     t.trim().to_lowercase()
 }
 
@@ -651,7 +654,27 @@ pub async fn page(db: &Db, id: Option<i64>, title: Option<&str>) -> Result<WikiP
         .ok_or_else(|| not_found(format!("Wissenseintrag #{id} nicht gefunden")))?;
     let md = row.text("beschreibung").unwrap_or_default();
     let Rendered { html, links, .. } = render_markdown(db, &md).await?;
-    Ok(WikiPage { row, html, links })
+    let base = super::knowledge::base_of(&row);
+    Ok(WikiPage { row, html, links, base })
+}
+
+/// Heading of a note ([`note_section`]): one line, no Markdown heading markup of
+/// its own, at most 200 characters; None when nothing is left.
+pub fn note_title(t: &str) -> Option<String> {
+    let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ").trim_start_matches('#').trim().chars().take(200).collect();
+    (!t.is_empty()).then_some(t)
+}
+
+/// The section a note appends to a wiki page (project wiki, knowledge base):
+/// `## <YYYY-MM-DD HH:MM> – <title>`, a line naming who noted it, then the text.
+pub fn note_section(text: &str, title: Option<&str>, who: &str, ai: bool, now: chrono::DateTime<chrono::Local>) -> String {
+    let when = now.format("%Y-%m-%d %H:%M");
+    let head = match title {
+        Some(t) => format!("## {when} – {t}"),
+        None => format!("## {when}"),
+    };
+    let src = if ai { format!("*Notiert von KI ({who})*") } else { format!("*Notiert von {who}*") };
+    format!("{head}\n\n{src}\n\n{}\n", text.trim_end())
 }
 
 #[cfg(test)]
