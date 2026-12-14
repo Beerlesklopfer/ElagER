@@ -1261,6 +1261,7 @@ export default {
   'board3d.recreate': "Régénérer",
   'board3d.recreate_hint': "Exporter à nouveau la vue 3D depuis la carte, par ex. après l’installation de modèles 3D",
   'board3d.refreshing': "KiCad exporte à nouveau la carte …",
+  'board3d.recent': "Tout juste créée – la carte et les modèles 3D n’ont pas changé depuis",
   'board3d.shot': "Créer une image",
   'board3d.shot_hint': "La vue actuelle en image (PNG, 1600 pixels de large)",
   'board3d.shot_title': "Image de la vue 3D",

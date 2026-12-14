@@ -46,6 +46,8 @@ fn hash(parts: &[&[u8]]) -> u64 {
 pub struct Board3d {
     pub glb: PathBuf,
     pub missing: Vec<String>,
+    /// A forced refresh answered with an export younger than a minute (board and models unchanged).
+    pub recent: bool,
 }
 
 /// Designators whose 3D model kicad-cli could not load. KiCad writes its messages in the
@@ -71,14 +73,40 @@ fn missing_models(log: &str) -> Vec<String> {
     out
 }
 
-/// Folders kicad-cli looks for 3D models in: the `KICAD*_3DMODEL_DIR`
-/// variables, the usual install places of KiCad's model package (Debian:
-/// `kicad-packages3d`) and the users' own library checkout (`${ELAGER_LIB}`).
-fn model_roots() -> Vec<PathBuf> {
+/// KiCad's model folder next to a kicad-cli outside the system folders, e.g.
+/// an unpacked AppImage: `/opt/kicad-10.0.6/bin/kicad-cli` →
+/// `/opt/kicad-10.0.6/share/kicad/3dmodels` (if it exists).
+fn bundled_models(prog: &Path) -> Option<PathBuf> {
+    if !prog.is_absolute() {
+        return None;
+    }
+    let d = prog.parent()?.parent()?.join("share").join("kicad").join("3dmodels");
+    d.is_dir().then_some(d)
+}
+
+/// KiCad versions whose `KICAD<n>_3DMODEL_DIR` boards may name.
+const MODEL_VARS: std::ops::RangeInclusive<u32> = 6..=11;
+
+/// Variables for kicad-cli `prog`: `KICAD<n>_3DMODEL_DIR` pointing to its own
+/// model folder ([`bundled_models`]) for every version that is not set
+/// already (`is_set`), so a KiCad unpacked to /opt finds its models without
+/// setting them by hand.
+fn model_env(prog: &Path, is_set: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    let Some(d) = bundled_models(prog) else { return vec![] };
+    MODEL_VARS.map(|n| format!("KICAD{n}_3DMODEL_DIR")).filter(|k| !is_set(k)).map(|k| (k, d.clone())).collect()
+}
+
+/// Where kicad-cli looks for 3D models: the `KICAD*_3DMODEL_DIR` variables,
+/// the model folder next to each kicad-cli ([`bundled_models`]), the usual
+/// install places of KiCad's model package (Debian: `kicad-packages3d`); and
+/// the users' own library (`${ELAGER_LIB}`), returned apart: there only the
+/// model folders count ([`models_stamp`]).
+fn model_roots() -> (Vec<PathBuf>, Option<PathBuf>) {
     let mut roots: Vec<PathBuf> = std::env::vars_os()
         .filter(|(k, _)| k.to_str().is_some_and(|k| k.starts_with("KICAD") && k.ends_with("_3DMODEL_DIR")))
         .map(|(_, v)| PathBuf::from(v))
         .collect();
+    roots.extend(candidates(Tool::Cli).iter().filter_map(|p| bundled_models(&p.prog)));
     for d in ["/usr/share/kicad/3dmodels", "/usr/local/share/kicad/3dmodels", "/Applications/KiCad/KiCad.app/Contents/SharedSupport/3dmodels"] {
         roots.push(PathBuf::from(d));
     }
@@ -88,65 +116,106 @@ fn model_roots() -> Vec<PathBuf> {
             roots.extend(rd.flatten().map(|e| e.path().join("share").join("kicad").join("3dmodels")));
         }
     }
-    if let Some(lib) = std::env::var_os("ELAGER_LIB").map(PathBuf::from).or_else(|| crate::library::checkout_dir().map(Path::to_path_buf)) {
-        roots.push(lib);
-    }
     roots.sort();
     roots.dedup();
-    roots
+    let lib = std::env::var_os("ELAGER_LIB").map(PathBuf::from).or_else(|| crate::library::checkout_dir().map(Path::to_path_buf));
+    (roots, lib)
 }
 
-/// Fingerprint of the model folders: each root and its direct subfolders
-/// (`*.3dshapes`) with their modification times. Installing the model package
-/// or adding a model folder changes it; a model file replaced deep inside an
-/// existing folder does not ("Neu erzeugen" covers that).
-fn models_stamp(roots: &[PathBuf]) -> String {
+/// Fingerprint of the model folders, by modification times: the direct
+/// subfolders (`*.3dshapes`) of each model root; in the users' library only its
+/// model folders (`3d`, `3dmodels`, `*.3dshapes`), so a push of symbols or
+/// footprints changes nothing. Hidden entries (`.git`) never count.
+/// Installing the model package or adding a model changes it; a model file
+/// replaced deep inside a folder does not ("Neu erzeugen" covers that).
+fn models_stamp(roots: &[PathBuf], lib: Option<&Path>) -> String {
     let mtime = |p: &Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
-    let mut parts: Vec<Vec<u8>> = Vec::new();
+    let subdirs = |r: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(r)
+            .map(|rd| rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default();
+        v.sort();
+        v
+    };
+    let mut parts: Vec<String> = Vec::new();
     for r in roots {
-        parts.push(format!("{}={}", r.display(), mtime(r)).into_bytes());
-        let mut subs: Vec<PathBuf> = std::fs::read_dir(r).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
-        subs.sort();
-        for d in subs {
-            parts.push(format!("{}={}", d.display(), mtime(&d)).into_bytes());
+        // not the root's own time: a hidden entry in it would change that
+        parts.push(format!("{}={}", r.display(), r.is_dir()));
+        parts.extend(subdirs(r).iter().map(|d| format!("{}={}", d.display(), mtime(d))));
+    }
+    if let Some(lib) = lib {
+        let model_dir = |p: &Path| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            n == "3d" || n == "3dmodels" || n.ends_with(".3dshapes")
+        };
+        for d in subdirs(lib).into_iter().filter(|d| model_dir(d)) {
+            parts.push(format!("{}={}", d.display(), mtime(&d)));
+            parts.extend(subdirs(&d).iter().map(|s| format!("{}={}", s.display(), mtime(s))));
         }
     }
-    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+    let refs: Vec<&[u8]> = parts.iter().map(|s| s.as_bytes()).collect();
     format!("{:016x}", hash(&refs))
 }
 
+/// Timing of [`board_glb_in`]: how long a request waits for an export of
+/// another board, and how young an export may be to answer a forced refresh.
+#[derive(Clone, Copy)]
+struct Timing {
+    other_board_wait: std::time::Duration,
+    cooldown: std::time::Duration,
+}
+
+const TIMING: Timing = Timing { other_board_wait: std::time::Duration::from_secs(20), cooldown: std::time::Duration::from_secs(60) };
+
 /// Export `pcb` as GLB with kicad-cli, cached until the board file changes, or
 /// while models were missing, until the model folders change ([`models_stamp`]).
-/// `refresh` exports anew in any case ("Neu erzeugen"), but an export of the
-/// same board that finished after the request came in is taken as it is.
+/// `refresh` exports anew ("Neu erzeugen"), except when an export of the same
+/// board started after the request came in, or the last one is younger than a
+/// minute with the model folders unchanged (`recent`).
 pub async fn board_glb(pcb: &Path, refresh: bool) -> anyhow::Result<Board3d> {
     let lib = crate::library::checkout_dir().filter(|_| std::env::var_os("ELAGER_LIB").is_none()).map(Path::to_path_buf);
     let pcb_owned = pcb.to_path_buf();
-    let roots = tokio::task::spawn_blocking(model_roots).await?;
-    board_glb_in(&cache_dir().join("board3d"), pcb, refresh, roots, move |tmp| {
+    let (roots, models_lib) = tokio::task::spawn_blocking(model_roots).await?;
+    board_glb_in(&cache_dir().join("board3d"), pcb, refresh, roots, models_lib, TIMING, move |tmp| {
         let (lib, pcb) = (lib.clone(), pcb_owned.clone());
         async move { run_cli_export(&candidates(Tool::Cli), lib.as_deref(), &tmp, &pcb).await }
     })
     .await
 }
 
-/// When each board's last export finished (cache key → time), for taking a
-/// fresh export instead of starting the same one again.
-static FINISHED: std::sync::Mutex<Option<std::collections::HashMap<u64, std::time::Instant>>> = std::sync::Mutex::new(None);
+type Started = std::sync::Mutex<Option<std::collections::HashMap<u64, (std::sync::Arc<tokio::sync::Mutex<()>>, Option<std::time::Instant>)>>>;
 
-fn finished_after(key: u64, t: std::time::Instant) -> bool {
-    FINISHED.lock().map(|m| m.as_ref().and_then(|m| m.get(&key)).is_some_and(|f| *f >= t)).unwrap_or(false)
+/// Per board (cache key): the lock that queues its exports and when its last
+/// export started.
+static BOARDS: Started = std::sync::Mutex::new(None);
+
+fn board_lock(key: u64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    let mut m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (Default::default(), None)).0.clone()
 }
 
-fn mark_finished(key: u64) {
-    if let Ok(mut m) = FINISHED.lock() {
-        m.get_or_insert_with(Default::default).insert(key, std::time::Instant::now());
-    }
+fn started_after(key: u64, t: std::time::Instant) -> bool {
+    let m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_ref().and_then(|m| m.get(&key)).and_then(|e| e.1).is_some_and(|s| s >= t)
 }
 
-/// [`board_glb`] with the cache folder, the model folders and the exporter
-/// (writes the GLB to the given file, returns its log) passed in.
-async fn board_glb_in<F, Fut>(dir: &Path, pcb: &Path, refresh: bool, roots: Vec<PathBuf>, export: F) -> anyhow::Result<Board3d>
+fn mark_started(key: u64) {
+    let mut m = BOARDS.lock().unwrap_or_else(|e| e.into_inner());
+    m.get_or_insert_with(Default::default).entry(key).or_insert_with(|| (Default::default(), None)).1 = Some(std::time::Instant::now());
+}
+
+/// Writes `data` to `path` through a temporary file and a rename (readers see
+/// the old or the new content, never a part).
+async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    tokio::fs::write(&tmp, data).await?;
+    tokio::fs::rename(&tmp, path).await
+}
+
+/// [`board_glb`] with the cache folder, the model folders, the timing and the
+/// exporter (writes the GLB to the given file, returns its log) passed in.
+#[allow(clippy::too_many_arguments)]
+async fn board_glb_in<F, Fut>(dir: &Path, pcb: &Path, refresh: bool, roots: Vec<PathBuf>, lib: Option<PathBuf>, timing: Timing, export: F) -> anyhow::Result<Board3d>
 where
     F: Fn(PathBuf) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<String>>,
@@ -161,67 +230,81 @@ where
     let glb = dir.join(format!("{path_key:016x}-{ver_key:016x}.glb"));
     let side = glb.with_extension("missing");
     let stamp_file = glb.with_extension("models");
-    let cached = || async {
-        if !glb.is_file() {
+    let stamp_now = || {
+        let (r, l) = (roots.clone(), lib.clone());
+        async move { tokio::task::spawn_blocking(move || models_stamp(&r, l.as_deref())).await.unwrap_or_default() }
+    };
+    // the cached export, if any; `need_stamp`: only while the model folders are unchanged
+    let (glb_r, side_r, stamp_r, stamp_now_r) = (&glb, &side, &stamp_file, &stamp_now);
+    let cached = move |need_stamp: bool| async move {
+        if !glb_r.is_file() {
             return None;
         }
-        let missing: Vec<String> = tokio::fs::read_to_string(&side).await.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect();
-        // models were missing: still good only while the model folders are unchanged
-        if !missing.is_empty() {
-            let stored = tokio::fs::read_to_string(&stamp_file).await.unwrap_or_default();
-            let r = roots.clone();
-            let now = tokio::task::spawn_blocking(move || models_stamp(&r)).await.unwrap_or_default();
-            if stored != now {
+        let missing: Vec<String> = tokio::fs::read_to_string(side_r).await.unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+        if need_stamp || !missing.is_empty() {
+            let stored = tokio::fs::read_to_string(stamp_r).await.unwrap_or_default();
+            if stored != stamp_now_r().await {
                 return None;
             }
         }
-        Some(Board3d { glb: glb.clone(), missing })
+        Some(Board3d { glb: glb_r.clone(), missing, recent: false })
     };
-    // a cached board does not wait; a new export waits a bounded time for the running one
+    // a forced refresh right after an export of the unchanged board and models: that export
+    let young = || async {
+        let age = tokio::fs::metadata(&glb).await.ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
+        age.is_some_and(|a| a < timing.cooldown)
+    };
     if !refresh {
-        if let Some(b) = cached().await {
+        if let Some(b) = cached(false).await {
+            return Ok(b);
+        }
+    } else if young().await {
+        if let Some(b) = cached(true).await {
+            return Ok(Board3d { recent: true, ..b });
+        }
+    }
+    // exports of the same board queue without a limit (the running one is about to answer);
+    // another board's export is waited for a bounded time only
+    let lock = board_lock(path_key);
+    let _board = lock.lock().await;
+    if !refresh || started_after(path_key, asked) {
+        if let Some(b) = cached(false).await {
             return Ok(b);
         }
     }
-    let _permit = match tokio::time::timeout(std::time::Duration::from_secs(20), EXPORTS.acquire()).await {
+    let _permit = match tokio::time::timeout(timing.other_board_wait, EXPORTS.acquire()).await {
         Ok(p) => p?,
         Err(_) => anyhow::bail!("Ein anderer 3D-Export läuft noch – bitte später erneut versuchen"),
     };
-    // meanwhile exported by someone else: a forced refresh takes it only if it is newer than the request
-    if !refresh || finished_after(path_key, asked) {
-        if let Some(b) = cached().await {
-            return Ok(b);
-        }
-    }
+    mark_started(path_key);
     tokio::fs::create_dir_all(dir).await?;
     let tmp = dir.join(format!("{path_key:016x}.tmp.glb"));
-    let r = roots.clone();
-    let stamp = tokio::task::spawn_blocking(move || models_stamp(&r)).await?;
+    let stamp = stamp_now().await;
     let log = match export(tmp.clone()).await {
         Ok(l) if tmp.is_file() => l,
-        Ok(_) => {
-            anyhow::bail!("kicad-cli hat keine Datei geschrieben")
-        }
+        Ok(_) => anyhow::bail!("kicad-cli hat keine Datei geschrieben"),
         Err(e) => {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(e);
         }
     };
+    let missing = missing_models(&log);
+    write_atomic(&side, missing.join(",").as_bytes()).await?;
+    write_atomic(&stamp_file, stamp.as_bytes()).await?;
+    // replaces a served export of the same state in one step: a reader never misses it
+    tokio::fs::rename(&tmp, &glb).await?;
     // older exports of the same board are no longer needed
     if let Ok(mut rd) = tokio::fs::read_dir(dir).await {
         let prefix = format!("{path_key:016x}-");
+        let current = format!("{path_key:016x}-{ver_key:016x}.");
         while let Ok(Some(e)) = rd.next_entry().await {
-            if e.file_name().to_string_lossy().starts_with(&prefix) {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&prefix) && !n.starts_with(&current) {
                 let _ = tokio::fs::remove_file(e.path()).await;
             }
         }
     }
-    let missing = missing_models(&log);
-    tokio::fs::write(&side, missing.join(",")).await?;
-    tokio::fs::write(&stamp_file, stamp).await?;
-    tokio::fs::rename(&tmp, &glb).await?;
-    mark_finished(path_key);
-    Ok(Board3d { glb, missing })
+    Ok(Board3d { glb, missing, recent: false })
 }
 
 /// Runs kicad-cli's GLB export of `pcb` into `tmp`; returns its log.
@@ -241,6 +324,10 @@ async fn run_cli_export(progs: &[crate::kicadprog::Program], lib: Option<&Path>,
         // the users' own libraries: models written as ${ELAGER_LIB}/… resolve on the server
         if let Some(lib) = lib {
             cmd.env("ELAGER_LIB", lib);
+        }
+        // a KiCad unpacked outside the system folders: its own model folder
+        for (k, v) in model_env(&p.prog, |k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+            cmd.env(k, v);
         }
         let out = match tokio::time::timeout(std::time::Duration::from_secs(300), cmd.output()).await {
             Err(_) => {
@@ -304,12 +391,15 @@ mod tests {
 
     /// The 3D cache: a cached board is not exported again, "Neu erzeugen"
     /// (refresh) exports anew, missing models are retried once the model
-    /// folders change, a complete export is not, and two forced refreshes at
-    /// once export only once.
+    /// folders change, a complete export is not, two forced refreshes at once
+    /// export only once (the second waits past the other-board limit), a
+    /// refresh right after an export answers with it (`recent`), and the
+    /// served file is replaced, never missing.
     #[tokio::test]
     async fn board3d_cache_and_refresh() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex};
+        use std::time::Duration;
         let d = tempfile::tempdir().unwrap();
         let cache = d.path().join("cache");
         let models = d.path().join("3dmodels");
@@ -318,52 +408,117 @@ mod tests {
         std::fs::write(&pcb, "(kicad_pcb)").unwrap();
         let runs = Arc::new(AtomicUsize::new(0));
         let log = Arc::new(Mutex::new(String::from("Could not add 3D model for R1.\nFile not found: /x/R.step\n")));
+        // the fake export takes longer than a request waits for another board
+        let slow = Timing { other_board_wait: Duration::from_millis(100), cooldown: Duration::ZERO };
         let export = || {
             let (runs, log) = (runs.clone(), log.clone());
             move |tmp: PathBuf| {
                 let (runs, log) = (runs.clone(), log.clone());
                 async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    tokio::time::sleep(Duration::from_millis(300)).await;
                     runs.fetch_add(1, Ordering::SeqCst);
                     std::fs::write(&tmp, b"glTF").unwrap();
                     Ok(log.lock().unwrap().clone())
                 }
             }
         };
-        let get = |refresh: bool| {
+        let get = |refresh: bool, timing: Timing| {
             let (cache, pcb, models) = (cache.clone(), pcb.clone(), models.clone());
             let ex = export();
-            async move { board_glb_in(&cache, &pcb, refresh, vec![models], ex).await.unwrap() }
+            async move { board_glb_in(&cache, &pcb, refresh, vec![models], None, timing, ex).await.unwrap() }
         };
         let n = || runs.load(Ordering::SeqCst);
 
-        let b = get(false).await;
-        assert_eq!((n(), b.missing.clone()), (1, vec!["R1".to_string()]));
+        let b = get(false, slow).await;
+        assert_eq!((n(), b.missing.clone(), b.recent), (1, vec!["R1".to_string()], false));
         assert!(b.glb.is_file());
-        get(false).await;
+        get(false, slow).await;
         assert_eq!(n(), 1, "cached");
-        get(true).await;
-        assert_eq!(n(), 2, "refresh exports anew");
+        // within the cool-down a refresh answers with the young export
+        let b = get(true, Timing { cooldown: Duration::from_secs(60), ..slow }).await;
+        assert_eq!((n(), b.recent), (1, true));
+        // the served file stays readable while a refresh replaces it
+        let reader = {
+            let glb = b.glb.clone();
+            tokio::spawn(async move {
+                for _ in 0..40 {
+                    assert!(glb.is_file(), "the served export vanished during the refresh");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+        };
+        let b = get(true, slow).await;
+        assert_eq!((n(), b.recent), (2, false), "refresh exports anew");
+        reader.await.unwrap();
         // the model package arrives: a new model folder, the board is exported again
         log.lock().unwrap().clear();
         std::fs::create_dir(models.join("Resistor_SMD.3dshapes")).unwrap();
-        let b = get(false).await;
+        let b = get(false, slow).await;
         assert_eq!((n(), b.missing.len()), (3, 0));
         // complete: further model folders do not matter
         std::fs::create_dir(models.join("Capacitor_SMD.3dshapes")).unwrap();
-        get(false).await;
+        get(false, slow).await;
         assert_eq!(n(), 3);
-        // two forced refreshes at once: one export, the other takes it
-        let (a, b) = tokio::join!(get(true), get(true));
+        // two forced refreshes at once: one export; the second waits longer than
+        // the other-board limit for it and takes it
+        let (a, b) = tokio::join!(get(true, slow), get(true, slow));
         assert_eq!(n(), 4);
         assert_eq!(a.glb, b.glb);
         // a changed board is exported, older exports are removed
         std::fs::write(&pcb, "(kicad_pcb (version 2))").unwrap();
-        let b = get(false).await;
+        let b = get(false, slow).await;
         assert_eq!(n(), 5);
         let glbs = std::fs::read_dir(&cache).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "glb")).count();
         assert_eq!(glbs, 1);
         assert!(b.glb.is_file());
+    }
+
+    /// The model fingerprint: hidden entries never count; in the users'
+    /// library only its model folders.
+    #[test]
+    fn models_stamp_ignores_git_and_library_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("3dmodels");
+        let lib = d.path().join("library");
+        for p in [root.join("A.3dshapes"), lib.join("sym"), lib.join("3d"), lib.join(".git")] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let stamp = || models_stamp(std::slice::from_ref(&root), Some(&lib));
+        let s0 = stamp();
+        // a library push of symbols, footprints or git internals: unchanged
+        std::fs::create_dir(lib.join("sym").join("neu")).unwrap();
+        std::fs::create_dir(lib.join("Eigen.pretty")).unwrap();
+        std::fs::create_dir(lib.join(".git").join("objects")).unwrap();
+        std::fs::create_dir(root.join(".cache")).unwrap();
+        assert_eq!(stamp(), s0);
+        // a new model in the library's model folder, a new model package folder: changed
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(lib.join("3d").join("X.step"), "").unwrap();
+        let s1 = stamp();
+        assert_ne!(s1, s0);
+        std::fs::create_dir(root.join("B.3dshapes")).unwrap();
+        assert_ne!(stamp(), s1);
+    }
+
+    /// A KiCad unpacked to /opt: its own model folder, as root and as
+    /// `KICAD<n>_3DMODEL_DIR` for kicad-cli unless set already.
+    #[test]
+    fn bundled_model_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let kicad = d.path().join("kicad-10.0.6");
+        std::fs::create_dir_all(kicad.join("bin")).unwrap();
+        let cli = kicad.join("bin").join("kicad-cli");
+        assert_eq!(bundled_models(&cli), None, "no model folder");
+        assert!(model_env(&cli, |_| false).is_empty());
+        let models = kicad.join("share").join("kicad").join("3dmodels");
+        std::fs::create_dir_all(&models).unwrap();
+        assert_eq!(bundled_models(&cli), Some(models.clone()));
+        assert_eq!(bundled_models(Path::new("kicad-cli")), None, "found on PATH: no folder known");
+        let env = model_env(&cli, |k| k == "KICAD9_3DMODEL_DIR");
+        let keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"KICAD10_3DMODEL_DIR") && keys.contains(&"KICAD8_3DMODEL_DIR"), "{keys:?}");
+        assert!(!keys.contains(&"KICAD9_3DMODEL_DIR"), "a set variable is kept");
+        assert!(env.iter().all(|(_, v)| *v == models));
     }
 
     #[test]

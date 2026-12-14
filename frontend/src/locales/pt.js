@@ -1261,6 +1261,7 @@ export default {
   'board3d.recreate': "Gerar de novo",
   'board3d.recreate_hint': "Exportar de novo a vista 3D a partir da placa, p. ex. depois de instalar modelos 3D",
   'board3d.refreshing': "O KiCad está a exportar a placa de novo …",
+  'board3d.recent': "Acabada de criar – a placa e os modelos 3D não mudaram desde então",
   'board3d.shot': "Criar imagem",
   'board3d.shot_hint': "A vista atual como imagem (PNG, 1600 píxeis de largura)",
   'board3d.shot_title': "Imagem da vista 3D",

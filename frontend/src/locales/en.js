@@ -1307,6 +1307,7 @@ export default {
   'board3d.recreate': "Recreate",
   'board3d.recreate_hint': "Export the 3D view anew from the board, e.g. after 3D models were installed",
   'board3d.refreshing': "KiCad is exporting the board anew …",
+  'board3d.recent': "Just created – board and 3D models have not changed since",
   'board3d.shot': "Create image",
   'board3d.shot_hint': "The current view as an image (PNG, 1600 pixels wide)",
   'board3d.shot_title': "Image of the 3D view",

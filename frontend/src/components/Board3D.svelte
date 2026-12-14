@@ -59,7 +59,8 @@
     refreshing = true;
     status = 'loading';
     try {
-      await api.post(`/board3d/refresh${qs({ path })}`);
+      const r = await api.post(`/board3d/refresh${qs({ path })}`);
+      if (r?.recent) toast(t('board3d.recent'));
       generation += 1;
     } catch (e) {
       status = 'error';
@@ -117,8 +118,8 @@
 
   async function mount({ THREE, GLTFLoader, OrbitControls, RoomEnvironment }, buf) {
     const gltf = await new GLTFLoader().parseAsync(buf, '');
-    // preserveDrawingBuffer: the canvas can still be read after the frame (picture capture)
-    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // no preserveDrawingBuffer: capture() renders and copies the frame in the same task
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.NeutralToneMapping;
     host.replaceChildren(renderer.domElement);
@@ -195,13 +196,15 @@
     resize();
     setView('iso');
 
-    // The current view as a PNG `width` pixels wide (height from the view's aspect),
-    // independent of the on-screen size: the renderer is resized for one frame,
-    // the frame is copied to a 2D canvas in the same task, then the screen size
-    // is restored. Same camera, so the picture shows exactly what is on screen.
+    // The current view as a PNG `width` pixels wide (height from the view's aspect,
+    // at most twice the width), independent of the on-screen size: the renderer is
+    // resized for one frame, the frame is copied to a 2D canvas in the same task,
+    // then the screen size is restored. Same camera; for a view narrower than 1:2
+    // the camera's aspect follows the picture for that frame, so nothing is stretched.
     async function capture(width) {
       const w = Math.round(width);
       const h = Math.max(1, Math.min(Math.round(w / camera.aspect), w * 2));
+      const prevAspect = camera.aspect;
       const prevSize = renderer.getSize(new THREE.Vector2());
       const prevRatio = renderer.getPixelRatio();
       const out = document.createElement('canvas');
@@ -210,9 +213,13 @@
       try {
         renderer.setPixelRatio(1);
         renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
         renderer.render(scene, camera);
         out.getContext('2d').drawImage(renderer.domElement, 0, 0, w, h);
       } finally {
+        camera.aspect = prevAspect;
+        camera.updateProjectionMatrix();
         renderer.setPixelRatio(prevRatio);
         renderer.setSize(prevSize.x, prevSize.y, false);
         render();
@@ -247,7 +254,8 @@
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('top')}>{t('board3d.top')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('bottom')}>{t('board3d.bottom')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('iso')}>{t('board3d.iso')}</button>
-  <button class="btn small" disabled={status === 'loading' || refreshing} onclick={recreate} title={t('board3d.recreate_hint')}>{t('board3d.recreate')}</button>
+  <button class="btn small" disabled={status === 'loading' || refreshing || !can('projekte')} onclick={recreate}
+    title={can('projekte') ? t('board3d.recreate_hint') : t('board3d.no_right')}>{t('board3d.recreate')}</button>
   <button class="btn small" disabled={status !== 'ready' || shooting} onclick={makeShot} title={t('board3d.shot_hint')}>{t('board3d.shot')}</button>
 </div>
 

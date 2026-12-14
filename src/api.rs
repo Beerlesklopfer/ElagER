@@ -386,8 +386,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["scan"] | ["scan", "resolve"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
-        // a fresh 3D export of a board: reading is enough (POST for the Origin check)
-        ["board3d", "refresh"] => None,
+        // a fresh 3D export keeps kicad-cli busy: for those who maintain projects
+        ["board3d", "refresh"] => Some(Projekte),
         // parts and master data
         ["parts"] | ["parts", _] | ["parts", _, "merge"] => Some(Teile),
         ["variants", _, "cad-files"] => Some(Projekte),
@@ -2508,13 +2508,14 @@ async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Re
 
 /// "Neu erzeugen": exports the board anew past the cache (e.g. after 3D models
 /// were installed), then the view loads it with `GET /board3d`. A POST, so a
-/// foreign page cannot start exports (Origin check); reading is enough as
-/// right. One export runs at a time; an export of the same board that finished
-/// after this request came in is taken instead of starting another.
+/// foreign page cannot start exports (Origin check); right `projekte`. One
+/// export runs at a time; an export of the same board that started after this
+/// request came in, or one younger than a minute with board and model folders
+/// unchanged (`recent`), is taken instead of starting another.
 async fn board3d_refresh(State(st): State<Shared>, Query(q): Query<FilesQ>) -> R<J> {
     let pcb = board_pcb(&st, &q.path).await?;
     let b = crate::kicadapp::board_glb(&pcb, true).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
-    Ok(Json(json!({"missing": b.missing})))
+    Ok(Json(json!({"missing": b.missing, "recent": b.recent})))
 }
 
 /// The Gerber set of a project folder (directory with the most Gerber/drill files).
@@ -4176,6 +4177,8 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
+        assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
+        assert_eq!(route_right(&Method::GET, "/board3d"), None);
     }
 }
 

@@ -1307,6 +1307,7 @@ export default {
   'board3d.recreate': "Neu erzeugen",
   'board3d.recreate_hint': "Die 3D-Ansicht neu aus der Platine exportieren, z. B. nachdem 3D-Modelle installiert wurden",
   'board3d.refreshing': "KiCad exportiert die Platine neu …",
+  'board3d.recent': "Gerade erst erzeugt – Platine und 3D-Modelle sind seitdem unverändert",
   'board3d.shot': "Bild erzeugen",
   'board3d.shot_hint': "Die aktuelle Ansicht als Bild (PNG, 1600 Pixel breit)",
   'board3d.shot_title': "Bild der 3D-Ansicht",
