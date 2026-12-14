@@ -102,7 +102,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_package", description: "Create a package/footprint (gehause), e.g. DIP 8, SOIC-8, TO-220. Name must be unique (see list_packages).", schema: || obj(package_props(None), &["name"]), read_only: false, destructive: false },
         Tool { name: "update_package", description: "Change fields of a package by id; only the given fields change (null or an empty string clears a field; the name cannot be cleared).", schema: || obj(package_props(Some("package_id")), &["package_id"]), read_only: false, destructive: false },
         Tool { name: "add_photo", description: "Store a picture (JPG, PNG, GIF or BMP, max. 10 MiB) for a part, variant, package, box, box template (box_kind, see list_box_kinds), address, project or category. Exactly one source: path (file on the server, as for read_file), data (base64) or clipboard: true (the clipboard of the server's desktop session, e.g. after the user copied a picture). The first picture becomes the main picture; main: true makes a later one the main picture. Returns the photo id.", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}, "path": {"type": "string"}, "data": {"type": "string", "description": "base64, optionally as data: URL"}, "clipboard": {"type": "boolean"}, "name": {"type": "string", "description": "caption"}, "main": {"type": "boolean"}}), &["kind", "id"]), read_only: false, destructive: false },
-        Tool { name: "list_datasheets", description: "Datasheets of a part and its variants (ElageR table elager_datenblatt): id, bezeichnung, variante_id (null = valid for all variants of the part) with variant name, art 'datei' (file stored in the database: dateiname, mime, groesse in bytes, sha256, download = REST path to fetch it) or 'link' (url: http(s) address or file path as EleLa stores it), info. EleLa's own single datasheet field is 'handbuch' of the part/variant.", schema: || obj(json!({"part_id": {"type": "integer"}}), &["part_id"]), read_only: true, destructive: false },
+        Tool { name: "list_datasheets", description: "Datasheets of a part and its variants (ElageR table elager_datenblatt): id, bezeichnung, variante_id (null = valid for all variants of the part) with variant name, art 'datei' (file stored in the database: dateiname, mime, groesse in bytes, sha256, download = REST path to fetch it) or 'link' (url: http(s) address or file path as EleLa stores it), info. EleLa's own single datasheet field is 'handbuch' of the part/variant. To read a stored file (PDF, text, HTML) use read_datasheet with its id; the download path needs a browser login.", schema: || obj(json!({"part_id": {"type": "integer"}}), &["part_id"]), read_only: true, destructive: false },
+        Tool { name: "read_datasheet", description: "Text of a datasheet stored in the database (id from list_datasheets or get_part, art 'datei'), so it can be read without the browser download: PDF (text layer per page), text, CSV and HTML files. Returns total_pages, pages [{page, text}] up to max_chars (default 60000, 1000-200000) starting at the first page, returned_pages, and when more follows next_pages (with next_offset when a single page was longer than max_chars) and a hint with the exact next call; a few calls read a whole datasheet. pages: page list like \"1-5\", \"12\", \"3-\", \"1-3,7\". query: search words (a \"quoted phrase\" counts as one; case-insensitive) → matching paragraphs with their page number (best first), pages_with_hits and match_count instead of whole pages, optionally within pages. Scanned PDFs without text layer give text_layer: false and the page count (no OCR); pictures, Office files and links (art 'link') give an error saying so.", schema: || obj(json!({"datasheet_id": {"type": "integer", "description": "id from list_datasheets"}, "pages": {"type": "string", "description": "e.g. 1-5, 12, 3-, 1-3,7"}, "query": {"type": "string", "description": "search words, e.g. \"absolute maximum\" pinout"}, "max_chars": {"type": "integer", "default": 60000}, "offset": {"type": "integer", "description": "characters to skip on the first page asked for: the rest of a page cut at max_chars (next_offset)"}}), &["datasheet_id"]), read_only: true, destructive: false },
         Tool { name: "add_datasheet", description: "Add a datasheet to a part (valid for all its variants) or to one variant (variant_id instead of part_id). url: http(s) address; with download: true (default) ElageR fetches the file (PDF, picture, Office document, ZIP or text; max. 64 MiB, 30 s, up to 5 redirects) and stores it in the database, the address is kept as its source; a web page instead of a file (download block, login page) is refused. download: false only stores the address (or a file path as EleLa stores it) as a link. Without url, search: true looks the datasheet up with the configured SearXNG (query, default: part name, article numbers and 'datasheet pdf') and stores the first hit that downloads as a PDF (PDF addresses first, web pages skipped, up to 5 tried). bezeichnung: caption (default: file name), info: note. Returns the new entry as list_datasheets shows it (with search also the address used and the skipped ones).", schema: || obj(json!({"part_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "url": {"type": "string"}, "download": {"type": "boolean", "default": true}, "search": {"type": "boolean", "description": "find the PDF with web search instead of url"}, "query": {"type": "string", "description": "search words for search: true"}, "bezeichnung": {"type": "string"}, "info": {"type": "string"}}), &[]), read_only: false, destructive: false },
         Tool { name: "web_search", description: "Web search with the SearXNG instance configured in ElageR's settings ([KI] Suche; error if none is set): url, title, content (snippet) and pdf (address names a PDF) of the hits. pdf_first: true (default) lists PDF addresses first, e.g. to find datasheets ('<part number> datasheet pdf'); store one with add_datasheet.", schema: || obj(json!({"query": {"type": "string"}, "limit": {"type": "integer", "default": 10}, "pdf_first": {"type": "boolean", "default": true}}), &["query"]), read_only: true, destructive: false },
         Tool { name: "list_photos", description: "Pictures of a part, variant, package, box, box template (box_kind), address, project or category (id, caption, type, main flag; no image data).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}}), &["kind", "id"]), read_only: true, destructive: false },
@@ -127,7 +128,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. Ask the user before calling.", schema: || obj(field_props(PROJECT_FIELDS, None), &["name"]), read_only: false, destructive: false },
         Tool { name: "move_project", description: "Move a project in the project tree (EleLa projekt.ID_ID) under another project, e.g. all ESP32 boards under a project \"ESP32\"; parent_id null or omitted = top level. Organises only, so frozen projects can be moved too. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "parent_id": {"type": ["integer", "null"]}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "project_files", description: "Files in the project folder (projekt.Handbuch), recursive, each with kind pdf|kicad|gerber|image|cad|doc|archive|other. Optional kind filter. With version_id (from project_revisions): the files of that released version (its git tag) from a read-only copy, so read_file reads the released state. Needs a server started with --doc-root.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["pdf", "kicad", "gerber", "image", "cad", "doc", "archive", "other"]}}), &["project_id"]), read_only: true, destructive: false },
-        Tool { name: "read_file", description: "Text content of a document file (KiCad schematic/PCB, Gerber, CSV, TXT …) by path as returned by project_files or stored in EleLa. Max 512 KiB; binary files (PDF, images) are refused.", schema: || obj(json!({"path": {"type": "string"}}), &["path"]), read_only: true, destructive: false },
+        Tool { name: "read_file", description: "Text content of a document file (KiCad schematic/PCB, Gerber, CSV, TXT …) by path as returned by project_files or stored in EleLa. Max 512 KiB; binary files (PDF, images) are refused – for datasheets stored in the database use read_datasheet (reads PDFs as text).", schema: || obj(json!({"path": {"type": "string"}}), &["path"]), read_only: true, destructive: false },
         Tool { name: "get_project", description: "Project with its BOM positions and available stock per position, its path in the project tree (pfad, root first), its direct sub-projects (kinder), whether it is frozen and the lock of its folder (lock: user, since, path; null when free). While another user holds the lock, nobody else can write into the folder (WebDAV, ZIP upload).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "release_project_lock", description: "Release the lock of a project's folder, so others can write into it again. KiCad takes the lock when a user opens the project from the mounted WebDAV share (its lock files ~<file>.lck); releasing also deletes these lock files. Use only when the user asks, e.g. after KiCad crashed or the holder forgot to close the project; ask the user before calling. Returns the released lock (null when the folder was not locked).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "assign_positions", description: "Link BOM positions of a project to a part variant (search → get_part for the variant id), e.g. all 10k resistors at once; variant_id null removes the link. Only the project's current, editable positions; all or nothing. Returns the number of changed positions.", schema: || obj(json!({"project_id": {"type": "integer"}, "position_ids": {"type": "array", "items": {"type": "integer"}}, "variant_id": {"type": ["integer", "null"]}}), &["project_id", "position_ids", "variant_id"]), read_only: false, destructive: false },
@@ -1295,6 +1296,17 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             json!({"project_id": pid, "photo_id": fid, "photos": rows(domain::photos::list(db, "project", pid).await?)})
         }
         "list_datasheets" => rows(domain::datasheets::list(db, need_i(a, "part_id")?).await?),
+        "read_datasheet" => {
+            let id = arg_i(a, "datasheet_id").or_else(|| arg_i(a, "id")).ok_or_else(|| domain::invalid("Parameter datasheet_id fehlt (id aus list_datasheets)"))?;
+            let req = domain::datasheet_text::Request {
+                // a single page may come as a number
+                pages: arg_s(a, "pages").or_else(|| a.get("pages").and_then(|v| v.as_u64()).map(|n| n.to_string())),
+                query: arg_s(a, "query"),
+                max_chars: arg_i(a, "max_chars").map(|n| n.max(0) as usize),
+                offset: arg_i(a, "offset").map(|n| n.max(0) as usize),
+            };
+            domain::datasheet_text::read(db, id, &req, domain::datasheet_text::default_cache().as_deref()).await?
+        }
         "add_datasheet" => {
             let owner = domain::datasheets::Owner::from_ids(arg_i(a, "part_id"), arg_i(a, "variant_id"))?;
             let (bez, info) = (arg_s(a, "bezeichnung"), arg_s(a, "info"));
@@ -2388,6 +2400,40 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// read_datasheet reads a stored PDF as text (pages, query, hint for the next
+    /// call), refuses links with a clear message; the descriptions point to it.
+    #[tokio::test]
+    async fn read_datasheet_tool() {
+        use crate::domain::datasheets::{add_file, add_link, tests::part_with_variants, Owner};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let (b, _, _) = part_with_variants(&db, "TPS560200").await;
+        let a = Actor::new("t");
+        let id = add_file(&db, &a, Owner::Part(b), "tps560200.pdf", crate::domain::datasheet_text::tests::datasheet_pdf(), None).await.unwrap();
+        let link = add_link(&db, &a, Owner::Part(b), "https://example.com/tps.pdf", None, None).await.unwrap();
+        let st = state(db.clone(), false);
+
+        let (err, v) = call(&st, "read_datasheet", json!({"datasheet_id": id, "max_chars": 1000})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["total_pages"], 4);
+        assert_eq!(v["pages"][0]["page"], 1);
+        assert!(v["pages"][0]["text"].as_str().unwrap().contains("TPS560200"), "{v}");
+        let (err, v) = call(&st, "read_datasheet", json!({"datasheet_id": id, "pages": 3})).await;
+        assert!(!err && v["returned_pages"] == "3", "{v}");
+        let (err, v) = call(&st, "read_datasheet", json!({"datasheet_id": id, "query": "\"absolute maximum\""})).await;
+        assert!(!err, "{v}");
+        assert_eq!((v["match_count"].as_i64(), v["matches"][0]["page"].as_i64()), (Some(1), Some(2)), "{v}");
+        let (err, v) = call(&st, "read_datasheet", json!({"datasheet_id": link})).await;
+        assert!(err && v.as_str().unwrap_or_default().contains("Verweis"), "{v}");
+        let (err, _) = call(&st, "read_datasheet", json!({})).await;
+        assert!(err);
+
+        let all = tools();
+        let desc = |n: &str| all.iter().find(|t| t.name == n).unwrap().description;
+        assert!(desc("list_datasheets").contains("read_datasheet") && desc("read_file").contains("read_datasheet"));
+        assert!(all.iter().find(|t| t.name == "read_datasheet").unwrap().read_only);
     }
 
     /// add_datasheet downloads a PDF (or stores only the link), finds one with the

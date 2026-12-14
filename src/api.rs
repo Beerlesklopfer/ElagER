@@ -496,6 +496,7 @@ pub fn router(state: Shared) -> Router {
         .route("/datasheets/import", post(datasheets_import))
         .route("/datasheets/{id}", put(datasheet_update).delete(datasheet_delete))
         .route("/datasheets/{id}/file", get(datasheet_file))
+        .route("/datasheets/{id}/text", get(datasheet_text))
         .route("/parts/{id}/merge", post(merge_part))
         .route("/variants", post(create_variant))
         .route("/variants/{id}", put(update_variant).delete(delete_variant))
@@ -3288,6 +3289,15 @@ async fn datasheet_delete(State(st): State<Shared>, User(a): User, Path(id): Pat
     Ok(ok())
 }
 
+/// Text of a stored datasheet (PDF text layer, text, CSV, HTML) as MCP
+/// `read_datasheet` returns it: `?pages=1-5`, `?query=…`, `?max_chars=…`,
+/// `?offset=…`. Reading is enough, like the download; the read-only `?token=`
+/// key is not taken here (no link or picture needs it).
+async fn datasheet_text(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<domain::datasheet_text::Request>) -> R<J> {
+    datasheets_ready(&st, false).await?;
+    Ok(Json(domain::datasheet_text::read(&st.db, id, &q, domain::datasheet_text::default_cache().as_deref()).await?))
+}
+
 /// The stored file: shown in the browser only for PDF, common pictures and plain
 /// text, else as download; sandboxed and never sniffed.
 async fn datasheet_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -3827,6 +3837,53 @@ mod login_tests {
         tcp.read_to_end(&mut buf).await.unwrap();
         assert!(buf.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&buf));
         assert!(buf.ends_with(PDF), "{}", String::from_utf8_lossy(&buf));
+    }
+
+    /// Text of a stored datasheet: login required (reading is enough, like the
+    /// download), the read-only `?token=` key is not taken; pages and query.
+    #[tokio::test]
+    async fn datasheet_text_rights_and_pages() {
+        use crate::domain::datasheets::{add_file, add_link, tests::part_with_variants, Owner};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let (b, _, _) = part_with_variants(&db, "TPS560200").await;
+        let a = Actor::new("t");
+        let pdf = crate::domain::datasheet_text::tests::datasheet_pdf();
+        let id = add_file(&db, &a, Owner::Part(b), "tps560200.pdf", pdf, None).await.unwrap();
+        let link = add_link(&db, &a, Owner::Part(b), "https://example.com/tps.pdf", None, None).await.unwrap();
+        let st = state(db.clone(), false, Some("api-token"));
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let path = format!("/api/datasheets/{id}/text");
+
+        let r = http(addr, "GET", &path, &[], "").await;
+        assert_eq!(r.status, 401, "{}", r.body);
+        // the read key opens the file for links and pictures, not the text
+        let r = http(addr, "GET", &format!("/api/datasheets/{id}/file?token=lesekey"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = http(addr, "GET", &format!("{path}?token=lesekey"), &[], "").await;
+        assert_eq!(r.status, 401, "{}", r.body);
+
+        // reading right only: allowed
+        let lea = login(addr, "Lea").await;
+        let r = http(addr, "GET", &format!("{path}?pages=2-3"), &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = r.json();
+        assert_eq!((v["total_pages"].as_i64(), v["returned_pages"].as_str()), (Some(4), Some("2-3")));
+        assert!(v["pages"][0]["text"].as_str().unwrap().contains("Absolute Maximum Ratings"), "{v}");
+        let r = http(addr, "GET", &format!("{path}?query=Pin%202"), &[("Authorization", "Bearer api-token")], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["matches"][0]["page"], 3, "{}", r.body);
+        // a page that does not exist, a link, an unknown id
+        let r = http(addr, "GET", &format!("{path}?pages=9"), &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "GET", &format!("/api/datasheets/{link}/text"), &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Verweis"), "{}", r.body);
+        let r = http(addr, "GET", "/api/datasheets/999999/text", &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ pub mod boxoffers;
 pub mod boxlabel;
 pub mod cadfiles;
 pub mod codes;
+pub mod datasheet_text;
 pub mod datasheets;
 pub mod ecad;
 pub mod fachraster;
