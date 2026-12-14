@@ -435,6 +435,8 @@ export default {
   'knowledge.title': 'Savoir',
   'knowledge.family': "Catégorie",
   'knowledge.family_hint': "« / » sépare les sous-catégories, p. ex. Composants/Quartz",
+  'knowledge.conflict_title': 'Page modifiée entre-temps',
+  'knowledge.conflict_reload': 'Recharger (abandonner les modifications)',
   'knowledge.families': "Catégories",
   'knowledge.all': "Toutes les entrées",
   'knowledge.no_family': "Sans catégorie",

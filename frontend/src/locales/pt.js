@@ -435,6 +435,8 @@ export default {
   'knowledge.title': 'Conhecimento',
   'knowledge.family': "Categoria",
   'knowledge.family_hint': "\"/\" separa subcategorias, p. ex. Componentes/Cristais",
+  'knowledge.conflict_title': 'Página alterada entretanto',
+  'knowledge.conflict_reload': 'Recarregar (descartar alterações)',
   'knowledge.families': "Categorias",
   'knowledge.all': "Todas as entradas",
   'knowledge.no_family': "Sem categoria",
