@@ -386,6 +386,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["scan"] | ["scan", "resolve"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
+        // a fresh 3D export of a board: reading is enough (POST for the Origin check)
+        ["board3d", "refresh"] => None,
         // parts and master data
         ["parts"] | ["parts", _] | ["parts", _, "merge"] => Some(Teile),
         ["variants", _, "cad-files"] => Some(Projekte),
@@ -538,6 +540,7 @@ pub fn router(state: Shared) -> Router {
         .route("/open-gerbview", post(open_gerbview))
         .route("/open-solidcraft", post(open_solidcraft))
         .route("/board3d", get(board3d))
+        .route("/board3d/refresh", post(board3d_refresh))
         .route("/gerbers", get(gerbers))
         .route("/projects/{id}/bom", post(project_bom).layer(axum::extract::DefaultBodyLimit::max(kicad_body_limit())))
         .route("/projects/{id}/assign", post(project_assign))
@@ -2476,14 +2479,19 @@ async fn firmware_compatible(State(st): State<Shared>, Path((id, vid)): Path<(i6
 
 /// 3D model of the project's board as GLB (exported by kicad-cli, cached until the board changes).
 /// Header `X-ElageR-Missing-Models`: designators without a 3D model, comma-separated.
-async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Response, ApiError> {
-    let dir = project_dir(&st, &q.path).await?;
+/// The board file of a project folder (shared by the 3D view's endpoints).
+async fn board_pcb(st: &Shared, path: &str) -> Result<std::path::PathBuf, ApiError> {
+    let dir = project_dir(st, path).await?;
     let fa = st.files.clone();
-    let pcb = tokio::task::spawn_blocking(move || crate::kicadapp::pcb_file(&dir).filter(|f| fa.allowed(f)))
+    Ok(tokio::task::spawn_blocking(move || crate::kicadapp::pcb_file(&dir).filter(|f| fa.allowed(f)))
         .await
         .map_err(anyhow::Error::from)?
-        .ok_or_else(|| DomainError::NotFound("Keine Platine (.kicad_pcb) im Projektordner".into()))?;
-    let b = crate::kicadapp::board_glb(&pcb).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
+        .ok_or_else(|| DomainError::NotFound("Keine Platine (.kicad_pcb) im Projektordner".into()))?)
+}
+
+async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Response, ApiError> {
+    let pcb = board_pcb(&st, &q.path).await?;
+    let b = crate::kicadapp::board_glb(&pcb, false).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
     let bytes = tokio::fs::read(&b.glb).await.map_err(anyhow::Error::from)?;
     Ok((
         [
@@ -2496,6 +2504,17 @@ async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Re
         bytes,
     )
         .into_response())
+}
+
+/// "Neu erzeugen": exports the board anew past the cache (e.g. after 3D models
+/// were installed), then the view loads it with `GET /board3d`. A POST, so a
+/// foreign page cannot start exports (Origin check); reading is enough as
+/// right. One export runs at a time; an export of the same board that finished
+/// after this request came in is taken instead of starting another.
+async fn board3d_refresh(State(st): State<Shared>, Query(q): Query<FilesQ>) -> R<J> {
+    let pcb = board_pcb(&st, &q.path).await?;
+    let b = crate::kicadapp::board_glb(&pcb, true).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
+    Ok(Json(json!({"missing": b.missing})))
 }
 
 /// The Gerber set of a project folder (directory with the most Gerber/drill files).

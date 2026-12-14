@@ -25,10 +25,14 @@
   let error = $state('');
   let missing = $state([]);
   let board = $state('');
-  let view = null; // { setView, dispose }
+  let view = null; // { setView, capture, dispose }
+  // "Neu erzeugen": the server exports the board anew, then the view reloads
+  let generation = $state(0);
+  let refreshing = $state(false);
 
   $effect(() => {
     const p = path;
+    generation;
     if (!p || !host) return;
     let cancelled = false;
     status = 'loading';
@@ -49,6 +53,19 @@
     })();
     return () => { cancelled = true; view?.dispose(); view = null; };
   });
+
+  async function recreate() {
+    if (refreshing || !path) return;
+    refreshing = true;
+    status = 'loading';
+    try {
+      await api.post(`/board3d/refresh${qs({ path })}`);
+      generation += 1;
+    } catch (e) {
+      status = 'error';
+      error = e.message;
+    } finally { refreshing = false; }
+  }
 
   // the preview's object URL lives as long as the picture
   $effect(() => {
@@ -230,6 +247,7 @@
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('top')}>{t('board3d.top')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('bottom')}>{t('board3d.bottom')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('iso')}>{t('board3d.iso')}</button>
+  <button class="btn small" disabled={status === 'loading' || refreshing} onclick={recreate} title={t('board3d.recreate_hint')}>{t('board3d.recreate')}</button>
   <button class="btn small" disabled={status !== 'ready' || shooting} onclick={makeShot} title={t('board3d.shot_hint')}>{t('board3d.shot')}</button>
 </div>
 
@@ -238,7 +256,7 @@
 <div class="stagebox" class:pending={status !== 'ready'}>
   <div class="stage" bind:this={host} class:hidden={status !== 'ready'}></div>
   {#if status === 'loading'}
-    <p class="empty">{t('board3d.loading')}</p>
+    <p class="empty">{refreshing ? t('board3d.refreshing') : t('board3d.loading')}</p>
   {:else if status === 'error'}
     <p class="empty">{error}</p>
   {/if}
