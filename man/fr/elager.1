@@ -400,6 +400,13 @@ sans verrou, branche
 en avance rapide seulement\~; seul ElageR pose les tags
 .BI fw\- x.y.z
 ).
+Les fichiers joints aux publications (sorties de build comme Gerber, perçage,
+placement, images firmware\~; jamais dans un dépôt) sont dans le dossier
+.B releases
+à côté (\fBreleases/hw\fR|\fBfw/\fR\fIGUID-projet\fB/\fR\fIGUID-publication\fR),
+ne sont jamais servis comme fichiers et ne sortent que par l’API REST (lecture\~:
+toute connexion, joindre et supprimer\~: droit
+.BR projekte ).
 ElageR.ini\~:
 .BR "[Dateien] Library" .
 .TP

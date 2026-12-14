@@ -31,6 +31,7 @@ mod mcp;
 mod projectgit;
 mod prompt;
 mod reload;
+mod releasefiles;
 mod tls;
 mod uihub;
 mod settings;
@@ -622,6 +623,17 @@ async fn run(mut cli: Cli) -> Result<()> {
                             files.firmware_root = Some(root);
                         }
                         Err(e) => tracing::error!("{e:#} – Firmware-Repositories ausgeschaltet"),
+                    }
+                }
+                // files attached to releases: next to the firmware repositories (never in a repository)
+                if let Some(d) = releasefiles::default_root(bare.as_deref(), files.project_root.as_deref()) {
+                    let protected = protected_dirs(&elager_ini.path, ini_path.as_deref(), &db.display_url);
+                    match releasefiles::check_location(&d, &files, &protected).map_err(anyhow::Error::msg).and_then(|()| releasefiles::setup_root(&d)) {
+                        Ok(root) => {
+                            tracing::info!("Freigabe-Dateien im Ordner {}", root.display());
+                            files.release_root = Some(root);
+                        }
+                        Err(e) => tracing::error!("{e:#} – Dateien an Freigaben ausgeschaltet"),
                     }
                 }
             }

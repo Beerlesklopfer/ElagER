@@ -138,6 +138,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "firmware_releases", description: "Firmware of a project: its own git repository (clone address /git/projects/<id>/firmware.git, next to the hardware repository of the project folder), the firmware releases (annotated tags fw-<major>.<minor>.<patch> with commit, note, who/when) and the hardware revisions (projektversion) each release is compatible with. With version_id (a hardware revision from project_revisions): only the releases compatible with it. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "hardware revision (projektversion ID)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "init_firmware_repo", description: "Create the firmware git repository of a project (empty, branch main with a .gitignore for build outputs); served at /git/projects/<id>/firmware.git (read: any login, push: right projekte, no project lock). Does nothing when it exists. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "release_firmware", description: "Release firmware: creates the annotated tag fw-<version> in the project's firmware repository on a commit (default: tip of main; or a commit ID / branch) and records the release with a note and the compatible hardware revisions (projektversion IDs of the same project, from project_revisions). version is strict semver major.minor.patch without leading zeros (e.g. 1.2.0). Refused for an existing tag. Tags cannot be pushed by users – this is the only way. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "version": {"type": "string", "description": "e.g. 1.2.0"}, "note": {"type": "string"}, "commit": {"type": "string", "description": "commit ID or branch; default: main"}, "hardware_revisions": {"type": "array", "items": {"type": "integer"}, "description": "compatible projektversion IDs of this project"}}), &["project_id", "version"]), read_only: false, destructive: false },
+        Tool { name: "release_files", description: "Files attached to a release (build outputs kept by ElageR outside the repositories: Gerber ZIPs, drill and pick-and-place files, BOM exports, schematic PDFs, firmware images): name, size, sha256, type, note, who/when, download path (GET with login). kind: hw = hardware revision (release_id = projektversion ID from project_revisions), fw = firmware release (release_id = ID from firmware_releases). Without kind/release_id: all files of the project. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer", "description": "projektversion ID (hw) or firmware release ID (fw)"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "add_release_file", description: "Attach a file (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger files go through the GUI, up to 256 MiB per file, 1 GiB per release) to a release: kind hw = hardware revision (release_id = projektversion ID; frozen revisions take files too), fw = firmware release (release_id = firmware release ID). name: file name without folders (no hidden names, unique per release; an existing name is refused, files are never replaced). Build outputs belong here, never into a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer"}, "name": {"type": "string"}, "data_base64": {"type": "string", "description": "the file, base64 (optionally as data: URL)"}, "note": {"type": "string"}}), &["project_id", "kind", "release_id", "name", "data_base64"]), read_only: false, destructive: false },
         Tool { name: "project_summary", description: "Summed bill of materials (Summenstückliste) for N boards: one line per part variant with designators, values, package, quantity per board and total, stock, shortfall, cheapest supplier offer (supplier, order number, piece price, order quantity, cost) and the total cost of the missing parts.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "project_availability", description: "Can we build N boards? Need vs. available stock per variant, incl. related (interchangeable) variants.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "produce_project", description: "Book all parts for N boards out of stock (fails without change if anything is missing).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "use_related": {"type": "boolean"}}), &["project_id", "quantity"]), read_only: false, destructive: true },
@@ -1740,6 +1742,48 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             };
             let r = domain::firmware::NewRelease { version: arg_s(a, "version").unwrap_or_default(), note: arg_s(a, "note"), commit: arg_s(a, "commit"), hardware };
             serde_json::to_value(crate::firmwaregit::release(st, &actor, id, &r).await?)?
+        }
+        "release_files" => {
+            use crate::releasefiles as rf;
+            let id = need_i(a, "project_id")?;
+            match (arg_s(a, "kind"), arg_i(a, "release_id")) {
+                (Some(k), Some(rid)) => {
+                    let t = rf::resolve(db, rf::Kind::parse(&k)?, id, rid).await?;
+                    json!({"release": t, "files": rf::list(db, &t).await?})
+                }
+                (None, None) => serde_json::to_value(rf::overview(db, &st.files, id).await?)?,
+                _ => return Err(domain::invalid("kind und release_id nur zusammen angeben")),
+            }
+        }
+        "add_release_file" => {
+            use base64::Engine;
+            use crate::releasefiles as rf;
+            let id = need_i(a, "project_id")?;
+            let kind = rf::Kind::parse(&arg_s(a, "kind").unwrap_or_default())?;
+            let rid = need_i(a, "release_id")?;
+            let name = rf::clean_name(&arg_s(a, "name").unwrap_or_default())?;
+            let raw = arg_s(a, "data_base64").ok_or_else(|| domain::invalid("data_base64 fehlt"))?;
+            let b64 = raw.split_once("base64,").map(|(_, d)| d).unwrap_or(&raw).trim();
+            let too_big = || domain::invalid(format!("Datei zu groß für die KI-Schnittstelle (höchstens {} MiB; größere über die Oberfläche)", rf::MCP_MAX >> 20));
+            if b64.len() / 4 * 3 > rf::MCP_MAX + 3 {
+                return Err(too_big());
+            }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(b64.as_bytes())
+                .map_err(|e| domain::invalid(format!("data_base64 ist kein gültiges Base64: {e}")))?;
+            if bytes.len() > rf::MCP_MAX {
+                return Err(too_big());
+            }
+            let _slot = rf::SLOTS.acquire().await?;
+            let p = rf::prepare(db, &st.files, kind, id, rid).await?;
+            rf::check_new_name(&p, &[], &name)?;
+            let mut r = rf::Receiver::new(&p.dir, name, p.bytes).await?;
+            r.write(&bytes).await?;
+            drop(bytes);
+            let inc = r.finish().await?;
+            let (db2, actor2, note) = (db.clone(), actor.clone(), arg_s(a, "note"));
+            let files = tokio::spawn(async move { rf::commit(&db2, &actor2, &p, vec![inc], note.as_deref()).await }).await??;
+            json!({"files": files})
         }
         "project_summary" => serde_json::to_value(projects::summary(db, need_i(a, "project_id")?, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
         "project_availability" => serde_json::to_value(

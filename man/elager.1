@@ -379,6 +379,13 @@ no lock; branches may be created and deleted,
 only fast-forwarded; tags
 .BI fw\- x.y.z
 are set by ElageR only, on "Firmware freigeben").
+Files attached to releases (build outputs such as Gerber, drill and
+pick-and-place files, firmware images; never in a repository) lie in the folder
+.B releases
+next to it (\fBreleases/hw\fR|\fBfw/\fR\fIproject-GUID\fB/\fR\fIrelease-GUID\fR),
+are never served as files and go out only through the REST API (read: any
+login, attach and delete: the right
+.BR projekte ).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP

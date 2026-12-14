@@ -11,10 +11,16 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { copyText } from '../lib/clipboard.js';
   import FormDialog from './FormDialog.svelte';
+  import ReleaseFiles from './ReleaseFiles.svelte';
+  import { checkFiles, uploadFiles } from '../lib/releasefiles.js';
 
   // refresh: changes when the hardware revisions change (new revision released)
   // onload(fw): the loaded state, for the revision list (which firmware fits which revision)
-  let { projectId, refresh = 0, onload = () => {} } = $props();
+  // relfiles: files attached to the releases (GET /projects/{id}/release-files), onfiles: reload them
+  let { projectId, refresh = 0, onload = () => {}, relfiles = null, onfiles = () => {}, projectName = '' } = $props();
+  // files chosen in the release dialog, attached once the release exists
+  let relPick = $state([]);
+  const pickNames = $derived(relPick.map((f) => f.name).join(', '));
   let fw = $state(null);
   let err = $state(null);
   let busy = $state(false);
@@ -63,16 +69,26 @@
     // preset: the newest hardware revision
     const newest = fw?.hardware?.[0];
     relValues = { version: suggest(), commit: '', note: '', hardware: newest ? String(newest.id) : '' };
+    relPick = [];
     relOpen = true;
   }
   async function release(v) {
     relError = null;
     const all = { ...relValues, ...v };
     const hardware = String(all.hardware ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
+    const pick = relPick;
+    const bad = checkFiles(pick, [], relfiles);
+    if (bad) { relError = bad; throw new Error(bad); }
     try {
       const r = await api.post(`/projects/${projectId}/firmware/releases`, { version: all.version, commit: all.commit || null, note: all.note || null, hardware });
       toast(t('firmware.released', { tag: r.tag }));
       await load();
+      // the release exists: a failed upload leaves it as it is (attach again in the list)
+      if (pick.length) {
+        try { await uploadFiles(projectId, 'fw', r.id, pick); toast(t('relfiles.uploaded', { n: pick.length })); }
+        catch (e) { fail(new Error(t('relfiles.upload_after_failed', { error: e.message }))); }
+      }
+      onfiles();
     } catch (e) { relError = e.message; throw e; }
   }
 </script>
@@ -107,7 +123,7 @@
 
   {#if fw.releases.length}
     <table class="data">
-      <thead><tr><th>{t('firmware.tag')}</th><th>{t('common.date')}</th><th>{t('firmware.hardware')}</th><th>{t('firmware.note')}</th><th>{t('firmware.by')}</th></tr></thead>
+      <thead><tr><th>{t('firmware.tag')}</th><th>{t('common.date')}</th><th>{t('firmware.hardware')}</th><th>{t('firmware.note')}</th><th>{t('firmware.by')}</th><th>{t('relfiles.title')}</th></tr></thead>
       <tbody>
         {#each fw.releases as r (r.id)}
           <tr>
@@ -116,6 +132,7 @@
             <td>{#if r.hardware.length}{r.hardware.map((h) => h.label).join(', ')}{:else}<span class="muted">–</span>{/if}</td>
             <td class="pre">{r.note ?? ''}</td>
             <td>{r.created_by ?? ''}</td>
+            <td class="small"><ReleaseFiles {projectId} kind="fw" refId={r.id} overview={relfiles} label={r.tag} {projectName} onchange={onfiles} /></td>
           </tr>
         {/each}
       </tbody>
@@ -125,7 +142,15 @@
   {/if}
 {/if}
 
-<FormDialog bind:open={relOpen} title={t('firmware.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('firmware.release')} error={relError} />
+<FormDialog bind:open={relOpen} title={t('firmware.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('firmware.release')} error={relError} extra={relfiles?.writable ? pickFiles : null} />
+
+{#snippet pickFiles()}
+  <label class="pickfiles">
+    {t('relfiles.at_release')}
+    <input type="file" multiple onchange={(e) => (relPick = [...(e.currentTarget.files ?? [])])} />
+    <small class="muted">{pickNames || t('relfiles.at_release_hint')}</small>
+  </label>
+{/snippet}
 
 <style>
   .state { padding: var(--s3) var(--s4); border-left: 4px solid var(--line-2); background: var(--silk); border-radius: var(--r-s); display: grid; gap: var(--s2); }
@@ -133,4 +158,5 @@
   .clone code { user-select: all; word-break: break-all; }
   .bad { color: var(--red); }
   .pre { white-space: pre-line; }
+  .pickfiles { display: grid; gap: 2px; font-size: 0.86rem; color: var(--ink-2); margin-top: var(--s3); }
 </style>

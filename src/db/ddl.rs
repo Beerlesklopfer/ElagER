@@ -44,6 +44,11 @@
 //! * `elager_firmware_release` – (ab v18) Firmware-Freigaben eines Projekts:
 //!   Tag `fw-<x.y.z>` im Firmware-Repository, Commit, Notiz, wer und wann, und die
 //!   Hardware-Revisionen (`projektversion`), zu denen die Firmware passt
+//! * `elager_release_file` – (ab v19) Dateien an Freigaben (Build-Ausgaben wie
+//!   Gerber, Bohrdaten, Firmware-Images): Art `hw` (Hardware-Revision,
+//!   `projektversion`) oder `fw` (Firmware-Freigabe), Name, Größe, SHA-256, wer
+//!   und wann; die Dateien selbst liegen außerhalb der Repositories im Ordner
+//!   `releases` des Servers
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -61,7 +66,7 @@
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
-//! `elager_ordnersperre`; v18 `elager_firmware_release`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -72,7 +77,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 18;
+pub const DDL_VERSION: i64 = 19;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -152,7 +157,8 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
             }
         }
     }
-    // elager_cad, the label tables, elager_fachraster, elager_datenblatt and elager_firmware_release hold user data and stay, also with purge.
+    // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release and
+    // elager_release_file hold user data and stay, also with purge.
     if purge {
         v.push("DROP TABLE IF EXISTS elager_audit".into());
         v.push("DROP TABLE IF EXISTS elager_session".into());
@@ -197,7 +203,7 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_kistenart.Foto_ID`; v13 → v14: `elager_rolle`, `elager_benutzer`; v14 → v15:
 /// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`; v16 → v17: workstation,
 /// client id and refresh time of `elager_ordnersperre`; v17 → v18:
-/// `elager_firmware_release`). Does nothing in read-only mode or without
+/// `elager_firmware_release`; v18 → v19: `elager_release_file`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -243,6 +249,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(user_statements(backend));
     v.extend(folder_lock_statements(backend));
     v.extend(firmware_statements(backend));
+    v.extend(release_file_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
@@ -698,6 +705,43 @@ pub fn firmware_statements(backend: Backend) -> Vec<String> {
         match backend {
             Backend::MySql => format!("{TRY}CREATE UNIQUE INDEX elager_firmware_release_ux ON elager_firmware_release (Projekt_ID, Tag)"),
             _ => "CREATE UNIQUE INDEX IF NOT EXISTS elager_firmware_release_ux ON elager_firmware_release (Projekt_ID, Tag)".to_string(),
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// elager_release_file (v19): files attached to releases
+// ---------------------------------------------------------------------------
+
+/// `elager_release_file`: one row per file attached to a release
+/// (`releasefiles`). Art is `hw` (a hardware revision: Ref_ID is the
+/// `projektversion.ID`) or `fw` (a firmware release: Ref_ID is the
+/// `elager_firmware_release.ID`); Projekt_ID the original project (the row with
+/// `ID_ID_Version` NULL), Projekt_GUID and Ref_GUID the `IDGUID`s of project and
+/// release (an ID reused after a delete must not inherit the files; the files
+/// lie in folders named by these GUIDs). Dateiname is the sanitized name, unique
+/// per release (case-insensitive, checked by ElageR), Groesse the size in bytes,
+/// Sha256 the checksum (hex), Mime the type served, Notiz an optional note,
+/// Erstellt_Von and Erstellt_Am who uploaded it and when. The file content is not
+/// in the database: it lies below the server's `releases` folder. Like the label
+/// tables without stamp/audit triggers.
+pub fn release_file_statements(backend: Backend) -> Vec<String> {
+    let (id, real, ts, big) = match backend {
+        Backend::Sqlite => ("ID INTEGER NOT NULL PRIMARY KEY", "REAL", "DATETIME", "INTEGER"),
+        Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP(3)", "BIGINT"),
+        Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME(3)", "BIGINT"),
+    };
+    let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS elager_release_file ({id}, IDGUID VARCHAR(38), IDGUIDT {real}, AendDatum {ts}, \
+             Art VARCHAR(2) NOT NULL, Projekt_ID INTEGER NOT NULL, Projekt_GUID VARCHAR(38), Ref_ID INTEGER NOT NULL, Ref_GUID VARCHAR(38), \
+             Dateiname VARCHAR(200) NOT NULL, Groesse {big} NOT NULL, Sha256 VARCHAR(64) NOT NULL, Mime VARCHAR(100), \
+             Notiz VARCHAR(500), Erstellt_Von VARCHAR(50), Erstellt_Am {ts} NOT NULL){cs}"
+        ),
+        match backend {
+            Backend::MySql => format!("{TRY}CREATE INDEX elager_release_file_ref ON elager_release_file (Art, Projekt_ID, Ref_ID)"),
+            _ => "CREATE INDEX IF NOT EXISTS elager_release_file_ref ON elager_release_file (Art, Projekt_ID, Ref_ID)".to_string(),
         },
     ]
 }

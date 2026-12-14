@@ -384,6 +384,13 @@ ohne Sperre; Zweige anlegen und löschen erlaubt,
 nur per Fast-Forward; Tags
 .BI fw\- x.y.z
 setzt nur ElageR bei „Firmware freigeben“).
+Dateien an Freigaben (Build-Ausgaben wie Gerber, Bohr- und Bestückungsdaten,
+Firmware-Images; nie im Repository) liegen im Ordner
+.B releases
+daneben (\fBreleases/hw\fR|\fBfw/\fR\fIProjekt-GUID\fB/\fR\fIFreigabe-GUID\fR),
+werden nie als Datei ausgeliefert und gehen nur über die REST-Schnittstelle
+hinaus (Lesen: jede Anmeldung, Anhängen und Löschen: Recht
+.BR projekte ).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP

@@ -151,36 +151,42 @@ pub fn default_root(library_bare: Option<&Path>, project_root: Option<&Path>) ->
 /// WebDAV-writable folder (WebDAV could write into the repositories), holds a
 /// document root, or holds HOME, a configuration or database folder.
 pub fn check_location(dir: &Path, fa: &crate::files::FileAccess, protected: &[PathBuf]) -> std::result::Result<(), String> {
+    check_data_dir("Firmware-Ordner", dir, fa, protected)
+}
+
+/// [`check_location`] for any folder of server data that must never be
+/// reachable as files (`what` names it in the messages, e.g. "Firmware-Ordner").
+pub fn check_data_dir(what: &str, dir: &Path, fa: &crate::files::FileAccess, protected: &[PathBuf]) -> std::result::Result<(), String> {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let d = canon(dir);
     let shown = dir.display();
     if d.parent().is_none() {
-        return Err(format!("Firmware-Ordner {shown}: das Wurzelverzeichnis ist kein Firmware-Ordner"));
+        return Err(format!("{what} {shown}: das Wurzelverzeichnis ist kein solcher Ordner"));
     }
     let overlaps = |p: &Path| d.starts_with(p) || p.starts_with(&d);
     if let Some(p) = &fa.project_root {
         if overlaps(p) {
-            return Err(format!("Firmware-Ordner {shown} überschneidet sich mit der Projektordner-Ablage {}", p.display()));
+            return Err(format!("{what} {shown} überschneidet sich mit der Projektordner-Ablage {}", p.display()));
         }
     }
     for w in &fa.dav_writable {
         if overlaps(w) {
-            return Err(format!("Firmware-Ordner {shown} überschneidet sich mit dem über WebDAV beschreibbaren Ordner {}", w.display()));
+            return Err(format!("{what} {shown} überschneidet sich mit dem über WebDAV beschreibbaren Ordner {}", w.display()));
         }
     }
     for r in &fa.roots {
         if r.starts_with(&d) {
-            return Err(format!("Firmware-Ordner {shown} enthält den freigegebenen Ordner {}", r.display()));
+            return Err(format!("{what} {shown} enthält den freigegebenen Ordner {}", r.display()));
         }
     }
     if let Some(l) = &fa.library {
         if overlaps(&l.checkout) {
-            return Err(format!("Firmware-Ordner {shown} überschneidet sich mit der Bibliothek {}", l.checkout.display()));
+            return Err(format!("{what} {shown} überschneidet sich mit der Bibliothek {}", l.checkout.display()));
         }
     }
     for p in protected {
         if canon(p).starts_with(&d) {
-            return Err(format!("Firmware-Ordner {shown} enthält {} (Heimat-, Einstellungs- oder Datenbankordner)", p.display()));
+            return Err(format!("{what} {shown} enthält {} (Heimat-, Einstellungs- oder Datenbankordner)", p.display()));
         }
     }
     Ok(())

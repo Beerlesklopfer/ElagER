@@ -49,6 +49,10 @@ pub struct FileAccess {
     /// only, [`crate::firmwaregit`]); never served as files, also when it lies
     /// inside a document root.
     pub firmware_root: Option<PathBuf>,
+    /// Canonical folder of the files attached to releases (server mode only,
+    /// [`crate::releasefiles`]); served only through their own REST endpoints
+    /// (login), never as files, also when it lies inside a document root.
+    pub release_root: Option<PathBuf>,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.
@@ -346,6 +350,10 @@ impl FileAccess {
         }
         // the firmware repositories go out over git only (login, push rules)
         if self.firmware_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
+            return false;
+        }
+        // release files go out through /api/projects/…/files only
+        if self.release_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
             return false;
         }
         self.roots.iter().chain(self.snapshots.iter()).any(|r| {
