@@ -10,7 +10,10 @@
 {{- if not (fileExists (printf "static/%s" $src)) }}{{ errorf "bild: %s gibt es nicht (%s)" $src .Position }}{{ end }}
 <figure class="hb-bild{{ with .Get "klasse" }} {{ . }}{{ end }}">
   <a href="{{ $src | relURL }}"><img src="{{ $src | relURL }}" alt="{{ $alt }}" loading="lazy"></a>
+  {{- $svg := strings.HasSuffix $src ".svg" }}
   {{- with .Get "text" }}
-  <figcaption>{{ . | markdownify }}</figcaption>
-  {{- end }}
+  <figcaption>{{ . | markdownify }}{{ if $svg }} <span class="hb-hinweis">Zum Vergrößern antippen.</span>{{ end }}</figcaption>
+  {{- else }}{{ if $svg }}
+  <figcaption><span class="hb-hinweis">Zum Vergrößern antippen.</span></figcaption>
+  {{- end }}{{ end }}
 </figure>

@@ -33,10 +33,10 @@
   <g fill="#333" font-size="12">
     <text x="300" y="96">ProjektRoot, ein Repository je</text>
     <text x="300" y="112">Projektordner; Tags v1.0-A …</text>
-    <text x="300" y="192">bares Repository (/git/library.git)</text>
+    <text x="300" y="192">Bare-Repository (/git/library.git)</text>
     <text x="300" y="212">Arbeitskopie für kicad-cli,</text>
     <text x="300" y="228">auf dem Server ${ELAGER_LIB}</text>
-    <text x="300" y="328">bares Repository je Projekt-ID,</text>
+    <text x="300" y="328">Bare-Repository je Projekt-ID,</text>
     <text x="300" y="344">Tags fw-1.2.0 …</text>
     <text x="300" y="440">Gerber, Firmware-Images: nie in Git</text>
   </g>

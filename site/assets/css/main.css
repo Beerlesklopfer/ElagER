@@ -245,7 +245,8 @@ strong { color: inherit; }
   background: var(--box); border: 1px solid var(--line); border-left: 4px solid var(--red);
 }
 .text blockquote p:last-child { margin-bottom: 0; }
-.text table { border-collapse: collapse; width: 100%; margin: 0 0 1rem; font-size: 0.95rem; display: block; overflow-x: auto; }
+.tabelle { overflow-x: auto; margin: 0 0 1rem; }
+.text table { border-collapse: collapse; width: 100%; font-size: 0.95rem; }
 .text th, .text td { border: 1px solid var(--line); padding: 0.3rem 0.55rem; text-align: left; vertical-align: top; }
 .text th { background: var(--box); }
 .hb-bild { margin: 0.5rem 0 1.25rem; }
@@ -256,6 +257,7 @@ strong { color: inherit; }
 }
 .hb-bild a:hover img, .hb-bild a:focus-visible img { border-color: var(--red); }
 .hb-bild figcaption { font-size: 0.9rem; color: var(--ink-soft); margin-top: 0.3rem; }
+.hb-bild .hb-hinweis { white-space: nowrap; }
 .hb-bild.schmal img { max-width: 32rem; }
 
 /* --- footer -------------------------------------------------------------- */

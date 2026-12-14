@@ -41,7 +41,7 @@ ElageR hat keine eigene Sicherungsfunktion. Gesichert werden muss:
 | Ablage | `/var/lib/elager` | Projektordner mit ihren `.git`, Bibliothek (`library.git` und Arbeitskopie), Firmware-Repositories, Dateien an Freigaben, `.elager-trash` |
 | nginx | Site-Datei, Zertifikat | |
 
-Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server`); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
+Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
 
 Nicht anfassen:
 
@@ -54,9 +54,11 @@ Auf den Arbeitsplätzen liegt nichts, was nur dort existiert, solange alle Proje
 
 ### Server
 
-Mit eingerichtetem Paket-Repository kommt ElageR mit den normalen Updates (`apt upgrade`, `dnf upgrade`). Das Paket startet den Dienst `elager-server` danach neu, wenn er lief.
+Der übliche Weg sind die Paketquellen: ElageR kommt mit den normalen Updates (`apt upgrade`, `dnf upgrade`). Das Paket startet den Dienst `elager-server` danach neu, wenn er lief.
 
-Für einzelne `.deb`-Dateien gibt es `elager-install-deb`. Es installiert nur ElageR-Pakete mit gültiger Signatur (`<paket>.deb.asc`) eines Schlüssels aus `/etc/elager/deb-signing.gpg`. Über die mitgelieferten sudo-Regeln darf das die Gruppe `elager-admin`:
+Die nginx-Site ist eine Konfigurationsdatei des Pakets. Hat man sie geändert (Hostname, Zertifikat), behält ein Update die eigene Fassung und legt die neue daneben (`elager.conf.dpkg-dist` bzw. `elager.conf.rpmnew`). Neue Blöcke daraus übernimmt man von Hand.
+
+**Nur `.deb`, nur selbst gebaut:** `elager-install-deb` ist für Admins gedacht, die das Server-Paket `elager` selbst bauen und signieren. Es installiert nur ein Paket namens `elager` mit gültiger Signatur `<datei>.deb.asc` eines Schlüssels aus `/etc/elager/deb-signing.gpg`. Die Pakete der GitHub-Releases haben keine `.asc`-Datei; es gibt das Werkzeug nicht im RPM, und für `elager-cli` gilt es nicht. Über die mitgelieferten sudo-Regeln darf es die Gruppe `elager-admin` aufrufen:
 
 ```sh
 sudo elager-install-deb elager_<version>_amd64.deb

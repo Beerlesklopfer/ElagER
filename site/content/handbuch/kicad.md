@@ -16,9 +16,9 @@ Dieses Kapitel beschreibt den Serverbetrieb. Auf einem Einzelplatz (ElageR auf 1
 
 | Was | Server | Adresse | Arbeitsplatz |
 |---|---|---|---|
-| eigene Bibliotheken | `library.git` (bar) und Arbeitskopie `library/` | `/git/library.git` | Klon, vom Daemon abgeglichen |
+| eigene Bibliotheken | `library.git` (Bare-Repository) und Arbeitskopie `library/` | `/git/library.git` | Klon, vom Daemon abgeglichen |
 | Projekt (Hardware) | Projektordner unter `ProjektRoot`, sein `.git` darin | `/git/projects/<ID>.git` | Kopie, solange KiCad läuft |
-| Firmware | `firmware/<ID>.git` (bar) | `/git/projects/<ID>/firmware.git` | eigener Klon (siehe [Kapitel 5]({{< relref "firmware.md" >}})) |
+| Firmware | `firmware/<ID>.git` (Bare-Repository) | `/git/projects/<ID>/firmware.git` | eigener Klon (siehe [Kapitel 5]({{< relref "firmware.md" >}})) |
 | Build-Ausgaben | `releases/hw/…`, `releases/fw/…` | über die Oberfläche | – |
 
 Die Ordner `firmware/` und `releases/` legt ElageR neben dem Bibliotheks-Repository an (ohne Bibliothek neben `ProjektRoot`). Sie dürfen sich nicht mit anderen freigegebenen Ordnern überschneiden und werden nie als Datei ausgeliefert. Passt ein Ordner nicht, steht der Grund im Log und die Funktion bleibt aus; der Rest von ElageR läuft.
@@ -31,7 +31,7 @@ In die Bibliothek gehören die **selbst angelegten** Symbole, Footprints und 3D-
 
 ### Auf dem Server
 
-`[Dateien] Library=/var/lib/elager/library` (so in der Vorlage). Beim Start legt ElageR daneben das bare Repository `library.git` an (Zweig `main`) und macht den Ordner zu dessen Arbeitskopie. Liegen dort schon Dateien, werden sie der erste Commit. Versteckte Einträge sowie Einstellungs- und Datenbankdateien kommen nie ins Repository. ElageR löscht und überschreibt dabei nichts.
+`[Dateien] Library=/var/lib/elager/library` (so in der Vorlage). Beim Start legt ElageR daneben das Bare-Repository `library.git` an (Zweig `main`) und macht den Ordner zu dessen Arbeitskopie. Liegen dort schon Dateien, werden sie der erste Commit. Versteckte Einträge sowie Einstellungs- und Datenbankdateien kommen nie ins Repository. ElageR löscht und überschreibt dabei nichts.
 
 - **Klonen und holen:** jede Anmeldung. **Hochladen:** Recht `projekte`.
 - Das Repository nimmt **nur Fast-Forward** an; Zweige und Tags lassen sich nicht löschen. Wer hinterherhinkt, holt zuerst.
@@ -195,7 +195,7 @@ Status einer Revision wie in EleLa: nicht freigegeben, Freigabe aktiv, freigegeb
 
 Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand oder eine freigegebene Revision: „In KiCad öffnen“, 3D-Ansicht, Gerber, Projektordner und Wiki zeigen dann den Stand des Tags (nur lesen). Die Dateien einer Revision gibt es als ZIP. Die Tags holt `elager-cli` beim Klonen mit.
 
-**Dateien an einer Revision.** Gerber-ZIP, Bohr- und Bestückungsdaten, Stücklisten-Export, Schaltplan-PDF gehören nicht ins Repository. Sie hängen an der Revision: in der Revisionsliste Spalte „Dateien“ → „Anhängen“, oder gleich im Dialog „Revision freigeben“. Je Datei bis 256 MiB, je Freigabe bis 1 GiB und 100 Dateien. Eine eingefrorene Revision nimmt Dateien an – genau dafür ist es da: die Gerber genau dieser Revision. Ersetzen gibt es nicht; eine falsche Datei wird gelöscht und neu angehängt. Auf dem Server liegen sie unter `releases/hw/<Projekt-GUID>/<Revisions-GUID>/`.
+**Dateien an einer Revision.** Gerber-ZIP, Bohr- und Bestückungsdaten, Stücklisten-Export, Schaltplan-PDF gehören nicht ins Repository. Sie hängen an der Revision: in der Revisionsliste Spalte „Dateien“ → „Anhängen“, oder gleich im Dialog „Revision freigeben“. Je Datei bis 256 MiB, je Freigabe bis 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Eine eingefrorene Revision nimmt Dateien an – genau dafür ist es da: die Gerber genau dieser Revision. Ersetzen gibt es nicht; eine falsche Datei wird gelöscht und neu angehängt. Auf dem Server liegen sie unter `releases/hw/<Projekt-GUID>/<Revisions-GUID>/`.
 
 ## Stückliste, Verfügbarkeit, Produktion
 

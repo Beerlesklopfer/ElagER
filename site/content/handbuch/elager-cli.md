@@ -6,7 +6,7 @@ kurz: "Alle Befehle, Optionen, Umgebungsvariablen, Dateien und Rückgabewerte vo
 description: "Referenz der Befehle von elager-cli (Arbeitsplatz) und elager (Server): Optionen, Dateien, Umgebung, Rückgabewerte."
 ---
 
-Diese Seite fasst die Hilfe der beiden Programme zusammen. Die vollständige Fassung steht in den Handbuchseiten `elager-cli(1)`, `elager(1)` und `elager.ini(5)`, die die Pakete mitbringen (`man elager-cli`), und in `--help`. Beide Programme zeigen Hilfe und Meldungen in der Sprache des Systems (Deutsch, Englisch, Französisch, Spanisch, Portugiesisch).
+Diese Seite fasst die Hilfe der beiden Programme zusammen. Die vollständige Fassung steht in den Handbuchseiten `elager-cli(1)`, `elager(1)` und `elager.ini(5)`, die die Pakete mitbringen (`man elager-cli`), und in `--help`. Die Hilfe (`--help`) gibt es in der Sprache des Systems (Deutsch, Englisch, Französisch, Spanisch, Portugiesisch). Meldungen der Programme sind deutsch; Fehler beim Aufruf selbst (unbekannte Option, fehlendes Argument) meldet die Befehlszeilen-Bibliothek englisch.
 
 ## elager-cli
 
@@ -89,6 +89,8 @@ Die Sitzung gilt so lange, wie `[Server] CliSitzung` in der `elager.ini` des Ser
 | `~/.cache/elager-cli/projects/` | Projektkopien, solange KiCad läuft und bis sie hochgeladen sind |
 | `/usr/lib/systemd/user/elager-cli.service` | Benutzer-Unit des Daemons; das Paket schaltet sie bei der Erstinstallation für alle Benutzer ein |
 | `/usr/share/applications/elager-cli-url.desktop` | Empfänger der `elager://`-Links |
+
+Unter Windows liegen die Einstellungen (`elager-cli.ini`) in `%APPDATA%\elager-cli\`, Sitzung, Bibliothek und Projektkopien in `%LOCALAPPDATA%\elager-cli\`. Unter macOS liegen Einstellungen, letzter Server und Bibliothek in `~/Library/Application Support/elager-cli/`, die Projektkopien in `~/Library/Caches/elager-cli/`.
 
 ### elager-cli.ini
 

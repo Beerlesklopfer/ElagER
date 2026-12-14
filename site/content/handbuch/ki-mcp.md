@@ -73,7 +73,7 @@ Einige Hinweise zu einzelnen Werkzeugen:
 
 ## Regeln für ändernde Werkzeuge
 
-- **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen kündigen die Werkzeuge selbst mit „vorher fragen“ an. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
+- **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
 - **Nur lesen:** `--ai-readonly` beim Start oder `[Server] AiReadonly=1`: Ändernde Werkzeuge werden weder angeboten noch ausgeführt. `--readonly` am Client `elager --mcp` schränkt nur dessen Sitzung ein.
 - **Netz:** Werkzeuge, mit denen der Server eine frei gewählte Adresse anspricht (etwa einen Drucker an einer neuen Adresse, Datenblätter aus dem internen Netz), gehen im Netz nur mit Token.
 - **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Kapitel 9]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.

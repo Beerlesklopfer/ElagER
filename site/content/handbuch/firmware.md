@@ -12,7 +12,7 @@ Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [Kapit
 
 | | Hardware | Firmware |
 |---|---|---|
-| Repository | Projektordner unter `ProjektRoot` | bares Repository `firmware/<ID>.git` |
+| Repository | Projektordner unter `ProjektRoot` | Bare-Repository `firmware/<ID>.git` |
 | Adresse | `/git/projects/<ID>.git` | `/git/projects/<ID>/firmware.git` |
 | Freigabe | „Revision freigeben“ | „Firmware freigeben“ |
 | Tag | `v<Version>-<Revision>`, z. B. `v1.0-A` | `fw-<x.y.z>`, z. B. `fw-1.2.0` |
@@ -88,7 +88,7 @@ Die Zuordnung entsteht beim Freigeben der Firmware, nicht beim Freigeben der Har
 Build-Ausgaben kommen nie in ein Repository. Sie hängen an einer Freigabe – an einer Hardware-Revision (Gerber, Bestückungsdaten, Stückliste, PDF) oder an einer Firmware-Freigabe (Images wie `.bin`, `.hex`, `.elf`, `.uf2`).
 
 - **Anhängen:** Spalte „Dateien“ → „Anhängen“ in der Revisionsliste bzw. bei den Firmware-Freigaben, oder gleich im Freigabe-Dialog. Recht `projekte`.
-- **Grenzen:** je Datei 256 MiB, je Freigabe zusammen 1 GiB und 100 Dateien. Ein Dateiname ist je Freigabe eindeutig; ein vorhandener wird abgelehnt, nie ersetzt.
+- **Grenzen:** je Datei 256 MiB, je Freigabe zusammen 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Ein Dateiname ist je Freigabe eindeutig; ein vorhandener wird abgelehnt, nie ersetzt.
 - **Herunterladen:** jede Anmeldung, einzeln oder alle als ZIP. ElageR liefert die SHA-256 jeder Datei mit.
 - **Löschen:** mit dem Recht `projekte`; es steht mit Benutzer, Name, Größe und Prüfsumme im Protokoll.
 
