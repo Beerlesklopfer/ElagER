@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-14 – Projektbild im Kopf der Projektansicht (PR `feat/projektbild-kopf`)
+
+- Die Projektansicht zeigt das Projektbild (`projekt.Foto_ID`) jetzt im Kopf links neben dem Titel – wie das Hauptbild im Bauteilfenster: 88 Pixel, beim Überfahren eine größere Vorschau, Klick öffnet das Bild groß. Lässt sich das Hauptbild nicht laden, kommt wie beim Bauteil das nächste Bild der Projektgruppe; ohne Bild bleibt der Platz leer (kein leerer Rahmen).
+- Nach „Als Projektbild verwenden“ in der 3D-Ansicht lädt die Ansicht neu, das neue Bild steht sofort im Kopf. Beim Anzeigen eines älteren Versionsstands bleibt das Bild des Projekts stehen.
+- Schmales Fenster (bis 900 Pixel): Bild und Titel bleiben nebeneinander, die Knöpfe des Kopfs brechen in die nächste Zeile um.
+- Keine neuen Texte.
+
 ### 2026-12-14 – 3D-Ansicht: Bild erzeugen, als Projektbild verwenden, neu erzeugen (PR `feat/3d-projektbild`)
 
 - **„Bild erzeugen“** in der 3D-Ansicht des Projekts: die aktuelle Ansicht (Oben, Unten, Schräg oder wie gedreht und gezoomt) wird im Browser aus der three.js-Szene als PNG gerendert, 1600 Pixel breit, Höhe nach dem Seitenverhältnis der Ansicht (höchstens doppelt so hoch wie breit; dann folgt die Kamera dem Bildformat, nichts wird verzerrt), mit dem hellen Hintergrund der Ansicht – unabhängig von der Größe des Fensters (der Renderer wird für ein Bild auf 1600 Pixel gestellt, das Bild im selben Schritt kopiert, dann zurückgestellt). Kein Rendern auf dem Server mit kicad-cli. Eine Vorschau bietet „Herunterladen“ (`<Platine>-3d.png`) und „Als Projektbild verwenden“; Letzteres nicht, solange ein älterer Versionsstand angezeigt wird (dessen Platine soll nicht zum Bild des aktuellen Projekts werden).
