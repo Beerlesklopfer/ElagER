@@ -106,6 +106,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "add_datasheet", description: "Add a datasheet to a part (valid for all its variants) or to one variant (variant_id instead of part_id). url: http(s) address; with download: true (default) ElageR fetches the file (PDF, picture, Office document, ZIP or text; max. 64 MiB, 30 s, up to 5 redirects) and stores it in the database, the address is kept as its source; a web page instead of a file (download block, login page) is refused. download: false only stores the address (or a file path as EleLa stores it) as a link. Without url, search: true looks the datasheet up with the configured SearXNG (query, default: part name, article numbers and 'datasheet pdf') and stores the first hit that downloads as a PDF (PDF addresses first, web pages skipped, up to 5 tried). bezeichnung: caption (default: file name), info: note. Returns the new entry as list_datasheets shows it (with search also the address used and the skipped ones).", schema: || obj(json!({"part_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "url": {"type": "string"}, "download": {"type": "boolean", "default": true}, "search": {"type": "boolean", "description": "find the PDF with web search instead of url"}, "query": {"type": "string", "description": "search words for search: true"}, "bezeichnung": {"type": "string"}, "info": {"type": "string"}}), &[]), read_only: false, destructive: false },
         Tool { name: "web_search", description: "Web search with the SearXNG instance configured in ElageR's settings ([KI] Suche; error if none is set): url, title, content (snippet) and pdf (address names a PDF) of the hits. pdf_first: true (default) lists PDF addresses first, e.g. to find datasheets ('<part number> datasheet pdf'); store one with add_datasheet.", schema: || obj(json!({"query": {"type": "string"}, "limit": {"type": "integer", "default": 10}, "pdf_first": {"type": "boolean", "default": true}}), &["query"]), read_only: true, destructive: false },
         Tool { name: "list_photos", description: "Pictures of a part, variant, package, box, box template (box_kind), address, project or category (id, caption, type, main flag; no image data).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}}), &["kind", "id"]), read_only: true, destructive: false },
+        Tool { name: "set_project_photo", description: "Make a picture the project picture (projekt.Foto_ID), as the GUI's \"Als Projektbild verwenden\" in the 3D view: data = the image as base64 (PNG or JPEG, also GIF/BMP, max. 10 MiB, optionally as data: URL). An older version row of a project stands for its project (the picture goes to the current project); frozen projects take it too (a picture is not content of the version). The previous project picture is kept as a further picture of the project. Returns project_id, photo_id and the project's pictures.", schema: || obj(json!({"project_id": {"type": "integer"}, "data": {"type": "string", "description": "base64, optionally as data: URL"}, "name": {"type": "string", "description": "caption"}}), &["project_id", "data"]), read_only: false, destructive: false },
         Tool { name: "set_photo", description: "Make a picture the main picture of a row (photo_id from add_photo or list_photos; a picture of another entry is copied, pictures are never shared); photo_id null removes the main picture (the picture itself stays).", schema: || obj(json!({"kind": {"type": "string", "enum": photo_kinds()}, "id": {"type": "integer"}, "photo_id": {"type": ["integer", "null"]}}), &["kind", "id", "photo_id"]), read_only: false, destructive: false },
         Tool { name: "delete_photo", description: "Delete a picture; rows that use it as main picture lose it.", schema: || obj(json!({"photo_id": {"type": "integer"}}), &["photo_id"]), read_only: false, destructive: true },
         Tool { name: "add_supplier_offer", description: "Add a supplier offer (order number, unit price per pack, pack size, price break quantity, note) to a variant. Marketplaces (AliExpress, eBay …): the marketplace is the supplier (create_address), the shop name and product URL go into note.", schema: || obj(json!({"variant_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "order_no": {"type": "string"}, "unit_price": {"type": "number"}, "pack_size": {"type": "number"}, "from_quantity": {"type": "number"}, "note": {"type": "string", "description": "free text (EleLa Bemerkung), e.g. marketplace shop name and product URL"}}), &["variant_id", "supplier_id"]), read_only: false, destructive: false },
@@ -1278,6 +1279,15 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let p = domain::photos::NewPhoto { bytes, name: arg_s(a, "name"), file, main: arg_b(a, "main") };
             let fid = domain::photos::add(db, &actor, &kind, id, p).await?;
             json!({"photo_id": fid, "photos": rows(domain::photos::list(db, &kind, id).await?)})
+        }
+        "set_project_photo" => {
+            let id = need_i(a, "project_id")?;
+            if arg_s(a, "data").is_none() {
+                return Err(domain::invalid("data fehlt (das Bild als Base64)"));
+            }
+            let (bytes, _) = photo_source(st, a).await?;
+            let (pid, fid) = domain::projects::set_photo(db, &actor, id, bytes, arg_s(a, "name"), None).await?;
+            json!({"project_id": pid, "photo_id": fid, "photos": rows(domain::photos::list(db, "project", pid).await?)})
         }
         "list_datasheets" => rows(domain::datasheets::list(db, need_i(a, "part_id")?).await?),
         "add_datasheet" => {
@@ -3113,6 +3123,19 @@ mod tests {
         let (err, v) = call(&st, "add_photo", json!({"kind": "package", "id": pkg, "data": b64, "clipboard": true})).await;
         assert!(err && v.as_str().unwrap().contains("Nur eine"), "{v}");
         let (err, v) = call(&st, "add_photo", json!({"kind": "variant", "id": var, "data": "PHN2Zy8+"})).await;
+        assert!(err && v.as_str().unwrap().contains("JPG, PNG"), "{v}");
+        // the project picture (GUI: 3D view, "Als Projektbild verwenden")
+        let (err, v) = call(&st, "create_project", json!({"name": "Bildprojekt"})).await;
+        assert!(!err, "{v}");
+        let proj = v["projekt"]["id"].as_i64().unwrap();
+        let (err, v) = call(&st, "set_project_photo", json!({"project_id": proj, "data": format!("data:image/png;base64,{b64}"), "name": "3D-Ansicht"})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["project_id"].as_i64(), Some(proj));
+        let pf = crate::db::crud::get(&st.db, "projekt", proj).await.unwrap().unwrap().int("foto_id");
+        assert_eq!(pf, v["photo_id"].as_i64());
+        let (err, v) = call(&st, "set_project_photo", json!({"project_id": proj})).await;
+        assert!(err && v.as_str().unwrap().contains("data fehlt"), "{v}");
+        let (err, v) = call(&st, "set_project_photo", json!({"project_id": proj, "data": "PHN2Zy8+"})).await;
         assert!(err && v.as_str().unwrap().contains("JPG, PNG"), "{v}");
         // a picture of another entry is copied, never shared
         let (err, v) = call(&st, "set_photo", json!({"kind": "variant", "id": var, "photo_id": f1})).await;

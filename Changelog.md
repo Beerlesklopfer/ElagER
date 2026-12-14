@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-14 – 3D-Ansicht: Bild erzeugen und als Projektbild verwenden (PR `feat/3d-projektbild`)
+
+- **„Bild erzeugen“** in der 3D-Ansicht des Projekts: die aktuelle Ansicht (Oben, Unten, Schräg oder wie gedreht und gezoomt) wird im Browser aus der three.js-Szene als PNG gerendert, 1600 Pixel breit, Höhe nach dem Seitenverhältnis der Ansicht, mit dem hellen Hintergrund der Ansicht – unabhängig von der Größe des Fensters (der Renderer wird für ein Bild auf 1600 Pixel gestellt und gleich wieder zurück; `preserveDrawingBuffer`, damit das Bild nicht leer ist). Kein Rendern auf dem Server mit kicad-cli. Eine Vorschau bietet „Herunterladen“ (`<Platine>-3d.png`) und „Als Projektbild verwenden“.
+- **„Als Projektbild verwenden“:** neuer Endpunkt `POST /api/projects/{id}/photo` (Bilddaten als Body, `name`/`file` als Parameter, Recht `projekte`, bis 10 MiB) speichert das Bild in `foto` (`Tabelle` = `projekt`) und setzt `projekt.Foto_ID`. Das bisherige Projektbild wird nicht gelöscht, es bleibt als weiteres Bild im Reiter „Bilder“ (EleLa: `ID_ID` = neues Hauptbild). Ein älterer Versionsstand (`ID_ID_Version` gesetzt) steht für sein Projekt: das Bild kommt an das aktuelle Projekt. Eingefrorene Projekte nehmen das Bild an – ein Bild ist Darstellung, kein Inhalt der Version (wie das Verschieben im Projektbaum). Die Projektansicht lädt danach neu, das Bild erscheint unter „Bilder“. Der Knopf ist ohne Recht `projekte` gesperrt.
+- **MCP:** neues Werkzeug `set_project_photo` (`project_id`, `data` als Base64, optional `name`), gleiche Regeln.
+- Texte in allen fünf Sprachen.
+- Test: Endpunkt speichert das Bild (Typ, Bezeichnung, Dateiname, Daten) und setzt `Foto_ID`; ein zweites Bild ersetzt es und hängt das alte darunter, die Projektansicht zeigt beide; eingefrorenes Projekt nimmt das Bild an; Versionsstand → Bild am Original, der Versionsstand bleibt unverändert; kein Bild, leerer Body, unbekanntes Projekt abgelehnt; Recht `projekte` für die Route; MCP `set_project_photo` mit und ohne Daten und mit falschem Format.
+
 ### 2026-12-14 – Dateien an Freigaben (PR `feat/freigabe-dateien`)
 
 - **Build-Ausgaben an Freigaben statt ins Repository:** Firmware-Images, Gerber-ZIPs, Bohr- und Bestückungsdaten, Stücklisten-Exporte, Schaltplan-PDFs hängen jetzt an einer Hardware-Revision (`projektversion`) oder an einer Firmware-Freigabe (`elager_firmware_release`); ElageR legt sie außerhalb aller Repositories ab. Eingefrorene Hardware-Revisionen nehmen Dateien an – die Gerber genau dieser Revision.

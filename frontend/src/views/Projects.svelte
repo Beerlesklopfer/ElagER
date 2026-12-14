@@ -634,7 +634,7 @@
         {#if !viewPath}
           {#if !ver}<p class="empty">{t('files.no_folder')}</p>{/if}
         {:else if tab === 'board3d'}
-          {#key viewPath}<Board3D path={viewPath} />{/key}
+          {#key viewPath}<Board3D path={viewPath} projectId={sel} projectName={d.projekt.bezeichnung} onphoto={loadDetail} />{/key}
         {:else if tab === 'gerber'}
           {#key viewPath}<GerberView path={viewPath} />{/key}
         {:else}

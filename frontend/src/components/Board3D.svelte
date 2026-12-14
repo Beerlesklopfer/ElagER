@@ -3,10 +3,22 @@
 <script>
   // 3D view of the project's board: the server exports it with kicad-cli as GLB,
   // three.js shows it (loaded only when this tab is opened).
+  // "Bild erzeugen" renders the current view as a PNG at a fixed width; the
+  // preview offers download and "Als Projektbild verwenden" (projectId given).
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
+  import { can } from '../lib/auth.svelte.js';
+  import { fail, toast } from '../lib/toast.svelte.js';
+  import Modal from './Modal.svelte';
 
-  let { path } = $props();
+  let { path, projectId = null, projectName = '', onphoto = null } = $props();
+
+  // width of the generated picture in pixels (height follows the view's aspect)
+  const SHOT_WIDTH = 1600;
+  let shot = $state(null); // { blob, url, width, height }
+  let shotOpen = $state(false);
+  let shooting = $state(false);
+  let storing = $state(false);
 
   let host = $state();
   let status = $state('idle'); // idle | loading | ready | error
@@ -38,6 +50,44 @@
     return () => { cancelled = true; view?.dispose(); view = null; };
   });
 
+  // the preview's object URL lives as long as the picture
+  $effect(() => {
+    const url = shot?.url;
+    return () => { if (url) URL.revokeObjectURL(url); };
+  });
+
+  async function makeShot() {
+    if (!view || shooting) return;
+    shooting = true;
+    try {
+      const { blob, width, height } = await view.capture(SHOT_WIDTH);
+      shot = { blob, url: URL.createObjectURL(blob), width, height };
+      shotOpen = true;
+    } catch (e) { fail(e); } finally { shooting = false; }
+  }
+
+  // file name from the board (or project) name: letters, digits, - and _ only
+  const fileName = () => `${(board.replace(/\.kicad_pcb$/i, '') || projectName || 'platine').replace(/[^\p{L}\p{N}_-]+/gu, '_')}-3d.png`;
+
+  function download() {
+    if (!shot) return;
+    const a = document.createElement('a');
+    a.href = shot.url;
+    a.download = fileName();
+    a.click();
+  }
+
+  async function useAsProjectPhoto() {
+    if (!shot || !projectId || storing) return;
+    storing = true;
+    try {
+      await api.upload(`/projects/${projectId}/photo${qs({ name: t('board3d.photo_caption'), file: fileName() })}`, shot.blob);
+      toast(t('board3d.photo_set'));
+      shotOpen = false;
+      onphoto?.();
+    } catch (e) { fail(e); } finally { storing = false; }
+  }
+
   async function loadThree() {
     const [THREE, { GLTFLoader }, { OrbitControls }, { RoomEnvironment }] = await Promise.all([
       import('three'),
@@ -50,7 +100,8 @@
 
   async function mount({ THREE, GLTFLoader, OrbitControls, RoomEnvironment }, buf) {
     const gltf = await new GLTFLoader().parseAsync(buf, '');
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // preserveDrawingBuffer: the canvas can still be read after the frame (picture capture)
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.NeutralToneMapping;
     host.replaceChildren(renderer.domElement);
@@ -127,8 +178,36 @@
     resize();
     setView('iso');
 
+    // The current view as a PNG `width` pixels wide (height from the view's aspect),
+    // independent of the on-screen size: the renderer is resized for one frame,
+    // the frame is copied to a 2D canvas in the same task, then the screen size
+    // is restored. Same camera, so the picture shows exactly what is on screen.
+    async function capture(width) {
+      const w = Math.round(width);
+      const h = Math.max(1, Math.min(Math.round(w / camera.aspect), w * 2));
+      const prevSize = renderer.getSize(new THREE.Vector2());
+      const prevRatio = renderer.getPixelRatio();
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      try {
+        renderer.setPixelRatio(1);
+        renderer.setSize(w, h, false);
+        renderer.render(scene, camera);
+        out.getContext('2d').drawImage(renderer.domElement, 0, 0, w, h);
+      } finally {
+        renderer.setPixelRatio(prevRatio);
+        renderer.setSize(prevSize.x, prevSize.y, false);
+        render();
+      }
+      const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error(t('board3d.shot_failed'));
+      return { blob, width: w, height: h };
+    }
+
     return {
       setView,
+      capture,
       dispose() {
         ro.disconnect();
         cancelAnimationFrame(frame);
@@ -151,6 +230,7 @@
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('top')}>{t('board3d.top')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('bottom')}>{t('board3d.bottom')}</button>
   <button class="btn small" disabled={status !== 'ready'} onclick={() => view?.setView('iso')}>{t('board3d.iso')}</button>
+  <button class="btn small" disabled={status !== 'ready' || shooting} onclick={makeShot} title={t('board3d.shot_hint')}>{t('board3d.shot')}</button>
 </div>
 
 <!-- the box is the hidden stage's containing block: it measures the column's width and
@@ -170,8 +250,24 @@
   </p>
 {/if}
 
+<Modal bind:open={shotOpen} title={t('board3d.shot_title')} width={720}>
+  {#if shot}
+    <img class="shot" src={shot.url} alt={t('board3d.shot_title')} />
+    <p class="muted small">{shot.width} × {shot.height} px · PNG</p>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (shotOpen = false)}>{t('common.close')}</button>
+    <button class="btn" type="button" onclick={download} disabled={!shot}>{t('board3d.download')}</button>
+    {#if projectId}
+      <button class="btn primary" type="button" onclick={useAsProjectPhoto} disabled={!shot || storing || !can('projekte')}
+        title={can('projekte') ? t('board3d.use_photo_hint') : t('board3d.no_right')}>{t('board3d.use_photo')}</button>
+    {/if}
+  {/snippet}
+</Modal>
+
 <style>
   .bar { margin-bottom: var(--s2); }
+  .shot { display: block; max-width: 100%; height: auto; border: 1px solid var(--line-2); border-radius: var(--r-m); }
   .stage { height: min(70vh, 640px); border: 1px solid var(--line-2); border-radius: var(--r-m); overflow: hidden; }
   .stage :global(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
   .stagebox { position: relative; min-width: 0; }
