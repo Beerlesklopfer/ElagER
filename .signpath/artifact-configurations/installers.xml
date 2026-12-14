@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 ElageR contributors
+  SPDX-License-Identifier: AGPL-3.0-only
+
+  SignPath artifact configuration for the second signing request of the
+  release workflow (.github/workflows/release.yml, job windows): the GitHub
+  artifact "windows-setups-unsigned", a zip with the Inno Setup installers
+  elager-<version>-windows-x86_64-setup.exe and
+  elager-cli-<version>-windows-x86_64-setup.exe at its root (the workflow
+  checks that there are exactly two).
+  SignPath does not read this file from the repository: paste it into the
+  SignPath project (Artifact configurations) and put its slug into the
+  repository variable SIGNPATH_ARTIFACT_CONFIGURATION_INSTALLERS.
+  See docs/CODE-SIGNING.md.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="*-windows-x86_64-setup.exe" max-matches="unbounded">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

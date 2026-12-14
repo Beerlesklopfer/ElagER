@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 ElageR contributors
+  SPDX-License-Identifier: AGPL-3.0-only
+
+  SignPath artifact configuration for the first signing request of the
+  release workflow (.github/workflows/release.yml, job windows): the GitHub
+  artifact "windows-exes-unsigned", a zip with the three programs at its root.
+  SignPath does not read this file from the repository: paste it into the
+  SignPath project (Artifact configurations) and put its slug into the
+  repository variable SIGNPATH_ARTIFACT_CONFIGURATION_EXES.
+  See docs/CODE-SIGNING.md.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="elager.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="elager-cli.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="elager-cli-launch.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

@@ -72,10 +72,12 @@ fn main() {
 }
 
 /// Icon and version info for elager.exe. The build dependency exists only on
-/// Windows hosts; a missing resource compiler costs the icon, not the build.
+/// Windows hosts; a missing resource compiler costs the icon, not the build
+/// (except with ELAGER_REQUIRE_WINRES=1, set by the release workflow for tags).
 #[cfg(windows)]
 fn windows_resources() {
     println!("cargo:rerun-if-changed=packaging/windows/elager.ico");
+    println!("cargo:rerun-if-env-changed=ELAGER_REQUIRE_WINRES");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -86,6 +88,11 @@ fn windows_resources() {
         .set("CompanyName", "ElageR contributors")
         .set("LegalCopyright", "© 2026 ElageR contributors, AGPL-3.0-only");
     if let Err(e) = res.compile() {
+        // release builds for signing need the version info (ProductName):
+        // ELAGER_REQUIRE_WINRES=1 turns the warning into an error
+        if std::env::var("ELAGER_REQUIRE_WINRES").as_deref() == Ok("1") {
+            panic!("ElageR: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden, aber ELAGER_REQUIRE_WINRES=1: {e}");
+        }
         println!("cargo:warning=ElageR: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden: {e}");
     }
 }
