@@ -443,6 +443,8 @@
       <p class="empty">{t('projects.select')}</p>
     {:else if d}
       <header class="head">
+        <!-- main picture (projekt.Foto_ID) like the part window; nothing shown without one -->
+        <Photo id={[d.projekt.foto_id, ...fotos.map((f) => f.id)]} size={88} preview={380} alt={d.projekt.bezeichnung} />
         <div class="grow">
           {#if d.pfad.length}<nav class="crumbs small" aria-label={t('projects.parent')}>{#each d.pfad as a (a.id)}<a href={`#/projects/${a.id}`}>{a.bezeichnung}</a> › {/each}</nav>{/if}
           {#if d.projekt.kunde}<p class="muted small">{d.projekt.kunde}</p>{/if}
@@ -717,5 +719,8 @@
     .layout { grid-template-columns: 1fr; }
     .layout.has-detail .list { display: none; }
     .layout:not(.has-detail) .detail { display: none; }
+    /* narrow: picture and title stay side by side, the buttons wrap below */
+    .head { flex-wrap: wrap; }
+    .head > .grow { min-width: min(100%, 14rem); }
   }
 </style>
