@@ -239,6 +239,9 @@ impl Wiki {
             }
             None => (id, version, p),
         };
+        if crate::domain::projects::deleted(&row) {
+            return Err(crate::domain::projects::in_trash(pid, row.text("bezeichnung")));
+        }
         let (dir, folder_error) = match crate::api::project_folder(st, pid).await {
             Ok(d) => (d, None),
             Err(e) => (None, Some(e.message())),

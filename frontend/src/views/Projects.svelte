@@ -30,6 +30,8 @@
   import { app } from '../lib/app.svelte.js';
   import LabelPrint from '../components/LabelPrint.svelte';
   import ProjectZipUpload from '../components/ProjectZipUpload.svelte';
+  import ProjectDelete from '../components/ProjectDelete.svelte';
+  import ProjectTrash from '../components/ProjectTrash.svelte';
   import { uploadProjectZip, zipBlocked, zipResultText } from '../lib/projectzip.js';
 
   let list = $state([]);
@@ -53,6 +55,11 @@
   let docId = $state(null);
   let timer;
   let moveOpen = $state(false);
+  let deleteOpen = $state(false);
+  let trashOpen = $state(false);
+  // deleting and restoring need the right "projekte" and a writable database
+  const mayTrash = $derived(can('projekte') && !app.info?.readonly);
+  function deleted() { go('projects'); loadList(); }
 
   // project tree (EleLa projekt.ID_ID); open nodes are remembered in the browser
   const OPEN_KEY = 'elager.projects.open';
@@ -415,6 +422,7 @@
     <div class="tools">
       <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
       <button class="btn" onclick={() => newProject()}>{t('projects.new')}</button>
+      <button class="btn quiet" onclick={() => (trashOpen = true)} title={t('projects.trash_hint')}>{t('projects.trash')}</button>
     </div>
     <div class="scroll">
       {#snippet row(p, depth)}
@@ -497,6 +505,10 @@
         <button class="btn" onclick={() => (moveOpen = true)}>{t('projects.move')}</button>
         <button class="btn" onclick={() => newProject(sel)}>{t('projects.new_sub')}</button>
         <button class="btn" onclick={editProject} disabled={locked} title={locked ? t('revisions.locked') : ''}>{t('common.edit')}</button>
+        {#if mayTrash && !d.projekt.id_id_version}
+          <button class="btn danger" onclick={() => (deleteOpen = true)} disabled={!!folderLock || d.kinder.length > 0}
+            title={folderLock ? t('projects.delete_locked') : d.kinder.length ? t('projects.delete_children') : t('projects.delete_hint')}>{t('projects.delete')}</button>
+        {/if}
       </header>
 
       {#if d.kinder.length}
@@ -671,6 +683,8 @@
 <PartAssign bind:open={assignOpen} projectId={sel} target={assignTarget} onassigned={loadDetail} />
 <FormDialog bind:open={posOpen} title={posId ? t('common.edit') : t('projects.new_position')} fields={posFields} values={posValues} onsave={savePos} />
 <FormDialog bind:open={docOpen} title={docId ? t('common.edit') : t('docs.new')} fields={docFields} values={docValues} onsave={saveDoc} ondelete={docId ? deleteDoc : null} />
+<ProjectDelete bind:open={deleteOpen} project={d?.projekt} ondeleted={deleted} />
+<ProjectTrash bind:open={trashOpen} writable={mayTrash} onrestored={(id) => { loadList(); go('projects', id); }} />
 <BomImport bind:open={importOpen} projectId={sel} folder={d?.projekt.handbuch} ondone={loadDetail} />
 
 <style>

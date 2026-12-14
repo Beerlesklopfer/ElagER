@@ -153,7 +153,7 @@ pub fn active(fa: &FileAccess) -> bool {
 }
 
 /// Folder name for a GUID (braces dropped, lower case), or `id-<id>` for a row without one.
-fn key(guid: &str, id: i64) -> String {
+pub(crate) fn key(guid: &str, id: i64) -> String {
     let g = guid.trim().trim_start_matches('{').trim_end_matches('}').to_ascii_lowercase();
     if !g.is_empty() && g.len() <= 64 && g.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         g

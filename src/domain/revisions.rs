@@ -70,6 +70,9 @@ pub async fn ensure_editable(tx: &mut Tx, id: i64) -> Result<Row> {
             "Projekt #{id} ist ein älterer Versionsstand von Projekt #{orig} und kann nicht geändert werden"
         )));
     }
+    if super::projects::deleted(&p) {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
+    }
     if let Some(vid) = p.int("projektversion_id") {
         let v = crud::get_tx(tx, "projektversion", vid).await?;
         let l = v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}"));
@@ -258,7 +261,7 @@ pub async fn prepare(db: &Db, id: i64, r: &NewRevision) -> Result<String> {
         }
     }
     // read-only pre-check; freeze() checks again under the row lock
-    let p = crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let p = super::projects::ensure_live(db, id).await?;
     if p.int("id_id_version").is_some() {
         return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand und kann nicht freigegeben werden")));
     }
@@ -390,7 +393,7 @@ pub async fn frozen(db: &Db, p: &Row) -> Result<Option<Frozen>> {
 /// Versions of project `id` next to the tags of its repository.
 /// `dir`: resolved project folder, None without folder, or the reason it is unavailable.
 pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::path::PathBuf>, String>) -> Result<Overview> {
-    let p = crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let p = super::projects::ensure_live(db, id).await?;
     let (repo, repo_error) = match dir {
         Ok(Some(d)) => match crate::gitrepo::state(&d).await {
             Ok(s) => (Some(s), None),
@@ -470,7 +473,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Opti
 /// Creates the git repository of a project folder (first commit with all files).
 pub async fn init_repo(db: &Db, actor: &Actor, id: i64, dir: &std::path::Path) -> Result<String> {
     refuse_readonly(db)?;
-    let p = crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let p = super::projects::ensure_live(db, id).await?;
     let msg = format!("Ausgangsstand {} (ElageR, Projekt #{id})", p.text("bezeichnung").unwrap_or_default());
     crate::gitrepo::init(dir, &actor.user, &actor.computer, &msg).await.map_err(|e| conflict(e.to_string()))
 }

@@ -44,7 +44,7 @@ pub fn scan_code(q: &str) -> Option<(char, i64)> {
 /// (`ID_ID_Version` set) the original project it belongs to; a version row whose
 /// original is gone stands for itself.
 pub const PROJECT_OF_CODE: &str = "SELECT COALESCE(p.ID, o.ID) AS ID, COALESCE(p.Bezeichnung, o.Bezeichnung) AS Bezeichnung, COALESCE(p.Auftrag, o.Auftrag) AS Auftrag \
-     FROM projekt o LEFT JOIN projekt p ON p.ID = o.ID_ID_Version WHERE o.ID = ?";
+     FROM projekt o LEFT JOIN projekt p ON p.ID = o.ID_ID_Version WHERE o.ID = ? AND COALESCE(p.Geloescht, o.Geloescht, 0) = 0";
 
 pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let q = q.trim();
@@ -191,7 +191,7 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
 
     for (kind, sql, subcol) in [
         ("kiste", "SELECT ID, Bezeichnung, Lagerort AS sub FROM kiste WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Lagerort) LIKE ? OR LOWER(Barcode) LIKE ?", 3),
-        ("projekt", "SELECT ID, Bezeichnung, Auftrag AS sub FROM projekt WHERE ID_ID_Version IS NULL AND (LOWER(Bezeichnung) LIKE ? OR LOWER(Auftrag) LIKE ? OR LOWER(SNr) LIKE ?)", 3),
+        ("projekt", "SELECT ID, Bezeichnung, Auftrag AS sub FROM projekt WHERE ID_ID_Version IS NULL AND COALESCE(Geloescht, 0) = 0 AND (LOWER(Bezeichnung) LIKE ? OR LOWER(Auftrag) LIKE ? OR LOWER(SNr) LIKE ?)", 3),
         ("adresse", "SELECT ID, Bezeichnung, Firma AS sub FROM adr WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Firma) LIKE ? OR LOWER(Name) LIKE ?", 3),
         ("gehaeuse", "SELECT ID, Bezeichnung, Typ AS sub FROM gehause WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Normbez) LIKE ? OR LOWER(Herstellerbez) LIKE ?", 3),
         ("wissen", "SELECT ID, Bezeichnung, Thema AS sub FROM wissen WHERE LOWER(Bezeichnung) LIKE ? OR LOWER(Thema) LIKE ? OR LOWER(Beschreibung) LIKE ?", 3),

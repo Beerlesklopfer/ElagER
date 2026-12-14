@@ -103,6 +103,9 @@ pub async fn folder(st: &Shared, id: i64) -> Result<(PathBuf, crate::db::Row), R
     if let Some(orig) = p.int("id_id_version") {
         return Err(refuse(StatusCode::NOT_FOUND, format!("Projekt #{id} ist ein älterer Versionsstand – das Repository ist das von Projekt #{orig}")));
     }
+    if crate::domain::projects::deleted(&p) {
+        return Err(refuse(StatusCode::NOT_FOUND, format!("Projekt #{id} liegt im Papierkorb – erst wiederherstellen")));
+    }
     let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else {
         return Err(refuse(StatusCode::NOT_FOUND, format!("Projekt #{id} hat keinen Projektordner")));
     };
@@ -186,7 +189,7 @@ pub async fn ensure_for_lock(st: &Shared, id: i64, user: &str) -> Result<bool, S
 /// The current project rows (not older version rows) whose folder is `dir`.
 async fn rows_of_folder(st: &Shared, dir: &Path) -> anyhow::Result<Vec<crate::db::Row>> {
     use crate::db::RowExt;
-    let rows = st.db.query("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL ORDER BY ID", &[]).await?;
+    let rows = st.db.query("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL AND COALESCE(Geloescht, 0) = 0 ORDER BY ID", &[]).await?;
     let ph = crate::domain::projects::placeholders(&st.db).await?;
     let (fa, dir) = (st.files.clone(), dir.to_path_buf());
     let hits = tokio::task::spawn_blocking(move || {

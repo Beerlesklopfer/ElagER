@@ -24,6 +24,7 @@ pub mod photos;
 pub mod printers;
 pub mod render;
 pub mod projects;
+pub mod projecttrash;
 pub mod projectzip;
 pub mod revisions;
 pub mod scan;

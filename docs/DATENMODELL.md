@@ -178,6 +178,7 @@ Bestand wird **pro Variante und Lagerplatz** in `bauteilkiste` geführt. Jede Me
 - Positionen werden erst beim Ändern kopiert: Die Kopie behält die alte `ProjektVersion_ID` und bekommt `ID_ID_Version` = Original-ID, das Original die Änderung und `ProjektVersion_ID` NULL. Löschen setzt `Geloescht` = 1 (nie versionierte Positionen ohne Kopien werden wirklich gelöscht). `projektpos.Projekt_ID` zeigt immer auf das Original.
 - Aktuelle Positionen: `ID_ID_Version IS NULL AND COALESCE(Geloescht, 0) = 0`. Stand der Version V: je Kette `COALESCE(ID_ID_Version, ID)` die Zeile mit der größten `ProjektVersion_ID` ≤ V, sofern nicht gelöscht.
 - ElageR setzt beim Freigeben zusätzlich den Git-Tag `v<Version>-<Revision>` im Repository des Projektordners und schreibt `git <Tag> <Commit>` in `projektversion.Info`.
+- Projekt löschen (ElageR, Papierkorb): `projekt.Geloescht` = 1 an der Originalzeile (`ID_ID_Version` NULL), Wiederherstellen setzt NULL. Ältere Versionsstände behalten `Geloescht` NULL und gelten mit ihrem Projekt als gelöscht. Projektlisten filtern `COALESCE(Geloescht, 0) = 0`.
 - `projektversion.Status`: 0 NF nicht freigegeben, 1 FA Freigabe aktiv, 2 F Freigabe erteilt, 3 P Prototyp, 4 S storniert, 5 G gesperrt (Reihenfolge der Schaltflächen, noch gegen eine echte EleLa-Datenbank zu prüfen).
 
 **Bedarfsrechnung** (EleLa „Prüfe Menge für Produktion“)
