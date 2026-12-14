@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **Projektliste: Suchfeld wieder breit** (`fix/projekt-suchfeld`): Seit dem Knopf „Papierkorb“ war das Filterfeld über der Projektliste nur noch wenige Pixel breit. Es steht jetzt in einer eigenen Zeile über den Knöpfen.
+
 ### 2026-12-14 – Projekt löschen: Papierkorb mit Wiederherstellen (PR `feat/projekt-loeschen`)
 
 - **„Ein doppelt importiertes Projekt lässt sich nicht löschen.“** Neu: „Löschen“ im Kopf der Projektansicht legt das Projekt in den **Papierkorb**. Zur Bestätigung muss der Projektname eingetippt werden (bei einem Projekt ohne Namen seine ID, die der Dialog immer zeigt); hat das Projekt Revisionen oder Firmware-Freigaben, kommt eine zweite Bestätigung dazu. Der Knopf „Papierkorb“ über der Projektliste zeigt die gelöschten Projekte mit Zeitpunkt, Benutzer und „Wiederherstellen“. Endgültiges Löschen gibt es (noch) nicht.
