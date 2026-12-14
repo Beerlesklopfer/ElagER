@@ -120,12 +120,17 @@ async fn delete_hides_and_restore_brings_back() {
         let err = r.expect("refused");
         assert!(err.to_string().contains("Papierkorb"), "{err:#}");
     }
-    // the trash flag only through delete/restore
+    // EleLa's tombstone stays untouched (and is not ElageR's to set)
+    assert_eq!(crud::get(&e.db, "projekt", id).await.unwrap().unwrap().int("geloescht").unwrap_or(0), 0);
     projects::update(&e.db, &actor(), keep, crate::data! {"geloescht" => 1}).await.unwrap();
     assert!(projects::detail(&e.db, keep).await.is_ok());
-    let t = list(&e.db).await.unwrap();
-    assert_eq!(ids(t.clone()), vec![id]);
-    assert_eq!(t[0].text("bezeichnung").as_deref(), Some("Dublette"));
+    let t = list(&e.db, &e.fa).await.unwrap();
+    assert_eq!(ids(t.projekte.clone()), vec![id]);
+    assert_eq!(t.projekte[0].text("bezeichnung").as_deref(), Some("Dublette"));
+    assert_eq!(t.projekte[0].text("geloescht_von").as_deref(), Some("Anna"));
+    assert!(t.projekte[0].get("geloescht_am").is_some_and(|v| !matches!(v, Value::Null)));
+    assert_eq!(t.projekte[0].text("schluessel").as_deref(), Some(key.as_str()));
+    assert!(t.verwaist.is_empty(), "{:?}", t.verwaist);
     assert!(status(&delete(&e.db, &e.fa, &actor(), id, false).await.unwrap_err()) == "409");
 
     let back = restore(&e.db, &e.fa, &actor(), id).await.unwrap();
@@ -133,13 +138,103 @@ async fn delete_hides_and_restore_brings_back() {
     assert!(e.root.join("Dublette/Board.kicad_pro").is_file() && e.root.join("Dublette/.git").is_dir());
     assert!(fw.join("refs").is_dir() && rel.join("gerber.zip").is_file());
     assert!(!e.root.join(TRASH_DIR).exists(), "emptied trash folders are removed");
-    assert_eq!(projects::detail(&e.db, id).await.unwrap().projekt.int("geloescht"), None);
+    assert!(projects::detail(&e.db, id).await.is_ok());
     assert_eq!(ids(projects::list(&e.db, None).await.unwrap()).len(), 2);
-    assert!(list(&e.db).await.unwrap().is_empty());
+    assert!(list(&e.db, &e.fa).await.unwrap().projekte.is_empty());
     assert_eq!(status(&restore(&e.db, &e.fa, &actor(), id).await.unwrap_err()), "409");
-    // the change is in the audit trail (UPDATE trigger)
-    let n = e.db.scalar("SELECT COUNT(*) FROM elager_audit WHERE tabelle = 'projekt' AND row_id = ? AND op = 'U'", &[Value::Int(id)]).await.unwrap().as_i64().unwrap_or(0);
-    assert!(n >= 2, "audit rows: {n}");
+}
+
+/// A project folder named by a `Handbuch` that cannot be resolved here (UNC
+/// without `--path-map`), by a project in the trash or by a part stays.
+#[tokio::test]
+async fn folder_maybe_used_elsewhere_stays() {
+    let e = env().await;
+    // an unmapped UNC path with the same last component (any case)
+    let a = project(&e, "Lokal", Some("Geteilt")).await;
+    let unc = projects::create(&e.db, &actor(), crate::data! {"bezeichnung" => "Von EleLa", "handbuch" => r"\\PDC\Users\joerg\EleLa\Projekte\geteilt"}).await.unwrap();
+    let out = delete(&e.db, &e.fa, &actor(), a, false).await.unwrap();
+    assert!(out.moved.is_empty() && out.notes[0].contains("Von EleLa"), "{out:?}");
+    assert!(e.root.join("Geteilt/Board.kicad_pro").is_file());
+    // the note is kept in the trash row
+    let t = list(&e.db, &e.fa).await.unwrap();
+    assert!(t.projekte[0].text("notiz").unwrap_or_default().contains("Von EleLa"));
+    restore(&e.db, &e.fa, &actor(), a).await.unwrap();
+    // ... or passing through it
+    projects::update(&e.db, &actor(), unc, crate::data! {"handbuch" => r"\\PDC\Projekte\Geteilt\Doku\a.pdf"}).await.unwrap();
+    let out = delete(&e.db, &e.fa, &actor(), a, false).await.unwrap();
+    assert!(out.moved.is_empty(), "{out:?}");
+    restore(&e.db, &e.fa, &actor(), a).await.unwrap();
+    // another name: the folder goes
+    projects::update(&e.db, &actor(), unc, crate::data! {"handbuch" => r"\\PDC\Projekte\GeteiltNicht"}).await.unwrap();
+    let out = delete(&e.db, &e.fa, &actor(), a, false).await.unwrap();
+    assert_eq!(out.moved.len(), 1, "{out:?}");
+    restore(&e.db, &e.fa, &actor(), a).await.unwrap();
+
+    // a project in the trash using the same folder keeps it in place
+    let b = project(&e, "Paar 1", Some("Paar")).await;
+    let c = projects::create(&e.db, &actor(), crate::data! {"bezeichnung" => "Paar 2", "handbuch" => e.root.join("Paar").display().to_string()}).await.unwrap();
+    assert!(delete(&e.db, &e.fa, &actor(), c, false).await.unwrap().moved.is_empty());
+    let out = delete(&e.db, &e.fa, &actor(), b, false).await.unwrap();
+    assert!(out.moved.is_empty() && out.notes[0].contains("Papierkorb"), "{out:?}");
+    assert!(e.root.join("Paar/Board.kicad_pro").is_file());
+
+    // a part whose Handbuch points into the folder
+    let d = project(&e, "Mit Datenblatt", Some("Datenblatt")).await;
+    std::fs::write(e.root.join("Datenblatt/ds.pdf"), "%PDF").unwrap();
+    let mut tx = e.db.begin("t").await.unwrap();
+    let typ = crud::insert(&mut tx, "tree_typ", &crate::data! {"bezeichnung" => "IC"}).await.unwrap();
+    crud::insert(&mut tx, "bauteil", &crate::data! {"bezeichnung" => "NE555", "tree_typ_id" => typ, "handbuch" => e.root.join("Datenblatt/ds.pdf").display().to_string()}).await.unwrap();
+    tx.commit().await.unwrap();
+    let out = delete(&e.db, &e.fa, &actor(), d, false).await.unwrap();
+    assert!(out.moved.is_empty() && out.notes[0].contains("NE555"), "{out:?}");
+}
+
+/// A crash between the trash row and the move leaves the files in place:
+/// restore just removes the row. Trash folders without a row are listed.
+#[tokio::test]
+async fn crash_state_and_orphans() {
+    let e = env().await;
+    let id = project(&e, "Halb", Some("Halb")).await;
+    let p = crud::get(&e.db, "projekt", id).await.unwrap().unwrap();
+    let mut tx = e.db.begin("t").await.unwrap();
+    crud::insert(&mut tx, TRASH_TABLE, &crate::data! {
+        "projekt_id" => id, "projekt_guid" => guid_of(&p), "bezeichnung" => "Halb", "schluessel" => trash_key(&p, id),
+        "geloescht_am" => Value::DateTime(crate::db::value::now()), "geloescht_von" => "Anna",
+    }).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(projects::detail(&e.db, id).await.unwrap_err().to_string().contains("Papierkorb"));
+    let back = restore(&e.db, &e.fa, &actor(), id).await.unwrap();
+    assert!(back.moved.is_empty(), "{back:?}");
+    assert!(projects::detail(&e.db, id).await.is_ok() && e.root.join("Halb/Board.kicad_pro").is_file());
+
+    std::fs::create_dir_all(e.root.join(TRASH_DIR).join("99-verwaist/Alt")).unwrap();
+    let t = list(&e.db, &e.fa).await.unwrap();
+    assert!(t.projekte.is_empty());
+    assert_eq!(t.verwaist.len(), 1, "{:?}", t.verwaist);
+    assert_eq!(t.verwaist[0].key, "99-verwaist");
+}
+
+/// Restore refuses while another project in use names the old folder; a
+/// project without a name can be deleted too.
+#[tokio::test]
+async fn restore_target_taken_and_nameless() {
+    let e = env().await;
+    let a = project(&e, "Erster", Some("Ordner1")).await;
+    assert_eq!(delete(&e.db, &e.fa, &actor(), a, false).await.unwrap().moved.len(), 1);
+    let b = projects::create(&e.db, &actor(), crate::data! {"bezeichnung" => "Zweiter", "handbuch" => e.root.join("Ordner1").display().to_string()}).await.unwrap();
+    let err = restore(&e.db, &e.fa, &actor(), a).await.unwrap_err();
+    assert!(status(&err) == "409" && err.to_string().contains("Zweiter"), "{err:#}");
+    assert!(projects::detail(&e.db, a).await.is_err());
+    projects::update(&e.db, &actor(), b, crate::data! {"handbuch" => Value::Null}).await.unwrap();
+    restore(&e.db, &e.fa, &actor(), a).await.unwrap();
+    assert!(e.root.join("Ordner1/Board.kicad_pro").is_file());
+
+    let mut tx = e.db.begin("t").await.unwrap();
+    let nameless = crud::insert(&mut tx, "projekt", &crate::data! {"bezeichnung" => ""}).await.unwrap();
+    tx.commit().await.unwrap();
+    let out = delete(&e.db, &e.fa, &actor(), nameless, false).await.unwrap();
+    assert_eq!(out.bezeichnung, format!("Projekt #{nameless}"));
+    restore(&e.db, &e.fa, &actor(), nameless).await.unwrap();
 }
 
 /// Sub-projects, a lock and releases refuse the delete (releases only without force).
@@ -193,8 +288,8 @@ async fn refusals() {
     assert!(e.root.join("Freigegeben/Board.kicad_pro").is_file());
 }
 
-/// A folder another project in use points to stays; a folder outside
-/// `ProjektRoot` stays too. The last project using it takes it along.
+/// A folder another project points to stays (also while that one is in the
+/// trash); a folder not directly below `ProjektRoot` stays too.
 #[tokio::test]
 async fn shared_folder_stays() {
     let e = env().await;
@@ -205,11 +300,12 @@ async fn shared_folder_stays() {
     assert!(out.notes[0].contains("Import 2"), "{out:?}");
     assert!(e.root.join("Gemeinsam/Board.kicad_pro").is_file());
     assert!(projects::detail(&e.db, b).await.is_ok());
-    // b is the last one in use: its delete moves the folder
+    // a in the trash still counts: b's delete leaves the folder too, both come back
     let out = delete(&e.db, &e.fa, &actor(), b, false).await.unwrap();
-    assert_eq!(out.moved.len(), 1, "{out:?}");
-    assert!(!e.root.join("Gemeinsam").exists());
+    assert!(out.moved.is_empty() && out.notes[0].contains("Import 1"), "{out:?}");
+    assert!(e.root.join("Gemeinsam/Board.kicad_pro").is_file());
     restore(&e.db, &e.fa, &actor(), b).await.unwrap();
+    restore(&e.db, &e.fa, &actor(), a).await.unwrap();
     assert!(e.root.join("Gemeinsam/Board.kicad_pro").is_file());
 
     // a sub-folder project: the folder holding another project's folder stays
@@ -249,13 +345,14 @@ async fn other_dialects() {
         let r = async {
             delete(&db, &fa, &actor(), id, false).await?;
             anyhow::ensure!(!projects::list(&db, Some("elager-test Papierkorb")).await?.iter().any(|r| r.int("id") == Some(id)), "{var}: still listed");
-            anyhow::ensure!(list(&db).await?.iter().any(|r| r.int("id") == Some(id)), "{var}: not in the trash");
+            anyhow::ensure!(list(&db, &fa).await?.projekte.iter().any(|r| r.int("id") == Some(id)), "{var}: not in the trash");
             restore(&db, &fa, &actor(), id).await?;
             projects::detail(&db, id).await?;
             Ok(())
         }
         .await;
         let mut tx = db.begin("t").await.unwrap();
+        tx.execute(&format!("DELETE FROM {TRASH_TABLE} WHERE Projekt_ID = ?"), &[Value::Int(id)]).await.unwrap();
         tx.execute("DELETE FROM projekt WHERE ID = ?", &[Value::Int(id)]).await.unwrap();
         tx.commit().await.unwrap();
         r.unwrap();
@@ -323,7 +420,8 @@ async fn rest_rights() {
     assert_eq!((s, v.as_array().map(Vec::len)), (200, Some(0)), "{v}");
     let (s, v) = send(addr, "GET", "/api/projects/trash", Some(&lea), None).await;
     assert_eq!(s, 200);
-    assert_eq!(v[0]["id"].as_i64(), Some(id), "{v}");
+    assert_eq!(v["projekte"][0]["id"].as_i64(), Some(id), "{v}");
+    assert_eq!(v["projekte"][0]["geloescht_von"], "Anna", "{v}");
     let (s, _) = send(addr, "POST", &format!("/api/projects/{id}/restore"), Some(&lea), Some("{}".into())).await;
     assert_eq!(s, 403);
     let (s, v) = send(addr, "POST", &format!("/api/projects/{id}/restore"), Some(&anna), Some("{}".into())).await;

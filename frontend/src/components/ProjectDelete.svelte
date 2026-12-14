@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // "Löschen" of a project: into the trash (DELETE /api/projects/{id}). The user types the
-  // project's name to confirm. A project with revisions or firmware releases is refused
+  // project's name (its ID when it has none) to confirm. A project with revisions or firmware releases is refused
   // first (409, code needs_force); the dialog then asks for that confirmation as well
   // and sends force=true. Folder, repositories and release files are moved into an
   // archive on the server and come back with "Wiederherstellen" in the trash.
@@ -20,7 +20,10 @@
   // fresh for every project the dialog opens for
   $effect(() => { if (open) { project; typed = ''; needsForce = null; force = false; error = ''; } });
   const name = $derived(project?.bezeichnung ?? '');
-  const matches = $derived(typed.trim() === name.trim() && name.trim() !== '');
+  // a project without a name is confirmed by typing its ID
+  const expected = $derived(name.trim() !== '' ? name.trim() : String(project?.id ?? ''));
+  const shown = $derived(name.trim() !== '' ? name : `#${project?.id ?? ''}`);
+  const matches = $derived(expected !== '' && typed.trim() === expected);
 
   async function submit(e) {
     e?.preventDefault();
@@ -28,7 +31,7 @@
     busy = true; error = '';
     try {
       const r = await api.del(`/projects/${project.id}${qs({ force: needsForce ? 'true' : '' })}`);
-      toast(t('projects.deleted', { name }));
+      toast(t('projects.deleted', { name: shown }));
       for (const n of r.notes ?? []) toast(n);
       open = false;
       ondeleted(r);
@@ -41,8 +44,8 @@
 
 <Modal bind:open title={t('projects.delete_title')} width={520} name="project-delete">
   <form class="form" onsubmit={submit}>
-    <p>{t('projects.delete_text', { name })}</p>
-    <label class="field">{t('projects.delete_type', { name })}
+    <p>{t('projects.delete_text', { name: shown })} <span class="muted small mono">{t('projects.delete_id', { id: project?.id ?? '' })}</span></p>
+    <label class="field">{name.trim() !== '' ? t('projects.delete_type', { name }) : t('projects.delete_type_id', { id: project?.id ?? '' })}
       <input type="text" bind:value={typed} autocomplete="off" spellcheck="false" aria-invalid={typed !== '' && !matches} />
     </label>
     {#if needsForce}

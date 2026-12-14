@@ -57,6 +57,9 @@ pub struct Overview {
 
 pub async fn overview(db: &Db) -> Result<Overview> {
     let n = |sql: &'static str| async move { db.scalar(sql, &[]).await.map(|v| v.as_f64().unwrap_or(0.0)) };
+    // projects in the trash do not count
+    let projekte_sql = format!("SELECT COUNT(*) FROM projekt WHERE ID_ID_Version IS NULL{}", super::projects::not_trashed(&*db.schema().await, "projekt"));
+    let projekte = db.scalar(&projekte_sql, &[]).await?.as_f64().unwrap_or(0.0);
     let wert = super::stockvalue::Totals::of(&super::stockvalue::place_values(db, super::stockvalue::Scope::All, super::stockvalue::Detail::Value).await?);
     Ok(Overview {
         bauteile: n("SELECT COUNT(*) FROM bauteil").await? as i64,
@@ -68,7 +71,7 @@ pub async fn overview(db: &Db) -> Result<Overview> {
         stueck_bepreist: wert.stueck_bepreist,
         unter_mindestmenge: n("SELECT COUNT(*) FROM bauteilkiste WHERE MengeMin > 0 AND MengeMin >= COALESCE(Menge, 0)").await? as i64,
         bestellungen_offen: n("SELECT COUNT(*) FROM bestellen WHERE Status IN (0,1,2,5) AND (Archiv = 0 OR Archiv IS NULL)").await? as i64,
-        projekte: n("SELECT COUNT(*) FROM projekt WHERE ID_ID_Version IS NULL AND COALESCE(Geloescht, 0) = 0").await? as i64,
+        projekte: projekte as i64,
         kisten: n("SELECT COUNT(*) FROM kiste").await? as i64,
         letzte_bewegungen: super::stock::recent_movements(db, 10, false).await?,
     })

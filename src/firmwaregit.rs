@@ -326,7 +326,9 @@ async fn create_inner(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
     let (Some(root), Some(repo)) = (st.files.firmware_root.clone().filter(|_| active(&st.files)), repo_dir(&st.files, id)) else {
         return Err(not_served());
     };
-    let _g = folderlocks::guard(std::slice::from_ref(&repo)).await;
+    // with the project key (see projecttrash): no move into the trash meanwhile
+    let _g = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(id), repo.clone()]).await;
+    fwdb::original_project(&st.db, id).await?;
     if check_repo(&repo, id, &guid).await? {
         return Ok(Created { created: false, commit: ref_commit(&repo, &format!("refs/heads/{MAIN}")).await, url: url_path(id) });
     }
@@ -479,7 +481,8 @@ async fn release_inner(st: &Shared, actor: &Actor, id: i64, r: &NewRelease) -> R
     let p = fwdb::original_project(&st.db, id).await?;
     let guid = fwdb::project_guid(&p);
     // no push and no second release on this repository meanwhile
-    let _g = folderlocks::guard(std::slice::from_ref(&repo)).await;
+    let _g = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(id), repo.clone()]).await;
+    fwdb::original_project(&st.db, id).await?;
     if !check_repo(&repo, id, &guid).await? {
         return Err(conflict(format!("Projekt #{id} hat noch kein Firmware-Repository – erst „Firmware-Repository anlegen“")));
     }
@@ -765,8 +768,11 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
         return text(StatusCode::FORBIDDEN, "Hochladen in ein Firmware-Repository nur als angemeldeter ElageR-Benutzer (Benutzername und Kennwort) – der Token hat keinen Benutzer");
     };
     // no second push and no release on this repository until ElageR decided
-    let guard = folderlocks::guard(std::slice::from_ref(&repo)).await;
-    // (removed meanwhile? then there is nothing to push into)
+    let guard = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(id), repo.clone()]).await;
+    // (in the trash or removed meanwhile? then there is nothing to push into)
+    if let Err(e) = fwdb::original_project(&st.db, id).await {
+        return refused(e);
+    }
     match check_repo(&repo, id, &guid).await {
         Ok(true) => {}
         Ok(false) => return missing(),

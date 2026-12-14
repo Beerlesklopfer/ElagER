@@ -1272,6 +1272,9 @@ fn some<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(d: D) -> s
 pub async fn save_label(db: &Db, actor: &super::Actor, tabelle: &str, ref_id: i64, art: &str, input: LabelInput) -> Result<i64> {
     need_label_table(db).await?;
     check_kind(tabelle, Some(art))?;
+    if tabelle == "projekt" {
+        super::projects::ensure_live(db, ref_id).await?;
+    }
     for (name, v) in [("Breite", input.breite), ("Höhe", input.hoehe)] {
         if let Some(Some(x)) = v {
             if !(x.is_finite() && x > 0.0 && x <= 1000.0) {
@@ -1602,6 +1605,9 @@ pub async fn medium_area(db: &Db, id: i64) -> Result<PrintArea> {
 /// tape, an open cover or a missing medium refuses the job with the reason.
 pub async fn print(db: &Db, req: &PrintRequest) -> Result<PrintReport> {
     need_tables(db).await?;
+    if let (Some("projekt"), Some(id)) = (req.tabelle.as_deref(), req.ref_id) {
+        super::projects::ensure_live(db, id).await?;
+    }
     let p = crate::db::crud::get(db, "elager_drucker", req.drucker_id)
         .await?
         .ok_or_else(|| super::not_found(format!("Drucker #{} nicht gefunden", req.drucker_id)))?;

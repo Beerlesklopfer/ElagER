@@ -1272,9 +1272,9 @@ async fn restore_project(State(st): State<Shared>, access: Access, User(a): User
     Ok(Json(domain::projecttrash::restore(&st.db, &st.files, &a, id).await?))
 }
 
-/// The projects in the trash.
-async fn projects_trash(State(st): State<Shared>) -> R<Vec<crate::db::Row>> {
-    Ok(Json(domain::projecttrash::list(&st.db).await?))
+/// The projects in the trash and orphaned trash folders.
+async fn projects_trash(State(st): State<Shared>) -> R<domain::projecttrash::Trash> {
+    Ok(Json(domain::projecttrash::list(&st.db, &st.files).await?))
 }
 
 #[derive(Deserialize)]
@@ -2289,9 +2289,8 @@ async fn project_dir(st: &AppState, raw: &str) -> Result<std::path::PathBuf, Api
 /// Folder of project `id`: None when none is stored, an error when it cannot be used.
 pub async fn project_folder(st: &AppState, id: i64) -> Result<Option<std::path::PathBuf>, ApiError> {
     use crate::db::RowExt;
-    let p = crate::db::crud::get(&st.db, "projekt", id)
-        .await?
-        .ok_or_else(|| DomainError::NotFound(format!("Projekt #{id} nicht gefunden")))?;
+    // a project in the trash has no folder to show (snapshots, archives, wiki)
+    let p = projects::ensure_live(&st.db, id).await?;
     let Some(raw) = p.text("handbuch").filter(|h| !h.trim().is_empty()) else { return Ok(None) };
     let dir = project_dir(st, &raw).await?;
     if !dir.is_dir() {

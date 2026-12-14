@@ -328,8 +328,11 @@ pub async fn check_project(db: &Db, fa: &FileAccess, id: i64, writer: Option<&st
 pub async fn project_of(db: &Db, fa: &FileAccess, folder: &Path) -> Result<Option<i64>> {
     let rows = db
         .query(
-            "SELECT p.ID, p.Handbuch, p.ID_ID_Version FROM projekt p LEFT JOIN projekt o ON o.ID = p.ID_ID_Version \
-             WHERE p.Handbuch IS NOT NULL AND p.Handbuch <> '' AND COALESCE(p.Geloescht, 0) = 0 AND COALESCE(o.Geloescht, 0) = 0 ORDER BY p.ID",
+            &format!(
+                "SELECT p.ID, p.Handbuch, p.ID_ID_Version FROM projekt p LEFT JOIN projekt o ON o.ID = p.ID_ID_Version \
+                 WHERE p.Handbuch IS NOT NULL AND p.Handbuch <> ''{} ORDER BY p.ID",
+                super::projects::not_trashed_expr(&*db.schema().await, "COALESCE(o.ID, p.ID)", "CASE WHEN o.ID IS NULL THEN p.IDGUID ELSE o.IDGUID END")
+            ),
             &[],
         )
         .await?;

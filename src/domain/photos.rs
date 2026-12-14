@@ -138,6 +138,10 @@ pub async fn add(db: &Db, actor: &Actor, kind_name: &str, id: i64, p: NewPhoto) 
         return Err(invalid(format!("Bild ist zu groß ({} KiB, max. {} MiB)", p.bytes.len() / 1024, MAX_BYTES >> 20)));
     }
     let typ = sniff(&p.bytes)?;
+    // no pictures for a project in the trash (nor its older version rows)
+    if table == "projekt" {
+        super::projects::ensure_live(db, id).await?;
+    }
     let mut tx = db.begin(&actor.user).await?;
     check_table(&tx.schema, table, label)?;
     let row = crud::lock_row(&mut tx, table, id)

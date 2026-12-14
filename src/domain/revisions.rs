@@ -70,7 +70,7 @@ pub async fn ensure_editable(tx: &mut Tx, id: i64) -> Result<Row> {
             "Projekt #{id} ist ein älterer Versionsstand von Projekt #{orig} und kann nicht geändert werden"
         )));
     }
-    if super::projects::deleted(&p) {
+    if super::projects::trashed_tx(tx, &p).await? {
         return Err(super::projects::in_trash(id, p.text("bezeichnung")));
     }
     if let Some(vid) = p.int("projektversion_id") {
@@ -192,6 +192,7 @@ pub fn git_ref(v: &Row) -> Option<(String, Option<String>)> {
 
 /// Positions of project `id` as frozen in version `vid` (EleLa's rule, see module docs).
 pub async fn positions_at(db: &Db, id: i64, vid: i64) -> Result<Vec<Row>> {
+    super::projects::ensure_live(db, id).await?;
     let v = crud::get(db, "projektversion", vid).await?.ok_or_else(|| not_found(format!("Version #{vid} nicht gefunden")))?;
     if v.int("projekt_id") != Some(id) {
         return Err(not_found(format!("Version #{vid} gehört nicht zu Projekt #{id}")));
@@ -342,6 +343,9 @@ pub async fn unfreeze(db: &Db, actor: &Actor, id: i64) -> Result<i64> {
     let p = crud::lock_row(&mut tx, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
     if p.int("id_id_version").is_some() {
         return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand")));
+    }
+    if super::projects::trashed_tx(&mut tx, &p).await? {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
     }
     if p.int("projektversion_id").is_none() {
         return Err(conflict("Projekt ist nicht eingefroren – es kann schon geändert werden".to_string()));
