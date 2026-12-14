@@ -4,6 +4,7 @@
   import { t, languages } from '../lib/i18n.svelte.js';
   import { leaveGuard } from '../lib/confirm.svelte.js';
   import { session, saveSession } from '../lib/session.svelte.js';
+  import { dialogSkipped, setDialogSkipped } from '../lib/kicadlink.js';
   import { app } from '../lib/app.svelte.js';
   import { remote } from '../lib/remote.svelte.js';
   import AuditTable from '../components/AuditTable.svelte';
@@ -21,6 +22,13 @@
   import { untrack } from 'svelte';
   import { setLeaveGuard, route, replaceHash } from '../lib/router.svelte.js';
   $effect(() => { session.user; session.lang; session.token; session.ini; session.exe; session.remote; saveSession(); });
+  // "In KiCad öffnen": the dialog switched off in this browser ("Nicht wieder anzeigen")
+  let kicadSkipped = $state(dialogSkipped());
+  function showKicadDialog() {
+    setDialogSkipped(false);
+    kicadSkipped = false;
+    toast(t('settings.kicad_dialog_on'));
+  }
 
   // "Benutzer" only where the server would allow it (right benutzer, this computer, the token)
   const tabs = $derived(['general', 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
@@ -157,6 +165,13 @@
       <span><input type="checkbox" bind:checked={session.remote} /> {t('remote.allow')}</span>
       <span class="hint">{remote.error ? remote.error : remote.connected ? t('remote.connected_hint') : t('remote.allow_hint')}</span>
     </label>
+    {#if kicadSkipped || app.info?.local === false}
+      <div class="field">{t('settings.kicad_dialog')}
+        <div class="who">{t(kicadSkipped ? 'settings.kicad_dialog_hidden' : 'settings.kicad_dialog_shown')}
+          {#if kicadSkipped}<button class="btn small" type="button" onclick={showKicadDialog}>{t('settings.kicad_dialog_show')}</button>{/if}</div>
+        <span class="hint">{t('settings.kicad_dialog_hint')}</span>
+      </div>
+    {/if}
     <label class="field">{t('settings.ini')}
       <input type="text" class="mono" bind:value={session.ini} placeholder={app.info?.ini_path ?? '/path/to/EleLa.ini'} spellcheck="false" />
       <span class="hint">{t('settings.ini_hint')}</span>

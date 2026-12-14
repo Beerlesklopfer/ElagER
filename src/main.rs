@@ -722,6 +722,12 @@ async fn run(mut cli: Cli) -> Result<()> {
                 Ok(None) => {}
                 Err(e) => tracing::warn!("ElageR-Erweiterung ließ sich nicht aktualisieren: {e:#}"),
             }
+            // workstation sessions survive a restart; the expired ones go now
+            match auth::cleanup_cli_sessions(&state.db).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("{n} abgelaufene Arbeitsplatz-Sitzung(en) gelöscht"),
+                Err(e) => tracing::warn!("Abgelaufene Arbeitsplatz-Sitzungen nicht gelöscht: {e:#}"),
+            }
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {
                 daemon::write_pid_file(&log_file);

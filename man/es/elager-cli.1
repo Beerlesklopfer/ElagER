@@ -72,6 +72,7 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .RB "| " discard
 .I id
 .RB [ \-\-yes ]
+.RB [ \-\-force ]
 .YS
 .SH DESCRIPCIÓN
 .B elager-cli
@@ -127,6 +128,8 @@ en el
 del servidor (10 horas por defecto) y se puede renovar hasta siete días
 después del inicio de sesión.
 Una sesión anterior en otro servidor se revoca primero.
+El servidor conserva la sesión tras un reinicio (solo se guarda un hash del
+secreto, extensión ElageR v20).
 El servidor solo acepta el inicio de sesión por https (o desde su propia máquina).
 .TP
 .B status
@@ -297,6 +300,14 @@ deja un bloqueo que entretanto tiene otra persona.
 Las copias apartadas
 .RI ( id .rescued\- hora )
 se listan con indicaciones; nunca se suben ni se borran automáticamente.
+Sin copia normal o de solo lectura,
+.B discard
+muestra lo que aún contienen las copias apartadas del proyecto (commits y
+archivos que el servidor no tiene) y las borra tras preguntar (o con
+.BR \-\-yes );
+las copias con commits no subidos solo con
+.BR \-\-force .
+No tienen bloqueo; no se toca ninguno.
 .SH BIBLIOTECA Y PROYECTOS
 git es el
 .BR git (1)
@@ -371,7 +382,12 @@ segundos tras un fin rápido del programa iniciado.
 KiCad funciona en su propio ámbito de systemd (o sesión) y sobrevive a un
 reinicio del demonio.
 Una carpeta sin estado válido se aparta, nunca se borra; igual una copia con
-archivos que git no tomó (ocultos, ignorados, stash) tras la subida.
+commits o archivos que git no tomó tras la subida (archivos ocultos, stash).
+Los archivos que excluye el
+.I .gitignore
+.RB ( *.kicad_prl ,
+.BR *\-backups/ ,
+archivos de bloqueo) nunca se suben y no cuentan.
 Un enlace fuera de la carpeta del proyecto o a un archivo inexistente no abre
 nada y no deja bloqueo.
 Si la subida falla, copia y bloqueo se quedan; el demonio reintenta cada

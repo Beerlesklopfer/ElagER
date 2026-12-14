@@ -207,13 +207,16 @@ pub enum ProjectsCmd {
         /// Projekt-ID
         id: i64,
     },
-    /// Eine Kopie verwerfen: Sperre freigeben und Kopie samt nicht hochgeladener Änderungen löschen.
+    /// Eine Kopie verwerfen: Sperre freigeben und Kopie samt nicht hochgeladener Änderungen löschen; ohne Kopie die beiseitegelegten Kopien.
     Discard {
         /// Projekt-ID
         id: i64,
         /// Ohne Rückfrage.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Beiseitegelegte Kopien auch mit nicht hochgeladenen Commits löschen.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -317,7 +320,8 @@ mod tests {
         assert!(parse(&["library", "setup", "--kicad-closed"]).is_err());
         assert!(matches!(parse(&["library", "setup", "--keep-stale"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, keep_stale: true, .. } }));
         assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
-        assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true } }));
+        assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: true, force: false } }));
+        assert!(matches!(parse(&["projects", "discard", "4", "--force"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, yes: false, force: true } }));
         assert!(parse(&["projects", "push", "x"]).is_err());
         assert!(matches!(parse(&["register-url"]).unwrap().cmd, Cmd::RegisterUrl { remove: false }));
         assert!(matches!(parse(&["register-url", "--remove"]).unwrap().cmd, Cmd::RegisterUrl { remove: true }));

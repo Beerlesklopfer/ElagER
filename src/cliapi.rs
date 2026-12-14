@@ -7,8 +7,11 @@
 //! secret the client sends as `Authorization: Bearer`; the session ends after a
 //! fixed lifetime (`[Server] CliSitzung`, default 10 h), can be renewed while
 //! valid (`/api/cli/renew`, at most 7 days after the login) and revoked
-//! (`/api/cli/logout`). Sessions live in memory: a restart of the server ends
-//! them, the client then asks for a new login.
+//! (`/api/cli/logout`). Sessions live in memory and, with the secret only as
+//! SHA-256, in `elager_cli_sitzung` (ElageR extension v20): a restart of the
+//! server (package update) keeps them; expired rows are deleted at the start and
+//! with every login. Without the table (read-only database, older extension)
+//! they end with a restart as before and the client asks for a new login.
 //!
 //! Administration (`elager-cli server …`): `GET /api/admin/status` and
 //! `POST /api/admin/reload` (right `einstellungen`; also the token and this
@@ -113,7 +116,10 @@ pub async fn renew(State(st): State<Shared>, headers: HeaderMap) -> Response {
 
 /// `POST /api/cli/logout`: revokes the workstation session (like kdestroy).
 pub async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Response {
-    let revoked = crate::api::bearer_value(&headers).is_some_and(|id| st.auth.remove_cli(id));
+    let revoked = match crate::api::bearer_value(&headers) {
+        Some(id) => st.auth.remove_cli(&st.db, id).await,
+        None => false,
+    };
     Json(json!({"ok": true, "revoked": revoked})).into_response()
 }
 
@@ -136,7 +142,7 @@ pub fn mark_started() {
 pub async fn admin_status(State(st): State<Shared>, access: Access) -> Result<Json<J>, ApiError> {
     admin_allowed(&st, &access)?;
     let s = st.db.schema().await;
-    let (browser, cli) = st.auth.session_counts();
+    let (browser, cli) = st.auth.session_counts(&st.db).await;
     let locks = crate::domain::folderlocks::list(&st.db, &st.files).await?;
     let (t0, since) = started();
     Ok(Json(json!({

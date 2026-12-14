@@ -72,6 +72,7 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .RB "| " discard
 .I ID
 .RB [ \-\-yes ]
+.RB [ \-\-force ]
 .YS
 .SH BESCHREIBUNG
 .B elager-cli
@@ -127,6 +128,8 @@ in der
 des Servers sagt (Standard 10 Stunden), und lässt sich bis sieben Tage nach der
 Anmeldung verlängern.
 Eine bestehende Sitzung an einem anderen Server wird vorher beendet.
+Der Server behält die Sitzung über einen Neustart (gespeichert ist nur ein
+Hash des Schlüssels, ElageR-Erweiterung v20).
 Der Server nimmt die Anmeldung nur über https an (oder vom eigenen Rechner).
 .TP
 .B status
@@ -300,6 +303,14 @@ Beiseitegelegte Kopien
 .RI ( id .rescued\- Zeit )
 zeigt der Befehl mit Anleitung; sie werden nie automatisch hochgeladen oder
 gelöscht.
+Ohne normale oder Nur-lesen-Kopie zeigt
+.BR discard ,
+was die beiseitegelegten Kopien des Projekts noch enthalten (Commits und
+Dateien, die der Server nicht hat), und löscht sie nach Rückfrage (oder mit
+.BR \-\-yes );
+Kopien mit nicht hochgeladenen Commits nur mit
+.BR \-\-force .
+Sie halten keine Sperre; keine wird angetastet.
 .SH BIBLIOTHEK UND PROJEKTE
 Git ist das
 .BR git (1)
@@ -375,8 +386,14 @@ Sekunden nach einem schnellen Ende des Startprogramms.
 KiCad läuft in einem eigenen systemd-Bereich (oder einer eigenen Sitzung) und
 übersteht einen Neustart des Daemons.
 Ein Ordner ohne gültigen Zustand wird beiseitegelegt, nie gelöscht; ebenso
-eine Kopie mit Dateien, die git nicht mitgenommen hat (versteckt, ignoriert,
-Stash), nach dem Hochladen.
+eine Kopie mit Commits oder Dateien, die git nach dem Hochladen nicht
+mitgenommen hat (versteckte Dateien, Stash).
+Dateien, die die
+.I .gitignore
+ausschließt
+.RB ( *.kicad_prl ,
+.BR *\-backups/ ,
+Sperrdateien), werden nie hochgeladen und zählen nicht.
 Ein Link außerhalb des Projektordners oder auf eine fehlende Datei öffnet
 nichts und hinterlässt keine Sperre.
 Scheitert das Hochladen, bleiben Kopie und Sperre; der Daemon versucht es alle

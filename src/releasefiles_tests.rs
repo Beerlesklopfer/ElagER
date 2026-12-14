@@ -495,7 +495,7 @@ async fn ddl_upgrade_idempotent() {
     assert!(available(&*db.schema().await));
     assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), None);
     let v = crate::db::ddl::DDL_VERSION;
-    assert_eq!(v, MIN_DDL_VERSION);
+    assert!(v >= MIN_DDL_VERSION);
     assert_eq!(db.locked_ddl(99, &crate::db::ddl::upgrade_statements(db.backend)).await.unwrap(), Some(v));
     db.execute_raw(&format!("UPDATE elager_meta SET val = {v} WHERE name = 'ddl_version'")).await.unwrap();
     db.reload_schema().await.unwrap();

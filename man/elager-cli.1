@@ -72,6 +72,7 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .RB "| " discard
 .I id
 .RB [ \-\-yes ]
+.RB [ \-\-force ]
 .YS
 .SH DESCRIPTION
 .B elager-cli
@@ -125,6 +126,8 @@ of the server's
 .I elager.ini
 says (default 10 hours) and can be renewed up to seven days after the login.
 A previous session on another server is revoked first.
+The server keeps the session across a restart (only a hash of the secret is
+stored, ElageR extension v20).
 The server accepts the login only over https (or from its own loopback).
 .TP
 .B status
@@ -295,6 +298,14 @@ leaves a lock that someone else holds by now.
 Copies moved aside
 .RI ( id .rescued\- time )
 are listed with hints for recovery and never pushed or deleted automatically.
+Without a normal or read-only copy,
+.B discard
+lists what the copies of the project moved aside still hold (commits and
+files the server lacks) and deletes them after asking (or with
+.BR \-\-yes );
+copies with commits not pushed only with
+.BR \-\-force .
+They hold no lock; none is touched.
 .SH LIBRARY AND PROJECTS
 git is the system's
 .BR git (1);
@@ -365,7 +376,13 @@ seconds after the started program ended quickly.
 KiCad runs in its own systemd scope (or session) and survives a restart of
 the daemon.
 A folder without valid state is moved aside, never deleted; so is a copy
-with files git did not take (hidden, ignored, stash) after the push.
+with commits or files git did not take after the push (hidden files, a stash).
+Files the
+.I .gitignore
+excludes
+.RB ( *.kicad_prl ,
+.BR *\-backups/ ,
+lock files) are never uploaded and do not count.
 A link outside the project folder or to a missing file opens nothing and
 leaves no lock.
 When pushing fails, copy and lock stay; the daemon retries every

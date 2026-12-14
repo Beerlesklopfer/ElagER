@@ -85,7 +85,7 @@ impl World {
         write_script(
             &fake,
             &format!(
-                "#!/bin/sh\nf=\"$1\"\nd=$(dirname \"$f\")\n[ -e '{nolib}' ] || printf '%s\\n' \"$ELAGER_LIB\" > \"$d/lib.txt\"\nmkdir -p \"$d/Netzteil-backups\" && echo z > \"$d/Netzteil-backups/x.zip\"\nif [ -e '{extra}' ]; then echo privat > \"$d/.notizen\"; fi\nif [ -e '{mode}' ]; then\n  l=\"$d/~$(basename \"$f\").lck\"\n  echo '{{}}' > \"$l\"\n  ( while [ ! -e '{go}' ] && [ -e '{fake}' ]; do sleep 0.2; done; echo zwei >> \"$d/notiz.txt\"; rm -f \"$l\"; : \"$f\" ) >/dev/null 2>&1 &\n  exit 0\nfi\necho geaendert >> \"$d/notiz.txt\"\nexit 0\n",
+                "#!/bin/sh\nf=\"$1\"\nd=$(dirname \"$f\")\n[ -e '{nolib}' ] || printf '%s\\n' \"$ELAGER_LIB\" > \"$d/lib.txt\"\nmkdir -p \"$d/Netzteil-backups\" && echo z > \"$d/Netzteil-backups/x.zip\"\necho '{{\"board\": 1}}' > \"$d/Netzteil.kicad_prl\"\nif [ -e '{extra}' ]; then echo privat > \"$d/.notizen\"; fi\nif [ -e '{mode}' ]; then\n  l=\"$d/~$(basename \"$f\").lck\"\n  echo '{{}}' > \"$l\"\n  ( while [ ! -e '{go}' ] && [ -e '{fake}' ]; do sleep 0.2; done; echo zwei >> \"$d/notiz.txt\"; rm -f \"$l\"; : \"$f\" ) >/dev/null 2>&1 &\n  exit 0\nfi\necho geaendert >> \"$d/notiz.txt\"\nexit 0\n",
                 extra = env.path("kicad-extra").display(),
                 nolib = env.path("kicad-nolib").display(),
                 mode = env.path("kicad-wait").display(),
@@ -302,8 +302,10 @@ fn project_open_push_release_and_leftovers() {
     assert!(last.starts_with("anna|Projekt Netzteil: ") && last.contains("notiz.txt"), "{last}");
     assert_eq!(lock_state(&w)["locked"], false, "{}", lock_state(&w));
     assert!(w.notifications().contains("hochgeladen"), "{}", w.notifications());
-    // KiCad's backups are not kept: nothing was moved aside
+    // KiCad's backups and its local settings (*.kicad_prl, ignored by the
+    // project's .gitignore, never uploaded) are not kept: nothing was moved aside
     assert!(rescued(&cache).is_empty(), "{:?}", rescued(&cache));
+    assert!(!git_out(&folder, &["ls-files"]).contains("kicad_prl"));
 
     // 2. KiCad hands over (the started program ends at once, a fork keeps working):
     // locked meanwhile; the server goes away before KiCad ends: copy and lock stay
@@ -327,16 +329,13 @@ fn project_open_push_release_and_leftovers() {
     let o = w.env.cli().args(["projects", "status"]).output().unwrap();
     assert!(text(&o).contains("nicht hochgeladen") && text(&o).contains(&format!("projects push {id}")), "{}", text(&o));
     // the daemon is stopped (the push by hand must not race its retry); the server
-    // comes back (a restart ends workstation sessions: log in again)
+    // comes back – the workstation session survives the restart (stored in
+    // elager_cli_sitzung): no new login needed
     drop(d);
     w.start_server();
-    // the old session is gone with the restart: the push fails, copy and lock stay
-    let o = w.env.cli().args(["projects", "push", &id.to_string()]).output().unwrap();
-    assert!(!o.status.success(), "{}", text(&o));
-    assert!(cache.join(".git/elager-cli.json").is_file());
-    let o = w.env.cli_with_stdin(&["login", "--user", "anna"], "geheim123\n");
-    assert!(o.status.success(), "{}", text(&o));
     assert_eq!(lock_state(&w)["locked"], true, "die Sperre bleibt");
+    let o = w.env.cli().arg("status").output().unwrap();
+    assert!(o.status.success() && text(&o).contains("bestätigt die Sitzung"), "{}", text(&o));
     let o = w.env.cli().args(["projects", "push", &id.to_string()]).output().unwrap();
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("hochgeladen") && text(&o).contains("freigegeben"), "{}", text(&o));
@@ -504,7 +503,19 @@ fn project_guards_and_rescue() {
     assert!(w.notifications().contains(".notizen"), "{}", w.notifications());
     let o = w.env.cli().args(["projects", "status"]).output().unwrap();
     assert!(text(&o).contains("beiseitegelegt") && text(&o).contains(".notizen"), "{}", text(&o));
-    std::fs::remove_dir_all(&r[0]).unwrap();
+    assert!(text(&o).contains(&format!("Verwerfen: elager-cli projects discard {id}")), "{}", text(&o));
+    // discard finds the rescued copy: shows what it holds, asks (no terminal: --yes needed)
+    let o = w.env.cli().args(["projects", "discard", &id.to_string()]).output().unwrap();
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains(".notizen") && text(&o).contains("--yes"), "{}", text(&o));
+    assert!(r[0].exists());
+    let o = w.env.cli().args(["projects", "discard", &id.to_string(), "--yes"]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Gelöscht:"), "{}", text(&o));
+    assert!(!r[0].exists());
+    assert!(rescued(&cache).is_empty());
+    let o = w.env.cli().args(["projects", "discard", &id.to_string(), "--yes"]).output().unwrap();
+    assert!(!o.status.success() && text(&o).contains("Keine Kopie"), "{}", text(&o));
 
     // a copy with an unpushed commit whose state file got truncated: opening
     // again moves it aside (the commit survives) instead of deleting it
@@ -538,6 +549,16 @@ fn project_guards_and_rescue() {
     assert!(w.notifications().contains("beiseitegelegt"), "{}", w.notifications());
     let o = w.env.cli().args(["projects", "status"]).output().unwrap();
     assert!(text(&o).contains("beiseitegelegt") && text(&o).contains("log --oneline"), "{}", text(&o));
+    // the rescued copy holds a commit the server lacks: discard refuses without
+    // --force, names the commit and leaves the lock alone
+    let o = w.env.cli().args(["projects", "discard", &id.to_string(), "--yes"]).output().unwrap();
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("lokaler Stand") && text(&o).contains("--force"), "{}", text(&o));
+    assert!(r[0].exists());
+    let o = w.env.cli().args(["projects", "discard", &id.to_string(), "--yes", "--force"]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(!r[0].exists());
+    assert_eq!(lock_state()["locked"], false, "{}", lock_state());
     drop(d);
 
     // logged out: the link is not opened

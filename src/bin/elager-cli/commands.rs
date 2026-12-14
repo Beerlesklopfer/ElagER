@@ -36,7 +36,7 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
             ProjectsCmd::Push { id } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id).await,
-            ProjectsCmd::Discard { id, yes } => projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, yes).await,
+            ProjectsCmd::Discard { id, yes, force } => projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, yes, force).await,
         },
         Cmd::RegisterUrl { remove } => {
             println!("{}", crate::desktop::register_url(remove)?);
@@ -251,8 +251,10 @@ async fn status(paths: &Paths, store: &Store, settings: &Settings) -> Result<()>
                 match srv.raw("GET", "/api/cli/session", None, Duration::from_secs(5)).await {
                     Ok((200, _)) => println!("Server:        bestätigt die Sitzung"),
                     Ok((401, _)) => {
-                        println!("Server:        kennt die Sitzung nicht mehr (Neustart, Abmeldung oder neues Kennwort) – bitte neu anmelden");
+                        println!("Server:        kennt die Sitzung nicht mehr (abgemeldet, neues Kennwort, Benutzer gesperrt oder Server ohne gespeicherte Sitzungen neu gestartet) – lokal gilt sie nicht mehr, bitte neu anmelden");
                         confirmed = false;
+                        // the daemon asks the server again now and stops using the session
+                        tell_daemon(paths).await;
                     }
                     Ok((code, _)) => println!("Server:        antwortet mit Status {code}"),
                     Err(_) => println!("Server:        nicht erreichbar – Sitzung lokal noch gültig"),
@@ -652,6 +654,9 @@ async fn projects_status(paths: &Paths) -> Result<()> {
             }
             println!("       Ordner: {}", dir.display());
             recover(&dir);
+            if let Some(id) = crate::projsync::rescued_id(&dir) {
+                println!("       Verwerfen: elager-cli projects discard {id}");
+            }
             continue;
         }
         if crate::projsync::is_readonly_rescued(&dir) {
@@ -731,26 +736,96 @@ async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Re
     Ok(())
 }
 
-/// `elager-cli projects discard <id>`
-async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool) -> Result<()> {
+/// Asks at the terminal (j/N); without a terminal Err with `refusal`.
+fn confirm(question: &str, refusal: &str) -> Result<bool> {
     use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        bail!("{refusal}");
+    }
+    print!("{question} [j/N] ");
+    std::io::stdout().flush()?;
+    let mut a = String::new();
+    std::io::stdin().lock().read_line(&mut a)?;
+    Ok(matches!(a.trim().to_lowercase().as_str(), "j" | "ja" | "y" | "yes"))
+}
+
+/// Lists what a rescued copy still holds (commits, files) for `projects discard`.
+pub fn unsaved_text(dir: &std::path::Path, u: &crate::projsync::Unsaved) -> String {
+    let mut out = format!("  {}\n", dir.display());
+    if u.commits.is_empty() && u.files.is_empty() {
+        out += "    nichts, was der Server nicht hat\n";
+    }
+    if !u.commits.is_empty() {
+        out += &format!("    {} nicht hochgeladene(r) Commit(s):\n", u.commits.len());
+        for c in u.commits.iter().take(20) {
+            out += &format!("      {c}\n");
+        }
+        if u.commits.len() > 20 {
+            out += &format!("      … und {} weitere\n", u.commits.len() - 20);
+        }
+    }
+    if !u.files.is_empty() {
+        out += &format!("    {} nicht hochgeladene Datei(en): {}\n", u.files.len(), crate::gitc::files_summary(&u.files));
+    }
+    out
+}
+
+/// `projects discard <id>` without a normal or read-only copy: the copies of
+/// the project moved aside (`<id>.rescued-…`). Shows what each still holds,
+/// refuses copies with commits the server lacks unless `force`, asks unless `yes`.
+fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<bool> {
+    let dirs = crate::projsync::rescued_dirs(paths, &creds.server, id);
+    if dirs.is_empty() {
+        return Ok(false);
+    }
+    let found: Vec<_> = dirs.iter().map(|d| (d.clone(), crate::projsync::unsaved(d))).collect();
+    println!("Beiseitegelegte Kopie(n) von Projekt #{id}:");
+    for (d, u) in &found {
+        print!("{}", unsaved_text(d, u));
+    }
+    let with_commits = found.iter().filter(|(_, u)| !u.commits.is_empty()).count();
+    if with_commits > 0 && !force {
+        bail!(
+            "{with_commits} Kopie(n) enthalten Commits, die der Server nicht hat – nichts gelöscht. Erst sichern (z. B. git -C <Ordner> log -p @{{u}}..HEAD) oder mit --force trotzdem löschen"
+        );
+    }
+    if !yes && !confirm(&format!("{} beiseitegelegte Kopie(n) mit allem oben Genannten löschen?", found.len()), "Verwerfen löscht nicht hochgeladene Änderungen – ohne Terminal nur mit --yes")? {
+        println!("Nichts geändert.");
+        return Ok(true);
+    }
+    for (d, _) in &found {
+        crate::projsync::remove_rescued(paths, d, force)?;
+        println!("Gelöscht: {}", d.display());
+    }
+    Ok(true)
+}
+
+/// `elager-cli projects discard <id>`
+async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<()> {
+    // no normal or read-only copy: the rescued ones, if any
+    let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id)).is_some()
+        || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id)).is_some();
+    if !normal && discard_rescued(paths, creds, id, yes, force)? {
+        return Ok(());
+    }
     let dir = leftover(paths, creds, id, true).await?;
     let name = crate::projsync::load_meta(&dir).map(|m| m.name).unwrap_or_default();
-    if !yes && !crate::projsync::is_readonly_name(&dir) {
-        if !std::io::stdin().is_terminal() {
-            bail!("Verwerfen löscht nicht hochgeladene Änderungen – ohne Terminal nur mit --yes");
-        }
-        print!("Kopie von Projekt #{id} „{name}“ mit allen nicht hochgeladenen Änderungen löschen und die Sperre freigeben? [j/N] ");
-        std::io::stdout().flush()?;
-        let mut a = String::new();
-        std::io::stdin().lock().read_line(&mut a)?;
-        if !matches!(a.trim().to_lowercase().as_str(), "j" | "ja" | "y" | "yes") {
-            println!("Nichts geändert.");
-            return Ok(());
-        }
+    if !yes
+        && !crate::projsync::is_readonly_name(&dir)
+        && !confirm(
+            &format!("Kopie von Projekt #{id} „{name}“ mit allen nicht hochgeladenen Änderungen löschen und die Sperre freigeben?"),
+            "Verwerfen löscht nicht hochgeladene Änderungen – ohne Terminal nur mit --yes",
+        )?
+    {
+        println!("Nichts geändert.");
+        return Ok(());
     }
     let msg = crate::projsync::discard(paths, &dir, creds).await?;
     println!("{msg}.");
+    let more = crate::projsync::rescued_dirs(paths, &creds.server, id);
+    if !more.is_empty() {
+        println!("Dazu {} beiseitegelegte Kopie(n); nochmals verwerfen löscht sie: elager-cli projects discard {id}", more.len());
+    }
     Ok(())
 }
 

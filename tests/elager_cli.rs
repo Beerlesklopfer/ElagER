@@ -110,3 +110,56 @@ fn login_status_admin_logout_and_one_daemon() {
     drop(d);
     drop(srv);
 }
+
+/// A restart of the server (every package update) keeps the workstation
+/// session (stored hashed in elager_cli_sitzung); `status` asks the server and
+/// says clearly when the server no longer knows the session.
+#[test]
+fn session_survives_a_server_restart() {
+    let env = Env::new();
+    let db_file = env.path("lager.sq3");
+    let db = format!("sqlite://{}", db_file.display());
+    let o = env.elager().args(["--db", &db]).arg("new-db").arg(&db_file).output().unwrap();
+    assert!(o.status.success(), "new-db: {}", text(&o));
+    let o = env.elager().args(["db", "install", "--db", &db]).output().unwrap();
+    assert!(o.status.success(), "db install: {}", text(&o));
+    let user = |args: &[&str]| {
+        let mut child = env.elager().args(["--db", &db, "user"]).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"geheim123\ngeheim123\n").unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert!(o.status.success(), "user {args:?}: {}", text(&o));
+    };
+    user(&["add", "root", "--role", "admin"]);
+    let port = free_port();
+    let server = format!("http://127.0.0.1:{port}");
+    let start = |log: &str| {
+        let mut c = env.elager();
+        c.args(["serve", "-f", "--db", &db, "--bind", &format!("127.0.0.1:{port}")]).env("RUST_LOG", "info");
+        let p = spawn(c, env.path(log));
+        p.wait_log("ElageR läuft");
+        p
+    };
+    let srv = start("server1.log");
+    let o = env.cli_with_stdin(&["login", "--server", &server, "--user", "root"], "geheim123\n");
+    assert!(o.status.success(), "{}", text(&o));
+    drop(srv);
+
+    // restarted: the server still knows the session
+    let srv = start("server2.log");
+    let o = env.cli().arg("status").output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("bestätigt die Sitzung"), "{}", text(&o));
+    let o = env.cli().args(["server", "status"]).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    drop(srv);
+
+    // a new password (here while the server is down) ends the stored session:
+    // status says so and fails with exit code 3
+    user(&["passwd", "root"]);
+    let srv = start("server3.log");
+    let o = env.cli().arg("status").output().unwrap();
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("kennt die Sitzung nicht mehr") && t.contains("bitte neu anmelden"), "{t}");
+    drop(srv);
+}

@@ -72,6 +72,7 @@ elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant d
 .RB "| " discard
 .I id
 .RB [ \-\-yes ]
+.RB [ \-\-force ]
 .YS
 .SH DESCRIPTION
 .B elager-cli
@@ -127,6 +128,8 @@ dans
 du serveur (10 heures par défaut) et peut être renouvelée jusqu'à sept jours
 après la connexion.
 Une session précédente sur un autre serveur est d'abord révoquée.
+Le serveur garde la session après un redémarrage (seul un hachage du secret
+est enregistré, extension ElageR v20).
 Le serveur n'accepte la connexion qu'en https (ou depuis sa propre machine).
 .TP
 .B status
@@ -297,6 +300,15 @@ Les copies mises de côté
 .RI ( id .rescued\- heure )
 sont listées avec des indications ; elles ne sont jamais envoyées ni
 supprimées automatiquement.
+Sans copie normale ou en lecture seule,
+.B discard
+montre ce que contiennent encore les copies mises de côté du projet (commits
+et fichiers que le serveur n'a pas) et les supprime après confirmation (ou
+avec
+.BR \-\-yes ) ;
+les copies avec des commits non envoyés seulement avec
+.BR \-\-force .
+Elles ne détiennent aucun verrou ; aucun n'est touché.
 .SH BIBLIOTHÈQUE ET PROJETS
 git est le
 .BR git (1)
@@ -376,8 +388,13 @@ secondes après une fin rapide du programme lancé.
 KiCad tourne dans sa propre portée systemd (ou session) et survit à un
 redémarrage du démon.
 Un dossier sans état valide est mis de côté, jamais supprimé ; de même une
-copie contenant des fichiers que git n'a pas pris (cachés, ignorés, stash)
-après l'envoi.
+copie contenant des commits ou des fichiers que git n'a pas pris après l'envoi
+(fichiers cachés, stash).
+Les fichiers exclus par le
+.I .gitignore
+.RB ( *.kicad_prl ,
+.BR *\-backups/ ,
+fichiers de verrou) ne sont jamais envoyés et ne comptent pas.
 Un lien hors du dossier du projet ou vers un fichier absent n'ouvre rien et
 ne laisse aucun verrou.
 Si l'envoi échoue, copie et verrou restent ; le démon réessaie toutes les

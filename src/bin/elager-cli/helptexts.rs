@@ -310,11 +310,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "projects discard",
         [
-            "Discard a copy: release the lock and delete the copy including changes not uploaded",
-            "Eine Kopie verwerfen: Sperre freigeben und Kopie samt nicht hochgeladener Änderungen löschen",
-            "Abandonner une copie : libérer le verrou et supprimer la copie avec les modifications non envoyées",
-            "Descartar una copia: liberar el bloqueo y borrar la copia con los cambios no subidos",
-            "Descartar uma cópia: libertar o bloqueio e apagar a cópia com as alterações não enviadas",
+            "Discard a copy: release the lock and delete the copy including changes not uploaded; without a copy, the copies moved aside",
+            "Eine Kopie verwerfen: Sperre freigeben und Kopie samt nicht hochgeladener Änderungen löschen; ohne Kopie die beiseitegelegten Kopien",
+            "Abandonner une copie : libérer le verrou et supprimer la copie avec les modifications non envoyées ; sans copie, les copies mises de côté",
+            "Descartar una copia: liberar el bloqueo y borrar la copia con los cambios no subidos; sin copia, las copias apartadas",
+            "Descartar uma cópia: libertar o bloqueio e apagar a cópia com as alterações não enviadas; sem cópia, as cópias postas de lado",
         ],
     ),
     ("projects discard/id#value", ID),
@@ -322,6 +322,16 @@ pub const TEXTS: &[Entry] = &[
     (
         "projects discard/yes",
         ["Without asking", "Ohne Rückfrage", "Sans demander de confirmation", "Sin preguntar", "Sem perguntar"],
+    ),
+    (
+        "projects discard/force",
+        [
+            "Delete copies moved aside also when they hold commits not uploaded",
+            "Beiseitegelegte Kopien auch mit nicht hochgeladenen Commits löschen",
+            "Supprimer les copies mises de côté même avec des commits non envoyés",
+            "Borrar las copias apartadas aunque tengan commits no subidos",
+            "Apagar as cópias postas de lado mesmo com commits não enviados",
+        ],
     ),
     (
         "register-url",
