@@ -959,10 +959,10 @@ fn commit_and_push(dir: &Path, creds: &Creds, m: &Checkout) -> Result<Option<Str
 
 /// What would get lost with the copy after a push: everything git did not
 /// take – untracked and ignored files (hidden files, settings, databases,
-/// keys, outputs, `*.bak`, `.history/`, …), anything left uncommitted – and
+/// keys, outputs, `*.bak`, …), anything left uncommitted – and
 /// stashes. Only files KiCad regenerates and that never hold work count as
 /// nothing to lose ([`regenerable`]): `*.kicad_prl` (rewritten on every
-/// close), backups, lock files, `fp-info-cache`, autosaves. The user's global
+/// close), backups, KiCad's local history `.history/`, lock files, `fp-info-cache`, autosaves. The user's global
 /// excludes (`core.excludesFile`) never hide a file. Commits not pushed:
 /// [`unpushed_commits`].
 pub fn would_lose(dir: &Path) -> Result<Vec<String>> {
@@ -982,14 +982,15 @@ pub fn would_lose(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// A file of a project copy that KiCad writes by itself and that holds no
-/// work: `*.kicad_prl`, anything in `*-backups/`, lock files (`~*.lck`,
+/// work: `*.kicad_prl`, anything in `*-backups/` and in `.history/` (KiCad's
+/// local history, a repository of its own), lock files (`~*.lck`,
 /// `*.lck`), `fp-info-cache`, autosaves (`_autosave-*`, `#auto_saved_files#`)
 /// and KiCad's `*-bak` files. Not lost when the copy is deleted after a push.
 pub fn regenerable(path: &str) -> bool {
     let p = path.trim_end_matches('/');
     let name = p.rsplit('/').next().unwrap_or("");
     let lower = name.to_lowercase();
-    p.split('/').any(|c| c.to_lowercase().ends_with("-backups"))
+    p.split('/').any(|c| c.to_lowercase().ends_with("-backups") || c == ".history")
         || crate::gitpaths::is_lock_file(name)
         || lower.ends_with(".lck")
         || lower.ends_with(".kicad_prl")
@@ -1679,7 +1680,25 @@ mod tests {
         }
         assert!(regenerable("Board-backups/x.zip") && regenerable("B.kicad_prl") && regenerable("_autosave-B.kicad_sch") && regenerable("B.kicad_pcb-bak"));
         assert!(regenerable("#auto_saved_files#") && regenerable("sub/~B.kicad_sch.lck") && regenerable("fp-info-cache"));
-        assert!(!regenerable("B.kicad_pcb") && !regenerable("x.ini") && !regenerable(".history/a") && !regenerable("x.bak"));
+        assert!(regenerable(".history/") && regenerable(".history/a") && regenerable("sub/.history/x"));
+        assert!(!regenerable("B.kicad_pcb") && !regenerable("x.ini") && !regenerable("x.history") && !regenerable("x.bak"));
+        // KiCad 10's local history: a folder with a repository of its own and a
+        // .gitignore – alone nothing to lose, next to a database the copy is kept
+        let hist = copy.join(".history");
+        std::fs::create_dir_all(&hist).unwrap();
+        git(&hist, &["init", "-q"]);
+        std::fs::write(hist.join(".gitignore"), "*.lck\n").unwrap();
+        std::fs::write(hist.join("N.kicad_sch"), "s").unwrap();
+        git(&hist, &["add", "-A"]);
+        git(&hist, &["commit", "-qm", "lokale Historie"]);
+        assert_eq!(would_lose(&copy).unwrap(), Vec::<String>::new());
+        std::fs::write(copy.join(".gitignore"), "*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n.history/\n").unwrap();
+        git(&copy, &["commit", "-qam", "history ignoriert"]);
+        git(&copy, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        assert_eq!(would_lose(&copy).unwrap(), Vec::<String>::new(), "also as an ignored folder");
+        std::fs::write(copy.join("messung.db"), "x").unwrap();
+        assert_eq!(would_lose(&copy).unwrap(), vec!["messung.db".to_string()]);
+        std::fs::remove_file(copy.join("messung.db")).unwrap();
         // a file git did not take although nothing ignores it counts, an unpushed commit too
         std::fs::write(copy.join(".notizen"), "privat").unwrap();
         assert_eq!(would_lose(&copy).unwrap(), vec![".notizen".to_string()]);
