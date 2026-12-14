@@ -26,6 +26,7 @@
   import Board3D from '../components/Board3D.svelte';
   import GerberView from '../components/GerberView.svelte';
   import Revisions from '../components/Revisions.svelte';
+  import ProjectWiki from '../components/ProjectWiki.svelte';
   import { app } from '../lib/app.svelte.js';
   import LabelPrint from '../components/LabelPrint.svelte';
   import ProjectZipUpload from '../components/ProjectZipUpload.svelte';
@@ -306,7 +307,7 @@
     try { await api.del(`/t/projektdoku/${docId}`); toast(t('common.deleted')); docOpen = false; loadDetail(); } catch (e) { fail(e); }
   }
   const fotos = $derived(d ? d.fotos.filter((f) => f.hat_bild) : []);
-  const tabs = ['bom', 'sum', 'revisions', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
+  const tabs = ['bom', 'sum', 'revisions', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
   // the project's own text fields are edited right in the header, like the part window:
@@ -587,6 +588,9 @@
 
       {:else if tab === 'revisions'}
         <Revisions projectId={sel} name={d.projekt.bezeichnung} onchange={refresh} />
+
+      {:else if tab === 'wiki'}
+        <ProjectWiki projectId={sel} version={ver} onchange={refresh} />
 
       {:else if tab === 'docs'}
         <div class="row">

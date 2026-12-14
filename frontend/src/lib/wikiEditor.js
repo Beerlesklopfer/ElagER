@@ -13,6 +13,7 @@ import 'tinymce/icons/default';
 import 'tinymce/plugins/lists';
 import 'tinymce/plugins/link';
 import 'tinymce/plugins/table';
+import 'tinymce/plugins/image';
 // skins as bundled CSS (tinymce.Resource), no stylesheet requests
 import 'tinymce/skins/ui/oxide/skin.js';
 import 'tinymce/skins/ui/oxide/skin.shadowdom.js';
@@ -56,6 +57,15 @@ const DE = {
   'Delete column': 'Spalte löschen',
   'Rich Text Area': 'Textbereich',
   'Press {0} for help': 'Hilfe mit {0}',
+  'Insert/edit image': 'Bild einfügen/bearbeiten',
+  Image: 'Bild',
+  General: 'Allgemein',
+  Upload: 'Hochladen',
+  Source: 'Quelle',
+  'Alternative description': 'Alternativtext',
+  'Browse for an image': 'Bild auswählen',
+  'Drop an image here': 'Bild hierher ziehen',
+  'Image is decorative': 'Bild ist nur Schmuck',
 };
 tinymce.addI18n('de', DE);
 
@@ -106,8 +116,9 @@ export function prepareHtml(html) {
   return doc.body.innerHTML;
 }
 
-/** Cuts pasted content down to what Markdown holds: no styles, classes or foreign pictures. */
-function cleanPasted(node) {
+/** Cuts pasted content down to what Markdown holds: no styles, classes or foreign pictures.
+ * `uploads`: pasted pictures (data:/blob:) stay, TinyMCE uploads them (project wiki). */
+function cleanPasted(node, uploads = false) {
   for (const el of Array.from(node.querySelectorAll('*'))) {
     const wiki = el.hasAttribute('data-wiki') && el.hasAttribute('data-target');
     for (const a of Array.from(el.attributes)) {
@@ -115,6 +126,7 @@ function cleanPasted(node) {
       if (!keep) el.removeAttribute(a.name);
     }
     if (wiki) el.setAttribute('contenteditable', 'false');
+    if (el.nodeName === 'IMG' && uploads && /^(data:image\/|blob:)/i.test(el.getAttribute('src') ?? '')) continue;
     if (el.nodeName === 'IMG' && !ownImage(el.getAttribute('src'))) {
       const src = el.getAttribute('src') ?? '';
       if (safeUrl(src)) {
@@ -188,12 +200,15 @@ function toggleTasks(editor) {
  * Creates the editor in `target` (a textarea in a shadow root: TinyMCE then renders its
  * menus and dialogs into that shadow root, inside the app's modal <dialog>, not under it).
  *
- * opts: { html, t, onchange, onblur, wikiLink(target, label) → Promise<html of the link> }
+ * opts: { html, t, onchange, onblur, wikiLink(target, label) → Promise<html of the link>,
+ *         upload(blob, name) → Promise<address of the stored picture> (optional: pictures
+ *         can then be inserted, pasted and dropped; the project wiki stores them in wiki/bilder/) }
  */
 export async function createEditor(target, opts) {
   const { t } = opts;
   const lang = opts.lang === 'de' ? 'de' : undefined;
   let self = null;
+  const uploads = typeof opts.upload === 'function';
   const [editor] = await tinymce.init({
     target,
     license_key: 'gpl',
@@ -203,8 +218,8 @@ export async function createEditor(target, opts) {
     menubar: false,
     language: lang,
     height: '100%',
-    plugins: 'lists link table',
-    toolbar: 'undo redo | blocks | bold italic strikethrough inlinecode | bullist numlist tasklist | link wikilink table',
+    plugins: uploads ? 'lists link table image' : 'lists link table',
+    toolbar: `undo redo | blocks | bold italic strikethrough inlinecode | bullist numlist tasklist | link wikilink table${uploads ? ' image' : ''}`,
     toolbar_mode: 'wrap',
     block_formats: `${t('knowledge.ed_paragraph')}=p; ${t('knowledge.ed_heading', { n: 1 })}=h1; ${t('knowledge.ed_heading', { n: 2 })}=h2; ${t('knowledge.ed_heading', { n: 3 })}=h3; ${t('knowledge.ed_codeblock')}=pre`,
     valid_elements: VALID_ELEMENTS,
@@ -232,11 +247,23 @@ export async function createEditor(target, opts) {
     table_header_type: 'section',
     table_use_colgroups: false,
     table_style_by_css: false,
-    paste_data_images: false,
+    paste_data_images: uploads,
+    // pictures: only through the upload (stored in the repository), alt text, no sizes
+    ...(uploads ? {
+      automatic_uploads: true,
+      images_reuse_filename: true,
+      image_uploadtab: true,
+      image_dimensions: false,
+      image_description: true,
+      image_title: false,
+      image_advtab: false,
+      images_file_types: 'png,jpg,jpeg,gif,webp',
+      images_upload_handler: (blobInfo) => opts.upload(blobInfo.blob(), blobInfo.filename()),
+    } : {}),
     paste_block_drop: true,
     paste_webkit_styles: 'none',
     paste_remove_styles_if_webkit: true,
-    paste_postprocess: (_editor, args) => cleanPasted(args.node),
+    paste_postprocess: (_editor, args) => cleanPasted(args.node, uploads),
     // an address the server does not show as a link stays in the Markdown, but say so
     link_attributes_postprocess: (attrs) => {
       if (attrs.href && !safeUrl(attrs.href)) self?.notificationManager.open({ text: t('knowledge.ed_link_unsafe'), type: 'warning', timeout: 10000 });

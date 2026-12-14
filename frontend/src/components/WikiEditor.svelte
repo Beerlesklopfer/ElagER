@@ -13,7 +13,12 @@
 
   // onfail(message): the editor could not start (MarkdownField falls back to the text field)
   // onrefuse(reasons): the editor would change this text (see `refusal`), it stays Markdown
-  let { value = $bindable(), id = undefined, onfail = null, onrefuse = null } = $props();
+  // preview(md) → { html, lossy }: how the server renders the Markdown (default: the
+  // knowledge base; the project wiki renders against its own pages)
+  // toMarkdown(md) → md: applied to every Markdown the editor writes (the project wiki
+  // turns the addresses of its pictures back into paths relative to the page)
+  // upload(blob, name) → Promise<address>: pictures can be inserted (project wiki)
+  let { value = $bindable(), id = undefined, onfail = null, onrefuse = null, preview: render = null, toMarkdown = null, upload = null } = $props();
   let host;
   let editor = null;
   let ready = $state(false);
@@ -25,8 +30,10 @@
   let seq = 0;
 
   async function preview(md) {
-    return api.post('/knowledge/preview', { markdown: md ?? '' });
+    return render ? render(md ?? '') : api.post('/knowledge/preview', { markdown: md ?? '' });
   }
+  /** Markdown of the editor's HTML (with the caller's finishing step). */
+  const h2m = (html) => (toMarkdown ? toMarkdown(htmlToMarkdown(html)) : htmlToMarkdown(html));
   /** HTML of one wiki link, resolved by the server (red if the page does not exist). */
   async function wikiLink(target, label) {
     const { html } = await preview(label ? `[[${target}|${label}]]` : `[[${target}]]`);
@@ -47,7 +54,7 @@
    * layout, escapes the editor adds) is fine.
    */
   async function refusal(md, r) {
-    const back = htmlToMarkdown(editor.getContent());
+    const back = h2m(editor.getContent());
     if (back === md) return null;
     if (r.lossy?.length) return r.lossy;
     if (hasBlankRuns(md)) return ['blank'];
@@ -60,7 +67,7 @@
     timer = null;
     if (!editor || !ready) return;
     // all changes undone: the text exactly as it was
-    const md = editor.undoManager.hasUndo() ? htmlToMarkdown(editor.getContent()) : original;
+    const md = editor.undoManager.hasUndo() ? h2m(editor.getContent()) : original;
     if (md !== emitted) {
       emitted = md;
       value = md;
@@ -69,6 +76,13 @@
   /** Hands out the Markdown of a change not converted yet (before switching the mode or saving). */
   export function flush() {
     if (timer) convert();
+  }
+  /** Waits for pictures still uploading, then hands out the Markdown (before saving). */
+  export async function settle() {
+    if (editor && upload) {
+      try { await editor.uploadImages(); } catch { /* reported by TinyMCE */ }
+      convert();
+    } else flush();
   }
   function schedule() {
     clearTimeout(timer);
@@ -130,7 +144,7 @@
     form?.addEventListener('submit', submit, true);
     (async () => {
       try {
-        const ed = await createEditor(ta, { html: '', t, lang: session.lang, wikiLink, onchange: schedule, onblur: convert });
+        const ed = await createEditor(ta, { html: '', t, lang: session.lang, wikiLink, upload, onchange: schedule, onblur: convert });
         if (gone) { ed.remove(); return; }
         editor = ed;
         await load(value);

@@ -243,7 +243,13 @@ fn photo_token_ok(state: &AppState, req: &axum::extract::Request) -> bool {
         .or_else(|| path.strip_prefix("/datasheets/"))
         .and_then(|rest| rest.strip_suffix("/file"))
         .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
-    if req.method() != axum::http::Method::GET || !(picture || datasheet || path == "/files" || path == "/api/files" || path == "/files/zip" || path == "/api/files/zip" || path == "/files/sc/thumb" || path == "/api/files/sc/thumb") {
+    // a picture of a project wiki (`/projects/{id}/wiki/files/…`), shown in <img>
+    let wiki_picture = path
+        .strip_prefix("/api/projects/")
+        .or_else(|| path.strip_prefix("/projects/"))
+        .and_then(|rest| rest.split_once("/wiki/files/"))
+        .is_some_and(|(id, file)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !file.is_empty());
+    if req.method() != axum::http::Method::GET || !(picture || datasheet || wiki_picture || path == "/files" || path == "/api/files" || path == "/files/zip" || path == "/api/files/zip" || path == "/files/sc/thumb" || path == "/api/files/sc/thumb") {
         return false;
     }
     req.uri()
@@ -530,6 +536,8 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/revisions/{vid}/firmware", get(firmware_compatible))
         // files attached to releases (hardware revisions, firmware releases)
         .merge(crate::releasefiles::http::routes())
+        // the project wiki (Markdown pages in wiki/ of the project folder)
+        .merge(crate::projectwiki::http::routes())
         .route("/projects/{id}/parent", put(project_move))
         .route("/projects/{id}/photo", post(project_photo).layer(axum::extract::DefaultBodyLimit::max(domain::photos::MAX_BYTES + 64 * 1024)))
         .route(

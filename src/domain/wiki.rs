@@ -102,6 +102,88 @@ pub struct Resolver {
     pub pages: Vec<(i64, String)>,
     pub parts: HashMap<i64, String>,
     pub boxes: HashMap<i64, String>,
+    /// Set for a page of a project wiki (`wiki/` in the project folder): `[[Seite]]`
+    /// names a page of that wiki instead of a knowledge entry, relative links to
+    /// `….md` stay links into the wiki and relative pictures load from it.
+    pub project: Option<ProjectLinks>,
+}
+
+/// The project wiki a page belongs to (see [`crate::projectwiki`]).
+#[derive(Debug, Default, Clone)]
+pub struct ProjectLinks {
+    /// The current project (not an older version row).
+    pub id: i64,
+    /// Folder of the page shown, relative to `wiki/` ("" or "Platine/Bestückung").
+    pub dir: String,
+    /// Names of the pages there are (relative to `wiki/`, without `.md`).
+    pub pages: Vec<String>,
+    /// An older state shown (`projektversion` ID): pictures load from its tag.
+    pub version: Option<i64>,
+    /// A commit shown (history of a page): pictures load from it.
+    pub commit: Option<String>,
+}
+
+/// Characters of a path component kept as they are in the address of a picture.
+const PATH_KEEP: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+
+impl ProjectLinks {
+    /// In-app address of a page (the project view picks it up as `?wiki=`; the
+    /// wiki tab follows such a link itself).
+    pub fn page_href(&self, page: &str) -> String {
+        format!("#/projects/{}?wiki={}", self.id, utf8_percent_encode(page, NON_ALPHANUMERIC))
+    }
+
+    /// The page a target names: exactly, else ignoring case. None: not there.
+    pub fn find(&self, name: &str) -> Option<&str> {
+        let name = name.trim().trim_start_matches('/');
+        let name = name.strip_suffix(".md").unwrap_or(name);
+        self.pages.iter().find(|p| p.as_str() == name).or_else(|| {
+            let k = name.to_lowercase();
+            self.pages.iter().find(|p| p.to_lowercase() == k)
+        }).map(String::as_str)
+    }
+
+    /// Address a picture of the wiki loads from (authenticated: below `/api`).
+    pub fn file_url(&self, path: &str) -> String {
+        let enc: Vec<String> = path.split('/').map(|c| utf8_percent_encode(c, PATH_KEEP).to_string()).collect();
+        let mut u = format!("/api/projects/{}/wiki/files/{}", self.id, enc.join("/"));
+        if let Some(v) = self.version {
+            u.push_str(&format!("?version={v}"));
+        } else if let Some(c) = &self.commit {
+            u.push_str(&format!("?commit={c}"));
+        }
+        u
+    }
+}
+
+/// A relative address of a project wiki page (`Seite.md`, `../a/b.md#x`) resolved
+/// against the folder `dir` of the page: the path below `wiki/` (decoded), or None
+/// for anything else (a scheme, an absolute path, a backslash, leaving `wiki/`).
+pub fn relative_path(dir: &str, url: &str) -> Option<String> {
+    let url = url.trim();
+    let url = url.split(['#', '?']).next().unwrap_or("");
+    if url.is_empty() || url.starts_with('/') || url.contains('\\') {
+        return None;
+    }
+    // a scheme ("javascript:", "c:") before the first slash
+    if url.split('/').next().is_some_and(|first| first.contains(':')) {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(url).decode_utf8().ok()?;
+    if decoded.contains('\\') || decoded.chars().any(char::is_control) {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|c| !c.is_empty()).collect();
+    for c in decoded.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 impl Resolver {
@@ -126,6 +208,31 @@ impl Resolver {
         Ok(r)
     }
 
+    /// For a page of a project wiki: part and box names, the pages of the wiki.
+    pub async fn load_project(db: &Db, md: &str, project: ProjectLinks) -> Result<Resolver> {
+        let mut r = Resolver::load_names(db, md).await?;
+        r.project = Some(project);
+        Ok(r)
+    }
+
+    /// Part and box names the wiki links of `md` need (no knowledge titles).
+    async fn load_names(db: &Db, md: &str) -> Result<Resolver> {
+        let mut r = Resolver::default();
+        let (mut parts, mut boxes) = (vec![], vec![]);
+        for ev in Parser::new_ext(md, options()) {
+            if let Event::Start(Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. }) = ev {
+                match parse_target(wiki_target(&dest_url, has_pothole)) {
+                    Target::Part(n) => parts.push(n),
+                    Target::Box(n) => boxes.push(n),
+                    Target::Page(_) => {}
+                }
+            }
+        }
+        r.parts = names(db, "bauteil", parts).await?;
+        r.boxes = names(db, "kiste", boxes).await?;
+        Ok(r)
+    }
+
     fn page(&self, title: &str) -> Option<i64> {
         let k = title_key(title);
         self.pages.iter().find(|(_, t)| title_key(t) == k).map(|(id, _)| *id)
@@ -135,6 +242,17 @@ impl Resolver {
         let label = label.map(str::trim).filter(|l| !l.is_empty());
         let target = target.trim().to_string();
         match parse_target(&target) {
+            Target::Page(t) if self.project.is_some() => {
+                let p = self.project.as_ref().unwrap();
+                let found = p.find(&t).map(str::to_string);
+                let name = found.clone().unwrap_or_else(|| {
+                    let n = t.trim().trim_start_matches('/');
+                    n.strip_suffix(".md").unwrap_or(n).to_string()
+                });
+                // a target that can be no page name (e.g. "../x") links nowhere
+                let href = (found.is_some() || crate::projectwiki::clean_page(&name).is_ok()).then(|| p.page_href(&name));
+                WikiLink { label: label.unwrap_or(&t).to_string(), art: "seite", id: None, href, exists: found.is_some(), target }
+            }
             Target::Page(t) => match self.page(&t) {
                 Some(id) => WikiLink { label: label.unwrap_or(&t).to_string(), art: "seite", id: Some(id), href: Some(format!("#/knowledge/{id}")), exists: true, target },
                 None => WikiLink {
@@ -235,6 +353,8 @@ enum Open {
     Drop,
     /// a picture from another server: a link to it, the alt text as link text
     ImageLink,
+    /// a relative link to a page of the project wiki, written as raw HTML
+    WikiPage,
     /// `depth`: links opened inside the label (an autolink), closed before the wiki link
     Wiki { target: String, pothole: bool, label: String, depth: usize },
 }
@@ -416,6 +536,24 @@ pub fn render(md: &str, r: &Resolver) -> Rendered {
             Event::Start(Tag::Link { link_type: LinkType::WikiLink { has_pothole }, dest_url, .. }) => {
                 open.push(Open::Wiki { target: wiki_target(&dest_url, has_pothole).to_string(), pothole: has_pothole, label: String::new(), depth: 0 });
             }
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if project_image(r, &dest_url).is_some() => {
+                let url = project_image(r, &dest_url).unwrap_or_default();
+                open.push(Open::Keep);
+                out.push(Event::Start(Tag::Image { link_type, dest_url: CowStr::from(url), title, id }));
+            }
+            Event::Start(Tag::Link { link_type: LinkType::Inline | LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut, ref dest_url, ref title, .. })
+                if project_page(r, dest_url).is_some() =>
+            {
+                let (page, exists) = project_page(r, dest_url).unwrap_or_default();
+                let p = r.project.as_ref().expect("project_page checked it");
+                let mut a = format!("<a class=\"wikipage{}\" href=\"{}\" data-wikipage=\"{}\"", if exists { "" } else { " missing" }, esc(dest_url), esc(&page));
+                if !title.is_empty() {
+                    a.push_str(&format!(" title=\"{}\"", esc(title)));
+                }
+                a.push_str(&format!(" data-href=\"{}\">", esc(&p.page_href(&page))));
+                open.push(Open::WikiPage);
+                out.push(Event::InlineHtml(CowStr::from(a)));
+            }
             Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
                 if own_image(&dest_url) {
                     open.push(Open::Keep);
@@ -444,6 +582,7 @@ pub fn render(md: &str, r: &Resolver) -> Rendered {
                 Some(Open::Keep) | None => out.push(ev),
                 Some(Open::Drop) => {}
                 Some(Open::ImageLink) => out.push(Event::End(TagEnd::Link)),
+                Some(Open::WikiPage) => out.push(Event::InlineHtml(CowStr::from("</a>"))),
                 // `[[ ]]`: no page to link to, the text stays as written
                 Some(Open::Wiki { target, pothole, label, .. }) if target.trim().is_empty() => {
                     out.push(Event::Text(CowStr::from(if pothole { label } else { format!("[[{target}]]") })));
@@ -463,6 +602,26 @@ pub fn render(md: &str, r: &Resolver) -> Rendered {
     lossy.sort_unstable();
     lossy.dedup();
     Rendered { html, links, lossy }
+}
+
+/// A relative link of a project wiki page to another page (`x.md`): the page and
+/// whether it exists.
+fn project_page(r: &Resolver, url: &str) -> Option<(String, bool)> {
+    let p = r.project.as_ref()?;
+    let path = relative_path(&p.dir, url)?;
+    let page = path.strip_suffix(".md").or_else(|| path.strip_suffix(".MD"))?;
+    let page = crate::projectwiki::clean_page(page).ok()?;
+    let found = p.find(&page).map(str::to_string);
+    Some((found.clone().unwrap_or(page), found.is_some()))
+}
+
+/// A relative picture of a project wiki page: the address it loads from.
+fn project_image(r: &Resolver, url: &str) -> Option<String> {
+    let p = r.project.as_ref()?;
+    let path = relative_path(&p.dir, url)?;
+    crate::projectwiki::clean_file(&path).ok()?;
+    crate::projectwiki::image_mime(&path)?;
+    Some(p.file_url(&path))
 }
 
 /// Renders Markdown, resolving its wiki links against the database.
@@ -504,6 +663,7 @@ mod tests {
             pages: vec![(3, "Löten".into()), (7, "ESD-Schutz".into())],
             parts: HashMap::from([(548, "NE555".to_string())]),
             boxes: HashMap::from([(5, "Kiste 5".to_string())]),
+            project: None,
         }
     }
     fn html(md: &str) -> String {

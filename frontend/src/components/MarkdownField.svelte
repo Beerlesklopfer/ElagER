@@ -10,7 +10,9 @@
   import { t } from '../lib/i18n.svelte.js';
 
   // value: no fallback, a new record binds an undefined field
-  let { value = $bindable(), id = undefined, maxlength = undefined } = $props();
+  // preview / toMarkdown / upload: passed to the visual editor (see WikiEditor.svelte);
+  // preview also renders the Markdown mode's preview. hint: replaces the syntax hint.
+  let { value = $bindable(), id = undefined, maxlength = undefined, preview = null, toMarkdown = null, upload = null, hint = null } = $props();
 
   const MODE_KEY = 'elager.wiki.editor';
   const storedMode = () => (localStorage.getItem(MODE_KEY) === 'markdown' ? 'markdown' : 'visual');
@@ -58,6 +60,10 @@
     refused = '';
     try { localStorage.setItem(MODE_KEY, m); } catch { /* private mode: not remembered */ }
   }
+  /** Hands out a change not converted yet; waits for pictures still uploading (before saving). */
+  export async function settle() {
+    await visual?.settle?.();
+  }
   function editorFailed(msg) {
     failed = msg;
     mode = 'markdown';
@@ -75,7 +81,7 @@
   async function render(md) {
     const my = ++seq;
     try {
-      const r = await api.post('/knowledge/preview', { markdown: md ?? '' });
+      const r = preview ? await preview(md ?? '') : await api.post('/knowledge/preview', { markdown: md ?? '' });
       if (my === seq) { html = r.html; error = ''; }
     } catch (e) {
       if (my === seq) error = e.message;
@@ -109,7 +115,7 @@
     {#if shown}{#await loadEditor()}
       <p class="muted small">{t('common.loading')}</p>
     {:then m}
-      <m.default bind:this={visual} bind:value {id} onfail={editorFailed} onrefuse={editorRefused} />
+      <m.default bind:this={visual} bind:value {id} onfail={editorFailed} onrefuse={editorRefused} {preview} {toMarkdown} {upload} />
     {:catch e}
       <p class="bad small">{t('knowledge.editor_failed', { error: e.message })}</p>
     {/await}{/if}
@@ -128,7 +134,7 @@
 {#if failed}<small class="bad">{t('knowledge.editor_failed', { error: failed })}</small>{/if}
 {#if refused}<small class="note">{t('knowledge.visual_refused', { reason: refused })}</small>{/if}
 {#if tooLong}<small class="bad">{t('knowledge.too_long', { n: (value ?? '').length, max: maxlength })}</small>{/if}
-<small class="hint">{mode === 'visual' ? t('knowledge.visual_hint') : t('knowledge.syntax_hint')}</small>
+<small class="hint">{hint ?? (mode === 'visual' ? t('knowledge.visual_hint') : t('knowledge.syntax_hint'))}</small>
 </div>
 
 <style>
