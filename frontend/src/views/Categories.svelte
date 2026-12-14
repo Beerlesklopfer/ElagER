@@ -5,6 +5,7 @@
   // Category tree (tree_typ): every part needs one; here it is created, renamed, moved and deleted.
   import { api, qs } from '../lib/api.js';
   import Photo from '../components/Photo.svelte';
+  import PartPopup from '../components/PartPopup.svelte';
   import { t } from '../lib/i18n.svelte.js';
   import { askDelete } from '../lib/confirm.svelte.js';
   import { qty } from '../lib/format.js';
@@ -28,15 +29,21 @@
 
   // parts of the selected category (subcategories included, as the backend filter does)
   let parts = $state(null);
+  // part opened on the right without leaving the category page
+  let openPart = $state(null);
   let partsFor = null;
-  $effect(() => {
-    const id = sel;
-    parts = null;
+  function fetchParts(id) {
     partsFor = id;
     if (id === null) return;
     api.get(`/parts${qs({ typ: id, limit: 500 })}`)
       .then((r) => { if (partsFor === id) parts = r; })
       .catch((e) => { if (partsFor === id) fail(e); });
+  }
+  const reloadParts = () => fetchParts(sel);
+  $effect(() => {
+    const id = sel;
+    parts = null;
+    fetchParts(id);
   });
 
   // id → node and id → path (for breadcrumbs and the parent choice)
@@ -164,7 +171,7 @@
           <thead><tr><th>{t('common.name')}</th><th>{t('parts.type')}</th><th class="num">{t('parts.variants_n')}</th><th class="num">{t('parts.stock')}</th></tr></thead>
           <tbody>
             {#each parts.rows as p (p.id)}
-              <tr class="click" onclick={() => go('parts', p.id)}>
+              <tr class="click" class:sel={p.id === openPart} onclick={() => (openPart = p.id)}>
                 <td><div class="namecell"><Photo id={p.foto_id} alt={p.bezeichnung} /><div><strong>{p.bezeichnung}</strong>{#if p.unter_min > 0} <span class="chip warn">min</span>{/if}
                   {#if p.info}<div class="small muted clip">{p.info}</div>{/if}</div></div></td>
                 <td class="muted">{p.typ ?? ''}</td>
@@ -183,6 +190,8 @@
     {/if}
   </section>
 </div>
+
+<PartPopup id={openPart} onclose={() => (openPart = null)} onchange={reloadParts} />
 
 <FormDialog bind:open title={editId ? t('common.edit') : t('categories.new')} {fields} {values} onsave={save} ondelete={editId ? del : null} error={dlgError} />
 

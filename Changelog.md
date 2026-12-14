@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **Kategorien: Bauteil öffnet rechts** (`feat/kategorie-bauteil-popup`): Ein Klick auf ein Bauteil in der Liste einer Kategorie öffnet es rechts in der Kategorie-Ansicht (wie auf der Seite „Bauteile“), statt zur Seite „Bauteile“ zu springen. Änderungen dort aktualisieren die Liste.
+
 - **Projektliste: Suchfeld wieder breit** (`fix/projekt-suchfeld`): Seit dem Knopf „Papierkorb“ war das Filterfeld über der Projektliste nur noch wenige Pixel breit. Es steht jetzt in einer eigenen Zeile über den Knöpfen.
 
 ### 2026-12-14 – Projekt löschen: Papierkorb mit Wiederherstellen (PR `feat/projekt-loeschen`)
