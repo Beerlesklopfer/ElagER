@@ -270,8 +270,12 @@ async fn write_commit_history_conflict() {
     assert_eq!(r.status, 200, "{}", r.text());
     assert!(f.folder.join("wiki/Aufbau.md").is_file() && !f.folder.join("wiki/Platine/Aufbau.md").exists());
     assert_eq!(f.git(&["log", "-1", "--format=%s"]).await, "Wiki: Platine/Aufbau → Aufbau umbenannt");
-    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "Aufbau", "to": "index"}))).await;
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "Aufbau", "to": "index", "base": b}))).await;
     assert_eq!(r.status, 409, "{}", r.text());
+    // renaming and deleting never act blind
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "Aufbau", "to": "Neu"}))).await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(f.call("DELETE", "/page?name=Aufbau", "Anna", None).await.status, 400);
     let pages = f.get("", "Lea").await.json();
     let names: Vec<&str> = pages["pages"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["index", "Aufbau"], "start page first");
@@ -469,4 +473,132 @@ async fn open_network_refuses_writes() {
     let r = send(addr, "PUT", &format!("/api/projects/{id}/wiki/page"), None, Some((body, "application/json"))).await;
     assert!(r.status == 409 || r.status == 403 || r.status == 401, "{} {}", r.status, r.text());
     assert!(!folder.join("wiki").exists());
+}
+
+/// A wiki save of Anna holds a short lock without workstation; her elager-cli
+/// takes it over meanwhile (same user): the end of the save must not release
+/// the client's lock. The lock API waits for the folder's guard.
+#[tokio::test(flavor = "multi_thread")]
+async fn lock_taken_over_meanwhile() {
+    let Some(f) = fixture().await else { return };
+    f.init_repo().await;
+    let (db, fa) = (&f.st.db, &f.st.files);
+    let ed = Editor { actor: Actor::new("Anna"), writer: Some("Anna".into()) };
+    let hold = Hold::take(&f.st, &f.folder, &ed).await.unwrap();
+    let l = folderlocks::of_project(db, fa, f.id).await.unwrap().expect("lock taken for the write");
+    assert_eq!((l.user.as_str(), l.workstation.as_deref()), ("Anna", None));
+    // the client's claim (directly, past the guard the lock API takes)
+    let claim = folderlocks::Claim { user: "Anna".into(), workstation: Some("PC-3".into()), ..Default::default() };
+    let (c, new) = folderlocks::acquire_claim(db, fa, &f.folder, &claim).await.unwrap();
+    assert!(!new && c.workstation.as_deref() == Some("PC-3"), "{c:?}");
+    hold.let_go(&f.st).await;
+    let now = folderlocks::of_project(db, fa, f.id).await.unwrap().expect("client lock released by the wiki");
+    assert_eq!(now.workstation.as_deref(), Some("PC-3"));
+    folderlocks::release(db, fa, &f.folder, &folderlocks::Releaser::Admin("t".into()), false).await.unwrap();
+
+    // the lock API (elager-cli) waits while a wiki change holds the folder
+    let g = folderlocks::guard(std::slice::from_ref(&f.folder)).await;
+    let addr = f.addr;
+    let path = format!("/api/folder-lock?project={}&workstation=PC-4", f.id);
+    let post = tokio::spawn(async move { crate::githttp::testutil::request(addr, "POST", &path, Some("Anna"), &[]).await });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(!post.is_finished(), "lock taken while the guard was held");
+    drop(g);
+    let (st, _, body) = post.await.unwrap();
+    assert_eq!(st, 200, "{body}");
+    assert_eq!(folderlocks::of_project(db, fa, f.id).await.unwrap().unwrap().workstation.as_deref(), Some("PC-4"));
+}
+
+/// Names differing only in case (pages, folders, pictures) are refused or
+/// avoided: on Windows and macOS they would be the same file.
+#[tokio::test(flavor = "multi_thread")]
+async fn case_twins() {
+    let Some(f) = fixture().await else { return };
+    f.init_repo().await;
+    assert_eq!(f.save("Anna", "Aufbau", "A", None).await.status, 200);
+    let r = f.save("Anna", "aufbau", "B", None).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("Groß-/Kleinschreibung") && r.text().contains("Aufbau"), "{}", r.text());
+    assert_eq!(f.save("Anna", "Platine/Teile", "T", None).await.status, 200);
+    let r = f.save("Anna", "platine/Neu", "N", None).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(!f.folder.join("wiki/platine").exists());
+    // a rename may change the page's own case, but not hit another page or folder
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "Aufbau", "to": "AUFBAU", "base": base_of(b"A")}))).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(f.folder.join("wiki/AUFBAU.md").is_file() && !f.folder.join("wiki/Aufbau.md").exists());
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "AUFBAU", "to": "PLATINE/Aufbau", "base": base_of(b"A")}))).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "Platine/Teile", "to": "aufbau", "base": base_of(b"T")}))).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    // pictures: a free name ignoring case
+    let png = tiny_png();
+    assert_eq!(f.image("Anna", "a.png", &png).await.json()["path"], "bilder/a.png");
+    let r = f.image("Anna", "A.PNG", &png).await;
+    assert_eq!(r.json()["path"], "bilder/A-2.png", "{}", r.text());
+}
+
+/// "Unchanged" means as in HEAD; a failed rename leaves no empty folders.
+#[tokio::test(flavor = "multi_thread")]
+async fn unchanged_against_head_and_failed_rename() {
+    let Some(f) = fixture().await else { return };
+    f.init_repo().await;
+    assert_eq!(f.save("Anna", "index", "A", None).await.status, 200);
+    // changed in the folder by hand, then saved with that content: committed
+    std::fs::write(f.folder.join("wiki/index.md"), "B").unwrap();
+    let r = f.save("Anna", "index", "B", Some(&base_of(b"B"))).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(r.json()["commit"].is_string(), "{}", r.text());
+    assert_eq!(f.git(&["show", "HEAD:wiki/index.md"]).await, "B");
+    // git cannot write its index: the rename fails and leaves nothing behind
+    std::fs::write(f.folder.join(".git/index.lock"), "").unwrap();
+    let r = f.call("POST", "/rename", "Anna", Some(json!({"name": "index", "to": "Neu/Tief/Seite", "base": base_of(b"B")}))).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    std::fs::remove_file(f.folder.join(".git/index.lock")).unwrap();
+    assert!(f.folder.join("wiki/index.md").is_file());
+    assert!(!f.folder.join("wiki/Neu").exists(), "empty folders left behind");
+}
+
+/// Appending: creates the page, keeps every note, never overwrites a save
+/// made meanwhile, follows the lock rules, needs the right projekte.
+#[tokio::test(flavor = "multi_thread")]
+async fn append_notes() {
+    let Some(f) = fixture().await else { return };
+    f.init_repo().await;
+    let r = f.call("POST", "/append", "Anna", Some(json!({"text": "Erste Notiz", "title": "## Start\n  Phase"}))).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["page"], APPEND_PAGE);
+    let r = f.call("POST", "/append", "Ben", Some(json!({"name": "Learnings", "text": "Zweite Notiz"}))).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let md = std::fs::read_to_string(f.folder.join("wiki/Learnings.md")).unwrap();
+    assert!(md.starts_with("# Learnings\n\n## ") && md.contains(" – Start Phase\n\n*Notiert von Anna*\n\nErste Notiz\n\n## ") && md.contains("*Notiert von Ben*\n\nZweite Notiz\n"), "{md}");
+    assert_eq!(f.git(&["log", "-2", "--format=%an|%s"]).await, "Ben|Wiki: Learnings ergänzt\nAnna|Wiki: Learnings angelegt");
+    // a save and appends at the same time: all of them land, in some order
+    let base = base_of(md.as_bytes());
+    let edited = format!("{md}\nVon Hand.\n");
+    let (a, b, c) = tokio::join!(
+        f.save("Anna", "Learnings", &edited, Some(&base)),
+        f.call("POST", "/append", "Ben", Some(json!({"text": "Parallel 1"}))),
+        f.call("POST", "/append", "Ben", Some(json!({"text": "Parallel 2"}))),
+    );
+    assert_eq!((b.status, c.status), (200, 200), "{} {}", b.text(), c.text());
+    let now = std::fs::read_to_string(f.folder.join("wiki/Learnings.md")).unwrap();
+    assert!(now.contains("Parallel 1") && now.contains("Parallel 2") && now.contains("Erste Notiz"), "{now}");
+    // the save either came first or got 409 (its base was stale): never overwrites a note
+    assert!(a.status == 200 && now.contains("Von Hand.") || a.status == 409, "{} {}", a.status, a.text());
+    assert!(crate::gitrepo::changes(&f.folder).await.unwrap().is_empty());
+    // empty text, no right, someone's checkout
+    assert_eq!(f.call("POST", "/append", "Anna", Some(json!({"text": "  "}))).await.status, 400);
+    assert_eq!(f.call("POST", "/append", "Lea", Some(json!({"text": "x"}))).await.status, 403);
+    let claim = folderlocks::Claim { user: "Ben".into(), workstation: Some("PC-B".into()), ..Default::default() };
+    folderlocks::acquire_claim(&f.st.db, &f.st.files, &f.folder, &claim).await.unwrap();
+    let r = f.call("POST", "/append", "Anna", Some(json!({"text": "x"}))).await;
+    assert_eq!(r.status, 423, "{}", r.text());
+    assert!(r.text().contains("Ben"), "{}", r.text());
+    folderlocks::release(&f.st.db, &f.st.files, &f.folder, &folderlocks::Releaser::Admin("t".into()), false).await.unwrap();
+    // the page would grow past the limit
+    let big = "x".repeat(PAGE_MAX - 10);
+    let r = f.call("POST", "/append", "Anna", Some(json!({"text": big}))).await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("zu groß"), "{}", r.text());
 }

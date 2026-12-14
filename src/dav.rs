@@ -1271,13 +1271,21 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                 Ok(c) => c,
                 Err(e) => return db_error(e),
             };
+            // one lock change at a time on this folder: a wiki commit of the same
+            // user holds a short lock without workstation that this claim could take over
+            let g = fl::guard(std::slice::from_ref(&folder)).await;
             if method == Method::PUT {
-                return match fl::refresh(&st.db, &st.files, &folder, &claim).await {
+                let r = fl::refresh(&st.db, &st.files, &folder, &claim).await;
+                drop(g);
+                return match r {
                     Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "lock": l, "mine": true, "git_url": git_url })),
                     Err(e) => locked(e).await,
                 };
             }
-            match fl::acquire_claim(&st.db, &st.files, &folder, &claim).await {
+            let r = fl::acquire_claim(&st.db, &st.files, &folder, &claim).await;
+            // ensure_for_lock takes the guard itself
+            drop(g);
+            match r {
                 Ok((l, new)) => {
                     // the project's repository, created with the lock when there is none yet
                     let repo_error = match project {

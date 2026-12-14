@@ -15,13 +15,14 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { dateTime } from '../lib/format.js';
   import MarkdownField from './MarkdownField.svelte';
-  import { picturesRelative, linkedPage, pageTitle, keepDraft, takeDraft, withReadKey } from '../lib/projectWiki.js';
+  import { picturesRelative, linkedPage, pageTitle, keepDraft, takeDraft, withReadKey, withoutReadKey, urlWithReadKey } from '../lib/projectWiki.js';
   import { app } from '../lib/app.svelte.js';
 
   // projectId: the project shown (an older version row stands for its project at its
   // version); version: `projektversion` ID shown read-only ('' = the current state);
   // onchange: after "Repository anlegen" (the project view reloads its revisions)
-  let { projectId, version = '', onchange = null } = $props();
+  // page: the page to show (the address #/projects/<id>?wiki=<page>), default the start page
+  let { projectId, version = '', page = '', onchange = null } = $props();
 
   let ov = $state(null);
   let ovError = $state('');
@@ -70,7 +71,12 @@
   }
   $effect(() => {
     projectId; version;
-    untrack(() => { pg = null; loadOverview(); openPage('index', true); });
+    untrack(() => { pg = null; loadOverview(); openPage(page || 'index', true); });
+  });
+  // another page asked for by the address
+  $effect(() => {
+    const p = page;
+    if (p) untrack(() => { if (p !== name) openPage(p); });
   });
   // leaving the project view with unsaved text asks first
   $effect(() => {
@@ -147,12 +153,19 @@
   }
 
   // the editor's helpers: rendering against this wiki, pictures relative to the page, uploads
-  const preview = (md) => api.post(`${base()}/preview`, { name, markdown: md });
-  const toMarkdown = (md) => picturesRelative(md, ov?.project_id ?? projectId, name);
+  // with the API token instead of a login, pictures in the editor load with the read-only
+  // key, which never goes into the Markdown
+  const readKey = () => app.info?.read_token;
+  async function preview(md) {
+    const r = await api.post(`${base()}/preview`, { name, markdown: md });
+    return readKey() ? { ...r, html: withReadKey(r.html, readKey()) } : r;
+  }
+  const toMarkdown = (md) => picturesRelative(withoutReadKey(md), ov?.project_id ?? projectId, name);
+  // a picture is committed right away (its own commit), the page only when it is saved
   async function upload(blob, fileName) {
     try {
       const r = await api.upload(`${base()}/images${qs({ name: fileName })}`, blob);
-      return r.url;
+      return urlWithReadKey(r.url, readKey());
     } catch (e) {
       throw { message: e.message, remove: true };
     }

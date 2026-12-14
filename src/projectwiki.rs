@@ -479,6 +479,46 @@ fn safe_path(dir: &Path, rel: &str) -> Result<PathBuf> {
     Ok(dir.join(rel))
 }
 
+/// An entry on the way to `dir/rel` that differs from it only in case
+/// (`wiki/Platine/` for `wiki/platine/x.md`): its path below `dir`. Such twins
+/// break checkouts on Windows and macOS (one of them silently wins there).
+fn case_twin(dir: &Path, rel: &str) -> Option<String> {
+    let mut p = dir.to_path_buf();
+    let mut done: Vec<String> = Vec::new();
+    for c in rel.split('/') {
+        let entries = std::fs::read_dir(&p).ok()?;
+        let low = c.to_lowercase();
+        let mut exact = false;
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n == c {
+                exact = true;
+            } else if n.to_lowercase() == low {
+                done.push(n);
+                return Some(done.join("/"));
+            }
+        }
+        if !exact {
+            return None;
+        }
+        done.push(c.to_string());
+        p.push(c);
+    }
+    None
+}
+
+/// Refuses `rel` when an entry differing only in case exists (except `except`, a rename's source).
+fn refuse_twin(dir: &Path, rel: &str, except: Option<&str>) -> Result<()> {
+    match case_twin(dir, rel) {
+        Some(t) if Some(t.as_str()) != except => Err(conflict(format!(
+            "„{}“ gibt es schon als „{}“ (nur Groß-/Kleinschreibung anders) – unter Windows und macOS wären das dieselben Dateien; den vorhandenen Namen verwenden",
+            rel.strip_prefix("wiki/").unwrap_or(rel),
+            t.strip_prefix("wiki/").unwrap_or(&t)
+        ))),
+        _ => Ok(()),
+    }
+}
+
 async fn read_file(dir: &Path, rel: &str, max: usize) -> Result<Option<Vec<u8>>> {
     let p = safe_path(dir, rel)?;
     match tokio::fs::symlink_metadata(&p).await {
@@ -490,6 +530,27 @@ async fn read_file(dir: &Path, rel: &str, max: usize) -> Result<Option<Vec<u8>>>
         }
         _ => Ok(None),
     }
+}
+
+/// The pictures in `wiki/bilder/` (folder and index), lowercase.
+async fn image_names(dir: &Path) -> Result<std::collections::HashSet<String>> {
+    let mut out = std::collections::HashSet::new();
+    let folder = safe_path(dir, &format!("{DIR}/{IMAGE_DIR}"))?;
+    if let Ok(mut rd) = tokio::fs::read_dir(&folder).await {
+        while let Ok(Some(e)) = rd.next_entry().await {
+            out.insert(e.file_name().to_string_lossy().to_lowercase());
+        }
+    }
+    let o = git(dir, &["-c", "core.quotePath=false", "ls-files", "-z", "--", &format!("{DIR}/{IMAGE_DIR}/")]).await?;
+    if o.ok {
+        let prefix = format!("{DIR}/{IMAGE_DIR}/");
+        for f in o.text().split('\0') {
+            if let Some(rest) = f.strip_prefix(&prefix) {
+                out.insert(rest.split('/').next().unwrap_or(rest).to_lowercase());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One commit of a page's history.
@@ -520,6 +581,25 @@ pub enum Op {
     Delete { name: String, base: Option<String> },
     /// A picture into `wiki/bilder/` (a free name is chosen when taken).
     Image { name: String, bytes: Vec<u8> },
+    /// A dated section at the end of page `name` (created when missing),
+    /// applied to the content under the guard: never overwrites. `ai`: noted
+    /// by the AI (source line and commit message say so).
+    Append { name: String, text: String, title: Option<String>, ai: bool },
+}
+
+/// Default page of [`Op::Append`].
+pub const APPEND_PAGE: &str = "Learnings";
+
+/// The section [`Op::Append`] adds: `## <YYYY-MM-DD HH:MM> – <title>`, a line
+/// naming who noted it, then the text.
+fn append_section(text: &str, title: Option<&str>, who: &str, ai: bool, now: chrono::DateTime<chrono::Local>) -> String {
+    let when = now.format("%Y-%m-%d %H:%M");
+    let head = match title {
+        Some(t) => format!("## {when} – {t}"),
+        None => format!("## {when}"),
+    };
+    let src = if ai { format!("*Notiert von KI ({who})*") } else { format!("*Notiert von {who}*") };
+    format!("{head}\n\n{src}\n\n{}\n", text.trim_end())
 }
 
 /// What a change did.
@@ -538,6 +618,36 @@ pub struct Saved {
     pub url: Option<String>,
 }
 
+/// Renaming and deleting name the state they act on (never blind).
+fn need_base(base: Option<String>, what: &str) -> Result<String> {
+    base.map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).ok_or_else(|| invalid(format!("{what} braucht den Stand der Seite (base) – Seite neu laden und noch einmal versuchen")))
+}
+
+/// Removes the folders of `rel` below `wiki/` that are empty now (after a
+/// rename, a delete or a failed write); `wiki/` itself stays.
+async fn prune_empty(dir: &Path, rel: &str) {
+    let top = dir.join(DIR);
+    let mut p = dir.join(rel);
+    while let Some(parent) = p.parent() {
+        if parent == top || !parent.starts_with(&top) {
+            break;
+        }
+        if tokio::fs::remove_dir(parent).await.is_err() {
+            break;
+        }
+        p = parent.to_path_buf();
+    }
+}
+
+/// The file is in HEAD exactly as it is in the folder (nothing to commit).
+async fn committed_as_is(dir: &Path, rel: &str) -> Result<bool> {
+    let o = git(dir, &["--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", rel]).await?;
+    if !o.ok || o.text().is_empty() {
+        return Ok(false);
+    }
+    Ok(git(dir, &["--literal-pathspecs", "diff", "--quiet", "HEAD", "--", rel]).await?.ok)
+}
+
 /// Applies `op` in a task of its own: it runs to the end (lock released) even
 /// when the caller goes away.
 pub async fn apply(st: &crate::api::Shared, w: &Wiki, ed: &Editor, op: Op) -> Result<Saved> {
@@ -552,8 +662,21 @@ pub async fn apply(st: &crate::api::Shared, w: &Wiki, ed: &Editor, op: Op) -> Re
             }
             Op::Save { name: clean_page(&name)?, markdown, base }
         }
-        Op::Rename { name, to, base } => Op::Rename { name: clean_page(&name)?, to: clean_page(&to)?, base },
-        Op::Delete { name, base } => Op::Delete { name: clean_page(&name)?, base },
+        Op::Rename { name, to, base } => Op::Rename { name: clean_page(&name)?, to: clean_page(&to)?, base: Some(need_base(base, "Umbenennen")?) },
+        Op::Delete { name, base } => Op::Delete { name: clean_page(&name)?, base: Some(need_base(base, "Löschen")?) },
+        Op::Append { name, text, title, ai } => {
+            if text.trim().is_empty() {
+                return Err(invalid("Der Text zum Ergänzen ist leer"));
+            }
+            if text.len() > PAGE_MAX {
+                return Err(invalid(format!("Der Text ist zu groß (höchstens {} KiB)", PAGE_MAX >> 10)));
+            }
+            // one line, no Markdown heading markup of its own
+            let title: Option<String> = title
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ").trim_start_matches('#').trim().chars().take(200).collect())
+                .filter(|t: &String| !t.is_empty());
+            Op::Append { name: clean_page(&name)?, text, title, ai }
+        }
         Op::Image { name, bytes } => {
             if bytes.is_empty() {
                 return Err(invalid("Das Bild ist leer"));
@@ -594,7 +717,8 @@ pub async fn apply(st: &crate::api::Shared, w: &Wiki, ed: &Editor, op: Op) -> Re
 /// The folder's guard and, when ElageR took it for this change, its lock.
 struct Hold {
     _guard: Vec<tokio::sync::OwnedMutexGuard<()>>,
-    taken: Option<PathBuf>,
+    /// the lock row ElageR took for this change (released by its id only)
+    taken: Option<folderlocks::FolderLock>,
     user: String,
 }
 
@@ -602,8 +726,11 @@ impl Hold {
     async fn take(st: &AppState, dir: &Path, ed: &Editor) -> Result<Hold> {
         let (db, fa) = (&st.db, &st.files);
         let key = folderlocks::key(fa, dir);
-        // no push, tag or lock change in between
-        let guard = folderlocks::guard(&[key.clone().unwrap_or_else(|| dir.to_path_buf())]).await;
+        // no push, tag or lock change in between: the project folder (the git
+        // push of projectgit guards it) and the lock's folder (WebDAV, the lock API)
+        let mut on = vec![dir.to_path_buf()];
+        on.extend(key.clone());
+        let guard = folderlocks::guard(&on).await;
         let mut hold = Hold { _guard: guard, taken: None, user: ed.actor.user.clone() };
         let Some(key) = key else { return Ok(hold) };
         if !folderlocks::available(&*db.schema().await) {
@@ -630,7 +757,7 @@ impl Hold {
                 let user = ed.writer.clone().unwrap_or_else(|| ed.actor.user.clone());
                 let (l, created) = folderlocks::acquire(db, fa, &key, &user, None).await?;
                 if created {
-                    hold.taken = Some(l.folder);
+                    hold.taken = Some(l);
                     hold.user = user;
                 }
                 Ok(hold)
@@ -639,10 +766,10 @@ impl Hold {
     }
 
     async fn let_go(self, st: &AppState) {
-        if let Some(folder) = &self.taken {
-            // the guard is still held: release without it (clean = false)
-            if let Err(e) = folderlocks::release(&st.db, &st.files, folder, &folderlocks::Releaser::Admin(self.user.clone()), false).await {
-                tracing::error!("Wiki: Sperre von {} nicht aufgehoben: {e:#}", folder.display());
+        if let Some(l) = &self.taken {
+            // only the row taken here, and only while no workstation took it over
+            if let Err(e) = folderlocks::release_taken(&st.db, l, &self.user).await {
+                tracing::error!("Wiki: Sperre von {} nicht aufgehoben: {e:#}", l.folder.display());
             }
         }
     }
@@ -740,8 +867,11 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             let rel = page_rel(&name);
             let old = read_file(dir, &rel, PAGE_MAX * 4).await?;
             check_base(dir, &name, old.as_deref(), base.as_deref()).await?;
+            if old.is_none() {
+                refuse_twin(dir, &rel, None)?;
+            }
             let bytes = markdown.into_bytes();
-            if old.as_deref() == Some(bytes.as_slice()) && tracked(dir, &rel).await? {
+            if old.as_deref() == Some(bytes.as_slice()) && committed_as_is(dir, &rel).await? {
                 return Ok(Saved { base: Some(base_of(&bytes)), page: Some(name), unchanged: true, ..Default::default() });
             }
             let p = make_parents(dir, &rel).await?;
@@ -759,6 +889,9 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
                 }
                 Err(e) => {
                     restore(dir, &rel, old.as_deref()).await;
+                    if old.is_none() {
+                        prune_empty(dir, &rel).await;
+                    }
                     Err(fail(e))
                 }
             }
@@ -769,13 +902,12 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             if old.is_none() {
                 return Err(not_found(format!("Die Seite „{name}“ gibt es nicht")));
             }
-            if base.as_deref().is_some_and(|b| !b.trim().is_empty()) {
-                check_base(dir, &name, old.as_deref(), base.as_deref()).await?;
-            }
-            let pages = w.pages().await?;
-            if pages.iter().any(|p| p != &name && p.to_lowercase() == to.to_lowercase()) || (name != to && safe_path(dir, &rel_to).is_ok_and(|p| p.exists())) {
+            check_base(dir, &name, old.as_deref(), base.as_deref()).await?;
+            if name != to && safe_path(dir, &rel_to).is_ok_and(|p| p.exists()) {
                 return Err(conflict(format!("Die Seite „{to}“ gibt es schon")));
             }
+            // a page or folder differing only in case (the page itself may change its case)
+            refuse_twin(dir, &rel_to, Some(&rel))?;
             if name == to {
                 return Ok(Saved { page: Some(to), base: old.as_deref().map(base_of), unchanged: true, ..Default::default() });
             }
@@ -796,11 +928,13 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             match done {
                 Ok(c) => {
                     tracing::info!("Projekt #{pid}: {msg} von {}", ed.actor.user);
+                    prune_empty(dir, &rel).await;
                     Ok(Saved { page: Some(to), base: old.as_deref().map(base_of), commit: Some(c), ..Default::default() })
                 }
                 Err(e) => {
                     let _ = tokio::fs::rename(&p_to, &p_from).await;
                     let _ = git(dir, &["--literal-pathspecs", "reset", "-q", "--", &rel, &rel_to]).await;
+                    prune_empty(dir, &rel_to).await;
                     Err(fail(e))
                 }
             }
@@ -811,12 +945,11 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             if old.is_none() {
                 return Err(not_found(format!("Die Seite „{name}“ gibt es nicht")));
             }
-            if base.as_deref().is_some_and(|b| !b.trim().is_empty()) {
-                check_base(dir, &name, old.as_deref(), base.as_deref()).await?;
-            }
+            check_base(dir, &name, old.as_deref(), base.as_deref()).await?;
             if !tracked(dir, &rel).await? {
                 // never committed: just the file goes
                 tokio::fs::remove_file(safe_path(dir, &rel)?).await?;
+                prune_empty(dir, &rel).await;
                 return Ok(Saved { page: Some(name), ..Default::default() });
             }
             let msg = format!("Wiki: {name} gelöscht");
@@ -828,6 +961,7 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
             match done {
                 Ok(c) => {
                     tracing::info!("Projekt #{pid}: {msg} von {}", ed.actor.user);
+                    prune_empty(dir, &rel).await;
                     Ok(Saved { page: Some(name), commit: Some(c), ..Default::default() })
                 }
                 Err(e) => {
@@ -837,12 +971,56 @@ async fn run_op(w: &Wiki, ed: &Editor, dir: &Path, op: Op) -> Result<Saved> {
                 }
             }
         }
+        Op::Append { name, text, title, ai } => {
+            let rel = page_rel(&name);
+            let old = read_file(dir, &rel, PAGE_MAX * 4).await?;
+            if old.is_none() {
+                refuse_twin(dir, &rel, None)?;
+            }
+            let section = append_section(&text, title.as_deref(), &ed.actor.user, ai, chrono::Local::now());
+            let content = match &old {
+                Some(b) => {
+                    let s = String::from_utf8_lossy(b);
+                    let s = s.trim_end();
+                    if s.is_empty() { section } else { format!("{s}\n\n{section}") }
+                }
+                None => format!("# {}\n\n{section}", title_of(&name)),
+            };
+            if content.len() > PAGE_MAX {
+                return Err(invalid(format!("Die Seite „{name}“ würde zu groß (höchstens {} KiB) – eine neue Seite nehmen", PAGE_MAX >> 10)));
+            }
+            let bytes = content.into_bytes();
+            let p = make_parents(dir, &rel).await?;
+            write_atomic(&p, &bytes).await?;
+            let msg = format!("Wiki: {name} {}{}", if old.is_some() { "ergänzt" } else { "angelegt" }, if ai { " (KI)" } else { "" });
+            let done = async {
+                must(dir, &["--literal-pathspecs", "add", "-f", "--", &rel]).await?;
+                commit(dir, &ed.actor, pid, &msg, &[&rel]).await
+            }
+            .await;
+            match done {
+                Ok(c) => {
+                    tracing::info!("Projekt #{pid}: {msg} von {}", ed.actor.user);
+                    Ok(Saved { base: Some(base_of(&bytes)), page: Some(name), commit: Some(c), ..Default::default() })
+                }
+                Err(e) => {
+                    restore(dir, &rel, old.as_deref()).await;
+                    if old.is_none() {
+                        prune_empty(dir, &rel).await;
+                    }
+                    Err(fail(e))
+                }
+            }
+        }
         Op::Image { name, bytes } => {
             let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "png"));
-            // a free name: never replaces a picture
+            // the folder itself must not have a twin (wiki/Bilder/)
+            refuse_twin(dir, &format!("{DIR}/{IMAGE_DIR}"), None)?;
+            // a free name, ignoring case: never replaces a picture, no twins
+            let taken = image_names(dir).await?;
             let mut file = name.clone();
             let mut n = 1;
-            while safe_path(dir, &format!("{DIR}/{IMAGE_DIR}/{file}"))?.exists() || tracked(dir, &format!("{DIR}/{IMAGE_DIR}/{file}")).await? {
+            while taken.contains(&file.to_lowercase()) {
                 n += 1;
                 if n > 999 {
                     return Err(conflict(format!("Kein freier Name für „{name}“")));
@@ -991,6 +1169,7 @@ pub mod http {
             .route("/projects/{id}/wiki", get(overview_h))
             .route("/projects/{id}/wiki/page", get(page_h).put(save_h).delete(delete_h))
             .route("/projects/{id}/wiki/rename", post(rename_h))
+            .route("/projects/{id}/wiki/append", post(append_h))
             .route("/projects/{id}/wiki/history", get(history_h))
             .route("/projects/{id}/wiki/preview", post(preview_h))
             .route("/projects/{id}/wiki/images", post(image_h).layer(axum::extract::DefaultBodyLimit::max(IMAGE_MAX + 64 * 1024)))
@@ -1059,6 +1238,20 @@ pub mod http {
         server_tools_allowed(&st, &access, &[crate::auth::Right::Projekte])?;
         let w = Wiki::open(&st, id, None).await?;
         Ok(Json(apply(&st, &w, &editor(&access, a), Op::Rename { name: b.name, to: b.to, base: b.base }).await?))
+    }
+
+    #[derive(Deserialize)]
+    struct AppendB {
+        name: Option<String>,
+        text: String,
+        title: Option<String>,
+    }
+
+    async fn append_h(State(st): State<Shared>, access: Access, User(a): User, P(id): P<i64>, Json(b): Json<AppendB>) -> R<Saved> {
+        server_tools_allowed(&st, &access, &[crate::auth::Right::Projekte])?;
+        let w = Wiki::open(&st, id, None).await?;
+        let op = Op::Append { name: b.name.unwrap_or_else(|| APPEND_PAGE.into()), text: b.text, title: b.title, ai: false };
+        Ok(Json(apply(&st, &w, &editor(&access, a), op).await?))
     }
 
     #[derive(Deserialize)]

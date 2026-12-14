@@ -149,6 +149,8 @@
   }
   $effect(() => { loadList(); if (!lookups.addresses.length) loadLookups().catch(() => {}); });
   $effect(() => { sel; tab = 'bom'; ver = ''; verPath = null; tagged = []; loadDetail(); });
+  // #/projects/<id>?wiki=<page> (links of wiki pages, the AI's ui_navigate): the wiki tab
+  $effect(() => { if (sel && route.query.wiki) tab = 'wiki'; });
   function onQ() { clearTimeout(timer); timer = setTimeout(loadList, 200); }
   const refresh = () => { loadList(); loadDetail(); };
 
@@ -592,7 +594,7 @@
         <Revisions projectId={sel} name={d.projekt.bezeichnung} onchange={refresh} />
 
       {:else if tab === 'wiki'}
-        <ProjectWiki projectId={sel} version={ver} onchange={refresh} />
+        <ProjectWiki projectId={sel} version={ver} page={route.query.wiki ?? ''} onchange={refresh} />
 
       {:else if tab === 'docs'}
         <div class="row">

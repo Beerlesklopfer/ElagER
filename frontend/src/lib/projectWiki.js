@@ -49,13 +49,28 @@ export function picturesRelative(md, id, page) {
 
 /**
  * Pictures of the wiki in server HTML get the read-only key (`?token=`) when the browser
- * works with the API token instead of a login (an <img> sends no header). Only for
- * showing: the editor gets the HTML without it (the key must never land in a page).
+ * works with the API token instead of a login (an <img> sends no header). The editor
+ * gets it too; `withoutReadKey` takes it out of the Markdown again (the key must never
+ * land in a page).
  */
 export function withReadKey(html, key) {
   if (!key) return html ?? '';
   const k = encodeURIComponent(key);
   return (html ?? '').replace(/(<img src="\/api\/projects\/\d+\/wiki\/files\/[^"?]*)(\?[^"]*)?"/g, (_m, path, query) => `${path}${query ? `${query}&amp;` : '?'}token=${k}"`);
+}
+
+/** An address of a wiki picture with the read-only key (an uploaded picture in the editor). */
+export function urlWithReadKey(url, key) {
+  if (!key || !url) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(key)}`;
+}
+
+/** Markdown with the read-only key taken out of the addresses of wiki pictures. */
+export function withoutReadKey(md) {
+  return (md ?? '').replace(/(\/api\/projects\/\d+\/wiki\/files\/[^\s)?#"]*)\?([^\s)#"]*)/g, (_m, path, q) => {
+    const rest = q.split(/&(?:amp;)?/).filter((p) => p && !p.startsWith('token=')).join('&');
+    return rest ? `${path}?${rest}` : path;
+  });
 }
 
 /** The page a link of a rendered page leads to, or null (not a link into the wiki). */

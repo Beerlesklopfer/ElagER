@@ -33,7 +33,8 @@
     return render ? render(md ?? '') : api.post('/knowledge/preview', { markdown: md ?? '' });
   }
   /** Markdown of the editor's HTML (with the caller's finishing step). */
-  const h2m = (html) => (toMarkdown ? toMarkdown(htmlToMarkdown(html)) : htmlToMarkdown(html));
+  // toMarkdown given (project wiki): relative picture paths stay pictures
+  const h2m = (html) => (toMarkdown ? toMarkdown(htmlToMarkdown(html, { relativeImages: true })) : htmlToMarkdown(html));
   /** HTML of one wiki link, resolved by the server (red if the page does not exist). */
   async function wikiLink(target, label) {
     const { html } = await preview(label ? `[[${target}|${label}]]` : `[[${target}]]`);

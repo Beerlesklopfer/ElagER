@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pageDir, relativeTo, picturesRelative, linkedPage, pageTitle, keepDraft, takeDraft, withReadKey } from './projectWiki.js';
+import { pageDir, relativeTo, picturesRelative, linkedPage, pageTitle, keepDraft, takeDraft, withReadKey, withoutReadKey, urlWithReadKey } from './projectWiki.js';
 
 test('folders and relative paths', () => {
   assert.equal(pageDir('index'), '');
@@ -46,4 +46,14 @@ test('read key only on wiki pictures', () => {
   const h = '<img src="/api/projects/7/wiki/files/bilder/a.png" alt="a"><img src="/api/projects/7/wiki/files/b.png?version=3" alt=""><img src="/api/photos/5">';
   assert.equal(withReadKey(h, ''), h);
   assert.equal(withReadKey(h, 'k&1'), '<img src="/api/projects/7/wiki/files/bilder/a.png?token=k%261" alt="a"><img src="/api/projects/7/wiki/files/b.png?version=3&amp;token=k%261" alt=""><img src="/api/photos/5">');
+});
+
+test('the read-only key never lands in the Markdown', () => {
+  assert.equal(urlWithReadKey('/api/projects/7/wiki/files/bilder/a.png', 'k y'), '/api/projects/7/wiki/files/bilder/a.png?token=k%20y');
+  assert.equal(urlWithReadKey('/x?version=3', 'k'), '/x?version=3&token=k');
+  assert.equal(urlWithReadKey('/x', ''), '/x');
+  const md = '![a](/api/projects/7/wiki/files/bilder/a.png?token=geheim) ![b](/api/projects/7/wiki/files/bilder/b.png?version=3&token=geheim "T") [l](https://x/?token=bleibt)';
+  assert.equal(withoutReadKey(md), '![a](/api/projects/7/wiki/files/bilder/a.png) ![b](/api/projects/7/wiki/files/bilder/b.png?version=3 "T") [l](https://x/?token=bleibt)');
+  // then relative to the page as usual
+  assert.equal(picturesRelative(withoutReadKey('![a](/api/projects/7/wiki/files/bilder/a.png?token=k)'), 7, 'index'), '![a](bilder/a.png)');
 });
