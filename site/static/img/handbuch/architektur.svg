@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 600" width="920" height="600" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="14">
+  <title id="t">Aufbau von ElageR im Serverbetrieb</title>
+  <desc id="d">Auf dem Arbeitsplatz laufen Browser, elager-cli (Daemon) und KiCad; ein KI-Client spricht über MCP. Alle gehen über nginx (HTTPS) zum Server elager auf 127.0.0.1:8484. elager liest und schreibt die EleLa-Datenbank mit den eigenen elager-Tabellen, hält Bibliothek, Projektordner und Firmware als Git-Repositories und benutzt kicad-cli für die 3D-Ansicht. EleLa kann parallel auf dieselbe Datenbank zugreifen.</desc>
+  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <defs>
+    <marker id="pfeil" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+    <marker id="pfeil-blau" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0000ff"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="600" fill="#fcfff4"/>
+
+  <!-- workstation -->
+  <rect x="16" y="40" width="290" height="380" fill="none" stroke="#c9d3b8" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="28" y="30" font-weight="bold" fill="#e00000" font-size="16">Arbeitsplatz (Linux, Windows, macOS)</text>
+
+  <rect x="36" y="62" width="250" height="62" fill="#fff" stroke="#000"/>
+  <text x="50" y="86" font-weight="bold">Browser</text>
+  <text x="50" y="106">Oberfläche von ElageR</text>
+
+  <rect x="36" y="176" width="250" height="92" fill="#fff" stroke="#000"/>
+  <text x="50" y="200" font-weight="bold">elager-cli (Daemon)</text>
+  <text x="50" y="220">Sitzung, Bibliotheks-Klon,</text>
+  <text x="50" y="238">Projektkopien, Sperre erneuern</text>
+  <text x="50" y="256" fill="#333" font-size="12">keine Datenbank</text>
+
+  <rect x="36" y="330" width="250" height="62" fill="#fff" stroke="#000"/>
+  <text x="50" y="354" font-weight="bold">KiCad (lokal)</text>
+  <text x="50" y="374">ELAGER_LIB = Bibliotheks-Klon</text>
+
+  <!-- browser -> daemon: link -->
+  <line x1="120" y1="124" x2="120" y2="172" stroke="#0000ff" stroke-width="2" marker-end="url(#pfeil-blau)"/>
+  <text x="128" y="150" fill="#0000ff" font-size="13">elager://-Link</text>
+  <!-- daemon -> kicad -->
+  <line x1="120" y1="268" x2="120" y2="326" stroke="#0000ff" stroke-width="2" marker-end="url(#pfeil-blau)"/>
+  <text x="128" y="302" fill="#0000ff" font-size="13">startet, wartet auf Ende</text>
+
+  <!-- AI client -->
+  <rect x="36" y="470" width="250" height="62" fill="#fff" stroke="#000"/>
+  <text x="50" y="494" font-weight="bold">KI-Client</text>
+  <text x="50" y="514">z. B. Claude Code (MCP)</text>
+
+  <!-- nginx -->
+  <rect x="356" y="196" width="120" height="120" fill="#fff" stroke="#000"/>
+  <text x="416" y="244" text-anchor="middle" font-weight="bold">nginx</text>
+  <text x="416" y="264" text-anchor="middle">HTTPS</text>
+  <text x="416" y="284" text-anchor="middle" font-size="12" fill="#333">eigener Hostname</text>
+
+  <!-- arrows to nginx -->
+  <path d="M286,93 L330,93 L330,220 L352,220" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+  <text x="292" y="86" font-size="12">Anmeldung (Cookie)</text>
+  <line x1="286" y1="240" x2="352" y2="252" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+  <text x="292" y="232" font-size="12">Sitzung</text>
+  <path d="M286,501 L330,501 L330,296 L352,296" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+  <text x="292" y="494" font-size="12">Token</text>
+
+  <!-- server group -->
+  <rect x="504" y="40" width="400" height="392" fill="none" stroke="#c9d3b8" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="516" y="30" font-weight="bold" fill="#e00000" font-size="16">Server</text>
+
+  <rect x="524" y="62" width="360" height="148" fill="#fff" stroke="#e00000" stroke-width="2"/>
+  <text x="538" y="88" font-weight="bold" font-size="16">elager</text>
+  <text x="600" y="88" fill="#333" font-size="12">System-Dienst, 127.0.0.1:8484</text>
+  <g font-family="'Courier New', Courier, monospace" font-size="13">
+    <text x="538" y="114">/</text>
+    <text x="538" y="134">/api, /mcp</text>
+    <text x="538" y="154">/dav</text>
+    <text x="538" y="174">/git</text>
+  </g>
+  <text x="630" y="114">Web-Oberfläche</text>
+  <text x="630" y="134">REST, KI-Schnittstelle</text>
+  <text x="630" y="154">WebDAV (Projektordner)</text>
+  <text x="630" y="174">Bibliothek, Projekte, Firmware</text>
+  <text x="538" y="196" fill="#333" font-size="12">Rechte je Rolle, Sperren, Freigaben, Papierkorb</text>
+
+  <line x1="476" y1="256" x2="520" y2="150" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+
+  <rect x="524" y="244" width="200" height="168" fill="#fff" stroke="#000"/>
+  <text x="538" y="268" font-weight="bold">Git in /var/lib/elager</text>
+  <text x="538" y="292" font-size="13">library.git + library/</text>
+  <text x="538" y="312" font-size="13">projects/&lt;Ordner&gt;/.git</text>
+  <text x="552" y="330" font-size="12" fill="#333">Tags v&lt;Version&gt;-&lt;Rev&gt;</text>
+  <text x="538" y="350" font-size="13">firmware/&lt;ID&gt;.git</text>
+  <text x="552" y="368" font-size="12" fill="#333">Tags fw-x.y.z</text>
+  <text x="538" y="390" font-size="13">releases/ (Dateien)</text>
+
+  <rect x="744" y="244" width="140" height="62" fill="#fff" stroke="#000"/>
+  <text x="758" y="268" font-weight="bold">kicad-cli</text>
+  <text x="758" y="288" font-size="13">3D-Export</text>
+
+  <line x1="624" y1="210" x2="624" y2="240" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+  <line x1="814" y1="210" x2="814" y2="240" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+
+  <!-- database -->
+  <path d="M584,470 a120,16 0 0 1 240,0 v84 a120,16 0 0 1 -240,0 z" fill="#fff" stroke="#000"/>
+  <path d="M584,470 a120,16 0 0 0 240,0" fill="none" stroke="#000"/>
+  <text x="704" y="508" text-anchor="middle" font-weight="bold">Datenbank</text>
+  <text x="704" y="528" text-anchor="middle" font-size="13">EleLa-Tabellen + elager_*</text>
+  <text x="704" y="546" text-anchor="middle" font-size="12" fill="#333">SQLite, PostgreSQL, MySQL/MariaDB</text>
+
+  <path d="M884,136 L900,136 L900,486 L828,486" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#pfeil)"/>
+  <text x="864" y="478" font-size="12" text-anchor="middle">liest, schreibt</text>
+
+  <!-- EleLa -->
+  <rect x="356" y="500" width="160" height="56" fill="#fff" stroke="#000" stroke-dasharray="4 3"/>
+  <text x="370" y="524" font-weight="bold">EleLa</text>
+  <text x="370" y="544" font-size="13">kann parallel laufen</text>
+  <line x1="516" y1="528" x2="580" y2="514" stroke="#000" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#pfeil)"/>
+</svg>

@@ -1,0 +1,264 @@
+---
+title: "Installation und Einrichtung"
+linkTitle: "Installation und Einrichtung"
+weight: 20
+kurz: "Server mit Paket, Konfiguration und nginx, Benutzer und Token, erster Start auf einer EleLa-Datenbank, elager-cli auf den Arbeitsplätzen."
+description: "ElageR-Server installieren und einrichten: Pakete, elager.ini, nginx, Benutzer, Token, EleLa-Datenbank; elager-cli auf Linux, Windows und macOS."
+---
+
+Dieses Kapitel richtet einen zentralen ElageR-Server hinter nginx ein und danach die Arbeitsplätze. Wer ElageR nur auf dem eigenen Rechner benutzt, braucht nur den Abschnitt [Einzelplatz](#einzelplatz).
+
+> **Nie zuerst auf der Produktivdatenbank ausprobieren.** Erst eine Kopie der Datenbank nehmen, ElageR damit kennenlernen und dann umstellen.
+
+## Einzelplatz
+
+Unter Windows das Installationsprogramm `elager-<version>-windows-x86_64-setup.exe` benutzen, unter Linux das Archiv oder das Paket `elager`. Die Schritte stehen auf der Startseite unter [Installation]({{< relref "/_index.md#installation" >}}).
+
+```sh
+elager                          # neben der EleLa.ini: im Hintergrund, Oberfläche auf http://127.0.0.1:8484
+elager -f                       # im Vordergrund, Strg+C beendet
+elager --ini /pfad/EleLa.ini    # EleLa.ini an anderer Stelle
+elager --db sqlite:///pfad/EleLa.sq3
+elager new-db Lager.sq3         # neue, leere EleLa-kompatible Datenbank
+elager status                   # laufende Instanzen
+```
+
+ElageR sucht die `EleLa.ini` neben dem Programm, dann im Arbeitsordner. Liegt sie woanders, steht der Pfad in der eigenen Einstellungsdatei `ElageR.ini` unter `[EleLa] Ini=`. Diese Datei liegt unter Linux in `~/.config/elager/ElageR.ini`, unter macOS in `~/Library/Application Support/ElageR/ElageR.ini` und unter Windows in `%APPDATA%\ElageR\ElageR.ini`.
+
+## Server: Paket installieren
+
+Die Paketquellen für Debian/Ubuntu (apt) und Fedora/RHEL (dnf) stehen auf der Startseite: [apt]({{< relref "/_index.md#debian-und-ubuntu-apt" >}}), [dnf]({{< relref "/_index.md#fedora-und-rhel-dnf" >}}). Auf dem Server das Paket `elager` installieren:
+
+```sh
+sudo apt install elager        # oder: sudo dnf install elager
+```
+
+Das Paket schaltet nichts ein. Es bringt mit:
+
+| Datei | Zweck |
+|---|---|
+| `/usr/bin/elager` | das Programm |
+| `/usr/lib/systemd/system/elager-server.service` | System-Dienst unter dem Benutzer `elager`, startet `elager serve --behind-proxy --config /etc/elager/elager.ini` auf 127.0.0.1:8484 |
+| `/usr/lib/sysusers.d/elager.conf` | legt den Systembenutzer `elager` mit Heimatordner `/var/lib/elager` an |
+| `/etc/nginx/sites-available/elager.conf` | nginx-Site mit HTTPS, WebSocket, WebDAV und Git |
+| `/usr/share/doc/elager/examples/elager-server.ini` | Vorlage für `/etc/elager/elager.ini` |
+| `/usr/share/doc/elager/examples/sudoers-elager` | sudo-Rechte für eine Gruppe `elager-admin` |
+| `/usr/sbin/elager-install-deb` | installiert nur signierte ElageR-Pakete |
+| `man elager`, `man elager.ini` | Handbuchseiten |
+
+Ein Paket-Update startet einen laufenden Dienst neu.
+
+## Konfiguration
+
+Der Dienst liest zwei Dateien in `/etc/elager`:
+
+- `elager.ini` – die Einstellungen von ElageR (Vorlage: `elager-server.ini`).
+- `elela.ini` – die Datenbankverbindung im Format der `EleLa.ini`, Abschnitt `[DB]`.
+
+Beide gehören `root:elager` mit Modus 0640: Der Dienst liest sie, ändern kann er sie nicht. Bearbeitet wird mit `sudoedit`, danach den Dienst neu starten.
+
+```sh
+sudo install -m 0640 -o root -g elager /usr/share/doc/elager/examples/elager-server.ini /etc/elager/elager.ini
+sudo install -m 0640 -o root -g elager /dev/null /etc/elager/elela.ini
+sudoedit /etc/elager/elela.ini      # [DB] Protocol, HostName, Port, Database, User, Password
+sudoedit /etc/elager/elager.ini     # Token setzen, Ordner prüfen
+```
+
+Eine `elela.ini` für PostgreSQL sieht so aus:
+
+```ini
+[DB]
+Protocol=postgresql
+HostName=db.example.org
+Port=5432
+Database=EleLa
+User=elager
+Password=…
+```
+
+`Protocol` wählt die Datenbank: Werte, die mit `sqlite` beginnen, wählen SQLite, mit `postgres` PostgreSQL, mit `mysql` oder `mariadb` MySQL/MariaDB. Bei SQLite ist `Database` der Pfad der Datei.
+
+### Die wichtigsten Schlüssel der `elager.ini`
+
+Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüssel `man elager.ini`.
+
+| Abschnitt | Schlüssel | Bedeutung |
+|---|---|---|
+| `[EleLa]` | `Ini` | Pfad der `EleLa.ini` mit der Datenbankverbindung; relativ zur `elager.ini` (Vorlage: `elela.ini`) |
+| `[Server]` | `Bind` | Adresse und Port, Standard `127.0.0.1:8484`; hinter nginx so lassen |
+| | `Proxy` | `1`: ElageR läuft hinter einem Reverse-Proxy (wie `--behind-proxy`) |
+| | `Token` | Zugangsschlüssel für KI-Clients und Skripte, z. B. `openssl rand -hex 24` |
+| | `User` | Benutzername für Buchungen ohne Anmeldung (Standard: OS-Benutzer) |
+| | `AiUser` | Benutzername für Änderungen über die KI (Standard `KI-Agent`) |
+| | `AiReadonly` | `1`: die KI darf nur lesen |
+| | `Readonly` | `1`: Datenbank nur lesen |
+| | `CliSitzung` | Dauer einer `elager-cli`-Sitzung in Stunden (1–168, Standard 10) |
+| | `TlsCert`, `TlsKey` | HTTPS ohne nginx (PEM); hinter nginx nicht nötig |
+| `[Dateien]` | `DocRoot` | Ordner, deren Dateien ElageR ausliefern darf (mit `;` getrennt); ohne Eintrag liefert ElageR keine Datei aus |
+| | `Handbuch` | Ordner, für den EleLas `($H)` steht (Datenblatt-Pfade aus EleLa) |
+| | `ProjektRoot` | Ablage der Projektordner; jeder Ordner direkt darunter wird ein Git-Repository |
+| | `DavSchreibbar` | Ordner, in die WebDAV schreiben darf; ohne Eintrag ist WebDAV nur lesbar |
+| | `Library` | Ordner der eigenen KiCad-Bibliotheken; ElageR macht daraus ein Git-Repository |
+| | `PathMap` | alte EleLa-Pfade übersetzen, z. B. `\\server\EleLa\Projekte=/var/lib/elager/projects` |
+| `[KI <Name>]` | `Url`, `ApiKey`, `Modell`, `CA` | ein KI-Server für den KI-Chat (OpenAI-kompatibel) |
+| `[KI]` | `Standard`, `Suche` | Standard-KI-Server; Adresse einer SearXNG-Suchmaschine |
+
+Kommandozeile und Umgebungsvariablen (`ELAGER_*`) haben Vorrang vor der Datei. Die Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]` und `[LCSC]` nehmen Zugangsdaten der Distributoren auf; diese Version von ElageR nutzt sie noch nicht.
+
+**Im Browser ändern.** Die Seite „Einstellungen“ zeigt beide Dateien. Mit Modus 0640 sind sie dort gesperrt. Wer KI-Server und Websuche im Browser pflegen will, gibt nur der `elager.ini` Schreibrecht für die Gruppe (`sudo chmod 0660 /etc/elager/elager.ini`). Auch dann bleiben `[Server]`, `[Dateien]` und `[EleLa]` hinter nginx `sudoedit` vorbehalten. Den Ordner `/etc/elager` nicht freigeben: Dort liegt auch der Schlüssel, mit dem `elager-install-deb` Pakete prüft.
+
+**Ohne Neustart.** `elager-cli server reload` (Recht `einstellungen`) liest die Datei neu. Sofort wirkt derzeit nur `[Server] CliSitzung`; `[KI …]` und die Shop-Zugänge liest der Server ohnehin bei jeder Anfrage. Der Befehl nennt alle Schlüssel, die erst nach einem Neustart gelten.
+
+### Ordner auf dem Server
+
+Der Dienst legt seine Ordner in `/var/lib/elager` an. Die Namen entsprechen den Ordnern einer alten EleLa-Freigabe:
+
+| Ordner | EleLa | Inhalt |
+|---|---|---|
+| `datasheets` | Bauteile | Datenblätter aus EleLa (`($H)`) |
+| `pictures` | Bilder | Bilder |
+| `docs` | Doku | Dokumente |
+| `devices` | Geräte | Geräteunterlagen |
+| `manuals` | Handbuch | Handbücher |
+| `library` | Library | Arbeitskopie der eigenen KiCad-Bibliotheken |
+| `projects` | Projekte | Projektordner, je einer ein Git-Repository |
+| `templates` | Vorlagen | Vorlagen |
+
+Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt) und `releases/` (Dateien an Freigaben). Mehr dazu in [Kapitel 4]({{< relref "kicad.md#was-wo-liegt" >}}).
+
+Dateien einer alten EleLa-Freigabe kopiert man so hinein und übergibt sie dem Dienst:
+
+```sh
+sudo rsync -a /pfad/zur/freigabe/Bauteile/ /var/lib/elager/datasheets/
+sudo chown -R elager:elager /var/lib/elager
+```
+
+`PathMap` übersetzt die Pfade, die EleLa in der Datenbank gespeichert hat (etwa `\\server\…` oder `H:\…`), in diese Ordner.
+
+## Datenbank und Erweiterung
+
+Vor dem ersten Start gegen eine echte EleLa-Datenbank:
+
+1. **Sicherung der Datenbank anlegen.** ElageR schreibt dieselben Tabellen wie EleLa.
+2. **Verbindung prüfen:**
+   ```sh
+   sudo -u elager elager --config /etc/elager/elager.ini db info
+   ```
+   zeigt Verbindung, EleLa-Version und den Stand der ElageR-Erweiterung.
+3. **Erweiterung einrichten** (einmal, bei gestopptem Dienst):
+   ```sh
+   sudo systemctl stop elager-server.service
+   sudo -u elager elager --config /etc/elager/elager.ini db install
+   ```
+   Das legt die `elager_*`-Tabellen an und die Trigger, die `AendDatum`/`IDGUID`/`IDGUIDT` stempeln und das Änderungsprotokoll mit Benutzer schreiben – auch wenn EleLa oder ein anderes Programm ändert. Die EleLa-Tabellen selbst werden nicht verändert. `elager db ddl` zeigt vorher, was ausgeführt wird.
+
+Ohne Erweiterung arbeitet ElageR nur mit den EleLa-Tabellen: Benutzer und Anmeldung, Ordnersperren, Datenblätter in der Datenbank, Etikettendruck, Firmware-Freigaben und Papierkorb fehlen dann.
+
+Spätere Versionen heben eine eingerichtete Erweiterung beim Start selbst an. Starten mehrere ElageR gleichzeitig, wartet jeder, bis der erste fertig ist (höchstens `ELAGER_UPGRADE_WAIT` Sekunden, Standard 120). `elager db uninstall` entfernt Trigger und Tabellen wieder; mit `--purge` auch das Änderungsprotokoll.
+
+## Benutzer und Token
+
+Vor dem Freischalten im Netz den ersten Administrator anlegen. Das Kennwort fragt der Befehl ohne Echo ab, es wird nie als Argument übergeben:
+
+```sh
+sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin
+sudo -u elager elager --config /etc/elager/elager.ini user list
+```
+
+Der erste Benutzer wird `admin`, weitere bekommen ohne `--role` die Rolle `lesen`. Weitere Befehle: `user passwd <name>`, `user disable <name>`, `user enable <name>`. Läuft der Dienst schon, führt er den Befehl selbst aus. Benutzer und Rollen lassen sich auch in der Oberfläche verwalten (Einstellungen → Benutzer, Recht `benutzer`).
+
+Kennwörter liegen nur als argon2id-Hash in der Datenbank. Nach mehreren Fehlversuchen bremst ElageR weitere Versuche je Name und Adresse aus.
+
+Den **Token** in `[Server] Token` setzen. Er ist für KI-Clients, Skripte und die VS-Code-Erweiterung gedacht, nicht für Menschen im Browser.
+
+## nginx
+
+```sh
+sudoedit /etc/nginx/sites-available/elager.conf      # server_name und Zertifikat
+sudo ln -s /etc/nginx/sites-available/elager.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx.service
+sudo systemctl enable --now elager-server.service
+journalctl -u elager-server                          # Log des Dienstes
+```
+
+Die mitgelieferte Site enthält alles, was ElageR braucht. Wer eine eigene Site schreibt, übernimmt diese Punkte:
+
+- **Eigener Hostname, kein Unterpfad.** ElageR prüft, dass die `Origin` des Browsers zum weitergereichten Host passt. Also `https://elager.example.org/`, nicht `https://www.example.org/elager/`, und ohne ausdrücklichen Port aufrufen.
+- `proxy_set_header Host $http_host;` und `X-Forwarded-Proto $scheme;` in jedem Block. Ohne `X-Forwarded-Proto: https` gilt die Verbindung als unverschlüsselt: Dann setzt der Browser das Anmelde-Cookie nicht, und WebDAV und Git lehnen Benutzername und Kennwort ab.
+- **WebSocket** für die Oberfläche (`/api/ui/ws`) und für MCP (`/mcp/ws`), dazu `proxy_buffering off` und eine Zeitgrenze von 660 s für Fragen an den KI-Chat.
+- `location /dav` mit allen WebDAV-Methoden (kein `limit_except`), `client_max_body_size 260m` und `proxy_request_buffering off`.
+- `location /git/` mit `client_max_body_size 520m` und `proxy_request_buffering off`. Diesen Block brauchen Bibliothek, Projekte und Firmware; ohne ihn scheitern `git push` und „In KiCad öffnen“ über `elager-cli`.
+- Der Block für `/api/projects/<ID>/folder-zip` erlaubt Projekt-ZIPs bis 256 MiB, der Rest bis 80 MB.
+- Das Zugriffslog ohne Query-Strings: Bild- und Dateilinks tragen einen Lese-Schlüssel als `?token=`.
+
+## Erster Start
+
+Nach `systemctl enable --now elager-server.service` und dem Neuladen von nginx unter `https://elager.example.org/` anmelden. Was zu prüfen ist:
+
+- Die Übersicht zeigt Lagerwert und letzte Buchungen aus der EleLa-Datenbank.
+- Unter Einstellungen → Allgemein stehen die Pfade so, wie sie in der `elager.ini` stehen.
+- `elager-cli server status` (von einem Arbeitsplatz aus, Recht `einstellungen`) zeigt Version, Datenbank, Sitzungen und den Git-Stand.
+
+Das Log nennt beim Start alles, was ausgeschaltet bleibt, etwa eine Bibliothek, deren Ordner sich mit anderen Ordnern überschneidet, oder ein fehlendes `git`.
+
+**Nur ein ElageR je Datenbank.** Laufen auf den Arbeitsplätzen noch lokale ElageR-Instanzen gegen dieselbe Datenbank, diese beenden. Seit der Aufteilung in die Pakete `elager` und `elager-cli` bringt kein Paket mehr einen Benutzerdienst für eine lokale Oberfläche mit; wer früher einen eingerichtet hat, schaltet ihn mit `systemctl --user mask --now elager` ab.
+
+**USB-Etikettendrucker am Server** gehen mit dem abgeschotteten Dienst nicht, Netzwerkdrucker und CUPS-Warteschlangen schon. Für USB per `systemctl edit elager-server` `PrivateDevices=no`, `DeviceAllow=char-usb_device rw` und `SupplementaryGroups=lp` setzen.
+
+**sudo für Administratoren ohne Root.** Die Vorlage `sudoers-elager` erlaubt einer Gruppe `elager-admin` genau das Nötige: Dienst starten und stoppen, nginx prüfen und neu laden, signierte Pakete installieren, die beiden ini-Dateien mit `sudoedit` bearbeiten.
+
+```sh
+sudo groupadd --system elager-admin && sudo usermod -aG elager-admin <benutzer>
+sudo install -m 0440 -o root -g root /usr/share/doc/elager/examples/sudoers-elager /etc/sudoers.d/elager
+sudo visudo -cf /etc/sudoers.d/elager
+```
+
+## Arbeitsplätze: elager-cli
+
+Auf jedem Rechner, auf dem jemand KiCad-Projekte vom Server bearbeitet, wird `elager-cli` installiert. Das Paket `elager` braucht ein Arbeitsplatz nicht.
+
+### Linux
+
+```sh
+sudo apt install elager-cli        # oder: sudo dnf install elager-cli
+```
+
+Das Paket bringt `/usr/bin/elager-cli`, die Benutzer-Unit `elager-cli.service` (bei der Erstinstallation für alle Benutzer eingeschaltet, startet mit der nächsten Anmeldung) und den Link-Helfer `elager-cli-url.desktop` für `elager://`-Links. Empfohlen sind `libsecret-tools` (Schlüsselbund), `libnotify-bin` (Benachrichtigungen) sowie `gvfs-fuse` und `gvfs-backends` (nur für den älteren WebDAV-Weg). Außerdem braucht `elager-cli` das `git` des Systems.
+
+### Windows
+
+`elager-cli-<version>-windows-x86_64-setup.exe` aus dem [Release](https://github.com/Beerlesklopfer/ElageR/releases/latest) starten. Es installiert ohne Administratorrechte für den angemeldeten Benutzer nach `%LOCALAPPDATA%\Programs\elager-cli`, nimmt den Ordner in den `PATH` auf, trägt die `elager://`-Links ein, auf Wunsch den Autostart des Daemons, und startet ihn. Das Programm ist noch nicht signiert; SmartScreen fragt deshalb nach (siehe [Fehlerbehebung]({{< relref "fehlerbehebung.md#windows-warnt-vor-dem-installationsprogramm" >}})). `git` für Windows muss installiert sein.
+
+Die Deinstallation entfernt Programm, Link-Eintrag und Autostart. Es **bleiben** die Daten in `%LOCALAPPDATA%\elager-cli\` (Bibliothek und Projektkopien, die vielleicht noch nicht hochgeladen sind), die Einstellungen in `%APPDATA%\elager-cli\` und die Sitzung in der Anmeldeinformationsverwaltung. Vorher `elager-cli logout` aufrufen.
+
+### macOS
+
+Das Release enthält `elager-cli-<version>-macos-arm64.tar.gz` (und `.zip`) mit dem App-Bündel `ElageR-Link.app`. Es ist nicht notarisiert, nur ad hoc signiert.
+
+```sh
+# nach dem Entpacken
+mkdir -p ~/Applications && mv ElageR-Link.app ~/Applications/
+xattr -dr com.apple.quarantine ~/Applications/ElageR-Link.app
+~/Applications/ElageR-Link.app/Contents/MacOS/elager-cli register-url
+~/Applications/ElageR-Link.app/Contents/MacOS/elager-cli autostart on
+# für das Terminal (oder in einen anderen Ordner im eigenen PATH)
+ln -s ~/Applications/ElageR-Link.app/Contents/MacOS/elager-cli /usr/local/bin/elager-cli
+```
+
+`register-url` meldet das Bündel als Öffner von `elager://` an, `autostart on` richtet den Daemon als LaunchAgent ein.
+
+### Anmelden und KiCad einrichten
+
+Auf jedem System gleich:
+
+```sh
+elager-cli login --server https://elager.example.org --user lea
+elager-cli status                  # Server, Benutzer, gültig bis, Daemon
+elager-cli library status          # Bibliothek: geklont? Stand?
+elager-cli library setup           # zeigt, was in KiCad eingetragen würde
+elager-cli library setup --apply   # … und trägt es ein (KiCad vorher schließen)
+```
+
+`login` merkt sich Server und Benutzer; beim nächsten Mal genügt `elager-cli login`. KiCad muss einmal gestartet worden sein, bevor `library setup` seine Einstellungen findet. Was `library setup` genau tut, steht in [Kapitel 4]({{< relref "kicad.md#kicad-auf-die-bibliothek-einrichten" >}}).
+
+Eine eigene Zertifizierungsstelle (etwa im Intranet) kommt aus dem System oder aus `[Server] CA` in `~/.config/elager-cli/elager-cli.ini`; sie gilt auch für die Git-Aufrufe.

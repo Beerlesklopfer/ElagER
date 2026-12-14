@@ -1,0 +1,108 @@
+---
+title: "KI-Schnittstelle (MCP)"
+linkTitle: "KI-Schnittstelle (MCP)"
+weight: 70
+kurz: "Claude Code und andere MCP-Clients anbinden, die 117 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
+---
+
+ElageR spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
+
+{{< bild src="img/screens/ki-mcp.png" alt="Einstellungen, Reiter KI, Teil KI-Schnittstelle (MCP), mit den fertigen Befehlen zum Einrichten von Claude Code" text="Einstellungen → KI → „KI-Schnittstelle (MCP)“ zeigt die fertigen Befehle für den eigenen Server." >}}
+
+## Anbinden
+
+Die Seite **Einstellungen → KI → „KI-Schnittstelle (MCP)“** zeigt die passenden Befehle für den eigenen Server zum Kopieren. Dort lässt sich auch wählen, wo Claude Code den Server einträgt: nur für den Ordner (`--scope local`), für den Benutzer (`user`) oder für das Projekt in `.mcp.json` (`project`, dann steht dort `${ELAGER_TOKEN}` statt des Tokens).
+
+**Über das Netz (Streamable HTTP)** – der übliche Weg zu einem Server:
+
+```sh
+claude mcp add --transport http --scope user elager https://elager.example.org/mcp \
+  --header "Authorization: Bearer <TOKEN>"
+```
+
+`/mcp` nimmt nur den Token aus `[Server] Token` an, nie ein Anmelde-Cookie. Andere MCP-Clients tragen dieselbe Adresse und denselben Kopf ein, etwa in einer `.mcp.json`:
+
+```json
+{ "mcpServers": { "elager": {
+    "type": "http",
+    "url": "https://elager.example.org/mcp",
+    "headers": { "Authorization": "Bearer ${ELAGER_TOKEN}" } } } }
+```
+
+**WebSocket:** `wss://elager.example.org/mcp/ws`, eine JSON-RPC-Nachricht je Textrahmen, der Token als `Authorization: Bearer` der Upgrade-Anfrage.
+
+**Lokal (stdio)** auf dem Rechner, auf dem auch die Datenbank erreichbar ist, etwa ein Einzelplatz:
+
+```sh
+claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.ini
+```
+
+`elager --mcp` öffnet die Datenbank nicht selbst. Es reicht stdin/stdout an die laufende ElageR-Instanz dieser Datenbank weiter und startet sie bei Bedarf im Hintergrund. Für Claude Desktop:
+
+```json
+{ "mcpServers": { "elager": { "command": "/usr/bin/elager", "args": ["--mcp", "--ini", "/pfad/EleLa.ini"] } } }
+```
+
+## Werkzeuge nach Bereichen
+
+ElageR bietet 117 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+
+| Bereich | Werkzeuge |
+|---|---|
+| Überblick, Suche | `overview`, `search`, `codes`, `version`, `recent_movements`, `stock_value`, `below_minimum`, `audit_trail` |
+| Bauteile, Varianten | `list_types`, `list_parts`, `get_part`, **`create_part`**, **`update_part`**, **`delete_part`** !, **`merge_parts`** !, **`create_variant`**, **`update_variant`**, **`delete_variant`** !, **`move_variant`**, **`link_cad_file`**, **`unlink_cad_file`** ! |
+| Gehäuse | `list_packages`, `list_package_families`, **`create_package`**, **`update_package`**, **`set_package_family`**, **`rename_package_family`** ! |
+| Lager | `list_boxes`, `box_contents`, `list_box_kinds`, **`set_box_grid`**, **`set_compartment_name`**, **`book_stock`**, **`set_stock_count`**, **`transfer_stock`**, **`create_storage_place`**, **`update_storage_place`**, **`delete_storage_place`** ! |
+| Adressen, Bestellungen | `list_addresses`, **`create_address`**, **`update_address`**, **`add_supplier_offer`**, **`update_supplier_offer`**, **`delete_supplier_offer`** !, `list_orders`, **`create_order`**, **`update_order`**, **`set_order_status`**, **`receive_order`** |
+| Datenblätter, Bilder, Web | `list_datasheets`, `read_datasheet`, **`add_datasheet`**, `web_search`, `list_photos`, **`add_photo`**, **`set_photo`**, **`delete_photo`** ! |
+| Etiketten, Drucker | `list_printers`, `list_label_media`, `list_labels`, **`printer_status`**, **`print_label`**, **`print_box_label`**, **`print_kanban`**, **`set_label`**, **`create_printer`**, **`update_printer`**, **`delete_printer`** !, **`create_label_medium`**, **`update_label_medium`**, **`delete_label_medium`** !, **`import_label_media`** |
+| Projekte | `list_projects`, `get_project`, `project_files`, `read_file`, `project_summary`, `project_availability`, **`create_project`**, **`move_project`**, **`delete_project`** !, **`restore_project`**, **`import_bom`** !, **`assign_positions`**, **`produce_project`** !, **`order_missing`**, **`upload_project_zip`**, **`set_project_photo`**, **`release_project_lock`** |
+| Revisionen, Firmware | `project_revisions`, **`release_project_revision`**, **`start_new_revision`**, **`init_project_repo`**, `firmware_releases`, **`init_firmware_repo`**, **`release_firmware`**, `release_files`, **`add_release_file`** |
+| Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
+| Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests`, `camera_snapshot`, `camera_read_code`, `camera_hold` |
+
+Einige Hinweise zu einzelnen Werkzeugen:
+
+- `search` findet Bauteile, Varianten (Artikelnummer, SMD-Aufdruck, EAN), Bestellnummern, Kisten, Projekte, Adressen, Gehäuse und Wissen. Der übliche Weg ist `search` → `get_part` → `book_stock` oder `create_order`.
+- Mengen in `book_stock` sind Stück (negativ = Entnahme), Mengen in Bestellungen Verpackungseinheiten.
+- `read_datasheet` liefert den Text eines gespeicherten Datenblatts seitenweise mit Seitennummern; `query` sucht passende Absätze.
+- `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.
+- Die Druckwerkzeuge können mit `preview` nur ein Bild liefern, statt zu drucken.
+- Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie.
+
+## Regeln für ändernde Werkzeuge
+
+- **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen kündigen die Werkzeuge selbst mit „vorher fragen“ an. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
+- **Nur lesen:** `--ai-readonly` beim Start oder `[Server] AiReadonly=1`: Ändernde Werkzeuge werden weder angeboten noch ausgeführt. `--readonly` am Client `elager --mcp` schränkt nur dessen Sitzung ein.
+- **Netz:** Werkzeuge, mit denen der Server eine frei gewählte Adresse anspricht (etwa einen Drucker an einer neuen Adresse, Datenblätter aus dem internen Netz), gehen im Netz nur mit Token.
+- **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Kapitel 9]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
+- **Kein Ersatz für Rechte:** Der Token sieht alles, was die Schnittstelle bietet. Wer einer KI weniger erlauben will, startet sie mit `--ai-readonly` oder gibt ihr keinen Token.
+
+## Die Oberfläche fernsteuern
+
+Jeder offene Browser-Tab meldet dem Server, welche Seite er zeigt. Mit `ui_status`, `ui_navigate`, `ui_open`, `ui_search` und `ui_notify` zeigt die KI eine Seite, öffnet ein Bauteil, ein Projekt, eine Kiste oder Adresse, tippt in die Suche oder zeigt eine Meldung – im zuletzt benutzten Tab des eigenen Benutzers. Daten ändern diese Werkzeuge nicht; eine Seite mit ungespeicherten Eingaben verlässt die KI nicht.
+
+Die Fernsteuerung schaltet jeder Browser selbst ein: Einstellungen → „KI darf diese Oberfläche steuern“. Im Netz geht sie nur, wenn der Server einen Token hat (`[Server] Token`).
+
+## Kamera
+
+Kameras teilt man über den Kamera-Knopf oben rechts in der Oberfläche; vorher muss die Fernsteuerung eingeschaltet sein, und der Browser gibt Kameras nur über `https://` oder `localhost` frei. `camera_snapshot` holt ein Bild jeder Kamera, die der Benutzer am Arbeitsplatz eingeschaltet hat, etwa eines USB-Mikroskops. `camera_read_code` liest QR-Codes, Data Matrix und Barcodes im aktuellen Bild direkt auf dem Server, etwa das Tütenetikett eines Lieferanten beim Einsortieren. `camera_hold` friert die Bilder ein, wie der Knopf „Snapshot“.
+
+Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor Versehen, nicht vor jemandem, der den Token hat. ElageR speichert die Bilder nicht; der KI-Client behält sie aber in seinem Gesprächsverlauf.
+
+## Fragen aus dem Kamera-Fenster
+
+Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElageR, bis ein externer KI-Client sie abholt – ElageR kann einen Client nicht von sich aus anstoßen.
+
+1. Der Client fragt regelmäßig `ui_requests` ab. In Claude Code etwa mit
+   ```
+   /loop 1m Prüfe ui_requests und beantworte Kamera-Anfragen
+   ```
+   ElageR schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
+2. Je Anfrage holt die KI mit `camera_snapshot` das Bild des fragenden Tabs, erkennt das Bauteil, sucht es im Lager.
+3. Sie antwortet mit `ui_notify` und der `request_id`. Die Antwort erscheint im Kamera-Fenster unter der Frage; Fragen und Antworten bleiben dort als Verlauf stehen (24 Stunden im Speicher des Servers, nicht in der Datenbank).
+
+Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElageR sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
+
+Für VS Code gibt es im Quelltext die Erweiterung „ElageR Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.

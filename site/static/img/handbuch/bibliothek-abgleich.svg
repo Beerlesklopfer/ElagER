@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" width="920" height="520" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
+  <title id="t">Abgleich der eigenen KiCad-Bibliothek</title>
+  <desc id="d">Auf Arbeitsplatz A speichert KiCad eine Bibliotheksdatei. Der Daemon von elager-cli bemerkt die Änderung, wartet die Ruhezeit ab, committet, holt den Stand des Servers, setzt die eigenen Commits darauf und lädt hoch. Der Server nimmt nur Fast-Forward an und zieht danach seine Arbeitskopie nach, die kicad-cli und WebDAV benutzen. Arbeitsplatz B holt alle 180 Sekunden. Solange KiCad die Bibliothek benutzt, wird nur lokal committet. Bei einem Konflikt hält der Abgleich an, bis der Benutzer ihn löst.</desc>
+  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+    <marker id="pr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e00000"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="520" fill="#fcfff4"/>
+
+  <text x="20" y="28" font-weight="bold" fill="#e00000" font-size="16">Arbeitsplatz A</text>
+  <g>
+    <rect x="20" y="44" width="150" height="56" fill="#fff" stroke="#000"/>
+    <text x="30" y="66" font-weight="bold">KiCad speichert</text>
+    <text x="30" y="86">Symbol, Footprint</text>
+
+    <rect x="200" y="44" width="150" height="56" fill="#fff" stroke="#000"/>
+    <text x="210" y="66" font-weight="bold">Änderung bemerkt</text>
+    <text x="210" y="86">Ereignis oder Abfrage</text>
+
+    <rect x="380" y="44" width="150" height="56" fill="#fff" stroke="#000"/>
+    <text x="390" y="66" font-weight="bold">Ruhezeit 5 s</text>
+    <text x="390" y="86">dann git commit</text>
+
+    <rect x="560" y="44" width="150" height="56" fill="#fff" stroke="#000"/>
+    <text x="570" y="66" font-weight="bold">holen, umsetzen</text>
+    <text x="570" y="86">fetch, rebase</text>
+
+    <rect x="740" y="44" width="160" height="56" fill="#fff" stroke="#000"/>
+    <text x="750" y="66" font-weight="bold">git push</text>
+    <text x="750" y="86">mit der Sitzung</text>
+  </g>
+  <g stroke="#000" stroke-width="1.5" marker-end="url(#p)">
+    <line x1="170" y1="72" x2="196" y2="72"/>
+    <line x1="350" y1="72" x2="376" y2="72"/>
+    <line x1="530" y1="72" x2="556" y2="72"/>
+    <line x1="710" y1="72" x2="736" y2="72"/>
+  </g>
+  <text x="20" y="124" font-size="12" fill="#333">Klon: ~/.local/share/elager-cli/library (Windows %LOCALAPPDATA%\elager-cli\library, macOS ~/Library/Application Support/elager-cli/library)</text>
+
+  <!-- server -->
+  <rect x="300" y="190" width="600" height="130" fill="#fff" stroke="#e00000" stroke-width="2"/>
+  <text x="312" y="212" font-weight="bold" fill="#e00000" font-size="16">Server</text>
+  <rect x="320" y="226" width="250" height="78" fill="#fff" stroke="#000"/>
+  <text x="332" y="248" font-weight="bold">library.git</text>
+  <text x="332" y="268">/git/library.git, Zweig main</text>
+  <text x="332" y="288">nur Fast-Forward, nichts löschen</text>
+  <rect x="620" y="226" width="260" height="78" fill="#fff" stroke="#000"/>
+  <text x="632" y="248" font-weight="bold">Arbeitskopie library/</text>
+  <text x="632" y="268">nach jedem Push nachgezogen</text>
+  <text x="632" y="288">für kicad-cli und WebDAV</text>
+  <line x1="570" y1="265" x2="616" y2="265" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+
+  <path d="M820,100 L820,150 L445,150 L445,222" fill="none" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="600" y="144" font-size="12">Push (Recht projekte)</text>
+
+  <!-- workstation B -->
+  <text x="20" y="208" font-weight="bold" fill="#e00000" font-size="16">Arbeitsplatz B</text>
+  <rect x="20" y="226" width="220" height="78" fill="#fff" stroke="#000"/>
+  <text x="32" y="248" font-weight="bold">Daemon holt</text>
+  <text x="32" y="268">alle 180 s (Abgleich)</text>
+  <text x="32" y="288">(der Server meldet nichts)</text>
+  <line x1="316" y1="265" x2="244" y2="265" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+
+  <!-- rules -->
+  <rect x="20" y="352" width="430" height="148" fill="#fff" stroke="#c9d3b8"/>
+  <text x="32" y="376" font-weight="bold">Solange KiCad die Bibliothek benutzt</text>
+  <text x="32" y="400">(Sperrdatei ~*.lck im Klon, Datei offen oder</text>
+  <text x="32" y="418">überhaupt ein laufendes KiCad des Benutzers):</text>
+  <text x="32" y="442">eigene Änderungen nur lokal committen,</text>
+  <text x="32" y="460">holen und hochladen warten, bis KiCad zu ist.</text>
+  <text x="32" y="484" fill="#333" font-size="12">Dateien im Klon ändern sich nie unter einem offenen KiCad.</text>
+
+  <rect x="470" y="352" width="430" height="148" fill="#fff" stroke="#e00000"/>
+  <text x="482" y="376" font-weight="bold" fill="#e00000">Konflikt (dieselbe Stelle geändert)</text>
+  <text x="482" y="400">Umsetzen wird abgebrochen, Dateien bleiben</text>
+  <text x="482" y="418">wie gespeichert, nichts wird überschrieben.</text>
+  <text x="482" y="442">Abgleich hält an, Benachrichtigung.</text>
+  <text x="482" y="466" font-family="'Courier New', Courier, monospace" font-size="12">git rebase origin/main … --continue</text>
+  <text x="482" y="486" font-family="'Courier New', Courier, monospace" font-size="12">elager-cli library sync</text>
+</svg>

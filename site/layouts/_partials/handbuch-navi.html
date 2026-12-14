@@ -1,0 +1,12 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Chapter list of the handbook (left column); the current page is marked. */ -}}
+{{- $hb := site.GetPage "/handbuch" }}
+<nav class="hb-navi" aria-label="Kapitel des Handbuchs">
+  <p class="hb-navi-titel"><a href="{{ $hb.RelPermalink }}"{{ if eq $hb.RelPermalink $.RelPermalink }} aria-current="page"{{ end }}>Handbuch</a></p>
+  <ol>
+    {{- range $hb.RegularPages.ByWeight }}
+    <li><a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $.RelPermalink }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a></li>
+    {{- end }}
+  </ol>
+</nav>

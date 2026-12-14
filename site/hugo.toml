@@ -7,7 +7,8 @@ baseURL = "https://elager.bernau.family/"
 locale = "de"
 defaultContentLanguage = "de"
 title = "ElageR"
-disableKinds = ["taxonomy", "term", "RSS", "section"]
+# "section" stays on for the handbook (content/handbuch/)
+disableKinds = ["taxonomy", "term", "RSS"]
 enableRobotsTXT = true
 
 [params]
@@ -25,3 +26,9 @@ codeFences = false
 
 [markup.goldmark.renderer]
 unsafe = false
+
+# table of contents of the handbook pages: ## and ### headings
+[markup.tableOfContents]
+startLevel = 2
+endLevel = 3
+ordered = false
