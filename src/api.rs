@@ -3289,17 +3289,17 @@ async fn datasheet_delete(State(st): State<Shared>, User(a): User, Path(id): Pat
     Ok(ok())
 }
 
-/// The stored file: shown in the browser only for PDF, common pictures and plain
-/// text, else as download; sandboxed and never sniffed.
 /// Text of a stored datasheet (PDF text layer, text, CSV, HTML) as MCP
-/// `read_datasheet` returns it: `?pages=1-5`, `?query=…`, `?max_chars=…`.
-/// Reading is enough, like the download; the read-only `?token=` key is not
-/// taken here (no link or picture needs it).
+/// `read_datasheet` returns it: `?pages=1-5`, `?query=…`, `?max_chars=…`,
+/// `?offset=…`. Reading is enough, like the download; the read-only `?token=`
+/// key is not taken here (no link or picture needs it).
 async fn datasheet_text(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<domain::datasheet_text::Request>) -> R<J> {
     datasheets_ready(&st, false).await?;
     Ok(Json(domain::datasheet_text::read(&st.db, id, &q, domain::datasheet_text::default_cache().as_deref()).await?))
 }
 
+/// The stored file: shown in the browser only for PDF, common pictures and plain
+/// text, else as download; sandboxed and never sniffed.
 async fn datasheet_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     datasheets_ready(&st, false).await?;
     // each download holds its file in memory until it is sent

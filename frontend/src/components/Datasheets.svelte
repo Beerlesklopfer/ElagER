@@ -151,25 +151,43 @@
   let textPages = $state([]);
   let textQ = $state('');
   let textHits = $state(null);
+  // each opened entry gets a number: an answer for an entry opened before is dropped
+  let textSeq = 0;
   function openText(r) {
-    textRow = r; textRes = null; textPages = []; textHits = null; textQ = ''; textError = null; textOpen = true;
+    textSeq++;
+    textRow = r; textRes = null; textPages = []; textHits = null; textQ = ''; textError = null; textBusy = false; textOpen = true;
     loadText();
   }
-  async function loadText(pages) {
+  // pages/offset: the next piece as the server named it (offset = rest of a page cut at the limit)
+  async function loadText(pages, offset) {
     if (textBusy || !textRow) return;
+    const seq = textSeq;
     textBusy = true; textError = null;
     try {
-      const r = await api.get(`/datasheets/${textRow.id}/text${qs(pages ? { pages } : {})}`);
+      const r = await api.get(`/datasheets/${textRow.id}/text${qs(pages ? { pages, ...(offset ? { offset } : {}) } : {})}`);
+      if (seq !== textSeq) return;
       textRes = r;
-      textPages = pages ? [...textPages, ...(r.pages ?? [])] : (r.pages ?? []);
-    } catch (e) { textError = e.message; } finally { textBusy = false; }
+      const got = r.pages ?? [];
+      if (!pages) textPages = got;
+      else {
+        // the rest of a cut page goes onto that page
+        const last = textPages[textPages.length - 1];
+        if (offset && last && got[0]?.page === last.page) {
+          textPages = [...textPages.slice(0, -1), { ...last, text: last.text + got[0].text }, ...got.slice(1)];
+        } else textPages = [...textPages, ...got];
+      }
+    } catch (e) { if (seq === textSeq) textError = e.message; } finally { if (seq === textSeq) textBusy = false; }
   }
   async function searchText() {
     const q = textQ.trim();
     if (!q) { textHits = null; return; }
     if (textBusy || !textRow) return;
+    const seq = textSeq;
     textBusy = true; textError = null;
-    try { textHits = await api.get(`/datasheets/${textRow.id}/text${qs({ query: q })}`); } catch (e) { textError = e.message; } finally { textBusy = false; }
+    try {
+      const r = await api.get(`/datasheets/${textRow.id}/text${qs({ query: q })}`);
+      if (seq === textSeq) textHits = r;
+    } catch (e) { if (seq === textSeq) textError = e.message; } finally { if (seq === textSeq) textBusy = false; }
   }
   const unitText = (n) => t(textRes?.page_unit === 'section' ? 'datasheets.text_section' : 'datasheets.text_page', { n });
 
@@ -293,7 +311,7 @@
       <section class="textpage"><div class="muted small">{unitText(p.page)}</div><pre>{p.text}</pre></section>
     {/each}
     {#if textRes.more && textRes.next_pages}
-      <button class="btn" onclick={() => loadText(textRes.next_pages)} disabled={textBusy}>{textBusy ? t('datasheets.text_loading') : t('datasheets.text_more', { pages: textRes.next_pages })}</button>
+      <button class="btn" onclick={() => loadText(textRes.next_pages, textRes.next_offset)} disabled={textBusy}>{textBusy ? t('datasheets.text_loading') : t('datasheets.text_more', { pages: textRes.next_pages })}</button>
     {/if}
   {/if}
 </Modal>

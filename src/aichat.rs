@@ -42,8 +42,9 @@ const MAX_ROUNDS: usize = 8;
 /// A tool result is cut to this many characters (small local models, context).
 const MAX_TOOL_CHARS: usize = 6000;
 /// Characters of datasheet text per read_datasheet call in the chat (below
-/// [`MAX_TOOL_CHARS`], room for page numbers and the hint).
-const DATASHEET_CHARS: usize = 4500;
+/// [`MAX_TOOL_CHARS`], room for escaping, page numbers and the hint; the rest
+/// of a longer page follows with `offset`, as the hint says).
+const DATASHEET_CHARS: usize = 4000;
 /// Earlier messages kept.
 const MAX_HISTORY: usize = 30;
 /// One request to the model may take this long.
