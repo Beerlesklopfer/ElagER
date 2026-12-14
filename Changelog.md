@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **Kategorien zeigen ihre Bauteile** (`feat/kategorie-bauteilliste`): Die Detailansicht einer Kategorie listet jetzt die zugehörigen Bauteile einschließlich Unterkategorien (Name, Kategorie, Varianten, Bestand; Klick öffnet das Bauteil), statt nur die Anzahl und einen Knopf „Bauteile anzeigen“. Bis 500 Einträge, darüber Hinweis auf die vollständige Liste.
+
 ### 2026-12-14 – elager-cli: Sitzungen überstehen den Neustart, „In KiCad öffnen“ neu erklärt, keine unnötige Rettung, Verwerfen beiseitegelegter Kopien (PR `fix/elager-cli-nacharbeit`)
 
 - **Arbeitsplatz-Sitzungen überstehen einen Neustart des Servers** (jede Paketinstallation): neue ElageR-Tabelle `elager_cli_sitzung` (**Erweiterung v20**, SQLite/MySQL/PostgreSQL, EleLas Tabellen bleiben unberührt) mit dem SHA-256 des Sitzungsschlüssels (nie der Schlüssel selbst), Benutzer, Arbeitsplatz, Ende und Verlängerungsgrenze (Unix-Sekunden). Die erste Anfrage nach dem Neustart lädt die Sitzung mit der aktuellen Rolle; Verlängern und Abmelden schreiben in die Tabelle. Abgelaufene Einträge löscht der Server beim Start und bei jeder Anmeldung. Ein neues Kennwort und ein gesperrter Benutzer löschen die Einträge des Benutzers (auch `elager user passwd` bei gestopptem Server); einen auf einem anderen Server derselben Datenbank widerrufenen Eintrag merkt ein laufender Server spätestens nach einer Minute. Unbekannte Schlüssel werden 5 Minuten lang nicht erneut nachgeschlagen. Ohne die Tabelle (schreibgeschützt, ältere Erweiterung) bleibt es wie bisher beim Speicher. `db uninstall --purge` entfernt die Tabelle. `server status` zählt die Sitzungen aus der Tabelle.
