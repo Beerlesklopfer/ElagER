@@ -388,6 +388,18 @@ Les dossiers de projet directement sous
 sont servis de la même façon sous
 .BI /git/projects/ id .git
 (ID du projet\~; push uniquement avec le verrou du projet).
+Chaque projet a en plus son propre dépôt de firmware sous
+.BI /git/projects/ id /firmware.git
+(nu, dans le dossier
+.B firmware
+à côté du dépôt de la bibliothèque\~; créé uniquement par «\~Firmware-Repository anlegen\~»\~;
+push avec le droit
+.BR projekte ,
+sans verrou, branche
+.B main
+en avance rapide seulement\~; seul ElageR pose les tags
+.BI fw\- x.y.z
+).
 ElageR.ini\~:
 .BR "[Dateien] Library" .
 .TP

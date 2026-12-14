@@ -69,7 +69,7 @@ pub fn url_path(id: i64) -> String {
 
 /// Project ID and the path below the repository: `/git/projects/<id>.git/<rest>`.
 /// The ID is a plain positive decimal number (no sign, no leading zero).
-fn parse(path: &str) -> Option<(i64, &str)> {
+pub(crate) fn parse(path: &str) -> Option<(i64, &str)> {
     let rest = path.strip_prefix(URL_PREFIX)?;
     let (num, sub) = rest.split_once(".git")?;
     if num.is_empty() || num.len() > 18 || num.starts_with('0') || !num.bytes().all(|b| b.is_ascii_digit()) {

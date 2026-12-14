@@ -366,6 +366,19 @@ repository at
 and the project's lock, fast-forward of the checked-out branch only; the push
 is checked by ElageR before it reaches the folder; the X\-ElageR\-Workstation
 header is declared by the client and only guards against mistakes).
+Each project also gets a firmware repository of its own at
+.BI /git/projects/ id /firmware.git
+(bare, in the folder
+.B firmware
+next to the library repository, else next to the project folder storage;
+created only by "Firmware-Repository anlegen"; read: any login, push: the
+right
+.BR projekte ,
+no lock; branches may be created and deleted,
+.B main
+only fast-forwarded; tags
+.BI fw\- x.y.z
+are set by ElageR only, on "Firmware freigeben").
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP

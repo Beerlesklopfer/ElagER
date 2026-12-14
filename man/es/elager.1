@@ -389,6 +389,18 @@ Las carpetas de proyecto directamente bajo
 se sirven igual en
 .BI /git/projects/ id .git
 (ID del proyecto; push solo con el bloqueo del proyecto).
+Cada proyecto tiene además su propio repositorio de firmware en
+.BI /git/projects/ id /firmware.git
+(bare, en la carpeta
+.B firmware
+junto al repositorio de la biblioteca; se crea solo con «Firmware-Repository anlegen»;
+push con el derecho
+.BR projekte ,
+sin bloqueo, rama
+.B main
+solo por avance rápido; las etiquetas
+.BI fw\- x.y.z
+solo las pone ElageR).
 ElageR.ini:
 .BR "[Dateien] Library" .
 .TP

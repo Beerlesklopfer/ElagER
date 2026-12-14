@@ -44,6 +44,11 @@ pub struct FileAccess {
     /// Project folders below `project_root` are served as git repositories at
     /// `/git/projects/<id>.git` (server mode only, [`crate::projectgit`]).
     pub project_git: bool,
+    /// Canonical folder of the projects' firmware repositories (bare,
+    /// `<id>.git`), served at `/git/projects/<id>/firmware.git` (server mode
+    /// only, [`crate::firmwaregit`]); never served as files, also when it lies
+    /// inside a document root.
+    pub firmware_root: Option<PathBuf>,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.
@@ -337,6 +342,10 @@ impl FileAccess {
             return false;
         }
         if hidden_on_windows(canonical) {
+            return false;
+        }
+        // the firmware repositories go out over git only (login, push rules)
+        if self.firmware_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
             return false;
         }
         self.roots.iter().chain(self.snapshots.iter()).any(|r| {

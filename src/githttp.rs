@@ -3,7 +3,9 @@
 
 //! Git's smart HTTP protocol through `git http-backend` (server mode only),
 //! shared by the library ([`crate::library`], `/git/library.git`) and the
-//! project repositories ([`crate::projectgit`], `/git/projects/<id>.git`).
+//! project repositories ([`crate::projectgit`], `/git/projects/<id>.git`) and
+//! the projects' firmware repositories ([`crate::firmwaregit`],
+//! `/git/projects/<id>/firmware.git`).
 //!
 //! - Only the smart-HTTP endpoints are passed on (`info/refs?service=…` with the
 //!   query exactly as git sends it, `git-upload-pack`, `git-receive-pack`): no
@@ -47,10 +49,12 @@ pub async fn dispatch(st: State<Shared>, req: Request) -> Response {
     let path = req.uri().path();
     if path.starts_with(crate::library::URL_PATH) {
         crate::library::handle(st, req).await
+    } else if crate::firmwaregit::matches(path) {
+        crate::firmwaregit::handle(st, req).await
     } else if path.starts_with(crate::projectgit::URL_PREFIX) {
         crate::projectgit::handle(st, req).await
     } else {
-        text(StatusCode::NOT_FOUND, "Nicht gefunden (nur Git über Smart-HTTP: /git/library.git, /git/projects/<Projekt-ID>.git)")
+        text(StatusCode::NOT_FOUND, "Nicht gefunden (nur Git über Smart-HTTP: /git/library.git, /git/projects/<Projekt-ID>.git, /git/projects/<Projekt-ID>/firmware.git)")
     }
 }
 

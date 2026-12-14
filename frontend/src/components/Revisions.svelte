@@ -10,6 +10,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import FormDialog from './FormDialog.svelte';
   import Modal from './Modal.svelte';
+  import Firmware from './Firmware.svelte';
 
   let { projectId, name = '', onchange = () => {} } = $props();
   let ov = $state(null);
@@ -91,6 +92,9 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   const short = (c) => (c ? c.slice(0, 8) : '');
+  // firmware releases (from the firmware section) per hardware revision
+  let fw = $state(null);
+  const fwFor = (vid) => (fw?.releases ?? []).filter((r) => r.hardware.some((h) => h.id === vid)).map((r) => r.tag);
 </script>
 
 {#if ov}
@@ -137,7 +141,7 @@
 
   {#if ov.versions.length}
     <table class="data">
-      <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th></th></tr></thead>
+      <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th></th></tr></thead>
       <tbody>
         {#each ov.versions as v (v.row.id)}
           <tr class:current={ov.frozen?.version_id === v.row.id}>
@@ -156,6 +160,7 @@
             <td class="mono small">{date(v.row.datum)}</td>
             <td>{v.row.bearbeiter ?? ''}</td>
             <td>{v.row.bezeichnung ?? ''}{#if v.row.beschreibung}<div class="muted small pre">{v.row.beschreibung}</div>{/if}</td>
+            <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
             <td class="num rowbtns">
               <button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>
               {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
@@ -173,6 +178,8 @@
     <p class="muted small">{t('revisions.foreign_hint')}</p>
     <ul class="mono small">{#each ov.foreign_tags as g}<li>{g.name} · {short(g.commit)} · {date(g.date)} {g.subject}</li>{/each}</ul>
   {/if}
+
+  <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} />
 {/if}
 
 <FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} />
