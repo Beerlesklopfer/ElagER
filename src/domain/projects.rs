@@ -126,6 +126,25 @@ pub async fn detail(db: &Db, id: i64) -> Result<ProjectDetail> {
     Ok(ProjectDetail { projekt, positionen, dokumente, fotos, frozen, pfad, kinder })
 }
 
+/// Stores `bytes` (JPG/PNG/GIF/BMP, see [`super::photos::sniff`]) as the main
+/// picture of project `id` (`projekt.Foto_ID`). A version copy (`ID_ID_Version`
+/// set) stands for its project: the picture goes to the original row, which is
+/// the one the project view and EleLa show. Frozen projects are not refused:
+/// the picture is presentation, not content of the version (like moving the
+/// project in the tree). The previous main picture is kept: it stays in the
+/// project's picture group as a further picture (EleLa: `ID_ID` = new main
+/// picture). Returns (project id the picture went to, picture id).
+pub async fn set_photo(db: &Db, actor: &Actor, id: i64, bytes: Vec<u8>, name: Option<String>, file: Option<String>) -> Result<(i64, i64)> {
+    let p = db
+        .query_one("SELECT ID, ID_ID_Version FROM projekt WHERE ID = ?", &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let target = p.int("id_id_version").filter(|o| *o > 0).unwrap_or(id);
+    let photo = super::photos::NewPhoto { bytes, name, file, main: Some(true) };
+    let fid = super::photos::add(db, actor, "project", target, photo).await?;
+    Ok((target, fid))
+}
+
 /// Deepest project tree EleLa data is followed into (guards against cycles in the data).
 const MAX_DEPTH: usize = 64;
 

@@ -386,6 +386,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["scan"] | ["scan", "resolve"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
+        // a fresh 3D export keeps kicad-cli busy: for those who maintain projects
+        ["board3d", "refresh"] => Some(Projekte),
         // parts and master data
         ["parts"] | ["parts", _] | ["parts", _, "merge"] => Some(Teile),
         ["variants", _, "cad-files"] => Some(Projekte),
@@ -529,6 +531,7 @@ pub fn router(state: Shared) -> Router {
         // files attached to releases (hardware revisions, firmware releases)
         .merge(crate::releasefiles::http::routes())
         .route("/projects/{id}/parent", put(project_move))
+        .route("/projects/{id}/photo", post(project_photo).layer(axum::extract::DefaultBodyLimit::max(domain::photos::MAX_BYTES + 64 * 1024)))
         .route(
             "/projects/{id}/folder-zip",
             post(project_folder_zip).layer(axum::extract::DefaultBodyLimit::max(domain::projectzip::UPLOAD_MAX as usize + 64 * 1024)),
@@ -537,6 +540,7 @@ pub fn router(state: Shared) -> Router {
         .route("/open-gerbview", post(open_gerbview))
         .route("/open-solidcraft", post(open_solidcraft))
         .route("/board3d", get(board3d))
+        .route("/board3d/refresh", post(board3d_refresh))
         .route("/gerbers", get(gerbers))
         .route("/projects/{id}/bom", post(project_bom).layer(axum::extract::DefaultBodyLimit::max(kicad_body_limit())))
         .route("/projects/{id}/assign", post(project_assign))
@@ -2328,6 +2332,14 @@ async fn project_move(State(st): State<Shared>, User(a): User, Path(id): Path<i6
     Ok(ok())
 }
 
+/// "Als Projektbild verwenden": the raw image bytes as request body become the
+/// project's main picture (right `projekte`, see [`projects::set_photo`]).
+/// Answers with the project the picture went to and its pictures.
+async fn project_photo(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Query(q): Query<PhotoAddQ>, body: axum::body::Bytes) -> R<J> {
+    let (pid, fid) = projects::set_photo(&st.db, &a, id, body.to_vec(), q.name, q.file).await?;
+    Ok(Json(json!({"project_id": pid, "photo_id": fid, "photos": domain::photos::list(&st.db, "project", pid).await?})))
+}
+
 /// Removes a ZIP whose upload did not reach the unpacking job (that job removes it then).
 struct ZipTemp(Option<std::path::PathBuf>);
 
@@ -2467,14 +2479,19 @@ async fn firmware_compatible(State(st): State<Shared>, Path((id, vid)): Path<(i6
 
 /// 3D model of the project's board as GLB (exported by kicad-cli, cached until the board changes).
 /// Header `X-ElageR-Missing-Models`: designators without a 3D model, comma-separated.
-async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Response, ApiError> {
-    let dir = project_dir(&st, &q.path).await?;
+/// The board file of a project folder (shared by the 3D view's endpoints).
+async fn board_pcb(st: &Shared, path: &str) -> Result<std::path::PathBuf, ApiError> {
+    let dir = project_dir(st, path).await?;
     let fa = st.files.clone();
-    let pcb = tokio::task::spawn_blocking(move || crate::kicadapp::pcb_file(&dir).filter(|f| fa.allowed(f)))
+    Ok(tokio::task::spawn_blocking(move || crate::kicadapp::pcb_file(&dir).filter(|f| fa.allowed(f)))
         .await
         .map_err(anyhow::Error::from)?
-        .ok_or_else(|| DomainError::NotFound("Keine Platine (.kicad_pcb) im Projektordner".into()))?;
-    let b = crate::kicadapp::board_glb(&pcb).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
+        .ok_or_else(|| DomainError::NotFound("Keine Platine (.kicad_pcb) im Projektordner".into()))?)
+}
+
+async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Response, ApiError> {
+    let pcb = board_pcb(&st, &q.path).await?;
+    let b = crate::kicadapp::board_glb(&pcb, false).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
     let bytes = tokio::fs::read(&b.glb).await.map_err(anyhow::Error::from)?;
     Ok((
         [
@@ -2487,6 +2504,18 @@ async fn board3d(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<Re
         bytes,
     )
         .into_response())
+}
+
+/// "Neu erzeugen": exports the board anew past the cache (e.g. after 3D models
+/// were installed), then the view loads it with `GET /board3d`. A POST, so a
+/// foreign page cannot start exports (Origin check); right `projekte`. One
+/// export runs at a time; an export of the same board that started after this
+/// request came in, or one younger than a minute with board and model folders
+/// unchanged (`recent`), is taken instead of starting another.
+async fn board3d_refresh(State(st): State<Shared>, Query(q): Query<FilesQ>) -> R<J> {
+    let pcb = board_pcb(&st, &q.path).await?;
+    let b = crate::kicadapp::board_glb(&pcb, true).await.map_err(|e| DomainError::Conflict(format!("3D-Export fehlgeschlagen: {e}")))?;
+    Ok(Json(json!({"missing": b.missing, "recent": b.recent})))
 }
 
 /// The Gerber set of a project folder (directory with the most Gerber/drill files).
@@ -4148,5 +4177,119 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
+        assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
+        assert_eq!(route_right(&Method::GET, "/board3d"), None);
+    }
+}
+
+#[cfg(test)]
+mod project_photo_tests {
+    use super::*;
+    use crate::db::RowExt;
+
+    /// "Als Projektbild verwenden": the picture becomes projekt.Foto_ID, a
+    /// second one replaces it and keeps the first in the group, a version copy
+    /// stands for its project, a frozen project takes it, the right is `projekte`.
+    #[tokio::test]
+    async fn project_photo_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let save = |t: &'static str, v: J| {
+            let db = db.clone();
+            async move {
+                let mut tx = db.begin("t").await.unwrap();
+                let id = crate::db::crud::insert(&mut tx, t, &data_from_json(&v).unwrap()).await.unwrap();
+                tx.commit().await.unwrap();
+                id
+            }
+        };
+        let pid = save("projekt", json!({"bezeichnung": "Verstärker"})).await;
+        let st: Shared = Arc::new(AppState {
+            db: db.clone(),
+            loopback_only: true,
+            ini_path: None,
+            files: Default::default(),
+            default_user: "tester".into(),
+            ai_user: "KI-Test".into(),
+            ai_readonly: false,
+            token: None,
+            read_token: "x".into(),
+            elager_ini: std::path::PathBuf::from("/nonexistent/ElageR.ini"),
+            settings_locked: None,
+            ui: Default::default(),
+            auth: Default::default(),
+        });
+        let _ = router(st.clone());
+        let err = |e: ApiError| e.message().to_string();
+        let user = || User(Actor::new("tester"));
+        let q = || Query(PhotoAddQ { name: Some("3D-Ansicht".into()), file: Some("verstaerker-3d.png".into()), main: None });
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\0\0\0\0IEND\xaeB`\x82";
+        let foto_id = |id: i64| {
+            let db = db.clone();
+            async move { db.query_one("SELECT Foto_ID FROM projekt WHERE ID = ?", &[crate::db::Value::Int(id)]).await.unwrap().unwrap().int("foto_id") }
+        };
+
+        // first picture: stored and set as the project's picture
+        let Json(r) = project_photo(State(st.clone()), user(), Path(pid), q(), axum::body::Bytes::from_static(PNG)).await.unwrap_or_else(|e| panic!("{}", err(e)));
+        let f1 = r["photo_id"].as_i64().unwrap();
+        assert_eq!(r["project_id"].as_i64(), Some(pid));
+        assert_eq!(foto_id(pid).await, Some(f1));
+        let row = db.query_one("SELECT Tabelle, BildTyp, Bezeichnung, BildDatei, ID_ID FROM foto WHERE ID = ?", &[crate::db::Value::Int(f1)]).await.unwrap().unwrap();
+        assert_eq!((row.text("tabelle").as_deref(), row.text("bildtyp").as_deref()), (Some("projekt"), Some("PNG")));
+        assert_eq!((row.text("bezeichnung").as_deref(), row.text("bilddatei").as_deref()), (Some("3D-Ansicht"), Some("verstaerker-3d.png")));
+        assert_eq!(row.int("id_id"), None);
+        assert_eq!(misc::photo(&db, f1).await.unwrap().unwrap().0, PNG);
+
+        // a second picture replaces it; the old one is kept as a further picture
+        let Json(r) = project_photo(State(st.clone()), user(), Path(pid), q(), axum::body::Bytes::from_static(PNG)).await.unwrap_or_else(|e| panic!("{}", err(e)));
+        let f2 = r["photo_id"].as_i64().unwrap();
+        assert_ne!(f1, f2);
+        assert_eq!(foto_id(pid).await, Some(f2));
+        let old = db.query_one("SELECT ID_ID FROM foto WHERE ID = ?", &[crate::db::Value::Int(f1)]).await.unwrap().unwrap();
+        assert_eq!(old.int("id_id"), Some(f2), "the old picture hangs below the new main picture");
+        // the project view lists both, the new main picture first in Foto_ID
+        let detail = projects::detail(&db, pid).await.unwrap();
+        let ids: Vec<i64> = detail.fotos.iter().filter_map(|f| f.int("id")).collect();
+        assert_eq!(ids, vec![f1, f2]);
+        assert_eq!(detail.projekt.int("foto_id"), Some(f2));
+
+        // frozen project (ProjektVersion_ID set): the picture is still accepted
+        let sql = |q: &'static str, p: Vec<crate::db::Value>| {
+            let db = db.clone();
+            async move {
+                let mut tx = db.begin("t").await.unwrap();
+                tx.execute(q, &p).await.unwrap();
+                tx.commit().await.unwrap();
+            }
+        };
+        let vid = {
+            let mut tx = db.begin("t").await.unwrap();
+            let v = crate::db::crud::insert(&mut tx, "projektversion", &crate::data! {"bezeichnung" => "1.0"}).await.unwrap();
+            tx.commit().await.unwrap();
+            v
+        };
+        sql("UPDATE projekt SET ProjektVersion_ID = ? WHERE ID = ?", vec![crate::db::Value::Int(vid), crate::db::Value::Int(pid)]).await;
+        let Json(r) = project_photo(State(st.clone()), user(), Path(pid), q(), axum::body::Bytes::from_static(PNG)).await.unwrap_or_else(|e| panic!("{}", err(e)));
+        let f3 = r["photo_id"].as_i64().unwrap();
+        assert_eq!(foto_id(pid).await, Some(f3));
+
+        // a version copy (ID_ID_Version = original): the picture goes to the original
+        let copy = save("projekt", json!({"bezeichnung": "Verstärker"})).await;
+        sql("UPDATE projekt SET ID_ID_Version = ?, ProjektVersion_ID = ? WHERE ID = ?", vec![crate::db::Value::Int(pid), crate::db::Value::Int(vid), crate::db::Value::Int(copy)]).await;
+        let Json(r) = project_photo(State(st.clone()), user(), Path(copy), q(), axum::body::Bytes::from_static(PNG)).await.unwrap_or_else(|e| panic!("{}", err(e)));
+        let f4 = r["photo_id"].as_i64().unwrap();
+        assert_eq!(r["project_id"].as_i64(), Some(pid));
+        assert_eq!(foto_id(pid).await, Some(f4));
+        assert_eq!(foto_id(copy).await, None, "the version copy stays as it was");
+
+        // refused: no picture, empty body, unknown project; nothing changes
+        for (id, body) in [(pid, &b"kein Bild"[..]), (pid, &b""[..]), (999_999, PNG)] {
+            let e = project_photo(State(st.clone()), user(), Path(id), q(), axum::body::Bytes::copy_from_slice(body)).await.err().expect("refused");
+            assert!(!err(e).is_empty());
+        }
+        assert_eq!(foto_id(pid).await, Some(f4));
+
+        // the right: projekte (not teile, as for the generic picture routes)
+        assert_eq!(route_right(&axum::http::Method::POST, "/projects/1/photo"), Some(crate::auth::Right::Projekte));
     }
 }
