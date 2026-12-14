@@ -150,10 +150,10 @@ fn addresses() {
     assert_eq!(default_root(None, Some(Path::new("/var/lib/elager/projects"))), Some(PathBuf::from("/var/lib/elager/firmware")));
     assert_eq!(default_root(None, None), None);
     // secrets and databases are refused, firmware settings and editor folders are fine
-    for p in [".env", "src/.env", "keys/dev.pem", ".ssh/id_rsa", "a/.gnupg/x", "data/test.db", "x.sqlite"] {
+    for p in [".env", "src/.env", "keys/dev.pem", ".ssh/id_rsa", "a/.gnupg/x", "data/test.db", "x.sqlite", "elager.ini", "EleLa.ini", "sub/db.ini", "platformio.ini.bak", "conf/x.ini.bak"] {
         assert!(refused_path(p), "{p}");
     }
-    for p in ["platformio.ini", ".vscode/settings.json", ".github/workflows/ci.yml", "src/main.c", ".gitignore", ".clang-format"] {
+    for p in ["platformio.ini", "fw/sub/platformio.ini", ".vscode/settings.json", ".github/workflows/ci.yml", "src/main.c", ".gitignore", ".clang-format"] {
         assert!(!refused_path(p), "{p}");
     }
 }
@@ -452,4 +452,69 @@ async fn mcp_tools() {
     let ro = std::sync::Arc::new(ro);
     let (err, _) = mcp(&ro, "release_firmware", serde_json::json!({"project_id": f.id, "version": "0.3.0"})).await;
     assert!(err, "read-only");
+    // a damaged repository: readers learn that, not the server's paths
+    let bad = repo_dir(&f.st.files, f.other_id).unwrap();
+    std::fs::write(&bad, "kein Repository").unwrap();
+    let (err, v) = mcp(&f.st, "firmware_releases", serde_json::json!({"project_id": f.other_id})).await;
+    let shown = v["repo_error"].as_str().unwrap_or_default().to_string();
+    assert!(!err && shown.contains("nicht nutzbar"), "{v}");
+    assert!(!v.to_string().contains(&bad.display().to_string()) && !v.to_string().contains(f.dir.path().to_str().unwrap()), "{v}");
+    let (st, _, body) = request(f.addr, "GET", &format!("{}/info/refs?service=git-upload-pack", url_path(f.other_id)), Some("Lea"), &[]).await;
+    assert_eq!(st, 409);
+    assert!(!body.contains(f.dir.path().to_str().unwrap()), "{body}");
+}
+
+/// A project ID reused after a delete (EleLa on SQLite without AUTOINCREMENT):
+/// the new project never gets the old project's repository or releases.
+#[tokio::test(flavor = "multi_thread")]
+async fn reused_project_id_is_refused() {
+    let Some(f) = fixture().await else { return };
+    let (home, work) = (f.home(), f.work());
+    let a = f.actor();
+    create(&f.st, &a, f.id).await.unwrap();
+    release(&f.st, &a, f.id, &NewRelease { version: "1.0.0".into(), hardware: vec![f.v1], ..Default::default() }).await.unwrap();
+    let guid = crate::domain::firmware::project_guid(&crate::db::crud::get(&f.st.db, "projekt", f.id).await.unwrap().unwrap());
+    assert!(!guid.is_empty());
+    assert_eq!(f.server_git(&["config", "--get", "elager.projectGuid"]).await, guid);
+    // the old project is gone, a new one got its ID: same row, new IDGUID
+    f.st.db.execute_raw(&format!("UPDATE projekt SET IDGUID = '{{00000000-0000-0000-0000-000000000042}}' WHERE ID = {}", f.id)).await.unwrap();
+    let (ok, out) = git(&home, &work, &["clone", "-q", &f.url("Lea"), "x"]).await;
+    assert!(!ok && out.contains("anderen Projekt"), "{out}");
+    let (st, _, body) = request(f.addr, "GET", &format!("{}/info/refs?service=git-receive-pack", url_path(f.id)), Some("Anna"), &[]).await;
+    assert_eq!(st, 409, "{body}");
+    let (st, v) = f.api("GET", &format!("/projects/{}/firmware", f.id), "Lea").await;
+    assert_eq!(st, 409, "{v}");
+    assert!(v.to_string().contains("anderen Projekt"), "{v}");
+    let (st, _) = f.api("GET", &format!("/projects/{}/firmware/releases", f.id), "Lea").await;
+    assert_eq!(st, 409);
+    let (st, _) = f.api("POST", &format!("/projects/{}/firmware/repo", f.id), "Anna").await;
+    assert_eq!(st, 409);
+    let e = release(&f.st, &a, f.id, &NewRelease { version: "1.1.0".into(), ..Default::default() }).await.unwrap_err().to_string();
+    assert!(e.contains("anderen Projekt"), "{e}");
+    let (err, v) = mcp(&f.st, "firmware_releases", serde_json::json!({"project_id": f.id})).await;
+    assert!(err && v.to_string().contains("anderen Projekt"), "{v}");
+    assert_eq!(f.server_git(&["tag", "-l"]).await, "fw-1.0.0", "nothing tagged");
+}
+
+/// A tag ElageR made whose database row is missing (server stopped between the
+/// two steps) is taken over by a retry on the same commit, never on another.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_retry_adopts_its_own_tag() {
+    let Some(f) = fixture().await else { return };
+    let a = f.actor();
+    create(&f.st, &a, f.id).await.unwrap();
+    let main = f.server_git(&["rev-parse", "refs/heads/main"]).await;
+    let guid = crate::domain::firmware::project_guid(&crate::db::crud::get(&f.st.db, "projekt", f.id).await.unwrap().unwrap());
+    let marker = format!("Netzteil – Firmware 2.0.0\n\n{}", tag_marker(f.id, &guid));
+    crate::gitrepo::run_env(&f.repo(), &["-c", "user.name=Anna", "-c", "user.email=anna@elager", "tag", "-a", "fw-2.0.0", "-m", &marker, &main], None, TIMEOUT, &isolated()).await.unwrap();
+    let r = release(&f.st, &a, f.id, &NewRelease { version: "2.0.0".into(), hardware: vec![f.v2], ..Default::default() }).await.unwrap();
+    assert_eq!((r.tag.as_str(), r.commit.as_str()), ("fw-2.0.0", main.as_str()));
+    // the same marker for another project or a lightweight tag: refused
+    let other = format!("x\n\n{}", tag_marker(f.other_id, &guid));
+    crate::gitrepo::run_env(&f.repo(), &["-c", "user.name=A", "-c", "user.email=a@x", "tag", "-a", "fw-2.1.0", "-m", &other, &main], None, TIMEOUT, &isolated()).await.unwrap();
+    crate::gitrepo::run_env(&f.repo(), &["tag", "fw-2.2.0", &main], None, TIMEOUT, &isolated()).await.unwrap();
+    for v in ["2.1.0", "2.2.0"] {
+        let e = release(&f.st, &a, f.id, &NewRelease { version: v.into(), ..Default::default() }).await.unwrap_err().to_string();
+        assert!(e.contains("gibt es im Firmware-Repository schon"), "{v}: {e}");
+    }
 }

@@ -78,14 +78,13 @@ impl World {
         ssl(&["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "2", "-days", "2", "-out", "cert.pem", "-extfile", "ext.cnf"]);
         // git of elager-cli goes through a recorder
         let wrapper = env.path("bin/git");
-        std::fs::write(&wrapper, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n", env.path("gitargs.log").display(), real_git())).unwrap();
-        std::fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        write_script(&wrapper, &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n", env.path("gitargs.log").display(), real_git()));
         // the fake KiCad: writes ELAGER_LIB and edits a file; in mode "wait" a fork
         // (like a KiCad handing over) does that only when the test says so
         let fake = env.path("fake-kicad");
-        std::fs::write(
+        write_script(
             &fake,
-            format!(
+            &format!(
                 "#!/bin/sh\nf=\"$1\"\nd=$(dirname \"$f\")\n[ -e '{nolib}' ] || printf '%s\\n' \"$ELAGER_LIB\" > \"$d/lib.txt\"\nmkdir -p \"$d/Netzteil-backups\" && echo z > \"$d/Netzteil-backups/x.zip\"\nif [ -e '{extra}' ]; then echo privat > \"$d/.notizen\"; fi\nif [ -e '{mode}' ]; then\n  l=\"$d/~$(basename \"$f\").lck\"\n  echo '{{}}' > \"$l\"\n  ( while [ ! -e '{go}' ] && [ -e '{fake}' ]; do sleep 0.2; done; echo zwei >> \"$d/notiz.txt\"; rm -f \"$l\"; : \"$f\" ) >/dev/null 2>&1 &\n  exit 0\nfi\necho geaendert >> \"$d/notiz.txt\"\nexit 0\n",
                 extra = env.path("kicad-extra").display(),
                 nolib = env.path("kicad-nolib").display(),
@@ -93,9 +92,7 @@ impl World {
                 go = env.path("kicad-go").display(),
                 fake = env.path("fake-kicad").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        );
         let docs = env.path("docs");
         let folder = docs.join("projects/Netzteil");
         std::fs::create_dir_all(&folder).unwrap();
@@ -671,9 +668,8 @@ fn library_setup_dry_run_apply_backup_clash_and_kicad_running() {
 
     // KiCad runs: --apply refused, nothing written
     let fake = env.path(&format!("bin/{}", kicad_dummy(&env)));
-    std::fs::write(&fake, "#!/bin/sh\nsleep 60\n:\n").unwrap();
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut running = Command::new(&fake).spawn().unwrap();
+    write_script(&fake, "#!/bin/sh\nsleep 60\n:\n");
+    let mut running = spawn_retry(&mut Command::new(&fake));
     std::thread::sleep(Duration::from_millis(300));
     let o = cli(&["library", "setup", "--apply"]);
     let _ = Command::new("kill").args(["-TERM", &running.id().to_string()]).status();

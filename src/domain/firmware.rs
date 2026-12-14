@@ -61,6 +61,13 @@ pub async fn original_project(db: &Db, id: i64) -> Result<Row> {
     Ok(p)
 }
 
+/// The project's `IDGUID` (empty when it has none): stored with its firmware
+/// repository and releases, so that a project ID reused after a delete in EleLa
+/// never inherits them.
+pub fn project_guid(p: &Row) -> String {
+    p.text("idguid").map(|g| g.trim().to_string()).unwrap_or_default()
+}
+
 /// A hardware revision a release names.
 #[derive(Debug, Clone, Serialize)]
 pub struct Hardware {
@@ -112,12 +119,18 @@ pub async fn revisions(db: &Db, id: i64) -> Result<Vec<Hardware>> {
 
 /// Releases of project `id`, newest first (needs the original project).
 pub async fn list(db: &Db, id: i64) -> Result<Vec<Release>> {
-    original_project(db, id).await?;
+    let p = original_project(db, id).await?;
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
     let revs = revisions(db, id).await?;
     let rows = db.query(&format!("SELECT * FROM {TABLE} WHERE Projekt_ID = ? ORDER BY Erstellt_Am DESC, ID DESC"), &[Value::Int(id)]).await?;
+    let guid = project_guid(&p);
+    if rows.iter().any(|r| r.text("projekt_guid").map(|g| g.trim().to_string()).unwrap_or_default() != guid) {
+        return Err(conflict(format!(
+            "Firmware-Freigaben unter Projekt #{id} gehören zu einem anderen Projekt (ID nach dem Löschen neu vergeben?) – bitte von Hand prüfen"
+        )));
+    }
     Ok(rows
         .iter()
         .map(|r| Release {
@@ -153,7 +166,8 @@ pub async fn prepare(db: &Db, id: i64, r: &NewRelease) -> Result<(String, String
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet – keine Firmware-Freigabe"));
     }
     require(db).await?;
-    original_project(db, id).await?;
+    // (also refuses releases left by another project under this ID)
+    list(db, id).await?;
     let (version, tag) = tag_for(&r.version)?;
     if r.note.as_deref().is_some_and(|n| n.chars().count() > NOTE_MAX) {
         return Err(invalid(format!("Notiz: höchstens {NOTE_MAX} Zeichen")));
@@ -187,11 +201,12 @@ pub async fn prepare(db: &Db, id: i64, r: &NewRelease) -> Result<(String, String
 
 /// Records a release whose tag exists; returns its ID.
 #[allow(clippy::too_many_arguments)]
-pub async fn insert(db: &Db, actor: &super::Actor, id: i64, version: &str, tag: &str, commit: &str, note: Option<&str>, hardware: &[i64]) -> Result<i64> {
+pub async fn insert(db: &Db, actor: &super::Actor, id: i64, guid: &str, version: &str, tag: &str, commit: &str, note: Option<&str>, hardware: &[i64]) -> Result<i64> {
     let hw = hardware.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
     let note = note.map(str::trim).filter(|n| !n.is_empty());
     let data = crate::data! {
         "projekt_id" => id,
+        "projekt_guid" => guid.to_string(),
         "tag" => tag.to_string(),
         "version" => version.to_string(),
         "commit_sha" => commit.to_string(),

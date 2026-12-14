@@ -29,8 +29,11 @@ impl Env {
         }
         // notify-send shim: records desktop notifications instead of showing them
         let shim = dir.path().join("bin/notify-send");
-        std::fs::write(&shim, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", dir.path().join("notify.log").display())).unwrap();
-        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // (to a temporary name, closed, then renamed: never executed while open for writing)
+        let tmp = shim.with_extension("tmp-script");
+        std::fs::write(&tmp, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", dir.path().join("notify.log").display())).unwrap();
+        std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::rename(&tmp, &shim).unwrap();
         // empty ElageR.ini: nothing from the real user configuration
         std::fs::write(dir.path().join("ElageR.ini"), "").unwrap();
         Env { dir }

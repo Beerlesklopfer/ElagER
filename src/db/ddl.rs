@@ -674,7 +674,9 @@ pub const FOLDER_LOCK_COLUMNS_CHECK: &str = "-- elager:check Spalten von elager_
 
 /// `elager_firmware_release`: one row per firmware release ("Firmware freigeben",
 /// `domain::firmware`). Projekt_ID is the original project (the row with
-/// `ID_ID_Version` NULL, the key of the firmware repository), Tag the annotated
+/// `ID_ID_Version` NULL, the key of the firmware repository), Projekt_GUID its
+/// `IDGUID` (a project ID reused after a delete must not inherit the releases;
+/// the repository keeps it as `elager.projectGuid`), Tag the annotated
 /// tag `fw-<x.y.z>` ElageR made in that repository (unique per project), Version
 /// its `x.y.z`, Commit_Sha the tagged commit, Notiz the note, Erstellt_Von and
 /// Erstellt_Am who released it and when. Hardware lists the compatible hardware
@@ -690,7 +692,7 @@ pub fn firmware_statements(backend: Backend) -> Vec<String> {
     vec![
         format!(
             "CREATE TABLE IF NOT EXISTS elager_firmware_release ({id}, IDGUID VARCHAR(38), IDGUIDT {real}, AendDatum {ts}, \
-             Projekt_ID INTEGER NOT NULL, Tag VARCHAR(40) NOT NULL, Version VARCHAR(32) NOT NULL, Commit_Sha VARCHAR(64) NOT NULL, \
+             Projekt_ID INTEGER NOT NULL, Projekt_GUID VARCHAR(38), Tag VARCHAR(40) NOT NULL, Version VARCHAR(32) NOT NULL, Commit_Sha VARCHAR(64) NOT NULL, \
              Notiz VARCHAR(2000), Erstellt_Von VARCHAR(50), Erstellt_Am {ts} NOT NULL, Hardware VARCHAR(1000)){cs}"
         ),
         match backend {

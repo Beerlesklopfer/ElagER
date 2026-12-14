@@ -30,7 +30,7 @@
 //!   repository (`elager-incoming.git`, borrowing its objects, holding a copy of
 //!   its branches), then ElageR decides under the repository's guard, to the end
 //!   even when the client goes away, and takes the branches over
-//!   (`fetch --prune`) – or refuses the whole push with `ng <ref> <reason>`
+//!   (`fetch --atomic --prune`) – or refuses the whole push with `ng <ref> <reason>`
 //!   (German), the repository stays as it was. Hooks never run, the system and
 //!   global git configuration is ignored, a repository with its own filter
 //!   drivers is refused, as for the hardware repository.
@@ -239,6 +239,39 @@ pub async fn repo_ready(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Repository configuration key holding the `IDGUID` of the project the
+/// repository was made for: a project ID reused after a delete in EleLa (SQLite
+/// without AUTOINCREMENT) must not inherit another project's firmware.
+const OWNER_KEY: &str = "elager.projectGuid";
+
+fn foreign(id: i64) -> anyhow::Error {
+    conflict(format!(
+        "Firmware-Repository gehört zu einem anderen Projekt: Projekt #{id} ist nicht das Projekt, für das es angelegt wurde (ID nach dem Löschen neu vergeben?) – bitte von Hand prüfen"
+    ))
+}
+
+/// [`repo_ready`] for a request: also checks that the repository belongs to
+/// the project with `guid` ([`OWNER_KEY`]). Errors are domain conflicts with a
+/// message for clients (no server paths: those go to the log only).
+pub async fn check_repo(repo: &Path, id: i64, guid: &str) -> Result<bool> {
+    match repo_ready(repo).await {
+        Ok(false) => Ok(false),
+        Err(e) => {
+            tracing::error!("Projekt #{id}: Firmware-Repository nicht nutzbar: {e:#}");
+            Err(conflict(format!("Das Firmware-Repository von Projekt #{id} ist nicht nutzbar (Einzelheiten im Protokoll des Servers)")))
+        }
+        Ok(true) => {
+            let o = git(repo, &["config", "--get", OWNER_KEY]).await?;
+            let have = if o.ok { o.text() } else { String::new() };
+            if have != guid {
+                tracing::warn!("Projekt #{id}: Firmware-Repository {} gehört zu Projekt-GUID „{have}“, nicht „{guid}“", repo.display());
+                return Err(foreign(id));
+            }
+            Ok(true)
+        }
+    }
+}
+
 async fn ref_commit(repo: &Path, r: &str) -> Option<String> {
     let o = git(repo, &["rev-parse", "-q", "--verify", &format!("{r}^{{commit}}")]).await.ok()?;
     (o.ok && !o.text().is_empty()).then(|| o.text())
@@ -274,14 +307,21 @@ fn not_served() -> anyhow::Error {
 
 /// Creates the firmware repository of project `id` unless it exists: bare,
 /// branch `main` with one commit holding [`FIRMWARE_GITIGNORE`]. Built under a
-/// temporary name and moved into place, so a failure leaves nothing behind.
+/// temporary name and moved into place, so a failure leaves nothing behind;
+/// runs as a task of its own, so a client that goes away does not cut it short.
 pub async fn create(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
-    fwdb::original_project(&st.db, id).await?;
+    let (st, actor) = (st.clone(), actor.clone());
+    tokio::spawn(async move { create_inner(&st, &actor, id).await }).await.map_err(|e| anyhow::anyhow!("Anlegen des Firmware-Repositorys abgebrochen: {e}"))?
+}
+
+async fn create_inner(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
+    let p = fwdb::original_project(&st.db, id).await?;
+    let guid = fwdb::project_guid(&p);
     let (Some(root), Some(repo)) = (st.files.firmware_root.clone().filter(|_| active(&st.files)), repo_dir(&st.files, id)) else {
         return Err(not_served());
     };
     let _g = folderlocks::guard(std::slice::from_ref(&repo)).await;
-    if repo_ready(&repo).await.map_err(|e| conflict(format!("Projekt #{id}: {e}")))? {
+    if check_repo(&repo, id, &guid).await? {
         return Ok(Created { created: false, commit: ref_commit(&repo, &format!("refs/heads/{MAIN}")).await, url: url_path(id) });
     }
     let stamp = format!("{}-{}", std::process::id(), chrono::Local::now().timestamp_millis());
@@ -300,6 +340,7 @@ pub async fn create(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
         must(&root, &["init", "-q", "--bare", "-b", MAIN, &b]).await?;
         // who pushed what: the reflog keeps the committer set from the login
         must(&bare, &["config", "core.logAllRefUpdates", "true"]).await?;
+        must(&bare, &["config", OWNER_KEY, &guid]).await?;
         let w = work.to_string_lossy().into_owned();
         must(&bare, &["fetch", "-q", "--no-tags", &w, &format!("refs/heads/{MAIN}:refs/heads/{MAIN}")]).await?;
         tokio::fs::rename(&bare, &repo).await?;
@@ -310,7 +351,7 @@ pub async fn create(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
     if let Err(e) = done {
         let _ = tokio::fs::remove_dir_all(&bare).await;
         tracing::error!("Projekt #{id}: Firmware-Repository nicht angelegt: {e:#}");
-        return Err(conflict(format!("Firmware-Repository von Projekt #{id} nicht angelegt: {e}")));
+        return Err(conflict(format!("Firmware-Repository von Projekt #{id} nicht angelegt (Einzelheiten im Protokoll des Servers)")));
     }
     let commit = ref_commit(&repo, &format!("refs/heads/{MAIN}")).await;
     tracing::info!("Projekt #{id}: Firmware-Repository {} angelegt (für {})", repo.display(), actor.user);
@@ -342,15 +383,18 @@ pub struct Overview {
 /// Firmware state of project `id` (the original row; an older one is 404).
 pub async fn overview(st: &Shared, id: i64) -> Result<Overview> {
     let releases = fwdb::list(&st.db, id).await?;
+    let guid = fwdb::project_guid(&fwdb::original_project(&st.db, id).await?);
     let available = active(&st.files);
     let (mut repo, mut repo_error, mut head) = (false, None, None);
     if let Some(dir) = repo_dir(&st.files, id).filter(|_| available) {
-        match repo_ready(&dir).await {
+        match check_repo(&dir, id, &guid).await {
             Ok(true) => {
                 repo = true;
                 head = ref_commit(&dir, &format!("refs/heads/{MAIN}")).await;
             }
             Ok(false) => {}
+            // the other project's repository: refused like every other access
+            Err(e) if e.to_string() == foreign(id).to_string() => return Err(e),
             Err(e) => repo_error = Some(e.to_string()),
         }
     }
@@ -389,43 +433,82 @@ async fn resolve_commit(repo: &Path, want: Option<&str>) -> Result<String> {
     Ok(sha)
 }
 
+/// Marker line ElageR writes into the message of a release tag.
+fn tag_marker(id: i64, guid: &str) -> String {
+    format!("ElageR: Projekt #{id} ({guid})")
+}
+
+/// Whether the existing tag `tag` is one ElageR made for this project on
+/// `commit` (annotated, with [`tag_marker`]): left behind by a release whose
+/// database step never ran (server stopped), so a retry takes it over.
+async fn adoptable(repo: &Path, tag: &str, id: i64, guid: &str, commit: &str) -> Result<bool> {
+    let r = format!("refs/tags/{tag}");
+    let kind = must(repo, &["for-each-ref", "--format=%(objecttype)", &r]).await?.text();
+    if kind != "tag" {
+        return Ok(false);
+    }
+    let body = must(repo, &["for-each-ref", "--format=%(contents)", &r]).await?.text();
+    let marker = tag_marker(id, guid);
+    Ok(body.lines().any(|l| l.trim() == marker) && ref_commit(repo, &r).await.as_deref() == Some(commit))
+}
+
 /// "Firmware freigeben": the annotated tag `fw-<x.y.z>` on the chosen commit
 /// (default: tip of `main`) and its row in `elager_firmware_release`. Refuses a
-/// version that is not strict `x.y.z`, a tag that exists (in the table or the
-/// repository) and hardware revisions that are not this project's. A failed
-/// database step removes the tag again.
+/// version that is not strict `x.y.z`, a tag that exists (in the table, or in
+/// the repository unless ElageR made it for this project on this commit and
+/// only the row is missing: then it is taken over) and hardware revisions that
+/// are not this project's. Runs as a task of its own (a client that goes away
+/// does not leave a tag without its row); a failed database step removes the tag again.
 pub async fn release(st: &Shared, actor: &Actor, id: i64, r: &NewRelease) -> Result<Release> {
+    let (st, actor, r) = (st.clone(), actor.clone(), r.clone());
+    tokio::spawn(async move { release_inner(&st, &actor, id, &r).await }).await.map_err(|e| anyhow::anyhow!("Firmware-Freigabe abgebrochen: {e}"))?
+}
+
+async fn release_inner(st: &Shared, actor: &Actor, id: i64, r: &NewRelease) -> Result<Release> {
     let (version, tag, hw) = fwdb::prepare(&st.db, id, r).await?;
     if !active(&st.files) {
         return Err(not_served());
     }
     let repo = repo_dir(&st.files, id).ok_or_else(not_served)?;
+    let p = fwdb::original_project(&st.db, id).await?;
+    let guid = fwdb::project_guid(&p);
     // no push and no second release on this repository meanwhile
     let _g = folderlocks::guard(std::slice::from_ref(&repo)).await;
-    if !repo_ready(&repo).await.map_err(|e| conflict(format!("Projekt #{id}: {e}")))? {
+    if !check_repo(&repo, id, &guid).await? {
         return Err(conflict(format!("Projekt #{id} hat noch kein Firmware-Repository – erst „Firmware-Repository anlegen“")));
     }
-    if git(&repo, &["rev-parse", "-q", "--verify", &format!("refs/tags/{tag}")]).await?.ok {
-        return Err(conflict(format!("Tag {tag} gibt es im Firmware-Repository schon")));
-    }
     let commit = resolve_commit(&repo, r.commit.as_deref()).await?;
-    let p = fwdb::original_project(&st.db, id).await?;
-    use crate::db::RowExt;
-    let mut msg = format!("{} – Firmware {version}", p.text("bezeichnung").unwrap_or_else(|| format!("Projekt #{id}")));
-    if let Some(n) = r.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+    let adopt = if git(&repo, &["rev-parse", "-q", "--verify", &format!("refs/tags/{tag}")]).await?.ok {
+        if !adoptable(&repo, &tag, id, &guid, &commit).await? {
+            return Err(conflict(format!("Tag {tag} gibt es im Firmware-Repository schon")));
+        }
+        tracing::warn!("Projekt #{id}: Tag {tag} ohne Freigabe-Eintrag gefunden (von ElageR, gleicher Commit) – wird übernommen");
+        true
+    } else {
+        false
+    };
+    if !adopt {
+        use crate::db::RowExt;
+        let mut msg = format!("{} – Firmware {version}", p.text("bezeichnung").unwrap_or_else(|| format!("Projekt #{id}")));
+        if let Some(n) = r.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            msg.push_str("\n\n");
+            msg.push_str(n);
+        }
         msg.push_str("\n\n");
-        msg.push_str(n);
+        msg.push_str(&tag_marker(id, &guid));
+        let o = run_env(&repo, &["tag", "-a", &tag, "-m", &msg, &commit], Some(&identity(&actor.user)), TIMEOUT_LONG, &isolated()).await?;
+        if !o.ok {
+            tracing::error!("Projekt #{id}: Tag {tag} nicht angelegt: {}", o.reason());
+            return Err(conflict(format!("Tag {tag} nicht angelegt (Einzelheiten im Protokoll des Servers)")));
+        }
     }
-    msg.push_str(&format!("\n\nElageR: Projekt #{id}"));
-    let o = run_env(&repo, &["tag", "-a", &tag, "-m", &msg, &commit], Some(&identity(&actor.user)), TIMEOUT_LONG, &isolated()).await?;
-    if !o.ok {
-        return Err(conflict(format!("Tag {tag} nicht angelegt: {}", o.reason())));
-    }
-    let new_id = match fwdb::insert(&st.db, actor, id, &version, &tag, &commit, r.note.as_deref(), &hw).await {
+    let new_id = match fwdb::insert(&st.db, actor, id, &guid, &version, &tag, &commit, r.note.as_deref(), &hw).await {
         Ok(n) => n,
         Err(e) => {
-            if let Err(e2) = must(&repo, &["tag", "-d", &tag]).await {
-                tracing::warn!("Projekt #{id}: Tag {tag} nach Fehler nicht entfernt: {e2}");
+            if !adopt {
+                if let Err(e2) = must(&repo, &["tag", "-d", &tag]).await {
+                    tracing::warn!("Projekt #{id}: Tag {tag} nach Fehler nicht entfernt: {e2}");
+                }
             }
             return Err(e);
         }
@@ -437,14 +520,15 @@ pub async fn release(st: &Shared, actor: &Actor, id: i64, r: &NewRelease) -> Res
 // ---------------------------------------------------------------- push
 
 /// A path no commit of a firmware repository may hold: secrets and database
-/// files (`.env`, `*.pem`, `.ssh/`, `.gnupg/`, SQLite files …). Unlike the
-/// project folders, settings files such as `platformio.ini` and hidden entries
+/// files (`.env`, `*.pem`, `.ssh/`, `.gnupg/`, `*.ini` such as `EleLa.ini`,
+/// SQLite files …). Unlike the project folders, PlatformIO's `platformio.ini`
+/// (that exact name, in any folder) and hidden entries
 /// such as `.vscode/` or `.github/` are fine: nothing here is a shared folder
 /// whose files go out unasked, everything was pushed on purpose.
 pub fn refused_path(path: &str) -> bool {
     path.split('/').any(|c| {
         let l = c.to_lowercase();
-        matches!(l.as_str(), ".ssh" | ".gnupg") || (crate::gitpaths::sensitive_name(c) && !(l.ends_with(".ini") || l.ends_with(".ini.bak")))
+        matches!(l.as_str(), ".ssh" | ".gnupg") || (crate::gitpaths::sensitive_name(c) && l != "platformio.ini")
     })
 }
 
@@ -498,6 +582,8 @@ async fn prepare_staging(repo: &Path) -> Result<PathBuf> {
     for (r, sha) in &want {
         must(&sp, &["update-ref", r, sha]).await?;
     }
+    // leftovers of a push that was cut short (server stopped before the decision)
+    clear_staging_objects(&sp).await;
     Ok(sp)
 }
 
@@ -583,7 +669,7 @@ async fn decide_inner(repo: &Path, sp: &Path, user: &str) -> std::result::Result
     env.push(("GIT_COMMITTER_EMAIL", mail.into()));
     let env: Vec<(&str, &std::ffi::OsStr)> = env.iter().map(|(k, v)| (*k, v.as_os_str())).collect();
     let sp_s = sp.to_string_lossy().into_owned();
-    let o = run_env(repo, &["fetch", "-q", "--no-tags", "--prune", "--update-head-ok", &sp_s, "+refs/heads/*:refs/heads/*"], None, TIMEOUT_LONG, &env).await.map_err(failed)?;
+    let o = run_env(repo, &["fetch", "-q", "--atomic", "--no-tags", "--prune", "--update-head-ok", &sp_s, "+refs/heads/*:refs/heads/*"], None, TIMEOUT_LONG, &env).await.map_err(failed)?;
     if !o.ok {
         return Err(format!("Übernahme ins Firmware-Repository fehlgeschlagen ({})", o.reason()));
     }
@@ -634,15 +720,18 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
         Ok(c) => c,
         Err(r) => return r,
     };
-    if let Err(e) = fwdb::original_project(&st.db, id).await {
-        return match e.downcast_ref::<DomainError>() {
-            Some(DomainError::NotFound(m)) => text(StatusCode::NOT_FOUND, m),
-            _ => {
-                tracing::error!("Projekt #{id} (Firmware-Git): {e:#}");
-                text(StatusCode::INTERNAL_SERVER_ERROR, "Datenbankfehler")
-            }
-        };
-    }
+    let refused = |e: anyhow::Error| match e.downcast_ref::<DomainError>() {
+        Some(DomainError::NotFound(m)) => text(StatusCode::NOT_FOUND, m),
+        Some(DomainError::Conflict(m)) => text(StatusCode::CONFLICT, m),
+        _ => {
+            tracing::error!("Projekt #{id} (Firmware-Git): {e:#}");
+            text(StatusCode::INTERNAL_SERVER_ERROR, "Datenbank- oder Git-Fehler")
+        }
+    };
+    let guid = match fwdb::original_project(&st.db, id).await {
+        Ok(p) => fwdb::project_guid(&p),
+        Err(e) => return refused(e),
+    };
     let (Some(root), Some(repo)) = (st.files.firmware_root.clone(), repo_dir(&st.files, id)) else {
         return text(StatusCode::NOT_FOUND, "Keine Firmware-Repositories auf diesem Server");
     };
@@ -653,10 +742,10 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
             &format!("Projekt #{id} hat noch kein Firmware-Repository – es entsteht, wenn jemand mit dem Recht „Projekte“ in ElageR „Firmware-Repository anlegen“ wählt"),
         )
     };
-    match repo_ready(&repo).await {
+    match check_repo(&repo, id, &guid).await {
         Ok(true) => {}
         Ok(false) => return missing(),
-        Err(e) => return text(StatusCode::CONFLICT, &format!("Projekt #{id}: {e}")),
+        Err(e) => return refused(e),
     }
     let repo_name = format!("/{id}.git");
     if !push {
@@ -672,8 +761,10 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     // no second push and no release on this repository until ElageR decided
     let guard = folderlocks::guard(std::slice::from_ref(&repo)).await;
     // (removed meanwhile? then there is nothing to push into)
-    if !matches!(repo_ready(&repo).await, Ok(true)) {
-        return missing();
+    match check_repo(&repo, id, &guid).await {
+        Ok(true) => {}
+        Ok(false) => return missing(),
+        Err(e) => return refused(e),
     }
     if let Err(e) = prepare_staging(&repo).await {
         return crate::githttp::failed(&label, e);

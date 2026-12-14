@@ -115,3 +115,32 @@ pub fn spawn(mut c: Command, log: PathBuf) -> Proc {
     Proc(child, log)
 }
 
+/// Writes an executable script (Unix): to a temporary name, closed, made
+/// executable, then renamed into place – the file is never executed while open
+/// for writing in this process.
+#[cfg(unix)]
+pub fn write_script(path: &std::path::Path, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = path.with_extension("tmp-script");
+    std::fs::write(&tmp, content).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
+/// Spawns `cmd`, retrying for a while on "Text file busy" (ETXTBSY): another
+/// thread of the test binary may have forked while a script it runs was still
+/// open for writing, and the child keeps that descriptor until its own exec.
+pub fn spawn_retry(cmd: &mut std::process::Command) -> std::process::Child {
+    let mut last = None;
+    for _ in 0..50 {
+        match cmd.spawn() {
+            Ok(c) => return c,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    panic!("{}", last.map(|e| e.to_string()).unwrap_or_default())
+}
