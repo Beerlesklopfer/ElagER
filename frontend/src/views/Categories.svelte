@@ -3,7 +3,8 @@
 <script>
   import { untrack } from 'svelte';
   // Category tree (tree_typ): every part needs one; here it is created, renamed, moved and deleted.
-  import { api } from '../lib/api.js';
+  import { api, qs } from '../lib/api.js';
+  import Photo from '../components/Photo.svelte';
   import { t } from '../lib/i18n.svelte.js';
   import { askDelete } from '../lib/confirm.svelte.js';
   import { qty } from '../lib/format.js';
@@ -24,6 +25,19 @@
     try { tree = await loadLookups(); } catch (e) { fail(e); }
   }
   $effect(() => { load(); });
+
+  // parts of the selected category (subcategories included, as the backend filter does)
+  let parts = $state(null);
+  let partsFor = null;
+  $effect(() => {
+    const id = sel;
+    parts = null;
+    partsFor = id;
+    if (id === null) return;
+    api.get(`/parts${qs({ typ: id, limit: 500 })}`)
+      .then((r) => { if (partsFor === id) parts = r; })
+      .catch((e) => { if (partsFor === id) fail(e); });
+  });
 
   // id → node and id → path (for breadcrumbs and the parent choice)
   const index = $derived.by(() => {
@@ -142,6 +156,28 @@
           {/each}
         </ul>
       {/if}
+      <h3>{t('categories.parts_list')}</h3>
+      {#if parts === null}
+        <p class="muted small">{t('common.loading')}</p>
+      {:else if parts.rows.length}
+        <table class="data">
+          <thead><tr><th>{t('common.name')}</th><th>{t('parts.type')}</th><th class="num">{t('parts.variants_n')}</th><th class="num">{t('parts.stock')}</th></tr></thead>
+          <tbody>
+            {#each parts.rows as p (p.id)}
+              <tr class="click" onclick={() => go('parts', p.id)}>
+                <td><div class="namecell"><Photo id={p.foto_id} alt={p.bezeichnung} /><div><strong>{p.bezeichnung}</strong>{#if p.unter_min > 0} <span class="chip warn">min</span>{/if}
+                  {#if p.info}<div class="small muted clip">{p.info}</div>{/if}</div></div></td>
+                <td class="muted">{p.typ ?? ''}</td>
+                <td class="num">{p.varianten}</td>
+                <td class="num mono">{qty(p.menge)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if parts.total > parts.rows.length}<p class="muted small">{t('categories.parts_more', { n: parts.rows.length, total: parts.total })}</p>{/if}
+      {:else}
+        <p class="muted small">{t('categories.parts_none')}</p>
+      {/if}
     {:else}
       <p class="empty">{t('categories.pick')}</p>
     {/if}
@@ -156,7 +192,10 @@
   .head { display: flex; align-items: center; gap: var(--s3); justify-content: space-between; }
   .head h1 { margin: 0; }
   .scroll { overflow: auto; min-height: 0; }
-  .detail { padding: var(--s5); display: grid; gap: var(--s3); align-content: start; max-width: 760px; }
+  .detail { padding: var(--s5); display: grid; gap: var(--s3); align-content: start; max-width: 1100px; overflow: auto; min-height: 0; }
+  .namecell { display: flex; gap: var(--s2); align-items: center; }
+  .clip { max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  tr.click { cursor: pointer; }
   .detail h2 { margin: 0; }
   .crumbs { display: flex; gap: var(--s2); flex-wrap: wrap; min-height: 1.2em; }
   .link { border: 0; background: none; padding: 0; color: var(--copper-ink, var(--copper)); cursor: pointer; text-decoration: underline; }
