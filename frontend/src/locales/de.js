@@ -435,6 +435,8 @@ export default {
   'knowledge.title': 'Wissen',
   'knowledge.family': "Kategorie",
   'knowledge.family_hint': "„/“ trennt Unterkategorien, z. B. Bauteile/Quarze",
+  'knowledge.conflict_title': 'Seite inzwischen geändert',
+  'knowledge.conflict_reload': 'Neu laden (Änderungen verwerfen)',
   'knowledge.families': "Kategorien",
   'knowledge.all': "Alle Einträge",
   'knowledge.no_family': "Ohne Kategorie",

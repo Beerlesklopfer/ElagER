@@ -240,9 +240,20 @@
       replaceHash('#/knowledge');
     }
   });
+  // knowledge: the state (base) the dialog was opened with; a save names it, so a
+  // change made meanwhile (e.g. a note of the AI) is not overwritten (409)
+  let editBase = null;
   async function edit(r) {
     if (kind === 'addresses') { editId = r.id; adrOpen = true; return; }
-    try { values = await api.get(`/t/${table}/${r.id}`); editId = r.id; open = true; } catch (e) { fail(e); }
+    try {
+      if (kind === 'knowledge') {
+        // fields and base from one read
+        const p = await api.get(`/knowledge/${r.id}/html`);
+        values = { id: p.id, bezeichnung: p.bezeichnung, thema: p.thema, handbuch: p.handbuch, beschreibung: p.beschreibung };
+        editBase = p.base;
+      } else values = await api.get(`/t/${table}/${r.id}`);
+      editId = r.id; open = true;
+    } catch (e) { fail(e); }
   }
   // #/addresses/<id> (e.g. from the global search) opens that address.
   $effect(() => {
@@ -255,13 +266,25 @@
   const adrDone = () => load();
   async function save(v) {
     try {
-      if (editId) await api.put(`/t/${table}/${editId}`, v);
+      if (editId && kind === 'knowledge') await api.put(`/knowledge/${editId}`, { ...v, base: editBase });
+      else if (editId) await api.put(`/t/${table}/${editId}`, v);
       else await api.post(`/t/${table}`, v);
       toast(t('common.saved')); load(); loadLookups().catch(() => {});
       if (grp) loadFamilies();
       // the page read (or one linking to a page just created) shows the new state
       if (kind === 'knowledge') kp?.refresh();
-    } catch (e) { fail(e); throw e; }
+    } catch (e) {
+      if (kind === 'knowledge' && editId && e.status === 409 && !e.message.includes('ohne --token')) {
+        // changed meanwhile: reload (the draft is discarded) or keep editing to copy it
+        if (await ask({ title: t('knowledge.conflict_title'), text: e.message, ok: t('knowledge.conflict_reload'), danger: true })) {
+          const id = editId;
+          open = false;
+          await edit({ id });
+        }
+        throw e;
+      }
+      fail(e); throw e;
+    }
   }
   async function del() {
     if (!(await askDelete(values.bezeichnung))) return;

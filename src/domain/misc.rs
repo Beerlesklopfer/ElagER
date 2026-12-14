@@ -704,7 +704,7 @@ fn is_unique_violation(e: &anyhow::Error) -> bool {
 async fn check_unique_name(tx: &mut crate::db::Tx, table: &str, required: &str, id: Option<i64>, data: &Data) -> Result<()> {
     let is_adr = table == "adr";
     let per_parent = matches!(table, "adr" | "tree_typ");
-    if !matches!(table, "kiste" | "gehause" | "bauteilverwandt" | "adr" | "tree_typ" | "elager_medium") {
+    if !matches!(table, "kiste" | "gehause" | "bauteilverwandt" | "adr" | "tree_typ" | "elager_medium" | "wissen") {
         return Ok(());
     }
     if !data.contains_key(required) && !(per_parent && data.contains_key("id_id")) {
@@ -722,9 +722,9 @@ async fn check_unique_name(tx: &mut crate::db::Tx, table: &str, required: &str, 
         return Ok(());
     };
     let key = name.trim().to_lowercase();
-    // label media: only a new name is checked, so rows that are duplicates
-    // already (no unique index before) stay editable
-    if table == "elager_medium" && stored.as_ref().and_then(|r| r.text(required)).is_some_and(|b| b.trim().to_lowercase() == key) {
+    // label media and knowledge pages: only a new name is checked, so rows that
+    // are duplicates already (no unique index before, EleLa data) stay editable
+    if matches!(table, "elager_medium" | "wissen") && stored.as_ref().and_then(|r| r.text(required)).is_some_and(|b| b.trim().to_lowercase() == key) {
         return Ok(());
     }
     let mut sql = format!("SELECT ID, Bezeichnung FROM {table} WHERE ID <> ?");
@@ -1133,9 +1133,9 @@ mod adr_tests {
     #[tokio::test]
     async fn unique_index_violation_is_a_conflict() {
         let (_dir, db, actor) = setup().await;
-        db.execute_raw("CREATE UNIQUE INDEX elager_test_wissen_ix ON wissen(Bezeichnung)").await.unwrap();
-        generic_save(&db, &actor, "wissen", None, data! {"bezeichnung" => "Löten"}).await.unwrap();
-        let e = generic_save(&db, &actor, "wissen", None, data! {"bezeichnung" => "Löten"}).await.unwrap_err();
+        db.execute_raw("CREATE UNIQUE INDEX elager_test_kistenart_ix ON elager_kistenart(Bezeichnung)").await.unwrap();
+        generic_save(&db, &actor, "elager_kistenart", None, data! {"bezeichnung" => "Löten"}).await.unwrap();
+        let e = generic_save(&db, &actor, "elager_kistenart", None, data! {"bezeichnung" => "Löten"}).await.unwrap_err();
         assert!(e.downcast_ref::<super::super::DomainError>().is_some_and(|d| matches!(d, super::super::DomainError::Conflict(_))), "{e:#}");
         assert_eq!(e.to_string(), "'Löten' existiert bereits (von der Datenbank abgelehnt)");
     }
