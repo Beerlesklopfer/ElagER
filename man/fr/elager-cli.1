@@ -389,12 +389,15 @@ KiCad tourne dans sa propre portée systemd (ou session) et survit à un
 redémarrage du démon.
 Un dossier sans état valide est mis de côté, jamais supprimé ; de même une
 copie contenant des commits ou des fichiers que git n'a pas pris après l'envoi
-(fichiers cachés, stash).
-Les fichiers exclus par le
-.I .gitignore
-.RB ( *.kicad_prl ,
+(fichiers cachés ou ignorés, stash ; le fichier d'exclusions global ne
+s'applique pas).
+Seul ce que KiCad régénère ne compte pas :
+.BR *.kicad_prl ,
 .BR *\-backups/ ,
-fichiers de verrou) ne sont jamais envoyés et ne comptent pas.
+fichiers de verrou,
+.BR fp\-info\-cache ,
+sauvegardes automatiques et fichiers
+.BR *\-bak .
 Un lien hors du dossier du projet ou vers un fichier absent n'ouvre rien et
 ne laisse aucun verrou.
 Si l'envoi échoue, copie et verrou restent ; le démon réessaie toutes les

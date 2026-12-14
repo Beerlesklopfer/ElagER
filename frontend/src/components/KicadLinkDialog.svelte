@@ -14,12 +14,13 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { copyText } from '../lib/clipboard.js';
-  import { dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand } from '../lib/kicadlink.js';
+  import { dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand, onWindows } from '../lib/kicadlink.js';
   // readonly: the link asks for a read-only copy (`&readonly=1`, no lock)
   let { open = $bindable(false), url = '', link = '', readonly = false } = $props();
 
   const https = location.protocol === 'https:';
   const setup = setupCommands(location.origin);
+  const windows = onWindows();
   const viaGit = $derived(linkNamesProject(link));
   // read from the storage each time the dialog opens (Einstellungen may have changed it)
   const suppressed = $derived(open && skipDialog(dialogSkipped(), https, link));
@@ -54,8 +55,8 @@
   {#if link}
     <p class="muted small">{t('kicadlink.manual')}</p>
     <div class="line">
-      <code class="mono small">{openCommand(link)}</code>
-      <button class="btn small quiet" onclick={() => copy(openCommand(link))}>{t('dav.copy')}</button>
+      <code class="mono small">{openCommand(link, windows)}</code>
+      <button class="btn small quiet" onclick={() => copy(openCommand(link, windows))}>{t('dav.copy')}</button>
     </div>
   {:else if url}
     <div class="line">

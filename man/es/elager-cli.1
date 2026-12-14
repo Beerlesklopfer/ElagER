@@ -382,12 +382,15 @@ segundos tras un fin rápido del programa iniciado.
 KiCad funciona en su propio ámbito de systemd (o sesión) y sobrevive a un
 reinicio del demonio.
 Una carpeta sin estado válido se aparta, nunca se borra; igual una copia con
-commits o archivos que git no tomó tras la subida (archivos ocultos, stash).
-Los archivos que excluye el
-.I .gitignore
-.RB ( *.kicad_prl ,
+commits o archivos que git no tomó tras la subida (archivos ocultos o
+ignorados, stash; el archivo global de exclusiones no se aplica).
+Solo lo que KiCad regenera no cuenta:
+.BR *.kicad_prl ,
 .BR *\-backups/ ,
-archivos de bloqueo) nunca se suben y no cuentan.
+archivos de bloqueo,
+.BR fp\-info\-cache ,
+autoguardados y archivos
+.BR *\-bak .
 Un enlace fuera de la carpeta del proyecto o a un archivo inexistente no abre
 nada y no deja bloqueo.
 Si la subida falla, copia y bloqueo se quedan; el demonio reintenta cada

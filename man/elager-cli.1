@@ -376,13 +376,16 @@ seconds after the started program ended quickly.
 KiCad runs in its own systemd scope (or session) and survives a restart of
 the daemon.
 A folder without valid state is moved aside, never deleted; so is a copy
-with commits or files git did not take after the push (hidden files, a stash).
-Files the
-.I .gitignore
-excludes
-.RB ( *.kicad_prl ,
+with commits or files git did not take after the push (hidden or ignored
+files, a stash; the global excludes file is not applied).
+Only what KiCad regenerates does not count:
+.BR *.kicad_prl ,
 .BR *\-backups/ ,
-lock files) are never uploaded and do not count.
+lock files,
+.BR fp\-info\-cache ,
+autosaves and
+.B *\-bak
+files.
 A link outside the project folder or to a missing file opens nothing and
 leaves no lock.
 When pushing fails, copy and lock stay; the daemon retries every

@@ -387,13 +387,15 @@ KiCad läuft in einem eigenen systemd-Bereich (oder einer eigenen Sitzung) und
 übersteht einen Neustart des Daemons.
 Ein Ordner ohne gültigen Zustand wird beiseitegelegt, nie gelöscht; ebenso
 eine Kopie mit Commits oder Dateien, die git nach dem Hochladen nicht
-mitgenommen hat (versteckte Dateien, Stash).
-Dateien, die die
-.I .gitignore
-ausschließt
-.RB ( *.kicad_prl ,
+mitgenommen hat (versteckte oder ignorierte Dateien, Stash; die globale
+Ausschlussdatei gilt dabei nicht).
+Nur was KiCad selbst neu erzeugt, zählt nicht:
+.BR *.kicad_prl ,
 .BR *\-backups/ ,
-Sperrdateien), werden nie hochgeladen und zählen nicht.
+Sperrdateien,
+.BR fp\-info\-cache ,
+Autosicherungen und
+.BR *\-bak \-Dateien.
 Ein Link außerhalb des Projektordners oder auf eine fehlende Datei öffnet
 nichts und hinterlässt keine Sperre.
 Scheitert das Hochladen, bleiben Kopie und Sperre; der Daemon versucht es alle

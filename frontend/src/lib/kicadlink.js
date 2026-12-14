@@ -42,7 +42,19 @@ export function setupCommands(origin) {
   return [`elager-cli login --server ${origin}`, 'elager-cli register-url', 'elager-cli autostart on'];
 }
 
-/** The command to open the link by hand. */
-export function openCommand(link) {
-  return `elager-cli open-url '${String(link).replace(/'/g, "'\\''")}'`;
+/**
+ * The command to open the link by hand. POSIX shells get single quotes; on
+ * Windows (`windows`) double quotes, so cmd.exe and PowerShell do not split at `&`
+ * (a `"` cannot appear in the link: it is percent-encoded).
+ */
+export function openCommand(link, windows = false) {
+  const l = String(link);
+  if (windows) return `elager-cli open-url "${l.replace(/"/g, '%22')}"`;
+  return `elager-cli open-url '${l.replace(/'/g, "'\\''")}'`;
+}
+
+/** This browser runs on Windows (for [`openCommand`]). */
+export function onWindows(nav = globalThis.navigator) {
+  const p = nav?.userAgentData?.platform || nav?.platform || nav?.userAgent || '';
+  return /win/i.test(p) && !/darwin/i.test(p);
 }

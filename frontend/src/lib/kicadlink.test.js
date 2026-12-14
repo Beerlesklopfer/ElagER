@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SKIP_KEY, dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand } from './kicadlink.js';
+import { SKIP_KEY, dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand, onWindows } from './kicadlink.js';
 
 function memory() {
   const m = new Map();
@@ -40,4 +40,11 @@ test('links, setup and the command by hand', () => {
   assert.equal(linkNamesProject(''), false);
   assert.deepEqual(setupCommands('https://elager.lan'), ['elager-cli login --server https://elager.lan', 'elager-cli register-url', 'elager-cli autostart on']);
   assert.equal(openCommand("elager://kicad?url=a'b"), "elager-cli open-url 'elager://kicad?url=a'\\''b'");
+  assert.equal(openCommand('elager://kicad?url=x&project=4', true), 'elager-cli open-url "elager://kicad?url=x&project=4"');
+  assert.equal(openCommand('a"b', true), 'elager-cli open-url "a%22b"');
+  assert.equal(onWindows({ platform: 'Win32' }), true);
+  assert.equal(onWindows({ userAgentData: { platform: 'Windows' } }), true);
+  assert.equal(onWindows({ platform: 'Linux x86_64' }), false);
+  assert.equal(onWindows({ platform: 'MacIntel' }), false);
+  assert.equal(onWindows(undefined), false);
 });
