@@ -414,7 +414,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     // Logs go to stderr so the stdio MCP transport stays clean (and into the log file in the background).
     use std::io::IsTerminal;
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()))
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn,pdf_extract=error,lopdf=error".into()))
         .with_writer(std::io::stderr)
         .with_ansi(!stdio_mcp && std::io::stderr().is_terminal())
         .init();
