@@ -466,6 +466,24 @@ pub(crate) fn server_tools_allowed(st: &AppState, access: &Access, rights: &[cra
     }
 }
 
+/// Refusal of writing the knowledge base and the project wikis on an open network
+/// server (no token, no users): only locally, with the token or logged in.
+pub(crate) const OPEN_WIKI_WRITE: &str = "Im Netzwerk ohne --token gesperrt: Wissen und Wiki schreiben nur lokal, mit Token oder angemeldet";
+
+/// Open network operation: not only on loopback, no token and no users, so every
+/// client gets [`Access::Open`] (the MCP clients of that server included).
+pub(crate) async fn open_network(st: &AppState) -> bool {
+    !st.loopback_only && st.token.is_none() && !st.auth.login_enabled(&st.db).await
+}
+
+/// Writing the knowledge base (`wissen`) refused on an open network server (409).
+fn knowledge_write_allowed(access: &Access, table: &str) -> Result<(), ApiError> {
+    match matches!(access, Access::Open) && table.eq_ignore_ascii_case("wissen") {
+        true => Err(DomainError::Conflict(OPEN_WIKI_WRITE.into()).into()),
+        false => Ok(()),
+    }
+}
+
 /// Rights that open the folder chooser and the stored-path helpers.
 const PATH_RIGHTS: &[crate::auth::Right] = &[crate::auth::Right::Teile, crate::auth::Right::Projekte, crate::auth::Right::Einstellungen];
 const SETTINGS: &[crate::auth::Right] = &[crate::auth::Right::Einstellungen];
@@ -1698,7 +1716,8 @@ async fn knowledge_topic_set(State(st): State<Shared>, User(a): User, Json(b): J
 /// The editor's save of a knowledge entry: the fields as for `PUT /t/wissen/{id}`
 /// plus `base` (from `/knowledge/{id}/html`); changed meanwhile (e.g. a note of
 /// the AI) → 409, nothing written.
-async fn knowledge_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<crate::domain::knowledge::Saved> {
+async fn knowledge_save(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<crate::domain::knowledge::Saved> {
+    knowledge_write_allowed(&access, "wissen")?;
     let mut b = b;
     let base = b.as_object_mut().and_then(|o| o.remove("base")).and_then(|v| v.as_str().map(str::to_string)).filter(|s| !s.trim().is_empty());
     let base = base.ok_or_else(|| domain::invalid("Stand der Seite (base) fehlt – Seite neu laden"))?;
@@ -1751,6 +1770,7 @@ async fn is_known_printer(st: &AppState, anschluss: &str, adresse: &str) -> bool
 }
 
 async fn generic_create(State(st): State<Shared>, access: Access, User(a): User, Path(t): Path<String>, Json(b): Json<J>) -> R<J> {
+    knowledge_write_allowed(&access, &t)?;
     printer_target_allowed(&st, &access, &t, None, &b).await?;
     let id = generic_save_any(&st, &a, &t, None, data_from_json(&b)?).await?;
     Ok(Json(json!({"id": id})))
@@ -1766,12 +1786,14 @@ async fn generic_save_any(st: &Shared, a: &domain::Actor, t: &str, id: Option<i6
 }
 
 async fn generic_update(State(st): State<Shared>, access: Access, User(a): User, Path((t, id)): Path<(String, i64)>, Json(b): Json<J>) -> R<J> {
+    knowledge_write_allowed(&access, &t)?;
     printer_target_allowed(&st, &access, &t, Some(id), &b).await?;
     generic_save_any(&st, &a, &t, Some(id), data_from_json(&b)?).await?;
     Ok(ok())
 }
 
-async fn generic_delete(State(st): State<Shared>, User(a): User, Path((t, id)): Path<(String, i64)>) -> R<J> {
+async fn generic_delete(State(st): State<Shared>, access: Access, User(a): User, Path((t, id)): Path<(String, i64)>) -> R<J> {
+    knowledge_write_allowed(&access, &t)?;
     misc::generic_delete(&st.db, &a, &t, id).await?;
     Ok(ok())
 }
@@ -3746,6 +3768,64 @@ mod login_tests {
 
     /// Project folder as ZIP over REST: `lesen` gets 403, a write without Origin is
     /// refused (CSRF), `projekte` unpacks and links; the folder name is taken then.
+    /// Writing the knowledge base over REST: refused on an open network server
+    /// (generic endpoint and the editor's save); logged in it needs `teile` and
+    /// the base; with the token and locally it works.
+    #[tokio::test]
+    async fn knowledge_write_open_network_and_rights() {
+        use crate::db::RowExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let s = crate::domain::knowledge::append(&db, &Actor::new("KI-Test"), None, Some("Pixel-LEDs"), "Notiz", None, None, true).await.unwrap();
+        let st = state(db.clone(), false, None);
+        let addr = serve(st.clone()).await;
+        let put = json!({"beschreibung": "neu", "base": s.base}).to_string();
+        // open network operation (no token, no users): reading yes, writing no
+        let r = http(addr, "GET", &format!("/api/knowledge/{}/html", s.id), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        for (m, path, body) in [
+            ("POST", "/api/t/wissen".to_string(), json!({"bezeichnung": "Neu"}).to_string()),
+            ("PUT", format!("/api/t/wissen/{}", s.id), json!({"beschreibung": "neu"}).to_string()),
+            ("DELETE", format!("/api/t/wissen/{}", s.id), String::new()),
+            ("PUT", format!("/api/knowledge/{}", s.id), put.clone()),
+        ] {
+            let r = http(addr, m, &path, &[], &body).await;
+            assert_eq!(r.status, 409, "{m} {path}: {}", r.body);
+            assert!(r.body.contains("Im Netzwerk ohne --token gesperrt"), "{}", r.body);
+        }
+        // other generic tables stay as they were
+        let r = http(addr, "POST", "/api/t/gehause", &[], &json!({"bezeichnung": "SOT-23"}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(crate::db::crud::get(&db, "wissen", s.id).await.unwrap().unwrap().text("beschreibung").unwrap().contains("Notiz"));
+
+        // with users: `lesen` may not, `lager` (teile) may with the base
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lena", "lager").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let origin = format!("http://{addr}");
+        let (lena, lea) = (login(addr, "Lena").await, login(addr, "Lea").await);
+        let path = format!("/api/knowledge/{}", s.id);
+        let r = http(addr, "PUT", &path, &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &put).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "PUT", &path, &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &json!({"beschreibung": "neu"}).to_string()).await;
+        assert_eq!(r.status, 400, "base required: {}", r.body);
+        let r = http(addr, "PUT", &path, &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &put).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        // the old base again: 409 with the editor's message
+        let r = http(addr, "PUT", &path, &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &put).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("Die Seite wurde inzwischen geändert"), "{}", r.body);
+
+        // with the token on the network
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        let db2 = crate::db::test_db(&dir.path().join("b")).await;
+        let st2 = state(db2, false, Some("geheim"));
+        let addr2 = serve(st2).await;
+        let r = http(addr2, "POST", "/api/t/wissen", &[("Authorization", "Bearer geheim")], &json!({"bezeichnung": "Mit Token"}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+
     /// Datasheet download over REST: locked in an open network without token;
     /// with users the parts right, internal targets only with the administration
     /// right; the search needs the parts right; /api/info tells the GUI.

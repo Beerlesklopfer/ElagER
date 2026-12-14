@@ -274,7 +274,7 @@
       // the page read (or one linking to a page just created) shows the new state
       if (kind === 'knowledge') kp?.refresh();
     } catch (e) {
-      if (kind === 'knowledge' && editId && e.status === 409) {
+      if (kind === 'knowledge' && editId && e.status === 409 && !e.message.includes('ohne --token')) {
         // changed meanwhile: reload (the draft is discarded) or keep editing to copy it
         if (await ask({ title: t('knowledge.conflict_title'), text: e.message, ok: t('knowledge.conflict_reload'), danger: true })) {
           const id = editId;

@@ -775,6 +775,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
     }
     let db = &st.db;
     let actor = Actor::new(sess.ai_user.clone().unwrap_or_else(|| st.ai_user.clone()));
+    // the knowledge base and the project wikis are not written on an open network server
+    if matches!(name, "knowledge_write" | "knowledge_append" | "wiki_write" | "wiki_append") && crate::api::open_network(st).await {
+        return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
+    }
     let v = match name {
         "overview" => serde_json::to_value(misc::overview(db).await?)?,
         "search" => serde_json::to_value(search::search(db, &arg_s(a, "query").unwrap_or_default(), arg_i(a, "limit").unwrap_or(30)).await?)?,
@@ -3334,7 +3338,7 @@ mod tests {
 
     /// Writing the knowledge base needs the right `teile` in the GUI (generic
     /// endpoint `/t/wissen`); MCP has no user rights (token or local, like an
-    /// administrator), and an open network server writes as the GUI does there.
+    /// administrator); an open network server writes neither Wissen nor wikis.
     #[tokio::test]
     async fn knowledge_rights() {
         use axum::http::Method;
@@ -3343,6 +3347,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Arc::try_unwrap(state(crate::db::test_db(dir.path()).await, false)).ok().unwrap();
         s.loopback_only = false;
+        let st = Arc::new(s);
+        // open network server (no token, no users): read yes, write no – also the project wiki
+        for (tool, args) in [
+            ("knowledge_append", json!({"title": "Offen", "text": "x"})),
+            ("knowledge_write", json!({"title": "Offen", "markdown": "x"})),
+            ("wiki_write", json!({"project_id": 1, "page": "index", "markdown": "x"})),
+            ("wiki_append", json!({"project_id": 1, "text": "x"})),
+        ] {
+            let (err, v) = call(&st, tool, args).await;
+            assert!(err && v.as_str().unwrap().contains("Im Netzwerk ohne --token gesperrt"), "{tool}: {v}");
+        }
+        let (err, v) = call(&st, "knowledge_pages", json!({})).await;
+        assert!(!err && v.as_array().unwrap().is_empty(), "{v}");
+        // with the token it writes
+        let mut s = (*st).clone();
+        s.token = Some("geheim".into());
         let st = Arc::new(s);
         let (err, v) = call(&st, "knowledge_append", json!({"title": "Offen", "text": "x"})).await;
         assert!(!err && v["created"] == true, "{v}");
