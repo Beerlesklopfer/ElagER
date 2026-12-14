@@ -16,6 +16,7 @@ mod dav;
 mod db;
 mod domain;
 mod files;
+mod firmwaregit;
 mod githttp;
 mod gitpaths;
 mod gitrepo;
@@ -611,6 +612,18 @@ async fn run(mut cli: Cli) -> Result<()> {
             if !loopback_only && files.project_root.is_some() {
                 files.project_git = true;
                 tracing::info!("Projekt-Repositories unter /git/projects/<Projekt-ID>.git (Projektordner unter {})", files.project_root.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+                // firmware repositories: next to the library repository, else next to ProjektRoot
+                let bare = files.library.as_ref().map(|l| l.bare.clone());
+                if let Some(d) = firmwaregit::default_root(bare.as_deref(), files.project_root.as_deref()) {
+                    let protected = protected_dirs(&elager_ini.path, ini_path.as_deref(), &db.display_url);
+                    match firmwaregit::check_location(&d, &files, &protected).map_err(anyhow::Error::msg).and_then(|()| firmwaregit::setup_root(&d)) {
+                        Ok(root) => {
+                            tracing::info!("Firmware-Repositories unter /git/projects/<Projekt-ID>/firmware.git (Ordner {})", root.display());
+                            files.firmware_root = Some(root);
+                        }
+                        Err(e) => tracing::error!("{e:#} – Firmware-Repositories ausgeschaltet"),
+                    }
+                }
             }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
             // lifetime of workstation sessions, and the start values a reload compares with

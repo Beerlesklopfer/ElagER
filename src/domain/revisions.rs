@@ -51,7 +51,7 @@ pub struct Frozen {
     pub label: String,
 }
 
-fn label(v: &Row) -> String {
+pub fn label(v: &Row) -> String {
     let ver = v.text("version").unwrap_or_default();
     let rev = v.text("revision").unwrap_or_default();
     match (ver.is_empty(), rev.is_empty()) {

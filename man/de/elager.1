@@ -372,6 +372,18 @@ und die Sperre des Projekts, nur Fast-Forward des ausgecheckten Zweigs; der
 Push wird von ElageR geprüft und erst dann in den Ordner übernommen; die
 Kopfzeile X\-ElageR\-Workstation gibt der Client selbst an und schützt nur vor
 Versehen).
+Jedes Projekt hat dazu ein eigenes Firmware-Repository unter
+.BI /git/projects/ id /firmware.git
+(bare, im Ordner
+.B firmware
+neben dem Bibliotheks-Repository, sonst neben der Projektordner-Ablage; entsteht
+nur über „Firmware-Repository anlegen“; Lesen: jede Anmeldung, Hochladen: Recht
+.BR projekte ,
+ohne Sperre; Zweige anlegen und löschen erlaubt,
+.B main
+nur per Fast-Forward; Tags
+.BI fw\- x.y.z
+setzt nur ElageR bei „Firmware freigeben“).
 ElageR.ini:
 .BR "[Dateien] ProjektRoot" .
 .TP

@@ -388,6 +388,18 @@ As pastas de projeto diretamente sob
 são servidas da mesma forma em
 .BI /git/projects/ id .git
 (ID do projeto; push apenas com o bloqueio do projeto).
+Cada projeto tem ainda o seu próprio repositório de firmware em
+.BI /git/projects/ id /firmware.git
+(bare, na pasta
+.B firmware
+junto ao repositório da biblioteca; criado só por «Firmware-Repository anlegen»;
+push com o direito
+.BR projekte ,
+sem bloqueio, ramo
+.B main
+só por avanço rápido; as tags
+.BI fw\- x.y.z
+só são criadas pelo ElageR).
 ElageR.ini:
 .BR "[Dateien] Library" .
 .TP

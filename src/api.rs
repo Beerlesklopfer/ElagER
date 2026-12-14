@@ -522,6 +522,10 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
         .route("/projects/{id}/repo", post(project_repo_init))
+        .route("/projects/{id}/firmware", get(firmware_overview))
+        .route("/projects/{id}/firmware/repo", post(firmware_repo_init))
+        .route("/projects/{id}/firmware/releases", get(firmware_releases).post(firmware_release))
+        .route("/projects/{id}/revisions/{vid}/firmware", get(firmware_compatible))
         .route("/projects/{id}/parent", put(project_move))
         .route(
             "/projects/{id}/folder-zip",
@@ -2425,6 +2429,38 @@ async fn project_repo_init(State(st): State<Shared>, access: Access, User(a): Us
     domain::folderlocks::check_project(&st.db, &st.files, id, lock_writer(&access).as_deref()).await?;
     let commit = domain::revisions::init_repo(&st.db, &a, id, &dir).await?;
     Ok(Json(json!({"ok": true, "commit": commit, "folder": dir.display().to_string()})))
+}
+
+/// Firmware of a project: repository (clone address), releases, hardware revisions.
+async fn firmware_overview(State(st): State<Shared>, headers: HeaderMap, Path(id): Path<i64>) -> R<J> {
+    let ov = crate::firmwaregit::overview(&st, id).await?;
+    let clone_url = ov.url.as_deref().map(|u| server_url(&st, &headers, u));
+    let mut v = serde_json::to_value(ov)?;
+    v["clone_url"] = json!(clone_url);
+    Ok(Json(v))
+}
+
+/// "Firmware-Repository anlegen" (right `projekte`; no project lock).
+async fn firmware_repo_init(State(st): State<Shared>, headers: HeaderMap, User(a): User, Path(id): Path<i64>) -> R<J> {
+    let c = crate::firmwaregit::create(&st, &a, id).await?;
+    let clone_url = server_url(&st, &headers, &c.url);
+    let mut v = serde_json::to_value(c)?;
+    v["clone_url"] = json!(clone_url);
+    Ok(Json(v))
+}
+
+async fn firmware_releases(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::firmware::Release>> {
+    Ok(Json(domain::firmware::list(&st.db, id).await?))
+}
+
+/// "Firmware freigeben": tag `fw-<x.y.z>` and its row (right `projekte`).
+async fn firmware_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::firmware::NewRelease>) -> R<domain::firmware::Release> {
+    Ok(Json(crate::firmwaregit::release(&st, &a, id, &b).await?))
+}
+
+/// Firmware releases that name hardware revision `vid` as compatible.
+async fn firmware_compatible(State(st): State<Shared>, Path((id, vid)): Path<(i64, i64)>) -> R<Vec<domain::firmware::Release>> {
+    Ok(Json(domain::firmware::compatible(&st.db, id, vid).await?))
 }
 
 /// 3D model of the project's board as GLB (exported by kicad-cli, cached until the board changes).
