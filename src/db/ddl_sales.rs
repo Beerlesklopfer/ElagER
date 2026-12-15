@@ -28,11 +28,28 @@
 //!   while ausgestellt or bezahlt, the payment (`Bezahlt_Am`, `Bezahlt_Betrag`);
 //!   the stamp columns follow automatically.
 //! * `elager_lieferschein`: once `Status` ≠ `Entwurf` no DELETE; an UPDATE may
-//!   only change `Status` ausgeliefert → berechnet (with `Rechnung_ID`),
-//!   ausgeliefert → storniert, and berechnet → ausgeliefert (`Rechnung_ID`
-//!   cleared: the invoice was cancelled, plan step 6).
+//!   only change `Status` ausgeliefert → berechnet (with a `Rechnung_ID` of an
+//!   existing invoice that is a draft or issued), ausgeliefert → storniert, and
+//!   berechnet → ausgeliefert (`Rechnung_ID` cleared) while that invoice is
+//!   storniert, a draft or gone (plan step 6).
+//! * both headers: a new document is a draft; a draft with lines is not deleted
+//!   (delete its lines first); no INSERT/UPDATE takes the ID or number of a
+//!   locked document. The latter closes SQLite's `INSERT OR REPLACE` /
+//!   `UPDATE OR REPLACE`, which delete the conflicting row without DELETE
+//!   trigger (likewise for lines, VAT rates and number ranges).
 //! * the lines (`…pos`): no INSERT, UPDATE or DELETE while their document is
-//!   not a draft (also no moving a line into or out of such a document).
+//!   not a draft (also no moving a line into or out of such a document). The
+//!   document row is share-locked first (PostgreSQL `FOR SHARE`, MySQL/MariaDB
+//!   `LOCK IN SHARE MODE`), so a line cannot slip into a document being issued
+//!   by another transaction; issuing (R1) must lock the document FOR UPDATE.
+//! * `elager_nummernkreis`: a range in use (`Letzte_Nr` > 0) never decreases,
+//!   keeps kind, year and ID and is not deleted; Rechnung and Gutschrift never
+//!   share a prefix in the same year.
+//! * MySQL/MariaDB: the tables use `utf8mb4_bin` and the triggers compare the
+//!   bytes, so a change of case, accents or trailing spaces counts as a change.
+//!   Needs MySQL ≥ 8.0.16 or MariaDB ≥ 10.2.3 (CHECK constraints, several
+//!   triggers per event).
+//! * SQLite: validity dates must be real dates (`CHECK (x = date(x))`).
 //!
 //! On `db uninstall` (also `--purge`) the stamp/audit triggers go, the tables and
 //! the lock triggers stay: issued documents remain locked without ElageR.
@@ -41,7 +58,7 @@ use super::ddl::{mysql_stamp_triggers, pg_audit_fn, pg_stamp_fn, sqlite_stamp_tr
 use super::Backend;
 
 /// The sales tables (stamp/audit triggers, removed again by uninstall).
-pub const SALES_TABLES: [&str; 7] = [
+pub const SALES_TABLES: &[&str] = &[
     "elager_firma",
     "elager_ust_satz",
     "elager_nummernkreis",
@@ -220,7 +237,7 @@ const RECHNUNGPOS: &[Col] = &[
 const LIEFERSCHEIN: &[Col] = &[
     ("Nummer", Ty::Str(30), ""),
     // Lieferung | Ruecklieferung (return, phase R2)
-    ("Art", Ty::Str(16), "NOT NULL DEFAULT 'Lieferung'"),
+    ("Art", Ty::Str(20), "NOT NULL DEFAULT 'Lieferung'"),
     ("Status", Ty::Str(12), "NOT NULL DEFAULT 'Entwurf'"),
     // delivery date = date of supply
     ("Datum", Ty::Date, ""),
@@ -278,6 +295,21 @@ const LIEFERSCHEIN_CHECKS: &[&str] = &[
 const LIEFERSCHEINPOS_CHECKS: &[&str] = &["CHECK (Art IN ('Geraet', 'Bauteil', 'Arbeitszeit', 'Freitext'))"];
 const UST_SATZ_CHECKS: &[&str] = &["CHECK (Satz >= 0)", "CHECK (Gueltig_Bis IS NULL OR Gueltig_Bis >= Gueltig_Ab)"];
 
+/// SQLite keeps any text in a DATE column; the validity dates are compared as
+/// text, so they must be real dates in `YYYY-MM-DD`.
+fn sqlite_dates(b: Backend, cols: &[&str]) -> Vec<&'static str> {
+    if b != Backend::Sqlite {
+        return Vec::new();
+    }
+    cols.iter()
+        .map(|c| match *c {
+            "Gueltig_Ab" => "CHECK (Gueltig_Ab = date(Gueltig_Ab))",
+            "Gueltig_Bis" => "CHECK (Gueltig_Bis IS NULL OR Gueltig_Bis = date(Gueltig_Bis))",
+            _ => unreachable!("no date check for {c}"),
+        })
+        .collect()
+}
+
 fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String {
     let mut parts: Vec<String> = STAMP
         .iter()
@@ -285,7 +317,9 @@ fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String
         .map(|(n, t, extra)| format!("{n} {}{}{extra}", t.sql(b), if extra.is_empty() { "" } else { " " }))
         .collect();
     parts.extend(checks.iter().map(|c| c.to_string()));
-    let cs = if b == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    // binary collation: Status values, numbers and snapshots compare exactly
+    // (case, accents); `differs` also compares the bytes (trailing spaces)
+    let cs = if b == Backend::MySql { " DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin" } else { "" };
     format!("CREATE TABLE IF NOT EXISTS {name} ({}){cs}", parts.join(", "))
 }
 
@@ -297,12 +331,14 @@ fn index(b: Backend, unique: bool, name: &str, table: &str, cols: &str) -> Strin
     }
 }
 
-/// NULL-safe "column differs between OLD and NEW".
+/// NULL-safe "column differs between OLD and NEW". MySQL/MariaDB compare the
+/// bytes: the column collation would take a change of case, accents or
+/// trailing spaces for "equal".
 fn differs(b: Backend, c: &str) -> String {
     match b {
         Backend::Sqlite => format!("NEW.{c} IS NOT OLD.{c}"),
         Backend::Postgres => format!("NEW.{c} IS DISTINCT FROM OLD.{c}"),
-        Backend::MySql => format!("NOT (NEW.{c} <=> OLD.{c})"),
+        Backend::MySql => format!("NOT (CAST(NEW.{c} AS BINARY) <=> CAST(OLD.{c} AS BINARY))"),
     }
 }
 
@@ -315,18 +351,54 @@ fn protected_changed(b: Backend, cols: &[Col], free: &[&str]) -> String {
 }
 
 /// One lock rule: condition under which `event` is refused, and the message.
+/// `lock`: rows (table, ID expression) read with a share lock before the
+/// condition is evaluated (PostgreSQL, MySQL/MariaDB; SQLite holds the
+/// database write lock anyway), so a concurrent change of those rows is waited
+/// for and seen.
 struct Rule {
     event: &'static str,
     when: String,
     msg: &'static str,
+    lock: Vec<(String, String)>,
+}
+
+impl Rule {
+    fn new(event: &'static str, when: impl Into<String>, msg: &'static str) -> Rule {
+        Rule { event, when: when.into(), msg, lock: Vec::new() }
+    }
 }
 
 const MSG_RE: &str = "Rechnung ist ausgestellt und gesperrt (GoBD): nur bezahlt, storniert und Zahlung sind änderbar";
 const MSG_REPOS: &str = "Position einer ausgestellten Rechnung ist gesperrt (GoBD)";
 const MSG_LS: &str = "Lieferschein ist ausgeliefert und gesperrt: nur berechnet und storniert sind möglich";
 const MSG_LSPOS: &str = "Position eines ausgelieferten Lieferscheins ist gesperrt";
+const MSG_NEW_DRAFT: &str = "Ein neuer Beleg beginnt als Entwurf (Status Entwurf)";
+const MSG_DRAFT_LINES: &str = "Entwurf hat noch Positionen: erst die Positionen löschen";
+const MSG_LS_INVOICE: &str = "Lieferschein: berechnet nur mit gültiger Rechnung, zurück nur nach Storno der Rechnung";
 const MSG_UST_OVERLAP: &str = "USt-Satz überschneidet sich mit einem Zeitraum derselben Kategorie und Stufe";
 const MSG_UST_USED: &str = "USt-Satz ist schon in Rechnungen verwendet: nur Gültig bis und Bezeichnung sind änderbar";
+const MSG_UST_ID: &str = "USt-Satz mit dieser ID besteht bereits";
+const MSG_NK: &str = "Nummernkreis ist in Gebrauch: Nummer nicht verringerbar, Art/Jahr fest, Löschen nicht möglich";
+const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen oder Gutschriften benutzt";
+
+/// Rules shared by both document headers (`table` with its lines `lines`/`fk`):
+/// a new document is a draft; a draft with lines cannot be deleted; no INSERT
+/// or UPDATE may take the ID or number of a locked document. The last rule
+/// matters on SQLite: `INSERT OR REPLACE`/`UPDATE OR REPLACE` delete the
+/// conflicting row without firing DELETE triggers.
+fn header_rules(table: &str, lines: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
+    let taken = |not_self: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM {table} o WHERE (o.ID = NEW.ID OR o.Nummer = NEW.Nummer) AND o.Status <> 'Entwurf'{not_self})"
+        )
+    };
+    vec![
+        Rule::new("INSERT", "NEW.Status <> 'Entwurf'", MSG_NEW_DRAFT),
+        Rule::new("INSERT", taken(""), msg),
+        Rule::new("UPDATE", taken(" AND o.ID <> OLD.ID"), msg),
+        Rule::new("DELETE", format!("OLD.Status = 'Entwurf' AND EXISTS (SELECT 1 FROM {lines} x WHERE x.{fk} = OLD.ID)"), MSG_DRAFT_LINES),
+    ]
+}
 
 fn rechnung_rules(b: Backend) -> Vec<Rule> {
     let changed = protected_changed(b, RECHNUNG, &["Status", "Bezahlt_Am", "Bezahlt_Betrag"]);
@@ -338,12 +410,16 @@ fn rechnung_rules(b: Backend) -> Vec<Rule> {
                  OR (OLD.Status = 'bezahlt' AND NEW.Status = 'storniert')) \
          OR (OLD.Status NOT IN ('ausgestellt', 'bezahlt') AND {pay_changed}))"
     );
-    vec![
-        Rule { event: "UPDATE", when: upd, msg: MSG_RE },
-        Rule { event: "DELETE", when: "OLD.Status <> 'Entwurf'".into(), msg: MSG_RE },
-    ]
+    let mut v = vec![Rule::new("UPDATE", upd, MSG_RE), Rule::new("DELETE", "OLD.Status <> 'Entwurf'", MSG_RE)];
+    v.extend(header_rules("elager_rechnung", "elager_rechnungpos", "Rechnung_ID", MSG_RE));
+    v
 }
 
+/// Delivery note: the status rules, and the link to the invoice. → berechnet
+/// needs an existing invoice that is a draft or issued (R1 issues the invoice
+/// and marks its delivery notes in one transaction, in either order); back to
+/// ausgeliefert only while that invoice is no longer valid (storniert, a
+/// draft, or gone – a discarded draft must not keep the note invoiced).
 fn lieferschein_rules(b: Backend) -> Vec<Rule> {
     let changed = protected_changed(b, LIEFERSCHEIN, &["Status", "Rechnung_ID"]);
     let inv_changed = differs(b, "Rechnung_ID");
@@ -354,20 +430,44 @@ fn lieferschein_rules(b: Backend) -> Vec<Rule> {
                  OR (OLD.Status = 'ausgeliefert' AND NEW.Status = 'storniert' AND NOT {inv_changed}) \
                  OR (OLD.Status = 'berechnet' AND NEW.Status = 'ausgeliefert')))"
     );
-    vec![
-        Rule { event: "UPDATE", when: upd, msg: MSG_LS },
-        Rule { event: "DELETE", when: "OLD.Status <> 'Entwurf'".into(), msg: MSG_LS },
-    ]
+    let invoice = |cond: &str| {
+        format!("EXISTS (SELECT 1 FROM elager_rechnung r WHERE r.ID = {cond})")
+    };
+    let to_invoiced = format!(
+        "NEW.Status = 'berechnet' AND OLD.Status <> 'berechnet' AND NOT {}",
+        invoice("NEW.Rechnung_ID AND r.Status IN ('Entwurf', 'ausgestellt')")
+    );
+    let back = format!(
+        "OLD.Status = 'berechnet' AND NEW.Status = 'ausgeliefert' AND {}",
+        invoice("OLD.Rechnung_ID AND r.Status IN ('ausgestellt', 'bezahlt')")
+    );
+    let mut link = Rule::new("UPDATE", format!("({to_invoiced}) OR ({back})"), MSG_LS_INVOICE);
+    link.lock = ["NEW", "OLD"].iter().map(|r| ("elager_rechnung".to_string(), format!("{r}.Rechnung_ID"))).collect();
+    let mut v = vec![Rule::new("UPDATE", upd, MSG_LS), Rule::new("DELETE", "OLD.Status <> 'Entwurf'", MSG_LS), link];
+    v.extend(header_rules("elager_lieferschein", "elager_lieferscheinpos", "Lieferschein_ID", MSG_LS));
+    v
 }
 
-/// Lines of a document `parent` (foreign key `fk`) that is no draft are locked.
-fn line_rules(parent: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
+/// Lines (`table`) of a document `parent` (foreign key `fk`) that is no draft
+/// are locked. The parent row is share-locked first, so a line cannot slip into
+/// a document being issued concurrently (R1 must lock the document FOR UPDATE
+/// while issuing). On SQLite `INSERT OR REPLACE`/`UPDATE OR REPLACE` must not
+/// take over the ID of a locked line (no DELETE trigger fires there).
+fn line_rules(table: &str, parent: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
     let locked = |rec: &str| format!("EXISTS (SELECT 1 FROM {parent} p WHERE p.ID = {rec}.{fk} AND p.Status <> 'Entwurf')");
-    vec![
-        Rule { event: "INSERT", when: locked("NEW"), msg },
-        Rule { event: "UPDATE", when: format!("({} OR {})", locked("OLD"), locked("NEW")), msg },
-        Rule { event: "DELETE", when: locked("OLD"), msg },
-    ]
+    let taken = |not_self: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM {table} x JOIN {parent} p ON p.ID = x.{fk} WHERE x.ID = NEW.ID AND p.Status <> 'Entwurf'{not_self})"
+        )
+    };
+    let lock = |recs: &[&str]| recs.iter().map(|r| (parent.to_string(), format!("{r}.{fk}"))).collect::<Vec<_>>();
+    let mut ins = Rule::new("INSERT", format!("{} OR {}", locked("NEW"), taken("")), msg);
+    ins.lock = lock(&["NEW"]);
+    let mut upd = Rule::new("UPDATE", format!("{} OR {} OR {}", locked("OLD"), locked("NEW"), taken(" AND x.ID <> OLD.ID")), msg);
+    upd.lock = lock(&["OLD", "NEW"]);
+    let mut del = Rule::new("DELETE", locked("OLD"), msg);
+    del.lock = lock(&["OLD"]);
+    vec![ins, upd, del]
 }
 
 fn ust_satz_rules(b: Backend) -> Vec<Rule> {
@@ -385,11 +485,50 @@ fn ust_satz_rules(b: Backend) -> Vec<Rule> {
     let used = "EXISTS (SELECT 1 FROM elager_rechnungpos p WHERE p.UstSatz_ID = OLD.ID)";
     let key_changed = ["ID", "Kategorie", "Stufe", "Satz", "Gueltig_Ab"].iter().map(|c| differs(b, c)).collect::<Vec<_>>().join(" OR ");
     vec![
-        Rule { event: "INSERT", when: overlap.clone(), msg: MSG_UST_OVERLAP },
-        Rule { event: "UPDATE", when: overlap, msg: MSG_UST_OVERLAP },
-        Rule { event: "UPDATE", when: format!("{used} AND ({key_changed})"), msg: MSG_UST_USED },
-        Rule { event: "DELETE", when: used.into(), msg: MSG_UST_USED },
+        // an INSERT OR REPLACE (SQLite) would replace the row without DELETE trigger
+        Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_ust_satz r WHERE r.ID = NEW.ID)", MSG_UST_ID),
+        Rule::new("UPDATE", "EXISTS (SELECT 1 FROM elager_ust_satz r WHERE r.ID = NEW.ID AND r.ID <> OLD.ID)", MSG_UST_ID),
+        Rule::new("INSERT", overlap.clone(), MSG_UST_OVERLAP),
+        Rule::new("UPDATE", overlap, MSG_UST_OVERLAP),
+        Rule::new("UPDATE", format!("{used} AND ({key_changed})"), MSG_UST_USED),
+        Rule::new("DELETE", used, MSG_UST_USED),
     ]
+}
+
+/// `elager_nummernkreis`: a range in use (Letzte_Nr > 0) never goes back, keeps
+/// kind, year and ID and is not deleted; invoices and credit notes of one year
+/// never share a prefix (both write `elager_rechnung.Nummer`). On SQLite an
+/// INSERT may not take the ID or (Art, Jahr) of an existing range (`INSERT OR
+/// REPLACE` would reset it); elsewhere `next_number`'s `ON CONFLICT DO NOTHING`
+/// / `ON DUPLICATE KEY UPDATE` must reach the conflict handling, and REPLACE
+/// fires DELETE triggers.
+fn nummernkreis_rules(b: Backend) -> Vec<Rule> {
+    let keys = ["ID", "Art", "Jahr"].iter().map(|c| differs(b, c)).collect::<Vec<_>>().join(" OR ");
+    let prefix = |not_self: &str| {
+        format!(
+            "NEW.Art IN ('Rechnung', 'Gutschrift') AND EXISTS (SELECT 1 FROM elager_nummernkreis k WHERE k.Jahr = NEW.Jahr \
+             AND k.Art IN ('Rechnung', 'Gutschrift') AND k.Art <> NEW.Art AND k.Praefix = NEW.Praefix{not_self})"
+        )
+    };
+    let mut v = vec![
+        Rule::new("UPDATE", format!("OLD.Letzte_Nr > 0 AND (NEW.Letzte_Nr < OLD.Letzte_Nr OR {keys})"), MSG_NK),
+        Rule::new("DELETE", "OLD.Letzte_Nr > 0", MSG_NK),
+        Rule::new("INSERT", prefix(""), MSG_NK_PREFIX),
+        Rule::new("UPDATE", prefix(" AND k.ID <> OLD.ID"), MSG_NK_PREFIX),
+    ];
+    if b == Backend::Sqlite {
+        v.push(Rule::new(
+            "INSERT",
+            "EXISTS (SELECT 1 FROM elager_nummernkreis k WHERE k.ID = NEW.ID OR (k.Art = NEW.Art AND k.Jahr = NEW.Jahr))",
+            MSG_NK,
+        ));
+        v.push(Rule::new(
+            "UPDATE",
+            "EXISTS (SELECT 1 FROM elager_nummernkreis k WHERE k.ID <> OLD.ID AND (k.ID = NEW.ID OR (k.Art = NEW.Art AND k.Jahr = NEW.Jahr)))",
+            MSG_NK,
+        ));
+    }
+    v
 }
 
 /// Name of the lock trigger (and PostgreSQL function) of `table` for `event`.
@@ -414,7 +553,7 @@ fn lock_triggers(b: Backend, table: &str, rules: &[Rule]) -> Vec<String> {
         let n = seen.iter().filter(|e| **e == r.event).count();
         seen.push(r.event);
         let name = lock_name(table, r.event, n);
-        let Rule { event, when, msg } = r;
+        let Rule { event, when, msg, lock } = r;
         match b {
             Backend::Sqlite => {
                 v.push(format!("DROP TRIGGER IF EXISTS {name}"));
@@ -424,17 +563,28 @@ fn lock_triggers(b: Backend, table: &str, rules: &[Rule]) -> Vec<String> {
             }
             Backend::Postgres => {
                 let ret = if *event == "DELETE" { "OLD" } else { "NEW" };
+                let locks: String =
+                    lock.iter().map(|(t, id)| format!("  PERFORM 1 FROM {t} WHERE ID = {id} FOR SHARE;\n")).collect();
                 v.push(format!(
                     "CREATE OR REPLACE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $f$\n\
-                     BEGIN\n  IF {when} THEN\n    RAISE EXCEPTION '{msg}' USING ERRCODE = 'check_violation';\n  END IF;\n  RETURN {ret};\nEND\n$f$"
+                     BEGIN\n{locks}  IF {when} THEN\n    RAISE EXCEPTION '{msg}' USING ERRCODE = 'check_violation';\n  END IF;\n  RETURN {ret};\nEND\n$f$"
                 ));
                 v.push(format!("DROP TRIGGER IF EXISTS {name} ON {table}"));
                 v.push(format!("CREATE TRIGGER {name} BEFORE {event} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}()"));
             }
             Backend::MySql => {
+                let locks: String = if lock.is_empty() {
+                    String::new()
+                } else {
+                    let mut s = "DECLARE elager_n INT; ".to_string();
+                    for (t, id) in lock {
+                        s.push_str(&format!("SELECT COUNT(*) INTO elager_n FROM {t} WHERE ID = {id} LOCK IN SHARE MODE; "));
+                    }
+                    s
+                };
                 v.push(format!("DROP TRIGGER IF EXISTS {name}"));
                 v.push(format!(
-                    "CREATE TRIGGER {name} BEFORE {event} ON {table} FOR EACH ROW BEGIN \
+                    "CREATE TRIGGER {name} BEFORE {event} ON {table} FOR EACH ROW BEGIN {locks}\
                      IF {when} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = '{msg}'; END IF; END"
                 ));
             }
@@ -523,9 +673,9 @@ fn vat_seed(b: Backend) -> Vec<String> {
 /// All statements of v23 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
-        create_table(b, "elager_firma", FIRMA, &[]),
+        create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),
         index(b, true, "elager_firma_ux", "elager_firma", "Gueltig_Ab"),
-        create_table(b, "elager_ust_satz", UST_SATZ, UST_SATZ_CHECKS),
+        create_table(b, "elager_ust_satz", UST_SATZ, &[UST_SATZ_CHECKS, &sqlite_dates(b, &["Gueltig_Ab", "Gueltig_Bis"])].concat()),
         index(b, false, "elager_ust_satz_ix", "elager_ust_satz", "Kategorie, Stufe, Gueltig_Ab"),
         create_table(b, "elager_nummernkreis", NUMMERNKREIS, &[]),
         index(b, true, "elager_nummernkreis_ux", "elager_nummernkreis", "Art, Jahr"),
@@ -543,9 +693,10 @@ pub fn statements(b: Backend) -> Vec<String> {
     ];
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_rechnung", &rechnung_rules(b)));
-    v.extend(lock_triggers(b, "elager_rechnungpos", &line_rules("elager_rechnung", "Rechnung_ID", MSG_REPOS)));
+    v.extend(lock_triggers(b, "elager_rechnungpos", &line_rules("elager_rechnungpos", "elager_rechnung", "Rechnung_ID", MSG_REPOS)));
     v.extend(lock_triggers(b, "elager_lieferschein", &lieferschein_rules(b)));
-    v.extend(lock_triggers(b, "elager_lieferscheinpos", &line_rules("elager_lieferschein", "Lieferschein_ID", MSG_LSPOS)));
+    v.extend(lock_triggers(b, "elager_lieferscheinpos", &line_rules("elager_lieferscheinpos", "elager_lieferschein", "Lieferschein_ID", MSG_LSPOS)));
+    v.extend(lock_triggers(b, "elager_nummernkreis", &nummernkreis_rules(b)));
     v.extend(lock_triggers(b, "elager_ust_satz", &ust_satz_rules(b)));
     // seed after the overlap triggers exist
     v.extend(vat_seed(b));

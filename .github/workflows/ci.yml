@@ -110,6 +110,8 @@ jobs:
     env:
       ELAGER_TEST_SALES_PG_URL: postgres://elager:elager@127.0.0.1:5432/elager_test
       ELAGER_TEST_SALES_MYSQL_URL: mysql://elager:elager@127.0.0.1:3306/elager_test
+      # fail instead of skipping when a URL is missing
+      ELAGER_TEST_SALES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
         with:
