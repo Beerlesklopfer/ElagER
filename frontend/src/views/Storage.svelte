@@ -561,7 +561,7 @@
   async function removePlace() {
     if (!removeEntry || removing) return;
     removing = true;
-    try { await api.del(`/stock/${removeEntry.id}`); toast(t('common.deleted')); removeOpen = false; refresh(); } catch (e) { fail(e); } finally { removing = false; }
+    try { const r = await api.del(`/stock/${removeEntry.id}`); toast(r?.warnung ? `${t('common.deleted')} – ${r.warnung}` : t('common.deleted')); removeOpen = false; refresh(); } catch (e) { fail(e); } finally { removing = false; }
   }
   const low = (e) => e.mengemin > 0 && e.mengemin >= (e.menge ?? 0);
   // a grid cell names part and variant: two variants of one part in a drawer

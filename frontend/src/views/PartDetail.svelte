@@ -379,7 +379,7 @@
     if (!removable(e)) return;
     const name = [e.kiste ?? t('storage.without_box'), e.lagernr ? `${t('storage.compartment')} ${e.lagernr}` : '', e.variante ?? ''].filter(Boolean).join(' · ');
     if (!(await ask({ title: t('storage.remove_place_title'), text: t('storage.remove_place_q', { name }), ok: t('storage.remove_place'), danger: true }))) return;
-    try { await api.del(`/stock/${e.id}`); toast(t('common.deleted')); refresh(); } catch (err) { fail(err); }
+    try { const r = await api.del(`/stock/${e.id}`); toast(r?.warnung ? `${t('common.deleted')} – ${r.warnung}` : t('common.deleted')); refresh(); } catch (err) { fail(err); }
   }
 
   function newPlace() { placeError = null; placeValues = { variante_id: d.varianten.length === 1 ? d.varianten[0].id : null }; placeOpen = true; }

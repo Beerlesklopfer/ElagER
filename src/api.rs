@@ -1038,8 +1038,8 @@ async fn book(State(st): State<Shared>, User(a): User, Json(b): Json<stock::Book
 
 /// The split a booking in would get (home place up to its maximum, rest into the
 /// reserve store), without booking.
-async fn split_plan(State(st): State<Shared>, User(a): User, Json(b): Json<stock::Booking>) -> R<domain::reserve::Plan> {
-    Ok(Json(domain::reserve::plan(&st.db, &a, &b).await?))
+async fn split_plan(State(st): State<Shared>, User(a): User, Json(b): Json<SplitReq>) -> R<domain::reserve::Plan> {
+    Ok(Json(domain::reserve::plan(&st.db, &a, &b.booking, &b.split).await?))
 }
 
 #[derive(Deserialize)]
@@ -1192,8 +1192,8 @@ async fn create_stock_entry(State(st): State<Shared>, User(a): User, Json(b): Js
 }
 
 async fn delete_stock_entry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
-    let text = stock::delete_entry(&st.db, &a, id).await?;
-    Ok(Json(json!({"ok": true, "deleted": text})))
+    let (text, warnung) = stock::delete_entry(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true, "deleted": text, "warnung": warnung})))
 }
 
 async fn update_stock_entry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {

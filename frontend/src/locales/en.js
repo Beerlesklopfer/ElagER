@@ -1701,4 +1701,6 @@ export default {
   'labels.kind_reserve': "Reserve label",
   'search.kind.reserve': "Reserve",
   'scan.reserve': "Reserve label",
+  'print.text_cut': 'Not all lines fit on the label: rows or hint shortened or left out – use a longer or wider medium',
+  'print.reserve_small': 'Label too low: QR code and some lines left out – use a taller medium',
 };

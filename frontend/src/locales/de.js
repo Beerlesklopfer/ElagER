@@ -1701,4 +1701,6 @@ export default {
   'labels.kind_reserve': "Reserve-Etikett",
   'search.kind.reserve': "Reserve",
   'scan.reserve': "Reserve-Etikett",
+  'print.text_cut': 'Nicht alle Zeilen passen aufs Etikett: Zeilen oder Hinweis gekürzt bzw. weggelassen – ein längeres oder breiteres Medium nehmen',
+  'print.reserve_small': 'Etikett zu niedrig: QR-Code und einige Zeilen weggelassen – ein höheres Medium nehmen',
 };

@@ -103,17 +103,17 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
         }
         Some(('R', id)) => {
             // the bag in the reserve store: opens the refill of its home place
+            // (only a real reserve place: one with a home place)
             if let Some(i) = super::reserve::info(db, id).await? {
-                hits.push(Hit {
-                    kind: "reserve",
-                    id,
-                    bauteil_id: i.bauteil_id,
-                    title: i.bauteil.clone(),
-                    subtitle: match &i.stammplatz {
-                        Some(h) => format!("Reserve · {} Stück · Stammplatz {}", super::kanban::qty(i.menge), h.text),
-                        None => format!("Reserve · {} Stück", super::kanban::qty(i.menge)),
-                    },
-                });
+                if let Some(h) = &i.stammplatz {
+                    hits.push(Hit {
+                        kind: "reserve",
+                        id,
+                        bauteil_id: i.bauteil_id,
+                        title: i.bauteil.clone(),
+                        subtitle: format!("Reserve · {} Stück · Stammplatz {}", super::kanban::qty(i.menge), h.text),
+                    });
+                }
             }
         }
         Some((_, id)) => {

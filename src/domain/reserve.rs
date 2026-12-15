@@ -35,6 +35,8 @@ pub const BOXES: &str = "elager_reservekiste";
 pub const CODE_PREFIX: &str = "EL-R";
 /// The hint printed on every reserve label.
 pub const HINT: &str = "Reserve – Entnahme nur per Umbuchung auf den Stammplatz, nicht als Verbrauch buchen";
+/// The hint where the long one does not fit (narrow tape).
+pub const HINT_SHORT: &str = "Reserve – nur umbuchen";
 
 const EPS: f64 = 1e-9;
 
@@ -51,15 +53,26 @@ fn round(x: f64) -> f64 {
 
 /// Splits `n` pieces booked into a place holding `stock`, with the maximum `max`:
 /// (onto the place, into the reserve). Without a maximum everything goes onto the
-/// place; a place already full sends everything into the reserve.
+/// place; a place already full sends everything into the reserve. Only a cut
+/// quantity is rounded (to thousandths); the reserve is always the rest, so both
+/// add up to `n`.
 pub fn split(stock: f64, max: Option<f64>, n: f64) -> (f64, f64) {
     if !n.is_finite() || n <= 0.0 {
         return (n, 0.0);
     }
     let Some(m) = max.filter(|m| m.is_finite() && *m >= 0.0) else { return (n, 0.0) };
     let room = (m - stock.max(0.0)).max(0.0);
-    let home = round(n.min(room));
-    (home, round(n - home))
+    rest_of(n, if n <= room { n } else { round(room) })
+}
+
+/// (`home`, the rest of `n`): a rest within rounding noise is none.
+fn rest_of(n: f64, home: f64) -> (f64, f64) {
+    let rest = n - home;
+    if rest.abs() <= 1e-6 {
+        (n, 0.0)
+    } else {
+        (home, rest)
+    }
 }
 
 /// The quantity a refill should move from a reserve holding `reserve` onto a home
@@ -132,6 +145,8 @@ async fn guid_of(tx: &mut Tx, table: &str, id: i64) -> Result<Option<String>> {
 }
 
 /// Replaces the row of `place` (also an invalid one left behind) by `e`; nothing set: no row.
+/// The place's row must be locked (see [`apply_tx`]): no two writers between
+/// the delete and the insert.
 async fn write_extra(tx: &mut Tx, place: i64, e: &Extra) -> Result<()> {
     need_tables(&tx.schema)?;
     tx.execute(&format!("DELETE FROM {PLACES} WHERE Bauteilkiste_ID = ?"), &[Value::Int(place)]).await?;
@@ -160,19 +175,26 @@ async fn write_extra(tx: &mut Tx, place: i64, e: &Extra) -> Result<()> {
 }
 
 /// A place leaves (deleted by ElageR): its own row goes, reserve places that
-/// refilled it lose their home place.
-pub(crate) async fn forget_place(tx: &mut Tx, place: i64) -> Result<()> {
+/// refilled it lose their home place. Returns those reserve places.
+pub(crate) async fn forget_place(tx: &mut Tx, place: i64) -> Result<Vec<i64>> {
     if !tx.schema.has_table(PLACES) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let p = [Value::Int(place)];
+    // the place may be gone already: its reserve places without the home's GUID check
+    let orphans: Vec<i64> = tx
+        .query(&format!("SELECT k.ID AS id FROM {PLACES} l JOIN bauteilkiste k ON k.ID = l.Bauteilkiste_ID WHERE l.Stammplatz_ID = ? AND {VALID_PLACE} ORDER BY k.ID"), &p)
+        .await?
+        .iter()
+        .filter_map(|r| r.int("id"))
+        .collect();
     tx.execute(&format!("DELETE FROM {PLACES} WHERE Bauteilkiste_ID = ?"), &p).await?;
     tx.execute(&format!("DELETE FROM {PLACES} WHERE Stammplatz_ID = ? AND Hoechstmenge IS NULL"), &p).await?;
     let null_id = tx.schema.coerce(PLACES, "stammplatz_id", Value::Null);
     let null_guid = tx.schema.coerce(PLACES, "stammplatz_guid", Value::Null);
     tx.execute(&format!("UPDATE {PLACES} SET Stammplatz_ID = ?, Stammplatz_GUID = ? WHERE Stammplatz_ID = ?"), &[null_id, null_guid, Value::Int(place)])
         .await?;
-    Ok(())
+    Ok(orphans)
 }
 
 /// A quantity as entered: a number ≥ 0, empty/null = none.
@@ -190,39 +212,53 @@ pub fn parse_max(v: &Value) -> Result<Option<f64>> {
     Ok(Some(n))
 }
 
-/// Sets (Some) or clears (None) the maximum quantity of a place.
-pub async fn set_max(db: &Db, actor: &Actor, place: i64, max: Option<f64>) -> Result<()> {
-    if max.is_some_and(|m| !m.is_finite() || m < 0.0) {
+/// A change of ElageR's data of a place: `Some(None)` clears a field, `None` keeps it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExtraChange {
+    pub hoechstmenge: Option<Option<f64>>,
+    pub stammplatz_id: Option<Option<i64>>,
+}
+
+impl ExtraChange {
+    pub fn is_empty(&self) -> bool {
+        self.hoechstmenge.is_none() && self.stammplatz_id.is_none()
+    }
+}
+
+/// Applies `ch` to place `place` within `tx`: checks everything first, then
+/// writes. Locks the place's row (the writes of two requests do not interleave).
+pub(crate) async fn apply_tx(tx: &mut Tx, place: i64, ch: &ExtraChange) -> Result<()> {
+    if ch.is_empty() {
+        return Ok(());
+    }
+    need_tables(&tx.schema)?;
+    if ch.hoechstmenge.flatten().is_some_and(|m| !m.is_finite() || m < 0.0) {
         return Err(invalid("Höchstmenge muss eine Zahl ≥ 0 sein (leer = ohne Grenze)"));
     }
-    let mut tx = db.begin(&actor.user).await?;
-    need_tables(&tx.schema)?;
-    crud::get_tx(&mut tx, "bauteilkiste", place).await?.ok_or_else(|| not_found(format!("Lagereintrag #{place} nicht gefunden")))?;
-    let mut e = extra_tx(&mut tx, place).await?;
-    e.hoechstmenge = max;
-    write_extra(&mut tx, place, &e).await?;
-    tx.commit().await
-}
-
-/// Makes `place` the reserve place of `home` (None: no longer a reserve place).
-/// Both must be places of the same variant; a home place cannot itself be a reserve place.
-pub async fn set_home(db: &Db, actor: &Actor, place: i64, home: Option<i64>) -> Result<()> {
-    let mut tx = db.begin(&actor.user).await?;
-    need_tables(&tx.schema)?;
-    let p = crud::get_tx(&mut tx, "bauteilkiste", place).await?.ok_or_else(|| not_found(format!("Lagereintrag #{place} nicht gefunden")))?;
-    if let Some(h) = home {
-        check_home(&mut tx, &p, h).await?;
+    let p = crud::lock_row(tx, "bauteilkiste", place).await?.ok_or_else(|| not_found(format!("Lagereintrag #{place} nicht gefunden")))?;
+    let mut e = extra_tx(tx, place).await?;
+    if let Some(m) = ch.hoechstmenge {
+        e.hoechstmenge = m;
     }
-    let mut e = extra_tx(&mut tx, place).await?;
-    e.stammplatz_id = home;
-    write_extra(&mut tx, place, &e).await?;
-    tx.commit().await
+    if let Some(h) = ch.stammplatz_id {
+        if let Some(h) = h.filter(|h| e.stammplatz_id != Some(*h)) {
+            check_home(tx, &p, h).await?;
+        }
+        e.stammplatz_id = h;
+    }
+    write_extra(tx, place, &e).await
 }
 
+/// The rules of a home place (checked by [`apply_tx`]): both places of the same
+/// variant; a home place cannot itself be a reserve place, a place with reserve
+/// places of its own none.
 async fn check_home(tx: &mut Tx, place: &Row, home: i64) -> Result<()> {
     let id = place.int("id").unwrap_or(0);
     if home == id {
         return Err(invalid("Stammplatz und Reserveplatz sind derselbe Lagerplatz"));
+    }
+    if !reserves_of_tx(tx, id).await?.is_empty() {
+        return Err(invalid(format!("Lagerplatz #{id} ist selbst Stammplatz von Reserveplätzen und kann kein Reserveplatz sein")));
     }
     let h = crud::get_tx(tx, "bauteilkiste", home).await?.ok_or_else(|| not_found(format!("Stammplatz #{home} nicht gefunden")))?;
     if h.int("bauteilvariante_id") != place.int("bauteilvariante_id") {
@@ -413,6 +449,8 @@ pub struct Plan {
     pub reserve_boxes: Vec<BoxRef>,
     /// The home place would be created by the booking (no place of the variant yet).
     pub new_place: bool,
+    /// The reserve place would be created (in the reserve box asked for).
+    pub new_reserve_place: bool,
 }
 
 async fn plan_tx(tx: &mut Tx, home_id: i64, n: f64) -> Result<Plan> {
@@ -423,21 +461,48 @@ async fn plan_tx(tx: &mut Tx, home_id: i64, n: f64) -> Result<Plan> {
         Some(&r) => Some(place_ref_tx(tx, r).await?),
         None => None,
     };
-    Ok(Plan { home, hoechstmenge: extra.hoechstmenge, quantity: n, home_qty, reserve_qty, reserve_place, reserve_boxes: reserve_boxes_tx(tx).await?, new_place: false })
+    Ok(Plan {
+        home,
+        hoechstmenge: extra.hoechstmenge,
+        quantity: n,
+        home_qty,
+        reserve_qty,
+        reserve_place,
+        reserve_boxes: reserve_boxes_tx(tx).await?,
+        new_place: false,
+        new_reserve_place: false,
+    })
 }
 
 /// The split a booking in of `b.delta` pieces would get, without booking anything.
-pub async fn plan(db: &Db, actor: &Actor, b: &Booking) -> Result<Plan> {
+/// With options (`o` not empty) the split is booked as asked and rolled back: the
+/// plan then shows what that booking does, and refuses what it would refuse.
+pub async fn plan(db: &Db, actor: &Actor, b: &Booking, o: &SplitOptions) -> Result<Plan> {
     if !b.delta.is_finite() || b.delta <= 0.0 {
         return Err(invalid("Aufteilen ins Reservelager nur beim Zugang (Menge > 0)"));
     }
     let existed = b.bauteilkiste_id.is_some();
+    let asked = o.home_qty.is_some() || o.reserve_place_id.is_some() || o.reserve_kiste_id.is_some() || o.reserve_lagernr.is_some();
     // the place is found by the booking's own rules; a place it would create is
     // rolled back with the transaction
     let mut p = stock::retrying(|| async {
         let mut tx = db.begin_stock(&actor.user).await?;
         let home = stock::resolve_entry(&mut tx, b).await?;
-        let p = plan_tx(&mut tx, home, b.delta).await?;
+        let mut p = plan_tx(&mut tx, home, b.delta).await?;
+        if asked {
+            let r = book_split_in_tx(&mut tx, actor, b, o).await?;
+            p.home_qty = r.home_qty;
+            p.reserve_qty = r.reserve_qty;
+            p.new_reserve_place = r.reserve_created;
+            p.reserve_place = match r.reserve_place_id {
+                Some(id) => {
+                    let mut rp = place_ref_tx(&mut tx, id).await?;
+                    rp.menge = round(rp.menge - r.reserve_qty);
+                    Some(rp)
+                }
+                None => None,
+            };
+        }
         drop(tx);
         Ok(p)
     })
@@ -543,7 +608,7 @@ async fn reserve_target(tx: &mut Tx, vid: i64, home: &Row, entries: &[Row], o: &
         format!("{what} hat noch keinen Reserveplatz, und keine Kiste ist als Reservelager markiert – erst eine Kiste als Reservelager markieren")
     } else {
         let list: Vec<String> = boxes.iter().map(|b| format!("#{} „{}“", b.id, b.bezeichnung)).collect();
-        format!("{what} hat noch keinen Reserveplatz – Reservelager wählen (reserve_box_id): {}", list.join(", "))
+        format!("{what} hat noch keinen Reserveplatz – Reservelager wählen: {}", list.join(", "))
     }))
 }
 
@@ -553,6 +618,13 @@ async fn link(tx: &mut Tx, r: &Row, home: i64) -> Result<()> {
     let mut e = extra_tx(tx, id).await?;
     if e.stammplatz_id == Some(home) {
         return Ok(());
+    }
+    if let Some(other) = e.stammplatz_id {
+        let (here, there) = (place_ref_tx(tx, id).await?, place_ref_tx(tx, other).await?);
+        return Err(invalid(format!(
+            "{} ist schon Reserveplatz von {} – anderen Reserveplatz wählen oder den Stammplatz dort erst ändern",
+            here.text, there.text
+        )));
     }
     check_home(tx, r, home).await?;
     e.stammplatz_id = Some(home);
@@ -579,15 +651,22 @@ pub async fn book_split_in_tx(tx: &mut Tx, actor: &Actor, b: &Booking, o: &Split
     let entries = crud::lock_where(tx, "bauteilkiste", "BauteilVariante_ID = ?", &[Value::Int(vid)]).await?;
     let home = entries.iter().find(|e| e.int("id") == Some(home_id)).cloned().ok_or_else(|| conflict(BUSY_MSG))?;
     let extra = extra_tx(tx, home_id).await?;
+    if extra.stammplatz_id.is_some() {
+        return Err(invalid(format!(
+            "{} ist selbst ein Reserveplatz – auf seinen Stammplatz buchen oder ohne Aufteilen einbuchen",
+            stock::place_text(tx, home.int("kiste_id"), &stock::norm_fach(home.text("lagernr")), None).await
+        )));
+    }
     let n = b.delta;
     let (home_qty, reserve_qty) = match o.home_qty {
         Some(h) if !h.is_finite() || h < -EPS || h > n + EPS => return Err(invalid(format!("Menge für den Stammplatz: 0 bis {n}"))),
-        Some(h) => {
-            let h = round(h.clamp(0.0, n));
-            (h, round(n - h))
-        }
+        Some(h) if (h - n).abs() <= EPS => (n, 0.0),
+        Some(h) => rest_of(n, round(h.max(0.0))),
         None => split(home.float("menge").unwrap_or(0.0), extra.hoechstmenge, n),
     };
+    if home_qty <= EPS && reserve_qty <= EPS {
+        return Err(invalid("Nichts zu buchen: Menge zu klein"));
+    }
     let (reserve_place, reserve_created) = if reserve_qty > EPS {
         let (id, c) = reserve_target(tx, vid, &home, &entries, o).await?;
         (Some(id), c)
@@ -719,15 +798,38 @@ async fn need_info(db: &Db, id: i64) -> Result<(ReserveInfo, PlaceRef)> {
 }
 
 /// Moves `menge` pieces (default: the suggestion) from reserve place `id` onto its
-/// home place: an ordinary transfer, journaled on both places.
+/// home place (that very place, not whichever place lies in its compartment):
+/// two bookings like a transfer (`Umlagerung nach/von …`), journaled on both places.
 pub async fn refill(db: &Db, actor: &Actor, id: i64, menge: Option<f64>) -> Result<(BookingResult, BookingResult)> {
     let (i, home) = need_info(db, id).await?;
     let n = menge.unwrap_or(i.vorschlag);
     if !n.is_finite() || n <= 0.0 {
         return Err(invalid("Nichts umzubuchen: der Stammplatz ist voll oder die Reserve leer – Menge angeben"));
     }
-    let kid = home.kiste_id.ok_or_else(|| invalid(format!("Stammplatz #{} liegt in keiner Kiste – bitte von Hand umlagern", home.id)))?;
-    stock::transfer(db, actor, id, kid, n, home.lagernr.clone()).await
+    stock::retrying(|| async {
+        let mut tx = db.begin_stock(&actor.user).await?;
+        let vid = i.variante_id.ok_or_else(|| invalid(format!("Lagereintrag #{id} hat keine Variante")))?;
+        // lock order as a transfer: the variant, then all its places by ascending ID
+        crud::lock_row(&mut tx, "bauteilvariante", vid).await?;
+        let entries = crud::lock_where(&mut tx, "bauteilkiste", "BauteilVariante_ID = ?", &[Value::Int(vid)]).await?;
+        let src = entries.iter().find(|e| e.int("id") == Some(id)).ok_or_else(|| conflict(BUSY_MSG))?;
+        let dst = entries.iter().find(|e| e.int("id") == Some(home.id)).ok_or_else(|| conflict(BUSY_MSG))?;
+        if extra_tx(&mut tx, id).await?.stammplatz_id != Some(home.id) {
+            return Err(conflict(BUSY_MSG));
+        }
+        let have = src.float("menge").unwrap_or(0.0);
+        if n > have + EPS {
+            return Err(invalid(format!("Die Reserve hat nur {} Stück", super::kanban::qty(have))));
+        }
+        let from = stock::place_text(&mut tx, src.int("kiste_id"), &stock::norm_fach(src.text("lagernr")), None).await;
+        let to = stock::place_text(&mut tx, dst.int("kiste_id"), &stock::norm_fach(dst.text("lagernr")), None).await;
+        let one = |place: i64, delta: f64, reason: String| Booking { bauteilkiste_id: Some(place), delta, reason: Some(reason), ..Default::default() };
+        let a = stock::book_in_tx(&mut tx, actor, &one(id, -n, format!("Umlagerung nach {to}"))).await?;
+        let b = stock::book_in_tx(&mut tx, actor, &one(home.id, n, format!("Umlagerung von {from}"))).await?;
+        tx.commit().await?;
+        Ok((a, b))
+    })
+    .await
 }
 
 /// The label of the bag on reserve place `id`: `menge` pieces (default: its stock), booked today.
@@ -740,15 +842,16 @@ pub async fn label_job(db: &Db, id: i64, menge: Option<f64>) -> Result<Job> {
 /// itself, the hint and the QR code `EL-R<id>`.
 pub fn job_of(i: &ReserveInfo, home: &PlaceRef, menge: f64, date: chrono::NaiveDate) -> Job {
     let row = |l: &str, v: String, s: &str| KanbanRow(l.into(), v, Some(s.into()));
+    // by priority: a small label leaves out rows from the end
     let rows = vec![
-        row("Variante", i.variante.clone(), "Var."),
-        row("Menge", format!("{} Stück", super::kanban::qty(menge)), "Menge"),
-        row("Datum", date.format("%d.%m.%Y").to_string(), "Datum"),
         row("Stammplatz", home.text.clone(), "Stamm"),
+        row("Menge", format!("{} Stück", super::kanban::qty(menge)), "Menge"),
+        row("Variante", i.variante.clone(), "Var."),
+        row("Datum", date.format("%d.%m.%Y").to_string(), "Datum"),
         row("Reserve", short_place(i.kiste.as_deref(), i.lagernr.as_deref()), "Res."),
     ];
     Job {
-        layout: Layout::Reserve { title: i.bauteil.clone(), rows, note: HINT.into(), code: code(i.id) },
+        layout: Layout::Reserve { title: i.bauteil.clone(), rows, note: HINT.into(), note_short: HINT_SHORT.into(), code: code(i.id) },
         umriss: None,
         laenge: None,
         ausrichtung: None,
@@ -761,18 +864,26 @@ pub fn job_of(i: &ReserveInfo, home: &PlaceRef, menge: f64, date: chrono::NaiveD
 /// label of kind `reserve`, the printer meant for it); with no printer meant for
 /// reserve labels, the one meant for Kanban cards.
 async fn setup(db: &Db, vid: i64, printer: Option<i64>, medium: Option<i64>, job: &mut Job) -> Result<super::kanban::Setup> {
-    match super::kanban::setup(db, "bauteilvariante", vid, printer, medium, job).await {
-        Ok(s) => Ok(s),
-        Err(e) if printer.is_none() => {
-            let all = super::printers::printers(db).await?;
-            if all.iter().any(|p| p.int("aktiv") != Some(0) && super::printers::meant_for(p, "reserve")) {
-                return Err(e);
+    if printer.is_none() {
+        // no printer for reserve labels at all (none saved with the label, none
+        // meant for them): the Kanban printer; any other problem is reported as is
+        let all = super::printers::printers(db).await?;
+        let active = |id: i64| all.iter().any(|p| p.int("id") == Some(id) && p.int("aktiv") != Some(0));
+        let saved = super::printers::labels(db, "bauteilvariante", vid)
+            .await?
+            .into_iter()
+            .find(|l| l.text("art").as_deref() == Some("reserve"))
+            .and_then(|l| l.int("drucker_id"))
+            .is_some_and(active);
+        let meant = all.iter().any(|p| p.int("aktiv") != Some(0) && super::printers::meant_for(p, "reserve"));
+        if !saved && !meant {
+            // no single Kanban printer either: the reserve label's own message
+            if let Ok(p) = super::printers::target(&all, "kanban", None, medium) {
+                return super::kanban::setup(db, "bauteilvariante", vid, Some(p), medium, job).await;
             }
-            let Ok(p) = super::printers::target(&all, "kanban", None, medium) else { return Err(e) };
-            super::kanban::setup(db, "bauteilvariante", vid, Some(p), medium, job).await
         }
-        Err(e) => Err(e),
     }
+    super::kanban::setup(db, "bauteilvariante", vid, printer, medium, job).await
 }
 
 async fn job_and_setup(db: &Db, id: i64, menge: Option<f64>, printer: Option<i64>, medium: Option<i64>) -> Result<(Job, super::kanban::Setup)> {

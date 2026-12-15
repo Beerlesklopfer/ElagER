@@ -1655,4 +1655,6 @@ export default {
   'labels.kind_reserve': "Etiqueta de reserva",
   'search.kind.reserve': "Reserva",
   'scan.reserve': "Etiqueta de reserva",
+  'print.text_cut': 'Nem todas as linhas cabem na etiqueta: linhas ou aviso encurtados ou omitidos – usar um suporte mais comprido ou mais largo',
+  'print.reserve_small': 'Etiqueta demasiado baixa: código QR e algumas linhas omitidos – usar um suporte mais alto',
 };

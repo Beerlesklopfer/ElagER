@@ -82,11 +82,13 @@
   // a place without box that exists already is listed among the existing ones
   const hasLoose = $derived(ownPlaces.some((e) => !e.kiste_id));
   const placeLabel = (e) => [e.kiste ?? t('storage.without_box'), e.lagernr ? `${t('storage.compartment')} ${e.lagernr}` : '', `${t('storage.quantity')} ${qty(e.menge)}`].filter(Boolean).join(' · ');
-  // an existing place first: the one with the most stock
+  // an existing place first: never a reserve place (it is refilled from, not booked
+  // into); a home place with reserve or maximum before others, then the most stock
   function defaultTarget(vid) {
-    const own = places.filter((e) => e.bauteilvariante_id === vid);
+    const own = places.filter((e) => e.bauteilvariante_id === vid && e.stammplatz_id == null);
     if (!own.length) return '';
-    const best = own.reduce((a, b) => ((b.menge ?? 0) > (a.menge ?? 0) ? b : a));
+    const home = (e) => (e.reserve?.length ? 2 : 0) + (maxOf(e) != null ? 1 : 0);
+    const best = own.reduce((a, b) => (home(b) > home(a) || (home(b) === home(a) && (b.menge ?? 0) > (a.menge ?? 0)) ? b : a));
     return `e:${best.id}`;
   }
 
@@ -171,7 +173,8 @@
           bauteilkiste_id: inPlace.id,
           delta: n,
           reason: reason || null,
-          home_qty: homeN,
+          // only a quantity the user changed: else the server splits by its own (current) stock
+          home_qty: homeEdited ? homeN : null,
           reserve_place_id: reserveTarget.startsWith('r:') ? Number(reserveTarget.slice(2)) : null,
           reserve_kiste_id: reserveTarget.startsWith('k:') ? Number(reserveTarget.slice(2)) : null,
           reserve_lagernr: reserveTarget.startsWith('k:') ? reserveFach.trim() || null : null,
@@ -182,7 +185,7 @@
         if (sp.reserve_place_id && sp.reserve_qty > 0) {
           try {
             const j = await api.get(`/stock/${sp.reserve_place_id}/reserve-label?menge=${encodeURIComponent(sp.reserve_qty)}`);
-            labelDefaults = { title: j.title, rows: j.rows, note: j.note, code: j.code };
+            labelDefaults = { title: j.title, rows: j.rows, note: j.note, note_short: j.note_short, code: j.code };
             labelOwner = { tabelle: 'bauteilvariante', id: inPlace.bauteilvariante_id };
             labelOpen = true;
           } catch (e) { toast(e.message, 'error'); }

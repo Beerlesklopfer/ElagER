@@ -60,7 +60,7 @@
   async function printLabel() {
     try {
       const j = await api.get(`/stock/${id}/reserve-label`);
-      labelDefaults = { title: j.title, rows: j.rows, note: j.note, code: j.code };
+      labelDefaults = { title: j.title, rows: j.rows, note: j.note, note_short: j.note_short, code: j.code };
       labelOpen = true;
     } catch (e) { error = e.message; }
   }

@@ -1655,4 +1655,6 @@ export default {
   'labels.kind_reserve': "Étiquette de réserve",
   'search.kind.reserve': "Réserve",
   'scan.reserve': "Étiquette de réserve",
+  'print.text_cut': 'Toutes les lignes ne tiennent pas sur l\'étiquette : lignes ou remarque raccourcies ou omises – prendre un support plus long ou plus large',
+  'print.reserve_small': 'Étiquette trop basse : code QR et certaines lignes omis – prendre un support plus haut',
 };

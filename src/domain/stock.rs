@@ -712,12 +712,13 @@ async fn transfer_once(
 /// Deletes an empty storage place. Refused while it holds or reserves stock, or
 /// while an order line that is not finished yet will be stored there. Journal
 /// rows and finished order lines stay; their reference to the place is cleared
-/// (EleLa may have foreign keys on it). Returns the place text for messages.
-pub async fn delete_entry(db: &Db, actor: &Actor, id: i64) -> Result<String> {
+/// (EleLa may have foreign keys on it). Returns the place text for messages and a
+/// warning when reserve places lost their home place with it.
+pub async fn delete_entry(db: &Db, actor: &Actor, id: i64) -> Result<(String, Option<String>)> {
     retrying(|| delete_entry_once(db, actor, id)).await
 }
 
-async fn delete_entry_once(db: &Db, actor: &Actor, id: i64) -> Result<String> {
+async fn delete_entry_once(db: &Db, actor: &Actor, id: i64) -> Result<(String, Option<String>)> {
     // Stock lock and the variant first, like a booking: no booking can slip in
     // between the check and the delete.
     let mut tx = db.begin_stock(&actor.user).await?;
@@ -788,9 +789,13 @@ async fn delete_entry_once(db: &Db, actor: &Actor, id: i64) -> Result<String> {
         return Err(not_found(format!("Lagereintrag #{id} nicht gefunden")));
     }
     // ElageR's data of the place (maximum, reserve link) goes with it
-    super::reserve::forget_place(&mut tx, id).await?;
+    let orphans = super::reserve::forget_place(&mut tx, id).await?;
+    let warnung = (!orphans.is_empty()).then(|| {
+        let list: Vec<String> = orphans.iter().map(|o| format!("#{o}")).collect();
+        format!("Reserveplatz {} hat keinen Stammplatz mehr – Bestand dort prüfen und einem anderen Lagerplatz zuordnen", list.join(", "))
+    });
     tx.commit().await?;
-    Ok(text)
+    Ok((text, warnung))
 }
 
 /// Lagerplatz-Stammdaten (Kiste, Fach, Mindestmenge …) ändern – ohne Mengenänderung.
@@ -808,21 +813,21 @@ pub async fn update_entry(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Re
         Some(Value::Text(t)) if t.trim().is_empty() => Some(None),
         Some(v) => Some(Some(v.as_i64().ok_or_else(|| invalid("stammplatz_id muss eine Lagerplatznummer sein"))?)),
     };
+    let extra = super::reserve::ExtraChange { hoechstmenge: max, stammplatz_id: home };
     if !data.is_empty() {
-        update_fields(db, actor, id, data).await?;
-    } else if crud::get(db, "bauteilkiste", id).await?.is_none() {
-        return Err(not_found(format!("Lagereintrag #{id} nicht gefunden")));
+        return update_fields(db, actor, id, data, &extra).await;
     }
-    if let Some(m) = max {
-        super::reserve::set_max(db, actor, id, m).await?;
+    // ElageR's fields only: one transaction, checked before anything is written
+    let mut tx = db.begin(&actor.user).await?;
+    if extra.is_empty() {
+        crud::get_tx(&mut tx, "bauteilkiste", id).await?.ok_or_else(|| not_found(format!("Lagereintrag #{id} nicht gefunden")))?;
     }
-    if let Some(h) = home {
-        super::reserve::set_home(db, actor, id, h).await?;
-    }
-    Ok(())
+    super::reserve::apply_tx(&mut tx, id, &extra).await?;
+    tx.commit().await
 }
 
-async fn update_fields(db: &Db, actor: &Actor, id: i64, data: Data) -> Result<()> {
+/// EleLa's fields of a place and ElageR's (`extra`) in one transaction.
+async fn update_fields(db: &Db, actor: &Actor, id: i64, data: Data, extra: &super::reserve::ExtraChange) -> Result<()> {
     // Moving an entry to another variant/part would bypass the booking locks
     // (they lock the variant first) and break the journal: refused like menge.
     if ["bauteilvariante_id", "bauteil_id"].iter().any(|k| data.contains_key(*k)) {
@@ -849,16 +854,17 @@ async fn update_fields(db: &Db, actor: &Actor, id: i64, data: Data) -> Result<()
     }
     if !data.contains_key("kiste_id") && !data.contains_key("lagernr") {
         let mut tx = db.begin(&actor.user).await?;
+        super::reserve::apply_tx(&mut tx, id, extra).await?;
         crud::update(&mut tx, "bauteilkiste", id, &data).await?;
         tx.commit().await?;
         return Ok(());
     }
     // Box or compartment may change: same locks as creating a place (variant,
     // then box), so no second place with the same compartment can appear.
-    retrying(|| update_place_once(db, actor, id, data.clone())).await
+    retrying(|| update_place_once(db, actor, id, data.clone(), extra)).await
 }
 
-async fn update_place_once(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<()> {
+async fn update_place_once(db: &Db, actor: &Actor, id: i64, mut data: Data, extra: &super::reserve::ExtraChange) -> Result<()> {
     let mut tx = db.begin_stock(&actor.user).await?;
     let entry = lock_entry(&mut tx, id).await?;
     let kiste = match data.get("kiste_id") {
@@ -904,6 +910,7 @@ async fn update_place_once(db: &Db, actor: &Actor, id: i64, mut data: Data) -> R
             }
         }
     }
+    super::reserve::apply_tx(&mut tx, id, extra).await?;
     crud::update(&mut tx, "bauteilkiste", id, &data).await?;
     tx.commit().await?;
     Ok(())
@@ -2167,7 +2174,7 @@ mod entry_tests {
         let mut tx = db.begin("t").await.unwrap();
         crud::update(&mut tx, "bestellen", o, &data! {"status" => 3}).await.unwrap();
         tx.commit().await.unwrap();
-        let text = delete_entry(&db, &a, empty).await.unwrap();
+        let (text, _) = delete_entry(&db, &a, empty).await.unwrap();
         assert!(text.contains("Fach 11"), "{text}");
         assert!(crud::get(&db, "bauteilkiste", empty).await.unwrap().is_none());
         // history stays, without the link to the place

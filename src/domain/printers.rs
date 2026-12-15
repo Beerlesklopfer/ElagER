@@ -1708,6 +1708,8 @@ pub(crate) fn warning_text(w: &str) -> String {
     match w {
         "barcode" => "Die Karte ist für Text und Barcode zu klein: Barcode ohne ausreichende Ruhezone oder Zeilen weggelassen – längeres oder breiteres Medium wählen".into(),
         "qr" => "Das Etikett ist für den QR-Code zu niedrig: Code weggelassen – höheres Medium wählen (z. B. DK-11204, 17 mm)".into(),
+        "qr_text" => "Das Etikett ist für den QR-Code und alle Zeilen zu niedrig: Code und Zeilen weggelassen – höheres Medium wählen".into(),
+        "text" => "Das Etikett ist für alle Zeilen zu klein: Zeilen oder Hinweis gekürzt bzw. weggelassen – längeres oder breiteres Medium wählen".into(),
         super::sheet::SHRUNK => "Größer als das Papier: auf die ganze Seite (quer) verkleinert, mit Umriss".into(),
         w => w.into(),
     }

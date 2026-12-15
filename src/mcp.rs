@@ -97,7 +97,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_address", description: "Create an address (supplier, manufacturer and/or customer; set the role flags). Name (Bezeichnung) is required and must be unique. Logins and bank details cannot be set here.", schema: || obj(adr_props(false), &["name"]), read_only: false, destructive: false },
         Tool { name: "update_address", description: "Change fields of an address by id; only the given fields change (null or an empty string clears a field; role flags also accept 1/0). Logins and bank details are never changed.", schema: || obj(adr_props(true), &["address_id"]), read_only: false, destructive: false },
         Tool { name: "codes", description: "Meaning of numeric status codes (variant status, order status, condition, RoHS, kind).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
-        Tool { name: "book_stock", description: "Book stock in (+) or out (-) in pieces. Identify the place by bauteilkiste_id, or by variant_id (+ optional box_id). Writes a movement journal entry. split_reserve=true (booking in only): fill the place up to its maximum quantity (update_storage_place max_quantity) and book the rest onto the place's reserve place in a reserve box (Reservelager/Massenlager, see set_reserve_box); without a maximum everything goes onto the place. The rest goes to reserve_bauteilkiste_id, else the variant's place in reserve_box_id (compartment reserve_compartment; created and linked to the home place if missing), else the home place's existing reserve place, else an error naming the reserve boxes. home_quantity overrides the computed split. dry_run=true with split_reserve returns the proposed split (home place, maximum, home_qty, reserve_qty, reserve place, reserve boxes) without booking. print_label=true prints the reserve label of the bag after a split (see print_reserve_label; printer_id optional). Without split_reserve the behaviour is unchanged.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "quantity": {"type": "number", "description": "pieces, negative = withdrawal"}, "reason": {"type": "string"}, "project_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number", "description": "pieces onto the home place (rest into the reserve); default: up to its maximum"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}, "dry_run": {"type": "boolean", "default": false}, "print_label": {"type": "boolean", "default": false}, "printer_id": {"type": "integer"}}), &["quantity"]), read_only: false, destructive: false },
+        Tool { name: "book_stock", description: "Book stock in (+) or out (-) in pieces. Identify the place by bauteilkiste_id, or by variant_id (+ optional box_id). Writes a movement journal entry. split_reserve=true (booking in only): fill the place up to its maximum quantity (update_storage_place max_quantity) and book the rest onto the place's reserve place in a reserve box (Reservelager/Massenlager, see set_reserve_box); without a maximum everything goes onto the place. The rest goes to reserve_bauteilkiste_id, else the variant's place in reserve_box_id (compartment reserve_compartment; created and linked to the home place if missing), else the home place's existing reserve place, else an error naming the reserve boxes. home_quantity overrides the computed split. dry_run=true with split_reserve returns the proposed split (home place, maximum, home_qty, reserve_qty, reserve place, reserve boxes; with the reserve options given it checks them like the booking) without booking. print_label=true prints the reserve label of the bag after a split (see print_reserve_label; printer_id optional). Without split_reserve the behaviour is unchanged, and dry_run, home_quantity, the reserve_* parameters and print_label are refused. Once a reserve place exists the variant has two or more places: give bauteilkiste_id (the home place) instead of variant_id alone.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "quantity": {"type": "number", "description": "pieces, negative = withdrawal"}, "reason": {"type": "string"}, "project_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number", "description": "pieces onto the home place (rest into the reserve); default: up to its maximum"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}, "dry_run": {"type": "boolean", "default": false}, "print_label": {"type": "boolean", "default": false}, "printer_id": {"type": "integer"}}), &["quantity"]), read_only: false, destructive: false },
         Tool { name: "set_reserve_box", description: "Flag a box (kiste) as reserve store (Reservelager/Massenlager: bags with the pieces a compartment cannot hold) or remove the flag. Several reserve boxes are possible. list_boxes shows the flag (reservelager).", schema: || obj(json!({"box_id": {"type": "integer"}, "reserve": {"type": "boolean"}}), &["box_id", "reserve"]), read_only: false, destructive: false },
         Tool { name: "print_reserve_label", description: "Print the label of a bag in the reserve store: part, variant, quantity (default: the reserve place's stock), today's date, home place (box · compartment), the reserve place, the hint 'Reserve – Entnahme nur per Umbuchung auf den Stammplatz, nicht als Verbrauch buchen' and the QR code EL-R<reserve place> that opens the refill (transfer reserve → home place with a suggested quantity) when scanned in ElageR. bauteilkiste_id is the reserve place (it needs a home place). Printer: printer_id, else the one saved with the variant's reserve label, else the one meant for reserve labels (verwendung reserve), else the one for Kanban cards. preview=true prints nothing and returns the label as image(s).", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "quantity": {"type": "number"}, "printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "preview": {"type": "boolean", "default": false}}), &["bauteilkiste_id"]), read_only: false, destructive: false },
         Tool { name: "create_storage_place", description: "Create an empty storage place (stock entry, quantity 0) for a variant in a box, optionally with compartment and minimum quantity, without booking. Refused if the variant already has an entry in that box with the same compartment. Book stock into it with book_stock (bauteilkiste_id); booking by variant_id/box_id is ambiguous once a variant has several places (in a box: the one place without compartment is taken, if there is exactly one).", schema: || obj(json!({"variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment / drawer number (Lagernr), e.g. \"07\""}, "minimum": {"type": "number", "description": "minimum quantity (pieces)"}, "label": {"type": "string", "description": "content label of the compartment as printed on its label (EleLa bauteilkiste.Bezeichnung), e.g. \"low noise OpAmps\""}}), &["variant_id", "box_id"]), read_only: false, destructive: false },
@@ -1546,8 +1546,12 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         }
         "delete_storage_place" => {
             let id = need_i(a, "bauteilkiste_id")?;
-            let text = stock::delete_entry(db, &actor, id).await?;
-            json!({"deleted": id, "place": text})
+            let (text, warnung) = stock::delete_entry(db, &actor, id).await?;
+            let mut v = json!({"deleted": id, "place": text});
+            if let Some(w) = warnung {
+                v["warnung"] = json!(w);
+            }
+            v
         }
         "move_variant" => json!(parts::move_variant(db, &actor, need_i(a, "variant_id")?, need_i(a, "to_part_id")?).await?),
         "merge_parts" => json!({"moved": parts::merge_part(db, &actor, need_i(a, "from_part_id")?, need_i(a, "into_part_id")?).await?}),
@@ -1952,7 +1956,6 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
     Ok(v)
 }
 
-/// The `ui_*` tools: commands to an open GUI tab (see `uihub`).
 /// Stock booking with the reserve split and the reserve store's tools (see `domain::reserve`).
 async fn reserve_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     let actor = actor.clone();
@@ -1969,9 +1972,17 @@ async fn reserve_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> R
                 ..Default::default()
             };
             if !arg_b(a, "split_reserve").unwrap_or(false) {
+                // the split's parameters do nothing without it: refused, never booked unasked
+                let stray: Vec<&str> = ["dry_run", "home_quantity", "reserve_bauteilkiste_id", "reserve_box_id", "reserve_compartment", "print_label"]
+                    .into_iter()
+                    .filter(|k| a.get(*k).is_some_and(|v| !v.is_null() && v != &J::Bool(false)))
+                    .collect();
+                if !stray.is_empty() {
+                    return Err(domain::invalid(format!("{} nur zusammen mit split_reserve=true – nichts gebucht", stray.join(", "))));
+                }
                 serde_json::to_value(stock::book(db, &actor, &b).await?)?
             } else if arg_b(a, "dry_run").unwrap_or(false) {
-                serde_json::to_value(domain::reserve::plan(db, &actor, &b).await?)?
+                serde_json::to_value(domain::reserve::plan(db, &actor, &b, &split_options(a)).await?)?
             } else {
                 let r = domain::reserve::book_split(db, &actor, &b, &split_options(a)).await?;
                 let mut v = serde_json::to_value(&r)?;
@@ -2004,6 +2015,7 @@ async fn reserve_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> R
     })
 }
 
+/// The `ui_*` tools: commands to an open GUI tab (see `uihub`).
 async fn ui_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> {
     crate::uihub::allowed(st).map_err(|e| domain::conflict(e))?;
     let target = arg_i(a, "client_id").map(|i| i as u64);
@@ -2517,6 +2529,36 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// book_stock: the split's parameters without split_reserve are refused and
+    /// book nothing (dry_run used to book for real); with it dry_run books nothing.
+    #[tokio::test]
+    async fn book_stock_split_parameters_need_split_reserve() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let mut tx = db.begin("t").await.unwrap();
+        let part = crate::db::crud::insert(&mut tx, "bauteil", &crate::data! {"tree_typ_id" => 0, "bezeichnung" => "BC547"}).await.unwrap();
+        let var = crate::db::crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => part, "bezeichnung" => "TO-92"}).await.unwrap();
+        let kiste = crate::db::crud::insert(&mut tx, "kiste", &crate::data! {"bezeichnung" => "Sorter"}).await.unwrap();
+        tx.commit().await.unwrap();
+        let actor = Actor::new("t");
+        let place = stock::create_entry(&db, &actor, var, kiste, Some("1".into()), None, None).await.unwrap();
+        let menge = || async { crate::db::crud::get(&db, "bauteilkiste", place).await.unwrap().unwrap().float("menge").unwrap_or(0.0) };
+        for extra in [json!({"dry_run": true}), json!({"home_quantity": 3}), json!({"reserve_box_id": kiste}), json!({"print_label": true})] {
+            let mut args = json!({"bauteilkiste_id": place, "quantity": 5});
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let (err, r) = call(&st, "book_stock", args).await;
+            assert!(err && r.to_string().contains("nur zusammen mit split_reserve"), "{r}");
+        }
+        assert_eq!(menge().await, 0.0);
+        let (err, r) = call(&st, "book_stock", json!({"bauteilkiste_id": place, "quantity": 5, "split_reserve": true, "dry_run": true})).await;
+        assert!(!err && r["home_qty"] == 5.0, "{r}");
+        assert_eq!(menge().await, 0.0);
+        let (err, r) = call(&st, "book_stock", json!({"bauteilkiste_id": place, "quantity": 5, "dry_run": false})).await;
+        assert!(!err, "{r}");
+        assert_eq!(menge().await, 5.0);
     }
 
     /// delete_project / restore_project: refused for the read-only AI, the project

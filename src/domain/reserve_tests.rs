@@ -22,8 +22,13 @@ fn split_fills_the_place_up_to_its_maximum() {
     assert_eq!(split(120.0, Some(100.0), 7.0), (0.0, 7.0));
     // a negative stock counts as empty
     assert_eq!(split(-5.0, Some(10.0), 15.0), (10.0, 5.0));
-    // fractions without float noise
-    assert_eq!(split(0.1, Some(0.4), 0.5), (0.3, 0.2));
+    // fractions: only the cut part is rounded, the reserve is the rest
+    assert_eq!(split(0.1, Some(0.4), 0.5), (0.3, 0.5 - 0.3));
+    let (h, r) = split(0.0, Some(1.0 / 3.0), 1.0);
+    assert_eq!((h, h + r), (0.333, 1.0));
+    // no maximum or room enough: the quantity as booked
+    assert_eq!(split(0.0, None, 0.1234), (0.1234, 0.0));
+    assert_eq!(split(0.0, Some(1.0), 0.1234), (0.1234, 0.0));
     // a withdrawal is never split
     assert_eq!(split(10.0, Some(5.0), -3.0), (-3.0, 0.0));
     // a broken maximum is ignored
@@ -124,7 +129,7 @@ async fn split_booking_creates_and_reuses_the_reserve_place() {
     assert!(stock::update_entry(db, a, f.home, data! {"hoechstmenge" => -1.0}).await.is_err());
 
     // the plan proposes the split, books nothing
-    let p = plan(db, a, &booking(f.home, 50.0)).await.unwrap();
+    let p = plan(db, a, &booking(f.home, 50.0), &SplitOptions::default()).await.unwrap();
     assert_eq!((p.home_qty, p.reserve_qty, p.hoechstmenge), (20.0, 30.0, Some(100.0)));
     assert!(p.reserve_place.is_none() && p.reserve_boxes.is_empty() && !p.new_place);
     assert_eq!(p.home.text, "Allit Sorter 5 · Fach 27h");
@@ -202,10 +207,11 @@ async fn reserve_label_scan_and_refill() {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
     let (i, home) = need_info(db, rid).await.unwrap();
     let job = job_of(&i, &home, 30.0, day);
-    let Layout::Reserve { title, rows, note, code: c } = &job.layout else { panic!("{:?}", job.layout) };
-    assert_eq!((title.as_str(), c.as_str(), note.as_str()), ("1N4148", format!("EL-R{rid}").as_str(), HINT));
+    let Layout::Reserve { title, rows, note, note_short, code: c } = &job.layout else { panic!("{:?}", job.layout) };
+    assert_eq!((title.as_str(), c.as_str(), note.as_str(), note_short.as_str()), ("1N4148", format!("EL-R{rid}").as_str(), HINT, HINT_SHORT));
+    // by priority: home place and quantity first
     let vals: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
-    assert_eq!(vals, ["DO-35", "30 Stück", "15.12.2026", "Allit Sorter 5 · Fach 27h", "Massenlager 1"]);
+    assert_eq!(vals, ["Allit Sorter 5 · Fach 27h", "30 Stück", "DO-35", "15.12.2026", "Massenlager 1"]);
     assert_eq!(job.layout.art(), "reserve");
     // drawn on a 62 mm endless tape and on a narrow PT tape
     for g in [
@@ -237,8 +243,80 @@ async fn reserve_label_scan_and_refill() {
     assert_eq!((from.bauteilkiste_id, from.menge_nachher, to.bauteilkiste_id, to.menge_nachher), (rid, 5.0, f.home, 100.0));
     let j = db.query("SELECT Grund FROM bauteilbewegung WHERE BauteilKiste_ID = ? ORDER BY ID DESC", &[Value::Int(f.home)]).await.unwrap();
     assert!(j[0].text("grund").unwrap().starts_with("Umlagerung von Kiste „Massenlager 1“"), "{:?}", j[0]);
-    // a given quantity beyond the reserve is refused by the transfer
-    assert!(refill(db, a, rid, Some(6.0)).await.is_err());
+    // a given quantity beyond the reserve is refused
+    assert!(refill(db, a, rid, Some(6.0)).await.unwrap_err().to_string().contains("nur 5 Stück"));
+    // the refill goes onto the home place itself, even with a second place of the
+    // variant in the same compartment (left by EleLa)
+    let mut tx = db.begin("t").await.unwrap();
+    let twin = crud::insert(&mut tx, "bauteilkiste", &data! {"bauteil_id" => f.part, "bauteilvariante_id" => f.var, "kiste_id" => f.home_box, "lagernr" => "27h ", "menge" => 0.0, "status" => 0})
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    stock::book(db, a, &booking(f.home, -3.0)).await.unwrap();
+    let (_, to) = refill(db, a, rid, Some(2.0)).await.unwrap();
+    assert_eq!((to.bauteilkiste_id, menge(db, twin).await), (f.home, 0.0));
+    // a search hit EL-R… only for a real reserve place
+    let hits = crate::domain::search::search(db, &format!("EL-R{}", f.home), 10).await.unwrap();
+    assert!(!hits.iter().any(|h| h.kind == "reserve"), "{:?}", hits.iter().map(|h| h.kind).collect::<Vec<_>>());
+}
+
+/// On PT tape the label leaves out rows from the end and takes the short hint;
+/// whatever is cut is reported. On 62 mm QL everything fits.
+#[test]
+fn reserve_label_on_narrow_tapes() {
+    use crate::domain::render::{render, Geometry};
+    let i = ReserveInfo {
+        id: 12,
+        variante_id: Some(1),
+        bauteil_id: Some(1),
+        bauteil: "1N4148".into(),
+        variante: "DO-35".into(),
+        kiste_id: Some(2),
+        kiste: Some("Massenlager 1".into()),
+        lagernr: Some("3".into()),
+        menge: 30.0,
+        stammplatz: None,
+        hoechstmenge: Some(100.0),
+        vorschlag: 0.0,
+    };
+    let home = PlaceRef { id: 1, kiste_id: Some(1), kiste: Some("Allit Sorter 5".into()), lagernr: Some("27h".into()), menge: 100.0, text: "Allit Sorter 5 · Fach 27h".into() };
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let job = job_of(&i, &home, 30.0, day);
+    let ql = render(&job, Geometry { serie: "QL", dots: 696, length: None, dpi: 300 }, 0).unwrap();
+    assert_eq!(ql.warn, None);
+    // 24 mm: the QR code fits, not all rows: reported
+    let pt24 = render(&job, Geometry { serie: "PT", dots: 128, length: None, dpi: 180 }, 0).unwrap();
+    assert_eq!(pt24.warn, Some("text"));
+    // 12 mm: neither the code nor all rows
+    let pt12 = render(&job, Geometry { serie: "PT", dots: 70, length: None, dpi: 180 }, 0).unwrap();
+    assert_eq!(pt12.warn, Some("qr_text"));
+    // never longer than 80 mm
+    for r in [&pt24, &pt12] {
+        assert!(r.shown.iter().all(|m| m.w <= crate::domain::render::dots(80.0, 180)), "{:?}", r.shown.iter().map(|m| m.w).collect::<Vec<_>>());
+    }
+    // what fits is drawn with the highest rows first: home place and quantity
+    // stay on 24 mm (drawing with just those two and the short hint fits)
+    let mut few = job.clone();
+    if let Layout::Reserve { rows, note, .. } = &mut few.layout {
+        rows.truncate(2);
+        *note = HINT_SHORT.into();
+    }
+    let r = render(&few, Geometry { serie: "PT", dots: 128, length: None, dpi: 180 }, 0).unwrap();
+    assert_eq!(r.warn, None);
+    // the full label is drawn at least that long, to show the same
+    assert!(pt24.shown[0].w >= r.shown[0].w, "{} {}", pt24.shown[0].w, r.shown[0].w);
+    // a label that fits keeps the length asked for
+    let mut tiny = few.clone();
+    if let Layout::Reserve { rows, note, .. } = &mut tiny.layout {
+        // just the quantity: fits beside the code at the default 40 mm
+        rows.remove(0);
+        rows.truncate(1);
+        note.clear();
+    }
+    let t = render(&tiny, Geometry { serie: "PT", dots: 128, length: None, dpi: 180 }, 0).unwrap();
+    let asked = render(&tiny, Geometry { serie: "PT", dots: 128, length: Some(t.shown[0].w), dpi: 180 }, 0).unwrap();
+    assert_eq!((t.warn, t.shown[0].w), (None, asked.shown[0].w));
+    assert_eq!(t.shown[0].w, crate::domain::render::dots(40.0, 180) - 2 * crate::domain::printers::raster::PT_MARGIN);
 }
 
 async fn info_vorschlag(db: &Db, id: i64) -> f64 {
@@ -256,6 +334,31 @@ async fn home_link_rules_and_forgetting_a_place() {
     // not onto itself, not onto a reserve place, not across variants
     assert!(stock::update_entry(db, a, other, data! {"stammplatz_id" => other}).await.is_err());
     assert!(stock::update_entry(db, a, f.home, data! {"stammplatz_id" => other}).await.is_err());
+    // a home place with reserves cannot become a reserve place itself
+    let third = stock::create_entry(db, a, f.var, f.home_box, Some("28".into()), None, None).await.unwrap();
+    let e = stock::update_entry(db, a, f.home, data! {"stammplatz_id" => third}).await.unwrap_err().to_string();
+    assert!(e.contains("selbst Stammplatz"), "{e}");
+    // all or nothing: a refused link leaves the other fields as they were
+    assert!(stock::update_entry(db, a, third, data! {"bezeichnung" => "neu", "stammplatz_id" => other}).await.is_err());
+    assert_eq!(crud::get(db, "bauteilkiste", third).await.unwrap().unwrap().text("bezeichnung"), None);
+    // a reserve place belongs to one home place: a split from another refuses it
+    set_box(db, a, f.reserve_box, true).await.unwrap();
+    let o = SplitOptions { reserve_place_id: Some(other), home_qty: Some(1.0), ..Default::default() };
+    let e = book_split(db, a, &booking(third, 3.0), &o).await.unwrap_err().to_string();
+    assert!(e.contains("schon Reserveplatz von"), "{e}");
+    // the dry run checks the options like the booking and books nothing
+    let e = plan(db, a, &booking(third, 3.0), &o).await.unwrap_err().to_string();
+    assert!(e.contains("schon Reserveplatz von"), "{e}");
+    let o = SplitOptions { reserve_kiste_id: Some(f.reserve_box), reserve_lagernr: Some("9".into()), home_qty: Some(1.0), ..Default::default() };
+    let p = plan(db, a, &booking(third, 3.0), &o).await.unwrap();
+    assert_eq!((p.home_qty, p.reserve_qty, p.new_reserve_place), (1.0, 2.0, true));
+    assert_eq!(menge(db, third).await, 0.0);
+    let n = db.query("SELECT COUNT(*) AS n FROM bauteilkiste WHERE Lagernr = '9'", &[]).await.unwrap();
+    assert_eq!(n[0].int("n"), Some(0));
+    // booking into a reserve place with split is refused
+    let e = book_split(db, a, &booking(other, 3.0), &SplitOptions::default()).await.unwrap_err().to_string();
+    assert!(e.contains("selbst ein Reserveplatz"), "{e}");
+    set_box(db, a, f.reserve_box, false).await.unwrap();
     let mut tx = db.begin("t").await.unwrap();
     let v2 = crud::insert(&mut tx, "bauteilvariante", &data! {"bauteil_id" => f.part, "bezeichnung" => "SOD-323"}).await.unwrap();
     tx.commit().await.unwrap();
@@ -267,7 +370,8 @@ async fn home_link_rules_and_forgetting_a_place() {
     annotate_places(db, &mut rows).await.unwrap();
     assert_eq!((rows[0].float("hoechstmenge"), rows[0].int("stammplatz_id")), (Some(500.0), Some(f.home)));
     // the home place deleted (empty): the reserve place no longer refills anything
-    stock::delete_entry(db, a, f.home).await.unwrap();
+    let (_, warnung) = stock::delete_entry(db, a, f.home).await.unwrap();
+    assert!(warnung.is_some_and(|w| w.contains(&format!("#{other}"))));
     assert!(info(db, other).await.unwrap().unwrap().stammplatz.is_none());
     let n = db.query(&format!("SELECT COUNT(*) AS n FROM {PLACES} WHERE Stammplatz_ID IS NOT NULL"), &[]).await.unwrap();
     assert_eq!(n[0].int("n"), Some(0));
