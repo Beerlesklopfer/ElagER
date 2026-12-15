@@ -35,6 +35,8 @@ use typst::{Library, LibraryExt, World};
 
 /// The built-in template.
 pub const DEFAULT_TEMPLATE: &str = include_str!("../../assets/invoice/rechnung.typ");
+/// The built-in template of purchase orders (`domain::purchase_order`).
+pub const ORDER_TEMPLATE: &str = include_str!("../../assets/invoice/bestellung.typ");
 /// Name of the attached XML (Factur-X 1.0 / ZUGFeRD 2.1 and later).
 pub const XML_NAME: &str = "factur-x.xml";
 
@@ -154,17 +156,34 @@ impl World for InvoiceWorld {
 /// `xml` the CII XML. Returns the PDF/A-3b with the XML attached and the
 /// Factur-X metadata. CPU-bound (call it from a blocking task).
 pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
-    let pdf = compile(template, data, Some(xml), logo, date)?;
+    let pdf = compile(template, data, Mode::Invoice(xml), logo, date)?;
     add_facturx_xmp(&pdf)
 }
 
 /// Renders a draft for viewing: a plain PDF with "ENTWURF" across every page
 /// and no XML attached, so it can never be read in as an electronic invoice.
 pub fn render_draft(template: &str, data: &serde_json::Value, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
-    compile(template, data, None, logo, date)
+    compile(template, data, Mode::Draft, logo, date)
 }
 
-fn compile(template: &str, data: &serde_json::Value, xml: Option<&str>, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
+/// Renders a plain PDF (no PDF/A, no XML, no watermark): the purchase order
+/// as sent. The template sees `data` like the invoice template.
+pub fn render_plain(template: &str, data: &serde_json::Value, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
+    compile(template, data, Mode::Plain, logo, date)
+}
+
+/// What [`compile`] makes.
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    /// PDF/A-3b with this CII XML attached
+    Invoice(&'a str),
+    /// plain PDF with "ENTWURF" across every page
+    Draft,
+    /// plain PDF
+    Plain,
+}
+
+fn compile(template: &str, data: &serde_json::Value, mode: Mode<'_>, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
     let fonts = fonts()?;
     let mut data = data.clone();
     let mut files = HashMap::new();
@@ -176,8 +195,8 @@ fn compile(template: &str, data: &serde_json::Value, xml: Option<&str>, logo: Op
     files.insert(file_id("data.json"), Bytes::from_string(serde_json::to_string(&data)?));
     // the document metadata and the attachment are ElageR's part: a changed
     // template cannot lose the electronic invoice
-    let main = match xml {
-        Some(xml) => {
+    let main = match mode {
+        Mode::Invoice(xml) => {
             files.insert(file_id(XML_NAME), Bytes::from_string(xml.to_string()));
             format!(
                 "#let data = json(\"data.json\")\n\
@@ -188,10 +207,15 @@ fn compile(template: &str, data: &serde_json::Value, xml: Option<&str>, logo: Op
             )
         }
         // the watermark is set before the template: its own page rule keeps it
-        None => format!(
+        Mode::Draft => format!(
             "#let data = json(\"data.json\")\n\
              #set document(title: \"Entwurf – \" + data.titel, author: data.verkaeufer.name)\n\
              #set page(foreground: place(center + horizon, rotate(-40deg, text(size: 96pt, fill: rgb(200, 0, 0, 60), weight: \"bold\")[ENTWURF])))\n\
+             {template}\n"
+        ),
+        Mode::Plain => format!(
+            "#let data = json(\"data.json\")\n\
+             #set document(title: data.titel, author: data.verkaeufer.name)\n\
              {template}\n"
         ),
     };
@@ -204,7 +228,7 @@ fn compile(template: &str, data: &serde_json::Value, xml: Option<&str>, logo: Op
     };
     let compiled = typst::compile::<typst_layout::PagedDocument>(&world);
     let doc = compiled.output.map_err(|errs| anyhow!("Rechnungsvorlage fehlerhaft: {}", messages(&errs)))?;
-    let wanted: &[typst_pdf::PdfStandard] = if xml.is_some() { &[typst_pdf::PdfStandard::A_3b] } else { &[] };
+    let wanted: &[typst_pdf::PdfStandard] = if matches!(mode, Mode::Invoice(_)) { &[typst_pdf::PdfStandard::A_3b] } else { &[] };
     let standards = typst_pdf::PdfStandards::new(wanted).map_err(|e| anyhow!("PDF/A-3b nicht einstellbar: {}", e.message()))?;
     let ts = Datetime::from_ymd_hms(date.year(), date.month() as u8, date.day() as u8, 0, 0, 0).map(typst_pdf::Timestamp::new_utc);
     let opts = typst_pdf::PdfOptions { standards, timestamp: ts, ..Default::default() };

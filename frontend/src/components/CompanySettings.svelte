@@ -25,7 +25,7 @@
   let busy = $state(false);
   let logoFile = $state(null);
 
-  const FIELDS = ['name', 'zusatz', 'strasse', 'plz', 'ort', 'land', 'telefon', 'email', 'web', 'steuernummer', 'ustidnr', 'kontenrahmen', 'kleinunternehmer', 'zahlungsziel_tage', 'stundensatz', 'aufschlag', 'einleitung', 'einleitung_gutschrift', 'mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung', 'gueltig_ab'];
+  const FIELDS = ['name', 'zusatz', 'strasse', 'plz', 'ort', 'land', 'telefon', 'email', 'web', 'steuernummer', 'ustidnr', 'kontenrahmen', 'kleinunternehmer', 'zahlungsziel_tage', 'stundensatz', 'aufschlag', 'einleitung', 'einleitung_gutschrift', 'mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung', 'mail_betreff_bestellung', 'mail_text_bestellung', 'gueltig_ab'];
   const version = $derived(data?.versionen?.find((x) => x.id === sel) ?? null);
   const locked = $derived(!!version?.gesperrt);
 
@@ -92,10 +92,12 @@
     } catch (err2) { error = err2.message; } finally { busy = false; }
   }
 
-  const MAIL = ['mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung'];
+  const MAIL = ['mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung', 'mail_betreff_bestellung', 'mail_text_bestellung'];
+  // the purchase order templates exist from DDL v27 on
+  const ORDER_MAIL = ['mail_betreff_bestellung', 'mail_text_bestellung'];
   function bodyOf(src) {
     const s = (x) => ((x ?? '').toString().trim() || null);
-    return Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!src[k] : k === 'zahlungsziel_tage' ? (s(src[k]) === null ? null : Number(src[k])) : s(src[k])]));
+    return Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab' && (data?.mail_vorlagen_bestellung || !ORDER_MAIL.includes(k))).map((k) => [k, k === 'kleinunternehmer' ? !!src[k] : k === 'zahlungsziel_tage' ? (s(src[k]) === null ? null : Number(src[k])) : s(src[k])]));
   }
   // a locked version keeps everything printed on its invoices; only the mail
   // templates (never on an invoice) change in place
@@ -262,6 +264,13 @@
         <label class="field">{t('company.mail_subject_reminder')}<input type="text" bind:value={v.mail_betreff_erinnerung} maxlength="255" placeholder={std.mail_betreff_erinnerung} /></label>
         <label class="field">{t('company.mail_text_reminder')}<textarea rows="5" bind:value={v.mail_text_erinnerung} maxlength="5000" placeholder={std.mail_text_erinnerung}></textarea></label>
         <span class="hint">{t('company.mail_hint')} {(std.platzhalter ?? []).map((p) => `${p.name} – ${p.bedeutung}`).join(' · ')}</span>
+        {#if data.mail_vorlagen_bestellung}
+          <label class="field">{t('company.mail_subject_order')}<input type="text" bind:value={v.mail_betreff_bestellung} maxlength="255" placeholder={std.mail_betreff_bestellung} /></label>
+          <label class="field">{t('company.mail_text_order')}<textarea rows="7" bind:value={v.mail_text_bestellung} maxlength="5000" placeholder={std.mail_text_bestellung}></textarea></label>
+          <span class="hint">{t('company.mail_hint_order')} {(std.platzhalter_bestellung ?? []).map((p) => `${p.name} – ${p.bedeutung}`).join(' · ')}</span>
+        {:else}
+          <span class="hint">{t('company.mail_order_upgrade')}</span>
+        {/if}
         <span class="hint">{t('company.mail_hint_syntax')}</span>
         {#if locked}
           <p class="small"><button class="btn small" type="button" onclick={saveMailOnly} disabled={busy}>{t('company.mail_save_only')}</button>

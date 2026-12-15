@@ -389,6 +389,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["validate", "report"] => Some(Einstellungen),
             // invoices (customer data, amounts): the owner's business, no own right yet
             ["sales", ..] => Some(Einstellungen),
+            // purchase order documents and the send dialog (supplier mail addresses)
+            ["purchase-orders", _, "pdf" | "preview" | "mail"] => Some(Bestellungen),
             ["printers", "discover"] => Some(Benutzer),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
@@ -419,6 +421,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["boxes", id, "raster"] | ["boxes", id, "reserve"] if num(id) => Some(Bestand),
         // orders, supplier offers, prices
         ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] => Some(Bestellungen),
+        // purchase orders to suppliers (create, change, cancel, send by e-mail)
+        ["purchase-orders", ..] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
         ["boxes", "kinds", _, "offers"] | ["boxes", "kinds", "offers", _] => Some(Bestellungen),
         ["projects", _, "order-missing"] => Some(Bestellungen),
@@ -567,6 +571,15 @@ pub fn router(state: Shared) -> Router {
         .route("/orders/{id}/status", post(order_status))
         .route("/orders/{id}/receive", post(order_receive))
         .route("/orders/{id}/archive", post(order_archive))
+        .route("/purchase-orders", get(po_list).post(po_create))
+        .route("/purchase-orders/open", get(po_open))
+        .route("/purchase-orders/{id}", get(po_get).put(po_update))
+        .route("/purchase-orders/{id}/cancel", post(po_cancel))
+        .route("/purchase-orders/{id}/preview", get(po_preview))
+        .route("/purchase-orders/{id}/pdf", get(po_pdf))
+        .route("/purchase-orders/{id}/mail", get(po_mail_prepare))
+        .route("/purchase-orders/{id}/send", post(po_send))
+        .route("/purchase-orders/{id}/finish", post(po_finish))
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/trash", get(projects_trash))
         .route("/projects/{id}", get(get_project).put(update_project).delete(delete_project))
@@ -1405,6 +1418,114 @@ async fn address_emails_save(State(st): State<Shared>, User(a): User, Path(id): 
     Ok(Json(json!({"emails": domain::address_emails::replace(&st.db, &a, id, &b).await?})))
 }
 
+/// The defaults of all e-mail templates (invoice, reminder, purchase order) with their placeholders.
+fn mail_defaults() -> J {
+    let mut d = domain::invoice_mail::defaults();
+    let po = domain::purchase_order::defaults();
+    if let (Some(o), Some(p)) = (d.as_object_mut(), po.as_object()) {
+        for (k, v) in p {
+            match k.as_str() {
+                "platzhalter" => {
+                    o.insert("platzhalter_bestellung".into(), v.clone());
+                }
+                _ => {
+                    o.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    d
+}
+
+/// A PDF answer (shown in the browser, never cached).
+fn pdf_answer(name: &str, bytes: Vec<u8>) -> Result<Response, ApiError> {
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"{}\"", name.replace(['"', '\\', '\r', '\n'], "_"))),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Purchase orders to suppliers (domain::purchase_order)
+// ---------------------------------------------------------------------------
+
+async fn po_list(State(st): State<Shared>, Query(f): Query<domain::purchase_order::ListFilter>) -> R<Vec<domain::purchase_order::ListRow>> {
+    Ok(Json(domain::purchase_order::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct PoOpenQ {
+    lieferant_id: Option<i64>,
+}
+
+/// Without `lieferant_id`: the suppliers with open order lines; with it: that supplier's open lines.
+async fn po_open(State(st): State<Shared>, Query(q): Query<PoOpenQ>) -> R<J> {
+    Ok(Json(match q.lieferant_id {
+        None => json!({"verfuegbar": domain::purchase_order::available(&*st.db.schema().await), "lieferanten": domain::purchase_order::open_suppliers(&st.db).await?}),
+        Some(a) => json!({"verfuegbar": domain::purchase_order::available(&*st.db.schema().await), "positionen": domain::purchase_order::open_lines(&st.db, a).await?}),
+    }))
+}
+
+async fn po_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::purchase_order::NewPurchaseOrder>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::create(&st.db, &a, &b).await?))
+}
+
+async fn po_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::get(&st.db, id).await?))
+}
+
+async fn po_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::purchase_order::DraftPatch>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::update_draft(&st.db, &a, id, &b).await?))
+}
+
+async fn po_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::purchase_order::PurchaseOrder> {
+    confirmed(&c, "Stornieren")?;
+    Ok(Json(domain::purchase_order::cancel(&st.db, &a, id).await?))
+}
+
+/// A draft as PDF with "ENTWURF" across every page (nothing stored).
+async fn po_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let bytes = domain::purchase_order::preview(&st.db, &store, id).await?;
+    pdf_answer(&format!("Entwurf-Bestellung-{id}.pdf"), bytes)
+}
+
+/// The stored PDF of a sent purchase order (SHA-256 checked).
+async fn po_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::purchase_order::pdf(&st.db, &store, id).await?;
+    pdf_answer(&name, bytes)
+}
+
+/// The send dialog prefilled (recipients, BCC, subject, text, log).
+async fn po_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::purchase_order::Prepared> {
+    Ok(Json(domain::purchase_order::prepare(&st.db, mail_status(&st).await, id).await?))
+}
+
+/// Sends a purchase order (only with `confirm: true`; again only with `erneut: true`).
+/// Never on an open network server (anyone could send mail in the company's name).
+async fn po_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::purchase_order::SendRequest>) -> R<domain::purchase_order::Sent> {
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
+}
+
+/// Completes a draft whose e-mail went out but which was not marked sent
+/// (nothing is sent again; `confirm: true`).
+async fn po_finish(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::purchase_order::Finished> {
+    confirmed(&c, "Versand abschließen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::purchase_order::finish(&st.db, &store, &a, id).await?))
+}
+
 async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let store = invoice_store(&st)?;
     let (name, bytes) = domain::invoice::pdf(&st.db, &store, id).await?;
@@ -2181,7 +2302,9 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
         "festschreibung": sc::period_lock(&st.db).await?,
         // e-mail templates: stored (v25), their defaults and placeholders; mail status (no secrets)
         "mail_vorlagen": sc::has_mail_templates(&*st.db.schema().await),
-        "mail_standard": domain::invoice_mail::defaults(),
+        "mail_standard": mail_defaults(),
+        // the purchase order template (v27)
+        "mail_vorlagen_bestellung": sc::has_order_mail_templates(&*st.db.schema().await),
         "mail": mail_status(&st).await,
     })))
 }
@@ -4944,6 +5067,14 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders/3/send"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::PUT, "/purchase-orders/3"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders/3/finish"), Some(crate::auth::Right::Bestellungen));
+        for p in ["/purchase-orders/3/pdf", "/purchase-orders/3/preview", "/purchase-orders/3/mail"] {
+            assert_eq!(route_right(&Method::GET, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        assert_eq!(route_right(&Method::GET, "/purchase-orders"), None);
         assert_eq!(route_right(&Method::PUT, "/t/elager_drucker/2"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");

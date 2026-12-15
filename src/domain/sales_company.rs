@@ -74,11 +74,23 @@ const TEXT_FIELDS: &[(&str, &str)] = &[
     ("mail_text_rechnung", "E-Mail-Text Rechnung"),
     ("mail_betreff_erinnerung", "E-Mail-Betreff Zahlungserinnerung"),
     ("mail_text_erinnerung", "E-Mail-Text Zahlungserinnerung"),
+    ("mail_betreff_bestellung", "E-Mail-Betreff Bestellung"),
+    ("mail_text_bestellung", "E-Mail-Text Bestellung"),
 ];
 
-/// The e-mail templates (DDL v25): key, longest text in characters.
-pub const MAIL_FIELDS: &[(&str, usize)] =
-    &[("mail_betreff_rechnung", 255), ("mail_text_rechnung", 5000), ("mail_betreff_erinnerung", 255), ("mail_text_erinnerung", 5000)];
+/// The e-mail templates (DDL v25; the purchase order ones v27): key, longest
+/// text in characters.
+pub const MAIL_FIELDS: &[(&str, usize)] = &[
+    ("mail_betreff_rechnung", 255),
+    ("mail_text_rechnung", 5000),
+    ("mail_betreff_erinnerung", 255),
+    ("mail_text_erinnerung", 5000),
+    ("mail_betreff_bestellung", 255),
+    ("mail_text_bestellung", 5000),
+];
+
+/// The purchase order templates (DDL v27).
+const ORDER_MAIL_FIELDS: &[&str] = &["mail_betreff_bestellung", "mail_text_bestellung"];
 
 /// Default introduction of an invoice when the version has none
 /// (`Einleitung` empty).
@@ -91,6 +103,7 @@ pub const EINLEITUNG_MAX: usize = 2000;
 pub const FIELDS: &[&str] = &[
     "gueltig_ab", "name", "zusatz", "strasse", "plz", "ort", "land", "telefon", "email", "web", "steuernummer", "ustidnr", "kontenrahmen", "kleinunternehmer", "zahlungsziel_tage", "stundensatz", "aufschlag",
     "einleitung", "einleitung_gutschrift", "mail_betreff_rechnung", "mail_text_rechnung", "mail_betreff_erinnerung", "mail_text_erinnerung",
+    "mail_betreff_bestellung", "mail_text_bestellung",
 ];
 
 fn ser_money<S: serde::Serializer>(d: &Option<Decimal>, s: S) -> Result<S::Ok, S::Error> {
@@ -148,6 +161,9 @@ pub struct Company {
     pub mail_text_rechnung: Option<String>,
     pub mail_betreff_erinnerung: Option<String>,
     pub mail_text_erinnerung: Option<String>,
+    /// e-mail template of purchase orders (v27; None: the default of `purchase_order`)
+    pub mail_betreff_bestellung: Option<String>,
+    pub mail_text_bestellung: Option<String>,
 }
 
 impl Company {
@@ -171,6 +187,8 @@ impl Company {
             "mail_text_rechnung" => &mut self.mail_text_rechnung,
             "mail_betreff_erinnerung" => &mut self.mail_betreff_erinnerung,
             "mail_text_erinnerung" => &mut self.mail_text_erinnerung,
+            "mail_betreff_bestellung" => &mut self.mail_betreff_bestellung,
+            "mail_text_bestellung" => &mut self.mail_text_bestellung,
             _ => return None,
         })
     }
@@ -196,6 +214,8 @@ impl Company {
             "mail_text_rechnung" => self.mail_text_rechnung.as_deref(),
             "mail_betreff_erinnerung" => self.mail_betreff_erinnerung.as_deref(),
             "mail_text_erinnerung" => self.mail_text_erinnerung.as_deref(),
+            "mail_betreff_bestellung" => self.mail_betreff_bestellung.as_deref(),
+            "mail_text_bestellung" => self.mail_text_bestellung.as_deref(),
             _ => None,
         }
     }
@@ -264,13 +284,31 @@ pub fn has_mail_templates(schema: &crate::db::Schema) -> bool {
     schema.has_col(TABLE, "mail_text_erinnerung")
 }
 
+/// The purchase order templates are stored (DDL v27).
+pub fn has_order_mail_templates(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "mail_text_bestellung")
+}
+
+/// The mail template keys the database can store.
+fn stored_mail_fields(schema: &crate::db::Schema) -> Vec<&'static str> {
+    MAIL_FIELDS
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|k| match ORDER_MAIL_FIELDS.contains(k) {
+            true => has_order_mail_templates(schema),
+            false => has_mail_templates(schema),
+        })
+        .collect()
+}
+
 fn select_sql(b: Backend, schema: &crate::db::Schema) -> String {
     format!(
         "SELECT ID, Gueltig_Ab, Name, Zusatz, Strasse, PLZ, Ort, Land, Telefon, Email, Web, Steuernummer, UStIdNr, \
-         Kontenrahmen, Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo, Einleitung, Einleitung_Gutschrift{}, AendDatum FROM {TABLE}",
+         Kontenrahmen, Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo, Einleitung, Einleitung_Gutschrift{}{}, AendDatum FROM {TABLE}",
         decimal::select(b, "Stundensatz", "stundensatz"),
         decimal::select(b, "Aufschlag", "aufschlag"),
         if has_mail_templates(schema) { ", Mail_Betreff_Rechnung, Mail_Text_Rechnung, Mail_Betreff_Erinnerung, Mail_Text_Erinnerung" } else { "" },
+        if has_order_mail_templates(schema) { ", Mail_Betreff_Bestellung, Mail_Text_Bestellung" } else { "" },
     )
 }
 
@@ -311,6 +349,8 @@ fn from_row(r: &Row) -> Result<Company> {
         mail_text_rechnung: text("mail_text_rechnung"),
         mail_betreff_erinnerung: text("mail_betreff_erinnerung"),
         mail_text_erinnerung: text("mail_text_erinnerung"),
+        mail_betreff_bestellung: text("mail_betreff_bestellung"),
+        mail_text_bestellung: text("mail_text_bestellung"),
     })
 }
 
@@ -721,7 +761,11 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
             return Err(locked_msg(&c, locked));
         }
         let all = data_of(&c);
-        let d: crud::Data = MAIL_FIELDS.iter().filter_map(|(k, _)| all.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
+        let stored = stored_mail_fields(&tx.schema);
+        if MAIL_FIELDS.iter().any(|(k, _)| !stored.contains(k) && c.text(k).is_some()) {
+            return Err(invalid("Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        }
+        let d: crud::Data = stored.iter().filter_map(|k| all.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
         if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
             return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));
         }
@@ -736,13 +780,15 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
         return Err(invalid(format!("Kontenrahmen {kr} hat keine Konten (vorhanden: {}); erst Konten dafür anlegen", known.join(", "))));
     }
     let mut d = data_of(&c);
-    if !has_mail_templates(&tx.schema) {
-        if MAIL_FIELDS.iter().any(|(k, _)| c.text(k).is_some()) {
-            return Err(invalid("E-Mail-Vorlagen brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+    let stored = stored_mail_fields(&tx.schema);
+    for (k, _) in MAIL_FIELDS.iter().filter(|(k, _)| !stored.contains(k)) {
+        if c.text(k).is_some() {
+            return Err(invalid(match ORDER_MAIL_FIELDS.contains(k) {
+                true => "Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)",
+                false => "E-Mail-Vorlagen brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)",
+            }));
         }
-        for (k, _) in MAIL_FIELDS {
-            d.shift_remove(*k);
-        }
+        d.shift_remove(*k);
     }
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));

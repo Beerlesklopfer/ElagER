@@ -266,11 +266,18 @@ pub fn render(template: &str, values: &[(&str, String)]) -> String {
 
 /// Fills the subject: like [`render`], but `{{anrede}}` belongs to the text
 /// only: in the subject (a header) it becomes empty and the spaces around
-/// it are collapsed.
+/// it are collapsed. So does every value of several lines (a list such as
+/// the lines of a purchase order).
 pub fn render_subject(template: &str, values: &[(&str, String)]) -> String {
     const MARK: &str = "\u{1}";
-    let mut v: Vec<(&str, String)> = values.iter().filter(|(k, _)| *k != "anrede").cloned().collect();
-    v.push(("anrede", MARK.to_string()));
+    let v: Vec<(&str, String)> = values
+        .iter()
+        .map(|(k, val)| match *k == "anrede" || val.contains(['\n', '\r']) {
+            true => (*k, MARK.to_string()),
+            false => (*k, val.clone()),
+        })
+        .chain(std::iter::once(("anrede", MARK.to_string())))
+        .collect();
     let s = render(template, &v);
     match s.contains(MARK) {
         true => s.replace(MARK, " ").split_whitespace().collect::<Vec<_>>().join(" "),

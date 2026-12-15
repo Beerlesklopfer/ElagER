@@ -14,6 +14,7 @@
   import FormDialog from '../components/FormDialog.svelte';
   import Photo from '../components/Photo.svelte';
   import Modal from '../components/Modal.svelte';
+  import PurchaseOrders from '../components/PurchaseOrders.svelte';
 
   let archive = $state(false);
   let q = $state('');
@@ -25,6 +26,9 @@
   let recvQty = $state('');
   let recvBox = $state(null);
   let timer;
+  // the purchase order panel lists open lines too: it follows every change here
+  let poPanel = $state(null);
+  function changed() { load(); poPanel?.reload(); }
 
   // the filter the rows were loaded with (q itself changes before the reload)
   let shownQ = $state('');
@@ -88,14 +92,14 @@
   const statusClass = (s) => ({ 0: '', 1: 'copper', 2: 'ok', 3: 'ok', 4: '', 5: 'warn', 6: 'bad' })[s] ?? '';
 
   async function setStatus(o, s) {
-    try { await api.post(`/orders/${o.id}/status`, { status: Number(s) }); toast(t('common.saved')); load(); } catch (e) { fail(e); load(); }
+    try { await api.post(`/orders/${o.id}/status`, { status: Number(s) }); toast(t('common.saved')); changed(); } catch (e) { fail(e); changed(); }
   }
   async function setArchive(o, a) {
-    try { await api.post(`/orders/${o.id}/archive`, { archiv: a }); toast(t('common.saved')); load(); } catch (e) { fail(e); }
+    try { await api.post(`/orders/${o.id}/archive`, { archiv: a }); toast(t('common.saved')); changed(); } catch (e) { fail(e); }
   }
   async function del(o) {
     if (!(await askDelete(o.bezeichnung || o.bauteil))) return;
-    try { await api.del(`/orders/${o.id}`); toast(t('common.deleted')); load(); } catch (e) { fail(e); }
+    try { await api.del(`/orders/${o.id}`); toast(t('common.deleted')); changed(); } catch (e) { fail(e); }
   }
   function edit(o) { editValues = { ...o }; editOpen = true; }
   const editFields = $derived([
@@ -113,7 +117,7 @@
       // a line moved to another order (number or supplier changed) stays in sight
       const was = groupKey(editValues), now = groupKey({ ...editValues, ...v });
       if (now !== was && expanded[was]) expanded = { ...expanded, [now]: true };
-      toast(t('common.saved')); load();
+      toast(t('common.saved')); changed();
     } catch (e) { fail(e); throw e; }
   }
 
@@ -135,7 +139,7 @@
       });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
       recvOpen = false;
-      load();
+      changed();
     } catch (err) { fail(err); }
   }
 </script>
@@ -150,6 +154,8 @@
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
     {#if !archive && rows.length}<p class="sum">{t('orders.sum_open')} <strong class="mono">{money(sumAll)}</strong></p>{/if}
   </header>
+
+  {#if !archive}<PurchaseOrders bind:this={poPanel} onchange={load} />{/if}
 
   {#if rows.length}
     <section class="panel">
