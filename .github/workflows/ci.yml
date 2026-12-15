@@ -75,6 +75,57 @@ jobs:
       - name: cargo test
         run: cargo test --locked -p elager -p scanread
 
+  # Sales tables (extension v23): number allocation and lock triggers on the
+  # other two databases. The tests need no EleLa schema; they drop and recreate
+  # the sales tables in these disposable containers. Only the sales tests run
+  # here (the GUI is not built: an empty frontend/dist is embedded).
+  sales-db:
+    name: Verkaufstabellen auf PostgreSQL und MariaDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: elager
+          POSTGRES_PASSWORD: elager
+          POSTGRES_DB: elager_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U elager -d elager_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_USER: elager
+          MARIADB_PASSWORD: elager
+          MARIADB_DATABASE: elager_test
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      ELAGER_TEST_SALES_PG_URL: postgres://elager:elager@127.0.0.1:5432/elager_test
+      ELAGER_TEST_SALES_MYSQL_URL: mysql://elager:elager@127.0.0.1:3306/elager_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: cargo test (Verkauf)
+        run: |
+          mkdir -p frontend/dist
+          cargo test --locked -p elager --bin elager domain::sales -- --test-threads=1
+
   # elager-cli runs on the workstations, also under Windows and macOS: build
   # the elager-cli binary there and run its unit tests only (`cargo test
   # --bin elager-cli`: daemon endpoint – named pipe / Unix socket – round

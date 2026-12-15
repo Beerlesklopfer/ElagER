@@ -1,0 +1,198 @@
+# Planung: Angebot und Rechnung in ElageR
+
+Stand: 15.12.2026. Status: **Entwurf.** Kennzeichnung wie in den
+Onesimus-Plänen: **(Nutzer, TT.MM.JJJJ)** = Entscheidung des Nutzers,
+**Vorschlag, offen** = noch nicht freigegeben.
+
+## Ziel und Rahmen
+
+ElageR bekommt die Funktionen, die Einzelunternehmer und kleine Firmen für den Verkauf
+brauchen: **Angebot → Lieferschein → Rechnung** (plus Gutschrift/Storno), als PDF mit
+eingebetteter E-Rechnung, aus denselben Adressen, Projekten und Varianten,
+die ElageR schon verwaltet. Kein ERP: keine Finanzbuchhaltung, kein
+Mahnwesen mit Zinsen, kein Mehrmandantenbetrieb.
+
+| Entscheidung | Stand |
+| --- | --- |
+| ERPNext/Odoo statt Eigenbau | verworfen, zu groß für den Ein-Mann-Betrieb (Nutzer, 15.12.2026) |
+| Umfang: nur Angebot und Rechnung | (Nutzer, 15.12.2026) |
+| Umsetzung als Erweiterung von ElageR | (Nutzer, 15.12.2026) |
+| Zielgruppe | Einzelunternehmer **und kleine Unternehmen**; ElageR ist ein Produkt, nicht nur für den eigenen Betrieb (Nutzer, 15.12.2026) |
+| Besteuerung | Kleinunternehmer nach §19 UStG **und** Regelbesteuerung, umschaltbar je Firma (Nutzer, 15.12.2026) |
+| Kunden | B2B und B2C (Nutzer, 15.12.2026) |
+| Berechnet werden | gefertigte Geräte, Bauteile aus dem Lager und Arbeitszeit (Nutzer, 15.12.2026) |
+| Lagerbuchung | gehört zum **Lieferschein**, der der Rechnung vorgelagert ist; die Rechnung bucht kein Lager (Nutzer, 15.12.2026) |
+
+### Kleinunternehmer (Kennzeichen in `elager_firma` gesetzt)
+
+- **Nie Umsatzsteuer ausweisen.** Eine Rechnung mit USt-Ausweis machte die
+  Steuer nach §14c UStG geschuldet. ElageR lässt deshalb bei gesetztem
+  Kleinunternehmer-Kennzeichen keinen Steuersatz > 0 zu; jede Position hat
+  USt-Kategorie `E` (steuerbefreit) mit dem Befreiungsgrund
+  „Kleinunternehmer gemäß § 19 UStG“, auf dem PDF als Pflichthinweis.
+- **Umsatzgrenzen** (seit 01.01.2025): Vorjahr höchstens 25.000 €, laufendes
+  Jahr höchstens 100.000 €. Wird 100.000 € im laufenden Jahr überschritten,
+  gilt die Regelbesteuerung **ab dem Umsatz, der die Grenze überschreitet**.
+  ElageR summiert die ausgestellten Rechnungen je Kalenderjahr, warnt ab
+  80 % beider Grenzen und **verweigert das Ausstellen**, wenn eine Rechnung
+  die 100.000-€-Grenze überschreiten würde, bis das Kennzeichen umgestellt
+  ist. Der Wechsel zur Regelbesteuerung ist eine neue Version von
+  `elager_firma` (gültig ab), alte Rechnungen bleiben unverändert.
+- **E-Rechnung ausstellen** ist für Kleinunternehmer keine Pflicht, B2B-Kunden
+  verlangen sie aber zunehmend; ZUGFeRD bleibt Vorgabe, weil es zugleich ein
+  normales PDF für Privatkunden ist. **Empfangen** muss auch der
+  Kleinunternehmer seit 2025 können (Phase „später“).
+- B2C: keine Pflicht zur E-Rechnung; Kundenadresse ohne USt-IdNr. zulässig.
+
+### Regelbesteuerung (Kennzeichen nicht gesetzt)
+
+USt-Kategorien nach EN 16931 (UNCL 5305), die ein kleines Unternehmen im
+Elektronikumfeld braucht; je Position gewählt, Vorgabe aus der Variante bzw.
+`elager_firma`:
+
+| Kategorie | Fall | Pflichtangaben/Prüfung |
+| --- | --- | --- |
+| `S` | Inland 19 % / 7 % | Steuersatz aus Tabelle `elager_ust_satz` (gültig ab/bis, damit Satzänderungen wie 2020 abbildbar sind) |
+| `AE` | Reverse Charge §13b UStG (z. B. Bauleistung, Leistung an EU-Unternehmer) | Hinweis „Steuerschuldnerschaft des Leistungsempfängers“; Käufer-USt-IdNr. Pflicht |
+| `K` | innergemeinschaftliche Lieferung §4 Nr. 1b UStG | USt-IdNr. von Verkäufer und Käufer Pflicht; Lieferland ≠ DE |
+| `G` | Ausfuhr ins Drittland §4 Nr. 1a UStG | Lieferland außerhalb EU |
+| `Z` | Nullsatz §12 Abs. 3 UStG (Photovoltaik) | nur Inland |
+
+Weitere Fälle (OSS-Fernverkauf B2C ins EU-Ausland mit Satz des
+Bestimmungslands, Differenzbesteuerung) erst nach Bedarf; ElageR verweigert
+dann das Ausstellen mit Hinweis statt falsch zu rechnen.
+
+Rundung: Steuer je Kategorie und Satz auf die Summe der Positionen, nicht je
+Position (EN 16931 BR-CO-14/BR-S-09).
+
+Nicht im Umfang: Buchhaltung, Bankabgleich, Lohn.
+
+## Rechtliche Anforderungen (Deutschland)
+
+Diese Punkte bestimmen das Datenmodell und sind daher von Anfang an Pflicht.
+
+| Anforderung | Folge für ElageR |
+| --- | --- |
+| **§14 Abs. 4 UStG** Pflichtangaben: Name/Anschrift beider Parteien, Steuernummer oder USt-IdNr., Ausstellungsdatum, fortlaufende eindeutige Rechnungsnummer, Menge und Art der Leistung, Leistungszeitpunkt/-zeitraum, Entgelt nach Steuersätzen, Steuersatz und Steuerbetrag bzw. Hinweis auf Steuerbefreiung | Rechnungskopf und -positionen tragen alle Felder als **Schnappschuss** (Adresse, eigene Firmendaten), nicht als Verweis; spätere Adressänderungen ändern keine Rechnung |
+| **Kleinunternehmer §19 UStG** (falls zutreffend) | kein USt-Ausweis, Pflichthinweis auf §19; E-Rechnung **empfangen** Pflicht, **ausstellen** nicht |
+| **E-Rechnung** (Wachstumschancengesetz): Empfang seit 01.01.2025; Ausstellung im Inland-B2B ab 01.01.2027 bei Vorjahresumsatz > 800.000 €, sonst ab 01.01.2028 | Rechnung als **ZUGFeRD/Factur-X, Profil EN 16931** (PDF/A-3 mit eingebettetem CII-XML). Bei B2C bleibt PDF zulässig; dasselbe Dokument schadet dort nicht |
+| **GoBD**: Unveränderbarkeit, Nachvollziehbarkeit, Vollständigkeit, Verfahrensdokumentation | ausgestellte Rechnungen sind schreibgeschützt (DB-Trigger + Anwendung); Korrektur nur über Storno/Gutschrift; Nummern ohne Lücken; Audit über `elager_audit`; erzeugte Datei mit SHA-256 festgehalten |
+| **Aufbewahrung** §147 AO: Rechnungen/Buchungsbelege 8 Jahre (seit BEG IV, 2025) | PDF/XML im Ordner `invoices/` des Servers, durch das Onesimus-FileSet `ElageR-fs` (`/var/lib/elager`) bereits gesichert; Löschen in ElageR nicht möglich |
+
+## Datenmodell
+
+### Angebot: EleLa-Tabellen `kosten`/`kostenpos`
+
+EleLa hat Kostenvoranschläge bereits (`kosten`: `Adr_ID`, `AdrK_ID`,
+`Projekt_ID`, `Status`, `Auftrag`, `DAngebot`, `DGueltig`, `DLief`, `GPreis`,
+`Rabatt`; `kostenpos`: `Menge`, `VPreis`, `VPSum`, `Art`, `BauteilVariante_ID`,
+`ProjektPos_ID`; Nummernformat `param` ParNr 15). **Vorschlag, offen:** Angebote
+liegen dort, damit EleLa sie weiter anzeigt. Zusätzliche Angaben, die EleLa
+nicht kennt (Steuersatz je Position, Einheit, Texte vor/nach den Positionen),
+stehen in `elager_angebot_ext (kosten_guid, …)` und
+`elager_angebotpos_ext (kostenpos_guid, ust_satz, einheit, …)`.
+
+Offen: Bedeutung von `kosten.Status` (gegen EleLa prüfen, wie Backlog #4).
+
+### Lieferschein und Rechnung: neue Tabellen (ElageR-Erweiterung, DDL v23)
+
+EleLa hat keine Rechnungen. Beträge als `DECIMAL(15,2)` bzw. Mengen
+`DECIMAL(15,4)` (in Rust `rust_decimal`), nie `DOUBLE`.
+
+| Objekt | Zweck |
+| --- | --- |
+| `elager_firma` | Stammdaten der eigenen Firma (eine Firma je Datenbank, kein Mehrmandantenbetrieb), die auf die Rechnung kommen: Name, Anschrift, Steuernummer, USt-IdNr., Bank (IBAN/BIC), Kleinunternehmer ja/nein, Zahlungsziel-Vorgabe, Logo-Pfad; versioniert (gültig ab), damit alte Rechnungen ihre damaligen Daten behalten |
+| `elager_nummernkreis (art, jahr, praefix, letzte_nr)` | Rechnungs- und Gutschriftnummern, vergeben in derselben Transaktion wie das Ausstellen, unter Zeilensperre: keine Lücke, keine Doppelung |
+| `elager_rechnung` | Kopf: `IDGUID`, `Nummer` (eindeutig, erst beim Ausstellen), `Art` (Rechnung, Gutschrift, Storno), `Status` (Entwurf, ausgestellt, bezahlt, storniert), `Datum`, `Leistung_Von/Bis`, `Faellig`, Kunde als Schnappschuss (Name, Anschrift, USt-IdNr.) plus `Adr_ID` als Verweis, `Kosten_ID` (Herkunftsangebot), `Bezug_ID` (Storno → Original); die berechneten Lieferscheine über die Positionen, Summen netto/USt/brutto je Steuersatz, `Datei`, `Sha256`, `Ausgestellt_Von/Am` |
+| `elager_rechnungpos` | Positionen (mit `LieferscheinPos_ID`, wenn aus einem Lieferschein übernommen): `Nr`, `Bezeichnung`, `Beschreibung`, `Menge`, `Einheit` (UN/ECE-Rec-20-Code, z. B. `C62` Stück, `HUR` Stunde), `Einzelpreis`, `Rabatt`, `USt_Satz`, `USt_Kategorie` (S, E, AE …), `Netto`; Verweise `BauteilVariante_ID`, `ProjektPos_ID` nur informativ |
+| `elager_lieferschein` | Kopf: `IDGUID`, `Nummer` (eigener Nummernkreis, beim Ausliefern), `Status` (Entwurf, ausgeliefert, berechnet, storniert), `Datum` (= Liefer-/Leistungsdatum), Kunde und Lieferanschrift als Schnappschuss, `Adr_ID`, `Kosten_ID`, `Rechnung_ID` (sobald berechnet), `Datei`, `Sha256` |
+| `elager_lieferscheinpos` | Positionen: `Nr`, Art (Gerät, Bauteil, Arbeitszeit, Freitext), `Bezeichnung`, `Menge`, `Einheit`, `BauteilVariante_ID`, `BauteilKiste_ID` (Lagerplatz), `ProjektEinzel_ID` (Seriennummer), `Bewegung_GUID` (die erzeugte `bauteilbewegung`), Preisvorschlag für die Rechnung |
+| Trigger `elager_rechnung_lock` | BEFORE UPDATE/DELETE auf Rechnung und Positionen: verweigert jede Änderung, sobald `Status` ≠ Entwurf; ebenso für ausgelieferte Lieferscheine (außer Statuswechsel → berechnet/storniert). Erlaubt bleiben nur die Statuswechsel ausgestellt → bezahlt und → storniert sowie das Zahlungsdatum |
+
+`elager_audit` protokolliert alle Tabellen wie bisher. Die Tabellen bleiben bei
+`db uninstall --purge` erhalten (Benutzerdaten).
+
+## Ablauf
+
+1. **Angebot** anlegen: Kunde (`adr` mit `Kunde` = 1), Positionen frei oder aus
+   Projekt (Gerät zum `projekt.VPreis`, Stückliste, Arbeitszeit `Art` = 1)
+   oder aus Variante (`VPreis`). PDF zum Versand.
+2. **Lieferschein** aus dem Angebot (ganz oder teilweise) oder frei anlegen,
+   Lagerplätze und Seriennummern wählen. **Ausliefern** bucht in einer
+   Transaktion: Nummer vergeben, Lagerabgänge in `bauteilbewegung`,
+   Einzelgeräte dem Kunden zuordnen, PDF erzeugen (ohne Preise; mit Preisen
+   als Option), sperren. Reicht der Bestand nicht, wird nicht ausgeliefert;
+   die Meldung nennt Variante, Platz und Fehlmenge.
+3. **Rechnung** aus einem oder mehreren ausgelieferten, noch nicht
+   berechneten Lieferscheinen desselben Kunden (Sammelrechnung), ergänzt um
+   Positionen ohne Lagerbezug (Arbeitszeit, Versand, Pauschale). Rechnungen
+   ganz ohne Lieferschein (reine Dienstleistung) bleiben möglich.
+   Leistungsdatum = Lieferdatum bzw. Zeitraum der Lieferscheine.
+4. **Ausstellen**: prüft die Pflichtangaben, vergibt die Nummer, erzeugt
+   PDF/A-3 + CII-XML, validiert das XML, speichert Datei und SHA-256, sperrt;
+   die Lieferscheine werden `berechnet`. Keine Lagerbuchung.
+5. **Bezahlt** setzen (Datum, Betrag); Liste offener Posten.
+6. **Storno einer Rechnung**: Stornorechnung mit eigener Nummer und negativen
+   Beträgen, Verweis auf das Original; das Original wird `storniert`, seine
+   Lieferscheine wieder `ausgeliefert` (neu berechenbar). Lager unberührt.
+7. **Storno eines Lieferscheins** (nur solange nicht berechnet): Gegenbuchung
+   auf dieselben Plätze, Status `storniert`. **Rückware** nach der Rechnung:
+   Rücklieferschein (Zugang) plus Gutschrift.
+
+### Positionsarten
+
+| Art | Quelle | Preis | auf dem Lieferschein |
+| --- | --- | --- | --- |
+| Gerät | `projekt` (gefertigtes Gerät, `projekt.BauteilVariante_ID`), optional Einzelgerät `projekteinzel` mit Seriennummer | `projekt.VPreis` | ja: Abgang der Geräte-Variante; mit Seriennummer `projekteinzel.Adr_ID` = Kunde |
+| Bauteil | `bauteilvariante` | `bauteilvariante.VPreis`, sonst Einkaufspreis + Aufschlag aus `elager_firma` | ja: Abgang vom gewählten Platz (`bauteilkiste`), wie `book_stock` mit Verweis auf den Lieferschein |
+| Arbeitszeit | frei oder `Art` = 1 aus Projekt/Variante; Einheit `HUR` (Stunde) | Stundensatz aus `elager_firma` | optional als Leistungsnachweis, ohne Buchung |
+| Freitext | frei (Versand, Pauschale) | frei | optional, ohne Buchung |
+
+Den Lagerplatz wählt der Nutzer im Lieferschein-Entwurf; gibt es genau einen
+Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
+
+## Dokumente
+
+| Thema | Vorschlag, offen |
+| --- | --- |
+| PDF-Erzeugung | **Typst** als eingebettete Bibliothek: Vorlage als `.typ`-Datei, vom Nutzer anpassbar (Logo, Fußzeile), PDF/A-3b und Dateianhang (das CII-XML mit `AFRelationship=Alternative`) direkt aus Typst. Alternative: `krilla` (dieselbe PDF-Engine, ohne Vorlagensprache, Layout im Code) |
+| CII-XML | eigene Erzeugung (Profil EN 16931, `urn:cen.eu:en16931:2017`), Struktur aus Rust-Typen, keine Vorlage mit Textersetzung |
+| Validierung | in den Tests gegen den **KoSIT-Validator** mit dem XRechnung-/EN-16931-Szenario und gegen **Mustang** (`--action validate`) für PDF/A-3 + ZUGFeRD; zur Laufzeit Schema- und Rechenprüfung in Rust (Summen, Rundung je Steuersatz) |
+| Ablage | `invoices/<Jahr>/<Nummer>.pdf` im Datenverzeichnis des Servers, schreibgeschützt; Lieferscheine `delivery/<Jahr>/<Nummer>.pdf` ebenso; Angebote `offers/<Jahr>/<Nummer>.pdf` (dürfen neu erzeugt werden) |
+
+## Oberfläche, API, MCP
+
+- GUI: Reiter „Verkauf“ mit Angeboten, Lieferscheinen, Rechnungen, offenen Posten; Kunde
+  zeigt seine Belege.
+- REST unter `/api/sales/...`, CLI `elager-cli sales ...`.
+- MCP: `list_offers`, `create_offer`, `create_delivery_note`, `invoice_delivery_notes`, `list_invoices`,
+  `open_items`; **`deliver`, `issue_invoice` und `cancel_*` nur mit ausdrücklicher
+  Bestätigung** und nie mit `--ai-readonly`. Die KI darf Entwürfe anlegen,
+  nicht ausstellen, ohne dass der Nutzer zugestimmt hat.
+- Export (Phase 3): Rechnungsausgangsbuch als CSV, DATEV-Buchungsstapel
+  (EXTF) für den Steuerberater.
+
+## Phasen
+
+| Phase | Inhalt | Exitkriterium |
+| --- | --- | --- |
+| R0 | Firmenstammdaten, USt-Sätze, Nummernkreise (Rechnung, Lieferschein), Tabellen für Lieferschein und Rechnung mit Sperr-Triggern (SQLite, PostgreSQL, MariaDB) | Tests: Nummernvergabe parallel ohne Lücke/Doppelung; UPDATE/DELETE eines ausgestellten Belegs schlägt auf allen drei DBs fehl, auch per direktem SQL |
+| R1 | Rechnung ohne Lieferschein: Entwurf, Ausstellen, PDF/A-3 + CII, Storno, bezahlt | KoSIT- und Mustang-Validierung grün für Fixtures: Kleinunternehmer B2B und B2C; Regelbesteuerung 19 %/7 % gemischt; `AE`, `K`, `G`, `Z`; Storno je Fall; dazu ein Test, dass ein Steuersatz > 0 bei Kleinunternehmer abgewiesen wird, und die Grenzprüfung 25.000/100.000 €; Summenrundung je Steuersatz nach EN 16931 |
+| R2 | Lieferschein: Ausliefern mit Lagerabgang und Seriennummern, Storno mit Gegenbuchung, Rücklieferschein; Rechnung aus Lieferscheinen (Sammelrechnung) | Bestand und `bauteilbewegung` nach Ausliefern/Storno exakt wie erwartet; Fehlbestand bricht ohne jede Buchung ab; Rechnungsstorno lässt das Lager unberührt und gibt die Lieferscheine frei |
+| R3 | Angebote auf `kosten`/`kostenpos`, Angebot → Lieferschein/Rechnung, Positionen aus Projekt/Variante | EleLa zeigt ein von ElageR angelegtes Angebot korrekt an (Rundreise mit der Demo-DB) |
+| R4 | GUI-Reiter „Verkauf“, MCP-Werkzeuge, CSV/DATEV-Export, Verfahrensdokumentation (Vorlage) | DATEV-Import beim Steuerberater bzw. in einem Prüfwerkzeug ohne Fehler |
+| später | Abschlags-/Teilrechnungen, E-Rechnung empfangen (Eingangsrechnungen an `bestellen`), Mahnung | je eigener Plan |
+
+## Offene Punkte
+
+1. ~~Besteuerung~~: Kleinunternehmer und Regelbesteuerung, weil ElageR auch
+   für kleine Unternehmen gebaut wird (Nutzer, 15.12.2026).
+2. ~~Kunden~~: B2B und B2C (Nutzer, 15.12.2026). Öffentliche Auftraggeber
+   (XRechnung, Leitweg-ID) vorerst nicht.
+3. ~~Was wird berechnet~~: Geräte, Bauteile und Arbeitszeit; Lagerabgang
+   über den vorgelagerten Lieferschein (Nutzer, 15.12.2026).
+4. Bedeutung von `kosten.Status` in EleLa (lesend gegen die echte DB prüfen).
+5. Typst als Abhängigkeit (Größe des Binarys, Lizenz Apache-2.0 – passt) oder
+   `krilla`.
+6. Verfahrensdokumentation: ElageR liefert eine Vorlage, der Nutzer ergänzt
+   seinen Ablauf.

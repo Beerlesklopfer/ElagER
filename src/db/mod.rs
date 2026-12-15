@@ -10,6 +10,7 @@
 
 pub mod crud;
 pub mod ddl;
+pub mod ddl_sales;
 pub mod guard;
 pub mod lock;
 pub mod schema;
