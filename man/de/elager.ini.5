@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Handbuchseite für elager.ini(5), Format man(7).
-.TH ELAGER.INI 5 2026-12-03 "ElageR 0.1.0" "Dateiformate"
+.TH ELAGER.INI 5 2026-12-15 "ElageR 0.3.0" "Dateiformate"
 .nh
 .SH NAME
 ElageR.ini \- Einstellungsdatei des Elektronik-Lagerservers ElageR
@@ -29,7 +29,7 @@ enthält die Einstellungen von
 die nicht zu EleLa gehören: wo die
 .I EleLa.ini
 liegt, wie der Server lauscht, welche Dokumentordner ausgeliefert werden
-dürfen, und die Zugangsdaten der Distributor-Schnittstellen.
+dürfen, die Server des KI-Chats und die Zugangsdaten der Distributor-Schnittstellen.
 Die Datenbankverbindung selbst bleibt in der mit EleLa gemeinsam genutzten
 .I EleLa.ini
 (siehe
@@ -66,7 +66,8 @@ unter Windows.
 .PP
 Relative Pfade in der Datei
 .RB ( [EleLa] " Ini" ,
-.BR "[Dateien] DocRoot" )
+die Ordner unter
+.BR [Dateien] )
 werden relativ zum Ordner der
 .I ElageR.ini
 selbst aufgelöst, sodass sich eine portable Installation als Ganzes
@@ -143,7 +144,16 @@ zusammengeführt.
 Die
 .I ElageR.ini
 wird einmal beim Start gelesen.
-Änderungen wirken erst nach einem Neustart von ElageR.
+Änderungen wirken erst nach einem Neustart von ElageR, mit diesen Ausnahmen:
+die Abschnitte
+.B [KI]
+und
+.BI "[KI " Name ]
+werden bei jeder Anfrage gelesen, und
+.B elager\-cli server reload
+übernimmt
+.B [Server] CliSitzung
+ohne Neustart.
 .SH ABSCHNITTE UND SCHLÜSSEL
 .SS [EleLa]
 .TP
@@ -281,6 +291,21 @@ Projektverzeichnis in EleLa nicht gesetzt ist.
 Kommandozeile:
 .BR \-\-path\-map .
 .TP
+.BR Handbuch " (Ordner; Standard: leer)"
+Handbuch-Ordner auf diesem Rechner, für den EleLas Platzhalter
+.B ($H)
+steht (von EleLa gespeicherte Datenblatt-Pfade).
+ElageR liefert die Dateien darunter selbst aus, die Clients brauchen keinen
+Zugriff auf die Freigabe; der Ordner zählt als
+.BR DocRoot -Ordner
+und schaltet den Dateizugriff damit auch ohne
+.B DocRoot
+ein.
+In der Oberfläche hochgeladene Datenblätter landen in der Datenbank, nicht in
+diesem Ordner.
+Kommandozeile:
+.BR \-\-manual\-dir .
+.TP
 .BR ProjektRoot " (Ordner; Standard: leer)"
 Ordner, in den hochgeladene Projekt-ZIPs entpackt werden (je Upload ein neuer
 Ordner, der als Projektordner eingetragen wird).
@@ -322,6 +347,98 @@ z.\~B.
 .BR elager.example.org .
 Links von allen anderen Servern werden abgelehnt.
 Leer: kein Server.
+.SS [KI]
+Einstellungen des KI-Chats im Kamerafenster.
+.TP
+.BR Standard " (Standard: leer)"
+Name des KI-Servers
+.RB ( "[KI " \fIName\fP ] ),
+den der Chat standardmäßig nimmt; Groß-/Kleinschreibung zählt nicht.
+Leer oder unbekannt: der erste Server in der Datei.
+.TP
+.BR Suche " (Adresse; Standard: leer)"
+Adresse einer SearXNG-Instanz für die Websuche des KI-Chats und des
+MCP-Werkzeugs
+.BR web_search ,
+beginnend mit
+.B http://
+oder
+.BR https:// .
+Leer: keine Websuche.
+.SS [KI \fIName\fP]
+Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (etwa ein
+lokaler Server); der Name nach
+.B KI
+ist der Name des Servers.
+Groß-/Kleinschreibung und mehrfache Leerzeichen im Namen zählen nicht.
+Ein Abschnitt ohne
+.B Url
+wird übergangen.
+.TP
+.BR Url " (Adresse)"
+Basisadresse der Schnittstelle, z.\~B.\&
+.BR http://ai.example.org:1234/v1 ,
+beginnend mit
+.B http://
+oder
+.BR https:// .
+.TP
+.BR ApiKey " (geheim; Standard: leer)"
+Schlüssel, der als Bearer-Token mitgeht.
+Wird in der Oberfläche nie angezeigt.
+Wechselt
+.B Url
+Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der
+Schlüssel neu eingegeben oder entfernt wird; ein gespeicherter Schlüssel geht
+so nie an einen anderen Server.
+.TP
+.BR CA " (Datei; Standard: leer)"
+Zusätzliches vertrauenswürdiges CA-Zertifikat (PEM) für einen
+.BR https -Server
+mit eigenem Zertifikat.
+.TP
+.BI Modell N " (Modellkennung)"
+Ein Modell dieses Servers; die Modelle sind nummeriert
+.RB ( Modell1 ,
+.BR Modell2 ,
+\&...) und gelten in der Reihenfolge ihrer Nummern.
+Eine doppelte Modellkennung zählt einmal.
+.TP
+.BI Modell N .Name
+Anzeigename in der Oberfläche (optional).
+.TP
+.BI Modell N .Kann
+Fähigkeiten, beliebig aus
+.BR text ,
+.BR bild " (liest Bilder) und"
+.BR ocr ,
+durch Kommas getrennt.
+Leer oder
+.BR auto :
+wie der Server es meldet (Modelllisten von LM Studio, Ollama und ähnlichen)
+oder wie aus einer Ablehnung gelernt.
+.TP
+.BI Modell N .Rollen
+Rollen des Modells auf diesem Server, beliebig aus
+.B chat
+(beantwortet Fragen),
+.B bild
+(Fragen mit Bild, wenn das Chat-Modell keine Bilder liest),
+.B ocr
+(liest den Aufdruck eines Bildes für das Chat-Modell) und
+.B suche
+(für die Websuche gespeichert, noch ungenutzt), durch Kommas getrennt.
+Ein Modell je Rolle; das erste Modell mit einer Rolle behält sie.
+Ohne Modell in der Rolle
+.B chat
+chattet das erste Modell.
+.TP
+.BR Modell " (Modellkennung)"
+Älterer Einzelschlüssel: das Chat-Modell, wenn kein nummeriertes Modell die
+Rolle
+.B chat
+hat.
+Die Einstellungsseite hält ihn für ältere Versionen gleich dem Chat-Modell.
 .SS Distributor-Schnittstellen
 Diese Abschnitte enthalten die Zugangsdaten für die geplanten
 Distributor-Schnittstellen (Preise, Bestand und Bestellnummern direkt vom
@@ -490,6 +607,17 @@ AiReadonly=1
 [Dateien]
 DocRoot=/mnt/pdc;/srv/datasheets
 PathMap=\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3\-vl\-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
 
 [Farnell]
 Store=de.farnell.com

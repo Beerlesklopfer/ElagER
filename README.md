@@ -57,7 +57,7 @@ Wichtige Optionen von `elager serve`:
 | `--ai-user NAME` | Benutzername für KI-Änderungen (Standard `KI-Agent`) |
 | `--doc-root DIR` | Verzeichnis, aus dem Projektunterlagen, PDFs, KiCad-/Gerber-Dateien und Datenblätter ausgeliefert werden dürfen (mehrfach möglich; ohne Angabe kein Dateizugriff) |
 | `--path-map VON=NACH` | EleLa-Pfade übersetzen, z. B. `'\\PDC\Users=/mnt/pdc'` oder `H:=/mnt/h` (mehrfach möglich; ist das Projektverzeichnis in EleLa leer: `'($P)=/srv/projekte'`) |
-| `--manual-dir DIR` | Handbuch-Ordner auf diesem Rechner, für den EleLas `($H)` steht; ElageR liefert die Handbücher daraus selbst aus, die Clients brauchen keinen Zugriff auf die Freigabe. Gilt als `--doc-root` (schaltet den Dateizugriff also auch ohne `--doc-root` ein). ElageR.ini: `[Dateien] Handbuch`. „Hochladen“ in der Bauteilansicht legt Datenblätter unter `($H)\<Typ-Pfad>\` ab, ohne etwas zu überschreiben |
+| `--manual-dir DIR` | Handbuch-Ordner auf diesem Rechner, für den EleLas `($H)` steht; ElageR liefert die Handbücher daraus selbst aus, die Clients brauchen keinen Zugriff auf die Freigabe. Gilt als `--doc-root` (schaltet den Dateizugriff also auch ohne `--doc-root` ein). ElageR.ini: `[Dateien] Handbuch`. „Hochladen“ in der Bauteilansicht speichert Datenblätter in der Datenbank (`elager_datenblatt`), nicht in diesem Ordner; nur `POST /api/files/upload` legt eine Datei noch unter `($H)\<Typ-Pfad>\` ab, ohne etwas zu überschreiben |
 | `--project-root DIR` | Projektordner-Ablage: hierhin entpackt „Projektordner hochladen (ZIP)“ (Projektansicht, `POST /api/projects/{id}/folder-zip`, MCP `upload_project_zip`) einen KiCad-Projektordner und trägt ihn als Projektordner (`projekt.Handbuch`) ein. Muss innerhalb eines `--doc-root` liegen und darf nicht versteckt sein, sonst bleibt das Hochladen mit einer Warnung im Log ausgeschaltet. ElageR.ini: `[Dateien] ProjektRoot`. Grenzen: ZIP bis 256 MiB (MCP 11 MiB, weil eine MCP-Anfrage höchstens 16 MiB groß sein darf), entpackt bis 1 GiB, höchstens 20 000 Einträge; versteckte Einträge (`.git`, `__MACOSX`), Verknüpfungen und Einstellungs-/Datenbankdateien werden übersprungen, unsichere Pfade (`..`, absolute Pfade, Laufwerksbuchstaben) lehnen das ganze ZIP ab. Ein vorhandener Ordner wird nie überschrieben (409; aktualisieren über WebDAV) |
 | `--library DIR` | Ordner der eigenen KiCad-Bibliotheken; im Serverbetrieb (im Netz oder mit `--behind-proxy`) als Git-Repository unter `/git/library.git` bereitgestellt, siehe [Bibliotheken (Git)](#bibliotheken-git). ElageR.ini: `[Dateien] Library` |
 | `--behind-proxy` | ElageR läuft hinter einem Reverse-Proxy (nginx): jede Anfrage gilt als aus dem Netz, auch auf 127.0.0.1 (Token nötig, Server-Werkzeuge nur mit Token, Origin muss zum weitergereichten Host passen). ElageR.ini: `[Server] Proxy=1`. Siehe „Server hinter nginx“ |
@@ -134,7 +134,7 @@ elager db install     # Trigger für Zeitstempel/Benutzer + Audit-Tabelle elager
 elager db uninstall [--purge]
 ```
 
-Die Trigger stempeln `AendDatum`/`IDGUID`/`IDGUIDT` auch bei Änderungen durch EleLa oder andere Programme und schreiben ein Änderungsprotokoll mit Benutzer. Die EleLa-Tabellen selbst werden nicht verändert.
+Die Trigger stempeln `AendDatum`/`IDGUID`/`IDGUIDT` auch bei Änderungen durch EleLa oder andere Programme und schreiben ein Änderungsprotokoll mit Benutzer. Die EleLa-Tabellen selbst werden nicht verändert. `db install` legt außerdem die `elager_*`-Tabellen an. Optional ist die Erweiterung nur für einen Einzelplatz: Ohne sie fehlen Benutzer und Anmeldung, Ordnersperren, Datenblätter in der Datenbank, Etikettendruck, Firmware-Freigaben und Papierkorb. Ein Server braucht sie also (siehe „Server hinter nginx“).
 
 ## Bauen und installieren
 
@@ -172,7 +172,7 @@ Die beiden Pakete haben keine gemeinsame Datei (auch nicht mit dem früheren Ges
 
 ## Server hinter nginx
 
-Für einen zentralen Server (z. B. den PDC) bringt das Debian-Paket alles mit, eingeschaltet wird nichts davon automatisch:
+Für einen zentralen Server (z. B. den PDC) bringt das Debian-Paket alles mit, eingeschaltet wird nichts davon automatisch. Auf den Server gehören außerdem `git` (Bibliothek, Projekt- und Firmware-Repositories; das Paket zieht es nicht nach) und `nginx`, z. B. `sudo apt install elager git nginx`:
 
 - `/usr/lib/systemd/system/elager-server.service`: System-Dienst unter dem Benutzer `elager` (angelegt über `/usr/lib/sysusers.d/elager.conf`), startet `elager serve --behind-proxy --config /etc/elager/elager.ini` auf 127.0.0.1:8484. Ein Paket-Update startet den laufenden Dienst neu.
 - `/etc/elager`: Konfiguration des Dienstes, `elager.ini` und `elela.ini` (Datenbankverbindung). Beide gehören `root:elager` mit Modus 0640: Der Dienst liest sie, ändern kann er sie nicht (die Einstellungsseite zeigt sie gesperrt). Geändert wird per `sudoedit`, danach den Dienst neu starten. Sollen Einstellungen wie die KI-Server im Browser änderbar sein, nur `elager.ini` für die Gruppe beschreibbar machen (`sudo chmod 0660 /etc/elager/elager.ini`); der Dienst darf genau diese Datei schreiben (`ReadWritePaths`) und schreibt sie an Ort und Stelle (Sicherung der vorigen Fassung unter `/var/lib/elager/.local/state/elager/backup/`). Hinter nginx lassen sich im Browser nur KI-Server, Websuche und Shop-Zugänge ändern; `[Server]`, `[Dateien]` und `[EleLa]` bleiben `sudoedit` vorbehalten. Wer die Datei auf andere Weise ersetzt (z. B. `install`, `sed -i`), startet den Dienst danach neu, sonst schreibt er in die alte Fassung. Den Ordner nicht freigeben, er bleibt `root:root` 0755: Im selben Ordner liegt der Signaturschlüssel von `elager-install-deb`, mit dem Root Pakete installiert.
@@ -189,6 +189,9 @@ sudo install -m 0640 -o root -g elager /usr/share/doc/elager/examples/elager-ser
 sudo install -m 0640 -o root -g elager /dev/null /etc/elager/elela.ini
 sudoedit /etc/elager/elela.ini                 # Datenbankverbindung (wie EleLa.ini)
 sudoedit /etc/elager/elager.ini                # Token setzen
+sudo -u elager elager --config /etc/elager/elager.ini db info     # Verbindung prüfen
+sudo -u elager elager --config /etc/elager/elager.ini db install  # ElageR-Erweiterung (einmal, Dienst gestoppt)
+sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin
 # Dateien der alten Freigabe kopieren, danach dem Dienst übergeben:
 sudo rsync -a /pfad/zur/freigabe/Bauteile/ /var/lib/elager/datasheets/
 sudo chown -R elager:elager /var/lib/elager
@@ -231,10 +234,10 @@ elager user list
 elager user passwd anna
 elager user disable bob          # enable hebt die Sperre auf
 # beim System-Dienst als dessen Benutzer:
-sudo -u elager elager --config /var/lib/elager/ElageR.ini user add anna --role admin
+sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin
 ```
 
-Läuft für die Datenbank eine ElageR-Instanz (desselben OS-Benutzers), führt sie den Befehl über IPC aus (es bleibt bei einem Prozess je Datenbank); sonst öffnet der Befehl die Datenbank selbst wie `db install` und hebt eine ältere Erweiterung vorher auf v15. Das Kennwort wird schon im Befehl verschlüsselt.
+Läuft für die Datenbank eine ElageR-Instanz (desselben OS-Benutzers), führt sie den Befehl über IPC aus (es bleibt bei einem Prozess je Datenbank); sonst öffnet der Befehl die Datenbank selbst wie `db install` und hebt eine ältere Erweiterung vorher auf den aktuellen Stand. Eine fehlende Erweiterung legt er nicht an: Ohne `elager db install` gibt es keine Benutzer (`user add` bricht mit einer Meldung ab). Das Kennwort wird schon im Befehl verschlüsselt.
 
 ## elager-cli (Arbeitsplatz)
 
@@ -307,7 +310,7 @@ Der Daemon hält einen Klon der [Bibliothek](#bibliotheken-git) des angemeldeten
   Wiederholen=300       ; liegengebliebene Kopien so oft erneut hochladen
   Nachlauf=15           ; nach schnellem Ende des Startprogramms so lange auf KiCad achten
   ```
-- **Windows und macOS:** Der Git-Weg ist bisher Linux-only (Daemon, Prozesserkennung); kommt mit dem Windows/macOS-Client.
+- **Windows und macOS:** Der Git-Weg geht dort genauso, siehe den nächsten Abschnitt; nur der ältere WebDAV-Weg über gvfs bleibt Linux-only.
 
 ### elager-cli unter Windows und macOS
 

@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager.ini(5), formato man(7), em português.
-.TH ELAGER.INI 5 2026-12-03 "ElageR 0.1.0" "Formatos de ficheiros"
+.TH ELAGER.INI 5 2026-12-15 "ElageR 0.3.0" "Formatos de ficheiros"
 .nh
 .SH NOME
 ElageR.ini \- ficheiro de definições do servidor de inventário de eletrónica ElageR
@@ -27,8 +27,8 @@ contém as definições de
 .BR elager (1)
 que não fazem parte do EleLa: onde está o
 .IR EleLa.ini ,
-como o servidor escuta, que pastas de documentos podem ser servidas e as
-credenciais das interfaces dos distribuidores.
+como o servidor escuta, que pastas de documentos podem ser servidas, os
+servidores do chat de IA e as credenciais das interfaces dos distribuidores.
 A ligação à base de dados propriamente dita fica no
 .I EleLa.ini
 partilhado com o EleLa (ver
@@ -64,7 +64,8 @@ em Windows.
 .PP
 Os caminhos relativos no ficheiro
 .RB ( [EleLa] " Ini" ,
-.BR "[Dateien] DocRoot" )
+as pastas de
+.BR [Dateien] )
 são resolvidos a partir da pasta do próprio
 .IR ElageR.ini ,
 pelo que uma instalação portátil pode ser movida como um todo.
@@ -138,7 +139,16 @@ na linha de comandos, toda a lista do ficheiro é ignorada, e não combinada.
 .PP
 .I ElageR.ini
 é lido uma única vez, ao arrancar.
-As alterações só produzem efeito depois de reiniciar o ElageR.
+As alterações só produzem efeito depois de reiniciar o ElageR, com estas
+exceções: as secções
+.B [KI]
+e
+.BI "[KI " nome ]
+são lidas em cada pedido, e
+.B elager\-cli server reload
+aplica
+.B [Server] CliSitzung
+sem reiniciar.
 .SH SECÇÕES E CHAVES
 .SS [EleLa]
 .TP
@@ -272,6 +282,34 @@ está definido no EleLa.
 Linha de comandos:
 .BR \-\-path\-map .
 .TP
+.BR Handbuch " (pasta; predefinição: vazio)"
+Pasta de manuais neste computador que o marcador
+.B ($H)
+do EleLa representa (caminhos de folhas de dados guardados pelo EleLa).
+O ElageR serve ele próprio os ficheiros que contém, os clientes não precisam
+de acesso à partilha; a pasta conta como pasta
+.B DocRoot
+e ativa assim o acesso a ficheiros mesmo sem
+.BR DocRoot .
+As folhas de dados carregadas na interface vão para a base de dados, não para
+esta pasta.
+Linha de comandos:
+.BR \-\-manual\-dir .
+.TP
+.BR ProjektRoot " (pasta; predefinição: vazio)"
+Pasta onde os ZIP de projeto carregados são descompactados (uma pasta nova
+por carregamento, definida como pasta do projeto).
+Tem de estar dentro de uma pasta
+.B DocRoot
+e não pode estar oculta; se faltar, é criada lá.
+Vazia ou inutilizável: o carregamento fica desativado.
+Em modo servidor, cada pasta de projeto diretamente abaixo é um repositório
+git em
+.BI /git/projects/ id .git
+(push só com o bloqueio do projeto).
+Linha de comandos:
+.BR \-\-project\-root .
+.TP
 .BR Library " (pasta; predefinição: vazio)"
 Pasta das bibliotecas próprias do KiCad.
 No modo servidor, cópia de trabalho Git de
@@ -300,6 +338,98 @@ p.\~ex.
 .BR elager.example.org .
 Links de qualquer outro host são recusados.
 Vazio: nenhum servidor.
+.SS [KI]
+Definições do chat de IA da janela da câmara.
+.TP
+.BR Standard " (predefinição: vazio)"
+Nome do servidor de IA
+.RB ( "[KI " \fInome\fP ] )
+que o chat usa por predefinição, sem distinguir maiúsculas.
+Vazio ou desconhecido: o primeiro servidor do ficheiro.
+.TP
+.BR Suche " (endereço; predefinição: vazio)"
+Endereço de uma instância SearXNG para a pesquisa web do chat de IA e da
+ferramenta MCP
+.BR web_search ,
+a começar por
+.B http://
+ou
+.BR https:// .
+Vazio: sem pesquisa web.
+.SS [KI \fInome\fP]
+Uma secção por servidor de IA com API compatível com OpenAI (por exemplo um
+servidor local); o nome a seguir a
+.B KI
+é o nome do servidor.
+Maiúsculas e espaços repetidos no nome não contam.
+Uma secção sem
+.B Url
+é ignorada.
+.TP
+.BR Url " (endereço)"
+Endereço base da API, por exemplo
+.BR http://ai.example.org:1234/v1 ,
+a começar por
+.B http://
+ou
+.BR https:// .
+.TP
+.BR ApiKey " (segredo; predefinição: vazio)"
+Chave enviada como token Bearer.
+Nunca é mostrada na interface.
+Se
+.B Url
+mudar de esquema, host ou porta, a página de definições só grava quando a
+chave é introduzida de novo ou removida; assim uma chave guardada nunca vai
+para outro servidor.
+.TP
+.BR CA " (ficheiro; predefinição: vazio)"
+Certificado de AC adicional de confiança (PEM) para um servidor
+.B https
+com certificado próprio.
+.TP
+.BI Modell N " (identificador do modelo)"
+Um modelo deste servidor; os modelos são numerados
+.RB ( Modell1 ,
+.BR Modell2 ,
+\&...) e usados pela ordem dos seus números.
+Um identificador repetido conta uma vez.
+.TP
+.BI Modell N .Name
+Nome mostrado na interface (opcional).
+.TP
+.BI Modell N .Kann
+Capacidades, qualquer de
+.BR text ,
+.BR bild " (lê imagens) e"
+.BR ocr ,
+separadas por vírgulas.
+Vazio ou
+.BR auto :
+conforme o servidor indica (listas de modelos do LM Studio, Ollama e
+semelhantes) ou conforme aprendido de uma recusa.
+.TP
+.BI Modell N .Rollen
+Funções do modelo neste servidor, qualquer de
+.B chat
+(responde a perguntas),
+.B bild
+(perguntas com imagem, quando o modelo de chat não lê imagens),
+.B ocr
+(lê o texto impresso de uma imagem para o modelo de chat) e
+.B suche
+(guardado para a pesquisa web, ainda sem uso), separadas por vírgulas.
+Um modelo por função; o primeiro modelo com uma função mantém-na.
+Sem modelo na função
+.BR chat ,
+o primeiro modelo conversa.
+.TP
+.BR Modell " (identificador do modelo)"
+Chave única antiga: o modelo de chat quando nenhum modelo numerado tem a
+função
+.BR chat .
+A página de definições mantém-na igual ao modelo de chat para versões
+anteriores.
 .SS Interfaces de distribuidores
 Estas secções guardam as credenciais das interfaces de distribuidores
 previstas (preços, stock e referências de encomenda diretamente do
@@ -463,6 +593,17 @@ AiReadonly=1
 [Dateien]
 DocRoot=/mnt/pdc;/srv/datasheets
 PathMap=\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3\-vl\-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
 
 [Farnell]
 Store=de.farnell.com
