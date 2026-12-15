@@ -933,7 +933,7 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
         // e-mail (SMTP, [Mail] of elager.ini): set up, and the sender; never user or password
-        "mail": {"configured": mail.configured, "absender": mail.absender},
+        "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender},
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1332,19 +1332,28 @@ async fn invoice_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Resul
 /// The file is read off the async runtime; a PasswortDatei is only checked for existence.
 pub(crate) async fn mail_status(st: &AppState) -> crate::mail::Status {
     let path = st.elager_ini.clone();
-    let r = tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status(&i))).await;
+    let fallback = company_mail(st).await;
+    let r = tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status(&i, fallback.as_deref()))).await;
+    let failed = |e: String| crate::mail::Status { fehler: Some(e), ..Default::default() };
     match r {
         Ok(Ok(s)) => s,
-        Ok(Err(e)) => crate::mail::Status { configured: false, absender: None, fehler: Some(e.to_string()) },
-        Err(e) => crate::mail::Status { configured: false, absender: None, fehler: Some(e.to_string()) },
+        Ok(Err(e)) => failed(e.to_string()),
+        Err(e) => failed(e.to_string()),
     }
+}
+
+/// The company e-mail valid today (Einstellungen → Betrieb): the sender when
+/// `[Mail] Absender` is not set. None without sales tables or e-mail.
+async fn company_mail(st: &AppState) -> Option<String> {
+    crate::domain::sales_company::valid_on(&st.db, crate::domain::today()).await.ok().flatten().and_then(|c| c.email).filter(|e| !e.trim().is_empty())
 }
 
 /// The mail settings for sending (a German error when not set up); read off
 /// the async runtime.
 pub(crate) async fn mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
     let path = st.elager_ini.clone();
-    tokio::task::spawn_blocking(move || crate::mail::require(&crate::settings::ElagerIni::load(path)?)).await?
+    let fallback = company_mail(st).await;
+    tokio::task::spawn_blocking(move || crate::mail::require(&crate::settings::ElagerIni::load(path)?, fallback.as_deref())).await?
 }
 
 /// Refusal of sending e-mail on an open network server (no token, no users).
@@ -4207,7 +4216,7 @@ mod login_tests {
         }
         assert!(!seen.contains("Sehr-Geheim-42"), "{seen}");
         let info = http(addr, "GET", "/api/info", &auth, "").await.json();
-        assert_eq!(info["mail"], json!({"configured": true, "absender": "rechnung@example.org"}));
+        assert_eq!(info["mail"], json!({"configured": true, "relay": false, "absender": "rechnung@example.org"}));
         assert!(!info.to_string().contains("werkstatt-login"));
         let e = http(addr, "GET", "/api/addresses/5/emails", &auth, "").await.json();
         assert_eq!(e["emails"][0]["email"], "buchhaltung@example.com");
@@ -4217,6 +4226,19 @@ mod login_tests {
         assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
+    }
+
+    /// Without [Mail] the local relay with the company e-mail as sender.
+    #[tokio::test]
+    async fn mail_relay_with_company_sender() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let addr = serve(state(db.clone(), true, None)).await;
+        let info = http(addr, "GET", "/api/info", &[], "").await.json();
+        assert_eq!(info["mail"]["configured"], false, "{info}");
+        db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Email) VALUES ('2020-01-01', 'Werkstatt', 'buero@example.org')").await.unwrap();
+        let info = http(addr, "GET", "/api/info", &[], "").await.json();
+        assert_eq!(info["mail"], json!({"configured": true, "relay": true, "absender": "buero@example.org"}));
     }
 
     /// No e-mail from an open network server (no token, no users).

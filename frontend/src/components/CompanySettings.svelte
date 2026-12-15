@@ -251,7 +251,7 @@
       <fieldset class="wide">
         <legend>{t('company.mail')}</legend>
         <p class="small">
-          {#if data.mail?.configured}{t('company.mail_ready', { sender: data.mail.absender })}
+          {#if data.mail?.configured}{t(data.mail.relay ? 'company.mail_ready_relay' : 'company.mail_ready', { sender: data.mail.absender })}
           {:else if data.mail?.fehler}<span class="err">{data.mail.fehler}</span>
           {:else}<span class="muted">{t('company.mail_not_set')}</span>{/if}
           <button class="btn small" type="button" onclick={testMail} disabled={mailTesting || !data.mail?.configured}>{t('company.mail_test')}</button>

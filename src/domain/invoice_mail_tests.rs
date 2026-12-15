@@ -104,7 +104,7 @@ fn templates_and_placeholders() {
 async fn send_invoice_end_to_end() {
     let (_dir, db, store) = setup().await;
     let (id, nr) = issued(&db, &store, None).await;
-    let st = mail::Status { configured: true, absender: Some("rechnung@example.org".into()), fehler: None };
+    let st = mail::Status { configured: true, absender: Some("rechnung@example.org".into()), fehler: None, relay: false };
 
     // prefilled: the address's EMail, BCC the company's e-mail, rendered template
     let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
@@ -208,8 +208,8 @@ async fn refusals() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("elager.ini"), "[Server]\nBind=127.0.0.1:1\n").unwrap();
     let ini = crate::settings::ElagerIni::load(dir.path().join("elager.ini")).unwrap();
-    let e = send(&db, &store, mail::require(&ini), &actor(), id, &req(Kind::Rechnung)).await.unwrap_err();
-    assert!(e.to_string().contains("E-Mail-Versand ist nicht eingerichtet") && e.to_string().contains("[Mail]"), "{e}");
+    let e = send(&db, &store, mail::require(&ini, None), &actor(), id, &req(Kind::Rechnung)).await.unwrap_err();
+    assert!(e.to_string().contains("E-Mail-Versand ist nicht eingerichtet") && e.to_string().contains("Absender fehlt"), "{e}");
     assert!(log_rows(&db, id).await.is_empty());
 
     // reminder: not before the due date

@@ -61,7 +61,9 @@ Der Dialog füllt alles vor und lässt es ändern: **An** (die E-Mail-Adressen d
 
 **Zahlungserinnerung senden** gibt es für ausgestellte, unbezahlte Rechnungen, deren Fälligkeit verstrichen ist (nicht für Storno- und Gutschriften): dieselbe Mail mit der Vorlage für Erinnerungen und dem Rechnungs-PDF, Empfänger zuerst mit Zweck „Mahnungen“. Keine Gebühren, keine Mahnstufen.
 
-Eingerichtet wird der Versand nur in der `elager.ini` des Servers, Abschnitt `[Mail]`:
+**Ohne Einrichtung über das lokale Relay:** Fehlt in der `elager.ini` ein `Server` (oder der ganze Abschnitt `[Mail]`), gibt ElageR die Mail an den Mailserver auf demselben Rechner ab: `localhost`, Port 25 (ein `Port` in `[Mail]` gilt), ohne TLS und ohne Anmeldung. Absender ist dann `[Mail] Absender` oder, wenn der fehlt, die E-Mail unter Einstellungen → Betrieb. Fehlen beide, ist der Versand nicht eingerichtet. `Benutzer` oder `Passwort` ohne `Server` lehnt ElageR ab (das Relay nimmt keine Anmeldung), `Sicherheit` gilt dann nicht. Die Seite Betrieb zeigt „Versand über das lokale Relay“.
+
+Ein externer SMTP-Server wird in der `elager.ini` des Servers eingerichtet, Abschnitt `[Mail]`:
 
 ```ini
 [Mail]
@@ -76,7 +78,7 @@ Absender=Musterwerkstatt <rechnung@example.org>
 Antwort_An=buero@example.org
 ```
 
-Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von GUI, API oder KI; die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender. **Verbindung testen** unter Einstellungen → Betrieb meldet sich am Server an, ohne eine Mail zu senden.
+Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von GUI, API oder KI; die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender. **Verbindung testen** unter Einstellungen → Betrieb meldet sich am Server an (beim lokalen Relay nur Verbindung und EHLO), ohne eine Mail zu senden.
 
 ## Eigene Vorlage
 

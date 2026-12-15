@@ -8,6 +8,11 @@
 //!   `Server`, `Port`, `Sicherheit` (`starttls` | `tls` | `none`), `Benutzer`,
 //!   `Passwort` or `PasswortDatei`, `Absender`, optional `Antwort_An`. It is
 //!   read on every use, so a change on the settings page needs no restart.
+//! * Without `Server` mail goes to the local MTA relay: `localhost`, port 25
+//!   (or `Port`), no TLS, no login (`Benutzer`/`Passwort` without `Server` are
+//!   refused, `Sicherheit` is ignored). Without `Absender` the caller's
+//!   fallback sender is used (the company e-mail); without either, mail is
+//!   not set up.
 //! * The password never leaves this module: not in the database, not in any
 //!   API or MCP answer ([`Status`] only says whether mail is set up and who the
 //!   sender is), not in logs or error messages (`Debug` of [`Config`] hides it).
@@ -39,7 +44,13 @@ pub const MAX_SIZE: usize = 20 * 1024 * 1024;
 const TIMEOUT_SECS: u64 = 30;
 
 /// Hint where mail is set up (German, for messages).
-pub const WHERE: &str = "Abschnitt [Mail] der elager.ini (Einstellungen → Dateien → ElageR: Server, Port, Sicherheit, Benutzer, Passwort, Absender)";
+pub const WHERE: &str = "Abschnitt [Mail] der elager.ini (Einstellungen → Dateien → ElageR: Server, Port, Sicherheit, Benutzer, Passwort, Absender); ohne Server über das lokale Relay (localhost:25)";
+
+/// Host of the local relay (no `Server` set).
+pub const RELAY_HOST: &str = "localhost";
+
+/// Neither `[Mail] Absender` nor a fallback sender.
+pub const NO_SENDER: &str = "E-Mail-Versand ist nicht eingerichtet – Absender fehlt: [Mail] Absender oder E-Mail unter Einstellungen → Betrieb eintragen";
 
 /// Transport security.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -91,6 +102,8 @@ pub struct Config {
     /// sender as given (`Name <adresse>` or `adresse`)
     pub sender: Mailbox,
     pub reply_to: Option<Mailbox>,
+    /// the local relay (no `Server` in the ini)
+    pub relay: bool,
     via: Via,
 }
 
@@ -110,8 +123,10 @@ impl std::fmt::Debug for Config {
 /// What the GUI, `/api/info` and MCP may learn about the mail settings.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Status {
-    /// `[Mail] Server` and `Absender` set and readable
+    /// a sender is known and the settings are usable
     pub configured: bool,
+    /// sent through the local relay (localhost, no `Server` set)
+    pub relay: bool,
     /// the sender address (no password, no user name)
     pub absender: Option<String>,
     /// why the settings cannot be used (None: fine or not set up)
@@ -156,22 +171,35 @@ pub fn mailboxes(s: &str) -> Result<Vec<Mailbox>> {
 }
 
 impl Config {
-    /// The settings of `[Mail]`; None when no server is set (mail not set up).
-    pub fn from_ini(ini: &ElagerIni) -> Result<Option<Config>> {
-        Self::parse(ini, true)
+    /// The settings of `[Mail]`. `fallback_sender`: used when `Absender` is
+    /// not set (the company e-mail); without either, an error ([`NO_SENDER`]).
+    pub fn from_ini(ini: &ElagerIni, fallback_sender: Option<&str>) -> Result<Config> {
+        Self::parse(ini, fallback_sender, true)
     }
 
     /// `read_secret = false` (status only): a PasswortDatei is checked for
     /// existence, not read.
-    fn parse(ini: &ElagerIni, read_secret: bool) -> Result<Option<Config>> {
-        let Some(server) = value(ini, "Server") else { return Ok(None) };
-        let security = Security::parse(&value(ini, "Sicherheit").unwrap_or_default())?;
+    fn parse(ini: &ElagerIni, fallback_sender: Option<&str>, read_secret: bool) -> Result<Config> {
+        let server = value(ini, "Server");
+        let relay = server.is_none();
+        if relay && ["Benutzer", "Passwort", "PasswortDatei"].iter().any(|k| value(ini, k).is_some()) {
+            bail!("[Mail] Benutzer/Passwort ohne Server: das lokale Relay (localhost) nimmt keine Anmeldung – Server eintragen oder Benutzer und Passwort entfernen");
+        }
+        // the relay: always without TLS (Sicherheit is ignored)
+        let security = match relay {
+            true => Security::None,
+            false => Security::parse(&value(ini, "Sicherheit").unwrap_or_default())?,
+        };
         let port = match value(ini, "Port") {
             None => security.default_port(),
             Some(p) => p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("[Mail] Port „{p}“ ist keine Portnummer"))?,
         };
-        let sender = value(ini, "Absender").ok_or_else(|| anyhow!("[Mail] Absender fehlt (z. B. Werkstatt <rechnung@example.org>)"))?;
-        let sender = mailbox(&sender).context("[Mail] Absender")?;
+        let sender = match (value(ini, "Absender"), fallback_sender.map(str::trim).filter(|s| !s.is_empty())) {
+            (Some(a), _) => mailbox(&a).context("[Mail] Absender")?,
+            (None, Some(f)) => mailbox(f).context("E-Mail unter Einstellungen → Betrieb (Absender)")?,
+            (None, None) => bail!("{NO_SENDER} (Server-Einstellungen: {WHERE})"),
+        };
+        let server = server.unwrap_or_else(|| RELAY_HOST.to_string());
         let reply_to = value(ini, "Antwort_An").map(|r| mailbox(&r).context("[Mail] Antwort_An")).transpose()?;
         let user = value(ini, "Benutzer");
         let password = match (ini.get(SECTION, "Passwort").filter(|p| !p.is_empty()), value(ini, "PasswortDatei")) {
@@ -195,7 +223,7 @@ impl Config {
         if security == Security::None && user.is_some() {
             bail!("[Mail] Anmeldung nur verschlüsselt: Sicherheit starttls oder tls wählen (sonst ginge das Passwort im Klartext)");
         }
-        Ok(Some(Config { server, port, security, user, password, sender, reply_to, via: Via::Smtp }))
+        Ok(Config { server, port, security, user, password, sender, reply_to, relay, via: Via::Smtp })
     }
 
     /// A configuration that sends nothing: lettre's stub transport records the
@@ -211,6 +239,7 @@ impl Config {
             password: None,
             sender: mailbox(sender).expect("test sender"),
             reply_to: None,
+            relay: false,
             via: Via::Stub(t.clone()),
         };
         (c, t)
@@ -231,18 +260,17 @@ impl Config {
     }
 }
 
-/// Status for GUI and API (never the password).
-pub fn status(ini: &ElagerIni) -> Status {
-    match Config::parse(ini, false) {
-        Ok(Some(c)) => Status { configured: true, absender: Some(c.sender.to_string()), fehler: None },
-        Ok(None) => Status::default(),
-        Err(e) => Status { configured: false, absender: value(ini, "Absender"), fehler: Some(e.to_string()) },
+/// Status for GUI and API (never the password, never the user name).
+pub fn status(ini: &ElagerIni, fallback_sender: Option<&str>) -> Status {
+    match Config::parse(ini, fallback_sender, false) {
+        Ok(c) => Status { configured: true, relay: c.relay, absender: Some(c.sender.to_string()), fehler: None },
+        Err(e) => Status { configured: false, relay: value(ini, "Server").is_none(), absender: value(ini, "Absender"), fehler: Some(e.to_string()) },
     }
 }
 
-/// The configuration, with a German error when mail is not set up.
-pub fn require(ini: &ElagerIni) -> Result<Config> {
-    Config::from_ini(ini)?.ok_or_else(|| anyhow!("E-Mail-Versand ist nicht eingerichtet: {WHERE}"))
+/// The configuration for sending, with a German error when mail is not set up.
+pub fn require(ini: &ElagerIni, fallback_sender: Option<&str>) -> Result<Config> {
+    Config::from_ini(ini, fallback_sender)
 }
 
 /// An attachment.
@@ -342,7 +370,8 @@ pub async fn test(cfg: &Config) -> Result<String> {
             let t = cfg.transport()?;
             match t.test_connection().await {
                 Ok(true) => Ok(format!(
-                    "Verbindung zu {}:{} ({}){} erfolgreich",
+                    "Verbindung zu {}{}:{} ({}){} erfolgreich",
+                    if cfg.relay { "lokalem Relay " } else { "" },
                     cfg.server,
                     cfg.port,
                     match cfg.security {
@@ -374,30 +403,47 @@ mod tests {
     #[test]
     fn config_from_ini() {
         let (_d, i) = ini("[Mail]\nServer=smtp.example.org\nBenutzer=werkstatt\nPasswort=geheim-123\nAbsender=Werkstatt <rechnung@example.org>\n");
-        let c = Config::from_ini(&i).unwrap().unwrap();
-        assert_eq!((c.port, c.security), (587, Security::StartTls));
+        let c = Config::from_ini(&i, None).unwrap();
+        assert_eq!((c.port, c.security, c.relay), (587, Security::StartTls, false));
         assert_eq!(c.sender.email.to_string(), "rechnung@example.org");
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("geheim-123"), "{dbg}");
-        let s = serde_json::to_string(&status(&i)).unwrap();
+        let s = serde_json::to_string(&status(&i, None)).unwrap();
         assert!(!s.contains("geheim") && !s.contains("werkstatt\""), "{s}");
         assert!(s.contains("\"configured\":true"), "{s}");
 
         let (_d, i) = ini("[Mail]\nServer=smtp.example.org\nSicherheit=tls\nAbsender=a@example.org\n");
-        let c = Config::from_ini(&i).unwrap().unwrap();
+        let c = Config::from_ini(&i, Some("firma@example.org")).unwrap();
         assert_eq!((c.port, c.security), (465, Security::Tls));
+        assert_eq!(c.sender.email.to_string(), "a@example.org", "the ini's Absender wins");
 
-        // not set up: None, a clear German error on use
+        // no [Mail]: the local relay with the company e-mail as sender
         let (_d, i) = ini("[Server]\nBind=127.0.0.1:1\n");
-        assert!(Config::from_ini(&i).unwrap().is_none());
-        assert!(require(&i).unwrap_err().to_string().contains("nicht eingerichtet"));
-        assert!(!status(&i).configured);
+        let c = Config::from_ini(&i, Some("Werkstatt <buero@example.org>")).unwrap();
+        assert_eq!((c.server.as_str(), c.port, c.security, c.relay, c.user.is_none()), (RELAY_HOST, 25, Security::None, true, true));
+        assert_eq!(c.sender.email.to_string(), "buero@example.org");
+        let st = status(&i, Some("buero@example.org"));
+        assert!(st.configured && st.relay && st.fehler.is_none(), "{st:?}");
+        // … without a sender: not set up, a clear German error
+        let e = require(&i, None).unwrap_err().to_string();
+        assert!(e.contains("nicht eingerichtet") && e.contains("Absender fehlt") && e.contains("Betrieb"), "{e}");
+        let st = status(&i, None);
+        assert!(!st.configured && st.fehler.unwrap().contains("Absender fehlt"));
+        assert!(Config::from_ini(&i, Some("kein-at")).is_err());
+        // the relay: Port overrides, Sicherheit is ignored, a login is refused
+        let (_d, i) = ini("[Mail]\nPort=2525\nSicherheit=tls\nAbsender=a@example.org\n");
+        let c = Config::from_ini(&i, None).unwrap();
+        assert_eq!((c.port, c.security, c.relay), (2525, Security::None, true));
+        let (_d, i) = ini("[Mail]\nBenutzer=u\nPasswort=Relay-Geheim\nAbsender=a@example.org\n");
+        let e = Config::from_ini(&i, None).unwrap_err().to_string();
+        assert!(e.contains("ohne Server") && !e.contains("Relay-Geheim"), "{e}");
+        assert!(!serde_json::to_string(&status(&i, None)).unwrap().contains("Relay-Geheim"));
 
         // a password without encryption is refused
         let (_d, i) = ini("[Mail]\nServer=smtp.example.org\nSicherheit=none\nBenutzer=u\nPasswort=p\nAbsender=a@example.org\n");
-        let e = Config::from_ini(&i).unwrap_err().to_string();
+        let e = Config::from_ini(&i, None).unwrap_err().to_string();
         assert!(e.contains("verschlüsselt") && !e.contains("=p"), "{e}");
-        let st = status(&i);
+        let st = status(&i, None);
         assert!(!st.configured && st.fehler.is_some());
 
         // password from a file
@@ -405,13 +451,47 @@ mod tests {
         let pw = dir.path().join("pw");
         std::fs::write(&pw, "aus-datei\n").unwrap();
         let (_d, i) = ini(&format!("[Mail]\nServer=s.example.org\nBenutzer=u\nPasswortDatei={}\nAbsender=a@example.org\n", pw.display()));
-        let c = Config::from_ini(&i).unwrap().unwrap();
+        let c = Config::from_ini(&i, None).unwrap();
         assert_eq!(c.password.as_deref(), Some("aus-datei"));
         // the status only checks that the file exists
-        assert!(status(&i).configured);
+        assert!(status(&i, None).configured);
         let (_d, i) = ini("[Mail]\nServer=s.example.org\nBenutzer=u\nPasswortDatei=/nonexistent/elager-pw\nAbsender=a@example.org\n");
-        let st = status(&i);
+        let st = status(&i, None);
         assert!(!st.configured && st.fehler.unwrap().contains("nicht gefunden"));
+    }
+
+    /// The connection test of the relay: EHLO without TLS and login, against a
+    /// minimal SMTP responder in this process (no real server).
+    #[tokio::test]
+    async fn relay_connection_test() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let srv = tokio::spawn(async move {
+            let (sock, _) = l.accept().await.unwrap();
+            let (r, mut w) = sock.into_split();
+            let mut r = BufReader::new(r);
+            w.write_all(b"220 test ESMTP\r\n").await.unwrap();
+            let mut seen = Vec::new();
+            let mut line = String::new();
+            while r.read_line(&mut line).await.unwrap() > 0 {
+                let cmd = line.trim().to_ascii_uppercase();
+                seen.push(cmd.clone());
+                let reply: &[u8] = if cmd.starts_with("EHLO") { b"250 test\r\n" } else if cmd == "QUIT" { b"221 bye\r\n" } else { b"250 ok\r\n" };
+                w.write_all(reply).await.unwrap();
+                if cmd == "QUIT" {
+                    break;
+                }
+                line.clear();
+            }
+            seen
+        });
+        let (_d, i) = ini(&format!("[Mail]\nPort={port}\n"));
+        let cfg = Config::from_ini(&i, Some("buero@example.org")).unwrap();
+        let m = test(&cfg).await.unwrap();
+        assert!(m.contains("lokalem Relay") && m.contains("unverschlüsselt") && !m.contains("Anmeldung"), "{m}");
+        let seen = srv.await.unwrap();
+        assert!(seen.iter().any(|c| c.starts_with("EHLO")) && !seen.iter().any(|c| c.starts_with("AUTH") || c.starts_with("STARTTLS")), "{seen:?}");
     }
 
     #[test]
