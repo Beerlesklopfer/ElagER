@@ -197,13 +197,17 @@ if [[ $build -eq 1 ]]; then
     if [[ ${ELAGER_SKIP_WASM:-} != 1 ]]; then
         step "Werkzeuge für den Code-Leser (WebAssembly)"
         command -v cargo >/dev/null || die "cargo nicht gefunden"
+        skip_hint="(ohne Code-Leser im Browser bauen: ELAGER_SKIP_WASM=1 ./deploy.sh …)"
         if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
-            rustup target add wasm32-unknown-unknown
+            echo "rustup target add wasm32-unknown-unknown"
+            rustup target add wasm32-unknown-unknown || die "Rust-Ziel wasm32-unknown-unknown nicht installierbar $skip_hint"
         fi
         wbv=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/scanread-wasm/Cargo.toml)
         [[ -n $wbv ]] || die "Version von wasm-bindgen in crates/scanread-wasm/Cargo.toml nicht gefunden"
         if [[ $("${WASM_BINDGEN:-wasm-bindgen}" --version 2>/dev/null) != "wasm-bindgen $wbv" ]]; then
-            cargo install --locked wasm-bindgen-cli --version "$wbv"
+            echo "cargo install --locked -j 8 wasm-bindgen-cli --version $wbv"
+            cargo install --locked -j 8 wasm-bindgen-cli --version "$wbv" \
+                || die "wasm-bindgen-cli $wbv nicht installierbar $skip_hint"
         fi
     fi
 

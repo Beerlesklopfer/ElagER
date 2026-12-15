@@ -32,6 +32,29 @@ fn frame_with(small: &Gray, w: u32, h: u32, x0: u32, y0: u32) -> Gray {
     Gray { w, h, px }
 }
 
+/// A frame without a code but with structure everywhere (dark and light blobs of many
+/// sizes, like a desk with parts): the whole ladder runs on it.
+fn textured(w: u32, h: u32) -> Gray {
+    let mut seed = 0x2545_f491u32;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut px: Vec<u8> = (0..w * h).map(|i| (120 + ((i % w) * 40 / w)) as u8).collect();
+    for _ in 0..(w * h / 400) {
+        let (cx, cy, r) = (rnd() % w, rnd() % h, 2 + rnd() % 18);
+        let v = if rnd() % 2 == 0 { 30 } else { 230 };
+        for y in cy.saturating_sub(r)..(cy + r).min(h) {
+            for x in cx.saturating_sub(r)..(cx + r).min(w) {
+                px[(y * w + x) as usize] = v;
+            }
+        }
+    }
+    Gray { w, h, px }
+}
+
 /// The JPEG fixtures of the server's tests (tests/fixtures/qr), in grey.
 pub(crate) fn fixture(name: &str) -> Gray {
     use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
@@ -97,12 +120,27 @@ fn reads_two_codes_and_rotated() {
     assert_eq!(codes.first().map(|c| c.text.as_str()), Some("EL-V7"));
 }
 
-/// An expired budget: the ladder stops before its first rung, the plain pass still runs.
+/// An expired budget: only the first plain pass runs; expiring after the plain passes
+/// (stretched, halved) stops the ladder before its first rung.
 #[test]
 fn ladder_stops_when_expired() {
-    let mut expired = || true;
-    assert!(decode_thorough(&fixture("qr-lcsc-ws2812s-kantenfilter.jpg"), &mut expired).is_empty());
-    assert_eq!(texts(&decode_thorough(&fixture("qr-lcsc-ws2812s.jpg"), &mut expired)), [LCSC_WS2812S]);
+    let mut calls = 0;
+    let mut after_passes = || {
+        calls += 1;
+        calls > 2
+    };
+    assert!(decode_thorough(&fixture("qr-lcsc-ws2812s-kantenfilter.jpg"), &mut after_passes).is_empty());
+    assert_eq!(calls, 3, "asked before stretched, halved and the first rung");
+    let mut after_passes = {
+        let mut n = 0;
+        move || {
+            n += 1;
+            n > 2
+        }
+    };
+    assert_eq!(texts(&decode_thorough(&fixture("qr-lcsc-ws2812s.jpg"), &mut after_passes)), [LCSC_WS2812S]);
+    let mut always = || true;
+    assert!(decode_thorough(&fixture("qr-lcsc-ws2812s-kantenfilter.jpg"), &mut always).is_empty());
 }
 
 /// A blurry USB microscope frame (800 × 600 JPEG, warm tint) of an LCSC bag label, the
@@ -184,8 +222,9 @@ fn timing() {
     for (w, h) in [(1920, 1080), (3840, 2160)] {
         let g = frame_with(&dm, w, h, w / 2, h / 2);
         let empty = frame_with(&Gray { w: 1, h: 1, px: vec![128] }, w, h, 0, 0);
+        let busy = textured(w, h);
         if let Ok(dir) = std::env::var("SCANREAD_DUMP") {
-            for (name, f) in [("dm", &g), ("empty", &empty)] {
+            for (name, f) in [("dm", &g), ("empty", &empty), ("texture", &busy)] {
                 let mut b = format!("P5\n{} {}\n255\n", f.w, f.h).into_bytes();
                 b.extend_from_slice(&f.px);
                 std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{w}x{h}.pgm")), b).unwrap();
@@ -195,5 +234,7 @@ fn timing() {
         t(&format!("dm {w}x{h} thorough full"), &|| decode_thorough_at(&g, 4096, &mut never()));
         t(&format!("empty {w}x{h} plain work 2400"), &|| decode(&empty));
         t(&format!("empty {w}x{h} thorough full"), &|| decode_thorough_at(&empty, 4096, &mut never()));
+        t(&format!("texture {w}x{h} plain work 2400"), &|| decode(&busy));
+        t(&format!("texture {w}x{h} thorough full"), &|| decode_thorough_at(&busy, 4096, &mut never()));
     }
 }

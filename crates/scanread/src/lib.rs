@@ -196,20 +196,40 @@ pub fn decode(g: &Gray) -> Vec<Code> {
 /// most `work_side`), then with stretched contrast, then halved (a close-up code too big
 /// for the finder patterns).
 pub fn decode_at(g: &Gray, work_side: u32) -> Vec<Code> {
+    passes(&at_side(g, work_side), false, &mut || false)
+}
+
+/// The picture halved until its long side is at most `side`.
+fn at_side(g: &Gray, side: u32) -> Cow<'_, Gray> {
     let mut g = Cow::Borrowed(g);
-    while g.w.max(g.h) > work_side.max(1) {
+    while g.w.max(g.h) > side.max(1) {
         g = Cow::Owned(g.half());
     }
-    let mut codes = detect(&g);
-    if codes.is_empty() {
-        if let Some(s) = g.stretched() {
-            codes = detect(&s);
+    g
+}
+
+/// The passes of [`decode_at`] on a picture already at its work size: plain (unless
+/// `skip_plain`), stretched contrast, halved. `expired` is asked before the second and third.
+fn passes(g: &Gray, skip_plain: bool, expired: &mut dyn FnMut() -> bool) -> Vec<Code> {
+    if !skip_plain {
+        let codes = detect(g);
+        if !codes.is_empty() {
+            return codes;
         }
     }
-    if codes.is_empty() && g.w.min(g.h) >= 400 {
-        codes = detect(&g.half());
+    if expired() {
+        return Vec::new();
     }
-    codes
+    if let Some(s) = g.stretched() {
+        let codes = detect(&s);
+        if !codes.is_empty() {
+            return codes;
+        }
+    }
+    if g.w.min(g.h) >= 400 && !expired() {
+        return detect(&g.half());
+    }
+    Vec::new()
 }
 
 /// Longest side the ladder of [`decode_thorough`] works on (larger pictures are halved
@@ -234,13 +254,27 @@ pub fn decode_thorough(g: &Gray, expired: &mut dyn FnMut() -> bool) -> Vec<Code>
 /// one after the other until one reads: quiet zone added around the picture (a code
 /// touching the image edge), stretched contrast, slight blur, doubled size, global
 /// thresholds. For a single frame read on request (MCP `camera_read_code`, the button in
-/// the camera window). Gives up as soon as `expired()` says so (asked between the rungs);
+/// the camera window). Gives up as soon as `expired()` says so (asked between the passes
+/// and the rungs; the first plain pass always runs);
 /// from the ladder only 2D codes count, 1D barcodes only from the plain pass.
 pub fn decode_thorough_at(g: &Gray, work_side: u32, expired: &mut dyn FnMut() -> bool) -> Vec<Code> {
-    let codes = decode_at(g, work_side);
+    let w = at_side(g, work_side);
+    let codes = passes(&w, false, expired);
     if !codes.is_empty() {
         return codes;
     }
+    // a larger work side (the browser's full-resolution read) also tries the server's size
+    // once: a large 1D code held close reads better there
+    if w.w.max(w.h) > WORK_SIDE && !expired() {
+        let n = at_side(&w, WORK_SIDE);
+        // when one halving was enough, its plain pass was the halved pass above
+        let same = n.w == w.w / 2 && n.h == w.h / 2 && w.w.min(w.h) >= 400;
+        let codes = passes(&n, same, expired);
+        if !codes.is_empty() {
+            return codes;
+        }
+    }
+    drop(w);
     let mut g = Cow::Borrowed(g);
     while g.w.max(g.h) > LADDER_SIDE {
         g = Cow::Owned(g.half());

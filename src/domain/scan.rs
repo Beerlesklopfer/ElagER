@@ -586,12 +586,14 @@ mod tests {
         std::time::Instant::now() + std::time::Duration::from_secs(120)
     }
 
-    /// A deadline already past: the ladder stops before its first rung, the plain pass still runs.
+    /// A deadline already past: only the first plain pass runs, the ladder not at all.
     #[test]
     fn ladder_stops_at_the_deadline() {
         let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
         assert!(decode_thorough(&g, std::time::Instant::now()).is_empty());
-        assert_eq!(texts(&decode_thorough(&fixture("qr-lcsc-ws2812s.jpg"), std::time::Instant::now())), [LCSC_WS2812S]);
+        // a sharp code reads in the first pass even then
+        let sharp = draw("EL-K22", BarcodeFormat::QR_CODE, 300, 300);
+        assert_eq!(texts(&decode_thorough(&sharp, std::time::Instant::now())), ["EL-K22"]);
     }
 
     /// One thorough read at a time; a second is refused as busy (429), not queued.

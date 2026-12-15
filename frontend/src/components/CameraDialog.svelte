@@ -9,7 +9,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { session, saveSession } from '../lib/session.svelte.js';
   import { camera, askPermission, refreshDevices, toggleCamera, cameraStream, held, holdPictures, releasePictures, setEnhance, currentId, showCamera, roleOf, roleDevice, setRole, showRole } from '../lib/camera.svelte.js';
-  import { scan, readNow, setContinuous, run, refreshHits, prepareScanner } from '../lib/scan.svelte.js';
+  import { scan, readNow, setContinuous, run, refreshHits, prepareScanner, stopScanner } from '../lib/scan.svelte.js';
   import { remote, askState, askAI, chat, loadChat, clearChat } from '../lib/remote.svelte.js';
   import { ask as confirmAsk } from '../lib/confirm.svelte.js';
   let question = $state('');
@@ -65,8 +65,8 @@
   // the last read stays while the window is closed: on opening it shows today's stock
   // (bookings in the storage view or part window meanwhile)
   $effect(() => { if (open) untrack(refreshHits); });
-  // the code reader (WebAssembly) is loaded only when the window opens
-  $effect(() => { if (open) untrack(prepareScanner); });
+  // the code reader (WebAssembly) is loaded only when the window opens and goes when it closes
+  $effect(() => { untrack(open ? prepareScanner : stopScanner); });
   // continuous code reading runs only while the window is open (the choice is kept)
   $effect(() => {
     const on = open && scan.on;
