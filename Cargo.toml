@@ -73,6 +73,13 @@ zune-core = { version = "0.5", default-features = false, features = ["std"] }
 notify = "8"
 # Text of stored PDF datasheets for read_datasheet (pure Rust, MIT, on lopdf)
 pdf-extract = "0.12"
+# Invoices (docs/ANGEBOT-RECHNUNG.md): PDF/A-3 from a Typst template with the
+# ZUGFeRD/Factur-X XML attached; Apache-2.0, embedded as a library
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+# frees the memoisation cache of Typst after each invoice (long-running server)
+comemo = "0.5"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]
@@ -103,6 +110,8 @@ tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # tests draw the codes they read
 rxing = { version = "0.9", default-features = false, features = ["encoders"] }
+# tests read the invoice PDFs back (attachment, XMP); same version as pdf-extract's
+lopdf = "0.42"
 
 # icon and version info of elager.exe (build.rs, Windows builds only)
 [target.'cfg(windows)'.build-dependencies]
