@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-15 – Verkauf: nur Kunden, Suchfelder, Sicherheitsabfrage, Entwurfsvorschau (`fix/verkauf-nur-kunden`)
+
+- **Nur Kunden:** Die Kundenauswahl (neue Rechnung und Entwurf) zeigt nur Adressen mit dem Häkchen „Kunde“, gesperrte nicht. Der Server nimmt für einen Entwurf nur solche Adressen an („Adresse … ist nicht als Kunde markiert (Adressen → Kunde)“).
+- **Durchsuchbare Felder:** Kunde und Projekt sind Suchfelder (neuer Baustein `SearchSelect`): tippen filtert nach Name, Kundennummer, Ort bzw. Projektname, Auftrag und Nummer; Pfeiltasten, Enter, Esc.
+- **Sicherheitsabfrage:** Ausstellen und Stornieren öffnen eine Zusammenfassung (Kunde mit Anschrift, Projekt, Leistungsdatum, Zahl der Positionen, Gesamtbetrag; beim Storno die Rechnungsnummer). Der Knopf wird erst nach dem Häkchen „Ich habe Empfänger, Positionen und Betrag geprüft“ aktiv; doppeltes Absenden ist gesperrt. Eine Rechnung über 0 € oder weniger lässt sich nicht ausstellen (Prüfung am Server).
+- **PDF-Vorschau für Entwürfe:** `GET /api/sales/invoices/{id}/preview` rendert den gespeicherten Entwurf wie beim Ausstellen, mit „ENTWURF“ statt Nummer, ohne Nummer zu vergeben oder etwas abzulegen. Knopf im Entwurf und in der Sicherheitsabfrage.
+- **Layout:** Rechnungsliste schmaler, Spalten ohne Umbruch (der globale Stil `.list` brach die Tabelle), Länderfeld bleibt im Rahmen, Hinweise sehen nicht mehr wie Eingabefelder aus, Einheiten-Auswahl breiter.
+
 ### 2026-12-15 – Version 0.4.0 (`chore/version-0.4.0`)
 
 - Version auf 0.4.0 erhöht (`Cargo.toml`, `crates/scanread`, `crates/scanread-wasm`, `frontend/package.json`, Handbuchseiten). Versionslinien: 0.3 ist das reine Lager (Pflegezweig `release/0.3` ab dem letzten Stand vor dem Verkauf, abe0af5); 0.4 ist die Rechnungsstellung (Rechnung R0/R1 mit ZUGFeRD, Einstellungen → Betrieb, Bankkonten, Kontenrahmen); 0.5 wird die Finanzbuchhaltung (Buchungsjournal, EÜR, DATEV-Export); die Pakete heißen `elager_0.4.0_*` und `elager-cli_0.4.0_*`. Kein Release, nur der Versionsstand.

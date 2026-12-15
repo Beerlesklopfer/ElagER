@@ -253,6 +253,16 @@ pub fn check(doc: &Doc) -> Vec<String> {
     }
     if doc.positionen.is_empty() {
         e.push("Die Rechnung hat keine Positionen".into());
+    } else {
+        // an invoice must ask for money; a cancellation carries the negated lines
+        let brutto = totals(&doc.positionen, doc.kleinunternehmer).brutto;
+        let wrong = match doc.art {
+            DocType::Rechnung => brutto <= Decimal::ZERO,
+            DocType::Storno => brutto.is_zero(),
+        };
+        if wrong {
+            e.push("Der Gesamtbetrag ist 0 € oder negativ – Einzelpreise prüfen".into());
+        }
     }
     for l in &doc.positionen {
         let p = format!("Position {}", l.nr);

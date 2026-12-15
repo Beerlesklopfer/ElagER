@@ -332,9 +332,13 @@ pub fn country_code(land: &str, default: &str) -> Option<String> {
 /// contact person as second line, VAT id.
 async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Party> {
     let r = tx
-        .query_one("SELECT Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, EMail, KundNr FROM adr WHERE ID = ?", &[Value::Int(adr_id)])
+        .query_one("SELECT Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, EMail, KundNr, Kunde FROM adr WHERE ID = ?", &[Value::Int(adr_id)])
         .await?
         .ok_or_else(|| not_found(format!("Adresse {adr_id} nicht gefunden")))?;
+    // only addresses marked as customer (Adressen → Kunde) are invoiced
+    if r.int("kunde").unwrap_or(0) == 0 {
+        return Err(invalid(format!("Adresse „{}“ ist nicht als Kunde markiert (Adressen → Kunde)", text(&r, "bezeichnung"))));
+    }
     let firma = text(&r, "firma");
     let (name, zusatz) = if firma.is_empty() { (text(&r, "bezeichnung"), String::new()) } else { (firma, text(&r, "name")) };
     let land_raw = text(&r, "land");
@@ -1680,6 +1684,39 @@ pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<(
 
 /// The stored PDF of an issued invoice: file name and bytes; the SHA-256 is
 /// checked against the one recorded at issue.
+/// Preview of draft `id` as PDF: rendered like issuing, with "ENTWURF" in place of
+/// the number, nothing stored, no number taken. Read-only.
+pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
+    let ext = Ext::of(db).await;
+    let mut tx = db.begin_read().await?;
+    let h = header(&mut tx, &ext, id, false).await?;
+    if text(&h, "status") != DRAFT {
+        return Err(invalid("Die Vorschau gibt es nur für Entwürfe; eine ausgestellte Rechnung als PDF öffnen"));
+    }
+    let today = super::today();
+    let c = company(&mut tx, &ext, today, false).await?.ok_or_else(|| super::sales_company::none_on(today))?;
+    let storno = text(&h, "art") == "Storno";
+    let small = if storno { h.int("kleinunternehmer").unwrap_or(0) != 0 } else { c.kleinunternehmer };
+    let mut pos = lines(&mut tx, id).await?;
+    for l in &mut pos {
+        l.netto = einvoice::round2(l.menge * l.einzelpreis);
+    }
+    let (_, projekt) = invoice_project(&mut tx, &ext, &h, &pos).await?;
+    let kunde_nr = match h.text("kunde_nr").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(k) => k,
+        None => customer_number(&mut tx, h.int("adr_id")).await?,
+    };
+    let doc = draft_doc(&h, &pos, &c, small, today, "ENTWURF", None, projekt, kunde_nr);
+    let logo = load_logo(&mut tx, c.logo_id).await?;
+    drop(tx);
+    let template = store.template()?;
+    let xml = einvoice::cii_xml(&doc);
+    let data = einvoice::template_data(&doc);
+    tokio::task::spawn_blocking(move || invoicepdf::render(&template, &data, &xml, logo.as_ref(), today))
+        .await
+        .map_err(|e| anyhow!("PDF-Erzeugung abgebrochen: {e}"))?
+}
+
 pub async fn pdf(db: &Db, store: &Store, id: i64) -> Result<(String, Vec<u8>)> {
     let r = db
         .query_one("SELECT Nummer, Datei, Sha256, Status FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)])
