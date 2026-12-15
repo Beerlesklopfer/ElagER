@@ -356,6 +356,91 @@ pub async fn unfreeze(db: &Db, actor: &Actor, id: i64) -> Result<i64> {
     Ok(copy)
 }
 
+/// Metadata change of an existing version row. `None` = unchanged;
+/// `beschreibung`/`bearbeiter` given as empty text are cleared.
+#[derive(Debug, Default, Deserialize)]
+pub struct MetaChange {
+    pub bezeichnung: Option<String>,
+    pub beschreibung: Option<String>,
+    pub status: Option<i64>,
+    pub bearbeiter: Option<String>,
+}
+
+/// Column sizes of `projektversion` (EleLa DDL): Bezeichnung VARCHAR(100),
+/// Bearbeiter VARCHAR(50); Beschreibung is TEXT (MySQL: 65535 bytes).
+const MAX_BEZEICHNUNG: usize = 100;
+const MAX_BEARBEITER: usize = 50;
+const MAX_BESCHREIBUNG_BYTES: usize = 65_535;
+
+/// One line of text: trimmed, no control characters, at most `max` characters.
+fn one_line(field: &str, s: &str, max: usize) -> Result<String> {
+    let s = s.trim();
+    if s.chars().any(char::is_control) {
+        return Err(invalid(format!("{field}: keine Zeilenumbrüche oder Steuerzeichen erlaubt")));
+    }
+    if s.chars().count() > max {
+        return Err(invalid(format!("{field}: höchstens {max} Zeichen")));
+    }
+    Ok(s.to_string())
+}
+
+/// Checks a status code against [`STATUS`].
+fn check_status(s: i64) -> Result<()> {
+    if STATUS.iter().any(|c| c.code == s) {
+        return Ok(());
+    }
+    let allowed: Vec<String> = STATUS.iter().map(|c| format!("{} = {}", c.code, c.text)).collect();
+    Err(invalid(format!("Status {s} unbekannt – erlaubt: {}", allowed.join(", "))))
+}
+
+/// Changes the metadata (Bezeichnung, Beschreibung, Status, Bearbeiter) of
+/// version `vid` of project `id`. Version, revision, git tag and commit
+/// (`Info`) stay as they are and nothing touches the repository, so released
+/// versions and frozen projects can be described afterwards.
+pub async fn update_meta(db: &Db, actor: &Actor, id: i64, vid: i64, m: &MetaChange) -> Result<Row> {
+    refuse_readonly(db)?;
+    let mut d = Data::new();
+    if let Some(b) = &m.bezeichnung {
+        let b = one_line("Bezeichnung", b, MAX_BEZEICHNUNG)?;
+        if b.is_empty() {
+            return Err(invalid("Bezeichnung darf nicht leer sein"));
+        }
+        d.insert("bezeichnung".into(), Value::Text(b));
+    }
+    if let Some(b) = &m.beschreibung {
+        let b = b.trim();
+        if b.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+            return Err(invalid("Beschreibung: keine Steuerzeichen erlaubt (außer Zeilenumbruch und Tabulator)"));
+        }
+        if b.len() > MAX_BESCHREIBUNG_BYTES {
+            return Err(invalid(format!("Beschreibung: höchstens {MAX_BESCHREIBUNG_BYTES} Bytes")));
+        }
+        d.insert("beschreibung".into(), if b.is_empty() { Value::Null } else { Value::Text(b.to_string()) });
+    }
+    if let Some(s) = m.status {
+        check_status(s)?;
+        d.insert("status".into(), Value::Int(s));
+    }
+    if let Some(b) = &m.bearbeiter {
+        let b = one_line("Bearbeiter", b, MAX_BEARBEITER)?;
+        d.insert("bearbeiter".into(), if b.is_empty() { Value::Null } else { Value::Text(b) });
+    }
+    if d.is_empty() {
+        return Err(invalid("Nichts zu ändern – name, description, status oder editor angeben"));
+    }
+    // the project exists and is not in the trash; frozen projects are fine
+    super::projects::ensure_live(db, id).await?;
+    let mut tx = db.begin(&actor.user).await?;
+    crud::lock_row(&mut tx, "projektversion", vid)
+        .await?
+        .filter(|v| v.int("projekt_id") == Some(id) && v.int("geloescht").unwrap_or(0) == 0)
+        .ok_or_else(|| not_found(format!("Version #{vid} gehört nicht zu Projekt #{id} oder gibt es nicht")))?;
+    crud::update(&mut tx, "projektversion", vid, &d).await?;
+    let row = crud::get_tx(&mut tx, "projektversion", vid).await?.ok_or_else(|| not_found(format!("Version #{vid} nicht gefunden")))?;
+    tx.commit().await?;
+    Ok(row)
+}
+
 /// One version with its git tag state.
 #[derive(Debug, Serialize)]
 pub struct RevisionInfo {
@@ -728,6 +813,61 @@ mod tests {
         let v2 = freeze(&db, &a, pj, &rev("1.0", "B"), None).await.unwrap();
         assert!(snapshot(&db, pj, v2.version_id, &dir, &cache).await.is_err());
         remove_tree(&cache).unwrap();
+    }
+
+    /// Metadata of a released version of a frozen project can be corrected;
+    /// version, revision and git reference stay as they are.
+    #[tokio::test]
+    async fn update_meta_of_released_version() {
+        let (_d, db, a) = setup().await;
+        let pj = ins(&db, "projekt", data! {"bezeichnung" => "Mic"}).await;
+        let other = ins(&db, "projekt", data! {"bezeichnung" => "Andere"}).await;
+        ins(&db, "projektpos", data! {"projekt_id" => pj, "symbol" => "R1", "wert" => "10k"}).await;
+        let v1 = freeze(&db, &a, pj, &rev("1.0", "A"), Some(("v1.0-A", "abc123"))).await.unwrap().version_id;
+        let before = crud::get(&db, "projektversion", v1).await.unwrap().unwrap();
+        let m = MetaChange {
+            bezeichnung: Some("  Erste Serie ".into()),
+            beschreibung: Some("Zeile 1\nZeile 2".into()),
+            status: Some(3),
+            bearbeiter: Some("Anna".into()),
+        };
+        let row = update_meta(&db, &a, pj, v1, &m).await.unwrap();
+        assert_eq!(row.text("bezeichnung").as_deref(), Some("Erste Serie"));
+        assert_eq!(row.text("beschreibung").as_deref(), Some("Zeile 1\nZeile 2"));
+        assert_eq!(row.int("status"), Some(3));
+        assert_eq!(row.text("bearbeiter").as_deref(), Some("Anna"));
+        for k in ["version", "revision", "info", "datum", "projekt_id", "idguid"] {
+            assert_eq!(row.get(k), before.get(k), "{k}");
+        }
+        assert_eq!(git_ref(&row), Some(("v1.0-A".into(), Some("abc123".into()))));
+        // still frozen, still the same version
+        let p = crud::get(&db, "projekt", pj).await.unwrap().unwrap();
+        assert_eq!(p.int("projektversion_id"), Some(v1));
+        // clearing description and editor, only one field
+        let row = update_meta(&db, &a, pj, v1, &MetaChange { beschreibung: Some(" ".into()), bearbeiter: Some(String::new()), ..Default::default() }).await.unwrap();
+        assert!(row.text("beschreibung").is_none() && row.text("bearbeiter").is_none());
+        assert_eq!(row.text("bezeichnung").as_deref(), Some("Erste Serie"));
+
+        let err = |m: MetaChange, id: i64| {
+            let db = db.clone();
+            let a = a.clone();
+            async move { update_meta(&db, &a, id, v1, &m).await.unwrap_err().to_string() }
+        };
+        // wrong project, unknown version
+        assert!(err(MetaChange { status: Some(2), ..Default::default() }, other).await.contains("gehört nicht zu Projekt"));
+        assert!(update_meta(&db, &a, pj, 9999, &MetaChange { status: Some(2), ..Default::default() }).await.is_err());
+        // invalid input
+        let e = err(MetaChange { status: Some(9), ..Default::default() }, pj).await;
+        assert!(e.contains("Status 9 unbekannt") && e.contains("3 = Prototyp"), "{e}");
+        assert!(err(MetaChange::default(), pj).await.contains("Nichts zu ändern"));
+        assert!(err(MetaChange { bezeichnung: Some("a\nb".into()), ..Default::default() }, pj).await.contains("Zeilenumbrüche"));
+        assert!(err(MetaChange { bezeichnung: Some(" ".into()), ..Default::default() }, pj).await.contains("leer"));
+        assert!(err(MetaChange { bezeichnung: Some("x".repeat(101)), ..Default::default() }, pj).await.contains("100"));
+        assert!(err(MetaChange { bearbeiter: Some("a\rb".into()), ..Default::default() }, pj).await.contains("Steuerzeichen"));
+        assert!(err(MetaChange { bearbeiter: Some("x".repeat(51)), ..Default::default() }, pj).await.contains("50"));
+        assert!(err(MetaChange { beschreibung: Some("a\u{1b}b".into()), ..Default::default() }, pj).await.contains("Steuerzeichen"));
+        // nothing of the refused calls was written
+        assert_eq!(crud::get(&db, "projektversion", v1).await.unwrap().unwrap().int("status"), Some(3));
     }
 
     #[tokio::test]
