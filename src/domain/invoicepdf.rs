@@ -10,9 +10,12 @@
 //! `vorlage/rechnung.typ` in the invoice folder replaces it, so the layout can
 //! be adapted without a new ElageR. The template sees the variable `data`
 //! (from `data.json`, see `einvoice::template_data`) and, when the company has
-//! one, the logo as file `data.logo`. The font is DejaVu Sans (bundled for
-//! the labels already, Bitstream Vera licence); no system fonts are read, so
-//! every server renders the same PDF.
+//! one, the logo as file `data.logo`. The font is Liberation Sans (SIL OFL
+//! 1.1), a package dependency (`fonts-liberation`, `liberation-sans-fonts`):
+//! only its files are loaded, from the folder of `[Rechnung] Schriftordner`
+//! or the first of [`FONT_DIRS`] that has them, never other system fonts, so
+//! every server renders the same PDF. Without it nothing is rendered (never a
+//! fallback font).
 //!
 //! Typst writes the XMP itself and has no way to add the Factur-X properties;
 //! they are added afterwards as an incremental update of the metadata stream
@@ -21,7 +24,8 @@
 use anyhow::{anyhow, bail, Result};
 use chrono::{Datelike, NaiveDate};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use typst::diag::{FileError, FileResult, Severity};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -34,15 +38,65 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("../../assets/invoice/rechnung.t
 /// Name of the attached XML (Factur-X 1.0 / ZUGFeRD 2.1 and later).
 pub const XML_NAME: &str = "factur-x.xml";
 
-static REGULAR: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
-static BOLD: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf");
+/// Family name the template uses.
+pub const FONT_FAMILY: &str = "Liberation Sans";
+/// Where the distributions install Liberation Sans (Debian/Ubuntu, Fedora/RHEL).
+pub const FONT_DIRS: &[&str] = &["/usr/share/fonts/truetype/liberation", "/usr/share/fonts/liberation-sans", "/usr/share/fonts/liberation-sans-fonts"];
+/// Message when the font is missing (issuing stops, nothing else is used).
+pub const FONT_MISSING: &str = "Schrift Liberation Sans nicht gefunden (Paket fonts-liberation installieren oder [Rechnung] Schriftordner setzen)";
 
-fn fonts() -> &'static (LazyHash<FontBook>, Vec<Font>) {
-    static F: OnceLock<(LazyHash<FontBook>, Vec<Font>)> = OnceLock::new();
-    F.get_or_init(|| {
-        let fonts: Vec<Font> = [REGULAR, BOLD].iter().flat_map(|d| Font::iter(Bytes::new(*d))).collect();
-        (LazyHash::new(FontBook::from_fonts(&fonts)), fonts)
-    })
+static FONT_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the font folder of `[Rechnung] Schriftordner` (once, at start).
+pub fn set_font_dir(dir: PathBuf) {
+    let _ = FONT_DIR.set(dir);
+}
+
+/// The loaded font files.
+pub struct Fonts {
+    book: LazyHash<FontBook>,
+    fonts: Vec<Font>,
+    pub dir: PathBuf,
+}
+
+/// Liberation Sans files (`LiberationSans-*.ttf`, not Narrow) of `dir`.
+fn load_fonts(dir: &Path) -> Option<Fonts> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            n.starts_with("LiberationSans-") && n.to_ascii_lowercase().ends_with(".ttf")
+        })
+        .collect();
+    files.sort();
+    let fonts: Vec<Font> = files.iter().filter_map(|p| std::fs::read(p).ok()).flat_map(|d| Font::iter(Bytes::new(d))).collect();
+    let book = FontBook::from_fonts(&fonts);
+    // regular face of the family present?
+    book.select_family(&FONT_FAMILY.to_lowercase()).next()?;
+    Some(Fonts { book: LazyHash::new(book), fonts, dir: dir.to_path_buf() })
+}
+
+/// The invoice font, loaded on first use; a missing font is looked for again
+/// on the next call (installing the package needs no restart).
+pub fn fonts() -> Result<Arc<Fonts>> {
+    static F: Mutex<Option<Arc<Fonts>>> = Mutex::new(None);
+    let mut g = F.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = g.as_ref() {
+        return Ok(f.clone());
+    }
+    let dirs: Vec<PathBuf> = match FONT_DIR.get() {
+        Some(d) => vec![d.clone()],
+        None => FONT_DIRS.iter().map(PathBuf::from).collect(),
+    };
+    let f = Arc::new(dirs.iter().find_map(|d| load_fonts(d)).ok_or_else(|| anyhow!(FONT_MISSING))?);
+    *g = Some(f.clone());
+    Ok(f)
+}
+
+/// Folder of the invoice font, or the message why there is none (for /api/info).
+pub fn font_status() -> std::result::Result<PathBuf, String> {
+    fonts().map(|f| f.dir.clone()).map_err(|e| e.to_string())
 }
 
 fn file_id(path: &str) -> FileId {
@@ -57,6 +111,7 @@ pub struct Logo {
 }
 
 struct InvoiceWorld {
+    fonts: Arc<Fonts>,
     library: LazyHash<Library>,
     main: Source,
     files: HashMap<FileId, Bytes>,
@@ -68,7 +123,7 @@ impl World for InvoiceWorld {
         &self.library
     }
     fn book(&self) -> &LazyHash<FontBook> {
-        &fonts().0
+        &self.fonts.book
     }
     fn main(&self) -> FileId {
         self.main.id()
@@ -88,7 +143,7 @@ impl World for InvoiceWorld {
         self.files.get(&id).cloned().ok_or_else(|| FileError::NotFound(id.vpath().get_without_slash().into()))
     }
     fn font(&self, index: usize) -> Option<Font> {
-        fonts().1.get(index).cloned()
+        self.fonts.fonts.get(index).cloned()
     }
     fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
         Datetime::from_ymd(self.today.year(), self.today.month() as u8, self.today.day() as u8)
@@ -99,6 +154,7 @@ impl World for InvoiceWorld {
 /// `xml` the CII XML. Returns the PDF/A-3b with the XML attached and the
 /// Factur-X metadata. CPU-bound (call it from a blocking task).
 pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
+    let fonts = fonts()?;
     let mut data = data.clone();
     let mut files = HashMap::new();
     if let Some(l) = logo {
@@ -118,6 +174,7 @@ pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<
          description: \"Rechnung als E-Rechnung (ZUGFeRD/Factur-X, Profil EN 16931)\")\n"
     );
     let world = InvoiceWorld {
+        fonts,
         library: LazyHash::new(Library::builder().build()),
         main: Source::new(file_id("main.typ"), main),
         files,

@@ -170,6 +170,37 @@ async fn insert(tx: &mut Tx, sql: &str, params: Vec<Value>) -> Result<i64> {
 }
 
 // ---------------------------------------------------------------------------
+// Columns of DDL v24
+// ---------------------------------------------------------------------------
+
+/// Columns that come with DDL v24 (company settings): project, customer number
+/// and intro sentence of an invoice, intro sentences of the company. Read and
+/// written only where the database has them; without them the project comes
+/// from the lines, the customer number from the address and the intro is the
+/// default text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ext {
+    pub projekt: bool,
+    pub kunde_nr: bool,
+    pub einleitung: bool,
+    pub firma_einleitung: bool,
+    pub firma_einleitung_gs: bool,
+}
+
+impl Ext {
+    pub async fn of(db: &Db) -> Ext {
+        let s = db.schema().await;
+        Ext {
+            projekt: s.has_col("elager_rechnung", "Projekt_ID"),
+            kunde_nr: s.has_col("elager_rechnung", "Kunde_Nr"),
+            einleitung: s.has_col("elager_rechnung", "Einleitung"),
+            firma_einleitung: s.has_col("elager_firma", "Einleitung"),
+            firma_einleitung_gs: s.has_col("elager_firma", "Einleitung_Gutschrift"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Own company
 // ---------------------------------------------------------------------------
 
@@ -185,16 +216,32 @@ pub struct Company {
     pub stundensatz: Option<Decimal>,
     pub aufschlag: Option<Decimal>,
     pub logo: Option<String>,
+    /// intro sentence of invoices / cancellation invoices (empty: default)
+    pub einleitung: String,
+    pub einleitung_storno: String,
+}
+
+impl Company {
+    /// The intro sentence for a document of kind `art`.
+    fn intro(&self, art: DocType) -> String {
+        let own = match art {
+            DocType::Rechnung => &self.einleitung,
+            DocType::Storno => &self.einleitung_storno,
+        };
+        if own.trim().is_empty() { einvoice::default_intro(art).to_string() } else { own.trim().to_string() }
+    }
 }
 
 /// The version of `elager_firma` valid on `on` (latest `Gueltig_Ab` ≤ `on`).
-pub async fn company(tx: &mut Tx, on: NaiveDate) -> Result<Option<Company>> {
+pub async fn company(tx: &mut Tx, ext: &Ext, on: NaiveDate) -> Result<Option<Company>> {
     let b = tx.backend;
     let sql = format!(
         "SELECT ID, Name, Zusatz, Strasse, PLZ, Ort, Land, Telefon, Email, Web, Steuernummer, UStIdNr, Bank, Kontoinhaber, IBAN, BIC, \
-         Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo FROM elager_firma WHERE Gueltig_Ab <= ? ORDER BY Gueltig_Ab DESC LIMIT 1",
+         Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo{}{} FROM elager_firma WHERE Gueltig_Ab <= ? ORDER BY Gueltig_Ab DESC LIMIT 1",
         dcol(b, "Stundensatz"),
-        dcol(b, "Aufschlag")
+        dcol(b, "Aufschlag"),
+        if ext.firma_einleitung { ", Einleitung" } else { "" },
+        if ext.firma_einleitung_gs { ", Einleitung_Gutschrift" } else { "" },
     );
     let Some(r) = tx.query_one(&sql, &[Value::Date(on)]).await? else { return Ok(None) };
     let party = Party {
@@ -209,6 +256,7 @@ pub async fn company(tx: &mut Tx, on: NaiveDate) -> Result<Option<Company>> {
         telefon: text(&r, "telefon"),
         email: text(&r, "email"),
         web: text(&r, "web"),
+        id: String::new(),
     };
     let banken = invoice_bank_accounts(tx, &r).await?;
     Ok(Some(Company {
@@ -220,6 +268,8 @@ pub async fn company(tx: &mut Tx, on: NaiveDate) -> Result<Option<Company>> {
         stundensatz: dec(&r, "stundensatz")?,
         aufschlag: dec(&r, "aufschlag")?,
         logo: r.text("logo").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        einleitung: text(&r, "einleitung"),
+        einleitung_storno: text(&r, "einleitung_gutschrift"),
     }))
 }
 
@@ -275,7 +325,7 @@ pub fn country_code(land: &str, default: &str) -> Option<String> {
 /// contact person as second line, VAT id.
 async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Party> {
     let r = tx
-        .query_one("SELECT Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, EMail FROM adr WHERE ID = ?", &[Value::Int(adr_id)])
+        .query_one("SELECT Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, EMail, KundNr FROM adr WHERE ID = ?", &[Value::Int(adr_id)])
         .await?
         .ok_or_else(|| not_found(format!("Adresse {adr_id} nicht gefunden")))?;
     let firma = text(&r, "firma");
@@ -290,8 +340,36 @@ async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Par
         land: country_code(&land_raw, default_country).unwrap_or(land_raw),
         ustidnr: text(&r, "usstid"),
         email: text(&r, "email"),
+        id: text(&r, "kundnr"),
         ..Default::default()
     })
+}
+
+/// Customer number of an address (`adr.KundNr`), empty if none.
+async fn customer_number(tx: &mut Tx, adr_id: Option<i64>) -> Result<String> {
+    let Some(a) = adr_id else { return Ok(String::new()) };
+    Ok(tx.scalar("SELECT KundNr FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text().map(|s| s.trim().to_string()).unwrap_or_default())
+}
+
+/// Name of a project (`projekt.Bezeichnung`).
+async fn project_name(tx: &mut Tx, id: i64) -> Result<Option<String>> {
+    Ok(tx.scalar("SELECT Bezeichnung FROM projekt WHERE ID = ?", &[Value::Int(id)]).await?.to_text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+}
+
+/// The project of an invoice: `Projekt_ID` (v24), else the project of the first
+/// line taken from a BOM.
+async fn invoice_project(tx: &mut Tx, h: &Row, pos: &[InvoiceLine]) -> Result<(Option<i64>, Option<String>)> {
+    let mut id = h.int("projekt_id").filter(|p| *p > 0);
+    if id.is_none() {
+        if let Some(pp) = pos.iter().find_map(|l| l.projektpos_id) {
+            id = tx.scalar("SELECT Projekt_ID FROM projektpos WHERE ID = ?", &[Value::Int(pp)]).await?.as_i64().filter(|p| *p > 0);
+        }
+    }
+    let name = match id {
+        Some(p) => project_name(tx, p).await?,
+        None => None,
+    };
+    Ok((id, name))
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +424,16 @@ pub struct Invoice {
     pub waehrung: String,
     pub adr_id: Option<i64>,
     pub kunde: Party,
+    /// customer number: snapshot of an issued invoice, else the address's
+    pub kunde_nr: Option<String>,
+    pub projekt_id: Option<i64>,
+    pub projekt_name: Option<String>,
+    /// the invoice's own intro sentence (draft) or the one printed (issued, v24)
+    pub einleitung: Option<String>,
+    /// the intro sentence used when `einleitung` is empty
+    pub einleitung_standard: String,
+    /// project and intro can be stored with the invoice (DDL v24)
+    pub erweitert: bool,
     pub firma_id: Option<i64>,
     pub firma_name: Option<String>,
     pub kleinunternehmer: bool,
@@ -377,18 +465,21 @@ const HEADER_COLS: &str = "ID, Nummer, Art, Status, Datum, Leistung_Von, Leistun
      Kunde_Strasse, Kunde_PLZ, Kunde_Ort, Kunde_Land, Kunde_UStIdNr, Firma_ID, Firma_Name, Kleinunternehmer, Bezug_ID, Datei, Sha256, \
      Ausgestellt_Von, Ausgestellt_Am, Bezahlt_Am";
 
-fn header_select(b: Backend) -> String {
+fn header_select(b: Backend, ext: &Ext) -> String {
     format!(
-        "SELECT {HEADER_COLS}, {}, {}, {}, {} FROM elager_rechnung",
+        "SELECT {HEADER_COLS}, {}, {}, {}, {}{}{}{} FROM elager_rechnung",
         dcol(b, "Summe_Netto"),
         dcol(b, "Summe_USt"),
         dcol(b, "Summe_Brutto"),
-        dcol(b, "Bezahlt_Betrag")
+        dcol(b, "Bezahlt_Betrag"),
+        if ext.projekt { ", Projekt_ID" } else { "" },
+        if ext.kunde_nr { ", Kunde_Nr" } else { "" },
+        if ext.einleitung { ", Einleitung" } else { "" },
     )
 }
 
-async fn header(tx: &mut Tx, id: i64, lock: bool) -> Result<Row> {
-    let sql = format!("{} WHERE ID = ?{}", header_select(tx.backend), if lock { lock_suffix(tx.backend) } else { "" });
+async fn header(tx: &mut Tx, ext: &Ext, id: i64, lock: bool) -> Result<Row> {
+    let sql = format!("{} WHERE ID = ?{}", header_select(tx.backend, ext), if lock { lock_suffix(tx.backend) } else { "" });
     tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Rechnung {id} nicht gefunden")))
 }
 
@@ -439,32 +530,42 @@ fn customer_of(r: &Row) -> Party {
 
 /// An invoice with lines, totals and (drafts) the checks before issuing.
 pub async fn get(db: &Db, id: i64) -> Result<Invoice> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin_read().await?;
-    let inv = load(&mut tx, id).await?;
+    let inv = load(&mut tx, &ext, id).await?;
     Ok(inv)
 }
 
-async fn load(tx: &mut Tx, id: i64) -> Result<Invoice> {
-    let h = header(tx, id, false).await?;
+async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
+    let h = header(tx, ext, id, false).await?;
     let mut pos = lines(tx, id).await?;
     let status = text(&h, "status");
     let draft = status == DRAFT;
     let mut kleinunternehmer = h.int("kleinunternehmer").unwrap_or(0) != 0;
     let mut pruefung = Vec::new();
     let mut warnungen = Vec::new();
+    let art = if text(&h, "art") == "Storno" { DocType::Storno } else { DocType::Rechnung };
+    let (projekt_id, projekt_name) = invoice_project(tx, &h, &pos).await?;
+    let kunde_nr = match h.text("kunde_nr").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(k) => Some(k),
+        None if draft || !ext.kunde_nr => Some(customer_number(tx, h.int("adr_id")).await?).filter(|k| !k.is_empty()),
+        None => None,
+    };
+    let mut einleitung_standard = einvoice::default_intro(art).to_string();
     if draft {
         for l in &mut pos {
             l.netto = einvoice::round2(l.menge * l.einzelpreis);
         }
         // the checks of issuing, with the company data of today and a placeholder number
         let today = super::today();
-        match company(tx, today).await? {
+        match company(tx, ext, today).await? {
             None => pruefung.push(NO_COMPANY.to_string()),
             Some(c) => {
                 if text(&h, "art") != "Storno" {
                     kleinunternehmer = c.kleinunternehmer;
                 }
-                let doc = draft_doc(&h, &pos, &c, kleinunternehmer, today, "ENTWURF", None);
+                einleitung_standard = c.intro(art);
+                let doc = draft_doc(&h, &pos, &c, kleinunternehmer, today, "ENTWURF", None, projekt_name.clone(), kunde_nr.clone().unwrap_or_default());
                 pruefung.extend(einvoice::check(&doc));
                 if kleinunternehmer {
                     let t = einvoice::totals(&doc.positionen, true);
@@ -497,6 +598,12 @@ async fn load(tx: &mut Tx, id: i64) -> Result<Invoice> {
         waehrung: text(&h, "waehrung"),
         adr_id: h.int("adr_id"),
         kunde: customer_of(&h),
+        kunde_nr,
+        projekt_id,
+        projekt_name,
+        einleitung: h.text("einleitung").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()),
+        einleitung_standard,
+        erweitert: ext.projekt && ext.einleitung,
         firma_id: h.int("firma_id"),
         firma_name: h.text("firma_name"),
         kleinunternehmer,
@@ -521,8 +628,20 @@ async fn load(tx: &mut Tx, id: i64) -> Result<Invoice> {
 }
 
 /// The document a draft would become (`nummer` as given).
-fn draft_doc(h: &Row, pos: &[InvoiceLine], c: &Company, small: bool, today: NaiveDate, nummer: &str, bezug: Option<(String, NaiveDate)>) -> Doc {
+#[allow(clippy::too_many_arguments)]
+fn draft_doc(
+    h: &Row,
+    pos: &[InvoiceLine],
+    c: &Company,
+    small: bool,
+    today: NaiveDate,
+    nummer: &str,
+    bezug: Option<(String, NaiveDate)>,
+    projekt: Option<String>,
+    kunde_nr: String,
+) -> Doc {
     let art = if text(h, "art") == "Storno" { DocType::Storno } else { DocType::Rechnung };
+    let einleitung = h.text("einleitung").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| c.intro(art));
     let von = date(h, "leistung_von").unwrap_or(today);
     let bis = date(h, "leistung_bis").filter(|b| *b != von);
     let faellig = match art {
@@ -542,10 +661,12 @@ fn draft_doc(h: &Row, pos: &[InvoiceLine], c: &Company, small: bool, today: Naiv
         },
         verkaeufer: c.party.clone(),
         banken: c.banken.clone(),
-        kaeufer: customer_of(h),
+        kaeufer: Party { id: kunde_nr, ..customer_of(h) },
         kleinunternehmer: small,
         positionen: pos.iter().map(InvoiceLine::to_line).collect(),
         bezug,
+        projekt,
+        einleitung,
     }
 }
 
@@ -723,18 +844,27 @@ pub struct DraftPatch {
     pub leistung_bis: Option<Option<NaiveDate>>,
     #[serde(default, deserialize_with = "double_option")]
     pub faellig: Option<Option<NaiveDate>>,
+    /// project reference (`null` removes it; needs DDL v24)
+    #[serde(default, deserialize_with = "double_option")]
+    pub projekt_id: Option<Option<i64>>,
+    /// own intro sentence of this invoice (`null`/empty: the company's or the default; needs DDL v24)
+    #[serde(default, deserialize_with = "double_option")]
+    pub einleitung: Option<Option<String>>,
     /// replaces all lines (in this order)
     pub positionen: Option<Vec<LineInput>>,
 }
 
-async fn require_company(tx: &mut Tx) -> Result<Company> {
-    company(tx, super::today()).await?.ok_or_else(|| invalid(NO_COMPANY))
+async fn require_company(tx: &mut Tx, ext: &Ext) -> Result<Company> {
+    company(tx, ext, super::today()).await?.ok_or_else(|| invalid(NO_COMPANY))
 }
+
+const NEEDS_V24: &str = "Projekt und Einleitungstext lassen sich erst mit dem Datenbank-Update v24 (Betriebsdaten) an der Rechnung speichern";
 
 /// Creates a draft; returns its id.
 pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    let c = require_company(&mut tx).await?;
+    let c = require_company(&mut tx, &ext).await?;
     let mut adr_id = n.adr_id;
     let mut lines_in: Vec<LineInput> = n.positionen.clone().unwrap_or_default();
     if let Some(p) = n.projekt_id {
@@ -770,6 +900,9 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
         ],
     )
     .await?;
+    if let (Some(p), true) = (n.projekt_id, ext.projekt) {
+        tx.execute("UPDATE elager_rechnung SET Projekt_ID = ? WHERE ID = ?", &[Value::Int(p), Value::Int(id)]).await?;
+    }
     let on = n.leistung_von.unwrap_or_else(super::today);
     write_lines(&mut tx, id, &lines_in, &c, on).await?;
     tx.commit().await?;
@@ -876,7 +1009,7 @@ async fn line_vat(tx: &mut Tx, l: &LineInput, c: &Company, on: NaiveDate) -> Res
                 .ok_or_else(|| invalid(format!("Kein USt-Satz S/{level} gültig am {} (Tabelle elager_ust_satz)", einvoice::de_date(on))))?;
             Ok(("S".into(), r.rate, Some(r.id)))
         }
-        k if einvoice::valid_unit(k) && k.len() <= 2 => Ok((k.to_string(), Decimal::ZERO, None)),
+        k @ ("AE" | "K" | "G" | "Z" | "O") => Ok((k.to_string(), Decimal::ZERO, None)),
         k => Err(invalid(format!("Unbekannte USt-Kategorie {k}"))),
     }
 }
@@ -929,8 +1062,8 @@ async fn write_lines(tx: &mut Tx, id: i64, input: &[LineInput], c: &Company, on:
 }
 
 /// Locked header of a draft (refuses anything else).
-async fn locked_draft(tx: &mut Tx, id: i64) -> Result<Row> {
-    let h = header(tx, id, true).await?;
+async fn locked_draft(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Row> {
+    let h = header(tx, ext, id, true).await?;
     let status = text(&h, "status");
     if status != DRAFT {
         return Err(conflict(format!("Rechnung {} ist {status} und nicht mehr änderbar", h.text("nummer").unwrap_or_else(|| id.to_string()))));
@@ -940,9 +1073,10 @@ async fn locked_draft(tx: &mut Tx, id: i64) -> Result<Row> {
 
 /// Changes a draft.
 pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Result<()> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    let h = locked_draft(&mut tx, id).await?;
-    let c = require_company(&mut tx).await?;
+    let h = locked_draft(&mut tx, &ext, id).await?;
+    let c = require_company(&mut tx, &ext).await?;
     let mut sets: Vec<String> = Vec::new();
     let mut vals: Vec<Value> = Vec::new();
     if let Some(a) = p.adr_id {
@@ -979,6 +1113,33 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
             vals.push(opt_date(v));
         }
     }
+    if let Some(pid) = p.projekt_id {
+        match (ext.projekt, pid) {
+            (true, Some(pid)) => {
+                project_name(&mut tx, pid).await?.ok_or_else(|| not_found(format!("Projekt {pid} nicht gefunden")))?;
+                sets.push("Projekt_ID = ?".into());
+                vals.push(Value::Int(pid));
+            }
+            (true, None) => {
+                sets.push("Projekt_ID = ?".into());
+                vals.push(Value::NullOf(ColKind::Int));
+            }
+            (false, Some(_)) => return Err(invalid(NEEDS_V24)),
+            (false, None) => {}
+        }
+    }
+    if let Some(e) = &p.einleitung {
+        let e = e.as_deref().map(str::trim).unwrap_or("");
+        if e.chars().count() > 2000 {
+            return Err(invalid("Einleitung: höchstens 2000 Zeichen"));
+        }
+        if ext.einleitung {
+            sets.push("Einleitung = ?".into());
+            vals.push(opt_text(e));
+        } else if !e.is_empty() {
+            return Err(invalid(NEEDS_V24));
+        }
+    }
     let von = p.leistung_von.unwrap_or_else(|| date(&h, "leistung_von"));
     let bis = p.leistung_bis.unwrap_or_else(|| date(&h, "leistung_bis"));
     if let (Some(v), Some(b)) = (von, bis) {
@@ -999,8 +1160,9 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
 
 /// Deletes a draft with its lines.
 pub async fn delete_draft(db: &Db, actor: &Actor, id: i64) -> Result<()> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    locked_draft(&mut tx, id).await?;
+    locked_draft(&mut tx, &ext, id).await?;
     tx.execute("DELETE FROM elager_rechnungpos WHERE Rechnung_ID = ?", &[Value::Int(id)]).await?;
     tx.execute("DELETE FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await?;
     tx.commit().await?;
@@ -1185,11 +1347,11 @@ async fn render_and_store(store: &Store, doc: &Doc, logo: Option<invoicepdf::Log
 
 /// Issues draft `id` inside `tx` (locks it; for a cancellation `bezug` names
 /// the original). The caller commits and then keeps the file.
-async fn issue_in_tx(tx: &mut Tx, store: &Store, actor: &Actor, id: i64, bezug: Option<(String, NaiveDate)>) -> Result<(Issued, Written)> {
-    let h = locked_draft(tx, id).await?;
+async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i64, bezug: Option<(String, NaiveDate)>) -> Result<(Issued, Written)> {
+    let h = locked_draft(tx, ext, id).await?;
     let storno = text(&h, "art") == "Storno";
     let today = super::today();
-    let c = company(tx, today).await?.ok_or_else(|| invalid(NO_COMPANY))?;
+    let c = company(tx, ext, today).await?.ok_or_else(|| invalid(NO_COMPANY))?;
     // a cancellation mirrors the tax treatment of its original
     let small = if storno { h.int("kleinunternehmer").unwrap_or(0) != 0 } else { c.kleinunternehmer };
     let mut pos = lines(tx, id).await?;
@@ -1210,7 +1372,13 @@ async fn issue_in_tx(tx: &mut Tx, store: &Store, actor: &Actor, id: i64, bezug: 
         }
     }
     let mut warnungen = Vec::new();
-    let probe = draft_doc(&h, &pos, &c, small, today, "ENTWURF", bezug.clone());
+    let (_, projekt) = invoice_project(tx, &h, &pos).await?;
+    // customer number: a cancellation keeps the original's (copied into its header)
+    let kunde_nr = match h.text("kunde_nr").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(k) => k,
+        None => customer_number(tx, h.int("adr_id")).await?,
+    };
+    let probe = draft_doc(&h, &pos, &c, small, today, "ENTWURF", bezug.clone(), projekt, kunde_nr);
     let problems = einvoice::check(&probe);
     if !problems.is_empty() {
         return Err(invalid(format!("Nicht ausstellbar: {}", problems.join("; "))));
@@ -1264,13 +1432,21 @@ async fn issue_in_tx(tx: &mut Tx, store: &Store, actor: &Actor, id: i64, bezug: 
         ],
     )
     .await?;
+    // snapshot of customer number and intro sentence (DDL v24)
+    if ext.kunde_nr {
+        tx.execute("UPDATE elager_rechnung SET Kunde_Nr = ? WHERE ID = ?", &[opt_text(&doc.kaeufer.id), Value::Int(id)]).await?;
+    }
+    if ext.einleitung {
+        tx.execute("UPDATE elager_rechnung SET Einleitung = ? WHERE ID = ?", &[opt_text(&doc.einleitung), Value::Int(id)]).await?;
+    }
     Ok((Issued { id, nummer, datei, sha256, summe_brutto: t.brutto, warnungen }, written))
 }
 
 /// Issues a draft: number, PDF/A-3 with CII, file, lock – all or nothing.
 pub async fn issue(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    let (issued, written) = issue_in_tx(&mut tx, store, actor, id, None).await?;
+    let (issued, written) = issue_in_tx(&mut tx, &ext, store, actor, id, None).await?;
     tx.commit().await?;
     written.keep();
     tracing::info!("Rechnung {} ausgestellt ({})", issued.nummer, actor.user);
@@ -1281,8 +1457,9 @@ pub async fn issue(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Iss
 /// quantities, reference) issued and the original set to `storniert`, in one
 /// transaction. Returns the cancellation.
 pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
+    let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    let h = header(&mut tx, id, true).await?;
+    let h = header(&mut tx, &ext, id, true).await?;
     let status = text(&h, "status");
     let nummer = text(&h, "nummer");
     if text(&h, "art") != "Rechnung" {
@@ -1304,6 +1481,12 @@ pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Is
         vec![Value::Int(id)],
     )
     .await?;
+    for (col, on) in [("Projekt_ID", ext.projekt), ("Kunde_Nr", ext.kunde_nr)] {
+        if on {
+            tx.execute(&format!("UPDATE elager_rechnung SET {col} = (SELECT o.{col} FROM elager_rechnung o WHERE o.ID = ?) WHERE ID = ?"), &[Value::Int(id), Value::Int(sid)])
+                .await?;
+        }
+    }
     tx.execute(
         "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, Rabatt, USt_Satz, USt_Kategorie, \
          UstSatz_ID, Netto, BauteilVariante_ID, ProjektPos_ID) \
@@ -1312,7 +1495,7 @@ pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Is
         &[Value::Int(sid), Value::Int(id)],
     )
     .await?;
-    let (issued, written) = issue_in_tx(&mut tx, store, actor, sid, Some((nummer.clone(), datum))).await?;
+    let (issued, written) = issue_in_tx(&mut tx, &ext, store, actor, sid, Some((nummer.clone(), datum))).await?;
     tx.execute("UPDATE elager_rechnung SET Status = 'storniert' WHERE ID = ?", &[Value::Int(id)]).await?;
     tx.commit().await?;
     written.keep();
@@ -1332,7 +1515,7 @@ pub struct Payment {
 /// may get a corrected date or amount.
 pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<()> {
     let mut tx = db.begin(&actor.user).await?;
-    let h = header(&mut tx, id, true).await?;
+    let h = header(&mut tx, &Ext::default(), id, true).await?;
     let status = text(&h, "status");
     let nummer = text(&h, "nummer");
     if text(&h, "art") != "Rechnung" {

@@ -54,6 +54,8 @@ impl DocType {
 /// A party (seller or buyer) as printed and sent.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Party {
+    /// the seller's id of the party: customer number of the buyer (BT-46), may be empty
+    pub id: String,
     pub name: String,
     pub zusatz: String,
     pub strasse: String,
@@ -167,13 +169,24 @@ pub struct Doc {
     pub positionen: Vec<Line>,
     /// cancellation: number and date of the cancelled invoice
     pub bezug: Option<(String, NaiveDate)>,
+    /// name of the project the invoice comes from (printed under the title)
+    pub projekt: Option<String>,
+    /// sentence before the lines ([`default_intro`] when the company sets none)
+    pub einleitung: String,
 }
 
-/// Categories ElageR can issue in R1. Regular taxation with S (standard and
-/// reduced rate); AE, K, G, Z need further mandatory content (buyer VAT id,
-/// country of delivery, notes) and follow in a later phase.
-pub const SUPPORTED_CATEGORIES: &[&str] = &["S", "E"];
+/// Default sentence before the lines of an invoice / a cancellation invoice.
+pub fn default_intro(art: DocType) -> &'static str {
+    match art {
+        DocType::Rechnung => "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
+        DocType::Storno => "Hiermit stornieren wir die oben genannte Rechnung vollständig. Die folgenden Positionen werden gutgeschrieben:",
+    }
+}
 
+/// Categories ElageR can issue in R1: regular taxation with S (standard and
+/// reduced rate) and the small business with E. AE, K, G, Z need further
+/// mandatory content (buyer VAT id, country of delivery, notes) and follow in a
+/// later phase; [`check`] refuses them instead of computing them wrongly.
 /// Checks the mandatory content of `doc` (§14 Abs. 4 UStG, EN 16931 business
 /// rules ElageR can break). Every problem is listed, German messages.
 pub fn check(doc: &Doc) -> Vec<String> {
@@ -426,6 +439,7 @@ impl Xml {
 
 fn party(x: &mut Xml, tag: &'static str, p: &Party) {
     x.open(tag);
+    x.opt("ram:ID", &p.id);
     x.leaf("ram:Name", p.name.trim());
     x.open("ram:PostalTradeAddress");
     x.opt("ram:PostcodeCode", &p.plz);
@@ -633,7 +647,7 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         })
         .collect();
     let leistung = match doc.leistung_bis {
-        Some(b) if b != doc.leistung_von => format!("{} – {}", de_date(doc.leistung_von), de_date(b)),
+        Some(b) if b != doc.leistung_von => format!("{}–{}", de_date(doc.leistung_von), de_date(b)),
         _ => de_date(doc.leistung_von),
     };
     let mut hinweise: Vec<String> = Vec::new();
@@ -668,6 +682,9 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         "brutto": de_money(t.brutto, cur),
         "hinweise": hinweise,
         "zahlung": zahlung,
+        "projekt": doc.projekt.as_deref().map(str::trim).filter(|p| !p.is_empty()),
+        "einleitung": doc.einleitung.trim(),
+        "kundennr": Some(doc.kaeufer.id.trim()).filter(|k| !k.is_empty()),
     })
 }
 

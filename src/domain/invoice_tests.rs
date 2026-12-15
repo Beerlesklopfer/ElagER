@@ -71,7 +71,7 @@ async fn last_nr(db: &Db, art: &str) -> Option<i64> {
 
 /// The embedded XML and the XMP of a stored invoice PDF.
 fn read_pdf(bytes: &[u8]) -> (String, String) {
-    let doc = lopdf::Document::load_mem(bytes).expect("PDF lesbar");
+    let doc = pdf_extract::Document::load_mem(bytes).expect("PDF lesbar");
     let catalog = doc.catalog().unwrap();
     let meta = catalog.get(b"Metadata").unwrap().as_reference().unwrap();
     let xmp = doc.get_object(meta).unwrap().as_stream().unwrap();
@@ -362,6 +362,73 @@ async fn draft_from_project() {
     assert_eq!(inv.positionen[0].menge, d("2"));
     assert_eq!(inv.positionen[1].einheit, "HUR");
     assert_eq!(inv.positionen[1].einzelpreis, d("55"), "labour at the hourly rate");
+}
+
+/// The columns DDL v24 brings (company settings PR), added by hand.
+async fn add_v24_columns(db: &Db) {
+    db.execute_raw(
+        "ALTER TABLE elager_rechnung ADD COLUMN Projekt_ID INTEGER; ALTER TABLE elager_rechnung ADD COLUMN Kunde_Nr VARCHAR(30); \
+         ALTER TABLE elager_rechnung ADD COLUMN Einleitung TEXT; ALTER TABLE elager_firma ADD COLUMN Einleitung TEXT; \
+         ALTER TABLE elager_firma ADD COLUMN Einleitung_Gutschrift TEXT",
+    )
+    .await
+    .unwrap();
+    db.reload_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn project_customer_number_and_intro() {
+    let (_dir, db, store) = setup(true).await;
+    db.execute_raw("INSERT INTO projekt (ID, Bezeichnung, VPreis, Adr_ID) VALUES (40, 'Gitarrenverstärker', 890, 1); UPDATE adr SET KundNr = '10000' WHERE ID = 1")
+        .await
+        .unwrap();
+    // without the v24 columns: customer number from the address, no project in device mode, no own intro
+    let id = create_draft(&db, &actor(), &NewDraft { projekt_id: Some(40), ..Default::default() }).await.unwrap();
+    let inv = get(&db, id).await.unwrap();
+    assert!(!inv.erweitert);
+    assert_eq!(inv.kunde_nr.as_deref(), Some("10000"));
+    assert_eq!(inv.projekt_id, None);
+    assert_eq!(inv.einleitung_standard, crate::domain::einvoice::default_intro(DocType::Rechnung));
+    let e = update_draft(&db, &actor(), id, &DraftPatch { einleitung: Some(Some("Hallo".into())), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("v24"), "{e}");
+    delete_draft(&db, &actor(), id).await.unwrap();
+
+    add_v24_columns(&db).await;
+    db.execute_raw("UPDATE elager_firma SET Einleitung = 'Für Ihren Auftrag berechnen wir:', Einleitung_Gutschrift = 'Wir stornieren:'").await.unwrap();
+    let id = create_draft(&db, &actor(), &NewDraft { projekt_id: Some(40), ..Default::default() }).await.unwrap();
+    let inv = get(&db, id).await.unwrap();
+    assert!(inv.erweitert);
+    assert_eq!(inv.projekt_id, Some(40), "the project is remembered in device mode");
+    assert_eq!(inv.projekt_name.as_deref(), Some("Gitarrenverstärker"));
+    assert_eq!(inv.einleitung, None);
+    assert_eq!(inv.einleitung_standard, "Für Ihren Auftrag berechnen wir:");
+    // removed and chosen again by hand, own intro
+    update_draft(&db, &actor(), id, &DraftPatch { projekt_id: Some(None), ..Default::default() }).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().projekt_id, None);
+    let e = update_draft(&db, &actor(), id, &DraftPatch { projekt_id: Some(Some(99)), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("nicht gefunden"), "{e}");
+    update_draft(&db, &actor(), id, &DraftPatch { projekt_id: Some(Some(40)), einleitung: Some(Some("Wie besprochen:".into())), ..Default::default() })
+        .await
+        .unwrap();
+    let issued = issue(&db, &store, &actor(), id).await.unwrap();
+    // snapshots: a later change of the address does not touch the invoice
+    db.execute_raw("UPDATE adr SET KundNr = '99999' WHERE ID = 1").await.unwrap();
+    let inv = get(&db, id).await.unwrap();
+    assert_eq!(inv.kunde_nr.as_deref(), Some("10000"));
+    assert_eq!(inv.einleitung.as_deref(), Some("Wie besprochen:"));
+    let (_, bytes) = pdf(&db, &store, id).await.unwrap();
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    for want in ["Projekt: Gitarrenverstärker", "Kundennr.", "10000", "Wie besprochen:"] {
+        assert!(text.contains(want), "{want} fehlt:\n{text}");
+    }
+    let (xml, _) = read_pdf(&bytes);
+    assert!(xml.split_whitespace().collect::<String>().contains("<ram:BuyerTradeParty><ram:ID>10000</ram:ID>"));
+    // the cancellation keeps project and customer number, takes the company's storno intro
+    let st = cancel(&db, &store, &actor(), issued.id).await.unwrap();
+    let inv = get(&db, st.id).await.unwrap();
+    assert_eq!(inv.projekt_id, Some(40));
+    assert_eq!(inv.kunde_nr.as_deref(), Some("10000"));
+    assert_eq!(inv.einleitung.as_deref(), Some("Wir stornieren:"));
 }
 
 #[tokio::test]

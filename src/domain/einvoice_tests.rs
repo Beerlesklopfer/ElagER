@@ -53,6 +53,8 @@ pub(crate) fn sample(small_business: bool) -> Doc {
             vec![line(1, "1", "249.00", "S", "19"), line(2, "3", "4.99", "S", "7")]
         },
         bezug: None,
+        projekt: None,
+        einleitung: default_intro(DocType::Rechnung).into(),
     }
 }
 
@@ -264,4 +266,77 @@ fn template_data_is_formatted() {
     assert_eq!(v["positionen"][1]["einheit_text"], "Stk.");
     assert_eq!(v["leistung"], "10.12.2026");
     assert!(v["hinweise"][0].as_str().unwrap().contains("§ 19 UStG"));
+}
+
+/// The layout sample: small business, two accounts, project, customer number
+/// and enough lines for a second page.
+fn layout_sample() -> Doc {
+    let mut doc = sample(true);
+    doc.banken.push(Bank { name: "Zweite Beispielbank".into(), inhaber: String::new(), iban: "DE89 3704 0044 0532 0130 00".into(), bic: "COBADEFFXXX".into() });
+    doc.kaeufer.id = "10000".into();
+    doc.kaeufer.zusatz = "z. Hd. Frau Mustermann".into();
+    doc.projekt = Some("Röhrenverstärker Beispiel 2×EL84".into());
+    doc.leistung_bis = Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    let items = [
+        ("Gehäuse fräsen und bohren", "1", "C62", "180.00", "Aluminium 3 mm, eloxiert schwarz; Ausbrüche für Röhrenfassungen, Übertrager, Netzbuchse, Lautsprecherklemmen und Potis nach Zeichnung vom 02.12.2026; Beschriftung graviert"),
+        ("Netztrafo 2×250 V", "1", "C62", "89.50", "Ringkern 120 VA, Sekundär 2×250 V / 0,2 A und 6,3 V / 3 A, mit Schirmwicklung und Thermosicherung"),
+        ("Röhrensatz EL84, gematcht", "1", "SET", "64.00", "2 Stück, im Paar ausgemessen (Anodenstrom und Steilheit bei 250 V), mit Messblatt"),
+        ("Platine bestücken", "1", "C62", "75.00", "THT, bleifrei gelötet, Sichtprüfung und Reinigung; Elkos 105 °C Markenware, Koppelkondensatoren Folie"),
+        ("Verdrahtung und Inbetriebnahme", "6.5", "HUR", "45.00", "Freiverdrahtung der Röhrenfassungen, Abgleich des Ruhestroms, Brummabgleich, Dauertest über 8 Stunden mit Lastwiderstand"),
+        ("Messprotokoll", "1", "LS", "40.00", "Frequenzgang 20 Hz – 20 kHz, Klirrfaktor bei 1 W und Nennleistung, Brummabstand, Ausgangsleistung an 4 und 8 Ohm"),
+        ("Kleinteile", "1", "LS", "23.80", "Schrauben, Lötösen, Kabel, Schrumpfschlauch, Gummifüße, Sicherungen"),
+        ("Versand versichert", "1", "LS", "16.90", "Paket bis 10 kg, versichert bis 1.000 €, Doppelkarton mit Polsterung"),
+    ];
+    doc.positionen = items
+        .iter()
+        .enumerate()
+        .map(|(i, (name, m, u, p, desc))| Line {
+            nr: i as i64 + 1,
+            bezeichnung: (*name).into(),
+            beschreibung: (*desc).into(),
+            menge: d(m),
+            einheit: (*u).into(),
+            einzelpreis: d(p),
+            kategorie: "E".into(),
+            satz: Decimal::ZERO,
+        })
+        .collect();
+    doc
+}
+
+#[test]
+fn customer_number_project_and_intro() {
+    let doc = layout_sample();
+    assert!(check(&doc).is_empty(), "{:?}", check(&doc));
+    let xml = cii_xml(&doc);
+    let buyer = &xml[xml.find("<ram:BuyerTradeParty>").unwrap()..];
+    let flat = |s: &str| s.split_whitespace().collect::<String>();
+    assert!(flat(buyer).starts_with("<ram:BuyerTradeParty><ram:ID>10000</ram:ID><ram:Name>"), "{}", &buyer[..120]);
+    let seller = &xml[xml.find("<ram:SellerTradeParty>").unwrap()..];
+    assert!(flat(seller).starts_with("<ram:SellerTradeParty><ram:Name>"), "no empty seller id");
+    let v = template_data(&doc);
+    assert_eq!(v["kundennr"], "10000");
+    assert_eq!(v["projekt"], "Röhrenverstärker Beispiel 2×EL84");
+    assert_eq!(v["einleitung"], default_intro(DocType::Rechnung));
+    assert_eq!(v["banken"].as_array().unwrap().len(), 2);
+    let plain = template_data(&sample(true));
+    assert!(plain["kundennr"].is_null() && plain["projekt"].is_null());
+}
+
+/// Renders the layout sample (needs Liberation Sans); with
+/// `ELAGER_INVOICE_FIXTURES` set it writes `beispiel-layout.pdf` there.
+#[test]
+fn layout_sample_renders_two_pages() {
+    let doc = layout_sample();
+    let pdf = crate::domain::invoicepdf::render(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &template_data(&doc), &cii_xml(&doc), None, doc.datum).unwrap();
+    if let Some(dir) = std::env::var_os("ELAGER_INVOICE_FIXTURES") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("beispiel-layout.pdf"), &pdf).unwrap();
+    }
+    // the IBAN is set with non-breaking spaces
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap().replace('\u{a0}', " ");
+    for want in ["Projekt: Röhrenverstärker", "Kundennr.", "10000", "Vielen Dank für Ihren Auftrag", "DE89 3704 0044 0532 0130 00", "Seite 2 von 2"] {
+        assert!(text.contains(want), "{want} fehlt:\n{text}");
+    }
 }

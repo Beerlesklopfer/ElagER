@@ -374,6 +374,16 @@ las escrituras de cualquier otro se rechazan con 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-invoice\-dir " carpeta"
+Carpeta de las facturas emitidas (PDF/A-3 de solo lectura con factura
+electrónica, se conservan 10 años: respaldarla).
+Por defecto en modo servidor:
+.B invoices
+junto al repositorio de la biblioteca o las carpetas de proyectos; si no, en
+la carpeta de estado de ElageR.
+ElageR.ini:
+.BR "[Dateien] Rechnungen" .
+.TP
 .BI \-\-library " carpeta"
 Carpeta de las bibliotecas propias de KiCad (símbolos, huellas, modelos 3D).
 Solo en modo servidor (en la red o con

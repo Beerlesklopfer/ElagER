@@ -29,7 +29,7 @@ pub const CLI_LIFETIME_KEY: (&str, &str) = ("Server", "CliSitzung");
 pub const LIVE: &[&str] = &["[KI …] (KI-Server)", "[KI] Standard, Suche", "[Mouser]", "[DigiKey]", "[Farnell]", "[TME]", "[LCSC]"];
 
 /// Sections whose ElageR keys are fixed at the start (see the module text).
-const STARTUP_SECTIONS: &[&str] = &["EleLa", "Server", "Dateien"];
+const STARTUP_SECTIONS: &[&str] = &["EleLa", "Server", "Dateien", "Rechnung"];
 
 /// The values of the start-only keys, taken when the server started.
 #[derive(Clone, Debug, Default, PartialEq)]

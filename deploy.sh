@@ -286,7 +286,8 @@ if [[ $build -eq 1 ]]; then
 
         # Minimum glibc version the binary needs (highest GLIBC_x.y symbol).
         glibc=$(grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$bin" | sed 's/GLIBC_//' | sort -uV | tail -n1 || true)
-        depends="libc6${glibc:+ (>= $glibc)}"
+        # Liberation Sans: the only font of the invoice PDFs (loaded from the package folder)
+        depends="libc6${glibc:+ (>= $glibc)}, fonts-liberation (>= 1:2.1)"
         size=$(du -sk "$pkg/usr" | cut -f1)
         cat >"$pkg/DEBIAN/control" <<EOF
 Package: elager

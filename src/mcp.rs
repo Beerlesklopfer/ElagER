@@ -135,6 +135,15 @@ fn tools() -> Vec<Tool> {
         Tool { name: "delete_part", description: "Delete a part by id with its variants, empty storage places, journal and supplier offers. Refused while it has stock, open order lines (also \"later\") or is used in project positions. Ask the user before calling.", schema: || obj(json!({"part_id": {"type": "integer"}}), &["part_id"]), read_only: false, destructive: true },
         Tool { name: "delete_supplier_offer", description: "Delete a supplier offer by id. Refused while an order line that is not archived uses it: switch that line to another offer first (update_order supplier_offer_id). Ask the user before calling.", schema: || obj(json!({"offer_id": {"type": "integer"}}), &["offer_id"]), read_only: false, destructive: true },
         Tool { name: "update_order", description: "Change an order line: quantity (packs), status (codes as in list_orders), order_no (the supplier's order or reference number, EleLa Auftrag; groups the lines of one order), note, supplier_offer_id (an offer of the line's variant becomes supplier 1: number, pack size, price copied; with a different pack size and no quantity given, the quantity is converted so the ordered pieces stay, rounded up to whole packs). Only the given fields change; totals are recalculated. Not for archived lines; quantity not below what is already stored.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number"}, "status": {"type": "integer"}, "order_no": {"type": ["string", "null"]}, "note": {"type": ["string", "null"]}, "supplier_offer_id": {"type": "integer"}}), &["order_id"]), read_only: false, destructive: false },
+        Tool { name: "list_invoices", description: "Invoices and cancellation invoices (Verkauf), drafts first, then newest: id, number (nummer, RE…/GS…), art (Rechnung, Storno), status (Entwurf, ausgestellt, bezahlt, storniert), date, due date, customer, amount (issued: total; draft: net of its lines), ueberfaellig. status offen = issued, not paid.", schema: || obj(json!({"status": {"type": "string", "enum": ["Entwurf", "ausgestellt", "bezahlt", "storniert", "offen"]}, "jahr": {"type": "integer"}, "adr_id": {"type": "integer"}, "q": {"type": "string", "description": "number or customer name"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
+        Tool { name: "get_invoice", description: "One invoice with header, customer snapshot, lines (amounts as decimal strings), totals (summen) and, for a draft, pruefung: what still prevents issuing (empty = ready) and warnungen (small business turnover limits).", schema: || obj(json!({"invoice_id": {"type": "integer"}}), &["invoice_id"]), read_only: true, destructive: false },
+        Tool { name: "create_invoice", description: "Create an invoice DRAFT (nothing is issued). Customer adr_id (an address, see list_addresses); optional projekt_id: lines from the project (projekt_positionen geraet = one line with the project's name and sales price, default; stueckliste = one line per BOM position, labour in hours at the hourly rate; keine = only the project's customer, used when adr_id is missing). Further lines in positionen. Prices are NET. The company data (Einstellungen → Betrieb) must exist. leistung_von/leistung_bis: date or period of supply (YYYY-MM-DD; default the issue date). Returns the id; check it with get_invoice.", schema: || obj(json!({"adr_id": {"type": "integer"}, "projekt_id": {"type": "integer"}, "projekt_positionen": {"type": "string", "enum": ["geraet", "stueckliste", "keine"]}, "leistung_von": {"type": "string"}, "leistung_bis": {"type": "string"}, "positionen": {"type": "array", "items": json!({"type": "object", "properties": {"bezeichnung": {"type": "string"}, "beschreibung": {"type": "string"}, "menge": {"type": ["string", "number"], "description": "quantity; negative for a deduction"}, "einheit": {"type": "string", "description": "UN/ECE Rec 20 code: C62 piece (default), HUR hour, DAY day, LS lump sum, MTR metre, KGM kg, SET set"}, "einzelpreis": {"type": ["string", "number"], "description": "NET unit price in euro, never negative (send as string, e.g. 12.50 as \"12.50\")"}, "ust_kategorie": {"type": "string", "description": "VAT category; default E for a small business (§19 UStG), else S"}, "ust_stufe": {"type": "string", "enum": ["normal", "ermaessigt"], "description": "category S: standard (default) or reduced rate"}, "bauteilvariante_id": {"type": "integer"}, "projektpos_id": {"type": "integer"}}, "required": ["bezeichnung", "menge", "einzelpreis"]})}}), &[]), read_only: false, destructive: false },
+        Tool { name: "update_invoice_draft", description: "Change a DRAFT invoice (issued ones are locked). Only the given fields change; null clears a date. adr_id takes the customer data from that address again; kunde_* change the customer snapshot of this invoice only (kunde_land: ISO code like DE); positionen REPLACES all lines in the given order (add, edit, delete, reorder by sending the full list).", schema: || obj(json!({"invoice_id": {"type": "integer"}, "adr_id": {"type": "integer"}, "kunde_name": {"type": "string"}, "kunde_zusatz": {"type": "string"}, "kunde_strasse": {"type": "string"}, "kunde_plz": {"type": "string"}, "kunde_ort": {"type": "string"}, "kunde_land": {"type": "string"}, "kunde_ustidnr": {"type": "string"}, "leistung_von": {"type": ["string", "null"]}, "leistung_bis": {"type": ["string", "null"]}, "faellig": {"type": ["string", "null"]}, "projekt_id": {"type": ["integer", "null"], "description": "project shown as 'Projekt: …' under the title; null removes it (needs DDL v24)"}, "einleitung": {"type": ["string", "null"], "description": "own intro sentence of this invoice; null = the company's or the default (needs DDL v24)"}, "positionen": {"type": "array", "items": json!({"type": "object", "properties": {"bezeichnung": {"type": "string"}, "beschreibung": {"type": "string"}, "menge": {"type": ["string", "number"], "description": "quantity; negative for a deduction"}, "einheit": {"type": "string", "description": "UN/ECE Rec 20 code: C62 piece (default), HUR hour, DAY day, LS lump sum, MTR metre, KGM kg, SET set"}, "einzelpreis": {"type": ["string", "number"], "description": "NET unit price in euro, never negative (send as string, e.g. 12.50 as \"12.50\")"}, "ust_kategorie": {"type": "string", "description": "VAT category; default E for a small business (§19 UStG), else S"}, "ust_stufe": {"type": "string", "enum": ["normal", "ermaessigt"], "description": "category S: standard (default) or reduced rate"}, "bauteilvariante_id": {"type": "integer"}, "projektpos_id": {"type": "integer"}}, "required": ["bezeichnung", "menge", "einzelpreis"]})}}), &["invoice_id"]), read_only: false, destructive: false },
+        Tool { name: "delete_invoice_draft", description: "Delete a DRAFT invoice with its lines (issued invoices cannot be deleted, only cancelled).", schema: || obj(json!({"invoice_id": {"type": "integer"}}), &["invoice_id"]), read_only: false, destructive: true },
+        Tool { name: "issue_invoice", description: "ISSUE a draft invoice: allocates the next invoice number, takes the company data as snapshot, renders the PDF/A-3 with the e-invoice (ZUGFeRD/Factur-X EN 16931), stores it read-only and locks the invoice for good (GoBD). Irreversible: only a cancellation can undo it. NEVER call this without the user's explicit consent in this conversation for exactly this invoice; then pass confirm=true. Check get_invoice (pruefung empty) first.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to issue this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "mark_invoice_paid", description: "Record the payment of an issued invoice (status bezahlt): date am (default today), amount betrag (default the invoice total). Ask the user before calling.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "YYYY-MM-DD"}, "betrag": {"type": ["string", "number"]}}), &["invoice_id"]), read_only: false, destructive: false },
+        Tool { name: "cancel_invoice", description: "CANCEL an issued invoice: issues a cancellation invoice (Stornorechnung, own number from the GS range, negative amounts, referencing the original) and sets the original to storniert. Irreversible. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to cancel this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "invoice_pdf", description: "Where the PDF of an issued invoice is: file path on the server, download path of the REST API (/api/sales/invoices/<id>/pdf), size and SHA-256 (checked against the one recorded at issue). with_content=true also returns the PDF as base64.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["invoice_id"]), read_only: true, destructive: false },
         Tool { name: "list_orders", description: "Order list (suggestions and open orders) or archive. Status codes: 0 open, 1 ordered, 2 delivered, 3 stored, 4 later, 5 partial delivery, 6 cancelled.", schema: || obj(json!({"archive": {"type": "boolean"}, "status": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_order", description: "Put a variant on the order list (status open). Picks the cheapest supplier offer for the quantity (packs).", schema: || obj(json!({"variant_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs (VPE)"}, "project_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}, "allow_duplicate": {"type": "boolean"}}), &["variant_id"]), read_only: false, destructive: false },
         Tool { name: "set_order_status", description: "Change the status of an order line.", schema: || obj(json!({"order_id": {"type": "integer"}, "status": {"type": "integer"}}), &["order_id", "status"]), read_only: false, destructive: false },
@@ -1679,6 +1688,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             };
             json!({"order": orders::change_line(db, &actor, id, &change).await?})
         }
+        "list_invoices" | "get_invoice" | "create_invoice" | "update_invoice_draft" | "delete_invoice_draft" | "issue_invoice" | "cancel_invoice"
+        | "mark_invoice_paid" | "invoice_pdf" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
         "set_order_status" => {
             orders::set_status(db, &actor, need_i(a, "order_id")?, need_i(a, "status")?).await?;
             json!({"ok": true})
@@ -1978,6 +1989,80 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
     };
     Ok(v)
+}
+
+/// The invoice tools (own function: keeps the future of `call_tool` small).
+async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    let actor = actor.clone();
+    Ok(match name {
+        "list_invoices" => {
+            let f = domain::invoice::ListFilter {
+                status: arg_s(a, "status"),
+                jahr: arg_i(a, "jahr").map(|y| y as i32),
+                adr_id: arg_i(a, "adr_id"),
+                q: arg_s(a, "q"),
+                limit: Some(arg_i(a, "limit").unwrap_or(200)),
+            };
+            serde_json::to_value(domain::invoice::list(db, &f).await?)?
+        }
+        "get_invoice" => serde_json::to_value(domain::invoice::get(db, need_i(a, "invoice_id")?).await?)?,
+        "create_invoice" => {
+            let n: domain::invoice::NewDraft = serde_json::from_value(a.clone()).map_err(|e| domain::invalid(format!("Ungültige Angaben: {e}")))?;
+            let id = domain::invoice::create_draft(db, &actor, &n).await?;
+            json!({"id": id, "rechnung": domain::invoice::get(db, id).await?})
+        }
+        "update_invoice_draft" => {
+            let id = need_i(a, "invoice_id")?;
+            let p: domain::invoice::DraftPatch = serde_json::from_value(a.clone()).map_err(|e| domain::invalid(format!("Ungültige Angaben: {e}")))?;
+            domain::invoice::update_draft(db, &actor, id, &p).await?;
+            serde_json::to_value(domain::invoice::get(db, id).await?)?
+        }
+        "delete_invoice_draft" => {
+            domain::invoice::delete_draft(db, &actor, need_i(a, "invoice_id")?).await?;
+            json!({"ok": true})
+        }
+        "issue_invoice" | "cancel_invoice" => {
+            let id = need_i(a, "invoice_id")?;
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid(format!(
+                    "{} nur mit confirm=true – und nur, wenn der Nutzer genau dieser Rechnung ausdrücklich zugestimmt hat",
+                    if name == "issue_invoice" { "Ausstellen" } else { "Stornieren" }
+                )));
+            }
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            let r = if name == "issue_invoice" {
+                domain::invoice::issue(db, &store, &actor, id).await?
+            } else {
+                domain::invoice::cancel(db, &store, &actor, id).await?
+            };
+            serde_json::to_value(r)?
+        }
+        "mark_invoice_paid" => {
+            let id = need_i(a, "invoice_id")?;
+            let p: domain::invoice::Payment = serde_json::from_value(a.clone()).map_err(|e| domain::invalid(format!("Ungültige Angaben: {e}")))?;
+            domain::invoice::mark_paid(db, &actor, id, &p).await?;
+            serde_json::to_value(domain::invoice::get(db, id).await?)?
+        }
+        "invoice_pdf" => {
+            let id = need_i(a, "invoice_id")?;
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            let (name, bytes) = domain::invoice::pdf(db, &store, id).await?;
+            let rel = db.scalar("SELECT Datei FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await?.to_text().unwrap_or_default();
+            let mut v = json!({
+                "datei": name,
+                "pfad": store.path(&rel)?.display().to_string(),
+                "download": format!("/api/sales/invoices/{id}/pdf"),
+                "bytes": bytes.len(),
+                "sha256": domain::datasheets::sha256_hex(&bytes),
+            });
+            if arg_b(a, "with_content") == Some(true) {
+                use base64::Engine;
+                v["content_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            }
+            v
+        }
+        _ => unreachable!("invoice tool {name}"),
+    })
 }
 
 /// Stock booking with the reserve split and the reserve store's tools (see `domain::reserve`).

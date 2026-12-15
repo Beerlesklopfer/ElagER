@@ -110,8 +110,6 @@ tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # tests draw the codes they read
 rxing = { version = "0.9", default-features = false, features = ["encoders"] }
-# tests read the invoice PDFs back (attachment, XMP); same version as pdf-extract's
-lopdf = "0.42"
 
 # icon and version info of elager.exe (build.rs, Windows builds only)
 [target.'cfg(windows)'.build-dependencies]
