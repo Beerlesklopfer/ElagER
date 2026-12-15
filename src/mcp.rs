@@ -163,6 +163,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "assign_positions", description: "Link BOM positions of a project to a part variant (search → get_part for the variant id), e.g. all 10k resistors at once; variant_id null removes the link. Only the project's current, editable positions; all or nothing. Returns the number of changed positions.", schema: || obj(json!({"project_id": {"type": "integer"}, "position_ids": {"type": "array", "items": {"type": "integer"}}, "variant_id": {"type": ["integer", "null"]}}), &["project_id", "position_ids", "variant_id"]), read_only: false, destructive: false },
         Tool { name: "project_revisions", description: "Revisions of a project (EleLa projektversion, each tagged v<Version>-<Revision> in the project folder's git repository): versions with status, tag and commit, the repository state (branch, uncommitted changes, tags) and whether the project is frozen. With version_id: the BOM positions as frozen in that version.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "release_project_revision", description: "Release a revision: requires a clean git working tree (without_tag: freeze without tag) in the project folder; creates the annotated tag v<version>-<revision>, a projektversion row and freezes the project and its BOM (no changes until start_new_revision). Projects without a folder are frozen without a tag. Ask the user before calling. Status: 0 not released, 1 release active, 2 released (default), 3 prototype, 4 cancelled, 5 locked.", schema: || obj(json!({"project_id": {"type": "integer"}, "version": {"type": "string", "description": "e.g. 1.0"}, "revision": {"type": "string", "description": "e.g. A"}, "name": {"type": "string"}, "description": {"type": "string"}, "editor": {"type": "string"}, "status": {"type": "integer"}, "without_tag": {"type": "boolean", "description": "freeze in the database only, without git tag (only when the user agreed)"}}), &["project_id", "version", "revision"]), read_only: false, destructive: false },
+        Tool { name: "update_project_revision", description: "Change the metadata of an existing project version (projektversion row from project_revisions): name, description, status, editor; at least one of them. Version, revision, git tag and commit stay unchanged and the repository is not touched, so released versions of frozen projects can be corrected too. Empty description/editor clears it. Returns the changed version like project_revisions. Ask the user before calling. Status: 0 not released, 1 release active, 2 released, 3 prototype, 4 cancelled, 5 locked.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "projektversion ID from project_revisions"}, "name": {"type": "string", "description": "at most 100 characters, one line"}, "description": {"type": "string"}, "status": {"type": "integer", "enum": [0, 1, 2, 3, 4, 5]}, "editor": {"type": "string", "description": "at most 50 characters, one line"}}), &["project_id", "version_id"]), read_only: false, destructive: false },
         Tool { name: "start_new_revision", description: "Make a frozen project editable again (EleLa \"Version ändern\"); the released state stays available as version. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "upload_project_zip", description: "Store a KiCad project folder sent as ZIP (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger folders go through the GUI upload, up to 256 MiB) on the server: it is unpacked into a new folder below the server's project root ([Dateien] ProjektRoot) and set as the project's folder (projekt.Handbuch), so project_files and import_bom work on it. name: folder name (default: from the project name); an existing folder of that name is refused (update existing folders over WebDAV). A project that already has a folder stored is refused unless replace_link=true (only the link changes, the old folder stays); a folder another project links is refused. Frozen projects are refused. Hidden entries (.git, __MACOSX), links and settings files are skipped; a single top-level folder in the ZIP is stripped. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "zip_base64": {"type": "string", "description": "the ZIP file, base64 (optionally as data: URL)"}, "name": {"type": "string"}, "replace_link": {"type": "boolean", "default": false}}), &["project_id", "zip_base64"]), read_only: false, destructive: false },
         Tool { name: "init_project_repo", description: "Create a git repository in the project folder (KiCad .gitignore, all files in a first commit). Refused when the folder already is or lies in a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
@@ -1826,6 +1827,26 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 domain::folderlocks::check_project(db, &st.files, id, None).await?;
             }
             serde_json::to_value(domain::revisions::release(db, &actor, id, &r, dir).await?)?
+        }
+        "update_project_revision" => {
+            let id = need_i(a, "project_id")?;
+            let vid = need_i(a, "version_id")?;
+            let text = |k: &str| -> Result<Option<String>> {
+                match a.get(k) {
+                    None | Some(J::Null) => Ok(None),
+                    Some(J::String(s)) => Ok(Some(s.clone())),
+                    Some(_) => Err(domain::invalid(format!("{k}: Text erwartet"))),
+                }
+            };
+            let status = match a.get("status") {
+                None | Some(J::Null) => None,
+                Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("status: ganze Zahl 0–5 erwartet"))?),
+            };
+            let m = domain::revisions::MetaChange { bezeichnung: text("name")?, beschreibung: text("description")?, status, bearbeiter: text("editor")? };
+            let row = domain::revisions::update_meta(db, &actor, id, vid, &m).await?;
+            // saved: the answer is built from the row; without folder no tag state
+            let dir = crate::api::project_folder(st, id).await.ok().flatten();
+            domain::revisions::describe(row, dir.as_deref()).await
         }
         "start_new_revision" => {
             let id = need_i(a, "project_id")?;
@@ -3664,6 +3685,51 @@ mod tests {
         let r = handle(&st, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await.unwrap();
         let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
         assert!(names.contains(&"list_addresses") && !names.contains(&"create_address") && !names.contains(&"update_address"));
+    }
+
+    /// update_project_revision: metadata of a released version of a frozen
+    /// project, answered like project_revisions; checks and read-only AI.
+    #[tokio::test]
+    async fn update_project_revision_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let (_, r) = call(&st, "create_project", json!({"name": "Mini"})).await;
+        let id = r["projekt"]["id"].as_i64().unwrap();
+        let (_, r) = call(&st, "create_project", json!({"name": "Andere"})).await;
+        let other = r["projekt"]["id"].as_i64().unwrap();
+        let (err, r) = call(&st, "release_project_revision", json!({"project_id": id, "version": "1.0", "revision": "A", "without_tag": true})).await;
+        assert!(!err, "{r}");
+        let vid = r["version_id"].as_i64().unwrap();
+        let (err, r) = call(&st, "update_project_revision", json!({"project_id": id, "version_id": vid, "name": "Serie 1", "status": 3, "editor": "Anna"})).await;
+        assert!(!err, "{r}");
+        assert_eq!(r["row"]["bezeichnung"], "Serie 1", "{r}");
+        assert_eq!(r["row"]["status"], 3);
+        assert_eq!(r["row"]["bearbeiter"], "Anna");
+        assert_eq!((r["row"]["version"].as_str(), r["row"]["revision"].as_str()), (Some("1.0"), Some("A")));
+        assert_eq!(r["label"], "1.0 Rev. A");
+        // no folder: no tag state, but the change is reported as saved
+        assert!(r["tag"].as_str() == Some("v1.0-A") && r["commit"].is_null() && r.get("tag_present").is_none(), "{r}");
+        // still frozen
+        let (_, ov) = call(&st, "project_revisions", json!({"project_id": id})).await;
+        assert_eq!(ov["frozen"]["version_id"].as_i64(), Some(vid), "{ov}");
+        // journaled under the AI user
+        let a = misc::audit(&db, Some("projektversion"), Some(vid), 10).await.unwrap();
+        assert!(a.iter().any(|r| r.text("username").as_deref() == Some("KI-Test")), "{a:?}");
+        // refused: wrong project, invalid status, wrong type, nothing to change
+        let (err, r) = call(&st, "update_project_revision", json!({"project_id": other, "version_id": vid, "name": "X"})).await;
+        assert!(err && r.to_string().contains("gehört nicht zu Projekt"), "{r}");
+        let (err, r) = call(&st, "update_project_revision", json!({"project_id": id, "version_id": vid, "status": 7})).await;
+        assert!(err && r.to_string().contains("erlaubt"), "{r}");
+        let (err, r) = call(&st, "update_project_revision", json!({"project_id": id, "version_id": vid, "status": "2"})).await;
+        assert!(err && r.to_string().contains("ganze Zahl"), "{r}");
+        let (err, _) = call(&st, "update_project_revision", json!({"project_id": id, "version_id": vid})).await;
+        assert!(err);
+        // read-only AI
+        let mut ro = (*st).clone();
+        ro.ai_readonly = true;
+        let (err, r) = call(&Arc::new(ro), "update_project_revision", json!({"project_id": id, "version_id": vid, "name": "Y"})).await;
+        assert!(err && r.to_string().contains("schreibgeschützt"), "{r}");
     }
 
     /// The wiki page of a knowledge entry: Markdown, HTML and resolved links, also read-only.
