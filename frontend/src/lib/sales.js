@@ -71,3 +71,24 @@ export function localToday(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }
+
+/**
+ * Error key of one e-mail address as typed (null: looks valid). A rough check
+ * for the form; the server checks the syntax exactly.
+ */
+export function emailError(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return 'adr_email.empty';
+  return /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(s) ? null : 'adr_email.bad';
+}
+
+/** Recipients typed as a list ("a@x.de, b@y.de; c@z.de"): the addresses, trimmed. */
+export function emailList(v) {
+  return String(v ?? '').split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+}
+
+/** A list of recipients is usable: at least one, each looks valid. */
+export function recipientsOk(v) {
+  const l = emailList(v);
+  return l.length > 0 && l.every((e) => !emailError(e.replace(/^.*<([^>]*)>\s*$/, '$1')));
+}

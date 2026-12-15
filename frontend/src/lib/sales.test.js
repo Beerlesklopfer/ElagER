@@ -4,7 +4,7 @@
 // node --test: number input of the invoice editor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decInput, decShow, lineNet, localToday } from './sales.js';
+import { decInput, decShow, lineNet, localToday, emailError, emailList, recipientsOk } from './sales.js';
 
 test('German and English decimals become plain decimal strings', () => {
   assert.equal(decInput('12,50'), '12.50');
@@ -41,4 +41,17 @@ test('line net rounds half away from zero, exactly', () => {
 
 test('local today is the local calendar day', () => {
   assert.equal(localToday(new Date(2026, 11, 16, 0, 30)), '2026-12-16');
+});
+
+test('e-mail addresses of the send dialog and the address list', () => {
+  assert.equal(emailError('kunde@example.com'), null);
+  assert.equal(emailError(' kunde@example.com '), null);
+  assert.equal(emailError(''), 'adr_email.empty');
+  assert.equal(emailError('kein at'), 'adr_email.bad');
+  assert.equal(emailError('a@b'), 'adr_email.bad');
+  assert.equal(emailError('a@example.com, b@example.com'), 'adr_email.bad');
+  assert.deepEqual(emailList('a@example.com; b@example.com, '), ['a@example.com', 'b@example.com']);
+  assert.ok(recipientsOk('a@example.com, Frau X <b@example.com>'));
+  assert.ok(!recipientsOk(''));
+  assert.ok(!recipientsOk('a@example.com, kaputt'));
 });

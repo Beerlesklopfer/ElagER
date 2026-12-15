@@ -4,6 +4,7 @@
 //! Fachlogik von ElageR. GUI (REST) und KI-Schnittstelle (MCP) rufen
 //! ausschließlich diese Funktionen auf – es gibt nur eine Wahrheit.
 
+pub mod address_emails;
 pub mod bommatch;
 pub mod boxoffers;
 pub mod boxlabel;
@@ -29,6 +30,7 @@ pub mod sales;
 pub mod sales_company;
 pub mod einvoice;
 pub mod invoice;
+pub mod invoice_mail;
 pub mod invoicepdf;
 pub mod projects;
 pub mod projecttrash;

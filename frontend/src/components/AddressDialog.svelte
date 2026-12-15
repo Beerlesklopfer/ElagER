@@ -5,6 +5,8 @@
   // Only changed fields are sent; logins and EleLa's bank columns are neither loaded
   // nor sent. Bank accounts are ElageR's own list (elager_bankkonto, extension v24),
   // shown only with the right einstellungen (or without login, locally).
+  // E-mail addresses per purpose (invoices, reminders, orders …) are ElageR's own
+  // list too (elager_adr_email, extension v25).
   import { untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -13,10 +15,12 @@
   import { loadLookups } from '../lib/lookups.svelte.js';
   import FormDialog from './FormDialog.svelte';
   import BankAccounts from './BankAccounts.svelte';
+  import AddressEmails from './AddressEmails.svelte';
   import { app } from '../lib/app.svelte.js';
   import { can, loggedIn } from '../lib/auth.svelte.js';
   import { vatIdError } from '../lib/company.js';
   const banksOk = $derived(!!id && app.info?.elager_ddl_version >= 24 && (!loggedIn() || can('einstellungen')));
+  const emailsOk = $derived(!!id && app.info?.elager_ddl_version >= 25);
 
   // lockRoles: the preset roles cannot be unticked (new address from a supplier /
   // manufacturer / customer picker must stay selectable there).
@@ -130,9 +134,9 @@
   {error}
   onsave={save}
   ondelete={id ? del : null}
-  extra={banksOk ? banks : null}
-  width={banksOk ? 760 : 560}
+  extra={banksOk || emailsOk ? extras : null}
+  width={banksOk || emailsOk ? 760 : 560}
   oninput={checkVat}
 />
 
-{#snippet banks()}<BankAccounts adr={id} />{/snippet}
+{#snippet extras()}{#if emailsOk}<AddressEmails adr={id} />{/if}{#if banksOk}<BankAccounts adr={id} />{/if}{/snippet}

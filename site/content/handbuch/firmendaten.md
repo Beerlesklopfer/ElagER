@@ -20,6 +20,10 @@ Die Firmendaten sind nach **„Gültig ab“** versioniert. Eine Rechnung nimmt 
 
 Mit dem Haken **Kleinunternehmer** weisen Rechnungen keine Umsatzsteuer aus und tragen den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ Wer zur Regelbesteuerung wechselt, speichert eine neue Version ohne den Haken, gültig ab dem Tag des Wechsels; ältere Rechnungen behalten die alte Version.
 
+## E-Mail-Vorlagen
+
+Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Platzhalter: `{nummer}`, `{art}` (Rechnung bzw. Stornorechnung), `{datum}`, `{faellig}`, `{betrag}`, `{kunde}`, `{kundennummer}`, `{projekt}`, `{firma}`, `{bezug}` (die stornierte Rechnung). Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
+
 ## Logo
 
 PNG, JPG oder SVG bis 2 MB. Es gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElageR ab.
@@ -29,6 +33,10 @@ PNG, JPG oder SVG bis 2 MB. Es gehört zu einer Version; eine neue Version über
 Eigene Konten stehen in einer Liste, unabhängig von den Versionen: Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Reihenfolge, optional gültig ab/bis. **Auf Rechnung** legt fest, welche Konten auf Rechnungen stehen; das **Standardkonto** kommt zuerst. Konten werden nicht gelöscht, sondern deaktiviert.
 
 Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`); wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. Je Inhaber gibt es höchstens ein Standardkonto. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
+
+## E-Mail-Adressen einer Adresse
+
+Im Adress-Dialog führt die Liste **E-Mail-Adressen** beliebig viele Adressen je Zweck: Rechnungen, Mahnungen, Bestellungen, Angebote, Lieferscheine, Allgemein, jeweils mit Bemerkung (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Rechnungen gehen an „Rechnungen“, sonst „Allgemein“, sonst an die E-Mail der Adresse; Zahlungserinnerungen an „Mahnungen“, sonst „Rechnungen“, sonst „Allgemein“. ElageR führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
 
 ## Kontenzuordnung (SKR03/SKR04)
 

@@ -64,6 +64,9 @@
 //!   mit Sperr-Triggern für ausgestellte Belege (siehe `db::ddl_sales`)
 //! * `elager_konto_zuordnung` – (ab v24) Konten je Kontenrahmen (SKR03/SKR04) und
 //!   Buchungsfall; dazu `elager_firma.Kontenrahmen`
+//! * `elager_adr_email`, `elager_rechnung_versand` – (ab v25) E-Mail-Adressen einer
+//!   EleLa-Adresse je Zweck (Rechnung, Mahnung, Bestellung …) und das Versandprotokoll von Rechnungen;
+//!   dazu die Mail-Vorlagen in `elager_firma`
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -82,7 +85,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`. Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -93,7 +96,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 24;
+pub const DDL_VERSION: i64 = 25;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -177,7 +180,7 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     v.extend(super::ddl_sales::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste and
-    // the sales tables (elager_firma … elager_lieferscheinpos, v23; elager_konto_zuordnung, v24) hold user data and stay,
+    // the sales tables (elager_firma … elager_lieferscheinpos, v23; elager_konto_zuordnung, v24; elager_adr_email, elager_rechnung_versand, v25) hold user data and stay,
     // also with purge.
     if purge {
         v.push("DROP TABLE IF EXISTS elager_audit".into());
@@ -228,7 +231,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_firmware_release`; v18 → v19: `elager_release_file`; v19 → v20:
 /// `elager_cli_sitzung`; v20 → v21: `elager_projekt_papierkorb`; v21 → v22: `elager_lagerplatz`,
 /// `elager_reservekiste`; v22 → v23: the sales tables of `ddl_sales`; v23 → v24:
-/// `elager_firma.Kontenrahmen`, `elager_konto_zuordnung`). Does nothing in read-only mode or without
+/// `elager_firma.Kontenrahmen`, `elager_konto_zuordnung`; v24 → v25: `elager_adr_email`,
+/// `elager_rechnung_versand`, mail templates of `elager_firma`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.

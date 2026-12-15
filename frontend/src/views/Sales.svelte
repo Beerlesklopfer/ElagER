@@ -2,16 +2,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Sales: invoices (draft → issue → paid / cancellation). Issuing and cancelling
-  // always ask first; the server refuses them without confirm: true.
+  // always ask first; the server refuses them without confirm: true. Issued
+  // invoices (and payment reminders for overdue ones) are sent by e-mail from
+  // the server (SMTP, [Mail] of elager.ini) after the same kind of check.
   import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import SearchSelect from '../components/SearchSelect.svelte';
   import { askDelete, leaveGuard } from '../lib/confirm.svelte.js';
-  import { euro, date, qty } from '../lib/format.js';
+  import { euro, date, dateTime, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
-  import { decInput, decShow, lineNet as netOf, localToday, UNITS } from '../lib/sales.js';
+  import { decInput, decShow, lineNet as netOf, localToday, recipientsOk, UNITS } from '../lib/sales.js';
   import Modal from '../components/Modal.svelte';
   import { app } from '../lib/app.svelte.js';
 
@@ -220,6 +222,44 @@
     } catch (e) { fail(e); }
   }
 
+  // ---- e-mail: invoice or payment reminder ----
+  const mailReady = $derived(!!app.info?.mail?.configured);
+  let mailOpen = $state(false);
+  let mail = $state(null);
+  let mailChecked = $state(false);
+  let mailBcc = $state(true);
+  let sending = $state(false);
+  async function openMail(art) {
+    if (!mailReady) { fail(new Error(t('sales.mail_not_set'))); return; }
+    try {
+      mail = await api.get(`/sales/invoices/${inv.id}/mail${qs({ art })}`);
+      mailBcc = !!mail.bcc;
+      mailChecked = false;
+      mailOpen = true;
+    } catch (e) { fail(e); }
+  }
+  async function sendMail(e) {
+    e?.preventDefault();
+    if (!mailChecked || sending || !recipientsOk(mail.an)) return;
+    sending = true;
+    try {
+      const r = await api.post(`/sales/invoices/${inv.id}/send`, {
+        art: mail.art, an: mail.an, bcc: mailBcc, betreff: mail.betreff, text: mail.text,
+        confirm: true, erneut: !!mail.schon_versendet,
+      });
+      mailOpen = false;
+      toast(t(mail.art === 'Erinnerung' ? 'sales.reminder_sent' : 'sales.mail_sent', { to: r.an }));
+      await open(inv.id);
+      load();
+    } catch (err) {
+      fail(err);
+      // a failed attempt is logged: show it
+      open(inv.id);
+    } finally { sending = false; }
+  }
+  // the last successful send of the kind in the dialog (sending again asks first)
+  const prevSent = $derived(mail?.versand?.find((v) => v.ok && v.art === mail.art) ?? null);
+
   let payOpen = $state(false);
   let payDate = $state('');
   let payAmount = $state('');
@@ -271,7 +311,7 @@
                 <td class="mono">{date(r.datum)}</td>
                 <td class="cust">{r.kunde_name}</td>
                 <td class="num mono">{r.betrag != null ? euro(r.betrag) : ''}{#if r.status === 'Entwurf'}<div class="small muted">{t('sales.net')}</div>{/if}</td>
-                <td><span class="chip {statusClass(r)}">{statusText(r)}</span>{#if r.faellig && r.status === 'ausgestellt'}<div class="small muted">{t('sales.due')} {date(r.faellig)}</div>{/if}</td>
+                <td><span class="chip {statusClass(r)}">{statusText(r)}</span>{#if r.faellig && r.status === 'ausgestellt'}<div class="small muted">{t('sales.due')} {date(r.faellig)}</div>{/if}{#if r.versand_anzahl}<div class="small muted" title={t('sales.mail_count', { n: r.versand_anzahl })}>✉ {t('sales.sent_on', { date: dateTime(r.versendet_am) })}</div>{/if}</td>
               </tr>
             {/each}
           </tbody>
@@ -427,7 +467,32 @@
               <button class="btn" onclick={openPay}>{inv.status === 'bezahlt' ? t('sales.edit_payment') : t('sales.mark_paid')}</button>
               <button class="btn danger" onclick={cancel}>{t('sales.cancel')}</button>
             {/if}
+            {#if inv.status !== 'storniert'}
+              <button class="btn" onclick={() => openMail('Rechnung')} disabled={!mailReady} title={mailReady ? '' : t('sales.mail_not_set')}>{t('sales.send_mail')}</button>
+            {/if}
+            {#if inv.erinnerung_moeglich}
+              <button class="btn" onclick={() => openMail('Erinnerung')} disabled={!mailReady} title={mailReady ? '' : t('sales.mail_not_set')}>{t('sales.send_reminder')}</button>
+            {/if}
           </div>
+          {#if !mailReady && inv.status !== 'storniert'}<p class="small muted">{t('sales.mail_not_set')}</p>{/if}
+          {#if inv.versand?.length}
+            <details class="sendlog" open={inv.versand.length <= 3}>
+              <summary>{t('sales.mail_log')} ({inv.versand.length})</summary>
+              <table class="data">
+                <thead><tr><th>{t('sales.mail_time')}</th><th>{t('sales.mail_kind')}</th><th>{t('sales.mail_to')}</th><th>{t('common.status')}</th></tr></thead>
+                <tbody>
+                  {#each inv.versand as v (v.id)}
+                    <tr>
+                      <td class="mono">{dateTime(v.zeit)}</td>
+                      <td>{v.art === 'Erinnerung' ? t('sales.reminder') : t('sales.invoice')}</td>
+                      <td>{v.an}{#if v.bcc}<div class="small muted">BCC {v.bcc}</div>{/if}</td>
+                      <td>{#if v.ok}<span class="chip ok">{t('sales.mail_ok')}</span>{:else}<span class="chip bad">{t('sales.mail_failed')}</span><div class="small">{v.fehler}</div>{/if}<div class="small muted">{v.benutzer ?? ''}</div></td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </details>
+          {/if}
           {#if inv.sha256}<p class="small muted mono">SHA-256 {inv.sha256}</p>{/if}
         {/if}
       </section>
@@ -478,6 +543,30 @@
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (issueOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary danger" type="submit" form={`issue-${uid}`} disabled={!issueChecked || issuing}>{issueMode === 'cancel' ? t('sales.cancel') : t('sales.issue')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={mailOpen} title={mail?.art === 'Erinnerung' ? t('sales.send_reminder') : t('sales.send_mail')} width={620}>
+  {#if inv && mail}
+    <form id={`mail-${uid}`} class="form" onsubmit={sendMail}>
+      {#if mail.schon_versendet && prevSent}
+        <div class="note warn">{t('sales.already_sent', { date: dateTime(prevSent.zeit), to: prevSent.an })}</div>
+      {/if}
+      <label class="field">{t('sales.mail_to')}
+        <input type="text" bind:value={mail.an} required maxlength="500" class:bad={!recipientsOk(mail.an)} />
+        <span class="small muted">{mail.an_quelle ? t(`sales.mail_src.${mail.an_quelle}`) : t('sales.mail_no_address')}</span>
+      </label>
+      <label class="check"><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t('sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
+      <label class="field">{t('sales.mail_subject')}<input type="text" bind:value={mail.betreff} required maxlength="255" /></label>
+      <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000"></textarea></label>
+      <p class="small">📎 <span class="mono">{mail.anhang}</span> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>
+      <p class="small muted">{t('sales.mail_from', { sender: mail.mail?.absender ?? '' })}</p>
+      <label class="check"><input type="checkbox" bind:checked={mailChecked} /> {t('sales.mail_checked')}</label>
+    </form>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (mailOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`mail-${uid}`} disabled={!mailChecked || sending || !mail || !recipientsOk(mail.an)}>{sending ? t('sales.mail_sending') : mail?.schon_versendet ? t('sales.mail_send_again') : t('sales.mail_send')}</button>
   {/snippet}
 </Modal>
 
@@ -533,4 +622,8 @@
   .note.warn { border-color: var(--amber); background: var(--amber-tint); }
   .note ul { margin: 4px 0 0; padding-left: 1.2em; }
   .form { display: grid; gap: var(--s3); }
+  .form textarea { width: 100%; resize: vertical; font-family: inherit; }
+  .form input.bad { border-color: var(--danger, #b00020); }
+  .sendlog { margin-top: var(--s3); }
+  .sendlog summary { cursor: pointer; font-weight: 600; }
 </style>

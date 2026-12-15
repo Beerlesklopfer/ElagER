@@ -438,6 +438,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // own company data (Einstellungen → Betrieb)
         ["company", ..] => Some(Einstellungen),
         ["addresses", _, "bank-accounts"] => Some(Einstellungen),
+        // e-mail addresses per purpose: master data of the address, like adr itself
+        ["addresses", _, "emails"] => Some(Teile),
         ["admin", "reload"] => Some(Einstellungen),
         ["sales", ..] => Some(Einstellungen),
         // users and roles
@@ -558,6 +560,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
+        .route("/sales/invoices/{id}/mail", get(invoice_mail_prepare))
+        .route("/sales/invoices/{id}/send", post(invoice_send))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -678,6 +682,7 @@ pub fn router(state: Shared) -> Router {
         .route("/company/accounts/{id}", axum::routing::delete(company_account_delete))
         .route("/company/bank-accounts", get(company_banks).post(company_bank_save))
         .route("/addresses/{id}/bank-accounts", get(address_banks).post(address_bank_save))
+        .route("/addresses/{id}/emails", get(address_emails).put(address_emails_save))
         .route("/company/{id}", get(company_one).delete(company_delete))
         .route(
             "/company/{id}/logo",
@@ -686,6 +691,7 @@ pub fn router(state: Shared) -> Router {
         .route("/settings", get(settings_get))
         .route("/settings/{file}", put(settings_put))
         .route("/settings/test-db", post(settings_test_db))
+        .route("/settings/mail/test", post(settings_test_mail))
         .route("/fs", get(fs_list))
         .route("/me/password", post(me_password))
         .route("/users", get(users_list).post(users_create))
@@ -925,6 +931,8 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "manuals_enabled": st.files.handbuch.is_some(),
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
+        // e-mail (SMTP, [Mail] of elager.ini): set up, and the sender; never user or password
+        "mail": crate::settings::ElagerIni::load(st.elager_ini.clone()).map(|i| crate::mail::status(&i)).map(|m| json!({"configured": m.configured, "absender": m.absender})).unwrap_or_else(|_| json!({"configured": false, "absender": null})),
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1317,6 +1325,59 @@ async fn invoice_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Resul
         headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
     }
     Ok((headers, bytes).into_response())
+}
+
+/// The mail status of the server (`[Mail]` of elager.ini; never the password).
+pub(crate) fn mail_status(st: &AppState) -> crate::mail::Status {
+    match crate::settings::ElagerIni::load(st.elager_ini.clone()) {
+        Ok(i) => crate::mail::status(&i),
+        Err(e) => crate::mail::Status { configured: false, absender: None, fehler: Some(e.to_string()) },
+    }
+}
+
+/// The mail settings for sending (a German error when not set up).
+pub(crate) fn mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
+    crate::mail::require(&crate::settings::ElagerIni::load(st.elager_ini.clone())?)
+}
+
+#[derive(Deserialize)]
+struct MailQ {
+    art: Option<String>,
+}
+
+/// The send dialog prefilled (recipient, BCC, subject, text, log).
+async fn invoice_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<MailQ>) -> R<domain::invoice_mail::Prepared> {
+    let kind = domain::invoice_mail::Kind::parse(q.art.as_deref().unwrap_or(""))?;
+    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st), id, kind).await?))
+}
+
+/// Sends an issued invoice or its payment reminder (only with `confirm: true`).
+async fn invoice_send(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice_mail::SendRequest>) -> R<domain::invoice_mail::Sent> {
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st), &a, id, &b).await?))
+}
+
+/// SMTP connection test: connect, TLS, login, no mail (Einstellungen).
+async fn settings_test_mail(State(st): State<Shared>, access: Access) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    let cfg = mail_config(&st).map_err(|e| DomainError::Invalid(e.to_string()))?;
+    Ok(Json(match crate::mail::test(&cfg).await {
+        Ok(m) => json!({"ok": true, "meldung": m}),
+        Err(e) => json!({"ok": false, "meldung": e.to_string()}),
+    }))
+}
+
+async fn address_emails(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(json!({
+        "verfuegbar": domain::address_emails::available(&*st.db.schema().await),
+        "zwecke": domain::address_emails::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "emails": domain::address_emails::list(&st.db, id).await?,
+    })))
+}
+
+/// Replaces the e-mail addresses of an address (body: the full list).
+async fn address_emails_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<Vec<domain::address_emails::AdrEmailInput>>) -> R<J> {
+    Ok(Json(json!({"emails": domain::address_emails::replace(&st.db, &a, id, &b).await?})))
 }
 
 async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -2093,6 +2154,10 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
         "kleinunternehmer_hinweis": sc::KLEINUNTERNEHMER_HINWEIS,
         "logo_max": sc::LOGO_MAX,
         "festschreibung": sc::period_lock(&st.db).await?,
+        // e-mail templates: stored (v25), their defaults and placeholders; mail status (no secrets)
+        "mail_vorlagen": sc::has_mail_templates(&*st.db.schema().await),
+        "mail_standard": domain::invoice_mail::defaults(),
+        "mail": mail_status(&st),
     })))
 }
 
@@ -4096,6 +4161,48 @@ mod login_tests {
             ui: Default::default(),
             auth: Arc::new(crate::auth::Auth::new(true, false)),
         })
+    }
+
+    /// The SMTP password of elager.ini never shows up in any answer (info,
+    /// company, settings, connection test, address e-mails); writing the
+    /// addresses needs the right `teile`, the test `einstellungen`.
+    #[tokio::test]
+    async fn mail_password_never_in_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail, Kunde) VALUES (5, 'Kunde', 'k@example.com', 1)").await.unwrap();
+        let ini = dir.path().join("elager.ini");
+        // port 9 (discard) on loopback: refused at once, nothing leaves the machine
+        std::fs::write(&ini, "[Mail]\nServer=127.0.0.1\nPort=9\nSicherheit=tls\nBenutzer=werkstatt-login\nPasswort=Sehr-Geheim-42\nAbsender=rechnung@example.org\n").unwrap();
+        let st = state(db, true, Some("tok"));
+        let st = Arc::new(AppState { elager_ini: ini, ..Arc::try_unwrap(st).ok().unwrap() });
+        let addr = serve(st).await;
+        let auth = [("Authorization", "Bearer tok")];
+        let mut seen = String::new();
+        for (m, p, body) in [
+            ("GET", "/api/info", ""),
+            ("GET", "/api/company", ""),
+            ("GET", "/api/settings", ""),
+            ("POST", "/api/settings/mail/test", "{}"),
+            ("PUT", "/api/addresses/5/emails", r#"[{"zweck": "rechnung", "email": "buchhaltung@example.com", "bemerkung": "Frau X"}]"#),
+            ("GET", "/api/addresses/5/emails", ""),
+        ] {
+            let r = http(addr, m, p, &auth, body).await;
+            assert_eq!(r.status, 200, "{m} {p}: {}", r.body);
+            seen.push_str(&r.body);
+        }
+        assert!(!seen.contains("Sehr-Geheim-42"), "{seen}");
+        let info = http(addr, "GET", "/api/info", &auth, "").await.json();
+        assert_eq!(info["mail"], json!({"configured": true, "absender": "rechnung@example.org"}));
+        assert!(!info.to_string().contains("werkstatt-login"));
+        let e = http(addr, "GET", "/api/addresses/5/emails", &auth, "").await.json();
+        assert_eq!(e["emails"][0]["email"], "buchhaltung@example.com");
+        let t = http(addr, "POST", "/api/settings/mail/test", &auth, "{}").await.json();
+        assert_eq!(t["ok"], false, "{t}");
+        assert_eq!(route_right(&axum::http::Method::PUT, "/addresses/5/emails"), Some(crate::auth::Right::Teile));
+        assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
     }
 
     async fn serve(st: Shared) -> std::net::SocketAddr {

@@ -27,6 +27,7 @@ mod kicadapp;
 mod kicadprog;
 mod library;
 mod linkhelper;
+mod mail;
 mod mcp;
 mod projectgit;
 mod projectwiki;

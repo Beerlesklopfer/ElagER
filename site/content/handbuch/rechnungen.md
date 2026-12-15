@@ -53,10 +53,35 @@ Das PDF öffnet **PDF anzeigen**; ElageR prüft dabei die SHA-256 und meldet, we
 
 **Stornieren** stellt eine **Stornorechnung** aus: eigene Nummer aus dem Nummernkreis der Gutschriften (`GS<Jahr>-<lfd. Nr.>`), alle Positionen des Originals mit negativer Menge, Verweis auf die Originalrechnung und ihr Datum, gleiche Steuerbehandlung. Das Original wird „storniert“. Der Beleg heißt bewusst nicht „Gutschrift“: das wäre nach § 14 Abs. 2 UStG eine Abrechnung durch den Leistungsempfänger. Eine Korrektur ist Storno plus neue Rechnung.
 
+## Per E-Mail senden
+
+Eine ausgestellte Rechnung (auch eine Stornorechnung) verschickt **Per E-Mail senden** direkt vom Server. Angehängt ist immer das gespeicherte PDF/A-3 (`<Nummer>.pdf`, die E-Rechnung steckt darin); ElageR prüft vorher die SHA-256. Entwürfe lassen sich nicht senden, stornierte Rechnungen nicht mehr (dann die Stornorechnung).
+
+Der Dialog füllt alles vor und lässt es ändern: **An** (die E-Mail-Adressen der Adresse mit Zweck „Rechnungen“, sonst „Allgemein“, sonst die E-Mail der Adresse; mehrere mit Komma), **BCC an mich** (die E-Mail unter Einstellungen → Betrieb, steht nicht im Kopf der Mail), **Betreff** und **Text** aus den Vorlagen unter Einstellungen → Betrieb. Gesendet wird erst nach dem Haken „Empfänger und Text geprüft“. Jeder Versuch steht im **Versandprotokoll** der Rechnung (auch Fehler mit Meldung); die Liste zeigt „versendet am …“. Wurde dieselbe Art schon versendet, fragt ElageR vor dem erneuten Senden.
+
+**Zahlungserinnerung senden** gibt es für ausgestellte, unbezahlte Rechnungen, deren Fälligkeit verstrichen ist (nicht für Storno- und Gutschriften): dieselbe Mail mit der Vorlage für Erinnerungen und dem Rechnungs-PDF, Empfänger zuerst mit Zweck „Mahnungen“. Keine Gebühren, keine Mahnstufen.
+
+Eingerichtet wird der Versand nur in der `elager.ini` des Servers, Abschnitt `[Mail]`:
+
+```ini
+[Mail]
+Server=smtp.example.org
+; starttls (Port 587, Vorgabe), tls (465) oder none (25, ohne Anmeldung)
+Sicherheit=starttls
+Port=587
+Benutzer=rechnung@example.org
+; oder PasswortDatei=/etc/elager/mail.pass (root:elager, 0640)
+Passwort=…
+Absender=Musterwerkstatt <rechnung@example.org>
+Antwort_An=buero@example.org
+```
+
+Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von GUI, API oder KI; die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender. **Verbindung testen** unter Einstellungen → Betrieb meldet sich am Server an, ohne eine Mail zu senden.
+
 ## Eigene Vorlage
 
 Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Eine Kopie unter `<Rechnungsordner>/vorlage/rechnung.typ` ersetzt es, ohne ElageR neu zu bauen. Die Vorlage bekommt alle Angaben als `data` (Beträge schon deutsch formatiert); die E-Rechnung hängt ElageR selbst an. Die Pflichtangaben nach § 14 Abs. 4 UStG müssen auf der Rechnung bleiben.
 
 ## KI und API
 
-Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid`, `cancel_invoice` und `invoice_pdf`. Ausstellen und Stornieren verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`. Lesen und Schreiben brauchen das Recht `einstellungen`.
+Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid`, `cancel_invoice`, `invoice_pdf`, `invoice_send_log` (Versandprotokoll und vorbereitete Mail) und `send_invoice_email`. Ausstellen, Stornieren und Senden verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`. Lesen und Schreiben brauchen das Recht `einstellungen`.
