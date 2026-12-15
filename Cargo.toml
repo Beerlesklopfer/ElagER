@@ -5,7 +5,7 @@
 name = "elager"
 version = "0.3.0"
 edition = "2021"
-description = "ElageR – moderne, plattformunabhängige Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)"
+description = "ElageR – moderne, plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)"
 license = "AGPL-3.0-only"
 
 [dependencies]

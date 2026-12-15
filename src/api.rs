@@ -383,6 +383,10 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         return Some(match seg.as_slice() {
             ["settings"] => Some(Einstellungen),
             ["admin", ..] => Some(Einstellungen),
+            // bank details of customers are sensitive
+            ["addresses", _, "bank-accounts"] => Some(Einstellungen),
+            // stored VAT ids and IBANs of all addresses (customers masked)
+            ["validate", "report"] => Some(Einstellungen),
             ["printers", "discover"] => Some(Benutzer),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
@@ -429,6 +433,9 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["printers", "status"] => Some(Einstellungen),
         ["ai", "test"] | ["ai", "models"] | ["ai", "vision-test"] => Some(Benutzer),
         ["settings", ..] => Some(Einstellungen),
+        // own company data (Einstellungen → Betrieb)
+        ["company", ..] => Some(Einstellungen),
+        ["addresses", _, "bank-accounts"] => Some(Einstellungen),
         ["admin", "reload"] => Some(Einstellungen),
         // users and roles
         ["users", ..] | ["roles", ..] => Some(Benutzer),
@@ -651,6 +658,21 @@ pub fn router(state: Shared) -> Router {
         .route("/admin/status", get(crate::cliapi::admin_status))
         .route("/admin/reload", post(crate::cliapi::admin_reload))
         .route("/folder-locks", get(folder_locks))
+        .route("/company", get(company_get).post(company_save))
+        .route("/company/versions", get(company_versions))
+        .route("/company/period-lock", post(company_period_lock))
+        .route("/validate", get(validate_numbers))
+        .route("/validate/report", get(validate_report))
+        .route("/company/accounts", get(company_accounts).post(company_account_set))
+        .route("/company/accounts/import", post(company_accounts_import).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route("/company/accounts/{id}", axum::routing::delete(company_account_delete))
+        .route("/company/bank-accounts", get(company_banks).post(company_bank_save))
+        .route("/addresses/{id}/bank-accounts", get(address_banks).post(address_bank_save))
+        .route("/company/{id}", get(company_one).delete(company_delete))
+        .route(
+            "/company/{id}/logo",
+            get(company_logo).post(company_logo_set).delete(company_logo_delete).layer(axum::extract::DefaultBodyLimit::max(domain::sales_company::LOGO_MAX + 64 * 1024)),
+        )
         .route("/settings", get(settings_get))
         .route("/settings/{file}", put(settings_put))
         .route("/settings/test-db", post(settings_test_db))
@@ -1908,13 +1930,217 @@ async fn generic_delete(State(st): State<Shared>, access: Access, User(a): User,
 
 async fn photo(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     match misc::photo(&st.db, id).await? {
-        Some((bytes, mime)) => Ok((
-            [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=300".to_string())],
-            bytes,
-        )
-            .into_response()),
+        Some((bytes, mime)) => Ok(picture_response(bytes, mime)),
         None => Ok(StatusCode::NOT_FOUND.into_response()),
     }
+}
+
+/// A stored picture; an SVG (company logo) opened directly may run nothing and
+/// load nothing (sandbox, no sources).
+fn picture_response(bytes: Vec<u8>, mime: String) -> Response {
+    let mut r = ([(header::CONTENT_TYPE, mime.clone()), (header::CACHE_CONTROL, "private, max-age=300".to_string())], bytes).into_response();
+    if mime == "image/svg+xml" {
+        let h = r.headers_mut();
+        h.insert(header::CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"));
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------
+// Own company (Einstellungen → Betrieb, table elager_firma)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct CompanyQ {
+    /// the version valid on this date (YYYY-MM-DD), default today
+    date: Option<String>,
+}
+
+/// The version valid today (or on `?date=`), all versions, and whether the
+/// table exists.
+async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J> {
+    use domain::sales_company as sc;
+    if !sc::available(&*st.db.schema().await) {
+        return Ok(Json(json!({"available": false, "firma": null, "versionen": []})));
+    }
+    let date = match q.date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => crate::db::value::parse_date(d).ok_or_else(|| DomainError::Invalid(format!("date: „{d}“ ist kein Datum (JJJJ-MM-TT)")))?,
+        None => domain::today(),
+    };
+    Ok(Json(json!({
+        "available": true,
+        "datum": date,
+        "heute": domain::today(),
+        "firma": sc::view_on(&st.db, date).await?,
+        "versionen": sc::versions(&st.db).await?,
+        "kontenrahmen": sc::charts(&st.db).await?,
+        "buchungsfaelle": sc::booking_cases().into_iter().map(|(k, l)| json!({"buchungsfall": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "konten": sc::accounts(&st.db, None).await?,
+        "bankkonten": sc::bank_accounts(&st.db, None, true).await?,
+        "kleinunternehmer_hinweis": sc::KLEINUNTERNEHMER_HINWEIS,
+        "logo_max": sc::LOGO_MAX,
+        "festschreibung": sc::period_lock(&st.db).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ValidateQ {
+    vat_id: Option<String>,
+    iban: Option<String>,
+    bic: Option<String>,
+}
+
+/// Checks typed numbers without saving (form hints): per given key
+/// `{wert, warnung}` or `{fehler}` (`domain::validate`).
+async fn validate_numbers(Query(q): Query<ValidateQ>) -> R<J> {
+    use domain::validate as v;
+    let res = |r: anyhow::Result<v::Checked>| match r {
+        Ok(c) => json!({"wert": c.wert, "warnung": c.warnung}),
+        Err(e) => json!({"fehler": e.to_string()}),
+    };
+    let plain = |r: anyhow::Result<String>| res(r.map(|wert| v::Checked { wert, warnung: None }));
+    let mut out = serde_json::Map::new();
+    if let Some(s) = q.vat_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("vat_id".into(), res(v::vat_id(s)));
+    }
+    if let Some(s) = q.iban.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("iban".into(), plain(v::iban(s)));
+    }
+    if let Some(s) = q.bic.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("bic".into(), plain(v::bic(s)));
+    }
+    Ok(Json(J::Object(out)))
+}
+
+#[derive(Deserialize)]
+struct ReportQ {
+    #[serde(default)]
+    warnings: bool,
+}
+
+/// Stored VAT ids, IBANs and BICs that fail the check (read-only; customer IBANs masked).
+async fn validate_report(State(st): State<Shared>, Query(q): Query<ReportQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::validate::report(&st.db, q.warnings).await?)?))
+}
+
+#[derive(Deserialize)]
+struct PeriodLockB {
+    art: String,
+    #[serde(default)]
+    frist_tage: Option<i64>,
+}
+
+/// Chooses the period-lock mode of the journal, once (`domain::sales_company::set_period_lock`).
+async fn company_period_lock(State(st): State<Shared>, User(a): User, Json(b): Json<PeriodLockB>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::set_period_lock(&st.db, &a, &b.art, b.frist_tage).await?)?))
+}
+
+async fn company_versions(State(st): State<Shared>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::versions(&st.db).await?)?))
+}
+
+async fn company_one(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::get(&st.db, id).await?)?))
+}
+
+/// Saves company data (rules: `domain::sales_company::save`).
+async fn company_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save(&st.db, &a, &b).await?)?))
+}
+
+async fn company_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn company_logo(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    match domain::sales_company::logo(&st.db, id).await? {
+        Some((bytes, mime)) => Ok(picture_response(bytes, mime)),
+        None => Ok(StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+struct LogoQ {
+    file: Option<String>,
+}
+
+/// Upload of the logo: the raw picture (PNG, JPG, SVG) as request body.
+async fn company_logo_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Query(q): Query<LogoQ>, body: axum::body::Bytes) -> R<J> {
+    let f = domain::sales_company::set_logo(&st.db, &a, id, Some((body.to_vec(), q.file))).await?;
+    Ok(Json(json!({"logo_id": f, "firma": domain::sales_company::get(&st.db, id).await?})))
+}
+
+#[derive(Deserialize)]
+struct ChartQ {
+    chart: Option<String>,
+}
+
+async fn company_accounts(State(st): State<Shared>, Query(q): Query<ChartQ>) -> R<J> {
+    use domain::sales_company as sc;
+    Ok(Json(json!({"kontenrahmen": sc::charts(&st.db).await?, "konten": sc::accounts(&st.db, q.chart.as_deref()).await?})))
+}
+
+#[derive(Deserialize)]
+struct AccountB {
+    kontenrahmen: String,
+    buchungsfall: String,
+    konto: Option<String>,
+    bezeichnung: Option<String>,
+}
+
+async fn company_account_set(State(st): State<Shared>, User(a): User, Json(b): Json<AccountB>) -> R<J> {
+    let r = domain::sales_company::set_account(&st.db, &a, &b.kontenrahmen, &b.buchungsfall, b.konto.as_deref(), b.bezeichnung.as_deref()).await?;
+    Ok(Json(serde_json::to_value(r)?))
+}
+
+async fn company_account_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::delete_account(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize)]
+struct ImportB {
+    csv: String,
+    #[serde(default)]
+    overwrite: bool,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Imports an account CSV (a further chart): conflicts are reported, not
+/// overwritten unless `overwrite`.
+async fn company_accounts_import(State(st): State<Shared>, User(a): User, Json(b): Json<ImportB>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::import_accounts(&st.db, &a, &b.csv, b.overwrite, b.dry_run).await?)?))
+}
+
+#[derive(Deserialize)]
+struct BankQ {
+    #[serde(default)]
+    all: bool,
+}
+
+async fn company_banks(State(st): State<Shared>, Query(q): Query<BankQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::bank_accounts(&st.db, None, q.all).await?)?))
+}
+
+async fn company_bank_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save_bank_account(&st.db, &a, None, &b).await?)?))
+}
+
+/// Bank accounts of an address (customer): only with the right `einstellungen`.
+async fn address_banks(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<BankQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::bank_accounts(&st.db, Some(id), q.all).await?)?))
+}
+
+async fn address_bank_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save_bank_account(&st.db, &a, Some(id), &b).await?)?))
+}
+
+async fn company_logo_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::set_logo(&st.db, &a, id, None).await?;
+    Ok(Json(json!({"logo_id": null, "firma": domain::sales_company::get(&st.db, id).await?})))
 }
 
 #[derive(Deserialize)]
@@ -4432,6 +4658,16 @@ mod login_tests {
         }
         assert!(n > 80, "only {n} write routes found");
         assert_eq!(route_right(&Method::POST, "/unbekannt"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::POST, "/company"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::POST, "/company/3/logo"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::DELETE, "/company/3"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/company"), None, "reading needs no right");
+        assert_eq!(route_right(&Method::GET, "/addresses/5/bank-accounts"), Some(crate::auth::Right::Einstellungen), "customer bank details");
+        assert_eq!(route_right(&Method::POST, "/addresses/5/bank-accounts"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/validate/report"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/validate"), None);
+        assert_eq!(route_right(&Method::POST, "/company/period-lock"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::POST, "/company/accounts/import"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::DELETE, "/t/geheim/1"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::GET, "/parts"), None);
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));

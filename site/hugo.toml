@@ -12,7 +12,7 @@ disableKinds = ["taxonomy", "term", "RSS"]
 enableRobotsTXT = true
 
 [params]
-description = "ElageR – Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa, mit Web-Oberfläche und KI-Schnittstelle (MCP). Freie Software unter AGPL-3.0."
+description = "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit Web-Oberfläche und KI-Schnittstelle (MCP). Freie Software unter AGPL-3.0."
 repo = "https://github.com/Beerlesklopfer/ElageR"
 releases = "https://github.com/Beerlesklopfer/ElageR/releases/latest"
 

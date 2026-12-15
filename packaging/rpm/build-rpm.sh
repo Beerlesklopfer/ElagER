@@ -69,6 +69,7 @@ files="$work/files.txt"
     # directories that belong to the package alone
     [[ -d usr/share/doc/$name ]] && echo "%dir /usr/share/doc/$name"
     [[ -d usr/share/doc/$name/examples ]] && echo "%dir /usr/share/doc/$name/examples"
+    [[ -d usr/share/$name/kontenrahmen ]] && echo "%dir /usr/share/$name" && echo "%dir /usr/share/$name/kontenrahmen"
     echo "%dir /usr/share/licenses/$name"
 ) >"$files"
 
@@ -101,7 +102,7 @@ exit 0'
 fi
 exit 0'
 else
-    summary="Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa (Server)"
+    summary="Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (Server)"
     description="ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
 PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
 KI-Schnittstelle (MCP). Dieses Paket ist der Server; Arbeitsplätze

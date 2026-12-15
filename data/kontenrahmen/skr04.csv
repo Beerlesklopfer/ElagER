@@ -1,0 +1,15 @@
+Kontenrahmen;Buchungsfall;Konto;Bezeichnung
+SKR04;erloese_kleinunternehmer;4184;Steuerfreie Erlöse Kleinunternehmer § 19 Abs. 1 UStG
+SKR04;erloese_19;4400;Erlöse 19 % USt
+SKR04;erloese_7;4300;Erlöse 7 % USt
+SKR04;erloese_igl;4125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG
+SKR04;erloese_rc_inland;4337;Erlöse aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet
+SKR04;erloese_rc_eu;4336;Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet
+SKR04;erloese_ausfuhr;4120;Steuerfreie Umsätze § 4 Nr. 1a UStG (Ausfuhr Drittland)
+SKR04;forderungen;1200;Forderungen aus Lieferungen und Leistungen
+SKR04;bank;1800;Bank
+SKR04;kasse;1600;Kasse
+SKR04;skonto_19;4736;Gewährte Skonti 19 % USt
+SKR04;skonto_7;4731;Gewährte Skonti 7 % USt
+SKR04;skonto_kleinunternehmer;4730;Gewährte Skonti
+SKR04;nebenkosten_geldverkehr;6855;Nebenkosten des Geldverkehrs

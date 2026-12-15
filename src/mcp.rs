@@ -77,6 +77,13 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_printer", description: "Set up a label printer (table elager_drucker): connection usb, seriell, netz or cups (an office printer for labels on sheets of paper, address = CUPS queue), address, series QL/PT/A4, model, loaded medium, the label kinds it prints (usage; a kind may stand at several printers: the one with the label's medium set up is taken, else the printer must be chosen), active. Found printers (list_printers discover=true) give connection, address, model and series. The server talks to the address when printing: in the network only locally or with a token. Ask the user before calling.", schema: || obj(printer_props(None), &["name", "connection", "address"]), read_only: false, destructive: false },
         Tool { name: "update_printer", description: "Change fields of a label printer by id; only the given fields change (null clears a field; name, connection and address cannot be cleared). usage replaces the list of label kinds ([] or null: none). Changing connection or address: in the network only locally or with a token. Ask the user before calling.", schema: || obj(printer_props(Some("printer_id")), &["printer_id"]), read_only: false, destructive: false },
         Tool { name: "delete_printer", description: "Delete a label printer by id. Labels saved for it go back to the printer meant for their kind. Ask the user before calling.", schema: || obj(json!({"printer_id": {"type": "integer"}}), &["printer_id"]), read_only: false, destructive: true },
+        Tool { name: "check_numbers", description: "Read-only report of stored numbers that fail their check: VAT ids (USt-IdNr.), IBANs and BICs of addresses, bank accounts and company data. Customer IBANs are masked. warnings=true also lists VAT ids of countries checked by format only.", schema: || obj(json!({"warnings": {"type": "boolean"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "get_company", description: "The own company data (Einstellungen → Betrieb, table elager_firma) as printed on invoices: the version valid today or on date (YYYY-MM-DD), all versions (gueltig_ab, gesperrt = named by an issued invoice, so changes need a new version; fehlt = what an invoice still needs), the own bank accounts (full IBAN, they are printed on invoices), the chart of accounts (kontenrahmen) and its account per booking case (konten), the charts present, and festschreibung (period-lock mode of the journal, chosen once in the GUI; null = not chosen). Amounts are strings (\"65.50\").", schema: || obj(json!({"date": {"type": "string", "description": "YYYY-MM-DD, default today"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "set_company", description: "Change the own company data or start a new version. Fields: name, zusatz, strasse, plz, ort, land (ISO code), telefon, email, web, steuernummer, ustidnr (USt-IdNr., check digits verified), kleinunternehmer (true: § 19 UStG, never VAT on invoices), zahlungsziel_tage, stundensatz, aufschlag (percent), kontenrahmen (a chart of get_company, e.g. SKR03), einleitung (introduction sentence of invoices; empty: the default „Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:“), einleitung_gutschrift (same for cancellations and credit notes), gueltig_ab; omitted fields stay, null clears. id: change that version in place. Without id but with gueltig_ab: the version starting that day, else a NEW version from that day (copying the other fields), e.g. switching to Regelbesteuerung. Neither: the version valid today. A version named by an issued invoice is never changed: then give a new gueltig_ab. Bank accounts: set_bank_account. Ask the user before calling.", schema: || obj(json!({"id": {"type": "integer"}, "gueltig_ab": {"type": "string"}, "name": {"type": "string"}, "zusatz": {"type": ["string", "null"]}, "strasse": {"type": ["string", "null"]}, "plz": {"type": ["string", "null"]}, "ort": {"type": ["string", "null"]}, "land": {"type": "string"}, "telefon": {"type": ["string", "null"]}, "email": {"type": ["string", "null"]}, "web": {"type": ["string", "null"]}, "steuernummer": {"type": ["string", "null"]}, "ustidnr": {"type": ["string", "null"]}, "kleinunternehmer": {"type": "boolean"}, "zahlungsziel_tage": {"type": ["integer", "null"]}, "stundensatz": {"type": ["string", "number", "null"]}, "aufschlag": {"type": ["string", "number", "null"]}, "kontenrahmen": {"type": "string"}, "einleitung": {"type": ["string", "null"]}, "einleitung_gutschrift": {"type": ["string", "null"]}}), &[]), read_only: false, destructive: false },
+        Tool { name: "list_bank_accounts", description: "Bank accounts: without address_id the own company's (full IBAN, auf_rechnung = printed on invoices, standard = default, aktiv); with address_id those of that address (customer), IBAN masked (country code and last four characters) – full customer bank details are never shown here. inactive=true also lists deactivated ones.", schema: || obj(json!({"address_id": {"type": "integer"}, "inactive": {"type": "boolean", "default": false}}), &[]), read_only: true, destructive: false },
+        Tool { name: "set_bank_account", description: "Create (no id) or change (id) a bank account of the OWN company: bezeichnung, bank, kontoinhaber, iban (checksum checked), bic, auf_rechnung (printed on invoices), standard (the default; clears it elsewhere), aktiv (false deactivates; accounts are never deleted), reihenfolge, gueltig_ab, gueltig_bis. Customer bank accounts cannot be changed through MCP. Ask the user before calling.", schema: || obj(json!({"id": {"type": "integer"}, "bezeichnung": {"type": ["string", "null"]}, "bank": {"type": ["string", "null"]}, "kontoinhaber": {"type": ["string", "null"]}, "iban": {"type": "string"}, "bic": {"type": ["string", "null"]}, "auf_rechnung": {"type": "boolean"}, "standard": {"type": "boolean"}, "aktiv": {"type": "boolean"}, "reihenfolge": {"type": ["integer", "null"]}, "gueltig_ab": {"type": ["string", "null"]}, "gueltig_bis": {"type": ["string", "null"]}}), &[]), read_only: false, destructive: false },
+        Tool { name: "set_account", description: "Set the account number (4–8 digits, empty clears) of a booking case (buchungsfall, e.g. erloese_19, erloese_kleinunternehmer, forderungen, bank) in a chart of accounts (kontenrahmen, e.g. SKR03; a new value starts a new chart). The accounts should be confirmed with the tax adviser. Ask the user before calling.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "buchungsfall": {"type": "string"}, "konto": {"type": ["string", "null"]}, "bezeichnung": {"type": ["string", "null"]}}), &["kontenrahmen", "buchungsfall"]), read_only: false, destructive: false },
+        Tool { name: "import_accounts", description: "Import a chart of accounts from CSV text (UTF-8, separator ; with header Kontenrahmen;Buchungsfall;Konto;Bezeichnung). New pairs of chart and booking case are created; a pair already stored with another account is reported as conflict and kept unless overwrite=true. dry_run (default true) changes nothing. Ask the user before calling with dry_run=false.", schema: || obj(json!({"csv": {"type": "string"}, "overwrite": {"type": "boolean", "default": false}, "dry_run": {"type": "boolean", "default": true}}), &["csv"]), read_only: false, destructive: true },
         Tool { name: "create_label_medium", description: "Create a label roll or tape (table elager_medium) by hand; the Brother catalogue comes with import_label_media. Name (unique) and series are required. Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, None), &["name", "series"]), read_only: false, destructive: false },
         Tool { name: "update_label_medium", description: "Change fields of a label medium by id; only the given fields change (null clears a field; name and series cannot be cleared). Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, Some("medium_id")), &["medium_id"]), read_only: false, destructive: false },
         Tool { name: "delete_label_medium", description: "Delete a label medium by id. Refused while a printer has it loaded or a label is printed on it. Ask the user before calling.", schema: || obj(json!({"medium_id": {"type": "integer"}}), &["medium_id"]), read_only: false, destructive: true },
@@ -211,7 +218,7 @@ fn adr_props(update: bool) -> J {
             "name" => "short name (Bezeichnung), unique",
             "contact" => "contact person",
             "customer_no" => "our customer number at this company",
-            "vat_id" => "VAT ID (USt-IdNr.)",
+            "vat_id" => "VAT ID (USt-IdNr.); check digits are verified (DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL, PL), other EU countries by format with a warning",
             _ => "",
         };
         p.insert((*k).into(), if d.is_empty() { json!({"type": "string"}) } else { json!({"type": "string", "description": d}) });
@@ -222,6 +229,17 @@ fn adr_props(update: bool) -> J {
     p.insert("discount".into(), json!({"type": ["number", "null"], "description": "discount in percent, null clears"}));
     p.insert("rating".into(), json!({"type": ["integer", "null"]}));
     J::Object(p)
+}
+
+/// Format-only warnings of the VAT id (check digits of countries not
+/// implemented); errors are raised by the save.
+fn adr_warnings(d: &crate::db::crud::Data) -> Vec<String> {
+    d.get("usstid")
+        .and_then(Value::to_text)
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| domain::validate::vat_id(&s).ok()?.warnung)
+        .into_iter()
+        .collect()
 }
 
 /// Address fields from tool arguments; only keys present in `a` are set, `null`
@@ -1144,8 +1162,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 return Err(domain::invalid("Parameter name fehlt"));
             }
             check_adr_lengths(db, &d).await?;
+            let warn = adr_warnings(&d);
             let id = misc::generic_save(db, &actor, "adr", None, d).await?;
-            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?})
+            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "warnungen": warn})
         }
         "update_address" => {
             let id = need_i(a, "address_id")?;
@@ -1157,8 +1176,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             if crate::db::crud::get(db, "adr", id).await?.is_none() {
                 return Err(domain::not_found(format!("Adresse #{id} nicht gefunden")));
             }
+            let warn = adr_warnings(&d);
             misc::generic_save(db, &actor, "adr", Some(id), d).await?;
-            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?})
+            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "warnungen": warn})
         }
         "codes" => codes::all(),
         // own function, boxed: keeps the future of call_tool small (tests run on small stacks)
@@ -1576,6 +1596,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let id = misc::generic_save(db, &actor, "elager_drucker", None, d).await?;
             json!({"id": id, "printer": misc::generic_get(db, "elager_drucker", id).await?})
         }
+        // own function, boxed: keeps the future of call_tool small (tests run on small stacks)
+        "get_company" | "check_numbers" | "set_company" | "list_bank_accounts" | "set_bank_account" | "set_account" | "import_accounts" => {
+            Box::pin(company_tool(db, &actor, name, a)).await?
+        }
         "update_printer" => {
             let id = need_i(a, "printer_id")?;
             if crate::db::crud::get(db, "elager_drucker", id).await?.is_none() {
@@ -1957,6 +1981,67 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
 }
 
 /// Stock booking with the reserve split and the reserve store's tools (see `domain::reserve`).
+/// The tools of Einstellungen → Betrieb (company data, bank accounts, charts of accounts, checks).
+async fn company_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    let actor = actor.clone();
+    Ok(match name {
+        "get_company" => {
+            use domain::sales_company as sc;
+            let date = match arg_s(a, "date").filter(|d| !d.trim().is_empty()) {
+                Some(d) => crate::db::value::parse_date(d.trim()).ok_or_else(|| domain::invalid(format!("date: „{d}“ ist kein Datum (JJJJ-MM-TT)")))?,
+                None => domain::today(),
+            };
+            let firma = sc::view_on(db, date).await?;
+            let chart = firma.as_ref().and_then(|f| f.company.kontenrahmen.clone());
+            json!({
+                "datum": date,
+                "firma": firma,
+                "versionen": sc::versions(db).await?,
+                "bankkonten": sc::bank_accounts(db, None, false).await?,
+                "kontenrahmen": sc::charts(db).await?,
+                "konten": match chart { Some(c) => sc::accounts(db, Some(&c)).await?, None => vec![] },
+                "kleinunternehmer_hinweis": sc::KLEINUNTERNEHMER_HINWEIS,
+                // period lock of the journal: chosen once in the GUI, read-only here
+                "festschreibung": sc::period_lock(db).await?,
+            })
+        }
+        "check_numbers" => serde_json::to_value(domain::validate::report(db, arg_b(a, "warnings").unwrap_or(false)).await?)?,
+        "set_company" => serde_json::to_value(domain::sales_company::save(db, &actor, a).await?)?,
+        "list_bank_accounts" => {
+            use domain::sales_company as sc;
+            let all = arg_b(a, "inactive").unwrap_or(false);
+            match arg_i(a, "address_id") {
+                // customer bank details: masked only
+                Some(adr) => J::Array(sc::bank_accounts(db, Some(adr), all).await?.iter().map(sc::masked).collect()),
+                None => serde_json::to_value(sc::bank_accounts(db, None, all).await?)?,
+            }
+        }
+        "set_bank_account" => {
+            if a.get("address_id").is_some() || a.get("adr_id").is_some() {
+                return Err(domain::conflict("Bankverbindungen von Adressen ändert die KI nicht (nur in der Oberfläche mit dem Recht Einstellungen)"));
+            }
+            serde_json::to_value(domain::sales_company::save_bank_account(db, &actor, None, a).await?)?
+        }
+        "set_account" => {
+            let r = domain::sales_company::set_account(
+                db,
+                &actor,
+                &arg_s(a, "kontenrahmen").unwrap_or_default(),
+                &arg_s(a, "buchungsfall").unwrap_or_default(),
+                a.get("konto").and_then(J::as_str),
+                a.get("bezeichnung").and_then(J::as_str),
+            )
+            .await?;
+            serde_json::to_value(r)?
+        }
+        "import_accounts" => {
+            let csv = a.get("csv").and_then(J::as_str).ok_or_else(|| domain::invalid("Parameter csv fehlt"))?;
+            serde_json::to_value(domain::sales_company::import_accounts(db, &actor, csv, arg_b(a, "overwrite").unwrap_or(false), arg_b(a, "dry_run").unwrap_or(true)).await?)?
+        }
+        _ => unreachable!("company_tool: {name}"),
+    })
+}
+
 async fn reserve_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     let actor = actor.clone();
     Ok(match name {
@@ -2256,7 +2341,7 @@ pub async fn handle_in(st: &Shared, sess: &Session, msg: &J) -> Option<J> {
             Ok(json!({
                 "protocolVersion": pv,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "elager", "title": "ElageR Lagerverwaltung", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "elager", "title": "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": SERVER_INSTRUCTIONS,
             }))
         }
@@ -2529,6 +2614,66 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// Company data through MCP: own bank accounts in full, customer accounts
+    /// masked and never changed; read-only refuses set_company.
+    #[tokio::test]
+    async fn company_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let (err, v) = call(&st, "set_company", json!({"name": "Muster Elektronik", "strasse": "Hauptstr. 1", "plz": "12345", "ort": "Berlin", "steuernummer": "12/345/67890", "kleinunternehmer": true})).await;
+        assert!(!err, "{v}");
+        let (err, v) = call(&st, "set_bank_account", json!({"iban": "DE89370400440532013000", "bezeichnung": "Geschäftskonto"})).await;
+        assert!(!err, "{v}");
+        let (err, v) = call(&st, "get_company", json!({})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["firma"]["name"], "Muster Elektronik");
+        assert!(v["firma"]["fehlt"].as_array().unwrap().is_empty(), "{v}");
+        assert_eq!(v["bankkonten"][0]["iban"], "DE89370400440532013000", "own accounts in full");
+        assert_eq!(v["firma"]["kontenrahmen"], "SKR03");
+        assert!(!v["konten"].as_array().unwrap().is_empty());
+        // a customer's account: masked, not changeable
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (77, 'Kunde')").await.unwrap();
+        let k = domain::sales_company::save_bank_account(&db, &Actor::new("t"), Some(77), &json!({"iban": "DE02120300000000202051", "bic": "BYLADEM1001", "kontoinhaber": "Erika"}))
+            .await
+            .unwrap();
+        let (err, v) = call(&st, "list_bank_accounts", json!({"address_id": 77})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v[0]["iban"], "DE…2051");
+        let text = v.to_string();
+        assert!(!text.contains("202051") && !text.contains("BYLADEM") && !text.contains("Erika"), "{text}");
+        let (err, _) = call(&st, "set_bank_account", json!({"address_id": 77, "iban": "DE02100100100006820101"})).await;
+        assert!(err);
+        let (err, _) = call(&st, "set_bank_account", json!({"id": k.id, "bezeichnung": "x"})).await;
+        assert!(err, "a customer's account by id");
+        let ro = state(db.clone(), true);
+        let (err, _) = call(&ro, "set_company", json!({"telefon": "1"})).await;
+        assert!(err);
+        assert!(v_has_no_lock(&st).await);
+        // VAT ids of addresses: check digit error, format-only warning, report of stored data
+        let (err, v) = call(&st, "create_address", json!({"name": "Falsch GmbH", "vat_id": "DE365346234"})).await;
+        assert!(err && v.to_string().contains("Prüfziffer falsch"), "{v}");
+        let (err, v) = call(&st, "create_address", json!({"name": "Athen AE", "vat_id": "el 123456789"})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["warnungen"].as_array().unwrap().len(), 1, "{v}");
+        let (err, v) = call(&st, "update_address", json!({"address_id": 77, "vat_id": "DE 365 346 233"})).await;
+        assert!(!err, "{v}");
+        db.execute_raw("UPDATE adr SET USStID = 'DE123456789', IBAN = 'DE02120300000000202052' WHERE ID = 77").await.unwrap();
+        let (err, v) = call(&st, "check_numbers", json!({})).await;
+        assert!(!err, "{v}");
+        let text = v.to_string();
+        assert!(text.contains("DE123456789") && text.contains("DE…2052") && !text.contains("202052"), "{text}");
+        assert!(!text.contains("Athen"), "warnings only on request");
+        let (_, v) = call(&st, "check_numbers", json!({"warnings": true})).await;
+        assert!(v.to_string().contains("Athen"), "{v}");
+    }
+
+    /// get_company reports an unchosen period lock as null.
+    async fn v_has_no_lock(st: &Shared) -> bool {
+        let (_, v) = call(st, "get_company", json!({})).await;
+        v["festschreibung"].is_null()
     }
 
     /// book_stock: the split's parameters without split_reserve are refused and

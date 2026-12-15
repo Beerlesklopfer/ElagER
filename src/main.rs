@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! ElageR – platform-independent electronics inventory, drop-in compatible
+//! ElageR – platform-independent workshop and sales management for electrical engineering, drop-in compatible
 //! with EleLa (MMVisual), with an AI interface (MCP).
 
 mod aichat;
@@ -46,7 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElageR – electronics inventory, drop-in compatible with EleLa, with AI interface (MCP)")]
+#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElageR – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with AI interface (MCP)")]
 // The help shown comes from helptexts (five languages, see clihelp); the doc
 // comments below are the English source of those texts.
 struct Cli {
@@ -1046,8 +1046,8 @@ mod tests {
         let problems = clihelp::check_rendered(&cmd, crate::helptexts::TEXTS);
         assert!(problems.is_empty(), "{problems:#?}");
         let root = |lang| clihelp::render_all(&cmd, crate::helptexts::TEXTS, lang).remove(0).1;
-        assert!(root(Lang::En).starts_with("ElageR – electronics inventory"));
-        assert!(root(Lang::De).starts_with("ElageR – Elektronik-Lagerverwaltung"));
+        assert!(root(Lang::En).starts_with("ElageR – workshop and sales management for electrical engineering"));
+        assert!(root(Lang::De).starts_with("ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"));
         assert!(root(Lang::Fr).starts_with("ElageR – gestion de stock"));
         assert!(root(Lang::Es).starts_with("ElageR – inventario de electrónica"));
         assert!(root(Lang::Pt).starts_with("ElageR – inventário de eletrónica"));
@@ -1069,7 +1069,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
         assert_eq!(e.exit_code(), 0);
-        assert!(e.to_string().starts_with("ElageR – Elektronik-Lagerverwaltung") && e.to_string().contains("Aufruf: elager"), "{e}");
+        assert!(e.to_string().starts_with("ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik") && e.to_string().contains("Aufruf: elager"), "{e}");
         let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
             .try_get_matches_from(["elager", "--gibtsnicht"])
             .unwrap_err();

@@ -4,8 +4,8 @@
 Type=Application
 Version=1.5
 Name=ElageR
-GenericName=Electronics inventory
-GenericName[de]=Elektronik-Lager
+GenericName=Workshop and sales management for electrical engineering
+GenericName[de]=Werkstatt- und Verkaufsverwaltung für Elektrotechnik
 GenericName[fr]=Stock électronique
 GenericName[es]=Inventario de electrónica
 GenericName[pt]=Inventário de eletrônica

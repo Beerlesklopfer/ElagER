@@ -26,6 +26,7 @@ pub mod printers;
 pub mod render;
 pub mod reserve;
 pub mod sales;
+pub mod sales_company;
 pub mod projects;
 pub mod projecttrash;
 pub mod projectzip;
@@ -36,6 +37,7 @@ pub mod search;
 pub mod sheet;
 pub mod stock;
 pub mod stockvalue;
+pub mod validate;
 pub mod wiki;
 
 use crate::db::{Row, Value};

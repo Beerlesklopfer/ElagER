@@ -22,7 +22,7 @@
 # service for logins (systemctl --global disable elager).
 
 [Unit]
-Description=ElageR electronics inventory server (behind a reverse proxy)
+Description=ElageR server, workshop and sales management for electrical engineering (behind a reverse proxy)
 Documentation=man:elager(1)
 After=network-online.target
 Wants=network-online.target

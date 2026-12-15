@@ -15,6 +15,33 @@
 //! * `elager_nummernkreis` – number ranges per kind and year (`domain::sales`)
 //! * `elager_rechnung`, `elager_rechnungpos` – invoices, credit notes, cancellations
 //! * `elager_lieferschein`, `elager_lieferscheinpos` – delivery notes
+//! * (v24) `elager_firma.Kontenrahmen` – chart of accounts of the version, a
+//!   `Kontenrahmen` value of `elager_konto_zuordnung` (default `SKR03`)
+//! * (v24) `elager_firma.Einleitung`, `Einleitung_Gutschrift` – introduction
+//!   sentences (empty: the code's default); `Festschreibung_Art`,
+//!   `Festschreibung_Frist_Tage` – period lock of the journal, chosen once
+//!   (trigger, [`firma_rules`])
+//! * (v24) `elager_rechnung.Projekt_ID` (projekt.ID, no foreign key),
+//!   `Kunde_Nr`, `Einleitung` (snapshots when issued); protected after issuing
+//!   like every other column
+//! * (v24) `elager_konto_zuordnung` – the only table of the charts: account
+//!   number per chart (`Kontenrahmen`, free text: `SKR03`, `SKR04`; a further
+//!   chart is just rows with a new value) and booking case (`Buchungsfall`, see
+//!   `domain::sales_company::booking_cases`), unique per pair, editable;
+//!   each built-in chart (`data/kontenrahmen/*.csv`) seeded once (marker
+//!   [`ACCOUNTS_SEEDED`]`:<chart>`, only while the chart has no row), never
+//!   overwritten by an upgrade
+//! * (v24) `elager_bankkonto` – bank accounts, one table for the own company
+//!   (`Adr_ID` NULL; not bound to a version of `elager_firma`) and for
+//!   addresses (`Adr_ID`, several per address): `Auf_Rechnung` (shown on
+//!   invoices, by `Reihenfolge`) and `Standard` (one default) only for the own
+//!   company, `Aktiv`, optional `Gueltig_Ab`/`Gueltig_Bis`. The v24 upgrade
+//!   takes over the IBANs of `elager_firma` once (marker [`BANK_MIGRATED`]);
+//!   its columns `Bank`, `Kontoinhaber`, `IBAN`, `BIC` stay for compatibility
+//!   but are no longer used. On EleLa databases the bank details of `adr`
+//!   (`Bank`, `SWIFT`, `IBAN`) are copied once (marker [`ADR_BANK_MIGRATED`],
+//!   [`adr_bank_statements`]); `adr` stays untouched and is not kept in sync:
+//!   ElageR reads and writes only its own table from then on
 //!
 //! All tables follow EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and get
 //! the stamp/audit triggers of the EleLa tables (named as
@@ -54,7 +81,7 @@
 //! On `db uninstall` (also `--purge`) the stamp/audit triggers go, the tables and
 //! the lock triggers stay: issued documents remain locked without ElageR.
 
-use super::ddl::{mysql_stamp_triggers, pg_audit_fn, pg_stamp_fn, sqlite_stamp_triggers, TRY};
+use super::ddl::{mysql_stamp_triggers, pg_audit_fn, pg_stamp_fn, sqlite_stamp_triggers, CHECK, TRY};
 use super::Backend;
 
 /// The sales tables (stamp/audit triggers, removed again by uninstall).
@@ -66,6 +93,8 @@ pub const SALES_TABLES: &[&str] = &[
     "elager_rechnungpos",
     "elager_lieferschein",
     "elager_lieferscheinpos",
+    "elager_konto_zuordnung",
+    "elager_bankkonto",
 ];
 
 /// PostgreSQL stamp/audit functions of the sales tables (dropped with CASCADE on uninstall).
@@ -75,6 +104,18 @@ pub const PG_AUDIT_FN: &str = "elager_sales_audit";
 /// Marker in `elager_meta`: the VAT rates were seeded once (never again, so a
 /// user's change or deletion survives later upgrades).
 pub const VAT_SEEDED: &str = "ust_satz_seeded";
+
+/// Marker prefix in `elager_meta` (`konto_seeded:SKR03`): that built-in chart
+/// of accounts was seeded once (v24).
+pub const ACCOUNTS_SEEDED: &str = "konto_seeded";
+
+/// Marker in `elager_meta`: the bank details of `elager_firma` were taken over
+/// into `elager_bankkonto` (v24).
+pub const BANK_MIGRATED: &str = "bankkonto_migrated";
+
+/// Marker in `elager_meta`: the bank details of EleLa's `adr` were copied into
+/// `elager_bankkonto` (v24).
+pub const ADR_BANK_MIGRATED: &str = "bankkonto_adr_migrated";
 
 /// Column types, mapped per backend.
 #[derive(Clone, Copy)]
@@ -93,6 +134,8 @@ enum Ty {
     Qty,
     /// percentage (VAT rate, discount): DECIMAL(5,2)
     Pct,
+    /// long text (TEXT on all three)
+    Text,
 }
 
 impl Ty {
@@ -115,6 +158,7 @@ impl Ty {
             (Ty::Money, _) => "DECIMAL(15,2)".into(),
             (Ty::Qty, _) => "DECIMAL(15,4)".into(),
             (Ty::Pct, _) => "DECIMAL(5,2)".into(),
+            (Ty::Text, _) => "TEXT".into(),
         }
     }
 }
@@ -149,6 +193,46 @@ const FIRMA: &[Col] = &[
     ("Stundensatz", Ty::Money, ""),
     ("Aufschlag", Ty::Pct, ""),
     ("Logo", Ty::Str(500), ""),
+    // chart of accounts (v24): a Kontenrahmen value of elager_konto_zuordnung (SKR03, SKR04 …)
+    ("Kontenrahmen", Ty::Str(20), "NOT NULL DEFAULT 'SKR03'"),
+    // period lock of the journal (v24): 'manuell' or 'automatisch' (after
+    // Festschreibung_Frist_Tage days). Chosen once for the company (same value
+    // in every version), then fixed by trigger.
+    ("Festschreibung_Art", Ty::Str(20), ""),
+    ("Festschreibung_Frist_Tage", Ty::Int, ""),
+    // v24: introduction sentence of invoices and of cancellations/credit notes;
+    // empty: the default text of the code
+    ("Einleitung", Ty::Text, ""),
+    ("Einleitung_Gutschrift", Ty::Text, ""),
+];
+
+const BANKKONTO: &[Col] = &[
+    // NULL: the own company; else the address (customer) the account belongs to
+    ("Adr_ID", Ty::Int, ""),
+    ("Bezeichnung", Ty::Str(100), ""),
+    // name of the bank
+    ("Bank", Ty::Str(100), ""),
+    ("Kontoinhaber", Ty::Str(100), ""),
+    ("IBAN", Ty::Str(34), "NOT NULL"),
+    ("BIC", Ty::Str(11), ""),
+    // shown on invoices (ordered by Reihenfolge)
+    ("Auf_Rechnung", Ty::Flag, "NOT NULL DEFAULT 1"),
+    // the default account (at most one, kept by the application)
+    ("Standard", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Aktiv", Ty::Flag, "NOT NULL DEFAULT 1"),
+    ("Reihenfolge", Ty::Int, ""),
+    ("Gueltig_Ab", Ty::Date, ""),
+    ("Gueltig_Bis", Ty::Date, ""),
+];
+
+const KONTO_ZUORDNUNG: &[Col] = &[
+    // free text: SKR03, SKR04; further charts are just rows with a new value
+    ("Kontenrahmen", Ty::Str(20), "NOT NULL"),
+    // booking case, e.g. erloese_19 (domain::sales_company::BOOKING_CASES)
+    ("Buchungsfall", Ty::Str(40), "NOT NULL"),
+    // account number; empty = not set
+    ("Konto", Ty::Str(10), ""),
+    ("Bezeichnung", Ty::Str(150), ""),
 ];
 
 const UST_SATZ: &[Col] = &[
@@ -210,6 +294,11 @@ const RECHNUNG: &[Col] = &[
     ("Ausgestellt_Am", Ty::Ts, ""),
     ("Bezahlt_Am", Ty::Date, ""),
     ("Bezahlt_Betrag", Ty::Money, ""),
+    // v24: project (projekt.ID, no foreign key, as in EleLa), snapshots of the
+    // customer number (adr.KundNr) and of the introduction text when issued
+    ("Projekt_ID", Ty::Int, ""),
+    ("Kunde_Nr", Ty::Str(30), ""),
+    ("Einleitung", Ty::Text, ""),
 ];
 
 const RECHNUNGPOS: &[Col] = &[
@@ -380,6 +469,8 @@ const MSG_UST_OVERLAP: &str = "USt-Satz überschneidet sich mit einem Zeitraum d
 const MSG_UST_USED: &str = "USt-Satz ist schon in Rechnungen verwendet: nur Gültig bis und Bezeichnung sind änderbar";
 const MSG_UST_ID: &str = "USt-Satz mit dieser ID besteht bereits";
 const MSG_NK: &str = "Nummernkreis ist in Gebrauch: Nummer nicht verringerbar, Art/Jahr fest, Löschen nicht möglich";
+const MSG_FS: &str = "Festschreibung ist schon gewählt und nicht mehr änderbar";
+const MSG_FS_VAL: &str = "Festschreibung: manuell (ohne Frist) oder automatisch mit Frist von 1 bis 3650 Tagen";
 const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen oder Gutschriften benutzt";
 
 /// Rules shared by both document headers (`table` with its lines `lines`/`fk`):
@@ -532,6 +623,41 @@ fn nummernkreis_rules(b: Backend) -> Vec<Rule> {
     v
 }
 
+/// `elager_firma`: the period-lock mode (`Festschreibung_Art`,
+/// `Festschreibung_Frist_Tage`) is chosen exactly once. While NULL it may be
+/// set; once set no row may change or clear it, a new version must carry the
+/// same value, and the last row holding it cannot be deleted.
+fn firma_rules(b: Backend) -> Vec<Rule> {
+    let ne = |a: &str, c: &str| match b {
+        Backend::Sqlite => format!("{a}.{c} IS NOT NEW.{c}"),
+        Backend::Postgres => format!("{a}.{c} IS DISTINCT FROM NEW.{c}"),
+        Backend::MySql => format!("NOT (CAST({a}.{c} AS BINARY) <=> CAST(NEW.{c} AS BINARY))"),
+    };
+    let fixed = format!("OLD.Festschreibung_Art IS NOT NULL AND ({} OR {})", ne("OLD", "Festschreibung_Art"), ne("OLD", "Festschreibung_Frist_Tage"));
+    let other = |not_self: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM elager_firma f WHERE f.Festschreibung_Art IS NOT NULL{not_self} AND ({} OR {}))",
+            ne("f", "Festschreibung_Art"),
+            ne("f", "Festschreibung_Frist_Tage")
+        )
+    };
+    let bad = "NEW.Festschreibung_Art IS NOT NULL AND NOT ((NEW.Festschreibung_Art = 'manuell' AND NEW.Festschreibung_Frist_Tage IS NULL) \
+               OR (NEW.Festschreibung_Art = 'automatisch' AND NEW.Festschreibung_Frist_Tage BETWEEN 1 AND 3650)) \
+               OR (NEW.Festschreibung_Art IS NULL AND NEW.Festschreibung_Frist_Tage IS NOT NULL)";
+    vec![
+        Rule::new("INSERT", bad, MSG_FS_VAL),
+        Rule::new("INSERT", other(""), MSG_FS),
+        Rule::new("UPDATE", bad, MSG_FS_VAL),
+        Rule::new("UPDATE", fixed, MSG_FS),
+        Rule::new("UPDATE", other(" AND f.ID <> OLD.ID"), MSG_FS),
+        Rule::new(
+            "DELETE",
+            "OLD.Festschreibung_Art IS NOT NULL AND NOT EXISTS (SELECT 1 FROM elager_firma f WHERE f.ID <> OLD.ID AND f.Festschreibung_Art IS NOT NULL)",
+            MSG_FS,
+        ),
+    ]
+}
+
 /// Name of the lock trigger (and PostgreSQL function) of `table` for `event`.
 fn lock_name(table: &str, event: &str, n: usize) -> String {
     let e = match event {
@@ -671,7 +797,81 @@ fn vat_seed(b: Backend) -> Vec<String> {
     ]
 }
 
-/// All statements of v23 (each idempotent).
+/// Seeds the built-in charts of accounts (`data/kontenrahmen/*.csv`, see
+/// `domain::sales_company::CHART_FILES`): each chart once (marker
+/// `ACCOUNTS_SEEDED:<chart>` in `elager_meta`) and only while the table has no
+/// row of that chart, so a user's change or deletion survives every upgrade and
+/// a chart added to ElageR later is seeded by the next upgrade.
+fn account_seed(b: Backend) -> Vec<String> {
+    let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
+    let q = |s: &str| s.replace('\'', "''");
+    let rows = crate::domain::sales_company::builtin_accounts();
+    let mut charts: Vec<String> = rows.iter().map(|r| r.kontenrahmen.clone()).collect();
+    charts.dedup();
+    let mut v = vec![];
+    for chart in charts {
+        let marker = q(&format!("{ACCOUNTS_SEEDED}:{chart}"));
+        let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{marker}')");
+        let sel = rows
+            .iter()
+            .filter(|r| r.kontenrahmen == chart)
+            .map(|r| {
+                let opt = |o: &Option<String>| o.as_deref().map(|s| format!("'{}'", q(s))).unwrap_or_else(|| "NULL".into());
+                format!(
+                    "SELECT '{}' AS kr, '{}' AS bf, CAST({} AS VARCHAR(10)) AS kt, CAST({} AS VARCHAR(150)) AS bz{dual}",
+                    q(&r.kontenrahmen),
+                    q(&r.buchungsfall),
+                    opt(&r.konto),
+                    opt(&r.bezeichnung)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        v.push(format!(
+            "INSERT INTO elager_konto_zuordnung (Kontenrahmen, Buchungsfall, Konto, Bezeichnung) \
+             SELECT kr, bf, kt, bz FROM ({sel}) seed WHERE {todo} AND NOT EXISTS (SELECT 1 FROM elager_konto_zuordnung WHERE Kontenrahmen = '{}')",
+            q(&chart)
+        ));
+        v.push(format!("INSERT INTO elager_meta (name, val, txt) SELECT '{marker}', 1, 'Kontenrahmen angelegt'{dual} WHERE {todo}"));
+    }
+    v
+}
+
+/// Columns v24 adds to tables created by v23 (table, column, type).
+const V24_COLUMNS: &[(&str, &str, &str)] = &[
+    ("elager_firma", "Kontenrahmen", "VARCHAR(20) NOT NULL DEFAULT 'SKR03'"),
+    ("elager_firma", "Festschreibung_Art", "VARCHAR(20)"),
+    ("elager_firma", "Festschreibung_Frist_Tage", "INTEGER"),
+    ("elager_firma", "Einleitung", "TEXT"),
+    ("elager_firma", "Einleitung_Gutschrift", "TEXT"),
+    ("elager_rechnung", "Projekt_ID", "INTEGER"),
+    ("elager_rechnung", "Kunde_Nr", "VARCHAR(30)"),
+    ("elager_rechnung", "Einleitung", "TEXT"),
+];
+
+/// v24: the columns of [`V24_COLUMNS`] on tables created by v23 (before the
+/// lock triggers, which name them, are created again).
+fn columns_v24(b: Backend) -> Vec<String> {
+    let mut v = Vec::new();
+    for (t, c, ty) in V24_COLUMNS {
+        match b {
+            Backend::Postgres => v.push(format!("ALTER TABLE {t} ADD COLUMN IF NOT EXISTS {c} {ty}")),
+            _ => v.push(format!("{TRY}ALTER TABLE {t} ADD COLUMN {c} {ty}")),
+        }
+    }
+    if b != Backend::Postgres {
+        for t in ["elager_firma", "elager_rechnung"] {
+            let cols: Vec<&str> = V24_COLUMNS.iter().filter(|x| x.0 == t).map(|x| x.1).collect();
+            v.push(format!(
+                "{CHECK}Spalten von {t} fehlen nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT {} FROM {t} WHERE 1 = 0",
+                cols.join(", ")
+            ));
+        }
+    }
+    v
+}
+
+/// All statements of v23 and v24 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),
@@ -691,7 +891,13 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, false, "elager_lieferschein_re_ix", "elager_lieferschein", "Rechnung_ID"),
         create_table(b, "elager_lieferscheinpos", LIEFERSCHEINPOS, LIEFERSCHEINPOS_CHECKS),
         index(b, false, "elager_lieferscheinpos_ix", "elager_lieferscheinpos", "Lieferschein_ID"),
+        create_table(b, "elager_konto_zuordnung", KONTO_ZUORDNUNG, &[]),
+        index(b, true, "elager_konto_zuordnung_ux", "elager_konto_zuordnung", "Kontenrahmen, Buchungsfall"),
+        create_table(b, "elager_bankkonto", BANKKONTO, &sqlite_opt_dates(b)),
+        index(b, false, "elager_bankkonto_adr_ix", "elager_bankkonto", "Adr_ID"),
+        index(b, false, "elager_bankkonto_iban_ix", "elager_bankkonto", "IBAN"),
     ];
+    v.extend(columns_v24(b));
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_rechnung", &rechnung_rules(b)));
     v.extend(lock_triggers(b, "elager_rechnungpos", &line_rules("elager_rechnungpos", "elager_rechnung", "Rechnung_ID", MSG_REPOS)));
@@ -699,7 +905,62 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(lock_triggers(b, "elager_lieferscheinpos", &line_rules("elager_lieferscheinpos", "elager_lieferschein", "Lieferschein_ID", MSG_LSPOS)));
     v.extend(lock_triggers(b, "elager_nummernkreis", &nummernkreis_rules(b)));
     v.extend(lock_triggers(b, "elager_ust_satz", &ust_satz_rules(b)));
+    v.extend(lock_triggers(b, "elager_firma", &firma_rules(b)));
     // seed after the overlap triggers exist
     v.extend(vat_seed(b));
+    v.extend(account_seed(b));
+    v.extend(bank_migration(b));
     v
+}
+
+/// SQLite: optional validity dates of a bank account must be real dates.
+fn sqlite_opt_dates(b: Backend) -> Vec<&'static str> {
+    match b {
+        Backend::Sqlite => vec![
+            "CHECK (Gueltig_Ab IS NULL OR Gueltig_Ab = date(Gueltig_Ab))",
+            "CHECK (Gueltig_Bis IS NULL OR Gueltig_Bis = date(Gueltig_Bis))",
+        ],
+        _ => vec![],
+    }
+}
+
+/// v24: takes over the bank details of `elager_firma` once (marker
+/// [`BANK_MIGRATED`]): each distinct IBAN becomes an active account shown on
+/// invoices; the one of the latest version is the default.
+fn bank_migration(b: Backend) -> Vec<String> {
+    let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
+    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{BANK_MIGRATED}')");
+    vec![
+        format!(
+            "INSERT INTO elager_bankkonto (Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Auf_Rechnung, Standard, Aktiv, Reihenfolge) \
+             SELECT 'Geschäftskonto', f.Bank, f.Kontoinhaber, f.IBAN, f.BIC, 1, \
+             CASE WHEN f.Gueltig_Ab = (SELECT MAX(h.Gueltig_Ab) FROM elager_firma h WHERE h.IBAN IS NOT NULL AND h.IBAN <> '') THEN 1 ELSE 0 END, 1, 1 \
+             FROM elager_firma f WHERE f.IBAN IS NOT NULL AND f.IBAN <> '' \
+             AND f.Gueltig_Ab = (SELECT MAX(g.Gueltig_Ab) FROM elager_firma g WHERE g.IBAN = f.IBAN) \
+             AND {todo} AND NOT EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.IBAN = f.IBAN)"
+        ),
+        format!("INSERT INTO elager_meta (name, val, txt) SELECT '{BANK_MIGRATED}', 1, 'Bankdaten übernommen'{dual} WHERE {todo}"),
+    ]
+}
+
+/// v24 on an EleLa database (needs `adr`; run by `ddl::upgrade_statements`
+/// after [`statements`]): copies the bank details of the addresses once
+/// (marker [`ADR_BANK_MIGRATED`]) into `elager_bankkonto` – an IBAN without
+/// spaces, upper case, at most 34 characters; `SWIFT` as BIC only if it has 8
+/// or 11 characters. `adr` itself stays unchanged for EleLa.
+pub fn adr_bank_statements(b: Backend) -> Vec<String> {
+    let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
+    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{ADR_BANK_MIGRATED}')");
+    let iban = "UPPER(REPLACE(TRIM(a.IBAN), ' ', ''))";
+    let bic = "UPPER(REPLACE(TRIM(a.SWIFT), ' ', ''))";
+    vec![
+        format!(
+            "INSERT INTO elager_bankkonto (Adr_ID, Bank, IBAN, BIC, Auf_Rechnung, Standard, Aktiv) \
+             SELECT a.ID, CASE WHEN LENGTH(TRIM(a.Bank)) BETWEEN 1 AND 100 THEN TRIM(a.Bank) END, {iban}, \
+             CASE WHEN LENGTH({bic}) IN (8, 11) THEN {bic} END, 0, 0, 1 \
+             FROM adr a WHERE a.IBAN IS NOT NULL AND LENGTH({iban}) BETWEEN 15 AND 34 \
+             AND {todo} AND NOT EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.Adr_ID = a.ID AND k.IBAN = {iban})"
+        ),
+        format!("INSERT INTO elager_meta (name, val, txt) SELECT '{ADR_BANK_MIGRATED}', 1, 'Bankdaten der Adressen übernommen'{dual} WHERE {todo}"),
+    ]
 }
