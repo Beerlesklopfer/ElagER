@@ -25,7 +25,7 @@
   let busy = $state(false);
   let logoFile = $state(null);
 
-  const FIELDS = ['name', 'zusatz', 'strasse', 'plz', 'ort', 'land', 'telefon', 'email', 'web', 'steuernummer', 'ustidnr', 'kontenrahmen', 'kleinunternehmer', 'zahlungsziel_tage', 'stundensatz', 'aufschlag', 'einleitung', 'einleitung_gutschrift', 'gueltig_ab'];
+  const FIELDS = ['name', 'zusatz', 'strasse', 'plz', 'ort', 'land', 'telefon', 'email', 'web', 'steuernummer', 'ustidnr', 'kontenrahmen', 'kleinunternehmer', 'zahlungsziel_tage', 'stundensatz', 'aufschlag', 'einleitung', 'einleitung_gutschrift', 'mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung', 'gueltig_ab'];
   const version = $derived(data?.versionen?.find((x) => x.id === sel) ?? null);
   const locked = $derived(!!version?.gesperrt);
 
@@ -79,8 +79,7 @@
     }
     busy = true;
     error = null;
-    const s = (x) => ((x ?? '').toString().trim() || null);
-    const body = Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!v[k] : k === 'zahlungsziel_tage' ? (s(v[k]) === null ? null : Number(v[k])) : s(v[k])]));
+    const body = bodyOf(v);
     if (same) { body.id = same.id; body.gueltig_ab = newFrom; }
     else if (asNew) { body.gueltig_ab = newFrom; body.neu = true; }
     else { body.id = sel; body.gueltig_ab = v.gueltig_ab; }
@@ -91,6 +90,26 @@
       for (const w of r.warnungen ?? []) toast(w, 'warn', 7000);
       await load(r.id);
     } catch (err2) { error = err2.message; } finally { busy = false; }
+  }
+
+  const MAIL = ['mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung'];
+  function bodyOf(src) {
+    const s = (x) => ((x ?? '').toString().trim() || null);
+    return Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!src[k] : k === 'zahlungsziel_tage' ? (s(src[k]) === null ? null : Number(src[k])) : s(src[k])]));
+  }
+  // a locked version keeps everything printed on its invoices; only the mail
+  // templates (never on an invoice) change in place
+  async function saveMailOnly() {
+    busy = true;
+    error = null;
+    const orig = Object.fromEntries(FIELDS.map((k) => [k, version[k] ?? (k === 'kleinunternehmer' ? false : '')]));
+    for (const k of MAIL) orig[k] = v[k];
+    const body = { ...bodyOf(orig), id: sel, gueltig_ab: version.gueltig_ab };
+    try {
+      await api.post('/company', body);
+      toast(t('common.saved'));
+      await load(sel);
+    } catch (e) { error = e.message; } finally { busy = false; }
   }
 
   async function uploadLogo(id) {
@@ -114,6 +133,16 @@
   async function logoRemove() {
     try { await api.del(`/company/${sel}/logo`); toast(t('common.deleted')); await load(sel); } catch (e) { fail(e); }
   }
+
+  // e-mail: SMTP connection test (settings in elager.ini [Mail], admin work)
+  let mailTest = $state(null);
+  let mailTesting = $state(false);
+  async function testMail() {
+    mailTesting = true;
+    mailTest = null;
+    try { mailTest = await api.post('/settings/mail/test', {}); } catch (e) { mailTest = { ok: false, meldung: e.message }; } finally { mailTesting = false; }
+  }
+  const std = $derived(data?.mail_standard ?? {});
 
   // period lock of the journal: chosen once, then fixed
   let pl = $state({ art: '', frist_tage: 30 });
@@ -218,6 +247,27 @@
     <label class="field wide">{t('company.intro_invoice')}<textarea rows="2" bind:value={v.einleitung} maxlength="2000" placeholder={t('company.intro_default')}></textarea>
       <span class="hint">{t('company.intro_hint')}</span></label>
     <label class="field wide">{t('company.intro_credit')}<textarea rows="2" bind:value={v.einleitung_gutschrift} maxlength="2000"></textarea></label>
+    {#if data.mail_vorlagen}
+      <fieldset class="wide">
+        <legend>{t('company.mail')}</legend>
+        <p class="small">
+          {#if data.mail?.configured}{t(data.mail.relay ? 'company.mail_ready_relay' : 'company.mail_ready', { sender: data.mail.absender })}
+          {:else if data.mail?.fehler}<span class="err">{data.mail.fehler}</span>
+          {:else}<span class="muted">{t('company.mail_not_set')}</span>{/if}
+          <button class="btn small" type="button" onclick={testMail} disabled={mailTesting || !data.mail?.configured}>{t('company.mail_test')}</button>
+        </p>
+        {#if mailTest}<p class="small" class:err={!mailTest.ok} role="status">{mailTest.meldung}</p>{/if}
+        <label class="field">{t('company.mail_subject_invoice')}<input type="text" bind:value={v.mail_betreff_rechnung} maxlength="255" placeholder={std.mail_betreff_rechnung} /></label>
+        <label class="field">{t('company.mail_text_invoice')}<textarea rows="5" bind:value={v.mail_text_rechnung} maxlength="5000" placeholder={std.mail_text_rechnung}></textarea></label>
+        <label class="field">{t('company.mail_subject_reminder')}<input type="text" bind:value={v.mail_betreff_erinnerung} maxlength="255" placeholder={std.mail_betreff_erinnerung} /></label>
+        <label class="field">{t('company.mail_text_reminder')}<textarea rows="5" bind:value={v.mail_text_erinnerung} maxlength="5000" placeholder={std.mail_text_erinnerung}></textarea></label>
+        <span class="hint">{t('company.mail_hint')} {(std.platzhalter ?? []).map((p) => `${p.name} – ${p.bedeutung}`).join(' · ')}</span>
+        {#if locked}
+          <p class="small"><button class="btn small" type="button" onclick={saveMailOnly} disabled={busy}>{t('company.mail_save_only')}</button>
+            <span class="hint">{t('company.mail_save_only_hint')}</span></p>
+        {/if}
+      </fieldset>
+    {/if}
     <fieldset class="wide">
       <legend>{t('company.validity')}</legend>
       {#if sel && !locked}

@@ -498,6 +498,10 @@ pub struct Invoice {
     pub pruefung: Vec<String>,
     /// hints that do not prevent issuing (turnover limits …)
     pub warnungen: Vec<String>,
+    /// e-mail send log, newest first (`invoice_mail`, DDL v25)
+    pub versand: Vec<super::invoice_mail::LogEntry>,
+    /// a payment reminder can be sent (issued, unpaid, overdue invoice)
+    pub erinnerung_moeglich: bool,
 }
 
 const HEADER_COLS: &str = "ID, Nummer, Art, Status, Datum, Leistung_Von, Leistung_Bis, Faellig, Waehrung, Adr_ID, Kunde_Name, Kunde_Zusatz, \
@@ -571,7 +575,12 @@ fn customer_of(r: &Row) -> Party {
 pub async fn get(db: &Db, id: i64) -> Result<Invoice> {
     let ext = Ext::of(db).await;
     let mut tx = db.begin_read().await?;
-    let inv = load(&mut tx, &ext, id).await?;
+    let mut inv = load(&mut tx, &ext, id).await?;
+    drop(tx);
+    inv.erinnerung_moeglich = super::invoice_mail::reminder_possible(&inv, super::today());
+    if inv.status != DRAFT {
+        inv.versand = super::invoice_mail::log(db, id).await?;
+    }
     Ok(inv)
 }
 
@@ -678,6 +687,8 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         summen,
         pruefung,
         warnungen,
+        versand: Vec::new(),
+        erinnerung_moeglich: false,
     })
 }
 
@@ -752,6 +763,9 @@ pub struct ListRow {
     pub bezahlt_am: Option<NaiveDate>,
     pub bezug_id: Option<i64>,
     pub ueberfaellig: bool,
+    /// successful e-mail sends (invoice and reminders) and the time of the last
+    pub versand_anzahl: i64,
+    pub versendet_am: Option<String>,
 }
 
 /// Invoices, newest first (drafts first).
@@ -792,6 +806,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
     sql.push_str(" ORDER BY CASE WHEN r.Status = 'Entwurf' THEN 0 ELSE 1 END, r.Datum DESC, r.ID DESC");
     sql.push_str(&format!(" LIMIT {}", f.limit.unwrap_or(500).clamp(1, 5000)));
     let today = super::today();
+    let sent = super::invoice_mail::summary(db).await?;
     db.query(&sql, &params)
         .await?
         .iter()
@@ -802,8 +817,12 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
                 DRAFT => dec(r, "entwurf_netto")?.map(einvoice::round2),
                 _ => dec(r, "summe_brutto")?,
             };
+            let id = r.int("id").unwrap_or_default();
+            let (versand_anzahl, versendet_am) = sent.get(&id).cloned().unwrap_or((0, None));
             Ok(ListRow {
-                id: r.int("id").unwrap_or_default(),
+                id,
+                versand_anzahl,
+                versendet_am,
                 nummer: r.text("nummer"),
                 art: text(r, "art"),
                 ueberfaellig: status == ISSUED && text(r, "art") == "Rechnung" && faellig.is_some_and(|f| f < today),

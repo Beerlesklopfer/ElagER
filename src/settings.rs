@@ -457,6 +457,15 @@ pub const ELAGER: &[Param] = &[
     pe("Dateien", "Rechnungen", DIR, ""),
     // folder of the invoice font Liberation Sans (default: the package folders)
     pe("Rechnung", "Schriftordner", DIR, ""),
+    // e-mail (SMTP) for invoices (src/mail.rs); read on every use, the password never leaves the server
+    pe("Mail", "Server", TEXT, ""),
+    pe("Mail", "Port", Kind::Int { min: 1, max: 65535 }, ""),
+    pe("Mail", "Sicherheit", Kind::Choice { values: &["starttls", "tls", "none"] }, "starttls"),
+    pe("Mail", "Benutzer", TEXT, ""),
+    pe("Mail", "Passwort", SECRET, ""),
+    pe("Mail", "PasswortDatei", ANY_FILE, ""),
+    pe("Mail", "Absender", TEXT, ""),
+    pe("Mail", "Antwort_An", TEXT, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
     pe("KiCad", "Server", TEXT, ""),
     pe("Mouser", "ApiKey", SECRET, ""),

@@ -180,6 +180,17 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 - Export (Phase 3): Rechnungsausgangsbuch als CSV, DATEV-Buchungsstapel
   (EXTF) für den Steuerberater.
 
+## Rechnung per E-Mail (`feat/rechnung-versand`, DDL v25)
+
+- **SMTP direkt vom Server** (`src/mail.rs`, lettre mit rustls/ring, ohne Pool, unabhängig von Rechnungen; Bestellungen folgen): Einstellungen nur in `[Mail]` der `elager.ini` (`Server`, `Port`, `Sicherheit` = starttls|tls|none, `Benutzer`, `Passwort` oder `PasswortDatei`, `Absender`, `Antwort_An`), bei jedem Versand gelesen. Ohne `Server`: lokales Relay `localhost`, Port 25 (oder `Port`), ohne TLS und ohne Anmeldung (`Benutzer`/`Passwort` ohne `Server` abgelehnt); Absender aus `[Mail] Absender`, sonst die E-Mail der heute gültigen Firmendaten; fehlen beide, ist Versand nicht eingerichtet. `mail.relay` in Status und `/api/info`. Das Passwort liegt nie in der Datenbank und geht in keine Antwort; `/api/info` meldet nur `mail.configured` und den Absender. `POST /api/settings/mail/test` (Recht `einstellungen`) meldet sich an, ohne zu senden.
+- **Anhang** ist immer das gespeicherte PDF/A-3 (`invoice::pdf`, SHA-256 gegen den Wert beim Ausstellen), Name `<Nummer>.pdf`; Entwürfe nie, stornierte Rechnungen nicht mehr.
+- **Empfänger:** `elager_adr_email` (eine Tabelle, `Zweck` als Code: rechnung, mahnung, bestellung, angebot, lieferschein, allgemein; mehrere je Zweck; Liste der Zwecke in `domain::address_emails::PURPOSES`, ohne CHECK). Rechnung: rechnung → allgemein → `adr.EMail`; Erinnerung: mahnung → rechnung → allgemein → `adr.EMail`. `adr` bleibt unverändert, Zeilen verschwinden mit der Adresse (Trigger).
+- **BCC an mich** (`elager_firma.Email`), nur im Umschlag, nie im Kopf.
+- **Vorlagen** je Version in `elager_firma.Mail_Betreff_Rechnung`, `Mail_Text_Rechnung`, `Mail_Betreff_Erinnerung`, `Mail_Text_Erinnerung` mit Platzhaltern (`{nummer}`, `{art}`, `{datum}`, `{faellig}`, `{betrag}`, `{kunde}`, `{kundennummer}`, `{projekt}`, `{firma}`, `{bezug}`); leer: Standardtexte in `domain::invoice_mail`. Nicht GoBD-relevant (nicht auf der Rechnung): an einer gesperrten Version bleiben nur diese vier Spalten änderbar.
+- **Zahlungserinnerung** (`Art` = Erinnerung): nur ausgestellt, unbezahlt, Fälligkeit verstrichen, Art Rechnung; ohne Gebühren und Stufen.
+- **Versandprotokoll** `elager_rechnung_versand` (Rechnung_ID, Art, Zeit, An, Bcc, Absender, Betreff, Message_ID, Benutzer, Ok, Fehler), nur anhängen (Trigger gegen UPDATE/DELETE); jeder Versuch ab PDF-Prüfung wird geschrieben, auch Fehler. `elager_rechnung` wird nicht angefasst. Erneutes Senden derselben Art nur mit `erneut: true` (GUI: eigener Pflicht-Haken). Scheitert nach erfolgreichem SMTP-Versand nur die Protokollzeile: Erfolg mit `warnung`, Eintrag im Server-Log, Merker im Speicher (gilt bis zum Neustart als versendet). Im offenen Netzbetrieb (ohne Token, ohne Benutzer) ist Versand per REST und MCP gesperrt.
+- **REST:** `GET /api/sales/invoices/{id}/mail?art=Rechnung|Erinnerung` (vorbefüllt), `POST /api/sales/invoices/{id}/send` (`confirm: true`), `GET/PUT /api/addresses/{id}/emails`. Recht wie das Ausstellen (`einstellungen`), E-Mail-Adressen schreiben `teile`. **MCP:** `invoice_send_log`, `send_invoice_email` (nur `confirm: true`, Beschreibung verlangt Rückfrage), `list_addresses`/`create_address`/`update_address` mit `emails`.
+
 ## Phasen
 
 | Phase | Inhalt | Exitkriterium |
@@ -190,7 +201,8 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 | R2 | Lieferschein: Ausliefern mit Lagerabgang und Seriennummern, Storno mit Gegenbuchung, Rücklieferschein; Rechnung aus Lieferscheinen (Sammelrechnung) | Bestand und `bauteilbewegung` nach Ausliefern/Storno exakt wie erwartet; Fehlbestand bricht ohne jede Buchung ab; Rechnungsstorno lässt das Lager unberührt und gibt die Lieferscheine frei |
 | R3 | Angebote auf `kosten`/`kostenpos`, Angebot → Lieferschein/Rechnung, Positionen aus Projekt/Variante | EleLa zeigt ein von ElageR angelegtes Angebot korrekt an (Rundreise mit der Demo-DB) |
 | R4 | GUI-Reiter „Verkauf“, MCP-Werkzeuge, CSV/DATEV-Export, Verfahrensdokumentation (Vorlage) | DATEV-Import beim Steuerberater bzw. in einem Prüfwerkzeug ohne Fehler |
-| später | Abschlags-/Teilrechnungen, E-Rechnung empfangen (Eingangsrechnungen an `bestellen`), Mahnung | je eigener Plan |
+| Versand – Stand | **umgesetzt** (`feat/rechnung-versand`, DDL v25): Rechnung und Zahlungserinnerung per E-Mail (SMTP), Versandprotokoll, E-Mail-Adressen je Zweck, Mail-Vorlagen | Tests mit lettres Stub-Transport (kein Netz), Versand und Tabellen auch auf PostgreSQL und MariaDB |
+| später | Abschlags-/Teilrechnungen, E-Rechnung empfangen (Eingangsrechnungen an `bestellen`), Mahnung mit Stufen und Gebühren | je eigener Plan |
 
 ## Offene Punkte
 

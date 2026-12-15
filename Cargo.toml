@@ -80,6 +80,9 @@ typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
 # frees the memoisation cache of Typst after each invoice (long-running server)
 comemo = "0.5"
+# Sending issued invoices by e-mail (SMTP, src/mail.rs); MIT. Same TLS stack as the
+# server (rustls with ring, webpki roots), no native-tls/OpenSSL; no connection pool
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

@@ -100,9 +100,9 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_package_families", description: "Package families as a tree with package counts. A family is the package's type field as a path separated by '/' (EleLa convention, e.g. 'IC/DIP' = family DIP under IC); set it with create_package/update_package type.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "set_package_family", description: "Put several packages into a family at once (path like 'Bedrahtet/DIP', created if new; '' = without family), e.g. all DIP packages under Bedrahtet/DIP. Returns the number of changed packages.", schema: || obj(json!({"package_ids": {"type": "array", "items": {"type": "integer"}}, "family": {"type": "string"}}), &["package_ids", "family"]), read_only: false, destructive: false },
         Tool { name: "rename_package_family", description: "Rename or move a package family: every package in it (and its sub-families) gets the new path instead, e.g. from 'DIP' to 'IC/DIP' moves DIP under IC; to '' removes the family from these packages (its sub-families move up one level). Sub-families landing on existing families are merged with them; merging or removing cannot be undone. Returns the number of changed packages.", schema: || obj(json!({"from": {"type": "string"}, "to": {"type": "string"}}), &["from", "to"]), read_only: false, destructive: true },
-        Tool { name: "list_addresses", description: "Suppliers, manufacturers, customers (without stored passwords).", schema: || obj(json!({"query": {"type": "string"}, "role": {"type": "string", "enum": ["lieferant", "hersteller", "kunde"]}}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_addresses", description: "Suppliers, manufacturers, customers (without stored passwords). emails: ElageR's e-mail addresses of the address per purpose (zweck: rechnung, mahnung, bestellung, angebot, lieferschein, allgemein; several per purpose possible).", schema: || obj(json!({"query": {"type": "string"}, "role": {"type": "string", "enum": ["lieferant", "hersteller", "kunde"]}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_address", description: "Create an address (supplier, manufacturer and/or customer; set the role flags). Name (Bezeichnung) is required and must be unique. Logins and bank details cannot be set here.", schema: || obj(adr_props(false), &["name"]), read_only: false, destructive: false },
-        Tool { name: "update_address", description: "Change fields of an address by id; only the given fields change (null or an empty string clears a field; role flags also accept 1/0). Logins and bank details are never changed.", schema: || obj(adr_props(true), &["address_id"]), read_only: false, destructive: false },
+        Tool { name: "update_address", description: "Change fields of an address by id; only the given fields change (null or an empty string clears a field; role flags also accept 1/0). emails REPLACES the address's e-mail addresses per purpose (full list; [] removes all): invoices go to zweck rechnung, else allgemein, else the address's email; reminders to mahnung, else rechnung, else allgemein. Logins and bank details are never changed.", schema: || obj(adr_props(true), &["address_id"]), read_only: false, destructive: false },
         Tool { name: "codes", description: "Meaning of numeric status codes (variant status, order status, condition, RoHS, kind).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "book_stock", description: "Book stock in (+) or out (-) in pieces. Identify the place by bauteilkiste_id, or by variant_id (+ optional box_id). Writes a movement journal entry. split_reserve=true (booking in only): fill the place up to its maximum quantity (update_storage_place max_quantity) and book the rest onto the place's reserve place in a reserve box (Reservelager/Massenlager, see set_reserve_box); without a maximum everything goes onto the place. The rest goes to reserve_bauteilkiste_id, else the variant's place in reserve_box_id (compartment reserve_compartment; created and linked to the home place if missing), else the home place's existing reserve place, else an error naming the reserve boxes. home_quantity overrides the computed split. dry_run=true with split_reserve returns the proposed split (home place, maximum, home_qty, reserve_qty, reserve place, reserve boxes; with the reserve options given it checks them like the booking) without booking. print_label=true prints the reserve label of the bag after a split (see print_reserve_label; printer_id optional). Without split_reserve the behaviour is unchanged, and dry_run, home_quantity, the reserve_* parameters and print_label are refused. Once a reserve place exists the variant has two or more places: give bauteilkiste_id (the home place) instead of variant_id alone.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "quantity": {"type": "number", "description": "pieces, negative = withdrawal"}, "reason": {"type": "string"}, "project_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number", "description": "pieces onto the home place (rest into the reserve); default: up to its maximum"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}, "dry_run": {"type": "boolean", "default": false}, "print_label": {"type": "boolean", "default": false}, "printer_id": {"type": "integer"}}), &["quantity"]), read_only: false, destructive: false },
         Tool { name: "set_reserve_box", description: "Flag a box (kiste) as reserve store (Reservelager/Massenlager: bags with the pieces a compartment cannot hold) or remove the flag. Several reserve boxes are possible. list_boxes shows the flag (reservelager).", schema: || obj(json!({"box_id": {"type": "integer"}, "reserve": {"type": "boolean"}}), &["box_id", "reserve"]), read_only: false, destructive: false },
@@ -143,6 +143,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "issue_invoice", description: "ISSUE a draft invoice: allocates the next invoice number, takes the company data as snapshot, renders the PDF/A-3 with the e-invoice (ZUGFeRD/Factur-X EN 16931), stores it read-only and locks the invoice for good (GoBD). Irreversible: only a cancellation can undo it. NEVER call this without the user's explicit consent in this conversation for exactly this invoice; then pass confirm=true. Check get_invoice (pruefung empty) first.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to issue this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "mark_invoice_paid", description: "Record the payment of an issued invoice (status bezahlt): date am (default today; not in the future, not before the invoice date), amount betrag (default the invoice total; must equal it, partial payments come with the journal). Ask the user before calling.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "YYYY-MM-DD"}, "betrag": {"type": ["string", "number"]}}), &["invoice_id"]), read_only: false, destructive: false },
         Tool { name: "cancel_invoice", description: "CANCEL an issued invoice: issues a cancellation invoice (Stornorechnung, own number from the GS range, negative amounts, referencing the original) and sets the original to storniert. Irreversible. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to cancel this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "invoice_send_log", description: "E-mail send log of an invoice (newest first: art Rechnung or Erinnerung = payment reminder, zeit, an, bcc, absender, betreff, message_id, benutzer, ok, fehler), whether e-mail is set up on the server (mail.configured, mail.relay = local relay on localhost, sender; never credentials) and, for an issued invoice, the prefilled e-mail that send_invoice_email would send (vorschlag.rechnung / vorschlag.erinnerung, or grund why not). Changes nothing.", schema: || obj(json!({"invoice_id": {"type": "integer"}}), &["invoice_id"]), read_only: true, destructive: false },
+        Tool { name: "send_invoice_email", description: "SENDS A REAL E-MAIL to the customer: the issued invoice (art Rechnung) or a payment reminder (art Erinnerung, only for an issued, unpaid, overdue invoice) with the stored invoice PDF attached (hash checked). Drafts are never sent. ALWAYS ask the user first and show recipient, subject and text (see invoice_send_log, vorschlag); call only after the user explicitly agreed for exactly this invoice, then pass confirm=true. an: recipients separated by comma (default: the address's e-mails for invoices/reminders, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the company's templates. erneut=true only when the user agreed to send again (the same kind was already sent). Every attempt is logged.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "art": {"type": "string", "enum": ["Rechnung", "Erinnerung"], "default": "Rechnung"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "invoice_pdf", description: "Where the PDF of an issued invoice is: file path on the server, download path of the REST API (/api/sales/invoices/<id>/pdf), size and SHA-256 (checked against the one recorded at issue). with_content=true also returns the PDF as base64.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["invoice_id"]), read_only: true, destructive: false },
         Tool { name: "list_orders", description: "Order list (suggestions and open orders) or archive. Status codes: 0 open, 1 ordered, 2 delivered, 3 stored, 4 later, 5 partial delivery, 6 cancelled.", schema: || obj(json!({"archive": {"type": "boolean"}, "status": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_order", description: "Put a variant on the order list (status open). Picks the cheapest supplier offer for the quantity (packs).", schema: || obj(json!({"variant_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs (VPE)"}, "project_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}, "allow_duplicate": {"type": "boolean"}}), &["variant_id"]), read_only: false, destructive: false },
@@ -237,7 +239,29 @@ fn adr_props(update: bool) -> J {
     }
     p.insert("discount".into(), json!({"type": ["number", "null"], "description": "discount in percent, null clears"}));
     p.insert("rating".into(), json!({"type": ["integer", "null"]}));
+    p.insert(
+        "emails".into(),
+        json!({"type": "array", "description": "e-mail addresses per purpose; replaces all of the address", "items": {"type": "object", "properties": {
+            "zweck": {"type": "string", "enum": domain::address_emails::PURPOSES.iter().map(|x| x.0).collect::<Vec<_>>()},
+            "email": {"type": "string"}, "bemerkung": {"type": "string"}, "sortierung": {"type": "integer"}}, "required": ["zweck", "email"]}}),
+    );
     J::Object(p)
+}
+
+/// The `emails` argument of create_address / update_address (None: not given).
+fn adr_emails_arg(a: &J) -> Result<Option<Vec<domain::address_emails::AdrEmailInput>>> {
+    match a.get("emails") {
+        None | Some(J::Null) => Ok(None),
+        Some(v) => {
+            let list: Vec<domain::address_emails::AdrEmailInput> = serde_json::from_value(v.clone()).map_err(|e| domain::invalid(format!("emails: {e}")))?;
+            // checked before anything is written
+            for e in &list {
+                domain::address_emails::check_email(&e.email)?;
+                domain::address_emails::purpose(e.zweck.as_deref())?;
+            }
+            Ok(Some(list))
+        }
+    }
 }
 
 /// Format-only warnings of the VAT id (check digits of countries not
@@ -824,6 +848,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
     if matches!(name, "knowledge_write" | "knowledge_append" | "wiki_write" | "wiki_append") && crate::api::open_network(st).await {
         return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
     }
+    // no e-mail in the company's name from an open network server
+    if name == "send_invoice_email" && crate::api::open_network(st).await {
+        return Err(domain::conflict(crate::api::OPEN_MAIL_SEND));
+    }
     let v = match name {
         "overview" => serde_json::to_value(misc::overview(db).await?)?,
         "search" => serde_json::to_value(search::search(db, &arg_s(a, "query").unwrap_or_default(), arg_i(a, "limit").unwrap_or(30)).await?)?,
@@ -1163,32 +1191,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let to = a.get("to").and_then(|v| v.as_str()).ok_or_else(|| domain::invalid("Parameter to fehlt"))?;
             json!({"changed": misc::rename_package_family(db, &actor, &from, to).await?, "families": misc::package_families(db).await?})
         }
-        "list_addresses" => rows(misc::addresses(db, arg_s(a, "query").as_deref(), arg_s(a, "role").as_deref()).await?),
-        "create_address" => {
-            // Role flags not given stay unset (NULL), as in EleLa.
-            let d = adr_data(a)?;
-            if !matches!(d.get("bezeichnung"), Some(Value::Text(_))) {
-                return Err(domain::invalid("Parameter name fehlt"));
-            }
-            check_adr_lengths(db, &d).await?;
-            let warn = adr_warnings(&d);
-            let id = misc::generic_save(db, &actor, "adr", None, d).await?;
-            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "warnungen": warn})
-        }
-        "update_address" => {
-            let id = need_i(a, "address_id")?;
-            let d = adr_data(a)?;
-            if d.is_empty() {
-                return Err(domain::invalid("Keine Felder zum Ändern angegeben"));
-            }
-            check_adr_lengths(db, &d).await?;
-            if crate::db::crud::get(db, "adr", id).await?.is_none() {
-                return Err(domain::not_found(format!("Adresse #{id} nicht gefunden")));
-            }
-            let warn = adr_warnings(&d);
-            misc::generic_save(db, &actor, "adr", Some(id), d).await?;
-            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "warnungen": warn})
-        }
+        // own function, boxed: keeps the future of call_tool small (tests run on small stacks)
+        "list_addresses" | "create_address" | "update_address" => Box::pin(address_tool(db, &actor, name, a)).await?,
         "codes" => codes::all(),
         // own function, boxed: keeps the future of call_tool small (tests run on small stacks)
         "book_stock" | "set_reserve_box" | "print_reserve_label" => Box::pin(reserve_tool(db, &actor, name, a)).await?,
@@ -1689,7 +1693,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             json!({"order": orders::change_line(db, &actor, id, &change).await?})
         }
         "list_invoices" | "get_invoice" | "create_invoice" | "update_invoice_draft" | "delete_invoice_draft" | "issue_invoice" | "cancel_invoice"
-        | "mark_invoice_paid" | "invoice_pdf" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
+        | "mark_invoice_paid" | "invoice_pdf" | "invoice_send_log" | "send_invoice_email" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
         "set_order_status" => {
             orders::set_status(db, &actor, need_i(a, "order_id")?, need_i(a, "status")?).await?;
             json!({"ok": true})
@@ -1991,6 +1995,62 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
     Ok(v)
 }
 
+/// Address tools: list, create, update (with ElageR's e-mail addresses per purpose).
+async fn address_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    Ok(match name {
+        "list_addresses" => {
+            let mut out = rows(misc::addresses(db, arg_s(a, "query").as_deref(), arg_s(a, "role").as_deref()).await?);
+            let emails = domain::address_emails::all(db).await?;
+            if let J::Array(list) = &mut out {
+                for r in list.iter_mut() {
+                    let id = r.get("id").and_then(J::as_i64).unwrap_or(0);
+                    if let J::Object(o) = r {
+                        o.insert("emails".into(), serde_json::to_value(emails.get(&id).cloned().unwrap_or_default())?);
+                    }
+                }
+            }
+            out
+        }
+        "create_address" => {
+            // Role flags not given stay unset (NULL), as in EleLa.
+            let d = adr_data(a)?;
+            if !matches!(d.get("bezeichnung"), Some(Value::Text(_))) {
+                return Err(domain::invalid("Parameter name fehlt"));
+            }
+            check_adr_lengths(db, &d).await?;
+            let warn = adr_warnings(&d);
+            let emails = adr_emails_arg(a)?;
+            let id = misc::generic_save(db, actor, "adr", None, d).await?;
+            if let Some(e) = &emails {
+                domain::address_emails::replace(db, actor, id, e).await?;
+            }
+            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "emails": domain::address_emails::list(db, id).await?, "warnungen": warn})
+        }
+        "update_address" => {
+            let id = need_i(a, "address_id")?;
+            let d = adr_data(a)?;
+            let emails = adr_emails_arg(a)?;
+            if d.is_empty() && emails.is_none() {
+                return Err(domain::invalid("Keine Felder zum Ändern angegeben"));
+            }
+            check_adr_lengths(db, &d).await?;
+            if crate::db::crud::get(db, "adr", id).await?.is_none() {
+                return Err(domain::not_found(format!("Adresse #{id} nicht gefunden")));
+            }
+            let warn = adr_warnings(&d);
+            if !d.is_empty() {
+                misc::generic_save(db, actor, "adr", Some(id), d).await?;
+            }
+            if let Some(e) = &emails {
+                domain::address_emails::replace(db, actor, id, e).await?;
+            }
+            json!({"id": id, "address": misc::generic_get(db, "adr", id).await?, "emails": domain::address_emails::list(db, id).await?, "warnungen": warn})
+        }
+        _ => unreachable!("address_tool: {name}"),
+    })
+}
+
+
 /// The invoice tools (own function: keeps the future of `call_tool` small).
 async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     let actor = actor.clone();
@@ -2042,6 +2102,44 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
             let p: domain::invoice::Payment = serde_json::from_value(a.clone()).map_err(|e| domain::invalid(format!("Ungültige Angaben: {e}")))?;
             domain::invoice::mark_paid(db, &actor, id, &p).await?;
             serde_json::to_value(domain::invoice::get(db, id).await?)?
+        }
+        "invoice_send_log" => {
+            let id = need_i(a, "invoice_id")?;
+            let status = crate::api::mail_status(st).await;
+            let inv = domain::invoice::get(db, id).await?;
+            let mut vorschlag = serde_json::Map::new();
+            for k in [domain::invoice_mail::Kind::Rechnung, domain::invoice_mail::Kind::Erinnerung] {
+                let v = match domain::invoice_mail::prepare(db, status.clone(), id, k).await {
+                    Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "schon_versendet": p.schon_versendet}),
+                    Err(e) => json!({"grund": e.to_string()}),
+                };
+                vorschlag.insert(k.as_str().to_lowercase(), v);
+            }
+            json!({
+                "invoice_id": id,
+                "nummer": inv.nummer,
+                "status": inv.status,
+                "mail": {"configured": status.configured, "relay": status.relay, "absender": status.absender, "fehler": status.fehler},
+                "versand": inv.versand,
+                "vorschlag": vorschlag,
+            })
+        }
+        "send_invoice_email" => {
+            let id = need_i(a, "invoice_id")?;
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("E-Mail-Versand nur mit confirm=true – und nur, wenn der Nutzer genau diesem Versand ausdrücklich zugestimmt hat"));
+            }
+            let req = domain::invoice_mail::SendRequest {
+                art: domain::invoice_mail::Kind::parse(&arg_s(a, "art").unwrap_or_default())?,
+                an: arg_s(a, "an"),
+                bcc: arg_b(a, "bcc"),
+                betreff: a.get("betreff").and_then(J::as_str).map(str::to_string),
+                text: a.get("text").and_then(J::as_str).map(str::to_string),
+                confirm: true,
+                erneut: arg_b(a, "erneut") == Some(true),
+            };
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st).await, &actor, id, &req).await?)?
         }
         "invoice_pdf" => {
             let id = need_i(a, "invoice_id")?;
@@ -3734,6 +3832,17 @@ mod tests {
     /// Writing the knowledge base needs the right `teile` in the GUI (generic
     /// endpoint `/t/wissen`); MCP has no user rights (token or local, like an
     /// administrator); an open network server writes neither Wissen nor wikis.
+    /// send_invoice_email is refused on an open network server.
+    #[tokio::test]
+    async fn send_invoice_email_open_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Arc::try_unwrap(state(crate::db::test_db(dir.path()).await, false)).ok().unwrap();
+        s.loopback_only = false;
+        let st = Arc::new(s);
+        let (err, v) = call(&st, "send_invoice_email", json!({"invoice_id": 1, "confirm": true})).await;
+        assert!(err && v.as_str().unwrap().contains("E-Mails versenden nur lokal"), "{v}");
+    }
+
     #[tokio::test]
     async fn knowledge_rights() {
         use axum::http::Method;

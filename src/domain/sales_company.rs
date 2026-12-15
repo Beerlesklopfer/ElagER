@@ -70,7 +70,15 @@ const TEXT_FIELDS: &[(&str, &str)] = &[
     ("kontenrahmen", "Kontenrahmen"),
     ("einleitung", "Einleitung"),
     ("einleitung_gutschrift", "Einleitung Storno/Gutschrift"),
+    ("mail_betreff_rechnung", "E-Mail-Betreff Rechnung"),
+    ("mail_text_rechnung", "E-Mail-Text Rechnung"),
+    ("mail_betreff_erinnerung", "E-Mail-Betreff Zahlungserinnerung"),
+    ("mail_text_erinnerung", "E-Mail-Text Zahlungserinnerung"),
 ];
+
+/// The e-mail templates (DDL v25): key, longest text in characters.
+pub const MAIL_FIELDS: &[(&str, usize)] =
+    &[("mail_betreff_rechnung", 255), ("mail_text_rechnung", 5000), ("mail_betreff_erinnerung", 255), ("mail_text_erinnerung", 5000)];
 
 /// Default introduction of an invoice when the version has none
 /// (`Einleitung` empty).
@@ -82,7 +90,7 @@ pub const EINLEITUNG_MAX: usize = 2000;
 /// All keys [`save`] takes besides `id`.
 pub const FIELDS: &[&str] = &[
     "gueltig_ab", "name", "zusatz", "strasse", "plz", "ort", "land", "telefon", "email", "web", "steuernummer", "ustidnr", "kontenrahmen", "kleinunternehmer", "zahlungsziel_tage", "stundensatz", "aufschlag",
-    "einleitung", "einleitung_gutschrift",
+    "einleitung", "einleitung_gutschrift", "mail_betreff_rechnung", "mail_text_rechnung", "mail_betreff_erinnerung", "mail_text_erinnerung",
 ];
 
 fn ser_money<S: serde::Serializer>(d: &Option<Decimal>, s: S) -> Result<S::Ok, S::Error> {
@@ -135,6 +143,11 @@ pub struct Company {
     pub einleitung: Option<String>,
     /// introduction of cancellations and credit notes (None: the code's default)
     pub einleitung_gutschrift: Option<String>,
+    /// e-mail templates (v25; None: the defaults of `invoice_mail`)
+    pub mail_betreff_rechnung: Option<String>,
+    pub mail_text_rechnung: Option<String>,
+    pub mail_betreff_erinnerung: Option<String>,
+    pub mail_text_erinnerung: Option<String>,
 }
 
 impl Company {
@@ -154,6 +167,10 @@ impl Company {
             "kontenrahmen" => &mut self.kontenrahmen,
             "einleitung" => &mut self.einleitung,
             "einleitung_gutschrift" => &mut self.einleitung_gutschrift,
+            "mail_betreff_rechnung" => &mut self.mail_betreff_rechnung,
+            "mail_text_rechnung" => &mut self.mail_text_rechnung,
+            "mail_betreff_erinnerung" => &mut self.mail_betreff_erinnerung,
+            "mail_text_erinnerung" => &mut self.mail_text_erinnerung,
             _ => return None,
         })
     }
@@ -175,6 +192,10 @@ impl Company {
             "kontenrahmen" => self.kontenrahmen.as_deref(),
             "einleitung" => self.einleitung.as_deref(),
             "einleitung_gutschrift" => self.einleitung_gutschrift.as_deref(),
+            "mail_betreff_rechnung" => self.mail_betreff_rechnung.as_deref(),
+            "mail_text_rechnung" => self.mail_text_rechnung.as_deref(),
+            "mail_betreff_erinnerung" => self.mail_betreff_erinnerung.as_deref(),
+            "mail_text_erinnerung" => self.mail_text_erinnerung.as_deref(),
             _ => None,
         }
     }
@@ -238,12 +259,18 @@ async fn ensure(db: &Db) -> Result<()> {
     }
 }
 
-fn select_sql(b: Backend) -> String {
+/// The e-mail templates are stored (DDL v25).
+pub fn has_mail_templates(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "mail_text_erinnerung")
+}
+
+fn select_sql(b: Backend, schema: &crate::db::Schema) -> String {
     format!(
         "SELECT ID, Gueltig_Ab, Name, Zusatz, Strasse, PLZ, Ort, Land, Telefon, Email, Web, Steuernummer, UStIdNr, \
-         Kontenrahmen, Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo, Einleitung, Einleitung_Gutschrift, AendDatum FROM {TABLE}",
+         Kontenrahmen, Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo, Einleitung, Einleitung_Gutschrift{}, AendDatum FROM {TABLE}",
         decimal::select(b, "Stundensatz", "stundensatz"),
         decimal::select(b, "Aufschlag", "aufschlag"),
+        if has_mail_templates(schema) { ", Mail_Betreff_Rechnung, Mail_Text_Rechnung, Mail_Betreff_Erinnerung, Mail_Text_Erinnerung" } else { "" },
     )
 }
 
@@ -280,6 +307,10 @@ fn from_row(r: &Row) -> Result<Company> {
         logo_id: logo_ref(r.text("logo")),
         einleitung: text("einleitung"),
         einleitung_gutschrift: text("einleitung_gutschrift"),
+        mail_betreff_rechnung: text("mail_betreff_rechnung"),
+        mail_text_rechnung: text("mail_text_rechnung"),
+        mail_betreff_erinnerung: text("mail_betreff_erinnerung"),
+        mail_text_erinnerung: text("mail_text_erinnerung"),
     })
 }
 
@@ -306,7 +337,7 @@ pub async fn valid_on_tx(tx: &mut Tx, date: NaiveDate, lock: bool) -> Result<Opt
         (true, Backend::Postgres) => " FOR SHARE",
         (true, Backend::MySql) => " LOCK IN SHARE MODE",
     };
-    let sql = format!("{} WHERE ID = ?{share}", select_sql(tx.backend));
+    let sql = format!("{} WHERE ID = ?{share}", select_sql(tx.backend, &tx.schema));
     match tx.query_one(&sql, &[Value::Int(id)]).await? {
         Some(r) => Ok(Some(from_row(&r)?)),
         None => Ok(None),
@@ -322,7 +353,8 @@ pub async fn valid_on(db: &Db, date: NaiveDate) -> Result<Option<Company>> {
         .await?
         .as_i64();
     let Some(id) = id else { return Ok(None) };
-    match db.query_one(&format!("{} WHERE ID = ?", select_sql(db.backend)), &[Value::Int(id)]).await? {
+    let sql = format!("{} WHERE ID = ?", select_sql(db.backend, &*db.schema().await));
+    match db.query_one(&sql, &[Value::Int(id)]).await? {
         Some(r) => Ok(Some(from_row(&r)?)),
         None => Ok(None),
     }
@@ -334,7 +366,8 @@ pub async fn current(db: &Db) -> Result<Option<Company>> {
 }
 
 async fn views(db: &Db, cond: &str, params: &[Value]) -> Result<Vec<CompanyView>> {
-    let rows = db.query(&format!("{}{cond} ORDER BY Gueltig_Ab DESC", select_sql(db.backend)), params).await?;
+    let sql = format!("{}{cond} ORDER BY Gueltig_Ab DESC", select_sql(db.backend, &*db.schema().await));
+    let rows = db.query(&sql, params).await?;
     let counts = db
         .query("SELECT Firma_ID AS id, COUNT(*) AS n FROM elager_rechnung WHERE Status <> 'Entwurf' AND Firma_ID IS NOT NULL GROUP BY Firma_ID", &[])
         .await?;
@@ -474,6 +507,16 @@ pub fn validate(c: &mut Company) -> Result<()> {
             errs.push(format!("{label}: höchstens {EINLEITUNG_MAX} Zeichen"));
         }
     }
+    for (k, max) in MAIL_FIELDS {
+        let label = TEXT_FIELDS.iter().find(|f| f.0 == *k).map(|f| f.1).unwrap_or(k);
+        let v = c.text(k).unwrap_or("");
+        if v.chars().count() > *max {
+            errs.push(format!("{label}: höchstens {max} Zeichen"));
+        }
+        if k.contains("betreff") && v.contains(['\r', '\n']) {
+            errs.push(format!("{label}: keine Zeilenumbrüche"));
+        }
+    }
     if let Some(d) = c.aufschlag {
         match Scale::Pct.check(d, "Aufschlag") {
             Ok(_) if d.is_sign_negative() && !d.is_zero() => errs.push("Aufschlag darf nicht negativ sein".into()),
@@ -577,7 +620,7 @@ fn data_of(c: &Company) -> crud::Data {
 fn locked_msg(c: &Company, n: i64) -> anyhow::Error {
     let ab = c.gueltig_ab.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default();
     conflict(format!(
-        "Die Firmendaten gültig ab {ab} stehen auf {n} ausgestellten Rechnung(en) und bleiben unverändert. \
+        "Die Firmendaten gültig ab {ab} stehen auf {n} ausgestellten Rechnung(en) und bleiben unverändert (nur die E-Mail-Vorlagen sind änderbar). \
          Änderungen als neue Version mit eigenem „Gültig ab“ speichern (z. B. ab heute)."
     ))
 }
@@ -642,34 +685,65 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
         (None, Some(d)) => tx.scalar(&format!("SELECT ID FROM {TABLE} WHERE Gueltig_Ab = ?"), &[Value::Date(d)]).await?.as_i64(),
         (None, None) => valid_on_tx(&mut tx, today(), false).await?.and_then(|c| c.id),
     };
-    let (mut c, neu) = match target {
+    // locked: issued invoices name the version (only the mail templates may change)
+    let (mut c, neu, locked) = match target {
         Some(tid) => {
             let row = crud::lock_row(&mut tx, TABLE, tid).await?.ok_or_else(|| not_found(format!("Firmendaten #{tid} nicht gefunden")))?;
             // the decimals exactly, under the lock just taken
-            let r = tx.query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend)), &[Value::Int(tid)]).await?.unwrap_or(row);
+            let r = tx.query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend, &tx.schema)), &[Value::Int(tid)]).await?.unwrap_or(row);
             let c = from_row(&r)?;
             let n = issued_count(&mut tx, tid).await?;
-            if n > 0 {
-                return Err(locked_msg(&c, n));
-            }
-            (c, false)
+            (c, false, n)
         }
         None => {
             let from = date.unwrap_or_else(today);
             let mut c = valid_on_tx(&mut tx, from, false).await?.unwrap_or_default();
             c.id = None;
             c.gueltig_ab = Some(from);
-            (c, true)
+            (c, true, 0)
         }
     };
+    let before = c.clone();
     apply(&mut c, input)?;
     validate(&mut c)?;
+    if locked > 0 {
+        // the mail templates are not printed on the invoice (not GoBD-relevant):
+        // they may change on a locked version, everything else may not
+        let mut old = before;
+        let _ = validate(&mut old);
+        let strip = |mut d: crud::Data| {
+            for (k, _) in MAIL_FIELDS {
+                d.shift_remove(*k);
+            }
+            d
+        };
+        if !has_mail_templates(&tx.schema) || strip(data_of(&old)) != strip(data_of(&c)) {
+            return Err(locked_msg(&c, locked));
+        }
+        let all = data_of(&c);
+        let d: crud::Data = MAIL_FIELDS.iter().filter_map(|(k, _)| all.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
+        if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
+            return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));
+        }
+        let id = c.id.ok_or_else(|| not_found("Firmendaten ohne ID"))?;
+        crud::update(&mut tx, TABLE, id, &d).await?;
+        tx.commit().await?;
+        return Ok(Saved { id, neu: false, firma: get(db, id).await?, warnungen: Vec::new() });
+    }
     let kr = c.kontenrahmen.clone().unwrap_or_default();
     let known = charts_tx(&mut tx).await?;
     if !known.is_empty() && !known.contains(&kr) {
         return Err(invalid(format!("Kontenrahmen {kr} hat keine Konten (vorhanden: {}); erst Konten dafür anlegen", known.join(", "))));
     }
-    let d = data_of(&c);
+    let mut d = data_of(&c);
+    if !has_mail_templates(&tx.schema) {
+        if MAIL_FIELDS.iter().any(|(k, _)| c.text(k).is_some()) {
+            return Err(invalid("E-Mail-Vorlagen brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        }
+        for (k, _) in MAIL_FIELDS {
+            d.shift_remove(*k);
+        }
+    }
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));
     }
@@ -684,7 +758,6 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
             c.gueltig_ab.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default()
         )));
     }
-    let mut d = d;
     if c.id.is_none() {
         // a new version carries the period lock chosen once (trigger: same
         // value); under the lock of all versions, see set_period_lock
@@ -788,7 +861,7 @@ pub async fn set_logo(db: &Db, actor: &Actor, id: i64, logo: Option<(Vec<u8>, Op
     let row = crud::lock_row(&mut tx, TABLE, id).await?.ok_or_else(|| not_found(format!("Firmendaten #{id} nicht gefunden")))?;
     let n = issued_count(&mut tx, id).await?;
     if n > 0 {
-        let r = tx.query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend)), &[Value::Int(id)]).await?.unwrap_or(row.clone());
+        let r = tx.query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend, &tx.schema)), &[Value::Int(id)]).await?.unwrap_or(row.clone());
         return Err(locked_msg(&from_row(&r)?, n));
     }
     let old = logo_ref(row.text("logo"));

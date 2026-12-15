@@ -42,6 +42,18 @@
 //!   (`Bank`, `SWIFT`, `IBAN`) are copied once (marker [`ADR_BANK_MIGRATED`],
 //!   [`adr_bank_statements`]); `adr` stays untouched and is not kept in sync:
 //!   ElageR reads and writes only its own table from then on
+//! * (v25) `elager_firma.Mail_Betreff_Rechnung`, `Mail_Text_Rechnung`,
+//!   `Mail_Betreff_Erinnerung`, `Mail_Text_Erinnerung` – e-mail templates for
+//!   sending invoices and payment reminders (empty: the code's default)
+//! * (v25) `elager_adr_email` – e-mail addresses of an EleLa address per
+//!   purpose (`Zweck`: rechnung, mahnung, bestellung … see
+//!   `domain::address_emails::PURPOSES`), several rows per purpose, with
+//!   `Bemerkung` and `Sortierung`; `adr` stays untouched; deleted with its
+//!   address (trigger [`ADR_EMAIL_TRIGGER`] on `adr`)
+//! * (v25) `elager_rechnung_versand` – send log of invoices and reminders
+//!   (`Art` Rechnung | Erinnerung, time, recipients, BCC, sender, subject,
+//!   Message-ID, user, `Ok`, error text); append-only (trigger: no UPDATE of
+//!   its data, no DELETE), `elager_rechnung` itself is never touched
 //!
 //! All tables follow EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and get
 //! the stamp/audit triggers of the EleLa tables (named as
@@ -95,6 +107,8 @@ pub const SALES_TABLES: &[&str] = &[
     "elager_lieferscheinpos",
     "elager_konto_zuordnung",
     "elager_bankkonto",
+    "elager_adr_email",
+    "elager_rechnung_versand",
 ];
 
 /// PostgreSQL stamp/audit functions of the sales tables (dropped with CASCADE on uninstall).
@@ -204,7 +218,44 @@ const FIRMA: &[Col] = &[
     // empty: the default text of the code
     ("Einleitung", Ty::Text, ""),
     ("Einleitung_Gutschrift", Ty::Text, ""),
+    // v25: e-mail templates (subject, text) for invoices and payment
+    // reminders; empty: the default text of the code (domain::invoice_mail)
+    ("Mail_Betreff_Rechnung", Ty::Str(255), ""),
+    ("Mail_Text_Rechnung", Ty::Text, ""),
+    ("Mail_Betreff_Erinnerung", Ty::Str(255), ""),
+    ("Mail_Text_Erinnerung", Ty::Text, ""),
 ];
+
+/// v25: e-mail addresses of an address (EleLa's `adr`) per purpose; the
+/// purposes are a list in the code (`domain::address_emails::PURPOSES`), no
+/// CHECK, so a later purpose needs no DDL change.
+const ADR_EMAIL: &[Col] = &[
+    ("Adr_ID", Ty::Int, "NOT NULL"),
+    // rechnung | mahnung | bestellung | angebot | lieferschein | allgemein …
+    ("Zweck", Ty::Str(20), "NOT NULL DEFAULT 'allgemein'"),
+    ("Email", Ty::Str(250), "NOT NULL"),
+    // e.g. "Buchhaltung Frau X"
+    ("Bemerkung", Ty::Str(100), ""),
+    ("Sortierung", Ty::Int, ""),
+];
+
+/// v25: what was sent when to whom (invoice or payment reminder by e-mail).
+const VERSAND: &[Col] = &[
+    ("Rechnung_ID", Ty::Int, "NOT NULL"),
+    // Rechnung | Erinnerung
+    ("Art", Ty::Str(12), "NOT NULL DEFAULT 'Rechnung'"),
+    ("Zeit", Ty::Ts, "NOT NULL"),
+    ("An", Ty::Str(500), "NOT NULL"),
+    ("Bcc", Ty::Str(250), ""),
+    ("Absender", Ty::Str(250), ""),
+    ("Betreff", Ty::Str(255), ""),
+    ("Message_ID", Ty::Str(255), ""),
+    ("Benutzer", Ty::Str(100), ""),
+    // 1: handed to the SMTP server; 0: failed (Fehler says why)
+    ("Ok", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Fehler", Ty::Text, ""),
+];
+const VERSAND_CHECKS: &[&str] = &["CHECK (Art IN ('Rechnung', 'Erinnerung'))"];
 
 const BANKKONTO: &[Col] = &[
     // NULL: the own company; else the address (customer) the account belongs to
@@ -472,6 +523,7 @@ const MSG_NK: &str = "Nummernkreis ist in Gebrauch: Nummer nicht verringerbar, A
 const MSG_STD: &str = "Es gibt schon ein Standardkonto: höchstens eines je Inhaber";
 const MSG_FS: &str = "Festschreibung ist schon gewählt und nicht mehr änderbar";
 const MSG_FS_VAL: &str = "Festschreibung: manuell (ohne Frist) oder automatisch mit Frist von 1 bis 3650 Tagen";
+const MSG_VERSAND: &str = "Versandprotokoll ist unveränderlich: Einträge werden weder geändert noch gelöscht";
 const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen oder Gutschriften benutzt";
 
 /// Rules shared by both document headers (`table` with its lines `lines`/`fk`):
@@ -673,6 +725,11 @@ fn bankkonto_rules() -> Vec<Rule> {
     ]
 }
 
+/// `elager_rechnung_versand`: append-only (the stamp columns may follow).
+fn versand_rules(b: Backend) -> Vec<Rule> {
+    vec![Rule::new("UPDATE", protected_changed(b, VERSAND, &[]), MSG_VERSAND), Rule::new("DELETE", "1 = 1", MSG_VERSAND)]
+}
+
 /// Name of the lock trigger (and PostgreSQL function) of `table` for `event`.
 fn lock_name(table: &str, event: &str, n: usize) -> String {
     let e = match event {
@@ -787,10 +844,12 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
             .collect(),
     };
     // the cleanup trigger on EleLa's adr
-    v.push(match b {
-        Backend::Postgres => format!("DROP FUNCTION IF EXISTS {ADR_BANK_TRIGGER}() CASCADE"),
-        _ => format!("DROP TRIGGER IF EXISTS {ADR_BANK_TRIGGER}"),
-    });
+    for t in [ADR_BANK_TRIGGER, ADR_EMAIL_TRIGGER] {
+        v.push(match b {
+            Backend::Postgres => format!("DROP FUNCTION IF EXISTS {t}() CASCADE"),
+            _ => format!("DROP TRIGGER IF EXISTS {t}"),
+        });
+    }
     v
 }
 
@@ -860,7 +919,7 @@ fn account_seed(b: Backend) -> Vec<String> {
     v
 }
 
-/// Columns v24 adds to tables created by v23 (table, column, type).
+/// Columns v24 and v25 add to tables created before (table, column, type).
 const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_firma", "Kontenrahmen", "VARCHAR(20) NOT NULL DEFAULT 'SKR03'"),
     ("elager_firma", "Festschreibung_Art", "VARCHAR(20)"),
@@ -870,6 +929,11 @@ const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_rechnung", "Projekt_ID", "INTEGER"),
     ("elager_rechnung", "Kunde_Nr", "VARCHAR(30)"),
     ("elager_rechnung", "Einleitung", "TEXT"),
+    // v25
+    ("elager_firma", "Mail_Betreff_Rechnung", "VARCHAR(255)"),
+    ("elager_firma", "Mail_Text_Rechnung", "TEXT"),
+    ("elager_firma", "Mail_Betreff_Erinnerung", "VARCHAR(255)"),
+    ("elager_firma", "Mail_Text_Erinnerung", "TEXT"),
 ];
 
 /// v24: the columns of [`V24_COLUMNS`] on tables created by v23 (before the
@@ -894,7 +958,7 @@ fn columns_v24(b: Backend) -> Vec<String> {
     v
 }
 
-/// All statements of v23 and v24 (each idempotent).
+/// All statements of v23 to v25 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),
@@ -919,6 +983,10 @@ pub fn statements(b: Backend) -> Vec<String> {
         create_table(b, "elager_bankkonto", BANKKONTO, &sqlite_opt_dates(b)),
         index(b, false, "elager_bankkonto_adr_ix", "elager_bankkonto", "Adr_ID"),
         index(b, false, "elager_bankkonto_iban_ix", "elager_bankkonto", "IBAN"),
+        create_table(b, "elager_adr_email", ADR_EMAIL, &[]),
+        index(b, false, "elager_adr_email_ix", "elager_adr_email", "Adr_ID, Zweck"),
+        create_table(b, "elager_rechnung_versand", VERSAND, VERSAND_CHECKS),
+        index(b, false, "elager_rechnung_versand_ix", "elager_rechnung_versand", "Rechnung_ID"),
     ];
     v.extend(columns_v24(b));
     v.extend(stamp_triggers(b));
@@ -930,6 +998,7 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(lock_triggers(b, "elager_ust_satz", &ust_satz_rules(b)));
     v.extend(lock_triggers(b, "elager_firma", &firma_rules(b)));
     v.extend(lock_triggers(b, "elager_bankkonto", &bankkonto_rules()));
+    v.extend(lock_triggers(b, "elager_rechnung_versand", &versand_rules(b)));
     if b != Backend::MySql {
         v.push("CREATE UNIQUE INDEX IF NOT EXISTS elager_bankkonto_std_ux ON elager_bankkonto (COALESCE(Adr_ID, 0)) WHERE Standard = 1".into());
     }
@@ -994,7 +1063,35 @@ pub fn adr_bank_statements(b: Backend) -> Vec<String> {
         format!("INSERT INTO elager_meta (name, val, txt) SELECT '{ADR_BANK_MIGRATED}', 1, 'Bankdaten der Adressen übernommen'{dual} WHERE {todo}"),
     ];
     v.extend(adr_cleanup_trigger(b));
+    v.extend(adr_email_cleanup_trigger(b));
     v
+}
+
+/// Trigger on EleLa's `adr` (v25): deleting an address deletes its rows in
+/// `elager_adr_email`.
+pub const ADR_EMAIL_TRIGGER: &str = "elager_adr_email_adr_cleanup";
+
+fn adr_email_cleanup_trigger(b: Backend) -> Vec<String> {
+    let t = ADR_EMAIL_TRIGGER;
+    match b {
+        Backend::Sqlite => vec![
+            format!("DROP TRIGGER IF EXISTS {t}"),
+            format!("CREATE TRIGGER {t} AFTER DELETE ON adr BEGIN DELETE FROM elager_adr_email WHERE Adr_ID = OLD.ID; END"),
+        ],
+        Backend::Postgres => vec![
+            format!(
+                "CREATE OR REPLACE FUNCTION {t}() RETURNS trigger LANGUAGE plpgsql AS $f$\nBEGIN\n  DELETE FROM elager_adr_email WHERE adr_id = OLD.id;\n  RETURN NULL;\nEND\n$f$"
+            ),
+            format!(
+                "DO $d$\nBEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = '{t}' AND tgrelid = 'adr'::regclass) THEN\n    \
+                 CREATE TRIGGER {t} AFTER DELETE ON adr FOR EACH ROW EXECUTE FUNCTION {t}();\n  END IF;\nEND\n$d$"
+            ),
+        ],
+        Backend::MySql => vec![
+            format!("DROP TRIGGER IF EXISTS {t}"),
+            format!("CREATE TRIGGER {t} AFTER DELETE ON adr FOR EACH ROW DELETE FROM elager_adr_email WHERE Adr_ID = OLD.ID"),
+        ],
+    }
 }
 
 /// Trigger on EleLa's `adr`: deleting an address deletes its rows in

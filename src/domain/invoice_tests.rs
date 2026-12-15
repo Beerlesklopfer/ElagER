@@ -612,6 +612,8 @@ async fn fresh_server_db(url: String) -> Db {
         _ => "SELECT 1 WHERE 1 = 0",
     };
     assert!(db.locked_unless(&[], probe, &ddl_sales::statements(db.backend)).await.unwrap());
+    // the cleanup triggers on adr (bank accounts, e-mail addresses; v25)
+    ddl::run(&db, &ddl_sales::adr_bank_statements(db.backend)).await.unwrap();
     db.reload_schema().await.unwrap();
     db
 }
@@ -663,6 +665,32 @@ async fn server_suite(db: &Db) {
     assert_eq!((inv.status.as_str(), inv.bezahlt_betrag), (PAID, Some(d("199.90"))));
     let (_, bytes) = pdf(db, &store, b).await.unwrap();
     assert!(bytes.starts_with(b"%PDF-"));
+
+    // e-mail (v25): addresses per purpose, sending through the stub, send log
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail, Kunde) VALUES (7, 'Kunde Sieben', 'info@example.com', 1)").await.unwrap();
+    crate::domain::address_emails::tests::suite(db).await;
+    let to = crate::domain::address_emails::AdrEmailInput { zweck: Some("rechnung".into()), email: "erika@example.com".into(), ..Default::default() };
+    crate::domain::address_emails::replace(db, &actor(), 1, &[to]).await.unwrap();
+    use crate::domain::invoice_mail::{self as im, Kind, SendRequest};
+    let (cfg, stub) = crate::mail::Config::stub("rechnung@example.org", true);
+    let req = SendRequest { art: Kind::Rechnung, confirm: true, ..Default::default() };
+    let r = im::send(db, &store, Ok(cfg.clone()), &actor(), b, &req).await.unwrap();
+    assert_eq!(r.an, "erika@example.com");
+    assert_eq!(stub.messages().await.len(), 1);
+    let (bad, _) = crate::mail::Config::stub("rechnung@example.org", false);
+    assert!(im::send(db, &store, Ok(bad), &actor(), b, &SendRequest { erneut: true, ..req.clone() }).await.is_err());
+    let l = im::log(db, b).await.unwrap();
+    assert_eq!(l.len(), 2);
+    assert!(!l[0].ok && l[0].fehler.is_some() && l[1].ok && l[1].message_id.is_some(), "{l:?}");
+    let row = list(db, &Default::default()).await.unwrap().into_iter().find(|x| x.id == b).unwrap();
+    assert_eq!(row.versand_anzahl, 1);
+    assert!(row.versendet_am.is_some());
+    assert!(db.execute_raw("UPDATE elager_rechnung_versand SET An = 'x@example.com'").await.is_err(), "append-only");
+    assert!(db.execute_raw("DELETE FROM elager_rechnung_versand").await.is_err(), "append-only");
+    // a draft is never sent, a paid invoice gets no reminder
+    let c = draft(db, 1, vec![li("X", "1", "1")]).await;
+    assert!(im::send(db, &store, Ok(cfg.clone()), &actor(), c, &req).await.unwrap_err().to_string().contains("Entwurf"));
+    assert!(im::send(db, &store, Ok(cfg), &actor(), b, &SendRequest { art: Kind::Erinnerung, ..req }).await.unwrap_err().to_string().contains("bezahlt"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
