@@ -1843,11 +1843,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("status: ganze Zahl 0–5 erwartet"))?),
             };
             let m = domain::revisions::MetaChange { bezeichnung: text("name")?, beschreibung: text("description")?, status, bearbeiter: text("editor")? };
-            domain::revisions::update_meta(db, &actor, id, vid, &m).await?;
-            let dir = crate::api::project_folder(st, id).await.map_err(|e| e.message());
-            let ov = domain::revisions::overview(db, id, dir).await?;
-            let v = ov.versions.into_iter().find(|v| v.row.int("id") == Some(vid)).ok_or_else(|| domain::not_found(format!("Version #{vid} nicht gefunden")))?;
-            serde_json::to_value(v)?
+            let row = domain::revisions::update_meta(db, &actor, id, vid, &m).await?;
+            // saved: the answer is built from the row; without folder no tag state
+            let dir = crate::api::project_folder(st, id).await.ok().flatten();
+            domain::revisions::describe(row, dir.as_deref()).await
         }
         "start_new_revision" => {
             let id = need_i(a, "project_id")?;
@@ -3709,6 +3708,8 @@ mod tests {
         assert_eq!(r["row"]["bearbeiter"], "Anna");
         assert_eq!((r["row"]["version"].as_str(), r["row"]["revision"].as_str()), (Some("1.0"), Some("A")));
         assert_eq!(r["label"], "1.0 Rev. A");
+        // no folder: no tag state, but the change is reported as saved
+        assert!(r["tag"].as_str() == Some("v1.0-A") && r["commit"].is_null() && r.get("tag_present").is_none(), "{r}");
         // still frozen
         let (_, ov) = call(&st, "project_revisions", json!({"project_id": id})).await;
         assert_eq!(ov["frozen"]["version_id"].as_i64(), Some(vid), "{ov}");

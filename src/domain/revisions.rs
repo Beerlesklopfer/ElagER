@@ -372,11 +372,12 @@ const MAX_BEZEICHNUNG: usize = 100;
 const MAX_BEARBEITER: usize = 50;
 const MAX_BESCHREIBUNG_BYTES: usize = 65_535;
 
-/// One line of text: trimmed, no control characters, at most `max` characters.
+/// One line of text: trimmed, no control or format characters (Cc, Cf such as
+/// U+202E, U+2028/U+2029), at most `max` characters.
 fn one_line(field: &str, s: &str, max: usize) -> Result<String> {
     let s = s.trim();
-    if s.chars().any(char::is_control) {
-        return Err(invalid(format!("{field}: keine Zeilenumbrüche oder Steuerzeichen erlaubt")));
+    if s.chars().any(super::address_emails::forbidden_char) {
+        return Err(invalid(format!("{field}: keine Zeilenumbrüche, Steuer- oder Formatzeichen erlaubt")));
     }
     if s.chars().count() > max {
         return Err(invalid(format!("{field}: höchstens {max} Zeichen")));
@@ -408,14 +409,15 @@ pub async fn update_meta(db: &Db, actor: &Actor, id: i64, vid: i64, m: &MetaChan
         d.insert("bezeichnung".into(), Value::Text(b));
     }
     if let Some(b) = &m.beschreibung {
-        let b = b.trim();
+        // stored as written (indentation, Markdown); only trailing blanks go
+        let b = b.trim_end();
         if b.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
             return Err(invalid("Beschreibung: keine Steuerzeichen erlaubt (außer Zeilenumbruch und Tabulator)"));
         }
         if b.len() > MAX_BESCHREIBUNG_BYTES {
             return Err(invalid(format!("Beschreibung: höchstens {MAX_BESCHREIBUNG_BYTES} Bytes")));
         }
-        d.insert("beschreibung".into(), if b.is_empty() { Value::Null } else { Value::Text(b.to_string()) });
+        d.insert("beschreibung".into(), if b.trim().is_empty() { Value::Null } else { Value::Text(b.to_string()) });
     }
     if let Some(s) = m.status {
         check_status(s)?;
@@ -428,17 +430,47 @@ pub async fn update_meta(db: &Db, actor: &Actor, id: i64, vid: i64, m: &MetaChan
     if d.is_empty() {
         return Err(invalid("Nichts zu ändern – name, description, status oder editor angeben"));
     }
-    // the project exists and is not in the trash; frozen projects are fine
-    super::projects::ensure_live(db, id).await?;
     let mut tx = db.begin(&actor.user).await?;
+    // the project exists and is not in the trash; frozen projects are fine
+    let p = crud::lock_row(&mut tx, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    if super::projects::trashed_tx(&mut tx, &p).await? {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
+    }
     crud::lock_row(&mut tx, "projektversion", vid)
         .await?
         .filter(|v| v.int("projekt_id") == Some(id) && v.int("geloescht").unwrap_or(0) == 0)
-        .ok_or_else(|| not_found(format!("Version #{vid} gehört nicht zu Projekt #{id} oder gibt es nicht")))?;
+        .ok_or_else(|| match p.int("id_id_version").filter(|o| *o > 0) {
+            // versions belong to the original project, not to its revision copies
+            Some(orig) => not_found(format!(
+                "Version #{vid} gehört nicht zu Projekt #{id} – das ist ein älterer Versionsstand von Projekt #{orig}, dessen Versionen dort stehen"
+            )),
+            None => not_found(format!("Version #{vid} gehört nicht zu Projekt #{id} oder gibt es nicht")),
+        })?;
     crud::update(&mut tx, "projektversion", vid, &d).await?;
     let row = crud::get_tx(&mut tx, "projektversion", vid).await?.ok_or_else(|| not_found(format!("Version #{vid} nicht gefunden")))?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// A version as `project_revisions` shows it, built from the row alone: label,
+/// tag and commit; `tag_present`/`tag_moved` only when the project's repository
+/// could be asked (`dir`), otherwise left out. Never fails, so a saved change
+/// is never reported as failed.
+pub async fn describe(v: Row, dir: Option<&std::path::Path>) -> serde_json::Value {
+    let (tag, commit) = match git_ref(&v) {
+        Some((t, c)) => (Some(t), c),
+        None => (crate::gitrepo::tag_name(&v.text("version").unwrap_or_default(), &v.text("revision").unwrap_or_default()).ok(), None),
+    };
+    let mut out = serde_json::json!({"label": label(&v), "tag": tag, "commit": commit});
+    // only the folder's own repository counts (not one of a parent folder)
+    if let (Some(t), Some(d)) = (&tag, dir.filter(|d| d.join(".git").exists())) {
+        if let Ok(found) = crate::gitrepo::tag_commit(d, t).await {
+            out["tag_present"] = found.is_some().into();
+            out["tag_moved"] = matches!((&found, &commit), (Some(f), Some(c)) if f != c).into();
+        }
+    }
+    out["row"] = serde_json::to_value(v).unwrap_or_default();
+    out
 }
 
 /// One version with its git tag state.
@@ -801,6 +833,11 @@ mod tests {
         actor.computer = "pc".into();
         init_repo(&db, &actor, pj, &dir).await.unwrap();
         let v1 = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap();
+        // the answer of update_project_revision knows the tag of the folder's repository
+        let row = update_meta(&db, &actor, pj, v1.version_id, &MetaChange { status: Some(3), ..Default::default() }).await.unwrap();
+        let j = describe(row.clone(), Some(&dir)).await;
+        assert_eq!((j["tag"].as_str(), j["tag_present"].as_bool(), j["tag_moved"].as_bool()), (Some("v1.0-A"), Some(true), Some(false)), "{j}");
+        assert!(describe(row, None).await.get("tag_present").is_none());
         // work goes on in the folder
         std::fs::write(dir.join("Board.kicad_sch"), "rev B").unwrap();
         let cache = d.path().join("cache");
@@ -843,6 +880,9 @@ mod tests {
         // still frozen, still the same version
         let p = crud::get(&db, "projekt", pj).await.unwrap().unwrap();
         assert_eq!(p.int("projektversion_id"), Some(v1));
+        // description kept as written, only trailing blanks removed
+        let row = update_meta(&db, &a, pj, v1, &MetaChange { beschreibung: Some("  - eingerückt\n".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(row.text("beschreibung").as_deref(), Some("  - eingerückt"));
         // clearing description and editor, only one field
         let row = update_meta(&db, &a, pj, v1, &MetaChange { beschreibung: Some(" ".into()), bearbeiter: Some(String::new()), ..Default::default() }).await.unwrap();
         assert!(row.text("beschreibung").is_none() && row.text("bearbeiter").is_none());
@@ -863,9 +903,17 @@ mod tests {
         assert!(err(MetaChange { bezeichnung: Some("a\nb".into()), ..Default::default() }, pj).await.contains("Zeilenumbrüche"));
         assert!(err(MetaChange { bezeichnung: Some(" ".into()), ..Default::default() }, pj).await.contains("leer"));
         assert!(err(MetaChange { bezeichnung: Some("x".repeat(101)), ..Default::default() }, pj).await.contains("100"));
-        assert!(err(MetaChange { bearbeiter: Some("a\rb".into()), ..Default::default() }, pj).await.contains("Steuerzeichen"));
+        assert!(err(MetaChange { bearbeiter: Some("a\rb".into()), ..Default::default() }, pj).await.contains("Steuer-"));
         assert!(err(MetaChange { bearbeiter: Some("x".repeat(51)), ..Default::default() }, pj).await.contains("50"));
         assert!(err(MetaChange { beschreibung: Some("a\u{1b}b".into()), ..Default::default() }, pj).await.contains("Steuerzeichen"));
+        for bad in ["a\u{202E}b", "a\u{200B}b", "a\u{FEFF}b", "a\u{2028}b", "a\u{2029}b"] {
+            assert!(err(MetaChange { bezeichnung: Some(bad.into()), ..Default::default() }, pj).await.contains("Formatzeichen"), "{bad:?}");
+            assert!(err(MetaChange { bearbeiter: Some(bad.into()), ..Default::default() }, pj).await.contains("Formatzeichen"), "{bad:?}");
+        }
+        // a revision copy of the project: the error names the original
+        let copy = ins(&db, "projekt", data! {"bezeichnung" => "Mic", "id_id_version" => pj}).await;
+        let e = err(MetaChange { status: Some(2), ..Default::default() }, copy).await;
+        assert!(e.contains(&format!("Projekt #{pj}")), "{e}");
         // nothing of the refused calls was written
         assert_eq!(crud::get(&db, "projektversion", v1).await.unwrap().unwrap().int("status"), Some(3));
     }
