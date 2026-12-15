@@ -6,7 +6,8 @@
   import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
+  import SearchSelect from '../components/SearchSelect.svelte';
+  import { askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { euro, date, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
@@ -30,7 +31,14 @@
 
   const statusText = (r) => (r.ueberfaellig ? t('sales.overdue') : t(`sales.status.${r.status}`));
   const statusClass = (r) => (r.ueberfaellig ? 'bad' : { ausgestellt: 'copper', bezahlt: 'ok' }[r.status] ?? '');
-  const customers = $derived(lookups.addresses);
+  // only addresses marked as customer (Adressen → checkbox Kunde), not locked;
+  // an address already on the open draft stays selectable
+  const customers = $derived(
+    lookups.addresses.filter((a) => (Number(a.kunde) && !Number(a.gesperrt)) || a.id === inv?.adr_id),
+  );
+  const customerOptions = $derived(
+    customers.map((a) => ({ value: a.id, label: a.bezeichnung, hint: [a.kundnr, a.ort].filter(Boolean).join(' · ') })),
+  );
 
   // ---- new draft ----
   let newOpen = $state(false);
@@ -42,6 +50,9 @@
     newAdr = null; newProject = null; newMode = 'geraet'; newOpen = true;
     try { projects = await api.get('/projects'); } catch { projects = []; }
   }
+  const projectOptions = $derived(
+    projects.map((p) => ({ value: p.id, label: p.bezeichnung, hint: [p.auftrag, `#${p.id}`].filter(Boolean).join(' · ') })),
+  );
   async function create(e) {
     e.preventDefault();
     try {
@@ -132,14 +143,16 @@
       return true;
     } catch (e) { fail(e); return false; }
   }
+  // redraws the customer field, so it shows the draft's address again when taking a new one failed
+  let adrKey = $state(0);
   async function takeAddress(id) {
     if (!id) return;
     try {
-      if (dirty && !(await save())) return;
+      if (dirty && !(await save())) { adrKey++; return; }
       inv = await api.put(`/sales/invoices/${inv.id}`, { adr_id: Number(id) });
       form = toForm(inv);
       dirty = false;
-    } catch (e) { fail(e); }
+    } catch (e) { adrKey++; fail(e); }
   }
   async function delDraft() {
     if (!(await askDelete(t('sales.draft_of', { name: inv.kunde.name || '—' })))) return;
@@ -148,31 +161,50 @@
   async function issue() {
     if (dirty && !(await save())) return;
     if (inv.pruefung.length) { fail(new Error(inv.pruefung[0])); return; }
-    const ok = await ask({ title: t('sales.issue_title'), text: t('sales.issue_text', { name: inv.kunde.name, sum: euro(inv.summen.brutto) }), ok: t('sales.issue'), danger: true });
-    if (!ok) return;
+    issueMode = 'issue';
+    issueChecked = false;
+    issueOpen = true;
+  }
+  let issueMode = $state('issue'); // 'issue' | 'cancel'
+  let issueOpen = $state(false);
+  let issueChecked = $state(false);
+  let issuing = $state(false);
+  async function doIssue(e) {
+    e?.preventDefault();
+    if (!issueChecked || issuing) return;
+    if (issueMode === 'cancel') return doCancel();
+    issuing = true;
+    issueOpen = false;
     try {
       const r = await api.post(`/sales/invoices/${inv.id}/issue`, { confirm: true });
       toast(t('sales.issued', { nr: r.nummer }));
       for (const w of r.warnungen ?? []) toast(w, 'warn', 9000);
       await open(inv.id);
       load();
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { issuing = false; }
   }
-  async function cancel() {
-    const ok = await ask({ title: t('sales.cancel_title'), text: t('sales.cancel_text', { nr: inv.nummer }), ok: t('sales.cancel'), danger: true });
-    if (!ok) return;
+  function cancel() {
+    issueMode = 'cancel';
+    issueChecked = false;
+    issueOpen = true;
+  }
+  async function doCancel() {
+    issuing = true;
+    issueOpen = false;
     try {
       const r = await api.post(`/sales/invoices/${inv.id}/cancel`, { confirm: true });
       toast(t('sales.cancelled', { nr: r.nummer }));
       go('sales', r.id);
       load();
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { issuing = false; }
   }
-  async function showPdf() {
+  async function showPdf(kind = 'pdf') {
     // a new tab first (pop-up blockers allow it only right on the click), the PDF follows
     const w = window.open('', '_blank');
     try {
-      const res = await api.raw(`/sales/invoices/${inv.id}/pdf`);
+      // the preview shows what is saved
+      if (kind === 'preview' && dirty && !(await save())) { w?.close(); return; }
+      const res = await api.raw(`/sales/invoices/${inv.id}/${kind}`);
       const url = URL.createObjectURL(await res.blob());
       if (w) w.location = url; else window.location = url;
       setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -225,7 +257,7 @@
   {#if app.info?.invoice_font && !app.info.invoice_font.ok}<div class="note warn">{app.info.invoice_font.fehler}</div>{/if}
 
   <div class="split" class:with={!!inv}>
-    <section class="panel list">
+    <section class="panel invlist">
       {#if rows.length}
         <table class="data">
           <thead><tr>
@@ -237,7 +269,7 @@
               <tr class="row" class:sel={inv?.id === r.id} onclick={() => go('sales', r.id)}>
                 <td class="mono"><a href={`#/sales/${r.id}`}>{r.nummer ?? t('sales.status.Entwurf')}</a>{#if r.art === 'Storno'} <span class="small muted">{t('sales.storno')}</span>{/if}</td>
                 <td class="mono">{date(r.datum)}</td>
-                <td>{r.kunde_name}</td>
+                <td class="cust">{r.kunde_name}</td>
                 <td class="num mono">{r.betrag != null ? euro(r.betrag) : ''}{#if r.status === 'Entwurf'}<div class="small muted">{t('sales.net')}</div>{/if}</td>
                 <td><span class="chip {statusClass(r)}">{statusText(r)}</span>{#if r.faellig && r.status === 'ausgestellt'}<div class="small muted">{t('sales.due')} {date(r.faellig)}</div>{/if}</td>
               </tr>
@@ -263,10 +295,7 @@
             <fieldset>
               <legend>{t('sales.customer')}</legend>
               <label class="field">{t('sales.take_address')}
-                <select value={form.adr_id ?? ''} onchange={(e) => takeAddress(e.currentTarget.value)}>
-                  <option value="">—</option>
-                  {#each customers as a}<option value={a.id}>{a.bezeichnung}</option>{/each}
-                </select>
+                {#key adrKey}<SearchSelect value={form.adr_id ?? null} options={customerOptions} onchange={(v) => takeAddress(v)} />{/key}
               </label>
               <label class="field">{t('sales.name')}<input bind:value={form.kunde_name} oninput={touch} maxlength="100" /></label>
               <label class="field">{t('sales.addition')}<input bind:value={form.kunde_zusatz} oninput={touch} maxlength="100" /></label>
@@ -290,10 +319,7 @@
           {#if inv.erweitert}
             <div class="grid2">
               <label class="field">{t('sales.project')}
-                <select bind:value={form.projekt_id} onchange={touch}>
-                  <option value={null}>—</option>
-                  {#each projects as p}<option value={p.id}>{p.bezeichnung}</option>{/each}
-                </select>
+                <SearchSelect bind:value={form.projekt_id} options={projectOptions} empty="—" onchange={touch} />
               </label>
               <label class="field">{t('sales.intro')}
                 <textarea bind:value={form.einleitung} oninput={touch} rows="2" maxlength="2000" placeholder={inv.einleitung_standard}></textarea>
@@ -386,15 +412,16 @@
           {#if inv.pruefung.length}
             <div class="note warn"><strong>{t('sales.not_ready')}</strong><ul>{#each inv.pruefung as m}<li>{m}</li>{/each}</ul></div>
           {/if}
-          {#each inv.warnungen as w}<div class="note">{w}</div>{/each}
+          {#each inv.warnungen as w}<p class="hint">ⓘ {w}</p>{/each}
           <div class="btns end">
             <button class="btn quiet danger" onclick={delDraft}>{t('sales.delete_draft')}</button>
             <button class="btn" onclick={save} disabled={!dirty}>{t('common.save')}</button>
-            <button class="btn primary" onclick={issue} disabled={!dirty && inv.pruefung.length > 0} title={t('sales.issue_hint')}>{t('sales.issue')}</button>
+            <button class="btn" onclick={() => showPdf('preview')}>{t('sales.preview')}</button>
+            <button class="btn primary" onclick={issue} disabled={issuing || (!dirty && inv.pruefung.length > 0)} title={t('sales.issue_hint')}>{t('sales.issue')}</button>
           </div>
         {:else}
           <div class="btns end">
-            <button class="btn" onclick={showPdf}>{t('sales.show_pdf')}</button>
+            <button class="btn" onclick={() => showPdf()}>{t('sales.show_pdf')}</button>
             <button class="btn" onclick={downloadPdf}>{t('sales.download_pdf')}</button>
             {#if inv.art === 'Rechnung' && (inv.status === 'ausgestellt' || inv.status === 'bezahlt')}
               <button class="btn" onclick={openPay}>{inv.status === 'bezahlt' ? t('sales.edit_payment') : t('sales.mark_paid')}</button>
@@ -411,16 +438,10 @@
 <Modal bind:open={newOpen} title={t('sales.new')} width={460}>
   <form id={`new-${uid}`} class="form" onsubmit={create}>
     <label class="field">{t('sales.customer')}
-      <select bind:value={newAdr}>
-        <option value={null}>{t('sales.customer_of_project')}</option>
-        {#each customers as a}<option value={a.id}>{a.bezeichnung}</option>{/each}
-      </select>
+      <SearchSelect bind:value={newAdr} options={customerOptions} empty={t('sales.customer_of_project')} />
     </label>
     <label class="field">{t('sales.project')}
-      <select bind:value={newProject}>
-        <option value={null}>—</option>
-        {#each projects as p}<option value={p.id}>{p.bezeichnung}</option>{/each}
-      </select>
+      <SearchSelect bind:value={newProject} options={projectOptions} empty="—" />
     </label>
     {#if newProject}
       <label class="field">{t('sales.project_lines')}
@@ -435,6 +456,28 @@
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (newOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary" type="submit" form={`new-${uid}`}>{t('sales.create_draft')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={issueOpen} title={issueMode === 'cancel' ? t('sales.cancel_title') : t('sales.issue_title')} width={480}>
+  {#if inv}
+    <form id={`issue-${uid}`} class="form" onsubmit={doIssue}>
+      <dl class="facts">
+        {#if issueMode === 'cancel'}<dt>{t('sales.number')}</dt><dd class="mono">{inv.nummer}</dd>{/if}
+        <dt>{t('sales.customer')}</dt><dd>{inv.kunde.name}<br /><span class="small muted">{inv.kunde.strasse}, {inv.kunde.plz} {inv.kunde.ort}</span></dd>
+        {#if inv.projekt_name}<dt>{t('sales.project')}</dt><dd>{inv.projekt_name}</dd>{/if}
+        <dt>{t('sales.supply')}</dt><dd>{inv.leistung_von ? date(inv.leistung_von) : t('sales.supply_is_issue_date')}{#if inv.leistung_bis} – {date(inv.leistung_bis)}{/if}</dd>
+        <dt>{t('sales.lines')}</dt><dd>{inv.positionen.length}</dd>
+        <dt><strong>{t('sales.gross')}</strong></dt><dd class="mono"><strong>{euro(inv.summen.brutto)}</strong></dd>
+      </dl>
+      <div class="note warn">{issueMode === 'cancel' ? t('sales.cancel_text', { nr: inv.nummer }) : t('sales.issue_text', { name: inv.kunde.name, sum: euro(inv.summen.brutto) })}</div>
+      {#if issueMode === 'issue'}<p class="small"><button class="btn quiet small" type="button" onclick={() => showPdf('preview')}>{t('sales.preview')}</button></p>{/if}
+      <label class="check"><input type="checkbox" bind:checked={issueChecked} /> {t('sales.issue_checked')}</label>
+    </form>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (issueOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary danger" type="submit" form={`issue-${uid}`} disabled={!issueChecked || issuing}>{issueMode === 'cancel' ? t('sales.cancel') : t('sales.issue')}</button>
   {/snippet}
 </Modal>
 
@@ -456,7 +499,9 @@
   .seg button { border: 0; background: var(--silk); padding: 6px var(--s3); cursor: pointer; }
   .seg button.on { background: var(--ink); color: #fff; font-weight: 700; }
   .split { display: grid; gap: var(--s4); grid-template-columns: 1fr; align-items: start; }
-  .split.with { grid-template-columns: minmax(320px, 2fr) 3fr; }
+  .split.with { grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr); }
+  .invlist td, .invlist th { white-space: nowrap; }
+  .invlist td.cust { white-space: normal; min-width: 10em; }
   @media (max-width: 1100px) { .split.with { grid-template-columns: 1fr; } }
   .panel { padding: var(--s3) var(--s4) var(--s4); overflow: auto; }
   tr.row { cursor: pointer; }
@@ -466,7 +511,12 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin-bottom: var(--s3); }
   @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
   fieldset { border: 1px solid var(--line-2); border-radius: var(--r-s); padding: var(--s3); display: grid; gap: var(--s2); }
-  .row3 { display: grid; grid-template-columns: 1fr 2fr 4em; gap: var(--s2); }
+  .row3 { display: grid; grid-template-columns: 7em minmax(0, 1fr) 4.5em; gap: var(--s2); }
+  .row3 > *, fieldset > * { min-width: 0; }
+  .row3 input, fieldset input { width: 100%; }
+  .hint { margin: var(--s2) 0 0; font-size: 0.86rem; color: var(--ink-2); }
+  label.check { display: flex; gap: var(--s2); align-items: center; }
+  .lines select { min-width: 6.5em; }
   .cc { text-transform: uppercase; }
   .lines input, .lines select, .lines textarea { width: 100%; }
   .lines .wide { min-width: 16em; }

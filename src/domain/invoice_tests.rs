@@ -217,6 +217,39 @@ async fn issued_invoice_is_immutable() {
 }
 
 #[tokio::test]
+async fn only_customers_are_invoiced() {
+    let (_dir, db, _store) = setup(true).await;
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land, Kunde, Lieferant) VALUES (50, 'Lieferant GmbH', 'Weg 1', '12345', 'Ort', 'DE', 0, 1)")
+        .await
+        .unwrap();
+    let e = create_draft(&db, &actor(), &NewDraft { adr_id: Some(50), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("nicht als Kunde markiert"), "{e}");
+    // a blocked customer is refused as well
+    db.execute_raw("UPDATE adr SET Kunde = 1, Gesperrt = 1 WHERE ID = 50").await.unwrap();
+    let e = create_draft(&db, &actor(), &NewDraft { adr_id: Some(50), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("gesperrt"), "{e}");
+    // a customer works
+    create_draft(&db, &actor(), &NewDraft { adr_id: Some(1), ..Default::default() }).await.unwrap();
+}
+
+#[tokio::test]
+async fn draft_preview_and_zero_total() {
+    let (_dir, db, store) = setup(true).await;
+    let id = draft(&db, 1, vec![li("Gerät", "1", "0")]).await;
+    let inv = get(&db, id).await.unwrap();
+    assert!(inv.pruefung.iter().any(|m| m.contains("Gesamtbetrag ist 0")), "{:?}", inv.pruefung);
+    assert!(issue(&db, &store, &actor(), id).await.is_err());
+    // the preview renders the draft without taking a number or storing a file
+    let pdf = preview(&db, &store, id).await.unwrap();
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
+    assert!(text.contains("ENTWURF"), "{text}");
+    // no electronic invoice attached: a saved preview cannot be read in as an invoice
+    assert!(!pdf.windows(crate::domain::invoicepdf::XML_NAME.len()).any(|w| w == crate::domain::invoicepdf::XML_NAME.as_bytes()));
+    assert_eq!(get(&db, id).await.unwrap().status, DRAFT);
+    assert!(get(&db, id).await.unwrap().nummer.is_none());
+}
+
+#[tokio::test]
 async fn draft_editing() {
     let (_dir, db, _store) = setup(true).await;
     let id = draft(&db, 1, vec![li("A", "1", "10"), li("B", "2", "5")]).await;
@@ -569,7 +602,7 @@ async fn fresh_server_db(url: String) -> Db {
     db.execute_raw(
         "CREATE TABLE adr (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100), Firma VARCHAR(100), Name VARCHAR(100), \
          Strasse VARCHAR(100), PLZ VARCHAR(20), Ort VARCHAR(100), Land VARCHAR(40), UsSTID VARCHAR(40), EMail VARCHAR(100), \
-         KundNr VARCHAR(30), Kunde SMALLINT, Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))",
+         KundNr VARCHAR(30), Kunde SMALLINT, Gesperrt SMALLINT, Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))",
     )
     .await
     .unwrap();

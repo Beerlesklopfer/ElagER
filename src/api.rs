@@ -557,6 +557,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}/paid", post(invoice_paid))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
+        .route("/sales/invoices/{id}/preview", get(invoice_preview))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -1300,6 +1301,22 @@ async fn invoice_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<
 async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<domain::invoice::Payment>) -> R<domain::invoice::Invoice> {
     domain::invoice::mark_paid(&st.db, &a, id, &p).await?;
     Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+/// A draft rendered as PDF without number and without storing it.
+async fn invoice_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let bytes = domain::invoice::preview(&st.db, &store, id).await?;
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"Entwurf-{id}.pdf\"")),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
 }
 
 async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
