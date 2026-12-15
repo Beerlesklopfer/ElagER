@@ -154,6 +154,17 @@ impl World for InvoiceWorld {
 /// `xml` the CII XML. Returns the PDF/A-3b with the XML attached and the
 /// Factur-X metadata. CPU-bound (call it from a blocking task).
 pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
+    let pdf = compile(template, data, Some(xml), logo, date)?;
+    add_facturx_xmp(&pdf)
+}
+
+/// Renders a draft for viewing: a plain PDF with "ENTWURF" across every page
+/// and no XML attached, so it can never be read in as an electronic invoice.
+pub fn render_draft(template: &str, data: &serde_json::Value, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
+    compile(template, data, None, logo, date)
+}
+
+fn compile(template: &str, data: &serde_json::Value, xml: Option<&str>, logo: Option<&Logo>, date: NaiveDate) -> Result<Vec<u8>> {
     let fonts = fonts()?;
     let mut data = data.clone();
     let mut files = HashMap::new();
@@ -163,16 +174,27 @@ pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<
         data["logo"] = serde_json::Value::String(name);
     }
     files.insert(file_id("data.json"), Bytes::from_string(serde_json::to_string(&data)?));
-    files.insert(file_id(XML_NAME), Bytes::from_string(xml.to_string()));
     // the document metadata and the attachment are ElageR's part: a changed
     // template cannot lose the electronic invoice
-    let main = format!(
-        "#let data = json(\"data.json\")\n\
-         #set document(title: data.titel, author: data.verkaeufer.name)\n\
-         {template}\n\
-         #pdf.attach(\"{XML_NAME}\", relationship: \"alternative\", mime-type: \"text/xml\", \
-         description: \"Rechnung als E-Rechnung (ZUGFeRD/Factur-X, Profil EN 16931)\")\n"
-    );
+    let main = match xml {
+        Some(xml) => {
+            files.insert(file_id(XML_NAME), Bytes::from_string(xml.to_string()));
+            format!(
+                "#let data = json(\"data.json\")\n\
+                 #set document(title: data.titel, author: data.verkaeufer.name)\n\
+                 {template}\n\
+                 #pdf.attach(\"{XML_NAME}\", relationship: \"alternative\", mime-type: \"text/xml\", \
+                 description: \"Rechnung als E-Rechnung (ZUGFeRD/Factur-X, Profil EN 16931)\")\n"
+            )
+        }
+        // the watermark is set before the template: its own page rule keeps it
+        None => format!(
+            "#let data = json(\"data.json\")\n\
+             #set document(title: \"Entwurf – \" + data.titel, author: data.verkaeufer.name)\n\
+             #set page(foreground: place(center + horizon, rotate(-40deg, text(size: 96pt, fill: rgb(200, 0, 0, 60), weight: \"bold\")[ENTWURF])))\n\
+             {template}\n"
+        ),
+    };
     let world = InvoiceWorld {
         fonts,
         library: LazyHash::new(Library::builder().build()),
@@ -182,13 +204,13 @@ pub fn render(template: &str, data: &serde_json::Value, xml: &str, logo: Option<
     };
     let compiled = typst::compile::<typst_layout::PagedDocument>(&world);
     let doc = compiled.output.map_err(|errs| anyhow!("Rechnungsvorlage fehlerhaft: {}", messages(&errs)))?;
-    let standards = typst_pdf::PdfStandards::new(&[typst_pdf::PdfStandard::A_3b])
-        .map_err(|e| anyhow!("PDF/A-3b nicht einstellbar: {}", e.message()))?;
+    let wanted: &[typst_pdf::PdfStandard] = if xml.is_some() { &[typst_pdf::PdfStandard::A_3b] } else { &[] };
+    let standards = typst_pdf::PdfStandards::new(wanted).map_err(|e| anyhow!("PDF/A-3b nicht einstellbar: {}", e.message()))?;
     let ts = Datetime::from_ymd_hms(date.year(), date.month() as u8, date.day() as u8, 0, 0, 0).map(typst_pdf::Timestamp::new_utc);
     let opts = typst_pdf::PdfOptions { standards, timestamp: ts, ..Default::default() };
     let pdf = typst_pdf::pdf(&doc, &opts).map_err(|errs| anyhow!("PDF/A-3 nicht erzeugbar: {}", messages(&errs)))?;
     comemo::evict(0);
-    add_facturx_xmp(&pdf)
+    Ok(pdf)
 }
 
 fn messages(errs: &[typst::diag::SourceDiagnostic]) -> String {

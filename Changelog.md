@@ -6,10 +6,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ### 2026-12-15 – Verkauf: nur Kunden, Suchfelder, Sicherheitsabfrage, Entwurfsvorschau (`fix/verkauf-nur-kunden`)
 
-- **Nur Kunden:** Die Kundenauswahl (neue Rechnung und Entwurf) zeigt nur Adressen mit dem Häkchen „Kunde“, gesperrte nicht. Der Server nimmt für einen Entwurf nur solche Adressen an („Adresse … ist nicht als Kunde markiert (Adressen → Kunde)“).
-- **Durchsuchbare Felder:** Kunde und Projekt sind Suchfelder (neuer Baustein `SearchSelect`): tippen filtert nach Name, Kundennummer, Ort bzw. Projektname, Auftrag und Nummer; Pfeiltasten, Enter, Esc.
+- **Nur Kunden:** Die Kundenauswahl (neue Rechnung und Entwurf) zeigt nur Adressen mit dem Häkchen „Kunde“, gesperrte nicht. Der Server nimmt für einen Entwurf nur solche Adressen an („Adresse … ist nicht als Kunde markiert (Adressen → Kunde)“ bzw. „… ist gesperrt“), auch über REST und MCP. Das gilt auch für „Kunde aus Projekt“: Ist die Adresse eines Projekts nicht als Kunde markiert, erst unter Adressen das Häkchen setzen. Bestehende Entwürfe bleiben bearbeitbar.
+- **Durchsuchbare Felder:** Kunde und Projekt sind Suchfelder (neuer Baustein `SearchSelect`): tippen filtert nach Name, Kundennummer, Ort bzw. Projektname, Auftrag und Nummer; Pfeiltasten, Enter, Esc; die Liste öffnet sich erst auf Klick oder Tastendruck, nicht schon beim Öffnen eines Dialogs.
 - **Sicherheitsabfrage:** Ausstellen und Stornieren öffnen eine Zusammenfassung (Kunde mit Anschrift, Projekt, Leistungsdatum, Zahl der Positionen, Gesamtbetrag; beim Storno die Rechnungsnummer). Der Knopf wird erst nach dem Häkchen „Ich habe Empfänger, Positionen und Betrag geprüft“ aktiv; doppeltes Absenden ist gesperrt. Eine Rechnung über 0 € oder weniger lässt sich nicht ausstellen (Prüfung am Server).
-- **PDF-Vorschau für Entwürfe:** `GET /api/sales/invoices/{id}/preview` rendert den gespeicherten Entwurf wie beim Ausstellen, mit „ENTWURF“ statt Nummer, ohne Nummer zu vergeben oder etwas abzulegen. Knopf im Entwurf und in der Sicherheitsabfrage.
+- **PDF-Vorschau für Entwürfe:** `GET /api/sales/invoices/{id}/preview` rendert den gespeicherten Entwurf im Layout der Rechnung, mit „ENTWURF“ statt Nummer und quer über jeder Seite, ohne angehängte E-Rechnung (eine weitergegebene Vorschau kann nicht als Rechnung eingelesen werden), ohne Nummer zu vergeben oder etwas abzulegen. Knopf im Entwurf und in der Sicherheitsabfrage.
 - **Layout:** Rechnungsliste schmaler, Spalten ohne Umbruch (der globale Stil `.list` brach die Tabelle), Länderfeld bleibt im Rahmen, Hinweise sehen nicht mehr wie Eingabefelder aus, Einheiten-Auswahl breiter.
 
 ### 2026-12-15 – Version 0.4.0 (`chore/version-0.4.0`)

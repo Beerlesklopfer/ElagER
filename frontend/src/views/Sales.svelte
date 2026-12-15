@@ -143,14 +143,16 @@
       return true;
     } catch (e) { fail(e); return false; }
   }
+  // redraws the customer field, so it shows the draft's address again when taking a new one failed
+  let adrKey = $state(0);
   async function takeAddress(id) {
     if (!id) return;
     try {
-      if (dirty && !(await save())) return;
+      if (dirty && !(await save())) { adrKey++; return; }
       inv = await api.put(`/sales/invoices/${inv.id}`, { adr_id: Number(id) });
       form = toForm(inv);
       dirty = false;
-    } catch (e) { fail(e); }
+    } catch (e) { adrKey++; fail(e); }
   }
   async function delDraft() {
     if (!(await askDelete(t('sales.draft_of', { name: inv.kunde.name || '—' })))) return;
@@ -293,7 +295,7 @@
             <fieldset>
               <legend>{t('sales.customer')}</legend>
               <label class="field">{t('sales.take_address')}
-                <SearchSelect value={form.adr_id ?? null} options={customerOptions} onchange={(v) => takeAddress(v)} />
+                {#key adrKey}<SearchSelect value={form.adr_id ?? null} options={customerOptions} onchange={(v) => takeAddress(v)} />{/key}
               </label>
               <label class="field">{t('sales.name')}<input bind:value={form.kunde_name} oninput={touch} maxlength="100" /></label>
               <label class="field">{t('sales.addition')}<input bind:value={form.kunde_zusatz} oninput={touch} maxlength="100" /></label>

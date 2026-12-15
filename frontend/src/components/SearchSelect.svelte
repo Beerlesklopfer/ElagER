@@ -17,6 +17,8 @@
   let active = $state(0);
   let root;
   let input;
+  // ids for aria-controls / aria-activedescendant
+  const listId = `ss-${Math.random().toString(36).slice(2, 9)}`;
 
   const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const selected = $derived(options.find((o) => o.value === value) ?? null);
@@ -38,12 +40,12 @@
     const i = list.findIndex((o) => o.value === value);
     active = i < 0 ? 0 : i;
   }
+  // focus stays in the field, so keyboard users go on with Tab
   function take(o) {
     value = o.value;
     open = false;
     query = '';
     onchange?.(o.value);
-    input?.blur();
   }
   function key(e) {
     if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) { e.preventDefault(); show(); return; }
@@ -70,25 +72,30 @@
     role="combobox"
     aria-expanded={open}
     aria-autocomplete="list"
+    aria-controls={open ? listId : undefined}
+    aria-activedescendant={open && list[active] ? `${listId}-${active}` : undefined}
     autocomplete="off"
     {disabled}
     placeholder={open ? (shown || placeholder || t('common.filter')) : placeholder}
     value={open ? query : shown}
     oninput={(e) => { query = e.currentTarget.value; open = true; }}
-    onfocus={show}
+    onfocus={() => input?.select()}
     onclick={() => { if (!open) show(); }}
     onkeydown={key}
   />
   {#if open}
-    <!-- a click inside a <label> would focus the input again and reopen the list -->
-    <ul class="list" role="listbox" onclick={(e) => e.preventDefault()}>
+    <ul class="list" role="listbox" id={listId}>
       {#each list as o, i (o.value ?? '∅')}
+        <!-- pointerdown keeps the focus in the field; taking on click (not pointerdown)
+             leaves the item in the DOM, so the enclosing <label> sees no click of its own -->
         <li
+          id="{listId}-{i}"
           role="option"
           aria-selected={o.value === value}
           class:active={i === active}
           class:sel={o.value === value}
-          onpointerdown={(e) => { e.preventDefault(); take(o); }}
+          onpointerdown={(e) => e.preventDefault()}
+          onclick={(e) => { e.preventDefault(); e.stopPropagation(); take(o); }}
           onpointerenter={() => (active = i)}
         >
           <span>{o.label}</span>{#if o.hint}<small>{o.hint}</small>{/if}

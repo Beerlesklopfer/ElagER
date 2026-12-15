@@ -224,6 +224,10 @@ async fn only_customers_are_invoiced() {
         .unwrap();
     let e = create_draft(&db, &actor(), &NewDraft { adr_id: Some(50), ..Default::default() }).await.unwrap_err();
     assert!(e.to_string().contains("nicht als Kunde markiert"), "{e}");
+    // a blocked customer is refused as well
+    db.execute_raw("UPDATE adr SET Kunde = 1, Gesperrt = 1 WHERE ID = 50").await.unwrap();
+    let e = create_draft(&db, &actor(), &NewDraft { adr_id: Some(50), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("gesperrt"), "{e}");
     // a customer works
     create_draft(&db, &actor(), &NewDraft { adr_id: Some(1), ..Default::default() }).await.unwrap();
 }
@@ -239,6 +243,8 @@ async fn draft_preview_and_zero_total() {
     let pdf = preview(&db, &store, id).await.unwrap();
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
     assert!(text.contains("ENTWURF"), "{text}");
+    // no electronic invoice attached: a saved preview cannot be read in as an invoice
+    assert!(!pdf.windows(crate::domain::invoicepdf::XML_NAME.len()).any(|w| w == crate::domain::invoicepdf::XML_NAME.as_bytes()));
     assert_eq!(get(&db, id).await.unwrap().status, DRAFT);
     assert!(get(&db, id).await.unwrap().nummer.is_none());
 }
