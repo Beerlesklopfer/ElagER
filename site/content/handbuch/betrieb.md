@@ -41,7 +41,7 @@ ElageR hat keine eigene Sicherungsfunktion. Gesichert werden muss:
 | Ablage | `/var/lib/elager` | Projektordner mit ihren `.git`, Bibliothek (`library.git` und Arbeitskopie), Firmware-Repositories, Dateien an Freigaben, `.elager-trash`, Rechnungsordner `invoices` mit den PDFs der Rechnungen und unter `bestellungen/` der Bestellungen |
 | nginx | Site-Datei, Zertifikat | |
 
-Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner, ausgestellte Rechnungen und versendete Bestellungen auf ihre PDF-Datei samt Prüfsumme. **Rechnungen 10 Jahre aufbewahren**: Datenbank und Rechnungsordner gehören deshalb in jede Sicherung. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
+Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner, ausgestellte Rechnungen und versendete Bestellungen auf ihre PDF-Datei samt Prüfsumme. **Rechnungen müssen gesetzlich aufbewahrt werden** (Frist mit der Steuerberatung klären): Datenbank und Rechnungsordner gehören in jede Sicherung, und man sichert und spielt sie zum selben Zeitpunkt zurück. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
 
 Nicht anfassen:
 

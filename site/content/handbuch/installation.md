@@ -130,7 +130,7 @@ Der Dienst legt seine Ordner in `/var/lib/elager` an. Die Namen entsprechen den 
 | `projects` | Projekte | Projektordner, je einer ein Git-Repository |
 | `templates` | Vorlagen | Vorlagen |
 
-Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt), `releases/` (Dateien an Freigaben) und `invoices/` (ausgestellte Rechnungen, darunter `bestellungen/` mit den versendeten Bestellungen; 10 Jahre aufbewahren). Mehr dazu im Kapitel [KiCad]({{< relref "kicad.md#was-wo-liegt" >}}).
+Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt), `releases/` (Dateien an Freigaben) und `invoices/` (ausgestellte Rechnungen, darunter `bestellungen/` mit den versendeten Bestellungen; gesetzlich aufbewahren). Mehr dazu im Kapitel [KiCad]({{< relref "kicad.md#was-wo-liegt" >}}).
 
 Dateien einer alten EleLa-Freigabe kopiert man so hinein und übergibt sie dem Dienst:
 

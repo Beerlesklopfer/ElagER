@@ -97,7 +97,7 @@ Weitere Fälle:
 
 - **Erneut senden** geht mit dem gespeicherten PDF (Prüfsumme wird geprüft) und dem zweiten Haken **Ja, erneut senden**.
 - **Versand abschließen:** Ging die E-Mail hinaus, ließ sich die Bestellung aber nicht als versendet speichern (z. B. Datenbankfehler), zeigt sie einen Hinweis und diesen Knopf. Er setzt die Bestellung mit dem gespeicherten PDF auf versendet und die Positionen auf „bestellt“, ohne eine zweite E-Mail.
-- **Stornieren** geht nur bei einem Entwurf. Die Nummer bleibt belegt, die Positionen werden wieder frei. Gelöscht wird eine Bestellung nie.
+- **Stornieren** geht nur bei einem Entwurf und nur, solange noch keine E-Mail hinausgegangen ist (sonst „Versand abschließen“). Die Nummer bleibt belegt, die Positionen werden wieder frei. Gelöscht wird eine Bestellung nie.
 - **Versandprotokoll:** Jeder Versuch steht bei der Bestellung, auch Fehlversuche.
 - Auf einem Server im offenen Netz (ohne Token und ohne Benutzer) ist das Versenden gesperrt.
 

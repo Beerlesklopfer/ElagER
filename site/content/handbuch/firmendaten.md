@@ -27,7 +27,7 @@ Seit Version 0.4 stellt ElageR Rechnungen aus und schickt Bestellungen per E-Mai
 | Zahlungsziel (Tage) | Fälligkeit neuer Rechnungen; ohne Angabe 14 Tage |
 | Stundensatz | Preis der Arbeitszeit in Rechnungen aus einem Projekt |
 | Aufschlag auf Einkaufspreis (%) | Preis von Stücklistenpositionen ohne Verkaufspreis |
-| Kontenrahmen | welcher Kontenrahmen der Kontenzuordnung gilt (siehe Schritt 7) |
+| Kontenrahmen | welcher Kontenrahmen der Kontenzuordnung gilt (siehe Schritt 8) |
 
 Fehlt etwas, was jede Rechnung braucht, nennt der Reiter es oben: „Für Rechnungen fehlt noch: …“. Pflicht sind Firmenname, Straße, PLZ, Ort, Land und Steuernummer oder USt-IdNr.
 
@@ -154,7 +154,7 @@ Diese beiden Abschnitte bereiten die Finanzbuchhaltung vor, die erst mit Version
 
 Ein weiterer Kontenrahmen ist eine neue Zeile mit neuem Namen (**Hinzufügen**) oder eine CSV-Datei über **CSV importieren …** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`, UTF-8, kein Feld über mehrere Zeilen). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt.
 
-**Festschreibung des Journals.** Hier wird einmalig festgelegt, wie das künftige Journal gebuchte Zeiträume festschreibt: **Manuell** oder **Automatisch nach einer Frist** in Tagen. Dafür müssen die Betriebsdaten gespeichert sein. Die Wahl ist endgültig: Nach **Festschreibung endgültig festlegen** verweigert die Datenbank selbst jede Änderung, auch per SQL und auch für Administratoren.
+**Festschreibung des Journals.** Hier wird einmalig festgelegt, wie das künftige Journal gebuchte Zeiträume festschreibt: **Manuell** oder **Automatisch nach einer Frist** in Tagen. Dafür müssen die Betriebsdaten gespeichert sein. Die Wahl ist endgültig: Nach **Festschreibung endgültig festlegen** verweigert die Datenbank selbst jede Änderung, auch per SQL (Trigger der Datenbank).
 
 ## Prüfziffern von IBAN und USt-IdNr.
 
