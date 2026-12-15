@@ -57,6 +57,16 @@
 //!   (`Art` Rechnung | Erinnerung, time, recipients, BCC, sender, subject,
 //!   Message-ID, user, `Ok`, error text); append-only (trigger: no UPDATE of
 //!   its data, no DELETE), `elager_rechnung` itself is never touched
+//! * (v27) purchase orders to suppliers (`domain::purchase_order`):
+//!   `elager_bestellung` – the document (number `BE{Jahr}-{NNNN}` from
+//!   `elager_nummernkreis` kind `Bestellung`, supplier `Adr_ID`, status
+//!   Entwurf | versendet | storniert, PDF file and SHA-256 once sent);
+//!   `elager_bestellungpos` – its lines, each naming an EleLa order line
+//!   (`Bestellen_ID` = `bestellen.ID`, no foreign key) with a snapshot of what
+//!   was ordered; `elager_bestellung_versand` – send log (append-only like
+//!   `elager_rechnung_versand`); `elager_firma.Mail_Betreff_Bestellung`,
+//!   `Mail_Text_Bestellung` – the e-mail templates. EleLa's `bestellen` is
+//!   only written through its own columns (status, `Auftrag`, `SDatum`).
 //!
 //! All tables follow EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and get
 //! the stamp/audit triggers of the EleLa tables (named as
@@ -84,6 +94,10 @@
 //!   document row is share-locked first (PostgreSQL `FOR SHARE`, MySQL/MariaDB
 //!   `LOCK IN SHARE MODE`), so a line cannot slip into a document being issued
 //!   by another transaction; issuing (R1) must lock the document FOR UPDATE.
+//! * `elager_bestellung` (v27): a new document is a draft; once versendet or
+//!   storniert nothing changes; the number never changes; no row is ever
+//!   deleted (the numbers stay gap-free). Its lines are locked like invoice
+//!   lines once the document is no draft.
 //! * `elager_nummernkreis`: a range in use (`Letzte_Nr` > 0) never decreases,
 //!   keeps kind, year and ID and is not deleted; Rechnung and Gutschrift never
 //!   share a prefix in the same year.
@@ -112,6 +126,9 @@ pub const SALES_TABLES: &[&str] = &[
     "elager_bankkonto",
     "elager_adr_email",
     "elager_rechnung_versand",
+    "elager_bestellung",
+    "elager_bestellungpos",
+    "elager_bestellung_versand",
 ];
 
 /// PostgreSQL stamp/audit functions of the sales tables (dropped with CASCADE on uninstall).
@@ -227,6 +244,9 @@ const FIRMA: &[Col] = &[
     ("Mail_Text_Rechnung", Ty::Text, ""),
     ("Mail_Betreff_Erinnerung", Ty::Str(255), ""),
     ("Mail_Text_Erinnerung", Ty::Text, ""),
+    // v27: e-mail template of purchase orders (empty: domain::purchase_order's default)
+    ("Mail_Betreff_Bestellung", Ty::Str(255), ""),
+    ("Mail_Text_Bestellung", Ty::Text, ""),
 ];
 
 /// v25: e-mail addresses of an address (EleLa's `adr`) per purpose; the
@@ -265,6 +285,68 @@ const VERSAND: &[Col] = &[
     ("Fehler", Ty::Text, ""),
 ];
 const VERSAND_CHECKS: &[&str] = &["CHECK (Art IN ('Rechnung', 'Erinnerung'))"];
+
+/// v27: a purchase order to one supplier (EleLa's order lines of `bestellen`
+/// grouped into one document with its own number).
+const BESTELLUNG: &[Col] = &[
+    ("Nummer", Ty::Str(30), "NOT NULL"),
+    // Entwurf | versendet | storniert
+    ("Status", Ty::Str(12), "NOT NULL DEFAULT 'Entwurf'"),
+    // created; set to the day it was sent (the date on the PDF)
+    ("Datum", Ty::Date, ""),
+    // supplier (adr.ID, no foreign key) and its name as sent
+    ("Adr_ID", Ty::Int, "NOT NULL"),
+    ("Lieferant_Name", Ty::Str(100), ""),
+    // our customer number at the supplier as printed (adr.KundNr)
+    ("Kunde_Nr", Ty::Str(30), ""),
+    ("Bemerkung", Ty::Text, ""),
+    // total of the lines with a price
+    ("Summe", Ty::Money, ""),
+    ("Datei", Ty::Str(500), ""),
+    ("Sha256", Ty::Str(64), ""),
+    ("Erstellt_Von", Ty::Str(100), ""),
+    ("Versendet_Von", Ty::Str(100), ""),
+    ("Versendet_Am", Ty::Ts, ""),
+];
+const BESTELLUNG_CHECKS: &[&str] = &[
+    "CHECK (Status IN ('Entwurf', 'versendet', 'storniert'))",
+    // a sent document has its stored PDF
+    "CHECK (Status <> 'versendet' OR (Datei IS NOT NULL AND Sha256 IS NOT NULL))",
+];
+
+/// v27: the lines of a purchase order; the snapshot is refreshed while the
+/// document is a draft and fixed once it is sent.
+const BESTELLUNGPOS: &[Col] = &[
+    ("Bestellung_ID", Ty::Int, "NOT NULL"),
+    ("Nr", Ty::Int, "NOT NULL"),
+    // EleLa's order line (bestellen.ID, no foreign key)
+    ("Bestellen_ID", Ty::Int, "NOT NULL"),
+    ("Bezeichnung", Ty::Str(255), ""),
+    // the supplier's order number of the article
+    ("ArtikelNr", Ty::Str(100), ""),
+    // packs (VPE) as ordered, pieces per pack, unit text
+    ("Menge", Ty::Qty, ""),
+    ("VPE", Ty::Qty, ""),
+    ("Einheit", Ty::Str(30), ""),
+    // price per pack as offered, discount, line total (None: no price)
+    ("Einzelpreis", Ty::Qty, ""),
+    ("Rabatt", Ty::Pct, ""),
+    ("Gesamt", Ty::Money, ""),
+];
+
+/// v27: what was sent when to whom (purchase orders by e-mail).
+const BESTELLUNG_VERSAND: &[Col] = &[
+    ("Bestellung_ID", Ty::Int, "NOT NULL"),
+    ("Zeit", Ty::Ts, "NOT NULL"),
+    ("An", Ty::Str(500), "NOT NULL"),
+    ("Bcc", Ty::Str(250), ""),
+    ("Absender", Ty::Str(250), ""),
+    ("Betreff", Ty::Str(255), ""),
+    ("Message_ID", Ty::Str(255), ""),
+    ("Benutzer", Ty::Str(100), ""),
+    ("Ok", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Fehler", Ty::Text, ""),
+];
 
 const BANKKONTO: &[Col] = &[
     // NULL: the own company; else the address (customer) the account belongs to
@@ -533,6 +615,10 @@ const MSG_STD: &str = "Es gibt schon ein Standardkonto: höchstens eines je Inha
 const MSG_FS: &str = "Festschreibung ist schon gewählt und nicht mehr änderbar";
 const MSG_FS_VAL: &str = "Festschreibung: manuell (ohne Frist) oder automatisch mit Frist von 1 bis 3650 Tagen";
 const MSG_VERSAND: &str = "Versandprotokoll ist unveränderlich: Einträge werden weder geändert noch gelöscht";
+const MSG_BE: &str = "Bestellung ist versendet oder storniert und gesperrt: keine Änderung mehr möglich";
+const MSG_BE_NR: &str = "Die Nummer einer Bestellung ist fest";
+const MSG_BE_DEL: &str = "Bestellungen werden nicht gelöscht (lückenlose Nummern): stornieren";
+const MSG_BEPOS: &str = "Position einer versendeten oder stornierten Bestellung ist gesperrt";
 const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen oder Gutschriften benutzt";
 
 /// Rules shared by both document headers (`table` with its lines `lines`/`fk`):
@@ -734,9 +820,26 @@ fn bankkonto_rules() -> Vec<Rule> {
     ]
 }
 
-/// `elager_rechnung_versand`: append-only (the stamp columns may follow).
-fn versand_rules(b: Backend) -> Vec<Rule> {
-    vec![Rule::new("UPDATE", protected_changed(b, VERSAND, &[]), MSG_VERSAND), Rule::new("DELETE", "1 = 1", MSG_VERSAND)]
+/// A send log (`elager_rechnung_versand`, `elager_bestellung_versand`):
+/// append-only (the stamp columns may follow).
+fn versand_rules(b: Backend, cols: &[Col]) -> Vec<Rule> {
+    vec![Rule::new("UPDATE", protected_changed(b, cols, &[]), MSG_VERSAND), Rule::new("DELETE", "1 = 1", MSG_VERSAND)]
+}
+
+/// `elager_bestellung` (v27): a new document is a draft; once it is versendet
+/// or storniert no column changes; the number never changes; no row is
+/// deleted (numbers stay gap-free); no INSERT/UPDATE takes the ID or number
+/// of another row (SQLite's `INSERT OR REPLACE` would delete it silently).
+fn bestellung_rules(b: Backend) -> Vec<Rule> {
+    let taken = |not_self: &str| format!("EXISTS (SELECT 1 FROM elager_bestellung o WHERE (o.ID = NEW.ID OR o.Nummer = NEW.Nummer){not_self})");
+    vec![
+        Rule::new("UPDATE", format!("OLD.Status <> 'Entwurf' AND {}", protected_changed(b, BESTELLUNG, &[])), MSG_BE),
+        Rule::new("UPDATE", differs(b, "Nummer"), MSG_BE_NR),
+        Rule::new("UPDATE", taken(" AND o.ID <> OLD.ID"), MSG_BE_NR),
+        Rule::new("INSERT", "NEW.Status <> 'Entwurf'", MSG_NEW_DRAFT),
+        Rule::new("INSERT", taken(""), MSG_BE_NR),
+        Rule::new("DELETE", "1 = 1", MSG_BE_DEL),
+    ]
 }
 
 /// Name of the lock trigger (and PostgreSQL function) of `table` for `event`.
@@ -928,7 +1031,7 @@ fn account_seed(b: Backend) -> Vec<String> {
     v
 }
 
-/// Columns v24 to v26 add to tables created before (table, column, type).
+/// Columns v24 to v27 add to tables created before (table, column, type).
 const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_firma", "Kontenrahmen", "VARCHAR(20) NOT NULL DEFAULT 'SKR03'"),
     ("elager_firma", "Festschreibung_Art", "VARCHAR(20)"),
@@ -948,6 +1051,9 @@ const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_adr_email", "Vorname", "VARCHAR(50)"),
     ("elager_adr_email", "Nachname", "VARCHAR(50)"),
     ("elager_adr_email", "Du", "SMALLINT NOT NULL DEFAULT 0"),
+    // v27
+    ("elager_firma", "Mail_Betreff_Bestellung", "VARCHAR(255)"),
+    ("elager_firma", "Mail_Text_Bestellung", "TEXT"),
 ];
 
 /// v24: the columns of [`V24_COLUMNS`] on tables created by v23 (before the
@@ -972,7 +1078,7 @@ fn columns_v24(b: Backend) -> Vec<String> {
     v
 }
 
-/// All statements of v23 to v26 (each idempotent).
+/// All statements of v23 to v27 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),
@@ -1001,6 +1107,14 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, false, "elager_adr_email_ix", "elager_adr_email", "Adr_ID, Zweck"),
         create_table(b, "elager_rechnung_versand", VERSAND, VERSAND_CHECKS),
         index(b, false, "elager_rechnung_versand_ix", "elager_rechnung_versand", "Rechnung_ID"),
+        create_table(b, "elager_bestellung", BESTELLUNG, BESTELLUNG_CHECKS),
+        index(b, true, "elager_bestellung_nr_ux", "elager_bestellung", "Nummer"),
+        index(b, false, "elager_bestellung_adr_ix", "elager_bestellung", "Adr_ID"),
+        create_table(b, "elager_bestellungpos", BESTELLUNGPOS, &[]),
+        index(b, false, "elager_bestellungpos_ix", "elager_bestellungpos", "Bestellung_ID"),
+        index(b, false, "elager_bestellungpos_be_ix", "elager_bestellungpos", "Bestellen_ID"),
+        create_table(b, "elager_bestellung_versand", BESTELLUNG_VERSAND, &[]),
+        index(b, false, "elager_bestellung_versand_ix", "elager_bestellung_versand", "Bestellung_ID"),
     ];
     v.extend(columns_v24(b));
     v.extend(stamp_triggers(b));
@@ -1012,7 +1126,10 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(lock_triggers(b, "elager_ust_satz", &ust_satz_rules(b)));
     v.extend(lock_triggers(b, "elager_firma", &firma_rules(b)));
     v.extend(lock_triggers(b, "elager_bankkonto", &bankkonto_rules()));
-    v.extend(lock_triggers(b, "elager_rechnung_versand", &versand_rules(b)));
+    v.extend(lock_triggers(b, "elager_rechnung_versand", &versand_rules(b, VERSAND)));
+    v.extend(lock_triggers(b, "elager_bestellung", &bestellung_rules(b)));
+    v.extend(lock_triggers(b, "elager_bestellungpos", &line_rules("elager_bestellungpos", "elager_bestellung", "Bestellung_ID", MSG_BEPOS)));
+    v.extend(lock_triggers(b, "elager_bestellung_versand", &versand_rules(b, BESTELLUNG_VERSAND)));
     if b != Backend::MySql {
         v.push("CREATE UNIQUE INDEX IF NOT EXISTS elager_bankkonto_std_ux ON elager_bankkonto (COALESCE(Adr_ID, 0)) WHERE Standard = 1".into());
     }

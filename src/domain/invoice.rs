@@ -73,11 +73,20 @@ pub const DIR_NAME: &str = "invoices";
 impl Store {
     /// The template: the folder's own `vorlage/rechnung.typ`, else the built-in one.
     pub fn template(&self) -> Result<String> {
-        let own = self.root.join("vorlage").join("rechnung.typ");
+        self.own_template("rechnung.typ", invoicepdf::DEFAULT_TEMPLATE)
+    }
+
+    /// The template of purchase orders: `vorlage/bestellung.typ`, else the built-in one.
+    pub fn order_template(&self) -> Result<String> {
+        self.own_template("bestellung.typ", invoicepdf::ORDER_TEMPLATE)
+    }
+
+    fn own_template(&self, name: &str, builtin: &str) -> Result<String> {
+        let own = self.root.join("vorlage").join(name);
         match std::fs::read_to_string(&own) {
             Ok(t) => Ok(t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(invoicepdf::DEFAULT_TEMPLATE.to_string()),
-            Err(e) => Err(anyhow!("Rechnungsvorlage {} nicht lesbar: {e}", own.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(builtin.to_string()),
+            Err(e) => Err(anyhow!("Vorlage {} nicht lesbar: {e}", own.display())),
         }
     }
 
@@ -1330,10 +1339,10 @@ pub struct Issued {
 }
 
 /// A file written while issuing; removed again unless [`Written::keep`].
-struct Written(Option<PathBuf>);
+pub(crate) struct Written(pub(crate) Option<PathBuf>);
 
 impl Written {
-    fn keep(mut self) {
+    pub(crate) fn keep(mut self) {
         self.0 = None;
     }
 }
@@ -1360,7 +1369,7 @@ fn make_writable(p: &Path) {
 /// (it may belong to an issued invoice: wrong number range or folder): the
 /// issue stops with a message. A partly written file is removed again; once
 /// this returns Ok the caller's guard owns the file.
-fn write_pdf(path: &Path, nummer: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_pdf(path: &Path, nummer: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| anyhow!("Rechnungsordner fehlt"))?;
     std::fs::create_dir_all(dir).with_context(|| format!("Rechnungsordner {} nicht anlegbar", dir.display()))?;
@@ -1395,7 +1404,7 @@ fn write_pdf(path: &Path, nummer: &str, bytes: &[u8]) -> Result<()> {
 }
 
 /// Number safe as file name (prefixes are user data).
-fn check_number(n: &str) -> Result<()> {
+pub(crate) fn check_number(n: &str) -> Result<()> {
     if n.is_empty() || n.starts_with('.') || !n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
         return Err(invalid(format!("Rechnungsnummer „{n}“ taugt nicht als Dateiname: Präfix des Nummernkreises prüfen")));
     }
@@ -1403,7 +1412,7 @@ fn check_number(n: &str) -> Result<()> {
 }
 
 /// The company logo (`foto`), None if unset or not usable (then without logo).
-async fn load_logo(tx: &mut Tx, id: Option<i64>) -> Result<Option<invoicepdf::Logo>> {
+pub(crate) async fn load_logo(tx: &mut Tx, id: Option<i64>) -> Result<Option<invoicepdf::Logo>> {
     let Some(id) = id else { return Ok(None) };
     let Some(r) = tx.query_one("SELECT Bild, BildTyp FROM foto WHERE ID = ?", &[Value::Int(id)]).await? else {
         tracing::warn!("Logo (Foto {id}) nicht gefunden – ohne Logo");

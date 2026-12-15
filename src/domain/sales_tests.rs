@@ -272,6 +272,9 @@ async fn numbers(db: &Db) {
     // own ranges per kind; a new year keeps the prefix of the latest year
     assert_eq!(next_number(&mut tx, DocKind::DeliveryNote, 2031).await.unwrap(), "LS2031-0001");
     assert_eq!(next_number(&mut tx, DocKind::CreditNote, 2031).await.unwrap(), "GS2031-0001");
+    // purchase orders (v27): their own range BE, gap-free like the others
+    assert_eq!(next_number(&mut tx, DocKind::PurchaseOrder, 2031).await.unwrap(), "BE2031-0001");
+    assert_eq!(next_number(&mut tx, DocKind::PurchaseOrder, 2031).await.unwrap(), "BE2031-0002");
     tx.execute("UPDATE elager_nummernkreis SET Praefix = 'AR' WHERE Art = 'Rechnung' AND Jahr = 2031", &[]).await.unwrap();
     assert_eq!(next_number(&mut tx, DocKind::Invoice, 2032).await.unwrap(), "AR2032-0001");
     assert!(next_number(&mut tx, DocKind::Invoice, 99).await.is_err());

@@ -148,6 +148,10 @@ fn tools() -> Vec<Tool> {
         Tool { name: "invoice_pdf", description: "Where the PDF of an issued invoice is: file path on the server, download path of the REST API (/api/sales/invoices/<id>/pdf), size and SHA-256 (checked against the one recorded at issue). with_content=true also returns the PDF as base64.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["invoice_id"]), read_only: true, destructive: false },
         Tool { name: "list_orders", description: "Order list (suggestions and open orders) or archive. Status codes: 0 open, 1 ordered, 2 delivered, 3 stored, 4 later, 5 partial delivery, 6 cancelled.", schema: || obj(json!({"archive": {"type": "boolean"}, "status": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_order", description: "Put a variant on the order list (status open). Picks the cheapest supplier offer for the quantity (packs).", schema: || obj(json!({"variant_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs (VPE)"}, "project_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}, "allow_duplicate": {"type": "boolean"}}), &["variant_id"]), read_only: false, destructive: false },
+        Tool { name: "list_purchase_orders", description: "Purchase orders to suppliers (documents BE<year>-<nnnn> that group open order lines of one supplier; status Entwurf = draft, versendet = sent by e-mail, storniert = cancelled draft): id, nummer, status, datum, lieferant, positionen (count), summe, versendet_am, versand_anzahl. With purchase_order_id: that document with its lines (draft: the current data of the order lines and probleme why it cannot be sent as it is), the send log, whether e-mail is set up on the server (never credentials) and the prefilled e-mail send_purchase_order_email would send (vorschlag: an, betreff, text, or grund). Changes nothing.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "status": {"type": "string", "enum": ["Entwurf", "versendet", "storniert"]}, "supplier_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "create_purchase_order", description: "Create a purchase order (draft with its own number BE<year>-<nnnn>, gap-free) from open order lines (status 0, see list_orders) of ONE supplier – the supplier a line is ordered from. order_ids: the lines in print order; supplier_id: optional check (adr id); note: optional text printed on the order. A line can be in only one draft. Nothing is sent: see purchase_order_pdf (preview) and send_purchase_order_email.", schema: || obj(json!({"order_ids": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}}), &["order_ids"]), read_only: false, destructive: false },
+        Tool { name: "purchase_order_pdf", description: "The PDF of a purchase order: for a sent one the stored file (path on the server, REST download /api/purchase-orders/<id>/pdf, size, SHA-256 checked); for a draft a preview with ENTWURF across every page (REST /api/purchase-orders/<id>/preview; nothing stored). with_content=true also returns the PDF as base64.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["purchase_order_id"]), read_only: true, destructive: false },
+        Tool { name: "send_purchase_order_email", description: "SENDS A REAL E-MAIL to the supplier: the purchase order with its PDF attached. The first send stores the final PDF, locks the document and sets all its order lines to status 1 (ordered) with the order number and date. ALWAYS ask the user first and show recipients, subject and text (see list_purchase_orders with purchase_order_id, vorschlag); call only after the user explicitly agreed for exactly this order, then pass confirm=true. an: recipients separated by comma (default: the supplier's e-mails for orders, else general, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the company's templates (placeholders {{name}} such as {{anrede}}, {{nummer}}, {{positionen}}). erneut=true only when the user agreed to send it again. Every attempt is logged.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}}), &["purchase_order_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "set_order_status", description: "Change the status of an order line.", schema: || obj(json!({"order_id": {"type": "integer"}, "status": {"type": "integer"}}), &["order_id", "status"]), read_only: false, destructive: false },
         Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElageR build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
@@ -854,7 +858,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
     }
     // no e-mail in the company's name from an open network server
-    if name == "send_invoice_email" && crate::api::open_network(st).await {
+    if matches!(name, "send_invoice_email" | "send_purchase_order_email") && crate::api::open_network(st).await {
         return Err(domain::conflict(crate::api::OPEN_MAIL_SEND));
     }
     let v = match name {
@@ -1699,6 +1703,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         }
         "list_invoices" | "get_invoice" | "create_invoice" | "update_invoice_draft" | "delete_invoice_draft" | "issue_invoice" | "cancel_invoice"
         | "mark_invoice_paid" | "invoice_pdf" | "invoice_send_log" | "send_invoice_email" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
+        "list_purchase_orders" | "create_purchase_order" | "purchase_order_pdf" | "send_purchase_order_email" => Box::pin(purchase_order_tool(st, db, &actor, name, a)).await?,
         "set_order_status" => {
             orders::set_status(db, &actor, need_i(a, "order_id")?, need_i(a, "status")?).await?;
             json!({"ok": true})
@@ -2169,6 +2174,86 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
             v
         }
         _ => unreachable!("invoice tool {name}"),
+    })
+}
+
+/// The purchase order tools (`domain::purchase_order`).
+async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    use domain::purchase_order as po;
+    let actor = actor.clone();
+    Ok(match name {
+        "list_purchase_orders" => match arg_i(a, "purchase_order_id") {
+            None => {
+                let f = po::ListFilter { status: arg_s(a, "status"), lieferant_id: arg_i(a, "supplier_id"), limit: Some(500) };
+                serde_json::to_value(po::list(db, &f).await?)?
+            }
+            Some(id) => {
+                let status = crate::api::mail_status(st).await;
+                let doc = po::get(db, id).await?;
+                let vorschlag = match po::prepare(db, status.clone(), id).await {
+                    Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "schon_versendet": p.schon_versendet, "probleme": p.probleme}),
+                    Err(e) => json!({"grund": e.to_string()}),
+                };
+                json!({
+                    "bestellung": doc,
+                    "mail": {"configured": status.configured, "relay": status.relay, "absender": status.absender, "fehler": status.fehler},
+                    "vorschlag": vorschlag,
+                })
+            }
+        },
+        "create_purchase_order" => {
+            let ids: Vec<i64> = match a.get("order_ids") {
+                Some(J::Array(v)) => v.iter().map(|x| x.as_i64().ok_or_else(|| domain::invalid("order_ids: ganze Zahlen erwartet"))).collect::<Result<_>>()?,
+                _ => return Err(domain::invalid("Parameter order_ids fehlt (Liste der Bestellpositionen)")),
+            };
+            let n = po::NewPurchaseOrder { lieferant_id: arg_i(a, "supplier_id"), positionen: ids, bemerkung: arg_s(a, "note") };
+            serde_json::to_value(po::create(db, &actor, &n).await?)?
+        }
+        "purchase_order_pdf" => {
+            let id = need_i(a, "purchase_order_id")?;
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            let doc = po::get(db, id).await?;
+            let (mut v, bytes) = match doc.status.as_str() {
+                po::DRAFT => {
+                    let bytes = po::preview(db, &store, id).await?;
+                    (json!({"entwurf": true, "datei": format!("Entwurf-{}.pdf", doc.nummer), "download": format!("/api/purchase-orders/{id}/preview"), "bytes": bytes.len()}), bytes)
+                }
+                _ => {
+                    let (name, bytes) = po::pdf(db, &store, id).await?;
+                    let v = json!({
+                        "entwurf": false,
+                        "datei": name,
+                        "pfad": store.path(doc.datei.as_deref().unwrap_or_default())?.display().to_string(),
+                        "download": format!("/api/purchase-orders/{id}/pdf"),
+                        "bytes": bytes.len(),
+                        "sha256": domain::datasheets::sha256_hex(&bytes),
+                    });
+                    (v, bytes)
+                }
+            };
+            if arg_b(a, "with_content") == Some(true) {
+                use base64::Engine;
+                v["content_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            }
+            v
+        }
+        "send_purchase_order_email" => {
+            let id = need_i(a, "purchase_order_id")?;
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("E-Mail-Versand nur mit confirm=true – und nur, wenn der Nutzer genau diesem Versand ausdrücklich zugestimmt hat"));
+            }
+            let req = po::SendRequest {
+                an: arg_s(a, "an"),
+                bcc: arg_b(a, "bcc"),
+                betreff: a.get("betreff").and_then(J::as_str).map(str::to_string),
+                text: a.get("text").and_then(J::as_str).map(str::to_string),
+                confirm: true,
+                erneut: arg_b(a, "erneut") == Some(true),
+            };
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            serde_json::to_value(po::send(db, &store, crate::api::mail_config(st).await, &actor, id, &req).await?)?
+        }
+        _ => unreachable!("purchase order tool {name}"),
     })
 }
 
@@ -3880,6 +3965,22 @@ mod tests {
         let st = Arc::new(s);
         let (err, v) = call(&st, "send_invoice_email", json!({"invoice_id": 1, "confirm": true})).await;
         assert!(err && v.as_str().unwrap().contains("E-Mails versenden nur lokal"), "{v}");
+        let (err, v) = call(&st, "send_purchase_order_email", json!({"purchase_order_id": 1, "confirm": true})).await;
+        assert!(err && v.as_str().unwrap().contains("E-Mails versenden nur lokal"), "{v}");
+    }
+
+    /// send_purchase_order_email sends nothing without confirm=true; the read
+    /// tools answer on a fresh database.
+    #[tokio::test]
+    async fn purchase_order_tools_basics() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false);
+        let (err, v) = call(&st, "list_purchase_orders", json!({})).await;
+        assert!(!err && v.as_array().is_some_and(|a| a.is_empty()), "{v}");
+        let (err, v) = call(&st, "send_purchase_order_email", json!({"purchase_order_id": 1, "confirm": false})).await;
+        assert!(err && v.as_str().unwrap().contains("confirm"), "{v}");
+        let (err, v) = call(&st, "create_purchase_order", json!({"order_ids": []})).await;
+        assert!(err, "{v}");
     }
 
     #[tokio::test]

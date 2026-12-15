@@ -691,6 +691,9 @@ async fn server_suite(db: &Db) {
     let c = draft(db, 1, vec![li("X", "1", "1")]).await;
     assert!(im::send(db, &store, Ok(cfg.clone()), &actor(), c, &req).await.unwrap_err().to_string().contains("Entwurf"));
     assert!(im::send(db, &store, Ok(cfg), &actor(), b, &SendRequest { art: Kind::Erinnerung, ..req }).await.unwrap_err().to_string().contains("bezahlt"));
+
+    // purchase orders to suppliers (v27): numbers, locks, sending
+    crate::domain::purchase_order::tests::server_suite(db, &store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

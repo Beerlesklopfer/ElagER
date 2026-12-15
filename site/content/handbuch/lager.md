@@ -74,6 +74,17 @@ Die Seite **Bestellungen** zeigt eine Zeile je Bestellung (Lieferant und Bestell
 - **Bestellposition anlegen:** im Bauteil, über „Nachbestellen“ auf der Kanban-Karte oder aus einem Projekt („Fehlteile bestellen“).
 - **Wareneingang:** „Einlagern“ an der Position bucht die gelieferte Menge in den Lagerplatz. Dabei rechnet ElageR die VPE in Stück um und pflegt den Einkaufspreis der Variante als gewichteten Mittelwert.
 
+### Bestellung per E-Mail an den Lieferanten
+
+Oben auf der Seite **Bestellungen** (Reiter „Aktuell“) steht **Bestellung an Lieferanten**:
+
+1. **Lieferant wählen:** die Liste zeigt nur Lieferanten mit offenen Positionen (Status „offen“). Maßgeblich ist der Lieferant, bei dem die Position bestellt wird (Lieferant 1 oder 2 der Position).
+2. **Positionen ankreuzen:** alle offenen Positionen sind vorausgewählt. Eine Position, die schon in einem anderen Entwurf steht, ist ausgegraut. Darunter optional eine **Bemerkung**, die auf die Bestellung gedruckt wird.
+3. **Bestellung erstellen:** ElageR vergibt die Nummer `BE<Jahr>-<NNNN>` (lückenlos je Jahr) und öffnet die PDF-Vorschau mit dem Wasserzeichen ENTWURF. Die Bestellung zeigt Briefkopf, Lieferantenanschrift, unsere Kundennummer beim Lieferanten (Feld „Kundennr.“ der Adresse, nur wenn die Adresse nicht selbst als Kunde markiert ist), die eigene Anschrift als Lieferanschrift, die Positionen mit Art.-Nr. des Lieferanten, Menge in VPE, **Preis laut Angebot** und Summe. Steuerangaben stehen nicht darauf.
+4. **Per E-Mail senden:** der Dialog schlägt Empfänger (E-Mail-Adressen der Adresse mit Zweck „Bestellungen“, sonst „Allgemein“, sonst die E-Mail der Adresse), Betreff und Text vor; der Text enthält die Positionen als Liste, das PDF hängt an. Alles ist änderbar; gesendet wird erst mit dem Pflicht-Haken **Empfänger und Text geprüft**.
+
+Nach dem ersten Versand ist die Bestellung gesperrt. Ihre Positionen stehen dann auf **bestellt**, mit der Bestellnummer `BE…` als Bestellnr. und dem Versanddatum; in der Liste darunter erscheinen sie unter dieser Nummer. Noch einmal senden geht mit dem gespeicherten PDF und einem zweiten Pflicht-Haken **Ja, erneut senden**. Ein Entwurf lässt sich ändern (Position herausnehmen, Bemerkung) oder **stornieren**; die Nummer bleibt dann belegt, die Positionen werden wieder frei. Jeder Versuch steht im Versandprotokoll der Bestellung, auch Fehlversuche. Betreff und Text der E-Mail stellt man unter Einstellungen → Betrieb ein (siehe Firmendaten). Den E-Mail-Versand richtet man wie bei den Rechnungen ein.
+
 ## Datenblätter
 
 Datenblätter liegen **als Dateien in der Datenbank** (Tabelle `elager_datenblatt`), für ein Bauteil (gilt für alle Varianten) oder für eine einzelne Variante. Die Spalte „Datenblätter“ im Reiter Varianten zählt, wie viele für eine Variante gelten; eine 0 fällt auf.
