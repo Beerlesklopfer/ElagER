@@ -6,7 +6,7 @@ kurz: "Ein eigenes Git-Repository je Projekt, Freigaben als fw-Tags, welche Firm
 description: "Firmware mit ElageR: Firmware-Repository je Projekt, fw-Tags, Firmware freigeben, Zuordnung zu Hardware-Revisionen, Dateien an Freigaben."
 ---
 
-Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [Kapitel 4]({{< relref "kicad.md#projekte-als-git-repositories" >}})) ein eigenes **Firmware-Repository**. Hardware und Firmware haben so jede ihre eigene Geschichte und ihre eigenen Versionsnummern. Was zusammenpasst, hält ElageR bei jeder Firmware-Freigabe fest.
+Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [KiCad]({{< relref "kicad.md#projekte-als-git-repositories" >}})) ein eigenes **Firmware-Repository**. Hardware und Firmware haben so jede ihre eigene Geschichte und ihre eigenen Versionsnummern. Was zusammenpasst, hält ElageR bei jeder Firmware-Freigabe fest.
 
 {{< bild src="img/handbuch/hardware-firmware.svg" alt="Zwei Zeitstrahlen: oben Hardware-Revisionen v1.0-A, v1.0-B, v2.0-A; unten Firmware-Freigaben fw-1.0.0, fw-1.1.0, fw-2.0.0; Linien zeigen, welche Firmware zu welcher Hardware-Revision passt." text="Hardware-Revisionen und Firmware-Freigaben eines Projekts. Eine Firmware kann zu mehreren Hardware-Revisionen passen." >}}
 

@@ -36,12 +36,12 @@ ElageR hat keine eigene Sicherungsfunktion. Gesichert werden muss:
 
 | Was | Wo (Server-Paket) | Inhalt |
 |---|---|---|
-| Datenbank | je nach Dialekt: SQLite-Datei, PostgreSQL- oder MySQL-Datenbank | Lager, Projekte, Bestellungen, Datenblätter und Bilder (als BLOB), ElageR-Tabellen mit Benutzern, Wissen, Freigaben |
-| Konfiguration | `/etc/elager` | `elager.ini`, `elela.ini`, Signaturschlüssel für Updates |
-| Ablage | `/var/lib/elager` | Projektordner mit ihren `.git`, Bibliothek (`library.git` und Arbeitskopie), Firmware-Repositories, Dateien an Freigaben, `.elager-trash` |
+| Datenbank | je nach Dialekt: SQLite-Datei, PostgreSQL- oder MySQL-Datenbank | Lager, Projekte, Bestellungen, Datenblätter und Bilder (als BLOB), ElageR-Tabellen mit Benutzern, Wissen, Freigaben, Betriebsdaten, Rechnungen, Bestellbelegen und Versandprotokollen |
+| Konfiguration | `/etc/elager` | `elager.ini` (auch `[Mail]`), `elela.ini`, eine `PasswortDatei` für den Mailserver, Signaturschlüssel für Updates |
+| Ablage | `/var/lib/elager` | Projektordner mit ihren `.git`, Bibliothek (`library.git` und Arbeitskopie), Firmware-Repositories, Dateien an Freigaben, `.elager-trash`, Rechnungsordner `invoices` mit den PDFs der Rechnungen und unter `bestellungen/` der Bestellungen |
 | nginx | Site-Datei, Zertifikat | |
 
-Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
+Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner, ausgestellte Rechnungen und versendete Bestellungen auf ihre PDF-Datei samt Prüfsumme. **Rechnungen 10 Jahre aufbewahren**: Datenbank und Rechnungsordner gehören deshalb in jede Sicherung. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
 
 Nicht anfassen:
 

@@ -72,14 +72,16 @@ Einige Hinweise zu einzelnen Werkzeugen:
 - `read_datasheet` liefert den Text eines gespeicherten Datenblatts seitenweise mit Seitennummern; `query` sucht passende Absätze.
 - `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.
 - Die Druckwerkzeuge können mit `preview` nur ein Bild liefern, statt zu drucken.
-- Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie.
+- Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie; `list_bank_accounts` zeigt Kunden-IBANs nur gekürzt.
+- Verkauf und Einkauf: `issue_invoice`, `cancel_invoice`, `send_invoice_email` und `send_purchase_order_email` verlangen `confirm: true` und dürfen nur nach ausdrücklicher Zustimmung des Benutzers für genau diesen Beleg laufen. Vor dem Versand zeigt die KI Empfänger, Betreff und Text (`invoice_send_log` bzw. `list_purchase_orders` mit `purchase_order_id` liefern den Vorschlag). `send_purchase_order_email` mit `finish: true` entspricht „Versand abschließen“. Auf einem Server im offenen Netz ohne Token und ohne Benutzer ist der Versand gesperrt. Siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Bestellung per E-Mail]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
+- `update_project_revision` ändert Bezeichnung, Beschreibung, Status und Bearbeiter einer Revision; die Oberfläche hat dafür noch keinen Dialog (siehe [KiCad]({{< relref "kicad.md#revisionen" >}})).
 
 ## Regeln für ändernde Werkzeuge
 
 - **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
 - **Nur lesen:** `--ai-readonly` beim Start oder `[Server] AiReadonly=1`: Ändernde Werkzeuge werden weder angeboten noch ausgeführt. `--readonly` am Client `elager --mcp` schränkt nur dessen Sitzung ein.
 - **Netz:** Werkzeuge, mit denen der Server eine frei gewählte Adresse anspricht (etwa einen Drucker an einer neuen Adresse, Datenblätter aus dem internen Netz), gehen im Netz nur mit Token.
-- **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Kapitel 9]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
+- **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Löschen, Sichern, Aktualisieren]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
 - **Kein Ersatz für Rechte:** Der Token sieht alles, was die Schnittstelle bietet. Wer einer KI weniger erlauben will, startet sie mit `--ai-readonly` oder gibt ihr keinen Token.
 
 ## Die Oberfläche fernsteuern

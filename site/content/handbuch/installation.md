@@ -34,7 +34,7 @@ sudo apt install elager git nginx        # Debian, Ubuntu
 sudo dnf install elager git nginx        # Fedora, RHEL
 ```
 
-`git` braucht ElageR für die Bibliothek, die Projekt-Repositories und die Firmware; fehlt es, bleiben diese Funktionen aus. Das Paket `elager` zieht `git` nicht selbst nach. Mit installiert wird dagegen die Schrift der Rechnungen, Liberation Sans (`fonts-liberation`, unter Fedora/RHEL `liberation-sans-fonts`); ohne sie stellt ElageR keine Rechnung aus. Unter Windows und macOS die Dateien `LiberationSans-*.ttf` in einen Ordner legen und ihn unter `[Rechnung] Schriftordner` eintragen. Optional ist KiCad 9 oder neuer (`kicad-cli`) für die 3D-Ansicht und Bilder der Platine.
+`git` braucht ElageR für die Bibliothek, die Projekt-Repositories und die Firmware; fehlt es, bleiben diese Funktionen aus. Das Paket `elager` zieht `git` nicht selbst nach. Mit installiert wird dagegen die Schrift der Rechnungen und Bestellungen, Liberation Sans (`fonts-liberation`, unter Fedora/RHEL `liberation-sans-fonts`); ohne sie erzeugt ElageR weder Rechnungen noch Bestellungen als PDF. Unter Windows und macOS die Dateien `LiberationSans-*.ttf` in einen Ordner legen und ihn unter `[Rechnung] Schriftordner` eintragen. Optional ist KiCad 9 oder neuer (`kicad-cli`) für die 3D-Ansicht und Bilder der Platine.
 
 Das Paket schaltet nichts ein. Es bringt mit:
 
@@ -102,17 +102,18 @@ Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüs
 | | `ProjektRoot` | Ablage der Projektordner; jeder Ordner direkt darunter wird ein Git-Repository |
 | | `DavSchreibbar` | Ordner, in die WebDAV schreiben darf; ohne Eintrag ist WebDAV nur lesbar |
 | | `Library` | Ordner der eigenen KiCad-Bibliotheken; ElageR macht daraus ein Git-Repository |
-| | `Rechnungen` | Ordner der ausgestellten Rechnungen (Standard `/var/lib/elager/invoices`), siehe [Rechnungen]({{< relref "rechnungen.md" >}}) |
+| | `Rechnungen` | Ordner der ausgestellten Rechnungen und versendeten Bestellungen; ohne Eintrag auf dem Server `invoices` neben dem Bibliotheks-Repository (Vorlage: `/var/lib/elager/invoices`), siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md#vor-der-ersten-rechnung" >}}) |
 | `[Rechnung]` | `Schriftordner` | Ordner mit Liberation Sans; leer: die Ordner der Pakete `fonts-liberation`/`liberation-sans-fonts` |
 | `[Dateien]` | `PathMap` | alte EleLa-Pfade übersetzen, z. B. `\\server\EleLa\Projekte=/var/lib/elager/projects` |
 | `[KI <Name>]` | `Url`, `ApiKey`, `Modell`, `CA` | ein KI-Server für den KI-Chat (OpenAI-kompatibel); mehrere Modelle als `Modell<N>` mit `Modell<N>.Name` (Anzeigename), `.Kann` (`text,bild,ocr`) und `.Rollen` (`chat`, `bild`, `ocr`, `suche`), Einzelheiten in `man elager.ini` |
 | `[KI]` | `Standard`, `Suche` | Standard-KI-Server; Adresse einer SearXNG-Suchmaschine |
+| `[Mail]` | `Server`, `Port`, `Sicherheit`, `Benutzer`, `Passwort` oder `PasswortDatei`, `Absender`, `Antwort_An` | E-Mail-Versand von Rechnungen und Bestellungen; ohne `Server` über das lokale Relay auf `localhost:25`, siehe [E-Mail-Versand]({{< relref "firmendaten.md#schritt-6-e-mail-versand" >}}) |
 
 Kommandozeile und Umgebungsvariablen (`ELAGER_*`) haben Vorrang vor der Datei. Die Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]` und `[LCSC]` nehmen Zugangsdaten der Distributoren auf; diese Version von ElageR nutzt sie noch nicht.
 
-**Im Browser ändern.** Die Seite „Einstellungen“ zeigt beide Dateien. Mit Modus 0640 sind sie dort gesperrt. Wer KI-Server und Websuche im Browser pflegen will, gibt nur der `elager.ini` Schreibrecht für die Gruppe (`sudo chmod 0660 /etc/elager/elager.ini`). Auch dann bleiben `[Server]`, `[Dateien]` und `[EleLa]` hinter nginx `sudoedit` vorbehalten. Den Ordner `/etc/elager` nicht freigeben: Dort liegt auch der Schlüssel, mit dem `elager-install-deb` Pakete prüft.
+**Im Browser ändern.** Die Seite „Einstellungen“ zeigt beide Dateien in den Reitern **ElageR.ini** und **EleLa.ini**. Mit Modus 0640 sind sie dort gesperrt. Wer KI-Server und Websuche im Browser pflegen will, gibt nur der `elager.ini` Schreibrecht für die Gruppe (`sudo chmod 0660 /etc/elager/elager.ini`). Auch dann lässt ElageR hinter nginx im Browser nur die KI-Server, die Websuche (`[KI]`) und die Shop-Zugänge ändern; alles andere, auch `[Mail]` und `[Rechnung]`, bleibt `sudoedit` vorbehalten. Den Ordner `/etc/elager` nicht freigeben: Dort liegt auch der Schlüssel, mit dem `elager-install-deb` Pakete prüft.
 
-**Ohne Neustart.** `elager-cli server reload` (Recht `einstellungen`) liest die Datei neu. Sofort wirkt derzeit nur `[Server] CliSitzung`; `[KI …]` und `[KI] Standard`/`Suche` liest der Server ohnehin bei jeder Anfrage. Der Befehl nennt alle Schlüssel, die erst nach einem Neustart gelten.
+**Ohne Neustart.** `elager-cli server reload` (Recht `einstellungen`) liest die Datei neu. Sofort wirkt derzeit nur `[Server] CliSitzung`; `[KI …]`, `[KI] Standard`/`Suche` und `[Mail]` liest der Server ohnehin bei jeder Anfrage bzw. bei jedem Versand. Der Befehl nennt alle Schlüssel, die erst nach einem Neustart gelten.
 
 ### Ordner auf dem Server
 
@@ -129,7 +130,7 @@ Der Dienst legt seine Ordner in `/var/lib/elager` an. Die Namen entsprechen den 
 | `projects` | Projekte | Projektordner, je einer ein Git-Repository |
 | `templates` | Vorlagen | Vorlagen |
 
-Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt), `releases/` (Dateien an Freigaben) und `invoices/` (ausgestellte Rechnungen, 10 Jahre aufbewahren). Mehr dazu in [Kapitel 4]({{< relref "kicad.md#was-wo-liegt" >}}).
+Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt), `releases/` (Dateien an Freigaben) und `invoices/` (ausgestellte Rechnungen, darunter `bestellungen/` mit den versendeten Bestellungen; 10 Jahre aufbewahren). Mehr dazu im Kapitel [KiCad]({{< relref "kicad.md#was-wo-liegt" >}}).
 
 Dateien einer alten EleLa-Freigabe kopiert man so hinein und übergibt sie dem Dienst:
 
@@ -161,7 +162,7 @@ Vor dem ersten Start gegen eine echte EleLa-Datenbank:
 
 Ohne Erweiterung arbeitet ElageR nur mit den EleLa-Tabellen: Benutzer und Anmeldung, Ordnersperren, Datenblätter in der Datenbank, Etikettendruck, Firmware-Freigaben und Papierkorb fehlen dann.
 
-Spätere Versionen heben eine eingerichtete Erweiterung beim Start selbst an. Starten mehrere ElageR gleichzeitig, wartet jeder, bis der erste fertig ist (höchstens `ELAGER_UPGRADE_WAIT` Sekunden, Standard 120). `elager db uninstall` entfernt die Trigger und Funktionen und den Versionseintrag der Erweiterung. Mit `--purge` löscht es zusätzlich das Änderungsprotokoll (`elager_audit`), die Browser- und Arbeitsplatz-Sitzungen (`elager_session`, `elager_cli_sitzung`) und `elager_meta`. Die Tabellen mit Daten der Benutzer bleiben immer stehen: Datenblätter, Benutzer und Rollen, CAD-Verknüpfungen, Etiketten, Fachraster, Firmware-Freigaben, Freigabe-Dateien und Papierkorb.
+Spätere Versionen heben eine eingerichtete Erweiterung beim Start selbst an. Starten mehrere ElageR gleichzeitig, wartet jeder, bis der erste fertig ist (höchstens `ELAGER_UPGRADE_WAIT` Sekunden, Standard 120). `elager db uninstall` entfernt die Trigger und Funktionen und den Versionseintrag der Erweiterung. Mit `--purge` löscht es zusätzlich das Änderungsprotokoll (`elager_audit`), die Browser- und Arbeitsplatz-Sitzungen (`elager_session`, `elager_cli_sitzung`) und `elager_meta`. Die Tabellen mit Daten der Benutzer bleiben immer stehen: Datenblätter, Benutzer und Rollen, CAD-Verknüpfungen, Etiketten, Fachraster, Firmware-Freigaben, Freigabe-Dateien und Papierkorb. Ebenso bleiben die Tabellen des Verkaufs mit ihren Sperr-Triggern (Betriebsdaten, Rechnungen, Bestellungen, Nummernkreise): Ausgestellte Belege dürfen nicht verschwinden.
 
 ## Benutzer und Token
 
@@ -206,6 +207,7 @@ Nach `systemctl enable --now elager-server.service` und dem Neuladen von nginx u
 - Die Übersicht zeigt Lagerwert und letzte Buchungen aus der EleLa-Datenbank.
 - Unter Einstellungen → Allgemein stehen die Pfade so, wie sie in der `elager.ini` stehen.
 - `elager-cli server status` (von einem Arbeitsplatz aus, Recht `einstellungen`) zeigt Version, Datenbank, Sitzungen und den Git-Stand.
+- Wer Rechnungen schreiben oder Bestellungen per E-Mail senden will, richtet danach Einstellungen → Betrieb und den E-Mail-Versand ein, siehe [Betrieb und Adressen]({{< relref "firmendaten.md" >}}).
 
 Das Log nennt beim Start alles, was ausgeschaltet bleibt, etwa eine Bibliothek, deren Ordner sich mit anderen Ordnern überschneidet, oder ein fehlendes `git`.
 
@@ -267,6 +269,6 @@ elager-cli library setup           # zeigt, was in KiCad eingetragen würde
 elager-cli library setup --apply   # … und trägt es ein (KiCad vorher schließen)
 ```
 
-`login` merkt sich Server und Benutzer; beim nächsten Mal genügt `elager-cli login`. KiCad muss einmal gestartet worden sein, bevor `library setup` seine Einstellungen findet. Was `library setup` genau tut, steht in [Kapitel 4]({{< relref "kicad.md#kicad-auf-die-bibliothek-einrichten" >}}).
+`login` merkt sich Server und Benutzer; beim nächsten Mal genügt `elager-cli login`. KiCad muss einmal gestartet worden sein, bevor `library setup` seine Einstellungen findet. Was `library setup` genau tut, steht im Kapitel [KiCad]({{< relref "kicad.md#kicad-auf-die-bibliothek-einrichten" >}}).
 
 Eine eigene Zertifizierungsstelle (etwa im Firmennetz) kommt aus dem System oder aus `[Server] CA` in der `elager-cli.ini`; sie gilt auch für die Git-Aufrufe. Die Datei liegt unter Linux in `~/.config/elager-cli/`, unter Windows in `%APPDATA%\elager-cli\` und unter macOS in `~/Library/Application Support/elager-cli/` (siehe [Befehlsreferenz]({{< relref "elager-cli.md#elager-cliini" >}})).
