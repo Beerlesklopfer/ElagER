@@ -1900,6 +1900,7 @@ export default {
   'company.mail_subject_reminder': "Assunto do lembrete de pagamento",
   'company.mail_text_reminder': "Texto do lembrete de pagamento",
   'company.mail_hint': "Vazio: o texto predefinido a cinzento. Marcadores:",
+  'company.mail_hint_syntax': "Marcadores entre chavetas duplas, p. ex. {{nummer}}; a forma antiga {nummer} continua válida.",
   'sales.mail_again_confirm': "Sim, enviar novamente",
   'company.mail_save_only': "Guardar só os modelos de e-mail",
   'company.mail_save_only_hint': "Esta versão consta de faturas emitidas; os modelos de e-mail não aparecem na fatura e podem ser alterados aqui.",

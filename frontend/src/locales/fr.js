@@ -1900,6 +1900,7 @@ export default {
   'company.mail_subject_reminder': "Objet du rappel de paiement",
   'company.mail_text_reminder': "Texte du rappel de paiement",
   'company.mail_hint': "Vide : le texte par défaut affiché en gris. Variables :",
+  'company.mail_hint_syntax': "Variables entre doubles accolades, p. ex. {{nummer}} ; l’ancienne forme {nummer} reste valable.",
   'sales.mail_again_confirm': "Oui, renvoyer",
   'company.mail_save_only': "Enregistrer uniquement les modèles d'e-mail",
   'company.mail_save_only_hint': "Cette version figure sur des factures émises ; les modèles d'e-mail n'apparaissent pas sur la facture et restent modifiables ici.",

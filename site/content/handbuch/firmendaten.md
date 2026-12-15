@@ -22,7 +22,7 @@ Mit dem Haken **Kleinunternehmer** weisen Rechnungen keine Umsatzsteuer aus und 
 
 ## E-Mail-Vorlagen
 
-Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Weil sie nicht auf der Rechnung stehen, bleiben sie auch an einer gesperrten Version änderbar: Knopf **Nur E-Mail-Vorlagen speichern**. Platzhalter: `{anrede}` (nur im Text: die Anrede des ersten Empfängers, siehe unten), `{nummer}`, `{art}` (Rechnung bzw. Stornorechnung), `{datum}`, `{faellig}`, `{betrag}`, `{kunde}`, `{kundennummer}`, `{projekt}`, `{firma}`, `{bezug}` (die stornierte Rechnung). Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`; ohne `Server` über das lokale Relay auf localhost:25 mit der hier eingetragenen E-Mail als Absender, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
+Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Weil sie nicht auf der Rechnung stehen, bleiben sie auch an einer gesperrten Version änderbar: Knopf **Nur E-Mail-Vorlagen speichern**. Platzhalter: `{{anrede}}` (nur im Text: die Anrede des ersten Empfängers, siehe unten), `{{nummer}}`, `{{art}}` (Rechnung bzw. Stornorechnung), `{{datum}}`, `{{faellig}}`, `{{betrag}}`, `{{kunde}}`, `{{kundennummer}}`, `{{projekt}}`, `{{firma}}`, `{{bezug}}` (die stornierte Rechnung). Platzhalter stehen in doppelten geschweiften Klammern, Leerzeichen innen sind erlaubt (`{{ nummer }}`); die ältere Schreibweise mit einfachen Klammern (`{nummer}`) gilt in gespeicherten Vorlagen weiter. Unbekannte Platzhalter bleiben stehen, eingesetzte Werte werden nicht noch einmal ersetzt. Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`; ohne `Server` über das lokale Relay auf localhost:25 mit der hier eingetragenen E-Mail als Absender, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
 
 ## Logo
 
@@ -36,14 +36,14 @@ Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen
 
 ## E-Mail-Adressen einer Adresse
 
-Im Adress-Dialog führt die Liste **E-Mail-Adressen** beliebig viele Adressen je Zweck: Rechnungen, Mahnungen, Bestellungen, Angebote, Lieferscheine, Allgemein, jeweils mit Bemerkung (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Rechnungen gehen an „Rechnungen“, sonst „Allgemein“, sonst an die E-Mail der Adresse; Zahlungserinnerungen an „Mahnungen“, sonst „Rechnungen“, sonst „Allgemein“. Zu jeder E-Mail-Adresse lässt sich der Ansprechpartner eintragen: **Anrede** (–, Frau, Herr, neutral), **Vorname**, **Nachname** und **Du**. Daraus entsteht der Platzhalter `{anrede}` der E-Mail-Vorlagen, mit dem die Standardtexte beginnen; maßgeblich ist der erste Empfänger:
+Im Adress-Dialog führt die Liste **E-Mail-Adressen** beliebig viele Adressen je Zweck: Rechnungen, Mahnungen, Bestellungen, Angebote, Lieferscheine, Allgemein, jeweils mit Bemerkung (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Rechnungen gehen an „Rechnungen“, sonst „Allgemein“, sonst an die E-Mail der Adresse; Zahlungserinnerungen an „Mahnungen“, sonst „Rechnungen“, sonst „Allgemein“. Zu jeder E-Mail-Adresse lässt sich der Ansprechpartner eintragen: **Anrede** (–, Frau, Herr, neutral), **Vorname**, **Nachname** und **Du**. Daraus entsteht der Platzhalter `{{anrede}}` der E-Mail-Vorlagen, mit dem die Standardtexte beginnen; maßgeblich ist der erste Empfänger:
 
 - Frau bzw. Herr mit Nachname: „Sehr geehrte Frau Muster,“ bzw. „Sehr geehrter Herr Muster,“
 - neutral oder ohne Anrede, aber mit Name: „Guten Tag Kim Muster,“
 - Du: „Hallo Kim,“ (ohne Vorname mit dem Nachnamen)
 - ohne Ansprechpartner oder wenn die Mail an die E-Mail der Adresse selbst geht: „Sehr geehrte Damen und Herren,“
 
-Namen dürfen keine Zeilenumbrüche enthalten (höchstens 50 Zeichen). Eigene, schon gespeicherte Vorlagen ändert ElageR nicht: dort `{anrede}` bei Bedarf selbst einsetzen.
+Namen dürfen keine Zeilenumbrüche, Steuer- oder unsichtbaren Formatzeichen enthalten (höchstens 50 Zeichen). Im Betreff bleibt `{{anrede}}` leer. Eigene, schon gespeicherte Vorlagen ändert ElageR nicht: dort `{{anrede}}` bei Bedarf selbst einsetzen.
 
 ElageR führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
 

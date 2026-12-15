@@ -1946,6 +1946,7 @@ export default {
   'company.mail_subject_reminder': "Betreff der Zahlungserinnerung",
   'company.mail_text_reminder': "Text der Zahlungserinnerung",
   'company.mail_hint': "Leer: der grau gezeigte Standardtext. Platzhalter:",
+  'company.mail_hint_syntax': "Platzhalter in doppelten geschweiften Klammern, z. B. {{nummer}}; die ältere Schreibweise {nummer} gilt weiter.",
   'sales.mail_again_confirm': "Ja, erneut senden",
   'company.mail_save_only': "Nur E-Mail-Vorlagen speichern",
   'company.mail_save_only_hint': "Diese Version steht auf ausgestellten Rechnungen; die E-Mail-Vorlagen erscheinen nicht auf der Rechnung und bleiben hier änderbar.",

@@ -17,7 +17,8 @@
 //!   (`elager_firma.Email`) on request: in the envelope only.
 //! * Subject and text: the templates of the company version valid today
 //!   (`elager_firma.Mail_*`, empty: [`DEFAULT_SUBJECT_INVOICE`] …) with
-//!   placeholders ([`PLACEHOLDERS`]); editable before sending. `{anrede}`
+//!   placeholders ([`PLACEHOLDERS`], `{{name}}`; the older `{name}` still
+//!   works); editable before sending. `{{anrede}}`
 //!   comes from the contact person of the first recipient ([`salutation`]).
 //! * Every attempt that reached the attachment or the SMTP server is logged in
 //!   `elager_rechnung_versand` (also failures, with the error); the invoice
@@ -89,17 +90,17 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ("bezug", "stornierte Rechnung (bei Stornorechnungen)"),
 ];
 
-pub const DEFAULT_SUBJECT_INVOICE: &str = "{art} {nummer}";
-pub const DEFAULT_TEXT_INVOICE: &str = "{anrede}\n\nanbei erhalten Sie unsere Rechnung {nummer} vom {datum} über {betrag}. \
-Bitte überweisen Sie den Betrag bis zum {faellig}.\n\nVielen Dank für Ihren Auftrag.\n\nMit freundlichen Grüßen\n{firma}";
+pub const DEFAULT_SUBJECT_INVOICE: &str = "{{art}} {{nummer}}";
+pub const DEFAULT_TEXT_INVOICE: &str = "{{anrede}}\n\nanbei erhalten Sie unsere Rechnung {{nummer}} vom {{datum}} über {{betrag}}. \
+Bitte überweisen Sie den Betrag bis zum {{faellig}}.\n\nVielen Dank für Ihren Auftrag.\n\nMit freundlichen Grüßen\n{{firma}}";
 /// A cancellation invoice without own template text.
 pub const DEFAULT_TEXT_STORNO: &str =
-    "{anrede}\n\nanbei erhalten Sie unsere Stornorechnung {nummer} vom {datum} zur Rechnung {bezug}.\n\nMit freundlichen Grüßen\n{firma}";
-pub const DEFAULT_SUBJECT_REMINDER: &str = "Zahlungserinnerung zur Rechnung {nummer}";
-pub const DEFAULT_TEXT_REMINDER: &str = "{anrede}\n\nsicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung {nummer} vom {datum} \
-über {betrag} war am {faellig} fällig. Bis heute konnten wir keinen Zahlungseingang feststellen.\n\nBitte überweisen Sie den offenen Betrag \
+    "{{anrede}}\n\nanbei erhalten Sie unsere Stornorechnung {{nummer}} vom {{datum}} zur Rechnung {{bezug}}.\n\nMit freundlichen Grüßen\n{{firma}}";
+pub const DEFAULT_SUBJECT_REMINDER: &str = "Zahlungserinnerung zur Rechnung {{nummer}}";
+pub const DEFAULT_TEXT_REMINDER: &str = "{{anrede}}\n\nsicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung {{nummer}} vom {{datum}} \
+über {{betrag}} war am {{faellig}} fällig. Bis heute konnten wir keinen Zahlungseingang feststellen.\n\nBitte überweisen Sie den offenen Betrag \
 in den nächsten Tagen. Sollten Sie inzwischen bezahlt haben, betrachten Sie diese Nachricht bitte als gegenstandslos.\n\n\
-Die Rechnung finden Sie noch einmal im Anhang.\n\nMit freundlichen Grüßen\n{firma}";
+Die Rechnung finden Sie noch einmal im Anhang.\n\nMit freundlichen Grüßen\n{{firma}}";
 
 /// The company's own templates (None or empty: the default).
 #[derive(Debug, Clone, Default, Serialize)]
@@ -144,14 +145,14 @@ pub fn defaults() -> serde_json::Value {
         "mail_text_rechnung": DEFAULT_TEXT_INVOICE,
         "mail_betreff_erinnerung": DEFAULT_SUBJECT_REMINDER,
         "mail_text_erinnerung": DEFAULT_TEXT_REMINDER,
-        "platzhalter": PLACEHOLDERS.iter().map(|(k, v)| serde_json::json!({"name": format!("{{{k}}}"), "bedeutung": v})).collect::<Vec<_>>(),
+        "platzhalter": PLACEHOLDERS.iter().map(|(k, v)| serde_json::json!({"name": format!("{{{{{k}}}}}"), "bedeutung": v})).collect::<Vec<_>>(),
     })
 }
 
 /// Salutation without a contact person.
 pub const SALUTATION_DEFAULT: &str = "Sehr geehrte Damen und Herren,";
 
-/// The salutation `{anrede}` of a contact person (`anrede`: frau | herr |
+/// The salutation `{{anrede}}` of a contact person (`anrede`: frau | herr |
 /// neutral | None; `du`: informal):
 /// * du: „Hallo {vorname},“ (no first name: the last name)
 /// * frau/herr with last name: „Sehr geehrte Frau {nachname},“ / „Sehr geehrter Herr {nachname},“
@@ -231,33 +232,50 @@ pub fn values(inv: &Invoice, firma: &str, anrede: &str) -> Vec<(&'static str, St
     ]
 }
 
-/// Fills `{name}` placeholders; unknown ones stay as written.
+/// Fills placeholders in one pass: `{{name}}` (spaces inside the braces
+/// allowed, `{{ name }}`) and the older single-brace `{name}` of templates
+/// stored before. Unknown placeholders and lone braces stay as written;
+/// inserted values are never expanded again.
 pub fn render(template: &str, values: &[(&str, String)]) -> String {
+    let get = |name: &str| values.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_str());
     let mut out = String::with_capacity(template.len() + 64);
     let mut rest = template;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
-        match after.find('}').map(|j| (&after[..j], j)) {
-            Some((name, j)) if values.iter().any(|(k, _)| *k == name) => {
-                out.push_str(&values.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_str()).unwrap_or(""));
-                rest = &after[j + 1..];
-            }
-            _ => {
-                out.push('{');
-                rest = after;
+        // {{name}}
+        if let Some(inner) = after.strip_prefix('{') {
+            if let Some((v, j)) = inner.find("}}").and_then(|j| get(inner[..j].trim()).map(|v| (v, j))) {
+                out.push_str(v);
+                rest = &inner[j + 2..];
+                continue;
             }
         }
+        // {name}
+        if let Some((v, j)) = after.find('}').and_then(|j| get(&after[..j]).map(|v| (v, j))) {
+            out.push_str(v);
+            rest = &after[j + 1..];
+            continue;
+        }
+        out.push('{');
+        rest = after;
     }
     out.push_str(rest);
     out
 }
 
-/// Fills the subject: like [`render`], but `{anrede}` belongs to the text
-/// only and stays as written (the subject is a header).
+/// Fills the subject: like [`render`], but `{{anrede}}` belongs to the text
+/// only: in the subject (a header) it becomes empty and the spaces around
+/// it are collapsed.
 pub fn render_subject(template: &str, values: &[(&str, String)]) -> String {
-    let v: Vec<(&str, String)> = values.iter().filter(|(k, _)| *k != "anrede").cloned().collect();
-    render(template, &v)
+    const MARK: &str = "\u{1}";
+    let mut v: Vec<(&str, String)> = values.iter().filter(|(k, _)| *k != "anrede").cloned().collect();
+    v.push(("anrede", MARK.to_string()));
+    let s = render(template, &v);
+    match s.contains(MARK) {
+        true => s.replace(MARK, " ").split_whitespace().collect::<Vec<_>>().join(" "),
+        false => s,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -579,7 +597,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             )));
         }
     }
-    // recipients; {anrede} from the contact of the first one
+    // recipients; {{anrede}} from the contact of the first one
     let resolved = recipients(db, inv.adr_id, kind).await?;
     let given = req.an.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let an_text = match given {
@@ -592,7 +610,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     }
     let anrede = match given {
         None => salutation_of(resolved.rows.first()),
-        Some(_) => salutation_of(resolved.contact(&to[0].email.to_string())),
+        Some(_) => salutation_of(resolved.first_contact(&to[0].email.to_string())),
     };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, tpl) = company_now(db).await?;

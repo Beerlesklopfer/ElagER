@@ -15,7 +15,7 @@
 //!
 //! Since DDL v26 each row may name its contact person (`Anrede` frau | herr |
 //! neutral, `Vorname`, `Nachname`, `Du`): the first recipient of an invoice
-//! or reminder e-mail gives the salutation `{anrede}` (see
+//! or reminder e-mail gives the salutation `{{anrede}}` (see
 //! `invoice_mail::salutation`).
 
 use super::{invalid, not_found, Actor};
@@ -186,17 +186,64 @@ pub fn salutation_code(s: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-/// A first or last name: trimmed, empty → None; no line breaks or other
-/// control characters (it goes into the mail text), at most 50 characters.
+/// Characters a name must not contain: control characters (Cc), format
+/// characters (Cf: bidi overrides like U+202E, zero-width characters, soft
+/// hyphen …) and the line/paragraph separators U+2028/U+2029. The Cf ranges
+/// are those of Unicode 15.1 (the GUI checks `\p{Cf}` the same way).
+pub fn forbidden_char(c: char) -> bool {
+    const CF: &[(u32, u32)] = &[
+        (0x00AD, 0x00AD),
+        (0x0600, 0x0605),
+        (0x061C, 0x061C),
+        (0x06DD, 0x06DD),
+        (0x070F, 0x070F),
+        (0x0890, 0x0891),
+        (0x08E2, 0x08E2),
+        (0x180E, 0x180E),
+        (0x200B, 0x200F),
+        (0x202A, 0x202E),
+        (0x2060, 0x2064),
+        (0x2066, 0x206F),
+        (0xFEFF, 0xFEFF),
+        (0xFFF9, 0xFFFB),
+        (0x110BD, 0x110BD),
+        (0x110CD, 0x110CD),
+        (0x13430, 0x1343F),
+        (0x1BCA0, 0x1BCA3),
+        (0x1D173, 0x1D17A),
+        (0xE0001, 0xE0001),
+        (0xE0020, 0xE007F),
+    ];
+    let u = c as u32;
+    c.is_control() || u == 0x2028 || u == 0x2029 || CF.iter().any(|(a, b)| (*a..=*b).contains(&u))
+}
+
+/// A first or last name: trimmed, empty → None; no line breaks, control or
+/// format characters ([`forbidden_char`]; it goes into the mail text), at
+/// most 50 characters.
 pub fn check_name(s: Option<&str>, what: &str) -> Result<Option<String>> {
     let Some(t) = s.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
-    if t.chars().any(char::is_control) {
+    if t.chars().any(forbidden_char) {
         return Err(invalid(format!("{what}: keine Zeilenumbrüche oder Steuerzeichen")));
     }
     if t.chars().count() > MAX_NAME {
         return Err(invalid(format!("{what}: höchstens {MAX_NAME} Zeichen")));
     }
     Ok(Some(t.to_string()))
+}
+
+/// The rows can be stored with the current schema: the table exists (v25)
+/// when there are rows, the contact columns (v26) when a row names a contact
+/// person. Callers check this before writing anything else (MCP create_address).
+pub fn check_schema(schema: &crate::db::Schema, rows: &[AdrEmailInput]) -> Result<()> {
+    if !rows.is_empty() && !available(schema) {
+        return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+    }
+    let given = rows.iter().any(|r| r.du || [&r.anrede, &r.vorname, &r.nachname].iter().any(|v| v.as_deref().is_some_and(|s| !s.trim().is_empty() && s.trim() != "-" && s.trim() != "–")));
+    if given && !has_contact(schema) {
+        return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElageR-Erweiterung v26 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+    }
+    Ok(())
 }
 
 /// Checks the contact fields of one row (before anything is written).
@@ -220,6 +267,7 @@ pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]
     if !available(&*db.schema().await) {
         return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
     }
+    check_schema(&*db.schema().await, rows)?;
     if rows.len() > MAX_ROWS {
         return Err(invalid(format!("Höchstens {MAX_ROWS} E-Mail-Adressen je Adresse")));
     }
@@ -293,17 +341,25 @@ pub struct Resolved {
     pub source: String,
     /// the rows of the purpose (empty for `adresse`); the first gives the salutation
     pub rows: Vec<AdrEmail>,
-    /// all rows of the address (to find the contact of an edited recipient)
-    pub all: Vec<AdrEmail>,
 }
 
 impl Resolved {
-    /// The row of e-mail address `email` (case ignored): first among the
-    /// resolved rows, then among all rows of the address (an edited
-    /// recipient). None for `adr.EMail` or an unknown address.
+    /// The contact row of recipient `email` (case ignored), only among the
+    /// rows of the resolved purpose: rows of other purposes never give the
+    /// salutation. None for `adr.EMail` or an address typed in by hand.
     pub fn contact(&self, email: &str) -> Option<&AdrEmail> {
         let e = email.trim();
-        self.rows.iter().chain(self.all.iter()).find(|r| r.email.eq_ignore_ascii_case(e))
+        self.rows.iter().find(|r| r.email.eq_ignore_ascii_case(e))
+    }
+
+    /// The contact row of the first recipient `first` of a send: the first
+    /// resolved row when it is the first resolved address (None for
+    /// `adr.EMail`), else [`Resolved::contact`].
+    pub fn first_contact(&self, first: &str) -> Option<&AdrEmail> {
+        match self.emails.first().is_some_and(|e| e.eq_ignore_ascii_case(first.trim())) {
+            true => self.rows.first(),
+            false => self.contact(first),
+        }
     }
 }
 
@@ -315,13 +371,13 @@ pub async fn resolve_rows(db: &Db, adr: Option<i64>, order: &[&str]) -> Result<R
     for p in order {
         let rows: Vec<AdrEmail> = all.iter().filter(|r| r.zweck == *p).cloned().collect();
         if !rows.is_empty() {
-            return Ok(Resolved { emails: rows.iter().map(|r| r.email.clone()).collect(), source: (*p).to_string(), rows, all });
+            return Ok(Resolved { emails: rows.iter().map(|r| r.email.clone()).collect(), source: (*p).to_string(), rows });
         }
     }
     let e = db.scalar("SELECT EMail FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text().map(|s| s.trim().to_string()).unwrap_or_default();
     Ok(match e.is_empty() {
-        true => Resolved { all, ..Default::default() },
-        false => Resolved { emails: vec![e], source: "adresse".into(), rows: Vec::new(), all },
+        true => Resolved::default(),
+        false => Resolved { emails: vec![e], source: "adresse".into(), rows: Vec::new() },
     })
 }
 
@@ -381,7 +437,8 @@ pub(crate) mod tests {
         let r = resolve_rows(db, Some(7), FOR_INVOICE).await.unwrap();
         assert_eq!(r.rows.len(), 2);
         assert_eq!(r.contact("CHEF@example.com").and_then(|c| c.nachname.as_deref()), Some("Beispiel"));
-        assert_eq!(r.contact("einkauf@example.com").map(|c| c.zweck.as_str()), Some("bestellung"));
+        assert!(r.contact("einkauf@example.com").is_none(), "rows of other purposes never give the salutation");
+        assert_eq!(r.first_contact("Buchhaltung@example.com").map(|c| c.email.as_str()), Some("buchhaltung@example.com"));
         assert!(r.contact("fremd@example.com").is_none());
         // several rows of one purpose: all of them
         assert_eq!(
@@ -435,6 +492,18 @@ pub(crate) mod tests {
         assert_eq!(salutation_code(Some(" HERR ")).unwrap().as_deref(), Some("herr"));
         assert_eq!(salutation_code(Some("")).unwrap(), None);
         assert_eq!(salutation_code(Some("-")).unwrap(), None);
+    }
+
+    #[test]
+    fn names_without_control_or_format_characters() {
+        for c in ['\n', '\r', '\t', '\u{7}', '\u{85}', '\u{202E}', '\u{200B}', '\u{2028}', '\u{2029}', '\u{FEFF}', '\u{AD}', '\u{2066}', '\u{E0041}'] {
+            assert!(forbidden_char(c), "{:x}", c as u32);
+            assert!(check_name(Some(&format!("Mus{c}ter")), "Nachname").is_err(), "{:x}", c as u32);
+        }
+        for c in ['a', 'ß', 'Ø', 'ë', ' ', '-', '\'', '\u{2019}'] {
+            assert!(!forbidden_char(c), "{c}");
+        }
+        assert_eq!(check_name(Some(" Zoë Ñúñez-Øre "), "Vorname").unwrap().as_deref(), Some("Zoë Ñúñez-Øre"));
     }
 
     /// A v25 database (without the contact columns) is raised to v26; rows

@@ -1900,6 +1900,7 @@ export default {
   'company.mail_subject_reminder': "Asunto del recordatorio de pago",
   'company.mail_text_reminder': "Texto del recordatorio de pago",
   'company.mail_hint': "Vacío: el texto predeterminado en gris. Marcadores:",
+  'company.mail_hint_syntax': "Marcadores entre llaves dobles, p. ej. {{nummer}}; la forma antigua {nummer} sigue funcionando.",
   'sales.mail_again_confirm': "Sí, enviar de nuevo",
   'company.mail_save_only': "Guardar solo las plantillas de correo",
   'company.mail_save_only_hint': "Esta versión figura en facturas emitidas; las plantillas de correo no aparecen en la factura y se pueden cambiar aquí.",

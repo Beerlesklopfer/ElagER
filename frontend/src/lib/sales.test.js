@@ -61,6 +61,10 @@ test('contact names: no line breaks, at most 50 characters', () => {
   assert.equal(contactNameError(' Müller-Lüdenscheidt '), null);
   assert.equal(contactNameError('Muster\r\nBcc: x@example.com'), 'adr_email.name_bad');
   assert.equal(contactNameError('a\tb'), 'adr_email.name_bad');
+  for (const c of ['\u202e', '\u200b', '\u2028', '\u2029', '\ufeff', '\u00ad', '\u2066']) {
+    assert.equal(contactNameError(`Mus${c}ter`), 'adr_email.name_bad', c.codePointAt(0).toString(16));
+  }
+  assert.equal(contactNameError('Zoë Ñúñez-Øre'), null);
   assert.equal(contactNameError('x'.repeat(50)), null);
   assert.equal(contactNameError('x'.repeat(51)), 'adr_email.name_long');
 });

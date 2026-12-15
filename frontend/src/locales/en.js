@@ -1946,6 +1946,7 @@ export default {
   'company.mail_subject_reminder': "Payment reminder subject",
   'company.mail_text_reminder': "Payment reminder text",
   'company.mail_hint': "Empty: the default text shown in grey. Placeholders:",
+  'company.mail_hint_syntax': "Placeholders in double braces, e.g. {{nummer}}; the older form {nummer} still works.",
   'sales.mail_again_confirm': "Yes, send again",
   'company.mail_save_only': "Save e-mail templates only",
   'company.mail_save_only_hint': "This version is on issued invoices; the e-mail templates do not appear on the invoice and can still be changed here.",

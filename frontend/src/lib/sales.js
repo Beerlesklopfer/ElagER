@@ -94,13 +94,14 @@ export function recipientsOk(v) {
 }
 
 /**
- * Error key of a contact name as typed (null: fine): no line breaks or other
- * control characters (it goes into the mail text), at most 50 characters.
+ * Error key of a contact name as typed (null: fine): no line breaks, control
+ * or format characters (Cc, Cf such as U+202E, U+2028/U+2029 – as the server's
+ * `address_emails::forbidden_char`; it goes into the mail text), at most 50
+ * characters.
  */
 export function contactNameError(v) {
   const s = String(v ?? '').trim();
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(s)) return 'adr_email.name_bad';
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s)) return 'adr_email.name_bad';
   return [...s].length > 50 ? 'adr_email.name_long' : null;
 }
 

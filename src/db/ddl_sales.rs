@@ -52,7 +52,7 @@
 //!   address (trigger [`ADR_EMAIL_TRIGGER`] on `adr`)
 //! * (v26) `elager_adr_email.Anrede` (frau | herr | neutral), `Vorname`,
 //!   `Nachname`, `Du` – contact person of an e-mail address for the
-//!   salutation `{anrede}` of invoice and reminder e-mails
+//!   salutation `{{anrede}}` of invoice and reminder e-mails
 //! * (v25) `elager_rechnung_versand` – send log of invoices and reminders
 //!   (`Art` Rechnung | Erinnerung, time, recipients, BCC, sender, subject,
 //!   Message-ID, user, `Ok`, error text); append-only (trigger: no UPDATE of
@@ -240,7 +240,7 @@ const ADR_EMAIL: &[Col] = &[
     // e.g. "Buchhaltung Frau X"
     ("Bemerkung", Ty::Str(100), ""),
     ("Sortierung", Ty::Int, ""),
-    // v26: contact person for the salutation of e-mails ({anrede});
+    // v26: contact person for the salutation of e-mails ({{anrede}});
     // Anrede: frau | herr | neutral (NULL: none), Du: 1 = informal
     ("Anrede", Ty::Str(10), ""),
     ("Vorname", Ty::Str(50), ""),

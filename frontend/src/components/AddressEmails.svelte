@@ -7,7 +7,7 @@
   // "allgemein", else the address's e-mail; reminders to "mahnung" first.
   // The list is saved as a whole. Each row may name its contact person
   // (Anrede, Vorname, Nachname, Du; v26): the first recipient gives the
-  // salutation {anrede} of invoice and reminder e-mails.
+  // salutation {{anrede}} of invoice and reminder e-mails.
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
