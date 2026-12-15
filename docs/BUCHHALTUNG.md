@@ -20,13 +20,14 @@ den späteren DATEV-Export.
 | Kontenrahmen: eine Tabelle mit Spalte Kontenrahmen, Vorbelegung SKR03/SKR04 aus CSV | (Nutzer, 15.12.2026) |
 | Bankkonten: eine Tabelle für eigenen Betrieb und Kunden | (Nutzer, 15.12.2026) |
 | Preise werden netto erfasst, brutto berechnet; eigener Betrieb ist Kleinunternehmer (§ 19 UStG) | (Nutzer, 15.12.2026) |
-| Gewinnermittlung per **EÜR**; für Bilanzierung ist ElageR nicht gedacht | (Nutzer, 15.12.2026) |
+| Gewinnermittlung per **EÜR**; eine rechtsverbindliche Bilanz liefert ElageR nicht | (Nutzer, 15.12.2026) |
+| **Unverbindliche Prognosen** (auch bilanzähnliche Vorschau) sind ausdrücklich erwünscht | (Nutzer, 15.12.2026) |
 | Skonto und Bankgebühren als eigene Buchungsfälle | (Nutzer, 15.12.2026) |
 | Kasse (Barzahlung) als zweites Zahlungskonto neben Bank | (Nutzer, 15.12.2026) |
 | Festschreibung: Art (von Hand oder automatisch nach Frist) **einmalig wählbar** | (Nutzer, 15.12.2026) |
 | Debitorennummer = EleLa-Kundennummer | (Nutzer, 15.12.2026) |
 
-Nicht im Umfang: **Bilanzierung** und Jahresabschluss (Nutzer, 15.12.2026);
+Nicht im Umfang: eine **rechtsverbindliche** Bilanz und der Jahresabschluss (Nutzer, 15.12.2026);
 vorerst auch Lohn, Anlagenbuchhaltung/Abschreibung und
 Umsatzsteuer-Voranmeldung (ELSTER).
 
@@ -142,6 +143,27 @@ erfassen“ (Betrag, Datum, eigenes Konto, optional Konto des Kunden).
   der Anlage EÜR als weitere Spalte in der Kontenzuordnung; das Formular selbst
   füllt der Steuerberater bzw. ELSTER aus.
 
+## Unverbindliche Prognosen
+
+Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
+feststellt. Prognosen aus dem Journal helfen aber bei Entscheidungen
+(Nutzer, 15.12.2026). Jede Prognose ist in Oberfläche, PDF und MCP-Ausgabe
+sichtbar als **„Unverbindliche Prognose – keine Steuer- oder
+Rechtsberatung“** gekennzeichnet, mit Stichtag und den getroffenen Annahmen.
+
+| Prognose | Grundlage |
+| --- | --- |
+| **Kleinunternehmer-Grenzen** 25.000 € (Vorjahr) / 100.000 € (laufendes Jahr): voraussichtliches Erreichen | Umsatz bisher + offene Rechnungen + Hochrechnung nach Monatsverlauf; Warnung ab 80 % (wie in `ANGEBOT-RECHNUNG.md`) |
+| **Jahresergebnis EÜR** (voraussichtlicher Gewinn) | Einnahmen/Ausgaben bisher, Hochrechnung auf das Jahr; wahlweise linear oder nach Vorjahresverlauf |
+| **Liquiditätsvorschau** (4–12 Wochen) | Bankbestand + fällige offene Posten (nach Zahlungsziel, mit bisherigem Zahlungsverhalten des Kunden) − bekannte Ausgaben (offene Bestellungen) |
+| **Bilanzähnliche Vorschau** | Bank, Kasse, Forderungen, Lagerwert (aus dem Bestand, `stock_value`), offene Verbindlichkeiten; ausdrücklich keine Bilanz im Rechtssinn |
+| **Steuerschätzung** | grobe Einkommensteuer-Rücklage auf den prognostizierten Gewinn mit einem vom Nutzer eingestellten Prozentsatz (kein Steuerrechner) |
+| **Umsatz je Kunde/Projekt** | Rechnungen und Zahlungen; Trend je Quartal |
+
+Die Annahmen (Hochrechnungsart, Rücklagensatz, Zeitraum) stellt der Nutzer
+ein; ElageR speichert keine Prognose als Beleg und bucht nichts aufgrund
+einer Prognose.
+
 ## Bankabgleich (spätere Phase)
 
 Import von Kontoauszügen (CAMT.053). Zuordnung: IBAN des Zahlers →
@@ -174,6 +196,7 @@ Perioden werden als festgeschrieben exportiert.
 | J2 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen |
 | J3 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
 | J4 | DATEV-Export (= R4), Debitoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
+| J5 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
 
 ## Offene Punkte
 
