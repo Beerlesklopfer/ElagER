@@ -22,7 +22,7 @@ Mit dem Haken **Kleinunternehmer** weisen Rechnungen keine Umsatzsteuer aus und 
 
 ## E-Mail-Vorlagen
 
-Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Platzhalter: `{nummer}`, `{art}` (Rechnung bzw. Stornorechnung), `{datum}`, `{faellig}`, `{betrag}`, `{kunde}`, `{kundennummer}`, `{projekt}`, `{firma}`, `{bezug}` (die stornierte Rechnung). Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
+Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Weil sie nicht auf der Rechnung stehen, bleiben sie auch an einer gesperrten Version änderbar: Knopf **Nur E-Mail-Vorlagen speichern**. Platzhalter: `{nummer}`, `{art}` (Rechnung bzw. Stornorechnung), `{datum}`, `{faellig}`, `{betrag}`, `{kunde}`, `{kundennummer}`, `{projekt}`, `{firma}`, `{bezug}` (die stornierte Rechnung). Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
 
 ## Logo
 

@@ -79,8 +79,7 @@
     }
     busy = true;
     error = null;
-    const s = (x) => ((x ?? '').toString().trim() || null);
-    const body = Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!v[k] : k === 'zahlungsziel_tage' ? (s(v[k]) === null ? null : Number(v[k])) : s(v[k])]));
+    const body = bodyOf(v);
     if (same) { body.id = same.id; body.gueltig_ab = newFrom; }
     else if (asNew) { body.gueltig_ab = newFrom; body.neu = true; }
     else { body.id = sel; body.gueltig_ab = v.gueltig_ab; }
@@ -91,6 +90,26 @@
       for (const w of r.warnungen ?? []) toast(w, 'warn', 7000);
       await load(r.id);
     } catch (err2) { error = err2.message; } finally { busy = false; }
+  }
+
+  const MAIL = ['mail_betreff_rechnung', 'mail_text_rechnung', 'mail_betreff_erinnerung', 'mail_text_erinnerung'];
+  function bodyOf(src) {
+    const s = (x) => ((x ?? '').toString().trim() || null);
+    return Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!src[k] : k === 'zahlungsziel_tage' ? (s(src[k]) === null ? null : Number(src[k])) : s(src[k])]));
+  }
+  // a locked version keeps everything printed on its invoices; only the mail
+  // templates (never on an invoice) change in place
+  async function saveMailOnly() {
+    busy = true;
+    error = null;
+    const orig = Object.fromEntries(FIELDS.map((k) => [k, version[k] ?? (k === 'kleinunternehmer' ? false : '')]));
+    for (const k of MAIL) orig[k] = v[k];
+    const body = { ...bodyOf(orig), id: sel, gueltig_ab: version.gueltig_ab };
+    try {
+      await api.post('/company', body);
+      toast(t('common.saved'));
+      await load(sel);
+    } catch (e) { error = e.message; } finally { busy = false; }
   }
 
   async function uploadLogo(id) {
@@ -243,6 +262,10 @@
         <label class="field">{t('company.mail_subject_reminder')}<input type="text" bind:value={v.mail_betreff_erinnerung} maxlength="255" placeholder={std.mail_betreff_erinnerung} /></label>
         <label class="field">{t('company.mail_text_reminder')}<textarea rows="5" bind:value={v.mail_text_erinnerung} maxlength="5000" placeholder={std.mail_text_erinnerung}></textarea></label>
         <span class="hint">{t('company.mail_hint')} {(std.platzhalter ?? []).map((p) => `${p.name} – ${p.bedeutung}`).join(' · ')}</span>
+        {#if locked}
+          <p class="small"><button class="btn small" type="button" onclick={saveMailOnly} disabled={busy}>{t('company.mail_save_only')}</button>
+            <span class="hint">{t('company.mail_save_only_hint')}</span></p>
+        {/if}
       </fieldset>
     {/if}
     <fieldset class="wide">

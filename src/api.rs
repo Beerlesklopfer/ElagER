@@ -907,6 +907,7 @@ async fn camera_page() -> Response {
 }
 
 async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R<J> {
+    let mail = mail_status(&st).await;
     let s = st.db.schema().await;
     Ok(Json(json!({
         "app": "ElageR",
@@ -932,7 +933,7 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
         // e-mail (SMTP, [Mail] of elager.ini): set up, and the sender; never user or password
-        "mail": crate::settings::ElagerIni::load(st.elager_ini.clone()).map(|i| crate::mail::status(&i)).map(|m| json!({"configured": m.configured, "absender": m.absender})).unwrap_or_else(|_| json!({"configured": false, "absender": null})),
+        "mail": {"configured": mail.configured, "absender": mail.absender},
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1328,17 +1329,26 @@ async fn invoice_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Resul
 }
 
 /// The mail status of the server (`[Mail]` of elager.ini; never the password).
-pub(crate) fn mail_status(st: &AppState) -> crate::mail::Status {
-    match crate::settings::ElagerIni::load(st.elager_ini.clone()) {
-        Ok(i) => crate::mail::status(&i),
+/// The file is read off the async runtime; a PasswortDatei is only checked for existence.
+pub(crate) async fn mail_status(st: &AppState) -> crate::mail::Status {
+    let path = st.elager_ini.clone();
+    let r = tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status(&i))).await;
+    match r {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => crate::mail::Status { configured: false, absender: None, fehler: Some(e.to_string()) },
         Err(e) => crate::mail::Status { configured: false, absender: None, fehler: Some(e.to_string()) },
     }
 }
 
-/// The mail settings for sending (a German error when not set up).
-pub(crate) fn mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
-    crate::mail::require(&crate::settings::ElagerIni::load(st.elager_ini.clone())?)
+/// The mail settings for sending (a German error when not set up); read off
+/// the async runtime.
+pub(crate) async fn mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
+    let path = st.elager_ini.clone();
+    tokio::task::spawn_blocking(move || crate::mail::require(&crate::settings::ElagerIni::load(path)?)).await?
 }
+
+/// Refusal of sending e-mail on an open network server (no token, no users).
+pub(crate) const OPEN_MAIL_SEND: &str = "Im Netzwerk ohne --token gesperrt: E-Mails versenden nur lokal, mit Token oder angemeldet";
 
 #[derive(Deserialize)]
 struct MailQ {
@@ -1348,19 +1358,23 @@ struct MailQ {
 /// The send dialog prefilled (recipient, BCC, subject, text, log).
 async fn invoice_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<MailQ>) -> R<domain::invoice_mail::Prepared> {
     let kind = domain::invoice_mail::Kind::parse(q.art.as_deref().unwrap_or(""))?;
-    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st), id, kind).await?))
+    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st).await, id, kind).await?))
 }
 
 /// Sends an issued invoice or its payment reminder (only with `confirm: true`).
-async fn invoice_send(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice_mail::SendRequest>) -> R<domain::invoice_mail::Sent> {
+/// Never on an open network server (anyone could send mail in the company's name).
+async fn invoice_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice_mail::SendRequest>) -> R<domain::invoice_mail::Sent> {
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
     let store = invoice_store(&st)?;
-    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st), &a, id, &b).await?))
+    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
 }
 
 /// SMTP connection test: connect, TLS, login, no mail (Einstellungen).
 async fn settings_test_mail(State(st): State<Shared>, access: Access) -> R<J> {
     server_tools_allowed(&st, &access, SETTINGS)?;
-    let cfg = mail_config(&st).map_err(|e| DomainError::Invalid(e.to_string()))?;
+    let cfg = mail_config(&st).await.map_err(|e| DomainError::Invalid(e.to_string()))?;
     Ok(Json(match crate::mail::test(&cfg).await {
         Ok(m) => json!({"ok": true, "meldung": m}),
         Err(e) => json!({"ok": false, "meldung": e.to_string()}),
@@ -2157,7 +2171,7 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
         // e-mail templates: stored (v25), their defaults and placeholders; mail status (no secrets)
         "mail_vorlagen": sc::has_mail_templates(&*st.db.schema().await),
         "mail_standard": domain::invoice_mail::defaults(),
-        "mail": mail_status(&st),
+        "mail": mail_status(&st).await,
     })))
 }
 
@@ -4203,6 +4217,17 @@ mod login_tests {
         assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
+    }
+
+    /// No e-mail from an open network server (no token, no users).
+    #[tokio::test]
+    async fn mail_send_refused_on_open_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false, None);
+        let addr = serve(st).await;
+        let r = http(addr, "POST", "/api/sales/invoices/1/send", &[], r#"{"art": "Rechnung", "confirm": true}"#).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("E-Mails versenden nur lokal"), "{}", r.body);
     }
 
     async fn serve(st: Shared) -> std::net::SocketAddr {

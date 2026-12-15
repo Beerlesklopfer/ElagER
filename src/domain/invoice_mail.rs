@@ -27,7 +27,7 @@ use super::invoice::{self, Invoice};
 use super::{conflict, invalid, Actor};
 use crate::db::{crud, Db, RowExt, Value};
 use crate::mail;
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -403,7 +403,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         text: render(&t, &vals),
         anhang: format!("{}.pdf", inv.nummer.clone().unwrap_or_default()),
         mail: status,
-        schon_versendet: versand.iter().any(|e| e.ok && e.art == kind.as_str()),
+        schon_versendet: is_unlogged(db, id, kind) || versand.iter().any(|e| e.ok && e.art == kind.as_str()),
         versand,
         erinnerung_moeglich: reminder_possible(&inv, today),
     })
@@ -442,7 +442,34 @@ pub struct Sent {
     pub an: String,
     pub bcc: Option<String>,
     pub anhang: String,
+    /// 0 when the log row could not be written (see `warnung`)
     pub protokoll_id: i64,
+    /// sent, but something went wrong afterwards (the log row is missing)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warnung: Option<String>,
+}
+
+/// Longest mail text accepted (characters).
+pub const MAX_TEXT: usize = 20_000;
+
+/// Sends that went out but whose log row could not be written (database, ID,
+/// kind): treated like a logged send, so nothing goes out twice by accident.
+static UNLOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn unlogged_key(db: &Db, id: i64, kind: Kind) -> String {
+    format!("{}#{id}#{}", db.display_url, kind.as_str())
+}
+
+fn mark_unlogged(db: &Db, id: i64, kind: Kind) {
+    let k = unlogged_key(db, id, kind);
+    let mut v = UNLOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    if !v.contains(&k) {
+        v.push(k);
+    }
+}
+
+fn is_unlogged(db: &Db, id: i64, kind: Kind) -> bool {
+    UNLOGGED.lock().unwrap_or_else(|e| e.into_inner()).contains(&unlogged_key(db, id, kind))
 }
 
 /// Invoices being sent right now (database and ID; one send per invoice at a time).
@@ -485,6 +512,13 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
     let before = log(db, id).await?;
+    if is_unlogged(db, id, kind) && !req.erneut {
+        return Err(conflict(format!(
+            "{} {} wurde in dieser Sitzung schon versendet (ohne Protokollzeile): erneut senden nur nach Rückfrage (erneut: true)",
+            kind.label(),
+            inv.nummer.clone().unwrap_or_default()
+        )));
+    }
     if let Some(prev) = before.iter().find(|e| e.ok && e.art == kind.as_str()) {
         if !req.erneut {
             return Err(conflict(format!(
@@ -517,8 +551,20 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let vals = values(&inv, &firma);
     let (st, tt) = tpl.pick(kind, inv.art == "Storno");
-    let betreff = req.betreff.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| render(&st, &vals));
-    let text = req.text.as_deref().filter(|s| !s.trim().is_empty()).map(str::to_string).unwrap_or_else(|| render(&tt, &vals));
+    // not given: from the template; given but empty: refused
+    let betreff = match req.betreff.as_deref().map(str::trim) {
+        None => render(&st, &vals),
+        Some("") => return Err(invalid("Betreff ist leer")),
+        Some(b) => b.to_string(),
+    };
+    let text = match req.text.as_deref() {
+        None => render(&tt, &vals),
+        Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
+        Some(t) => t.to_string(),
+    };
+    if text.chars().count() > MAX_TEXT {
+        return Err(invalid(format!("Text: höchstens {MAX_TEXT} Zeichen")));
+    }
     if betreff.chars().count() > 255 {
         return Err(invalid("Betreff: höchstens 255 Zeichen"));
     }
@@ -533,7 +579,9 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         Err(e) => {
             let msg = e.to_string();
             let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
-            write_log(db, actor, id, &a).await?;
+            if let Err(le) = write_log(db, actor, id, &a).await {
+                tracing::error!("Versandprotokoll zu Rechnung #{id} nicht geschrieben: {le}");
+            }
             return Err(e);
         }
     };
@@ -546,17 +594,25 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     };
     match mail::send(&cfg, &out).await {
         Ok(mid) => {
-            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
-            let log_id = write_log(db, actor, id, &a)
-                .await
-                .map_err(|e| anyhow!("Die E-Mail wurde versendet (Message-ID {mid}), das Versandprotokoll ließ sich aber nicht schreiben: {e}"))?;
+            // logged before the database row: the server log keeps the send even if the row fails
             tracing::info!("{} {} per E-Mail an {} versendet von {} ({mid})", kind.label(), inv.nummer.clone().unwrap_or_default(), an_text, actor.user);
-            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id })
+            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
+            let (log_id, warnung) = match write_log(db, actor, id, &a).await {
+                Ok(l) => (l, None),
+                Err(e) => {
+                    tracing::error!("Versandprotokoll zu Rechnung #{id} ({mid}) nicht geschrieben: {e}");
+                    mark_unlogged(db, id, kind);
+                    (0, Some(format!("Die E-Mail wurde versendet (Message-ID {mid}), das Versandprotokoll ließ sich aber nicht schreiben: {e}")))
+                }
+            };
+            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }
         Err(e) => {
             let msg = e.to_string();
             let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
-            write_log(db, actor, id, &a).await?;
+            if let Err(le) = write_log(db, actor, id, &a).await {
+                tracing::error!("Versandprotokoll zu Rechnung #{id} nicht geschrieben: {le}");
+            }
             Err(conflict(msg))
         }
     }

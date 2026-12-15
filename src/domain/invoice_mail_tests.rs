@@ -275,3 +275,72 @@ async fn refusals() {
     let r = SendRequest { an: Some("x@example.com".into()), ..req(Kind::Rechnung) };
     assert!(send(&db, &store, Ok(cfg.clone()), &actor(), nid, &r).await.unwrap_err().to_string().contains("BCC"));
 }
+
+/// Sent, but the log row fails: success with a warning, never sent twice by
+/// accident; a failing log on an error keeps the original error.
+#[tokio::test]
+async fn log_failure_after_send() {
+    let (_d, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    db.execute_raw("CREATE TRIGGER test_versand_kaputt BEFORE INSERT ON elager_rechnung_versand BEGIN SELECT RAISE(ABORT, 'Protokoll kaputt'); END")
+        .await
+        .unwrap();
+    // error branch: the SMTP error comes back, not the log error
+    let (bad, _) = mail::Config::stub("rechnung@example.org", false);
+    let e = send(&db, &store, Ok(bad), &actor(), id, &req(Kind::Rechnung)).await.unwrap_err().to_string();
+    assert!(e.contains("Versand fehlgeschlagen") && !e.contains("Protokoll kaputt"), "{e}");
+    // success branch: Ok with a warning
+    let (cfg, stub) = mail::Config::stub("rechnung@example.org", true);
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert!(r.ok && r.protokoll_id == 0 && r.warnung.as_deref().unwrap().contains("Versandprotokoll"), "{r:?}");
+    assert_eq!(stub.messages().await.len(), 1);
+    assert!(log_rows(&db, id).await.is_empty());
+    // the missing row counts as sent
+    let e = send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap_err().to_string();
+    assert!(e.contains("erneut"), "{e}");
+    assert_eq!(stub.messages().await.len(), 1);
+    let p = prepare(&db, mail::Status::default(), id, Kind::Rechnung).await.unwrap();
+    assert!(p.schon_versendet);
+}
+
+/// Subject or text given but empty is refused; the text has an upper limit.
+#[tokio::test]
+async fn empty_or_long_text_refused() {
+    let (_d, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let (cfg, stub) = mail::Config::stub("rechnung@example.org", true);
+    for (r, want) in [
+        (SendRequest { text: Some("  \n".into()), ..req(Kind::Rechnung) }, "Text ist leer"),
+        (SendRequest { betreff: Some(" ".into()), ..req(Kind::Rechnung) }, "Betreff ist leer"),
+        (SendRequest { text: Some("x".repeat(MAX_TEXT + 1)), ..req(Kind::Rechnung) }, "höchstens"),
+    ] {
+        let e = send(&db, &store, Ok(cfg.clone()), &actor(), id, &r).await.unwrap_err().to_string();
+        assert!(e.contains(want), "{e}");
+    }
+    assert!(stub.messages().await.is_empty());
+}
+
+/// The mail templates stay editable on a version that issued invoices name;
+/// everything else on it stays locked.
+#[tokio::test]
+async fn templates_editable_on_locked_version() {
+    use crate::domain::sales_company as sc;
+    let (_d, db, store) = setup().await;
+    issued(&db, &store, None).await;
+    let c = sc::valid_on(&db, crate::domain::today()).await.unwrap().unwrap();
+    let id = c.id.unwrap();
+    let mut body = serde_json::to_value(&c).unwrap();
+    body.as_object_mut().unwrap().retain(|k, _| sc::FIELDS.contains(&k.as_str()));
+    body["id"] = serde_json::json!(id);
+    body["mail_betreff_rechnung"] = serde_json::json!("Ihre {art} {nummer}");
+    body["mail_text_erinnerung"] = serde_json::json!("Bitte zahlen.");
+    let s = sc::save(&db, &actor(), &body).await.unwrap();
+    assert_eq!((s.id, s.neu), (id, false));
+    assert_eq!(s.firma.company.mail_betreff_rechnung.as_deref(), Some("Ihre {art} {nummer}"));
+    assert_eq!(s.firma.company.mail_text_erinnerung.as_deref(), Some("Bitte zahlen."));
+    // anything printed on the invoice: refused
+    body["name"] = serde_json::json!("Andere Firma");
+    let e = sc::save(&db, &actor(), &body).await.unwrap_err().to_string();
+    assert!(e.contains("ausgestellten Rechnung"), "{e}");
+    assert_eq!(sc::valid_on(&db, crate::domain::today()).await.unwrap().unwrap().name, c.name);
+}

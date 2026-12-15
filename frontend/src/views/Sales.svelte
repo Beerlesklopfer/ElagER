@@ -227,6 +227,8 @@
   let mailOpen = $state(false);
   let mail = $state(null);
   let mailChecked = $state(false);
+  // already sent: sending again needs its own, explicit tick
+  let mailAgain = $state(false);
   let mailBcc = $state(true);
   let sending = $state(false);
   async function openMail(art) {
@@ -235,20 +237,22 @@
       mail = await api.get(`/sales/invoices/${inv.id}/mail${qs({ art })}`);
       mailBcc = !!mail.bcc;
       mailChecked = false;
+      mailAgain = false;
       mailOpen = true;
     } catch (e) { fail(e); }
   }
   async function sendMail(e) {
     e?.preventDefault();
-    if (!mailChecked || sending || !recipientsOk(mail.an)) return;
+    if (!mailReadyToSend) return;
     sending = true;
     try {
       const r = await api.post(`/sales/invoices/${inv.id}/send`, {
         art: mail.art, an: mail.an, bcc: mailBcc, betreff: mail.betreff, text: mail.text,
-        confirm: true, erneut: !!mail.schon_versendet,
+        confirm: true, erneut: !!mail.schon_versendet && mailAgain,
       });
       mailOpen = false;
       toast(t(mail.art === 'Erinnerung' ? 'sales.reminder_sent' : 'sales.mail_sent', { to: r.an }));
+      if (r.warnung) toast(r.warnung, 'warn', 10000);
       await open(inv.id);
       load();
     } catch (err) {
@@ -258,6 +262,7 @@
     } finally { sending = false; }
   }
   // the last successful send of the kind in the dialog (sending again asks first)
+  const mailReadyToSend = $derived(!!mail && mailChecked && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim() && (!mail.schon_versendet || mailAgain));
   const prevSent = $derived(mail?.versand?.find((v) => v.ok && v.art === mail.art) ?? null);
 
   let payOpen = $state(false);
@@ -558,15 +563,18 @@
       </label>
       <label class="check"><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t('sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
       <label class="field">{t('sales.mail_subject')}<input type="text" bind:value={mail.betreff} required maxlength="255" /></label>
-      <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000"></textarea></label>
+      <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000" required></textarea></label>
       <p class="small">📎 <span class="mono">{mail.anhang}</span> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>
       <p class="small muted">{t('sales.mail_from', { sender: mail.mail?.absender ?? '' })}</p>
       <label class="check"><input type="checkbox" bind:checked={mailChecked} /> {t('sales.mail_checked')}</label>
+      {#if mail.schon_versendet}
+        <label class="check"><input type="checkbox" bind:checked={mailAgain} /> {t('sales.mail_again_confirm')}</label>
+      {/if}
     </form>
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (mailOpen = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="submit" form={`mail-${uid}`} disabled={!mailChecked || sending || !mail || !recipientsOk(mail.an)}>{sending ? t('sales.mail_sending') : mail?.schon_versendet ? t('sales.mail_send_again') : t('sales.mail_send')}</button>
+    <button class="btn primary" type="submit" form={`mail-${uid}`} disabled={!mailReadyToSend}>{sending ? t('sales.mail_sending') : mail?.schon_versendet ? t('sales.mail_send_again') : t('sales.mail_send')}</button>
   {/snippet}
 </Modal>
 

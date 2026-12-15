@@ -128,15 +128,42 @@ pub fn mailbox(s: &str) -> Result<Mailbox> {
     t.parse::<Mailbox>().map_err(|_| anyhow!("„{t}“ ist keine gültige E-Mail-Adresse"))
 }
 
-/// A list of addresses separated by `,` or `;` (empty entries skipped).
+/// A list of addresses separated by `,` or `;` (empty entries skipped); a
+/// separator inside a quoted name (`"Müller, Hans" <a@b.de>`) or inside `<…>`
+/// does not split.
 pub fn mailboxes(s: &str) -> Result<Vec<Mailbox>> {
-    let v: Vec<Mailbox> = s.split([',', ';']).map(str::trim).filter(|x| !x.is_empty()).map(mailbox).collect::<Result<_>>()?;
-    Ok(v)
+    let (mut parts, mut cur, mut quoted, mut angle, mut escaped) = (Vec::new(), String::new(), false, false, false);
+    for c in s.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' if !angle => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            ',' | ';' if !quoted && !angle => {
+                parts.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    if quoted {
+        bail!("Empfänger: Anführungszeichen nicht geschlossen");
+    }
+    parts.push(cur);
+    parts.iter().map(|x| x.trim()).filter(|x| !x.is_empty()).map(mailbox).collect()
 }
 
 impl Config {
     /// The settings of `[Mail]`; None when no server is set (mail not set up).
     pub fn from_ini(ini: &ElagerIni) -> Result<Option<Config>> {
+        Self::parse(ini, true)
+    }
+
+    /// `read_secret = false` (status only): a PasswortDatei is checked for
+    /// existence, not read.
+    fn parse(ini: &ElagerIni, read_secret: bool) -> Result<Option<Config>> {
         let Some(server) = value(ini, "Server") else { return Ok(None) };
         let security = Security::parse(&value(ini, "Sicherheit").unwrap_or_default())?;
         let port = match value(ini, "Port") {
@@ -149,6 +176,10 @@ impl Config {
         let user = value(ini, "Benutzer");
         let password = match (ini.get(SECTION, "Passwort").filter(|p| !p.is_empty()), value(ini, "PasswortDatei")) {
             (Some(p), _) => Some(p),
+            (None, Some(file)) if !read_secret => match std::path::Path::new(&file).is_file() {
+                true => Some(String::new()),
+                false => bail!("[Mail] PasswortDatei {file} nicht gefunden"),
+            },
             (None, Some(file)) => {
                 let raw = std::fs::read_to_string(&file).map_err(|e| anyhow!("[Mail] PasswortDatei {file} nicht lesbar: {}", e.kind()))?;
                 Some(raw.trim_end_matches(['\r', '\n']).to_string()).filter(|p| !p.is_empty())
@@ -202,7 +233,7 @@ impl Config {
 
 /// Status for GUI and API (never the password).
 pub fn status(ini: &ElagerIni) -> Status {
-    match Config::from_ini(ini) {
+    match Config::parse(ini, false) {
         Ok(Some(c)) => Status { configured: true, absender: Some(c.sender.to_string()), fehler: None },
         Ok(None) => Status::default(),
         Err(e) => Status { configured: false, absender: value(ini, "Absender"), fehler: Some(e.to_string()) },
@@ -376,6 +407,22 @@ mod tests {
         let (_d, i) = ini(&format!("[Mail]\nServer=s.example.org\nBenutzer=u\nPasswortDatei={}\nAbsender=a@example.org\n", pw.display()));
         let c = Config::from_ini(&i).unwrap().unwrap();
         assert_eq!(c.password.as_deref(), Some("aus-datei"));
+        // the status only checks that the file exists
+        assert!(status(&i).configured);
+        let (_d, i) = ini("[Mail]\nServer=s.example.org\nBenutzer=u\nPasswortDatei=/nonexistent/elager-pw\nAbsender=a@example.org\n");
+        let st = status(&i);
+        assert!(!st.configured && st.fehler.unwrap().contains("nicht gefunden"));
+    }
+
+    #[test]
+    fn mailbox_lists() {
+        let v = mailboxes("\"Müller, Hans\" <a@b.de>; c@d.de,  ,e@f.de").unwrap();
+        let e: Vec<String> = v.iter().map(|m| m.email.to_string()).collect();
+        assert_eq!(e, ["a@b.de", "c@d.de", "e@f.de"]);
+        assert_eq!(v[0].name.as_deref(), Some("Müller, Hans"));
+        assert!(mailboxes("\"offen <a@b.de>").is_err());
+        assert!(mailboxes("a@b.de, kein-at").is_err());
+        assert!(mailboxes("").unwrap().is_empty());
     }
 
     #[tokio::test]

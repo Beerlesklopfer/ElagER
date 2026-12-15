@@ -848,6 +848,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
     if matches!(name, "knowledge_write" | "knowledge_append" | "wiki_write" | "wiki_append") && crate::api::open_network(st).await {
         return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
     }
+    // no e-mail in the company's name from an open network server
+    if name == "send_invoice_email" && crate::api::open_network(st).await {
+        return Err(domain::conflict(crate::api::OPEN_MAIL_SEND));
+    }
     let v = match name {
         "overview" => serde_json::to_value(misc::overview(db).await?)?,
         "search" => serde_json::to_value(search::search(db, &arg_s(a, "query").unwrap_or_default(), arg_i(a, "limit").unwrap_or(30)).await?)?,
@@ -2101,7 +2105,7 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
         }
         "invoice_send_log" => {
             let id = need_i(a, "invoice_id")?;
-            let status = crate::api::mail_status(st);
+            let status = crate::api::mail_status(st).await;
             let inv = domain::invoice::get(db, id).await?;
             let mut vorschlag = serde_json::Map::new();
             for k in [domain::invoice_mail::Kind::Rechnung, domain::invoice_mail::Kind::Erinnerung] {
@@ -2129,13 +2133,13 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
                 art: domain::invoice_mail::Kind::parse(&arg_s(a, "art").unwrap_or_default())?,
                 an: arg_s(a, "an"),
                 bcc: arg_b(a, "bcc"),
-                betreff: arg_s(a, "betreff"),
-                text: arg_s(a, "text"),
+                betreff: a.get("betreff").and_then(J::as_str).map(str::to_string),
+                text: a.get("text").and_then(J::as_str).map(str::to_string),
                 confirm: true,
                 erneut: arg_b(a, "erneut") == Some(true),
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st), &actor, id, &req).await?)?
+            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st).await, &actor, id, &req).await?)?
         }
         "invoice_pdf" => {
             let id = need_i(a, "invoice_id")?;
@@ -3828,6 +3832,17 @@ mod tests {
     /// Writing the knowledge base needs the right `teile` in the GUI (generic
     /// endpoint `/t/wissen`); MCP has no user rights (token or local, like an
     /// administrator); an open network server writes neither Wissen nor wikis.
+    /// send_invoice_email is refused on an open network server.
+    #[tokio::test]
+    async fn send_invoice_email_open_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Arc::try_unwrap(state(crate::db::test_db(dir.path()).await, false)).ok().unwrap();
+        s.loopback_only = false;
+        let st = Arc::new(s);
+        let (err, v) = call(&st, "send_invoice_email", json!({"invoice_id": 1, "confirm": true})).await;
+        assert!(err && v.as_str().unwrap().contains("E-Mails versenden nur lokal"), "{v}");
+    }
+
     #[tokio::test]
     async fn knowledge_rights() {
         use axum::http::Method;
