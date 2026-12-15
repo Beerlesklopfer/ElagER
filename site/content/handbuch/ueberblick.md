@@ -2,9 +2,23 @@
 title: "Überblick und Aufbau"
 linkTitle: "Überblick und Aufbau"
 weight: 10
-kurz: "Die Teile von ElageR, wie sie zusammenspielen, Datenbank, Rollen und Rechte."
-description: "Aufbau von ElageR: Server elager, Datenbank, elager-cli auf den Arbeitsplätzen, Rollen und Rechte."
+kurz: "Was ElageR in welcher Version kann, die Teile und wie sie zusammenspielen, Datenbank, Rollen und Rechte."
+description: "Aufbau von ElageR: Versionslinien, Server elager, Datenbank und ElageR-Erweiterung, elager-cli auf den Arbeitsplätzen, Rollen und Rechte."
 ---
+
+ElageR ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**: Lager, Bestellungen, KiCad-Projekte und Firmware, dazu seit Version 0.4 Rechnungen und Bestellungen per E-Mail.
+
+## Versionen
+
+| Version | Inhalt |
+|---|---|
+| 0.3 | nur das Lager: Lager- und Werkstattverwaltung ohne Verkauf |
+| 0.4 | dazu die Rechnungsstellung: Einstellungen → Betrieb, Rechnungen mit E-Rechnung (ZUGFeRD), Versand per E-Mail, Zahlungserinnerung, Bestellungen per E-Mail an Lieferanten |
+| 0.5 (geplant) | Finanzbuchhaltung: Buchungsjournal, EÜR, DATEV-Export – noch nicht gebaut |
+
+Dieses Handbuch beschreibt Version 0.4.
+
+## Die Teile
 
 ElageR besteht aus zwei Programmen und einer Datenbank:
 
@@ -78,9 +92,14 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_release_file` | Dateien an Freigaben (Gerber, Firmware-Images …) |
 | `elager_projekt_papierkorb` | gelöschte Projekte |
 | `elager_lagerplatz`, `elager_reservekiste` | Höchstmenge und Stammplatz eines Lagerplatzes, Kisten als Reservelager |
-| `elager_firma`, `elager_ust_satz`, `elager_nummernkreis`, `elager_rechnung`, `elager_lieferschein` (mit Positionen) | Verkauf (in Vorbereitung): eigene Firma, USt-Sätze, Nummernkreise, Rechnungen und Lieferscheine; ausgestellte Belege sperrt die Datenbank |
+| `elager_firma`, `elager_bankkonto`, `elager_konto_zuordnung` | Betriebsdaten mit Versionen, Bankkonten, Kontenzuordnung (Einstellungen → Betrieb) |
+| `elager_adr_email` | E-Mail-Adressen einer Adresse je Zweck, mit Ansprechpartner |
+| `elager_ust_satz`, `elager_nummernkreis` | USt-Sätze mit Gültigkeit, lückenlose Nummernkreise (`RE`, `GS`, `BE` …) |
+| `elager_rechnung`, `elager_rechnungpos`, `elager_rechnung_versand` | Rechnungen mit Positionen und Versandprotokoll; ausgestellte Rechnungen sperrt die Datenbank |
+| `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen per E-Mail an Lieferanten; versendete sperrt die Datenbank |
+| `elager_lieferschein` (mit Positionen) | Lieferscheine: Tabellen angelegt, in der Oberfläche noch nicht benutzt |
 
-Die Erweiterung trägt eine Versionsnummer; diese Ausgabe von ElageR kennt Version 23. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
+Die Erweiterung trägt eine Versionsnummer; ElageR 0.4 kennt Version 27. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
 
 ## Der Arbeitsplatz: `elager-cli`
 
@@ -91,7 +110,7 @@ Die Erweiterung trägt eine Versionsnummer; diese Ausgabe von ElageR kennt Versi
 
 Die Anmeldung speichert nie das Kennwort, nur ein befristetes Sitzungsgeheimnis: unter Linux im Schlüsselbund des Desktops, unter macOS im Anmelde-Schlüsselbund, unter Windows in der Anmeldeinformationsverwaltung. Die Sitzung gilt standardmäßig 10 Stunden und lässt sich bis 7 Tage nach der Anmeldung verlängern.
 
-Den Ablauf beschreibt [Kapitel 4]({{< relref "kicad.md" >}}), alle Befehle stehen in der [Referenz]({{< relref "elager-cli.md" >}}).
+Den Ablauf beschreibt das Kapitel [KiCad]({{< relref "kicad.md" >}}), alle Befehle stehen in der [Referenz]({{< relref "elager-cli.md" >}}).
 
 ## Anmeldung, Rollen und Rechte
 
@@ -112,10 +131,10 @@ Wer sich wie anmeldet:
 |---|---|
 | `bestand` | buchen, Lagerplätze anlegen, umlagern, Kisten |
 | `teile` | Bauteile, Varianten, Gehäuse, Adressen, Datenblätter, Bilder |
-| `bestellungen` | Bestellungen, Lieferantenangebote, Preise |
+| `bestellungen` | Bestellungen, Lieferantenangebote, Preise, Bestellungen per E-Mail an Lieferanten |
 | `projekte` | Projekte, Stücklisten-Import, Revisionen, CAD-Dateien, Hochladen in Projekt-, Bibliotheks- und Firmware-Repositories |
 | `drucken` | Etiketten, Kanban-Karten |
-| `einstellungen` | Einstellungen, Drucker, Etikettenmedien, `elager-cli server status/reload` |
+| `einstellungen` | Einstellungen, Drucker, Etikettenmedien, `elager-cli server status/reload`; Einstellungen → Betrieb ändern, der Reiter **Verkauf** (Rechnungen), Bankverbindungen von Adressen |
 | `benutzer` | Benutzer und Rollen, außerdem alles, was einer Übernahme des Servers gleichkäme (Token, Datenbankverbindung, freigegebene Ordner, KI-Server) |
 
 Mitgeliefert sind diese Rollen; weitere lassen sich anlegen:
@@ -125,7 +144,7 @@ Mitgeliefert sind diese Rollen; weitere lassen sich anlegen:
 | `admin` | alle |
 | `lager` | `bestand`, `teile`, `drucken` |
 | `entwickler` | `projekte`, `teile`, `drucken` |
-| `buchhaltung` | `bestellungen` |
+| `buchhaltung` | `bestellungen` (ohne `einstellungen`, also ohne den Reiter Verkauf) |
 | `lesen` | nur lesen |
 
 Es muss immer einen aktiven Benutzer mit dem Recht `benutzer` geben. Den letzten kann man deshalb weder sperren noch herabstufen.
@@ -138,6 +157,7 @@ Solange es **keinen Benutzer und keinen Token** gibt, ist ein Server im Netz off
 - Bibliothek, Projekt- und Firmware-Repositories gibt der Server nicht heraus.
 - Wissen und Projekt-Wiki lassen sich nicht ändern, weder über die Oberfläche noch über MCP.
 - Datenblätter lassen sich nicht von Adressen herunterladen, Dateien nicht an Freigaben hängen, Projekte nicht löschen.
+- E-Mails (Rechnungen, Zahlungserinnerungen, Bestellungen) lassen sich nicht versenden.
 
 Sobald es einen Benutzer gibt (auch einen gesperrten), zeigt die Oberfläche ohne Token die Anmeldeseite. Deshalb vor dem Freischalten den ersten Administrator anlegen, siehe [Installation]({{< relref "installation.md#benutzer-und-token" >}}).
 

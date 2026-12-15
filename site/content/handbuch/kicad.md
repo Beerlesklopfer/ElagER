@@ -2,7 +2,7 @@
 title: "KiCad: Bibliothek, Projekte und Revisionen"
 linkTitle: "KiCad"
 weight: 40
-kurz: "Eigene Bibliotheken in Git, Abgleich durch elager-cli, „In KiCad öffnen“ mit Sperre, Revisionen als Git-Tags, Stückliste, 3D- und Gerber-Ansicht."
+kurz: "Eigene Bibliotheken in Git, Abgleich durch elager-cli, „In KiCad öffnen“ mit Sperre, Revisionen als Git-Tags, Stückliste, Fertigung buchen, 3D- und Gerber-Ansicht."
 description: "KiCad mit ElageR: eigene Bibliotheken als Git-Repository, ELAGER_LIB, Projekte als Git-Repositories, In KiCad öffnen mit Sperre, Revisionen, Stückliste, 3D-Ansicht."
 ---
 
@@ -18,7 +18,7 @@ Dieses Kapitel beschreibt den Serverbetrieb. Auf einem Einzelplatz (ElageR auf 1
 |---|---|---|---|
 | eigene Bibliotheken | `library.git` (Bare-Repository) und Arbeitskopie `library/` | `/git/library.git` | Klon, vom Daemon abgeglichen |
 | Projekt (Hardware) | Projektordner unter `ProjektRoot`, sein `.git` darin | `/git/projects/<ID>.git` | Kopie, solange KiCad läuft |
-| Firmware | `firmware/<ID>.git` (Bare-Repository) | `/git/projects/<ID>/firmware.git` | eigener Klon (siehe [Kapitel 5]({{< relref "firmware.md" >}})) |
+| Firmware | `firmware/<ID>.git` (Bare-Repository) | `/git/projects/<ID>/firmware.git` | eigener Klon (siehe [Firmware]({{< relref "firmware.md" >}})) |
 | Build-Ausgaben | `releases/hw/…`, `releases/fw/…` | über die Oberfläche | – |
 
 Die Ordner `firmware/` und `releases/` legt ElageR neben dem Bibliotheks-Repository an (ohne Bibliothek neben `ProjektRoot`). Sie dürfen sich nicht mit anderen freigegebenen Ordnern überschneiden und werden nie als Datei ausgeliefert. Passt ein Ordner nicht, steht der Grund im Log und die Funktion bleibt aus; der Rest von ElageR läuft.
@@ -199,7 +199,7 @@ Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand o
 
 **Dateien an einer Revision.** Gerber-ZIP, Bohr- und Bestückungsdaten, Stücklisten-Export, Schaltplan-PDF gehören nicht ins Repository. Sie hängen an der Revision: in der Revisionsliste Spalte „Dateien“ → „Anhängen“, oder gleich im Dialog „Revision freigeben“. Je Datei bis 256 MiB, je Freigabe bis 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Eine eingefrorene Revision nimmt Dateien an – genau dafür ist es da: die Gerber genau dieser Revision. Ersetzen gibt es nicht; eine falsche Datei wird gelöscht und neu angehängt. Auf dem Server liegen sie unter `releases/hw/<Projekt-GUID>/<Revisions-GUID>/`.
 
-## Stückliste, Verfügbarkeit, Produktion
+## Stückliste, Verfügbarkeit, Fertigung
 
 {{< bild src="img/screens/projekt.png" alt="Projektansicht mit Stückliste, zugeordneten Varianten und Verfügbarkeit" text="Ein Projekt mit Stückliste und Verfügbarkeit (Demo-Datenbank)." >}}
 
@@ -209,7 +209,7 @@ Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand o
 
 **Verfügbarkeit** für N Platinen: Bedarf gegen Bestand je Variante, einschließlich austauschbarer (verwandter) Varianten. Die **Summenstückliste** zeigt je Variante Menge pro Platine und gesamt, Bestand, Fehlmenge und das günstigste Lieferantenangebot mit Kosten; Export als CSV.
 
-**Produktion buchen** bucht alle Teile für N Platinen aus dem Lager – ganz oder gar nicht: Fehlt etwas, ändert sich nichts. **Fehlteile bestellen** legt Bestellpositionen für alles an, was für N Platinen fehlt.
+**Fertigung buchen** bucht nach einer Rückfrage alle Teile für N Platinen aus dem Lager – ganz oder gar nicht: Fehlt etwas, ändert sich nichts. Rückgängig geht das nur durch Zurückbuchen von Hand. **Fehlteile bestellen** legt Bestellpositionen für alles an, was für N Platinen fehlt.
 
 ## 3D- und Gerber-Ansicht
 

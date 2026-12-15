@@ -1,88 +1,136 @@
 ---
-title: "Rechnungen"
-linkTitle: "Rechnungen"
-weight: 95
-kurz: "Rechnung als Entwurf anlegen (frei oder aus einem Projekt), ausstellen als PDF/A-3 mit E-Rechnung, bezahlt setzen, stornieren."
-description: "Rechnungen mit ElageR: Entwurf, Ausstellen als PDF/A-3 mit ZUGFeRD/Factur-X (EN 16931), Kleinunternehmer nach § 19 UStG, Stornorechnung, Zahlungseingang, eigene Vorlage."
+title: "Verkauf: Rechnungen"
+linkTitle: "Verkauf: Rechnungen"
+weight: 36
+kurz: "Rechnung als Entwurf anlegen (frei oder aus einem Projekt), Vorschau, ausstellen als PDF/A-3 mit E-Rechnung, per E-Mail senden, bezahlt setzen, erinnern, stornieren."
+description: "Rechnungen mit ElageR Schritt für Schritt: Entwurf, PDF-Vorschau, Ausstellen als PDF/A-3 mit ZUGFeRD/Factur-X (EN 16931), Sperre und Prüfsumme, Versand per E-Mail, Zahlungserinnerung, Zahlungseingang, Stornorechnung, Kleinunternehmer nach § 19 UStG, eigene Vorlage."
 ---
 
-Der Reiter **Verkauf** führt die Rechnungen. Eine Rechnung beginnt als **Entwurf**, den man beliebig ändern und löschen kann. Erst **Ausstellen** vergibt die Nummer und legt das PDF ab; danach ist sie unveränderlich (GoBD) und lässt sich nur noch **stornieren**.
+Der Reiter **Verkauf** führt die Rechnungen. Er erscheint nur mit dem Recht `einstellungen`. Eine Rechnung durchläuft diese Zustände:
+
+| Zustand | was geht |
+|---|---|
+| **Entwurf** | alles ändern, Vorschau ansehen, löschen |
+| **ausgestellt** | Nummer und PDF sind endgültig; per E-Mail senden, als bezahlt markieren, Zahlungserinnerung senden, stornieren |
+| **bezahlt** | Zahlung ändern, stornieren, erneut senden |
+| **storniert** | nichts mehr; es gilt die Stornorechnung |
+
+Die Liste zeigt Nummer, Datum, Kunde, Betrag (bei Entwürfen netto), Status mit Fälligkeit und „versendet …“. Die Reiter darüber filtern: Alle, Entwürfe, offen, bezahlt, storniert. Überfällige Rechnungen sind markiert.
 
 ## Vor der ersten Rechnung
 
-- **Betriebsdaten** unter Einstellungen → Betrieb: Name, Anschrift, Steuernummer oder USt-IdNr., Zahlungsziel, Stundensatz und ob der Betrieb **Kleinunternehmer** (§ 19 UStG) ist. Ohne Betriebsdaten legt ElageR keinen Entwurf an.
-- **Bankkonten** ebenda: Auf die Rechnung kommen alle aktiven eigenen Konten mit „auf Rechnung“, die am Rechnungsdatum gültig sind, das **Standardkonto** zuerst. Es ist das Zahlungskonto der E-Rechnung. Seine IBAN wird beim Ausstellen auf die Prüfziffer geprüft.
-- Der Reiter **Verkauf** erscheint nur mit dem Recht `einstellungen`.
-- **Schrift**: Liberation Sans muss auf dem Server installiert sein (Paket `fonts-liberation` bzw. `liberation-sans-fonts`, das Paket `elager` zieht es nach). Fehlt sie, meldet das der Reiter „Verkauf“ oben (und `/api/info` unter `invoice_font`). ElageR weicht nie auf eine andere Schrift aus.
-- **Rechnungsordner**: Auf dem Server `/var/lib/elager/invoices` (oder `[Dateien] Rechnungen`). Die PDFs liegen dort schreibgeschützt als `<Jahr>/<Nummer>.pdf`. **10 Jahre aufbewahren und in die Datensicherung aufnehmen.**
+1. **Betriebsdaten** unter Einstellungen → Betrieb: Firmenname, Anschrift, Steuernummer oder USt-IdNr., Zahlungsziel, Stundensatz, Kleinunternehmer ja oder nein. Ohne Betriebsdaten legt ElageR keinen Entwurf an. Siehe [Betrieb und Adressen]({{< relref "firmendaten.md" >}}).
+2. **Bankkonten** ebenda, mit „auf Rechnung“ und einem Standardkonto. Seine IBAN prüft ElageR beim Ausstellen.
+3. **Kunden:** Die Adresse braucht den Haken **Kunde** (Adressen → Rollen) und darf nicht gesperrt sein. Für den Versand per E-Mail die E-Mail-Adressen mit Zweck „Rechnungen“ eintragen (siehe [E-Mail-Adressen je Zweck]({{< relref "firmendaten.md#e-mail-adressen-je-zweck" >}})).
+4. **Schrift:** Liberation Sans muss auf dem Server installiert sein (Paket `fonts-liberation` bzw. `liberation-sans-fonts`, das Paket `elager` zieht es nach; unter Windows und macOS `[Rechnung] Schriftordner`). Fehlt sie, meldet das der Reiter „Verkauf“ oben (und `/api/info` unter `invoice_font`). ElageR weicht nie auf eine andere Schrift aus.
+5. **Rechnungsordner:** Ausgestellte Rechnungen liegen als Datei im Rechnungsordner, `[Dateien] Rechnungen` in der `elager.ini` (Kommandozeile `--invoice-dir`). Ohne Eintrag nimmt ein Server im Netz den Ordner `invoices` neben dem Bibliotheks-Repository bzw. den Projektordnern (Server-Paket: `/var/lib/elager/invoices`), ein Einzelplatz `invoices` im Zustandsordner von ElageR (Linux `~/.local/state/elager/invoices`). Lässt sich der Ordner nicht anlegen, zeigt der Reiter „Kein Rechnungsordner: Ausstellen ist nicht möglich“. **Rechnungen müssen gesetzlich aufbewahrt werden (Frist mit der Steuerberatung klären): den Ordner deshalb in die Datensicherung aufnehmen.**
+6. **E-Mail-Versand** (optional): siehe [E-Mail-Versand]({{< relref "firmendaten.md#schritt-6-e-mail-versand" >}}).
 
-## Entwurf
+## Schritt 1: Entwurf anlegen
 
-**Neue Rechnung** fragt nach dem Kunden (Adresse) und optional nach einem **Projekt**:
+**Neue Rechnung** öffnet einen Dialog:
 
-| Positionen aus dem Projekt | Ergebnis |
+- **Kunde:** ein Suchfeld; tippen filtert nach Name, Kundennummer und Ort. Es zeigt nur Adressen mit dem Haken „Kunde“, keine gesperrten. Leer lassen heißt „— Kunde des Projekts —“.
+- **Projekt** (optional): ein Suchfeld nach Projektname, Auftrag und Nummer.
+- **Positionen aus dem Projekt** (nur mit Projekt):
+
+| Auswahl | Ergebnis |
 |---|---|
-| eine Zeile: das Gerät | eine Position mit dem Projektnamen zum Verkaufspreis des Projekts |
-| Stückliste und Arbeitszeit | je aktuelle Stücklistenposition eine Zeile; Arbeitszeit in Stunden zum Stundensatz, Bauteile zum Verkaufspreis der Variante (sonst Einkaufspreis plus Aufschlag) |
-| keine | nur der Kunde des Projekts |
+| eine Zeile: das Gerät zum Verkaufspreis | eine Position mit dem Projektnamen (Variante als Beschreibung) zum Verkaufspreis des Projekts |
+| Stückliste und Arbeitszeit | je aktuelle Stücklistenposition eine Zeile; Arbeitszeit in Stunden zum Stundensatz, Bauteile zum Verkaufspreis der Variante, sonst zum Preis der Stücklistenposition plus Aufschlag |
+| keine | keine Positionen, nur der Kunde des Projekts |
 
-Ohne gewählte Adresse nimmt ElageR den Kunden des Projekts. Seine Kundennummer wird mit dem Entwurf gespeichert. Erkennt ElageR das Land der Adresse nicht, bleibt das Land leer, und der Entwurf meldet es, bis der ISO-Code (z. B. `AT`) eingetragen ist. Ein Kunde im Ausland bekommt in der Anschrift den Landesnamen in Großbuchstaben (DIN 5008). Im Entwurf lassen sich die Anschrift (nur für diese Rechnung), Leistungsdatum oder -zeitraum, Fälligkeit und alle Positionen ändern: hinzufügen, ändern, löschen, umsortieren. Jede Position hat Menge, **Einheit** (Stück, Stunde, Tag, pauschal, …; in der E-Rechnung als UN/ECE-Code wie `C62`, `HUR`) und **Einzelpreis netto**. Abzüge sind eine negative Menge. Ist das Projekt an der Rechnung gespeichert, steht unter dem Titel „Projekt: …“. Ein eigener **Einleitungssatz** ersetzt den aus den Betriebsdaten.
+**Entwurf anlegen** legt den Entwurf an. Ohne gewählten Kunden nimmt ElageR den Kunden des Projekts; auch der muss als Kunde markiert sein (sonst: „Adresse … ist nicht als Kunde markiert (Adressen → Kunde)“). Seine Kundennummer wird mit dem Entwurf gespeichert.
 
-Unter den Summen zeigt der Entwurf, was das Ausstellen noch verhindert, und Hinweise. Das Ausstellen verhindern zum Beispiel:
+Den Verkaufspreis eines Projekts (EleLa-Feld) zeigt die Oberfläche von ElageR nicht an. Hat das Projekt keinen, steht die Position mit 0 € im Entwurf; den Preis dann dort eintragen.
 
-- eine fehlende Steuernummer
-- ein unbekanntes Land
-- eine falsche Prüfziffer der USt-IdNr. des Kunden oder der IBAN
-- eine fehlende Straße oder PLZ des Kunden (außer bei einer Kleinbetragsrechnung bis 250 € brutto)
+## Schritt 2: Entwurf bearbeiten
 
-Hinweise sind zum Beispiel die Nähe zur Kleinunternehmergrenze oder ein fehlendes Leistungsdatum (dann gilt das Ausstellungsdatum).
+Ein Klick auf den Entwurf in der Liste öffnet ihn.
 
-## Ausstellen
+- **Kunde:** **Adresse übernehmen** wählt eine andere Kundenadresse und füllt die Felder neu. Name, Zusatz, Straße, PLZ, Ort, Land (ISO-Code) und USt-IdNr. lassen sich für diese Rechnung ändern, ohne die Adresse zu ändern. Erkennt ElageR das Land der Adresse nicht, bleibt das Feld leer, bis der ISO-Code (z. B. `AT`) eingetragen ist. Ein Kunde im Ausland bekommt in der Anschrift den Landesnamen in Großbuchstaben (DIN 5008).
+- **Daten:** **Leistung von**, **Leistung bis (Zeitraum)** und **Fällig**. Ohne Leistungsdatum gilt das Rechnungsdatum als Leistungsdatum; die Fälligkeit kommt sonst aus dem Zahlungsziel der Betriebsdaten.
+- **Projekt** und **Einleitungssatz:** Das Projekt steht als „Projekt: …“ unter dem Titel. Ein eigener Einleitungssatz ersetzt den aus den Betriebsdaten (leer: der grau gezeigte Text).
+- **Positionen:** je Zeile Bezeichnung, Beschreibung, Menge, **Einheit** (Stück, Stunde, Minute, Tag, pauschal, Satz, Meter, Kilogramm; in der E-Rechnung als UN/ECE-Code wie `C62`, `HUR`), **Einzelpreis (netto)** und bei Regelbesteuerung **USt** (normal oder ermäßigt). Die Pfeile sortieren um, ✕ löscht. **Zeile hinzufügen** hängt eine leere Zeile an, **Arbeitszeit hinzufügen** eine Zeile „Arbeitszeit“ mit der Einheit Stunde; den Preis trägt man selbst ein. Abzüge sind eine negative Menge.
 
-**Ausstellen** fragt nach und tut dann in einem Schritt: Nummer aus dem Nummernkreis `RE<Jahr>-<lfd. Nr.>` vergeben, Betriebsdaten und Kundennummer festschreiben, Summen nach EN 16931 runden (je Position auf Cent, die Umsatzsteuer je Steuersatz auf die Summe), das PDF/A-3 mit eingebetteter **E-Rechnung** (ZUGFeRD/Factur-X, Profil EN 16931, Datei `factur-x.xml`) erzeugen, ablegen und mit SHA-256 festhalten. Scheitert ein Schritt, bleibt alles beim Alten – auch die Nummer wird nicht verbraucht. Liegt im Rechnungsordner schon eine Datei mit der neuen Nummer, ersetzt ElageR sie nie: Das Ausstellen bricht ab („PDF … existiert bereits im Rechnungsordner – Nummernkreis und Ordner prüfen“).
+**Speichern** sichert den Entwurf. **Entwurf löschen** entfernt ihn ganz; eine Nummer hat er noch nicht.
 
-**Kleinunternehmer:** Jede Position hat die Steuerkategorie `E` (steuerbefreit) mit dem Grund „Kleinunternehmer gemäß § 19 UStG“; die Rechnung trägt den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ und weist keine Umsatzsteuer aus. Ein Steuersatz über 0 wird abgelehnt. ElageR summiert die ausgestellten Rechnungen des Jahres: Ab 80 % der Grenzen (25.000 € Vorjahr, 100.000 € laufendes Jahr) gibt es eine Warnung. Abgelehnt wird eine Rechnung, wenn sie über die 100.000 € hinausginge oder der Vorjahresumsatz schon über 25.000 € lag; dann zuerst die Betriebsdaten auf Regelbesteuerung umstellen.
+Unter den Summen steht **Noch nicht ausstellbar:** mit allem, was das Ausstellen verhindert, zum Beispiel:
+
+- eine fehlende Steuernummer oder USt-IdNr. in den Betriebsdaten,
+- ein unbekanntes Land,
+- eine falsche Prüfziffer der USt-IdNr. des Kunden oder der IBAN des Standardkontos,
+- eine fehlende Straße oder PLZ des Kunden (außer bei einer Kleinbetragsrechnung bis 250 € brutto),
+- ein Gesamtbetrag von 0 € oder weniger.
+
+Daneben stehen Hinweise, etwa die Nähe zur Kleinunternehmergrenze oder ein fehlendes Leistungsdatum.
+
+## Schritt 3: PDF-Vorschau
+
+**PDF-Vorschau** zeigt den gespeicherten Entwurf im Layout der Rechnung: mit „ENTWURF“ statt Nummer und quer über jeder Seite, ohne angehängte E-Rechnung. Die Vorschau vergibt keine Nummer und legt nichts ab; eine weitergegebene Vorschau kann nicht als Rechnung eingelesen werden.
+
+## Schritt 4: Ausstellen
+
+**Ausstellen** speichert zuerst ungespeicherte Änderungen und öffnet dann die Sicherheitsabfrage **Rechnung ausstellen?** mit einer Zusammenfassung: Kunde mit Anschrift, Projekt, Leistungsdatum (oder „Ausstellungsdatum“), Zahl der Positionen und Gesamtbetrag. Dort gibt es noch einmal die **PDF-Vorschau**. Der Knopf **Ausstellen** wird erst nach dem Haken **Ich habe Empfänger, Positionen und Betrag geprüft.** aktiv; doppeltes Absenden ist gesperrt.
+
+Das Ausstellen tut dann in einem Schritt:
+
+1. Nummer aus dem Nummernkreis vergeben, lückenlos je Jahr: `RE<Jahr>-<lfd. Nr.>`, z. B. `RE2026-0001`.
+2. Betriebsdaten der am Rechnungsdatum gültigen Version und die Kundennummer festschreiben.
+3. Summen nach EN 16931 runden: je Position auf Cent, die Umsatzsteuer je Steuersatz auf die Summe.
+4. Das PDF/A-3 mit eingebetteter **E-Rechnung** erzeugen (ZUGFeRD/Factur-X, Profil EN 16931, Datei `factur-x.xml`).
+5. Das PDF schreibgeschützt als `<Rechnungsordner>/<Jahr>/<Nummer>.pdf` ablegen und seine SHA-256 speichern.
+
+Scheitert ein Schritt, bleibt alles beim Alten – auch die Nummer wird nicht verbraucht. Liegt im Rechnungsordner schon eine Datei mit der neuen Nummer, ersetzt ElageR sie nie: Das Ausstellen bricht ab („PDF … existiert bereits im Rechnungsordner – Nummernkreis und Ordner prüfen“).
+
+**Danach ist die Rechnung gesperrt.** Trigger in der Datenbank verweigern jede Änderung, auch per SQL (Unveränderbarkeit, wie sie die GoBD fordern; keine Zertifizierung und keine Rechtsberatung). Erlaubt bleiben nur der Zahlungseingang und die Wechsel ausgestellt → bezahlt bzw. storniert und bezahlt → storniert. Löschen geht nie. **PDF anzeigen** und **PDF herunterladen** prüfen die SHA-256 und melden, wenn die Datei verändert wurde. Die Prüfsumme steht unter der Rechnung.
+
+## Steuer: Kleinunternehmer oder Regelbesteuerung
+
+**Kleinunternehmer** (Haken in den Betriebsdaten der gültigen Version): Jede Position hat die Steuerkategorie `E` (steuerbefreit) mit dem Grund „Kleinunternehmer gemäß § 19 UStG“; die Rechnung trägt den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ und weist keine Umsatzsteuer aus. Ein Steuersatz über 0 wird abgelehnt. ElageR summiert die in ElageR ausgestellten Kleinunternehmer-Rechnungen (netto, Stornos abgezogen, Entwürfe nicht); andere Umsätze kennt es nicht, ob die Regelung noch gilt, bleibt Sache des Unternehmers bzw. der Steuerberatung. Ab 80 % der Grenzen (25.000 € Vorjahr, 100.000 € laufendes Jahr) gibt es eine Warnung. Abgelehnt wird eine Rechnung, wenn die Summe des Jahres mit ihr über 100.000 € hinausginge oder der Vorjahresumsatz schon über 25.000 € lag; dann zuerst die Betriebsdaten auf Regelbesteuerung umstellen (neue Version ohne den Haken).
 
 **Regelbesteuerung:** Positionen mit 19 % oder 7 % (Kategorie `S`, Satz am Leistungsdatum aus der Tabelle der USt-Sätze). Die Rechnung zeigt dann die Spalte „USt %“ je Position. Innergemeinschaftliche Lieferungen, Reverse Charge, Ausfuhr und nicht steuerbare Umsätze (`K`, `AE`, `G`, `Z`) stellt ElageR noch nicht aus.
 
-Das PDF öffnet **PDF anzeigen**; ElageR prüft dabei die SHA-256 und meldet, wenn die Datei verändert wurde.
+## Schritt 5: Per E-Mail senden
 
-## Bezahlt und Storno
+Eine ausgestellte Rechnung (auch eine Stornorechnung) verschickt **Per E-Mail senden** direkt vom Server. Entwürfe lassen sich nicht senden, stornierte Rechnungen nicht mehr (dann die Stornorechnung). Ist der Versand nicht eingerichtet, ist der Knopf grau, und darunter steht, wo man ihn einrichtet.
 
-**Als bezahlt markieren** nimmt Datum und Betrag (Vorgabe: heute, Rechnungsbetrag). Der Betrag muss dem Rechnungsbetrag entsprechen, denn Teilzahlungen kommen erst mit dem Journal. Das Datum darf nicht in der Zukunft und nicht vor dem Rechnungsdatum liegen. Die Liste zeigt offene und überfällige Rechnungen.
+Der Dialog füllt alles vor; alles ist änderbar:
 
-**Stornieren** stellt eine **Stornorechnung** aus: eigene Nummer aus dem Nummernkreis der Gutschriften (`GS<Jahr>-<lfd. Nr.>`), alle Positionen des Originals mit negativer Menge, Verweis auf die Originalrechnung und ihr Datum, gleiche Steuerbehandlung. Das Original wird „storniert“. Der Beleg heißt bewusst nicht „Gutschrift“: das wäre nach § 14 Abs. 2 UStG eine Abrechnung durch den Leistungsempfänger. Eine Korrektur ist Storno plus neue Rechnung.
+- **An:** die E-Mail-Adressen der Adresse mit Zweck „Rechnungen“, sonst „Allgemein“, sonst die E-Mail der Adresse; mehrere mit Komma. Darunter steht, woher die Empfänger stammen.
+- **BCC an mich:** die E-Mail unter Einstellungen → Betrieb; sie steht nicht im Kopf der Mail.
+- **Betreff** und **Text** aus den Vorlagen unter Einstellungen → Betrieb. Der Text beginnt mit der Anrede des ersten Empfängers (`{{anrede}}`, z. B. „Sehr geehrte Frau Muster,“, sonst „Sehr geehrte Damen und Herren,“). Wer die Empfänger ändert, passt die Anrede im Text selbst an. Der Text darf höchstens 20 000 Zeichen haben.
+- **Anhang:** immer das gespeicherte PDF/A-3 als `<Nummer>.pdf`, mit eingebetteter E-Rechnung; die Prüfsumme wird vor dem Senden geprüft. Der Dialog nennt den Absender.
 
-## Per E-Mail senden
+**Senden** geht erst nach dem Haken **Empfänger und Text geprüft**. Wurde dieselbe Art schon versendet, nennt der Dialog Datum und Empfänger und verlangt zusätzlich den Haken **Ja, erneut senden**.
 
-Eine ausgestellte Rechnung (auch eine Stornorechnung) verschickt **Per E-Mail senden** direkt vom Server. Angehängt ist immer das gespeicherte PDF/A-3 (`<Nummer>.pdf`, die E-Rechnung steckt darin); ElageR prüft vorher die SHA-256. Entwürfe lassen sich nicht senden, stornierte Rechnungen nicht mehr (dann die Stornorechnung).
+## Schritt 6: Zahlungseingang
 
-Der Dialog füllt alles vor und lässt es ändern: **An** (die E-Mail-Adressen der Adresse mit Zweck „Rechnungen“, sonst „Allgemein“, sonst die E-Mail der Adresse; mehrere mit Komma), **BCC an mich** (die E-Mail unter Einstellungen → Betrieb, steht nicht im Kopf der Mail), **Betreff** und **Text** aus den Vorlagen unter Einstellungen → Betrieb. Der Text beginnt mit der Anrede `{{anrede}}` des ersten Empfängers (Ansprechpartner der E-Mail-Adresse, z. B. „Sehr geehrte Frau Muster,“, sonst „Sehr geehrte Damen und Herren,“; siehe Firmendaten → E-Mail-Adressen). Wer im Dialog die Empfänger ändert, passt die Anrede im Text selbst an. Gesendet wird erst nach dem Haken „Empfänger und Text geprüft“. Jeder Versuch steht im **Versandprotokoll** der Rechnung (auch Fehler mit Meldung); die Liste zeigt „versendet am …“. Wurde dieselbe Art schon versendet, braucht erneutes Senden zusätzlich den Haken „Ja, erneut senden“. Auf einem Server im Netz ohne Token und ohne Benutzer ist Versenden gesperrt.
+**Als bezahlt markieren** nimmt Datum und Betrag (Vorgabe: heute, Rechnungsbetrag). Der Betrag muss dem Rechnungsbetrag entsprechen, denn Teilzahlungen gibt es noch nicht. Das Datum darf nicht in der Zukunft und nicht vor dem Rechnungsdatum liegen. Bei einer bezahlten Rechnung heißt der Knopf **Zahlung ändern**.
 
-**Zahlungserinnerung senden** gibt es für ausgestellte, unbezahlte Rechnungen, deren Fälligkeit verstrichen ist (nicht für Storno- und Gutschriften): dieselbe Mail mit der Vorlage für Erinnerungen und dem Rechnungs-PDF, Empfänger zuerst mit Zweck „Mahnungen“. Keine Gebühren, keine Mahnstufen.
+## Zahlungserinnerung
 
-**Ohne Einrichtung über das lokale Relay:** Fehlt in der `elager.ini` ein `Server` (oder der ganze Abschnitt `[Mail]`), gibt ElageR die Mail an den Mailserver auf demselben Rechner ab: `localhost`, Port 25 (ein `Port` in `[Mail]` gilt), ohne TLS und ohne Anmeldung. Absender ist dann `[Mail] Absender` oder, wenn der fehlt, die E-Mail unter Einstellungen → Betrieb. Fehlen beide, ist der Versand nicht eingerichtet. `Benutzer` oder `Passwort` ohne `Server` lehnt ElageR ab (das Relay nimmt keine Anmeldung), `Sicherheit` gilt dann nicht. Die Seite Betrieb zeigt „Versand über das lokale Relay“.
+**Zahlungserinnerung senden** gibt es für ausgestellte, unbezahlte Rechnungen, deren Fälligkeit verstrichen ist (nicht für Stornorechnungen). Es ist derselbe Dialog mit der Vorlage für Erinnerungen und dem Rechnungs-PDF als Anhang; die Empfänger kommen zuerst aus dem Zweck „Mahnungen“, dann „Rechnungen“, „Allgemein“ und der E-Mail der Adresse. Keine Gebühren, keine Mahnstufen.
 
-Ein externer SMTP-Server wird in der `elager.ini` des Servers eingerichtet, Abschnitt `[Mail]`:
+## Stornieren
 
-```ini
-[Mail]
-Server=smtp.example.org
-; starttls (Port 587, Vorgabe), tls (465) oder none (25, ohne Anmeldung)
-Sicherheit=starttls
-Port=587
-Benutzer=rechnung@example.org
-; oder PasswortDatei=/etc/elager/mail.pass (root:elager, 0640)
-Passwort=…
-Absender=Musterwerkstatt <rechnung@example.org>
-Antwort_An=buero@example.org
-```
+**Stornieren** öffnet dieselbe Sicherheitsabfrage („Rechnung stornieren?“, mit der Rechnungsnummer) und stellt dann eine **Stornorechnung** aus: eigene Nummer aus dem Nummernkreis der Gutschriften (`GS<Jahr>-<lfd. Nr.>`), alle Positionen des Originals mit negativer Menge, Verweis auf die Originalrechnung und ihr Datum, gleiche Steuerbehandlung; in der E-Rechnung Typ 381. Das Original wird „storniert“; beide Rechnungen verweisen aufeinander („Storniert durch“, „Storniert“).
 
-Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von GUI, API oder KI; die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender. **Verbindung testen** unter Einstellungen → Betrieb meldet sich am Server an (beim lokalen Relay nur Verbindung und EHLO), ohne eine Mail zu senden.
+Der Beleg heißt bewusst nicht „Gutschrift“: Das wäre nach § 14 Abs. 2 UStG eine Abrechnung durch den Leistungsempfänger. Eine Korrektur ist Storno plus neue Rechnung. Die Einleitung der Stornorechnung kommt aus „Einleitung bei Storno und Gutschrift“ der Betriebsdaten.
+
+## Versandprotokoll
+
+Jeder Versuch, eine Rechnung oder Erinnerung zu senden, steht im **Versandprotokoll** der Rechnung: Zeit, Art, An (und BCC), Status „versendet“ oder „fehlgeschlagen“ mit Meldung. Das Protokoll wird nur ergänzt, nie geändert. Die Liste zeigt bei versendeten Rechnungen „versendet …“ mit Datum.
+
+Ging die Mail hinaus, ließ sich aber der Protokolleintrag nicht schreiben, meldet ElageR den Erfolg mit Warnung, schreibt den Versand ins Server-Log und behandelt die Rechnung bis zum Neustart als versendet – so wird sie nicht versehentlich doppelt verschickt.
+
+## Server im offenen Netz
+
+Auf einem Server im Netz ohne Token und ohne Benutzer (siehe [Überblick]({{< relref "ueberblick.md#offenes-netz-ohne-token" >}})) ist das Versenden von E-Mails gesperrt, über die Oberfläche wie über die KI: Sonst könnte jeder im Namen der Firma Mails verschicken. Die Meldung lautet „Im Netzwerk ohne --token gesperrt: E-Mails versenden nur lokal, mit Token oder angemeldet“.
 
 ## Eigene Vorlage
 
-Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Eine Kopie unter `<Rechnungsordner>/vorlage/rechnung.typ` ersetzt es, ohne ElageR neu zu bauen. Die Vorlage bekommt alle Angaben als `data` (Beträge schon deutsch formatiert); die E-Rechnung hängt ElageR selbst an. Die Pflichtangaben nach § 14 Abs. 4 UStG müssen auf der Rechnung bleiben.
+Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Eine Kopie unter `<Rechnungsordner>/vorlage/rechnung.typ` ersetzt es, ohne ElageR neu zu bauen. Die Vorlage bekommt alle Angaben als `data` (Beträge schon deutsch formatiert); die E-Rechnung hängt ElageR selbst an. Die Pflichtangaben nach § 14 Abs. 4 UStG müssen auf der Rechnung bleiben. Für Bestellungen gilt dasselbe mit `bestellung.typ`.
 
 ## KI und API
 

@@ -169,6 +169,7 @@ Ohne Befehl gilt `serve`.
 | `--ai-readonly` | | KI darf nur lesen |
 | `--tls-cert PEM`, `--tls-key PEM` | `ELAGER_TLS_CERT`, `ELAGER_TLS_KEY` | selbst HTTPS/WSS sprechen statt HTTP |
 | `--doc-root`, `--path-map`, `--manual-dir`, `--project-root`, `--library`, `--dav-writable` | | Ordner und WebDAV, siehe [Installation]({{< relref "installation.md" >}}) |
+| `--invoice-dir DIR` | `ELAGER_INVOICE_DIR` | Rechnungsordner (ausgestellte Rechnungen, versendete Bestellungen); wie `[Dateien] Rechnungen` |
 | `-m`, `--mcp` | | MCP über stdin/stdout |
 | `-f`, `--foreground` | | im Vordergrund laufen (systemd, Container, Fehlersuche) |
 | `--log DATEI` | `ELAGER_LOG` | Protokolldatei des Hintergrundservers (Standard `~/.local/state/elager/elager.log`) |

@@ -1,61 +1,160 @@
 ---
-title: "Einstellungen → Betrieb"
-linkTitle: "Betriebsdaten"
+title: "Betrieb und Adressen einrichten"
+linkTitle: "Betrieb und Adressen"
 weight: 35
-kurz: "Firmendaten für Rechnungen mit Gültig-ab-Versionen, Kleinunternehmerregelung, Logo, Bankkonten, Kontenrahmen SKR03/SKR04, Festschreibung und Prüfziffern."
-description: "Den eigenen Betrieb in ElageR pflegen: Firmendaten, Versionen, Kleinunternehmer (§ 19 UStG), Logo, Bankkonten, Kontenzuordnung, Festschreibung, Prüfung von IBAN und USt-IdNr."
+kurz: "Einstellungen → Betrieb: Firmendaten mit Versionen, Kleinunternehmer, Logo, Bankkonten, Einleitungstexte, E-Mail-Versand und E-Mail-Vorlagen, Kontenrahmen. Adressen als Kunde oder Lieferant mit E-Mail-Adressen je Zweck."
+description: "Den eigenen Betrieb in ElageR einrichten: Firmendaten, Gültig-ab-Versionen, Kleinunternehmer (§ 19 UStG), Bankkonten, Logo, Einleitungstexte, E-Mail-Versand ([Mail], lokales Relay), E-Mail-Vorlagen mit Platzhaltern, Kontenzuordnung, Prüfziffern; Adressen mit Kunde/Lieferant und E-Mail-Adressen je Zweck."
 ---
 
-Unter **Einstellungen → Betrieb** steht, was auf Rechnungen über den eigenen Betrieb erscheint. Der Reiter erscheint ab der ElageR-Erweiterung v24 (ElageR einmal mit beschreibbarer Datenbank starten oder `elager db install`). Lesen darf jeder, ändern nur, wer das Recht `einstellungen` hat.
+Seit Version 0.4 stellt ElageR Rechnungen aus und schickt Bestellungen per E-Mail an Lieferanten. Beides braucht zuerst zwei Dinge: die Angaben zum **eigenen Betrieb** unter **Einstellungen → Betrieb** und **Adressen**, die als Kunde oder Lieferant markiert sind und die richtigen E-Mail-Adressen tragen. Diese Seite geht beides in der Reihenfolge durch, in der man es einrichtet. Wie danach eine Rechnung entsteht, steht in [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}), die Bestellung per E-Mail in [Lager im Alltag]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
 
-## Firmendaten und Versionen
+## Voraussetzungen
 
-Name, Zusatz (etwa der Inhaber), Anschrift, Land (ISO-Code, z. B. `DE`), Telefon, E-Mail, Website, Steuernummer, USt-IdNr., Zahlungsziel, Stundensatz, Aufschlag auf den Einkaufspreis, Kontenrahmen und die Einleitungssätze der Rechnung sowie von Storno und Gutschrift (leer: der Standardtext „Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:“).
+- **ElageR-Erweiterung:** Den Reiter **Betrieb** gibt es ab Erweiterung v24, die E-Mail-Adressen je Zweck ab v25, Ansprechpartner ab v26, Bestellbelege und ihre Vorlagen ab v27. ElageR 0.4 bringt v27 mit und hebt eine eingerichtete Erweiterung beim Start mit beschreibbarer Datenbank selbst an (siehe [Installation]({{< relref "installation.md#datenbank-und-erweiterung" >}})).
+- **Rechte:** Lesen darf jeder. Ändern braucht das Recht `einstellungen`, ebenso der Reiter **Verkauf**. E-Mail-Adressen an einer Adresse pflegt, wer das Recht `teile` hat; Bankverbindungen von Adressen nur mit `einstellungen`.
 
-Für eine Rechnung braucht ElageR Name, Anschrift und **Steuernummer oder USt-IdNr.**; fehlt etwas, nennt der Reiter es oben.
+## Schritt 1: Firmendaten
 
-Die Firmendaten sind nach **„Gültig ab“** versioniert. Eine Rechnung nimmt die Version, die an ihrem Datum gilt. Solange keine ausgestellte Rechnung eine Version nennt, lässt sie sich direkt ändern. Danach bleibt sie, wie sie war: Änderungen werden eine **neue Version** mit eigenem „Gültig ab“ (der Reiter schaltet dann selbst auf „Als neue Version speichern“). So bleibt jede ausgestellte Rechnung nachvollziehbar.
+**Einstellungen → Betrieb** öffnen. Oben steht der Abschnitt **Betriebsdaten** mit diesen Feldern:
 
-## Kleinunternehmer (§ 19 UStG)
+| Feld | wofür |
+|---|---|
+| Firmenname, Zusatz (z. B. Inhaber) | Briefkopf, Absenderzeile, E-Rechnung |
+| Straße, PLZ, Ort, Land (ISO-Code, z. B. `DE`) | Anschrift auf Rechnungen; Lieferanschrift auf Bestellungen |
+| Telefon, E-Mail, Website | Kopf und Fußzeile. Die **E-Mail** ist außerdem „BCC an mich“ beim Versand und der Absender, wenn in der `elager.ini` kein `[Mail] Absender` steht |
+| Steuernummer, USt-IdNr. | eine von beiden ist Pflicht; die Steuernummer hat 10 bis 13 Ziffern, getrennt mit `/` (z. B. `12/345/67890`) |
+| Kleinunternehmer (§ 19 UStG) | siehe Schritt 2 |
+| Zahlungsziel (Tage) | Fälligkeit neuer Rechnungen; ohne Angabe 14 Tage |
+| Stundensatz | Preis der Arbeitszeit in Rechnungen aus einem Projekt |
+| Aufschlag auf Einkaufspreis (%) | Preis von Stücklistenpositionen ohne Verkaufspreis |
+| Kontenrahmen | welcher Kontenrahmen der Kontenzuordnung gilt (siehe Schritt 8) |
 
-Mit dem Haken **Kleinunternehmer** weisen Rechnungen keine Umsatzsteuer aus und tragen den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ Wer zur Regelbesteuerung wechselt, speichert eine neue Version ohne den Haken, gültig ab dem Tag des Wechsels; ältere Rechnungen behalten die alte Version.
+Fehlt etwas, was jede Rechnung braucht, nennt der Reiter es oben: „Für Rechnungen fehlt noch: …“. Pflicht sind Firmenname, Straße, PLZ, Ort, Land und Steuernummer oder USt-IdNr.
 
-## E-Mail-Vorlagen
+**Versionen und Gültigkeit.** Die Firmendaten sind nach **Gültig ab** versioniert. Die Auswahl **Version** oben zeigt alle Versionen („ab 01.01.2027 · aktuell · gesperrt“). Eine Rechnung nimmt die Version, die an ihrem Datum gilt.
 
-Betreff und Text der E-Mail für Rechnungen und für Zahlungserinnerungen gehören zur Version wie der Einleitungssatz; leer gilt der grau angezeigte Standardtext. Weil sie nicht auf der Rechnung stehen, bleiben sie auch an einer gesperrten Version änderbar: Knopf **Nur E-Mail-Vorlagen speichern**. Platzhalter: `{{anrede}}` (nur im Text: die Anrede des ersten Empfängers, siehe unten), `{{nummer}}`, `{{art}}` (Rechnung bzw. Stornorechnung), `{{datum}}`, `{{faellig}}`, `{{betrag}}`, `{{kunde}}`, `{{kundennummer}}`, `{{projekt}}`, `{{firma}}`, `{{bezug}}` (die stornierte Rechnung). Platzhalter stehen in doppelten geschweiften Klammern, Leerzeichen innen sind erlaubt (`{{ nummer }}`); die ältere Schreibweise mit einfachen Klammern (`{nummer}`) gilt in gespeicherten Vorlagen weiter. Unbekannte Platzhalter bleiben stehen, eingesetzte Werte werden nicht noch einmal ersetzt. Daneben stehen Betreff und Text der **Bestellung** an Lieferanten (Bestellungen), Platzhalter: `{{anrede}}`, `{{nummer}}` (`BE…`), `{{datum}}`, `{{lieferant}}`, `{{kundennummer}}` (unsere Kundennummer beim Lieferanten), `{{firma}}`, `{{positionen}}` (nur im Text: die Positionen als Liste mit Preisen laut Angebot) und `{{summe}}`; sie sind ebenfalls an gesperrten Versionen änderbar. Darüber zeigt die Seite, ob der E-Mail-Versand eingerichtet ist (Abschnitt `[Mail]` der `elager.ini`; ohne `Server` über das lokale Relay auf localhost:25 mit der hier eingetragenen E-Mail als Absender, siehe Rechnungen), mit dem Knopf **Verbindung testen**.
+- Solange keine ausgestellte Rechnung eine Version nennt, lässt sie sich direkt ändern und speichern.
+- Steht eine Version auf einer ausgestellten Rechnung, ist sie **gesperrt**: „Diese Version steht auf … ausgestellten Rechnung(en) und bleibt unverändert.“ Änderungen werden dann eine neue Version.
+- Eine neue Version legt man im Abschnitt **Gültigkeit** an: Haken **Als neue Version speichern**, Datum unter **Neue Version gültig ab**, dann **Neue Version speichern**. Die bisherige Version bleibt erhalten. Gibt es an diesem Datum schon eine Version, fragt ElageR nach („Version vorhanden“); eine gesperrte wird nie überschrieben.
 
-## Logo
+## Schritt 2: Kleinunternehmer oder Regelbesteuerung
 
-PNG, JPG oder SVG bis 2 MB. Es gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElageR ab.
+Mit dem Haken **Kleinunternehmer (§ 19 UStG)** weisen Rechnungen keine Umsatzsteuer aus und tragen den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ Was das beim Ausstellen bedeutet (Grenzen, Warnungen), steht unter [Verkauf: Rechnungen]({{< relref "rechnungen.md#steuer-kleinunternehmer-oder-regelbesteuerung" >}}).
 
-## Bankkonten
+Wer zur Regelbesteuerung wechselt, speichert eine **neue Version ohne den Haken**, gültig ab dem Tag des Wechsels. Ältere Rechnungen behalten ihre Version.
 
-Eigene Konten stehen in einer Liste, unabhängig von den Versionen: Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Reihenfolge, optional gültig ab/bis. **Auf Rechnung** legt fest, welche Konten auf Rechnungen stehen; das **Standardkonto** kommt zuerst. Konten werden nicht gelöscht, sondern deaktiviert.
+## Schritt 3: Logo
 
-Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`); wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. Je Inhaber gibt es höchstens ein Standardkonto. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
+Im Abschnitt **Logo**: **Logo wählen …** nimmt PNG, JPG oder SVG bis 2 MB. Das Logo gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElageR ab. **Logo entfernen** nimmt es aus der gewählten Version.
 
-## E-Mail-Adressen einer Adresse
+## Schritt 4: Bankkonten
 
-Im Adress-Dialog führt die Liste **E-Mail-Adressen** beliebig viele Adressen je Zweck: Rechnungen, Mahnungen, Bestellungen, Angebote, Lieferscheine, Allgemein, jeweils mit Bemerkung (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Rechnungen gehen an „Rechnungen“, sonst „Allgemein“, sonst an die E-Mail der Adresse; Zahlungserinnerungen an „Mahnungen“, sonst „Rechnungen“, sonst „Allgemein“; Bestellungen an Lieferanten an „Bestellungen“, sonst „Allgemein“, sonst an die E-Mail der Adresse. Zu jeder E-Mail-Adresse lässt sich der Ansprechpartner eintragen: **Anrede** (–, Frau, Herr, neutral), **Vorname**, **Nachname** und **Du**. Daraus entsteht der Platzhalter `{{anrede}}` der E-Mail-Vorlagen, mit dem die Standardtexte beginnen; maßgeblich ist der erste Empfänger:
+Die eigenen Konten stehen unter **Bankkonten**, unabhängig von den Versionen. **Neues Konto** fragt nach Name (z. B. „Geschäftskonto“), Bank, Kontoinhaber, IBAN, BIC, Reihenfolge, Gültig ab und Gültig bis sowie drei Haken:
 
-- Frau bzw. Herr mit Nachname: „Sehr geehrte Frau Muster,“ bzw. „Sehr geehrter Herr Muster,“
-- neutral oder ohne Anrede, aber mit Name: „Guten Tag Kim Muster,“
-- Du: „Hallo Kim,“ (ohne Vorname mit dem Nachnamen)
-- ohne Ansprechpartner oder wenn die Mail an die E-Mail der Adresse selbst geht: „Sehr geehrte Damen und Herren,“
+- **auf Rechnung:** Das Konto steht auf den Rechnungen (und in der Fußzeile der Bestellungen).
+- **Standard:** Das Standardkonto steht zuerst und ist das Zahlungskonto der E-Rechnung. Es gibt höchstens eines.
+- **Aktiv:** Konten werden nie gelöscht, sondern deaktiviert. Inaktive Konten bleiben erhalten, werden aber nicht mehr verwendet.
 
-Namen dürfen keine Zeilenumbrüche, Steuer- oder unsichtbaren Formatzeichen enthalten (höchstens 50 Zeichen). Im Betreff bleibt `{{anrede}}` leer. Eigene, schon gespeicherte Vorlagen ändert ElageR nicht: dort `{{anrede}}` bei Bedarf selbst einsetzen.
+Auf eine Rechnung kommen alle aktiven Konten mit „auf Rechnung“, die am Rechnungsdatum gültig sind. IBAN und BIC prüft ElageR beim Speichern (siehe [Prüfziffern](#prüfziffern-von-iban-und-ust-idnr)).
 
-ElageR führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
+## Schritt 5: Einleitungstexte
 
-## Kontenzuordnung (SKR03/SKR04)
+Unter den Firmendaten stehen **Einleitung der Rechnung** und **Einleitung bei Storno und Gutschrift**. Leer gilt der grau angezeigte Standardtext („Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:“). Die Einleitung gehört zur Version wie die Firmendaten. Ein einzelner Entwurf kann im Feld **Einleitungssatz** einen eigenen Text bekommen.
 
-Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElageR einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
+## Schritt 6: E-Mail-Versand
 
-Ein weiterer Kontenrahmen ist einfach eine neue Zeile mit neuem Namen, oder eine CSV-Datei über **CSV importieren** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt. Die Datei muss UTF-8 sein (sonst lehnt der Import ab); ein Feld darf nicht über mehrere Zeilen gehen.
+Rechnungen, Zahlungserinnerungen und Bestellungen schickt der **Server** selbst per SMTP. Der Abschnitt **E-Mail-Versand** auf der Seite Betrieb zeigt, wie es eingerichtet ist:
 
-## Festschreibung
+| Anzeige | Bedeutung |
+|---|---|
+| „Versand eingerichtet, Absender …“ | Versand über den SMTP-Server aus `[Mail] Server` |
+| „Versand über das lokale Relay (localhost, Port 25), Absender …“ | kein `[Mail] Server`: die Mail geht an den Mailserver auf demselben Rechner |
+| „E-Mail-Versand ist nicht eingerichtet: …“ | kein Absender bekannt oder ein Fehler in `[Mail]`; die Meldung nennt den Grund |
 
-Hier wird einmalig festgelegt, wie das Journal gebuchte Zeiträume festschreibt: **manuell** oder **automatisch nach einer Frist** in Tagen. Die Wahl ist endgültig – danach verweigert die Datenbank selbst jede Änderung, auch per SQL.
+**Verbindung testen** (Recht `einstellungen`) meldet sich beim SMTP-Server an, ohne eine Mail zu senden; beim lokalen Relay prüft es nur Verbindung und EHLO. Der Knopf ist erst aktiv, wenn der Versand eingerichtet ist.
+
+### Der einfachste Weg: lokales Relay
+
+Läuft auf dem Server ein Mailserver, der Mails von `localhost` annimmt und weiterleitet, genügt eine **E-Mail** in den Firmendaten (Schritt 1). Fehlt in der `elager.ini` ein `[Mail] Server` (oder der ganze Abschnitt `[Mail]`), gibt ElageR die Mail an `localhost`, Port 25 ab, ohne TLS und ohne Anmeldung. Ein `Port` in `[Mail]` gilt auch hier; `Sicherheit` gilt nicht.
+
+### Eigener SMTP-Server: Abschnitt `[Mail]`
+
+Ein externer SMTP-Server steht nur in der `elager.ini` des Servers, nie in der Datenbank. ElageR liest den Abschnitt bei jedem Versand neu; ein Neustart ist nicht nötig.
+
+```ini
+[Mail]
+Server=smtp.example.org
+; starttls (Vorgabe, Port 587), tls (Port 465) oder none (Port 25)
+Sicherheit=starttls
+Port=587
+Benutzer=rechnung@example.org
+Passwort=…
+; statt Passwort: PasswortDatei=/etc/elager/mail.pass  (root:elager, 0640)
+Absender=Musterwerkstatt <rechnung@example.org>
+Antwort_An=buero@example.org
+```
+
+| Schlüssel | Bedeutung |
+|---|---|
+| `Server` | SMTP-Server. Leer oder fehlend: lokales Relay auf `localhost` |
+| `Port` | Port; ohne Angabe 587 bei `starttls`, 465 bei `tls`, 25 bei `none` und beim Relay |
+| `Sicherheit` | `starttls` (Standard), `tls` oder `none` |
+| `Benutzer`, `Passwort` | Anmeldung; nur zusammen und nur mit `starttls` oder `tls` (sonst ginge das Passwort im Klartext) |
+| `PasswortDatei` | statt `Passwort`: Datei mit dem Passwort in der ersten Zeile |
+| `Absender` | `adresse` oder `Name <adresse>`; ohne Angabe die E-Mail unter Einstellungen → Betrieb |
+| `Antwort_An` | optional: Adresse für Antworten (`Reply-To`) |
+
+Regeln, die ElageR prüft:
+
+- `Benutzer`, `Passwort` oder `PasswortDatei` ohne `Server` lehnt ElageR ab: Das lokale Relay nimmt keine Anmeldung.
+- Ohne `Absender` und ohne E-Mail in den Firmendaten ist der Versand nicht eingerichtet („Absender fehlt“).
+- Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von Oberfläche, REST oder KI. Die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender.
+- Eine Mail hat höchstens 20 Empfänger (An und BCC zusammen) und höchstens 20 MB Anhänge.
+
+**Wo man `[Mail]` bearbeitet.** Auf einem Einzelplatz unter **Einstellungen → ElageR.ini**. Auf einem Server hinter nginx lässt der Browser in der `elager.ini` nur KI-Server, Websuche und Shop-Zugänge ändern; `[Mail]` gehört dort in `sudoedit /etc/elager/elager.ini` (siehe [Installation]({{< relref "installation.md#konfiguration" >}})).
+
+## Schritt 7: E-Mail-Vorlagen
+
+Unter dem E-Mail-Versand stehen Betreff und Text der Mails. Leer gilt der grau gezeigte Standardtext.
+
+| Feld | Mail |
+|---|---|
+| Betreff der Rechnung, Text der Rechnung | Rechnung und Stornorechnung |
+| Betreff der Zahlungserinnerung, Text der Zahlungserinnerung | Zahlungserinnerung |
+| Betreff der Bestellung, Text der Bestellung | Bestellung an einen Lieferanten (ab Erweiterung v27) |
+
+Die Vorlagen gehören zur Version der Firmendaten. Weil sie nicht auf der Rechnung stehen, bleiben sie auch an einer gesperrten Version änderbar: Knopf **Nur E-Mail-Vorlagen speichern**.
+
+**Platzhalter** stehen in doppelten geschweiften Klammern, etwa `{{nummer}}`; Leerzeichen innen sind erlaubt (`{{ nummer }}`). Die ältere Schreibweise `{nummer}` gilt in schon gespeicherten Vorlagen weiter. Unbekannte Platzhalter bleiben stehen, eingesetzte Werte werden nicht noch einmal ersetzt.
+
+| Platzhalter | Rechnung und Erinnerung | Bestellung |
+|---|---|---|
+| `{{anrede}}` | nur im Text: Anrede des ersten Empfängers (siehe unten) | ebenso |
+| `{{nummer}}` | Rechnungsnummer | Bestellnummer `BE…` |
+| `{{datum}}` | Rechnungsdatum | Bestelldatum |
+| `{{art}}` | Rechnung bzw. Stornorechnung | – |
+| `{{faellig}}` | Fälligkeitsdatum | – |
+| `{{betrag}}` | Gesamtbetrag (brutto) | – |
+| `{{kunde}}` | Name des Kunden | – |
+| `{{lieferant}}` | – | Name des Lieferanten |
+| `{{kundennummer}}` | Kundennummer des Kunden | unsere Kundennummer beim Lieferanten |
+| `{{projekt}}` | Projekt | – |
+| `{{bezug}}` | stornierte Rechnung (bei Stornorechnungen) | – |
+| `{{positionen}}` | – | nur im Text: die Positionen als Liste mit Preisen laut Angebot |
+| `{{summe}}` | – | Summe der Positionen mit Preis laut Angebot |
+| `{{firma}}` | eigener Firmenname | eigener Firmenname |
+
+Die Standardtexte beginnen mit `{{anrede}}`. Im Betreff bleiben `{{anrede}}` und `{{positionen}}` leer. Eigene, schon gespeicherte Vorlagen ändert ElageR nicht: dort `{{anrede}}` bei Bedarf selbst einsetzen. Die Standard-Betreffe sind `{{art}} {{nummer}}`, `Zahlungserinnerung zur Rechnung {{nummer}}` und `Bestellung {{nummer}}`.
+
+## Schritt 8: Kontenzuordnung und Festschreibung
+
+Diese beiden Abschnitte bereiten die Finanzbuchhaltung vor, die erst mit Version 0.5 kommen soll (Buchungsjournal, EÜR, DATEV-Export; noch nicht gebaut). ElageR 0.4 speichert die Angaben, bucht aber noch nichts.
+
+**Kontenzuordnung.** Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElageR einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
+
+Ein weiterer Kontenrahmen ist eine neue Zeile mit neuem Namen (**Hinzufügen**) oder eine CSV-Datei über **CSV importieren …** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`, UTF-8, kein Feld über mehrere Zeilen). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt.
+
+**Festschreibung des Journals.** Hier wird einmalig festgelegt, wie das künftige Journal gebuchte Zeiträume festschreibt: **Manuell** oder **Automatisch nach einer Frist** in Tagen. Dafür müssen die Betriebsdaten gespeichert sein. Die Wahl ist endgültig: Nach **Festschreibung endgültig festlegen** verweigert die Datenbank selbst jede Änderung, auch per SQL (Trigger der Datenbank).
 
 ## Prüfziffern von IBAN und USt-IdNr.
 
@@ -65,4 +164,46 @@ ElageR prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen,
 - **BIC:** 8 oder 11 Zeichen mit Länderkennung.
 - **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL (bei FR mit Buchstabenschlüssel und tschechischen Personennummern nur das Format). Für die übrigen EU-Länder prüft ElageR nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Bei Adressen sind auch Nummern außerhalb der EU (etwa `CHE-123.456.789 MWST`) erlaubt, mit Hinweis; für den eigenen Betrieb nicht. Ein Online-Abgleich (VIES) findet nicht statt.
 
-Eine falsche Prüfziffer verhindert das Speichern („USt-IdNr. DE365346234: Prüfziffer falsch“). Schon gespeicherte Daten bleiben lesbar; welche Nummern nicht stimmen, zeigt `GET /api/validate/report` bzw. das MCP-Werkzeug `check_numbers` (Kunden-IBANs gekürzt).
+Eine falsche Prüfziffer verhindert das Speichern („USt-IdNr.: Prüfziffer falsch“). Schon gespeicherte Daten bleiben lesbar; welche Nummern nicht stimmen, zeigt `GET /api/validate/report` bzw. das MCP-Werkzeug `check_numbers` (Kunden-IBANs gekürzt).
+
+## Adressen: Kunde, Lieferant, Hersteller
+
+Kunden und Lieferanten sind gewöhnliche **Adressen** (EleLa-Tabelle `adr`). Im Adress-Dialog (**Adressen** → Adresse öffnen) legen die Haken unter **Rollen** fest, wofür eine Adresse gilt: **Kunde**, **Lieferant**, **Hersteller**. Eine Adresse kann mehrere Rollen haben.
+
+- **Kunde:** Nur Adressen mit dem Haken „Kunde“ erscheinen in der Kundenauswahl einer Rechnung, und nur sie nimmt der Server für einen Entwurf an. Gesperrte Adressen (Haken **Gesperrt**) erscheinen nicht.
+- **Lieferant:** Bestellungen gehen an den Lieferanten, bei dem die Bestellposition bestellt wird (siehe [Lager im Alltag]({{< relref "lager.md#bestellen-und-wareneingang" >}})).
+- **Kundennr.:** Bei einem Kunden ist es seine Kundennummer bei uns; sie wird mit der Rechnung gespeichert. Bei einem Lieferanten, der **nicht** als Kunde markiert ist, gilt das Feld als **unsere** Kundennummer bei ihm und steht auf der Bestellung („Unsere Kundennr.“).
+- **USt-IdNr.** eines Kunden prüft ElageR beim Speichern und noch einmal beim Ausstellen.
+
+### E-Mail-Adressen je Zweck
+
+Im Adress-Dialog führt die Liste **E-Mail-Adressen** (**+ E-Mail**) beliebig viele Adressen je **Zweck**: Rechnungen, Mahnungen und Zahlungserinnerungen, Bestellungen, Angebote, Lieferscheine, Allgemein. Jede Zeile hat eine **Bemerkung** (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Angebote und Lieferscheine verschickt ElageR noch nicht; die Zwecke lassen sich aber schon pflegen.
+
+Wohin eine Mail geht, bestimmt diese Reihenfolge. Es gilt der erste Zweck, für den es mindestens eine Zeile gibt:
+
+| Mail | Empfänger in dieser Reihenfolge |
+|---|---|
+| Rechnung, Stornorechnung | Rechnungen → Allgemein → E-Mail der Adresse |
+| Zahlungserinnerung | Mahnungen → Rechnungen → Allgemein → E-Mail der Adresse |
+| Bestellung an den Lieferanten | Bestellungen → Allgemein → E-Mail der Adresse |
+
+Im Sendedialog lassen sich die Empfänger vor dem Senden ändern; der Dialog nennt, woher sie stammen.
+
+### Ansprechpartner und Anrede
+
+Zu jeder E-Mail-Adresse lässt sich der Ansprechpartner eintragen: **Anrede** (–, Frau, Herr, neutral), **Vorname**, **Nachname** und der Haken **Du**. Daraus entsteht der Platzhalter `{{anrede}}`; maßgeblich ist der erste Empfänger:
+
+| Angaben | `{{anrede}}` |
+|---|---|
+| Frau bzw. Herr mit Nachname | „Sehr geehrte Frau Muster,“ bzw. „Sehr geehrter Herr Muster,“ |
+| neutral oder ohne Anrede, aber mit Name | „Guten Tag Kim Muster,“ |
+| Du | „Hallo Kim,“ (ohne Vorname mit dem Nachnamen) |
+| ohne Ansprechpartner, oder die Mail geht an die E-Mail der Adresse selbst | „Sehr geehrte Damen und Herren,“ |
+
+Der Sendedialog zeigt den Text schon mit Anrede. Wer dort die Empfänger ändert, passt die Anrede im Text selbst an. Namen dürfen höchstens 50 Zeichen haben, ohne Zeilenumbrüche, Steuer- oder unsichtbare Formatzeichen.
+
+ElageR führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
+
+### Bankverbindungen von Adressen
+
+Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`). Je Inhaber gibt es höchstens ein Standardkonto; wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.

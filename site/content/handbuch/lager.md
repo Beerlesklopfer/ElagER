@@ -6,7 +6,7 @@ kurz: "Bauteile und Varianten, Kisten und Fächer, buchen und zählen, bestellen
 description: "Mit ElageR das Lager führen: Bauteile, Varianten, Kisten, Fächer, Buchungen, Inventur, Bestellungen, Datenblätter, Etiketten, Kanban-Karten, Kamera."
 ---
 
-Die Oberfläche hat diese Seiten: **Übersicht, Bauteile, Kategorien, Lager, Bestellungen, Projekte, Adressen, Gehäuse, Wissen, Einstellungen**. Oben steht die globale Suche (Taste `/`), daneben der Kamera-Knopf.
+Die Oberfläche hat diese Seiten: **Übersicht, Bauteile, Lager, Bestellungen, Projekte, Verkauf, Adressen, Kategorien, Gehäuse, Wissen** und rechts **Einstellungen**. „Verkauf“ erscheint nur mit dem Recht `einstellungen` (siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}})). Oben steht die globale Suche (Taste `/`), daneben der Kamera-Knopf.
 
 {{< bild src="img/screens/uebersicht.png" alt="Übersicht von ElageR mit Lagerwert, Bauteilen unter Mindestmenge und den letzten Buchungen" text="Die Übersicht: Lagerwert, Bauteile unter Mindestmenge, offene Bestellungen, letzte Buchungen (Demo-Datenbank)." >}}
 
@@ -67,7 +67,7 @@ Höchstmenge, Stammplatz und die Markierung der Kisten liegen in eigenen ElageR-
 
 ## Bestellen und Wareneingang
 
-Lieferanten, Hersteller und Kunden sind **Adressen**. Ein **Lieferantenangebot** verbindet eine Variante mit einem Lieferanten: Bestellnummer, Preis je VPE, VPE, Preisstaffel „ab Menge“, Rabatt. Mengen in Bestellungen zählen in Verpackungseinheiten, nicht in Stück.
+Lieferanten, Hersteller und Kunden sind **Adressen**. Ein **Lieferantenangebot** verbindet eine Variante mit einem Lieferanten: Bestellnummer, Preis je VPE, VPE, Preisstaffel „Ab Menge“, Rabatt. Mengen in Bestellungen zählen in Verpackungseinheiten, nicht in Stück.
 
 Die Seite **Bestellungen** zeigt eine Zeile je Bestellung (Lieferant und Bestellnummer) mit Datum, Positionen, Status und Summe; ein Klick klappt die Positionen auf. Status einer Position wie in EleLa: offen, bestellt, geliefert, eingelagert, später, Teillieferung.
 
@@ -76,14 +76,32 @@ Die Seite **Bestellungen** zeigt eine Zeile je Bestellung (Lieferant und Bestell
 
 ### Bestellung per E-Mail an den Lieferanten
 
-Oben auf der Seite **Bestellungen** (Reiter „Aktuell“) steht **Bestellung an Lieferanten**:
+Seit Version 0.4 schickt ElageR offene Bestellpositionen als **Bestellung** mit PDF direkt an den Lieferanten. Vorher einrichten:
 
-1. **Lieferant wählen:** die Liste zeigt nur Lieferanten mit offenen Positionen (Status „offen“). Maßgeblich ist der Lieferant, bei dem die Position bestellt wird (Lieferant 1 oder 2 der Position).
-2. **Positionen ankreuzen:** alle offenen Positionen sind vorausgewählt. Eine Position, die schon in einem anderen Entwurf steht, ist ausgegraut. Darunter optional eine **Bemerkung**, die auf die Bestellung gedruckt wird.
-3. **Bestellung erstellen:** ElageR vergibt die Nummer `BE<Jahr>-<NNNN>` (lückenlos je Jahr) und öffnet die PDF-Vorschau mit dem Wasserzeichen ENTWURF. Die Bestellung zeigt Briefkopf, Lieferantenanschrift, unsere Kundennummer beim Lieferanten (Feld „Kundennr.“ der Adresse, nur wenn die Adresse nicht selbst als Kunde markiert ist), die eigene Anschrift als Lieferanschrift, die Positionen mit Art.-Nr. des Lieferanten, Menge in VPE, **Preis laut Angebot** und Summe. Steuerangaben stehen nicht darauf.
-4. **Per E-Mail senden:** der Dialog schlägt Empfänger (E-Mail-Adressen der Adresse mit Zweck „Bestellungen“, sonst „Allgemein“, sonst die E-Mail der Adresse), Betreff und Text vor; der Text enthält die Positionen als Liste, das PDF hängt an. Alles ist änderbar; gesendet wird erst mit dem Pflicht-Haken **Empfänger und Text geprüft**.
+- Betriebsdaten und E-Mail-Versand unter Einstellungen → Betrieb (siehe [Betrieb und Adressen]({{< relref "firmendaten.md" >}})); die eigene Anschrift ist die Lieferanschrift der Bestellung.
+- Beim Lieferanten die E-Mail-Adressen mit Zweck „Bestellungen“ und, falls vorhanden, im Feld **Kundennr.** unsere Kundennummer bei ihm (gilt nur, wenn die Adresse nicht selbst als Kunde markiert ist).
+- ElageR-Erweiterung v27, Rechnungsordner und Schrift wie bei den Rechnungen: Das PDF entsteht mit derselben Vorlagentechnik und liegt nach dem Versand unter `<Rechnungsordner>/bestellungen/<Jahr>/<Nummer>.pdf`.
+- Recht `bestellungen`.
 
-Nach dem ersten Versand ist die Bestellung gesperrt. Ihre Positionen stehen dann auf **bestellt**, mit der Bestellnummer `BE…` als Bestellnr. und dem Versanddatum; in der Liste darunter erscheinen sie unter dieser Nummer. Hat eine Position schon eine Bestellnr. (etwa die Auftragsnummer des Lieferanten), bleibt sie stehen – der Entwurf weist darauf hin. Positionen, die inzwischen geliefert, eingelagert, storniert, archiviert oder gelöscht wurden, setzt ElageR nicht zurück; die Meldung nach dem Versand nennt sie. Preise laut Angebot zeigt die Bestellung mit bis zu vier Nachkommastellen (z. B. 0,0123 € je Stück), Summen mit zwei. Ging die E-Mail hinaus, ließ sich die Bestellung aber nicht als versendet speichern (z. B. Datenbankfehler), zeigt sie **Versand abschließen**: das setzt sie mit dem gespeicherten PDF auf versendet, ohne eine zweite E-Mail. Noch einmal senden geht mit dem gespeicherten PDF und einem zweiten Pflicht-Haken **Ja, erneut senden**. Ein Entwurf lässt sich ändern (Position herausnehmen, Bemerkung) oder **stornieren**; die Nummer bleibt dann belegt, die Positionen werden wieder frei. Jeder Versuch steht im Versandprotokoll der Bestellung, auch Fehlversuche. Betreff und Text der E-Mail stellt man unter Einstellungen → Betrieb ein (siehe Firmendaten). Den E-Mail-Versand richtet man wie bei den Rechnungen ein.
+Oben auf der Seite **Bestellungen** (Reiter „Aktuell“) steht der Abschnitt **Bestellung an Lieferanten**:
+
+1. **Lieferant wählen:** Die Liste zeigt nur Lieferanten mit offenen Positionen (Status „offen“, nicht archiviert), mit ihrer Anzahl. Maßgeblich ist der Lieferant, bei dem die Position bestellt wird (Lieferant 1 oder 2 der Position).
+2. **Positionen ankreuzen:** Alle offenen Positionen sind vorausgewählt. Eine Position, die schon in einem anderen Entwurf steht, ist ausgegraut („steht schon in Bestellung …“). Hat eine Position schon eine Bestellnr. (etwa die Auftragsnummer des Lieferanten), steht dort: „hat schon die Bestellnr. …: sie bleibt beim Versand stehen“. Darunter optional eine **Bemerkung**, die auf die Bestellung gedruckt wird.
+3. **Bestellung erstellen:** ElageR vergibt sofort die Nummer `BE<Jahr>-<NNNN>` (lückenlos je Jahr) und öffnet die **PDF-Vorschau** mit dem Wasserzeichen ENTWURF. Gesendet wird erst im nächsten Schritt.
+4. **Entwurf prüfen:** Die Bestellung steht in der Liste **Bestellbelege** und zeigt Briefkopf, Lieferantenanschrift, „Unsere Kundennr.“, die eigene Anschrift als Lieferanschrift und die Positionen mit Art.-Nr. des Lieferanten (Bestellnummer der Position, sonst des Angebots, sonst Artikelnummer der Variante), Bezeichnung, Menge in VPE mit Stück je VPE, **Preis laut Angebot** mit Rabatt und Summe. Preise stehen mit bis zu vier Nachkommastellen (z. B. 0,0123 €), Summen mit zwei; Steuerangaben stehen nicht darauf. Im Entwurf lässt sich eine Position herausnehmen („Position aus dem Entwurf nehmen“); ist es die letzte, wird die Bestellung damit storniert.
+5. **Per E-Mail senden:** Der Dialog schlägt **An** (E-Mail-Adressen des Lieferanten mit Zweck „Bestellungen“, sonst „Allgemein“, sonst die E-Mail der Adresse), **BCC an mich**, **Betreff** und **Text** vor; der Text beginnt mit der Anrede und enthält die Positionen als Liste. Das PDF hängt an. Alles ist änderbar; gesendet wird erst mit dem Haken **Empfänger und Text geprüft**.
+
+**Nach dem ersten Versand** ist die Bestellung gesperrt (auch per SQL). In einem Schritt setzt ElageR ihre Positionen auf **bestellt**, mit dem Versanddatum und der Nummer `BE…` als **Bestellnr.**; in der Liste der Bestellungen erscheinen sie unter dieser Nummer. Eine schon eingetragene Bestellnr. bleibt stehen, denn der Wareneingang nutzt sie. Positionen, die inzwischen geliefert, eingelagert, storniert, archiviert, gelöscht oder einem anderen Lieferanten zugeordnet wurden, lässt ElageR aus und nennt sie in der Meldung; zurück auf „bestellt“ setzt es nie. Gesperrte Lieferanten weist es ab.
+
+Weitere Fälle:
+
+- **Erneut senden** geht mit dem gespeicherten PDF (Prüfsumme wird geprüft) und dem zweiten Haken **Ja, erneut senden**.
+- **Versand abschließen:** Ging die E-Mail hinaus, ließ sich die Bestellung aber nicht als versendet speichern (z. B. Datenbankfehler), zeigt sie einen Hinweis und diesen Knopf. Er setzt die Bestellung mit dem gespeicherten PDF auf versendet und die Positionen auf „bestellt“, ohne eine zweite E-Mail.
+- **Stornieren** geht nur bei einem Entwurf und nur, solange noch keine E-Mail hinausgegangen ist (sonst „Versand abschließen“). Die Nummer bleibt belegt, die Positionen werden wieder frei. Gelöscht wird eine Bestellung nie.
+- **Versandprotokoll:** Jeder Versuch steht bei der Bestellung, auch Fehlversuche.
+- Auf einem Server im offenen Netz (ohne Token und ohne Benutzer) ist das Versenden gesperrt.
+
+Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order`, `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
 
 ## Datenblätter
 
@@ -139,4 +157,4 @@ Im Kamera-Fenster fragt ElageR selbst ein Sprachmodell, ohne externen Agenten. E
 - Sie kann einen Lagerplatz vorschlagen: Der Vorschlag erscheint als Knopf „Einlagern: Bauteil → Kiste, Fach“ und öffnet den Einlagern-Dialog vorausgefüllt. Gebucht wird erst dort, durch den Menschen.
 - Hat der KI-Server ein Modell mit der Rolle OCR, liest „Aufdruck lesen“ den Aufdruck eines Bauteils und gibt den Text an den Chat.
 
-Daneben gibt es „KI fragen“ für einen **externen** KI-Client wie Claude Code; das beschreibt [Kapitel 7]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).
+Daneben gibt es „KI fragen“ für einen **externen** KI-Client wie Claude Code; das beschreibt [KI-Schnittstelle]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).
