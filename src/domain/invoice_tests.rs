@@ -602,7 +602,7 @@ async fn fresh_server_db(url: String) -> Db {
     db.execute_raw(
         "CREATE TABLE adr (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100), Firma VARCHAR(100), Name VARCHAR(100), \
          Strasse VARCHAR(100), PLZ VARCHAR(20), Ort VARCHAR(100), Land VARCHAR(40), UsSTID VARCHAR(40), EMail VARCHAR(100), \
-         KundNr VARCHAR(30), Kunde SMALLINT, Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))",
+         KundNr VARCHAR(30), Kunde SMALLINT, Gesperrt SMALLINT, Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))",
     )
     .await
     .unwrap();
