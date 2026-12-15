@@ -12,6 +12,11 @@
 //! [`FOR_INVOICE`] (rechnung → allgemein), for payment reminders
 //! [`FOR_REMINDER`] (mahnung → rechnung → allgemein). A further purpose is one
 //! more entry in [`PURPOSES`] (no DDL change).
+//!
+//! Since DDL v26 each row may name its contact person (`Anrede` frau | herr |
+//! neutral, `Vorname`, `Nachname`, `Du`): the first recipient of an invoice
+//! or reminder e-mail gives the salutation `{anrede}` (see
+//! `invoice_mail::salutation`).
 
 use super::{invalid, not_found, Actor};
 use crate::db::{crud, Db, RowExt, Value};
@@ -35,6 +40,12 @@ pub const FOR_INVOICE: &[&str] = &["rechnung", "allgemein"];
 /// Recipient order of payment reminders.
 pub const FOR_REMINDER: &[&str] = &["mahnung", "rechnung", "allgemein"];
 
+/// Salutation codes (stored), German label; NULL: none.
+pub const SALUTATIONS: &[(&str, &str)] = &[("frau", "Frau"), ("herr", "Herr"), ("neutral", "neutral")];
+
+/// Longest first or last name (characters).
+const MAX_NAME: usize = 50;
+
 /// Most rows per address.
 const MAX_ROWS: usize = 50;
 
@@ -47,6 +58,12 @@ pub struct AdrEmail {
     pub email: String,
     pub bemerkung: Option<String>,
     pub sortierung: Option<i64>,
+    /// frau | herr | neutral (None: none; v26)
+    pub anrede: Option<String>,
+    pub vorname: Option<String>,
+    pub nachname: Option<String>,
+    /// informal address ("Hallo Max,")
+    pub du: bool,
 }
 
 /// One row as entered (GUI, MCP); the list replaces all rows of the address.
@@ -59,6 +76,27 @@ pub struct AdrEmailInput {
     pub bemerkung: Option<String>,
     #[serde(default)]
     pub sortierung: Option<i64>,
+    #[serde(default)]
+    pub anrede: Option<String>,
+    #[serde(default)]
+    pub vorname: Option<String>,
+    #[serde(default)]
+    pub nachname: Option<String>,
+    /// true/false or 1/0
+    #[serde(default, deserialize_with = "flag")]
+    pub du: bool,
+}
+
+/// A flag as bool, 0/1 or null.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    use serde::de::Error;
+    match Option::<serde_json::Value>::deserialize(d)? {
+        None | Some(serde_json::Value::Null) => Ok(false),
+        Some(serde_json::Value::Bool(b)) => Ok(b),
+        Some(serde_json::Value::Number(n)) if n.as_i64() == Some(0) => Ok(false),
+        Some(serde_json::Value::Number(n)) if n.as_i64() == Some(1) => Ok(true),
+        Some(o) => Err(D::Error::custom(format!("du: true/false oder 1/0 erwartet, nicht {o}"))),
+    }
 }
 
 /// The table exists (DDL v25).
@@ -66,7 +104,22 @@ pub fn available(schema: &crate::db::Schema) -> bool {
     schema.has_table(TABLE)
 }
 
+/// The contact columns exist (DDL v26).
+pub fn has_contact(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "Du")
+}
+
 const COLS: &str = "ID, Adr_ID, Zweck, Email, Bemerkung, Sortierung";
+const COLS_V26: &str = "ID, Adr_ID, Zweck, Email, Bemerkung, Sortierung, Anrede, Vorname, Nachname, Du";
+
+/// The columns to read (without the contact columns before v26).
+fn cols(schema: &crate::db::Schema) -> &'static str {
+    if has_contact(schema) {
+        COLS_V26
+    } else {
+        COLS
+    }
+}
 const ORDER: &str = "ORDER BY Adr_ID, Sortierung, ID";
 
 fn from_row(r: &crate::db::Row) -> AdrEmail {
@@ -78,25 +131,37 @@ fn from_row(r: &crate::db::Row) -> AdrEmail {
         email: t("email").unwrap_or_default(),
         bemerkung: t("bemerkung"),
         sortierung: r.int("sortierung"),
+        anrede: t("anrede").map(|s| s.to_lowercase()),
+        vorname: t("vorname"),
+        nachname: t("nachname"),
+        du: r.int("du").unwrap_or(0) != 0,
     }
 }
 
 /// The e-mail addresses of address `adr_id` (empty before v25).
 pub async fn list(db: &Db, adr_id: i64) -> Result<Vec<AdrEmail>> {
-    if !available(&*db.schema().await) {
-        return Ok(Vec::new());
-    }
-    let rows = db.query(&format!("SELECT {COLS} FROM {TABLE} WHERE Adr_ID = ? {ORDER}"), &[Value::Int(adr_id)]).await?;
+    let c = {
+        let s = db.schema().await;
+        if !available(&s) {
+            return Ok(Vec::new());
+        }
+        cols(&s)
+    };
+    let rows = db.query(&format!("SELECT {c} FROM {TABLE} WHERE Adr_ID = ? {ORDER}"), &[Value::Int(adr_id)]).await?;
     Ok(rows.iter().map(from_row).collect())
 }
 
 /// All rows (for address lists), by address.
 pub async fn all(db: &Db) -> Result<std::collections::HashMap<i64, Vec<AdrEmail>>> {
     let mut m: std::collections::HashMap<i64, Vec<AdrEmail>> = std::collections::HashMap::new();
-    if !available(&*db.schema().await) {
-        return Ok(m);
-    }
-    for r in db.query(&format!("SELECT {COLS} FROM {TABLE} {ORDER}"), &[]).await? {
+    let c = {
+        let s = db.schema().await;
+        if !available(&s) {
+            return Ok(m);
+        }
+        cols(&s)
+    };
+    for r in db.query(&format!("SELECT {c} FROM {TABLE} {ORDER}"), &[]).await? {
         let e = from_row(&r);
         m.entry(e.adr_id).or_default().push(e);
     }
@@ -110,6 +175,33 @@ pub fn purpose(s: Option<&str>) -> Result<String> {
         true => Ok(p),
         false => Err(invalid(format!("Zweck „{p}“ unbekannt (erlaubt: {})", PURPOSES.iter().map(|x| x.0).collect::<Vec<_>>().join(", ")))),
     }
+}
+
+/// A salutation code of [`SALUTATIONS`] (lower case); empty, `-` or `–`: None.
+pub fn salutation_code(s: Option<&str>) -> Result<Option<String>> {
+    let Some(p) = s.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty() && s != "-" && s != "–") else { return Ok(None) };
+    match SALUTATIONS.iter().any(|(k, _)| *k == p) {
+        true => Ok(Some(p)),
+        false => Err(invalid(format!("Anrede „{p}“ unbekannt (erlaubt: {})", SALUTATIONS.iter().map(|x| x.0).collect::<Vec<_>>().join(", ")))),
+    }
+}
+
+/// A first or last name: trimmed, empty → None; no line breaks or other
+/// control characters (it goes into the mail text), at most 50 characters.
+pub fn check_name(s: Option<&str>, what: &str) -> Result<Option<String>> {
+    let Some(t) = s.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
+    if t.chars().any(char::is_control) {
+        return Err(invalid(format!("{what}: keine Zeilenumbrüche oder Steuerzeichen")));
+    }
+    if t.chars().count() > MAX_NAME {
+        return Err(invalid(format!("{what}: höchstens {MAX_NAME} Zeichen")));
+    }
+    Ok(Some(t.to_string()))
+}
+
+/// Checks the contact fields of one row (before anything is written).
+pub fn check_contact(r: &AdrEmailInput) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    Ok((salutation_code(r.anrede.as_deref())?, check_name(r.vorname.as_deref(), "Vorname")?, check_name(r.nachname.as_deref(), "Nachname")?))
 }
 
 /// One e-mail address, syntax checked (no display name, no list).
@@ -131,6 +223,7 @@ pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]
     if rows.len() > MAX_ROWS {
         return Err(invalid(format!("Höchstens {MAX_ROWS} E-Mail-Adressen je Adresse")));
     }
+    let contact = has_contact(&*db.schema().await);
     let mut data = Vec::with_capacity(rows.len());
     for (i, r) in rows.iter().enumerate() {
         let email = check_email(&r.email).map_err(|e| invalid(format!("E-Mail {}: {e}", i + 1)))?;
@@ -142,12 +235,24 @@ pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]
         if bem.as_ref().is_some_and(|b| b.chars().count() > 100) {
             return Err(invalid(format!("Bemerkung {}: höchstens 100 Zeichen", i + 1)));
         }
+        let (anrede, vorname, nachname) = check_contact(r).map_err(|e| invalid(format!("E-Mail {}: {e}", i + 1)))?;
+        let given = anrede.is_some() || vorname.is_some() || nachname.is_some() || r.du;
+        if given && !contact {
+            return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElageR-Erweiterung v26 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        }
         let mut d = crud::Data::new();
         d.insert("adr_id".into(), Value::Int(adr_id));
         d.insert("zweck".into(), Value::Text(zweck));
         d.insert("email".into(), Value::Text(email));
         d.insert("bemerkung".into(), bem.map(Value::Text).unwrap_or(Value::Null));
         d.insert("sortierung".into(), Value::Int(r.sortierung.unwrap_or(i as i64 + 1)));
+        if contact {
+            let opt = |v: Option<String>| v.map(Value::Text).unwrap_or(Value::Null);
+            d.insert("anrede".into(), opt(anrede));
+            d.insert("vorname".into(), opt(vorname));
+            d.insert("nachname".into(), opt(nachname));
+            d.insert("du".into(), Value::Int(r.du as i64));
+        }
         data.push(d);
     }
     let mut tx = db.begin(&actor.user).await?;
@@ -179,23 +284,52 @@ pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]
     list(db, adr_id).await
 }
 
+/// The recipients of a document (see [`resolve_rows`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Resolved {
+    /// the addresses
+    pub emails: Vec<String>,
+    /// where they came from: the purpose, `adresse` (adr.EMail), or empty
+    pub source: String,
+    /// the rows of the purpose (empty for `adresse`); the first gives the salutation
+    pub rows: Vec<AdrEmail>,
+    /// all rows of the address (to find the contact of an edited recipient)
+    pub all: Vec<AdrEmail>,
+}
+
+impl Resolved {
+    /// The row of e-mail address `email` (case ignored): first among the
+    /// resolved rows, then among all rows of the address (an edited
+    /// recipient). None for `adr.EMail` or an unknown address.
+    pub fn contact(&self, email: &str) -> Option<&AdrEmail> {
+        let e = email.trim();
+        self.rows.iter().chain(self.all.iter()).find(|r| r.email.eq_ignore_ascii_case(e))
+    }
+}
+
 /// Recipients of address `adr` for a document: all rows of the first purpose
-/// of `order` that has rows, else `adr.EMail`. Returns the addresses and where
-/// they came from (the purpose, `adresse`, or empty when there is none).
-pub async fn resolve(db: &Db, adr: Option<i64>, order: &[&str]) -> Result<(Vec<String>, String)> {
-    let Some(a) = adr else { return Ok((Vec::new(), String::new())) };
-    let rows = list(db, a).await?;
+/// of `order` that has rows, else `adr.EMail`.
+pub async fn resolve_rows(db: &Db, adr: Option<i64>, order: &[&str]) -> Result<Resolved> {
+    let Some(a) = adr else { return Ok(Resolved::default()) };
+    let all = list(db, a).await?;
     for p in order {
-        let v: Vec<String> = rows.iter().filter(|r| r.zweck == *p).map(|r| r.email.clone()).collect();
-        if !v.is_empty() {
-            return Ok((v, (*p).to_string()));
+        let rows: Vec<AdrEmail> = all.iter().filter(|r| r.zweck == *p).cloned().collect();
+        if !rows.is_empty() {
+            return Ok(Resolved { emails: rows.iter().map(|r| r.email.clone()).collect(), source: (*p).to_string(), rows, all });
         }
     }
     let e = db.scalar("SELECT EMail FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text().map(|s| s.trim().to_string()).unwrap_or_default();
     Ok(match e.is_empty() {
-        true => (Vec::new(), String::new()),
-        false => (vec![e], "adresse".into()),
+        true => Resolved { all, ..Default::default() },
+        false => Resolved { emails: vec![e], source: "adresse".into(), rows: Vec::new(), all },
     })
+}
+
+/// Recipients of address `adr` for a document: the addresses and where they
+/// came from (the purpose, `adresse`, or empty when there is none).
+pub async fn resolve(db: &Db, adr: Option<i64>, order: &[&str]) -> Result<(Vec<String>, String)> {
+    let r = resolve_rows(db, adr, order).await?;
+    Ok((r.emails, r.source))
 }
 
 #[cfg(test)]
@@ -222,7 +356,16 @@ pub(crate) mod tests {
             7,
             &[
                 row("rechnung", " buchhaltung@example.com "),
-                AdrEmailInput { zweck: Some("RECHNUNG".into()), email: "chef@example.com".into(), bemerkung: Some("Frau Beispiel".into()), sortierung: None },
+                AdrEmailInput {
+                    zweck: Some("RECHNUNG".into()),
+                    email: "chef@example.com".into(),
+                    bemerkung: Some("Frau Beispiel".into()),
+                    anrede: Some(" Frau ".into()),
+                    vorname: Some(" Erika ".into()),
+                    nachname: Some("Beispiel".into()),
+                    du: true,
+                    ..Default::default()
+                },
                 row("allgemein", "zentrale@example.com"),
                 row("bestellung", "einkauf@example.com"),
             ],
@@ -232,6 +375,14 @@ pub(crate) mod tests {
         assert_eq!(l.len(), 4);
         assert_eq!(l[1].bemerkung.as_deref(), Some("Frau Beispiel"));
         assert_eq!(l[0].email, "buchhaltung@example.com");
+        // contact person (v26): stored trimmed, salutation as code; none: NULL / 0
+        assert_eq!((l[1].anrede.as_deref(), l[1].vorname.as_deref(), l[1].nachname.as_deref(), l[1].du), (Some("frau"), Some("Erika"), Some("Beispiel"), true));
+        assert_eq!((l[0].anrede.as_deref(), l[0].vorname.as_deref(), l[0].nachname.as_deref(), l[0].du), (None, None, None, false));
+        let r = resolve_rows(db, Some(7), FOR_INVOICE).await.unwrap();
+        assert_eq!(r.rows.len(), 2);
+        assert_eq!(r.contact("CHEF@example.com").and_then(|c| c.nachname.as_deref()), Some("Beispiel"));
+        assert_eq!(r.contact("einkauf@example.com").map(|c| c.zweck.as_str()), Some("bestellung"));
+        assert!(r.contact("fremd@example.com").is_none());
         // several rows of one purpose: all of them
         assert_eq!(
             resolve(db, Some(7), FOR_INVOICE).await.unwrap(),
@@ -247,12 +398,73 @@ pub(crate) mod tests {
         assert!(replace(db, &a, 7, &[row("rechnung", "a@example.com, b@example.com")]).await.is_err());
         assert!(replace(db, &a, 7, &[row("urlaub", "a@example.com")]).await.unwrap_err().to_string().contains("Zweck"));
         assert!(replace(db, &a, 99, &[row("rechnung", "a@example.com")]).await.is_err());
+        // contact: no line breaks (mail text), known salutations only, at most 50 characters
+        let c = |an: Option<&str>, v: Option<&str>, n: Option<&str>| AdrEmailInput {
+            zweck: Some("rechnung".into()),
+            email: "a@example.com".into(),
+            anrede: an.map(Into::into),
+            vorname: v.map(Into::into),
+            nachname: n.map(Into::into),
+            ..Default::default()
+        };
+        assert!(replace(db, &a, 7, &[c(None, None, Some("Muster\r\nBcc: x@example.com"))]).await.unwrap_err().to_string().contains("Zeilenumbr"));
+        assert!(replace(db, &a, 7, &[c(None, Some("Kim\n"), None)]).await.is_ok(), "trailing whitespace is trimmed");
+        assert!(replace(db, &a, 7, &[c(None, Some("K\u{7}im"), None)]).await.is_err());
+        assert!(replace(db, &a, 7, &[c(Some("divers"), None, None)]).await.unwrap_err().to_string().contains("Anrede"));
+        assert!(replace(db, &a, 7, &[c(None, Some(&"x".repeat(51)), None)]).await.is_err());
+        replace(db, &a, 7, &[c(Some("–"), Some(&"x".repeat(50)), None)]).await.unwrap();
+        assert_eq!(list(db, 7).await.unwrap()[0].anrede, None);
+        replace(db, &a, 7, &[row("mahnung", "mahnung@example.com"), row("rechnung", "buchhaltung@example.com")]).await.unwrap();
         assert_eq!(list(db, 7).await.unwrap().len(), 2);
         assert_eq!(all(db).await.unwrap().get(&7).map(Vec::len), Some(2));
         // deleting the address deletes its rows
         db.execute_raw("DELETE FROM adr WHERE ID = 7").await.unwrap();
         assert_eq!(db.scalar(&format!("SELECT COUNT(*) FROM {TABLE} WHERE Adr_ID = 7"), &[]).await.unwrap().as_i64(), Some(0));
         assert_eq!(resolve(db, None, FOR_INVOICE).await.unwrap(), (vec![], String::new()));
+    }
+
+    #[test]
+    fn du_accepts_bool_and_flag() {
+        let p = |j: &str| serde_json::from_str::<AdrEmailInput>(j).map(|r| r.du);
+        assert_eq!(p(r#"{"email":"a@example.com"}"#).unwrap(), false);
+        assert_eq!(p(r#"{"email":"a@example.com","du":true}"#).unwrap(), true);
+        assert_eq!(p(r#"{"email":"a@example.com","du":1}"#).unwrap(), true);
+        assert_eq!(p(r#"{"email":"a@example.com","du":0}"#).unwrap(), false);
+        assert_eq!(p(r#"{"email":"a@example.com","du":null}"#).unwrap(), false);
+        assert!(p(r#"{"email":"a@example.com","du":"ja"}"#).is_err());
+        assert_eq!(salutation_code(Some(" HERR ")).unwrap().as_deref(), Some("herr"));
+        assert_eq!(salutation_code(Some("")).unwrap(), None);
+        assert_eq!(salutation_code(Some("-")).unwrap(), None);
+    }
+
+    /// A v25 database (without the contact columns) is raised to v26; rows
+    /// read and written before the upgrade work without them.
+    #[tokio::test]
+    async fn upgrade_v25_adds_contact_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = test_db(dir.path()).await;
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail) VALUES (7, 'Kunde', 'info@example.com')").await.unwrap();
+        for c in ["Anrede", "Vorname", "Nachname", "Du"] {
+            db.execute_raw(&format!("ALTER TABLE {TABLE} DROP COLUMN {c}")).await.unwrap();
+        }
+        db.execute_raw("UPDATE elager_meta SET val = 25 WHERE name = 'ddl_version'").await.unwrap();
+        db.reload_schema().await.unwrap();
+        assert!(!has_contact(&*db.schema().await));
+        let a = Actor::new("test");
+        replace(&db, &a, 7, &[row("rechnung", "alt@example.com")]).await.unwrap();
+        assert_eq!(list(&db, 7).await.unwrap()[0].du, false);
+        let with = AdrEmailInput { nachname: Some("Muster".into()), ..row("rechnung", "alt@example.com") };
+        assert!(replace(&db, &a, 7, &[with.clone()]).await.unwrap_err().to_string().contains("v26"));
+        assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), Some(25));
+        assert!(has_contact(&*db.schema().await));
+        assert_eq!(list(&db, 7).await.unwrap()[0].email, "alt@example.com");
+        replace(&db, &a, 7, &[with]).await.unwrap();
+        assert_eq!(list(&db, 7).await.unwrap()[0].nachname.as_deref(), Some("Muster"));
+        // idempotent
+        assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), None);
+        db.execute_raw("UPDATE elager_meta SET val = 25 WHERE name = 'ddl_version'").await.unwrap();
+        db.reload_schema().await.unwrap();
+        assert_eq!(crate::db::ddl::upgrade(&db).await.unwrap(), Some(25));
     }
 
     #[tokio::test]

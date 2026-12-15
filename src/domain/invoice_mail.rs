@@ -17,7 +17,8 @@
 //!   (`elager_firma.Email`) on request: in the envelope only.
 //! * Subject and text: the templates of the company version valid today
 //!   (`elager_firma.Mail_*`, empty: [`DEFAULT_SUBJECT_INVOICE`] …) with
-//!   placeholders ([`PLACEHOLDERS`]); editable before sending.
+//!   placeholders ([`PLACEHOLDERS`]); editable before sending. `{anrede}`
+//!   comes from the contact person of the first recipient ([`salutation`]).
 //! * Every attempt that reached the attachment or the SMTP server is logged in
 //!   `elager_rechnung_versand` (also failures, with the error); the invoice
 //!   row itself is never changed (issued invoices are locked, GoBD).
@@ -75,6 +76,7 @@ impl Kind {
 
 /// Placeholders of the templates (in braces), with what they stand for.
 pub const PLACEHOLDERS: &[(&str, &str)] = &[
+    ("anrede", "nur im Text: Anrede des ersten Empfängers, z. B. „Sehr geehrte Frau Muster,“ (ohne Ansprechpartner: „Sehr geehrte Damen und Herren,“)"),
     ("nummer", "Rechnungsnummer"),
     ("art", "Rechnung bzw. Stornorechnung"),
     ("datum", "Rechnungsdatum"),
@@ -88,13 +90,13 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
 ];
 
 pub const DEFAULT_SUBJECT_INVOICE: &str = "{art} {nummer}";
-pub const DEFAULT_TEXT_INVOICE: &str = "Guten Tag,\n\nanbei erhalten Sie unsere Rechnung {nummer} vom {datum} über {betrag}. \
+pub const DEFAULT_TEXT_INVOICE: &str = "{anrede}\n\nanbei erhalten Sie unsere Rechnung {nummer} vom {datum} über {betrag}. \
 Bitte überweisen Sie den Betrag bis zum {faellig}.\n\nVielen Dank für Ihren Auftrag.\n\nMit freundlichen Grüßen\n{firma}";
 /// A cancellation invoice without own template text.
 pub const DEFAULT_TEXT_STORNO: &str =
-    "Guten Tag,\n\nanbei erhalten Sie unsere Stornorechnung {nummer} vom {datum} zur Rechnung {bezug}.\n\nMit freundlichen Grüßen\n{firma}";
+    "{anrede}\n\nanbei erhalten Sie unsere Stornorechnung {nummer} vom {datum} zur Rechnung {bezug}.\n\nMit freundlichen Grüßen\n{firma}";
 pub const DEFAULT_SUBJECT_REMINDER: &str = "Zahlungserinnerung zur Rechnung {nummer}";
-pub const DEFAULT_TEXT_REMINDER: &str = "Guten Tag,\n\nsicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung {nummer} vom {datum} \
+pub const DEFAULT_TEXT_REMINDER: &str = "{anrede}\n\nsicher ist es Ihrer Aufmerksamkeit entgangen: Unsere Rechnung {nummer} vom {datum} \
 über {betrag} war am {faellig} fällig. Bis heute konnten wir keinen Zahlungseingang feststellen.\n\nBitte überweisen Sie den offenen Betrag \
 in den nächsten Tagen. Sollten Sie inzwischen bezahlt haben, betrachten Sie diese Nachricht bitte als gegenstandslos.\n\n\
 Die Rechnung finden Sie noch einmal im Anhang.\n\nMit freundlichen Grüßen\n{firma}";
@@ -146,6 +148,46 @@ pub fn defaults() -> serde_json::Value {
     })
 }
 
+/// Salutation without a contact person.
+pub const SALUTATION_DEFAULT: &str = "Sehr geehrte Damen und Herren,";
+
+/// The salutation `{anrede}` of a contact person (`anrede`: frau | herr |
+/// neutral | None; `du`: informal):
+/// * du: „Hallo {vorname},“ (no first name: the last name)
+/// * frau/herr with last name: „Sehr geehrte Frau {nachname},“ / „Sehr geehrter Herr {nachname},“
+/// * otherwise with a name: „Guten Tag {vorname} {nachname},“
+/// * no name: „Sehr geehrte Damen und Herren,“
+pub fn salutation(anrede: Option<&str>, vorname: Option<&str>, nachname: Option<&str>, du: bool) -> String {
+    let clean = |s: Option<&str>| s.map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty());
+    let (vor, nach) = (clean(vorname), clean(nachname));
+    if du {
+        if let Some(n) = vor.as_ref().or(nach.as_ref()) {
+            return format!("Hallo {n},");
+        }
+        return SALUTATION_DEFAULT.into();
+    }
+    let a = anrede.map(|a| a.trim().to_lowercase());
+    match (a.as_deref(), &nach) {
+        (Some("frau"), Some(n)) => format!("Sehr geehrte Frau {n},"),
+        (Some("herr"), Some(n)) => format!("Sehr geehrter Herr {n},"),
+        _ => {
+            let name = [vor, nach].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            match name.is_empty() {
+                true => SALUTATION_DEFAULT.into(),
+                false => format!("Guten Tag {name},"),
+            }
+        }
+    }
+}
+
+/// The salutation of e-mail row `row` (None: no contact data).
+pub fn salutation_of(row: Option<&super::address_emails::AdrEmail>) -> String {
+    match row {
+        Some(r) => salutation(r.anrede.as_deref(), r.vorname.as_deref(), r.nachname.as_deref(), r.du),
+        None => SALUTATION_DEFAULT.into(),
+    }
+}
+
 /// German date `15.12.2026`.
 fn de_date(d: Option<NaiveDate>) -> String {
     d.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default()
@@ -171,10 +213,11 @@ pub fn de_amount(d: Decimal, currency: &str) -> String {
     format!("{}{grouped},{frac} {cur}", if neg { "-" } else { "" })
 }
 
-/// The placeholder values of an invoice.
-pub fn values(inv: &Invoice, firma: &str) -> Vec<(&'static str, String)> {
+/// The placeholder values of an invoice (`anrede`: see [`salutation`]).
+pub fn values(inv: &Invoice, firma: &str, anrede: &str) -> Vec<(&'static str, String)> {
     let betrag = inv.summe_brutto.unwrap_or(inv.summen.brutto);
     vec![
+        ("anrede", anrede.to_string()),
         ("nummer", inv.nummer.clone().unwrap_or_default()),
         ("art", if inv.art == "Storno" { "Stornorechnung".into() } else { "Rechnung".into() }),
         ("datum", de_date(inv.datum)),
@@ -208,6 +251,13 @@ pub fn render(template: &str, values: &[(&str, String)]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Fills the subject: like [`render`], but `{anrede}` belongs to the text
+/// only and stays as written (the subject is a header).
+pub fn render_subject(template: &str, values: &[(&str, String)]) -> String {
+    let v: Vec<(&str, String)> = values.iter().filter(|(k, _)| *k != "anrede").cloned().collect();
+    render(template, &v)
 }
 
 // ---------------------------------------------------------------------------
@@ -360,15 +410,13 @@ pub struct Prepared {
     pub erinnerung_moeglich: bool,
 }
 
-/// Recipients of `kind` to address `adr` (see `address_emails::resolve`):
-/// the addresses joined with `, ` and where they came from.
-pub async fn recipient(db: &Db, adr: Option<i64>, kind: Kind) -> Result<(String, String)> {
+/// Recipients of `kind` to address `adr` (see `address_emails::resolve_rows`).
+pub async fn recipients(db: &Db, adr: Option<i64>, kind: Kind) -> Result<super::address_emails::Resolved> {
     let order = match kind {
         Kind::Rechnung => super::address_emails::FOR_INVOICE,
         Kind::Erinnerung => super::address_emails::FOR_REMINDER,
     };
-    let (v, src) = super::address_emails::resolve(db, adr, order).await?;
-    Ok((v.join(", "), src))
+    super::address_emails::resolve_rows(db, adr, order).await
 }
 
 /// Company name, e-mail and templates of the version valid today.
@@ -388,8 +436,9 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         return Err(invalid(why));
     }
     let (firma, bcc, tpl) = company_now(db).await?;
-    let (an, an_quelle) = recipient(db, inv.adr_id, kind).await?;
-    let vals = values(&inv, &firma);
+    let r = recipients(db, inv.adr_id, kind).await?;
+    let vals = values(&inv, &firma, &salutation_of(r.rows.first()));
+    let (an, an_quelle) = (r.emails.join(", "), r.source);
     let (s, t) = tpl.pick(kind, inv.art == "Storno");
     let versand = log(db, id).await?;
     Ok(Prepared {
@@ -399,7 +448,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         an,
         an_quelle,
         bcc,
-        betreff: render(&s, &vals),
+        betreff: render_subject(&s, &vals),
         text: render(&t, &vals),
         anhang: format!("{}.pdf", inv.nummer.clone().unwrap_or_default()),
         mail: status,
@@ -414,7 +463,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
 pub struct SendRequest {
     #[serde(default)]
     pub art: Kind,
-    /// recipient(s), `,` or `;` separated; empty: the address's (see [`recipient`])
+    /// recipient(s), `,` or `;` separated; empty: the address's (see [`recipients`])
     #[serde(default)]
     pub an: Option<String>,
     /// blind copy to the company's own e-mail (default true)
@@ -530,15 +579,21 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             )));
         }
     }
-    // recipients
-    let an_text = match req.an.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    // recipients; {anrede} from the contact of the first one
+    let resolved = recipients(db, inv.adr_id, kind).await?;
+    let given = req.an.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let an_text = match given {
         Some(a) => a.to_string(),
-        None => recipient(db, inv.adr_id, kind).await?.0,
+        None => resolved.emails.join(", "),
     };
     let to = mail::mailboxes(&an_text).map_err(|e| invalid(format!("Empfänger: {e}")))?;
     if to.is_empty() {
         return Err(invalid("Kein Empfänger: E-Mail-Adresse eintragen (bei der Adresse unter E-Mail-Adressen oder im Dialog)"));
     }
+    let anrede = match given {
+        None => salutation_of(resolved.rows.first()),
+        Some(_) => salutation_of(resolved.contact(&to[0].email.to_string())),
+    };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, tpl) = company_now(db).await?;
     let bcc = match req.bcc.unwrap_or(true) {
@@ -549,11 +604,11 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         }
     };
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
-    let vals = values(&inv, &firma);
+    let vals = values(&inv, &firma, &anrede);
     let (st, tt) = tpl.pick(kind, inv.art == "Storno");
     // not given: from the template; given but empty: refused
     let betreff = match req.betreff.as_deref().map(str::trim) {
-        None => render(&st, &vals),
+        None => render_subject(&st, &vals),
         Some("") => return Err(invalid("Betreff ist leer")),
         Some(b) => b.to_string(),
     };

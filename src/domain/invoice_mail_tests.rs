@@ -100,6 +100,40 @@ fn templates_and_placeholders() {
     }
 }
 
+#[test]
+fn salutation_cases() {
+    let s = |a: Option<&str>, v: Option<&str>, n: Option<&str>, du: bool| salutation(a, v, n, du);
+    // formal with salutation and last name
+    assert_eq!(s(Some("frau"), Some("Erika"), Some("Mustermann"), false), "Sehr geehrte Frau Mustermann,");
+    assert_eq!(s(Some("herr"), None, Some("Muster"), false), "Sehr geehrter Herr Muster,");
+    assert_eq!(s(Some("Herr"), None, Some(" von  Muster "), false), "Sehr geehrter Herr von Muster,");
+    // neutral or no salutation, but a name
+    assert_eq!(s(Some("neutral"), Some("Kim"), Some("Muster"), false), "Guten Tag Kim Muster,");
+    assert_eq!(s(None, Some("Kim"), Some("Muster"), false), "Guten Tag Kim Muster,");
+    assert_eq!(s(None, None, Some("Muster"), false), "Guten Tag Muster,");
+    assert_eq!(s(None, Some(" Kim "), None, false), "Guten Tag Kim,");
+    // frau/herr without last name: no "Frau Kim"
+    assert_eq!(s(Some("frau"), Some("Erika"), None, false), "Guten Tag Erika,");
+    assert_eq!(s(Some("herr"), None, None, false), SALUTATION_DEFAULT);
+    // informal
+    assert_eq!(s(Some("frau"), Some("Erika"), Some("Mustermann"), true), "Hallo Erika,");
+    assert_eq!(s(None, None, Some("Mustermann"), true), "Hallo Mustermann,");
+    assert_eq!(s(None, Some("  "), None, true), SALUTATION_DEFAULT);
+    // no contact data
+    assert_eq!(s(None, None, None, false), "Sehr geehrte Damen und Herren,");
+    assert_eq!(s(Some("neutral"), Some(""), Some(" "), false), SALUTATION_DEFAULT);
+    assert_eq!(salutation_of(None), SALUTATION_DEFAULT);
+    // never a line break, even if one slipped into the database
+    assert!(!s(Some("frau"), None, Some("Muster\r\nBcc: x@example.com"), false).contains(['\r', '\n']));
+    // the defaults start with the salutation; the subject never gets it
+    for t in [DEFAULT_TEXT_INVOICE, DEFAULT_TEXT_STORNO, DEFAULT_TEXT_REMINDER] {
+        assert!(t.starts_with("{anrede}\n\n"), "{t}");
+    }
+    let vals = vec![("anrede", "Hallo Kim,".to_string()), ("nummer", "RE-1".to_string())];
+    assert_eq!(render_subject("{anrede} {nummer}", &vals), "{anrede} RE-1");
+    assert_eq!(render("{anrede}\n{nummer}", &vals), "Hallo Kim,\nRE-1");
+}
+
 #[tokio::test]
 async fn send_invoice_end_to_end() {
     let (_dir, db, store) = setup().await;
@@ -119,6 +153,34 @@ async fn send_invoice_end_to_end() {
     crate::domain::address_emails::replace(&db, &actor(), 1, &[row("rechnung", "buchhaltung@example.com"), row("mahnung", "mahnung@example.com")]).await.unwrap();
     let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("buchhaltung@example.com", "rechnung"));
+    assert!(p.text.starts_with("Sehr geehrte Damen und Herren,\n\n"), "{}", p.text);
+    // the contact person of the first recipient gives {anrede}
+    let contact = |z: &str, e: &str, an: Option<&str>, v: Option<&str>, n: Option<&str>, du: bool| crate::domain::address_emails::AdrEmailInput {
+        zweck: Some(z.into()),
+        email: e.into(),
+        anrede: an.map(Into::into),
+        vorname: v.map(Into::into),
+        nachname: n.map(Into::into),
+        du,
+        ..Default::default()
+    };
+    crate::domain::address_emails::replace(
+        &db,
+        &actor(),
+        1,
+        &[
+            contact("rechnung", "buchhaltung@example.com", Some("frau"), Some("Erika"), Some("Beispiel"), false),
+            contact("rechnung", "chef@example.com", Some("herr"), None, Some("Chef"), false),
+            contact("mahnung", "mahnung@example.com", None, Some("Kim"), None, true),
+        ],
+    )
+    .await
+    .unwrap();
+    let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
+    assert_eq!(p.an, "buchhaltung@example.com, chef@example.com");
+    assert!(p.text.starts_with("Sehr geehrte Frau Beispiel,\n\nanbei"), "{}", p.text);
+    assert!(!p.betreff.contains("Frau"), "{}", p.betreff);
+    crate::domain::address_emails::replace(&db, &actor(), 1, &[row("rechnung", "buchhaltung@example.com"), row("mahnung", "mahnung@example.com")]).await.unwrap();
 
     // company templates (v25 columns)
     db.execute_raw("UPDATE elager_firma SET Mail_Betreff_Rechnung = 'Ihre {art} {nummer} ({kundennummer})'").await.unwrap();
@@ -225,7 +287,42 @@ async fn refusals() {
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("erika@example.com", "adresse"));
     assert_eq!(p.betreff, format!("Zahlungserinnerung zur Rechnung {nr}"));
     assert!(p.text.contains(&past.format("%d.%m.%Y").to_string()), "{}", p.text);
-    send(&db, &store, Ok(cfg.clone()), &actor(), od, &req(Kind::Erinnerung)).await.unwrap();
+    // adr.EMail: no contact person
+    assert!(p.text.starts_with("Sehr geehrte Damen und Herren,\n\n"), "{}", p.text);
+    // reminders: the mahnung row's contact, informal
+    let contact = |z: &str, e: &str, an: Option<&str>, v: Option<&str>, n: Option<&str>, du: bool| crate::domain::address_emails::AdrEmailInput {
+        zweck: Some(z.into()),
+        email: e.into(),
+        anrede: an.map(Into::into),
+        vorname: v.map(Into::into),
+        nachname: n.map(Into::into),
+        du,
+        ..Default::default()
+    };
+    crate::domain::address_emails::replace(
+        &db,
+        &actor(),
+        1,
+        &[contact("mahnung", "mahnung@example.com", None, Some("Kim"), Some("Muster"), true), contact("rechnung", "chef@example.com", Some("herr"), None, Some("Chef"), false)],
+    )
+    .await
+    .unwrap();
+    let p = prepare(&db, st.clone(), od, Kind::Erinnerung).await.unwrap();
+    assert_eq!(p.an, "mahnung@example.com");
+    assert!(p.text.starts_with("Hallo Kim,\n\n"), "{}", p.text);
+    // sent without text: from the template, {anrede} of the (edited) first recipient
+    let n0 = stub.messages().await.len();
+    send(&db, &store, Ok(cfg.clone()), &actor(), od, &SendRequest { an: Some("CHEF@example.com, mahnung@example.com".into()), ..req(Kind::Erinnerung) }).await.unwrap();
+    send(&db, &store, Ok(cfg.clone()), &actor(), od, &SendRequest { an: Some("fremd@example.com".into()), erneut: true, ..req(Kind::Erinnerung) }).await.unwrap();
+    send(&db, &store, Ok(cfg.clone()), &actor(), od, &SendRequest { erneut: true, ..req(Kind::Erinnerung) }).await.unwrap();
+    let msgs = stub.messages().await;
+    assert_eq!(msgs.len(), n0 + 3);
+    assert!(msgs[n0].1.contains("Sehr geehrter Herr Chef,"), "{}", msgs[n0].1);
+    assert!(msgs[n0 + 1].1.contains("Sehr geehrte Damen und Herren,"), "{}", msgs[n0 + 1].1);
+    assert!(msgs[n0 + 2].1.contains("Hallo Kim,"), "{}", msgs[n0 + 2].1);
+    crate::domain::address_emails::replace(&db, &actor(), 1, &[]).await.unwrap();
+    assert_eq!(log_rows(&db, od).await[0].art, "Erinnerung");
+    send(&db, &store, Ok(cfg.clone()), &actor(), od, &SendRequest { erneut: true, ..req(Kind::Erinnerung) }).await.unwrap();
     assert_eq!(log_rows(&db, od).await[0].art, "Erinnerung");
     // the invoice itself was not sent yet: no erneut needed for it
     send(&db, &store, Ok(cfg.clone()), &actor(), od, &req(Kind::Rechnung)).await.unwrap();

@@ -4,6 +4,14 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-15 – Verkauf: persönliche Anrede in Rechnungs- und Erinnerungs-Mails (`feat/mail-anrede`)
+
+- **Ansprechpartner je E-Mail-Adresse:** `elager_adr_email` bekommt `Anrede` (frau/herr/neutral, leer = keine), `Vorname`, `Nachname` und `Du` (0/1). Im Adress-Dialog unter jeder E-Mail-Adresse: Anrede (–, Frau, Herr, neutral), Vorname, Nachname, Haken „Du“ (alle fünf Sprachen). Namen höchstens 50 Zeichen, ohne Zeilenumbrüche und Steuerzeichen (Prüfung beim Speichern, auch über MCP). EleLas `adr` bleibt unverändert.
+- **Platzhalter `{anrede}`** in den E-Mail-Vorlagen, gebildet aus dem ersten Empfänger (Reihenfolge wie bisher: Rechnung → rechnung, allgemein, E-Mail der Adresse; Erinnerung → mahnung, rechnung, allgemein, E-Mail der Adresse): „Sehr geehrte Frau Muster,“ / „Sehr geehrter Herr Muster,“; neutral oder ohne Anrede mit Name „Guten Tag Kim Muster,“; per Du „Hallo Kim,“ (ohne Vorname mit Nachname); ohne Ansprechpartner oder bei der E-Mail der Adresse „Sehr geehrte Damen und Herren,“. Nur im Text, nie im Betreff. Der Sendedialog zeigt den Text schon mit Anrede; wer dort die Empfänger ändert, passt sie selbst an. Ohne Text (MCP) nimmt ElageR die Anrede des ersten angegebenen Empfängers, sofern er bei der Adresse eingetragen ist.
+- **Standardtexte** für Rechnung, Stornorechnung und Zahlungserinnerung beginnen mit `{anrede}` statt „Guten Tag,“. Gespeicherte eigene Vorlagen bleiben unverändert. Platzhalterliste in Einstellungen → Betrieb und im Handbuch (Rechnungen, Firmendaten) ergänzt.
+- **API/MCP:** `GET/PUT /api/addresses/{id}/emails` und `list_addresses`/`create_address`/`update_address` (`emails`) mit `anrede`, `vorname`, `nachname`, `du` (true/false oder 1/0).
+- **ElageR-Erweiterung v26:** die vier Spalten per `ALTER TABLE` (idempotent) auf SQLite, PostgreSQL und MariaDB; vor dem Upgrade lesen und schreiben ElageR die Liste ohne Ansprechpartner.
+
 ### 2026-12-15 – Verkauf: Rechnung per E-Mail versenden (`feat/rechnung-versand`)
 
 - **Per E-Mail senden:** Ausgestellte Rechnungen und Stornorechnungen gehen direkt vom Server per SMTP an den Kunden, immer mit dem gespeicherten PDF/A-3 als `<Nummer>.pdf` (E-Rechnung eingebettet, SHA-256 vor dem Senden geprüft). Entwürfe nie, stornierte Rechnungen nicht mehr. Dialog mit An (änderbar, mehrere Empfänger), „BCC an mich“ (E-Mail des Betriebs, nur im Umschlag), Betreff, Text, Anhangname und Pflicht-Haken „Empfänger und Text geprüft“; doppeltes Absenden gesperrt. Wurde dieselbe Art schon versendet, braucht erneutes Senden einen eigenen Pflicht-Haken „Ja, erneut senden“ (`erneut: true`). Leerer Betreff oder Text wird abgelehnt, Text höchstens 20 000 Zeichen.

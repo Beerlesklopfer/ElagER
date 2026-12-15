@@ -100,7 +100,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_package_families", description: "Package families as a tree with package counts. A family is the package's type field as a path separated by '/' (EleLa convention, e.g. 'IC/DIP' = family DIP under IC); set it with create_package/update_package type.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "set_package_family", description: "Put several packages into a family at once (path like 'Bedrahtet/DIP', created if new; '' = without family), e.g. all DIP packages under Bedrahtet/DIP. Returns the number of changed packages.", schema: || obj(json!({"package_ids": {"type": "array", "items": {"type": "integer"}}, "family": {"type": "string"}}), &["package_ids", "family"]), read_only: false, destructive: false },
         Tool { name: "rename_package_family", description: "Rename or move a package family: every package in it (and its sub-families) gets the new path instead, e.g. from 'DIP' to 'IC/DIP' moves DIP under IC; to '' removes the family from these packages (its sub-families move up one level). Sub-families landing on existing families are merged with them; merging or removing cannot be undone. Returns the number of changed packages.", schema: || obj(json!({"from": {"type": "string"}, "to": {"type": "string"}}), &["from", "to"]), read_only: false, destructive: true },
-        Tool { name: "list_addresses", description: "Suppliers, manufacturers, customers (without stored passwords). emails: ElageR's e-mail addresses of the address per purpose (zweck: rechnung, mahnung, bestellung, angebot, lieferschein, allgemein; several per purpose possible).", schema: || obj(json!({"query": {"type": "string"}, "role": {"type": "string", "enum": ["lieferant", "hersteller", "kunde"]}}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_addresses", description: "Suppliers, manufacturers, customers (without stored passwords). emails: ElageR's e-mail addresses of the address per purpose (zweck: rechnung, mahnung, bestellung, angebot, lieferschein, allgemein; several per purpose possible), each with its contact person (anrede frau/herr/neutral, vorname, nachname, du) for the salutation {anrede} of invoice and reminder e-mails.", schema: || obj(json!({"query": {"type": "string"}, "role": {"type": "string", "enum": ["lieferant", "hersteller", "kunde"]}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_address", description: "Create an address (supplier, manufacturer and/or customer; set the role flags). Name (Bezeichnung) is required and must be unique. Logins and bank details cannot be set here.", schema: || obj(adr_props(false), &["name"]), read_only: false, destructive: false },
         Tool { name: "update_address", description: "Change fields of an address by id; only the given fields change (null or an empty string clears a field; role flags also accept 1/0). emails REPLACES the address's e-mail addresses per purpose (full list; [] removes all): invoices go to zweck rechnung, else allgemein, else the address's email; reminders to mahnung, else rechnung, else allgemein. Logins and bank details are never changed.", schema: || obj(adr_props(true), &["address_id"]), read_only: false, destructive: false },
         Tool { name: "codes", description: "Meaning of numeric status codes (variant status, order status, condition, RoHS, kind).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
@@ -243,7 +243,11 @@ fn adr_props(update: bool) -> J {
         "emails".into(),
         json!({"type": "array", "description": "e-mail addresses per purpose; replaces all of the address", "items": {"type": "object", "properties": {
             "zweck": {"type": "string", "enum": domain::address_emails::PURPOSES.iter().map(|x| x.0).collect::<Vec<_>>()},
-            "email": {"type": "string"}, "bemerkung": {"type": "string"}, "sortierung": {"type": "integer"}}, "required": ["zweck", "email"]}}),
+            "email": {"type": "string"}, "bemerkung": {"type": "string"}, "sortierung": {"type": "integer"},
+            "anrede": {"type": ["string", "null"], "description": "salutation of the contact person: frau, herr or neutral (null or empty: none)"},
+            "vorname": {"type": ["string", "null"], "description": "first name of the contact person"},
+            "nachname": {"type": ["string", "null"], "description": "last name of the contact person"},
+            "du": {"type": "boolean", "description": "informal address (Hallo <Vorname>)"}}, "required": ["zweck", "email"]}}),
     );
     J::Object(p)
 }
@@ -258,6 +262,7 @@ fn adr_emails_arg(a: &J) -> Result<Option<Vec<domain::address_emails::AdrEmailIn
             for e in &list {
                 domain::address_emails::check_email(&e.email)?;
                 domain::address_emails::purpose(e.zweck.as_deref())?;
+                domain::address_emails::check_contact(e)?;
             }
             Ok(Some(list))
         }
