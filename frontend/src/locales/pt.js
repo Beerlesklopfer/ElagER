@@ -1761,4 +1761,7 @@ export default {
   'company.intro_credit': "Introdução de anulações e notas de crédito",
   'company.intro_default': "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
   'company.intro_hint': "Vazio: aplica-se o texto predefinido mostrado a cinzento.",
+  'company.exists_title': "A versão existe",
+  'company.exists_text': "Já existe uma versão válida desde {date}. Substituí-la por estes dados?",
+  'company.exists_locked': "A versão válida desde {date} consta de faturas emitidas e permanece inalterada: escolha outra data.",
 };

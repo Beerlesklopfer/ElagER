@@ -1987,6 +1987,9 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
 #[derive(Deserialize)]
 struct ValidateQ {
     vat_id: Option<String>,
+    /// addresses: a VAT id outside the EU only warns
+    #[serde(default)]
+    foreign: bool,
     iban: Option<String>,
     bic: Option<String>,
 }
@@ -2002,7 +2005,7 @@ async fn validate_numbers(Query(q): Query<ValidateQ>) -> R<J> {
     let plain = |r: anyhow::Result<String>| res(r.map(|wert| v::Checked { wert, warnung: None }));
     let mut out = serde_json::Map::new();
     if let Some(s) = q.vat_id.as_deref().filter(|s| !s.trim().is_empty()) {
-        out.insert("vat_id".into(), res(v::vat_id(s)));
+        out.insert("vat_id".into(), res(if q.foreign { v::vat_id_foreign_ok(s) } else { v::vat_id(s) }));
     }
     if let Some(s) = q.iban.as_deref().filter(|s| !s.trim().is_empty()) {
         out.insert("iban".into(), plain(v::iban(s)));

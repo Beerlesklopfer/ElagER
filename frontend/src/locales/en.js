@@ -1807,4 +1807,7 @@ export default {
   'company.intro_credit': "Introduction of cancellations and credit notes",
   'company.intro_default': "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
   'company.intro_hint': "Empty: the default text shown greyed out is used.",
+  'company.exists_title': "Version exists",
+  'company.exists_text': "There already is a version valid from {date}. Overwrite it with these data?",
+  'company.exists_locked': "The version valid from {date} is on issued invoices and stays unchanged: choose another date.",
 };

@@ -494,7 +494,7 @@ pub fn apply(c: &mut Company, input: &J) -> Result<()> {
     for (k, v) in obj {
         let key = k.to_lowercase();
         match key.as_str() {
-            "id" => {}
+            "id" | "neu" => {}
             "gueltig_ab" => {
                 c.gueltig_ab = match v {
                     J::String(s) if !s.trim().is_empty() => {
@@ -599,6 +599,8 @@ fn is_unique_violation(e: &anyhow::Error) -> bool {
 ///   omitted fields copied from the version valid on that date (logo too).
 /// * neither: the version valid today is changed in place; without one a new
 ///   version starts today.
+/// * `neu: true` (with `gueltig_ab`, without `id`): only a new version; a
+///   version already starting that day is a conflict, never edited silently.
 pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
     ensure(db).await?;
     if !input.is_object() {
@@ -615,7 +617,25 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
         Some(J::String(_)) | Some(J::Null) if id.is_some() => return Err(invalid("Gültig ab darf nicht leer sein")),
         _ => None,
     };
+    // "neu": a new version must start on gueltig_ab, never edit one in place
+    let neu_only = match input.get("neu") {
+        None | Some(J::Null) => false,
+        Some(J::Bool(b)) => *b,
+        Some(_) => return Err(invalid("neu: true oder false erwartet")),
+    };
+    if neu_only && (id.is_some() || date.is_none()) {
+        return Err(invalid("neu: nur mit „Gültig ab“ und ohne id"));
+    }
     let mut tx = db.begin(&actor.user).await?;
+    if neu_only {
+        let d = date.unwrap_or_else(today);
+        if let Some(other) = tx.scalar(&format!("SELECT ID FROM {TABLE} WHERE Gueltig_Ab = ?"), &[Value::Date(d)]).await?.as_i64() {
+            return Err(conflict(format!(
+                "Es gibt schon eine Version gültig ab {} (#{other}); diese bearbeiten oder ein anderes Datum wählen",
+                d.format("%d.%m.%Y")
+            )));
+        }
+    }
     // the version to change in place, if any
     let target = match (id, date) {
         (Some(id), _) => Some(id),
@@ -666,7 +686,9 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
     }
     let mut d = d;
     if c.id.is_none() {
-        // a new version carries the period lock chosen once (trigger: same value)
+        // a new version carries the period lock chosen once (trigger: same
+        // value); under the lock of all versions, see set_period_lock
+        lock_versions(&mut tx).await?;
         if let Some(pl) = period_lock_tx(&mut tx).await? {
             d.insert("festschreibung_art".into(), Value::Text(pl.art));
             d.insert("festschreibung_frist_tage".into(), pl.frist_tage.map(Value::Int).unwrap_or(Value::Null));
@@ -833,10 +855,20 @@ pub fn check_period_lock(art: &str, frist_tage: Option<i64>) -> Result<PeriodLoc
     }
 }
 
+/// All versions locked for update (one statement, ordered by ID): choosing
+/// the period lock and starting a new version wait for each other.
+async fn lock_versions(tx: &mut Tx) -> Result<Vec<i64>> {
+    let lock = tx.for_update();
+    Ok(tx.query(&format!("SELECT ID FROM {TABLE} ORDER BY ID{lock}"), &[]).await?.iter().filter_map(|r| r.int("id")).collect())
+}
+
+/// The chosen period lock inside a transaction (a locking read: MySQL's
+/// snapshot of earlier plain reads would not see a choice committed since).
 async fn period_lock_tx(tx: &mut Tx) -> Result<Option<PeriodLock>> {
+    let lock = tx.for_update();
     let r = tx
         .query_one(
-            &format!("SELECT Festschreibung_Art AS art, Festschreibung_Frist_Tage AS frist FROM {TABLE} WHERE Festschreibung_Art IS NOT NULL ORDER BY ID LIMIT 1"),
+            &format!("SELECT Festschreibung_Art AS art, Festschreibung_Frist_Tage AS frist FROM {TABLE} WHERE Festschreibung_Art IS NOT NULL ORDER BY ID LIMIT 1{lock}"),
             &[],
         )
         .await?;
@@ -861,13 +893,10 @@ pub async fn set_period_lock(db: &Db, actor: &Actor, art: &str, frist_tage: Opti
     ensure(db).await?;
     let pl = check_period_lock(art, frist_tage)?;
     let mut tx = db.begin(&actor.user).await?;
-    // all versions under lock: a concurrent choice waits and then sees this one
-    let ids: Vec<i64> = tx.query(&format!("SELECT ID FROM {TABLE} ORDER BY ID"), &[]).await?.iter().filter_map(|r| r.int("id")).collect();
+    // all versions under lock: a concurrent choice or new version waits
+    let ids = lock_versions(&mut tx).await?;
     if ids.is_empty() {
         return Err(invalid("Erst die Firmendaten speichern, dann die Festschreibung wählen"));
-    }
-    for id in &ids {
-        crud::lock_row(&mut tx, TABLE, *id).await?;
     }
     if let Some(old) = period_lock_tx(&mut tx).await? {
         return Err(conflict(format!(
@@ -880,6 +909,13 @@ pub async fn set_period_lock(db: &Db, actor: &Actor, art: &str, frist_tage: Opti
     d.insert("festschreibung_art".into(), Value::Text(pl.art.clone()));
     d.insert("festschreibung_frist_tage".into(), pl.frist_tage.map(Value::Int).unwrap_or(Value::Null));
     for id in ids {
+        crud::update(&mut tx, TABLE, id, &d).await?;
+    }
+    // a version committed while this one waited for the lock (locking read: sees it)
+    let lock = tx.for_update();
+    let late: Vec<i64> =
+        tx.query(&format!("SELECT ID FROM {TABLE} WHERE Festschreibung_Art IS NULL{lock}"), &[]).await?.iter().filter_map(|r| r.int("id")).collect();
+    for id in late {
         crud::update(&mut tx, TABLE, id, &d).await?;
     }
     tx.commit().await?;
@@ -1113,6 +1149,11 @@ pub async fn save_bank_account(db: &Db, actor: &Actor, adr: Option<i64>, input: 
         Some(v) => Some(v.as_i64().ok_or_else(|| invalid("id: ganze Zahl erwartet"))?),
     };
     let mut tx = db.begin(&actor.user).await?;
+    if adr.is_none() {
+        // the own accounts under lock: two concurrent saves of a default wait for each other
+        let lock = tx.for_update();
+        tx.query(&format!("SELECT ID FROM {BANK} WHERE Adr_ID IS NULL{lock}"), &[]).await?;
+    }
     let mut a = match id {
         Some(id) => {
             crud::lock_row(&mut tx, BANK, id).await?.ok_or_else(|| not_found(format!("Bankkonto #{id} nicht gefunden")))?;
@@ -1159,16 +1200,10 @@ pub async fn save_bank_account(db: &Db, actor: &Actor, adr: Option<i64>, input: 
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, BANK, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));
     }
-    let id = match id {
-        Some(id) => {
-            crud::update(&mut tx, BANK, id, &d).await?;
-            id
-        }
-        None => crud::insert(&mut tx, BANK, &d).await?,
-    };
+    // one default per owner (trigger and index): clear the old one first
     if a.standard {
         let others: Vec<i64> = tx
-            .query(&format!("SELECT ID FROM {BANK} WHERE Adr_ID IS NULL AND Standard = 1 AND ID <> ?"), &[Value::Int(id)])
+            .query(&format!("SELECT ID FROM {BANK} WHERE Adr_ID IS NULL AND Standard = 1 AND ID <> ?"), &[Value::Int(id.unwrap_or(0))])
             .await?
             .iter()
             .filter_map(|r| r.int("id"))
@@ -1177,6 +1212,13 @@ pub async fn save_bank_account(db: &Db, actor: &Actor, adr: Option<i64>, input: 
             crud::update(&mut tx, BANK, o, &crate::data! {"standard" => 0i64}).await?;
         }
     }
+    let id = match id {
+        Some(id) => {
+            crud::update(&mut tx, BANK, id, &d).await?;
+            id
+        }
+        None => crud::insert(&mut tx, BANK, &d).await?,
+    };
     let r = tx.query_one(&format!("SELECT {BANK_COLS} FROM {BANK} WHERE ID = ?"), &[Value::Int(id)]).await?.ok_or_else(|| not_found("Bankkonto verschwunden"))?;
     tx.commit().await?;
     Ok(bank_of(&r))
@@ -1242,8 +1284,13 @@ fn csv_fields(line: &str, sep: char) -> Vec<String> {
 /// header has no `;`; fields may be quoted; empty lines and lines starting
 /// with `#` are skipped). The header names the columns `Kontenrahmen`,
 /// `Buchungsfall`, `Konto`, `Bezeichnung` (any order, case ignored; `Konto`
-/// may be empty). Every value is checked; Err names the line.
+/// may be empty). Every value is checked; Err names the line. One record per
+/// line: a quoted field cannot span lines. A replacement character (U+FFFD,
+/// a file not saved as UTF-8 and decoded lossily) is refused.
 pub fn parse_accounts_csv(text: &str) -> Result<Vec<AccountRow>> {
+    if let Some(n) = text.lines().position(|l| l.contains('\u{fffd}')) {
+        return Err(invalid(format!("CSV Zeile {}: Zeichen „\u{fffd}“ – die Datei ist kein UTF-8; bitte als UTF-8 speichern", n + 1)));
+    }
     let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
     let (_, head) = lines.next().ok_or_else(|| invalid("CSV ist leer"))?;
     let sep = if head.contains(';') { ';' } else { ',' };

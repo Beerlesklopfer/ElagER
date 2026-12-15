@@ -1807,4 +1807,7 @@ export default {
   'company.intro_credit': "Einleitung bei Storno und Gutschrift",
   'company.intro_default': "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
   'company.intro_hint': "Leer: Es gilt der grau angezeigte Standardtext.",
+  'company.exists_title': "Version vorhanden",
+  'company.exists_text': "Es gibt schon eine Version gültig ab {date}. Mit diesen Angaben überschreiben?",
+  'company.exists_locked': "Die Version gültig ab {date} steht auf ausgestellten Rechnungen und bleibt unverändert: anderes Datum wählen.",
 };

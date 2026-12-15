@@ -214,6 +214,8 @@ fn csv_parsing() {
     let e = parse_accounts_csv("Kontenrahmen;Buchungsfall;Konto\nX;a;12\n").unwrap_err().to_string();
     assert!(e.contains("Zeile 2"), "{e}");
     assert!(parse_accounts_csv("Kontenrahmen;Buchungsfall;Konto\nX;a;1234\nX;a;5678").is_err(), "twice");
+    let e = parse_accounts_csv("Kontenrahmen;Buchungsfall;Konto;Bezeichnung\nIKR;bank;2800;Kreditinstitut M\u{fffd}nchen\n").unwrap_err().to_string();
+    assert!(e.contains("Zeile 2") && e.contains("UTF-8"), "{e}");
 }
 
 #[test]
@@ -297,6 +299,9 @@ async fn bank(db: &Db, adr: i64) {
     save_bank_account(db, &a, None, &json!({"id": k3.id, "standard": true, "gueltig_ab": null})).await.unwrap();
     assert_eq!(ids(invoice_bank_accounts(db, heute).await.unwrap()), vec![k3.id.unwrap(), k1.id.unwrap()]);
     assert_eq!(bank_accounts(db, None, true).await.unwrap().iter().filter(|b| b.standard).count(), 1);
+    // a second default is refused by the database too
+    let e = db.execute_raw(&format!("UPDATE elager_bankkonto SET Standard = 1 WHERE ID = {}", k1.id.unwrap())).await.unwrap_err();
+    assert!(format!("{e:#}").contains("Standardkonto"), "{e:#}");
     assert!(save_bank_account(db, &a, None, &json!({"id": k3.id, "aktiv": false})).await.is_err(), "the default stays active");
     save_bank_account(db, &a, None, &json!({"id": k1.id, "aktiv": false})).await.unwrap();
     assert_eq!(ids(invoice_bank_accounts(db, heute).await.unwrap()), vec![k3.id.unwrap()]);
@@ -463,6 +468,12 @@ async fn adr_migration(db: &Db) {
     // adr stays as it was
     let iban = db.scalar("SELECT IBAN FROM adr WHERE ID = 901", &[]).await.unwrap();
     assert_eq!(iban.as_str(), Some("de02 1203 0000 0000 2020 51"));
+    // deleting an address deletes its bank accounts (trigger on adr)
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (903, 'Weg damit')").await.unwrap();
+    save_bank_account(db, &Actor::new("tester"), Some(903), &json!({"iban": "DE02100100100006820101"})).await.unwrap();
+    db.execute_raw("DELETE FROM adr WHERE ID = 903").await.unwrap();
+    assert!(bank_accounts(db, Some(903), true).await.unwrap().is_empty());
+    assert_eq!(bank_accounts(db, Some(901), true).await.unwrap().len(), 1, "others stay");
     db.execute_raw("DELETE FROM elager_bankkonto").await.unwrap();
 }
 
@@ -481,7 +492,17 @@ async fn fresh(url: String) -> Db {
     db.execute_raw(&format!("DELETE FROM elager_meta WHERE name = '{}' OR name LIKE '{}%' OR name LIKE 'bankkonto%'", ddl_sales::VAT_SEEDED, ddl_sales::ACCOUNTS_SEEDED)).await.unwrap();
     // the columns of EleLa's adr the bank migration reads
     db.execute_raw("DROP TABLE IF EXISTS adr").await.unwrap();
-    db.execute_raw("CREATE TABLE adr (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100), Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))").await.unwrap();
+    // MariaDB/MySQL: adr in another collation than the ElageR tables (an
+    // EleLa database often has utf8mb4_general_ci, a new one uca1400)
+    let collate = match db.backend {
+        Backend::MySql => {
+            let dbc = db.scalar("SELECT @@collation_database", &[]).await.unwrap();
+            let other = if dbc.as_str() == Some("utf8mb4_general_ci") { "utf8mb4_unicode_ci" } else { "utf8mb4_general_ci" };
+            format!(" DEFAULT CHARSET=utf8mb4 COLLATE={other}")
+        }
+        _ => String::new(),
+    };
+    db.execute_raw(&format!("CREATE TABLE adr (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100), Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40)){collate}")).await.unwrap();
     db.execute_raw("INSERT INTO adr (ID, Bezeichnung, Bank, SWIFT, IBAN) VALUES (901, 'Kunde', 'Sparkasse', 'BYLADEM1001', 'de02 1203 0000 0000 2020 51')").await.unwrap();
     let probe = match db.backend {
         Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
@@ -500,6 +521,14 @@ async fn period_lock_once(db: &Db) {
     assert!(set_period_lock(db, &a, "automatisch", None).await.is_err());
     assert!(set_period_lock(db, &a, "manuell", Some(10)).await.is_err());
     assert!(set_period_lock(db, &a, "irgendwann", None).await.is_err());
+    // the trigger: "automatisch" needs a period, "manuell" none
+    for sql in [
+        "UPDATE elager_firma SET Festschreibung_Art = 'automatisch'",
+        "UPDATE elager_firma SET Festschreibung_Art = 'manuell', Festschreibung_Frist_Tage = 5",
+        "UPDATE elager_firma SET Festschreibung_Frist_Tage = 5",
+    ] {
+        assert!(db.execute_raw(sql).await.is_err(), "trigger: {sql}");
+    }
     // editing a version before the choice leaves it open
     assert!(period_lock(db).await.unwrap().is_none());
     let pl = set_period_lock(db, &a, "Automatisch", Some(30)).await.unwrap();
@@ -519,10 +548,14 @@ async fn period_lock_once(db: &Db) {
     assert_eq!(period_lock(db).await.unwrap(), Some(pl.clone()));
     // other fields stay editable; the key cannot go in through save
     assert!(save(db, &a, &json!({"gueltig_ab": "2097-01-01", "festschreibung_art": "manuell"})).await.is_err());
-    let s = save(db, &a, &json!({"gueltig_ab": "2097-01-01", "zusatz": "ab 2097", "einleitung": "Für Ihren Auftrag berechnen wir:", "einleitung_gutschrift": null})).await.unwrap();
+    let s = save(db, &a, &json!({"gueltig_ab": "2097-01-01", "neu": true, "zusatz": "ab 2097", "einleitung": "Für Ihren Auftrag berechnen wir:", "einleitung_gutschrift": null})).await.unwrap();
     assert!(s.neu);
     assert_eq!(s.firma.company.invoice_intro(), "Für Ihren Auftrag berechnen wir:");
     assert_eq!(s.firma.company.einleitung_gutschrift, None);
+    // "neu" never edits an existing version of that day
+    let e = save(db, &a, &json!({"gueltig_ab": "2097-01-01", "neu": true, "zusatz": "doch nicht"})).await.unwrap_err();
+    assert!(e.to_string().contains("schon eine Version"), "{e}");
+    assert!(save(db, &a, &json!({"id": s.id, "neu": true})).await.is_err());
     let s2 = save(db, &a, &json!({"id": s.id, "einleitung": ""})).await.unwrap();
     assert_eq!(s2.firma.company.invoice_intro(), EINLEITUNG_STANDARD, "empty: the default");
     assert!(save(db, &a, &json!({"id": s.id, "einleitung": "x".repeat(EINLEITUNG_MAX + 1)})).await.is_err());

@@ -20,9 +20,9 @@ pub const TEXTS: &[Entry] = &[
         [
             "ElageR – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with AI interface (MCP)",
             "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)",
-            "ElageR – gestion de stock de composants électroniques, compatible avec EleLa en remplacement direct, avec interface IA (MCP)",
-            "ElageR – inventario de electrónica, compatible con EleLa como sustituto directo, con interfaz de IA (MCP)",
-            "ElageR – inventário de eletrónica, compatível com o EleLa como substituto direto, com interface de IA (MCP)",
+            "ElageR – gestion d'atelier et de ventes pour l'électrotechnique, compatible avec EleLa en remplacement direct, avec interface IA (MCP)",
+            "ElageR – gestión de taller y ventas para electrotecnia, compatible con EleLa como sustituto directo, con interfaz de IA (MCP)",
+            "ElageR – gestão de oficina e vendas para eletrotecnia, compatível com o EleLa como substituto direto, com interface de IA (MCP)",
         ],
     ),
     // global options

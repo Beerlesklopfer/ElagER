@@ -1761,4 +1761,7 @@ export default {
   'company.intro_credit': "Introducción de anulaciones y abonos",
   'company.intro_default': "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
   'company.intro_hint': "Vacío: se usa el texto predeterminado mostrado en gris.",
+  'company.exists_title': "La versión existe",
+  'company.exists_text': "Ya existe una versión válida desde {date}. ¿Sobrescribirla con estos datos?",
+  'company.exists_locked': "La versión válida desde {date} figura en facturas emitidas y no cambia: elija otra fecha.",
 };

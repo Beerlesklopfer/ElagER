@@ -28,13 +28,13 @@ PNG, JPG oder SVG bis 2 MB. Es gehört zu einer Version; eine neue Version über
 
 Eigene Konten stehen in einer Liste, unabhängig von den Versionen: Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Reihenfolge, optional gültig ab/bis. **Auf Rechnung** legt fest, welche Konten auf Rechnungen stehen; das **Standardkonto** kommt zuerst. Konten werden nicht gelöscht, sondern deaktiviert.
 
-Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`). ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
+Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`); wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. Je Inhaber gibt es höchstens ein Standardkonto. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
 
 ## Kontenzuordnung (SKR03/SKR04)
 
 Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElageR einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
 
-Ein weiterer Kontenrahmen ist einfach eine neue Zeile mit neuem Namen, oder eine CSV-Datei über **CSV importieren** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt.
+Ein weiterer Kontenrahmen ist einfach eine neue Zeile mit neuem Namen, oder eine CSV-Datei über **CSV importieren** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt. Die Datei muss UTF-8 sein (sonst lehnt der Import ab); ein Feld darf nicht über mehrere Zeilen gehen.
 
 ## Festschreibung
 
@@ -46,6 +46,6 @@ ElageR prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen,
 
 - **IBAN:** Länge des Landes (alle SEPA-Länder) und Prüfziffer (ISO 13616).
 - **BIC:** 8 oder 11 Zeichen mit Länderkennung.
-- **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL. Für die übrigen EU-Länder prüft ElageR nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Ein Online-Abgleich (VIES) findet nicht statt.
+- **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL (bei FR mit Buchstabenschlüssel und tschechischen Personennummern nur das Format). Für die übrigen EU-Länder prüft ElageR nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Bei Adressen sind auch Nummern außerhalb der EU (etwa `CHE-123.456.789 MWST`) erlaubt, mit Hinweis; für den eigenen Betrieb nicht. Ein Online-Abgleich (VIES) findet nicht statt.
 
 Eine falsche Prüfziffer verhindert das Speichern („USt-IdNr. DE365346234: Prüfziffer falsch“). Schon gespeicherte Daten bleiben lesbar; welche Nummern nicht stimmen, zeigt `GET /api/validate/report` bzw. das MCP-Werkzeug `check_numbers` (Kunden-IBANs gekürzt).

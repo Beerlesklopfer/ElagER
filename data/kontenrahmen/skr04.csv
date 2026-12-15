@@ -1,5 +1,8 @@
+# DATEV-Kontenrahmen SKR04: Zuordnung Buchungsfall -> Konto. Vorschlag, mit der Steuerberatung bestätigen.
+# Konto Kleinunternehmer vom Nutzer festgelegt, Bestätigung durch Steuerberater steht aus.
+# Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
-SKR04;erloese_kleinunternehmer;4184;Steuerfreie Erlöse Kleinunternehmer § 19 Abs. 1 UStG
+SKR04;erloese_kleinunternehmer;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR04;erloese_19;4400;Erlöse 19 % USt
 SKR04;erloese_7;4300;Erlöse 7 % USt
 SKR04;erloese_igl;4125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG

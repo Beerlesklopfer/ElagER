@@ -25,6 +25,8 @@ test('bic, vat id, tax number', () => {
   assert.equal(vatIdError('DE12345678'), 'company.err_vat_de');
   assert.equal(vatIdError('ATU12345678'), null);
   assert.equal(vatIdError('US123'), 'company.err_vat');
+  assert.equal(vatIdError('CHE-123.456.789 MWST'), 'company.err_vat');
+  assert.equal(vatIdError('CHE-123.456.789 MWST', true), null);
   assert.equal(taxNumberError('12/345/67890'), null);
   assert.equal(taxNumberError('12/345'), 'company.err_tax_number');
 });

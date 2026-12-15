@@ -469,6 +469,7 @@ const MSG_UST_OVERLAP: &str = "USt-Satz überschneidet sich mit einem Zeitraum d
 const MSG_UST_USED: &str = "USt-Satz ist schon in Rechnungen verwendet: nur Gültig bis und Bezeichnung sind änderbar";
 const MSG_UST_ID: &str = "USt-Satz mit dieser ID besteht bereits";
 const MSG_NK: &str = "Nummernkreis ist in Gebrauch: Nummer nicht verringerbar, Art/Jahr fest, Löschen nicht möglich";
+const MSG_STD: &str = "Es gibt schon ein Standardkonto: höchstens eines je Inhaber";
 const MSG_FS: &str = "Festschreibung ist schon gewählt und nicht mehr änderbar";
 const MSG_FS_VAL: &str = "Festschreibung: manuell (ohne Frist) oder automatisch mit Frist von 1 bis 3650 Tagen";
 const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen oder Gutschriften benutzt";
@@ -642,7 +643,7 @@ fn firma_rules(b: Backend) -> Vec<Rule> {
         )
     };
     let bad = "NEW.Festschreibung_Art IS NOT NULL AND NOT ((NEW.Festschreibung_Art = 'manuell' AND NEW.Festschreibung_Frist_Tage IS NULL) \
-               OR (NEW.Festschreibung_Art = 'automatisch' AND NEW.Festschreibung_Frist_Tage BETWEEN 1 AND 3650)) \
+               OR (NEW.Festschreibung_Art = 'automatisch' AND COALESCE(NEW.Festschreibung_Frist_Tage, 0) BETWEEN 1 AND 3650)) \
                OR (NEW.Festschreibung_Art IS NULL AND NEW.Festschreibung_Frist_Tage IS NOT NULL)";
     vec![
         Rule::new("INSERT", bad, MSG_FS_VAL),
@@ -654,6 +655,20 @@ fn firma_rules(b: Backend) -> Vec<Rule> {
             "DELETE",
             "OLD.Festschreibung_Art IS NOT NULL AND NOT EXISTS (SELECT 1 FROM elager_firma f WHERE f.ID <> OLD.ID AND f.Festschreibung_Art IS NOT NULL)",
             MSG_FS,
+        ),
+    ]
+}
+
+/// `elager_bankkonto`: at most one default account per owner (own company:
+/// `Adr_ID` NULL). SQLite and PostgreSQL also have a partial unique index.
+fn bankkonto_rules() -> Vec<Rule> {
+    let same = "COALESCE(k.Adr_ID, 0) = COALESCE(NEW.Adr_ID, 0)";
+    vec![
+        Rule::new("INSERT", format!("NEW.Standard = 1 AND EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.Standard = 1 AND {same})"), MSG_STD),
+        Rule::new(
+            "UPDATE",
+            format!("NEW.Standard = 1 AND EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.Standard = 1 AND k.ID <> OLD.ID AND {same})"),
+            MSG_STD,
         ),
     ]
 }
@@ -759,7 +774,7 @@ fn stamp_triggers(b: Backend) -> Vec<String> {
 /// Statements that remove the stamp/audit triggers of the sales tables
 /// (uninstall); tables and lock triggers stay.
 pub fn uninstall_statements(b: Backend) -> Vec<String> {
-    match b {
+    let mut v: Vec<String> = match b {
         Backend::Sqlite => SALES_TABLES
             .iter()
             .flat_map(|t| ["ai", "au", "ad"].map(|s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}")))
@@ -770,7 +785,13 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
             .iter()
             .flat_map(|t| ["bi", "bu", "ai", "au", "ad"].map(|s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}")))
             .collect(),
-    }
+    };
+    // the cleanup trigger on EleLa's adr
+    v.push(match b {
+        Backend::Postgres => format!("DROP FUNCTION IF EXISTS {ADR_BANK_TRIGGER}() CASCADE"),
+        _ => format!("DROP TRIGGER IF EXISTS {ADR_BANK_TRIGGER}"),
+    });
+    v
 }
 
 /// The VAT rates seeded once (marker [`VAT_SEEDED`], and only into an empty
@@ -817,8 +838,10 @@ fn account_seed(b: Backend) -> Vec<String> {
             .filter(|r| r.kontenrahmen == chart)
             .map(|r| {
                 let opt = |o: &Option<String>| o.as_deref().map(|s| format!("'{}'", q(s))).unwrap_or_else(|| "NULL".into());
+                // MySQL casts to CHAR(n), not VARCHAR(n)
+                let ty = if b == Backend::MySql { "CHAR" } else { "VARCHAR" };
                 format!(
-                    "SELECT '{}' AS kr, '{}' AS bf, CAST({} AS VARCHAR(10)) AS kt, CAST({} AS VARCHAR(150)) AS bz{dual}",
+                    "SELECT '{}' AS kr, '{}' AS bf, CAST({} AS {ty}(10)) AS kt, CAST({} AS {ty}(150)) AS bz{dual}",
                     q(&r.kontenrahmen),
                     q(&r.buchungsfall),
                     opt(&r.konto),
@@ -906,6 +929,10 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(lock_triggers(b, "elager_nummernkreis", &nummernkreis_rules(b)));
     v.extend(lock_triggers(b, "elager_ust_satz", &ust_satz_rules(b)));
     v.extend(lock_triggers(b, "elager_firma", &firma_rules(b)));
+    v.extend(lock_triggers(b, "elager_bankkonto", &bankkonto_rules()));
+    if b != Backend::MySql {
+        v.push("CREATE UNIQUE INDEX IF NOT EXISTS elager_bankkonto_std_ux ON elager_bankkonto (COALESCE(Adr_ID, 0)) WHERE Standard = 1".into());
+    }
     // seed after the overlap triggers exist
     v.extend(vat_seed(b));
     v.extend(account_seed(b));
@@ -953,14 +980,47 @@ pub fn adr_bank_statements(b: Backend) -> Vec<String> {
     let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{ADR_BANK_MIGRATED}')");
     let iban = "UPPER(REPLACE(TRIM(a.IBAN), ' ', ''))";
     let bic = "UPPER(REPLACE(TRIM(a.SWIFT), ' ', ''))";
-    vec![
+    // no comparison between adr and elager_bankkonto text columns: on MariaDB
+    // they may have different collations ("Illegal mix of collations"); the
+    // marker alone keeps the copy from running twice
+    let mut v = vec![
         format!(
             "INSERT INTO elager_bankkonto (Adr_ID, Bank, IBAN, BIC, Auf_Rechnung, Standard, Aktiv) \
              SELECT a.ID, CASE WHEN LENGTH(TRIM(a.Bank)) BETWEEN 1 AND 100 THEN TRIM(a.Bank) END, {iban}, \
              CASE WHEN LENGTH({bic}) IN (8, 11) THEN {bic} END, 0, 0, 1 \
              FROM adr a WHERE a.IBAN IS NOT NULL AND LENGTH({iban}) BETWEEN 15 AND 34 \
-             AND {todo} AND NOT EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.Adr_ID = a.ID AND k.IBAN = {iban})"
+             AND {todo} AND NOT EXISTS (SELECT 1 FROM elager_bankkonto k WHERE k.Adr_ID = a.ID)"
         ),
         format!("INSERT INTO elager_meta (name, val, txt) SELECT '{ADR_BANK_MIGRATED}', 1, 'Bankdaten der Adressen übernommen'{dual} WHERE {todo}"),
-    ]
+    ];
+    v.extend(adr_cleanup_trigger(b));
+    v
+}
+
+/// Trigger on EleLa's `adr`: deleting an address deletes its rows in
+/// `elager_bankkonto` (like the datasheet cleanup on `bauteil`).
+pub const ADR_BANK_TRIGGER: &str = "elager_bankkonto_adr_cleanup";
+
+fn adr_cleanup_trigger(b: Backend) -> Vec<String> {
+    let t = ADR_BANK_TRIGGER;
+    match b {
+        Backend::Sqlite => vec![
+            format!("DROP TRIGGER IF EXISTS {t}"),
+            format!("CREATE TRIGGER {t} AFTER DELETE ON adr BEGIN DELETE FROM elager_bankkonto WHERE Adr_ID = OLD.ID; END"),
+        ],
+        // created only where missing: no lock on EleLa's table on every upgrade
+        Backend::Postgres => vec![
+            format!(
+                "CREATE OR REPLACE FUNCTION {t}() RETURNS trigger LANGUAGE plpgsql AS $f$\nBEGIN\n  DELETE FROM elager_bankkonto WHERE adr_id = OLD.id;\n  RETURN NULL;\nEND\n$f$"
+            ),
+            format!(
+                "DO $d$\nBEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = '{t}' AND tgrelid = 'adr'::regclass) THEN\n    \
+                 CREATE TRIGGER {t} AFTER DELETE ON adr FOR EACH ROW EXECUTE FUNCTION {t}();\n  END IF;\nEND\n$d$"
+            ),
+        ],
+        Backend::MySql => vec![
+            format!("DROP TRIGGER IF EXISTS {t}"),
+            format!("CREATE TRIGGER {t} AFTER DELETE ON adr FOR EACH ROW DELETE FROM elager_bankkonto WHERE Adr_ID = OLD.ID"),
+        ],
+    }
 }

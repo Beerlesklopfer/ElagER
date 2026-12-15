@@ -9,6 +9,7 @@
   import { api, photoUrl } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
+  import { ask } from '../lib/confirm.svelte.js';
   import { vatIdError, taxNumberError } from '../lib/company.js';
   import BankAccounts from './BankAccounts.svelte';
 
@@ -70,11 +71,18 @@
     e?.preventDefault();
     if (vatMsg || taxMsg) { error = vatMsg ?? taxMsg; return; }
     if (asNew && !newFrom) { error = t('company.new_from_missing'); return; }
+    // a version starting that day already exists: never overwrite it silently
+    const same = asNew ? data.versionen.find((x) => x.gueltig_ab === newFrom) : null;
+    if (same) {
+      if (same.gesperrt) { error = t('company.exists_locked', { date: newFrom }); return; }
+      if (!(await ask({ title: t('company.exists_title'), text: t('company.exists_text', { date: newFrom }) }))) return;
+    }
     busy = true;
     error = null;
     const s = (x) => ((x ?? '').toString().trim() || null);
     const body = Object.fromEntries(FIELDS.filter((k) => k !== 'gueltig_ab').map((k) => [k, k === 'kleinunternehmer' ? !!v[k] : k === 'zahlungsziel_tage' ? (s(v[k]) === null ? null : Number(v[k])) : s(v[k])]));
-    if (asNew) body.gueltig_ab = newFrom;
+    if (same) { body.id = same.id; body.gueltig_ab = newFrom; }
+    else if (asNew) { body.gueltig_ab = newFrom; body.neu = true; }
     else { body.id = sel; body.gueltig_ab = v.gueltig_ab; }
     try {
       const r = await api.post('/company', body);

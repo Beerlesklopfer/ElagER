@@ -34,7 +34,8 @@ export function bicError(s) {
 
 const EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'EL', 'ES', 'FI', 'FR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK', 'XI'];
 
-export function vatIdError(s) {
+/** `foreignOk` (addresses): a number outside the EU is left to the server (warning). */
+export function vatIdError(s, foreignOk = false) {
   const v = (s ?? '').replace(/[\s.-]/g, '').toUpperCase();
   if (!v) return null;
   if (v.startsWith('DE')) {
@@ -48,7 +49,8 @@ export function vatIdError(s) {
     }
     return (11 - p) % 10 === Number(v[10]) ? null : 'company.err_vat_check';
   }
-  return EU.includes(v.slice(0, 2)) && /^[A-Z0-9]{2,13}$/.test(v.slice(2)) ? null : 'company.err_vat';
+  if (!EU.includes(v.slice(0, 2))) return foreignOk && /^[A-Z0-9]{4,25}$/.test(v) ? null : 'company.err_vat';
+  return /^[A-Z0-9]{2,13}$/.test(v.slice(2)) ? null : 'company.err_vat';
 }
 
 export function taxNumberError(s) {

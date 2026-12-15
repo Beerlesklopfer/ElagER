@@ -50,9 +50,9 @@
   function checkVat(now) {
     clearTimeout(vatTimer);
     const id = (now?.usstid ?? '').trim();
-    const local = id ? vatIdError(id) : null;
+    const local = id ? vatIdError(id, true) : null;
     if (!id || local) { vatHint = local ? t(local) : ''; return; }
-    vatTimer = setTimeout(() => api.get(`/validate?vat_id=${encodeURIComponent(id)}`)
+    vatTimer = setTimeout(() => api.get(`/validate?foreign=true&vat_id=${encodeURIComponent(id)}`)
       .then((r) => (vatHint = r.vat_id?.fehler ?? r.vat_id?.warnung ?? ''))
       .catch(() => {}), 400);
   }

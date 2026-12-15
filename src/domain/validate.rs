@@ -128,18 +128,32 @@ fn luhn(d: &[u32]) -> bool {
     s % 10 == 0
 }
 
-/// Result of a country algorithm: Some(true/false) checked, None: format
-/// wrong.
-fn country_check(cc: &str, rest: &str) -> Option<bool> {
+/// Result of a country algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Ok,
+    Wrong,
+    /// valid format, check digits not computed (e.g. FR letter key, CZ persons)
+    FormatOnly,
+}
+
+impl From<bool> for Outcome {
+    fn from(ok: bool) -> Outcome {
+        if ok { Outcome::Ok } else { Outcome::Wrong }
+    }
+}
+
+/// Result of a country algorithm; None: format wrong.
+fn country_check(cc: &str, rest: &str) -> Option<Outcome> {
     match cc {
         "DE" => {
             let d = digits(rest).filter(|d| d.len() == 9)?;
-            Some(de(&d))
+            Some(Outcome::from(de(&d)))
         }
         "AT" => {
             let d = digits(rest.strip_prefix('U')?).filter(|d| d.len() == 8)?;
             let s: u32 = d[..7].iter().enumerate().map(|(i, x)| if i % 2 == 1 { let y = x * 2; y / 10 + y % 10 } else { *x }).sum();
-            Some((10 - (s + 4) % 10) % 10 == d[7])
+            Some(Outcome::from((10 - (s + 4) % 10) % 10 == d[7]))
         }
         "BE" => {
             let mut d = digits(rest).filter(|d| d.len() == 9 || d.len() == 10)?;
@@ -147,15 +161,15 @@ fn country_check(cc: &str, rest: &str) -> Option<bool> {
                 d.insert(0, 0);
             }
             if d[0] > 1 {
-                return Some(false);
+                return Some(Outcome::Wrong);
             }
-            Some(97 - num(&d[..8]) % 97 == num(&d[8..]))
+            Some(Outcome::from(97 - num(&d[..8]) % 97 == num(&d[8..])))
         }
         "CZ" => {
             let d = digits(rest).filter(|d| (8..=10).contains(&d.len()))?;
             if d.len() != 8 {
                 // persons: birth number, not checked here
-                return Some(true);
+                return Some(Outcome::FormatOnly);
             }
             let s: u32 = d[..7].iter().zip((2..=8).rev()).map(|(x, w)| x * w).sum();
             let c = match 11 - s % 11 {
@@ -163,12 +177,12 @@ fn country_check(cc: &str, rest: &str) -> Option<bool> {
                 11 => 1,
                 c => c,
             };
-            Some(c == d[7])
+            Some(Outcome::from(c == d[7]))
         }
         "DK" => {
             let d = digits(rest).filter(|d| d.len() == 8)?;
             let s: u32 = d.iter().zip([2, 7, 6, 5, 4, 3, 2, 1]).map(|(x, w)| x * w).sum();
-            Some(s % 11 == 0)
+            Some(Outcome::from(s % 11 == 0))
         }
         "ES" => es(rest),
         "FR" => {
@@ -178,19 +192,19 @@ fn country_check(cc: &str, rest: &str) -> Option<bool> {
             let siren = digits(&rest[2..])?;
             let key = &rest[..2];
             match digits(key) {
-                Some(k) => Some((12 + 3 * (num(&siren) % 97)) % 97 == num(&k)),
+                Some(k) => Some(Outcome::from((12 + 3 * (num(&siren) % 97)) % 97 == num(&k))),
                 // letter keys (new style): format only
-                None if key.chars().all(|c| c.is_ascii_alphanumeric()) => Some(true),
+                None if key.chars().all(|c| c.is_ascii_alphanumeric()) => Some(Outcome::FormatOnly),
                 None => None,
             }
         }
         "IT" => {
             let d = digits(rest).filter(|d| d.len() == 11)?;
-            Some(luhn(&d))
+            Some(Outcome::from(luhn(&d)))
         }
         "LU" => {
             let d = digits(rest).filter(|d| d.len() == 8)?;
-            Some(num(&d[..6]) % 89 == num(&d[6..]))
+            Some(Outcome::from(num(&d[..6]) % 89 == num(&d[6..])))
         }
         "NL" => {
             if rest.len() != 12 || !rest.is_ascii() || &rest[9..10] != "B" {
@@ -200,19 +214,19 @@ fn country_check(cc: &str, rest: &str) -> Option<bool> {
             digits(&rest[10..])?;
             let s: u32 = d[..8].iter().zip((2..=9).rev()).map(|(x, w)| x * w).sum();
             let eleven = s % 11 != 10 && s % 11 == d[8];
-            Some(eleven || mod97(&format!("NL{rest}")) == Some(1))
+            Some(Outcome::from(eleven || mod97(&format!("NL{rest}")) == Some(1)))
         }
         "PL" => {
             let d = digits(rest).filter(|d| d.len() == 10)?;
             let s: u32 = d[..9].iter().zip([6, 5, 7, 2, 3, 4, 5, 6, 7]).map(|(x, w)| x * w).sum();
-            Some(s % 11 != 10 && s % 11 == d[9])
+            Some(Outcome::from(s % 11 != 10 && s % 11 == d[9]))
         }
         _ => None,
     }
 }
 
 /// Spain: NIF of companies (CIF), of persons (DNI) and of foreigners (NIE).
-fn es(rest: &str) -> Option<bool> {
+fn es(rest: &str) -> Option<Outcome> {
     const DNI: &[u8] = b"TRWAGMYFPDXBNJZSQVHLCKE";
     if rest.len() != 9 || !rest.is_ascii() {
         return None;
@@ -230,7 +244,7 @@ fn es(rest: &str) -> Option<bool> {
         };
         let mut d = vec![lead];
         d.extend(digits(&rest[1..8])?);
-        return Some(DNI[(num(&d) % 23) as usize] as char == last);
+        return Some(Outcome::from(DNI[(num(&d) % 23) as usize] as char == last));
     }
     if !"ABCDEFGHJKLMNPQRSUVW".contains(first) {
         return None;
@@ -238,13 +252,24 @@ fn es(rest: &str) -> Option<bool> {
     let d = digits(&rest[1..8])?;
     let s: u32 = d.iter().enumerate().map(|(i, x)| if i % 2 == 0 { let y = x * 2; y / 10 + y % 10 } else { *x }).sum();
     let c = (10 - s % 10) % 10;
-    Some(last.to_digit(10) == Some(c) || last == b"JABCDEFGHI"[c as usize] as char)
+    Some(Outcome::from(last.to_digit(10) == Some(c) || last == b"JABCDEFGHI"[c as usize] as char))
 }
 
 /// Checks a VAT id (USt-IdNr.): EU prefix, then the check digits of the
 /// country where implemented, else the format (2–13 letters or digits) with
 /// a warning. Returns it compact and upper case (Belgium with 10 digits).
+/// Strict: a prefix outside the EU is an error (the own company).
 pub fn vat_id(s: &str) -> Result<Checked> {
+    vat_id_with(s, false)
+}
+
+/// Like [`vat_id`] for addresses: a number outside the EU (CHE…MWST, GB…,
+/// NO…MVA) is kept with a warning instead of refused.
+pub fn vat_id_foreign_ok(s: &str) -> Result<Checked> {
+    vat_id_with(s, true)
+}
+
+fn vat_id_with(s: &str, foreign_ok: bool) -> Result<Checked> {
     let v = compact(s);
     let bad = |why: &str| invalid(format!("USt-IdNr. {s}: {why}"));
     if v.len() < 4 || !v.is_ascii() {
@@ -253,6 +278,9 @@ pub fn vat_id(s: &str) -> Result<Checked> {
     let (cc, rest) = v.split_at(2);
     if !VAT_PREFIXES.contains(&cc) {
         let hint = if cc == "GR" { " (Griechenland: EL)" } else { "" };
+        if foreign_ok && v.chars().all(|c| c.is_ascii_alphanumeric()) && v.len() <= 25 {
+            return Ok(Checked { wert: v.clone(), warnung: Some(format!("USt-IdNr. {v}: keine EU-Nummer{hint}, nicht geprüft")) });
+        }
         return Err(bad(&format!("muss mit der Länderkennung eines EU-Staats beginnen (DE, AT, FR …){hint}")));
     }
     if !(2..=13).contains(&rest.len()) || !rest.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -262,16 +290,18 @@ pub fn vat_id(s: &str) -> Result<Checked> {
         ("BE", 9) => format!("BE0{rest}"),
         _ => v.clone(),
     };
+    let format_only = || Ok(Checked { wert: wert.clone(), warnung: Some(format!("USt-IdNr. {v}: Prüfziffer für {cc} wird nicht geprüft, nur das Format")) });
     match country_check(cc, rest) {
-        Some(true) => Ok(Checked { wert, warnung: None }),
-        Some(false) => Err(bad("Prüfziffer falsch")),
+        Some(Outcome::Ok) => Ok(Checked { wert: wert.clone(), warnung: None }),
+        Some(Outcome::Wrong) => Err(bad("Prüfziffer falsch")),
+        Some(Outcome::FormatOnly) => format_only(),
         None if matches!(cc, "DE" | "AT" | "BE" | "CZ" | "DK" | "ES" | "FR" | "IT" | "LU" | "NL" | "PL") => Err(bad(match cc {
             "DE" => "DE und 9 Ziffern erwartet (z. B. DE123456789)",
             "AT" => "ATU und 8 Ziffern erwartet",
             "NL" => "NL, 9 Ziffern, B und 2 Ziffern erwartet",
             _ => "Format passt nicht zum Land",
         })),
-        None => Ok(Checked { wert, warnung: Some(format!("USt-IdNr. {v}: Prüfziffer für {cc} wird nicht geprüft, nur das Format")) }),
+        None => format_only(),
     }
 }
 
@@ -300,7 +330,7 @@ pub fn check_address(data: &mut crate::db::crud::Data) -> Result<Vec<String>> {
         let Some(t) = data.get(key).and_then(text) else { continue };
         let v = match key {
             "usstid" => {
-                let c = vat_id(&t)?;
+                let c = vat_id_foreign_ok(&t)?;
                 warn.extend(c.warnung);
                 c.wert
             }
@@ -345,6 +375,9 @@ pub async fn report(db: &Db, warnings: bool) -> Result<Vec<Finding>> {
     let mut out = vec![];
     let mask = |e: anyhow::Error, raw: &str, shown: &str| invalid(e.to_string().replace(raw, shown));
     let vat = |v: &str| vat_id(v).map(|c| c.warnung.filter(|_| warnings));
+    let vat_adr = |v: &str| vat_id_foreign_ok(v).map(|c| c.warnung.filter(|_| warnings));
+    // a customer's BIC is not shown (as in MCP list_bank_accounts), only that it is wrong
+    const HIDDEN: &str = "(verborgen)";
     if schema.has_table("adr") {
         let cols: Vec<&str> = ["usstid", "iban", "swift"].into_iter().filter(|c| schema.has_col("adr", c)).collect();
         if !cols.is_empty() {
@@ -354,14 +387,14 @@ pub async fn report(db: &Db, warnings: bool) -> Result<Vec<Finding>> {
                 let name = r.text("bezeichnung");
                 let get = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
                 if let Some(v) = get("usstid") {
-                    out.extend(finding("adr", id, name.clone(), "USt-IdNr.", v.clone(), vat(&v)));
+                    out.extend(finding("adr", id, name.clone(), "USt-IdNr.", v.clone(), vat_adr(&v)));
                 }
                 if let Some(v) = get("iban") {
                     let m = mask_iban(&v);
                     out.extend(finding("adr", id, name.clone(), "IBAN", m.clone(), iban(&v).map(|_| None).map_err(|e| mask(e, &v, &m))));
                 }
                 if let Some(v) = get("swift") {
-                    out.extend(finding("adr", id, name.clone(), "BIC", v.clone(), bic(&v).map(|_| None)));
+                    out.extend(finding("adr", id, name.clone(), "BIC", HIDDEN.into(), bic(&v).map(|_| None).map_err(|e| mask(e, &v, HIDDEN))));
                 }
             }
         }
@@ -377,7 +410,9 @@ pub async fn report(db: &Db, warnings: bool) -> Result<Vec<Finding>> {
                 out.extend(finding("elager_bankkonto", id, name.clone(), "IBAN", shown, res));
             }
             if let Some(v) = r.text("bic").filter(|s| !s.trim().is_empty()) {
-                out.extend(finding("elager_bankkonto", id, name.clone(), "BIC", v.clone(), bic(&v).map(|_| None)));
+                let shown = if customer { HIDDEN.to_string() } else { v.clone() };
+                let res = bic(&v).map(|_| None).map_err(|e| if customer { mask(e, &v, HIDDEN) } else { e });
+                out.extend(finding("elager_bankkonto", id, name.clone(), "BIC", shown, res));
             }
         }
     }
@@ -440,6 +475,28 @@ mod tests {
         }
         assert_eq!(ok("BE 403.019.261"), "BE0403019261");
         assert_eq!(ok("ATU 1358 5627"), "ATU13585627");
+    }
+
+    #[test]
+    fn vat_format_only_without_check_digits() {
+        // FR with a letter key and CZ persons (9/10 digits): format only, warned
+        for v in ["FRAB303265045", "CZ8001011234", "CZ123456789"] {
+            assert!(vat_id(v).unwrap().warnung.is_some(), "{v}");
+        }
+    }
+
+    #[test]
+    fn vat_outside_the_eu_for_addresses() {
+        for v in ["CHE-123.456.789 MWST", "GB123456789", "NO123456789MVA"] {
+            assert!(vat_id(v).is_err(), "strict: {v}");
+            let c = vat_id_foreign_ok(v).unwrap();
+            assert!(c.warnung.unwrap().contains("keine EU-Nummer"), "{v}");
+        }
+        assert_eq!(vat_id_foreign_ok("CHE-123.456.789 MWST").unwrap().wert, "CHE123456789MWST");
+        assert!(vat_id_foreign_ok("DE365346234").is_err(), "EU numbers keep their check");
+        let mut d = crate::db::crud::Data::new();
+        d.insert("usstid".into(), crate::db::Value::Text("CHE-123.456.789 MWST".into()));
+        assert_eq!(check_address(&mut d).unwrap().len(), 1);
     }
 
     #[test]

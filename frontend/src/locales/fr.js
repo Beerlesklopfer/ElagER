@@ -1761,4 +1761,7 @@ export default {
   'company.intro_credit': "Introduction des annulations et avoirs",
   'company.intro_default': "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
   'company.intro_hint': "Vide : le texte par défaut affiché en gris s'applique.",
+  'company.exists_title': "Version existante",
+  'company.exists_text': "Il existe déjà une version valable dès le {date}. L'écraser avec ces données ?",
+  'company.exists_locked': "La version valable dès le {date} figure sur des factures émises et reste inchangée : choisissez une autre date.",
 };

@@ -1048,9 +1048,9 @@ mod tests {
         let root = |lang| clihelp::render_all(&cmd, crate::helptexts::TEXTS, lang).remove(0).1;
         assert!(root(Lang::En).starts_with("ElageR – workshop and sales management for electrical engineering"));
         assert!(root(Lang::De).starts_with("ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"));
-        assert!(root(Lang::Fr).starts_with("ElageR – gestion de stock"));
-        assert!(root(Lang::Es).starts_with("ElageR – inventario de electrónica"));
-        assert!(root(Lang::Pt).starts_with("ElageR – inventário de eletrónica"));
+        assert!(root(Lang::Fr).starts_with("ElageR – gestion d'atelier et de ventes pour l'électrotechnique"));
+        assert!(root(Lang::Es).starts_with("ElageR – gestión de taller y ventas para electrotecnia"));
+        assert!(root(Lang::Pt).starts_with("ElageR – gestão de oficina e vendas para eletrotecnia"));
         let es = root(Lang::Es);
         assert!(es.contains("Uso: elager [OPTIONS] [COMANDO]"), "{es}");
         assert!(es.contains("--bind <DIRECCIÓN:PUERTO>"), "{es}");
