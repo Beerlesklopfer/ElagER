@@ -36,19 +36,34 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      # the binary embeds frontend/dist at compile time (rust-embed)
+      # wasm32-unknown-unknown: the code reader of the camera window (crates/scanread-wasm),
+      # built by npm run build
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      # caches ~/.cargo/bin too: wasm-bindgen-cli is built once
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # exactly the version of the wasm-bindgen crate (pinned in crates/scanread-wasm)
+      - name: wasm-bindgen-cli installieren
+        run: |
+          v=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/scanread-wasm/Cargo.toml)
+          test -n "$v"
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $v" ]; then
+            cargo install --locked wasm-bindgen-cli --version "$v"
+          fi
+
+      # the binary embeds frontend/dist at compile time (rust-embed); test:wasm reads a
+      # fixture with the built WebAssembly code reader
       - name: Oberfläche bauen
         working-directory: frontend
         run: |
           npm ci
           npm test
           npm run build
-
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
-        with:
-          toolchain: stable
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+          npm run test:wasm
 
       # tests/einzelinstanz.rs starts ElageR in its own PID namespace
       # (unshare -rpf) and skips those cases when that is not allowed; Ubuntu
@@ -56,8 +71,9 @@ jobs:
       - name: Benutzer-Namensräume erlauben
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
+      # elager and the shared code reader crates/scanread (same fixtures as the server)
       - name: cargo test
-        run: cargo test --locked
+        run: cargo test --locked -p elager -p scanread
 
   # elager-cli runs on the workstations, also under Windows and macOS: build
   # the elager-cli binary there and run its unit tests only (`cargo test

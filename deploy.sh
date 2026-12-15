@@ -191,6 +191,26 @@ gzip_man() {
 }
 
 if [[ $build -eq 1 ]]; then
+    # the camera window reads codes in the browser: crates/scanread-wasm, built by
+    # npm run build; needs the Rust target and wasm-bindgen-cli in the crate's version
+    # (both per user: rustup, ~/.cargo/bin). ELAGER_SKIP_WASM=1: without, the server reads.
+    if [[ ${ELAGER_SKIP_WASM:-} != 1 ]]; then
+        step "Werkzeuge für den Code-Leser (WebAssembly)"
+        command -v cargo >/dev/null || die "cargo nicht gefunden"
+        skip_hint="(ohne Code-Leser im Browser bauen: ELAGER_SKIP_WASM=1 ./deploy.sh …)"
+        if command -v rustup >/dev/null && ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+            echo "rustup target add wasm32-unknown-unknown"
+            rustup target add wasm32-unknown-unknown || die "Rust-Ziel wasm32-unknown-unknown nicht installierbar $skip_hint"
+        fi
+        wbv=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/scanread-wasm/Cargo.toml)
+        [[ -n $wbv ]] || die "Version von wasm-bindgen in crates/scanread-wasm/Cargo.toml nicht gefunden"
+        if [[ $("${WASM_BINDGEN:-wasm-bindgen}" --version 2>/dev/null) != "wasm-bindgen $wbv" ]]; then
+            echo "cargo install --locked -j 8 wasm-bindgen-cli --version $wbv"
+            cargo install --locked -j 8 wasm-bindgen-cli --version "$wbv" \
+                || die "wasm-bindgen-cli $wbv nicht installierbar $skip_hint"
+        fi
+    fi
+
     step "Oberfläche bauen (frontend/dist)"
     command -v npm >/dev/null || die "npm nicht gefunden"
     (

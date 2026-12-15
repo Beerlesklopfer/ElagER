@@ -561,6 +561,7 @@ export default {
   'scan.now': "Read now",
   'scan.now_key': "Read the code in the picture now (space)",
   'scan.reading': "Reading …",
+  'scan.reading_full': "Reading at full camera resolution …",
   'scan.empty': "No code in the picture – focus, and bring the code closer to the centre.",
   'scan.hint': "Reads label codes (QR, Data Matrix, barcode) from the camera shown large. Keys: 1 overview, 2 microscope, space reads.",
   'scan.no_camera': "No camera switched on",

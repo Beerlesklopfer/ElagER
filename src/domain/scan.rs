@@ -10,10 +10,7 @@ use super::scancode::{interpret, Label, Meaning};
 use super::invalid;
 use crate::db::{Db, RowExt, Value};
 use anyhow::Result;
-use rxing::{BarcodeFormat, DecodeHints};
 use serde::Serialize;
-use std::borrow::Cow;
-use std::collections::HashSet;
 
 /// Largest picture accepted (bytes of the request body).
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -24,140 +21,9 @@ const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: u64 = 4096 * 4096;
 /// Most pixels of a JPEG (camera frames are far smaller; like the PNG decoder's 8 MB limit).
 const JPEG_MAX_PIXELS: u64 = 2400 * 2400;
-/// Longest side the decoder works on (larger frames are scaled down first). The camera
-/// window sends frames of this size.
-pub const WORK_SIDE: u32 = 2400;
 /// Candidates per code at most.
 const MAX_CANDIDATES: usize = 12;
-/// Codes per picture at most (each is looked up in the database).
-const MAX_CODES: usize = 10;
-
-/// An 8-bit grey picture.
-#[derive(Debug, Clone)]
-pub struct Gray {
-    pub w: u32,
-    pub h: u32,
-    pub px: Vec<u8>,
-}
-
-impl Gray {
-    /// Halves the picture (2×2 average).
-    fn half(&self) -> Gray {
-        let (w, h) = (self.w / 2, self.h / 2);
-        let mut px = Vec::with_capacity((w * h) as usize);
-        let s = self.w as usize;
-        for y in 0..h as usize {
-            for x in 0..w as usize {
-                let i = 2 * y * s + 2 * x;
-                let sum = self.px[i] as u32 + self.px[i + 1] as u32 + self.px[i + s] as u32 + self.px[i + s + 1] as u32;
-                px.push((sum / 4) as u8);
-            }
-        }
-        Gray { w, h, px }
-    }
-
-    /// Contrast stretched to the 1st/99th percentile (dim microscope or overview frames);
-    /// None when the contrast is too low to stretch.
-    fn stretched(&self) -> Option<Gray> {
-        let mut hist = [0usize; 256];
-        for &p in &self.px {
-            hist[p as usize] += 1;
-        }
-        let n = self.px.len();
-        let (mut lo, mut acc) = (0usize, 0usize);
-        while lo < 255 && acc + hist[lo] < n / 100 {
-            acc += hist[lo];
-            lo += 1;
-        }
-        let (mut hi, mut acc) = (255usize, 0usize);
-        while hi > 0 && acc + hist[hi] < n / 100 {
-            acc += hist[hi];
-            hi -= 1;
-        }
-        if hi <= lo + 8 {
-            return None;
-        }
-        let scale = 255.0 / (hi - lo) as f32;
-        let px = self.px.iter().map(|&p| ((p as f32 - lo as f32) * scale).clamp(0.0, 255.0) as u8).collect();
-        Some(Gray { w: self.w, h: self.h, px })
-    }
-
-    /// Grey value below which the share `q` (0…1) of the pixels lies.
-    fn percentile(&self, q: f32) -> u8 {
-        let mut hist = [0usize; 256];
-        for &p in &self.px {
-            hist[p as usize] += 1;
-        }
-        let want = (self.px.len() as f32 * q) as usize;
-        let mut acc = 0;
-        for (v, n) in hist.iter().enumerate() {
-            acc += n;
-            if acc > want {
-                return v as u8;
-            }
-        }
-        255
-    }
-
-    /// The picture with a border of `pad` pixels of `value` around it: the quiet zone a
-    /// code touching the image edge lacks.
-    fn padded(&self, pad: u32, value: u8) -> Gray {
-        let (w, h) = (self.w + 2 * pad, self.h + 2 * pad);
-        let mut px = vec![value; (w * h) as usize];
-        for y in 0..self.h as usize {
-            let dst = (y + pad as usize) * w as usize + pad as usize;
-            px[dst..dst + self.w as usize].copy_from_slice(&self.px[y * self.w as usize..(y + 1) * self.w as usize]);
-        }
-        Gray { w, h, px }
-    }
-
-    /// Doubled in both directions (bilinear): small modules of a blurry code get more pixels.
-    fn doubled(&self) -> Gray {
-        let (sw, sh) = (self.w as usize, self.h as usize);
-        let (w, h) = (sw * 2, sh * 2);
-        let mut px = Vec::with_capacity(w * h);
-        for y in 0..h {
-            // source position of the pixel centre
-            let fy = ((y as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (sh - 1) as f32);
-            let (y0, ty) = (fy as usize, fy.fract());
-            let y1 = (y0 + 1).min(sh - 1);
-            for x in 0..w {
-                let fx = ((x as f32 + 0.5) / 2.0 - 0.5).clamp(0.0, (sw - 1) as f32);
-                let (x0, tx) = (fx as usize, fx.fract());
-                let x1 = (x0 + 1).min(sw - 1);
-                let p = |xx: usize, yy: usize| self.px[yy * sw + xx] as f32;
-                let top = p(x0, y0) * (1.0 - tx) + p(x1, y0) * tx;
-                let bottom = p(x0, y1) * (1.0 - tx) + p(x1, y1) * tx;
-                px.push((top * (1.0 - ty) + bottom * ty).round() as u8);
-            }
-        }
-        Gray { w: w as u32, h: h as u32, px }
-    }
-
-    /// 3×3 box blur: takes the edge off sensor noise and JPEG blocks.
-    fn blurred(&self) -> Gray {
-        let (w, h) = (self.w as usize, self.h as usize);
-        let mut px = vec![0u8; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                let (mut sum, mut n) = (0u32, 0u32);
-                for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
-                    for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                        sum += self.px[yy * w + xx] as u32;
-                        n += 1;
-                    }
-                }
-                px[y * w + x] = (sum / n) as u8;
-            }
-        }
-        Gray { w: self.w, h: self.h, px }
-    }
-
-    /// Black and white at `level`: brighter pixels white, the others black.
-    fn thresholded(&self, level: u8) -> Gray {
-        Gray { w: self.w, h: self.h, px: self.px.iter().map(|&p| if p > level { 255 } else { 0 }).collect() }
-    }
-}
+pub use scanread::{Code, Gray};
 
 /// Reads the picture: PNG (any colour type) or binary PGM (`P5`, what the camera window
 /// sends: grey already, no encoding cost).
@@ -282,74 +148,11 @@ fn pgm_gray(bytes: &[u8]) -> Result<Gray> {
     Ok(Gray { w, h, px })
 }
 
-/// One code read from the picture.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Code {
-    /// rxing's name of the symbology ("qrcode", "datamatrix", "code 128", "ean 13", …).
-    pub format: String,
-    pub text: String,
-}
-
-fn hints() -> DecodeHints {
-    DecodeHints {
-        TryHarder: Some(true),
-        AlsoInverted: Some(true),
-        // short 1D symbologies (UPC-E, EAN-8, ITF) are left out: in a noisy frame they are
-        // "found" in texture far too often
-        PossibleFormats: Some(HashSet::from([
-            BarcodeFormat::QR_CODE,
-            BarcodeFormat::DATA_MATRIX,
-            BarcodeFormat::PDF_417,
-            BarcodeFormat::CODE_128,
-            BarcodeFormat::CODE_39,
-            BarcodeFormat::CODE_93,
-            BarcodeFormat::EAN_13,
-            BarcodeFormat::UPC_A,
-        ])),
-        ..Default::default()
-    }
-}
-
-fn detect(g: &Gray) -> Vec<Code> {
-    let found = rxing::helpers::detect_multiple_in_luma_with_hints(g.px.clone(), g.w, g.h, &mut hints()).unwrap_or_default();
-    let mut out = Vec::new();
-    for r in found {
-        let c = Code { format: r.getBarcodeFormat().to_string(), text: r.getText().to_string() };
-        if !c.text.is_empty() && !out.contains(&c) {
-            out.push(c);
-            if out.len() >= MAX_CODES {
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// All codes of the picture. Tries the picture as it is (scaled to a workable size), then
-/// with stretched contrast, then halved (a close-up code too big for the finder patterns).
+/// All codes of the picture (the shared reader, `crates/scanread`, at its `WORK_SIDE`).
 pub fn decode(g: &Gray) -> Vec<Code> {
-    let mut g = Cow::Borrowed(g);
-    while g.w.max(g.h) > WORK_SIDE {
-        g = Cow::Owned(g.half());
-    }
-    let mut codes = detect(&g);
-    if codes.is_empty() {
-        if let Some(s) = g.stretched() {
-            codes = detect(&s);
-        }
-    }
-    if codes.is_empty() && g.w.min(g.h) >= 400 {
-        codes = detect(&g.half());
-    }
-    codes
+    scanread::decode(g)
 }
 
-/// Longest side the ladder of [`decode_thorough`] works on (larger pictures are halved
-/// first); it doubles pictures up to this size before thresholding.
-const LADDER_SIDE: u32 = 1200;
-/// Global thresholds tried by [`decode_thorough`], in tenths of the grey range (60 % first:
-/// what read a blurry microscope frame of an LCSC label).
-const THRESHOLDS: [u8; 5] = [6, 5, 7, 4, 8];
 /// Time one thorough read may take at most (checked between the rungs of the ladder).
 #[cfg(not(test))]
 pub const THOROUGH_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -357,53 +160,11 @@ pub const THOROUGH_BUDGET: std::time::Duration = std::time::Duration::from_milli
 #[cfg(test)]
 pub const THOROUGH_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// 2D symbologies: the only ones taken from the preprocessed pictures of the ladder, where
-/// thresholds and blur make bars out of texture far too easily.
-fn is_2d(format: &str) -> bool {
-    matches!(format, "qrcode" | "datamatrix" | "aztec" | "pdf417")
-}
-
-/// Like [`decode`], and when that finds nothing a ladder of preprocessed pictures, tried
-/// one after the other until one reads: quiet zone added around the picture (a code
-/// touching the image edge), stretched contrast, slight blur, doubled size, global
-/// thresholds. For a single frame read on request (MCP `camera_read_code`, the button in
-/// the camera window). Gives up at `deadline` (checked between the rungs); from the ladder
-/// only 2D codes count, 1D barcodes only from the plain pass.
+/// [`decode`], and when that finds nothing the preprocessing ladder of
+/// `scanread::decode_thorough`, until `deadline` (checked between the rungs). For a single
+/// frame read on request (MCP `camera_read_code`, `/api/scan?thorough=1`).
 pub fn decode_thorough(g: &Gray, deadline: std::time::Instant) -> Vec<Code> {
-    let codes = decode(g);
-    if !codes.is_empty() {
-        return codes;
-    }
-    let mut g = Cow::Borrowed(g);
-    while g.w.max(g.h) > LADDER_SIDE {
-        g = Cow::Owned(g.half());
-    }
-    // a uniform picture (no contrast to stretch) holds no code
-    let Some(s) = g.stretched() else { return Vec::new() };
-    let pad = (s.w.min(s.h) / 10).clamp(16, 120);
-    // the quiet zone in the colour of the paper around the code
-    let paper = s.percentile(0.95);
-    let soft = s.blurred();
-    let big_s = s.doubled();
-    let mut rungs: Vec<Box<dyn Fn() -> Gray + '_>> = vec![Box::new(|| s.padded(pad, paper)), Box::new(|| soft.padded(pad, paper))];
-    for t in THRESHOLDS {
-        let big_s = &big_s;
-        rungs.push(Box::new(move || big_s.thresholded((t as u32 * 255 / 10) as u8).padded(pad * 2, 255)));
-    }
-    for t in THRESHOLDS {
-        let soft = &soft;
-        rungs.push(Box::new(move || soft.doubled().thresholded((t as u32 * 255 / 10) as u8).padded(pad * 2, 255)));
-    }
-    for rung in rungs {
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        let codes: Vec<Code> = detect(&rung()).into_iter().filter(|c| is_2d(&c.format)).collect();
-        if !codes.is_empty() {
-            return codes;
-        }
-    }
-    Vec::new()
+    scanread::decode_thorough(g, &mut || std::time::Instant::now() >= deadline)
 }
 
 // ---------------------------------------------------------------------------
@@ -765,7 +526,7 @@ async fn plain_candidates(db: &Db, text: &str, found: &mut Found) -> Result<()> 
 mod tests {
     use super::*;
     use crate::data;
-    use rxing::Writer;
+    use rxing::{BarcodeFormat, Writer};
 
     /// Draws `text` as `format` with a quiet zone, `scale` pixels per module.
     fn draw(text: &str, format: BarcodeFormat, w: i32, h: i32) -> Gray {
@@ -819,36 +580,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reads_two_codes_and_rotated() {
-        // a QR code and a Code 128 side by side
-        let a = draw("{pc:C17414,pm:0805W8F1001T5E,qty:100}", BarcodeFormat::QR_CODE, 300, 300);
-        let b = draw("4016138112238", BarcodeFormat::EAN_13, 400, 160);
-        let (w, h) = (a.w + b.w, a.h.max(b.h));
-        let mut px = vec![255u8; (w * h) as usize];
-        for (img, x0) in [(&a, 0), (&b, a.w)] {
-            for y in 0..img.h {
-                for x in 0..img.w {
-                    px[(y * w + x0 + x) as usize] = img.px[(y * img.w + x) as usize];
-                }
-            }
-        }
-        let codes = decode(&Gray { w, h, px });
-        let texts: HashSet<_> = codes.iter().map(|c| c.text.as_str()).collect();
-        assert!(texts.contains("{pc:C17414,pm:0805W8F1001T5E,qty:100}"), "{codes:?}");
-        assert!(texts.contains("4016138112238"), "{codes:?}");
-        // a Code 128 turned by 90°
-        let c = draw("EL-V7", BarcodeFormat::CODE_128, 500, 140);
-        let mut px = vec![0u8; c.px.len()];
-        for y in 0..c.h {
-            for x in 0..c.w {
-                px[(x * c.h + (c.h - 1 - y)) as usize] = c.px[(y * c.w + x) as usize];
-            }
-        }
-        let codes = decode(&Gray { w: c.h, h: c.w, px });
-        assert_eq!(codes.first().map(|c| c.text.as_str()), Some("EL-V7"));
-    }
-
     fn fixture(name: &str) -> Gray {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qr").join(name);
         load_image(&std::fs::read(p).unwrap()).unwrap()
@@ -859,22 +590,14 @@ mod tests {
         std::time::Instant::now() + std::time::Duration::from_secs(120)
     }
 
-    /// A deadline already past: the ladder stops before its first rung, the plain pass still runs.
+    /// A deadline already past: only the first plain pass runs, the ladder not at all.
     #[test]
     fn ladder_stops_at_the_deadline() {
         let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
         assert!(decode_thorough(&g, std::time::Instant::now()).is_empty());
-        assert_eq!(texts(&decode_thorough(&fixture("qr-lcsc-ws2812s.jpg"), std::time::Instant::now())), [LCSC_WS2812S]);
-    }
-
-    /// How long the ladder takes on the edge-filtered frame (run with `--release --ignored`).
-    #[test]
-    #[ignore]
-    fn ladder_timing() {
-        let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
-        let t = std::time::Instant::now();
-        let codes = decode_thorough(&g, std::time::Instant::now() + std::time::Duration::from_millis(1500));
-        eprintln!("ladder: {:?} in {:?}", texts(&codes), t.elapsed());
+        // a sharp code reads in the first pass even then
+        let sharp = draw("EL-K22", BarcodeFormat::QR_CODE, 300, 300);
+        assert_eq!(texts(&decode_thorough(&sharp, std::time::Instant::now())), ["EL-K22"]);
     }
 
     /// One thorough read at a time; a second is refused as busy (429), not queued.
@@ -927,23 +650,6 @@ mod tests {
         let g = fixture("qr-lcsc-ws2812s-kantenfilter.jpg");
         assert!(decode(&g).is_empty());
         assert_eq!(texts(&decode_thorough(&g, far())), [LCSC_WS2812S]);
-    }
-
-    /// The ladder's picture operations keep sizes and values where they belong.
-    #[test]
-    fn ladder_operations() {
-        let g = Gray { w: 2, h: 2, px: vec![0, 100, 200, 255] };
-        let p = g.padded(1, 9);
-        assert_eq!((p.w, p.h), (4, 4));
-        assert_eq!(p.px, [9, 9, 9, 9, 9, 0, 100, 9, 9, 200, 255, 9, 9, 9, 9, 9]);
-        let d = g.doubled();
-        assert_eq!((d.w, d.h, d.px[0], d.px[15]), (4, 4, 0, 255));
-        assert_eq!(g.thresholded(150).px, [0, 0, 255, 255]);
-        assert_eq!(g.blurred().px, [138; 4]);
-        assert_eq!(g.percentile(0.5), 200);
-        // nothing to read in an empty picture: no false code
-        assert!(decode_thorough(&Gray { w: 64, h: 48, px: vec![128; 64 * 48] }, far()).is_empty());
-        assert!(is_2d("qrcode") && is_2d("datamatrix") && !is_2d("code 128") && !is_2d("ean 13"));
     }
 
     #[test]

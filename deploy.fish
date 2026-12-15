@@ -217,6 +217,27 @@ or die "mktemp fehlgeschlagen"
 umask 022
 
 if test $build -eq 1
+    # the camera window reads codes in the browser: crates/scanread-wasm, built by
+    # npm run build; needs the Rust target and wasm-bindgen-cli in the crate's version
+    # (both per user: rustup, ~/.cargo/bin). ELAGER_SKIP_WASM=1: without, the server reads.
+    if test "$ELAGER_SKIP_WASM" != 1
+        step "Werkzeuge für den Code-Leser (WebAssembly)"
+        command -q cargo; or die "cargo nicht gefunden"
+        set -l skip_hint "(ohne Code-Leser im Browser bauen: ELAGER_SKIP_WASM=1 ./deploy.fish …)"
+        if command -q rustup; and not rustup target list --installed | grep -qx wasm32-unknown-unknown
+            echo "rustup target add wasm32-unknown-unknown"
+            rustup target add wasm32-unknown-unknown; or die "Rust-Ziel wasm32-unknown-unknown nicht installierbar $skip_hint"
+        end
+        set -l wbv (sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/scanread-wasm/Cargo.toml)
+        test -n "$wbv"; or die "Version von wasm-bindgen in crates/scanread-wasm/Cargo.toml nicht gefunden"
+        set -l wb wasm-bindgen
+        set -q WASM_BINDGEN; and set wb $WASM_BINDGEN
+        if test "$($wb --version 2>/dev/null)" != "wasm-bindgen $wbv"
+            echo "cargo install --locked -j 8 wasm-bindgen-cli --version $wbv"
+            cargo install --locked -j 8 wasm-bindgen-cli --version $wbv; or die "wasm-bindgen-cli $wbv nicht installierbar $skip_hint"
+        end
+    end
+
     step "Oberfläche bauen (frontend/dist)"
     command -q npm; or die "npm nicht gefunden"
     pushd frontend

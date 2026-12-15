@@ -98,12 +98,21 @@ function open(id) {
 }
 
 async function start(id) {
-  // the microscope gets the highest resolution it offers (the browser takes the nearest to the ideal)
+  // the microscope gets the highest resolution it offers (the browser takes the nearest to
+  // the ideal), the other cameras 1080p (the button read raises it for one frame, grabFull).
+  // A camera that cannot (or, with two cameras on one USB bus, not now) gets the plain 1080p.
   const big = roleOf(id) === 'microscope';
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: id ? { exact: id } : undefined, width: { ideal: big ? 4096 : 1920 }, height: { ideal: big ? 3072 : 1080 } },
-    audio: false,
-  });
+  const deviceId = id ? { exact: id } : undefined;
+  const plain = { deviceId, width: { ideal: 1920 }, height: { ideal: 1080 } };
+  const want = big ? { deviceId, width: { ideal: 4096 }, height: { ideal: 3072 } } : plain;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: want, audio: false });
+  } catch (e) {
+    const retry = want !== plain && ['OverconstrainedError', 'NotReadableError', 'AbortError'].includes(e?.name) && e?.constraint !== 'deviceId';
+    if (!retry) throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ video: plain, audio: false });
+  }
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -291,6 +300,43 @@ export function grabGray(id, maxSide = 1600) {
     }
   }
   return { w, h, gray, sig };
+}
+
+/** Resolution the button read asks a camera for, for one frame (grabFull). */
+const FULL_WIDTH = 3840, FULL_HEIGHT = 2160;
+/** how long the camera may take to deliver its first frame at the larger size */
+const FULL_WAIT_MS = 2500;
+
+/**
+ * Like grabGray, but first raises camera `id` to up to 3840 × 2160 for this one frame
+ * (track.applyConstraints), when it offers more than it delivers now, then sets it back.
+ * Reads at the current size when the camera cannot or does not change in time.
+ */
+export async function grabFull(id, maxSide = 4096) {
+  const s = streams.get(id);
+  const track = s?.stream.getVideoTracks()[0];
+  const video = s?.video;
+  if (!track || !video) return grabGray(id, maxSide);
+  const caps = track.getCapabilities?.() ?? {};
+  const before = track.getConstraints?.() ?? {};
+  const w0 = video.videoWidth, h0 = video.videoHeight;
+  const width = Math.min(FULL_WIDTH, caps.width?.max ?? 0), height = Math.min(FULL_HEIGHT, caps.height?.max ?? 0);
+  if (!(width > w0 || height > h0)) return grabGray(id, maxSide);
+  try {
+    await track.applyConstraints({ ...before, width: { ideal: width }, height: { ideal: height } });
+    const until = performance.now() + FULL_WAIT_MS;
+    while ((video.videoWidth === w0 && video.videoHeight === h0) && performance.now() < until) await new Promise((r) => setTimeout(r, 40));
+    // a frame decoded at the new size, not the first one of the switch
+    if (video.requestVideoFrameCallback) {
+      await Promise.race([new Promise((r) => video.requestVideoFrameCallback(r)), new Promise((r) => setTimeout(r, 500))]);
+    }
+    return grabGray(id, maxSide);
+  } catch {
+    // the camera refused the size: read what it delivers
+    return grabGray(id, maxSide);
+  } finally {
+    if (streams.get(id)?.stream === s.stream) track.applyConstraints(before).catch(() => {});
+  }
 }
 
 function errorText(e) {

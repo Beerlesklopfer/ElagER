@@ -27,3 +27,13 @@ pub async fn static_handler(uri: Uri) -> Response {
     }
     (StatusCode::NOT_FOUND, "Nicht gefunden").into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    /// The code reader of the camera window (WebAssembly) streams only with this type;
+    /// otherwise the browser loads it the slower way.
+    #[test]
+    fn wasm_is_served_as_application_wasm() {
+        assert_eq!(mime_guess::from_path("assets/scanread_wasm_bg-x.wasm").first_or_octet_stream().essence_str(), "application/wasm");
+    }
+}
