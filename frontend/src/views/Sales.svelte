@@ -1,0 +1,486 @@
+<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  // Sales: invoices (draft → issue → paid / cancellation). Issuing and cancelling
+  // always ask first; the server refuses them without confirm: true.
+  import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
+  import { api, qs } from '../lib/api.js';
+  import { t } from '../lib/i18n.svelte.js';
+  import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
+  import { euro, date, qty } from '../lib/format.js';
+  import { fail, toast } from '../lib/toast.svelte.js';
+  import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { decInput, decShow, lineNet as netOf, localToday, UNITS } from '../lib/sales.js';
+  import Modal from '../components/Modal.svelte';
+  import { app } from '../lib/app.svelte.js';
+
+  const uid = $props.id();
+  const STATES = ['', 'Entwurf', 'offen', 'bezahlt', 'storniert'];
+  let status = $state('');
+  let q = $state('');
+  let rows = $state([]);
+  let timer;
+
+  async function load() {
+    try { rows = await api.get(`/sales/invoices${qs({ status, q })}`); } catch (e) { fail(e); }
+  }
+  $effect(() => { status; load(); });
+  $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
+
+  const statusText = (r) => (r.ueberfaellig ? t('sales.overdue') : t(`sales.status.${r.status}`));
+  const statusClass = (r) => (r.ueberfaellig ? 'bad' : { ausgestellt: 'copper', bezahlt: 'ok' }[r.status] ?? '');
+  const customers = $derived(lookups.addresses);
+
+  // ---- new draft ----
+  let newOpen = $state(false);
+  let newAdr = $state(null);
+  let newProject = $state(null);
+  let newMode = $state('geraet');
+  let projects = $state([]);
+  async function openNew() {
+    newAdr = null; newProject = null; newMode = 'geraet'; newOpen = true;
+    try { projects = await api.get('/projects'); } catch { projects = []; }
+  }
+  async function create(e) {
+    e.preventDefault();
+    try {
+      const r = await api.post('/sales/invoices', {
+        adr_id: newAdr ? Number(newAdr) : null,
+        projekt_id: newProject ? Number(newProject) : null,
+        projekt_positionen: newMode,
+      });
+      newOpen = false;
+      go('sales', r.id);
+      load();
+    } catch (err) { fail(err); }
+  }
+
+  // ---- one invoice ----
+  let inv = $state(null);
+  let form = $state(null);
+  let dirty = $state(false);
+  const draft = $derived(inv?.status === 'Entwurf');
+
+  function toForm(i) {
+    return {
+      adr_id: i.adr_id,
+      kunde_name: i.kunde.name, kunde_zusatz: i.kunde.zusatz, kunde_strasse: i.kunde.strasse,
+      kunde_plz: i.kunde.plz, kunde_ort: i.kunde.ort, kunde_land: i.kunde.land, kunde_ustidnr: i.kunde.ustidnr,
+      leistung_von: i.leistung_von ?? '', leistung_bis: i.leistung_bis ?? '', faellig: i.faellig ?? '',
+      projekt_id: i.projekt_id ?? null, einleitung: i.einleitung ?? '',
+      positionen: i.positionen.map((p) => ({
+        bezeichnung: p.bezeichnung, beschreibung: p.beschreibung,
+        menge: decShow(p.menge), einheit: p.einheit,
+        einzelpreis: decShow(p.einzelpreis),
+        ust_stufe: p.ust_kategorie === 'S' && Number(p.ust_satz) < 10 ? 'ermaessigt' : 'normal',
+        bauteilvariante_id: p.bauteilvariante_id, projektpos_id: p.projektpos_id,
+      })),
+    };
+  }
+  async function open(id) {
+    if (!projects.length) api.get('/projects').then((r) => (projects = r)).catch(() => {});
+    try {
+      inv = await api.get(`/sales/invoices/${id}`);
+      form = toForm(inv);
+      dirty = false;
+    } catch (e) { fail(e); inv = null; }
+  }
+  $effect(() => { const id = route.view === 'sales' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
+  $effect(() => (dirty ? setLeaveGuard(leaveGuard(t('sales.unsaved'), () => (dirty = false))) : undefined));
+  const touch = () => (dirty = true);
+
+  function addLine(kind) {
+    form.positionen = [...form.positionen, kind === 'time'
+      ? { bezeichnung: t('sales.labour'), beschreibung: '', menge: '1', einheit: 'HUR', einzelpreis: '', ust_stufe: 'normal' }
+      : { bezeichnung: '', beschreibung: '', menge: '1', einheit: 'C62', einzelpreis: '', ust_stufe: 'normal' }];
+    touch();
+  }
+  function move(i, d) {
+    const p = [...form.positionen];
+    const j = i + d;
+    if (j < 0 || j >= p.length) return;
+    [p[i], p[j]] = [p[j], p[i]];
+    form.positionen = p;
+    touch();
+  }
+  function removeLine(i) { form.positionen = form.positionen.filter((_, k) => k !== i); touch(); }
+  // net of a line while typing (display only; the server computes the real amounts)
+  // rounded like the server (half away from zero), exact as decimal string
+  const lineNet = (p) => netOf(p.menge, p.einzelpreis);
+
+  async function save() {
+    const pos = [];
+    for (const [i, p] of form.positionen.entries()) {
+      const menge = decInput(p.menge), einzelpreis = decInput(p.einzelpreis);
+      if (menge === null || einzelpreis === null) { fail(new Error(t('sales.bad_number', { n: i + 1 }))); return false; }
+      pos.push({ bezeichnung: p.bezeichnung, beschreibung: p.beschreibung || null, menge, einheit: p.einheit, einzelpreis,
+        ust_stufe: inv.kleinunternehmer ? null : p.ust_stufe, bauteilvariante_id: p.bauteilvariante_id ?? null, projektpos_id: p.projektpos_id ?? null });
+    }
+    try {
+      inv = await api.put(`/sales/invoices/${inv.id}`, {
+        kunde_name: form.kunde_name, kunde_zusatz: form.kunde_zusatz, kunde_strasse: form.kunde_strasse, kunde_plz: form.kunde_plz,
+        kunde_ort: form.kunde_ort, kunde_land: form.kunde_land, kunde_ustidnr: form.kunde_ustidnr,
+        leistung_von: form.leistung_von || null, leistung_bis: form.leistung_bis || null, faellig: form.faellig || null,
+        ...(inv.erweitert ? { projekt_id: form.projekt_id ? Number(form.projekt_id) : null, einleitung: form.einleitung.trim() || null } : {}),
+        positionen: pos,
+      });
+      form = toForm(inv);
+      dirty = false;
+      toast(t('common.saved'));
+      load();
+      return true;
+    } catch (e) { fail(e); return false; }
+  }
+  async function takeAddress(id) {
+    if (!id) return;
+    try {
+      if (dirty && !(await save())) return;
+      inv = await api.put(`/sales/invoices/${inv.id}`, { adr_id: Number(id) });
+      form = toForm(inv);
+      dirty = false;
+    } catch (e) { fail(e); }
+  }
+  async function delDraft() {
+    if (!(await askDelete(t('sales.draft_of', { name: inv.kunde.name || '—' })))) return;
+    try { await api.del(`/sales/invoices/${inv.id}`); dirty = false; toast(t('common.deleted')); go('sales'); load(); } catch (e) { fail(e); }
+  }
+  async function issue() {
+    if (dirty && !(await save())) return;
+    if (inv.pruefung.length) { fail(new Error(inv.pruefung[0])); return; }
+    const ok = await ask({ title: t('sales.issue_title'), text: t('sales.issue_text', { name: inv.kunde.name, sum: euro(inv.summen.brutto) }), ok: t('sales.issue'), danger: true });
+    if (!ok) return;
+    try {
+      const r = await api.post(`/sales/invoices/${inv.id}/issue`, { confirm: true });
+      toast(t('sales.issued', { nr: r.nummer }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 9000);
+      await open(inv.id);
+      load();
+    } catch (e) { fail(e); }
+  }
+  async function cancel() {
+    const ok = await ask({ title: t('sales.cancel_title'), text: t('sales.cancel_text', { nr: inv.nummer }), ok: t('sales.cancel'), danger: true });
+    if (!ok) return;
+    try {
+      const r = await api.post(`/sales/invoices/${inv.id}/cancel`, { confirm: true });
+      toast(t('sales.cancelled', { nr: r.nummer }));
+      go('sales', r.id);
+      load();
+    } catch (e) { fail(e); }
+  }
+  async function showPdf() {
+    // a new tab first (pop-up blockers allow it only right on the click), the PDF follows
+    const w = window.open('', '_blank');
+    try {
+      const res = await api.raw(`/sales/invoices/${inv.id}/pdf`);
+      const url = URL.createObjectURL(await res.blob());
+      if (w) w.location = url; else window.location = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { w?.close(); fail(e); }
+  }
+  async function downloadPdf() {
+    try {
+      const res = await api.raw(`/sales/invoices/${inv.id}/pdf`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = Object.assign(document.createElement('a'), { href: url, download: `${inv.nummer}.pdf` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { fail(e); }
+  }
+
+  let payOpen = $state(false);
+  let payDate = $state('');
+  let payAmount = $state('');
+  function openPay() {
+    payDate = localToday();
+    payAmount = decShow(inv.bezahlt_betrag ?? inv.summe_brutto);
+    payOpen = true;
+  }
+  async function pay(e) {
+    e.preventDefault();
+    const betrag = decInput(payAmount);
+    if (betrag === null) { fail(new Error(t('sales.bad_amount'))); return; }
+    try {
+      inv = await api.post(`/sales/invoices/${inv.id}/paid`, { am: payDate || null, betrag });
+      payOpen = false;
+      toast(t('common.saved'));
+      load();
+    } catch (err) { fail(err); }
+  }
+</script>
+
+<div class="page">
+  <header class="head">
+    <h1>{t('sales.title')}</h1>
+    <div class="seg" role="tablist">
+      {#each STATES as s}
+        <button role="tab" aria-selected={status === s} class:on={status === s} onclick={() => (status = s)}>{s ? t(`sales.filter.${s}`) : t('common.all')}</button>
+      {/each}
+    </div>
+    <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
+    <button class="btn primary" onclick={openNew}>{t('sales.new')}</button>
+  </header>
+
+  {#if app.info && !app.info.invoices_enabled}<div class="note warn">{t('sales.no_folder')}</div>{/if}
+  {#if app.info?.invoice_font && !app.info.invoice_font.ok}<div class="note warn">{app.info.invoice_font.fehler}</div>{/if}
+
+  <div class="split" class:with={!!inv}>
+    <section class="panel list">
+      {#if rows.length}
+        <table class="data">
+          <thead><tr>
+            <th>{t('sales.number')}</th><th>{t('common.date')}</th><th>{t('sales.customer')}</th>
+            <th class="num">{t('sales.amount')}</th><th>{t('common.status')}</th>
+          </tr></thead>
+          <tbody>
+            {#each rows as r (r.id)}
+              <tr class="row" class:sel={inv?.id === r.id} onclick={() => go('sales', r.id)}>
+                <td class="mono"><a href={`#/sales/${r.id}`}>{r.nummer ?? t('sales.status.Entwurf')}</a>{#if r.art === 'Storno'} <span class="small muted">{t('sales.storno')}</span>{/if}</td>
+                <td class="mono">{date(r.datum)}</td>
+                <td>{r.kunde_name}</td>
+                <td class="num mono">{r.betrag != null ? euro(r.betrag) : ''}{#if r.status === 'Entwurf'}<div class="small muted">{t('sales.net')}</div>{/if}</td>
+                <td><span class="chip {statusClass(r)}">{statusText(r)}</span>{#if r.faellig && r.status === 'ausgestellt'}<div class="small muted">{t('sales.due')} {date(r.faellig)}</div>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {:else}
+        <p class="empty">{t('sales.empty')}</p>
+      {/if}
+    </section>
+
+    {#if inv && form}
+      <section class="panel detail">
+        <header class="dhead">
+          <h2>{inv.art === 'Storno' ? t('sales.storno') : t('sales.invoice')} {inv.nummer ?? ''}</h2>
+          <span class="chip {statusClass(inv)}">{t(`sales.status.${inv.status}`)}</span>
+          {#if inv.kleinunternehmer}<span class="chip">{t('sales.small_business')}</span>{/if}
+          <button class="btn quiet small close" onclick={() => go('sales')} aria-label={t('common.close')}>✕</button>
+        </header>
+
+        {#if draft}
+          <div class="grid2">
+            <fieldset>
+              <legend>{t('sales.customer')}</legend>
+              <label class="field">{t('sales.take_address')}
+                <select value={form.adr_id ?? ''} onchange={(e) => takeAddress(e.currentTarget.value)}>
+                  <option value="">—</option>
+                  {#each customers as a}<option value={a.id}>{a.bezeichnung}</option>{/each}
+                </select>
+              </label>
+              <label class="field">{t('sales.name')}<input bind:value={form.kunde_name} oninput={touch} maxlength="100" /></label>
+              <label class="field">{t('sales.addition')}<input bind:value={form.kunde_zusatz} oninput={touch} maxlength="100" /></label>
+              <label class="field">{t('sales.street')}<input bind:value={form.kunde_strasse} oninput={touch} maxlength="100" /></label>
+              <div class="row3">
+                <label class="field">{t('sales.zip')}<input bind:value={form.kunde_plz} oninput={touch} maxlength="20" /></label>
+                <label class="field">{t('sales.city')}<input bind:value={form.kunde_ort} oninput={touch} maxlength="100" /></label>
+                <label class="field">{t('sales.country')}<input bind:value={form.kunde_land} oninput={touch} maxlength="2" class="cc" /></label>
+              </div>
+              <label class="field">{t('sales.vat_id')}<input bind:value={form.kunde_ustidnr} oninput={touch} maxlength="20" /></label>
+              {#if inv.kunde_nr}<p class="small muted">{t('sales.customer_no')} {inv.kunde_nr}</p>{/if}
+            </fieldset>
+            <fieldset>
+              <legend>{t('sales.dates')}</legend>
+              <label class="field">{t('sales.supply_from')}<input type="date" bind:value={form.leistung_von} oninput={touch} /></label>
+              <label class="field">{t('sales.supply_to')}<input type="date" bind:value={form.leistung_bis} oninput={touch} /></label>
+              <label class="field">{t('sales.due')}<input type="date" bind:value={form.faellig} oninput={touch} /></label>
+              <p class="small muted">{t('sales.dates_hint')}</p>
+            </fieldset>
+          </div>
+          {#if inv.erweitert}
+            <div class="grid2">
+              <label class="field">{t('sales.project')}
+                <select bind:value={form.projekt_id} onchange={touch}>
+                  <option value={null}>—</option>
+                  {#each projects as p}<option value={p.id}>{p.bezeichnung}</option>{/each}
+                </select>
+              </label>
+              <label class="field">{t('sales.intro')}
+                <textarea bind:value={form.einleitung} oninput={touch} rows="2" maxlength="2000" placeholder={inv.einleitung_standard}></textarea>
+              </label>
+            </div>
+          {:else if inv.projekt_name}
+            <p class="small">{t('sales.project')}: {inv.projekt_name}</p>
+          {/if}
+
+          <table class="data lines">
+            <thead><tr>
+              <th>#</th><th>{t('sales.item')}</th><th class="num">{t('sales.qty')}</th><th>{t('sales.unit')}</th>
+              <th class="num">{t('sales.unit_price')}</th>{#if !inv.kleinunternehmer}<th>{t('sales.vat')}</th>{/if}<th class="num">{t('sales.total')}</th><th></th>
+            </tr></thead>
+            <tbody>
+              {#each form.positionen as p, i}
+                <tr>
+                  <td class="mono">{i + 1}</td>
+                  <td class="wide">
+                    <input bind:value={p.bezeichnung} oninput={touch} maxlength="255" aria-label={t('sales.item')} placeholder={t('sales.item')} />
+                    <textarea bind:value={p.beschreibung} oninput={touch} rows="1" aria-label={t('sales.description')} placeholder={t('sales.description')}></textarea>
+                  </td>
+                  <td><input class="n" bind:value={p.menge} oninput={touch} inputmode="decimal" aria-label={t('sales.qty')} /></td>
+                  <td>
+                    <select bind:value={p.einheit} onchange={touch} aria-label={t('sales.unit')}>
+                      {#each UNITS as u}<option value={u}>{t(`sales.unit.${u}`)}</option>{/each}
+                      {#if !UNITS.includes(p.einheit)}<option value={p.einheit}>{p.einheit}</option>{/if}
+                    </select>
+                  </td>
+                  <td><input class="n" bind:value={p.einzelpreis} oninput={touch} inputmode="decimal" aria-label={t('sales.unit_price')} /></td>
+                  {#if !inv.kleinunternehmer}
+                    <td><select bind:value={p.ust_stufe} onchange={touch} aria-label={t('sales.vat')}>
+                      <option value="normal">{t('sales.vat_normal')}</option><option value="ermaessigt">{t('sales.vat_reduced')}</option>
+                    </select></td>
+                  {/if}
+                  <td class="num mono">{lineNet(p) != null ? euro(lineNet(p)) : ''}</td>
+                  <td class="rowbtns">
+                    <button class="btn small quiet" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t('sales.up')}>↑</button>
+                    <button class="btn small quiet" onclick={() => move(i, 1)} disabled={i === form.positionen.length - 1} aria-label={t('sales.down')}>↓</button>
+                    <button class="btn small quiet danger" onclick={() => removeLine(i)} aria-label={t('common.delete')}>✕</button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <div class="btns">
+            <button class="btn small" onclick={() => addLine('text')}>{t('sales.add_line')}</button>
+            <button class="btn small" onclick={() => addLine('time')}>{t('sales.add_time')}</button>
+          </div>
+        {:else}
+          <div class="grid2">
+            <div>
+              <p><strong>{inv.kunde.name}</strong><br />{#if inv.kunde.zusatz}{inv.kunde.zusatz}<br />{/if}{inv.kunde.strasse}<br />{inv.kunde.plz} {inv.kunde.ort} {inv.kunde.land !== 'DE' ? inv.kunde.land : ''}</p>
+              {#if inv.kunde.ustidnr}<p class="small">{t('sales.vat_id')} {inv.kunde.ustidnr}</p>{/if}
+            </div>
+            <dl class="facts">
+              <dt>{t('common.date')}</dt><dd>{date(inv.datum)}</dd>
+              {#if inv.kunde_nr}<dt>{t('sales.customer_no')}</dt><dd>{inv.kunde_nr}</dd>{/if}
+              {#if inv.projekt_name}<dt>{t('sales.project')}</dt><dd>{inv.projekt_name}</dd>{/if}
+              <dt>{t('sales.supply')}</dt><dd>{date(inv.leistung_von)}{#if inv.leistung_bis} – {date(inv.leistung_bis)}{/if}</dd>
+              {#if inv.faellig}<dt>{t('sales.due')}</dt><dd>{date(inv.faellig)}</dd>{/if}
+              {#if inv.bezahlt_am}<dt>{t('sales.paid_on')}</dt><dd>{date(inv.bezahlt_am)} · {euro(inv.bezahlt_betrag)}</dd>{/if}
+              {#if inv.bezug_nummer}<dt>{t('sales.cancels')}</dt><dd><a href={`#/sales/${inv.bezug_id}`}>{inv.bezug_nummer}</a></dd>{/if}
+              {#if inv.storno_nummer}<dt>{t('sales.cancelled_by')}</dt><dd><a href={`#/sales/${inv.storno_id}`}>{inv.storno_nummer}</a></dd>{/if}
+              <dt>{t('sales.issued_by')}</dt><dd>{inv.ausgestellt_von ?? ''}</dd>
+            </dl>
+          </div>
+          <table class="data lines">
+            <thead><tr><th>#</th><th>{t('sales.item')}</th><th class="num">{t('sales.qty')}</th><th>{t('sales.unit')}</th><th class="num">{t('sales.unit_price')}</th><th class="num">{t('sales.total')}</th></tr></thead>
+            <tbody>
+              {#each inv.positionen as p}
+                <tr><td class="mono">{p.nr}</td><td>{p.bezeichnung}{#if p.beschreibung}<div class="small muted">{p.beschreibung}</div>{/if}</td>
+                  <td class="num mono">{qty(p.menge)}</td><td>{t(`sales.unit.${p.einheit}`) === `sales.unit.${p.einheit}` ? p.einheit : t(`sales.unit.${p.einheit}`)}</td>
+                  <td class="num mono">{euro(p.einzelpreis)}</td><td class="num mono">{euro(p.netto)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+
+        <dl class="totals">
+          {#if !inv.kleinunternehmer}
+            <dt>{t('sales.net')}</dt><dd class="mono">{euro(inv.summen.netto)}</dd>
+            {#each inv.summen.gruppen as g}<dt>{t('sales.vat')} {qty(g.satz)} %</dt><dd class="mono">{euro(g.steuer)}</dd>{/each}
+          {/if}
+          <dt><strong>{t('sales.gross')}</strong></dt><dd class="mono"><strong>{euro(inv.summen.brutto)}</strong></dd>
+        </dl>
+        {#if inv.kleinunternehmer}<p class="small muted">{t('sales.small_business_note')}</p>{/if}
+
+        {#if draft}
+          {#if inv.pruefung.length}
+            <div class="note warn"><strong>{t('sales.not_ready')}</strong><ul>{#each inv.pruefung as m}<li>{m}</li>{/each}</ul></div>
+          {/if}
+          {#each inv.warnungen as w}<div class="note">{w}</div>{/each}
+          <div class="btns end">
+            <button class="btn quiet danger" onclick={delDraft}>{t('sales.delete_draft')}</button>
+            <button class="btn" onclick={save} disabled={!dirty}>{t('common.save')}</button>
+            <button class="btn primary" onclick={issue} disabled={!dirty && inv.pruefung.length > 0} title={t('sales.issue_hint')}>{t('sales.issue')}</button>
+          </div>
+        {:else}
+          <div class="btns end">
+            <button class="btn" onclick={showPdf}>{t('sales.show_pdf')}</button>
+            <button class="btn" onclick={downloadPdf}>{t('sales.download_pdf')}</button>
+            {#if inv.art === 'Rechnung' && (inv.status === 'ausgestellt' || inv.status === 'bezahlt')}
+              <button class="btn" onclick={openPay}>{inv.status === 'bezahlt' ? t('sales.edit_payment') : t('sales.mark_paid')}</button>
+              <button class="btn danger" onclick={cancel}>{t('sales.cancel')}</button>
+            {/if}
+          </div>
+          {#if inv.sha256}<p class="small muted mono">SHA-256 {inv.sha256}</p>{/if}
+        {/if}
+      </section>
+    {/if}
+  </div>
+</div>
+
+<Modal bind:open={newOpen} title={t('sales.new')} width={460}>
+  <form id={`new-${uid}`} class="form" onsubmit={create}>
+    <label class="field">{t('sales.customer')}
+      <select bind:value={newAdr}>
+        <option value={null}>{t('sales.customer_of_project')}</option>
+        {#each customers as a}<option value={a.id}>{a.bezeichnung}</option>{/each}
+      </select>
+    </label>
+    <label class="field">{t('sales.project')}
+      <select bind:value={newProject}>
+        <option value={null}>—</option>
+        {#each projects as p}<option value={p.id}>{p.bezeichnung}</option>{/each}
+      </select>
+    </label>
+    {#if newProject}
+      <label class="field">{t('sales.project_lines')}
+        <select bind:value={newMode}>
+          <option value="geraet">{t('sales.mode.geraet')}</option>
+          <option value="stueckliste">{t('sales.mode.stueckliste')}</option>
+          <option value="keine">{t('sales.mode.keine')}</option>
+        </select>
+      </label>
+    {/if}
+  </form>
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (newOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`new-${uid}`}>{t('sales.create_draft')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={payOpen} title={t('sales.mark_paid')} width={380}>
+  <form id={`pay-${uid}`} class="form" onsubmit={pay}>
+    <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payDate} required /></label>
+    <label class="field">{t('sales.amount')}<input bind:value={payAmount} inputmode="decimal" required /></label>
+  </form>
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (payOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`pay-${uid}`}>{t('common.save')}</button>
+  {/snippet}
+</Modal>
+
+<style>
+  .page { padding: var(--s5); display: grid; gap: var(--s4); max-width: 1600px; align-content: start; }
+  .head { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r-s); overflow: hidden; }
+  .seg button { border: 0; background: var(--silk); padding: 6px var(--s3); cursor: pointer; }
+  .seg button.on { background: var(--ink); color: #fff; font-weight: 700; }
+  .split { display: grid; gap: var(--s4); grid-template-columns: 1fr; align-items: start; }
+  .split.with { grid-template-columns: minmax(320px, 2fr) 3fr; }
+  @media (max-width: 1100px) { .split.with { grid-template-columns: 1fr; } }
+  .panel { padding: var(--s3) var(--s4) var(--s4); overflow: auto; }
+  tr.row { cursor: pointer; }
+  tr.row:hover, tr.row.sel { background: var(--silk); }
+  .dhead { display: flex; gap: var(--s3); align-items: center; margin-bottom: var(--s3); }
+  .dhead .close { margin-left: auto; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); margin-bottom: var(--s3); }
+  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+  fieldset { border: 1px solid var(--line-2); border-radius: var(--r-s); padding: var(--s3); display: grid; gap: var(--s2); }
+  .row3 { display: grid; grid-template-columns: 1fr 2fr 4em; gap: var(--s2); }
+  .cc { text-transform: uppercase; }
+  .lines input, .lines select, .lines textarea { width: 100%; }
+  .lines .wide { min-width: 16em; }
+  .lines textarea { margin-top: 2px; font-size: 0.88rem; resize: vertical; }
+  .lines input.n { width: 6em; text-align: right; font-family: var(--mono); }
+  .rowbtns { white-space: nowrap; }
+  .btns { display: flex; gap: var(--s2); margin-top: var(--s3); flex-wrap: wrap; }
+  .btns.end { justify-content: flex-end; }
+  .totals { display: grid; grid-template-columns: auto 9em; justify-content: end; gap: 4px var(--s4); margin-top: var(--s3); }
+  .totals dd { text-align: right; margin: 0; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px var(--s3); margin: 0; }
+  .facts dd { margin: 0; }
+  .note { padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 1px solid var(--line-2); margin-top: var(--s2); }
+  .note.warn { border-color: var(--amber); background: var(--amber-tint); }
+  .note ul { margin: 4px 0 0; padding-left: 1.2em; }
+  .form { display: grid; gap: var(--s3); }
+</style>

@@ -372,6 +372,16 @@ les écritures de tous les autres sont refusées avec 423 Locked.
 ElageR.ini\~:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-invoice\-dir " dossier"
+Dossier des factures émises (PDF/A-3 en lecture seule avec facture
+électronique, à conserver 10 ans : à sauvegarder).
+Par défaut en mode serveur :
+.B invoices
+à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon dans le
+dossier d'état d'ElageR.
+ElageR.ini :
+.BR "[Dateien] Rechnungen" .
+.TP
 .BI \-\-library " dossier"
 Dossier des bibliothèques KiCad propres (symboles, empreintes, modèles 3D).
 Uniquement en mode serveur (sur le réseau ou avec

@@ -107,7 +107,9 @@ else
 PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
 KI-Schnittstelle (MCP). Dieses Paket ist der Server; Arbeitsplätze
 installieren elager-cli."
-    extra="Suggests:       elager-cli"
+    # Liberation Sans: the only font of the invoice PDFs (Fedora/RHEL package name)
+    extra="Suggests:       elager-cli
+Requires:       liberation-sans-fonts"
     # after the old package's files are gone (in %post of an upgrade the old
     # elager.service still exists): earlier packages enabled the local user
     # service elager.service for all users; that link marks an upgrade from the

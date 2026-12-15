@@ -373,6 +373,16 @@ as gravações de qualquer outro são recusadas com 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-invoice\-dir " pasta"
+Pasta das faturas emitidas (PDF/A-3 só de leitura com fatura eletrónica,
+guardadas 10 anos: fazer cópia de segurança).
+Predefinição no modo servidor:
+.B invoices
+junto ao repositório da biblioteca ou das pastas de projetos; caso
+contrário, na pasta de estado do ElageR.
+ElageR.ini:
+.BR "[Dateien] Rechnungen" .
+.TP
 .BI \-\-library " pasta"
 Pasta das bibliotecas próprias do KiCad (símbolos, footprints, modelos 3D).
 Apenas no modo servidor (na rede ou com

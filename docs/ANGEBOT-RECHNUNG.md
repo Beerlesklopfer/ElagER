@@ -135,6 +135,14 @@ EleLa hat keine Rechnungen. Beträge als `DECIMAL(15,2)` bzw. Mengen
 6. **Storno einer Rechnung**: Stornorechnung mit eigener Nummer und negativen
    Beträgen, Verweis auf das Original; das Original wird `storniert`, seine
    Lieferscheine wieder `ausgeliefert` (neu berechenbar). Lager unberührt.
+   Nummer (R1): aus dem Nummernkreis der Gutschriften (`GS…`), damit der
+   Rechnungskreis `RE…` lückenlos nur Rechnungen zählt; `Art` = `Storno`,
+   `Bezug_ID` → Original, gleiche Steuerbehandlung und gleicher
+   Leistungszeitraum wie das Original. Der Beleg heißt „Stornorechnung“, nie
+   „Gutschrift“ (das Wort bedeutet nach § 14 Abs. 2 UStG eine
+   Abrechnungsgutschrift des Leistungsempfängers). In der E-Rechnung ist er
+   Typ 381 (Gutschrift/Credit Note) mit positiven Beträgen und dem Verweis
+   auf die Originalrechnung (BG-3).
 7. **Storno eines Lieferscheins** (nur solange nicht berechnet): Gegenbuchung
    auf dieselben Plätze, Status `storniert`. **Rückware** nach der Rechnung:
    Rücklieferschein (Zugang) plus Gutschrift.
@@ -178,6 +186,7 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 | --- | --- | --- |
 | R0 | Firmenstammdaten, USt-Sätze, Nummernkreise (Rechnung, Lieferschein), Tabellen für Lieferschein und Rechnung mit Sperr-Triggern (SQLite, PostgreSQL, MariaDB) | Tests: Nummernvergabe parallel ohne Lücke/Doppelung; UPDATE/DELETE eines ausgestellten Belegs schlägt auf allen drei DBs fehl, auch per direktem SQL |
 | R1 | Rechnung ohne Lieferschein: Entwurf, Ausstellen, PDF/A-3 + CII, Storno, bezahlt | KoSIT- und Mustang-Validierung grün für Fixtures: Kleinunternehmer B2B und B2C; Regelbesteuerung 19 %/7 % gemischt; `AE`, `K`, `G`, `Z`; Storno je Fall; dazu ein Test, dass ein Steuersatz > 0 bei Kleinunternehmer abgewiesen wird, und die Grenzprüfung 25.000/100.000 €; Summenrundung je Steuersatz nach EN 16931 |
+| R1 – Stand | **umgesetzt** (`feat/rechnung-r1`): Entwurf (frei, aus Projekt: Gerät oder Stückliste), Ausstellen, PDF/A-3 + CII (Typst, Vorlage `assets/invoice/rechnung.typ`, DIN 5008 Form B), Storno (`GS…`), bezahlt; GUI-Reiter „Verkauf“ und MCP-Werkzeuge schon hier (aus R4 vorgezogen) | Mustang (veraPDF + EN-16931-Schematron) in CI grün für Kleinunternehmer B2C, B2B, Storno, Regelbesteuerung 19 %/7 % und deren Storno. Rechnungstests auch auf PostgreSQL und MariaDB (CI-Job „Verkaufstabellen“). Seit dem Review auf DDL v24: Bankkonten aus `elager_bankkonto`, Prüfziffern von USt-IdNr. und IBAN, Teilzahlungen gesperrt bis zum Journal. **Offen:** `AE`, `K`, `G`, `Z` (ElageR weist sie beim Ausstellen ab); KoSIT (die offizielle Konfiguration kennt nur XRechnung-Szenarien); Rabatt je Position; Teilzahlungen (Journal) |
 | R2 | Lieferschein: Ausliefern mit Lagerabgang und Seriennummern, Storno mit Gegenbuchung, Rücklieferschein; Rechnung aus Lieferscheinen (Sammelrechnung) | Bestand und `bauteilbewegung` nach Ausliefern/Storno exakt wie erwartet; Fehlbestand bricht ohne jede Buchung ab; Rechnungsstorno lässt das Lager unberührt und gibt die Lieferscheine frei |
 | R3 | Angebote auf `kosten`/`kostenpos`, Angebot → Lieferschein/Rechnung, Positionen aus Projekt/Variante | EleLa zeigt ein von ElageR angelegtes Angebot korrekt an (Rundreise mit der Demo-DB) |
 | R4 | GUI-Reiter „Verkauf“, MCP-Werkzeuge, CSV/DATEV-Export, Verfahrensdokumentation (Vorlage) | DATEV-Import beim Steuerberater bzw. in einem Prüfwerkzeug ohne Fehler |
@@ -192,7 +201,8 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 3. ~~Was wird berechnet~~: Geräte, Bauteile und Arbeitszeit; Lagerabgang
    über den vorgelagerten Lieferschein (Nutzer, 15.12.2026).
 4. Bedeutung von `kosten.Status` in EleLa (lesend gegen die echte DB prüfen).
-5. Typst als Abhängigkeit (Größe des Binarys, Lizenz Apache-2.0 – passt) oder
-   `krilla`.
+5. ~~Typst als Abhängigkeit~~: Typst 0.15 als Bibliothek (Apache-2.0), R1.
+   Schrift Liberation Sans (SIL OFL 1.1) als Paketabhängigkeit, nicht im
+   Programm.
 6. Verfahrensdokumentation: ElageR liefert eine Vorlage, der Nutzer ergänzt
    seinen Ablauf.

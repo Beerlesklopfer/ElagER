@@ -1,0 +1,44 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// node --test: number input of the invoice editor.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { decInput, decShow, lineNet, localToday } from './sales.js';
+
+test('German and English decimals become plain decimal strings', () => {
+  assert.equal(decInput('12,50'), '12.50');
+  assert.equal(decInput('1.234,5'), '1234.5');
+  assert.equal(decInput('12.50'), '12.50');
+  assert.equal(decInput(' 3 '), '3');
+  assert.equal(decInput('-2,5'), '-2.5');
+  assert.equal(decInput(',5'), '0.5');
+  assert.equal(decInput('7,'), '7');
+  assert.equal(decInput('1 234,00 €'), '1234.00');
+});
+
+test('no number is null, never 0', () => {
+  for (const v of ['', 'abc', '1,2,3', '1.2.3', '--1', null, undefined, '1e3']) assert.equal(decInput(v), null, String(v));
+});
+
+test('server decimals shown without trailing zeros', () => {
+  assert.equal(decShow('12.50'), '12,5');
+  assert.equal(decShow('3.000'), '3');
+  assert.equal(decShow('120'), '120');
+  assert.equal(decShow('0.10', false), '0.1');
+  assert.equal(decShow(null), '');
+});
+
+test('line net rounds half away from zero, exactly', () => {
+  assert.equal(lineNet('1', '0,005'), '0.01');
+  assert.equal(lineNet('-1', '0,005'), '-0.01');
+  assert.equal(lineNet('3', '1,115'), '3.35');
+  assert.equal(lineNet('6,5', '45'), '292.50');
+  assert.equal(lineNet('0,1', '0,2'), '0.02');
+  assert.equal(lineNet('1.234,5', '2'), '2469.00');
+  assert.equal(lineNet('x', '2'), null);
+});
+
+test('local today is the local calendar day', () => {
+  assert.equal(localToday(new Date(2026, 11, 16, 0, 30)), '2026-12-16');
+});

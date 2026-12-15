@@ -124,6 +124,17 @@ pub const TEXTS: &[Entry] = &[
             "Pasta dentro de um --doc-root abaixo da qual o WebDAV (/dav/) pode escrever; repetível. Sem ela o WebDAV é só de leitura",
         ],
     ),
+    ("/invoice_dir#value", FOLDER),
+    (
+        "/invoice_dir",
+        [
+            "Folder of the issued invoices (read-only PDF/A-3, kept for years: back it up). Default on a server: `invoices` next to the library repository or the project folders, else `invoices` in ElageR's state folder",
+            "Ordner der ausgestellten Rechnungen (schreibgeschützte PDF/A-3, jahrelang aufzubewahren: sichern). Standard auf einem Server: `invoices` neben dem Bibliotheks-Repository oder den Projektordnern, sonst `invoices` im Zustandsordner von ElageR",
+            "Dossier des factures émises (PDF/A-3 en lecture seule, à conserver des années : à sauvegarder). Par défaut sur un serveur : `invoices` à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon `invoices` dans le dossier d'état d'ElageR",
+            "Carpeta de las facturas emitidas (PDF/A-3 de solo lectura, se conservan años: respaldarla). Por defecto en un servidor: `invoices` junto al repositorio de la biblioteca o las carpetas de proyectos; si no, `invoices` en la carpeta de estado de ElageR",
+            "Pasta das faturas emitidas (PDF/A-3 só de leitura, guardadas durante anos: fazer cópia de segurança). Predefinição num servidor: `invoices` junto ao repositório da biblioteca ou das pastas de projetos; caso contrário, `invoices` na pasta de estado do ElageR",
+        ],
+    ),
     ("/library#value", FOLDER),
     (
         "/library",

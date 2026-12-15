@@ -325,6 +325,33 @@ no KiCad como
 As bibliotecas padrão vêm do pacote do KiCad.
 Linha de comandos:
 .BR \-\-library .
+.TP
+.BR Rechnungen " (pasta; predefinição: vazio)"
+Pasta das faturas emitidas: ficheiros PDF/A-3 só de leitura com a fatura
+eletrónica integrada (ZUGFeRD/Factur-X), como
+.IB ano / número .pdf ;
+guardar e fazer cópia de segurança durante 10 anos.
+Um ficheiro
+.B vorlage/rechnung.typ
+nela substitui o layout incorporado (Typst).
+Vazio: no modo servidor
+.B invoices
+junto ao repositório da biblioteca ou das pastas de projetos; caso contrário,
+na pasta de estado do ElageR.
+Linha de comandos:
+.BR \-\-invoice\-dir .
+.SS [Rechnung]
+.TP
+.BR Schriftordner " (pasta; predefinição: vazio)"
+Pasta com a fonte das faturas, Liberation Sans
+.RB ( LiberationSans\-*.ttf ).
+Vazio: as pastas dos pacotes
+.B fonts\-liberation
+(Debian/Ubuntu) e
+.B liberation\-sans\-fonts
+(Fedora/RHEL).
+Nunca é usada outra fonte: sem ela não é possível emitir faturas.
+Necessário em Windows e macOS.
 .SS [KiCad]
 .TP
 .BR Server " (lista de nomes de host; padrão: vazia)"

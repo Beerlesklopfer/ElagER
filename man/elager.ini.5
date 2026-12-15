@@ -322,6 +322,33 @@ in KiCad as
 The standard libraries come from the KiCad package.
 Command line:
 .BR \-\-library .
+.TP
+.BR Rechnungen " (folder; default: empty)"
+Folder of the issued invoices: read-only PDF/A-3 files with the embedded
+e-invoice (ZUGFeRD/Factur-X), as
+.IB year / number .pdf ;
+keep and back them up for 10 years.
+A file
+.B vorlage/rechnung.typ
+in it replaces the built-in invoice layout (Typst).
+Empty: in server mode
+.B invoices
+next to the library repository or the project folder storage, else in
+ElageR's state folder.
+Command line:
+.BR \-\-invoice\-dir .
+.SS [Rechnung]
+.TP
+.BR Schriftordner " (folder; default: empty)"
+Folder with the font of the invoices, Liberation Sans
+.RB ( LiberationSans\-*.ttf ).
+Empty: the folders of the packages
+.B fonts\-liberation
+(Debian/Ubuntu) and
+.B liberation\-sans\-fonts
+(Fedora/RHEL).
+No other font is used: without it no invoice can be issued.
+Needed on Windows and macOS.
 .SS [KiCad]
 .TP
 .BR Server " (list of hosts; default: empty)"

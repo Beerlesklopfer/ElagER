@@ -628,6 +628,25 @@ impl Db {
         })
     }
 
+    /// Starts a transaction for reading only (one consistent view over several
+    /// queries; SQLite: deferred, takes no write lock). Also on a read-only
+    /// database; nothing is meant to be written in it.
+    pub async fn begin_read(&self) -> Result<Tx> {
+        let inner = match &self.pool {
+            Pool::Sqlite(p) => TxInner::Sqlite(p.begin().await?),
+            Pool::Pg(p) => TxInner::Pg(p.begin().await?),
+            Pool::My(p) => TxInner::My(p.begin().await?),
+        };
+        Ok(Tx {
+            inner: Some(inner),
+            backend: self.backend,
+            schema: self.schema.read().await.clone(),
+            has_session: false,
+            user: String::new(),
+            stock_guard: None,
+        })
+    }
+
     /// Starts a write transaction for stock bookings: takes the process-local
     /// stock mutex *before* `BEGIN` and keeps it inside the [`Tx`] until the
     /// transaction ends, so bookings of this process run one after another.

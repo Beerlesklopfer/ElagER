@@ -408,6 +408,16 @@ anyone else are refused with 423 Locked.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-invoice\-dir " folder"
+Folder of the issued invoices (read-only PDF/A-3 with e-invoice, kept for
+10 years: back it up).
+Default in server mode:
+.B invoices
+next to the library repository or the project folder storage, else in
+ElageR's state folder.
+ElageR.ini:
+.BR "[Dateien] Rechnungen" .
+.TP
 .BI \-\-library " folder"
 Folder of the users' own KiCad libraries (symbols, footprints, 3D models).
 Server mode only (on the network or with

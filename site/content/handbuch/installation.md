@@ -34,7 +34,7 @@ sudo apt install elager git nginx        # Debian, Ubuntu
 sudo dnf install elager git nginx        # Fedora, RHEL
 ```
 
-`git` braucht ElageR für die Bibliothek, die Projekt-Repositories und die Firmware; fehlt es, bleiben diese Funktionen aus. Das Paket `elager` zieht `git` nicht selbst nach. Optional ist KiCad 9 oder neuer (`kicad-cli`) für die 3D-Ansicht und Bilder der Platine.
+`git` braucht ElageR für die Bibliothek, die Projekt-Repositories und die Firmware; fehlt es, bleiben diese Funktionen aus. Das Paket `elager` zieht `git` nicht selbst nach. Mit installiert wird dagegen die Schrift der Rechnungen, Liberation Sans (`fonts-liberation`, unter Fedora/RHEL `liberation-sans-fonts`); ohne sie stellt ElageR keine Rechnung aus. Unter Windows und macOS die Dateien `LiberationSans-*.ttf` in einen Ordner legen und ihn unter `[Rechnung] Schriftordner` eintragen. Optional ist KiCad 9 oder neuer (`kicad-cli`) für die 3D-Ansicht und Bilder der Platine.
 
 Das Paket schaltet nichts ein. Es bringt mit:
 
@@ -102,7 +102,9 @@ Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüs
 | | `ProjektRoot` | Ablage der Projektordner; jeder Ordner direkt darunter wird ein Git-Repository |
 | | `DavSchreibbar` | Ordner, in die WebDAV schreiben darf; ohne Eintrag ist WebDAV nur lesbar |
 | | `Library` | Ordner der eigenen KiCad-Bibliotheken; ElageR macht daraus ein Git-Repository |
-| | `PathMap` | alte EleLa-Pfade übersetzen, z. B. `\\server\EleLa\Projekte=/var/lib/elager/projects` |
+| | `Rechnungen` | Ordner der ausgestellten Rechnungen (Standard `/var/lib/elager/invoices`), siehe [Rechnungen]({{< relref "rechnungen.md" >}}) |
+| `[Rechnung]` | `Schriftordner` | Ordner mit Liberation Sans; leer: die Ordner der Pakete `fonts-liberation`/`liberation-sans-fonts` |
+| `[Dateien]` | `PathMap` | alte EleLa-Pfade übersetzen, z. B. `\\server\EleLa\Projekte=/var/lib/elager/projects` |
 | `[KI <Name>]` | `Url`, `ApiKey`, `Modell`, `CA` | ein KI-Server für den KI-Chat (OpenAI-kompatibel); mehrere Modelle als `Modell<N>` mit `Modell<N>.Name` (Anzeigename), `.Kann` (`text,bild,ocr`) und `.Rollen` (`chat`, `bild`, `ocr`, `suche`), Einzelheiten in `man elager.ini` |
 | `[KI]` | `Standard`, `Suche` | Standard-KI-Server; Adresse einer SearXNG-Suchmaschine |
 
@@ -127,7 +129,7 @@ Der Dienst legt seine Ordner in `/var/lib/elager` an. Die Namen entsprechen den 
 | `projects` | Projekte | Projektordner, je einer ein Git-Repository |
 | `templates` | Vorlagen | Vorlagen |
 
-Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt) und `releases/` (Dateien an Freigaben). Mehr dazu in [Kapitel 4]({{< relref "kicad.md#was-wo-liegt" >}}).
+Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmware/` (ein Repository je Projekt), `releases/` (Dateien an Freigaben) und `invoices/` (ausgestellte Rechnungen, 10 Jahre aufbewahren). Mehr dazu in [Kapitel 4]({{< relref "kicad.md#was-wo-liegt" >}}).
 
 Dateien einer alten EleLa-Freigabe kopiert man so hinein und übergibt sie dem Dienst:
 

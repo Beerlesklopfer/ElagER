@@ -86,6 +86,11 @@ struct Cli {
     /// git checkout of `<DIR>.git` and serves that at /git/library.git.
     #[arg(long = "library", global = true, value_name = "DIR")]
     library: Option<PathBuf>,
+    /// Folder of the issued invoices (PDF/A-3, read-only, kept for years: back it up).
+    /// Default on a server: `invoices` next to the library repository or the
+    /// project folders, else `invoices` in ElageR's state folder.
+    #[arg(long = "invoice-dir", global = true, value_name = "DIR", env = "ELAGER_INVOICE_DIR")]
+    invoice_dir: Option<PathBuf>,
     /// MCP server on stdin/stdout only (same as the `mcp` command): never starts
     /// the HTTP server and never detaches. For Claude Code, Claude Desktop & co.
     #[arg(short = 'm', long = "mcp", global = true)]
@@ -338,6 +343,9 @@ fn apply_elager_ini(cli: &mut Cli, ini: &settings::ElagerIni) -> Result<()> {
     if cli.library.is_none() {
         cli.library = ini.get("Dateien", "Library").filter(|v| !v.trim().is_empty()).map(rel);
     }
+    if cli.invoice_dir.is_none() {
+        cli.invoice_dir = ini.get("Dateien", "Rechnungen").filter(|v| !v.trim().is_empty()).map(rel);
+    }
     cli.readonly |= ini.flag("Server", "Readonly");
     if cli.cmd.is_none() {
         cli.cmd = Some(Cmd::Serve);
@@ -384,6 +392,9 @@ async fn run(mut cli: Cli) -> Result<()> {
     let explicit_ai_user = cli.ai_user.clone();
     let elager_ini = settings::ElagerIni::load(settings::elager_ini_path(cli.config.as_deref()))?;
     check_explicit_config(cli.config.as_deref(), &elager_ini.path)?;
+    if let Some(d) = elager_ini.get("Rechnung", "Schriftordner").filter(|v| !v.trim().is_empty()) {
+        domain::invoicepdf::set_font_dir(PathBuf::from(d.trim()));
+    }
     // the link helper needs no database, server or log: only the allowlist
     if let Some(Cmd::OpenUrl { url }) = &cli.cmd {
         let (url, ini) = (url.clone(), elager_ini.clone());
@@ -643,6 +654,27 @@ async fn run(mut cli: Cli) -> Result<()> {
                         }
                         Err(e) => tracing::error!("{e:#} – Dateien an Freigaben ausgeschaltet"),
                     }
+                }
+            }
+            // invoice font ([Rechnung] Schriftordner, else the package folders)
+            match domain::invoicepdf::font_status() {
+                Ok(d) => tracing::info!("Rechnungsschrift Liberation Sans aus {}", d.display()),
+                Err(e) => tracing::warn!("{e} – Rechnungen ausstellen erst nach der Installation möglich"),
+            }
+            // issued invoices: given folder, else next to the server's data, else the state folder
+            {
+                let bare = files.library.as_ref().map(|l| l.bare.clone());
+                let dir = cli
+                    .invoice_dir
+                    .clone()
+                    .or_else(|| (!loopback_only).then(|| releasefiles::default_root(bare.as_deref(), files.project_root.as_deref())).flatten().and_then(|d| d.parent().map(|p| p.join(domain::invoice::DIR_NAME))))
+                    .unwrap_or_else(|| instance::state_dir().join(domain::invoice::DIR_NAME));
+                match releasefiles::setup_root(&dir) {
+                    Ok(root) => {
+                        tracing::info!("Rechnungen im Ordner {}", root.display());
+                        files.invoice_root = Some(root);
+                    }
+                    Err(e) => tracing::error!("Rechnungsordner {}: {e:#} – Rechnungen ausstellen nicht möglich", dir.display()),
                 }
             }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
