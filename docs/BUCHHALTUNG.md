@@ -20,9 +20,16 @@ den späteren DATEV-Export.
 | Kontenrahmen: eine Tabelle mit Spalte Kontenrahmen, Vorbelegung SKR03/SKR04 aus CSV | (Nutzer, 15.12.2026) |
 | Bankkonten: eine Tabelle für eigenen Betrieb und Kunden | (Nutzer, 15.12.2026) |
 | Preise werden netto erfasst, brutto berechnet; eigener Betrieb ist Kleinunternehmer (§ 19 UStG) | (Nutzer, 15.12.2026) |
+| Gewinnermittlung per **EÜR**; für Bilanzierung ist ElageR nicht gedacht | (Nutzer, 15.12.2026) |
 
-Nicht im Umfang (vorerst): Lohn, Anlagenbuchhaltung/Abschreibung,
-Jahresabschluss/Bilanzerstellung, Umsatzsteuer-Voranmeldung (ELSTER).
+Nicht im Umfang: **Bilanzierung** und Jahresabschluss (Nutzer, 15.12.2026);
+vorerst auch Lohn, Anlagenbuchhaltung/Abschreibung und
+Umsatzsteuer-Voranmeldung (ELSTER).
+
+Die doppelte Buchführung im Journal dient der sauberen Belegkette und den
+offenen Posten. Der Gewinn wird per Einnahmen-Überschuss-Rechnung (EÜR,
+§ 4 Abs. 3 EStG) nach dem Zufluss- und Abflussprinzip ermittelt: Maßgeblich
+sind die Zahlungen, nicht die Forderungen.
 
 ## Grundsätze (GoBD)
 
@@ -116,11 +123,12 @@ erfassen“ (Betrag, Datum, eigenes Konto, optional Konto des Kunden).
   Tagen überfällig.
 - **Kontoblatt** eines Kontos bzw. Personenkontos mit laufendem Saldo.
 - **Summen- und Saldenliste** je Periode.
-- **Einnahmen-Überschuss-Rechnung (EÜR):** Ein Kleinunternehmer ermittelt den
-  Gewinn meist per EÜR nach dem Zuflussprinzip. Grundlage sind dann die
-  Zahlungsbuchungen auf Bank/Kasse, nicht die Forderungen.
-  **Vorschlag, offen:** Auswertung „Einnahmen je Monat“ aus dem Journal; die
-  Anlage EÜR selbst bleibt beim Steuerberater.
+- **Einnahmen-Überschuss-Rechnung (EÜR)** (Nutzer, 15.12.2026): Betriebseinnahmen
+  und -ausgaben nach Zahlungsdatum aus den Buchungen auf Bank/Kasse, je Monat und
+  Jahr, gegliedert nach den Erlös- bzw. Aufwandskonten. Forderungen zählen erst,
+  wenn sie bezahlt sind. **Vorschlag, offen:** Zuordnung der Konten zu den Zeilen
+  der Anlage EÜR als weitere Spalte in der Kontenzuordnung; das Formular selbst
+  füllt der Steuerberater bzw. ELSTER aus.
 
 ## Bankabgleich (spätere Phase)
 
@@ -151,7 +159,7 @@ Perioden werden als festgeschrieben exportiert.
 | Phase | Inhalt | Exitkriterium |
 | --- | --- | --- |
 | J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
-| J2 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen |
+| J2 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen |
 | J3 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
 | J4 | DATEV-Export (= R4), Debitoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
 
@@ -159,7 +167,6 @@ Perioden werden als festgeschrieben exportiert.
 
 1. Debitorennummern: eigener Nummernkreis oder EleLa-Kundennummer?
 2. Festschreibung: von Hand je Monat oder automatisch nach Frist?
-3. EÜR oder Bilanzierung? Für den Kleinunternehmer vermutlich EÜR; mit
-   dem Steuerberater klären.
+3. ~~EÜR oder Bilanzierung~~: EÜR; Bilanzierung nicht im Umfang (Nutzer, 15.12.2026).
 4. Skonto und Bankgebühren als eigene Buchungsfälle in der Kontenzuordnung?
 5. Kasse (Barzahlung) als zweites Zahlungskonto?
