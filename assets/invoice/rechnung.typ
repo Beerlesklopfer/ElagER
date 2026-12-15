@@ -108,18 +108,22 @@
     set text(size: 7pt, fill: grey)
     line(length: 100%, stroke: 0.4pt + grey)
     let konten = data.banken.filter(b => b.iban != "")
+    let n = calc.min(konten.len(), 2)
+    // Anschrift und Kontakt in einer Spalte, die Konten in eigenen (eine IBAN
+    // passt in 7 pt sicher in eine Zeile)
     grid(
-      columns: (1fr, 1fr) + (auto,) * calc.min(konten.len(), 2),
-      column-gutter: 4mm,
-      lines(s.name, s.zusatz, s.strasse, s.plz + " " + s.ort),
+      columns: (1fr,) + (auto,) * n,
+      column-gutter: 8mm,
       lines(
-        if s.telefon != "" { "Tel. " + s.telefon },
-        s.email,
-        s.web,
-        if s.steuernummer != "" { "Steuernummer " + s.steuernummer },
-        if s.ustidnr != "" { "USt-IdNr. " + s.ustidnr },
+        s.name + if s.zusatz != "" { ", " + s.zusatz },
+        s.strasse + " · " + s.plz + " " + s.ort,
+        (if s.telefon != "" { "Tel. " + s.telefon }, s.email, s.web).filter(x => x != none and x != "").join(" · "),
+        (
+          if s.steuernummer != "" { "Steuernummer " + s.steuernummer },
+          if s.ustidnr != "" { "USt-IdNr. " + s.ustidnr },
+        ).filter(x => x != none).join(" · "),
       ),
-      ..konten.slice(0, calc.min(konten.len(), 2)).map(b => lines(
+      ..konten.slice(0, n).map(b => lines(
         b.name,
         if b.inhaber != "" { "Inhaber " + b.inhaber },
         "IBAN " + b.iban.replace(" ", "\u{a0}"),
@@ -148,47 +152,59 @@
   #v(0.3em)
 ]
 
-// Positionen
-#table(
-  columns: (auto, 1fr, auto, auto, auto, auto),
+// Positionen. Die letzte Position bildet mit Summe, Hinweisen und
+// Zahlungsbedingung einen Block, der nicht umbricht: passt er nicht mehr auf
+// die Seite, wandert er geschlossen auf die nächste, die Summe steht nie allein.
+#let spalten = (8mm, 1fr, 15mm, 16mm, 22mm, 22mm)
+#let zeile(p) = (
+  str(p.nr),
+  if p.beschreibung != "" [#p.bezeichnung \ #text(size: 8pt, fill: grey, p.beschreibung)] else [#p.bezeichnung],
+  p.menge,
+  p.einheit_text,
+  p.einzelpreis,
+  p.gesamt,
+)
+#let tabelle(zeilen, kopf: true) = table(
+  columns: spalten,
   stroke: none,
   inset: (x: 4pt, y: 5pt),
   align: (right, left, right, left, right, right),
-  table.header(
-    [*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], [*Gesamt*],
-  ),
-  table.hline(stroke: 0.6pt),
-  ..data.positionen.map(p => (
-    str(p.nr),
-    if p.beschreibung != "" [#p.bezeichnung \ #text(size: 8pt, fill: grey, p.beschreibung)] else [#p.bezeichnung],
-    p.menge,
-    p.einheit_text,
-    p.einzelpreis,
-    p.gesamt,
-  )).flatten(),
-  table.hline(stroke: 0.6pt),
-)
-
-// Summen
-#align(right, block(breakable: false, grid(
-  columns: (auto, 3.2cm),
-  column-gutter: 1em,
-  row-gutter: 0.6em,
-  align: (left, right),
-  ..if data.kleinunternehmer {
-    ([*Gesamtbetrag*], [*#data.brutto*])
-  } else {
+  ..if kopf {
     (
-      ([Summe netto], data.netto),
-      ..data.gruppen.map(g => ([USt #g.satz % auf #g.basis], g.steuer)),
-      ([*Gesamtbetrag*], [*#data.brutto*]),
-    ).flatten()
+      table.header([*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], [*Gesamt*]),
+      table.hline(stroke: 0.6pt),
+    )
   },
-)))
+  ..zeilen.map(zeile).flatten(),
+)
+#let pos = data.positionen
+#let n-vorne = calc.max(pos.len() - 1, 0)
 
-// Hinweise und Zahlungsbedingungen (Bankverbindungen stehen in der Fußzeile)
-#v(0.8cm)
-#block(breakable: false, {
+#if n-vorne > 0 {
+  block(below: 0pt, tabelle(pos.slice(0, n-vorne)))
+}
+#block(breakable: false, above: 0pt, {
+  set block(spacing: 0.3em)
+  tabelle(pos.slice(n-vorne), kopf: n-vorne == 0)
+  line(length: 100%, stroke: 0.6pt)
+  v(0.4em)
+  align(right, grid(
+    columns: (auto, 3.2cm),
+    column-gutter: 1em,
+    row-gutter: 0.6em,
+    align: (left, right),
+    ..if data.kleinunternehmer {
+      ([*Gesamtbetrag*], [*#data.brutto*])
+    } else {
+      (
+        ([Summe netto], data.netto),
+        ..data.gruppen.map(g => ([USt #g.satz % auf #g.basis], g.steuer)),
+        ([*Gesamtbetrag*], [*#data.brutto*]),
+      ).flatten()
+    },
+  ))
+  // Hinweise und Zahlungsbedingungen (Bankverbindungen stehen in der Fußzeile)
+  v(0.8cm)
   for h in data.hinweise [
     #h \
   ]
