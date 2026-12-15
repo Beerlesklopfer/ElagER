@@ -10,7 +10,7 @@
   import { euro, date, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
-  import { decInput, decShow, UNITS } from '../lib/sales.js';
+  import { decInput, decShow, lineNet as netOf, localToday, UNITS } from '../lib/sales.js';
   import Modal from '../components/Modal.svelte';
   import { app } from '../lib/app.svelte.js';
 
@@ -106,7 +106,8 @@
   }
   function removeLine(i) { form.positionen = form.positionen.filter((_, k) => k !== i); touch(); }
   // net of a line while typing (display only; the server computes the real amounts)
-  const lineNet = (p) => { const m = decInput(p.menge), e = decInput(p.einzelpreis); return m && e ? Math.round(Number(m) * Number(e) * 100) / 100 : null; };
+  // rounded like the server (half away from zero), exact as decimal string
+  const lineNet = (p) => netOf(p.menge, p.einzelpreis);
 
   async function save() {
     const pos = [];
@@ -191,7 +192,7 @@
   let payDate = $state('');
   let payAmount = $state('');
   function openPay() {
-    payDate = new Date().toISOString().slice(0, 10);
+    payDate = localToday();
     payAmount = decShow(inv.bezahlt_betrag ?? inv.summe_brutto);
     payOpen = true;
   }

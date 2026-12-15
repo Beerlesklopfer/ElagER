@@ -60,7 +60,8 @@
     k.zusatz,
     k.strasse,
     k.plz + " " + k.ort,
-    if k.land != "DE" { k.land },
+    // Ausland: Landesname in Großbuchstaben (DIN 5008)
+    data.at("kaeufer_land", default: none),
   ))))
 })
 
@@ -155,24 +156,28 @@
 // Positionen. Die letzte Position bildet mit Summe, Hinweisen und
 // Zahlungsbedingung einen Block, der nicht umbricht: passt er nicht mehr auf
 // die Seite, wandert er geschlossen auf die nächste, die Summe steht nie allein.
-#let spalten = (8mm, 1fr, 15mm, 16mm, 22mm, 22mm)
+// Mit Umsatzsteuer kommt die Spalte „USt %“ je Position dazu (nicht als Kleinunternehmer).
+#let mit-ust = not data.kleinunternehmer
+#let spalten = if mit-ust { (8mm, 1fr, 14mm, 15mm, 20mm, 12mm, 20mm) } else { (8mm, 1fr, 15mm, 16mm, 22mm, 22mm) }
+#let letzte = spalten.len() - 1
 #let zeile(p) = (
   str(p.nr),
   if p.beschreibung != "" [#p.bezeichnung \ #text(size: 8pt, fill: grey, p.beschreibung)] else [#p.bezeichnung],
   p.menge,
   p.einheit_text,
   p.einzelpreis,
+  ..if mit-ust { (p.satz,) },
   p.gesamt,
 )
 #let tabelle(zeilen, kopf: true) = table(
   columns: spalten,
   stroke: none,
   // rechts ohne Abstand: „Gesamt“ steht bündig mit dem Gesamtbetrag
-  inset: (x, _) => (left: 4pt, right: if x == 5 { 0pt } else { 4pt }, y: 5pt),
-  align: (right, left, right, left, right, right),
+  inset: (x, _) => (left: 4pt, right: if x == letzte { 0pt } else { 4pt }, y: 5pt),
+  align: (right, left, right, left, right) + if mit-ust { (right, right) } else { (right,) },
   ..if kopf {
     (
-      table.header(repeat: true, [*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], [*Gesamt*]),
+      table.header(repeat: true, [*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], ..if mit-ust { ([*USt %*],) }, [*Gesamt*]),
       table.hline(stroke: 0.6pt),
     )
   },

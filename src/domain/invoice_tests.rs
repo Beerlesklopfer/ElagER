@@ -38,8 +38,15 @@ async fn setup(small_business: bool) -> (tempfile::TempDir, Db, Store) {
     db.execute_raw(
         "INSERT INTO adr (ID, Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, Kunde) VALUES \
          (1, 'Erika Mustermann', NULL, NULL, 'Hauptstraße 5', '54321', 'Beispielheim', 'Deutschland', NULL, 1), \
-         (2, 'Beispiel GmbH', 'Beispiel GmbH', 'Herr Probe', 'Industriestr. 9', '65432', 'Musterhausen', '', 'DE123456789', 1), \
+         (2, 'Beispiel GmbH', 'Beispiel GmbH', 'Herr Probe', 'Industriestr. 9', '65432', 'Musterhausen', '', 'DE123456788', 1), \
          (3, 'Ausland', NULL, NULL, 'Rue 1', '1000', 'Ville', 'Atlantis', NULL, 1)",
+    )
+    .await
+    .unwrap();
+    // the payee account (DDL v24: elager_bankkonto, the default first)
+    db.execute_raw(
+        "INSERT INTO elager_bankkonto (Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES \
+         ('Geschäftskonto', 'Beispielbank', 'Max Muster', 'DE02120300000000202051', 'BYLADEM1001', 1, 1, 1, 1)",
     )
     .await
     .unwrap();
@@ -158,12 +165,12 @@ async fn small_business_b2b_with_vat_id() {
     let inv = get(&db, id).await.unwrap();
     assert_eq!(inv.kunde.name, "Beispiel GmbH");
     assert_eq!(inv.kunde.zusatz, "Herr Probe");
-    assert_eq!(inv.kunde.ustidnr, "DE123456789");
+    assert_eq!(inv.kunde.ustidnr, "DE123456788");
     assert_eq!(inv.kunde.land, "DE", "empty country → own country");
     let r = issue(&db, &store, &actor(), id).await.unwrap();
     let (_, bytes) = pdf(&db, &store, id).await.unwrap();
     let (xml, _) = read_pdf(&bytes);
-    assert!(xml.contains("<ram:ID schemeID=\"VA\">DE123456789</ram:ID>"));
+    assert!(xml.contains("<ram:ID schemeID=\"VA\">DE123456788</ram:ID>"));
     assert_eq!(r.summe_brutto, d("190.90"));
     fixture("kleinunternehmer-b2b", &bytes, &xml);
 }
@@ -224,8 +231,9 @@ async fn draft_editing() {
     let inv = get(&db, id).await.unwrap();
     assert_eq!(inv.positionen.iter().map(|l| (l.nr, l.bezeichnung.as_str())).collect::<Vec<_>>(), vec![(1, "B"), (2, "A")]);
     assert_eq!(inv.positionen[1].netto, d("10.13"));
-    assert_eq!(inv.kunde.land, "Atlantis", "unknown country is kept, not guessed");
-    assert!(inv.pruefung.iter().any(|m| m.contains("Land des Kunden")), "{:?}", inv.pruefung);
+    assert_eq!(inv.kunde.land, "", "unknown country is left empty, not guessed");
+    assert!(inv.pruefung.iter().any(|m| m.contains("Land des Kunden fehlt")), "{:?}", inv.pruefung);
+    assert!(inv.pruefung.iter().any(|m| m.contains("„Atlantis“")), "{:?}", inv.pruefung);
     update_draft(&db, &actor(), id, &DraftPatch { kunde_land: Some("gr".into()), leistung_bis: Some(None), ..Default::default() }).await.unwrap();
     let inv = get(&db, id).await.unwrap();
     assert_eq!(inv.kunde.land, "GR");
@@ -326,6 +334,8 @@ async fn regular_taxation_19_and_7() {
     let (_, bytes) = pdf(&db, &store, id).await.unwrap();
     let (xml, _) = read_pdf(&bytes);
     assert!(xml.contains("<ram:TaxTotalAmount currencyID=\"EUR\">49.41</ram:TaxTotalAmount>"));
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains("Einzelpreis USt % Gesamt") && text.contains("Messgerät 1 Stk. 249,00 19 249,00"), "VAT rate per line: {text}");
     fixture("regelbesteuerung-19-7", &bytes, &xml);
     let s = cancel(&db, &store, &actor(), id).await.unwrap();
     let (_, bytes) = pdf(&db, &store, s.id).await.unwrap();
@@ -364,40 +374,17 @@ async fn draft_from_project() {
     assert_eq!(inv.positionen[1].einzelpreis, d("55"), "labour at the hourly rate");
 }
 
-/// The columns DDL v24 brings (company settings PR), added by hand.
-async fn add_v24_columns(db: &Db) {
-    db.execute_raw(
-        "ALTER TABLE elager_rechnung ADD COLUMN Projekt_ID INTEGER; ALTER TABLE elager_rechnung ADD COLUMN Kunde_Nr VARCHAR(30); \
-         ALTER TABLE elager_rechnung ADD COLUMN Einleitung TEXT; ALTER TABLE elager_firma ADD COLUMN Einleitung TEXT; \
-         ALTER TABLE elager_firma ADD COLUMN Einleitung_Gutschrift TEXT",
-    )
-    .await
-    .unwrap();
-    db.reload_schema().await.unwrap();
-}
-
 #[tokio::test]
 async fn project_customer_number_and_intro() {
     let (_dir, db, store) = setup(true).await;
     db.execute_raw("INSERT INTO projekt (ID, Bezeichnung, VPreis, Adr_ID) VALUES (40, 'Gitarrenverstärker', 890, 1); UPDATE adr SET KundNr = '10000' WHERE ID = 1")
         .await
         .unwrap();
-    // without the v24 columns: customer number from the address, no project in device mode, no own intro
-    let id = create_draft(&db, &actor(), &NewDraft { projekt_id: Some(40), ..Default::default() }).await.unwrap();
-    let inv = get(&db, id).await.unwrap();
-    assert!(!inv.erweitert);
-    assert_eq!(inv.kunde_nr.as_deref(), Some("10000"));
-    assert_eq!(inv.projekt_id, None);
-    assert_eq!(inv.einleitung_standard, crate::domain::einvoice::default_intro(DocType::Rechnung));
-    let e = update_draft(&db, &actor(), id, &DraftPatch { einleitung: Some(Some("Hallo".into())), ..Default::default() }).await.unwrap_err();
-    assert!(e.to_string().contains("v24"), "{e}");
-    delete_draft(&db, &actor(), id).await.unwrap();
-
-    add_v24_columns(&db).await;
     db.execute_raw("UPDATE elager_firma SET Einleitung = 'Für Ihren Auftrag berechnen wir:', Einleitung_Gutschrift = 'Wir stornieren:'").await.unwrap();
     let id = create_draft(&db, &actor(), &NewDraft { projekt_id: Some(40), ..Default::default() }).await.unwrap();
     let inv = get(&db, id).await.unwrap();
     assert!(inv.erweitert);
+    assert_eq!(inv.kunde_nr.as_deref(), Some("10000"), "stored with the draft");
     assert_eq!(inv.projekt_id, Some(40), "the project is remembered in device mode");
     assert_eq!(inv.projekt_name.as_deref(), Some("Gitarrenverstärker"));
     assert_eq!(inv.einleitung, None);
@@ -411,6 +398,7 @@ async fn project_customer_number_and_intro() {
         .await
         .unwrap();
     let issued = issue(&db, &store, &actor(), id).await.unwrap();
+    assert!(issued.warnungen.iter().any(|w| w.contains("Leistungsdatum")), "{:?}", issued.warnungen);
     // snapshots: a later change of the address does not touch the invoice
     db.execute_raw("UPDATE adr SET KundNr = '99999' WHERE ID = 1").await.unwrap();
     let inv = get(&db, id).await.unwrap();
@@ -445,4 +433,219 @@ fn country_codes() {
     assert_eq!(country_code("at", "DE").as_deref(), Some("AT"));
     assert_eq!(country_code("Österreich", "DE").as_deref(), Some("AT"));
     assert_eq!(country_code("Atlantis", "DE"), None);
+}
+
+#[tokio::test]
+async fn existing_pdf_is_never_replaced() {
+    let (_dir, db, store) = setup(true).await;
+    let id = draft(&db, 1, vec![li("A", "1", "10")]).await;
+    // a file under the number the next invoice would get (other folder, number range reset …)
+    let path = store.path(&format!("{}/RE{}-0001.pdf", year(), year())).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"fremd").unwrap();
+    let e = issue(&db, &store, &actor(), id).await.unwrap_err();
+    assert!(e.to_string().contains("existiert bereits im Rechnungsordner"), "{e:#}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"fremd", "kept, neither replaced nor removed");
+    assert_eq!(last_nr(&db, "Rechnung").await, None, "no number used");
+    assert_eq!(get(&db, id).await.unwrap().status, DRAFT);
+}
+
+#[tokio::test]
+async fn customer_address_and_check_digits() {
+    let (_dir, db, store) = setup(true).await;
+    db.execute_raw("UPDATE adr SET Strasse = NULL, PLZ = NULL WHERE ID = 1").await.unwrap();
+    // up to 250 € gross the customer's street may be missing (§33 UStDV)
+    let small = draft(&db, 1, vec![li("Kleinteil", "1", "250.00")]).await;
+    assert!(get(&db, small).await.unwrap().pruefung.is_empty());
+    let big = draft(&db, 1, vec![li("Gerät", "1", "250.01")]).await;
+    let p = get(&db, big).await.unwrap().pruefung;
+    assert!(p.iter().any(|m| m.contains("Straße des Kunden")) && p.iter().any(|m| m.contains("PLZ des Kunden")), "{p:?}");
+    assert!(issue(&db, &store, &actor(), big).await.unwrap_err().to_string().contains("Straße des Kunden"));
+    // a wrong check digit of the customer's VAT id blocks issuing
+    let p = DraftPatch { kunde_strasse: Some("Weg 1".into()), kunde_plz: Some("12345".into()), kunde_ustidnr: Some("DE123456789".into()), ..Default::default() };
+    update_draft(&db, &actor(), big, &p).await.unwrap();
+    assert!(get(&db, big).await.unwrap().pruefung.iter().any(|m| m.contains("Prüfziffer")));
+    // as does a wrong IBAN of the payee account
+    update_draft(&db, &actor(), big, &DraftPatch { kunde_ustidnr: Some(String::new()), ..Default::default() }).await.unwrap();
+    db.execute_raw("UPDATE elager_bankkonto SET IBAN = 'DE02120300000000202052'").await.unwrap();
+    assert!(get(&db, big).await.unwrap().pruefung.iter().any(|m| m.contains("Bankverbindung")));
+}
+
+#[tokio::test]
+async fn bank_accounts_on_the_invoice() {
+    let (_dir, db, store) = setup(true).await;
+    db.execute_raw(
+        "INSERT INTO elager_bankkonto (Bezeichnung, Bank, IBAN, BIC, Auf_Rechnung, Standard, Aktiv, Reihenfolge, Gueltig_Bis) VALUES \
+         ('Zweitkonto', 'Zweite Beispielbank', 'DE89370400440532013000', 'COBADEFFXXX', 1, 0, 1, 2, NULL), \
+         ('Altkonto', 'Alte Bank', 'DE75512108001245126199', NULL, 1, 0, 1, 3, '2020-12-31'), \
+         ('Intern', 'Interne Bank', 'DE91100000000123456789', NULL, 0, 0, 1, 4, NULL), \
+         ('Zu', 'Geschlossene Bank', 'DE12500105170648489890', NULL, 1, 0, 0, 5, NULL)",
+    )
+    .await
+    .unwrap();
+    // the default account comes first even with a higher Reihenfolge
+    db.execute_raw("UPDATE elager_bankkonto SET Reihenfolge = 9 WHERE Bezeichnung = 'Geschäftskonto'").await.unwrap();
+    let id = draft(&db, 1, vec![li("A", "1", "10")]).await;
+    issue(&db, &store, &actor(), id).await.unwrap();
+    let (_, bytes) = pdf(&db, &store, id).await.unwrap();
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap().replace('\u{a0}', " ");
+    assert!(text.contains("Beispielbank") && text.contains("Zweite Beispielbank"), "{text}");
+    for gone in ["Alte Bank", "Interne Bank", "Geschlossene Bank"] {
+        assert!(!text.contains(gone), "{gone} gehört nicht auf die Rechnung");
+    }
+    let (xml, _) = read_pdf(&bytes);
+    assert_eq!(xml.matches("<ram:IBANID>").count(), 1, "one payee account in the CII");
+    assert!(xml.contains("<ram:IBANID>DE02120300000000202051</ram:IBANID>"), "the default account");
+}
+
+#[tokio::test]
+async fn payment_checks() {
+    let (_dir, db, store) = setup(true).await;
+    let id = draft(&db, 1, vec![li("A", "1", "10")]).await;
+    issue(&db, &store, &actor(), id).await.unwrap();
+    let today = crate::domain::today();
+    let pay = |am: Option<NaiveDate>, betrag: Option<&str>| Payment { am, betrag: betrag.map(d) };
+    for (p, want) in [
+        (pay(None, Some("0")), "größer als 0"),
+        (pay(None, Some("-10")), "größer als 0"),
+        (pay(None, Some("9.99")), "Teil- und Überzahlungen"),
+        (pay(None, Some("10.01")), "Teil- und Überzahlungen"),
+        (pay(Some(today + chrono::Days::new(1)), None), "Zukunft"),
+        (pay(Some(today - chrono::Days::new(1)), None), "vor dem Rechnungsdatum"),
+    ] {
+        let e = mark_paid(&db, &actor(), id, &p).await.unwrap_err();
+        assert!(e.to_string().contains(want), "{want}: {e}");
+    }
+    assert_eq!(get(&db, id).await.unwrap().status, ISSUED);
+    mark_paid(&db, &actor(), id, &pay(Some(today), Some("10.00"))).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().bezahlt_betrag, Some(d("10.00")));
+}
+
+#[tokio::test]
+async fn previous_year_over_the_limit_blocks() {
+    let (_dir, db, store) = setup(true).await;
+    let y = year() - 1;
+    db.execute_raw("INSERT INTO elager_rechnung (ID, Art, Status, Kunde_Name) VALUES (500, 'Rechnung', 'Entwurf', 'Alt')").await.unwrap();
+    db.execute_raw(&format!(
+        "UPDATE elager_rechnung SET Status = 'ausgestellt', Nummer = 'ALT-1', Datum = '{y}-06-15', Kleinunternehmer = 1, Summe_Netto = 25000.01, Summe_Brutto = 25000.01 WHERE ID = 500"
+    ))
+    .await
+    .unwrap();
+    let id = draft(&db, 1, vec![li("A", "1", "10")]).await;
+    let inv = get(&db, id).await.unwrap();
+    assert!(inv.pruefung.iter().any(|m| m.contains("Vorjahr")), "{:?}", inv.pruefung);
+    assert!(issue(&db, &store, &actor(), id).await.unwrap_err().to_string().contains("Vorjahr"));
+    assert_eq!(last_nr(&db, "Rechnung").await, None);
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL and MariaDB (CI job "Verkaufstabellen"): issue, cancel and pay
+// with the v24 snapshots, row locks and parameters instead of subselects
+// ---------------------------------------------------------------------------
+
+/// A database with the ElageR base, the sales tables and the few EleLa
+/// columns invoices read (`adr`, `projekt`).
+async fn fresh_server_db(url: String) -> Db {
+    use crate::db::{ddl, ddl_sales, ConnectOptions};
+    let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
+    for t in ddl_sales::SALES_TABLES.iter().rev() {
+        let s = match db.backend {
+            Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
+            _ => format!("DROP TABLE IF EXISTS {t}"),
+        };
+        db.execute_raw(&s).await.unwrap();
+    }
+    ddl::run(&db, &ddl::base_statements(db.backend, &[])).await.unwrap();
+    db.execute_raw(&format!(
+        "DELETE FROM elager_meta WHERE name = '{}' OR name LIKE '{}%' OR name LIKE 'bankkonto%'",
+        ddl_sales::VAT_SEEDED,
+        ddl_sales::ACCOUNTS_SEEDED
+    ))
+    .await
+    .unwrap();
+    for t in ["adr", "projekt"] {
+        db.execute_raw(&format!("DROP TABLE IF EXISTS {t}")).await.unwrap();
+    }
+    db.execute_raw(
+        "CREATE TABLE adr (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100), Firma VARCHAR(100), Name VARCHAR(100), \
+         Strasse VARCHAR(100), PLZ VARCHAR(20), Ort VARCHAR(100), Land VARCHAR(40), UsSTID VARCHAR(40), EMail VARCHAR(100), \
+         KundNr VARCHAR(30), Kunde SMALLINT, Bank VARCHAR(40), SWIFT VARCHAR(40), IBAN VARCHAR(40))",
+    )
+    .await
+    .unwrap();
+    db.execute_raw("CREATE TABLE projekt (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100))").await.unwrap();
+    let probe = match db.backend {
+        Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
+        _ => "SELECT 1 WHERE 1 = 0",
+    };
+    assert!(db.locked_unless(&[], probe, &ddl_sales::statements(db.backend)).await.unwrap());
+    db.reload_schema().await.unwrap();
+    db
+}
+
+async fn server_suite(db: &Db) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store { root: dir.path().join(DIR_NAME) };
+    for sql in [
+        "INSERT INTO elager_firma (Gueltig_Ab, Name, Strasse, PLZ, Ort, Land, Email, Steuernummer, Kleinunternehmer, Zahlungsziel_Tage) VALUES \
+         ('2020-01-01', 'Musterwerkstatt Elektronik', 'Beispielweg 1', '12345', 'Musterstadt', 'DE', 'rechnung@example.org', '123/456/78901', 1, 14)",
+        "INSERT INTO elager_bankkonto (Bezeichnung, Bank, IBAN, BIC, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES \
+         ('Geschäftskonto', 'Beispielbank', 'DE02120300000000202051', 'BYLADEM1001', 1, 1, 1, 1)",
+        "INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land, KundNr, Kunde) VALUES (1, 'Erika Mustermann', 'Hauptstraße 5', '54321', 'Beispielheim', 'Deutschland', 'K-7', 1)",
+        "INSERT INTO projekt (ID, Bezeichnung) VALUES (40, 'Gitarrenverstärker')",
+    ] {
+        db.execute_raw(sql).await.unwrap();
+    }
+    let a = draft(db, 1, vec![li("Reparatur", "1", "120.00"), li("Arbeitszeit", "2.5", "45.00")]).await;
+    let b = draft(db, 1, vec![li("Gerät", "2", "99.95")]).await;
+    update_draft(db, &actor(), a, &DraftPatch { projekt_id: Some(Some(40)), ..Default::default() }).await.unwrap();
+    let inv = get(db, a).await.unwrap();
+    assert_eq!(inv.kunde_nr.as_deref(), Some("K-7"));
+    assert_eq!(inv.summen.brutto, d("232.50"));
+    // issued at the same time: the row locks give two numbers, no gap, no twin
+    let who = actor();
+    let (ra, rb) = tokio::join!(issue(db, &store, &who, a), issue(db, &store, &who, b));
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    let mut nums = vec![ra.nummer.clone(), rb.nummer.clone()];
+    nums.sort();
+    assert_eq!(nums, vec![format!("RE{}-0001", year()), format!("RE{}-0002", year())]);
+    // the v24 snapshots went in with the status (one UPDATE before the lock)
+    let inv = get(db, a).await.unwrap();
+    assert_eq!(inv.status, ISSUED);
+    assert_eq!(inv.summe_brutto, Some(d("232.50")));
+    assert_eq!(inv.kunde_nr.as_deref(), Some("K-7"));
+    assert_eq!(inv.projekt_id, Some(40));
+    assert_eq!(inv.einleitung.as_deref(), Some(crate::domain::einvoice::default_intro(DocType::Rechnung)));
+    assert!(db.execute_raw(&format!("UPDATE elager_rechnung SET Kunde_Nr = 'X' WHERE ID = {a}")).await.is_err(), "locked");
+    // cancellation: own GS number, project and customer number taken over
+    let s = cancel(db, &store, &actor(), a).await.unwrap();
+    assert_eq!(s.nummer, format!("GS{}-0001", year()));
+    assert_eq!(s.summe_brutto, d("-232.50"));
+    let st = get(db, s.id).await.unwrap();
+    assert_eq!((st.projekt_id, st.kunde_nr.as_deref(), st.status.as_str()), (Some(40), Some("K-7"), ISSUED));
+    assert_eq!(get(db, a).await.unwrap().status, CANCELLED);
+    // payment
+    mark_paid(db, &actor(), b, &Payment::default()).await.unwrap();
+    let inv = get(db, b).await.unwrap();
+    assert_eq!((inv.status.as_str(), inv.bezahlt_betrag), (PAID, Some(d("199.90"))));
+    let (_, bytes) = pdf(db, &store, b).await.unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invoices_postgres() {
+    let Some(url) = std::env::var("ELAGER_TEST_SALES_PG_URL").ok().filter(|u| !u.is_empty()) else {
+        assert!(std::env::var_os("ELAGER_TEST_SALES_REQUIRED").is_none(), "ELAGER_TEST_SALES_PG_URL fehlt, ELAGER_TEST_SALES_REQUIRED ist gesetzt");
+        return;
+    };
+    server_suite(&fresh_server_db(url).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn invoices_mysql() {
+    let Some(url) = std::env::var("ELAGER_TEST_SALES_MYSQL_URL").ok().filter(|u| !u.is_empty()) else {
+        assert!(std::env::var_os("ELAGER_TEST_SALES_REQUIRED").is_none(), "ELAGER_TEST_SALES_MYSQL_URL fehlt, ELAGER_TEST_SALES_REQUIRED ist gesetzt");
+        return;
+    };
+    server_suite(&fresh_server_db(url).await).await;
 }

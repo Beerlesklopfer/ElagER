@@ -82,8 +82,9 @@ jobs:
 
   # Sales tables (extension v23): number allocation and lock triggers on the
   # other two databases. The tests need no EleLa schema; they drop and recreate
-  # the sales tables in these disposable containers. Only the sales tests run
-  # here (the GUI is not built: an empty frontend/dist is embedded).
+  # the sales tables in these disposable containers. Only the sales and invoice
+  # tests run here (the GUI is not built: an empty frontend/dist is embedded);
+  # invoices are issued, cancelled and paid against both databases.
   sales-db:
     name: Verkaufstabellen auf PostgreSQL und MariaDB
     runs-on: ubuntu-latest
@@ -128,10 +129,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # the invoice tests render PDFs
+      - name: Schrift Liberation Sans installieren
+        run: sudo apt-get install -y --no-install-recommends fonts-liberation
+
       - name: cargo test (Verkauf)
         run: |
           mkdir -p frontend/dist
-          cargo test --locked -p elager --bin elager domain::sales -- --test-threads=1
+          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice
 
   # Invoices (R1): the tests write fixture invoices (small business B2C, B2B,
   # cancellation, regular taxation 19/7 % and its cancellation, the layout

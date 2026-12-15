@@ -31,6 +31,7 @@ use super::einvoice::{self, Bank, Doc, DocType, Line, Party};
 use super::invoicepdf;
 use super::sales::{self, DocKind};
 use super::{conflict, invalid, not_found, Actor};
+use crate::db::decimal::{self, Scale};
 use crate::db::{Backend, ColKind, Db, Row, RowExt, Tx, Value};
 use anyhow::{anyhow, Context, Result};
 use chrono::{Datelike, NaiveDate};
@@ -94,25 +95,14 @@ impl Store {
 // Reading values
 // ---------------------------------------------------------------------------
 
-/// `col` as text in a SELECT: the generic row decoder would turn DECIMAL into f64.
+/// `col` as text in a SELECT (`db::decimal`): the generic row decoder would turn DECIMAL into f64.
 fn dcol(b: Backend, col: &str) -> String {
-    let ty = if b == Backend::MySql { "CHAR" } else { "TEXT" };
-    format!("CAST({col} AS {ty}) AS {}", col.rsplit('.').next().unwrap_or(col).to_lowercase())
+    decimal::select(b, col, &col.rsplit('.').next().unwrap_or(col).to_lowercase())
 }
 
 /// A DECIMAL read through [`dcol`] (or an integer), never through f64 arithmetic.
 fn dec(r: &Row, key: &str) -> Result<Option<Decimal>> {
-    match r.get(key) {
-        None | Some(Value::Null) | Some(Value::NullOf(_)) => Ok(None),
-        Some(Value::Int(i)) => Ok(Some(Decimal::from(*i))),
-        Some(v) => {
-            let t = v.to_text().unwrap_or_default();
-            Decimal::from_str(t.trim())
-                .or_else(|_| Decimal::from_scientific(t.trim()))
-                .map(Some)
-                .map_err(|e| anyhow!("{key}: „{t}“ ist keine Zahl ({e})"))
-        }
-    }
+    decimal::get(r, key)
 }
 
 /// An EleLa DOUBLE (prices of projects and variants) as decimal, rounded to 4 places.
@@ -147,8 +137,9 @@ fn opt_text(s: &str) -> Value {
         t => Value::Text(t.to_string()),
     }
 }
+/// The value for a `decimal::param` placeholder.
 fn dval(d: Decimal) -> Value {
-    Value::Text(d.normalize().to_string())
+    decimal::value(Some(d.normalize()))
 }
 
 /// Row lock while issuing, cancelling or paying: `FOR UPDATE` (also on
@@ -183,8 +174,8 @@ pub struct Ext {
     pub projekt: bool,
     pub kunde_nr: bool,
     pub einleitung: bool,
-    pub firma_einleitung: bool,
-    pub firma_einleitung_gs: bool,
+    /// `elager_bankkonto` (several own accounts)
+    pub bankkonto: bool,
 }
 
 impl Ext {
@@ -194,8 +185,7 @@ impl Ext {
             projekt: s.has_col("elager_rechnung", "Projekt_ID"),
             kunde_nr: s.has_col("elager_rechnung", "Kunde_Nr"),
             einleitung: s.has_col("elager_rechnung", "Einleitung"),
-            firma_einleitung: s.has_col("elager_firma", "Einleitung"),
-            firma_einleitung_gs: s.has_col("elager_firma", "Einleitung_Gutschrift"),
+            bankkonto: s.has_table(super::sales_company::BANK),
         }
     }
 }
@@ -204,18 +194,21 @@ impl Ext {
 // Own company
 // ---------------------------------------------------------------------------
 
-/// The company data (`elager_firma`) valid on a date.
+/// The company data (`elager_firma`) valid on a date, as invoices need it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Company {
     pub id: i64,
     pub party: Party,
-    /// accounts printed on invoices (the first is the payee account of the e-invoice)
+    /// accounts printed on invoices (the first, the default, is the payee account of the e-invoice)
     pub banken: Vec<Bank>,
     pub kleinunternehmer: bool,
     pub zahlungsziel_tage: Option<i64>,
     pub stundensatz: Option<Decimal>,
     pub aufschlag: Option<Decimal>,
-    pub logo: Option<String>,
+    /// the logo (`foto.ID`)
+    pub logo_id: Option<i64>,
+    /// fields §14 UStG needs but the version lacks (empty: complete)
+    pub fehlt: Option<String>,
     /// intro sentence of invoices / cancellation invoices (empty: default)
     pub einleitung: String,
     pub einleitung_storno: String,
@@ -232,54 +225,68 @@ impl Company {
     }
 }
 
-/// The version of `elager_firma` valid on `on` (latest `Gueltig_Ab` ≤ `on`).
-pub async fn company(tx: &mut Tx, ext: &Ext, on: NaiveDate) -> Result<Option<Company>> {
-    let b = tx.backend;
-    let sql = format!(
-        "SELECT ID, Name, Zusatz, Strasse, PLZ, Ort, Land, Telefon, Email, Web, Steuernummer, UStIdNr, Bank, Kontoinhaber, IBAN, BIC, \
-         Kleinunternehmer, Zahlungsziel_Tage, {}, {}, Logo{}{} FROM elager_firma WHERE Gueltig_Ab <= ? ORDER BY Gueltig_Ab DESC LIMIT 1",
-        dcol(b, "Stundensatz"),
-        dcol(b, "Aufschlag"),
-        if ext.firma_einleitung { ", Einleitung" } else { "" },
-        if ext.firma_einleitung_gs { ", Einleitung_Gutschrift" } else { "" },
-    );
-    let Some(r) = tx.query_one(&sql, &[Value::Date(on)]).await? else { return Ok(None) };
+/// The version of `elager_firma` valid on `on` (`sales_company::valid_on_tx`;
+/// `lock`: share lock until the transaction ends, while issuing).
+pub async fn company(tx: &mut Tx, ext: &Ext, on: NaiveDate, lock: bool) -> Result<Option<Company>> {
+    let Some(f) = super::sales_company::valid_on_tx(tx, on, lock).await? else { return Ok(None) };
+    let t = |o: &Option<String>| o.as_deref().map(str::trim).unwrap_or("").to_string();
     let party = Party {
-        name: text(&r, "name"),
-        zusatz: text(&r, "zusatz"),
-        strasse: text(&r, "strasse"),
-        plz: text(&r, "plz"),
-        ort: text(&r, "ort"),
-        land: text(&r, "land").to_uppercase(),
-        steuernummer: text(&r, "steuernummer"),
-        ustidnr: text(&r, "ustidnr"),
-        telefon: text(&r, "telefon"),
-        email: text(&r, "email"),
-        web: text(&r, "web"),
+        name: t(&f.name),
+        zusatz: t(&f.zusatz),
+        strasse: t(&f.strasse),
+        plz: t(&f.plz),
+        ort: t(&f.ort),
+        land: t(&f.land).to_uppercase(),
+        steuernummer: t(&f.steuernummer),
+        ustidnr: t(&f.ustidnr),
+        telefon: t(&f.telefon),
+        email: t(&f.email),
+        web: t(&f.web),
         id: String::new(),
     };
-    let banken = invoice_bank_accounts(tx, &r).await?;
+    let banken = invoice_bank_accounts(tx, ext, f.id, on).await?;
+    let fehlt = f.check_for_invoice().err().map(|e| e.to_string());
     Ok(Some(Company {
-        id: r.int("id").unwrap_or_default(),
+        id: f.id.unwrap_or_default(),
         party,
         banken,
-        kleinunternehmer: r.int("kleinunternehmer").unwrap_or(0) != 0,
-        zahlungsziel_tage: r.int("zahlungsziel_tage"),
-        stundensatz: dec(&r, "stundensatz")?,
-        aufschlag: dec(&r, "aufschlag")?,
-        logo: r.text("logo").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        einleitung: text(&r, "einleitung"),
-        einleitung_storno: text(&r, "einleitung_gutschrift"),
+        kleinunternehmer: f.kleinunternehmer,
+        zahlungsziel_tage: f.zahlungsziel_tage,
+        stundensatz: f.stundensatz,
+        aufschlag: f.aufschlag,
+        logo_id: f.logo_id,
+        fehlt,
+        einleitung: f.invoice_intro().to_string(),
+        einleitung_storno: t(&f.einleitung_gutschrift),
     }))
 }
 
-/// The bank accounts printed on invoices, the payee account first. For now the
-/// one account of `elager_firma` (IBAN/BIC columns); once the company settings
-/// keep several accounts (flag "Auf_Rechnung", one default) this reads them.
-async fn invoice_bank_accounts(_tx: &mut Tx, firma: &Row) -> Result<Vec<Bank>> {
-    let b = Bank { name: text(firma, "bank"), inhaber: text(firma, "kontoinhaber"), iban: text(firma, "iban"), bic: text(firma, "bic") };
+/// The bank accounts printed on invoices dated `on`, the payee account (the
+/// default) first: the own accounts of `elager_bankkonto` (active, shown on
+/// invoices, valid on that date). Only without that table (before DDL v24) the
+/// one account in the columns of `elager_firma`.
+async fn invoice_bank_accounts(tx: &mut Tx, ext: &Ext, firma_id: Option<i64>, on: NaiveDate) -> Result<Vec<Bank>> {
+    if ext.bankkonto {
+        return Ok(super::sales_company::invoice_bank_accounts_tx(tx, on)
+            .await?
+            .into_iter()
+            .map(|a| Bank {
+                name: a.bank.unwrap_or_default(),
+                inhaber: a.kontoinhaber.unwrap_or_default(),
+                iban: a.iban,
+                bic: a.bic.unwrap_or_default(),
+            })
+            .collect());
+    }
+    let Some(id) = firma_id else { return Ok(Vec::new()) };
+    let Some(firma) = tx.query_one("SELECT Bank, Kontoinhaber, IBAN, BIC FROM elager_firma WHERE ID = ?", &[Value::Int(id)]).await? else {
+        return Ok(Vec::new());
+    };
+    let b = Bank { name: text(&firma, "bank"), inhaber: text(&firma, "kontoinhaber"), iban: text(&firma, "iban"), bic: text(&firma, "bic") };
     Ok(if b.iban.is_empty() && b.name.is_empty() { Vec::new() } else { vec![b] })
 }
+
+const NO_SUPPLY_DATE: &str = "Kein Leistungsdatum angegeben: das Ausstellungsdatum gilt als Leistungsdatum";
 
 const NO_COMPANY: &str = "Betriebsdaten fehlen: zuerst unter Einstellungen → Betrieb den eigenen Betrieb erfassen (Name, Anschrift, Steuernummer, Bank, Kleinunternehmer ja/nein)";
 
@@ -337,12 +344,37 @@ async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Par
         strasse: text(&r, "strasse"),
         plz: text(&r, "plz"),
         ort: text(&r, "ort"),
-        land: country_code(&land_raw, default_country).unwrap_or(land_raw),
+        // unknown: empty, the checks before issuing name it (column holds 2 characters)
+        land: country_code(&land_raw, default_country).unwrap_or_default(),
         ustidnr: text(&r, "usstid"),
         email: text(&r, "email"),
         id: text(&r, "kundnr"),
         ..Default::default()
     })
+}
+
+/// Refuses a text longer than its column (`max` characters).
+fn check_len(what: &str, v: &str, max: usize) -> Result<()> {
+    let n = v.chars().count();
+    if n > max {
+        return Err(invalid(format!("{what}: {n} Zeichen, höchstens {max} möglich")));
+    }
+    Ok(())
+}
+
+/// The customer snapshot fits the columns of `elager_rechnung` (fields of the address).
+fn check_customer(k: &Party) -> Result<()> {
+    for (what, v, max) in [
+        ("Name bzw. Firma der Adresse", &k.name, 100),
+        ("Ansprechpartner der Adresse", &k.zusatz, 100),
+        ("Straße der Adresse", &k.strasse, 100),
+        ("PLZ der Adresse", &k.plz, 20),
+        ("Ort der Adresse", &k.ort, 100),
+        ("USt-IdNr. der Adresse", &k.ustidnr, 20),
+    ] {
+        check_len(what, v, max)?;
+    }
+    Ok(())
 }
 
 /// Customer number of an address (`adr.KundNr`), empty if none.
@@ -356,11 +388,11 @@ async fn project_name(tx: &mut Tx, id: i64) -> Result<Option<String>> {
     Ok(tx.scalar("SELECT Bezeichnung FROM projekt WHERE ID = ?", &[Value::Int(id)]).await?.to_text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
-/// The project of an invoice: `Projekt_ID` (v24), else the project of the first
-/// line taken from a BOM.
-async fn invoice_project(tx: &mut Tx, h: &Row, pos: &[InvoiceLine]) -> Result<(Option<i64>, Option<String>)> {
+/// The project of an invoice: the stored `Projekt_ID` (DDL v24); only without
+/// that column the project of the first line taken from a BOM.
+async fn invoice_project(tx: &mut Tx, ext: &Ext, h: &Row, pos: &[InvoiceLine]) -> Result<(Option<i64>, Option<String>)> {
     let mut id = h.int("projekt_id").filter(|p| *p > 0);
-    if id.is_none() {
+    if id.is_none() && !ext.projekt {
         if let Some(pp) = pos.iter().find_map(|l| l.projektpos_id) {
             id = tx.scalar("SELECT Projekt_ID FROM projektpos WHERE ID = ?", &[Value::Int(pp)]).await?.as_i64().filter(|p| *p > 0);
         }
@@ -545,26 +577,41 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
     let mut pruefung = Vec::new();
     let mut warnungen = Vec::new();
     let art = if text(&h, "art") == "Storno" { DocType::Storno } else { DocType::Rechnung };
-    let (projekt_id, projekt_name) = invoice_project(tx, &h, &pos).await?;
+    let (projekt_id, projekt_name) = invoice_project(tx, ext, &h, &pos).await?;
+    // with DDL v24 the stored customer number (draft: taken from the address, issued: snapshot)
     let kunde_nr = match h.text("kunde_nr").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
         Some(k) => Some(k),
-        None if draft || !ext.kunde_nr => Some(customer_number(tx, h.int("adr_id")).await?).filter(|k| !k.is_empty()),
+        None if !ext.kunde_nr => Some(customer_number(tx, h.int("adr_id")).await?).filter(|k| !k.is_empty()),
         None => None,
     };
     let mut einleitung_standard = einvoice::default_intro(art).to_string();
+    if draft && text(&h, "kunde_land").is_empty() {
+        if let Some(a) = h.int("adr_id") {
+            let raw = tx.scalar("SELECT Land FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text().unwrap_or_default();
+            if !raw.trim().is_empty() {
+                pruefung.push(format!("Land „{}“ der Adresse nicht erkannt: im Entwurf den ISO-Ländercode eintragen (z. B. AT)", raw.trim()));
+            }
+        }
+    }
+    if draft && date(&h, "leistung_von").is_none() {
+        warnungen.push(NO_SUPPLY_DATE.to_string());
+    }
     if draft {
         for l in &mut pos {
             l.netto = einvoice::round2(l.menge * l.einzelpreis);
         }
         // the checks of issuing, with the company data of today and a placeholder number
         let today = super::today();
-        match company(tx, ext, today).await? {
+        match company(tx, ext, today, false).await? {
             None => pruefung.push(NO_COMPANY.to_string()),
             Some(c) => {
                 if text(&h, "art") != "Storno" {
                     kleinunternehmer = c.kleinunternehmer;
                 }
                 einleitung_standard = c.intro(art);
+                if let Some(f) = &c.fehlt {
+                    pruefung.push(f.clone());
+                }
                 let doc = draft_doc(&h, &pos, &c, kleinunternehmer, today, "ENTWURF", None, projekt_name.clone(), kunde_nr.clone().unwrap_or_default());
                 pruefung.extend(einvoice::check(&doc));
                 if kleinunternehmer {
@@ -707,10 +754,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
         "SELECT r.ID, r.Nummer, r.Art, r.Status, r.Datum, r.Faellig, r.Kunde_Name, r.Adr_ID, r.Bezahlt_Am, r.Bezug_ID, {}, \
          (SELECT {} FROM elager_rechnungpos p WHERE p.Rechnung_ID = r.ID) AS entwurf_netto FROM elager_rechnung r WHERE 1 = 1",
         dcol(b, "r.Summe_Brutto"),
-        match b {
-            Backend::MySql => "CAST(SUM(p.Netto) AS CHAR)",
-            _ => "CAST(SUM(p.Netto) AS TEXT)",
-        }
+        decimal::text(b, "SUM(p.Netto)")
     );
     let mut params = Vec::new();
     match f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -855,7 +899,7 @@ pub struct DraftPatch {
 }
 
 async fn require_company(tx: &mut Tx, ext: &Ext) -> Result<Company> {
-    company(tx, ext, super::today()).await?.ok_or_else(|| invalid(NO_COMPANY))
+    company(tx, ext, super::today(), false).await?.ok_or_else(|| invalid(NO_COMPANY))
 }
 
 const NEEDS_V24: &str = "Projekt und Einleitungstext lassen sich erst mit dem Datenbank-Update v24 (Betriebsdaten) an der Rechnung speichern";
@@ -876,6 +920,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
         Some(a) => customer(&mut tx, a, &c.party.land).await?,
         None => Party::default(),
     };
+    check_customer(&kunde)?;
     if let (Some(v), Some(b)) = (n.leistung_von, n.leistung_bis) {
         if b < v {
             return Err(invalid("Leistungszeitraum: Ende liegt vor dem Beginn"));
@@ -900,8 +945,13 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
         ],
     )
     .await?;
+    // DDL v24: project and customer number stored with the draft
     if let (Some(p), true) = (n.projekt_id, ext.projekt) {
         tx.execute("UPDATE elager_rechnung SET Projekt_ID = ? WHERE ID = ?", &[Value::Int(p), Value::Int(id)]).await?;
+    }
+    if ext.kunde_nr && !kunde.id.is_empty() {
+        check_len("Kundennummer der Adresse", &kunde.id, 30)?;
+        tx.execute("UPDATE elager_rechnung SET Kunde_Nr = ? WHERE ID = ?", &[Value::Text(kunde.id.clone()), Value::Int(id)]).await?;
     }
     let on = n.leistung_von.unwrap_or_else(super::today);
     write_lines(&mut tx, id, &lines_in, &c, on).await?;
@@ -1023,9 +1073,8 @@ async fn write_lines(tx: &mut Tx, id: i64, input: &[LineInput], c: &Company, on:
         if name.is_empty() {
             return Err(invalid(format!("Position {nr}: Bezeichnung fehlt")));
         }
-        if name.chars().count() > 255 {
-            return Err(invalid(format!("Position {nr}: Bezeichnung länger als 255 Zeichen")));
-        }
+        check_len(&format!("Position {nr}: Bezeichnung"), name, 255)?;
+        check_len(&format!("Position {nr}: Beschreibung"), l.beschreibung.as_deref().unwrap_or("").trim(), 2000)?;
         let einheit = l.einheit.as_deref().map(|u| u.trim().to_uppercase()).filter(|u| !u.is_empty()).unwrap_or_else(|| "C62".into());
         if !einvoice::valid_unit(&einheit) {
             return Err(invalid(format!("Position {nr}: Einheit „{einheit}“ ist kein UN/ECE-Rec-20-Code (z. B. C62 Stück, HUR Stunde)")));
@@ -1037,9 +1086,13 @@ async fn write_lines(tx: &mut Tx, id: i64, input: &[LineInput], c: &Company, on:
         }
         let (kat, satz, ust_id) = line_vat(tx, l, c, on).await?;
         tx.execute_owned(
-            "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, USt_Satz, USt_Kategorie, \
-             UstSatz_ID, Netto, BauteilVariante_ID, ProjektPos_ID) VALUES (?, ?, ?, ?, CAST(? AS DECIMAL(15,4)), ?, CAST(? AS DECIMAL(15,4)), \
-             CAST(? AS DECIMAL(5,2)), ?, ?, CAST(? AS DECIMAL(15,2)), ?, ?)",
+            &format!(
+                "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, USt_Satz, USt_Kategorie, \
+                 UstSatz_ID, Netto, BauteilVariante_ID, ProjektPos_ID) VALUES (?, ?, ?, ?, {qty}, ?, {qty}, {pct}, ?, ?, {money}, ?, ?)",
+                qty = decimal::param(Scale::Qty),
+                pct = decimal::param(Scale::Pct),
+                money = decimal::param(Scale::Money)
+            ),
             vec![
                 Value::Int(id),
                 Value::Int(nr),
@@ -1094,6 +1147,11 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
         ] {
             sets.push(format!("{col} = ?"));
             vals.push(opt_text(v));
+        }
+        check_customer(&k)?;
+        if ext.kunde_nr {
+            sets.push("Kunde_Nr = ?".into());
+            vals.push(opt_text(&k.id));
         }
     }
     let limits = [("Kunde_Name", 100), ("Kunde_Zusatz", 100), ("Kunde_Strasse", 100), ("Kunde_PLZ", 20), ("Kunde_Ort", 100), ("Kunde_Land", 2), ("Kunde_UStIdNr", 20)];
@@ -1175,12 +1233,12 @@ pub async fn delete_draft(db: &Db, actor: &Actor, id: i64) -> Result<()> {
 
 /// Sum of the issued small-business invoices (net, cancellations negative) of `year`.
 async fn turnover(tx: &mut Tx, year: i32) -> Result<Decimal> {
-    let ty = if tx.backend == Backend::MySql { "CHAR" } else { "TEXT" };
     let r = tx
         .query_one(
             &format!(
-                "SELECT CAST(SUM(Summe_Netto) AS {ty}) AS s FROM elager_rechnung WHERE Status <> 'Entwurf' AND Kleinunternehmer = 1 \
-                 AND Datum >= ? AND Datum <= ?"
+                "SELECT {} AS s FROM elager_rechnung WHERE Status <> 'Entwurf' AND Kleinunternehmer = 1 \
+                 AND Datum >= ? AND Datum <= ?",
+                decimal::text(tx.backend, "SUM(Summe_Netto)")
             ),
             &[
                 Value::Date(NaiveDate::from_ymd_opt(year, 1, 1).expect("valid year")),
@@ -1192,7 +1250,7 @@ async fn turnover(tx: &mut Tx, year: i32) -> Result<Decimal> {
 }
 
 /// Warnings near the limits; an error when this invoice (`amount` net) would
-/// pass the limit of the current year.
+/// pass the limit of the current year or the previous year was above its limit.
 async fn turnover_check(tx: &mut Tx, on: NaiveDate, amount: Decimal) -> Result<Vec<String>> {
     let cur = turnover(tx, on.year()).await?;
     let prev = turnover(tx, on.year() - 1).await?;
@@ -1218,12 +1276,13 @@ async fn turnover_check(tx: &mut Tx, on: NaiveDate, amount: Decimal) -> Result<V
         ));
     }
     if prev > limit_previous_year() {
-        w.push(format!(
-            "Kleinunternehmer: Umsatz im Vorjahr {} über {} – die Regelung gilt in diesem Jahr nicht mehr (§ 19 Abs. 1 UStG); Betriebsdaten prüfen",
+        return Err(invalid(format!(
+            "Kleinunternehmer: Umsatz im Vorjahr {} über {} – die Regelung gilt in diesem Jahr nicht mehr (§ 19 Abs. 1 UStG). Erst die Betriebsdaten umstellen (neue Fassung mit Kleinunternehmer = nein)",
             money(prev),
             money(limit_previous_year())
-        ));
-    } else if prev * Decimal::from(5) >= limit_previous_year() * Decimal::from(4) {
+        )));
+    }
+    if prev * Decimal::from(5) >= limit_previous_year() * Decimal::from(4) {
         w.push(format!("Kleinunternehmer: Umsatz im Vorjahr {} ({} % der Grenze von {})", money(prev), pct(prev, limit_previous_year()), money(limit_previous_year())));
     }
     Ok(w)
@@ -1271,26 +1330,38 @@ fn make_writable(p: &Path) {
     }
 }
 
-/// Writes the PDF read-only (temp file + rename). A file already there can only
-/// be left over from an issue whose transaction failed (the number was just
-/// allocated, so no issued invoice owns it): it is replaced.
-fn write_pdf(path: &Path, bytes: &[u8]) -> Result<()> {
+/// Writes the PDF as a new read-only file. An existing file is never replaced
+/// (it may belong to an issued invoice: wrong number range or folder): the
+/// issue stops with a message. A partly written file is removed again; once
+/// this returns Ok the caller's guard owns the file.
+fn write_pdf(path: &Path, nummer: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| anyhow!("Rechnungsordner fehlt"))?;
     std::fs::create_dir_all(dir).with_context(|| format!("Rechnungsordner {} nicht anlegbar", dir.display()))?;
-    let tmp = path.with_extension("pdf.tmp");
-    {
-        let mut f = std::fs::File::create(&tmp).with_context(|| format!("{} nicht schreibbar", tmp.display()))?;
+    let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(conflict(format!(
+                "PDF {nummer} existiert bereits im Rechnungsordner ({}) – Nummernkreis und Ordner prüfen",
+                path.display()
+            )))
+        }
+        Err(e) => return Err(anyhow!("{} nicht anlegbar: {e}", path.display())),
+    };
+    let written = (|| -> std::io::Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
-    }
-    if path.exists() {
+        drop(f);
+        let mut perm = std::fs::metadata(path)?.permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(path, perm)
+    })();
+    if let Err(e) = written {
+        // only the file this call created
         make_writable(path);
+        let _ = std::fs::remove_file(path);
+        return Err(anyhow!("{} nicht schreibbar: {e}", path.display()));
     }
-    std::fs::rename(&tmp, path).with_context(|| format!("{} nicht anlegbar", path.display()))?;
-    let mut perm = std::fs::metadata(path)?.permissions();
-    perm.set_readonly(true);
-    std::fs::set_permissions(path, perm)?;
     if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();
     }
@@ -1305,24 +1376,28 @@ fn check_number(n: &str) -> Result<()> {
     Ok(())
 }
 
-async fn load_logo(path: Option<&str>) -> Option<invoicepdf::Logo> {
-    let p = Path::new(path?);
-    let ext = p.extension()?.to_string_lossy().to_lowercase();
-    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "svg" | "gif" | "webp") {
-        tracing::warn!("Logo {}: nur PNG, JPEG, GIF, WebP oder SVG", p.display());
-        return None;
-    }
-    match tokio::fs::read(p).await {
-        Ok(bytes) if bytes.len() <= 5 * 1024 * 1024 => Some(invoicepdf::Logo { bytes, ext }),
-        Ok(_) => {
-            tracing::warn!("Logo {} größer als 5 MB – ohne Logo", p.display());
-            None
+/// The company logo (`foto`), None if unset or not usable (then without logo).
+async fn load_logo(tx: &mut Tx, id: Option<i64>) -> Result<Option<invoicepdf::Logo>> {
+    let Some(id) = id else { return Ok(None) };
+    let Some(r) = tx.query_one("SELECT Bild, BildTyp FROM foto WHERE ID = ?", &[Value::Int(id)]).await? else {
+        tracing::warn!("Logo (Foto {id}) nicht gefunden – ohne Logo");
+        return Ok(None);
+    };
+    let ext = match text(&r, "bildtyp").to_uppercase().as_str() {
+        "PNG" => "png",
+        "JPG" | "JPEG" => "jpg",
+        "GIF" => "gif",
+        "WEBP" => "webp",
+        "SVG" => "svg",
+        t => {
+            tracing::warn!("Logo (Foto {id}): Bildtyp {t} nicht unterstützt – ohne Logo");
+            return Ok(None);
         }
-        Err(e) => {
-            tracing::warn!("Logo {} nicht lesbar: {e} – ohne Logo", p.display());
-            None
-        }
-    }
+    };
+    Ok(match r.get("bild") {
+        Some(Value::Blob(b)) if !b.is_empty() => Some(invoicepdf::Logo { bytes: b.clone(), ext: ext.into() }),
+        _ => None,
+    })
 }
 
 /// Renders and stores the PDF of `doc`; returns the relative file name, the
@@ -1340,7 +1415,9 @@ async fn render_and_store(store: &Store, doc: &Doc, logo: Option<invoicepdf::Log
     let path = store.path(&rel)?;
     let p2 = path.clone();
     let bytes = pdf.clone();
-    tokio::task::spawn_blocking(move || write_pdf(&p2, &bytes)).await.map_err(|e| anyhow!("Schreiben abgebrochen: {e}"))??;
+    let nummer = doc.nummer.clone();
+    tokio::task::spawn_blocking(move || write_pdf(&p2, &nummer, &bytes)).await.map_err(|e| anyhow!("Schreiben abgebrochen: {e}"))??;
+    // from here the file is ours: the guard removes it unless the transaction commits
     let guard = Written(Some(path));
     Ok((rel, super::datasheets::sha256_hex(&pdf), guard))
 }
@@ -1351,7 +1428,10 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     let h = locked_draft(tx, ext, id).await?;
     let storno = text(&h, "art") == "Storno";
     let today = super::today();
-    let c = company(tx, ext, today).await?.ok_or_else(|| invalid(NO_COMPANY))?;
+    let c = company(tx, ext, today, true).await?.ok_or_else(|| super::sales_company::none_on(today))?;
+    if let Some(f) = &c.fehlt {
+        return Err(invalid(f.clone()));
+    }
     // a cancellation mirrors the tax treatment of its original
     let small = if storno { h.int("kleinunternehmer").unwrap_or(0) != 0 } else { c.kleinunternehmer };
     let mut pos = lines(tx, id).await?;
@@ -1372,7 +1452,10 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
         }
     }
     let mut warnungen = Vec::new();
-    let (_, projekt) = invoice_project(tx, &h, &pos).await?;
+    if date(&h, "leistung_von").is_none() {
+        warnungen.push(NO_SUPPLY_DATE.to_string());
+    }
+    let (projekt_id, projekt) = invoice_project(tx, ext, &h, &pos).await?;
     // customer number: a cancellation keeps the original's (copied into its header)
     let kunde_nr = match h.text("kunde_nr").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
         Some(k) => k,
@@ -1390,23 +1473,34 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     let kind = if storno { DocKind::CreditNote } else { DocKind::Invoice };
     let nummer = sales::next_number(tx, kind, today.year()).await?;
     let doc = Doc { nummer: nummer.clone(), ..probe };
-    let logo = load_logo(c.logo.as_deref()).await;
+    let logo = load_logo(tx, c.logo_id).await?;
     let (datei, sha256, written) = render_and_store(store, &doc, logo).await?;
     // lines first (still a draft), then the header: from then on the triggers lock both
     for l in &pos {
         tx.execute_owned(
-            "UPDATE elager_rechnungpos SET USt_Satz = CAST(? AS DECIMAL(5,2)), UstSatz_ID = ?, Netto = CAST(? AS DECIMAL(15,2)) WHERE ID = ?",
+            &format!("UPDATE elager_rechnungpos SET USt_Satz = {}, UstSatz_ID = ?, Netto = {} WHERE ID = ?", decimal::param(Scale::Pct), decimal::param(Scale::Money)),
             vec![dval(l.ust_satz), opt_int(l.ustsatz_id), dval(einvoice::round2(l.menge * l.einzelpreis)), Value::Int(l.id)],
         )
         .await?;
     }
     let s = &c.party;
-    tx.execute_owned(
-        "UPDATE elager_rechnung SET Nummer = ?, Status = 'ausgestellt', Datum = ?, Leistung_Von = ?, Leistung_Bis = ?, Faellig = ?, \
-         Firma_ID = ?, Firma_Name = ?, Firma_Strasse = ?, Firma_PLZ = ?, Firma_Ort = ?, Firma_Land = ?, Firma_Steuernummer = ?, Firma_UStIdNr = ?, \
-         Kleinunternehmer = ?, Summe_Netto = CAST(? AS DECIMAL(15,2)), Summe_USt = CAST(? AS DECIMAL(15,2)), Summe_Brutto = CAST(? AS DECIMAL(15,2)), \
-         Datei = ?, Sha256 = ?, Ausgestellt_Von = ?, Ausgestellt_Am = ? WHERE ID = ?",
-        vec![
+    // one UPDATE: once the status is 'ausgestellt' the lock triggers refuse every
+    // further change of the header, so the snapshots of DDL v24 go in here too
+    let mut extra = String::new();
+    let mut extra_vals = Vec::new();
+    if ext.projekt {
+        extra.push_str(", Projekt_ID = ?");
+        extra_vals.push(opt_int(projekt_id));
+    }
+    if ext.kunde_nr {
+        extra.push_str(", Kunde_Nr = ?");
+        extra_vals.push(opt_text(&doc.kaeufer.id));
+    }
+    if ext.einleitung {
+        extra.push_str(", Einleitung = ?");
+        extra_vals.push(opt_text(&doc.einleitung));
+    }
+    let mut vals = vec![
             Value::Text(nummer.clone()),
             Value::Date(today),
             Value::Date(doc.leistung_von),
@@ -1428,22 +1522,39 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
             Value::Text(sha256.clone()),
             Value::Text(actor.user.clone()),
             Value::DateTime(crate::db::value::now()),
-            Value::Int(id),
-        ],
+    ];
+    vals.extend(extra_vals);
+    vals.push(Value::Int(id));
+    tx.execute_owned(
+        &format!(
+            "UPDATE elager_rechnung SET Nummer = ?, Status = 'ausgestellt', Datum = ?, Leistung_Von = ?, Leistung_Bis = ?, Faellig = ?, \
+             Firma_ID = ?, Firma_Name = ?, Firma_Strasse = ?, Firma_PLZ = ?, Firma_Ort = ?, Firma_Land = ?, Firma_Steuernummer = ?, Firma_UStIdNr = ?, \
+             Kleinunternehmer = ?, Summe_Netto = {money}, Summe_USt = {money}, Summe_Brutto = {money}, \
+             Datei = ?, Sha256 = ?, Ausgestellt_Von = ?, Ausgestellt_Am = ?{extra} WHERE ID = ?",
+            money = decimal::param(Scale::Money)
+        ),
+        vals,
     )
     .await?;
-    // snapshot of customer number and intro sentence (DDL v24)
-    if ext.kunde_nr {
-        tx.execute("UPDATE elager_rechnung SET Kunde_Nr = ? WHERE ID = ?", &[opt_text(&doc.kaeufer.id), Value::Int(id)]).await?;
-    }
-    if ext.einleitung {
-        tx.execute("UPDATE elager_rechnung SET Einleitung = ? WHERE ID = ?", &[opt_text(&doc.einleitung), Value::Int(id)]).await?;
-    }
     Ok((Issued { id, nummer, datei, sha256, summe_brutto: t.brutto, warnungen }, written))
+}
+
+/// Runs `f` as its own task: a client that drops the request (HTTP timeout,
+/// closed MCP session) cannot stop it between commit and keeping the file.
+async fn detached<F>(f: F) -> Result<Issued>
+where
+    F: std::future::Future<Output = Result<Issued>> + Send + 'static,
+{
+    tokio::spawn(f).await.map_err(|e| anyhow!("Ausstellen abgebrochen: {e}"))?
 }
 
 /// Issues a draft: number, PDF/A-3 with CII, file, lock – all or nothing.
 pub async fn issue(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
+    let (db, store, actor) = (db.clone(), store.clone(), actor.clone());
+    detached(async move { issue_now(&db, &store, &actor, id).await }).await
+}
+
+async fn issue_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
     let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
     let (issued, written) = issue_in_tx(&mut tx, &ext, store, actor, id, None).await?;
@@ -1457,6 +1568,11 @@ pub async fn issue(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Iss
 /// quantities, reference) issued and the original set to `storniert`, in one
 /// transaction. Returns the cancellation.
 pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
+    let (db, store, actor) = (db.clone(), store.clone(), actor.clone());
+    detached(async move { cancel_now(&db, &store, &actor, id).await }).await
+}
+
+async fn cancel_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
     let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
     let h = header(&mut tx, &ext, id, true).await?;
@@ -1481,11 +1597,13 @@ pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Is
         vec![Value::Int(id)],
     )
     .await?;
-    for (col, on) in [("Projekt_ID", ext.projekt), ("Kunde_Nr", ext.kunde_nr)] {
-        if on {
-            tx.execute(&format!("UPDATE elager_rechnung SET {col} = (SELECT o.{col} FROM elager_rechnung o WHERE o.ID = ?) WHERE ID = ?"), &[Value::Int(id), Value::Int(sid)])
-                .await?;
-        }
+    // the original's project and customer number (read above, set as values:
+    // MySQL refuses an UPDATE with a subselect on the same table)
+    if ext.projekt {
+        tx.execute("UPDATE elager_rechnung SET Projekt_ID = ? WHERE ID = ?", &[opt_int(h.int("projekt_id")), Value::Int(sid)]).await?;
+    }
+    if ext.kunde_nr {
+        tx.execute("UPDATE elager_rechnung SET Kunde_Nr = ? WHERE ID = ?", &[opt_text(&text(&h, "kunde_nr")), Value::Int(sid)]).await?;
     }
     tx.execute(
         "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, Rabatt, USt_Satz, USt_Kategorie, \
@@ -1524,13 +1642,36 @@ pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<(
     if status != ISSUED && status != PAID {
         return Err(conflict(format!("Rechnung {} ist {status}: nicht als bezahlt markierbar", if nummer.is_empty() { id.to_string() } else { nummer })));
     }
+    let offen = dec(&h, "summe_brutto")?.unwrap_or_default();
     let betrag = match p.betrag {
         Some(b) => einvoice::round2(b),
-        None => dec(&h, "summe_brutto")?.unwrap_or_default(),
+        None => offen,
     };
+    let money = |d: Decimal| einvoice::de_money(d, "EUR");
+    if betrag <= Decimal::ZERO {
+        return Err(invalid(format!("Zahlbetrag {} muss größer als 0 sein", money(betrag))));
+    }
+    // partial and over payments need the journal (later phase)
+    if betrag != offen {
+        return Err(invalid(format!(
+            "Zahlbetrag {} weicht vom Rechnungsbetrag {} ab: Teil- und Überzahlungen sind noch nicht möglich",
+            money(betrag),
+            money(offen)
+        )));
+    }
+    let today = super::today();
+    let am = p.am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", einvoice::de_date(am))));
+    }
+    if let Some(datum) = date(&h, "datum") {
+        if am < datum {
+            return Err(invalid(format!("Zahlungsdatum {} liegt vor dem Rechnungsdatum {}", einvoice::de_date(am), einvoice::de_date(datum))));
+        }
+    }
     tx.execute_owned(
-        "UPDATE elager_rechnung SET Status = 'bezahlt', Bezahlt_Am = ?, Bezahlt_Betrag = CAST(? AS DECIMAL(15,2)) WHERE ID = ?",
-        vec![Value::Date(p.am.unwrap_or_else(super::today)), dval(betrag), Value::Int(id)],
+        &format!("UPDATE elager_rechnung SET Status = 'bezahlt', Bezahlt_Am = ?, Bezahlt_Betrag = {} WHERE ID = ?", decimal::param(Scale::Money)),
+        vec![Value::Date(am), decimal::value(Some(betrag)), Value::Int(id)],
     )
     .await?;
     tx.commit().await?;

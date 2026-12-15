@@ -25,7 +25,7 @@ use std::fmt::Write as _;
 /// Exemption reason printed and sent for a small business (§19 UStG).
 pub const SMALL_BUSINESS_REASON: &str = "Kleinunternehmer gemäß § 19 UStG";
 /// Note on the PDF of a small business.
-pub const SMALL_BUSINESS_NOTE: &str = "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.";
+pub const SMALL_BUSINESS_NOTE: &str = super::sales_company::KLEINUNTERNEHMER_HINWEIS;
 
 /// Kind of the document as issued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -178,10 +178,13 @@ pub struct Doc {
 /// Default sentence before the lines of an invoice / a cancellation invoice.
 pub fn default_intro(art: DocType) -> &'static str {
     match art {
-        DocType::Rechnung => "Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:",
+        DocType::Rechnung => super::sales_company::EINLEITUNG_STANDARD,
         DocType::Storno => "Hiermit stornieren wir die oben genannte Rechnung vollständig. Die folgenden Positionen werden gutgeschrieben:",
     }
 }
+
+/// Gross limit of a small amount invoice (§33 UStDV), euro.
+pub const SMALL_AMOUNT: i64 = 250;
 
 /// Categories ElageR can issue in R1: regular taxation with S (standard and
 /// reduced rate) and the small business with E. AE, K, G, Z need further
@@ -208,10 +211,37 @@ pub fn check(doc: &Doc) -> Vec<String> {
         e.push("Steuernummer oder USt-IdNr. des eigenen Betriebs fehlt (§ 14 Abs. 4 Nr. 2 UStG)".into());
     }
     let b = &doc.kaeufer;
+    let t = totals(&doc.positionen, doc.kleinunternehmer);
     req(&mut e, &b.name, "Name des Kunden");
+    // full address (§14 Abs. 4 Nr. 1 UStG); a small amount invoice up to 250 €
+    // gross needs only the seller's (§33 UStDV)
+    if t.brutto.abs() > Decimal::from(SMALL_AMOUNT) {
+        req(&mut e, &b.strasse, "Straße des Kunden (Pflicht über 250 € brutto)");
+        req(&mut e, &b.plz, "PLZ des Kunden (Pflicht über 250 € brutto)");
+    }
     req(&mut e, &b.ort, "Ort des Kunden");
-    if !valid_country(&b.land) {
+    if b.land.trim().is_empty() {
+        e.push("Land des Kunden fehlt (ISO-Ländercode, z. B. DE)".into());
+    } else if !valid_country(&b.land) {
         e.push(format!("Land des Kunden „{}“ ist kein ISO-Ländercode (z. B. DE)", b.land));
+    }
+    // check digits: the customer's VAT id and the payee account
+    // only EU VAT ids have check digits (a Swiss UID or the like stays as entered)
+    let vat = b.ustidnr.trim().to_uppercase();
+    if vat.get(..2).is_some_and(|cc| super::validate::VAT_PREFIXES.contains(&cc)) {
+        if let Err(err) = super::validate::vat_id(&b.ustidnr) {
+            e.push(err.to_string());
+        }
+    }
+    if let Some(bank) = doc.banken.first() {
+        if let Err(err) = super::validate::iban(&bank.iban) {
+            e.push(format!("Bankverbindung: {err}"));
+        }
+        if !bank.bic.trim().is_empty() {
+            if let Err(err) = super::validate::bic(&bank.bic) {
+                e.push(format!("Bankverbindung: {err}"));
+            }
+        }
     }
     if doc.nummer.trim().is_empty() {
         e.push("Rechnungsnummer fehlt".into());
@@ -255,7 +285,6 @@ pub fn check(doc: &Doc) -> Vec<String> {
             }
         }
     }
-    let t = totals(&doc.positionen, doc.kleinunternehmer);
     match doc.art {
         DocType::Rechnung if t.brutto.is_sign_negative() && !t.brutto.is_zero() => {
             e.push("Der Rechnungsbetrag ist negativ: dafür gibt es das Storno".into())
@@ -273,6 +302,46 @@ fn valid_country(c: &str) -> bool {
 /// UN/ECE Rec 20 / Rec 21 code: 1–3 upper case letters or digits.
 pub fn valid_unit(u: &str) -> bool {
     (1..=3).contains(&u.len()) && u.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// German name of a country (ISO 3166-1 alpha-2) for the address; else the code.
+pub fn country_name(code: &str) -> &str {
+    match code {
+        "DE" => "Deutschland",
+        "AT" => "Österreich",
+        "CH" => "Schweiz",
+        "LI" => "Liechtenstein",
+        "FR" => "Frankreich",
+        "NL" => "Niederlande",
+        "BE" => "Belgien",
+        "LU" => "Luxemburg",
+        "IT" => "Italien",
+        "ES" => "Spanien",
+        "PT" => "Portugal",
+        "PL" => "Polen",
+        "CZ" => "Tschechien",
+        "SK" => "Slowakei",
+        "HU" => "Ungarn",
+        "SI" => "Slowenien",
+        "HR" => "Kroatien",
+        "DK" => "Dänemark",
+        "SE" => "Schweden",
+        "NO" => "Norwegen",
+        "FI" => "Finnland",
+        "IE" => "Irland",
+        "GR" => "Griechenland",
+        "RO" => "Rumänien",
+        "BG" => "Bulgarien",
+        "EE" => "Estland",
+        "LV" => "Lettland",
+        "LT" => "Litauen",
+        "MT" => "Malta",
+        "CY" => "Zypern",
+        "GB" => "Vereinigtes Königreich",
+        "US" => "Vereinigte Staaten",
+        "CN" => "China",
+        c => c,
+    }
 }
 
 /// Short German name of common unit codes for the PDF (else the code).
@@ -691,6 +760,9 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         "projekt": doc.projekt.as_deref().map(str::trim).filter(|p| !p.is_empty()),
         "einleitung": doc.einleitung.trim(),
         "kundennr": Some(doc.kaeufer.id.trim()).filter(|k| !k.is_empty()),
+        // abroad: last line of the address, country name in capitals (DIN 5008)
+        "kaeufer_land": (!doc.kaeufer.land.is_empty() && doc.kaeufer.land != doc.verkaeufer.land)
+            .then(|| country_name(&doc.kaeufer.land).to_uppercase()),
     })
 }
 

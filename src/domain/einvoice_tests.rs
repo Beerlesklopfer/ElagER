@@ -348,3 +348,23 @@ fn layout_sample_renders_two_pages() {
     // the last line goes with the total onto page 2, under the table header again
     assert_eq!(text.matches("Einzelpreis").count(), 2, "{text}");
 }
+
+#[test]
+fn foreign_country_in_capitals() {
+    let mut doc = sample(true);
+    assert!(template_data(&doc)["kaeufer_land"].is_null(), "domestic: no country line");
+    doc.kaeufer.land = "AT".into();
+    assert_eq!(template_data(&doc)["kaeufer_land"], "ÖSTERREICH");
+    doc.kaeufer.land = "JP".into();
+    assert_eq!(template_data(&doc)["kaeufer_land"], "JP", "unknown name: the code");
+    let pdf = crate::domain::invoicepdf::render(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &template_data(&sample_at()), &cii_xml(&sample_at()), None, sample_at().datum).unwrap();
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
+    assert!(text.contains("ÖSTERREICH"), "{text}");
+    assert!(!text.split_whitespace().collect::<Vec<_>>().join(" ").contains("USt %"), "no VAT column for a small business");
+}
+
+fn sample_at() -> Doc {
+    let mut doc = sample(true);
+    doc.kaeufer.land = "AT".into();
+    doc
+}

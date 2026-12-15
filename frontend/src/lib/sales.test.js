@@ -4,7 +4,7 @@
 // node --test: number input of the invoice editor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decInput, decShow } from './sales.js';
+import { decInput, decShow, lineNet, localToday } from './sales.js';
 
 test('German and English decimals become plain decimal strings', () => {
   assert.equal(decInput('12,50'), '12.50');
@@ -27,4 +27,18 @@ test('server decimals shown without trailing zeros', () => {
   assert.equal(decShow('120'), '120');
   assert.equal(decShow('0.10', false), '0.1');
   assert.equal(decShow(null), '');
+});
+
+test('line net rounds half away from zero, exactly', () => {
+  assert.equal(lineNet('1', '0,005'), '0.01');
+  assert.equal(lineNet('-1', '0,005'), '-0.01');
+  assert.equal(lineNet('3', '1,115'), '3.35');
+  assert.equal(lineNet('6,5', '45'), '292.50');
+  assert.equal(lineNet('0,1', '0,2'), '0.02');
+  assert.equal(lineNet('1.234,5', '2'), '2469.00');
+  assert.equal(lineNet('x', '2'), null);
+});
+
+test('local today is the local calendar day', () => {
+  assert.equal(localToday(new Date(2026, 11, 16, 0, 30)), '2026-12-16');
 });
