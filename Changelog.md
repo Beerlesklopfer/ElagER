@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-15 – Version 0.4.0 (`chore/version-0.4.0`)
+
+- Version auf 0.4.0 erhöht (`Cargo.toml`, `crates/scanread`, `crates/scanread-wasm`, `frontend/package.json`, Handbuchseiten). Versionslinien: 0.3 ist das reine Lager (Pflegezweig `release/0.3` ab dem letzten Stand vor dem Verkauf, abe0af5); 0.4 ist die Rechnungsstellung (Rechnung R0/R1 mit ZUGFeRD, Einstellungen → Betrieb, Bankkonten, Kontenrahmen); 0.5 wird die Finanzbuchhaltung (Buchungsjournal, EÜR, DATEV-Export); die Pakete heißen `elager_0.4.0_*` und `elager-cli_0.4.0_*`. Kein Release, nur der Versionsstand.
+
 - **Verkauf R1: Rechnungen mit E-Rechnung (PDF/A-3, ZUGFeRD/Factur-X EN 16931)** (`feat/rechnung-r1`): Rechnung ohne Lieferschein nach `docs/ANGEBOT-RECHNUNG.md`, Phase R1; GUI-Reiter und MCP-Werkzeuge aus R4 vorgezogen.
   - **Entwurf:** Kunde aus den Adressen (Schnappschuss, im Entwurf änderbar), optional aus einem Projekt (eine Zeile „Gerät“ zum Verkaufspreis oder die Stückliste mit Arbeitszeit zum Stundensatz); Positionen frei hinzufügen, ändern, löschen, umsortieren; Menge, Einheit (UN/ECE Rec 20: `C62`, `HUR`, …), Einzelpreis netto. Geld nur als Dezimalzahl (`rust_decimal`), nie `f64`.
   - **Ausstellen** (nur ausdrücklich, GUI mit Rückfrage, MCP/REST mit `confirm: true`): eine Transaktion sperrt den Entwurf (`FOR UPDATE`), vergibt die Nummer (`RE…`), schreibt Betriebsdaten und Kundennummer fest, rundet nach EN 16931 (Position auf Cent, USt je Satz auf die Summe), erzeugt PDF/A-3b mit eingebettetem CII-XML (`factur-x.xml`, Factur-X-XMP) und legt es schreibgeschützt unter `<Rechnungsordner>/<Jahr>/<Nummer>.pdf` mit SHA-256 ab. Jeder Fehler rollt alles zurück, keine Nummer geht verloren, keine Datei bleibt liegen.

@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "elager"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "scanread"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rxing",
  "zune-core",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "scanread-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "scanread",
