@@ -1,6 +1,6 @@
 ---
 title: "Handbuch"
-description: "Handbuch zu ElageR: Aufbau, Installation, Lager im Alltag, KiCad und Firmware mit Git, Wiki, KI-Schnittstelle (MCP), elager-cli und Fehlerbehebung."
+description: "Handbuch zu ElageR: Aufbau, Installation, Lager im Alltag, KiCad und Firmware mit Git, Wiki, KI-Schnittstelle (MCP), elager-cli, Rechnungen und Fehlerbehebung."
 ---
 
 Dieses Handbuch beschreibt ElageR so, wie es im Quelltext steht. Es richtet sich an zwei Gruppen:

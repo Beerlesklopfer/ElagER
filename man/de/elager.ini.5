@@ -334,6 +334,34 @@ in KiCad als
 Die Standardbibliotheken kommen aus dem KiCad-Paket.
 Kommandozeile:
 .BR \-\-library .
+.TP
+.BR Rechnungen " (Ordner; Standard: leer)"
+Ordner der ausgestellten Rechnungen: schreibgeschützte PDF/A-3-Dateien mit
+eingebetteter E-Rechnung (ZUGFeRD/Factur-X) als
+.IB Jahr / Nummer .pdf ;
+10 Jahre aufbewahren und sichern.
+Eine Datei
+.B vorlage/rechnung.typ
+darin ersetzt das eingebaute Rechnungslayout (Typst).
+Leer: im Serverbetrieb
+.B invoices
+neben dem Bibliotheks-Repository oder der Ablage der Projektordner, sonst im
+Zustandsordner von ElageR.
+Kommandozeile:
+.BR \-\-invoice\-dir .
+.SS [Rechnung]
+.TP
+.BR Schriftordner " (Ordner; Standard: leer)"
+Ordner mit der Schrift der Rechnungen, Liberation Sans
+.RB ( LiberationSans\-*.ttf ).
+Leer: die Ordner der Pakete
+.B fonts\-liberation
+(Debian/Ubuntu) und
+.B liberation\-sans\-fonts
+(Fedora/RHEL).
+Eine andere Schrift wird nie genommen: ohne sie lässt sich keine Rechnung
+ausstellen.
+Unter Windows und macOS nötig.
 .SS [KiCad]
 .TP
 .BR Server " (Liste von Servernamen; Standard: leer)"

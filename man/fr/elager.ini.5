@@ -329,6 +329,34 @@ dans KiCad\~:
 Les bibliothèques standard viennent du paquet KiCad.
 Ligne de commande\~:
 .BR \-\-library .
+.TP
+.BR Rechnungen " (dossier ; défaut : vide)"
+Dossier des factures émises : fichiers PDF/A-3 en lecture seule avec la
+facture électronique intégrée (ZUGFeRD/Factur-X), sous
+.IB année / numéro .pdf ;
+à conserver et sauvegarder 10 ans.
+Un fichier
+.B vorlage/rechnung.typ
+y remplace la mise en page intégrée (Typst).
+Vide : en mode serveur
+.B invoices
+à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon dans le
+dossier d'état d'ElageR.
+Ligne de commande :
+.BR \-\-invoice\-dir .
+.SS [Rechnung]
+.TP
+.BR Schriftordner " (dossier ; défaut : vide)"
+Dossier de la police des factures, Liberation Sans
+.RB ( LiberationSans\-*.ttf ).
+Vide : les dossiers des paquets
+.B fonts\-liberation
+(Debian/Ubuntu) et
+.B liberation\-sans\-fonts
+(Fedora/RHEL).
+Aucune autre police n'est utilisée : sans elle, aucune facture ne peut être
+émise.
+Nécessaire sous Windows et macOS.
 .SS [KiCad]
 .TP
 .BR Server " (liste de noms d'hôte ; par défaut : vide)"

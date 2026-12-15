@@ -53,6 +53,9 @@ pub struct FileAccess {
     /// [`crate::releasefiles`]); served only through their own REST endpoints
     /// (login), never as files, also when it lies inside a document root.
     pub release_root: Option<PathBuf>,
+    /// Canonical folder of the issued invoices (`domain::invoice::Store`); served
+    /// only through the invoice endpoints, never as files.
+    pub invoice_root: Option<PathBuf>,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.
@@ -354,6 +357,10 @@ impl FileAccess {
         }
         // release files go out through /api/projects/…/files only
         if self.release_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
+            return false;
+        }
+        // invoices go out through /api/sales/invoices/…/pdf only
+        if self.invoice_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
             return false;
         }
         self.roots.iter().chain(self.snapshots.iter()).any(|r| {

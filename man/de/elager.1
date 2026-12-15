@@ -413,6 +413,16 @@ lehnt ElageR das Schreiben aller anderen mit 423 Locked ab.
 ElageR.ini:
 .BR "[Dateien] DavSchreibbar" .
 .TP
+.BI \-\-invoice\-dir " ordner"
+Ordner der ausgestellten Rechnungen (schreibgeschützte PDF/A-3 mit
+E-Rechnung, 10 Jahre aufzubewahren: sichern).
+Standard im Serverbetrieb:
+.B invoices
+neben dem Bibliotheks-Repository oder der Ablage der Projektordner, sonst im
+Zustandsordner von ElageR.
+ElageR.ini:
+.BR "[Dateien] Rechnungen" .
+.TP
 .BI \-\-library " ordner"
 Ordner der eigenen KiCad-Bibliotheken (Symbole, Footprints, 3D-Modelle).
 Nur im Serverbetrieb (im Netz oder mit

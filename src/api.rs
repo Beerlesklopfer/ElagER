@@ -387,6 +387,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["addresses", _, "bank-accounts"] => Some(Einstellungen),
             // stored VAT ids and IBANs of all addresses (customers masked)
             ["validate", "report"] => Some(Einstellungen),
+            // invoices (customer data, amounts): the owner's business, no own right yet
+            ["sales", ..] => Some(Einstellungen),
             ["printers", "discover"] => Some(Benutzer),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
@@ -437,6 +439,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["company", ..] => Some(Einstellungen),
         ["addresses", _, "bank-accounts"] => Some(Einstellungen),
         ["admin", "reload"] => Some(Einstellungen),
+        ["sales", ..] => Some(Einstellungen),
         // users and roles
         ["users", ..] | ["roles", ..] => Some(Benutzer),
         _ => return None,
@@ -548,6 +551,12 @@ pub fn router(state: Shared) -> Router {
         .route("/stock/{id}/reserve", get(reserve_info))
         .route("/stock/{id}/reserve-label", get(reserve_label))
         .route("/stock/{id}/refill", post(reserve_refill))
+        .route("/sales/invoices", get(invoices_list).post(invoice_create))
+        .route("/sales/invoices/{id}", get(invoice_get).put(invoice_update).delete(invoice_delete))
+        .route("/sales/invoices/{id}/issue", post(invoice_issue))
+        .route("/sales/invoices/{id}/paid", post(invoice_paid))
+        .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
+        .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -913,6 +922,12 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // downloading a datasheet from an address: allowed for this caller, database writable
         "fetch_enabled": !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
         "manuals_enabled": st.files.handbuch.is_some(),
+        // invoices: folder ready, font found (path) or why not
+        "invoices_enabled": st.files.invoice_root.is_some(),
+        "invoice_font": match crate::domain::invoicepdf::font_status() {
+            Ok(d) => json!({"ok": true, "ordner": d}),
+            Err(e) => json!({"ok": false, "fehler": e}),
+        },
         // the upload writes onto the server: locally or with a token, not read-only
         "upload_enabled": st.files.handbuch.is_some() && !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
         // project folder as ZIP: configured (ProjektRoot), and allowed for this caller
@@ -1222,6 +1237,86 @@ async fn update_stock_entry(State(st): State<Shared>, User(a): User, Path(id): P
     stock::update_entry(&st.db, &a, id, data_from_json(&b)?).await?;
     Ok(ok())
 }
+
+// ---------------------------------------------------------------------------
+// Sales: invoices (docs/ANGEBOT-RECHNUNG.md, phase R1)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn invoice_store(st: &AppState) -> Result<domain::invoice::Store, ApiError> {
+    match &st.files.invoice_root {
+        Some(root) => Ok(domain::invoice::Store { root: root.clone() }),
+        None => Err(DomainError::Conflict("Kein Rechnungsordner eingerichtet (--invoice-dir, [Dateien] Rechnungen): Ausstellen nicht möglich".into()).into()),
+    }
+}
+
+async fn invoices_list(State(st): State<Shared>, Query(f): Query<domain::invoice::ListFilter>) -> R<Vec<domain::invoice::ListRow>> {
+    Ok(Json(domain::invoice::list(&st.db, &f).await?))
+}
+
+async fn invoice_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::invoice::NewDraft>) -> R<J> {
+    Ok(Json(json!({"id": domain::invoice::create_draft(&st.db, &a, &b).await?})))
+}
+
+async fn invoice_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::invoice::Invoice> {
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+async fn invoice_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice::DraftPatch>) -> R<domain::invoice::Invoice> {
+    domain::invoice::update_draft(&st.db, &a, id, &b).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+async fn invoice_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::invoice::delete_draft(&st.db, &a, id).await?;
+    Ok(ok())
+}
+
+/// Issuing and cancelling are never implicit: the request must say `confirm: true`.
+#[derive(Deserialize)]
+struct Confirm {
+    #[serde(default)]
+    confirm: bool,
+}
+
+fn confirmed(c: &Confirm, what: &str) -> Result<(), ApiError> {
+    match c.confirm {
+        true => Ok(()),
+        false => Err(domain::invalid(format!("{what} braucht die ausdrückliche Bestätigung (confirm: true)")).into()),
+    }
+}
+
+async fn invoice_issue(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::invoice::Issued> {
+    confirmed(&c, "Ausstellen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice::issue(&st.db, &store, &a, id).await?))
+}
+
+async fn invoice_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::invoice::Issued> {
+    confirmed(&c, "Stornieren")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice::cancel(&st.db, &store, &a, id).await?))
+}
+
+async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<domain::invoice::Payment>) -> R<domain::invoice::Invoice> {
+    domain::invoice::mark_paid(&st.db, &a, id, &p).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::invoice::pdf(&st.db, &store, id).await?;
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"{}\"", name.replace(['"', '\\', '\r', '\n'], "_"))),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
+}
+
 
 async fn list_orders(State(st): State<Shared>, Query(q): Query<OrderQ>) -> R<Vec<crate::db::Row>> {
     let f = orders::OrderFilter {

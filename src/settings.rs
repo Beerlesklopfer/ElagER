@@ -453,6 +453,10 @@ pub const ELAGER: &[Param] = &[
     pe("Dateien", "ProjektRoot", DIR, ""),
     pe("Dateien", "DavSchreibbar", Kind::Dirs, ""),
     pe("Dateien", "Library", DIR, ""),
+    // issued invoices (PDF/A-3, read-only; default next to the server's data)
+    pe("Dateien", "Rechnungen", DIR, ""),
+    // folder of the invoice font Liberation Sans (default: the package folders)
+    pe("Rechnung", "Schriftordner", DIR, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
     pe("KiCad", "Server", TEXT, ""),
     pe("Mouser", "ApiKey", SECRET, ""),
