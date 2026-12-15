@@ -4,7 +4,7 @@
 // node --test: number input of the invoice editor.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decInput, decShow, lineNet, localToday, emailError, emailList, recipientsOk } from './sales.js';
+import { decInput, decShow, lineNet, localToday, emailError, emailList, recipientsOk, contactNameError, emailRowPayload } from './sales.js';
 
 test('German and English decimals become plain decimal strings', () => {
   assert.equal(decInput('12,50'), '12.50');
@@ -54,4 +54,26 @@ test('e-mail addresses of the send dialog and the address list', () => {
   assert.ok(recipientsOk('a@example.com, Frau X <b@example.com>'));
   assert.ok(!recipientsOk(''));
   assert.ok(!recipientsOk('a@example.com, kaputt'));
+});
+
+test('contact names: no line breaks, at most 50 characters', () => {
+  assert.equal(contactNameError(''), null);
+  assert.equal(contactNameError(' Müller-Lüdenscheidt '), null);
+  assert.equal(contactNameError('Muster\r\nBcc: x@example.com'), 'adr_email.name_bad');
+  assert.equal(contactNameError('a\tb'), 'adr_email.name_bad');
+  for (const c of ['\u202e', '\u200b', '\u2028', '\u2029', '\ufeff', '\u00ad', '\u2066']) {
+    assert.equal(contactNameError(`Mus${c}ter`), 'adr_email.name_bad', c.codePointAt(0).toString(16));
+  }
+  assert.equal(contactNameError('Zoë Ñúñez-Øre'), null);
+  assert.equal(contactNameError('x'.repeat(50)), null);
+  assert.equal(contactNameError('x'.repeat(51)), 'adr_email.name_long');
+});
+
+test('e-mail rows are sent trimmed, empty fields as null', () => {
+  assert.deepEqual(
+    emailRowPayload({ zweck: 'rechnung', email: ' a@example.com ', bemerkung: '', anrede: 'frau', vorname: ' ', nachname: ' Muster ', du: false }, 0),
+    { zweck: 'rechnung', email: 'a@example.com', bemerkung: null, sortierung: 1, anrede: 'frau', vorname: null, nachname: 'Muster', du: false },
+  );
+  assert.deepEqual(emailRowPayload({ zweck: 'allgemein', email: 'b@example.com', anrede: '', du: 1 }, 2).anrede, null);
+  assert.equal(emailRowPayload({ zweck: 'allgemein', email: 'b@example.com', du: 1 }, 2).du, true);
 });

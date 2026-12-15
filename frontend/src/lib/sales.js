@@ -92,3 +92,30 @@ export function recipientsOk(v) {
   const l = emailList(v);
   return l.length > 0 && l.every((e) => !emailError(e.replace(/^.*<([^>]*)>\s*$/, '$1')));
 }
+
+/**
+ * Error key of a contact name as typed (null: fine): no line breaks, control
+ * or format characters (Cc, Cf such as U+202E, U+2028/U+2029 – as the server's
+ * `address_emails::forbidden_char`; it goes into the mail text), at most 50
+ * characters.
+ */
+export function contactNameError(v) {
+  const s = String(v ?? '').trim();
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s)) return 'adr_email.name_bad';
+  return [...s].length > 50 ? 'adr_email.name_long' : null;
+}
+
+/** One e-mail row of the form as sent to the server (position `i`, from 0). */
+export function emailRowPayload(r, i) {
+  const opt = (v) => String(v ?? '').trim() || null;
+  return {
+    zweck: r.zweck,
+    email: String(r.email ?? '').trim(),
+    bemerkung: opt(r.bemerkung),
+    sortierung: i + 1,
+    anrede: opt(r.anrede),
+    vorname: opt(r.vorname),
+    nachname: opt(r.nachname),
+    du: !!r.du,
+  };
+}

@@ -50,6 +50,9 @@
 //!   `domain::address_emails::PURPOSES`), several rows per purpose, with
 //!   `Bemerkung` and `Sortierung`; `adr` stays untouched; deleted with its
 //!   address (trigger [`ADR_EMAIL_TRIGGER`] on `adr`)
+//! * (v26) `elager_adr_email.Anrede` (frau | herr | neutral), `Vorname`,
+//!   `Nachname`, `Du` – contact person of an e-mail address for the
+//!   salutation `{{anrede}}` of invoice and reminder e-mails
 //! * (v25) `elager_rechnung_versand` – send log of invoices and reminders
 //!   (`Art` Rechnung | Erinnerung, time, recipients, BCC, sender, subject,
 //!   Message-ID, user, `Ok`, error text); append-only (trigger: no UPDATE of
@@ -237,6 +240,12 @@ const ADR_EMAIL: &[Col] = &[
     // e.g. "Buchhaltung Frau X"
     ("Bemerkung", Ty::Str(100), ""),
     ("Sortierung", Ty::Int, ""),
+    // v26: contact person for the salutation of e-mails ({{anrede}});
+    // Anrede: frau | herr | neutral (NULL: none), Du: 1 = informal
+    ("Anrede", Ty::Str(10), ""),
+    ("Vorname", Ty::Str(50), ""),
+    ("Nachname", Ty::Str(50), ""),
+    ("Du", Ty::Flag, "NOT NULL DEFAULT 0"),
 ];
 
 /// v25: what was sent when to whom (invoice or payment reminder by e-mail).
@@ -919,7 +928,7 @@ fn account_seed(b: Backend) -> Vec<String> {
     v
 }
 
-/// Columns v24 and v25 add to tables created before (table, column, type).
+/// Columns v24 to v26 add to tables created before (table, column, type).
 const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_firma", "Kontenrahmen", "VARCHAR(20) NOT NULL DEFAULT 'SKR03'"),
     ("elager_firma", "Festschreibung_Art", "VARCHAR(20)"),
@@ -934,6 +943,11 @@ const V24_COLUMNS: &[(&str, &str, &str)] = &[
     ("elager_firma", "Mail_Text_Rechnung", "TEXT"),
     ("elager_firma", "Mail_Betreff_Erinnerung", "VARCHAR(255)"),
     ("elager_firma", "Mail_Text_Erinnerung", "TEXT"),
+    // v26
+    ("elager_adr_email", "Anrede", "VARCHAR(10)"),
+    ("elager_adr_email", "Vorname", "VARCHAR(50)"),
+    ("elager_adr_email", "Nachname", "VARCHAR(50)"),
+    ("elager_adr_email", "Du", "SMALLINT NOT NULL DEFAULT 0"),
 ];
 
 /// v24: the columns of [`V24_COLUMNS`] on tables created by v23 (before the
@@ -947,7 +961,7 @@ fn columns_v24(b: Backend) -> Vec<String> {
         }
     }
     if b != Backend::Postgres {
-        for t in ["elager_firma", "elager_rechnung"] {
+        for t in ["elager_firma", "elager_rechnung", "elager_adr_email"] {
             let cols: Vec<&str> = V24_COLUMNS.iter().filter(|x| x.0 == t).map(|x| x.1).collect();
             v.push(format!(
                 "{CHECK}Spalten von {t} fehlen nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT {} FROM {t} WHERE 1 = 0",
@@ -958,7 +972,7 @@ fn columns_v24(b: Backend) -> Vec<String> {
     v
 }
 
-/// All statements of v23 to v25 (each idempotent).
+/// All statements of v23 to v26 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),

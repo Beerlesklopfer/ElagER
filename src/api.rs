@@ -1394,6 +1394,8 @@ async fn address_emails(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
     Ok(Json(json!({
         "verfuegbar": domain::address_emails::available(&*st.db.schema().await),
         "zwecke": domain::address_emails::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "anreden": domain::address_emails::SALUTATIONS.iter().map(|(k, l)| json!({"anrede": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "ansprechpartner": domain::address_emails::has_contact(&*st.db.schema().await),
         "emails": domain::address_emails::list(&st.db, id).await?,
     })))
 }

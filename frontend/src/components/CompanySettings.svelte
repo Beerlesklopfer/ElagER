@@ -262,6 +262,7 @@
         <label class="field">{t('company.mail_subject_reminder')}<input type="text" bind:value={v.mail_betreff_erinnerung} maxlength="255" placeholder={std.mail_betreff_erinnerung} /></label>
         <label class="field">{t('company.mail_text_reminder')}<textarea rows="5" bind:value={v.mail_text_erinnerung} maxlength="5000" placeholder={std.mail_text_erinnerung}></textarea></label>
         <span class="hint">{t('company.mail_hint')} {(std.platzhalter ?? []).map((p) => `${p.name} – ${p.bedeutung}`).join(' · ')}</span>
+        <span class="hint">{t('company.mail_hint_syntax')}</span>
         {#if locked}
           <p class="small"><button class="btn small" type="button" onclick={saveMailOnly} disabled={busy}>{t('company.mail_save_only')}</button>
             <span class="hint">{t('company.mail_save_only_hint')}</span></p>
