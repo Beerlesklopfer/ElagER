@@ -322,6 +322,8 @@ const BESTELLUNGPOS: &[Col] = &[
     // EleLa's order line (bestellen.ID, no foreign key)
     ("Bestellen_ID", Ty::Int, "NOT NULL"),
     ("Bezeichnung", Ty::Str(255), ""),
+    // small print under the name as sent (manufacturer number, discount)
+    ("Beschreibung", Ty::Str(255), ""),
     // the supplier's order number of the article
     ("ArtikelNr", Ty::Str(100), ""),
     // packs (VPE) as ordered, pieces per pack, unit text

@@ -4,6 +4,8 @@ import { session } from './session.svelte.js';
 
 const locales = { en: 'en-GB', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', pt: 'pt-PT' };
 const loc = () => locales[session.lang] || 'en-GB';
+/** The number locale of the user's language ("de-DE"). */
+export const locale = loc;
 
 export function qty(v) {
   if (v === null || v === undefined || v === '') return '';

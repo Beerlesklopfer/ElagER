@@ -389,6 +389,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["validate", "report"] => Some(Einstellungen),
             // invoices (customer data, amounts): the owner's business, no own right yet
             ["sales", ..] => Some(Einstellungen),
+            // purchase order documents and the send dialog (supplier mail addresses)
+            ["purchase-orders", _, "pdf" | "preview" | "mail"] => Some(Bestellungen),
             ["printers", "discover"] => Some(Benutzer),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
@@ -577,6 +579,7 @@ pub fn router(state: Shared) -> Router {
         .route("/purchase-orders/{id}/pdf", get(po_pdf))
         .route("/purchase-orders/{id}/mail", get(po_mail_prepare))
         .route("/purchase-orders/{id}/send", post(po_send))
+        .route("/purchase-orders/{id}/finish", post(po_finish))
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/trash", get(projects_trash))
         .route("/projects/{id}", get(get_project).put(update_project).delete(delete_project))
@@ -1513,6 +1516,14 @@ async fn po_send(State(st): State<Shared>, access: Access, User(a): User, Path(i
     }
     let store = invoice_store(&st)?;
     Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
+}
+
+/// Completes a draft whose e-mail went out but which was not marked sent
+/// (nothing is sent again; `confirm: true`).
+async fn po_finish(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::purchase_order::Finished> {
+    confirmed(&c, "Versand abschließen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::purchase_order::finish(&st.db, &store, &a, id).await?))
 }
 
 async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -5059,6 +5070,11 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/purchase-orders"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::POST, "/purchase-orders/3/send"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::PUT, "/purchase-orders/3"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders/3/finish"), Some(crate::auth::Right::Bestellungen));
+        for p in ["/purchase-orders/3/pdf", "/purchase-orders/3/preview", "/purchase-orders/3/mail"] {
+            assert_eq!(route_right(&Method::GET, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        assert_eq!(route_right(&Method::GET, "/purchase-orders"), None);
         assert_eq!(route_right(&Method::PUT, "/t/elager_drucker/2"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");

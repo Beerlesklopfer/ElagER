@@ -1973,4 +1973,11 @@ export default {
   'company.mail_text_order': "Texto del pedido",
   'company.mail_hint_order': "Marcadores del pedido:",
   'company.mail_order_upgrade': "Las plantillas de pedido están disponibles tras actualizar la base de datos (DDL v27).",
+  'po.kept_no': "ya tiene el n.º de pedido {nr}: se mantiene al enviar",
+  'po.finish': "Completar envío",
+  'po.finish_text': "El correo del pedido {nr} ya se envió. ¿Marcarlo ahora como enviado sin volver a enviarlo? Sus líneas pasan a «pedido».",
+  'po.finish_hint': "El correo ya se envió, pero el pedido no se guardó como enviado. «Completar envío» lo hace sin un segundo correo.",
+  'po.finished': "Pedido {nr} completado, {n} líneas pedidas",
+  'po.provisional': "provisional",
+  'po.remove_last': "Es la última línea: el pedido {nr} se anulará. El número queda usado, las líneas vuelven a estar libres.",
 };

@@ -1973,4 +1973,11 @@ export default {
   'company.mail_text_order': "Texto da encomenda",
   'company.mail_hint_order': "Marcadores da encomenda:",
   'company.mail_order_upgrade': "Os modelos de encomenda ficam disponíveis após a atualização da base de dados (DDL v27).",
+  'po.kept_no': "já tem o n.º de encomenda {nr}: mantém-se no envio",
+  'po.finish': "Concluir envio",
+  'po.finish_text': "O e-mail da encomenda {nr} já foi enviado. Marcá-la agora como enviada sem novo envio? As linhas passam a «encomendado».",
+  'po.finish_hint': "O e-mail já foi enviado, mas a encomenda não foi guardada como enviada. «Concluir envio» faz isso sem segundo e-mail.",
+  'po.finished': "Encomenda {nr} concluída, {n} linhas encomendadas",
+  'po.provisional': "provisório",
+  'po.remove_last': "É a última linha: a encomenda {nr} será anulada. O número fica usado, as linhas ficam livres de novo.",
 };

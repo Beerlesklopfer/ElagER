@@ -140,6 +140,10 @@ pub struct Line {
     /// the line's status now (codes of `list_orders`; None for a snapshot of a gone line)
     pub status: Option<i64>,
     pub projekt: Option<String>,
+    /// the order number already in the order line (`bestellen.Auftrag`, e.g. the
+    /// supplier's); kept when sending (None for a snapshot)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auftrag: Option<String>,
 }
 
 /// A purchase order with its lines and send log.
@@ -164,6 +168,11 @@ pub struct PurchaseOrder {
     pub positionen: Vec<Line>,
     /// why a draft cannot be sent as it is (empty: it can)
     pub probleme: Vec<String>,
+    /// notes on a draft that do not block sending (order numbers kept)
+    pub hinweise: Vec<String>,
+    /// a draft whose e-mail went out (log) but which was not marked sent:
+    /// [`finish`] completes it without sending again
+    pub abschluss_offen: bool,
     pub versand: Vec<LogEntry>,
 }
 
@@ -266,6 +275,24 @@ pub fn line_of(nr: i64, r: &Row) -> Line {
         gesamt,
         status: r.int("status"),
         projekt: opt_trimmed(r, "projekt"),
+        auftrag: opt_trimmed(r, "auftrag"),
+    }
+}
+
+/// Unit price as printed: 2–4 decimals and the currency sign (`0,0123 €`).
+pub fn unit_price(p: Decimal) -> String {
+    format!("{} €", einvoice::de_price(p))
+}
+
+/// A hint (no blocker) on line `l` of a draft: an order number already set
+/// stays in the order line when sending.
+fn line_hint(l: &Line, nummer: &str) -> Option<String> {
+    match l.auftrag.as_deref() {
+        Some(a) if a != nummer => Some(format!(
+            "Bestellposition #{} ({}) hat schon die Bestellnr. „{a}“: sie bleibt beim Versand stehen, {nummer} wird dort nicht eingetragen",
+            l.bestellen_id, l.bezeichnung
+        )),
+        _ => None,
     }
 }
 
@@ -404,6 +431,7 @@ async fn write_lines(tx: &mut Tx, id: i64, lines: &[Line]) -> Result<()> {
         d.insert("nr".into(), Value::Int(l.nr));
         d.insert("bestellen_id".into(), Value::Int(l.bestellen_id));
         d.insert("bezeichnung".into(), cut(&l.bezeichnung, 255));
+        d.insert("beschreibung".into(), cut(&l.beschreibung, 255));
         d.insert("artikelnr".into(), cut(&l.artikelnr, 100));
         d.insert("menge".into(), decimal::crud_value(Some(l.menge), Scale::Qty));
         d.insert("vpe".into(), decimal::crud_value(Some(l.vpe), Scale::Qty));
@@ -436,7 +464,7 @@ async fn snapshot_lines(db: &Db, id: i64) -> Result<Vec<Line>> {
     let rows = db
         .query(
             &format!(
-                "SELECT Nr, Bestellen_ID, Bezeichnung, ArtikelNr, Einheit, {}, {}, {}, {}, {} FROM {POS} WHERE Bestellung_ID = ? ORDER BY Nr",
+                "SELECT Nr, Bestellen_ID, Bezeichnung, Beschreibung, ArtikelNr, Einheit, {}, {}, {}, {}, {} FROM {POS} WHERE Bestellung_ID = ? ORDER BY Nr",
                 decimal::select(b, "Menge", "menge"),
                 decimal::select(b, "VPE", "vpe"),
                 decimal::select(b, "Einzelpreis", "einzelpreis"),
@@ -453,7 +481,7 @@ async fn snapshot_lines(db: &Db, id: i64) -> Result<Vec<Line>> {
             nr: r.int("nr").unwrap_or_default(),
             bestellen_id: r.int("bestellen_id").unwrap_or_default(),
             bezeichnung: trimmed(&r, "bezeichnung"),
-            beschreibung: rabatt.map(|rb| format!("abzgl. {} % Rabatt", einvoice::de_qty(rb))).unwrap_or_default(),
+            beschreibung: trimmed(&r, "beschreibung"),
             artikelnr: trimmed(&r, "artikelnr"),
             menge: decimal::get(&r, "menge")?.unwrap_or_default(),
             vpe: decimal::get(&r, "vpe")?.unwrap_or(Decimal::ONE),
@@ -463,6 +491,7 @@ async fn snapshot_lines(db: &Db, id: i64) -> Result<Vec<Line>> {
             gesamt: decimal::get(&r, "gesamt")?,
             status: None,
             projekt: None,
+            auftrag: None,
         });
     }
     Ok(v)
@@ -517,9 +546,16 @@ pub async fn get(db: &Db, id: i64) -> Result<PurchaseOrder> {
         DRAFT => sum(&positionen),
         _ => decimal::get(&h, "summe")?,
     };
+    let nummer = trimmed(&h, "nummer");
+    let hinweise = match status.as_str() {
+        DRAFT => positionen.iter().filter_map(|l| line_hint(l, &nummer)).collect(),
+        _ => Vec::new(),
+    };
+    let versand = log(db, id).await?;
+    let abschluss_offen = status == DRAFT && versand.iter().any(|e| e.ok);
     Ok(PurchaseOrder {
         id,
-        nummer: trimmed(&h, "nummer"),
+        nummer,
         status,
         datum: date_of(&h, "datum"),
         adr_id: adr,
@@ -534,7 +570,9 @@ pub async fn get(db: &Db, id: i64) -> Result<PurchaseOrder> {
         versendet_am: opt_trimmed(&h, "versendet_am"),
         positionen,
         probleme,
-        versand: log(db, id).await?,
+        hinweise,
+        abschluss_offen,
+        versand,
     })
 }
 
@@ -558,8 +596,10 @@ pub struct ListRow {
     pub adr_id: i64,
     pub lieferant: String,
     pub positionen: i64,
-    /// sent documents: the total as sent
+    /// sent documents: the total as sent; drafts: as of the last change
+    /// (`vorlaeufig`: prices of the offers may have changed since)
     pub summe: Option<Decimal>,
+    pub vorlaeufig: bool,
     pub versendet_am: Option<String>,
     /// successful sends
     pub versand_anzahl: i64,
@@ -605,6 +645,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
             lieferant: trimmed(&r, "lieferant"),
             positionen: r.int("n").unwrap_or(0),
             summe: decimal::get(&r, "summe")?,
+            vorlaeufig: trimmed(&r, "status") == DRAFT,
             versendet_am: opt_trimmed(&r, "versendet_am"),
             versand_anzahl: r.int("sends").unwrap_or(0),
         });
@@ -775,6 +816,7 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
     if p.positionen.is_none() && p.bemerkung.is_none() {
         return Err(invalid("Keine Änderung angegeben"));
     }
+    refuse_while_sending(db, id)?;
     let mut tx = db.begin(&actor.user).await?;
     let h = locked_draft(&mut tx, id).await?;
     let adr = h.int("adr_id").unwrap_or_default();
@@ -798,8 +840,21 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
 /// Cancels a draft: its number stays used, its lines are free again.
 pub async fn cancel(db: &Db, actor: &Actor, id: i64) -> Result<PurchaseOrder> {
     ensure(db).await?;
+    refuse_while_sending(db, id)?;
     let mut tx = db.begin(&actor.user).await?;
     let h = locked_draft(&mut tx, id).await?;
+    // its e-mail went out already: complete it instead (see `finish`)
+    let sent: i64 = tx
+        .scalar(&format!("SELECT COUNT(*) FROM {LOG} WHERE Bestellung_ID = ? AND Ok = 1"), &[Value::Int(id)])
+        .await?
+        .as_i64()
+        .unwrap_or(0);
+    if sent > 0 {
+        return Err(conflict(format!(
+            "Bestellung {} wurde schon per E-Mail versendet und lässt sich nicht stornieren: „Versand abschließen“ setzt sie auf versendet",
+            trimmed(&h, "nummer")
+        )));
+    }
     crud::update(&mut tx, TABLE, id, &crate::data! {"status" => CANCELLED}).await?;
     tx.commit().await?;
     tracing::info!("Bestellung {} storniert ({})", trimmed(&h, "nummer"), actor.user);
@@ -868,7 +923,7 @@ fn template_data(v: &View) -> serde_json::Value {
             "beschreibung": l.beschreibung,
             "menge": einvoice::de_qty(l.menge),
             "einheit": l.einheit,
-            "einzelpreis": l.einzelpreis.map(|p| einvoice::de_money(p, cur)),
+            "einzelpreis": l.einzelpreis.map(unit_price),
             "gesamt": l.gesamt.map(|g| einvoice::de_money(g, cur)),
         })).collect::<Vec<_>>(),
         "summe": summe.map(|s| einvoice::de_money(s, cur)),
@@ -940,7 +995,7 @@ pub fn lines_text(lines: &[Line]) -> String {
         }
         detail.push(format!("Menge {} {}", einvoice::de_qty(l.menge), l.einheit));
         if let Some(p) = l.einzelpreis {
-            detail.push(format!("Preis laut Angebot {}", einvoice::de_money(p, cur)));
+            detail.push(format!("Preis laut Angebot {}", unit_price(p)));
         }
         if let Some(r) = l.rabatt {
             detail.push(format!("abzgl. {} % Rabatt", einvoice::de_qty(r)));
@@ -1069,6 +1124,10 @@ pub struct Prepared {
     pub schon_versendet: bool,
     /// why it cannot be sent now (empty: it can)
     pub probleme: Vec<String>,
+    /// notes that do not block sending
+    pub hinweise: Vec<String>,
+    /// sent but not completed: [`finish`] instead of sending
+    pub abschluss_offen: bool,
 }
 
 /// Prefilled send dialog of purchase order `id` (refused when cancelled).
@@ -1096,6 +1155,8 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         mail: status,
         schon_versendet: already_sent(db, &po),
         probleme: po.probleme.clone(),
+        hinweise: po.hinweise.clone(),
+        abschluss_offen: po.abschluss_offen,
         versand: po.versand,
     })
 }
@@ -1178,10 +1239,37 @@ impl SendingGuard {
     }
 }
 
+fn is_sending(db: &Db, id: i64) -> bool {
+    SENDING.lock().unwrap_or_else(|e| e.into_inner()).contains(&key(db, id))
+}
+
+/// A draft being sent right now is not changed or cancelled.
+fn refuse_while_sending(db: &Db, id: i64) -> Result<()> {
+    match is_sending(db, id) {
+        true => Err(conflict("Diese Bestellung wird gerade versendet: Änderungen erst danach")),
+        false => Ok(()),
+    }
+}
+
+/// Refuses a blocked supplier (checked again at send time).
+async fn refuse_blocked(db: &Db, adr: i64) -> Result<()> {
+    let r = db.query_one("SELECT Gesperrt, COALESCE(Firma, Bezeichnung) AS name FROM adr WHERE ID = ?", &[Value::Int(adr)]).await?;
+    match r {
+        Some(r) if r.int("gesperrt").unwrap_or(0) != 0 => Err(conflict(format!("Lieferant „{}“ ist gesperrt (Adressen → Gesperrt)", trimmed(&r, "name")))),
+        Some(_) => Ok(()),
+        None => Err(not_found(format!("Lieferant (Adresse #{adr}) nicht gefunden"))),
+    }
+}
+
 impl Drop for SendingGuard {
     fn drop(&mut self) {
         SENDING.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != self.0);
     }
+}
+
+/// Where the PDF of a purchase order sent on `datum` is stored (relative to the store).
+fn final_rel(nummer: &str, datum: NaiveDate) -> String {
+    format!("{SUBDIR}/{}/{nummer}.pdf", datum.year())
 }
 
 /// Renders the final PDF of a draft and stores it (read-only); the guard
@@ -1189,8 +1277,15 @@ impl Drop for SendingGuard {
 async fn store_final(store: &Store, v: &View) -> Result<(String, String, Vec<u8>, Written)> {
     invoice::check_number(&v.nummer)?;
     let bytes = render_pdf(store, v, false).await?;
-    let rel = format!("{SUBDIR}/{}/{}.pdf", v.datum.year(), v.nummer);
+    let rel = final_rel(&v.nummer, v.datum);
     let path = store.path(&rel)?;
+    // a file without a successful send (aborted attempt, crash): never mailed,
+    // so it is set aside instead of blocking the order for good
+    if path.exists() {
+        let aside = path.with_extension(format!("pdf.verworfen-{}", chrono::Local::now().format("%Y%m%d%H%M%S")));
+        std::fs::rename(&path, &aside).map_err(|e| anyhow!("Altes PDF {} nicht beiseitelegbar: {e}", path.display()))?;
+        tracing::warn!("Bestellung {}: PDF ohne erfolgreichen Versand beiseitegelegt: {}", v.nummer, aside.display());
+    }
     let (p2, b2, nr) = (path.clone(), bytes.clone(), v.nummer.clone());
     tokio::task::spawn_blocking(move || invoice::write_pdf(&p2, &nr, &b2)).await.map_err(|e| anyhow!("Schreiben abgebrochen: {e}"))??;
     let sha = super::datasheets::sha256_hex(&bytes);
@@ -1199,8 +1294,10 @@ async fn store_final(store: &Store, v: &View) -> Result<(String, String, Vec<u8>
 
 /// After the first successful send, in one transaction: the document is
 /// locked as sent (snapshot, file, hash) and its order lines become
-/// "bestellt" with the number and the send date. Returns the lines changed.
-async fn mark_sent(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: &str, sha: &str) -> Result<usize> {
+/// "bestellt" with the send date – only lines still open, not archived and of
+/// this supplier; an order number already in a line stays. Returns the lines
+/// changed and what was left out (the mail is out: warnings, no error).
+async fn mark_sent(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: &str, sha: &str) -> Result<(usize, Vec<String>)> {
     let mut tx = db.begin(&actor.user).await?;
     locked_draft(&mut tx, po.id).await?;
     write_lines(&mut tx, po.id, &v.lines).await?;
@@ -1208,12 +1305,26 @@ async fn mark_sent(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: 
     let mut ids: Vec<i64> = v.lines.iter().map(|l| l.bestellen_id).collect();
     ids.sort_unstable();
     let mut n = 0;
+    let mut warn = Vec::new();
     for bid in ids {
-        if crud::lock_row(&mut tx, "bestellen", bid).await?.is_none() {
+        let Some(row) = crud::lock_row(&mut tx, "bestellen", bid).await? else {
+            warn.push(format!("Bestellposition #{bid} wurde inzwischen gelöscht"));
+            continue;
+        };
+        // never moves a delivered, stored or cancelled line back to "bestellt"
+        if let Some(p) = line_problem(&row, po.adr_id) {
+            warn.push(format!("{p}: nicht auf „bestellt“ gesetzt"));
             continue;
         }
-        let auftrag = tx.schema.coerce("bestellen", "auftrag", Value::Text(po.nummer.clone()));
-        crud::update(&mut tx, "bestellen", bid, &crate::data! {"status" => codes::BEST_BESTELLT, "auftrag" => auftrag, "sdatum" => day.clone()}).await?;
+        let mut d = crate::data! {"status" => codes::BEST_BESTELLT, "sdatum" => day.clone()};
+        match opt_trimmed(&row, "auftrag") {
+            None => {
+                d.insert("auftrag".into(), tx.schema.coerce("bestellen", "auftrag", Value::Text(po.nummer.clone())));
+            }
+            Some(a) if a == po.nummer => {}
+            Some(a) => warn.push(format!("Bestellposition #{bid}: die Bestellnr. „{a}“ bleibt stehen ({} nicht eingetragen)", po.nummer)),
+        }
+        crud::update(&mut tx, "bestellen", bid, &d).await?;
         n += 1;
     }
     let mut d = Data::new();
@@ -1228,7 +1339,46 @@ async fn mark_sent(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: 
     d.insert("versendet_am".into(), Value::DateTime(crate::db::value::now()));
     crud::update(&mut tx, TABLE, po.id, &d).await?;
     tx.commit().await?;
-    Ok(n)
+    Ok((n, warn))
+}
+
+/// Result of [`finish`].
+#[derive(Debug, Clone, Serialize)]
+pub struct Finished {
+    pub nummer: String,
+    pub positionen_bestellt: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warnung: Option<String>,
+}
+
+/// Completes a draft whose e-mail went out (successful log row) but which was
+/// not marked sent (database error, restart): marks it sent with the stored
+/// PDF of that send – nothing is sent again. Needs the stored file.
+pub async fn finish(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Finished> {
+    let _guard = SendingGuard::take(db, id)?;
+    let po = get(db, id).await?;
+    if po.status != DRAFT {
+        return Err(conflict(format!("Bestellung {} ist {} – nichts abzuschließen", po.nummer, po.status)));
+    }
+    // the oldest successful send: the PDF that went out
+    let Some(sent) = po.versand.iter().rev().find(|e| e.ok) else {
+        return Err(conflict(format!("Bestellung {} wurde noch nicht erfolgreich versendet: „Per E-Mail senden“", po.nummer)));
+    };
+    let datum = sent.zeit.as_deref().and_then(|z| NaiveDate::parse_from_str(z.get(..10).unwrap_or(z), "%Y-%m-%d").ok()).unwrap_or_else(super::today);
+    let rel = final_rel(&po.nummer, datum);
+    let path = store.path(&rel)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|e| {
+        conflict(format!(
+            "Bestellung {}: das versendete PDF {} fehlt ({e}); erneut senden (mit Rückfrage) legt ein neues an",
+            po.nummer,
+            path.display()
+        ))
+    })?;
+    let sha = super::datasheets::sha256_hex(&bytes);
+    let v = view(db, &po, datum).await?;
+    let (n, warn) = mark_sent(db, actor, &po, &v, &rel, &sha).await?;
+    tracing::info!("Bestellung {} nachträglich als versendet abgeschlossen ({})", po.nummer, actor.user);
+    Ok(Finished { nummer: po.nummer, positionen_bestellt: n, warnung: (!warn.is_empty()).then(|| warn.join("; ")) })
 }
 
 /// Longest mail text accepted (characters).
@@ -1251,9 +1401,23 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     }
     let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
-    // read again under the guard: a send that just finished is seen
+    // read again under the guard: a send that just finished, a change or a
+    // cancellation in between is seen
     let po = get(db, id).await?;
-    let first = first && po.status == DRAFT;
+    if po.status == CANCELLED {
+        return Err(invalid(format!("Bestellung {} ist storniert und wird nicht versendet", po.nummer)));
+    }
+    let first = po.status == DRAFT;
+    if first && !po.probleme.is_empty() {
+        return Err(invalid(format!("Bestellung {} lässt sich so nicht versenden: {}", po.nummer, po.probleme.join("; "))));
+    }
+    if po.abschluss_offen {
+        return Err(conflict(format!(
+            "Bestellung {} wurde schon per E-Mail versendet, aber nicht abgeschlossen: erst „Versand abschließen“ (setzt sie ohne erneuten Versand auf versendet)",
+            po.nummer
+        )));
+    }
+    refuse_blocked(db, po.adr_id).await?;
     if already_sent(db, &po) && !req.erneut {
         let prev = po.versand.iter().find(|e| e.ok);
         return Err(conflict(match prev {
@@ -1347,12 +1511,17 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                 // the mail went out with this file: it stays in any case
                 written.keep();
                 match mark_sent(db, actor, &po, &v, &rel, &sha).await {
-                    Ok(k) => n = k,
+                    Ok((k, w)) => {
+                        n = k;
+                        if !w.is_empty() {
+                            warnungen.push(format!("Versendet; nicht alle Positionen auf „bestellt“ gesetzt: {}.", w.join("; ")));
+                        }
+                    }
                     Err(e) => {
                         tracing::error!("Bestellung {} versendet ({mid}), aber nicht als versendet gespeichert: {e}", po.nummer);
                         mark_unlogged(db, id);
                         warnungen.push(format!(
-                            "Die E-Mail wurde versendet (Message-ID {mid}), die Bestellung ließ sich aber nicht als versendet speichern; die Positionen bitte von Hand auf „bestellt“ setzen: {e}"
+                            "Die E-Mail wurde versendet (Message-ID {mid}), die Bestellung ließ sich aber nicht als versendet speichern: {e}. „Versand abschließen“ holt das ohne erneuten Versand nach"
                         ));
                     }
                 }

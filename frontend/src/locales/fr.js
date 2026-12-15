@@ -1973,4 +1973,11 @@ export default {
   'company.mail_text_order': "Texte de la commande",
   'company.mail_hint_order': "Variables de la commande :",
   'company.mail_order_upgrade': "Les modèles de commande sont disponibles après la mise à jour de la base (DDL v27).",
+  'po.kept_no': "a déjà le n° de commande {nr} : il est conservé à l'envoi",
+  'po.finish': "Terminer l'envoi",
+  'po.finish_text': "L'e-mail de la commande {nr} a déjà été envoyé. La marquer maintenant comme envoyée sans nouvel envoi ? Ses lignes passent alors à « commandé ».",
+  'po.finish_hint': "L'e-mail a déjà été envoyé, mais la commande n'a pas été enregistrée comme envoyée. « Terminer l'envoi » le fait sans second e-mail.",
+  'po.finished': "Commande {nr} terminée, {n} lignes commandées",
+  'po.provisional': "provisoire",
+  'po.remove_last': "C'est la dernière ligne : la commande {nr} sera annulée. Le numéro reste attribué, les lignes redeviennent libres.",
 };

@@ -2019,4 +2019,11 @@ export default {
   'company.mail_text_order': "Purchase order text",
   'company.mail_hint_order': "Placeholders of the purchase order:",
   'company.mail_order_upgrade': "Purchase order templates are available after the database update (DDL v27).",
+  'po.kept_no': "already has the order no. {nr}: it is kept when sending",
+  'po.finish': "Complete sending",
+  'po.finish_text': "The e-mail of purchase order {nr} has already been sent. Mark it as sent now without sending again? Its lines are then set to “ordered”.",
+  'po.finish_hint': "The e-mail was already sent, but the order was not saved as sent. “Complete sending” does that without a second e-mail.",
+  'po.finished': "Purchase order {nr} completed, {n} lines ordered",
+  'po.provisional': "provisional",
+  'po.remove_last': "This is the last line: purchase order {nr} will be cancelled. The number stays used, the lines become free again.",
 };

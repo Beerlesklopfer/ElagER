@@ -2019,4 +2019,11 @@ export default {
   'company.mail_text_order': "Text der Bestellung",
   'company.mail_hint_order': "Platzhalter der Bestellung:",
   'company.mail_order_upgrade': "Vorlagen für Bestellungen gibt es nach dem Datenbank-Update (DDL v27).",
+  'po.kept_no': "hat schon die Bestellnr. {nr}: sie bleibt beim Versand stehen",
+  'po.finish': "Versand abschließen",
+  'po.finish_text': "Die E-Mail zur Bestellung {nr} ist schon versendet worden. Jetzt ohne erneuten Versand als versendet abschließen? Die Positionen werden dann auf „bestellt“ gesetzt.",
+  'po.finish_hint': "Die E-Mail wurde schon versendet, die Bestellung aber nicht als versendet gespeichert. „Versand abschließen“ holt das ohne zweite E-Mail nach.",
+  'po.finished': "Bestellung {nr} abgeschlossen, {n} Positionen bestellt",
+  'po.provisional': "vorläufig",
+  'po.remove_last': "Das ist die letzte Position: die Bestellung {nr} wird damit storniert. Die Nummer bleibt belegt, die Positionen werden wieder frei.",
 };

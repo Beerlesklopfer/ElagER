@@ -43,6 +43,17 @@ export function selectedSum(lines, ticked) {
   return decSum(selectable(lines).filter((l) => ticked[l.id]).map((l) => l.gesamt));
 }
 
+/**
+ * A unit price as offered: two to four decimals and the euro sign
+ * ("0,0123 €", "1,50 €"); totals use two decimals. Empty for no price.
+ */
+export function unitPrice(v, locale = 'de-DE') {
+  if (v === null || v === undefined || v === '') return '';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  return n.toLocaleString(locale, { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+
 /** CSS class of a purchase order status. */
 export function poStatusClass(status) {
   return { Entwurf: '', versendet: 'ok', storniert: 'bad' }[status] ?? '';
@@ -58,5 +69,7 @@ export function sendReady(mail, { checked, again, sending }) {
   if (!recipientsOk(mail.an)) return false;
   if (!String(mail.betreff ?? '').trim() || !String(mail.text ?? '').trim()) return false;
   if ((mail.probleme ?? []).length && !mail.schon_versendet) return false;
+  // sent but not completed: "Versand abschließen", not a second mail
+  if (mail.abschluss_offen) return false;
   return !mail.schon_versendet || !!again;
 }

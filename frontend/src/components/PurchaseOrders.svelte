@@ -7,10 +7,10 @@
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
-  import { qty, money, date, dateTime } from '../lib/format.js';
+  import { qty, euro, date, dateTime, locale } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { app } from '../lib/app.svelte.js';
-  import { selectable, selectedIds, selectedSum, poStatusClass, sendReady } from '../lib/purchase.js';
+  import { selectable, selectedIds, selectedSum, poStatusClass, sendReady, unitPrice } from '../lib/purchase.js';
   import { recipientsOk } from '../lib/sales.js';
   import Modal from './Modal.svelte';
 
@@ -53,6 +53,7 @@
   $effect(() => { supplier; loadLines(); });
   $effect(() => { showAll; loadDocs(); });
 
+  const price = (v) => unitPrice(v, locale());
   const ids = $derived(selectedIds(lines, ticked));
   const sum = $derived(selectedSum(lines, ticked));
   const allTicked = $derived(selectable(lines).length > 0 && ids.length === selectable(lines).length);
@@ -90,19 +91,40 @@
   async function saveNote() {
     try { doc = await api.put(`/purchase-orders/${doc.id}`, { bemerkung: (doc.bemerkung ?? '').trim() || null }); toast(t('common.saved')); } catch (e) { fail(e); }
   }
+  // one change at a time (no double click)
+  let changing = $state(false);
   async function removeLine(l) {
+    if (changing) return;
     const rest = doc.positionen.filter((p) => p.bestellen_id !== l.bestellen_id).map((p) => p.bestellen_id);
-    if (!rest.length) { cancelDoc(); return; }
-    try { doc = await api.put(`/purchase-orders/${doc.id}`, { positionen: rest }); loadLines(); loadDocs(); } catch (e) { fail(e); }
+    // the last line: the order is cancelled, and the confirmation says so
+    if (!rest.length) { cancelDoc(t('po.remove_last', { nr: doc.nummer })); return; }
+    changing = true;
+    try { doc = await api.put(`/purchase-orders/${doc.id}`, { positionen: rest }); loadLines(); loadDocs(); } catch (e) { fail(e); } finally { changing = false; }
   }
-  async function cancelDoc() {
-    if (!(await ask({ title: t('po.cancel'), text: t('po.cancel_text', { nr: doc.nummer }), ok: t('po.cancel'), danger: true }))) return;
+  async function cancelDoc(text = t('po.cancel_text', { nr: doc.nummer })) {
+    if (changing) return;
+    if (!(await ask({ title: t('po.cancel'), text, ok: t('po.cancel'), danger: true }))) return;
+    changing = true;
     try {
       doc = await api.post(`/purchase-orders/${doc.id}/cancel`, { confirm: true });
       toast(t('po.cancelled', { nr: doc.nummer }));
       docOpen = false;
       reload();
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { changing = false; }
+  }
+  // the e-mail went out, but the order was not marked sent: complete it (no second mail)
+  async function finishDoc() {
+    if (changing) return;
+    if (!(await ask({ title: t('po.finish'), text: t('po.finish_text', { nr: doc.nummer }), ok: t('po.finish') }))) return;
+    changing = true;
+    try {
+      const r = await api.post(`/purchase-orders/${doc.id}/finish`, { confirm: true });
+      toast(t('po.finished', { nr: r.nummer, n: r.positionen_bestellt }));
+      if (r.warnung) toast(r.warnung, 'warn', 10000);
+      await openDoc(doc.id);
+      reload();
+      onchange();
+    } catch (e) { fail(e); } finally { changing = false; }
   }
 
   // ---- e-mail ----
@@ -175,14 +197,15 @@
               <td class="mono">{l.artikelnr}</td>
               <td><strong>{l.bezeichnung}</strong>{#if l.beschreibung}<div class="small muted">{l.beschreibung}</div>{/if}
                 {#if l.projekt}<div class="small muted">{t('projects.title')}: {l.projekt}</div>{/if}
-                {#if l.in_bestellung}<div class="small warn">{t('po.in_draft', { nr: l.in_bestellung })}</div>{/if}</td>
+                {#if l.in_bestellung}<div class="small warn">{t('po.in_draft', { nr: l.in_bestellung })}</div>{/if}
+                {#if l.auftrag}<div class="small warn">{t('po.kept_no', { nr: l.auftrag })}</div>{/if}</td>
               <td class="num mono">{qty(l.menge)} <span class="muted">{l.einheit}</span></td>
-              <td class="num mono">{money(l.einzelpreis)}</td>
-              <td class="num mono">{money(l.gesamt)}</td>
+              <td class="num mono">{price(l.einzelpreis)}</td>
+              <td class="num mono">{euro(l.gesamt)}</td>
             </tr>
           {/each}
         </tbody>
-        <tfoot><tr><td></td><td colspan="4">{t('po.selected', { n: ids.length })}</td><td class="num mono strong">{money(sum)}</td></tr></tfoot>
+        <tfoot><tr><td></td><td colspan="4">{t('po.selected', { n: ids.length })}</td><td class="num mono strong">{euro(sum)}</td></tr></tfoot>
       </table>
       <label class="field">{t('po.note')}<textarea rows="2" bind:value={note} maxlength="2000" placeholder={t('po.note_hint')}></textarea></label>
       <p><button class="btn primary" onclick={create} disabled={!ids.length || creating}>{t('po.create')}</button>
@@ -203,7 +226,7 @@
               <td>{d.lieferant}</td>
               <td class="mono">{date(d.datum)}</td>
               <td class="num mono">{d.positionen}</td>
-              <td class="num mono">{money(d.summe)}</td>
+              <td class="num mono">{euro(d.summe)}{#if d.vorlaeufig && d.summe != null}<div class="small muted">{t('po.provisional')}</div>{/if}</td>
               <td class="mono">{d.versendet_am ? dateTime(d.versendet_am) : ''}{#if d.versand_anzahl > 1} <span class="small muted">({d.versand_anzahl}×)</span>{/if}</td>
               <td><span class="pill {poStatusClass(d.status)}">{t(`po.status.${d.status}`)}</span></td>
             </tr>
@@ -223,6 +246,8 @@
         {#if doc.datum} · {date(doc.datum)}{/if}
         {#if doc.versendet_am} · {t('po.sent_on', { date: dateTime(doc.versendet_am), by: doc.versendet_von ?? '' })}{/if}</p>
       {#each doc.probleme ?? [] as p}<div class="note warn">{p}</div>{/each}
+      {#each doc.hinweise ?? [] as h}<div class="note">{h}</div>{/each}
+      {#if doc.abschluss_offen}<div class="note warn">{t('po.finish_hint')}</div>{/if}
       <table class="data">
         <thead><tr><th class="num">{t('po.pos')}</th><th>{t('po.art_no')}</th><th>{t('orders.item')}</th><th class="num">{t('orders.packs')}</th>
           <th class="num">{t('po.price_offer')}</th><th class="num">{t('orders.total')}</th>{#if doc.status === 'Entwurf'}<th></th>{/if}</tr></thead>
@@ -233,13 +258,13 @@
               <td class="mono">{l.artikelnr}</td>
               <td>{l.bezeichnung}{#if l.beschreibung}<div class="small muted">{l.beschreibung}</div>{/if}</td>
               <td class="num mono">{qty(l.menge)} <span class="muted">{l.einheit}</span></td>
-              <td class="num mono">{money(l.einzelpreis)}</td>
-              <td class="num mono">{money(l.gesamt)}</td>
-              {#if doc.status === 'Entwurf'}<td><button class="btn small quiet danger" onclick={() => removeLine(l)} aria-label={t('po.remove_line')} title={t('po.remove_line')}>✕</button></td>{/if}
+              <td class="num mono">{price(l.einzelpreis)}</td>
+              <td class="num mono">{euro(l.gesamt)}</td>
+              {#if doc.status === 'Entwurf'}<td><button class="btn small quiet danger" disabled={changing || doc.abschluss_offen} onclick={() => removeLine(l)} aria-label={t('po.remove_line')} title={t('po.remove_line')}>✕</button></td>{/if}
             </tr>
           {/each}
         </tbody>
-        <tfoot><tr><td></td><td colspan="4">{t('orders.total')}</td><td class="num mono strong">{money(doc.summe)}</td>{#if doc.status === 'Entwurf'}<td></td>{/if}</tr></tfoot>
+        <tfoot><tr><td></td><td colspan="4">{t('orders.total')}</td><td class="num mono strong">{euro(doc.summe)}</td>{#if doc.status === 'Entwurf'}<td></td>{/if}</tr></tfoot>
       </table>
       {#if doc.status === 'Entwurf'}
         <label class="field">{t('po.note')}<textarea rows="2" bind:value={doc.bemerkung} maxlength="2000" onchange={saveNote}></textarea></label>
@@ -248,8 +273,12 @@
       {/if}
       <p class="rowbtns">
         {#if doc.status !== 'storniert'}<button class="btn" onclick={() => showPdf(doc)}>{doc.status === 'Entwurf' ? t('sales.preview') : 'PDF'}</button>{/if}
-        {#if doc.status !== 'storniert'}<button class="btn primary" onclick={openMail} disabled={!mailReady} title={mailReady ? '' : t('sales.mail_not_set')}>{doc.status === 'Entwurf' ? t('po.send') : t('po.send_again')}</button>{/if}
-        {#if doc.status === 'Entwurf'}<button class="btn quiet danger" onclick={cancelDoc}>{t('po.cancel')}</button>{/if}
+        {#if doc.abschluss_offen}
+          <button class="btn primary" onclick={finishDoc} disabled={changing}>{t('po.finish')}</button>
+        {:else if doc.status !== 'storniert'}
+          <button class="btn primary" onclick={openMail} disabled={!mailReady} title={mailReady ? '' : t('sales.mail_not_set')}>{doc.status === 'Entwurf' ? t('po.send') : t('po.send_again')}</button>
+        {/if}
+        {#if doc.status === 'Entwurf' && !doc.abschluss_offen}<button class="btn quiet danger" onclick={() => cancelDoc()} disabled={changing}>{t('po.cancel')}</button>{/if}
       </p>
       {#if !mailReady && doc.status !== 'storniert'}<p class="small muted">{t('sales.mail_not_set')}</p>{/if}
       {#if doc.versand?.length}
@@ -283,6 +312,7 @@
         <div class="note warn">{t('sales.already_sent', { date: dateTime(prevSent.zeit), to: prevSent.an })}</div>
       {/if}
       {#each mail.probleme ?? [] as p}<div class="note warn">{p}</div>{/each}
+      {#each mail.hinweise ?? [] as h}<div class="note">{h}</div>{/each}
       <label class="field">{t('sales.mail_to')}
         <input type="text" bind:value={mail.an} required maxlength="500" class:bad={!recipientsOk(mail.an)} />
         <span class="small muted">{mail.an_quelle ? t(`sales.mail_src.${mail.an_quelle}`) : t('sales.mail_no_address')}</span>
@@ -321,6 +351,7 @@
   .pill.ok { border-color: var(--green); }
   .pill.bad { border-color: var(--red); color: var(--red); }
   .link { border: 0; background: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+  .note { border: 1px solid var(--line-2); padding: var(--s2) var(--s3); border-radius: var(--r-s); }
   .note.warn { border: 1px solid var(--amber); background: var(--amber-tint); padding: var(--s2) var(--s3); border-radius: var(--r-s); color: inherit; }
   input.bad { border-color: var(--red); }
   textarea.mono { font-family: var(--mono); font-size: 0.88rem; }
