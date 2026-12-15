@@ -20,7 +20,8 @@ pub struct Hit {
     pub subtitle: String,
 }
 
-/// Reads an ElageR code (Kanban card `EL-V<variant>`, box `EL-K<box>`, project `EL-P<project>`) as a scanner types it. A scanner set to a US layout
+/// Reads an ElageR code (Kanban card `EL-V<variant>`, box `EL-K<box>`, project `EL-P<project>`,
+/// reserve bag `EL-R<reserve place>`) as a scanner types it. A scanner set to a US layout
 /// on a German keyboard types the dash as `ß` (and lower case with Caps
 /// Lock), so any single separator and either case are accepted.
 pub fn scan_code(q: &str) -> Option<(char, i64)> {
@@ -34,7 +35,7 @@ pub fn scan_code(q: &str) -> Option<(char, i64)> {
     }
     let kind = kind.to_ascii_uppercase();
     let digits = ch.as_str();
-    if !matches!(kind, 'V' | 'K' | 'P') || digits.is_empty() || digits.len() > 12 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !matches!(kind, 'V' | 'K' | 'P' | 'R') || digits.is_empty() || digits.len() > 12 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().map(|id| (kind, id))
@@ -98,6 +99,21 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
                         None => "Projekt".into(),
                     },
                 });
+            }
+        }
+        Some(('R', id)) => {
+            // the bag in the reserve store: opens the refill of its home place
+            // (only a real reserve place: one with a home place)
+            if let Some(i) = super::reserve::info(db, id).await? {
+                if let Some(h) = &i.stammplatz {
+                    hits.push(Hit {
+                        kind: "reserve",
+                        id,
+                        bauteil_id: i.bauteil_id,
+                        title: i.bauteil.clone(),
+                        subtitle: format!("Reserve · {} Stück · Stammplatz {}", super::kanban::qty(i.menge), h.text),
+                    });
+                }
             }
         }
         Some((_, id)) => {
@@ -224,6 +240,8 @@ mod tests {
         assert_eq!(scan_code("ELßV399"), Some(('V', 399)));
         assert_eq!(scan_code("ELV12"), Some(('V', 12)));
         assert_eq!(scan_code("EL-P7"), Some(('P', 7)));
+        assert_eq!(scan_code("EL-R31"), Some(('R', 31)));
+        assert_eq!(scan_code("elßr31"), Some(('R', 31)));
         assert_eq!(scan_code("elßp12"), Some(('P', 12)));
         for bad in ["EL-X1", "EL-V", "EL-V12a", "ELKO 10uF", "EL--V1", "V399", ""] {
             assert_eq!(scan_code(bad), None, "{bad}");

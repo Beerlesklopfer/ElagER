@@ -263,7 +263,7 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
         None => String::new(),
     };
     let varianten = variant_rows(db, "v.Bauteil_ID = ?", &p).await?;
-    let lager = db
+    let mut lager = db
         .query(
             "SELECT k.*, x.Bezeichnung AS kiste, x.Lagerort AS lagerort, v.Bezeichnung AS variante, g.Bezeichnung AS gehause, \
              v.Foto_ID AS variante_foto_id, g.Foto_ID AS gehause_foto_id \
@@ -275,6 +275,8 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
             &p,
         )
         .await?;
+    // maximum quantity and reserve places (ElageR's own data, see domain::reserve)
+    super::reserve::annotate_places(db, &mut lager).await?;
     let lieferanten = db
         .query(
             "SELECT a.*, l.Bezeichnung AS lieferant, l.Internet AS lieferant_internet, v.Bezeichnung AS variante \

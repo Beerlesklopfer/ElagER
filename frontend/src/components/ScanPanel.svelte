@@ -14,6 +14,7 @@
   import { chat, prefill } from '../lib/aichat.svelte.js';
   import PutAway from './PutAway.svelte';
   import StockDialog from './StockDialog.svelte';
+  import ReserveRefill from './ReserveRefill.svelte';
 
   /** onleave: the camera window closes (before going to another page) */
   let { onleave } = $props();
@@ -24,6 +25,8 @@
   let putPreset = $state(null);
   let countOpen = $state(false);
   let countEntry = $state(null);
+  let refillOpen = $state(false);
+  let refillId = $state(null);
   let boxes = $state([]);
   /** variant id → chosen box / compartment for a part without a place */
   let newBox = $state({});
@@ -49,7 +52,7 @@
   function focusin(e) { focusIn = !!e.target.matches?.('select, input, textarea, :focus-visible'); }
   function focusout(e) { if (!e.currentTarget.contains(e.relatedTarget)) focusIn = false; }
   $effect(() => {
-    scan.paused = putOpen || countOpen || hoverIn || focusIn;
+    scan.paused = putOpen || countOpen || refillOpen || hoverIn || focusIn;
     return () => { scan.paused = false; };
   });
   // the result went away (cleared): no hold from it
@@ -65,6 +68,7 @@
     const l = label(h);
     if (h.meaning.kind === 'variant') return t('scan.kanban');
     if (h.meaning.kind === 'project') return t('scan.project_label');
+    if (h.meaning.kind === 'reserve') return t('scan.reserve');
     if (l) {
       return [l.supplier, l.mpn, l.supplier_pn && l.supplier_pn !== l.mpn ? l.supplier_pn : null, l.quantity != null ? `${qty(l.quantity)} ${t('assign.pcs')}` : null]
         .filter(Boolean).join(' · ');
@@ -102,7 +106,7 @@
   let resEl = $state();
   let wasOpen = false;
   $effect(() => {
-    const now = putOpen || countOpen;
+    const now = putOpen || countOpen || refillOpen;
     if (wasOpen && !now) {
       setTimeout(() => {
         const a = document.activeElement;
@@ -111,6 +115,7 @@
     }
     wasOpen = now;
   });
+  function refill(id) { refillId = id; refillOpen = true; }
   function openBox(id) { onleave?.(); go('storage', id); }
   function openProject(id) { onleave?.(); go('projects', id); }
   function openPart(id) { onleave?.(); go('parts', id); }
@@ -140,6 +145,28 @@
             <div><button type="button" class="btn primary" onclick={() => openBox(h.box.id)}>{t('scan.open_box')}</button></div>
           {:else}
             <p class="bad">{t('scan.box_unknown', { id: h.meaning.id })}</p>
+          {/if}
+        {:else if h.meaning.kind === 'reserve'}
+          {#if h.reserve}
+            {@const r = h.reserve}
+            <div class="cand">
+              <div class="title">
+                {#if r.bauteil_id}<button type="button" class="link" onclick={() => openPart(r.bauteil_id)}><strong>{r.bauteil}</strong></button>{:else}<strong>{r.bauteil}</strong>{/if}
+                <span class="muted small">{r.variante}</span>
+                <span class="stock"><span class="mono">{qty(r.menge)}</span> {t('assign.pcs')}</span>
+              </div>
+              {#if r.stammplatz}
+                <div class="place">
+                  <span class="where big">{where(r.stammplatz)}</span>
+                  <span class="muted">{qty(r.stammplatz.menge)}{#if r.hoechstmenge != null} / {qty(r.hoechstmenge)}{/if} {t('assign.pcs')}</span>
+                  <span class="acts"><button type="button" class="btn small primary" onclick={() => refill(r.id)}>{t('reserve.refill')}{#if r.vorschlag > 0} {qty(r.vorschlag)}{/if}</button></span>
+                </div>
+              {:else}
+                <p class="bad">{t('reserve.no_home')}</p>
+              {/if}
+            </div>
+          {:else}
+            <p class="bad">{t('reserve.unknown', { id: h.meaning.id })}</p>
           {/if}
         {:else if h.meaning.kind === 'project'}
           {#if h.project}
@@ -207,6 +234,7 @@
 
 {#if putBox}<PutAway bind:open={putOpen} box={putBox} places={putPlaces} preset={putPreset} ondone={done} />{/if}
 <StockDialog bind:open={countOpen} mode="count" entry={countEntry} />
+<ReserveRefill bind:open={refillOpen} id={refillId} />
 
 <style>
   .scanres { display: grid; gap: var(--s2); padding: var(--s2) var(--s3); border: 2px solid var(--line); border-radius: var(--r-m); background: #fff; transition: border-color 0.3s, background 0.3s; }

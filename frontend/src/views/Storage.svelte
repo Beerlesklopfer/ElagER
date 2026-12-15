@@ -16,6 +16,8 @@
   import Photo from '../components/Photo.svelte';
   import PhotoManager from '../components/PhotoManager.svelte';
   import StockDialog from '../components/StockDialog.svelte';
+  import ReserveNote from '../components/ReserveNote.svelte';
+  import ReserveRefill from '../components/ReserveRefill.svelte';
   import PutAway from '../components/PutAway.svelte';
   import { parseSize, formatSize } from '../lib/boxsize.js';
   import LabelPrint from '../components/LabelPrint.svelte';
@@ -30,6 +32,10 @@
   let boxValues = $state({});
   let editId = $state(null);
   let stockOpen = $state(false);
+  // refill of a home place from its reserve place
+  let refillOpen = $state(false);
+  let refillId = $state(null);
+  function refill(id) { refillId = id; refillOpen = true; }
   let stockMode = $state('in');
   let stockEntry = $state(null);
   let putOpen = $state(false); // put a part away into the drawer shown
@@ -288,6 +294,8 @@
     { key: 'posy', label: t('storage.box_pos_y'), type: 'int' },
     { key: 'barcode', label: t('variant.barcode') },
     { key: 'status', label: t('common.status'), type: 'int', hint: t('storage.status_hint') },
+    // ElageR's own flag (not in EleLa's table): the box is a reserve store
+    { key: 'reservelager', label: t('reserve.box_flag'), type: 'checkbox', hint: t('reserve.box_flag_hint'), wide: true },
     { key: 'handbuch', label: t('storage.manual'), type: 'file', wide: true },
     { key: 'info', label: t('common.info'), wide: true },
     { key: 'bemerkung', label: t('common.note'), type: 'textarea' },
@@ -307,7 +315,7 @@
       const r = await api.get(`/t/kiste/${sel}`);
       // unsaved inline edits of the header show in the dialog and are saved with it
       if (boxDirty) for (const k of BOX_KEYS) if (norm(form[k]) !== norm(base[k])) r[k] = norm(form[k]);
-      boxValues = { ...withSize(r), kistenart_id: box?.kistenart_id ?? null }; editId = sel; boxError = null; boxOpen = true;
+      boxValues = { ...withSize(r), kistenart_id: box?.kistenart_id ?? null, reservelager: !!box?.reservelager }; editId = sel; boxError = null; boxOpen = true;
     } catch (e) { fail(e); }
   }
   async function saveBox(input) {
@@ -316,6 +324,10 @@
     // columns × rows (the server copies its layout as well)
     // inline edits shown in the dialog and left as they were: still to be saved
     if (editId && editId === formFor) for (const k of BOX_KEYS) if (!(k in v) && norm(boxValues[k]) !== norm(base[k])) v[k] = norm(boxValues[k]);
+    // the reserve flag lives in ElageR's own table: saved apart
+    const reserveGiven = 'reservelager' in v;
+    const reserveOn = !!v.reservelager;
+    delete v.reservelager;
     const kindGiven = 'kistenart_id' in v;
     const kindId = v.kistenart_id ?? null;
     delete v.kistenart_id;
@@ -343,9 +355,11 @@
         // a new template together with the box's fields: one transaction on the server
         if (kindChanged) await api.put(`/boxes/${id}/raster`, { kistenart_id: kindId, ...(Object.keys(v).length ? { kiste: v } : {}) });
         else if (Object.keys(v).length) await api.put(`/t/kiste/${editId}`, v);
+        if (reserveGiven && reserveOn !== !!box?.reservelager) await api.put(`/boxes/${id}/reserve`, { reservelager: reserveOn });
       } else {
         const r = await api.post('/t/kiste', v); id = r.id; saved = true; go('storage', r.id);
         if (kindChanged) await api.put(`/boxes/${id}/raster`, { kistenart_id: kindId });
+        if (reserveOn) await api.put(`/boxes/${id}/reserve`, { reservelager: true });
       }
       toast(t('common.saved')); loadBoxes(); loadLookups().catch(() => {});
       // the dialog saved the header's fields too: the header shows them as stored now
@@ -547,7 +561,7 @@
   async function removePlace() {
     if (!removeEntry || removing) return;
     removing = true;
-    try { await api.del(`/stock/${removeEntry.id}`); toast(t('common.deleted')); removeOpen = false; refresh(); } catch (e) { fail(e); } finally { removing = false; }
+    try { const r = await api.del(`/stock/${removeEntry.id}`); toast(r?.warnung ? `${t('common.deleted')} – ${r.warnung}` : t('common.deleted')); removeOpen = false; refresh(); } catch (e) { fail(e); } finally { removing = false; }
   }
   const low = (e) => e.mengemin > 0 && e.mengemin >= (e.menge ?? 0);
   // a grid cell names part and variant: two variants of one part in a drawer
@@ -695,7 +709,7 @@
                 <td><span class="mono">{e.lagernr ?? ''}</span>{#if e.lagerposx} <span class="muted mono">({e.lagerposx}/{e.lagerposy})</span>{/if}{#if labels.form[e.id]}<input id={`${uid}-label-${e.id}`} class="ie lbl small" type="text" form={formId} bind:value={labels.form[e.id].bezeichnung} aria-label={`${t('storage.content_label')} ${e.lagernr ?? ''}`} placeholder={t('storage.content_label')} title={t('storage.content_label_hint')} />{/if}</td>
                 <td><span class="withpic"><Photo id={pic(e)} alt={e.bauteil} /><a href={`#/parts/${e.bauteil_id}`} onclick={partClick(e.bauteil_id, refresh, trailFor(cellOf(e), e))}><strong>{e.bauteil}</strong></a></span></td>
                 <td>{e.variante ?? ''} <span class="muted">{e.gehause ?? ''}</span>{#if e.artikelnr}<div class="mono muted small">{e.artikelnr}</div>{/if}</td>
-                <td class="num mono strong">{qty(e.menge)}</td>
+                <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /></td>
                 <td class="num mono">{e.mengemin ? qty(e.mengemin) : ''}</td>
                 <td class="num mono" class:muted={e.preis_stueck == null} title={priceTitle(e)}>{e.preis_stueck != null ? euro(e.wert) : '–'}</td>
                 <td class="num rowbtns">
@@ -762,7 +776,7 @@
               <td><span class="withpic"><Photo id={pic(e)} alt={e.bauteil} /><a href={`#/parts/${e.bauteil_id}`} onclick={partClick(e.bauteil_id, refresh, trailFor(drawer, e))}><strong>{e.bauteil}</strong></a></span>
                 {#if labels.form[e.id]}<input id={`${uid}-dlabel-${e.id}`} class="ie lbl small" type="text" form={formId} bind:value={labels.form[e.id].bezeichnung} aria-label={`${t('storage.content_label')} ${e.lagernr ?? ''}`} placeholder={t('storage.content_label')} title={t('storage.content_label_hint')} />{/if}</td>
               <td>{e.variante ?? ''} <span class="muted">{e.gehause ?? ''}</span>{#if e.artikelnr}<div class="mono muted small">{e.artikelnr}</div>{/if}</td>
-              <td class="num mono strong">{qty(e.menge)}</td>
+              <td class="num mono strong">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /></td>
               <td class="num mono">{e.mengemin ? qty(e.mengemin) : ''}</td>
               <td class="num mono" class:muted={e.preis_stueck == null} title={priceTitle(e)}>{e.preis_stueck != null ? euro(e.wert) : '–'}</td>
               <td class="num rowbtns">
@@ -788,6 +802,7 @@
 <FormDialog bind:open={renameOpen} title={renameFor ? t('storage.rename_title', { nr: renameFor.nr }) : ''} fields={renameFields} values={renameValues} error={renameError} onsave={renameSave} width={480} />
 {#if drawer}<PutAway bind:open={putOpen} box={box} places={drawer.halves ? drawer.halves.map((x) => x.nr) : [drawer.nr]} ondone={refresh} />{/if}
 <StockDialog bind:open={stockOpen} mode={stockMode} entry={stockEntry} boxes={lookups.boxes} />
+<ReserveRefill bind:open={refillOpen} id={refillId} />
 <Modal bind:open={leaveOpen} title={t('settings.leave_title')} width={440} name="storage-leave">
   <p>{t('storage.leave_q')}</p>
   {#snippet actions()}

@@ -464,14 +464,25 @@ pub struct Receive {
     /// Ziel-Lagereintrag; sonst BauteilKiste_ID der Bestellung bzw. einziger Platz.
     pub bauteilkiste_id: Option<i64>,
     pub kiste_id: Option<i64>,
+    /// Fill the place up to its maximum quantity, the rest into the reserve store
+    /// (see `domain::reserve`); without a maximum everything goes onto the place.
+    #[serde(default)]
+    pub split_reserve: bool,
+    /// How the split goes (user's choice, reserve place or box); with `split_reserve`.
+    #[serde(default)]
+    pub split: super::reserve::SplitOptions,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Received {
     pub stueck: f64,
     pub status: i64,
+    /// The booking onto the place (with a split: the home place's, else the reserve's).
     pub booking: super::stock::BookingResult,
     pub epreis_neu: Option<f64>,
+    /// The split between home place and reserve store (`split_reserve`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<super::reserve::SplitResult>,
 }
 
 /// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
@@ -528,27 +539,32 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         }
     }
 
-    let booking = book_in_tx(
-        &mut tx,
-        actor,
-        &Booking {
-            bauteilkiste_id: ziel,
-            variante_id: Some(vid),
-            kiste_id: r.kiste_id,
-            delta: stueck,
-            reason: Some(format!(
-                "Bestellung{}",
-                o.text("auftrag").map(|a| format!(" {a}")).unwrap_or_default()
-            )),
-            bestellen_id: Some(id),
-            projekt_id: o.int("projekt_id"),
-            epreis: ep_stueck,
-            fracht: o.text("fracht"),
-            anlegen: true,
-            ..Default::default()
-        },
-    )
-    .await?;
+    let b = Booking {
+        bauteilkiste_id: ziel,
+        variante_id: Some(vid),
+        kiste_id: r.kiste_id,
+        delta: stueck,
+        reason: Some(format!(
+            "Bestellung{}",
+            o.text("auftrag").map(|a| format!(" {a}")).unwrap_or_default()
+        )),
+        bestellen_id: Some(id),
+        projekt_id: o.int("projekt_id"),
+        epreis: ep_stueck,
+        fracht: o.text("fracht"),
+        anlegen: true,
+        ..Default::default()
+    };
+    let (booking, split, place) = if r.split_reserve {
+        let sp = super::reserve::book_split_in_tx(&mut tx, actor, &b, &r.split).await?;
+        let main = sp.main_booking().cloned().ok_or_else(|| conflict("Nichts gebucht"))?;
+        let home = sp.home_place_id;
+        (main, Some(sp), home)
+    } else {
+        let bk = book_in_tx(&mut tx, actor, &b).await?;
+        let place = bk.bauteilkiste_id;
+        (bk, None, place)
+    };
 
     let mut epreis_neu = None;
     if let Some(p) = ep_stueck {
@@ -570,7 +586,7 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
             "lager_mengevpesum" => summe,
             "status" => status,
             "sdatum" => today().format("%Y-%m-%d").to_string(),
-            "bauteilkiste_id" => booking.bauteilkiste_id,
+            "bauteilkiste_id" => place,
         },
     )
     .await?;
@@ -580,5 +596,6 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         status,
         booking,
         epreis_neu,
+        split,
     })
 }

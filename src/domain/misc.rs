@@ -186,6 +186,8 @@ pub async fn boxes(db: &Db) -> Result<Vec<Row>> {
         }
         effective_photo(r);
     }
+    // flagged as reserve store (ElageR's own data, see domain::reserve)
+    super::reserve::annotate_boxes(db, &mut rows).await?;
     Ok(rows)
 }
 
@@ -232,6 +234,7 @@ pub async fn box_contents(db: &Db, id: Option<i64>) -> Result<Vec<Row>> {
             .into_iter()
             .map(|p| (p.bauteilkiste_id, p))
             .collect();
+    super::reserve::annotate_places(db, &mut rows).await?;
     for r in rows.iter_mut() {
         let Some(p) = r.int("id").and_then(|i| values.remove(&i)) else { continue };
         r.insert("preis_stueck".into(), Value::from(p.preis_stueck));

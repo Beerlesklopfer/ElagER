@@ -2,7 +2,7 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 117 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 119 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
 description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
@@ -46,17 +46,17 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 117 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElageR bietet 119 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
 | Überblick, Suche | `overview`, `search`, `codes`, `version`, `recent_movements`, `stock_value`, `below_minimum`, `audit_trail` |
 | Bauteile, Varianten | `list_types`, `list_parts`, `get_part`, **`create_part`**, **`update_part`**, **`delete_part`** !, **`merge_parts`** !, **`create_variant`**, **`update_variant`**, **`delete_variant`** !, **`move_variant`**, **`link_cad_file`**, **`unlink_cad_file`** ! |
 | Gehäuse | `list_packages`, `list_package_families`, **`create_package`**, **`update_package`**, **`set_package_family`**, **`rename_package_family`** ! |
-| Lager | `list_boxes`, `box_contents`, `list_box_kinds`, **`set_box_grid`**, **`set_compartment_name`**, **`book_stock`**, **`set_stock_count`**, **`transfer_stock`**, **`create_storage_place`**, **`update_storage_place`**, **`delete_storage_place`** ! |
+| Lager | `list_boxes`, `box_contents`, `list_box_kinds`, **`set_box_grid`**, **`set_compartment_name`**, **`book_stock`**, **`set_stock_count`**, **`transfer_stock`**, **`set_reserve_box`**, **`create_storage_place`**, **`update_storage_place`**, **`delete_storage_place`** ! |
 | Adressen, Bestellungen | `list_addresses`, **`create_address`**, **`update_address`**, **`add_supplier_offer`**, **`update_supplier_offer`**, **`delete_supplier_offer`** !, `list_orders`, **`create_order`**, **`update_order`**, **`set_order_status`**, **`receive_order`** |
 | Datenblätter, Bilder, Web | `list_datasheets`, `read_datasheet`, **`add_datasheet`**, `web_search`, `list_photos`, **`add_photo`**, **`set_photo`**, **`delete_photo`** ! |
-| Etiketten, Drucker | `list_printers`, `list_label_media`, `list_labels`, **`printer_status`**, **`print_label`**, **`print_box_label`**, **`print_kanban`**, **`set_label`**, **`create_printer`**, **`update_printer`**, **`delete_printer`** !, **`create_label_medium`**, **`update_label_medium`**, **`delete_label_medium`** !, **`import_label_media`** |
+| Etiketten, Drucker | `list_printers`, `list_label_media`, `list_labels`, **`printer_status`**, **`print_label`**, **`print_box_label`**, **`print_kanban`**, **`print_reserve_label`**, **`set_label`**, **`create_printer`**, **`update_printer`**, **`delete_printer`** !, **`create_label_medium`**, **`update_label_medium`**, **`delete_label_medium`** !, **`import_label_media`** |
 | Projekte | `list_projects`, `get_project`, `project_files`, `read_file`, `project_summary`, `project_availability`, **`create_project`**, **`move_project`**, **`delete_project`** !, **`restore_project`**, **`import_bom`** !, **`assign_positions`**, **`produce_project`** !, **`order_missing`**, **`upload_project_zip`**, **`set_project_photo`**, **`release_project_lock`** |
 | Revisionen, Firmware | `project_revisions`, **`release_project_revision`**, **`start_new_revision`**, **`init_project_repo`**, `firmware_releases`, **`init_firmware_repo`**, **`release_firmware`**, `release_files`, **`add_release_file`** |
 | Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
@@ -66,6 +66,7 @@ Einige Hinweise zu einzelnen Werkzeugen:
 
 - `search` findet Bauteile, Varianten (Artikelnummer, SMD-Aufdruck, EAN), Bestellnummern, Kisten, Projekte, Adressen, Gehäuse und Wissen. Der übliche Weg ist `search` → `get_part` → `book_stock` oder `create_order`.
 - Mengen in `book_stock` sind Stück (negativ = Entnahme), Mengen in Bestellungen Verpackungseinheiten.
+- Reservelager: `book_stock` und `receive_order` mit `split_reserve` füllen den Lagerplatz bis zu seiner Höchstmenge (`update_storage_place` mit `max_quantity`) und buchen den Rest auf den Reserveplatz (`reserve_box_id`, optional `reserve_compartment`; `dry_run` zeigt nur die Aufteilung, `print_label` druckt das Beutel-Etikett). Ohne `split_reserve` bucht `book_stock` wie bisher.
 - `read_datasheet` liefert den Text eines gespeicherten Datenblatts seitenweise mit Seitennummern; `query` sucht passende Absätze.
 - `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.
 - Die Druckwerkzeuge können mit `preview` nur ein Bild liefern, statt zu drucken.

@@ -66,12 +66,12 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_types", description: "Category tree of parts (tree_typ) with part counts.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_parts", description: "List parts with total stock. Filters: type (incl. subtypes), free text, only in stock, only below minimum.", schema: || obj(json!({"type_id": {"type": "integer"}, "query": {"type": "string"}, "in_stock_only": {"type": "boolean"}, "below_minimum": {"type": "boolean"}, "limit": {"type": "integer", "default": 50}, "offset": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "get_part", description: "Full detail of a part: variants with stock and their CAD files (cad_files: STEP, SolidCraft … linked to the variant, with id, kind, exists; datenblaetter = number of datasheets valid for the variant: datenblaetter_eigen its own + datenblaetter_bauteil the part's, absent without the datasheet table), storage places (bauteilkiste entries), supplier offers and prices, recent movements, projects using it, open orders, datasheets (datenblaetter, metadata; see list_datasheets).", schema: || obj(json!({"part_id": {"type": "integer"}}), &["part_id"]), read_only: true, destructive: false },
-        Tool { name: "list_boxes", description: "Storage boxes/places (kiste) with number of entries and pieces, size (groesse: columns × rows of the compartment grid) and grid layout (gesperrt = blocked, verbunden = joined, geteilt = split front/back; see set_box_grid) and the compartments' own designations (fachnamen: object compartment number → designation, e.g. {\"43\": \"ESP 8266 ESP32\"}; set with set_compartment_name). Picture: foto_id is the box's own main picture; foto_id_effektiv the one to show, foto_herkunft kiste (own) or vorlage (its template's main picture, vorlage_foto_id, used while the box has none of its own; nothing is copied).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_boxes", description: "Storage boxes/places (kiste) with number of entries and pieces, size (groesse: columns × rows of the compartment grid) and grid layout (gesperrt = blocked, verbunden = joined, geteilt = split front/back; see set_box_grid) and the compartments' own designations (fachnamen: object compartment number → designation, e.g. {\"43\": \"ESP 8266 ESP32\"}; set with set_compartment_name). Picture: foto_id is the box's own main picture; foto_id_effektiv the one to show, foto_herkunft kiste (own) or vorlage (its template's main picture, vorlage_foto_id, used while the box has none of its own; nothing is copied). reservelager: the box is a reserve store (set_reserve_box).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_label_media", description: "Label rolls and tapes for the Brother printers (table elager_medium): series QL/PT, kind (endlos, gestanzt, tze …), material, width/length in mm (length null = endless), print colours, adhesive/removable, 'ausschneiden' (labels to cut out by hand), 'umriss' (print the outline by default), optional linked variant (consumable in stock).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_printers", description: "Label printers set up in ElageR (table elager_drucker) with connection (usb, seriell, netz, or cups: an office printer for labels on sheets of paper, address = CUPS queue), address, model and medium. With discover=true also searches USB, serial ports and the network (mDNS) for Brother printers, and CUPS for queues (takes a few seconds); found entries carry drucker_id when already set up.", schema: || obj(json!({"discover": {"type": "boolean", "default": false}}), &[]), read_only: true, destructive: false },
         Tool { name: "print_kanban", description: "Print the Kanban card of one or more variants (part, variant, places, supplier, maker, minimum and reorder quantity, note, Code 128 EL-V<id> that books in and reorders when scanned). The server draws and prints the card itself, no browser needed: do this after creating a variant or booking it into a new place. Printer: printer_id, else the one saved with the card (set_label), else the one meant for Kanban cards (verwendung kanban); several meant for it: the one whose medium is medium_id or the label's saved medium, else an error naming them: never a guess. Medium, frame and length: the card's saved label (set in the print dialog), else medium_id, else the printer's own; the loaded medium is checked first. preview=true prints nothing and returns the card as image(s). Cards for the same printer and medium go as one job (at most 100 cards a call); a printer busy with an earlier job is waited for (up to 2 minutes). Each card reports ok and meldung (and warnung if it is too small for its code).", schema: || obj(json!({"variant_ids": {"type": "array", "items": {"type": "integer"}}, "printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "preview": {"type": "boolean", "default": false}}), &["variant_ids"]), read_only: false, destructive: false },
         Tool { name: "print_box_label", description: "Print a label of a box, put together by the server from the database like the storage view: inhalt (contents list for the lid, after the box's compartment grid: joined compartments wide, blocked ones hatched), kiste (front label with the QR code EL-K<box_id> that opens the box when scanned) or fach (compartment labels, one per drawer: a split drawer gets one label with its plain number; the text is the drawer's stored designation (set_compartment_name), else the contents of both halves; drawers: compartment numbers like \"07\" (\"15v\" means drawer 15), empty = all). Printer: printer_id, else the one saved with the label (set_label), else the one meant for this kind (verwendung); several meant for it: the one whose medium is medium_id or the label's saved medium, else an error naming them: never a guess. Medium, frame and size: the box's saved label (set_label), else medium_id, else the printer's own; the loaded medium is checked first. preview=true prints nothing and returns the label as image(s). On an office printer (CUPS queue, series A4) the contents list is printed at the inside lid size of the box's template (Kistenvorlage, set_box_grid box_kind_id), else the saved label size, with a cut line around it; compartment labels as a grid to cut.", schema: || obj(json!({"box_id": {"type": "integer"}, "label_kind": {"type": "string", "enum": ["inhalt", "kiste", "fach"]}, "drawers": {"type": "array", "items": {"type": "string"}}, "printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "preview": {"type": "boolean", "default": false}}), &["box_id", "label_kind"]), read_only: false, destructive: false },
-        Tool { name: "print_label", description: "Draw and print any label on the server: art kiste (title – a line feed breaks it by hand, subtitle, code: QR code EL-K<box_id>), inhalt (title, cols, rows, cells [{nr, text, col, row, w, h, blocked}]), projekt (name – line feeds break it by hand, subtitle, version, code: QR code EL-P<project_id> that opens the project when scanned, empty = none), kanban (title, rows [[label, value, short]], note, code) or fach (cells [{nr, text}], fw, fh in mm, turn). umriss: frame/cut line; laenge: mm along an endless tape (13–300); half_cut on a PT with a half cutter keeps the labels on one strip; ausrichtung quer|laengs; breite, hoehe: size in mm on a sheet of paper (office printer). Prints on printer_id with medium_id (else the printer's own), after checking the medium loaded. preview=true prints nothing and returns the label as image(s) (medium_id or the printer's medium needed). For a variant's Kanban card prefer print_kanban.", schema: || obj(json!({"printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "label": {"type": "object", "properties": {"art": {"type": "string", "enum": ["kiste", "inhalt", "projekt", "kanban", "fach"]}}, "required": ["art"]}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "cut": {"type": "string", "enum": ["jedes", "alle", "ende", "kein"]}, "half_cut": {"type": "boolean", "description": "PT with a half cutter (PT-E550W, P750W, P710BT): the labels of the job stay on one strip, half cuts between them, the last one cut fully (cut: ende) or left in the printer (cut: kein)"}, "preview": {"type": "boolean", "default": false}}), &["label"]), read_only: false, destructive: false },
+        Tool { name: "print_label", description: "Draw and print any label on the server: art kiste (title – a line feed breaks it by hand, subtitle, code: QR code EL-K<box_id>), inhalt (title, cols, rows, cells [{nr, text, col, row, w, h, blocked}]), projekt (name – line feeds break it by hand, subtitle, version, code: QR code EL-P<project_id> that opens the project when scanned, empty = none), kanban (title, rows [[label, value, short]], note, code: Code 128), reserve (like kanban, code: QR code EL-R<reserve place>; prefer print_reserve_label) or fach (cells [{nr, text}], fw, fh in mm, turn). umriss: frame/cut line; laenge: mm along an endless tape (13–300); half_cut on a PT with a half cutter keeps the labels on one strip; ausrichtung quer|laengs; breite, hoehe: size in mm on a sheet of paper (office printer). Prints on printer_id with medium_id (else the printer's own), after checking the medium loaded. preview=true prints nothing and returns the label as image(s) (medium_id or the printer's medium needed). For a variant's Kanban card prefer print_kanban.", schema: || obj(json!({"printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "label": {"type": "object", "properties": {"art": {"type": "string", "enum": ["kiste", "inhalt", "projekt", "kanban", "reserve", "fach"]}}, "required": ["art"]}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "cut": {"type": "string", "enum": ["jedes", "alle", "ende", "kein"]}, "half_cut": {"type": "boolean", "description": "PT with a half cutter (PT-E550W, P750W, P710BT): the labels of the job stay on one strip, half cuts between them, the last one cut fully (cut: ende) or left in the printer (cut: kein)"}, "preview": {"type": "boolean", "default": false}}), &["label"]), read_only: false, destructive: false },
         Tool { name: "printer_status", description: "Ask a Brother QL/PT printer for its status (an office printer, connection cups: only whether its queue takes jobs): model, loaded medium (width, length, kind, tape/print colour), errors (no medium, cover open …) and matching media of the table. Give printer_id, or connection + address (e.g. netz + 192.168.24.174, usb + /dev/usb/lp0, seriell + /dev/ttyUSB0@9600; free connections only when ElageR runs locally or with a token). With medium_id, or box_id / project_id + label_kind, it also checks that the medium needed is loaded (ok, meldung, erwartet). Sends only the status request, prints nothing.", schema: || obj(json!({"printer_id": {"type": "integer"}, "connection": {"type": "string", "enum": ["usb", "seriell", "netz"]}, "address": {"type": "string"}, "medium_id": {"type": "integer"}, "box_id": {"type": "integer"}, "project_id": {"type": "integer"}, "label_kind": {"type": "string", "enum": ["inhalt", "kiste", "fach", "projekt", "geraet"]}}), &[]), read_only: false, destructive: false },
         Tool { name: "import_label_media", description: "Import label media (rolls/tapes) into elager_medium: without csv the Brother QL/PT catalogue shipped with ElageR, or a CSV text (semicolon separated, header bezeichnung;serie;art;material;breite;laenge;druckfarben;farbe;klebend;abloesbar;ausschneiden;umriss;info). Media already there (same name) are left alone. dry_run (default true) only lists what would be created.", schema: || obj(json!({"csv": {"type": "string"}, "dry_run": {"type": "boolean", "default": true}}), &[]), read_only: false, destructive: false },
         Tool { name: "create_printer", description: "Set up a label printer (table elager_drucker): connection usb, seriell, netz or cups (an office printer for labels on sheets of paper, address = CUPS queue), address, series QL/PT/A4, model, loaded medium, the label kinds it prints (usage; a kind may stand at several printers: the one with the label's medium set up is taken, else the printer must be chosen), active. Found printers (list_printers discover=true) give connection, address, model and series. The server talks to the address when printing: in the network only locally or with a token. Ask the user before calling.", schema: || obj(printer_props(None), &["name", "connection", "address"]), read_only: false, destructive: false },
@@ -80,8 +80,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_label_medium", description: "Create a label roll or tape (table elager_medium) by hand; the Brother catalogue comes with import_label_media. Name (unique) and series are required. Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, None), &["name", "series"]), read_only: false, destructive: false },
         Tool { name: "update_label_medium", description: "Change fields of a label medium by id; only the given fields change (null clears a field; name and series cannot be cleared). Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, Some("medium_id")), &["medium_id"]), read_only: false, destructive: false },
         Tool { name: "delete_label_medium", description: "Delete a label medium by id. Refused while a printer has it loaded or a label is printed on it. Ask the user before calling.", schema: || obj(json!({"medium_id": {"type": "integer"}}), &["medium_id"]), read_only: false, destructive: true },
-        Tool { name: "list_labels", description: "Labels set up for a box (kinds inhalt = contents grid, kiste = box label, fach = compartment labels), a project (projekt, geraet = device plate) or a variant (kanban): printer it goes to (drucker_id, null = the one meant for its kind), medium (elager_medium) the label is printed on, outline yes/no (null = the medium's default), label size in mm. Give box_id, project_id or variant_id.", schema: || obj(json!({"box_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
-        Tool { name: "set_label", description: "Set a label of a box, project or variant (Kanban card): which printer it goes to (printer_id of list_printers; null = the printer meant for its kind), which medium (tape/roll of list_label_media) it is printed on, outline (umriss), size in mm, note. Creates it or changes only the fields given (null clears). remove=true deletes the label. Kinds: box inhalt/kiste/fach, project projekt/geraet, variant kanban.", schema: || obj(json!({"box_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "label_kind": {"type": "string", "enum": ["inhalt", "kiste", "fach", "projekt", "geraet", "kanban"]}, "printer_id": {"type": ["integer", "null"]}, "medium_id": {"type": ["integer", "null"]}, "umriss": {"type": ["boolean", "null"]}, "breite": {"type": ["number", "null"], "description": "label width in mm"}, "hoehe": {"type": ["number", "null"], "description": "label height in mm"}, "info": {"type": ["string", "null"]}, "remove": {"type": "boolean"}}), &["label_kind"]), read_only: false, destructive: false },
+        Tool { name: "list_labels", description: "Labels set up for a box (kinds inhalt = contents grid, kiste = box label, fach = compartment labels), a project (projekt, geraet = device plate) or a variant (kanban, reserve): printer it goes to (drucker_id, null = the one meant for its kind), medium (elager_medium) the label is printed on, outline yes/no (null = the medium's default), label size in mm. Give box_id, project_id or variant_id.", schema: || obj(json!({"box_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "set_label", description: "Set a label of a box, project or variant (Kanban card): which printer it goes to (printer_id of list_printers; null = the printer meant for its kind), which medium (tape/roll of list_label_media) it is printed on, outline (umriss), size in mm, note. Creates it or changes only the fields given (null clears). remove=true deletes the label. Kinds: box inhalt/kiste/fach, project projekt/geraet, variant kanban/reserve (label of a bag in the reserve store).", schema: || obj(json!({"box_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "label_kind": {"type": "string", "enum": ["inhalt", "kiste", "fach", "projekt", "geraet", "kanban", "reserve"]}, "printer_id": {"type": ["integer", "null"]}, "medium_id": {"type": ["integer", "null"]}, "umriss": {"type": ["boolean", "null"]}, "breite": {"type": ["number", "null"], "description": "label width in mm"}, "hoehe": {"type": ["number", "null"], "description": "label height in mm"}, "info": {"type": ["string", "null"]}, "remove": {"type": "boolean"}}), &["label_kind"]), read_only: false, destructive: false },
         Tool { name: "box_contents", description: "What lies in a box (0 = entries without box). Each entry carries fach_bezeichnung, the stored designation of its compartment (set_compartment_name), if any; designations of empty compartments are in list_boxes (fachnamen).", schema: || obj(json!({"box_id": {"type": "integer"}}), &["box_id"]), read_only: true, destructive: false },
         Tool { name: "list_box_kinds", description: "Box templates (Kistenvorlagen, set up in the settings): the whole compartment grid (spalten × zeilen with gesperrt, verbunden, geteilt as in set_box_grid), the inside size of the lid in mm (deckel_breite × deckel_hoehe) the maker (hersteller_id, hersteller = its name, hersteller_url = the maker's product page, produkttyp = the maker's type designation) and the main picture (foto_id; pictures with add_photo kind box_kind) and the suppliers (angebote: one entry per supplier offer with lieferant_id, lieferant, bestellnr, url = order link, preis per pack, vpe, info; the older single fields lieferant_id, bestellnr, url, preis of the template are kept for compatibility only), with how many boxes use each. A box gets its template with set_box_grid box_kind_id, which copies the template's grid to it; its contents list is printed at the lid size on an office printer.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "set_box_grid", description: "Set the compartment grid of a box whose size (Groesse) names columns × rows, e.g. \"8x6\"; compartments are numbered row by row from the top left (01, 02 …). blocked: compartments that hold nothing (e.g. where the handle is), they keep their numbers. joined: rectangles of compartments that form one (movable dividers), as \"top left-bottom right\", numbered by the top left; the other numbers are unused. split: compartments divided front/back, their places are <nr>v and <nr>h (e.g. 15v, 15h). Only the parts given change: a part left out stays as it is, an empty string clears it. Refused where a storage place would end up in a blocked, covered or split compartment. Storage places in a blocked compartment, a covered one or a split one without v/h are refused from then on. names: designations of compartments to set (see set_compartment_name); a compartment that becomes blocked or covered loses its designation.", schema: || obj(json!({"box_id": {"type": "integer"}, "names": {"type": "object", "additionalProperties": {"type": ["string", "null"]}, "description": "compartment number → designation, e.g. {\"43\": \"ESP 8266 ESP32\"}; empty string or null removes it, compartments not named keep theirs"}, "blocked": {"type": "string", "description": "e.g. \"44 45 46\" or \"44-46\""}, "joined": {"type": "string", "description": "e.g. \"3-4 11-13\""}, "split": {"type": "string", "description": "e.g. \"15 16\""}, "box_kind_id": {"type": ["integer", "null"], "description": "box template (list_box_kinds); a newly assigned template with a grid sets the box's columns × rows (size) and copies its blocked, joined and split compartments (parts given here still win); the box's current template again changes nothing unless apply_template; null clears it, left out keeps it"}, "apply_template": {"type": "boolean", "default": false, "description": "copy the grid of box_kind_id again even if it is already the box's template (after the template was edited)"}}), &["box_id"]), read_only: false, destructive: false },
@@ -97,9 +97,11 @@ fn tools() -> Vec<Tool> {
         Tool { name: "create_address", description: "Create an address (supplier, manufacturer and/or customer; set the role flags). Name (Bezeichnung) is required and must be unique. Logins and bank details cannot be set here.", schema: || obj(adr_props(false), &["name"]), read_only: false, destructive: false },
         Tool { name: "update_address", description: "Change fields of an address by id; only the given fields change (null or an empty string clears a field; role flags also accept 1/0). Logins and bank details are never changed.", schema: || obj(adr_props(true), &["address_id"]), read_only: false, destructive: false },
         Tool { name: "codes", description: "Meaning of numeric status codes (variant status, order status, condition, RoHS, kind).", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
-        Tool { name: "book_stock", description: "Book stock in (+) or out (-) in pieces. Identify the place by bauteilkiste_id, or by variant_id (+ optional box_id). Writes a movement journal entry.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "quantity": {"type": "number", "description": "pieces, negative = withdrawal"}, "reason": {"type": "string"}, "project_id": {"type": "integer"}}), &["quantity"]), read_only: false, destructive: false },
+        Tool { name: "book_stock", description: "Book stock in (+) or out (-) in pieces. Identify the place by bauteilkiste_id, or by variant_id (+ optional box_id). Writes a movement journal entry. split_reserve=true (booking in only): fill the place up to its maximum quantity (update_storage_place max_quantity) and book the rest onto the place's reserve place in a reserve box (Reservelager/Massenlager, see set_reserve_box); without a maximum everything goes onto the place. The rest goes to reserve_bauteilkiste_id, else the variant's place in reserve_box_id (compartment reserve_compartment; created and linked to the home place if missing), else the home place's existing reserve place, else an error naming the reserve boxes. home_quantity overrides the computed split. dry_run=true with split_reserve returns the proposed split (home place, maximum, home_qty, reserve_qty, reserve place, reserve boxes; with the reserve options given it checks them like the booking) without booking. print_label=true prints the reserve label of the bag after a split (see print_reserve_label; printer_id optional). Without split_reserve the behaviour is unchanged, and dry_run, home_quantity, the reserve_* parameters and print_label are refused. Once a reserve place exists the variant has two or more places: give bauteilkiste_id (the home place) instead of variant_id alone.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "quantity": {"type": "number", "description": "pieces, negative = withdrawal"}, "reason": {"type": "string"}, "project_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number", "description": "pieces onto the home place (rest into the reserve); default: up to its maximum"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}, "dry_run": {"type": "boolean", "default": false}, "print_label": {"type": "boolean", "default": false}, "printer_id": {"type": "integer"}}), &["quantity"]), read_only: false, destructive: false },
+        Tool { name: "set_reserve_box", description: "Flag a box (kiste) as reserve store (Reservelager/Massenlager: bags with the pieces a compartment cannot hold) or remove the flag. Several reserve boxes are possible. list_boxes shows the flag (reservelager).", schema: || obj(json!({"box_id": {"type": "integer"}, "reserve": {"type": "boolean"}}), &["box_id", "reserve"]), read_only: false, destructive: false },
+        Tool { name: "print_reserve_label", description: "Print the label of a bag in the reserve store: part, variant, quantity (default: the reserve place's stock), today's date, home place (box · compartment), the reserve place, the hint 'Reserve – Entnahme nur per Umbuchung auf den Stammplatz, nicht als Verbrauch buchen' and the QR code EL-R<reserve place> that opens the refill (transfer reserve → home place with a suggested quantity) when scanned in ElageR. bauteilkiste_id is the reserve place (it needs a home place). Printer: printer_id, else the one saved with the variant's reserve label, else the one meant for reserve labels (verwendung reserve), else the one for Kanban cards. preview=true prints nothing and returns the label as image(s).", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "quantity": {"type": "number"}, "printer_id": {"type": "integer"}, "medium_id": {"type": "integer"}, "copies": {"type": "integer", "minimum": 1, "maximum": 50}, "preview": {"type": "boolean", "default": false}}), &["bauteilkiste_id"]), read_only: false, destructive: false },
         Tool { name: "create_storage_place", description: "Create an empty storage place (stock entry, quantity 0) for a variant in a box, optionally with compartment and minimum quantity, without booking. Refused if the variant already has an entry in that box with the same compartment. Book stock into it with book_stock (bauteilkiste_id); booking by variant_id/box_id is ambiguous once a variant has several places (in a box: the one place without compartment is taken, if there is exactly one).", schema: || obj(json!({"variant_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment / drawer number (Lagernr), e.g. \"07\""}, "minimum": {"type": "number", "description": "minimum quantity (pieces)"}, "label": {"type": "string", "description": "content label of the compartment as printed on its label (EleLa bauteilkiste.Bezeichnung), e.g. \"low noise OpAmps\""}}), &["variant_id", "box_id"]), read_only: false, destructive: false },
-        Tool { name: "update_storage_place", description: "Change master data of a storage place (stock entry) by bauteilkiste_id; only the given fields change, null or an empty string clears a field. Quantity is changed with book_stock / set_stock_count, not here. Changing box or compartment moves the whole place without a journal entry; to move pieces use transfer_stock. Refused if the variant already has a place there with that compartment.", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "box_id": {"type": ["integer", "null"]}, "compartment": {"type": ["string", "null"], "description": "compartment / drawer number (Lagernr)"}, "label": {"type": ["string", "null"], "description": "content label of the compartment as printed on its label (EleLa Bezeichnung)"}, "minimum": {"type": ["number", "null"]}, "info": {"type": ["string", "null"]}, "note": {"type": ["string", "null"]}}), &["bauteilkiste_id"]), read_only: false, destructive: false },
+        Tool { name: "update_storage_place", description: "Change master data of a storage place (stock entry) by bauteilkiste_id; only the given fields change, null or an empty string clears a field. Quantity is changed with book_stock / set_stock_count, not here. Changing box or compartment moves the whole place without a journal entry; to move pieces use transfer_stock. Refused if the variant already has a place there with that compartment. max_quantity: the most pieces the compartment holds (book_stock split_reserve fills up to it, null = no limit). home_place_id: makes this place the reserve place of that home place (same variant; null = no longer a reserve place).", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "max_quantity": {"type": ["number", "null"]}, "home_place_id": {"type": ["integer", "null"]}, "box_id": {"type": ["integer", "null"]}, "compartment": {"type": ["string", "null"], "description": "compartment / drawer number (Lagernr)"}, "label": {"type": ["string", "null"], "description": "content label of the compartment as printed on its label (EleLa Bezeichnung)"}, "minimum": {"type": ["number", "null"]}, "info": {"type": ["string", "null"]}, "note": {"type": ["string", "null"]}}), &["bauteilkiste_id"]), read_only: false, destructive: false },
         Tool { name: "set_stock_count", description: "Stocktaking: set the counted quantity of a storage entry (books the difference with reason Inventur; a count equal to the stock is journaled with 0, so the place counts as counted).", schema: || obj(json!({"bauteilkiste_id": {"type": "integer"}, "quantity": {"type": "number"}, "reason": {"type": "string"}, "expected": {"type": "number", "description": "the stock you saw before counting; the count is refused if the place holds another quantity now"}}), &["bauteilkiste_id", "quantity"]), read_only: false, destructive: false },
         Tool { name: "transfer_stock", description: "Move pieces from one storage entry into another box (optional compartment). Target: the variant's place in that box with this compartment (compared trimmed; created if missing); without a compartment its place without one, else its only place in the box, else an error asking for the compartment. Moving onto the source place itself is refused.", schema: || obj(json!({"from_bauteilkiste_id": {"type": "integer"}, "to_box_id": {"type": "integer"}, "quantity": {"type": "number"}, "to_compartment": {"type": "string"}}), &["from_bauteilkiste_id", "to_box_id", "quantity"]), read_only: false, destructive: false },
         Tool { name: "create_part", description: "Create a part (name must be unique). type_id is required: an existing category from list_types.", schema: || obj(field_props(PART_FIELDS, None), &["name", "type_id"]), read_only: false, destructive: false },
@@ -129,7 +131,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_orders", description: "Order list (suggestions and open orders) or archive. Status codes: 0 open, 1 ordered, 2 delivered, 3 stored, 4 later, 5 partial delivery, 6 cancelled.", schema: || obj(json!({"archive": {"type": "boolean"}, "status": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "project_id": {"type": "integer"}, "variant_id": {"type": "integer"}, "query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_order", description: "Put a variant on the order list (status open). Picks the cheapest supplier offer for the quantity (packs).", schema: || obj(json!({"variant_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs (VPE)"}, "project_id": {"type": "integer"}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}, "allow_duplicate": {"type": "boolean"}}), &["variant_id"]), read_only: false, destructive: false },
         Tool { name: "set_order_status", description: "Change the status of an order line.", schema: || obj(json!({"order_id": {"type": "integer"}, "status": {"type": "integer"}}), &["order_id", "status"]), read_only: false, destructive: false },
-        Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}}), &["order_id"]), read_only: false, destructive: false },
+        Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElageR build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_projects", description: "Projects/devices with number of BOM positions; id_id is the parent in the project tree (null = top level), projektversion_id is set while the project is frozen as a revision.", schema: || obj(json!({"query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. Ask the user before calling.", schema: || obj(field_props(PROJECT_FIELDS, None), &["name"]), read_only: false, destructive: false },
@@ -705,6 +707,20 @@ fn preview_json(p: domain::printers::Preview) -> J {
     json!({"seiten": p.seiten.len(), "gezeigt": images.len(), "warnung": p.warnung, "dpi": p.dpi, "at": at, IMAGES: images})
 }
 
+/// The split of a booking in as book_stock and receive_order take it.
+fn split_options(a: &J) -> domain::reserve::SplitOptions {
+    let compartment = match a.get("reserve_compartment") {
+        Some(J::Number(n)) => Some(n.to_string()),
+        _ => arg_s(a, "reserve_compartment"),
+    };
+    domain::reserve::SplitOptions {
+        home_qty: arg_f(a, "home_quantity"),
+        reserve_place_id: arg_i(a, "reserve_bauteilkiste_id"),
+        reserve_kiste_id: arg_i(a, "reserve_box_id"),
+        reserve_lagernr: compartment,
+    }
+}
+
 fn arg_i(a: &J, k: &str) -> Option<i64> {
     a.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.parse().ok()))
 }
@@ -1145,23 +1161,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             json!({"id": id, "address": misc::generic_get(db, "adr", id).await?})
         }
         "codes" => codes::all(),
-        "book_stock" => serde_json::to_value(
-            stock::book(
-                db,
-                &actor,
-                &stock::Booking {
-                    bauteilkiste_id: arg_i(a, "bauteilkiste_id"),
-                    variante_id: arg_i(a, "variant_id"),
-                    kiste_id: arg_i(a, "box_id"),
-                    delta: need_f(a, "quantity")?,
-                    reason: Some(arg_s(a, "reason").unwrap_or_else(|| "KI-Buchung".into())),
-                    projekt_id: arg_i(a, "project_id"),
-                    anlegen: true,
-                    ..Default::default()
-                },
-            )
-            .await?,
-        )?,
+        // own function, boxed: keeps the future of call_tool small (tests run on small stacks)
+        "book_stock" | "set_reserve_box" | "print_reserve_label" => Box::pin(reserve_tool(db, &actor, name, a)).await?,
         "create_storage_place" => {
             let compartment = match a.get("compartment") {
                 Some(J::Number(n)) => Some(n.to_string()),
@@ -1186,7 +1187,16 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "update_storage_place" => {
             let id = need_i(a, "bauteilkiste_id")?;
             let mut d = crate::db::crud::Data::new();
-            for (arg, col) in [("box_id", "kiste_id"), ("compartment", "lagernr"), ("label", "bezeichnung"), ("minimum", "mengemin"), ("info", "info"), ("note", "bemerkung")] {
+            for (arg, col) in [
+                ("box_id", "kiste_id"),
+                ("compartment", "lagernr"),
+                ("label", "bezeichnung"),
+                ("minimum", "mengemin"),
+                ("max_quantity", "hoechstmenge"),
+                ("home_place_id", "stammplatz_id"),
+                ("info", "info"),
+                ("note", "bemerkung"),
+            ] {
                 let Some(v) = a.get(arg) else { continue };
                 let val = match v {
                     J::Null => Value::Null,
@@ -1196,6 +1206,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                     ),
                     J::String(t) => Value::Text(t.trim().to_string()),
                     J::Number(n) if col == "kiste_id" => Value::Int(n.as_i64().ok_or_else(|| domain::invalid("box_id muss eine ganze Zahl sein"))?),
+                    J::Number(n) if col == "stammplatz_id" => Value::Int(n.as_i64().ok_or_else(|| domain::invalid("home_place_id muss eine ganze Zahl sein"))?),
                     J::Number(n) if col == "lagernr" => Value::Text(n.to_string()),
                     J::Number(n) => Value::Float(n.as_f64().unwrap_or(0.0)),
                     _ => return Err(domain::invalid(format!("Parameter {arg}: ungültiger Typ"))),
@@ -1206,7 +1217,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 return Err(domain::invalid("Keine Änderung angegeben"));
             }
             stock::update_entry(db, &actor, id, d).await?;
-            json!({"bauteilkiste_id": id, "entry": crate::db::crud::get(db, "bauteilkiste", id).await?})
+            let mut entry: Vec<crate::db::Row> = crate::db::crud::get(db, "bauteilkiste", id).await?.into_iter().collect();
+            domain::reserve::annotate_places(db, &mut entry).await?;
+            json!({"bauteilkiste_id": id, "entry": entry.pop()})
         }
         "set_stock_count" => serde_json::to_value(
             stock::set_count_seen(db, &actor, need_i(a, "bauteilkiste_id")?, need_f(a, "quantity")?, arg_s(a, "reason"), arg_f(a, "expected")).await?,
@@ -1533,8 +1546,12 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         }
         "delete_storage_place" => {
             let id = need_i(a, "bauteilkiste_id")?;
-            let text = stock::delete_entry(db, &actor, id).await?;
-            json!({"deleted": id, "place": text})
+            let (text, warnung) = stock::delete_entry(db, &actor, id).await?;
+            let mut v = json!({"deleted": id, "place": text});
+            if let Some(w) = warnung {
+                v["warnung"] = json!(w);
+            }
+            v
         }
         "move_variant" => json!(parts::move_variant(db, &actor, need_i(a, "variant_id")?, need_i(a, "to_part_id")?).await?),
         "merge_parts" => json!({"moved": parts::merge_part(db, &actor, need_i(a, "from_part_id")?, need_i(a, "into_part_id")?).await?}),
@@ -1651,6 +1668,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                     menge: arg_f(a, "quantity"),
                     bauteilkiste_id: arg_i(a, "bauteilkiste_id"),
                     kiste_id: arg_i(a, "box_id"),
+                    split_reserve: arg_b(a, "split_reserve").unwrap_or(false),
+                    split: split_options(a),
                 },
             )
             .await?,
@@ -1935,6 +1954,65 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
     };
     Ok(v)
+}
+
+/// Stock booking with the reserve split and the reserve store's tools (see `domain::reserve`).
+async fn reserve_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    let actor = actor.clone();
+    Ok(match name {
+        "book_stock" => {
+            let b = stock::Booking {
+                bauteilkiste_id: arg_i(a, "bauteilkiste_id"),
+                variante_id: arg_i(a, "variant_id"),
+                kiste_id: arg_i(a, "box_id"),
+                delta: need_f(a, "quantity")?,
+                reason: Some(arg_s(a, "reason").unwrap_or_else(|| "KI-Buchung".into())),
+                projekt_id: arg_i(a, "project_id"),
+                anlegen: true,
+                ..Default::default()
+            };
+            if !arg_b(a, "split_reserve").unwrap_or(false) {
+                // the split's parameters do nothing without it: refused, never booked unasked
+                let stray: Vec<&str> = ["dry_run", "home_quantity", "reserve_bauteilkiste_id", "reserve_box_id", "reserve_compartment", "print_label"]
+                    .into_iter()
+                    .filter(|k| a.get(*k).is_some_and(|v| !v.is_null() && v != &J::Bool(false)))
+                    .collect();
+                if !stray.is_empty() {
+                    return Err(domain::invalid(format!("{} nur zusammen mit split_reserve=true – nichts gebucht", stray.join(", "))));
+                }
+                serde_json::to_value(stock::book(db, &actor, &b).await?)?
+            } else if arg_b(a, "dry_run").unwrap_or(false) {
+                serde_json::to_value(domain::reserve::plan(db, &actor, &b, &split_options(a)).await?)?
+            } else {
+                let r = domain::reserve::book_split(db, &actor, &b, &split_options(a)).await?;
+                let mut v = serde_json::to_value(&r)?;
+                if let (true, Some(rid)) = (arg_b(a, "print_label").unwrap_or(false), r.reserve_place_id) {
+                    // booked either way: a printing problem is reported, not raised
+                    v["etikett"] = match domain::reserve::print_label(db, rid, Some(r.reserve_qty), arg_i(a, "printer_id"), None, None).await {
+                        Ok(rep) => serde_json::to_value(rep)?,
+                        Err(e) => json!({"ok": false, "meldung": format!("{:#}", crate::db::user_error(e))}),
+                    };
+                }
+                v
+            }
+        }
+        "set_reserve_box" => {
+            let id = need_i(a, "box_id")?;
+            let on = arg_b(a, "reserve").ok_or_else(|| domain::invalid("Parameter reserve fehlt (true/false)"))?;
+            domain::reserve::set_box(db, &actor, id, on).await?;
+            json!({"ok": true, "box_id": id, "reservelager": on, "reserve_boxes": domain::reserve::reserve_boxes(db).await?})
+        }
+        "print_reserve_label" => {
+            let id = need_i(a, "bauteilkiste_id")?;
+            let (menge, printer, medium) = (arg_f(a, "quantity"), arg_i(a, "printer_id"), arg_i(a, "medium_id"));
+            if arg_b(a, "preview").unwrap_or(false) {
+                preview_json(domain::reserve::preview(db, id, menge, printer, medium).await?)
+            } else {
+                serde_json::to_value(domain::reserve::print_label(db, id, menge, printer, medium, arg_i(a, "copies")).await?)?
+            }
+        }
+        _ => return Err(domain::invalid(format!("Unbekanntes Werkzeug {name}"))),
+    })
 }
 
 /// The `ui_*` tools: commands to an open GUI tab (see `uihub`).
@@ -2451,6 +2529,36 @@ mod tests {
         let res = &r["result"];
         let text = res["content"][0]["text"].as_str().unwrap().to_string();
         (res["isError"].as_bool().unwrap(), serde_json::from_str(&text).unwrap_or(J::String(text)))
+    }
+
+    /// book_stock: the split's parameters without split_reserve are refused and
+    /// book nothing (dry_run used to book for real); with it dry_run books nothing.
+    #[tokio::test]
+    async fn book_stock_split_parameters_need_split_reserve() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let mut tx = db.begin("t").await.unwrap();
+        let part = crate::db::crud::insert(&mut tx, "bauteil", &crate::data! {"tree_typ_id" => 0, "bezeichnung" => "BC547"}).await.unwrap();
+        let var = crate::db::crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => part, "bezeichnung" => "TO-92"}).await.unwrap();
+        let kiste = crate::db::crud::insert(&mut tx, "kiste", &crate::data! {"bezeichnung" => "Sorter"}).await.unwrap();
+        tx.commit().await.unwrap();
+        let actor = Actor::new("t");
+        let place = stock::create_entry(&db, &actor, var, kiste, Some("1".into()), None, None).await.unwrap();
+        let menge = || async { crate::db::crud::get(&db, "bauteilkiste", place).await.unwrap().unwrap().float("menge").unwrap_or(0.0) };
+        for extra in [json!({"dry_run": true}), json!({"home_quantity": 3}), json!({"reserve_box_id": kiste}), json!({"print_label": true})] {
+            let mut args = json!({"bauteilkiste_id": place, "quantity": 5});
+            args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let (err, r) = call(&st, "book_stock", args).await;
+            assert!(err && r.to_string().contains("nur zusammen mit split_reserve"), "{r}");
+        }
+        assert_eq!(menge().await, 0.0);
+        let (err, r) = call(&st, "book_stock", json!({"bauteilkiste_id": place, "quantity": 5, "split_reserve": true, "dry_run": true})).await;
+        assert!(!err && r["home_qty"] == 5.0, "{r}");
+        assert_eq!(menge().await, 0.0);
+        let (err, r) = call(&st, "book_stock", json!({"bauteilkiste_id": place, "quantity": 5, "dry_run": false})).await;
+        assert!(!err, "{r}");
+        assert_eq!(menge().await, 5.0);
     }
 
     /// delete_project / restore_project: refused for the read-only AI, the project

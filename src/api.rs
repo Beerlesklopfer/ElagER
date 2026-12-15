@@ -410,7 +410,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // stock
         ["stock", ..] => Some(Bestand),
         ["orders", _, "receive"] => Some(Bestand),
-        ["boxes", id, "raster"] if num(id) => Some(Bestand),
+        ["boxes", id, "raster"] | ["boxes", id, "reserve"] if num(id) => Some(Bestand),
         // orders, supplier offers, prices
         ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
@@ -535,7 +535,12 @@ pub fn router(state: Shared) -> Router {
         .route("/stock/value", get(stock_value))
         .route("/stock/value.csv", get(stock_value_csv))
         .route("/stock/entries", post(create_stock_entry))
+        .route("/stock/split-plan", post(split_plan))
+        .route("/stock/book-split", post(book_split))
         .route("/stock/{id}", put(update_stock_entry).delete(delete_stock_entry))
+        .route("/stock/{id}/reserve", get(reserve_info))
+        .route("/stock/{id}/reserve-label", get(reserve_label))
+        .route("/stock/{id}/refill", post(reserve_refill))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -588,6 +593,7 @@ pub fn router(state: Shared) -> Router {
         .route("/boxes/kinds/offers/{id}", put(box_offer_update).delete(box_offer_delete))
         .route("/boxes/{id}/contents", get(box_contents))
         .route("/boxes/{id}/raster", put(box_raster))
+        .route("/boxes/{id}/reserve", put(box_reserve))
         .route("/packages", get(packages))
         .route("/packages/families", get(package_families))
         .route("/packages/families/rename", post(package_family_rename))
@@ -1030,6 +1036,64 @@ async fn book(State(st): State<Shared>, User(a): User, Json(b): Json<stock::Book
     Ok(Json(stock::book(&st.db, &a, &b).await?))
 }
 
+/// The split a booking in would get (home place up to its maximum, rest into the
+/// reserve store), without booking.
+async fn split_plan(State(st): State<Shared>, User(a): User, Json(b): Json<SplitReq>) -> R<domain::reserve::Plan> {
+    Ok(Json(domain::reserve::plan(&st.db, &a, &b.booking, &b.split).await?))
+}
+
+#[derive(Deserialize)]
+struct SplitReq {
+    #[serde(flatten)]
+    booking: stock::Booking,
+    #[serde(flatten)]
+    split: domain::reserve::SplitOptions,
+}
+
+/// Books in, split between home place and reserve store.
+async fn book_split(State(st): State<Shared>, User(a): User, Json(b): Json<SplitReq>) -> R<domain::reserve::SplitResult> {
+    Ok(Json(domain::reserve::book_split(&st.db, &a, &b.booking, &b.split).await?))
+}
+
+/// A reserve place with its home place and the suggested refill.
+async fn reserve_info(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::reserve::ReserveInfo> {
+    let i = domain::reserve::info(&st.db, id).await?.ok_or_else(|| domain::not_found(format!("Lagereintrag #{id} nicht gefunden")))?;
+    Ok(Json(i))
+}
+
+#[derive(Deserialize)]
+struct ReserveLabelQ {
+    menge: Option<f64>,
+}
+
+/// The reserve label of a place as the print dialog fills it in (art, title, rows, note, code).
+async fn reserve_label(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<ReserveLabelQ>) -> R<domain::render::Job> {
+    Ok(Json(domain::reserve::label_job(&st.db, id, q.menge).await?))
+}
+
+#[derive(Deserialize)]
+struct RefillReq {
+    #[serde(default)]
+    quantity: Option<f64>,
+}
+
+/// Moves pieces from a reserve place onto its home place (default: the suggestion).
+async fn reserve_refill(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<RefillReq>) -> R<J> {
+    let (x, y) = domain::reserve::refill(&st.db, &a, id, b.quantity).await?;
+    Ok(Json(json!({"from": x, "to": y})))
+}
+
+#[derive(Deserialize)]
+struct BoxReserveReq {
+    reservelager: bool,
+}
+
+/// Flags a box as reserve store (or no longer).
+async fn box_reserve(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BoxReserveReq>) -> R<J> {
+    domain::reserve::set_box(&st.db, &a, id, b.reservelager).await?;
+    Ok(ok())
+}
+
 #[derive(Deserialize)]
 struct CountReq {
     bauteilkiste_id: i64,
@@ -1128,8 +1192,8 @@ async fn create_stock_entry(State(st): State<Shared>, User(a): User, Json(b): Js
 }
 
 async fn delete_stock_entry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
-    let text = stock::delete_entry(&st.db, &a, id).await?;
-    Ok(Json(json!({"ok": true, "deleted": text})))
+    let (text, warnung) = stock::delete_entry(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true, "deleted": text, "warnung": warnung})))
 }
 
 async fn update_stock_entry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {

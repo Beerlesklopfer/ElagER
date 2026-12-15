@@ -16,13 +16,14 @@
   import { nameBaseline, namesToSave, baselineAfterSave, NAME_MAX } from '../lib/fachraster.js';
 
   /**
-   * kind: 'kiste' | 'inhalt' | 'fach' | 'projekt' | 'kanban'; owner: { tabelle, id };
+   * kind: 'kiste' | 'inhalt' | 'fach' | 'projekt' | 'kanban' | 'reserve'; owner: { tabelle, id };
    * defaults: the texts; for 'inhalt' cols, rows, cells; for 'fach' cells
    * [{ nr, text, n, stored }] (n: the drawer number, stored: its saved designation, if any),
    * selected (the drawer numbers to print, null = all), keep (the choice of
    * drawers is restored from and kept for this box) and hint (a note shown above the drawer
    * list when nothing is preselected);
-   * for 'kanban' title, rows [[label, value, short label]], note and code;
+   * for 'kanban' title, rows [[label, value, short label]], note and code; 'reserve' (the bag in
+   * the reserve store) likewise, its code is the QR code EL-R<reserve place>;
    * for 'kiste' and 'projekt' also code (QR code EL-K<box> / EL-P<project>).
    * onnames: called after compartment texts changed here were saved as the drawers'
    * designations (box compartment labels only)
@@ -131,7 +132,9 @@
     try { const n = await storeNames(); if (n) toast(t('print.names_saved', { n })); } catch (e) { error = e.message; }
   }
   // default: a Kanban card lies with its long side level, the others across
-  const alongText = $derived(orient ? orient === 'laengs' : (kind === 'kanban' || kind === 'kiste') && along > across);
+  // a Kanban card and a reserve label share their layout (title, rows, note, code)
+  const card = $derived(kind === 'kanban' || kind === 'reserve');
+  const alongText = $derived(orient ? orient === 'laengs' : (card || kind === 'kiste') && along > across);
 
   // a box label is 55 mm long: along a narrow tape; where that fits across (62 mm)
   // it lies across, 25 mm long. Follows the medium until a length is saved.
@@ -267,7 +270,9 @@
     start(false);
   }
 
-  const meant = (p) => String(p.verwendung ?? '').split(/[,; ]/).map((k) => k.trim().toLowerCase()).includes(kind);
+  const uses = (p, k) => String(p.verwendung ?? '').split(/[,; ]/).map((x) => x.trim().toLowerCase()).includes(k);
+  // reserve labels go to the Kanban printer while no printer is meant for them (as on the server)
+  const meant = (p) => uses(p, kind) || (kind === 'reserve' && !printers.some((q) => uses(q, 'reserve')) && uses(p, 'kanban'));
   // the printer is kept with the label only where it differs from the one
   // meant for its kind: moving a kind in the settings then moves its labels
   // several printers for this kind: the one with the chosen medium set up, else
@@ -306,12 +311,12 @@
       } else {
         // a box label saved with the former default 25 mm follows the medium too
         if (kind === 'kiste' && label?.hoehe === 25) label = { ...label, hoehe: null };
-        lengthMm = label?.hoehe ?? (kind === 'inhalt' ? 12 * (defaults.rows ?? 4) + (defaults.title ? 6 : 0) : kind === 'projekt' ? 30 : kind === 'kanban' ? 30 : kind === 'kiste' ? boxLength() : 25);
+        lengthMm = label?.hoehe ?? (kind === 'inhalt' ? 12 * (defaults.rows ?? 4) + (defaults.title ? 6 : 0) : kind === 'projekt' ? 30 : kind === 'kanban' ? 30 : kind === 'reserve' ? 40 : kind === 'kiste' ? boxLength() : 25);
         boxAuto = kind === 'kiste' && label?.hoehe == null;
         // on a sheet: the lid of the box's kind, else the remembered size, else the
         // server's defaults (the saved length belongs to the label printer)
         sheetW = defaults.lid?.[0] ?? num(mem.sheetW, 10, 1000) ?? (kind === 'inhalt' ? 100 : 62);
-        sheetH = defaults.lid?.[1] ?? (kind === 'inhalt' ? null : num(mem.sheetH, 10, 1000)) ?? (kind === 'inhalt' ? 12 * (defaults.rows ?? 4) + (defaults.title ? 6 : 0) : kind === 'projekt' || kind === 'kanban' ? 30 : 25);
+        sheetH = defaults.lid?.[1] ?? (kind === 'inhalt' ? null : num(mem.sheetH, 10, 1000)) ?? (kind === 'inhalt' ? 12 * (defaults.rows ?? 4) + (defaults.title ? 6 : 0) : kind === 'projekt' || kind === 'kanban' ? 30 : kind === 'reserve' ? 40 : 25);
         outline = label?.umriss != null ? !!label.umriss : (memOutline ?? kind !== 'projekt');
       }
       // the printer saved with the label, else the one last used for this kind (if it
@@ -516,7 +521,7 @@
   const fields = $derived(
     kind === 'projekt'
       ? [['name', t('print.name')], ['subtitle', t('print.subtitle')], ['version', t('print.version')]]
-      : kind === 'fach' ? [] : kind === 'kanban' ? [['title', t('kanban.part')]] : [['title', t('print.text')], ...(kind === 'kiste' ? [['subtitle', t('print.subtitle')]] : [])],
+      : kind === 'fach' ? [] : card ? [['title', t('kanban.part')]] : [['title', t('print.text')], ...(kind === 'kiste' ? [['subtitle', t('print.subtitle')]] : [])],
   );
   // the main text of project and box labels can be broken into lines by hand
   const multiline = (k) => (kind === 'projekt' && k === 'name') || (kind === 'kiste' && k === 'title');
@@ -569,12 +574,12 @@
           <label>{l}<input type="text" bind:value={v[k]} /></label>
         {/if}
       {/each}
-      {#if kind === 'kanban'}
+      {#if card}
         {#each v.rows ?? [] as r, i (i)}
           <label>{r[0]}<input type="text" bind:value={r[1]} /></label>
         {/each}
         <label>{t('kanban.note')}<textarea rows="4" bind:value={v.note}></textarea></label>
-        <p class="muted small">{t('kanban.code')}: <span class="mono">{v.code}</span></p>
+        <p class="muted small">{kind === 'reserve' ? t('print.qr_code') : t('kanban.code')}: <span class="mono">{v.code}</span></p>
       {/if}
       {#if kind === 'inhalt'}
         <p class="muted small">{t('print.cells', { n: v.cells?.length || (v.cols ?? 0) * (v.rows ?? 0) })}</p>
