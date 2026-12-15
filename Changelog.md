@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-15 – Version 0.4.0 (`chore/version-0.4.0`)
+
+- Version auf 0.4.0 erhöht (`Cargo.toml`, `crates/scanread`, `crates/scanread-wasm`, `frontend/package.json`, Handbuchseiten). Mit Verkauf (Rechnung R0/R1 mit ZUGFeRD) und Einstellungen → Betrieb ist das eine neue Nebenversion; die Pakete heißen `elager_0.4.0_*` und `elager-cli_0.4.0_*`. Kein Release, nur der Versionsstand.
+
 - **Einstellungen → Betrieb: Firmendaten, Bankkonten, Kontenrahmen, Prüfziffern** (`feat/betrieb-einstellungen`): Grundlage für die ersten Rechnungen.
   - **Firmendaten** (`elager_firma`, versioniert über „Gültig ab“): neuer Reiter „Betrieb“ mit allen Feldern, Kleinunternehmer-Haken (§ 19 UStG) mit Erklärung, Zahlungsziel, Stundensatz, Aufschlag, Einleitungssätze für Rechnung und Storno/Gutschrift (leer: Standardtext), Logo (PNG/JPG/SVG bis 2 MB, in `foto` wie andere Bilder, SVG ohne Skripte, ausgeliefert mit CSP/Sandbox). Eine Version, die eine ausgestellte Rechnung nennt, bleibt unverändert; Änderungen werden eine neue Version (etwa der Wechsel zur Regelbesteuerung). Hinweis, was für eine Rechnung noch fehlt (Name, Anschrift, Steuernummer oder USt-IdNr.).
   - **Bankkonten** (`elager_bankkonto`): mehrere eigene Konten (auf Rechnung, Reihenfolge, Standardkonto, aktiv, gültig ab/bis) und Bankverbindungen von Adressen (Adress-Dialog, nur mit Recht `einstellungen`). Das Upgrade übernimmt IBAN/BIC aus `elager_firma` und einmalig Bank/SWIFT/IBAN aus EleLas `adr` (bleibt unberührt). MCP zeigt Kunden-IBANs nur gekürzt und ändert sie nie.
