@@ -9,7 +9,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { session, saveSession } from '../lib/session.svelte.js';
   import { camera, askPermission, refreshDevices, toggleCamera, cameraStream, held, holdPictures, releasePictures, setEnhance, currentId, showCamera, roleOf, roleDevice, setRole, showRole } from '../lib/camera.svelte.js';
-  import { scan, readNow, setContinuous, run, refreshHits } from '../lib/scan.svelte.js';
+  import { scan, readNow, setContinuous, run, refreshHits, prepareScanner, stopScanner } from '../lib/scan.svelte.js';
   import { remote, askState, askAI, chat, loadChat, clearChat } from '../lib/remote.svelte.js';
   import { ask as confirmAsk } from '../lib/confirm.svelte.js';
   let question = $state('');
@@ -65,6 +65,8 @@
   // the last read stays while the window is closed: on opening it shows today's stock
   // (bookings in the storage view or part window meanwhile)
   $effect(() => { if (open) untrack(refreshHits); });
+  // the code reader (WebAssembly) is loaded only when the window opens and goes when it closes
+  $effect(() => { untrack(open ? prepareScanner : stopScanner); });
   // continuous code reading runs only while the window is open (the choice is kept)
   $effect(() => {
     const on = open && scan.on;
@@ -184,7 +186,7 @@
       <div class="scanbar">
         <label class="check"><input type="checkbox" checked={scan.on} onchange={(e) => setContinuous(e.currentTarget.checked)} /> {t('scan.continuous')}</label>
         <button type="button" class="btn small" disabled={scan.busy} onclick={() => readNow(true)} title={t('scan.now_key')}>{t('scan.now')}</button>
-        <span class="hint" role="status">{scan.error || (scan.busy ? t('scan.reading') : scan.on && scan.paused ? t('scan.paused') : scan.empty ? t('scan.empty') : t('scan.hint'))}</span>
+        <span class="hint" role="status">{scan.error || (scan.busy ? t(scan.full ? 'scan.reading_full' : 'scan.reading') : scan.on && scan.paused ? t('scan.paused') : scan.empty ? t('scan.empty') : t('scan.hint'))}</span>
       </div>
       <ScanPanel onleave={() => (open = false)} />
     {/if}

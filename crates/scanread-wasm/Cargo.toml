@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The code reader of crates/scanread for the browser: built for wasm32-unknown-unknown
+# with `cargo build --profile wasm` and wasm-bindgen (frontend/scripts/build-scanread.mjs).
+[package]
+name = "scanread-wasm"
+version = "0.3.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+scanread = { path = "../scanread" }
+# must match wasm-bindgen-cli exactly (frontend/scripts/build-scanread.mjs, CI, deploy.sh)
+wasm-bindgen = "=0.2.130"
+
+# rxing stamps every result with chrono::Utc::now(); without a JavaScript clock that
+# panics in wasm32-unknown-unknown (std's SystemTime is unsupported there)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }

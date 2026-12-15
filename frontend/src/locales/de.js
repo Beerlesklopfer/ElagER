@@ -561,6 +561,7 @@ export default {
   'scan.now': "Jetzt lesen",
   'scan.now_key': "Code im Bild jetzt lesen (Leertaste)",
   'scan.reading': "Liest …",
+  'scan.reading_full': "Liest in voller Kameraauflösung …",
   'scan.empty': "Kein Code im Bild – scharf stellen, den Code mittig und näher ins Bild bringen.",
   'scan.hint': "Liest Etiketten-Codes (QR, Data Matrix, Barcode) der groß gezeigten Kamera. Tasten: 1 Übersicht, 2 Mikroskop, Leertaste lesen.",
   'scan.no_camera': "Keine Kamera eingeschaltet",
