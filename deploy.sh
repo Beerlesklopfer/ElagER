@@ -160,7 +160,8 @@ install_desktop() {
 }
 
 # Server pieces below root $1 (Debian package only): system service, its system
-# user, nginx site (a conffile, not enabled) and the example elager.ini.
+# user, nginx site (a conffile, not enabled), the example elager.ini and the
+# charts of accounts (data/kontenrahmen, as /usr/share/elager/kontenrahmen).
 install_server() {
     local root=$1
     install -Dm644 packaging/linux/elager-server.service "$root/usr/lib/systemd/system/elager-server.service"
@@ -169,6 +170,11 @@ install_server() {
     install -Dm644 packaging/linux/elager-server.ini "$root/usr/share/doc/elager/examples/elager-server.ini"
     install -Dm644 packaging/linux/sudoers-elager "$root/usr/share/doc/elager/examples/sudoers-elager"
     install -Dm755 packaging/linux/elager-install-deb "$root/usr/sbin/elager-install-deb"
+    # charts of accounts (also built into the binary): for admins to read and adapt
+    local f
+    for f in data/kontenrahmen/*.csv; do
+        install -Dm644 "$f" "$root/usr/share/elager/kontenrahmen/$(basename "$f")"
+    done
 }
 
 # Write the gzipped man pages that exist below $1; prints their relative paths.
@@ -292,7 +298,7 @@ Depends: $depends
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR
-Description: Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa (Server)
+Description: Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (Server)
  ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
  PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
  KI-Schnittstelle (MCP). Dieses Paket ist der Server (systemd-Dienst

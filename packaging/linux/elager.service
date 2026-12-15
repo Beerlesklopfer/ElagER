@@ -16,7 +16,7 @@
 # get "bye" over IPC and wait for a new instance, they never start one again.
 
 [Unit]
-Description=ElageR electronics inventory (web interface and MCP)
+Description=ElageR workshop and sales management for electrical engineering (web interface and MCP)
 Documentation=man:elager(1)
 # KiCad and GerbView started from ElageR need the display of the desktop session
 After=graphical-session.target

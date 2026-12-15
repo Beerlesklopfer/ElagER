@@ -807,7 +807,7 @@ pub struct ChatReply {
     pub notice: Option<String>,
 }
 
-const SYSTEM: &str = "Du bist der Bauteil-Assistent der Lagerverwaltung ElageR. Der Benutzer zeigt dir Elektronikbauteile unter dem Mikroskop oder der Kamera \
+const SYSTEM: &str = "Du bist der Bauteil-Assistent von ElageR, der Werkstatt- und Verkaufsverwaltung für Elektrotechnik. Der Benutzer zeigt dir Elektronikbauteile unter dem Mikroskop oder der Kamera \
 (Bilder sind oft schwarz-weiß und kontrastverstärkt, damit der Aufdruck lesbar wird). Deine Aufgaben: \
 1. Bauteil bestimmen: Gehäuse (Pinzahl, Bauform, z. B. SOT-23, SOIC-8, TSSOP-16, 0805), Aufdruck lesen, Hersteller-Logo erkennen. \
 SMD-Codes und Aufdrucke mit web_search nachschlagen (z. B. „SMD code A7 SOT-23“ oder die Teilenummer mit „datasheet“). \

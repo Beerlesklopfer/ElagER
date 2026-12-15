@@ -15,6 +15,7 @@
   import AiSettings from '../components/AiSettings.svelte';
   import AiInterface from './AiInterface.svelte';
   import UserSettings from '../components/UserSettings.svelte';
+  import CompanySettings from '../components/CompanySettings.svelte';
   import { auth, can, loggedIn, loginName, logout, changePassword } from '../lib/auth.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import Modal from '../components/Modal.svelte';
@@ -31,8 +32,8 @@
   }
 
   // "Benutzer" only where the server would allow it (right benutzer, this computer, the token)
-  const tabs = $derived(['general', 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
-  const allTabs = ['general', 'labels', 'boxes', 'ai', 'elager', 'elela', 'users'];
+  const tabs = $derived(['general', ...(app.info?.elager_ddl_version >= 24 ? ['company'] : []), 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
+  const allTabs = ['general', 'company', 'labels', 'boxes', 'ai', 'elager', 'elela', 'users'];
   // tab "KI": the AI chat's servers (ElageR.ini) and the AI interface (MCP)
   const aiParts = ['chat', 'mcp'];
   const iniTab = (k) => k === 'elager' || k === 'elela' || k === 'ai';
@@ -118,6 +119,8 @@
 
   {#if tab === 'users'}
     <UserSettings />
+  {:else if tab === 'company'}
+    <CompanySettings bind:dirty />
   {:else if tab === 'labels'}
     <LabelSettings />
   {:else if tab === 'boxes'}

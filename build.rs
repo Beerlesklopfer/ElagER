@@ -84,7 +84,7 @@ fn windows_resources() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon("packaging/windows/elager.ico")
         .set("ProductName", "ElageR")
-        .set("FileDescription", "ElageR – Elektronik-Lagerverwaltung")
+        .set("FileDescription", "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik")
         .set("CompanyName", "ElageR contributors")
         .set("LegalCopyright", "© 2026 ElageR contributors, AGPL-3.0-only");
     if let Err(e) = res.compile() {

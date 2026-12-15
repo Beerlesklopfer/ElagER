@@ -1,0 +1,51 @@
+---
+title: "Einstellungen → Betrieb"
+linkTitle: "Betriebsdaten"
+weight: 35
+kurz: "Firmendaten für Rechnungen mit Gültig-ab-Versionen, Kleinunternehmerregelung, Logo, Bankkonten, Kontenrahmen SKR03/SKR04, Festschreibung und Prüfziffern."
+description: "Den eigenen Betrieb in ElageR pflegen: Firmendaten, Versionen, Kleinunternehmer (§ 19 UStG), Logo, Bankkonten, Kontenzuordnung, Festschreibung, Prüfung von IBAN und USt-IdNr."
+---
+
+Unter **Einstellungen → Betrieb** steht, was auf Rechnungen über den eigenen Betrieb erscheint. Der Reiter erscheint ab der ElageR-Erweiterung v24 (ElageR einmal mit beschreibbarer Datenbank starten oder `elager db install`). Lesen darf jeder, ändern nur, wer das Recht `einstellungen` hat.
+
+## Firmendaten und Versionen
+
+Name, Zusatz (etwa der Inhaber), Anschrift, Land (ISO-Code, z. B. `DE`), Telefon, E-Mail, Website, Steuernummer, USt-IdNr., Zahlungsziel, Stundensatz, Aufschlag auf den Einkaufspreis, Kontenrahmen und die Einleitungssätze der Rechnung sowie von Storno und Gutschrift (leer: der Standardtext „Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:“).
+
+Für eine Rechnung braucht ElageR Name, Anschrift und **Steuernummer oder USt-IdNr.**; fehlt etwas, nennt der Reiter es oben.
+
+Die Firmendaten sind nach **„Gültig ab“** versioniert. Eine Rechnung nimmt die Version, die an ihrem Datum gilt. Solange keine ausgestellte Rechnung eine Version nennt, lässt sie sich direkt ändern. Danach bleibt sie, wie sie war: Änderungen werden eine **neue Version** mit eigenem „Gültig ab“ (der Reiter schaltet dann selbst auf „Als neue Version speichern“). So bleibt jede ausgestellte Rechnung nachvollziehbar.
+
+## Kleinunternehmer (§ 19 UStG)
+
+Mit dem Haken **Kleinunternehmer** weisen Rechnungen keine Umsatzsteuer aus und tragen den Hinweis „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“ Wer zur Regelbesteuerung wechselt, speichert eine neue Version ohne den Haken, gültig ab dem Tag des Wechsels; ältere Rechnungen behalten die alte Version.
+
+## Logo
+
+PNG, JPG oder SVG bis 2 MB. Es gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElageR ab.
+
+## Bankkonten
+
+Eigene Konten stehen in einer Liste, unabhängig von den Versionen: Bezeichnung, Bank, Kontoinhaber, IBAN, BIC, Reihenfolge, optional gültig ab/bis. **Auf Rechnung** legt fest, welche Konten auf Rechnungen stehen; das **Standardkonto** kommt zuerst. Konten werden nicht gelöscht, sondern deaktiviert.
+
+Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`); wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. Je Inhaber gibt es höchstens ein Standardkonto. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
+
+## Kontenzuordnung (SKR03/SKR04)
+
+Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElageR einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
+
+Ein weiterer Kontenrahmen ist einfach eine neue Zeile mit neuem Namen, oder eine CSV-Datei über **CSV importieren** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt. Die Datei muss UTF-8 sein (sonst lehnt der Import ab); ein Feld darf nicht über mehrere Zeilen gehen.
+
+## Festschreibung
+
+Hier wird einmalig festgelegt, wie das Journal gebuchte Zeiträume festschreibt: **manuell** oder **automatisch nach einer Frist** in Tagen. Die Wahl ist endgültig – danach verweigert die Datenbank selbst jede Änderung, auch per SQL.
+
+## Prüfziffern von IBAN und USt-IdNr.
+
+ElageR prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen, KI-Schnittstelle):
+
+- **IBAN:** Länge des Landes (alle SEPA-Länder) und Prüfziffer (ISO 13616).
+- **BIC:** 8 oder 11 Zeichen mit Länderkennung.
+- **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL (bei FR mit Buchstabenschlüssel und tschechischen Personennummern nur das Format). Für die übrigen EU-Länder prüft ElageR nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Bei Adressen sind auch Nummern außerhalb der EU (etwa `CHE-123.456.789 MWST`) erlaubt, mit Hinweis; für den eigenen Betrieb nicht. Ein Online-Abgleich (VIES) findet nicht statt.
+
+Eine falsche Prüfziffer verhindert das Speichern („USt-IdNr. DE365346234: Prüfziffer falsch“). Schon gespeicherte Daten bleiben lesbar; welche Nummern nicht stimmen, zeigt `GET /api/validate/report` bzw. das MCP-Werkzeug `check_numbers` (Kunden-IBANs gekürzt).

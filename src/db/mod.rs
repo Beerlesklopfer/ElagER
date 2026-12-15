@@ -9,6 +9,7 @@
 //! EleLa (Zeos) sie anlegt.
 
 pub mod crud;
+pub mod decimal;
 pub mod ddl;
 pub mod ddl_sales;
 pub mod guard;

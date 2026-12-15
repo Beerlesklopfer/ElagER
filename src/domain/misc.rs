@@ -620,6 +620,10 @@ pub async fn generic_save_tx(tx: &mut crate::db::Tx, table: &str, id: Option<i64
     if let Some(col) = data.iter().find_map(|(k, v)| too_long(&tx.schema, table, k, v)) {
         return Err(invalid(format!("Feld {}: höchstens {} Zeichen", col.0, col.1)));
     }
+    if table == "adr" {
+        // check digits of VAT id, IBAN, BIC (format-only warnings: MCP reports them)
+        super::validate::check_address(data)?;
+    }
     check_unique_name(tx, table, required, id, data).await?;
     check_parent(tx, table, id, data).await?;
     if table == super::fachraster::KINDS {

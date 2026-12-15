@@ -1,5 +1,5 @@
 ---
-title: "ElageR – Elektronik-Lagerverwaltung für EleLa-Datenbanken"
+title: "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"
 ---
 
 ### Debian und Ubuntu (apt) {#debian-und-ubuntu-apt}

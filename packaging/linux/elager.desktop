@@ -4,11 +4,11 @@
 Type=Application
 Version=1.5
 Name=ElageR
-GenericName=Electronics inventory
-GenericName[de]=Elektronik-Lager
-GenericName[fr]=Stock électronique
-GenericName[es]=Inventario de electrónica
-GenericName[pt]=Inventário de eletrônica
+GenericName=Workshop and sales management for electrical engineering
+GenericName[de]=Werkstatt- und Verkaufsverwaltung für Elektrotechnik
+GenericName[fr]=Gestion d'atelier et de ventes pour l'électrotechnique
+GenericName[es]=Gestión de taller y ventas para electrotecnia
+GenericName[pt]=Gestão de oficina e vendas para eletrotecnia
 Comment=Start ElageR in the background and open it in the browser
 Comment[de]=ElageR im Hintergrund starten und im Browser öffnen
 Comment[fr]=Démarrer ElageR en arrière-plan et l'ouvrir dans le navigateur

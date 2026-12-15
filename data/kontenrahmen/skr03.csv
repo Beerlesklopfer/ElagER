@@ -1,0 +1,18 @@
+# DATEV-Kontenrahmen SKR03: Zuordnung Buchungsfall -> Konto. Vorschlag, mit der Steuerberatung bestätigen.
+# Konto Kleinunternehmer vom Nutzer festgelegt, Bestätigung durch Steuerberater steht aus.
+# Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
+Kontenrahmen;Buchungsfall;Konto;Bezeichnung
+SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
+SKR03;erloese_19;8400;Erlöse 19 % USt
+SKR03;erloese_7;8300;Erlöse 7 % USt
+SKR03;erloese_igl;8125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG
+SKR03;erloese_rc_inland;8337;Erlöse aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet
+SKR03;erloese_rc_eu;8336;Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet
+SKR03;erloese_ausfuhr;8120;Steuerfreie Umsätze § 4 Nr. 1a UStG (Ausfuhr Drittland)
+SKR03;forderungen;1400;Forderungen aus Lieferungen und Leistungen
+SKR03;bank;1200;Bank
+SKR03;kasse;1000;Kasse
+SKR03;skonto_19;8736;Gewährte Skonti 19 % USt
+SKR03;skonto_7;8731;Gewährte Skonti 7 % USt
+SKR03;skonto_kleinunternehmer;8730;Gewährte Skonti
+SKR03;nebenkosten_geldverkehr;4970;Nebenkosten des Geldverkehrs
