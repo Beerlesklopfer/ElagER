@@ -132,6 +132,7 @@ Daneben legt ElageR selbst an: `library.git` (Repository der Bibliothek), `firmw
 Dateien einer alten EleLa-Freigabe kopiert man so hinein und übergibt sie dem Dienst:
 
 ```sh
+sudo install -d -m 0750 -o elager -g elager /var/lib/elager   # vor dem ersten Dienststart
 sudo rsync -a /pfad/zur/freigabe/Bauteile/ /var/lib/elager/datasheets/
 sudo chown -R elager:elager /var/lib/elager
 ```
@@ -145,9 +146,10 @@ Vor dem ersten Start gegen eine echte EleLa-Datenbank:
 1. **Sicherung der Datenbank anlegen.** ElageR schreibt dieselben Tabellen wie EleLa.
 2. **Verbindung prüfen:**
    ```sh
+   sudo install -d -m 0750 -o elager -g elager /var/lib/elager
    sudo -u elager elager --config /etc/elager/elager.ini db info
    ```
-   zeigt Verbindung, EleLa-Version und den Stand der ElageR-Erweiterung.
+   zeigt Verbindung, EleLa-Version und den Stand der ElageR-Erweiterung. Die erste Zeile legt den Heimatordner des Dienstbenutzers an, den sonst erst der erste Start des Dienstes anlegt (`StateDirectory=`); ohne ihn scheitern die Befehle bei SQLite, weil ElageR dort seine Sperrdateien ablegt.
 3. **Erweiterung einrichten** (einmal, bei gestopptem Dienst):
    ```sh
    sudo systemctl stop elager-server.service

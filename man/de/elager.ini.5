@@ -149,6 +149,8 @@ die Abschnitte
 .B [KI]
 und
 .BI "[KI " Name ]
+sowie die Shop-Abschnitte
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " und " [LCSC]
 werden bei jeder Anfrage gelesen, und
 .B elager\-cli server reload
 übernimmt
@@ -370,7 +372,8 @@ Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (etwa ein
 lokaler Server); der Name nach
 .B KI
 ist der Name des Servers.
-Groß-/Kleinschreibung und mehrfache Leerzeichen im Namen zählen nicht.
+Einen zweiten Abschnitt, dessen Name sich nur in Groß-/Kleinschreibung oder
+mehrfachen Leerzeichen unterscheidet, lehnt die Einstellungsseite ab.
 Ein Abschnitt ohne
 .B Url
 wird übergangen.

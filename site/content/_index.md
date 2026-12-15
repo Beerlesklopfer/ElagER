@@ -130,6 +130,7 @@ Für einen zentralen Server enthält das Debian-Paket den System-Dienst `elager-
 Ist die Datenbankverbindung in `/etc/elager/elela.ini` eingetragen, einmal die ElageR-Erweiterung einrichten (bei gestopptem Dienst) – ohne sie gibt es keine Benutzer, Sperren, Sitzungen und keinen Papierkorb – und vor dem Freischalten den ersten Administrator anlegen:
 
 ```sh
+sudo install -d -m 0750 -o elager -g elager /var/lib/elager   # legt sonst erst der erste Dienststart an
 sudo -u elager elager --config /etc/elager/elager.ini db install
 sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin
 ```

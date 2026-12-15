@@ -143,7 +143,9 @@ the
 .B [KI]
 and
 .BI "[KI " name ]
-sections are read on every request, and
+sections and the shop sections
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " and " [LCSC]
+are read on every request, and
 .B elager\-cli server reload
 applies
 .B [Server] CliSitzung
@@ -358,7 +360,8 @@ One section per AI server with an OpenAI-compatible API (for example a local
 server); the section name after
 .B KI
 is the server's name.
-Names count as equal regardless of case and repeated blanks.
+The settings page refuses a second section whose name differs only in case
+or repeated blanks.
 A section without
 .B Url
 is ignored.

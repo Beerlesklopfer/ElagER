@@ -189,6 +189,7 @@ sudo install -m 0640 -o root -g elager /usr/share/doc/elager/examples/elager-ser
 sudo install -m 0640 -o root -g elager /dev/null /etc/elager/elela.ini
 sudoedit /etc/elager/elela.ini                 # Datenbankverbindung (wie EleLa.ini)
 sudoedit /etc/elager/elager.ini                # Token setzen
+sudo install -d -m 0750 -o elager -g elager /var/lib/elager   # Heimatordner des Dienstbenutzers (sonst erst beim ersten Dienststart)
 sudo -u elager elager --config /etc/elager/elager.ini db info     # Verbindung prüfen
 sudo -u elager elager --config /etc/elager/elager.ini db install  # ElageR-Erweiterung (einmal, Dienst gestoppt)
 sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin

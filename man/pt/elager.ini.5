@@ -144,6 +144,8 @@ exceções: as secções
 .B [KI]
 e
 .BI "[KI " nome ]
+e as secções das lojas
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " e " [LCSC]
 são lidas em cada pedido, e
 .B elager\-cli server reload
 aplica
@@ -361,7 +363,8 @@ Uma secção por servidor de IA com API compatível com OpenAI (por exemplo um
 servidor local); o nome a seguir a
 .B KI
 é o nome do servidor.
-Maiúsculas e espaços repetidos no nome não contam.
+A página de definições recusa uma segunda secção cujo nome só difere em
+maiúsculas ou espaços repetidos.
 Uma secção sem
 .B Url
 é ignorada.

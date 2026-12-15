@@ -147,6 +147,8 @@ exceptions près\~: les sections
 .B [KI]
 et
 .BI "[KI " nom ]
+ainsi que les sections des boutiques
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " et " [LCSC]
 sont lues à chaque requête, et
 .B elager\-cli server reload
 applique
@@ -365,7 +367,8 @@ Une section par serveur d'IA doté d'une API compatible OpenAI (par exemple un
 serveur local)\~; le nom après
 .B KI
 est le nom du serveur.
-La casse et les espaces répétés du nom ne comptent pas.
+La page des paramètres refuse une seconde section dont le nom ne diffère
+que par la casse ou des espaces répétés.
 Une section sans
 .B Url
 est ignorée.
