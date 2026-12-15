@@ -45,8 +45,8 @@
 //! * `elager_nummernkreis`: a range in use (`Letzte_Nr` > 0) never decreases,
 //!   keeps kind, year and ID and is not deleted; Rechnung and Gutschrift never
 //!   share a prefix in the same year.
-//! * MySQL/MariaDB: the tables use `utf8mb4_bin` and the triggers compare the
-//!   bytes, so a change of case, accents or trailing spaces counts as a change.
+//! * MySQL/MariaDB: the triggers compare the bytes (`CAST(… AS BINARY)`), so a
+//!   change of case, accents or trailing spaces counts as a change.
 //!   Needs MySQL ≥ 8.0.16 or MariaDB ≥ 10.2.3 (CHECK constraints, several
 //!   triggers per event).
 //! * SQLite: validity dates must be real dates (`CHECK (x = date(x))`).
@@ -317,9 +317,10 @@ fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String
         .map(|(n, t, extra)| format!("{n} {}{}{extra}", t.sql(b), if extra.is_empty() { "" } else { " " }))
         .collect();
     parts.extend(checks.iter().map(|c| c.to_string()));
-    // binary collation: Status values, numbers and snapshots compare exactly
-    // (case, accents); `differs` also compares the bytes (trailing spaces)
-    let cs = if b == Backend::MySql { " DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin" } else { "" };
+    // default collation on purpose: with utf8mb4_bin the driver reports the
+    // columns as binary and ElageR's row decoder reads them as BLOBs. `differs`
+    // compares the bytes instead (case, accents, trailing spaces).
+    let cs = if b == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
     format!("CREATE TABLE IF NOT EXISTS {name} ({}){cs}", parts.join(", "))
 }
 
