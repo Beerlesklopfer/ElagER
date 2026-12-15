@@ -1,0 +1,226 @@
+---
+title: "KiCad: Bibliothek, Projekte und Revisionen"
+linkTitle: "KiCad"
+weight: 40
+kurz: "Eigene Bibliotheken in Git, Abgleich durch elager-cli, „In KiCad öffnen“ mit Sperre, Revisionen als Git-Tags, Stückliste, 3D- und Gerber-Ansicht."
+description: "KiCad mit ElageR: eigene Bibliotheken als Git-Repository, ELAGER_LIB, Projekte als Git-Repositories, In KiCad öffnen mit Sperre, Revisionen, Stückliste, 3D-Ansicht."
+---
+
+Im Serverbetrieb ist ElageR das Zuhause der KiCad-Daten: der eigenen Bibliotheken und der Projektordner. Beides liegt auf dem Server unter Git. Gearbeitet wird aber immer mit einem **lokalen KiCad** auf dem Arbeitsplatz – nie direkt auf einer Netzfreigabe. Das Programm `elager-cli` holt die Dateien, startet KiCad und bringt die Änderungen danach zurück.
+
+Dieses Kapitel beschreibt den Serverbetrieb. Auf einem Einzelplatz (ElageR auf 127.0.0.1) startet „In KiCad öffnen“ KiCad direkt mit dem Projektordner; Sperren, Git-Weg und `elager-cli` entfallen.
+
+## Was wo liegt
+
+{{< bild src="img/handbuch/ablage.svg" alt="Ordner auf dem Server: projects mit einem Git-Repository je Projektordner, library.git mit der Arbeitskopie library, firmware mit einem Repository je Projekt, releases für Dateien an Freigaben; auf dem Arbeitsplatz Bibliotheks-Klon und Projektkopien von elager-cli." text="Ablage auf dem Server (Pfade wie in der Vorlage `elager-server.ini`) und auf einem Linux-Arbeitsplatz." >}}
+
+| Was | Server | Adresse | Arbeitsplatz |
+|---|---|---|---|
+| eigene Bibliotheken | `library.git` (Bare-Repository) und Arbeitskopie `library/` | `/git/library.git` | Klon, vom Daemon abgeglichen |
+| Projekt (Hardware) | Projektordner unter `ProjektRoot`, sein `.git` darin | `/git/projects/<ID>.git` | Kopie, solange KiCad läuft |
+| Firmware | `firmware/<ID>.git` (Bare-Repository) | `/git/projects/<ID>/firmware.git` | eigener Klon (siehe [Kapitel 5]({{< relref "firmware.md" >}})) |
+| Build-Ausgaben | `releases/hw/…`, `releases/fw/…` | über die Oberfläche | – |
+
+Die Ordner `firmware/` und `releases/` legt ElageR neben dem Bibliotheks-Repository an (ohne Bibliothek neben `ProjektRoot`). Sie dürfen sich nicht mit anderen freigegebenen Ordnern überschneiden und werden nie als Datei ausgeliefert. Passt ein Ordner nicht, steht der Grund im Log und die Funktion bleibt aus; der Rest von ElageR läuft.
+
+Ordner und Repositories müssen dem Dienstbenutzer gehören (`chown -R elager:elager`). ElageRs Git-Aufrufe lesen bewusst weder die System- noch die globale Git-Konfiguration, und Hooks laufen nie.
+
+## Die eigene Bibliothek
+
+In die Bibliothek gehören die **selbst angelegten** Symbole, Footprints und 3D-Modelle. Die KiCad-Standardbibliotheken gehören nicht hinein; sie kommen auf jedem Rechner aus dem KiCad-Paket (unter Debian `kicad-symbols`, `kicad-footprints`, `kicad-packages3d`).
+
+### Auf dem Server
+
+`[Dateien] Library=/var/lib/elager/library` (so in der Vorlage). Beim Start legt ElageR daneben das Bare-Repository `library.git` an (Zweig `main`) und macht den Ordner zu dessen Arbeitskopie. Liegen dort schon Dateien, werden sie der erste Commit. Versteckte Einträge sowie Einstellungs- und Datenbankdateien kommen nie ins Repository. ElageR löscht und überschreibt dabei nichts.
+
+- **Klonen und holen:** jede Anmeldung. **Hochladen:** Recht `projekte`.
+- Das Repository nimmt **nur Fast-Forward** an; Zweige und Tags lassen sich nicht löschen. Wer hinterherhinkt, holt zuerst.
+- Nach jedem angenommenen Push zieht ElageR die Arbeitskopie `library/` nach. So sehen kicad-cli (3D-Ansicht) und WebDAV immer den aktuellen Stand. **In der Arbeitskopie nichts von Hand ändern:** Stehen lokale Änderungen im Weg, bleibt sie stehen (Fehler im Log), bis der Ordner aufgeräumt ist.
+- Wer was hochgeladen hat, steht im Reflog (`git -C /var/lib/elager/library.git reflog main`) und im Log von ElageR.
+
+### `${ELAGER_LIB}` – ein Pfad für alle Rechner
+
+Bibliothekstabellen und 3D-Modellpfade schreibt man **relativ zur Bibliothek**, mit der KiCad-Pfadvariable `ELAGER_LIB`:
+
+```
+(lib (name "Eigene")(type "KiCad")(uri "${ELAGER_LIB}/symbols/Eigene.kicad_sym")(options "")(descr ""))
+${ELAGER_LIB}/3dmodels/Eigene.3dshapes/Relais.step
+```
+
+`ELAGER_LIB` zeigt auf jedem Rechner auf die eigene Kopie der Bibliothek:
+
+- **auf dem Server** auf die Arbeitskopie – für kicad-cli beim 3D-Export;
+- **auf dem Arbeitsplatz** auf den Klon, den `elager-cli` hält. Startet `elager-cli` KiCad, setzt es `ELAGER_LIB` selbst. Für ein KiCad, das anders gestartet wird, trägt `elager-cli library setup --apply` die Variable in KiCads Einstellungen ein.
+
+So bleibt ein Footprint mit eingebettetem 3D-Modellpfad auf allen Rechnern gültig, egal unter welchem Benutzer und Betriebssystem.
+
+### Abgleich durch elager-cli
+
+{{< bild src="img/handbuch/bibliothek-abgleich.svg" alt="Ablauf des Bibliotheksabgleichs: KiCad speichert, der Daemon bemerkt die Änderung, wartet 5 Sekunden, committet, holt und setzt um, lädt hoch; der Server nimmt nur Fast-Forward an und zieht die Arbeitskopie nach; andere Arbeitsplätze holen alle 180 Sekunden." text="Der Daemon gleicht die Bibliothek nach jedem Speichern ab. Zeiten sind die Standardwerte aus `elager-cli.ini`." >}}
+
+Der Daemon hält einen Klon, unter Linux in `~/.local/share/elager-cli/library`. Fehlt er, klont der Daemon ihn selbst, sobald eine Anmeldung besteht (von Hand: `elager-cli library clone`).
+
+1. **Speichern bemerken:** über Dateisystem-Ereignisse (unter Linux inotify) oder, wo das nicht geht, durch Nachsehen alle paar Sekunden. Auch mit Ereignissen schaut er alle 60 Sekunden zur Sicherheit nach.
+2. **Ruhezeit:** Ist nach der letzten Änderung 5 Sekunden lang nichts passiert, committet er: „Bibliothek: &lt;Dateien&gt; (&lt;benutzer&gt;@&lt;arbeitsplatz&gt;)“. Autor ist der ElageR-Benutzer.
+3. **Abgleichen:** Er holt den Stand des Servers, setzt die eigenen Commits darauf und lädt hoch.
+4. **Holen:** Alle 180 Sekunden holt er, was andere hochgeladen haben. Der Server meldet Änderungen nicht von selbst.
+
+**Solange KiCad die Bibliothek benutzt** – eine Sperrdatei `~*.lck` im Klon, ein Prozess mit Dateien darin offen oder überhaupt ein laufendes KiCad dieses Benutzers –, ändert der Daemon keine Datei im Klon. Eigene Änderungen werden lokal committet; Holen und Hochladen warten, bis KiCad zu ist. `elager-cli library status` sagt dann, worauf er wartet.
+
+Nie committet werden KiCad-Sperrdateien, Sicherungen (`*-backups`, `*.bak`, `*~`, `_autosave-*`), versteckte und Einstellungsdateien.
+
+### Konflikte
+
+Haben zwei Leute dieselbe Stelle geändert, bricht der Daemon das Umsetzen ab. Die Dateien bleiben genau so, wie sie gespeichert wurden, der lokale Commit bleibt, nichts wird überschrieben oder erzwungen hochgeladen. Der Abgleich hält an, eine Desktop-Benachrichtigung sagt Bescheid, und `elager-cli status` und `elager-cli library status` zeigen die Anleitung (Rückgabewert 1). Lösen:
+
+```sh
+cd ~/.local/share/elager-cli/library
+git rebase origin/main          # der Stand des Servers ist schon geholt, geht ohne Netz
+# Konflikte in den Dateien bereinigen, dann je Datei:
+git add <Datei>
+git rebase --continue
+elager-cli library sync         # lädt hoch und hebt den Stopp auf
+```
+
+### Vorhandene Bibliothek übernehmen
+
+```sh
+elager-cli library import ~/kicad/eigene
+```
+
+kopiert eine vorhandene Bibliothek in den Klon (ohne versteckte, Sperr-, Sicherungs- und Einstellungsdateien, ohne Symlinks) und lädt sie hoch. Gibt es eine Datei im Klon schon mit anderem Inhalt, kopiert der Befehl nichts und nennt sie. Danach die Pfade in den Bibliothekstabellen und Footprints auf `${ELAGER_LIB}/…` umstellen.
+
+### KiCad auf die Bibliothek einrichten
+
+```sh
+elager-cli library setup            # Probelauf: zeigt, was sich ändern würde
+elager-cli library setup --apply    # schreibt (alle KiCad-Programme vorher schließen)
+```
+
+`--apply` setzt `ELAGER_LIB` in KiCads `kicad_common.json` auf den Klon und trägt jede Bibliothek des Klons – `*.kicad_sym`-Dateien und `*.pretty`-Ordner – mit `${ELAGER_LIB}/<Pfad>` in die globalen Tabellen `sym-lib-table` und `fp-lib-table` ein. Der Spitzname ist der Dateiname ohne Endung.
+
+- Ein Eintrag mit gleichem Spitznamen und gleicher Adresse bleibt. Einen mit gleichem Spitznamen und anderer Adresse meldet der Befehl („!“) und überschreibt ihn nie.
+- Einträge mit `${ELAGER_LIB}/…`, deren Bibliothek es im Klon nicht mehr gibt, entfernt `--apply` („-“); `--keep-stale` lässt sie stehen. Wurde eine Bibliothek im Klon verschoben, ändert er nur die Adresse („~“). Einträge ohne `${ELAGER_LIB}` fasst er nie an.
+- Vor jeder Änderung legt er eine Sicherung `<Datei>.elager-backup-<Zeit>` daneben. Es wird ganz oder gar nicht geschrieben.
+- Solange ein KiCad-Programm läuft, verweigert `--apply` (KiCad schreibt diese Dateien beim Schließen neu).
+- Der Einstellungsordner ist der der installierten KiCad-Version (`kicad-cli version`, sonst der neueste Ordner, oder `--kicad-version 9.0`). KiCad muss dort einmal gestartet worden sein.
+
+Kommen später neue Bibliotheken in den Klon, weisen Daemon und Befehle auf `library setup` hin. Eingetragen wird nur auf Befehl.
+
+Von Hand geht es auch: KiCad → Einstellungen → Pfade konfigurieren → `ELAGER_LIB` = Ordner des Klons.
+
+## Projekte als Git-Repositories
+
+Jeder Projektordner, der **direkt unter `ProjektRoot`** liegt, ist im Serverbetrieb ein Git-Repository. Das Repository ist der Projektordner selbst (sein `.git`). Die Adresse folgt der Projekt-ID: `https://elager.example.org/git/projects/42.git`. Sie bleibt über Revisionen gleich und auch, wenn der Ordner umbenannt wird. Die Projektansicht zeigt sie, `GET /api/projects/<ID>` liefert sie als `git_url`.
+
+**Wie ein Projektordner auf den Server kommt:**
+
+- „Projektordner hochladen (ZIP)“ in der Projektansicht entpackt einen KiCad-Projektordner (bis 256 MiB) in einen neuen Ordner unter `ProjektRoot` und trägt ihn als Projektordner ein. Ein vorhandener Ordner wird nie überschrieben.
+- Oder der Ordner liegt schon dort, etwa aus der alten EleLa-Freigabe, und ist im Projekt eingetragen (`PathMap` übersetzt alte Pfade).
+
+**Das Repository entsteht** beim ersten Sperren eines Projekts mit dem Recht `projekte`, über „Repository anlegen“ in der Projektansicht oder beim ersten Push des Sperrinhabers: Zweig `main`, eine KiCad-`.gitignore`, alle Dateien als erster Commit. Lesen legt nie etwas an.
+
+**Was ein Push darf.** Hochladen braucht das Recht `projekte` **und die Sperre des Projekts**, gehalten vom selben Benutzer am selben Arbeitsplatz. Ohne Sperre antwortet der Server 409, bei fremder Sperre oder vom falschen Arbeitsplatz 423; git zeigt die deutsche Meldung als `remote: …`. Außerdem:
+
+- nur der ausgecheckte Zweig, nur per Fast-Forward; Tags, andere Zweige und Löschen lehnt der Server ab (die Tags setzt ElageR selbst bei Revisionen);
+- kein geänderter Pfad darf zu dem gehören, was ElageR nie herausgibt: versteckte Einträge wie `.env` oder `.ssh/`, Einstellungs- und Datenbankdateien (`*.ini`, `*.db` …), KiCad-Sperrdateien, `*-backups`, `*.bak`, `_autosave-*`;
+- ein eingefrorenes Projekt nimmt keinen Push an.
+
+**Ein Push ändert den Ordner nie von selbst.** git liefert ihn in ein Zwischen-Repository; ElageR prüft unter der Sperre des Ordners und übernimmt den Stand erst danach mit `git merge --ff-only`. Stünden lokale Änderungen im Weg, wird der Push abgelehnt (`! [remote rejected] main -> main (<Grund>)`), und der Ordner bleibt, wie er war. Danach sehen WebDAV, 3D- und Gerber-Ansicht den neuen Stand.
+
+Der Token gehört keinem Benutzer und lädt deshalb nie in ein Projekt hoch.
+
+## „In KiCad öffnen“
+
+Der Knopf „In KiCad öffnen“ in der Projektansicht erzeugt auf einem Server einen Link
+
+```
+elager://kicad?url=<WebDAV-Adresse der .kicad_pro>&project=<Projekt-ID>
+```
+
+Der Browser fragt beim ersten Mal, ob er `elager`-Links mit dem Link-Helfer öffnen darf. Danach übernimmt `elager-cli`:
+
+{{< bild src="img/handbuch/kicad-oeffnen.svg" alt="Sequenzdiagramm: Browser übergibt den Link an elager-cli; der Daemon sperrt beim Server, klont oder holt das Projekt, startet KiCad und erneuert die Sperre; nach dem Schließen committet er, lädt hoch, der Server prüft und übernimmt; dann gibt der Daemon die Sperre frei und löscht die Kopie." text="„In KiCad öffnen“ mit `elager-cli`. Der Link-Helfer endet nach Schritt 1, den Rest macht der Daemon – der Ablauf überlebt so das Schließen des Browsers." >}}
+
+1. **Link prüfen.** Jede Webseite kann einen `elager://`-Link bauen. Der Link-Helfer nimmt deshalb nur `elager://kicad` mit genau einem `url` (https, Pfad unter `/dav/`, Datei `.kicad_pro`, `.kicad_sch` oder `.kicad_pcb`) und höchstens einem `project` an. Der Server muss der der Anmeldung sein oder unter `[KiCad] Server` in der `elager-cli.ini` stehen. Das Sitzungsgeheimnis geht nur an den Server der Anmeldung.
+2. **Sperren.** Der Daemon nimmt die Sperre des Projekts für den Benutzer, den Arbeitsplatz und eine Client-Kennung. Hält jemand anderes sie, öffnet er nichts und meldet „Projekt „…“ ist gesperrt von &lt;Benutzer&gt; am Arbeitsplatz &lt;…&gt; seit &lt;…&gt;“ – mit dem Hinweis, wie es nur lesend geht.
+3. **Holen.** Klon in den dauerhaften Zwischenspeicher `~/.cache/elager-cli/projects/<Server>/<ID>` (nie `/tmp`: eine nicht hochgeladene Kopie muss einen Neustart überstehen). Eine liegengebliebene Kopie desselben Projekts nimmt er wieder und holt nur nach.
+4. **KiCad starten** mit der Projektdatei aus der Kopie und `ELAGER_LIB` auf dem Bibliotheks-Klon. KiCad läuft in einem eigenen Bereich: Ein Neustart des Daemons beendet es nicht.
+5. **Sperre erneuern,** alle 120 Sekunden, solange KiCad läuft. Geht das nicht (abgemeldet, Sperre gehört nicht mehr diesem Arbeitsplatz), kommt eine Benachrichtigung.
+6. **Nach KiCad** committet der Daemon die Änderungen („Projekt &lt;Name&gt;: &lt;Dateien&gt; (&lt;benutzer&gt;@&lt;arbeitsplatz&gt;)“), lädt hoch, gibt die Sperre frei und löscht die Kopie. Ohne Änderungen gibt er nur frei und löscht.
+
+**Wann ist KiCad zu Ende?** Das gestartete Programm kann sofort enden, etwa wenn ein laufendes KiCad das Projekt übernimmt. Deshalb gilt KiCad als offen, solange ein Prozess des Benutzers Dateien in der Kopie offen hat, oder solange eine KiCad-Sperrdatei in der Kopie liegt und ein KiCad-Prozess läuft. Eine Sperrdatei ohne passenden Prozess stammt von einem Absturz und hält nichts auf.
+
+**Nichts geht verloren.** Bleibt nach dem Hochladen etwas in der Kopie, das der Server nicht hat – nicht hochgeladene Commits oder Dateien, die git nicht mitgenommen hat (ignorierte, versteckte, `git stash`) –, löscht der Daemon die Kopie nicht. Er legt sie als `<ID>.rescued-<Zeit>` beiseite und nennt die Dateien. Nicht zählt, was KiCad selbst ohne Arbeit erzeugt: `*.kicad_prl`, `*-backups/`, `.history/`, Sperrdateien, `fp-info-cache`, Autosicherungen. Beiseitegelegte Kopien werden nie automatisch hochgeladen oder gelöscht; `elager-cli projects status` zeigt sie mit Anleitung.
+
+**Hochladen gescheitert** (Netz weg, Server lehnt ab, Sitzung abgelaufen): Kopie und Sperre bleiben, eine Benachrichtigung sagt Bescheid. Der Daemon versucht es alle 300 Sekunden, bei seinem nächsten Start und nach einer neuen Anmeldung erneut. Von Hand:
+
+```sh
+elager-cli projects status          # Zustand und Fehler der Kopien
+elager-cli projects push 42         # hochladen, freigeben, Kopie löschen
+elager-cli projects discard 42      # Sperre freigeben, Kopie samt Änderungen verwerfen (fragt nach)
+```
+
+Beide verweigern, solange KiCad das Projekt noch offen hat.
+
+### Nur lesen
+
+Ist ein Projekt gesperrt, zeigt die Projektansicht „Gesperrt von …“ mit Benutzer und Arbeitsplatz und daneben „Nur lesen öffnen“. Dann holt der Daemon das Projekt **ohne Sperre** in eine eigene Kopie `<ID>.ro`, nimmt den Dateien das Schreibrecht und startet KiCad. Nach KiCad wird die Kopie gelöscht – nie committet, nie hochgeladen. Sind darin neue Dateien entstanden (Plots, Gerber, „Speichern unter“), wird sie nach `<ID>.ro-<Zeit>` gelegt und nie automatisch gelöscht. Im Terminal geht dasselbe mit `elager-cli open-url --read-only '<Link>'`.
+
+Aus dem Browser öffnet ein Link ohne `readonly=1` nie stillschweigend nur lesend.
+
+### Sperren aufheben
+
+Eine Sperre läuft nicht ab. Aufheben können sie der Inhaber, ein Administrator (Recht `benutzer`), der Token und ein ElageR auf demselben Rechner:
+
+- in der Oberfläche mit „Sperre aufheben“ in der Projektansicht,
+- mit `elager-cli server unlock 42` (eine an einem anderen Arbeitsplatz genommene Sperre nur mit `--force`),
+- über MCP mit `release_project_lock`.
+
+Dabei löscht ElageR auch liegengebliebene KiCad-Sperrdateien `~*.lck` im Ordner. Solange ein Projekt gesperrt ist, lehnt der Server auch Schreiben über WebDAV, das ZIP-Hochladen, „Repository anlegen“, Revisionen und Änderungen am Projekt-Wiki durch andere ab (423).
+
+### Der ältere Weg über WebDAV
+
+Links ohne `project=` (älterer Server, Projektordner nicht direkt unter `ProjektRoot`) öffnet `elager-cli` wie früher über WebDAV: Es bindet `/dav/` des Servers mit gvfs ein und startet KiCad mit der Datei aus der Einbindung. Das geht nur unter Linux und braucht das gespeicherte Kennwort im Schlüsselbund. Die Sperre nimmt dann KiCad selbst über seine `~*.lck`-Dateien. Die WebDAV-Adresse eines Projektordners zeigt die Projektansicht unter „Projektordner“; einbinden lässt sie sich auch von Hand, unter Windows als Netzlaufwerk `\\elager.example.org@SSL\dav\projects\Netzteil`, unter macOS im Finder mit `https://elager.example.org/dav/projects/`. Schreiben braucht das Recht `projekte` und einen Ordner unter `DavSchreibbar`.
+
+## Revisionen
+
+Eine **Revision** hält einen freigegebenen Stand fest: als annotierter Git-Tag `v<Version>-<Revision>` im Projektordner (z. B. `v1.0-A`) und als Zeile in der EleLa-Tabelle `projektversion`.
+
+1. **Repository anlegen** (einmal, falls noch keines da ist).
+2. **Revision freigeben** in der Projektansicht (Reiter „Revisionen“, Recht `projekte`). Das verlangt einen sauberen Arbeitsbaum: Alles muss committet sein. ElageR setzt den Tag, legt die Zeile in `projektversion` an und **friert Projekt und Stückliste ein**. Scheitert der Datenbankschritt, entfernt ElageR den Tag wieder. Projekte ohne Projektordner werden ohne Tag eingefroren.
+3. **Neue Revision beginnen** macht ein eingefrorenes Projekt wieder bearbeitbar (in EleLa „Version ändern“). Der freigegebene Stand bleibt als Version erhalten; das Projekt behält seine ID.
+
+Status einer Revision wie in EleLa: nicht freigegeben, Freigabe aktiv, freigegeben, Prototyp, storniert, gesperrt.
+
+Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand oder eine freigegebene Revision: „In KiCad öffnen“, 3D-Ansicht, Gerber, Projektordner und Wiki zeigen dann den Stand des Tags (nur lesen). Die Dateien einer Revision gibt es als ZIP. Die Tags holt `elager-cli` beim Klonen mit.
+
+**Dateien an einer Revision.** Gerber-ZIP, Bohr- und Bestückungsdaten, Stücklisten-Export, Schaltplan-PDF gehören nicht ins Repository. Sie hängen an der Revision: in der Revisionsliste Spalte „Dateien“ → „Anhängen“, oder gleich im Dialog „Revision freigeben“. Je Datei bis 256 MiB, je Freigabe bis 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Eine eingefrorene Revision nimmt Dateien an – genau dafür ist es da: die Gerber genau dieser Revision. Ersetzen gibt es nicht; eine falsche Datei wird gelöscht und neu angehängt. Auf dem Server liegen sie unter `releases/hw/<Projekt-GUID>/<Revisions-GUID>/`.
+
+## Stückliste, Verfügbarkeit, Produktion
+
+{{< bild src="img/screens/projekt.png" alt="Projektansicht mit Stückliste, zugeordneten Varianten und Verfügbarkeit" text="Ein Projekt mit Stückliste und Verfügbarkeit (Demo-Datenbank)." >}}
+
+**Stückliste importieren.** ElageR liest die Stückliste direkt aus dem KiCad-Schaltplan (`.kicad_sch`, KiCad 6 bis 10), mit allen hierarchischen Unterplänen – ein CSV-Export aus KiCad ist nicht nötig, geht aber auch (CSV/TSV). Referenzen werden wie in KiCad über den Blattpfad aufgelöst; mehrteilige Bauteile (U1A/U1B) zählen einmal, Versorgungssymbole fallen weg. „Nicht bestücken“ und nicht annotierte Bauteile meldet der Import als Hinweis.
+
+**Zuordnen.** Der Import sucht passende Varianten im Lager: nach Herstellernummer, nach elektrischem Wert (33k = „R 33 KOhm“, 3p3, 10 uF) oder Teilenummer, dazu nach Gehäuse. Fehlt nur das Gehäuse im Lager, wird die Position dem Bauteil ohne Variante zugeordnet. Mehrdeutiges bleibt offen und lässt sich in der Stückliste zuweisen, auch für viele Positionen auf einmal. Gleiche Bauteile werden zusammengefasst.
+
+**Verfügbarkeit** für N Platinen: Bedarf gegen Bestand je Variante, einschließlich austauschbarer (verwandter) Varianten. Die **Summenstückliste** zeigt je Variante Menge pro Platine und gesamt, Bestand, Fehlmenge und das günstigste Lieferantenangebot mit Kosten; Export als CSV.
+
+**Produktion buchen** bucht alle Teile für N Platinen aus dem Lager – ganz oder gar nicht: Fehlt etwas, ändert sich nichts. **Fehlteile bestellen** legt Bestellpositionen für alles an, was für N Platinen fehlt.
+
+## 3D- und Gerber-Ansicht
+
+**3D-Ansicht** (Reiter im Projekt): ElageR exportiert die Platine mit `kicad-cli pcb export glb` auf dem Server und zeigt sie im Browser zum Drehen, Verschieben und Zoomen. Dafür braucht der Server **KiCad 9 oder neuer** (`kicad-cli` im `PATH` oder über `ELAGER_KICAD_CLI`) und die 3D-Modelle: die Standardmodelle aus dem KiCad-Paket (`kicad-packages3d`) und die eigenen über `${ELAGER_LIB}`, das ElageR auf die Arbeitskopie der Bibliothek setzt.
+
+- Der Export liegt im Zwischenspeicher, bis sich die Platine ändert. Fehlten Modelle, versucht ElageR es neu, sobald sich die Modellordner ändern. Bauteile ohne 3D-Modell stehen unter der Ansicht.
+- „Neu erzeugen“ exportiert am Zwischenspeicher vorbei (Recht `projekte`), etwa wenn auf dem Server ein Modell ersetzt wurde.
+- „Bild erzeugen“ rendert die aktuelle Ansicht im Browser als PNG (1600 Pixel breit). „Als Projektbild verwenden“ macht es zum Bild des Projekts; das bisherige bleibt unter „Bilder“.
+
+**Gerber-Ansicht** (Reiter „Gerber“): zeichnet die Fertigungsdateien des Projektordners im Browser, alle Lagen übereinander wie in GerbView, jede in eigener Farbe, dazu eine Ansicht von Ober- und Unterseite. Den Gerber-Ordner gibt es mit einem Klick als ZIP für den Leiterplattenfertiger.
+
+**Projektordner** (Reiter): Dateien durchblättern mit Filter PDF, KiCad, Gerber, Bilder, 3D-CAD, Dokumente; Ordner als ZIP herunterladen.
+
+## CAD-Daten an Varianten
+
+ElageR liest, was EleLa an KiCad-Daten speichert: das Schaltplansymbol an der Variante (`Library:Symbol`), die Footprints am Gehäuse (`F1`, `F2` … als `Bibliothek:Footprint`), die 3D-Modelle aus den Footprint-Dateien. Dazu lassen sich CAD-Dateien (STEP, GLB, STL, WRL …) direkt an eine Variante hängen. Die Bauteilansicht zeigt das alles unter „CAD“ im Variantenbaum, mit dem Hinweis, ob ein Symbol, Footprint oder Modell gefunden wurde oder fehlt.

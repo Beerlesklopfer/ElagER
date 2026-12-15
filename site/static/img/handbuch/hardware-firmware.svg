@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
+  <title id="t">Hardware-Revisionen und Firmware-Freigaben eines Projekts</title>
+  <desc id="d">Oben die Hardware-Revisionen im Projektordner mit den Tags v1.0-A, v1.0-B und v2.0-A, je eine Zeile in projektversion. Unten die Firmware-Freigaben im Firmware-Repository mit den Tags fw-1.0.0, fw-1.1.0 und fw-2.0.0. Linien zeigen, zu welchen Hardware-Revisionen eine Firmware passt: fw-1.0.0 zu v1.0-A, fw-1.1.0 zu v1.0-A und v1.0-B, fw-2.0.0 zu v2.0-A. An beiden Arten von Freigaben hängen Dateien wie Gerber-ZIP oder Firmware-Image, außerhalb der Repositories.</desc>
+  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="420" fill="#fcfff4"/>
+
+  <!-- hardware line -->
+  <text x="20" y="30" font-weight="bold" fill="#e00000" font-size="15">Hardware: Projektordner, /git/projects/42.git</text>
+  <text x="20" y="48" font-size="12" fill="#333">Tag v&lt;Version&gt;-&lt;Revision&gt; bei „Revision freigeben“, dazu eine Zeile in projektversion; Projekt und Stückliste eingefroren</text>
+  <line x1="40" y1="100" x2="880" y2="100" stroke="#000" stroke-width="2" marker-end="url(#p)"/>
+  <text x="884" y="92" text-anchor="end" font-size="12">main</text>
+  <g>
+    <rect x="130" y="80" width="110" height="40" fill="#fff" stroke="#e00000" stroke-width="2"/>
+    <text x="185" y="105" text-anchor="middle" font-weight="bold">v1.0-A</text>
+    <rect x="380" y="80" width="110" height="40" fill="#fff" stroke="#e00000" stroke-width="2"/>
+    <text x="435" y="105" text-anchor="middle" font-weight="bold">v1.0-B</text>
+    <rect x="660" y="80" width="110" height="40" fill="#fff" stroke="#e00000" stroke-width="2"/>
+    <text x="715" y="105" text-anchor="middle" font-weight="bold">v2.0-A</text>
+  </g>
+  <g font-size="12" fill="#333">
+    <text x="246" y="122">Gerber-ZIP, BOM</text>
+    <text x="496" y="122">Gerber-ZIP</text>
+    <text x="776" y="122">Gerber-ZIP, PDF</text>
+  </g>
+
+  <!-- links -->
+  <g stroke="#0000ff" stroke-width="1.5" fill="none">
+    <line x1="185" y1="268" x2="185" y2="124"/>
+    <line x1="420" y1="268" x2="195" y2="124"/>
+    <line x1="430" y1="268" x2="435" y2="124"/>
+    <line x1="715" y1="268" x2="715" y2="124"/>
+  </g>
+  <text x="470" y="200" fill="#0000ff" font-size="12">passt zu (Hardware-Revisionen der Freigabe,</text>
+  <text x="470" y="216" fill="#0000ff" font-size="12">Tabelle elager_firmware_release)</text>
+
+  <!-- firmware line -->
+  <line x1="40" y1="290" x2="880" y2="290" stroke="#000" stroke-width="2" marker-end="url(#p)"/>
+  <text x="884" y="282" text-anchor="end" font-size="12">main</text>
+  <g>
+    <rect x="130" y="270" width="110" height="40" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="185" y="295" text-anchor="middle" font-weight="bold">fw-1.0.0</text>
+    <rect x="370" y="270" width="110" height="40" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="425" y="295" text-anchor="middle" font-weight="bold">fw-1.1.0</text>
+    <rect x="660" y="270" width="110" height="40" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="715" y="295" text-anchor="middle" font-weight="bold">fw-2.0.0</text>
+  </g>
+  <g font-size="12" fill="#333">
+    <text x="130" y="330">firmware.bin</text>
+    <text x="370" y="330">firmware.bin, .elf</text>
+    <text x="660" y="330">firmware.bin</text>
+  </g>
+  <text x="20" y="372" font-weight="bold" fill="#e00000" font-size="15">Firmware: /git/projects/42/firmware.git</text>
+  <text x="20" y="392" font-size="12" fill="#333">Tag fw-&lt;x.y.z&gt; bei „Firmware freigeben“; keine Sperre, Zweige frei, main nur Fast-Forward</text>
+  <text x="20" y="408" font-size="12" fill="#333">Grau: Dateien an der Freigabe (releases/), nie im Repository</text>
+</svg>

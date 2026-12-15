@@ -1,0 +1,28 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Start page of the handbook: introduction and all chapters with their summary. */ -}}
+{{ define "main" }}
+{{- $kapitel := .RegularPages.ByWeight }}
+<main id="inhalt" class="handbuch">
+  {{ partial "handbuch-navi.html" . }}
+  <article class="hb-inhalt" aria-labelledby="seiten-titel">
+    <h1 id="seiten-titel">{{ .Title }}</h1>
+    <div class="text">
+      {{ .Content }}
+    </div>
+    <ol class="hb-kapitel">
+      {{- range $kapitel }}
+      <li>
+        <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+        {{- with .Params.kurz }}<br><span>{{ . }}</span>{{ end }}
+      </li>
+      {{- end }}
+    </ol>
+    {{- with index $kapitel 0 }}
+    <nav class="hb-blaettern" aria-label="Blättern">
+      <a class="hb-weiter" href="{{ .RelPermalink }}" rel="next"><span>Erstes Kapitel</span>{{ .LinkTitle }}</a>
+    </nav>
+    {{- end }}
+  </article>
+</main>
+{{ end }}

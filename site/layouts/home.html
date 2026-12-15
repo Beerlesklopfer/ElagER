@@ -20,6 +20,12 @@
       <strong>KI-Schnittstelle (MCP)</strong>, über die ein Sprachmodell Bauteile sucht, Bestand bucht
       und Etiketten druckt. Ein einzelnes Programm enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server.
     </p>
+    <p>
+      Auf einem zentralen Server hält ElageR außerdem die KiCad-Projekte, die eigenen KiCad-Bibliotheken und
+      die Firmware als Git-Repositories. Auf jedem Arbeitsplatz holt das kleine Programm <code>elager-cli</code>
+      ein Projekt per Klick im Browser, sperrt es, startet KiCad und lädt die Änderungen danach wieder hoch.
+      Wie das zusammenspielt, steht im <a href="{{ "handbuch/" | relURL }}">Handbuch</a>.
+    </p>
     <p class="kasten">
       <a class="gross" href="{{ site.Params.releases }}">Neueste Version herunterladen</a><br>
       Für Linux (.deb, .rpm, tar.gz) und Windows (Setup, .zip), freie Software unter AGPL-3.0.
@@ -33,6 +39,24 @@
       <li><strong>{{ .titel }}:</strong> {{ .text | markdownify }}</li>
       {{- end }}
     </ul>
+  </section>
+
+  <section id="handbuch" class="abschnitt" aria-labelledby="handbuch-titel">
+    <h2 id="handbuch-titel">Handbuch</h2>
+    <p>
+      Das <a href="{{ "handbuch/" | relURL }}">Handbuch</a> beschreibt ElageR ausführlich: für alle, die damit ihr
+      Lager führen und in KiCad entwickeln, und für alle, die den Server einrichten.
+    </p>
+    {{- with site.GetPage "/handbuch" }}
+    <ol class="hb-kapitel">
+      {{- range .RegularPages.ByWeight }}
+      <li>
+        <a href="{{ .RelPermalink }}">{{ .Title }}</a>
+        {{- with .Params.kurz }}<br><span>{{ . }}</span>{{ end }}
+      </li>
+      {{- end }}
+    </ol>
+    {{- end }}
   </section>
 
   <section id="galerie" class="abschnitt" aria-labelledby="galerie-titel">

@@ -62,11 +62,13 @@ Jedes Release auf GitHub enthält:
 - `elager-<version>-1.x86_64.rpm`
 - `elager-<version>-linux-x86_64.tar.gz` – Programm, README, LICENSE, Changelog, Handbuchseiten (`man/`), Starter und systemd-Dienste (`linux/`)
 - `elager-<version>-windows-x86_64-setup.exe` – Installationsprogramm für Windows, und dasselbe Programm als `.zip`
+- `elager-cli_<version>_amd64.deb`, `elager-cli-<version>-1.x86_64.rpm`, `elager-cli-<version>-linux-x86_64.tar.gz` – das Arbeitsplatz-Programm `elager-cli` für Linux
+- `elager-cli-<version>-windows-x86_64-setup.exe` und `elager-cli-<version>-macos-arm64.tar.gz`/`.zip` – `elager-cli` für Windows und macOS
 - `SHA256SUMS` – Prüfsummen aller Dateien
 
 Zwischen zwei Versionen kommen Builds vom Zweig `main` zum Release der aktuellen Version dazu: Paketversion `<version>+git<N>.<hash>` (N Commits nach dem Tag), in den Dateinamen `<version>.git<N>.<hash>`, Prüfsummen in `SHA256SUMS-main`. Sie gelten für apt und dnf als neuer als die Version selbst und älter als die nächste; die Paketquellen bieten deshalb immer den neuesten Stand an. `elager --version` nennt dieselbe Version.
 
-Das Debian- und das RPM-Paket bringen `/usr/bin/elager`, die Handbuchseiten, einen Starter im Menü und einen systemd-Benutzerdienst mit. Bei der ersten Installation wird der Dienst für alle Benutzer eingeschaltet; er startet mit der nächsten Anmeldung. Für einen Benutzer abschalten: `systemctl --user mask --now elager`.
+Das Paket `elager` ist der **Server**: `/usr/bin/elager`, System-Dienst `elager-server.service`, nginx-Site, Vorlagen und die Handbuchseiten `elager(1)` und `elager.ini(5)`. Das Paket `elager-cli` ist der **Arbeitsplatz**: `/usr/bin/elager-cli`, Benutzerdienst `elager-cli.service`, Link-Helfer für `elager://` und `elager-cli(1)`. Was wohin gehört, beschreibt das [Handbuch]({{< relref "handbuch/installation.md" >}}).
 
 ### Archiv (.tar.gz) {#archiv-tar-gz}
 

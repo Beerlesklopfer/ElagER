@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 470" width="920" height="470" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
+  <title id="t">Wo KiCad-Projekte, Bibliothek und Firmware liegen</title>
+  <desc id="d">Auf dem Server in /var/lib/elager: projects mit einem Ordner je Projekt, jeder ein Git-Repository mit den Revisions-Tags und dem Wiki; library als Arbeitskopie von library.git; firmware mit einem baren Repository je Projekt-ID und den fw-Tags; releases mit den Dateien an Hardware- und Firmware-Freigaben. Auf dem Arbeitsplatz: der Bibliotheks-Klon unter ~/.local/share/elager-cli/library und die Projektkopien unter ~/.cache/elager-cli/projects, solange KiCad läuft oder bis sie hochgeladen sind.</desc>
+  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0000ff"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="470" fill="#fcfff4"/>
+
+  <!-- server tree -->
+  <rect x="16" y="16" width="520" height="438" fill="#fff" stroke="#e00000" stroke-width="2"/>
+  <text x="30" y="42" font-weight="bold" fill="#e00000" font-size="16">Server: /var/lib/elager</text>
+  <g font-family="'Courier New', Courier, monospace" font-size="13">
+    <text x="30" y="76">projects/</text>
+    <text x="52" y="96">Netzteil/</text>
+    <text x="74" y="116">.git/</text>
+    <text x="74" y="136">Netzteil.kicad_pro, …_sch, …_pcb</text>
+    <text x="74" y="156">wiki/index.md, wiki/bilder/</text>
+    <text x="30" y="192">library.git</text>
+    <text x="30" y="212">library/</text>
+    <text x="52" y="232">symbols/Eigene.kicad_sym</text>
+    <text x="52" y="252">footprints/Eigene.pretty/</text>
+    <text x="52" y="272">3dmodels/Eigene.3dshapes/</text>
+    <text x="30" y="308">firmware/</text>
+    <text x="52" y="328">42.git</text>
+    <text x="30" y="364">releases/</text>
+    <text x="52" y="384">hw/&lt;Projekt-GUID&gt;/&lt;Revisions-GUID&gt;/</text>
+    <text x="52" y="404">fw/&lt;Projekt-GUID&gt;/&lt;Freigabe-GUID&gt;/</text>
+  </g>
+  <g fill="#333" font-size="12">
+    <text x="300" y="96">ProjektRoot, ein Repository je</text>
+    <text x="300" y="112">Projektordner; Tags v1.0-A …</text>
+    <text x="300" y="192">Bare-Repository (/git/library.git)</text>
+    <text x="300" y="212">Arbeitskopie für kicad-cli,</text>
+    <text x="300" y="228">auf dem Server ${ELAGER_LIB}</text>
+    <text x="300" y="328">Bare-Repository je Projekt-ID,</text>
+    <text x="300" y="344">Tags fw-1.2.0 …</text>
+    <text x="300" y="440">Gerber, Firmware-Images: nie in Git</text>
+  </g>
+
+  <!-- workstation -->
+  <rect x="580" y="16" width="324" height="300" fill="#fff" stroke="#000"/>
+  <text x="594" y="42" font-weight="bold" fill="#e00000" font-size="16">Arbeitsplatz (Linux)</text>
+  <g font-family="'Courier New', Courier, monospace" font-size="12">
+    <text x="594" y="76">~/.local/share/elager-cli/</text>
+    <text x="616" y="94">library/</text>
+    <text x="594" y="192">~/.cache/elager-cli/projects/</text>
+    <text x="616" y="210">&lt;Server&gt;/42</text>
+    <text x="616" y="228">&lt;Server&gt;/42.ro</text>
+    <text x="616" y="246">&lt;Server&gt;/42.rescued-&lt;Zeit&gt;</text>
+  </g>
+  <g fill="#333" font-size="12">
+    <text x="594" y="116">Klon der Bibliothek,</text>
+    <text x="594" y="132">in KiCad als ${ELAGER_LIB}</text>
+    <text x="594" y="268">Kopie, solange KiCad läuft oder bis</text>
+    <text x="594" y="284">sie hochgeladen ist; .ro = nur lesen,</text>
+    <text x="594" y="300">.rescued = beiseitegelegt, nie gelöscht</text>
+  </g>
+
+  <!-- arrows -->
+  <path d="M576,90 C558,90 558,188 540,188" fill="none" stroke="#0000ff" stroke-width="1.5" marker-start="url(#p)" marker-end="url(#p)"/>
+  <path d="M576,206 C558,206 558,92 540,92" fill="none" stroke="#0000ff" stroke-width="1.5" marker-start="url(#p)" marker-end="url(#p)"/>
+  <text x="580" y="350" fill="#0000ff" font-size="12">Pfeile: git über /git, angemeldet</text>
+  <text x="580" y="366" fill="#0000ff" font-size="12">mit der Sitzung von elager-cli</text>
+  <text x="580" y="402" font-size="12" fill="#333">Windows: %LOCALAPPDATA%\elager-cli\</text>
+  <text x="580" y="418" font-size="12" fill="#333">macOS: ~/Library/Application Support/</text>
+  <text x="580" y="434" font-size="12" fill="#333">und ~/Library/Caches/elager-cli/</text>
+</svg>

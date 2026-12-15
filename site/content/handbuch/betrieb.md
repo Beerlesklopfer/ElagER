@@ -1,0 +1,75 @@
+---
+title: "Löschen, Sichern, Aktualisieren"
+linkTitle: "Löschen, Sichern, Updates"
+weight: 90
+kurz: "Projekte in den Papierkorb legen und zurückholen, was zur Datensicherung gehört, Server und Arbeitsplätze aktualisieren."
+description: "Projekte löschen und wiederherstellen (Papierkorb), Datensicherung eines ElageR-Servers, Updates mit Versionsschutz."
+---
+
+## Projekte löschen und Papierkorb
+
+ElageR löscht Projekte nie endgültig. „Löschen“ legt ein Projekt in den Papierkorb, „Wiederherstellen“ holt es samt Dateien zurück. Der Papierkorb braucht die ElageR-Erweiterung ab Version 21.
+
+**Löschen:** Knopf „Löschen“ im Kopf der Projektansicht. Der Dialog zeigt die Projekt-ID; zur Bestätigung tippt man den Projektnamen ein (bei einem Projekt ohne Namen die ID). Hat das Projekt Revisionen oder Firmware-Freigaben, kommt eine zweite Bestätigung dazu.
+
+ElageR lehnt das Löschen ab, solange
+
+- der Projektordner gesperrt ist, also jemand das Projekt gerade in KiCad bearbeitet,
+- das Projekt Unterprojekte hat, die nicht im Papierkorb liegen.
+
+**Was passiert:**
+
+- In der Datenbank kommt eine Zeile in `elager_projekt_papierkorb` dazu (wer, wann). Die Projektzeile selbst bleibt unverändert, EleLa sieht das Projekt weiter.
+- In ElageR verschwindet das Projekt aus Liste, Baum, Suche, Übersicht und den Codes `EL-P…`. Detail, Stückliste, Revisionen, Firmware, Wiki und Git antworten „liegt im Papierkorb“.
+- Die Dateien werden verschoben, nicht vernichtet: Projektordner mit `.git`, Firmware-Repository und Dateien an Freigaben kommen nach `.elager-trash/<ID>-<GUID>` in derselben Ablage. Punkt-Ordner gibt ElageR nie heraus, auch nicht über WebDAV oder Git.
+- Ein Ordner bleibt liegen, wenn ihn womöglich noch etwas anderes benutzt (ein anderes Projekt, ein Bauteil, eine Variante oder Adresse, deren Handbuch-Pfad dorthin zeigt). Das steht dann als Notiz beim Papierkorb-Eintrag.
+
+**Wiederherstellen:** Knopf „Papierkorb“ über der Projektliste. Er zeigt die gelöschten Projekte mit Zeitpunkt, Benutzer und „Wiederherstellen“. Die Dateien kommen unter denselben Namen zurück; Repository-Adressen und Freigabe-Dateien gelten danach wie vorher. Ein Unterprojekt lässt sich erst nach seinem übergeordneten Projekt zurückholen. Liegt inzwischen ein gleichnamiger Ordner an der alten Stelle, lehnt ElageR ab und verschiebt nichts.
+
+Ordner in `.elager-trash` ohne Papierkorb-Eintrag (etwa nach einem Absturz) zeigt der Papierkorb gesondert an. Zurückschieben muss man sie von Hand.
+
+Die KI löscht mit `delete_project` und holt mit `restore_project` zurück; sie fragt vorher und nennt das Projekt (siehe [KI-Schnittstelle]({{< relref "ki-mcp.md" >}})).
+
+## Datensicherung
+
+ElageR hat keine eigene Sicherungsfunktion. Gesichert werden muss:
+
+| Was | Wo (Server-Paket) | Inhalt |
+|---|---|---|
+| Datenbank | je nach Dialekt: SQLite-Datei, PostgreSQL- oder MySQL-Datenbank | Lager, Projekte, Bestellungen, Datenblätter und Bilder (als BLOB), ElageR-Tabellen mit Benutzern, Wissen, Freigaben |
+| Konfiguration | `/etc/elager` | `elager.ini`, `elela.ini`, Signaturschlüssel für Updates |
+| Ablage | `/var/lib/elager` | Projektordner mit ihren `.git`, Bibliothek (`library.git` und Arbeitskopie), Firmware-Repositories, Dateien an Freigaben, `.elager-trash` |
+| nginx | Site-Datei, Zertifikat | |
+
+Datenbank und Ablage gehören zusammen: Revisionen, Firmware-Freigaben und der Papierkorb verweisen von der Datenbank auf Git-Tags und Ordner. Sichern und zurückspielen sollte man sie deshalb zum selben Zeitpunkt. Wir empfehlen, den Dienst dafür kurz anzuhalten (`sudo systemctl stop elager-server.service`, genau so erlauben es auch die mitgelieferten sudo-Regeln); ein gestoppter Server bleibt gestoppt, bis man ihn wieder startet.
+
+Nicht anfassen:
+
+- die Arbeitskopie der Bibliothek auf dem Server. ElageR hält sie selbst als Checkout von `library.git`; Änderungen gehören über `elager-cli` in den Klon am Arbeitsplatz.
+- die Hilfstabelle `elager_temp` mit Upgrade-Markern, solange ein ElageR läuft.
+
+Auf den Arbeitsplätzen liegt nichts, was nur dort existiert, solange alle Projektkopien hochgeladen sind. `elager-cli projects status` zeigt, ob noch etwas offen ist.
+
+## Updates
+
+### Server
+
+Der übliche Weg sind die Paketquellen: ElageR kommt mit den normalen Updates (`apt upgrade`, `dnf upgrade`). Das Paket startet den Dienst `elager-server` danach neu, wenn er lief.
+
+Die nginx-Site ist eine Konfigurationsdatei des Pakets. Hat man sie geändert (Hostname, Zertifikat), behält ein Update die eigene Fassung und legt die neue daneben (`elager.conf.dpkg-dist` bzw. `elager.conf.rpmnew`). Neue Blöcke daraus übernimmt man von Hand.
+
+**Nur `.deb`, nur selbst gebaut:** `elager-install-deb` ist für Admins gedacht, die das Server-Paket `elager` selbst bauen und signieren. Es installiert nur ein Paket namens `elager` mit gültiger Signatur `<datei>.deb.asc` eines Schlüssels aus `/etc/elager/deb-signing.gpg`. Die Pakete der GitHub-Releases haben keine `.asc`-Datei; es gibt das Werkzeug nicht im RPM, und für `elager-cli` gilt es nicht. Über die mitgelieferten sudo-Regeln darf es die Gruppe `elager-admin` aufrufen:
+
+```sh
+sudo elager-install-deb elager_<version>_amd64.deb
+```
+
+Beim Start bringt ElageR die eigene Erweiterung in der Datenbank selbst auf den neuen Stand, wenn sie installiert ist. Startet gleichzeitig ein zweites ElageR derselben Datenbank, wartet es, bis das Upgrade fertig ist (höchstens `ELAGER_UPGRADE_WAIT` Sekunden, Standard 120).
+
+**Versionsschutz:** Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht (Rückgabewert 65). Die Meldung nennt beide Schema-Versionen und bittet, ElageR zu aktualisieren. `elager db info` funktioniert weiter. Ein älteres ElageR auf einem anderen Rechner, das schon läuft, merkt ein späteres Upgrade nicht – deshalb nur ein ElageR je Datenbank betreiben.
+
+Die Struktur der EleLa-Tabellen ändert ein Update nicht: Die Erweiterung besteht aus eigenen `elager_*`-Tabellen und Triggern.
+
+### Arbeitsplätze
+
+`elager-cli` aktualisiert man wie installiert: unter Linux mit dem Paket-Repository, unter Windows mit dem neuen Installationsprogramm, unter macOS durch Austauschen des Programms (siehe [Installation]({{< relref "installation.md#arbeitsplätze-elager-cli" >}})). Vorher sollten alle Projekte in KiCad geschlossen und hochgeladen sein.

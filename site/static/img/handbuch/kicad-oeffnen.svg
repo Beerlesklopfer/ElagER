@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 770" width="920" height="770" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
+  <title id="t">Ablauf von „In KiCad öffnen“ mit elager-cli</title>
+  <desc id="d">Sequenzdiagramm. Der Browser übergibt einen elager-Link an elager-cli. Der Daemon nimmt beim Server die Sperre des Projekts mit Arbeitsplatz und Client-Kennung, klont oder holt das Projekt-Repository in eine dauerhafte Kopie und startet KiCad mit ELAGER_LIB. Solange KiCad läuft, erneuert er die Sperre alle 120 Sekunden. Nach dem Ende von KiCad committet er, lädt per git push hoch, der Server prüft Sperre, Arbeitsplatz, Fast-Forward und gesperrte Pfade und übernimmt den Stand in den Projektordner. Dann gibt der Daemon die Sperre frei und löscht die Kopie. Scheitert das Hochladen, bleiben Kopie und Sperre, und der Daemon versucht es später erneut.</desc>
+  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-License-Identifier: AGPL-3.0-only -->
+  <defs>
+    <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+    <marker id="pb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0000ff"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="920" height="770" fill="#fcfff4"/>
+
+  <!-- heads -->
+  <g font-weight="bold" text-anchor="middle" font-size="14">
+    <rect x="20" y="16" width="140" height="44" fill="#fff" stroke="#000"/>
+    <text x="90" y="43">Browser</text>
+    <rect x="250" y="16" width="160" height="44" fill="#fff" stroke="#000"/>
+    <text x="330" y="36">elager-cli</text>
+    <text x="330" y="53" font-weight="normal" font-size="12">Link-Helfer + Daemon</text>
+    <rect x="520" y="16" width="160" height="44" fill="#fff" stroke="#e00000" stroke-width="2"/>
+    <text x="600" y="36">Server elager</text>
+    <text x="600" y="53" font-weight="normal" font-size="12">/api, /git</text>
+    <rect x="760" y="16" width="140" height="44" fill="#fff" stroke="#000"/>
+    <text x="830" y="43">KiCad</text>
+  </g>
+  <g stroke="#999" stroke-dasharray="5 4">
+    <line x1="90" y1="60" x2="90" y2="706"/>
+    <line x1="330" y1="60" x2="330" y2="706"/>
+    <line x1="600" y1="60" x2="600" y2="706"/>
+    <line x1="830" y1="60" x2="830" y2="706"/>
+  </g>
+
+  <!-- 1 link -->
+  <text x="20" y="90" font-weight="bold" fill="#e00000">1</text>
+  <line x1="90" y1="104" x2="326" y2="104" stroke="#0000ff" stroke-width="2" marker-end="url(#pb)"/>
+  <text x="100" y="98" fill="#0000ff">elager://kicad?url=…&amp;project=42</text>
+  <text x="340" y="108" font-size="12">Link streng prüfen, an den Daemon geben</text>
+
+  <!-- 2 lock -->
+  <text x="20" y="140" font-weight="bold" fill="#e00000">2</text>
+  <line x1="330" y1="150" x2="596" y2="150" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="340" y="144">POST /api/folder-lock?project=42</text>
+  <text x="610" y="146" font-size="12">Sperre für Benutzer,</text>
+  <text x="610" y="162" font-size="12">Arbeitsplatz, Client-Kennung</text>
+  <line x1="600" y1="180" x2="334" y2="180" stroke="#000" stroke-width="1.5" stroke-dasharray="6 3" marker-end="url(#p)"/>
+  <text x="340" y="196" font-size="12">gesperrt (oder 423: „gesperrt von … am Arbeitsplatz …“)</text>
+
+  <!-- 3 clone -->
+  <text x="20" y="226" font-weight="bold" fill="#e00000">3</text>
+  <line x1="330" y1="236" x2="596" y2="236" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="340" y="230">git clone / fetch /git/projects/42.git</text>
+  <rect x="250" y="248" width="160" height="40" fill="#fff" stroke="#c9d3b8"/>
+  <text x="258" y="264" font-size="12">Kopie in ~/.cache/elager-cli/</text>
+  <text x="258" y="280" font-size="12">projects/&lt;Server&gt;/42</text>
+
+  <!-- 4 start kicad -->
+  <text x="20" y="316" font-weight="bold" fill="#e00000">4</text>
+  <line x1="330" y1="320" x2="826" y2="320" stroke="#0000ff" stroke-width="2" marker-end="url(#pb)"/>
+  <text x="340" y="314" fill="#0000ff">KiCad starten (.kicad_pro der Kopie, ELAGER_LIB = Bibliotheks-Klon)</text>
+
+  <!-- 5 loop -->
+  <rect x="300" y="340" width="560" height="96" fill="none" stroke="#000"/>
+  <rect x="300" y="340" width="190" height="20" fill="#fff" stroke="#000"/>
+  <text x="308" y="355" font-size="12" font-weight="bold">solange KiCad läuft</text>
+  <text x="20" y="384" font-weight="bold" fill="#e00000">5</text>
+  <line x1="330" y1="390" x2="596" y2="390" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="340" y="384">PUT /api/folder-lock (alle 120 s)</text>
+  <rect x="790" y="370" width="80" height="50" fill="#fff" stroke="#c9d3b8"/>
+  <text x="830" y="392" text-anchor="middle" font-size="12">bearbeiten,</text>
+  <text x="830" y="408" text-anchor="middle" font-size="12">speichern</text>
+  <text x="340" y="424" font-size="12" fill="#333">Ende erkennen: offene Dateien, ~*.lck und KiCad-Prozesse</text>
+
+  <!-- 6 kicad closed -->
+  <text x="20" y="466" font-weight="bold" fill="#e00000">6</text>
+  <line x1="830" y1="470" x2="334" y2="470" stroke="#0000ff" stroke-width="2" stroke-dasharray="6 3" marker-end="url(#pb)"/>
+  <text x="620" y="464" fill="#0000ff">KiCad geschlossen</text>
+
+  <!-- 7 commit -->
+  <text x="20" y="500" font-weight="bold" fill="#e00000">7</text>
+  <rect x="250" y="484" width="300" height="40" fill="#fff" stroke="#c9d3b8"/>
+  <text x="258" y="500" font-size="12">git commit „Projekt &lt;Name&gt;: &lt;Dateien&gt;</text>
+  <text x="258" y="516" font-size="12">(benutzer@arbeitsplatz)“</text>
+
+  <!-- 8 push -->
+  <text x="20" y="552" font-weight="bold" fill="#e00000">8</text>
+  <line x1="330" y1="556" x2="596" y2="556" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="340" y="550">git push</text>
+  <rect x="610" y="536" width="290" height="76" fill="#fff" stroke="#e00000"/>
+  <text x="618" y="554" font-size="12">prüft: Sperre dieses Benutzers und</text>
+  <text x="618" y="570" font-size="12">Arbeitsplatzes, nur Fast-Forward, keine</text>
+  <text x="618" y="586" font-size="12">gesperrten Pfade; dann in den</text>
+  <text x="618" y="602" font-size="12">Projektordner übernehmen</text>
+
+  <!-- 9 unlock -->
+  <text x="20" y="640" font-weight="bold" fill="#e00000">9</text>
+  <line x1="330" y1="644" x2="596" y2="644" stroke="#000" stroke-width="1.5" marker-end="url(#p)"/>
+  <text x="340" y="638">DELETE /api/folder-lock (Client-Kennung)</text>
+
+  <!-- 10 cleanup -->
+  <text x="20" y="676" font-weight="bold" fill="#e00000">10</text>
+  <rect x="250" y="662" width="300" height="40" fill="#fff" stroke="#c9d3b8"/>
+  <text x="258" y="678" font-size="12">Kopie löschen; bleibt etwas, das der Server</text>
+  <text x="258" y="694" font-size="12">nicht hat: Kopie beiseitelegen (.rescued-…)</text>
+
+  <rect x="16" y="712" width="888" height="40" fill="#fff" stroke="#c9d3b8"/>
+  <text x="24" y="728" font-size="12">Scheitert Schritt 8 (Netz weg, Server lehnt ab, Sitzung abgelaufen): Kopie und Sperre bleiben. Der Daemon versucht es alle 300 s erneut,</text>
+  <text x="24" y="744" font-size="12">außerdem nach seinem Neustart und nach einer neuen Anmeldung. Von Hand: elager-cli projects status / push / discard.</text>
+</svg>

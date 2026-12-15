@@ -1,0 +1,42 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* One chapter of the handbook: chapter list, table of contents, text, previous/next. */ -}}
+{{ define "main" }}
+{{- $hb := site.GetPage "/handbuch" }}
+{{- $kapitel := $hb.RegularPages.ByWeight }}
+{{- $nr := 0 }}
+{{- range $i, $p := $kapitel }}{{ if eq $p.RelPermalink $.RelPermalink }}{{ $nr = add $i 1 }}{{ end }}{{ end }}
+<main id="inhalt" class="handbuch">
+  {{ partial "handbuch-navi.html" . }}
+  <article class="hb-inhalt" aria-labelledby="seiten-titel">
+    <p class="hb-pfad"><a href="{{ $hb.RelPermalink }}">Handbuch</a> › Kapitel {{ $nr }} von {{ len $kapitel }}</p>
+    <h1 id="seiten-titel">{{ .Title }}</h1>
+    {{- with .Params.kurz }}
+    <p class="hb-kurz">{{ . }}</p>
+    {{- end }}
+    {{- if gt (len .Fragments.Headings) 0 }}
+    <details class="hb-toc" open>
+      <summary>Auf dieser Seite</summary>
+      {{ .TableOfContents }}
+    </details>
+    {{- end }}
+    <div class="text">
+      {{ .Content }}
+    </div>
+    <nav class="hb-blaettern" aria-label="Blättern">
+      {{- if gt $nr 1 }}
+      {{- with index $kapitel (sub $nr 2) }}
+      <a class="hb-zurueck" href="{{ .RelPermalink }}" rel="prev"><span>Vorheriges Kapitel</span>{{ .LinkTitle }}</a>
+      {{- end }}
+      {{- else }}
+      <a class="hb-zurueck" href="{{ $hb.RelPermalink }}" rel="prev"><span>Zurück</span>Inhalt des Handbuchs</a>
+      {{- end }}
+      {{- if lt $nr (len $kapitel) }}
+      {{- with index $kapitel $nr }}
+      <a class="hb-weiter" href="{{ .RelPermalink }}" rel="next"><span>Nächstes Kapitel</span>{{ .LinkTitle }}</a>
+      {{- end }}
+      {{- end }}
+    </nav>
+  </article>
+</main>
+{{ end }}
