@@ -2,7 +2,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Manual page for elager(1), man(7) format.
-.TH ELAGER 1 2026-12-03 "ElageR 0.1.0" "User Commands"
+.TH ELAGER 1 2026-12-15 "ElageR 0.3.0" "User Commands"
 .nh
 .SH NAME
 elager \- electronics inventory server compatible with EleLa, with web GUI, REST API and MCP interface
@@ -253,10 +253,14 @@ The last active user who may manage users cannot be locked out.
 Let a locked user in again.
 .IP
 The user commands go through the running ElageR instance of the database (IPC, same OS user: for the system service run them as its user, e.g.
-.BR "sudo \-u elager elager user list \-\-config /var/lib/elager/ElageR.ini" );
+.BR "sudo \-u elager elager user list \-\-config /etc/elager/elager.ini" );
 without a running instance they open the database themselves, like
 .BR "db install" ,
-and raise an older ElageR extension to v15 first.
+and raise an older ElageR extension to the current version first; a missing extension is not installed, so without
+.B db install
+there are no users and
+.B user add
+fails with a message.
 The password is hashed (argon2id) by the command itself and never passed on in clear text.
 Users log in to the GUI with name and password and get a session cookie; MCP clients and scripts keep the bearer token
 .RB ( \-\-token ).
@@ -638,6 +642,10 @@ Same as
 .B ELAGER_AI_USER
 Same as
 .BR \-\-ai\-user .
+.TP
+.B ELAGER_BEHIND_PROXY
+Same as
+.BR \-\-behind\-proxy .
 .TP
 .B ELAGER_KICAD
 The KiCad program that "Open in KiCad" starts (default: \fBkicad\fR in the PATH or in \fI~/.local/bin\fR, a KiCad AppImage in \fI/opt\fR or \fI~/Applications\fR, Flatpak, on macOS \fBopen \-a KiCad\fR, on Windows the newest \fIkicad.exe\fR under \fIProgram Files\\KiCad\fR).

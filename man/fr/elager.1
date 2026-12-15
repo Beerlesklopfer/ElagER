@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Page de manuel de elager(1), format man(7).
-.TH ELAGER 1 2026-12-03 "ElageR 0.1.0" "Commandes de l'utilisateur"
+.TH ELAGER 1 2026-12-15 "ElageR 0.3.0" "Commandes de l'utilisateur"
 .nh
 .SH NOM
 elager \- serveur d'inventaire de composants électroniques compatible avec EleLa, avec interface web, API REST et interface MCP
@@ -255,10 +255,14 @@ Le dernier utilisateur actif autorisé à gérer les utilisateurs ne peut pas ê
 Débloque un utilisateur.
 .IP
 Les commandes utilisateur passent par l'instance ElageR en cours de la base (IPC, même utilisateur du système : pour le service système, les lancer sous son utilisateur, p.\~ex.
-.BR "sudo \-u elager elager user list \-\-config /var/lib/elager/ElageR.ini" ) ;
+.BR "sudo \-u elager elager user list \-\-config /etc/elager/elager.ini" ) ;
 sans instance en cours, elles ouvrent la base elles-mêmes, comme
 .BR "db install" ,
-et mettent d'abord à niveau une extension ElageR plus ancienne vers la v15.
+et mettent d'abord à niveau une extension ElageR plus ancienne vers la version actuelle\~; elles n'installent pas une extension absente\~: sans
+.B db install
+il n'y a pas d'utilisateurs et
+.B user add
+échoue avec un message.
 La commande chiffre elle-même le mot de passe (argon2id) ; il n'est jamais transmis en clair.
 Les utilisateurs se connectent à l'interface avec nom et mot de passe et reçoivent un cookie de session ; les clients MCP et les scripts gardent le jeton Bearer
 .RB ( \-\-token ).
@@ -631,6 +635,10 @@ Comme
 .B ELAGER_AI_USER
 Équivaut à
 .BR \-\-ai\-user .
+.TP
+.B ELAGER_BEHIND_PROXY
+Équivaut à
+.BR \-\-behind\-proxy .
 .TP
 .B ELAGER_KICAD
 Le programme KiCad que lance « Ouvrir dans KiCad » (par défaut : \fBkicad\fR dans le PATH ou dans \fI~/.local/bin\fR, une AppImage KiCad dans \fI/opt\fR ou \fI~/Applications\fR, Flatpak, sous macOS \fBopen \-a KiCad\fR, sous Windows le \fIkicad.exe\fR le plus récent sous \fIProgram Files\\KiCad\fR).

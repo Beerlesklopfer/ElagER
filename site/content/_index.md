@@ -125,9 +125,13 @@ Im Netz spricht ElageR MCP über `http://<host>:8484/mcp`.
 
 ### Server hinter nginx
 
-Für einen zentralen Server enthält das Debian-Paket den System-Dienst `elager-server.service` unter dem Benutzer `elager`, die Konfiguration in `/etc/elager`, die Daten in `/var/lib/elager` und eine nginx-Site mit HTTPS. Nichts davon wird automatisch eingeschaltet. Vor dem Freischalten den ersten Administrator anlegen:
+Für einen zentralen Server enthält das Debian-Paket den System-Dienst `elager-server.service` unter dem Benutzer `elager`, die Konfiguration in `/etc/elager`, die Daten in `/var/lib/elager` und eine nginx-Site mit HTTPS. Nichts davon wird automatisch eingeschaltet. Auf den Server gehören außerdem `git` (Bibliothek, Projekte, Firmware; das Paket zieht es nicht nach) und `nginx`: `sudo apt install elager git nginx` bzw. `sudo dnf install elager git nginx`.
+
+Ist die Datenbankverbindung in `/etc/elager/elela.ini` eingetragen, einmal die ElageR-Erweiterung einrichten (bei gestopptem Dienst) – ohne sie gibt es keine Benutzer, Sperren, Sitzungen und keinen Papierkorb – und vor dem Freischalten den ersten Administrator anlegen:
 
 ```sh
+sudo install -d -m 0750 -o elager -g elager /var/lib/elager   # legt sonst erst der erste Dienststart an
+sudo -u elager elager --config /etc/elager/elager.ini db install
 sudo -u elager elager --config /etc/elager/elager.ini user add anna --role admin
 ```
 

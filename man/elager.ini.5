@@ -2,7 +2,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Manual page for elager.ini(5), man(7) format.
-.TH ELAGER.INI 5 2026-12-03 "ElageR 0.1.0" "File Formats"
+.TH ELAGER.INI 5 2026-12-15 "ElageR 0.3.0" "File Formats"
 .nh
 .SH NAME
 ElageR.ini \- settings file of the ElageR electronics inventory server
@@ -26,8 +26,8 @@ holds the settings of
 .BR elager (1)
 that are not part of EleLa: where the
 .I EleLa.ini
-is, how the server listens, which document folders may be served, and the
-credentials of the distributor interfaces.
+is, how the server listens, which document folders may be served, the
+servers of the AI chat, and the credentials of the distributor interfaces.
 The database connection itself stays in the
 .I EleLa.ini
 shared with EleLa (see
@@ -64,7 +64,8 @@ on Windows.
 .PP
 Relative paths in the file
 .RB ( [EleLa] " Ini" ,
-.BR "[Dateien] DocRoot" )
+the folders of
+.BR [Dateien] )
 are resolved against the folder of the
 .I ElageR.ini
 itself, so a portable installation can be moved as a whole.
@@ -137,7 +138,18 @@ merged.
 .PP
 .I ElageR.ini
 is read once at start.
-Changes take effect after ElageR has been restarted.
+Changes take effect after ElageR has been restarted, with these exceptions:
+the
+.B [KI]
+and
+.BI "[KI " name ]
+sections and the shop sections
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " and " [LCSC]
+are read on every request, and
+.B elager\-cli server reload
+applies
+.B [Server] CliSitzung
+without a restart.
 .SH SECTIONS AND KEYS
 .SS [EleLa]
 .TP
@@ -271,6 +283,19 @@ set in EleLa.
 Command line:
 .BR \-\-path\-map .
 .TP
+.BR Handbuch " (folder; default: empty)"
+Manuals folder on this computer that EleLa's placeholder
+.B ($H)
+stands for (datasheet paths stored by EleLa).
+ElageR serves the files below it itself, so the clients need no access to
+the share; the folder counts as a
+.B DocRoot
+folder, so it switches file access on even without
+.BR DocRoot .
+Datasheets uploaded in the GUI go into the database, not into this folder.
+Command line:
+.BR \-\-manual\-dir .
+.TP
 .BR ProjektRoot " (folder; default: empty)"
 Folder uploaded project ZIPs are unpacked into (one new folder per upload,
 set as the project's folder).
@@ -312,6 +337,97 @@ for example
 .BR elager.example.org .
 Links from any other host are refused.
 Empty: no server.
+.SS [KI]
+Settings of the AI chat in the camera window.
+.TP
+.BR Standard " (default: empty)"
+Name of the AI server
+.RB ( "[KI " \fIname\fP ] )
+the chat uses by default, compared case-insensitively.
+Empty or unknown: the first server in the file.
+.TP
+.BR Suche " (URL; default: empty)"
+Address of a SearXNG instance for the web search of the AI chat and of the
+MCP tool
+.BR web_search ,
+beginning with
+.B http://
+or
+.BR https:// .
+Empty: no web search.
+.SS [KI \fIname\fP]
+One section per AI server with an OpenAI-compatible API (for example a local
+server); the section name after
+.B KI
+is the server's name.
+The settings page refuses a second section whose name differs only in case
+or repeated blanks.
+A section without
+.B Url
+is ignored.
+.TP
+.BR Url " (URL)"
+Base address of the API, for example
+.BR http://ai.example.org:1234/v1 ,
+beginning with
+.B http://
+or
+.BR https:// .
+.TP
+.BR ApiKey " (secret; default: empty)"
+Key sent as bearer token.
+Never shown in the GUI.
+If
+.B Url
+moves to another scheme, host or port, the settings page saves only when the
+key is entered again or removed, so a stored key never goes to a different
+server.
+.TP
+.BR CA " (file; default: empty)"
+Additional trusted CA certificate (PEM) for an
+.B https
+server with its own certificate.
+.TP
+.BI Modell N " (model id)"
+A model of this server; the models are numbered
+.RB ( Modell1 ,
+.BR Modell2 ,
+\&...) and used in the order of their numbers.
+A model id that appears twice counts once.
+.TP
+.BI Modell N .Name
+Name shown in the GUI (optional).
+.TP
+.BI Modell N .Kann
+Capabilities, any of
+.BR text ,
+.BR bild " (reads images) and"
+.BR ocr ,
+separated by commas.
+Empty or
+.BR auto :
+as the server reports it (LM Studio, Ollama and similar model lists), or as
+learned from a refusal.
+.TP
+.BI Modell N .Rollen
+Roles of the model on this server, any of
+.B chat
+(answers questions),
+.B bild
+(questions with a picture, when the chat model cannot read images),
+.B ocr
+(reads the print off a picture for the chat model) and
+.B suche
+(stored for web search, not used yet), separated by commas.
+One model per role; the first model with a role keeps it.
+Without a model in the role
+.BR chat ,
+the first model chats.
+.TP
+.BR Modell " (model id)"
+Older single key: the chat model when no numbered model has the role
+.BR chat .
+The settings page keeps it equal to the chat model for older versions.
 .SS Distributor interfaces
 These sections hold the credentials for the planned distributor interfaces
 (prices, stock and order numbers directly from the distributor; see
@@ -469,6 +585,17 @@ AiReadonly=1
 [Dateien]
 DocRoot=/mnt/pdc;/srv/datasheets
 PathMap=\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3\-vl\-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
 
 [Farnell]
 Store=de.farnell.com

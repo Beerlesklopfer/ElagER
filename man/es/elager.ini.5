@@ -3,7 +3,7 @@
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager.ini(5), formato man(7).
-.TH ELAGER.INI 5 2026-12-03 "ElageR 0.1.0" "Formatos de archivo"
+.TH ELAGER.INI 5 2026-12-15 "ElageR 0.3.0" "Formatos de archivo"
 .nh
 .SH NOMBRE
 ElageR.ini \- archivo de ajustes del servidor de inventario de electrónica ElageR
@@ -27,8 +27,9 @@ contiene los ajustes de
 .BR elager (1)
 que no forman parte de EleLa: dónde está el
 .IR EleLa.ini ,
-cómo escucha el servidor, qué carpetas de documentos pueden servirse y las
-credenciales de las interfaces de los distribuidores.
+cómo escucha el servidor, qué carpetas de documentos pueden servirse, los
+servidores del chat de IA y las credenciales de las interfaces de los
+distribuidores.
 La conexión a la base de datos en sí permanece en el
 .I EleLa.ini
 compartido con EleLa (véase
@@ -64,7 +65,8 @@ en Windows.
 .PP
 Las rutas relativas del archivo
 .RB ( [EleLa] " Ini" ,
-.BR "[Dateien] DocRoot" )
+las carpetas de
+.BR [Dateien] )
 se resuelven respecto a la carpeta del propio
 .IR ElageR.ini ,
 de modo que una instalación portátil puede moverse en bloque.
@@ -139,7 +141,18 @@ se ignora la lista completa del archivo, sin combinarlas.
 .PP
 .I ElageR.ini
 se lee una sola vez al arrancar.
-Los cambios surten efecto después de reiniciar ElageR.
+Los cambios surten efecto después de reiniciar ElageR, con estas excepciones:
+las secciones
+.B [KI]
+y
+.BI "[KI " nombre ]
+y las secciones de las tiendas
+.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " y " [LCSC]
+se leen en cada petición, y
+.B elager\-cli server reload
+aplica
+.B [Server] CliSitzung
+sin reiniciar.
 .SH SECCIONES Y CLAVES
 .SS [EleLa]
 .TP
@@ -274,6 +287,34 @@ de proyectos no está establecido en EleLa.
 Línea de órdenes:
 .BR \-\-path\-map .
 .TP
+.BR Handbuch " (carpeta; por defecto: vacío)"
+Carpeta de manuales en este equipo que representa el marcador
+.B ($H)
+de EleLa (rutas de hojas de datos guardadas por EleLa).
+ElageR sirve él mismo los archivos que contiene, los clientes no necesitan
+acceso al recurso compartido; la carpeta cuenta como carpeta
+.B DocRoot
+y activa así el acceso a archivos incluso sin
+.BR DocRoot .
+Las hojas de datos subidas en la interfaz van a la base de datos, no a esta
+carpeta.
+Línea de órdenes:
+.BR \-\-manual\-dir .
+.TP
+.BR ProjektRoot " (carpeta; por defecto: vacío)"
+Carpeta en la que se descomprimen los ZIP de proyecto subidos (una carpeta
+nueva por subida, establecida como carpeta del proyecto).
+Debe estar dentro de una carpeta
+.B DocRoot
+y no puede estar oculta; si falta, se crea allí.
+Vacía o inutilizable: la subida queda desactivada.
+En modo servidor, cada carpeta de proyecto situada directamente debajo es un
+repositorio git en
+.BI /git/projects/ id .git
+(push solo con el bloqueo del proyecto).
+Línea de órdenes:
+.BR \-\-project\-root .
+.TP
 .BR Library " (carpeta; por defecto: vacío)"
 Carpeta de las bibliotecas propias de KiCad.
 En modo servidor, copia de trabajo Git de
@@ -302,6 +343,99 @@ p.\~ej.
 .BR elager.example.org .
 Los enlaces de cualquier otro host se rechazan.
 Vacío: ningún servidor.
+.SS [KI]
+Ajustes del chat de IA de la ventana de la cámara.
+.TP
+.BR Standard " (por defecto: vacío)"
+Nombre del servidor de IA
+.RB ( "[KI " \fInombre\fP ] )
+que el chat usa por defecto, sin distinguir mayúsculas.
+Vacío o desconocido: el primer servidor del archivo.
+.TP
+.BR Suche " (dirección; por defecto: vacío)"
+Dirección de una instancia de SearXNG para la búsqueda web del chat de IA y
+de la herramienta MCP
+.BR web_search ,
+que empieza por
+.B http://
+o
+.BR https:// .
+Vacío: sin búsqueda web.
+.SS [KI \fInombre\fP]
+Una sección por servidor de IA con API compatible con OpenAI (por ejemplo un
+servidor local); el nombre tras
+.B KI
+es el nombre del servidor.
+La página de ajustes rechaza una segunda sección cuyo nombre solo se
+diferencia en mayúsculas o espacios repetidos.
+Una sección sin
+.B Url
+se ignora.
+.TP
+.BR Url " (dirección)"
+Dirección base de la API, por ejemplo
+.BR http://ai.example.org:1234/v1 ,
+que empieza por
+.B http://
+o
+.BR https:// .
+.TP
+.BR ApiKey " (secreto; por defecto: vacío)"
+Clave enviada como token Bearer.
+Nunca se muestra en la interfaz.
+Si
+.B Url
+cambia de esquema, host o puerto, la página de ajustes solo guarda cuando la
+clave se introduce de nuevo o se elimina; así una clave guardada nunca va a
+otro servidor.
+.TP
+.BR CA " (archivo; por defecto: vacío)"
+Certificado de CA adicional de confianza (PEM) para un servidor
+.B https
+con certificado propio.
+.TP
+.BI Modell N " (identificador de modelo)"
+Un modelo de este servidor; los modelos están numerados
+.RB ( Modell1 ,
+.BR Modell2 ,
+\&...) y se usan en el orden de sus números.
+Un identificador repetido cuenta una vez.
+.TP
+.BI Modell N .Name
+Nombre mostrado en la interfaz (opcional).
+.TP
+.BI Modell N .Kann
+Capacidades, cualquiera de
+.BR text ,
+.BR bild " (lee imágenes) y"
+.BR ocr ,
+separadas por comas.
+Vacío o
+.BR auto :
+según indique el servidor (listas de modelos de LM Studio, Ollama y
+similares) o según lo aprendido de un rechazo.
+.TP
+.BI Modell N .Rollen
+Funciones del modelo en este servidor, cualquiera de
+.B chat
+(responde preguntas),
+.B bild
+(preguntas con imagen, cuando el modelo de chat no lee imágenes),
+.B ocr
+(lee el texto impreso de una imagen para el modelo de chat) y
+.B suche
+(guardado para la búsqueda web, aún sin uso), separadas por comas.
+Un modelo por función; el primer modelo con una función la conserva.
+Sin modelo en la función
+.BR chat ,
+chatea el primer modelo.
+.TP
+.BR Modell " (identificador de modelo)"
+Clave única antigua: el modelo de chat cuando ningún modelo numerado tiene la
+función
+.BR chat .
+La página de ajustes la mantiene igual al modelo de chat para versiones
+anteriores.
 .SS Interfaces de distribuidores
 Estas secciones contienen las credenciales de las interfaces de
 distribuidores previstas (precios, existencias y referencias directamente del
@@ -466,6 +600,17 @@ AiReadonly=1
 [Dateien]
 DocRoot=/mnt/pdc;/srv/datasheets
 PathMap=\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3\-vl\-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
 
 [Farnell]
 Store=de.farnell.com
