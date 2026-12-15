@@ -526,7 +526,13 @@ pub fn cii_xml(doc: &Doc) -> String {
     }
 
     x.open("ram:ApplicableHeaderTradeAgreement");
-    party(&mut x, "ram:SellerTradeParty", &doc.verkaeufer);
+    // BR-CO-26 wants BT-29, BT-30 or BT-31 for the seller. A Kleinunternehmer often has
+    // no USt-IdNr.; the Steuernummer then also serves as seller identifier (BT-29).
+    let mut seller = doc.verkaeufer.clone();
+    if seller.id.trim().is_empty() && seller.ustidnr.trim().is_empty() {
+        seller.id = seller.steuernummer.trim().to_string();
+    }
+    party(&mut x, "ram:SellerTradeParty", &seller);
     party(&mut x, "ram:BuyerTradeParty", &doc.kaeufer);
     x.close();
 

@@ -313,7 +313,13 @@ fn customer_number_project_and_intro() {
     let flat = |s: &str| s.split_whitespace().collect::<String>();
     assert!(flat(buyer).starts_with("<ram:BuyerTradeParty><ram:ID>10000</ram:ID><ram:Name>"), "{}", &buyer[..120]);
     let seller = &xml[xml.find("<ram:SellerTradeParty>").unwrap()..];
-    assert!(flat(seller).starts_with("<ram:SellerTradeParty><ram:Name>"), "no empty seller id");
+    // BR-CO-26: without USt-IdNr. the Steuernummer identifies the seller (BT-29)
+    assert!(flat(seller).starts_with("<ram:SellerTradeParty><ram:ID>123/456/78901</ram:ID><ram:Name>"), "{}", &seller[..120]);
+    let mut with_vat_id = layout_sample();
+    with_vat_id.verkaeufer.ustidnr = "DE999999999".into();
+    let xml = cii_xml(&with_vat_id);
+    let seller = &xml[xml.find("<ram:SellerTradeParty>").unwrap()..];
+    assert!(flat(seller).starts_with("<ram:SellerTradeParty><ram:Name>"), "BT-31 is enough, no BT-29");
     let v = template_data(&doc);
     assert_eq!(v["kundennr"], "10000");
     assert_eq!(v["projekt"], "Röhrenverstärker Beispiel 2×EL84");
@@ -339,4 +345,6 @@ fn layout_sample_renders_two_pages() {
     for want in ["Projekt: Röhrenverstärker", "Kundennr.", "10000", "Vielen Dank für Ihren Auftrag", "DE89 3704 0044 0532 0130 00", "Seite 2 von 2"] {
         assert!(text.contains(want), "{want} fehlt:\n{text}");
     }
+    // the last line goes with the total onto page 2, under the table header again
+    assert_eq!(text.matches("Einzelpreis").count(), 2, "{text}");
 }

@@ -167,11 +167,12 @@
 #let tabelle(zeilen, kopf: true) = table(
   columns: spalten,
   stroke: none,
-  inset: (x: 4pt, y: 5pt),
+  // rechts ohne Abstand: „Gesamt“ steht bündig mit dem Gesamtbetrag
+  inset: (x, _) => (left: 4pt, right: if x == 5 { 0pt } else { 4pt }, y: 5pt),
   align: (right, left, right, left, right, right),
   ..if kopf {
     (
-      table.header([*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], [*Gesamt*]),
+      table.header(repeat: true, [*Nr.*], [*Bezeichnung*], [*Menge*], [*Einheit*], [*Einzelpreis*], [*Gesamt*]),
       table.hline(stroke: 0.6pt),
     )
   },
@@ -181,11 +182,19 @@
 #let n-vorne = calc.max(pos.len() - 1, 0)
 
 #if n-vorne > 0 {
-  block(below: 0pt, tabelle(pos.slice(0, n-vorne)))
+  // Marke im Block: frei stehend wanderte sie mit dem nächsten Block auf die neue Seite
+  block(below: 0pt, {
+    tabelle(pos.slice(0, n-vorne))
+    [#metadata(none) <tabelle-ende>]
+  })
 }
 #block(breakable: false, above: 0pt, {
   set block(spacing: 0.3em)
-  tabelle(pos.slice(n-vorne), kopf: n-vorne == 0)
+  // auf einer neuen Seite bekommt der Block den Tabellenkopf
+  context {
+    let kopf = n-vorne == 0 or here().page() > locate(<tabelle-ende>).page()
+    tabelle(pos.slice(n-vorne), kopf: kopf)
+  }
   line(length: 100%, stroke: 0.6pt)
   v(0.4em)
   align(right, grid(
