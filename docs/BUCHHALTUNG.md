@@ -21,6 +21,10 @@ den späteren DATEV-Export.
 | Bankkonten: eine Tabelle für eigenen Betrieb und Kunden | (Nutzer, 15.12.2026) |
 | Preise werden netto erfasst, brutto berechnet; eigener Betrieb ist Kleinunternehmer (§ 19 UStG) | (Nutzer, 15.12.2026) |
 | Gewinnermittlung per **EÜR**; für Bilanzierung ist ElageR nicht gedacht | (Nutzer, 15.12.2026) |
+| Skonto und Bankgebühren als eigene Buchungsfälle | (Nutzer, 15.12.2026) |
+| Kasse (Barzahlung) als zweites Zahlungskonto neben Bank | (Nutzer, 15.12.2026) |
+| Festschreibung: Art (von Hand oder automatisch nach Frist) **einmalig wählbar** | (Nutzer, 15.12.2026) |
+| Debitorennummer = EleLa-Kundennummer | (Nutzer, 15.12.2026) |
 
 Nicht im Umfang: **Bilanzierung** und Jahresabschluss (Nutzer, 15.12.2026);
 vorerst auch Lohn, Anlagenbuchhaltung/Abschreibung und
@@ -45,8 +49,10 @@ sind die Zahlungen, nicht die Forderungen.
   gespeichert.
 - **Festschreibung:** Abgeschlossene Perioden (Monat) werden festgeschrieben;
   danach sind auch keine Buchungen mit Datum in dieser Periode mehr möglich.
-  **Vorschlag, offen:** Festschreibung von Hand, Warnung bei offenen Monaten
-  älter als 2 Monate.
+  Die Art wird **einmalig** in Einstellungen → Betrieb gewählt und ist danach
+  nicht mehr änderbar (Nutzer, 15.12.2026): *von Hand* (mit Warnung bei
+  offenen Monaten älter als 2 Monate) oder *automatisch* nach einer ebenfalls
+  einmalig festgelegten Frist (z. B. 10 Tage nach Monatsende).
 - **Nachvollziehbar:** `elager_audit` protokolliert wie bei allen Tabellen.
 - **Aufbewahrung:** Buchungen und Belege bleiben bei `db uninstall --purge`
   erhalten; Löschen nur nach Ablauf der gesetzlichen Fristen und nur per
@@ -89,11 +95,13 @@ Einfügen, nie Zurücknehmen.
 
 ### Personenkonten (Debitoren)
 
-**Vorschlag, offen:** Gebucht wird auf das Sammelkonto „Forderungen“ mit
-`Adr_ID` als Personenkonto. Für den DATEV-Export bekommt jede Kundenadresse
-eine Debitorennummer (10000–69999), vergeben beim ersten Buchen und an der
-Adresse gespeichert. Alternative: Debitorennummer = EleLa-Kundennummer, falls
-gepflegt.
+Gebucht wird auf das Sammelkonto „Forderungen“ mit `Adr_ID` als
+Personenkonto. Debitorennummer ist die **EleLa-Kundennummer** der Adresse
+(Nutzer, 15.12.2026). Für den DATEV-Export muss sie numerisch sein und im
+Debitorenbereich des Kontenrahmens liegen (bei 4-stelligen Sachkonten
+10000–69999); fehlt sie oder passt sie nicht, verweigert der Export die
+Buchung mit Hinweis auf die Adresse, statt eine Nummer zu erfinden. Beim
+Ausstellen einer Rechnung warnt ElageR bereits, wenn die Kundennummer fehlt.
 
 ## Automatische Buchungen
 
@@ -110,7 +118,11 @@ Ausstellen mit Hinweis, statt falsch zu buchen.
 | Teilzahlung | wie Zahlung | | Teilbetrag; Rechnung bleibt offen |
 | Überzahlung | wie Zahlung | | Saldo der Rechnung wird negativ (Guthaben des Kunden) |
 | Storno der Rechnung | Gegenbuchung aller Buchungen der Rechnung (Soll/Haben getauscht) | | |
-| Storno einer Zahlung | Forderungen (Debitor) | Bank | Betrag |
+| Barzahlung | Kasse | Forderungen (Debitor) | gezahlter Betrag |
+| Zahlung mit **Skonto** | Bank bzw. Kasse | Forderungen (Debitor) | gezahlter Betrag |
+| | Skonto gewährt (Erlösschmälerung) | Forderungen (Debitor) | Skontobetrag; Rechnung damit ausgeglichen |
+| **Bankgebühren** | Nebenkosten des Geldverkehrs | Bank | Gebühr |
+| Storno einer Zahlung | Forderungen (Debitor) | Bank bzw. Kasse | Betrag |
 | Gutschrift/Rechnungskorrektur | wie Storno, mit eigener Belegnummer | | |
 
 Die Status der Rechnung (`ausgestellt`, `bezahlt`) folgen aus dem Saldo:
@@ -165,8 +177,10 @@ Perioden werden als festgeschrieben exportiert.
 
 ## Offene Punkte
 
-1. Debitorennummern: eigener Nummernkreis oder EleLa-Kundennummer?
-2. Festschreibung: von Hand je Monat oder automatisch nach Frist?
+1. ~~Debitorennummern~~: EleLa-Kundennummer (Nutzer, 15.12.2026).
+2. ~~Festschreibung~~: Art einmalig wählbar, von Hand oder automatisch nach Frist (Nutzer, 15.12.2026).
 3. ~~EÜR oder Bilanzierung~~: EÜR; Bilanzierung nicht im Umfang (Nutzer, 15.12.2026).
-4. Skonto und Bankgebühren als eigene Buchungsfälle in der Kontenzuordnung?
-5. Kasse (Barzahlung) als zweites Zahlungskonto?
+4. ~~Skonto und Bankgebühren~~: eigene Buchungsfälle (Nutzer, 15.12.2026).
+5. ~~Kasse~~: zweites Zahlungskonto (Nutzer, 15.12.2026).
+6. Skonto bei Regelbesteuerung: Umsatzsteuer anteilig korrigieren (Buchungsfall
+   je Steuersatz); beim Kleinunternehmer entfällt das.
