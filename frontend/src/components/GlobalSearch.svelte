@@ -7,6 +7,7 @@
   import { remoteSearch } from '../lib/remote.svelte.js';
   import { untrack } from 'svelte';
   import KanbanScan from './KanbanScan.svelte';
+  import ReserveRefill from './ReserveRefill.svelte';
 
   let q = $state('');
   let hits = $state([]);
@@ -17,6 +18,8 @@
   let timer;
   // a scanned Kanban card opens its window right away
   let kanban = $state({ open: false, variant: null, part: null });
+  // a scanned reserve label (EL-R<place>): the refill of its home place
+  let reserve = $state({ open: false, id: null });
 
   // "/" focuses the search from anywhere (like many dev tools); scanners type + Enter.
   $effect(() => {
@@ -64,6 +67,7 @@
     switch (h.kind) {
       case 'bauteil': case 'variante': case 'bestellnr': go('parts', h.bauteil_id ?? h.id); break;
       case 'kanban': kanban = { open: true, variant: h.id, part: h.bauteil_id }; break;
+      case 'reserve': reserve = { open: true, id: h.id }; break;
       case 'kiste': go('storage', h.id); break;
       case 'projekt': go('projects', h.id); break;
       case 'adresse': go('addresses', h.id); break;
@@ -123,6 +127,7 @@
 </div>
 
 <KanbanScan bind:open={kanban.open} variant={kanban.variant} part={kanban.part} />
+<ReserveRefill bind:open={reserve.open} id={reserve.id} />
 
 <style>
   .search { position: relative; flex: 1; max-width: 720px; display: flex; align-items: center; }

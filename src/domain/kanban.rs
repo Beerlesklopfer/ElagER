@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 /// A quantity as people write it here: up to three decimals, decimal comma.
-fn qty(v: f64) -> String {
+pub(crate) fn qty(v: f64) -> String {
     let s = format!("{:.3}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     s.replace('.', ",")

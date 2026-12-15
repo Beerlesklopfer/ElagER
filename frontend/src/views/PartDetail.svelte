@@ -13,6 +13,8 @@
   import { app } from '../lib/app.svelte.js';
   import FormDialog from '../components/FormDialog.svelte';
   import StockDialog from '../components/StockDialog.svelte';
+  import ReserveNote from '../components/ReserveNote.svelte';
+  import ReserveRefill from '../components/ReserveRefill.svelte';
   import AuditTable from '../components/AuditTable.svelte';
   import DocLink from '../components/DocLink.svelte';
   import Photo from '../components/Photo.svelte';
@@ -264,6 +266,8 @@
     { key: 'mengeres', label: t('storage.reserved'), type: 'number' },
     { key: 'mengev', label: t('storage.qty_v'), type: 'number' },
     { key: 'mengemin', label: t('storage.minimum'), type: 'number' },
+    // ElageR's own field (not in EleLa's table): booking in fills the place up to it
+    { key: 'hoechstmenge', label: t('storage.max'), type: 'number', hint: t('storage.max_hint') },
     { key: 'status', label: t('common.status'), type: 'int', hint: t('storage.status_hint') },
     { key: 'einzel', label: t('storage.single'), type: 'checkbox' },
     { key: 'reserviertd', label: t('storage.reserved_date'), type: 'date' },
@@ -394,6 +398,10 @@
     else if (places.length > 1) { tab = 'storage'; toast(t('variant.count_pick')); }
     else stock('in', null, v);
   }
+  // refill of a home place from its reserve place
+  let refillOpen = $state(false);
+  let refillId = $state(null);
+  function refill(rid) { refillId = rid; refillOpen = true; }
   function stock(mode, entry = null, variant = null) {
     stockMode = mode; stockEntry = entry; stockVariant = variant; stockOpen = true;
   }
@@ -562,7 +570,7 @@
                     {#if e.lagerort}<div class="muted small">{e.lagerort}</div>{/if}</td>
                   <td class="mono">{e.lagernr ?? ''}</td>
                   <td><div class="withpic"><Photo id={[e.variante_foto_id, e.gehause_foto_id]} alt={e.variante || e.gehause} /><span>{e.variante ?? ''} <span class="muted">{e.gehause ?? ''}</span></span></div></td>
-                  <td class="num mono big">{qty(e.menge)}</td>
+                  <td class="num mono big">{qty(e.menge)}<ReserveNote {e} onrefill={refill} /></td>
                   <td class="num mono">{e.mengemin ? qty(e.mengemin) : ''}</td>
                   <td class="num rowbtns">
                     <button class="btn small" onclick={() => stock('in', e)} title={t('storage.book_in')}>+</button>
@@ -675,6 +683,7 @@
   <FormDialog bind:open={entryOpen} title={t('storage.entry_settings')} fields={entryFields} values={entryValues} onsave={saveEntry} />
   <StockDialog bind:open={stockOpen} mode={stockMode} entry={stockEntry} variant={stockVariant} variants={d.varianten} places={d.lager} boxes={lookups.boxes} ondone={refresh} />
   <PartMove bind:open={moveOpen} source={moveSource} onmoved={moved} />
+  <ReserveRefill bind:open={refillOpen} id={refillId} ondone={refresh} />
 {:else}
   <p class="empty">{t('common.loading')}</p>
 {/if}

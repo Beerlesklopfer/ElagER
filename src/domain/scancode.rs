@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a read code means: ElageR's own codes (`EL-V<variant>`, `EL-K<box>`, `EL-P<project>`) or the
+//! What a read code means: ElageR's own codes (`EL-V<variant>`, `EL-K<box>`, `EL-P<project>`,
+//! `EL-R<reserve place>`) or the
 //! label of a supplier's bag. Pure parsing, no database:
 //!
 //! - ISO/IEC 15434 (DigiKey, Mouser and others, Data Matrix or PDF417):
@@ -54,6 +55,8 @@ pub enum Meaning {
     Box { id: i64 },
     /// Project label `EL-P<project>`.
     Project { id: i64 },
+    /// Label of a bag in the reserve store `EL-R<reserve place>` (a `bauteilkiste` row).
+    Reserve { id: i64 },
     /// A supplier's bag label.
     Label(Label),
     /// Plain text (EAN, article number, …).
@@ -70,6 +73,7 @@ pub fn interpret(text: &str) -> Meaning {
         return match kind {
             'V' => Meaning::Variant { id },
             'P' => Meaning::Project { id },
+            'R' => Meaning::Reserve { id },
             _ => Meaning::Box { id },
         };
     }

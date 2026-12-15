@@ -55,6 +55,9 @@
 //! * `elager_projekt_papierkorb` – (ab v21) Projekte im Papierkorb: Projekt (ID
 //!   und GUID), wann und von wem gelöscht, Ordner im Papierkorb (`.elager-trash/<Schlüssel>`)
 //!   und Hinweise; EleLas eigene Spalte `projekt.Geloescht` (Abgleich) bleibt unberührt
+//! * `elager_lagerplatz` – (ab v22) Zusatzdaten eines Lagerplatzes (`bauteilkiste`):
+//!   Höchstmenge im Fach und, bei einem Platz im Reservelager, sein Stammplatz
+//! * `elager_reservekiste` – (ab v22) Kisten, die als Reservelager (Massenlager) dienen
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -72,7 +75,8 @@
 //! Kistenvorlage (verweist wie bei EleLas Tabellen auf `foto.ID`); v14 `elager_rolle` und
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
-//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
+//! `elager_reservekiste` (Reservelager). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -83,7 +87,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 21;
+pub const DDL_VERSION: i64 = 22;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -164,7 +168,8 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
         }
     }
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
-    // elager_release_file and elager_projekt_papierkorb hold user data and stay, also with purge.
+    // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz and elager_reservekiste
+    // hold user data and stay, also with purge.
     if purge {
         v.push("DROP TABLE IF EXISTS elager_audit".into());
         v.push("DROP TABLE IF EXISTS elager_session".into());
@@ -212,7 +217,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_ordnersperre`; v15 → v16: `elager_fachraster.Namen`; v16 → v17: workstation,
 /// client id and refresh time of `elager_ordnersperre`; v17 → v18:
 /// `elager_firmware_release`; v18 → v19: `elager_release_file`; v19 → v20:
-/// `elager_cli_sitzung`; v20 → v21: `elager_projekt_papierkorb`). Does nothing in read-only mode or without
+/// `elager_cli_sitzung`; v20 → v21: `elager_projekt_papierkorb`; v21 → v22: `elager_lagerplatz`,
+/// `elager_reservekiste`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -261,6 +267,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(release_file_statements(backend));
     v.extend(cli_session_statements(backend));
     v.extend(project_trash_statements(backend));
+    v.extend(reserve_statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
@@ -827,6 +834,44 @@ pub fn project_trash_statements(backend: Backend) -> Vec<String> {
             Backend::MySql => format!("{TRY}CREATE INDEX elager_projekt_papierkorb_ix ON elager_projekt_papierkorb (Projekt_ID)"),
             _ => "CREATE INDEX IF NOT EXISTS elager_projekt_papierkorb_ix ON elager_projekt_papierkorb (Projekt_ID)".to_string(),
         },
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// elager_lagerplatz, elager_reservekiste (v22): reserve stock (bulk store)
+// ---------------------------------------------------------------------------
+
+/// `elager_lagerplatz`: ElageR's own data of a storage place (`bauteilkiste`,
+/// EleLa has no column for it), one row per place (unique Bauteilkiste_ID).
+/// Bauteilkiste_GUID is the place's IDGUID: a row left behind by a place deleted
+/// elsewhere (EleLa) never shows up at a new place with the same ID.
+/// Hoechstmenge: the most pieces the compartment holds (NULL = no limit); a
+/// booking in with split fills the place up to it and puts the rest into the
+/// reserve. Stammplatz_ID/Stammplatz_GUID: on a place in a reserve box, the home
+/// place it refills (`domain::reserve`). Without stamp/audit triggers like the
+/// label tables; stays with `--purge` (user data).
+///
+/// `elager_reservekiste`: boxes (`kiste`) flagged as reserve store (Massenlager),
+/// one row per box (unique Kiste_ID), Kiste_GUID as above.
+pub fn reserve_statements(backend: Backend) -> Vec<String> {
+    let (id, real) = match backend {
+        Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "REAL"),
+        Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION"),
+        Backend::MySql => ("ID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE"),
+    };
+    let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    let index = |name: &str, table: &str, col: &str| match backend {
+        Backend::MySql => format!("{TRY}CREATE UNIQUE INDEX {name} ON {table} ({col})"),
+        _ => format!("CREATE UNIQUE INDEX IF NOT EXISTS {name} ON {table} ({col})"),
+    };
+    vec![
+        format!(
+            "CREATE TABLE IF NOT EXISTS elager_lagerplatz ({id}, Bauteilkiste_ID INTEGER NOT NULL, Bauteilkiste_GUID VARCHAR(38), \
+             Hoechstmenge {real}, Stammplatz_ID INTEGER, Stammplatz_GUID VARCHAR(38)){cs}"
+        ),
+        index("elager_lagerplatz_ux", "elager_lagerplatz", "Bauteilkiste_ID"),
+        format!("CREATE TABLE IF NOT EXISTS elager_reservekiste ({id}, Kiste_ID INTEGER NOT NULL, Kiste_GUID VARCHAR(38)){cs}"),
+        index("elager_reservekiste_ux", "elager_reservekiste", "Kiste_ID"),
     ]
 }
 

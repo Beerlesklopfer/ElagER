@@ -119,7 +119,7 @@
     { key: 'anschluss', label: t('labels.connection'), type: 'select', required: true, options: [{ value: 'usb', label: 'USB' }, { value: 'seriell', label: t('labels.serial') }, { value: 'netz', label: t('labels.network') }, { value: 'cups', label: t('labels.cups') }] },
     { key: 'adresse', label: t('labels.address'), required: true, max: 200, hint: t('labels.address_hint') },
     { key: 'medium_id', label: t('labels.medium'), type: 'select', numeric: true, options: media.map((m) => ({ value: m.id, label: `${m.bezeichnung} (${m.serie} ${size(m)})` })) },
-    { key: 'verwendung', label: t('labels.use'), type: 'multi', wide: true, hint: t('labels.use_hint'), options: ['inhalt', 'kiste', 'fach', 'projekt', 'geraet', 'kanban'].map((k) => ({ value: k, label: t(`labels.kind_${k}`) })) },
+    { key: 'verwendung', label: t('labels.use'), type: 'multi', wide: true, hint: t('labels.use_hint'), options: ['inhalt', 'kiste', 'fach', 'projekt', 'geraet', 'kanban', 'reserve'].map((k) => ({ value: k, label: t(`labels.kind_${k}`) })) },
     { key: 'vorschub', label: t('labels.feed'), type: 'number', hint: t('labels.feed_hint') },
     { key: 'aktiv', label: t('labels.active'), type: 'checkbox' },
     { key: 'info', label: t('common.info'), wide: true, max: 255 },

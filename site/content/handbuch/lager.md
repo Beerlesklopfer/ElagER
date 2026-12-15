@@ -54,6 +54,17 @@ Die **Inventurliste** (aus der Übersicht über den Lagerwert oder aus dem Kopf 
 
 Der **Lagerwert** rechnet mit dem Preis der Variante, sonst mit dem günstigsten Lieferantenangebot je Stück (Preis je Verpackungseinheit ÷ VPE, abzüglich Rabatt). Die Übersicht sagt dazu, welcher Anteil der Stücke einen Preis hat.
 
+## Reservelager (Massenlager)
+
+Passt nicht alles in ein Fach, kommt der Rest in ein **Reservelager**. Jede Kiste kann dazu im Bearbeiten-Dialog als „Reservelager“ markiert werden; es darf mehrere geben.
+
+- **Höchstmenge:** Jeder Lagerplatz kann eine Höchstmenge tragen (Reiter „Lager“ des Bauteils). Beim Einbuchen schlägt der Dialog dann vor, den Platz bis zur Höchstmenge zu füllen und den Rest ins Reservelager zu buchen; beide Mengen lassen sich vor dem Buchen ändern.
+- **Reserveplatz:** Ein Reserveplatz ist ein normaler Lagerplatz in einer Reservelager-Kiste, der sich seinen **Stammplatz** merkt. Hat die Variante noch keinen, legt ElageR ihn in der gewählten Kiste (und im gewählten Fach) an. Beide Buchungen stehen im Journal.
+- **Beutel-Etikett:** Nach dem Aufteilen bietet ElageR das Etikett für den Beutel an: Bauteil, Variante, Menge, Datum, Stammplatz (z. B. „Sorter 5 · Fach 27h“), der Hinweis „Reserve – Entnahme nur per Umbuchung auf den Stammplatz, nicht als Verbrauch buchen“ und ein QR-Code `EL-R<ID>`.
+- **Nachfüllen:** Der Scan von `EL-R…` öffnet das Umbuchen vom Reserveplatz auf den Stammplatz, mit der Menge, die bis zur Höchstmenge fehlt. Das ist eine normale Umbuchung im Journal, kein Verbrauch. Bauteil- und Lageransicht zeigen bei einem Platz, wo seine Reserve liegt.
+
+Höchstmenge, Stammplatz und die Markierung der Kisten liegen in eigenen ElageR-Tabellen (`elager_lagerplatz`, `elager_reservekiste`, Erweiterung ab Version 22); EleLa sieht den Reserveplatz als gewöhnlichen Lagerplatz.
+
 ## Bestellen und Wareneingang
 
 Lieferanten, Hersteller und Kunden sind **Adressen**. Ein **Lieferantenangebot** verbindet eine Variante mit einem Lieferanten: Bestellnummer, Preis je VPE, VPE, Preisstaffel „ab Menge“, Rabatt. Mengen in Bestellungen zählen in Verpackungseinheiten, nicht in Stück.

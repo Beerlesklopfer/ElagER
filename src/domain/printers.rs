@@ -1041,7 +1041,7 @@ pub async fn status(db: &Db, anschluss: &str, adresse: &str) -> Result<StatusRep
 
 /// What can carry labels, with its kinds of labels.
 pub const LABEL_OWNERS: [(&str, &[&str]); 3] =
-    [("kiste", &["inhalt", "kiste", "fach"]), ("projekt", &["projekt", "geraet"]), ("bauteilvariante", &["kanban"])];
+    [("kiste", &["inhalt", "kiste", "fach"]), ("projekt", &["projekt", "geraet"]), ("bauteilvariante", &["kanban", "reserve"])];
 
 /// Every kind of label, in the order the settings show them.
 pub fn label_kinds() -> impl Iterator<Item = &'static str> {
@@ -1188,6 +1188,7 @@ fn kind_name(art: &str) -> &'static str {
         "fach" => "die Fachetiketten",
         "projekt" => "das Projektetikett",
         "kanban" => "die Kanban-Karte",
+        "reserve" => "das Reserve-Etikett",
         _ => "das Geräteetikett",
     }
 }

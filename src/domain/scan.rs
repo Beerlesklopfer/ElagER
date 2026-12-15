@@ -464,6 +464,9 @@ pub struct ScanHit {
     #[serde(rename = "box")]
     pub box_: Option<BoxInfo>,
     pub project: Option<ProjectInfo>,
+    /// The reserve place of a reserve label (`EL-R<place>`) with its home place and
+    /// the quantity suggested for the refill.
+    pub reserve: Option<super::reserve::ReserveInfo>,
     pub candidates: Vec<Candidate>,
 }
 
@@ -519,7 +522,7 @@ pub async fn scan(db: &Db, bytes: axum::body::Bytes, permit: tokio::sync::OwnedS
 /// What one code is in the inventory.
 pub async fn resolve(db: &Db, c: Code) -> Result<ScanHit> {
     let meaning = interpret(&c.text);
-    let mut hit = ScanHit { format: c.format, text: c.text, meaning: meaning.clone(), box_: None, project: None, candidates: vec![] };
+    let mut hit = ScanHit { format: c.format, text: c.text, meaning: meaning.clone(), box_: None, project: None, reserve: None, candidates: vec![] };
     let mut found = Found::default();
     match &meaning {
         Meaning::Variant { id } => found.add(db, "v.ID = ?", vec![Value::Int(*id)], "kanban").await?,
@@ -535,6 +538,7 @@ pub async fn resolve(db: &Db, c: Code) -> Result<ScanHit> {
                 hit.project = Some(ProjectInfo { id: pid, bezeichnung: r.text("bezeichnung").unwrap_or_default(), link: format!("#/projects/{pid}") });
             }
         }
+        Meaning::Reserve { id } => hit.reserve = super::reserve::info(db, *id).await?,
         Meaning::Label(l) => label_candidates(db, l, &mut found).await?,
         Meaning::Plain { text } => plain_candidates(db, text, &mut found).await?,
     }

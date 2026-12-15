@@ -69,3 +69,17 @@ export function scanGuard({ gap = SCAN_GAP_MS, min = SCAN_MIN_KEYS } = {}) {
     reset() { run = 0; last = -Infinity; scanned = false; },
   };
 }
+
+/**
+ * Booking in onto a place with a maximum quantity (reserve store, see the server's
+ * domain::reserve::split): { home, reserve } – the place is filled up to `max`, the rest
+ * goes into the reserve. Without a maximum (null) everything goes onto the place.
+ */
+export function splitAmount(stock, max, n) {
+  const r = (x) => Math.round(x * 1000) / 1000;
+  if (!(n > 0)) return { home: n, reserve: 0 };
+  if (max === null || max === undefined || !Number.isFinite(Number(max)) || Number(max) < 0) return { home: n, reserve: 0 };
+  const room = Math.max(0, Number(max) - Math.max(0, Number(stock) || 0));
+  const home = r(Math.min(n, room));
+  return { home, reserve: r(n - home) };
+}

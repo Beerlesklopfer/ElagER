@@ -12,4 +12,5 @@ test('a QR code too large for the label is only a hint, a too small Kanban card 
   assert.deepEqual(previewWarning('projekt', 'Etikett zu niedrig'), { key: 'print.qr_too_small', blocks: false });
   assert.deepEqual(previewWarning('kiste', 'Etikett zu niedrig'), { key: 'print.qr_too_small', blocks: false });
   assert.deepEqual(previewWarning('kanban', 'Karte zu klein'), { key: 'kanban.too_small', blocks: true });
+  assert.deepEqual(previewWarning('reserve', 'qr'), { key: 'print.qr_too_small', blocks: false });
 });

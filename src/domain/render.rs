@@ -958,6 +958,66 @@ impl<'de> Deserialize<'de> for KanbanRow {
     }
 }
 
+/// The text of a card from `top` down to `bottom` in a column `max_w` wide at `x`:
+/// the title (bold, sized to the card), then label: value lines in 8 pt, then the
+/// note wrapped into what room is left. Sets the warning "barcode" when not even
+/// the title fits.
+#[allow(clippy::too_many_arguments)]
+fn card_text(cv: &mut Canvas, dpi: u32, x: f64, top: f64, max_w: f64, bottom: f64, title: &str, rows: &[KanbanRow], note: &str) {
+    let h = cv.h as f64;
+    let u = dpi as f64 / 300.0;
+    let pt = |n: f64| (n * dpi as f64 / 72.0).round();
+    let small = pt(8.0);
+    let lh = (small * 1.2).round();
+    let mut y = top;
+    if !title.is_empty() {
+        let big = fit_size(&[title], Weight::Bold, max_w, pt(if mm(h, dpi) < 40.0 { 9.0 } else { 11.0 }));
+        if y + big <= bottom {
+            cv.text(&cut(title, Weight::Bold, big, max_w), Weight::Bold, big, x, y, Align::Left, Baseline::Top);
+            y += (big * 1.25).round();
+        } else {
+            cv.warn = Some("barcode");
+        }
+    }
+    let room = |y: f64| y + lh <= bottom;
+    // labels in a column as wide as the widest one
+    let used: Vec<(&str, &str)> =
+        rows.iter().filter(|r| !r.1.trim().is_empty()).map(|r| (r.2.as_deref().filter(|s| !s.is_empty()).unwrap_or(&r.0), r.1.trim())).collect();
+    let lw = used.iter().map(|(l, _)| Canvas::measure(l, Weight::Bold, small)).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+    let lw = lw.map_or(0.0, |m| m + (8.0 * u).round());
+    // a value too long for its line goes on in the next ones (up to three),
+    // never cut off while there is room: order numbers have to stay whole
+    for (l, v) in used {
+        if !room(y) {
+            break;
+        }
+        cv.text(l, Weight::Bold, small, x, y, Align::Left, Baseline::Top);
+        let lines = wrap(v, Weight::Regular, small, max_w - lw);
+        for (i, line) in lines.iter().take(3).enumerate() {
+            if i > 0 && !room(y) {
+                continue;
+            }
+            let more = (i == 2 && lines.len() > 3) || (i + 1 < lines.len() && y + 2.0 * lh > bottom);
+            let shown = if more { cut(&format!("{line} …"), Weight::Regular, small, max_w - lw) } else { line.clone() };
+            cv.text(&shown, Weight::Regular, small, x + lw, y, Align::Left, Baseline::Top);
+            y += lh;
+        }
+    }
+    if !note.trim().is_empty() {
+        let lines = wrap(note, Weight::Regular, small, max_w);
+        y += (lh * 0.25).round();
+        for (i, line) in lines.iter().enumerate() {
+            if !room(y) {
+                continue;
+            }
+            let last = i + 1 < lines.len() && y + 2.0 * lh > bottom;
+            let shown = if last { cut(&format!("{line} …"), Weight::Regular, small, max_w) } else { line.clone() };
+            cv.text(&shown, Weight::Regular, small, x, y, Align::Left, Baseline::Top);
+            y += lh;
+        }
+    }
+}
+
 /// Kanban card of a variant: part (bold), then label: value lines in 8 pt, the
 /// note wrapped into what room is left, and at the bottom the Code 128 of
 /// `code` with the code in plain text. `spread`: dots the printer adds to every
@@ -975,8 +1035,6 @@ pub fn draw_kanban(cv: &mut Canvas, dpi: u32, title: &str, rows: &[KanbanRow], n
     }
     let x = pad;
     let max_w = w - 2.0 * pad;
-    let small = pt(8.0);
-    let lh = (small * 1.2).round();
 
     // the barcode first: it has to fit, the text takes the rest. The printer
     // thickens every stroke by `spread` dots on pale media; the bars are drawn
@@ -1028,53 +1086,56 @@ pub fn draw_kanban(cv: &mut Canvas, dpi: u32, title: &str, rows: &[KanbanRow], n
         bottom = y_bar - (6.0 * u).round();
     }
 
-    let mut y = pad;
-    if !title.is_empty() {
-        let big = fit_size(&[title], Weight::Bold, max_w, pt(if mm(h, dpi) < 40.0 { 9.0 } else { 11.0 }));
-        if y + big <= bottom {
-            cv.text(&cut(title, Weight::Bold, big, max_w), Weight::Bold, big, x, y, Align::Left, Baseline::Top);
-            y += (big * 1.25).round();
+    card_text(cv, dpi, x, pad, max_w, bottom, title, rows, note);
+    Ok(())
+}
+
+/// Label of a bag in the reserve store: the QR code of `code` (`EL-R<place>`) at
+/// the left, at most 18 mm and a third of the width, the part (bold), label: value
+/// lines and the hint (`note`) beside it, as on a Kanban card. A label too low for
+/// a readable code is printed without it (warning "qr").
+#[allow(clippy::too_many_arguments)]
+pub fn draw_reserve(cv: &mut Canvas, dpi: u32, title: &str, rows: &[KanbanRow], note: &str, code: &str, outline: bool, spread: u32) -> Result<()> {
+    let (w, h) = (cv.w as f64, cv.h as f64);
+    let u = dpi as f64 / 300.0;
+    let mut pad = (12.0 * u).round();
+    if outline {
+        cv.stroke_rect(5.0 * u, 5.0 * u, w - 10.0 * u, h - 10.0 * u, (3.0 * u).round().max(2.0));
+        pad = (20.0 * u).round();
+    }
+    let mut x = pad;
+    if !code.is_empty() {
+        let (mods, n) = qr(code)?;
+        let s = spread as i64;
+        let narrow = 2 * s;
+        // the quiet zone of 2 modules lies inside the frame's padding where it can
+        let edge = (pad - 4.0 * u).max(2.0 * u);
+        let side = (h - 2.0 * edge).min(w / 3.0).min(18.0 * dpi as f64 / 25.4);
+        let total = n as i64 + 4;
+        let mw = (side / total as f64).floor() as i64;
+        if mw < 3.max((3.0 * u).round() as i64) + narrow {
+            cv.warn = Some("qr");
         } else {
-            cv.warn = Some("barcode");
-        }
-    }
-    let room = |y: f64| y + lh <= bottom;
-    // labels in a column as wide as the widest one
-    let used: Vec<(&str, &str)> =
-        rows.iter().filter(|r| !r.1.trim().is_empty()).map(|r| (r.2.as_deref().filter(|s| !s.is_empty()).unwrap_or(&r.0), r.1.trim())).collect();
-    let lw = used.iter().map(|(l, _)| Canvas::measure(l, Weight::Bold, small)).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
-    let lw = lw.map_or(0.0, |m| m + (8.0 * u).round());
-    // a value too long for its line goes on in the next ones (up to three),
-    // never cut off while there is room: order numbers have to stay whole
-    for (l, v) in used {
-        if !room(y) {
-            break;
-        }
-        cv.text(l, Weight::Bold, small, x, y, Align::Left, Baseline::Top);
-        let lines = wrap(v, Weight::Regular, small, max_w - lw);
-        for (i, line) in lines.iter().take(3).enumerate() {
-            if i > 0 && !room(y) {
-                continue;
+            let qs = (total * mw) as f64;
+            let (qx, qy) = (edge.round(), ((h - qs) / 2.0).round());
+            for r in 0..n {
+                for c in 0..n {
+                    if mods[r * n + c] {
+                        let (mx, my) = (qx + ((c as i64 + 2) * mw + s) as f64, qy + ((r as i64 + 2) * mw + s) as f64);
+                        cv.fill_rect(mx, my, (mw - narrow) as f64, (mw - narrow) as f64);
+                    }
+                }
             }
-            let more = (i == 2 && lines.len() > 3) || (i + 1 < lines.len() && y + 2.0 * lh > bottom);
-            let shown = if more { cut(&format!("{line} …"), Weight::Regular, small, max_w - lw) } else { line.clone() };
-            cv.text(&shown, Weight::Regular, small, x + lw, y, Align::Left, Baseline::Top);
-            y += lh;
-        }
-    }
-    if !note.trim().is_empty() {
-        let lines = wrap(note, Weight::Regular, small, max_w);
-        y += (lh * 0.25).round();
-        for (i, line) in lines.iter().enumerate() {
-            if !room(y) {
-                continue;
+            let (kx, ky) = (qx.max(0.0), qy.max(0.0));
+            let (kx1, ky1) = ((qx + qs).min(w), (qy + qs).min(h));
+            if kx1 > kx && ky1 > ky {
+                cv.keep = Some(Rect { x: kx as u32, y: ky as u32, w: (kx1 - kx) as u32, h: (ky1 - ky) as u32 });
             }
-            let last = i + 1 < lines.len() && y + 2.0 * lh > bottom;
-            let shown = if last { cut(&format!("{line} …"), Weight::Regular, small, max_w) } else { line.clone() };
-            cv.text(&shown, Weight::Regular, small, x, y, Align::Left, Baseline::Top);
-            y += lh;
+            x = qx + qs;
         }
     }
+    let max_w = (w - pad - x).max(1.0);
+    card_text(cv, dpi, x, pad, max_w, h - pad, title, rows, note);
     Ok(())
 }
 
@@ -1266,6 +1327,18 @@ pub enum Layout {
         #[serde(default, deserialize_with = "text_or_number")]
         code: String,
     },
+    /// Label of a bag in the reserve store (see `domain::reserve`): like a Kanban
+    /// card, with the QR code `EL-R<reserve place>` instead of the barcode
+    Reserve {
+        #[serde(default, deserialize_with = "text_or_number")]
+        title: String,
+        #[serde(default)]
+        rows: Vec<KanbanRow>,
+        #[serde(default, deserialize_with = "text_or_number")]
+        note: String,
+        #[serde(default, deserialize_with = "text_or_number")]
+        code: String,
+    },
     Fach {
         cells: Vec<Cell>,
         /// Field width and height (mm)
@@ -1405,6 +1478,23 @@ impl Layout {
                     }
                 }
             }
+            Layout::Reserve { title, rows, note, code } => {
+                if rows.len() > 30 {
+                    return Err(anyhow!("Reserve-Etikett: höchstens 30 Zeilen"));
+                }
+                clip(title, 200);
+                clip(note, 1000);
+                if code.chars().count() > 80 {
+                    return Err(anyhow!("QR-Code: höchstens 80 Zeichen"));
+                }
+                for r in rows.iter_mut() {
+                    clip(&mut r.0, 40);
+                    clip(&mut r.1, MAX_TEXT);
+                    if let Some(s) = r.2.as_mut() {
+                        clip(s, 20);
+                    }
+                }
+            }
             Layout::Fach { cells, .. } => {
                 merge_halves(cells);
                 if cells.len() > MAX_LABELS {
@@ -1425,6 +1515,7 @@ impl Layout {
             Layout::Inhalt { .. } => "inhalt",
             Layout::Projekt { .. } => "projekt",
             Layout::Kanban { .. } => "kanban",
+            Layout::Reserve { .. } => "reserve",
             Layout::Fach { .. } => "fach",
         }
     }
@@ -1485,6 +1576,8 @@ pub fn default_length(layout: &Layout) -> f64 {
     match layout {
         Layout::Inhalt { rows, title, .. } => 12.0 * *rows as f64 + if title.trim().is_empty() { 0.0 } else { 6.0 },
         Layout::Projekt { .. } | Layout::Kanban { .. } => 30.0,
+        // room for the QR code and five lines beside it
+        Layout::Reserve { .. } => 40.0,
         // like a DK-11204 label: on a narrow tape it is drawn along it (on a wide
         // one see `default_length_across`)
         Layout::Kiste { .. } => 55.0,
@@ -1561,7 +1654,7 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
                 Some("laengs") => true,
                 Some("quer") => false,
                 // a card or box label longer than wide: text (and QR code) along it
-                _ => matches!(layout, Layout::Kanban { .. } | Layout::Kiste { .. }) && along > across,
+                _ => matches!(layout, Layout::Kanban { .. } | Layout::Reserve { .. } | Layout::Kiste { .. }) && along > across,
             };
             // PT tapes are narrow: the label is drawn along the tape; a card on
             // QL with its text along the tape is drawn turned and laid across
@@ -1573,6 +1666,7 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
                 Layout::Projekt { name, subtitle, version, code } => draw_project(&mut cv, g.dpi, name, subtitle, version, code, outline, spread)?,
                 Layout::Inhalt { title, cols, rows, cells } => draw_contents(&mut cv, g.dpi, title, *cols, *rows, cells, outline),
                 Layout::Kanban { title, rows, note, code } => draw_kanban(&mut cv, g.dpi, title, rows, note, code, outline, spread)?,
+                Layout::Reserve { title, rows, note, code } => draw_reserve(&mut cv, g.dpi, title, rows, note, code, outline, spread)?,
                 Layout::Fach { .. } => unreachable!(),
             }
             (vec![cv], Vec::new(), !pt && along_text)

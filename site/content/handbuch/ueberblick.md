@@ -77,8 +77,9 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_firmware_release` | Firmware-Freigaben |
 | `elager_release_file` | Dateien an Freigaben (Gerber, Firmware-Images …) |
 | `elager_projekt_papierkorb` | gelöschte Projekte |
+| `elager_lagerplatz`, `elager_reservekiste` | Höchstmenge und Stammplatz eines Lagerplatzes, Kisten als Reservelager |
 
-Die Erweiterung trägt eine Versionsnummer; diese Ausgabe von ElageR kennt Version 21. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
+Die Erweiterung trägt eine Versionsnummer; diese Ausgabe von ElageR kennt Version 22. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
 
 ## Der Arbeitsplatz: `elager-cli`
 

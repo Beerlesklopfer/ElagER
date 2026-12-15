@@ -4,7 +4,7 @@
 // node --test: input rules of the booking dialogs (StockDialog).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { knownStock, parseAmount, initialAmount, scanGuard } from './stockinput.js';
+import { knownStock, parseAmount, initialAmount, scanGuard, splitAmount } from './stockinput.js';
 
 test('a missing stock is unknown, never 0', () => {
   assert.equal(knownStock({ menge: 30 }), 30);
@@ -76,4 +76,12 @@ test('scanned digits left in the field do not submit on a later Enter either', (
   g.reset();
   assert.equal(g.key('7', 5000), false);
   assert.equal(g.key('Enter', 5200), false);
+});
+
+test('booking in fills the place up to its maximum, the rest goes into the reserve', () => {
+  assert.deepEqual(splitAmount(80, 100, 50), { home: 20, reserve: 30 });
+  assert.deepEqual(splitAmount(80, null, 50), { home: 50, reserve: 0 });
+  assert.deepEqual(splitAmount(100, 100, 7), { home: 0, reserve: 7 });
+  assert.deepEqual(splitAmount(0.1, 0.4, 0.5), { home: 0.3, reserve: 0.2 });
+  assert.deepEqual(splitAmount(10, 5, -3), { home: -3, reserve: 0 });
 });
