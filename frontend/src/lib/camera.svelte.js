@@ -98,12 +98,22 @@ function open(id) {
 }
 
 async function start(id) {
-  // the microscope gets the highest resolution it offers (the browser takes the nearest to the ideal)
+  // the microscope gets the highest resolution it offers (the browser takes the nearest to
+  // the ideal); the other cameras up to 4K, but at 15 frames a second at least (a 4K mode
+  // that delivers only a few frames over USB 2 would make the live view stutter), so the
+  // button read sees small Data Matrix codes. A camera that cannot meet that gets 1080p.
   const big = roleOf(id) === 'microscope';
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: id ? { exact: id } : undefined, width: { ideal: big ? 4096 : 1920 }, height: { ideal: big ? 3072 : 1080 } },
-    audio: false,
-  });
+  const deviceId = id ? { exact: id } : undefined;
+  const want = big
+    ? { deviceId, width: { ideal: 4096 }, height: { ideal: 3072 } }
+    : { deviceId, width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30, min: 15 } };
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: want, audio: false });
+  } catch (e) {
+    if (big || e?.name !== 'OverconstrainedError' || e?.constraint === 'deviceId') throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  }
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;

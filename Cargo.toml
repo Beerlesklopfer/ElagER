@@ -63,8 +63,9 @@ webpki-roots = "1"
 dav-server = { version = "0.12", default-features = false, features = ["localfs", "proppatch"] }
 # Destination headers are read with the same URL normalisation as dav-server
 url = "2.5"
-# Reading barcodes and 2D codes from camera frames (/api/scan): only the decoders needed, no image codecs
-rxing = { version = "0.9", default-features = false, features = ["decoders", "multi_barcode_readers", "encoding_rs", "qrcode", "datamatrix", "oned", "pdf417"] }
+# Reading barcodes and 2D codes from camera frames (/api/scan): rxing, shared with the
+# browser's WebAssembly build (crates/scanread-wasm)
+scanread = { path = "crates/scanread" }
 # JPEG camera pictures (live stream frames, snapshots) to grey for reading codes; pure Rust
 zune-jpeg = "0.5"
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
@@ -110,3 +111,20 @@ winresource = "0.1"
 [profile.release]
 lto = "thin"
 strip = true
+
+# The code reader for the browser (crates/scanread-wasm, wasm32-unknown-unknown).
+# Measured on the test frames: opt-level 3 gives 1.04 MB and reads about 1.5 times as
+# fast as "s" (0.91 MB) and twice as fast as "z" (0.87 MB); the file is loaded once and
+# cached, every read in the camera window costs the speed.
+[profile.wasm]
+inherits = "release"
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen needs the target_features section; it drops names itself (--remove-name-section)
+strip = false
+debug = false
+
+[workspace]
+members = [".", "crates/scanread", "crates/scanread-wasm"]

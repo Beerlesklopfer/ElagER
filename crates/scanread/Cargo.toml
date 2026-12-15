@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Reading barcodes and 2D codes from an 8-bit grey picture: the same code for the
+# server (/api/scan, MCP camera_read_code) and the browser (WebAssembly, crates/scanread-wasm).
+[package]
+name = "scanread"
+version = "0.3.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+# only the decoders needed, no image codecs
+rxing = { version = "0.9", default-features = false, features = ["decoders", "multi_barcode_readers", "encoding_rs", "qrcode", "datamatrix", "oned", "pdf417"] }
+
+[dev-dependencies]
+# tests draw the codes they read and load the JPEG fixtures of tests/fixtures/qr
+rxing = { version = "0.9", default-features = false, features = ["encoders"] }
+zune-jpeg = "0.5"
+zune-core = { version = "0.5", default-features = false, features = ["std"] }
