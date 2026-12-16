@@ -1,6 +1,8 @@
 {{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
-{{- /* Chapter list of the handbook (left column); the current page is marked. */ -}}
+{{- /* Chapter list of the handbook (left column); the current page is marked.
+       Below it the switch between release lines: plain links to the same
+       page in the other line, or to its root if the page is not there. */ -}}
 {{- $hb := site.GetPage "/handbuch" }}
 <nav class="hb-navi" aria-label="Kapitel des Handbuchs">
   <p class="hb-navi-titel"><a href="{{ $hb.RelPermalink }}"{{ if eq $hb.RelPermalink $.RelPermalink }} aria-current="page"{{ end }}>Handbuch</a></p>
@@ -9,4 +11,15 @@
     <li><a href="{{ .RelPermalink }}"{{ if eq .RelPermalink $.RelPermalink }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a></li>
     {{- end }}
   </ol>
+  {{- $linien := partial "handbuch-linien.html" . }}
+  {{- if gt (len $linien) 1 }}
+  <div class="hb-versionen">
+    <p class="hb-navi-titel" id="hb-versionen-titel">Version</p>
+    <ul aria-labelledby="hb-versionen-titel">
+      {{- range $linien }}
+      <li><a href="{{ .url | relURL }}"{{ if .hier }} aria-current="true"{{ end }}{{ if and (not .genau) hugo.Data.handbuch_seiten }} title="Diese Seite gibt es in {{ .version }} nicht – zum Anfang des Handbuchs"{{ end }}>{{ .version }} – {{ .titel }}{{ if .aktuell }} (aktuell){{ end }}</a></li>
+      {{- end }}
+    </ul>
+  </div>
+  {{- end }}
 </nav>
