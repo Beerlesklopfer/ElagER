@@ -78,15 +78,16 @@ PY
 
 # Resolves a branch of an older line to a commit; fetches it if needed.
 commit_von() {
-  local ref=$1 c
+  local ref=$1 c kandidat
   for kandidat in "refs/remotes/origin/$ref" "refs/heads/$ref"; do
     if c=$(git -C "$repo" rev-parse --verify -q "$kandidat^{commit}"); then
       echo "$c"
       return
     fi
   done
-  git -C "$repo" fetch -q --depth=1 origin "+refs/heads/$ref:refs/remotes/origin/$ref" >&2
-  git -C "$repo" rev-parse --verify "refs/remotes/origin/$ref^{commit}"
+  # only into FETCH_HEAD: no new ref, no shallow history in the user's repo
+  git -C "$repo" fetch -q origin "refs/heads/$ref" >&2 &&
+    git -C "$repo" rev-parse --verify -q "FETCH_HEAD^{commit}"
 }
 
 # 1. source tree of every line, list of its handbook pages
@@ -97,7 +98,10 @@ while IFS='|' read -r version ref pfad aktuell; do
   cp -a "$site/." "$quelle/site"
   rm -rf "$quelle/site/public" "$quelle/site/resources" "$quelle/site/.hugo_build.lock" "$quelle/site/build-versions.sh"
   if [ "$aktuell" != 1 ]; then
-    commit=$(commit_von "$ref")
+    commit=$(commit_von "$ref") || {
+      echo "Handbuch $version: Zweig $ref nicht gefunden (data/versionen.toml)" >&2
+      exit 1
+    }
     echo "Handbuch $version aus $ref ($commit)"
     rm -rf "$quelle/site/content/handbuch" "$quelle/site/static/img"
     pfade=(site/content/handbuch)
@@ -163,8 +167,10 @@ EOF
   mkdir -p "$out/$pfad"
   cp -a "$ziel/$pfad/handbuch" "$out/$pfad/handbuch"
 
-  # pictures of this line: only those its pages use, from its own static/img
-  { grep -rhoE "/$pfad/img/[^\"' >)]+" "$out/$pfad/handbuch" || true; } | sort -u | while read -r bild; do
+  # pictures of this line: only those its pages use, from its own static/img.
+  # Older lines get their pictures only through the bild shortcode (it adds
+  # the /<pfad>/ prefix); a plain Markdown image would show the current one.
+  { grep -rhoE "/${pfad//./\\.}/img/[^\"' >)]+" "$out/$pfad/handbuch" || true; } | sort -u | while read -r bild; do
     rel=${bild#/"$pfad"/}
     if [ ! -f "$ziel/$rel" ]; then
       echo "Handbuch $version: Bild $rel fehlt" >&2

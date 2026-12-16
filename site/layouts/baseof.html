@@ -14,12 +14,8 @@
   <meta property="og:title" content="{{ .Title }}">
   <meta property="og:description" content="{{ with .Description }}{{ . }}{{ else }}{{ site.Params.description }}{{ end }}">
   <meta property="og:url" content="{{ .Permalink }}">
-  {{- /* older handbook lines point to the same page of the current line */}}
-  {{- $kanonisch := .Permalink }}
-  {{- if and site.Params.handbuchlinie (eq .Section "handbuch") }}
-  {{- range where (partial "handbuch-linien.html" .) "aktuell" true }}{{ if .genau }}{{ $kanonisch = .url | absURL }}{{ end }}{{ end }}
-  {{- end }}
-  <link rel="canonical" href="{{ $kanonisch }}">
+  {{- /* every line is its own page: older handbooks stay findable */}}
+  <link rel="canonical" href="{{ .Permalink }}">
 </head>
 <body>
   <a class="skip" href="#inhalt">Zum Inhalt</a>

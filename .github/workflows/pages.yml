@@ -32,10 +32,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   # a push to release/** (or a dispatch on another branch) rebuilds the site
   # from development; a dispatch by the workflow token starts a new run
@@ -56,6 +52,10 @@ jobs:
     name: Website und Paketquellen bauen
     if: github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
+    # only the building runs queue; a push to release/** dispatches at once
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
       # all branches: build-versions.sh takes the older handbooks from
       # origin/release/*
@@ -122,6 +122,9 @@ jobs:
     name: Veröffentlichen
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
