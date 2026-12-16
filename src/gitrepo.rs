@@ -402,6 +402,66 @@ pub async fn create_tag(dir: &Path, name: &str, message: &str, user: &str, compu
     Ok(head)
 }
 
+/// Checks that `dir` is the top of its own, safe repository ([`check_safe`]).
+async fn ensure_own(dir: &Path) -> Result<()> {
+    match toplevel(dir).await? {
+        Some(top) if same_dir(&top, dir) => check_safe(dir).await,
+        Some(top) => bail!("Der Projektordner liegt im Repository {}; Varianten brauchen ein eigenes Repository je Projekt", top.display()),
+        None => bail!("Der Projektordner ist kein Git-Repository – zuerst „Repository anlegen“"),
+    }
+}
+
+/// Commit of branch `branch` (`refs/heads/<branch>`), None when it does not exist.
+pub async fn branch_commit(dir: &Path, branch: &str) -> Result<Option<String>> {
+    let o = run(dir, &["rev-parse", "-q", "--verify", &format!("refs/heads/{branch}^{{commit}}")], None).await?;
+    Ok(o.ok.then(|| o.text()).filter(|s| !s.is_empty()))
+}
+
+/// The branch checked out in `dir` (None: detached HEAD).
+pub async fn checked_out_branch(dir: &Path) -> Result<Option<String>> {
+    let b = run(dir, &["symbolic-ref", "--short", "-q", "HEAD"], None).await?;
+    Ok(b.ok.then(|| b.text()).filter(|s| !s.is_empty()))
+}
+
+/// Creates branch `branch` at `commit` without touching the working tree;
+/// refused when the branch exists already.
+pub async fn create_branch(dir: &Path, branch: &str, commit: &str) -> Result<()> {
+    ensure_own(dir).await?;
+    let r = format!("refs/heads/{branch}");
+    must(dir, &["check-ref-format", &r], None).await?;
+    if branch_commit(dir, branch).await?.is_some() {
+        bail!("Den Zweig {branch} gibt es im Repository schon");
+    }
+    // empty old value: the ref must not exist (no race with a second request)
+    must(dir, &["update-ref", "-m", "ElageR: Variante angelegt", &r, commit, ""], None).await?;
+    Ok(())
+}
+
+/// Takes branch `branch` away without losing a commit: its head is kept under
+/// `keep` (a ref outside `refs/heads` and `refs/tags`, never served), then the
+/// branch is deleted. Returns the head it had.
+pub async fn retire_branch(dir: &Path, branch: &str, keep: &str) -> Result<Option<String>> {
+    ensure_own(dir).await?;
+    let Some(head) = branch_commit(dir, branch).await? else { return Ok(None) };
+    must(dir, &["check-ref-format", keep], None).await?;
+    must(dir, &["update-ref", "-m", "ElageR: Variante gelöscht", keep, &head, ""], None).await?;
+    must(dir, &["update-ref", "-d", &format!("refs/heads/{branch}"), &head], None).await?;
+    Ok(Some(head))
+}
+
+/// Annotated tag `name` on `commit` (the head of a variant branch): unlike
+/// [`create_tag`] the working tree does not matter (it belongs to the main line).
+pub async fn create_tag_on(dir: &Path, name: &str, commit: &str, message: &str, user: &str, computer: &str) -> Result<()> {
+    ensure_own(dir).await?;
+    if tag_commit(dir, name).await?.is_some() {
+        bail!("Tag {name} gibt es im Repository schon");
+    }
+    must(dir, &["check-ref-format", &format!("refs/tags/{name}")], None).await?;
+    let id = identity_for(dir, user, computer).await?;
+    must(dir, &["tag", "-a", name, "-m", message, commit], id.as_ref()).await?;
+    Ok(())
+}
+
 /// Removes a tag again (rollback when the database step fails).
 pub async fn delete_tag(dir: &Path, name: &str) -> Result<()> {
     must(dir, &["tag", "-d", name], None).await.map(|_| ())

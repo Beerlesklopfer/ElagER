@@ -122,7 +122,7 @@ Jeder Projektordner, der **direkt unter `ProjektRoot`** liegt, ist im Serverbetr
 
 **Was ein Push darf.** Hochladen braucht das Recht `projekte` **und die Sperre des Projekts**, gehalten vom selben Benutzer am selben Arbeitsplatz. Ohne Sperre antwortet der Server 409, bei fremder Sperre oder vom falschen Arbeitsplatz 423; git zeigt die deutsche Meldung als `remote: …`. Außerdem:
 
-- nur der ausgecheckte Zweig, nur per Fast-Forward; Tags, andere Zweige und Löschen lehnt der Server ab (die Tags setzt ElageR selbst bei Revisionen);
+- nur der ausgecheckte Zweig, nur per Fast-Forward; Tags, andere Zweige und Löschen lehnt der Server ab (die Tags setzt ElageR selbst bei Revisionen). Ausnahme sind [Varianten](#varianten): Ihr Zweig `variante/<Name>` hat eine eigene Adresse und eine eigene Sperre;
 - kein geänderter Pfad darf zu dem gehören, was ElageR nie herausgibt: versteckte Einträge wie `.env` oder `.ssh/`, Einstellungs- und Datenbankdateien (`*.ini`, `*.db` …), KiCad-Sperrdateien, `*-backups`, `*.bak`, `_autosave-*`;
 - ein eingefrorenes Projekt nimmt keinen Push an.
 
@@ -142,7 +142,7 @@ Der Browser fragt beim ersten Mal, ob er `elager`-Links mit dem Link-Helfer öff
 
 {{< bild src="img/handbuch/kicad-oeffnen.svg" alt="Sequenzdiagramm: Browser übergibt den Link an elager-cli; der Daemon sperrt beim Server, klont oder holt das Projekt, startet KiCad und erneuert die Sperre; nach dem Schließen committet er, lädt hoch, der Server prüft und übernimmt; dann gibt der Daemon die Sperre frei und löscht die Kopie." text="„In KiCad öffnen“ mit `elager-cli`. Der Link-Helfer endet nach Schritt 1, den Rest macht der Daemon – der Ablauf überlebt so das Schließen des Browsers." >}}
 
-1. **Link prüfen.** Jede Webseite kann einen `elager://`-Link bauen. Der Link-Helfer nimmt deshalb nur `elager://kicad` mit genau einem `url` (https, Pfad unter `/dav/`, Datei `.kicad_pro`, `.kicad_sch` oder `.kicad_pcb`) und höchstens einem `project` an. Der Server muss der der Anmeldung sein oder unter `[KiCad] Server` in der `elager-cli.ini` stehen. Das Sitzungsgeheimnis geht nur an den Server der Anmeldung.
+1. **Link prüfen.** Jede Webseite kann einen `elager://`-Link bauen. Der Link-Helfer nimmt deshalb nur `elager://kicad` mit genau einem `url` (https, Pfad unter `/dav/`, Datei `.kicad_pro`, `.kicad_sch` oder `.kicad_pcb`) und höchstens einem `project` an, dazu optional `variant=<Name>` für eine [Variante](#varianten) (ohne `variant` gilt die Hauptlinie, wie bei älteren Links). Der Server muss der der Anmeldung sein oder unter `[KiCad] Server` in der `elager-cli.ini` stehen. Das Sitzungsgeheimnis geht nur an den Server der Anmeldung.
 2. **Sperren.** Der Daemon nimmt die Sperre des Projekts für den Benutzer, den Arbeitsplatz und eine Client-Kennung. Hält jemand anderes sie, öffnet er nichts und meldet „Projekt „…“ ist gesperrt von &lt;Benutzer&gt; am Arbeitsplatz &lt;…&gt; seit &lt;…&gt;“ – mit dem Hinweis, wie es nur lesend geht.
 3. **Holen.** Klon in den dauerhaften Zwischenspeicher `~/.cache/elager-cli/projects/<Server>/<ID>` (nie `/tmp`: eine nicht hochgeladene Kopie muss einen Neustart überstehen). Eine liegengebliebene Kopie desselben Projekts nimmt er wieder und holt nur nach.
 4. **KiCad starten** mit der Projektdatei aus der Kopie und `ELAGER_LIB` auf dem Bibliotheks-Klon. KiCad läuft in einem eigenen Bereich: Ein Neustart des Daemons beendet es nicht.
@@ -198,6 +198,23 @@ Status einer Revision wie in EleLa: nicht freigegeben, Freigabe aktiv, freigegeb
 Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand oder eine freigegebene Revision: „In KiCad öffnen“, 3D-Ansicht, Gerber, Projektordner und Wiki zeigen dann den Stand des Tags (nur lesen). Die Dateien einer Revision gibt es als ZIP. Die Tags holt `elager-cli` beim Klonen mit.
 
 **Dateien an einer Revision.** Gerber-ZIP, Bohr- und Bestückungsdaten, Stücklisten-Export, Schaltplan-PDF gehören nicht ins Repository. Sie hängen an der Revision: in der Revisionsliste Spalte „Dateien“ → „Anhängen“, oder gleich im Dialog „Revision freigeben“. Je Datei bis 256 MiB, je Freigabe bis 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Eine eingefrorene Revision nimmt Dateien an – genau dafür ist es da: die Gerber genau dieser Revision. Ersetzen gibt es nicht; eine falsche Datei wird gelöscht und neu angehängt. Auf dem Server liegen sie unter `releases/hw/<Projekt-GUID>/<Revisions-GUID>/`.
+
+## Varianten
+
+Manchmal entwickeln sich aus einem Projekt zwei Linien, die nebeneinander weiterleben sollen – etwa eine Platine für den Raspberry Pi (Rev. A) und eine für den Banana Pi (Rev. B). Statt eines zweiten Projekts bekommt das Projekt dann eine **Variante**: einen eigenen Git-Zweig neben `main`.
+
+- **Hauptlinie:** Zweig `main` mit den Tags `v<Version>-<Revision>` wie bisher. Vorhandene Tags und Revisionen bleiben unverändert. Die Hauptlinie kann einen **Anzeigenamen** bekommen (z. B. „BPI“).
+- **Variante:** ein Name aus Buchstaben, Ziffern, `-` und `_` (höchstens 32 Zeichen, nicht `main` und kein Windows-Gerätename wie `CON`, `NUL`, `COM1`, je Projekt eindeutig ohne Rücksicht auf Groß-/Kleinschreibung), Zweig `variante/<Name>`, Tags `v<Version>-<Name>-<Revision>` (z. B. `v1.0-RPI-A`). Die Revisionen zählen je Variante für sich.
+
+**Anlegen.** Reiter „Revisionen“ → **Variante anlegen**: Name, Ausgangsstand (eine freigegebene Revision wie `v1.0-A` oder der aktuelle Stand einer Linie) und optional ein Anzeigename. ElageR legt nur den Zweig im Repository auf dem Server an; kopiert wird nichts.
+
+**Arbeiten.** Hat ein Projekt Varianten, steht in der Projektansicht die Auswahl **Linie**. „In KiCad öffnen“ gilt für die gewählte Linie: Der Link trägt `&variant=<Name>`, `elager-cli` klont den Zweig in eine eigene Kopie `<ID>@<Name>` neben `<ID>` (nur lesend: `<ID>@<Name>.ro`) und lädt nach KiCad auf diesen Zweig hoch. Ohne HTTPS (kein Link an `elager-cli`) bietet der Dialog für eine Variante keine WebDAV-Adresse an – sie wäre der Ordner der Hauptlinie. **Jede Linie hat ihre eigene Sperre:** RPI und BPI lassen sich gleichzeitig an verschiedenen Arbeitsplätzen bearbeiten. Im Terminal: `elager-cli projects push 24 --variant RPI`, `elager-cli projects discard 24 --variant RPI`; `elager-cli projects status` nennt die Variante. Der Projektordner auf dem Server (WebDAV, 3D, Gerber, ZIP) zeigt immer die Hauptlinie.
+
+**Freigeben.** „Revision freigeben“ wirkt auf die gewählte Linie: Für RPI setzt ElageR den Tag `v1.0-RPI-A` auf den Stand des Zweigs `variante/RPI` und friert nur diese Linie ein; Hauptlinie und andere Varianten bleiben bearbeitbar. „Neue Revision beginnen“ gibt die Linie wieder frei. Die Revisionsliste zeigt die Revisionen je Linie. Die Stückliste in ElageR gehört zur Hauptlinie: Eine Revision einer Variante hält keinen eigenen Stücklistenstand fest.
+
+**Löschen** geht nur, solange die Variante keine Revisionen (gelöschte zählen nicht), keine eigenen Tags und keine Sperre hat, und nur, wenn das Repository des Projektordners erreichbar ist. Die Sperre einer inzwischen gelöschten Variante lässt sich weiter aufheben. Der Stand des Zweigs geht dabei nicht verloren: ElageR legt ihn unter `refs/elager/varianten-geloescht/<Name>-<Zeit>` im Repository ab (nicht mehr angeboten, aber mit git wiederherstellbar); der Name ist danach wieder frei.
+
+Wiki und Firmware-Repository gelten für das ganze Projekt, nicht je Variante. Über die KI: `project_revisions` (Feld `lines`), `create_project_variant`, `update_project_variant`, `delete_project_variant` und der Parameter `variant` bei `release_project_revision`, `start_new_revision` und `release_project_lock`.
 
 ## Stückliste, Verfügbarkeit, Fertigung
 

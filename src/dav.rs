@@ -1161,6 +1161,10 @@ fn lock_folder(fa: &crate::files::FileAccess, raw: &str) -> Result<PathBuf, (Sta
 /// user fails with 423, a release from another workstation with 409 unless
 /// `force=1` ([`crate::domain::folderlocks::acquire_claim`]).
 ///
+/// With `project=` a client may name a line: `variant=<Name>` (a variant of the
+/// project, [`crate::domain::variants`]; `main` or none: the main line). A
+/// variant's lock is its own; `git_url` then names the variant's address.
+///
 /// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElageR
 /// user (only over HTTPS or on this machine, with the login lockout), else the
 /// session cookie, the token, or this computer. Only users take locks: the token
@@ -1206,6 +1210,10 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             _ => return json_error(StatusCode::BAD_REQUEST, "Parameter project: Projekt-ID (Zahl) erwartet"),
         },
     };
+    let variant = param("variant").map(|v| v.trim().to_string()).filter(|v| !crate::domain::variants::is_main(Some(v)));
+    if variant.is_some() && project.is_none() {
+        return json_error(StatusCode::BAD_REQUEST, "Parameter variant nur zusammen mit project=<Projekt-ID>");
+    }
     let folder = match (project, param("path")) {
         (Some(id), None) => match fl::project_key(&st.db, &st.files, id).await {
             Ok(f) => f,
@@ -1231,6 +1239,25 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
         (Some(_), Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Entweder path oder project angeben, nicht beides"),
         (None, None) => return json_error(StatusCode::BAD_REQUEST, "Parameter path fehlt (Pfad des Projektordners unter /dav/, oder project=<Projekt-ID>)"),
     };
+    // the variant by its stored name (404 for an unknown one). Reading and
+    // releasing also work for a variant that no longer exists: a lock taken
+    // while it was deleted must stay releasable (the lock is keyed by the name
+    // without regard to case).
+    let variant = match (project, variant) {
+        (Some(id), Some(v)) => match crate::domain::variants::find(&st.db, id, Some(&v)).await {
+            Ok(l) => Some(l.name),
+            Err(e) => match e.downcast_ref::<DomainError>() {
+                Some(DomainError::NotFound(_)) if !matches!(method, Method::POST | Method::PUT) && crate::domain::variants::check_name(&v).is_ok() => Some(v),
+                Some(DomainError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+                Some(DomainError::Conflict(m)) => return json_error(StatusCode::CONFLICT, m),
+                _ => {
+                    tracing::error!("Variante {v} von Projekt #{id}: {e:#}");
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler");
+                }
+            },
+        },
+        _ => None,
+    };
     let db_error = |e: anyhow::Error| match e.downcast_ref::<DomainError>() {
         Some(DomainError::Forbidden(m)) => json_error(StatusCode::FORBIDDEN, m),
         Some(DomainError::Conflict(m)) => json_error(StatusCode::CONFLICT, m),
@@ -1245,17 +1272,18 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
     let locked = |e: anyhow::Error| {
         let st = st.clone();
         let folder = folder.clone();
+        let variant = variant.clone();
         async move {
             match e.downcast_ref::<DomainError>() {
                 Some(DomainError::Locked(m)) => {
-                    let lock = fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await.ok().flatten();
+                    let lock = fl::find_line(&st.db, &st.files, &folder, variant.as_deref()).await.ok().flatten();
                     json_answer(StatusCode::LOCKED, serde_json::json!({ "error": m, "lock": lock }))
                 }
                 _ => db_error(e),
             }
         }
     };
-    let git_url = project.filter(|_| crate::projectgit::active(&st.files)).map(crate::projectgit::url_path);
+    let git_url = project.filter(|_| crate::projectgit::active(&st.files)).map(|id| crate::projectgit::line_url_path(id, variant.as_deref()));
     match method {
         Method::POST | Method::PUT => {
             let Some(holder) = user.writer() else {
@@ -1275,22 +1303,31 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             // user holds a short lock without workstation that this claim could take over
             let g = fl::guard(std::slice::from_ref(&folder)).await;
             if method == Method::PUT {
-                let r = fl::refresh(&st.db, &st.files, &folder, &claim).await;
+                let r = fl::refresh_line(&st.db, &st.files, &folder, variant.as_deref(), &claim).await;
                 drop(g);
                 return match r {
                     Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "lock": l, "mine": true, "git_url": git_url })),
                     Err(e) => locked(e).await,
                 };
             }
-            let r = fl::acquire_claim(&st.db, &st.files, &folder, &claim).await;
+            // the variant may have been deleted since it was looked up: under the
+            // guard (deleting holds it too) it must still exist, else a lock
+            // would be left for a line nobody can see
+            if let (Some(id), Some(v)) = (project, &variant) {
+                if let Err(e) = crate::domain::variants::find(&st.db, id, Some(v)).await {
+                    drop(g);
+                    return db_error(e);
+                }
+            }
+            let r = fl::acquire_line(&st.db, &st.files, &folder, variant.as_deref(), &claim).await;
             // ensure_for_lock takes the guard itself
             drop(g);
             match r {
                 Ok((l, new)) => {
                     // the project's repository, created with the lock when there is none yet
-                    let repo_error = match project {
-                        Some(id) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
-                        None => None,
+                    let repo_error = match (project, &variant) {
+                        (Some(id), None) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
+                        _ => None,
                     };
                     json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true, "git_url": git_url, "repo_error": repo_error }))
                 }
@@ -1305,12 +1342,12 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             } else {
                 return json_error(StatusCode::FORBIDDEN, "Sperren aufheben nur mit Anmeldung");
             };
-            match fl::release_from(&st.db, &st.files, &folder, &by, workstation.as_deref(), client_id.as_deref(), force).await {
+            match fl::release_from_line(&st.db, &st.files, &folder, variant.as_deref(), &by, workstation.as_deref(), client_id.as_deref(), force).await {
                 Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "released": l.is_some(), "lock": l })),
                 Err(e) => db_error(e),
             }
         }
-        _ => match fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await {
+        _ => match fl::find_line(&st.db, &st.files, &folder, variant.as_deref()).await {
             Ok(l) => {
                 let mine = l.as_ref().is_some_and(|l| user.writer().is_some_and(|w| l.held_by(w)));
                 let may_release = l.is_some() && (mine || user.admin);
@@ -1326,6 +1363,7 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                         "may_release": may_release,
                         "user": user.writer(),
                         "project_id": project,
+                        "variant": variant,
                         "git_url": git_url,
                     }),
                 )

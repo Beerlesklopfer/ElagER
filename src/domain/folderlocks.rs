@@ -28,6 +28,14 @@
 //! - Locking is idempotent for the holder; a folder locked by someone else
 //!   answers with the holder ([`DomainError::Locked`], 423).
 //!
+//! - A project with variants ([`super::variants`], extension v28) has one lock
+//!   per line: the folder's lock above is the main line's; a variant's lock is a
+//!   row with the same `Ordner` and the variant's name in `Variante` (its
+//!   `Ordner_Hash` covers the name), taken by `elager-cli` with `variant=` for a
+//!   checkout of that branch. Variant locks never guard writes into the folder
+//!   (WebDAV, ZIP upload: the working tree is the main line's), only pushes to
+//!   the variant's branch; removing the folder waits for them like for any lock.
+//!
 //! Without the table (extension older than v15, not installed) nothing is
 //! locked and writes pass as before; taking a lock then fails with a message.
 
@@ -163,6 +171,8 @@ pub struct FolderLock {
     pub client_id: Option<String>,
     /// Last refresh by the client (local time, `YYYY-MM-DD HH:MM:SS`).
     pub refreshed: Option<String>,
+    /// Variant line the lock belongs to (None: the main line, the folder itself).
+    pub variant: Option<String>,
 }
 
 impl FolderLock {
@@ -195,11 +205,19 @@ impl FolderLock {
         }
     }
 
+    /// Folder name with the variant: `Netzteil` or `Netzteil (Variante RPI)`.
+    pub fn shown(&self) -> String {
+        match &self.variant {
+            Some(v) => format!("{} (Variante {v})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
     /// Why a write is refused, naming the holder.
     pub fn message(&self) -> String {
         format!(
             "Der Projektordner „{}“ ist gesperrt von {} seit {} – Änderungen sind erst möglich, wenn {} die Sperre freigibt (oder ein Administrator sie aufhebt)",
-            self.name,
+            self.shown(),
             self.holder_shown(),
             self.since_shown(),
             self.user
@@ -213,8 +231,24 @@ pub fn locked_error(l: &FolderLock) -> anyhow::Error {
 }
 
 fn hash(folder: &Path) -> String {
+    hash_line(folder, None)
+}
+
+/// Key of a lock: SHA-256 of the folder, for a variant line together with its
+/// (lower case) name – a folder name can never produce it (no newline in it).
+fn hash_line(folder: &Path, variant: Option<&str>) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(folder_text(folder).as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    let mut text = folder_text(folder);
+    if let Some(v) = variant {
+        text.push_str("\n@variante:");
+        text.push_str(&v.to_lowercase());
+    }
+    sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A line name as locks keep it: None for the main line.
+fn line(variant: Option<&str>) -> Option<&str> {
+    variant.map(str::trim).filter(|v| !super::variants::is_main(Some(v)))
 }
 
 fn folder_text(p: &Path) -> String {
@@ -224,6 +258,13 @@ fn folder_text(p: &Path) -> String {
 const COLUMNS: &str = "ID, Ordner, Benutzer, Benutzer_ID, Seit, Projekt_ID";
 /// With the client columns of v17.
 const COLUMNS_V17: &str = "ID, Ordner, Benutzer, Benutzer_ID, Seit, Projekt_ID, Arbeitsplatz, Client_ID, Erneuert";
+/// With the variant column of v28.
+const COLUMNS_V28: &str = "ID, Ordner, Benutzer, Benutzer_ID, Seit, Projekt_ID, Arbeitsplatz, Client_ID, Erneuert, Variante";
+
+/// Whether the table has the variant column (extension v28).
+fn has_variant_column(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "variante")
+}
 
 /// Whether the table has the client columns (extension v17).
 fn has_client_columns(schema: &crate::db::Schema) -> bool {
@@ -231,7 +272,10 @@ fn has_client_columns(schema: &crate::db::Schema) -> bool {
 }
 
 async fn columns(db: &Db) -> &'static str {
-    if has_client_columns(&*db.schema().await) {
+    let schema = db.schema().await;
+    if has_client_columns(&schema) && has_variant_column(&schema) {
+        COLUMNS_V28
+    } else if has_client_columns(&schema) {
         COLUMNS_V17
     } else {
         COLUMNS
@@ -262,6 +306,7 @@ fn from_row(fa: &FileAccess, r: &crate::db::Row) -> FolderLock {
         workstation: opt("arbeitsplatz"),
         client_id: opt("client_id"),
         refreshed: stamp(r, "erneuert"),
+        variant: opt("variante"),
     }
 }
 
@@ -277,6 +322,17 @@ pub async fn find(db: &Db, fa: &FileAccess, folders: &[PathBuf]) -> Result<Optio
     // in the order asked (the most specific folder first)
     let locks: Vec<FolderLock> = rows.iter().map(|r| from_row(fa, r)).collect();
     Ok(folders.iter().find_map(|f| locks.iter().find(|l| &l.folder == f).cloned()).or_else(|| locks.into_iter().next()))
+}
+
+/// The lock of line `variant` (None: the main line) of `folder`.
+pub async fn find_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Option<&str>) -> Result<Option<FolderLock>> {
+    let Some(v) = line(variant) else { return find(db, fa, &[folder.to_path_buf()]).await };
+    if !available(&*db.schema().await) || !has_variant_column(&*db.schema().await) {
+        return Ok(None);
+    }
+    let cols = columns(db).await;
+    let rows = db.query(&format!("SELECT {cols} FROM {TABLE} WHERE Ordner_Hash = ?"), &[Value::Text(hash_line(folder, Some(v)))]).await?;
+    Ok(rows.iter().map(|r| from_row(fa, r)).find(|l| l.folder == folder))
 }
 
 /// All locks, oldest first (empty without the table).
@@ -398,6 +454,15 @@ pub async fn acquire(db: &Db, fa: &FileAccess, folder: &Path, user: &str, user_i
 ///   kept, a client claim refreshes it;
 /// - held by someone else, or by the same user on another workstation: 423 with the holder.
 pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Claim) -> Result<(FolderLock, bool)> {
+    acquire_line(db, fa, folder, None, claim).await
+}
+
+/// [`acquire_claim`] for line `variant` of `folder` (None: the main line).
+/// A variant's lock is independent of the main line's (another user may
+/// edit the main line meanwhile); a lock on a folder around this one held by
+/// someone else still refuses it.
+pub async fn acquire_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Option<&str>, claim: &Claim) -> Result<(FolderLock, bool)> {
+    let variant = line(variant);
     if !available(&*db.schema().await) {
         return Err(conflict(format!(
             "Sperren von Projektordnern sind nicht verfügbar: die Tabelle {TABLE} fehlt (ElageR-Erweiterung v{MIN_DDL_VERSION} nicht installiert)"
@@ -407,13 +472,18 @@ pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Clai
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet – es lässt sich nichts sperren"));
     }
     let client_cols = has_client_columns(&*db.schema().await);
+    if variant.is_some() && !has_variant_column(&*db.schema().await) {
+        return Err(conflict(format!(
+            "Sperren von Varianten brauchen die ElageR-Erweiterung v{} (Spalte Variante in {TABLE}) – ElageR einmal mit beschreibbarer Datenbank starten",
+            super::variants::MIN_DDL_VERSION
+        )));
+    }
     if claim.workstation.is_some() && !client_cols {
         return Err(conflict(format!(
             "Sperren mit Arbeitsplatz brauchen die ElageR-Erweiterung v17 (Spalte Arbeitsplatz in {TABLE}) – ElageR einmal mit beschreibbarer Datenbank starten"
         )));
     }
     let user = claim.user.as_str();
-    let folders = [folder.to_path_buf()];
     let held = |l: FolderLock| async move {
         if !l.held_by(user) {
             return Err(locked_error(&l));
@@ -433,7 +503,7 @@ pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Clai
             return Err(locked_error(&l));
         }
     }
-    if let Some(l) = find(db, fa, &folders).await? {
+    if let Some(l) = find_line(db, fa, folder, variant).await? {
         return held(l).await;
     }
     let project = project_of(db, fa, folder).await.unwrap_or_else(|e| {
@@ -447,13 +517,19 @@ pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Clai
     let mut params = vec![
         Value::DateTime(now),
         Value::Text(folder_text(folder)),
-        Value::Text(hash(folder)),
+        Value::Text(hash_line(folder, variant)),
         Value::Text(name.clone()),
         claim.user_id.map(Value::Int).unwrap_or_else(null_int),
         Value::DateTime(now),
         project.map(Value::Int).unwrap_or_else(null_int),
     ];
-    let sql = if client_cols {
+    let sql = if let (true, Some(v)) = (client_cols, variant) {
+        params.push(opt_text(&claim.workstation));
+        params.push(opt_text(&claim.client_id));
+        params.push(if claim.workstation.is_some() { Value::DateTime(now) } else { Value::NullOf(crate::db::ColKind::DateTime) });
+        params.push(Value::Text(v.to_string()));
+        format!("INSERT INTO {TABLE} (AendDatum, Ordner, Ordner_Hash, Benutzer, Benutzer_ID, Seit, Projekt_ID, Arbeitsplatz, Client_ID, Erneuert, Variante) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    } else if client_cols {
         params.push(opt_text(&claim.workstation));
         params.push(opt_text(&claim.client_id));
         params.push(if claim.workstation.is_some() { Value::DateTime(now) } else { Value::NullOf(crate::db::ColKind::DateTime) });
@@ -468,14 +544,14 @@ pub async fn acquire_claim(db: &Db, fa: &FileAccess, folder: &Path, claim: &Clai
         Err(e) => {
             drop(tx);
             // taken at the same moment by another request: whoever won holds it
-            if let Some(l) = find(db, fa, &folders).await? {
+            if let Some(l) = find_line(db, fa, folder, variant).await? {
                 return held(l).await;
             }
             return Err(e);
         }
     }
-    let l = find(db, fa, &folders).await?.ok_or_else(|| anyhow::anyhow!("Sperre nach dem Anlegen nicht gefunden"))?;
-    tracing::info!("Projektordner {} gesperrt von {}", folder.display(), l.holder_shown());
+    let l = find_line(db, fa, folder, variant).await?.ok_or_else(|| anyhow::anyhow!("Sperre nach dem Anlegen nicht gefunden"))?;
+    tracing::info!("Projektordner {} gesperrt von {}", l.shown(), l.holder_shown());
     Ok((l, true))
 }
 
@@ -499,13 +575,14 @@ async fn touch(db: &Db, fa: &FileAccess, l: &FolderLock, claim: &Claim) -> Resul
     if l.workstation.is_none() {
         tracing::info!("Sperre des Projektordners {} von {} jetzt für Arbeitsplatz {}", l.folder.display(), l.user, claim.workstation.as_deref().unwrap_or(""));
     }
-    find(db, fa, std::slice::from_ref(&l.folder)).await?.ok_or_else(|| super::not_found("Die Sperre gibt es nicht mehr"))
+    find_line(db, fa, &l.folder, l.variant.as_deref()).await?.ok_or_else(|| super::not_found("Die Sperre gibt es nicht mehr"))
 }
 
 /// Refreshes the lock on `folder` for a client: it must exist and be held by the
 /// claim's user (on its workstation, when the lock has one).
-pub async fn refresh(db: &Db, fa: &FileAccess, folder: &Path, claim: &Claim) -> Result<FolderLock> {
-    let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? else {
+/// Line `variant` (None: the main line).
+pub async fn refresh_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Option<&str>, claim: &Claim) -> Result<FolderLock> {
+    let Some(l) = find_line(db, fa, folder, line(variant)).await? else {
         return Err(conflict("Der Projektordner ist nicht gesperrt – erst sperren (POST)"));
     };
     if !l.held_by(&claim.user) || !l.on_workstation(claim.workstation.as_deref()) {
@@ -529,17 +606,24 @@ pub enum Releaser {
 /// the KiCad lock files left in it, so that the next KiCad does not report the
 /// folder as open (a release in ElageR after a crashed or forgotten KiCad).
 pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, clean: bool) -> Result<Option<FolderLock>> {
+    release_line(db, fa, folder, None, by, clean).await
+}
+
+/// [`release`] of line `variant` (None: the main line). A variant's lock has
+/// no KiCad lock files in the folder: `clean` only takes the guard.
+pub async fn release_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Option<&str>, by: &Releaser, clean: bool) -> Result<Option<FolderLock>> {
     if !available(&*db.schema().await) {
         return Ok(None);
     }
-    let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? else { return Ok(None) };
+    let variant = line(variant);
+    let Some(l) = find_line(db, fa, folder, variant).await? else { return Ok(None) };
     let who = match by {
         Releaser::Admin(n) => n,
         Releaser::User(n) if l.held_by(n) => n,
         Releaser::User(_) => {
             return Err(DomainError::Forbidden(format!(
                 "Die Sperre des Projektordners „{}“ hält {} (seit {}) – aufheben kann sie nur {} oder ein Administrator",
-                l.name,
+                l.shown(),
                 l.user,
                 l.since_shown(),
                 l.user
@@ -550,7 +634,7 @@ pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, cle
     // lock files go while the lock still keeps others out, and no KiCad of the
     // next holder can create one in between ([`guard`])
     let _g = if clean { guard(std::slice::from_ref(&l.folder)).await } else { Vec::new() };
-    if clean {
+    if clean && variant.is_none() {
         let (f, fa) = (folder.to_path_buf(), fa.clone());
         let removed = tokio::task::spawn_blocking(move || {
             let mut n = Vec::new();
@@ -571,7 +655,7 @@ pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, cle
     let mut tx = db.begin(who).await?;
     tx.execute(&format!("DELETE FROM {TABLE} WHERE ID = ?"), &[Value::Int(l.id)]).await?;
     tx.commit().await?;
-    tracing::info!("Sperre des Projektordners {} (von {}) aufgehoben durch {who}", folder.display(), l.user);
+    tracing::info!("Sperre des Projektordners {} (von {}) aufgehoben durch {who}", l.shown(), l.user);
     Ok(Some(l))
 }
 
@@ -606,9 +690,21 @@ pub async fn release_taken(db: &Db, l: &FolderLock, who: &str) -> Result<bool> {
 /// held by the releasing user, on that workstation, with that client id (or
 /// none) – an administrator is no holder here, and a lock without workstation
 /// (KiCad over WebDAV, the GUI) is not the client's.
-pub async fn release_from(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, workstation: Option<&str>, client_id: Option<&str>, force: bool) -> Result<Option<FolderLock>> {
+/// Line `variant` (None: the main line).
+#[allow(clippy::too_many_arguments)]
+pub async fn release_from_line(
+    db: &Db,
+    fa: &FileAccess,
+    folder: &Path,
+    variant: Option<&str>,
+    by: &Releaser,
+    workstation: Option<&str>,
+    client_id: Option<&str>,
+    force: bool,
+) -> Result<Option<FolderLock>> {
+    let variant = line(variant);
     if let (false, Some(cid)) = (force, client_id.map(str::trim).filter(|c| !c.is_empty())) {
-        if let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? {
+        if let Some(l) = find_line(db, fa, folder, variant).await? {
             let who = match by {
                 Releaser::Admin(n) | Releaser::User(n) => n,
             };
@@ -619,24 +715,24 @@ pub async fn release_from(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser
             if !own {
                 return Err(conflict(format!(
                     "Die Sperre des Projektordners „{}“ gehört zu {} (nicht zu diesem Client) – nicht aufgehoben (erzwingen mit force=1)",
-                    l.name,
+                    l.shown(),
                     l.holder_shown()
                 )));
             }
         }
     }
     if !force && workstation.is_some_and(|w| !w.trim().is_empty()) {
-        if let Some(l) = find(db, fa, &[folder.to_path_buf()]).await? {
+        if let Some(l) = find_line(db, fa, folder, variant).await? {
             if l.workstation.is_some() && !l.on_workstation(workstation) {
                 return Err(conflict(format!(
                     "Die Sperre des Projektordners „{}“ gehört zu {} – nicht aufgehoben (erzwingen mit force=1)",
-                    l.name,
+                    l.shown(),
                     l.holder_shown()
                 )));
             }
         }
     }
-    release(db, fa, folder, by, true).await
+    release_line(db, fa, folder, variant, by, true).await
 }
 
 /// The lockable folders of project `id`'s folder (its `Handbuch`), most specific first.
@@ -666,6 +762,27 @@ pub async fn project_key(db: &Db, fa: &FileAccess, id: i64) -> Result<PathBuf> {
             "Der Projektordner von Projekt #{id} lässt sich nicht sperren: nur Ordner direkt unter [Dateien] ProjektRoot oder DavSchreibbar"
         ))),
     }
+}
+
+/// The lock of line `variant` (None: main line, the same as [`of_project`]) of project `id`.
+pub async fn of_line(db: &Db, fa: &FileAccess, id: i64, variant: Option<&str>) -> Result<Option<FolderLock>> {
+    let Some(v) = line(variant) else { return of_project(db, fa, id).await };
+    if !available(&*db.schema().await) || (fa.dav_writable.is_empty() && fa.project_root.is_none()) {
+        return Ok(None);
+    }
+    match project_keys(db, fa, id).await?.first() {
+        Some(k) => find_line(db, fa, k, Some(v)).await,
+        None => Ok(None),
+    }
+}
+
+/// All locks of project `id`'s folder: the main line's and the variants'.
+pub async fn of_project_all(db: &Db, fa: &FileAccess, id: i64) -> Result<Vec<FolderLock>> {
+    if !available(&*db.schema().await) || (fa.dav_writable.is_empty() && fa.project_root.is_none()) {
+        return Ok(Vec::new());
+    }
+    let keys = project_keys(db, fa, id).await?;
+    Ok(list(db, fa).await?.into_iter().filter(|l| keys.first() == Some(&l.folder) || (l.variant.is_none() && keys.contains(&l.folder))).collect())
 }
 
 /// The lock on the folder of project `id` (its `Handbuch`), if any.
@@ -756,5 +873,54 @@ mod tests {
         assert!(list(&db, &fa).await.unwrap().is_empty());
         assert_eq!(lock_files(&fa, &f), Some(Vec::new()));
         assert!(f.join("Netzteil.kicad_pcb").exists());
+    }
+
+    /// One lock per line: a variant's lock is independent of the main line's
+    /// and of other variants, guards no write into the folder, but keeps the
+    /// folder from being removed.
+    #[tokio::test]
+    async fn locks_per_line() {
+        let (d, fa, root) = setup();
+        let db = crate::db::test_db(d.path()).await;
+        let f = root.join("Netzteil");
+        let id = super::super::projects::create(&db, &super::super::Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil", "handbuch" => f.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let claim = |u: &str, ws: &str| Claim { user: u.into(), user_id: None, workstation: Some(ws.into()), client_id: Some(format!("{u}-{ws}")) };
+        // main by Anna, RPI by Ben at the same time, BPI by Anna on a second workstation
+        let (main, _) = acquire_line(&db, &fa, &f, None, &claim("Anna", "PC-1")).await.unwrap();
+        let (rpi, new) = acquire_line(&db, &fa, &f, Some("RPI"), &claim("Ben", "PC-2")).await.unwrap();
+        assert!(new && rpi.variant.as_deref() == Some("RPI") && rpi.project_id == Some(id) && rpi.folder == f);
+        assert!(main.variant.is_none() && rpi.id != main.id);
+        let (bpi, _) = acquire_line(&db, &fa, &f, Some("BPI"), &claim("Anna", "PC-3")).await.unwrap();
+        // "main" is the main line; idempotent for the holder on its workstation
+        assert_eq!(acquire_line(&db, &fa, &f, Some("main"), &claim("Anna", "PC-1")).await.unwrap().0.id, main.id);
+        assert_eq!(acquire_line(&db, &fa, &f, Some("RPI"), &claim("Ben", "PC-2")).await.unwrap().0.id, rpi.id);
+        // someone else on a held line: 423 naming the variant
+        let e = acquire_line(&db, &fa, &f, Some("RPI"), &claim("Anna", "PC-1")).await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<DomainError>(), Some(DomainError::Locked(m)) if m.contains("Ben") && m.contains("Variante RPI")), "{e}");
+        // the line's lock as found; the main line's as before
+        assert_eq!(find_line(&db, &fa, &f, Some("rpi")).await.unwrap().map(|l| l.id), Some(rpi.id));
+        assert_eq!(find(&db, &fa, std::slice::from_ref(&f)).await.unwrap().map(|l| l.id), Some(main.id));
+        assert_eq!(of_project(&db, &fa, id).await.unwrap().map(|l| l.id), Some(main.id));
+        assert_eq!(of_line(&db, &fa, id, Some("BPI")).await.unwrap().map(|l| l.id), Some(bpi.id));
+        assert_eq!(of_project_all(&db, &fa, id).await.unwrap().len(), 3);
+        // writes into the folder follow the main line's lock only
+        let inner = keys(&fa, &f.join("a.kicad_pcb"));
+        check_write(&db, &fa, &inner, Some("Anna")).await.unwrap();
+        assert!(check_write(&db, &fa, &inner, Some("Ben")).await.is_err());
+        // removing the folder waits for every line's lock
+        release_line(&db, &fa, &f, None, &Releaser::Admin("Chef".into()), true).await.unwrap();
+        check_write(&db, &fa, &inner, Some("Ben")).await.unwrap();
+        let e = check_remove(&db, &fa, std::slice::from_ref(&f), Some("Anna")).await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<DomainError>(), Some(DomainError::Locked(m)) if m.contains("Ben")), "{e}");
+        // release by the client: only its own line, refresh likewise
+        assert!(refresh_line(&db, &fa, &f, Some("RPI"), &claim("Anna", "PC-1")).await.is_err());
+        refresh_line(&db, &fa, &f, Some("RPI"), &claim("Ben", "PC-2")).await.unwrap();
+        assert!(release_from_line(&db, &fa, &f, Some("RPI"), &Releaser::User("Ben".into()), Some("PC-9"), None, false).await.is_err());
+        let gone = release_from_line(&db, &fa, &f, Some("RPI"), &Releaser::User("Ben".into()), Some("PC-2"), Some("Ben-PC-2"), false).await.unwrap();
+        assert_eq!(gone.map(|l| l.id), Some(rpi.id));
+        let left: Vec<Option<String>> = list(&db, &fa).await.unwrap().into_iter().map(|l| l.variant).collect();
+        assert_eq!(left, [Some("BPI".to_string())]);
     }
 }

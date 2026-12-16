@@ -3,7 +3,10 @@
 <script>
   // Revisions of a project: EleLa versions (projektversion), each tagged
   // v<Version>-<Revision> in the git repository of the project folder.
-  import { api } from '../lib/api.js';
+  // Variants (lines beside main) are branches variante/<Name>; their versions are
+  // tagged v<Version>-<Name>-<Revision> and released/frozen per line. `line` is the
+  // line the buttons act on (chosen in the project header).
+  import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { date, qty } from '../lib/format.js';
@@ -14,7 +17,7 @@
   import ReleaseFiles from './ReleaseFiles.svelte';
   import { checkFiles, uploadFiles } from '../lib/releasefiles.js';
 
-  let { projectId, name = '', onchange = () => {} } = $props();
+  let { projectId, name = '', line = $bindable('main'), onchange = () => {} } = $props();
   let ov = $state(null);
   let busy = $state(false);
   let relOpen = $state(false);
@@ -47,11 +50,25 @@
   const pickNames = $derived(relPick.map((f) => f.name).join(', '));
 
   const repo = $derived(ov?.repo);
+  // lines: main first, then the variants (older version rows have none)
+  const same = (a, b) => (a || 'main').toLowerCase() === (b || 'main').toLowerCase();
+  const lines = $derived(ov?.lines ?? []);
+  const cur = $derived(lines.find((l) => same(l.main ? 'main' : l.name, line)) ?? lines[0] ?? null);
+  const isMain = $derived(!cur || cur.main);
+  const curName = $derived(isMain ? 'main' : cur.name);
+  const frozenNow = $derived(isMain ? ov?.frozen : cur?.frozen);
+  const lineTitle = (l) => (l.main ? (l.display_name ? `${t('variants.main')} – ${l.display_name}` : t('variants.main')) : l.display_name ? `${l.name} – ${l.display_name}` : l.name);
+  // versions grouped per line (one group without heading as long as there are no variants)
+  const groups = $derived(
+    lines.length > 1
+      ? lines.map((l) => ({ l, vs: (ov?.versions ?? []).filter((v) => same(v.line, l.main ? 'main' : l.name)) }))
+      : [{ l: null, vs: ov?.versions ?? [] }],
+  );
   const statusOpts = $derived((ov?.status_codes ?? []).map((c) => ({ value: c.code, label: `${c.kurz} – ${c.text}` })));
   const statusText = (s) => ov?.status_codes.find((c) => c.code === s)?.text ?? '';
   // next revision letter after the newest version
   function suggest() {
-    const last = ov?.versions[0]?.row;
+    const last = (ov?.versions ?? []).find((v) => same(v.line, curName))?.row;
     if (!last) return { version: '1.0', revision: 'A' };
     const r = last.revision ?? '';
     const next = /^[A-Y]$/.test(r) ? String.fromCharCode(r.charCodeAt(0) + 1) : /^\d+$/.test(r) ? String(Number(r) + 1) : '';
@@ -81,7 +98,7 @@
     if (bad) { relError = bad; throw new Error(bad); }
     let r;
     try {
-      r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag });
+      r = await api.post(`/projects/${projectId}/revisions`, { ...relValues, ...v, ohne_tag: withoutTag && isMain, ...(isMain ? {} : { variante: curName }) });
     } catch (e) { relError = e.message; throw e; }
     // the revision exists from here on: nothing below may let "save" release it a second time
     toast(r.tag ? t('revisions.released_tag', { tag: r.tag }) : t('revisions.released'));
@@ -94,9 +111,9 @@
     try { await load(); await loadFiles(); onchange(); } catch (e) { fail(e); }
   }
   async function unfreeze() {
-    if (!(await ask({ title: t('revisions.unfreeze'), text: t('revisions.unfreeze_confirm', { v: ov.frozen.label }), ok: t('revisions.unfreeze') }))) return;
+    if (!(await ask({ title: t('revisions.unfreeze'), text: t('revisions.unfreeze_confirm', { v: frozenNow.label }), ok: t('revisions.unfreeze') }))) return;
     busy = true;
-    try { await api.post(`/projects/${projectId}/revisions/unfreeze`); toast(t('revisions.unfrozen')); await load(); onchange(); }
+    try { await api.post(`/projects/${projectId}/revisions/unfreeze${qs({ variant: isMain ? null : curName })}`); toast(t('revisions.unfrozen')); await load(); onchange(); }
     catch (e) { fail(e); } finally { busy = false; }
   }
   async function initRepo() {
@@ -121,6 +138,56 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   const short = (c) => (c ? c.slice(0, 8) : '');
+
+  // variants: create (from a tag or the head of a line), display name, delete
+  const mayVariant = $derived(!!repo?.repo && lines.length > 0);
+  let varOpen = $state(false);
+  let varValues = $state({});
+  let varError = $state(null);
+  const baseOpts = $derived([
+    ...lines.map((l) => ({ value: l.main ? 'main' : l.name, label: t('variants.base_head', { line: lineTitle(l) }) })),
+    ...(ov?.versions ?? []).filter((v) => v.tag && v.tag_present).map((v) => ({ value: v.tag, label: `${v.tag} · ${v.label}` })),
+  ]);
+  const varFields = $derived([
+    { key: 'name', label: t('variants.name'), required: true, max: 32, hint: t('variants.name_hint') },
+    { key: 'base', label: t('variants.base'), type: 'select', options: baseOpts, required: true, hint: t('variants.base_hint') },
+    { key: 'display_name', label: t('variants.display_name'), max: 50, hint: t('variants.display_name_hint') },
+  ]);
+  function openVariant() {
+    varError = null;
+    // default base: the newest released tag of the chosen line, else its head
+    const tagged = (ov?.versions ?? []).find((v) => same(v.line, curName) && v.tag && v.tag_present);
+    varValues = { base: tagged ? tagged.tag : curName };
+    varOpen = true;
+  }
+  async function createVariant(v) {
+    varError = null;
+    let r;
+    try { r = await api.post(`/projects/${projectId}/variants`, { ...varValues, ...v }); }
+    catch (e) { varError = e.message; throw e; }
+    toast(t('variants.created', { name: r.name, branch: r.branch }));
+    line = r.name;
+    try { await load(); onchange(); } catch (e) { fail(e); }
+  }
+  let dnOpen = $state(false);
+  let dnValues = $state({});
+  let dnError = $state(null);
+  const dnFields = $derived([{ key: 'display_name', label: t('variants.display_name'), max: 50, hint: t('variants.display_name_hint') }]);
+  function openDisplayName() { dnError = null; dnValues = { display_name: cur?.display_name ?? '' }; dnOpen = true; }
+  async function saveDisplayName(v) {
+    dnError = null;
+    try { await api.put(`/projects/${projectId}/variants/${encodeURIComponent(curName)}`, { display_name: (v.display_name ?? dnValues.display_name ?? '').trim() || null }); }
+    catch (e) { dnError = e.message; throw e; }
+    toast(t('variants.saved'));
+    try { await load(); onchange(); } catch (e) { fail(e); }
+  }
+  async function deleteVariant() {
+    const n = curName;
+    if (!(await ask({ title: t('variants.delete'), text: t('variants.delete_q', { name: n }), ok: t('variants.delete'), danger: true }))) return;
+    busy = true;
+    try { await api.del(`/projects/${projectId}/variants/${encodeURIComponent(n)}`); toast(t('variants.deleted', { name: n })); line = 'main'; await load(); onchange(); }
+    catch (e) { fail(e); } finally { busy = false; }
+  }
   // firmware releases (from the firmware section) per hardware revision
   let fw = $state(null);
   const fwFor = (vid) => (fw?.releases ?? []).filter((r) => r.hardware.some((h) => h.id === vid)).map((r) => r.tag);
@@ -128,24 +195,38 @@
 
 {#if ov}
   <div class="row">
-    <h2 class="grow">{t('projects.tab.revisions')}</h2>
-    {#if ov.frozen}
+    <h2 class="grow">{t('projects.tab.revisions')}{#if lines.length > 1 && cur} <span class="muted small">· {lineTitle(cur)}</span>{/if}</h2>
+    {#if mayVariant}
+      <button class="btn" onclick={openVariant} disabled={busy} title={t('variants.new_hint')}>{t('variants.new')}</button>
+      <button class="btn" onclick={openDisplayName} disabled={busy}>{t('variants.rename')}</button>
+    {/if}
+    {#if !isMain}
+      <button class="btn" onclick={deleteVariant} disabled={busy} title={t('variants.delete_hint')}>{t('variants.delete')}</button>
+    {/if}
+    {#if frozenNow}
       <button class="btn" onclick={unfreeze} disabled={busy}>{t('revisions.unfreeze')}</button>
-    {:else}
+    {:else if isMain}
       {#if noTag}
         <button class="btn" onclick={() => openRelease(true)} disabled={busy} title={t('revisions.without_tag_hint')}>{t('revisions.without_tag')}</button>
       {/if}
       <button class="btn primary" onclick={() => openRelease(false)} disabled={busy || noTag || (repo && repo.changes.length > 0)}>{t('revisions.release')}</button>
+    {:else}
+      <button class="btn primary" onclick={() => openRelease(false)} disabled={busy || !repo?.repo || !cur?.head}>{t('revisions.release')}</button>
     {/if}
   </div>
 
-  <section class="state" class:frozen={ov.frozen}>
-    {#if ov.frozen}
-      <p><strong>{t('revisions.frozen', { v: ov.frozen.label })}</strong> {t('revisions.frozen_hint')}</p>
+  <section class="state" class:frozen={frozenNow}>
+    {#if frozenNow}
+      <p><strong>{t('revisions.frozen', { v: frozenNow.label })}</strong> {isMain ? t('revisions.frozen_hint') : t('variants.frozen_hint')}</p>
     {:else}
       <p>{t('revisions.editable')}</p>
     {/if}
-    {#if !ov.folder}
+    {#if !isMain}
+      <p class="mono small">
+        {t('revisions.branch')}: {cur.branch} · HEAD {short(cur.head) || '–'}{#if cur.base} · {t('variants.from', { base: cur.base })}{/if}
+      </p>
+      <p class="muted small">{t('variants.tree_hint')}</p>
+    {:else if !ov.folder}
       <p class="muted">{t('revisions.no_folder')}</p>
     {:else if ov.repo_error}
       <p class="bad">{ov.repo_error}</p>
@@ -170,11 +251,14 @@
 
   {#if relfilesError}<p class="bad small">{t('relfiles.title')}: {relfilesError}</p>{/if}
   {#if ov.versions.length}
+    {#each groups as g (g.l?.name ?? '')}
+    {#if g.l}<h3 class:curline={same(g.l.main ? 'main' : g.l.name, curName)}>{lineTitle(g.l)}{#if !g.l.main} <span class="muted small mono">{g.l.branch}</span>{/if}</h3>{/if}
+    {#if g.vs.length}
     <table class="data">
       <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
       <tbody>
-        {#each ov.versions as v (v.row.id)}
-          <tr class:current={ov.frozen?.version_id === v.row.id}>
+        {#each g.vs as v (v.row.id)}
+          <tr class:current={ov.frozen?.version_id === v.row.id || lines.some((l) => l.frozen?.version_id === v.row.id)}>
             <td class="mono"><strong>{v.label}</strong></td>
             <td class="mono small">
               {#if v.tag}
@@ -193,13 +277,17 @@
             <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
             <td class="small"><ReleaseFiles {projectId} kind="hw" refId={v.row.id} overview={relfiles} label={v.tag ?? v.label} projectName={name} onchange={loadFiles} /></td>
             <td class="num rowbtns">
-              <button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>
+              {#if same(v.line, 'main')}<button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>{/if}
               {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
             </td>
           </tr>
         {/each}
       </tbody>
     </table>
+    {:else}
+    <p class="empty small">{t('revisions.empty')}</p>
+    {/if}
+    {/each}
   {:else}
     <p class="empty">{t('revisions.empty')}</p>
   {/if}
@@ -213,7 +301,9 @@
   <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} {relfiles} onfiles={loadFiles} projectName={name} />
 {/if}
 
-<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : t('revisions.release')} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
+<FormDialog bind:open={varOpen} title={t('variants.new')} fields={varFields} values={varValues} onsave={createVariant} saveLabel={t('variants.new')} error={varError} />
+<FormDialog bind:open={dnOpen} title={`${t('variants.rename')} · ${cur ? lineTitle(cur) : ''}`} fields={dnFields} values={dnValues} onsave={saveDisplayName} error={dnError} />
+<FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : isMain ? t('revisions.release') : `${t('revisions.release')} · ${curName}`} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
 
 {#snippet pickFiles()}
   <label class="pickfiles">
@@ -255,5 +345,6 @@
   tr.current td { background: var(--copper-tint); }
   .rowbtns { white-space: nowrap; }
   .pre { white-space: pre-line; }
+  h3.curline { color: var(--copper); }
   .pickfiles { display: grid; gap: 2px; font-size: 0.86rem; color: var(--ink-2); margin-top: var(--s3); }
 </style>

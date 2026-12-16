@@ -16,7 +16,9 @@
   import { copyText } from '../lib/clipboard.js';
   import { dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand, onWindows } from '../lib/kicadlink.js';
   // readonly: the link asks for a read-only copy (`&readonly=1`, no lock)
-  let { open = $bindable(false), url = '', link = '', readonly = false } = $props();
+  // variant: name of the chosen variant line ('' = main); it opens only through
+  // elager-cli, so without a link the dialog offers no WebDAV address for it
+  let { open = $bindable(false), url = '', link = '', readonly = false, variant = '' } = $props();
 
   const https = location.protocol === 'https:';
   const setup = setupCommands(location.origin);
@@ -58,6 +60,8 @@
       <code class="mono small">{openCommand(link, windows)}</code>
       <button class="btn small quiet" onclick={() => copy(openCommand(link, windows))}>{t('dav.copy')}</button>
     </div>
+  {:else if variant}
+    <p class="warn small">{t('kicadlink.variant_cli_only', { variant })}</p>
   {:else if url}
     <div class="line">
       <code class="mono small">{url}</code>

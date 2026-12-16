@@ -44,6 +44,7 @@ pub mod sheet;
 pub mod stock;
 pub mod stockvalue;
 pub mod validate;
+pub mod variants;
 pub mod wiki;
 
 use crate::db::{Row, Value};

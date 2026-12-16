@@ -590,6 +590,8 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/order-missing", post(project_order_missing))
         .route("/projects/{id}/revisions", get(project_revisions).post(project_release))
         .route("/projects/{id}/revisions/unfreeze", post(project_unfreeze))
+        .route("/projects/{id}/variants", get(project_variants).post(project_variant_create))
+        .route("/projects/{id}/variants/{name}", put(project_variant_update).delete(project_variant_delete))
         .route("/projects/{id}/revisions/{vid}/positions", get(project_revision_positions))
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
@@ -1636,6 +1638,9 @@ pub async fn project_with_lock(st: &AppState, id: i64) -> anyhow::Result<J> {
         None
     });
     v["lock"] = serde_json::to_value(lock)?;
+    // the locks of the variant lines (elager-cli checkouts of their branches)
+    let all = domain::folderlocks::of_project_all(&st.db, &st.files, id).await.unwrap_or_default();
+    v["variant_locks"] = serde_json::to_value(all.into_iter().filter(|l| l.variant.is_some()).collect::<Vec<_>>())?;
     Ok(v)
 }
 
@@ -2970,15 +2975,94 @@ async fn project_release(
         None => Vec::new(),
     };
     if dir.is_some() {
-        // the tag is written into the folder's repository
-        domain::folderlocks::check_project(&st.db, &st.files, id, lock_writer(&access).as_deref()).await?;
+        // the tag is written into the folder's repository (on a variant: its branch)
+        check_line_lock(&st, id, b.variante.as_deref(), lock_writer(&access).as_deref()).await?;
     }
     Ok(Json(domain::revisions::release(&st.db, &a, id, &b, dir).await?))
 }
 
-async fn project_unfreeze(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+/// Refuses a release on line `variant` (None: main line) of project `id`
+/// while someone other than `writer` holds that line's lock.
+pub async fn check_line_lock(st: &AppState, id: i64, variant: Option<&str>, writer: Option<&str>) -> anyhow::Result<()> {
+    if domain::variants::is_main(variant) {
+        return domain::folderlocks::check_project(&st.db, &st.files, id, writer).await;
+    }
+    let l = domain::variants::find(&st.db, id, variant).await?;
+    match domain::folderlocks::of_line(&st.db, &st.files, id, Some(&l.name)).await? {
+        Some(lk) if !writer.is_some_and(|w| lk.held_by(w)) => Err(domain::folderlocks::locked_error(&lk)),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct LineQ {
+    #[serde(default)]
+    variant: Option<String>,
+}
+
+async fn project_unfreeze(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Query(q): Query<LineQ>) -> R<J> {
+    if let Some(v) = q.variant.filter(|v| !domain::variants::is_main(Some(v))) {
+        let vid = domain::revisions::unfreeze_variant(&st.db, &a, id, &v).await?;
+        return Ok(Json(json!({"ok": true, "variant": v, "was_frozen_at": vid})));
+    }
     let copy = domain::revisions::unfreeze(&st.db, &a, id).await?;
     Ok(Json(json!({"ok": true, "copy_id": copy})))
+}
+
+/// The lines of a project (main and variants) with the lock of each.
+async fn project_variants(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    let lines = domain::variants::list(&st.db, id).await?;
+    let locks = domain::folderlocks::of_project_all(&st.db, &st.files, id).await.unwrap_or_default();
+    let out: Vec<J> = lines
+        .into_iter()
+        .map(|l| {
+            let lock = locks.iter().find(|k| k.variant.as_deref().map(str::to_lowercase) == l.variant().map(str::to_lowercase));
+            let mut v = serde_json::to_value(&l).unwrap_or_default();
+            v["lock"] = serde_json::to_value(lock).unwrap_or_default();
+            v
+        })
+        .collect();
+    Ok(Json(json!({"lines": out, "available": domain::variants::available(&*st.db.schema().await)})))
+}
+
+/// Creates a variant: its branch in the project's repository (under the
+/// folder's guard: no push in between), then its row.
+pub async fn create_line_variant(st: &AppState, actor: &domain::Actor, id: i64, nv: &domain::variants::NewVariant) -> Result<domain::variants::Line, ApiError> {
+    let dir = project_folder(st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen – Varianten brauchen sein Git-Repository".into()))?;
+    let _g = domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, &dir).unwrap_or_else(|| dir.clone())]).await;
+    Ok(domain::variants::create(&st.db, actor, id, &dir, nv).await?)
+}
+
+/// Deletes a variant (its branch kept as a ref, see [`domain::variants::delete`]).
+pub async fn delete_line_variant(st: &AppState, actor: &domain::Actor, id: i64, name: &str) -> Result<domain::variants::Deleted, ApiError> {
+    // an unreachable folder is an error, not "no folder": the branch must be
+    // checked and kept, never left behind (variants::delete refuses without it)
+    let dir = project_folder(st, id).await?;
+    let _g = match &dir {
+        Some(d) => domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, d).unwrap_or_else(|| d.clone())]).await,
+        None => Vec::new(),
+    };
+    Ok(domain::variants::delete(&st.db, &st.files, actor, id, dir.as_deref(), name).await?)
+}
+
+async fn project_variant_create(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::variants::NewVariant>) -> R<domain::variants::Line> {
+    Ok(Json(create_line_variant(&st, &a, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct VariantUpdate {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+async fn project_variant_update(State(st): State<Shared>, User(a): User, Path((id, name)): Path<(i64, String)>, Json(b): Json<VariantUpdate>) -> R<domain::variants::Line> {
+    Ok(Json(domain::variants::set_display_name(&st.db, &a, id, Some(&name), b.display_name.as_deref()).await?))
+}
+
+async fn project_variant_delete(State(st): State<Shared>, User(a): User, Path((id, name)): Path<(i64, String)>) -> R<domain::variants::Deleted> {
+    Ok(Json(delete_line_variant(&st, &a, id, &name).await?))
 }
 
 async fn project_revision_positions(State(st): State<Shared>, Path((id, vid)): Path<(i64, i64)>) -> R<Vec<crate::db::Row>> {

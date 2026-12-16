@@ -12,6 +12,13 @@ const NAME: [&str; 5] = ["NAME", "NAME", "NOM", "NOMBRE", "NOME"];
 const FOLDER: [&str; 5] = ["DIR", "ORDNER", "DOSSIER", "CARPETA", "PASTA"];
 const ID: [&str; 5] = ["ID"; 5];
 const PROJECT_ID: [&str; 5] = ["Project ID", "Projekt-ID", "Identifiant du projet", "Identificador del proyecto", "Identificador do projeto"];
+const VARIANT: [&str; 5] = [
+    "Copy of a variant (branch variante/<name>) instead of the main line",
+    "Kopie einer Variante (Zweig variante/<Name>) statt der Hauptlinie",
+    "Copie d'une variante (branche variante/<nom>) au lieu de la ligne principale",
+    "Copia de una variante (rama variante/<nombre>) en lugar de la línea principal",
+    "Cópia de uma variante (ramo variante/<nome>) em vez da linha principal",
+];
 
 pub const TEXTS: &[Entry] = &[
     (
@@ -106,19 +113,19 @@ pub const TEXTS: &[Entry] = &[
         [
             "Open an elager:// link (KiCad project from the ElageR server); called by the desktop for links \
              from the browser. With project=<ID> the daemon locks the project, fetches it with git and uploads \
-             it again after KiCad; with readonly=1 (or --read-only) read-only, without a lock",
+             it again after KiCad; with variant=<name> a variant (branch variante/<name>, own lock and copy); with readonly=1 (or --read-only) read-only, without a lock",
             "Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop für Links aus dem Browser \
              aufgerufen. Mit project=<ID> sperrt der Daemon das Projekt, holt es per Git und lädt es nach KiCad \
-             wieder hoch; mit readonly=1 (oder --read-only) nur lesend, ohne Sperre",
+             wieder hoch; mit variant=<Name> eine Variante (Zweig variante/<Name>, eigene Sperre und Kopie); mit readonly=1 (oder --read-only) nur lesend, ohne Sperre",
             "Ouvrir un lien elager:// (projet KiCad du serveur ElageR) ; appelé par le bureau pour les liens du \
              navigateur. Avec project=<ID>, le démon verrouille le projet, le récupère avec git et le renvoie \
-             après KiCad ; avec readonly=1 (ou --read-only) en lecture seule, sans verrou",
+             après KiCad ; avec variant=<nom> une variante (branche variante/<nom>, verrou et copie propres) ; avec readonly=1 (ou --read-only) en lecture seule, sans verrou",
             "Abrir un enlace elager:// (proyecto KiCad del servidor ElageR); lo llama el escritorio para enlaces \
              del navegador. Con project=<ID> el demonio bloquea el proyecto, lo trae con git y lo vuelve a subir \
-             tras KiCad; con readonly=1 (o --read-only) solo lectura, sin bloqueo",
+             tras KiCad; con variant=<nombre> una variante (rama variante/<nombre>, bloqueo y copia propios); con readonly=1 (o --read-only) solo lectura, sin bloqueo",
             "Abrir uma ligação elager:// (projeto KiCad do servidor ElageR); chamado pelo ambiente de trabalho \
              para ligações do navegador. Com project=<ID> o serviço bloqueia o projeto, obtém-no com git e \
-             volta a enviá-lo depois do KiCad; com readonly=1 (ou --read-only) só leitura, sem bloqueio",
+             volta a enviá-lo depois do KiCad; com variant=<nome> uma variante (ramo variante/<nome>, bloqueio e cópia próprios); com readonly=1 (ou --read-only) só leitura, sem bloqueio",
         ],
     ),
     (
@@ -307,6 +314,8 @@ pub const TEXTS: &[Entry] = &[
     ),
     ("projects push/id#value", ID),
     ("projects push/id", PROJECT_ID),
+    ("projects push/variant#value", NAME),
+    ("projects push/variant", VARIANT),
     (
         "projects discard",
         [
@@ -319,6 +328,8 @@ pub const TEXTS: &[Entry] = &[
     ),
     ("projects discard/id#value", ID),
     ("projects discard/id", PROJECT_ID),
+    ("projects discard/variant#value", NAME),
+    ("projects discard/variant", VARIANT),
     (
         "projects discard/yes",
         ["Without asking", "Ohne Rückfrage", "Sans demander de confirmation", "Sin preguntar", "Sem perguntar"],

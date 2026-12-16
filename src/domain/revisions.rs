@@ -18,6 +18,13 @@
 //!   positions are the rows with `ID_ID_Version` NULL and not deleted.
 //! - The state of version V: per position chain the row with the largest
 //!   `ProjektVersion_ID` ≤ V (version IDs grow), unless that row is deleted.
+//!
+//! Variants ([`super::variants`]): a release on a variant line tags the head
+//! of its branch `v<Version>-<Name>-<Rev>`, inserts a `projektversion` row
+//! (linked to the line in `elager_projektversion_linie`) and freezes only that
+//! line. EleLa's frozen state (`projekt.ProjektVersion_ID`) and the BOM
+//! positions belong to the main line and are not touched; a variant's version
+//! has no BOM state of its own ([`positions_at`] refuses it).
 
 use super::{conflict, invalid, not_found, Actor};
 use crate::db::crud::{self, Data};
@@ -197,6 +204,12 @@ pub async fn positions_at(db: &Db, id: i64, vid: i64) -> Result<Vec<Row>> {
     if v.int("projekt_id") != Some(id) {
         return Err(not_found(format!("Version #{vid} gehört nicht zu Projekt #{id}")));
     }
+    if let Some(name) = super::variants::line_of_version(db, vid).await? {
+        return Err(conflict(format!(
+            "Version {} gehört zur Variante {name} – Varianten haben in der Datenbank keine eigene Stückliste (die Stückliste ist die der Hauptlinie)",
+            label(&v)
+        )));
+    }
     let rows = db
         .query(
             "SELECT pp.*, b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, v.ArtikelNr AS v_artikelnr, \
@@ -243,6 +256,10 @@ pub struct NewRevision {
     /// Freeze in the database only, without a git tag (folder unavailable or no repository).
     #[serde(default)]
     pub ohne_tag: bool,
+    /// Line of the release: None or `main` for the main line, else the name of
+    /// a variant ([`super::variants`]).
+    #[serde(default, alias = "variant")]
+    pub variante: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -253,9 +270,11 @@ pub struct Released {
     pub positionen: u64,
 }
 
-/// Checks the input and that the project can be frozen; returns the tag name.
+/// Checks the input and that the line (the project, or a variant) can be
+/// frozen; returns the tag name.
 pub async fn prepare(db: &Db, id: i64, r: &NewRevision) -> Result<String> {
-    let tag = crate::gitrepo::tag_name(&r.version, &r.revision).map_err(|e| invalid(e.to_string()))?;
+    let line = super::variants::variant(db, id, r.variante.as_deref()).await?;
+    let tag = super::variants::tag_name(&r.version, &r.revision, line.as_ref().and_then(|l| l.variant())).map_err(|e| invalid(e.to_string()))?;
     if let Some(s) = r.status {
         if !STATUS.iter().any(|c| c.code == s) {
             return Err(invalid(format!("Status {s} unbekannt (0–5)")));
@@ -266,35 +285,65 @@ pub async fn prepare(db: &Db, id: i64, r: &NewRevision) -> Result<String> {
     if p.int("id_id_version").is_some() {
         return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand und kann nicht freigegeben werden")));
     }
-    if let Some(f) = frozen(db, &p).await? {
-        return Err(conflict(format!("Projekt ist schon als Version {} eingefroren – erst „Neue Revision beginnen“", f.label)));
+    match &line {
+        None => {
+            if let Some(f) = frozen(db, &p).await? {
+                return Err(conflict(format!("Projekt ist schon als Version {} eingefroren – erst „Neue Revision beginnen“", f.label)));
+            }
+        }
+        Some(l) => {
+            if let Some(f) = frozen_line(db, l).await? {
+                return Err(conflict(format!("Variante {} ist schon als Version {} eingefroren – erst „Neue Revision beginnen“", l.name, f.label)));
+            }
+        }
     }
+    // revisions count per line: the same version/revision may exist on another line
+    let mut params = vec![Value::Int(id), Value::Text(r.version.trim().to_string()), Value::Text(r.revision.trim().to_string())];
+    let of_line = if super::variants::available(&*db.schema().await) {
+        match &line {
+            None => " AND NOT EXISTS (SELECT 1 FROM elager_projektversion_linie vl WHERE vl.ProjektVersion_ID = projektversion.ID)".to_string(),
+            Some(l) => {
+                params.push(Value::Int(l.id.unwrap_or(0)));
+                " AND EXISTS (SELECT 1 FROM elager_projektversion_linie vl WHERE vl.ProjektVersion_ID = projektversion.ID AND vl.Linie_ID = ?)".to_string()
+            }
+        }
+    } else {
+        String::new()
+    };
     let same = db
         .scalar(
-            "SELECT COUNT(*) AS n FROM projektversion WHERE Projekt_ID = ? AND Version = ? AND Revision = ? AND COALESCE(Geloescht, 0) = 0",
-            &[Value::Int(id), Value::Text(r.version.trim().to_string()), Value::Text(r.revision.trim().to_string())],
+            &format!("SELECT COUNT(*) AS n FROM projektversion WHERE Projekt_ID = ? AND Version = ? AND Revision = ? AND COALESCE(Geloescht, 0) = 0{of_line}"),
+            &params,
         )
         .await?
         .as_i64()
         .unwrap_or(0);
     if same > 0 {
-        return Err(conflict(format!("Version {} Rev. {} gibt es für dieses Projekt schon", r.version.trim(), r.revision.trim())));
+        let on = line.as_ref().map(|l| format!(" (Variante {})", l.name)).unwrap_or_default();
+        return Err(conflict(format!("Version {} Rev. {}{on} gibt es für dieses Projekt schon", r.version.trim(), r.revision.trim())));
     }
     Ok(tag)
 }
 
-/// Freezes project `id` as a new version (database part). `git` = tag and commit when tagged.
-pub async fn freeze(db: &Db, actor: &Actor, id: i64, r: &NewRevision, git: Option<(&str, &str)>) -> Result<Released> {
-    let mut tx = db.begin(&actor.user).await?;
-    let p = ensure_editable(&mut tx, id).await?;
+/// The frozen state of variant line `l`.
+pub async fn frozen_line(db: &Db, l: &super::variants::Line) -> Result<Option<Frozen>> {
+    let Some(vid) = l.frozen_version_id else { return Ok(None) };
+    let v = crud::get(db, "projektversion", vid).await?;
+    Ok(Some(Frozen { version_id: vid, label: v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}")) }))
+}
+
+/// The `projektversion` row of a release of project row `p`.
+fn version_data(p: &Row, actor: &Actor, r: &NewRevision, line: Option<&str>, git: Option<(&str, &str)>) -> Data {
+    let id = p.int("id").unwrap_or(0);
     let (ver, rev) = (r.version.trim().to_string(), r.revision.trim().to_string());
+    let on = line.map(|l| format!(" ({l})")).unwrap_or_default();
     let bez = r
         .bezeichnung
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
-        .unwrap_or_else(|| format!("Version {ver} Rev. {rev}"));
+        .unwrap_or_else(|| format!("Version {ver} Rev. {rev}{on}"));
     let mut d = crate::data! {
         "projekt_id" => id,
         "bezeichnung" => bez.chars().take(100).collect::<String>(),
@@ -316,6 +365,54 @@ pub async fn freeze(db: &Db, actor: &Actor, id: i64, r: &NewRevision, git: Optio
     if let Some((tag, commit)) = git {
         d.insert("info".into(), Value::Text(format!("{INFO_GIT}{tag} {commit}")));
     }
+    d
+}
+
+/// Freezes variant line `l` of project `id` as a new version: a `projektversion`
+/// row linked to the line, the line frozen at it. The project row, its EleLa
+/// frozen state and the BOM positions stay as they are (main line).
+pub async fn freeze_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::Line, r: &NewRevision, git: Option<(&str, &str)>) -> Result<Released> {
+    let row = l.id.ok_or_else(|| not_found(format!("Variante {} nicht gefunden", l.name)))?;
+    let mut tx = db.begin(&actor.user).await?;
+    let p = crud::lock_row(&mut tx, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    if p.int("id_id_version").is_some() {
+        return Err(conflict(format!("Projekt #{id} ist ein älterer Versionsstand und kann nicht freigegeben werden")));
+    }
+    if super::projects::trashed_tx(&mut tx, &p).await? {
+        return Err(super::projects::in_trash(id, p.text("bezeichnung")));
+    }
+    let now = super::variants::lock(&mut tx, row).await?;
+    if now.frozen_version_id.is_some() {
+        return Err(conflict(format!("Variante {} ist schon eingefroren – erst „Neue Revision beginnen“", l.name)));
+    }
+    let vid = crud::insert(&mut tx, "projektversion", &version_data(&p, actor, r, Some(&l.name), git)).await?;
+    super::variants::record_version(&mut tx, vid, row, id).await?;
+    super::variants::set_frozen(&mut tx, row, Some(vid)).await?;
+    tx.commit().await?;
+    Ok(Released { version_id: vid, tag: git.map(|g| g.0.to_string()), commit: git.map(|g| g.1.to_string()), positionen: 0 })
+}
+
+/// "Neue Revision beginnen" on variant `name`: the line becomes editable again
+/// (pushes to its branch are accepted). Returns the version it was frozen at.
+pub async fn unfreeze_variant(db: &Db, actor: &Actor, id: i64, name: &str) -> Result<i64> {
+    refuse_readonly(db)?;
+    let l = super::variants::find(db, id, Some(name)).await?;
+    let row = l.id.ok_or_else(|| not_found(format!("Variante {name} nicht gefunden")))?;
+    let mut tx = db.begin(&actor.user).await?;
+    let now = super::variants::lock(&mut tx, row).await?;
+    let Some(vid) = now.frozen_version_id else {
+        return Err(conflict(format!("Variante {} ist nicht eingefroren – sie kann schon geändert werden", l.name)));
+    };
+    super::variants::set_frozen(&mut tx, row, None).await?;
+    tx.commit().await?;
+    Ok(vid)
+}
+
+/// Freezes project `id` as a new version (database part). `git` = tag and commit when tagged.
+pub async fn freeze(db: &Db, actor: &Actor, id: i64, r: &NewRevision, git: Option<(&str, &str)>) -> Result<Released> {
+    let mut tx = db.begin(&actor.user).await?;
+    let p = ensure_editable(&mut tx, id).await?;
+    let d = version_data(&p, actor, r, None, git);
     let vid = crud::insert(&mut tx, "projektversion", &d).await?;
     crud::update(&mut tx, "projekt", id, &crate::data! {"projektversion_id" => vid}).await?;
     // row by row, so IDGUIDT/AendDatum are stamped like any EleLa change
@@ -456,12 +553,9 @@ pub async fn update_meta(db: &Db, actor: &Actor, id: i64, vid: i64, m: &MetaChan
 /// tag and commit; `tag_present`/`tag_moved` only when the project's repository
 /// could be asked (`dir`), otherwise left out. Never fails, so a saved change
 /// is never reported as failed.
-pub async fn describe(v: Row, dir: Option<&std::path::Path>) -> serde_json::Value {
-    let (tag, commit) = match git_ref(&v) {
-        Some((t, c)) => (Some(t), c),
-        None => (crate::gitrepo::tag_name(&v.text("version").unwrap_or_default(), &v.text("revision").unwrap_or_default()).ok(), None),
-    };
-    let mut out = serde_json::json!({"label": label(&v), "tag": tag, "commit": commit});
+pub async fn describe(v: Row, line: Option<String>, dir: Option<&std::path::Path>) -> serde_json::Value {
+    let (tag, commit) = tag_of(&v, line.as_deref());
+    let mut out = serde_json::json!({"label": line_label(&v, line.as_deref()), "tag": tag, "commit": commit, "line": line.as_deref().unwrap_or(super::variants::MAIN)});
     // only the folder's own repository counts (not one of a parent folder)
     if let (Some(t), Some(d)) = (&tag, dir.filter(|d| d.join(".git").exists())) {
         if let Ok(found) = crate::gitrepo::tag_commit(d, t).await {
@@ -473,12 +567,31 @@ pub async fn describe(v: Row, dir: Option<&std::path::Path>) -> serde_json::Valu
     out
 }
 
+/// Tag and commit of version `v` on line `line` (None: main): the ones ElageR
+/// stored, else the tag the scheme gives.
+fn tag_of(v: &Row, line: Option<&str>) -> (Option<String>, Option<String>) {
+    match git_ref(v) {
+        Some((t, c)) => (Some(t), c),
+        None => (super::variants::tag_name(&v.text("version").unwrap_or_default(), &v.text("revision").unwrap_or_default(), line).ok(), None),
+    }
+}
+
+/// [`label`] with the variant in front: `RPI 1.0 Rev. A`.
+pub fn line_label(v: &Row, line: Option<&str>) -> String {
+    match line {
+        Some(l) => format!("{l} {}", label(v)),
+        None => label(v),
+    }
+}
+
 /// One version with its git tag state.
 #[derive(Debug, Serialize)]
 pub struct RevisionInfo {
     /// The `projektversion` row.
     pub row: Row,
     pub label: String,
+    /// `main` or the name of the variant the version belongs to.
+    pub line: String,
     /// Tag name ElageR stored, or the one the scheme gives for version/revision.
     pub tag: Option<String>,
     /// Commit stored at release time.
@@ -499,9 +612,22 @@ pub struct Overview {
     /// Why the repository could not be read (folder not released, git missing …).
     pub repo_error: Option<String>,
     pub versions: Vec<RevisionInfo>,
+    /// The lines: main first, then the variants ([`super::variants`]).
+    pub lines: Vec<LineInfo>,
     /// Revision tags in the repository without a version in the database.
     pub foreign_tags: Vec<crate::gitrepo::Tag>,
     pub status_codes: &'static [super::codes::Code],
+}
+
+/// A line with its head and frozen state.
+#[derive(Debug, Serialize)]
+pub struct LineInfo {
+    #[serde(flatten)]
+    pub line: super::variants::Line,
+    /// Commit of the branch head (when the repository could be read).
+    pub head: Option<String>,
+    /// Frozen at a version (main line: EleLa's frozen state of the project).
+    pub frozen: Option<Frozen>,
 }
 
 /// Frozen state of project row `p`.
@@ -515,6 +641,7 @@ pub async fn frozen(db: &Db, p: &Row) -> Result<Option<Frozen>> {
 /// `dir`: resolved project folder, None without folder, or the reason it is unavailable.
 pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::path::PathBuf>, String>) -> Result<Overview> {
     let p = super::projects::ensure_live(db, id).await?;
+    let folder_dir = dir.as_ref().ok().cloned().flatten();
     let (repo, repo_error) = match dir {
         Ok(Some(d)) => match crate::gitrepo::state(&d).await {
             Ok(s) => (Some(s), None),
@@ -526,17 +653,17 @@ pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::pat
     let tags = repo.as_ref().map(|r| r.tags.clone()).unwrap_or_default();
     let mut known = std::collections::HashSet::new();
     let mut versions = Vec::new();
+    let of_line = super::variants::version_lines(db, id).await?;
     for v in list(db, id).await? {
-        let (tag, commit) = match git_ref(&v) {
-            Some((t, c)) => (Some(t), c),
-            None => (crate::gitrepo::tag_name(&v.text("version").unwrap_or_default(), &v.text("revision").unwrap_or_default()).ok(), None),
-        };
+        let line = v.int("id").and_then(|vid| of_line.get(&vid)).map(String::as_str);
+        let (tag, commit) = tag_of(&v, line);
         let found = tag.as_ref().and_then(|t| tags.iter().find(|x| &x.name == t));
         if let Some(t) = &tag {
             known.insert(t.clone());
         }
         versions.push(RevisionInfo {
-            label: label(&v),
+            label: line_label(&v, line),
+            line: line.unwrap_or(super::variants::MAIN).to_string(),
             tag_present: found.is_some(),
             tag_moved: matches!((found, &commit), (Some(f), Some(c)) if &f.commit != c),
             tag,
@@ -545,9 +672,31 @@ pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::pat
         });
     }
     let foreign_tags = tags.into_iter().filter(|t| !known.contains(&t.name)).collect();
+    let main_frozen = frozen(db, &p).await?;
+    let mut lines = Vec::new();
+    // versions belong to the original project; an older version row has no lines
+    if p.int("id_id_version").is_none() {
+        let repo_dir = folder_dir.filter(|_| repo.as_ref().is_some_and(|r| r.repo));
+        for mut l in super::variants::list(db, id).await? {
+            let (head, fr) = if l.main {
+                if let Some(b) = repo.as_ref().and_then(|r| r.branch.clone()) {
+                    l.branch = b;
+                }
+                (repo.as_ref().and_then(|r| r.head.clone()), main_frozen.clone())
+            } else {
+                let head = match &repo_dir {
+                    Some(d) => crate::gitrepo::branch_commit(d, &l.branch).await.ok().flatten(),
+                    None => None,
+                };
+                (head, frozen_line(db, &l).await?)
+            };
+            lines.push(LineInfo { line: l, head, frozen: fr });
+        }
+    }
     Ok(Overview {
         projekt_id: id,
-        frozen: frozen(db, &p).await?,
+        lines,
+        frozen: main_frozen,
         folder: p.text("handbuch").filter(|h| !h.trim().is_empty()),
         repo,
         repo_error,
@@ -563,6 +712,9 @@ pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::pat
 pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Option<std::path::PathBuf>) -> Result<Released> {
     refuse_readonly(db)?;
     let tag = prepare(db, id, r).await?;
+    if let Some(l) = super::variants::variant(db, id, r.variante.as_deref()).await? {
+        return release_variant(db, actor, id, &l, r, &tag, dir).await;
+    }
     let Some(dir) = dir.filter(|_| !r.ohne_tag) else {
         return freeze(db, actor, id, r, None).await;
     };
@@ -584,6 +736,37 @@ pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Opti
         Ok(rel) => Ok(rel),
         Err(e) => {
             if let Err(e2) = crate::gitrepo::delete_tag(&dir, &tag).await {
+                tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
+            }
+            Err(e)
+        }
+    }
+}
+
+/// [`release`] on variant line `l`: tag on the head of its branch (the
+/// folder's working tree does not matter), then the version and the line frozen.
+async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::Line, r: &NewRevision, tag: &str, dir: Option<std::path::PathBuf>) -> Result<Released> {
+    let Some(dir) = dir.filter(|_| !r.ohne_tag) else {
+        return freeze_variant(db, actor, id, l, r, None).await;
+    };
+    let commit = crate::gitrepo::branch_commit(&dir, &l.branch)
+        .await
+        .map_err(|e| conflict(e.to_string()))?
+        .ok_or_else(|| conflict(format!("Den Zweig {} der Variante gibt es im Repository nicht", l.branch)))?;
+    let p = crud::get(db, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
+    let mut msg = r.bezeichnung.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+        format!("{} – Version {} Rev. {} (Variante {})", p.text("bezeichnung").unwrap_or_default(), r.version.trim(), r.revision.trim(), l.name)
+    });
+    if let Some(b) = r.beschreibung.as_deref().filter(|s| !s.trim().is_empty()) {
+        msg.push_str("\n\n");
+        msg.push_str(b.trim());
+    }
+    msg.push_str(&format!("\n\nElageR: Projekt #{id}, Variante {}", l.name));
+    crate::gitrepo::create_tag_on(&dir, tag, &commit, &msg, &actor.user, &actor.computer).await.map_err(|e| conflict(e.to_string()))?;
+    match freeze_variant(db, actor, id, l, r, Some((tag, &commit))).await {
+        Ok(rel) => Ok(rel),
+        Err(e) => {
+            if let Err(e2) = crate::gitrepo::delete_tag(&dir, tag).await {
                 tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
             }
             Err(e)
@@ -835,9 +1018,9 @@ mod tests {
         let v1 = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap();
         // the answer of update_project_revision knows the tag of the folder's repository
         let row = update_meta(&db, &actor, pj, v1.version_id, &MetaChange { status: Some(3), ..Default::default() }).await.unwrap();
-        let j = describe(row.clone(), Some(&dir)).await;
+        let j = describe(row.clone(), None, Some(&dir)).await;
         assert_eq!((j["tag"].as_str(), j["tag_present"].as_bool(), j["tag_moved"].as_bool()), (Some("v1.0-A"), Some(true), Some(false)), "{j}");
-        assert!(describe(row, None).await.get("tag_present").is_none());
+        assert!(describe(row, None, None).await.get("tag_present").is_none());
         // work goes on in the folder
         std::fs::write(dir.join("Board.kicad_sch"), "rev B").unwrap();
         let cache = d.path().join("cache");
@@ -916,6 +1099,199 @@ mod tests {
         assert!(e.contains(&format!("Projekt #{pj}")), "{e}");
         // nothing of the refused calls was written
         assert_eq!(crud::get(&db, "projektversion", v1).await.unwrap().unwrap().int("status"), Some(3));
+    }
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@x", "-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    /// A commit on branch `branch` of the server repository `dir` from a
+    /// second clone (the folder's working tree stays on main).
+    fn commit_on(dir: &std::path::Path, work: &std::path::Path, branch: &str, text: &str) -> String {
+        if !work.exists() {
+            git(dir.parent().unwrap(), &["clone", "-q", dir.to_str().unwrap(), work.to_str().unwrap()]);
+        }
+        git(work, &["fetch", "-q", "origin"]);
+        git(work, &["checkout", "-q", "-B", branch, &format!("origin/{branch}")]);
+        std::fs::write(work.join("Board.kicad_sch"), text).unwrap();
+        git(work, &["commit", "-q", "-am", text]);
+        git(work, &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
+        git(work, &["rev-parse", "HEAD"])
+    }
+
+    /// Variants: a branch from a tag, releases per line with their own tags,
+    /// revision letters and frozen state; the main line keeps its behaviour.
+    #[tokio::test]
+    async fn variants_release_per_line() {
+        if !std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        use super::super::variants::{self, NewVariant};
+        let (d, db, a) = setup().await;
+        let dir = d.path().join("Board");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("Board.kicad_sch"), "rev A").unwrap();
+        let pj = ins(&db, "projekt", data! {"bezeichnung" => "Board"}).await;
+        ins(&db, "projektpos", data! {"projekt_id" => pj, "symbol" => "R1", "wert" => "10k"}).await;
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        let mut actor = a.clone();
+        actor.computer = "pc".into();
+        init_repo(&db, &actor, pj, &dir).await.unwrap();
+        // main line as before: v1.0-A, project frozen
+        let m1 = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap();
+        assert_eq!(m1.tag.as_deref(), Some("v1.0-A"));
+        assert_eq!(m1.positionen, 1);
+        let tag_a = crate::gitrepo::tag_commit(&dir, "v1.0-A").await.unwrap().unwrap();
+        // main moves on in the folder
+        std::fs::write(dir.join("Board.kicad_sch"), "rev B").unwrap();
+        git(&dir, &["commit", "-q", "-am", "B"]);
+
+        // RPI from the tag v1.0-A: only a branch, nothing copied
+        let nv = |name: &str, base: Option<&str>| NewVariant { name: name.into(), base: base.map(String::from), display_name: None };
+        let rpi = variants::create(&db, &actor, pj, &dir, &nv("RPI", Some("v1.0-A"))).await.unwrap();
+        assert_eq!((rpi.name.as_str(), rpi.branch.as_str(), rpi.base_commit.as_deref()), ("RPI", "variante/RPI", Some(tag_a.as_str())));
+        assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap(), Some(tag_a.clone()));
+        assert_eq!(git(&dir, &["symbolic-ref", "--short", "HEAD"]), "main", "the folder stays on main");
+        assert_eq!(std::fs::read_to_string(dir.join("Board.kicad_sch")).unwrap(), "rev B");
+        // names: unique without case, never main, unknown bases refused
+        for (n, base, want) in [("rpi", None, "schon"), ("main", None, "Hauptlinie"), ("a b", None, "Buchstaben"), ("X", Some("v9.9-Z"), "weder")] {
+            let e = variants::create(&db, &actor, pj, &dir, &nv(n, base)).await.unwrap_err().to_string();
+            assert!(e.contains(want), "{n}: {e}");
+        }
+        // a variant from the head of another line
+        let bpi2 = variants::create(&db, &actor, pj, &dir, &nv("BPI-2", Some("main"))).await.unwrap();
+        assert_eq!(bpi2.base_commit, crate::gitrepo::branch_commit(&dir, "main").await.unwrap());
+        let shown = variants::set_display_name(&db, &actor, pj, None, Some("BPI")).await.unwrap();
+        assert!(shown.main && shown.display_name.as_deref() == Some("BPI"));
+        let names: Vec<String> = variants::list(&db, pj).await.unwrap().into_iter().map(|l| l.name).collect();
+        assert_eq!(names, ["main", "BPI-2", "RPI"]);
+
+        // work on RPI, release it: own tag on its head, only RPI frozen
+        let work = d.path().join("work");
+        let head = commit_on(&dir, &work, "variante/RPI", "RPI 1");
+        let mut r = rev("1.0", "A");
+        r.variante = Some("rpi".into());
+        assert_eq!(prepare(&db, pj, &r).await.unwrap(), "v1.0-RPI-A");
+        let v1 = release(&db, &actor, pj, &r, Some(dir.clone())).await.unwrap();
+        assert_eq!((v1.tag.as_deref(), v1.commit.as_deref(), v1.positionen), (Some("v1.0-RPI-A"), Some(head.as_str()), 0));
+        assert_eq!(crate::gitrepo::tag_commit(&dir, "v1.0-RPI-A").await.unwrap(), Some(head.clone()));
+        assert_eq!(variants::line_of_version(&db, v1.version_id).await.unwrap().as_deref(), Some("RPI"));
+        let p = crud::get(&db, "projekt", pj).await.unwrap().unwrap();
+        assert_eq!(p.int("projektversion_id"), Some(m1.version_id), "main stays frozen at its own version");
+        // RPI frozen: no second release; BPI-2 is not
+        let e = prepare(&db, pj, &NewRevision { variante: Some("RPI".into()), ..rev("1.0", "B") }).await.unwrap_err().to_string();
+        assert!(e.contains("Variante RPI") && e.contains("eingefroren"), "{e}");
+        assert_eq!(prepare(&db, pj, &NewRevision { variante: Some("BPI-2".into()), ..rev("1.0", "A") }).await.unwrap(), "v1.0-BPI-2-A");
+        // a variant version has no BOM of its own
+        assert!(positions_at(&db, pj, v1.version_id).await.unwrap_err().to_string().contains("Variante RPI"));
+        assert_eq!(syms(&positions_at(&db, pj, m1.version_id).await.unwrap()), ["R1=10k"]);
+
+        // the overview: lines with heads and frozen state, versions with their line
+        let ov = overview(&db, pj, Ok(Some(dir.clone()))).await.unwrap();
+        let lines: Vec<(String, Option<i64>)> = ov.lines.iter().map(|l| (l.line.name.clone(), l.frozen.as_ref().map(|f| f.version_id))).collect();
+        assert_eq!(lines, [("main".into(), Some(m1.version_id)), ("BPI-2".into(), None), ("RPI".into(), Some(v1.version_id))]);
+        assert_eq!(ov.lines[2].head.as_deref(), Some(head.as_str()));
+        assert_eq!(ov.lines[0].line.display_name.as_deref(), Some("BPI"));
+        let vs: Vec<(String, String, Option<String>, bool)> = ov.versions.iter().map(|v| (v.line.clone(), v.label.clone(), v.tag.clone(), v.tag_present)).collect();
+        assert_eq!(vs, [("RPI".into(), "RPI 1.0 Rev. A".into(), Some("v1.0-RPI-A".into()), true), ("main".into(), "1.0 Rev. A".into(), Some("v1.0-A".into()), true)]);
+        assert!(ov.foreign_tags.is_empty(), "{:?}", ov.foreign_tags);
+        let row = crud::get(&db, "projektversion", v1.version_id).await.unwrap().unwrap();
+        let j = describe(row, Some("RPI".into()), Some(&dir)).await;
+        assert_eq!((j["line"].as_str(), j["tag"].as_str(), j["tag_present"].as_bool()), (Some("RPI"), Some("v1.0-RPI-A"), Some(true)), "{j}");
+
+        // "Neue Revision beginnen" on RPI only, then Rev. B there
+        assert_eq!(unfreeze_variant(&db, &actor, pj, "RPI").await.unwrap(), v1.version_id);
+        assert!(unfreeze_variant(&db, &actor, pj, "RPI").await.is_err());
+        let head2 = commit_on(&dir, &work, "variante/RPI", "RPI 2");
+        let v2 = release(&db, &actor, pj, &NewRevision { variante: Some("RPI".into()), ..rev("1.0", "B") }, Some(dir.clone())).await.unwrap();
+        assert_eq!((v2.tag.as_deref(), v2.commit.as_deref()), (Some("v1.0-RPI-B"), Some(head2.as_str())));
+        // revisions count per line: main may release 1.0 B, RPI not 1.0 A again
+        unfreeze(&db, &actor, pj).await.unwrap();
+        let m2 = release(&db, &actor, pj, &rev("1.0", "B"), Some(dir.clone())).await.unwrap();
+        assert_eq!(m2.tag.as_deref(), Some("v1.0-B"));
+        unfreeze_variant(&db, &actor, pj, "RPI").await.unwrap();
+        let e = prepare(&db, pj, &NewRevision { variante: Some("RPI".into()), ..rev("1.0", "A") }).await.unwrap_err().to_string();
+        assert!(e.contains("Variante RPI") && e.contains("schon"), "{e}");
+        assert!(prepare(&db, pj, &NewRevision { variante: Some("Gibts".into()), ..rev("2.0", "A") }).await.unwrap_err().to_string().contains("Gibts"));
+
+        // delete: refused with versions; a fresh variant goes, its head is kept
+        let fa = crate::files::FileAccess::default();
+        assert!(variants::delete(&db, &fa, &actor, pj, Some(&dir), "RPI").await.unwrap_err().to_string().contains("Revision"));
+        assert!(variants::delete(&db, &fa, &actor, pj, Some(&dir), "main").await.is_err());
+        let gone = variants::delete(&db, &fa, &actor, pj, Some(&dir), "bpi-2").await.unwrap();
+        let kept = gone.kept_as.unwrap();
+        assert!(kept.starts_with("refs/elager/varianten-geloescht/BPI-2-"), "{kept}");
+        assert_eq!(git(&dir, &["rev-parse", &kept]), gone.head.unwrap());
+        assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/BPI-2").await.unwrap(), None);
+        assert_eq!(variants::list(&db, pj).await.unwrap().len(), 2);
+        // the name is free again
+        variants::create(&db, &actor, pj, &dir, &nv("BPI-2", Some("v1.0-B"))).await.unwrap();
+        // plain statements on the test database
+        async fn exec(db: &Db, sql: &str, params: &[Value]) -> Result<()> {
+            let mut tx = db.begin("t").await?;
+            tx.execute(sql, params).await?;
+            tx.commit().await
+        }
+        // deleting twice within one second keeps both heads (milliseconds in the ref)
+        let g2 = variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-2").await.unwrap();
+        variants::create(&db, &actor, pj, &dir, &nv("BPI-2", Some("v1.0-A"))).await.unwrap();
+        let g3 = variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-2").await.unwrap();
+        assert_ne!(g2.kept_as, g3.kept_as);
+        assert_eq!(git(&dir, &["rev-parse", g3.kept_as.as_deref().unwrap()]), tag_a);
+
+        // a project with a folder whose repository is not reachable: nothing is deleted
+        variants::create(&db, &actor, pj, &dir, &nv("BPI-3", None)).await.unwrap();
+        exec(&db, "UPDATE projekt SET Handbuch = ? WHERE ID = ?", &[Value::Text("/weg/Board".into()), Value::Int(pj)]).await.unwrap();
+        let e = variants::delete(&db, &fa, &actor, pj, None, "BPI-3").await.unwrap_err().to_string();
+        assert!(e.contains("nicht erreichbar"), "{e}");
+        let e = variants::delete(&db, &fa, &actor, pj, Some(&d.path().join("ohne-git")), "BPI-3").await.unwrap_err().to_string();
+        assert!(e.contains("nicht erreichbar"), "{e}");
+        assert!(crate::gitrepo::branch_commit(&dir, "variante/BPI-3").await.unwrap().is_some());
+        exec(&db, "UPDATE projekt SET Handbuch = NULL WHERE ID = ?", &[Value::Int(pj)]).await.unwrap();
+        variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-3").await.unwrap();
+
+        // versions deleted meanwhile (Geloescht) no longer keep a variant
+        exec(&db, 
+            "UPDATE projektversion SET Geloescht = 1 WHERE ID IN (SELECT ProjektVersion_ID FROM elager_projektversion_linie WHERE Projekt_ID = ?)",
+            &[Value::Int(pj)],
+        )
+        .await
+        .unwrap();
+        for t in ["v1.0-RPI-A", "v1.0-RPI-B"] {
+            git(&dir, &["tag", "-d", t]);
+        }
+        variants::delete(&db, &fa, &actor, pj, Some(&dir), "RPI").await.unwrap();
+        assert_eq!(db.scalar("SELECT COUNT(*) AS n FROM elager_projektversion_linie WHERE Projekt_ID = ?", &[Value::Int(pj)]).await.unwrap().as_i64(), Some(0));
+
+        // rows of a former project with the same ID but another GUID: never
+        // shown, and they do not block the name (removed on create)
+        exec(&db, 
+            "INSERT INTO elager_projektlinie (Projekt_ID, Projekt_GUID, Name, Name_Klein) VALUES (?, '{ALT}', 'Alt', 'alt')",
+            &[Value::Int(pj)],
+        )
+        .await
+        .unwrap();
+        assert!(!variants::list(&db, pj).await.unwrap().iter().any(|l| l.name == "Alt"));
+        let alt = variants::create(&db, &actor, pj, &dir, &nv("ALT", None)).await.unwrap();
+        assert_eq!(alt.name, "ALT");
+        assert_eq!(db.scalar("SELECT COUNT(*) AS n FROM elager_projektlinie WHERE Projekt_GUID = '{ALT}'", &[]).await.unwrap().as_i64(), Some(0));
+        // a version mapped to a stale line counts as main
+        exec(&db, "INSERT INTO elager_projektlinie (Projekt_ID, Projekt_GUID, Name, Name_Klein) VALUES (?, '{ALT}', 'Alt2', 'alt2')", &[Value::Int(pj)]).await.unwrap();
+        let stale = db.scalar("SELECT ID FROM elager_projektlinie WHERE Name_Klein = 'alt2'", &[]).await.unwrap().as_i64().unwrap();
+        exec(&db, "INSERT INTO elager_projektversion_linie (ProjektVersion_ID, Linie_ID, Projekt_ID) VALUES (?, ?, ?)", &[Value::Int(m1.version_id), Value::Int(stale), Value::Int(pj)])
+            .await
+            .unwrap();
+        assert_eq!(variants::line_of_version(&db, m1.version_id).await.unwrap(), None);
+        assert!(variants::version_lines(&db, pj).await.unwrap().is_empty());
     }
 
     #[tokio::test]

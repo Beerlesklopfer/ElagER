@@ -84,7 +84,8 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_audit` | Änderungsprotokoll mit Benutzer (über Trigger, auch für Änderungen durch EleLa) |
 | `elager_benutzer`, `elager_rolle` | Anmeldung, Rollen und Rechte |
 | `elager_cli_sitzung` | Arbeitsplatz-Sitzungen von `elager-cli` (nur ein Hash des Schlüssels) |
-| `elager_ordnersperre` | Sperren von Projektordnern |
+| `elager_ordnersperre` | Sperren von Projektordnern (je Linie: Hauptlinie oder Variante) |
+| `elager_projektlinie`, `elager_projektversion_linie` | Varianten eines Projekts (Git-Zweige) und welche Revision zu welcher Linie gehört |
 | `elager_datenblatt` | Datenblätter als Dateien in der Datenbank |
 | `elager_drucker`, `elager_medium`, `elager_etikett` | Etikettendrucker, Bänder und Rollen, gespeicherte Etiketten |
 | `elager_fachraster`, `elager_kistenart` | Fächer-Raster der Kisten, Kistenvorlagen |
@@ -99,7 +100,7 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen per E-Mail an Lieferanten; versendete sperrt die Datenbank |
 | `elager_lieferschein` (mit Positionen) | Lieferscheine: Tabellen angelegt, in der Oberfläche noch nicht benutzt |
 
-Die Erweiterung trägt eine Versionsnummer; ElageR 0.4 kennt Version 27. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
+Die Erweiterung trägt eine Versionsnummer; ElageR 0.4 kennt Version 28. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
 
 ## Der Arbeitsplatz: `elager-cli`
 

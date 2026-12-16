@@ -41,6 +41,15 @@
 //! read-only (`chmod a-w`, best effort; folders stay writable for KiCad's lock
 //! and backup files), KiCad starts, and when it has ended the copy is simply
 //! deleted – never committed, never pushed. `projects push` refuses such a copy.
+//!
+//! **Variants** (`variant=<Name>` in the link, a branch `variante/<Name>` of
+//! the project's repository): each line has its own lock (`variant=` at
+//! `/api/folder-lock`), its own address `/git/projects/<id>@<Name>.git`
+//! (cloned with `-b variante/<Name>`) and its own working copy
+//! `…/projects/<server>/<id>@<Name>` (read-only `<id>@<Name>.ro`), next to
+//! `<id>` of the main line – so two lines of one project can be open at the
+//! same time, on one workstation or on several. Links without `variant=` (or
+//! `variant=main`) open the main line as before.
 
 use crate::gitc::{self, Creds, Failure};
 use crate::linkhelper::KicadLink;
@@ -72,6 +81,19 @@ pub struct Checkout {
     /// a read-only copy (`<id>.ro`): never committed or pushed, deleted after KiCad
     #[serde(default)]
     pub readonly: bool,
+    /// the variant line (None: the main line; copies of older versions have none)
+    #[serde(default)]
+    pub variant: Option<String>,
+}
+
+impl Checkout {
+    /// `#24` or `#24@RPI`, as `projects push|discard` take it.
+    pub fn key(&self) -> String {
+        match &self.variant {
+            Some(v) => format!("{}@{v}", self.project),
+            None => self.project.to_string(),
+        }
+    }
 }
 
 fn meta_path(dir: &Path) -> PathBuf {
@@ -114,25 +136,71 @@ pub fn is_rescued(dir: &Path) -> bool {
     dir.file_name().is_some_and(|n| n.to_string_lossy().contains(".rescued-"))
 }
 
-/// The project ID in the folder name of a rescued copy (`<id>.rescued-<time>`).
+/// The project ID in the folder name of a rescued copy (`<id>.rescued-<time>`,
+/// also `<id>@<Variante>.rescued-<time>`).
 pub fn rescued_id(dir: &Path) -> Option<i64> {
+    rescued_line(dir).map(|(id, _)| id)
+}
+
+/// Project ID and variant (None: main line) of a rescued copy
+/// (`<id>.rescued-…`, `<id>@<Variante>.rescued-…`).
+pub fn rescued_line(dir: &Path) -> Option<(i64, Option<String>)> {
     let n = dir.file_name()?.to_str()?;
-    let (id, _) = n.split_once(".rescued-")?;
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+    let (copy, _) = n.split_once(".rescued-")?;
+    copy_name(copy)
+}
+
+/// Project ID and variant of a copy's folder name: `<id>` or `<id>@<Variante>`.
+pub fn copy_name(name: &str) -> Option<(i64, Option<String>)> {
+    let (id, variant) = match name.split_once('@') {
+        Some((id, v)) => (id, Some(crate::linkhelper::parse_variant(v).ok().flatten().filter(|c| c == v)?)),
+        None => (name, None),
+    };
+    if id.is_empty() || id.len() > 18 || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    id.parse().ok()
+    Some((id.parse().ok()?, variant))
+}
+
+/// Folder name of a copy: `<id>` for the main line, `<id>@<Variante>` for a variant.
+pub fn copy_dir_name(id: i64, variant: Option<&str>) -> String {
+    match variant {
+        Some(v) => format!("{id}@{v}"),
+        None => id.to_string(),
+    }
+}
+
+/// Address of the repository of a line: `/git/projects/<id>.git` or `…/<id>@<Variante>.git`.
+pub fn repo_url(server: &str, id: i64, variant: Option<&str>) -> String {
+    format!("{}/git/projects/{}.git", server.trim_end_matches('/'), copy_dir_name(id, variant))
+}
+
+/// `git clone` arguments for a line: a variant's branch by name (its server
+/// address shows no other branch to take as HEAD).
+fn clone_args<'a>(url: &'a str, target: &'a str, branch: &'a Option<String>) -> Vec<&'a str> {
+    let mut a = vec!["clone", "-q"];
+    if let Some(b) = branch {
+        a.extend(["-b", b.as_str()]);
+    }
+    a.extend([url, target]);
+    a
 }
 
 /// The rescued copies of project `id` from `server` (`<id>.rescued-…`), oldest first.
-pub fn rescued_dirs(paths: &Paths, server: &str, id: i64) -> Vec<PathBuf> {
+pub fn rescued_dirs(paths: &Paths, server: &str, id: i64, variant: Option<&str>) -> Vec<PathBuf> {
+    // only the copies of this line: `discard 7` never touches `7@RPI.rescued-…`
+    let same = |v: &Option<String>| match (v.as_deref(), variant) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
     let base = paths.projects_dir().join(server_key(server));
     let mut v: Vec<PathBuf> = std::fs::read_dir(&base)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && rescued_id(p) == Some(id))
+        .filter(|p| p.is_dir() && rescued_line(p).is_some_and(|(i, v)| i == id && same(&v)))
         .collect();
     v.sort();
     v
@@ -186,19 +254,19 @@ pub fn server_key(server: &str) -> String {
     rest.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c } else { '_' }).collect()
 }
 
-/// The checkout of project `id` from `server`.
-pub fn checkout_dir(paths: &Paths, server: &str, id: i64) -> PathBuf {
-    paths.projects_dir().join(server_key(server)).join(id.to_string())
+/// The checkout of line `variant` (None: main line) of project `id` from `server`.
+pub fn checkout_dir(paths: &Paths, server: &str, id: i64, variant: Option<&str>) -> PathBuf {
+    paths.projects_dir().join(server_key(server)).join(copy_dir_name(id, variant))
 }
 
-/// The read-only copy of project `id` from `server` (`<id>.ro`).
-pub fn readonly_dir(paths: &Paths, server: &str, id: i64) -> PathBuf {
-    paths.projects_dir().join(server_key(server)).join(format!("{id}.ro"))
+/// The read-only copy of a line of project `id` from `server` (`<id>.ro`, `<id>@<Variante>.ro`).
+pub fn readonly_dir(paths: &Paths, server: &str, id: i64, variant: Option<&str>) -> PathBuf {
+    paths.projects_dir().join(server_key(server)).join(format!("{}.ro", copy_dir_name(id, variant)))
 }
 
-/// A folder name of a read-only copy (`<id>.ro`).
+/// A folder name of a read-only copy (`<id>.ro`, `<id>@<Variante>.ro`).
 pub fn is_readonly_name(dir: &Path) -> bool {
-    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".ro")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".ro")).is_some_and(|c| copy_name(c).is_some())
 }
 
 /// Checkouts this daemon currently watches (KiCad open or being pushed).
@@ -276,9 +344,12 @@ fn api_error(code: u16, v: &serde_json::Value) -> anyhow::Error {
     }
 }
 
-async fn lock_call(creds: &Creds, method: &str, id: i64, client_id: Option<&str>) -> Result<(u16, serde_json::Value)> {
+async fn lock_call(creds: &Creds, method: &str, id: i64, variant: Option<&str>, client_id: Option<&str>) -> Result<(u16, serde_json::Value)> {
     let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
     let mut q = format!("/api/folder-lock?project={id}&workstation={}", enc(&gitc::header_safe(&creds.workstation)));
+    if let Some(v) = variant {
+        q.push_str(&format!("&variant={}", enc(v)));
+    }
     if let Some(c) = client_id {
         q.push_str(&format!("&client_id={}", enc(c)));
     }
@@ -301,7 +372,13 @@ pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, readonly: bool
     if code != 200 {
         return Err(api_error(code, &v).into());
     }
-    let name = v["projekt"]["bezeichnung"].as_str().filter(|n| !n.trim().is_empty()).map(String::from).unwrap_or_else(|| format!("#{id}"));
+    let base = v["projekt"]["bezeichnung"].as_str().filter(|n| !n.trim().is_empty()).map(String::from).unwrap_or_else(|| format!("#{id}"));
+    let variant = link.variant.clone();
+    // the name in messages and commits names the line
+    let name = match &variant {
+        Some(var) => format!("{base} (Variante {var})"),
+        None => base,
+    };
     if v["git_url"].is_null() {
         return Err(OpenError::NoGit(format!("Projekt „{name}“ hat auf dem Server kein Git-Repository (Projektordner nicht direkt unter ProjektRoot)")));
     }
@@ -314,7 +391,7 @@ pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, readonly: bool
         }
     }
     if readonly || link.readonly {
-        let dir = readonly_dir(paths, &creds.server, id);
+        let dir = readonly_dir(paths, &creds.server, id, variant.as_deref());
         if !active().lock().unwrap().insert(dir.clone()) {
             return Err(anyhow!("Projekt „{name}“ ist an diesem Arbeitsplatz schon nur lesend in KiCad geöffnet").into());
         }
@@ -324,7 +401,7 @@ pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, readonly: bool
         }
         return r;
     }
-    let dir = checkout_dir(paths, &creds.server, id);
+    let dir = checkout_dir(paths, &creds.server, id, variant.as_deref());
     if !active().lock().unwrap().insert(dir.clone()) {
         return Err(anyhow!("Projekt „{name}“ ist an diesem Arbeitsplatz schon in KiCad geöffnet").into());
     }
@@ -337,9 +414,11 @@ pub async fn open(paths: &Paths, creds: &Creds, link: &KicadLink, readonly: bool
 
 #[allow(clippy::too_many_arguments)]
 async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, name: &str, folder: Option<&str>, dir: &Path, notify: crate::daemon::Notifier) -> std::result::Result<String, OpenError> {
-    let old = load_meta(dir).filter(|m| m.server == creds.server && m.project == id);
+    let variant = link.variant.clone();
+    let var = variant.as_deref();
+    let old = load_meta(dir).filter(|m| m.server == creds.server && m.project == id && m.variant.as_deref() == var);
     let client_id = old.as_ref().map(|m| m.client_id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let (code, v) = lock_call(creds, "POST", id, Some(&client_id)).await?;
+    let (code, v) = lock_call(creds, "POST", id, var, Some(&client_id)).await?;
     match code {
         200 => {}
         423 => return Err(OpenError::Locked(locked_message(name, &v["lock"]))),
@@ -349,14 +428,14 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
     if let Some(e) = v["repo_error"].as_str() {
         eprintln!("Projekt #{id}: Repository auf dem Server: {e}");
     }
-    let (d, c, o) = (dir.to_path_buf(), creds.clone(), old.clone());
-    let prepared = tokio::task::spawn_blocking(move || prepare(&d, &c, id, o.as_ref())).await.map_err(|e| anyhow!("{e}"))?;
+    let (d, c, o, vv) = (dir.to_path_buf(), creds.clone(), old.clone(), variant.clone());
+    let prepared = tokio::task::spawn_blocking(move || prepare(&d, &c, id, vv.as_deref(), o.as_ref())).await.map_err(|e| anyhow!("{e}"))?;
     let (branch, rescued) = match prepared {
         Ok(b) => b,
         Err(e) => {
             // nothing of ours is in the way: a lock taken just now goes again
             if new_lock && old.is_none() {
-                let _ = lock_call(creds, "DELETE", id, Some(&client_id)).await;
+                let _ = lock_call(creds, "DELETE", id, var, Some(&client_id)).await;
             }
             return Err(e.into());
         }
@@ -367,7 +446,7 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
     let Some(file) = locate_file(dir, &link.segments, folder) else {
         // nothing was opened: the lock taken just now and the fresh clone go again
         if new_lock {
-            let _ = lock_call(creds, "DELETE", id, Some(&client_id)).await;
+            let _ = lock_call(creds, "DELETE", id, var, Some(&client_id)).await;
         }
         if old.is_none() {
             let _ = remove_tree(dir);
@@ -388,6 +467,7 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
         state: "offen".into(),
         error: None,
         readonly: false,
+        variant: variant.clone(),
     };
     save_meta(dir, &meta)?;
     let settings = Settings::load(paths);
@@ -418,12 +498,13 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
 #[allow(clippy::too_many_arguments)]
 async fn open_readonly(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, name: &str, folder: Option<&str>, dir: &Path, notify: crate::daemon::Notifier) -> std::result::Result<String, OpenError> {
     // who works on it (only shown; the lock is never touched)
-    let holder = match lock_call(creds, "GET", id, None).await {
+    let variant = link.variant.clone();
+    let holder = match lock_call(creds, "GET", id, variant.as_deref(), None).await {
         Ok((200, v)) if v["locked"] == true => Some(holder_text(&v["lock"])),
         _ => None,
     };
-    let (d, c, p) = (dir.to_path_buf(), creds.clone(), paths.clone());
-    tokio::task::spawn_blocking(move || prepare_readonly(&p, &d, &c, id)).await.map_err(|e| anyhow!("{e}"))??;
+    let (d, c, p, vv) = (dir.to_path_buf(), creds.clone(), paths.clone(), variant.clone());
+    tokio::task::spawn_blocking(move || prepare_readonly(&p, &d, &c, id, vv.as_deref())).await.map_err(|e| anyhow!("{e}"))??;
     let Some(file) = locate_file(dir, &link.segments, folder) else {
         let _ = remove_readonly(paths, dir);
         return Err(anyhow!("{} ist im Repository von Projekt „{name}“ nicht zu finden", link.file_name()).into());
@@ -442,6 +523,7 @@ async fn open_readonly(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, 
         state: "nur_lesen".into(),
         error: None,
         readonly: true,
+        variant,
     };
     save_meta(dir, &meta)?;
     make_readonly(dir);
@@ -467,7 +549,7 @@ async fn open_readonly(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, 
 /// A fresh clone into the read-only folder. A leftover one is closed first
 /// (deleted, or moved aside when it holds new files) – but never while a
 /// KiCad still works on it (a daemon restarted under a running KiCad).
-fn prepare_readonly(paths: &Paths, dir: &Path, creds: &Creds, id: i64) -> Result<()> {
+fn prepare_readonly(paths: &Paths, dir: &Path, creds: &Creds, id: i64, variant: Option<&str>) -> Result<()> {
     if dir.exists() {
         if still_running(dir, false) {
             bail!("Eine Nur-lesen-Kopie von Projekt #{id} ist noch in KiCad offen ({}) – erst dieses KiCad schließen", dir.display());
@@ -478,9 +560,10 @@ fn prepare_readonly(paths: &Paths, dir: &Path, creds: &Creds, id: i64) -> Result
     }
     let parent = dir.parent().ok_or_else(|| anyhow!("Ungültiger Ordner"))?;
     crate::paths::private_dir(parent)?;
-    let url = format!("{}/git/projects/{id}.git", creds.server.trim_end_matches('/'));
+    let url = repo_url(&creds.server, id, variant);
     let target = dir.to_string_lossy().into_owned();
-    let o = gitc::run(parent, Some(creds), &["clone", "-q", &url, &target], gitc::NETWORK)?;
+    let branch = variant.map(|v| format!("variante/{v}"));
+    let o = gitc::run(parent, Some(creds), &clone_args(&url, &target, &branch), gitc::NETWORK)?;
     if !o.ok {
         let _ = remove_readonly(paths, dir);
         bail!("Klonen von Projekt #{id}: {}", o.reason());
@@ -621,9 +704,9 @@ pub fn close_readonly(paths: &Paths, dir: &Path) -> Result<Option<(PathBuf, Vec<
     Ok(Some((to, new)))
 }
 
-/// A read-only copy moved aside because of new files (`<id>.ro-<time>`).
+/// A read-only copy moved aside because of new files (`<id>.ro-<time>`, `<id>@<Variante>.ro-<time>`).
 pub fn is_readonly_rescued(dir: &Path) -> bool {
-    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.split_once(".ro-")).is_some_and(|(id, _)| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.split_once(".ro-")).is_some_and(|(c, _)| copy_name(c).is_some())
 }
 
 /// [`close_readonly`] with the outcome in the log and, when files were kept,
@@ -684,8 +767,8 @@ fn scope_prefix() -> Vec<String> {
 /// Clone into `dir`, or bring a leftover copy up to date; returns the branch
 /// and, when a copy without valid state was in the way, where it was moved
 /// (never deleted: it may hold commits that were never pushed).
-fn prepare(dir: &Path, creds: &Creds, id: i64, old: Option<&Checkout>) -> Result<(String, Option<PathBuf>)> {
-    let url = format!("{}/git/projects/{id}.git", creds.server.trim_end_matches('/'));
+fn prepare(dir: &Path, creds: &Creds, id: i64, variant: Option<&str>, old: Option<&Checkout>) -> Result<(String, Option<PathBuf>)> {
+    let url = repo_url(&creds.server, id, variant);
     if old.is_some() && dir.join(".git").is_dir() {
         let _lock = gitc::lock_repo(dir, true)?;
         let f = gitc::run(dir, Some(creds), &["fetch", "-q", "origin"], gitc::NETWORK)?;
@@ -698,7 +781,8 @@ fn prepare(dir: &Path, creds: &Creds, id: i64, old: Option<&Checkout>) -> Result
             if behind > 0 && ahead == 0 {
                 gitc::must(dir, None, &["merge", "-q", "--ff-only", &up], gitc::LOCAL)?;
             } else if behind > 0 {
-                bail!("Die liegengebliebene Kopie von Projekt #{id} weicht vom Server ab – erst klären: elager-cli projects push {id} oder elager-cli projects discard {id}");
+                let k = copy_dir_name(id, variant);
+                bail!("Die liegengebliebene Kopie von Projekt #{id} weicht vom Server ab – erst klären: elager-cli projects push {k} oder elager-cli projects discard {k}");
             }
         }
         return Ok((branch, None));
@@ -716,7 +800,8 @@ fn prepare(dir: &Path, creds: &Creds, id: i64, old: Option<&Checkout>) -> Result
     let parent = dir.parent().ok_or_else(|| anyhow!("Ungültiger Ordner"))?;
     crate::paths::private_dir(parent)?;
     let target = dir.to_string_lossy().into_owned();
-    let o = gitc::run(parent, Some(creds), &["clone", "-q", &url, &target], gitc::NETWORK)?;
+    let branch = variant.map(|v| format!("variante/{v}"));
+    let o = gitc::run(parent, Some(creds), &clone_args(&url, &target, &branch), gitc::NETWORK)?;
     if !o.ok {
         let _ = remove_tree(dir);
         bail!("Klonen von Projekt #{id}: {}", o.reason());
@@ -824,7 +909,7 @@ async fn refresh_lock(meta: &Checkout) -> Option<String> {
         eprintln!("Projekt #{}: {p}", meta.project);
         return Some(p);
     };
-    let p = match lock_call(&creds, "PUT", meta.project, Some(&meta.client_id)).await {
+    let p = match lock_call(&creds, "PUT", meta.project, meta.variant.as_deref(), Some(&meta.client_id)).await {
         Ok((200, _)) => return None,
         Ok((423, v)) => format!(
             "Die Sperre gehört nicht mehr diesem Arbeitsplatz ({}) – Änderungen lassen sich nicht hochladen, bis das geklärt ist",
@@ -866,7 +951,7 @@ async fn finish_reported(paths: &Paths, dir: &Path, notify: crate::daemon::Notif
             if !again {
                 notify(
                     &format!("ElageR: Projekt „{}“ nicht hochgeladen", m.name),
-                    &format!("{e}\nDie Kopie und die Sperre bleiben; neuer Versuch automatisch oder mit: elager-cli projects push {}", m.project),
+                    &format!("{e}\nDie Kopie und die Sperre bleiben; neuer Versuch automatisch oder mit: elager-cli projects push {}", m.key()),
                 );
             }
         }
@@ -909,7 +994,7 @@ pub async fn finish(paths: &Paths, dir: &Path, creds: &Creds, wait: bool, by_dae
     tokio::task::spawn_blocking(move || ensure_closed(&d, &mm, by_daemon)).await??;
     let (d, c, mm) = (dir.to_path_buf(), creds.clone(), m.clone());
     let pushed = tokio::task::spawn_blocking(move || commit_and_push(&d, &c, &mm)).await??;
-    let (code, v) = lock_call(creds, "DELETE", m.project, Some(&m.client_id)).await?;
+    let (code, v) = lock_call(creds, "DELETE", m.project, m.variant.as_deref(), Some(&m.client_id)).await?;
     if code != 200 {
         bail!("Hochgeladen, aber die Sperre wurde nicht freigegeben: {}", api_error(code, &v));
     }
@@ -1065,7 +1150,7 @@ pub async fn discard(paths: &Paths, dir: &Path, creds: &Creds) -> Result<String>
     let (d, mm) = (dir.to_path_buf(), m.clone());
     tokio::task::spawn_blocking(move || ensure_closed(&d, &mm, false)).await??;
     // a lock that is somebody else's by now is left alone
-    let (code, v) = lock_call(creds, "GET", m.project, None).await?;
+    let (code, v) = lock_call(creds, "GET", m.project, m.variant.as_deref(), None).await?;
     if code != 200 {
         bail!("Sperre nicht lesbar, Kopie bleibt: {}", api_error(code, &v));
     }
@@ -1075,7 +1160,7 @@ pub async fn discard(paths: &Paths, dir: &Path, creds: &Creds) -> Result<String>
         && l["workstation"].as_str().is_some_and(|w| w.to_lowercase() == gitc::header_safe(&creds.workstation).to_lowercase())
         && l["client_id"].as_str().is_none_or(|c| c == m.client_id);
     let note = if ours {
-        let (code, v) = lock_call(creds, "DELETE", m.project, Some(&m.client_id)).await?;
+        let (code, v) = lock_call(creds, "DELETE", m.project, m.variant.as_deref(), Some(&m.client_id)).await?;
         if code != 200 {
             bail!("Sperre nicht freigegeben, Kopie bleibt: {}", api_error(code, &v));
         }
@@ -1147,8 +1232,8 @@ pub async fn retry_loop(paths: Paths, notify: crate::daemon::Notifier) {
                 active().lock().unwrap().remove(&dir);
                 continue;
             }
-            // only the copies themselves (`<id>`), not the ones moved aside
-            if !e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            // only the copies themselves (`<id>`, `<id>@<Variante>`), not the ones moved aside
+            if copy_name(&e.file_name().to_string_lossy()).is_none() {
                 continue;
             }
             let Some(m) = load_meta(&dir) else { continue };
@@ -1463,17 +1548,40 @@ mod tests {
         assert!(m.contains("gesperrt von Ben am Arbeitsplatz PC-7 seit 13.12.2026 20:15") && m.contains("nur lesend"), "{m}");
         assert!(is_readonly_name(Path::new("/x/12.ro")) && !is_readonly_name(Path::new("/x/12")) && !is_readonly_name(Path::new("/x/.ro")) && !is_readonly_name(Path::new("/x/a.ro")));
         let p = Paths::below(d.path());
-        assert_eq!(readonly_dir(&p, "https://e.lan", 7), p.projects_dir().join("e.lan/7.ro"));
+        assert_eq!(readonly_dir(&p, "https://e.lan", 7, None), p.projects_dir().join("e.lan/7.ro"));
         // only read-only folders below the projects folder are deleted
         assert!(remove_readonly(&p, d.path()).is_err());
-        assert!(remove_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
-        assert!(close_readonly(&p, &checkout_dir(&p, "https://e.lan", 7)).is_err());
+        assert!(remove_readonly(&p, &checkout_dir(&p, "https://e.lan", 7, None)).is_err());
+        assert!(close_readonly(&p, &checkout_dir(&p, "https://e.lan", 7, None)).is_err());
         assert!(is_readonly_rescued(Path::new("/x/7.ro-20261213-210000")) && !is_readonly_rescued(Path::new("/x/7.ro")) && !is_readonly_rescued(Path::new("/x/7.rescued-1")));
         assert_eq!(rescued_id(Path::new("/x/7.rescued-20261213-210000")), Some(7));
         assert_eq!(rescued_id(Path::new("/x/12.rescued-20261213-210000-2")), Some(12));
         for n in ["/x/7", "/x/7.ro-20261213", "/x/a.rescued-1", "/x/.rescued-1", "/x/7.ro.rescued-1"] {
             assert_eq!(rescued_id(Path::new(n)), None, "{n}");
         }
+        // a variant's copy lies next to the main line's, never in it
+        let main = checkout_dir(&p, "https://e.lan", 7, None);
+        let rpi = checkout_dir(&p, "https://e.lan", 7, Some("RPI"));
+        assert_eq!(main, p.projects_dir().join("e.lan/7"));
+        assert_eq!(rpi, p.projects_dir().join("e.lan/7@RPI"));
+        assert!(!rpi.starts_with(&main) && rpi != checkout_dir(&p, "https://e.lan", 7, Some("BPI")));
+        assert_eq!(readonly_dir(&p, "https://e.lan", 7, Some("RPI")), p.projects_dir().join("e.lan/7@RPI.ro"));
+        assert_eq!(repo_url("https://e.lan/", 7, Some("RPI")), "https://e.lan/git/projects/7@RPI.git");
+        assert_eq!(repo_url("https://e.lan", 7, None), "https://e.lan/git/projects/7.git");
+        assert_eq!(copy_name("7@RPI-2"), Some((7, Some("RPI-2".into()))));
+        assert_eq!(copy_name("7"), Some((7, None)));
+        for bad in ["7@", "7@main", "@RPI", "7@a.b", "7@-x", "x@RPI", "7.ro"] {
+            assert_eq!(copy_name(bad), None, "{bad}");
+        }
+        assert!(is_readonly_name(Path::new("/x/7@RPI.ro")) && !is_readonly_name(Path::new("/x/7@RPI")));
+        assert!(is_readonly_rescued(Path::new("/x/7@RPI.ro-20261213-210000")));
+        assert_eq!(rescued_id(Path::new("/x/7@RPI.rescued-20261213-210000")), Some(7));
+        let branch = Some("variante/RPI".to_string());
+        assert_eq!(clone_args("u", "t", &branch), ["clone", "-q", "-b", "variante/RPI", "u", "t"]);
+        assert_eq!(clone_args("u", "t", &None), ["clone", "-q", "u", "t"]);
+        // state files of older versions have no variant: the main line
+        let old: Checkout = serde_json::from_str(r#"{"server":"s","project":7,"name":"N","file":"N.kicad_pro","branch":"main","user":"u","workstation":"w","client_id":"c","opened":"o","state":"offen","error":null}"#).unwrap();
+        assert_eq!((old.variant, old.readonly), (None, false));
         // KiCad's programs, also as cut by the kernel, as a path or with .exe
         let names = kicad_names();
         for seen in ["kicad\n", "pcbnew", "gerbview", "pl_editor", "pcb_calculator", "bitmap2componen", "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad", "KiCad.EXE", "C:\\Program Files\\KiCad\\bin\\eeschema.exe"] {
@@ -1645,7 +1753,7 @@ mod tests {
         std::fs::create_dir_all(&bare).unwrap();
         git(&bare, &["init", "-q", "--bare"]);
         let p = Paths::below(&d.path().join("home"));
-        let copy = checkout_dir(&p, "https://e.lan", 7);
+        let copy = checkout_dir(&p, "https://e.lan", 7, None);
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
         git(d.path(), &["clone", "-q", bare.to_str().unwrap(), copy.to_str().unwrap()]);
         std::fs::write(copy.join(".gitignore"), "# as ElageR writes it (gitrepo::KICAD_GITIGNORE, excerpt)\n*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n").unwrap();
@@ -1715,8 +1823,18 @@ mod tests {
 
         // rescued: found by project and server, refused with commits unless forced
         let r = rescue(&copy).unwrap();
-        assert_eq!(rescued_dirs(&p, "https://e.lan", 7), vec![r.clone()]);
-        assert!(rescued_dirs(&p, "https://e.lan", 8).is_empty() && rescued_dirs(&p, "https://other", 7).is_empty());
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, None), vec![r.clone()]);
+        assert!(rescued_dirs(&p, "https://e.lan", 8, None).is_empty() && rescued_dirs(&p, "https://other", 7, None).is_empty());
+        // per line: main's rescued copy is not a variant's and the other way round
+        assert!(rescued_dirs(&p, "https://e.lan", 7, Some("RPI")).is_empty());
+        let rv = r.with_file_name("7@RPI.rescued-20261213-210000");
+        std::fs::create_dir_all(&rv).unwrap();
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, Some("RPI")), vec![rv.clone()]);
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, Some("rpi")), vec![rv.clone()]);
+        assert!(rescued_dirs(&p, "https://e.lan", 7, Some("BPI")).is_empty());
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, None), vec![r.clone()]);
+        assert_eq!(rescued_line(&rv), Some((7, Some("RPI".to_string()))));
+        std::fs::remove_dir_all(&rv).unwrap();
         let u = unsaved(&r);
         assert_eq!((u.commits.len(), u.files.clone()), (2, vec![".notizen".to_string()]));
         let e = remove_rescued(&p, &r, false).unwrap_err();
@@ -1724,14 +1842,14 @@ mod tests {
         assert!(r.exists());
         // never anything that is not a rescued copy below the projects folder
         assert!(remove_rescued(&p, &bare, true).is_err());
-        let other = checkout_dir(&p, "https://e.lan", 9);
+        let other = checkout_dir(&p, "https://e.lan", 9, None);
         std::fs::create_dir_all(&other).unwrap();
         assert!(remove_rescued(&p, &other, true).is_err());
         remove_rescued(&p, &r, true).unwrap();
         assert!(!r.exists() && bare.exists() && other.exists());
 
         // a rescued copy whose only unpushed commit sits on a detached HEAD: --force needed
-        let copy = checkout_dir(&p, "https://e.lan", 7);
+        let copy = checkout_dir(&p, "https://e.lan", 7, None);
         git(d.path(), &["clone", "-q", bare.to_str().unwrap(), copy.to_str().unwrap()]);
         git(&copy, &["checkout", "-q", "--detach"]);
         std::fs::write(copy.join("N.kicad_pro"), "{\"y\": 1}").unwrap();
@@ -1749,7 +1867,7 @@ mod tests {
     fn read_only_copy_and_its_removal() {
         let d = tempfile::tempdir().unwrap();
         let p = Paths::below(d.path());
-        let dir = readonly_dir(&p, "https://e.lan", 7);
+        let dir = readonly_dir(&p, "https://e.lan", 7, None);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
         std::fs::write(dir.join("N.kicad_pro"), "{}").unwrap();

@@ -502,3 +502,104 @@ async fn lock_outside_the_root_has_no_repo_error() {
     assert!(v["repo_error"].is_null(), "{v}");
     assert!(!elsewhere.join(".git").exists());
 }
+
+/// A variant over HTTP: its own address and lock, clone with -b, a push moves
+/// only its branch (the folder stays on main), the main line's lock and
+/// frozen state do not matter, its own frozen state does.
+#[tokio::test(flavor = "multi_thread")]
+async fn variant_lines_push_side_by_side() {
+    let Some(f) = fixture().await else { return };
+    let (home, work) = (f.home(), f.work());
+    assert_eq!(parse_line("/git/projects/12@RPI-2.git/info/refs"), Some((12, Some("RPI-2".into()), "/info/refs")));
+    for bad in ["/git/projects/12@.git/info/refs", "/git/projects/12@main.git/x", "/git/projects/12@a.b.git/x", "/git/projects/12@-x.git/x", "/git/projects/@RPI.git/x"] {
+        assert_eq!(parse_line(bad), None, "{bad}");
+    }
+    assert_eq!(line_url_path(5, Some("RPI")), "/git/projects/5@RPI.git");
+    assert_eq!(line_url_path(5, Some("main")), "/git/projects/5.git");
+    // the repository comes with the first lock; then the variant RPI from main
+    f.lock("POST", "Anna", "&workstation=PC-A").await;
+    let actor = Actor::new("Anna");
+    let nv = crate::domain::variants::NewVariant { name: "RPI".into(), base: None, display_name: None };
+    crate::domain::variants::create(&f.st.db, &actor, f.id, &f.folder, &nv).await.unwrap();
+    let main_head = f.server_git(&["rev-parse", "HEAD"]).await;
+    // an unknown variant: 404 for git and the lock
+    let (st, _) = f.lock("POST", "Ben", "&variant=XYZ&workstation=PC-B").await;
+    assert_eq!(st, 404);
+    let url = format!("http://Ben:geheim123@{}{}", f.addr, line_url_path(f.id, Some("RPI")));
+    let (ok, out) = git(&home, &work, &["clone", "-q", "-b", "variante/RPI", &url, "ben"]).await;
+    assert!(ok, "{out}");
+    let ben = work.join("ben");
+    // Ben's lock on RPI while Anna holds main (in any case of the name)
+    let (st, v) = f.lock("POST", "Ben", "&variant=rpi&workstation=PC-B").await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["lock"]["variant"].as_str(), v["git_url"].as_str()), (Some("RPI"), Some(line_url_path(f.id, Some("RPI")).as_str())));
+    std::fs::write(ben.join("rpi.txt"), "Raspberry").unwrap();
+    git(&home, &ben, &["add", "rpi.txt"]).await;
+    git(&home, &ben, &["commit", "-q", "-m", "RPI"]).await;
+    let ws = ["-c", "http.extraHeader=X-ElageR-Workstation: PC-B"];
+    let (ok, out) = git(&home, &ben, &[&ws[..], &["push", "-q", "origin", "HEAD:refs/heads/variante/RPI"]].concat()).await;
+    assert!(ok, "{out}");
+    let pushed = git(&home, &ben, &["rev-parse", "HEAD"]).await.1.trim().to_string();
+    assert_eq!(f.server_git(&["rev-parse", "refs/heads/variante/RPI"]).await, pushed);
+    // the folder stays on main, untouched
+    assert_eq!(f.server_git(&["rev-parse", "HEAD"]).await, main_head);
+    assert_eq!(f.server_git(&["symbolic-ref", "--short", "HEAD"]).await, "main");
+    assert!(!f.folder.join("rpi.txt").exists());
+    // the variant's address takes nothing but its branch
+    let (ok, out) = git(&home, &ben, &[&ws[..], &["push", "-q", "origin", "HEAD:refs/heads/main"]].concat()).await;
+    assert!(!ok, "main over the variant address must be refused: {out}");
+    // Anna holds main, not RPI: her push to RPI is refused
+    let url_anna = format!("http://Anna:geheim123@{}{}", f.addr, line_url_path(f.id, Some("RPI")));
+    let (ok, out) = git(&home, &work, &["clone", "-q", "-b", "variante/RPI", &url_anna, "anna"]).await;
+    assert!(ok, "{out}");
+    let anna = work.join("anna");
+    std::fs::write(anna.join("a.txt"), "x").unwrap();
+    git(&home, &anna, &["add", "a.txt"]).await;
+    git(&home, &anna, &["commit", "-q", "-m", "A"]).await;
+    let (ok, out) = git(&home, &anna, &["-c", "http.extraHeader=X-ElageR-Workstation: PC-A", "push", "-q", "origin", "HEAD:refs/heads/variante/RPI"]).await;
+    assert!(!ok && out.contains("Ben"), "{out}");
+    // frozen main does not stop RPI, frozen RPI does
+    let r = crate::domain::revisions::NewRevision { version: "1.0".into(), revision: "A".into(), ohne_tag: true, ..Default::default() };
+    crate::domain::revisions::release(&f.st.db, &actor, f.id, &r, None).await.unwrap();
+    std::fs::write(ben.join("rpi.txt"), "Raspberry 2").unwrap();
+    git(&home, &ben, &["commit", "-q", "-am", "RPI 2"]).await;
+    let (ok, out) = git(&home, &ben, &[&ws[..], &["push", "-q", "origin", "HEAD:refs/heads/variante/RPI"]].concat()).await;
+    assert!(ok, "main frozen, RPI not: {out}");
+    let rv = crate::domain::revisions::NewRevision { variante: Some("RPI".into()), ohne_tag: false, ..r };
+    let rel = crate::domain::revisions::release(&f.st.db, &actor, f.id, &rv, Some(f.folder.clone())).await.unwrap();
+    assert_eq!(rel.tag.as_deref(), Some("v1.0-RPI-A"));
+    std::fs::write(ben.join("rpi.txt"), "Raspberry 3").unwrap();
+    git(&home, &ben, &["commit", "-q", "-am", "RPI 3"]).await;
+    let (ok, out) = git(&home, &ben, &[&ws[..], &["push", "-q", "origin", "HEAD:refs/heads/variante/RPI"]].concat()).await;
+    assert!(!ok && out.contains("Variante RPI") && out.contains("eingefroren"), "{out}");
+    // the variant's tag is fetched with it
+    let (ok, out) = git(&home, &ben, &["fetch", "-q", "--tags", "origin"]).await;
+    assert!(ok, "{out}");
+    assert!(git(&home, &ben, &["tag", "-l"]).await.1.contains("v1.0-RPI-A"));
+    // the project detail names the variant's lock; release over the API
+    let d = crate::api::project_with_lock(&f.st, f.id).await.unwrap();
+    assert_eq!(d["variant_locks"][0]["variant"], "RPI", "{d}");
+    let (st, v) = f.lock("DELETE", "Ben", "&variant=RPI&workstation=PC-B").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    let (st, v) = f.lock("GET", "Ben", "").await;
+    assert_eq!((st, v["lock"]["user"].as_str()), (200, Some("Anna")), "main lock stays: {v}");
+
+    // a variant that vanished while (or after) its lock was taken: no new lock
+    // for it, but the lock left behind can still be seen and released
+    let nv = crate::domain::variants::NewVariant { name: "Weg".into(), base: None, display_name: None };
+    crate::domain::variants::create(&f.st.db, &actor, f.id, &f.folder, &nv).await.unwrap();
+    let (st, v) = f.lock("POST", "Ben", "&variant=Weg&workstation=PC-B").await;
+    assert_eq!(st, 200, "{v}");
+    {
+        let mut tx = f.st.db.begin("t").await.unwrap();
+        tx.execute("DELETE FROM elager_projektlinie WHERE Name_Klein = 'weg'", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let (st, v) = f.lock("POST", "Ben", "&variant=Weg&workstation=PC-B").await;
+    assert_eq!(st, 404, "no lock for a variant that does not exist: {v}");
+    let (st, v) = f.lock("GET", "Ben", "&variant=weg").await;
+    assert_eq!((st, v["lock"]["variant"].as_str()), (200, Some("Weg")), "{v}");
+    let (st, v) = f.lock("DELETE", "Ben", "&variant=WEG&workstation=PC-B").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    assert!(crate::domain::folderlocks::of_project_all(&f.st.db, &f.st.files, f.id).await.unwrap().iter().all(|l| l.variant.is_none()));
+}
