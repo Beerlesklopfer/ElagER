@@ -1,0 +1,12 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Banner on every page of an older handbook line: which version this is
+       and a link to the same page (or the root) of the current handbook. */ -}}
+{{- if site.Params.handbuchlinie }}
+{{- $linien := partial "handbuch-linien.html" . }}
+{{- $hier := index (where $linien "hier" true) 0 }}
+{{- $neu := index (where $linien "aktuell" true) 0 }}
+{{- if and $hier $neu (not $hier.aktuell) }}
+<p class="hb-alt" role="note">Handbuch für ElageR {{ $hier.version }} ({{ $hier.titel }}). Aktuell ist {{ $neu.version }} – <a href="{{ $neu.url | relURL }}">zum aktuellen Handbuch</a></p>
+{{- end }}
+{{- end }}

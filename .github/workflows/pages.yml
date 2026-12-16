@@ -7,6 +7,14 @@
 # workflow_dispatch, because events of the workflow token start no other
 # workflow) and by hand.
 #
+# The handbook is published per release line (site/data/versionen.toml):
+# site/build-versions.sh builds the current line from this checkout and the
+# older ones from their release branches. The site is always built and
+# deployed from development (the github-pages environment only admits
+# development): a run on any other branch, e.g. a push to release/0.3 that
+# changes its handbook, only starts this workflow on development. Such a push
+# triggers it only if that branch carries this version of pages.yml.
+#
 # Without the secret ELAGER_REPO_GPG_PRIVATE_KEY, or while no release carries
 # .deb/.rpm packages, the site is published without /apt and /rpm and the run
 # shows a warning: repositories are never published unsigned or empty.
@@ -14,7 +22,7 @@ name: Website
 
 on:
   push:
-    branches: [development]
+    branches: [development, 'release/**']
     paths:
       - 'site/**'
       - 'packaging/repo/**'
@@ -29,12 +37,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # a push to release/** (or a dispatch on another branch) rebuilds the site
+  # from development; a dispatch by the workflow token starts a new run
+  anstossen:
+    name: Website aus development neu bauen lassen
+    if: github.ref != 'refs/heads/development'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: pages.yml auf development starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref development
+
   build:
     name: Website und Paketquellen bauen
+    if: github.ref == 'refs/heads/development'
     runs-on: ubuntu-latest
     steps:
+      # all branches: build-versions.sh takes the older handbooks from
+      # origin/release/*
       - uses: actions/checkout@v4
         with:
+          ref: development
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: peaceiris/actions-hugo@d1c81a15d4e6dca7086a17b9c2565cb70fd576bf # v3.3.0
@@ -60,8 +88,9 @@ jobs:
             *) echo "::warning::Neuestes Release ohne vollständige Dateien – Website ohne direkte Download-Links" ;;
           esac
 
+      # Hugo, once per handbook line (site/data/versionen.toml)
       - name: Hugo
-        run: hugo --source site --minify --destination "$GITHUB_WORKSPACE/public"
+        run: site/build-versions.sh "$GITHUB_WORKSPACE/public"
 
       - name: Paketquellen (apt, dnf)
         env:

@@ -1,0 +1,33 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Release lines of the handbook (data/versionen.toml) as seen from one
+       handbook page; returns a slice of dicts, newest line first:
+         version, titel  from versionen.toml
+         aktuell         the newest line, served at /handbuch/
+         hier            the line this build belongs to
+         url             same page in that line if it exists there, else the
+                         root of its handbook (relative to the site root)
+         genau           url is the same page, not the root
+       Which pages a line has comes from data/handbuch_seiten.json, written by
+       build-versions.sh; without it (hugo server) other lines link to their
+       root. This build's line: params.handbuchlinie.version, which only the
+       builds of older lines set; without it this is the current line. */ -}}
+{{- $seite := "_index" }}
+{{- if not .IsSection }}{{ with .File }}{{ $seite = .BaseFileName }}{{ end }}{{ end }}
+{{- $diese := "" }}
+{{- with site.Params.handbuchlinie }}{{ $diese = .version }}{{ end }}
+{{- $seiten := hugo.Data.handbuch_seiten }}
+{{- $linien := slice }}
+{{- range $l := hugo.Data.versionen.linie }}
+  {{- $aktuell := $l.aktuell | default false }}
+  {{- $wurzel := "handbuch/" }}
+  {{- if not $aktuell }}{{ $wurzel = printf "%s/handbuch/" $l.pfad }}{{ end }}
+  {{- $hier := $aktuell }}
+  {{- if $diese }}{{ $hier = eq $diese $l.version }}{{ end }}
+  {{- $genau := or $hier (eq $seite "_index") }}
+  {{- if and (not $genau) $seiten }}{{ with index $seiten $l.version }}{{ $genau = in . $seite }}{{ end }}{{ end }}
+  {{- $url := $wurzel }}
+  {{- if and $genau (ne $seite "_index") }}{{ $url = printf "%s%s/" $wurzel $seite }}{{ end }}
+  {{- $linien = $linien | append (dict "version" $l.version "titel" $l.titel "aktuell" $aktuell "hier" $hier "url" $url "genau" $genau) }}
+{{- end }}
+{{- return $linien }}

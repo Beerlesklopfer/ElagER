@@ -6,6 +6,7 @@
 <main id="inhalt" class="handbuch">
   {{ partial "handbuch-navi.html" . }}
   <article class="hb-inhalt" aria-labelledby="seiten-titel">
+    {{- partial "handbuch-hinweis.html" . }}
     <h1 id="seiten-titel">{{ .Title }}</h1>
     <div class="text">
       {{ .Content }}

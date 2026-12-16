@@ -3,7 +3,7 @@ title: "Handbuch"
 description: "Handbuch zu ElageR 0.4, der Werkstatt- und Verkaufsverwaltung für Elektrotechnik: Aufbau, Installation, Lager im Alltag, Betrieb und Adressen, Rechnungen, KiCad und Firmware mit Git, Wiki, KI-Schnittstelle (MCP), elager-cli und Fehlerbehebung."
 ---
 
-ElageR ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**. Dieses Handbuch beschreibt Version 0.4 so, wie sie im Quelltext steht. Version 0.3 war das reine Lager; 0.4 bringt die Rechnungsstellung dazu (Einstellungen → Betrieb, Rechnungen mit E-Rechnung, Versand per E-Mail, Bestellungen per E-Mail an Lieferanten). Die Finanzbuchhaltung ist für 0.5 geplant und noch nicht gebaut.
+ElageR ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**. Dieses Handbuch beschreibt Version 0.4 so, wie sie im Quelltext steht. Version 0.3 war das reine Lager; 0.4 bringt die Rechnungsstellung dazu (Einstellungen → Betrieb, Rechnungen mit E-Rechnung, Versand per E-Mail, Bestellungen per E-Mail an Lieferanten). Die Finanzbuchhaltung ist für 0.5 geplant und noch nicht gebaut. Das Handbuch zu 0.3 bleibt erreichbar: Die Auswahl **Version** links unter den Kapiteln wechselt zwischen den Versionen und bleibt dabei, wo es geht, auf derselben Seite.
 
 Das Handbuch richtet sich an drei Gruppen:
 

@@ -202,7 +202,18 @@ strong { color: inherit; }
 .hb-navi a { text-decoration: none; }
 .hb-navi a:hover { text-decoration: underline; }
 .hb-navi a[aria-current="page"] { color: var(--ink); font-weight: bold; }
+.hb-versionen { margin-top: 1.25rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.hb-versionen ul { list-style: none; margin: 0; padding: 0; }
+.hb-navi .hb-versionen a[aria-current="true"] { color: var(--ink); font-weight: bold; }
 .hb-inhalt { min-width: 0; }
+.hb-alt {
+  max-width: 46rem;
+  background: var(--box);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--red);
+  padding: 0.4rem 0.9rem;
+  font-weight: bold;
+}
 .hb-inhalt > h1, .hb-inhalt > p, .hb-inhalt > .hb-toc, .hb-inhalt > .hb-kapitel, .hb-blaettern { max-width: 46rem; }
 .hb-pfad { color: var(--ink-soft); font-size: 0.9rem; margin-bottom: 0.3rem; }
 .hb-kurz { font-size: 1.05rem; color: var(--ink-soft); }

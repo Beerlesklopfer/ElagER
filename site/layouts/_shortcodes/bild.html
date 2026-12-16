@@ -2,14 +2,17 @@
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
 {{- /* A picture of the handbook with caption, linked to the full-size file:
        {{< bild src="img/handbuch/x.svg" alt="what it shows" text="caption" >}}
-       src is relative to the site root (static/). */ -}}
+       src is relative to the site root (static/). Builds of older handbook
+       lines serve their own pictures under /<pfad>/img/ (build-versions.sh). */ -}}
 {{- $src := .Get "src" }}
 {{- $alt := .Get "alt" }}
 {{- if not $src }}{{ errorf "bild: src fehlt in %s" .Position }}{{ end }}
 {{- if not $alt }}{{ errorf "bild: alt fehlt in %s" .Position }}{{ end }}
 {{- if not (fileExists (printf "static/%s" $src)) }}{{ errorf "bild: %s gibt es nicht (%s)" $src .Position }}{{ end }}
+{{- $url := $src }}
+{{- with site.Params.handbuchlinie }}{{ $url = printf "%s/%s" .pfad $src }}{{ end }}
 <figure class="hb-bild{{ with .Get "klasse" }} {{ . }}{{ end }}">
-  <a href="{{ $src | relURL }}"><img src="{{ $src | relURL }}" alt="{{ $alt }}" loading="lazy"></a>
+  <a href="{{ $url | relURL }}"><img src="{{ $url | relURL }}" alt="{{ $alt }}" loading="lazy"></a>
   {{- $svg := strings.HasSuffix $src ".svg" }}
   {{- with .Get "text" }}
   <figcaption>{{ . | markdownify }}{{ if $svg }} <span class="hb-hinweis">Zum Vergrößern antippen.</span>{{ end }}</figcaption>
