@@ -578,7 +578,7 @@ async fn server_tables(db: &Db) {
         "CREATE TABLE bauteiladr (ID INTEGER NOT NULL PRIMARY KEY, Bauteil_ID INTEGER, Adr_ID INTEGER, BauteilVariante_ID INTEGER, BestellNr VARCHAR(50))".to_string(),
         format!(
             "CREATE TABLE bestellen (ID INTEGER NOT NULL PRIMARY KEY, Bauteil_ID INTEGER, BauteilVariante_ID INTEGER, Projekt_ID INTEGER, Bezeichnung VARCHAR(100), \
-             Auftrag VARCHAR(50), Menge {f}, Status INTEGER, SDatum DATE, Archiv INTEGER, UseLief12 INTEGER, Lief_MengeVPE {f}, \
+             Auftrag VARCHAR(50), Menge {f}, Status INTEGER, SDatum DATE, Archiv INTEGER, Bemerkung TEXT, UseLief12 INTEGER, Lief_MengeVPE {f}, \
              Lief1_Adr_ID INTEGER, Lief1_BauteilAdr_ID INTEGER, Lief1_BestellNr VARCHAR(50), Lief1_MengeVPE {f}, Lief1_EPreis {f}, Lief1_GPreis {f}, Lief1_Rabatt {f}, \
              Lief2_Adr_ID INTEGER, Lief2_BauteilAdr_ID INTEGER, Lief2_BestellNr VARCHAR(50), Lief2_MengeVPE {f}, Lief2_EPreis {f}, Lief2_GPreis {f}, Lief2_Rabatt {f})"
         ),
