@@ -134,6 +134,8 @@
   let gProject = $state(null);
   let gStates = $state([]); // { value: 'v:<id>' | 'l:<line>', label }
   let gState = $state('l:main');
+  // the states shown belong to this project (no info request for a state of the previous one)
+  let gStatesFor = $state(null);
   let gInfo = $state(null);
   let gError = $state('');
   let gBusy = $state(false);
@@ -146,7 +148,7 @@
   // the states of the chosen project: released revisions (tag present), then the heads of its lines
   $effect(() => {
     const id = gProject;
-    gStates = []; gInfo = null;
+    gStates = []; gInfo = null; gStatesFor = null; gState = 'l:main';
     if (!id || !gOpen) return;
     let cancelled = false;
     api.get(`/projects/${id}/revisions`).then((r) => {
@@ -154,15 +156,16 @@
       const rel = (r.versions ?? []).filter((v) => v.tag_present).map((v) => ({ value: `v:${v.row.id}`, label: `${v.label} · ${v.tag}` }));
       const heads = (r.lines?.length ? r.lines : [{ main: true, name: 'main' }]).map((l) => ({ value: `l:${l.main ? 'main' : l.name}`, label: t('po.gerber_newest', { line: l.main ? t('variants.main') : l.name }) }));
       gStates = [...heads, ...rel];
-      if (!gStates.some((x) => x.value === gState)) gState = gStates[0]?.value ?? 'l:main';
-    }).catch(() => { if (!cancelled) gStates = [{ value: 'l:main', label: t('po.gerber_newest', { line: t('variants.main') }) }]; });
+      gState = gStates[0]?.value ?? 'l:main';
+      gStatesFor = id;
+    }).catch(() => { if (!cancelled) { gStates = [{ value: 'l:main', label: t('po.gerber_newest', { line: t('variants.main') }) }]; gState = 'l:main'; gStatesFor = id; } });
     return () => { cancelled = true; };
   });
   const gParams = () => (gState.startsWith('v:') ? { version_id: Number(gState.slice(2)) } : { line: gState.slice(2) });
   $effect(() => {
     const id = gProject, p = gParams();
     gInfo = null; gError = '';
-    if (!id || !gOpen) return;
+    if (!id || !gOpen || gStatesFor !== id) return;
     let cancelled = false;
     api.get(`/projects/${id}/gerber-zip/info${qs(p.version_id ? { version: p.version_id } : { line: p.line })}`)
       .then((r) => { if (!cancelled) { gInfo = r; if (!r.files.length) gError = t('gerber.zip_none'); } })

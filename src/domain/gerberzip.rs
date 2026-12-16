@@ -16,8 +16,10 @@
 //! - **File name:** `<Projekt>-<Tag>-gerber.zip`, without a tag
 //!   `<Projekt>-<Linie>-<Commit7>-gerber.zip`, without a repository
 //!   `<Projekt>-gerber.zip`.
-//! - **Order lines** carry the file name as a line `Gerber: <Datei>` in
-//!   EleLa's free-text note `bestellen.Bemerkung` ([`note_of`], [`with_note`]).
+//! - **Order lines** carry the file name as a line `Gerber: <Datei>-gerber.zip`
+//!   in EleLa's free-text note `bestellen.Bemerkung` ([`note_of`],
+//!   [`with_note`]); other lines of the note, even ones starting with
+//!   `Gerber:`, are the user's and stay untouched.
 
 use super::{conflict, invalid, not_found};
 use crate::db::{crud, Db, RowExt};
@@ -82,30 +84,51 @@ pub fn state_of(project: &str, name: &str) -> Option<String> {
     rest.strip_suffix(SUFFIX).filter(|s| !s.is_empty()).map(String::from)
 }
 
-/// The Gerber ZIP named in an order line's note (its last `Gerber:` line).
-pub fn note_of(bemerkung: &str) -> Option<String> {
-    bemerkung
-        .lines()
-        .rev()
-        .find_map(|l| l.trim().strip_prefix(NOTE_PREFIX))
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty())
+/// The ZIP name of a note line `Gerber: <name>-gerber.zip` (None for any other
+/// line, e.g. a user's own "Gerber: 1,6 mm, HASL").
+fn reference(line: &str) -> Option<&str> {
+    let n = line.trim().strip_prefix(NOTE_PREFIX)?.trim();
+    (n.len() > SUFFIX.len() && n.ends_with(SUFFIX) && !n.contains(char::is_whitespace)).then_some(n)
 }
 
-/// The note with its `Gerber:` line replaced by `name` (None: removed); the
-/// rest of the note stays as it is. None when nothing is left.
+/// The Gerber ZIP named in an order line's note (its last reference line).
+pub fn note_of(bemerkung: &str) -> Option<String> {
+    bemerkung.lines().rev().find_map(reference).map(String::from)
+}
+
+/// The note with its reference line replaced by `name` (None: removed) – only
+/// that line; every other line, the line endings (`\r\n` stays `\r\n`) and what
+/// follows stay as they are. Without a reference line `name` is appended as
+/// the last line. None when nothing is left.
 pub fn with_note(bemerkung: Option<&str>, name: Option<&str>) -> Option<String> {
-    let mut lines: Vec<&str> = bemerkung.unwrap_or("").lines().filter(|l| !l.trim().starts_with(NOTE_PREFIX)).collect();
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
-    let mut out = lines.join("\n");
-    if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
-        if !out.is_empty() {
-            out.push('\n');
+    let b = bemerkung.unwrap_or("");
+    let nl = if b.contains("\r\n") { "\r\n" } else { "\n" };
+    let new_line = name.map(str::trim).filter(|n| !n.is_empty()).map(|n| format!("{NOTE_PREFIX} {n}"));
+    // pieces split at '\n'; a piece keeps its '\r'
+    let mut parts: Vec<String> = b.split('\n').map(String::from).collect();
+    let at = parts.iter().rposition(|p| reference(p).is_some());
+    let out = match (at, new_line) {
+        (Some(i), Some(l)) => {
+            parts[i] = if parts[i].ends_with('\r') { format!("{l}\r") } else { l };
+            parts.join("\n")
         }
-        out.push_str(&format!("{NOTE_PREFIX} {n}"));
-    }
+        (Some(i), None) => {
+            parts.remove(i);
+            // it was the last line: the separator before it goes with it
+            if i == parts.len() {
+                if let Some(last) = parts.last_mut() {
+                    if last.ends_with('\r') {
+                        last.pop();
+                    }
+                }
+            }
+            parts.join("\n")
+        }
+        (None, Some(l)) if b.is_empty() => l,
+        (None, Some(l)) if b.ends_with('\n') => format!("{b}{l}"),
+        (None, Some(l)) => format!("{b}{nl}{l}"),
+        (None, None) => b.to_string(),
+    };
     Some(out).filter(|s| !s.trim().is_empty())
 }
 
@@ -157,9 +180,14 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
                 .filter(|v| v.int("projekt_id") == Some(id) && v.int("geloescht").unwrap_or(0) == 0)
                 .ok_or_else(|| not_found(format!("Version #{vid} nicht gefunden")))?;
             let of = variants::line_of_version(db, vid).await?;
-            if let Some(want) = line.filter(|l| !variants::is_main(Some(l))) {
-                if !of.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(want.trim())) {
-                    return Err(invalid(format!("Version #{vid} gehört nicht zur Linie {want}")));
+            // a line given must be the version's line (main included)
+            if let Some(want) = line.map(str::trim).filter(|l| !l.is_empty()) {
+                let same = match (&of, variants::is_main(Some(want))) {
+                    (None, main) => main,
+                    (Some(o), _) => o.eq_ignore_ascii_case(want),
+                };
+                if !same {
+                    return Err(conflict(format!("Version #{vid} gehört nicht zur Linie {want}")));
                 }
             }
             let tag = super::revisions::tag_of(&v, of.as_deref()).0.ok_or_else(|| conflict("Diese Version hat keinen Git-Tag"))?;

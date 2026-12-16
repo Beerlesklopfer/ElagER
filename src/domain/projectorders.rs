@@ -13,7 +13,8 @@
 //! - **Sums** per state ("ohne Revision": lines without a Gerber ZIP) and in
 //!   total. Prices are stored net; gross adds the standard rate (`S`/`normal`)
 //!   of `elager_ust_satz` valid on the line's status date (today without one).
-//!   Without such a rate the gross amount stays empty. Counted as spent:
+//!   Without such a rate the gross amount stays empty. A line of a sent
+//!   purchase order shows the Gerber ZIP as it was sent (snapshot). Counted as spent:
 //!   bestellt, geliefert, eingelagert, Teillieferung; open or later lines are
 //!   summed apart as planned, cancelled lines not at all.
 
@@ -81,7 +82,8 @@ pub struct Sum {
     pub stand: Option<String>,
     /// spent (ordered lines)
     pub netto: Decimal,
-    pub brutto: Decimal,
+    /// None: no counted line has a VAT rate
+    pub brutto: Option<Decimal>,
     /// lines counted (ordered)
     pub positionen: i64,
     /// counted lines without price or without VAT rate (their gross is missing)
@@ -146,7 +148,7 @@ pub fn sums(lines: &[OrderLine]) -> (Vec<Sum>, Sum) {
                 Some(n) => {
                     s.netto += n;
                     match l.brutto {
-                        Some(b) => s.brutto += b,
+                        Some(b) => s.brutto = Some(s.brutto.unwrap_or_default() + b),
                         None => s.ohne_ust += 1,
                     }
                 }
@@ -215,13 +217,14 @@ pub async fn history(db: &Db, id: i64) -> Result<History> {
 
     // purchase orders containing the lines
     let mut docs: Vec<Document> = Vec::new();
+    let mut sent: Vec<i64> = Vec::new();
     if po::available(&*db.schema().await) && !ids.is_empty() {
         let list = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         let rs = db
             .query(
                 &format!(
                     "SELECT b.ID AS id, b.Nummer AS nummer, b.Status AS status, b.Datum AS datum, b.Lieferant_Name AS lieferant_name, \
-                     b.Adr_ID AS adr_id, b.Versendet_Am AS versendet_am, p.Bestellen_ID AS bid \
+                     b.Adr_ID AS adr_id, b.Versendet_Am AS versendet_am, p.Bestellen_ID AS bid, p.Beschreibung AS beschreibung \
                      FROM {} p JOIN {} b ON b.ID = p.Bestellung_ID WHERE p.Bestellen_ID IN ({list}) ORDER BY b.ID DESC, p.Nr",
                     po::POS,
                     po::TABLE
@@ -232,6 +235,15 @@ pub async fn history(db: &Db, id: i64) -> Result<History> {
         for r in rs {
             let Some(did) = r.int("id") else { continue };
             let bid = r.int("bid").unwrap_or_default();
+            // sent: the Gerber ZIP as it went out (newest document first wins)
+            if r.text("status").is_some_and(|s| s.trim() == po::SENT) {
+                if let Some(l) = lines.iter_mut().find(|l| l.id == bid && !sent.contains(&bid)) {
+                    sent.push(bid);
+                    let g = po::gerber_of_description(&r.text("beschreibung").unwrap_or_default());
+                    l.stand = g.as_ref().map(|g| super::gerberzip::state_of(&project, g).unwrap_or_else(|| g.clone()));
+                    l.gerber = g;
+                }
+            }
             if let Some(d) = docs.iter_mut().find(|d| d.id == did) {
                 d.positionen.push(bid);
                 continue;

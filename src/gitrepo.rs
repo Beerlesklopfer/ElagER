@@ -501,20 +501,23 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
     Ok(o.stdout)
 }
 
-/// Files of commit or tag `rev` (paths relative to the repository top, sizes in
-/// bytes), read from the git objects (`git ls-tree -r -l`), never from the
-/// working tree. Files ElageR never hands out are left out.
+/// Regular files of commit or tag `rev` (paths relative to the repository top,
+/// sizes in bytes), read from the git objects (`git ls-tree -r -l`), never from
+/// the working tree. Left out: files ElageR never hands out, symlinks and
+/// names that are not valid UTF-8.
 pub async fn tree_files(dir: &Path, rev: &str) -> Result<Vec<(String, u64)>> {
     check_safe(dir).await?;
     let o = must_t(dir, &["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "-l", "--full-tree", rev], None, TIMEOUT_LONG).await?;
     let mut out = Vec::new();
     for entry in o.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let e = String::from_utf8_lossy(entry);
+        // a name that is not valid UTF-8 could not be named exactly again: skipped
+        let Ok(e) = std::str::from_utf8(entry) else { continue };
         // "<mode> <type> <object> <size>\t<path>"
         let Some((meta, path)) = e.split_once('\t') else { continue };
         let mut it = meta.split_whitespace();
-        let (_mode, kind, _obj, size) = (it.next(), it.next(), it.next(), it.next());
-        if kind != Some("blob") || withheld(path) {
+        let (mode, kind, _obj, size) = (it.next(), it.next(), it.next(), it.next());
+        // regular files only: no symlinks (120000), no submodules
+        if kind != Some("blob") || !matches!(mode, Some("100644" | "100755")) || withheld(path) {
             continue;
         }
         out.push((path.to_string(), size.and_then(|s| s.parse().ok()).unwrap_or(0)));

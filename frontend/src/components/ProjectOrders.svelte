@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { qty, euro, date, dateTime, money } from '../lib/format.js';
   import { fail } from '../lib/toast.svelte.js';
+  import { can } from '../lib/auth.svelte.js';
 
   let { projectId } = $props();
   let h = $state(null);
@@ -32,6 +33,8 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) { w?.close(); fail(e); }
   }
+  // the purchase order PDF needs the right "bestellungen" (route rights)
+  const mayPdf = $derived(can('bestellungen'));
   const stand = (s) => s ?? t('porders.no_revision');
   const gross = (l) => (l.brutto != null ? euro(l.brutto) : '');
 </script>
@@ -52,14 +55,14 @@
           <td class="mono">{stand(s.stand)}</td>
           <td class="num mono">{s.positionen}{#if s.ohne_preis} <span class="small muted">({t('porders.without_price', { n: s.ohne_preis })})</span>{/if}</td>
           <td class="num mono">{euro(s.netto)}</td>
-          <td class="num mono">{euro(s.brutto)}{#if s.ohne_ust}<div class="small warn">{t('porders.without_vat', { n: s.ohne_ust })}</div>{/if}</td>
+          <td class="num mono">{s.brutto != null ? euro(s.brutto) : '–'}{#if s.ohne_ust}<div class="small warn">{t('porders.without_vat', { n: s.ohne_ust })}</div>{/if}</td>
           <td class="num mono">{euro(s.geplant_netto)}</td>
         </tr>
       {/each}
     </tbody>
     <tfoot><tr>
       <td>{t('porders.total')}</td><td class="num mono">{h.gesamt.positionen}</td>
-      <td class="num mono strong">{euro(h.gesamt.netto)}</td><td class="num mono strong">{euro(h.gesamt.brutto)}</td><td class="num mono">{euro(h.gesamt.geplant_netto)}</td>
+      <td class="num mono strong">{euro(h.gesamt.netto)}</td><td class="num mono strong">{h.gesamt.brutto != null ? euro(h.gesamt.brutto) : '–'}{#if h.gesamt.ohne_ust}<div class="small warn">{t('porders.without_vat', { n: h.gesamt.ohne_ust })}</div>{/if}</td><td class="num mono">{euro(h.gesamt.geplant_netto)}</td>
     </tr></tfoot>
   </table>
   <p class="small muted">{t('porders.sums_hint')}</p>
@@ -97,7 +100,7 @@
             <td class="small">{d.an ?? ''}</td>
             <td class="num mono">{d.positionen.length}</td>
             <td>{t(`po.status.${d.status}`)}</td>
-            <td>{#if d.status !== 'storniert'}<button class="btn small quiet" onclick={() => showPdf(d)}>PDF</button>{/if}</td>
+            <td>{#if mayPdf && d.status !== 'storniert'}<button class="btn small quiet" onclick={() => showPdf(d)}>PDF</button>{/if}</td>
           </tr>
         {/each}
       </tbody>

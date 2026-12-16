@@ -53,15 +53,31 @@ fn file_name_rule() {
 
 #[test]
 fn order_note_line() {
-    assert_eq!(note_of("bitte schnell\nGerber: P-v1.0-A-gerber.zip").as_deref(), Some("P-v1.0-A-gerber.zip"));
+    let z = "P-v1.0-A-gerber.zip";
+    assert_eq!(note_of(&format!("bitte schnell\nGerber: {z}")).as_deref(), Some(z));
+    assert_eq!(note_of(&format!("bitte schnell\r\nGerber: {z}\r\n")).as_deref(), Some(z));
     assert_eq!(note_of("bitte schnell"), None);
-    assert_eq!(with_note(None, Some("P-v1.0-A-gerber.zip")).as_deref(), Some("Gerber: P-v1.0-A-gerber.zip"));
+    // a user's own line starting with "Gerber:" is no reference
+    let user = "eilig\r\nGerber: 1,6 mm, HASL";
+    assert_eq!(note_of(user), None);
+    assert_eq!(note_of("Gerber: alt.zip"), None);
+    assert_eq!(note_of("Gerber: -gerber.zip"), None);
+    // ... and stays untouched: removing changes nothing, a reference is appended after it
+    assert_eq!(with_note(Some(user), None).as_deref(), Some(user));
+    assert_eq!(with_note(Some(user), Some(z)), Some(format!("{user}\r\nGerber: {z}")));
+    assert_eq!(with_note(None, Some(z)), Some(format!("Gerber: {z}")));
+    // only the reference line is replaced; line endings and what follows stay
     assert_eq!(
-        with_note(Some("bitte schnell\nGerber: alt.zip\n"), Some("P-v1.0-B-gerber.zip")).as_deref(),
-        Some("bitte schnell\nGerber: P-v1.0-B-gerber.zip")
+        with_note(Some("bitte schnell\r\nGerber: P-v1.0-A-gerber.zip\r\nLieferung an Tor 2\r\n"), Some("P-v1.0-B-gerber.zip")).as_deref(),
+        Some("bitte schnell\r\nGerber: P-v1.0-B-gerber.zip\r\nLieferung an Tor 2\r\n")
     );
-    assert_eq!(with_note(Some("bitte schnell\nGerber: alt.zip"), None).as_deref(), Some("bitte schnell"));
-    assert_eq!(with_note(Some("Gerber: alt.zip"), None), None);
+    assert_eq!(
+        with_note(Some("bitte schnell\nGerber: P-v1.0-A-gerber.zip\nTor 2"), None).as_deref(),
+        Some("bitte schnell\nTor 2")
+    );
+    assert_eq!(with_note(Some(&format!("{user}\r\nGerber: {z}")), None).as_deref(), Some(user));
+    assert_eq!(with_note(Some("bitte\n"), Some(z)), Some(format!("bitte\nGerber: {z}")));
+    assert_eq!(with_note(Some(&format!("Gerber: {z}")), None), None);
 }
 
 fn zip_names(bytes: &[u8]) -> Vec<String> {
@@ -119,7 +135,12 @@ async fn packs_the_released_tag_from_git() {
     assert_eq!(p.files, ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
     assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), p.files);
 
+    // a symlink in the repository (mode 120000) never goes in
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("PiZero-F_Cu.gbr", folder.join("PiZero-Link.gbr")).unwrap();
     let first = crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+    #[cfg(unix)]
+    assert!(crate::gitrepo::must_t(&folder, &["ls-files", "-s", "PiZero-Link.gbr"], None, crate::gitrepo::TIMEOUT).await.unwrap().text().starts_with("120000"));
     // without a release: the head of the main line
     let p = plan(&db, &fa, id, &folder, None, None).await.unwrap();
     assert_eq!(p.source, "head");
@@ -152,6 +173,8 @@ async fn packs_the_released_tag_from_git() {
     // too large: refused
     let p = plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap();
     assert!(build(&p, 3).await.is_err());
-    // a version of another project
+    // a version of another project, a version with the wrong line
     assert!(plan(&db, &fa, id + 1000, &folder, Some(vid), None).await.is_err());
+    assert!(plan(&db, &fa, id, &folder, Some(vid), Some("RPI")).await.is_err());
+    assert_eq!(plan(&db, &fa, id, &folder, Some(vid), Some("main")).await.unwrap().tag.as_deref(), Some("v1.0-A"));
 }

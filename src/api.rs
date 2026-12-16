@@ -5292,6 +5292,40 @@ mod login_tests {
         let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": null}).to_string()).await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap().text("bemerkung").filter(|b| !b.is_empty()), None);
+        // a user's own "Gerber:" line stays as it is, the reference goes below it
+        db.execute_raw("UPDATE bestellen SET Bemerkung = 'eilig\r\nGerber: 1,6 mm, HASL' WHERE ID = 7").await.unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let note = || async { crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap().text("bemerkung").unwrap_or_default() };
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL\r\nGerber: Netzteil-gerber.zip");
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL");
+        // a line of another project: 409, nothing changes
+        let other = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Anderes", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": other}).to_string()).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.json()["error"].as_str().unwrap_or("").contains(&format!("gehört zu Projekt #{id}")), "{}", r.body);
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL");
+        // a line of a draft may change; once its e-mail went out (or it was sent) no more
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (5, 'Platinenhaus')").await.unwrap();
+        db.execute_raw("INSERT INTO bestellen (ID, Bezeichnung, Menge, Status, Lief1_Adr_ID, Lief1_EPreis, Lief1_MengeVPE) VALUES (8, 'Platine', 5, 0, 5, 2, 1)").await.unwrap();
+        let po = domain::purchase_order::create(&db, &Actor::new("t"), &domain::purchase_order::NewPurchaseOrder { lieferant_id: Some(5), positionen: vec![8], bemerkung: None })
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/8/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "draft: {}", r.body);
+        let doc = domain::purchase_order::get(&db, po.id).await.unwrap();
+        assert_eq!(doc.positionen[0].gerber.as_deref(), Some("Netzteil-gerber.zip"));
+        assert!(doc.positionen[0].beschreibung.contains("Gerber: Netzteil-gerber.zip"), "{}", doc.positionen[0].beschreibung);
+        db.execute_raw(&format!("INSERT INTO elager_bestellung_versand (Bestellung_ID, Zeit, An, Ok) VALUES ({}, '2026-03-01 10:00:00', 'best@example.com', 1)", po.id))
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/8/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.json()["error"].as_str().unwrap_or("").contains(&po.nummer), "{}", r.body);
         assert_eq!(route_right(&axum::http::Method::PUT, "/orders/7/gerber"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&axum::http::Method::GET, "/projects/7/gerber-zip"), None);
     }
@@ -5316,7 +5350,8 @@ mod login_tests {
              (3, {id}, 'Kondensator', 1, 0, NULL, 5, 3, 1, NULL), \
              (4, {id}, 'Storniert', 1, 6, '2026-03-03', 5, 100, 1, NULL), \
              (5, {id}, 'Ohne Preis', 1, 1, '2026-03-03', 5, NULL, 1, NULL), \
-             (6, {} , 'Fremd', 1, 1, '2026-03-03', 5, 99, 1, NULL)",
+             (6, {} , 'Fremd', 1, 1, '2026-03-03', 5, 99, 1, NULL), \
+             (8, {id}, 'Platine roh', 1, 2, '2026-03-04', 5, 1, 1, 'eilig\r\nGerber: 1,6 mm, HASL')",
             id + 1
         ))
         .await
@@ -5328,7 +5363,7 @@ mod login_tests {
         let r = http(addr, "GET", &path, &[("Cookie", lea.as_str())], "").await;
         assert_eq!(r.status, 200, "{}", r.body);
         let v = r.json();
-        assert_eq!(v["positionen"].as_array().unwrap().len(), 5, "{v}");
+        assert_eq!(v["positionen"].as_array().unwrap().len(), 6, "{v}");
         let boards = v["leiterplatten"].as_array().unwrap();
         assert_eq!(boards.len(), 1);
         assert_eq!(boards[0]["stand"], "v1.0-A");
@@ -5339,9 +5374,15 @@ mod login_tests {
         assert_eq!(sums.len(), 2, "{v}");
         assert_eq!((dec(&sums[0]["stand"]), dec(&sums[0]["netto"]), dec(&sums[0]["brutto"])), ("v1.0-A".into(), "20".into(), "23.80".into()));
         assert!(sums[1]["stand"].is_null(), "ohne Revision last: {v}");
-        assert_eq!((dec(&sums[1]["netto"]), dec(&sums[1]["brutto"]), sums[1]["ohne_preis"].as_i64()), ("5".into(), "5.95".into(), Some(1)));
+        // the user's own "Gerber: 1,6 mm, HASL" is no reference: ohne Revision
+        assert_eq!((dec(&sums[1]["netto"]), dec(&sums[1]["brutto"]), sums[1]["ohne_preis"].as_i64()), ("6".into(), "7.14".into(), Some(1)));
         assert_eq!(dec(&sums[1]["geplant_netto"]), "3");
-        assert_eq!((dec(&v["gesamt"]["netto"]), dec(&v["gesamt"]["brutto"]), v["gesamt"]["positionen"].as_i64()), ("25".into(), "29.75".into(), Some(3)));
+        assert_eq!((dec(&v["gesamt"]["netto"]), dec(&v["gesamt"]["brutto"]), v["gesamt"]["positionen"].as_i64()), ("26".into(), "30.94".into(), Some(4)));
+        // without any VAT rate the gross sums are empty, not 0
+        db.execute_raw("DELETE FROM elager_ust_satz").await.unwrap();
+        let v = http(addr, "GET", &path, &[("Cookie", lea.as_str())], "").await.json();
+        assert!(v["gesamt"]["brutto"].is_null() && v["summen"][0]["brutto"].is_null(), "{v}");
+        assert_eq!(v["gesamt"]["ohne_ust"].as_i64(), Some(3));
         // writing the Gerber reference needs the right `bestellungen`
         let origin = format!("http://{addr}");
         let r = http(addr, "PUT", "/api/orders/2/gerber", &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &json!({"project_id": null}).to_string()).await;
