@@ -140,6 +140,13 @@ pub struct Line {
     /// the line's status now (codes of `list_orders`; None for a snapshot of a gone line)
     pub status: Option<i64>,
     pub projekt: Option<String>,
+    /// the project of the order line (`bestellen.Projekt_ID`; None for a snapshot)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projekt_id: Option<i64>,
+    /// the Gerber ZIP the board house gets (file name only, see
+    /// [`super::gerberzip`]); also in `beschreibung`, so the snapshot keeps it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gerber: Option<String>,
     /// the order number already in the order line (`bestellen.Auftrag`, e.g. the
     /// supplier's); kept when sending (None for a snapshot)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,7 +222,7 @@ fn supplier_of(r: &Row) -> (Option<i64>, &'static str) {
 
 /// The order lines `ids` with what a purchase order prints (joined names,
 /// numbers of the offers).
-const LINE_SELECT: &str = "SELECT o.ID, o.Status, o.Archiv, o.Menge, o.UseLief12, o.Bezeichnung, o.Auftrag, \
+const LINE_SELECT: &str = "SELECT o.ID, o.Status, o.Archiv, o.Menge, o.UseLief12, o.Bezeichnung, o.Auftrag, o.Projekt_ID, o.Bemerkung, \
      o.Lief1_Adr_ID, o.Lief1_BestellNr, o.Lief1_MengeVPE, o.Lief1_EPreis, o.Lief1_Rabatt, o.Lief1_GPreis, \
      o.Lief2_Adr_ID, o.Lief2_BestellNr, o.Lief2_MengeVPE, o.Lief2_EPreis, o.Lief2_Rabatt, o.Lief2_GPreis, o.Lief_MengeVPE, \
      b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, v.ArtikelNr AS v_artikelnr, \
@@ -261,6 +268,10 @@ pub fn line_of(nr: i64, r: &Row) -> Line {
     if let Some(rb) = rabatt {
         small.push(format!("abzgl. {} % Rabatt", einvoice::de_qty(rb)));
     }
+    let gerber = r.text("bemerkung").and_then(|b| super::gerberzip::note_of(&b));
+    if let Some(g) = &gerber {
+        small.push(format!("{GERBER_LABEL} {g}"));
+    }
     Line {
         nr,
         bestellen_id: r.int("id").unwrap_or_default(),
@@ -275,8 +286,18 @@ pub fn line_of(nr: i64, r: &Row) -> Line {
         gesamt,
         status: r.int("status"),
         projekt: opt_trimmed(r, "projekt"),
+        projekt_id: r.int("projekt_id"),
+        gerber,
         auftrag: opt_trimmed(r, "auftrag"),
     }
+}
+
+/// How the Gerber ZIP of a line is printed (small print, mail).
+pub const GERBER_LABEL: &str = "Gerber:";
+
+/// The Gerber ZIP named in the small print of a line (snapshot of a sent order).
+pub fn gerber_of_description(beschreibung: &str) -> Option<String> {
+    beschreibung.split(" · ").find_map(|p| p.trim().strip_prefix(GERBER_LABEL)).map(|g| g.trim().to_string()).filter(|g| !g.is_empty())
 }
 
 /// Unit price as printed: 2–4 decimals and the currency sign (`0,0123 €`).
@@ -481,6 +502,8 @@ async fn snapshot_lines(db: &Db, id: i64) -> Result<Vec<Line>> {
             nr: r.int("nr").unwrap_or_default(),
             bestellen_id: r.int("bestellen_id").unwrap_or_default(),
             bezeichnung: trimmed(&r, "bezeichnung"),
+            gerber: gerber_of_description(&trimmed(&r, "beschreibung")),
+            projekt_id: None,
             beschreibung: trimmed(&r, "beschreibung"),
             artikelnr: trimmed(&r, "artikelnr"),
             menge: decimal::get(&r, "menge")?.unwrap_or_default(),
@@ -1003,7 +1026,12 @@ pub fn lines_text(lines: &[Line]) -> String {
         if let Some(g) = l.gesamt {
             detail.push(format!("Gesamt {}", einvoice::de_money(g, cur)));
         }
-        out.push(format!("{}) {}\n   {}", l.nr, l.bezeichnung, detail.join(" · ")));
+        let mut block = format!("{}) {}\n   {}", l.nr, l.bezeichnung, detail.join(" · "));
+        // the board house finds the files by this name (no attachment)
+        if let Some(g) = &l.gerber {
+            block.push_str(&format!("\n   {GERBER_LABEL} {g}"));
+        }
+        out.push(block);
     }
     let mut s = out.join("\n");
     if let Some(total) = sum(lines) {

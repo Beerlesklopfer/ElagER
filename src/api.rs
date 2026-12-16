@@ -420,7 +420,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["orders", _, "receive"] => Some(Bestand),
         ["boxes", id, "raster"] | ["boxes", id, "reserve"] if num(id) => Some(Bestand),
         // orders, supplier offers, prices
-        ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] => Some(Bestellungen),
+        ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] | ["orders", _, "gerber"] => Some(Bestellungen),
         // purchase orders to suppliers (create, change, cancel, send by e-mail)
         ["purchase-orders", ..] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
@@ -571,6 +571,7 @@ pub fn router(state: Shared) -> Router {
         .route("/orders/{id}/status", post(order_status))
         .route("/orders/{id}/receive", post(order_receive))
         .route("/orders/{id}/archive", post(order_archive))
+        .route("/orders/{id}/gerber", put(order_gerber))
         .route("/purchase-orders", get(po_list).post(po_create))
         .route("/purchase-orders/open", get(po_open))
         .route("/purchase-orders/{id}", get(po_get).put(po_update))
@@ -594,6 +595,9 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/variants/{name}", put(project_variant_update).delete(project_variant_delete))
         .route("/projects/{id}/revisions/{vid}/positions", get(project_revision_positions))
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
+        .route("/projects/{id}/gerber-zip", get(project_gerber_zip))
+        .route("/projects/{id}/gerber-zip/info", get(project_gerber_info))
+        .route("/projects/{id}/orders", get(project_orders))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
         .route("/projects/{id}/repo", post(project_repo_init))
         .route("/projects/{id}/firmware", get(firmware_overview))
@@ -3110,6 +3114,79 @@ async fn project_revision_archive(State(st): State<Shared>, Path((id, vid)): Pat
         .into_response())
 }
 
+/// State of a Gerber ZIP: a released version, or a line (default main).
+#[derive(Deserialize, Default)]
+struct GerberQ {
+    version: Option<i64>,
+    line: Option<String>,
+}
+
+async fn gerber_plan(st: &AppState, id: i64, q: &GerberQ) -> Result<domain::gerberzip::Plan, ApiError> {
+    let dir = project_folder(st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
+    Ok(domain::gerberzip::plan(&st.db, &st.files, id, &dir, q.version, q.line.as_deref()).await?)
+}
+
+/// Name and files of the Gerber ZIP of a state (nothing packed).
+async fn project_gerber_info(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<GerberQ>) -> R<domain::gerberzip::Plan> {
+    Ok(Json(gerber_plan(&st, id, &q).await?))
+}
+
+/// "Gerber als ZIP": only the Gerber, drill and job files of the state, read
+/// from its git tag (see [`domain::gerberzip`]); 404 when it has none.
+async fn project_gerber_zip(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<GerberQ>) -> Result<Response, ApiError> {
+    let plan = gerber_plan(&st, id, &q).await?;
+    if plan.files.is_empty() {
+        return Ok((StatusCode::NOT_FOUND, Json(json!({"error": domain::gerberzip::NONE}))).into_response());
+    }
+    static ZIPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _permit = ZIPS.acquire().await.map_err(anyhow::Error::from)?;
+    let bytes = domain::gerberzip::build(&plan, MAX_FILE).await?;
+    let enc = percent_encoding::utf8_percent_encode(&plan.name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{enc}")),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::REFERRER_POLICY, "no-referrer".to_string()),
+            (header::HeaderName::from_static("x-elager-file"), enc),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// Order history of a project (tab "Bestellungen").
+async fn project_orders(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::projectorders::History> {
+    Ok(Json(domain::projectorders::history(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct OrderGerberB {
+    /// None: remove the Gerber ZIP from the line
+    project_id: Option<i64>,
+    version_id: Option<i64>,
+    line: Option<String>,
+}
+
+/// The Gerber ZIP (file name only) of an order line: printed in the purchase
+/// order and its e-mail; nothing is attached.
+async fn order_gerber(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OrderGerberB>) -> R<J> {
+    let name = match b.project_id {
+        None => None,
+        Some(pid) => {
+            let plan = gerber_plan(&st, pid, &GerberQ { version: b.version_id, line: b.line.clone() }).await?;
+            if plan.files.is_empty() {
+                return Err(DomainError::NotFound(domain::gerberzip::NONE.into()).into());
+            }
+            Some(plan.name)
+        }
+    };
+    orders::set_gerber(&st.db, &a, id, name.as_deref(), b.project_id).await?;
+    Ok(Json(json!({"ok": true, "gerber": name})))
+}
+
 #[derive(Deserialize)]
 struct MoveQ {
     parent_id: Option<i64>,
@@ -5165,6 +5242,111 @@ mod login_tests {
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
         assert_eq!(route_right(&Method::GET, "/board3d"), None);
+    }
+
+    /// A project folder (no repository) with only KiCad files: the Gerber ZIP
+    /// is 404 with the German message; with Gerber files beside them only those go in.
+    #[tokio::test]
+    async fn gerber_zip_404_without_gerbers() {
+        use crate::db::RowExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Netzteil");
+        std::fs::create_dir_all(folder.join("Netzteil-backups")).unwrap();
+        std::fs::write(folder.join("Netzteil.kicad_pcb"), "(kicad_pcb)").unwrap();
+        std::fs::write(folder.join("Netzteil.kicad_sch"), "(kicad_sch)").unwrap();
+        std::fs::write(folder.join("Netzteil-backups/Netzteil-F_Cu.gbr"), "alt").unwrap();
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let addr = serve(Arc::new(s)).await;
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip"), &[], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        assert_eq!(r.json()["error"], "Keine Gerber-Dateien in diesem Stand");
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["files"], json!([]));
+        // an order line cannot name a state without Gerber files
+        db.execute_raw("INSERT INTO bestellen (ID, Bezeichnung, Menge, Status) VALUES (7, 'Platine', 1, 0)").await.unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+
+        std::fs::write(folder.join("Netzteil-F_Cu.gbr"), "G04*").unwrap();
+        std::fs::write(folder.join("Netzteil-job.gbrjob"), "{}").unwrap();
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info"), &[], "").await;
+        assert_eq!(r.json()["files"], json!(["Netzteil-F_Cu.gbr", "Netzteil-job.gbrjob"]), "{}", r.body);
+        assert_eq!(r.json()["name"], "Netzteil-gerber.zip");
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.head);
+        assert!(r.head.to_lowercase().contains("filename*=utf-8''netzteil%2dgerber%2ezip"), "{}", r.head);
+        // the order line names the ZIP in its note and gets the project
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let o = crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap();
+        assert_eq!(o.text("bemerkung").as_deref(), Some("Gerber: Netzteil-gerber.zip"));
+        assert_eq!(o.int("projekt_id"), Some(id));
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap().text("bemerkung").filter(|b| !b.is_empty()), None);
+        assert_eq!(route_right(&axum::http::Method::PUT, "/orders/7/gerber"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/7/gerber-zip"), None);
+    }
+
+    /// The order history of a project: readable with the right to read,
+    /// sums per revision (Gerber ZIP) and "ohne Revision", net and gross.
+    #[tokio::test]
+    async fn project_orders_rights_and_sums() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false, None);
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil"}).await.unwrap();
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (5, 'Platinenhaus')").await.unwrap();
+        db.execute_raw(&format!(
+            "INSERT INTO bestellen (ID, Projekt_ID, Bezeichnung, Menge, Status, SDatum, Lief1_Adr_ID, Lief1_EPreis, Lief1_MengeVPE, Bemerkung) VALUES \
+             (1, {id}, 'Platine', 2, 1, '2026-03-01', 5, 10, 1, 'eilig\nGerber: Netzteil-v1.0-A-gerber.zip'), \
+             (2, {id}, 'Widerstand', 1, 2, '2026-03-02', 5, 5, 1, NULL), \
+             (3, {id}, 'Kondensator', 1, 0, NULL, 5, 3, 1, NULL), \
+             (4, {id}, 'Storniert', 1, 6, '2026-03-03', 5, 100, 1, NULL), \
+             (5, {id}, 'Ohne Preis', 1, 1, '2026-03-03', 5, NULL, 1, NULL), \
+             (6, {} , 'Fremd', 1, 1, '2026-03-03', 5, 99, 1, NULL)",
+            id + 1
+        ))
+        .await
+        .unwrap();
+        let path = format!("/api/projects/{id}/orders");
+        let r = http(addr, "GET", &path, &[], "").await;
+        assert_eq!(r.status, 401, "login required: {}", r.body);
+        let lea = login(addr, "Lea").await;
+        let r = http(addr, "GET", &path, &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = r.json();
+        assert_eq!(v["positionen"].as_array().unwrap().len(), 5, "{v}");
+        let boards = v["leiterplatten"].as_array().unwrap();
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0]["stand"], "v1.0-A");
+        assert_eq!(boards[0]["gerber"], "Netzteil-v1.0-A-gerber.zip");
+        assert_eq!(boards[0]["lieferant"], "Platinenhaus");
+        let dec = |x: &J| x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
+        let sums = v["summen"].as_array().unwrap();
+        assert_eq!(sums.len(), 2, "{v}");
+        assert_eq!((dec(&sums[0]["stand"]), dec(&sums[0]["netto"]), dec(&sums[0]["brutto"])), ("v1.0-A".into(), "20".into(), "23.80".into()));
+        assert!(sums[1]["stand"].is_null(), "ohne Revision last: {v}");
+        assert_eq!((dec(&sums[1]["netto"]), dec(&sums[1]["brutto"]), sums[1]["ohne_preis"].as_i64()), ("5".into(), "5.95".into(), Some(1)));
+        assert_eq!(dec(&sums[1]["geplant_netto"]), "3");
+        assert_eq!((dec(&v["gesamt"]["netto"]), dec(&v["gesamt"]["brutto"]), v["gesamt"]["positionen"].as_i64()), ("25".into(), "29.75".into(), Some(3)));
+        // writing the Gerber reference needs the right `bestellungen`
+        let origin = format!("http://{addr}");
+        let r = http(addr, "PUT", "/api/orders/2/gerber", &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/3/orders"), None);
     }
 }
 

@@ -427,6 +427,36 @@ pub async fn change_line(db: &Db, actor: &Actor, id: i64, c: &LineChange) -> Res
     Ok(row)
 }
 
+/// Sets (Some) or removes (None) the Gerber ZIP of order line `id`: a line
+/// `Gerber: <Datei>` in its note `Bemerkung` (the rest of the note stays). A
+/// line without project gets the project the Gerber files belong to.
+pub async fn set_gerber(db: &Db, actor: &Actor, id: i64, name: Option<&str>, project_id: Option<i64>) -> Result<Row> {
+    let mut tx = db.begin(&actor.user).await?;
+    let o = crud::lock_row(&mut tx, "bestellen", id)
+        .await?
+        .ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
+    if o.int("archiv").unwrap_or(0) != 0 {
+        return Err(conflict(format!("Bestellposition #{id} ist archiviert")));
+    }
+    let note = super::gerberzip::with_note(o.text("bemerkung").as_deref(), name);
+    let val = match note {
+        Some(n) => Value::Text(n),
+        None => tx.schema.coerce("bestellen", "bemerkung", Value::Null),
+    };
+    if let Some((_, max)) = super::misc::too_long(&tx.schema, "bestellen", "bemerkung", &val) {
+        return Err(invalid(format!("Bemerkung: höchstens {max} Zeichen")));
+    }
+    let mut d = Data::new();
+    d.insert("bemerkung".into(), val);
+    if let (Some(pid), None) = (project_id.filter(|_| name.is_some()), o.int("projekt_id").filter(|p| *p > 0)) {
+        d.insert("projekt_id".into(), Value::Int(pid));
+    }
+    crud::update(&mut tx, "bestellen", id, &d).await?;
+    let row = crud::get_tx(&mut tx, "bestellen", id).await?.unwrap_or_default();
+    tx.commit().await?;
+    Ok(row)
+}
+
 pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<()> {
     if data.contains_key("status") {
         data.insert("sdatum".into(), Value::Text(today().format("%Y-%m-%d").to_string()));

@@ -569,7 +569,7 @@ pub async fn describe(v: Row, line: Option<String>, dir: Option<&std::path::Path
 
 /// Tag and commit of version `v` on line `line` (None: main): the ones ElageR
 /// stored, else the tag the scheme gives.
-fn tag_of(v: &Row, line: Option<&str>) -> (Option<String>, Option<String>) {
+pub fn tag_of(v: &Row, line: Option<&str>) -> (Option<String>, Option<String>) {
     match git_ref(v) {
         Some((t, c)) => (Some(t), c),
         None => (super::variants::tag_name(&v.text("version").unwrap_or_default(), &v.text("revision").unwrap_or_default(), line).ok(), None),

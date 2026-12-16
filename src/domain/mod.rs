@@ -35,6 +35,8 @@ pub mod invoicepdf;
 pub mod projects;
 pub mod purchase_order;
 pub mod projecttrash;
+pub mod gerberzip;
+pub mod projectorders;
 pub mod projectzip;
 pub mod revisions;
 pub mod scan;

@@ -110,14 +110,19 @@ fn texts_and_units() {
             gesamt: Some(d("2.70")),
             status: Some(0),
             projekt: None,
+            projekt_id: None,
+            gerber: None,
             auftrag: None,
         },
-        Line { nr: 2, bestellen_id: 2, bezeichnung: "Kabel".into(), artikelnr: String::new(), einzelpreis: None, rabatt: None, gesamt: None, menge: d("1"), vpe: Decimal::ONE, einheit: "Stk".into(), beschreibung: String::new(), status: Some(0), projekt: None, auftrag: None },
-        Line { nr: 3, bestellen_id: 3, bezeichnung: "Kleinteil".into(), artikelnr: String::new(), einzelpreis: Some(d("0.0123")), rabatt: None, gesamt: Some(d("1.23")), menge: d("100"), vpe: Decimal::ONE, einheit: "Stk".into(), beschreibung: String::new(), status: Some(0), projekt: None, auftrag: None },
+        Line { nr: 2, bestellen_id: 2, bezeichnung: "Kabel".into(), artikelnr: String::new(), einzelpreis: None, rabatt: None, gesamt: None, menge: d("1"), vpe: Decimal::ONE, einheit: "Stk".into(), beschreibung: "Gerber: PiZero-v1.0-B-gerber.zip".into(), status: Some(0), projekt: None, projekt_id: None, gerber: Some("PiZero-v1.0-B-gerber.zip".into()), auftrag: None },
+        Line { nr: 3, bestellen_id: 3, bezeichnung: "Kleinteil".into(), artikelnr: String::new(), einzelpreis: Some(d("0.0123")), rabatt: None, gesamt: Some(d("1.23")), menge: d("100"), vpe: Decimal::ONE, einheit: "Stk".into(), beschreibung: String::new(), status: Some(0), projekt: None, projekt_id: None, gerber: None, auftrag: None },
     ];
     let t = lines_text(&lines);
     assert!(t.starts_with("1) Widerstand 10k / 0603\n   Art.-Nr. SMD-10K · Menge 2 VPE à 100 Stk · Preis laut Angebot 1,50 € · abzgl. 10 % Rabatt · Gesamt 2,70 €"), "{t}");
-    assert!(t.contains("2) Kabel\n   Menge 1 Stk\n"), "{t}");
+    // the Gerber ZIP by name in the mail table (no attachment)
+    assert!(t.contains("2) Kabel\n   Menge 1 Stk\n   Gerber: PiZero-v1.0-B-gerber.zip\n"), "{t}");
+    assert_eq!(gerber_of_description("Herst.-Nr. X · Gerber: PiZero-v1.0-B-gerber.zip").as_deref(), Some("PiZero-v1.0-B-gerber.zip"));
+    assert_eq!(gerber_of_description("Herst.-Nr. X"), None);
     // unit prices with up to four decimals, totals with two
     assert!(t.contains("3) Kleinteil\n   Menge 100 Stk · Preis laut Angebot 0,0123 € · Gesamt 1,23 €"), "{t}");
     assert!(t.ends_with("Summe der Positionen mit Preis laut Angebot: 3,93 €"), "{t}");
