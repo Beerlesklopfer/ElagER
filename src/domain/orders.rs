@@ -62,7 +62,8 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
         &format!(
             "SELECT o.*, b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, g.Bezeichnung AS gehause, \
              l1.Bezeichnung AS lieferant1, l2.Bezeichnung AS lieferant2, pr.Bezeichnung AS projekt, \
-             x.Bezeichnung AS kiste, v.ArtikelNr AS artikelnr, \
+             x.Bezeichnung AS kiste, v.ArtikelNr AS artikelnr, v.ArtikelNr AS v_artikelnr, \
+             a1.BestellNr AS a1_bestellnr, a2.BestellNr AS a2_bestellnr, \
              b.Foto_ID AS bauteil_foto_id, v.Foto_ID AS variante_foto_id, g.Foto_ID AS gehause_foto_id \
              FROM bestellen o \
              LEFT JOIN bauteil b ON b.ID = o.Bauteil_ID \
@@ -70,6 +71,8 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
              LEFT JOIN gehause g ON g.ID = v.Gehause_ID \
              LEFT JOIN adr l1 ON l1.ID = o.Lief1_Adr_ID \
              LEFT JOIN adr l2 ON l2.ID = o.Lief2_Adr_ID \
+             LEFT JOIN bauteiladr a1 ON a1.ID = o.Lief1_BauteilAdr_ID \
+             LEFT JOIN bauteiladr a2 ON a2.ID = o.Lief2_BauteilAdr_ID \
              LEFT JOIN projekt pr ON pr.ID = o.Projekt_ID \
              LEFT JOIN bauteilkiste k ON k.ID = o.BauteilKiste_ID \
              LEFT JOIN kiste x ON x.ID = k.Kiste_ID \
@@ -420,6 +423,65 @@ pub async fn change_line(db: &Db, actor: &Actor, id: i64, c: &LineChange) -> Res
             let rab = cur.float(&format!("{p}rabatt")).unwrap_or(0.0);
             d.insert(format!("{p}gpreis"), Value::Float(ep * menge * (1.0 - rab / 100.0)));
         }
+    }
+    crud::update(&mut tx, "bestellen", id, &d).await?;
+    let row = crud::get_tx(&mut tx, "bestellen", id).await?.unwrap_or_default();
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Sets (Some) or removes (None) the Gerber ZIP of order line `id`: a line
+/// `Gerber: <Datei>` in its note `Bemerkung` (the rest of the note stays). A
+/// line without project gets the project the Gerber files belong to; a line
+/// of another project is refused, and so is a line of a purchase order that
+/// was sent (or whose e-mail went out): what was ordered stays as it was.
+pub async fn set_gerber(db: &Db, actor: &Actor, id: i64, name: Option<&str>, project_id: Option<i64>) -> Result<Row> {
+    let mut tx = db.begin(&actor.user).await?;
+    let o = crud::lock_row(&mut tx, "bestellen", id)
+        .await?
+        .ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
+    if o.int("archiv").unwrap_or(0) != 0 {
+        return Err(conflict(format!("Bestellposition #{id} ist archiviert")));
+    }
+    if let (Some(pid), Some(own)) = (project_id.filter(|_| name.is_some()), o.int("projekt_id").filter(|p| *p > 0)) {
+        if pid != own {
+            return Err(conflict(format!("Bestellposition #{id} gehört zu Projekt #{own}, nicht zu Projekt #{pid}")));
+        }
+    }
+    if super::purchase_order::available(&tx.schema) {
+        use super::purchase_order as po;
+        let docs = tx
+            .query(
+                &format!(
+                    "SELECT b.ID AS id, b.Nummer AS nummer, b.Status AS status, \
+                     (SELECT COUNT(*) FROM {} v WHERE v.Bestellung_ID = b.ID AND v.Ok <> 0) AS sent \
+                     FROM {} p JOIN {} b ON b.ID = p.Bestellung_ID WHERE p.Bestellen_ID = ? AND b.Status <> ?",
+                    po::LOG,
+                    po::POS,
+                    po::TABLE
+                ),
+                &[Value::Int(id), Value::Text(po::CANCELLED.into())],
+            )
+            .await?;
+        if let Some(d) = docs.iter().find(|d| d.text("status").map(|s| s.trim().to_string()).as_deref() != Some(po::DRAFT) || d.int("sent").unwrap_or(0) > 0) {
+            return Err(conflict(format!(
+                "Bestellposition #{id} steht in der versendeten Bestellung {} – die Gerber-Datei lässt sich nicht mehr ändern",
+                d.text("nummer").map(|s| s.trim().to_string()).unwrap_or_default()
+            )));
+        }
+    }
+    let note = super::gerberzip::with_note(o.text("bemerkung").as_deref(), name);
+    let val = match note {
+        Some(n) => Value::Text(n),
+        None => tx.schema.coerce("bestellen", "bemerkung", Value::Null),
+    };
+    if let Some((_, max)) = super::misc::too_long(&tx.schema, "bestellen", "bemerkung", &val) {
+        return Err(invalid(format!("Bemerkung: höchstens {max} Zeichen")));
+    }
+    let mut d = Data::new();
+    d.insert("bemerkung".into(), val);
+    if let (Some(pid), None) = (project_id.filter(|_| name.is_some()), o.int("projekt_id").filter(|p| *p > 0)) {
+        d.insert("projekt_id".into(), Value::Int(pid));
     }
     crud::update(&mut tx, "bestellen", id, &d).await?;
     let row = crud::get_tx(&mut tx, "bestellen", id).await?.unwrap_or_default();

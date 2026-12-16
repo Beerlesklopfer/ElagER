@@ -127,6 +127,60 @@
     } catch (e) { fail(e); } finally { changing = false; }
   }
 
+  // ---- Gerber ZIP of a line (file name only: printed, never attached) ----
+  let gOpen = $state(false);
+  let gLine = $state(null);
+  let gProjects = $state([]);
+  let gProject = $state(null);
+  let gStates = $state([]); // { value: 'v:<id>' | 'l:<line>', label }
+  let gState = $state('l:main');
+  // the states shown belong to this project (no info request for a state of the previous one)
+  let gStatesFor = $state(null);
+  let gInfo = $state(null);
+  let gError = $state('');
+  let gBusy = $state(false);
+  async function openGerber(l) {
+    gLine = l; gInfo = null; gError = ''; gStates = []; gState = 'l:main';
+    gProject = l.projekt_id ?? null;
+    gOpen = true;
+    try { gProjects = await api.get('/projects'); } catch (e) { fail(e); }
+  }
+  // the states of the chosen project: released revisions (tag present), then the heads of its lines
+  $effect(() => {
+    const id = gProject;
+    gStates = []; gInfo = null; gStatesFor = null; gState = 'l:main';
+    if (!id || !gOpen) return;
+    let cancelled = false;
+    api.get(`/projects/${id}/revisions`).then((r) => {
+      if (cancelled) return;
+      const rel = (r.versions ?? []).filter((v) => v.tag_present).map((v) => ({ value: `v:${v.row.id}`, label: `${v.label} · ${v.tag}` }));
+      const heads = (r.lines?.length ? r.lines : [{ main: true, name: 'main' }]).map((l) => ({ value: `l:${l.main ? 'main' : l.name}`, label: t('po.gerber_newest', { line: l.main ? t('variants.main') : l.name }) }));
+      gStates = [...heads, ...rel];
+      gState = gStates[0]?.value ?? 'l:main';
+      gStatesFor = id;
+    }).catch(() => { if (!cancelled) { gStates = [{ value: 'l:main', label: t('po.gerber_newest', { line: t('variants.main') }) }]; gState = 'l:main'; gStatesFor = id; } });
+    return () => { cancelled = true; };
+  });
+  const gParams = () => (gState.startsWith('v:') ? { version_id: Number(gState.slice(2)) } : { line: gState.slice(2) });
+  $effect(() => {
+    const id = gProject, p = gParams();
+    gInfo = null; gError = '';
+    if (!id || !gOpen || gStatesFor !== id) return;
+    let cancelled = false;
+    api.get(`/projects/${id}/gerber-zip/info${qs(p.version_id ? { version: p.version_id } : { line: p.line })}`)
+      .then((r) => { if (!cancelled) { gInfo = r; if (!r.files.length) gError = t('gerber.zip_none'); } })
+      .catch((e) => { if (!cancelled) gError = e.message; });
+    return () => { cancelled = true; };
+  });
+  async function saveGerber(remove = false) {
+    gBusy = true;
+    try {
+      await api.put(`/orders/${gLine.bestellen_id}/gerber`, remove ? { project_id: null } : { project_id: gProject, ...gParams() });
+      gOpen = false;
+      await openDoc(doc.id);
+    } catch (e) { fail(e); } finally { gBusy = false; }
+  }
+
   // ---- e-mail ----
   const mailReady = $derived(!!app.info?.mail?.configured);
   let mailOpen = $state(false);
@@ -256,7 +310,8 @@
             <tr>
               <td class="num mono">{l.nr}</td>
               <td class="mono">{l.artikelnr}</td>
-              <td>{l.bezeichnung}{#if l.beschreibung}<div class="small muted">{l.beschreibung}</div>{/if}</td>
+              <td>{l.bezeichnung}{#if l.beschreibung}<div class="small muted">{l.beschreibung}</div>{/if}
+                {#if doc.status === 'Entwurf' && !doc.abschluss_offen}<button class="btn small quiet" onclick={() => openGerber(l)} title={t('po.gerber_hint')}>{l.gerber ? t('po.gerber_change') : t('po.gerber_add')}</button>{/if}</td>
               <td class="num mono">{qty(l.menge)} <span class="muted">{l.einheit}</span></td>
               <td class="num mono">{price(l.einzelpreis)}</td>
               <td class="num mono">{euro(l.gesamt)}</td>
@@ -302,6 +357,37 @@
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (docOpen = false)}>{t('common.close')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={gOpen} title={t('po.gerber_title')} width={560}>
+  {#if gLine}
+    <div class="form">
+      <p><strong>{gLine.bezeichnung}</strong></p>
+      <label class="field">{t('projects.title')}
+        <select bind:value={gProject}>
+          <option value={null}>{t('po.gerber_pick_project')}</option>
+          {#each gProjects as p (p.id)}<option value={p.id}>{p.bezeichnung}</option>{/each}
+        </select>
+      </label>
+      {#if gProject}
+        <label class="field">{t('po.gerber_state')}
+          <select bind:value={gState}>
+            {#each gStates as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if gInfo?.files.length}
+        <p class="small">{t('po.gerber_file')}: <strong class="mono">{gInfo.name}</strong> <span class="muted">({t('gerber.zip_files', { n: gInfo.files.length })})</span></p>
+      {/if}
+      {#if gError}<div class="note warn">{gError}</div>{/if}
+      <p class="small muted">{t('po.gerber_hint')}</p>
+    </div>
+  {/if}
+  {#snippet actions()}
+    {#if gLine?.gerber}<button class="btn quiet danger" type="button" disabled={gBusy} onclick={() => saveGerber(true)}>{t('po.gerber_remove')}</button>{/if}
+    <button class="btn" type="button" onclick={() => (gOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="button" disabled={gBusy || !gInfo?.files.length} onclick={() => saveGerber()}>{t('common.save')}</button>
   {/snippet}
 </Modal>
 

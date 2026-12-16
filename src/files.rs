@@ -549,6 +549,12 @@ pub fn find_files(fa: &FileAccess, dir: &Path, max_depth: usize, limit: usize) -
 /// Zips all files below `dir` (paths relative to `dir`).
 pub fn zip_dir(fa: &FileAccess, dir: &Path, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
     let files = find_files(fa, dir, 8, 20_000);
+    zip_files(dir, files, max_bytes)
+}
+
+/// Zips `files` (found below `dir`, canonical, with their metadata) with paths
+/// relative to `dir`; refused when they are larger than `max_bytes` together.
+pub fn zip_files(dir: &Path, files: Vec<(PathBuf, std::fs::Metadata)>, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
     let total: u64 = files.iter().map(|(_, m)| m.len()).sum();
     if total > max_bytes {
         anyhow::bail!("Ordner ist zu groß für ein ZIP ({} MB)", total / 1_048_576);

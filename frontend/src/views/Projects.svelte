@@ -25,6 +25,7 @@
   import PartAssign from '../components/PartAssign.svelte';
   import Board3D from '../components/Board3D.svelte';
   import GerberView from '../components/GerberView.svelte';
+  import ProjectOrders from '../components/ProjectOrders.svelte';
   import Revisions from '../components/Revisions.svelte';
   import ProjectWiki from '../components/ProjectWiki.svelte';
   import { app } from '../lib/app.svelte.js';
@@ -328,7 +329,7 @@
     try { await api.del(`/t/projektdoku/${docId}`); toast(t('common.deleted')); docOpen = false; loadDetail(); } catch (e) { fail(e); }
   }
   const fotos = $derived(d ? d.fotos.filter((f) => f.hat_bild) : []);
-  const tabs = ['bom', 'sum', 'revisions', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
+  const tabs = ['bom', 'sum', 'revisions', 'orders', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
   // the project's own text fields are edited right in the header, like the part window:
@@ -641,6 +642,9 @@
       {:else if tab === 'revisions'}
         <Revisions projectId={sel} name={d.projekt.bezeichnung} bind:line onchange={refresh} />
 
+      {:else if tab === 'orders'}
+        {#key sel}<ProjectOrders projectId={sel} />{/key}
+
       {:else if tab === 'wiki'}
         <ProjectWiki projectId={sel} version={ver} page={route.query.wiki ?? ''} onchange={refresh} />
 
@@ -692,7 +696,7 @@
         {:else if tab === 'board3d'}
           {#key viewPath}<Board3D path={viewPath} projectId={ver ? null : sel} projectName={d.projekt.bezeichnung} onphoto={loadDetail} />{/key}
         {:else if tab === 'gerber'}
-          {#key viewPath}<GerberView path={viewPath} />{/key}
+          {#key viewPath}<GerberView path={viewPath} projectId={sel} version={ver} {line} />{/key}
         {:else}
           <p class="muted small mono">{viewPath}</p>
           {#if !ver}<DavAddress path={viewPath} />{/if}

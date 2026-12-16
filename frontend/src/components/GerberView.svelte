@@ -10,7 +10,9 @@
   import { app } from '../lib/app.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
 
-  let { path } = $props();
+  /** projectId: the ZIP for the board house ("Gerber als ZIP"); version: the
+   *  released version shown ('' = none), line: main or a variant name. */
+  let { path, projectId = null, version = '', line = 'main' } = $props();
 
   let status = $state('idle'); // idle | loading | ready | empty | error
   let error = $state('');
@@ -139,6 +141,33 @@
   function down(e) { drag = { sx: e.clientX - x, sy: e.clientY - y }; e.currentTarget.setPointerCapture(e.pointerId); }
   function move(e) { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; } }
 
+  // "Gerber als ZIP": only Gerber, drill and job files of the state (the
+  // version's git tag; without a version the line's newest release, else its head)
+  const zipParams = () => (version ? { version } : { line: line || 'main' });
+  let zipInfo = $state(null);
+  let zipBusy = $state(false);
+  $effect(() => {
+    const id = projectId, q = zipParams();
+    zipInfo = null;
+    if (!id) return;
+    let cancelled = false;
+    api.get(`/projects/${id}/gerber-zip/info${qs(q)}`).then((r) => { if (!cancelled) zipInfo = r; }).catch(() => {});
+    return () => { cancelled = true; };
+  });
+  async function downloadZip() {
+    zipBusy = true;
+    try {
+      const res = await api.raw(`/projects/${projectId}/gerber-zip${qs(zipParams())}`);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = zipInfo?.name ?? 'gerber.zip';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) { fail(e); } finally { zipBusy = false; }
+  }
+  const zipTitle = $derived(zipInfo ? `${zipInfo.name} · ${zipInfo.source === 'tag' ? t('gerber.zip_from_tag', { tag: zipInfo.tag }) : zipInfo.source === 'head' ? t('gerber.zip_from_head', { line: zipInfo.line, commit: (zipInfo.commit ?? '').slice(0, 7) }) : t('gerber.zip_from_folder')} · ${t('gerber.zip_files', { n: zipInfo.files.length })}` : '');
+
   async function openGerbview() {
     try { const r = await api.post('/open-gerbview', { path }); toast(t('gerber.opened', { n: r.opened })); } catch (e) { fail(e); }
   }
@@ -146,6 +175,10 @@
 
 <div class="row bar">
   <h2 class="grow">{t('gerber.title')} {#if dir}<span class="muted small mono">{dir}</span>{/if}</h2>
+  {#if projectId}
+    {#if zipInfo?.files.length}<span class="small muted mono" title={zipTitle}>{zipInfo.name}</span>{/if}
+    <button class="btn small" disabled={zipBusy || !zipInfo?.files.length} title={zipInfo ? (zipInfo.files.length ? zipTitle : t('gerber.zip_none')) : ''} onclick={downloadZip}>{t('gerber.zip')}</button>
+  {/if}
   {#if app.info?.local}
     <button class="btn small" disabled={status !== 'ready'} onclick={openGerbview}>{t('gerber.open_gerbview')}</button>
   {/if}
