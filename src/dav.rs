@@ -1239,20 +1239,22 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
         (Some(_), Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Entweder path oder project angeben, nicht beides"),
         (None, None) => return json_error(StatusCode::BAD_REQUEST, "Parameter path fehlt (Pfad des Projektordners unter /dav/, oder project=<Projekt-ID>)"),
     };
-    // the variant by its stored name (404 for an unknown one)
+    // the variant by its stored name (404 for an unknown one). Reading and
+    // releasing also work for a variant that no longer exists: a lock taken
+    // while it was deleted must stay releasable (the lock is keyed by the name
+    // without regard to case).
     let variant = match (project, variant) {
         (Some(id), Some(v)) => match crate::domain::variants::find(&st.db, id, Some(&v)).await {
             Ok(l) => Some(l.name),
-            Err(e) => {
-                return match e.downcast_ref::<DomainError>() {
-                    Some(DomainError::NotFound(m)) => json_error(StatusCode::NOT_FOUND, m),
-                    Some(DomainError::Conflict(m)) => json_error(StatusCode::CONFLICT, m),
-                    _ => {
-                        tracing::error!("Variante {v} von Projekt #{id}: {e:#}");
-                        json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler")
-                    }
+            Err(e) => match e.downcast_ref::<DomainError>() {
+                Some(DomainError::NotFound(_)) if !matches!(method, Method::POST | Method::PUT) && crate::domain::variants::check_name(&v).is_ok() => Some(v),
+                Some(DomainError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+                Some(DomainError::Conflict(m)) => return json_error(StatusCode::CONFLICT, m),
+                _ => {
+                    tracing::error!("Variante {v} von Projekt #{id}: {e:#}");
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler");
                 }
-            }
+            },
         },
         _ => None,
     };
@@ -1307,6 +1309,15 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                     Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "lock": l, "mine": true, "git_url": git_url })),
                     Err(e) => locked(e).await,
                 };
+            }
+            // the variant may have been deleted since it was looked up: under the
+            // guard (deleting holds it too) it must still exist, else a lock
+            // would be left for a line nobody can see
+            if let (Some(id), Some(v)) = (project, &variant) {
+                if let Err(e) = crate::domain::variants::find(&st.db, id, Some(v)).await {
+                    drop(g);
+                    return db_error(e);
+                }
             }
             let r = fl::acquire_line(&st.db, &st.files, &folder, variant.as_deref(), &claim).await;
             // ensure_for_lock takes the guard itself

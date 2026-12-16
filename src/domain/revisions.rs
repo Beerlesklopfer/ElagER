@@ -1235,6 +1235,63 @@ mod tests {
         assert_eq!(variants::list(&db, pj).await.unwrap().len(), 2);
         // the name is free again
         variants::create(&db, &actor, pj, &dir, &nv("BPI-2", Some("v1.0-B"))).await.unwrap();
+        // plain statements on the test database
+        async fn exec(db: &Db, sql: &str, params: &[Value]) -> Result<()> {
+            let mut tx = db.begin("t").await?;
+            tx.execute(sql, params).await?;
+            tx.commit().await
+        }
+        // deleting twice within one second keeps both heads (milliseconds in the ref)
+        let g2 = variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-2").await.unwrap();
+        variants::create(&db, &actor, pj, &dir, &nv("BPI-2", Some("v1.0-A"))).await.unwrap();
+        let g3 = variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-2").await.unwrap();
+        assert_ne!(g2.kept_as, g3.kept_as);
+        assert_eq!(git(&dir, &["rev-parse", g3.kept_as.as_deref().unwrap()]), tag_a);
+
+        // a project with a folder whose repository is not reachable: nothing is deleted
+        variants::create(&db, &actor, pj, &dir, &nv("BPI-3", None)).await.unwrap();
+        exec(&db, "UPDATE projekt SET Handbuch = ? WHERE ID = ?", &[Value::Text("/weg/Board".into()), Value::Int(pj)]).await.unwrap();
+        let e = variants::delete(&db, &fa, &actor, pj, None, "BPI-3").await.unwrap_err().to_string();
+        assert!(e.contains("nicht erreichbar"), "{e}");
+        let e = variants::delete(&db, &fa, &actor, pj, Some(&d.path().join("ohne-git")), "BPI-3").await.unwrap_err().to_string();
+        assert!(e.contains("nicht erreichbar"), "{e}");
+        assert!(crate::gitrepo::branch_commit(&dir, "variante/BPI-3").await.unwrap().is_some());
+        exec(&db, "UPDATE projekt SET Handbuch = NULL WHERE ID = ?", &[Value::Int(pj)]).await.unwrap();
+        variants::delete(&db, &fa, &actor, pj, Some(&dir), "BPI-3").await.unwrap();
+
+        // versions deleted meanwhile (Geloescht) no longer keep a variant
+        exec(&db, 
+            "UPDATE projektversion SET Geloescht = 1 WHERE ID IN (SELECT ProjektVersion_ID FROM elager_projektversion_linie WHERE Projekt_ID = ?)",
+            &[Value::Int(pj)],
+        )
+        .await
+        .unwrap();
+        for t in ["v1.0-RPI-A", "v1.0-RPI-B"] {
+            git(&dir, &["tag", "-d", t]);
+        }
+        variants::delete(&db, &fa, &actor, pj, Some(&dir), "RPI").await.unwrap();
+        assert_eq!(db.scalar("SELECT COUNT(*) AS n FROM elager_projektversion_linie WHERE Projekt_ID = ?", &[Value::Int(pj)]).await.unwrap().as_i64(), Some(0));
+
+        // rows of a former project with the same ID but another GUID: never
+        // shown, and they do not block the name (removed on create)
+        exec(&db, 
+            "INSERT INTO elager_projektlinie (Projekt_ID, Projekt_GUID, Name, Name_Klein) VALUES (?, '{ALT}', 'Alt', 'alt')",
+            &[Value::Int(pj)],
+        )
+        .await
+        .unwrap();
+        assert!(!variants::list(&db, pj).await.unwrap().iter().any(|l| l.name == "Alt"));
+        let alt = variants::create(&db, &actor, pj, &dir, &nv("ALT", None)).await.unwrap();
+        assert_eq!(alt.name, "ALT");
+        assert_eq!(db.scalar("SELECT COUNT(*) AS n FROM elager_projektlinie WHERE Projekt_GUID = '{ALT}'", &[]).await.unwrap().as_i64(), Some(0));
+        // a version mapped to a stale line counts as main
+        exec(&db, "INSERT INTO elager_projektlinie (Projekt_ID, Projekt_GUID, Name, Name_Klein) VALUES (?, '{ALT}', 'Alt2', 'alt2')", &[Value::Int(pj)]).await.unwrap();
+        let stale = db.scalar("SELECT ID FROM elager_projektlinie WHERE Name_Klein = 'alt2'", &[]).await.unwrap().as_i64().unwrap();
+        exec(&db, "INSERT INTO elager_projektversion_linie (ProjektVersion_ID, Linie_ID, Projekt_ID) VALUES (?, ?, ?)", &[Value::Int(m1.version_id), Value::Int(stale), Value::Int(pj)])
+            .await
+            .unwrap();
+        assert_eq!(variants::line_of_version(&db, m1.version_id).await.unwrap(), None);
+        assert!(variants::version_lines(&db, pj).await.unwrap().is_empty());
     }
 
     #[tokio::test]

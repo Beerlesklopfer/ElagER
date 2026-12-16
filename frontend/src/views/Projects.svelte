@@ -703,7 +703,8 @@
   </section>
 </div>
 
-<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDav ?? ''} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
+<!-- a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it -->
+<KicadLinkDialog bind:open={kicadLinkOpen} url={isMainLine ? (kicadDav ?? '') : ''} variant={isMainLine ? '' : line} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '',
     // the QR code EL-P<project> opens the project when scanned (an older version row: its project)

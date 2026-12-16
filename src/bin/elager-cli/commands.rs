@@ -669,8 +669,8 @@ async fn projects_status(paths: &Paths) -> Result<()> {
             }
             println!("       Ordner: {}", dir.display());
             recover(&dir);
-            if let Some(id) = crate::projsync::rescued_id(&dir) {
-                println!("       Verwerfen: elager-cli projects discard {id}");
+            if let Some((id, v)) = crate::projsync::rescued_line(&dir) {
+                println!("       Verwerfen: elager-cli projects discard {id}{}", v.map(|v| format!(" --variant {v}")).unwrap_or_default());
             }
             continue;
         }
@@ -796,13 +796,17 @@ pub fn unsaved_text(dir: &std::path::Path, u: &crate::projsync::Unsaved) -> Stri
 /// `projects discard <id>` without a normal or read-only copy: the copies of
 /// the project moved aside (`<id>.rescued-…`). Shows what each still holds,
 /// refuses copies with commits the server lacks unless `force`, asks unless `yes`.
-fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<bool> {
-    let dirs = crate::projsync::rescued_dirs(paths, &creds.server, id);
+fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, yes: bool, force: bool) -> Result<bool> {
+    // only this line's copies (main: `<id>.rescued-…`, variant: `<id>@<Name>.rescued-…`)
+    let dirs = crate::projsync::rescued_dirs(paths, &creds.server, id, variant);
     if dirs.is_empty() {
         return Ok(false);
     }
     let found: Vec<_> = dirs.iter().map(|d| (d.clone(), crate::projsync::unsaved(d))).collect();
-    println!("Beiseitegelegte Kopie(n) von Projekt #{id}:");
+    match variant {
+        Some(v) => println!("Beiseitegelegte Kopie(n) von Projekt #{id}, Variante {v}:"),
+        None => println!("Beiseitegelegte Kopie(n) von Projekt #{id}:"),
+    }
     for (d, u) in &found {
         print!("{}", unsaved_text(d, u));
     }
@@ -828,7 +832,7 @@ async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, va
     // no normal or read-only copy: the rescued ones, if any
     let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id, variant)).is_some()
         || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id, variant)).is_some();
-    if !normal && discard_rescued(paths, creds, id, yes, force)? {
+    if !normal && discard_rescued(paths, creds, id, variant, yes, force)? {
         return Ok(());
     }
     let dir = leftover(paths, creds, id, variant, true).await?;
@@ -845,9 +849,10 @@ async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, va
     }
     let msg = crate::projsync::discard(paths, &dir, creds).await?;
     println!("{msg}.");
-    let more = crate::projsync::rescued_dirs(paths, &creds.server, id);
+    let more = crate::projsync::rescued_dirs(paths, &creds.server, id, variant);
     if !more.is_empty() {
-        println!("Dazu {} beiseitegelegte Kopie(n); nochmals verwerfen löscht sie: elager-cli projects discard {id}", more.len());
+        let opt = variant.map(|v| format!(" --variant {v}")).unwrap_or_default();
+        println!("Dazu {} beiseitegelegte Kopie(n); nochmals verwerfen löscht sie: elager-cli projects discard {id}{opt}", more.len());
     }
     Ok(())
 }

@@ -63,8 +63,18 @@ pub fn is_main(name: Option<&str>) -> bool {
     name.map(str::trim).is_none_or(|n| n.is_empty() || n.eq_ignore_ascii_case(MAIN))
 }
 
+/// Windows device names (`CON`, `NUL`, `COM1` …, any case): the name becomes
+/// part of folder names on workstations (`<id>@<Name>`, rescued copies), so
+/// they are refused on every system.
+pub fn reserved_device_name(n: &str) -> bool {
+    let u = n.to_ascii_uppercase();
+    matches!(u.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((u.starts_with("COM") || u.starts_with("LPT")) && u.len() == 4 && matches!(u.as_bytes()[3], b'1'..=b'9'))
+}
+
 /// Checks a new variant name: ASCII letters, digits, `-`, `_`, 1–32
-/// characters, starting with a letter or digit, not `main`.
+/// characters, starting with a letter or digit, not `main`, no Windows
+/// device name.
 pub fn check_name(raw: &str) -> Result<String> {
     let n = raw.trim();
     if n.is_empty() {
@@ -81,6 +91,9 @@ pub fn check_name(raw: &str) -> Result<String> {
     }
     if n.eq_ignore_ascii_case(MAIN) {
         return Err(invalid("„main“ ist die Hauptlinie und kein Variantenname"));
+    }
+    if reserved_device_name(n) {
+        return Err(invalid(format!("„{n}“ ist unter Windows ein Gerätename und als Variantenname nicht erlaubt")));
     }
     Ok(n.to_string())
 }
@@ -200,6 +213,40 @@ pub async fn project(db: &Db, id: i64) -> Result<Row> {
     Ok(p)
 }
 
+/// Join condition: line `l` belongs to the project row with its ID *and* its
+/// GUID (a re-used EleLa ID inherits no variants).
+const SAME_PROJECT: &str = "JOIN projekt pj ON pj.ID = l.Projekt_ID AND COALESCE(TRIM(pj.IDGUID), '') = COALESCE(l.Projekt_GUID, '')";
+
+/// Removes the rows a former project with the same ID but another GUID left
+/// behind: they are never shown, but would block names in the unique index.
+async fn purge_stale(tx: &mut Tx, id: i64, guid: &str) -> Result<()> {
+    let args = [Value::Int(id), Value::Text(guid.to_string())];
+    let ids: Vec<i64> = tx
+        .query("SELECT ID FROM elager_projektlinie WHERE Projekt_ID = ? AND COALESCE(Projekt_GUID, '') <> ?", &args)
+        .await?
+        .iter()
+        .filter_map(|r| r.int("id"))
+        .collect();
+    for row in &ids {
+        tx.execute("DELETE FROM elager_projektversion_linie WHERE Linie_ID = ?", &[Value::Int(*row)]).await?;
+        tx.execute("DELETE FROM elager_projektlinie WHERE ID = ?", &[Value::Int(*row)]).await?;
+    }
+    if !ids.is_empty() {
+        tracing::warn!("Projekt #{id}: {} Linie(n) eines früheren Projekts mit derselben ID entfernt", ids.len());
+    }
+    Ok(())
+}
+
+/// A unique index refused the row (someone created it meanwhile): a conflict
+/// with `msg`, other errors unchanged.
+fn unique_violation(e: anyhow::Error, msg: impl Into<String>) -> anyhow::Error {
+    let hit = e.chain().any(|c| match c.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(d)) => d.kind() == sqlx::error::ErrorKind::UniqueViolation,
+        _ => false,
+    });
+    if hit { conflict(msg.into()) } else { e }
+}
+
 const ROWS: &str = "SELECT * FROM elager_projektlinie WHERE Projekt_ID = ? AND COALESCE(Projekt_GUID, '') = ? ORDER BY Name_Klein";
 
 async fn rows(db: &Db, p: &Row) -> Result<Vec<Line>> {
@@ -249,8 +296,10 @@ pub async fn version_lines(db: &Db, id: i64) -> Result<HashMap<i64, String>> {
     }
     let rows = db
         .query(
-            "SELECT vl.ProjektVersion_ID AS vid, l.Name AS name FROM elager_projektversion_linie vl \
-             JOIN elager_projektlinie l ON l.ID = vl.Linie_ID WHERE vl.Projekt_ID = ?",
+            &format!(
+                "SELECT vl.ProjektVersion_ID AS vid, l.Name AS name FROM elager_projektversion_linie vl \
+                 JOIN elager_projektlinie l ON l.ID = vl.Linie_ID {SAME_PROJECT} WHERE vl.Projekt_ID = ?"
+            ),
             &[Value::Int(id)],
         )
         .await?;
@@ -264,7 +313,10 @@ pub async fn line_of_version(db: &Db, vid: i64) -> Result<Option<String>> {
     }
     Ok(db
         .query_one(
-            "SELECT l.Name AS name FROM elager_projektversion_linie vl JOIN elager_projektlinie l ON l.ID = vl.Linie_ID WHERE vl.ProjektVersion_ID = ?",
+            &format!(
+                "SELECT l.Name AS name FROM elager_projektversion_linie vl JOIN elager_projektlinie l ON l.ID = vl.Linie_ID {SAME_PROJECT} \
+                 JOIN projektversion pv ON pv.ID = vl.ProjektVersion_ID AND pv.Projekt_ID = l.Projekt_ID WHERE vl.ProjektVersion_ID = ?"
+            ),
             &[Value::Int(vid)],
         )
         .await?
@@ -374,6 +426,7 @@ pub async fn create(db: &Db, actor: &Actor, id: i64, dir: &Path, nv: &NewVariant
     let text = |v: Option<String>| v.map(Value::Text).unwrap_or(Value::NullOf(crate::db::ColKind::Text));
     let inserted = async {
         let mut tx = db.begin(&actor.user).await?;
+        purge_stale(&mut tx, id, &guid(&p)).await?;
         tx.execute(
             "INSERT INTO elager_projektlinie (AendDatum, Projekt_ID, Projekt_GUID, Name, Name_Klein, Anzeigename, Basis, Basis_Commit, Erstellt_Von, Erstellt_Am) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -399,7 +452,7 @@ pub async fn create(db: &Db, actor: &Actor, id: i64, dir: &Path, nv: &NewVariant
         if let Err(e2) = crate::gitrepo::retire_branch(dir, &br, &format!("{RETIRED_PREFIX}{name}-abgebrochen-{}", now.format("%Y%m%d%H%M%S%3f"))).await {
             tracing::warn!("Zweig {br} nach Fehler nicht zurückgenommen: {e2}");
         }
-        return Err(e);
+        return Err(unique_violation(e, format!("Die Variante „{name}“ wurde gerade angelegt – bitte neu laden")));
     }
     tracing::info!("Projekt #{id}: Variante {name} angelegt aus {base} ({}) von {}", &commit[..commit.len().min(12)], actor.user);
     find(db, id, Some(&name)).await
@@ -417,6 +470,7 @@ pub async fn set_display_name(db: &Db, actor: &Actor, id: i64, name: Option<&str
     let text = shown.clone().map(Value::Text).unwrap_or(Value::NullOf(crate::db::ColKind::Text));
     let now = crate::db::value::now();
     let mut tx = db.begin(&actor.user).await?;
+    purge_stale(&mut tx, id, &guid(&p)).await?;
     match l.id {
         Some(row) => {
             tx.execute("UPDATE elager_projektlinie SET Anzeigename = ?, AendDatum = ? WHERE ID = ?", &[text, Value::DateTime(now), Value::Int(row)]).await?;
@@ -436,10 +490,11 @@ pub async fn set_display_name(db: &Db, actor: &Actor, id: i64, name: Option<&str
                     Value::DateTime(now),
                 ],
             )
-            .await?;
+            .await
+            .map_err(|e| unique_violation(e, "Der Anzeigename der Hauptlinie wurde gerade von jemand anderem gesetzt – bitte neu laden"))?;
         }
     }
-    tx.commit().await?;
+    tx.commit().await.map_err(|e| unique_violation(e, "Der Anzeigename der Hauptlinie wurde gerade von jemand anderem gesetzt – bitte neu laden"))?;
     find(db, id, name).await
 }
 
@@ -461,9 +516,26 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
     if is_main(Some(name)) {
         return Err(invalid("Die Hauptlinie (main) lässt sich nicht löschen"));
     }
+    let p = project(db, id).await?;
     let l = find(db, id, Some(name)).await?;
     let row = l.id.ok_or_else(|| not_found("Die Variante hat keinen Eintrag"))?;
-    let versions = db.scalar("SELECT COUNT(*) AS n FROM elager_projektversion_linie WHERE Linie_ID = ?", &[Value::Int(row)]).await?.as_i64().unwrap_or(0);
+    // the branch lives in the folder's repository: without it neither tags nor
+    // the branch could be checked or kept, and the branch would stay behind
+    let has_folder = p.text("handbuch").is_some_and(|h| !h.trim().is_empty());
+    let dir = dir.filter(|d| d.join(".git").exists());
+    if has_folder && dir.is_none() {
+        return Err(conflict(format!("Das Repository des Projektordners ist nicht erreichbar – die Variante {} bleibt", l.name)));
+    }
+    // versions deleted meanwhile (Geloescht, or the row gone) no longer count
+    let versions = db
+        .scalar(
+            "SELECT COUNT(*) AS n FROM elager_projektversion_linie vl JOIN projektversion pv ON pv.ID = vl.ProjektVersion_ID \
+             WHERE vl.Linie_ID = ? AND COALESCE(pv.Geloescht, 0) = 0",
+            &[Value::Int(row)],
+        )
+        .await?
+        .as_i64()
+        .unwrap_or(0);
     if versions > 0 {
         return Err(conflict(format!("Die Variante {} hat {versions} freigegebene Revision(en) – sie bleibt", l.name)));
     }
@@ -471,7 +543,7 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
         return Err(conflict(format!("Die Variante {} ist gesperrt von {} – erst freigeben", l.name, lk.holder_shown())));
     }
     let mut out = Deleted { name: l.name.clone(), head: None, kept_as: None };
-    if let Some(dir) = dir.filter(|d| d.join(".git").exists()) {
+    if let Some(dir) = dir {
         let tags = crate::gitrepo::tags(dir).await.map_err(|e| conflict(e.to_string()))?;
         let own: Vec<String> = tags
             .into_iter()
@@ -481,7 +553,7 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
         if !own.is_empty() {
             return Err(conflict(format!("Die Variante {} hat Tags im Repository ({}) – sie bleibt", l.name, own.join(", "))));
         }
-        let keep = format!("{RETIRED_PREFIX}{}-{}", l.name, chrono::Local::now().format("%Y%m%d-%H%M%S"));
+        let keep = format!("{RETIRED_PREFIX}{}-{}", l.name, chrono::Local::now().format("%Y%m%d-%H%M%S%3f"));
         out.head = crate::gitrepo::retire_branch(dir, &l.branch, &keep).await.map_err(|e| conflict(e.to_string()))?;
         if out.head.is_some() {
             out.kept_as = Some(keep);
@@ -490,6 +562,9 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
     // (a frozen variant has a version, refused above; a second delete after a
     // failed one finds no branch any more and only removes the row)
     let mut tx = db.begin(&actor.user).await?;
+    // mappings of deleted versions go with it (else a new variant of the same
+    // name would never get them, but they would linger)
+    tx.execute("DELETE FROM elager_projektversion_linie WHERE Linie_ID = ?", &[Value::Int(row)]).await?;
     tx.execute("DELETE FROM elager_projektlinie WHERE ID = ?", &[Value::Int(row)]).await?;
     tx.commit().await?;
     tracing::info!("Projekt #{id}: Variante {} gelöscht von {} (Zweig aufbewahrt als {:?})", l.name, actor.user, out.kept_as);
@@ -506,7 +581,11 @@ mod tests {
             assert_eq!(check_name(&format!(" {ok} ")).unwrap(), ok);
         }
         assert!(check_name(&"x".repeat(32)).is_ok());
-        for bad in ["", " ", "main", "MAIN", "Main", "-x", "_x", "a b", "a/b", "a.b", "Ä", "x".repeat(33).as_str(), "a\u{202E}b"] {
+        // only the exact device names: COM0, COM10, CONSOLE, NUL1 are fine
+        for ok in ["COM0", "COM10", "LPT0", "CONSOLE", "NUL1", "AUX-2", "CON_"] {
+            assert!(check_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", " ", "main", "MAIN", "Main", "-x", "_x", "a b", "a/b", "a.b", "Ä", "x".repeat(33).as_str(), "a\u{202E}b", "CON", "con", "Prn", "aux", "NUL", "COM1", "com9", "LPT1", "lpt9"] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
         assert!(is_main(None) && is_main(Some("")) && is_main(Some(" Main ")) && !is_main(Some("RPI")));

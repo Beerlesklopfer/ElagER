@@ -583,4 +583,23 @@ async fn variant_lines_push_side_by_side() {
     assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
     let (st, v) = f.lock("GET", "Ben", "").await;
     assert_eq!((st, v["lock"]["user"].as_str()), (200, Some("Anna")), "main lock stays: {v}");
+
+    // a variant that vanished while (or after) its lock was taken: no new lock
+    // for it, but the lock left behind can still be seen and released
+    let nv = crate::domain::variants::NewVariant { name: "Weg".into(), base: None, display_name: None };
+    crate::domain::variants::create(&f.st.db, &actor, f.id, &f.folder, &nv).await.unwrap();
+    let (st, v) = f.lock("POST", "Ben", "&variant=Weg&workstation=PC-B").await;
+    assert_eq!(st, 200, "{v}");
+    {
+        let mut tx = f.st.db.begin("t").await.unwrap();
+        tx.execute("DELETE FROM elager_projektlinie WHERE Name_Klein = 'weg'", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    let (st, v) = f.lock("POST", "Ben", "&variant=Weg&workstation=PC-B").await;
+    assert_eq!(st, 404, "no lock for a variant that does not exist: {v}");
+    let (st, v) = f.lock("GET", "Ben", "&variant=weg").await;
+    assert_eq!((st, v["lock"]["variant"].as_str()), (200, Some("Weg")), "{v}");
+    let (st, v) = f.lock("DELETE", "Ben", "&variant=WEG&workstation=PC-B").await;
+    assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    assert!(crate::domain::folderlocks::of_project_all(&f.st.db, &f.st.files, f.id).await.unwrap().iter().all(|l| l.variant.is_none()));
 }

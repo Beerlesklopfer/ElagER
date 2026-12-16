@@ -1987,8 +1987,14 @@ async fn revision_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &st
             use domain::folderlocks as fl;
             let id = need_i(a, "project_id")?;
             projects::detail(db, id).await?;
+            // a variant deleted meanwhile: its lock (keyed by the name without
+            // regard to case) stays releasable by the name given
             let variant = match arg_s(a, "variant").filter(|v| !domain::variants::is_main(Some(v))) {
-                Some(v) => Some(domain::variants::find(db, id, Some(&v)).await?.name),
+                Some(v) => match domain::variants::find(db, id, Some(&v)).await {
+                    Ok(l) => Some(l.name),
+                    Err(e) if matches!(e.downcast_ref::<domain::DomainError>(), Some(domain::DomainError::NotFound(_))) => Some(domain::variants::check_name(&v)?),
+                    Err(e) => return Err(e),
+                },
                 None => None,
             };
             // MCP runs with the token: it may release any lock (like an administrator)
@@ -3904,12 +3910,18 @@ mod tests {
         for (tool, args) in [
             ("release_project_revision", json!({"project_id": id, "version": "1.0", "revision": "A", "without_tag": true, "variant": "RPI"})),
             ("start_new_revision", json!({"project_id": id, "variant": "RPI"})),
-            ("release_project_lock", json!({"project_id": id, "variant": "RPI"})),
             ("delete_project_variant", json!({"project_id": id, "variant": "RPI", "confirm": true})),
         ] {
             let (err, r) = call(&st, tool, args).await;
             assert!(err && r.to_string().contains("RPI"), "{tool}: {r}");
         }
+        // a lock of a variant deleted meanwhile stays releasable by its name:
+        // no "not found", just nothing released here; a name that can never be
+        // a variant is refused
+        let (err, r) = call(&st, "release_project_lock", json!({"project_id": id, "variant": "RPI"})).await;
+        assert!(!err && r["released"].is_null(), "{r}");
+        let (err, r) = call(&st, "release_project_lock", json!({"project_id": id, "variant": "CON"})).await;
+        assert!(err && r.to_string().contains("Gerätename"), "{r}");
         // variant "main" is the main line as before
         let (err, r) = call(&st, "release_project_revision", json!({"project_id": id, "version": "1.0", "revision": "A", "without_tag": true, "variant": "main"})).await;
         assert!(!err, "{r}");

@@ -723,6 +723,7 @@ export default {
   'kicadlink.retry': "Nothing happened? Open again here",
   'kicadlink.https_needed': "The page hands the link to elager-cli over HTTPS only: open ElageR via https://.",
   'kicadlink.dav_note': "Without a project repository elager-cli neither locks nor uploads: KiCad saves directly on the server over WebDAV (see “WebDAV address for KiCad”).",
+  'kicadlink.variant_cli_only': "Variant {variant} opens only through elager-cli (link over HTTPS): the WebDAV address is the main line's folder and is therefore not offered here.",
   'kicadlink.dont_show': "Don't show again",
   'kicadlink.handed_over': "Handed to elager-cli",
   'settings.kicad_dialog': "“Open in KiCad” hint",

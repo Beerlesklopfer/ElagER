@@ -886,7 +886,11 @@ pub fn project_trash_statements(backend: Backend) -> Vec<String> {
 /// in EleLa never inherits variants). Name is `main` (only to keep the display
 /// name of the main line) or the name of a variant (git branch
 /// `variante/<Name>`, tags `v<Version>-<Name>-<Rev>`); Name_Klein its lower
-/// case form, unique per project. Anzeigename an optional name shown in the
+/// case form, unique per project ID (Projekt_ID, Name_Klein): rows a former
+/// project with the same ID but another GUID left behind are removed before a
+/// new row of this project is written (`domain::variants::create`,
+/// `set_display_name`), and reads join the project by ID *and* GUID.
+/// Anzeigename an optional name shown in the
 /// GUI ("BPI"), Basis/Basis_Commit what the variant was created from (tag or
 /// line head and its commit), ProjektVersion_ID the version the variant is
 /// frozen at (NULL: editable; the main line keeps EleLa's

@@ -136,8 +136,18 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
     Ok(l)
 }
 
+/// Windows device names (any case): never a folder name of a working copy.
+/// (Same rule as the server's `domain::variants::reserved_device_name`; this
+/// file is shared with elager-cli, which has no `domain`.)
+fn reserved_device_name(n: &str) -> bool {
+    let u = n.to_ascii_uppercase();
+    matches!(u.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((u.starts_with("COM") || u.starts_with("LPT")) && u.len() == 4 && matches!(u.as_bytes()[3], b'1'..=b'9'))
+}
+
 /// `variant=`: a variant name (ASCII letters, digits, `-`, `_`, 1–32
-/// characters, starting with a letter or digit); `main` is the main line (None).
+/// characters, starting with a letter or digit, no Windows device name);
+/// `main` is the main line (None).
 pub fn parse_variant(raw: &str) -> Result<Option<String>> {
     if raw.eq_ignore_ascii_case("main") {
         return Ok(None);
@@ -145,7 +155,8 @@ pub fn parse_variant(raw: &str) -> Result<Option<String>> {
     let ok = !raw.is_empty()
         && raw.len() <= 32
         && raw.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !reserved_device_name(raw);
     if !ok {
         bail!("Der Parameter variant=… muss ein Variantenname sein (Buchstaben, Ziffern, - und _, höchstens 32 Zeichen)");
     }
@@ -697,6 +708,10 @@ mod tests {
         assert_eq!((l.project, l.variant.as_deref()), (Some(4), Some("RPI-2")));
         assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=4&variant=main")).unwrap().variant, None);
         assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=4")).unwrap().variant, None);
+        for dev in ["CON", "nul", "Com1", "LPT9", "aux", "prn"] {
+            assert!(parse_variant(dev).is_err(), "{dev}");
+        }
+        assert_eq!(parse_variant("COM10").unwrap().as_deref(), Some("COM10"));
         assert!(err(&"x".repeat(MAX_LEN + 1)).contains("zu lang"));
     }
 

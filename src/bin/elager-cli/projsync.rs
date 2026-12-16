@@ -139,9 +139,15 @@ pub fn is_rescued(dir: &Path) -> bool {
 /// The project ID in the folder name of a rescued copy (`<id>.rescued-<time>`,
 /// also `<id>@<Variante>.rescued-<time>`).
 pub fn rescued_id(dir: &Path) -> Option<i64> {
+    rescued_line(dir).map(|(id, _)| id)
+}
+
+/// Project ID and variant (None: main line) of a rescued copy
+/// (`<id>.rescued-…`, `<id>@<Variante>.rescued-…`).
+pub fn rescued_line(dir: &Path) -> Option<(i64, Option<String>)> {
     let n = dir.file_name()?.to_str()?;
     let (copy, _) = n.split_once(".rescued-")?;
-    copy_name(copy).map(|(id, _)| id)
+    copy_name(copy)
 }
 
 /// Project ID and variant of a copy's folder name: `<id>` or `<id>@<Variante>`.
@@ -181,14 +187,20 @@ fn clone_args<'a>(url: &'a str, target: &'a str, branch: &'a Option<String>) -> 
 }
 
 /// The rescued copies of project `id` from `server` (`<id>.rescued-…`), oldest first.
-pub fn rescued_dirs(paths: &Paths, server: &str, id: i64) -> Vec<PathBuf> {
+pub fn rescued_dirs(paths: &Paths, server: &str, id: i64, variant: Option<&str>) -> Vec<PathBuf> {
+    // only the copies of this line: `discard 7` never touches `7@RPI.rescued-…`
+    let same = |v: &Option<String>| match (v.as_deref(), variant) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
     let base = paths.projects_dir().join(server_key(server));
     let mut v: Vec<PathBuf> = std::fs::read_dir(&base)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && rescued_id(p) == Some(id))
+        .filter(|p| p.is_dir() && rescued_line(p).is_some_and(|(i, v)| i == id && same(&v)))
         .collect();
     v.sort();
     v
@@ -1811,8 +1823,18 @@ mod tests {
 
         // rescued: found by project and server, refused with commits unless forced
         let r = rescue(&copy).unwrap();
-        assert_eq!(rescued_dirs(&p, "https://e.lan", 7), vec![r.clone()]);
-        assert!(rescued_dirs(&p, "https://e.lan", 8).is_empty() && rescued_dirs(&p, "https://other", 7).is_empty());
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, None), vec![r.clone()]);
+        assert!(rescued_dirs(&p, "https://e.lan", 8, None).is_empty() && rescued_dirs(&p, "https://other", 7, None).is_empty());
+        // per line: main's rescued copy is not a variant's and the other way round
+        assert!(rescued_dirs(&p, "https://e.lan", 7, Some("RPI")).is_empty());
+        let rv = r.with_file_name("7@RPI.rescued-20261213-210000");
+        std::fs::create_dir_all(&rv).unwrap();
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, Some("RPI")), vec![rv.clone()]);
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, Some("rpi")), vec![rv.clone()]);
+        assert!(rescued_dirs(&p, "https://e.lan", 7, Some("BPI")).is_empty());
+        assert_eq!(rescued_dirs(&p, "https://e.lan", 7, None), vec![r.clone()]);
+        assert_eq!(rescued_line(&rv), Some((7, Some("RPI".to_string()))));
+        std::fs::remove_dir_all(&rv).unwrap();
         let u = unsaved(&r);
         assert_eq!((u.commits.len(), u.files.clone()), (2, vec![".notizen".to_string()]));
         let e = remove_rescued(&p, &r, false).unwrap_err();

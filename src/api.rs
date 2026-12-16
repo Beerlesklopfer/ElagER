@@ -3037,7 +3037,9 @@ pub async fn create_line_variant(st: &AppState, actor: &domain::Actor, id: i64, 
 
 /// Deletes a variant (its branch kept as a ref, see [`domain::variants::delete`]).
 pub async fn delete_line_variant(st: &AppState, actor: &domain::Actor, id: i64, name: &str) -> Result<domain::variants::Deleted, ApiError> {
-    let dir = project_folder(st, id).await.ok().flatten();
+    // an unreachable folder is an error, not "no folder": the branch must be
+    // checked and kept, never left behind (variants::delete refuses without it)
+    let dir = project_folder(st, id).await?;
     let _g = match &dir {
         Some(d) => domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, d).unwrap_or_else(|| d.clone())]).await,
         None => Vec::new(),
