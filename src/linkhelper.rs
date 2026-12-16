@@ -12,7 +12,9 @@
 //! optionally `project=<ID>` (servers from PR C on: elager-cli then opens a git
 //! checkout of the project instead of the WebDAV mount, [`KicadLink::project`]),
 //! and with it optionally `readonly=1` (a read-only copy without taking the
-//! project's lock, [`KicadLink::readonly`]);
+//! project's lock, [`KicadLink::readonly`]) and `variant=<Name>` (a variant
+//! of the project, its branch `variante/<Name>`, [`KicadLink::variant`]; none
+//! or `main`: the main line, as for older links);
 //! the inner URL is `https`, its host is allowed on this workstation (`[KiCad] Server`
 //! of the elager-cli.ini, the server logged in to), its path lies below `/dav/` without dot segments, encoded slashes,
 //! dots or percent signs, and names a `.kicad_pro`, `.kicad_sch` or `.kicad_pcb`.
@@ -50,6 +52,9 @@ pub struct KicadLink {
     pub project: Option<i64>,
     /// `readonly=1` (only together with `project=`): open a read-only copy.
     pub readonly: bool,
+    /// `variant=<Name>` (only together with `project=`): a variant line of the
+    /// project; None for the main line (also for `variant=main`).
+    pub variant: Option<String>,
 }
 
 impl KicadLink {
@@ -98,12 +103,13 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
         bail!("Unbekannte Aktion: nur elager://kicad?url=… wird unterstützt");
     }
     let pairs: Vec<(String, String)> = outer.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
-    let usage = "Der Link braucht genau einen Parameter url=… (und höchstens project=… und readonly=1)";
-    let (mut inner, mut project, mut readonly) = (None, None, None);
+    let usage = "Der Link braucht genau einen Parameter url=… (und höchstens project=…, variant=… und readonly=1)";
+    let (mut inner, mut project, mut readonly, mut variant) = (None, None, None, None);
     for (k, v) in &pairs {
         let slot_taken = match k.as_str() {
             "url" => inner.replace(v.clone()).is_some(),
             "project" => project.replace(parse_project(v)?).is_some(),
+            "variant" => variant.replace(parse_variant(v)?).is_some(),
             "readonly" => {
                 if v != "1" {
                     bail!("Der Parameter readonly=… kennt nur den Wert 1");
@@ -120,10 +126,30 @@ pub fn parse_link(link: &str) -> Result<KicadLink> {
     if readonly.is_some() && project.is_none() {
         bail!("readonly=1 gibt es nur zusammen mit project=…");
     }
+    if variant.is_some() && project.is_none() {
+        bail!("variant=… gibt es nur zusammen mit project=…");
+    }
     let mut l = parse_inner(&inner)?;
     l.project = project;
     l.readonly = readonly.unwrap_or(false);
+    l.variant = variant.flatten();
     Ok(l)
+}
+
+/// `variant=`: a variant name (ASCII letters, digits, `-`, `_`, 1–32
+/// characters, starting with a letter or digit); `main` is the main line (None).
+pub fn parse_variant(raw: &str) -> Result<Option<String>> {
+    if raw.eq_ignore_ascii_case("main") {
+        return Ok(None);
+    }
+    let ok = !raw.is_empty()
+        && raw.len() <= 32
+        && raw.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ok {
+        bail!("Der Parameter variant=… muss ein Variantenname sein (Buchstaben, Ziffern, - und _, höchstens 32 Zeichen)");
+    }
+    Ok(Some(raw.to_string()))
 }
 
 /// `project=`: a plain positive decimal number (no sign, no leading zero).
@@ -211,7 +237,7 @@ fn parse_inner(raw: &str) -> Result<KicadLink> {
     if !ext_ok {
         bail!("Nur .kicad_pro-, .kicad_sch- und .kicad_pcb-Dateien werden geöffnet");
     }
-    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments, project: None, readonly: false })
+    Ok(KicadLink { host, port: u.port(), path: raw_path.to_string(), segments, project: None, readonly: false, variant: None })
 }
 
 /// One entry of `[KiCad] Server`: `host`, `host:port`, also written as `https://host/`.
@@ -644,6 +670,13 @@ mod tests {
             format!("elager://kicad?url={enc}&project=3&readonly=true"),
             format!("elager://kicad?url={enc}&project=3&readonly=1&readonly=1"),
             format!("elager://kicad?project=3&readonly=1"),
+            format!("elager://kicad?url={enc}&variant=RPI"),
+            format!("elager://kicad?url={enc}&project=3&variant="),
+            format!("elager://kicad?url={enc}&project=3&variant=-x"),
+            format!("elager://kicad?url={enc}&project=3&variant=a%2Fb"),
+            format!("elager://kicad?url={enc}&project=3&variant=a.b"),
+            format!("elager://kicad?url={enc}&project=3&variant={}", "x".repeat(33)),
+            format!("elager://kicad?url={enc}&project=3&variant=A&variant=B"),
             "elager://kicad".to_string(),
             "elager://kicad?url=".to_string(),
             "kein link".to_string(),
@@ -659,6 +692,11 @@ mod tests {
         let l = parse_link(&format!("elager://kicad?readonly=1&url={enc}&project=4")).unwrap();
         assert!(l.readonly && l.project == Some(4));
         assert!(!parse_link(&format!("elager://kicad?url={enc}&project=4")).unwrap().readonly);
+        // a variant line; none or main: the main line (old links)
+        let l = parse_link(&format!("elager://kicad?url={enc}&project=4&variant=RPI-2")).unwrap();
+        assert_eq!((l.project, l.variant.as_deref()), (Some(4), Some("RPI-2")));
+        assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=4&variant=main")).unwrap().variant, None);
+        assert_eq!(parse_link(&format!("elager://kicad?url={enc}&project=4")).unwrap().variant, None);
         assert!(err(&"x".repeat(MAX_LEN + 1)).contains("zu lang"));
     }
 

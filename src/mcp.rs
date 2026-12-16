@@ -163,12 +163,15 @@ fn tools() -> Vec<Tool> {
         Tool { name: "get_project", description: "Project with its BOM positions and available stock per position, its path in the project tree (pfad, root first), its direct sub-projects (kinder), whether it is frozen and the lock of its folder (lock: user, since, path; null when free). While another user holds the lock, nobody else can write into the folder (WebDAV, ZIP upload).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "delete_project", description: "Move a project into the trash (Papierkorb): it disappears from every list, search and tool, its folder (with its git repository), firmware repository and release files are moved into an archive on the server, nothing is destroyed; restore_project brings it back. ALWAYS ask the user first and name the project (name and id) in the question. Refused while its folder is locked (KiCad/elager-cli) or it has sub-projects; a project with revisions or firmware releases needs force=true, only after the user confirmed exactly that. Returns what was moved and what stayed (notes).", schema: || obj(json!({"project_id": {"type": "integer"}, "force": {"type": "boolean", "default": false, "description": "confirm deleting a project with revisions or firmware releases"}}), &["project_id"]), read_only: false, destructive: true },
         Tool { name: "restore_project", description: "Take a project out of the trash (Papierkorb) and move its files back. Without project_id: list the projects in the trash (id, bezeichnung, geloescht_am, geloescht_von, notiz; fehlt = 1: the project row is gone from the database and cannot be restored) and orphaned trash folders without an entry (read-only, for the administrator). Refused while its parent project is in the trash too or a folder of the same name exists again. Ask the user before restoring.", schema: || obj(json!({"project_id": {"type": "integer"}}), &[]), read_only: false, destructive: false },
-        Tool { name: "release_project_lock", description: "Release the lock of a project's folder, so others can write into it again. KiCad takes the lock when a user opens the project from the mounted WebDAV share (its lock files ~<file>.lck); releasing also deletes these lock files. Use only when the user asks, e.g. after KiCad crashed or the holder forgot to close the project; ask the user before calling. Returns the released lock (null when the folder was not locked).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
+        Tool { name: "release_project_lock", description: "Release the lock of a project's folder, so others can write into it again. KiCad takes the lock when a user opens the project from the mounted WebDAV share (its lock files ~<file>.lck); releasing also deletes these lock files. Use only when the user asks, e.g. after KiCad crashed or the holder forgot to close the project; ask the user before calling. With variant: the lock of that variant line (an elager-cli checkout of branch variante/<Name>) instead of the main line's. Returns the released lock (null when the folder was not locked).", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "variant name; omit or main for the main line"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "assign_positions", description: "Link BOM positions of a project to a part variant (search → get_part for the variant id), e.g. all 10k resistors at once; variant_id null removes the link. Only the project's current, editable positions; all or nothing. Returns the number of changed positions.", schema: || obj(json!({"project_id": {"type": "integer"}, "position_ids": {"type": "array", "items": {"type": "integer"}}, "variant_id": {"type": ["integer", "null"]}}), &["project_id", "position_ids", "variant_id"]), read_only: false, destructive: false },
-        Tool { name: "project_revisions", description: "Revisions of a project (EleLa projektversion, each tagged v<Version>-<Revision> in the project folder's git repository): versions with status, tag and commit, the repository state (branch, uncommitted changes, tags) and whether the project is frozen. With version_id: the BOM positions as frozen in that version.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
-        Tool { name: "release_project_revision", description: "Release a revision: requires a clean git working tree (without_tag: freeze without tag) in the project folder; creates the annotated tag v<version>-<revision>, a projektversion row and freezes the project and its BOM (no changes until start_new_revision). Projects without a folder are frozen without a tag. Ask the user before calling. Status: 0 not released, 1 release active, 2 released (default), 3 prototype, 4 cancelled, 5 locked.", schema: || obj(json!({"project_id": {"type": "integer"}, "version": {"type": "string", "description": "e.g. 1.0"}, "revision": {"type": "string", "description": "e.g. A"}, "name": {"type": "string"}, "description": {"type": "string"}, "editor": {"type": "string"}, "status": {"type": "integer"}, "without_tag": {"type": "boolean", "description": "freeze in the database only, without git tag (only when the user agreed)"}}), &["project_id", "version", "revision"]), read_only: false, destructive: false },
+        Tool { name: "project_revisions", description: "Revisions of a project (EleLa projektversion, each tagged v<Version>-<Revision> in the project folder's git repository; on a variant v<Version>-<Variant>-<Revision>): versions with status, tag, commit and line (main or variant name), the repository state (branch, uncommitted changes, tags), whether the project (main line) is frozen, and lines: main line and variants (git branches variante/<Name> side by side) with display name, branch, head, base and frozen state. With version_id: the BOM positions as frozen in that version (main line only; variants have no BOM of their own).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "release_project_revision", description: "Release a revision: requires a clean git working tree (without_tag: freeze without tag) in the project folder; creates the annotated tag v<version>-<revision>, a projektversion row and freezes the project and its BOM (no changes until start_new_revision). Projects without a folder are frozen without a tag. With variant: releases that variant line instead – tag v<version>-<variant>-<revision> on the head of branch variante/<variant> (revisions count per line), freezes only that variant; the main line, its frozen state and the BOM stay. Ask the user before calling. Status: 0 not released, 1 release active, 2 released (default), 3 prototype, 4 cancelled, 5 locked.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "variant name (from project_revisions lines); omit or main for the main line"}, "version": {"type": "string", "description": "e.g. 1.0"}, "revision": {"type": "string", "description": "e.g. A"}, "name": {"type": "string"}, "description": {"type": "string"}, "editor": {"type": "string"}, "status": {"type": "integer"}, "without_tag": {"type": "boolean", "description": "freeze in the database only, without git tag (only when the user agreed)"}}), &["project_id", "version", "revision"]), read_only: false, destructive: false },
         Tool { name: "update_project_revision", description: "Change the metadata of an existing project version (projektversion row from project_revisions): name, description, status, editor; at least one of them. Version, revision, git tag and commit stay unchanged and the repository is not touched, so released versions of frozen projects can be corrected too. Empty description/editor clears it. Returns the changed version like project_revisions. Ask the user before calling. Status: 0 not released, 1 release active, 2 released, 3 prototype, 4 cancelled, 5 locked.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "projektversion ID from project_revisions"}, "name": {"type": "string", "description": "at most 100 characters, one line"}, "description": {"type": "string"}, "status": {"type": "integer", "enum": [0, 1, 2, 3, 4, 5]}, "editor": {"type": "string", "description": "at most 50 characters, one line"}}), &["project_id", "version_id"]), read_only: false, destructive: false },
-        Tool { name: "start_new_revision", description: "Make a frozen project editable again (EleLa \"Version ändern\"); the released state stays available as version. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
+        Tool { name: "start_new_revision", description: "Make a frozen project editable again (EleLa \"Version ändern\"); the released state stays available as version. With variant: makes only that frozen variant line editable again (pushes to its branch are accepted). Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "variant name; omit or main for the main line"}}), &["project_id"]), read_only: false, destructive: false },
+        Tool { name: "create_project_variant", description: "Create a variant of a KiCad project: a git branch variante/<name> in the project's repository that lives side by side with the main line (e.g. RPI next to the Banana-Pi main line), created from a revision tag (base \"v1.0-A\") or the head of a line (base \"main\" or a variant name; default main). Nothing is copied. The variant gets its own revisions (tags v<version>-<name>-<revision>), its own frozen state and its own lock; elager-cli opens it with the link parameter variant=<name>. Name: letters, digits, - and _, 1–32 characters, not main, unique per project. Ask the user before calling; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "name": {"type": "string"}, "base": {"type": "string", "description": "revision tag (v1.0-A) or line (main, variant name); default main"}, "display_name": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user agreed"}}), &["project_id", "name", "confirm"]), read_only: false, destructive: false },
+        Tool { name: "update_project_variant", description: "Set or clear (empty) the display name of a line of a project: main (e.g. \"BPI\") or a variant. Name and branch of a variant never change. Ask the user before calling; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string", "description": "main or a variant name"}, "display_name": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "display_name", "confirm"]), read_only: false, destructive: false },
+        Tool { name: "delete_project_variant", description: "Delete a variant of a project. Refused while it has released revisions, tags in the repository or a lock. Its branch is not destroyed: the head is kept as refs/elager/varianten-geloescht/<name>-<time> in the repository (not served), so no commit is lost. ALWAYS ask the user first and name project and variant; pass confirm=true only after the user agreed.", schema: || obj(json!({"project_id": {"type": "integer"}, "variant": {"type": "string"}, "confirm": {"type": "boolean"}}), &["project_id", "variant", "confirm"]), read_only: false, destructive: true },
         Tool { name: "upload_project_zip", description: "Store a KiCad project folder sent as ZIP (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger folders go through the GUI upload, up to 256 MiB) on the server: it is unpacked into a new folder below the server's project root ([Dateien] ProjektRoot) and set as the project's folder (projekt.Handbuch), so project_files and import_bom work on it. name: folder name (default: from the project name); an existing folder of that name is refused (update existing folders over WebDAV). A project that already has a folder stored is refused unless replace_link=true (only the link changes, the old folder stays); a folder another project links is refused. Frozen projects are refused. Hidden entries (.git, __MACOSX), links and settings files are skipped; a single top-level folder in the ZIP is stripped. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "zip_base64": {"type": "string", "description": "the ZIP file, base64 (optionally as data: URL)"}, "name": {"type": "string"}, "replace_link": {"type": "boolean", "default": false}}), &["project_id", "zip_base64"]), read_only: false, destructive: false },
         Tool { name: "init_project_repo", description: "Create a git repository in the project folder (KiCad .gitignore, all files in a first commit). Refused when the folder already is or lies in a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: false, destructive: false },
         Tool { name: "firmware_releases", description: "Firmware of a project: its own git repository (clone address /git/projects/<id>/firmware.git, next to the hardware repository of the project folder), the firmware releases (annotated tags fw-<major>.<minor>.<patch> with commit, note, who/when) and the hardware revisions (projektversion) each release is compatible with. With version_id (a hardware revision from project_revisions): only the releases compatible with it. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer", "description": "hardware revision (projektversion ID)"}}), &["project_id"]), read_only: true, destructive: false },
@@ -1752,17 +1755,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 json!({"trash": rows(t.projekte), "orphaned_trash_folders": t.verwaist})
             }
         },
-        "release_project_lock" => {
-            use domain::folderlocks as fl;
-            let id = need_i(a, "project_id")?;
-            projects::detail(db, id).await?;
-            // MCP runs with the token: it may release any lock (like an administrator)
-            let released = match fl::of_project(db, &st.files, id).await? {
-                Some(l) => fl::release(db, &st.files, &l.folder, &fl::Releaser::Admin(actor.user.clone()), true).await?,
-                None => None,
-            };
-            json!({"ok": true, "released": released})
-        }
+        "release_project_lock" | "release_project_revision" | "update_project_revision" | "start_new_revision" | "create_project_variant" | "update_project_variant" | "delete_project_variant" => Box::pin(revision_tool(st, db, &actor, name, a)).await?,
         "project_files" => {
             if !st.files.enabled() {
                 return Err(domain::conflict("Dateizugriff ist nicht eingerichtet (Server mit --doc-root starten)"));
@@ -1814,48 +1807,6 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                     serde_json::to_value(domain::revisions::overview(db, id, dir).await?)?
                 }
             }
-        }
-        "release_project_revision" => {
-            let id = need_i(a, "project_id")?;
-            let r = domain::revisions::NewRevision {
-                version: arg_s(a, "version").unwrap_or_default(),
-                revision: arg_s(a, "revision").unwrap_or_default(),
-                bezeichnung: arg_s(a, "name"),
-                beschreibung: arg_s(a, "description"),
-                bearbeiter: arg_s(a, "editor"),
-                status: arg_i(a, "status"),
-                ohne_tag: arg_b(a, "without_tag").unwrap_or(false),
-            };
-            let dir = if r.ohne_tag { None } else { crate::api::project_folder(st, id).await.map_err(|e| e.into_inner())? };
-            if dir.is_some() {
-                // the token has no user: a locked project folder gets no tag
-                domain::folderlocks::check_project(db, &st.files, id, None).await?;
-            }
-            serde_json::to_value(domain::revisions::release(db, &actor, id, &r, dir).await?)?
-        }
-        "update_project_revision" => {
-            let id = need_i(a, "project_id")?;
-            let vid = need_i(a, "version_id")?;
-            let text = |k: &str| -> Result<Option<String>> {
-                match a.get(k) {
-                    None | Some(J::Null) => Ok(None),
-                    Some(J::String(s)) => Ok(Some(s.clone())),
-                    Some(_) => Err(domain::invalid(format!("{k}: Text erwartet"))),
-                }
-            };
-            let status = match a.get("status") {
-                None | Some(J::Null) => None,
-                Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("status: ganze Zahl 0–5 erwartet"))?),
-            };
-            let m = domain::revisions::MetaChange { bezeichnung: text("name")?, beschreibung: text("description")?, status, bearbeiter: text("editor")? };
-            let row = domain::revisions::update_meta(db, &actor, id, vid, &m).await?;
-            // saved: the answer is built from the row; without folder no tag state
-            let dir = crate::api::project_folder(st, id).await.ok().flatten();
-            domain::revisions::describe(row, dir.as_deref()).await
-        }
-        "start_new_revision" => {
-            let id = need_i(a, "project_id")?;
-            json!({"ok": true, "copy_id": domain::revisions::unfreeze(db, &actor, id).await?})
         }
         "upload_project_zip" => {
             use base64::Engine;
@@ -2027,6 +1978,106 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
 }
 
 /// Address tools: list, create, update (with ElageR's e-mail addresses per purpose).
+/// Revisions, variants and the project lock (boxed: keeps the future of
+/// [`call_tool`] small).
+async fn revision_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    let actor = actor.clone();
+    Ok(match name {
+        "release_project_lock" => {
+            use domain::folderlocks as fl;
+            let id = need_i(a, "project_id")?;
+            projects::detail(db, id).await?;
+            let variant = match arg_s(a, "variant").filter(|v| !domain::variants::is_main(Some(v))) {
+                Some(v) => Some(domain::variants::find(db, id, Some(&v)).await?.name),
+                None => None,
+            };
+            // MCP runs with the token: it may release any lock (like an administrator)
+            let released = match fl::of_line(db, &st.files, id, variant.as_deref()).await? {
+                Some(l) => fl::release_line(db, &st.files, &l.folder, l.variant.as_deref(), &fl::Releaser::Admin(actor.user.clone()), true).await?,
+                None => None,
+            };
+            json!({"ok": true, "released": released})
+        }
+        "release_project_revision" => {
+            let id = need_i(a, "project_id")?;
+            let r = domain::revisions::NewRevision {
+                version: arg_s(a, "version").unwrap_or_default(),
+                revision: arg_s(a, "revision").unwrap_or_default(),
+                bezeichnung: arg_s(a, "name"),
+                beschreibung: arg_s(a, "description"),
+                bearbeiter: arg_s(a, "editor"),
+                status: arg_i(a, "status"),
+                ohne_tag: arg_b(a, "without_tag").unwrap_or(false),
+                variante: arg_s(a, "variant"),
+            };
+            let dir = if r.ohne_tag { None } else { crate::api::project_folder(st, id).await.map_err(|e| e.into_inner())? };
+            // no push and no lock change while the tag is made
+            let _g = match &dir {
+                Some(d) => domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, d).unwrap_or_else(|| d.clone())]).await,
+                None => Vec::new(),
+            };
+            if dir.is_some() {
+                // the token has no user: a locked line gets no tag
+                crate::api::check_line_lock(st, id, r.variante.as_deref(), None).await?;
+            }
+            serde_json::to_value(domain::revisions::release(db, &actor, id, &r, dir).await?)?
+        }
+        "update_project_revision" => {
+            let id = need_i(a, "project_id")?;
+            let vid = need_i(a, "version_id")?;
+            let text = |k: &str| -> Result<Option<String>> {
+                match a.get(k) {
+                    None | Some(J::Null) => Ok(None),
+                    Some(J::String(s)) => Ok(Some(s.clone())),
+                    Some(_) => Err(domain::invalid(format!("{k}: Text erwartet"))),
+                }
+            };
+            let status = match a.get("status") {
+                None | Some(J::Null) => None,
+                Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("status: ganze Zahl 0–5 erwartet"))?),
+            };
+            let m = domain::revisions::MetaChange { bezeichnung: text("name")?, beschreibung: text("description")?, status, bearbeiter: text("editor")? };
+            let row = domain::revisions::update_meta(db, &actor, id, vid, &m).await?;
+            // saved: the answer is built from the row; without folder no tag state
+            let dir = crate::api::project_folder(st, id).await.ok().flatten();
+            let line = domain::variants::line_of_version(db, vid).await.unwrap_or(None);
+            domain::revisions::describe(row, line, dir.as_deref()).await
+        }
+        "start_new_revision" => {
+            let id = need_i(a, "project_id")?;
+            match arg_s(a, "variant").filter(|v| !domain::variants::is_main(Some(v))) {
+                Some(v) => json!({"ok": true, "variant": v, "was_frozen_at": domain::revisions::unfreeze_variant(db, &actor, id, &v).await?}),
+                None => json!({"ok": true, "copy_id": domain::revisions::unfreeze(db, &actor, id).await?}),
+            }
+        }
+        "create_project_variant" => {
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Variante anlegen nur mit confirm=true – nach Zustimmung des Nutzers"));
+            }
+            let id = need_i(a, "project_id")?;
+            let nv = domain::variants::NewVariant { name: arg_s(a, "name").unwrap_or_default(), base: arg_s(a, "base"), display_name: arg_s(a, "display_name") };
+            serde_json::to_value(crate::api::create_line_variant(st, &actor, id, &nv).await.map_err(|e| e.into_inner())?)?
+        }
+        "update_project_variant" => {
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Anzeigename ändern nur mit confirm=true – nach Zustimmung des Nutzers"));
+            }
+            let id = need_i(a, "project_id")?;
+            let v = arg_s(a, "variant");
+            serde_json::to_value(domain::variants::set_display_name(db, &actor, id, v.as_deref(), arg_s(a, "display_name").as_deref()).await?)?
+        }
+        "delete_project_variant" => {
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Variante löschen nur mit confirm=true – nach ausdrücklicher Zustimmung des Nutzers"));
+            }
+            let id = need_i(a, "project_id")?;
+            let v = arg_s(a, "variant").ok_or_else(|| domain::invalid("variant fehlt"))?;
+            serde_json::to_value(crate::api::delete_line_variant(st, &actor, id, &v).await.map_err(|e| e.into_inner())?)?
+        }
+        _ => unreachable!("revision_tool: {name}"),
+    })
+}
+
 async fn address_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     Ok(match name {
         "list_addresses" => {
@@ -3822,6 +3873,49 @@ mod tests {
         ro.ai_readonly = true;
         let (err, r) = call(&Arc::new(ro), "update_project_revision", json!({"project_id": id, "version_id": vid, "name": "Y"})).await;
         assert!(err && r.to_string().contains("schreibgeschützt"), "{r}");
+    }
+
+    /// Variant tools: confirm required, lines in project_revisions, display
+    /// name of the main line, variant parameters of the revision tools.
+    #[tokio::test]
+    async fn project_variant_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false);
+        let (_, r) = call(&st, "create_project", json!({"name": "PiZero"})).await;
+        let id = r["projekt"]["id"].as_i64().unwrap();
+        for (tool, args) in [
+            ("create_project_variant", json!({"project_id": id, "name": "RPI"})),
+            ("create_project_variant", json!({"project_id": id, "name": "RPI", "confirm": false})),
+            ("update_project_variant", json!({"project_id": id, "variant": "main", "display_name": "BPI"})),
+            ("delete_project_variant", json!({"project_id": id, "variant": "RPI"})),
+        ] {
+            let (err, r) = call(&st, tool, args).await;
+            assert!(err && r.to_string().contains("confirm"), "{tool}: {r}");
+        }
+        // no folder: no repository for a branch
+        let (err, r) = call(&st, "create_project_variant", json!({"project_id": id, "name": "RPI", "confirm": true})).await;
+        assert!(err && r.to_string().contains("Projektordner"), "{r}");
+        let (err, r) = call(&st, "update_project_variant", json!({"project_id": id, "variant": "main", "display_name": "BPI", "confirm": true})).await;
+        assert!(!err && r["display_name"] == "BPI" && r["main"] == true, "{r}");
+        let (_, ov) = call(&st, "project_revisions", json!({"project_id": id})).await;
+        assert_eq!((ov["lines"][0]["name"].as_str(), ov["lines"][0]["display_name"].as_str()), (Some("main"), Some("BPI")), "{ov}");
+        // unknown variants are named in the refusal
+        for (tool, args) in [
+            ("release_project_revision", json!({"project_id": id, "version": "1.0", "revision": "A", "without_tag": true, "variant": "RPI"})),
+            ("start_new_revision", json!({"project_id": id, "variant": "RPI"})),
+            ("release_project_lock", json!({"project_id": id, "variant": "RPI"})),
+            ("delete_project_variant", json!({"project_id": id, "variant": "RPI", "confirm": true})),
+        ] {
+            let (err, r) = call(&st, tool, args).await;
+            assert!(err && r.to_string().contains("RPI"), "{tool}: {r}");
+        }
+        // variant "main" is the main line as before
+        let (err, r) = call(&st, "release_project_revision", json!({"project_id": id, "version": "1.0", "revision": "A", "without_tag": true, "variant": "main"})).await;
+        assert!(!err, "{r}");
+        let (_, ov) = call(&st, "project_revisions", json!({"project_id": id})).await;
+        assert_eq!((ov["versions"][0]["line"].as_str(), ov["versions"][0]["label"].as_str()), (Some("main"), Some("1.0 Rev. A")), "{ov}");
+        assert!(ov["frozen"]["version_id"].is_i64(), "{ov}");
     }
 
     /// The wiki page of a knowledge entry: Markdown, HTML and resolved links, also read-only.

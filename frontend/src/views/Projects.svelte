@@ -109,6 +109,15 @@
     add(0, 0);
     return out;
   }
+  // lines of the project: main and its variants (git branches variante/<Name>);
+  // `line` is the one "open in KiCad" and the revisions tab act on
+  let lines = $state([]);
+  let line = $state('main');
+  const sameLine = (a, b) => (a || 'main').toLowerCase() === (b || 'main').toLowerCase();
+  const isMainLine = $derived(sameLine(line, 'main'));
+  const lineTitle = (l) => (l.main ? (l.display_name ? `${t('variants.main')} – ${l.display_name}` : t('variants.main')) : l.display_name ? `${l.name} – ${l.display_name}` : l.name);
+  // another project starts on its main line
+  $effect(() => { sel; untrack(() => { line = 'main'; }); });
   // shown state: '' = working copy, else a released version (its git tag), opened from a read-only copy
   let tagged = $state([]);
   let ver = $state('');
@@ -116,13 +125,15 @@
   let verBusy = $state(false);
   async function loadVersions() {
     // a refresh of the same project keeps the chosen version while it still exists
-    if (!sel || !d?.projekt.handbuch) { tagged = []; ver = ''; verPath = null; return; }
+    if (!sel || !d?.projekt.handbuch) { tagged = []; ver = ''; verPath = null; lines = []; line = 'main'; return; }
     const id = sel;
     try {
       const r = await api.get(`/projects/${id}/revisions`);
       if (id !== sel) return;
       tagged = r.versions.filter((v) => v.commit && v.tag_present && !v.tag_moved);
-    } catch { tagged = []; /* no repository: working copy only */ }
+      lines = r.lines ?? [];
+    } catch { tagged = []; lines = []; /* no repository: working copy only */ }
+    if (!lines.some((l) => sameLine(l.main ? 'main' : l.name, line))) line = 'main';
     if (ver && !tagged.some((v) => v.row.id === ver)) { ver = ''; verPath = null; }
   }
   async function pickVersion(v) {
@@ -220,7 +231,8 @@
   let kicadReadonly = $state(false);
   // the repository is the original project's (older version rows have none)
   const gitProject = $derived(app.info?.project_git && d?.projekt ? (d.projekt.id_id_version ?? d.projekt.id ?? sel) : null);
-  const kicadLinkHref = (url, readonly = false) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${readonly ? '&readonly=1' : ''}` : ''}`;
+  // a variant: `&variant=<Name>` makes elager-cli check out its branch into its own copy (<id>@<Name>)
+  const kicadLinkHref = (url, readonly = false) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${isMainLine ? '' : `&variant=${encodeURIComponent(line)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
   $effect(() => {
     const p = viewPath;
     kicadDav = null;
@@ -404,6 +416,16 @@
   });
   // the folder lock (taken by KiCad lock files ~*.lck over WebDAV): the holder or an administrator lifts it
   const folderLock = $derived(d?.lock ?? null);
+  // the lock of the chosen variant line (elager-cli checkout of its branch)
+  const variantLock = $derived(isMainLine ? null : ((d?.variant_locks ?? []).find((l) => sameLine(l.variant, line)) ?? null));
+  const lineLock = $derived(isMainLine ? folderLock : variantLock);
+  const mayUnlockVariant = $derived(!!variantLock && (can('benutzer') || (loginName() ?? '').toLowerCase() === variantLock.user.toLowerCase()));
+  async function releaseVariantLock() {
+    const l = variantLock;
+    if (!l) return;
+    if (!(await ask({ title: t('projects.lock_release'), text: t('projects.lock_release_q', { user: l.user, name: `${l.name} (${l.variant})` }), ok: t('projects.lock_release'), danger: true }))) return;
+    try { await api.del(`/folder-lock${qs({ project: sel, variant: l.variant })}`); toast(t('projects.lock_released')); loadDetail(); } catch (e) { fail(e); }
+  }
   const mayUnlock = $derived(!!folderLock && (can('benutzer') || (loginName() ?? '').toLowerCase() === folderLock.user.toLowerCase()));
   async function releaseLock() {
     const l = folderLock;
@@ -482,6 +504,12 @@
               {#if mayUnlock}<button class="btn small quiet" onclick={releaseLock}>{t('projects.lock_release')}</button>{/if}
             </p>
           {/if}
+          {#if variantLock}
+            <p class="frozen small folderlock">
+              🔒 {t('variants.locked_by', { variant: variantLock.variant, user: variantLock.user, since: dateTime(variantLock.since) })}{#if variantLock.workstation} {t('projects.locked_at', { workstation: variantLock.workstation })}{/if}
+              {#if mayUnlockVariant}<button class="btn small quiet" onclick={releaseVariantLock}>{t('projects.lock_release')}</button>{/if}
+            </p>
+          {/if}
         </div>
         {#if headDirty}
           <button class="btn primary" type="submit" form={headFormId} disabled={savingHead || nameBlank}>{t('common.save')}</button>
@@ -495,10 +523,18 @@
             </select>
           </label>
         {/if}
-        {#if viewPath && (app.info?.local || kicadDav)}
-          <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}</button>
+        {#if lines.length > 1}
+          <label class="row small vsel" title={t('variants.line_hint')}>{t('variants.line')}
+            <select bind:value={line}>
+              {#each lines as l (l.name)}<option value={l.main ? 'main' : l.name}>{lineTitle(l)}</option>{/each}
+            </select>
+          </label>
         {/if}
-        {#if folderLock && gitProject && kicadDav && !app.info?.local}
+        <!-- a variant opens only through elager-cli (its branch); locally the folder is the main line -->
+        {#if viewPath && (app.info?.local ? isMainLine : kicadDav && (isMainLine || gitProject))}
+          <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}{#if !isMainLine} ({line}){/if}</button>
+        {/if}
+        {#if lineLock && gitProject && kicadDav && !app.info?.local}
           <button class="btn" onclick={() => openKicadLink(true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>
         {/if}
         <button class="btn" onclick={() => (printOpen = true)}>{t('print.label')}</button>
@@ -603,7 +639,7 @@
         <SumBom projectId={sel} {boards} name={d.projekt.bezeichnung} {locked} onassigned={loadDetail} />
 
       {:else if tab === 'revisions'}
-        <Revisions projectId={sel} name={d.projekt.bezeichnung} onchange={refresh} />
+        <Revisions projectId={sel} name={d.projekt.bezeichnung} bind:line onchange={refresh} />
 
       {:else if tab === 'wiki'}
         <ProjectWiki projectId={sel} version={ver} page={route.query.wiki ?? ''} onchange={refresh} />

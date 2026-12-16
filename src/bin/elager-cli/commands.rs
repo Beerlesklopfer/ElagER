@@ -35,8 +35,10 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
-            ProjectsCmd::Push { id } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id).await,
-            ProjectsCmd::Discard { id, yes, force } => projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, yes, force).await,
+            ProjectsCmd::Push { id, variant } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, line_arg(variant.as_deref())?.as_deref()).await,
+            ProjectsCmd::Discard { id, variant, yes, force } => {
+                projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, line_arg(variant.as_deref())?.as_deref(), yes, force).await
+            }
         },
         Cmd::RegisterUrl { remove } => {
             println!("{}", crate::desktop::register_url(remove)?);
@@ -629,6 +631,19 @@ async fn daemon_active(paths: &Paths) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `--variant`: a variant name, `main` or none for the main line.
+fn line_arg(v: Option<&str>) -> Result<Option<String>> {
+    match v {
+        None => Ok(None),
+        Some(v) => crate::linkhelper::parse_variant(v.trim()).map_err(|_| anyhow::anyhow!("--variant: Variantenname aus Buchstaben, Ziffern, - und _ (höchstens 32 Zeichen)")),
+    }
+}
+
+/// `--variant <Name>` for a command line naming a copy (empty for the main line).
+fn variant_opt(m: &crate::projsync::Checkout) -> String {
+    m.variant.as_deref().map(|v| format!(" --variant {v}")).unwrap_or_default()
+}
+
 /// `elager-cli projects status`
 async fn projects_status(paths: &Paths) -> Result<()> {
     let left = crate::projsync::leftovers(paths);
@@ -675,6 +690,9 @@ async fn projects_status(paths: &Paths) -> Result<()> {
         if let Some(m) = m.as_ref().filter(|m| m.readonly) {
             let st = if busy { "nur lesen – KiCad offen" } else { "nur lesen – wird gelöscht, sobald der Daemon sie sieht" };
             println!("#{:<5} {}  –  {st}", m.project, m.name);
+            if let Some(v) = &m.variant {
+                println!("       Variante {v}");
+            }
             println!("       Server {}, geöffnet {}; wird nie hochgeladen", m.server, m.opened);
             println!("       Kopie: {}", dir.display());
             continue;
@@ -691,13 +709,17 @@ async fn projects_status(paths: &Paths) -> Result<()> {
                     (false, o) => o,
                 };
                 println!("#{:<5} {}  –  {st}", m.project, m.name);
+                if let Some(v) = &m.variant {
+                    println!("       Variante {v} (Zweig {})", m.branch);
+                }
                 println!("       Server {}, geöffnet {}, Arbeitsplatz {}", m.server, m.opened, m.workstation);
                 if let Some(e) = &m.error {
                     println!("       Fehler: {e}");
                 }
                 println!("       Kopie: {}", dir.display());
                 if !busy {
-                    println!("       Hochladen: elager-cli projects push {}   Verwerfen: elager-cli projects discard {}", m.project, m.project);
+                    let v = variant_opt(&m);
+                    println!("       Hochladen: elager-cli projects push {}{v}   Verwerfen: elager-cli projects discard {}{v}", m.project, m.project);
                 }
             }
             None => {
@@ -709,17 +731,18 @@ async fn projects_status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// The copy of project `id` on the session's server (the read-only one
-/// `<id>.ro` only when `readonly_ok` and there is no other); refuses while the
-/// daemon works on it.
-async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, readonly_ok: bool) -> Result<std::path::PathBuf> {
-    let mut dir = crate::projsync::checkout_dir(paths, &creds.server, id);
+/// The copy of line `variant` (None: main line) of project `id` on the
+/// session's server (the read-only one `<id>.ro` only when `readonly_ok` and
+/// there is no other); refuses while the daemon works on it.
+async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, readonly_ok: bool) -> Result<std::path::PathBuf> {
+    let mut dir = crate::projsync::checkout_dir(paths, &creds.server, id, variant);
     if crate::projsync::load_meta(&dir).is_none() {
-        let ro = crate::projsync::readonly_dir(paths, &creds.server, id);
+        let ro = crate::projsync::readonly_dir(paths, &creds.server, id, variant);
+        let what = variant.map(|v| format!(" (Variante {v})")).unwrap_or_default();
         match crate::projsync::load_meta(&ro) {
             Some(m) if !readonly_ok => bail!("{}", crate::projsync::readonly_refusal(&m)),
             Some(_) => dir = ro,
-            None => bail!("Keine Kopie von Projekt #{id} (Server {}) auf diesem Arbeitsplatz", creds.server),
+            None => bail!("Keine Kopie von Projekt #{id}{what} (Server {}) auf diesem Arbeitsplatz", creds.server),
         }
     }
     if daemon_active(paths).await.contains(&dir.display().to_string()) {
@@ -728,9 +751,9 @@ async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, readonly_o
     Ok(dir)
 }
 
-/// `elager-cli projects push <id>`
-async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<()> {
-    let dir = leftover(paths, creds, id, false).await?;
+/// `elager-cli projects push <id> [--variant <Name>]`
+async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>) -> Result<()> {
+    let dir = leftover(paths, creds, id, variant, false).await?;
     let msg = crate::projsync::finish(paths, &dir, creds, true, false).await?;
     println!("{msg}.");
     Ok(())
@@ -800,15 +823,15 @@ fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool
     Ok(true)
 }
 
-/// `elager-cli projects discard <id>`
-async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<()> {
+/// `elager-cli projects discard <id> [--variant <Name>]`
+async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, yes: bool, force: bool) -> Result<()> {
     // no normal or read-only copy: the rescued ones, if any
-    let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id)).is_some()
-        || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id)).is_some();
+    let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id, variant)).is_some()
+        || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id, variant)).is_some();
     if !normal && discard_rescued(paths, creds, id, yes, force)? {
         return Ok(());
     }
-    let dir = leftover(paths, creds, id, true).await?;
+    let dir = leftover(paths, creds, id, variant, true).await?;
     let name = crate::projsync::load_meta(&dir).map(|m| m.name).unwrap_or_default();
     if !yes
         && !crate::projsync::is_readonly_name(&dir)

@@ -159,9 +159,11 @@ async fn children_sql(db: &Db) -> String {
 
 /// Refuses while the project's folder is locked (KiCad over WebDAV, elager-cli).
 async fn check_lock(db: &Db, fa: &FileAccess, id: i64, name: &str) -> Result<()> {
-    if let Some(l) = folderlocks::of_project(db, fa, id).await? {
+    // the main line's lock and those of its variants (elager-cli checkouts)
+    if let Some(l) = folderlocks::of_project_all(db, fa, id).await?.into_iter().next() {
+        let what = l.variant.as_deref().map(|v| format!(" (Variante {v})")).unwrap_or_default();
         return Err(conflict(format!(
-            "Projekt „{name}“ ist ausgecheckt bzw. gesperrt von {} seit {} – erst die Sperre aufheben (elager-cli/KiCad schließen oder „Sperre aufheben“), dann löschen",
+            "Projekt „{name}“{what} ist ausgecheckt bzw. gesperrt von {} seit {} – erst die Sperre aufheben (elager-cli/KiCad schließen oder „Sperre aufheben“), dann löschen",
             l.holder_shown(),
             l.since_shown()
         )));
