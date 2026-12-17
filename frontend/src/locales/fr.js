@@ -2049,7 +2049,7 @@ export default {
   'company.mail_fallback_hint': "Les comptes mail sous Paramètres → Mail ont la priorité. Cette section est la solution de repli : elle s'applique à chaque usage sans compte mail.",
   'mailacc.upgrade': "Les comptes mail nécessitent l'extension ElageR v29 : démarrer ElageR une fois avec une base de données modifiable.",
   'mailacc.intro': "Plusieurs comptes mail avec usage : quel compte envoie les factures et les relances, lequel les commandes. L'expéditeur et « Cci à moi » suivent le compte. Sans compte pour un usage, [Mail] de l'elager.ini s'applique comme avant (ou le relais local).",
-  'mailacc.pw_rule': "Les mots de passe ne sont jamais enregistrés dans la base et jamais saisis ici : uniquement dans l'elager.ini du serveur ({file}), une section [Mail.<nom court>] par compte avec Server=… (le serveur SMTP auquel le mot de passe est lié), Passwort=… ou PasswortDatei=… et en option CA=… (autorité de certification propre).",
+  'mailacc.pw_rule': "Les mots de passe ne sont jamais enregistrés dans la base et jamais saisis ici : uniquement dans l'elager.ini du serveur ({file}), une section [Mail.<nom court>] par compte avec Server=… (le serveur SMTP auquel le mot de passe est lié), en option Port=…, TLS=starttls|tls et IMAPServer/IMAPPort/IMAPTLS (doivent correspondre au compte), Passwort=… ou PasswortDatei=… et en option CA=… (autorité de certification propre).",
   'mailacc.readonly_db': "La base de données est ouverte en lecture seule : les comptes mail peuvent seulement être consultés et testés.",
   'mailacc.usage': "Utilisation",
   'mailacc.purpose': "Usage",

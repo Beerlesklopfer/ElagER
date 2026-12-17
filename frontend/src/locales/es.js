@@ -2049,7 +2049,7 @@ export default {
   'company.mail_fallback_hint': "Las cuentas de correo en Ajustes → Correo tienen prioridad. Esta sección es la alternativa: se aplica a cada uso sin cuenta de correo.",
   'mailacc.upgrade': "Las cuentas de correo necesitan la extensión ElageR v29: iniciar ElageR una vez con una base de datos con escritura.",
   'mailacc.intro': "Varias cuentas de correo con uso: qué cuenta envía facturas y recordatorios, cuál los pedidos. El remitente y «CCO a mí» siguen a la cuenta. Sin cuenta para un uso se aplica como antes [Mail] del elager.ini (o el relé local).",
-  'mailacc.pw_rule': "Las contraseñas nunca se guardan en la base de datos ni se introducen aquí: solo en el elager.ini del servidor ({file}), una sección [Mail.<nombre corto>] por cuenta con Server=… (el servidor SMTP al que pertenece la contraseña), Passwort=… o PasswortDatei=… y opcionalmente CA=… (autoridad de certificación propia).",
+  'mailacc.pw_rule': "Las contraseñas nunca se guardan en la base de datos ni se introducen aquí: solo en el elager.ini del servidor ({file}), una sección [Mail.<nombre corto>] por cuenta con Server=… (el servidor SMTP al que pertenece la contraseña), opcionalmente Port=…, TLS=starttls|tls e IMAPServer/IMAPPort/IMAPTLS (deben coincidir con la cuenta), Passwort=… o PasswortDatei=… y opcionalmente CA=… (autoridad de certificación propia).",
   'mailacc.readonly_db': "La base de datos está abierta en solo lectura: las cuentas de correo solo se pueden ver y probar.",
   'mailacc.usage': "Uso",
   'mailacc.purpose': "Uso",

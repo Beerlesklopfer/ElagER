@@ -138,8 +138,12 @@ Passwörter von Mailkonten stehen **nie in der Datenbank**. Oberfläche, REST-Sc
 ```ini
 [Mail.blacksmith]
 Server=mail.example.org
+Port=587
+TLS=starttls        ; starttls | tls (SSL, z. B. Port 465)
 ; nur wenn IMAP auf einem anderen Rechner läuft:
 IMAPServer=imap.example.org
+IMAPPort=993
+IMAPTLS=tls         ; starttls | tls
 Passwort=…
 ; oder statt Passwort: PasswortDatei=/etc/elager/mail-blacksmith.pass  (root:elager, 0640)
 ; optional, für Server mit eigener Zertifizierungsstelle:
@@ -148,6 +152,8 @@ CA=/etc/elager/mail-ca.pem
 
 - Ein Passwort gilt für SMTP und IMAP des Kontos.
 - **Das Passwort ist an den Server gebunden:** `Server=` nennt den SMTP-Server, `IMAPServer=` den IMAP-Server (fehlt die Zeile, gilt `Server=` auch für IMAP). Vor jeder Anmeldung vergleicht ElageR den in der Oberfläche eingetragenen Server mit diesen Zeilen (Groß-/Kleinschreibung egal) und verweigert die Anmeldung, wenn sie fehlen oder nicht passen. Wer den Server eines Kontos in der Oberfläche ändert, muss also auch die `elager.ini` anpassen; das Passwort geht so nie an einen fremden Server.
+- **Port und Verschlüsselung** lassen sich genauso binden (optional): `Port=` und `TLS=` für SMTP, `IMAPPort=` und `IMAPTLS=` für IMAP. `TLS` ist `starttls` oder `tls` (`ssl` gilt als `tls`); unverschlüsselt nimmt ElageR hier nie an. Stehen die Zeilen da, müssen sie zum Konto passen (ein leerer Port im Konto gilt als Standardport: 587 bei STARTTLS, 465 bei TLS, IMAP 993 bzw. 143), sonst verwendet ElageR das Passwort nicht und nennt den Unterschied. Die Seite zeigt diese Zeilen mit den aktuellen Werten des Kontos. Ein Kommentar hinter dem Wert (`; …`) ist bei diesen Zeilen erlaubt, nicht bei `Passwort=`.
+- Die Beispieldatei `/usr/share/doc/elager/examples/elager-server.ini` enthält einen auskommentierten Abschnitt `[Mail.rechnung]` als Vorlage; vorhandene `elager.ini`-Dateien ändert ein Update nicht.
 - `CA=` nennt eine PEM-Datei mit einer eigenen Zertifizierungsstelle, der ElageR für SMTP und IMAP dieses Kontos zusätzlich zu den üblichen öffentlichen vertraut (z. B. für einen Mailserver mit Zertifikat der Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit.
 - Kann ElageR eine `PasswortDatei` nicht lesen, verweigert es den Versand, wenn sich der SMTP-Server anmelden muss; ohne SMTP-Anmeldung (lokales Relay) geht die Mail hinaus und nur die Kopie nach Gesendet entfällt (mit Eintrag im Server-Log).
 - Die Seite zeigt je Konto nur, **ob** ein Passwort in der Datei steht, und bei fehlendem Passwort genau die Zeilen, die einzutragen sind (mit `Server=`/`IMAPServer=` des Kontos, ohne Passwort).

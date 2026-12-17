@@ -2095,7 +2095,7 @@ export default {
   'company.mail_fallback_hint': "Mailkonten unter Einstellungen → Mail haben Vorrang. Dieser Abschnitt ist der Rückfall: er gilt für jeden Zweck, für den kein Mailkonto eingerichtet ist.",
   'mailacc.upgrade': "Mailkonten brauchen die ElageR-Erweiterung v29: ElageR einmal mit beschreibbarer Datenbank starten.",
   'mailacc.intro': "Mehrere Mailkonten mit Zweck: welches Konto Rechnungen und Erinnerungen, welches Bestellungen versendet. Absender und „BCC an mich“ folgen dem Konto. Ohne Konto für einen Zweck gilt wie bisher [Mail] der elager.ini (oder das lokale Relay).",
-  'mailacc.pw_rule': "Passwörter stehen nie in der Datenbank und werden hier nicht eingegeben: nur in der elager.ini des Servers ({file}), je Konto ein Abschnitt [Mail.<Kurzname>] mit Server=… (der SMTP-Server, für den das Passwort gilt), Passwort=… oder PasswortDatei=… und optional CA=… (eigene Zertifizierungsstelle).",
+  'mailacc.pw_rule': "Passwörter stehen nie in der Datenbank und werden hier nicht eingegeben: nur in der elager.ini des Servers ({file}), je Konto ein Abschnitt [Mail.<Kurzname>] mit Server=… (der SMTP-Server, für den das Passwort gilt), optional Port=…, TLS=starttls|tls und IMAPServer/IMAPPort/IMAPTLS (müssen zum Konto passen), Passwort=… oder PasswortDatei=… und optional CA=… (eigene Zertifizierungsstelle).",
   'mailacc.readonly_db': "Die Datenbank ist schreibgeschützt geöffnet: Mailkonten lassen sich nur ansehen und testen.",
   'mailacc.usage': "Verwendung",
   'mailacc.purpose': "Zweck",

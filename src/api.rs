@@ -4742,6 +4742,8 @@ mod login_tests {
         assert_eq!(k["passwort_in_ini"], true, "{k}");
         assert_eq!(k["ini_zeilen"][0], "[Mail.blacksmith]");
         assert_eq!(k["ini_zeilen"][1], "Server=127.0.0.1", "the password is bound to the server");
+        assert_eq!(k["ini_zeilen"][2], "Port=9");
+        assert_eq!(k["ini_zeilen"][3], "TLS=tls");
         assert_eq!(k["standard"], false, "never the default by itself");
         // a password is never taken
         let r = http(addr, "POST", "/api/mail-accounts", &chef, &json!({"id": id, "passwort": "neu"}).to_string()).await;

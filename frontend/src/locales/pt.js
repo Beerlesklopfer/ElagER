@@ -2049,7 +2049,7 @@ export default {
   'company.mail_fallback_hint': "As contas de e-mail em Definições → E-mail têm prioridade. Esta secção é a alternativa: aplica-se a cada finalidade sem conta de e-mail.",
   'mailacc.upgrade': "As contas de e-mail precisam da extensão ElageR v29: iniciar o ElageR uma vez com a base de dados gravável.",
   'mailacc.intro': "Várias contas de e-mail com finalidade: que conta envia faturas e lembretes, qual envia encomendas. O remetente e «BCC para mim» seguem a conta. Sem conta para uma finalidade aplica-se como antes [Mail] do elager.ini (ou o relay local).",
-  'mailacc.pw_rule': "As palavras-passe nunca ficam na base de dados nem são introduzidas aqui: apenas no elager.ini do servidor ({file}), uma secção [Mail.<nome curto>] por conta com Server=… (o servidor SMTP a que a palavra-passe pertence), Passwort=… ou PasswortDatei=… e opcionalmente CA=… (autoridade de certificação própria).",
+  'mailacc.pw_rule': "As palavras-passe nunca ficam na base de dados nem são introduzidas aqui: apenas no elager.ini do servidor ({file}), uma secção [Mail.<nome curto>] por conta com Server=… (o servidor SMTP a que a palavra-passe pertence), opcionalmente Port=…, TLS=starttls|tls e IMAPServer/IMAPPort/IMAPTLS (têm de corresponder à conta), Passwort=… ou PasswortDatei=… e opcionalmente CA=… (autoridade de certificação própria).",
   'mailacc.readonly_db': "A base de dados está aberta só para leitura: as contas de e-mail só podem ser vistas e testadas.",
   'mailacc.usage': "Utilização",
   'mailacc.purpose': "Finalidade",

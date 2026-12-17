@@ -403,9 +403,21 @@ pub fn account_ini_lines(a: &MailAccount) -> Vec<String> {
     let mut v = vec![format!("[{}]", account_section(&a.kurzname))];
     if let Some(h) = &a.smtp_server {
         v.push(format!("Server={h}"));
+        if let Ok((port, sec)) = bound_values(a, false) {
+            v.push(format!("Port={port}"));
+            if sec != Security::None {
+                v.push(format!("TLS={}", sec_key(sec)));
+            }
+        }
     }
     if let Some(h) = a.imap_server.as_ref().filter(|h| !a.smtp_server.as_ref().is_some_and(|s| s.eq_ignore_ascii_case(h))) {
         v.push(format!("IMAPServer={h}"));
+    }
+    if a.imap_server.is_some() {
+        if let Ok((port, sec)) = bound_values(a, true) {
+            v.push(format!("IMAPPort={port}"));
+            v.push(format!("IMAPTLS={}", sec_key(sec)));
+        }
     }
     v.push("Passwort=".into());
     v.push(format!("; oder statt Passwort: PasswortDatei=/etc/elager/mail-{}.pass", a.kurzname.to_lowercase()));
@@ -425,11 +437,11 @@ fn check_bound(ini: &ElagerIni, a: &MailAccount, imap: bool) -> Result<()> {
     };
     let Some(host) = host else { return Ok(()) };
     let (key, named) = match imap {
-        true => match ini.get(&section, "IMAPServer") {
+        true => match plain(ini, &section, "IMAPServer") {
             Some(h) => ("IMAPServer", Some(h)),
-            None => ("Server", ini.get(&section, "Server")),
+            None => ("Server", plain(ini, &section, "Server")),
         },
-        false => ("Server", ini.get(&section, "Server")),
+        false => ("Server", plain(ini, &section, "Server")),
     };
     let missing_key = if imap && !a.smtp_server.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(host)) { "IMAPServer" } else { "Server" };
     match named {
@@ -437,17 +449,78 @@ fn check_bound(ini: &ElagerIni, a: &MailAccount, imap: bool) -> Result<()> {
         Some(n) if !n.trim().eq_ignore_ascii_case(host) => {
             bail!("Mailkonto „{k}“: der {kind}-Server {host} passt nicht zu [{section}] {key}={n} der elager.ini – das Passwort wird nicht verwendet")
         }
-        Some(_) => Ok(()),
+        Some(_) => {}
     }
+    // optional: port and encryption bound like the server
+    let (port, sec) = bound_values(a, imap)?;
+    let (port_key, tls_key) = if imap { ("IMAPPort", "IMAPTLS") } else { ("Port", "TLS") };
+    let raw = |key: &str| plain(ini, &section, key);
+    if let Some(p) = raw(port_key) {
+        match p.parse::<u16>() {
+            Ok(n) if n == port => {}
+            Ok(_) => bail!("Mailkonto „{k}“: der {kind}-Port {port} passt nicht zu [{section}] {port_key}={p} der elager.ini – das Passwort wird nicht verwendet"),
+            Err(_) => bail!("Mailkonto „{k}“: [{section}] {port_key}={p} ist keine Portnummer"),
+        }
+    }
+    if let Some(t) = raw(tls_key) {
+        let want = match t.to_ascii_lowercase().as_str() {
+            "starttls" => Security::StartTls,
+            "tls" | "ssl" => Security::Tls,
+            _ => bail!("Mailkonto „{k}“: [{section}] {tls_key}={t} unbekannt – starttls oder tls (ssl); unverschlüsselt nie"),
+        };
+        if want != sec {
+            bail!(
+                "Mailkonto „{k}“: die {kind}-Verschlüsselung {} passt nicht zu [{section}] {tls_key}={t} der elager.ini – das Passwort wird nicht verwendet",
+                sec_key(sec)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A value of an account section without a trailing `; comment` (as in the
+/// example elager.ini); never used for the password.
+fn plain(ini: &ElagerIni, section: &str, key: &str) -> Option<String> {
+    ini.get(section, key).map(|v| v.split(';').next().unwrap_or_default().trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The ini spelling of an encryption mode.
+fn sec_key(sec: Security) -> &'static str {
+    match sec {
+        Security::StartTls => "starttls",
+        Security::Tls => "tls",
+        Security::None => "none",
+    }
+}
+
+/// The effective port and encryption of account `a` for SMTP or IMAP
+/// (an empty port: the default of the encryption).
+fn bound_values(a: &MailAccount, imap: bool) -> Result<(u16, Security)> {
+    let k = &a.kurzname;
+    let (sec, port, what) = match imap {
+        true => (&a.imap_sicherheit, a.imap_port, "IMAP"),
+        false => (&a.smtp_sicherheit, a.smtp_port, "SMTP"),
+    };
+    let sec = Security::parse_named(sec, &format!("Mailkonto „{k}“: {what}-Verschlüsselung"))?;
+    let default = match (imap, sec) {
+        (true, Security::Tls) => 993,
+        (true, _) => 143,
+        (false, s) => s.default_port(),
+    };
+    let port = match port {
+        None => default,
+        Some(p) => u16::try_from(p).ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("Mailkonto „{k}“: {what}-Port {p} ist keine Portnummer"))?,
+    };
+    Ok((port, sec))
 }
 
 /// `[Mail.<Kurzname>] CA`: an own CA (PEM) for SMTP and IMAP; the file must exist.
 fn account_ca(ini: &ElagerIni, kurzname: &str) -> Result<Option<std::path::PathBuf>> {
     let section = account_section(kurzname);
-    match ini.get(&section, "CA") {
+    match plain(ini, &section, "CA") {
         None => Ok(None),
         Some(p) => {
-            let p = std::path::PathBuf::from(p.trim());
+            let p = std::path::PathBuf::from(p);
             match p.is_file() {
                 true => Ok(Some(p)),
                 false => bail!("[{section}] CA {} nicht gefunden", p.display()),
@@ -839,7 +912,31 @@ mod tests {
         assert!(c.sent_copy.is_none(), "IMAP not bound: the mail goes out, no copy");
         let (_d, i) = ini("[Mail.blacksmith]\nServer=mail.example.org\nIMAPServer=imap.example.org\nPasswort=Konto-Geheim\n");
         assert_eq!(account_imap(&other, &i).unwrap().host, "imap.example.org");
-        assert_eq!(account_ini_lines(&other)[1..3], ["Server=mail.example.org".to_string(), "IMAPServer=imap.example.org".to_string()]);
+        assert_eq!(account_ini_lines(&other)[1..7], ["Server=mail.example.org", "Port=465", "TLS=tls", "IMAPServer=imap.example.org", "IMAPPort=993", "IMAPTLS=tls"].map(String::from));
+        // port and encryption bound like the server (optional keys)
+        let cfg = |text: &str| {
+            let (_d, i) = ini(text);
+            Config::from_account(&account("blacksmith"), &i, true).map(|_| ()).map_err(|e| e.to_string())
+        };
+        let base = "[Mail.blacksmith]\nServer=mail.example.org   ; Kommentar\nPasswort=Konto-Geheim\n";
+        assert!(cfg(&format!("{base}Port=465\nTLS=tls\n")).is_ok());
+        assert!(cfg(&format!("{base}TLS=SSL\n")).is_ok(), "ssl is tls");
+        assert!(cfg(&format!("{base}Port=465 ; SSL\n")).is_ok(), "comment after the value");
+        let e = cfg(&format!("{base}Port=587\n")).unwrap_err();
+        assert!(e.contains("Port 465") && e.contains("Port=587") && !e.contains("Geheim"), "{e}");
+        let e = cfg(&format!("{base}TLS=starttls\n")).unwrap_err();
+        assert!(e.contains("Verschlüsselung tls") && e.contains("TLS=starttls"), "{e}");
+        let e = cfg(&format!("{base}TLS=none\n")).unwrap_err();
+        assert!(e.contains("unverschlüsselt nie"), "{e}");
+        let e = cfg(&format!("{base}Port=abc\n")).unwrap_err();
+        assert!(e.contains("keine Portnummer"), "{e}");
+        let (_d, i) = ini(&format!("{base}IMAPPort=143\n"));
+        let e = account_imap(&account("blacksmith"), &i).unwrap_err().to_string();
+        assert!(e.contains("IMAP-Port 993") && e.contains("IMAPPort=143"), "{e}");
+        let (_d, i) = ini(&format!("{base}IMAPTLS=starttls\n"));
+        assert!(account_imap(&account("blacksmith"), &i).unwrap_err().to_string().contains("IMAPTLS=starttls"));
+        let (_d, i) = ini(&format!("{base}IMAPPort=993\nIMAPTLS=ssl\n"));
+        assert!(account_imap(&account("blacksmith"), &i).is_ok());
         // status: configured, never the password
         let (_d, i) = ini("[Mail.blacksmith]\nServer=mail.example.org\nPasswort=Konto-Geheim\n");
         let st = status_account(&account("blacksmith"), &i);
@@ -884,7 +981,10 @@ mod tests {
         let e = Config::from_account(&account("blacksmith"), &i, true).unwrap_err().to_string();
         assert!(e.contains("CA") && e.contains("nicht gefunden"), "{e}");
         // the ini lines shown to the administrator carry no value
-        assert_eq!(account_ini_lines(&account("blacksmith"))[..3], ["[Mail.blacksmith]".to_string(), "Server=mail.example.org".to_string(), "Passwort=".to_string()]);
+        assert_eq!(
+            account_ini_lines(&account("blacksmith"))[..7],
+            ["[Mail.blacksmith]", "Server=mail.example.org", "Port=465", "TLS=tls", "IMAPPort=993", "IMAPTLS=tls", "Passwort="].map(String::from)
+        );
         assert!(is_account_section("Mail.x") && is_account_section(" mail.X ") && !is_account_section("Mail") && !is_account_section("Mail.") && !is_account_section("Mailer"));
     }
 

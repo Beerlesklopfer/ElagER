@@ -2095,7 +2095,7 @@ export default {
   'company.mail_fallback_hint': "Mail accounts under Settings → Mail take precedence. This section is the fallback: it applies to every purpose without a mail account.",
   'mailacc.upgrade': "Mail accounts need the ElageR extension v29: start ElageR once with a writable database.",
   'mailacc.intro': "Several mail accounts with purposes: which account sends invoices and reminders, which one purchase orders. Sender and \"BCC to me\" follow the account. Without an account for a purpose, [Mail] of the elager.ini applies as before (or the local relay).",
-  'mailacc.pw_rule': "Passwords are never stored in the database and never entered here: only in the server's elager.ini ({file}), one section [Mail.<short name>] per account with Server=… (the SMTP server the password is for), Passwort=… or PasswortDatei=… and optionally CA=… (own certificate authority).",
+  'mailacc.pw_rule': "Passwords are never stored in the database and never entered here: only in the server's elager.ini ({file}), one section [Mail.<short name>] per account with Server=… (the SMTP server the password is for), optionally Port=…, TLS=starttls|tls and IMAPServer/IMAPPort/IMAPTLS (must match the account), Passwort=… or PasswortDatei=… and optionally CA=… (own certificate authority).",
   'mailacc.readonly_db': "The database is open read-only: mail accounts can only be viewed and tested.",
   'mailacc.usage': "Usage",
   'mailacc.purpose': "Purpose",
