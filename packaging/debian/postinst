@@ -41,6 +41,19 @@ if [ "$1" = configure ] && [ -n "$2" ] && [ -L "$wants" ] && [ ! -e /usr/lib/sys
         echo "  sudo apt install elager-cli"
     fi
 fi
+# nginx site: the package ships only the template (/usr/share/elager/nginx).
+# The file in /etc belongs to the admin; it is written once on a fresh install
+# when it does not exist, never on an upgrade, never overwritten and never
+# enabled (sites-enabled stays the admin's step). Earlier packages shipped it
+# as a conffile: dpkg leaves such a file untouched once it is no longer in the
+# package (an obsolete conffile), so an edited site survives the upgrade.
+site=/etc/nginx/sites-available/elager.conf
+if [ "$1" = configure ] && [ -z "$2" ] && [ ! -e "$site" ] && [ ! -L "$site" ]; then
+    install -D -m 0644 /usr/share/elager/nginx/elager.conf "$site"
+    # noted for postrm: on purge the site goes only while it is unchanged. In
+    # /etc/elager (root's, created above): the service user cannot change it
+    sha256sum "$site" >/etc/elager/.nginx-template.sha256 2>/dev/null || true
+fi
 if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     # an upgrade: a running server service picks up the new program
@@ -50,7 +63,8 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
 fi
 if [ "$1" = configure ] && [ -z "$2" ]; then
     echo "ElageR-Server installiert (nicht eingeschaltet). Einrichten: /usr/share/doc/elager/examples/elager-server.ini nach /etc/elager/elager.ini,"
-    echo "dann systemctl enable --now elager-server und die nginx-Site /etc/nginx/sites-available/elager.conf."
+    echo "dann systemctl enable --now elager-server und die nginx-Site /etc/nginx/sites-available/elager.conf"
+    echo "(Vorlage: /usr/share/elager/nginx/elager.conf; Updates ändern die Site in /etc nicht)."
     echo "Arbeitsplätze installieren das Paket elager-cli."
 fi
 exit 0

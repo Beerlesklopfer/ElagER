@@ -32,7 +32,7 @@ sudo curl -fsSLo /etc/yum.repos.d/elager.repo https://elager.bernau.family/rpm/e
 sudo dnf install elager
 ```
 
-Pakete und Paketliste sind signiert (`gpgcheck=1`, `repo_gpgcheck=1`); dnf fragt beim ersten Mal, ob es den Schlüssel von `https://elager.bernau.family/elager.asc` übernehmen soll. Die nginx-Site liegt wie bei Debian unter `/etc/nginx/sites-available/elager.conf`; ein nginx, das nur `conf.d/` liest, braucht dort einen Verweis darauf.
+Pakete und Paketliste sind signiert (`gpgcheck=1`, `repo_gpgcheck=1`); dnf fragt beim ersten Mal, ob es den Schlüssel von `https://elager.bernau.family/elager.asc` übernehmen soll. Die nginx-Site liegt wie bei Debian unter `/etc/nginx/sites-available/elager.conf` (Vorlage: `/usr/share/elager/nginx/elager.conf`); ein nginx, das nur `conf.d/` liest, braucht dort einen Verweis darauf.
 
 ### Windows {#windows}
 

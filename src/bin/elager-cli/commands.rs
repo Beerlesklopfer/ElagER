@@ -872,14 +872,52 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
     rt.block_on(async {
         let req = json!({"cmd": "ping"});
         let ping = || crate::ipc::ask(paths, &req, Duration::from_secs(2));
-        if ping().await.is_err() {
+        let mut pong = ping().await;
+        if pong.is_err() {
             start_daemon()?;
             let until = std::time::Instant::now() + Duration::from_secs(10);
-            while ping().await.is_err() {
+            loop {
+                pong = ping().await;
+                if pong.is_ok() {
+                    break;
+                }
                 if std::time::Instant::now() > until {
                     bail!("Der elager-cli-Daemon läuft nicht und ließ sich nicht starten – einschalten: elager-cli autostart on");
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        // a daemon of another version (still the old program after an update)
+        // may not know this link: it starts the installed program first
+        let mut outdated = pong.ok().and_then(|p| crate::selfupdate::other_version(&p, crate::buildinfo::VERSION));
+        if let Some(old) = outdated.clone() {
+            let mine = crate::buildinfo::VERSION;
+            match crate::ipc::ask(paths, &json!({"cmd": "restart"}), Duration::from_secs(5)).await {
+                Ok(a) if a["ok"] == true && a["replaced"] == true && a["quiet"] == true => {
+                    eprintln!("Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}) und startet jetzt neu …");
+                    let until = std::time::Instant::now() + Duration::from_secs(20);
+                    while std::time::Instant::now() < until {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        if let Ok(p) = ping().await {
+                            if crate::selfupdate::other_version(&p, mine).is_none() {
+                                outdated = None;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Ok(a) if a["ok"] == true && a["replaced"] == true => eprintln!(
+                    "Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}); er startet neu, sobald kein Projekt mehr in KiCad offen ist."
+                ),
+                // the daemon runs the installed program: this one is another installation
+                Ok(a) if a["ok"] == true => eprintln!(
+                    "Hinweis: Der elager-cli-Daemon hat Version {old}, dieses Programm {mine} (zwei verschiedene Installationen?)."
+                ),
+                // too old to restart itself
+                _ => eprintln!(
+                    "Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}). Bitte neu starten: {}",
+                    crate::selfupdate::restart_hint()
+                ),
             }
         }
         // a first clone of a big project may take a while
@@ -894,7 +932,16 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
             Some("login") => Err(CliError::NotLoggedIn(msg).into()),
             Some("forbidden") => Err(CliError::Forbidden(msg).into()),
             Some("unreachable") => Err(CliError::Unreachable(msg).into()),
-            _ => Err(anyhow::anyhow!(msg)),
+            _ => match outdated {
+                // e.g. a link parameter the old daemon does not know
+                Some(old) => Err(anyhow::anyhow!(
+                    "{msg}\nDer elager-cli-Daemon läuft noch in Version {old}, installiert ist {} – er kennt diesen Link vermutlich nicht. \
+                     Bitte den Daemon neu starten ({}) und den Link noch einmal öffnen.",
+                    crate::buildinfo::VERSION,
+                    crate::selfupdate::restart_hint()
+                )),
+                None => Err(anyhow::anyhow!(msg)),
+            },
         }
     })
 }

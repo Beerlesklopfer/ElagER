@@ -161,14 +161,25 @@ async fn packs_the_released_tag_from_git() {
     crate::gitrepo::must_t(&folder, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "B"], None, crate::gitrepo::TIMEOUT).await.unwrap();
     std::fs::write(folder.join("PiZero-F_Cu.gbr"), "Arbeitskopie").unwrap();
 
-    for p in [plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap(), plan(&db, &fa, id, &folder, None, Some("main")).await.unwrap()] {
-        assert_eq!(p.source, "tag");
-        assert_eq!(p.tag.as_deref(), Some("v1.0-A"));
-        assert_eq!(p.version_id, Some(vid));
-        assert_eq!(p.name, "PiZero-v1.0-A-gerber.zip");
+    // the version chosen: its tag
+    let p = plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap();
+    assert_eq!(p.source, "tag");
+    assert_eq!(p.tag.as_deref(), Some("v1.0-A"));
+    assert_eq!(p.version_id, Some(vid));
+    assert_eq!(p.name, "PiZero-v1.0-A-gerber.zip");
+    let z = build(&p, 1 << 20).await.unwrap();
+    assert_eq!(zip_names(&z), ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
+    assert_eq!(zip_text(&z, "PiZero-F_Cu.gbr"), "rev A");
+    // no version ("Arbeitsstand"): the head of the line, not the newer release
+    // and not the uncommitted change
+    let head = crate::gitrepo::branch_commit(&folder, "main").await.unwrap().or(crate::gitrepo::branch_commit(&folder, "master").await.unwrap()).unwrap();
+    for p in [plan(&db, &fa, id, &folder, None, None).await.unwrap(), plan(&db, &fa, id, &folder, None, Some("main")).await.unwrap()] {
+        assert_eq!((p.source, p.tag.as_deref(), p.version_id), ("head", None, None));
+        assert_eq!(p.commit.as_deref(), Some(head.as_str()));
+        assert_eq!(p.name, format!("PiZero-main-{}-gerber.zip", &head[..7]));
         let z = build(&p, 1 << 20).await.unwrap();
-        assert_eq!(zip_names(&z), ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
-        assert_eq!(zip_text(&z, "PiZero-F_Cu.gbr"), "rev A");
+        assert_eq!(zip_names(&z), ["PiZero-F_Cu.gbr", "PiZero-In1_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
+        assert_eq!(zip_text(&z, "PiZero-F_Cu.gbr"), "rev B");
     }
     // too large: refused
     let p = plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap();
@@ -177,4 +188,74 @@ async fn packs_the_released_tag_from_git() {
     assert!(plan(&db, &fa, id + 1000, &folder, Some(vid), None).await.is_err());
     assert!(plan(&db, &fa, id, &folder, Some(vid), Some("RPI")).await.is_err());
     assert_eq!(plan(&db, &fa, id, &folder, Some(vid), Some("main")).await.unwrap().tag.as_deref(), Some("v1.0-A"));
+}
+
+/// The newest release came before the Gerber files (they exist only at the
+/// head): "Arbeitsstand" packs the head; the release chosen explicitly has
+/// none (404, no fallback to another state).
+#[tokio::test]
+async fn working_state_packs_the_head_when_the_release_has_no_gerbers() {
+    if !crate::githttp::testutil::git_available() {
+        eprintln!("git fehlt – Test übersprungen");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("Audio");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Audio.kicad_pcb"), "(kicad_pcb)").unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    std::fs::create_dir_all(tmp.path().join("db")).unwrap();
+    let db = crate::db::test_db(&tmp.path().join("db")).await;
+    let id = crate::domain::projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Audio", "handbuch" => folder.to_string_lossy().into_owned()})
+        .await
+        .unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let fa = FileAccess::new(std::slice::from_ref(&root), &[]).unwrap();
+    crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+    let c = crate::gitrepo::create_tag(&folder, "v1.0-B", "Rev B", "Test", "host").await.unwrap();
+    db.execute_raw(&format!(
+        "INSERT INTO projektversion (Projekt_ID, Version, Revision, Bezeichnung, Info) VALUES ({id}, '1.0', 'B', 'Version 1.0 Rev. B', 'git v1.0-B {c}')"
+    ))
+    .await
+    .unwrap();
+    let vid = db.scalar("SELECT MAX(ID) FROM projektversion", &[]).await.unwrap().as_i64().unwrap();
+    // the Gerber files come after the release
+    std::fs::create_dir_all(folder.join("gerber")).unwrap();
+    std::fs::write(folder.join("gerber/Audio-F_Cu.gbr"), "G04*").unwrap();
+    std::fs::write(folder.join("gerber/Audio-PTH.drl"), "M48").unwrap();
+    crate::gitrepo::must_t(&folder, &["add", "-A"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+    crate::gitrepo::must_t(&folder, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "Gerber"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+
+    for p in [plan(&db, &fa, id, &folder, None, None).await.unwrap(), plan(&db, &fa, id, &folder, None, Some("main")).await.unwrap()] {
+        assert_eq!(p.source, "head", "{p:?}");
+        assert_eq!(p.files, ["gerber/Audio-F_Cu.gbr", "gerber/Audio-PTH.drl"]);
+        assert!(p.name.starts_with("Audio-main-") && p.name.ends_with("-gerber.zip"), "{}", p.name);
+        assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), p.files);
+    }
+    // a variant branch checked out in the folder: the main line stays main
+    let git = |args: &'static [&'static str]| {
+        let f = folder.clone();
+        async move { crate::gitrepo::must_t(&f, args, None, crate::gitrepo::TIMEOUT).await.unwrap() }
+    };
+    let main = crate::gitrepo::checked_out_branch(&folder).await.unwrap().unwrap();
+    let main_commit = crate::gitrepo::branch_commit(&folder, &main).await.unwrap().unwrap();
+    git(&["checkout", "-q", "-b", "variante/RPI"]).await;
+    std::fs::write(folder.join("gerber/Audio-B_Cu.gbr"), "RPI").unwrap();
+    git(&["add", "-A"]).await;
+    git(&["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "RPI"]).await;
+    let p = plan(&db, &fa, id, &folder, None, None).await.unwrap();
+    assert_eq!(p.commit.as_deref(), Some(main_commit.as_str()));
+    assert_eq!(p.files, ["gerber/Audio-F_Cu.gbr", "gerber/Audio-PTH.drl"]);
+    // the main branch named master (older repositories): found as well
+    if main == "main" {
+        git(&["branch", "-m", "main", "master"]).await;
+        let p = plan(&db, &fa, id, &folder, None, Some("main")).await.unwrap();
+        assert_eq!(p.commit.as_deref(), Some(main_commit.as_str()));
+    }
+
+    let p = plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap();
+    assert_eq!((p.source, p.tag.as_deref()), ("tag", Some("v1.0-B")));
+    assert!(p.files.is_empty());
+    let e = build(&p, 1 << 20).await.unwrap_err();
+    assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::NotFound(_))), "{e}");
 }

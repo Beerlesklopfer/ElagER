@@ -160,13 +160,14 @@ install_desktop() {
 }
 
 # Server pieces below root $1 (Debian package only): system service, its system
-# user, nginx site (a conffile, not enabled), the example elager.ini and the
-# charts of accounts (data/kontenrahmen, as /usr/share/elager/kontenrahmen).
+# user, the nginx site template (/usr/share/elager/nginx, not a conffile: postinst
+# copies it to /etc/nginx/sites-available on a fresh install only, never
+# enabled), the example elager.ini and the charts of accounts (data/kontenrahmen, as /usr/share/elager/kontenrahmen).
 install_server() {
     local root=$1
     install -Dm644 packaging/linux/elager-server.service "$root/usr/lib/systemd/system/elager-server.service"
     install -Dm644 packaging/linux/elager.sysusers "$root/usr/lib/sysusers.d/elager.conf"
-    install -Dm644 packaging/linux/nginx-elager.conf "$root/etc/nginx/sites-available/elager.conf"
+    install -Dm644 packaging/linux/nginx-elager.conf "$root/usr/share/elager/nginx/elager.conf"
     install -Dm644 packaging/linux/elager-server.ini "$root/usr/share/doc/elager/examples/elager-server.ini"
     install -Dm644 packaging/linux/sudoers-elager "$root/usr/share/doc/elager/examples/sudoers-elager"
     install -Dm755 packaging/linux/elager-install-deb "$root/usr/sbin/elager-install-deb"
@@ -306,11 +307,11 @@ Description: Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in komp
  elager-server, nginx-Site); Arbeitsplätze installieren elager-cli.
 EOF
         chmod 644 "$pkg/DEBIAN/control"
-        # the nginx site is the admin's to edit: dpkg keeps their changes on upgrades
-        echo /etc/nginx/sites-available/elager.conf >"$pkg/DEBIAN/conffiles"
-        chmod 644 "$pkg/DEBIAN/conffiles"
+        # no conffiles: the nginx site in /etc belongs to the admin. Earlier
+        # packages shipped it as a conffile; dpkg keeps such a file in place
+        # (as an obsolete conffile) when a newer version no longer ships it.
         # maintainer scripts: system user, /etc/elager, the server service
-        install -m755 packaging/debian/postinst packaging/debian/prerm "$pkg/DEBIAN/"
+        install -m755 packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm "$pkg/DEBIAN/"
         dpkg-deb --build --root-owner-group "$pkg" "$debfile" >/dev/null
         echo "  $debfile"
         # signature for elager-install-deb on the server (gpg key from ELAGER_SIGN_KEY)

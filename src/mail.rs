@@ -44,7 +44,7 @@ pub const MAX_SIZE: usize = 20 * 1024 * 1024;
 const TIMEOUT_SECS: u64 = 30;
 
 /// Hint where mail is set up (German, for messages).
-pub const WHERE: &str = "Abschnitt [Mail] der elager.ini (Einstellungen → Dateien → ElageR: Server, Port, Sicherheit, Benutzer, Passwort, Absender); ohne Server über das lokale Relay (localhost:25)";
+pub const WHERE: &str = "Abschnitt [Mail] der elager.ini (Einstellungen → ElageR.ini: Server, Port, Sicherheit, Benutzer, Passwort, Absender); ohne Server über das lokale Relay (localhost:25)";
 
 /// Host of the local relay (no `Server` set).
 pub const RELAY_HOST: &str = "localhost";
