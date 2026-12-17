@@ -23,9 +23,14 @@
 //!   that one is let through), no DELETE; an INSERT is refused when the amount
 //!   is not above 0, the period does not match the document date, the period
 //!   is locked, a reversal does not mirror its booking (same amount, accounts
-//!   swapped), or the ID or number is already taken (closes SQLite's
-//!   `INSERT OR REPLACE`; MySQL's `REPLACE` fires the DELETE trigger,
-//!   PostgreSQL's `ON CONFLICT DO UPDATE` the INSERT and UPDATE triggers).
+//!   swapped), or a unique key is already taken – ID, number or the reversed
+//!   booking `Storno_Von_ID` (closes SQLite's `INSERT OR REPLACE`, which
+//!   deletes the conflicting row of any unique index without a DELETE
+//!   trigger; MySQL's `REPLACE` fires the DELETE trigger, PostgreSQL's
+//!   `ON CONFLICT DO UPDATE` the INSERT and UPDATE triggers). Every unique
+//!   key of both tables is covered by an INSERT rule.
+//! * PostgreSQL: `TRUNCATE` of either table is refused by a statement
+//!   trigger (MySQL/MariaDB have no TRUNCATE trigger; SQLite has no TRUNCATE).
 //! * `elager_periode`: likewise frozen; an INSERT needs a valid `JJJJ-MM`
 //!   and may not take an existing ID or period.
 //!
@@ -89,7 +94,7 @@ pub(super) const BUCHUNG: &[Col] = &[
 const PERIODE: &[Col] = &[("Periode", Ty::Str(7), "NOT NULL"), ("Festgeschrieben_Am", Ty::Ts, "NOT NULL"), ("Festgeschrieben_Von", Ty::Str(100), "")];
 
 const MSG_BU: &str = "Buchungen sind unveränderbar (GoBD): Korrektur nur per Gegenbuchung (Storno)";
-const MSG_BU_NR: &str = "Buchungsnummer oder ID ist schon vergeben";
+const MSG_BU_NR: &str = "Buchungsnummer oder ID ist schon vergeben, oder die Buchung ist schon storniert";
 const MSG_BETRAG: &str = "Der Betrag einer Buchung muss größer als 0 sein";
 const MSG_PERIODE: &str = "Die Periode der Buchung muss zum Belegdatum passen (JJJJ-MM)";
 const MSG_FEST: &str = "Die Periode ist festgeschrieben: keine Buchung mit Datum in dieser Periode mehr möglich";
@@ -126,7 +131,8 @@ fn buchung_rules(b: Backend) -> Vec<Rule> {
     vec![
         Rule::new("UPDATE", frozen(b, BUCHUNG), MSG_BU),
         Rule::new("DELETE", "1 = 1", MSG_BU),
-        Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_buchung o WHERE o.ID = NEW.ID OR o.Buchungsnr = NEW.Buchungsnr)", MSG_BU_NR),
+        Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_buchung o WHERE o.ID = NEW.ID OR o.Buchungsnr = NEW.Buchungsnr \
+             OR (NEW.Storno_Von_ID IS NOT NULL AND o.Storno_Von_ID = NEW.Storno_Von_ID))", MSG_BU_NR),
         Rule::new("INSERT", "NEW.Betrag IS NULL OR NEW.Betrag <= 0", MSG_BETRAG),
         Rule::new("INSERT", format!("NEW.Periode IS NULL OR NEW.Belegdatum IS NULL OR NEW.Periode <> {}", period_of(b, "NEW.Belegdatum")), MSG_PERIODE),
         Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_periode p WHERE p.Periode = NEW.Periode)", MSG_FEST),
@@ -150,6 +156,20 @@ fn periode_rules(b: Backend) -> Vec<Rule> {
         Rule::new("DELETE", "1 = 1", MSG_PE),
         Rule::new("INSERT", format!("NEW.Periode IS NULL OR {bad} OR EXISTS (SELECT 1 FROM elager_periode o WHERE o.ID = NEW.ID OR o.Periode = NEW.Periode)"), MSG_PE_NEU),
     ]
+}
+
+/// PostgreSQL: `TRUNCATE` bypasses the row triggers; a statement trigger
+/// refuses it on both tables.
+fn pg_truncate_guard() -> Vec<String> {
+    let mut v = vec![format!(
+        "CREATE OR REPLACE FUNCTION elager_journal_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $f$\n\
+         BEGIN\n  RAISE EXCEPTION '{MSG_BU}' USING ERRCODE = 'check_violation';\nEND\n$f$"
+    )];
+    for t in JOURNAL_TABLES {
+        v.push(format!("DROP TRIGGER IF EXISTS elager_{t}_no_truncate ON {t}"));
+        v.push(format!("CREATE TRIGGER elager_{t}_no_truncate BEFORE TRUNCATE ON {t} FOR EACH STATEMENT EXECUTE FUNCTION elager_journal_no_truncate()"));
+    }
+    v
 }
 
 /// Stamp/audit triggers of the journal tables (dropped first: idempotent). The
@@ -257,6 +277,9 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_buchung", &buchung_rules(b)));
     v.extend(lock_triggers(b, "elager_periode", &periode_rules(b)));
+    if b == Backend::Postgres {
+        v.extend(pg_truncate_guard());
+    }
     v.extend(new_cases(b));
     v
 }
@@ -275,6 +298,7 @@ mod tests {
             assert!(s.contains("elager_buchung_lock_bu"), "lock trigger on {b:?}");
             assert!(s.contains("elager_buchung_lock_bd"), "delete trigger on {b:?}");
             assert!(s.contains(CASES_V32));
+            assert_eq!(s.contains("BEFORE TRUNCATE ON elager_buchung"), b == Backend::Postgres, "{b:?}");
         }
     }
 

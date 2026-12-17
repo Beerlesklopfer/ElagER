@@ -25,6 +25,9 @@
 //!     swapped, `Storno_Von_ID`), with the number and date of the cancellation
 //!     invoice. Payments stay: a paid, cancelled invoice leaves a credit of the
 //!     customer (negative balance) until it is refunded.
+//! * Payments and their cash discount and fees use the chart of the invoice's
+//!   issue bookings. A wrong payment is reversed as a whole ([`cancel_payment`]:
+//!   `Zahlungsstorno`, every booking of that payment mirrored).
 //! * Open items: the balance of an invoice is the sum of its bookings on its
 //!   receivables account (debit +, credit −); the account is the one its issue
 //!   bookings used. Balance ≤ 0 after a payment ⇒ status `bezahlt`.
@@ -51,6 +54,7 @@ pub const TABLE: &str = "elager_buchung";
 pub const KIND_INVOICE: &str = "Rechnung";
 pub const KIND_CANCEL: &str = "Storno";
 pub const KIND_PAYMENT: &str = "Zahlung";
+pub const KIND_PAYMENT_CANCEL: &str = "Zahlungsstorno";
 
 /// Booking cases of the account mapping used by J1.
 pub const RECEIVABLES: &str = "forderungen";
@@ -248,9 +252,41 @@ fn balance(rows: &[Booking], f: &str) -> Decimal {
         .sum()
 }
 
-/// Money received for an invoice: payments credited to its receivables account.
+/// Money received for an invoice: payments credited to its receivables
+/// account, less the reversed ones.
 fn paid(rows: &[Booking], f: &str) -> Decimal {
-    rows.iter().filter(|b| b.belegart == KIND_PAYMENT && b.haben_konto == f && b.buchungsfall != DISCOUNT_SMALL).map(|b| b.betrag).sum()
+    let money = |b: &&Booking| b.buchungsfall != DISCOUNT_SMALL;
+    let got: Decimal = rows.iter().filter(|b| b.belegart == KIND_PAYMENT && b.haben_konto == f).filter(money).map(|b| b.betrag).sum();
+    let back: Decimal = rows.iter().filter(|b| b.belegart == KIND_PAYMENT_CANCEL && b.soll_konto == f).filter(money).map(|b| b.betrag).sum();
+    got - back
+}
+
+/// The chart of an invoice's issue bookings (its payments use the same).
+fn chart_of(rows: &[Booking]) -> Option<String> {
+    rows.iter().find(|b| is_issue(b)).map(|b| b.kontenrahmen.clone())
+}
+
+/// A payment's head booking (bank or cash to receivables) …
+fn is_payment_head(b: &Booking) -> bool {
+    b.belegart == KIND_PAYMENT && (b.buchungsfall == BANK || b.buchungsfall == CASH)
+}
+
+/// … and the bookings of that one payment: the head and the cash discount
+/// and fee rows written right after it in the same transaction (the invoice
+/// row was locked, so no other booking of the invoice lies in between).
+fn payment_group(rows: &[Booking], head: i64) -> Option<Vec<Booking>> {
+    let i = rows.iter().position(|b| b.id == head)?;
+    if !is_payment_head(&rows[i]) {
+        return None;
+    }
+    let mut out = vec![rows[i].clone()];
+    out.extend(
+        rows[i + 1..]
+            .iter()
+            .take_while(|b| b.belegart == KIND_PAYMENT && (b.buchungsfall == DISCOUNT_SMALL || b.buchungsfall == BANK_FEES))
+            .cloned(),
+    );
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +304,12 @@ impl Accounts {
     pub(crate) async fn on(tx: &mut Tx, on: NaiveDate) -> Result<Accounts> {
         let c = sales_company::valid_on_tx(tx, on, false).await?.ok_or_else(|| sales_company::none_on(on))?;
         let chart = c.kontenrahmen.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).unwrap_or_else(|| sales_company::DEFAULT_CHART.into());
+        Accounts::of_chart(tx, &chart).await
+    }
+
+    /// The accounts of chart `chart` (the one an invoice was booked in).
+    pub(crate) async fn of_chart(tx: &mut Tx, chart: &str) -> Result<Accounts> {
+        let chart = chart.to_string();
         let map = tx
             .query(&format!("SELECT Buchungsfall, Konto FROM {} WHERE Kontenrahmen = ?", sales_company::ACCOUNTS), &[Value::Text(chart.clone())])
             .await?
@@ -433,7 +475,8 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
     let legacy = date(&h, "bezahlt_am").zip(dec(&h, "bezahlt_betrag")?.filter(|b| *b > Decimal::ZERO));
     if let Some((am, betrag)) = legacy {
         if !rows.iter().any(|b| b.belegart == KIND_PAYMENT) {
-            let acc = Accounts::on(tx, am).await?;
+            let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {nummer}: Kontenrahmen nicht bestimmbar"))?;
+            let acc = Accounts::of_chart(tx, &chart).await?;
             let p = Post {
                 belegdatum: am,
                 soll: acc.get(BANK)?,
@@ -512,6 +555,16 @@ pub struct PaymentInput {
     pub skonto: Option<Decimal>,
     /// bank fees of this payment
     pub gebuehr: Option<Decimal>,
+}
+
+/// Message for a "full payment" request that names an amount, discount or fee.
+pub const FULL_ONLY: &str = "„Bezahlt“ bucht nur die volle Zahlung des offenen Betrags (Datum, Bank oder Kasse); Teilbetrag, Skonto oder Bankgebühr über „Zahlung erfassen“ (MCP book_payment)";
+
+impl PaymentInput {
+    /// The full open balance on `am` to the bank or the cash box (`konto`).
+    pub fn full(am: Option<NaiveDate>, konto: Option<String>) -> PaymentInput {
+        PaymentInput { am, konto, ..Default::default() }
+    }
 }
 
 /// Result of [`record_payment`].
@@ -600,6 +653,22 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let rows = invoice_rows(&mut tx, id).await?;
     let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Forderungskonto nicht bestimmbar"))?;
     let open = balance(&rows, &f);
+    if let Some(s) = skonto {
+        // a cash discount settles (part of) what is open, it never creates a credit
+        if s > open {
+            return Err(invalid(format!("Skonto {} ist größer als der offene Betrag {} der Rechnung {shown}", money(s), money(open))));
+        }
+        if let Some(b) = p.betrag.map(einvoice::round2).filter(|b| *b > Decimal::ZERO) {
+            if b + s > open {
+                return Err(invalid(format!(
+                    "Zahlbetrag {} und Skonto {} ergeben mehr als den offenen Betrag {} – Skonto darf kein Guthaben erzeugen",
+                    money(b),
+                    money(s),
+                    money(open)
+                )));
+            }
+        }
+    }
     let betrag = match positive(p.betrag, "Zahlbetrag")? {
         Some(b) => b,
         None if p.betrag.is_some() => return Err(invalid("Zahlbetrag 0,00 € muss größer als 0 sein")),
@@ -611,7 +680,9 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
             rest
         }
     };
-    let acc = Accounts::on(&mut tx, am).await?;
+    // the chart of the invoice's issue bookings, not the one valid today
+    let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Kontenrahmen nicht bestimmbar"))?;
+    let acc = Accounts::of_chart(&mut tx, &chart).await?;
     let kunde = text(&h, "kunde_name");
     let own = if cash { CASH } else { BANK };
     let base = Post {
@@ -652,26 +723,110 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         done.push(post(&mut tx, actor, &d).await?);
     }
 
-    let rows = invoice_rows(&mut tx, id).await?;
-    let saldo = balance(&rows, &f);
-    let received = paid(&rows, &f);
-    let new_status = if saldo <= Decimal::ZERO { PAID } else { status.as_str() };
-    if new_status == PAID && status == ISSUED {
-        tx.execute_owned(
-            &format!("UPDATE elager_rechnung SET Status = 'bezahlt', Bezahlt_Am = ?, Bezahlt_Betrag = {} WHERE ID = ?", decimal::param(Scale::Money)),
-            vec![Value::Date(am), dval(received), Value::Int(id)],
-        )
-        .await?;
-    } else {
-        tx.execute_owned(
-            &format!("UPDATE elager_rechnung SET Bezahlt_Betrag = {} WHERE ID = ?", decimal::param(Scale::Money)),
-            vec![dval(received), Value::Int(id)],
-        )
-        .await?;
-    }
+    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
     tx.commit().await?;
     tracing::info!("Zahlung {} zu {shown} gebucht ({})", money(betrag), actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status.to_string(), saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+}
+
+/// Sets status and payment columns of invoice `id` from its balance on `f`
+/// after a payment or a payment reversal dated `am`: balance ≤ 0 ⇒ `bezahlt`,
+/// otherwise an issued (or paid, now open again) invoice is `ausgestellt`. A
+/// cancelled invoice keeps its columns (the trigger freezes them).
+async fn settle(tx: &mut Tx, id: i64, status: &str, f: &str, am: NaiveDate) -> Result<(String, Decimal)> {
+    let rows = invoice_rows(tx, id).await?;
+    let saldo = balance(&rows, f);
+    let received = paid(&rows, f);
+    if status != ISSUED && status != PAID {
+        return Ok((status.to_string(), saldo));
+    }
+    let received_val = if received > Decimal::ZERO { dval(received) } else { Value::Null };
+    let money_param = decimal::param(Scale::Money);
+    let new_status = if saldo <= Decimal::ZERO {
+        if status == ISSUED {
+            tx.execute_owned(
+                &format!("UPDATE elager_rechnung SET Status = 'bezahlt', Bezahlt_Am = ?, Bezahlt_Betrag = {money_param} WHERE ID = ?"),
+                vec![Value::Date(am), received_val, Value::Int(id)],
+            )
+            .await?;
+        } else {
+            tx.execute_owned(&format!("UPDATE elager_rechnung SET Bezahlt_Betrag = {money_param} WHERE ID = ?"), vec![received_val, Value::Int(id)]).await?;
+        }
+        PAID
+    } else {
+        // open (again): no payment date, the money received so far
+        tx.execute_owned(
+            &format!("UPDATE elager_rechnung SET Status = 'ausgestellt', Bezahlt_Am = NULL, Bezahlt_Betrag = {money_param} WHERE ID = ?"),
+            vec![received_val, Value::Int(id)],
+        )
+        .await?;
+        ISSUED
+    };
+    Ok((new_status.to_string(), saldo))
+}
+
+/// Reverses one payment as a whole (`Zahlungsstorno`): its head booking (bank
+/// or cash to receivables) and the cash discount and fee booked with it, each
+/// mirrored with `Storno_Von_ID`, dated `am` (default today; not before the
+/// payment, not in the future). The status follows the balance again. A
+/// reversed payment cannot be reversed twice.
+pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<PaymentResult> {
+    let mut tx = db.begin(&actor.user).await?;
+    require(&tx)?;
+    let head = tx
+        .query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend)), &[Value::Int(booking_id)])
+        .await?
+        .map(|r| booking_of(&r))
+        .transpose()?
+        .ok_or_else(|| super::not_found(format!("Buchung {booking_id} nicht gefunden")))?;
+    let id = head.rechnung_id.ok_or_else(|| invalid(format!("Buchung {} gehört zu keiner Rechnung", head.buchungsnr)))?;
+    tx.query_one(&format!("SELECT ID FROM elager_rechnung WHERE ID = ?{}", invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| super::not_found(format!("Rechnung {id} nicht gefunden")))?;
+    let h = invoice_head(&mut tx, id).await?;
+    let status = text(&h, "status");
+    let nummer = text(&h, "nummer");
+    let rows = invoice_rows(&mut tx, id).await?;
+    let group = payment_group(&rows, booking_id)
+        .ok_or_else(|| invalid(format!("Buchung {} ist keine Zahlung (Bank oder Kasse an Forderungen) – nur ganze Zahlungen sind stornierbar", head.buchungsnr)))?;
+    if rows.iter().any(|b| b.storno_von_id == Some(booking_id)) {
+        return Err(conflict(format!("Die Zahlung {} ist schon storniert", head.buchungsnr)));
+    }
+    let today = super::today();
+    let am = am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Stornodatum {} liegt in der Zukunft", einvoice::de_date(am))));
+    }
+    if let Some(paid_on) = head.belegdatum {
+        if am < paid_on {
+            return Err(invalid(format!("Stornodatum {} liegt vor dem Zahlungsdatum {}", einvoice::de_date(am), einvoice::de_date(paid_on))));
+        }
+    }
+    let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {nummer}: Forderungskonto nicht bestimmbar"))?;
+    let mut done = Vec::new();
+    for b in &group {
+        let p = Post {
+            belegdatum: am,
+            soll: b.haben_konto.clone(),
+            haben: b.soll_konto.clone(),
+            kontenrahmen: b.kontenrahmen.clone(),
+            betrag: b.betrag,
+            buchungsfall: b.buchungsfall.clone(),
+            belegart: KIND_PAYMENT_CANCEL,
+            belegnr: nummer.clone(),
+            rechnung_id: Some(id),
+            adr_id: b.adr_id,
+            bankkonto_id: b.bankkonto_id,
+            gegen_bankkonto_id: b.gegen_bankkonto_id,
+            storno_von_id: Some(b.id),
+            text: format!("Storno Zahlung {} ({nummer})", b.buchungsnr),
+        };
+        done.push(post(&mut tx, actor, &p).await?);
+    }
+    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
+    tx.commit().await?;
+    tracing::info!("Zahlung {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
 }
 
 /// The own bank account of a payment: the given one (must be the company's
@@ -932,18 +1087,50 @@ pub async fn account_balance(db: &Db, konto: &str, adr_id: Option<i64>, von: Opt
     if konto.is_empty() {
         return Err(invalid("Konto fehlt"));
     }
-    let rows = list(db, &ListFilter { konto: Some(konto.into()), adr_id, von, bis, limit: Some(10000), ..Default::default() }).await?;
-    let soll: Decimal = rows.iter().filter(|b| b.soll_konto == konto).map(|b| b.betrag).sum();
-    let haben: Decimal = rows.iter().filter(|b| b.haben_konto == konto).map(|b| b.betrag).sum();
+    let empty = AccountBalance { konto: konto.to_string(), adr_id, von, bis, soll: Decimal::ZERO, haben: Decimal::ZERO, saldo: Decimal::ZERO, buchungen: 0 };
+    if !available(&*db.schema().await) {
+        return Ok(empty);
+    }
+    // summed in the database; SQLite in whole cents (its DECIMAL is a REAL)
+    let sum = |cond: &str| match db.backend {
+        crate::db::Backend::Sqlite => format!("SUM(CASE WHEN {cond} THEN CAST(ROUND(Betrag * 100) AS INTEGER) ELSE 0 END)"),
+        b => decimal::text(b, &format!("SUM(CASE WHEN {cond} THEN Betrag ELSE 0 END)")),
+    };
+    let mut sql = format!(
+        "SELECT COUNT(*) AS n, {} AS s, {} AS h FROM {TABLE} WHERE (Soll_Konto = ? OR Haben_Konto = ?)",
+        sum("Soll_Konto = ?"),
+        sum("Haben_Konto = ?")
+    );
+    let k = || Value::Text(konto.to_string());
+    let mut params = vec![k(), k(), k(), k()];
+    if let Some(a) = adr_id {
+        sql.push_str(" AND Adr_ID = ?");
+        params.push(Value::Int(a));
+    }
+    if let Some(d) = von {
+        sql.push_str(" AND Belegdatum >= ?");
+        params.push(Value::Date(d));
+    }
+    if let Some(d) = bis {
+        sql.push_str(" AND Belegdatum <= ?");
+        params.push(Value::Date(d));
+    }
+    let Some(r) = db.query_one(&sql, &params).await? else {
+        return Ok(empty);
+    };
+    let read = |key: &str| -> Result<Decimal> {
+        Ok(match db.backend {
+            crate::db::Backend::Sqlite => Decimal::new(r.int(key).unwrap_or(0), 2),
+            _ => dec(&r, key)?.unwrap_or_default(),
+        })
+    };
+    let (soll, haben) = (read("s")?, read("h")?);
     Ok(AccountBalance {
-        konto: konto.to_string(),
-        adr_id,
-        von,
-        bis,
         soll: decimal::fixed(soll, Scale::Money),
         haben: decimal::fixed(haben, Scale::Money),
         saldo: decimal::fixed(soll - haben, Scale::Money),
-        buchungen: rows.len(),
+        buchungen: r.int("n").unwrap_or(0) as usize,
+        ..empty
     })
 }
 

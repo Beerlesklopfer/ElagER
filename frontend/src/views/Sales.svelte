@@ -12,7 +12,7 @@
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import SearchSelect from '../components/SearchSelect.svelte';
-  import { askDelete, leaveGuard } from '../lib/confirm.svelte.js';
+  import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
@@ -303,8 +303,9 @@
     const cash = payForm.konto === 'kasse';
     paying = true;
     try {
+      // the dialog is the confirmation: its button books, the hint says bookings are final
       const r = await api.post(`/sales/invoices/${inv.id}/payment`, {
-        am: payForm.am || null, betrag, konto: payForm.konto,
+        confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
         bankkonto_id: !cash && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
         gegen_bankkonto_id: payForm.gegen_bankkonto_id ? Number(payForm.gegen_bankkonto_id) : null,
         skonto, gebuehr: cash ? null : gebuehr,
@@ -315,6 +316,26 @@
       toast(t('sales.payment_booked', { saldo: euro(inv.saldo ?? 0) }));
       load();
     } catch (err) { fail(err); } finally { paying = false; }
+  }
+  // a payment head (bank or cash to receivables) not yet reversed: reversible as a whole
+  const reversible = (b) => b.belegart === 'Zahlung' && (b.buchungsfall === 'bank' || b.buchungsfall === 'kasse')
+    && !(inv?.buchungen ?? []).some((x) => x.storno_von_id === b.id);
+  let reversing = $state(false);
+  async function cancelPayment(b) {
+    if (reversing) return;
+    const yes = await ask({
+      title: t('sales.cancel_payment'),
+      text: t('sales.cancel_payment_text', { nr: b.buchungsnr, betrag: euro(b.betrag) }),
+      ok: t('sales.cancel_payment'), danger: true,
+    });
+    if (!yes) return;
+    reversing = true;
+    try {
+      inv = await api.post(`/sales/payments/${b.id}/cancel`, { confirm: true });
+      form = toForm(inv);
+      toast(t('sales.payment_cancelled', { saldo: euro(inv.saldo ?? 0) }));
+      load();
+    } catch (err) { fail(err); } finally { reversing = false; }
   }
   const bankLabel = (b) => [b.bezeichnung, b.iban ? `…${String(b.iban).slice(-4)}` : ''].filter(Boolean).join(' ');
 </script>
@@ -551,11 +572,12 @@
             <details class="sendlog">
               <summary>{t('journal.bookings')} ({inv.buchungen.length})</summary>
               <table class="data">
-                <thead><tr><th>{t('journal.number')}</th><th>{t('journal.doc_date')}</th><th>{t('journal.debit')}</th><th>{t('journal.credit')}</th><th class="num">{t('sales.amount')}</th><th>{t('journal.document')}</th></tr></thead>
+                <thead><tr><th>{t('journal.number')}</th><th>{t('journal.doc_date')}</th><th>{t('journal.debit')}</th><th>{t('journal.credit')}</th><th class="num">{t('sales.amount')}</th><th>{t('journal.document')}</th><th></th></tr></thead>
                 <tbody>
                   {#each inv.buchungen as b (b.id)}
                     <tr><td class="mono">{b.buchungsnr}</td><td class="mono">{date(b.belegdatum)}</td><td class="mono">{b.soll_konto}</td><td class="mono">{b.haben_konto}</td>
-                      <td class="num mono">{euro(b.betrag)}</td><td>{t(`journal.kind.${b.belegart}`)} <span class="mono">{b.belegnr ?? ''}</span><div class="small muted">{b.buchungsfall}</div></td></tr>
+                      <td class="num mono">{euro(b.betrag)}</td><td>{t(`journal.kind.${b.belegart}`)} <span class="mono">{b.belegnr ?? ''}</span><div class="small muted">{b.buchungsfall}</div></td>
+                      <td>{#if inv.art === 'Rechnung' && reversible(b)}<button class="btn small danger" disabled={reversing} onclick={() => cancelPayment(b)}>{t('sales.cancel_payment')}</button>{/if}</td></tr>
                   {/each}
                 </tbody>
               </table>

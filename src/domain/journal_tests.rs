@@ -146,6 +146,16 @@ pub(crate) async fn immutable(db: &Db) {
     db.execute_raw(&row("TEST-0006", "2001-03-12", "12.50", "1400", "1200", Some(id))).await.unwrap();
     // … only once
     assert!(db.execute_raw(&row("TEST-0007", "2001-03-13", "12.50", "1400", "1200", Some(id))).await.is_err());
+    if db.backend == Backend::Sqlite {
+        // INSERT OR REPLACE on the unique Storno_Von_ID would delete the
+        // reversal without a DELETE trigger: refused, the reversal stays
+        refused(db, &row("TEST-0007", "2001-03-13", "12.50", "1400", "1200", Some(id)).replacen("INSERT", "INSERT OR REPLACE", 1), "storniert").await;
+        assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Buchungsnr = 'TEST-0006' AND Storno_Von_ID = {id}")).await, 1);
+    }
+    if db.backend == Backend::Postgres {
+        refused(db, "TRUNCATE elager_buchung", "unveränderbar").await;
+        refused(db, "TRUNCATE elager_periode", "unveränderbar").await;
+    }
 
     // a locked period: no booking dated in it, the lock itself is final
     db.execute_raw("INSERT INTO elager_periode (Periode, Festgeschrieben_Am, Festgeschrieben_Von) VALUES ('2001-02', '2001-03-10 00:00:00', 'test')")
@@ -207,6 +217,41 @@ pub(crate) async fn balances_suite(db: &Db, store: &Store, adr: i64) {
     assert_eq!(pays.len(), 3);
     assert!(pays.iter().all(|b| b.soll_konto == "1200" && b.haben_konto == "1400" && b.bankkonto_id.is_some()));
 
+    // a wrong payment is reversed as a whole and the invoice is open again
+    let c = mk(vec![li("Netzteil", "1", "50.00")]).await;
+    issue(db, store, &actor(), c).await.unwrap();
+    // cash discount bounded by what is open, no negative amounts
+    let e = record_payment(db, &actor(), c, &PaymentInput { skonto: Some(d("60")), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("größer als der offene Betrag"), "{e}");
+    let e = record_payment(db, &actor(), c, &PaymentInput { betrag: Some(d("49.50")), skonto: Some(d("1")), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("Guthaben"), "{e}");
+    for bad in [PaymentInput { betrag: Some(d("-5")), ..Default::default() }, PaymentInput { skonto: Some(d("-1")), ..Default::default() }, PaymentInput { gebuehr: Some(d("-0.10")), ..Default::default() }] {
+        assert!(record_payment(db, &actor(), c, &bad).await.is_err(), "{bad:?}");
+    }
+    assert!(invoice_bookings(db, c).await.unwrap().len() == 1, "refused payments book nothing");
+    let r = record_payment(db, &actor(), c, &PaymentInput { betrag: Some(d("49.00")), skonto: Some(d("1")), gebuehr: Some(d("0.20")), ..Default::default() }).await.unwrap();
+    assert_eq!((r.status.as_str(), r.saldo, r.buchungen.len()), ("bezahlt", d("0.00"), 3));
+    let head = invoice_bookings(db, c).await.unwrap().into_iter().find(|b| b.belegart == "Zahlung" && b.buchungsfall == "bank").unwrap();
+    let r = cancel_payment(db, &actor(), head.id, None).await.unwrap();
+    assert_eq!((r.status.as_str(), r.saldo, r.buchungen.len()), ("ausgestellt", d("50.00"), 3));
+    let rows = invoice_bookings(db, c).await.unwrap();
+    let back: Vec<_> = rows.iter().filter(|b| b.belegart == "Zahlungsstorno").collect();
+    assert_eq!(back.len(), 3);
+    for b in &back {
+        let orig = rows.iter().find(|o| Some(o.id) == b.storno_von_id).expect("reversed booking");
+        assert_eq!((b.soll_konto.as_str(), b.haben_konto.as_str(), b.betrag), (orig.haben_konto.as_str(), orig.soll_konto.as_str(), orig.betrag));
+    }
+    let inv = get(db, c).await.unwrap();
+    assert_eq!((inv.status.as_str(), inv.saldo, inv.bezahlt_betrag, inv.bezahlt_am), ("ausgestellt", Some(d("50.00")), None, None));
+    // once only, and only a payment head
+    assert!(cancel_payment(db, &actor(), head.id, None).await.unwrap_err().to_string().contains("schon storniert"));
+    assert!(cancel_payment(db, &actor(), back[0].id, None).await.unwrap_err().to_string().contains("keine Zahlung"));
+    assert!(cancel_payment(db, &actor(), rows[0].id, None).await.unwrap_err().to_string().contains("keine Zahlung"));
+    // the full payment ("Bezahlt") settles it again
+    let r = record_payment(db, &actor(), c, &PaymentInput::full(None, Some("kasse".into()))).await.unwrap();
+    assert_eq!((r.status.as_str(), r.saldo), ("bezahlt", d("0.00")));
+    assert_eq!(get(db, c).await.unwrap().bezahlt_betrag, Some(d("50.00")));
+
     // cancelling the unpaid invoice b: its issue booking reversed, balance 0
     let b = mk(vec![li("Gerät", "2", "99.95")]).await;
     issue(db, store, &actor(), b).await.unwrap();
@@ -266,6 +311,45 @@ async fn cash_discount_and_bank_fees() {
     record_payment(&db, &actor(), b, &PaymentInput { konto: Some("kasse".into()), ..Default::default() }).await.unwrap();
     let c = invoice_bookings(&db, b).await.unwrap().into_iter().find(|x| x.belegart == "Zahlung").unwrap();
     assert_eq!((c.soll_konto.as_str(), c.buchungsfall.as_str(), c.bankkonto_id), ("1000", "kasse", None));
+    // the fee account summed in the database
+    let k = account_balance(&db, "4970", None, None, None).await.unwrap();
+    assert_eq!((k.soll, k.haben, k.saldo, k.buchungen), (d("0.35"), d("0.00"), d("0.35"), 1));
+}
+
+/// Payments use the chart of the invoice's issue bookings, even when the
+/// company changed its chart since; an incomplete mapping of that chart
+/// refuses the payment.
+#[tokio::test]
+async fn payment_uses_the_chart_of_the_invoice() {
+    let (_dir, db, store) = setup(true).await;
+    let a = draft(&db, vec![li("Bausatz", "1", "40.00")]).await;
+    issue(&db, &store, &actor(), a).await.unwrap();
+    assert_eq!(invoice_bookings(&db, a).await.unwrap()[0].kontenrahmen, "SKR03");
+    db.execute_raw("UPDATE elager_firma SET Kontenrahmen = 'SKR04'").await.unwrap();
+    crate::domain::sales_company::set_account(&db, &actor(), "SKR03", "bank", None, None).await.unwrap();
+    let e = record_payment(&db, &actor(), a, &PaymentInput::default()).await.unwrap_err();
+    assert!(e.to_string().contains("Kontenzuordnung unvollständig") && e.to_string().contains("SKR03"), "{e}");
+    crate::domain::sales_company::set_account(&db, &actor(), "SKR03", "bank", Some("1200"), None).await.unwrap();
+    record_payment(&db, &actor(), a, &PaymentInput::default()).await.unwrap();
+    let p = invoice_bookings(&db, a).await.unwrap().into_iter().find(|b| b.belegart == "Zahlung").unwrap();
+    assert_eq!((p.kontenrahmen.as_str(), p.soll_konto.as_str(), p.haben_konto.as_str()), ("SKR03", "1200", "1400"));
+}
+
+/// The account sums come from SQL (no row limit): many bookings add up exactly.
+#[tokio::test]
+async fn account_balance_sums_every_booking() {
+    let (_dir, db, _store) = setup(true).await;
+    db.execute_raw(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500) \
+         INSERT INTO elager_buchung (Buchungsnr, Belegdatum, Erfasst_Am, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Buchungsfall, Belegart, Periode) \
+         SELECT 'T-' || i, '2001-03-10', '2026-01-01 10:00:00', '1200', '1400', 'SKR03', 0.1, 'bank', 'Eigenbeleg', '2001-03' FROM n",
+    )
+    .await
+    .unwrap();
+    let k = account_balance(&db, "1200", None, None, None).await.unwrap();
+    assert_eq!((k.soll, k.haben, k.saldo, k.buchungen), (d("150.00"), d("0.00"), d("150.00"), 1500));
+    let k = account_balance(&db, "1400", None, Some(NaiveDate::from_ymd_opt(2001, 3, 10).unwrap()), None).await.unwrap();
+    assert_eq!((k.haben, k.saldo, k.buchungen), (d("150.00"), d("-150.00"), 1500));
 }
 
 #[tokio::test]
