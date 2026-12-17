@@ -68,12 +68,13 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 ### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
 
-- [ ] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten.
-- [ ] **J2** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
-- [ ] **J3** Bankabgleich (CAMT.053).
-- [ ] **J4** DATEV-Export, Debitoren-Stammdaten.
-- [ ] **J5** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
-- [ ] **IMAP**: gesendete Mails im Ordner „Gesendet“ ablegen, Eingangsrechnungen (PDF, ZUGFeRD, XRechnung) aus einem Postfach als Belege übernehmen (Buchung erst nach Freigabe), Antworten über die Message-ID an Rechnung oder Bestellung zeigen.
+- [ ] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
+- [ ] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, offene Verbindlichkeiten; Antworten per Message-ID zuordnen.
+- [ ] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
+- [ ] **J4** Bankabgleich (CAMT.053).
+- [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
+- [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
+- [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
 
 ---
 

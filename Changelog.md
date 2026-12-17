@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-17 – Konzept Finanzbuchhaltung (`feat/buchungsjournal`)
+
+- `docs/BUCHHALTUNG.md`: Konzept für die Finanzbuchhaltung 0.5 – Buchungsjournal mit doppelter Buchführung (GoBD, unveränderbar, Storno nur per Gegenbuchung), Gewinnermittlung per EÜR, automatische Buchungen bei Rechnung, Zahlung und Storno, offene Posten, **Eingangsbelege** (Ausgaben; Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung erst nach Freigabe), Bankabgleich, DATEV-Export und unverbindliche Prognosen. Phasen J1–J6; `PLAN.md` angepasst.
+
 ### 2026-12-17 – Version 0.5.0 (`chore/version-0.5.0`)
 
 - Version auf 0.5.0 erhöht (`Cargo.toml`, `crates/scanread`, `crates/scanread-wasm`, `frontend/package.json`, Handbuchseiten, `PLAN.md`). 0.4 (Rechnungsstellung, Einkauf und Bestellung, Angebote) bekommt den Pflegezweig `release/0.4` ab 13d20b5; `development` ist jetzt die Finanzbuchhaltung 0.5 (Buchungsjournal, EÜR, Eingangsbelege, IMAP). Die Pakete heißen `elager_0.5.0_*` und `elager-cli_0.5.0_*`. Kein Release, nur der Versionsstand.
