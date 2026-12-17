@@ -120,17 +120,41 @@ Ausstellen mit Hinweis, statt falsch zu buchen.
 | Zahlungseingang | Bank (eigenes Konto) | Forderungen (Debitor) | gezahlter Betrag |
 | Teilzahlung | wie Zahlung | | Teilbetrag; Rechnung bleibt offen |
 | Überzahlung | wie Zahlung | | Saldo der Rechnung wird negativ (Guthaben des Kunden) |
-| Storno der Rechnung | Gegenbuchung aller Buchungen der Rechnung (Soll/Haben getauscht) | | |
+| Storno der Rechnung | Gegenbuchung aller Ausstellungsbuchungen der Rechnung (Soll/Haben getauscht) | | Zahlungen bleiben stehen (siehe unten) |
 | Barzahlung | Kasse | Forderungen (Debitor) | gezahlter Betrag |
 | Zahlung mit **Skonto** | Bank bzw. Kasse | Forderungen (Debitor) | gezahlter Betrag |
 | | Skonto gewährt (Erlösschmälerung) | Forderungen (Debitor) | Skontobetrag; Rechnung damit ausgeglichen |
 | **Bankgebühren** | Nebenkosten des Geldverkehrs | Bank | Gebühr |
-| Storno einer Zahlung | Forderungen (Debitor) | Bank bzw. Kasse | Betrag |
+| Storno einer Zahlung (`Zahlungsstorno`) | Gegenbuchung aller Buchungen dieser einen Zahlung: Forderungen an Bank bzw. Kasse, ebenso ihr Skonto und ihre Bankgebühr | | je Buchung, `Storno_Von_ID` gesetzt |
 | Gutschrift/Rechnungskorrektur | wie Storno, mit eigener Belegnummer | | |
 
 Die Status der Rechnung (`ausgestellt`, `bezahlt`) folgen aus dem Saldo:
 Saldo 0 ⇒ `bezahlt`. „Bezahlt“ in der Oberfläche heißt künftig „Zahlung
 erfassen“ (Betrag, Datum, eigenes Konto, optional Konto des Kunden).
+
+Umsetzung J1 (Festlegungen):
+
+- **Storno einer Rechnung** kehrt nur die Ausstellungsbuchungen um. Zahlungen
+  bleiben stehen: Eine bezahlte, dann stornierte Rechnung zeigt das Geld als
+  **Guthaben des Kunden** (negativer Saldo) unter den offenen Posten, bis es
+  erstattet wird. Die Erstattung (Forderungen an Bank) ist noch nicht
+  umgesetzt (offener Punkt 10).
+- **Storno einer Zahlung** (`Zahlungsstorno`, Oberfläche „Zahlung stornieren“,
+  MCP `cancel_payment` mit `confirm: true`): Gegenbuchung aller Buchungen genau
+  dieser Zahlung (Bank bzw. Kasse an Forderungen, dazu ihr Skonto und ihre
+  Bankgebühr), jede mit `Storno_Von_ID`. Eine Zahlung wird höchstens einmal
+  storniert; steigt der Saldo über 0, ist die Rechnung wieder `ausgestellt`.
+  Damit ist eine falsch erfasste Zahlung korrigierbar.
+- **Skonto** nur für Kleinunternehmer, solange die anteilige
+  Umsatzsteuer-Korrektur (offener Punkt 6) nicht entschieden ist; Skonto darf
+  zusammen mit dem Zahlbetrag den offenen Betrag nicht übersteigen (kein
+  Guthaben aus Skonto). Bankgebühr nur bei Zahlung auf die Bank.
+- Zahlungen, Skonto und Gebühren werden im **Kontenrahmen der
+  Ausstellungsbuchungen** der Rechnung gebucht, auch wenn der Betrieb den
+  Kontenrahmen inzwischen gewechselt hat; fehlt dort ein Konto, wird die
+  Zahlung abgewiesen.
+- „Bezahlt“ (REST `/paid`, MCP `mark_invoice_paid`) bucht nur die volle Zahlung
+  des offenen Betrags; jede Zahlung braucht `confirm: true`.
 
 ## Eingangsbelege (Ausgaben)
 
@@ -264,7 +288,9 @@ kommt mit J2 (gleicher IMAP-Abruf).
 4. ~~Skonto und Bankgebühren~~: eigene Buchungsfälle (Nutzer, 15.12.2026).
 5. ~~Kasse~~: zweites Zahlungskonto (Nutzer, 15.12.2026).
 6. Skonto bei Regelbesteuerung: Umsatzsteuer anteilig korrigieren (Buchungsfall
-   je Steuersatz); beim Kleinunternehmer entfällt das.
+   je Steuersatz); beim Kleinunternehmer entfällt das. Bis dahin lehnt ElageR
+   Skonto bei Regelbesteuerung ab.
 7. PayPal als drittes Zahlungskonto (Einkäufe bei AliExpress/eBay laufen meist darüber).
 8. Kreditorennummer: EleLa-Lieferantennummer oder eigener Nummernkreis.
 9. Aufwandskonten: welche Buchungsfälle werden in SKR03/SKR04 vorbelegt (Wareneingang, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten Geldverkehr).
+10. Erstattung eines Guthabens (stornierte, bezahlte Rechnung oder Überzahlung): Buchung Forderungen an Bank bzw. Kasse; in J1 noch nicht umgesetzt.

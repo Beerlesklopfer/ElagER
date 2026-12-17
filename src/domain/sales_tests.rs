@@ -331,11 +331,12 @@ async fn invoice_lock(db: &Db) {
     ok(db, &format!("DELETE FROM elager_rechnung WHERE ID = {draft}")).await;
     assert_eq!(int(db, &format!("SELECT COUNT(*) FROM elager_rechnungpos WHERE Rechnung_ID = {re}")).await, 1);
 
-    // allowed: payment, ausgestellt → bezahlt → storniert
+    // allowed: payment, ausgestellt → bezahlt (→ ausgestellt: payment reversed, v32) → storniert
     ok(db, &format!("UPDATE elager_rechnung SET Bezahlt_Am = '2031-01-10', Bezahlt_Betrag = 37.49 WHERE ID = {re}")).await;
     ok(db, &format!("UPDATE elager_rechnung SET Status = 'bezahlt' WHERE ID = {re}")).await;
     ok(db, &format!("UPDATE elager_rechnung SET Bezahlt_Betrag = 37.48 WHERE ID = {re}")).await;
-    refused(db, &format!("UPDATE elager_rechnung SET Status = 'ausgestellt' WHERE ID = {re}"), L).await;
+    ok(db, &format!("UPDATE elager_rechnung SET Status = 'ausgestellt' WHERE ID = {re}")).await;
+    ok(db, &format!("UPDATE elager_rechnung SET Status = 'bezahlt' WHERE ID = {re}")).await;
     ok(db, &format!("UPDATE elager_rechnung SET Status = 'storniert' WHERE ID = {re}")).await;
     refused(db, &format!("UPDATE elager_rechnung SET Bezahlt_Am = '2031-01-11' WHERE ID = {re}"), L).await;
     refused(db, &format!("UPDATE elager_rechnung SET Status = 'bezahlt' WHERE ID = {re}"), L).await;

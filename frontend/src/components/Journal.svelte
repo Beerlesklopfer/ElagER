@@ -1,0 +1,139 @@
+<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  // Sales → bookkeeping (#/sales/journal): the booking journal (read only, filterable
+  // by period, account and document) and the open items. Bookings are written by
+  // issuing, paying and cancelling invoices; "Nachbuchen" books what invoices issued
+  // before the journal lack (asks first, the server needs confirm: true).
+  import { api, qs } from '../lib/api.js';
+  import { t } from '../lib/i18n.svelte.js';
+  import { ask } from '../lib/confirm.svelte.js';
+  import { euro, date, dateTime } from '../lib/format.js';
+  import { fail, toast } from '../lib/toast.svelte.js';
+
+  // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
+  let { tabs } = $props();
+  let mode = $state('journal'); // 'journal' | 'open'
+  let periode = $state('');
+  let konto = $state('');
+  let beleg = $state('');
+  let rows = $state([]);
+  let items = $state([]);
+  let loaded = $state(false);
+  let timer;
+
+  async function load() {
+    try {
+      if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
+      else items = await api.get('/sales/journal/open-items');
+      loaded = true;
+    } catch (e) { fail(e); }
+  }
+  $effect(() => { mode; periode; load(); });
+  function onText() { clearTimeout(timer); timer = setTimeout(load, 250); }
+
+  const sum = $derived(rows.reduce((s, r) => s + Number(r.betrag), 0));
+  const openSum = $derived(items.reduce((s, r) => s + Number(r.saldo), 0));
+
+  let backfilling = $state(false);
+  async function backfill() {
+    const yes = await ask({ title: t('journal.backfill'), text: t('journal.backfill_text'), ok: t('journal.backfill_ok') });
+    if (!yes) return;
+    backfilling = true;
+    try {
+      const r = await api.post('/sales/journal/backfill', { confirm: true });
+      toast(r.buchungen.length ? t('journal.backfill_done', { n: r.buchungen.length }) : t('journal.backfill_none'));
+      for (const f of r.fehler ?? []) toast(f, 'warn', 12000);
+      load();
+    } catch (e) { fail(e); } finally { backfilling = false; }
+  }
+</script>
+
+<div class="page">
+  <header class="head">
+    {@render tabs?.()}
+    <div class="seg" role="tablist">
+      <button role="tab" aria-selected={mode === 'journal'} class:on={mode === 'journal'} onclick={() => (mode = 'journal')}>{t('journal.journal')}</button>
+      <button role="tab" aria-selected={mode === 'open'} class:on={mode === 'open'} onclick={() => (mode = 'open')}>{t('journal.open_items')}</button>
+    </div>
+    {#if mode === 'journal'}
+      <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
+      <input type="search" class="narrow" bind:value={konto} oninput={onText} placeholder={t('journal.account')} aria-label={t('journal.account')} inputmode="numeric" />
+      <input type="search" class="grow" bind:value={beleg} oninput={onText} placeholder={t('journal.document')} aria-label={t('journal.document')} />
+    {:else}
+      <span class="grow"></span>
+    {/if}
+    <button class="btn" onclick={backfill} disabled={backfilling} title={t('journal.backfill_hint')}>{t('journal.backfill')}</button>
+  </header>
+  <p class="small muted">{t('journal.intro')}</p>
+
+  <section class="panel">
+    {#if mode === 'journal'}
+      {#if rows.length}
+        <table class="data">
+          <thead><tr>
+            <th>{t('journal.number')}</th><th>{t('journal.doc_date')}</th><th>{t('journal.debit')}</th><th>{t('journal.credit')}</th>
+            <th class="num">{t('sales.amount')}</th><th>{t('journal.case')}</th><th>{t('journal.document')}</th><th>{t('journal.text')}</th><th>{t('journal.captured')}</th>
+          </tr></thead>
+          <tbody>
+            {#each rows as r (r.id)}
+              <tr class:rev={r.storno_von_id}>
+                <td class="mono">{r.buchungsnr}</td>
+                <td class="mono">{date(r.belegdatum)}</td>
+                <td class="mono">{r.soll_konto}</td>
+                <td class="mono">{r.haben_konto}</td>
+                <td class="num mono">{euro(r.betrag)}</td>
+                <td>{r.buchungsfall}</td>
+                <td>{t(`journal.kind.${r.belegart}`)}{#if r.belegnr} {#if r.rechnung_id}<a class="mono" href={`#/sales/${r.rechnung_id}`}>{r.belegnr}</a>{:else}<span class="mono">{r.belegnr}</span>{/if}{/if}</td>
+                <td>{r.text ?? ''}</td>
+                <td class="small muted">{dateTime(r.erfasst_am)}<br />{r.erfasst_von ?? ''}</td>
+              </tr>
+            {/each}
+          </tbody>
+          <tfoot><tr><td colspan="4">{t('journal.count', { n: rows.length })}</td><td class="num mono">{euro(sum)}</td><td colspan="4"></td></tr></tfoot>
+        </table>
+      {:else if loaded}
+        <p class="empty">{t('journal.empty')}</p>
+      {/if}
+    {:else if items.length}
+      <table class="data">
+        <thead><tr>
+          <th>{t('sales.number')}</th><th>{t('common.date')}</th><th>{t('sales.customer')}</th><th>{t('sales.due')}</th>
+          <th class="num">{t('sales.amount')}</th><th class="num">{t('journal.paid')}</th><th class="num">{t('journal.balance')}</th>
+        </tr></thead>
+        <tbody>
+          {#each items as o (o.rechnung_id)}
+            <tr>
+              <td class="mono"><a href={`#/sales/${o.rechnung_id}`}>{o.nummer}</a>{#if o.status === 'storniert'} <span class="small muted">{t('sales.status.storniert')}</span>{/if}</td>
+              <td class="mono">{date(o.datum)}</td>
+              <td>{o.kunde_name}</td>
+              <td class="mono">{date(o.faellig)}{#if o.tage_ueberfaellig}<div class="small bad">{t('journal.overdue_days', { n: o.tage_ueberfaellig })}</div>{/if}</td>
+              <td class="num mono">{euro(o.betrag)}</td>
+              <td class="num mono">{euro(o.bezahlt)}</td>
+              <td class="num mono"><strong>{euro(o.saldo)}</strong>{#if Number(o.saldo) < 0}<div class="small muted">{t('journal.credit_note')}</div>{/if}</td>
+            </tr>
+          {/each}
+        </tbody>
+        <tfoot><tr><td colspan="6">{t('journal.open_sum')}</td><td class="num mono"><strong>{euro(openSum)}</strong></td></tr></tfoot>
+      </table>
+    {:else if loaded}
+      <p class="empty">{t('journal.no_open_items')}</p>
+    {/if}
+  </section>
+</div>
+
+<style>
+  .page { padding: var(--s5); display: grid; gap: var(--s4); max-width: 1600px; align-content: start; }
+  .head { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r-s); overflow: hidden; }
+  .seg button { border: 0; background: var(--silk); padding: 6px var(--s3); cursor: pointer; }
+  .seg button.on { background: var(--ink); color: #fff; font-weight: 700; }
+  .inline { display: inline-flex; gap: var(--s2); align-items: center; }
+  .narrow { width: 8em; }
+  .panel { padding: var(--s3) var(--s4) var(--s4); overflow: auto; }
+  td { vertical-align: top; }
+  tr.rev td { color: var(--ink-2); font-style: italic; }
+  tfoot td { font-weight: 600; border-top: 1px solid var(--line-2); }
+  .bad { color: var(--danger, #b00020); }
+  p.small { margin: 0; }
+</style>

@@ -29,6 +29,8 @@ pub enum DocKind {
     PurchaseOrder,
     /// offer to a customer (`domain::offer`)
     Offer,
+    /// booking of the journal (`domain::journal`)
+    Booking,
 }
 
 impl DocKind {
@@ -40,6 +42,7 @@ impl DocKind {
             DocKind::DeliveryNote => "Lieferschein",
             DocKind::PurchaseOrder => "Bestellung",
             DocKind::Offer => "Angebot",
+            DocKind::Booking => "Buchung",
         }
     }
 
@@ -51,6 +54,16 @@ impl DocKind {
             DocKind::DeliveryNote => "LS",
             DocKind::PurchaseOrder => "BE",
             DocKind::Offer => "AN",
+            DocKind::Booking => "BU",
+        }
+    }
+
+    /// Digits of the running number: bookings are many (`BU2026-000001`),
+    /// documents have four (`RE2026-0001`).
+    pub fn digits(self) -> usize {
+        match self {
+            DocKind::Booking => 6,
+            _ => 4,
         }
     }
 }
@@ -58,7 +71,12 @@ impl DocKind {
 /// Document number: prefix, year, dash, running number with at least four
 /// digits (`RE2026-0001`).
 pub fn format_number(prefix: &str, year: i32, nr: i64) -> String {
-    format!("{prefix}{year}-{nr:04}")
+    format_number_width(prefix, year, nr, DocKind::Invoice.digits())
+}
+
+/// Like [`format_number`] with `width` digits at least (`BU2026-000001`).
+pub fn format_number_width(prefix: &str, year: i32, nr: i64, width: usize) -> String {
+    format!("{prefix}{year}-{nr:0width$}")
 }
 
 /// Allocates the next number of `kind` in `year` inside the caller's
@@ -105,7 +123,7 @@ pub async fn next_number(tx: &mut Tx, kind: DocKind, year: i32) -> Result<String
     let nr = row.int("letzte_nr").unwrap_or(0) + 1;
     let prefix = row.text("praefix").unwrap_or_default();
     tx.execute("UPDATE elager_nummernkreis SET Letzte_Nr = ? WHERE ID = ?", &[Value::Int(nr), Value::Int(id)]).await?;
-    Ok(format_number(prefix.trim(), year, nr))
+    Ok(format_number_width(prefix.trim(), year, nr, kind.digits()))
 }
 
 /// VAT level (`elager_ust_satz.Stufe`) of the standard rate.

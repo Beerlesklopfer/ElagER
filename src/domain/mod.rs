@@ -33,6 +33,7 @@ pub mod sales_company;
 pub mod einvoice;
 pub mod invoice;
 pub mod invoice_mail;
+pub mod journal;
 pub mod mail_accounts;
 pub mod invoicepdf;
 pub mod offer;

@@ -565,6 +565,12 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}", get(invoice_get).put(invoice_update).delete(invoice_delete))
         .route("/sales/invoices/{id}/issue", post(invoice_issue))
         .route("/sales/invoices/{id}/paid", post(invoice_paid))
+        .route("/sales/invoices/{id}/payment", post(invoice_payment))
+        .route("/sales/payments/{booking_id}/cancel", post(payment_cancel))
+        .route("/sales/journal", get(journal_list))
+        .route("/sales/journal/open-items", get(journal_open_items))
+        .route("/sales/journal/balance", get(journal_balance))
+        .route("/sales/journal/backfill", post(journal_backfill))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1353,9 +1359,90 @@ async fn invoice_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<
     Ok(Json(domain::invoice::cancel(&st.db, &store, &a, id).await?))
 }
 
-async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<domain::invoice::Payment>) -> R<domain::invoice::Invoice> {
-    domain::invoice::mark_paid(&st.db, &a, id, &p).await?;
+/// "Bezahlt": the full open balance, nothing else (amount, cash discount and
+/// fees go through `/payment`).
+#[derive(Deserialize)]
+struct FullPayment {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    konto: Option<String>,
+    betrag: Option<serde_json::Value>,
+    skonto: Option<serde_json::Value>,
+    gebuehr: Option<serde_json::Value>,
+}
+
+async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<FullPayment>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    if p.betrag.is_some() || p.skonto.is_some() || p.gebuehr.is_some() {
+        return Err(domain::invalid(domain::journal::FULL_ONLY).into());
+    }
+    domain::journal::record_payment(&st.db, &a, id, &domain::journal::PaymentInput::full(p.am, p.konto)).await?;
     Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+/// "Zahlung erfassen": amount, own account, cash discount, fees; bookings are final.
+#[derive(Deserialize)]
+struct PaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    payment: domain::journal::PaymentInput,
+}
+
+async fn invoice_payment(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<PaymentBody>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    domain::invoice::mark_paid(&st.db, &a, id, &p.payment).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct PaymentCancel {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+}
+
+/// Reverses one payment (all its bookings); answers with the invoice.
+async fn payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
+    let r = domain::journal::cancel_payment(&st.db, &a, booking_id, c.am).await?;
+    Ok(Json(domain::invoice::get(&st.db, r.rechnung_id).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Journal (docs/BUCHHALTUNG.md, phase J1)
+// ---------------------------------------------------------------------------
+
+async fn journal_list(State(st): State<Shared>, Query(f): Query<domain::journal::ListFilter>) -> R<Vec<domain::journal::Booking>> {
+    Ok(Json(domain::journal::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct OpenItemsQuery {
+    adr_id: Option<i64>,
+}
+
+async fn journal_open_items(State(st): State<Shared>, Query(q): Query<OpenItemsQuery>) -> R<Vec<domain::journal::OpenItem>> {
+    Ok(Json(domain::journal::open_items(&st.db, q.adr_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BalanceQuery {
+    konto: String,
+    adr_id: Option<i64>,
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+}
+
+async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>) -> R<domain::journal::AccountBalance> {
+    Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
+}
+
+/// Books what invoices issued before the journal lack; idempotent. Explicit only.
+async fn journal_backfill(State(st): State<Shared>, User(a): User, Json(c): Json<Confirm>) -> R<domain::journal::BackfillReport> {
+    confirmed(&c, "Nachbuchen")?;
+    Ok(Json(domain::journal::backfill(&st.db, &a).await?))
 }
 
 /// A draft rendered as PDF without number and without storing it.

@@ -68,7 +68,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 ### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
 
-- [ ] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
+- [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
 - [ ] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, offene Verbindlichkeiten; Antworten per Message-ID zuordnen.
 - [ ] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
 - [ ] **J4** Bankabgleich (CAMT.053).

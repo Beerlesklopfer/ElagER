@@ -537,12 +537,10 @@ async fn payment_checks() {
     let id = draft(&db, 1, vec![li("A", "1", "10")]).await;
     issue(&db, &store, &actor(), id).await.unwrap();
     let today = crate::domain::today();
-    let pay = |am: Option<NaiveDate>, betrag: Option<&str>| Payment { am, betrag: betrag.map(d) };
+    let pay = |am: Option<NaiveDate>, betrag: Option<&str>| Payment { am, betrag: betrag.map(d), ..Default::default() };
     for (p, want) in [
         (pay(None, Some("0")), "größer als 0"),
         (pay(None, Some("-10")), "größer als 0"),
-        (pay(None, Some("9.99")), "Teil- und Überzahlungen"),
-        (pay(None, Some("10.01")), "Teil- und Überzahlungen"),
         (pay(Some(today + chrono::Days::new(1)), None), "Zukunft"),
         (pay(Some(today - chrono::Days::new(1)), None), "vor dem Rechnungsdatum"),
     ] {
@@ -550,8 +548,12 @@ async fn payment_checks() {
         assert!(e.to_string().contains(want), "{want}: {e}");
     }
     assert_eq!(get(&db, id).await.unwrap().status, ISSUED);
-    mark_paid(&db, &actor(), id, &pay(Some(today), Some("10.00"))).await.unwrap();
-    assert_eq!(get(&db, id).await.unwrap().bezahlt_betrag, Some(d("10.00")));
+    // partial payments (J1): the invoice stays open until the balance is 0
+    let r = mark_paid(&db, &actor(), id, &pay(Some(today), Some("9.99"))).await.unwrap();
+    assert_eq!((r.status.as_str(), r.saldo), (ISSUED, d("0.01")));
+    mark_paid(&db, &actor(), id, &pay(Some(today), None)).await.unwrap();
+    let inv = get(&db, id).await.unwrap();
+    assert_eq!((inv.status.as_str(), inv.bezahlt_betrag, inv.saldo), (PAID, Some(d("10.00")), Some(d("0.00"))));
 }
 
 #[tokio::test]
@@ -579,9 +581,9 @@ async fn previous_year_over_the_limit_blocks() {
 /// A database with the ElageR base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
-    use crate::db::{ddl, ddl_offers, ddl_sales, ConnectOptions};
+    use crate::db::{ddl, ddl_journal, ddl_offers, ddl_sales, ConnectOptions};
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
-    for t in ddl_offers::OFFER_TABLES.iter().rev().chain(ddl_sales::SALES_TABLES.iter().rev()) {
+    for t in ddl_journal::JOURNAL_TABLES.iter().rev().chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
         let s = match db.backend {
             Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
             _ => format!("DROP TABLE IF EXISTS {t}"),
@@ -616,6 +618,8 @@ async fn fresh_server_db(url: String) -> Db {
     ddl::run(&db, &ddl_sales::adr_bank_statements(db.backend)).await.unwrap();
     // the offer tables (v31)
     assert!(db.locked_unless(&[], probe, &ddl_offers::statements(db.backend)).await.unwrap());
+    // the journal (v32)
+    assert!(db.locked_unless(&[], probe, &ddl_journal::statements(db.backend)).await.unwrap());
     db.reload_schema().await.unwrap();
     db
 }
@@ -699,6 +703,9 @@ async fn server_suite(db: &Db) {
 
     // offers on kosten/kostenpos (v31): drafts, locks, versions, invoice, sending
     crate::domain::offer::tests::server_suite(db, &store).await;
+
+    // the journal (v32): immutable, balances, backfill
+    crate::domain::journal::tests::server_suite(db, &store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

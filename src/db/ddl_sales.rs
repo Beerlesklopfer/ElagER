@@ -82,7 +82,8 @@
 //!
 //! Lock triggers (hold against direct SQL, not only through ElageR):
 //! * `elager_rechnung`: once `Status` ≠ `Entwurf` no DELETE; an UPDATE may only
-//!   change `Status` (ausgestellt → bezahlt | storniert, bezahlt → storniert) and,
+//!   change `Status` (ausgestellt → bezahlt | storniert, bezahlt → storniert,
+//!   bezahlt → ausgestellt when a payment is reversed, since v32) and,
 //!   while ausgestellt or bezahlt, the payment (`Bezahlt_Am`, `Bezahlt_Betrag`);
 //!   the stamp columns follow automatically.
 //! * `elager_lieferschein`: once `Status` ≠ `Entwurf` no DELETE; an UPDATE may
@@ -682,7 +683,7 @@ fn rechnung_rules(b: Backend) -> Vec<Rule> {
         "OLD.Status <> 'Entwurf' AND ({changed} \
          OR NOT (NEW.Status = OLD.Status \
                  OR (OLD.Status = 'ausgestellt' AND NEW.Status IN ('bezahlt', 'storniert')) \
-                 OR (OLD.Status = 'bezahlt' AND NEW.Status = 'storniert')) \
+                 OR (OLD.Status = 'bezahlt' AND NEW.Status IN ('storniert', 'ausgestellt'))) \
          OR (OLD.Status NOT IN ('ausgestellt', 'bezahlt') AND {pay_changed}))"
     );
     let mut v = vec![Rule::new("UPDATE", upd, MSG_RE), Rule::new("DELETE", "OLD.Status <> 'Entwurf'", MSG_RE)];

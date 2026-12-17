@@ -82,6 +82,9 @@
 //!   Stückliste der Hauptlinie bleibt EleLas `projektpos`
 //! * `elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe` –
 //!   (ab v31) Angebote zu EleLas `kosten`/`kostenpos` (`db::ddl_offers`)
+//! * `elager_buchung`, `elager_periode` – (ab v32) Buchungsjournal (doppelte
+//!   Buchführung, unveränderbar per Trigger) und festgeschriebene Perioden
+//!   (`db::ddl_journal`, `domain::journal`)
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -100,7 +103,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`). Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -111,7 +114,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 31;
+pub const DDL_VERSION: i64 = 32;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -194,10 +197,11 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     // the sales tables lose their stamp/audit triggers, but keep their lock triggers
     v.extend(super::ddl_sales::uninstall_statements(backend));
     v.extend(super::ddl_offers::uninstall_statements(backend));
+    v.extend(super::ddl_journal::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste,
     // elager_projektlinie, elager_projektversion_linie (v28), elager_mailkonto (v29), elager_linienpos (v30),
-    // the offer tables (v31) and
+    // the offer tables (v31), the journal (v32, bookings are kept for the retention periods) and
     // the sales tables (elager_firma … elager_lieferscheinpos, v23; elager_konto_zuordnung, v24; elager_adr_email, elager_rechnung_versand, v25; elager_bestellung … v27) hold user data and stay,
     // also with purge.
     if purge {
@@ -257,7 +261,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`;
 /// v28 → v29: mail accounts `elager_mailkonto` (feat/einstellungen-mail); v29 → v30: the BOM of a
 /// variant `elager_linienpos`; v30 → v31: offers `elager_angebot`, `elager_angebotpos`,
-/// `elager_angebot_versand`, `elager_angebot_vorgabe`). Does nothing in read-only mode or without
+/// `elager_angebot_versand`, `elager_angebot_vorgabe`; v31 → v32: the journal `elager_buchung`,
+/// `elager_periode`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -313,6 +318,8 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(line_bom_statements(backend));
     // v31: offers on EleLa's kosten/kostenpos (one block, see ddl_offers)
     v.extend(super::ddl_offers::statements(backend));
+    // v32: the booking journal (one block, see ddl_journal)
+    v.extend(super::ddl_journal::statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());
