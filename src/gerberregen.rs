@@ -19,17 +19,26 @@
 //!   line (one file or PTH/NPTH apart, mm or inch, a Gerber drill map), else
 //!   Excellon, mm, PTH and NPTH apart; their origin follows the Gerber plot
 //!   (auxiliary origin when the plot settings use it), so they line up.
-//! - **Where the files go:** the folder holding the line's Gerber files (most
-//!   files, on a tie the shallower one), else the plot settings' output folder
-//!   (relative, inside the project), else `gerber/`. The Gerber/drill files
-//!   there that kicad-cli did not write again are removed (stale).
+//! - **Where the files go:** the folder holding the line's Gerber files; when
+//!   several folders hold some, the plot settings' output folder among them
+//!   (else refused, naming the folders). Without Gerber files: the plot
+//!   settings' output folder (relative, inside the project), else `gerber/`.
+//!   Every file kicad-cli wrote goes there; the Gerber/drill files there that
+//!   kicad-cli did not write again are removed (stale).
 //! - **Commit:** one commit `Gerber neu erzeugt aus <commit7>` on the line's
 //!   branch, author the ElageR user; byte-identical output makes none. A
 //!   variant's branch moves by compare-and-swap of the ref; the main line
 //!   fast-forwards the project folder (`merge --ff-only`, nothing in the way
 //!   is overwritten), as an accepted push does ([`crate::projectgit`]).
-//! - **Refused (409):** no git repository, the line locked (KiCad open, an
-//!   elager-cli checkout, KiCad lock files in the folder), the line frozen,
+//! - **Main line's branch:** `main`, else `master`, else the checked-out
+//!   branch unless a variant's ([`crate::domain::gerberzip::main_branch`]);
+//!   it must be the branch checked out in the folder. A variant's branch must
+//!   not be checked out there (its working tree would fall behind).
+//! - **Refused (409):** database read-only, no git repository, the line
+//!   locked (KiCad open, an elager-cli checkout, KiCad lock files in the
+//!   folder or a folder that cannot be scanned for them), the line frozen (the
+//!   main line: any project using the folder), uncommitted changes to the
+//!   top-level KiCad files for the main line, the wrong branch checked out,
 //!   the line changed while kicad-cli ran. No board: 404.
 //! - **At once:** one export at a time on the server (a second one waits up
 //!   to 20 s); requests for the same line queue, and one that came in before
@@ -51,6 +60,11 @@ use std::time::Duration;
 
 /// Folder for the files when the line has none and the board names none.
 pub const DEFAULT_DIR: &str = "gerber";
+/// Folder below ElageR's cache for the temporary folders of the exports.
+const WORK_DIR: &str = "gerber-regen";
+/// Temporary folders older than this are leftovers (an export takes at most
+/// two kicad-cli calls of [`CLI_TIMEOUT`]).
+const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 /// Longest one kicad-cli call may take.
 const CLI_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long a request waits for the export of another line.
@@ -92,8 +106,35 @@ impl Exporter {
     /// kicad-cli as found on this machine ([`crate::kicadprog::candidates`],
     /// `ELAGER_KICAD_CLI` first), temporary files in ElageR's cache.
     pub fn local() -> Exporter {
-        Exporter { progs: crate::kicadprog::candidates(crate::kicadprog::Tool::Cli), work: crate::kicadprog::cache_dir().join("gerber-regen") }
+        Exporter { progs: crate::kicadprog::candidates(crate::kicadprog::Tool::Cli), work: crate::kicadprog::cache_dir().join(WORK_DIR) }
     }
+}
+
+/// Removes temporary folders that an ElageR ended during an export left in
+/// `<cache>/gerber-regen` (only there, only ones older than an hour).
+pub fn remove_leftovers() {
+    let n = remove_old_in(&crate::kicadprog::cache_dir().join(WORK_DIR), LEFTOVER_AGE);
+    if n > 0 {
+        tracing::info!("{n} liegengebliebene(n) temporäre(n) Gerber-Ordner entfernt");
+    }
+}
+
+/// Removes the entries of `base` not changed for `age`; returns how many.
+fn remove_old_in(base: &Path, age: Duration) -> usize {
+    let Ok(rd) = std::fs::read_dir(base) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+        if m.modified().ok().and_then(|t| t.elapsed().ok()).is_none_or(|d| d < age) {
+            continue;
+        }
+        // never follows a symlink: a link is removed itself
+        let ok = if m.is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+        if ok.is_ok() {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Regenerates the Gerber files of line `line` (None/`main`: main line) of
@@ -102,6 +143,9 @@ pub async fn regenerate(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &
     // the moment the request came in: before the first await, so a request is
     // registered before any export it may share can start (variant names
     // count without regard to case)
+    if db.readonly {
+        return Err(conflict("Datenbank ist schreibgeschützt geöffnet – Gerber neu erzeugen geht nicht"));
+    }
     let line_key = if variants::is_main(line) { variants::MAIN.to_string() } else { line.unwrap_or_default().trim().to_lowercase() };
     let key = format!("{}\n{line_key}", dir.display());
     let ticket = line_entry(&key, |e| e.starts);
@@ -121,11 +165,11 @@ pub async fn regenerate(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &
     let name = l.as_ref().map(|l| l.name.clone()).unwrap_or_else(|| variants::MAIN.into());
     let branch = match &l {
         Some(l) => l.branch.clone(),
-        None => crate::gitrepo::checked_out_branch(dir)
+        None => crate::domain::gerberzip::main_branch(dir)
             .await?
-            .ok_or_else(|| conflict("Im Projektordner ist kein Zweig ausgecheckt (losgelöster HEAD) – Gerber neu erzeugen geht nur auf einem Zweig"))?,
+            .ok_or_else(|| conflict("Die Hauptlinie hat keinen Zweig (weder main noch master) – Gerber neu erzeugen geht nur auf einem Zweig"))?,
     };
-    check_line(db, fa, id, dir, &p, l.as_ref()).await?;
+    check_line(db, fa, id, dir, &p, l.as_ref(), &branch).await?;
 
     // requests for the same line queue; one that came in before an export
     // of the line started takes its result while the line is unchanged
@@ -178,30 +222,63 @@ fn line_entry<R>(key: &str, f: impl FnOnce(&mut LineState) -> R) -> R {
 }
 
 /// Refuses a line that is locked (KiCad, an elager-cli checkout, KiCad lock
-/// files in the folder for the main line) or frozen.
-async fn check_line(db: &Db, fa: &FileAccess, id: i64, dir: &Path, p: &Row, l: Option<&variants::Line>) -> Result<()> {
+/// files in the folder for the main line), frozen, or whose branch is not (the
+/// main line) or is (a variant) the one checked out in the folder; the main
+/// line also with uncommitted changes to the top-level KiCad files.
+async fn check_line(db: &Db, fa: &FileAccess, id: i64, dir: &Path, p: &Row, l: Option<&variants::Line>, branch: &str) -> Result<()> {
     if let Some(lock) = folderlocks::of_line(db, fa, id, l.map(|l| l.name.as_str())).await? {
         return Err(conflict(format!("{} – Gerber erst neu erzeugen, wenn KiCad geschlossen ist", lock.message())));
     }
+    let checked_out = crate::gitrepo::checked_out_branch(dir).await?;
     match l {
         None => {
-            let (fa2, d) = (fa.clone(), dir.to_path_buf());
-            let files = tokio::task::spawn_blocking(move || folderlocks::lock_files(&fa2, &d)).await?.unwrap_or_default();
-            if let Some(f) = files.first() {
-                let n = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                return Err(conflict(format!("KiCad hat das Projekt geöffnet (Sperrdatei {n}) – Gerber erst neu erzeugen, wenn KiCad geschlossen ist")));
+            if checked_out.as_deref() != Some(branch) {
+                let x = checked_out.unwrap_or_else(|| "kein Zweig (losgelöster HEAD)".into());
+                return Err(conflict(format!("Im Projektordner ist {x} ausgecheckt, nicht {branch} – Gerber der Hauptlinie erst neu erzeugen, wenn dort {branch} ausgecheckt ist")));
+            }
+            // the project folder as a whole (it may sit below the lockable folder)
+            if let Some(k) = folderlocks::key(fa, dir) {
+                let fa2 = fa.clone();
+                let files = tokio::task::spawn_blocking(move || folderlocks::lock_files(&fa2, &k))
+                    .await?
+                    .ok_or_else(|| conflict("KiCad-Sperrdateien nicht prüfbar (Projektordner nicht vollständig lesbar oder zu groß) – Gerber neu erzeugen abgelehnt"))?;
+                if let Some(f) = files.first() {
+                    let n = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    return Err(conflict(format!("KiCad hat das Projekt geöffnet (Sperrdatei {n}) – Gerber erst neu erzeugen, wenn KiCad geschlossen ist")));
+                }
+            }
+            if board_dirty(dir).await? {
+                return Err(conflict("Nicht eingecheckte Änderungen an der Platine im Projektordner – erst einchecken, dann Gerber neu erzeugen"));
             }
             if let Some(f) = crate::domain::revisions::frozen(db, p).await? {
                 return Err(conflict(format!("Projekt #{id} ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann Gerber neu erzeugen", f.label)));
             }
+            // every project using the folder, as a push into it (projectgit::may_push)
+            for row in crate::projectgit::rows_of_folder_in(db, fa, dir).await? {
+                if let Some(f) = crate::domain::revisions::frozen(db, &row).await? {
+                    let pid = row.int("id").unwrap_or(id);
+                    return Err(conflict(format!("Projekt #{pid} (Ordner dieses Projekts) ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann Gerber neu erzeugen", f.label)));
+                }
+            }
         }
         Some(l) => {
+            if checked_out.as_deref() == Some(branch) {
+                return Err(conflict(format!("Im Projektordner ist der Zweig {branch} ausgecheckt – Gerber der Variante erst neu erzeugen, wenn dort wieder die Hauptlinie ausgecheckt ist")));
+            }
             if let Some(f) = crate::domain::revisions::frozen_line(db, l).await? {
                 return Err(conflict(format!("Variante {} ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann Gerber neu erzeugen", l.name, f.label)));
             }
         }
     }
     Ok(())
+}
+
+/// Uncommitted changes (or untracked files) among the top-level KiCad files
+/// (`*.kicad_*`) of the folder's working tree; lock and backup files do not count.
+async fn board_dirty(dir: &Path) -> Result<bool> {
+    let args = ["--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--", ":(glob)*.kicad_*"];
+    let o = git_must(dir, &args, None, &git_env(None)).await?;
+    Ok(o.stdout.split(|b| *b == 0).filter(|e| e.len() > 3).any(|e| !crate::gitpaths::withheld_import(&String::from_utf8_lossy(&e[3..]))))
 }
 
 /// A temporary folder, removed when dropped.
@@ -346,15 +423,26 @@ fn parent_of(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
-/// The folder of the line's Gerber set: the one with the most Gerber/drill
-/// files, on a tie the shallower one; with those files.
-fn existing_set(files: &[String]) -> Option<(String, Vec<String>)> {
+/// The folder of the line's Gerber set, with its Gerber/drill files: the only
+/// folder holding such files, else `preferred` (the plot settings' output
+/// folder) when it holds some; several folders and none of them preferred:
+/// refused (409) naming them.
+fn existing_set(files: &[String], preferred: Option<&str>) -> Result<Option<(String, Vec<String>)>> {
     let mut by_dir: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
     for f in files {
         by_dir.entry(parent_of(f)).or_default().push(f.clone());
     }
-    let depth = |d: &str| if d.is_empty() { 0 } else { d.split('/').count() };
-    by_dir.into_iter().max_by(|a, b| a.1.len().cmp(&b.1.len()).then(depth(b.0).cmp(&depth(a.0)))).map(|(d, f)| (d.to_string(), f))
+    if by_dir.len() <= 1 {
+        return Ok(by_dir.into_iter().next().map(|(d, f)| (d.to_string(), f)));
+    }
+    if let Some(f) = preferred.and_then(|p| by_dir.remove(p)) {
+        return Ok(Some((preferred.unwrap_or_default().to_string(), f)));
+    }
+    let names: Vec<String> = by_dir.keys().map(|d| if d.is_empty() { "./".to_string() } else { format!("{d}/") }).collect();
+    Err(conflict(format!(
+        "Gerber-Dateien liegen in mehreren Ordnern ({}) und keiner ist der Ausgabeordner der Plot-Einstellungen – erst die überzähligen entfernen oder in KiCad den Ausgabeordner wählen",
+        names.join(", ")
+    )))
 }
 
 /// Drill settings taken from the drill files found in the line.
@@ -440,10 +528,11 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
     let params = plot_params(&String::from_utf8_lossy(&tokio::fs::read(&pcb).await?));
 
     let existing: Vec<String> = crate::domain::gerberzip::git_files(dir, head).await?.into_iter().map(|f| f.0).collect();
-    let set = existing_set(&existing);
+    let preferred = clean_output_dir(&params.output_dir);
+    let set = existing_set(&existing, preferred.as_deref())?;
     let out_rel = match &set {
         Some((d, _)) => d.clone(),
-        None => clean_output_dir(&params.output_dir).unwrap_or_else(|| DEFAULT_DIR.into()),
+        None => preferred.unwrap_or_else(|| DEFAULT_DIR.into()),
     };
     let old: Vec<String> = set.map(|s| s.1).unwrap_or_default();
     let first_drill = match old.iter().find(|f| f.to_ascii_lowercase().ends_with(".drl")) {
@@ -481,19 +570,21 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
     d.push(pcb.clone().into_os_string());
     run_cli(&ex.progs, &d).await?;
 
+    // every file kicad-cli wrote into the fresh folder (whatever its
+    // extension: Protel names, job file), except ones ElageR never takes in
+    let rel = |n: &str| if out_rel.is_empty() { n.to_string() } else { format!("{out_rel}/{n}") };
     let mut produced: Vec<(String, PathBuf)> = Vec::new();
     let mut rd = tokio::fs::read_dir(&out).await?;
     while let Some(e) = rd.next_entry().await? {
         let n = e.file_name().to_string_lossy().into_owned();
-        if e.file_type().await?.is_file() && crate::domain::gerberzip::is_gerber(&n) {
+        if e.file_type().await?.is_file() && !crate::gitpaths::withheld_import(&rel(&n)) {
             produced.push((n, e.path()));
         }
     }
     produced.sort();
-    if produced.is_empty() {
+    if !produced.iter().any(|(n, _)| crate::domain::gerberzip::is_gerber(n)) {
         return Err(conflict("kicad-cli hat keine Gerber- oder Bohrdateien geschrieben"));
     }
-    let rel = |n: &str| if out_rel.is_empty() { n.to_string() } else { format!("{out_rel}/{n}") };
     let written: Vec<String> = produced.iter().map(|(n, _)| rel(n)).collect();
     let removed: Vec<String> = old.iter().filter(|f| !written.contains(f)).cloned().collect();
 
@@ -536,11 +627,13 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
         return Ok(r);
     }
 
-    // commit and move the branch: under the folder's guard, after checking again
-    let mut on = vec![dir.to_path_buf()];
+    // commit and move the branch: under the project's and the folder's guard,
+    // after checking again (the project may have gone to the trash meanwhile)
+    let mut on = vec![crate::domain::projecttrash::project_guard_key(id), dir.to_path_buf()];
     on.extend(folderlocks::key(fa, dir));
     let _guard = folderlocks::guard(&on).await;
-    check_line(db, fa, id, dir, p, l).await?;
+    crate::domain::projects::ensure_live(db, id).await?;
+    check_line(db, fa, id, dir, p, l, branch).await?;
     if crate::gitrepo::branch_commit(dir, branch).await?.as_deref() != Some(head) {
         return Err(conflict(format!("Die Linie {name} hat sich während des Exports geändert (neuer Commit) – bitte Gerber noch einmal neu erzeugen")));
     }
@@ -553,15 +646,16 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
             return Err(conflict(format!("Zweig {branch} nicht übernommen ({}) – bitte Gerber noch einmal neu erzeugen", o.reason())));
         }
     } else {
-        // the main line is the folder's working tree: fast-forward it, nothing in the way is overwritten
-        if crate::gitrepo::checked_out_branch(dir).await?.as_deref() != Some(branch) {
-            return Err(conflict("Im Projektordner ist inzwischen ein anderer Zweig ausgecheckt – nichts übernommen"));
-        }
+        // the main line is the folder's working tree (its branch checked out,
+        // see check_line): fast-forward it, nothing in the way is overwritten
         crate::library::clear_stale_lock(dir).await;
         let o = git_in(dir, &["-c", "core.symlinks=false", "merge", "-q", "--ff-only", "--no-overwrite-ignore", &new], Some(&id_), &git_env(None)).await?;
         if !o.ok {
             return Err(conflict(format!("Projektordner auf dem Server: {} – nichts übernommen", o.reason())));
         }
+    }
+    if crate::gitrepo::branch_commit(dir, branch).await?.as_deref() != Some(new.as_str()) {
+        return Err(conflict(format!("Zweig {branch} steht nach dem Übernehmen nicht auf dem neuen Commit {} – bitte den Projektordner prüfen", &new[..new.len().min(7)])));
     }
     tracing::info!("Projekt #{id}: Gerber der Linie {name} neu erzeugt ({} Dateien, {} entfernt), Commit {} von {}", r.written.len(), r.removed.len(), &new[..new.len().min(12)], actor.user);
     r.message = format!("Gerber neu erzeugt und eingecheckt: {} Dateien in {}{} (Linie {name}, Commit {})", r.written.len(), r.dir, if r.removed.is_empty() { String::new() } else { format!(", {} veraltete entfernt", r.removed.len()) }, &new[..new.len().min(7)]);

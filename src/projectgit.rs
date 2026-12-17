@@ -217,11 +217,16 @@ pub async fn ensure_for_lock(st: &Shared, id: i64, user: &str) -> Result<bool, S
 
 /// The current project rows (not older version rows) whose folder is `dir`.
 async fn rows_of_folder(st: &Shared, dir: &Path) -> anyhow::Result<Vec<crate::db::Row>> {
+    rows_of_folder_in(&st.db, &st.files, dir).await
+}
+
+/// [`rows_of_folder`] with database and file access given.
+pub(crate) async fn rows_of_folder_in(db: &crate::db::Db, fa: &crate::files::FileAccess, dir: &Path) -> anyhow::Result<Vec<crate::db::Row>> {
     use crate::db::RowExt;
-    let live = crate::domain::projects::not_trashed(&*st.db.schema().await, "projekt");
-    let rows = st.db.query(&format!("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL{live} ORDER BY ID"), &[]).await?;
-    let ph = crate::domain::projects::placeholders(&st.db).await?;
-    let (fa, dir) = (st.files.clone(), dir.to_path_buf());
+    let live = crate::domain::projects::not_trashed(&*db.schema().await, "projekt");
+    let rows = db.query(&format!("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL{live} ORDER BY ID"), &[]).await?;
+    let ph = crate::domain::projects::placeholders(db).await?;
+    let (fa, dir) = (fa.clone(), dir.to_path_buf());
     let hits = tokio::task::spawn_blocking(move || {
         rows.into_iter().filter(|r| r.text("handbuch").and_then(|h| fa.resolve(&h, &ph)).is_some_and(|p| p == dir)).collect::<Vec<_>>()
     })

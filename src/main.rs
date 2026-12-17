@@ -769,6 +769,8 @@ async fn run(mut cli: Cli) -> Result<()> {
                 Ok(n) => tracing::info!("{n} abgelaufene Arbeitsplatz-Sitzung(en) gelöscht"),
                 Err(e) => tracing::warn!("Abgelaufene Arbeitsplatz-Sitzungen nicht gelöscht: {e:#}"),
             }
+            // temporary folders of Gerber exports an earlier run left behind
+            tokio::task::spawn_blocking(gerberregen::remove_leftovers);
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {
                 daemon::write_pid_file(&log_file);

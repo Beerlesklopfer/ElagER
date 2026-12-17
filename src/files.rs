@@ -500,8 +500,10 @@ pub fn classify(name: &str) -> &'static str {
         "pdf" => "pdf",
         "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_sym" | "kicad_mod" | "kicad_prl" | "kicad_dru"
         | "kicad_wks" | "pro" | "sch" | "lib" | "net" | "dcm" => "kicad",
-        "gbr" | "gbrjob" | "gtl" | "gbl" | "gto" | "gbo" | "gts" | "gbs" | "gtp" | "gbp" | "gko" | "gm1"
-        | "gml" | "gtd" | "gbd" | "drl" | "xln" | "exc" | "g1" | "g2" | "g3" | "g4" => "gerber",
+        "gbr" | "gbrjob" | "gtl" | "gbl" | "gto" | "gbo" | "gts" | "gbs" | "gtp" | "gbp" | "gko" | "gml"
+        | "gtd" | "gbd" | "gta" | "gba" | "drl" | "xln" | "exc" => "gerber",
+        // Protel: inner layers G1…, mechanical layers GM1…, planes GP1…
+        e if ["g", "gm", "gp"].iter().any(|p| e.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))) => "gerber",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "image",
         "step" | "stp" | "stl" | "wrl" | "3mf" | "f3d" | "fcstd" | "dxf" | "glb" | "obj" | "sc" => "cad",
         "zip" | "7z" | "rar" | "tar" | "gz" => "archive",
@@ -875,6 +877,12 @@ mod tests {
         assert_eq!(classify("USP.kicad_pcb"), "kicad");
         assert_eq!(classify("USP-F_Cu.GTL"), "gerber");
         assert_eq!(classify("USP-PTH.drl"), "gerber");
+        for g in ["a.G1", "a.g12", "a.gm1", "a.GM13", "a.gp1", "a.gp2", "a.gta", "a.GBA", "a.gbrjob"] {
+            assert_eq!(classify(g), "gerber", "{g}");
+        }
+        for o in ["a.g", "a.gm", "a.gp", "a.gpx", "a.g1x", "a.gif"] {
+            assert_ne!(classify(o), "gerber", "{o}");
+        }
         assert_eq!(classify("Handbuch.PDF"), "pdf");
         assert_eq!(classify("README"), "other");
     }
