@@ -5,7 +5,9 @@
   // always ask first; the server refuses them without confirm: true. Issued
   // invoices (and payment reminders for overdue ones) are sent by e-mail from
   // the server (SMTP, [Mail] of elager.ini) after the same kind of check.
-  // Offers (#/sales/offers/<id>) live in their own component, a tab of this view.
+  // Offers (#/sales/offers/<id>) live in their own component, a tab of this view,
+  // as does the bookkeeping (#/sales/journal: journal and open items). A payment is
+  // booked in the journal ("Zahlung erfassen"); the status follows from the balance.
   import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -18,6 +20,7 @@
   import Modal from '../components/Modal.svelte';
   import PdfPreview from '../components/PdfPreview.svelte';
   import Offers from '../components/Offers.svelte';
+  import Journal from '../components/Journal.svelte';
   import { app } from '../lib/app.svelte.js';
 
   const uid = $props.id();
@@ -103,7 +106,8 @@
     } catch (e) { fail(e); inv = null; }
   }
   const offersTab = $derived(route.view === 'sales' && route.id === 'offers');
-  $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
+  const journalTab = $derived(route.view === 'sales' && route.id === 'journal');
+  $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' && route.id !== 'journal' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
   $effect(() => (dirty ? setLeaveGuard(leaveGuard(t('sales.unsaved'), () => (dirty = false))) : undefined));
   const touch = () => (dirty = true);
 
@@ -268,36 +272,65 @@
   const mailReadyToSend = $derived(!!mail && mailChecked && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim() && (!mail.schon_versendet || mailAgain));
   const prevSent = $derived(mail?.versand?.find((v) => v.ok && v.art === mail.art) ?? null);
 
+  // ---- "Zahlung erfassen": booked in the journal (bank or cash, optional cash discount and bank fee) ----
   let payOpen = $state(false);
-  let payDate = $state('');
-  let payAmount = $state('');
-  function openPay() {
-    payDate = localToday();
-    payAmount = decShow(inv.bezahlt_betrag ?? inv.summe_brutto);
+  let payForm = $state(null);
+  let ownBanks = $state([]);
+  let customerBanks = $state([]);
+  let paying = $state(false);
+  async function openPay() {
+    const open = inv.saldo != null ? Number(inv.saldo) : Number(inv.summe_brutto);
+    payForm = {
+      am: localToday(), betrag: open > 0 ? decShow(inv.saldo ?? inv.summe_brutto) : '',
+      konto: 'bank', bankkonto_id: '', gegen_bankkonto_id: '', skonto: '', gebuehr: '',
+    };
     payOpen = true;
+    try {
+      ownBanks = (await api.get('/company/bank-accounts')).filter((b) => b.aktiv);
+      const std = ownBanks.find((b) => b.standard) ?? ownBanks[0];
+      if (std && payForm) payForm.bankkonto_id = String(std.id);
+    } catch { ownBanks = []; }
+    try { customerBanks = inv.adr_id ? (await api.get(`/addresses/${inv.adr_id}/bank-accounts`)).filter((b) => b.aktiv) : []; } catch { customerBanks = []; }
   }
   async function pay(e) {
     e.preventDefault();
-    const betrag = decInput(payAmount);
-    if (betrag === null) { fail(new Error(t('sales.bad_amount'))); return; }
+    if (paying) return;
+    const num = (v) => (String(v ?? '').trim() === '' ? null : decInput(v));
+    const betrag = num(payForm.betrag), skonto = num(payForm.skonto), gebuehr = num(payForm.gebuehr);
+    if ((payForm.betrag.trim() !== '' && betrag === null) || (payForm.skonto.trim() !== '' && skonto === null) || (payForm.gebuehr.trim() !== '' && gebuehr === null)) {
+      fail(new Error(t('sales.bad_amount'))); return;
+    }
+    const cash = payForm.konto === 'kasse';
+    paying = true;
     try {
-      inv = await api.post(`/sales/invoices/${inv.id}/paid`, { am: payDate || null, betrag });
+      const r = await api.post(`/sales/invoices/${inv.id}/payment`, {
+        am: payForm.am || null, betrag, konto: payForm.konto,
+        bankkonto_id: !cash && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
+        gegen_bankkonto_id: payForm.gegen_bankkonto_id ? Number(payForm.gegen_bankkonto_id) : null,
+        skonto, gebuehr: cash ? null : gebuehr,
+      });
+      inv = r;
+      form = toForm(inv);
       payOpen = false;
-      toast(t('common.saved'));
+      toast(t('sales.payment_booked', { saldo: euro(inv.saldo ?? 0) }));
       load();
-    } catch (err) { fail(err); }
+    } catch (err) { fail(err); } finally { paying = false; }
   }
+  const bankLabel = (b) => [b.bezeichnung, b.iban ? `…${String(b.iban).slice(-4)}` : ''].filter(Boolean).join(' ');
 </script>
 
 {#snippet tabs()}
   <div class="seg tabs" role="tablist" aria-label={t('sales.area')}>
-    <button role="tab" aria-selected={!offersTab} class:on={!offersTab} onclick={() => go('sales')}>{t('sales.title')}</button>
+    <button role="tab" aria-selected={!offersTab && !journalTab} class:on={!offersTab && !journalTab} onclick={() => go('sales')}>{t('sales.title')}</button>
     <button role="tab" aria-selected={offersTab} class:on={offersTab} onclick={() => go('sales', 'offers')}>{t('offer.title')}</button>
+    <button role="tab" aria-selected={journalTab} class:on={journalTab} onclick={() => go('sales', 'journal')}>{t('journal.title')}</button>
   </div>
 {/snippet}
 
 {#if offersTab}
   <Offers {tabs} />
+{:else if journalTab}
+  <Journal {tabs} />
 {:else}
 <div class="page">
   <header class="head">
@@ -440,7 +473,8 @@
               {#if inv.projekt_name}<dt>{t('sales.project')}</dt><dd>{inv.projekt_name}</dd>{/if}
               <dt>{t('sales.supply')}</dt><dd>{date(inv.leistung_von)}{#if inv.leistung_bis} – {date(inv.leistung_bis)}{/if}</dd>
               {#if inv.faellig}<dt>{t('sales.due')}</dt><dd>{date(inv.faellig)}</dd>{/if}
-              {#if inv.bezahlt_am}<dt>{t('sales.paid_on')}</dt><dd>{date(inv.bezahlt_am)} · {euro(inv.bezahlt_betrag)}</dd>{/if}
+              {#if inv.bezahlt_am}<dt>{t('sales.paid_on')}</dt><dd>{date(inv.bezahlt_am)} · {euro(inv.bezahlt_betrag)}</dd>{:else if inv.bezahlt_summe != null && Number(inv.bezahlt_summe) > 0}<dt>{t('journal.paid')}</dt><dd>{euro(inv.bezahlt_summe)}</dd>{/if}
+              {#if inv.saldo != null}<dt>{t('journal.balance')}</dt><dd class="mono">{euro(inv.saldo)}{#if Number(inv.saldo) < 0} <span class="small muted">{t('journal.credit_note')}</span>{/if}</dd>{/if}
               {#if inv.bezug_nummer}<dt>{t('sales.cancels')}</dt><dd><a href={`#/sales/${inv.bezug_id}`}>{inv.bezug_nummer}</a></dd>{/if}
               {#if inv.storno_nummer}<dt>{t('sales.cancelled_by')}</dt><dd><a href={`#/sales/${inv.storno_id}`}>{inv.storno_nummer}</a></dd>{/if}
               {#if inv.angebot_nummer}<dt>{t('sales.offer_ref')}</dt><dd><a href={`#/sales/offers/${inv.angebot_id}`}>{inv.angebot_nummer}</a></dd>{/if}
@@ -484,7 +518,7 @@
             <button class="btn" onclick={() => showPdf()}>{t('sales.show_pdf')}</button>
             <button class="btn" onclick={downloadPdf}>{t('sales.download_pdf')}</button>
             {#if inv.art === 'Rechnung' && (inv.status === 'ausgestellt' || inv.status === 'bezahlt')}
-              <button class="btn" onclick={openPay}>{inv.status === 'bezahlt' ? t('sales.edit_payment') : t('sales.mark_paid')}</button>
+              <button class="btn" onclick={openPay}>{t('sales.record_payment')}</button>
               <button class="btn danger" onclick={cancel}>{t('sales.cancel')}</button>
             {/if}
             {#if inv.status !== 'storniert'}
@@ -508,6 +542,20 @@
                       <td>{v.an}{#if v.bcc}<div class="small muted">BCC {v.bcc}</div>{/if}</td>
                       <td>{#if v.ok}<span class="chip ok">{t('sales.mail_ok')}</span>{:else}<span class="chip bad">{t('sales.mail_failed')}</span><div class="small">{v.fehler}</div>{/if}<div class="small muted">{v.benutzer ?? ''}</div></td>
                     </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </details>
+          {/if}
+          {#if inv.buchungen?.length}
+            <details class="sendlog">
+              <summary>{t('journal.bookings')} ({inv.buchungen.length})</summary>
+              <table class="data">
+                <thead><tr><th>{t('journal.number')}</th><th>{t('journal.doc_date')}</th><th>{t('journal.debit')}</th><th>{t('journal.credit')}</th><th class="num">{t('sales.amount')}</th><th>{t('journal.document')}</th></tr></thead>
+                <tbody>
+                  {#each inv.buchungen as b (b.id)}
+                    <tr><td class="mono">{b.buchungsnr}</td><td class="mono">{date(b.belegdatum)}</td><td class="mono">{b.soll_konto}</td><td class="mono">{b.haben_konto}</td>
+                      <td class="num mono">{euro(b.betrag)}</td><td>{t(`journal.kind.${b.belegart}`)} <span class="mono">{b.belegnr ?? ''}</span><div class="small muted">{b.buchungsfall}</div></td></tr>
                   {/each}
                 </tbody>
               </table>
@@ -596,14 +644,43 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={payOpen} title={t('sales.mark_paid')} width={380}>
-  <form id={`pay-${uid}`} class="form" onsubmit={pay}>
-    <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payDate} required /></label>
-    <label class="field">{t('sales.amount')}<input bind:value={payAmount} inputmode="decimal" required /></label>
-  </form>
+<Modal bind:open={payOpen} title={t('sales.record_payment')} width={460}>
+  {#if inv && payForm}
+    <form id={`pay-${uid}`} class="form" onsubmit={pay}>
+      {#if inv.saldo != null}<p class="small">{t('journal.balance')}: <strong class="mono">{euro(inv.saldo)}</strong></p>{/if}
+      <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
+      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t('sales.payment_rest')} /></label>
+      <label class="field">{t('sales.pay_account')}
+        <select bind:value={payForm.konto}>
+          <option value="bank">{t('sales.pay_bank')}</option>
+          <option value="kasse">{t('sales.pay_cash')}</option>
+        </select>
+      </label>
+      {#if payForm.konto === 'bank' && ownBanks.length}
+        <label class="field">{t('sales.pay_own_bank')}
+          <select bind:value={payForm.bankkonto_id}>
+            {#each ownBanks as b (b.id)}<option value={String(b.id)}>{bankLabel(b)}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if customerBanks.length}
+        <label class="field">{t('sales.pay_customer_bank')}
+          <select bind:value={payForm.gegen_bankkonto_id}>
+            <option value="">—</option>
+            {#each customerBanks as b (b.id)}<option value={String(b.id)}>{bankLabel(b)}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      <div class="row2">
+        {#if inv.kleinunternehmer}<label class="field">{t('sales.pay_discount')}<input bind:value={payForm.skonto} inputmode="decimal" /></label>{/if}
+        {#if payForm.konto === 'bank'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+      </div>
+      <p class="small muted">{t('sales.payment_hint')}</p>
+    </form>
+  {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (payOpen = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="submit" form={`pay-${uid}`}>{t('common.save')}</button>
+    <button class="btn primary" type="submit" form={`pay-${uid}`} disabled={paying}>{t('sales.book_payment')}</button>
   {/snippet}
 </Modal>
 
@@ -653,4 +730,5 @@
   .form input.bad { border-color: var(--danger, #b00020); }
   .sendlog { margin-top: var(--s3); }
   .sendlog summary { cursor: pointer; font-weight: 600; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
 </style>

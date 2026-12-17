@@ -565,6 +565,11 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}", get(invoice_get).put(invoice_update).delete(invoice_delete))
         .route("/sales/invoices/{id}/issue", post(invoice_issue))
         .route("/sales/invoices/{id}/paid", post(invoice_paid))
+        .route("/sales/invoices/{id}/payment", post(invoice_paid))
+        .route("/sales/journal", get(journal_list))
+        .route("/sales/journal/open-items", get(journal_open_items))
+        .route("/sales/journal/balance", get(journal_balance))
+        .route("/sales/journal/backfill", post(journal_backfill))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1356,6 +1361,41 @@ async fn invoice_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<
 async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<domain::invoice::Payment>) -> R<domain::invoice::Invoice> {
     domain::invoice::mark_paid(&st.db, &a, id, &p).await?;
     Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Journal (docs/BUCHHALTUNG.md, phase J1)
+// ---------------------------------------------------------------------------
+
+async fn journal_list(State(st): State<Shared>, Query(f): Query<domain::journal::ListFilter>) -> R<Vec<domain::journal::Booking>> {
+    Ok(Json(domain::journal::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct OpenItemsQuery {
+    adr_id: Option<i64>,
+}
+
+async fn journal_open_items(State(st): State<Shared>, Query(q): Query<OpenItemsQuery>) -> R<Vec<domain::journal::OpenItem>> {
+    Ok(Json(domain::journal::open_items(&st.db, q.adr_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BalanceQuery {
+    konto: String,
+    adr_id: Option<i64>,
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+}
+
+async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>) -> R<domain::journal::AccountBalance> {
+    Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
+}
+
+/// Books what invoices issued before the journal lack; idempotent. Explicit only.
+async fn journal_backfill(State(st): State<Shared>, User(a): User, Json(c): Json<Confirm>) -> R<domain::journal::BackfillReport> {
+    confirmed(&c, "Nachbuchen")?;
+    Ok(Json(domain::journal::backfill(&st.db, &a).await?))
 }
 
 /// A draft rendered as PDF without number and without storing it.

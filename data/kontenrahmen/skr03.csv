@@ -16,3 +16,5 @@ SKR03;skonto_19;8736;Gewährte Skonti 19 % USt
 SKR03;skonto_7;8731;Gewährte Skonti 7 % USt
 SKR03;skonto_kleinunternehmer;8730;Gewährte Skonti
 SKR03;nebenkosten_geldverkehr;4970;Nebenkosten des Geldverkehrs
+SKR03;umsatzsteuer_19;1776;Umsatzsteuer 19 %
+SKR03;umsatzsteuer_7;1771;Umsatzsteuer 7 %

@@ -25,7 +25,9 @@
 //!   reference to it (`Bezug_ID`); the original becomes `storniert`. The
 //!   document is titled "Stornorechnung", never "Gutschrift" (that word means
 //!   self-billing in §14 Abs. 2 UStG). Both in one transaction.
-//! * Paid: date and amount; the issued invoice stays locked otherwise.
+//! * Payments (J1, `journal`): each payment is booked (bank or cash to
+//!   receivables, partial and over-payments allowed); the status follows from
+//!   the balance. Issuing and cancelling book in the same transaction.
 
 use super::einvoice::{self, Bank, Doc, DocType, Line, Party};
 use super::invoicepdf;
@@ -460,7 +462,7 @@ pub struct InvoiceLine {
 }
 
 impl InvoiceLine {
-    fn to_line(&self) -> Line {
+    pub(crate) fn to_line(&self) -> Line {
         Line {
             nr: self.nr,
             bezeichnung: self.bezeichnung.clone(),
@@ -530,6 +532,12 @@ pub struct Invoice {
     pub versand: Vec<super::invoice_mail::LogEntry>,
     /// a payment reminder can be sent (issued, unpaid, overdue invoice)
     pub erinnerung_moeglich: bool,
+    /// open balance from the journal (None: no bookings; negative: credit of the customer)
+    pub saldo: Option<Decimal>,
+    /// payments received according to the journal
+    pub bezahlt_summe: Option<Decimal>,
+    /// the bookings of the invoice (issue, payments, reversal)
+    pub buchungen: Vec<super::journal::Booking>,
 }
 
 const HEADER_COLS: &str = "ID, Nummer, Art, Status, Datum, Leistung_Von, Leistung_Bis, Faellig, Waehrung, Adr_ID, Kunde_Name, Kunde_Zusatz, \
@@ -549,12 +557,12 @@ fn header_select(b: Backend, ext: &Ext) -> String {
     )
 }
 
-async fn header(tx: &mut Tx, ext: &Ext, id: i64, lock: bool) -> Result<Row> {
+pub(crate) async fn header(tx: &mut Tx, ext: &Ext, id: i64, lock: bool) -> Result<Row> {
     let sql = format!("{} WHERE ID = ?{}", header_select(tx.backend, ext), if lock { lock_suffix(tx.backend) } else { "" });
     tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Rechnung {id} nicht gefunden")))
 }
 
-async fn lines(tx: &mut Tx, id: i64) -> Result<Vec<InvoiceLine>> {
+pub(crate) async fn lines(tx: &mut Tx, id: i64) -> Result<Vec<InvoiceLine>> {
     let b = tx.backend;
     let sql = format!(
         "SELECT ID, Nr, Bezeichnung, Beschreibung, {}, Einheit, {}, {}, USt_Kategorie, UstSatz_ID, {}, BauteilVariante_ID, ProjektPos_ID \
@@ -608,6 +616,18 @@ pub async fn get(db: &Db, id: i64) -> Result<Invoice> {
     inv.erinnerung_moeglich = super::invoice_mail::reminder_possible(&inv, super::today());
     if inv.status != DRAFT {
         inv.versand = super::invoice_mail::log(db, id).await?;
+        // a cancellation invoice has no bookings of its own: they are the original's
+        let booked = if inv.art == "Storno" { inv.bezug_id.unwrap_or(id) } else { id };
+        if let Some((saldo, bezahlt)) = super::journal::invoice_balance(db, booked).await? {
+            if inv.art != "Storno" {
+                inv.saldo = Some(saldo);
+                inv.bezahlt_summe = Some(bezahlt);
+            }
+        }
+        inv.buchungen = super::journal::invoice_bookings(db, booked).await?;
+        if inv.art == "Storno" {
+            inv.buchungen.retain(|b| b.belegart == super::journal::KIND_CANCEL);
+        }
     }
     Ok(inv)
 }
@@ -658,6 +678,15 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
                 }
                 let doc = draft_doc(&h, &pos, &c, kleinunternehmer, today, "ENTWURF", None, projekt_name.clone(), kunde_nr.clone().unwrap_or_default());
                 pruefung.extend(einvoice::check(&doc));
+                // the accounts the issue booking needs (J1)
+                if text(&h, "art") != "Storno" {
+                    let t = einvoice::totals(&doc.positionen, kleinunternehmer);
+                    if !t.brutto.is_zero() {
+                        if let Err(e) = super::journal::check_invoice(tx, today, &t, kleinunternehmer, &doc.kaeufer.land).await {
+                            pruefung.push(e.to_string());
+                        }
+                    }
+                }
                 if kleinunternehmer {
                     let t = einvoice::totals(&doc.positionen, true);
                     match turnover_check(tx, today, t.netto).await {
@@ -721,6 +750,9 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         warnungen,
         versand: Vec::new(),
         erinnerung_moeglich: false,
+        saldo: None,
+        bezahlt_summe: None,
+        buchungen: Vec::new(),
     })
 }
 
@@ -1563,6 +1595,11 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     if small && !storno {
         warnungen.extend(turnover_check(tx, today, t.netto).await?);
     }
+    // the journal (J1): the account mapping must hold every account of the
+    // issue booking – checked before a number is taken
+    if !storno {
+        super::journal::check_invoice(tx, today, &t, small, &probe.kaeufer.land).await?;
+    }
     let kind = if storno { DocKind::CreditNote } else { DocKind::Invoice };
     let nummer = sales::next_number(tx, kind, today.year()).await?;
     let doc = Doc { nummer: nummer.clone(), ..probe };
@@ -1629,6 +1666,11 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
         vals,
     )
     .await?;
+    // the issue booking (receivables to revenue), in this transaction; a
+    // cancellation is booked by `cancel_now` on the original
+    if !storno && super::journal::available(&tx.schema) {
+        super::journal::sync_invoice(tx, actor, id).await?;
+    }
     Ok((Issued { id, nummer, datei, sha256, summe_brutto: t.brutto, warnungen }, written))
 }
 
@@ -1708,67 +1750,24 @@ async fn cancel_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Is
     .await?;
     let (issued, written) = issue_in_tx(&mut tx, &ext, store, actor, sid, Some((nummer.clone(), datum))).await?;
     tx.execute("UPDATE elager_rechnung SET Status = 'storniert' WHERE ID = ?", &[Value::Int(id)]).await?;
+    // the journal: reverse the issue bookings (booked first if the invoice predates J1)
+    if super::journal::available(&tx.schema) {
+        super::journal::sync_invoice(&mut tx, actor, id).await?;
+    }
     tx.commit().await?;
     written.keep();
     tracing::info!("Rechnung {nummer} storniert durch {} ({})", issued.nummer, actor.user);
     Ok(issued)
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct Payment {
-    /// default today
-    pub am: Option<NaiveDate>,
-    /// default the invoice total
-    pub betrag: Option<Decimal>,
-}
+/// A payment ("Zahlung erfassen"): see `journal::PaymentInput`.
+pub type Payment = super::journal::PaymentInput;
 
-/// Records the payment of an issued invoice (status `bezahlt`); a paid invoice
-/// may get a corrected date or amount.
-pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<()> {
-    let mut tx = db.begin(&actor.user).await?;
-    let h = header(&mut tx, &Ext::default(), id, true).await?;
-    let status = text(&h, "status");
-    let nummer = text(&h, "nummer");
-    if text(&h, "art") != "Rechnung" {
-        return Err(invalid(format!("{nummer} ist keine Rechnung")));
-    }
-    if status != ISSUED && status != PAID {
-        return Err(conflict(format!("Rechnung {} ist {status}: nicht als bezahlt markierbar", if nummer.is_empty() { id.to_string() } else { nummer })));
-    }
-    let offen = dec(&h, "summe_brutto")?.unwrap_or_default();
-    let betrag = match p.betrag {
-        Some(b) => einvoice::round2(b),
-        None => offen,
-    };
-    let money = |d: Decimal| einvoice::de_money(d, "EUR");
-    if betrag <= Decimal::ZERO {
-        return Err(invalid(format!("Zahlbetrag {} muss größer als 0 sein", money(betrag))));
-    }
-    // partial and over payments need the journal (later phase)
-    if betrag != offen {
-        return Err(invalid(format!(
-            "Zahlbetrag {} weicht vom Rechnungsbetrag {} ab: Teil- und Überzahlungen sind noch nicht möglich",
-            money(betrag),
-            money(offen)
-        )));
-    }
-    let today = super::today();
-    let am = p.am.unwrap_or(today);
-    if am > today {
-        return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", einvoice::de_date(am))));
-    }
-    if let Some(datum) = date(&h, "datum") {
-        if am < datum {
-            return Err(invalid(format!("Zahlungsdatum {} liegt vor dem Rechnungsdatum {}", einvoice::de_date(am), einvoice::de_date(datum))));
-        }
-    }
-    tx.execute_owned(
-        &format!("UPDATE elager_rechnung SET Status = 'bezahlt', Bezahlt_Am = ?, Bezahlt_Betrag = {} WHERE ID = ?", decimal::param(Scale::Money)),
-        vec![Value::Date(am), decimal::value(Some(betrag)), Value::Int(id)],
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
+/// Records a payment of an issued invoice in the journal (`journal::record_payment`):
+/// amount default the open balance, partial and over-payments allowed; the
+/// status becomes `bezahlt` once the balance is 0 or less.
+pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<super::journal::PaymentResult> {
+    super::journal::record_payment(db, actor, id, p).await
 }
 
 /// Preview of draft `id` as PDF: laid out like issuing, with "ENTWURF" in place of

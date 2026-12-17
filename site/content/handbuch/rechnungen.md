@@ -2,8 +2,8 @@
 title: "Verkauf: Rechnungen"
 linkTitle: "Verkauf: Rechnungen"
 weight: 36
-kurz: "Rechnung als Entwurf anlegen (frei oder aus einem Projekt), Vorschau, ausstellen als PDF/A-3 mit E-Rechnung, per E-Mail senden, bezahlt setzen, erinnern, stornieren."
-description: "Rechnungen mit ElageR Schritt für Schritt: Entwurf, PDF-Vorschau, Ausstellen als PDF/A-3 mit ZUGFeRD/Factur-X (EN 16931), Sperre und Prüfsumme, Versand per E-Mail, Zahlungserinnerung, Zahlungseingang, Stornorechnung, Kleinunternehmer nach § 19 UStG, eigene Vorlage."
+kurz: "Rechnung als Entwurf anlegen (frei oder aus einem Projekt), Vorschau, ausstellen als PDF/A-3 mit E-Rechnung, per E-Mail senden, Zahlung erfassen, erinnern, stornieren; Buchhaltung mit Journal und offenen Posten."
+description: "Rechnungen mit ElageR Schritt für Schritt: Entwurf, PDF-Vorschau, Ausstellen als PDF/A-3 mit ZUGFeRD/Factur-X (EN 16931), Sperre und Prüfsumme, Versand per E-Mail, Zahlungserinnerung, Zahlungseingang mit Teilzahlung, Skonto und Bankgebühr, Buchungsjournal und offene Posten, Stornorechnung, Kleinunternehmer nach § 19 UStG, eigene Vorlage."
 ---
 
 Der Reiter **Verkauf** führt die Rechnungen. Er erscheint nur mit dem Recht `einstellungen`. Eine Rechnung durchläuft diese Zustände:
@@ -11,8 +11,8 @@ Der Reiter **Verkauf** führt die Rechnungen. Er erscheint nur mit dem Recht `ei
 | Zustand | was geht |
 |---|---|
 | **Entwurf** | alles ändern, Vorschau ansehen, löschen |
-| **ausgestellt** | Nummer und PDF sind endgültig; per E-Mail senden, als bezahlt markieren, Zahlungserinnerung senden, stornieren |
-| **bezahlt** | Zahlung ändern, stornieren, erneut senden |
+| **ausgestellt** | Nummer und PDF sind endgültig; per E-Mail senden, Zahlung erfassen, Zahlungserinnerung senden, stornieren |
+| **bezahlt** | Saldo 0 (ausgeglichen); weitere Zahlung erfassen, stornieren, erneut senden |
 | **storniert** | nichts mehr; es gilt die Stornorechnung |
 
 Die Liste zeigt Nummer, Datum, Kunde, Betrag (bei Entwürfen netto), Status mit Fälligkeit und „versendet …“. Die Reiter darüber filtern: Alle, Entwürfe, offen, bezahlt, storniert. Überfällige Rechnungen sind markiert.
@@ -108,7 +108,17 @@ Der Dialog füllt alles vor; alles ist änderbar:
 
 ## Schritt 6: Zahlungseingang
 
-**Als bezahlt markieren** nimmt Datum und Betrag (Vorgabe: heute, Rechnungsbetrag). Der Betrag muss dem Rechnungsbetrag entsprechen, denn Teilzahlungen gibt es noch nicht. Das Datum darf nicht in der Zukunft und nicht vor dem Rechnungsdatum liegen. Bei einer bezahlten Rechnung heißt der Knopf **Zahlung ändern**.
+**Zahlung erfassen** fragt Datum (Vorgabe heute; nicht in der Zukunft, nicht vor dem Rechnungsdatum), Betrag (Vorgabe: der offene Saldo), das eigene Konto (**Bank** mit Auswahl des eigenen Bankkontos oder **Kasse**), optional das Konto des Kunden, **Skonto** (nur Kleinunternehmer) und **Bankgebühr** (nur bei Bank). Teilzahlungen und Überzahlungen sind erlaubt. Jede Zahlung ist eine Buchung im Journal (Bank bzw. Kasse an Forderungen, Skonto: gewährte Skonti an Forderungen, Gebühr: Nebenkosten des Geldverkehrs an Bank). Der Status folgt dem Saldo: Saldo 0 oder kleiner heißt **bezahlt**. Die Rechnungsansicht zeigt Saldo, bezahlte Summe und alle Buchungen der Rechnung. Gebuchte Zahlungen ändert man nicht, sie werden später (J2) per Gegenbuchung korrigiert.
+
+## Buchhaltung: Journal und offene Posten
+
+Der Bereich **Buchhaltung** im Reiter „Verkauf“ (`#/sales/journal`) zeigt das **Journal** (filterbar nach Monat, Konto und Beleg) und die **offenen Posten** (Rechnungen mit Saldo ungleich 0). Jede Buchung hat eine lückenlose Nummer `BU<Jahr>-000001`, Soll- und Habenkonto aus der Kontenzuordnung (Einstellungen → Betrieb → Kontenzuordnung) und den Beleg. ElageR bucht automatisch in derselben Transaktion:
+
+- **Ausstellen:** Kleinunternehmer Forderungen an Erlöse Kleinunternehmer (SKR03 8195, SKR04 4185); Regelbesteuerung je Steuersatz Forderungen an Erlöse netto und Forderungen an Umsatzsteuer.
+- **Zahlung:** siehe oben.
+- **Storno:** Gegenbuchung jeder Ausstellungsbuchung (Soll und Haben getauscht, Verweis auf die stornierte Buchung). Zahlungen bleiben stehen; eine bezahlte, dann stornierte Rechnung zeigt den Betrag als Guthaben des Kunden (negativer Saldo).
+
+Fehlt in der Kontenzuordnung ein Konto, das eine Rechnung braucht, stellt ElageR sie nicht aus und nennt den Buchungsfall. Das Journal ist per Trigger unveränderbar: kein Ändern, kein Löschen, auch nicht per SQL; in festgeschriebene Monate kann nichts gebucht werden. **Nachbuchen** bucht Rechnungen, die vor dem Journal ausgestellt, bezahlt oder storniert wurden (alte Zahlungen auf die Bank); mehrfaches Ausführen bucht nichts doppelt.
 
 ## Zahlungserinnerung
 
@@ -136,4 +146,4 @@ Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Ein
 
 ## KI und API
 
-Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid`, `cancel_invoice`, `invoice_pdf`, `invoice_send_log` (Versandprotokoll und vorbereitete Mail) und `send_invoice_email`. Ausstellen, Stornieren und Senden verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`. Lesen und Schreiben brauchen das Recht `einstellungen`.
+Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid` (volle Zahlung), `book_payment` (Zahlung mit Konto, Skonto, Gebühr), `cancel_invoice`, `list_bookings`, `open_items`, `account_balance`, `backfill_bookings`, `invoice_pdf`, `invoice_send_log` (Versandprotokoll und vorbereitete Mail) und `send_invoice_email`. Ausstellen, Stornieren, Senden, `book_payment` und `backfill_bookings` verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`, `/api/sales/invoices/{id}/payment`, `/api/sales/journal…`. Lesen und Schreiben brauchen das Recht `einstellungen`.
