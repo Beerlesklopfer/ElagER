@@ -9,6 +9,8 @@
   import { t } from '../lib/i18n.svelte.js';
   import { app } from '../lib/app.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
+  import { can } from '../lib/auth.svelte.js';
+  import { ask } from '../lib/confirm.svelte.js';
 
   /** projectId: the ZIP for the board house ("Gerber als ZIP"); version: the
    *  released version shown ('' = none), line: main or a variant name. */
@@ -23,6 +25,8 @@
   let sides = $state({}); // realistic top/bottom → blob url
   let mode = $state('layers'); // layers | top | bottom
   let alpha = $state(0.75);
+  // bumped after "Gerber neu erzeugen": view and ZIP info load again
+  let reload = $state(0);
 
   // colours in the manner of KiCad's layer colours, per side and kind; the user's choice is kept
   const DEFAULT = {
@@ -56,6 +60,7 @@
 
   $effect(() => {
     const p = path;
+    reload;
     if (!p) return;
     let cancelled = false;
     status = 'loading';
@@ -148,6 +153,7 @@
   let zipBusy = $state(false);
   $effect(() => {
     const id = projectId, q = zipParams();
+    reload;
     zipInfo = null;
     if (!id) return;
     let cancelled = false;
@@ -170,6 +176,21 @@
   const zipNone = $derived(!zipInfo || zipInfo.files.length ? '' : zipInfo.source === 'tag' ? t('gerber.zip_none_tag', { tag: zipInfo.tag }) : zipInfo.source === 'head' ? t('gerber.zip_none_head', { line: zipInfo.line, commit: (zipInfo.commit ?? '').slice(0, 7) }) : t('gerber.zip_none'));
   const zipTitle = $derived(zipInfo ? `${zipInfo.name} · ${zipInfo.source === 'tag' ? t('gerber.zip_from_tag', { tag: zipInfo.tag }) : zipInfo.source === 'head' ? t('gerber.zip_from_head', { line: zipInfo.line, commit: (zipInfo.commit ?? '').slice(0, 7) }) : t('gerber.zip_from_folder')} · ${t('gerber.zip_files', { n: zipInfo.files.length })}` : '');
 
+  // "Gerber neu erzeugen": only for the working state (no version) of a line in
+  // git, for those who maintain projects; the server commits to the line's branch
+  let regenBusy = $state(false);
+  const mayRegen = $derived(!!projectId && !version && can('projekte') && !app.info?.readonly && !!zipInfo && zipInfo.source !== 'folder');
+  async function regenerate() {
+    const l = line || 'main';
+    if (!(await ask({ title: t('gerber.regen'), text: t('gerber.regen_confirm', { line: l }), ok: t('gerber.regen') }))) return;
+    regenBusy = true;
+    try {
+      const r = await api.post(`/projects/${projectId}/gerber/regenerate`, { line: l });
+      toast(r.changed ? t('gerber.regen_done', { n: r.written.length, dir: r.dir, commit: (r.commit ?? '').slice(0, 7) }) : t('gerber.regen_same'));
+      reload++;
+    } catch (e) { fail(e); } finally { regenBusy = false; }
+  }
+
   async function openGerbview() {
     try { const r = await api.post('/open-gerbview', { path }); toast(t('gerber.opened', { n: r.opened })); } catch (e) { fail(e); }
   }
@@ -180,6 +201,9 @@
   {#if projectId}
     {#if zipInfo?.files.length}<span class="small muted mono" title={zipTitle}>{zipInfo.name}</span>{:else if zipNone}<span class="small muted zipnone">{zipNone}</span>{/if}
     <button class="btn small" disabled={zipBusy || !zipInfo?.files.length} title={zipInfo ? (zipInfo.files.length ? zipTitle : zipNone) : ''} onclick={downloadZip}>{t('gerber.zip')}</button>
+    {#if mayRegen}
+      <button class="btn small" disabled={regenBusy} title={t('gerber.regen_title', { line: line || 'main' })} onclick={regenerate}>{regenBusy ? t('gerber.regen_busy') : t('gerber.regen')}</button>
+    {/if}
   {/if}
   {#if app.info?.local}
     <button class="btn small" disabled={status !== 'ready'} onclick={openGerbview}>{t('gerber.open_gerbview')}</button>

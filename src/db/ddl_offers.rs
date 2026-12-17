@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! DDL of the offers (extension v29, `domain::offer`, see `docs/ANGEBOT-RECHNUNG.md`).
+//! DDL of the offers (extension v31, `domain::offer`, see `docs/ANGEBOT-RECHNUNG.md`).
 //!
 //! An offer is a row of EleLa's `kosten` with its lines in `kostenpos`, so
 //! EleLa keeps showing it. EleLa's tables are never altered: everything EleLa

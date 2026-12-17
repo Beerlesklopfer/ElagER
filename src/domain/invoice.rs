@@ -768,7 +768,7 @@ fn draft_doc(
     }
 }
 
-/// Number of offer `kosten_id` (`elager_angebot`, DDL v29), None without one.
+/// Number of offer `kosten_id` (`elager_angebot`, DDL v31), None without one.
 pub(crate) async fn offer_number(tx: &mut Tx, kosten_id: Option<i64>) -> Result<Option<String>> {
     let Some(k) = kosten_id else { return Ok(None) };
     if !tx.schema.has_table("elager_angebot") {

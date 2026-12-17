@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Offers to customers (phase R3 of `docs/ANGEBOT-RECHNUNG.md`). Tables and lock
-//! triggers: `db::ddl_offers` (DDL v29).
+//! triggers: `db::ddl_offers` (DDL v31).
 //!
 //! * An offer is a row of EleLa's `kosten` with its lines in `kostenpos` (so
 //!   EleLa shows it); what EleLa does not know lives in `elager_angebot` /
@@ -69,7 +69,7 @@ pub const DEFAULT_CLOSING: &str = "Wir freuen uns auf Ihren Auftrag.";
 /// Longest intro/closing text (characters).
 const MAX_TEXT_BLOCK: usize = 2000;
 
-/// The tables exist (EleLa's `kosten`/`kostenpos` and the extension v29).
+/// The tables exist (EleLa's `kosten`/`kostenpos` and the extension v31).
 pub fn available(schema: &crate::db::Schema) -> bool {
     ["kosten", "kostenpos", TABLE, POS, LOG, SETTINGS, "elager_nummernkreis", "elager_firma"].iter().all(|t| schema.has_table(t))
 }
@@ -78,7 +78,7 @@ async fn ensure(db: &Db) -> Result<()> {
     match available(&*db.schema().await) {
         true => Ok(()),
         false => Err(invalid(
-            "Angebote brauchen EleLas Tabellen kosten/kostenpos und die ElageR-Erweiterung v29 (ElageR einmal mit beschreibbarer Datenbank starten)",
+            "Angebote brauchen EleLas Tabellen kosten/kostenpos und die ElageR-Erweiterung v31 (ElageR einmal mit beschreibbarer Datenbank starten)",
         )),
     }
 }

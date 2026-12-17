@@ -614,7 +614,7 @@ async fn fresh_server_db(url: String) -> Db {
     assert!(db.locked_unless(&[], probe, &ddl_sales::statements(db.backend)).await.unwrap());
     // the cleanup triggers on adr (bank accounts, e-mail addresses; v25)
     ddl::run(&db, &ddl_sales::adr_bank_statements(db.backend)).await.unwrap();
-    // the offer tables (v29)
+    // the offer tables (v31)
     assert!(db.locked_unless(&[], probe, &ddl_offers::statements(db.backend)).await.unwrap());
     db.reload_schema().await.unwrap();
     db
@@ -697,7 +697,7 @@ async fn server_suite(db: &Db) {
     // purchase orders to suppliers (v27): numbers, locks, sending
     crate::domain::purchase_order::tests::server_suite(db, &store).await;
 
-    // offers on kosten/kostenpos (v29): drafts, locks, versions, invoice, sending
+    // offers on kosten/kostenpos (v31): drafts, locks, versions, invoice, sending
     crate::domain::offer::tests::server_suite(db, &store).await;
 }
 
