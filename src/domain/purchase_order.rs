@@ -1535,8 +1535,8 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         body: text,
         attachments: vec![mail::Attachment { name: anhang.clone(), content_type: "application/pdf".into(), bytes }],
     };
-    match mail::send(&cfg, &out).await {
-        Ok(mid) => {
+    match mail::send_message(&cfg, &out).await {
+        Ok((mid, copy)) => {
             tracing::info!("Bestellung {} per E-Mail an {} versendet von {} ({mid})", po.nummer, an_text, actor.user);
             let mut warnungen = Vec::new();
             let mut n = 0;
@@ -1569,6 +1569,10 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                     0
                 }
             };
+            // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            if let Some(c) = copy {
+                c.spawn();
+            }
             Ok(Sent {
                 ok: true,
                 nummer: po.nummer.clone(),

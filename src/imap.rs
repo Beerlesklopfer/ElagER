@@ -37,6 +37,8 @@ pub struct Settings {
     pub security: Security,
     pub user: String,
     password: String,
+    /// own CA (PEM) trusted besides the webpki roots
+    ca: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for Settings {
@@ -51,7 +53,13 @@ impl Settings {
             Security::Tls => 993,
             _ => 143,
         });
-        Settings { host: host.to_string(), port, security, user: user.to_string(), password }
+        Settings { host: host.to_string(), port, security, user: user.to_string(), password, ca: None }
+    }
+
+    /// Trusts the CA in `ca` (PEM) besides the webpki roots.
+    pub fn with_ca(mut self, ca: Option<std::path::PathBuf>) -> Settings {
+        self.ca = ca;
+        self
     }
 }
 
@@ -72,16 +80,16 @@ type Session = async_imap::Session<Box<dyn Io>>;
 
 /// Error text without the password (servers may echo the command).
 fn clean(e: impl std::fmt::Display, password: &str) -> String {
-    let mut s: String = e.to_string().replace(['\r', '\n'], " ").chars().take(500).collect();
+    let mut s: String = format!("{e:#}").replace(['\r', '\n'], " ").chars().take(500).collect();
     if !password.is_empty() {
         s = s.replace(password, "***");
     }
     s
 }
 
-async fn tls(host: &str, tcp: tokio::net::TcpStream) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
+async fn tls(host: &str, ca: Option<&std::path::Path>, tcp: tokio::net::TcpStream) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| anyhow!("Ungültiger Rechnername: {host}"))?;
-    tokio_rustls::TlsConnector::from(crate::httpc::tls_config(None)?).connect(name, tcp).await.with_context(|| format!("TLS mit {host} fehlgeschlagen"))
+    tokio_rustls::TlsConnector::from(crate::httpc::tls_config(ca)?).connect(name, tcp).await.with_context(|| format!("TLS mit {host} fehlgeschlagen"))
 }
 
 /// Reads the server's greeting.
@@ -103,10 +111,10 @@ async fn login(s: &Settings) -> Result<Session> {
             let mut plain = async_imap::Client::new(tcp);
             greet(&mut plain, s).await?;
             plain.run_command_and_check_ok("STARTTLS", None).await.map_err(|e| anyhow!("STARTTLS bei {}: {}", s.host, clean(e, &s.password)))?;
-            async_imap::Client::new(Box::new(tls(&s.host, plain.into_inner()).await?))
+            async_imap::Client::new(Box::new(tls(&s.host, s.ca.as_deref(), plain.into_inner()).await?))
         }
         Security::Tls => {
-            let mut c = async_imap::Client::new(Box::new(tls(&s.host, tcp).await?) as Box<dyn Io>);
+            let mut c = async_imap::Client::new(Box::new(tls(&s.host, s.ca.as_deref(), tcp).await?) as Box<dyn Io>);
             greet(&mut c, s).await?;
             c
         }
@@ -157,7 +165,8 @@ pub async fn test(s: &Settings, wanted: &[(&str, &str)]) -> Result<Tested> {
         Ok(Tested { meldung, ordner: list, fehlende })
     };
     match tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS), run).await {
-        Ok(r) => r,
+        // the whole error chain (TLS cause included), never the password
+        Ok(r) => r.map_err(|e: anyhow::Error| anyhow!(clean(e, &s.password))),
         Err(_) => bail!("IMAP-Server {}:{} antwortet nicht (Zeitüberschreitung nach {TIMEOUT_SECS} s)", s.host, s.port),
     }
 }
@@ -171,7 +180,8 @@ pub async fn append_sent(s: &Settings, folder: &str, message: &[u8]) -> Result<(
         r
     };
     match tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS), run).await {
-        Ok(r) => r,
+        // the whole error chain (TLS cause included), never the password
+        Ok(r) => r.map_err(|e: anyhow::Error| anyhow!(clean(e, &s.password))),
         Err(_) => bail!("IMAP-Server {}:{} antwortet nicht (Zeitüberschreitung nach {TIMEOUT_SECS} s)", s.host, s.port),
     }
 }

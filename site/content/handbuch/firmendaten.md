@@ -124,12 +124,12 @@ Ab Erweiterung v29 gibt es unter **Einstellungen → Mail** beliebig viele **Mai
 | Absender-Adresse, Anzeigename | `From:` der Mails, z. B. `Musterwerkstatt <blacksmith@example.org>`; dieselbe Adresse bekommt „BCC an mich“ |
 | SMTP: Server, Port, Verschlüsselung, Benutzer | wie `[Mail]`: ohne Server das lokale Relay (`localhost`, Port 25, ohne Anmeldung); Port leer: 587 bei STARTTLS, 465 bei TLS; Anmeldung nur mit STARTTLS oder TLS |
 | IMAP: Server, Port, Verschlüsselung, Benutzer | Port leer: 993 bei TLS, 143 bei STARTTLS; unverschlüsselt geht nicht. Benutzer leer: der SMTP-Benutzer, sonst die Absender-Adresse |
-| Ordner Gesendet, Ordner Eingang | optional, so wie der IMAP-Server sie nennt (z. B. `Sent`, `INBOX`). Mit **Ordner Gesendet** legt ElageR nach jedem Versand eine Kopie der Mail dort ab (als gelesen); klappt das nicht, gilt die Mail trotzdem als versendet und der Server-Log nennt den Grund |
+| Ordner Gesendet, Ordner Eingang | optional, so wie der IMAP-Server sie nennt (z. B. `Sent`, `INBOX`); nur ASCII-Zeichen, Ordner mit Umlauten kann ElageR noch nicht ansprechen. Mit **Ordner Gesendet** legt ElageR nach jedem Versand im Hintergrund eine Kopie der Mail dort ab (als gelesen); der Versand wartet nicht darauf. Klappt das nicht, gilt die Mail trotzdem als versendet und der Server-Log nennt den Grund |
 | Zwecke | Rechnungsversand, Bestellungen, Eingangsrechnungen, Antworten, Allgemein (mehrere möglich) |
-| Standard | höchstens ein Konto; sendet für jeden Zweck ohne eigenes Konto |
+| Standard | höchstens ein Konto; sendet für jeden Zweck ohne eigenes Konto. Kein Konto wird von selbst Standard, auch nicht das erste |
 | Aktiv | ein inaktives Konto wird nie verwendet |
 
-**Welches Konto sendet.** Rechnungen, Stornorechnungen und Zahlungserinnerungen nehmen das aktive Konto mit Zweck **Rechnungsversand**, Bestellungen an Lieferanten das mit Zweck **Bestellungen** (bei mehreren: das Standardkonto, sonst das zuerst angelegte). Gibt es keins, sendet das **Standardkonto**; gibt es auch das nicht, gilt `[Mail]` der `elager.ini` wie bisher. Die Tabelle **Verwendung** oben auf der Seite zeigt das für jeden Zweck. Absender und „BCC an mich“ folgen dem gewählten Konto; im Versanddialog steht, von welcher Adresse die Mail geht. Eingangsrechnungen und Antworten liest ElageR erst in einer späteren Version per IMAP; die Zwecke lassen sich schon vergeben.
+**Welches Konto sendet.** Rechnungen, Stornorechnungen und Zahlungserinnerungen nehmen das aktive Konto mit Zweck **Rechnungsversand**, Bestellungen an Lieferanten das mit Zweck **Bestellungen** (bei mehreren: das Standardkonto, sonst das zuerst angelegte). Gibt es keins, sendet das **Standardkonto**; gibt es auch das nicht, gilt `[Mail]` der `elager.ini` wie bisher. Ist das gewählte Konto nicht vollständig eingerichtet (Passwort fehlt, `Server=` passt nicht, CA-Datei fehlt), lehnt ElageR den Versand mit einer Meldung ab, die Konto und `elager.ini`-Abschnitt nennt – es weicht nie stillschweigend auf `[Mail]` aus. Die Tabelle **Verwendung** oben auf der Seite zeigt das für jeden Zweck. Absender und „BCC an mich“ folgen dem gewählten Konto; im Versanddialog steht, von welcher Adresse die Mail geht. Eingangsrechnungen und Antworten liest ElageR erst in einer späteren Version per IMAP; die Zwecke lassen sich schon vergeben.
 
 ### Passwörter nur in der `elager.ini`
 
@@ -137,22 +137,30 @@ Passwörter von Mailkonten stehen **nie in der Datenbank**. Oberfläche, REST-Sc
 
 ```ini
 [Mail.blacksmith]
+Server=mail.example.org
+; nur wenn IMAP auf einem anderen Rechner läuft:
+IMAPServer=imap.example.org
 Passwort=…
 ; oder statt Passwort: PasswortDatei=/etc/elager/mail-blacksmith.pass  (root:elager, 0640)
+; optional, für Server mit eigener Zertifizierungsstelle:
+CA=/etc/elager/mail-ca.pem
 ```
 
 - Ein Passwort gilt für SMTP und IMAP des Kontos.
-- Die Seite zeigt je Konto nur, **ob** ein Passwort in der Datei steht, und bei fehlendem Passwort genau die Zeilen, die einzutragen sind (ohne Wert).
+- **Das Passwort ist an den Server gebunden:** `Server=` nennt den SMTP-Server, `IMAPServer=` den IMAP-Server (fehlt die Zeile, gilt `Server=` auch für IMAP). Vor jeder Anmeldung vergleicht ElageR den in der Oberfläche eingetragenen Server mit diesen Zeilen (Groß-/Kleinschreibung egal) und verweigert die Anmeldung, wenn sie fehlen oder nicht passen. Wer den Server eines Kontos in der Oberfläche ändert, muss also auch die `elager.ini` anpassen; das Passwort geht so nie an einen fremden Server.
+- `CA=` nennt eine PEM-Datei mit einer eigenen Zertifizierungsstelle, der ElageR für SMTP und IMAP dieses Kontos zusätzlich zu den üblichen öffentlichen vertraut (z. B. für einen Mailserver mit Zertifikat der Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit.
+- Kann ElageR eine `PasswortDatei` nicht lesen, verweigert es den Versand, wenn sich der SMTP-Server anmelden muss; ohne SMTP-Anmeldung (lokales Relay) geht die Mail hinaus und nur die Kopie nach Gesendet entfällt (mit Eintrag im Server-Log).
+- Die Seite zeigt je Konto nur, **ob** ein Passwort in der Datei steht, und bei fehlendem Passwort genau die Zeilen, die einzutragen sind (mit `Server=`/`IMAPServer=` des Kontos, ohne Passwort).
 - ElageR liest die Datei bei jeder Verwendung neu, ein Neustart ist nicht nötig. Auf einem Server: `sudoedit /etc/elager/elager.ini` (siehe [Installation]({{< relref "installation.md#konfiguration" >}})).
 - Wird ein Konto gelöscht, bleiben seine Zeilen in der `elager.ini`, bis man sie dort entfernt.
 
 ### Verbindung testen
 
-Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren; gelesen oder geändert wird nichts.
+Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren; gelesen oder geändert wird nichts. Schlägt ein Test fehl, nennt die Meldung die ganze Ursachenkette (etwa den TLS-Grund eines abgelehnten Zertifikats), nie das Passwort.
 
 ### Rechte
 
-Mailkonten sehen und ändern braucht das Recht `einstellungen`, wie die Seite Betrieb. Steht für ein Konto ein Passwort in der `elager.ini`, ändert dessen **Verbindung** (Server, Port, Verschlüsselung, Benutzer, Kurzname) nur, wer zusätzlich das Recht `benutzer` hat – sonst ließe sich das gespeicherte Passwort an einen anderen Server schicken. Name, Absender, Zwecke, Ordner, Standard und Aktiv bleiben mit `einstellungen` änderbar. Ist die Datenbank schreibgeschützt geöffnet, lassen sich Konten nur ansehen und testen. Die KI liest die Konten mit `list_mail_accounts` (ohne Passwörter) und ändert sie nie.
+Mailkonten sehen und ändern braucht das Recht `einstellungen`, wie die Seite Betrieb. Steht für ein Konto ein Passwort in der `elager.ini`, ändert dessen **Verbindung** (Server, Port, Verschlüsselung, Benutzer, Kurzname) nur, wer zusätzlich das Recht `benutzer` hat – sonst ließe sich das gespeicherte Passwort an einen anderen Server schicken. Name, Anzeigename, Zwecke, Ordner, Standard und Aktiv bleiben mit `einstellungen` änderbar, die Absender-Adresse ebenfalls – außer sie dient als IMAP-Benutzer (IMAP-Server eingetragen, aber weder IMAP- noch SMTP-Benutzer), dann zählt sie zur Verbindung. In der Oberfläche sind die Verbindungsfelder für solche Konten gesperrt. Ist die Datenbank schreibgeschützt geöffnet, lassen sich Konten nur ansehen und testen. Die KI liest die Konten mit `list_mail_accounts` (ohne Passwörter) und ändert sie nie.
 
 ## Schritt 7: E-Mail-Vorlagen
 

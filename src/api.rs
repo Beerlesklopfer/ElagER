@@ -1481,7 +1481,7 @@ fn mail_account_view(a: &domain::mail_accounts::MailAccount, ini: &crate::settin
         o.insert("passwort_in_ini".into(), json!(present));
         o.insert("passwort_fehler".into(), json!(pw_error));
         o.insert("ini_abschnitt".into(), json!(crate::mail::account_section(&a.kurzname)));
-        o.insert("ini_zeilen".into(), json!(crate::mail::account_ini_lines(&a.kurzname)));
+        o.insert("ini_zeilen".into(), json!(crate::mail::account_ini_lines(a)));
         o.insert("versand".into(), serde_json::to_value(crate::mail::status_account(a, ini)).unwrap_or_default());
     }
     v
@@ -1553,27 +1553,17 @@ async fn mail_account_test(State(st): State<Shared>, access: Access, Path(id): P
     server_tools_allowed(&st, &access, SETTINGS)?;
     let acc = domain::mail_accounts::get(&st.db, id).await?;
     let ini = load_elager_ini(&st).await?;
-    let invalid = |e: anyhow::Error| ApiError::from(DomainError::Invalid(e.to_string()));
+    let invalid = |e: anyhow::Error| ApiError::from(DomainError::Invalid(format!("{e:#}")));
     Ok(Json(match q.art.trim().to_ascii_lowercase().as_str() {
         "smtp" | "" => {
             let cfg = crate::mail::Config::from_account(&acc, &ini, true).map_err(invalid)?;
             match crate::mail::test(&cfg).await {
                 Ok(m) => json!({"ok": true, "meldung": m}),
-                Err(e) => json!({"ok": false, "meldung": e.to_string()}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
             }
         }
         "imap" => {
-            let k = &acc.kurzname;
-            let host = acc.imap_server.clone().ok_or_else(|| invalid(anyhow::anyhow!("Mailkonto „{k}“: kein IMAP-Server eingetragen")))?;
-            let sec = crate::mail::Security::parse_named(&acc.imap_sicherheit, "IMAP-Verschlüsselung").map_err(invalid)?;
-            if sec == crate::mail::Security::None {
-                return Err(invalid(anyhow::anyhow!("IMAP nur verschlüsselt (tls oder starttls)")));
-            }
-            let pw = crate::mail::account_password(&ini, k)
-                .map_err(invalid)?
-                .ok_or_else(|| invalid(anyhow::anyhow!("Mailkonto „{k}“: Passwort fehlt – in der elager.ini des Servers unter [{}] Passwort=… eintragen", crate::mail::account_section(k))))?;
-            let port = acc.imap_port.and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
-            let s = crate::imap::Settings::new(&host, port, sec, acc.imap_user(), pw);
+            let s = crate::mail::account_imap(&acc, &ini).map_err(invalid)?;
             let mut wanted = vec![];
             if let Some(f) = &acc.ordner_gesendet {
                 wanted.push(("Gesendet", f.as_str()));
@@ -1583,7 +1573,7 @@ async fn mail_account_test(State(st): State<Shared>, access: Access, Path(id): P
             }
             match crate::imap::test(&s, &wanted).await {
                 Ok(t) => json!({"ok": t.fehlende.is_empty(), "meldung": t.meldung, "ordner": t.ordner, "fehlende": t.fehlende}),
-                Err(e) => json!({"ok": false, "meldung": e.to_string()}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
             }
         }
         o => return Err(invalid(anyhow::anyhow!("Unbekannte Testart „{o}“: smtp oder imap"))),
@@ -2497,7 +2487,11 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
         "mail_vorlagen_bestellung": sc::has_order_mail_templates(&*st.db.schema().await),
         // the fallback [Mail] of the elager.ini; mail accounts: Einstellungen → Mail
         "mail": ini_mail_status(&st).await,
-        "mailkonten": domain::mail_accounts::list(&st.db).await?.len(),
+        // only a hint in the company form: a broken list must not stop it
+        "mailkonten": domain::mail_accounts::list(&st.db).await.map(|l| l.len()).unwrap_or_else(|e| {
+            tracing::warn!("Mailkonten nicht lesbar: {e:#}");
+            0
+        }),
     })))
 }
 
@@ -4713,7 +4707,7 @@ mod login_tests {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::test_db(dir.path()).await;
         let ini = dir.path().join("elager.ini");
-        std::fs::write(&ini, "[Mail.blacksmith]\nPasswort=Konto-Geheim-7\n").unwrap();
+        std::fs::write(&ini, "[Mail.blacksmith]\nServer=127.0.0.1\nPasswort=Konto-Geheim-7\n").unwrap();
         let a = Actor::new("t");
         crate::auth::create_role(&db, &a, &crate::auth::RoleInput { name: Some("Buero".into()), rechte: Some(vec!["einstellungen".into()]), info: None }).await.unwrap();
         add_user(&db, "chef", "admin").await;
@@ -4733,17 +4727,20 @@ mod login_tests {
         let id = k["id"].as_i64().unwrap();
         assert_eq!(k["passwort_in_ini"], true, "{k}");
         assert_eq!(k["ini_zeilen"][0], "[Mail.blacksmith]");
+        assert_eq!(k["ini_zeilen"][1], "Server=127.0.0.1", "the password is bound to the server");
+        assert_eq!(k["standard"], false, "never the default by itself");
         // a password is never taken
         let r = http(addr, "POST", "/api/mail-accounts", &chef, &json!({"id": id, "passwort": "neu"}).to_string()).await;
         assert_eq!(r.status, 400, "{}", r.body);
         let r = http(addr, "PUT", "/api/settings/elager", &chef, &json!({"fingerprint": "", "changes": [{"section": "Mail.blacksmith", "key": "Passwort", "value": "neu"}]}).to_string()).await;
         assert_eq!(r.status, 403, "{}", r.body);
         assert!(std::fs::read_to_string(&ini).unwrap().contains("Konto-Geheim-7"), "ini unchanged");
-        // sending of invoices uses the account (its purpose); purchase orders too (the first account is the default)
+        // sending of invoices uses the account (its purpose); purchase orders stay with the ini (no default)
         let info = http(addr, "GET", "/api/info", &chef, "").await.json();
         assert_eq!(info["mail"]["konto"], "blacksmith", "{info}");
+        assert_eq!(info["mail"]["configured"], true, "{info}");
         assert_eq!(info["mail"]["absender"], "Schmiede <blacksmith@example.org>");
-        assert_eq!(info["mail_bestellungen"]["konto"], "blacksmith", "{info}");
+        assert_eq!(info["mail_bestellungen"]["konto"], json!(null), "{info}");
         // the office: reads and edits, but not the connection
         let buero = login(addr, "buero").await;
         let buero = [("Cookie", buero.as_str()), ("Origin", origin.as_str())];
@@ -4753,6 +4750,8 @@ mod login_tests {
         assert_eq!(all["verwendung"][0], json!({"zweck": "rechnungsversand", "konto": "blacksmith"}));
         let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "bezeichnung": "Versand", "zwecke": ["rechnungsversand", "bestellungen"]}).to_string()).await;
         assert_eq!(r.status, 200, "{}", r.body);
+        let info = http(addr, "GET", "/api/info", &chef, "").await.json();
+        assert_eq!(info["mail_bestellungen"]["konto"], "blacksmith", "{info}");
         let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "smtp_server": "mail.example.com"}).to_string()).await;
         assert_eq!(r.status, 403, "{}", r.body);
         assert!(r.body.contains("Benutzer"), "{}", r.body);

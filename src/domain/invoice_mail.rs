@@ -677,8 +677,8 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         body: text,
         attachments: vec![mail::Attachment { name: name.clone(), content_type: "application/pdf".into(), bytes }],
     };
-    match mail::send(&cfg, &out).await {
-        Ok(mid) => {
+    match mail::send_message(&cfg, &out).await {
+        Ok((mid, copy)) => {
             // logged before the database row: the server log keeps the send even if the row fails
             tracing::info!("{} {} per E-Mail an {} versendet von {} ({mid})", kind.label(), inv.nummer.clone().unwrap_or_default(), an_text, actor.user);
             let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
@@ -690,6 +690,10 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
                     (0, Some(format!("Die E-Mail wurde versendet (Message-ID {mid}), das Versandprotokoll ließ sich aber nicht schreiben: {e}")))
                 }
             };
+            // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            if let Some(c) = copy {
+                c.spawn();
+            }
             Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }
         Err(e) => {

@@ -184,6 +184,8 @@ pub fn check_kurzname(s: &str) -> Result<String> {
 fn check_folder(s: Option<String>, what: &str) -> Result<Option<String>> {
     match s {
         Some(f) if f.contains(['\r', '\n', '"', '\\']) || f.chars().any(char::is_control) => Err(invalid(format!("{what}: ungültiger Ordnername"))),
+        // IMAP names folders in modified UTF-7, which ElageR does not encode yet
+        Some(f) if !f.is_ascii() => Err(invalid(format!("{what} „{f}“: nur ASCII-Zeichen (Umlaute in Ordnernamen kann ElageR noch nicht an IMAP übergeben)"))),
         other => Ok(other),
     }
 }
@@ -228,13 +230,16 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
     };
     for (k, v) in obj {
         let key = k.to_lowercase();
+        // the read-only fields of the view come back unchanged from the GUI
+        if matches!(key.as_str(), "id" | "passwort_in_ini" | "passwort_fehler" | "ini_abschnitt" | "ini_zeilen" | "verwendet_fuer" | "versand") {
+            continue;
+        }
         if key.contains("pass") || key.contains("secret") || key.contains("kennwort") {
             return Err(invalid(
                 "Passwörter nimmt ElageR hier nicht an: sie stehen nur in der elager.ini des Servers (Abschnitt [Mail.<Kurzname>], Passwort=…)",
             ));
         }
         match key.as_str() {
-            "id" | "passwort_in_ini" | "passwort_fehler" | "ini_abschnitt" | "ini_zeilen" | "verwendet_fuer" => {}
             "kurzname" => a.kurzname = text(v, k)?.unwrap_or_default(),
             "bezeichnung" => a.bezeichnung = text(v, k)?,
             "absender_email" => a.absender_email = text(v, k)?.unwrap_or_default(),
@@ -340,11 +345,12 @@ pub fn connection_changed(old: Option<&MailAccount>, new: &MailAccount) -> bool 
         || o.imap_server != new.imap_server
         || o.imap_port != new.imap_port
         || o.imap_sicherheit != new.imap_sicherheit
-        || o.imap_user() != new.imap_user()
+        // the IMAP login (it falls back to the sender) counts only with an IMAP server
+        || (new.imap_server.is_some() && o.imap_user() != new.imap_user())
 }
 
 /// Creates (no `id`) or changes (`id`) an account; omitted keys keep their
-/// value (a new account: active, default when it is the first active one).
+/// value (a new account: active, not the default).
 /// `guard` sees the old and the checked new account before anything is
 /// written (the API's rights check for connection changes). Marking one as
 /// default clears the mark elsewhere.
@@ -369,7 +375,8 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
             smtp_sicherheit: "starttls".into(),
             imap_sicherheit: "tls".into(),
             aktiv: true,
-            standard: !all.iter().any(|x| x.aktiv && x.standard),
+            // never the default by itself: sending through an account is chosen explicitly
+            standard: false,
             ..Default::default()
         },
     };

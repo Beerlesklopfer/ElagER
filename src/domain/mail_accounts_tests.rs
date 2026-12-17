@@ -78,9 +78,13 @@ fn apply_checks() {
     assert!(bad(json!({"imap_sicherheit": "none"})).contains("IMAP nur verschlüsselt"));
     assert!(bad(json!({"imap_server": null})).contains("IMAP-Server"), "folders without IMAP server");
     assert!(bad(json!({"ordner_gesendet": "Sent\"x"})).contains("Ordnername"));
+    assert!(bad(json!({"ordner_gesendet": "Gesendete Objekte – ä"})).contains("ASCII"));
     assert!(bad(json!({"zwecke": ["werbung"]})).contains("Unbekannter Zweck"));
     assert!(bad(json!({"standard": true, "aktiv": false})).contains("inaktives"));
     assert!(bad(json!({"irgendwas": 1})).contains("Unbekanntes Feld"));
+    // the read-only fields of the view come back from the GUI and are ignored
+    let mut v = a.clone();
+    apply(&mut v, &json!({"passwort_in_ini": true, "passwort_fehler": null, "ini_zeilen": [], "versand": {"configured": true}})).unwrap();
     // the local relay: no server, no user
     let mut r = acc(0, "relay", &[], false, true);
     apply(&mut r, &json!({"smtp_sicherheit": "none", "zwecke": "rechnungsversand, allgemein"})).unwrap();
@@ -105,12 +109,20 @@ fn connection_change() {
         |x: &mut MailAccount| x.imap_server = Some("imap.example.com".into()),
         |x: &mut MailAccount| x.imap_sicherheit = "starttls".into(),
         |x: &mut MailAccount| x.kurzname = "anders".into(),
-        |x: &mut MailAccount| x.absender_email = "neu@example.org".into(),
     ] {
         let mut c = a.clone();
         f(&mut c);
         assert!(connection_changed(Some(&a), &c), "{c:?}");
     }
+    // the sender is the IMAP login only when there is an IMAP server
+    let mut c = a.clone();
+    c.absender_email = "neu@example.org".into();
+    assert!(!connection_changed(Some(&a), &c), "no IMAP: the sender is no login");
+    let mut i = a.clone();
+    i.imap_server = Some("mail.example.org".into());
+    let mut c = i.clone();
+    c.absender_email = "neu@example.org".into();
+    assert!(connection_changed(Some(&i), &c), "IMAP login follows the sender");
     // the short name in another case names the same ini section
     let mut c = a.clone();
     c.kurzname = "K".into();
@@ -125,7 +137,7 @@ pub(crate) async fn accounts(db: &Db) {
     let k1 = save(db, &a, &json!({"kurzname": "rechnung", "absender_email": "rechnung@example.org", "imap_server": "mail.example.org", "imap_benutzer": "rechnung@example.org", "ordner_eingang": "INBOX", "zwecke": ["eingangsrechnungen"]}), |_, _| Ok(()))
         .await
         .unwrap();
-    assert!(k1.standard && k1.aktiv, "the first one is the default");
+    assert!(!k1.standard && k1.aktiv, "the first one is not the default by itself");
     assert_eq!((k1.smtp_sicherheit.as_str(), k1.imap_sicherheit.as_str()), ("starttls", "tls"));
     let k2 = save(
         db,
@@ -158,6 +170,7 @@ pub(crate) async fn accounts(db: &Db) {
     assert_eq!(all[0].kurzname, "blacksmith", "default first");
     assert!(!all[1].standard);
     assert_eq!(pick(&all, RECHNUNGSVERSAND).unwrap().id, k2.id);
+    assert_eq!(pick(&all, "allgemein").unwrap().id, k2.id, "no account for it: the default");
     assert_eq!(pick(&all, "eingangsrechnungen").unwrap().id, k1.id);
     // a password is refused, the row has no column for it
     assert!(save(db, &a, &json!({"id": k1.id, "passwort": "x"}), |_, _| Ok(())).await.is_err());

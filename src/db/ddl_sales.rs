@@ -1151,7 +1151,9 @@ pub fn statements(b: Backend) -> Vec<String> {
         create_table(b, "elager_bestellung_versand", BESTELLUNG_VERSAND, &[]),
         index(b, false, "elager_bestellung_versand_ix", "elager_bestellung_versand", "Bestellung_ID"),
         create_table(b, "elager_mailkonto", MAILKONTO, &[]),
-        index(b, true, "elager_mailkonto_ux", "elager_mailkonto", "Kurzname"),
+        // the short name names the ini section [Mail.<Kurzname>], which ignores case:
+        // MySQL/MariaDB fold case in the collation, SQLite/PostgreSQL index LOWER()
+        index(b, true, "elager_mailkonto_kurzname_ux", "elager_mailkonto", if b == Backend::MySql { "Kurzname" } else { "LOWER(Kurzname)" }),
     ];
     v.extend(columns_v24(b));
     v.extend(stamp_triggers(b));

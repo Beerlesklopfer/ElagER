@@ -29,6 +29,8 @@
 
   const editable = $derived(!!data && !data.schreibgeschuetzt && (!loggedIn() || can('einstellungen')));
   const purposeLabel = (z) => t(`mailacc.purpose.${z}`);
+  // a password in the ini binds the connection: only `benutzer` changes it (the server refuses too)
+  const connLocked = $derived(!!v?.id && !!v?.passwort_in_ini && loggedIn() && !can('benutzer'));
 
   async function load() {
     error = null;
@@ -38,7 +40,7 @@
 
   const SEC = ['starttls', 'tls', 'none'];
   function add() {
-    v = { aktiv: true, smtp_sicherheit: 'starttls', imap_sicherheit: 'tls', zwecke: [], standard: !data?.konten?.some((k) => k.standard && k.aktiv) };
+    v = { aktiv: true, smtp_sicherheit: 'starttls', imap_sicherheit: 'tls', zwecke: [], standard: false };
     formError = null;
     open = true;
   }
@@ -184,31 +186,32 @@
 
 <Modal bind:open title={v.id ? t('mailacc.edit') : t('mailacc.new')} width={680} name="mail-account">
   <form id={formId} class="form" onsubmit={save}>
-    <label class="field">{t('mailacc.short_name')}<input type="text" class="mono" bind:value={v.kurzname} required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" spellcheck="false" autocomplete="off" />
+    <label class="field">{t('mailacc.short_name')}<input type="text" class="mono" bind:value={v.kurzname} disabled={connLocked} required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" spellcheck="false" autocomplete="off" />
       <span class="hint">{t('mailacc.short_name_hint')}</span></label>
     <label class="field">{t('common.name')}<input type="text" bind:value={v.bezeichnung} maxlength="100" /></label>
     <label class="field">{t('mailacc.sender_address')}<input type="email" bind:value={v.absender_email} required maxlength="250" autocomplete="off" placeholder="rechnung@example.org" /></label>
     <label class="field">{t('mailacc.sender_name')}<input type="text" bind:value={v.absender_name} maxlength="100" /></label>
 
+    {#if connLocked}<p class="wide small hint">{t('mailacc.conn_locked')}</p>{/if}
     <fieldset class="wide">
       <legend>SMTP</legend>
       <div class="grid3">
-        <label class="field">{t('mailacc.server')}<input type="text" bind:value={v.smtp_server} maxlength="250" placeholder="mail.example.org" spellcheck="false" autocomplete="off" /></label>
-        <label class="field">{t('mailacc.port')}<input type="number" min="1" max="65535" step="1" bind:value={v.smtp_port} placeholder={v.smtp_server ? (v.smtp_sicherheit === 'tls' ? '465' : v.smtp_sicherheit === 'none' ? '25' : '587') : '25'} /></label>
-        <label class="field">{t('mailacc.security')}<select bind:value={v.smtp_sicherheit}>{#each SEC as s}<option value={s}>{t(`mailacc.sec.${s}`)}</option>{/each}</select></label>
+        <label class="field">{t('mailacc.server')}<input type="text" bind:value={v.smtp_server} disabled={connLocked} maxlength="250" placeholder="mail.example.org" spellcheck="false" autocomplete="off" /></label>
+        <label class="field">{t('mailacc.port')}<input type="number" min="1" max="65535" step="1" bind:value={v.smtp_port} disabled={connLocked} placeholder={v.smtp_server ? (v.smtp_sicherheit === 'tls' ? '465' : v.smtp_sicherheit === 'none' ? '25' : '587') : '25'} /></label>
+        <label class="field">{t('mailacc.security')}<select bind:value={v.smtp_sicherheit} disabled={connLocked}>{#each SEC as s}<option value={s}>{t(`mailacc.sec.${s}`)}</option>{/each}</select></label>
       </div>
-      <label class="field">{t('mailacc.user')}<input type="text" bind:value={v.smtp_benutzer} maxlength="250" spellcheck="false" autocomplete="off" /></label>
+      <label class="field">{t('mailacc.user')}<input type="text" bind:value={v.smtp_benutzer} disabled={connLocked} maxlength="250" spellcheck="false" autocomplete="off" /></label>
       <span class="hint">{t('mailacc.smtp_hint')}</span>
     </fieldset>
 
     <fieldset class="wide">
       <legend>IMAP</legend>
       <div class="grid3">
-        <label class="field">{t('mailacc.server')}<input type="text" bind:value={v.imap_server} maxlength="250" placeholder="mail.example.org" spellcheck="false" autocomplete="off" /></label>
-        <label class="field">{t('mailacc.port')}<input type="number" min="1" max="65535" step="1" bind:value={v.imap_port} placeholder={v.imap_sicherheit === 'tls' ? '993' : '143'} /></label>
-        <label class="field">{t('mailacc.security')}<select bind:value={v.imap_sicherheit}>{#each SEC.filter((s) => s !== 'none') as s}<option value={s}>{t(`mailacc.sec.${s}`)}</option>{/each}</select></label>
+        <label class="field">{t('mailacc.server')}<input type="text" bind:value={v.imap_server} disabled={connLocked} maxlength="250" placeholder="mail.example.org" spellcheck="false" autocomplete="off" /></label>
+        <label class="field">{t('mailacc.port')}<input type="number" min="1" max="65535" step="1" bind:value={v.imap_port} disabled={connLocked} placeholder={v.imap_sicherheit === 'tls' ? '993' : '143'} /></label>
+        <label class="field">{t('mailacc.security')}<select bind:value={v.imap_sicherheit} disabled={connLocked}>{#each SEC.filter((s) => s !== 'none') as s}<option value={s}>{t(`mailacc.sec.${s}`)}</option>{/each}</select></label>
       </div>
-      <label class="field">{t('mailacc.user')}<input type="text" bind:value={v.imap_benutzer} maxlength="250" spellcheck="false" autocomplete="off" placeholder={v.smtp_benutzer || v.absender_email || ''} /></label>
+      <label class="field">{t('mailacc.user')}<input type="text" bind:value={v.imap_benutzer} disabled={connLocked} maxlength="250" spellcheck="false" autocomplete="off" placeholder={v.smtp_benutzer || v.absender_email || ''} /></label>
       <div class="grid2">
         <label class="field">{t('mailacc.folder_sent')}<input type="text" bind:value={v.ordner_gesendet} maxlength="250" placeholder="Sent" disabled={!v.imap_server} /></label>
         <label class="field">{t('mailacc.folder_inbox')}<input type="text" bind:value={v.ordner_eingang} maxlength="250" placeholder="INBOX" disabled={!v.imap_server} /></label>
