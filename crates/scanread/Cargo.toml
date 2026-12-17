@@ -5,7 +5,7 @@
 # server (/api/scan, MCP camera_read_code) and the browser (WebAssembly, crates/scanread-wasm).
 [package]
 name = "scanread"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 publish = false
