@@ -27,6 +27,8 @@ pub enum DocKind {
     DeliveryNote,
     /// purchase order to a supplier (`domain::purchase_order`)
     PurchaseOrder,
+    /// offer to a customer (`domain::offer`)
+    Offer,
 }
 
 impl DocKind {
@@ -37,6 +39,7 @@ impl DocKind {
             DocKind::CreditNote => "Gutschrift",
             DocKind::DeliveryNote => "Lieferschein",
             DocKind::PurchaseOrder => "Bestellung",
+            DocKind::Offer => "Angebot",
         }
     }
 
@@ -47,6 +50,7 @@ impl DocKind {
             DocKind::CreditNote => "GS",
             DocKind::DeliveryNote => "LS",
             DocKind::PurchaseOrder => "BE",
+            DocKind::Offer => "AN",
         }
     }
 }

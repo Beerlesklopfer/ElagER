@@ -153,7 +153,7 @@ pub const ADR_BANK_MIGRATED: &str = "bankkonto_adr_migrated";
 
 /// Column types, mapped per backend.
 #[derive(Clone, Copy)]
-enum Ty {
+pub(super) enum Ty {
     Id,
     Guid,
     GuidT,
@@ -198,7 +198,7 @@ impl Ty {
 }
 
 /// (name, type, constraint suffix)
-type Col = (&'static str, Ty, &'static str);
+pub(super) type Col = (&'static str, Ty, &'static str);
 
 const STAMP: [Col; 4] = [("ID", Ty::Id, ""), ("IDGUID", Ty::Guid, ""), ("IDGUIDT", Ty::GuidT, ""), ("AendDatum", Ty::Ts, "")];
 
@@ -543,7 +543,7 @@ fn sqlite_dates(b: Backend, cols: &[&str]) -> Vec<&'static str> {
         .collect()
 }
 
-fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String {
+pub(super) fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String {
     let mut parts: Vec<String> = STAMP
         .iter()
         .chain(cols)
@@ -557,7 +557,7 @@ fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]) -> String
     format!("CREATE TABLE IF NOT EXISTS {name} ({}){cs}", parts.join(", "))
 }
 
-fn index(b: Backend, unique: bool, name: &str, table: &str, cols: &str) -> String {
+pub(super) fn index(b: Backend, unique: bool, name: &str, table: &str, cols: &str) -> String {
     let u = if unique { "UNIQUE " } else { "" };
     match b {
         Backend::MySql => format!("{TRY}CREATE {u}INDEX {name} ON {table} ({cols})"),
@@ -568,7 +568,7 @@ fn index(b: Backend, unique: bool, name: &str, table: &str, cols: &str) -> Strin
 /// NULL-safe "column differs between OLD and NEW". MySQL/MariaDB compare the
 /// bytes: the column collation would take a change of case, accents or
 /// trailing spaces for "equal".
-fn differs(b: Backend, c: &str) -> String {
+pub(super) fn differs(b: Backend, c: &str) -> String {
     match b {
         Backend::Sqlite => format!("NEW.{c} IS NOT OLD.{c}"),
         Backend::Postgres => format!("NEW.{c} IS DISTINCT FROM OLD.{c}"),
@@ -578,7 +578,7 @@ fn differs(b: Backend, c: &str) -> String {
 
 /// True if any column of `cols` other than `free` (and the stamp columns
 /// AendDatum, IDGUIDT, and IDGUID while it is still NULL) differs.
-fn protected_changed(b: Backend, cols: &[Col], free: &[&str]) -> String {
+pub(super) fn protected_changed(b: Backend, cols: &[Col], free: &[&str]) -> String {
     let mut terms = vec![differs(b, "ID"), format!("(OLD.IDGUID IS NOT NULL AND {})", differs(b, "IDGUID"))];
     terms.extend(cols.iter().map(|c| c.0).filter(|c| !free.contains(c)).map(|c| differs(b, c)));
     format!("({})", terms.join(" OR "))
@@ -589,7 +589,7 @@ fn protected_changed(b: Backend, cols: &[Col], free: &[&str]) -> String {
 /// condition is evaluated (PostgreSQL, MySQL/MariaDB; SQLite holds the
 /// database write lock anyway), so a concurrent change of those rows is waited
 /// for and seen.
-struct Rule {
+pub(super) struct Rule {
     event: &'static str,
     when: String,
     msg: &'static str,
@@ -597,7 +597,7 @@ struct Rule {
 }
 
 impl Rule {
-    fn new(event: &'static str, when: impl Into<String>, msg: &'static str) -> Rule {
+    pub(super) fn new(event: &'static str, when: impl Into<String>, msg: &'static str) -> Rule {
         Rule { event, when: when.into(), msg, lock: Vec::new() }
     }
 }
@@ -606,7 +606,7 @@ const MSG_RE: &str = "Rechnung ist ausgestellt und gesperrt (GoBD): nur bezahlt,
 const MSG_REPOS: &str = "Position einer ausgestellten Rechnung ist gesperrt (GoBD)";
 const MSG_LS: &str = "Lieferschein ist ausgeliefert und gesperrt: nur berechnet und storniert sind möglich";
 const MSG_LSPOS: &str = "Position eines ausgelieferten Lieferscheins ist gesperrt";
-const MSG_NEW_DRAFT: &str = "Ein neuer Beleg beginnt als Entwurf (Status Entwurf)";
+pub(super) const MSG_NEW_DRAFT: &str = "Ein neuer Beleg beginnt als Entwurf (Status Entwurf)";
 const MSG_DRAFT_LINES: &str = "Entwurf hat noch Positionen: erst die Positionen löschen";
 const MSG_LS_INVOICE: &str = "Lieferschein: berechnet nur mit gültiger Rechnung, zurück nur nach Storno der Rechnung";
 const MSG_UST_OVERLAP: &str = "USt-Satz überschneidet sich mit einem Zeitraum derselben Kategorie und Stufe";
@@ -616,7 +616,7 @@ const MSG_NK: &str = "Nummernkreis ist in Gebrauch: Nummer nicht verringerbar, A
 const MSG_STD: &str = "Es gibt schon ein Standardkonto: höchstens eines je Inhaber";
 const MSG_FS: &str = "Festschreibung ist schon gewählt und nicht mehr änderbar";
 const MSG_FS_VAL: &str = "Festschreibung: manuell (ohne Frist) oder automatisch mit Frist von 1 bis 3650 Tagen";
-const MSG_VERSAND: &str = "Versandprotokoll ist unveränderlich: Einträge werden weder geändert noch gelöscht";
+pub(super) const MSG_VERSAND: &str = "Versandprotokoll ist unveränderlich: Einträge werden weder geändert noch gelöscht";
 const MSG_BE: &str = "Bestellung ist versendet oder storniert und gesperrt: keine Änderung mehr möglich";
 const MSG_BE_NR: &str = "Die Nummer einer Bestellung ist fest";
 const MSG_BE_DEL: &str = "Bestellungen werden nicht gelöscht (lückenlose Nummern): stornieren";
@@ -628,7 +628,7 @@ const MSG_NK_PREFIX: &str = "Präfix wird im selben Jahr schon von Rechnungen od
 /// or UPDATE may take the ID or number of a locked document. The last rule
 /// matters on SQLite: `INSERT OR REPLACE`/`UPDATE OR REPLACE` delete the
 /// conflicting row without firing DELETE triggers.
-fn header_rules(table: &str, lines: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
+pub(super) fn header_rules(table: &str, lines: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
     let taken = |not_self: &str| {
         format!(
             "EXISTS (SELECT 1 FROM {table} o WHERE (o.ID = NEW.ID OR o.Nummer = NEW.Nummer) AND o.Status <> 'Entwurf'{not_self})"
@@ -695,7 +695,7 @@ fn lieferschein_rules(b: Backend) -> Vec<Rule> {
 /// a document being issued concurrently (R1 must lock the document FOR UPDATE
 /// while issuing). On SQLite `INSERT OR REPLACE`/`UPDATE OR REPLACE` must not
 /// take over the ID of a locked line (no DELETE trigger fires there).
-fn line_rules(table: &str, parent: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
+pub(super) fn line_rules(table: &str, parent: &str, fk: &str, msg: &'static str) -> Vec<Rule> {
     let locked = |rec: &str| format!("EXISTS (SELECT 1 FROM {parent} p WHERE p.ID = {rec}.{fk} AND p.Status <> 'Entwurf')");
     let taken = |not_self: &str| {
         format!(
@@ -824,7 +824,7 @@ fn bankkonto_rules() -> Vec<Rule> {
 
 /// A send log (`elager_rechnung_versand`, `elager_bestellung_versand`):
 /// append-only (the stamp columns may follow).
-fn versand_rules(b: Backend, cols: &[Col]) -> Vec<Rule> {
+pub(super) fn versand_rules(b: Backend, cols: &[Col]) -> Vec<Rule> {
     vec![Rule::new("UPDATE", protected_changed(b, cols, &[]), MSG_VERSAND), Rule::new("DELETE", "1 = 1", MSG_VERSAND)]
 }
 
@@ -859,7 +859,7 @@ fn lock_name(table: &str, event: &str, n: usize) -> String {
 }
 
 /// BEFORE triggers raising `msg` when `when` holds.
-fn lock_triggers(b: Backend, table: &str, rules: &[Rule]) -> Vec<String> {
+pub(super) fn lock_triggers(b: Backend, table: &str, rules: &[Rule]) -> Vec<String> {
     let mut v = Vec::new();
     let mut seen: Vec<&str> = Vec::new();
     for r in rules {

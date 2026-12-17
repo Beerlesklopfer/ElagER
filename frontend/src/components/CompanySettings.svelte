@@ -12,6 +12,7 @@
   import { ask } from '../lib/confirm.svelte.js';
   import { vatIdError, taxNumberError } from '../lib/company.js';
   import BankAccounts from './BankAccounts.svelte';
+  import OfferSettings from './OfferSettings.svelte';
 
   let { dirty = $bindable(0) } = $props();
   const uid = $props.id();
@@ -305,6 +306,10 @@
 
 <section class="panel">
   <BankAccounts />
+</section>
+
+<section class="panel">
+  <OfferSettings />
 </section>
 
 <section class="panel">

@@ -41,6 +41,8 @@ pub const FOR_INVOICE: &[&str] = &["rechnung", "allgemein"];
 pub const FOR_REMINDER: &[&str] = &["mahnung", "rechnung", "allgemein"];
 /// Recipient order of purchase orders to suppliers.
 pub const FOR_ORDER: &[&str] = &["bestellung", "allgemein"];
+/// Recipient order of offers to customers.
+pub const FOR_OFFER: &[&str] = &["angebot", "allgemein"];
 
 /// Salutation codes (stored), German label; NULL: none.
 pub const SALUTATIONS: &[(&str, &str)] = &[("frau", "Frau"), ("herr", "Herr"), ("neutral", "neutral")];

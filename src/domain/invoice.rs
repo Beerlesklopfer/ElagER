@@ -81,6 +81,11 @@ impl Store {
         self.own_template("bestellung.typ", invoicepdf::ORDER_TEMPLATE)
     }
 
+    /// The template of offers: `vorlage/angebot.typ`, else the built-in one.
+    pub fn offer_template(&self) -> Result<String> {
+        self.own_template("angebot.typ", invoicepdf::OFFER_TEMPLATE)
+    }
+
     fn own_template(&self, name: &str, builtin: &str) -> Result<String> {
         let own = self.root.join("vorlage").join(name);
         match std::fs::read_to_string(&own) {
@@ -105,24 +110,24 @@ impl Store {
 // ---------------------------------------------------------------------------
 
 /// `col` as text in a SELECT (`db::decimal`): the generic row decoder would turn DECIMAL into f64.
-fn dcol(b: Backend, col: &str) -> String {
+pub(crate) fn dcol(b: Backend, col: &str) -> String {
     decimal::select(b, col, &col.rsplit('.').next().unwrap_or(col).to_lowercase())
 }
 
 /// A DECIMAL read through [`dcol`] (or an integer), never through f64 arithmetic.
-fn dec(r: &Row, key: &str) -> Result<Option<Decimal>> {
+pub(crate) fn dec(r: &Row, key: &str) -> Result<Option<Decimal>> {
     decimal::get(r, key)
 }
 
 /// An EleLa DOUBLE (prices of projects and variants) as decimal, rounded to 4 places.
-fn from_float(v: Option<f64>) -> Decimal {
+pub(crate) fn from_float(v: Option<f64>) -> Decimal {
     v.filter(|f| f.is_finite())
         .and_then(|f| Decimal::from_str(&format!("{f}")).ok())
         .map(|d| d.round_dp(4))
         .unwrap_or_default()
 }
 
-fn date(r: &Row, key: &str) -> Option<NaiveDate> {
+pub(crate) fn date(r: &Row, key: &str) -> Option<NaiveDate> {
     match r.get(key)? {
         Value::Date(d) => Some(*d),
         Value::DateTime(d) => Some(d.date()),
@@ -130,30 +135,30 @@ fn date(r: &Row, key: &str) -> Option<NaiveDate> {
     }
 }
 
-fn text(r: &Row, key: &str) -> String {
+pub(crate) fn text(r: &Row, key: &str) -> String {
     r.text(key).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
-fn opt_date(d: Option<NaiveDate>) -> Value {
+pub(crate) fn opt_date(d: Option<NaiveDate>) -> Value {
     d.map(Value::Date).unwrap_or(Value::NullOf(ColKind::Date))
 }
-fn opt_int(i: Option<i64>) -> Value {
+pub(crate) fn opt_int(i: Option<i64>) -> Value {
     i.map(Value::Int).unwrap_or(Value::NullOf(ColKind::Int))
 }
-fn opt_text(s: &str) -> Value {
+pub(crate) fn opt_text(s: &str) -> Value {
     match s.trim() {
         "" => Value::Null,
         t => Value::Text(t.to_string()),
     }
 }
 /// The value for a `decimal::param` placeholder.
-fn dval(d: Decimal) -> Value {
+pub(crate) fn dval(d: Decimal) -> Value {
     decimal::value(Some(d.normalize()))
 }
 
 /// Row lock while issuing, cancelling or paying: `FOR UPDATE` (also on
 /// PostgreSQL: the line triggers take `FOR SHARE` on the document).
-fn lock_suffix(b: Backend) -> &'static str {
+pub(crate) fn lock_suffix(b: Backend) -> &'static str {
     match b {
         Backend::Sqlite => "",
         _ => " FOR UPDATE",
@@ -161,7 +166,7 @@ fn lock_suffix(b: Backend) -> &'static str {
 }
 
 /// INSERT returning the new ID on every backend.
-async fn insert(tx: &mut Tx, sql: &str, params: Vec<Value>) -> Result<i64> {
+pub(crate) async fn insert(tx: &mut Tx, sql: &str, params: Vec<Value>) -> Result<i64> {
     if tx.backend == Backend::Postgres {
         let rows = tx.query_owned(&format!("{sql} RETURNING ID"), params).await?;
         return rows.first().and_then(|r| r.int("id")).ok_or_else(|| anyhow!("Keine ID von INSERT erhalten"));
@@ -190,6 +195,17 @@ pub struct Ext {
 impl Ext {
     pub async fn of(db: &Db) -> Ext {
         let s = db.schema().await;
+        Ext {
+            projekt: s.has_col("elager_rechnung", "Projekt_ID"),
+            kunde_nr: s.has_col("elager_rechnung", "Kunde_Nr"),
+            einleitung: s.has_col("elager_rechnung", "Einleitung"),
+            bankkonto: s.has_table(super::sales_company::BANK),
+        }
+    }
+
+    /// The same from the schema of an open transaction.
+    pub fn of_tx(tx: &Tx) -> Ext {
+        let s = &tx.schema;
         Ext {
             projekt: s.has_col("elager_rechnung", "Projekt_ID"),
             kunde_nr: s.has_col("elager_rechnung", "Kunde_Nr"),
@@ -297,7 +313,7 @@ async fn invoice_bank_accounts(tx: &mut Tx, ext: &Ext, firma_id: Option<i64>, on
 
 const NO_SUPPLY_DATE: &str = "Kein Leistungsdatum angegeben: das Ausstellungsdatum gilt als Leistungsdatum";
 
-const NO_COMPANY: &str = "Betriebsdaten fehlen: zuerst unter Einstellungen → Betrieb den eigenen Betrieb erfassen (Name, Anschrift, Steuernummer, Bank, Kleinunternehmer ja/nein)";
+pub(crate) const NO_COMPANY: &str = "Betriebsdaten fehlen: zuerst unter Einstellungen → Betrieb den eigenen Betrieb erfassen (Name, Anschrift, Steuernummer, Bank, Kleinunternehmer ja/nein)";
 
 // ---------------------------------------------------------------------------
 // Customer
@@ -339,7 +355,7 @@ pub fn country_code(land: &str, default: &str) -> Option<String> {
 
 /// Customer snapshot of an address: company name (else the address name), the
 /// contact person as second line, VAT id.
-async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Party> {
+pub(crate) async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Party> {
     let r = tx
         .query_one("SELECT Bezeichnung, Firma, Name, Strasse, PLZ, Ort, Land, UsSTID, EMail, KundNr, Kunde, Gesperrt FROM adr WHERE ID = ?", &[Value::Int(adr_id)])
         .await?
@@ -370,7 +386,7 @@ async fn customer(tx: &mut Tx, adr_id: i64, default_country: &str) -> Result<Par
 }
 
 /// Refuses a text longer than its column (`max` characters).
-fn check_len(what: &str, v: &str, max: usize) -> Result<()> {
+pub(crate) fn check_len(what: &str, v: &str, max: usize) -> Result<()> {
     let n = v.chars().count();
     if n > max {
         return Err(invalid(format!("{what}: {n} Zeichen, höchstens {max} möglich")));
@@ -379,7 +395,7 @@ fn check_len(what: &str, v: &str, max: usize) -> Result<()> {
 }
 
 /// The customer snapshot fits the columns of `elager_rechnung` (fields of the address).
-fn check_customer(k: &Party) -> Result<()> {
+pub(crate) fn check_customer(k: &Party) -> Result<()> {
     for (what, v, max) in [
         ("Name bzw. Firma der Adresse", &k.name, 100),
         ("Ansprechpartner der Adresse", &k.zusatz, 100),
@@ -394,13 +410,13 @@ fn check_customer(k: &Party) -> Result<()> {
 }
 
 /// Customer number of an address (`adr.KundNr`), empty if none.
-async fn customer_number(tx: &mut Tx, adr_id: Option<i64>) -> Result<String> {
+pub(crate) async fn customer_number(tx: &mut Tx, adr_id: Option<i64>) -> Result<String> {
     let Some(a) = adr_id else { return Ok(String::new()) };
     Ok(tx.scalar("SELECT KundNr FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text().map(|s| s.trim().to_string()).unwrap_or_default())
 }
 
 /// Name of a project (`projekt.Bezeichnung`).
-async fn project_name(tx: &mut Tx, id: i64) -> Result<Option<String>> {
+pub(crate) async fn project_name(tx: &mut Tx, id: i64) -> Result<Option<String>> {
     Ok(tx.scalar("SELECT Bezeichnung FROM projekt WHERE ID = ?", &[Value::Int(id)]).await?.to_text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
@@ -488,6 +504,9 @@ pub struct Invoice {
     /// cancellation: the cancelled invoice
     pub bezug_id: Option<i64>,
     pub bezug_nummer: Option<String>,
+    /// the offer the invoice comes from (`kosten.ID`) and its number
+    pub angebot_id: Option<i64>,
+    pub angebot_nummer: Option<String>,
     /// cancelled invoice: its cancellation
     pub storno_id: Option<i64>,
     pub storno_nummer: Option<String>,
@@ -515,7 +534,7 @@ pub struct Invoice {
 
 const HEADER_COLS: &str = "ID, Nummer, Art, Status, Datum, Leistung_Von, Leistung_Bis, Faellig, Waehrung, Adr_ID, Kunde_Name, Kunde_Zusatz, \
      Kunde_Strasse, Kunde_PLZ, Kunde_Ort, Kunde_Land, Kunde_UStIdNr, Firma_ID, Firma_Name, Kleinunternehmer, Bezug_ID, Datei, Sha256, \
-     Ausgestellt_Von, Ausgestellt_Am, Bezahlt_Am";
+     Ausgestellt_Von, Ausgestellt_Am, Bezahlt_Am, Kosten_ID";
 
 fn header_select(b: Backend, ext: &Ext) -> String {
     format!(
@@ -658,6 +677,8 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
     let storno = tx
         .query_one("SELECT ID, Nummer FROM elager_rechnung WHERE Bezug_ID = ? AND Art = 'Storno' ORDER BY ID DESC", &[Value::Int(id)])
         .await?;
+    let angebot_id = h.int("kosten_id").filter(|k| *k > 0);
+    let angebot_nummer = offer_number(tx, angebot_id).await?;
     Ok(Invoice {
         id,
         nummer: h.text("nummer"),
@@ -681,6 +702,8 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         kleinunternehmer,
         bezug_id,
         bezug_nummer,
+        angebot_id,
+        angebot_nummer,
         storno_id: storno.as_ref().and_then(|r| r.int("id")),
         storno_nummer: storno.as_ref().and_then(|r| r.text("nummer")),
         summe_netto: dec(&h, "summe_netto")?,
@@ -741,7 +764,22 @@ fn draft_doc(
         bezug,
         projekt,
         einleitung,
+        angebot: None,
     }
+}
+
+/// Number of offer `kosten_id` (`elager_angebot`, DDL v29), None without one.
+pub(crate) async fn offer_number(tx: &mut Tx, kosten_id: Option<i64>) -> Result<Option<String>> {
+    let Some(k) = kosten_id else { return Ok(None) };
+    if !tx.schema.has_table("elager_angebot") {
+        return Ok(None);
+    }
+    Ok(tx
+        .scalar("SELECT Nummer FROM elager_angebot WHERE Kosten_ID = ?", &[Value::Int(k)])
+        .await?
+        .to_text()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty()))
 }
 
 /// Filter of [`list`].
@@ -853,7 +891,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
 // ---------------------------------------------------------------------------
 
 /// `null` and missing apart: `Some(None)` clears, `None` keeps.
-fn double_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+pub(crate) fn double_option<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
 
@@ -880,6 +918,9 @@ pub struct NewDraft {
     pub leistung_von: Option<NaiveDate>,
     pub leistung_bis: Option<NaiveDate>,
     pub positionen: Option<Vec<LineInput>>,
+    /// the offer it comes from (`kosten.ID`, `domain::offer::to_invoice`)
+    #[serde(default)]
+    pub kosten_id: Option<i64>,
 }
 
 /// A line of a draft as entered (prices net).
@@ -933,7 +974,7 @@ pub struct DraftPatch {
     pub positionen: Option<Vec<LineInput>>,
 }
 
-async fn require_company(tx: &mut Tx, ext: &Ext) -> Result<Company> {
+pub(crate) async fn require_company(tx: &mut Tx, ext: &Ext) -> Result<Company> {
     company(tx, ext, super::today(), false).await?.ok_or_else(|| invalid(NO_COMPANY))
 }
 
@@ -964,7 +1005,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
     let id = insert(
         &mut tx,
         "INSERT INTO elager_rechnung (Art, Status, Waehrung, Adr_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, Kunde_PLZ, Kunde_Ort, \
-         Kunde_Land, Kunde_UStIdNr, Kleinunternehmer, Leistung_Von, Leistung_Bis) VALUES ('Rechnung', 'Entwurf', 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         Kunde_Land, Kunde_UStIdNr, Kleinunternehmer, Leistung_Von, Leistung_Bis, Kosten_ID) VALUES ('Rechnung', 'Entwurf', 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         vec![
             opt_int(adr_id),
             opt_text(&kunde.name),
@@ -977,6 +1018,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
             Value::Int(c.kleinunternehmer as i64),
             opt_date(n.leistung_von),
             opt_date(n.leistung_bis),
+            opt_int(n.kosten_id),
         ],
     )
     .await?;
@@ -995,7 +1037,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
 }
 
 /// Lines from a project (and its customer).
-async fn project_lines(tx: &mut Tx, id: i64, which: ProjectLines, c: &Company) -> Result<(Option<i64>, Vec<LineInput>)> {
+pub(crate) async fn project_lines(tx: &mut Tx, id: i64, which: ProjectLines, c: &Company) -> Result<(Option<i64>, Vec<LineInput>)> {
     let p = tx
         .query_one("SELECT ID, Bezeichnung, Variante, VPreis, Adr_ID, BauteilVariante_ID FROM projekt WHERE ID = ?", &[Value::Int(id)])
         .await?
@@ -1071,7 +1113,7 @@ async fn project_lines(tx: &mut Tx, id: i64, which: ProjectLines, c: &Company) -
 }
 
 /// VAT category, rate and rate row of an entered line.
-async fn line_vat(tx: &mut Tx, l: &LineInput, c: &Company, on: NaiveDate) -> Result<(String, Decimal, Option<i64>)> {
+pub(crate) async fn line_vat(tx: &mut Tx, l: &LineInput, c: &Company, on: NaiveDate) -> Result<(String, Decimal, Option<i64>)> {
     let kat = l.ust_kategorie.as_deref().map(|k| k.trim().to_uppercase()).filter(|k| !k.is_empty());
     if c.kleinunternehmer {
         return match kat.as_deref() {
@@ -1496,7 +1538,8 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
         Some(k) => k,
         None => customer_number(tx, h.int("adr_id")).await?,
     };
-    let probe = draft_doc(&h, &pos, &c, small, today, "ENTWURF", bezug.clone(), projekt, kunde_nr);
+    let mut probe = draft_doc(&h, &pos, &c, small, today, "ENTWURF", bezug.clone(), projekt, kunde_nr);
+    probe.angebot = offer_number(tx, h.int("kosten_id").filter(|k| *k > 0)).await?;
     let problems = einvoice::check(&probe);
     if !problems.is_empty() {
         return Err(invalid(format!("Nicht ausstellbar: {}", problems.join("; "))));
@@ -1736,7 +1779,8 @@ pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
         Some(k) => k,
         None => customer_number(&mut tx, h.int("adr_id")).await?,
     };
-    let doc = draft_doc(&h, &pos, &c, small, today, "ENTWURF", None, projekt, kunde_nr);
+    let mut doc = draft_doc(&h, &pos, &c, small, today, "ENTWURF", None, projekt, kunde_nr);
+    doc.angebot = offer_number(&mut tx, h.int("kosten_id").filter(|k| *k > 0)).await?;
     let logo = load_logo(&mut tx, c.logo_id).await?;
     drop(tx);
     let template = store.template()?;

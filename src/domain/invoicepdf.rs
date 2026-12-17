@@ -37,6 +37,8 @@ use typst::{Library, LibraryExt, World};
 pub const DEFAULT_TEMPLATE: &str = include_str!("../../assets/invoice/rechnung.typ");
 /// The built-in template of purchase orders (`domain::purchase_order`).
 pub const ORDER_TEMPLATE: &str = include_str!("../../assets/invoice/bestellung.typ");
+/// The built-in template of offers (`domain::offer`).
+pub const OFFER_TEMPLATE: &str = include_str!("../../assets/invoice/angebot.typ");
 /// Name of the attached XML (Factur-X 1.0 / ZUGFeRD 2.1 and later).
 pub const XML_NAME: &str = "factur-x.xml";
 
