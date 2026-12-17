@@ -55,10 +55,14 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
 ### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
-- [ ] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
-- [ ] Texte: Aufbewahrungsfrist neutral formulieren, Ortsangaben „ElageR.ini“ in Mail-Hinweisen korrigieren.
-- [ ] nginx-Seite aus dem Paket nicht mehr als Conffile ausliefern, damit ein Update die eigene Konfiguration nicht ersetzt.
-- [ ] Wackelige Tests stabilisieren (`einzelinstanz`, `datasheet_text`, `aichat`).
+- [x] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
+- [x] Texte: Aufbewahrungsfrist neutral formulieren, Ortsangaben „ElageR.ini“ in Mail-Hinweisen korrigieren.
+- [x] nginx-Seite aus dem Paket nicht mehr als Conffile ausliefern, damit ein Update die eigene Konfiguration nicht ersetzt.
+- [x] Wackelige Tests stabilisieren (`einzelinstanz`, `datasheet_text`, `aichat`).
+- [ ] Angebote (EleLa `kosten`/`kostenpos`): aus Projekt, PDF und Mail, Angebot → Rechnung, Fassungen.
+- [ ] PDF-Vorschau im Dialog für Rechnung, Angebot und Bestellung.
+- [ ] Einstellungen → Mail: mehrere Konten mit Zweck (SMTP/IMAP), Passwörter nur in der `elager.ini`, Verbindungstest.
+- [ ] Gerber neu erzeugen aus der Platine (#177).
 - [ ] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
 ### Finanzbuchhaltung (0.5) – geplant

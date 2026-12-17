@@ -12,8 +12,13 @@
 #    the sudoers example still mentions it
 #  - licence in /usr/share/licenses/<package>/LICENSE instead of the Debian
 #    copyright file
-#  - the nginx site lies in /etc/nginx/sites-available like on Debian; nginx
-#    on Fedora/RHEL/openSUSE reads conf.d/ instead, so link or copy it there
+#  - the nginx site: the .deb carries only the template
+#    /usr/share/elager/nginx/elager.conf (its postinst writes the site once);
+#    the RPM also ships it as /etc/nginx/sites-available/elager.conf marked
+#    %config(noreplace): rpm never replaces an edited file there (the new one
+#    goes to .rpmnew) and asks nothing, and dropping it from the RPM would
+#    move an edited site to .rpmsave. nginx on Fedora/RHEL/openSUSE reads
+#    conf.d/ instead, so link or copy it there
 #  - no move of an old configuration from /var/lib/elager (only earlier .deb
 #    packages put it there)
 #  - dependencies come from rpmbuild's automatic ELF scan (glibc symbols)
@@ -52,6 +57,9 @@ umask 022
 tree="$work/tree"
 dpkg-deb -x "$deb" "$tree"
 rm -f "$tree/usr/sbin/elager-install-deb" "$tree/usr/share/doc/$name/copyright"
+if [[ -f $tree/usr/share/elager/nginx/elager.conf ]]; then
+    install -Dm644 "$tree/usr/share/elager/nginx/elager.conf" "$tree/etc/nginx/sites-available/elager.conf"
+fi
 rmdir "$tree/usr/sbin" "$tree/usr/share/doc/$name" 2>/dev/null || true
 install -Dm644 "$root/LICENSE" "$tree/usr/share/licenses/$name/LICENSE"
 
@@ -70,6 +78,7 @@ files="$work/files.txt"
     [[ -d usr/share/doc/$name ]] && echo "%dir /usr/share/doc/$name"
     [[ -d usr/share/doc/$name/examples ]] && echo "%dir /usr/share/doc/$name/examples"
     [[ -d usr/share/$name/kontenrahmen ]] && echo "%dir /usr/share/$name" && echo "%dir /usr/share/$name/kontenrahmen"
+    [[ -d usr/share/$name/nginx ]] && echo "%dir /usr/share/$name/nginx"
     echo "%dir /usr/share/licenses/$name"
 ) >"$files"
 

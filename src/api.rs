@@ -3114,7 +3114,8 @@ async fn project_revision_archive(State(st): State<Shared>, Path((id, vid)): Pat
         .into_response())
 }
 
-/// State of a Gerber ZIP: a released version, or a line (default main).
+/// State of a Gerber ZIP: `version` = that release's git tag; without it the
+/// head of `line` (default main) – the "Arbeitsstand" of the project view.
 #[derive(Deserialize, Default)]
 struct GerberQ {
     version: Option<i64>,
@@ -5242,6 +5243,52 @@ mod login_tests {
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
         assert_eq!(route_right(&Method::GET, "/board3d"), None);
+    }
+
+    /// The newest release has no Gerber files, the head of the line has:
+    /// without a version (or with `line=main`) info and ZIP give the head; the
+    /// release asked for explicitly stays empty and its ZIP is 404.
+    #[tokio::test]
+    async fn gerber_zip_without_version_packs_the_head() {
+        if !crate::githttp::testutil::git_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Audio");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Audio.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+        let c = crate::gitrepo::create_tag(&folder, "v1.0-B", "Rev B", "Test", "host").await.unwrap();
+        std::fs::write(folder.join("Audio-F_Cu.gbr"), "G04*").unwrap();
+        crate::gitrepo::must_t(&folder, &["add", "-A"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        crate::gitrepo::must_t(&folder, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "Gerber"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let addr = serve(Arc::new(s)).await;
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Audio", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        db.execute_raw(&format!(
+            "INSERT INTO projektversion (Projekt_ID, Version, Revision, Bezeichnung, Info) VALUES ({id}, '1.0', 'B', 'Version 1.0 Rev. B', 'git v1.0-B {c}')"
+        ))
+        .await
+        .unwrap();
+        let vid = db.scalar("SELECT MAX(ID) FROM projektversion", &[]).await.unwrap().as_i64().unwrap();
+        for q in ["", "?line=main"] {
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.body);
+            assert_eq!((r.json()["source"].clone(), r.json()["files"].clone()), (json!("head"), json!(["Audio-F_Cu.gbr"])), "{}", r.body);
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.head);
+            assert!(r.head.to_lowercase().contains("audio%2dmain%2d"), "{}", r.head);
+        }
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info?version={vid}"), &[], "").await;
+        assert_eq!((r.json()["source"].clone(), r.json()["tag"].clone(), r.json()["files"].clone()), (json!("tag"), json!("v1.0-B"), json!([])), "{}", r.body);
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip?version={vid}"), &[], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
     }
 
     /// A project folder (no repository) with only KiCad files: the Gerber ZIP

@@ -10,6 +10,8 @@
 #   systemctl --user mask --now elager-cli     # switch off for this user
 #   journalctl --user -u elager-cli            # log
 # Without a login it waits; after `elager-cli login` it picks the session up.
+# After a package update the daemon replaces itself with the new program
+# (exec, same PID) at a quiet moment: no restart of the unit needed.
 
 [Unit]
 Description=ElageR workstation daemon (elager-cli)

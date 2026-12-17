@@ -44,6 +44,8 @@ gpgv --keyring "$keyring" "$work/elager.deb.asc" "$work/elager.deb" >/dev/null 2
 pkg=$(dpkg-deb -f "$work/elager.deb" Package)
 [ "$pkg" = elager ] || die "Paket heißt „$pkg“, nicht „elager“"
 
-# a changed nginx site is kept without asking (the conffile prompt offers a shell)
+# the package has no conffiles (the nginx site in /etc is the admin's and not
+# in the package); the options keep an old installation's obsolete conffile
+# untouched without a prompt that offers a shell
 DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold -i "$work/elager.deb"
 echo "ElageR $(dpkg-deb -f "$work/elager.deb" Version) installiert. Neu starten: systemctl restart elager-server.service"
