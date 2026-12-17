@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-17 – Konzept Finanzbuchhaltung (`feat/buchungsjournal`)
+
+- `docs/BUCHHALTUNG.md`: Konzept für die Finanzbuchhaltung 0.5 – Buchungsjournal mit doppelter Buchführung (GoBD, unveränderbar, Storno nur per Gegenbuchung), Gewinnermittlung per EÜR, automatische Buchungen bei Rechnung, Zahlung und Storno, offene Posten, **Eingangsbelege** (Ausgaben; Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung erst nach Freigabe), Bankabgleich, DATEV-Export und unverbindliche Prognosen. Phasen J1–J6; `PLAN.md` angepasst.
+
 ### 2026-12-17 – Verkauf: Angebote (`feat/angebote`)
 
 - **Angebote** im Reiter „Verkauf“ (Bereich „Angebote“ neben „Rechnungen“, `#/sales/offers`): Liste mit Statusfilter (Entwurf, offen, abgelaufen, angenommen, abgelehnt) und Suche, Entwurf frei oder aus einem Projekt (Gerät, Stückliste, keine Positionen) wie bei Rechnungen, im Entwurf alles änderbar (Betreff, Kunde, gültig bis, Projekt, Einleitung, Schlusstext, Positionen netto). Recht wie Rechnungen (`einstellungen`); eine nur lesende Datenbank lehnt jede Änderung ab.

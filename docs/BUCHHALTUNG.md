@@ -1,6 +1,6 @@
 # Konzept: Buchungsjournal (doppelte Buchführung) in ElageR
 
-Stand: 15.12.2026. Status: **Entwurf.** Kennzeichnung wie in
+Stand: 17.12.2026. Status: **Entwurf.** Kennzeichnung wie in
 `docs/ANGEBOT-RECHNUNG.md`: **(Nutzer, TT.MM.JJJJ)** = Entscheidung des Nutzers,
 **Vorschlag, offen** = noch nicht freigegeben.
 
@@ -26,6 +26,8 @@ den späteren DATEV-Export.
 | Kasse (Barzahlung) als zweites Zahlungskonto neben Bank | (Nutzer, 15.12.2026) |
 | Festschreibung: Art (von Hand oder automatisch nach Frist) **einmalig wählbar** | (Nutzer, 15.12.2026) |
 | Debitorennummer = EleLa-Kundennummer | (Nutzer, 15.12.2026) |
+| Ausgaben als **Eingangsbelege mit Buchung** (eigene Tabelle, Erfassung von Hand oder aus dem IMAP-Postfach, Buchung erst nach Freigabe) | (Nutzer, 17.12.2026) |
+| Versionslinie: Finanzbuchhaltung ist **0.5**; Beginn mit J1 | (Nutzer, 17.12.2026) |
 
 Nicht im Umfang: eine **rechtsverbindliche** Bilanz und der Jahresabschluss (Nutzer, 15.12.2026);
 vorerst auch Lohn, Anlagenbuchhaltung/Abschreibung und
@@ -130,6 +132,57 @@ Die Status der Rechnung (`ausgestellt`, `bezahlt`) folgen aus dem Saldo:
 Saldo 0 ⇒ `bezahlt`. „Bezahlt“ in der Oberfläche heißt künftig „Zahlung
 erfassen“ (Betrag, Datum, eigenes Konto, optional Konto des Kunden).
 
+## Eingangsbelege (Ausgaben)
+
+Die EÜR braucht neben den Einnahmen auch die Ausgaben: Einkäufe bei
+Lieferanten (Reichelt, AliExpress, eBay, Amazon …), Porto, Software, Gebühren.
+Sie werden als **Eingangsbelege** erfasst und erst nach Freigabe gebucht
+(Nutzer, 17.12.2026).
+
+### `elager_eingangsbeleg`
+
+| Spalte | Inhalt |
+| --- | --- |
+| `ID`, `IDGUID`, `IDGUIDT`, `AendDatum` | wie alle ElageR-Tabellen |
+| `Belegnr` | interne Nummer, lückenlos, `EB2026-0001`, vergeben bei der Erfassung |
+| `Adr_ID` | Lieferant (Adresse), Schnappschuss von Name und Anschrift |
+| `Fremd_Belegnr` | Rechnungsnummer des Lieferanten |
+| `Belegdatum`, `Eingang_Am` | Datum der Lieferantenrechnung, Eingang in ElageR |
+| `Brutto`, `Netto_19`, `USt_19`, `Netto_7`, `USt_7`, `Netto_0` | Beträge `DECIMAL(15,2)`; als Kleinunternehmer ist der Bruttobetrag die Ausgabe (keine Vorsteuer) |
+| `Buchungsfall` | Aufwandskonto aus der Kontenzuordnung, z. B. `wareneingang`, `buerobedarf`, `porto`, `software`, `fremdleistung`, `nebenkosten_geldverkehr` |
+| `Zahlungsart`, `Bezahlt_Am`, `Zahlungskonto_ID` | Bank, Kasse oder **Vorschlag, offen:** PayPal als drittes Zahlungskonto; EÜR zählt nach `Bezahlt_Am` |
+| `Bestellung_ID`, `Projekt_ID` | optionaler Bezug zu Bestellschein (`BE…`) und Projekt |
+| `Datei`, `Datei_Name`, `Datei_SHA256` | PDF, ZUGFeRD-PDF oder XRechnung-XML als BLOB, nach der Erfassung unveränderbar |
+| `Quelle` | `manuell` oder `imap` (mit `Message_ID` und Postfach) |
+| `Status` | `neu` (noch änderbar) → `freigegeben` (gebucht, gesperrt) oder `verworfen` |
+
+Trigger wie bei den Rechnungen: Ab `freigegeben` sind Beträge, Konto, Datei
+und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
+
+### Erfassung
+
+- **Von Hand:** Datei hochladen oder fotografieren (Kamera), Felder ausfüllen.
+- **Aus ZUGFeRD/XRechnung:** ElageR liest das eingebettete bzw. reine
+  CII-/UBL-XML und füllt Lieferant (per USt-IdNr., IBAN oder Name),
+  Rechnungsnummer, Datum und Beträge vor; der Nutzer prüft.
+- **Aus dem IMAP-Postfach** (`rechnung@forgeiec.io`, Mailkonto mit Zweck
+  „Eingangsrechnungen“ aus #178): ElageR holt neue Mails ab, legt je
+  Anhang (PDF/XML) einen Beleg mit Status `neu` an und verschiebt die Mail in
+  einen Ordner „ElageR/erfasst“. Nichts wird ohne Freigabe gebucht.
+
+### Buchungen
+
+| Vorgang | Soll | Haben | Betrag |
+| --- | --- | --- | --- |
+| Freigabe, noch nicht bezahlt | Aufwand (Buchungsfall) | Verbindlichkeiten (Kreditor) | Brutto (Kleinunternehmer) |
+| Freigabe, bereits bezahlt (z. B. AliExpress, PayPal) | Aufwand (Buchungsfall) | Bank, Kasse bzw. PayPal | Brutto |
+| Zahlung einer offenen Lieferantenrechnung | Verbindlichkeiten (Kreditor) | Bank bzw. Kasse | gezahlter Betrag |
+| Storno eines Eingangsbelegs | Gegenbuchung aller Buchungen des Belegs | | |
+
+Bei Regelbesteuerung (später) zusätzlich Vorsteuer je Satz. Kreditorennummer:
+**Vorschlag, offen:** EleLa-Lieferantennummer der Adresse, Bereich 70000–99999
+für den DATEV-Export.
+
 ## Auswertungen
 
 - **Offene Posten** je Kunde und Rechnung (Saldo ≠ 0), mit Fälligkeit und
@@ -192,11 +245,16 @@ Perioden werden als festgeschrieben exportiert.
 
 | Phase | Inhalt | Exitkriterium |
 | --- | --- | --- |
-| J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
-| J2 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen |
-| J3 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
-| J4 | DATEV-Export (= R4), Debitoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
-| J5 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
+| J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten, „Zahlung erfassen“ statt „Bezahlt“ | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
+| J2 | Eingangsbelege: Tabelle, Erfassung von Hand und aus ZUGFeRD/XRechnung, Freigabe mit Buchung, Zahlung, offene Verbindlichkeiten; Abholen aus dem IMAP-Postfach | Testbelege (PDF, ZUGFeRD, XRechnung) werden richtig vorbefüllt; vor der Freigabe keine Buchung; IMAP-Abruf legt jeden Anhang genau einmal an |
+| J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt |
+| J4 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
+| J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
+| J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
+
+Die IMAP-Ablage gesendeter Mails im Ordner „Gesendet“ ist mit #178 schon
+umgesetzt. Antworten über die Message-ID an Rechnung oder Bestellung zeigen
+kommt mit J2 (gleicher IMAP-Abruf).
 
 ## Offene Punkte
 
@@ -207,3 +265,6 @@ Perioden werden als festgeschrieben exportiert.
 5. ~~Kasse~~: zweites Zahlungskonto (Nutzer, 15.12.2026).
 6. Skonto bei Regelbesteuerung: Umsatzsteuer anteilig korrigieren (Buchungsfall
    je Steuersatz); beim Kleinunternehmer entfällt das.
+7. PayPal als drittes Zahlungskonto (Einkäufe bei AliExpress/eBay laufen meist darüber).
+8. Kreditorennummer: EleLa-Lieferantennummer oder eigener Nummernkreis.
+9. Aufwandskonten: welche Buchungsfälle werden in SKR03/SKR04 vorbelegt (Wareneingang, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten Geldverkehr).
