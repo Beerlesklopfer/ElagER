@@ -191,7 +191,8 @@
   }
 
   // ---- e-mail ----
-  const mailReady = $derived(!!app.info?.mail?.configured);
+  // purchase orders: the mail account for orders (older servers: the general status)
+  const mailReady = $derived(!!(app.info?.mail_bestellungen ?? app.info?.mail)?.configured);
   let mailOpen = $state(false);
   let mail = $state(null);
   let mailChecked = $state(false);

@@ -472,7 +472,8 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         art: kind,
         an,
         an_quelle,
-        bcc,
+        // "BCC an mich": the sending account's address, else the company e-mail
+        bcc: status.bcc.clone().or(bcc),
         betreff: render_subject(&s, &vals),
         text: render(&t, &vals),
         anhang: format!("{}.pdf", inv.nummer.clone().unwrap_or_default()),
@@ -623,10 +624,14 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     let (firma, own_mail, tpl) = company_now(db).await?;
     let bcc = match req.bcc.unwrap_or(true) {
         false => Vec::new(),
-        true => {
-            let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-            mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-        }
+        // the sending mail account's own address, else the company e-mail
+        true => match &cfg.bcc {
+            Some(m) => vec![m.clone()],
+            None => {
+                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
+                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
+            }
+        },
     };
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let vals = values(&inv, &firma, &anrede);
@@ -672,8 +677,8 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         body: text,
         attachments: vec![mail::Attachment { name: name.clone(), content_type: "application/pdf".into(), bytes }],
     };
-    match mail::send(&cfg, &out).await {
-        Ok(mid) => {
+    match mail::send_message(&cfg, &out).await {
+        Ok((mid, copy)) => {
             // logged before the database row: the server log keeps the send even if the row fails
             tracing::info!("{} {} per E-Mail an {} versendet von {} ({mid})", kind.label(), inv.nummer.clone().unwrap_or_default(), an_text, actor.user);
             let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
@@ -685,6 +690,10 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
                     (0, Some(format!("Die E-Mail wurde versendet (Message-ID {mid}), das Versandprotokoll ließ sich aber nicht schreiben: {e}")))
                 }
             };
+            // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            if let Some(c) = copy {
+                c.spawn();
+            }
             Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }
         Err(e) => {

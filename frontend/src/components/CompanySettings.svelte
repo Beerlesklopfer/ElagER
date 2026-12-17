@@ -260,6 +260,7 @@
           <button class="btn small" type="button" onclick={testMail} disabled={mailTesting || !data.mail?.configured}>{t('company.mail_test')}</button>
         </p>
         {#if mailTest}<p class="small" class:err={!mailTest.ok} role="status">{mailTest.meldung}</p>{/if}
+        {#if data.mailkonten}<p class="small hint">{t('company.mail_fallback_hint')}</p>{/if}
         <label class="field">{t('company.mail_subject_invoice')}<input type="text" bind:value={v.mail_betreff_rechnung} maxlength="255" placeholder={std.mail_betreff_rechnung} /></label>
         <label class="field">{t('company.mail_text_invoice')}<textarea rows="5" bind:value={v.mail_text_rechnung} maxlength="5000" placeholder={std.mail_text_rechnung}></textarea></label>
         <label class="field">{t('company.mail_subject_reminder')}<input type="text" bind:value={v.mail_betreff_erinnerung} maxlength="255" placeholder={std.mail_betreff_erinnerung} /></label>
