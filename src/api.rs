@@ -593,6 +593,9 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/revisions/unfreeze", post(project_unfreeze))
         .route("/projects/{id}/variants", get(project_variants).post(project_variant_create))
         .route("/projects/{id}/variants/{name}", put(project_variant_update).delete(project_variant_delete))
+        .route("/projects/{id}/variants/{name}/snapshot", get(project_variant_snapshot))
+        .route("/projects/{id}/variants/{name}/positions", get(project_variant_positions))
+        .route("/projects/{id}/variants/{name}/positions/{pos}", axum::routing::delete(project_variant_position_delete))
         .route("/projects/{id}/revisions/{vid}/positions", get(project_revision_positions))
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
         .route("/projects/{id}/gerber-zip", get(project_gerber_zip))
@@ -1716,32 +1719,67 @@ async fn projects_trash(State(st): State<Shared>) -> R<domain::projecttrash::Tra
 struct QtyQ {
     quantity: Option<f64>,
     use_related: Option<bool>,
+    /// `main` (default) or a variant: whose bill of materials.
+    line: Option<String>,
 }
 
 async fn project_availability(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<projects::Availability> {
-    Ok(Json(projects::availability(&st.db, id, q.quantity.unwrap_or(1.0)).await?))
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    Ok(Json(projects::availability_in(&st.db, id, &src, q.quantity.unwrap_or(1.0)).await?))
 }
 
 async fn project_summary(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<projects::Summary> {
-    Ok(Json(projects::summary(&st.db, id, q.quantity.unwrap_or(1.0)).await?))
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    Ok(Json(projects::summary_in(&st.db, id, &src, q.quantity.unwrap_or(1.0)).await?))
 }
 
 async fn project_produce(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(q): Json<QtyQ>) -> R<projects::ProductionResult> {
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
     Ok(Json(
-        projects::produce(&st.db, &a, id, q.quantity.unwrap_or(1.0), q.use_related.unwrap_or(false)).await?,
+        projects::produce_in(&st.db, &a, id, &src, q.quantity.unwrap_or(1.0), q.use_related.unwrap_or(false)).await?,
     ))
 }
 
 async fn project_order_missing(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(q): Json<QtyQ>) -> R<J> {
-    let r = projects::order_missing(&st.db, &a, id, q.quantity.unwrap_or(1.0)).await?;
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    let r = projects::order_missing_in(&st.db, &a, id, &src, q.quantity.unwrap_or(1.0)).await?;
     Ok(Json(json!({"created": r})))
 }
 
 async fn project_bom(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(mut b): Json<projects::BomImport>) -> R<projects::BomResult> {
+    line_schematic(&st, id, &mut b).await?;
     let warnings = schematic_rows(&st, &mut b).await?;
     let mut r = projects::import_bom(&st.db, &a, id, &b).await?;
     r.warnings = warnings;
     Ok(Json(r))
+}
+
+/// The BOM import of a variant (`b.line`): without a source the root
+/// schematic of the variant's branch head (its read-only copy,
+/// [`domain::lineview`]); a schematic in such a copy names the commit it
+/// came from. Nothing to do for the main line.
+pub async fn line_schematic(st: &AppState, id: i64, b: &mut projects::BomImport) -> anyhow::Result<()> {
+    if domain::variants::is_main(b.line.as_deref()) {
+        return Ok(());
+    }
+    let given = b.schematic.as_deref().is_some_and(|p| !p.trim().is_empty()) || b.schematic_text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !b.csv.trim().is_empty();
+    if given {
+        if let Some(p) = b.schematic.as_deref().filter(|p| !p.trim().is_empty()) {
+            let name = b.line.clone().unwrap_or_default();
+            b.commit = domain::lineview::commit_of_copy(std::path::Path::new(p.trim()), id, &name);
+        }
+        return Ok(());
+    }
+    let dir = project_folder(st, id).await.map_err(ApiError::into_inner)?.ok_or_else(|| domain::conflict("Für dieses Projekt ist kein Projektordner eingetragen"))?;
+    let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
+    let snap = domain::lineview::snapshot(&st.db, id, &dir, &cache, b.line.as_deref().unwrap_or_default()).await?;
+    let root = std::path::PathBuf::from(&snap.path);
+    let sch = tokio::task::spawn_blocking(move || domain::lineview::root_schematic(&root))
+        .await?
+        .ok_or_else(|| domain::not_found(format!("Im Stand {} der Variante {} gibt es keinen Schaltplan (.kicad_sch)", &snap.commit[..snap.commit.len().min(7)], snap.line)))?;
+    b.schematic = Some(sch.display().to_string());
+    b.commit = Some(snap.commit);
+    Ok(())
 }
 
 /// Room for an uploaded schematic of MAX_FILE plus JSON escaping (default limit: 2 MB).
@@ -1816,7 +1854,12 @@ async fn project_assign(State(st): State<Shared>, User(a): User, Path(id): Path<
         Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("variante_id: Variantennummer oder null"))?),
         None => return Err(domain::invalid("variante_id fehlt (null löst die Zuordnung)").into()),
     };
-    let n = projects::assign_positions(&st.db, &a, id, &ids, vid).await?;
+    // `line`: the positions of a variant's own BOM
+    let line = b.get("line").and_then(|v| v.as_str()).filter(|l| !domain::variants::is_main(Some(l)));
+    let n = match line {
+        Some(l) => domain::linebom::assign(&st.db, &a, id, l, &ids, vid).await?,
+        None => projects::assign_positions(&st.db, &a, id, &ids, vid).await?,
+    };
     Ok(Json(json!({"changed": n})))
 }
 
@@ -3082,6 +3125,30 @@ async fn project_revision_snapshot(State(st): State<Shared>, Path((id, vid)): Pa
     let cache = st.files.snapshots.clone().ok_or_else(|| DomainError::Conflict("Dateizugriff ist nicht eingerichtet".into()))?;
     let path = domain::revisions::snapshot(&st.db, id, vid, &dir, &cache).await?;
     Ok(Json(json!({"path": path.display().to_string()})))
+}
+
+/// Read-only copy of the head of a variant's branch: its path is used like the
+/// project folder (files, 3D, Gerber view); reading the project is enough.
+async fn project_variant_snapshot(State(st): State<Shared>, Path((id, name)): Path<(i64, String)>) -> R<domain::lineview::LineSnapshot> {
+    let dir = project_folder(&st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
+    let cache = st.files.snapshots.clone().ok_or_else(|| DomainError::Conflict("Dateizugriff ist nicht eingerichtet".into()))?;
+    let mut snap = domain::lineview::snapshot(&st.db, id, &dir, &cache, &name).await?;
+    if !crate::dav::roots(&st.files).is_empty() {
+        snap.dav = Some(crate::dav::variant_location(id, &snap.line));
+    }
+    Ok(Json(snap))
+}
+
+/// The bill of materials of a variant (its own positions).
+async fn project_variant_positions(State(st): State<Shared>, Path((id, name)): Path<(i64, String)>) -> R<Vec<crate::db::Row>> {
+    Ok(Json(domain::linebom::positions(&st.db, id, &name).await?))
+}
+
+async fn project_variant_position_delete(State(st): State<Shared>, User(a): User, Path((id, name, pos)): Path<(i64, String, i64)>) -> R<J> {
+    domain::linebom::delete_position(&st.db, &a, id, &name, pos).await?;
+    Ok(ok())
 }
 
 /// Files of a released revision as ZIP (`git archive` of its tag).
@@ -5255,6 +5322,11 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
+        // a variant's views and BOM: reading is enough to look, changing needs projekte
+        assert_eq!(mapped_right(&Method::GET, "/projects/3/variants/RPI/snapshot"), Some(None));
+        assert_eq!(mapped_right(&Method::GET, "/projects/3/variants/RPI/positions"), Some(None));
+        assert_eq!(route_right(&Method::DELETE, "/projects/3/variants/RPI/positions/7"), Some(crate::auth::Right::Projekte));
+        assert_eq!(route_right(&Method::POST, "/projects/3/order-missing"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::GET, "/board3d"), None);
     }
 

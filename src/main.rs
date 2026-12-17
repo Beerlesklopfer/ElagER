@@ -771,6 +771,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             }
             // temporary folders of Gerber exports an earlier run left behind
             tokio::task::spawn_blocking(gerberregen::remove_leftovers);
+            // read-only copies of variant heads no view used for long
+            let snapshots = state.files.snapshots.clone();
+            tokio::task::spawn_blocking(move || domain::lineview::remove_stale(snapshots));
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {
                 daemon::write_pid_file(&log_file);

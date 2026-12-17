@@ -8,7 +8,7 @@
   import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { qty, date, dateTime, pic } from '../lib/format.js';
   import { can, loginName } from '../lib/auth.svelte.js';
-  import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
+  import { route, go, setLeaveGuard, replaceHash } from '../lib/router.svelte.js';
   import { pickFields, fieldChanges, reloadForm } from '../lib/headedit.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups, opts } from '../lib/lookups.svelte.js';
@@ -111,14 +111,29 @@
     return out;
   }
   // lines of the project: main and its variants (git branches variante/<Name>);
-  // `line` is the one "open in KiCad" and the revisions tab act on
+  // `line` is the one every view shows (BOM, 3D, Gerber, files), "open in KiCad"
+  // and the revisions tab act on; kept in the address (#/projects/24?line=RPI)
   let lines = $state([]);
   let line = $state('main');
   const sameLine = (a, b) => (a || 'main').toLowerCase() === (b || 'main').toLowerCase();
   const isMainLine = $derived(sameLine(line, 'main'));
   const lineTitle = (l) => (l.main ? (l.display_name ? `${t('variants.main')} – ${l.display_name}` : t('variants.main')) : l.display_name ? `${l.name} – ${l.display_name}` : l.name);
-  // another project starts on its main line
-  $effect(() => { sel; untrack(() => { line = 'main'; }); });
+  // another project (or a link with ?line=) starts on the line of the address, else main
+  $effect(() => { sel; const want = route.query.line; untrack(() => { line = want || 'main'; }); });
+  // the chosen line goes into the address (no new history entry), other parameters stay
+  $effect(() => {
+    const l = line, id = sel;
+    if (!id) return;
+    untrack(() => {
+      const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+      if (sameLine(l, 'main')) q.delete('line'); else q.set('line', l);
+      const qs2 = q.toString();
+      const h = `#/projects/${id}${qs2 ? `?${qs2}` : ''}`;
+      if (location.hash.startsWith(`#/projects/${id}`) && h !== location.hash) replaceHash(h);
+    });
+  });
+  // frozen state of the chosen line (a variant's own release; main: the project's)
+  const lineInfo = $derived(lines.find((l) => sameLine(l.main ? 'main' : l.name, line)) ?? null);
   // shown state: '' = working copy, else a released version (its git tag), opened from a read-only copy
   let tagged = $state([]);
   let ver = $state('');
@@ -137,6 +152,9 @@
     if (!lines.some((l) => sameLine(l.main ? 'main' : l.name, line))) line = 'main';
     if (ver && !tagged.some((v) => v.row.id === ver)) { ver = ''; verPath = null; }
   }
+  // the versions of the chosen line only; another line drops a version of the former
+  const lineTagged = $derived(tagged.filter((v) => sameLine(v.line, line)));
+  $effect(() => { line; untrack(() => { if (ver && !tagged.some((v) => v.row.id === ver && sameLine(v.line, line))) { ver = ''; verPath = null; } }); });
   async function pickVersion(v) {
     ver = v; verPath = null;
     if (!v) return;
@@ -144,8 +162,33 @@
     try { const r = await api.post(`/projects/${sel}/revisions/${v}/snapshot`); if (ver === v) verPath = r.path; }
     catch (e) { fail(e); ver = ''; } finally { verBusy = false; }
   }
-  // folder the views and "open in KiCad" work on
-  const viewPath = $derived(ver ? verPath : d?.projekt.handbuch);
+  // the working state of a variant: a read-only copy of its branch head (the
+  // project folder is the main line); fetched when a view needs files
+  let lineSnap = $state(null);
+  let lineBusy = $state(false);
+  let lineErr = $state('');
+  let lineReload = $state(0);
+  const needFiles = $derived(['board3d', 'gerber', 'folder'].includes(tab) || importOpen);
+  $effect(() => {
+    const id = sel, l = line, want = !isMainLine && !ver && needFiles && !!d?.projekt.handbuch;
+    lineReload;
+    if (!want) { if (isMainLine || !id) lineSnap = null; return; }
+    if (lineSnap && lineSnap.id === id && sameLine(lineSnap.line, l) && lineSnap.reload === lineReload) return;
+    let cancelled = false;
+    lineBusy = true;
+    lineErr = '';
+    const n = lineReload;
+    api.get(`/projects/${id}/variants/${encodeURIComponent(l)}/snapshot`)
+      .then((r) => { if (!cancelled) lineSnap = { ...r, id, reload: n }; })
+      .catch((e) => { if (!cancelled) { lineSnap = null; lineErr = e?.message ?? String(e); } })
+      .finally(() => { if (!cancelled) lineBusy = false; });
+    return () => { cancelled = true; };
+  });
+  const linePath = $derived(!isMainLine && lineSnap && lineSnap.id === sel && sameLine(lineSnap.line, line) ? lineSnap.path : null);
+  // folder the views work on: a released version, the variant's head or the project folder (main)
+  const viewPath = $derived(ver ? verPath : isMainLine ? d?.projekt.handbuch : linePath);
+  // "open in KiCad" always starts from the project folder (a variant: elager-cli checks out its branch)
+  const kicadPath = $derived(ver ? verPath : d?.projekt.handbuch);
 
   const sel = $derived(route.id ? Number(route.id) : null);
 
@@ -174,13 +217,13 @@
   const refresh = () => { loadList(); loadDetail(); };
 
   async function check() {
-    try { avail = await api.get(`/projects/${sel}/availability${qs({ quantity: boards })}`); } catch (e) { fail(e); }
+    try { avail = await api.get(`/projects/${sel}/availability${qs({ quantity: boards, line: isMainLine ? null : line })}`); } catch (e) { fail(e); }
   }
   async function produce() {
     if (!(await ask({ title: t('projects.produce'), text: t('projects.produce_confirm', { n: boards }), ok: t('projects.produce_ok'), danger: true }))) return;
     busy = true;
     try {
-      const r = await api.post(`/projects/${sel}/produce`, { quantity: Number(boards), use_related: useRelated });
+      const r = await api.post(`/projects/${sel}/produce`, { quantity: Number(boards), use_related: useRelated, line: isMainLine ? null : line });
       toast(t('projects.produced', { n: qty(r.quantity) }));
       refresh();
     } catch (e) { fail(e); } finally { busy = false; }
@@ -188,7 +231,7 @@
   async function orderMissing() {
     busy = true;
     try {
-      const r = await api.post(`/projects/${sel}/order-missing`, { quantity: Number(boards) });
+      const r = await api.post(`/projects/${sel}/order-missing`, { quantity: Number(boards), line: isMainLine ? null : line });
       toast(t('projects.ordered_missing', { n: Array.isArray(r.created) ? r.created.length : r.created }));
       check();
     } catch (e) { fail(e); } finally { busy = false; }
@@ -223,7 +266,7 @@
   // into its own copy, which is deleted after KiCad and never uploaded.
   async function openKicad() {
     if (!app.info?.local) return openKicadLink();
-    try { const r = await api.post('/open-kicad', { path: viewPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
+    try { const r = await api.post('/open-kicad', { path: kicadPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
   }
   // WebDAV address of the project file (server mode only), fetched ahead so the click
   // itself hands the link over (browsers want a user gesture for other schemes)
@@ -235,10 +278,10 @@
   // a variant: `&variant=<Name>` makes elager-cli check out its branch into its own copy (<id>@<Name>)
   const kicadLinkHref = (url, readonly = false) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${isMainLine ? '' : `&variant=${encodeURIComponent(line)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
   $effect(() => {
-    const p = viewPath;
+    const p = kicadPath;
     kicadDav = null;
     if (!p || app.info?.local !== false || !app.info?.files_enabled) return;
-    api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === viewPath) kicadDav = r.project ? `${location.origin}${r.project}` : null; }).catch(() => {});
+    api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === kicadPath) kicadDav = r.project ? `${location.origin}${r.project}` : null; }).catch(() => {});
   });
   function openKicadLink(readonly = false) {
     if (!kicadDav) return;
@@ -302,8 +345,28 @@
   }
   async function deletePos(p) {
     if (!(await askDelete(p.symbol || p.bezeichnung || `#${p.id}`))) return;
-    try { await api.del(`/positions/${p.id}`); toast(t('common.deleted')); loadDetail(); } catch (e) { fail(e); }
+    const url = isMainLine ? `/positions/${p.id}` : `/projects/${sel}/variants/${encodeURIComponent(line)}/positions/${p.id}`;
+    try { await api.del(url); toast(t('common.deleted')); bomChanged(); } catch (e) { fail(e); }
   }
+  // a variant's own bill of materials (the main line's is d.positionen)
+  let linePos = $state([]);
+  let linePosFor = $state('');
+  let linePosReload = $state(0);
+  $effect(() => {
+    const id = sel, l = line, main = isMainLine;
+    linePosReload;
+    if (!id || main) { linePos = []; linePosFor = ''; return; }
+    let cancelled = false;
+    api.get(`/projects/${id}/variants/${encodeURIComponent(l)}/positions`)
+      .then((r) => { if (!cancelled) { linePos = r; linePosFor = `${id}/${l}`; } })
+      .catch(() => { if (!cancelled) { linePos = []; linePosFor = `${id}/${l}`; } });
+    return () => { cancelled = true; };
+  });
+  // another line: the check of the former line no longer applies
+  $effect(() => { line; untrack(() => { avail = null; }); });
+  const bomRows = $derived(isMainLine ? (d?.positionen ?? []) : linePosFor === `${sel}/${line}` ? linePos : []);
+  // after an import, a link or a deletion: the BOM of the line shown again
+  function bomChanged() { if (isMainLine) loadDetail(); else linePosReload++; avail = null; }
   const docFields = $derived([
     { key: 'bezeichnung', label: t('common.name'), required: true, wide: true },
     { key: 'thema', label: t('docs.topic'), wide: true },
@@ -332,6 +395,8 @@
   const tabs = ['bom', 'sum', 'revisions', 'orders', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
+  // the BOM of the line shown: the main line's with the project, a variant's with its own release
+  const bomLocked = $derived(isMainLine ? locked : !!lineInfo?.frozen);
   // the project's own text fields are edited right in the header, like the part window:
   // text until hovered, a field when focused; Save/Discard appear once changed.
   // Everything else (parent, customer, due date, folder) stays in the "Edit" dialog.
@@ -436,7 +501,7 @@
     const where = l.path ? { path: l.path } : { project: sel };
     try { await api.del(`/folder-lock${qs(where)}`); toast(t('projects.lock_released')); loadDetail(); } catch (e) { fail(e); }
   }
-  const count = (k) => (k === 'bom' ? d?.positionen.length : k === 'docs' ? d?.dokumente.length : k === 'pictures' ? fotos.length : 0);
+  const count = (k) => (k === 'bom' ? bomRows.length : k === 'docs' ? d?.dokumente.length : k === 'pictures' ? fotos.length : 0);
   const short = $derived(avail ? avail.lines.filter((l) => l.missing > 0).length : 0);
 </script>
 
@@ -516,11 +581,11 @@
           <button class="btn primary" type="submit" form={headFormId} disabled={savingHead || nameBlank}>{t('common.save')}</button>
           <button class="btn" type="button" onclick={discardHead}>{t('common.discard')}</button>
         {/if}
-        {#if tagged.length}
+        {#if lineTagged.length}
           <label class="row small vsel">{t('revisions.version')}
             <select value={ver} onchange={(e) => pickVersion(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))} disabled={verBusy}>
               <option value="">{t('revisions.working_copy')}</option>
-              {#each tagged as v (v.row.id)}<option value={v.row.id}>{v.label} · {v.tag}</option>{/each}
+              {#each lineTagged as v (v.row.id)}<option value={v.row.id}>{v.label} · {v.tag}</option>{/each}
             </select>
           </label>
         {/if}
@@ -532,7 +597,7 @@
           </label>
         {/if}
         <!-- a variant opens only through elager-cli (its branch); locally the folder is the main line -->
-        {#if viewPath && (app.info?.local ? isMainLine : kicadDav && (isMainLine || gitProject))}
+        {#if kicadPath && (app.info?.local ? isMainLine : kicadDav && (isMainLine || gitProject))}
           <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}{#if !isMainLine} ({line}){/if}</button>
         {/if}
         {#if lineLock && gitProject && kicadDav && !app.info?.local}
@@ -605,26 +670,27 @@
 
       {#if tab === 'bom'}
       <div class="row">
-        <h2 class="grow">{t('projects.bom')} <span class="muted small">{d.positionen.length}</span></h2>
-        <button class="btn" onclick={() => (importOpen = true)} disabled={locked}>{t('projects.import_bom')}</button>
-        <button class="btn" onclick={newPos} disabled={locked}>{t('projects.new_position')}</button>
+        <h2 class="grow">{t('projects.bom')} <span class="muted small">{bomRows.length}</span>{#if !isMainLine} <span class="muted small">· {t('variants.bom_of', { line })}</span>{/if}</h2>
+        <button class="btn" onclick={() => (importOpen = true)} disabled={bomLocked}>{t('projects.import_bom')}</button>
+        {#if isMainLine}<button class="btn" onclick={newPos} disabled={locked}>{t('projects.new_position')}</button>{/if}
       </div>
-      {#if d.positionen.length}
+      {#if !isMainLine}<p class="muted small">{bomLocked ? t('variants.bom_frozen', { line }) : t('variants.bom_hint', { line })}</p>{/if}
+      {#if bomRows.length}
         <table class="data">
           <thead><tr><th>{t('projects.designator')}</th><th>{t('projects.value')}</th><th>{t('projects.package')}</th><th>{t('projects.part')}</th><th class="num">{t('common.quantity')}</th><th class="num">{t('projects.available')}</th><th></th></tr></thead>
           <tbody>
-            {#each d.positionen as p (p.id)}
+            {#each bomRows as p (p.id)}
               <tr class:unlinked={!p.bauteilvariante_id}>
                 <td class="mono">{p.symbol ?? ''}</td>
                 <td>{p.wert ?? p.bezeichnung ?? ''}</td>
                 <td class="muted">{p.gehause ?? ''}</td>
-                <td><div class="withpic"><Photo id={pic(p)} alt={p.bauteil ?? p.wert} /><span>{#if p.bauteil_id}<a href={`#/parts/${p.bauteil_id}`} onclick={partClick(p.bauteil_id, loadDetail)}>{p.bauteil}</a> <span class="muted">{p.variante ?? ''} {p.v_gehause ?? ''}</span>{:else}<span class="muted">—</span>{/if}{#if !p.bauteilvariante_id && !locked} <button class="btn small quiet" onclick={() => assignPos(p)}>{t('assign.action')}</button>{/if}</span></div></td>
+                <td><div class="withpic"><Photo id={pic(p)} alt={p.bauteil ?? p.wert} /><span>{#if p.bauteil_id}<a href={`#/parts/${p.bauteil_id}`} onclick={partClick(p.bauteil_id, loadDetail)}>{p.bauteil}</a> <span class="muted">{p.variante ?? ''} {p.v_gehause ?? ''}</span>{:else}<span class="muted">—</span>{/if}{#if !p.bauteilvariante_id && !bomLocked} <button class="btn small quiet" onclick={() => assignPos(p)}>{t('assign.action')}</button>{/if}</span></div></td>
                 <td class="num mono">{qty(p.menge)}</td>
                 <td class="num mono" class:miss={p.bauteilvariante_id && (p.verfuegbar ?? 0) < (p.menge ?? 0) * boards}>{p.bauteilvariante_id ? qty(p.verfuegbar) : ''}</td>
                 <td class="num rowbtns">
-                  {#if !locked}
+                  {#if !bomLocked}
                   {#if p.bauteilvariante_id}<button class="btn small quiet" onclick={() => assignPos(p)}>{t('assign.change')}</button>{/if}
-                  <button class="btn small quiet" onclick={() => editPos(p)}>{t('common.edit')}</button>
+                  {#if isMainLine}<button class="btn small quiet" onclick={() => editPos(p)}>{t('common.edit')}</button>{/if}
                   <button class="btn small quiet danger" onclick={() => deletePos(p)} aria-label={t('common.delete')}>✕</button>
                   {/if}
                 </td>
@@ -637,7 +703,7 @@
       {/if}
 
       {:else if tab === 'sum'}
-        <SumBom projectId={sel} {boards} name={d.projekt.bezeichnung} {locked} onassigned={loadDetail} />
+        {#key line}<SumBom projectId={sel} {boards} name={d.projekt.bezeichnung} locked={bomLocked} line={isMainLine ? 'main' : line} onassigned={bomChanged} />{/key}
 
       {:else if tab === 'revisions'}
         <Revisions projectId={sel} name={d.projekt.bezeichnung} bind:line onchange={refresh} />
@@ -689,17 +755,18 @@
         {/if}
 
       {:else if tab === 'board3d' || tab === 'gerber' || tab === 'folder'}
-        {#if ver}<p class="verbanner small">{verBusy ? t('revisions.preparing') : t('revisions.viewing', { v: tagged.find((x) => x.row.id === ver)?.tag ?? '' })}</p>{/if}
-        {#if tab === 'folder' && !ver}<ProjectZipUpload projectId={sel} hasFolder={!!d.projekt.handbuch} {locked} onstored={refresh} />{/if}
+        {#if ver}<p class="verbanner small">{verBusy ? t('revisions.preparing') : t('revisions.viewing', { v: tagged.find((x) => x.row.id === ver)?.tag ?? '' })}</p>
+        {:else if !isMainLine && d.projekt.handbuch}<p class="verbanner small">{lineErr && !lineBusy ? lineErr : lineBusy || !linePath ? t('revisions.preparing') : t('variants.viewing', { line, commit: (lineSnap?.commit ?? '').slice(0, 7) })}</p>{/if}
+        {#if tab === 'folder' && !ver && isMainLine}<ProjectZipUpload projectId={sel} hasFolder={!!d.projekt.handbuch} {locked} onstored={refresh} />{/if}
         {#if !viewPath}
-          {#if !ver}<p class="empty">{t('files.no_folder')}</p>{/if}
+          {#if !ver && (isMainLine || !d.projekt.handbuch)}<p class="empty">{t('files.no_folder')}</p>{/if}
         {:else if tab === 'board3d'}
           {#key viewPath}<Board3D path={viewPath} projectId={ver ? null : sel} projectName={d.projekt.bezeichnung} onphoto={loadDetail} />{/key}
         {:else if tab === 'gerber'}
-          {#key viewPath}<GerberView path={viewPath} projectId={sel} version={ver} {line} />{/key}
+          {#key viewPath}<GerberView path={viewPath} projectId={sel} version={ver} {line} onregenerated={() => { if (!isMainLine) lineReload++; }} />{/key}
         {:else}
           <p class="muted small mono">{viewPath}</p>
-          {#if !ver}<DavAddress path={viewPath} />{/if}
+          {#if !ver && isMainLine}<DavAddress path={viewPath} />{:else if !ver && lineSnap?.dav}<DavAddress path={viewPath} fixed={lineSnap.dav} />{/if}
           {#key viewPath}<FileBrowser root={viewPath} />{/key}
         {/if}
       {/if}
@@ -721,12 +788,12 @@
 {/snippet}
 <FormDialog bind:open={projOpen} title={projId ? t('common.edit') : t('projects.new')} fields={projFields} values={projValues} onsave={saveProject} extra={projId ? null : zipField} />
 <FormDialog bind:open={moveOpen} title={t('projects.move')} fields={moveFields} values={{ id_id: d?.projekt.id_id ?? null }} onsave={moveProject} saveLabel={t('projects.move')} />
-<PartAssign bind:open={assignOpen} projectId={sel} target={assignTarget} onassigned={loadDetail} />
+<PartAssign bind:open={assignOpen} projectId={sel} target={assignTarget} line={isMainLine ? 'main' : line} onassigned={bomChanged} />
 <FormDialog bind:open={posOpen} title={posId ? t('common.edit') : t('projects.new_position')} fields={posFields} values={posValues} onsave={savePos} />
 <FormDialog bind:open={docOpen} title={docId ? t('common.edit') : t('docs.new')} fields={docFields} values={docValues} onsave={saveDoc} ondelete={docId ? deleteDoc : null} />
 <ProjectDelete bind:open={deleteOpen} project={d?.projekt} ondeleted={deleted} />
 <ProjectTrash bind:open={trashOpen} writable={mayTrash} onrestored={(id) => { loadList(); go('projects', id); }} />
-<BomImport bind:open={importOpen} projectId={sel} folder={d?.projekt.handbuch} ondone={loadDetail} />
+<BomImport bind:open={importOpen} projectId={sel} folder={isMainLine ? d?.projekt.handbuch : linePath} line={isMainLine ? 'main' : line} ondone={bomChanged} />
 
 <style>
   .layout { display: grid; grid-template-columns: 300px 1fr; height: 100%; min-height: 0; }

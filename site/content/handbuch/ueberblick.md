@@ -86,6 +86,7 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_cli_sitzung` | Arbeitsplatz-Sitzungen von `elager-cli` (nur ein Hash des Schlüssels) |
 | `elager_ordnersperre` | Sperren von Projektordnern (je Linie: Hauptlinie oder Variante) |
 | `elager_projektlinie`, `elager_projektversion_linie` | Varianten eines Projekts (Git-Zweige) und welche Revision zu welcher Linie gehört |
+| `elager_linienpos` | Stückliste einer Variante (die der Hauptlinie bleibt `projektpos`) |
 | `elager_datenblatt` | Datenblätter als Dateien in der Datenbank |
 | `elager_drucker`, `elager_medium`, `elager_etikett` | Etikettendrucker, Bänder und Rollen, gespeicherte Etiketten |
 | `elager_fachraster`, `elager_kistenart` | Fächer-Raster der Kisten, Kistenvorlagen |

@@ -478,8 +478,17 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
     if tag_commit(dir, tag).await?.is_none() {
         bail!("Tag {tag} gibt es im Repository nicht");
     }
+    archive_rev_zip(dir, &format!("refs/tags/{tag}"), prefix).await
+}
+
+/// ZIP of the files of `rev` (a commit or a full ref name, `git archive`),
+/// with the folder `<prefix>/` inside; the files ElageR never serves stay out.
+pub async fn archive_rev_zip(dir: &Path, rev: &str, prefix: &str) -> Result<Vec<u8>> {
+    if rev.starts_with('-') || rev.is_empty() {
+        bail!("Ungültiger Stand {rev}");
+    }
     check_safe(dir).await?;
-    let rev = format!("refs/tags/{tag}");
+    let rev = rev.to_string();
     // the same files ElageR never serves stay out of the archive
     let files = must_t(dir, &["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", &rev], None, TIMEOUT_LONG).await?;
     let hidden: Vec<String> = files

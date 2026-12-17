@@ -31,6 +31,12 @@
 //!   files (DELETE, MOVE away), the lock is released. Besides, they can be taken
 //!   and released over `/api/folder-lock` ([`folder_lock`]), with the same
 //!   credentials as `/dav` (HTTP Basic).
+//! - Variants of a project (git branches `variante/<Name>`) are read-only at
+//!   `/dav/@varianten/<Projekt-ID>/<Name>/`: the files at the head of the
+//!   branch, from the read-only copy of [`crate::domain::lineview`] (never the
+//!   project folder, which stays on the main line). Every write there answers
+//!   403; variants are changed with `elager-cli` (git). A document root named
+//!   `@varianten` is listed as `@varianten-2`.
 
 use crate::api::{Access, Shared};
 use crate::auth::{LoginError, Peer, Right};
@@ -50,6 +56,14 @@ use std::sync::Arc;
 
 /// Largest file accepted by PUT (KiCad boards with 3D models stay far below).
 pub const PUT_MAX: u64 = 256 * 1024 * 1024;
+
+/// Top-level name of the read-only variant views (`/dav/@varianten/<id>/<Name>/`).
+pub const VARIANTS: &str = "@varianten";
+
+/// URL path of the read-only WebDAV view of variant `name` of project `id`.
+pub fn variant_location(id: i64, name: &str) -> String {
+    format!("/dav/{VARIANTS}/{id}/{}/", enc(name))
+}
 
 /// Characters escaped in a path segment of a `/dav/` URL.
 const SEGMENT: &AsciiSet = &CONTROLS
@@ -104,7 +118,8 @@ pub fn roots(fa: &crate::files::FileAccess) -> Vec<(String, PathBuf)> {
             .unwrap_or_else(|| "root".into());
         let mut name = base.clone();
         let mut n = 2;
-        while out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&name)) {
+        // the variant views own their name
+        while out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&name)) || name.eq_ignore_ascii_case(VARIANTS) {
             name = format!("{base}-{n}");
             n += 1;
         }
@@ -811,6 +826,9 @@ async fn serve(st: Shared, req: Request) -> Response {
         return if write { text(StatusCode::FORBIDDEN, "Versteckte Ordner und Dateien sind über WebDAV gesperrt") } else { text(StatusCode::NOT_FOUND, "Nicht gefunden") };
     }
     let Some(first) = segs.first() else { return top(&method, req.headers(), &roots) };
+    if first == VARIANTS {
+        return variant_view(&st, req, &segs, write, &user).await;
+    }
     let Some((name, root)) = roots.iter().find(|(n, _)| n == first).cloned() else {
         return text(StatusCode::NOT_FOUND, "Kein freigegebener Ordner dieses Namens");
     };
@@ -1045,6 +1063,42 @@ async fn serve(st: Shared, req: Request) -> Response {
         }
     }
     resp.map(axum::body::Body::new)
+}
+
+/// `/dav/@varianten/<id>/<Name>/…`: the head of a variant's branch, read-only.
+async fn variant_view(st: &Shared, req: Request, segs: &[String], write: bool, user: &DavUser) -> Response {
+    let method = req.method().clone();
+    if write {
+        tracing::warn!("WebDAV {method} {} von {} ({}) abgelehnt: Variante nur lesbar", req.uri().path(), user.name, user.via);
+        return text(StatusCode::FORBIDDEN, "Varianten sind über WebDAV nur lesbar – geändert werden sie mit elager-cli (Git-Zweig der Variante)");
+    }
+    let (Some(id), Some(name)) = (segs.get(1).and_then(|s| s.parse::<i64>().ok()).filter(|i| *i > 0), segs.get(2)) else {
+        return text(StatusCode::NOT_FOUND, "Variantenansicht: /dav/@varianten/<Projekt-ID>/<Variante>/");
+    };
+    let dir = match crate::api::project_folder(st, id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => return text(StatusCode::NOT_FOUND, "Für dieses Projekt ist kein Projektordner eingetragen"),
+        Err(e) => return text(StatusCode::NOT_FOUND, &e.message()),
+    };
+    let Some(cache) = st.files.snapshots.clone() else { return text(StatusCode::NOT_FOUND, "Dateizugriff ist nicht eingerichtet") };
+    let snap = match crate::domain::lineview::snapshot(&st.db, id, &dir, &cache, name).await {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = crate::db::user_error(e).to_string();
+            return text(StatusCode::NOT_FOUND, &msg);
+        }
+    };
+    // dav-server compares the decoded path (`%40` is `@`) with the prefix
+    let prefix = format!("/dav/{VARIANTS}/{}/{name}", segs[1]);
+    let handler = DavHandler::builder()
+        .filesystem(Box::new(GuardedFs::new(&st.files, std::path::Path::new(&snap.path))))
+        .locksystem(FakeLs::new())
+        .strip_prefix(prefix)
+        .build_handler();
+    let (parts, body) = req.into_parts();
+    let body = http_body_util::BodyExt::map_err(http_body_util::Limited::new(body, 64 * 1024), std::io::Error::other);
+    let req = Request::from_parts(parts, body);
+    handler.handle_with(DavConfig::new().principal(user.name.clone()), req).await.map(axum::body::Body::new)
 }
 
 // ---------------------------------------------------------------- folder locks
