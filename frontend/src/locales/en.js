@@ -1513,6 +1513,7 @@ export default {
   'variants.bom_hint': "Own BOM of variant {line}: import it from the schematic of its git branch; check, order and produce use it.",
   'variants.bom_frozen': "Variant {line} is frozen (released revision): its BOM stays as it is.",
   'variants.viewing': "Showing the state of variant {line} (commit {commit}, read-only copy of its git branch).",
+  'variants.produce_confirm': "Book out all parts for {n} boards of variant {line} (its own BOM)? This can only be undone by booking them back by hand.",
   'variants.import_bom': "Import BOM – variant {line}",
   'variants.main': "Main line",
   'variants.new': "Create variant",

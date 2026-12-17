@@ -1467,6 +1467,7 @@ export default {
   'variants.bom_hint': "Lista de materiales propia de la variante {line}: impórtela desde el esquema de su rama git; comprobar, pedir y producir la usan.",
   'variants.bom_frozen': "La variante {line} está congelada (revisión liberada): su lista de materiales queda como está.",
   'variants.viewing': "Se muestra el estado de la variante {line} (commit {commit}, copia de solo lectura de su rama git).",
+  'variants.produce_confirm': "¿Dar salida a los componentes para {n} placas de la variante {line} (su propia lista de materiales)? Solo se puede deshacer volviendo a darlos de entrada a mano.",
   'variants.import_bom': "Importar lista de materiales – variante {line}",
   'variants.main': "Línea principal",
   'variants.new': "Crear variante",

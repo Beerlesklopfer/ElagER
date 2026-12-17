@@ -570,6 +570,11 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
     super::linebom::remove_line(&mut tx, row).await?;
     tx.execute("DELETE FROM elager_projektlinie WHERE ID = ?", &[Value::Int(row)]).await?;
     tx.commit().await?;
+    // its read-only copies of the branch head (views, WebDAV) go too
+    if let Some(cache) = fa.snapshots.clone() {
+        let name = l.name.clone();
+        tokio::task::spawn_blocking(move || super::lineview::remove_line(&cache, id, &name));
+    }
     tracing::info!("Projekt #{id}: Variante {} gelöscht von {} (Zweig aufbewahrt als {:?})", l.name, actor.user, out.kept_as);
     Ok(out)
 }

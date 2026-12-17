@@ -1513,6 +1513,7 @@ export default {
   'variants.bom_hint': "Eigene Stückliste der Variante {line}: aus dem Schaltplan ihres Git-Zweigs importieren; Prüfen, Bestellen und Produzieren rechnen mit ihr.",
   'variants.bom_frozen': "Die Variante {line} ist eingefroren (freigegebene Revision): ihre Stückliste bleibt, wie sie ist.",
   'variants.viewing': "Angezeigt wird der Stand der Variante {line} (Commit {commit}, schreibgeschützte Kopie des Git-Zweigs).",
+  'variants.produce_confirm': "Teile für {n} Platinen der Variante {line} (ihre eigene Stückliste) aus dem Lager buchen? Rückgängig nur durch manuelles Zurückbuchen.",
   'variants.import_bom': "Stückliste importieren – Variante {line}",
   'variants.main': "Hauptlinie",
   'variants.new': "Variante anlegen",

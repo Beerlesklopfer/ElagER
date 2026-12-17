@@ -1759,7 +1759,7 @@ async fn project_bom(State(st): State<Shared>, User(a): User, Path(id): Path<i64
 /// [`domain::lineview`]); a schematic in such a copy names the commit it
 /// came from. Nothing to do for the main line.
 pub async fn line_schematic(st: &AppState, id: i64, b: &mut projects::BomImport) -> anyhow::Result<()> {
-    if domain::variants::is_main(b.line.as_deref()) {
+    if domain::variants::is_main(domain::linebom::line_param(b.line.as_deref())?) {
         return Ok(());
     }
     let given = b.schematic.as_deref().is_some_and(|p| !p.trim().is_empty()) || b.schematic_text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !b.csv.trim().is_empty();
@@ -1854,8 +1854,12 @@ async fn project_assign(State(st): State<Shared>, User(a): User, Path(id): Path<
         Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("variante_id: Variantennummer oder null"))?),
         None => return Err(domain::invalid("variante_id fehlt (null löst die Zuordnung)").into()),
     };
-    // `line`: the positions of a variant's own BOM
-    let line = b.get("line").and_then(|v| v.as_str()).filter(|l| !domain::variants::is_main(Some(l)));
+    // `line`: the positions of a variant's own BOM; given, it must be a name
+    let line = match b.get("line") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => domain::linebom::line_param(Some(s))?.filter(|l| !domain::variants::is_main(Some(l))),
+        Some(_) => return Err(domain::invalid("line: main oder der Name einer Variante").into()),
+    };
     let n = match line {
         Some(l) => domain::linebom::assign(&st.db, &a, id, l, &ids, vid).await?,
         None => projects::assign_positions(&st.db, &a, id, &ids, vid).await?,
@@ -3194,7 +3198,8 @@ async fn gerber_plan(st: &AppState, id: i64, q: &GerberQ) -> Result<domain::gerb
     let dir = project_folder(st, id)
         .await?
         .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
-    Ok(domain::gerberzip::plan(&st.db, &st.files, id, &dir, q.version, q.line.as_deref()).await?)
+    let line = domain::linebom::line_param(q.line.as_deref())?;
+    Ok(domain::gerberzip::plan(&st.db, &st.files, id, &dir, q.version, line).await?)
 }
 
 /// Name and files of the Gerber ZIP of a state (nothing packed).
@@ -3211,6 +3216,7 @@ struct RegenerateB {
 /// again with kicad-cli and committed to its branch ([`crate::gerberregen`]).
 async fn project_gerber_regenerate(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, b: Option<Json<RegenerateB>>) -> R<crate::gerberregen::Regenerated> {
     let line = b.and_then(|Json(b)| b.line);
+    domain::linebom::line_param(line.as_deref())?;
     Ok(Json(crate::gerberregen::regenerate_project(&st, a, id, line).await?))
 }
 

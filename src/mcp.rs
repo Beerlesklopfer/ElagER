@@ -191,7 +191,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "project_availability", description: "Can we build N boards? Need vs. available stock per variant, incl. related (interchangeable) variants. With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "produce_project", description: "Book all parts for N boards out of stock (fails without change if anything is missing). With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "use_related": {"type": "boolean"}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id", "quantity"]), read_only: false, destructive: true },
         Tool { name: "order_missing", description: "Create order lines for all parts missing to build N boards. With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id", "quantity"]), read_only: false, destructive: false },
-        Tool { name: "import_bom", description: "Import a bill of materials into a project: either csv (KiCad BOM export, CSV/TSV) or schematic (path of a .kicad_sch, e.g. from project_files; sub-sheets are read too). Matches parts by MPN, by electrical value (33k = 'R 33 KOhm', 3p3, 10 uF) or part number, plus package. Lines with match_by '… (Gehäuse fehlt)' are assigned to the part only (bauteil_id, no variante_id): the package is not in stock. Ambiguous or unknown parts stay unassigned. Use dry_run first and check the matches. With variant (a project variant's name): the variant's own BOM; without csv and schematic its root schematic is read from the head of the variant's git branch.", schema: || obj(json!({"project_id": {"type": "integer"}, "csv": {"type": "string"}, "schematic": {"type": "string"}, "replace": {"type": "boolean"}, "dry_run": {"type": "boolean", "default": true}, "variant": {"type": "string"}}), &["project_id"]), read_only: false, destructive: true },
+        Tool { name: "import_bom", description: "Import a bill of materials into a project: either csv (KiCad BOM export, CSV/TSV) or schematic (path of a .kicad_sch, e.g. from project_files; sub-sheets are read too). Matches parts by MPN, by electrical value (33k = 'R 33 KOhm', 3p3, 10 uF) or part number, plus package. Lines with match_by '… (Gehäuse fehlt)' are assigned to the part only (bauteil_id, no variante_id): the package is not in stock. Ambiguous or unknown parts stay unassigned. Use dry_run first and check the matches. With variant (a project variant's name): the variant's own BOM; without csv and schematic its root schematic is read from the head of the variant's git branch.", schema: || obj(json!({"project_id": {"type": "integer"}, "csv": {"type": "string"}, "schematic": {"type": "string"}, "replace": {"type": "boolean"}, "dry_run": {"type": "boolean", "default": true}, "variant": {"type": "string", "description": "Variant name: import into that variant's own BOM instead of the main line's"}}), &["project_id"]), read_only: false, destructive: true },
         Tool { name: "link_cad_file", description: "Link a CAD file (STEP, SolidCraft .sc, GLB, STL, OBJ, WRL, FreeCAD, Fusion …) directly to a variant, independent of its package. Path as on the server or in EleLa form. Needs the ElageR extension v2 (table elager_cad).", schema: || obj(json!({"variant_id": {"type": "integer"}, "path": {"type": "string"}, "bemerkung": {"type": "string", "description": "note"}}), &["variant_id", "path"]), read_only: false, destructive: false },
         Tool { name: "unlink_cad_file", description: "Remove the link of a CAD file from its variant (id from get_part cad_files); the file itself stays.", schema: || obj(json!({"id": {"type": "integer"}}), &["id"]), read_only: false, destructive: true },
         Tool { name: "ui_status", description: "Remote control of the ElageR GUI: open browser tabs (client_id, user, page and record shown, idle seconds), visible and most recently used first; optionally only those of one user. The other ui_* tools steer the visible tab used last of the user this AI works for (user: another one, \"*\": anyone's; client_id: exactly that tab); they change no data.", schema: || obj(json!({"user": {"type": "string"}}), &[]), read_only: true, destructive: false },
@@ -796,6 +796,15 @@ fn arg_f(a: &J, k: &str) -> Option<f64> {
 }
 fn arg_s(a: &J, k: &str) -> Option<String> {
     a.get(k).and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty())
+}
+/// `variant` of the BOM and file tools: absent → None; given, it must be a
+/// non-empty string (`main` or a variant's name) – never taken for main otherwise.
+fn arg_variant(a: &J) -> Result<Option<String>> {
+    match a.get("variant") {
+        None => Ok(None),
+        Some(J::String(s)) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
+        Some(_) => Err(domain::invalid("variant: main oder der Name einer Variante angeben (leer oder kein Text ist nicht erlaubt)")),
+    }
 }
 fn arg_b(a: &J, k: &str) -> Option<bool> {
     a.get(k).and_then(|v| v.as_bool())
@@ -1768,10 +1777,22 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 .ok_or_else(|| domain::invalid("Für dieses Projekt ist kein Projektordner eingetragen"))?;
             let mut dir = crate::api::resolve_blocking(st, &folder).await?.filter(|p| p.is_dir())
                 .ok_or_else(|| domain::not_found(format!("Projektordner {folder} nicht gefunden oder nicht freigegeben")))?;
+            let variant = arg_variant(a)?;
             if let Some(vid) = arg_i(a, "version_id") {
+                // both given: the version must belong to that line
+                if let Some(want) = &variant {
+                    let of = domain::variants::line_of_version(db, vid).await?;
+                    let same = match &of {
+                        None => domain::variants::is_main(Some(want)),
+                        Some(o) => o.eq_ignore_ascii_case(want),
+                    };
+                    if !same {
+                        return Err(domain::invalid(format!("Version #{vid} gehört nicht zur Linie {want} (sondern zu {})", of.as_deref().unwrap_or("main"))));
+                    }
+                }
                 let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
                 dir = domain::revisions::snapshot(db, d.projekt.int("id").unwrap_or(0), vid, &dir, &cache).await?;
-            } else if let Some(v) = arg_s(a, "variant").filter(|v| !domain::variants::is_main(Some(v))) {
+            } else if let Some(v) = variant.filter(|v| !domain::variants::is_main(Some(v))) {
                 let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
                 dir = std::path::PathBuf::from(domain::lineview::snapshot(db, d.projekt.int("id").unwrap_or(0), &dir, &cache, &v).await?.path);
             }
@@ -1962,7 +1983,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         }
         "project_summary" | "project_availability" | "produce_project" | "order_missing" => {
             let id = need_i(a, "project_id")?;
-            let src = domain::linebom::source(db, id, arg_s(a, "variant").as_deref()).await?;
+            let src = domain::linebom::source(db, id, arg_variant(a)?.as_deref()).await?;
             match name {
                 "project_summary" => serde_json::to_value(projects::summary_in(db, id, &src, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
                 "project_availability" => serde_json::to_value(projects::availability_in(db, id, &src, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
@@ -1976,7 +1997,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 replace: arg_b(a, "replace").unwrap_or(false),
                 dry_run: arg_b(a, "dry_run").unwrap_or(true),
                 schematic: arg_s(a, "schematic"),
-                line: arg_s(a, "variant"),
+                line: arg_variant(a)?,
                 ..Default::default()
             };
             crate::api::line_schematic(st, need_i(a, "project_id")?, &mut b).await?;
@@ -2973,6 +2994,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `variant` given must be a name: empty, null or no text is refused, never main.
+    #[test]
+    fn variant_argument_is_strict() {
+        assert_eq!(arg_variant(&json!({})).unwrap(), None);
+        assert_eq!(arg_variant(&json!({"variant": " RPI "})).unwrap().as_deref(), Some("RPI"));
+        assert_eq!(arg_variant(&json!({"variant": "main"})).unwrap().as_deref(), Some("main"));
+        for bad in [json!({"variant": ""}), json!({"variant": "  "}), json!({"variant": null}), json!({"variant": 3}), json!({"variant": ["RPI"]})] {
+            assert!(arg_variant(&bad).is_err(), "{bad}");
+        }
+    }
     use crate::api::AppState;
     use std::sync::Arc;
 

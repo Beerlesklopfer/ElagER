@@ -1081,7 +1081,7 @@ async fn variant_view(st: &Shared, req: Request, segs: &[String], write: bool, u
         Err(e) => return text(StatusCode::NOT_FOUND, &e.message()),
     };
     let Some(cache) = st.files.snapshots.clone() else { return text(StatusCode::NOT_FOUND, "Dateizugriff ist nicht eingerichtet") };
-    let snap = match crate::domain::lineview::snapshot(&st.db, id, &dir, &cache, name).await {
+    let snap = match crate::domain::lineview::snapshot_cached(&st.db, id, &dir, &cache, name).await {
         Ok(s) => s,
         Err(e) => {
             let msg = crate::db::user_error(e).to_string();

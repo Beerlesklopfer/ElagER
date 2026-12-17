@@ -11,9 +11,13 @@
 //!   (`<cache>/revisions/linie-p<Projekt>-<Name>-<Commit16>/<Ordner>`), served
 //!   like the copies of released versions (read-only, never a document root).
 //!   One copy per commit: a head that did not move reuses its copy.
-//! - **Cleanup:** when a line's head moved, its older copies go once they are
-//!   older than [`REPLACED_AGE`] (a view may still read them); at the start of
-//!   ElageR, copies of lines not used for [`UNUSED_AGE`].
+//! - **Cleanup:** the age of a copy is its last use (every request for it
+//!   touches its marker `fertig`). When a line's head moved, its older copies
+//!   go once not used for [`REPLACED_AGE`] (a view may still read them); once
+//!   a day (and at the start of ElageR) copies not used for [`UNUSED_AGE`];
+//!   deleting a variant removes its copies ([`remove_line`]).
+//! - **WebDAV** asks for the head of a line on every request: the commit is
+//!   kept for [`HEAD_TTL`] ([`snapshot_cached`]).
 //! - **Main line:** its working state is the project folder itself; released
 //!   versions of any line use [`super::revisions::snapshot`] (their tag).
 
@@ -60,6 +64,32 @@ fn is_copy_of(entry: &str, id: i64, name: &str) -> bool {
         .is_some_and(|c| c.len() == 16 && c.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// How long [`snapshot_cached`] trusts a head it looked up.
+pub const HEAD_TTL: Duration = Duration::from_secs(5);
+
+type HeadCache = std::sync::Mutex<std::collections::HashMap<(i64, String), (LineSnapshot, std::time::Instant)>>;
+
+fn heads() -> &'static HeadCache {
+    static HEADS: std::sync::OnceLock<HeadCache> = std::sync::OnceLock::new();
+    HEADS.get_or_init(Default::default)
+}
+
+/// [`snapshot`], reusing a copy looked up within [`HEAD_TTL`] (WebDAV clients
+/// send many requests in a row); a moved head shows after at most that long.
+pub async fn snapshot_cached(db: &Db, id: i64, dir: &Path, cache: &Path, name: &str) -> Result<LineSnapshot> {
+    let k = (id, name.trim().to_ascii_lowercase());
+    let hit = heads().lock().ok().and_then(|m| m.get(&k).filter(|(_, t)| t.elapsed() < HEAD_TTL).map(|(s, _)| s.clone()));
+    if let Some(s) = hit.filter(|s| Path::new(&s.path).is_dir()) {
+        return Ok(s);
+    }
+    let s = snapshot(db, id, dir, cache, name).await?;
+    if let Ok(mut m) = heads().lock() {
+        m.retain(|_, (_, t)| t.elapsed() < HEAD_TTL);
+        m.insert(k, (s.clone(), std::time::Instant::now()));
+    }
+    Ok(s)
+}
+
 /// Read-only copy of the head of variant `name` of project `id` (repository
 /// `dir`, the project folder) below `cache`.
 pub async fn snapshot(db: &Db, id: i64, dir: &Path, cache: &Path, name: &str) -> Result<LineSnapshot> {
@@ -77,9 +107,13 @@ pub async fn snapshot(db: &Db, id: i64, dir: &Path, cache: &Path, name: &str) ->
     let k = key(id, &l.name, &commit);
     let had = cache.join(&k).join("fertig").is_file();
     let path = super::revisions::build_snapshot(dir, &commit, &k, cache).await?;
-    // a new head: copies of earlier heads of this line go once old enough
-    if !had {
-        let (cache2, line) = (cache.to_path_buf(), l.name.clone());
+    let (cache2, line) = (cache.to_path_buf(), l.name.clone());
+    if had {
+        // in use: its age starts again
+        let marker = cache.join(&k).join("fertig");
+        tokio::task::spawn_blocking(move || touch(&marker));
+    } else {
+        // a new head: copies of earlier heads of this line go once unused long enough
         tokio::task::spawn_blocking(move || prune_line(&cache2, id, &line, &k, REPLACED_AGE));
     }
     Ok(LineSnapshot { line: l.name, branch: l.branch, commit, path: path.display().to_string(), dav: None })
@@ -109,8 +143,28 @@ pub fn root_schematic(dir: &Path) -> Option<PathBuf> {
     (all.len() == 1).then(|| all.remove(0))
 }
 
+/// Sets the modification time of the marker file `p` to now.
+fn touch(p: &Path) {
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(p) {
+        let _ = f.set_modified(std::time::SystemTime::now());
+    }
+}
+
+/// Time since the last use of a cache entry: of its marker `fertig` when
+/// there is one (touched on every use), else of the entry itself.
 fn age(p: &Path) -> Option<Duration> {
-    std::fs::symlink_metadata(p).ok()?.modified().ok()?.elapsed().ok()
+    let marker = p.join("fertig");
+    let at = if marker.is_file() { marker } else { p.to_path_buf() };
+    std::fs::symlink_metadata(at).ok()?.modified().ok()?.elapsed().ok()
+}
+
+/// Removes every copy of line `name` of project `id` (the variant is gone)
+/// and forgets its head; returns how many.
+pub fn remove_line(cache: &Path, id: i64, name: &str) -> usize {
+    if let Ok(mut m) = heads().lock() {
+        m.remove(&(id, name.to_ascii_lowercase()));
+    }
+    prune_line(cache, id, name, "", Duration::ZERO)
 }
 
 /// Removes the copies of line `name` of project `id` other than `keep` that
@@ -153,7 +207,7 @@ pub fn remove_unused(cache: &Path, min_age: Duration) -> usize {
     n
 }
 
-/// Start of ElageR: line copies not used for [`UNUSED_AGE`] go.
+/// Start of ElageR and once a day: line copies not used for [`UNUSED_AGE`] go.
 pub fn remove_stale(cache: Option<PathBuf>) {
     let Some(cache) = cache else { return };
     let n = remove_unused(&cache, UNUSED_AGE);
@@ -201,5 +255,16 @@ mod tests {
         assert!(d.path().join("0123456789abcdef-v1.0-A").is_dir());
         assert_eq!(remove_unused(d.path(), Duration::ZERO), 1);
         assert!(d.path().join("0123456789abcdef-v1.0-A").is_dir());
+        // the age is the last use (its marker), and a deleted variant takes its copies along
+        let c = d.path().join("linie-p1-RPI-0123456789abcdef");
+        std::fs::create_dir_all(c.join("Board")).unwrap();
+        std::fs::write(c.join("fertig"), "").unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::OpenOptions::new().write(true).open(c.join("fertig")).unwrap().set_modified(old).unwrap();
+        assert!(age(&c).unwrap() >= Duration::from_secs(3500));
+        touch(&c.join("fertig"));
+        assert!(age(&c).unwrap() < Duration::from_secs(60));
+        assert_eq!(remove_line(d.path(), 1, "RPI"), 1);
+        assert!(!c.exists());
     }
 }

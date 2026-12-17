@@ -151,6 +151,12 @@ async fn bill_of_materials_per_variant() {
 
     // positions of other lines or projects are refused
     assert!(source(&db, id, Some("BPI")).await.is_err());
+    // a line given empty is refused, never taken for the main line
+    assert!(matches!(source(&db, id, Some(" ")).await.unwrap_err().downcast_ref::<DomainError>(), Some(DomainError::Invalid(_))));
+    assert_eq!(source(&db, id, None).await.unwrap(), Source::Main);
+    assert_eq!(source(&db, id, Some("MAIN")).await.unwrap(), Source::Main);
+    let e = projects::import_bom(&db, &a, id, &BomImport { csv: csv.into(), line: Some(String::new()), ..Default::default() }).await.unwrap_err();
+    assert!(matches!(e.downcast_ref::<DomainError>(), Some(DomainError::Invalid(_))), "{e:#}");
     let nv = variants::NewVariant { name: "BPI".into(), base: None, display_name: None };
     variants::create(&db, &a, id, &folder, &nv).await.unwrap();
     projects::import_bom(&db, &a, id, &imp(Some("BPI"), true, false)).await.unwrap();

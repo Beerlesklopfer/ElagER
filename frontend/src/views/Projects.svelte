@@ -163,7 +163,9 @@
     catch (e) { fail(e); ver = ''; } finally { verBusy = false; }
   }
   // the working state of a variant: a read-only copy of its branch head (the
-  // project folder is the main line); fetched when a view needs files
+  // project folder is the main line); fetched again on every change of tab (or
+  // project reload): the server answers with the copy of the current head, a
+  // moved head gives a new path and the views load again
   let lineSnap = $state(null);
   let lineBusy = $state(false);
   let lineErr = $state('');
@@ -171,15 +173,15 @@
   const needFiles = $derived(['board3d', 'gerber', 'folder'].includes(tab) || importOpen);
   $effect(() => {
     const id = sel, l = line, want = !isMainLine && !ver && needFiles && !!d?.projekt.handbuch;
-    lineReload;
+    lineReload; tab; d;
     if (!want) { if (isMainLine || !id) lineSnap = null; return; }
-    if (lineSnap && lineSnap.id === id && sameLine(lineSnap.line, l) && lineSnap.reload === lineReload) return;
     let cancelled = false;
     lineBusy = true;
     lineErr = '';
     const n = lineReload;
     api.get(`/projects/${id}/variants/${encodeURIComponent(l)}/snapshot`)
-      .then((r) => { if (!cancelled) lineSnap = { ...r, id, reload: n }; })
+      // the same copy keeps the object (no reload of the views)
+      .then((r) => { if (!cancelled) { const old = untrack(() => lineSnap); if (!(old && old.id === id && old.path === r.path)) lineSnap = { ...r, id, reload: n }; } })
       .catch((e) => { if (!cancelled) { lineSnap = null; lineErr = e?.message ?? String(e); } })
       .finally(() => { if (!cancelled) lineBusy = false; });
     return () => { cancelled = true; };
@@ -220,7 +222,8 @@
     try { avail = await api.get(`/projects/${sel}/availability${qs({ quantity: boards, line: isMainLine ? null : line })}`); } catch (e) { fail(e); }
   }
   async function produce() {
-    if (!(await ask({ title: t('projects.produce'), text: t('projects.produce_confirm', { n: boards }), ok: t('projects.produce_ok'), danger: true }))) return;
+    const text = isMainLine ? t('projects.produce_confirm', { n: boards }) : t('variants.produce_confirm', { n: boards, line });
+    if (!(await ask({ title: t('projects.produce'), text, ok: t('projects.produce_ok'), danger: true }))) return;
     busy = true;
     try {
       const r = await api.post(`/projects/${sel}/produce`, { quantity: Number(boards), use_related: useRelated, line: isMainLine ? null : line });

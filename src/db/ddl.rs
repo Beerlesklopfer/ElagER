@@ -75,7 +75,7 @@
 //!   Ausgangsstand, eingefroren bei welcher Version) und welche `projektversion` zu
 //!   welcher Linie gehört (ohne Zeile: Hauptlinie `main`); dazu die Spalte `Variante`
 //!   in `elager_ordnersperre` (Sperre je Linie)
-//! * `elager_linienpos` – (ab v29) Stückliste einer Variante (Linie): Positionen
+//! * `elager_linienpos` – (ab v30) Stückliste einer Variante (Linie): Positionen
 //!   aus dem Schaltplan des Variantenzweigs mit ihrer Bauteilvariante; die
 //!   Stückliste der Hauptlinie bleibt EleLas `projektpos`
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
@@ -96,7 +96,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Stückliste je Variante (`elager_linienpos`). Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -107,7 +107,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 29;
+pub const DDL_VERSION: i64 = 30;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -191,7 +191,7 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     v.extend(super::ddl_sales::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste,
-    // elager_projektlinie, elager_projektversion_linie (v28), elager_linienpos (v29) and
+    // elager_projektlinie, elager_projektversion_linie (v28), elager_linienpos (v30) and
     // the sales tables (elager_firma … elager_lieferscheinpos, v23; elager_konto_zuordnung, v24; elager_adr_email, elager_rechnung_versand, v25; elager_bestellung … v27) hold user data and stay,
     // also with purge.
     if purge {
@@ -249,7 +249,8 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` and
 /// their mail template in `elager_firma`; v27 → v28: project variants
 /// `elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`;
-/// v28 → v29: the BOM of a variant `elager_linienpos`). Does nothing in read-only mode or without
+/// v28 → v29: mail accounts `elager_mailkonto` (feat/einstellungen-mail); v29 → v30: the BOM of a
+/// variant `elager_linienpos`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the
 /// previous version if it upgraded.
@@ -942,7 +943,7 @@ pub fn project_line_statements(backend: Backend) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// elager_linienpos (v29): the bill of materials of a variant line
+// elager_linienpos (v30): the bill of materials of a variant line
 // ---------------------------------------------------------------------------
 
 /// `elager_linienpos`: the BOM positions of a variant (Linie_ID =
@@ -956,7 +957,7 @@ pub fn project_line_statements(backend: Backend) -> Vec<String> {
 /// (`domain::variants::delete`). Without stamp/audit triggers like the other
 /// variant tables; stays with `--purge` (user data).
 ///
-/// Its own step (v29), apart from the v28 tables: renumbering it only means
+/// Its own step (v30), apart from the v28 tables: renumbering it only means
 /// changing [`LINE_BOM_DDL_VERSION`] and the version list above.
 pub fn line_bom_statements(backend: Backend) -> Vec<String> {
     let (id, ts, real) = match backend {
@@ -966,6 +967,10 @@ pub fn line_bom_statements(backend: Backend) -> Vec<String> {
     };
     let big = if backend == Backend::Sqlite { "INTEGER" } else { "BIGINT" };
     let cs = if backend == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
+    let index = |name: &str, table: &str, cols: &str| match backend {
+        Backend::MySql => format!("{TRY}CREATE INDEX {name} ON {table} ({cols})"),
+        _ => format!("CREATE INDEX IF NOT EXISTS {name} ON {table} ({cols})"),
+    };
     vec![
         format!(
             "CREATE TABLE IF NOT EXISTS elager_linienpos ({id}, AendDatum {ts}, Projekt_ID INTEGER NOT NULL, Linie_ID {big} NOT NULL, \
@@ -973,15 +978,12 @@ pub fn line_bom_statements(backend: Backend) -> Vec<String> {
              Menge {real}, Bauteil_ID INTEGER, BauteilVariante_ID INTEGER, Art INTEGER, Verwandt INTEGER, Quelle_Commit VARCHAR(64), \
              Erstellt_Von VARCHAR(100)){cs}"
         ),
-        match backend {
-            Backend::MySql => format!("{TRY}CREATE INDEX elager_linienpos_ix ON elager_linienpos (Linie_ID)"),
-            _ => "CREATE INDEX IF NOT EXISTS elager_linienpos_ix ON elager_linienpos (Linie_ID)".to_string(),
-        },
+        index("elager_linienpos_ix", "elager_linienpos", "Linie_ID"),
     ]
 }
 
 /// Extension version that brings `elager_linienpos`.
-pub const LINE_BOM_DDL_VERSION: i64 = 29;
+pub const LINE_BOM_DDL_VERSION: i64 = 30;
 
 /// After the TRY `ADD COLUMN Variante` (MySQL, SQLite): it must exist.
 pub const FOLDER_LOCK_VARIANT_CHECK: &str = "-- elager:check Spalte Variante von elager_ordnersperre fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\n\

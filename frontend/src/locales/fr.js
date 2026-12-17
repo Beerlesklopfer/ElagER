@@ -1467,6 +1467,7 @@ export default {
   'variants.bom_hint': "Nomenclature propre à la variante {line} : l'importer depuis le schéma de sa branche git ; vérifier, commander et produire l'utilisent.",
   'variants.bom_frozen': "La variante {line} est figée (révision validée) : sa nomenclature reste telle quelle.",
   'variants.viewing': "Affichage de l'état de la variante {line} (commit {commit}, copie en lecture seule de sa branche git).",
+  'variants.produce_confirm': "Sortir du stock les composants pour {n} cartes de la variante {line} (sa propre nomenclature) ? Annulable uniquement en les remettant en stock à la main.",
   'variants.import_bom': "Importer la nomenclature – variante {line}",
   'variants.main': "Ligne principale",
   'variants.new': "Créer une variante",

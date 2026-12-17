@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The bill of materials of a variant line (extension v29).
+//! The bill of materials of a variant line (extension v30).
 //!
 //! - **Main line:** its BOM stays EleLa's `projektpos` (with versions, EleLa's
 //!   frozen state, positions edited one by one).
@@ -34,9 +34,21 @@ fn unavailable() -> anyhow::Error {
     conflict(format!("Stücklisten je Variante brauchen die ElageR-Erweiterung v{MIN_DDL_VERSION} – ElageR einmal mit beschreibbarer Datenbank starten"))
 }
 
-/// The BOM of line `line` of project `id`: main for None/empty/`main`, else
-/// the variant of that name.
+/// A line given in a request: None (not given) stays None; a given line must
+/// be a name (`main` or a variant) – an empty one is refused, never taken
+/// for the main line.
+pub fn line_param(line: Option<&str>) -> Result<Option<&str>> {
+    match line {
+        None => Ok(None),
+        Some(l) if l.trim().is_empty() => Err(invalid("Linie: main oder der Name einer Variante angeben (leer ist nicht erlaubt)")),
+        Some(l) => Ok(Some(l.trim())),
+    }
+}
+
+/// The BOM of line `line` of project `id`: main for None or `main`, else the
+/// variant of that name; an empty name is refused ([`line_param`]).
 pub async fn source(db: &Db, id: i64, line: Option<&str>) -> Result<Source> {
+    let line = line_param(line)?;
     if variants::is_main(line) {
         return Ok(Source::Main);
     }
@@ -204,7 +216,7 @@ pub async fn delete_position(db: &Db, actor: &Actor, id: i64, name: &str, pos: i
 }
 
 /// Removes the positions of the variant row `row` (the variant is deleted);
-/// nothing to do before extension v29.
+/// nothing to do before extension v30.
 pub async fn remove_line(tx: &mut Tx, row: i64) -> Result<()> {
     if !available(&tx.schema) {
         return Ok(());
