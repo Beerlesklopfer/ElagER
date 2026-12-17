@@ -1,79 +1,94 @@
-# Entwicklungsplan & Roadmap (Ferrite)
+# Entwicklungsplan & Roadmap (ElageR)
 
-Dieses Dokument beschreibt die Architektur-Entscheidungen, das Datenmodell und die schrittweisen Meilensteine für die Umsetzung von **Ferrite**.
+ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
+
+Stand: 17.12.2026, `development` = 0.4.0 (DDL-Version 28).
 
 ---
 
-## 1. Technologie-Entscheidungen
+## 1. Architektur
 
-| Bereich | Technologie | Begründung |
+| Bereich | Umsetzung | Anmerkung |
 | :--- | :--- | :--- |
-| **Core-Logik** | Rust (Workspace-Crate `ferrite-core`) | Speichersicherheit, hohe Performance beim BOM-Abgleich, keine Runtime-Abhängigkeiten. |
-| **Datenbank** | `sqlx` (mit `any`, `sqlite`, `postgres`, `mysql`, `tls-rustls`) | SQLite wird statisch gelinkt (`bundled`); Postgres & MySQL laufen nativ ohne externe `.dll`/`.so`-Dateien. |
-| **UI-Framework** | Flutter (Dart) | Schnelle Entwicklung komplexer Datentabellen (`trina_grid`), native Desktop-Builds + mobile Scanner-App aus einer Codebasis. |
-| **Rust ↔ Flutter** | `flutter_rust_bridge` | Typsichere Code-Generierung zwischen Rust-Structs und Dart-Klassen; optionaler HTTP-Server (`axum`) für Mobile-Clients. |
+| **Server** | Rust, ein Programm `elager` (`tokio`, `axum`) | REST-API, Weboberfläche, MCP-Server, WebDAV (`dav-server`) und Git über HTTP aus einem Prozess. Höchstens ein Prozess je Datenbank und je Port. |
+| **Datenbank** | `sqlx` mit SQLite, PostgreSQL und MariaDB | Das EleLa-Schema bleibt unverändert; Erweiterungen liegen in eigenen Tabellen `elager_*`, angelegt und hochgezogen über `src/db/ddl.rs`. |
+| **Oberfläche** | Svelte 5 + Vite (`frontend/`) | In das Programm eingebettet (`rust-embed`); Sprachen EN (Standard), DE, FR, ES, PT. |
+| **Arbeitsplatz** | `elager-cli` (`src/bin/elager-cli/`) | Anmeldung, Daemon, „In KiCad öffnen“ über Git-Arbeitskopien mit Sperre, Abgleich der eigenen KiCad-Bibliotheken; Linux, Windows, macOS. Ohne Datenbankzugriff. |
+| **KI** | MCP-Server (`src/mcp.rs`, 147 Werkzeuge) | Lesen, Suchen, Buchen nach Rückfrage, Kamera, Wissen und Projekt-Wikis; lokales KI-Modell über eine OpenAI-kompatible Schnittstelle für den Kamera-Chat. |
+| **Codes** | `rxing`, im Browser als WebAssembly (`crates/scanread-wasm`) | QR-, DataMatrix- und Barcodes von Beuteln und Etiketten. |
+| **Dokumente** | Typst (`typst`, `typst-pdf`) | Rechnungen als PDF/A-3 mit ZUGFeRD/CII, Bestellscheine; Schriften werden mitgeliefert. |
+| **E-Mail** | `lettre` (SMTP, ohne Angabe lokales Relay) | Rechnungen, Zahlungserinnerungen und Bestellungen; Zugangsdaten nur in der Server-Konfiguration. |
+| **Website** | Hugo (`site/`) | Handbuch je Versionslinie, veröffentlicht über GitHub Pages. |
+
+Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf Englisch. Jede Änderung als eigener PR nach `development` mit Eintrag in `Changelog.md`.
 
 ---
 
-## 2. Datenbank-Schema (Kern-Tabellen)
+## 2. Versionslinien
 
-Das Schema ist kompatibel für SQLite, PostgreSQL und MariaDB ausgelegt:
+| Linie | Inhalt | Zweig |
+| :--- | :--- | :--- |
+| **0.3** | Lager: Bauteile, Varianten, Kisten und Fächer, Buchungen, Etiketten, Kamera, Projekte mit Stückliste und KiCad | Pflegezweig `release/0.3`; Fehlerbehebungen am Lager gehen dorthin und nach `development` |
+| **0.4** | Rechnungsstellung: Verkauf, Betrieb, Bankverbindungen, Kontenrahmen, E-Mail-Versand, Bestellungen per Mail | `development` |
+| **0.5** | Finanzbuchhaltung (EÜR) mit IMAP | geplant, Konzept auf Zweig `feat/buchungsjournal` (`docs/BUCHHALTUNG.md`) |
 
-* **`categories`**: Baumstruktur für Bauteilgruppen (`id`, `parent_id`, `name`, `default_footprint`).
-* **`locations`**: Lagerorte (`id`, `parent_id`, `name`, `code`, `description` – z. B. `Regal A > Box 12 > Fach 04`).
-* **`parts`**: Stammdaten der Bauteile (`id`, `category_id`, `mpn` [Herstellernummer], `manufacturer`, `value`, `package`, `description`, `min_stock`, `datasheet_path`).
-* **`stock_items`**: Bestände je Lagerplatz (`id`, `part_id`, `location_id`, `quantity`, `lot_code`, `updated_at`) – ermöglicht die Lagerung desselben Bauteils an mehreren Orten (z. B. Rolle im Schrank + Reststreifen am Arbeitsplatz).
-* **`suppliers` & `part_suppliers`**: Lieferantendaten (`supplier_id`, `part_id`, `sku` [Bestellnummer], `unit_price`, `currency`, `url`).
-* **`projects` & `bom_items`**: Stücklistenverwaltung (`project_id`, `part_id`, `designators` [z. B. `R1, R2, R14`], `quantity_per_board`).
-* **`stock_movements`**: Lückenloses Buchungsjournal (`id`, `part_id`, `location_id`, `delta`, `reason` [Einkauf, Projekt-Entnahme, Korrektur], `timestamp`).
+Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
 ---
 
-## 3. Meilensteine
+## 3. Stand der Meilensteine
 
-### Phase 1: Rust-Kern & Datenbank-Fundament (MVP-Backend)
-- [ ] Cargo-Workspace anlegen (`ferrite-core`, `ferrite-cli`, `ferrite-server`).
-- [ ] `sqlx`-Verbindungsmanager mit Unterstützung für SQLite (`WAL`-Modus), PostgreSQL und MySQL aufbauen.
-- [ ] Datenbank-Migrationen für das Kern-Schema erstellen.
-- [ ] CRUD-Operationen für Kategorien, Lagerplätze und Bauteile implementieren.
-- [ ] Transaktionssichere Bestandsbuchungen (`einlagern`, `entnehmen`, `umlagerung`) inklusive `stock_movements`-Log umsetzen.
+### Lager (0.3) – umgesetzt
+- [x] EleLa-kompatibler Kern auf SQLite, PostgreSQL und MariaDB, Buchungsjournal, Inventur, Mindestbestand.
+- [x] Kisten, Fächer, geteilte Fächer, Reservelager mit Splitbuchung, Etiketten mit QR-Code (Brother QL/PT, Bürodrucker über CUPS).
+- [x] Kamera am Arbeitsplatz (Livebild, Codes lesen) und KI-Anfragen aus der Oberfläche.
+- [x] Projekte: Stückliste, Verfügbarkeit, Produzieren, Projektordner als Git-Repository, Sperre, WebDAV, 3D- und Gerber-Ansicht, Wiki, Firmware-Repository, Freigaben mit Dateien, Papierkorb.
+- [x] Datenblätter in der Datenbank, für KIs lesbar; Wissensdatenbank.
 
-### Phase 2: Desktop-UI & Tabellen-Ansicht (Flutter)
-- [ ] `flutter_rust_bridge` einrichten und Rust-Core anbinden.
-- [ ] Hauptlayout mit Kategorien-Baum (links), Bauteil-Tabelle (`trina_grid`, Mitte) und Detail-Inspektor (rechts) bauen.
-- [ ] Echtzeit-Suche & Filterung (nach Wert, Gehäuse, Lagerplatz, MPN, Volltext).
-- [ ] Einrichtungs-Assistent für die Wahl zwischen lokaler SQLite-Datei und Netzwerk-Datenbank.
+### Rechnungsstellung (0.4) – umgesetzt
+- [x] Einstellungen → Betrieb (Kleinunternehmer nach § 19 UStG), Bankverbindungen, Kontenrahmen SKR03/SKR04 aus CSV.
+- [x] Rechnung aus einem Projekt: Entwurf, Vorschau, Ausstellen mit fester Nummer, ZUGFeRD/CII in PDF/A-3, Bezahlt, Storno.
+- [x] Versand per E-Mail mit Vorlagen, persönlicher Anrede je Empfänger, Versandprotokoll und Zahlungserinnerung.
+- [x] Bestellungen per E-Mail mit Bestellschein-PDF und eigenem Nummernkreis.
+- [x] Projektvarianten als Git-Zweige (`variante/<Name>`, Tags `v<Version>-<Name>-<Rev>`), Sperre je Linie.
+- [x] Gerber als ZIP aus dem Tag einer Revision, Gerber-Datei an der Bestellposition, Bestellhistorie je Projekt.
 
-### Phase 3: Stücklisten (BOM) & KiCad-Integration
-- [ ] Flexibler CSV/TSV-Importer für KiCad-Stücklisten (Spalten-Mapping für Reference, Value, Footprint, MPN).
-- [ ] Projekt-Ansicht mit Verfügbarkeitsprüfung („Reicht der Bestand für X Platinen?“).
-- [ ] Ein-Klick-Ausbuchung kompletter Platinen-Chargen mit automatischer Einkaufslisten-Generierung für Fehlteile.
-- [ ] Optional: KiCad HTTP-Library-Endpoint (`ferrite-server`), damit KiCad Bauteile direkt aus Ferrite in den Schaltplan laden kann.
+### Rechnungsstellung (0.4) – offen
+- [ ] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
+- [ ] Texte: Aufbewahrungsfrist neutral formulieren, Ortsangaben „ElageR.ini“ in Mail-Hinweisen korrigieren.
+- [ ] nginx-Seite aus dem Paket nicht mehr als Conffile ausliefern, damit ein Update die eigene Konfiguration nicht ersetzt.
+- [ ] Wackelige Tests stabilisieren (`einzelinstanz`, `datasheet_text`, `aichat`).
+- [ ] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
-### Phase 4: Import, APIs & Hardware-Workflows
-- [ ] Importer für bestehende **EleLa-Datenbanken** (Migration der vorhandenen Bestände).
-- [ ] API-Anbindung für **DigiKey**, **Mouser** und **LCSC** (automatisches Ausfüllen von Beschreibung, Gehäuse und Datenblatt-Download).
-- [ ] PDF-Generator für Lagerfach-Etiketten (QR-Code + Klartext).
-- [ ] Mobile Companion-App (Android/iOS) zum Scannen der Lagerfach-QR-Codes und schnellen Ausbuchen am Regal.
+### Finanzbuchhaltung (0.5) – geplant
+Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
+
+- [ ] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten.
+- [ ] **J2** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
+- [ ] **J3** Bankabgleich (CAMT.053).
+- [ ] **J4** DATEV-Export, Debitoren-Stammdaten.
+- [ ] **J5** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
+- [ ] **IMAP**: gesendete Mails im Ordner „Gesendet“ ablegen, Eingangsrechnungen (PDF, ZUGFeRD, XRechnung) aus einem Postfach als Belege übernehmen (Buchung erst nach Freigabe), Antworten über die Message-ID an Rechnung oder Bestellung zeigen.
 
 ---
 
 ## 4. Ordnerstruktur
 
 ```text
-ferrite/
-├── Cargo.toml                 # Rust Workspace
-├── crates/
-│   ├── ferrite-core/          # Datenbank, Models, BOM-Logik, API-Clients
-│   ├── ferrite-cli/           # Kommandozeilen-Tool für Skripte & KiCad
-│   └── ferrite-server/        # Optionaler REST- & KiCad-HTTP-Server
-├── migrations/                # SQL-Migrationen (sqlite / postgres / mysql)
-├── app/                       # Flutter Desktop- & Mobile-App
-│   ├── lib/
-│   │   ├── src/rust/          # Generierte flutter_rust_bridge Bindings
-│   │   ├── screens/           # Hauptansichten (Lager, Projekte, Einstellungen)
-│   │   └── widgets/           # Tabellen, Bauteil-Editor, Baumansicht
-│   └── pubspec.yaml
-├── README.md
-└── PLAN.md
+ElageR/
+├── Cargo.toml              # Programm elager und elager-cli
+├── src/
+│   ├── main.rs             # Server: REST, Weboberfläche, MCP, WebDAV, Git
+│   ├── api.rs, mcp.rs      # REST-Routen, MCP-Werkzeuge
+│   ├── db/                 # Datenbankzugriff, DDL der elager_*-Tabellen
+│   ├── domain/             # Fachlogik (Bauteile, Lager, Projekte, Verkauf, Einkauf …)
+│   └── bin/elager-cli/     # Arbeitsplatz-Client
+├── crates/                 # scanread (Codes lesen), scanread-wasm (im Browser)
+├── frontend/               # Svelte-Oberfläche
+├── data/                   # mitgelieferte Daten (z. B. Kontenrahmen)
+├── packaging/, deploy.sh   # Debian-Pakete elager und elager-cli
+├── site/                   # Website und Handbuch (Hugo)
+├── docs/                   # Konzepte und Datenmodell
+├── reference/              # EleLa-Schema als Referenz
+└── tests/                  # Integrationstests
 ```

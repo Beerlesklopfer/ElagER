@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-17 – PLAN.md auf den heutigen Stand (`docs/plan-aktualisieren`)
+
+- **PLAN.md neu:** Der Plan beschrieb noch das frühe Vorhaben „Ferrite“ mit Flutter und eigenem Schema. Jetzt stehen dort die tatsächliche Architektur (Rust-Server mit REST, MCP, WebDAV und Git; Svelte-Oberfläche; `elager-cli`; EleLa-Schema mit `elager_*`-Erweiterungen), die Versionslinien 0.3 (Lager), 0.4 (Rechnungsstellung) und 0.5 (Finanzbuchhaltung mit IMAP), was davon umgesetzt ist, was in 0.4 noch offen ist, die Phasen J1–J5 der Buchhaltung und die heutige Ordnerstruktur.
+
 ### 2026-12-16 – Projekte: Gerber als ZIP und Bestellhistorie (`feat/gerber-zip`)
 
 - **Gerber als ZIP:** Im Reiter „Gerber“ der Projektansicht lädt „Gerber als ZIP“ nur die Gerber-, Bohr- und Job-Dateien (`.gbr`, `.gbrjob`, `.drl`, Protel-Endungen …) des gezeigten Stands herunter – lose im Projektordner oder in Unterordnern, ohne `*-backups`, Punktpfade und KiCad-Dateien. Gepackt werden nur reguläre Dateien (keine Symlinks, keine Namen außerhalb UTF-8) aus den Git-Objekten, nie aus der Arbeitskopie: mit gewählter Revision ihr Tag (`v<V>-<Rev>`, Variante `v<V>-<Name>-<Rev>`), sonst die neueste freigegebene Revision der Linie, ohne Freigabe der Kopf ihres Zweigs; ein Ordner ohne eigenes Repository liefert die Dateien auf der Platte. Dateiname `<Projekt>-<Tag>-gerber.zip`, ohne Tag `<Projekt>-<Linie>-<Commit7>-gerber.zip`, ohne Repository `<Projekt>-gerber.zip`. Ohne Gerber-Dateien: 404 „Keine Gerber-Dateien in diesem Stand“. `GET /api/projects/{id}/gerber-zip[/info]?version=…|line=…` (Leserecht wie die Projektdateien, höchstens zwei ZIPs gleichzeitig), MCP `project_gerber_zip` (Name und Dateiliste).
