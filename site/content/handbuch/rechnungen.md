@@ -85,7 +85,7 @@ Das Ausstellen tut dann in einem Schritt:
 
 Scheitert ein Schritt, bleibt alles beim Alten – auch die Nummer wird nicht verbraucht. Liegt im Rechnungsordner schon eine Datei mit der neuen Nummer, ersetzt ElageR sie nie: Das Ausstellen bricht ab („PDF … existiert bereits im Rechnungsordner – Nummernkreis und Ordner prüfen“).
 
-**Danach ist die Rechnung gesperrt.** Trigger in der Datenbank verweigern jede Änderung, auch per SQL (Unveränderbarkeit, wie sie die GoBD fordern; keine Zertifizierung und keine Rechtsberatung). Erlaubt bleiben nur der Zahlungseingang und die Wechsel ausgestellt → bezahlt bzw. storniert und bezahlt → storniert. Löschen geht nie. **PDF anzeigen** und **PDF herunterladen** prüfen die SHA-256 und melden, wenn die Datei verändert wurde. Die Prüfsumme steht unter der Rechnung.
+**Danach ist die Rechnung gesperrt.** Trigger in der Datenbank verweigern jede Änderung, auch per SQL (Unveränderbarkeit, wie sie die GoBD fordern; keine Zertifizierung und keine Rechtsberatung). Erlaubt bleiben nur der Zahlungseingang und die Wechsel ausgestellt → bezahlt bzw. storniert, bezahlt → storniert und bezahlt → ausgestellt (nach einem Zahlungsstorno). Löschen geht nie. **PDF anzeigen** und **PDF herunterladen** prüfen die SHA-256 und melden, wenn die Datei verändert wurde. Die Prüfsumme steht unter der Rechnung.
 
 ## Steuer: Kleinunternehmer oder Regelbesteuerung
 
@@ -108,7 +108,7 @@ Der Dialog füllt alles vor; alles ist änderbar:
 
 ## Schritt 6: Zahlungseingang
 
-**Zahlung erfassen** fragt Datum (Vorgabe heute; nicht in der Zukunft, nicht vor dem Rechnungsdatum), Betrag (Vorgabe: der offene Saldo), das eigene Konto (**Bank** mit Auswahl des eigenen Bankkontos oder **Kasse**), optional das Konto des Kunden, **Skonto** (nur Kleinunternehmer) und **Bankgebühr** (nur bei Bank). Teilzahlungen und Überzahlungen sind erlaubt. Jede Zahlung ist eine Buchung im Journal (Bank bzw. Kasse an Forderungen, Skonto: gewährte Skonti an Forderungen, Gebühr: Nebenkosten des Geldverkehrs an Bank). Der Status folgt dem Saldo: Saldo 0 oder kleiner heißt **bezahlt**. Die Rechnungsansicht zeigt Saldo, bezahlte Summe und alle Buchungen der Rechnung. Gebuchte Zahlungen ändert man nicht, sie werden später (J2) per Gegenbuchung korrigiert.
+**Zahlung erfassen** fragt Datum (Vorgabe heute; nicht in der Zukunft, nicht vor dem Rechnungsdatum), Betrag (Vorgabe: der offene Saldo), das eigene Konto (**Bank** mit Auswahl des eigenen Bankkontos oder **Kasse**), optional das Konto des Kunden, **Skonto** (nur Kleinunternehmer) und **Bankgebühr** (nur bei Bank). Teilzahlungen und Überzahlungen sind erlaubt. Jede Zahlung ist eine Buchung im Journal (Bank bzw. Kasse an Forderungen, Skonto: gewährte Skonti an Forderungen, Gebühr: Nebenkosten des Geldverkehrs an Bank). Der Status folgt dem Saldo: Saldo 0 oder kleiner heißt **bezahlt**. Die Rechnungsansicht zeigt Saldo, bezahlte Summe und alle Buchungen der Rechnung. Gebuchte Zahlungen ändert man nicht. Eine falsch erfasste Zahlung storniert **Zahlung stornieren** in der Buchungsliste der Rechnung (Rückfrage): Gegenbuchung dieser Zahlung samt ihrem Skonto und ihrer Gebühr; steigt der Saldo über 0, ist die Rechnung wieder ausgestellt. Skonto darf mit dem Zahlbetrag den offenen Betrag nicht übersteigen. Zahlungen werden im Kontenrahmen gebucht, in dem die Rechnung gebucht ist.
 
 ## Buchhaltung: Journal und offene Posten
 
@@ -116,7 +116,8 @@ Der Bereich **Buchhaltung** im Reiter „Verkauf“ (`#/sales/journal`) zeigt da
 
 - **Ausstellen:** Kleinunternehmer Forderungen an Erlöse Kleinunternehmer (SKR03 8195, SKR04 4185); Regelbesteuerung je Steuersatz Forderungen an Erlöse netto und Forderungen an Umsatzsteuer.
 - **Zahlung:** siehe oben.
-- **Storno:** Gegenbuchung jeder Ausstellungsbuchung (Soll und Haben getauscht, Verweis auf die stornierte Buchung). Zahlungen bleiben stehen; eine bezahlte, dann stornierte Rechnung zeigt den Betrag als Guthaben des Kunden (negativer Saldo).
+- **Storno:** Gegenbuchung jeder Ausstellungsbuchung (Soll und Haben getauscht, Verweis auf die stornierte Buchung). Zahlungen bleiben stehen; eine bezahlte, dann stornierte Rechnung zeigt den Betrag als Guthaben des Kunden (negativer Saldo). Eine Erstattung kann ElageR noch nicht buchen.
+- **Zahlungsstorno:** Gegenbuchung aller Buchungen einer Zahlung.
 
 Fehlt in der Kontenzuordnung ein Konto, das eine Rechnung braucht, stellt ElageR sie nicht aus und nennt den Buchungsfall. Das Journal ist per Trigger unveränderbar: kein Ändern, kein Löschen, auch nicht per SQL; in festgeschriebene Monate kann nichts gebucht werden. **Nachbuchen** bucht Rechnungen, die vor dem Journal ausgestellt, bezahlt oder storniert wurden (alte Zahlungen auf die Bank); mehrfaches Ausführen bucht nichts doppelt.
 
@@ -146,4 +147,4 @@ Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Ein
 
 ## KI und API
 
-Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid` (volle Zahlung), `book_payment` (Zahlung mit Konto, Skonto, Gebühr), `cancel_invoice`, `list_bookings`, `open_items`, `account_balance`, `backfill_bookings`, `invoice_pdf`, `invoice_send_log` (Versandprotokoll und vorbereitete Mail) und `send_invoice_email`. Ausstellen, Stornieren, Senden, `book_payment` und `backfill_bookings` verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`, `/api/sales/invoices/{id}/payment`, `/api/sales/journal…`. Lesen und Schreiben brauchen das Recht `einstellungen`.
+Die KI hat die Werkzeuge `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice_draft`, `delete_invoice_draft`, `issue_invoice`, `mark_invoice_paid` (volle Zahlung), `book_payment` (Zahlung mit Konto, Skonto, Gebühr), `cancel_payment` (Zahlung stornieren), `cancel_invoice`, `list_bookings`, `open_items`, `account_balance`, `backfill_bookings`, `invoice_pdf`, `invoice_send_log` (Versandprotokoll und vorbereitete Mail) und `send_invoice_email`. Ausstellen, Stornieren, Senden, `mark_invoice_paid`, `book_payment`, `cancel_payment` und `backfill_bookings` verlangen `confirm: true` und sollen nur nach ausdrücklicher Zustimmung aufgerufen werden. REST: `/api/sales/invoices…`, `/api/sales/invoices/{id}/paid` und `…/payment` (beide mit `confirm: true`), `/api/sales/payments/{buchung_id}/cancel` (`confirm: true`), `/api/sales/journal…`. Lesen und Schreiben brauchen das Recht `einstellungen`.

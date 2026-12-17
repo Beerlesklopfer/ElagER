@@ -2,7 +2,7 @@
 
 ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
 
-Stand: 17.12.2026, `development` = 0.4.0 (DDL-Version 28).
+Stand: 17.12.2026, `development` = 0.5.0 (DDL-Version 31).
 
 ---
 
@@ -29,8 +29,8 @@ Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf E
 | Linie | Inhalt | Zweig |
 | :--- | :--- | :--- |
 | **0.3** | Lager: Bauteile, Varianten, Kisten und Fächer, Buchungen, Etiketten, Kamera, Projekte mit Stückliste und KiCad | Pflegezweig `release/0.3`; Fehlerbehebungen am Lager gehen dorthin und nach `development` |
-| **0.4** | Rechnungsstellung, Einkauf und Bestellung: Verkauf, Betrieb, Bankverbindungen, Kontenrahmen, Rechnungsversand per E-Mail, Bestellungen per E-Mail, Gerber-ZIP an der Bestellung, Bestellhistorie je Projekt | `development` |
-| **0.5** | Finanzbuchhaltung (EÜR) mit IMAP | geplant, Konzept auf Zweig `feat/buchungsjournal` (`docs/BUCHHALTUNG.md`) |
+| **0.4** | Rechnungsstellung, Einkauf und Bestellung: Verkauf, Betrieb, Bankverbindungen, Kontenrahmen, Rechnungsversand per E-Mail, Bestellungen per E-Mail, Gerber-ZIP an der Bestellung, Bestellhistorie je Projekt, Angebote | Pflegezweig `release/0.4` (ab 13d20b5); Fehlerbehebungen an Verkauf und Einkauf gehen dorthin und nach `development` |
+| **0.5** | Finanzbuchhaltung (EÜR) mit IMAP | `development`; Konzept `docs/BUCHHALTUNG.md` (PR vom Zweig `feat/buchungsjournal`) |
 
 Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
@@ -68,12 +68,13 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 ### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
 
-- [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten.
-- [ ] **J2** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
-- [ ] **J3** Bankabgleich (CAMT.053).
-- [ ] **J4** DATEV-Export, Debitoren-Stammdaten.
-- [ ] **J5** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
-- [ ] **IMAP**: gesendete Mails im Ordner „Gesendet“ ablegen, Eingangsrechnungen (PDF, ZUGFeRD, XRechnung) aus einem Postfach als Belege übernehmen (Buchung erst nach Freigabe), Antworten über die Message-ID an Rechnung oder Bestellung zeigen.
+- [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
+- [ ] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, offene Verbindlichkeiten; Antworten per Message-ID zuordnen.
+- [ ] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
+- [ ] **J4** Bankabgleich (CAMT.053).
+- [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
+- [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
+- [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
 
 ---
 
