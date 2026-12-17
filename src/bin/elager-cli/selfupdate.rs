@@ -104,6 +104,24 @@ struct Gate {
     closed: bool,
 }
 
+impl Gate {
+    /// Work may start (counted) unless the gate is closed.
+    fn enter(&mut self) -> bool {
+        if !self.closed {
+            self.busy += 1;
+        }
+        !self.closed
+    }
+
+    /// Closes the gate when quiet (`watched` asked now); whether it is closed.
+    fn close_if_quiet(&mut self, watched: usize) -> bool {
+        if quiet(watched, self.busy) {
+            self.closed = true;
+        }
+        self.closed
+    }
+}
+
 static GATE: Mutex<Gate> = Mutex::new(Gate { busy: 0, closed: false });
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -126,31 +144,34 @@ impl Drop for Busy {
     }
 }
 
-/// Starts work: waits for good once the daemon is about to be replaced (the
-/// new program does it).
-pub async fn busy() -> Busy {
-    {
-        let mut g = gate();
-        if !g.closed {
-            g.busy += 1;
-            return Busy(());
-        }
-    }
-    std::future::pending().await
+/// Starts work; `None` once the daemon is about to be replaced (a request
+/// then fails at once instead of waiting until the process is gone).
+pub fn try_busy() -> Option<Busy> {
+    gate().enter().then_some(Busy(()))
 }
+
+/// Starts work in a background loop: waits for good once the daemon is about
+/// to be replaced (the new program does it).
+pub async fn busy() -> Busy {
+    match try_busy() {
+        Some(b) => b,
+        None => std::future::pending().await,
+    }
+}
+
+/// Answer to a request that came while the daemon restarts.
+pub const RESTARTING: &str = "Daemon startet gerade neu – Link gleich noch einmal öffnen";
 
 /// A quiet moment: nothing watched, no work in progress.
 pub fn quiet(watched: usize, busy: usize) -> bool {
     watched == 0 && busy == 0
 }
 
-/// Closes the gate when the moment is quiet; true: restart now.
-fn close_if_quiet(watched: usize) -> bool {
+/// Closes the gate when the moment is quiet; true: restart now. `watched` is
+/// asked under the gate's lock: work that starts later sees the gate closed.
+fn close_if_quiet(watched: impl Fn() -> usize) -> bool {
     let mut g = gate();
-    if quiet(watched, g.busy) {
-        g.closed = true;
-    }
-    g.closed
+    g.close_if_quiet(watched())
 }
 
 /// The program file as the daemon started from it.
@@ -200,7 +221,7 @@ pub async fn wait(watched: impl Fn() -> usize) -> &'static str {
         if !(replaced || asked) {
             continue;
         }
-        if close_if_quiet(watched()) {
+        if close_if_quiet(&watched) {
             return if replaced { "Programmdatei wurde ersetzt (Update)" } else { "Neustart angefordert" };
         }
         if !told {
@@ -223,6 +244,8 @@ pub fn restart(exe: &Path) -> anyhow::Result<()> {
     #[cfg(not(unix))]
     {
         let _ = exe;
+        // the new daemon waits a moment for a pipe instance this one still holds
+        std::env::set_var(crate::ipc::AFTER_RESTART_ENV, "1");
         crate::commands::start_daemon()
     }
 }
@@ -320,6 +343,19 @@ mod tests {
         assert!(!quiet(1, 0), "KiCad open or a project being pushed");
         assert!(!quiet(0, 1), "a library sync or an upload round runs");
         assert!(!quiet(2, 3));
+    }
+
+    #[test]
+    fn a_closed_gate_lets_no_work_start() {
+        let mut g = Gate { busy: 0, closed: false };
+        assert!(g.enter());
+        assert!(!g.close_if_quiet(0), "work in progress");
+        g.busy -= 1;
+        assert!(!g.close_if_quiet(1), "a project watched");
+        assert!(g.close_if_quiet(0));
+        // from now on nothing starts: a request is answered at once
+        assert!(!g.enter());
+        assert_eq!(g.busy, 0);
     }
 
     #[test]

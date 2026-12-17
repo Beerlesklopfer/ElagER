@@ -232,6 +232,27 @@ async fn working_state_packs_the_head_when_the_release_has_no_gerbers() {
         assert!(p.name.starts_with("Audio-main-") && p.name.ends_with("-gerber.zip"), "{}", p.name);
         assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), p.files);
     }
+    // a variant branch checked out in the folder: the main line stays main
+    let git = |args: &'static [&'static str]| {
+        let f = folder.clone();
+        async move { crate::gitrepo::must_t(&f, args, None, crate::gitrepo::TIMEOUT).await.unwrap() }
+    };
+    let main = crate::gitrepo::checked_out_branch(&folder).await.unwrap().unwrap();
+    let main_commit = crate::gitrepo::branch_commit(&folder, &main).await.unwrap().unwrap();
+    git(&["checkout", "-q", "-b", "variante/RPI"]).await;
+    std::fs::write(folder.join("gerber/Audio-B_Cu.gbr"), "RPI").unwrap();
+    git(&["add", "-A"]).await;
+    git(&["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "RPI"]).await;
+    let p = plan(&db, &fa, id, &folder, None, None).await.unwrap();
+    assert_eq!(p.commit.as_deref(), Some(main_commit.as_str()));
+    assert_eq!(p.files, ["gerber/Audio-F_Cu.gbr", "gerber/Audio-PTH.drl"]);
+    // the main branch named master (older repositories): found as well
+    if main == "main" {
+        git(&["branch", "-m", "main", "master"]).await;
+        let p = plan(&db, &fa, id, &folder, None, Some("main")).await.unwrap();
+        assert_eq!(p.commit.as_deref(), Some(main_commit.as_str()));
+    }
+
     let p = plan(&db, &fa, id, &folder, Some(vid), None).await.unwrap();
     assert_eq!((p.source, p.tag.as_deref()), ("tag", Some("v1.0-B")));
     assert!(p.files.is_empty());

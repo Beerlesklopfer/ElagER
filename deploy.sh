@@ -311,7 +311,7 @@ EOF
         # packages shipped it as a conffile; dpkg keeps such a file in place
         # (as an obsolete conffile) when a newer version no longer ships it.
         # maintainer scripts: system user, /etc/elager, the server service
-        install -m755 packaging/debian/postinst packaging/debian/prerm "$pkg/DEBIAN/"
+        install -m755 packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm "$pkg/DEBIAN/"
         dpkg-deb --build --root-owner-group "$pkg" "$debfile" >/dev/null
         echo "  $debfile"
         # signature for elager-install-deb on the server (gpg key from ELAGER_SIGN_KEY)

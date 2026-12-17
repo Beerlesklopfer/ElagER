@@ -153,9 +153,10 @@
     let cancelled = false;
     api.get(`/projects/${id}/revisions`).then((r) => {
       if (cancelled) return;
-      const rel = (r.versions ?? []).filter((v) => v.tag_present).map((v) => ({ value: `v:${v.row.id}`, label: `${v.label} · ${v.tag}` }));
+      // released revisions first (newest first, the default), then the working state of each line
+      const rel = (r.versions ?? []).filter((v) => v.tag_present).sort((a, b) => b.row.id - a.row.id).map((v) => ({ value: `v:${v.row.id}`, label: `${v.label} · ${v.tag}` }));
       const heads = (r.lines?.length ? r.lines : [{ main: true, name: 'main' }]).map((l) => ({ value: `l:${l.main ? 'main' : l.name}`, label: t('po.gerber_newest', { line: l.main ? t('variants.main') : l.name }) }));
-      gStates = [...heads, ...rel];
+      gStates = [...rel, ...heads];
       gState = gStates[0]?.value ?? 'l:main';
       gStatesFor = id;
     }).catch(() => { if (!cancelled) { gStates = [{ value: 'l:main', label: t('po.gerber_newest', { line: t('variants.main') }) }]; gState = 'l:main'; gStatesFor = id; } });
@@ -168,7 +169,15 @@
     if (!id || !gOpen || gStatesFor !== id) return;
     let cancelled = false;
     api.get(`/projects/${id}/gerber-zip/info${qs(p.version_id ? { version: p.version_id } : { line: p.line })}`)
-      .then((r) => { if (!cancelled) { gInfo = r; if (!r.files.length) gError = t('gerber.zip_none'); } })
+      .then((r) => {
+        if (cancelled) return;
+        gInfo = r;
+        if (!r.files.length) {
+          gError = r.source === 'tag' ? t('gerber.zip_none_tag', { tag: r.tag })
+            : r.source === 'head' ? t('gerber.zip_none_head', { line: r.line, commit: (r.commit ?? '').slice(0, 7) })
+            : t('gerber.zip_none');
+        }
+      })
       .catch((e) => { if (!cancelled) gError = e.message; });
     return () => { cancelled = true; };
   });

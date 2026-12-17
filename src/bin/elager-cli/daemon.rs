@@ -228,8 +228,11 @@ pub async fn answer(req: J, ctx: &Ctx) -> J {
             json!({"ok": true})
         }
         Some("open_project") => {
-            // a restart waits until the project is handed over (watched from then on)
-            let _busy = crate::selfupdate::busy().await;
+            // a restart waits until the project is handed over (watched from then on);
+            // once it is decided, the request fails at once
+            let Some(_busy) = crate::selfupdate::try_busy() else {
+                return json!({"ok": false, "error": crate::selfupdate::RESTARTING});
+            };
             open_project(req["link"].as_str().unwrap_or(""), req["readonly"] == true, ctx).await
         }
         // `elager-cli open-url` of another version: start the installed program

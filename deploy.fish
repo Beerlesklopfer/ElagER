@@ -346,7 +346,7 @@ if test $build -eq 1
         # packages shipped it as a conffile; dpkg keeps such a file in place
         # (as an obsolete conffile) when a newer version no longer ships it.
         # maintainer scripts: system user, /etc/elager, the server service
-        install -m755 packaging/debian/postinst packaging/debian/prerm $pkg/DEBIAN/
+        install -m755 packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm $pkg/DEBIAN/
         or die "Paketskripte können nicht ins Paket"
         dpkg-deb --build --root-owner-group $pkg $debfile >/dev/null; or die "dpkg-deb fehlgeschlagen"
         echo "  $debfile"

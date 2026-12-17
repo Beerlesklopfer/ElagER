@@ -50,6 +50,9 @@ fi
 site=/etc/nginx/sites-available/elager.conf
 if [ "$1" = configure ] && [ -z "$2" ] && [ ! -e "$site" ] && [ ! -L "$site" ]; then
     install -D -m 0644 /usr/share/elager/nginx/elager.conf "$site"
+    # noted for postrm: on purge the site goes only while it is unchanged. In
+    # /etc/elager (root's, created above): the service user cannot change it
+    sha256sum "$site" >/etc/elager/.nginx-template.sha256 2>/dev/null || true
 fi
 if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true

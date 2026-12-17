@@ -214,10 +214,7 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
             // the head of the line, never an older release
             let head = match &l {
                 Some(l) => crate::gitrepo::branch_commit(dir, &l.branch).await?,
-                None => {
-                    let b = crate::gitrepo::checked_out_branch(dir).await?.unwrap_or_else(|| MAIN.into());
-                    crate::gitrepo::branch_commit(dir, &b).await?
-                }
+                None => main_head(dir).await?,
             };
             let c = head.ok_or_else(|| conflict(format!("Die Linie {name} hat noch keinen Commit")))?;
             (name, None, None, Some(c))
@@ -241,6 +238,21 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
         rev: Some(rev),
         found: Vec::new(),
     })
+}
+
+/// Head of the main line: branch `main`, else `master`, else the checked-out
+/// branch unless it is a variant's (`variante/…`) – never whatever happens to
+/// be checked out in the project folder.
+async fn main_head(dir: &Path) -> Result<Option<String>> {
+    for b in ["main", "master"] {
+        if let Some(c) = crate::gitrepo::branch_commit(dir, b).await? {
+            return Ok(Some(c));
+        }
+    }
+    match crate::gitrepo::checked_out_branch(dir).await? {
+        Some(b) if !b.starts_with("variante/") => crate::gitrepo::branch_commit(dir, &b).await,
+        _ => Ok(None),
+    }
 }
 
 /// The Gerber files on disk of a folder without repository.
