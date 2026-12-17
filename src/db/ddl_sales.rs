@@ -67,6 +67,12 @@
 //!   `elager_rechnung_versand`); `elager_firma.Mail_Betreff_Bestellung`,
 //!   `Mail_Text_Bestellung` – the e-mail templates. EleLa's `bestellen` is
 //!   only written through its own columns (status, `Auftrag`, `SDatum`).
+//! * (v29) `elager_mailkonto` – mail accounts (Einstellungen → Mail,
+//!   `domain::mail_accounts`): short name (`Kurzname`, unique, names the ini
+//!   section `[Mail.<Kurzname>]` that holds the password), sender, SMTP and
+//!   IMAP connection, folders, purposes (`Zwecke`, comma separated), default
+//!   and active flags. Passwords are never stored here: only in the server's
+//!   elager.ini.
 //!
 //! All tables follow EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and get
 //! the stamp/audit triggers of the EleLa tables (named as
@@ -129,6 +135,7 @@ pub const SALES_TABLES: &[&str] = &[
     "elager_bestellung",
     "elager_bestellungpos",
     "elager_bestellung_versand",
+    "elager_mailkonto",
 ];
 
 /// PostgreSQL stamp/audit functions of the sales tables (dropped with CASCADE on uninstall).
@@ -348,6 +355,32 @@ const BESTELLUNG_VERSAND: &[Col] = &[
     ("Benutzer", Ty::Str(100), ""),
     ("Ok", Ty::Flag, "NOT NULL DEFAULT 0"),
     ("Fehler", Ty::Text, ""),
+];
+
+/// v29: mail accounts (`domain::mail_accounts`); no password column on purpose.
+const MAILKONTO: &[Col] = &[
+    // letters, digits, - and _: the ini section [Mail.<Kurzname>] of the password
+    ("Kurzname", Ty::Str(32), "NOT NULL"),
+    ("Bezeichnung", Ty::Str(100), ""),
+    ("Absender_Email", Ty::Str(250), "NOT NULL"),
+    ("Absender_Name", Ty::Str(100), ""),
+    // empty: the local relay (localhost:25)
+    ("Smtp_Server", Ty::Str(250), ""),
+    ("Smtp_Port", Ty::Int, ""),
+    // starttls | tls | none
+    ("Smtp_Sicherheit", Ty::Str(10), "NOT NULL DEFAULT 'starttls'"),
+    ("Smtp_Benutzer", Ty::Str(250), ""),
+    ("Imap_Server", Ty::Str(250), ""),
+    ("Imap_Port", Ty::Int, ""),
+    ("Imap_Sicherheit", Ty::Str(10), "NOT NULL DEFAULT 'tls'"),
+    ("Imap_Benutzer", Ty::Str(250), ""),
+    ("Ordner_Gesendet", Ty::Str(250), ""),
+    ("Ordner_Eingang", Ty::Str(250), ""),
+    // comma separated purposes (domain::mail_accounts::PURPOSES), no CHECK
+    ("Zwecke", Ty::Str(250), ""),
+    // the default account (at most one, kept by the application)
+    ("Standard", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Aktiv", Ty::Flag, "NOT NULL DEFAULT 1"),
 ];
 
 const BANKKONTO: &[Col] = &[
@@ -1080,7 +1113,7 @@ fn columns_v24(b: Backend) -> Vec<String> {
     v
 }
 
-/// All statements of v23 to v27 (each idempotent).
+/// All statements of v23 to v29 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_firma", FIRMA, &sqlite_dates(b, &["Gueltig_Ab"])),
@@ -1117,6 +1150,10 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, false, "elager_bestellungpos_be_ix", "elager_bestellungpos", "Bestellen_ID"),
         create_table(b, "elager_bestellung_versand", BESTELLUNG_VERSAND, &[]),
         index(b, false, "elager_bestellung_versand_ix", "elager_bestellung_versand", "Bestellung_ID"),
+        create_table(b, "elager_mailkonto", MAILKONTO, &[]),
+        // the short name names the ini section [Mail.<Kurzname>], which ignores case:
+        // MySQL/MariaDB fold case in the collation, SQLite/PostgreSQL index LOWER()
+        index(b, true, "elager_mailkonto_kurzname_ux", "elager_mailkonto", if b == Backend::MySql { "Kurzname" } else { "LOWER(Kurzname)" }),
     ];
     v.extend(columns_v24(b));
     v.extend(stamp_triggers(b));

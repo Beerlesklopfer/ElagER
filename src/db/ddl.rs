@@ -75,6 +75,8 @@
 //!   Ausgangsstand, eingefroren bei welcher Version) und welche `projektversion` zu
 //!   welcher Linie gehört (ohne Zeile: Hauptlinie `main`); dazu die Spalte `Variante`
 //!   in `elager_ordnersperre` (Sperre je Linie)
+//! * `elager_mailkonto` – (ab v29) Mailkonten (Einstellungen → Mail): Absender, SMTP,
+//!   IMAP, Ordner, Zwecke, Standard; Passwörter nur in der elager.ini (`[Mail.<Kurzname>]`)
 //! * `elager_linienpos` – (ab v30) Stückliste einer Variante (Linie): Positionen
 //!   aus dem Schaltplan des Variantenzweigs mit ihrer Bauteilvariante; die
 //!   Stückliste der Hauptlinie bleibt EleLas `projektpos`
@@ -191,7 +193,7 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     v.extend(super::ddl_sales::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste,
-    // elager_projektlinie, elager_projektversion_linie (v28), elager_linienpos (v30) and
+    // elager_projektlinie, elager_projektversion_linie (v28), elager_mailkonto (v29), elager_linienpos (v30) and
     // the sales tables (elager_firma … elager_lieferscheinpos, v23; elager_konto_zuordnung, v24; elager_adr_email, elager_rechnung_versand, v25; elager_bestellung … v27) hold user data and stay,
     // also with purge.
     if purge {
@@ -249,7 +251,7 @@ pub async fn install(db: &Db) -> Result<usize> {
 /// `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` and
 /// their mail template in `elager_firma`; v27 → v28: project variants
 /// `elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`;
-/// v28 → v29: mail accounts `elager_mailkonto` (feat/einstellungen-mail); v29 → v30: the BOM of a
+/// v28 → v29: mail accounts `elager_mailkonto`; v29 → v30: the BOM of a
 /// variant `elager_linienpos`). Does nothing in read-only mode or without
 /// installed extension. Runs under a database lock and re-reads the version
 /// there (see [`Db::locked_ddl`]), so concurrent starts are safe. Returns the

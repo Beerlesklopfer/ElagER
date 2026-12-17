@@ -83,6 +83,9 @@ comemo = "0.5"
 # Sending issued invoices by e-mail (SMTP, src/mail.rs); MIT. Same TLS stack as the
 # server (rustls with ring, webpki roots), no native-tls/OpenSSL; no connection pool
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+# IMAP connection test of the mail accounts (Einstellungen → Mail; src/imap.rs); MIT OR Apache-2.0.
+# Tokio runtime only, TLS through tokio-rustls above (no native-tls)
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]
