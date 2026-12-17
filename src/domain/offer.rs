@@ -338,9 +338,16 @@ fn header_sql(b: crate::db::Backend, s: &crate::db::Schema) -> String {
     )
 }
 
-/// Header of offer `id` (`kosten.ID`); `lock`: FOR UPDATE.
+/// Header of offer `id` (`kosten.ID`); `lock`: the offer row FOR UPDATE.
+/// The lock is taken on `elager_angebot` alone: PostgreSQL refuses FOR UPDATE
+/// on the nullable side of the LEFT JOIN with `kosten`, and EleLa's row is
+/// never locked by ElageR.
 async fn header(tx: &mut Tx, id: i64, lock: bool) -> Result<Row> {
-    let sql = format!("{} WHERE a.Kosten_ID = ?{}", header_sql(tx.backend, &tx.schema), if lock { invoice::lock_suffix(tx.backend) } else { "" });
+    if lock {
+        let sql = format!("SELECT ID FROM {TABLE} WHERE Kosten_ID = ?{}", invoice::lock_suffix(tx.backend));
+        tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Angebot {id} nicht gefunden")))?;
+    }
+    let sql = format!("{} WHERE a.Kosten_ID = ?", header_sql(tx.backend, &tx.schema));
     tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Angebot {id} nicht gefunden")))
 }
 
