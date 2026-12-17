@@ -392,6 +392,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             // purchase order documents and the send dialog (supplier mail addresses)
             ["purchase-orders", _, "pdf" | "preview" | "mail"] => Some(Bestellungen),
             ["printers", "discover"] => Some(Benutzer),
+            // mail accounts (Einstellungen → Mail): server names and users of the mailboxes
+            ["mail-accounts", ..] => Some(Einstellungen),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
@@ -439,6 +441,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["printers", "status"] => Some(Einstellungen),
         ["ai", "test"] | ["ai", "models"] | ["ai", "vision-test"] => Some(Benutzer),
         ["settings", ..] => Some(Einstellungen),
+        // mail accounts: create, change, delete, connection test (the handlers check more)
+        ["mail-accounts", ..] => Some(Einstellungen),
         // own company data (Einstellungen → Betrieb)
         ["company", ..] => Some(Einstellungen),
         ["addresses", _, "bank-accounts"] => Some(Einstellungen),
@@ -712,6 +716,9 @@ pub fn router(state: Shared) -> Router {
         .route("/settings/{file}", put(settings_put))
         .route("/settings/test-db", post(settings_test_db))
         .route("/settings/mail/test", post(settings_test_mail))
+        .route("/mail-accounts", get(mail_accounts_list).post(mail_account_save))
+        .route("/mail-accounts/{id}", axum::routing::delete(mail_account_delete))
+        .route("/mail-accounts/{id}/test", post(mail_account_test))
         .route("/fs", get(fs_list))
         .route("/me/password", post(me_password))
         .route("/users", get(users_list).post(users_create))
@@ -927,7 +934,8 @@ async fn camera_page() -> Response {
 }
 
 async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R<J> {
-    let mail = mail_status(&st).await;
+    let mail = mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND).await;
+    let mail_po = mail_status(&st, domain::mail_accounts::BESTELLUNGEN).await;
     let s = st.db.schema().await;
     Ok(Json(json!({
         "app": "ElageR",
@@ -952,8 +960,10 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "manuals_enabled": st.files.handbuch.is_some(),
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
-        // e-mail (SMTP, [Mail] of elager.ini): set up, and the sender; never user or password
-        "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender},
+        // e-mail (SMTP: the mail account of the purpose, else [Mail] of elager.ini): set up,
+        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders
+        "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender, "konto": mail.konto},
+        "mail_bestellungen": {"configured": mail_po.configured, "relay": mail_po.relay, "absender": mail_po.absender, "konto": mail_po.konto},
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1348,9 +1358,35 @@ async fn invoice_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Resul
     Ok((headers, bytes).into_response())
 }
 
-/// The mail status of the server (`[Mail]` of elager.ini; never the password).
+/// The mail account that sends mail of `purpose` (`domain::mail_accounts::pick`);
+/// None: `[Mail]` of the elager.ini as before.
+async fn mail_account_for(st: &AppState, purpose: &str) -> anyhow::Result<Option<domain::mail_accounts::MailAccount>> {
+    let list = domain::mail_accounts::list(&st.db).await?;
+    Ok(domain::mail_accounts::pick(&list, purpose).cloned())
+}
+
+/// The mail status for `purpose` (`domain::mail_accounts::RECHNUNGSVERSAND`,
+/// `BESTELLUNGEN`): the chosen mail account, else `[Mail]` of the elager.ini
+/// (never the password).
+pub(crate) async fn mail_status(st: &AppState, purpose: &str) -> crate::mail::Status {
+    let failed = |e: String| crate::mail::Status { fehler: Some(e), ..Default::default() };
+    match mail_account_for(st, purpose).await {
+        Err(e) => failed(e.to_string()),
+        Ok(None) => ini_mail_status(st).await,
+        Ok(Some(a)) => {
+            let path = st.elager_ini.clone();
+            match tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status_account(&a, &i))).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => failed(e.to_string()),
+                Err(e) => failed(e.to_string()),
+            }
+        }
+    }
+}
+
+/// The mail status of `[Mail]` of elager.ini (the fallback without mail accounts; never the password).
 /// The file is read off the async runtime; a PasswortDatei is only checked for existence.
-pub(crate) async fn mail_status(st: &AppState) -> crate::mail::Status {
+pub(crate) async fn ini_mail_status(st: &AppState) -> crate::mail::Status {
     let path = st.elager_ini.clone();
     let fallback = company_mail(st).await;
     let r = tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status(&i, fallback.as_deref()))).await;
@@ -1368,9 +1404,21 @@ async fn company_mail(st: &AppState) -> Option<String> {
     crate::domain::sales_company::valid_on(&st.db, crate::domain::today()).await.ok().flatten().and_then(|c| c.email).filter(|e| !e.trim().is_empty())
 }
 
-/// The mail settings for sending (a German error when not set up); read off
-/// the async runtime.
-pub(crate) async fn mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
+/// The mail settings for sending mail of `purpose`: the chosen mail account
+/// (password from `[Mail.<Kurzname>]`), else `[Mail]` of the elager.ini (a
+/// German error when not set up); the ini is read off the async runtime.
+pub(crate) async fn mail_config(st: &AppState, purpose: &str) -> anyhow::Result<crate::mail::Config> {
+    match mail_account_for(st, purpose).await? {
+        Some(a) => {
+            let path = st.elager_ini.clone();
+            tokio::task::spawn_blocking(move || crate::mail::Config::from_account(&a, &crate::settings::ElagerIni::load(path)?, true)).await?
+        }
+        None => ini_mail_config(st).await,
+    }
+}
+
+/// The settings of `[Mail]` in the elager.ini (the fallback).
+async fn ini_mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
     let path = st.elager_ini.clone();
     let fallback = company_mail(st).await;
     tokio::task::spawn_blocking(move || crate::mail::require(&crate::settings::ElagerIni::load(path)?, fallback.as_deref())).await?
@@ -1387,7 +1435,7 @@ struct MailQ {
 /// The send dialog prefilled (recipient, BCC, subject, text, log).
 async fn invoice_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<MailQ>) -> R<domain::invoice_mail::Prepared> {
     let kind = domain::invoice_mail::Kind::parse(q.art.as_deref().unwrap_or(""))?;
-    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st).await, id, kind).await?))
+    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND).await, id, kind).await?))
 }
 
 /// Sends an issued invoice or its payment reminder (only with `confirm: true`).
@@ -1397,16 +1445,139 @@ async fn invoice_send(State(st): State<Shared>, access: Access, User(a): User, P
         return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
     }
     let store = invoice_store(&st)?;
-    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
+    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st, domain::mail_accounts::RECHNUNGSVERSAND).await, &a, id, &b).await?))
 }
 
-/// SMTP connection test: connect, TLS, login, no mail (Einstellungen).
+/// SMTP connection test of `[Mail]` in the elager.ini (the fallback without
+/// mail accounts): connect, TLS, login, no mail (Einstellungen → Betrieb).
 async fn settings_test_mail(State(st): State<Shared>, access: Access) -> R<J> {
     server_tools_allowed(&st, &access, SETTINGS)?;
-    let cfg = mail_config(&st).await.map_err(|e| DomainError::Invalid(e.to_string()))?;
+    let cfg = ini_mail_config(&st).await.map_err(|e| DomainError::Invalid(e.to_string()))?;
     Ok(Json(match crate::mail::test(&cfg).await {
         Ok(m) => json!({"ok": true, "meldung": m}),
         Err(e) => json!({"ok": false, "meldung": e.to_string()}),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Mail accounts (Einstellungen → Mail, domain::mail_accounts)
+// ---------------------------------------------------------------------------
+
+/// Loads the elager.ini off the async runtime.
+async fn load_elager_ini(st: &AppState) -> anyhow::Result<crate::settings::ElagerIni> {
+    let path = st.elager_ini.clone();
+    tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path)).await?
+}
+
+/// One account as the GUI and MCP see it: the row, whether its password is in
+/// the elager.ini (never the password), the ini lines to add, and the status of
+/// sending through it.
+fn mail_account_view(a: &domain::mail_accounts::MailAccount, ini: &crate::settings::ElagerIni) -> J {
+    let (present, pw_error) = match crate::mail::account_password_present(ini, &a.kurzname) {
+        Ok(p) => (p, None),
+        Err(e) => (false, Some(e.to_string())),
+    };
+    let mut v = serde_json::to_value(a).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("passwort_in_ini".into(), json!(present));
+        o.insert("passwort_fehler".into(), json!(pw_error));
+        o.insert("ini_abschnitt".into(), json!(crate::mail::account_section(&a.kurzname)));
+        o.insert("ini_zeilen".into(), json!(crate::mail::account_ini_lines(a)));
+        o.insert("versand".into(), serde_json::to_value(crate::mail::status_account(a, ini)).unwrap_or_default());
+    }
+    v
+}
+
+/// All mail accounts, which account sends for which purpose, and the fallback
+/// `[Mail]` of the elager.ini (GUI and MCP `list_mail_accounts`; no secrets).
+pub(crate) async fn mail_accounts_overview(st: &AppState) -> anyhow::Result<J> {
+    use domain::mail_accounts as ma;
+    let list = ma::list(&st.db).await?;
+    let ini = load_elager_ini(st).await?;
+    let fallback = ini_mail_status(st).await;
+    Ok(json!({
+        "verfuegbar": ma::available(&*st.db.schema().await),
+        "schreibgeschuetzt": st.db.readonly,
+        "zwecke": ma::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "konten": list.iter().map(|a| mail_account_view(a, &ini)).collect::<Vec<_>>(),
+        // per purpose the account that is used (null: the fallback [Mail] of the elager.ini)
+        "verwendung": ma::PURPOSES.iter().map(|(k, _)| json!({"zweck": k, "konto": ma::pick(&list, k).map(|a| a.kurzname.clone())})).collect::<Vec<_>>(),
+        "fallback": fallback,
+        "ini_datei": st.elager_ini.display().to_string(),
+    }))
+}
+
+async fn mail_accounts_list(State(st): State<Shared>, access: Access) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    Ok(Json(mail_accounts_overview(&st).await?))
+}
+
+/// Refusal of a connection change of an account whose password is in the ini.
+const MAIL_ACCOUNT_ADMIN: &str = "Für dieses Mailkonto steht ein Passwort in der elager.ini: Server, Port, Verschlüsselung, Benutzer und Kurzname ändert nur, wer das Recht „Benutzer“ hat (sonst ließe sich das Passwort an einen anderen Server schicken)";
+
+/// Creates or changes a mail account (body: the fields, `id` to change; never
+/// a password). Changing the connection of an account whose password is in the
+/// elager.ini needs the administration right as well.
+async fn mail_account_save(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<J>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    let ini = load_elager_ini(&st).await?;
+    let admin = server_tools_allowed(&st, &access, &[crate::auth::Right::Benutzer]).is_ok();
+    let saved = domain::mail_accounts::save(&st.db, &a, &b, |old, new| {
+        let bound = crate::mail::account_password_present(&ini, &new.kurzname).unwrap_or(true)
+            || old.is_some_and(|o| crate::mail::account_password_present(&ini, &o.kurzname).unwrap_or(true));
+        match !admin && bound && domain::mail_accounts::connection_changed(old, new) {
+            true => Err(DomainError::Forbidden(MAIL_ACCOUNT_ADMIN.into()).into()),
+            false => Ok(()),
+        }
+    })
+    .await?;
+    tracing::info!("Mailkonto „{}“ gespeichert von {}", saved.kurzname, a.user);
+    Ok(Json(mail_account_view(&saved, &ini)))
+}
+
+async fn mail_account_delete(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    domain::mail_accounts::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true, "geloescht": id})))
+}
+
+#[derive(Deserialize)]
+struct MailTestQ {
+    /// smtp | imap
+    #[serde(default)]
+    art: String,
+}
+
+/// Connection test of a mail account: SMTP (connect, TLS, login, no mail) or
+/// IMAP (login and folder list, nothing read or changed).
+async fn mail_account_test(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(q): Json<MailTestQ>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    let acc = domain::mail_accounts::get(&st.db, id).await?;
+    let ini = load_elager_ini(&st).await?;
+    let invalid = |e: anyhow::Error| ApiError::from(DomainError::Invalid(format!("{e:#}")));
+    Ok(Json(match q.art.trim().to_ascii_lowercase().as_str() {
+        "smtp" | "" => {
+            let cfg = crate::mail::Config::from_account(&acc, &ini, true).map_err(invalid)?;
+            match crate::mail::test(&cfg).await {
+                Ok(m) => json!({"ok": true, "meldung": m}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
+            }
+        }
+        "imap" => {
+            let s = crate::mail::account_imap(&acc, &ini).map_err(invalid)?;
+            let mut wanted = vec![];
+            if let Some(f) = &acc.ordner_gesendet {
+                wanted.push(("Gesendet", f.as_str()));
+            }
+            if let Some(f) = &acc.ordner_eingang {
+                wanted.push(("Eingang", f.as_str()));
+            }
+            match crate::imap::test(&s, &wanted).await {
+                Ok(t) => json!({"ok": t.fehlende.is_empty(), "meldung": t.meldung, "ordner": t.ordner, "fehlende": t.fehlende}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
+            }
+        }
+        o => return Err(invalid(anyhow::anyhow!("Unbekannte Testart „{o}“: smtp oder imap"))),
     }))
 }
 
@@ -1512,7 +1683,7 @@ async fn po_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Respons
 
 /// The send dialog prefilled (recipients, BCC, subject, text, log).
 async fn po_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::purchase_order::Prepared> {
-    Ok(Json(domain::purchase_order::prepare(&st.db, mail_status(&st).await, id).await?))
+    Ok(Json(domain::purchase_order::prepare(&st.db, mail_status(&st, domain::mail_accounts::BESTELLUNGEN).await, id).await?))
 }
 
 /// Sends a purchase order (only with `confirm: true`; again only with `erneut: true`).
@@ -1522,7 +1693,7 @@ async fn po_send(State(st): State<Shared>, access: Access, User(a): User, Path(i
         return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
     }
     let store = invoice_store(&st)?;
-    Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
+    Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st, domain::mail_accounts::BESTELLUNGEN).await, &a, id, &b).await?))
 }
 
 /// Completes a draft whose e-mail went out but which was not marked sent
@@ -2315,7 +2486,13 @@ async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J
         "mail_standard": mail_defaults(),
         // the purchase order template (v27)
         "mail_vorlagen_bestellung": sc::has_order_mail_templates(&*st.db.schema().await),
-        "mail": mail_status(&st).await,
+        // the fallback [Mail] of the elager.ini; mail accounts: Einstellungen → Mail
+        "mail": ini_mail_status(&st).await,
+        // only a hint in the company form: a broken list must not stop it
+        "mailkonten": domain::mail_accounts::list(&st.db).await.map(|l| l.len()).unwrap_or_else(|e| {
+            tracing::warn!("Mailkonten nicht lesbar: {e:#}");
+            0
+        }),
     })))
 }
 
@@ -4309,6 +4486,9 @@ fn settings_proxy_allowed(id: &str, b: &crate::settings::Save) -> bool {
         })
 }
 
+/// Passwords of the mail accounts are never taken over the network.
+const MAIL_PASSWORD_UI: &str = "Passwörter der Mailkonten ([Mail.<Kurzname>] Passwort/PasswortDatei) nimmt ElageR nicht über die Oberfläche an: direkt in der elager.ini des Servers eintragen (z. B. sudoedit)";
+
 async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<String>, Json(b): Json<crate::settings::Save>) -> R<J> {
     server_tools_allowed(&st, &access, SETTINGS)?;
     server_tools_allowed(&st, &access, &[settings_right(&id, &b)])?;
@@ -4317,6 +4497,9 @@ async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, P
     }
     if st.auth.behind_proxy && !settings_proxy_allowed(&id, &b) {
         return Err(DomainError::Forbidden("Hinter einem Reverse-Proxy sind im Browser nur KI-Server, Websuche und Shop-Zugänge änderbar; alles andere per sudoedit an der Datei".into()).into());
+    }
+    if id == "elager" && b.changes.iter().any(|c| c.value.is_some() && crate::mail::is_account_section(&c.section) && ["passwort", "passwortdatei"].contains(&c.key.trim().to_ascii_lowercase().as_str())) {
+        return Err(DomainError::Forbidden(MAIL_PASSWORD_UI.into()).into());
     }
     let (path, schema, private) = settings_file(&st, &id)?;
     let Some(path) = path else {
@@ -4516,7 +4699,7 @@ mod login_tests {
         }
         assert!(!seen.contains("Sehr-Geheim-42"), "{seen}");
         let info = http(addr, "GET", "/api/info", &auth, "").await.json();
-        assert_eq!(info["mail"], json!({"configured": true, "relay": false, "absender": "rechnung@example.org"}));
+        assert_eq!(info["mail"], json!({"configured": true, "relay": false, "absender": "rechnung@example.org", "konto": null}));
         assert!(!info.to_string().contains("werkstatt-login"));
         let e = http(addr, "GET", "/api/addresses/5/emails", &auth, "").await.json();
         assert_eq!(e["emails"][0]["email"], "buchhaltung@example.com");
@@ -4526,6 +4709,93 @@ mod login_tests {
         assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
+    }
+
+    /// Mail accounts (Einstellungen → Mail): the password stays in the ini and
+    /// never shows up; a user with `einstellungen` edits the account but not its
+    /// connection while a password is in the ini; the generic ini editor refuses
+    /// account passwords; sending picks the account by purpose. No real mail
+    /// server: the tests connect to port 9 on loopback (refused at once).
+    #[tokio::test]
+    async fn mail_accounts_rights_and_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ini = dir.path().join("elager.ini");
+        std::fs::write(&ini, "[Mail.blacksmith]\nServer=127.0.0.1\nPasswort=Konto-Geheim-7\n").unwrap();
+        let a = Actor::new("t");
+        crate::auth::create_role(&db, &a, &crate::auth::RoleInput { name: Some("Buero".into()), rechte: Some(vec!["einstellungen".into()]), info: None }).await.unwrap();
+        add_user(&db, "chef", "admin").await;
+        add_user(&db, "buero", "Buero").await;
+        add_user(&db, "leser", "lesen").await;
+        let st = state(db, true, None);
+        let st = Arc::new(AppState { elager_ini: ini.clone(), ..Arc::try_unwrap(st).ok().unwrap() });
+        let addr = serve(st).await;
+        let origin = format!("http://{addr}");
+        let chef = login(addr, "chef").await;
+        let chef = [("Cookie", chef.as_str()), ("Origin", origin.as_str())];
+        let body = json!({"kurzname": "blacksmith", "absender_email": "blacksmith@example.org", "absender_name": "Schmiede", "smtp_server": "127.0.0.1", "smtp_port": 9,
+            "smtp_sicherheit": "tls", "smtp_benutzer": "blacksmith@example.org", "imap_server": "127.0.0.1", "imap_port": 9, "zwecke": ["rechnungsversand"]});
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &body.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let k = r.json();
+        let id = k["id"].as_i64().unwrap();
+        assert_eq!(k["passwort_in_ini"], true, "{k}");
+        assert_eq!(k["ini_zeilen"][0], "[Mail.blacksmith]");
+        assert_eq!(k["ini_zeilen"][1], "Server=127.0.0.1", "the password is bound to the server");
+        assert_eq!(k["ini_zeilen"][2], "Port=9");
+        assert_eq!(k["ini_zeilen"][3], "TLS=tls");
+        assert_eq!(k["standard"], false, "never the default by itself");
+        // a password is never taken
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &json!({"id": id, "passwort": "neu"}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "PUT", "/api/settings/elager", &chef, &json!({"fingerprint": "", "changes": [{"section": "Mail.blacksmith", "key": "Passwort", "value": "neu"}]}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("Konto-Geheim-7"), "ini unchanged");
+        // sending of invoices uses the account (its purpose); purchase orders stay with the ini (no default)
+        let info = http(addr, "GET", "/api/info", &chef, "").await.json();
+        assert_eq!(info["mail"]["konto"], "blacksmith", "{info}");
+        assert_eq!(info["mail"]["configured"], true, "{info}");
+        assert_eq!(info["mail"]["absender"], "Schmiede <blacksmith@example.org>");
+        assert_eq!(info["mail_bestellungen"]["konto"], json!(null), "{info}");
+        // the office: reads and edits, but not the connection
+        let buero = login(addr, "buero").await;
+        let buero = [("Cookie", buero.as_str()), ("Origin", origin.as_str())];
+        let r = http(addr, "GET", "/api/mail-accounts", &buero, "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let all = r.json();
+        assert_eq!(all["verwendung"][0], json!({"zweck": "rechnungsversand", "konto": "blacksmith"}));
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "bezeichnung": "Versand", "zwecke": ["rechnungsversand", "bestellungen"]}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let info = http(addr, "GET", "/api/info", &chef, "").await.json();
+        assert_eq!(info["mail_bestellungen"]["konto"], "blacksmith", "{info}");
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "smtp_server": "mail.example.com"}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("Benutzer"), "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"kurzname": "BLACKSMITH2", "absender_email": "x@example.org"}).to_string()).await;
+        assert_eq!(r.status, 200, "a new account without a password in the ini: {}", r.body);
+        let neu = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": neu, "kurzname": "blacksmith"}).to_string()).await;
+        assert_eq!(r.status, 409, "the name is taken: {}", r.body);
+        // connection tests: refused port, a clear answer without the password
+        for art in ["smtp", "imap"] {
+            let r = http(addr, "POST", &format!("/api/mail-accounts/{id}/test"), &buero, &json!({"art": art}).to_string()).await;
+            assert_eq!(r.status, 200, "{art}: {}", r.body);
+            assert_eq!(r.json()["ok"], false, "{art}: {}", r.body);
+        }
+        let r = http(addr, "DELETE", &format!("/api/mail-accounts/{neu}"), &buero, "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        // reading only: no access to the accounts
+        let leser = login(addr, "leser").await;
+        let r = http(addr, "GET", "/api/mail-accounts", &[("Cookie", leser.as_str())], "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let mut seen = String::new();
+        for p in ["/api/mail-accounts", "/api/info", "/api/company", "/api/settings"] {
+            seen.push_str(&http(addr, "GET", p, &chef, "").await.body);
+        }
+        assert!(!seen.contains("Konto-Geheim-7"), "{seen}");
+        assert_eq!(route_right(&axum::http::Method::GET, "/mail-accounts"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::POST, "/mail-accounts/3/test"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::DELETE, "/mail-accounts/3"), Some(crate::auth::Right::Einstellungen));
     }
 
     /// Without [Mail] the local relay with the company e-mail as sender.
@@ -4538,7 +4808,7 @@ mod login_tests {
         assert_eq!(info["mail"]["configured"], false, "{info}");
         db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Email) VALUES ('2020-01-01', 'Werkstatt', 'buero@example.org')").await.unwrap();
         let info = http(addr, "GET", "/api/info", &[], "").await.json();
-        assert_eq!(info["mail"], json!({"configured": true, "relay": true, "absender": "buero@example.org"}));
+        assert_eq!(info["mail"], json!({"configured": true, "relay": true, "absender": "buero@example.org", "konto": null}));
     }
 
     /// No e-mail from an open network server (no token, no users).

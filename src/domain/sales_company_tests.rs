@@ -445,6 +445,7 @@ async fn company_sqlite() {
     versioning(&db, true).await;
     period_lock_once(&db).await;
     bank(&db, 902).await;
+    crate::domain::mail_accounts::tests::accounts(&db).await;
 }
 
 /// Runs the address bank migration (as the v24 upgrade on an EleLa database)
@@ -577,6 +578,7 @@ async fn company_postgres() {
     versioning(&db, false).await;
     period_lock_once(&db).await;
     bank(&db, 902).await;
+    crate::domain::mail_accounts::tests::accounts(&db).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -592,4 +594,5 @@ async fn company_mysql() {
     versioning(&db, false).await;
     period_lock_once(&db).await;
     bank(&db, 902).await;
+    crate::domain::mail_accounts::tests::accounts(&db).await;
 }

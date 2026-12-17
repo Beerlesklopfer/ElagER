@@ -155,7 +155,7 @@ fn salutation_cases() {
 async fn send_invoice_end_to_end() {
     let (_dir, db, store) = setup().await;
     let (id, nr) = issued(&db, &store, None).await;
-    let st = mail::Status { configured: true, absender: Some("rechnung@example.org".into()), fehler: None, relay: false };
+    let st = mail::Status { configured: true, absender: Some("rechnung@example.org".into()), fehler: None, relay: false, ..Default::default() };
 
     // prefilled: the address's EMail, BCC the company's e-mail, rendered template
     let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();

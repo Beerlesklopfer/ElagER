@@ -81,6 +81,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "get_company", description: "The own company data (Einstellungen → Betrieb, table elager_firma) as printed on invoices: the version valid today or on date (YYYY-MM-DD), all versions (gueltig_ab, gesperrt = named by an issued invoice, so changes need a new version; fehlt = what an invoice still needs), the own bank accounts (full IBAN, they are printed on invoices), the chart of accounts (kontenrahmen) and its account per booking case (konten), the charts present, and festschreibung (period-lock mode of the journal, chosen once in the GUI; null = not chosen). Amounts are strings (\"65.50\").", schema: || obj(json!({"date": {"type": "string", "description": "YYYY-MM-DD, default today"}}), &[]), read_only: true, destructive: false },
         Tool { name: "set_company", description: "Change the own company data or start a new version. Fields: name, zusatz, strasse, plz, ort, land (ISO code), telefon, email, web, steuernummer, ustidnr (USt-IdNr., check digits verified), kleinunternehmer (true: § 19 UStG, never VAT on invoices), zahlungsziel_tage, stundensatz, aufschlag (percent), kontenrahmen (a chart of get_company, e.g. SKR03), einleitung (introduction sentence of invoices; empty: the default „Vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:“), einleitung_gutschrift (same for cancellations and credit notes), gueltig_ab; omitted fields stay, null clears. id: change that version in place. Without id but with gueltig_ab: the version starting that day, else a NEW version from that day (copying the other fields), e.g. switching to Regelbesteuerung. Neither: the version valid today. neu=true (with gueltig_ab): only a new version, refused if one already starts that day. A version named by an issued invoice is never changed: then give a new gueltig_ab. Bank accounts: set_bank_account. Ask the user before calling.", schema: || obj(json!({"id": {"type": "integer"}, "gueltig_ab": {"type": "string"}, "neu": {"type": "boolean"}, "name": {"type": "string"}, "zusatz": {"type": ["string", "null"]}, "strasse": {"type": ["string", "null"]}, "plz": {"type": ["string", "null"]}, "ort": {"type": ["string", "null"]}, "land": {"type": "string"}, "telefon": {"type": ["string", "null"]}, "email": {"type": ["string", "null"]}, "web": {"type": ["string", "null"]}, "steuernummer": {"type": ["string", "null"]}, "ustidnr": {"type": ["string", "null"]}, "kleinunternehmer": {"type": "boolean"}, "zahlungsziel_tage": {"type": ["integer", "null"]}, "stundensatz": {"type": ["string", "number", "null"]}, "aufschlag": {"type": ["string", "number", "null"]}, "kontenrahmen": {"type": "string"}, "einleitung": {"type": ["string", "null"]}, "einleitung_gutschrift": {"type": ["string", "null"]}}), &[]), read_only: false, destructive: false },
         Tool { name: "list_bank_accounts", description: "Bank accounts: without address_id the own company's (full IBAN, auf_rechnung = printed on invoices, standard = default, aktiv); with address_id those of that address (customer), IBAN masked (country code and last four characters) – full customer bank details are never shown here. inactive=true also lists deactivated ones.", schema: || obj(json!({"address_id": {"type": "integer"}, "inactive": {"type": "boolean", "default": false}}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_mail_accounts", description: "The mail accounts (Einstellungen → Mail, read-only): kurzname, sender (absender_email, absender_name), SMTP and IMAP server, port, security and user, folders (ordner_gesendet, ordner_eingang), purposes (zwecke: rechnungsversand, bestellungen, eingangsrechnungen, antworten, allgemein), standard, aktiv; passwort_in_ini = whether the server's elager.ini holds its password (never the password itself), ini_zeilen = the lines an administrator adds there, versand = status of sending through it. verwendung names the account used per purpose (null: the fallback [Mail] of the elager.ini, shown in fallback). Accounts are changed only in the GUI.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "set_bank_account", description: "Create (no id) or change (id) a bank account of the OWN company: bezeichnung, bank, kontoinhaber, iban (checksum checked), bic, auf_rechnung (printed on invoices), standard (the default; clears it elsewhere), aktiv (false deactivates; accounts are never deleted), reihenfolge, gueltig_ab, gueltig_bis. Customer bank accounts cannot be changed through MCP. Ask the user before calling.", schema: || obj(json!({"id": {"type": "integer"}, "bezeichnung": {"type": ["string", "null"]}, "bank": {"type": ["string", "null"]}, "kontoinhaber": {"type": ["string", "null"]}, "iban": {"type": "string"}, "bic": {"type": ["string", "null"]}, "auf_rechnung": {"type": "boolean"}, "standard": {"type": "boolean"}, "aktiv": {"type": "boolean"}, "reihenfolge": {"type": ["integer", "null"]}, "gueltig_ab": {"type": ["string", "null"]}, "gueltig_bis": {"type": ["string", "null"]}}), &[]), read_only: false, destructive: false },
         Tool { name: "set_account", description: "Set the account number (4–8 digits, empty clears) of a booking case (buchungsfall, e.g. erloese_19, erloese_kleinunternehmer, forderungen, bank) in a chart of accounts (kontenrahmen, e.g. SKR03; a new value starts a new chart). The accounts should be confirmed with the tax adviser. Ask the user before calling.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "buchungsfall": {"type": "string"}, "konto": {"type": ["string", "null"]}, "bezeichnung": {"type": ["string", "null"]}}), &["kontenrahmen", "buchungsfall"]), read_only: false, destructive: false },
         Tool { name: "import_accounts", description: "Import a chart of accounts from CSV text (UTF-8, separator ; with header Kontenrahmen;Buchungsfall;Konto;Bezeichnung). New pairs of chart and booking case are created; a pair already stored with another account is reported as conflict and kept unless overwrite=true. dry_run (default true) changes nothing. Ask the user before calling with dry_run=false.", schema: || obj(json!({"csv": {"type": "string"}, "overwrite": {"type": "boolean", "default": false}, "dry_run": {"type": "boolean", "default": true}}), &["csv"]), read_only: false, destructive: true },
@@ -1629,6 +1630,8 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "get_company" | "check_numbers" | "set_company" | "list_bank_accounts" | "set_bank_account" | "set_account" | "import_accounts" => {
             Box::pin(company_tool(db, &actor, name, a)).await?
         }
+        // read-only, no secrets: the passwords stay in the elager.ini
+        "list_mail_accounts" => Box::pin(crate::api::mail_accounts_overview(st)).await?,
         "update_printer" => {
             let id = need_i(a, "printer_id")?;
             if crate::db::crud::get(db, "elager_drucker", id).await?.is_none() {
@@ -2216,7 +2219,7 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
         }
         "invoice_send_log" => {
             let id = need_i(a, "invoice_id")?;
-            let status = crate::api::mail_status(st).await;
+            let status = crate::api::mail_status(st, domain::mail_accounts::RECHNUNGSVERSAND).await;
             let inv = domain::invoice::get(db, id).await?;
             let mut vorschlag = serde_json::Map::new();
             for k in [domain::invoice_mail::Kind::Rechnung, domain::invoice_mail::Kind::Erinnerung] {
@@ -2250,7 +2253,7 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
                 erneut: arg_b(a, "erneut") == Some(true),
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st).await, &actor, id, &req).await?)?
+            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::RECHNUNGSVERSAND).await, &actor, id, &req).await?)?
         }
         "invoice_pdf" => {
             let id = need_i(a, "invoice_id")?;
@@ -2285,7 +2288,7 @@ async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, nam
                 serde_json::to_value(po::list(db, &f).await?)?
             }
             Some(id) => {
-                let status = crate::api::mail_status(st).await;
+                let status = crate::api::mail_status(st, domain::mail_accounts::BESTELLUNGEN).await;
                 let doc = po::get(db, id).await?;
                 let vorschlag = match po::prepare(db, status.clone(), id).await {
                     Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "schon_versendet": p.schon_versendet, "probleme": p.probleme}),
@@ -2355,7 +2358,7 @@ async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, nam
                 erneut: arg_b(a, "erneut") == Some(true),
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(po::send(db, &store, crate::api::mail_config(st).await, &actor, id, &req).await?)?
+            serde_json::to_value(po::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::BESTELLUNGEN).await, &actor, id, &req).await?)?
         }
         _ => unreachable!("purchase order tool {name}"),
     })
