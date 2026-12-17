@@ -22,6 +22,7 @@ mod gitpaths;
 mod gitrepo;
 mod helptexts;
 mod httpc;
+mod imap;
 mod instance;
 mod kicadapp;
 mod kicadprog;

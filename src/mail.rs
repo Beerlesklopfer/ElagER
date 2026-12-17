@@ -19,7 +19,13 @@
 //! * [`send`] builds one message (plain text body, attachments) and returns its
 //!   Message-ID; BCC recipients are only in the envelope, never in the headers.
 //! * [`test`] connects, says EHLO, starts TLS and authenticates, without mail.
+//! * Mail accounts (`domain::mail_accounts`, Einstellungen → Mail) come
+//!   first: [`Config::from_account`] builds the settings of an account from
+//!   its database row plus the password of the ini section
+//!   `[Mail.<Kurzname>]` (`Passwort` or `PasswortDatei`, read like `[Mail]`).
+//!   Without an account for a purpose `[Mail]` applies as before.
 
+use crate::domain::mail_accounts::MailAccount;
 use crate::settings::ElagerIni;
 use anyhow::{anyhow, bail, Context, Result};
 use lettre::message::header::ContentType;
@@ -66,11 +72,16 @@ pub enum Security {
 
 impl Security {
     fn parse(s: &str) -> Result<Security> {
+        Self::parse_named(s, "[Mail] Sicherheit")
+    }
+
+    /// `what` names the setting in the error.
+    pub fn parse_named(s: &str, what: &str) -> Result<Security> {
         match s.trim().to_ascii_lowercase().as_str() {
             "" | "starttls" => Ok(Security::StartTls),
-            "tls" | "ssl" | "smtps" => Ok(Security::Tls),
+            "tls" | "ssl" | "smtps" | "imaps" => Ok(Security::Tls),
             "none" | "keine" | "aus" => Ok(Security::None),
-            o => bail!("[Mail] Sicherheit „{o}“ unbekannt: starttls, tls oder none"),
+            o => bail!("{what} „{o}“ unbekannt: starttls, tls oder none"),
         }
     }
 
@@ -104,6 +115,14 @@ pub struct Config {
     pub reply_to: Option<Mailbox>,
     /// the local relay (no `Server` in the ini)
     pub relay: bool,
+    /// the mail account used (short name); None: `[Mail]` of the ini
+    pub konto: Option<String>,
+    /// "BCC an mich" goes here when set (the account's own address); None:
+    /// the company e-mail (Einstellungen → Betrieb)
+    pub bcc: Option<Mailbox>,
+    /// a copy of each sent message goes into this IMAP folder (account with
+    /// IMAP and folder Gesendet); best effort, a failure is only logged
+    sent_copy: Option<(crate::imap::Settings, String)>,
     via: Via,
 }
 
@@ -116,6 +135,8 @@ impl std::fmt::Debug for Config {
             .field("user", &self.user)
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("sender", &self.sender.to_string())
+            .field("konto", &self.konto)
+            .field("sent_copy", &self.sent_copy.as_ref().map(|(_, f)| f))
             .finish()
     }
 }
@@ -131,6 +152,12 @@ pub struct Status {
     pub absender: Option<String>,
     /// why the settings cannot be used (None: fine or not set up)
     pub fehler: Option<String>,
+    /// the mail account used (short name); None: `[Mail]` of the elager.ini
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub konto: Option<String>,
+    /// address of "BCC an mich" when an account sends (its own address)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bcc: Option<String>,
 }
 
 fn value(ini: &ElagerIni, key: &str) -> Option<String> {
@@ -202,18 +229,7 @@ impl Config {
         let server = server.unwrap_or_else(|| RELAY_HOST.to_string());
         let reply_to = value(ini, "Antwort_An").map(|r| mailbox(&r).context("[Mail] Antwort_An")).transpose()?;
         let user = value(ini, "Benutzer");
-        let password = match (ini.get(SECTION, "Passwort").filter(|p| !p.is_empty()), value(ini, "PasswortDatei")) {
-            (Some(p), _) => Some(p),
-            (None, Some(file)) if !read_secret => match std::path::Path::new(&file).is_file() {
-                true => Some(String::new()),
-                false => bail!("[Mail] PasswortDatei {file} nicht gefunden"),
-            },
-            (None, Some(file)) => {
-                let raw = std::fs::read_to_string(&file).map_err(|e| anyhow!("[Mail] PasswortDatei {file} nicht lesbar: {}", e.kind()))?;
-                Some(raw.trim_end_matches(['\r', '\n']).to_string()).filter(|p| !p.is_empty())
-            }
-            (None, None) => None,
-        };
+        let password = password_of(ini, SECTION, read_secret)?;
         if password.is_some() && user.is_none() {
             bail!("[Mail] Passwort ohne Benutzer: Benutzer eintragen");
         }
@@ -223,7 +239,67 @@ impl Config {
         if security == Security::None && user.is_some() {
             bail!("[Mail] Anmeldung nur verschlüsselt: Sicherheit starttls oder tls wählen (sonst ginge das Passwort im Klartext)");
         }
-        Ok(Config { server, port, security, user, password, sender, reply_to, relay, via: Via::Smtp })
+        Ok(Config { server, port, security, user, password, sender, reply_to, relay, konto: None, bcc: None, sent_copy: None, via: Via::Smtp })
+    }
+
+    /// The settings of mail account `a` (SMTP part); the password comes from
+    /// the ini section `[Mail.<Kurzname>]`. `read_secret = false` (status):
+    /// a PasswortDatei is only checked for existence.
+    pub fn from_account(a: &MailAccount, ini: &ElagerIni, read_secret: bool) -> Result<Config> {
+        let k = &a.kurzname;
+        let relay = a.smtp_server.is_none();
+        if relay && a.smtp_benutzer.is_some() {
+            bail!("Mailkonto „{k}“: SMTP-Benutzer ohne SMTP-Server – das lokale Relay (localhost) nimmt keine Anmeldung");
+        }
+        let security = match relay {
+            true => Security::None,
+            false => Security::parse_named(&a.smtp_sicherheit, &format!("Mailkonto „{k}“: SMTP-Verschlüsselung"))?,
+        };
+        let port = match a.smtp_port {
+            None => security.default_port(),
+            Some(p) => u16::try_from(p).ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("Mailkonto „{k}“: SMTP-Port {p} ist keine Portnummer"))?,
+        };
+        let sender = account_sender(a)?;
+        let user = a.smtp_benutzer.clone();
+        let password = match user.is_some() {
+            true => password_of(ini, &account_section(k), read_secret)?,
+            false => None,
+        };
+        if user.is_some() && password.is_none() {
+            bail!("Mailkonto „{k}“: Passwort fehlt – in der elager.ini des Servers unter [{}] Passwort=… (oder PasswortDatei=…) eintragen", account_section(k));
+        }
+        if security == Security::None && user.is_some() {
+            bail!("Mailkonto „{k}“: Anmeldung nur verschlüsselt – starttls oder tls wählen");
+        }
+        // the copy into Gesendet: only when sending for real (the password is read)
+        let sent_copy = match (read_secret, &a.imap_server, &a.ordner_gesendet) {
+            (true, Some(host), Some(folder)) => {
+                let sec = Security::parse_named(&a.imap_sicherheit, &format!("Mailkonto „{k}“: IMAP-Verschlüsselung"))?;
+                let pw = account_password(ini, k)?;
+                match (sec, pw) {
+                    (Security::None, _) | (_, None) => None,
+                    (sec, Some(pw)) => {
+                        let port = a.imap_port.and_then(|p| u16::try_from(p).ok()).filter(|p| *p > 0);
+                        Some((crate::imap::Settings::new(host, port, sec, a.imap_user(), pw), folder.clone()))
+                    }
+                }
+            }
+            _ => None,
+        };
+        Ok(Config {
+            sent_copy,
+            server: a.smtp_server.clone().unwrap_or_else(|| RELAY_HOST.to_string()),
+            port,
+            security,
+            user,
+            password,
+            bcc: Some(Mailbox::new(None, sender.email.clone())),
+            sender,
+            reply_to: None,
+            relay,
+            konto: Some(k.clone()),
+            via: Via::Smtp,
+        })
     }
 
     /// A configuration that sends nothing: lettre's stub transport records the
@@ -240,6 +316,9 @@ impl Config {
             sender: mailbox(sender).expect("test sender"),
             reply_to: None,
             relay: false,
+            konto: None,
+            bcc: None,
+            sent_copy: None,
             via: Via::Stub(t.clone()),
         };
         (c, t)
@@ -263,9 +342,77 @@ impl Config {
 /// Status for GUI and API (never the password, never the user name).
 pub fn status(ini: &ElagerIni, fallback_sender: Option<&str>) -> Status {
     match Config::parse(ini, fallback_sender, false) {
-        Ok(c) => Status { configured: true, relay: c.relay, absender: Some(c.sender.to_string()), fehler: None },
-        Err(e) => Status { configured: false, relay: value(ini, "Server").is_none(), absender: value(ini, "Absender"), fehler: Some(e.to_string()) },
+        Ok(c) => Status { configured: true, relay: c.relay, absender: Some(c.sender.to_string()), fehler: None, ..Default::default() },
+        Err(e) => Status { configured: false, relay: value(ini, "Server").is_none(), absender: value(ini, "Absender"), fehler: Some(e.to_string()), ..Default::default() },
     }
+}
+
+/// Status of sending through mail account `a` (no secrets).
+pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
+    let konto = Some(a.kurzname.clone());
+    match Config::from_account(a, ini, false) {
+        Ok(c) => Status { configured: true, relay: c.relay, absender: Some(c.sender.to_string()), fehler: None, bcc: c.bcc.map(|m| m.to_string()), konto },
+        Err(e) => Status { configured: false, relay: a.smtp_server.is_none(), absender: account_sender(a).ok().map(|m| m.to_string()), fehler: Some(e.to_string()), bcc: None, konto },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mail accounts: the password in the ini
+// ---------------------------------------------------------------------------
+
+/// Prefix of the ini sections of the mail accounts: `[Mail.<Kurzname>]`.
+pub const ACCOUNT_PREFIX: &str = "Mail.";
+
+/// The ini section that holds the password of account `kurzname`.
+pub fn account_section(kurzname: &str) -> String {
+    format!("{ACCOUNT_PREFIX}{kurzname}")
+}
+
+/// Whether `section` is the section of a mail account (`Mail.<name>`).
+pub fn is_account_section(section: &str) -> bool {
+    let s = section.trim();
+    s.len() > ACCOUNT_PREFIX.len() && s.get(..ACCOUNT_PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(ACCOUNT_PREFIX))
+}
+
+/// The lines the administrator adds to the elager.ini for account
+/// `kurzname` (without the value).
+pub fn account_ini_lines(kurzname: &str) -> Vec<String> {
+    vec![format!("[{}]", account_section(kurzname)), "Passwort=".into(), format!("; oder statt Passwort: PasswortDatei=/etc/elager/mail-{}.pass", kurzname.to_lowercase())]
+}
+
+/// Whether a password is set for account `kurzname` (the file of a
+/// PasswortDatei must exist; it is not read): Ok(true/false) or the error.
+pub fn account_password_present(ini: &ElagerIni, kurzname: &str) -> Result<bool> {
+    Ok(password_of(ini, &account_section(kurzname), false)?.is_some())
+}
+
+/// The password of account `a` (for IMAP); None: none in the ini.
+pub fn account_password(ini: &ElagerIni, kurzname: &str) -> Result<Option<String>> {
+    password_of(ini, &account_section(kurzname), true)
+}
+
+/// `Passwort` or `PasswortDatei` of `section`. `read_secret = false`: a
+/// PasswortDatei is checked for existence only (Some("") when it exists).
+fn password_of(ini: &ElagerIni, section: &str, read_secret: bool) -> Result<Option<String>> {
+    let file = ini.get(section, "PasswortDatei").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    Ok(match (ini.get(section, "Passwort").filter(|p| !p.is_empty()), file) {
+        (Some(p), _) => Some(p),
+        (None, Some(file)) if !read_secret => match std::path::Path::new(&file).is_file() {
+            true => Some(String::new()),
+            false => bail!("[{section}] PasswortDatei {file} nicht gefunden"),
+        },
+        (None, Some(file)) => {
+            let raw = std::fs::read_to_string(&file).map_err(|e| anyhow!("[{section}] PasswortDatei {file} nicht lesbar: {}", e.kind()))?;
+            Some(raw.trim_end_matches(['\r', '\n']).to_string()).filter(|p| !p.is_empty())
+        }
+        (None, None) => None,
+    })
+}
+
+/// The sender of account `a`: `Anzeigename <adresse>`.
+pub fn account_sender(a: &MailAccount) -> Result<Mailbox> {
+    let m = mailbox(&a.absender_email).with_context(|| format!("Mailkonto „{}“: Absender", a.kurzname))?;
+    Ok(Mailbox::new(a.absender_name.clone().filter(|n| !n.trim().is_empty()), m.email))
 }
 
 /// The configuration for sending, with a German error when mail is not set up.
@@ -347,9 +494,12 @@ fn clean(s: &str) -> String {
     s.replace(['\r', '\n'], " ").chars().take(500).collect()
 }
 
-/// Sends `out`; returns the Message-ID.
+/// Sends `out`; returns the Message-ID. With an account that names an IMAP
+/// folder Gesendet a copy goes there afterwards (a failure is logged, the
+/// send counts).
 pub async fn send(cfg: &Config, out: &Outgoing) -> Result<String> {
     let built = build(cfg, out)?;
+    let copy = cfg.sent_copy.as_ref().map(|_| built.message.formatted());
     match &cfg.via {
         #[cfg(test)]
         Via::Stub(t) => t.send(built.message).await.map_err(|e| anyhow!("Versand fehlgeschlagen: {e}"))?,
@@ -358,6 +508,12 @@ pub async fn send(cfg: &Config, out: &Outgoing) -> Result<String> {
             t.send(built.message).await.map(|_| ()).map_err(|e| anyhow!("Versand über {}:{} fehlgeschlagen: {}", cfg.server, cfg.port, clean(&e.to_string())))?
         }
     };
+    if let (Some((imap, folder)), Some(bytes)) = (&cfg.sent_copy, copy) {
+        match crate::imap::append_sent(imap, folder, &bytes).await {
+            Ok(()) => tracing::info!("{} in IMAP-Ordner „{folder}“ von {} abgelegt", built.message_id, imap.host),
+            Err(e) => tracing::warn!("{} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e}", built.message_id),
+        }
+    }
     Ok(built.message_id)
 }
 
@@ -492,6 +648,87 @@ mod tests {
         assert!(m.contains("lokalem Relay") && m.contains("unverschlüsselt") && !m.contains("Anmeldung"), "{m}");
         let seen = srv.await.unwrap();
         assert!(seen.iter().any(|c| c.starts_with("EHLO")) && !seen.iter().any(|c| c.starts_with("AUTH") || c.starts_with("STARTTLS")), "{seen:?}");
+    }
+
+    fn account(k: &str) -> MailAccount {
+        MailAccount {
+            id: Some(1),
+            kurzname: k.into(),
+            absender_email: "blacksmith@example.org".into(),
+            absender_name: Some("Schmiede".into()),
+            smtp_server: Some("mail.example.org".into()),
+            smtp_sicherheit: "tls".into(),
+            smtp_benutzer: Some("blacksmith@example.org".into()),
+            imap_server: Some("mail.example.org".into()),
+            imap_sicherheit: "tls".into(),
+            ordner_gesendet: Some("Sent".into()),
+            aktiv: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn config_from_account() {
+        // the password from [Mail.<kurzname>]; the old [Mail] is not used
+        let (_d, i) = ini("[Mail]\nServer=alt.example.org\nAbsender=alt@example.org\n\n[Mail.blacksmith]\nPasswort=Konto-Geheim\n");
+        let c = Config::from_account(&account("blacksmith"), &i, true).unwrap();
+        assert_eq!((c.server.as_str(), c.port, c.security, c.relay), ("mail.example.org", 465, Security::Tls, false));
+        assert_eq!(c.sender.to_string(), "Schmiede <blacksmith@example.org>");
+        assert_eq!(c.bcc.as_ref().unwrap().to_string(), "blacksmith@example.org", "BCC follows the account");
+        assert_eq!(c.password.as_deref(), Some("Konto-Geheim"));
+        assert_eq!(c.konto.as_deref(), Some("blacksmith"));
+        assert!(c.sent_copy.is_some(), "IMAP and folder Gesendet: copy");
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains("Konto-Geheim"), "{dbg}");
+        // the section name is case-insensitive
+        let (_d, i) = ini("[mail.BLACKSMITH]\nPasswort=x\n");
+        assert!(Config::from_account(&account("blacksmith"), &i, true).is_ok());
+        // status: configured, never the password
+        let (_d, i) = ini("[Mail.blacksmith]\nPasswort=Konto-Geheim\n");
+        let st = status_account(&account("blacksmith"), &i);
+        let j = serde_json::to_string(&st).unwrap();
+        assert!(st.configured && !j.contains("Geheim") && j.contains("\"konto\":\"blacksmith\""), "{j}");
+        assert!(account_password_present(&i, "blacksmith").unwrap());
+        assert!(!account_password_present(&i, "andere").unwrap());
+        // no password: a clear error naming the ini lines
+        let (_d, i) = ini("[Mail]\nPasswort=fremd\n");
+        let e = Config::from_account(&account("blacksmith"), &i, true).unwrap_err().to_string();
+        assert!(e.contains("[Mail.blacksmith]") && e.contains("Passwort fehlt"), "{e}");
+        assert!(!status_account(&account("blacksmith"), &i).configured);
+        // the local relay: no server, no login, no password needed
+        let mut relay = account("relay");
+        relay.smtp_server = None;
+        relay.smtp_benutzer = None;
+        let c = Config::from_account(&relay, &i, true).unwrap();
+        assert_eq!((c.server.as_str(), c.port, c.security, c.relay), (RELAY_HOST, 25, Security::None, true));
+        assert!(c.sent_copy.is_none(), "no IMAP password: no copy");
+        // a PasswortDatei: status checks existence, sending reads it
+        let dir = tempfile::tempdir().unwrap();
+        let pw = dir.path().join("pw");
+        std::fs::write(&pw, "aus-datei\n").unwrap();
+        let (_d, i) = ini(&format!("[Mail.blacksmith]\nPasswortDatei={}\n", pw.display()));
+        assert_eq!(Config::from_account(&account("blacksmith"), &i, true).unwrap().password.as_deref(), Some("aus-datei"));
+        assert!(status_account(&account("blacksmith"), &i).configured);
+        let (_d, i) = ini("[Mail.blacksmith]\nPasswortDatei=/nonexistent/elager-pw\n");
+        assert!(status_account(&account("blacksmith"), &i).fehler.unwrap().contains("nicht gefunden"));
+        // the ini lines shown to the administrator carry no value
+        assert_eq!(account_ini_lines("blacksmith")[..2], ["[Mail.blacksmith]".to_string(), "Passwort=".to_string()]);
+        assert!(is_account_section("Mail.x") && is_account_section(" mail.X ") && !is_account_section("Mail") && !is_account_section("Mail.") && !is_account_section("Mailer"));
+    }
+
+    /// Sending through an account's settings with the stub: From and BCC.
+    #[tokio::test]
+    async fn account_sender_and_bcc_in_message() {
+        let (mut cfg, stub) = Config::stub("x@example.org", true);
+        let a = account("blacksmith");
+        cfg.sender = account_sender(&a).unwrap();
+        cfg.bcc = Some(Mailbox::new(None, cfg.sender.email.clone()));
+        let out = Outgoing { to: mailboxes("kunde@example.com").unwrap(), bcc: vec![cfg.bcc.clone().unwrap()], subject: "Bestellung".into(), body: "x".into(), attachments: vec![] };
+        send(&cfg, &out).await.unwrap();
+        let msgs = stub.messages().await;
+        let (env, raw) = &msgs[0];
+        assert!(raw.contains("From: Schmiede <blacksmith@example.org>"), "{raw}");
+        assert!(env.to().iter().any(|a| a.to_string() == "blacksmith@example.org"));
     }
 
     #[test]

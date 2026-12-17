@@ -1176,7 +1176,8 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         status: po.status.clone(),
         an: r.emails.join(", "),
         an_quelle: r.source,
-        bcc,
+        // "BCC an mich": the sending account's address, else the company e-mail
+        bcc: status.bcc.clone().or(bcc),
         betreff: render_subject(&s, &vals),
         text: render(&t, &vals),
         anhang: format!("{}.pdf", po.nummer),
@@ -1476,10 +1477,14 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     let (firma, own_mail, company) = company_now(db).await?;
     let bcc = match req.bcc.unwrap_or(true) {
         false => Vec::new(),
-        true => {
-            let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-            mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-        }
+        // the sending mail account's own address, else the company e-mail
+        true => match &cfg.bcc {
+            Some(m) => vec![m.clone()],
+            None => {
+                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
+                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
+            }
+        },
     };
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let datum = if first { super::today() } else { po.datum.unwrap_or_else(super::today) };
