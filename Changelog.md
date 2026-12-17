@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-17 – PLAN.md auf den heutigen Stand (`docs/plan-aktualisieren`)
+
+- **PLAN.md neu:** Der Plan beschrieb noch das frühe Vorhaben „Ferrite“ mit Flutter und eigenem Schema. Jetzt stehen dort die tatsächliche Architektur (Rust-Server mit REST, MCP, WebDAV und Git; Svelte-Oberfläche; `elager-cli`; EleLa-Schema mit `elager_*`-Erweiterungen), die Versionslinien 0.3 (Lager), 0.4 (Rechnungsstellung, Einkauf und Bestellung) und 0.5 (Finanzbuchhaltung mit IMAP), was davon umgesetzt ist, was in 0.4 noch offen ist, die Phasen J1–J5 der Buchhaltung und die heutige Ordnerstruktur.
+
 ### 2026-12-17 – Projekte: Gerber neu erzeugen (`feat/gerber-neu-erzeugen`)
 
 - **„Gerber neu erzeugen“** im Reiter „Gerber“ der Projektansicht (nur im „Arbeitsstand“, Recht „Projekte“): Der Server erzeugt Gerber- und Bohrdateien aus der `.kicad_pcb` im Kopf der gewählten Linie (Hauptlinie bzw. Zweig `variante/<Name>`) mit `kicad-cli` und checkt sie als „Gerber neu erzeugt aus <Commit7>“ in den Zweig der Linie ein (Autor: der angemeldete Benutzer). Gelesen wird aus den Git-Objekten in einen temporären Ordner, nie aus einer Arbeitskopie; eine Variante rückt per Compare-and-swap des Zweigs vor, die Hauptlinie per Fast-Forward des Projektordners (nichts im Weg wird überschrieben).
