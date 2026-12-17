@@ -570,6 +570,17 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
         .route("/sales/invoices/{id}/mail", get(invoice_mail_prepare))
         .route("/sales/invoices/{id}/send", post(invoice_send))
+        .route("/sales/offers", get(offers_list).post(offer_create))
+        .route("/sales/offers/settings", get(offer_settings).put(offer_settings_save))
+        .route("/sales/offers/{id}", get(offer_get).put(offer_update).delete(offer_delete))
+        .route("/sales/offers/{id}/finalize", post(offer_finalize))
+        .route("/sales/offers/{id}/status", post(offer_status))
+        .route("/sales/offers/{id}/version", post(offer_version))
+        .route("/sales/offers/{id}/invoice", post(offer_invoice))
+        .route("/sales/offers/{id}/preview", get(offer_preview))
+        .route("/sales/offers/{id}/pdf", get(offer_pdf))
+        .route("/sales/offers/{id}/mail", get(offer_mail_prepare))
+        .route("/sales/offers/{id}/send", post(offer_send))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -939,6 +950,7 @@ async fn camera_page() -> Response {
 async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R<J> {
     let mail = mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND).await;
     let mail_po = mail_status(&st, domain::mail_accounts::BESTELLUNGEN).await;
+    let mail_an = mail_status(&st, domain::mail_accounts::ANGEBOTE).await;
     let s = st.db.schema().await;
     Ok(Json(json!({
         "app": "ElageR",
@@ -964,9 +976,10 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
         // e-mail (SMTP: the mail account of the purpose, else [Mail] of elager.ini): set up,
-        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders
+        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders, "mail_angebote" offers
         "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender, "konto": mail.konto},
         "mail_bestellungen": {"configured": mail_po.configured, "relay": mail_po.relay, "absender": mail_po.absender, "konto": mail_po.konto},
+        "mail_angebote": {"configured": mail_an.configured, "relay": mail_an.relay, "absender": mail_an.absender, "konto": mail_an.konto},
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1449,6 +1462,122 @@ async fn invoice_send(State(st): State<Shared>, access: Access, User(a): User, P
     }
     let store = invoice_store(&st)?;
     Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st, domain::mail_accounts::RECHNUNGSVERSAND).await, &a, id, &b).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Sales: offers (domain::offer, kosten/kostenpos)
+// ---------------------------------------------------------------------------
+
+async fn offers_list(State(st): State<Shared>, Query(f): Query<domain::offer::ListFilter>) -> R<Vec<domain::offer::ListRow>> {
+    Ok(Json(domain::offer::list(&st.db, &f).await?))
+}
+
+async fn offer_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::offer::NewOffer>) -> R<J> {
+    Ok(Json(json!({"id": domain::offer::create(&st.db, &a, &b).await?})))
+}
+
+/// The defaults of new offers (Einstellungen → Betrieb) and those of the code.
+async fn offer_settings(State(st): State<Shared>) -> R<J> {
+    let verfuegbar = domain::offer::available(&*st.db.schema().await);
+    let vorgabe = if verfuegbar { Some(domain::offer::settings(&st.db).await?) } else { None };
+    Ok(Json(json!({"verfuegbar": verfuegbar, "vorgabe": vorgabe, "standard": domain::offer::defaults()})))
+}
+
+async fn offer_settings_save(State(st): State<Shared>, User(a): User, Json(b): Json<domain::offer::Settings>) -> R<domain::offer::Settings> {
+    Ok(Json(domain::offer::save_settings(&st.db, &a, &b).await?))
+}
+
+async fn offer_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::offer::Offer> {
+    Ok(Json(domain::offer::get(&st.db, id).await?))
+}
+
+async fn offer_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::offer::DraftPatch>) -> R<domain::offer::Offer> {
+    domain::offer::update_draft(&st.db, &a, id, &b).await?;
+    Ok(Json(domain::offer::get(&st.db, id).await?))
+}
+
+async fn offer_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::offer::delete_draft(&st.db, &a, id).await?;
+    Ok(ok())
+}
+
+/// Finalizes a draft: number, PDF, lock (only with `confirm: true`).
+async fn offer_finalize(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::offer::Finalized> {
+    confirmed(&c, "Abschließen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::offer::finalize(&st.db, &store, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct OfferStatusB {
+    status: String,
+    #[serde(default)]
+    confirm: bool,
+    /// accept a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
+}
+
+/// Status offen, angenommen, abgelehnt; `offen` on a draft finalizes it and needs `confirm: true`.
+async fn offer_status(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OfferStatusB>) -> R<domain::offer::Offer> {
+    let store = invoice_store(&st).ok();
+    let draft = domain::offer::get(&st.db, id).await?.status == domain::offer::DRAFT;
+    if draft && !b.confirm {
+        return Err(domain::invalid("Abschließen braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(domain::offer::set_status(&st.db, store.as_ref(), &a, id, &b.status, b.trotz_ersetzt).await?))
+}
+
+/// A new version (draft) of a finalized offer.
+async fn offer_version(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(json!({"id": domain::offer::new_version(&st.db, &a, id).await?})))
+}
+
+#[derive(Deserialize)]
+struct OfferInvoiceB {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    erneut: bool,
+    /// invoice a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
+}
+
+/// Offer → invoice draft (only with `confirm: true`).
+async fn offer_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OfferInvoiceB>) -> R<J> {
+    if !b.confirm {
+        return Err(domain::invalid("Rechnung aus Angebot braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(json!({"rechnung_id": domain::offer::to_invoice(&st.db, &a, id, b.erneut, b.trotz_ersetzt).await?})))
+}
+
+/// A draft as PDF with "ENTWURF" across every page (nothing stored).
+async fn offer_preview(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let bytes = domain::offer::preview(&st.db, &store, id).await?;
+    pdf_answer(&format!("Entwurf-Angebot-{id}.pdf"), bytes)
+}
+
+/// The stored PDF of a finalized offer (SHA-256 checked).
+async fn offer_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::offer::pdf(&st.db, &store, id).await?;
+    pdf_answer(&name, bytes)
+}
+
+async fn offer_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::offer::Prepared> {
+    Ok(Json(domain::offer::prepare(&st.db, mail_status(&st, domain::mail_accounts::ANGEBOTE).await, id).await?))
+}
+
+/// Sends an offer (only with `confirm: true`; a draft only with `abschliessen: true`).
+/// Never on an open network server.
+async fn offer_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::offer::SendRequest>) -> R<domain::offer::Sent> {
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::offer::send(&st.db, &store, mail_config(&st, domain::mail_accounts::ANGEBOTE).await, &a, id, &b).await?))
 }
 
 /// SMTP connection test of `[Mail]` in the elager.ini (the fallback without
@@ -4782,6 +4911,12 @@ mod login_tests {
         assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
+        // offers: the right of invoices, also for reading
+        for m in [axum::http::Method::GET, axum::http::Method::POST, axum::http::Method::PUT, axum::http::Method::DELETE] {
+            for p in ["/sales/offers", "/sales/offers/5", "/sales/offers/5/send", "/sales/offers/5/pdf", "/sales/offers/settings"] {
+                assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
+            }
+        }
     }
 
     /// Mail accounts (Einstellungen → Mail): the password stays in the ini and

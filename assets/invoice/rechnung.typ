@@ -147,6 +147,10 @@
   #v(-0.3em)
   Projekt: #data.projekt
 ]
+#if data.at("angebot", default: none) != none [
+  #v(-0.3em)
+  Bezug: Angebot #data.angebot
+]
 #v(0.5em)
 #if data.einleitung != "" [
   #data.einleitung

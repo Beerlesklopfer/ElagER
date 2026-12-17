@@ -23,6 +23,26 @@ fn acc(id: i64, k: &str, zwecke: &[&str], standard: bool, aktiv: bool) -> MailAc
 }
 
 #[test]
+fn offers_fall_back_to_invoice_account() {
+    let acc = |k: &str, z: &[&str], standard: bool, id: i64| MailAccount {
+        id: Some(id),
+        kurzname: k.into(),
+        zwecke: z.iter().map(|s| s.to_string()).collect(),
+        standard,
+        aktiv: true,
+        ..Default::default()
+    };
+    let mut list = vec![acc("haupt", &[], true, 1), acc("rechnung", &[RECHNUNGSVERSAND], false, 2)];
+    assert_eq!(pick(&list, ANGEBOTE).unwrap().kurzname, "rechnung", "no account for offers: the invoice account");
+    list.push(acc("angebot", &[ANGEBOTE], false, 3));
+    assert_eq!(pick(&list, ANGEBOTE).unwrap().kurzname, "angebot");
+    assert_eq!(pick(&list, RECHNUNGSVERSAND).unwrap().kurzname, "rechnung", "invoices never use the offer account");
+    let only_default = vec![acc("haupt", &[], true, 1)];
+    assert_eq!(pick(&only_default, ANGEBOTE).unwrap().kurzname, "haupt", "then the default account");
+    assert!(pick(&[], ANGEBOTE).is_none(), "then the elager.ini");
+}
+
+#[test]
 fn pick_by_purpose_then_default() {
     let list = vec![
         acc(1, "rechnung", &["eingangsrechnungen"], false, true),

@@ -13,6 +13,7 @@
   import { selectable, selectedIds, selectedSum, poStatusClass, sendReady, unitPrice } from '../lib/purchase.js';
   import { recipientsOk } from '../lib/sales.js';
   import Modal from './Modal.svelte';
+  import PdfPreview from './PdfPreview.svelte';
 
   /** onchange: the order lines changed (sent: status "bestellt"). */
   let { onchange = () => {} } = $props();
@@ -78,15 +79,14 @@
   async function openDoc(id) {
     try { doc = await api.get(`/purchase-orders/${id}`); docOpen = true; } catch (e) { fail(e); }
   }
-  async function showPdf(d) {
-    // a new tab first (pop-up blockers allow it only right on the click), the PDF follows
-    const w = window.open('', '_blank');
-    try {
-      const res = await api.raw(`/purchase-orders/${d.id}/${d.status === 'Entwurf' ? 'preview' : 'pdf'}`);
-      const url = URL.createObjectURL(await res.blob());
-      if (w) w.location = url; else window.location = url;
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (e) { w?.close(); fail(e); }
+  // PDF in a dialog (PdfPreview): the preview of a draft, else the stored file
+  let pdfOpen = $state(false);
+  let pdfPath = $state('');
+  let pdfName = $state('');
+  function showPdf(d) {
+    pdfPath = `/purchase-orders/${d.id}/${d.status === 'Entwurf' ? 'preview' : 'pdf'}`;
+    pdfName = `${d.nummer ?? `Bestellung-${d.id}`}.pdf`;
+    pdfOpen = true;
   }
   async function saveNote() {
     try { doc = await api.put(`/purchase-orders/${doc.id}`, { bemerkung: (doc.bemerkung ?? '').trim() || null }); toast(t('common.saved')); } catch (e) { fail(e); }
@@ -301,6 +301,8 @@
     {/if}
   </section>
 {/if}
+
+<PdfPreview bind:open={pdfOpen} path={pdfPath} filename={pdfName} title={pdfName} />
 
 <Modal bind:open={docOpen} title={doc ? `${t('po.document')} ${doc.nummer}` : ''} width={820}>
   {#if doc}

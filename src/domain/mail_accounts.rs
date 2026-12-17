@@ -35,11 +35,14 @@ pub const TABLE: &str = "elager_mailkonto";
 pub const RECHNUNGSVERSAND: &str = "rechnungsversand";
 /// Sending purchase orders to suppliers.
 pub const BESTELLUNGEN: &str = "bestellungen";
+/// Sending offers to customers (falls back to the invoice account, see [`fallbacks`]).
+pub const ANGEBOTE: &str = "angebote";
 
 /// The purposes of an account (key, German label). Only the first two choose a
 /// sender today; incoming invoices and replies are read in a later version.
 pub const PURPOSES: &[(&str, &str)] = &[
     (RECHNUNGSVERSAND, "Rechnungsversand"),
+    (ANGEBOTE, "Angebote"),
     (BESTELLUNGEN, "Bestellungen"),
     ("eingangsrechnungen", "Eingangsrechnungen"),
     ("antworten", "Antworten"),
@@ -154,15 +157,24 @@ pub async fn get(db: &Db, id: i64) -> Result<MailAccount> {
     r.map(|r| of(&r)).ok_or_else(|| not_found(format!("Mailkonto #{id} nicht gefunden")))
 }
 
+/// The purposes asked in turn for mail of `purpose`: offers go through an
+/// account for offers, else the one for sending invoices; every other purpose
+/// only through its own.
+pub fn fallbacks(purpose: &str) -> Vec<&str> {
+    match purpose {
+        ANGEBOTE => vec![ANGEBOTE, RECHNUNGSVERSAND],
+        p => vec![p],
+    }
+}
+
 /// The account that sends mail of `purpose`: an active account with that
-/// purpose (the default one first, then the lowest ID), else the active
-/// default account; None: the elager.ini `[Mail]` (or the local relay).
+/// purpose (the default one first, then the lowest ID) – for offers then one
+/// for sending invoices ([`fallbacks`]) –, else the active default account;
+/// None: the elager.ini `[Mail]` (or the local relay).
 pub fn pick<'a>(accounts: &'a [MailAccount], purpose: &str) -> Option<&'a MailAccount> {
     let active = || accounts.iter().filter(|a| a.aktiv);
-    active()
-        .filter(|a| a.has_purpose(purpose))
-        .min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)))
-        .or_else(|| active().find(|a| a.standard))
+    let with = |p: &str| active().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
+    fallbacks(purpose).into_iter().find_map(with).or_else(|| active().find(|a| a.standard))
 }
 
 /// A valid short name (the ini section `[Mail.<kurzname>]`).

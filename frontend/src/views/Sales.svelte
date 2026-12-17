@@ -5,6 +5,7 @@
   // always ask first; the server refuses them without confirm: true. Issued
   // invoices (and payment reminders for overdue ones) are sent by e-mail from
   // the server (SMTP, [Mail] of elager.ini) after the same kind of check.
+  // Offers (#/sales/offers/<id>) live in their own component, a tab of this view.
   import { route, go, setLeaveGuard } from '../lib/router.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -15,6 +16,8 @@
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { decInput, decShow, lineNet as netOf, localToday, recipientsOk, UNITS } from '../lib/sales.js';
   import Modal from '../components/Modal.svelte';
+  import PdfPreview from '../components/PdfPreview.svelte';
+  import Offers from '../components/Offers.svelte';
   import { app } from '../lib/app.svelte.js';
 
   const uid = $props.id();
@@ -99,7 +102,8 @@
       dirty = false;
     } catch (e) { fail(e); inv = null; }
   }
-  $effect(() => { const id = route.view === 'sales' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
+  const offersTab = $derived(route.view === 'sales' && route.id === 'offers');
+  $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
   $effect(() => (dirty ? setLeaveGuard(leaveGuard(t('sales.unsaved'), () => (dirty = false))) : undefined));
   const touch = () => (dirty = true);
 
@@ -200,17 +204,16 @@
       load();
     } catch (e) { fail(e); } finally { issuing = false; }
   }
+  // PDF in a dialog (PdfPreview): the stored file or, for a draft, the preview
+  let pdfOpen = $state(false);
+  let pdfPath = $state('');
+  let pdfName = $state('');
   async function showPdf(kind = 'pdf') {
-    // a new tab first (pop-up blockers allow it only right on the click), the PDF follows
-    const w = window.open('', '_blank');
-    try {
-      // the preview shows what is saved
-      if (kind === 'preview' && dirty && !(await save())) { w?.close(); return; }
-      const res = await api.raw(`/sales/invoices/${inv.id}/${kind}`);
-      const url = URL.createObjectURL(await res.blob());
-      if (w) w.location = url; else window.location = url;
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (e) { w?.close(); fail(e); }
+    // the preview shows what is saved
+    if (kind === 'preview' && dirty && !(await save())) return;
+    pdfPath = `/sales/invoices/${inv.id}/${kind}`;
+    pdfName = kind === 'preview' ? `Entwurf-Rechnung-${inv.id}.pdf` : `${inv.nummer}.pdf`;
+    pdfOpen = true;
   }
   async function downloadPdf() {
     try {
@@ -286,9 +289,19 @@
   }
 </script>
 
+{#snippet tabs()}
+  <div class="seg tabs" role="tablist" aria-label={t('sales.area')}>
+    <button role="tab" aria-selected={!offersTab} class:on={!offersTab} onclick={() => go('sales')}>{t('sales.title')}</button>
+    <button role="tab" aria-selected={offersTab} class:on={offersTab} onclick={() => go('sales', 'offers')}>{t('offer.title')}</button>
+  </div>
+{/snippet}
+
+{#if offersTab}
+  <Offers {tabs} />
+{:else}
 <div class="page">
   <header class="head">
-    <h1>{t('sales.title')}</h1>
+    {@render tabs()}
     <div class="seg" role="tablist">
       {#each STATES as s}
         <button role="tab" aria-selected={status === s} class:on={status === s} onclick={() => (status = s)}>{s ? t(`sales.filter.${s}`) : t('common.all')}</button>
@@ -373,6 +386,7 @@
           {:else if inv.projekt_name}
             <p class="small">{t('sales.project')}: {inv.projekt_name}</p>
           {/if}
+          {#if inv.angebot_nummer}<p class="small">{t('sales.offer_ref')}: <a href={`#/sales/offers/${inv.angebot_id}`}>{inv.angebot_nummer}</a></p>{/if}
 
           <table class="data lines">
             <thead><tr>
@@ -429,6 +443,7 @@
               {#if inv.bezahlt_am}<dt>{t('sales.paid_on')}</dt><dd>{date(inv.bezahlt_am)} · {euro(inv.bezahlt_betrag)}</dd>{/if}
               {#if inv.bezug_nummer}<dt>{t('sales.cancels')}</dt><dd><a href={`#/sales/${inv.bezug_id}`}>{inv.bezug_nummer}</a></dd>{/if}
               {#if inv.storno_nummer}<dt>{t('sales.cancelled_by')}</dt><dd><a href={`#/sales/${inv.storno_id}`}>{inv.storno_nummer}</a></dd>{/if}
+              {#if inv.angebot_nummer}<dt>{t('sales.offer_ref')}</dt><dd><a href={`#/sales/offers/${inv.angebot_id}`}>{inv.angebot_nummer}</a></dd>{/if}
               <dt>{t('sales.issued_by')}</dt><dd>{inv.ausgestellt_von ?? ''}</dd>
             </dl>
           </div>
@@ -504,6 +519,9 @@
     {/if}
   </div>
 </div>
+{/if}
+
+<PdfPreview bind:open={pdfOpen} path={pdfPath} filename={pdfName} title={pdfName} />
 
 <Modal bind:open={newOpen} title={t('sales.new')} width={460}>
   <form id={`new-${uid}`} class="form" onsubmit={create}>
@@ -564,7 +582,7 @@
       <label class="check"><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t('sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
       <label class="field">{t('sales.mail_subject')}<input type="text" bind:value={mail.betreff} required maxlength="255" /></label>
       <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000" required></textarea></label>
-      <p class="small">📎 <span class="mono">{mail.anhang}</span> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>
+      <p class="small">📎 <span class="mono">{mail.anhang}</span> <button class="btn quiet small" type="button" onclick={() => showPdf('pdf')}>{t('pdf.show')}</button> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>
       <p class="small muted">{t('sales.mail_from', { sender: mail.mail?.absender ?? '' })}</p>
       <label class="check"><input type="checkbox" bind:checked={mailChecked} /> {t('sales.mail_checked')}</label>
       {#if mail.schon_versendet}
@@ -595,6 +613,7 @@
   .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r-s); overflow: hidden; }
   .seg button { border: 0; background: var(--silk); padding: 6px var(--s3); cursor: pointer; }
   .seg button.on { background: var(--ink); color: #fff; font-weight: 700; }
+  .tabs button { font-size: 1.05rem; padding: 6px var(--s4); }
   .split { display: grid; gap: var(--s4); grid-template-columns: 1fr; align-items: start; }
   .split.with { grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr); }
   .invlist td, .invlist th { white-space: nowrap; }

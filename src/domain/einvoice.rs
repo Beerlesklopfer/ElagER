@@ -173,6 +173,8 @@ pub struct Doc {
     pub projekt: Option<String>,
     /// sentence before the lines ([`default_intro`] when the company sets none)
     pub einleitung: String,
+    /// number of the offer the invoice comes from (printed as "Bezug: Angebot …")
+    pub angebot: Option<String>,
 }
 
 /// Default sentence before the lines of an invoice / a cancellation invoice.
@@ -769,6 +771,7 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         "zahlung": zahlung,
         "projekt": doc.projekt.as_deref().map(str::trim).filter(|p| !p.is_empty()),
         "einleitung": doc.einleitung.trim(),
+        "angebot": doc.angebot.as_deref().map(str::trim).filter(|a| !a.is_empty()),
         "kundennr": Some(doc.kaeufer.id.trim()).filter(|k| !k.is_empty()),
         // abroad: last line of the address, country name in capitals (DIN 5008)
         "kaeufer_land": (!doc.kaeufer.land.is_empty() && doc.kaeufer.land != doc.verkaeufer.land)
