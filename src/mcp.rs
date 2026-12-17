@@ -159,7 +159,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_projects", description: "Projects/devices with number of BOM positions; id_id is the parent in the project tree (null = top level), projektversion_id is set while the project is frozen as a revision.", schema: || obj(json!({"query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. Ask the user before calling.", schema: || obj(field_props(PROJECT_FIELDS, None), &["name"]), read_only: false, destructive: false },
         Tool { name: "move_project", description: "Move a project in the project tree (EleLa projekt.ID_ID) under another project, e.g. all ESP32 boards under a project \"ESP32\"; parent_id null or omitted = top level. Organises only, so frozen projects can be moved too. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "parent_id": {"type": ["integer", "null"]}}), &["project_id"]), read_only: false, destructive: false },
-        Tool { name: "project_files", description: "Files in the project folder (projekt.Handbuch), recursive, each with kind pdf|kicad|gerber|image|cad|doc|archive|other. Optional kind filter. With version_id (from project_revisions): the files of that released version (its git tag) from a read-only copy, so read_file reads the released state. Needs a server started with --doc-root.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["pdf", "kicad", "gerber", "image", "cad", "doc", "archive", "other"]}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "project_files", description: "Files in the project folder (projekt.Handbuch), recursive, each with kind pdf|kicad|gerber|image|cad|doc|archive|other. Optional kind filter. With version_id (from project_revisions): the files of that released version (its git tag) from a read-only copy, so read_file reads the released state. With variant (a variant's name, see project_revisions lines): the files at the head of that variant's git branch, also from a read-only copy. Needs a server started with --doc-root.", schema: || obj(json!({"project_id": {"type": "integer"}, "version_id": {"type": "integer"}, "variant": {"type": "string"}, "kind": {"type": "string", "enum": ["pdf", "kicad", "gerber", "image", "cad", "doc", "archive", "other"]}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "read_file", description: "Text content of a document file (KiCad schematic/PCB, Gerber, CSV, TXT …) by path as returned by project_files or stored in EleLa. Max 512 KiB; binary files (PDF, images) are refused – for datasheets stored in the database use read_datasheet (reads PDFs as text).", schema: || obj(json!({"path": {"type": "string"}}), &["path"]), read_only: true, destructive: false },
         Tool { name: "get_project", description: "Project with its BOM positions and available stock per position, its path in the project tree (pfad, root first), its direct sub-projects (kinder), whether it is frozen and the lock of its folder (lock: user, since, path; null when free). While another user holds the lock, nobody else can write into the folder (WebDAV, ZIP upload).", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "delete_project", description: "Move a project into the trash (Papierkorb): it disappears from every list, search and tool, its folder (with its git repository), firmware repository and release files are moved into an archive on the server, nothing is destroyed; restore_project brings it back. ALWAYS ask the user first and name the project (name and id) in the question. Refused while its folder is locked (KiCad/elager-cli) or it has sub-projects; a project with revisions or firmware releases needs force=true, only after the user confirmed exactly that. Returns what was moved and what stayed (notes).", schema: || obj(json!({"project_id": {"type": "integer"}, "force": {"type": "boolean", "default": false, "description": "confirm deleting a project with revisions or firmware releases"}}), &["project_id"]), read_only: false, destructive: true },
@@ -188,11 +188,11 @@ fn tools() -> Vec<Tool> {
         Tool { name: "project_orders", description: "Order history of a project: its order lines (bestellen.Projekt_ID) with part, quantity, supplier, price net/gross, status and date; the purchase orders BE… containing them (sent date, recipient); the board orders (lines with a Gerber ZIP name and the revision it stands for); sums per revision and 'ohne Revision' (stand null), net and gross (standard VAT rate of elager_ust_satz on the status date), spent = ordered/delivered/stored lines, planned = open lines.", schema: || obj(json!({"project_id": {"type": "integer"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "release_files", description: "Files attached to a release (build outputs kept by ElageR outside the repositories: Gerber ZIPs, drill and pick-and-place files, BOM exports, schematic PDFs, firmware images): name, size, sha256, type, note, who/when, download path (GET with login). kind: hw = hardware revision (release_id = projektversion ID from project_revisions), fw = firmware release (release_id = ID from firmware_releases). Without kind/release_id: all files of the project. project_id must be the current project (not an older version row).", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer", "description": "projektversion ID (hw) or firmware release ID (fw)"}}), &["project_id"]), read_only: true, destructive: false },
         Tool { name: "add_release_file", description: "Attach a file (base64, at most 11 MiB decoded: the whole MCP request is limited to 16 MiB; larger files go through the GUI, up to 256 MiB per file, 1 GiB per release) to a release: kind hw = hardware revision (release_id = projektversion ID; frozen revisions take files too), fw = firmware release (release_id = firmware release ID). name: file name without folders (no hidden names, unique per release; an existing name is refused, files are never replaced). Build outputs belong here, never into a repository. Ask the user before calling.", schema: || obj(json!({"project_id": {"type": "integer"}, "kind": {"type": "string", "enum": ["hw", "fw"]}, "release_id": {"type": "integer"}, "name": {"type": "string"}, "data_base64": {"type": "string", "description": "the file, base64 (optionally as data: URL)"}, "note": {"type": "string"}}), &["project_id", "kind", "release_id", "name", "data_base64"]), read_only: false, destructive: false },
-        Tool { name: "project_summary", description: "Summed bill of materials (Summenstückliste) for N boards: one line per part variant with designators, values, package, quantity per board and total, stock, shortfall, cheapest supplier offer (supplier, order number, piece price, order quantity, cost) and the total cost of the missing parts.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}}), &["project_id"]), read_only: true, destructive: false },
-        Tool { name: "project_availability", description: "Can we build N boards? Need vs. available stock per variant, incl. related (interchangeable) variants.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}}), &["project_id"]), read_only: true, destructive: false },
-        Tool { name: "produce_project", description: "Book all parts for N boards out of stock (fails without change if anything is missing).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "use_related": {"type": "boolean"}}), &["project_id", "quantity"]), read_only: false, destructive: true },
-        Tool { name: "order_missing", description: "Create order lines for all parts missing to build N boards.", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}}), &["project_id", "quantity"]), read_only: false, destructive: false },
-        Tool { name: "import_bom", description: "Import a bill of materials into a project: either csv (KiCad BOM export, CSV/TSV) or schematic (path of a .kicad_sch, e.g. from project_files; sub-sheets are read too). Matches parts by MPN, by electrical value (33k = 'R 33 KOhm', 3p3, 10 uF) or part number, plus package. Lines with match_by '… (Gehäuse fehlt)' are assigned to the part only (bauteil_id, no variante_id): the package is not in stock. Ambiguous or unknown parts stay unassigned. Use dry_run first and check the matches.", schema: || obj(json!({"project_id": {"type": "integer"}, "csv": {"type": "string"}, "schematic": {"type": "string"}, "replace": {"type": "boolean"}, "dry_run": {"type": "boolean", "default": true}}), &["project_id"]), read_only: false, destructive: true },
+        Tool { name: "project_summary", description: "Summed bill of materials (Summenstückliste) for N boards: one line per part variant with designators, values, package, quantity per board and total, stock, shortfall, cheapest supplier offer (supplier, order number, piece price, order quantity, cost) and the total cost of the missing parts. With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "project_availability", description: "Can we build N boards? Need vs. available stock per variant, incl. related (interchangeable) variants. With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number", "default": 1}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id"]), read_only: true, destructive: false },
+        Tool { name: "produce_project", description: "Book all parts for N boards out of stock (fails without change if anything is missing). With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "use_related": {"type": "boolean"}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id", "quantity"]), read_only: false, destructive: true },
+        Tool { name: "order_missing", description: "Create order lines for all parts missing to build N boards. With variant: the BOM of that project variant (line).", schema: || obj(json!({"project_id": {"type": "integer"}, "quantity": {"type": "number"}, "variant": {"type": "string", "description": "Variant name: that variant's own BOM instead of the main line's"}}), &["project_id", "quantity"]), read_only: false, destructive: false },
+        Tool { name: "import_bom", description: "Import a bill of materials into a project: either csv (KiCad BOM export, CSV/TSV) or schematic (path of a .kicad_sch, e.g. from project_files; sub-sheets are read too). Matches parts by MPN, by electrical value (33k = 'R 33 KOhm', 3p3, 10 uF) or part number, plus package. Lines with match_by '… (Gehäuse fehlt)' are assigned to the part only (bauteil_id, no variante_id): the package is not in stock. Ambiguous or unknown parts stay unassigned. Use dry_run first and check the matches. With variant (a project variant's name): the variant's own BOM; without csv and schematic its root schematic is read from the head of the variant's git branch.", schema: || obj(json!({"project_id": {"type": "integer"}, "csv": {"type": "string"}, "schematic": {"type": "string"}, "replace": {"type": "boolean"}, "dry_run": {"type": "boolean", "default": true}, "variant": {"type": "string", "description": "Variant name: import into that variant's own BOM instead of the main line's"}}), &["project_id"]), read_only: false, destructive: true },
         Tool { name: "link_cad_file", description: "Link a CAD file (STEP, SolidCraft .sc, GLB, STL, OBJ, WRL, FreeCAD, Fusion …) directly to a variant, independent of its package. Path as on the server or in EleLa form. Needs the ElageR extension v2 (table elager_cad).", schema: || obj(json!({"variant_id": {"type": "integer"}, "path": {"type": "string"}, "bemerkung": {"type": "string", "description": "note"}}), &["variant_id", "path"]), read_only: false, destructive: false },
         Tool { name: "unlink_cad_file", description: "Remove the link of a CAD file from its variant (id from get_part cad_files); the file itself stays.", schema: || obj(json!({"id": {"type": "integer"}}), &["id"]), read_only: false, destructive: true },
         Tool { name: "ui_status", description: "Remote control of the ElageR GUI: open browser tabs (client_id, user, page and record shown, idle seconds), visible and most recently used first; optionally only those of one user. The other ui_* tools steer the visible tab used last of the user this AI works for (user: another one, \"*\": anyone's; client_id: exactly that tab); they change no data.", schema: || obj(json!({"user": {"type": "string"}}), &[]), read_only: true, destructive: false },
@@ -797,6 +797,15 @@ fn arg_f(a: &J, k: &str) -> Option<f64> {
 }
 fn arg_s(a: &J, k: &str) -> Option<String> {
     a.get(k).and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty())
+}
+/// `variant` of the BOM and file tools: absent → None; given, it must be a
+/// non-empty string (`main` or a variant's name) – never taken for main otherwise.
+fn arg_variant(a: &J) -> Result<Option<String>> {
+    match a.get("variant") {
+        None => Ok(None),
+        Some(J::String(s)) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
+        Some(_) => Err(domain::invalid("variant: main oder der Name einer Variante angeben (leer oder kein Text ist nicht erlaubt)")),
+    }
 }
 fn arg_b(a: &J, k: &str) -> Option<bool> {
     a.get(k).and_then(|v| v.as_bool())
@@ -1771,9 +1780,24 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                 .ok_or_else(|| domain::invalid("Für dieses Projekt ist kein Projektordner eingetragen"))?;
             let mut dir = crate::api::resolve_blocking(st, &folder).await?.filter(|p| p.is_dir())
                 .ok_or_else(|| domain::not_found(format!("Projektordner {folder} nicht gefunden oder nicht freigegeben")))?;
+            let variant = arg_variant(a)?;
             if let Some(vid) = arg_i(a, "version_id") {
+                // both given: the version must belong to that line
+                if let Some(want) = &variant {
+                    let of = domain::variants::line_of_version(db, vid).await?;
+                    let same = match &of {
+                        None => domain::variants::is_main(Some(want)),
+                        Some(o) => o.eq_ignore_ascii_case(want),
+                    };
+                    if !same {
+                        return Err(domain::invalid(format!("Version #{vid} gehört nicht zur Linie {want} (sondern zu {})", of.as_deref().unwrap_or("main"))));
+                    }
+                }
                 let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
                 dir = domain::revisions::snapshot(db, d.projekt.int("id").unwrap_or(0), vid, &dir, &cache).await?;
+            } else if let Some(v) = variant.filter(|v| !domain::variants::is_main(Some(v))) {
+                let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
+                dir = std::path::PathBuf::from(domain::lineview::snapshot(db, d.projekt.int("id").unwrap_or(0), &dir, &cache, &v).await?.path);
             }
             let kind = arg_s(a, "kind");
             let fa = st.files.clone();
@@ -1960,22 +1984,26 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let files = tokio::spawn(async move { rf::commit(&db2, &actor2, &p, vec![inc], note.as_deref()).await }).await??;
             json!({"files": files})
         }
-        "project_summary" => serde_json::to_value(projects::summary(db, need_i(a, "project_id")?, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
-        "project_availability" => serde_json::to_value(
-            projects::availability(db, need_i(a, "project_id")?, arg_f(a, "quantity").unwrap_or(1.0)).await?,
-        )?,
-        "produce_project" => serde_json::to_value(
-            projects::produce(db, &actor, need_i(a, "project_id")?, need_f(a, "quantity")?, arg_b(a, "use_related").unwrap_or(false)).await?,
-        )?,
-        "order_missing" => json!({"created": projects::order_missing(db, &actor, need_i(a, "project_id")?, need_f(a, "quantity")?).await?}),
+        "project_summary" | "project_availability" | "produce_project" | "order_missing" => {
+            let id = need_i(a, "project_id")?;
+            let src = domain::linebom::source(db, id, arg_variant(a)?.as_deref()).await?;
+            match name {
+                "project_summary" => serde_json::to_value(projects::summary_in(db, id, &src, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
+                "project_availability" => serde_json::to_value(projects::availability_in(db, id, &src, arg_f(a, "quantity").unwrap_or(1.0)).await?)?,
+                "produce_project" => serde_json::to_value(projects::produce_in(db, &actor, id, &src, need_f(a, "quantity")?, arg_b(a, "use_related").unwrap_or(false)).await?)?,
+                _ => json!({"created": projects::order_missing_in(db, &actor, id, &src, need_f(a, "quantity")?).await?}),
+            }
+        }
         "import_bom" => {
             let mut b = projects::BomImport {
                 csv: arg_s(a, "csv").unwrap_or_default(),
                 replace: arg_b(a, "replace").unwrap_or(false),
                 dry_run: arg_b(a, "dry_run").unwrap_or(true),
                 schematic: arg_s(a, "schematic"),
+                line: arg_variant(a)?,
                 ..Default::default()
             };
+            crate::api::line_schematic(st, need_i(a, "project_id")?, &mut b).await?;
             let warnings = crate::api::schematic_rows(st, &mut b).await?;
             if b.rows.is_none() && b.csv.trim().is_empty() {
                 return Err(domain::invalid("csv oder schematic angeben"));
@@ -2969,6 +2997,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `variant` given must be a name: empty, null or no text is refused, never main.
+    #[test]
+    fn variant_argument_is_strict() {
+        assert_eq!(arg_variant(&json!({})).unwrap(), None);
+        assert_eq!(arg_variant(&json!({"variant": " RPI "})).unwrap().as_deref(), Some("RPI"));
+        assert_eq!(arg_variant(&json!({"variant": "main"})).unwrap().as_deref(), Some("main"));
+        for bad in [json!({"variant": ""}), json!({"variant": "  "}), json!({"variant": null}), json!({"variant": 3}), json!({"variant": ["RPI"]})] {
+            assert!(arg_variant(&bad).is_err(), "{bad}");
+        }
+    }
     use crate::api::AppState;
     use std::sync::Arc;
 

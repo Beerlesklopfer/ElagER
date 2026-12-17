@@ -114,10 +114,14 @@ window.addEventListener('hashchange', () => {
   commit();
 });
 
-/** Changes the address without a new history entry or hashchange (keeps the leave guard's view in step). */
+/** Changes the address without a new history entry or hashchange (keeps the leave guard's view in step).
+ *  route.query follows key by key (only readers of a changed key react). */
 export function replaceHash(h) {
   history.replaceState(history.state, '', h);
   current = location.hash;
+  const q = parse().query;
+  for (const k of Object.keys(route.query)) if (!(k in q)) delete route.query[k];
+  for (const [k, v] of Object.entries(q)) if (route.query[k] !== v) route.query[k] = v;
 }
 
 export function go(view, id = null, query = null) {

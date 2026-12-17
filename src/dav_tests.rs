@@ -919,3 +919,66 @@ async fn files_dav_names_the_project_file() {
     let r = call(addr, "GET", &q(&f.outside), &[], b"").await;
     assert!(json(&r)["path"].is_null() && json(&r)["project"].is_null(), "{}", r.text());
 }
+
+/// A variant is served read-only at `/dav/@varianten/<id>/<Name>/`: the head
+/// of its branch, never the project folder (main line); every write is
+/// refused, also where the folder itself is writable; the project view gets
+/// the path and the address from `/api/projects/<id>/variants/<Name>/snapshot`.
+#[tokio::test]
+async fn variant_view_read_only() {
+    if !crate::githttp::testutil::git_available() {
+        return;
+    }
+    std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+    let f = fixture().await;
+    let git = |dir: &Path, args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=T", "-c", "user.email=t@x"]).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let folder = f.root.join("Amp");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("liesmich.txt"), "Hauptlinie").unwrap();
+    crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+    let id = crate::domain::projects::create(&f.db, &Actor::new("t"), crate::data! {"bezeichnung" => "Amp", "handbuch" => folder.to_string_lossy().into_owned()})
+        .await
+        .unwrap();
+    let nv = crate::domain::variants::NewVariant { name: "RPI".into(), base: None, display_name: None };
+    crate::domain::variants::create(&f.db, &Actor::new("t"), id, &folder, &nv).await.unwrap();
+    let clone = f.outside.join("klon");
+    git(&f.outside, &["clone", "-q", &folder.to_string_lossy(), &clone.to_string_lossy()]);
+    git(&clone, &["checkout", "-q", "variante/RPI"]);
+    std::fs::write(clone.join("liesmich.txt"), "Variante RPI").unwrap();
+    git(&clone, &["commit", "-qam", "RPI"]);
+    git(&clone, &["push", "-q", "origin", "variante/RPI"]);
+    let files = f.files.clone().with_snapshots(&f.outside.join("cache"));
+    let addr = serve(state(f.db.clone(), files, true)).await;
+
+    let r = call(addr, "GET", &format!("/api/projects/{id}/variants/rpi/snapshot"), &[], b"").await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let j: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(j["line"], "RPI");
+    assert_eq!(j["dav"], format!("/dav/@varianten/{id}/RPI/"));
+    let path = PathBuf::from(j["path"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(path.join("liesmich.txt")).unwrap(), "Variante RPI");
+
+    let base = format!("/dav/@varianten/{id}/RPI");
+    let r = call(addr, "GET", &format!("{base}/liesmich.txt"), &[], b"").await;
+    assert_eq!((r.status, r.text()), (200, "Variante RPI".to_string()));
+    // `@` percent-encoded, the name in another case
+    let r = call(addr, "GET", &format!("/dav/%40varianten/{id}/rpi/liesmich.txt"), &[], b"").await;
+    assert_eq!((r.status, r.text()), (200, "Variante RPI".to_string()));
+    let r = call(addr, "PROPFIND", &format!("{base}/"), &[("depth", "1".into())], b"").await;
+    assert_eq!(r.status, 207, "{}", r.text());
+    assert!(r.text().contains("liesmich.txt"), "{}", r.text());
+    // the main line stays the folder's
+    let r = call(addr, "GET", "/dav/proj/Amp/liesmich.txt", &[], b"").await;
+    assert_eq!(r.text(), "Hauptlinie");
+    for (m, p) in [("PUT", format!("{base}/neu.txt")), ("DELETE", format!("{base}/liesmich.txt")), ("MKCOL", format!("{base}/x")), ("LOCK", format!("{base}/liesmich.txt"))] {
+        let r = call(addr, m, &p, &[], b"x").await;
+        assert_eq!(r.status, 403, "{m} {p}: {}", r.text());
+    }
+    assert!(!path.join("neu.txt").exists());
+    for p in [format!("/dav/@varianten/{id}/BPI/"), "/dav/@varianten/".to_string(), format!("/dav/@varianten/{id}/RPI/.git/config"), "/dav/@varianten/9999/RPI/".to_string()] {
+        assert_eq!(call(addr, "GET", &p, &[], b"").await.status, 404, "{p}");
+    }
+}

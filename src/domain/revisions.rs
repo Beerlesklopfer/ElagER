@@ -798,9 +798,17 @@ pub async fn snapshot(db: &Db, id: i64, vid: i64, dir: &std::path::Path, cache: 
     if stored.as_ref().is_some_and(|c| c != &commit) {
         return Err(conflict(format!("Tag {tag} zeigt nicht mehr auf den freigegebenen Commit")));
     }
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "projekt".into());
     let key = format!("{}-{}", &commit[..commit.len().min(16)], tag);
-    let base = cache.join(&key);
+    build_snapshot(dir, &format!("refs/tags/{tag}"), &key, cache).await
+}
+
+/// Builds (once) the read-only copy of the files of git revision `rev` of the
+/// repository `dir` below `cache/<key>/<folder name>` and returns that path.
+/// `key` names one state for good (it contains the commit): a finished copy
+/// is reused, never rebuilt.
+pub(crate) async fn build_snapshot(dir: &std::path::Path, rev: &str, key: &str, cache: &std::path::Path) -> Result<std::path::PathBuf> {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "projekt".into());
+    let base = cache.join(key);
     let target = base.join(&name);
     if base.join("fertig").is_file() && target.is_dir() {
         return Ok(target);
@@ -812,7 +820,7 @@ pub async fn snapshot(db: &Db, id: i64, vid: i64, dir: &std::path::Path, cache: 
     if base.join("fertig").is_file() && target.is_dir() {
         return Ok(target);
     }
-    let zip = crate::gitrepo::archive_zip(dir, &tag, &name).await.map_err(|e| conflict(e.to_string()))?;
+    let zip = crate::gitrepo::archive_rev_zip(dir, rev, &name).await.map_err(|e| conflict(e.to_string()))?;
     // unique per request: two requests for the same snapshot (double click) must not share it
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -866,7 +874,7 @@ fn refuse_readonly(db: &Db) -> Result<()> {
 }
 
 /// Removes a snapshot folder whose files are read-only.
-fn remove_tree(p: &std::path::Path) -> std::io::Result<()> {
+pub(crate) fn remove_tree(p: &std::path::Path) -> std::io::Result<()> {
     if !p.exists() {
         return Ok(());
     }
