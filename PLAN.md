@@ -63,7 +63,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [ ] PDF-Vorschau im Dialog für Rechnung, Angebot und Bestellung.
 - [ ] Einstellungen → Mail: mehrere Konten mit Zweck (SMTP/IMAP), Passwörter nur in der `elager.ini`, Verbindungstest.
 - [x] Gerber neu erzeugen aus der Platine (#177).
-- [ ] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
+- [x] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
 ### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.

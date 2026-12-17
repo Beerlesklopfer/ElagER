@@ -23,7 +23,7 @@
 //!   `projektversion` row and freezes only that variant
 //!   (`elager_projektlinie.ProjektVersion_ID`); EleLa's frozen state of the
 //!   project and the BOM positions stay as they are (the BOM in the database is
-//!   the main line's).
+//!   the main line's; a variant has its own BOM, [`super::linebom`]).
 //! - **Deleting** a variant is refused while it has versions or tags or a lock.
 //!   Its branch is not destroyed: the head moves to
 //!   `refs/elager/varianten-geloescht/<Name>-<time>` (never served, kept by
@@ -228,6 +228,7 @@ async fn purge_stale(tx: &mut Tx, id: i64, guid: &str) -> Result<()> {
         .filter_map(|r| r.int("id"))
         .collect();
     for row in &ids {
+        super::linebom::remove_line(tx, *row).await?;
         tx.execute("DELETE FROM elager_projektversion_linie WHERE Linie_ID = ?", &[Value::Int(*row)]).await?;
         tx.execute("DELETE FROM elager_projektlinie WHERE ID = ?", &[Value::Int(*row)]).await?;
     }
@@ -565,8 +566,15 @@ pub async fn delete(db: &Db, fa: &crate::files::FileAccess, actor: &Actor, id: i
     // mappings of deleted versions go with it (else a new variant of the same
     // name would never get them, but they would linger)
     tx.execute("DELETE FROM elager_projektversion_linie WHERE Linie_ID = ?", &[Value::Int(row)]).await?;
+    // its own bill of materials goes with it
+    super::linebom::remove_line(&mut tx, row).await?;
     tx.execute("DELETE FROM elager_projektlinie WHERE ID = ?", &[Value::Int(row)]).await?;
     tx.commit().await?;
+    // its read-only copies of the branch head (views, WebDAV) go too
+    if let Some(cache) = fa.snapshots.clone() {
+        let name = l.name.clone();
+        tokio::task::spawn_blocking(move || super::lineview::remove_line(&cache, id, &name));
+    }
     tracing::info!("Projekt #{id}: Variante {} gelöscht von {} (Zweig aufbewahrt als {:?})", l.name, actor.user, out.kept_as);
     Ok(out)
 }

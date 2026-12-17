@@ -14,7 +14,7 @@
 
   /** projectId: the ZIP for the board house ("Gerber als ZIP"); version: the
    *  released version shown ('' = none), line: main or a variant name. */
-  let { path, projectId = null, version = '', line = 'main' } = $props();
+  let { path, projectId = null, version = '', line = 'main', onregenerated = null } = $props();
 
   let status = $state('idle'); // idle | loading | ready | empty | error
   let error = $state('');
@@ -188,6 +188,8 @@
       const r = await api.post(`/projects/${projectId}/gerber/regenerate`, { line: l });
       toast(r.changed ? t('gerber.regen_done', { n: r.written.length, dir: r.dir, commit: (r.commit ?? '').slice(0, 7) }) : t('gerber.regen_same'));
       reload++;
+      // a variant's view is a copy of its branch head: the new head needs a new copy
+      if (r.changed) onregenerated?.();
     } catch (e) { fail(e); } finally { regenBusy = false; }
   }
 

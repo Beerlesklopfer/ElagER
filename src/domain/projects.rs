@@ -366,9 +366,70 @@ pub struct Availability {
     pub unlinked: Vec<Row>,
 }
 
-/// EleLa "Prüfe Menge für Produktion": need = Σ Menge × quantity per variant,
-/// ignoring positions with status 3/5/6, against available stock.
+/// Where the positions of a bill of materials come from: the main line's
+/// EleLa table `projektpos`, or a variant's `elager_linienpos`
+/// ([`super::linebom`]); both read with the same column names (alias `pp`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Main,
+    /// A variant: its row in `elager_projektlinie`, its name, and whether it
+    /// is frozen (released, positions not to be changed).
+    Line { row: i64, name: String, frozen: bool },
+}
+
+impl Source {
+    /// Table with alias `pp`.
+    pub(crate) fn table(&self) -> &'static str {
+        match self {
+            Source::Main => "projektpos pp",
+            Source::Line { .. } => "elager_linienpos pp",
+        }
+    }
+
+    /// Condition of the current positions; one `?`, bound to [`Source::arg`].
+    pub(crate) fn current(&self) -> String {
+        match self {
+            Source::Main => format!("pp.Projekt_ID = ? AND {}", super::revisions::CURRENT_POS),
+            Source::Line { .. } => "pp.Linie_ID = ?".to_string(),
+        }
+    }
+
+    /// Value for the `?` of [`Source::current`] (project `id` or the line row).
+    pub(crate) fn arg(&self, id: i64) -> Value {
+        match self {
+            Source::Main => Value::Int(id),
+            Source::Line { row, .. } => Value::Int(*row),
+        }
+    }
+
+    /// Condition leaving out positions without need (EleLa status 3/5/6;
+    /// a variant's positions have no status).
+    fn with_need(&self) -> String {
+        match self {
+            Source::Main => format!(" AND (pp.Status IS NULL OR pp.Status NOT IN {})", codes::PPOS_OHNE_BEDARF),
+            Source::Line { .. } => String::new(),
+        }
+    }
+
+    /// The variant's name (None: main line).
+    pub fn variant(&self) -> Option<&str> {
+        match self {
+            Source::Main => None,
+            Source::Line { name, .. } => Some(name),
+        }
+    }
+}
+
+/// [`availability_in`] of the main line.
+#[cfg(test)]
 pub async fn availability(db: &Db, id: i64, quantity: f64) -> Result<Availability> {
+    availability_in(db, id, &Source::Main, quantity).await
+}
+
+/// EleLa "Prüfe Menge für Produktion" for the BOM `src` (main line or a
+/// variant): need = Σ Menge × quantity per variant, ignoring positions with
+/// status 3/5/6, against available stock.
+pub async fn availability_in(db: &Db, id: i64, src: &Source, quantity: f64) -> Result<Availability> {
     if quantity <= 0.0 {
         return Err(invalid("Anzahl muss größer 0 sein"));
     }
@@ -379,14 +440,15 @@ pub async fn availability(db: &Db, id: i64, quantity: f64) -> Result<Availabilit
                 "SELECT pp.ID, pp.Bauteil_ID, pp.BauteilVariante_ID, pp.Symbol, pp.Menge, pp.Verwandt, pp.Art, \
                  pp.Bezeichnung, pp.Wert, pp.Gehause, b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, \
                  v.BauteilVerwandt_ID AS verwandt_id \
-                 FROM projektpos pp \
+                 FROM {} \
                  LEFT JOIN bauteil b ON b.ID = pp.Bauteil_ID \
                  LEFT JOIN bauteilvariante v ON v.ID = pp.BauteilVariante_ID \
-                 WHERE pp.Projekt_ID = ? AND {} AND (pp.Status IS NULL OR pp.Status NOT IN {})",
-                super::revisions::CURRENT_POS,
-                codes::PPOS_OHNE_BEDARF
+                 WHERE {}{}",
+                src.table(),
+                src.current(),
+                src.with_need()
             ),
-            &[Value::Int(id)],
+            &[src.arg(id)],
         )
         .await?;
     let mut lines: BTreeMap<i64, NeedLine> = BTreeMap::new();
@@ -502,14 +564,17 @@ pub struct Summary {
 /// Summed bill of materials for `quantity` boards: one line per variant with
 /// designators, quantities, stock, shortfall and the cheapest offer for it;
 /// positions without a variant are grouped by value and footprint.
+#[cfg(test)]
 pub async fn summary(db: &Db, id: i64, quantity: f64) -> Result<Summary> {
-    let avail = availability(db, id, quantity).await?;
+    summary_in(db, id, &Source::Main, quantity).await
+}
+
+/// The summed BOM (see above) of `src` (main line or a variant).
+pub async fn summary_in(db: &Db, id: i64, src: &Source, quantity: f64) -> Result<Summary> {
+    let avail = availability_in(db, id, src, quantity).await?;
     // values per variant from the positions
     let pos = db
-        .query(
-            &format!("SELECT pp.BauteilVariante_ID, pp.Wert FROM projektpos pp WHERE pp.Projekt_ID = ? AND {}", super::revisions::CURRENT_POS),
-            &[Value::Int(id)],
-        )
+        .query(&format!("SELECT pp.BauteilVariante_ID, pp.Wert FROM {} WHERE {}", src.table(), src.current()), &[src.arg(id)])
         .await?;
     let mut werte: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     for p in &pos {
@@ -618,8 +683,14 @@ pub struct ProductionResult {
 /// Books all parts for `quantity` boards out of stock (one transaction).
 /// Takes from the variant's own available stock first, largest entry first;
 /// related variants are only used when `use_related` is set and allowed.
+#[cfg(test)]
 pub async fn produce(db: &Db, actor: &Actor, id: i64, quantity: f64, use_related: bool) -> Result<ProductionResult> {
-    let avail = availability(db, id, quantity).await?;
+    produce_in(db, actor, id, &Source::Main, quantity, use_related).await
+}
+
+/// Production booking (see above) with the BOM `src` (main line or a variant).
+pub async fn produce_in(db: &Db, actor: &Actor, id: i64, src: &Source, quantity: f64, use_related: bool) -> Result<ProductionResult> {
+    let avail = availability_in(db, id, src, quantity).await?;
     let blocking: Vec<&NeedLine> = avail
         .lines
         .iter()
@@ -638,17 +709,23 @@ pub async fn produce(db: &Db, actor: &Actor, id: i64, quantity: f64, use_related
             list.join("; ")
         )));
     }
-    super::stock::retrying(|| produce_once(db, actor, id, quantity, use_related, &avail.lines)).await
+    super::stock::retrying(|| produce_once(db, actor, id, src, quantity, use_related, &avail.lines)).await
 }
 
 async fn produce_once(
     db: &Db,
     actor: &Actor,
     id: i64,
+    src: &Source,
     quantity: f64,
     use_related: bool,
     lines: &[NeedLine],
 ) -> Result<ProductionResult> {
+    // a variant's positions are no `projektpos` rows: the movement names the variant instead
+    let reason = match src.variant() {
+        None => format!("Produktion {quantity} Stück"),
+        Some(v) => format!("Produktion {quantity} Stück (Variante {v})"),
+    };
     let mut tx = db.begin_stock(&actor.user).await?;
     // Phase 1: variants each line may draw from.
     let mut plan: Vec<(&NeedLine, Vec<i64>)> = Vec::new();
@@ -726,9 +803,9 @@ async fn produce_once(
                         &Booking {
                             bauteilkiste_id: Some(k),
                             delta: -take,
-                            reason: Some(format!("Produktion {quantity} Stück")),
+                            reason: Some(reason.clone()),
                             projekt_id: Some(id),
-                            projektpos_id: line.position_ids.first().copied(),
+                            projektpos_id: if *src == Source::Main { line.position_ids.first().copied() } else { None },
                             ..Default::default()
                         },
                     )
@@ -749,9 +826,10 @@ async fn produce_once(
     Ok(ProductionResult { bookings, quantity })
 }
 
-/// Creates order lines for all missing parts (packs rounded up to the VPE).
-pub async fn order_missing(db: &Db, actor: &Actor, id: i64, quantity: f64) -> Result<Vec<super::orders::OrderCreated>> {
-    let avail = availability(db, id, quantity).await?;
+/// Creates order lines for all parts the BOM `src` (main line or a
+/// variant) misses for `quantity` boards (packs rounded up to the VPE).
+pub async fn order_missing_in(db: &Db, actor: &Actor, id: i64, src: &Source, quantity: f64) -> Result<Vec<super::orders::OrderCreated>> {
+    let avail = availability_in(db, id, src, quantity).await?;
     let mut created = Vec::new();
     for l in avail.lines.iter().filter(|l| l.missing > 0.0) {
         let Some(vid) = l.variante_id else { continue };
@@ -960,6 +1038,13 @@ pub struct BomImport {
     /// Only report what would be imported.
     #[serde(default)]
     pub dry_run: bool,
+    /// Line whose BOM is imported: `main` (default, EleLa's `projektpos`) or
+    /// a variant's name (its own positions, [`super::linebom`]).
+    #[serde(default)]
+    pub line: Option<String>,
+    /// Commit the schematic was read from (set by the server for a variant).
+    #[serde(skip)]
+    pub commit: Option<String>,
 }
 
 /// One BOM line before matching: all designators of one part type.
@@ -1062,6 +1147,7 @@ fn csv_rows(imp: &BomImport) -> Result<Vec<BomRow>> {
 
 pub async fn import_bom(db: &Db, actor: &Actor, id: i64, imp: &BomImport) -> Result<BomResult> {
     ensure_live(db, id).await?;
+    let src = super::linebom::source(db, id, imp.line.as_deref()).await?;
     let rows = match &imp.rows {
         Some(r) => r.clone(),
         None => csv_rows(imp)?,
@@ -1088,6 +1174,10 @@ pub async fn import_bom(db: &Db, actor: &Actor, id: i64, imp: &BomImport) -> Res
     let matched = lines.iter().filter(|l| l.bauteil_id.is_some()).count();
     if imp.dry_run {
         return Ok(BomResult { warnings: vec![], lines, imported: 0, matched });
+    }
+    if let Source::Line { .. } = &src {
+        super::linebom::store(db, actor, id, &src, &lines, imp.replace, imp.commit.as_deref()).await?;
+        return Ok(BomResult { warnings: vec![], imported: lines.len(), matched, lines });
     }
     let mut tx = db.begin(&actor.user).await?;
     super::revisions::ensure_editable(&mut tx, id).await?;
