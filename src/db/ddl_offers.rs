@@ -49,6 +49,9 @@ pub const OFFER_TABLES: &[&str] = &["elager_angebot", "elager_angebotpos", "elag
 const ANGEBOT: &[Col] = &[
     // EleLa's kosten.ID (no foreign key)
     ("Kosten_ID", Ty::Int, "NOT NULL"),
+    // the title: kept with every change of a draft (beside kosten.Bezeichnung) and
+    // fixed when finalized; finalized offers show this one, drafts EleLa's
+    ("Bezeichnung", Ty::Str(100), ""),
     // Entwurf | offen | angenommen | abgelehnt
     ("Status", Ty::Str(12), "NOT NULL DEFAULT 'Entwurf'"),
     // AN2026-0001, version n > 1: AN2026-0001-n; NULL while a draft of version 1
@@ -205,7 +208,7 @@ pub fn statements(b: Backend) -> Vec<String> {
         create_table(b, "elager_angebot", ANGEBOT, ANGEBOT_CHECKS),
         index(b, true, "elager_angebot_kosten_ux", "elager_angebot", "Kosten_ID"),
         index(b, true, "elager_angebot_nr_ux", "elager_angebot", "Nummer"),
-        index(b, false, "elager_angebot_stamm_ix", "elager_angebot", "Stamm_Nummer"),
+        index(b, true, "elager_angebot_fassung_ux", "elager_angebot", "Stamm_Nummer, Fassung"),
         index(b, false, "elager_angebot_adr_ix", "elager_angebot", "Adr_ID"),
         create_table(b, "elager_angebotpos", ANGEBOTPOS, &[]),
         index(b, false, "elager_angebotpos_ix", "elager_angebotpos", "Angebot_ID"),

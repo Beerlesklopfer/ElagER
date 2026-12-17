@@ -21,7 +21,7 @@ Die Liste zeigt Nummer und Betreff, Datum und „gültig bis“, Kunde, Betrag (
 
 ## Vor dem ersten Angebot
 
-Es gelten dieselben Voraussetzungen wie für Rechnungen (siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md#vor-der-ersten-rechnung" >}})): Betriebsdaten, Schrift, Rechnungsordner und – für den Versand – der E-Mail-Versand. Kunden brauchen den Haken **Kunde**. Für den Versand die E-Mail-Adressen der Adresse mit Zweck **Angebote** eintragen; ohne sie nimmt ElageR die Adressen mit Zweck „Allgemein“, dann die E-Mail der Adresse.
+Es gelten dieselben Voraussetzungen wie für Rechnungen. Angebote sendet das Mailkonto mit Zweck **Angebote** (Einstellungen → Mail), ohne ein solches das mit Zweck **Rechnungsversand**, sonst das Standardkonto, sonst `[Mail]` der `elager.ini` (siehe [Mailkonten]({{< relref "firmendaten.md" >}})). Weiter gilt (siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md#vor-der-ersten-rechnung" >}})): Betriebsdaten, Schrift, Rechnungsordner und – für den Versand – der E-Mail-Versand. Kunden brauchen den Haken **Kunde**. Für den Versand die E-Mail-Adressen der Adresse mit Zweck **Angebote** eintragen; ohne sie nimmt ElageR die Adressen mit Zweck „Allgemein“, dann die E-Mail der Adresse.
 
 Unter **Einstellungen → Betrieb → Angebote** stehen die Vorgaben:
 
@@ -47,7 +47,7 @@ Das PDF hat das Layout der Rechnung (DIN 5008 Form B, gleiche Schrift), Titel �
 
 ## Schritt 3: Per E-Mail senden
 
-**Per E-Mail senden** zeigt Empfänger, BCC an die eigene Adresse, Betreff und Text aus der Vorlage und den Anhang (**Ansehen** öffnet ihn im Dialog). Erst nach dem Haken „geprüft“ sendet ElageR. Ist das Angebot noch ein Entwurf, schließt das Senden es zuerst ab. Jeder Versuch steht im Versandprotokoll unter dem Angebot, auch fehlgeschlagene. Erneutes Senden verlangt einen eigenen Haken.
+**Per E-Mail senden** zeigt Empfänger, BCC an mich (die Adresse des sendenden Mailkontos, sonst die E-Mail des Betriebs), Betreff und Text aus der Vorlage und den Anhang (**Ansehen** öffnet ihn im Dialog). Erst nach dem Haken „geprüft“ sendet ElageR. Ist das Angebot noch ein Entwurf, schließt das Senden es zuerst ab – erst nachdem Empfänger, BCC, Betreff und Text geprüft sind; ein Fehler darin lässt den Entwurf unverändert. Jeder Versuch steht im Versandprotokoll unter dem Angebot, auch fehlgeschlagene. Erneutes Senden verlangt einen eigenen Haken.
 
 ## Angenommen, abgelehnt, abgelaufen
 
@@ -55,15 +55,15 @@ Antwortet der Kunde, setzt **Angenommen** oder **Abgelehnt** den Status (mit Dat
 
 ## Neue Fassung
 
-Ein abgeschlossenes Angebot wird nie geändert. **Neue Fassung** legt einen Entwurf mit allen Angaben und Positionen an; abgeschlossen bekommt er die Nummer der ersten Fassung mit Zähler, z. B. `AN2026-0001-2`. Die alte Fassung bleibt unverändert sichtbar, mit dem Hinweis „Ersetzt durch …“; das PDF der neuen Fassung nennt die ersetzte.
+Ein abgeschlossenes Angebot wird nie geändert. **Neue Fassung** legt einen Entwurf mit allen Angaben und Positionen an; abgeschlossen bekommt er die Nummer der ersten Fassung mit Zähler, z. B. `AN2026-0001-2`. Die alte Fassung bleibt unverändert sichtbar, mit dem Hinweis „Ersetzt durch …“; das PDF der neuen Fassung nennt die ersetzte. Ist die neue Fassung abgeschlossen, fragt ElageR nach, bevor die alte versendet, angenommen oder zur Rechnung wird (REST: `trotz_ersetzt: true`).
 
 ## Rechnung aus dem Angebot
 
-**Rechnung erstellen** legt einen Rechnungsentwurf mit dem Kunden und allen Positionen an und öffnet ihn. Die Rechnung trägt den Bezug „Bezug: Angebot AN…“ (in der Ansicht als Verweis, im PDF unter dem Projekt). Ein offenes Angebot gilt danach als angenommen. Eine zweite Rechnung aus demselben Angebot verlangt einen eigenen Haken.
+**Rechnung erstellen** legt einen Rechnungsentwurf mit der Kundenanschrift des Angebots, seinem Projekt und allen Positionen an und öffnet ihn. Das geschieht in einem Schritt mit gesperrtem Angebot: Zwei gleichzeitige Klicks ergeben eine Rechnung. Die Rechnung trägt den Bezug „Bezug: Angebot AN…“ (in der Ansicht als Verweis, im PDF unter dem Projekt). Ein offenes Angebot gilt danach als angenommen. Eine zweite Rechnung aus demselben Angebot verlangt einen eigenen Haken.
 
 ## EleLa
 
-Angebote liegen in EleLas Tabellen `kosten` (Kopf) und `kostenpos` (Positionen), sodass EleLa sie sieht. ElageR schreibt dort Bezeichnung, Adresse, Projekt, Angebots- und Gültigkeitsdatum, Gesamtpreis netto und je Position Nummer, Bezeichnung, Beschreibung, Menge, Einzel- und Gesamtpreis. Status, Nummer, Fassung, Texte, Steuersätze und das Versandprotokoll stehen in den Erweiterungstabellen `elager_angebot*`. Positionen und Beträge liest ElageR aus seinen eigenen Tabellen; ändert jemand sie in EleLa, übernimmt ElageR das nicht. EleLas Spalten `Status`, `Auftrag`, `Rabatt` und `Art` lässt ElageR unberührt.
+Angebote liegen in EleLas Tabellen `kosten` (Kopf) und `kostenpos` (Positionen), sodass EleLa sie sieht. ElageR schreibt dort Bezeichnung, Adresse, Projekt, Angebots- und Gültigkeitsdatum, Gesamtpreis netto und je Position Nummer, Bezeichnung, Beschreibung, Menge, Einzel- und Gesamtpreis. Status, Nummer, Fassung, Texte, Steuersätze und das Versandprotokoll stehen in den Erweiterungstabellen `elager_angebot*`. Der Betreff eines Entwurfs ist `kosten.Bezeichnung` (in EleLa geändert, sieht ElageR das); beim Abschließen hält ElageR ihn fest, danach ändert EleLa ihn nicht mehr. Löscht EleLa den `kosten`-Satz oder markiert ihn als gelöscht, bleibt ein abgeschlossenes Angebot unverändert sichtbar; ein Entwurf bleibt sichtbar und löschbar, lässt sich aber nicht abschließen, bis EleLa ihn wiederherstellt. Positionen und Beträge liest ElageR aus seinen eigenen Tabellen; ändert jemand sie in EleLa, übernimmt ElageR das nicht. EleLas Spalten `Status`, `Auftrag`, `Rabatt` und `Art` lässt ElageR unberührt.
 
 ## KI (MCP)
 

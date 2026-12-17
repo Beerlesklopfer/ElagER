@@ -9,7 +9,7 @@
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import SearchSelect from './SearchSelect.svelte';
-  import { askDelete, leaveGuard } from '../lib/confirm.svelte.js';
+  import { ask, askDelete, leaveGuard } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
@@ -185,9 +185,20 @@
   }
 
   // ---- status, new version, invoice ----
+  // a finalized newer version replaces this one: accepting, invoicing and sending ask first
+  const replacedBy = $derived(off?.ersetzt_durch && off.ersetzt_durch.status !== 'Entwurf' ? off.ersetzt_durch : null);
+  async function confirmReplaced() {
+    if (!replacedBy) return true;
+    return ask({ title: t('offer.replaced_title'), text: t('offer.replaced_ask', { nr: off.nummer ?? '', newer: replacedBy.nummer ?? '' }), danger: true });
+  }
   async function setStatus(s) {
+    let trotz_ersetzt = false;
+    if (s === 'angenommen' && replacedBy) {
+      if (!(await confirmReplaced())) return;
+      trotz_ersetzt = true;
+    }
     try {
-      off = await api.post(`/sales/offers/${off.id}/status`, { status: s });
+      off = await api.post(`/sales/offers/${off.id}/status`, { status: s, trotz_ersetzt });
       form = toForm(off);
       toast(t('common.saved'));
       load();
@@ -203,13 +214,17 @@
   }
   let invOpen = $state(false);
   let invAgain = $state(false);
-  function toInvoice() { invAgain = false; invOpen = true; }
+  async function toInvoice() {
+    if (!(await confirmReplaced())) return;
+    invAgain = false;
+    invOpen = true;
+  }
   async function doInvoice(e) {
     e?.preventDefault();
     if (busy) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/offers/${off.id}/invoice`, { confirm: true, erneut: off.rechnungen.length > 0 && invAgain });
+      const r = await api.post(`/sales/offers/${off.id}/invoice`, { confirm: true, erneut: off.rechnungen.length > 0 && invAgain, trotz_ersetzt: !!replacedBy });
       invOpen = false;
       toast(t('offer.invoice_made'));
       go('sales', r.rechnung_id);
@@ -228,7 +243,7 @@
   }
 
   // ---- e-mail ----
-  const mailReady = $derived(!!app.info?.mail?.configured);
+  const mailReady = $derived(!!(app.info?.mail_angebote ?? app.info?.mail)?.configured);
   let mailOpen = $state(false);
   let mail = $state(null);
   let mailChecked = $state(false);
@@ -237,6 +252,7 @@
   let sending = $state(false);
   async function openMail() {
     if (!mailReady) { fail(new Error(t('sales.mail_not_set'))); return; }
+    if (!(await confirmReplaced())) return;
     if (draft) {
       if (dirty && !(await save())) return;
       if (off.pruefung.length) { fail(new Error(off.pruefung[0])); return; }
@@ -258,7 +274,7 @@
     try {
       const r = await api.post(`/sales/offers/${off.id}/send`, {
         an: mail.an, bcc: mailBcc, betreff: mail.betreff, text: mail.text,
-        confirm: true, erneut: !!mail.schon_versendet && mailAgain, abschliessen: !!mail.entwurf,
+        confirm: true, erneut: !!mail.schon_versendet && mailAgain, abschliessen: !!mail.entwurf, trotz_ersetzt: !!mail.ersetzt_warnung,
       });
       mailOpen = false;
       toast(t('offer.mail_sent', { nr: r.nummer, to: r.an }));
@@ -563,6 +579,7 @@
   {#if off && mail}
     <form id={`omail-${uid}`} class="form" onsubmit={sendMail}>
       {#if mail.entwurf}<div class="note warn">{t('offer.send_finalizes')}</div>{/if}
+      {#if mail.ersetzt_warnung}<div class="note warn">{mail.ersetzt_warnung}</div>{/if}
       {#if mail.schon_versendet && prevSent}
         <div class="note warn">{t('sales.already_sent', { date: dateTime(prevSent.zeit), to: prevSent.an })}</div>
       {/if}

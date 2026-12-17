@@ -950,6 +950,7 @@ async fn camera_page() -> Response {
 async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R<J> {
     let mail = mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND).await;
     let mail_po = mail_status(&st, domain::mail_accounts::BESTELLUNGEN).await;
+    let mail_an = mail_status(&st, domain::mail_accounts::ANGEBOTE).await;
     let s = st.db.schema().await;
     Ok(Json(json!({
         "app": "ElageR",
@@ -975,9 +976,10 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // invoices: folder ready, font found (path) or why not
         "invoices_enabled": st.files.invoice_root.is_some(),
         // e-mail (SMTP: the mail account of the purpose, else [Mail] of elager.ini): set up,
-        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders
+        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders, "mail_angebote" offers
         "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender, "konto": mail.konto},
         "mail_bestellungen": {"configured": mail_po.configured, "relay": mail_po.relay, "absender": mail_po.absender, "konto": mail_po.konto},
+        "mail_angebote": {"configured": mail_an.configured, "relay": mail_an.relay, "absender": mail_an.absender, "konto": mail_an.konto},
         "invoice_font": match crate::domain::invoicepdf::font_status() {
             Ok(d) => json!({"ok": true, "ordner": d}),
             Err(e) => json!({"ok": false, "fehler": e}),
@@ -1511,6 +1513,9 @@ struct OfferStatusB {
     status: String,
     #[serde(default)]
     confirm: bool,
+    /// accept a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
 }
 
 /// Status offen, angenommen, abgelehnt; `offen` on a draft finalizes it and needs `confirm: true`.
@@ -1520,7 +1525,7 @@ async fn offer_status(State(st): State<Shared>, User(a): User, Path(id): Path<i6
     if draft && !b.confirm {
         return Err(domain::invalid("Abschließen braucht die ausdrückliche Bestätigung (confirm: true)").into());
     }
-    Ok(Json(domain::offer::set_status(&st.db, store.as_ref(), &a, id, &b.status).await?))
+    Ok(Json(domain::offer::set_status(&st.db, store.as_ref(), &a, id, &b.status, b.trotz_ersetzt).await?))
 }
 
 /// A new version (draft) of a finalized offer.
@@ -1534,6 +1539,9 @@ struct OfferInvoiceB {
     confirm: bool,
     #[serde(default)]
     erneut: bool,
+    /// invoice a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
 }
 
 /// Offer → invoice draft (only with `confirm: true`).
@@ -1541,7 +1549,7 @@ async fn offer_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i
     if !b.confirm {
         return Err(domain::invalid("Rechnung aus Angebot braucht die ausdrückliche Bestätigung (confirm: true)").into());
     }
-    Ok(Json(json!({"rechnung_id": domain::offer::to_invoice(&st.db, &a, id, b.erneut).await?})))
+    Ok(Json(json!({"rechnung_id": domain::offer::to_invoice(&st.db, &a, id, b.erneut, b.trotz_ersetzt).await?})))
 }
 
 /// A draft as PDF with "ENTWURF" across every page (nothing stored).
@@ -1559,7 +1567,7 @@ async fn offer_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Resp
 }
 
 async fn offer_mail_prepare(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::offer::Prepared> {
-    Ok(Json(domain::offer::prepare(&st.db, mail_status(&st).await, id).await?))
+    Ok(Json(domain::offer::prepare(&st.db, mail_status(&st, domain::mail_accounts::ANGEBOTE).await, id).await?))
 }
 
 /// Sends an offer (only with `confirm: true`; a draft only with `abschliessen: true`).
@@ -1569,7 +1577,7 @@ async fn offer_send(State(st): State<Shared>, access: Access, User(a): User, Pat
         return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
     }
     let store = invoice_store(&st)?;
-    Ok(Json(domain::offer::send(&st.db, &store, mail_config(&st).await, &a, id, &b).await?))
+    Ok(Json(domain::offer::send(&st.db, &store, mail_config(&st, domain::mail_accounts::ANGEBOTE).await, &a, id, &b).await?))
 }
 
 /// SMTP connection test of `[Mail]` in the elager.ini (the fallback without

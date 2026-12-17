@@ -308,22 +308,39 @@ pub fn shown_status(status: &str, gueltig_bis: Option<NaiveDate>, today: NaiveDa
     }
 }
 
-fn header_sql(b: crate::db::Backend) -> String {
+/// The title shown: a draft's is EleLa's `kosten.Bezeichnung` (edited there
+/// too), a finalized offer's the snapshot `elager_angebot.Bezeichnung`; each
+/// falls back to the other (a `kosten` row deleted in EleLa).
+const TITLE: &str = "CASE WHEN a.Status = 'Entwurf' THEN COALESCE(k.Bezeichnung, a.Bezeichnung) ELSE COALESCE(a.Bezeichnung, k.Bezeichnung) END";
+
+/// `kosten.Geloescht` when EleLa's table has it (0 otherwise).
+fn deleted_col(s: &crate::db::Schema) -> &'static str {
+    if s.has_col("kosten", "Geloescht") {
+        "COALESCE(k.Geloescht, 0)"
+    } else {
+        "0"
+    }
+}
+
+/// Header columns; `kosten` is LEFT JOINed: an offer stays readable when EleLa
+/// deleted its row (`k_id` NULL, see [`checks`]).
+fn header_sql(b: crate::db::Backend, s: &crate::db::Schema) -> String {
     format!(
         "SELECT a.ID AS angebot_id, a.Kosten_ID, a.Status, a.Nummer, a.Stamm_Nummer, a.Fassung, a.Vorgaenger_ID, a.Datum, a.Gueltig_Bis, \
          a.Adr_ID, a.Projekt_ID, a.Kunde_Name, a.Kunde_Zusatz, a.Kunde_Strasse, a.Kunde_PLZ, a.Kunde_Ort, a.Kunde_Land, a.Kunde_UStIdNr, \
          a.Kunde_Nr, a.Einleitung, a.Schluss, a.Kleinunternehmer, a.Firma_ID, {}, {}, {}, a.Datei, a.Sha256, a.Erstellt_Von, \
-         a.Abgeschlossen_Von, a.Abgeschlossen_Am, a.Status_Am, k.Bezeichnung AS k_bezeichnung \
-         FROM {TABLE} a JOIN kosten k ON k.ID = a.Kosten_ID",
+         a.Abgeschlossen_Von, a.Abgeschlossen_Am, a.Status_Am, {TITLE} AS k_bezeichnung, k.ID AS k_id, {} AS k_geloescht \
+         FROM {TABLE} a LEFT JOIN kosten k ON k.ID = a.Kosten_ID",
         dcol(b, "a.Summe_Netto"),
         dcol(b, "a.Summe_USt"),
         dcol(b, "a.Summe_Brutto"),
+        deleted_col(s),
     )
 }
 
 /// Header of offer `id` (`kosten.ID`); `lock`: FOR UPDATE.
 async fn header(tx: &mut Tx, id: i64, lock: bool) -> Result<Row> {
-    let sql = format!("{} WHERE a.Kosten_ID = ?{}", header_sql(tx.backend), if lock { invoice::lock_suffix(tx.backend) } else { "" });
+    let sql = format!("{} WHERE a.Kosten_ID = ?{}", header_sql(tx.backend, &tx.schema), if lock { invoice::lock_suffix(tx.backend) } else { "" });
     tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Angebot {id} nicht gefunden")))
 }
 
@@ -498,6 +515,12 @@ async fn checks(tx: &mut Tx, h: &Row, pos: &[OfferLine]) -> Result<Vec<String>> 
     if text(h, "k_bezeichnung").is_empty() {
         p.push("Bezeichnung des Angebots fehlt".to_string());
     }
+    // EleLa's row: a draft is only finalized while EleLa still has it
+    if h.int("k_id").is_none() {
+        p.push("Der Datensatz in EleLa (kosten) fehlt – in EleLa gelöscht? Entwurf löschen und neu anlegen".to_string());
+    } else if h.int("k_geloescht").unwrap_or(0) != 0 {
+        p.push("In EleLa als gelöscht markiert – erst dort wiederherstellen oder den Entwurf löschen".to_string());
+    }
     if text(h, "kunde_name").is_empty() {
         p.push("Kunde fehlt: eine Adresse wählen oder Name und Anschrift eintragen".to_string());
     }
@@ -560,8 +583,8 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
     let b = db.backend;
     let today = super::today();
     let mut sql = format!(
-        "SELECT a.Kosten_ID, a.Nummer, a.Fassung, a.Stamm_Nummer, a.Status, a.Datum, a.Gueltig_Bis, a.Kunde_Name, a.Adr_ID, k.Bezeichnung AS k_bezeichnung, {}, \
-         (SELECT {} FROM {POS} p WHERE p.Angebot_ID = a.ID) AS entwurf_netto FROM {TABLE} a JOIN kosten k ON k.ID = a.Kosten_ID WHERE 1 = 1",
+        "SELECT a.Kosten_ID, a.Nummer, a.Fassung, a.Stamm_Nummer, a.Status, a.Datum, a.Gueltig_Bis, a.Kunde_Name, a.Adr_ID, {TITLE} AS k_bezeichnung, {}, \
+         (SELECT {} FROM {POS} p WHERE p.Angebot_ID = a.ID) AS entwurf_netto FROM {TABLE} a LEFT JOIN kosten k ON k.ID = a.Kosten_ID WHERE 1 = 1",
         dcol(b, "a.Summe_Brutto"),
         decimal::text(b, "SUM(p.Netto)")
     );
@@ -587,7 +610,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
         params.push(Value::Int(a));
     }
     if let Some(q) = f.q.as_deref().filter(|q| !q.trim().is_empty()) {
-        sql.push_str(" AND (LOWER(a.Nummer) LIKE ? OR LOWER(a.Kunde_Name) LIKE ? OR LOWER(k.Bezeichnung) LIKE ?)");
+        sql.push_str(&format!(" AND (LOWER(a.Nummer) LIKE ? OR LOWER(a.Kunde_Name) LIKE ? OR LOWER({TITLE}) LIKE ?)"));
         for _ in 0..3 {
             params.push(super::like(q));
         }
@@ -749,7 +772,7 @@ pub async fn create(db: &Db, actor: &Actor, n: &NewOffer) -> Result<i64> {
         }
     }
     let mut k = crud::Data::new();
-    k.insert("bezeichnung".into(), Value::Text(title));
+    k.insert("bezeichnung".into(), Value::Text(title.clone()));
     k.insert("adr_id".into(), opt_int(adr_id));
     k.insert("projekt_id".into(), opt_int(n.projekt_id));
     k.insert("dgueltig".into(), opt_date(n.gueltig_bis));
@@ -757,11 +780,12 @@ pub async fn create(db: &Db, actor: &Actor, n: &NewOffer) -> Result<i64> {
     let aid = invoice::insert(
         &mut tx,
         &format!(
-            "INSERT INTO {TABLE} (Kosten_ID, Status, Fassung, Adr_ID, Projekt_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, Kunde_PLZ, Kunde_Ort, Kunde_Land, \
-             Kunde_UStIdNr, Kunde_Nr, Gueltig_Bis, Einleitung, Schluss, Kleinunternehmer, Erstellt_Von) VALUES (?, 'Entwurf', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO {TABLE} (Kosten_ID, Bezeichnung, Status, Fassung, Adr_ID, Projekt_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, Kunde_PLZ, Kunde_Ort, Kunde_Land, \
+             Kunde_UStIdNr, Kunde_Nr, Gueltig_Bis, Einleitung, Schluss, Kleinunternehmer, Erstellt_Von) VALUES (?, ?, 'Entwurf', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ),
         vec![
             Value::Int(kosten_id),
+            Value::Text(title),
             opt_int(adr_id),
             opt_int(n.projekt_id),
             opt_text(&kunde.name),
@@ -951,7 +975,10 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
         }
     }
     if let Some(t) = &p.bezeichnung {
-        k.insert("bezeichnung".into(), Value::Text(check_title(t)?));
+        let t = check_title(t)?;
+        sets.push("Bezeichnung = ?".into());
+        vals.push(Value::Text(t.clone()));
+        k.insert("bezeichnung".into(), Value::Text(t));
     }
     if !sets.is_empty() {
         vals.push(Value::Int(aid));
@@ -1154,7 +1181,7 @@ async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<
         (f, Some(s)) => (format!("{s}-{f}"), s),
         (f, None) => return Err(anyhow!("Fassung {f} ohne Stammnummer")),
     };
-    invoice::check_number(&nummer)?;
+    invoice::check_doc_number("Angebotsnummer", &nummer)?;
     let gueltig = invoice::date(&h, "gueltig_bis").unwrap_or_else(|| today + chrono::Days::new(set.valid_days() as u64));
     let kunde_nr = customer_no(&mut tx, &h).await?;
     let projekt = match h.int("projekt_id").filter(|p| *p > 0) {
@@ -1187,12 +1214,13 @@ async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<
     }
     tx.execute_owned(
         &format!(
-            "UPDATE {TABLE} SET Status = 'offen', Nummer = ?, Stamm_Nummer = ?, Datum = ?, Gueltig_Bis = ?, Kunde_Nr = ?, Einleitung = ?, Schluss = ?, \
+            "UPDATE {TABLE} SET Status = 'offen', Bezeichnung = ?, Nummer = ?, Stamm_Nummer = ?, Datum = ?, Gueltig_Bis = ?, Kunde_Nr = ?, Einleitung = ?, Schluss = ?, \
              Kleinunternehmer = ?, Firma_ID = ?, Summe_Netto = {money}, Summe_USt = {money}, Summe_Brutto = {money}, Datei = ?, Sha256 = ?, \
              Abgeschlossen_Von = ?, Abgeschlossen_Am = ? WHERE ID = ?",
             money = decimal::param(Scale::Money)
         ),
         vec![
+            Value::Text(cut(&text(&h, "k_bezeichnung"), 100)),
             Value::Text(nummer.clone()),
             Value::Text(stamm),
             Value::Date(today),
@@ -1227,9 +1255,15 @@ async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<
 
 /// Sets the status: `offen` finalizes a draft (see [`finalize`]) or takes back
 /// an acceptance/rejection; `angenommen`, `abgelehnt` only after finalizing.
-pub async fn set_status(db: &Db, store: Option<&Store>, actor: &Actor, id: i64, status: &str) -> Result<Offer> {
+///
+/// Accepting a version that a finalized newer one replaces needs
+/// `trotz_ersetzt` (see [`superseded`]).
+pub async fn set_status(db: &Db, store: Option<&Store>, actor: &Actor, id: i64, status: &str, trotz_ersetzt: bool) -> Result<Offer> {
     ensure(db).await?;
     let want = status.trim().to_lowercase();
+    if want == ACCEPTED {
+        check_superseded(&get(db, id).await?, trotz_ersetzt)?;
+    }
     let current = {
         let mut tx = db.begin_read().await?;
         text(&header(&mut tx, id, false).await?, "status")
@@ -1269,6 +1303,13 @@ pub async fn new_version(db: &Db, actor: &Actor, id: i64) -> Result<i64> {
         return Err(invalid("Ein Entwurf ist selbst änderbar: keine neue Fassung nötig"));
     }
     let stamm = h.text("stamm_nummer").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| anyhow!("Angebot {id} ohne Stammnummer"))?;
+    // all versions of the base number locked before the next version number is
+    // taken (two clicks at once; the unique index (Stamm_Nummer, Fassung) backs it)
+    tx.query(
+        &format!("SELECT ID FROM {TABLE} WHERE Stamm_Nummer = ? ORDER BY ID{}", invoice::lock_suffix(tx.backend)),
+        &[Value::Text(stamm.clone())],
+    )
+    .await?;
     if let Some(d) = tx
         .query_one(&format!("SELECT Kosten_ID FROM {TABLE} WHERE Stamm_Nummer = ? AND Status = 'Entwurf'"), &[Value::Text(stamm.clone())])
         .await?
@@ -1282,19 +1323,20 @@ pub async fn new_version(db: &Db, actor: &Actor, id: i64) -> Result<i64> {
     let pos = lines(&mut tx, h.int("angebot_id").unwrap_or_default()).await?;
     let projekt_id = h.int("projekt_id");
     let mut k = crud::Data::new();
-    k.insert("bezeichnung".into(), Value::Text(text(&h, "k_bezeichnung")));
+    k.insert("bezeichnung".into(), Value::Text(cut(&text(&h, "k_bezeichnung"), 100)));
     k.insert("adr_id".into(), opt_int(h.int("adr_id")));
     k.insert("projekt_id".into(), opt_int(projekt_id));
     let kosten_id = crud::insert(&mut tx, "kosten", &k).await?;
     let aid = invoice::insert(
         &mut tx,
         &format!(
-            "INSERT INTO {TABLE} (Kosten_ID, Status, Stamm_Nummer, Fassung, Vorgaenger_ID, Adr_ID, Projekt_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, \
+            "INSERT INTO {TABLE} (Kosten_ID, Bezeichnung, Status, Stamm_Nummer, Fassung, Vorgaenger_ID, Adr_ID, Projekt_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, \
              Kunde_PLZ, Kunde_Ort, Kunde_Land, Kunde_UStIdNr, Kunde_Nr, Einleitung, Schluss, Kleinunternehmer, Erstellt_Von) \
-             VALUES (?, 'Entwurf', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, 'Entwurf', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ),
         vec![
             Value::Int(kosten_id),
+            Value::Text(cut(&text(&h, "k_bezeichnung"), 100)),
             Value::Text(stamm),
             Value::Int(next),
             Value::Int(id),
@@ -1331,23 +1373,37 @@ pub async fn new_version(db: &Db, actor: &Actor, id: i64) -> Result<i64> {
     Ok(kosten_id)
 }
 
-/// Offer → invoice: an invoice draft with the offer's customer and all lines,
-/// referencing the offer (`Kosten_ID`); an open offer becomes `angenommen`.
-/// A second invoice of the same offer only with `erneut` (not cancelled ones
-/// count). Returns the invoice id.
-pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool) -> Result<i64> {
-    let o = get(db, id).await?;
+/// Offer → invoice: an invoice draft with the offer's customer snapshot, project
+/// and all lines, referencing the offer (`Kosten_ID`); an open offer becomes
+/// `angenommen`. One transaction with the offer header locked, so two clicks
+/// at once make one invoice. A second invoice of the same offer only with
+/// `erneut` (cancelled ones do not count); a version replaced by a finalized
+/// newer one only with `trotz_ersetzt`. Returns the invoice id.
+pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool, trotz_ersetzt: bool) -> Result<i64> {
+    ensure(db).await?;
+    let mut tx = db.begin(&actor.user).await?;
+    // FOR UPDATE (SQLite: BEGIN IMMEDIATE holds the write lock)
+    let h = header(&mut tx, id, true).await?;
+    let o = load(&mut tx, id).await?;
     let nummer = o.nummer.clone().unwrap_or_default();
     match o.status.as_str() {
         DRAFT => return Err(invalid("Ein Entwurf wird erst abgeschlossen, dann zur Rechnung")),
         REJECTED => return Err(invalid(format!("Angebot {nummer} ist abgelehnt: erst den Status ändern"))),
         _ => {}
     }
-    if let Some(r) = o.rechnungen.iter().find(|r| r.status != invoice::CANCELLED) {
+    check_superseded(&o, trotz_ersetzt)?;
+    // checked under the lock: a parallel call waits and then sees the first invoice
+    if let Some(r) = tx
+        .query_one(
+            "SELECT ID, Nummer FROM elager_rechnung WHERE Kosten_ID = ? AND Status <> 'storniert' ORDER BY ID",
+            &[Value::Int(id)],
+        )
+        .await?
+    {
         if !erneut {
             return Err(conflict(format!(
                 "Zu Angebot {nummer} gibt es schon die Rechnung {} – eine weitere nur nach Rückfrage (erneut: true)",
-                r.nummer.clone().unwrap_or_else(|| format!("im Entwurf #{}", r.id))
+                r.text("nummer").unwrap_or_else(|| format!("im Entwurf #{}", r.int("id").unwrap_or_default()))
             )));
         }
     }
@@ -1360,36 +1416,21 @@ pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool) -> Result
         positionen: Some(o.positionen.iter().map(OfferLine::to_input).collect()),
         kosten_id: Some(id),
     };
-    let rid = invoice::create_draft(db, actor, &n).await?;
-    // the offer's customer snapshot and project
-    let k = &o.kunde;
-    let patch = invoice::DraftPatch {
-        kunde_name: Some(k.name.clone()),
-        kunde_zusatz: Some(k.zusatz.clone()),
-        kunde_strasse: Some(k.strasse.clone()),
-        kunde_plz: Some(k.plz.clone()),
-        kunde_ort: Some(k.ort.clone()),
-        kunde_land: Some(k.land.clone()),
-        kunde_ustidnr: Some(k.ustidnr.clone()),
-        projekt_id: match (o.projekt_id, invoice::Ext::of(db).await.projekt) {
-            (Some(p), true) => Some(Some(p)),
-            _ => None,
-        },
-        ..Default::default()
-    };
-    invoice::update_draft(db, actor, rid, &patch).await?;
-    if o.status == OPEN {
-        let mut tx = db.begin(&actor.user).await?;
-        let h = header(&mut tx, id, true).await?;
-        if text(&h, "status") == OPEN {
-            tx.execute(
-                &format!("UPDATE {TABLE} SET Status = 'angenommen', Status_Am = ? WHERE ID = ?"),
-                &[Value::Date(super::today()), Value::Int(h.int("angebot_id").unwrap_or_default())],
-            )
-            .await?;
-        }
-        tx.commit().await?;
+    let ext = invoice::Ext::of_tx(&tx);
+    let mut kunde = o.kunde.clone();
+    kunde.id = o.kunde_nr.clone().unwrap_or_default();
+    let rid = invoice::create_draft_tx(&mut tx, &ext, &n, Some(&kunde)).await?;
+    if let (Some(p), true) = (o.projekt_id, ext.projekt) {
+        tx.execute("UPDATE elager_rechnung SET Projekt_ID = ? WHERE ID = ?", &[Value::Int(p), Value::Int(rid)]).await?;
     }
+    if o.status == OPEN {
+        tx.execute(
+            &format!("UPDATE {TABLE} SET Status = 'angenommen', Status_Am = ? WHERE ID = ?"),
+            &[Value::Date(super::today()), Value::Int(h.int("angebot_id").unwrap_or_default())],
+        )
+        .await?;
+    }
+    tx.commit().await?;
     tracing::info!("Angebot {nummer} → Rechnungsentwurf #{rid} ({})", actor.user);
     Ok(rid)
 }
@@ -1445,6 +1486,26 @@ pub fn values(o: &Offer, firma: &str, anrede: &str) -> Vec<(&'static str, String
         v.push(("gueltig_bis", de_date(o.gueltig_bis)));
     }
     v
+}
+
+/// The warning when a finalized newer version replaces `o` (None: it is the
+/// current version, or the newer one is still a draft). Sending, invoicing or
+/// accepting such an offer needs an explicit confirmation.
+pub fn superseded(o: &Offer) -> Option<String> {
+    let n = o.ersetzt_durch.as_ref().filter(|d| d.status != DRAFT)?;
+    Some(format!(
+        "Angebot {} ist durch die neuere Fassung {} ersetzt – gilt das wirklich für die alte Fassung? Nur nach ausdrücklicher Rückfrage fortfahren",
+        o.nummer.clone().unwrap_or_default(),
+        n.nummer.clone().unwrap_or_default()
+    ))
+}
+
+/// Refuses an action on a superseded offer without the explicit confirmation.
+fn check_superseded(o: &Offer, confirmed: bool) -> Result<()> {
+    match superseded(o) {
+        Some(w) if !confirmed => Err(conflict(format!("{w} (trotz_ersetzt: true)"))),
+        _ => Ok(()),
+    }
 }
 
 /// Why `o` cannot be sent (None: it can; a draft is finalized first).
@@ -1552,6 +1613,8 @@ pub struct Prepared {
     pub mail: mail::Status,
     pub versand: Vec<LogEntry>,
     pub schon_versendet: bool,
+    /// a finalized newer version exists: sending needs `trotz_ersetzt`
+    pub ersetzt_warnung: Option<String>,
 }
 
 /// Company name, e-mail and the offer defaults valid today.
@@ -1569,7 +1632,9 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
     if let Some(why) = refusal(&o) {
         return Err(invalid(why));
     }
-    let (firma, bcc, set) = company_now(db).await?;
+    let (firma, own_mail, set) = company_now(db).await?;
+    // BCC: the sending mail account's own address, else the company e-mail
+    let bcc = status.bcc.clone().or(own_mail);
     let r = super::address_emails::resolve_rows(db, o.adr_id, super::address_emails::FOR_OFFER).await?;
     let vals = values(&o, &firma, &salutation_of(r.rows.first()));
     let s = own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into());
@@ -1589,6 +1654,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         },
         mail: status,
         schon_versendet: is_unlogged(db, id) || o.versand.iter().any(|e| e.ok),
+        ersetzt_warnung: superseded(&o),
         versand: o.versand,
     })
 }
@@ -1615,6 +1681,9 @@ pub struct SendRequest {
     /// a draft: finalize it first (number, PDF); without it a draft is refused
     #[serde(default)]
     pub abschliessen: bool,
+    /// send although a finalized newer version replaces this one
+    #[serde(default)]
+    pub trotz_ersetzt: bool,
 }
 
 /// Result of a successful send.
@@ -1663,7 +1732,8 @@ impl Drop for SendingGuard {
 }
 
 /// Sends offer `id` by e-mail with its stored PDF (a draft is finalized first
-/// when `abschliessen` is set). Every attempt from the PDF on is logged.
+/// when `abschliessen` is set, after recipients, BCC, subject and text were
+/// checked). Every attempt from the PDF on is logged.
 pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
     if !req.confirm {
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
@@ -1673,23 +1743,22 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     if let Some(why) = refusal(&o) {
         return Err(invalid(why));
     }
+    check_superseded(&o, req.trotz_ersetzt)?;
     let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
-    if o.status == DRAFT {
-        if !req.abschliessen {
-            return Err(invalid("Ein Entwurf wird vor dem Versand abgeschlossen (Nummer, PDF): abschliessen: true"));
-        }
-        finalize(db, store, actor, id).await?;
-        o = get(db, id).await?;
+    let draft = o.status == DRAFT;
+    if draft && !req.abschliessen {
+        return Err(invalid("Ein Entwurf wird vor dem Versand abgeschlossen (Nummer, PDF): abschliessen: true"));
     }
-    let nummer = o.nummer.clone().unwrap_or_default();
-    if (is_unlogged(db, id) || o.versand.iter().any(|e| e.ok)) && !req.erneut {
+    if !draft && (is_unlogged(db, id) || o.versand.iter().any(|e| e.ok)) && !req.erneut {
         let prev = o.versand.iter().find(|e| e.ok);
         return Err(conflict(format!(
-            "Angebot {nummer} wurde schon {}versendet: erneut senden nur nach Rückfrage (erneut: true)",
+            "Angebot {} wurde schon {}versendet: erneut senden nur nach Rückfrage (erneut: true)",
+            o.nummer.clone().unwrap_or_default(),
             prev.map(|p| format!("am {} an {} ", p.zeit.clone().unwrap_or_default(), p.an)).unwrap_or_default()
         )));
     }
+    // everything that can be checked is checked before a draft is finalized for good
     let resolved = super::address_emails::resolve_rows(db, o.adr_id, super::address_emails::FOR_OFFER).await?;
     let given = req.an.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let an_text = match given {
@@ -1708,29 +1777,46 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     let (firma, own_mail, set) = company_now(db).await?;
     let bcc = match req.bcc.unwrap_or(true) {
         false => Vec::new(),
-        true => {
-            let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-            mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-        }
+        // the sending mail account's own address, else the company e-mail
+        true => match &cfg.bcc {
+            Some(m) => vec![m.clone()],
+            None => {
+                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
+                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
+            }
+        },
     };
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
-    let vals = values(&o, &firma, &anrede);
-    let betreff = match req.betreff.as_deref().map(str::trim) {
-        None => render_subject(&own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into()), &vals),
+    let subject_tpl = match req.betreff.as_deref().map(str::trim) {
+        None => own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into()),
         Some("") => return Err(invalid("Betreff ist leer")),
-        Some(b) => render_subject(b, &vals),
+        Some(b) => b.to_string(),
     };
-    let text_out = match req.text.as_deref() {
-        None => render(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), &vals),
+    let text_tpl = match req.text.as_deref() {
+        None => own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
-        Some(t) => render(t, &vals),
+        Some(t) => t.to_string(),
     };
-    if text_out.chars().count() > MAX_MAIL_TEXT {
-        return Err(invalid(format!("Text: höchstens {MAX_MAIL_TEXT} Zeichen")));
+    let rendered = |o: &Offer| -> Result<(String, String)> {
+        let vals = values(o, &firma, &anrede);
+        let (b, t) = (render_subject(&subject_tpl, &vals), render(&text_tpl, &vals));
+        if t.chars().count() > MAX_MAIL_TEXT {
+            return Err(invalid(format!("Text: höchstens {MAX_MAIL_TEXT} Zeichen")));
+        }
+        // a number, a date and a validity date are at most 40 + 10 + 10 characters
+        let margin = if o.status == DRAFT { 60 } else { 0 };
+        if b.chars().count() + margin > 255 {
+            return Err(invalid("Betreff: höchstens 255 Zeichen (mit Nummer und Datum)"));
+        }
+        Ok((b, t))
+    };
+    rendered(&o)?;
+    if draft {
+        finalize(db, store, actor, id).await?;
+        o = get(db, id).await?;
     }
-    if betreff.chars().count() > 255 {
-        return Err(invalid("Betreff: höchstens 255 Zeichen"));
-    }
+    let (betreff, text_out) = rendered(&o)?;
+    let nummer = o.nummer.clone().unwrap_or_default();
     let absender = cfg.sender.to_string();
     let (name, bytes) = match pdf(db, store, id).await {
         Ok(p) => p,
@@ -1750,8 +1836,8 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         body: text_out,
         attachments: vec![mail::Attachment { name: name.clone(), content_type: "application/pdf".into(), bytes }],
     };
-    match mail::send(&cfg, &out).await {
-        Ok(mid) => {
+    match mail::send_message(&cfg, &out).await {
+        Ok((mid, copy)) => {
             tracing::info!("Angebot {nummer} per E-Mail an {an_text} versendet von {} ({mid})", actor.user);
             let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
             let (log_id, warnung) = match write_log(db, actor, id, &a).await {
@@ -1766,6 +1852,10 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                     (0, Some(format!("Die E-Mail wurde versendet (Message-ID {mid}), das Versandprotokoll ließ sich aber nicht schreiben: {e}")))
                 }
             };
+            // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            if let Some(c) = copy {
+                c.spawn();
+            }
             Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }
         Err(e) => {

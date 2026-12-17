@@ -918,8 +918,9 @@ pub struct NewDraft {
     pub leistung_von: Option<NaiveDate>,
     pub leistung_bis: Option<NaiveDate>,
     pub positionen: Option<Vec<LineInput>>,
-    /// the offer it comes from (`kosten.ID`, `domain::offer::to_invoice`)
-    #[serde(default)]
+    /// the offer it comes from (`kosten.ID`): set only by `domain::offer::to_invoice`,
+    /// never taken from a request (it would print "Bezug: Angebot …" on the invoice)
+    #[serde(skip)]
     pub kosten_id: Option<i64>,
 }
 
@@ -984,17 +985,27 @@ const NEEDS_V24: &str = "Projekt und Einleitungstext lassen sich erst mit dem Da
 pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
     let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
-    let c = require_company(&mut tx, &ext).await?;
+    let id = create_draft_tx(&mut tx, &ext, n, None).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// [`create_draft`] inside the caller's transaction. `snapshot`: the customer
+/// as given (an offer's snapshot, `Party::id` = customer number) instead of the
+/// address's current data.
+pub(crate) async fn create_draft_tx(tx: &mut Tx, ext: &Ext, n: &NewDraft, snapshot: Option<&Party>) -> Result<i64> {
+    let c = require_company(tx, ext).await?;
     let mut adr_id = n.adr_id;
     let mut lines_in: Vec<LineInput> = n.positionen.clone().unwrap_or_default();
     if let Some(p) = n.projekt_id {
-        let (padr, plines) = project_lines(&mut tx, p, n.projekt_positionen, &c).await?;
+        let (padr, plines) = project_lines(tx, p, n.projekt_positionen, &c).await?;
         adr_id = adr_id.or(padr);
         lines_in.extend(plines);
     }
-    let kunde = match adr_id {
-        Some(a) => customer(&mut tx, a, &c.party.land).await?,
-        None => Party::default(),
+    let kunde = match (snapshot, adr_id) {
+        (Some(k), _) => k.clone(),
+        (None, Some(a)) => customer(tx, a, &c.party.land).await?,
+        (None, None) => Party::default(),
     };
     check_customer(&kunde)?;
     if let (Some(v), Some(b)) = (n.leistung_von, n.leistung_bis) {
@@ -1003,7 +1014,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
         }
     }
     let id = insert(
-        &mut tx,
+        tx,
         "INSERT INTO elager_rechnung (Art, Status, Waehrung, Adr_ID, Kunde_Name, Kunde_Zusatz, Kunde_Strasse, Kunde_PLZ, Kunde_Ort, \
          Kunde_Land, Kunde_UStIdNr, Kleinunternehmer, Leistung_Von, Leistung_Bis, Kosten_ID) VALUES ('Rechnung', 'Entwurf', 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         vec![
@@ -1031,8 +1042,7 @@ pub async fn create_draft(db: &Db, actor: &Actor, n: &NewDraft) -> Result<i64> {
         tx.execute("UPDATE elager_rechnung SET Kunde_Nr = ? WHERE ID = ?", &[Value::Text(kunde.id.clone()), Value::Int(id)]).await?;
     }
     let on = n.leistung_von.unwrap_or_else(super::today);
-    write_lines(&mut tx, id, &lines_in, &c, on).await?;
-    tx.commit().await?;
+    write_lines(tx, id, &lines_in, &c, on).await?;
     Ok(id)
 }
 
@@ -1447,8 +1457,13 @@ pub(crate) fn write_pdf(path: &Path, nummer: &str, bytes: &[u8]) -> Result<()> {
 
 /// Number safe as file name (prefixes are user data).
 pub(crate) fn check_number(n: &str) -> Result<()> {
+    check_doc_number("Rechnungsnummer", n)
+}
+
+/// A document number (`what`: Rechnungsnummer, Angebotsnummer …) usable as file name.
+pub(crate) fn check_doc_number(what: &str, n: &str) -> Result<()> {
     if n.is_empty() || n.starts_with('.') || !n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-        return Err(invalid(format!("Rechnungsnummer „{n}“ taugt nicht als Dateiname: Präfix des Nummernkreises prüfen")));
+        return Err(invalid(format!("{what} „{n}“ taugt nicht als Dateiname: Präfix des Nummernkreises prüfen")));
     }
     Ok(())
 }

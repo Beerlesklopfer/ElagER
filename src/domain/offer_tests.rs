@@ -191,11 +191,11 @@ async fn draft_finalize_lock_and_eleela_rows() {
     assert!(db.execute_raw(&format!("UPDATE elager_angebot SET Status = 'Entwurf' WHERE Kosten_ID = {id}")).await.is_err(), "no way back");
     assert!(delete_draft(&db, &actor(), id).await.is_err());
     assert!(finalize(&db, &store, &actor(), id).await.is_err(), "only once");
-    let o = set_status(&db, Some(&store), &actor(), id, ACCEPTED).await.unwrap();
+    let o = set_status(&db, Some(&store), &actor(), id, ACCEPTED, false).await.unwrap();
     assert_eq!(o.status, ACCEPTED);
-    let o = set_status(&db, Some(&store), &actor(), id, REJECTED).await.unwrap();
+    let o = set_status(&db, Some(&store), &actor(), id, REJECTED, false).await.unwrap();
     assert_eq!(o.status_anzeige, REJECTED);
-    assert!(set_status(&db, Some(&store), &actor(), id, DRAFT).await.is_err());
+    assert!(set_status(&db, Some(&store), &actor(), id, DRAFT, false).await.is_err());
     // a deleted draft leaves nothing behind (EleLa's rows included)
     let other = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("A", "1", "1")]), ..Default::default() }).await.unwrap();
     delete_draft(&db, &actor(), other).await.unwrap();
@@ -228,23 +228,39 @@ async fn versions_and_invoice() {
     let new = get(&db, v2).await.unwrap();
     assert_eq!((new.fassung, new.vorgaenger_id), (2, Some(id)));
     assert!(list(&db, &Default::default()).await.unwrap().iter().any(|r| r.id == id && r.ersetzt));
+    // the finalized title is a snapshot: a change in EleLa only shows on drafts
+    db.execute_raw(&format!("UPDATE kosten SET Bezeichnung = 'In EleLa geändert' WHERE ID = {id}")).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().bezeichnung, "Reparatur");
+    // the old version: accepting, invoicing and sending need the explicit confirmation
+    let err = set_status(&db, None, &actor(), id, ACCEPTED, false).await.unwrap_err();
+    assert!(err.to_string().contains("ersetzt"), "{err}");
+    assert!(to_invoice(&db, &actor(), id, false, false).await.unwrap_err().to_string().contains("trotz_ersetzt"));
+    assert!(superseded(&get(&db, id).await.unwrap()).is_some());
+    assert!(superseded(&get(&db, v2).await.unwrap()).is_none());
+    assert_eq!(set_status(&db, None, &actor(), id, ACCEPTED, true).await.unwrap().status, ACCEPTED);
+    set_status(&db, None, &actor(), id, OPEN, false).await.unwrap();
     // the number range of invoices is untouched by offers
     let next_offer = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("B", "1", "1")]), ..Default::default() }).await.unwrap();
     assert_eq!(finalize(&db, &store, &actor(), next_offer).await.unwrap().nummer, format!("AN{}-0002", year()));
     // offer → invoice draft with all lines and the reference
-    let rid = to_invoice(&db, &actor(), v2, false).await.unwrap();
+    // two clicks at once make one invoice (one transaction with the offer locked)
+    let who = actor();
+    let (a, b) = tokio::join!(to_invoice(&db, &who, v2, false, false), to_invoice(&db, &who, v2, false, false));
+    assert!(a.is_ok() != b.is_ok(), "exactly one invoice: {a:?} {b:?}");
+    let rid = a.or(b).unwrap();
     let inv = invoice::get(&db, rid).await.unwrap();
     assert_eq!(inv.status, invoice::DRAFT);
     assert_eq!(inv.angebot_id, Some(v2));
     assert_eq!(inv.angebot_nummer.as_deref(), Some(f2.nummer.as_str()));
     assert_eq!(inv.summen.brutto, d("107.10"));
     assert_eq!(get(&db, v2).await.unwrap().status, ACCEPTED);
-    assert!(to_invoice(&db, &actor(), v2, false).await.is_err(), "second invoice only on request");
-    assert!(to_invoice(&db, &actor(), v2, true).await.is_ok());
+    assert_eq!(inv.kunde.name, get(&db, v2).await.unwrap().kunde.name, "the offer's customer snapshot");
+    assert!(to_invoice(&db, &actor(), v2, false, false).await.is_err(), "second invoice only on request");
+    assert!(to_invoice(&db, &actor(), v2, true, false).await.is_ok());
     let issued = invoice::issue(&db, &store, &actor(), rid).await.unwrap();
     assert!(issued.nummer.starts_with("RE"));
     let draft = create(&db, &actor(), &NewOffer { adr_id: Some(1), ..Default::default() }).await.unwrap();
-    assert!(to_invoice(&db, &actor(), draft, false).await.is_err(), "no invoice from a draft");
+    assert!(to_invoice(&db, &actor(), draft, false, false).await.is_err(), "no invoice from a draft");
 }
 
 #[tokio::test]
@@ -267,6 +283,17 @@ async fn settings_and_mail() {
     let req = SendRequest { confirm: true, betreff: Some(p.betreff.clone()), text: Some(p.text.clone()), ..Default::default() };
     let err = send(&db, &store, Ok(cfg.clone()), &actor(), id, &req).await.unwrap_err();
     assert!(err.to_string().contains("abschliessen"), "{err}");
+    // a bad recipient, subject or text never finalizes the draft
+    for bad in [
+        SendRequest { an: Some("kein-empfaenger".into()), ..req.clone() },
+        SendRequest { betreff: Some(" ".into()), ..req.clone() },
+        SendRequest { text: Some("x".repeat(MAX_MAIL_TEXT + 1)), ..req.clone() },
+        SendRequest { betreff: Some("x".repeat(250)), ..req.clone() },
+    ] {
+        let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { abschliessen: true, ..bad }).await;
+        assert!(r.is_err());
+        assert_eq!(get(&db, id).await.unwrap().status, DRAFT, "still a draft after {r:?}");
+    }
     let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { abschliessen: true, ..req.clone() }).await.unwrap();
     assert_eq!(r.nummer, format!("AN{}-0001", year()));
     let msgs = stub.messages().await;
@@ -330,12 +357,13 @@ pub(crate) async fn server_suite(db: &Db, store: &Store) {
     assert!(db.execute_raw("UPDATE elager_angebotpos SET Bezeichnung = 'X'").await.is_err(), "lines locked");
     let v2 = new_version(db, &actor(), id).await.unwrap();
     assert_eq!(finalize(db, store, &actor(), v2).await.unwrap().nummer, format!("{}-2", f.nummer));
-    let rid = to_invoice(db, &actor(), v2, false).await.unwrap();
+    let rid = to_invoice(db, &actor(), v2, false, false).await.unwrap();
     assert_eq!(invoice::get(db, rid).await.unwrap().angebot_nummer.as_deref(), Some(format!("{}-2", f.nummer).as_str()));
     assert_eq!(get(db, v2).await.unwrap().status, ACCEPTED);
     let (cfg, stub) = crate::mail::Config::stub("rechnung@example.org", true);
     db.execute_raw("UPDATE adr SET EMail = 'erika@example.com' WHERE ID = 1").await.unwrap();
-    send(db, store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, ..Default::default() }).await.unwrap();
+    assert!(send(db, store, Ok(cfg.clone()), &actor(), id, &SendRequest { confirm: true, ..Default::default() }).await.is_err(), "replaced by v2");
+    send(db, store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, trotz_ersetzt: true, ..Default::default() }).await.unwrap();
     assert_eq!(stub.messages().await.len(), 1);
     assert_eq!(get(db, id).await.unwrap().versand.len(), 1);
     let draft = create(db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("X", "1", "1")]), ..Default::default() }).await.unwrap();
