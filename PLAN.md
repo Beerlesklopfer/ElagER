@@ -29,9 +29,8 @@ Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf E
 | Linie | Inhalt | Zweig |
 | :--- | :--- | :--- |
 | **0.3** | Lager: Bauteile, Varianten, Kisten und Fächer, Buchungen, Etiketten, Kamera, Projekte mit Stückliste und KiCad | Pflegezweig `release/0.3`; Fehlerbehebungen am Lager gehen dorthin und nach `development` |
-| **0.4** | Rechnungsstellung: Verkauf, Betrieb, Bankverbindungen, Kontenrahmen, Rechnungsversand per E-Mail | `development` |
-| **0.5** | Einkauf und Bestellung: Bestellungen per E-Mail, Gerber-ZIP an der Bestellung, Bestellhistorie je Projekt | `development` (Teile schon gemergt, Versionsnummer noch 0.4.0) |
-| **0.6** | Finanzbuchhaltung (EÜR) mit IMAP | geplant, Konzept auf Zweig `feat/buchungsjournal` (`docs/BUCHHALTUNG.md`) |
+| **0.4** | Rechnungsstellung, Einkauf und Bestellung: Verkauf, Betrieb, Bankverbindungen, Kontenrahmen, Rechnungsversand per E-Mail, Bestellungen per E-Mail, Gerber-ZIP an der Bestellung, Bestellhistorie je Projekt | `development` |
+| **0.5** | Finanzbuchhaltung (EÜR) mit IMAP | geplant, Konzept auf Zweig `feat/buchungsjournal` (`docs/BUCHHALTUNG.md`) |
 
 Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
@@ -46,28 +45,23 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Projekte: Stückliste, Verfügbarkeit, Produzieren, Projektordner als Git-Repository, Sperre, WebDAV, 3D- und Gerber-Ansicht, Wiki, Firmware-Repository, Freigaben mit Dateien, Papierkorb.
 - [x] Datenblätter in der Datenbank, für KIs lesbar; Wissensdatenbank.
 
-### Rechnungsstellung (0.4) – umgesetzt
+### Rechnungsstellung, Einkauf und Bestellung (0.4) – umgesetzt
 - [x] Einstellungen → Betrieb (Kleinunternehmer nach § 19 UStG), Bankverbindungen, Kontenrahmen SKR03/SKR04 aus CSV.
 - [x] Rechnung aus einem Projekt: Entwurf, Vorschau, Ausstellen mit fester Nummer, ZUGFeRD/CII in PDF/A-3, Bezahlt, Storno.
 - [x] Versand per E-Mail mit Vorlagen, persönlicher Anrede je Empfänger, Versandprotokoll und Zahlungserinnerung.
 - [x] Projektvarianten als Git-Zweige (`variante/<Name>`, Tags `v<Version>-<Name>-<Rev>`), Sperre je Linie.
+- [x] Bestellungen per E-Mail mit Bestellschein-PDF und eigenem Nummernkreis, Status „bestellt“ nach dem Versand.
+- [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
+- [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
-### Rechnungsstellung (0.4) – offen
+### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
 - [ ] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
 - [ ] Texte: Aufbewahrungsfrist neutral formulieren, Ortsangaben „ElageR.ini“ in Mail-Hinweisen korrigieren.
 - [ ] nginx-Seite aus dem Paket nicht mehr als Conffile ausliefern, damit ein Update die eigene Konfiguration nicht ersetzt.
 - [ ] Wackelige Tests stabilisieren (`einzelinstanz`, `datasheet_text`, `aichat`).
 - [ ] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
-### Einkauf und Bestellung (0.5) – umgesetzt
-- [x] Bestellungen per E-Mail mit Bestellschein-PDF und eigenem Nummernkreis, Status „bestellt“ nach dem Versand.
-- [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
-- [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
-
-### Einkauf und Bestellung (0.5) – offen
-- [ ] Versionsnummer auf 0.5.0 heben, sobald 0.4 abgeschlossen ist.
-
-### Finanzbuchhaltung (0.6) – geplant
+### Finanzbuchhaltung (0.5) – geplant
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
 
 - [ ] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten.
