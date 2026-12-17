@@ -62,7 +62,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [ ] Angebote (EleLa `kosten`/`kostenpos`): aus Projekt, PDF und Mail, Angebot → Rechnung, Fassungen.
 - [ ] PDF-Vorschau im Dialog für Rechnung, Angebot und Bestellung.
 - [ ] Einstellungen → Mail: mehrere Konten mit Zweck (SMTP/IMAP), Passwörter nur in der `elager.ini`, Verbindungstest.
-- [ ] Gerber neu erzeugen aus der Platine (#177).
+- [x] Gerber neu erzeugen aus der Platine (#177).
 - [ ] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
 ### Finanzbuchhaltung (0.5) – geplant

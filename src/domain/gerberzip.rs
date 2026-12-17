@@ -240,18 +240,23 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
     })
 }
 
-/// Head of the main line: branch `main`, else `master`, else the checked-out
-/// branch unless it is a variant's (`variante/…`) – never whatever happens to
-/// be checked out in the project folder.
-async fn main_head(dir: &Path) -> Result<Option<String>> {
+/// Branch of the main line: `main`, else `master`, else the checked-out branch
+/// unless it is a variant's (`variante/…`) – never whatever happens to be
+/// checked out in the project folder. None: no such branch.
+pub async fn main_branch(dir: &Path) -> Result<Option<String>> {
     for b in ["main", "master"] {
-        if let Some(c) = crate::gitrepo::branch_commit(dir, b).await? {
-            return Ok(Some(c));
+        if crate::gitrepo::branch_commit(dir, b).await?.is_some() {
+            return Ok(Some(b.to_string()));
         }
     }
-    match crate::gitrepo::checked_out_branch(dir).await? {
-        Some(b) if !b.starts_with("variante/") => crate::gitrepo::branch_commit(dir, &b).await,
-        _ => Ok(None),
+    Ok(crate::gitrepo::checked_out_branch(dir).await?.filter(|b| !b.starts_with(super::variants::BRANCH_PREFIX)))
+}
+
+/// Head of the main line ([`main_branch`]).
+async fn main_head(dir: &Path) -> Result<Option<String>> {
+    match main_branch(dir).await? {
+        Some(b) => crate::gitrepo::branch_commit(dir, &b).await,
+        None => Ok(None),
     }
 }
 
