@@ -1736,10 +1736,19 @@ mod tests {
                     _ => (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
                 }
             }));
+        // a path of its own per server: what this session learned about a
+        // model (KNOWN, PROBED, CONTEXT, NO_TEMPERATURE) is keyed by the
+        // address, and a port freed by an earlier test is handed out again –
+        // "http://127.0.0.1:<port>/v1" alone then inherited e.g. "text-chat
+        // reads no images", the chat dropped the picture up front and the
+        // mock server saw one request less
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let prefix = format!("/s{}", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let app = Router::new().nest(&prefix, app);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-        (format!("http://127.0.0.1:{port}/v1"), log)
+        (format!("http://127.0.0.1:{port}{prefix}/v1"), log)
     }
 
     use std::sync::Arc;

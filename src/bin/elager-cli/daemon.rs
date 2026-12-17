@@ -227,7 +227,16 @@ pub async fn answer(req: J, ctx: &Ctx) -> J {
             ctx.wake.notify_one();
             json!({"ok": true})
         }
-        Some("open_project") => open_project(req["link"].as_str().unwrap_or(""), req["readonly"] == true, ctx).await,
+        Some("open_project") => {
+            // a restart waits until the project is handed over (watched from then on)
+            let _busy = crate::selfupdate::busy().await;
+            open_project(req["link"].as_str().unwrap_or(""), req["readonly"] == true, ctx).await
+        }
+        // `elager-cli open-url` of another version: start the installed program
+        Some("restart") => {
+            let (replaced, quiet) = crate::selfupdate::request(crate::projsync::active_list().len());
+            json!({"ok": true, "replaced": replaced, "quiet": quiet, "version": crate::buildinfo::VERSION})
+        }
         _ => json!({"ok": false, "error": "Unbekannter Befehl"}),
     }
 }
@@ -290,8 +299,10 @@ pub async fn run(paths: Paths) -> Result<()> {
     #[cfg(not(windows))]
     let endpoint = format!("Socket {}", paths.socket().display());
     eprintln!("elager-cli-Daemon läuft (PID {}, {endpoint})", std::process::id());
+    // the program file as started: a package update replaces it (see selfupdate)
+    let exe = crate::selfupdate::remember_start();
     let ctx = Arc::new(Ctx { paths: paths.clone(), state: state.clone(), library: library.clone(), wake: wake.clone(), notify: desktop_notify });
-    {
+    let server = {
         let (c, ctx) = (claim.clone(), ctx.clone());
         tokio::spawn(async move {
             crate::ipc::serve(&c, move |req| {
@@ -299,8 +310,8 @@ pub async fn run(paths: Paths) -> Result<()> {
                 async move { answer(req, &ctx).await }
             })
             .await
-        });
-    }
+        })
+    };
     tokio::spawn(crate::libsync::run_loop(paths.clone(), library, desktop_notify));
     tokio::spawn(crate::projsync::retry_loop(paths.clone(), desktop_notify));
     let store = Store::open(&paths);
@@ -316,12 +327,31 @@ pub async fn run(paths: Paths) -> Result<()> {
             };
         }
     };
-    tokio::select! {
-        _ = looping => {}
-        _ = shutdown() => eprintln!("elager-cli-Daemon beendet"),
+    let restart = tokio::select! {
+        _ = looping => false,
+        _ = shutdown() => {
+            eprintln!("elager-cli-Daemon beendet");
+            false
+        }
+        why = crate::selfupdate::wait(|| crate::projsync::active_list().len()) => {
+            eprintln!("elager-cli-Daemon {}: {why} – startet neu", crate::buildinfo::VERSION);
+            true
+        }
+    };
+    if !restart {
+        drop(claim);
+        return Ok(());
     }
+    // the answer to a `restart` request still goes out
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // lock and socket/pipe free for the new program: the server task holds the other reference
+    server.abort();
+    let _ = server.await;
     drop(claim);
-    Ok(())
+    match exe {
+        Some(path) => crate::selfupdate::restart(&path),
+        None => Ok(()),
+    }
 }
 
 async fn shutdown() {

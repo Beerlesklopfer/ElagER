@@ -145,6 +145,8 @@ The local copy is deleted even when the server cannot be reached.
 .B daemon
 Run the daemon in the foreground.
 A second daemon of the same user ends at once with exit status 6.
+After a package update the daemon starts the new program by itself once no
+project is open in KiCad and nothing is being synchronized or uploaded.
 .TP
 .BI "open\-url " link
 Link helper for

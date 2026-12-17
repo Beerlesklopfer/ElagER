@@ -56,7 +56,7 @@ Auf den Arbeitsplätzen liegt nichts, was nur dort existiert, solange alle Proje
 
 Der übliche Weg sind die Paketquellen: ElageR kommt mit den normalen Updates (`apt upgrade`, `dnf upgrade`). Das Paket startet den Dienst `elager-server` danach neu, wenn er lief.
 
-Die nginx-Site ist eine Konfigurationsdatei des Pakets. Hat man sie geändert (Hostname, Zertifikat), behält ein Update die eigene Fassung und legt die neue daneben (`elager.conf.dpkg-dist` bzw. `elager.conf.rpmnew`). Neue Blöcke daraus übernimmt man von Hand.
+Die nginx-Site `/etc/nginx/sites-available/elager.conf` gehört dem Admin. Das Debian-Paket bringt nur die Vorlage `/usr/share/elager/nginx/elager.conf` mit und legt die Site einmal bei der Erstinstallation an; ein Update ändert sie nicht, fragt nicht nach und benennt sie nicht um. Das gilt auch beim Update von älteren Paketen, die die Site noch als Konfigurationsdatei mitbrachten: dpkg lässt sie als nicht mehr verwendete Konfigurationsdatei unverändert liegen; nur `apt purge elager` löscht sie dann mit (vorher sichern). Im RPM bleibt sie eine Konfigurationsdatei, die rpm nie ersetzt, wenn sie geändert ist (die neue Fassung landet in `elager.conf.rpmnew`). Neue Blöcke aus der Vorlage übernimmt man von Hand.
 
 **Nur `.deb`, nur selbst gebaut:** `elager-install-deb` ist für Admins gedacht, die das Server-Paket `elager` selbst bauen und signieren. Es installiert nur ein Paket namens `elager` mit gültiger Signatur `<datei>.deb.asc` eines Schlüssels aus `/etc/elager/deb-signing.gpg`. Die Pakete der GitHub-Releases haben keine `.asc`-Datei; es gibt das Werkzeug nicht im RPM, und für `elager-cli` gilt es nicht. Über die mitgelieferten sudo-Regeln darf es die Gruppe `elager-admin` aufrufen:
 

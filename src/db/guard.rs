@@ -475,6 +475,16 @@ where
     if let Some(ms) = std::env::var("ELAGER_TEST_MARKER_HOLD_MS").ok().and_then(|v| v.parse().ok()) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
+    // tests only: hold the marker while this file exists (at most 60 s), so a
+    // test releases it once the concurrent starter has been seen waiting –
+    // a fixed hold races with a slow start of the other process
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ELAGER_TEST_MARKER_HOLD_WHILE") {
+        let until = Instant::now() + Duration::from_secs(60);
+        while std::path::Path::new(&path).exists() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     let res = work().await;
     let dropped = drop_column(db, &own.column).await;
     if dropped.is_ok() {

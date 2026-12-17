@@ -43,7 +43,7 @@ Das Paket schaltet nichts ein. Es bringt mit:
 | `/usr/bin/elager` | das Programm |
 | `/usr/lib/systemd/system/elager-server.service` | System-Dienst unter dem Benutzer `elager`, startet `elager serve --foreground --no-browser --behind-proxy --config /etc/elager/elager.ini`; lauscht laut Vorlage auf 127.0.0.1:8484 |
 | `/usr/lib/sysusers.d/elager.conf` | legt den Systembenutzer `elager` mit Heimatordner `/var/lib/elager` an |
-| `/etc/nginx/sites-available/elager.conf` | nginx-Site mit HTTPS, WebSocket, WebDAV und Git |
+| `/usr/share/elager/nginx/elager.conf` | Vorlage der nginx-Site mit HTTPS, WebSocket, WebDAV und Git. Bei der Erstinstallation legt das Paket sie als `/etc/nginx/sites-available/elager.conf` an, wenn es die Datei dort noch nicht gibt (nicht eingeschaltet). Diese Datei gehört dem Admin: Updates ändern, ersetzen und verschieben sie nie |
 | `/usr/share/doc/elager/examples/elager-server.ini` | Vorlage für `/etc/elager/elager.ini` |
 | `/usr/share/doc/elager/examples/sudoers-elager` | sudo-Rechte für eine Gruppe `elager-admin` |
 | `/usr/sbin/elager-install-deb` | nur `.deb`: installiert selbst gebaute, selbst signierte Pakete `elager` (siehe [Updates]({{< relref "betrieb.md#updates" >}})) |
@@ -189,6 +189,8 @@ sudo nginx -t && sudo systemctl reload nginx.service
 sudo systemctl enable --now elager-server.service
 journalctl -u elager-server                          # Log des Dienstes
 ```
+
+Neue Blöcke einer neueren Version stehen in der Vorlage `/usr/share/elager/nginx/elager.conf`; vergleichen mit `diff /usr/share/elager/nginx/elager.conf /etc/nginx/sites-available/elager.conf` und von Hand übernehmen.
 
 Die mitgelieferte Site enthält alles, was ElageR braucht. Wer eine eigene Site schreibt, übernimmt diese Punkte:
 
