@@ -9,10 +9,12 @@
 //!   project, loose in the root or in a subfolder; never `*-backups`, dot paths
 //!   or other files ElageR does not hand out ([`crate::gitpaths::withheld_import`]).
 //! - **Which state:** a version given: the files of its git tag (main line
-//!   `v<V>-<Rev>`, variant `v<V>-<Name>-<Rev>`). A line given (default main):
-//!   its newest released revision whose tag exists, else the head of its
-//!   branch. Always read from the git objects, never from the working tree.
-//!   A folder without its own repository: the files on disk.
+//!   `v<V>-<Rev>`, variant `v<V>-<Name>-<Rev>`). No version ("Arbeitsstand"
+//!   in the project view): the head of the line given (default main; branch
+//!   `variante/<Name>` for a variant) – what the Gerber view shows, also when
+//!   the newest release came before the Gerber files. Always read from the
+//!   git objects, never from the working tree. A folder without its own
+//!   repository: the files on disk.
 //! - **File name:** `<Projekt>-<Tag>-gerber.zip`, without a tag
 //!   `<Projekt>-<Linie>-<Commit7>-gerber.zip`, without a repository
 //!   `<Projekt>-gerber.zip`.
@@ -209,36 +211,16 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
                 }
                 return folder_plan(fa, &project, dir).await;
             }
-            // the newest released revision of the line whose tag exists
-            let of_line = variants::version_lines(db, id).await?;
-            let mut found = None;
-            for v in super::revisions::list(db, id).await? {
-                let Some(vid) = v.int("id") else { continue };
-                let vl = of_line.get(&vid).map(String::as_str);
-                if !vl.unwrap_or(MAIN).eq_ignore_ascii_case(&name) {
-                    continue;
-                }
-                if let Some(t) = super::revisions::tag_of(&v, vl).0 {
-                    if let Some(c) = crate::gitrepo::tag_commit(dir, &t).await? {
-                        found = Some((vid, t, c));
-                        break;
-                    }
-                }
-            }
-            match found {
-                Some((vid, t, c)) => (name, Some(vid), Some(t), Some(c)),
+            // the head of the line, never an older release
+            let head = match &l {
+                Some(l) => crate::gitrepo::branch_commit(dir, &l.branch).await?,
                 None => {
-                    let head = match &l {
-                        Some(l) => crate::gitrepo::branch_commit(dir, &l.branch).await?,
-                        None => {
-                            let b = crate::gitrepo::checked_out_branch(dir).await?.unwrap_or_else(|| MAIN.into());
-                            crate::gitrepo::branch_commit(dir, &b).await?
-                        }
-                    };
-                    let c = head.ok_or_else(|| conflict(format!("Die Linie {name} hat noch keinen Commit")))?;
-                    (name, None, None, Some(c))
+                    let b = crate::gitrepo::checked_out_branch(dir).await?.unwrap_or_else(|| MAIN.into());
+                    crate::gitrepo::branch_commit(dir, &b).await?
                 }
-            }
+            };
+            let c = head.ok_or_else(|| conflict(format!("Die Linie {name} hat noch keinen Commit")))?;
+            (name, None, None, Some(c))
         }
     };
     let rev = match &tag {

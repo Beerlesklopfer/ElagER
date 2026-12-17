@@ -141,8 +141,8 @@
   function down(e) { drag = { sx: e.clientX - x, sy: e.clientY - y }; e.currentTarget.setPointerCapture(e.pointerId); }
   function move(e) { if (drag) { x = e.clientX - drag.sx; y = e.clientY - drag.sy; } }
 
-  // "Gerber als ZIP": only Gerber, drill and job files of the state (the
-  // version's git tag; without a version the line's newest release, else its head)
+  // "Gerber als ZIP": only Gerber, drill and job files of the state shown (the
+  // chosen version's git tag; "Arbeitsstand" = no version: the head of the line)
   const zipParams = () => (version ? { version } : { line: line || 'main' });
   let zipInfo = $state(null);
   let zipBusy = $state(false);
@@ -166,6 +166,8 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     } catch (e) { fail(e); } finally { zipBusy = false; }
   }
+  // why the button is off: the state has no Gerber files (named, with what to do)
+  const zipNone = $derived(!zipInfo || zipInfo.files.length ? '' : zipInfo.source === 'tag' ? t('gerber.zip_none_tag', { tag: zipInfo.tag }) : zipInfo.source === 'head' ? t('gerber.zip_none_head', { line: zipInfo.line, commit: (zipInfo.commit ?? '').slice(0, 7) }) : t('gerber.zip_none'));
   const zipTitle = $derived(zipInfo ? `${zipInfo.name} · ${zipInfo.source === 'tag' ? t('gerber.zip_from_tag', { tag: zipInfo.tag }) : zipInfo.source === 'head' ? t('gerber.zip_from_head', { line: zipInfo.line, commit: (zipInfo.commit ?? '').slice(0, 7) }) : t('gerber.zip_from_folder')} · ${t('gerber.zip_files', { n: zipInfo.files.length })}` : '');
 
   async function openGerbview() {
@@ -176,8 +178,8 @@
 <div class="row bar">
   <h2 class="grow">{t('gerber.title')} {#if dir}<span class="muted small mono">{dir}</span>{/if}</h2>
   {#if projectId}
-    {#if zipInfo?.files.length}<span class="small muted mono" title={zipTitle}>{zipInfo.name}</span>{/if}
-    <button class="btn small" disabled={zipBusy || !zipInfo?.files.length} title={zipInfo ? (zipInfo.files.length ? zipTitle : t('gerber.zip_none')) : ''} onclick={downloadZip}>{t('gerber.zip')}</button>
+    {#if zipInfo?.files.length}<span class="small muted mono" title={zipTitle}>{zipInfo.name}</span>{:else if zipNone}<span class="small muted zipnone">{zipNone}</span>{/if}
+    <button class="btn small" disabled={zipBusy || !zipInfo?.files.length} title={zipInfo ? (zipInfo.files.length ? zipTitle : zipNone) : ''} onclick={downloadZip}>{t('gerber.zip')}</button>
   {/if}
   {#if app.info?.local}
     <button class="btn small" disabled={status !== 'ready'} onclick={openGerbview}>{t('gerber.open_gerbview')}</button>
@@ -246,6 +248,7 @@
   .stage:active { cursor: grabbing; }
   img { position: absolute; inset: 3%; width: 94%; height: 94%; object-fit: contain; transform-origin: center; user-select: none; }
   .layers { display: grid; grid-template-rows: auto 1fr auto; gap: var(--s2); height: min(70vh, 640px); min-height: 0; }
+  .zipnone { max-width: 46ch; }
   ul { list-style: none; margin: 0; padding: 0; overflow: auto; border: 1px solid var(--line-2); border-radius: var(--r-m); }
   li { display: flex; align-items: center; gap: var(--s2); padding: 4px var(--s2); border-bottom: 1px solid var(--line); }
   li label { display: grid; grid-template-columns: auto 1fr; column-gap: var(--s2); align-items: center; cursor: pointer; min-width: 0; flex: 1; }
