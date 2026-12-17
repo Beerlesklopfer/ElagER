@@ -17,6 +17,7 @@ mod db;
 mod domain;
 mod files;
 mod firmwaregit;
+mod gerberregen;
 mod githttp;
 mod gitpaths;
 mod gitrepo;
