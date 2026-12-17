@@ -25,6 +25,12 @@ use anyhow::Result;
 use serde_json::Value as J;
 use std::time::Duration;
 
+/// Set (Windows) for a daemon that a daemon replacing itself started: the old
+/// one may still hold an instance of the pipe for a moment (a connection being
+/// answered), so the first instance is tried again for a few seconds.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const AFTER_RESTART_ENV: &str = "ELAGER_CLI_AFTER_RESTART";
+
 /// Longest request or answer line.
 const LINE_MAX: usize = 64 * 1024;
 
@@ -129,9 +135,22 @@ pub fn claim(p: &Paths) -> Result<Claim> {
     }
     let name = p.pipe_name();
     let security = crate::win::SecurityDescriptor::only_me(false)?;
-    let first = pipe_instance(&name, &security, true).map_err(|e| {
-        anyhow::anyhow!("Pipe {name} nicht anlegbar ({e}) – ein anderes Programm hat sie schon geöffnet; bitte prüfen, welcher Prozess sie hält")
-    })?;
+    let until = std::time::Instant::now() + if std::env::var_os(AFTER_RESTART_ENV).is_some() { Duration::from_secs(5) } else { Duration::ZERO };
+    let first = loop {
+        match pipe_instance(&name, &security, true) {
+            Ok(f) => {
+                // not handed on to KiCad and the other programs this daemon starts
+                std::env::remove_var(AFTER_RESTART_ENV);
+                break f;
+            }
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => {
+                return Err(anyhow::anyhow!(
+                    "Pipe {name} nicht anlegbar ({e}) – ein anderes Programm hat sie schon geöffnet; bitte prüfen, welcher Prozess sie hält"
+                ))
+            }
+        }
+    };
     // the PID only once the pipe is ours
     let mut f = std::fs::File::create(p.pid_file())?;
     let _ = writeln!(f, "{}", std::process::id());

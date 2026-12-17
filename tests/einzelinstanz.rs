@@ -889,13 +889,26 @@ fn check_concurrent_starts(db: &str, ports: [u16; 2]) {
         "UPDATE elager_meta SET val = 1 WHERE name = 'ddl_version'",
         "DELETE FROM elager_meta WHERE name = 'elager_version'",
     ]);
+    // the winner holds its marker until the other start was seen waiting
+    // (a fixed hold raced with a slow start of the second process: it came
+    // after the upgrade, found nothing to wait for and the assert below failed)
+    let gate = a.path("hold-marker");
+    std::fs::write(&gate, "").unwrap();
     let hold = |e: &Env| {
         let mut c = e.cmd();
-        c.env("ELAGER_TEST_MARKER_HOLD_MS", "2000");
+        c.env("ELAGER_TEST_MARKER_HOLD_WHILE", &gate);
         c
     };
     let sa = a.spawn_serve(hold(&a), db, ports[0], "a.log");
     let sb = b.spawn_serve(hold(&b), db, ports[1], "b.log");
+    let set = |s: &Server| s.log().lines().any(|l| l.contains("Upgrade-Marker elager_temp.upgrade_v") && l.contains("gesetzt"));
+    let waiting = format!("Warte auf das laufende Upgrade der ElageR-Erweiterung auf v{}", ddl());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !((set(&sa) && sb.log().contains(&waiting)) || (set(&sb) && sa.log().contains(&waiting))) {
+        assert!(Instant::now() < deadline, "kein Start wartet auf den Marker des anderen\nA:\n{}\nB:\n{}", sa.log(), sb.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::remove_file(&gate).unwrap();
     sa.wait_log("ElageR läuft");
     sb.wait_log("ElageR läuft");
     assert_eq!([&sa, &sb].iter().filter(|s| upgraded(s)).count(), 1, "A:\n{}\nB:\n{}", sa.log(), sb.log());

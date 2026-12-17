@@ -764,7 +764,7 @@ impl Hold {
 }
 
 /// Author and committer of a wiki commit: the ElageR user.
-fn identity(a: &Actor) -> (String, String) {
+pub(crate) fn identity(a: &Actor) -> (String, String) {
     let name: String = a.user.trim().chars().filter(|c| !c.is_control() && !"<>".contains(*c)).collect();
     let name = if name.trim().is_empty() { "ElageR".to_string() } else { name.trim().to_string() };
     let host = if a.computer.trim().is_empty() { "elager" } else { a.computer.trim() };

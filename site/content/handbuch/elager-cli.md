@@ -32,7 +32,7 @@ Die Sitzung gilt so lange, wie `[Server] CliSitzung` in der `elager.ini` des Ser
 
 | Befehl | Wirkung |
 |---|---|
-| `daemon` | Den Daemon im Vordergrund ausführen. Unter Linux startet ihn die Benutzer-Unit `elager-cli.service`. Ein zweiter Daemon desselben Benutzers endet sofort mit Rückgabewert 6. |
+| `daemon` | Den Daemon im Vordergrund ausführen. Unter Linux startet ihn die Benutzer-Unit `elager-cli.service`. Ein zweiter Daemon desselben Benutzers endet sofort mit Rückgabewert 6. Nach einem Paket-Update startet der Daemon das neue Programm von selbst, sobald kein Projekt mehr in KiCad offen ist und nichts mehr abgeglichen oder hochgeladen wird; `open-url` sagt Bescheid, wenn noch ein Daemon einer anderen Version läuft. |
 | `autostart [on\|off\|status]` | Daemon bei jeder Anmeldung starten (`on`, startet ihn auch gleich), nicht mehr starten (`off`) oder anzeigen (`status`, Standard). Windows: `HKCU\…\Run`, macOS: LaunchAgent, Linux: `systemctl --user enable --now elager-cli.service`. |
 | `register-url [--remove]` | `elager-cli` als Öffner der `elager://`-Links eintragen. Windows: `HKCU\Software\Classes\elager`, macOS: App `ElageR-Link.app` bei LaunchServices, Linux: `xdg-mime` für `elager-cli-url.desktop`. `--remove` entfernt den Eintrag (Windows, macOS). |
 | `open-url LINK [--read-only]` | Einen `elager://`-Link öffnen; ruft der Desktop auf, wenn jemand im Browser „In KiCad öffnen“ klickt. Mit `project=<ID>` übernimmt der Daemon: Sperre, Git-Checkout, KiCad, Hochladen. Mit `--read-only` (oder `readonly=1` im Link) eine eigene Kopie ohne Sperre, die nie hochgeladen wird. Angenommen werden nur https-Server, die freigegeben sind. |

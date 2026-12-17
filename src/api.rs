@@ -601,6 +601,7 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
         .route("/projects/{id}/gerber-zip", get(project_gerber_zip))
         .route("/projects/{id}/gerber-zip/info", get(project_gerber_info))
+        .route("/projects/{id}/gerber/regenerate", post(project_gerber_regenerate))
         .route("/projects/{id}/orders", get(project_orders))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
         .route("/projects/{id}/repo", post(project_repo_init))
@@ -3291,7 +3292,8 @@ async fn project_revision_archive(State(st): State<Shared>, Path((id, vid)): Pat
         .into_response())
 }
 
-/// State of a Gerber ZIP: a released version, or a line (default main).
+/// State of a Gerber ZIP: `version` = that release's git tag; without it the
+/// head of `line` (default main) – the "Arbeitsstand" of the project view.
 #[derive(Deserialize, Default)]
 struct GerberQ {
     version: Option<i64>,
@@ -3308,6 +3310,18 @@ async fn gerber_plan(st: &AppState, id: i64, q: &GerberQ) -> Result<domain::gerb
 /// Name and files of the Gerber ZIP of a state (nothing packed).
 async fn project_gerber_info(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<GerberQ>) -> R<domain::gerberzip::Plan> {
     Ok(Json(gerber_plan(&st, id, &q).await?))
+}
+
+#[derive(Deserialize, Default)]
+struct RegenerateB {
+    line: Option<String>,
+}
+
+/// "Gerber neu erzeugen": Gerber and drill files of the head of a line made
+/// again with kicad-cli and committed to its branch ([`crate::gerberregen`]).
+async fn project_gerber_regenerate(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, b: Option<Json<RegenerateB>>) -> R<crate::gerberregen::Regenerated> {
+    let line = b.and_then(|Json(b)| b.line);
+    Ok(Json(crate::gerberregen::regenerate_project(&st, a, id, line).await?))
 }
 
 /// "Gerber als ZIP": only the Gerber, drill and job files of the state, read
@@ -5510,6 +5524,86 @@ mod login_tests {
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
         assert_eq!(route_right(&Method::GET, "/board3d"), None);
+    }
+
+    /// The newest release has no Gerber files, the head of the line has:
+    /// without a version (or with `line=main`) info and ZIP give the head; the
+    /// release asked for explicitly stays empty and its ZIP is 404.
+    #[tokio::test]
+    async fn gerber_zip_without_version_packs_the_head() {
+        if !crate::githttp::testutil::git_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Audio");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Audio.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+        let c = crate::gitrepo::create_tag(&folder, "v1.0-B", "Rev B", "Test", "host").await.unwrap();
+        std::fs::write(folder.join("Audio-F_Cu.gbr"), "G04*").unwrap();
+        crate::gitrepo::must_t(&folder, &["add", "-A"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        crate::gitrepo::must_t(&folder, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "Gerber"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let addr = serve(Arc::new(s)).await;
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Audio", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        db.execute_raw(&format!(
+            "INSERT INTO projektversion (Projekt_ID, Version, Revision, Bezeichnung, Info) VALUES ({id}, '1.0', 'B', 'Version 1.0 Rev. B', 'git v1.0-B {c}')"
+        ))
+        .await
+        .unwrap();
+        let vid = db.scalar("SELECT MAX(ID) FROM projektversion", &[]).await.unwrap().as_i64().unwrap();
+        for q in ["", "?line=main"] {
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.body);
+            assert_eq!((r.json()["source"].clone(), r.json()["files"].clone()), (json!("head"), json!(["Audio-F_Cu.gbr"])), "{}", r.body);
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.head);
+            assert!(r.head.to_lowercase().contains("audio%2dmain%2d"), "{}", r.head);
+        }
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info?version={vid}"), &[], "").await;
+        assert_eq!((r.json()["source"].clone(), r.json()["tag"].clone(), r.json()["files"].clone()), (json!("tag"), json!("v1.0-B"), json!([])), "{}", r.body);
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip?version={vid}"), &[], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
+    }
+
+    /// "Gerber neu erzeugen" over REST: `lesen` gets 403, `projekte` reaches
+    /// the handler (a folder without repository: 409 before any kicad-cli).
+    #[tokio::test]
+    async fn gerber_regenerate_rights() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Amp");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Amp.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        let mut s = (*state(db.clone(), false, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let st = Arc::new(s);
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Amp", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let origin = format!("http://{addr}");
+        let path = format!("/api/projects/{id}/gerber/regenerate");
+        let body = json!({"line": "main"}).to_string();
+        let lea = login(addr, "Lea").await;
+        let r = http(addr, "POST", &path, &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let anna = login(addr, "Anna").await;
+        let r = http(addr, "POST", &path, &[("Cookie", anna.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("kein Git-Repository"), "{}", r.body);
+        assert!(!folder.join("gerber").exists());
     }
 
     /// A project folder (no repository) with only KiCad files: the Gerber ZIP

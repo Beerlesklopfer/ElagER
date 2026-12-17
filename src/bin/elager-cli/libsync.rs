@@ -489,6 +489,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                         break 'round;
                     }
                 }
+                let _busy = crate::selfupdate::busy().await;
                 let (d, c) = (dir.clone(), creds.clone());
                 match tokio::task::spawn_blocking(move || clone(&d, &c)).await {
                     Ok(Ok(())) => {
@@ -551,6 +552,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 }
                 break 'round;
             }
+            // a restart of the daemon (program updated) waits for the sync
+            let _busy = crate::selfupdate::busy().await;
             let (d, c, p) = (dir.clone(), creds.clone(), paths.clone());
             let r = tokio::task::spawn_blocking(move || sync(&p, &d, &c, false)).await;
             last_sync = Some(Instant::now());

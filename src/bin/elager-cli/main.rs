@@ -54,6 +54,7 @@ mod kicadsetup;
 mod libsync;
 mod paths;
 mod projsync;
+mod selfupdate;
 mod sexpr;
 mod store;
 mod watch;

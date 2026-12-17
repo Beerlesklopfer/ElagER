@@ -1205,6 +1205,8 @@ pub async fn retry_loop(paths: Paths, notify: crate::daemon::Notifier) {
         }
         wait = Settings::load(&paths).project_retry();
         let Some(creds) = crate::daemon::creds() else { continue };
+        // a restart of the daemon (program updated) waits for this round
+        let _busy = crate::selfupdate::busy().await;
         let base = paths.projects_dir().join(server_key(&creds.server));
         for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
             let dir = e.path();
