@@ -1429,7 +1429,7 @@ mod tests {
     fn live_frames_of_own_streaming_tab() {
         let hub = std::sync::Arc::new(UiHub::default());
         let (cam, _rx) = hub.register("anna", json!({"cameras": ["Mikroskop", "Übersicht"], "visible": true})).unwrap();
-        let (bert, _rx_b) = hub.register("bert", json!({"cameras": ["Cam"]})).unwrap();
+        let (_bert, _rx_b) = hub.register("bert", json!({"cameras": ["Cam"]})).unwrap();
         assert!(hub.live_frames(None, "anna", None).is_none(), "no stream running");
         let all = hub.watch_stream(Some(cam), "anna", StreamCam::All).unwrap();
         assert!(hub.live_frames(None, "anna", None).is_none(), "stream without a frame yet");
@@ -1447,7 +1447,6 @@ mod tests {
         assert!(hub.live_frames(Some(cam), "bert", None).is_none(), "pictures only of own tabs");
         assert!(hub.live_frames(Some(99), "anna", None).is_none());
         assert!(hub.live_frames(None, "bert", None).is_none(), "bert's tab does not stream");
-        drop(bert);
         // stale frames are not served
         hub.lock().streams.values_mut().for_each(|s| s.last = Instant::now().checked_sub(LIVE_FRAME_MAX_AGE * 2));
         assert!(hub.live_frames(None, "anna", None).is_none());

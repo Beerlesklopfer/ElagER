@@ -21,15 +21,25 @@
 //!   the payment. Regular taxation is refused (input tax per rate is only
 //!   prepared in the account mapping). From then on the document is locked.
 //! * Payment of an open document: payables to bank, cash or PayPal (partial
-//!   payments allowed, never more than is open), optional fee
+//!   payments allowed; more than is open only when asked for explicitly –
+//!   an over-payment leaves a credit with the supplier), optional fee
 //!   (`nebenkosten_geldverkehr`). A payment is reversed as a whole
 //!   (`Zahlungsstorno`).
+//! * Credit note of a supplier (`Belegtyp` 381, open point 11): its release
+//!   books payables to expense (`Belegart` `Gutschrift`), or – already
+//!   refunded – bank, cash or PayPal to expense; optionally with a reference
+//!   (`Bezug_ID`, v39) to the original document of the same supplier. Not
+//!   for documents paid privately or contributions (refused: whether a credit
+//!   goes to private deposits is not decided).
+//! * Refund received ([`record_refund`]): bank, cash or PayPal to payables
+//!   on a document with a credit (negative balance: a credit note or an
+//!   over-payment), at most the credit; reversed like a payment.
 //! * Cancellation (`storniert`): every booking of the document not reversed
 //!   yet is mirrored (release as `Storno`, payments as `Zahlungsstorno`): the
 //!   document was captured wrongly. A refund or credit note of the supplier
-//!   is a new document (later), not a cancellation.
+//!   is no cancellation.
 //! * Open payables: the balance of each released document on its payables
-//!   account (credit +, debit −).
+//!   account (credit +, debit −; negative: a credit with the supplier).
 
 use super::einvoice_read::{self, Read};
 use super::invoice::{dcol, dec, date, dval, insert, lock_suffix, opt_int, opt_text, text};
@@ -61,8 +71,18 @@ pub const CANCELLED: &str = "storniert";
 pub const SOURCE_MANUAL: &str = "manuell";
 pub const SOURCE_IMAP: &str = "imap";
 
-/// `Belegtyp` (UNTDID 1001) of a credit note: not booked yet (open point 11).
+/// `Belegtyp` (UNTDID 1001) of a credit note (booked payables to expense, v39).
 pub const CREDIT_NOTE: &str = "381";
+/// `Belegtyp` of an invoice.
+pub const INVOICE_TYPE: &str = "380";
+
+/// The column `Bezug_ID` (the original document of a credit note) exists (v39).
+pub(crate) fn has_reference(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "Bezug_ID")
+}
+
+/// E-invoice formats: their type code is fixed (it comes from the file).
+const EINVOICE_FORMATS: &[&str] = &["zugferd", "xrechnung_cii", "xrechnung_ubl"];
 
 /// `Zuordnung` of the supplier: found by VAT id, IBAN or name (prefill), or chosen.
 pub const MATCH_NAME: &str = "name";
@@ -175,6 +195,11 @@ pub struct IncomingDoc {
     pub bemerkung: Option<String>,
     /// type code of the e-invoice (380 invoice, 381 credit note, …)
     pub belegtyp: Option<String>,
+    /// a credit note of the supplier (`belegtyp` 381): booked payables to expense
+    pub gutschrift: bool,
+    /// a credit note's original document (v39) and its number
+    pub bezug_id: Option<i64>,
+    pub bezug_belegnr: Option<String>,
     /// how the supplier was found: ustidnr | iban | name | manuell
     pub zuordnung: Option<String>,
     pub erfasst_von: Option<String>,
@@ -219,9 +244,15 @@ pub(crate) fn length_of(b: Backend, col: &str) -> String {
     }
 }
 
-fn select_sql(b: Backend, v37: bool) -> String {
+/// The SELECT of the documents for `schema` (every column it has).
+fn select_for(b: Backend, schema: &crate::db::Schema) -> String {
+    select_sql_with(b, has_private(schema), has_reference(schema))
+}
+
+fn select_sql_with(b: Backend, v37: bool, v39: bool) -> String {
     let m = |c: &str| dcol(b, &format!("e.{c}"));
     let privat = if v37 { "e.Zahlung_Privat AS zahlung_privat, e.Art AS art, e.Positionen AS positionen" } else { "NULL AS zahlung_privat, NULL AS art, NULL AS positionen" };
+    let privat = format!("{privat}, {} AS bezug_id", if v39 { "e.Bezug_ID" } else { "NULL" });
     format!(
         "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
          e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, {privat}, \
@@ -292,6 +323,8 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
         postfach: opt(r, "postfach"),
         bemerkung: opt(r, "bemerkung"),
         belegtyp: opt(r, "belegtyp"),
+        gutschrift: opt(r, "belegtyp").as_deref() == Some(CREDIT_NOTE),
+        bezug_id: r.int("bezug_id"),
         zuordnung: opt(r, "zuordnung"),
         erfasst_von: opt(r, "erfasst_von"),
         freigegeben_am: opt(r, "freigegeben_am"),
@@ -308,17 +341,37 @@ async fn rows_of(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
     tx.query(&sql, &[Value::Int(id)]).await?.iter().map(journal::booking_of).collect()
 }
 
-fn is_release(b: &Booking) -> bool {
-    b.belegart == journal::KIND_INVOICE && b.storno_von_id.is_none()
+/// The release booking of a document: `Rechnung` (expense to payables …) or,
+/// for a credit note, `Gutschrift` (payables to expense …).
+pub(crate) fn is_release(b: &Booking) -> bool {
+    (b.belegart == journal::KIND_INVOICE || b.belegart == journal::KIND_CREDIT) && b.storno_von_id.is_none()
 }
 
-/// The payables account of a document released unpaid: the credit of its
-/// release booking (None when it was paid at release).
+/// The payables account of a released document from its release booking:
+/// the credit of an invoice's, the debit of a credit note's (None without one).
+pub(crate) fn payable_account(rows: &[Booking]) -> Option<String> {
+    rows.iter().find(|b| is_release(b)).map(|b| if b.belegart == journal::KIND_CREDIT { b.soll_konto.clone() } else { b.haben_konto.clone() })
+}
+
+/// The payables account of a document released unpaid (None when it was paid at release).
 fn payable_of(rows: &[Booking], paid_at_release: bool) -> Option<String> {
     match paid_at_release {
         true => None,
-        false => rows.iter().find(|b| is_release(b)).map(|b| b.haben_konto.clone()),
+        false => payable_account(rows),
     }
+}
+
+/// Money paid for a document on payables account `v`: payments +, refunds
+/// received − (each reversal the other way).
+fn paid_on(rows: &[Booking], v: &str) -> Decimal {
+    rows.iter()
+        .filter(|b| is_payment_head(b))
+        .map(|b| match (b.soll_konto == v, b.haben_konto == v) {
+            (true, false) => b.betrag,
+            (false, true) => -b.betrag,
+            _ => Decimal::ZERO,
+        })
+        .sum()
 }
 
 /// Open payable on account `v`: credit +, debit −.
@@ -338,18 +391,17 @@ fn amounts(d: &IncomingDoc, rows: &[Booking]) -> (Option<Decimal>, Option<Decima
         return (None, None);
     }
     let paid_at_release = d.zahlungsart.is_some();
-    let heads = |kind: &str| -> Decimal { rows.iter().filter(|b| b.belegart == kind && is_payment_head(b)).map(|b| b.betrag).sum() };
-    let later = heads(journal::KIND_PAYMENT) - heads(journal::KIND_PAYMENT_CANCEL);
     match payable_of(rows, paid_at_release) {
         Some(v) => {
             let saldo = balance(rows, &v);
-            (Some(decimal::fixed(saldo, Scale::Money)), Some(decimal::fixed(later, Scale::Money)))
+            (Some(decimal::fixed(saldo, Scale::Money)), Some(decimal::fixed(paid_on(rows, &v), Scale::Money)))
         }
         None => {
-            // paid at release: the release (less its reversal) is the payment
+            // paid (a credit note: refunded) at release: the release, less its reversal, is the payment
             let rel: Decimal = rows.iter().filter(|b| is_release(b)).map(|b| b.betrag).sum();
             let back: Decimal = rows.iter().filter(|b| b.belegart == journal::KIND_CANCEL).map(|b| b.betrag).sum();
-            (Some(Decimal::ZERO.round_dp(2)), Some(decimal::fixed(rel - back + later, Scale::Money)))
+            let sign = if d.gutschrift { -Decimal::ONE } else { Decimal::ONE };
+            (Some(Decimal::ZERO.round_dp(2)), Some(decimal::fixed(sign * (rel - back), Scale::Money)))
         }
     }
 }
@@ -362,11 +414,14 @@ fn is_payment_head(b: &Booking) -> bool {
 pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     require(&*db.schema().await)?;
     let mut tx = db.begin_read().await?;
-    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend, has_private(&tx.schema))), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_for(tx.backend, &tx.schema)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
     let mut d = doc_of(&r)?;
     let rows = rows_of(&mut tx, id).await?;
     (d.saldo, d.bezahlt) = amounts(&d, &rows);
     d.buchungen = rows;
+    if let Some(b) = d.bezug_id {
+        d.bezug_belegnr = tx.scalar(&format!("SELECT Belegnr FROM {TABLE} WHERE ID = ?"), &[Value::Int(b)]).await?.to_text();
+    }
     d.warnungen = warnings_tx(&mut tx, &d).await?;
     if tx.schema.has_table(ATTACHMENTS) {
         let sql = format!("SELECT Nr, Datei_Name, Datei_Typ, Datei_SHA256, {} AS datei_groesse FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ? ORDER BY Nr", length_of(tx.backend, "Datei"));
@@ -416,8 +471,40 @@ fn iban_key(s: &str) -> String {
 /// What the user should check before releasing `d` (only while it is neu):
 /// the supplier was found by name only; the IBAN of the invoice is not one
 /// stored for the supplier (address or bank accounts); a credit note.
+/// The numbers of the released credit notes referring to document `id` (v39), None without.
+async fn credits_on_tx(tx: &mut Tx, id: i64) -> Result<Option<String>> {
+    if !has_reference(&tx.schema) {
+        return Ok(None);
+    }
+    let nrs: Vec<String> = tx
+        .query(&format!("SELECT Belegnr FROM {TABLE} WHERE Bezug_ID = ? AND Status = '{RELEASED}' ORDER BY ID"), &[Value::Int(id)])
+        .await?
+        .iter()
+        .filter_map(|r| r.text("belegnr"))
+        .collect();
+    Ok((!nrs.is_empty()).then(|| nrs.join(", ")))
+}
+
+/// The refunds received on a document not reversed yet (their numbers), None without.
+fn refunds_left(rows: &[Booking]) -> Option<String> {
+    let v = payable_account(rows)?;
+    let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+    let nrs: Vec<&str> = rows
+        .iter()
+        .filter(|b| b.belegart == journal::KIND_PAYMENT && b.haben_konto == v && is_payment_head(b) && !reversed.contains(&b.id))
+        .map(|b| b.buchungsnr.as_str())
+        .collect();
+    (!nrs.is_empty()).then(|| nrs.join(", "))
+}
+
 async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
     let mut w = Vec::new();
+    if d.status == RELEASED && !d.gutschrift {
+        // said before a cancellation: the credit notes stay booked
+        if let Some(c) = credits_on_tx(tx, d.id).await? {
+            w.push(format!("Freigegebene Gutschriften beziehen sich auf diesen Beleg ({c}): ein Storno des Belegs storniert sie nicht"));
+        }
+    }
     if d.status != NEW {
         return Ok(w);
     }
@@ -426,8 +513,8 @@ async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
         Some(KIND_DEPOSIT) => w.push("Einlagebeleg – Sacheinlage aus dem Privatvermögen, gebucht an Privateinlagen; die privaten Kaufbelege liegen als Anhänge bei".to_string()),
         _ => {}
     }
-    if d.belegtyp.as_deref() == Some(CREDIT_NOTE) {
-        w.push("Gutschrift (Belegart 381): ElageR bucht Gutschriften noch nicht – Steuerberater fragen".to_string());
+    if d.gutschrift {
+        w.extend(credit_warnings(tx, d).await?);
     }
     let Some(adr) = d.adr_id else { return Ok(w) };
     if d.zuordnung.as_deref() == Some(MATCH_NAME) {
@@ -453,6 +540,86 @@ async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
     Ok(w)
 }
 
+/// Refusal of a credit note on a purchase paid privately (or a contribution):
+/// whether it reduces the private deposit or is a private withdrawal is not
+/// decided – ElageR does not guess.
+const PRIVATE_CREDIT: &str = "Gutschrift zu einem privat bezahlten Einkauf bzw. zu einem Eigen- oder Einlagebeleg: ob sie die Privateinlage mindert oder als Privatentnahme zu buchen ist, ist nicht festgelegt (Steuerberater fragen) – ElageR bucht sie nicht, der Beleg bleibt neu";
+
+/// Document `id` with its balance (in `tx`, no lock).
+async fn doc_tx(tx: &mut Tx, id: i64) -> Result<Option<IncomingDoc>> {
+    let Some(r) = tx.query_one(&format!("{} WHERE e.ID = ?", select_for(tx.backend, &tx.schema)), &[Value::Int(id)]).await? else { return Ok(None) };
+    let mut d = doc_of(&r)?;
+    let rows = rows_of(tx, id).await?;
+    (d.saldo, d.bezahlt) = amounts(&d, &rows);
+    Ok(Some(d))
+}
+
+/// What to know before releasing credit note `d`: its original is still open
+/// (ElageR does not set the two off against each other).
+async fn credit_warnings(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
+    let mut w = Vec::new();
+    let Some(b) = d.bezug_id else { return Ok(w) };
+    if let Some(o) = doc_tx(tx, b).await? {
+        if o.status == RELEASED && o.saldo.is_some_and(|s| s > Decimal::ZERO) {
+            w.push(format!(
+                "Der ursprüngliche Beleg {} ist noch offen ({}): ElageR verrechnet die Gutschrift nicht mit ihm – er bleibt offen, die Gutschrift steht als Guthaben beim Lieferanten, bis Zahlung und Erstattung gebucht sind",
+                o.belegnr,
+                journal::money(o.saldo.unwrap_or_default())
+            ));
+        }
+    }
+    Ok(w)
+}
+
+/// Checks a credit note before its release: no own receipt or contribution,
+/// not paid privately; its original (if given) is a released invoice of the
+/// same supplier, not paid privately, and the credit notes on it do not
+/// exceed its amount.
+async fn check_credit(tx: &mut Tx, d: &IncomingDoc, brutto: Decimal) -> Result<()> {
+    let nr = &d.belegnr;
+    if d.art.is_some() || d.zahlungsart.as_deref() == Some(PRIVATE) {
+        return Err(invalid(format!("Eingangsbeleg {nr}: {PRIVATE_CREDIT}")));
+    }
+    let Some(b) = d.bezug_id else { return Ok(()) };
+    // the original's row lock serialises releases of credit notes on it and its cancellation
+    // (READ COMMITTED: the sum below then sees what the other one committed)
+    tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(b)]).await?;
+    let o = doc_tx(tx, b).await?.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: ursprünglicher Beleg {b} nicht gefunden")))?;
+    if o.id == d.id || o.gutschrift {
+        return Err(invalid(format!("Eingangsbeleg {nr}: der Bezug {} ist selbst eine Gutschrift – den ursprünglichen Beleg (Rechnung) angeben", o.belegnr)));
+    }
+    if o.status != RELEASED {
+        return Err(conflict(format!("Eingangsbeleg {nr}: der ursprüngliche Beleg {} ist {} – Bezug nur auf einen freigegebenen Beleg", o.belegnr, o.status)));
+    }
+    if o.adr_id != d.adr_id {
+        return Err(invalid(format!("Eingangsbeleg {nr}: der ursprüngliche Beleg {} ist von einem anderen Lieferanten", o.belegnr)));
+    }
+    if o.art.is_some() || o.zahlungsart.as_deref() == Some(PRIVATE) {
+        return Err(invalid(format!("Eingangsbeleg {nr}: {PRIVATE_CREDIT}")));
+    }
+    if has_reference(&tx.schema) {
+        let others = tx
+            .query(
+                &format!("SELECT {} FROM {TABLE} WHERE Bezug_ID = ? AND Status = 'freigegeben' AND ID <> ?", dcol(tx.backend, "Brutto")),
+                &[Value::Int(b), Value::Int(d.id)],
+            )
+            .await?;
+        let mut sum = brutto;
+        for r in &others {
+            sum += dec(r, "brutto")?.unwrap_or_default();
+        }
+        if let Some(total) = o.brutto.filter(|t| sum > *t) {
+            return Err(invalid(format!(
+                "Eingangsbeleg {nr}: Gutschriften zu {} ergeben zusammen {}, mehr als der Beleg ({}) – Betrag oder Bezug prüfen",
+                o.belegnr,
+                journal::money(sum),
+                journal::money(total)
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Filter of [`list`].
 #[derive(Debug, Default, Clone, serde::Deserialize)]
 pub struct ListFilter {
@@ -476,7 +643,7 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend, has_private(&*db.schema().await)));
+    let mut sql = format!("{} WHERE 1 = 1", select_for(db.backend, &*db.schema().await));
     let mut p = Vec::new();
     let open_only = f.status.as_deref().map(str::trim) == Some("offen");
     if let Some(s) = f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -548,6 +715,8 @@ pub struct OpenPayable {
     pub belegnr: String,
     pub fremd_belegnr: Option<String>,
     pub status: String,
+    /// a credit note of the supplier (its amount reduces what is owed)
+    pub gutschrift: bool,
     pub adr_id: Option<i64>,
     pub kreditor_nr: Option<i64>,
     pub lieferant_name: Option<String>,
@@ -574,6 +743,7 @@ pub async fn open_payables(db: &Db, adr_id: Option<i64>) -> Result<Vec<OpenPayab
                 belegnr: d.belegnr,
                 fremd_belegnr: d.fremd_belegnr,
                 status: d.status,
+                gutschrift: d.gutschrift,
                 adr_id: d.adr_id,
                 kreditor_nr: d.kreditor_nr,
                 lieferant_name: d.lieferant_name,
@@ -895,8 +1065,10 @@ pub struct Form {
     pub bestellung_id: Option<i64>,
     pub projekt_id: Option<i64>,
     pub bemerkung: Option<String>,
-    /// not sent by a client: type code from the e-invoice
+    /// type code: from the e-invoice (fixed then), else `380` or `381` (credit note) by hand
     pub belegtyp: Option<String>,
+    /// a credit note's original document (v39)
+    pub bezug_id: Option<i64>,
     /// not sent by a client: how the supplier was found (see [`MATCH_NAME`])
     pub zuordnung: Option<String>,
 }
@@ -926,6 +1098,8 @@ pub const FIELDS: &[&str] = &[
     "bestellung_id",
     "projekt_id",
     "bemerkung",
+    "belegtyp",
+    "bezug_id",
 ];
 
 impl Form {
@@ -955,6 +1129,7 @@ impl Form {
             projekt_id: d.projekt_id,
             bemerkung: d.bemerkung.clone(),
             belegtyp: d.belegtyp.clone(),
+            bezug_id: d.bezug_id,
             zuordnung: d.zuordnung.clone(),
         }
     }
@@ -1059,6 +1234,14 @@ pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
             "bestellung_id" => f.bestellung_id = j_int(v, k)?,
             "projekt_id" => f.projekt_id = j_int(v, k)?,
             "bemerkung" => f.bemerkung = j_text(v, k)?,
+            "belegtyp" => {
+                f.belegtyp = match j_text(v, k)? {
+                    None => None,
+                    Some(t) if t == INVOICE_TYPE || t == CREDIT_NOTE => Some(t),
+                    Some(t) => return Err(invalid(format!("Belegtyp „{t}“: 380 (Rechnung) oder 381 (Gutschrift)"))),
+                }
+            }
+            "bezug_id" => f.bezug_id = j_int(v, k)?,
             other => return Err(invalid(format!("Feld „{other}“ unbekannt (erlaubt: {})", FIELDS.join(", ")))),
         }
     }
@@ -1094,6 +1277,31 @@ pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<(
         }
         if f.projekt_id.is_none() {
             f.projekt_id = order_project(db, b).await?;
+        }
+    }
+    if let Some(b) = f.bezug_id {
+        if !has_reference(&*db.schema().await) {
+            return Err(conflict("Der Bezug einer Gutschrift braucht die ElageR-Erweiterung v39: ElageR einmal mit beschreibbarer Datenbank starten"));
+        }
+        if f.belegtyp.as_deref() != Some(CREDIT_NOTE) {
+            return Err(invalid("Bezug auf einen ursprünglichen Beleg nur bei einer Gutschrift (Belegtyp 381)"));
+        }
+        let r = db
+            .query_one(&format!("SELECT Status, Adr_ID, Projekt_ID, Bestellung_ID, Belegtyp FROM {TABLE} WHERE ID = ?"), &[Value::Int(b)])
+            .await?
+            .ok_or_else(|| invalid(format!("Ursprünglicher Beleg {b} nicht gefunden")))?;
+        if text(&r, "status") != RELEASED || text(&r, "belegtyp") == CREDIT_NOTE {
+            return Err(invalid(format!("Ursprünglicher Beleg {b}: nur ein freigegebener Beleg (keine Gutschrift) kann Bezug einer Gutschrift sein")));
+        }
+        if f.adr_id.is_some() && r.int("adr_id") != f.adr_id {
+            return Err(invalid(format!("Ursprünglicher Beleg {b} ist von einem anderen Lieferanten")));
+        }
+        // the credit note belongs to the project and order of its original unless given
+        if f.projekt_id.is_none() {
+            f.projekt_id = r.int("projekt_id");
+        }
+        if f.bestellung_id.is_none() {
+            f.bestellung_id = r.int("bestellung_id");
         }
     }
     if let Some(p) = f.projekt_id {
@@ -1199,13 +1407,21 @@ pub(crate) async fn insert_kind_tx(
         (false, _) => (String::new(), String::new()),
     };
     let mut kind_vals = Vec::new();
+    if let Some(b) = f.bezug_id {
+        if !has_reference(&tx.schema) {
+            return Err(conflict("Der Bezug einer Gutschrift braucht die ElageR-Erweiterung v39"));
+        }
+        pcol.push_str(", Bezug_ID");
+        pval.push_str(", ?");
+        kind_vals.push(Value::Int(b));
+    }
     if let Some((art, pos)) = kind {
         if !has_private(&tx.schema) {
             return Err(conflict("Eigen- und Einlagebelege brauchen die ElageR-Erweiterung v37"));
         }
         pcol.push_str(", Art, Positionen");
         pval.push_str(", ?, ?");
-        kind_vals = vec![Value::Text(art.into()), Value::Text(pos.into())];
+        kind_vals.extend([Value::Text(art.into()), Value::Text(pos.into())]);
     }
     let id = insert(
         tx,
@@ -1290,7 +1506,13 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
     // type code and how the supplier was found come from the file, also
     // when the client sent the (prefilled, reviewed) fields itself
     let from_file = pre.as_ref().map(Form::from_prefill).unwrap_or_default();
-    form.belegtyp = from_file.belegtyp;
+    if let Some(ft) = from_file.belegtyp {
+        // the e-invoice says what it is; by hand only without one
+        if input.contains_key("belegtyp") && form.belegtyp.as_deref() != Some(ft.as_str()) {
+            return Err(invalid(format!("Belegtyp {ft} steht in der E-Rechnung und ist nicht änderbar")));
+        }
+        form.belegtyp = Some(ft);
+    }
     form.zuordnung = match form.adr_id {
         None => None,
         Some(a) if from_file.adr_id == Some(a) => from_file.zuordnung,
@@ -1318,6 +1540,12 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     }
     let mut f = Form::of(&d);
     apply(&mut f, input)?;
+    if f.belegtyp != d.belegtyp && d.format.as_deref().is_some_and(|x| EINVOICE_FORMATS.contains(&x)) && d.belegtyp.is_some() {
+        return Err(invalid(format!("Belegtyp {} steht in der E-Rechnung und ist nicht änderbar", d.belegtyp.as_deref().unwrap_or(""))));
+    }
+    if f.bezug_id == Some(id) {
+        return Err(invalid(format!("Eingangsbeleg {}: eine Gutschrift kann sich nicht auf sich selbst beziehen", d.belegnr)));
+    }
     if f.adr_id != d.adr_id {
         f.zuordnung = f.adr_id.map(|_| MATCH_MANUAL.to_string());
     }
@@ -1355,11 +1583,16 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
         (false, true) => ", Zahlung_Privat = NULL",
         (false, false) => "",
     };
+    // v39: the original of a credit note (checked in check_form)
+    let (rset, rval) = match has_reference(&tx.schema) {
+        true => (", Bezug_ID = ?", vec![opt_int(f.bezug_id)]),
+        false => ("", vec![]),
+    };
     tx.execute_owned(
         &format!(
             "UPDATE {TABLE} SET Adr_ID = ?, Lieferant_Name = ?, Lieferant_Anschrift = ?, Lieferant_UStIdNr = ?, Lieferant_IBAN = ?, Fremd_Belegnr = ?, \
              Belegdatum = ?, Eingang_Am = ?, Faellig = ?, Brutto = {m}, Netto_19 = {m}, USt_19 = {m}, Netto_7 = {m}, USt_7 = {m}, Netto_0 = {m}, \
-             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ?, Zuordnung = ?{pset} WHERE ID = ?"
+             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ?, Zuordnung = ?, Belegtyp = ?{pset}{rset} WHERE ID = ?"
         ),
         vec![
             opt_int(f.adr_id),
@@ -1386,8 +1619,12 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
             opt_int(f.projekt_id),
             t(&f.bemerkung),
             t(&f.zuordnung),
-            Value::Int(id),
-        ],
+            t(&f.belegtyp),
+        ]
+        .into_iter()
+        .chain(rval)
+        .chain([Value::Int(id)])
+        .collect(),
     )
     .await?;
     tx.commit().await?;
@@ -1470,6 +1707,9 @@ pub struct ReleasePlan {
     pub betrag: Decimal,
     pub kreditor_nr: Option<i64>,
     pub text: String,
+    /// a credit note: `soll_konto` is the payables (or money) account,
+    /// `haben_konto` the expense account (`buchungsfall`)
+    pub gutschrift: bool,
     /// what to check before releasing (see [`IncomingDoc::warnungen`])
     pub warnungen: Vec<String>,
 }
@@ -1504,10 +1744,8 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
     if d.waehrung != "EUR" {
         return Err(invalid(format!("Eingangsbeleg {nr}: nur Euro wird gebucht")));
     }
-    if d.belegtyp.as_deref() == Some(CREDIT_NOTE) {
-        return Err(invalid(format!(
-            "Eingangsbeleg {nr} ist eine Gutschrift (Belegart 381): Gutschriften bucht ElageR noch nicht (offener Punkt, Steuerberater prüft) – der Beleg bleibt neu"
-        )));
+    if d.gutschrift {
+        check_credit(tx, d, brutto).await?;
     }
     let parts = [d.netto_19, d.ust_19, d.netto_7, d.ust_7, d.netto_0];
     if parts.iter().any(Option::is_some) {
@@ -1520,7 +1758,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
             )));
         }
     }
-    if case == GWG {
+    if case == GWG && !d.gutschrift {
         let netto: Decimal = if parts.iter().any(Option::is_some) { [d.netto_19, d.netto_7, d.netto_0].iter().map(|x| x.unwrap_or_default()).sum() } else { brutto };
         if netto > Decimal::from(GWG_LIMIT) {
             return Err(invalid(format!(
@@ -1570,13 +1808,19 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
         }
     };
     let kreditor = tx.scalar(&format!("SELECT Kreditor_Nr FROM {CREDITORS} WHERE Adr_ID = ?"), &[Value::Int(adr)]).await?.as_i64();
+    // a credit note the other way round: payables (or the refund's money account) to expense
+    let (soll_konto, haben_konto) = match d.gutschrift {
+        false => (acc.get(&case)?, acc.get(&gegen)?),
+        true => (acc.get(&gegen)?, acc.get(&case)?),
+    };
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
         kontenrahmen: acc.chart.clone(),
         belegdatum,
-        soll_konto: acc.get(&case)?,
-        haben_konto: acc.get(&gegen)?,
+        soll_konto,
+        haben_konto,
+        gutschrift: d.gutschrift,
         buchungsfall: case,
         gegen_buchungsfall: gegen,
         betrag: brutto,
@@ -1613,6 +1857,9 @@ pub struct Booked {
     /// open payable afterwards
     pub saldo: Option<Decimal>,
     pub buchungen: Vec<String>,
+    /// what to check afterwards (a refund left without its payment, credit notes on a cancelled document)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
 }
 
 /// Releases document `id`: books it (expense to payables, or to bank, cash
@@ -1641,7 +1888,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
         kontenrahmen: plan.kontenrahmen.clone(),
         betrag: plan.betrag,
         buchungsfall: plan.buchungsfall.clone(),
-        belegart: journal::KIND_INVOICE,
+        belegart: if plan.gutschrift { journal::KIND_CREDIT } else { journal::KIND_INVOICE },
         belegnr: d.belegnr.clone(),
         rechnung_id: None,
         adr_id: d.adr_id,
@@ -1661,7 +1908,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({nr}, {})", d.belegnr, actor.user);
     let after = get(db, id).await?;
-    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr] })
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr], warnungen: Vec::new() })
 }
 
 /// A payment of an open document.
@@ -1677,6 +1924,10 @@ pub struct PaymentInput {
     pub bankkonto_id: Option<i64>,
     /// fee of this payment (bank or PayPal)
     pub gebuehr: Option<Decimal>,
+    /// pay more than is open (open point 14): the rest is a credit with the
+    /// supplier; only when asked for explicitly
+    #[serde(default)]
+    pub ueberzahlung: bool,
 }
 
 /// Locks document `id` and reads it with its bookings (in `tx`).
@@ -1684,7 +1935,7 @@ async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
     tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
-    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend, has_private(&tx.schema))), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_for(tx.backend, &tx.schema)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
     let d = doc_of(&r)?;
     let rows = rows_of(tx, id).await?;
     Ok((d, rows))
@@ -1699,6 +1950,9 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let nr = d.belegnr.clone();
     if d.status != RELEASED {
         return Err(conflict(format!("Eingangsbeleg {nr} ist {}: Zahlung nur für freigegebene Belege", d.status)));
+    }
+    if d.gutschrift {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist eine Gutschrift: keine Zahlung – das Geld des Lieferanten über „Erstattung erhalten“ buchen")));
     }
     let v = payable_of(&rows, d.zahlungsart.is_some()).ok_or_else(|| conflict(format!("Eingangsbeleg {nr} wurde bei der Freigabe schon als bezahlt gebucht")))?;
     let open = balance(&rows, &v);
@@ -1724,12 +1978,22 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         None if open <= Decimal::ZERO => return Err(conflict(format!("Eingangsbeleg {nr} ist bezahlt (offen {})", journal::money(open)))),
         None => open,
     };
-    if betrag > open {
-        return Err(invalid(format!("Zahlbetrag {} ist größer als der offene Betrag {} von {nr}", journal::money(betrag), journal::money(open))));
+    if betrag > open && open <= Decimal::ZERO {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist bezahlt (offen {}): keine weitere Zahlung – ein Guthaben über „Erstattung erhalten“ ausgleichen", journal::money(open))));
+    }
+    if betrag > open && !p.ueberzahlung {
+        return Err(invalid(format!(
+            "Zahlbetrag {} ist größer als der offene Betrag {} von {nr}: eine Überzahlung (Guthaben beim Lieferanten) nur ausdrücklich (ueberzahlung: true)",
+            journal::money(betrag),
+            journal::money(open.max(Decimal::ZERO))
+        )));
     }
     let chart = rows.iter().find(|b| is_release(b)).map(|b| b.kontenrahmen.clone()).ok_or_else(|| anyhow!("Eingangsbeleg {nr}: Freigabebuchung fehlt"))?;
     let acc = Accounts::of_chart(&mut tx, &chart).await?;
     let bank = if own == BANK { journal::own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    if betrag > open {
+        tracing::warn!("Überzahlung an den Lieferanten: {} auf {nr} (offen {})", journal::money(betrag), journal::money(open));
+    }
     let base = Post {
         belegdatum: am,
         soll: v.clone(),
@@ -1758,7 +2022,93 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
     tx.commit().await?;
     tracing::info!("Zahlung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
-    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done })
+    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
+}
+
+/// A refund received from a supplier ("Erstattung erhalten").
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+pub struct RefundInput {
+    /// default today
+    pub am: Option<NaiveDate>,
+    /// default the whole credit; never more
+    pub betrag: Option<Decimal>,
+    /// bank (default), kasse or paypal
+    pub konto: Option<String>,
+    /// own bank account (bank only); default the standard account
+    pub bankkonto_id: Option<i64>,
+}
+
+/// Books a refund the supplier paid on a released document with a credit
+/// (negative balance: a credit note, an over-payment): bank, cash or PayPal
+/// to payables, at most the credit, dated `am` (default today; not in the
+/// future, not before the document date). Reversed like a payment
+/// ([`cancel_payment`]).
+pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<Booked> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin(&actor.user).await?;
+    let (d, rows) = locked(&mut tx, id).await?;
+    let nr = d.belegnr.clone();
+    if d.status != RELEASED {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist {}: Erstattung nur für freigegebene Belege", d.status)));
+    }
+    let v = payable_of(&rows, d.zahlungsart.is_some())
+        .ok_or_else(|| conflict(format!("Eingangsbeleg {nr} wurde bei der Freigabe schon als bezahlt bzw. erstattet gebucht: kein Guthaben offen")))?;
+    let open = balance(&rows, &v);
+    if open >= Decimal::ZERO {
+        return Err(conflict(format!("Eingangsbeleg {nr} hat kein Guthaben beim Lieferanten (offen {}): nichts zu erstatten", journal::money(open))));
+    }
+    let credit = -open;
+    let betrag = match journal::positive(p.betrag, "Erstattungsbetrag")? {
+        Some(b) => b,
+        None if p.betrag.is_some() => return Err(invalid("Erstattungsbetrag 0,00 € muss größer als 0 sein")),
+        None => credit,
+    };
+    if betrag > credit {
+        return Err(invalid(format!("Erstattungsbetrag {} ist größer als das Guthaben {} von {nr}", journal::money(betrag), journal::money(credit))));
+    }
+    let today = super::today();
+    let am = p.am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Erstattungsdatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
+    }
+    if let Some(datum) = d.belegdatum.filter(|b| am < *b) {
+        return Err(invalid(format!("Erstattungsdatum {} liegt vor dem Belegdatum {}", super::einvoice::de_date(am), super::einvoice::de_date(datum))));
+    }
+    // the credit exists from the document's last booking on (release, payment)
+    if let Some(last) = rows.iter().filter_map(|b| b.belegdatum).max().filter(|l| am < *l) {
+        return Err(invalid(format!("Erstattungsdatum {} liegt vor der letzten Buchung des Belegs vom {}", super::einvoice::de_date(am), super::einvoice::de_date(last))));
+    }
+    let own = journal::payment_account(p.konto.as_deref())?;
+    if own != BANK && p.bankkonto_id.is_some() {
+        return Err(invalid("Bankkonto nur bei Erstattung auf die Bank angeben"));
+    }
+    let chart = rows.iter().find(|b| is_release(b)).map(|b| b.kontenrahmen.clone()).ok_or_else(|| anyhow!("Eingangsbeleg {nr}: Freigabebuchung fehlt"))?;
+    let acc = Accounts::of_chart(&mut tx, &chart).await?;
+    let bank = if own == BANK { journal::own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let post = Post {
+        belegdatum: am,
+        soll: acc.get(own)?,
+        haben: v.clone(),
+        kontenrahmen: acc.chart.clone(),
+        betrag,
+        buchungsfall: own.into(),
+        belegart: journal::KIND_PAYMENT,
+        belegnr: nr.clone(),
+        rechnung_id: None,
+        adr_id: d.adr_id,
+        bankkonto_id: bank,
+        gegen_bankkonto_id: None,
+        storno_von_id: None,
+        text: format!("Erstattung {}", booking_text_of(&d)),
+        eingangsbeleg_id: Some(id),
+        projekt_id: None,
+    };
+    let done = vec![journal::post(&mut tx, actor, &post).await?];
+    let rows = rows_of(&mut tx, id).await?;
+    let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
+    tx.commit().await?;
+    tracing::info!("Erstattung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
+    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
 }
 
 /// Mirror of booking `b` dated `am` (accounts swapped, `Storno_Von_ID`).
@@ -1818,15 +2168,26 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     let am = check_reversal_date(am, head.belegdatum, "dem Zahlungsdatum")?;
     let mut group = vec![rows[i].clone()];
     group.extend(rows[i + 1..].iter().take_while(|b| b.belegart == journal::KIND_PAYMENT && b.buchungsfall == BANK_FEES).cloned());
+    // a refund received credits the payables account
+    let what = if payable_account(&rows).is_some_and(|v| head.haben_konto == v) { "Erstattung" } else { "Zahlung" };
     let mut done = Vec::new();
     for b in &group {
-        done.push(journal::post(&mut tx, actor, &mirror(b, am, journal::KIND_PAYMENT_CANCEL, format!("Storno Zahlung {} ({})", b.buchungsnr, d.belegnr))).await?);
+        done.push(journal::post(&mut tx, actor, &mirror(b, am, journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr))).await?);
     }
     let rows = rows_of(&mut tx, id).await?;
     let saldo = payable_of(&rows, d.zahlungsart.is_some()).map(|v| decimal::fixed(balance(&rows, &v), Scale::Money));
+    let mut warnungen = Vec::new();
+    if what == "Zahlung" {
+        if let Some(r) = refunds_left(&rows) {
+            warnungen.push(format!("Zu {} ist eine Erstattung des Lieferanten gebucht ({r}): nach dem Storno dieser Zahlung ist sie ohne Überzahlung – prüfen, ob auch die Erstattung zu stornieren ist", d.belegnr));
+        }
+    }
     tx.commit().await?;
     tracing::info!("Zahlung {} zu Eingangsbeleg {} storniert ({})", head.buchungsnr, d.belegnr, actor.user);
-    Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done })
+    for w in &warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done, warnungen })
 }
 
 /// Cancels a released document: every booking of it not reversed yet is
@@ -1843,19 +2204,23 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
     let last = rows.iter().filter_map(|b| b.belegdatum).max();
     let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
     let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+    let v = payable_account(&rows);
     let mut done = Vec::new();
     for b in rows.iter().filter(|b| b.storno_von_id.is_none() && !reversed.contains(&b.id)) {
+        // a refund received credits the payables account
+        let what = if b.belegart == journal::KIND_PAYMENT && v.as_deref() == Some(b.haben_konto.as_str()) { "Erstattung" } else { "Zahlung" };
         let (kind, txt) = match b.belegart.as_str() {
-            journal::KIND_INVOICE => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
-            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno Zahlung {} ({})", b.buchungsnr, d.belegnr)),
+            journal::KIND_INVOICE | journal::KIND_CREDIT => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
+            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr)),
         };
         done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
     }
     tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
+    let warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
     let after = get(db, id).await?;
-    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done })
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done, warnungen })
 }
 
 #[cfg(test)]

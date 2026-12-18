@@ -17,7 +17,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { decInput, localToday } from '../lib/sales.js';
-  import { EXPENSE_CASES, MONEY_FIELDS, toForm, fromForm, amountsOk } from '../lib/incoming.js';
+  import { EXPENSE_CASES, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
   // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
   let { view = 'incoming', openId = null } = $props();
@@ -45,6 +45,26 @@
     lookups.addresses.filter((a) => !Number(a.gesperrt)).map((a) => ({ value: a.id, label: a.bezeichnung, hint: [a.ort, a.usstid].filter(Boolean).join(' · ') })),
   );
   const caseLabel = (c) => (c ? t(`incoming.case.${c}`) : '');
+  // the originals a credit note (381) may refer to: released documents of the same supplier, no credit notes
+  let refs = $state({});
+  async function loadRefs(adr) {
+    if (!adr || refs[adr]) return;
+    refs[adr] = [];
+    try {
+      const docs = await api.get(`/sales/incoming${qs({ status: 'freigegeben', adr_id: adr })}`);
+      refs[adr] = docs.filter((d) => !d.gutschrift).map((d) => ({ value: d.id, label: `${d.belegnr} ${d.fremd_belegnr ?? ''}`.trim(), hint: [date(d.belegdatum), d.brutto != null ? euro(d.brutto) : ''].filter(Boolean).join(' · ') }));
+    } catch (e) { delete refs[adr]; fail(e); }
+  }
+  $effect(() => { for (const f of [capForm, form]) if (f?.belegtyp === CREDIT_NOTE && f.adr_id) loadRefs(f.adr_id); });
+  // the code of an e-invoice (from its file) is not changed by hand
+  const einvoice = (format) => /zugferd|xrechnung/.test(format ?? '');
+  const typeFixed = (f) => (f === form && doc?.id ? einvoice(doc.format) && !!doc.belegtyp : !!capRead?.typ && einvoice(capRead?.format));
+  const refOptions = (f) => {
+    const own = refs[f.adr_id] ?? [];
+    // the stored original stays selectable (shown by its number)
+    return f.bezug_id && doc?.bezug_id === f.bezug_id && !own.some((o) => o.value === f.bezug_id)
+      ? [{ value: f.bezug_id, label: doc.bezug_belegnr ?? String(f.bezug_id) }, ...own] : own;
+  };
   const openSum = $derived(payables.reduce((s, r) => s + Number(r.saldo), 0));
 
   // ---- capture: upload → prefill preview → store ----
@@ -118,12 +138,14 @@
     try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
     // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
     const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
+    // a credit note books the other way round: payables (or the money refunded) to the expense
+    const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + t('incoming.release_text', {
+      text: warn + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + t('incoming.release_text', {
         nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
-        soll: `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
-        haben: `${plan.haben_konto} ${t(`incoming.against.${plan.gegen_buchungsfall}`)}`,
+        soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
+        haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
         rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
       }),
       ok: t('incoming.release_ok'),
@@ -163,21 +185,35 @@
     try { setDoc(await api.post(`/sales/incoming/${doc.id}/discard`, { confirm: true })); } catch (err) { fail(err); } finally { busy = false; }
   }
   async function cancelDoc() {
-    if (!(await ask({ title: t('incoming.cancel'), text: t('incoming.cancel_text', { nr: doc.belegnr }), ok: t('incoming.cancel'), danger: true }))) return;
+    // e.g. credit notes on this document stay booked
+    const warn = doc.warnungen?.length ? `\n\n${doc.warnungen.map((w) => `⚠ ${w}`).join('\n')}` : '';
+    if (!(await ask({ title: t('incoming.cancel'), text: t('incoming.cancel_text', { nr: doc.belegnr }) + warn, ok: t('incoming.cancel'), danger: true }))) return;
     busy = true;
     try {
-      await api.post(`/sales/incoming/${doc.id}/cancel`, { confirm: true });
+      const r = await api.post(`/sales/incoming/${doc.id}/cancel`, { confirm: true });
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
   const reversible = (b) => b.belegart === 'Zahlung' && ['bank', 'kasse', 'paypal'].includes(b.buchungsfall)
     && !(doc?.buchungen ?? []).some((x) => x.storno_von_id === b.id);
+  // the payables account: credit of the release, debit for a credit note; a refund received credits it
+  const payable = $derived.by(() => {
+    const rel = (doc?.buchungen ?? []).find((x) => (x.belegart === 'Rechnung' || x.belegart === 'Gutschrift') && !x.storno_von_id);
+    return rel ? (doc.gutschrift ? rel.soll_konto : rel.haben_konto) : null;
+  });
+  const isRefund = (b) => b.belegart === 'Zahlung' && payable != null && b.haben_konto === payable;
   async function cancelPayment(b) {
-    if (!(await ask({ title: t('sales.cancel_payment'), text: t('sales.cancel_payment_text', { nr: b.buchungsnr, betrag: euro(b.betrag) }), ok: t('sales.cancel_payment'), danger: true }))) return;
+    const what = isRefund(b) ? 'incoming.cancel_refund' : 'sales.cancel_payment';
+    // a refund still booked would lose the over-payment it paid back: say so
+    const refunds = isRefund(b) ? [] : (doc?.buchungen ?? []).filter((x) => isRefund(x) && reversible(x)).map((x) => x.buchungsnr);
+    const warn = refunds.length ? `\n\n⚠ ${t('incoming.cancel_payment_refunded', { nr: refunds.join(', ') })}` : '';
+    if (!(await ask({ title: t(what), text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }) + warn, ok: t(what), danger: true }))) return;
     busy = true;
     try {
       const r = await api.post(`/sales/incoming/payments/${b.id}/cancel`, { confirm: true });
       toast(t('sales.payment_cancelled', { saldo: euro(r.saldo ?? 0) }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
@@ -221,8 +257,9 @@
   let payFor = $state(null);
   let payForm = $state(null);
   let ownBanks = $state([]);
-  async function openPay(id, saldo) {
-    payFor = { id, saldo };
+  // refund: "Erstattung erhalten" (money from the supplier for a credit: credit note, over-payment)
+  async function openPay(id, saldo, refund = false) {
+    payFor = { id, saldo, refund };
     payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '' };
     payOpen = true;
     try {
@@ -246,11 +283,36 @@
     const betrag = num(payForm.betrag), gebuehr = num(payForm.gebuehr);
     if ((payForm.betrag.trim() !== '' && betrag === null) || (payForm.gebuehr.trim() !== '' && gebuehr === null)) { fail(new Error(t('sales.bad_amount'))); return; }
     const cash = payForm.konto === 'kasse';
+    const open = Number(payFor.saldo);
+    let ueberzahlung = false;
+    if (payFor.refund) {
+      const amount = betrag ?? -open;
+      if (amount > -open) { fail(new Error(t('sales.refund_too_much', { betrag: euro(-open) }))); return; }
+      const konto = t(`sales.pay_${payForm.konto === 'kasse' ? 'cash' : payForm.konto}`);
+      if (!(await ask({ title: t('incoming.refund'), text: t('incoming.refund_text', { betrag: euro(amount), konto, am: date(payForm.am) }), ok: t('sales.refund_book') }))) return;
+    } else if (betrag !== null && Number(betrag) > open) {
+      // more than is open: a credit with the supplier, only when confirmed
+      if (!(await ask({ title: t('incoming.overpay'), text: t('incoming.overpay_text', { betrag: euro(betrag), offen: euro(Math.max(open, 0)), rest: euro(Number(betrag) - Math.max(open, 0)) }), ok: t('incoming.overpay_ok'), danger: true }))) return;
+      ueberzahlung = true;
+    }
     if (!(await lateOk(payForm.am))) return;
     busy = true;
+    if (payFor.refund) {
+      try {
+        const r = await api.post(`/sales/incoming/${payFor.id}/refund`, {
+          confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
+          bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
+        });
+        payOpen = false;
+        toast(t('incoming.refund_booked', { saldo: euro(r.saldo ?? 0) }));
+        if (docOpen && doc?.id === payFor.id) setDoc(await api.get(`/sales/incoming/${doc.id}`));
+        else load();
+      } catch (err) { fail(err); } finally { busy = false; }
+      return;
+    }
     try {
       // the dialog is the confirmation: its button books, the hint says bookings are final
-      const r = await api.post(`/sales/incoming/${payFor.id}/payment`, {
+      const r = await api.post(`/sales/incoming/${payFor.id}/payment`, { ueberzahlung,
         confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
         bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
         gebuehr: cash ? null : gebuehr,
@@ -299,6 +361,20 @@
     <label class="field">{t('incoming.received')}<input type="date" bind:value={f.eingang_am} disabled={!editable || !!doc?.id} /></label>
     <label class="field">{t('sales.due')}<input type="date" bind:value={f.faellig} disabled={!editable} /></label>
     <label class="field">{t('incoming.gross')}<input bind:value={f.brutto} inputmode="decimal" disabled={!editable} required={editable} /></label>
+    <label class="field">{t('incoming.doc_type')}
+      <!-- an e-invoice's code is fixed; 380/381 by hand only without one -->
+      <select bind:value={f.belegtyp} disabled={!editable || typeFixed(f)}>
+        <option value={f.belegtyp_alt === '380' ? '380' : ''}>{t('incoming.type.380')}</option>
+        <option value={CREDIT_NOTE}>{t('incoming.type.381')}</option>
+        {#if f.belegtyp && !['', '380', CREDIT_NOTE].includes(f.belegtyp)}<option value={f.belegtyp}>{f.belegtyp}</option>{/if}
+      </select>
+    </label>
+    {#if f.belegtyp === CREDIT_NOTE}
+      <label class="field">{t('incoming.original')}
+        {#if editable}<SearchSelect bind:value={f.bezug_id} options={refOptions(f)} empty="—" />{:else}<input value={doc?.bezug_belegnr ?? ''} disabled />{/if}
+      </label>
+      <p class="small muted wide">{t('incoming.credit_hint')}</p>
+    {/if}
     <label class="field wide">{t('incoming.case_label')}
       <select bind:value={f.buchungsfall} disabled={!editable}>
         <option value="">—</option>
@@ -375,7 +451,7 @@
         <tbody>
           {#each rows as r (r.id)}
             <tr class="click" onclick={() => openDoc(r.id)}>
-              <td class="mono"><button class="link mono" type="button" onclick={(e) => { e.stopPropagation(); openDoc(r.id); }}>{r.belegnr}</button>{#if r.quelle === 'imap'} <span class="small muted" title={t('incoming.from_mail')}>✉</span>{/if}{#if r.art}<div class="small copper">{t(`own.kind.${r.art}`)}</div>{/if}</td>
+              <td class="mono"><button class="link mono" type="button" onclick={(e) => { e.stopPropagation(); openDoc(r.id); }}>{r.belegnr}</button>{#if r.quelle === 'imap'} <span class="small muted" title={t('incoming.from_mail')}>✉</span>{/if}{#if r.art}<div class="small copper">{t(`own.kind.${r.art}`)}</div>{/if}{#if r.gutschrift}<div class="small copper">{t('incoming.type.381')}</div>{/if}</td>
               <td>{r.lieferant_name ?? ''}{#if r.kreditor_nr}<div class="small muted mono">{r.kreditor_nr}</div>{/if}</td>
               <td class="mono">{r.fremd_belegnr ?? ''}</td>
               <td class="mono">{date(r.belegdatum)}</td>
@@ -399,7 +475,7 @@
       <tbody>
         {#each payables as o (o.eingangsbeleg_id)}
           <tr>
-            <td class="mono"><button class="link mono" onclick={() => openDoc(o.eingangsbeleg_id)}>{o.belegnr}</button></td>
+            <td class="mono"><button class="link mono" onclick={() => openDoc(o.eingangsbeleg_id)}>{o.belegnr}</button>{#if o.gutschrift}<div class="small copper">{t('incoming.type.381')}</div>{/if}</td>
             <td>{o.lieferant_name ?? ''}{#if o.kreditor_nr}<div class="small muted mono">{o.kreditor_nr}</div>{/if}</td>
             <td class="mono">{o.fremd_belegnr ?? ''}</td>
             <td class="mono">{date(o.belegdatum)}</td>
@@ -407,7 +483,7 @@
             <td class="num mono">{o.betrag != null ? euro(o.betrag) : ''}</td>
             <td class="num mono">{euro(o.bezahlt ?? 0)}</td>
             <td class="num mono"><strong>{euro(o.saldo)}</strong></td>
-            <td>{#if Number(o.saldo) > 0}<button class="btn small" onclick={() => openPay(o.eingangsbeleg_id, o.saldo)}>{t('sales.record_payment')}</button>{/if}</td>
+            <td>{#if Number(o.saldo) > 0}<button class="btn small" onclick={() => openPay(o.eingangsbeleg_id, o.saldo)}>{t('sales.record_payment')}</button>{:else if Number(o.saldo) < 0}<button class="btn small" onclick={() => openPay(o.eingangsbeleg_id, o.saldo, true)} title={t('incoming.refund_hint')}>{t('incoming.refund')}</button>{/if}</td>
           </tr>
         {/each}
       </tbody>
@@ -457,7 +533,6 @@
           <ul>{#each doc.warnungen as w}<li>{w}</li>{/each}</ul>
         </div>
       {/if}
-      {#if doc.belegtyp && doc.belegtyp !== '380'}<p class="small">{t('incoming.doc_type')} <span class="mono">{doc.belegtyp}</span></p>{/if}
       {@render fields(form, doc.status === 'neu')}
       {#if doc.anhaenge?.length || (canAttach(doc))}
         <h4>{t('own.attachments')}</h4>
@@ -480,7 +555,7 @@
               <tr class:rev={b.storno_von_id}>
                 <td class="mono">{b.buchungsnr}</td><td class="mono">{date(b.belegdatum)}</td><td>{t(`journal.kind.${b.belegart}`)}</td>
                 <td class="mono">{b.soll_konto} / {b.haben_konto}</td><td class="num mono">{euro(b.betrag)}</td>
-                <td>{#if reversible(b) && doc.status === 'freigegeben'}<button type="button" class="btn small" onclick={() => cancelPayment(b)} disabled={busy}>{t('sales.cancel_payment')}</button>{/if}</td>
+                <td>{#if reversible(b) && doc.status === 'freigegeben'}<button type="button" class="btn small" onclick={() => cancelPayment(b)} disabled={busy}>{t(isRefund(b) ? 'incoming.cancel_refund' : 'sales.cancel_payment')}</button>{/if}</td>
               </tr>
             {/each}
           </tbody>
@@ -496,18 +571,19 @@
       <button class="btn primary" type="button" onclick={release} disabled={busy}>{t('incoming.release')}</button>
     {:else if doc?.status === 'freigegeben'}
       <button class="btn danger" type="button" onclick={cancelDoc} disabled={busy}>{t('incoming.cancel')}</button>
-      {#if Number(doc.saldo) > 0}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}
+      {#if Number(doc.saldo) > 0 && !doc.gutschrift}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}
+      {#if Number(doc.saldo) < 0}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo, true)} title={t('incoming.refund_hint')}>{t('incoming.refund')}</button>{/if}
     {/if}
     <button class="btn" type="button" onclick={() => (docOpen = false)}>{t('common.close')}</button>
   {/snippet}
 </Modal>
 
-<Modal bind:open={payOpen} title={t('sales.record_payment')} width={460}>
+<Modal bind:open={payOpen} title={t(payFor?.refund ? 'incoming.refund' : 'sales.record_payment')} width={460}>
   {#if payFor && payForm}
     <form id={`ipay-${uid}`} class="form" onsubmit={pay}>
-      <p class="small">{t('journal.balance')}: <strong class="mono">{euro(payFor.saldo)}</strong></p>
-      <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
-      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t('sales.payment_rest')} /></label>
+      <p class="small">{t('journal.balance')}: <strong class="mono">{euro(payFor.saldo)}</strong>{#if payFor.refund} <span class="small muted">{t('incoming.credit_with_supplier')}</span>{/if}</p>
+      <label class="field">{t(payFor.refund ? 'sales.refunded_on' : 'sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
+      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t(payFor.refund ? 'sales.refund_all' : 'sales.payment_rest')} /></label>
       <label class="field">{t('sales.pay_account')}
         <select bind:value={payForm.konto}>
           <option value="bank">{t('sales.pay_bank')}</option>
@@ -522,13 +598,13 @@
           </select>
         </label>
       {/if}
-      {#if payForm.konto !== 'kasse'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
-      <p class="small muted">{t('sales.payment_hint')}</p>
+      {#if payForm.konto !== 'kasse' && !payFor.refund}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+      <p class="small muted">{t(payFor.refund ? 'incoming.refund_hint' : 'incoming.payment_hint')}</p>
     </form>
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (payOpen = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="submit" form={`ipay-${uid}`} disabled={busy}>{t('sales.book_payment')}</button>
+    <button class="btn primary" type="submit" form={`ipay-${uid}`} disabled={busy}>{t(payFor?.refund ? 'sales.refund_book' : 'sales.book_payment')}</button>
   {/snippet}
 </Modal>
 

@@ -36,7 +36,9 @@
   const pct = (m) => (m === null || m === undefined ? '–' : `${Number(m).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
   const neg = (v) => Number(v) < 0;
   const GROUPS = ['material', 'fremdleistung', 'werkzeug', 'sonstige'];
-  const docLink = (b) => (b.art === 'rechnung' ? `#/sales/${b.id}` : `#/sales/journal?eingangsbeleg=${b.id}`);
+  // a manual booking with the project (art 'buchung') links to the journal
+  const docLink = (b) => (b.art === 'rechnung' ? `#/sales/${b.id}` : b.art === 'buchung' ? '#/sales/journal' : `#/sales/journal?eingangsbeleg=${b.id}`);
+  const statusOf = (b) => (b.art === 'rechnung' ? t(`sales.status.${b.status}`) : b.art === 'buchung' ? t(`journal.kind.${b.status}`) : t(`incoming.status.${b.status}`));
 </script>
 
 <div class="result">
@@ -89,13 +91,13 @@
               <td>
                 <span class="small muted">{t(`result.kind.${b.art}`)}</span> <a class="mono" href={docLink(b)}>{b.nummer}</a>
                 {#if b.storno.length}<div class="small muted">{t('result.cancelled_by', { nr: b.storno.join(', ') })}</div>{/if}
-                {#if b.buchungsfall}<div class="small muted">{t(`incoming.case.${b.buchungsfall}`)}{#if b.zuordnung === 'bestellung'} · {t('result.via_order')}{/if}</div>{/if}
+                {#if b.buchungsfall && b.art !== 'buchung'}<div class="small muted">{t(`incoming.case.${b.buchungsfall}`)}{#if b.zuordnung === 'bestellung'} · {t('result.via_order')}{/if}</div>{/if}
               </td>
               <td class="mono">{date(b.datum)}</td>
               <td>{b.partner ?? ''}</td>
-              <td>{b.art === 'rechnung' ? t(`sales.status.${b.status}`) : t(`incoming.status.${b.status}`)}</td>
-              <td class="num mono">{b.art === 'rechnung' ? euro(b.erloese) : ''}</td>
-              <td class="num mono">{Number(b.aufwand) || b.art !== 'rechnung' ? euro(b.aufwand) : ''}</td>
+              <td>{statusOf(b)}</td>
+              <td class="num mono">{b.art === 'rechnung' || Number(b.erloese) ? euro(b.erloese) : ''}</td>
+              <td class="num mono">{Number(b.aufwand) || b.art === 'eingangsbeleg' ? euro(b.aufwand) : ''}</td>
               <td class="num mono">{euro(b.bezahlt)}</td>
               <td class="num mono">{euro(b.offen)}</td>
             </tr>

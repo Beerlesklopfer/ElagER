@@ -112,7 +112,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`); v37 Privateinlage, Eigen- und Einlagebelege (`elager_eingangsbeleg.Zahlung_Privat`, `.Art`, `.Positionen`, `elager_eingangsbeleg_anhang`, Buchungsfall `privateinlage`); v38 vollständige Kontenrahmen (`elager_konto`), `elager_buchung.Projekt_ID`, Festschreibung nur lückenlos vorwärts, Buchungsfall `privatentnahme`. Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`); v37 Privateinlage, Eigen- und Einlagebelege (`elager_eingangsbeleg.Zahlung_Privat`, `.Art`, `.Positionen`, `elager_eingangsbeleg_anhang`, Buchungsfall `privateinlage`); v38 vollständige Kontenrahmen (`elager_konto`), `elager_buchung.Projekt_ID`, Festschreibung nur lückenlos vorwärts, Buchungsfall `privatentnahme`; v39 `elager_eingangsbeleg.Bezug_ID` (ursprünglicher Beleg einer Lieferantengutschrift). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -123,7 +123,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 38;
+pub const DDL_VERSION: i64 = 39;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -340,7 +340,8 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     // v34: the mail app (one block, see ddl_mail)
     v.extend(super::ddl_mail::statements(backend));
     // v35: incoming documents (one block, see ddl_incoming; the journal column in ddl_journal);
-    // v37: their column Zahlung_Privat and the booking case privateinlage (same block)
+    // v37: their column Zahlung_Privat and the booking case privateinlage (same block);
+    // v39: their column Bezug_ID (same block)
     v.extend(super::ddl_incoming::statements(backend));
     // v36: drafts of document mails and the signature of mail accounts (see ddl_drafts)
     v.extend(super::ddl_drafts::statements(backend));

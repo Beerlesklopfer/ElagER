@@ -62,6 +62,10 @@
 //! `privateinlage` to the built-in charts already seeded (marker
 //! [`CASES_V37`]).
 //!
+//! v39 adds `elager_eingangsbeleg.Bezug_ID`: the original document a
+//! supplier's credit note (`Belegtyp` 381) refers to (optional; fixed once
+//! released like every column).
+//!
 //! v35 also adds the booking cases of the expenses, the payables, PayPal and
 //! the input tax (prepared) to the built-in charts already seeded, once
 //! (marker [`CASES_V35`]); `elager_buchung.Eingangsbeleg_ID` comes with
@@ -177,6 +181,8 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     // v37: eigenbeleg | einlagebeleg (NULL: supplier's document) and its lines (JSON)
     ("Art", Ty::Str(12), ""),
     ("Positionen", Ty::Text, ""),
+    // v39: the original document of a credit note (elager_eingangsbeleg.ID, no foreign key)
+    ("Bezug_ID", Ty::Int, ""),
 ];
 
 /// v37: further files of a document (the private receipts of a contribution …).
@@ -374,6 +380,7 @@ pub fn statements(b: Backend) -> Vec<String> {
     ];
     // v37: the column on a table created by v35/v36, before the lock triggers (they name it) are created again
     v.extend(columns_v37(b));
+    v.extend(columns_v39(b));
     v.extend([
         create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
         index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
@@ -408,6 +415,18 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(add_cases(b, CASES_V35, NEW_CASES_V35, "Buchungsfälle v35 (Eingangsbelege) ergänzt"));
     v.extend(add_cases(b, CASES_V37, NEW_CASES_V37, "Buchungsfall v37 (Privateinlage) ergänzt"));
     v
+}
+
+/// v39: `Bezug_ID` on a table created before (idempotent; the version is not
+/// raised when it is missing afterwards), ahead of the lock triggers that name it.
+fn columns_v39(b: Backend) -> Vec<String> {
+    match b {
+        Backend::Postgres => vec!["ALTER TABLE elager_eingangsbeleg ADD COLUMN IF NOT EXISTS Bezug_ID INTEGER".to_string()],
+        _ => vec![
+            format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN Bezug_ID INTEGER"),
+            format!("{CHECK}Spalte Bezug_ID von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Bezug_ID FROM elager_eingangsbeleg WHERE 1 = 0"),
+        ],
+    }
 }
 
 /// v37: `Zahlung_Privat` (idempotent; the version is not raised when it is missing afterwards).

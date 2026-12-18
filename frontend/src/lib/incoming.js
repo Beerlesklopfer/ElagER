@@ -7,6 +7,9 @@ import { decShow, lineNet } from './sales.js';
 /** The expense cases a document may book (keys of the account mapping). */
 export const EXPENSE_CASES = ['wareneingang', 'werkzeug', 'gwg', 'buerobedarf', 'porto', 'software', 'fremdleistung', 'nebenkosten_geldverkehr'];
 
+/** Type code of a supplier's credit note (UNTDID 1001). */
+export const CREDIT_NOTE = '381';
+
 /** The amount fields: gross first, then net and VAT per rate. */
 export const MONEY_FIELDS = ['brutto', 'netto_19', 'ust_19', 'netto_7', 'ust_7', 'netto_0'];
 
@@ -16,6 +19,11 @@ const SUPPLIER_FIELDS = ['lieferant_name', 'lieferant_anschrift', 'lieferant_ust
 /** The form of a document (or of a prefill): strings for the inputs. */
 export function toForm(d = {}) {
   const f = { adr_id: d.adr_id ?? null, bestellung_id: d.bestellung_id ?? null, projekt_id: d.projekt_id ?? null };
+  // type code: 381 is a supplier's credit note (with its original, `bezug_id`); the stored one is kept
+  // unless changed (an e-invoice's code is fixed, the server refuses another)
+  f.belegtyp = d.belegtyp ?? d.typ ?? '';
+  f.belegtyp_alt = f.belegtyp;
+  f.bezug_id = d.bezug_id ?? null;
   for (const k of [...TEXT_FIELDS, ...SUPPLIER_FIELDS]) f[k] = d[k] ?? '';
   for (const k of MONEY_FIELDS) f[k] = decShow(d[k]);
   return f;
@@ -40,6 +48,9 @@ export function fromForm(f, dec) {
   if (!f.adr_id) for (const k of SUPPLIER_FIELDS) out[k] = String(f[k] ?? '').trim() || null;
   if (f.bestellung_id) out.bestellung_id = f.bestellung_id;
   if (f.projekt_id) out.projekt_id = f.projekt_id;
+  const typ = String(f.belegtyp ?? '');
+  if (typ === CREDIT_NOTE || typ !== String(f.belegtyp_alt ?? '')) out.belegtyp = typ || null;
+  out.bezug_id = typ === CREDIT_NOTE ? f.bezug_id ?? null : null;
   return out;
 }
 
