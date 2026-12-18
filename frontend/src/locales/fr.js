@@ -2115,6 +2115,7 @@ export default {
   'journal.kind.Zahlungsstorno': "Annulation de paiement",
   'journal.kind.Eigenbeleg': "Pièce interne",
   'journal.count': "{n} écritures",
+  'journal.balance_of': "Solde du compte {konto}",
   'journal.empty': "Aucune écriture pour cette sélection.",
   'journal.paid': "Payé",
   'journal.balance': "Solde",

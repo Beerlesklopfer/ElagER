@@ -2115,6 +2115,7 @@ export default {
   'journal.kind.Zahlungsstorno': "Anulación de pago",
   'journal.kind.Eigenbeleg': "Documento interno",
   'journal.count': "{n} asientos",
+  'journal.balance_of': "Saldo de la cuenta {konto}",
   'journal.empty': "No hay asientos para esta selección.",
   'journal.paid': "Pagado",
   'journal.balance': "Saldo",
