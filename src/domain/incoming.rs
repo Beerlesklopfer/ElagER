@@ -1318,22 +1318,6 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     }
     let mut f = Form::of(&d);
     apply(&mut f, input)?;
-    // an own receipt or contribution: what its PDF shows stays (otherwise discard and create anew)
-    if d.art.is_some() {
-        let before = Form::of(&d);
-        let fixed = [
-            ("brutto", f.brutto != before.brutto),
-            ("netto/USt", (f.netto_19, f.ust_19, f.netto_7, f.ust_7, f.netto_0) != (before.netto_19, before.ust_19, before.netto_7, before.ust_7, before.netto_0)),
-            ("belegdatum", f.belegdatum != before.belegdatum),
-            ("lieferant_name", f.lieferant_name != before.lieferant_name && input.contains_key("lieferant_name")),
-        ];
-        if let Some((k, _)) = fixed.iter().find(|x| x.1) {
-            return Err(conflict(format!("{}: „{k}“ steht im PDF des Belegs und ist nicht änderbar – den Beleg verwerfen und neu erstellen", d.belegnr)));
-        }
-        if d.art.as_deref() == Some(KIND_DEPOSIT) && f.zahlungsart.as_deref() != Some(PRIVATE) {
-            return Err(conflict(format!("{}: ein Einlagebeleg wird immer an Privateinlagen gebucht (Zahlungsart privat)", d.belegnr)));
-        }
-    }
     if f.adr_id != d.adr_id {
         f.zuordnung = f.adr_id.map(|_| MATCH_MANUAL.to_string());
     }
@@ -1348,6 +1332,9 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     }
     let refresh = input.contains_key("adr_id") && f.adr_id != d.adr_id && !input.contains_key("lieferant_name");
     check_form(db, &mut f, refresh).await?;
+    if d.art.is_some() {
+        own_fixed(&d, &mut f)?;
+    }
     if let Some(a) = f.adr_id {
         ensure_creditor(db, actor, a).await?;
     }
@@ -1405,6 +1392,46 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     .await?;
     tx.commit().await?;
     get(db, id).await
+}
+
+/// An own receipt or contribution (`d.art`): what its PDF shows stays – the
+/// state after [`check_form`] (`f`) must equal the stored one in partner,
+/// payment, booking case, project, date, amounts and note (the reason).
+/// The one exception: an own receipt made out to a free name gets an address
+/// whose name is that name (case and blanks aside); the name of the PDF stays.
+/// Anything else: discard the document and create it anew.
+fn own_fixed(d: &IncomingDoc, f: &mut Form) -> Result<()> {
+    let before = Form::of(d);
+    let renew = "– den Beleg verwerfen und neu erstellen";
+    if d.art.as_deref() == Some(KIND_OWN) && before.adr_id.is_none() && f.adr_id.is_some() {
+        let norm = |s: &Option<String>| s.as_deref().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        if norm(&f.lieferant_name) != norm(&before.lieferant_name) {
+            return Err(conflict(format!(
+                "{}: die Adresse „{}“ passt nicht zum Namen im PDF „{}“ {renew}",
+                d.belegnr,
+                f.lieferant_name.as_deref().unwrap_or(""),
+                before.lieferant_name.as_deref().unwrap_or("")
+            )));
+        }
+        f.lieferant_name = before.lieferant_name.clone();
+    } else if f.adr_id != before.adr_id {
+        return Err(conflict(format!("{}: der Lieferant steht im PDF des Belegs und ist nicht änderbar {renew}", d.belegnr)));
+    }
+    let fixed = [
+        ("lieferant_name", f.lieferant_name != before.lieferant_name),
+        ("zahlungsart", f.zahlungsart != before.zahlungsart),
+        ("bezahlt_am", f.bezahlt_am != before.bezahlt_am),
+        ("buchungsfall", f.buchungsfall != before.buchungsfall),
+        ("projekt_id", f.projekt_id != before.projekt_id),
+        ("belegdatum", f.belegdatum != before.belegdatum),
+        ("brutto", f.brutto != before.brutto),
+        ("netto/USt", (f.netto_19, f.ust_19, f.netto_7, f.ust_7, f.netto_0) != (before.netto_19, before.ust_19, before.netto_7, before.ust_7, before.netto_0)),
+        ("bemerkung", f.bemerkung != before.bemerkung),
+    ];
+    if let Some((k, _)) = fixed.iter().find(|x| x.1) {
+        return Err(conflict(format!("{}: „{k}“ steht im PDF des Belegs und ist nicht änderbar {renew}", d.belegnr)));
+    }
+    Ok(())
 }
 
 /// Discards a document that is `neu` (status verworfen; its number stays used).

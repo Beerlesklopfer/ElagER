@@ -219,8 +219,8 @@ fn eb_checks(b: Backend) -> Vec<String> {
         format!("CHECK (Status IN ({st}))"),
         "CHECK (Quelle IN ('manuell', 'imap'))".to_string(),
         "CHECK (Zahlungsart IS NULL OR Zahlungsart IN ('bank', 'kasse', 'paypal'))".to_string(),
-        "CHECK (Zahlung_Privat IS NULL OR (Zahlung_Privat = 1 AND Zahlungsart IS NULL))".to_string(),
-        format!("CHECK (Art IS NULL OR Art IN ({}))", KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ")),
+        format!("CHECK {}", V37_CHECKS[0].1),
+        format!("CHECK {}", kinds_check()),
         "CHECK (Datei IS NULL OR Datei_SHA256 IS NOT NULL)".to_string(),
         // a booked document has what its booking needs
         "CHECK (Status IN ('neu', 'verworfen') OR (Adr_ID IS NOT NULL AND Belegdatum IS NOT NULL AND Brutto > 0 AND Buchungsfall IS NOT NULL))".to_string(),
@@ -411,6 +411,18 @@ pub fn statements(b: Backend) -> Vec<String> {
 }
 
 /// v37: `Zahlung_Privat` (idempotent; the version is not raised when it is missing afterwards).
+/// The CHECKs of the v37 columns (name, condition; `Art` see [`kinds_check`]).
+const V37_CHECKS: &[(&str, &str)] = &[("elager_eingangsbeleg_privat_ck", "(Zahlung_Privat IS NULL OR (Zahlung_Privat = 1 AND Zahlungsart IS NULL))")];
+
+fn kinds_check() -> String {
+    format!("(Art IS NULL OR Art IN ({}))", KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", "))
+}
+
+/// v35/v36 → v37: the new columns, and on PostgreSQL and MariaDB/MySQL their
+/// CHECKs as named constraints (a new table has them in `CREATE TABLE`; an
+/// upgraded one gets them here, once). SQLite cannot add a CHECK to an
+/// existing table: there the columns stay unchecked after an upgrade – the
+/// application writes only valid values, the lock triggers keep them fixed.
 fn columns_v37(b: Backend) -> Vec<String> {
     let text = Ty::Text.sql(b);
     let mut v = Vec::new();
@@ -425,12 +437,34 @@ fn columns_v37(b: Backend) -> Vec<String> {
             }
         }
     }
+    let kinds = kinds_check();
+    for (name, cond) in [V37_CHECKS[0], ("elager_eingangsbeleg_art_ck", kinds.as_str())] {
+        match b {
+            Backend::Postgres => v.push(format!(
+                "DO $f$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}') THEN\n    \
+                 ALTER TABLE elager_eingangsbeleg ADD CONSTRAINT {name} CHECK {cond};\n  END IF;\nEND $f$"
+            )),
+            // fails when it exists already (MySQL has no ADD CONSTRAINT IF NOT EXISTS)
+            Backend::MySql => v.push(format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD CONSTRAINT {name} CHECK {cond}")),
+            Backend::Sqlite => {}
+        }
+    }
     v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The v37 CHECKs come to upgraded tables on PostgreSQL (once, by name) and MariaDB (TRY), not on SQLite.
+    #[test]
+    fn v37_checks_on_upgrade() {
+        let pg = columns_v37(Backend::Postgres).join("\n");
+        assert!(pg.contains("conname = 'elager_eingangsbeleg_privat_ck'") && pg.contains("ADD CONSTRAINT elager_eingangsbeleg_art_ck CHECK (Art IS NULL OR Art IN ('eigenbeleg', 'einlagebeleg'))"), "{pg}");
+        let my = columns_v37(Backend::MySql);
+        assert_eq!(my.iter().filter(|s| s.starts_with(TRY) && s.contains("ADD CONSTRAINT")).count(), 2, "{my:?}");
+        assert!(!columns_v37(Backend::Sqlite).join("\n").contains("CONSTRAINT"));
+    }
 
     #[test]
     fn statements_name_all_tables() {

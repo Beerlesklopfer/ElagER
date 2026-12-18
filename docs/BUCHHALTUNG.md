@@ -355,10 +355,17 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   (Vorlage `assets/invoice/eigenbeleg.typ`, eigene Vorlage
   `vorlage/eigenbeleg.typ` im Rechnungsordner). Das PDF wird die Datei des
   Belegs (BLOB, SHA-256), Status `neu`, dann normale Freigabe. Ist eine
-  Zahlungsart gewählt, gilt ohne Angabe das Belegdatum als Zahltag. Betrag,
-  Datum und Name stehen im PDF und lassen sich danach nicht mehr ändern
-  (verwerfen und neu erstellen). Die Freigabe warnt „Eigenbeleg – nur in
-  Ausnahmefällen anerkannt“.
+  Zahlungsart gewählt, gilt ohne Angabe das Belegdatum als Zahltag. Was das
+  PDF zeigt, bleibt fest (Prüfung nach `check_form` gegen den gespeicherten
+  Stand): Lieferant/Name, Zahlungsart, Zahltag, Buchungsfall, Projekt,
+  Belegdatum, Beträge und `Bemerkung` (Grund) – sonst verwerfen und neu
+  erstellen. Einzige Ausnahme: Stand beim Eigenbeleg nur ein freier Name,
+  darf eine Adresse nachgetragen werden, deren Name diesem Namen entspricht
+  (Groß-/Kleinschreibung und Leerzeichen egal); der Name im Beleg bleibt der
+  des PDFs. Änderbar bleiben Text, Fälligkeit und Rechnungsnummer. Längen:
+  Name ≤ 150, Text ≤ 250, Grund ≤ 500, Bemerkung ≤ 2000, Bezeichnung ≤ 250
+  Zeichen – längere Eingaben lehnt ElageR ab, statt sie still zu kürzen. Die
+  Freigabe warnt „Eigenbeleg – nur in Ausnahmefällen anerkannt“.
 - **Einlagebeleg** (`Art` `einlagebeleg`, Sacheinlage): Waren, die der Inhaber
   privat gekauft hat und dem Betrieb überlässt. Positionen mit Wert =
   privater Brutto-Einkaufspreis, Verkäufer und Kaufdatum; die privaten
@@ -368,19 +375,37 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   **eine** Buchung über die Summe: Buchungsfall des Belegs (Vorgabe
   `wareneingang`) an Privateinlagen. Das ist die einfachste GoBD-saubere
   Variante: ein Beleg, eine Buchung, Belege als Anhang. Verschiedene
-  Aufwandsarten sind getrennte Einlagebelege. Als Lieferant braucht die
-  Freigabe eine Adresse (die des Inhabers); sie bekommt wie jeder Lieferant
-  eine Kreditorennummer, auf der nie etwas offen steht.
+  Aufwandsarten sind getrennte Einlagebelege. Die Adresse des Inhabers
+  (Einlegender) ist schon beim Erstellen Pflicht – sie steht im PDF und die
+  Freigabe braucht sie; sie bekommt wie jeder Lieferant eine
+  Kreditorennummer, auf der nie etwas offen steht.
 - **Positionen aus Lagerbewegungen:** Vorschläge sind Zugänge, deren Grund
-  „Einlage“ enthält (mit Projekt nur die des Projekts: `Projekt_ID` oder
-  „Projekt <id>“ im Grund), und Entnahmen für das Projekt. Ohne Preis in der
-  Bewegung trägt der Nutzer den Wert ein.
+  das Wort „Einlage“ nennt (auch „Sacheinlage“, „Privateinlage“; nicht
+  „Einlagerung“, „einlagern“). Mit Projekt zählt die `Projekt_ID` der
+  Bewegung; nur ohne sie „Projekt <id>“ im Grund als ganze Zahl („Projekt 4“
+  ist nicht 40). Dazu Entnahmen für das Projekt – aber nicht, wenn derselbe
+  Teil (Variante) schon als Einlage-Zugang vorgeschlagen ist (dieselbe Ware
+  nur einmal, der Zugang zuerst). Die Position merkt sich `bewegung_id`; eine
+  Bewegung steckt höchstens in einem Einlagebeleg (neu oder freigegeben),
+  Vorschläge zeigen ihn an. Wert, Verkäufer und Kaufdatum trägt der Nutzer
+  ein (das Datum der Lagerbuchung ist nur Hinweis, kein Kaufdatum).
 - **Anhänge** (`elager_eingangsbeleg_anhang`: `Eingangsbeleg_ID`, `Nr`,
   `Datei`, `Datei_Name`, `Datei_Typ`, `Datei_SHA256`, `Erfasst_Von`): nur an
   einen Beleg mit Status `neu` und mit neuer Nummer (Trigger), nie geändert
   oder gelöscht; höchstens 20 je Beleg, 20 MB je Datei, 40 MB zusammen.
 - Beide fließen über `Projekt_ID` in das Ergebnis je Projekt ein. Eigen- und
   Einlagebeleg ersetzen keine Prüfung durch den Steuerberater.
+- **PDF in der Schreibtransaktion:** Nummer, Beleg, PDF und Anhänge entstehen
+  in einer Transaktion (alles oder nichts). Das Typst-Rendern läuft darin und
+  hält den Nummernkreis so lange gesperrt (Bruchteile einer Sekunde) – bewusst
+  in Kauf genommen.
+- **Upgrade v35/v36 → v37:** Die neuen Spalten kommen per `ALTER TABLE`; ihre
+  CHECKs (`Zahlung_Privat`, `Art`) setzt ElageR auf PostgreSQL und
+  MariaDB/MySQL als benannte Constraints `elager_eingangsbeleg_privat_ck`
+  bzw. `…_art_ck` nach (einmal; PostgreSQL prüft den Namen, MariaDB als
+  TRY-Schritt). SQLite kann einer bestehenden Tabelle keinen CHECK geben:
+  dort bleiben die Spalten nach einem Upgrade ungeprüft; ElageR schreibt nur
+  gültige Werte, die Sperr-Trigger halten sie fest.
 
 ## Auswertungen
 
@@ -412,7 +437,10 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
     gewährtes Skonto (`skonto_…`) mindert. Umsatzsteuerbuchungen zählen nicht:
     als Kleinunternehmer ist der Erlös brutto, bei Regelbesteuerung netto –
     die Auswertung folgt der Buchung und zeigt die Basis (`brutto`/`netto`)
-    nach der Betriebs-Einstellung des Tages.
+    nach der Betriebs-Einstellung des Tages. **Bekannte Grenze:** Die Basis
+    kommt aus der heute gültigen Firmenversion; wechselt der Betrieb die
+    Besteuerung, mischt ein Zeitraum über den Wechsel brutto und netto
+    gebuchte Belege unter einer Basis.
   - **Aufwand:** die Aufwandsbuchungen der Eingangsbelege (ihr Buchungsfall,
     Gebühren), Storni negativ; Zahlungen, Verbindlichkeiten und Vorsteuer
     zählen nicht. Gegliedert nach Material (`wareneingang`), Fremdleistung,

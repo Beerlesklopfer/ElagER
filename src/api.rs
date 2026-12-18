@@ -1663,12 +1663,11 @@ async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64
 
 /// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
 fn stored_file(name: String, typ: String, bytes: Vec<u8>) -> Result<Response, ApiError> {
-    let safe = name.replace(['"', '\\', '\r', '\n'], "_");
     let pdf = typ == "application/pdf";
     let mut headers = HeaderMap::new();
     for (k, v) in [
         (header::CONTENT_TYPE, if pdf { typ.clone() } else { "application/octet-stream".to_string() }),
-        (header::CONTENT_DISPOSITION, format!("{}; filename=\"{safe}\"", if pdf { "inline" } else { "attachment" })),
+        (header::CONTENT_DISPOSITION, content_disposition(if pdf { "inline" } else { "attachment" }, &name)),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (header::CACHE_CONTROL, "private, no-store".to_string()),
         (header::REFERRER_POLICY, "no-referrer".to_string()),
@@ -1677,6 +1676,15 @@ fn stored_file(name: String, typ: String, bytes: Vec<u8>) -> Result<Response, Ap
     }
     headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox"));
     Ok((headers, bytes).into_response())
+}
+
+/// `Content-Disposition` for any file name: an ASCII fallback (`filename`) and
+/// the name itself percent-encoded (`filename*`, RFC 6266) – a header value
+/// must be visible ASCII, `ü` would otherwise end in a 500.
+fn content_disposition(disp: &str, name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect();
+    let utf8 = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("{disp}; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")
 }
 
 /// Mails of the incoming-invoice account that need a look (not captured, a note, a move failing).
@@ -4454,6 +4462,24 @@ async fn roles_delete(State(st): State<Shared>, access: Access, User(a): User, P
     crate::auth::delete_role(&st.db, &a, id).await?;
     st.auth.changed();
     Ok(ok())
+}
+
+#[cfg(test)]
+mod stored_file_tests {
+    use super::*;
+
+    /// A file name with umlauts gives a valid header (no 500): ASCII fallback plus `filename*`.
+    #[test]
+    fn non_ascii_file_name() {
+        for (typ, disp) in [("image/jpeg", "attachment"), ("application/pdf", "inline")] {
+            let r = stored_file("Quittung_Bäcker.jpg".into(), typ.into(), vec![1, 2, 3]).unwrap_or_else(|_| panic!("{typ}"));
+            let h = r.headers().get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().to_string();
+            assert_eq!(h, format!("{disp}; filename=\"Quittung_B_cker.jpg\"; filename*=UTF-8''Quittung%5FB%C3%A4cker%2Ejpg"));
+        }
+        let h = content_disposition("attachment", "a\"b\r\n.pdf");
+        assert!(h.parse::<header::HeaderValue>().is_ok(), "{h}");
+        assert!(h.starts_with("attachment; filename=\"a_b__.pdf\""), "{h}");
+    }
 }
 
 #[cfg(test)]

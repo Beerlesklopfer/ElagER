@@ -82,16 +82,21 @@ export function ownLines(rows, dec, deposit = false) {
     if (deposit) {
       p.verkaeufer = String(r.verkaeufer ?? '').trim() || null;
       p.kaufdatum = r.kaufdatum || null;
+      if (r.bewegung_id) p.bewegung_id = r.bewegung_id;
     }
     positionen.push(p);
   }
   return { positionen, summe: `${Math.trunc(total / 100)}.${String(total % 100).padStart(2, '0')}` };
 }
 
-/** A proposal from a stock movement as an editable line (the value usually comes from the user). */
+/**
+ * A proposal from a stock movement as an editable line. Value, seller and
+ * purchase date come from the user: the date of the movement is when it was
+ * booked into stock, not when it was bought (`lager_datum`, shown as a hint).
+ */
 export function suggestionLine(s) {
   return {
     bezeichnung: s.bezeichnung ?? '', menge: String(s.menge ?? '1'), einzelpreis: s.epreis != null ? String(s.epreis).replace('.', ',') : '',
-    bauteilvariante_id: s.bauteilvariante_id ?? null, verkaeufer: '', kaufdatum: s.datum ?? '', bewegung_id: s.bewegung_id,
+    bauteilvariante_id: s.bauteilvariante_id ?? null, verkaeufer: '', kaufdatum: '', lager_datum: s.datum ?? '', bewegung_id: s.bewegung_id,
   };
 }

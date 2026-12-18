@@ -63,6 +63,9 @@ pub struct LineIn {
     /// contribution: when it was bought
     #[serde(default)]
     pub kaufdatum: Option<NaiveDate>,
+    /// contribution: the stock movement the line was taken from (one contribution per movement)
+    #[serde(default)]
+    pub bewegung_id: Option<i64>,
 }
 
 /// What a form sends.
@@ -102,11 +105,26 @@ struct Line {
     bauteilvariante_id: Option<i64>,
     verkaeufer: Option<String>,
     kaufdatum: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bewegung_id: Option<i64>,
 }
 
 fn trimmed(s: &Option<String>) -> Option<String> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
+
+/// Refuses a text longer than its column (`max` characters) instead of cutting what the PDF shows.
+fn too_long(what: &str, s: &str, max: usize) -> Result<()> {
+    match s.trim().chars().count() > max {
+        true => Err(invalid(format!("{what} ist zu lang (höchstens {max} Zeichen)"))),
+        false => Ok(()),
+    }
+}
+
+/// Longest reason of an own receipt (it goes into `Bemerkung` and the PDF).
+pub const MAX_REASON: usize = 500;
+/// Longest further note.
+pub const MAX_NOTE: usize = 2000;
 
 /// Checks the lines; returns them numbered with their totals and the sum.
 fn lines_of(input: &Input, deposit: bool) -> Result<(Vec<Line>, Decimal)> {
@@ -123,6 +141,8 @@ fn lines_of(input: &Input, deposit: bool) -> Result<(Vec<Line>, Decimal)> {
         if name.is_empty() {
             return Err(invalid(format!("Position {nr}: Bezeichnung fehlt")));
         }
+        too_long(&format!("Position {nr}: Bezeichnung"), name, 250)?;
+        too_long(&format!("Position {nr}: Verkäufer"), l.verkaeufer.as_deref().unwrap_or(""), 150)?;
         if l.menge <= Decimal::ZERO {
             return Err(invalid(format!("Position {nr}: Menge muss größer als 0 sein")));
         }
@@ -133,13 +153,14 @@ fn lines_of(input: &Input, deposit: bool) -> Result<(Vec<Line>, Decimal)> {
         let einzelpreis = Scale::Qty.check(l.einzelpreis, "Einzelpreis")?;
         out.push(Line {
             nr,
-            bezeichnung: name.chars().take(250).collect(),
+            bezeichnung: name.to_string(),
             menge,
             einzelpreis,
             gesamt: einvoice::round2(menge * einzelpreis),
             bauteilvariante_id: l.bauteilvariante_id,
-            verkaeufer: trimmed(&l.verkaeufer).map(|v| v.chars().take(150).collect()),
+            verkaeufer: trimmed(&l.verkaeufer),
             kaufdatum: l.kaufdatum,
+            bewegung_id: l.bewegung_id.filter(|_| deposit),
         });
     }
     let sum: Decimal = out.iter().map(|l| l.gesamt).sum();
@@ -194,6 +215,13 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
     if !deposit && name.is_none() && input.adr_id.is_none() {
         return Err(invalid("Eigenbeleg: Verkäufer bzw. Empfänger angeben (Adresse oder Name)"));
     }
+    if deposit && input.adr_id.is_none() {
+        return Err(invalid("Einlagebeleg: Adresse des Inhabers als Einlegenden angeben (nötig für die Freigabe; sie steht im PDF)"));
+    }
+    too_long("Name", name.as_deref().unwrap_or(""), 150)?;
+    too_long("Grund", grund.as_deref().unwrap_or(""), MAX_REASON)?;
+    too_long("Text", input.text.as_deref().unwrap_or(""), 250)?;
+    too_long("Bemerkung", input.bemerkung.as_deref().unwrap_or(""), MAX_NOTE)?;
     if attachments.len() > MAX_ATTACHMENTS {
         return Err(invalid(format!("Höchstens {MAX_ATTACHMENTS} Anhänge")));
     }
@@ -222,6 +250,11 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
         (None, true) => "wareneingang".to_string(),
         (None, false) => return Err(invalid("Eigenbeleg: Buchungsfall (Aufwandskonto) angeben")),
     };
+    // one contribution per stock movement
+    let used = deposited(db).await?;
+    if let Some((b, nr)) = lines.iter().filter_map(|l| l.bewegung_id).find_map(|b| used.get(&b).map(|nr| (b, nr))) {
+        return Err(conflict(format!("Lagerbewegung {b} steckt schon im Einlagebeleg {nr}")));
+    }
     // the fields through the same checks as a captured document
     let mut fields = serde_json::Map::new();
     fields.insert("belegdatum".into(), json!(datum));
@@ -245,7 +278,7 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
     }
     let text_default = match (deposit, &grund) {
         (true, _) => "Sacheinlage aus dem Privatvermögen".to_string(),
-        (false, Some(g)) => format!("Eigenbeleg: {g}"),
+        (false, Some(g)) => format!("Eigenbeleg: {g}").chars().take(250).collect(),
         (false, None) => "Eigenbeleg".to_string(),
     };
     fields.insert("text".into(), json!(trimmed(&input.text).unwrap_or(text_default)));
@@ -324,6 +357,8 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
         })).collect::<Vec<_>>(),
         "summe": de_money(sum, "EUR"),
     });
+    // Rendered inside the write transaction (number and PDF commit together or not
+    // at all): it holds the number range for the render time, well below a second.
     let template = store.own_receipt_template()?;
     let pdf = tokio::task::spawn_blocking(move || super::invoicepdf::render_plain(&template, &data, logo.as_ref(), today))
         .await
@@ -372,12 +407,66 @@ pub struct Suggestion {
     pub grund: Option<String>,
     pub projekt_id: Option<i64>,
     pub kiste: Option<String>,
+    /// the contribution (number) that holds this movement already
+    pub eingelegt: Option<String>,
 }
 
-/// Lines for a contribution from stock movements: receipts whose reason
-/// names a contribution („Einlage“) – with `projekt_id` only those of that
-/// project (its `Projekt_ID` or „Projekt <id>“ in the reason) – and the
-/// withdrawals for that project. Newest first, at most 500.
+/// The stock movements in a live contribution (neu or freigegeben): movement → document number.
+async fn deposited(db: &Db) -> Result<std::collections::HashMap<i64, String>> {
+    let mut out = std::collections::HashMap::new();
+    if !db.schema().await.has_col(incoming::TABLE, "Art") {
+        return Ok(out);
+    }
+    let rows = db
+        .query(
+            &format!("SELECT Belegnr, Positionen FROM {} WHERE Art = ? AND Status IN ('neu', 'freigegeben')", incoming::TABLE),
+            &[Value::Text(KIND_DEPOSIT.into())],
+        )
+        .await?;
+    for r in rows {
+        let nr = r.text("belegnr").unwrap_or_default();
+        let lines: serde_json::Value = r.text("positionen").and_then(|p| serde_json::from_str(&p).ok()).unwrap_or_default();
+        for b in lines.as_array().into_iter().flatten().filter_map(|l| l.get("bewegung_id").and_then(|v| v.as_i64())) {
+            out.insert(b, nr.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The lower-case words (letter runs) of `s`.
+fn words(s: &str) -> Vec<String> {
+    s.to_lowercase().split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// The reason names a contribution: the word „Einlage“ or a compound ending in it
+/// (Sacheinlage, Privateinlage) – not „Einlagerung“, „einlagern“.
+fn names_deposit(grund: &str) -> bool {
+    words(grund).iter().any(|w| w.ends_with("einlage"))
+}
+
+/// The reason names project `p`: „Projekt 40“, „Projekt40“ – as a whole number („Projekt 4“ is not 40).
+fn names_project(grund: &str, p: i64) -> bool {
+    let low = grund.to_lowercase();
+    let mut rest = low.as_str();
+    while let Some(i) = rest.find("projekt") {
+        let starts_word = rest[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let after = rest[i + "projekt".len()..].trim_start();
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if starts_word && digits.parse::<i64>().is_ok_and(|n| n == p) {
+            return true;
+        }
+        rest = &rest[i + "projekt".len()..];
+    }
+    false
+}
+
+/// Lines for a contribution from stock movements: receipts whose reason names
+/// a contribution („Einlage“ as a word) – with `projekt_id` only those of
+/// that project: their `Projekt_ID`, or without one „Projekt <id>“ in the
+/// reason – and the withdrawals for that project whose part has no such
+/// receipt (the same goods are proposed once, the receipt first). Movements
+/// already in a contribution carry its number (`eingelegt`). Newest first, at
+/// most 500.
 pub async fn suggestions(db: &Db, projekt_id: Option<i64>) -> Result<Vec<Suggestion>> {
     let ready = {
         let schema = db.schema().await;
@@ -391,37 +480,59 @@ pub async fn suggestions(db: &Db, projekt_id: Option<i64>) -> Result<Vec<Suggest
                 FROM bauteilbewegung w LEFT JOIN bauteil b ON b.ID = w.Bauteil_ID \
                 LEFT JOIN bauteilvariante v ON v.ID = w.BauteilVariante_ID \
                 LEFT JOIN bauteilkiste k ON k.ID = w.BauteilKiste_ID LEFT JOIN kiste x ON x.ID = k.Kiste_ID";
+    // the database narrows down, the words are checked here
     let mut params = Vec::new();
     let mut sql = format!("{base} WHERE w.PMMenge > 0 AND LOWER(COALESCE(w.Grund, '')) LIKE '%einlage%'");
     if let Some(p) = projekt_id {
-        sql.push_str(" AND (w.Projekt_ID = ? OR LOWER(COALESCE(w.Grund, '')) LIKE ?)");
-        params.push(Value::Int(p));
-        params.push(Value::Text(format!("%projekt {p}%")));
         sql.push_str(&format!(" UNION ALL {base} WHERE w.PMMenge < 0 AND w.Projekt_ID = ?"));
         params.push(Value::Int(p));
     }
-    let rows = db.query(&format!("SELECT * FROM ({sql}) s ORDER BY Datum DESC, ID DESC LIMIT 500"), &params).await?;
+    let rows = db.query(&format!("SELECT * FROM ({sql}) s ORDER BY Datum DESC, ID DESC LIMIT 5000"), &params).await?;
+    let used = deposited(db).await?;
     let dec = |f: Option<f64>| f.and_then(Decimal::from_f64).map(|d| d.round_dp(4).normalize());
-    Ok(rows
+    let all: Vec<Suggestion> = rows
         .iter()
         .map(|r| {
             let pm = r.float("pmmenge").unwrap_or(0.0);
+            let id = r.int("id").unwrap_or_default();
             let name = [r.text("bauteil"), r.text("variante")].into_iter().flatten().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
             Suggestion {
-                bewegung_id: r.int("id").unwrap_or_default(),
+                bewegung_id: id,
                 art: if pm > 0.0 { "zugang" } else { "abgang" },
                 datum: r.text("datum").map(|d| d.chars().take(10).collect()),
                 bauteil_id: r.int("bauteil_id"),
                 bauteilvariante_id: r.int("bauteilvariante_id"),
-                bezeichnung: if name.is_empty() { format!("Bewegung {}", r.int("id").unwrap_or_default()) } else { name },
+                bezeichnung: if name.is_empty() { format!("Bewegung {id}") } else { name },
                 menge: dec(Some(pm.abs())).unwrap_or_default(),
                 epreis: dec(r.float("epreis")).filter(|d| *d > Decimal::ZERO),
                 grund: r.text("grund").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                 projekt_id: r.int("projekt_id").filter(|p| *p > 0),
                 kiste: r.text("kiste"),
+                eingelegt: used.get(&id).cloned(),
             }
         })
-        .collect())
+        .collect();
+    let receipts: Vec<Suggestion> = all
+        .iter()
+        .filter(|s| s.art == "zugang" && names_deposit(s.grund.as_deref().unwrap_or("")))
+        .filter(|s| match (projekt_id, s.projekt_id) {
+            (None, _) => true,
+            // the movement's project decides; the reason only without one
+            (Some(p), Some(q)) => p == q,
+            (Some(p), None) => names_project(s.grund.as_deref().unwrap_or(""), p),
+        })
+        .cloned()
+        .collect();
+    let part = |s: &Suggestion| (s.bauteilvariante_id, s.bauteil_id);
+    let mut out: Vec<Suggestion> = all
+        .iter()
+        .filter(|s| s.art == "abgang" && !receipts.iter().any(|r| part(r) == part(s)))
+        .cloned()
+        .chain(receipts.iter().cloned())
+        .collect();
+    out.sort_by(|a, b| (b.datum.as_deref(), b.bewegung_id).cmp(&(a.datum.as_deref(), a.bewegung_id)));
+    out.truncate(500);
+    Ok(out)
 }
 
 #[cfg(test)]

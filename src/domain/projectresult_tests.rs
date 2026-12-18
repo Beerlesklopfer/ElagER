@@ -46,8 +46,13 @@ fn li(name: &str, menge: &str, preis: &str) -> LineInput {
     }
 }
 
+/// A draft of customer 1 for `project`. The project is set afterwards: creating
+/// from a project reads EleLa's device columns (Variante, VPreis …), which the
+/// minimal `projekt` of the server suite lacks.
 async fn invoice_for(db: &Db, project: i64, lines: Vec<LineInput>) -> i64 {
-    create_draft(db, &actor(), &NewDraft { adr_id: Some(1), projekt_id: Some(project), positionen: Some(lines), ..Default::default() }).await.unwrap()
+    let id = create_draft(db, &actor(), &NewDraft { adr_id: Some(1), positionen: Some(lines), ..Default::default() }).await.unwrap();
+    invoice::update_draft(db, &actor(), id, &invoice::DraftPatch { projekt_id: Some(Some(project)), ..Default::default() }).await.unwrap();
+    id
 }
 
 /// A released incoming document of supplier 70.

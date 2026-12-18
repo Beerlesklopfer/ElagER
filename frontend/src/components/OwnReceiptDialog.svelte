@@ -47,7 +47,8 @@
     const empty = rows.length === 1 && !rows[0].bezeichnung.trim();
     rows = [...(empty ? [] : rows), suggestionLine(s)];
   }
-  const taken = (s) => rows.some((r) => r.bewegung_id === s.bewegung_id);
+  // in this form or already in a contribution (s.eingelegt = its number)
+  const taken = (s) => !!s.eingelegt || rows.some((r) => r.bewegung_id === s.bewegung_id);
 
   function pickFiles(e) {
     files = [...files, ...Array.from(e.currentTarget.files ?? [])];
@@ -94,7 +95,7 @@
         </label>
         {#if !deposit && !f.adr_id}<label class="field wide">{t('own.partner_free')}<input bind:value={f.name} maxlength="150" /></label>{/if}
         {#if deposit && !f.adr_id}<p class="small warn wide">{t('own.owner_needed')}</p>{/if}
-        {#if !deposit}<label class="field wide">{t('own.reason')}<input bind:value={f.grund} maxlength="250" required /></label>{/if}
+        {#if !deposit}<label class="field wide">{t('own.reason')}<input bind:value={f.grund} maxlength="500" required /></label>{/if}
         <label class="field">{t('incoming.case_label')}
           <select bind:value={f.buchungsfall} required={!deposit}>
             {#if !deposit}<option value="">—</option>{/if}
@@ -128,7 +129,7 @@
         <tbody>
           {#each rows as r, i (i)}
             <tr>
-              <td><input bind:value={r.bezeichnung} maxlength="250" aria-label={t('own.line_name')} /></td>
+              <td><input bind:value={r.bezeichnung} maxlength="250" aria-label={t('own.line_name')} />{#if r.lager_datum}<div class="small muted">{t('own.stock_date', { datum: r.lager_datum })}</div>{/if}</td>
               {#if deposit}
                 <td><input bind:value={r.verkaeufer} maxlength="150" aria-label={t('own.line_seller')} /></td>
                 <td><input type="date" bind:value={r.kaufdatum} aria-label={t('own.line_bought')} /></td>
@@ -159,7 +160,7 @@
                   <tr>
                     <td class="mono">{s.datum ?? ''}</td><td>{s.bezeichnung}{#if s.kiste}<div class="small muted">{s.kiste}</div>{/if}</td>
                     <td class="num mono">{s.art === 'abgang' ? '−' : '+'}{s.menge}</td><td class="small">{s.grund ?? ''}</td>
-                    <td><button class="btn small" type="button" onclick={() => take(s)} disabled={taken(s)}>{t('own.take')}</button></td>
+                    <td>{#if s.eingelegt}<span class="small muted">{t('own.deposited', { nr: s.eingelegt })}</span>{:else}<button class="btn small" type="button" onclick={() => take(s)} disabled={taken(s)}>{t('own.take')}</button>{/if}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -182,7 +183,7 @@
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (open = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="submit" form={`own-${uid}`} disabled={busy || !lines}>{t('own.create')}</button>
+    <button class="btn primary" type="submit" form={`own-${uid}`} disabled={busy || !lines || (deposit && !f?.adr_id)}>{t('own.create')}</button>
   {/snippet}
 </Modal>
 

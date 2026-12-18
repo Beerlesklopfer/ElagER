@@ -56,6 +56,9 @@ test('own receipt lines: exact cents, empty rows skipped, bad rows refused', () 
 
 test('a stock movement becomes an editable line', () => {
   const l = suggestionLine({ bewegung_id: 7, bezeichnung: 'Magnetventil', menge: '2', epreis: null, bauteilvariante_id: 3, datum: '2025-03-01' });
-  assert.deepEqual([l.bezeichnung, l.menge, l.einzelpreis, l.bauteilvariante_id, l.kaufdatum], ['Magnetventil', '2', '', 3, '2025-03-01']);
+  assert.deepEqual([l.bezeichnung, l.menge, l.einzelpreis, l.bauteilvariante_id, l.kaufdatum, l.lager_datum], ['Magnetventil', '2', '', 3, '', '2025-03-01'], 'no purchase date from the stock booking');
+  const b = ownLines([{ ...l, einzelpreis: '18,90' }], decInput, true);
+  assert.equal(b.positionen[0].bewegung_id, 7);
+  assert.equal(b.positionen[0].kaufdatum, null);
   assert.equal(suggestionLine({ bezeichnung: 'X', menge: '1', epreis: '1.5' }).einzelpreis, '1,5');
 });

@@ -87,13 +87,35 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     let (_, _, pdf) = inc::file(db, own.id).await.unwrap();
     is_pdf_with_sha(&own, &pdf);
     assert!(own.warnungen.iter().any(|w| w.contains("nur in Ausnahmefällen")), "{:?}", own.warnungen);
-    // what the PDF shows is fixed
-    let e = inc::update(db, &a, own.id, json!({ "brutto": "8.00" }).as_object().unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("nicht änderbar"), "{e}");
-    // no name: released only with an address
+    // what the PDF shows is fixed; what it does not show (text, due date) is not
+    for change in [
+        json!({ "brutto": "8.00" }),
+        json!({ "belegdatum": "2025-03-11" }),
+        json!({ "buchungsfall": "porto" }),
+        json!({ "projekt_id": null }),
+        json!({ "zahlungsart": "bank" }),
+        json!({ "zahlungsart": null }),
+        json!({ "bezahlt_am": "2025-03-13" }),
+        json!({ "bemerkung": "anderer Grund" }),
+        json!({ "lieferant_name": "Anderer Stand" }),
+    ] {
+        let e = inc::update(db, &a, own.id, change.as_object().unwrap()).await.unwrap_err();
+        assert!(e.to_string().contains("nicht änderbar") && e.to_string().contains("neu erstellen"), "{change}: {e}");
+    }
+    inc::update(db, &a, own.id, json!({ "text": "Schellen vom Markt", "faellig": "2025-03-20" }).as_object().unwrap()).await.unwrap();
+    // the form sends everything again: unchanged values pass
+    let same = inc::get(db, own.id).await.unwrap();
+    inc::update(db, &a, own.id, json!({ "brutto": "7.50", "belegdatum": "2025-03-12", "buchungsfall": "wareneingang", "projekt_id": p, "zahlungsart": "kasse", "bezahlt_am": "2025-03-12", "bemerkung": same.bemerkung }).as_object().unwrap()).await.unwrap();
+    // no name: released only with an address – one whose name is the name in the PDF
     let plan = inc::release_plan(db, own.id).await;
     assert!(plan.is_err(), "free name: no creditor");
-    inc::update(db, &a, own.id, json!({ "adr_id": p }).as_object().unwrap()).await.unwrap();
+    let e = inc::update(db, &a, own.id, json!({ "adr_id": p }).as_object().unwrap()).await.unwrap_err();
+    assert!(e.to_string().contains("passt nicht zum Namen im PDF") && e.to_string().contains("verwerfen"), "{e}");
+    db.execute_raw(&format!("INSERT INTO adr (ID, Bezeichnung, Ort) VALUES ({}, 'wochenmarkt-stand', 'Musterstadt')", p + 1)).await.unwrap();
+    let got = inc::update(db, &a, own.id, json!({ "adr_id": p + 1 }).as_object().unwrap()).await.unwrap();
+    assert_eq!((got.adr_id, got.lieferant_name.as_deref()), (Some(p + 1), Some("Wochenmarkt-Stand")), "the name of the PDF stays");
+    let e = inc::update(db, &a, own.id, json!({ "adr_id": p }).as_object().unwrap()).await.unwrap_err();
+    assert!(e.to_string().contains("nicht änderbar"), "{e}");
     let plan = inc::release_plan(db, own.id).await.unwrap();
     assert!(plan.warnungen.iter().any(|w| w.contains("nur in Ausnahmefällen")));
     inc::release(db, &a, own.id).await.unwrap();
@@ -115,6 +137,12 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
         ],
         ..Default::default()
     };
+    let e = create(db, store, &a, KIND_DEPOSIT, &Input { adr_id: None, ..dep_in.clone() }, vec![]).await.unwrap_err();
+    assert!(e.to_string().contains("Inhabers"), "{e}");
+    let e = create(db, store, &a, KIND_OWN, &Input { grund: Some("x".repeat(501)), ..ok.clone() }, vec![]).await.unwrap_err();
+    assert!(e.to_string().contains("zu lang"), "{e}");
+    let e = create(db, store, &a, KIND_OWN, &Input { name: Some("n".repeat(151)), ..ok.clone() }, vec![]).await.unwrap_err();
+    assert!(e.to_string().contains("zu lang"), "{e}");
     let e = create(db, store, &a, KIND_DEPOSIT, &Input { zahlungsart: Some("bank".into()), ..dep_in.clone() }, vec![]).await.unwrap_err();
     assert!(e.to_string().contains("Privateinlagen"), "{e}");
     let e = create(db, store, &a, KIND_DEPOSIT, &Input { positionen: vec![line("Ohne Wert", "1", "0")], ..dep_in.clone() }, vec![]).await.unwrap_err();
@@ -129,7 +157,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     is_pdf_with_sha(&dep, &pdf);
     // private payment can not be changed away
     let e = inc::update(db, &a, dep.id, json!({ "zahlungsart": "bank" }).as_object().unwrap()).await.unwrap_err();
-    assert!(e.to_string().contains("privat"), "{e}");
+    assert!(e.to_string().contains("zahlungsart"), "{e}");
     // attachments: added while neu, never changed or removed
     refused(db, &format!("UPDATE elager_eingangsbeleg_anhang SET Datei_Name = 'x' WHERE Eingangsbeleg_ID = {}", dep.id), "Anh").await;
     refused(db, &format!("DELETE FROM elager_eingangsbeleg_anhang WHERE Eingangsbeleg_ID = {}", dep.id), "Anh").await;
@@ -168,26 +196,64 @@ pub(crate) async fn server_suite(db: &Db, store: &Store) {
     suite(db, store, 240).await;
 }
 
-/// Lines from stock movements: receipts named a contribution (of the
-/// project), withdrawals for the project; nothing else.
+/// Lines from stock movements: receipts naming a contribution as a word (of
+/// the project: its Projekt_ID first, else „Projekt <n>“ as a whole number),
+/// withdrawals for the project without such a receipt of the same part;
+/// movements in a contribution are marked and taken only once.
 #[tokio::test]
 async fn suggestions_from_stock_movements() {
-    let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
+    let (_dir, db, store) = crate::domain::projectresult::tests::setup().await;
     for sql in [
-        "INSERT INTO bauteil (ID, tree_typ_ID, Bezeichnung) VALUES (1, 1, 'Magnetventil'), (2, 1, 'Schlauch')",
+        "INSERT INTO bauteil (ID, tree_typ_ID, Bezeichnung) VALUES (1, 1, 'Magnetventil'), (2, 1, 'Schlauch'), (3, 1, 'Tropfer')",
+        "INSERT INTO projekt (ID, Bezeichnung) VALUES (40, 'Bewässerung')",
         "INSERT INTO bauteilbewegung (ID, Bauteil_ID, BauteilVariante_ID, PMMenge, Menge, Datum, Grund, Projekt_ID) VALUES \
          (1, 1, 1, 2, 2, '2025-03-01 10:00:00', 'Wareneingang privat (Einlage), Projekt 40', NULL), \
          (2, 2, 2, 1, 1, '2025-03-02 10:00:00', 'Einlage', 41), \
          (3, 2, 2, 5, 6, '2025-03-03 10:00:00', 'Wareneingang', NULL), \
          (4, 1, 1, -1, 1, '2025-03-04 10:00:00', 'Entnahme', 40), \
-         (5, 2, 2, -2, 4, '2025-03-05 10:00:00', 'Entnahme', 41)",
+         (5, 2, 2, -2, 4, '2025-03-05 10:00:00', 'Entnahme', 41), \
+         (6, 3, 3, 1, 1, '2025-03-06 10:00:00', 'Einlage Projekt 4', NULL), \
+         (7, 3, 3, 3, 4, '2025-03-07 10:00:00', 'Einlagerung Projekt 40', NULL), \
+         (8, 3, 3, -1, 3, '2025-03-08 10:00:00', 'Entnahme', 40), \
+         (9, 1, 1, 1, 2, '2025-03-09 10:00:00', 'Sacheinlage Projekt 40', 41)",
     ] {
         db.execute_raw(sql).await.unwrap();
     }
-    let all = suggestions(&db, None).await.unwrap();
-    assert_eq!(all.iter().map(|s| s.bewegung_id).collect::<Vec<_>>(), vec![2, 1], "contribution receipts only");
+    let ids = |v: &[Suggestion]| v.iter().map(|s| s.bewegung_id).collect::<Vec<_>>();
+    assert_eq!(ids(&suggestions(&db, None).await.unwrap()), vec![9, 6, 2, 1], "receipts naming a contribution, not Einlagerung");
     let p40 = suggestions(&db, Some(40)).await.unwrap();
-    assert_eq!(p40.iter().map(|s| (s.bewegung_id, s.art)).collect::<Vec<_>>(), vec![(4, "abgang"), (1, "zugang")]);
+    assert_eq!(p40.iter().map(|s| (s.bewegung_id, s.art)).collect::<Vec<_>>(), vec![(8, "abgang"), (1, "zugang")], "4 is the withdrawal of 1; 9 belongs to 41");
     assert_eq!((p40[1].bezeichnung.as_str(), p40[1].menge, p40[1].epreis, p40[1].datum.as_deref()), ("Magnetventil", d("2"), None, Some("2025-03-01")));
     assert_eq!(p40[0].menge, d("1"), "withdrawals as positive quantity");
+    assert_eq!(ids(&suggestions(&db, Some(4)).await.unwrap()), vec![6], "Projekt 4 is not 40");
+    assert_eq!(ids(&suggestions(&db, Some(41)).await.unwrap()), vec![9, 2], "the movement's project before the text");
+
+    // taken into a contribution: marked, and not twice
+    let input = Input {
+        belegdatum: Some(date("2025-03-15")),
+        adr_id: Some(1),
+        projekt_id: Some(40),
+        positionen: vec![LineIn { bewegung_id: Some(1), ..line("Magnetventil", "2", "18.90") }],
+        ..Default::default()
+    };
+    let doc = create(&db, &store, &actor(), KIND_DEPOSIT, &input, vec![]).await.unwrap();
+    assert_eq!(doc.positionen.unwrap()[0]["bewegung_id"], 1);
+    let p40 = suggestions(&db, Some(40)).await.unwrap();
+    assert_eq!(p40[1].eingelegt.as_deref(), Some(doc.belegnr.as_str()));
+    assert!(p40[0].eingelegt.is_none());
+    let e = create(&db, &store, &actor(), KIND_DEPOSIT, &input, vec![]).await.unwrap_err();
+    assert!(e.to_string().contains("schon im Einlagebeleg"), "{e}");
+    // discarded: free again
+    crate::domain::incoming::discard(&db, &actor(), doc.id).await.unwrap();
+    assert!(suggestions(&db, Some(40)).await.unwrap()[1].eingelegt.is_none());
+}
+
+#[test]
+fn words_and_projects() {
+    assert!(names_deposit("Wareneingang privat (Einlage), Projekt 40"));
+    assert!(names_deposit("Privateinlage"));
+    assert!(!names_deposit("Einlagerung"));
+    assert!(!names_deposit("einlagern ins Regal"));
+    assert!(names_project("Projekt 40", 40) && names_project("Projekt40, Einlage", 40));
+    assert!(!names_project("Projekt 4", 40) && !names_project("Projekt 400", 40) && !names_project("Unterprojekt 40", 40));
 }
