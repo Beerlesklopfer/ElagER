@@ -11,6 +11,7 @@
 pub mod crud;
 pub mod decimal;
 pub mod ddl;
+pub mod ddl_datev;
 pub mod ddl_journal;
 pub mod ddl_ledger;
 pub mod ddl_drafts;

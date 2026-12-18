@@ -18,11 +18,12 @@
   import ProjectResult from './ProjectResult.svelte';
   import Ledger from './Ledger.svelte';
   import ManualBooking from './ManualBooking.svelte';
+  import DatevExport from './DatevExport.svelte';
   import { route } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  // 'journal' | 'open' | 'incoming' | 'payables' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods'
+  // 'journal' | 'open' | 'incoming' | 'payables' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
   let mode = $state('journal');
   const LEDGER = ['sheet', 'trial', 'euer', 'periods'];
   const openDoc = $derived(Number(route.query.eingangsbeleg) || null);
@@ -30,6 +31,7 @@
     if (openDoc) mode = 'incoming';
     else if (route.query.tab === 'ergebnis') mode = 'results';
     else if (LEDGER.includes(route.query.tab)) mode = route.query.tab;
+    else if (route.query.tab === 'datev') mode = 'datev';
   });
   let manualOpen = $state(false);
   // a manual booking (own receipt) is reversed by a mirrored booking, never changed
@@ -51,7 +53,7 @@
   let timer;
 
   async function load() {
-    if (mode === 'incoming' || mode === 'payables' || mode === 'results' || LEDGER.includes(mode)) return;
+    if (mode === 'incoming' || mode === 'payables' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)) return;
     try {
       if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
       else items = await api.get('/sales/journal/open-items');
@@ -103,8 +105,9 @@
       {#each LEDGER as m (m)}
         <button role="tab" aria-selected={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{t(`ledger.tab.${m}`)}</button>
       {/each}
+      <button role="tab" aria-selected={mode === 'datev'} class:on={mode === 'datev'} onclick={() => (mode = 'datev')}>{t('datev.tab')}</button>
     </div>
-    {#if mode === 'incoming' || mode === 'payables' || mode === 'results' || LEDGER.includes(mode)}
+    {#if mode === 'incoming' || mode === 'payables' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)}
       <span class="grow"></span>
     {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
@@ -119,6 +122,8 @@
   <ManualBooking bind:open={manualOpen} onbooked={() => load()} />
   {#if LEDGER.includes(mode)}
     <Ledger bind:mode />
+  {:else if mode === 'datev'}
+    <DatevExport />
   {:else if mode === 'results'}
     <section class="panel"><ProjectResult /></section>
   {:else if mode === 'incoming' || mode === 'payables'}

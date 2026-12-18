@@ -72,7 +72,7 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, Zahlung (Bank, Kasse, PayPal), Storno, offene Verbindlichkeiten, Kreditorennummern 70000–99999, DDL v35.
 - [x] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR (Zeilen der Anlage EÜR nur nach Bezeichnung), Perioden festschreiben, vollständiger Kontenrahmen (v38).
 - [ ] **J4** Bankabgleich (CAMT.053).
-- [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
+- [x] **J5** DATEV-Export (Buchungsstapel EXTF, Debitoren/Kreditoren), Einstellungen Berater-/Mandantennummer (v40); Format noch mit dem DATEV-Prüfprogramm zu prüfen.
 - [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
 - [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
 - [x] **Mailordner je Projekt**: Schalter „Mail“ je Projekt (Standard aus), IMAP-Ordner `Projekte/<Name>` (anlegen, umbenennen, nie löschen), Kopien versendeter Belege mit Projekt, Antworten per Message-ID aus dem Posteingang verschieben, Reiter „Mails“ (nur Text), DDL v33.
