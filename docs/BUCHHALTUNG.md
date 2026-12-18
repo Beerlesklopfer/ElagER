@@ -347,6 +347,46 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   wenn sie bezahlt sind. **Vorschlag, offen:** Zuordnung der Konten zu den Zeilen
   der Anlage EÜR als weitere Spalte in der Kontenzuordnung; das Formular selbst
   füllt der Steuerberater bzw. ELSTER aus.
+- **Ergebnis je Projekt** (Nutzer, 18.12.2026; umgesetzt mit `feat/projekt-ergebnis`,
+  `src/domain/projectresult.rs`): was ein Kundenprojekt eingebracht hat, als
+  **interne Auswertung**, keine Steuerberechnung (die Gewinnermittlung kommt
+  mit der EÜR in J3). Quelle ist allein das Journal; Entwürfe und Belege mit
+  Status `neu` haben keine Buchungen und zählen nicht.
+  - **Zuordnung:** Rechnung (`Art` Rechnung, ausgestellt) über ihr
+    `Projekt_ID`; Eingangsbeleg (freigegeben oder storniert) über sein
+    `Projekt_ID`, sonst über `Bestellung_ID`, wenn die Positionen der
+    Bestellung genau ein Projekt nennen (`bestellen.Projekt_ID`). Nennt die
+    Bestellung mehrere Projekte, wird der Beleg **nicht** gezählt und als
+    „nicht eindeutig“ gemeldet (bei jedem der genannten Projekte und in der
+    Übersicht); Abhilfe: Projekt am Beleg eintragen.
+  - **Erlöse:** die Erlösbuchungen (`erloese_…`) der Rechnungen, mit
+    Vorzeichen über das Forderungskonto (Soll Forderungen = Erlös); das Storno
+    (Gegenbuchung mit `Rechnung_ID` der stornierten Rechnung) gleicht aus,
+    gewährtes Skonto (`skonto_…`) mindert. Umsatzsteuerbuchungen zählen nicht:
+    als Kleinunternehmer ist der Erlös brutto, bei Regelbesteuerung netto –
+    die Auswertung folgt der Buchung und zeigt die Basis (`brutto`/`netto`)
+    nach der Betriebs-Einstellung des Tages.
+  - **Aufwand:** die Aufwandsbuchungen der Eingangsbelege (ihr Buchungsfall,
+    Gebühren), Storni negativ; Zahlungen, Verbindlichkeiten und Vorsteuer
+    zählen nicht. Gegliedert nach Material (`wareneingang`), Fremdleistung,
+    Werkzeug/GWG und Sonstiges. Gebühren von Zahlungseingängen auf Rechnungen
+    des Projekts zählen als sonstiger Aufwand.
+  - **Ergebnis** = Erlöse − Aufwand; **Marge** = Ergebnis / Erlöse in %
+    (eine Nachkommastelle, ohne Erlöse keine). Gerechnet mit `Decimal`, keine
+    Gleitkommasummen.
+  - **Davon bezahlt / offen:** Zahlungen im Zeitraum (Zahlung − Zahlungsstorno;
+    bei schon bei der Freigabe bezahlten Belegen die Freigabe selbst) und der
+    offene Saldo auf Forderungen bzw. Verbindlichkeiten **am Ende des
+    Zeitraums** (alle Buchungen bis `bis`). Diese Beträge sind immer brutto;
+    ein negativer offener Betrag einer Rechnung ist ein Guthaben des Kunden.
+  - **Zeitraum** (optional, `von`/`bis`): Belegdatum der **Buchungen**; ein
+    Beleg ohne Buchung im Zeitraum fehlt. Ein Storno in einem späteren
+    Zeitraum mindert also diesen, nicht den der Rechnung (wie im Journal).
+  - REST `GET /api/sales/projects/{id}/result` und
+    `GET /api/sales/project-results?sort=ergebnis|erloese|aufwand|marge|projekt&aufsteigend=true`
+    (Recht wie die Buchhaltung: `einstellungen`), MCP `project_result`
+    (lesend). Oberfläche: Reiter „Ergebnis“ im Projekt (nur mit dem Recht)
+    und „Ergebnis je Projekt“ unter Verkauf → Buchhaltung. Keine DDL-Änderung.
 
 ## Unverbindliche Prognosen
 
@@ -399,7 +439,9 @@ Perioden werden als festgeschrieben exportiert.
   `cancel_incoming_payment`, `cancel_incoming_document`,
   `fetch_incoming_mail` nur mit `confirm: true`; `update_incoming_document`
   nur für neue Belege.
-- MCP: `list_bookings`, `open_items`, `account_balance` lesend;
+- Reiter „Ergebnis je Projekt“ (Verkauf → Buchhaltung) und „Ergebnis“ im
+  Projekt: siehe Auswertungen.
+- MCP: `list_bookings`, `open_items`, `account_balance`, `project_result` lesend;
   `book_payment` und `post_manual_booking` nur mit ausdrücklicher Bestätigung
   (`confirm: true`); kein MCP-Werkzeug zum Festschreiben. Bankdaten von
   Kunden per MCP nur gekürzt.

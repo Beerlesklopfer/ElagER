@@ -48,6 +48,7 @@ pub mod projecttrash;
 pub mod gerberzip;
 pub mod projectmail;
 pub mod projectorders;
+pub mod projectresult;
 pub mod projectzip;
 pub mod revisions;
 pub mod scan;

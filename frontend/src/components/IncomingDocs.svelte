@@ -18,7 +18,8 @@
   import { decInput, localToday } from '../lib/sales.js';
   import { EXPENSE_CASES, MONEY_FIELDS, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
-  let { view = 'incoming' } = $props();
+  // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
+  let { view = 'incoming', openId = null } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
 
   let status = $state('');
@@ -101,6 +102,7 @@
       docOpen = true;
     } catch (e) { fail(e); }
   }
+  $effect(() => { if (openId) openDoc(openId); });
   function setDoc(d) { doc = d; form = toForm(d); load(); }
   async function save(e) {
     e?.preventDefault();

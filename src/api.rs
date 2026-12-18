@@ -577,6 +577,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/open-items", get(journal_open_items))
         .route("/sales/journal/balance", get(journal_balance))
         .route("/sales/journal/backfill", post(journal_backfill))
+        .route("/sales/project-results", get(project_results))
+        .route("/sales/projects/{id}/result", get(project_result))
         .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
         .route("/sales/incoming/open", get(incoming_open))
         .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
@@ -1465,6 +1467,28 @@ struct BalanceQuery {
 
 async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>) -> R<domain::journal::AccountBalance> {
     Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
+}
+
+/// Period and sorting of the result per project (`domain::projectresult`).
+#[derive(Deserialize)]
+struct ResultQuery {
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+    sort: Option<String>,
+    aufsteigend: Option<bool>,
+}
+
+/// Result per project: all projects with documents in the period (read only, right like the bookkeeping).
+async fn project_results(State(st): State<Shared>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::Overview> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    let s = domain::projectresult::Sort { sort: q.sort, aufsteigend: q.aufsteigend };
+    Ok(Json(domain::projectresult::overview(&st.db, &f, &s).await?))
+}
+
+/// Result of one project with its documents.
+async fn project_result(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::ProjectResult> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    Ok(Json(domain::projectresult::project(&st.db, id, &f).await?))
 }
 
 /// Books what invoices issued before the journal lack; idempotent. Explicit only.

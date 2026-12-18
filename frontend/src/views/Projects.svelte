@@ -26,6 +26,7 @@
   import Board3D from '../components/Board3D.svelte';
   import GerberView from '../components/GerberView.svelte';
   import ProjectOrders from '../components/ProjectOrders.svelte';
+  import ProjectResult from '../components/ProjectResult.svelte';
   import ProjectMails from '../components/ProjectMails.svelte';
   import Revisions from '../components/Revisions.svelte';
   import ProjectWiki from '../components/ProjectWiki.svelte';
@@ -218,6 +219,8 @@
   $effect(() => { sel; tab = 'bom'; ver = ''; verPath = null; tagged = []; loadDetail(); });
   // #/projects/<id>?wiki=<page> (links of wiki pages, the AI's ui_navigate): the wiki tab
   $effect(() => { if (sel && route.query.wiki) tab = 'wiki'; });
+  // #/projects/<id>?tab=ergebnis (the overview of the bookkeeping): the result tab
+  $effect(() => { if (sel && route.query.tab === 'ergebnis' && can('einstellungen')) tab = 'result'; });
   function onQ() { clearTimeout(timer); timer = setTimeout(loadList, 200); }
   const refresh = () => { loadList(); loadDetail(); };
 
@@ -402,7 +405,8 @@
     try { await api.del(`/t/projektdoku/${docId}`); toast(t('common.deleted')); docOpen = false; loadDetail(); } catch (e) { fail(e); }
   }
   const fotos = $derived(d ? d.fotos.filter((f) => f.hat_bild) : []);
-  const tabs = ['bom', 'sum', 'revisions', 'orders', 'mails', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
+  // "Ergebnis" (revenue less expense from the journal) only with the bookkeeping right
+  const tabs = $derived(['bom', 'sum', 'revisions', 'orders', 'mails', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder', ...(can('einstellungen') ? ['result'] : [])]);
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
   // the BOM of the line shown: the main line's with the project, a variant's with its own release
@@ -720,6 +724,9 @@
 
       {:else if tab === 'orders'}
         {#key sel}<ProjectOrders projectId={sel} />{/key}
+
+      {:else if tab === 'result'}
+        {#key sel}<ProjectResult projectId={sel} />{/key}
 
       {:else if tab === 'mails'}
         {#key sel}<ProjectMails projectId={sel} writable={can('projekte') && !app.info?.readonly} />{/key}
