@@ -18,7 +18,7 @@
 //!   moves them into the project folder (MOVE, else COPY + \Deleted +
 //!   UID EXPUNGE of that UID only; without UIDPLUS the original stays flagged
 //!   \Deleted for the mail program). Each reply is moved at most once.
-//!   Incoming supplier invoices of a project's orders (J2) hook in here later.
+//!   In the same run the incoming invoices are fetched (`crate::incomingmail`, J2).
 //! * [`list`], [`read`], [`attachment`]: the Mails tab of a project – read-only,
 //!   plain text only (an HTML-only mail is shown as its text, never rendered,
 //!   no remote content), attachments as download.
@@ -43,11 +43,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// Seconds for one folder step, copy or listing.
-const TIMEOUT_SECS: u64 = 60;
+pub(crate) const TIMEOUT_SECS: u64 = 60;
 /// Mails of INBOX looked at per poll (the newest).
-const MAX_SCAN: usize = 500;
+pub(crate) const MAX_SCAN: usize = 500;
 /// Days back a poll looks into INBOX.
-const SCAN_DAYS: i64 = 30;
+pub(crate) const SCAN_DAYS: i64 = 30;
 /// Mails listed per project folder (the newest).
 const MAX_LIST: usize = 300;
 /// Longest text of a mail shown (characters).
@@ -601,9 +601,9 @@ pub async fn account(ctx: &Ctx) -> Result<Option<(MailAccount, crate::imap::Sett
 pub const NO_ACCOUNT_NOTE: &str =
     "Kein aktives Mailkonto mit IMAP für die Projektordner (Zweck Projektordner, Antworten oder Allgemein, sonst das Standardkonto): Ordnerschritt übersprungen";
 
-static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn bounded<T>(what: &str, f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn bounded<T>(what: &str, f: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     match tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS), f).await {
         Ok(r) => r,
         Err(_) => bail!("{what}: der IMAP-Server antwortet nicht (Zeitüberschreitung nach {TIMEOUT_SECS} s)"),
@@ -732,7 +732,7 @@ pub struct Polled {
 }
 
 /// IMAP date of a SEARCH (`1-Dec-2026`).
-fn imap_date(d: chrono::NaiveDate) -> String {
+pub(crate) fn imap_date(d: chrono::NaiveDate) -> String {
     d.format("%-d-%b-%Y").to_string()
 }
 
@@ -908,6 +908,12 @@ pub fn spawn_poller(ctx: Ctx) {
                 Ok(p) => tracing::info!("Antworten abgerufen: {} verschoben, {} fehlgeschlagen", p.verschoben, p.fehler),
                 Err(e) => tracing::warn!("Antworten abrufen: {e:#}"),
             }
+            // incoming invoices (J2) in the same run
+            match crate::incomingmail::poll(&ctx).await {
+                Ok(f) if f.mails == 0 && f.fehler == 0 => {}
+                Ok(f) => tracing::info!("Eingangsrechnungen abgerufen: {} Belege aus {} Mails, {} verschoben, {} fehlgeschlagen", f.erfasst, f.mails, f.verschoben, f.fehler),
+                Err(e) => tracing::warn!("Eingangsrechnungen abrufen: {e:#}"),
+            }
         }
     });
 }
@@ -1050,4 +1056,4 @@ pub async fn attachment(ctx: &Ctx, id: i64, uid: u32, nr: u32) -> Result<(String
 
 #[cfg(test)]
 #[path = "projectmail_tests.rs"]
-mod tests;
+pub(crate) mod tests;

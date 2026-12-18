@@ -796,7 +796,7 @@ impl Form {
     }
 
     /// The fields of a prefill (only what it found).
-    fn from_prefill(p: &Prefill) -> Form {
+    pub(crate) fn from_prefill(p: &Prefill) -> Form {
         let r = &p.read;
         let ort = [r.lieferant_plz.clone(), r.lieferant_ort.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let anschrift = [r.lieferant_strasse.clone(), Some(ort).filter(|o| !o.is_empty()), r.lieferant_land.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");

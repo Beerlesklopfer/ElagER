@@ -12,21 +12,21 @@ use std::collections::BTreeMap;
 /// An IMAP server in memory: folders with their mails, capabilities, and
 /// the commands it saw.
 #[derive(Default)]
-struct Fake {
-    delimiter: Option<String>,
-    boxes: BTreeMap<String, Vec<(u32, Vec<u8>, bool)>>,
-    caps: Vec<&'static str>,
-    selected: Option<String>,
-    next_uid: u32,
-    log: Vec<String>,
+pub(crate) struct Fake {
+    pub(crate) delimiter: Option<String>,
+    pub(crate) boxes: BTreeMap<String, Vec<(u32, Vec<u8>, bool)>>,
+    pub(crate) caps: Vec<&'static str>,
+    pub(crate) selected: Option<String>,
+    pub(crate) next_uid: u32,
+    pub(crate) log: Vec<String>,
     /// STORE fails this many times
-    fail_store: usize,
+    pub(crate) fail_store: usize,
     /// CREATE of these folders fails
-    fail_create: Vec<String>,
+    pub(crate) fail_create: Vec<String>,
 }
 
 impl Fake {
-    fn new(delimiter: &str, folders: &[&str], caps: &[&'static str]) -> Fake {
+    pub(crate) fn new(delimiter: &str, folders: &[&str], caps: &[&'static str]) -> Fake {
         let mut f = Fake { delimiter: Some(delimiter.into()), caps: caps.to_vec(), next_uid: 100, ..Default::default() };
         for n in folders {
             f.boxes.insert(n.to_string(), Vec::new());
@@ -34,14 +34,14 @@ impl Fake {
         f
     }
 
-    fn put(&mut self, folder: &str, raw: &str) -> u32 {
+    pub(crate) fn put(&mut self, folder: &str, raw: &str) -> u32 {
         self.next_uid += 1;
         let uid = self.next_uid;
         self.boxes.get_mut(folder).unwrap().push((uid, raw.as_bytes().to_vec(), false));
         uid
     }
 
-    fn uids(&self, folder: &str) -> Vec<u32> {
+    pub(crate) fn uids(&self, folder: &str) -> Vec<u32> {
         self.boxes[folder].iter().filter(|m| !m.2).map(|m| m.0).collect()
     }
 
