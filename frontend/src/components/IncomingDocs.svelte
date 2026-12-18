@@ -185,10 +185,13 @@
     try { setDoc(await api.post(`/sales/incoming/${doc.id}/discard`, { confirm: true })); } catch (err) { fail(err); } finally { busy = false; }
   }
   async function cancelDoc() {
-    if (!(await ask({ title: t('incoming.cancel'), text: t('incoming.cancel_text', { nr: doc.belegnr }), ok: t('incoming.cancel'), danger: true }))) return;
+    // e.g. credit notes on this document stay booked
+    const warn = doc.warnungen?.length ? `\n\n${doc.warnungen.map((w) => `⚠ ${w}`).join('\n')}` : '';
+    if (!(await ask({ title: t('incoming.cancel'), text: t('incoming.cancel_text', { nr: doc.belegnr }) + warn, ok: t('incoming.cancel'), danger: true }))) return;
     busy = true;
     try {
-      await api.post(`/sales/incoming/${doc.id}/cancel`, { confirm: true });
+      const r = await api.post(`/sales/incoming/${doc.id}/cancel`, { confirm: true });
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
@@ -202,11 +205,15 @@
   const isRefund = (b) => b.belegart === 'Zahlung' && payable != null && b.haben_konto === payable;
   async function cancelPayment(b) {
     const what = isRefund(b) ? 'incoming.cancel_refund' : 'sales.cancel_payment';
-    if (!(await ask({ title: t(what), text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }), ok: t(what), danger: true }))) return;
+    // a refund still booked would lose the over-payment it paid back: say so
+    const refunds = isRefund(b) ? [] : (doc?.buchungen ?? []).filter((x) => isRefund(x) && reversible(x)).map((x) => x.buchungsnr);
+    const warn = refunds.length ? `\n\n⚠ ${t('incoming.cancel_payment_refunded', { nr: refunds.join(', ') })}` : '';
+    if (!(await ask({ title: t(what), text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }) + warn, ok: t(what), danger: true }))) return;
     busy = true;
     try {
       const r = await api.post(`/sales/incoming/payments/${b.id}/cancel`, { confirm: true });
       toast(t('sales.payment_cancelled', { saldo: euro(r.saldo ?? 0) }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }

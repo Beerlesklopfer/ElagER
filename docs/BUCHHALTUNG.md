@@ -723,7 +723,11 @@ die die Spalte ab der Freigabe sperren).
   `Bezug_ID` = ursprünglicher Eingangsbeleg. Der Bezug muss freigegeben, keine
   Gutschrift und vom selben Lieferanten sein; ohne Projekt übernimmt die
   Gutschrift das Projekt des Ursprungs. Die Gutschriften auf einen Beleg dürfen
-  zusammen nicht mehr als sein Brutto sein. Eine Gutschrift hat keinen
+  zusammen nicht mehr als sein Brutto sein; die Freigabe sperrt dazu den
+  Ursprung (`FOR UPDATE`), gleichzeitige Freigaben und sein Storno laufen
+  nacheinander. Mit Bezug übernimmt die Gutschrift auch dessen Bestellung,
+  wenn keine angegeben ist. Ein Storno des Ursprungs storniert seine
+  Gutschriften nicht (Warnung vorher und in der Antwort). Eine Gutschrift hat keinen
   Zahlungs-, nur einen Erstattungsweg. Ihr Saldo ist negativ (Guthaben beim
   Lieferanten) und steht so in den offenen Verbindlichkeiten.
 - **Nicht geraten, abgewiesen:** eine Gutschrift, die selbst privat bezahlt
@@ -739,8 +743,11 @@ die die Spalte ab der Freigabe sperren).
   der Freigabe (offener Punkt 21).
 - **Überzahlung an einen Lieferanten**: `record_payment` lehnt mehr als offen
   ab, außer mit `ueberzahlung: true` (Oberfläche: Rückfrage mit dem
-  Überschuss). Der Beleg hat danach einen negativen Saldo und wird über
-  „Erstattung erhalten“ ausgeglichen.
+  Überschuss), und nur solange etwas offen ist. Der Beleg hat danach einen
+  negativen Saldo und wird über „Erstattung erhalten“ ausgeglichen (nicht vor
+  der letzten Buchung des Belegs). Wird eine Zahlung storniert, deren
+  Überzahlung schon erstattet ist, warnt ElageR (`warnungen`; ebenso bei
+  Rechnungen) – die Erstattung bleibt stehen, bis sie selbst storniert wird.
 - **Festschreibung:** Erstattungen sind wie Zahlungen automatische Buchungen:
   ein Datum in einem festgeschriebenen Monat wird von `journal::post` auf den
   ersten Tag des ersten offenen Monats gelegt (die Oberfläche sagt es vorher,

@@ -5742,6 +5742,21 @@ mod login_tests {
         assert!(r.body.contains("E-Mails versenden nur lokal"), "{}", r.body);
     }
 
+    /// Refunds book money: never without confirm: true; bookkeeping right.
+    #[tokio::test]
+    async fn refunds_need_confirm() {
+        let dir = tempfile::tempdir().unwrap();
+        let addr = serve(state(crate::db::test_db(dir.path()).await, true, None)).await;
+        for path in ["/api/sales/invoices/1/refund", "/api/sales/incoming/1/refund"] {
+            for body in ["{}", r#"{"confirm": false, "betrag": "1.00"}"#] {
+                let r = http(addr, "POST", path, &[], body).await;
+                assert_eq!(r.status, 400, "{path}: {}", r.body);
+                assert!(r.body.contains("confirm: true"), "{path}: {}", r.body);
+            }
+            assert_eq!(route_right(&axum::http::Method::POST, path.trim_start_matches("/api")), Some(crate::auth::Right::Einstellungen), "{path}");
+        }
+    }
+
     async fn serve(st: Shared) -> std::net::SocketAddr {
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = tcp.local_addr().unwrap();

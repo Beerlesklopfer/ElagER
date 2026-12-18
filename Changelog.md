@@ -14,6 +14,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - **REST:** `POST /api/sales/invoices/{id}/refund`, `POST /api/sales/incoming/{id}/refund` (beide `confirm: true`), `ueberzahlung` bei `POST /api/sales/incoming/{id}/payment`, Felder `belegtyp` und `bezug_id` der Eingangsbelege. **MCP:** `refund_credit` und `book_incoming_refund` (nur mit `confirm: true`), `book_incoming_payment` mit `ueberzahlung` – jetzt **197 Werkzeuge**. Neue Texte in allen 5 Sprachen.
 - **DDL v39** (idempotent auf SQLite, PostgreSQL, MariaDB): Spalte `elager_eingangsbeleg.Bezug_ID`, ab der Freigabe gesperrt.
 - **Tests** (`src/domain/refund_tests.rs`, SQLite und über `invoice::tests::server_suite` auf PostgreSQL/MariaDB): Erstattung nach Storno und nach Überzahlung, Teil- und Resterstattung, Abweisungen (zu viel, Zukunft, kein Guthaben, Stornorechnung), Storno der Erstattung; Gutschrift mit und ohne Bezug, Bezugsprüfungen, Summe über dem Ursprungsbeleg, privat bezahlt abgewiesen, bei Freigabe erhalten, Erstattung und deren Storno, Warnung bei offenem Ursprung; Überzahlung nur mit Kennzeichen und ihre Erstattung; EÜR als Differenz auf den Cent; Ergebnis je Projekt mit Gutschrift und manuellen Buchungen (Aufwand, Erlös, privat nicht, Storno); Upgrade v38 → v39. Handbuch „Rechnungen“ und „KI und MCP“, `docs/BUCHHALTUNG.md` (Buchungssätze, EÜR-Begründung, offene Punkte 20–22), `docs/DATENMODELL.md`.
+- **Nach dem Review (#192):**
+  - Freigabe einer Gutschrift sperrt den ursprünglichen Beleg (`FOR UPDATE`): zwei gleichzeitige Gutschriften können zusammen den Ursprungsbetrag nicht mehr überschreiten, Freigabe und Storno des Ursprungs laufen nacheinander (Test mit zwei gleichzeitigen Freigaben).
+  - „Erstattung erhalten“ nicht vor der letzten Buchung des Belegs (wie beim Kunden).
+  - Eine Gutschrift mit Bezug übernimmt auch die Bestellung des Ursprungs, wenn keine angegeben ist.
+  - Storno eines Eingangsbelegs nennt Erstattungen „Storno Erstattung …“; eine Überzahlung nur, solange etwas offen ist.
+  - Warnung (Antwort `warnungen`, Rückfrage der Oberfläche), wenn eine Zahlung storniert wird, deren Überzahlung schon erstattet ist – bei Rechnungen und Eingangsbelegen; Warnung vor und nach dem Storno eines Belegs, auf den sich freigegebene Gutschriften beziehen.
+  - Tests ergänzt: Gutschrift auf einen privat bezahlten Ursprung abgewiesen, Typcode einer E-Rechnung weder beim Erfassen noch beim Ändern änderbar, `Bezug_ID` nach der Freigabe auch per SQL gesperrt, REST `/refund` ohne `confirm: true` abgewiesen.
 
 ### 2026-12-18 – Finanzbuchhaltung J3: Kontenrahmen, manuelle Buchungen, Kontoblatt, Summen und Salden, EÜR, Festschreibung (`feat/fibu-j3`)
 

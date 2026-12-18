@@ -377,9 +377,11 @@
   async function cancelPayment(b) {
     if (reversing) return;
     const what = isRefund(b) ? 'sales.cancel_refund' : 'sales.cancel_payment';
+    // a refund still booked would lose the payment it paid back: say so
+    const refunds = isRefund(b) ? [] : (inv?.buchungen ?? []).filter((x) => isRefund(x) && reversible(x)).map((x) => x.buchungsnr);
     const yes = await ask({
       title: t(what),
-      text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }),
+      text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }) + (refunds.length ? `\n\n⚠ ${t('sales.cancel_payment_refunded', { nr: refunds.join(', ') })}` : ''),
       ok: t(what), danger: true,
     });
     if (!yes) return;

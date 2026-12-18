@@ -741,6 +741,9 @@ pub struct PaymentResult {
     /// open balance after the payment (negative: credit of the customer)
     pub saldo: Decimal,
     pub buchungen: Vec<String>,
+    /// what to check afterwards (a refund left without the payment it paid back)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
 }
 
 pub(crate) fn money(d: Decimal) -> String {
@@ -890,7 +893,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
     tx.commit().await?;
     tracing::info!("Zahlung {} zu {shown} gebucht ({})", money(betrag), actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 
 /// Sets status and payment columns of invoice `id` from its balance on `f`
@@ -991,9 +994,24 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
         done.push(post(&mut tx, actor, &p).await?);
     }
     let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
+    // a payment reversed while a refund of its over-payment stays booked
+    let mut warnungen = Vec::new();
+    if what == "Zahlung" {
+        let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+        let refunds: Vec<&str> = rows.iter().filter(|b| is_refund(b, &f) && !reversed.contains(&b.id)).map(|b| b.buchungsnr.as_str()).collect();
+        if !refunds.is_empty() {
+            warnungen.push(format!(
+                "Zu {nummer} ist eine Erstattung an den Kunden gebucht ({}): nach dem Storno dieser Zahlung ist sie ohne Guthaben – prüfen, ob auch die Erstattung zu stornieren ist",
+                refunds.join(", ")
+            ));
+        }
+    }
     tx.commit().await?;
     tracing::info!("{what} {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    for w in &warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen })
 }
 
 /// A refund of a customer's credit ("Guthaben erstatten", open point 10).
@@ -1095,7 +1113,7 @@ pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<
     let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
     tx.commit().await?;
     tracing::info!("Guthaben {} zu {shown} erstattet ({})", money(betrag), actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 
 /// The own bank account of a payment: the given one (must be the company's

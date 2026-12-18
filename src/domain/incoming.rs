@@ -471,8 +471,40 @@ fn iban_key(s: &str) -> String {
 /// What the user should check before releasing `d` (only while it is neu):
 /// the supplier was found by name only; the IBAN of the invoice is not one
 /// stored for the supplier (address or bank accounts); a credit note.
+/// The numbers of the released credit notes referring to document `id` (v39), None without.
+async fn credits_on_tx(tx: &mut Tx, id: i64) -> Result<Option<String>> {
+    if !has_reference(&tx.schema) {
+        return Ok(None);
+    }
+    let nrs: Vec<String> = tx
+        .query(&format!("SELECT Belegnr FROM {TABLE} WHERE Bezug_ID = ? AND Status = '{RELEASED}' ORDER BY ID"), &[Value::Int(id)])
+        .await?
+        .iter()
+        .filter_map(|r| r.text("belegnr"))
+        .collect();
+    Ok((!nrs.is_empty()).then(|| nrs.join(", ")))
+}
+
+/// The refunds received on a document not reversed yet (their numbers), None without.
+fn refunds_left(rows: &[Booking]) -> Option<String> {
+    let v = payable_account(rows)?;
+    let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+    let nrs: Vec<&str> = rows
+        .iter()
+        .filter(|b| b.belegart == journal::KIND_PAYMENT && b.haben_konto == v && is_payment_head(b) && !reversed.contains(&b.id))
+        .map(|b| b.buchungsnr.as_str())
+        .collect();
+    (!nrs.is_empty()).then(|| nrs.join(", "))
+}
+
 async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
     let mut w = Vec::new();
+    if d.status == RELEASED && !d.gutschrift {
+        // said before a cancellation: the credit notes stay booked
+        if let Some(c) = credits_on_tx(tx, d.id).await? {
+            w.push(format!("Freigegebene Gutschriften beziehen sich auf diesen Beleg ({c}): ein Storno des Belegs storniert sie nicht"));
+        }
+    }
     if d.status != NEW {
         return Ok(w);
     }
@@ -549,6 +581,9 @@ async fn check_credit(tx: &mut Tx, d: &IncomingDoc, brutto: Decimal) -> Result<(
         return Err(invalid(format!("Eingangsbeleg {nr}: {PRIVATE_CREDIT}")));
     }
     let Some(b) = d.bezug_id else { return Ok(()) };
+    // the original's row lock serialises releases of credit notes on it and its cancellation
+    // (READ COMMITTED: the sum below then sees what the other one committed)
+    tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(b)]).await?;
     let o = doc_tx(tx, b).await?.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: ursprünglicher Beleg {b} nicht gefunden")))?;
     if o.id == d.id || o.gutschrift {
         return Err(invalid(format!("Eingangsbeleg {nr}: der Bezug {} ist selbst eine Gutschrift – den ursprünglichen Beleg (Rechnung) angeben", o.belegnr)));
@@ -1252,7 +1287,7 @@ pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<(
             return Err(invalid("Bezug auf einen ursprünglichen Beleg nur bei einer Gutschrift (Belegtyp 381)"));
         }
         let r = db
-            .query_one(&format!("SELECT Status, Adr_ID, Projekt_ID, Belegtyp FROM {TABLE} WHERE ID = ?"), &[Value::Int(b)])
+            .query_one(&format!("SELECT Status, Adr_ID, Projekt_ID, Bestellung_ID, Belegtyp FROM {TABLE} WHERE ID = ?"), &[Value::Int(b)])
             .await?
             .ok_or_else(|| invalid(format!("Ursprünglicher Beleg {b} nicht gefunden")))?;
         if text(&r, "status") != RELEASED || text(&r, "belegtyp") == CREDIT_NOTE {
@@ -1261,9 +1296,12 @@ pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<(
         if f.adr_id.is_some() && r.int("adr_id") != f.adr_id {
             return Err(invalid(format!("Ursprünglicher Beleg {b} ist von einem anderen Lieferanten")));
         }
-        // the credit note belongs to the project of its original unless given
+        // the credit note belongs to the project and order of its original unless given
         if f.projekt_id.is_none() {
             f.projekt_id = r.int("projekt_id");
+        }
+        if f.bestellung_id.is_none() {
+            f.bestellung_id = r.int("bestellung_id");
         }
     }
     if let Some(p) = f.projekt_id {
@@ -1819,6 +1857,9 @@ pub struct Booked {
     /// open payable afterwards
     pub saldo: Option<Decimal>,
     pub buchungen: Vec<String>,
+    /// what to check afterwards (a refund left without its payment, credit notes on a cancelled document)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
 }
 
 /// Releases document `id`: books it (expense to payables, or to bank, cash
@@ -1867,7 +1908,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({nr}, {})", d.belegnr, actor.user);
     let after = get(db, id).await?;
-    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr] })
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr], warnungen: Vec::new() })
 }
 
 /// A payment of an open document.
@@ -1937,6 +1978,9 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         None if open <= Decimal::ZERO => return Err(conflict(format!("Eingangsbeleg {nr} ist bezahlt (offen {})", journal::money(open)))),
         None => open,
     };
+    if betrag > open && open <= Decimal::ZERO {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist bezahlt (offen {}): keine weitere Zahlung – ein Guthaben über „Erstattung erhalten“ ausgleichen", journal::money(open))));
+    }
     if betrag > open && !p.ueberzahlung {
         return Err(invalid(format!(
             "Zahlbetrag {} ist größer als der offene Betrag {} von {nr}: eine Überzahlung (Guthaben beim Lieferanten) nur ausdrücklich (ueberzahlung: true)",
@@ -1978,7 +2022,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
     tx.commit().await?;
     tracing::info!("Zahlung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
-    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done })
+    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
 }
 
 /// A refund received from a supplier ("Erstattung erhalten").
@@ -2030,6 +2074,10 @@ pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> 
     if let Some(datum) = d.belegdatum.filter(|b| am < *b) {
         return Err(invalid(format!("Erstattungsdatum {} liegt vor dem Belegdatum {}", super::einvoice::de_date(am), super::einvoice::de_date(datum))));
     }
+    // the credit exists from the document's last booking on (release, payment)
+    if let Some(last) = rows.iter().filter_map(|b| b.belegdatum).max().filter(|l| am < *l) {
+        return Err(invalid(format!("Erstattungsdatum {} liegt vor der letzten Buchung des Belegs vom {}", super::einvoice::de_date(am), super::einvoice::de_date(last))));
+    }
     let own = journal::payment_account(p.konto.as_deref())?;
     if own != BANK && p.bankkonto_id.is_some() {
         return Err(invalid("Bankkonto nur bei Erstattung auf die Bank angeben"));
@@ -2060,7 +2108,7 @@ pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> 
     let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
     tx.commit().await?;
     tracing::info!("Erstattung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
-    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done })
+    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
 }
 
 /// Mirror of booking `b` dated `am` (accounts swapped, `Storno_Von_ID`).
@@ -2128,9 +2176,18 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     }
     let rows = rows_of(&mut tx, id).await?;
     let saldo = payable_of(&rows, d.zahlungsart.is_some()).map(|v| decimal::fixed(balance(&rows, &v), Scale::Money));
+    let mut warnungen = Vec::new();
+    if what == "Zahlung" {
+        if let Some(r) = refunds_left(&rows) {
+            warnungen.push(format!("Zu {} ist eine Erstattung des Lieferanten gebucht ({r}): nach dem Storno dieser Zahlung ist sie ohne Überzahlung – prüfen, ob auch die Erstattung zu stornieren ist", d.belegnr));
+        }
+    }
     tx.commit().await?;
     tracing::info!("Zahlung {} zu Eingangsbeleg {} storniert ({})", head.buchungsnr, d.belegnr, actor.user);
-    Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done })
+    for w in &warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done, warnungen })
 }
 
 /// Cancels a released document: every booking of it not reversed yet is
@@ -2147,19 +2204,23 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
     let last = rows.iter().filter_map(|b| b.belegdatum).max();
     let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
     let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+    let v = payable_account(&rows);
     let mut done = Vec::new();
     for b in rows.iter().filter(|b| b.storno_von_id.is_none() && !reversed.contains(&b.id)) {
+        // a refund received credits the payables account
+        let what = if b.belegart == journal::KIND_PAYMENT && v.as_deref() == Some(b.haben_konto.as_str()) { "Erstattung" } else { "Zahlung" };
         let (kind, txt) = match b.belegart.as_str() {
             journal::KIND_INVOICE | journal::KIND_CREDIT => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
-            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno Zahlung {} ({})", b.buchungsnr, d.belegnr)),
+            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr)),
         };
         done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
     }
     tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
+    let warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
     let after = get(db, id).await?;
-    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done })
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done, warnungen })
 }
 
 #[cfg(test)]
