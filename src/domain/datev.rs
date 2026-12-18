@@ -813,12 +813,22 @@ async fn last_locked(tx: &mut Tx) -> Result<Option<String>> {
 
 /// The collective accounts (Sammelkonten) per (chart, debtor): today's
 /// mapping of `forderungen` / `verbindlichkeiten` plus every account the
-/// journal used as such – the debit account of an invoice's issue booking
-/// (J1 always books receivables to revenue), the debit account of a payment
-/// of an incoming document, and the credit account of a release of an
-/// incoming document that was not paid at its release (the document row is
-/// frozen from its release on, so `Zahlungsart`/`Zahlung_Privat` still show
-/// that state).
+/// journal used as such in a booking whose sides are unambiguous:
+/// * debit of an invoice's issue booking (`Rechnung`, Rechnung_ID, no
+///   incoming document, no cancellation; J1 books receivables to revenue);
+/// * credit of the release (`Rechnung`) of an incoming invoice that was not
+///   paid at its release and is no credit note (`Belegtyp` 381 is booked as
+///   `Gutschrift` anyway); the document row is frozen from its release on, so
+///   `Zahlungsart`/`Zahlung_Privat` still show that state;
+/// * debit of the payment (`Zahlung`) of an incoming document whose credit
+///   is a money account and whose debit is not – a refund received (money to
+///   payables) or a credit note paid back (money to expense) never counts.
+///
+/// Refunds, credit notes, over-payments and cancellations are never used to
+/// derive an account. On top, an account derived from the journal is dropped
+/// when today's mapping uses it for any other booking case or its type is
+/// revenue or expense – a bank, cash, expense or revenue account is never a
+/// collective account (review #193, CI after merging #192).
 async fn collective_accounts(tx: &mut Tx, info: &ChartInfo, charts: &BTreeSet<String>) -> Result<BTreeMap<(String, bool), BTreeSet<String>>> {
     let mut m: BTreeMap<(String, bool), BTreeSet<String>> = BTreeMap::new();
     for c in charts {
@@ -835,31 +845,74 @@ async fn collective_accounts(tx: &mut Tx, info: &ChartInfo, charts: &BTreeSet<St
     let t = journal::TABLE;
     let incoming = tx.schema.has_col(t, "Eingangsbeleg_ID");
     let no_doc = if incoming { " AND Eingangsbeleg_ID IS NULL" } else { "" };
-    let mut queries = vec![(format!("SELECT DISTINCT Kontenrahmen, Soll_Konto AS konto FROM {t} WHERE Belegart = 'Rechnung' AND Rechnung_ID IS NOT NULL AND Storno_Von_ID IS NULL{no_doc}"), true)];
+    // (sql, debtor, the derived account is the debit side, the other side must be money)
+    let mut queries = vec![(
+        format!(
+            "SELECT DISTINCT Kontenrahmen, Soll_Konto, Haben_Konto FROM {t} \
+             WHERE Belegart = '{}' AND Rechnung_ID IS NOT NULL AND Storno_Von_ID IS NULL{no_doc}",
+            journal::KIND_INVOICE
+        ),
+        true,
+        true,
+        false,
+    )];
     if incoming {
-        queries.push((format!("SELECT DISTINCT Kontenrahmen, Soll_Konto AS konto FROM {t} WHERE Belegart = 'Zahlung' AND Eingangsbeleg_ID IS NOT NULL AND Storno_Von_ID IS NULL"), false));
+        queries.push((
+            format!(
+                "SELECT DISTINCT Kontenrahmen, Soll_Konto, Haben_Konto FROM {t} \
+                 WHERE Belegart = '{}' AND Eingangsbeleg_ID IS NOT NULL AND Storno_Von_ID IS NULL",
+                journal::KIND_PAYMENT
+            ),
+            false,
+            true,
+            true,
+        ));
         let doc = super::incoming::TABLE;
         if tx.schema.has_table(doc) {
             let private = if tx.schema.has_col(doc, "Zahlung_Privat") { " AND COALESCE(e.Zahlung_Privat, 0) = 0" } else { "" };
+            let credit_note = if tx.schema.has_col(doc, "Belegtyp") { " AND (e.Belegtyp IS NULL OR e.Belegtyp <> '381')" } else { "" };
             queries.push((
                 format!(
-                    "SELECT DISTINCT b.Kontenrahmen, b.Haben_Konto AS konto FROM {t} b JOIN {doc} e ON e.ID = b.Eingangsbeleg_ID \
-                     WHERE b.Belegart = 'Rechnung' AND b.Storno_Von_ID IS NULL AND e.Zahlungsart IS NULL{private}"
+                    "SELECT DISTINCT b.Kontenrahmen, b.Soll_Konto, b.Haben_Konto FROM {t} b JOIN {doc} e ON e.ID = b.Eingangsbeleg_ID \
+                     WHERE b.Belegart = '{}' AND b.Storno_Von_ID IS NULL AND e.Zahlungsart IS NULL{private}{credit_note}",
+                    journal::KIND_INVOICE
                 ),
+                false,
+                false,
                 false,
             ));
         }
     }
-    for (sql, debtor) in queries {
+    for (sql, debtor, debit, other_is_money) in queries {
         for r in tx.query(&sql, &[]).await? {
-            if let (Some(c), Some(k)) = (r.text("kontenrahmen"), r.text("konto")) {
-                if charts.contains(c.trim()) {
-                    m.entry((c.trim().to_string(), debtor)).or_default().insert(k.trim().to_string());
-                }
+            let f = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let (Some(c), Some(soll), Some(haben)) = (f("kontenrahmen"), f("soll_konto"), f("haben_konto")) else { continue };
+            if !charts.contains(&c) {
+                continue;
             }
+            let (k, other) = if debit { (soll, haben) } else { (haben, soll) };
+            let money = info.money(&c);
+            if money.contains(&k) || (other_is_money && !money.contains(&other)) {
+                continue;
+            }
+            if !derivable(info, &c, &k, debtor) {
+                continue;
+            }
+            m.entry((c, debtor)).or_default().insert(k);
         }
     }
     Ok(m)
+}
+
+/// An account found in the journal may count as a collective account only if
+/// today's mapping uses it for no other booking case and it is no revenue or
+/// expense account.
+fn derivable(info: &ChartInfo, chart: &str, konto: &str, debtor: bool) -> bool {
+    let own = if debtor { journal::RECEIVABLES } else { ledger::PAYABLES };
+    if info.cases_of(chart, konto).iter().any(|c| c != own) {
+        return false;
+    }
+    !matches!(info.typ(chart, konto), Some(t) if t == ledger::INCOME || t == ledger::EXPENSE)
 }
 
 /// Which personal account a side of a booking is.

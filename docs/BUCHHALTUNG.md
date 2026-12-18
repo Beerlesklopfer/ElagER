@@ -866,9 +866,14 @@ Festgeschriebene Perioden werden als festgeschrieben exportiert.
   `forderungen`/`verbindlichkeiten` lässt sich auch nach Buchungen ändern
   (`set_account` prüft das nicht). Deshalb gilt als Sammelkonto nicht nur die
   heutige Zuordnung, sondern auch jedes Konto, das das Journal selbst als
-  solches benutzt hat: Soll-Konto der Rechnungsbuchung (`Rechnung_ID`, kein
-  Storno) = Forderungen; Haben-Konto der Freigabe eines Eingangsbelegs ohne
-  Sofortzahlung und Soll-Konto seiner Zahlung = Verbindlichkeiten. Buchungen
+  solches benutzt hat – nur aus eindeutigen Buchungen: Soll-Konto der
+  Rechnungsbuchung (`Rechnung_ID`, kein Storno) = Forderungen; Haben-Konto
+  der Freigabe eines Eingangsbelegs ohne Sofort-/Privatzahlung und ohne
+  Belegtyp 381 sowie Soll-Konto seiner Zahlung (Belegart `Zahlung`, Haben ein
+  Geldkonto, Soll keines) = Verbindlichkeiten. Erstattungen, Gutschriften,
+  Überzahlungen und Stornos zählen nie; ein Konto, das die heutige Zuordnung
+  für einen anderen Buchungsfall nutzt (Bank, Kasse, Aufwand …) oder dessen
+  Typ Ertrag/Aufwand ist, gilt nie als Sammelkonto. Buchungen
   auf dem früheren Sammelkonto gehen so weiter auf das Personenkonto; die
   Vorschau warnt („Kontenzuordnung … wurde geändert“). Steht ein Konto in
   beiden Mengen, verweigert der Export.

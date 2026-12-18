@@ -22,7 +22,8 @@ Nach dem Review (#193):
 - Zahlen und Kennzeichen in beiden Dateien einheitlich ohne Anführungszeichen (Annahme, Prüfung durch Steuerberater).
 - Oberfläche: veraltete Antworten der Vorschau werden verworfen, ein geleertes Datumsfeld wird nicht sofort wieder gefüllt; ungespeicherte DATEV-Einstellungen zählen für die Rückfrage beim Verlassen von Einstellungen → Betrieb; gleichzeitiges erstes Speichern ergibt eine deutsche Meldung statt eines Datenbankfehlers.
 - Handbuch: DATEV-Dateien nicht in Excel öffnen und speichern. `docs/DATENMODELL.md` um `elager_datev` ergänzt.
-- Tests: geänderte Kontenzuordnung, Debitor-Warnungen, DDL von `elager_datev` zweimal ausgeführt (idempotent) auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
+- Sammelkonten aus dem Journal nur aus eindeutigen Buchungen (keine Erstattungen, Gutschriften, Überzahlungen, Stornos); Geld-, Aufwands- und Erlöskonten und Konten anderer Buchungsfälle gelten nie als Sammelkonto (behebt den abgewiesenen Export nach #192).
+- Tests: geänderte Kontenzuordnung, Debitor-Warnungen, Export nach Erstattungen und Gutschriften (#192) im selben Journal, Upgrade v39→v40, DDL von `elager_datev` zweimal ausgeführt (idempotent) auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
 
 ### 2026-12-18 – Erstattungen, Lieferantengutschriften, Überzahlung, manuelle Buchungen im Projektergebnis (`feat/fibu-erstattungen`)
 

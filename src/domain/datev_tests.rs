@@ -376,13 +376,36 @@ async fn ddl_twice(db: &Db) {
 }
 
 pub(crate) async fn server_suite(db: &Db) {
+    // the refund suite (#192) ran before on this database
+    no_money_as_collective(db).await;
     suite(db, 360).await;
     ddl_twice(db).await;
 }
 
+/// No bank, cash, PayPal, revenue or expense account and nothing mapped to
+/// another booking case counts as a collective account, whatever the journal holds.
+async fn no_money_as_collective(db: &Db) {
+    let mut tx = db.begin_read().await.unwrap();
+    let info = ChartInfo::load(&mut tx).await.unwrap();
+    let charts: BTreeSet<String> = ["SKR03".to_string(), "SKR04".to_string()].into();
+    let m = collective_accounts(&mut tx, &info, &charts).await.unwrap();
+    for ((chart, debtor), set) in &m {
+        let own = if *debtor { journal::RECEIVABLES } else { ledger::PAYABLES };
+        for k in set {
+            assert!(!info.money(chart).contains(k), "{chart} {k}: Geldkonto als Sammelkonto");
+            assert!(info.cases_of(chart, k).iter().all(|c| c == own), "{chart} {k}: {:?}", info.cases_of(chart, k));
+            assert!(!matches!(info.typ(chart, k), Some(t) if t == ledger::INCOME || t == ledger::EXPENSE), "{chart} {k}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn datev_on_sqlite() {
-    let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
+    let (_dir, db, store) = crate::domain::projectresult::tests::setup().await;
+    // as in the server suite: refunds, credit notes and over-payments (#192) are in the
+    // same journal first – none of their accounts may count as a collective account
+    Box::pin(crate::domain::journal::refund_tests::suite(&db, &store, 380)).await;
+    no_money_as_collective(&db).await;
     suite(&db, 360).await;
     ddl_twice(&db).await;
 }
