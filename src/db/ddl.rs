@@ -110,7 +110,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer). Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -121,7 +121,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 35;
+pub const DDL_VERSION: i64 = 36;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -207,6 +207,7 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     v.extend(super::ddl_journal::uninstall_statements(backend));
     v.extend(super::ddl_mail::uninstall_statements(backend));
     v.extend(super::ddl_incoming::uninstall_statements(backend));
+    v.extend(super::ddl_drafts::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste,
     // elager_projektlinie, elager_projektversion_linie (v28), elager_mailkonto (v29), elager_linienpos (v30),
@@ -337,6 +338,8 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(super::ddl_mail::statements(backend));
     // v35: incoming documents (one block, see ddl_incoming; the journal column in ddl_journal)
     v.extend(super::ddl_incoming::statements(backend));
+    // v36: drafts of document mails and the signature of mail accounts (see ddl_drafts)
+    v.extend(super::ddl_drafts::statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());

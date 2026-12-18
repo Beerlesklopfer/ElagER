@@ -40,12 +40,14 @@ HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare
 - **Weiterleiten:** `WG:` und der Text der Nachricht; ihre Anhänge sind angehakt und gehen mit. **Ganze Nachricht als Anhang weiterleiten** hängt stattdessen die Original-Mail als `.eml` an.
 - **Datei anhängen …:** zusammen bis 20 MB.
 - **Senden** (Strg+Enter) geht über die SMTP-Einstellungen des Kontos, wie der Rechnungsversand. Danach legt ElageR im Hintergrund eine Kopie in den Ordner **Gesendet** (den unter Einstellungen → Mail eingetragenen, sonst den Ordner mit der Rolle „Gesendet“) und markiert das Original als beantwortet oder weitergeleitet.
-- **Als Entwurf speichern** legt die Mail in den Ordner **Entwürfe**. Dort öffnet **Entwurf bearbeiten** sie wieder; nach dem Senden verschwindet der Entwurf.
+- **Signatur:** Hat das Konto eine Signatur (Einstellungen → Mail), steht sie im Text einer neuen Mail, Antwort oder Weiterleitung schon da – nach der Zeile `-- `, bei Antworten über dem Zitat. Wer das Absenderkonto wechselt, bekommt dessen Signatur.
+- **Als Entwurf speichern** legt die Mail in den Ordner **Entwürfe** (fehlt er, legt ElageR ihn an). Dort öffnet **Entwurf bearbeiten** sie wieder; nach dem Senden verschwindet der Entwurf.
+- **Entwürfe von Rechnungen, Angeboten und Bestellungen:** Der Versanddialog eines Belegs kann die Mail mit PDF als Entwurf ablegen (siehe [Rechnungen]({{< relref "rechnungen.md" >}})). Sendet man so einen Entwurf hier, trägt ElageR den Versand am Beleg ein, wie beim Senden aus dem Dialog, und legt die Kopie auch in den Projektordner. Die interne Kopfzeile `X-ElageR-Beleg` des Entwurfs geht nicht mit hinaus. Eingetragen wird nur, wenn der Entwurf über dasselbe Konto gesendet wird, über das er abgelegt wurde, wenn das PDF des Belegs unverändert angehängt ist und wenn der Benutzer das Recht des Belegs hat (Rechnungen und Angebote: das Recht des Verkaufs, Bestellungen: „Bestellungen“); sonst geht die Mail trotzdem hinaus, mit einem Hinweis, dass sie nicht am Beleg eingetragen wurde. Jeder Entwurf wird höchstens einmal eingetragen. Wird er als Anhang weitergeleitet, entfernt ElageR Kopfzeile und Bcc aus der angehängten Nachricht.
 
 ## Verschieben, Löschen, Markieren
 
 - **Verschieben:** Nachrichten mit der Maus auf einen Ordner desselben Kontos ziehen oder **Verschieben nach …** wählen. Mehrere Nachrichten wählt Strg+Klick oder Umschalt+Klick.
-- **Löschen** (Entf) verschiebt in den **Papierkorb** (Ordner mit der Rolle `\Trash`, sonst `Trash`/`Papierkorb`). Gibt es keinen, lehnt ElageR ab, statt endgültig zu löschen.
+- **Löschen** (Entf) verschiebt in den **Papierkorb** (Ordner mit der Rolle `\Trash`, sonst `Trash`/`Papierkorb`). Gibt es keinen, legt ElageR ihn an (siehe [Fehlende Sonderordner](#fehlende-sonderordner)); nie wird stattdessen endgültig gelöscht.
 - **Endgültig löschen** gibt es nur **im Papierkorb** und nur nach einer Rückfrage; der Server-Log hält fest, wer wie viele Nachrichten gelöscht hat.
 - Kann der Mailserver kein **UIDPLUS**, löscht ElageR nie selbst endgültig: Verschieben (ohne MOVE) und das Ersetzen eines Entwurfs markieren die alte Nachricht nur als gelöscht, ElageR blendet sie aus; endgültig löschen im Papierkorb wird dann abgelehnt.
 - Hat sich ein Ordner auf dem Server geändert, seit ElageR ihn angezeigt hat (andere UIDVALIDITY), lehnt ElageR Verschieben, Markieren und Löschen ab und lädt den Ordner neu.
@@ -61,6 +63,17 @@ HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare
 | Strg+Umschalt+F oder `/` | ins Suchfeld |
 | Strg+K | Gelesen/Ungelesen |
 | ↑ ↓ | vorige/nächste Nachricht |
+
+### Fehlende Sonderordner
+
+Manche Server führen Entwürfe, Papierkorb oder Gesendet nur als Rolle, ohne den Ordner anzulegen (Dovecot mit `special_use` ohne `auto`). ElageR legt einen fehlenden Ordner **beim ersten Bedarf** selbst an: **Entwürfe** beim Speichern eines Entwurfs, **Papierkorb** beim Löschen, **Gesendet** bei der Kopie nach dem Senden – auch der in den Einstellungen eingetragene Ordner „Gesendet“ eines Kontos.
+
+- Der neue Ordner heißt `Drafts`, `Trash` bzw. `Sent`; liegen auf dem Server alle Ordner unter `INBOX.` (oder `INBOX/`), dann dort, z. B. `INBOX.Drafts`. Kann der Server die Rolle beim Anlegen setzen (`CREATE-SPECIAL-USE`), bekommt der Ordner `\Drafts`, `\Trash` bzw. `\Sent`. Danach wird er abonniert und erscheint im Ordnerbaum.
+- Gibt es schon einen Ordner mit üblichem Namen ohne Rolle (`Entwürfe`, `Papierkorb`, `Gesendet` …), nimmt ElageR diesen. Vorhandene Ordner werden nie umbenannt oder gelöscht.
+- Lehnt der Server das Anlegen ab, meldet ElageR den Ordnernamen und die Antwort des Servers; die Mail wird dann weder gespeichert noch verschoben.
+- **Mehrere Ordner mit derselben Rolle** (Dovecot markiert z. B. `Sent` und `Sent Messages` beide als `\Sent`): Nur einer heißt im Baum „Gesendet“ – der in den Einstellungen eingetragene Ordner Gesendet des Kontos, sonst der mit dem üblichen Namen (`Sent`, `Drafts`, `Trash`), sonst der alphabetisch erste. Die anderen erscheinen unter ihrem echten Namen. In denselben Ordner legt ElageR auch ab.
+- Der **Verbindungstest (IMAP)** in Einstellungen → Mail nennt die fehlenden Sonderordner.
+- Alternativ legt Dovecot die Ordner selbst an, wenn sie in der Konfiguration `auto = subscribe` (oder `auto = create`) tragen, z. B. `mailbox Drafts { special_use = \Drafts; auto = subscribe }`.
 
 ## Verknüpfungen mit ElageR
 

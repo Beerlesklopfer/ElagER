@@ -69,6 +69,8 @@
       imap_server: s(v.imap_server), imap_port: n(v.imap_port), imap_sicherheit: v.imap_sicherheit || 'tls', imap_benutzer: s(v.imap_benutzer),
       ordner_gesendet: s(v.ordner_gesendet), ordner_eingang: s(v.ordner_eingang),
       zwecke: v.zwecke ?? [], standard: !!v.standard, aktiv: !!v.aktiv,
+      // the signature keeps its line breaks; only sent when the database has the column (v36)
+      ...(data?.signatur?.verfuegbar ? { signatur: (v.signatur ?? '').trim() ? v.signatur : null } : {}),
     };
     try {
       const saved = await api.post('/mail-accounts', body);
@@ -218,6 +220,15 @@
       </div>
       <span class="hint">{t('mailacc.imap_hint')}</span>
     </fieldset>
+
+    {#if data?.signatur?.verfuegbar}
+      <fieldset class="wide">
+        <legend>{t('mailacc.signature')}</legend>
+        <textarea bind:value={v.signatur} rows="6" maxlength="2000" class="mono" aria-label={t('mailacc.signature')} placeholder={data.signatur.vorschlag}></textarea>
+        <div><button class="btn quiet small" type="button" onclick={() => (v.signatur = data.signatur.vorschlag)}>{t('mailacc.signature_suggest')}</button></div>
+        <span class="hint">{t('mailacc.signature_hint', { list: data.signatur.platzhalter.map((p) => p.name).join(', ') })}</span>
+      </fieldset>
+    {/if}
 
     <fieldset class="wide">
       <legend>{t('mailacc.purposes')}</legend>

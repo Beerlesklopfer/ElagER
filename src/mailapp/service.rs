@@ -54,6 +54,70 @@ pub fn find_special<'a>(folders: &'a [FolderView], s: Special) -> Option<&'a Fol
     None
 }
 
+/// What ElageR creates for a missing special folder: the usual English name
+/// (below the server's prefix), the special-use attribute, the German label.
+fn created_as(s: Special) -> Option<(&'static str, &'static str, &'static str)> {
+    match s {
+        Special::Drafts => Some(("Drafts", "\\Drafts", "Entwürfe")),
+        Special::Trash => Some(("Trash", "\\Trash", "Papierkorb")),
+        Special::Sent => Some(("Sent", "\\Sent", "Gesendet")),
+        _ => None,
+    }
+}
+
+/// The special folders ElageR needs (Entwürfe, Papierkorb, Gesendet) that
+/// the server's list `list` lacks, as German labels (`configured_sent`: the
+/// account's folder Gesendet).
+pub fn missing_specials(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<String> {
+    let tree = folder_tree(list, configured_sent);
+    [Special::Drafts, Special::Trash, Special::Sent]
+        .into_iter()
+        .filter(|s| find_special(&tree, *s).is_none())
+        .filter_map(|s| created_as(s).map(|(_, _, label)| label.to_string()))
+        .collect()
+}
+
+/// The folder of role `s` (Drafts, Trash or Sent), created when the server
+/// has none: the list is read again first (the tree may be old; a folder
+/// named Drafts/Entwürfe … without attribute is used as it is), then
+/// `<prefix>Drafts` is created – with the special-use attribute where the
+/// server can set it – and subscribed. An existing folder is never renamed
+/// or deleted; a refused CREATE stops with the server's answer.
+pub async fn ensure_special<S: MailStore>(s: &mut S, folders: &[FolderView], sp: Special) -> Result<String> {
+    if let Some(f) = find_special(folders, sp) {
+        return Ok(f.name.clone());
+    }
+    let (base, attr, label) = created_as(sp).ok_or_else(|| invalid("Diesen Sonderordner legt ElageR nicht an"))?;
+    let list = s.folders().await?;
+    if let Some(f) = find_special(&folder_tree(&list, None), sp) {
+        return Ok(f.name.clone());
+    }
+    let plain: Vec<crate::projectmail::Folder> = list.iter().map(|f| crate::projectmail::Folder { name: f.name.clone(), delimiter: f.delimiter.clone() }).collect();
+    let name = format!("{}{base}", crate::projectmail::layout(&plain).prefix);
+    let shown = crate::imaputf7::display(&name);
+    if list.iter().any(|f| f.name.eq_ignore_ascii_case(&name)) {
+        return Err(conflict(format!("{label}-Ordner: „{shown}“ gibt es, er ist aber nicht wählbar – bitte am Mailserver prüfen")));
+    }
+    let mark = s.caps().create_special_use.then_some(attr);
+    s.create(&name, mark).await.map_err(|e| anyhow::anyhow!("{label}-Ordner fehlt, „{shown}“ ließ sich nicht anlegen: {e:#}"))?;
+    Ok(name)
+}
+
+/// Which of several folders with the attribute of `s` keeps the role (the
+/// smallest wins): selectable, then the usual English name (`Sent`, also
+/// below `INBOX.`), then the name – nothing that changes between sessions
+/// (the account's configured folder Gesendet wins before, see [`folder_tree`]).
+fn special_preference(f: &FolderView, s: Special) -> (bool, bool, String) {
+    let usual = match s {
+        Special::Junk => "junk",
+        Special::Archive => "archive",
+        _ => created_as(s).map(|(n, _, _)| n).unwrap_or(""),
+    };
+    let p = f.pfad.to_lowercase();
+    let short = p.strip_prefix("inbox.").or_else(|| p.strip_prefix("inbox/")).unwrap_or(&p);
+    (f.noselect, !short.eq_ignore_ascii_case(usual), p.clone())
+}
+
 /// The tree from the server's list: specials marked (by attribute, else by
 /// name), INBOX first, then the special folders, then the others by name;
 /// children right after their parent.
@@ -88,6 +152,20 @@ pub fn folder_tree(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<Fo
                 }
             }
             v[i].special = Some(Special::Sent);
+        }
+    }
+    // several folders with the same attribute (Dovecot: "Sent" and "Sent
+    // Messages" both \Sent): one keeps the role, the others show their name
+    for s in [Special::Sent, Special::Drafts, Special::Trash, Special::Junk, Special::Archive] {
+        let marked: Vec<usize> = (0..v.len()).filter(|&i| v[i].special == Some(s)).collect();
+        if marked.len() < 2 {
+            continue;
+        }
+        let keep = marked.iter().copied().min_by_key(|&i| special_preference(&v[i], s)).unwrap_or(marked[0]);
+        for i in marked {
+            if i != keep {
+                v[i].special = None;
+            }
         }
     }
     for s in [Special::Sent, Special::Drafts, Special::Trash, Special::Junk, Special::Archive] {
@@ -346,18 +424,19 @@ pub async fn delete<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &st
         discard(s, uids).await?;
         return Ok(Deleted { papierkorb: None, endgueltig: true, anzahl: uids.len() });
     }
-    let t = trash.ok_or_else(|| invalid("Kein Papierkorb gefunden (Ordner mit \\Trash oder namens Trash/Papierkorb): Nachricht nicht gelöscht"))?;
+    // no trash yet: created (nothing is deleted when that fails)
+    let t = ensure_special(s, folders, Special::Trash).await?;
     select_write(s, folder, expect).await?;
-    relocate(s, uids, &t.name).await?;
-    Ok(Deleted { papierkorb: Some(t.name.clone()), endgueltig: false, anzahl: uids.len() })
+    relocate(s, uids, &t).await?;
+    Ok(Deleted { papierkorb: Some(t), endgueltig: false, anzahl: uids.len() })
 }
 
 /// Stores a draft in the Drafts folder (flags `\Draft \Seen`); `replace`:
 /// the UID of the older version there (with the UIDVALIDITY it was read
-/// with), removed afterwards (see [`discard`]). Returns the folder.
+/// with), removed afterwards (see [`discard`]). A missing Drafts folder is
+/// created ([`ensure_special`]). Returns the folder.
 pub async fn save_draft<S: MailStore>(s: &mut S, folders: &[FolderView], message: &[u8], replace: Option<(u32, Option<u32>)>) -> Result<String> {
-    let drafts = find_special(folders, Special::Drafts).ok_or_else(|| invalid("Kein Entwürfe-Ordner gefunden (Ordner mit \\Drafts oder namens Drafts/Entwürfe)"))?;
-    let name = drafts.name.clone();
+    let name = ensure_special(s, folders, Special::Drafts).await?;
     // a stale UID would hit another message: check before anything is stored
     let replace = replace.filter(|(u, _)| *u > 0);
     if let Some((_, v)) = replace {
@@ -406,6 +485,19 @@ mod tests {
         // the account's configured folder Gesendet wins over the attribute
         let t = folder_tree(&[info("Sent", Some(Special::Sent)), info("Gesendet", None)], Some("Gesendet"));
         assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Gesendet");
+        // Dovecot marks "Sent" and "Sent Messages" both \Sent: one Gesendet only
+        let both = [info("Sent Messages", Some(Special::Sent)), info("INBOX", None), info("Sent", Some(Special::Sent))];
+        let t = folder_tree(&both, None);
+        assert_eq!(t.iter().filter(|f| f.special == Some(Special::Sent)).count(), 1);
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Sent", "the usual name wins");
+        assert_eq!(t.iter().find(|f| f.name == "Sent Messages").unwrap().special, None, "shown by its own name");
+        let mut swapped = both.clone();
+        swapped.reverse();
+        assert_eq!(find_special(&folder_tree(&swapped, None), Special::Sent).unwrap().name, "Sent", "independent of the order");
+        // without the usual name: by name, never by the message count; the configured one always
+        let t = folder_tree(&[FolderInfo { total: Some(9), ..info("Sent Items", Some(Special::Sent)) }, FolderInfo { total: Some(0), ..info("Gesendet", Some(Special::Sent)) }], None);
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Gesendet");
+        assert_eq!(find_special(&folder_tree(&both, Some("Sent Messages")), Special::Sent).unwrap().name, "Sent Messages");
         // INBOX.Trash style
         let t = folder_tree(&[FolderInfo { delimiter: Some(".".into()), ..info("INBOX.Trash", None) }], None);
         assert_eq!(t[0].special, Some(Special::Trash));
@@ -469,12 +561,103 @@ mod tests {
         let d = delete(&mut s, &tree, "Trash", &[1], true, true, None).await.unwrap();
         assert!(d.endgueltig);
         assert_eq!(s.uids("Trash"), [2]);
-        // no trash at all: nothing is deleted
+        // no trash at all: created (with \Trash where the server can), then used
         let mut bare = FakeStore::new(&[("INBOX", None)]);
+        bare.create_special_use = true;
         bare.put("INBOX", &[], &mail(1, "a@b", "x"));
         let t = folder_tree(&[info("INBOX", None)], None);
-        assert!(delete(&mut bare, &t, "INBOX", &[1], false, false, None).await.is_err());
+        let d = delete(&mut bare, &t, "INBOX", &[1], false, false, None).await.unwrap();
+        assert_eq!(d.papierkorb.as_deref(), Some("Trash"));
+        assert!(bare.log.contains(&"CREATE Trash (USE (\\Trash))".to_string()), "{:?}", bare.log);
+        assert!(bare.log.contains(&"SUBSCRIBE Trash".to_string()));
+        assert_eq!(bare.uids("Trash"), [1]);
+        assert!(bare.uids("INBOX").is_empty());
+        // CREATE refused: a clear message, nothing deleted
+        let mut bare = FakeStore::new(&[("INBOX", None)]);
+        bare.no_create = true;
+        bare.put("INBOX", &[], &mail(1, "a@b", "x"));
+        let e = delete(&mut bare, &t, "INBOX", &[1], false, false, None).await.unwrap_err().to_string();
+        assert!(e.contains("Papierkorb-Ordner fehlt") && e.contains("„Trash“") && e.contains("NOPERM"), "{e}");
         assert_eq!(bare.uids("INBOX"), [1]);
+    }
+
+    fn tree_of(s: &mut FakeStore) -> Vec<FolderView> {
+        folder_tree(&futures_util::FutureExt::now_or_never(s.folders()).unwrap().unwrap(), None)
+    }
+
+    /// A missing Drafts folder is created on the first save (without USE on a
+    /// server that cannot set it) and used; the second save finds it.
+    #[tokio::test]
+    async fn missing_drafts_folder_is_created() {
+        let mut s = FakeStore::new(&[("INBOX", None), ("Sent", Some(Special::Sent))]);
+        let tree = tree_of(&mut s);
+        let f = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        assert_eq!(f, "Drafts");
+        assert!(s.log.contains(&"CREATE Drafts".to_string()), "{:?}", s.log);
+        assert_eq!(s.uids("Drafts").len(), 1);
+        // a newer tree knows it (by name): nothing created again
+        let tree = tree_of(&mut s);
+        let n = s.log.len();
+        save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", None).await.unwrap();
+        assert!(s.log[n..].iter().all(|l| !l.starts_with("CREATE")), "{:?}", s.log);
+        assert_eq!(s.uids("Drafts").len(), 2);
+        // an old tree (without Drafts): the server is asked again, nothing created
+        let old = folder_tree(&[info("INBOX", None)], None);
+        let n = s.log.len();
+        save_draft(&mut s, &old, b"Subject: E3\r\n\r\nx", None).await.unwrap();
+        assert!(s.log[n..].iter().any(|l| l == "LIST") && s.log[n..].iter().all(|l| !l.starts_with("CREATE")), "{:?}", s.log);
+    }
+
+    /// A server keeping every folder below `INBOX.`: the folder goes there too.
+    #[tokio::test]
+    async fn created_below_the_namespace_prefix() {
+        let mut s = FakeStore::new(&[("INBOX", None), ("INBOX.Archiv", None), ("INBOX.Sent", None)]);
+        s.delimiter = Some(".");
+        s.create_special_use = true;
+        let tree = tree_of(&mut s);
+        let f = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        assert_eq!(f, "INBOX.Drafts");
+        assert!(s.log.contains(&"CREATE INBOX.Drafts (USE (\\Drafts))".to_string()), "{:?}", s.log);
+        assert!(s.log.contains(&"SUBSCRIBE INBOX.Drafts".to_string()));
+        assert_eq!(s.uids("INBOX.Drafts").len(), 1);
+    }
+
+    /// „Entwürfe“ without attribute is the Drafts folder: used, nothing created.
+    #[tokio::test]
+    async fn existing_named_drafts_folder_is_used() {
+        let mut s = FakeStore::new(&[("INBOX", None), ("Entw&APw-rfe", None)]);
+        let tree = tree_of(&mut s);
+        let f = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        assert_eq!(f, "Entw&APw-rfe");
+        assert!(s.log.iter().all(|l| !l.starts_with("CREATE")), "{:?}", s.log);
+        assert_eq!(s.folders.len(), 2);
+    }
+
+    /// CREATE refused: the message names the folder and the server's answer,
+    /// nothing is stored.
+    #[tokio::test]
+    async fn refused_create_stores_nothing() {
+        let mut s = FakeStore::new(&[("INBOX", None)]);
+        s.no_create = true;
+        let tree = tree_of(&mut s);
+        let e = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap_err().to_string();
+        assert!(e.contains("Entwürfe-Ordner fehlt") && e.contains("„Drafts“") && e.contains("NOPERM"), "{e}");
+        assert!(s.log.iter().all(|l| !l.starts_with("APPEND")), "{:?}", s.log);
+        assert_eq!(s.folders.len(), 1);
+        // a \Noselect node of that name is never touched
+        let mut s = FakeStore::new(&[("INBOX", None), ("Drafts", None)]);
+        s.folders.get_mut("Drafts").unwrap().noselect = true;
+        let tree = tree_of(&mut s);
+        let e = save_draft(&mut s, &tree, b"x", None).await.unwrap_err().to_string();
+        assert!(e.contains("nicht wählbar"), "{e}");
+        assert!(s.log.iter().all(|l| !l.starts_with("CREATE") && !l.starts_with("APPEND")), "{:?}", s.log);
+    }
+
+    #[test]
+    fn missing_specials_for_the_connection_test() {
+        let list = [info("INBOX", None), info("Gesendet", None), info("M&APw-ll", Some(Special::Trash))];
+        assert_eq!(missing_specials(&list, None), ["Entwürfe"]);
+        assert_eq!(missing_specials(&[info("INBOX", None), info("Ausgang", None)], Some("Ausgang")), ["Entwürfe", "Papierkorb"]);
     }
 
     #[tokio::test]

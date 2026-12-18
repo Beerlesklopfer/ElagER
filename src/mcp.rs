@@ -2547,6 +2547,7 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
                 text: a.get("text").and_then(J::as_str).map(str::to_string),
                 confirm: true,
                 erneut: arg_b(a, "erneut") == Some(true),
+                entwurf: false,
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
             serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::RECHNUNGSVERSAND).await, &actor, id, &req).await?)?
@@ -2648,6 +2649,7 @@ async fn offer_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, 
                 text: a.get("text").and_then(J::as_str).map(str::to_string),
                 confirm: true,
                 erneut: arg_b(a, "erneut") == Some(true),
+                entwurf: false,
                 abschliessen: true,
                 trotz_ersetzt: arg_b(a, "trotz_ersetzt") == Some(true),
             };
@@ -2755,6 +2757,7 @@ async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, nam
                 text: a.get("text").and_then(J::as_str).map(str::to_string),
                 confirm: true,
                 erneut: arg_b(a, "erneut") == Some(true),
+                entwurf: false,
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
             serde_json::to_value(po::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::BESTELLUNGEN).await, &actor, id, &req).await?)?

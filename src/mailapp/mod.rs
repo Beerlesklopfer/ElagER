@@ -133,6 +133,19 @@ pub fn remember_tree(id: i64, tree: &[FolderView]) {
     trees().lock().unwrap_or_else(|e| e.into_inner()).insert(id, (Instant::now(), tree.to_vec()));
 }
 
+/// Forgets the remembered tree of an account (after a folder was created).
+pub fn forget_tree(id: i64) {
+    trees().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+}
+
+/// Forgets the tree of `a` when it lacked the special folder `s` (which the
+/// operation just created or found anew).
+pub fn forget_tree_without(a: &MailAccount, tree: &[FolderView], s: store::Special) {
+    if let (Some(id), None) = (a.id, service::find_special(tree, s)) {
+        forget_tree(id);
+    }
+}
+
 /// The remembered tree of an account if it is recent.
 pub fn cached_tree(id: i64) -> Option<Vec<FolderView>> {
     trees().lock().unwrap_or_else(|e| e.into_inner()).get(&id).filter(|(t, _)| t.elapsed() < TREE_KEEP).map(|(_, v)| v.clone())

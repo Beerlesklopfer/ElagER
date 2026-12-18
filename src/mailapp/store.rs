@@ -64,6 +64,8 @@ pub struct Caps {
     /// without it ElageR never expunges (EXPUNGE would remove every
     /// message marked `\Deleted` in the folder, also other clients' ones).
     pub uidplus: bool,
+    /// CREATE-SPECIAL-USE (RFC 6154): CREATE … (USE (\Drafts)) marks the new folder
+    pub create_special_use: bool,
 }
 
 /// The operations of a mailbox. Every message operation works on the folder
@@ -93,6 +95,10 @@ pub trait MailStore: Send {
     fn expunge(&mut self, uids: &[u32]) -> impl Future<Output = Result<()>> + Send;
     /// Puts `message` into `folder` with `flags` (e.g. `(\Seen \Draft)`).
     fn append(&mut self, folder: &str, flags: &str, message: &[u8]) -> impl Future<Output = Result<()>> + Send;
+    /// Creates `folder` (CREATE, with the special-use attribute `special_use`
+    /// such as `\Drafts` when given) and subscribes it (a refused SUBSCRIBE
+    /// is only logged).
+    fn create(&mut self, folder: &str, special_use: Option<&str>) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// An in-memory mailbox for the tests.
@@ -121,6 +127,12 @@ pub mod fake {
         /// the server lacks MOVE / UIDPLUS
         pub no_move: bool,
         pub no_uidplus: bool,
+        /// the server sets special-use attributes on CREATE
+        pub create_special_use: bool,
+        /// CREATE is refused
+        pub no_create: bool,
+        /// the hierarchy delimiter listed (None: `/`)
+        pub delimiter: Option<&'static str>,
     }
 
     impl FakeStore {
@@ -200,7 +212,7 @@ pub mod fake {
                 .iter()
                 .map(|(n, f)| FolderInfo {
                     name: n.clone(),
-                    delimiter: Some("/".into()),
+                    delimiter: Some(self.delimiter.unwrap_or("/").into()),
                     special: f.special,
                     noselect: f.noselect,
                     total: Some(f.messages.len() as u32),
@@ -253,7 +265,7 @@ pub mod fake {
             Ok(())
         }
         fn caps(&self) -> Caps {
-            Caps { mv: !self.no_move, uidplus: !self.no_uidplus }
+            Caps { mv: !self.no_move, uidplus: !self.no_uidplus, create_special_use: self.create_special_use }
         }
         async fn copy_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
             self.log.push(format!("COPY {target}"));
@@ -312,6 +324,28 @@ pub mod fake {
             let fl = flags.trim_matches(['(', ')']).split_whitespace().map(String::from).collect();
             f.messages.insert(f.next_uid, (fl, message.to_vec()));
             f.next_uid += 1;
+            Ok(())
+        }
+        async fn create(&mut self, folder: &str, special_use: Option<&str>) -> Result<()> {
+            self.log.push(match special_use {
+                Some(u) => format!("CREATE {folder} (USE ({u}))"),
+                None => format!("CREATE {folder}"),
+            });
+            if self.no_create {
+                bail!("NO [NOPERM] Ordner anlegen nicht erlaubt");
+            }
+            if self.folders.contains_key(folder) {
+                bail!("NO [ALREADYEXISTS] {folder} gibt es schon");
+            }
+            let special = match special_use {
+                Some("\\Drafts") => Some(Special::Drafts),
+                Some("\\Trash") => Some(Special::Trash),
+                Some("\\Sent") => Some(Special::Sent),
+                _ => None,
+            };
+            let uidvalidity = 500 + self.folders.len() as u32;
+            self.folders.insert(folder.to_string(), Folder { special, uidvalidity, next_uid: 1, ..Default::default() });
+            self.log.push(format!("SUBSCRIBE {folder}"));
             Ok(())
         }
     }

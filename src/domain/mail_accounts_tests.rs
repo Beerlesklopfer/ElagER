@@ -108,6 +108,14 @@ fn apply_checks() {
     let mut r = acc(0, "relay", &[], false, true);
     apply(&mut r, &json!({"smtp_sicherheit": "none", "zwecke": "rechnungsversand, allgemein"})).unwrap();
     assert_eq!(r.zwecke, [RECHNUNGSVERSAND, "allgemein"]);
+    // the signature keeps its lines, loses trailing blanks and CRLF; empty clears it
+    let mut s = a.clone();
+    apply(&mut s, &json!({"signatur": "{{firma}}\r\nTel. {{telefon}}\n\n"})).unwrap();
+    assert_eq!(s.signatur.as_deref(), Some("{{firma}}\nTel. {{telefon}}"));
+    apply(&mut s, &json!({"signatur": "  "})).unwrap();
+    assert_eq!(s.signatur, None);
+    assert!(bad(json!({"signatur": "x".repeat(SIGNATUR_MAX + 1)})).contains("Signatur"));
+    assert!(bad(json!({"signatur": 5})).contains("Text erwartet"));
 }
 
 #[test]

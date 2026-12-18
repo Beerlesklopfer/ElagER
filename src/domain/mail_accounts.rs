@@ -84,6 +84,9 @@ pub struct MailAccount {
     pub zwecke: Vec<String>,
     pub standard: bool,
     pub aktiv: bool,
+    /// signature appended below `-- ` (v36; placeholders of the company, see
+    /// `domain::signature`); None: none
+    pub signatur: Option<String>,
 }
 
 impl MailAccount {
@@ -99,6 +102,20 @@ impl MailAccount {
 
 const COLS: &str = "ID, Kurzname, Bezeichnung, Absender_Email, Absender_Name, Smtp_Server, Smtp_Port, Smtp_Sicherheit, Smtp_Benutzer, \
                     Imap_Server, Imap_Port, Imap_Sicherheit, Imap_Benutzer, Ordner_Gesendet, Ordner_Eingang, Zwecke, Standard, Aktiv";
+
+/// The column of the signature (v36).
+pub const SIGNATUR_COL: &str = "Signatur";
+
+/// Longest signature (characters).
+pub const SIGNATUR_MAX: usize = 2000;
+
+/// The columns read: with the signature where the column exists (v36).
+fn cols(schema: &crate::db::Schema) -> String {
+    match schema.has_col(TABLE, SIGNATUR_COL) {
+        true => format!("{COLS}, {SIGNATUR_COL}"),
+        false => COLS.to_string(),
+    }
+}
 
 const SECURITY: &[&str] = &["starttls", "tls", "none"];
 
@@ -123,6 +140,8 @@ fn of(r: &Row) -> MailAccount {
         zwecke: parse_purposes(&t("zwecke").unwrap_or_default()),
         standard: r.int("standard").unwrap_or(0) != 0,
         aktiv: r.int("aktiv").unwrap_or(0) != 0,
+        // inner line breaks stay; only trailing blanks of the whole text go
+        signatur: r.text("signatur").map(|s| s.trim_end().replace("\r\n", "\n")).filter(|s| !s.trim().is_empty()),
     }
 }
 
@@ -153,14 +172,16 @@ pub async fn list(db: &Db) -> Result<Vec<MailAccount>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    Ok(db.query(&format!("SELECT {COLS} FROM {TABLE} ORDER BY Standard DESC, Kurzname, ID"), &[]).await?.iter().map(of).collect())
+    let cols = cols(&*db.schema().await);
+    Ok(db.query(&format!("SELECT {cols} FROM {TABLE} ORDER BY Standard DESC, Kurzname, ID"), &[]).await?.iter().map(of).collect())
 }
 
 pub async fn get(db: &Db, id: i64) -> Result<MailAccount> {
     if !available(&*db.schema().await) {
         return Err(not_found(format!("Mailkonto #{id} nicht gefunden")));
     }
-    let r = db.query_one(&format!("SELECT {COLS} FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)]).await?;
+    let cols = cols(&*db.schema().await);
+    let r = db.query_one(&format!("SELECT {cols} FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)]).await?;
     r.map(|r| of(&r)).ok_or_else(|| not_found(format!("Mailkonto #{id} nicht gefunden")))
 }
 
@@ -306,10 +327,20 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
             }
             "standard" => a.standard = flag(v, "Standard")?,
             "aktiv" => a.aktiv = flag(v, "Aktiv")?,
+            "signatur" => {
+                a.signatur = match v {
+                    J::Null => None,
+                    J::String(s) => Some(s.trim_end().replace("\r\n", "\n")).filter(|s| !s.trim().is_empty()),
+                    _ => return Err(invalid("Signatur: Text erwartet")),
+                }
+            }
             _ => return Err(invalid(format!("Unbekanntes Feld {k} eines Mailkontos"))),
         }
     }
     let mut errs = vec![];
+    if a.signatur.as_ref().is_some_and(|s| s.chars().count() > SIGNATUR_MAX) {
+        errs.push(format!("Signatur: höchstens {SIGNATUR_MAX} Zeichen"));
+    }
     match check_kurzname(&a.kurzname) {
         Ok(k) => a.kurzname = k,
         Err(e) => errs.push(e.to_string()),
@@ -401,7 +432,8 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
     let mut tx = db.begin(&actor.user).await?;
     // all accounts under lock: two concurrent saves of a default or a name wait for each other
     let lock = tx.for_update();
-    let rows = tx.query(&format!("SELECT {COLS} FROM {TABLE}{lock}"), &[]).await?;
+    let cols = cols(&tx.schema);
+    let rows = tx.query(&format!("SELECT {cols} FROM {TABLE}{lock}"), &[]).await?;
     let all: Vec<MailAccount> = rows.iter().map(of).collect();
     let old = match id {
         Some(id) => Some(all.iter().find(|a| a.id == Some(id)).cloned().ok_or_else(|| not_found(format!("Mailkonto #{id} nicht gefunden")))?),
@@ -434,6 +466,12 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
         "zwecke" => a.zwecke.join(","),
         "standard" => a.standard as i64, "aktiv" => a.aktiv as i64,
     };
+    let mut d = d;
+    if tx.schema.has_col(TABLE, SIGNATUR_COL) {
+        d.insert("signatur".into(), t(&a.signatur));
+    } else if a.signatur.is_some() {
+        return Err(invalid("Signatur braucht die ElageR-Erweiterung v36 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+    }
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));
     }
@@ -449,7 +487,7 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
         }
         None => crud::insert(&mut tx, TABLE, &d).await?,
     };
-    let r = tx.query_one(&format!("SELECT {COLS} FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)]).await?.ok_or_else(|| not_found("Mailkonto verschwunden"))?;
+    let r = tx.query_one(&format!("SELECT {cols} FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)]).await?.ok_or_else(|| not_found("Mailkonto verschwunden"))?;
     tx.commit().await?;
     Ok(of(&r))
 }

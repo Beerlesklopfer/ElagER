@@ -50,6 +50,7 @@ pub fn routes() -> Router<Shared> {
 async fn accounts(State(st): State<Shared>, access: Access) -> R<J> {
     allowed(&access)?;
     let list = domain::mail_accounts::list(&st.db).await?;
+    let company = domain::sales_company::valid_on(&st.db, domain::today()).await.ok().flatten();
     let konten: Vec<J> = list
         .iter()
         .filter(|a| a.aktiv)
@@ -58,6 +59,8 @@ async fn accounts(State(st): State<Shared>, access: Access) -> R<J> {
                 "id": a.id, "kurzname": a.kurzname, "bezeichnung": a.bezeichnung,
                 "absender": crate::mail::account_sender(a).map(|m| m.to_string()).unwrap_or_else(|_| a.absender_email.clone()),
                 "absender_email": a.absender_email, "imap": a.imap_server.is_some(), "standard": a.standard,
+                // filled in when a new mail, reply or forward is written
+                "signatur": domain::signature::render(a.signatur.as_deref(), company.as_ref()),
             })
         })
         .collect();
@@ -265,7 +268,10 @@ async fn delete(State(st): State<Shared>, access: Access, User(actor): User, Pat
     let a = account(&st, id).await?;
     let tree = super::tree(&st, &a).await?;
     let (folder, n) = (b.ordner.clone(), b.uids.len());
-    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &tree, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await?;
+    let t2 = tree.clone();
+    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &t2, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await;
+    super::forget_tree_without(&a, &tree, Special::Trash);
+    let d = d?;
     if d.endgueltig {
         tracing::info!("Mail-App: {n} Nachricht(en) in „{}“ von Konto „{}“ endgültig gelöscht von {}", crate::imaputf7::display(&folder), a.kurzname, actor.user);
     }
@@ -403,7 +409,9 @@ pub fn outgoing(b: &ComposeReq, original: Option<&[u8]>) -> anyhow::Result<compo
         }
         if b.als_anhang {
             let subject = parse::view(raw, false).map(|v| v.betreff).filter(|s| !s.is_empty()).unwrap_or_else(|| "nachricht".into());
-            o.attachments.push(crate::mail::Attachment { name: parse::safe_filename(&format!("{subject}.eml")), content_type: "message/rfc822".into(), bytes: raw.to_vec() });
+            // a draft's token and blind copies stay in the house
+            let bytes = domain::doc_drafts::without_private_headers(raw);
+            o.attachments.push(crate::mail::Attachment { name: parse::safe_filename(&format!("{subject}.eml")), content_type: "message/rfc822".into(), bytes });
         }
     }
     if o.in_reply_to.is_none() {
@@ -426,14 +434,22 @@ async fn referred(st: &Shared, r: Option<&MsgRef>) -> anyhow::Result<Option<Vec<
 /// background: copy into Sent (the account's folder Gesendet, else the
 /// special-use Sent folder), \Answered or $Forwarded on the original, the
 /// draft removed. Returns the Message-ID.
-pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Result<J> {
+pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeReq) -> anyhow::Result<J> {
     let a = account(st, b.konto_id).await?;
     let ini = load_ini(st).await?;
-    let cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
+    let mut cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
     let draft = match &b.entwurf {
         Some(_) => draft_ref(b.entwurf.as_ref(), b.konto_id, &super::tree(st, &a).await?)?,
         None => None,
     };
+    // a document mail ElageR stored as draft: its send is entered at the document
+    let doc = match &draft {
+        Some(d) => doc_draft(st, &a, d).await,
+        None => None,
+    };
+    if doc.is_some() && domain::projectmail::available(&*st.db.schema().await) {
+        cfg.filer = Some(crate::projectmail::filer(crate::api::mail_ctx(st)));
+    }
     let original = referred(st, b.bezug.as_ref()).await?;
     let out = outgoing(b, original.as_deref())?;
     let (msg, id) = compose::build(&cfg.sender, &out, false).map_err(|e| invalid(e.to_string()))?;
@@ -441,20 +457,42 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
     let n = out.to.len() + out.cc.len() + out.bcc.len();
     let (id, copy) = crate::mail::send_prepared(&cfg, msg, id, &out.subject).await?;
     tracing::info!("Mail-App: {id} über Konto „{}“ an {n} Empfänger versendet von {}", a.kurzname, actor.user);
+    let mut warnungen = Vec::new();
+    let mut filing = None;
+    if let Some(r) = &doc {
+        let store = crate::api::invoice_store(st).map_err(|e| e.into_inner());
+        let (f, w) = record_doc_send(&st.db, store, actor, may_record(access, &r.beleg), r, &out, &id, &cfg.sender.to_string()).await;
+        filing = f;
+        warnungen.extend(w);
+    }
     let mut kopie = None;
-    match copy {
-        Some(c) => {
-            kopie = a.ordner_gesendet.clone();
-            c.spawn();
+    // the account's folder Gesendet (and the project folders of a document mail)
+    if let Some(c) = copy {
+        kopie = a.ordner_gesendet.clone();
+        match filing {
+            Some((projects, beleg, beleg_id)) => c.spawn_for(projects, beleg, beleg_id),
+            None => c.spawn(),
         }
+    }
+    match a.ordner_gesendet {
+        Some(_) => {}
         None if a.imap_server.is_some() => {
             let (st2, a2) = (st.clone(), a.clone());
             let id2 = id.clone();
             tokio::spawn(async move {
                 let r = async {
                     let tree = super::tree(&st2, &a2).await?;
-                    let sent = service::find_special(&tree, Special::Sent).map(|f| f.name.clone()).ok_or_else(|| anyhow::anyhow!("kein Gesendet-Ordner"))?;
-                    with_store(&st2, &a2, move |s| Box::pin(async move { s.append(&sent, "(\\Seen)", &bytes).await })).await
+                    let t2 = tree.clone();
+                    // a missing Sent folder is created
+                    let r = with_store(&st2, &a2, move |s| {
+                        Box::pin(async move {
+                            let sent = service::ensure_special(s, &t2, Special::Sent).await?;
+                            s.append(&sent, "(\\Seen)", &bytes).await
+                        })
+                    })
+                    .await;
+                    super::forget_tree_without(&a2, &tree, Special::Sent);
+                    r
                 };
                 if let Err(e) = r.await {
                     tracing::warn!("{id2} versendet, aber nicht in „Gesendet“ abgelegt: {e:#}");
@@ -501,12 +539,101 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
             }
         });
     }
-    Ok(json!({"ok": true, "message_id": id, "kopie": kopie}))
+    Ok(json!({"ok": true, "message_id": id, "kopie": kopie, "warnung": (!warnungen.is_empty()).then(|| warnungen.join(" "))}))
+}
+
+/// The document draft row behind the draft `d` (header `X-ElageR-Beleg`
+/// with a token ElageR stored), if any; problems are only logged.
+async fn doc_draft(st: &Shared, a: &crate::domain::mail_accounts::MailAccount, d: &MsgRef) -> Option<domain::doc_drafts::Row> {
+    let raw = match raw(st, a, &d.ordner, d.uid, false).await {
+        Ok((_, r)) => r,
+        Err(e) => {
+            tracing::warn!("Entwurf {} nicht lesbar: {e:#}", d.uid);
+            return None;
+        }
+    };
+    doc_draft_of(&st.db, &raw, d.konto_id).await
+}
+
+/// The open document draft (`doc_drafts`) the raw draft of account
+/// `konto_id` belongs to: its header, token and account must match.
+pub async fn doc_draft_of(db: &crate::db::Db, raw: &[u8], konto_id: i64) -> Option<domain::doc_drafts::Row> {
+    let (beleg, id, token) = domain::doc_drafts::header_of(raw)?;
+    match domain::doc_drafts::find(db, &beleg, id, &token, konto_id).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("Belegentwurf {beleg} #{id} nicht lesbar: {e:#}");
+            None
+        }
+    }
+}
+
+/// The user may enter a send at document `beleg` (the right of its send
+/// route: invoices and offers like Verkauf, purchase orders Bestellungen).
+pub fn may_record(access: &Access, beleg: &str) -> bool {
+    let path = match beleg {
+        "rechnung" => "/sales/invoices/0/send",
+        "angebot" => "/sales/offers/0/send",
+        _ => "/purchase-orders/0/send",
+    };
+    match (access, crate::api::route_right(&axum::http::Method::POST, path)) {
+        (Access::Session(u), Some(r)) => u.may(r),
+        (Access::Session(_), None) | (Access::Local | Access::Token, _) => true,
+        (Access::Open, _) => false,
+    }
+}
+
+/// After the mail app sent the document draft `r` as `out`: enters the send
+/// at the document (`doc_drafts::record_send`) – unless the user lacks the
+/// document's right (`may`) or the document's PDF did not go out; the mail
+/// is sent all the same, then with a warning. Returns the filing of the copy
+/// (projects, document) and warnings.
+#[allow(clippy::too_many_arguments)]
+pub async fn record_doc_send(
+    db: &crate::db::Db,
+    store: anyhow::Result<crate::domain::invoice::Store>,
+    actor: &Actor,
+    may: bool,
+    r: &domain::doc_drafts::Row,
+    out: &compose::Outgoing,
+    message_id: &str,
+    absender: &str,
+) -> (Option<(Vec<i64>, &'static str, i64)>, Vec<String>) {
+    let what = format!("{} #{}", r.beleg, r.beleg_id);
+    if !may {
+        tracing::warn!("{message_id} von {} versendet, ohne Recht für {what}: nicht am Beleg eingetragen", actor.user);
+        return (None, vec!["Versendet, aber nicht am Beleg eingetragen: dafür fehlt das Recht des Belegs".into()]);
+    }
+    if !domain::doc_drafts::carries_pdf(r, &out.attachments) {
+        tracing::warn!("{message_id} versendet ohne das PDF von {what}: nicht am Beleg eingetragen");
+        return (None, vec!["Versendet, aber nicht am Beleg eingetragen: das PDF des Belegs war nicht (unverändert) angehängt".into()]);
+    }
+    let names = |v: &[lettre::message::Mailbox]| v.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
+    let an = [names(&out.to), names(&out.cc)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+    let info = domain::doc_drafts::SentInfo { message_id: message_id.to_string(), an, bcc: (!out.bcc.is_empty()).then(|| names(&out.bcc)), absender: absender.to_string(), betreff: out.subject.clone() };
+    let recorded = match store {
+        Ok(store) => domain::doc_drafts::record_send(db, &store, actor, r, &info).await,
+        Err(e) => Err(e),
+    };
+    match recorded {
+        Ok((projects, w)) => {
+            let beleg: &'static str = match r.beleg.as_str() {
+                "rechnung" => "rechnung",
+                "angebot" => "angebot",
+                _ => "bestellung",
+            };
+            (Some((projects, beleg, r.beleg_id)), w)
+        }
+        Err(e) => {
+            tracing::error!("{message_id} versendet, aber nicht am Beleg ({what}) eingetragen: {e:#}");
+            (None, vec![format!("Versendet, aber nicht am Beleg eingetragen: {e:#}")])
+        }
+    }
 }
 
 async fn send(State(st): State<Shared>, access: Access, User(actor): User, Json(b): Json<ComposeReq>) -> R<J> {
     allowed(&access)?;
-    Ok(Json(send_mail(&st, &actor, &b).await?))
+    Ok(Json(send_mail(&st, &actor, &access, &b).await?))
 }
 
 async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<ComposeReq>) -> R<J> {
@@ -515,12 +642,24 @@ async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<Comp
     let sender = crate::mail::account_sender(&a).map_err(|e| invalid(format!("{e:#}")))?;
     let original = referred(&st, b.bezug.as_ref()).await?;
     let out = outgoing(&b, original.as_deref())?;
-    let (msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
-    let bytes = msg.formatted();
+    let (mut msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
     let tree = super::tree(&st, &a).await?;
     // the older version is replaced only when it lies in this account's Drafts folder
-    let replace = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?.map(|e| (e.uid, e.uidvalidity));
-    let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &tree, &bytes, replace).await })).await?;
+    let older = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?;
+    // a document draft keeps its link to the document when edited
+    if let Some(e) = &older {
+        if let Ok((_, old)) = raw(&st, &a, &e.ordner, e.uid, false).await {
+            if let Some(h) = domain::doc_drafts::header_line(&old) {
+                msg.headers_mut().set(crate::mail::DocHeader(h));
+            }
+        }
+    }
+    let bytes = msg.formatted();
+    let replace = older.map(|e| (e.uid, e.uidvalidity));
+    let t2 = tree.clone();
+    let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &t2, &bytes, replace).await })).await;
+    super::forget_tree_without(&a, &tree, Special::Drafts);
+    let folder = folder?;
     Ok(Json(json!({"ok": true, "ordner": folder})))
 }
 
@@ -644,6 +783,16 @@ mod tests {
         }
         // no Drafts folder at all: no draft
         assert!(draft_ref(Some(&r(1, "Drafts", 3)), 1, &service::folder_tree(&[info("INBOX", None)], None)).is_err());
+    }
+
+    /// A document draft forwarded as attachment keeps neither its token nor its Bcc.
+    #[test]
+    fn forward_as_attachment_without_private_headers() {
+        let raw = b"Bcc: buero@example.org\r\nFrom: a@example.org\r\nX-ElageR-Beleg: rechnung 4 Rechnung 0123456789abcdef0123456789abcdef\r\nSubject: Rechnung\r\n\r\nText\r\n";
+        let b = ComposeReq { konto_id: 1, an: "b@example.com".into(), betreff: "WG: Rechnung".into(), art: Some("weiterleiten".into()), als_anhang: true, ..Default::default() };
+        let o = outgoing(&b, Some(raw)).unwrap();
+        let eml = String::from_utf8_lossy(&o.attachments[0].bytes).to_string();
+        assert_eq!(eml, "From: a@example.org\r\nSubject: Rechnung\r\n\r\nText\r\n");
     }
 
     #[test]

@@ -181,6 +181,8 @@ pub struct PurchaseOrder {
     /// [`finish`] completes it without sending again
     pub abschluss_offen: bool,
     pub versand: Vec<LogEntry>,
+    /// its mails stored as drafts (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
 }
 
 fn from_float(v: Option<f64>) -> Option<Decimal> {
@@ -575,6 +577,7 @@ pub async fn get(db: &Db, id: i64) -> Result<PurchaseOrder> {
         _ => Vec::new(),
     };
     let versand = log(db, id).await?;
+    let entwuerfe = super::doc_drafts::list(db, "bestellung", id).await?;
     let abschluss_offen = status == DRAFT && versand.iter().any(|e| e.ok);
     Ok(PurchaseOrder {
         id,
@@ -596,6 +599,7 @@ pub async fn get(db: &Db, id: i64) -> Result<PurchaseOrder> {
         hinweise,
         abschluss_offen,
         versand,
+        entwuerfe,
     })
 }
 
@@ -1148,6 +1152,8 @@ pub struct Prepared {
     pub anhang: String,
     pub mail: mail::Status,
     pub versand: Vec<LogEntry>,
+    /// the mail stored as draft (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
     /// sent before: sending again needs `erneut`
     pub schon_versendet: bool,
     /// why it cannot be sent now (empty: it can)
@@ -1170,8 +1176,11 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
     let kn = customer_number(db, &po).await?;
     let vals = values(&po, datum, kn.as_deref(), &firma, &salutation_of(r.rows.first()));
     let (s, t) = pick(c.as_ref());
+    // the signature of the sending account, visible and editable in the dialog
+    let sig = super::signature::rendered(db, status.signatur.as_deref()).await?;
     Ok(Prepared {
         bestellung_id: id,
+        entwuerfe: super::doc_drafts::list(db, "bestellung", id).await?,
         nummer: po.nummer.clone(),
         status: po.status.clone(),
         an: r.emails.join(", "),
@@ -1179,7 +1188,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         // "BCC an mich": the sending account's address, else the company e-mail
         bcc: status.bcc.clone().or(bcc),
         betreff: render_subject(&s, &vals),
-        text: render(&t, &vals),
+        text: super::signature::append(&render(&t, &vals), sig.as_deref()),
         anhang: format!("{}.pdf", po.nummer),
         mail: status,
         schon_versendet: already_sent(db, &po),
@@ -1213,6 +1222,11 @@ pub struct SendRequest {
     /// required when it was sent before
     #[serde(default)]
     pub erneut: bool,
+    /// store the mail as draft in the account's Drafts folder instead of
+    /// sending it (no `confirm` needed; the order stays a draft, its final
+    /// PDF is stored with the draft)
+    #[serde(default)]
+    pub entwurf: bool,
 }
 
 /// Result of a successful send.
@@ -1230,6 +1244,9 @@ pub struct Sent {
     pub protokoll_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warnung: Option<String>,
+    /// stored as draft in this folder instead of sent (`entwurf`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entwurf_ordner: Option<String>,
 }
 
 /// Sent, but the log row or the document could not be written (database, ID):
@@ -1417,7 +1434,8 @@ pub const MAX_TEXT: usize = super::invoice_mail::MAX_TEXT;
 /// final PDF and marks the order lines "bestellt"; a later one attaches the
 /// stored PDF (needs `erneut`). `cfg`: the mail settings.
 pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
-    if !req.confirm {
+    // a draft is checked later, in the mail app, before it is sent
+    if !req.confirm && !req.entwurf {
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
     }
     let po = get(db, id).await?;
@@ -1447,7 +1465,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         )));
     }
     refuse_blocked(db, po.adr_id).await?;
-    if already_sent(db, &po) && !req.erneut {
+    if already_sent(db, &po) && !req.erneut && !req.entwurf {
         let prev = po.versand.iter().find(|e| e.ok);
         return Err(conflict(match prev {
             Some(p) => format!(
@@ -1497,7 +1515,8 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         Some(b) => b.to_string(),
     };
     let text = match req.text.as_deref() {
-        None => render(&tt, &vals),
+        // the template with the account's signature (the dialog shows both)
+        None => super::signature::append(&render(&tt, &vals), super::signature::rendered(db, cfg.signatur.as_deref()).await?.as_deref()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
         Some(t) => t.to_string(),
     };
@@ -1518,6 +1537,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     };
     let (bytes, fresh) = match attachment {
         Ok(a) => a,
+        Err(e) if req.entwurf => return Err(e),
         Err(e) => {
             let msg = e.to_string();
             let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
@@ -1535,6 +1555,32 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         body: text,
         attachments: vec![mail::Attachment { name: anhang.clone(), content_type: "application/pdf".into(), bytes }],
     };
+    if req.entwurf {
+        let mut info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
+        // first mail: the final PDF stays with the draft; the order stays a draft until it is sent
+        if let Some((v, rel, sha, _)) = &fresh {
+            info.datum = Some(v.datum);
+            info.datei = Some(rel.clone());
+            info.sha256 = Some(sha.clone());
+            info.stand = Some(lines_fingerprint(&v.lines));
+        }
+        let d = super::doc_drafts::store(db, &cfg, actor, "bestellung", id, None, &out, &info).await?;
+        if let Some((_, _, _, written)) = fresh {
+            written.keep();
+        }
+        return Ok(Sent {
+            ok: true,
+            nummer: po.nummer.clone(),
+            message_id: d.message_id,
+            an: an_text,
+            bcc: bcc_text,
+            anhang,
+            positionen_bestellt: 0,
+            protokoll_id: 0,
+            warnung: None,
+            entwurf_ordner: Some(d.ordner),
+        });
+    }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             tracing::info!("Bestellung {} per E-Mail an {} versendet von {} ({mid})", po.nummer, an_text, actor.user);
@@ -1587,6 +1633,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                 positionen_bestellt: n,
                 protokoll_id: log_id,
                 warnung: (!warnungen.is_empty()).then(|| warnungen.join(" ")),
+                entwurf_ordner: None,
             })
         }
         Err(e) => {
@@ -1600,6 +1647,62 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             Err(conflict(msg))
         }
     }
+}
+
+/// Fingerprint of the lines of a purchase order (what its PDF shows).
+fn lines_fingerprint<T: std::fmt::Debug>(lines: &[T]) -> String {
+    super::datasheets::sha256_hex(format!("{lines:?}").as_bytes())
+}
+
+/// The projects of the lines of `po` (for the copy into their mail folders).
+fn line_projects(po: &PurchaseOrder) -> Vec<i64> {
+    let mut projects: Vec<i64> = po.positionen.iter().filter_map(|l| l.projekt_id).filter(|p| *p > 0).collect();
+    projects.sort_unstable();
+    projects.dedup();
+    projects
+}
+
+/// The mail app sent the stored draft `r` of a purchase order: an order
+/// still in draft status is marked sent with the PDF stored with the draft
+/// (only when file and lines are unchanged since; else a warning and
+/// „Versand abschließen“ later), and its send log gets the row the dialog
+/// would have written. Returns the projects and warnings.
+pub async fn log_from_draft(db: &Db, store: &Store, actor: &Actor, r: &super::doc_drafts::Row, sent: &super::doc_drafts::SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
+    let _guard = SendingGuard::take(db, r.beleg_id)?;
+    let po = get(db, r.beleg_id).await?;
+    tracing::info!("Bestellung {} aus der Mail-App versendet ({}) von {}", po.nummer, sent.message_id, actor.user);
+    let mut warn = Vec::new();
+    if po.status == DRAFT {
+        let check = async {
+            let (Some(datum), Some(rel), Some(sha), Some(stand)) = (r.datum, r.datei.as_deref(), r.sha256.as_deref(), r.stand.as_deref()) else {
+                anyhow::bail!("zum Entwurf ist kein PDF gespeichert");
+            };
+            let bytes = tokio::fs::read(store.path(rel)?).await.map_err(|e| anyhow!("das PDF des Entwurfs fehlt ({e})"))?;
+            if super::datasheets::sha256_hex(&bytes) != sha {
+                anyhow::bail!("das PDF des Entwurfs wurde inzwischen ersetzt");
+            }
+            let v = view(db, &po, datum).await?;
+            if lines_fingerprint(&v.lines) != stand {
+                anyhow::bail!("die Positionen haben sich seit dem Entwurf geändert");
+            }
+            mark_sent(db, actor, &po, &v, rel, sha).await
+        };
+        match check.await {
+            Ok((_, w)) if !w.is_empty() => warn.push(format!("Versendet; nicht alle Positionen auf „bestellt“ gesetzt: {}.", w.join("; "))),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("Bestellung {} aus der Mail-App versendet, aber nicht als versendet abgeschlossen: {e:#}", po.nummer);
+                warn.push(format!("Bestellung {} versendet, aber nicht als versendet abgeschlossen: {e:#}", po.nummer));
+            }
+        }
+    }
+    let a = Attempt { an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None };
+    if let Err(e) = write_log(db, actor, r.beleg_id, &a).await {
+        tracing::error!("Versandprotokoll zu Bestellung #{} ({}) nicht geschrieben: {e}", r.beleg_id, sent.message_id);
+        mark_unlogged(db, r.beleg_id);
+        warn.push(format!("Versendet, das Versandprotokoll der Bestellung ließ sich aber nicht schreiben: {e}"));
+    }
+    Ok((line_projects(&po), warn))
 }
 
 #[cfg(test)]

@@ -119,6 +119,7 @@ fn mail_values_of_a_draft_keep_placeholders() {
         ersetzt_durch: None,
         rechnungen: Vec::new(),
         versand: Vec::new(),
+        entwuerfe: Vec::new(),
     };
     let v = values(&o, "Musterwerkstatt", "Hallo Erika,");
     let t = render(DEFAULT_TEXT, &v);
@@ -369,4 +370,38 @@ pub(crate) async fn server_suite(db: &Db, store: &Store) {
     let draft = create(db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("X", "1", "1")]), ..Default::default() }).await.unwrap();
     delete_draft(db, &actor(), draft).await.unwrap();
     assert!(list(db, &Default::default()).await.unwrap().iter().all(|r| r.id != draft));
+}
+
+/// An offer mail stored as draft (the draft offer finalized as for sending),
+/// with the signature; nothing logged as sent until the mail app sends it.
+#[tokio::test]
+async fn offer_draft_and_signature() {
+    use crate::domain::doc_drafts;
+    let (_dir, db, store) = setup(true).await;
+    let id = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("Gerät", "1", "50")]), ..Default::default() }).await.unwrap();
+    let st = crate::mail::Status { signatur: Some("{{firma}}".into()), ..Default::default() };
+    let p = prepare(&db, st, id).await.unwrap();
+    assert!(p.text.ends_with("\n\n-- \nMusterwerkstatt Elektronik"), "{}", p.text);
+    let (mut cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
+    let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])));
+    cfg.drafts_stub = Some(fake.clone());
+    // finalizing (the number) needs the confirmation also for a draft mail
+    let e = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { entwurf: true, abschliessen: true, ..Default::default() }).await.unwrap_err().to_string();
+    assert!(e.contains("confirm"), "{e}");
+    assert_eq!(get(&db, id).await.unwrap().status, DRAFT, "nothing given for good");
+    assert!(fake.lock().await.folders.get("Drafts").is_none(), "no draft stored");
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { entwurf: true, abschliessen: true, confirm: true, ..Default::default() }).await.unwrap();
+    assert_eq!(r.entwurf_ordner.as_deref(), Some("Drafts"));
+    assert!(stub.messages().await.is_empty());
+    let o = get(&db, id).await.unwrap();
+    assert_eq!(o.status, OPEN, "finalized as for sending");
+    assert!(o.versand.is_empty());
+    let raw = fake.lock().await.folders["Drafts"].messages.values().next().unwrap().1.clone();
+    let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().unwrap();
+    let info = doc_drafts::SentInfo { message_id: "<o@example.org>".into(), an: "erika@example.com".into(), ..Default::default() };
+    let (projects, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
+    assert!(warn.is_empty() && projects.is_empty());
+    let o = get(&db, id).await.unwrap();
+    assert!(o.versand.len() == 1 && o.versand[0].ok);
 }

@@ -135,3 +135,30 @@ export const specialFolder = (folders, kind) => (folders ?? []).find((f) => f.sp
 
 /** Total size (bytes) of base64 data once decoded. */
 export const base64Size = (b64) => Math.floor((String(b64 ?? '').length * 3) / 4);
+
+/** The signature block: the separator line „-- “ (with the space) and the text. */
+export function signatureBlock(sig) {
+  return sig && sig.trim() ? `-- \n${sig}` : '';
+}
+
+/**
+ * The text of a new mail, reply or forward with the account's signature:
+ * an empty text gets it after two blank lines; a reply or forward gets it
+ * above the quoted original (the user writes on top). Never twice.
+ */
+export function withSignature(text, sig) {
+  const block = signatureBlock(sig);
+  const t = text ?? '';
+  if (!block || t.includes(block)) return t;
+  if (!t.trim()) return `\n\n${block}`;
+  return `\n\n${block}\n\n${t.replace(/^\s+/, '')}`;
+}
+
+/** Swaps the signature of the old account for the new one's (account changed while writing). */
+export function swapSignature(text, oldSig, newSig) {
+  const oldBlock = signatureBlock(oldSig);
+  const newBlock = signatureBlock(newSig);
+  const t = text ?? '';
+  if (oldBlock && t.includes(oldBlock)) return newBlock ? t.replace(oldBlock, newBlock) : t.replace(`\n\n${oldBlock}`, '').replace(oldBlock, '');
+  return newBlock ? withSignature(t, newSig) : t;
+}

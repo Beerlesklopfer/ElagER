@@ -59,3 +59,14 @@ test('list dates and special folders', () => {
   assert.equal(specialFolder([{ name: 'INBOX', special: 'inbox' }, { name: 'Papierkorb', special: 'trash' }], 'trash').name, 'Papierkorb');
   assert.equal(specialFolder([], 'trash'), null);
 });
+
+test('the signature comes after „-- “, above a quote, once, and follows the account', async () => {
+  const { withSignature, swapSignature } = await import('./mail.js');
+  assert.equal(withSignature('', 'Firma\nTel. 1'), '\n\n-- \nFirma\nTel. 1');
+  assert.equal(withSignature('\n\nAm 1.1. schrieb A:\n> x', 'Firma'), '\n\n-- \nFirma\n\nAm 1.1. schrieb A:\n> x');
+  const once = withSignature('', 'Firma');
+  assert.equal(withSignature(once, 'Firma'), once);
+  assert.equal(withSignature('Hallo', null), 'Hallo');
+  assert.equal(swapSignature('Hallo\n\n-- \nAlt', 'Alt', 'Neu'), 'Hallo\n\n-- \nNeu');
+  assert.equal(swapSignature('Hallo\n\n-- \nAlt', 'Alt', null), 'Hallo');
+});

@@ -15,7 +15,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
-  import { sizeText, base64Size, splitAddresses } from '../lib/mail.js';
+  import { sizeText, base64Size, splitAddresses, withSignature, swapSignature } from '../lib/mail.js';
 
   let { open = $bindable(false), accounts = [], init = null, onsent = undefined } = $props();
 
@@ -42,11 +42,25 @@
       lastInit = init;
       const def = accounts.find((a) => a.standard) ?? accounts[0];
       form = { ...empty(), ...pick(init), konto_id: init.konto_id ?? def?.id ?? null };
+      // new mail, reply, forward: the account's signature (a draft has its own text)
+      if (!init.entwurf) form.text = withSignature(form.text, sigOf(form.konto_id));
+      lastKonto = form.konto_id;
       files = [];
       originals = (init.originale ?? []).map((o) => ({ ...o, on: !o.inline }));
       asAttachment = !!init.als_anhang;
       showBcc = !!init.bcc;
       dirty = false;
+    }
+  });
+
+  const sigOf = (id) => accounts.find((a) => a.id === Number(id))?.signatur ?? null;
+  // another sending account: its signature replaces the old one
+  let lastKonto = null;
+  $effect(() => {
+    const k = form.konto_id;
+    if (open && lastKonto != null && k !== lastKonto) {
+      form.text = swapSignature(form.text, sigOf(lastKonto), sigOf(k));
+      lastKonto = k;
     }
   });
 
@@ -105,6 +119,7 @@
     try {
       const r = await api.post('/mail/send', body());
       toast(r.kopie ? t('mail.sent_copy', { ordner: r.kopie }) : t('mail.sent'));
+      if (r.warnung) toast(r.warnung, 'warn', 10000);
       dirty = false;
       open = false;
       onsent?.(r);

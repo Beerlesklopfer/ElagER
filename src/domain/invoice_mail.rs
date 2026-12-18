@@ -430,6 +430,8 @@ pub struct Prepared {
     pub anhang: String,
     pub mail: mail::Status,
     pub versand: Vec<LogEntry>,
+    /// the mail stored as draft (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
     /// a successful send of the same kind exists: sending again needs `erneut`
     pub schon_versendet: bool,
     pub erinnerung_moeglich: bool,
@@ -465,6 +467,8 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
     let vals = values(&inv, &firma, &salutation_of(r.rows.first()));
     let (an, an_quelle) = (r.emails.join(", "), r.source);
     let (s, t) = tpl.pick(kind, inv.art == "Storno");
+    // the signature of the sending account, visible and editable in the dialog
+    let sig = super::signature::rendered(db, status.signatur.as_deref()).await?;
     let versand = log(db, id).await?;
     Ok(Prepared {
         rechnung_id: id,
@@ -475,11 +479,12 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         // "BCC an mich": the sending account's address, else the company e-mail
         bcc: status.bcc.clone().or(bcc),
         betreff: render_subject(&s, &vals),
-        text: render(&t, &vals),
+        text: super::signature::append(&render(&t, &vals), sig.as_deref()),
         anhang: format!("{}.pdf", inv.nummer.clone().unwrap_or_default()),
         mail: status,
         schon_versendet: is_unlogged(db, id, kind) || versand.iter().any(|e| e.ok && e.art == kind.as_str()),
         versand,
+        entwuerfe: super::doc_drafts::list(db, "rechnung", id).await?,
         erinnerung_moeglich: reminder_possible(&inv, today),
     })
 }
@@ -506,6 +511,10 @@ pub struct SendRequest {
     /// required when the same kind was already sent successfully
     #[serde(default)]
     pub erneut: bool,
+    /// store the mail as draft in the account's Drafts folder instead of
+    /// sending it (no `confirm` needed, nothing logged as sent)
+    #[serde(default)]
+    pub entwurf: bool,
 }
 
 /// Result of a successful send.
@@ -522,6 +531,9 @@ pub struct Sent {
     /// sent, but something went wrong afterwards (the log row is missing)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warnung: Option<String>,
+    /// stored as draft in this folder instead of sent (`entwurf`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entwurf_ordner: Option<String>,
 }
 
 /// Longest mail text accepted (characters).
@@ -573,7 +585,8 @@ impl Drop for SendingGuard {
 /// Sends invoice `id` (or its payment reminder) by e-mail with the stored PDF.
 /// `cfg`: the mail settings (an error when mail is not set up).
 pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
-    if !req.confirm {
+    // a draft is checked later, in the mail app, before it is sent
+    if !req.confirm && !req.entwurf {
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
     }
     if !available(&*db.schema().await) {
@@ -587,7 +600,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
     let before = log(db, id).await?;
-    if is_unlogged(db, id, kind) && !req.erneut {
+    if is_unlogged(db, id, kind) && !req.erneut && !req.entwurf {
         return Err(conflict(format!(
             "{} {} wurde in dieser Sitzung schon versendet (ohne Protokollzeile): erneut senden nur nach Rückfrage (erneut: true)",
             kind.label(),
@@ -595,7 +608,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         )));
     }
     if let Some(prev) = before.iter().find(|e| e.ok && e.art == kind.as_str()) {
-        if !req.erneut {
+        if !req.erneut && !req.entwurf {
             return Err(conflict(format!(
                 "{} {} wurde schon am {} an {} versendet: erneut senden nur nach Rückfrage (erneut: true)",
                 kind.label(),
@@ -643,7 +656,8 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         Some(b) => b.to_string(),
     };
     let text = match req.text.as_deref() {
-        None => render(&tt, &vals),
+        // the template with the account's signature (the dialog shows both)
+        None => super::signature::append(&render(&tt, &vals), super::signature::rendered(db, cfg.signatur.as_deref()).await?.as_deref()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
         Some(t) => t.to_string(),
     };
@@ -661,6 +675,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     };
     let (name, bytes) = match pdf {
         Ok(p) => p,
+        Err(e) if req.entwurf => return Err(e),
         Err(e) => {
             let msg = e.to_string();
             let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
@@ -677,6 +692,11 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         body: text,
         attachments: vec![mail::Attachment { name: name.clone(), content_type: "application/pdf".into(), bytes }],
     };
+    if req.entwurf {
+        let info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
+        let d = super::doc_drafts::store(db, &cfg, actor, "rechnung", id, Some(kind.as_str()), &out, &info).await?;
+        return Ok(Sent { ok: true, art: kind, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: None, entwurf_ordner: Some(d.ordner) });
+    }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             // logged before the database row: the server log keeps the send even if the row fails
@@ -695,7 +715,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             if let Some(c) = copy {
                 c.spawn_for(inv.projekt_id.into_iter().collect(), "rechnung", id);
             }
-            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
+            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung, entwurf_ordner: None })
         }
         Err(e) => {
             let msg = e.to_string();
@@ -706,6 +726,23 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             Err(conflict(msg))
         }
     }
+}
+
+/// The mail app sent the stored draft `r` of an invoice: its send log gets
+/// the row the dialog would have written. Returns the project (for the copy
+/// into its mail folder) and warnings.
+pub async fn log_from_draft(db: &Db, actor: &Actor, r: &super::doc_drafts::Row, sent: &super::doc_drafts::SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
+    let kind = Kind::parse(r.art.as_deref().unwrap_or(""))?;
+    let inv = invoice::get(db, r.beleg_id).await?;
+    let a = Attempt { kind, an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None };
+    tracing::info!("{} {} aus der Mail-App versendet ({}) von {}", kind.label(), inv.nummer.clone().unwrap_or_default(), sent.message_id, actor.user);
+    let mut warn = Vec::new();
+    if let Err(e) = write_log(db, actor, r.beleg_id, &a).await {
+        tracing::error!("Versandprotokoll zu Rechnung #{} ({}) nicht geschrieben: {e}", r.beleg_id, sent.message_id);
+        mark_unlogged(db, r.beleg_id, kind);
+        warn.push(format!("Versendet, das Versandprotokoll der Rechnung ließ sich aber nicht schreiben: {e}"));
+    }
+    Ok((inv.projekt_id.into_iter().collect(), warn))
 }
 
 /// Per invoice: successful sends and the time of the last one (list view).
