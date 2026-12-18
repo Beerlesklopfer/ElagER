@@ -15,7 +15,8 @@
 //! * The password never appears in messages or logs.
 //!
 //! The project folders (create, rename, copies, replies) are in
-//! `crate::projectmail`; fetching incoming invoices comes later (0.5).
+//! `crate::projectmail`; fetching incoming invoices comes later (0.5). The
+//! mail app (`crate::mailapp`) reads and changes mailboxes with [`login`].
 
 use crate::mail::Security;
 use anyhow::{anyhow, bail, Context, Result};
@@ -49,17 +50,17 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
-    /// The password, for cleaning error texts (never for output).
-    pub(crate) fn secret(&self) -> &str {
-        &self.password
-    }
-
     pub fn new(host: &str, port: Option<u16>, security: Security, user: &str, password: String) -> Settings {
         let port = port.unwrap_or(match security {
             Security::Tls => 993,
             _ => 143,
         });
         Settings { host: host.to_string(), port, security, user: user.to_string(), password, ca: None }
+    }
+
+    /// The password, only to keep it out of error texts ([`clean`]).
+    pub(crate) fn secret(&self) -> &str {
+        &self.password
     }
 
     /// Trusts the CA in `ca` (PEM) besides the webpki roots.

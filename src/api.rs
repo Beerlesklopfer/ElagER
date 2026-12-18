@@ -396,6 +396,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["mail-accounts", ..] => Some(Einstellungen),
             // the mails of a project folder (correspondence with customers and suppliers)
             ["projects", _, "mails", ..] => Some(Projekte),
+            // the mail app (crate::mailapp): the mail of all accounts
+            ["mail", ..] => Some(Mail),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
@@ -445,6 +447,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["settings", ..] => Some(Einstellungen),
         // mail accounts: create, change, delete, connection test (the handlers check more)
         ["mail-accounts", ..] => Some(Einstellungen),
+        // the mail app: send, drafts, flags, move, delete, links (the handlers check more)
+        ["mail", ..] => Some(Mail),
         // own company data (Einstellungen → Betrieb)
         ["company", ..] => Some(Einstellungen),
         ["addresses", _, "bank-accounts"] => Some(Einstellungen),
@@ -754,6 +758,8 @@ pub fn router(state: Shared) -> Router {
         .route("/users/{id}/password", post(users_password))
         .route("/roles", get(roles_list).post(roles_create))
         .route("/roles/{id}", put(roles_update).delete(roles_delete))
+        // the mail app (crate::mailapp), right `mail`
+        .merge(crate::mailapp::api::routes())
         // Unknown API paths answer as JSON, not with the GUI page.
         .fallback(|| async {
             (axum::http::StatusCode::NOT_FOUND, Json(json!({"error": "Unbekannter API-Pfad"})))

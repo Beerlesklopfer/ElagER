@@ -35,6 +35,7 @@ pub mod invoice;
 pub mod invoice_mail;
 pub mod journal;
 pub mod mail_accounts;
+pub mod mail_links;
 pub mod invoicepdf;
 pub mod offer;
 pub mod projects;

@@ -89,6 +89,8 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 # Reading the mails of a project folder as plain text, their attachments and the
 # headers replies are matched by (src/projectmail.rs); Apache-2.0 OR MIT
 mail-parser = "0.11"
+# Mail app: HTML of received mail sanitised on the server (no scripts, forms, frames); MIT OR Apache-2.0
+ammonia = "4"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

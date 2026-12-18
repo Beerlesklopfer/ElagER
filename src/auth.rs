@@ -188,10 +188,12 @@ pub enum Right {
     Einstellungen,
     /// users and roles
     Benutzer,
+    /// the mail app: read, send and file the mail of all mail accounts
+    Mail,
 }
 
 impl Right {
-    pub const ALL: [Right; 7] = [Right::Bestand, Right::Teile, Right::Bestellungen, Right::Projekte, Right::Drucken, Right::Einstellungen, Right::Benutzer];
+    pub const ALL: [Right; 8] = [Right::Bestand, Right::Teile, Right::Bestellungen, Right::Projekte, Right::Drucken, Right::Einstellungen, Right::Benutzer, Right::Mail];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -202,6 +204,7 @@ impl Right {
             Right::Drucken => "drucken",
             Right::Einstellungen => "einstellungen",
             Right::Benutzer => "benutzer",
+            Right::Mail => "mail",
         }
     }
 
@@ -215,6 +218,7 @@ impl Right {
             Right::Drucken => "Drucken",
             Right::Einstellungen => "Einstellungen",
             Right::Benutzer => "Benutzer",
+            Right::Mail => "Mail",
         }
     }
 
@@ -382,6 +386,15 @@ async fn find_login(db: &Db, name: &str) -> Result<Option<(UserInfo, Vec<Right>,
         )
         .await?;
     Ok(r.map(|r| (user_from(&r), parse_rights(&r.text("rechte").unwrap_or_default()), r.text("passwort_hash").unwrap_or_default())))
+}
+
+/// The rights of the active user `name` (case-insensitive); None: no such
+/// user or inactive. For the MCP tools that act for a named user (mail app).
+pub async fn user_rights(db: &Db, name: &str) -> Result<Option<Vec<Right>>> {
+    if !available(db).await {
+        return Ok(None);
+    }
+    Ok(find_login(db, name).await?.filter(|(u, _, _)| u.aktiv).map(|(_, r, _)| r))
 }
 
 async fn find_user_id(db: &Db, name: &str) -> Result<i64> {

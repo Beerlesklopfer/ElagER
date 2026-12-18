@@ -2,7 +2,7 @@
 
 ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
 
-Stand: 18.12.2026, `development` = 0.5.0 (DDL-Version 33).
+Stand: 18.12.2026, `development` = 0.5.0 (DDL-Version 34).
 
 ---
 
@@ -76,6 +76,8 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
 - [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
 - [x] **Mailordner je Projekt**: Schalter „Mail“ je Projekt (Standard aus), IMAP-Ordner `Projekte/<Name>` (anlegen, umbenennen, nie löschen), Kopien versendeter Belege mit Projekt, Antworten per Message-ID aus dem Posteingang verschieben, Reiter „Mails“ (nur Text), DDL v33.
+- [x] **Mail-App** (Reiter „Mail“, Recht `mail`): Ordner aller IMAP-Konten, Liste und Vorschau wie Evolution, Suche, Schreiben/Antworten/Weiterleiten, Entwürfe, Papierkorb, HTML bereinigt, Zuordnung zu Projekt/Rechnung/Bestellung (`elager_mail_link`, v34), Anhang als Datenblatt, MCP `mail_folders`/`mail_list`/`mail_read`/`mail_send`.
+- [ ] TODO (J2): „Als Eingangsbeleg übernehmen“ in der Mail-App freischalten (Knopf am Anhang ist vorbereitet und gesperrt), sobald es Eingangsbelege gibt.
 
 ---
 

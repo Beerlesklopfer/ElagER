@@ -53,7 +53,6 @@ pub fn encode(s: &str) -> String {
 }
 
 /// Decodes a mailbox name as the server lists it; an invalid name is an error.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn decode(s: &str) -> Result<String> {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
@@ -103,6 +102,12 @@ pub fn decode(s: &str) -> Result<String> {
     Ok(out)
 }
 
+/// A mailbox name for display: decoded, an invalid name as listed (the
+/// mail app shows every folder the server has, also oddly named ones).
+pub fn display(s: &str) -> String {
+    decode(s).unwrap_or_else(|_| s.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +137,8 @@ mod tests {
         assert!(decode("a&APw").is_err(), "unterminated");
         assert!(decode("a&A*w-").is_err(), "not base64");
         assert!(decode("ä").is_err(), "8 bit on the wire");
+        // shown as listed
+        assert_eq!(display("a&APw"), "a&APw");
+        assert_eq!(display("Gel&APY-schte"), "Gelöschte");
     }
 }

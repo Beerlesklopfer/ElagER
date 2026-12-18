@@ -31,6 +31,7 @@ mod kicadprog;
 mod library;
 mod linkhelper;
 mod mail;
+mod mailapp;
 mod mcp;
 mod projectgit;
 mod projectmail;

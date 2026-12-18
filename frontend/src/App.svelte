@@ -39,6 +39,7 @@
   import Directory from './views/Directory.svelte';
   import Categories from './views/Categories.svelte';
   import Settings from './views/Settings.svelte';
+  import Mail from './views/Mail.svelte';
   import AddressDialog from './components/AddressDialog.svelte';
   import { newAddress, settleAddress } from './lib/addressDialog.svelte.js';
 
@@ -55,6 +56,8 @@
     { view: 'projects', icon: 'M4 4h16v16H4zM8 8h3v3H8zM14 13h2v3h-2zM11 9.5h5M9.5 11v3.5h4.5' },
     // invoices: customer data and amounts, only with the right einstellungen (as the API)
     { view: 'sales', icon: 'M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 15h7M9 19h4', right: 'einstellungen' },
+    // the mail app: all accounts with IMAP, only with the right mail (as the API)
+    { view: 'mail', icon: 'M3 5h18v14H3zM3 6l9 7 9-7', right: 'mail' },
     { view: 'addresses', icon: 'M4 20c0-4 4-6 8-6s8 2 8 6M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
     { view: 'categories', icon: 'M4 4h6v5H4zM14 4h6v5h-6zM14 15h6v5h-6zM7 9v8.5h7M7 12.5h3.5V9' },
     { view: 'packages', icon: 'M6 6h12v12H6zM2 9h4M2 15h4M18 9h4M18 15h4M9 2v4M15 2v4M9 18v4M15 18v4' },
@@ -196,6 +199,7 @@
       {:else if route.view === 'orders'}<Orders />
       {:else if route.view === 'projects'}<Projects />
       {:else if route.view === 'sales' && can('einstellungen')}<Sales />
+      {:else if route.view === 'mail' && can('mail')}<Mail />
       {:else if route.view === 'categories'}<Categories />
       {:else if route.view === 'addresses' || route.view === 'packages' || route.view === 'knowledge'}<Directory kind={route.view} />
       {:else if route.view === 'settings' || route.view === 'ai'}<Settings />
