@@ -298,6 +298,8 @@ pub struct Offer {
     pub rechnungen: Vec<DocRef>,
     /// e-mail send log, newest first
     pub versand: Vec<LogEntry>,
+    /// its mails stored as drafts (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
 }
 
 /// The stored status as shown on `today`.
@@ -414,6 +416,7 @@ pub async fn get(db: &Db, id: i64) -> Result<Offer> {
     drop(tx);
     if o.status != DRAFT {
         o.versand = log(db, id).await?;
+        o.entwuerfe = super::doc_drafts::list(db, "angebot", id).await?;
     }
     Ok(o)
 }
@@ -501,6 +504,7 @@ async fn load(tx: &mut Tx, id: i64) -> Result<Offer> {
         ersetzt_durch,
         rechnungen,
         versand: Vec::new(),
+        entwuerfe: Vec::new(),
     })
 }
 
@@ -1619,6 +1623,8 @@ pub struct Prepared {
     pub anhang: String,
     pub mail: mail::Status,
     pub versand: Vec<LogEntry>,
+    /// the mail stored as draft (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
     pub schon_versendet: bool,
     /// a finalized newer version exists: sending needs `trotz_ersetzt`
     pub ersetzt_warnung: Option<String>,
@@ -1646,15 +1652,18 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
     let vals = values(&o, &firma, &salutation_of(r.rows.first()));
     let s = own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into());
     let t = own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into());
+    // the signature of the sending account, visible and editable in the dialog
+    let sig = super::signature::rendered(db, status.signatur.as_deref()).await?;
     Ok(Prepared {
         angebot_id: id,
+        entwuerfe: super::doc_drafts::list(db, "angebot", id).await?,
         nummer: o.nummer.clone(),
         entwurf: o.status == DRAFT,
         an: r.emails.join(", "),
         an_quelle: r.source,
         bcc,
         betreff: render_subject(&s, &vals),
-        text: render(&t, &vals),
+        text: super::signature::append(&render(&t, &vals), sig.as_deref()),
         anhang: match &o.nummer {
             Some(n) => format!("{n}.pdf"),
             None => "{{nummer}}.pdf".into(),
@@ -1691,6 +1700,11 @@ pub struct SendRequest {
     /// send although a finalized newer version replaces this one
     #[serde(default)]
     pub trotz_ersetzt: bool,
+    /// store the mail as draft in the account's Drafts folder instead of
+    /// sending it (no `confirm` needed, nothing logged as sent; a draft offer
+    /// is finalized all the same with `abschliessen`)
+    #[serde(default)]
+    pub entwurf: bool,
 }
 
 /// Result of a successful send.
@@ -1705,6 +1719,9 @@ pub struct Sent {
     pub protokoll_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warnung: Option<String>,
+    /// stored as draft in this folder instead of sent (`entwurf`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entwurf_ordner: Option<String>,
 }
 
 static UNLOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -1742,7 +1759,8 @@ impl Drop for SendingGuard {
 /// when `abschliessen` is set, after recipients, BCC, subject and text were
 /// checked). Every attempt from the PDF on is logged.
 pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
-    if !req.confirm {
+    // a draft is checked later, in the mail app, before it is sent
+    if !req.confirm && !req.entwurf {
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
     }
     ensure(db).await?;
@@ -1757,7 +1775,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     if draft && !req.abschliessen {
         return Err(invalid("Ein Entwurf wird vor dem Versand abgeschlossen (Nummer, PDF): abschliessen: true"));
     }
-    if !draft && (is_unlogged(db, id) || o.versand.iter().any(|e| e.ok)) && !req.erneut {
+    if !draft && (is_unlogged(db, id) || o.versand.iter().any(|e| e.ok)) && !req.erneut && !req.entwurf {
         let prev = o.versand.iter().find(|e| e.ok);
         return Err(conflict(format!(
             "Angebot {} wurde schon {}versendet: erneut senden nur nach Rückfrage (erneut: true)",
@@ -1800,7 +1818,8 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         Some(b) => b.to_string(),
     };
     let text_tpl = match req.text.as_deref() {
-        None => own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()),
+        // the template with the account's signature (the dialog shows both)
+        None => super::signature::append(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), super::signature::rendered(db, cfg.signatur.as_deref()).await?.as_deref()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
         Some(t) => t.to_string(),
     };
@@ -1827,6 +1846,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     let absender = cfg.sender.to_string();
     let (name, bytes) = match pdf(db, store, id).await {
         Ok(p) => p,
+        Err(e) if req.entwurf => return Err(e),
         Err(e) => {
             let msg = e.to_string();
             let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
@@ -1843,6 +1863,11 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         body: text_out,
         attachments: vec![mail::Attachment { name: name.clone(), content_type: "application/pdf".into(), bytes }],
     };
+    if req.entwurf {
+        let info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
+        let d = super::doc_drafts::store(db, &cfg, actor, "angebot", id, None, &out, &info).await?;
+        return Ok(Sent { ok: true, nummer, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: None, entwurf_ordner: Some(d.ordner) });
+    }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             tracing::info!("Angebot {nummer} per E-Mail an {an_text} versendet von {} ({mid})", actor.user);
@@ -1864,7 +1889,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             if let Some(c) = copy {
                 c.spawn_for(o.projekt_id.into_iter().collect(), "angebot", id);
             }
-            Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
+            Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung, entwurf_ordner: None })
         }
         Err(e) => {
             let msg = e.to_string();
@@ -1875,6 +1900,25 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             Err(conflict(msg))
         }
     }
+}
+
+/// The mail app sent the stored draft `r` of an offer: its send log gets the
+/// row the dialog would have written. Returns the project and warnings.
+pub async fn log_from_draft(db: &Db, actor: &Actor, r: &super::doc_drafts::Row, sent: &super::doc_drafts::SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
+    let o = get(db, r.beleg_id).await?;
+    let a = Attempt { an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None };
+    tracing::info!("Angebot {} aus der Mail-App versendet ({}) von {}", o.nummer.clone().unwrap_or_default(), sent.message_id, actor.user);
+    let mut warn = Vec::new();
+    if let Err(e) = write_log(db, actor, r.beleg_id, &a).await {
+        tracing::error!("Versandprotokoll zu Angebot #{} ({}) nicht geschrieben: {e}", r.beleg_id, sent.message_id);
+        let k = key(db, r.beleg_id);
+        let mut v = UNLOGGED.lock().unwrap_or_else(|e| e.into_inner());
+        if !v.contains(&k) {
+            v.push(k);
+        }
+        warn.push(format!("Versendet, das Versandprotokoll des Angebots ließ sich aber nicht schreiben: {e}"));
+    }
+    Ok((o.projekt_id.into_iter().collect(), warn))
 }
 
 #[cfg(test)]

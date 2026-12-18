@@ -480,3 +480,93 @@ async fn templates_editable_on_locked_version() {
     assert!(e.contains("ausgestellten Rechnung"), "{e}");
     assert_eq!(sc::valid_on(&db, crate::domain::today()).await.unwrap().unwrap().name, c.name);
 }
+
+/// An in-memory mailbox for drafts (only INBOX: Drafts is created).
+fn drafts_box() -> std::sync::Arc<tokio::sync::Mutex<crate::mailapp::store::fake::FakeStore>> {
+    std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])))
+}
+
+/// „Als Entwurf speichern“: no confirmation needed, nothing sent or logged as
+/// sent; the mail (PDF, BCC, signature, header) lies in the created Drafts
+/// folder with \Draft. Sent later from the mail app, the send is entered at
+/// the invoice once; the mail the app builds carries no X-ElageR header.
+#[tokio::test]
+async fn draft_then_sent_from_the_mail_app() {
+    use crate::domain::doc_drafts;
+    let (_dir, db, store) = setup().await;
+    let (id, nr) = issued(&db, &store, None).await;
+    let (mut cfg, stub) = mail::Config::stub("Werkstatt <rechnung@example.org>", true);
+    cfg.signatur = Some("{{firma}}\nTel. {{telefon}}\n{{anschrift}}".into());
+    let fake = drafts_box();
+    cfg.drafts_stub = Some(fake.clone());
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { art: Kind::Rechnung, entwurf: true, ..Default::default() }).await.unwrap();
+    assert_eq!((r.entwurf_ordner.as_deref(), r.protokoll_id), (Some("Drafts"), 0));
+    assert!(stub.messages().await.is_empty(), "nothing sent");
+    assert!(log_rows(&db, id).await.is_empty(), "nothing logged as sent");
+    let raw = {
+        let f = fake.lock().await;
+        assert!(f.log.contains(&"CREATE Drafts".to_string()), "{:?}", f.log);
+        let (flags, raw) = f.folders["Drafts"].messages.values().next().unwrap().clone();
+        assert!(flags.contains(&"\\Draft".to_string()), "{flags:?}");
+        raw
+    };
+    let text = String::from_utf8_lossy(&raw).to_string();
+    assert!(text.contains(&format!("filename=\"{nr}.pdf\"")), "{text}");
+    assert!(text.contains("X-ElageR-Beleg: rechnung ") && text.contains("Bcc: buero@example.org"), "{text}");
+    // the template with the signature (the line without a phone number left out)
+    let body = crate::mailapp::parse::view(&raw, false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
+    assert!(body.ends_with("\n\n-- \nMusterwerkstatt Elektronik\nBeispielweg 1, 12345 Musterstadt"), "{body}");
+    assert!(!body.contains("Tel."), "{body}");
+    // the dialog lists the draft; nothing counts as sent; its text has the signature
+    let st = mail::Status { signatur: Some("{{firma}}".into()), ..Default::default() };
+    let p = prepare(&db, st, id, Kind::Rechnung).await.unwrap();
+    assert_eq!(p.entwuerfe.len(), 1);
+    assert_eq!(p.entwuerfe[0].ordner.as_deref(), Some("Drafts"));
+    assert!(!p.schon_versendet);
+    assert!(p.text.ends_with("\n\n-- \nMusterwerkstatt Elektronik"), "{}", p.text);
+
+    // the mail app sends the draft: built anew from its fields, with the PDF
+    let v = crate::mailapp::parse::view(&raw, false).unwrap();
+    let b = crate::mailapp::api::ComposeReq {
+        konto_id: 1,
+        an: "erika@example.com".into(),
+        betreff: v.betreff.clone(),
+        text: "Text".into(),
+        original_anhaenge: v.anhaenge.iter().map(|x| x.index).collect(),
+        ..Default::default()
+    };
+    let out = crate::mailapp::api::outgoing(&b, Some(&raw)).unwrap();
+    let (msg, mid) = crate::mailapp::compose::build(&cfg.sender, &out, false).unwrap();
+    let sent = String::from_utf8_lossy(&msg.formatted()).to_string();
+    assert!(!sent.contains("X-ElageR"), "never goes out: {sent}");
+    assert!(sent.contains(&format!("filename=\"{nr}.pdf\"")), "{sent}");
+    let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
+    assert_eq!((beleg.as_str(), bid), ("rechnung", id));
+    // a header with another token links nothing
+    assert!(doc_drafts::find(&db, "rechnung", id, "0000000000000000ffff").await.unwrap().is_none());
+    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    let info = doc_drafts::SentInfo { message_id: mid.clone(), an: "erika@example.com".into(), bcc: None, absender: cfg.sender.to_string(), betreff: v.betreff.clone() };
+    let (projects, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
+    assert!(warn.is_empty() && projects.is_empty(), "{warn:?}");
+    let l = log_rows(&db, id).await;
+    assert!(l.len() == 1 && l[0].ok && l[0].art == "Rechnung" && l[0].message_id.as_deref() == Some(mid.as_str()), "{l:?}");
+    assert!(doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().is_none(), "entered once");
+    assert!(doc_drafts::list(&db, "rechnung", id).await.unwrap()[0].versendet.is_some());
+    let p = prepare(&db, mail::Status::default(), id, Kind::Rechnung).await.unwrap();
+    assert!(p.schon_versendet);
+}
+
+/// The account's signature below the template text when sent without the
+/// dialog's text (MCP), once.
+#[tokio::test]
+async fn signature_in_the_sent_text() {
+    let (_dir, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let (mut cfg, stub) = mail::Config::stub("rechnung@example.org", true);
+    cfg.signatur = Some("{{firma}}\n{{email}}".into());
+    send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    let msgs = stub.messages().await;
+    let body = crate::mailapp::parse::view(msgs[0].1.as_bytes(), false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
+    assert!(body.ends_with("\n\n-- \nMusterwerkstatt Elektronik\nbuero@example.org"), "{body}");
+    assert_eq!(body.matches("-- \n").count(), 1);
+}

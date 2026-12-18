@@ -128,6 +128,14 @@ pub struct Config {
     pub filer: Option<Filer>,
     /// own CA (PEM) trusted besides the webpki roots (`[Mail.<Kurzname>] CA`)
     pub ca: Option<std::path::PathBuf>,
+    /// the account's signature as entered (placeholders not filled yet)
+    pub signatur: Option<String>,
+    /// IMAP of the account, for drafts (`crate::belegdraft`): None without
+    /// IMAP, Err: why it cannot be used (no password …)
+    pub(crate) imap: Option<std::result::Result<(i64, crate::imap::Settings), String>>,
+    /// tests: drafts go into this in-memory mailbox instead of IMAP
+    #[cfg(test)]
+    pub(crate) drafts_stub: Option<std::sync::Arc<tokio::sync::Mutex<crate::mailapp::store::fake::FakeStore>>>,
     via: Via,
 }
 
@@ -163,6 +171,13 @@ pub struct Status {
     /// address of "BCC an mich" when an account sends (its own address)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bcc: Option<String>,
+    /// the account's signature as entered (placeholders not filled yet)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signatur: Option<String>,
+    /// the IMAP folder a copy of each sent message goes into; "BCC an mich"
+    /// is then that copy (no BCC to the own address unless the copy fails)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kopie_gesendet: Option<String>,
 }
 
 fn value(ini: &ElagerIni, key: &str) -> Option<String> {
@@ -244,7 +259,26 @@ impl Config {
         if security == Security::None && user.is_some() {
             bail!("[Mail] Anmeldung nur verschlüsselt: Sicherheit starttls oder tls wählen (sonst ginge das Passwort im Klartext)");
         }
-        Ok(Config { server, port, security, user, password, sender, reply_to, relay, konto: None, bcc: None, sent_copy: None, filer: None, ca: None, via: Via::Smtp })
+        Ok(Config {
+            server,
+            port,
+            security,
+            user,
+            password,
+            sender,
+            reply_to,
+            relay,
+            konto: None,
+            bcc: None,
+            sent_copy: None,
+            filer: None,
+            ca: None,
+            signatur: None,
+            imap: None,
+            #[cfg(test)]
+            drafts_stub: None,
+            via: Via::Smtp,
+        })
     }
 
     /// The settings of mail account `a` (SMTP part); the password comes from
@@ -309,6 +343,13 @@ impl Config {
             reply_to: None,
             relay,
             konto: Some(k.clone()),
+            signatur: a.signatur.clone(),
+            imap: match (read_secret, &a.imap_server, a.id) {
+                (true, Some(_), Some(id)) => Some(account_imap(a, ini).map(|s| (id, s)).map_err(|e| format!("{e:#}"))),
+                _ => None,
+            },
+            #[cfg(test)]
+            drafts_stub: None,
             via: Via::Smtp,
         })
     }
@@ -332,9 +373,24 @@ impl Config {
             sent_copy: None,
             filer: None,
             ca: None,
+            signatur: None,
+            imap: None,
+            drafts_stub: None,
             via: Via::Stub(t.clone()),
         };
         (c, t)
+    }
+
+    /// Hands the formatted message to the transport for `envelope`.
+    async fn send_raw(&self, envelope: &lettre::address::Envelope, bytes: &[u8]) -> Result<()> {
+        match &self.via {
+            #[cfg(test)]
+            Via::Stub(t) => t.send_raw(envelope, bytes).await.map(|_| ()).map_err(|e| anyhow!("Versand fehlgeschlagen: {e}")),
+            Via::Smtp => {
+                let t = self.transport()?;
+                t.send_raw(envelope, bytes).await.map(|_| ()).map_err(|e| anyhow!("Versand über {}:{} fehlgeschlagen: {}", self.server, self.port, chain(&e)))
+            }
+        }
     }
 
     fn transport(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
@@ -377,9 +433,28 @@ pub fn status(ini: &ElagerIni, fallback_sender: Option<&str>) -> Status {
 /// Status of sending through mail account `a` (no secrets).
 pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
     let konto = Some(a.kurzname.clone());
+    let kopie_gesendet = a.imap_server.as_ref().and(a.ordner_gesendet.clone());
     match Config::from_account(a, ini, false) {
-        Ok(c) => Status { configured: true, relay: c.relay, absender: Some(c.sender.to_string()), fehler: None, bcc: c.bcc.map(|m| m.to_string()), konto },
-        Err(e) => Status { configured: false, relay: a.smtp_server.is_none(), absender: account_sender(a).ok().map(|m| m.to_string()), fehler: Some(format!("{e:#}")), bcc: None, konto },
+        Ok(c) => Status {
+            configured: true,
+            relay: c.relay,
+            absender: Some(c.sender.to_string()),
+            fehler: None,
+            bcc: c.bcc.map(|m| m.to_string()),
+            konto,
+            signatur: a.signatur.clone(),
+            kopie_gesendet,
+        },
+        Err(e) => Status {
+            configured: false,
+            relay: a.smtp_server.is_none(),
+            absender: account_sender(a).ok().map(|m| m.to_string()),
+            fehler: Some(format!("{e:#}")),
+            bcc: None,
+            konto,
+            signatur: a.signatur.clone(),
+            kopie_gesendet: None,
+        },
     }
 }
 
@@ -606,6 +681,27 @@ pub struct Outgoing {
     pub attachments: Vec<Attachment>,
 }
 
+/// Header of a document mail stored as a draft (`domain::doc_drafts`):
+/// `<beleg> <id> <art> <token>`. The mail app reads it when the draft is
+/// sent; it never leaves ElageR (a sent mail is built anew without it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocHeader(pub String);
+
+/// Name of [`DocHeader`].
+pub const DOC_HEADER: &str = "X-ElageR-Beleg";
+
+impl lettre::message::header::Header for DocHeader {
+    fn name() -> lettre::message::header::HeaderName {
+        lettre::message::header::HeaderName::new_from_ascii_str(DOC_HEADER)
+    }
+    fn parse(s: &str) -> std::result::Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(DocHeader(s.trim().to_string()))
+    }
+    fn display(&self) -> lettre::message::header::HeaderValue {
+        lettre::message::header::HeaderValue::new(Self::name(), self.0.clone())
+    }
+}
+
 /// A message as built: lettre's message and its Message-ID (with `<>`).
 pub struct Built {
     pub message: Message,
@@ -701,6 +797,9 @@ pub struct SentCopy {
     message_id: String,
     subject: String,
     filer: Option<Filer>,
+    /// "BCC an mich" left out because of the copy in Gesendet: sent after
+    /// all (to these envelope recipients) when that copy fails
+    bcc_fallback: Option<(Config, lettre::address::Envelope)>,
 }
 
 impl SentCopy {
@@ -712,7 +811,7 @@ impl SentCopy {
     /// Like [`SentCopy::spawn`], and hands the message to the filer for
     /// `projects` (document `beleg` #`beleg_id`) when there are any.
     pub fn spawn_for(self, projects: Vec<i64>, beleg: &'static str, beleg_id: i64) {
-        let SentCopy { imap, bytes, message_id, subject, filer } = self;
+        let SentCopy { imap, bytes, message_id, subject, filer, bcc_fallback } = self;
         if let (Some(f), false) = (filer, projects.is_empty()) {
             f(Filing { bytes: bytes.clone(), message_id: message_id.clone(), subject, projects, beleg, beleg_id });
         }
@@ -720,7 +819,16 @@ impl SentCopy {
         tokio::spawn(async move {
             match crate::imap::append_sent(&imap, &folder, &bytes).await {
                 Ok(()) => tracing::info!("{message_id} in IMAP-Ordner „{folder}“ von {} abgelegt", imap.host),
-                Err(e) => tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e:#}"),
+                Err(e) => {
+                    tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e:#}");
+                    if let Some((cfg, env)) = bcc_fallback {
+                        let to = env.to().iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ");
+                        match cfg.send_raw(&env, &bytes).await {
+                            Ok(()) => tracing::warn!("{message_id}: statt der Kopie in „{folder}“ BCC an {to} nachgesendet"),
+                            Err(e) => tracing::warn!("{message_id}: BCC an {to} ließ sich auch nicht nachsenden: {e:#}"),
+                        }
+                    }
+                }
             }
         });
     }
@@ -739,22 +847,53 @@ pub async fn send_message(cfg: &Config, out: &Outgoing) -> Result<(String, Optio
 /// References); like [`send_message`] otherwise. `message_id` with `<>`,
 /// `subject` for the filer.
 pub async fn send_prepared(cfg: &Config, message: Message, message_id: String, subject: &str) -> Result<(String, Option<SentCopy>)> {
+    let bytes = message.formatted();
+    let (envelope, left_out) = without_own_bcc(cfg, &message);
     let copy = (cfg.sent_copy.is_some() || cfg.filer.is_some()).then(|| SentCopy {
         imap: cfg.sent_copy.clone(),
-        bytes: message.formatted(),
+        bytes: bytes.clone(),
         message_id: message_id.clone(),
         subject: subject.to_string(),
         filer: cfg.filer.clone(),
+        bcc_fallback: left_out.map(|e| (cfg.clone(), e)),
     });
-    match &cfg.via {
-        #[cfg(test)]
-        Via::Stub(t) => t.send(message).await.map_err(|e| anyhow!("Versand fehlgeschlagen: {e}"))?,
-        Via::Smtp => {
-            let t = cfg.transport()?;
-            t.send(message).await.map(|_| ()).map_err(|e| anyhow!("Versand über {}:{} fehlgeschlagen: {}", cfg.server, cfg.port, chain(&e)))?
-        }
-    };
+    cfg.send_raw(&envelope, &bytes).await?;
     Ok((message_id, copy))
+}
+
+/// The envelope without "BCC an mich" when the account files a copy into
+/// Gesendet (that copy is the copy, no second one in the inbox), and the
+/// envelope of what was left out (sent after all when the copy fails, see
+/// [`SentCopy::spawn_for`]). Only own addresses (sender, the account's BCC)
+/// that are not in To/Cc are left out; others stay.
+fn without_own_bcc(cfg: &Config, message: &Message) -> (lettre::address::Envelope, Option<lettre::address::Envelope>) {
+    use lettre::message::header::{Cc, To};
+    use lettre::message::Mailboxes;
+    let env = message.envelope().clone();
+    if cfg.sent_copy.is_none() {
+        return (env, None);
+    }
+    let low = |a: &lettre::Address| a.to_string().to_lowercase();
+    let own: Vec<String> = std::iter::once(&cfg.sender).chain(cfg.bcc.as_ref()).map(|m| low(&m.email)).collect();
+    let headers = message.headers();
+    let visible: Vec<String> = headers
+        .get::<To>()
+        .map(Mailboxes::from)
+        .into_iter()
+        .chain(headers.get::<Cc>().map(Mailboxes::from))
+        .flat_map(|m| m.into_iter().map(|b| low(&b.email)).collect::<Vec<_>>())
+        .collect();
+    let (out, keep): (Vec<lettre::Address>, Vec<lettre::Address>) = env.to().iter().cloned().partition(|a| {
+        let a = low(a);
+        own.contains(&a) && !visible.contains(&a)
+    });
+    if out.is_empty() || keep.is_empty() {
+        return (env, None);
+    }
+    match (lettre::address::Envelope::new(env.from().cloned(), keep), lettre::address::Envelope::new(env.from().cloned(), out)) {
+        (Ok(k), Ok(o)) => (k, Some(o)),
+        _ => (env, None),
+    }
 }
 
 /// Sends `out` and starts the copy into Gesendet at once; returns the Message-ID.
@@ -928,6 +1067,7 @@ mod tests {
         assert_eq!(c.password.as_deref(), Some("Konto-Geheim"));
         assert_eq!(c.konto.as_deref(), Some("blacksmith"));
         assert!(c.sent_copy.is_some(), "IMAP and folder Gesendet: copy");
+        assert_eq!(status_account(&account("blacksmith"), &i).kopie_gesendet.as_deref(), Some("Sent"), "the dialog names the copy");
         let dbg = format!("{c:?}");
         assert!(!dbg.contains("Konto-Geheim"), "{dbg}");
         // the section name is case-insensitive
@@ -1042,6 +1182,47 @@ mod tests {
         let (env, raw) = &msgs[0];
         assert!(raw.contains("From: Schmiede <blacksmith@example.org>"), "{raw}");
         assert!(env.to().iter().any(|a| a.to_string() == "blacksmith@example.org"));
+    }
+
+    /// With a copy into Gesendet "BCC an mich" is left out (no duplicate in
+    /// the inbox), other BCC stay; when the copy fails the own BCC is sent
+    /// after all.
+    #[tokio::test]
+    async fn own_bcc_replaced_by_the_sent_copy() {
+        let (mut cfg, stub) = Config::stub("Werkstatt <rechnung@example.org>", true);
+        cfg.bcc = Some(Mailbox::new(None, cfg.sender.email.clone()));
+        // an IMAP port nobody listens on: the copy fails
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        cfg.sent_copy = Some((crate::imap::Settings::new("127.0.0.1", Some(port), Security::None, "u", "pw".into()), "Sent".into()));
+        let to_of = |e: &lettre::address::Envelope| e.to().iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let out = Outgoing {
+            to: mailboxes("kunde@example.com").unwrap(),
+            bcc: mailboxes("RECHNUNG@example.org, buchhaltung@example.com").unwrap(),
+            subject: "Rechnung".into(),
+            body: "x".into(),
+            attachments: vec![],
+        };
+        let (_, copy) = send_message(&cfg, &out).await.unwrap();
+        let msgs = stub.messages().await;
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(to_of(&msgs[0].0), ["kunde@example.com", "buchhaltung@example.com"], "own BCC left out, others stay");
+        copy.unwrap().spawn();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while stub.messages().await.len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no BCC after the failed copy");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let msgs = stub.messages().await;
+        assert_eq!(to_of(&msgs[1].0), ["RECHNUNG@example.org"], "sent after all, to the own address only");
+        assert_eq!(msgs[1].1, msgs[0].1, "the same message");
+        // the own address in To stays; without a copy into Gesendet nothing is left out
+        let visible = Outgoing { to: mailboxes("rechnung@example.org").unwrap(), bcc: vec![cfg.bcc.clone().unwrap()], ..out.clone() };
+        let (_, c) = send_message(&cfg, &visible).await.unwrap();
+        drop(c);
+        assert!(to_of(&stub.messages().await[2].0).contains(&"rechnung@example.org".to_string()), "in To: never left out");
+        cfg.sent_copy = None;
+        send_message(&cfg, &out).await.unwrap();
+        assert_eq!(to_of(&stub.messages().await[3].0), ["kunde@example.com", "RECHNUNG@example.org", "buchhaltung@example.com"]);
     }
 
     #[test]

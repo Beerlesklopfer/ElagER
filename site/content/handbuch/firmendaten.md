@@ -174,7 +174,13 @@ Ab Erweiterung v33 hat jedes Projekt einen Schalter **Mail** (Reiter **Mails** i
 
 ### Verbindung testen
 
-Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren; gelesen oder geändert wird nichts. Schlägt ein Test fehl, nennt die Meldung die ganze Ursachenkette (etwa den TLS-Grund eines abgelehnten Zertifikats), nie das Passwort.
+Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren und welche Sonderordner (Entwürfe, Papierkorb, Gesendet) fehlen – die legt ElageR beim ersten Bedarf an; gelesen oder geändert wird nichts. Schlägt ein Test fehl, nennt die Meldung die ganze Ursachenkette (etwa den TLS-Grund eines abgelehnten Zertifikats), nie das Passwort.
+
+### Signatur
+
+Jedes Mailkonto kann eine **Signatur** haben (ab Erweiterung v36, sonst leer). Sie steht unter Rechnungs-, Erinnerungs-, Angebots- und Bestellmails und unter neuen Mails, Antworten und Weiterleitungen der [Mail-App]({{< relref "mail.md" >}}), getrennt durch die Zeile `-- ` (zwei Striche, ein Leerzeichen). Im Versanddialog ist sie Teil des Textes und lässt sich dort ändern.
+
+Platzhalter in doppelten geschweiften Klammern holen die Daten aus Einstellungen → Betrieb (die heute gültige Version): `{{firma}}`, `{{zusatz}}`, `{{anschrift}}` (Straße, PLZ Ort), `{{strasse}}`, `{{plz}}`, `{{ort}}`, `{{telefon}}`, `{{email}}`, `{{web}}`, `{{steuernummer}}`, `{{ust_id}}`. Eine Zeile, deren Platzhalter alle leer bleiben (etwa „Tel. {{telefon}}“ ohne Telefonnummer), fällt weg. **Signatur aus Betriebsdaten** füllt eine Vorlage mit den Zeilen ein, für die es Daten gibt.
 
 ### Rechte
 

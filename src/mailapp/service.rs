@@ -103,6 +103,20 @@ pub async fn ensure_special<S: MailStore>(s: &mut S, folders: &[FolderView], sp:
     Ok(name)
 }
 
+/// Which of several folders with the attribute of `s` keeps the role (the
+/// smallest wins): selectable, then the usual English name (`Sent`, also
+/// below `INBOX.`), then the most messages, then the name.
+fn special_preference(f: &FolderView, s: Special) -> (bool, bool, std::cmp::Reverse<u32>, String) {
+    let usual = match s {
+        Special::Junk => "junk",
+        Special::Archive => "archive",
+        _ => created_as(s).map(|(n, _, _)| n).unwrap_or(""),
+    };
+    let p = f.pfad.to_lowercase();
+    let short = p.strip_prefix("inbox.").or_else(|| p.strip_prefix("inbox/")).unwrap_or(&p);
+    (f.noselect, !short.eq_ignore_ascii_case(usual), std::cmp::Reverse(f.total.unwrap_or(0)), p.clone())
+}
+
 /// The tree from the server's list: specials marked (by attribute, else by
 /// name), INBOX first, then the special folders, then the others by name;
 /// children right after their parent.
@@ -137,6 +151,20 @@ pub fn folder_tree(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<Fo
                 }
             }
             v[i].special = Some(Special::Sent);
+        }
+    }
+    // several folders with the same attribute (Dovecot: "Sent" and "Sent
+    // Messages" both \Sent): one keeps the role, the others show their name
+    for s in [Special::Sent, Special::Drafts, Special::Trash, Special::Junk, Special::Archive] {
+        let marked: Vec<usize> = (0..v.len()).filter(|&i| v[i].special == Some(s)).collect();
+        if marked.len() < 2 {
+            continue;
+        }
+        let keep = marked.iter().copied().min_by_key(|&i| special_preference(&v[i], s)).unwrap_or(marked[0]);
+        for i in marked {
+            if i != keep {
+                v[i].special = None;
+            }
         }
     }
     for s in [Special::Sent, Special::Drafts, Special::Trash, Special::Junk, Special::Archive] {
@@ -456,6 +484,19 @@ mod tests {
         // the account's configured folder Gesendet wins over the attribute
         let t = folder_tree(&[info("Sent", Some(Special::Sent)), info("Gesendet", None)], Some("Gesendet"));
         assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Gesendet");
+        // Dovecot marks "Sent" and "Sent Messages" both \Sent: one Gesendet only
+        let both = [info("Sent Messages", Some(Special::Sent)), info("INBOX", None), info("Sent", Some(Special::Sent))];
+        let t = folder_tree(&both, None);
+        assert_eq!(t.iter().filter(|f| f.special == Some(Special::Sent)).count(), 1);
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Sent", "the usual name wins");
+        assert_eq!(t.iter().find(|f| f.name == "Sent Messages").unwrap().special, None, "shown by its own name");
+        let mut swapped = both.clone();
+        swapped.reverse();
+        assert_eq!(find_special(&folder_tree(&swapped, None), Special::Sent).unwrap().name, "Sent", "independent of the order");
+        // without the usual name the one with messages wins; the configured one always
+        let t = folder_tree(&[FolderInfo { total: Some(0), ..info("Gesendet", Some(Special::Sent)) }, FolderInfo { total: Some(5), ..info("Sent Items", Some(Special::Sent)) }], None);
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Sent Items");
+        assert_eq!(find_special(&folder_tree(&both, Some("Sent Messages")), Special::Sent).unwrap().name, "Sent Messages");
         // INBOX.Trash style
         let t = folder_tree(&[FolderInfo { delimiter: Some(".".into()), ..info("INBOX.Trash", None) }], None);
         assert_eq!(t[0].special, Some(Special::Trash));

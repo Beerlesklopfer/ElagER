@@ -530,6 +530,8 @@ pub struct Invoice {
     pub warnungen: Vec<String>,
     /// e-mail send log, newest first (`invoice_mail`, DDL v25)
     pub versand: Vec<super::invoice_mail::LogEntry>,
+    /// its mails stored as drafts (`doc_drafts`, v36)
+    pub entwuerfe: Vec<super::doc_drafts::Entry>,
     /// a payment reminder can be sent (issued, unpaid, overdue invoice)
     pub erinnerung_moeglich: bool,
     /// open balance from the journal (None: no bookings; negative: credit of the customer)
@@ -616,6 +618,7 @@ pub async fn get(db: &Db, id: i64) -> Result<Invoice> {
     inv.erinnerung_moeglich = super::invoice_mail::reminder_possible(&inv, super::today());
     if inv.status != DRAFT {
         inv.versand = super::invoice_mail::log(db, id).await?;
+        inv.entwuerfe = super::doc_drafts::list(db, "rechnung", id).await?;
         // a cancellation invoice has no bookings of its own: they are the original's
         let booked = if inv.art == "Storno" { inv.bezug_id.unwrap_or(id) } else { id };
         if let Some((saldo, bezahlt)) = super::journal::invoice_balance(db, booked).await? {
@@ -749,6 +752,7 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         pruefung,
         warnungen,
         versand: Vec::new(),
+        entwuerfe: Vec::new(),
         erinnerung_moeglich: false,
         saldo: None,
         bezahlt_summe: None,

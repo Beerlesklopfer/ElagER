@@ -12,6 +12,7 @@ pub mod crud;
 pub mod decimal;
 pub mod ddl;
 pub mod ddl_journal;
+pub mod ddl_drafts;
 pub mod ddl_incoming;
 pub mod ddl_mail;
 pub mod ddl_projectmail;

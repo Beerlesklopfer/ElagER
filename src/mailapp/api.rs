@@ -50,6 +50,7 @@ pub fn routes() -> Router<Shared> {
 async fn accounts(State(st): State<Shared>, access: Access) -> R<J> {
     allowed(&access)?;
     let list = domain::mail_accounts::list(&st.db).await?;
+    let company = domain::sales_company::valid_on(&st.db, domain::today()).await.ok().flatten();
     let konten: Vec<J> = list
         .iter()
         .filter(|a| a.aktiv)
@@ -58,6 +59,8 @@ async fn accounts(State(st): State<Shared>, access: Access) -> R<J> {
                 "id": a.id, "kurzname": a.kurzname, "bezeichnung": a.bezeichnung,
                 "absender": crate::mail::account_sender(a).map(|m| m.to_string()).unwrap_or_else(|_| a.absender_email.clone()),
                 "absender_email": a.absender_email, "imap": a.imap_server.is_some(), "standard": a.standard,
+                // filled in when a new mail, reply or forward is written
+                "signatur": domain::signature::render(a.signatur.as_deref(), company.as_ref()),
             })
         })
         .collect();
@@ -432,11 +435,19 @@ async fn referred(st: &Shared, r: Option<&MsgRef>) -> anyhow::Result<Option<Vec<
 pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Result<J> {
     let a = account(st, b.konto_id).await?;
     let ini = load_ini(st).await?;
-    let cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
+    let mut cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
     let draft = match &b.entwurf {
         Some(_) => draft_ref(b.entwurf.as_ref(), b.konto_id, &super::tree(st, &a).await?)?,
         None => None,
     };
+    // a document mail ElageR stored as draft: its send is entered at the document
+    let doc = match &draft {
+        Some(d) => doc_draft(st, &a, d).await,
+        None => None,
+    };
+    if doc.is_some() && domain::projectmail::available(&*st.db.schema().await) {
+        cfg.filer = Some(crate::projectmail::filer(crate::api::mail_ctx(st)));
+    }
     let original = referred(st, b.bezug.as_ref()).await?;
     let out = outgoing(b, original.as_deref())?;
     let (msg, id) = compose::build(&cfg.sender, &out, false).map_err(|e| invalid(e.to_string()))?;
@@ -444,12 +455,43 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
     let n = out.to.len() + out.cc.len() + out.bcc.len();
     let (id, copy) = crate::mail::send_prepared(&cfg, msg, id, &out.subject).await?;
     tracing::info!("Mail-App: {id} über Konto „{}“ an {n} Empfänger versendet von {}", a.kurzname, actor.user);
-    let mut kopie = None;
-    match copy {
-        Some(c) => {
-            kopie = a.ordner_gesendet.clone();
-            c.spawn();
+    let mut warnungen = Vec::new();
+    let mut filing = None;
+    if let Some(r) = &doc {
+        let names = |v: &[lettre::message::Mailbox]| v.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
+        let an = [names(&out.to), names(&out.cc)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        let info = domain::doc_drafts::SentInfo { message_id: id.clone(), an, bcc: (!out.bcc.is_empty()).then(|| names(&out.bcc)), absender: cfg.sender.to_string(), betreff: out.subject.clone() };
+        let recorded = match crate::api::invoice_store(st) {
+            Ok(store) => domain::doc_drafts::record_send(&st.db, &store, actor, r, &info).await,
+            Err(e) => Err(e.into_inner()),
+        };
+        match recorded {
+            Ok((projects, w)) => {
+                warnungen.extend(w);
+                let beleg: &'static str = match r.beleg.as_str() {
+                    "rechnung" => "rechnung",
+                    "angebot" => "angebot",
+                    _ => "bestellung",
+                };
+                filing = Some((projects, beleg, r.beleg_id));
+            }
+            Err(e) => {
+                tracing::error!("{id} versendet, aber nicht am Beleg ({} #{}) eingetragen: {e:#}", r.beleg, r.beleg_id);
+                warnungen.push(format!("Versendet, aber nicht am Beleg eingetragen: {e:#}"));
+            }
         }
+    }
+    let mut kopie = None;
+    // the account's folder Gesendet (and the project folders of a document mail)
+    if let Some(c) = copy {
+        kopie = a.ordner_gesendet.clone();
+        match filing {
+            Some((projects, beleg, beleg_id)) => c.spawn_for(projects, beleg, beleg_id),
+            None => c.spawn(),
+        }
+    }
+    match a.ordner_gesendet {
+        Some(_) => {}
         None if a.imap_server.is_some() => {
             let (st2, a2) = (st.clone(), a.clone());
             let id2 = id.clone();
@@ -513,7 +555,27 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
             }
         });
     }
-    Ok(json!({"ok": true, "message_id": id, "kopie": kopie}))
+    Ok(json!({"ok": true, "message_id": id, "kopie": kopie, "warnung": (!warnungen.is_empty()).then(|| warnungen.join(" "))}))
+}
+
+/// The document draft row behind the draft `d` (header `X-ElageR-Beleg`
+/// with a token ElageR stored), if any; problems are only logged.
+async fn doc_draft(st: &Shared, a: &crate::domain::mail_accounts::MailAccount, d: &MsgRef) -> Option<domain::doc_drafts::Row> {
+    let raw = match raw(st, a, &d.ordner, d.uid, false).await {
+        Ok((_, r)) => r,
+        Err(e) => {
+            tracing::warn!("Entwurf {} nicht lesbar: {e:#}", d.uid);
+            return None;
+        }
+    };
+    let (beleg, id, token) = domain::doc_drafts::header_of(&raw)?;
+    match domain::doc_drafts::find(&st.db, &beleg, id, &token).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("Belegentwurf {beleg} #{id} nicht lesbar: {e:#}");
+            None
+        }
+    }
 }
 
 async fn send(State(st): State<Shared>, access: Access, User(actor): User, Json(b): Json<ComposeReq>) -> R<J> {
@@ -527,11 +589,20 @@ async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<Comp
     let sender = crate::mail::account_sender(&a).map_err(|e| invalid(format!("{e:#}")))?;
     let original = referred(&st, b.bezug.as_ref()).await?;
     let out = outgoing(&b, original.as_deref())?;
-    let (msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
-    let bytes = msg.formatted();
+    let (mut msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
     let tree = super::tree(&st, &a).await?;
     // the older version is replaced only when it lies in this account's Drafts folder
-    let replace = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?.map(|e| (e.uid, e.uidvalidity));
+    let older = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?;
+    // a document draft keeps its link to the document when edited
+    if let Some(e) = &older {
+        if let Ok((_, old)) = raw(&st, &a, &e.ordner, e.uid, false).await {
+            if let Some(h) = domain::doc_drafts::header_line(&old) {
+                msg.headers_mut().set(crate::mail::DocHeader(h));
+            }
+        }
+    }
+    let bytes = msg.formatted();
+    let replace = older.map(|e| (e.uid, e.uidvalidity));
     let t2 = tree.clone();
     let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &t2, &bytes, replace).await })).await;
     super::forget_tree_without(&a, &tree, Special::Drafts);

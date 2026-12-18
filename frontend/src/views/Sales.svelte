@@ -268,6 +268,18 @@
       open(inv.id);
     } finally { sending = false; }
   }
+  // „Als Entwurf speichern“: the same mail into the account's Drafts folder (no tick needed)
+  const draftReady = $derived(!!mail && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim());
+  async function saveDraft() {
+    if (!draftReady) return;
+    sending = true;
+    try {
+      const r = await api.post(`/sales/invoices/${inv.id}/send`, { art: mail.art, an: mail.an, bcc: mailBcc, betreff: mail.betreff, text: mail.text, entwurf: true });
+      mailOpen = false;
+      toast(t('sales.mail_draft_saved', { ordner: r.entwurf_ordner ?? '' }));
+      await open(inv.id);
+    } catch (err) { fail(err); } finally { sending = false; }
+  }
   // the last successful send of the kind in the dialog (sending again asks first)
   const mailReadyToSend = $derived(!!mail && mailChecked && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim() && (!mail.schon_versendet || mailAgain));
   const prevSent = $derived(mail?.versand?.find((v) => v.ok && v.art === mail.art) ?? null);
@@ -550,6 +562,7 @@
             {/if}
           </div>
           {#if !mailReady && inv.status !== 'storniert'}<p class="small muted">{t('sales.mail_not_set')}</p>{/if}
+          {#each inv.entwuerfe ?? [] as d (d.id)}<p class="small muted">✎ {d.versendet ? t('sales.mail_draft_sent', { date: dateTime(d.zeit), ordner: d.ordner ?? '', sent: dateTime(d.versendet) }) : t('sales.mail_draft_stored', { date: dateTime(d.zeit), ordner: d.ordner ?? '' })}</p>{/each}
           {#if inv.versand?.length}
             <details class="sendlog" open={inv.versand.length <= 3}>
               <summary>{t('sales.mail_log')} ({inv.versand.length})</summary>
@@ -649,11 +662,12 @@
         <input type="text" bind:value={mail.an} required maxlength="500" class:bad={!recipientsOk(mail.an)} />
         <span class="small muted">{mail.an_quelle ? t(`sales.mail_src.${mail.an_quelle}`) : t('sales.mail_no_address')}</span>
       </label>
-      <label class="check"><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t('sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
+      <label class="check" title={mail.bcc && mail.mail?.kopie_gesendet ? t('sales.mail_bcc_copy_hint', { ordner: mail.mail.kopie_gesendet }) : undefined}><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t(mail.mail?.kopie_gesendet ? 'sales.mail_bcc_copy' : 'sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
       <label class="field">{t('sales.mail_subject')}<input type="text" bind:value={mail.betreff} required maxlength="255" /></label>
       <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000" required></textarea></label>
       <p class="small">📎 <span class="mono">{mail.anhang}</span> <button class="btn quiet small" type="button" onclick={() => showPdf('pdf')}>{t('pdf.show')}</button> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>
       <p class="small muted">{t('sales.mail_from', { sender: mail.mail?.absender ?? '' })}</p>
+      {#each mail.entwuerfe ?? [] as d (d.id)}<p class="small muted">✎ {d.versendet ? t('sales.mail_draft_sent', { date: dateTime(d.zeit), ordner: d.ordner ?? '', sent: dateTime(d.versendet) }) : t('sales.mail_draft_stored', { date: dateTime(d.zeit), ordner: d.ordner ?? '' })}</p>{/each}
       <label class="check"><input type="checkbox" bind:checked={mailChecked} /> {t('sales.mail_checked')}</label>
       {#if mail.schon_versendet}
         <label class="check"><input type="checkbox" bind:checked={mailAgain} /> {t('sales.mail_again_confirm')}</label>
@@ -662,6 +676,7 @@
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (mailOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn" type="button" disabled={!draftReady} onclick={saveDraft} title={t('sales.mail_save_draft_hint')}>{t('sales.mail_save_draft')}</button>
     <button class="btn primary" type="submit" form={`mail-${uid}`} disabled={!mailReadyToSend}>{sending ? t('sales.mail_sending') : mail?.schon_versendet ? t('sales.mail_send_again') : t('sales.mail_send')}</button>
   {/snippet}
 </Modal>

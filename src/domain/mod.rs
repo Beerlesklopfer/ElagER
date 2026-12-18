@@ -30,6 +30,8 @@ pub mod render;
 pub mod reserve;
 pub mod sales;
 pub mod sales_company;
+pub mod signature;
+pub mod doc_drafts;
 pub mod einvoice;
 pub mod einvoice_read;
 pub mod incoming;

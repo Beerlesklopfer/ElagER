@@ -1890,6 +1890,7 @@ pub(crate) async fn mail_accounts_overview(st: &AppState) -> anyhow::Result<J> {
     let list = ma::list(&st.db).await?;
     let ini = load_elager_ini(st).await?;
     let fallback = ini_mail_status(st).await;
+    let company = domain::sales_company::valid_on(&st.db, domain::today()).await.ok().flatten();
     Ok(json!({
         "verfuegbar": ma::available(&*st.db.schema().await),
         "schreibgeschuetzt": st.db.readonly,
@@ -1909,6 +1910,12 @@ pub(crate) async fn mail_accounts_overview(st: &AppState) -> anyhow::Result<J> {
             .collect::<Vec<_>>(),
         "fallback": fallback,
         "ini_datei": st.elager_ini.display().to_string(),
+        // signature per account (v36): the suggestion from the company data and the placeholders
+        "signatur": {
+            "verfuegbar": st.db.schema().await.has_col(ma::TABLE, ma::SIGNATUR_COL),
+            "vorschlag": domain::signature::suggestion(company.as_ref()),
+            "platzhalter": domain::signature::PLACEHOLDERS.iter().map(|(k, v)| json!({"name": format!("{{{{{k}}}}}"), "bedeutung": v})).collect::<Vec<_>>(),
+        },
     }))
 }
 

@@ -73,6 +73,11 @@ impl ImapStore {
         anyhow!("{what}: {}", clean(e, &self.secret))
     }
 
+    /// Logs out (errors ignored: the connection closes anyway).
+    pub async fn logout(mut self) {
+        let _ = self.session.logout().await;
+    }
+
     async fn noop(&mut self) -> Result<()> {
         self.session.noop().await.map_err(|e| self.err("NOOP", e))
     }

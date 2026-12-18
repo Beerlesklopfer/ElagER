@@ -152,6 +152,7 @@ fn texts_and_units() {
         hinweise: vec![],
         abschluss_offen: false,
         versand: vec![],
+        entwuerfe: vec![],
     };
     let vals = values(&po, NaiveDate::from_ymd_opt(2026, 12, 15).unwrap(), Some("K-4711"), "Musterwerkstatt", "Sehr geehrte Frau Muster,");
     let text = render(DEFAULT_TEXT, &vals);
@@ -675,4 +676,63 @@ async fn seed_lines(db: &Db) {
     ] {
         db.execute_raw(s).await.unwrap_or_else(|e| panic!("{s}: {e}"));
     }
+}
+
+/// A first mail stored as draft: the order stays a draft (lines untouched),
+/// its final PDF is stored with the draft; sent from the mail app, the order
+/// is marked sent with that PDF and the send is logged. The signature is in
+/// the dialog's text.
+#[tokio::test]
+async fn draft_of_a_first_mail_then_sent_from_the_mail_app() {
+    use crate::domain::doc_drafts;
+    let (_d, db, store) = setup().await;
+    let a = create(&db, &actor(), &new(&[1, 5])).await.unwrap();
+    let st = mail::Status { signatur: Some("{{firma}}\n{{email}}".into()), ..Default::default() };
+    let p = prepare(&db, st, a.id).await.unwrap();
+    assert!(p.text.ends_with("\n\n-- \nMusterwerkstatt Elektronik\nbuero@example.org"), "{}", p.text);
+    let (mut cfg, stub) = mail::Config::stub("einkauf@example.org", true);
+    let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None), ("Entw&APw-rfe", None)])));
+    cfg.drafts_stub = Some(fake.clone());
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), a.id, &SendRequest { entwurf: true, text: Some(p.text.clone()), ..Default::default() }).await.unwrap();
+    assert_eq!(r.entwurf_ordner.as_deref(), Some("Entwürfe"), "the existing folder without attribute");
+    assert!(stub.messages().await.is_empty());
+    let po = get(&db, a.id).await.unwrap();
+    assert_eq!(po.status, DRAFT);
+    assert!(po.versand.is_empty());
+    assert_eq!(line_state(&db, 1).await.0, 0, "lines not ordered yet");
+    let raw = fake.lock().await.folders["Entw&APw-rfe"].messages.values().next().unwrap().1.clone();
+    assert!(String::from_utf8_lossy(&raw).contains(&format!("filename=\"{}.pdf\"", nr(1))));
+    let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    assert!(row.datei.is_some() && row.sha256.is_some() && row.stand.is_some());
+    let info = doc_drafts::SentInfo { message_id: "<b@example.org>".into(), an: "shop@example.com".into(), bcc: None, absender: "einkauf@example.org".into(), betreff: format!("Bestellung {}", nr(1)) };
+    let (_, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
+    assert!(warn.is_empty(), "{warn:?}");
+    let po = get(&db, a.id).await.unwrap();
+    assert_eq!(po.status, SENT);
+    assert_eq!(po.datei, row.datei);
+    assert!(po.versand.len() == 1 && po.versand[0].ok);
+    assert_eq!(line_state(&db, 1).await.0, crate::domain::codes::BEST_BESTELLT);
+}
+
+/// Changed lines after the draft: sent, but not marked sent (warning).
+#[tokio::test]
+async fn draft_with_changed_lines_is_not_completed() {
+    use crate::domain::doc_drafts;
+    let (_d, db, store) = setup().await;
+    let a = create(&db, &actor(), &new(&[1, 5])).await.unwrap();
+    let (mut cfg, _stub) = mail::Config::stub("einkauf@example.org", true);
+    let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])));
+    cfg.drafts_stub = Some(fake.clone());
+    send(&db, &store, Ok(cfg.clone()), &actor(), a.id, &SendRequest { entwurf: true, ..Default::default() }).await.unwrap();
+    db.execute_raw("UPDATE bestellen SET Menge = 7 WHERE ID = 1").await.unwrap();
+    let raw = fake.lock().await.folders["Drafts"].messages.values().next().unwrap().1.clone();
+    let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    let info = doc_drafts::SentInfo { message_id: "<c@example.org>".into(), an: "shop@example.com".into(), ..Default::default() };
+    let (_, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
+    assert!(warn.iter().any(|w| w.contains("nicht als versendet abgeschlossen")), "{warn:?}");
+    let po = get(&db, a.id).await.unwrap();
+    assert_eq!(po.status, DRAFT);
+    assert!(po.abschluss_offen, "the send is logged: „Versand abschließen“ follows");
 }
