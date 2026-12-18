@@ -61,6 +61,13 @@ pub const CANCELLED: &str = "storniert";
 pub const SOURCE_MANUAL: &str = "manuell";
 pub const SOURCE_IMAP: &str = "imap";
 
+/// `Belegtyp` (UNTDID 1001) of a credit note: not booked yet (open point 11).
+pub const CREDIT_NOTE: &str = "381";
+
+/// `Zuordnung` of the supplier: found by VAT id, IBAN or name (prefill), or chosen.
+pub const MATCH_NAME: &str = "name";
+pub const MATCH_MANUAL: &str = "manuell";
+
 /// Booking case of the payables (Verbindlichkeiten aus Lieferungen und Leistungen).
 pub const PAYABLES: &str = "verbindlichkeiten";
 
@@ -155,6 +162,10 @@ pub struct IncomingDoc {
     pub mailkonto_id: Option<i64>,
     pub postfach: Option<String>,
     pub bemerkung: Option<String>,
+    /// type code of the e-invoice (380 invoice, 381 credit note, …)
+    pub belegtyp: Option<String>,
+    /// how the supplier was found: ustidnr | iban | name | manuell
+    pub zuordnung: Option<String>,
     pub erfasst_von: Option<String>,
     pub freigegeben_am: Option<String>,
     pub freigegeben_von: Option<String>,
@@ -164,6 +175,9 @@ pub struct IncomingDoc {
     pub bezahlt: Option<Decimal>,
     /// the bookings of the document (detail only)
     pub buchungen: Vec<Booking>,
+    /// what to check before the release (detail only): supplier found by
+    /// name only, IBAN of the invoice unknown at the supplier, credit note
+    pub warnungen: Vec<String>,
 }
 
 fn length_of(b: Backend, col: &str) -> String {
@@ -179,8 +193,8 @@ fn select_sql(b: Backend) -> String {
         "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
          e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, \
          e.Bezahlt_Am, e.Zahlungskonto_ID, e.Bestellung_ID, b.Nummer AS bestellung_nr, e.Projekt_ID, e.Datei_Name, e.Datei_Typ, e.Datei_SHA256, \
-         {} AS datei_groesse, e.Format, e.Quelle, e.Message_ID, e.Anhang_Nr, e.Mailkonto_ID, e.Postfach, e.Bemerkung, e.Erfasst_Von, \
-         e.Freigegeben_Am, e.Freigegeben_Von FROM {TABLE} e LEFT JOIN {CREDITORS} k ON k.Adr_ID = e.Adr_ID \
+         {} AS datei_groesse, e.Format, e.Quelle, e.Message_ID, e.Anhang_Nr, e.Mailkonto_ID, e.Postfach, e.Bemerkung, e.Belegtyp, e.Zuordnung, \
+         e.Erfasst_Von, e.Freigegeben_Am, e.Freigegeben_Von FROM {TABLE} e LEFT JOIN {CREDITORS} k ON k.Adr_ID = e.Adr_ID \
          LEFT JOIN elager_bestellung b ON b.ID = e.Bestellung_ID",
         m("Brutto"),
         m("Netto_19"),
@@ -241,6 +255,8 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
         mailkonto_id: r.int("mailkonto_id"),
         postfach: opt(r, "postfach"),
         bemerkung: opt(r, "bemerkung"),
+        belegtyp: opt(r, "belegtyp"),
+        zuordnung: opt(r, "zuordnung"),
         erfasst_von: opt(r, "erfasst_von"),
         freigegeben_am: opt(r, "freigegeben_am"),
         freigegeben_von: opt(r, "freigegeben_von"),
@@ -313,7 +329,48 @@ pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     let rows = rows_of(&mut tx, id).await?;
     (d.saldo, d.bezahlt) = amounts(&d, &rows);
     d.buchungen = rows;
+    d.warnungen = warnings_tx(&mut tx, &d).await?;
     Ok(d)
+}
+
+/// Normalised IBAN (no blanks, upper case).
+fn iban_key(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_uppercase()
+}
+
+/// What the user should check before releasing `d` (only while it is neu):
+/// the supplier was found by name only; the IBAN of the invoice is not one
+/// stored for the supplier (address or bank accounts); a credit note.
+async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
+    let mut w = Vec::new();
+    if d.status != NEW {
+        return Ok(w);
+    }
+    if d.belegtyp.as_deref() == Some(CREDIT_NOTE) {
+        w.push("Gutschrift (Belegart 381): ElageR bucht Gutschriften noch nicht – Steuerberater fragen".to_string());
+    }
+    let Some(adr) = d.adr_id else { return Ok(w) };
+    if d.zuordnung.as_deref() == Some(MATCH_NAME) {
+        w.push("Lieferant nur über den Namen zugeordnet (keine USt-IdNr. oder IBAN passte) – Lieferant prüfen".to_string());
+    }
+    if let Some(iban) = d.lieferant_iban.as_deref().map(iban_key).filter(|i| !i.is_empty()) {
+        let mut known: Vec<String> = Vec::new();
+        if let Some(r) = tx.query_one("SELECT IBAN FROM adr WHERE ID = ?", &[Value::Int(adr)]).await? {
+            known.extend(r.text("iban").map(|s| iban_key(&s)));
+        }
+        if tx.schema.has_table(sales_company::BANK) {
+            for r in tx.query(&format!("SELECT IBAN FROM {} WHERE Adr_ID = ?", sales_company::BANK), &[Value::Int(adr)]).await? {
+                known.extend(r.text("iban").map(|s| iban_key(&s)));
+            }
+        }
+        known.retain(|k| !k.is_empty());
+        if known.is_empty() {
+            w.push(format!("Zum Lieferanten ist keine IBAN hinterlegt; die Rechnung nennt {iban} – vor der Zahlung prüfen"));
+        } else if !known.contains(&iban) {
+            w.push(format!("IBAN der Rechnung ({iban}) weicht von der hinterlegten Bankverbindung des Lieferanten ab – vor der Zahlung prüfen (Betrugsmasche?)"));
+        }
+    }
+    Ok(w)
 }
 
 /// Filter of [`list`].
@@ -328,8 +385,14 @@ pub struct ListFilter {
     pub limit: Option<i64>,
 }
 
-/// Documents, newest first (without bookings; with the balance).
+/// Documents, newest first (without bookings; with the balance). `limit`
+/// (default 500, at most 5000) counts after the filter, also for `offen`.
 pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<IncomingDoc>> {
+    list_upto(db, f, Some(f.limit.unwrap_or(500).clamp(1, 5000))).await
+}
+
+/// [`list`] with `limit` (None: all).
+async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<IncomingDoc>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
@@ -359,7 +422,11 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<IncomingDoc>> {
         sql.push_str(" AND e.Adr_ID = ?");
         p.push(Value::Int(a));
     }
-    sql.push_str(&format!(" ORDER BY e.ID DESC LIMIT {}", f.limit.unwrap_or(500).clamp(1, 5000)));
+    sql.push_str(" ORDER BY e.ID DESC");
+    if let (Some(n), false) = (limit, open_only) {
+        // `offen` is filtered by the balance below: cut after that
+        sql.push_str(&format!(" LIMIT {n}"));
+    }
     let mut docs: Vec<IncomingDoc> = db.query(&sql, &p).await?.iter().map(doc_of).collect::<Result<_>>()?;
     let by = bookings_by_doc(db, docs.iter().filter(|d| d.status != NEW && d.status != DISCARDED).map(|d| d.id).collect()).await?;
     for d in &mut docs {
@@ -369,6 +436,9 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<IncomingDoc>> {
     }
     if open_only {
         docs.retain(|d| d.saldo.is_some_and(|s| !s.is_zero()));
+        if let Some(n) = limit {
+            docs.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+        }
     }
     Ok(docs)
 }
@@ -412,7 +482,8 @@ pub struct OpenPayable {
 
 /// Open payables (balance ≠ 0), oldest first; optionally of one supplier.
 pub async fn open_payables(db: &Db, adr_id: Option<i64>) -> Result<Vec<OpenPayable>> {
-    let docs = list(db, &ListFilter { status: Some("offen".into()), adr_id, limit: Some(5000), ..Default::default() }).await?;
+    // all of them: a cut list would hide debts
+    let docs = list_upto(db, &ListFilter { status: Some("offen".into()), adr_id, ..Default::default() }, None).await?;
     let today = super::today();
     let mut out: Vec<OpenPayable> = docs
         .into_iter()
@@ -573,7 +644,7 @@ pub async fn prefill(db: &Db, name: &str, bytes: &[u8]) -> Result<Prefill> {
     if bytes.len() > MAX_FILE {
         return Err(invalid(format!("Datei ist zu groß (höchstens {} MB)", MAX_FILE >> 20)));
     }
-    let read = einvoice_read::read(name, bytes);
+    let read = read_file(name, bytes).await?;
     let mut hints = read.hints_clone();
     let found = match_supplier(db, &read, &mut hints).await?;
     let mut p = Prefill { read, datei_sha256: Some(sha256(bytes)), ..Default::default() };
@@ -600,6 +671,13 @@ pub async fn prefill(db: &Db, name: &str, bytes: &[u8]) -> Result<Prefill> {
     }
     p.read.hinweise = hints;
     Ok(p)
+}
+
+/// Reads a file off the async workers (parsing a large PDF or XML is CPU
+/// work; the reader itself caps what it inflates and parses).
+pub async fn read_file(name: &str, bytes: &[u8]) -> Result<Read> {
+    let (name, bytes) = (name.to_string(), bytes.to_vec());
+    tokio::task::spawn_blocking(move || einvoice_read::read(&name, &bytes)).await.map_err(|e| anyhow!("Datei nicht lesbar: {e}"))
 }
 
 impl Read {
@@ -737,6 +815,10 @@ pub struct Form {
     pub bestellung_id: Option<i64>,
     pub projekt_id: Option<i64>,
     pub bemerkung: Option<String>,
+    /// not sent by a client: type code from the e-invoice
+    pub belegtyp: Option<String>,
+    /// not sent by a client: how the supplier was found (see [`MATCH_NAME`])
+    pub zuordnung: Option<String>,
 }
 
 /// The fields a client may send ([`apply`]).
@@ -792,6 +874,8 @@ impl Form {
             bestellung_id: d.bestellung_id,
             projekt_id: d.projekt_id,
             bemerkung: d.bemerkung.clone(),
+            belegtyp: d.belegtyp.clone(),
+            zuordnung: d.zuordnung.clone(),
         }
     }
 
@@ -817,6 +901,8 @@ impl Form {
             netto_0: r.netto_0,
             bestellung_id: p.bestellung_id,
             projekt_id: p.projekt_id,
+            belegtyp: r.typ.as_deref().map(|t| t.trim().chars().take(3).collect()).filter(|t: &String| !t.is_empty()),
+            zuordnung: p.adr_id.and(p.treffer.clone()),
             ..Default::default()
         }
     }
@@ -955,6 +1041,8 @@ pub struct NewFile {
 #[derive(Debug, Clone, Default)]
 pub struct MailSource {
     pub message_id: String,
+    /// SHA-256 of the Message-ID (the duplicate key with attachment and file hash)
+    pub mail_key: String,
     pub anhang_nr: i64,
     pub mailkonto_id: Option<i64>,
     pub postfach: Option<String>,
@@ -986,9 +1074,16 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
         ),
         None => (Value::NullOf(ColKind::Blob), Value::Null, Value::Null, Value::Null, Value::Null),
     };
-    let (quelle, mid, anhang, konto, postfach) = match source {
-        Some(s) => (SOURCE_IMAP, Value::Text(s.message_id.chars().take(255).collect()), Value::Int(s.anhang_nr), opt_int(s.mailkonto_id), s.postfach.as_deref().map(opt_text).unwrap_or(Value::Null)),
-        None => (SOURCE_MANUAL, Value::Null, Value::NullOf(ColKind::Int), Value::NullOf(ColKind::Int), Value::Null),
+    let (quelle, mid, key, anhang, konto, postfach) = match source {
+        Some(s) => (
+            SOURCE_IMAP,
+            Value::Text(s.message_id.chars().take(255).collect()),
+            Value::Text(s.mail_key.clone()),
+            Value::Int(s.anhang_nr),
+            opt_int(s.mailkonto_id),
+            s.postfach.as_deref().map(opt_text).unwrap_or(Value::Null),
+        ),
+        None => (SOURCE_MANUAL, Value::Null, Value::Null, Value::NullOf(ColKind::Int), Value::NullOf(ColKind::Int), Value::Null),
     };
     let t = |s: &Option<String>| s.as_deref().map(opt_text).unwrap_or(Value::Null);
     let id = insert(
@@ -996,9 +1091,9 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
         &format!(
             "INSERT INTO {TABLE} (Belegnr, Status, Adr_ID, Lieferant_Name, Lieferant_Anschrift, Lieferant_UStIdNr, Lieferant_IBAN, Fremd_Belegnr, \
              Belegdatum, Eingang_Am, Faellig, Waehrung, Brutto, Netto_19, USt_19, Netto_7, USt_7, Netto_0, Buchungsfall, Text, Zahlungsart, Bezahlt_Am, \
-             Zahlungskonto_ID, Bestellung_ID, Projekt_ID, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Format, Quelle, Message_ID, Anhang_Nr, \
-             Mailkonto_ID, Postfach, Bemerkung, Erfasst_Von) \
-             VALUES (?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', {m}, {m}, {m}, {m}, {m}, {m}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             Zahlungskonto_ID, Bestellung_ID, Projekt_ID, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Format, Quelle, Message_ID, Mail_Key, Anhang_Nr, \
+             Mailkonto_ID, Postfach, Bemerkung, Belegtyp, Zuordnung, Erfasst_Von) \
+             VALUES (?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', {m}, {m}, {m}, {m}, {m}, {m}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ),
         vec![
             Value::Text(nr.clone()),
@@ -1031,10 +1126,13 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
             format,
             Value::Text(quelle.into()),
             mid,
+            key,
             anhang,
             konto,
             postfach,
             t(&f.bemerkung),
+            t(&f.belegtyp),
+            t(&f.zuordnung),
             opt_text(&actor.user),
         ],
     )
@@ -1055,15 +1153,25 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
             return Err(invalid("Datei ist leer"));
         }
     }
-    let (mut form, format) = match &file {
-        Some(nf) => {
-            let p = prefill(db, &nf.name, &nf.bytes).await?;
-            let fmt = p.read.format.clone();
-            (if prefill_fields { Form::from_prefill(&p) } else { Form::default() }, Some(fmt))
-        }
-        None => (Form::default(), None),
+    let pre = match &file {
+        Some(nf) => Some(prefill(db, &nf.name, &nf.bytes).await?),
+        None => None,
+    };
+    let format = pre.as_ref().map(|p| p.read.format.clone());
+    let mut form = match (&pre, prefill_fields) {
+        (Some(p), true) => Form::from_prefill(p),
+        _ => Form::default(),
     };
     apply(&mut form, input)?;
+    // type code and how the supplier was found come from the file, also
+    // when the client sent the (prefilled, reviewed) fields itself
+    let from_file = pre.as_ref().map(Form::from_prefill).unwrap_or_default();
+    form.belegtyp = from_file.belegtyp;
+    form.zuordnung = match form.adr_id {
+        None => None,
+        Some(a) if from_file.adr_id == Some(a) => from_file.zuordnung,
+        Some(_) => Some(MATCH_MANUAL.to_string()),
+    };
     // the snapshot from the address unless the caller sent its own name
     let refresh = !input.contains_key("lieferant_name");
     check_form(db, &mut form, refresh).await?;
@@ -1086,6 +1194,18 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     }
     let mut f = Form::of(&d);
     apply(&mut f, input)?;
+    if f.adr_id != d.adr_id {
+        f.zuordnung = f.adr_id.map(|_| MATCH_MANUAL.to_string());
+    }
+    if let (Some(neu), Some(alt)) = (f.eingang_am, d.eingang_am) {
+        if neu.year() != alt.year() {
+            return Err(invalid(format!(
+                "Eingangsdatum {} liegt nicht im Jahr der Belegnummer {} – den Beleg verwerfen und im richtigen Jahr neu erfassen",
+                super::einvoice::de_date(neu),
+                d.belegnr
+            )));
+        }
+    }
     let refresh = input.contains_key("adr_id") && f.adr_id != d.adr_id && !input.contains_key("lieferant_name");
     check_form(db, &mut f, refresh).await?;
     if let Some(a) = f.adr_id {
@@ -1104,7 +1224,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
         &format!(
             "UPDATE {TABLE} SET Adr_ID = ?, Lieferant_Name = ?, Lieferant_Anschrift = ?, Lieferant_UStIdNr = ?, Lieferant_IBAN = ?, Fremd_Belegnr = ?, \
              Belegdatum = ?, Eingang_Am = ?, Faellig = ?, Brutto = {m}, Netto_19 = {m}, USt_19 = {m}, Netto_7 = {m}, USt_7 = {m}, Netto_0 = {m}, \
-             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ? WHERE ID = ?"
+             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ?, Zuordnung = ? WHERE ID = ?"
         ),
         vec![
             opt_int(f.adr_id),
@@ -1130,6 +1250,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
             opt_int(f.bestellung_id),
             opt_int(f.projekt_id),
             t(&f.bemerkung),
+            t(&f.zuordnung),
             Value::Int(id),
         ],
     )
@@ -1174,6 +1295,8 @@ pub struct ReleasePlan {
     pub betrag: Decimal,
     pub kreditor_nr: Option<i64>,
     pub text: String,
+    /// what to check before releasing (see [`IncomingDoc::warnungen`])
+    pub warnungen: Vec<String>,
 }
 
 fn booking_text_of(d: &IncomingDoc) -> String {
@@ -1205,6 +1328,11 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
     }
     if d.waehrung != "EUR" {
         return Err(invalid(format!("Eingangsbeleg {nr}: nur Euro wird gebucht")));
+    }
+    if d.belegtyp.as_deref() == Some(CREDIT_NOTE) {
+        return Err(invalid(format!(
+            "Eingangsbeleg {nr} ist eine Gutschrift (Belegart 381): Gutschriften bucht ElageR noch nicht (offener Punkt, Steuerberater prüft) – der Beleg bleibt neu"
+        )));
     }
     let parts = [d.netto_19, d.ust_19, d.netto_7, d.ust_7, d.netto_0];
     if parts.iter().any(Option::is_some) {
@@ -1267,6 +1395,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
         betrag: brutto,
         kreditor_nr: kreditor,
         text: booking_text_of(d),
+        warnungen: warnings_tx(tx, d).await?,
     })
 }
 
@@ -1290,13 +1419,17 @@ pub struct Booked {
 /// Releases document `id`: books it (expense to payables, or to bank, cash
 /// or PayPal when already paid) and locks it. Explicit only.
 pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
-    let d = get(db, id).await?;
-    if let Some(a) = d.adr_id.filter(|_| d.status == NEW) {
+    // the creditor number in its own transaction (retried on a clash); the
+    // document itself is read again below under the row lock
+    let first = get(db, id).await?;
+    if let Some(a) = first.adr_id.filter(|_| first.status == NEW) {
         ensure_creditor(db, actor, a).await?;
     }
     let mut tx = db.begin(&actor.user).await?;
-    let st = tx.scalar(&format!("SELECT Status FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)]).await?.to_text().unwrap_or_default();
-    let d = IncomingDoc { status: st, ..d };
+    let (d, _) = locked(&mut tx, id).await?;
+    if let Some(a) = d.adr_id.filter(|a| Some(*a) != first.adr_id) {
+        return Err(conflict(format!("Eingangsbeleg {}: Lieferant wurde inzwischen geändert (Adresse {a}) – bitte erneut freigeben", d.belegnr)));
+    }
     let plan = plan_tx(&mut tx, &d).await?;
     let bank = match d.zahlungsart.as_deref() {
         Some(BANK) => journal::own_bank_account(&mut tx, d.zahlungskonto_id).await?,
@@ -1516,7 +1649,7 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
         };
         done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
     }
-    tx.execute(&format!("UPDATE {TABLE} SET Status = 'storniert' WHERE ID = ?"), &[Value::Int(id)]).await?;
+    tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
     let after = get(db, id).await?;

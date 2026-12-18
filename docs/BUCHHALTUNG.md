@@ -222,7 +222,9 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   und `UPDATE OR REPLACE`): ein neuer Beleg beginnt mit `neu`; Datei und
   Herkunft (Quelle, Message-ID, Anhang, Konto, Postfach) sind ab der
   Erfassung fest; ab `freigegeben` ist jede Spalte gesperrt, erlaubt ist nur
-  noch `freigegeben` → `storniert`. Belege werden nie gelöscht (`verworfen`
+  noch `freigegeben` → `storniert`. `neu` → `freigegeben` nur, wenn eine
+  Buchung des Belegs existiert (die Freigabe schreibt beides in einer
+  Transaktion); `neu` → `storniert` nie (ein neuer Beleg wird verworfen). Belege werden nie gelöscht (`verworfen`
   statt löschen); TRUNCATE ist auf PostgreSQL gesperrt. Kreditorennummern
   sind weder änderbar noch löschbar und liegen per CHECK und Trigger in
   70000–99999.
@@ -230,13 +232,14 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   J1 (`Rechnung` = Freigabe, `Zahlung`, `Storno`, `Zahlungsstorno`) und tragen
   `Eingangsbeleg_ID`; `Adr_ID` ist der Kreditor. Die Belegart-Liste wurde
   nicht erweitert (ein CHECK lässt sich auf SQLite nicht ändern).
-- **Freigabe** prüft: Status `neu`, Lieferant, Belegdatum (nicht in der
+- **Freigabe** liest den Beleg unter Zeilensperre und prüft: Status `neu`, Lieferant, Belegdatum (nicht in der
   Zukunft), Brutto > 0, Euro, Buchungsfall ist ein Aufwand (`wareneingang`,
   `werkzeug`, `gwg`, `buerobedarf`, `porto`, `software`, `fremdleistung`,
   `nebenkosten_geldverkehr` oder ein eigener Fall `aufwand_…`), Netto und USt
   je Satz ergeben den Bruttobetrag (wenn angegeben), dieselbe
   Rechnungsnummer des Lieferanten ist nicht schon freigegeben, GWG höchstens
-  800 € netto, bei schon bezahlt ein Zahlungsdatum. **Regelbesteuerung** wird
+  800 € netto, bei schon bezahlt ein Zahlungsdatum, keine Gutschrift
+(`Belegtyp` 381, offener Punkt 11). **Regelbesteuerung** wird
   mit Meldung abgelehnt (Vorsteuer-Buchungsfälle `vorsteuer_19`/`vorsteuer_7`
   sind nur vorbelegt). Gebucht wird im Kontenrahmen des Belegdatums; offen am
   Belegdatum, schon bezahlt am Zahlungsdatum (eine Buchung Aufwand an Bank,
@@ -253,29 +256,61 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   und Gutschriften des Lieferanten sind kein Storno (offener Punkt 11).
 - **Offene Verbindlichkeiten** = Saldo je Beleg auf seinem
   Verbindlichkeitenkonto (Haben +, Soll −) aus dem Journal.
-- **Vorbefüllung**: ZUGFeRD/Factur-X-PDF (eingebettete Datei, Flate-Strom
-  begrenzt entpackt), XRechnung CII und UBL; XML ohne DTD (keine externen
+- **Vorbefüllung**: ZUGFeRD/Factur-X-PDF, XRechnung CII und UBL. Das PDF
+  wird **nicht** als Ganzes geladen: ElageR sucht in den Rohbytes nur die
+  Ströme eingebetteter Dateien (`/EmbeddedFile` oder XML-Subtyp), entpackt
+  jeden Flate-Strom mit harter Grenze und für das ganze PDF mit einem
+  Gesamtbudget (höchstens 16 Kandidaten); Objektströme (`/ObjStm`) und
+  XRef-Ströme werden nie entpackt (Schutz vor Kompressionsbomben). Gelesen
+  wird außerhalb der async-Worker (`spawn_blocking`); XML ohne DTD (keine externen
   Entitäten), höchstens 5 MB und 200 000 Knoten; Dateien bis 20 MB.
   Lieferant per USt-IdNr., sonst IBAN (Adresse oder ihre Bankkonten), sonst
   genauer Name – nur ein eindeutiger Treffer zählt. Bestellung per
   `OrderReference` = Nummer `BE…`, Projekt nur wenn ihre Positionen genau ein
   Projekt nennen. Gutschriften (Typ 381), fremde Währung, Sätze außer 19/7/0 %
-  und abweichende Summen erscheinen als Hinweis.
+  und abweichende Summen erscheinen als Hinweis. Der Typcode wird als
+  `Belegtyp` gespeichert, die Art der Lieferantenzuordnung als `Zuordnung`
+  (`ustid`, `iban`, `name`, `manuell`).
+- **Warnungen vor der Freigabe** (Detail und Sicherheitsabfrage, auch für
+  IMAP-Belege): Lieferant nur über den Namen zugeordnet; IBAN der Rechnung
+  ist keine hinterlegte Bankverbindung des Lieferanten (Adresse oder seine
+  Bankkonten) oder es ist keine hinterlegt; Gutschrift. Die IBAN der
+  Rechnung bleibt im Schnappschuss des Belegs, die Adresse wird nie
+  geändert.
+- **Eingangsdatum**: nur im Jahr der Belegnummer änderbar (sonst verwerfen
+  und neu erfassen).
 - **IMAP**: Mailkonto aktiv, mit IMAP und Zweck „Eingangsrechnungen“ (kein
   Rückgriff auf andere Konten); Ordner `Ordner_Eingang`, sonst INBOX; die
   letzten 30 Tage, ohne \Deleted, höchstens 500 Mails je Lauf. Läuft im
   selben Lauf wie der Antwortabruf (`[Mail] Antwortabruf`) und auf Knopfdruck.
   Belege einer Mail und ihre Zeile in `elager_eingang_mail` in einer
   Transaktion; eine Mail ohne Message-ID bekommt `sha256:<Inhalt>@elager`.
-  Verschieben nach `ElageR/erfasst` (wird angelegt) bzw. in den
-  Projektordner; zweistufig wie in #184 (Kopie vermerkt als `kopiert`, nie
-  zweimal kopiert), ohne UIDPLUS nie EXPUNGE, nur \Deleted. Ist der
-  Projektordner nicht bereit, bleibt die Mail im Posteingang und wird beim
-  nächsten Lauf verschoben (ohne neuen Beleg).
+  **Doppelschlüssel** (nach dem Review von #187): SHA-256 der Message-ID
+  (`Mail_Key`) plus SHA-256 des Inhalts (der übernommenen Anhänge, sonst der
+  ganzen Mail); je Beleg eindeutig (`Mail_Key`, `Anhang_Nr`,
+  `Datei_SHA256`). Feste Schlüssellängen, damit die eindeutigen Indizes auch
+  auf MariaDB passen; fehlt dort ein eindeutiger Index nach dem Upgrade,
+  wird die Version nicht erhöht. Dieselbe Message-ID mit anderem Inhalt wird
+  neu erfasst, mit dem Hinweis „auf Doppel prüfen“ in der Bemerkung.
+  Ein Anhang, der sich nicht lesen lässt, wird trotzdem Beleg (ohne
+  Vorbefüllung, Grund in der Bemerkung). Hat eine Mail passende Anhänge,
+  aber keiner wird Beleg (leer, zu groß), oder schlägt die Erfassung fehl,
+  wird sie als `fehler` mit Grund vermerkt, **nicht** verschoben und nicht
+  von selbst erneut versucht (kein Dauerfehler); die Oberfläche zeigt sie
+  unter „Mails zum Prüfen“ mit „Erneut abrufen“.
+  Verschieben nach `ElageR/erfasst` (wird angelegt) oder in den
+  Projektordner – diesen nur, wenn der Mail-Schalter des Projekts an ist,
+  sein Ordner bereit ist und **auf demselben Konto** liegt wie die
+  Eingangsrechnungen; der Abruf legt Projektordner nie an und ändert den
+  Projektmail-Zustand nicht. Zweistufig wie in #184 (Kopie vermerkt als
+  `kopiert`, nie zweimal kopiert), ohne UIDPLUS nie EXPUNGE, nur \Deleted.
+  Scheitert das Verschieben, bleibt die Mail (`offen` mit Fehlertext) im
+  Posteingang und wird beim nächsten Lauf verschoben (ohne neuen Beleg).
 - **Rechte**: REST unter `/api/sales/incoming…` mit dem Recht wie die übrige
-  Buchhaltung (`einstellungen`); MCP lesend frei, alles Schreibende außer
-  `update_incoming_document` (nur `neu`, bucht nichts) nur mit
-  `confirm: true` und als zerstörend gekennzeichnet; der KI-Chat der
+  Buchhaltung (`einstellungen`); MCP lesend frei, alles Schreibende
+  (auch `update_incoming_document`) nur mit `confirm: true` und als
+  zerstörend gekennzeichnet; offene Verbindlichkeiten werden vollständig
+  geliefert (keine stille Kappung); der KI-Chat der
   Oberfläche bekommt keine schreibenden Werkzeuge.
 
 Gewählte Konten (vorbelegt in `data/kontenrahmen/skr03.csv`/`skr04.csv`,
@@ -406,7 +441,7 @@ anzeigen ist noch offen.
 8. ~~Kreditorennummer~~: eigener Nummernkreis 70000–99999, vergeben beim ersten Eingangsbeleg (Nutzer, 18.12.2026).
 9. ~~Aufwandskonten~~: Wareneingang/Material, Werkzeug, GWG, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten des Geldverkehrs, dazu Verbindlichkeiten (Nutzer, 18.12.2026; Tabelle unter „Umsetzung J2“).
 10. Erstattung eines Guthabens (stornierte, bezahlte Rechnung oder Überzahlung): Buchung Forderungen an Bank bzw. Kasse; in J1 noch nicht umgesetzt.
-11. Gutschrift oder Erstattung eines Lieferanten (Typ 381, Rücksendung): Gegenbuchung Verbindlichkeiten bzw. Bank an Aufwand als eigener Belegtyp; bis dahin nur Hinweis bei der Vorbefüllung.
+11. Gutschrift oder Erstattung eines Lieferanten (Typ 381, Rücksendung): Gegenbuchung Verbindlichkeiten bzw. Bank an Aufwand als eigener Belegtyp; bis dahin Warnung am Beleg, die Freigabe lehnt eine Gutschrift ab (Belegtyp 381).
 12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto (AfA) lehnt die Freigabe als GWG ab; Anlagenbuchhaltung ist nicht im Umfang.
 13. Vorsteuer bei Regelbesteuerung buchen (Aufwand netto + Vorsteuer je Satz an Verbindlichkeiten); bis dahin lehnt die Freigabe ab.
 14. Überzahlung an einen Lieferanten (Guthaben beim Lieferanten): bis dahin abgewiesen.

@@ -14,9 +14,12 @@
 //!
 //! Safety: the XML parser refuses every DTD (no entities, no external
 //! references, no "billion laughs"), XML and embedded files are limited in
-//! size ([`MAX_XML`]), the node count is limited, the PDF parser runs under
-//! `catch_unwind` (lopdf panics on some broken files) and a compressed
-//! stream is inflated only up to [`MAX_XML`] bytes.
+//! size ([`MAX_XML`]), the node count is limited. A PDF is never loaded
+//! with a full parser: its raw bytes are scanned for embedded-file streams,
+//! each inflated only up to [`MAX_XML`] bytes and all together up to
+//! [`MAX_INFLATED`] (a compression bomb, also in an object stream, costs no
+//! more); the scan runs under `catch_unwind`. Callers on the async runtime
+//! run [`read`] in `spawn_blocking`.
 //!
 //! Elements are matched by their local name, so any namespace prefix works.
 
@@ -123,28 +126,111 @@ fn read_pdf(bytes: &[u8]) -> Read {
     out
 }
 
-/// The embedded files of a PDF that look like XML (inflated, each at most [`MAX_XML`]).
+/// Most streams of a PDF looked at.
+const MAX_STREAMS: usize = 20_000;
+/// Most embedded-file candidates inflated per PDF.
+const MAX_CANDIDATES: usize = 16;
+/// All bytes inflated for one PDF together.
+const MAX_INFLATED: usize = 4 * MAX_XML;
+/// Bytes before `stream` searched for the object's dictionary.
+const DICT_WINDOW: usize = 4096;
+
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    hay.get(from..)?.windows(needle.len()).position(|w| w == needle).map(|p| p + from)
+}
+
+fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).rposition(|w| w == needle)
+}
+
+/// A direct `/Length n` of a stream dictionary (None when missing or indirect).
+fn direct_length(dict: &[u8]) -> Option<usize> {
+    let p = rfind(dict, b"/Length")? + 7;
+    let rest = &dict[p..];
+    let rest = &rest[rest.iter().position(|b| !b.is_ascii_whitespace())?..];
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let n: usize = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+    // `12 0 R`: an indirect length
+    let after = &rest[digits..];
+    let t: Vec<&[u8]> = after.split(|b| b.is_ascii_whitespace()).filter(|x| !x.is_empty()).take(2).collect();
+    if t.len() == 2 && t[0].iter().all(u8::is_ascii_digit) && t[1].starts_with(b"R") {
+        return None;
+    }
+    Some(n)
+}
+
+/// The embedded files of a PDF that look like XML (inflated, each at most
+/// [`MAX_XML`]). The raw bytes are scanned for stream objects marked as
+/// embedded file (`/EmbeddedFile`, or an XML subtype); nothing else is
+/// loaded or inflated (no object streams), every inflate is capped and all
+/// of them together stay below [`MAX_INFLATED`] – a compression bomb costs
+/// at most that.
 fn embedded_xml(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    use pdf_extract::{Document, Object};
-    let doc = Document::load_mem(bytes).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for obj in doc.objects.values() {
-        let Object::Stream(s) = obj else { continue };
-        let ty = s.dict.get(b"Type").and_then(Object::as_name).ok();
-        if ty != Some(b"EmbeddedFile".as_slice()) {
+    let mut budget = MAX_INFLATED;
+    let mut candidates = 0;
+    let mut pos = 0;
+    let mut streams = 0;
+    while let Some(k) = find(bytes, b"stream", pos) {
+        pos = k + 6;
+        // `endstream` contains `stream` too
+        if k >= 3 && &bytes[k - 3..k] == b"end" {
             continue;
         }
-        let filters: Vec<Vec<u8>> = s.filters().map(|f| f.into_iter().map(<[u8]>::to_vec).collect()).unwrap_or_default();
-        let data = match filters.as_slice() {
-            [] => s.content.iter().copied().take(MAX_XML + 1).collect::<Vec<u8>>(),
-            [f] if f.as_slice() == b"FlateDecode" => {
-                let mut v = Vec::new();
-                if flate2::read::ZlibDecoder::new(s.content.as_slice()).take(MAX_XML as u64 + 1).read_to_end(&mut v).is_err() {
-                    continue;
-                }
-                v
-            }
+        streams += 1;
+        if streams > MAX_STREAMS {
+            return Err("zu viele Datenströme".into());
+        }
+        let data_start = match bytes.get(pos..pos + 2) {
+            Some([b'\r', b'\n']) => pos + 2,
+            Some([b'\n', _]) | Some([b'\r', _]) => pos + 1,
             _ => continue,
+        };
+        let before = &bytes[k.saturating_sub(DICT_WINDOW)..k];
+        let Some(o) = rfind(before, b"obj") else { continue };
+        let dict = &before[o..];
+        let trimmed: Vec<u8> = dict.iter().rev().skip_while(|b| b.is_ascii_whitespace()).take(2).copied().collect();
+        if trimmed != b">>" {
+            continue;
+        }
+        let embedded = find(dict, b"/EmbeddedFile", 0).is_some() || find(dict, b"xml", 0).is_some();
+        if !embedded || find(dict, b"/ObjStm", 0).is_some() || find(dict, b"/XRef", 0).is_some() {
+            continue;
+        }
+        let end = match direct_length(dict) {
+            Some(n) if data_start + n <= bytes.len() => data_start + n,
+            _ => match find(bytes, b"endstream", data_start) {
+                Some(e) => e,
+                None => continue,
+            },
+        };
+        pos = pos.max(end);
+        candidates += 1;
+        if candidates > MAX_CANDIDATES || budget == 0 {
+            break;
+        }
+        let raw = &bytes[data_start..end];
+        let flate = find(dict, b"/FlateDecode", 0).is_some() || find(dict, b"/Fl ", 0).is_some();
+        let other_filter = find(dict, b"/Filter", 0).is_some() && !flate;
+        if other_filter {
+            continue;
+        }
+        let cap = (MAX_XML + 1).min(budget);
+        let data = if flate {
+            let mut v = Vec::new();
+            let r = flate2::read::ZlibDecoder::new(raw).take(cap as u64).read_to_end(&mut v);
+            budget = budget.saturating_sub(v.len());
+            if r.is_err() {
+                continue;
+            }
+            v
+        } else {
+            let v: Vec<u8> = raw.iter().copied().take(cap).collect();
+            budget = budget.saturating_sub(v.len());
+            v
         };
         if data.len() > MAX_XML {
             continue;

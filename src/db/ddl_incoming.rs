@@ -22,18 +22,21 @@
 //!   the supplier; never changed or deleted (DATEV master data). EleLa's
 //!   `adr` stays untouched.
 //! * `elager_eingang_mail` – the mails the IMAP poll took incoming documents
-//!   from: Message-ID (unique), account, folder, how many documents, where
+//!   from: Message-ID with the SHA-256 of the content (unique together),
+//!   account, folder, how many documents, where
 //!   the mail was moved and the state of the move (`offen`, `kopiert`, `ok`,
 //!   `fehler`). The two-step move (copy, then \Deleted) is resumed from here
-//!   after a crash; the documents themselves are unique per (Message-ID,
-//!   attachment number).
+//!   after a crash; the documents themselves are unique per (SHA-256 of the
+//!   Message-ID, attachment number, SHA-256 of the file): fixed-length keys,
+//!   so the unique indexes fit every database (MariaDB too).
 //!
 //! Lock triggers (GoBD, against direct SQL as well):
 //! * `elager_eingangsbeleg`: a new row is `neu`; the number never changes; no
 //!   row is deleted (gap-free numbers: discard instead); the file, once
 //!   stored, and the source never change; once `freigegeben`, `verworfen` or
 //!   `storniert` no column changes except the status `freigegeben` →
-//!   `storniert` (and the stamp columns). No INSERT takes an existing ID,
+//!   `storniert` (and the stamp columns); `neu` → `freigegeben` only when a
+//!   booking of the document exists, `neu` → `storniert` never. No INSERT takes an existing ID,
 //!   number or (Message-ID, attachment) – SQLite's `INSERT OR REPLACE` would
 //!   delete that row without DELETE trigger; MySQL's `REPLACE` fires the
 //!   DELETE trigger, PostgreSQL's `ON CONFLICT DO UPDATE` the UPDATE trigger.
@@ -52,7 +55,7 @@
 //! (marker [`CASES_V35`]); `elager_buchung.Eingangsbeleg_ID` comes with
 //! `db::ddl_journal`.
 
-use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers};
+use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK};
 use super::ddl_journal::add_cases;
 use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Col, Rule, Ty, PG_AUDIT_FN, PG_STAMP_FN};
 use super::Backend;
@@ -131,6 +134,9 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     // manuell | imap
     ("Quelle", Ty::Str(10), "NOT NULL DEFAULT 'manuell'"),
     ("Message_ID", Ty::Str(255), ""),
+    // SHA-256 (hex) of the Message-ID: short key of the unique index
+    // (Mail_Key, Anhang_Nr, Datei_SHA256) on every database
+    ("Mail_Key", Ty::Str(64), ""),
     ("Anhang_Nr", Ty::Int, ""),
     ("Mailkonto_ID", Ty::Int, ""),
     ("Postfach", Ty::Str(500), ""),
@@ -138,12 +144,20 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     ("Erfasst_Von", Ty::Str(100), ""),
     ("Freigegeben_Am", Ty::Ts, ""),
     ("Freigegeben_Von", Ty::Str(100), ""),
+    // UNTDID 1001 of the e-invoice (380 invoice, 381 credit note …)
+    ("Belegtyp", Ty::Str(3), ""),
+    // how the supplier was assigned: ustid | iban | name | manuell
+    ("Zuordnung", Ty::Str(10), ""),
 ];
 
 const KREDITOR: &[Col] = &[("Adr_ID", Ty::Int, "NOT NULL"), ("Kreditor_Nr", Ty::Int, "NOT NULL"), ("Vergeben_Am", Ty::Ts, ""), ("Vergeben_Von", Ty::Str(100), "")];
 
 const EINGANG_MAIL: &[Col] = &[
     ("Message_ID", Ty::Str(255), "NOT NULL"),
+    // SHA-256 of the Message-ID and of the content (the attachments taken):
+    // a mail is the same mail only when both match (unique)
+    ("Mail_Key", Ty::Str(64), "NOT NULL"),
+    ("Inhalt_SHA256", Ty::Str(64), "NOT NULL"),
     ("Konto_ID", Ty::Int, ""),
     ("Konto", Ty::Str(32), ""),
     ("Ordner", Ty::Str(500), ""),
@@ -183,6 +197,8 @@ const MSG_EB_NEW: &str = "Ein neuer Eingangsbeleg beginnt mit Status neu";
 const MSG_EB_NR: &str = "Belegnummer, ID oder Mail-Anhang des Eingangsbelegs ist schon vergeben; die Belegnummer ist fest";
 const MSG_EB_DEL: &str = "Eingangsbelege werden nicht gelöscht (lückenlose Nummern): verwerfen";
 const MSG_EB_FILE: &str = "Datei und Herkunft eines Eingangsbelegs sind nach der Erfassung unveränderbar";
+const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElageR)";
+const MSG_EB_NEWCANCEL: &str = "Ein neuer Eingangsbeleg wird verworfen, nicht storniert";
 const MSG_KR: &str = "Kreditorennummern sind fest: weder änderbar noch löschbar";
 const MSG_KR_NEW: &str = "Kreditorennummer schon vergeben, Adresse hat schon eine, oder Nummer nicht in 70000–99999";
 
@@ -192,10 +208,10 @@ fn eb_rules(b: Backend) -> Vec<Rule> {
     let taken = |not_self: &str| {
         format!(
             "EXISTS (SELECT 1 FROM elager_eingangsbeleg o WHERE (o.ID = NEW.ID OR o.Belegnr = NEW.Belegnr \
-             OR (NEW.Message_ID IS NOT NULL AND o.Message_ID = NEW.Message_ID AND o.Anhang_Nr = NEW.Anhang_Nr)){not_self})"
+             OR (NEW.Mail_Key IS NOT NULL AND o.Mail_Key = NEW.Mail_Key AND o.Anhang_Nr = NEW.Anhang_Nr AND o.Datei_SHA256 = NEW.Datei_SHA256)){not_self})"
         )
     };
-    let source = ["Quelle", "Message_ID", "Anhang_Nr", "Mailkonto_ID", "Postfach"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
+    let source = ["Quelle", "Message_ID", "Mail_Key", "Anhang_Nr", "Mailkonto_ID", "Postfach"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
     let file = ["Datei", "Datei_Name", "Datei_Typ", "Datei_SHA256", "Format"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
     vec![
         Rule::new("INSERT", "NEW.Status <> 'neu'", MSG_EB_NEW),
@@ -209,6 +225,13 @@ fn eb_rules(b: Backend) -> Vec<Rule> {
             ),
             MSG_EB,
         ),
+        // released only together with its booking; a new one is discarded, never cancelled
+        Rule::new(
+            "UPDATE",
+            "OLD.Status = 'neu' AND NEW.Status = 'freigegeben' AND NOT EXISTS (SELECT 1 FROM elager_buchung b WHERE b.Eingangsbeleg_ID = NEW.ID)",
+            MSG_EB_REL,
+        ),
+        Rule::new("UPDATE", "OLD.Status = 'neu' AND NEW.Status = 'storniert'", MSG_EB_NEWCANCEL),
         Rule::new("DELETE", "1 = 1", MSG_EB_DEL),
     ]
 }
@@ -286,15 +309,29 @@ pub fn statements(b: Backend) -> Vec<String> {
     let mut v = vec![
         create_table(b, "elager_eingangsbeleg", EINGANGSBELEG, &eb.iter().map(String::as_str).collect::<Vec<_>>()),
         index(b, true, "elager_eingangsbeleg_nr_ux", "elager_eingangsbeleg", "Belegnr"),
-        index(b, true, "elager_eingangsbeleg_mail_ux", "elager_eingangsbeleg", "Message_ID, Anhang_Nr"),
+        index(b, true, "elager_eingangsbeleg_mailkey_ux", "elager_eingangsbeleg", "Mail_Key, Anhang_Nr, Datei_SHA256"),
         index(b, false, "elager_eingangsbeleg_adr_ix", "elager_eingangsbeleg", "Adr_ID"),
         index(b, false, "elager_eingangsbeleg_status_ix", "elager_eingangsbeleg", "Status"),
         create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
         index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
         index(b, true, "elager_kreditor_nr_ux", "elager_kreditor", "Kreditor_Nr"),
         create_table(b, MAIL_TABLE, EINGANG_MAIL, &[]),
-        index(b, true, "elager_eingang_mail_ux", MAIL_TABLE, "Message_ID"),
+        index(b, true, "elager_eingang_mail_key_ux", MAIL_TABLE, "Mail_Key, Inhalt_SHA256"),
+        index(b, false, "elager_eingang_mail_mid_ix", MAIL_TABLE, "Mail_Key"),
     ];
+    if b == Backend::MySql {
+        // MariaDB/MySQL create indexes as TRY steps: a unique index that failed
+        // would leave the keys unguarded – the version is not raised then
+        for (t, i) in [
+            ("elager_eingangsbeleg", "elager_eingangsbeleg_nr_ux"),
+            ("elager_eingangsbeleg", "elager_eingangsbeleg_mailkey_ux"),
+            ("elager_kreditor", "elager_kreditor_adr_ux"),
+            ("elager_kreditor", "elager_kreditor_nr_ux"),
+            (MAIL_TABLE, "elager_eingang_mail_key_ux"),
+        ] {
+            v.push(format!("{CHECK}Eindeutiger Index {i} fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {t} FORCE INDEX ({i}) WHERE 1 = 0"));
+        }
+    }
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_eingangsbeleg", &eb_rules(b)));
     v.extend(lock_triggers(b, "elager_kreditor", &kreditor_rules(b)));

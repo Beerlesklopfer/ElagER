@@ -182,3 +182,55 @@ fn hostile_xml_is_refused() {
     assert_eq!(parse_xml(b"<html><body/></html>").unwrap(), None);
     assert_eq!(read("a.xml", b"<html/>").format, FMT_XML);
 }
+
+/// A compressed stream object that inflates to `mb` MiB of zeros (a bomb),
+/// with the given dictionary entries.
+pub(crate) fn bomb_object(nr: u32, dict: &str, compressed: &[u8]) -> Vec<u8> {
+    let mut o = format!("{nr} 0 obj\n<< {dict} /Filter /FlateDecode /Length {} >>\nstream\n", compressed.len()).into_bytes();
+    o.extend_from_slice(compressed);
+    o.extend_from_slice(b"\nendstream\nendobj\n");
+    o
+}
+
+/// `mb` MiB of zeros, zlib-compressed (about 1 KB per MiB).
+pub(crate) fn zeros(mb: usize) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let chunk = vec![0u8; 1 << 20];
+    for _ in 0..mb {
+        z.write_all(&chunk).unwrap();
+    }
+    z.finish().unwrap()
+}
+
+/// A PDF of compression bombs: an object stream and many embedded files
+/// that each inflate to 256 MiB. Reading inflates at most the budget and
+/// never loads the object stream (before: lopdf inflated it unbounded and
+/// the process died of OOM).
+pub(crate) fn bomb_pdf() -> Vec<u8> {
+    let z = zeros(256);
+    let mut p = b"%PDF-1.7\n".to_vec();
+    p.extend(bomb_object(1, "/Type /ObjStm /N 1 /First 0", &z));
+    for i in 0..40 {
+        p.extend(bomb_object(2 + i, "/Type /EmbeddedFile /Subtype /text#2Fxml", &z));
+    }
+    p.extend_from_slice(b"trailer\n<< /Size 42 >>\n%%EOF\n");
+    p
+}
+
+#[test]
+fn compression_bombs_cost_at_most_the_budget() {
+    let pdf = bomb_pdf();
+    assert!(pdf.len() < 16 << 20, "{}", pdf.len());
+    let r = read("bombe.pdf", &pdf);
+    assert_eq!(r.format, FMT_PDF);
+    assert_eq!((r.nummer.as_ref(), r.brutto), (None, None));
+    // nothing found, nothing kept
+    assert!(embedded_xml(&pdf).unwrap().is_empty());
+    // a real ZUGFeRD invoice with bombs appended is still read
+    let mut z = zugferd_pdf();
+    z.extend(bomb_object(9001, "/Type /ObjStm /N 1 /First 0", &zeros(64)));
+    let r = read("R-4711.pdf", &z);
+    assert_eq!(r.format, FMT_ZUGFERD);
+    assert_supplier(&r);
+}

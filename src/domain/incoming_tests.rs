@@ -232,6 +232,39 @@ pub(crate) async fn suite(db: &Db) {
     let bare = create(db, &a, &map(json!({ "brutto": "1" })), None, false).await.unwrap();
     assert!(release(db, &a, bare.id).await.unwrap_err().to_string().contains("Lieferant"));
     assert_eq!(bookings(db, bare.id).await, 0);
+    // direct SQL: released only with its booking, a new one is never cancelled
+    refused(db, &format!("UPDATE elager_eingangsbeleg SET Status = 'freigegeben' WHERE ID = {}", bare.id), "Buchung").await;
+    refused(db, &format!("UPDATE elager_eingangsbeleg SET Status = 'storniert' WHERE ID = {}", bare.id), "nicht storniert").await;
+    // the receipt date stays in the year of the number
+    let e = update(db, &a, bare.id, &map(json!({ "eingang_am": format!("{}-06-30", year - 1) }))).await.unwrap_err();
+    assert!(e.to_string().contains("Jahr der Belegnummer"), "{e}");
+    update(db, &a, bare.id, &map(json!({ "eingang_am": format!("{year}-01-02") }))).await.unwrap();
+    // a credit note is refused at the release (and named before it)
+    let credit = UBL.replace("<cbc:InvoiceTypeCode>380", "<cbc:InvoiceTypeCode>381").replace("2026-0815", "GS-1");
+    let gs = create(db, &a, &map(json!({ "buchungsfall": "wareneingang" })), Some(NewFile { name: "gutschrift.xml".into(), bytes: credit.into_bytes() }), true).await.unwrap();
+    assert_eq!((gs.belegtyp.as_deref(), gs.zuordnung.as_deref()), (Some("381"), Some("name")));
+    assert!(gs.warnungen.iter().any(|w| w.contains("Gutschrift")), "{:?}", gs.warnungen);
+    // found by name only, the invoice's IBAN unknown at the supplier: said before the release
+    assert!(gs.warnungen.iter().any(|w| w.contains("nur über den Namen")), "{:?}", gs.warnungen);
+    assert!(gs.warnungen.iter().any(|w| w.contains("keine IBAN hinterlegt")), "{:?}", gs.warnungen);
+    let e = release(db, &a, gs.id).await.unwrap_err();
+    assert!(e.to_string().contains("Gutschrift"), "{e}");
+    assert_eq!(bookings(db, gs.id).await, 0);
+    // another IBAN at the supplier: a mismatch; chosen by hand: no name warning
+    db.execute_raw("UPDATE adr SET IBAN = 'DE89 3704 0044 0532 0130 00' WHERE ID = 61").await.unwrap();
+    let g = get(db, gs.id).await.unwrap();
+    assert!(g.warnungen.iter().any(|w| w.contains("weicht")), "{:?}", g.warnungen);
+    let g = update(db, &a, gs.id, &map(json!({ "adr_id": 60 }))).await.unwrap();
+    assert_eq!(g.zuordnung.as_deref(), Some("manuell"));
+    assert!(!g.warnungen.iter().any(|w| w.contains("Namen")), "{:?}", g.warnungen);
+    assert_eq!(g.lieferant_iban.as_deref(), Some("DE02120300000000202051"), "the invoice's IBAN is kept, the address is not changed");
+    assert_eq!(count(db, "SELECT COUNT(*) FROM adr WHERE ID = 61 AND IBAN = 'DE89 3704 0044 0532 0130 00'").await, 1);
+    discard(db, &a, gs.id).await.unwrap();
+    db.execute_raw("UPDATE adr SET IBAN = NULL WHERE ID = 61").await.unwrap();
+    // the GUI sends the reviewed fields itself (no server prefill): the match by name still shows
+    let gui = create(db, &a, &map(json!({ "adr_id": 61, "buchungsfall": "porto" })), Some(NewFile { name: "r.xml".into(), bytes: UBL.as_bytes().to_vec() }), false).await.unwrap();
+    assert_eq!((gui.zuordnung.as_deref(), gui.belegtyp.as_deref(), gui.brutto), (Some("name"), Some("380"), None));
+    discard(db, &a, gui.id).await.unwrap();
     // numbers without a gap
     let n: Vec<String> = list(db, &ListFilter::default()).await.unwrap().into_iter().map(|d| d.belegnr).collect();
     let mut want: Vec<String> = (1..=n.len()).map(|i| format!("EB{year}-{i:04}")).collect();

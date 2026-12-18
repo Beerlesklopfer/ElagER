@@ -159,16 +159,17 @@ fn tools() -> Vec<Tool> {
             f["confirm"] = json!({"type": "boolean", "description": "true only after the user explicitly agreed to capture this document"});
             obj(f, &["confirm"])
         }, read_only: false, destructive: true },
-        Tool { name: "update_incoming_document", description: "Change an incoming document while its status is neu (released ones are locked: only a cancellation corrects them). Only the given fields change; null clears. Nothing is booked.", schema: || {
+        Tool { name: "update_incoming_document", description: "Change an incoming document while its status is neu (released ones are locked: only a cancellation corrects them). Only the given fields change; null clears. Nothing is booked, but supplier and amounts decide what a release books: check the warnungen of get_incoming_document. NEVER call this without the user's explicit consent for exactly this change; then pass confirm=true.", schema: || {
             let mut f: J = serde_json::from_str(FIELDS).expect("FIELDS");
             f["eingangsbeleg_id"] = json!({"type": "integer"});
-            obj(f, &["eingangsbeleg_id"])
-        }, read_only: false, destructive: false },
+            f["confirm"] = json!({"type": "boolean", "description": "true only after the user explicitly agreed to this change"});
+            obj(f, &["eingangsbeleg_id", "confirm"])
+        }, read_only: false, destructive: true },
         Tool { name: "discard_incoming_document", description: "DISCARD an incoming document with status neu (verworfen: wrong, twice, no invoice); its number stays used, nothing is booked. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "release_incoming_document", description: "RELEASE (freigeben) an incoming document: books its gross amount in the journal (small business § 19 UStG, no input tax): expense (buchungsfall) to payables with the supplier as creditor, or – when zahlungsart is set – expense to bank, cash or PayPal dated bezahlt_am. Locks the document for good (GoBD); only cancel_incoming_document reverses it. Refused under regular taxation (input tax not booked yet), for a GWG over 800 EUR net, a duplicate invoice number of the supplier, missing supplier, date, amount or case, or amounts per rate that do not add up. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this document"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "book_incoming_payment", description: "Book a payment of a released, open incoming document: payables to bank, cash (kasse) or PayPal, amount betrag (default the open balance; partial payments allowed, never more than is open), optional fee gebuehr (bank or PayPal, own booking). Bookings are final (GoBD): only cancel_incoming_payment reverses them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount paid in euro as string; default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank"}, "bankkonto_id": {"type": "integer", "description": "own bank account (bank only); default the standard account"}, "gebuehr": {"type": ["string", "number"], "description": "fee of this payment (not for cash)"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_incoming_payment", description: "Reverse ONE payment of an incoming document as a whole (Zahlungsstorno): its booking payables to bank/cash/PayPal (buchung_id from get_incoming_document buchungen) and the fee booked with it, each mirrored; dated am (default today). Irreversible; at most once. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"buchung_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["buchung_id", "confirm"]), read_only: false, destructive: true },
-        Tool { name: "cancel_incoming_document", description: "CANCEL (stornieren) a released incoming document that was captured wrongly: every booking of it not reversed yet is mirrored (release as Storno, payments as Zahlungsstorno), dated am (default today), status storniert, balance 0. Not for a refund or credit note of the supplier. Irreversible. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "cancel_incoming_document", description: "CANCEL (stornieren) a released incoming document that was captured wrongly: every booking of it not reversed yet is mirrored – the release as Storno AND every payment booked for it as Zahlungsstorno (the payments are reversed too: the money counts as not paid in the books) –, dated am (default today), status storniert, balance 0. Not for a refund or credit note of the supplier. Irreversible. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "fetch_incoming_mail", description: "Fetch incoming invoices from the mail account with the purpose Eingangsrechnungen now (also done every few minutes with the reply poll): every PDF/XML attachment of a mail becomes one incoming document with status neu (prefilled, nothing booked), each only once; the mail is then moved to ElageR/erfasst or the project folder of its purchase order. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "account_balance", description: "Debit and credit sums and balance (soll − haben) of an account number of the journal (e.g. 1400 receivables, 1200 bank in SKR03), optionally of one debtor (adr_id) and a date range von/bis (YYYY-MM-DD).", schema: || obj(json!({"konto": {"type": "string"}, "adr_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &["konto"]), read_only: true, destructive: false },
         Tool { name: "backfill_bookings", description: "Book in the journal what invoices issued, paid or cancelled before the journal existed lack (issue, payment recorded then, reversal by the cancellation invoice), with their original dates. Idempotent: a second run books nothing. Bookings are final. NEVER call this without the user's explicit consent; then pass confirm=true. Returns the new booking numbers and the invoices that could not be booked (e.g. incomplete account mapping).", schema: || obj(json!({"confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["confirm"]), read_only: false, destructive: true },
@@ -2353,7 +2354,11 @@ async fn incoming_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &st
             let pre = arg_b(a, "vorbefuellen").unwrap_or(true);
             serde_json::to_value(inc::create(db, actor, &fields(&["confirm", "datei_name", "datei_base64", "vorbefuellen"]), f, pre).await?)?
         }
-        "update_incoming_document" => serde_json::to_value(inc::update(db, actor, need_i(a, "eingangsbeleg_id")?, &fields(&["eingangsbeleg_id"])).await?)?,
+        "update_incoming_document" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            confirm("Eingangsbeleg ändern")?;
+            serde_json::to_value(inc::update(db, actor, id, &fields(&["eingangsbeleg_id", "confirm"])).await?)?
+        }
         "discard_incoming_document" => {
             let id = need_i(a, "eingangsbeleg_id")?;
             confirm("Verwerfen")?;
@@ -3472,6 +3477,7 @@ mod tests {
             "backfill_bookings",
             "cancel_invoice",
             "create_incoming_document",
+            "update_incoming_document",
             "discard_incoming_document",
             "release_incoming_document",
             "book_incoming_payment",
@@ -3498,6 +3504,7 @@ mod tests {
         // incoming documents: nothing without confirm, reading is free
         for (name, args) in [
             ("create_incoming_document", json!({"brutto": "1"})),
+            ("update_incoming_document", json!({"eingangsbeleg_id": 1, "text": "x"})),
             ("release_incoming_document", json!({"eingangsbeleg_id": 1})),
             ("book_incoming_payment", json!({"eingangsbeleg_id": 1})),
             ("cancel_incoming_payment", json!({"buchung_id": 1})),
@@ -3515,7 +3522,7 @@ mod tests {
         let (err, v) = call(&st, "create_incoming_document", json!({"brutto": "11.90", "buchungsfall": "porto", "confirm": true})).await;
         assert!(!err, "{v}");
         assert_eq!(v["status"], "neu");
-        let (err, v) = call(&st, "update_incoming_document", json!({"eingangsbeleg_id": v["id"], "text": "Briefmarken"})).await;
+        let (err, v) = call(&st, "update_incoming_document", json!({"eingangsbeleg_id": v["id"], "text": "Briefmarken", "confirm": true})).await;
         assert!(!err && v["text"] == "Briefmarken", "{v}");
         let (err, v) = call(&st, "list_incoming_documents", json!({"status": "neu"})).await;
         assert!(!err && v.as_array().unwrap().len() == 1, "{v}");

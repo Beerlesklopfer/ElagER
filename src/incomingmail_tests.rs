@@ -51,7 +51,7 @@ async fn every_attachment_once_and_the_mail_moved() {
     let plain = f.put("INBOX", &mail("n1@lieferant", "Newsletter", &[]));
     let only_text = f.put("INBOX", &mail("n2@lieferant", "Liste", &[("liste.txt", "text/plain", b"x")]));
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
-    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, hinweis: None });
+    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, zu_pruefen: 0, hinweis: None });
     assert_eq!(f.uids("INBOX"), vec![plain, only_text], "the others stay");
     assert_eq!(f.uids("ElageR/erfasst").len(), 1);
     assert!(f.log.contains(&"CREATE ElageR".to_string()) && f.log.contains(&format!("MOVE {two} ElageR/erfasst")));
@@ -110,7 +110,8 @@ async fn captured_but_not_moved_is_not_captured_twice() {
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
     assert_eq!((r.erfasst, r.verschoben, r.fehler), (1, 0, 1));
     assert_eq!(f.uids("INBOX"), vec![uid]);
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'fehler'").await, 1);
+    // documents exist: the move is tried again next run (not a failed mail)
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'offen' AND Fehler IS NOT NULL").await, 1);
     f.fail_create.clear();
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
     assert_eq!((r.erfasst, r.verschoben, r.fehler), (0, 1, 0));
@@ -138,9 +139,13 @@ async fn order_of_a_project_with_mail_goes_into_its_folder() {
     let bid = count(&db, "SELECT ID FROM elager_bestellung").await;
     db.execute_raw(&format!("INSERT INTO elager_bestellungpos (Bestellung_ID, Nr, Bestellen_ID, Bezeichnung, Menge) VALUES ({bid}, 1, 900, 'Platine', 1)")).await.unwrap();
     let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    // the project folder is made by the reply poll on the same account
+    crate::projectmail::sync_with(&db, &mut f, "belege", pid).await.unwrap();
+    f.log.clear();
     f.put("INBOX", &mail("r4@schmidt", "Rechnung 2026-0815", &[("2026-0815.xml", "application/xml", UBL.as_bytes())]));
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
     assert_eq!((r.erfasst, r.verschoben, r.fehler), (1, 1, 0));
+    assert!(!f.log.iter().any(|l| l.starts_with("CREATE")), "{:?}", f.log);
     let folder = "Projekte/Gitarrenverst&AOQ-rker";
     assert_eq!(f.uids(folder).len(), 1, "{:?}", f.boxes.keys().collect::<Vec<_>>());
     assert!(!f.boxes.contains_key("ElageR/erfasst"));
@@ -162,4 +167,106 @@ fn the_account_needs_the_purpose_and_imap() {
     no_imap.imap_server = None;
     assert!(account_of(&[no_imap]).is_none());
     assert_eq!(account_of(&[other, account()]).map(|a| a.kurzname.as_str()), Some("belege"));
+}
+
+/// Project with mail switch on, the order BE2026-0003 of one of its lines.
+async fn project_order(db: &Db) -> i64 {
+    let a = Actor::new("t");
+    let pid = crate::domain::projects::create(db, &a, crate::data! {"bezeichnung" => "Gitarrenverstärker"}).await.unwrap();
+    pm::set_active(db, &a, pid, true).await.unwrap();
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung, Firma) VALUES (61, 'Leiterplatten Schmidt', 'Leiterplatten Schmidt')").await.unwrap();
+    db.execute_raw(&format!("INSERT INTO bestellen (ID, Projekt_ID, Bezeichnung, Menge) VALUES (900, {pid}, 'Platine', 1)")).await.unwrap();
+    db.execute_raw("INSERT INTO elager_bestellung (Nummer, Status, Datum, Adr_ID) VALUES ('BE2026-0003', 'Entwurf', '2025-03-01', 61)").await.unwrap();
+    let bid = count(db, "SELECT ID FROM elager_bestellung").await;
+    db.execute_raw(&format!("INSERT INTO elager_bestellungpos (Bestellung_ID, Nr, Bestellen_ID, Bezeichnung, Menge) VALUES ({bid}, 1, 900, 'Platine', 1)")).await.unwrap();
+    pid
+}
+
+#[tokio::test]
+async fn project_folder_of_another_account_is_not_touched() {
+    let (_dir, db) = setup().await;
+    let pid = project_order(&db).await;
+    // the project's folder lives on the account "projekte" (another server)
+    let mut other = Fake::new("/", &["INBOX"], &["MOVE"]);
+    crate::projectmail::sync_with(&db, &mut other, "projekte", pid).await.unwrap();
+    let before = pm::state_of(&db, pid).await.unwrap();
+    assert_eq!(before.konto.as_deref(), Some("projekte"));
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    f.put("INBOX", &mail("r5@schmidt", "Rechnung 2026-0815", &[("2026-0815.xml", "application/xml", UBL.as_bytes())]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.verschoben, r.fehler), (1, 1, 0));
+    assert_eq!(f.uids("ElageR/erfasst").len(), 1, "not into a folder of another account");
+    assert!(!f.log.iter().any(|l| l.starts_with("CREATE Projekte")), "{:?}", f.log);
+    // the project's state is left as it was (no folder step from here)
+    let after = pm::state_of(&db, pid).await.unwrap();
+    assert_eq!((after.konto, after.postfach, after.status), (before.konto, before.postfach, before.status));
+    // switch on, but no folder yet: also ElageR/erfasst, nothing made
+    let (_dir2, db2) = setup().await;
+    project_order(&db2).await;
+    let mut g = Fake::new("/", &["INBOX"], &["MOVE"]);
+    g.put("INBOX", &mail("r6@schmidt", "Rechnung 2026-0815", &[("2026-0815.xml", "application/xml", UBL.as_bytes())]));
+    let r = fetch_with(&db2, &mut g, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.verschoben), (1, 1));
+    assert_eq!(g.uids("ElageR/erfasst").len(), 1);
+    assert!(!g.boxes.keys().any(|k| k.starts_with("Projekte")), "{:?}", g.boxes.keys().collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn a_mail_without_a_usable_attachment_is_a_failure_left_in_the_inbox() {
+    let (_dir, db) = setup().await;
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    let uid = f.put("INBOX", &mail("leer@lieferant", "Rechnung", &[("r.pdf", "application/pdf", b"")]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.mails, r.erfasst, r.verschoben, r.zu_pruefen), (1, 0, 0, 1));
+    assert_eq!(f.uids("INBOX"), vec![uid], "not moved");
+    assert!(!f.log.iter().any(|l| l.starts_with("MOVE") || l.starts_with("CREATE")), "{:?}", f.log);
+    let p = problems(&db).await.unwrap();
+    assert_eq!((p.len(), p[0].status.as_str()), (1, "fehler"));
+    assert!(p[0].fehler.as_deref().unwrap().contains("leer"), "{:?}", p[0].fehler);
+    // not tried again on its own: no endless error
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.fehler, r.zu_pruefen), (0, 0, 1));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail").await, 1);
+    // the user asks for a retry: the row goes, the next run looks again
+    let a = Actor::new("t");
+    retry(&db, &a, p[0].id).await.unwrap();
+    assert!(retry(&db, &a, p[0].id).await.is_err());
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!(r.zu_pruefen, 1);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 0);
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_still_becomes_a_document() {
+    let (_dir, db) = setup().await;
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    f.put("INBOX", &mail("kaputt@lieferant", "Rechnung", &[("r.pdf", "application/pdf", b"%PDF-1.7 kaputt"), ("r.xml", "application/xml", b"<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY e SYSTEM \"file:///etc/passwd\">]><x>&e;</x>")]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.verschoben, r.fehler), (2, 1, 0));
+    for d in incoming::list(&db, &Default::default()).await.unwrap() {
+        assert_eq!((d.status.as_str(), d.adr_id, d.brutto), ("neu", None, None));
+    }
+}
+
+#[tokio::test]
+async fn same_message_id_with_other_content_is_captured_again_with_a_note() {
+    let (_dir, db) = setup().await;
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    f.put("INBOX", &mail("gleich@lieferant", "Rechnung", &[("r.xml", "application/xml", UBL.as_bytes())]));
+    assert_eq!(fetch_with(&db, &mut f, &account()).await.unwrap().erfasst, 1);
+    // a sender reuses the Message-ID for another invoice
+    let other = UBL.replace("2026-0815", "2026-0816");
+    assert_ne!(other, UBL);
+    f.put("INBOX", &mail("gleich@lieferant", "Rechnung", &[("r.xml", "application/xml", other.as_bytes())]));
+    // and the first one again (same content): not again
+    let raw = f.boxes["ElageR/erfasst"][0].1.clone();
+    f.boxes.get_mut("INBOX").unwrap().push((990, raw, false));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.mails, r.erfasst), (2, 1));
+    let docs = incoming::list(&db, &Default::default()).await.unwrap();
+    assert_eq!(docs.len(), 2);
+    assert!(docs[0].bemerkung.as_deref().unwrap().contains("Gleiche Message-ID"), "{:?}", docs[0].bemerkung);
+    assert!(!docs[1].bemerkung.as_deref().unwrap_or("").contains("Gleiche Message-ID"));
+    assert_eq!(count(&db, "SELECT COUNT(DISTINCT Mail_Key) FROM elager_eingang_mail").await, 1);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail").await, 2);
 }

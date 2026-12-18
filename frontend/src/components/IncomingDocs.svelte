@@ -113,15 +113,18 @@
     if (!(await save())) return;
     let plan;
     try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
+    // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
+    const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     const yes = await ask({
       title: t('incoming.release'),
-      text: t('incoming.release_text', {
+      text: warn + t('incoming.release_text', {
         nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
         soll: `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
         haben: `${plan.haben_konto} ${t(`incoming.against.${plan.gegen_buchungsfall}`)}`,
         rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
       }),
       ok: t('incoming.release_ok'),
+      danger: !!warn,
     });
     if (!yes) return;
     busy = true;
@@ -214,9 +217,19 @@
     try {
       const r = await api.post('/sales/incoming/poll', {});
       if (r.hinweis) toast(r.hinweis, 'warn', 10000);
-      else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler }));
+      else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler, p: r.zu_pruefen ?? 0 }));
       load();
+      loadMails();
     } catch (err) { fail(err); } finally { polling = false; }
+  }
+  // mails of the account that gave no document or were not moved yet
+  let mails = $state([]);
+  async function loadMails() {
+    try { mails = await api.get('/sales/incoming/mails'); } catch (e) { fail(e); }
+  }
+  $effect(() => { if (view === 'incoming') loadMails(); });
+  async function retryMail(m) {
+    try { await api.post(`/sales/incoming/mails/${m.id}/retry`, {}); toast(t('incoming.mail_retried')); loadMails(); } catch (err) { fail(err); }
   }
   const statusClass = (s) => ({ neu: 'copper', freigegeben: 'ok', storniert: 'muted', verworfen: 'muted' })[s] ?? '';
 </script>
@@ -273,6 +286,25 @@
     <span class="grow small muted">{t('incoming.payables_intro')}</span>
   {/if}
 </div>
+
+{#if view === 'incoming' && mails.length}
+  <section class="panel mails">
+    <h4>{t('incoming.mail_problems')}</h4>
+    <p class="small muted">{t('incoming.mail_problems_intro')}</p>
+    <table class="data small">
+      <tbody>
+        {#each mails as m (m.id)}
+          <tr>
+            <td class="mono">{dateTime(m.zeit)}</td>
+            <td>{m.von ?? ''}<div class="small muted">{m.betreff ?? m.message_id}</div></td>
+            <td><span class={m.status === 'fehler' ? 'bad' : 'warn'}>{t(`incoming.mail_status.${m.status}`)}</span>{#if m.fehler}<div class="small">{m.fehler}</div>{/if}</td>
+            <td>{#if m.status === 'fehler'}<button class="btn small" type="button" onclick={() => retryMail(m)}>{t('incoming.mail_retry')}</button>{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+{/if}
 
 <section class="panel">
   {#if view === 'incoming'}
@@ -361,6 +393,13 @@
         {#if doc.freigegeben_am} · {t('incoming.released_on', { am: dateTime(doc.freigegeben_am), von: doc.freigegeben_von ?? '' })}{/if}
         {#if doc.saldo != null} · {t('journal.balance')} <strong class="mono">{euro(doc.saldo)}</strong>{/if}
       </p>
+      {#if doc.warnungen?.length}
+        <div class="note warnbox" role="alert">
+          <strong>{t('incoming.warnings')}</strong>
+          <ul>{#each doc.warnungen as w}<li>{w}</li>{/each}</ul>
+        </div>
+      {/if}
+      {#if doc.belegtyp && doc.belegtyp !== '380'}<p class="small">{t('incoming.doc_type')} <span class="mono">{doc.belegtyp}</span></p>{/if}
       {@render fields(form, doc.status === 'neu')}
       {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
       {#if doc.buchungen?.length}
@@ -438,6 +477,9 @@
   tfoot td { font-weight: 600; border-top: 1px solid var(--line-2); }
   .note { padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 1px solid var(--line-2); background: var(--silk); }
   .warn { color: var(--amber-ink, #8a5a00); }
+  .warnbox { border-color: var(--amber-ink, #8a5a00); color: var(--amber-ink, #8a5a00); margin-bottom: var(--s2); }
+  .warnbox ul { margin: var(--s1, 4px) 0 0; padding-left: 1.2em; }
+  .mails { margin-bottom: var(--s3); }
   .bad { color: var(--danger, #b00020); }
   .ok { color: var(--ok, #2e7d32); }
   .copper { color: var(--copper, #b0652b); }

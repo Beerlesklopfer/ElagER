@@ -581,6 +581,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/open", get(incoming_open))
         .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
         .route("/sales/incoming/poll", post(incoming_poll))
+        .route("/sales/incoming/mails", get(incoming_mails))
+        .route("/sales/incoming/mails/{id}/retry", post(incoming_mail_retry))
         .route("/sales/incoming/payments/{booking_id}/cancel", post(incoming_payment_cancel))
         .route("/sales/incoming/{id}", get(incoming_get).put(incoming_update))
         .route("/sales/incoming/{id}/plan", get(incoming_plan))
@@ -1591,6 +1593,17 @@ async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<
     }
     headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox"));
     Ok((headers, bytes).into_response())
+}
+
+/// Mails of the incoming-invoice account that need a look (not captured, a note, a move failing).
+async fn incoming_mails(State(st): State<Shared>) -> R<Vec<crate::incomingmail::MailProblem>> {
+    Ok(Json(crate::incomingmail::problems(&st.db).await?))
+}
+
+/// Forgets a failed mail: the next fetch looks at it again.
+async fn incoming_mail_retry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    crate::incomingmail::retry(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 /// Fetches incoming invoices from the mail account now (`crate::incomingmail`).
