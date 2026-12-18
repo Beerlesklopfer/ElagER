@@ -16,6 +16,7 @@
   import Firmware from './Firmware.svelte';
   import ReleaseFiles from './ReleaseFiles.svelte';
   import { checkFiles, uploadFiles } from '../lib/releasefiles.js';
+  import { revView, setShowCancelled } from '../lib/revisionview.svelte.js';
 
   let { projectId, name = '', line = $bindable('main'), onchange = () => {} } = $props();
   let ov = $state(null);
@@ -58,11 +59,14 @@
   const curName = $derived(isMain ? 'main' : cur.name);
   const frozenNow = $derived(isMain ? ov?.frozen : cur?.frozen);
   const lineTitle = (l) => (l.main ? (l.display_name ? `${t('variants.main')} – ${l.display_name}` : t('variants.main')) : l.display_name ? `${l.name} – ${l.display_name}` : l.name);
+  // cancelled revisions (status 4) stay in database and git, hidden unless shown
+  const cancelledCount = $derived((ov?.versions ?? []).filter((v) => v.cancelled).length);
+  const shown = $derived((ov?.versions ?? []).filter((v) => !v.cancelled || revView.showCancelled));
   // versions grouped per line (one group without heading as long as there are no variants)
   const groups = $derived(
     lines.length > 1
-      ? lines.map((l) => ({ l, vs: (ov?.versions ?? []).filter((v) => same(v.line, l.main ? 'main' : l.name)) }))
-      : [{ l: null, vs: ov?.versions ?? [] }],
+      ? lines.map((l) => ({ l, all: (ov?.versions ?? []).filter((v) => same(v.line, l.main ? 'main' : l.name)), vs: shown.filter((v) => same(v.line, l.main ? 'main' : l.name)) }))
+      : [{ l: null, all: ov?.versions ?? [], vs: shown }],
   );
   const statusOpts = $derived((ov?.status_codes ?? []).map((c) => ({ value: c.code, label: `${c.kurz} – ${c.text}` })));
   const statusText = (s) => ov?.status_codes.find((c) => c.code === s)?.text ?? '';
@@ -219,10 +223,24 @@
       status: Number(val.status),
       bearbeiter: String(val.bearbeiter ?? '').trim(),
     };
-    try { await api.put(`/projects/${projectId}/revisions/${edVersion.row.id}`, body); }
+    let r;
+    try { r = await api.put(`/projects/${projectId}/revisions/${edVersion.row.id}`, body); }
     catch (e) { edError = t('revisions.edit_failed', { error: e.message }); throw e; }
     toast(t('revisions.edited', { v: edVersion.label }));
+    if (wasFrozen(edVersion.row.id) && r?.line_frozen?.version_id !== edVersion.row.id) freezeToast(r?.line_frozen);
     try { await load(); onchange(); } catch (e) { fail(e); }
+  }
+  const wasFrozen = (vid) => ov?.frozen?.version_id === vid || lines.some((l) => l.frozen?.version_id === vid);
+  const freezeToast = (f) => toast(f ? t('revisions.freeze_moved', { v: f.label }) : t('revisions.freeze_cleared'));
+  // data from before the rule: the line is still frozen at a cancelled revision;
+  // setting "storniert" again applies the rule (database only, tags stay)
+  async function fixFreeze() {
+    busy = true;
+    try {
+      const r = await api.put(`/projects/${projectId}/revisions/${frozenNow.version_id}`, { status: 4 });
+      freezeToast(r?.line_frozen);
+      await load(); onchange();
+    } catch (e) { fail(new Error(t('revisions.edit_failed', { error: e.message }))); } finally { busy = false; }
   }
   // firmware releases (from the firmware section) per hardware revision
   let fw = $state(null);
@@ -254,6 +272,10 @@
   <section class="state" class:frozen={frozenNow}>
     {#if frozenNow}
       <p><strong>{t('revisions.frozen', { v: frozenNow.label })}</strong> {isMain ? t('revisions.frozen_hint') : t('variants.frozen_hint')}</p>
+      {#if frozenNow.cancelled}
+        <p class="bad">{t('revisions.frozen_on_cancelled', { v: frozenNow.label })}
+          <button class="btn small" onclick={fixFreeze} disabled={busy} title={t('revisions.fix_freeze_hint')}>{t('revisions.fix_freeze')}</button></p>
+      {/if}
     {:else}
       <p>{t('revisions.editable')}</p>
     {/if}
@@ -286,6 +308,12 @@
   </section>
 
   {#if relfilesError}<p class="bad small">{t('relfiles.title')}: {relfilesError}</p>{/if}
+  {#if cancelledCount}
+    <label class="small showcancelled" title={t('revisions.show_cancelled_hint')}>
+      <input type="checkbox" checked={revView.showCancelled} onchange={(e) => setShowCancelled(e.currentTarget.checked)} />
+      {t('revisions.show_cancelled', { n: cancelledCount })}
+    </label>
+  {/if}
   {#if ov.versions.length}
     {#each groups as g (g.l?.name ?? '')}
     {#if g.l}<h3 class:curline={same(g.l.main ? 'main' : g.l.name, curName)}>{lineTitle(g.l)}{#if !g.l.main} <span class="muted small mono">{g.l.branch}</span>{/if}
@@ -295,7 +323,7 @@
       <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
       <tbody>
         {#each g.vs as v (v.row.id)}
-          <tr class:current={ov.frozen?.version_id === v.row.id || lines.some((l) => l.frozen?.version_id === v.row.id)}>
+          <tr class:current={wasFrozen(v.row.id)} class:cancelled={v.cancelled}>
             <td class="mono"><strong>{v.label}</strong></td>
             <td class="mono small">
               {#if v.tag}
@@ -323,7 +351,7 @@
       </tbody>
     </table>
     {:else}
-    <p class="empty small">{t('revisions.empty')}</p>
+    <p class="empty small">{g.all.length ? t('revisions.only_cancelled') : t('revisions.empty')}</p>
     {/if}
     {/each}
   {:else}
@@ -382,6 +410,8 @@
   .ok { color: var(--green); }
   ul { margin: 0; padding-left: 1.2em; }
   tr.current td { background: var(--copper-tint); }
+  tr.cancelled td { color: var(--ink-3); }
+  .showcancelled { display: inline-flex; gap: var(--s2); align-items: center; margin: var(--s3) 0 0; color: var(--ink-2); }
   .rowbtns { white-space: nowrap; }
   .pre { white-space: pre-line; }
   h3.curline { color: var(--copper); }

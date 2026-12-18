@@ -3520,7 +3520,11 @@ async fn project_revision_update(State(st): State<Shared>, User(a): User, Path((
     // saved: the answer is built from the row; without folder no tag state
     let dir = project_folder(&st, id).await.ok().flatten();
     let line = domain::variants::line_of_version(&st.db, vid).await.unwrap_or(None);
-    Ok(Json(domain::revisions::describe(row, line, dir.as_deref()).await))
+    // the line's frozen state afterwards: "storniert" may have moved it
+    let frozen = domain::revisions::line_frozen(&st.db, id, line.as_deref()).await.ok().flatten();
+    let mut j = domain::revisions::describe(row, line, dir.as_deref()).await;
+    j["line_frozen"] = serde_json::to_value(frozen).unwrap_or_default();
+    Ok(Json(j))
 }
 
 async fn project_revision_positions(State(st): State<Shared>, Path((id, vid)): Path<(i64, i64)>) -> R<Vec<crate::db::Row>> {
@@ -5364,6 +5368,14 @@ mod login_tests {
         let r = http(addr, "PUT", &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &json!({"status": 2}).to_string()).await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.json()["row"]["status"], 2);
+        assert_eq!(r.json()["line_frozen"]["version_id"].as_i64(), Some(vid), "{}", r.body);
+        // cancelling the only (frozen) version: listed with `cancelled`, the project no longer frozen
+        let r = http(addr, "PUT", &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &json!({"status": 4}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["line_frozen"].is_null(), "{}", r.body);
+        let ov = http(addr, "GET", &format!("/api/projects/{id}/revisions"), &[("Cookie", ben.as_str())], "").await.json();
+        assert!(ov["frozen"].is_null(), "{ov}");
+        assert_eq!(ov["versions"][0]["cancelled"], true, "{ov}");
     }
 
     /// Datasheet download over REST: locked in an open network without token;

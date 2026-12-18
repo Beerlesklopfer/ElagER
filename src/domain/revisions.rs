@@ -47,6 +47,9 @@ pub const STATUS: &[super::codes::Code] = &[
     super::codes::u(5, "G", "gesperrt"),
 ];
 pub const STATUS_FREIGEGEBEN: i64 = 2;
+/// `projektversion.Status` "storniert": kept in the database and git, hidden in
+/// the GUI by default; a frozen line never stays on such a version.
+pub const STATUS_STORNIERT: i64 = 4;
 
 /// Prefix of `projektversion.Info` written by ElageR: `git <tag> <commit>`.
 const INFO_GIT: &str = "git ";
@@ -56,6 +59,19 @@ const INFO_GIT: &str = "git ";
 pub struct Frozen {
     pub version_id: i64,
     pub label: String,
+    /// The version is cancelled (status 4): data from before the rule that
+    /// moves the freeze back; setting status 4 again on it applies the rule.
+    pub cancelled: bool,
+}
+
+impl Frozen {
+    fn of(vid: i64, v: Option<&Row>) -> Frozen {
+        Frozen {
+            version_id: vid,
+            label: v.map(label).unwrap_or_else(|| format!("#{vid}")),
+            cancelled: v.and_then(|v| v.int("status")) == Some(STATUS_STORNIERT),
+        }
+    }
 }
 
 pub fn label(v: &Row) -> String {
@@ -329,7 +345,7 @@ pub async fn prepare(db: &Db, id: i64, r: &NewRevision) -> Result<String> {
 pub async fn frozen_line(db: &Db, l: &super::variants::Line) -> Result<Option<Frozen>> {
     let Some(vid) = l.frozen_version_id else { return Ok(None) };
     let v = crud::get(db, "projektversion", vid).await?;
-    Ok(Some(Frozen { version_id: vid, label: v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}")) }))
+    Ok(Some(Frozen::of(vid, v.as_ref())))
 }
 
 /// The `projektversion` row of a release of project row `p`.
@@ -544,9 +560,78 @@ pub async fn update_meta(db: &Db, actor: &Actor, id: i64, vid: i64, m: &MetaChan
             None => not_found(format!("Version #{vid} gehört nicht zu Projekt #{id} oder gibt es nicht")),
         })?;
     crud::update(&mut tx, "projektversion", vid, &d).await?;
+    if m.status == Some(STATUS_STORNIERT) {
+        refreeze_after_cancel(&mut tx, &p, vid).await?;
+    }
     let row = crud::get_tx(&mut tx, "projektversion", vid).await?.ok_or_else(|| not_found(format!("Version #{vid} nicht gefunden")))?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// Version `vid` of project row `p` was set to "storniert": when its line
+/// (main line or variant) is frozen at it, the freeze moves back to the newest
+/// other non-cancelled version of the same line; without one the line is no
+/// longer frozen (main line: like "Neue Revision beginnen", with EleLa's copy of
+/// the project row). Database only: git tags, commits, positions and files stay.
+async fn refreeze_after_cancel(tx: &mut Tx, p: &Row, vid: i64) -> Result<()> {
+    let id = p.int("id").unwrap_or(0);
+    let lines = super::variants::available(&tx.schema);
+    let line_id = if lines {
+        tx.query(&format!("SELECT Linie_ID AS l FROM {} WHERE ProjektVersion_ID = ?", super::variants::VERSION_TABLE), &[Value::Int(vid)])
+            .await?
+            .first()
+            .and_then(|r| r.int("l"))
+    } else {
+        None
+    };
+    let back_sql = |of_line: &str| {
+        format!(
+            "SELECT ID FROM projektversion WHERE Projekt_ID = ? AND ID <> ? AND COALESCE(Geloescht, 0) = 0 \
+             AND COALESCE(Status, 0) <> {STATUS_STORNIERT}{of_line} ORDER BY ID DESC LIMIT 1"
+        )
+    };
+    match line_id {
+        None => {
+            if p.int("projektversion_id") != Some(vid) {
+                return Ok(());
+            }
+            let of_main = if lines {
+                format!(" AND NOT EXISTS (SELECT 1 FROM {} vl WHERE vl.ProjektVersion_ID = projektversion.ID)", super::variants::VERSION_TABLE)
+            } else {
+                String::new()
+            };
+            let back = tx.query(&back_sql(&of_main), &[Value::Int(id), Value::Int(vid)]).await?.first().and_then(|r| r.int("id"));
+            match back {
+                Some(b) => {
+                    crud::update(tx, "projekt", id, &crate::data! {"projektversion_id" => b}).await?;
+                }
+                None => {
+                    copy_row(tx, "projekt", p, crate::data! {"id_id_version" => id}).await?;
+                    crud::update(tx, "projekt", id, &crate::data! {"projektversion_id" => Value::Null}).await?;
+                }
+            }
+        }
+        Some(l) => {
+            if super::variants::lock(tx, l).await?.frozen_version_id != Some(vid) {
+                return Ok(());
+            }
+            let of_line = format!(" AND EXISTS (SELECT 1 FROM {} vl WHERE vl.ProjektVersion_ID = projektversion.ID AND vl.Linie_ID = ?)", super::variants::VERSION_TABLE);
+            let back = tx.query(&back_sql(&of_line), &[Value::Int(id), Value::Int(vid), Value::Int(l)]).await?.first().and_then(|r| r.int("id"));
+            super::variants::set_frozen(tx, l, back).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Frozen state of line `line` (None/`main`: main line) of project `id` after a change.
+pub async fn line_frozen(db: &Db, id: i64, line: Option<&str>) -> Result<Option<Frozen>> {
+    match super::variants::variant(db, id, line).await? {
+        Some(l) => frozen_line(db, &l).await,
+        None => match crud::get(db, "projekt", id).await? {
+            Some(p) => frozen(db, &p).await,
+            None => Ok(None),
+        },
+    }
 }
 
 /// A version as `project_revisions` shows it, built from the row alone: label,
@@ -592,6 +677,8 @@ pub struct RevisionInfo {
     pub label: String,
     /// `main` or the name of the variant the version belongs to.
     pub line: String,
+    /// Status 4 (storniert): listed, but hidden in the GUI by default.
+    pub cancelled: bool,
     /// Tag name ElageR stored, or the one the scheme gives for version/revision.
     pub tag: Option<String>,
     /// Commit stored at release time.
@@ -634,7 +721,7 @@ pub struct LineInfo {
 pub async fn frozen(db: &Db, p: &Row) -> Result<Option<Frozen>> {
     let Some(vid) = p.int("projektversion_id") else { return Ok(None) };
     let v = crud::get(db, "projektversion", vid).await?;
-    Ok(Some(Frozen { version_id: vid, label: v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}")) }))
+    Ok(Some(Frozen::of(vid, v.as_ref())))
 }
 
 /// Versions of project `id` next to the tags of its repository.
@@ -664,6 +751,7 @@ pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::pat
         versions.push(RevisionInfo {
             label: line_label(&v, line),
             line: line.unwrap_or(super::variants::MAIN).to_string(),
+            cancelled: v.int("status") == Some(STATUS_STORNIERT),
             tag_present: found.is_some(),
             tag_moved: matches!((found, &commit), (Some(f), Some(c)) if &f.commit != c),
             tag,
@@ -1041,6 +1129,87 @@ mod tests {
         let v2 = freeze(&db, &a, pj, &rev("1.0", "B"), None).await.unwrap();
         assert!(snapshot(&db, pj, v2.version_id, &dir, &cache).await.is_err());
         remove_tree(&cache).unwrap();
+    }
+
+    /// "storniert" on the version a line is frozen at moves the freeze back to
+    /// the newest non-cancelled version of that line (main line and variant),
+    /// else the line is unfrozen; status back from 4 moves nothing; tags stay.
+    #[tokio::test]
+    async fn cancel_moves_freeze_back() {
+        let (_d, db, a) = setup().await;
+        let pj = ins(&db, "projekt", data! {"bezeichnung" => "Pi"}).await;
+        ins(&db, "projektpos", data! {"projekt_id" => pj, "symbol" => "R1", "wert" => "10k"}).await;
+        let cancel = MetaChange { status: Some(STATUS_STORNIERT), ..Default::default() };
+        let pv = |db: &Db| {
+            let db = db.clone();
+            async move { crud::get(&db, "projekt", pj).await.unwrap().unwrap().int("projektversion_id") }
+        };
+        let v1 = freeze(&db, &a, pj, &rev("1.0", "A"), Some(("v1.0-A", "c1"))).await.unwrap().version_id;
+        unfreeze(&db, &a, pj).await.unwrap();
+        let v2 = freeze(&db, &a, pj, &rev("1.1", "B"), Some(("v1.1-B", "c2"))).await.unwrap().version_id;
+        unfreeze(&db, &a, pj).await.unwrap();
+        let v3 = freeze(&db, &a, pj, &rev("1.2", "B"), Some(("v1.2-B", "c3"))).await.unwrap().version_id;
+
+        // a variant line frozen at its own version, untouched by the main line
+        let mut tx = db.begin("t").await.unwrap();
+        tx.execute(
+            "INSERT INTO elager_projektlinie (Projekt_ID, Projekt_GUID, Name, Name_Klein) \
+             SELECT ID, NULLIF(TRIM(IDGUID), ''), 'RPI', 'rpi' FROM projekt WHERE ID = ?",
+            &[Value::Int(pj)],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let line = super::super::variants::find(&db, pj, Some("RPI")).await.unwrap();
+        let w1 = freeze_variant(&db, &a, pj, &line, &rev("1.0", "A"), Some(("v1.0-RPI-A", "d1"))).await.unwrap().version_id;
+        unfreeze_variant(&db, &a, pj, "RPI").await.unwrap();
+        let w2 = freeze_variant(&db, &a, pj, &line, &rev("1.1", "A"), None).await.unwrap().version_id;
+
+        // a version the line is not frozen at: nothing moves
+        update_meta(&db, &a, pj, v1, &cancel).await.unwrap();
+        assert_eq!(pv(&db).await, Some(v3));
+        update_meta(&db, &a, pj, v1, &MetaChange { status: Some(2), ..Default::default() }).await.unwrap();
+        // existing data: frozen at a cancelled version is reported as such
+        let mut tx = db.begin("t").await.unwrap();
+        crud::update(&mut tx, "projektversion", v3, &data! {"status" => STATUS_STORNIERT}).await.unwrap();
+        tx.commit().await.unwrap();
+        let ov = overview(&db, pj, Ok(None)).await.unwrap();
+        assert!(ov.frozen.as_ref().is_some_and(|f| f.version_id == v3 && f.cancelled), "{:?}", ov.frozen);
+        assert!(ov.versions.iter().any(|v| v.row.int("id") == Some(v3) && v.cancelled));
+        // cancelling it (again) repairs: back to 1.1 Rev. B, tag and commit stay
+        let row = update_meta(&db, &a, pj, v3, &cancel).await.unwrap();
+        assert_eq!(git_ref(&row), Some(("v1.2-B".into(), Some("c3".into()))));
+        assert_eq!(pv(&db).await, Some(v2));
+        let f = line_frozen(&db, pj, None).await.unwrap().unwrap();
+        assert_eq!((f.version_id, f.label.as_str(), f.cancelled), (v2, "1.1 Rev. B", false));
+        // the variant stays frozen at its own version
+        assert_eq!(line_frozen(&db, pj, Some("RPI")).await.unwrap().map(|f| f.version_id), Some(w2));
+        // status back from 4 moves nothing
+        update_meta(&db, &a, pj, v3, &MetaChange { status: Some(2), ..Default::default() }).await.unwrap();
+        assert_eq!(pv(&db).await, Some(v2));
+        // v3 cancelled again (not frozen there: nothing moves), then v2: back to v1
+        update_meta(&db, &a, pj, v3, &cancel).await.unwrap();
+        update_meta(&db, &a, pj, v2, &cancel).await.unwrap();
+        assert_eq!(pv(&db).await, Some(v1));
+        // the last one: the main line is no longer frozen (EleLa copy of the project row)
+        let copies = |db: &Db| {
+            let db = db.clone();
+            async move { db.scalar("SELECT COUNT(*) AS n FROM projekt WHERE ID_ID_Version = ?", &[Value::Int(pj)]).await.unwrap().as_i64().unwrap() }
+        };
+        let before = copies(&db).await;
+        update_meta(&db, &a, pj, v1, &cancel).await.unwrap();
+        assert_eq!(pv(&db).await, None);
+        assert_eq!(copies(&db).await, before + 1);
+        // the positions are untouched
+        assert_eq!(current(&db, pj).await, ["R1=10k"]);
+        // the variant: back to its older version, then unfrozen; the main line stays
+        update_meta(&db, &a, pj, w2, &cancel).await.unwrap();
+        assert_eq!(line_frozen(&db, pj, Some("RPI")).await.unwrap().map(|f| f.version_id), Some(w1));
+        update_meta(&db, &a, pj, w1, &cancel).await.unwrap();
+        assert!(line_frozen(&db, pj, Some("RPI")).await.unwrap().is_none());
+        assert_eq!(pv(&db).await, None);
+        let w1row = crud::get(&db, "projektversion", w1).await.unwrap().unwrap();
+        assert_eq!(git_ref(&w1row), Some(("v1.0-RPI-A".into(), Some("d1".into()))));
     }
 
     /// Metadata of a released version of a frozen project can be corrected;
