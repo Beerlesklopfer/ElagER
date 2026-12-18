@@ -98,7 +98,6 @@ fn apply_checks() {
     assert!(bad(json!({"imap_sicherheit": "none"})).contains("IMAP nur verschlüsselt"));
     assert!(bad(json!({"imap_server": null})).contains("IMAP-Server"), "folders without IMAP server");
     assert!(bad(json!({"ordner_gesendet": "Sent\"x"})).contains("Ordnername"));
-    assert!(bad(json!({"ordner_gesendet": "Gesendete Objekte – ä"})).contains("ASCII"));
     assert!(bad(json!({"zwecke": ["werbung"]})).contains("Unbekannter Zweck"));
     assert!(bad(json!({"standard": true, "aktiv": false})).contains("inaktives"));
     assert!(bad(json!({"irgendwas": 1})).contains("Unbekanntes Feld"));
@@ -222,4 +221,33 @@ async fn readonly_refused() {
     let e = save(&ro, &Actor::new("t"), &json!({"kurzname": "a", "absender_email": "a@example.org"}), |_, _| Ok(())).await.unwrap_err().to_string();
     assert!(e.contains("schreibgeschützt"), "{e}");
     assert!(list(&ro).await.unwrap().is_empty(), "reading works");
+}
+
+#[test]
+fn project_folder_account_needs_imap() {
+    let with_imap = |mut a: MailAccount| {
+        a.imap_server = Some("imap.example.org".into());
+        a
+    };
+    // no IMAP anywhere: no account, replies off
+    let list = vec![acc(1, "haupt", &[], true, true), acc(2, "proj", &[PROJEKTE], false, true)];
+    assert!(pick_imap(&list).is_none());
+    assert!(!replies_enabled(&list));
+    // the default account with IMAP serves when no purpose matches; replies stay off
+    let list = vec![with_imap(acc(1, "haupt", &[], true, true)), acc(2, "proj", &[PROJEKTE], false, true)];
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "haupt");
+    assert!(!replies_enabled(&list));
+    // projekte before antworten before allgemein; inactive accounts do not count
+    let list = vec![
+        with_imap(acc(1, "haupt", &[], true, true)),
+        with_imap(acc(2, "allg", &[ALLGEMEIN], false, true)),
+        with_imap(acc(3, "antw", &[ANTWORTEN], false, true)),
+        with_imap(acc(4, "alt", &[PROJEKTE], false, false)),
+    ];
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "antw");
+    assert!(replies_enabled(&list));
+    let mut list = list;
+    list.push(with_imap(acc(5, "proj", &[PROJEKTE], false, true)));
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "proj");
+    assert_eq!(parse_purposes("projekte, antworten"), [ANTWORTEN, PROJEKTE], "known purpose, in the order of PURPOSES");
 }

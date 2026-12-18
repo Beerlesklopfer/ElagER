@@ -12,6 +12,7 @@ pub mod crud;
 pub mod decimal;
 pub mod ddl;
 pub mod ddl_journal;
+pub mod ddl_projectmail;
 pub mod ddl_offers;
 pub mod ddl_sales;
 pub mod guard;

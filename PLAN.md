@@ -2,7 +2,7 @@
 
 ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
 
-Stand: 17.12.2026, `development` = 0.5.0 (DDL-Version 31).
+Stand: 18.12.2026, `development` = 0.5.0 (DDL-Version 33).
 
 ---
 
@@ -17,7 +17,7 @@ Stand: 17.12.2026, `development` = 0.5.0 (DDL-Version 31).
 | **KI** | MCP-Server (`src/mcp.rs`, 147 Werkzeuge) | Lesen, Suchen, Buchen nach Rückfrage, Kamera, Wissen und Projekt-Wikis; lokales KI-Modell über eine OpenAI-kompatible Schnittstelle für den Kamera-Chat. |
 | **Codes** | `rxing`, im Browser als WebAssembly (`crates/scanread-wasm`) | QR-, DataMatrix- und Barcodes von Beuteln und Etiketten. |
 | **Dokumente** | Typst (`typst`, `typst-pdf`) | Rechnungen als PDF/A-3 mit ZUGFeRD/CII, Bestellscheine; Schriften werden mitgeliefert. |
-| **E-Mail** | `lettre` (SMTP, ohne Angabe lokales Relay) | Rechnungen, Zahlungserinnerungen und Bestellungen; Zugangsdaten nur in der Server-Konfiguration. |
+| **E-Mail** | `lettre` (SMTP, ohne Angabe lokales Relay), `async-imap` und `mail-parser` (IMAP) | Rechnungen, Zahlungserinnerungen und Bestellungen; Gesendet und Mailordner je Projekt per IMAP; Zugangsdaten nur in der Server-Konfiguration. |
 | **Website** | Hugo (`site/`) | Handbuch je Versionslinie, veröffentlicht über GitHub Pages. |
 
 Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf Englisch. Jede Änderung als eigener PR nach `development` mit Eintrag in `Changelog.md`.
@@ -75,6 +75,7 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
 - [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.
 - [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
+- [x] **Mailordner je Projekt**: Schalter „Mail“ je Projekt (Standard aus), IMAP-Ordner `Projekte/<Name>` (anlegen, umbenennen, nie löschen), Kopien versendeter Belege mit Projekt, Antworten per Message-ID aus dem Posteingang verschieben, Reiter „Mails“ (nur Text), DDL v33.
 
 ---
 

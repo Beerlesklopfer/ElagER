@@ -86,6 +86,9 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 # IMAP connection test of the mail accounts (Einstellungen → Mail; src/imap.rs); MIT OR Apache-2.0.
 # Tokio runtime only, TLS through tokio-rustls above (no native-tls)
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+# Reading the mails of a project folder as plain text, their attachments and the
+# headers replies are matched by (src/projectmail.rs); Apache-2.0 OR MIT
+mail-parser = "0.11"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

@@ -26,6 +26,7 @@
   import Board3D from '../components/Board3D.svelte';
   import GerberView from '../components/GerberView.svelte';
   import ProjectOrders from '../components/ProjectOrders.svelte';
+  import ProjectMails from '../components/ProjectMails.svelte';
   import Revisions from '../components/Revisions.svelte';
   import ProjectWiki from '../components/ProjectWiki.svelte';
   import { app } from '../lib/app.svelte.js';
@@ -248,6 +249,8 @@
     { key: 'auftrag', label: t('orders.order_no') },
     { key: 'handbuch', label: t('projects.folder'), type: 'dir', wide: true, hint: t('projects.folder_hint') },
     { key: 'beschreibung', label: t('common.description'), type: 'textarea' },
+    // the switch "Mail" (off by default); later in the tab Mails
+    ...(projId ? [] : [{ key: 'mail', label: t('pmail.switch'), type: 'checkbox', hint: t('pmail.new_hint') }]),
   ]);
   let newTyp = $state(0);
   // optional project folder as ZIP in the "new project" dialog, uploaded right after creating
@@ -311,6 +314,8 @@
       else {
         const r = await api.post('/projects', v);
         go('projects', r.id);
+        // the project is there; a mail switch that could not be set is a note from the server
+        if (r.hinweis) toast(r.hinweis, 'warn', 8000);
         // the project exists now: a failed upload is reported, the dialog closes anyway
         if (newZip) {
           const f = newZip; newZip = null;
@@ -395,7 +400,7 @@
     try { await api.del(`/t/projektdoku/${docId}`); toast(t('common.deleted')); docOpen = false; loadDetail(); } catch (e) { fail(e); }
   }
   const fotos = $derived(d ? d.fotos.filter((f) => f.hat_bild) : []);
-  const tabs = ['bom', 'sum', 'revisions', 'orders', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
+  const tabs = ['bom', 'sum', 'revisions', 'orders', 'mails', 'wiki', 'docs', 'pictures', 'board3d', 'gerber', 'folder'];
   // frozen as a version: project and BOM cannot change (EleLa)
   const locked = $derived(!!d?.frozen);
   // the BOM of the line shown: the main line's with the project, a variant's with its own release
@@ -713,6 +718,9 @@
 
       {:else if tab === 'orders'}
         {#key sel}<ProjectOrders projectId={sel} />{/key}
+
+      {:else if tab === 'mails'}
+        {#key sel}<ProjectMails projectId={sel} writable={can('projekte') && !app.info?.readonly} />{/key}
 
       {:else if tab === 'wiki'}
         <ProjectWiki projectId={sel} version={ver} page={route.query.wiki ?? ''} onchange={refresh} />
