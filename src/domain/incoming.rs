@@ -116,7 +116,7 @@ fn require(schema: &crate::db::Schema) -> Result<()> {
     }
 }
 
-fn check_case(case: &str) -> Result<String> {
+pub(crate) fn check_case(case: &str) -> Result<String> {
     let c = case.trim().to_lowercase();
     if EXPENSE_CASES.iter().any(|(k, _)| *k == c) || (c.starts_with("aufwand_") && c.len() > 8) {
         return Ok(c);
@@ -187,9 +187,30 @@ pub struct IncomingDoc {
     /// the bookings of the document (detail only)
     pub buchungen: Vec<Booking>,
     /// what to check before the release (detail only): supplier found by
-    /// name only, IBAN of the invoice unknown at the supplier, credit note
+    /// name only, IBAN of the invoice unknown at the supplier, credit note,
+    /// own receipt
     pub warnungen: Vec<String>,
+    /// `eigenbeleg` or `einlagebeleg` (v37, `domain::ownreceipt`); None: a supplier's document
+    pub art: Option<String>,
+    /// the lines of an own receipt or contribution (as on its PDF)
+    pub positionen: Option<J>,
+    /// further files (detail only; v37): the private receipts of a contribution …
+    pub anhaenge: Vec<Attachment>,
 }
+
+/// A further file of a document (`elager_eingangsbeleg_anhang`, without its bytes).
+#[derive(Debug, Clone, Serialize)]
+pub struct Attachment {
+    pub nr: i64,
+    pub datei_name: Option<String>,
+    pub datei_typ: Option<String>,
+    pub datei_sha256: String,
+    pub datei_groesse: Option<i64>,
+}
+
+/// `Art` of an own receipt (missing original) and of a contribution in kind (v37).
+pub const KIND_OWN: &str = "eigenbeleg";
+pub const KIND_DEPOSIT: &str = "einlagebeleg";
 
 fn length_of(b: Backend, col: &str) -> String {
     match b {
@@ -198,12 +219,12 @@ fn length_of(b: Backend, col: &str) -> String {
     }
 }
 
-fn select_sql(b: Backend, private: bool) -> String {
+fn select_sql(b: Backend, v37: bool) -> String {
     let m = |c: &str| dcol(b, &format!("e.{c}"));
-    let privat = if private { "e.Zahlung_Privat" } else { "NULL" };
+    let privat = if v37 { "e.Zahlung_Privat AS zahlung_privat, e.Art AS art, e.Positionen AS positionen" } else { "NULL AS zahlung_privat, NULL AS art, NULL AS positionen" };
     format!(
         "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
-         e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, {privat} AS zahlung_privat, \
+         e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, {privat}, \
          e.Bezahlt_Am, e.Zahlungskonto_ID, e.Bestellung_ID, b.Nummer AS bestellung_nr, e.Projekt_ID, e.Datei_Name, e.Datei_Typ, e.Datei_SHA256, \
          {} AS datei_groesse, e.Format, e.Quelle, e.Message_ID, e.Anhang_Nr, e.Mailkonto_ID, e.Postfach, e.Bemerkung, e.Belegtyp, e.Zuordnung, \
          e.Erfasst_Von, e.Freigegeben_Am, e.Freigegeben_Von FROM {TABLE} e LEFT JOIN {CREDITORS} k ON k.Adr_ID = e.Adr_ID \
@@ -275,6 +296,8 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
         erfasst_von: opt(r, "erfasst_von"),
         freigegeben_am: opt(r, "freigegeben_am"),
         freigegeben_von: opt(r, "freigegeben_von"),
+        art: opt(r, "art"),
+        positionen: opt(r, "positionen").and_then(|p| serde_json::from_str(&p).ok()),
         ..Default::default()
     })
 }
@@ -345,7 +368,44 @@ pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     (d.saldo, d.bezahlt) = amounts(&d, &rows);
     d.buchungen = rows;
     d.warnungen = warnings_tx(&mut tx, &d).await?;
+    if tx.schema.has_table(ATTACHMENTS) {
+        let sql = format!("SELECT Nr, Datei_Name, Datei_Typ, Datei_SHA256, {} AS datei_groesse FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ? ORDER BY Nr", length_of(tx.backend, "Datei"));
+        d.anhaenge = tx
+            .query(&sql, &[Value::Int(id)])
+            .await?
+            .iter()
+            .map(|r| Attachment {
+                nr: r.int("nr").unwrap_or_default(),
+                datei_name: opt(r, "datei_name"),
+                datei_typ: opt(r, "datei_typ"),
+                datei_sha256: text(r, "datei_sha256"),
+                datei_groesse: r.int("datei_groesse"),
+            })
+            .collect();
+    }
     Ok(d)
+}
+
+/// The table of further files (v37).
+pub const ATTACHMENTS: &str = crate::db::ddl_incoming::ATTACHMENTS;
+
+/// Further file `nr` of document `id`: (name, content type, bytes).
+pub async fn attachment(db: &Db, id: i64, nr: i64) -> Result<(String, String, Vec<u8>)> {
+    require(&*db.schema().await)?;
+    if !db.schema().await.has_table(ATTACHMENTS) {
+        return Err(not_found("Anhänge gibt es erst mit der ElageR-Erweiterung v37"));
+    }
+    let r = db
+        .query_one(&format!("SELECT Datei, Datei_Name, Datei_Typ FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ? AND Nr = ?"), &[Value::Int(id), Value::Int(nr)])
+        .await?
+        .ok_or_else(|| not_found(format!("Anhang {nr} des Eingangsbelegs {id} nicht gefunden")))?;
+    let bytes = match r.get("datei") {
+        Some(Value::Blob(b)) => b.clone(),
+        _ => return Err(not_found(format!("Anhang {nr} des Eingangsbelegs {id} hat keine Datei"))),
+    };
+    let name = opt(&r, "datei_name").unwrap_or_else(|| format!("anhang-{nr}"));
+    let typ = opt(&r, "datei_typ").unwrap_or_else(|| mime_of(&name, &bytes).to_string());
+    Ok((name, typ, bytes))
 }
 
 /// Normalised IBAN (no blanks, upper case).
@@ -360,6 +420,11 @@ async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
     let mut w = Vec::new();
     if d.status != NEW {
         return Ok(w);
+    }
+    match d.art.as_deref() {
+        Some(KIND_OWN) => w.push("Eigenbeleg – nur in Ausnahmefällen anerkannt (Originalbeleg fehlt; Grund und Angaben im PDF prüfen)".to_string()),
+        Some(KIND_DEPOSIT) => w.push("Einlagebeleg – Sacheinlage aus dem Privatvermögen, gebucht an Privateinlagen; die privaten Kaufbelege liegen als Anhänge bei".to_string()),
+        _ => {}
     }
     if d.belegtyp.as_deref() == Some(CREDIT_NOTE) {
         w.push("Gutschrift (Belegart 381): ElageR bucht Gutschriften noch nicht – Steuerberater fragen".to_string());
@@ -1013,7 +1078,7 @@ pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
 
 /// Checks that need the database (address, order, project, own bank account)
 /// and fills the supplier snapshot from the address when `refresh`.
-async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<()> {
+pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<()> {
     if let Some(a) = f.adr_id {
         let snap = supplier_snapshot(db, a).await?.ok_or_else(|| invalid(format!("Adresse {a} nicht gefunden")))?;
         if refresh {
@@ -1075,7 +1140,7 @@ pub struct MailSource {
     pub postfach: Option<String>,
 }
 
-fn clean_name(n: &str) -> String {
+pub(crate) fn clean_name(n: &str) -> String {
     let n: String = n.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| !c.is_control()).collect();
     let n = n.trim();
     match n.is_empty() {
@@ -1086,6 +1151,18 @@ fn clean_name(n: &str) -> String {
 
 /// Inserts a new document `f` (status neu) with its number in `tx`; returns (ID, number).
 pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option<(&NewFile, &str)>, source: Option<&MailSource>) -> Result<(i64, String)> {
+    insert_kind_tx(tx, actor, f, file, source, None).await
+}
+
+/// [`insert_tx`] of an own receipt or contribution: `kind` = (`Art`, `Positionen` as JSON), fixed from now on.
+pub(crate) async fn insert_kind_tx(
+    tx: &mut Tx,
+    actor: &Actor,
+    f: &Form,
+    file: Option<(&NewFile, &str)>,
+    source: Option<&MailSource>,
+    kind: Option<(&str, &str)>,
+) -> Result<(i64, String)> {
     let eingang = f.eingang_am.unwrap_or_else(super::today);
     let nr = sales::next_number(tx, DocKind::IncomingDoc, eingang.year()).await?;
     let m = decimal::param(Scale::Money);
@@ -1116,11 +1193,20 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
     // privately paid: Zahlungsart stays NULL (its CHECK of v35), Zahlung_Privat = 1 (v37)
     let private = f.zahlungsart.as_deref() == Some(PRIVATE);
     let zahlungsart = if private { None } else { f.zahlungsart.clone() };
-    let (pcol, pval) = match (private, has_private(&tx.schema)) {
+    let (mut pcol, mut pval) = match (private, has_private(&tx.schema)) {
         (true, false) => return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37")),
-        (true, true) => (", Zahlung_Privat", ", 1"),
-        (false, _) => ("", ""),
+        (true, true) => (", Zahlung_Privat".to_string(), ", 1".to_string()),
+        (false, _) => (String::new(), String::new()),
     };
+    let mut kind_vals = Vec::new();
+    if let Some((art, pos)) = kind {
+        if !has_private(&tx.schema) {
+            return Err(conflict("Eigen- und Einlagebelege brauchen die ElageR-Erweiterung v37"));
+        }
+        pcol.push_str(", Art, Positionen");
+        pval.push_str(", ?, ?");
+        kind_vals = vec![Value::Text(art.into()), Value::Text(pos.into())];
+    }
     let id = insert(
         tx,
         &format!(
@@ -1169,7 +1255,10 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
             t(&f.belegtyp),
             t(&f.zuordnung),
             opt_text(&actor.user),
-        ],
+        ]
+        .into_iter()
+        .chain(kind_vals)
+        .collect(),
     )
     .await?;
     Ok((id, nr))
@@ -1229,6 +1318,22 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     }
     let mut f = Form::of(&d);
     apply(&mut f, input)?;
+    // an own receipt or contribution: what its PDF shows stays (otherwise discard and create anew)
+    if d.art.is_some() {
+        let before = Form::of(&d);
+        let fixed = [
+            ("brutto", f.brutto != before.brutto),
+            ("netto/USt", (f.netto_19, f.ust_19, f.netto_7, f.ust_7, f.netto_0) != (before.netto_19, before.ust_19, before.netto_7, before.ust_7, before.netto_0)),
+            ("belegdatum", f.belegdatum != before.belegdatum),
+            ("lieferant_name", f.lieferant_name != before.lieferant_name && input.contains_key("lieferant_name")),
+        ];
+        if let Some((k, _)) = fixed.iter().find(|x| x.1) {
+            return Err(conflict(format!("{}: „{k}“ steht im PDF des Belegs und ist nicht änderbar – den Beleg verwerfen und neu erstellen", d.belegnr)));
+        }
+        if d.art.as_deref() == Some(KIND_DEPOSIT) && f.zahlungsart.as_deref() != Some(PRIVATE) {
+            return Err(conflict(format!("{}: ein Einlagebeleg wird immer an Privateinlagen gebucht (Zahlungsart privat)", d.belegnr)));
+        }
+    }
     if f.adr_id != d.adr_id {
         f.zuordnung = f.adr_id.map(|_| MATCH_MANUAL.to_string());
     }
@@ -1413,6 +1518,9 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
         if let Some(r) = dup {
             return Err(conflict(format!("Rechnung {f} dieses Lieferanten ist schon als {} gebucht – doppelt? Den neuen Beleg verwerfen", text(&r, "belegnr"))));
         }
+    }
+    if d.art.as_deref() == Some(KIND_DEPOSIT) && d.zahlungsart.as_deref() != Some(PRIVATE) {
+        return Err(invalid(format!("Eingangsbeleg {nr}: ein Einlagebeleg wird an Privateinlagen gebucht (Zahlungsart privat)")));
     }
     let acc = Accounts::on(tx, datum).await?;
     let (gegen, belegdatum) = match d.zahlungsart.as_deref() {

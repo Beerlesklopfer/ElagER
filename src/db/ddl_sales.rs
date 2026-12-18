@@ -183,7 +183,7 @@ pub(super) enum Ty {
 }
 
 impl Ty {
-    fn sql(self, b: Backend) -> String {
+    pub(super) fn sql(self, b: Backend) -> String {
         match (self, b) {
             (Ty::Id, Backend::Sqlite) => "INTEGER PRIMARY KEY AUTOINCREMENT".into(),
             (Ty::Id, Backend::Postgres) => "BIGSERIAL PRIMARY KEY".into(),

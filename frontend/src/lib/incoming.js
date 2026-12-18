@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Incoming documents (J2): the form of a document and back to the fields the
 // server takes (PUT/POST /api/sales/incoming). Amounts travel as decimal strings.
-import { decShow } from './sales.js';
+import { decShow, lineNet } from './sales.js';
 
 /** The expense cases a document may book (keys of the account mapping). */
 export const EXPENSE_CASES = ['wareneingang', 'werkzeug', 'gwg', 'buerobedarf', 'porto', 'software', 'fremdleistung', 'nebenkosten_geldverkehr'];
@@ -56,4 +56,42 @@ export function amountsOk(f, dec) {
   const vals = parts.map((p) => dec(p));
   if (g === null || vals.some((v) => v === null)) return false;
   return vals.reduce((s, v) => s + cents(v), 0) === cents(g);
+}
+
+/**
+ * The lines of an own receipt or contribution (v37) for the server: decimal
+ * strings, empty rows left out; `summe` in exact cents as "12.34". null when
+ * a quantity or price is no number, a quantity is not positive or – for a
+ * contribution (`deposit`) – a value is missing.
+ */
+export function ownLines(rows, dec, deposit = false) {
+  const positionen = [];
+  let total = 0;
+  for (const r of rows) {
+    const name = String(r.bezeichnung ?? '').trim();
+    if (!name && !String(r.menge ?? '').trim() && !String(r.einzelpreis ?? '').trim()) continue;
+    const menge = dec(String(r.menge ?? '').trim());
+    const preis = dec(String(r.einzelpreis ?? '').trim());
+    if (!name || menge === null || preis === null || menge.startsWith('-') || preis.startsWith('-') || Number(menge) === 0) return null;
+    if (deposit && Number(preis) === 0) return null;
+    const line = lineNet(menge, preis);
+    if (line === null) return null;
+    total += cents(line);
+    const p = { bezeichnung: name, menge, einzelpreis: preis };
+    if (r.bauteilvariante_id) p.bauteilvariante_id = r.bauteilvariante_id;
+    if (deposit) {
+      p.verkaeufer = String(r.verkaeufer ?? '').trim() || null;
+      p.kaufdatum = r.kaufdatum || null;
+    }
+    positionen.push(p);
+  }
+  return { positionen, summe: `${Math.trunc(total / 100)}.${String(total % 100).padStart(2, '0')}` };
+}
+
+/** A proposal from a stock movement as an editable line (the value usually comes from the user). */
+export function suggestionLine(s) {
+  return {
+    bezeichnung: s.bezeichnung ?? '', menge: String(s.menge ?? '1'), einzelpreis: s.epreis != null ? String(s.epreis).replace('.', ',') : '',
+    bauteilvariante_id: s.bauteilvariante_id ?? null, verkaeufer: '', kaufdatum: s.datum ?? '', bewegung_id: s.bewegung_id,
+  };
 }

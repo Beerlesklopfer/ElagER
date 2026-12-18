@@ -58,7 +58,7 @@ async fn released(db: &Db, fields: J) -> i64 {
 }
 
 /// Small business, bank account, customer 1 (what the server suite of the invoices set up).
-async fn setup() -> (tempfile::TempDir, Db, Store) {
+pub(crate) async fn setup() -> (tempfile::TempDir, Db, Store) {
     let dir = tempfile::tempdir().unwrap();
     let db = test_db(dir.path()).await;
     for sql in [

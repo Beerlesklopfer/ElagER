@@ -593,6 +593,9 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/payment", post(incoming_payment))
         .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
         .route("/sales/incoming/{id}/file", get(incoming_file))
+        .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
+        .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
+        .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1562,6 +1565,52 @@ async fn incoming_create(State(st): State<Shared>, User(a): User, mut form: axum
     Ok(Json(domain::incoming::create(&st.db, &a, &felder, file, prefill).await?))
 }
 
+/// Creates an own receipt or a contribution in kind (v37) with its PDF: field
+/// `felder` (JSON of `ownreceipt::Input` plus `art` = eigenbeleg |
+/// einlagebeleg and `confirm: true`), files `anhang` (any number, the private
+/// receipts). Status neu: nothing is booked before the release.
+async fn incoming_own(State(st): State<Shared>, User(a): User, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut felder = None;
+    let mut files = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => felder = Some(field.text().await.map_err(bad)?),
+            "anhang" => {
+                let name = field.file_name().unwrap_or("anhang").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                files.push(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, anhang)")).into()),
+        }
+    }
+    let felder = felder.ok_or_else(|| domain::invalid("felder fehlt"))?;
+    let body: OwnReceiptBody = serde_json::from_str(&felder).map_err(|e| domain::invalid(format!("felder: {e}")))?;
+    confirmed(&Confirm { confirm: body.confirm }, if body.art == domain::incoming::KIND_DEPOSIT { "Einlagebeleg erstellen" } else { "Eigenbeleg erstellen" })?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::ownreceipt::create(&st.db, &store, &a, &body.art, &body.input, files).await?))
+}
+
+#[derive(Deserialize)]
+struct OwnReceiptBody {
+    art: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::ownreceipt::Input,
+}
+
+#[derive(Deserialize)]
+struct SuggestionQuery {
+    projekt_id: Option<i64>,
+}
+
+/// Lines for a contribution from stock movements (see `ownreceipt::suggestions`).
+async fn incoming_deposit_suggestions(State(st): State<Shared>, Query(q): Query<SuggestionQuery>) -> R<Vec<domain::ownreceipt::Suggestion>> {
+    Ok(Json(domain::ownreceipt::suggestions(&st.db, q.projekt_id).await?))
+}
+
 /// Changes a document while it is neu: the keys sent (null clears).
 async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<serde_json::Map<String, J>>) -> R<domain::incoming::IncomingDoc> {
     Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
@@ -1603,6 +1652,17 @@ async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path
 /// The stored file: PDF inline, everything else as download (never rendered).
 async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (name, typ, bytes) = domain::incoming::file(&st.db, id).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// A further file of a document (v37: the private receipts of a contribution …).
+async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::incoming::attachment(&st.db, id, nr).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
+fn stored_file(name: String, typ: String, bytes: Vec<u8>) -> Result<Response, ApiError> {
     let safe = name.replace(['"', '\\', '\r', '\n'], "_");
     let pdf = typ == "application/pdf";
     let mut headers = HeaderMap::new();

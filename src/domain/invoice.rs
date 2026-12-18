@@ -88,6 +88,11 @@ impl Store {
         self.own_template("angebot.typ", invoicepdf::OFFER_TEMPLATE)
     }
 
+    /// The template of own receipts and contributions: `vorlage/eigenbeleg.typ`, else the built-in one.
+    pub fn own_receipt_template(&self) -> Result<String> {
+        self.own_template("eigenbeleg.typ", invoicepdf::OWN_RECEIPT_TEMPLATE)
+    }
+
     fn own_template(&self, name: &str, builtin: &str) -> Result<String> {
         let own = self.root.join("vorlage").join(name);
         match std::fs::read_to_string(&own) {
