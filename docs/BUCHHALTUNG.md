@@ -764,6 +764,24 @@ Festgeschriebene Perioden werden als festgeschrieben exportiert.
   verweigert der Export mit Nennung der Adresse (nie eine erfundene Nummer).
   Sachkonten müssen genau L Ziffern haben; mehrere Kontenrahmen im Zeitraum
   werden abgewiesen (ein Stapel kennt einen SKR).
+- **Sammelkonten erkennen (Review #193):** Die Kontenzuordnung
+  `forderungen`/`verbindlichkeiten` lässt sich auch nach Buchungen ändern
+  (`set_account` prüft das nicht). Deshalb gilt als Sammelkonto nicht nur die
+  heutige Zuordnung, sondern auch jedes Konto, das das Journal selbst als
+  solches benutzt hat: Soll-Konto der Rechnungsbuchung (`Rechnung_ID`, kein
+  Storno) = Forderungen; Haben-Konto der Freigabe eines Eingangsbelegs ohne
+  Sofortzahlung und Soll-Konto seiner Zahlung = Verbindlichkeiten. Buchungen
+  auf dem früheren Sammelkonto gehen so weiter auf das Personenkonto; die
+  Vorschau warnt („Kontenzuordnung … wurde geändert“). Steht ein Konto in
+  beiden Mengen, verweigert der Export.
+- **Warnungen zum Debitor (Review #193):** `adr.KundNr` ist bei Lieferanten
+  „unsere Kundennummer beim Lieferanten“; Debitorennummer bleibt dennoch die
+  EleLa-Kundennummer (Nutzer, 15.12.2026). Die Vorschau (und MCP) warnt,
+  wenn eine als Debitor exportierte Adresse auch Lieferant ist bzw. eine
+  Kreditorennummer hat, und wenn ihre heutige Kundennummer von der
+  `Kunde_Nr` auf ihren Rechnungen im Zeitraum abweicht (exportiert wird die
+  heutige). Warnungen zu gekürzten Belegfeldern stehen zusammengefasst
+  (Anzahl und die ersten fünf).
 - **Stammdaten (Debitoren/Kreditoren):** nur die im Zeitraum bebuchten
   Personenkonten: Kontonummer, Name (Firma → Adressatentyp Unternehmen, sonst
   „keine Angabe“), Kurzbezeichnung, USt-IdNr. (Land und Nummer getrennt),
@@ -816,7 +834,9 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
 5. Konto = Soll, Gegenkonto = Haben, Kennzeichen immer `S`; Storno ohne
    Generalumkehr; Länge Belegfeld 1 ≤ 36 mit eingeschränktem Zeichensatz;
    „Exportiert von“ ≤ 25 Zeichen, Bezeichnung ≤ 30.
-6. Zeichensatz Windows-1252 („ANSI“), Zeilenende CR LF.
+6. Zeichensatz Windows-1252 („ANSI“), Zeilenende CR LF. Zahlen und
+   Kennzeichen (Umsatz, Konten, Festschreibung, Adressatentyp,
+   Hauptbankverbindung …) stehen ohne Anführungszeichen, Texte in `"`.
 7. Nicht belegt: Buchungs-GUID, Leistungsdatum, Beleglink, KOST,
    Zahlungsbedingungen und weitere Bankverbindungen.
 
@@ -912,3 +932,4 @@ anzeigen ist noch offen.
 23. Kein Jahresabschluss: kein Vortrag des Ergebnisses auf das Kapitalkonto (für die EÜR nicht nötig). Offen, ob ein Abschluss je Jahr gewünscht ist.
 24. DATEV-Format (Feldfolge von Kopf, Buchungsstapel und Debitoren/Kreditoren, Formatversionen 13 und 5, Festschreibung im Kopf, Adressatentyp, gekürzte Stammdaten mit 51 Spalten): ohne lokale Spezifikation umgesetzt – mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen (Annahmen unter „Umsetzung J5“).
 25. Abweichende Sachkontenlänge (≠ 4): Kreditorennummern von ElageR sind fünfstellig und passen dann nicht; der Export lehnt ab. Offen, ob Konten mit Nullen aufgefüllt werden sollen.
+26. Eigene Debitorennummer analog `elager_kreditor` (vergeben bei der ersten Rechnung, unveränderlich) statt `adr.KundNr`, das bei Lieferanten die eigene Kundennummer beim Lieferanten ist und änderbar bleibt: Nutzer entscheidet; bis dahin warnt der Export (Review #193).

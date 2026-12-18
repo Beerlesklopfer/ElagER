@@ -135,11 +135,11 @@ fn master_lines() {
         assert_eq!(fields(l).len(), 51, "{l}");
     }
     let a = fields(lines[2]);
-    assert_eq!((a[0].as_str(), a[5].as_str(), a[6].as_str()), ("10001", "\"Erika Mustermann\"", "\"0\""));
+    assert_eq!((a[0].as_str(), a[5].as_str(), a[6].as_str()), ("10001", "\"Erika Mustermann\"", "0"));
     assert_eq!((a[14].as_str(), a[15].as_str(), a[17].as_str(), a[18].as_str(), a[19].as_str()), ("\"STR\"", "\"Hauptstraße 5\"", "\"54321\"", "\"Beispielheim\"", "\"DE\""));
-    assert_eq!((a[43].as_str(), a[44].as_str(), a[46].as_str(), a[48].as_str()), ("\"DE\"", "\"DE89370400440532013000\"", "\"COBADEFFXXX\"", "\"1\""));
+    assert_eq!((a[43].as_str(), a[44].as_str(), a[46].as_str(), a[48].as_str()), ("\"DE\"", "\"DE89370400440532013000\"", "\"COBADEFFXXX\"", "1"));
     let b = fields(lines[3]);
-    assert_eq!((b[1].as_str(), b[6].as_str()), ("\"Müller; \"\"Bauteile\"\" GmbH\"", "\"2\""));
+    assert_eq!((b[1].as_str(), b[6].as_str()), ("\"Müller; \"\"Bauteile\"\" GmbH\"", "2"));
     assert_eq!((b[8].as_str(), b[9].as_str()), ("\"DE\"", "\"123456789\""));
     assert_eq!((b[14].as_str(), b[44].as_str()), ("", ""), "no address, no bank");
 }
@@ -272,8 +272,9 @@ pub(crate) async fn suite(db: &Db, p: i64) {
     // an invoice booking of 2005 (invoices are issued today, so written directly)
     let ins = |nr: &str, datum: &str, adr: i64| {
         format!(
-            "INSERT INTO elager_buchung (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, Buchungsfall, Belegart, Belegnr, Adr_ID, Text, Periode) \
-             VALUES ('{nr}', '{datum}', '{datum} 10:00:00', 'test', '1400', '8195', 'SKR03', 250.00, 'EUR', 'erloese_kleinunternehmer', 'Rechnung', 'RE{nr}', {adr}, 'Rechnung Reparatur', '{}')",
+            "INSERT INTO elager_buchung (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Text, Periode) \
+             VALUES ('{nr}', '{datum}', '{datum} 10:00:00', 'test', '1400', '8195', 'SKR03', 250.00, 'EUR', 'erloese_kleinunternehmer', 'Rechnung', 'RE{nr}', {}, {adr}, 'Rechnung Reparatur', '{}')",
+            900_000 + adr,
             &datum[..7]
         )
     };
@@ -324,6 +325,18 @@ pub(crate) async fn suite(db: &Db, p: i64) {
     assert_eq!((ml[0][19].as_str(), ml[1][0].clone()), ("\"DE\"", kred.to_string()));
     assert_eq!((ml[1][1].as_str(), ml[1][9].as_str(), ml[1][44].as_str()), ("\"Müller; \"\"Bauteile\"\" GmbH\"", "\"123456789\"", ""));
 
+    // S2 of the review of #193: the mapping of the receivables changes after
+    // bookings exist – the booking on the former collective account still
+    // goes out on the debtor, with a warning
+    crate::domain::sales_company::set_account(db, &a, "SKR03", "forderungen", Some("1410"), None).await.unwrap();
+    let s = summary(db, &a, Some(date("2005-01-01")), Some(date("2005-12-31"))).await.unwrap();
+    assert!(s.exportierbar, "{:?}", s.fehler);
+    assert!(s.warnungen.iter().any(|w| w.contains("wurde geändert") && w.contains("1400") && w.contains("1410")), "{:?}", s.warnungen);
+    let f = batch(db, &a, Some(date("2005-01-01")), Some(date("2005-12-31"))).await.unwrap();
+    let last = decode(&f.bytes).split("\r\n").filter(|l| !l.is_empty()).last().map(fields).unwrap();
+    assert_eq!(last[6], kundnr.to_string(), "still the debtor");
+    crate::domain::sales_company::set_account(db, &a, "SKR03", "forderungen", Some("1400"), None).await.unwrap();
+
     // a period over the fiscal year is refused; with the fiscal year from July it is one
     assert!(summary(db, &a, Some(date("2005-12-01")), Some(date("2006-01-31"))).await.unwrap_err().to_string().contains("Wirtschaftsjahr"));
     save_settings(db, &a, &json!({"wj_beginn_monat": 7})).await.unwrap();
@@ -346,14 +359,65 @@ pub(crate) async fn suite(db: &Db, p: i64) {
     save_settings(db, &a, &json!({"sachkontenlaenge": 4})).await.unwrap();
 }
 
+/// The DDL of v40 runs twice without harm and keeps the settings (also on
+/// PostgreSQL and MariaDB through the server suite).
+async fn ddl_twice(db: &Db) {
+    let probe = match db.backend {
+        crate::db::Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
+        _ => "SELECT 1 WHERE 1 = 0",
+    };
+    let before = settings(db).await.unwrap();
+    for _ in 0..2 {
+        assert!(db.locked_unless(&[], probe, &crate::db::ddl_datev::statements(db.backend)).await.unwrap());
+    }
+    db.reload_schema().await.unwrap();
+    assert_eq!(settings(db).await.unwrap(), before);
+    assert_eq!(count(db, "SELECT COUNT(*) FROM elager_datev").await, 1);
+}
+
 pub(crate) async fn server_suite(db: &Db) {
     suite(db, 360).await;
+    ddl_twice(db).await;
 }
 
 #[tokio::test]
 async fn datev_on_sqlite() {
     let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
     suite(&db, 360).await;
+    ddl_twice(&db).await;
+}
+
+/// S1 of the review of #193: a debtor that is also a creditor, and a customer
+/// number that differs from the one on the address's invoices, are warned about.
+#[tokio::test]
+async fn debtor_warnings() {
+    use crate::domain::invoice::{create_draft, issue, LineInput, NewDraft};
+    let (_dir, db, store) = crate::domain::projectresult::tests::setup().await;
+    let a = actor();
+    save_settings(&db, &a, &json!({"beraternummer": 1001, "mandantennummer": 1})).await.unwrap();
+    let line = LineInput {
+        bezeichnung: "Reparatur".into(),
+        beschreibung: None,
+        menge: d("1"),
+        einheit: None,
+        einzelpreis: d("80.00"),
+        ust_kategorie: None,
+        ust_stufe: None,
+        bauteilvariante_id: None,
+        projektpos_id: None,
+    };
+    let inv = create_draft(&db, &a, &NewDraft { adr_id: Some(1), positionen: Some(vec![line]), ..Default::default() }).await.unwrap();
+    issue(&db, &store, &a, inv).await.unwrap();
+    let s = summary(&db, &a, None, None).await.unwrap();
+    assert!(s.exportierbar && s.debitoren == 1, "{:?}", s.fehler);
+    assert!(!s.warnungen.iter().any(|w| w.contains("Kreditor") || w.contains("weicht")), "{:?}", s.warnungen);
+    // the address gets a creditor number and another customer number
+    inc::ensure_creditor(&db, &a, 1).await.unwrap();
+    db.execute_raw("UPDATE adr SET KundNr = '10002' WHERE ID = 1").await.unwrap();
+    let s = summary(&db, &a, None, None).await.unwrap();
+    assert!(s.exportierbar, "{:?}", s.fehler);
+    assert!(s.warnungen.iter().any(|w| w.contains("zugleich Kreditor")), "{:?}", s.warnungen);
+    assert!(s.warnungen.iter().any(|w| w.contains("10002") && w.contains("weicht") && w.contains("10001")), "{:?}", s.warnungen);
 }
 
 /// Upgrade v38 → v40 on SQLite: the settings table comes, a second run changes nothing.

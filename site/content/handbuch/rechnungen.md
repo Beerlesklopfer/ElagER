@@ -156,6 +156,10 @@ Zeitraum wählen (innerhalb **eines** Wirtschaftsjahres – je Wirtschaftsjahr e
 
 Die Stammdaten enthalten nur die im Zeitraum bebuchten Personenkonten mit Name, Anschrift, USt-IdNr. und der ersten aktiven Bankverbindung der Adresse (IBAN vollständig – die Datei ist nur für den Steuerberater). **Das DATEV-Format ist ohne vorliegende Spezifikation umgesetzt: vor der ersten Übergabe mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen lassen.**
 
+Die Dateien **nicht in Excel öffnen und wieder speichern**: Excel macht aus Texten Formeln, ändert die Kodierung und streicht führende Nullen – die Datei ist danach für DATEV unbrauchbar. ElageR schützt die Texte nicht gegen Formeln, weil DATEV sie unverändert erwartet. Zum Ansehen einen Texteditor nehmen oder einfach neu herunterladen.
+
+Die Vorschau warnt auch, wenn eine als Debitor exportierte Adresse zugleich Lieferant ist (dort ist die Kundennummer oft „unsere Nummer beim Lieferanten“), wenn die Kundennummer einer Adresse von der auf ihren Rechnungen abweicht, und wenn die Kontenzuordnung von Forderungen oder Verbindlichkeiten nach Buchungen geändert wurde.
+
 ## Eingangsbelege (Ausgaben)
 
 Lieferantenrechnungen und Quittungen erfasst der Reiter **Eingangsbelege** im Bereich Buchhaltung. Gebucht wird erst bei der **Freigabe**; bis dahin ist ein Beleg frei änderbar und bucht nichts.

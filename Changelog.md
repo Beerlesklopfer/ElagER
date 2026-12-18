@@ -15,6 +15,15 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - **Wichtig:** Das DATEV-Format ist ohne lokal vorliegende Spezifikation umgesetzt; alle Annahmen (Feldfolge, Formatversionen 13/5, Festschreibung im Kopf, gekürzte Stammdaten) stehen in `docs/BUCHHALTUNG.md` unter „Umsetzung J5“ – vor der ersten Übergabe mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen lassen.
 - Tests: Kopfzeile, Feldanzahl je Zeile, Kodierung, Dezimalformat, Personenkonten, Festschreibekennzeichen, Wirtschaftsjahr-Grenze (auch abweichendes Wirtschaftsjahr), fehlende Berater-/Mandantennummer, ungeeignete Kundennummer, Storno, Texte mit Semikolon/Anführungszeichen/Umlauten, Upgrade auf v40 – auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
 
+Nach dem Review (#193):
+
+- **Personenkonten** werden nicht mehr allein über die heutige Kontenzuordnung erkannt: auch Konten, die das Journal selbst als Forderungen (Rechnungsbuchung) bzw. Verbindlichkeiten (Freigabe/Zahlung eines Eingangsbelegs) benutzt hat, gehen auf Debitor/Kreditor; wurde die Zuordnung nach Buchungen geändert, warnt die Vorschau.
+- **Warnungen** in Vorschau und MCP, wenn ein Debitor zugleich Lieferant ist bzw. eine Kreditorennummer hat und wenn die Kundennummer einer Adresse von der auf ihren Rechnungen abweicht; gekürzte Belegfelder zusammengefasst (Anzahl und die ersten fünf). Eigene Debitorennummer als offener Punkt 26 im Konzept.
+- Zahlen und Kennzeichen in beiden Dateien einheitlich ohne Anführungszeichen (Annahme, Prüfung durch Steuerberater).
+- Oberfläche: veraltete Antworten der Vorschau werden verworfen, ein geleertes Datumsfeld wird nicht sofort wieder gefüllt; ungespeicherte DATEV-Einstellungen zählen für die Rückfrage beim Verlassen von Einstellungen → Betrieb; gleichzeitiges erstes Speichern ergibt eine deutsche Meldung statt eines Datenbankfehlers.
+- Handbuch: DATEV-Dateien nicht in Excel öffnen und speichern. `docs/DATENMODELL.md` um `elager_datev` ergänzt.
+- Tests: geänderte Kontenzuordnung, Debitor-Warnungen, DDL von `elager_datev` zweimal ausgeführt (idempotent) auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
+
 ### 2026-12-18 – Finanzbuchhaltung J3: Kontenrahmen, manuelle Buchungen, Kontoblatt, Summen und Salden, EÜR, Festschreibung (`feat/fibu-j3`)
 
 - **Vollständiger Kontenrahmen** (neue Tabelle `elager_konto`, eine Tabelle mit Spalte `Kontenrahmen`): SKR04 aus der GnuCash-Vorlage (vollständig, GPL-2.0-or-later) ergänzt um scka-de/german-accounting (MIT), SKR03 als Vereinigung aus scka und der GnuCash-Beta-Vorlage – SKR03 ist damit **nicht** der vollständige DATEV-Rahmen. Die Konten der bisherigen Kontenzuordnung haben Vorrang (Nummer und Bezeichnung unverändert). Dateien `data/kontenrahmen/skr03_konten.csv`/`skr04_konten.csv`, Lizenzen in `LICENSES/` und `REUSE.toml`, Quellen im README. Einspielen beim Einrichten und Upgrade idempotent (fehlende anlegen, vorhandene nie ändern); änderbar sind nur Typ und Zeile der Anlage EÜR. Neuer Buchungsfall `privatentnahme` (SKR03 1800, SKR04 2100, Steuerberater prüft).

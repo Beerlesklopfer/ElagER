@@ -8,10 +8,13 @@
   import { t } from '../lib/i18n.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
 
+  // dirty: unsaved input (Einstellungen asks before leaving the page)
+  let { dirty = $bindable(0) } = $props();
   let v = $state(null);
   async function load() {
     try {
       const s = await api.get('/sales/datev/settings');
+      dirty = 0;
       v = { beraternummer: s.beraternummer ?? '', mandantennummer: s.mandantennummer ?? '', sachkontenlaenge: s.sachkontenlaenge, wj_beginn_monat: s.wj_beginn_monat };
     } catch (e) { fail(e); }
   }
@@ -30,7 +33,7 @@
 <header class="bar"><h2>{t('datev.settings')}</h2></header>
 <p class="muted small">{t('datev.settings_intro')}</p>
 {#if v}
-  <form class="form" onsubmit={save}>
+  <form class="form" onsubmit={save} oninput={() => (dirty = 1)} onchange={() => (dirty = 1)}>
     <label class="field">{t('datev.consultant')}<input type="text" inputmode="numeric" maxlength="7" bind:value={v.beraternummer} placeholder="1001–9999999" /></label>
     <label class="field">{t('datev.client')}<input type="text" inputmode="numeric" maxlength="5" bind:value={v.mandantennummer} placeholder="1–99999" /></label>
     <label class="field">{t('datev.account_length')}<input type="number" min="4" max="8" step="1" bind:value={v.sachkontenlaenge} required /></label>

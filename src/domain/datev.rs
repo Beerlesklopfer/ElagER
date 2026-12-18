@@ -187,6 +187,13 @@ pub async fn settings(db: &Db) -> Result<Settings> {
     settings_tx(&mut tx).await
 }
 
+fn is_unique_violation(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| match c.downcast_ref::<sqlx::Error>() {
+        Some(sqlx::Error::Database(d)) => d.kind() == sqlx::error::ErrorKind::UniqueViolation,
+        _ => false,
+    })
+}
+
 /// Saves the settings (one row, created on the first save).
 pub async fn save_settings(db: &Db, actor: &Actor, input: &J) -> Result<Settings> {
     if !available(&*db.schema().await) {
@@ -208,7 +215,13 @@ pub async fn save_settings(db: &Db, actor: &Actor, input: &J) -> Result<Settings
         }
         None => {
             d.insert("schluessel".into(), Value::Text(KEY.into()));
-            crud::insert(&mut tx, TABLE, &d).await?;
+            // two first saves at once: the unique key lets one win
+            if let Err(e) = crud::insert(&mut tx, TABLE, &d).await {
+                if is_unique_violation(&e) {
+                    return Err(super::conflict("Die DATEV-Einstellungen wurden gerade von anderer Stelle angelegt – bitte neu laden und erneut speichern"));
+                }
+                return Err(e);
+            }
         }
     }
     tx.commit().await?;
@@ -463,7 +476,10 @@ fn mcol(name: &str) -> usize {
     MASTER_COLUMNS.iter().position(|c| *c == name).expect("DATEV column")
 }
 
-/// One CSV field.
+/// One CSV field. ASSUMPTION: numbers and flags (amounts, accounts,
+/// dates, Festschreibung, Adressatentyp, Hauptbankverbindung) are written
+/// without quotes, texts (also codes like "S", "EUR", "STR", postcodes,
+/// document numbers) in quotes.
 #[derive(Debug, Clone, PartialEq)]
 enum F {
     Empty,
@@ -673,10 +689,10 @@ fn master_line(p: &Person) -> String {
     // ASSUMPTION: Adressatentyp 2 = Unternehmen, 0 = keine Angabe
     if p.firma.is_empty() {
         f[mcol("Name (Adressatentyp keine Angabe)")] = F::Text(p.name.chars().take(50).collect());
-        f[mcol("Adressatentyp")] = F::Text("0".into());
+        f[mcol("Adressatentyp")] = F::Raw("0".into());
     } else {
         f[mcol("Name (Adressatentyp Unternehmen)")] = F::Text(p.firma.chars().take(50).collect());
-        f[mcol("Adressatentyp")] = F::Text("2".into());
+        f[mcol("Adressatentyp")] = F::Raw("2".into());
     }
     let short = if p.firma.is_empty() { &p.name } else { &p.firma };
     f[mcol("Kurzbezeichnung")] = F::Text(short.chars().take(15).collect());
@@ -700,7 +716,7 @@ fn master_line(p: &Person) -> String {
         f[mcol("IBAN-Nr. 1")] = F::Text(p.iban.clone());
         f[mcol("SWIFT-Code 1")] = F::Text(p.bic.clone());
         f[mcol("Abw. Kontoinhaber 1")] = F::Text(p.kontoinhaber.chars().take(70).collect());
-        f[mcol("Kennz. Hauptbankverb. 1")] = F::Text("1".into());
+        f[mcol("Kennz. Hauptbankverb. 1")] = F::Raw("1".into());
     }
     line(&f)
 }
@@ -795,6 +811,57 @@ async fn last_locked(tx: &mut Tx) -> Result<Option<String>> {
     Ok(tx.scalar(&format!("SELECT MAX(Periode) FROM {}", super::periods::TABLE), &[]).await?.to_text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
+/// The collective accounts (Sammelkonten) per (chart, debtor): today's
+/// mapping of `forderungen` / `verbindlichkeiten` plus every account the
+/// journal used as such – the debit account of an invoice's issue booking
+/// (J1 always books receivables to revenue), the debit account of a payment
+/// of an incoming document, and the credit account of a release of an
+/// incoming document that was not paid at its release (the document row is
+/// frozen from its release on, so `Zahlungsart`/`Zahlung_Privat` still show
+/// that state).
+async fn collective_accounts(tx: &mut Tx, info: &ChartInfo, charts: &BTreeSet<String>) -> Result<BTreeMap<(String, bool), BTreeSet<String>>> {
+    let mut m: BTreeMap<(String, bool), BTreeSet<String>> = BTreeMap::new();
+    for c in charts {
+        if let Some(k) = info.case(c, journal::RECEIVABLES) {
+            m.entry((c.clone(), true)).or_default().insert(k.to_string());
+        }
+        if let Some(k) = info.case(c, ledger::PAYABLES) {
+            m.entry((c.clone(), false)).or_default().insert(k.to_string());
+        }
+    }
+    if !journal::available(&tx.schema) {
+        return Ok(m);
+    }
+    let t = journal::TABLE;
+    let incoming = tx.schema.has_col(t, "Eingangsbeleg_ID");
+    let no_doc = if incoming { " AND Eingangsbeleg_ID IS NULL" } else { "" };
+    let mut queries = vec![(format!("SELECT DISTINCT Kontenrahmen, Soll_Konto AS konto FROM {t} WHERE Belegart = 'Rechnung' AND Rechnung_ID IS NOT NULL AND Storno_Von_ID IS NULL{no_doc}"), true)];
+    if incoming {
+        queries.push((format!("SELECT DISTINCT Kontenrahmen, Soll_Konto AS konto FROM {t} WHERE Belegart = 'Zahlung' AND Eingangsbeleg_ID IS NOT NULL AND Storno_Von_ID IS NULL"), false));
+        let doc = super::incoming::TABLE;
+        if tx.schema.has_table(doc) {
+            let private = if tx.schema.has_col(doc, "Zahlung_Privat") { " AND COALESCE(e.Zahlung_Privat, 0) = 0" } else { "" };
+            queries.push((
+                format!(
+                    "SELECT DISTINCT b.Kontenrahmen, b.Haben_Konto AS konto FROM {t} b JOIN {doc} e ON e.ID = b.Eingangsbeleg_ID \
+                     WHERE b.Belegart = 'Rechnung' AND b.Storno_Von_ID IS NULL AND e.Zahlungsart IS NULL{private}"
+                ),
+                false,
+            ));
+        }
+    }
+    for (sql, debtor) in queries {
+        for r in tx.query(&sql, &[]).await? {
+            if let (Some(c), Some(k)) = (r.text("kontenrahmen"), r.text("konto")) {
+                if charts.contains(c.trim()) {
+                    m.entry((c.trim().to_string(), debtor)).or_default().insert(k.trim().to_string());
+                }
+            }
+        }
+    }
+    Ok(m)
+}
+
 /// Which personal account a side of a booking is.
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
@@ -839,11 +906,36 @@ pub(crate) async fn prepare(db: &Db, actor: &Actor, von: Option<NaiveDate>, bis:
         }
     }
 
-    // pass 1: which side of which booking is a personal account
+    // pass 1: which side of which booking is a personal account. The
+    // collective accounts come from the journal itself, not only from today's
+    // account mapping (S2 of the review of #193): the mapping of `forderungen`
+    // and `verbindlichkeiten` can be changed after bookings exist, and a
+    // booking keeps the account it was posted to.
+    let collective = collective_accounts(&mut tx, &info, &charts).await?;
+    for ((chart, debtor), set) in &collective {
+        if set.len() > 1 {
+            warnungen.push(format!(
+                "Kontenzuordnung „{}“ im Kontenrahmen {chart} wurde geändert: Buchungen auf {} gehen alle als Personenkonto hinaus",
+                if *debtor { "Forderungen" } else { "Verbindlichkeiten" },
+                set.iter().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    for chart in &charts {
+        let r = collective.get(&(chart.clone(), true));
+        let p = collective.get(&(chart.clone(), false));
+        if let (Some(r), Some(p)) = (r, p) {
+            let both: Vec<String> = r.intersection(p).cloned().collect();
+            if !both.is_empty() {
+                fehler.push(format!("Konto {} ist im Kontenrahmen {chart} zugleich Forderungs- und Verbindlichkeitenkonto: Kontenzuordnung prüfen", both.join(", ")));
+            }
+        }
+    }
     let side = |b: &Booking, konto: &str| -> Option<Side> {
-        if info.is(&b.kontenrahmen, konto, journal::RECEIVABLES) {
+        let is = |debtor: bool| collective.get(&(b.kontenrahmen.clone(), debtor)).is_some_and(|s| s.contains(konto));
+        if is(true) {
             Some(Side::Debtor)
-        } else if info.is(&b.kontenrahmen, konto, ledger::PAYABLES) {
+        } else if is(false) {
             Some(Side::Creditor)
         } else {
             None
@@ -908,6 +1000,44 @@ pub(crate) async fn prepare(db: &Db, actor: &Actor, von: Option<NaiveDate>, bis:
         }
     }
 
+    // the customer number is the debtor number (Nutzer, 15.12.2026), but at a
+    // supplier `adr.KundNr` means "our number with the supplier" (S1 of the
+    // review of #193): warn, and warn when it differs from the number the
+    // invoices were issued with
+    let has_supplier = tx.schema.has_col("adr", "Lieferant");
+    let snap = tx.schema.has_col("elager_rechnung", "Kunde_Nr");
+    let debtors: Vec<i64> = numbers.keys().filter(|(_, d)| *d).map(|(a, _)| *a).collect::<BTreeSet<_>>().into_iter().collect();
+    for adr in debtors {
+        let name = addrs.get(&adr).and_then(|a| a.as_ref()).map(|a| a.name.clone()).unwrap_or_default();
+        let kundnr = addrs.get(&adr).and_then(|a| a.as_ref()).map(|a| a.kundnr.clone()).unwrap_or_default();
+        let supplier = has_supplier && tx.scalar("SELECT Lieferant FROM adr WHERE ID = ?", &[Value::Int(adr)]).await?.as_i64().unwrap_or(0) != 0;
+        let creditor = has_creditors && tx.scalar("SELECT Kreditor_Nr FROM elager_kreditor WHERE Adr_ID = ?", &[Value::Int(adr)]).await?.as_i64().is_some();
+        if supplier || creditor {
+            warnungen.push(format!(
+                "Adresse „{name}“ ist Debitor {kundnr} und zugleich {}: bei Lieferanten ist die Kundennummer oft „unsere Kundennummer beim Lieferanten“ – Debitorennummer prüfen",
+                if creditor { "Kreditor" } else { "Lieferant" }
+            ));
+        }
+        if snap {
+            let ids: BTreeSet<i64> = bookings.iter().filter(|b| b.adr_id == Some(adr)).filter_map(|b| b.rechnung_id).collect();
+            let mut other: BTreeSet<String> = BTreeSet::new();
+            for id in ids {
+                if let Some(k) = tx.scalar("SELECT Kunde_Nr FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await?.to_text() {
+                    let k = k.trim().to_string();
+                    if !k.is_empty() && k != kundnr {
+                        other.insert(k);
+                    }
+                }
+            }
+            if !other.is_empty() {
+                warnungen.push(format!(
+                    "Adresse „{name}“: Kundennummer {kundnr} weicht von der Kundennummer auf ihren Rechnungen ab ({}) – exportiert wird {kundnr}",
+                    other.into_iter().collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+    }
+
     // pass 3: the rows
     let mut rows = Vec::with_capacity(bookings.len());
     let mut bad_accounts: BTreeSet<String> = BTreeSet::new();
@@ -962,8 +1092,10 @@ pub(crate) async fn prepare(db: &Db, actor: &Actor, von: Option<NaiveDate>, bis:
     }
     if !beleg_changed.is_empty() {
         warnungen.push(format!(
-            "Belegfeld 1: Zeichen außer A–Z, 0–9 und $&%*+-/ durch „-“ ersetzt bzw. auf {BELEGFELD_MAX} Zeichen gekürzt ({})",
-            beleg_changed.join(", ")
+            "Belegfeld 1: bei {} Buchungen Zeichen außer A–Z, 0–9 und $&%*+-/ durch „-“ ersetzt bzw. auf {BELEGFELD_MAX} Zeichen gekürzt ({}{})",
+            beleg_changed.len(),
+            beleg_changed.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+            if beleg_changed.len() > 5 { ", …" } else { "" }
         ));
     }
     if bookings.is_empty() {

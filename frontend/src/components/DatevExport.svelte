@@ -16,13 +16,23 @@
   let s = $state(null);
   let busy = $state(false);
 
+  // only the answer to the latest request counts (a slower, older one is dropped)
+  let seq = 0;
+  let filled = false;
   async function load() {
+    const my = ++seq;
     try {
-      s = await api.get(`/sales/datev/preview${qs({ von, bis })}`);
-      // the server fills in the fiscal year of today
-      if (!von) von = s.von;
-      if (!bis) bis = s.bis;
-    } catch (e) { s = null; fail(e); }
+      const r = await api.get(`/sales/datev/preview${qs({ von, bis })}`);
+      if (my !== seq) return;
+      s = r;
+      // the server fills in the fiscal year of today – once; a field the user
+      // clears later stays empty (the server then takes the fiscal year again)
+      if (!filled) {
+        filled = true;
+        if (!von) von = r.von;
+        if (!bis) bis = r.bis;
+      }
+    } catch (e) { if (my === seq) { s = null; fail(e); } }
   }
   $effect(() => { von; bis; load(); });
 
