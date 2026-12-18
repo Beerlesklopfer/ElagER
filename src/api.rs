@@ -1978,7 +1978,7 @@ async fn mail_account_test(State(st): State<Shared>, access: Access, Path(id): P
                 wanted.push(("Eingang", f.as_str()));
             }
             match crate::imap::test(&s, &wanted).await {
-                Ok(t) => json!({"ok": t.fehlende.is_empty(), "meldung": t.meldung, "ordner": t.ordner, "fehlende": t.fehlende}),
+                Ok(t) => json!({"ok": t.fehlende.is_empty(), "meldung": t.meldung, "ordner": t.ordner, "fehlende": t.fehlende, "fehlende_sonderordner": t.fehlende_sonderordner}),
                 Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
             }
         }

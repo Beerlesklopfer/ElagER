@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-18 – Mail: fehlende Sonderordner anlegen (`fix/mail-sonderordner`)
+
+- **Fehlende Sonderordner** legt ElageR beim ersten Bedarf an: **Entwürfe** beim Speichern eines Entwurfs, **Papierkorb** beim Löschen, **Gesendet** bei der Kopie nach dem Senden aus der Mail-App und beim konfigurierten Ordner „Gesendet“ eines Kontos (#178, nach einem abgelehnten APPEND). Vorher meldete die Mail-App etwa „Kein Entwürfe-Ordner gefunden“, wenn der Server den Ordner nur als `special_use` ohne `auto` führt (Dovecot).
+- Angelegt per IMAP `CREATE` und `SUBSCRIBE` als `Drafts`/`Trash`/`Sent` unter dem Präfix des Servers (`INBOX.` wie bei den Projektordnern, `projectmail::layout`), mit `USE (\Drafts)` usw., wenn der Server `CREATE-SPECIAL-USE` kann. Vor dem Anlegen liest ElageR die Ordnerliste neu; ein vorhandener Ordner mit üblichem Namen ohne Rolle (z. B. „Entwürfe“) wird benutzt, nie wird ein Ordner umbenannt oder gelöscht. Ein abgelehntes `CREATE` gibt eine deutsche Meldung mit Ordnername und Serverantwort (ohne Zugangsdaten), es wird nichts abgelegt oder verschoben. Der gemerkte Ordnerbaum des Kontos wird danach verworfen.
+- **Verbindungstest (IMAP)** in Einstellungen → Mail nennt fehlende Sonderordner („Sonderordner fehlen: Entwürfe … (ElageR legt sie beim ersten Bedarf an)“, Feld `fehlende_sonderordner`).
+- **Tests:** fehlender Drafts beim Speichern angelegt und benutzt, mit Präfix `INBOX.`, vorhandener „Entwürfe“ ohne Merkmal benutzt, `CREATE` abgelehnt (Meldung, nichts abgelegt), `\Noselect`-Ordner gleichen Namens unangetastet, Papierkorb beim Löschen angelegt, fehlender Gesendet-Ordner beim Ablegen angelegt (In-Process-IMAP-Server). Handbuch „Mail“: Abschnitt „Fehlende Sonderordner“ mit Hinweis auf Dovecots `auto = subscribe`.
+
 ### 2026-12-18 – Finanzbuchhaltung J2: Eingangsbelege (`feat/fibu-j2`)
 
 - **Eingangsbelege** (Erweiterung **v35**, SQLite, PostgreSQL, MariaDB): neue Tabelle `elager_eingangsbeleg` mit Nummernkreis **`EB<Jahr>-0001`** (lückenlos, Jahr des Eingangs), Lieferant als Adresse und Schnappschuss, Rechnungsnummer des Lieferanten, Beträge je Satz, Aufwand (Buchungsfall), Datei als BLOB mit SHA-256, Quelle `manuell` oder `imap`. Status `neu` → `freigegeben` → `storniert` bzw. `verworfen`. **Nichts wird vor der Freigabe gebucht.** Sperr-Trigger wie bei den Rechnungen: Datei und Herkunft ab der Erfassung fest, ab `freigegeben` alles gesperrt (auch gegen REPLACE, `UPDATE OR REPLACE` und auf PostgreSQL TRUNCATE), Belege werden nie gelöscht.

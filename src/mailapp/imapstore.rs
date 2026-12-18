@@ -14,10 +14,12 @@
 //!   changed account never reuses an old login.
 //! * Lists fetch headers only; a message body only when it is opened.
 
-use super::store::{Caps, FolderInfo, HeaderItem, MailStore, Selected, Special};
+use super::store::{Caps, FolderInfo, HeaderItem, MailStore, Selected};
+#[cfg(test)]
+use super::store::Special;
 use crate::imap::{clean, Session, Settings};
 use anyhow::{anyhow, bail, Result};
-use async_imap::types::{Flag, NameAttribute};
+use async_imap::types::Flag;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,6 +44,7 @@ pub struct ImapStore {
     secret: String,
     has_move: bool,
     has_uidplus: bool,
+    has_create_special_use: bool,
     /// the folder selected last, and whether read-write
     selected: Option<(String, bool)>,
 }
@@ -51,7 +54,14 @@ impl ImapStore {
         let run = async {
             let mut session = crate::imap::login(s).await?;
             let caps = session.capabilities().await.map_err(|e| anyhow!("CAPABILITY: {}", clean(e, s.secret())))?;
-            Ok::<_, anyhow::Error>(ImapStore { has_move: caps.has_str("MOVE"), has_uidplus: caps.has_str("UIDPLUS"), session, secret: s.secret().to_string(), selected: None })
+            Ok::<_, anyhow::Error>(ImapStore {
+                has_move: caps.has_str("MOVE"),
+                has_uidplus: caps.has_str("UIDPLUS"),
+                has_create_special_use: caps.has_str("CREATE-SPECIAL-USE"),
+                session,
+                secret: s.secret().to_string(),
+                selected: None,
+            })
         };
         match tokio::time::timeout(Duration::from_secs(CONNECT_SECS), run).await {
             Ok(r) => r.map_err(|e| anyhow!(clean(e, s.secret()))),
@@ -96,32 +106,7 @@ fn check_name(n: &str) -> Result<()> {
 
 impl MailStore for ImapStore {
     async fn folders(&mut self) -> Result<Vec<FolderInfo>> {
-        let mut out = Vec::new();
-        {
-            let mut names = self.session.list(Some(""), Some("*")).await.map_err(|e| anyhow!("Ordnerliste: {}", clean(e, &self.secret)))?;
-            while let Some(n) = names.next().await {
-                let n = n.map_err(|e| anyhow!("Ordnerliste: {}", clean(e, &self.secret)))?;
-                let mut special = None;
-                let mut noselect = false;
-                for a in n.attributes() {
-                    match a {
-                        NameAttribute::NoSelect => noselect = true,
-                        NameAttribute::Sent => special = Some(Special::Sent),
-                        NameAttribute::Drafts => special = Some(Special::Drafts),
-                        NameAttribute::Trash => special = Some(Special::Trash),
-                        NameAttribute::Junk => special = Some(Special::Junk),
-                        NameAttribute::Archive => special = Some(Special::Archive),
-                        NameAttribute::All => special = Some(Special::All),
-                        NameAttribute::Flagged => special = Some(Special::Flagged),
-                        NameAttribute::Extension(x) if x.eq_ignore_ascii_case("\\NonExistent") => noselect = true,
-                        _ => {}
-                    }
-                }
-                if out.len() < 2000 {
-                    out.push(FolderInfo { name: n.name().to_string(), delimiter: n.delimiter().map(str::to_string), special, noselect, total: None, unseen: None });
-                }
-            }
-        }
+        let mut out = crate::imap::list_folders(&mut self.session, &self.secret, 2000).await?;
         for f in out.iter_mut().filter(|f| !f.noselect).take(MAX_STATUS) {
             // a folder the server will not count is still listed
             if let Ok(m) = self.session.status(&f.name, "(MESSAGES UNSEEN)").await {
@@ -209,7 +194,7 @@ impl MailStore for ImapStore {
     }
 
     fn caps(&self) -> Caps {
-        Caps { mv: self.has_move, uidplus: self.has_uidplus }
+        Caps { mv: self.has_move, uidplus: self.has_uidplus, create_special_use: self.has_create_special_use }
     }
 
     async fn move_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
@@ -245,6 +230,10 @@ impl MailStore for ImapStore {
             .append(folder, Some(flags), None, message)
             .await
             .map_err(|e| anyhow!("Ablage in „{}“: {}", crate::imaputf7::display(folder), clean(e, &self.secret)))
+    }
+
+    async fn create(&mut self, folder: &str, special_use: Option<&str>) -> Result<()> {
+        crate::imap::create_folder(&mut self.session, folder, special_use, &self.secret).await
     }
 }
 

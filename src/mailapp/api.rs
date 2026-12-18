@@ -265,7 +265,10 @@ async fn delete(State(st): State<Shared>, access: Access, User(actor): User, Pat
     let a = account(&st, id).await?;
     let tree = super::tree(&st, &a).await?;
     let (folder, n) = (b.ordner.clone(), b.uids.len());
-    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &tree, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await?;
+    let t2 = tree.clone();
+    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &t2, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await;
+    super::forget_tree_without(&a, &tree, Special::Trash);
+    let d = d?;
     if d.endgueltig {
         tracing::info!("Mail-App: {n} Nachricht(en) in „{}“ von Konto „{}“ endgültig gelöscht von {}", crate::imaputf7::display(&folder), a.kurzname, actor.user);
     }
@@ -453,8 +456,17 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
             tokio::spawn(async move {
                 let r = async {
                     let tree = super::tree(&st2, &a2).await?;
-                    let sent = service::find_special(&tree, Special::Sent).map(|f| f.name.clone()).ok_or_else(|| anyhow::anyhow!("kein Gesendet-Ordner"))?;
-                    with_store(&st2, &a2, move |s| Box::pin(async move { s.append(&sent, "(\\Seen)", &bytes).await })).await
+                    let t2 = tree.clone();
+                    // a missing Sent folder is created
+                    let r = with_store(&st2, &a2, move |s| {
+                        Box::pin(async move {
+                            let sent = service::ensure_special(s, &t2, Special::Sent).await?;
+                            s.append(&sent, "(\\Seen)", &bytes).await
+                        })
+                    })
+                    .await;
+                    super::forget_tree_without(&a2, &tree, Special::Sent);
+                    r
                 };
                 if let Err(e) = r.await {
                     tracing::warn!("{id2} versendet, aber nicht in „Gesendet“ abgelegt: {e:#}");
@@ -520,7 +532,10 @@ async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<Comp
     let tree = super::tree(&st, &a).await?;
     // the older version is replaced only when it lies in this account's Drafts folder
     let replace = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?.map(|e| (e.uid, e.uidvalidity));
-    let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &tree, &bytes, replace).await })).await?;
+    let t2 = tree.clone();
+    let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &t2, &bytes, replace).await })).await;
+    super::forget_tree_without(&a, &tree, Special::Drafts);
+    let folder = folder?;
     Ok(Json(json!({"ok": true, "ordner": folder})))
 }
 
