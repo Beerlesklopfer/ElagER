@@ -691,8 +691,9 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
                 }
             };
             // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            // and into the project's mail folder (`crate::projectmail`)
             if let Some(c) = copy {
-                c.spawn();
+                c.spawn_for(inv.projekt_id.into_iter().collect(), "rechnung", id);
             }
             Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }

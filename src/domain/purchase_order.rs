@@ -1570,8 +1570,12 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                 }
             };
             // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            // and into the mail folders of the projects of its lines (`crate::projectmail`)
             if let Some(c) = copy {
-                c.spawn();
+                let mut projects: Vec<i64> = po.positionen.iter().filter_map(|l| l.projekt_id).filter(|p| *p > 0).collect();
+                projects.sort_unstable();
+                projects.dedup();
+                c.spawn_for(projects, "bestellung", id);
             }
             Ok(Sent {
                 ok: true,

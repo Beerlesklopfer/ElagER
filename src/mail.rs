@@ -123,6 +123,9 @@ pub struct Config {
     /// a copy of each sent message goes into this IMAP folder (account with
     /// IMAP and folder Gesendet); best effort, a failure is only logged
     sent_copy: Option<(crate::imap::Settings, String)>,
+    /// files a sent message further, e.g. into project folders
+    /// (`crate::projectmail::filer`); set by the caller, None: nothing more
+    pub filer: Option<Filer>,
     /// own CA (PEM) trusted besides the webpki roots (`[Mail.<Kurzname>] CA`)
     pub ca: Option<std::path::PathBuf>,
     via: Via,
@@ -241,7 +244,7 @@ impl Config {
         if security == Security::None && user.is_some() {
             bail!("[Mail] Anmeldung nur verschlüsselt: Sicherheit starttls oder tls wählen (sonst ginge das Passwort im Klartext)");
         }
-        Ok(Config { server, port, security, user, password, sender, reply_to, relay, konto: None, bcc: None, sent_copy: None, ca: None, via: Via::Smtp })
+        Ok(Config { server, port, security, user, password, sender, reply_to, relay, konto: None, bcc: None, sent_copy: None, filer: None, ca: None, via: Via::Smtp })
     }
 
     /// The settings of mail account `a` (SMTP part); the password comes from
@@ -294,6 +297,7 @@ impl Config {
         };
         Ok(Config {
             sent_copy,
+            filer: None,
             ca,
             server: a.smtp_server.clone().unwrap_or_else(|| RELAY_HOST.to_string()),
             port,
@@ -326,6 +330,7 @@ impl Config {
             konto: None,
             bcc: None,
             sent_copy: None,
+            filer: None,
             ca: None,
             via: Via::Stub(t.clone()),
         };
@@ -672,20 +677,47 @@ fn chain(e: &dyn std::error::Error) -> String {
     clean(&s)
 }
 
+/// A sent message handed to a [`Filer`]: the raw message, its Message-ID and
+/// subject, the projects it belongs to and the document it carries.
+pub struct Filing {
+    pub bytes: Vec<u8>,
+    pub message_id: String,
+    pub subject: String,
+    pub projects: Vec<i64>,
+    /// rechnung | angebot | bestellung
+    pub beleg: &'static str,
+    pub beleg_id: i64,
+}
+
+/// Files a sent message further (it spawns its own work and never fails the send).
+pub type Filer = std::sync::Arc<dyn Fn(Filing) + Send + Sync>;
+
 /// The copy of a sent message for the account's IMAP folder Gesendet, put
-/// there by [`SentCopy::spawn`] in the background (after the send log).
+/// there by [`SentCopy::spawn`] in the background (after the send log), and
+/// for the [`Filer`] of the configuration ([`SentCopy::spawn_for`]).
 pub struct SentCopy {
-    imap: crate::imap::Settings,
-    folder: String,
+    imap: Option<(crate::imap::Settings, String)>,
     bytes: Vec<u8>,
     message_id: String,
+    subject: String,
+    filer: Option<Filer>,
 }
 
 impl SentCopy {
     /// Appends the copy in a task of its own; errors are only logged.
     pub fn spawn(self) {
+        self.spawn_for(Vec::new(), "", 0);
+    }
+
+    /// Like [`SentCopy::spawn`], and hands the message to the filer for
+    /// `projects` (document `beleg` #`beleg_id`) when there are any.
+    pub fn spawn_for(self, projects: Vec<i64>, beleg: &'static str, beleg_id: i64) {
+        let SentCopy { imap, bytes, message_id, subject, filer } = self;
+        if let (Some(f), false) = (filer, projects.is_empty()) {
+            f(Filing { bytes: bytes.clone(), message_id: message_id.clone(), subject, projects, beleg, beleg_id });
+        }
+        let Some((imap, folder)) = imap else { return };
         tokio::spawn(async move {
-            let SentCopy { imap, folder, bytes, message_id } = self;
             match crate::imap::append_sent(&imap, &folder, &bytes).await {
                 Ok(()) => tracing::info!("{message_id} in IMAP-Ordner „{folder}“ von {} abgelegt", imap.host),
                 Err(e) => tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e:#}"),
@@ -695,15 +727,17 @@ impl SentCopy {
 }
 
 /// Sends `out`; returns the Message-ID and, for an account with an IMAP
-/// folder Gesendet, the copy to put there (the caller spawns it after
-/// writing its send log, so the answer never waits for IMAP).
+/// folder Gesendet or a configuration with a [`Filer`], the copy to put
+/// there (the caller spawns it after writing its send log, so the answer
+/// never waits for IMAP).
 pub async fn send_message(cfg: &Config, out: &Outgoing) -> Result<(String, Option<SentCopy>)> {
     let built = build(cfg, out)?;
-    let copy = cfg.sent_copy.as_ref().map(|(imap, folder)| SentCopy {
-        imap: imap.clone(),
-        folder: folder.clone(),
+    let copy = (cfg.sent_copy.is_some() || cfg.filer.is_some()).then(|| SentCopy {
+        imap: cfg.sent_copy.clone(),
         bytes: built.message.formatted(),
         message_id: built.message_id.clone(),
+        subject: out.subject.trim().to_string(),
+        filer: cfg.filer.clone(),
     });
     match &cfg.via {
         #[cfg(test)]
