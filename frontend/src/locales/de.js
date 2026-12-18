@@ -2154,6 +2154,7 @@ export default {
   'journal.kind.Zahlungsstorno': "Zahlungsstorno",
   'journal.kind.Eigenbeleg': "Eigenbeleg",
   'journal.count': "{n} Buchungen",
+  'journal.balance_of': "Saldo Konto {konto}",
   'journal.empty': "Keine Buchungen für diese Auswahl.",
   'journal.paid': "Bezahlt",
   'journal.balance': "Saldo",

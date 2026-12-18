@@ -2154,6 +2154,7 @@ export default {
   'journal.kind.Zahlungsstorno': "Payment reversal",
   'journal.kind.Eigenbeleg': "Own document",
   'journal.count': "{n} bookings",
+  'journal.balance_of': "Balance account {konto}",
   'journal.empty': "No bookings for this selection.",
   'journal.paid': "Paid",
   'journal.balance': "Balance",
