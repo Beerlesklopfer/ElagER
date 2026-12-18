@@ -1,0 +1,373 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! DDL of the incoming documents (extension v35, phase J2 of
+//! `docs/BUCHHALTUNG.md`, domain: `domain::incoming`).
+//!
+//! * `elager_eingangsbeleg` – a supplier invoice or receipt (an expense): its
+//!   number `EB<Jahr>-<NNNN>` from `elager_nummernkreis` (kind
+//!   `Eingangsbeleg`, gap-free, allocated on capture), the supplier
+//!   (`Adr_ID` with a snapshot of name, address, VAT id and IBAN), the
+//!   supplier's invoice number and dates, the amounts (gross, net and VAT per
+//!   rate 19 %/7 %, net 0 %), the booking case of the expense, how it was
+//!   paid when already paid (`Zahlungsart` bank | kasse | paypal,
+//!   `Bezahlt_Am`, own bank account), the purchase order and project it
+//!   belongs to, the file (PDF, ZUGFeRD PDF or XRechnung XML as BLOB with its
+//!   SHA-256 and the format recognised), where it came from (`Quelle`
+//!   manuell | imap with `Message_ID`, attachment number, mail account and
+//!   folder) and its `Status`: `neu` (editable) → `freigegeben` (booked,
+//!   locked) → `storniert` (reversed), or `neu` → `verworfen`.
+//! * `elager_kreditor` – the creditor number of an address (supplier),
+//!   70000–99999, given once by ElageR with the first incoming document of
+//!   the supplier; never changed or deleted (DATEV master data). EleLa's
+//!   `adr` stays untouched.
+//! * `elager_eingang_mail` – the mails the IMAP poll took incoming documents
+//!   from: Message-ID with the SHA-256 of the content (unique together),
+//!   account, folder, how many documents, where
+//!   the mail was moved and the state of the move (`offen`, `kopiert`, `ok`,
+//!   `fehler`). The two-step move (copy, then \Deleted) is resumed from here
+//!   after a crash; the documents themselves are unique per (SHA-256 of the
+//!   Message-ID, attachment number, SHA-256 of the file): fixed-length keys,
+//!   so the unique indexes fit every database (MariaDB too).
+//!
+//! Lock triggers (GoBD, against direct SQL as well):
+//! * `elager_eingangsbeleg`: a new row is `neu`; the number never changes; no
+//!   row is deleted (gap-free numbers: discard instead); the file, once
+//!   stored, and the source never change; once `freigegeben`, `verworfen` or
+//!   `storniert` no column changes except the status `freigegeben` →
+//!   `storniert` (and the stamp columns); `neu` → `freigegeben` only when a
+//!   booking of the document exists, `neu` → `storniert` never. No INSERT takes an existing ID,
+//!   number or (Message-ID, attachment) – SQLite's `INSERT OR REPLACE` would
+//!   delete that row without DELETE trigger; MySQL's `REPLACE` fires the
+//!   DELETE trigger, PostgreSQL's `ON CONFLICT DO UPDATE` the UPDATE trigger.
+//! * `elager_kreditor`: frozen once written (no UPDATE of its data, no
+//!   DELETE, no INSERT on an existing ID, address or number), numbers only in
+//!   70000–99999.
+//! * PostgreSQL: `TRUNCATE` of both tables is refused.
+//!
+//! Both tables follow EleLa's conventions and get the stamp/audit triggers
+//! of the sales tables; `elager_eingang_mail` is bookkeeping of the poll
+//! (no triggers, like `elager_mail_ablage`). All three stay on `db
+//! uninstall` (also `--purge`): documents are kept for the retention periods.
+//!
+//! v35 also adds the booking cases of the expenses, the payables, PayPal and
+//! the input tax (prepared) to the built-in charts already seeded, once
+//! (marker [`CASES_V35`]); `elager_buchung.Eingangsbeleg_ID` comes with
+//! `db::ddl_journal`.
+
+use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK};
+use super::ddl_journal::add_cases;
+use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Col, Rule, Ty, PG_AUDIT_FN, PG_STAMP_FN};
+use super::Backend;
+
+/// The tables with stamp/audit and lock triggers (removed again by uninstall).
+pub const INCOMING_TABLES: &[&str] = &["elager_eingangsbeleg", "elager_kreditor"];
+
+/// The table of the mails the poll took documents from.
+pub const MAIL_TABLE: &str = "elager_eingang_mail";
+
+/// Marker in `elager_meta`: the booking cases new in v35 were added.
+pub const CASES_V35: &str = "konto_cases_v35";
+
+/// Booking cases added to the built-in charts by v35.
+pub const NEW_CASES_V35: &[&str] = &[
+    "paypal",
+    "verbindlichkeiten",
+    "wareneingang",
+    "werkzeug",
+    "gwg",
+    "buerobedarf",
+    "porto",
+    "software",
+    "fremdleistung",
+    "vorsteuer_19",
+    "vorsteuer_7",
+];
+
+/// Values of `elager_eingangsbeleg.Status`.
+pub const STATES: &[&str] = &["neu", "freigegeben", "verworfen", "storniert"];
+
+/// Lowest and highest creditor number.
+pub const CREDITOR_MIN: i64 = 70000;
+pub const CREDITOR_MAX: i64 = 99999;
+
+pub(super) const EINGANGSBELEG: &[Col] = &[
+    // EB2026-0001: gap-free, unique, given on capture
+    ("Belegnr", Ty::Str(20), "NOT NULL"),
+    ("Status", Ty::Str(12), "NOT NULL DEFAULT 'neu'"),
+    // supplier (adr.ID, no foreign key) and a snapshot of it
+    ("Adr_ID", Ty::Int, ""),
+    ("Lieferant_Name", Ty::Str(150), ""),
+    ("Lieferant_Anschrift", Ty::Str(250), ""),
+    ("Lieferant_UStIdNr", Ty::Str(30), ""),
+    ("Lieferant_IBAN", Ty::Str(34), ""),
+    // the supplier's invoice number
+    ("Fremd_Belegnr", Ty::Str(60), ""),
+    ("Belegdatum", Ty::Date, ""),
+    ("Eingang_Am", Ty::Date, "NOT NULL"),
+    ("Faellig", Ty::Date, ""),
+    ("Waehrung", Ty::Str(3), "NOT NULL DEFAULT 'EUR'"),
+    // small business: the gross amount is the expense (no input tax)
+    ("Brutto", Ty::Money, ""),
+    ("Netto_19", Ty::Money, ""),
+    ("USt_19", Ty::Money, ""),
+    ("Netto_7", Ty::Money, ""),
+    ("USt_7", Ty::Money, ""),
+    ("Netto_0", Ty::Money, ""),
+    // expense account: booking case of the account mapping (wareneingang …)
+    ("Buchungsfall", Ty::Str(40), ""),
+    ("Text", Ty::Str(250), ""),
+    // already paid: bank | kasse | paypal, date, own bank account
+    ("Zahlungsart", Ty::Str(10), ""),
+    ("Bezahlt_Am", Ty::Date, ""),
+    ("Zahlungskonto_ID", Ty::Int, ""),
+    // purchase order (elager_bestellung.ID) and project (projekt.ID)
+    ("Bestellung_ID", Ty::Int, ""),
+    ("Projekt_ID", Ty::Int, ""),
+    // the document as received, fixed once stored
+    ("Datei", Ty::Blob, ""),
+    ("Datei_Name", Ty::Str(250), ""),
+    ("Datei_Typ", Ty::Str(100), ""),
+    ("Datei_SHA256", Ty::Str(64), ""),
+    // pdf | zugferd | xrechnung_cii | xrechnung_ubl | xml | bild | andere
+    ("Format", Ty::Str(20), ""),
+    // manuell | imap
+    ("Quelle", Ty::Str(10), "NOT NULL DEFAULT 'manuell'"),
+    ("Message_ID", Ty::Str(255), ""),
+    // SHA-256 (hex) of the Message-ID: short key of the unique index
+    // (Mail_Key, Anhang_Nr, Datei_SHA256) on every database
+    ("Mail_Key", Ty::Str(64), ""),
+    ("Anhang_Nr", Ty::Int, ""),
+    ("Mailkonto_ID", Ty::Int, ""),
+    ("Postfach", Ty::Str(500), ""),
+    ("Bemerkung", Ty::Text, ""),
+    ("Erfasst_Von", Ty::Str(100), ""),
+    ("Freigegeben_Am", Ty::Ts, ""),
+    ("Freigegeben_Von", Ty::Str(100), ""),
+    // UNTDID 1001 of the e-invoice (380 invoice, 381 credit note …)
+    ("Belegtyp", Ty::Str(3), ""),
+    // how the supplier was assigned: ustid | iban | name | manuell
+    ("Zuordnung", Ty::Str(10), ""),
+];
+
+const KREDITOR: &[Col] = &[("Adr_ID", Ty::Int, "NOT NULL"), ("Kreditor_Nr", Ty::Int, "NOT NULL"), ("Vergeben_Am", Ty::Ts, ""), ("Vergeben_Von", Ty::Str(100), "")];
+
+const EINGANG_MAIL: &[Col] = &[
+    ("Message_ID", Ty::Str(255), "NOT NULL"),
+    // SHA-256 of the Message-ID and of the content (the attachments taken):
+    // a mail is the same mail only when both match (unique)
+    ("Mail_Key", Ty::Str(64), "NOT NULL"),
+    ("Inhalt_SHA256", Ty::Str(64), "NOT NULL"),
+    ("Konto_ID", Ty::Int, ""),
+    ("Konto", Ty::Str(32), ""),
+    ("Ordner", Ty::Str(500), ""),
+    ("Betreff", Ty::Str(255), ""),
+    ("Von", Ty::Str(255), ""),
+    ("Belege", Ty::Int, ""),
+    // where the mail was moved (as the server names it) and the project, if any
+    ("Ziel", Ty::Str(500), ""),
+    ("Projekt_ID", Ty::Int, ""),
+    // offen | kopiert | ok | fehler
+    ("Status", Ty::Str(16), ""),
+    ("Fehler", Ty::Str(500), ""),
+    ("Zeit", Ty::Ts, ""),
+];
+
+fn eb_checks(b: Backend) -> Vec<String> {
+    let st = STATES.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ");
+    let mut v = vec![
+        format!("CHECK (Status IN ({st}))"),
+        "CHECK (Quelle IN ('manuell', 'imap'))".to_string(),
+        "CHECK (Zahlungsart IS NULL OR Zahlungsart IN ('bank', 'kasse', 'paypal'))".to_string(),
+        "CHECK (Datei IS NULL OR Datei_SHA256 IS NOT NULL)".to_string(),
+        // a booked document has what its booking needs
+        "CHECK (Status IN ('neu', 'verworfen') OR (Adr_ID IS NOT NULL AND Belegdatum IS NOT NULL AND Brutto > 0 AND Buchungsfall IS NOT NULL))".to_string(),
+    ];
+    if b == Backend::Sqlite {
+        for c in ["Belegdatum", "Faellig", "Bezahlt_Am"] {
+            v.push(format!("CHECK ({c} IS NULL OR {c} = date({c}))"));
+        }
+        v.push("CHECK (Eingang_Am = date(Eingang_Am))".into());
+    }
+    v
+}
+
+const MSG_EB: &str = "Eingangsbeleg ist freigegeben (gebucht) bzw. abgeschlossen und gesperrt (GoBD): Korrektur nur per Storno";
+const MSG_EB_NEW: &str = "Ein neuer Eingangsbeleg beginnt mit Status neu";
+const MSG_EB_NR: &str = "Belegnummer, ID oder Mail-Anhang des Eingangsbelegs ist schon vergeben; die Belegnummer ist fest";
+const MSG_EB_DEL: &str = "Eingangsbelege werden nicht gelöscht (lückenlose Nummern): verwerfen";
+const MSG_EB_FILE: &str = "Datei und Herkunft eines Eingangsbelegs sind nach der Erfassung unveränderbar";
+const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElageR)";
+const MSG_EB_NEWCANCEL: &str = "Ein neuer Eingangsbeleg wird verworfen, nicht storniert";
+const MSG_KR: &str = "Kreditorennummern sind fest: weder änderbar noch löschbar";
+const MSG_KR_NEW: &str = "Kreditorennummer schon vergeben, Adresse hat schon eine, oder Nummer nicht in 70000–99999";
+
+fn eb_rules(b: Backend) -> Vec<Rule> {
+    let changed = protected_changed(b, EINGANGSBELEG, &["Status"]);
+    let differs = |c: &str| super::ddl_sales::differs(b, c);
+    let taken = |not_self: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM elager_eingangsbeleg o WHERE (o.ID = NEW.ID OR o.Belegnr = NEW.Belegnr \
+             OR (NEW.Mail_Key IS NOT NULL AND o.Mail_Key = NEW.Mail_Key AND o.Anhang_Nr = NEW.Anhang_Nr AND o.Datei_SHA256 = NEW.Datei_SHA256)){not_self})"
+        )
+    };
+    let source = ["Quelle", "Message_ID", "Mail_Key", "Anhang_Nr", "Mailkonto_ID", "Postfach"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
+    let file = ["Datei", "Datei_Name", "Datei_Typ", "Datei_SHA256", "Format"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
+    vec![
+        Rule::new("INSERT", "NEW.Status <> 'neu'", MSG_EB_NEW),
+        Rule::new("INSERT", taken(""), MSG_EB_NR),
+        Rule::new("UPDATE", format!("{} OR {}", differs("Belegnr"), taken(" AND o.ID <> OLD.ID")), MSG_EB_NR),
+        Rule::new("UPDATE", format!("({source}) OR (OLD.Datei_SHA256 IS NOT NULL AND ({file}))"), MSG_EB_FILE),
+        Rule::new(
+            "UPDATE",
+            format!(
+                "OLD.Status <> 'neu' AND ({changed} OR NOT (NEW.Status = OLD.Status OR (OLD.Status = 'freigegeben' AND NEW.Status = 'storniert')))"
+            ),
+            MSG_EB,
+        ),
+        // released only together with its booking; a new one is discarded, never cancelled
+        Rule::new(
+            "UPDATE",
+            "OLD.Status = 'neu' AND NEW.Status = 'freigegeben' AND NOT EXISTS (SELECT 1 FROM elager_buchung b WHERE b.Eingangsbeleg_ID = NEW.ID)",
+            MSG_EB_REL,
+        ),
+        Rule::new("UPDATE", "OLD.Status = 'neu' AND NEW.Status = 'storniert'", MSG_EB_NEWCANCEL),
+        Rule::new("DELETE", "1 = 1", MSG_EB_DEL),
+    ]
+}
+
+fn kreditor_rules(b: Backend) -> Vec<Rule> {
+    vec![
+        Rule::new("UPDATE", protected_changed(b, KREDITOR, &[]), MSG_KR),
+        Rule::new("DELETE", "1 = 1", MSG_KR),
+        Rule::new(
+            "INSERT",
+            format!(
+                "NEW.Kreditor_Nr IS NULL OR NEW.Kreditor_Nr < {CREDITOR_MIN} OR NEW.Kreditor_Nr > {CREDITOR_MAX} \
+                 OR EXISTS (SELECT 1 FROM elager_kreditor o WHERE o.ID = NEW.ID OR o.Adr_ID = NEW.Adr_ID OR o.Kreditor_Nr = NEW.Kreditor_Nr)"
+            ),
+            MSG_KR_NEW,
+        ),
+    ]
+}
+
+/// PostgreSQL: `TRUNCATE` bypasses the row triggers.
+fn pg_truncate_guard() -> Vec<String> {
+    let mut v = vec![format!(
+        "CREATE OR REPLACE FUNCTION elager_incoming_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $f$\n\
+         BEGIN\n  RAISE EXCEPTION '{MSG_EB_DEL}' USING ERRCODE = 'check_violation';\nEND\n$f$"
+    )];
+    for t in INCOMING_TABLES {
+        v.push(format!("DROP TRIGGER IF EXISTS elager_{t}_no_truncate ON {t}"));
+        v.push(format!("CREATE TRIGGER elager_{t}_no_truncate BEFORE TRUNCATE ON {t} FOR EACH STATEMENT EXECUTE FUNCTION elager_incoming_no_truncate()"));
+    }
+    v
+}
+
+fn stamp_triggers(b: Backend) -> Vec<String> {
+    let mut v = Vec::new();
+    for t in INCOMING_TABLES {
+        match b {
+            Backend::Sqlite => {
+                for s in ["ai", "au", "ad"] {
+                    v.push(format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"));
+                }
+                v.extend(sqlite_stamp_triggers(t));
+            }
+            Backend::Postgres => {
+                v.push(format!("DROP TRIGGER IF EXISTS elager_stamp_{t} ON {t}"));
+                v.push(format!("CREATE TRIGGER elager_stamp_{t} BEFORE INSERT OR UPDATE ON {t} FOR EACH ROW EXECUTE FUNCTION {PG_STAMP_FN}()"));
+                v.push(format!("DROP TRIGGER IF EXISTS elager_audit_{t} ON {t}"));
+                v.push(format!("CREATE TRIGGER elager_audit_{t} AFTER INSERT OR UPDATE OR DELETE ON {t} FOR EACH ROW EXECUTE FUNCTION {PG_AUDIT_FN}()"));
+            }
+            Backend::MySql => {
+                for s in ["bi", "bu", "ai", "au", "ad"] {
+                    v.push(format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"));
+                }
+                v.extend(mysql_stamp_triggers(t));
+            }
+        }
+    }
+    v
+}
+
+/// Removes the stamp/audit triggers of the incoming tables (uninstall); the
+/// tables and their lock triggers stay.
+pub fn uninstall_statements(b: Backend) -> Vec<String> {
+    match b {
+        Backend::Sqlite => INCOMING_TABLES.iter().flat_map(|t| ["ai", "au", "ad"].map(|s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"))).collect(),
+        Backend::Postgres => Vec::new(),
+        Backend::MySql => INCOMING_TABLES.iter().flat_map(|t| ["bi", "bu", "ai", "au", "ad"].map(|s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"))).collect(),
+    }
+}
+
+/// All statements of v35 (each idempotent; needs the sales tables, their
+/// PostgreSQL functions and the journal, i.e. `ddl_sales::statements` and
+/// `ddl_journal::statements` first).
+pub fn statements(b: Backend) -> Vec<String> {
+    let eb = eb_checks(b);
+    let mut v = vec![
+        create_table(b, "elager_eingangsbeleg", EINGANGSBELEG, &eb.iter().map(String::as_str).collect::<Vec<_>>()),
+        index(b, true, "elager_eingangsbeleg_nr_ux", "elager_eingangsbeleg", "Belegnr"),
+        index(b, true, "elager_eingangsbeleg_mailkey_ux", "elager_eingangsbeleg", "Mail_Key, Anhang_Nr, Datei_SHA256"),
+        index(b, false, "elager_eingangsbeleg_adr_ix", "elager_eingangsbeleg", "Adr_ID"),
+        index(b, false, "elager_eingangsbeleg_status_ix", "elager_eingangsbeleg", "Status"),
+        create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
+        index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
+        index(b, true, "elager_kreditor_nr_ux", "elager_kreditor", "Kreditor_Nr"),
+        create_table(b, MAIL_TABLE, EINGANG_MAIL, &[]),
+        index(b, true, "elager_eingang_mail_key_ux", MAIL_TABLE, "Mail_Key, Inhalt_SHA256"),
+        index(b, false, "elager_eingang_mail_mid_ix", MAIL_TABLE, "Mail_Key"),
+    ];
+    if b == Backend::MySql {
+        // MariaDB/MySQL create indexes as TRY steps: a unique index that failed
+        // would leave the keys unguarded – the version is not raised then
+        for (t, i) in [
+            ("elager_eingangsbeleg", "elager_eingangsbeleg_nr_ux"),
+            ("elager_eingangsbeleg", "elager_eingangsbeleg_mailkey_ux"),
+            ("elager_kreditor", "elager_kreditor_adr_ux"),
+            ("elager_kreditor", "elager_kreditor_nr_ux"),
+            (MAIL_TABLE, "elager_eingang_mail_key_ux"),
+        ] {
+            v.push(format!("{CHECK}Eindeutiger Index {i} fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {t} FORCE INDEX ({i}) WHERE 1 = 0"));
+        }
+    }
+    v.extend(stamp_triggers(b));
+    v.extend(lock_triggers(b, "elager_eingangsbeleg", &eb_rules(b)));
+    v.extend(lock_triggers(b, "elager_kreditor", &kreditor_rules(b)));
+    if b == Backend::Postgres {
+        v.extend(pg_truncate_guard());
+    }
+    v.extend(add_cases(b, CASES_V35, NEW_CASES_V35, "Buchungsfälle v35 (Eingangsbelege) ergänzt"));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statements_name_all_tables() {
+        for b in [Backend::Sqlite, Backend::Postgres, Backend::MySql] {
+            let s = statements(b).join("\n");
+            for t in INCOMING_TABLES.iter().chain([&MAIL_TABLE]) {
+                assert!(s.contains(&format!("CREATE TABLE IF NOT EXISTS {t} (")), "{t} on {b:?}");
+            }
+            assert!(s.contains("elager_eingangsbeleg_lock_bu"), "{b:?}");
+            assert!(s.contains("elager_eingangsbeleg_lock_bd"), "{b:?}");
+            assert!(s.contains("elager_kreditor_lock_bi"), "{b:?}");
+            assert!(s.contains(CASES_V35));
+            assert_eq!(s.contains("BEFORE TRUNCATE ON elager_eingangsbeleg"), b == Backend::Postgres, "{b:?}");
+        }
+    }
+
+    #[test]
+    fn builtin_charts_have_the_new_cases() {
+        let rows = crate::domain::sales_company::builtin_accounts();
+        for chart in ["SKR03", "SKR04"] {
+            for case in NEW_CASES_V35 {
+                assert!(rows.iter().any(|r| r.kontenrahmen == chart && r.buchungsfall == *case && r.konto.is_some()), "{chart} {case}");
+            }
+        }
+    }
+}

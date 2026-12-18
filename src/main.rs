@@ -25,6 +25,7 @@ mod helptexts;
 mod httpc;
 mod imap;
 mod imaputf7;
+mod incomingmail;
 mod instance;
 mod kicadapp;
 mod kicadprog;

@@ -577,6 +577,20 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/open-items", get(journal_open_items))
         .route("/sales/journal/balance", get(journal_balance))
         .route("/sales/journal/backfill", post(journal_backfill))
+        .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
+        .route("/sales/incoming/open", get(incoming_open))
+        .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
+        .route("/sales/incoming/poll", post(incoming_poll))
+        .route("/sales/incoming/mails", get(incoming_mails))
+        .route("/sales/incoming/mails/{id}/retry", post(incoming_mail_retry))
+        .route("/sales/incoming/payments/{booking_id}/cancel", post(incoming_payment_cancel))
+        .route("/sales/incoming/{id}", get(incoming_get).put(incoming_update))
+        .route("/sales/incoming/{id}/plan", get(incoming_plan))
+        .route("/sales/incoming/{id}/release", post(incoming_release))
+        .route("/sales/incoming/{id}/discard", post(incoming_discard))
+        .route("/sales/incoming/{id}/payment", post(incoming_payment))
+        .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
+        .route("/sales/incoming/{id}/file", get(incoming_file))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1457,6 +1471,144 @@ async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>
 async fn journal_backfill(State(st): State<Shared>, User(a): User, Json(c): Json<Confirm>) -> R<domain::journal::BackfillReport> {
     confirmed(&c, "Nachbuchen")?;
     Ok(Json(domain::journal::backfill(&st.db, &a).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Incoming documents (docs/BUCHHALTUNG.md, phase J2)
+// ---------------------------------------------------------------------------
+
+async fn incoming_list(State(st): State<Shared>, Query(f): Query<domain::incoming::ListFilter>) -> R<Vec<domain::incoming::IncomingDoc>> {
+    Ok(Json(domain::incoming::list(&st.db, &f).await?))
+}
+
+async fn incoming_open(State(st): State<Shared>, Query(q): Query<OpenItemsQuery>) -> R<Vec<domain::incoming::OpenPayable>> {
+    Ok(Json(domain::incoming::open_payables(&st.db, q.adr_id).await?))
+}
+
+async fn incoming_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::incoming::IncomingDoc> {
+    Ok(Json(domain::incoming::get(&st.db, id).await?))
+}
+
+async fn incoming_plan(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::incoming::ReleasePlan> {
+    Ok(Json(domain::incoming::release_plan(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct IncomingFileQ {
+    name: String,
+}
+
+/// What a file says (supplier, numbers, amounts) – nothing is stored.
+async fn incoming_prefill(State(st): State<Shared>, Query(q): Query<IncomingFileQ>, body: axum::body::Body) -> R<domain::incoming::Prefill> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let max = domain::incoming::MAX_FILE;
+    let bytes = axum::body::to_bytes(body, max + 1)
+        .await
+        .map_err(|_| DomainError::Invalid(format!("Die Datei ist zu groß (höchstens {} MB) oder die Übertragung brach ab", max >> 20)))?;
+    Ok(Json(domain::incoming::prefill(&st.db, &q.name, &bytes).await?))
+}
+
+/// Captures a document (status neu, nothing booked): multipart with `felder`
+/// (JSON object of the fields), optionally `datei` (PDF/XML/picture) and
+/// `vorbefuellen` (`true`: what the file says fills the fields not sent).
+async fn incoming_create(State(st): State<Shared>, User(a): User, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut felder = serde_json::Map::new();
+    let mut file = None;
+    let mut prefill = false;
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => {
+                let t = field.text().await.map_err(bad)?;
+                felder = match serde_json::from_str::<J>(&t).map_err(|e| domain::invalid(format!("felder: {e}")))? {
+                    J::Object(m) => m,
+                    _ => return Err(domain::invalid("felder: JSON-Objekt erwartet").into()),
+                };
+            }
+            "vorbefuellen" => prefill = field.text().await.map_err(bad)?.trim() == "true",
+            "datei" => {
+                let name = field.file_name().unwrap_or("beleg").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                file = Some(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, datei, vorbefuellen)")).into()),
+        }
+    }
+    Ok(Json(domain::incoming::create(&st.db, &a, &felder, file, prefill).await?))
+}
+
+/// Changes a document while it is neu: the keys sent (null clears).
+async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<serde_json::Map<String, J>>) -> R<domain::incoming::IncomingDoc> {
+    Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
+}
+
+async fn incoming_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::Booked> {
+    confirmed(&c, "Eingangsbeleg freigeben und buchen")?;
+    Ok(Json(domain::incoming::release(&st.db, &a, id).await?))
+}
+
+async fn incoming_discard(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::IncomingDoc> {
+    confirmed(&c, "Eingangsbeleg verwerfen")?;
+    Ok(Json(domain::incoming::discard(&st.db, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct IncomingPaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    payment: domain::incoming::PaymentInput,
+}
+
+async fn incoming_payment(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<IncomingPaymentBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    Ok(Json(domain::incoming::record_payment(&st.db, &a, id, &p.payment).await?))
+}
+
+async fn incoming_payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
+    Ok(Json(domain::incoming::cancel_payment(&st.db, &a, booking_id, c.am).await?))
+}
+
+async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: c.confirm }, "Eingangsbeleg stornieren")?;
+    Ok(Json(domain::incoming::cancel(&st.db, &a, id, c.am).await?))
+}
+
+/// The stored file: PDF inline, everything else as download (never rendered).
+async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::incoming::file(&st.db, id).await?;
+    let safe = name.replace(['"', '\\', '\r', '\n'], "_");
+    let pdf = typ == "application/pdf";
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, if pdf { typ.clone() } else { "application/octet-stream".to_string() }),
+        (header::CONTENT_DISPOSITION, format!("{}; filename=\"{safe}\"", if pdf { "inline" } else { "attachment" })),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+        (header::REFERRER_POLICY, "no-referrer".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox"));
+    Ok((headers, bytes).into_response())
+}
+
+/// Mails of the incoming-invoice account that need a look (not captured, a note, a move failing).
+async fn incoming_mails(State(st): State<Shared>) -> R<Vec<crate::incomingmail::MailProblem>> {
+    Ok(Json(crate::incomingmail::problems(&st.db).await?))
+}
+
+/// Forgets a failed mail: the next fetch looks at it again.
+async fn incoming_mail_retry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    crate::incomingmail::retry(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Fetches incoming invoices from the mail account now (`crate::incomingmail`).
+async fn incoming_poll(State(st): State<Shared>, User(_a): User) -> R<crate::incomingmail::Fetched> {
+    Ok(Json(crate::incomingmail::poll(&mail_ctx(&st)).await?))
 }
 
 /// A draft rendered as PDF without number and without storing it.

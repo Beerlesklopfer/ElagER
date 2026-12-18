@@ -178,6 +178,8 @@ pub(super) enum Ty {
     Pct,
     /// long text (TEXT on all three)
     Text,
+    /// binary file: BLOB, BYTEA, LONGBLOB
+    Blob,
 }
 
 impl Ty {
@@ -201,6 +203,9 @@ impl Ty {
             (Ty::Qty, _) => "DECIMAL(15,4)".into(),
             (Ty::Pct, _) => "DECIMAL(5,2)".into(),
             (Ty::Text, _) => "TEXT".into(),
+            (Ty::Blob, Backend::Sqlite) => "BLOB".into(),
+            (Ty::Blob, Backend::Postgres) => "BYTEA".into(),
+            (Ty::Blob, Backend::MySql) => "LONGBLOB".into(),
         }
     }
 }

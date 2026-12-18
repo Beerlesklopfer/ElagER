@@ -91,6 +91,9 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 mail-parser = "0.11"
 # Mail app: HTML of received mail sanitised on the server (no scripts, forms, frames); MIT OR Apache-2.0
 ammonia = "4"
+# Incoming e-invoices (ZUGFeRD/XRechnung, CII and UBL; domain::einvoice_read): read-only XML
+# tree, refuses any DTD (no entities, no external references); MIT OR Apache-2.0
+roxmltree = "0.21"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

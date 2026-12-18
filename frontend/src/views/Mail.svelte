@@ -424,6 +424,22 @@
   }
   const linkHref = (l) => (l.ziel_art === 'projekt' ? `#/projects/${l.ziel_id}` : l.ziel_art === 'rechnung' ? `#/sales/${l.ziel_id}` : '#/orders');
 
+  // an attachment as incoming document (Verkauf → Buchhaltung → Eingangsbelege): status neu, nothing booked
+  let receiptBusy = $state(false);
+  async function asReceipt(a) {
+    if (!(await ask({ title: t('mail.as_receipt'), text: t('mail.as_receipt_text', { name: a.name }), ok: t('incoming.capture_ok') }))) return;
+    receiptBusy = true;
+    try {
+      const blob = await (await api.raw(attPath(a))).blob();
+      const fd = new FormData();
+      fd.append('felder', JSON.stringify(view.message_id ? { bemerkung: `Mail ${view.message_id}` } : {}));
+      fd.append('vorbefuellen', 'true');
+      fd.append('datei', blob, a.name);
+      const d = await api.uploadForm('/sales/incoming', fd);
+      toast(t('incoming.captured', { nr: d.belegnr }));
+    } catch (e) { fail(e); } finally { receiptBusy = false; }
+  }
+
   // an attachment as datasheet of a part
   let dsOpen = $state(false);
   let dsAtt = $state(null);
@@ -637,8 +653,8 @@
                   <li>
                     <button class="btn small quiet" onclick={() => download(attPath(a), a.name)} title={t('mail.download')}>📎 {a.name} <span class="muted small">{sizeText(a.groesse)}</span></button>
                     {#if can('teile')}<button class="btn small quiet" onclick={() => openDatasheet(a)}>{t('mail.as_datasheet')}</button>{/if}
-                    <!-- incoming documents (Eingangsbelege) come with accounting phase J2 -->
-                    <button class="btn small quiet" disabled title={t('mail.as_receipt_later')}>{t('mail.as_receipt')}</button>
+                    <!-- an incoming document (J2): captured with status neu, prefilled, nothing booked -->
+                    {#if can('einstellungen') && /\.(pdf|xml)$/i.test(a.name)}<button class="btn small quiet" onclick={() => asReceipt(a)} disabled={receiptBusy}>{t('mail.as_receipt')}</button>{/if}
                   </li>
                 {/each}
               </ul>

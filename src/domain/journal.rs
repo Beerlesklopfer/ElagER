@@ -60,6 +60,8 @@ pub const KIND_PAYMENT_CANCEL: &str = "Zahlungsstorno";
 pub const RECEIVABLES: &str = "forderungen";
 pub const BANK: &str = "bank";
 pub const CASH: &str = "kasse";
+/// PayPal: the third payment account (J2, Nutzer 18.12.2026)
+pub const PAYPAL: &str = "paypal";
 pub const REVENUE_SMALL: &str = "erloese_kleinunternehmer";
 pub const DISCOUNT_SMALL: &str = "skonto_kleinunternehmer";
 pub const BANK_FEES: &str = "nebenkosten_geldverkehr";
@@ -102,6 +104,8 @@ pub struct Booking {
     pub belegart: String,
     pub belegnr: Option<String>,
     pub rechnung_id: Option<i64>,
+    /// the incoming document (J2, `domain::incoming`)
+    pub eingangsbeleg_id: Option<i64>,
     pub adr_id: Option<i64>,
     pub bankkonto_id: Option<i64>,
     pub gegen_bankkonto_id: Option<i64>,
@@ -110,15 +114,21 @@ pub struct Booking {
     pub periode: String,
 }
 
-fn select_sql(tx_backend: crate::db::Backend) -> String {
+/// The column `Eingangsbeleg_ID` exists (v35; a read-only server may run on an older journal).
+pub(crate) fn has_incoming(schema: &Schema) -> bool {
+    schema.has_col(TABLE, "Eingangsbeleg_ID")
+}
+
+pub(crate) fn select_sql(tx_backend: crate::db::Backend, incoming: bool) -> String {
     format!(
         "SELECT ID, Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, {}, Waehrung, Buchungsfall, \
-         Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode FROM {TABLE}",
-        dcol(tx_backend, "Betrag")
+         Belegart, Belegnr, Rechnung_ID, {} AS Eingangsbeleg_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode FROM {TABLE}",
+        dcol(tx_backend, "Betrag"),
+        if incoming { "Eingangsbeleg_ID" } else { "NULL" }
     )
 }
 
-fn booking_of(r: &Row) -> Result<Booking> {
+pub(crate) fn booking_of(r: &Row) -> Result<Booking> {
     let opt = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     Ok(Booking {
         id: r.int("id").unwrap_or_default(),
@@ -135,6 +145,7 @@ fn booking_of(r: &Row) -> Result<Booking> {
         belegart: text(r, "belegart"),
         belegnr: opt("belegnr"),
         rechnung_id: r.int("rechnung_id"),
+        eingangsbeleg_id: r.int("eingangsbeleg_id"),
         adr_id: r.int("adr_id"),
         bankkonto_id: r.int("bankkonto_id"),
         gegen_bankkonto_id: r.int("gegen_bankkonto_id"),
@@ -146,21 +157,23 @@ fn booking_of(r: &Row) -> Result<Booking> {
 
 /// A booking to write.
 #[derive(Debug, Clone)]
-struct Post {
-    belegdatum: NaiveDate,
-    soll: String,
-    haben: String,
-    kontenrahmen: String,
-    betrag: Decimal,
-    buchungsfall: String,
-    belegart: &'static str,
-    belegnr: String,
-    rechnung_id: Option<i64>,
-    adr_id: Option<i64>,
-    bankkonto_id: Option<i64>,
-    gegen_bankkonto_id: Option<i64>,
-    storno_von_id: Option<i64>,
-    text: String,
+pub(crate) struct Post {
+    pub(crate) belegdatum: NaiveDate,
+    pub(crate) soll: String,
+    pub(crate) haben: String,
+    pub(crate) kontenrahmen: String,
+    pub(crate) betrag: Decimal,
+    pub(crate) buchungsfall: String,
+    pub(crate) belegart: &'static str,
+    pub(crate) belegnr: String,
+    pub(crate) rechnung_id: Option<i64>,
+    pub(crate) adr_id: Option<i64>,
+    pub(crate) bankkonto_id: Option<i64>,
+    pub(crate) gegen_bankkonto_id: Option<i64>,
+    pub(crate) storno_von_id: Option<i64>,
+    pub(crate) text: String,
+    /// the incoming document (J2); None for the bookings of invoices
+    pub(crate) eingangsbeleg_id: Option<i64>,
 }
 
 /// `JJJJ-MM` of a date.
@@ -175,7 +188,7 @@ fn booking_text(s: &str) -> String {
 
 /// Writes one booking with the next number of its year (in the caller's
 /// transaction). Returns the number.
-async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
+pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
     let betrag = decimal::round(p.betrag, Scale::Money);
     if betrag <= Decimal::ZERO {
         return Err(invalid("Der Betrag einer Buchung muss größer als 0 sein"));
@@ -184,15 +197,12 @@ async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
         return Err(invalid(format!("Soll- und Habenkonto sind gleich ({}) – Kontenzuordnung prüfen", p.soll)));
     }
     let nr = sales::next_number(tx, DocKind::Booking, p.belegdatum.year()).await?;
-    insert(
-        tx,
-        &format!(
-            "INSERT INTO {TABLE} (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, \
-             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            decimal::param(Scale::Money)
-        ),
-        vec![
+    // the column of v35 only when it is used (bookings of invoices work on any journal)
+    let (eb_col, eb_val) = match p.eingangsbeleg_id {
+        Some(_) => (", Eingangsbeleg_ID", ", ?"),
+        None => ("", ""),
+    };
+    let mut params = vec![
             Value::Text(nr.clone()),
             Value::Date(p.belegdatum),
             Value::DateTime(crate::db::value::now()),
@@ -211,7 +221,19 @@ async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
             opt_int(p.storno_von_id),
             opt_text(&booking_text(&p.text)),
             Value::Text(period(p.belegdatum)),
-        ],
+        ];
+    if let Some(eb) = p.eingangsbeleg_id {
+        params.push(Value::Int(eb));
+    }
+    insert(
+        tx,
+        &format!(
+            "INSERT INTO {TABLE} (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, \
+             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode{eb_col}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{eb_val})",
+            decimal::param(Scale::Money)
+        ),
+        params,
     )
     .await?;
     Ok(nr)
@@ -219,7 +241,7 @@ async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
 
 /// Bookings of invoice `id` (its issue, payments, reversals), in order.
 async fn invoice_rows(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
-    let sql = format!("{} WHERE Rechnung_ID = ? ORDER BY ID", select_sql(tx.backend));
+    let sql = format!("{} WHERE Rechnung_ID = ? ORDER BY ID", select_sql(tx.backend, has_incoming(&tx.schema)));
     tx.query(&sql, &[Value::Int(id)]).await?.iter().map(booking_of).collect()
 }
 
@@ -266,9 +288,19 @@ fn chart_of(rows: &[Booking]) -> Option<String> {
     rows.iter().find(|b| is_issue(b)).map(|b| b.kontenrahmen.clone())
 }
 
-/// A payment's head booking (bank or cash to receivables) …
+/// A payment's head booking (bank, cash or PayPal to receivables) …
 fn is_payment_head(b: &Booking) -> bool {
-    b.belegart == KIND_PAYMENT && (b.buchungsfall == BANK || b.buchungsfall == CASH)
+    b.belegart == KIND_PAYMENT && (b.buchungsfall == BANK || b.buchungsfall == CASH || b.buchungsfall == PAYPAL)
+}
+
+/// The own payment account of a payment: `bank` (default), `kasse` or `paypal`.
+pub(crate) fn payment_account(konto: Option<&str>) -> Result<&'static str> {
+    match konto.map(str::trim).filter(|k| !k.is_empty()).map(str::to_lowercase).as_deref() {
+        None | Some(BANK) => Ok(BANK),
+        Some(CASH) => Ok(CASH),
+        Some(PAYPAL) => Ok(PAYPAL),
+        Some(k) => Err(invalid(format!("Zahlungskonto „{k}“ unbekannt: bank, kasse oder paypal"))),
+    }
 }
 
 /// … and the bookings of that one payment: the head and the cash discount
@@ -295,7 +327,7 @@ fn payment_group(rows: &[Booking], head: i64) -> Option<Vec<Booking>> {
 
 /// The account mapping of the chart valid on a date.
 pub(crate) struct Accounts {
-    chart: String,
+    pub(crate) chart: String,
     map: HashMap<String, String>,
 }
 
@@ -320,7 +352,7 @@ impl Accounts {
     }
 
     /// The account of `case`; Err with a German message naming what to fix.
-    fn get(&self, case: &str) -> Result<String> {
+    pub(crate) fn get(&self, case: &str) -> Result<String> {
         self.map.get(case).cloned().ok_or_else(|| {
             invalid(format!(
                 "Kontenzuordnung unvollständig: Buchungsfall „{case}“ hat im Kontenrahmen {} kein Konto. Unter Einstellungen → Betrieb → Kontenzuordnung ergänzen – ohne vollständige Zuordnung bucht ElageR nicht",
@@ -464,6 +496,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 gegen_bankkonto_id: None,
                 storno_von_id: None,
                 text: format!("Rechnung {nummer} {kunde}"),
+                eingangsbeleg_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -492,6 +525,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 gegen_bankkonto_id: None,
                 storno_von_id: None,
                 text: format!("Zahlung {nummer} (nachgebucht)"),
+                eingangsbeleg_id: None,
             };
             done.push(post(tx, actor, &p).await?);
             rows = invoice_rows(tx, id).await?;
@@ -527,6 +561,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 gegen_bankkonto_id: None,
                 storno_von_id: Some(b.id),
                 text: format!("Storno {nummer} durch {snr}"),
+                eingangsbeleg_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -545,7 +580,7 @@ pub struct PaymentInput {
     pub am: Option<NaiveDate>,
     /// amount received; default the open balance (less a cash discount)
     pub betrag: Option<Decimal>,
-    /// own account: `bank` (default) or `kasse`
+    /// own account: `bank` (default), `kasse` or `paypal`
     pub konto: Option<String>,
     /// own bank account (`elager_bankkonto`, the company's); default the standard account
     pub bankkonto_id: Option<i64>,
@@ -577,12 +612,12 @@ pub struct PaymentResult {
     pub buchungen: Vec<String>,
 }
 
-fn money(d: Decimal) -> String {
+pub(crate) fn money(d: Decimal) -> String {
     einvoice::de_money(d, "EUR")
 }
 
 /// A positive amount (rounded to cents) or None; Err for 0 or less.
-fn positive(d: Option<Decimal>, what: &str) -> Result<Option<Decimal>> {
+pub(crate) fn positive(d: Option<Decimal>, what: &str) -> Result<Option<Decimal>> {
     match d.map(einvoice::round2) {
         None => Ok(None),
         Some(x) if x.is_zero() => Ok(None),
@@ -628,19 +663,16 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     if skonto.is_some() && !small {
         return Err(invalid("Skonto bei Regelbesteuerung (anteilige Umsatzsteuer) ist noch nicht freigegeben – nur für Kleinunternehmer möglich"));
     }
-    let cash = match p.konto.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(str::to_lowercase).as_deref() {
-        None | Some(BANK) => false,
-        Some(CASH) => true,
-        Some(k) => return Err(invalid(format!("Zahlungskonto „{k}“ unbekannt: bank oder kasse"))),
-    };
+    let own = payment_account(p.konto.as_deref())?;
+    let cash = own == CASH;
     if cash && gebuehr.is_some() {
-        return Err(invalid("Bankgebühren gibt es nur bei Zahlung auf ein Bankkonto, nicht bei Barzahlung"));
+        return Err(invalid("Bankgebühren gibt es nur bei Zahlung auf ein Bankkonto oder PayPal, nicht bei Barzahlung"));
     }
-    if cash && p.bankkonto_id.is_some() {
-        return Err(invalid("Barzahlung: kein Bankkonto angeben"));
+    if own != BANK && p.bankkonto_id.is_some() {
+        return Err(invalid("Bankkonto nur bei Zahlung auf die Bank angeben"));
     }
     let adr_id = h.int("adr_id");
-    let bankkonto_id = if cash { None } else { own_bank_account(&mut tx, p.bankkonto_id).await? };
+    let bankkonto_id = if own == BANK { own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
     if let Some(g) = p.gegen_bankkonto_id {
         let owner = tx.scalar(&format!("SELECT Adr_ID FROM {} WHERE ID = ?", sales_company::BANK), &[Value::Int(g)]).await?.as_i64();
         if owner.is_none() || owner != adr_id {
@@ -684,7 +716,6 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Kontenrahmen nicht bestimmbar"))?;
     let acc = Accounts::of_chart(&mut tx, &chart).await?;
     let kunde = text(&h, "kunde_name");
-    let own = if cash { CASH } else { BANK };
     let base = Post {
         belegdatum: am,
         soll: acc.get(own)?,
@@ -700,6 +731,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         gegen_bankkonto_id: p.gegen_bankkonto_id,
         storno_von_id: None,
         text: format!("Zahlung {nummer} {kunde}"),
+        eingangsbeleg_id: None,
     };
     // all accounts are resolved before the first row is written
     let discount = skonto.map(|s| acc.get(DISCOUNT_SMALL).map(|k| (s, k))).transpose()?;
@@ -774,7 +806,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     let mut tx = db.begin(&actor.user).await?;
     require(&tx)?;
     let head = tx
-        .query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend)), &[Value::Int(booking_id)])
+        .query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend, has_incoming(&tx.schema))), &[Value::Int(booking_id)])
         .await?
         .map(|r| booking_of(&r))
         .transpose()?
@@ -820,6 +852,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             gegen_bankkonto_id: b.gegen_bankkonto_id,
             storno_von_id: Some(b.id),
             text: format!("Storno Zahlung {} ({nummer})", b.buchungsnr),
+            eingangsbeleg_id: None,
         };
         done.push(post(&mut tx, actor, &p).await?);
     }
@@ -831,7 +864,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
 
 /// The own bank account of a payment: the given one (must be the company's
 /// and active) or the standard account (None if there is none).
-async fn own_bank_account(tx: &mut Tx, given: Option<i64>) -> Result<Option<i64>> {
+pub(crate) async fn own_bank_account(tx: &mut Tx, given: Option<i64>) -> Result<Option<i64>> {
     if !tx.schema.has_table(sales_company::BANK) {
         return Ok(None);
     }
@@ -935,7 +968,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<Booking>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend));
+    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend, has_incoming(&*db.schema().await)));
     let mut params = Vec::new();
     if let Some(p) = f.periode.as_deref().filter(|p| !p.trim().is_empty()) {
         sql.push_str(" AND Periode = ?");
@@ -993,7 +1026,7 @@ pub struct OpenItem {
 
 /// Balance of every invoice with bookings: (receivables account, balance, paid).
 async fn balances(db: &Db, adr_id: Option<i64>) -> Result<BTreeMap<i64, (Decimal, Decimal, Decimal)>> {
-    let mut sql = format!("{} WHERE Rechnung_ID IS NOT NULL", select_sql(db.backend));
+    let mut sql = format!("{} WHERE Rechnung_ID IS NOT NULL", select_sql(db.backend, has_incoming(&*db.schema().await)));
     let mut params = Vec::new();
     if let Some(a) = adr_id {
         sql.push_str(" AND Rechnung_ID IN (SELECT ID FROM elager_rechnung WHERE Adr_ID = ?)");

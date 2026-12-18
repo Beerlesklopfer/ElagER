@@ -1,0 +1,496 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Incoming invoices by mail (J2): the account with the purpose
+//! `eingangsrechnungen` (active, with IMAP; no fallback to another account)
+//! is looked into in the same run as the reply poll (`projectmail`,
+//! `[Mail] Antwortabruf`) and on demand (REST, button in the GUI).
+//!
+//! * Every mail of its inbox folder (`Ordner_Eingang`, else INBOX; the last
+//!   30 days, not flagged \Deleted) with a PDF or XML attachment gives one
+//!   incoming document per such attachment: status `neu`, source `imap`
+//!   with Message-ID, attachment number, account and folder, prefilled from
+//!   the e-invoice like an upload. Nothing is booked.
+//! * Idempotent, also after a crash: the documents of a mail and its row in
+//!   `elager_eingang_mail` go in in one transaction; a mail whose documents
+//!   exist is never captured again (unique Message-ID + attachment).
+//! * Then the mail is moved into `ElageR/erfasst` (created when missing) –
+//!   or into the project folder when its documents name a purchase order of
+//!   exactly one project whose mail switch is on. Two steps like the reply
+//!   poll: MOVE, else COPY + \Deleted + UID EXPUNGE of that UID only (only
+//!   with UIDPLUS; without it the original stays flagged \Deleted, never an
+//!   EXPUNGE). A copy made before a failure is recorded (`kopiert`) and never
+//!   made twice.
+
+use crate::db::Db;
+use crate::domain::incoming::{self, Form, MailSource, NewFile};
+use crate::domain::mail_accounts::{self, MailAccount};
+use crate::domain::projectmail as pm;
+use crate::domain::Actor;
+use crate::db::ddl_incoming::MAIL_TABLE;
+use crate::projectmail::{imap_date, layout, move_one, parse_head, Ctx, Imap, Store, MAX_SCAN, SCAN_DAYS, SYNC, TIMEOUT_SECS};
+use anyhow::{anyhow, bail, Result};
+use serde::Serialize;
+use std::time::Duration;
+
+/// The purpose of the account.
+pub const PURPOSE: &str = "eingangsrechnungen";
+/// The folder for captured mails (below the personal namespace).
+pub const ROOT: &str = "ElageR";
+pub const DONE: &str = "erfasst";
+
+/// Status of a mail in `elager_eingang_mail` (besides `offen`).
+const OPEN: &str = "offen";
+const COPIED: &str = "kopiert";
+const OK: &str = "ok";
+const FAILED: &str = "fehler";
+
+/// Attachments larger than this are skipped (with a note in the log).
+const MAX_ATTACHMENT: usize = incoming::MAX_FILE;
+
+/// What a run did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Fetched {
+    /// mails looked at (with a PDF/XML attachment)
+    pub mails: usize,
+    /// incoming documents captured
+    pub erfasst: usize,
+    /// mails moved away
+    pub verschoben: usize,
+    /// mails whose capture or move failed in this run
+    pub fehler: usize,
+    /// mails left in the inbox without a document (see [`problems`])
+    pub zu_pruefen: usize,
+    /// no account with the purpose
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hinweis: Option<String>,
+}
+
+/// The note when no account has the purpose.
+pub const NO_ACCOUNT: &str = "Kein aktives Mailkonto mit IMAP und Zweck „Eingangsrechnungen“: Abruf übersprungen";
+
+/// The account for incoming invoices: active, with IMAP and the purpose.
+pub fn account_of(list: &[MailAccount]) -> Option<&MailAccount> {
+    list.iter().filter(|a| a.aktiv && a.imap_server.is_some() && a.has_purpose(PURPOSE)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)))
+}
+
+fn wanted(name: &str, typ: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.ends_with(".pdf") || n.ends_with(".xml") || typ == "application/pdf" || typ == "application/xml" || typ == "text/xml"
+}
+
+/// The PDF and XML attachments of `raw`.
+#[derive(Debug, Default)]
+struct Attachments {
+    /// (number, name, bytes)
+    taken: Vec<(i64, String, Vec<u8>)>,
+    /// why a wanted attachment was not taken (empty, too large)
+    skipped: Vec<String>,
+}
+
+fn attachments(raw: &[u8]) -> Result<Attachments> {
+    use mail_parser::MimeHeaders;
+    let m = mail_parser::MessageParser::default().parse(raw).ok_or_else(|| anyhow!("Mail ist nicht lesbar"))?;
+    let mut out = Attachments::default();
+    for (i, p) in m.attachments().enumerate() {
+        let name = p.attachment_name().unwrap_or("").to_string();
+        let typ = p.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("")).to_ascii_lowercase()).unwrap_or_default();
+        if !wanted(&name, &typ) {
+            continue;
+        }
+        let name = if name.trim().is_empty() { format!("anhang-{}.{}", i + 1, if typ.ends_with("pdf") { "pdf" } else { "xml" }) } else { name };
+        let bytes = p.contents();
+        if bytes.is_empty() {
+            out.skipped.push(format!("Anhang „{name}“ ist leer"));
+            continue;
+        }
+        if bytes.len() > MAX_ATTACHMENT {
+            out.skipped.push(format!("Anhang „{name}“ ist zu groß ({} MB, höchstens {} MB)", bytes.len() >> 20, MAX_ATTACHMENT >> 20));
+            continue;
+        }
+        out.taken.push((i as i64, name, bytes.to_vec()));
+    }
+    Ok(out)
+}
+
+/// The keys of a mail: SHA-256 of its Message-ID and of its content (the
+/// hashes of the attachments taken, else the whole mail). The same
+/// Message-ID with another content is another mail (captured anew, with a
+/// note).
+fn keys(mid: &str, raw: &[u8], taken: &[(i64, String, Vec<u8>)]) -> (String, String) {
+    let content = match taken.is_empty() {
+        true => incoming::sha256(raw),
+        false => incoming::sha256(taken.iter().map(|(nr, _, b)| format!("{nr}:{}\n", incoming::sha256(b))).collect::<String>().as_bytes()),
+    };
+    (incoming::sha256(mid.as_bytes()), content)
+}
+
+/// The row of a mail in `elager_eingang_mail`: (ID, status, project).
+async fn row_of(db: &Db, key: &str, content: &str) -> Result<Option<(i64, String, Option<i64>)>> {
+    use crate::db::{RowExt, Value};
+    let r = db
+        .query_one(&format!("SELECT ID, Status, Projekt_ID FROM {MAIL_TABLE} WHERE Mail_Key = ? AND Inhalt_SHA256 = ?"), &[Value::Text(key.into()), Value::Text(content.into())])
+        .await?;
+    Ok(r.map(|r| (r.int("id").unwrap_or_default(), r.text("status").unwrap_or_default(), r.int("projekt_id"))))
+}
+
+async fn finish(db: &Db, id: i64, status: &str, ziel: Option<&str>, pid: Option<i64>, error: Option<&str>) -> Result<()> {
+    use crate::db::Value;
+    let mut tx = db.begin("ElageR").await?;
+    tx.execute(
+        &format!("UPDATE {MAIL_TABLE} SET Status = ?, Ziel = COALESCE(?, Ziel), Projekt_ID = COALESCE(?, Projekt_ID), Fehler = ?, Zeit = ? WHERE ID = ?"),
+        &[
+            Value::Text(status.into()),
+            ziel.map(|z| Value::Text(z.into())).unwrap_or(Value::Null),
+            pid.map(Value::Int).unwrap_or(Value::NullOf(crate::db::schema::ColKind::Int)),
+            error.map(|e| Value::Text(e.chars().take(500).collect())).unwrap_or(Value::Null),
+            Value::DateTime(crate::db::value::now()),
+            Value::Int(id),
+        ],
+    )
+    .await?;
+    tx.commit().await
+}
+
+fn cut(s: Option<&str>, n: usize) -> crate::db::Value {
+    s.map(|s| crate::db::Value::Text(s.chars().take(n).collect())).unwrap_or(crate::db::Value::Null)
+}
+
+/// One mail as fetched.
+struct Mail<'a> {
+    account: &'a MailAccount,
+    folder: &'a str,
+    mid: String,
+    key: String,
+    content: String,
+    head: crate::projectmail::Head,
+}
+
+/// Inserts the row of `m` in `tx` (status, documents, project, note).
+async fn insert_row(tx: &mut crate::db::Tx, m: &Mail<'_>, status: &str, belege: usize, pid: Option<i64>, note: Option<&str>) -> Result<()> {
+    use crate::db::Value;
+    tx.execute_owned(
+        &format!(
+            "INSERT INTO {MAIL_TABLE} (Message_ID, Mail_Key, Inhalt_SHA256, Konto_ID, Konto, Ordner, Betreff, Von, Belege, Projekt_ID, Status, Fehler, Zeit) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        vec![
+            Value::Text(m.mid.chars().take(255).collect()),
+            Value::Text(m.key.clone()),
+            Value::Text(m.content.clone()),
+            m.account.id.map(Value::Int).unwrap_or(Value::NullOf(crate::db::schema::ColKind::Int)),
+            Value::Text(m.account.kurzname.clone()),
+            cut(Some(m.folder), 500),
+            cut(m.head.subject.as_deref(), 255),
+            cut(m.head.from.as_deref(), 255),
+            Value::Int(belege as i64),
+            pid.map(Value::Int).unwrap_or(Value::NullOf(crate::db::schema::ColKind::Int)),
+            Value::Text(status.into()),
+            cut(note, 500),
+            Value::DateTime(crate::db::value::now()),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Records mail `m` as failed (left in the inbox, shown in the GUI, not
+/// tried again until the user asks for it).
+async fn record_failure(db: &Db, m: &Mail<'_>, why: &str) -> Result<()> {
+    let mut tx = db.begin("ElageR").await?;
+    insert_row(&mut tx, m, FAILED, 0, None, Some(why)).await?;
+    tx.commit().await
+}
+
+/// Captures the documents of one mail (once): (row ID, row status,
+/// documents captured now, project of the documents).
+async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, String, usize, Option<i64>)> {
+    use crate::db::Value;
+    if let Some((id, st, pid)) = row_of(db, &m.key, &m.content).await? {
+        return Ok((id, st, 0, pid));
+    }
+    if atts.taken.is_empty() {
+        let why = match atts.skipped.is_empty() {
+            true => "Kein PDF- oder XML-Anhang lesbar".to_string(),
+            false => atts.skipped.join("; "),
+        };
+        record_failure(db, m, &format!("Kein Beleg erfasst: {why}")).await?;
+        let (id, st, pid) = row_of(db, &m.key, &m.content).await?.ok_or_else(|| anyhow!("Mail {} nicht vermerkt", m.mid))?;
+        return Ok((id, st, 0, pid));
+    }
+    let actor = Actor::new(format!("imap:{}", m.account.kurzname));
+    // another mail with this Message-ID (other content): capture, but say so
+    let twin = db.scalar(&format!("SELECT ID FROM {MAIL_TABLE} WHERE Mail_Key = ?"), &[Value::Text(m.key.clone())]).await?.as_i64().is_some();
+    // prefill outside the transaction (reads only), creditor numbers in their own
+    let mut docs: Vec<(Form, NewFile, String, i64)> = Vec::new();
+    for (nr, name, bytes) in atts.taken {
+        let taken = db
+            .scalar(
+                &format!("SELECT ID FROM {} WHERE Mail_Key = ? AND Anhang_Nr = ? AND Datei_SHA256 = ?", incoming::TABLE),
+                &[Value::Text(m.key.clone()), Value::Int(nr), Value::Text(incoming::sha256(&bytes))],
+            )
+            .await?
+            .as_i64()
+            .is_some();
+        if taken {
+            continue;
+        }
+        let mut notes: Vec<String> = [m.head.from.as_deref().map(|v| format!("Mail von {v}")), m.head.subject.as_deref().map(|s| format!("Betreff: {s}"))].into_iter().flatten().collect();
+        if twin {
+            notes.push("Gleiche Message-ID wie eine früher erfasste Mail, aber anderer Inhalt: auf Doppel prüfen".into());
+        }
+        // a file that cannot be read still becomes a document, without prefill
+        let (mut f, format) = match incoming::prefill(db, &name, &bytes).await {
+            Ok(p) => {
+                notes.extend(p.read.hinweise.iter().cloned());
+                (Form::from_prefill(&p), p.read.format.clone())
+            }
+            Err(e) => {
+                notes.push(format!("Nicht vorbefüllt: {e:#}"));
+                (Form::default(), String::new())
+            }
+        };
+        f.bemerkung = Some(notes.join("\n")).filter(|n| !n.is_empty());
+        f.lieferant_name = f.lieferant_name.map(|n| n.chars().take(150).collect());
+        f.fremd_belegnr = f.fremd_belegnr.map(|n| n.chars().take(60).collect());
+        if let Some(adr) = f.adr_id {
+            incoming::ensure_creditor(db, &actor, adr).await?;
+        }
+        docs.push((f, NewFile { name, bytes }, format, nr));
+    }
+    let mut p: Vec<i64> = docs.iter().filter_map(|d| d.0.projekt_id).collect();
+    p.sort_unstable();
+    p.dedup();
+    let pid = if p.len() == 1 { Some(p[0]) } else { None };
+    let mut tx = db.begin(&actor.user).await?;
+    let mut n = 0;
+    for (f, file, format, nr) in &docs {
+        let src = MailSource { message_id: m.mid.clone(), mail_key: m.key.clone(), anhang_nr: *nr, mailkonto_id: m.account.id, postfach: Some(m.folder.into()) };
+        let (_, belegnr) = incoming::insert_tx(&mut tx, &actor, f, Some((file, format.as_str())), Some(&src)).await?;
+        tracing::info!("Eingangsbeleg {belegnr} aus Mail {} ({}) erfasst", m.mid, file.name);
+        n += 1;
+    }
+    let note = Some(atts.skipped.join("; ")).filter(|s| !s.is_empty());
+    insert_row(&mut tx, m, OPEN, n, pid, note.as_deref()).await?;
+    tx.commit().await?;
+    let (id, st, _) = row_of(db, &m.key, &m.content).await?.ok_or_else(|| anyhow!("Mail {} nicht vermerkt", m.mid))?;
+    Ok((id, st, n, pid))
+}
+
+/// The folder `ElageR/erfasst` on `s` (created and subscribed when missing).
+pub async fn done_folder<S: Store>(s: &mut S) -> Result<String> {
+    let fs = s.folders().await?;
+    let l = layout(&fs);
+    let d = l.delimiter.clone().unwrap_or_else(|| "/".into());
+    let root = format!("{}{ROOT}", l.prefix);
+    let target = format!("{root}{d}{DONE}");
+    let exists = |n: &str| fs.iter().any(|f| f.name == n);
+    if exists(&target) {
+        return Ok(target);
+    }
+    if l.delimiter.is_some() && !exists(&root) {
+        s.create(&root).await?;
+        if let Err(e) = s.subscribe(&root).await {
+            tracing::warn!("{e:#}");
+        }
+    }
+    s.create(&target).await?;
+    if let Err(e) = s.subscribe(&target).await {
+        tracing::warn!("{e:#}");
+    }
+    tracing::info!("Mailordner „{target}“ für erfasste Eingangsrechnungen angelegt");
+    Ok(target)
+}
+
+/// The project folder of project `pid` – only when its mail switch is on,
+/// its folder is ready and lives on account `konto` (the account of the
+/// incoming invoices). The project folder is never made or changed from
+/// here (that is the reply poll's job); otherwise None: `ElageR/erfasst`.
+async fn project_folder(db: &Db, konto: &str, pid: i64) -> Result<Option<String>> {
+    if !pm::available(&*db.schema().await) {
+        return Ok(None);
+    }
+    let st = pm::state_of(db, pid).await?;
+    Ok(match (st.aktiv, st.status.as_deref(), st.postfach, st.konto.as_deref()) {
+        (true, Some(pm::OK), Some(p), Some(k)) if k.eq_ignore_ascii_case(konto) => Some(p),
+        _ => None,
+    })
+}
+
+/// One run on an open store `s` of account `a`.
+pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result<Fetched> {
+    let mut out = Fetched::default();
+    let folder = a.ordner_eingang.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "INBOX".into());
+    let mut done: Option<String> = None;
+    s.select(&folder, true).await?;
+    let since = chrono::Local::now().date_naive() - chrono::Duration::days(SCAN_DAYS);
+    let mut uids = s.search(&format!("SINCE {} UNDELETED", imap_date(since))).await?;
+    if uids.len() > MAX_SCAN {
+        uids = uids.split_off(uids.len() - MAX_SCAN);
+    }
+    if uids.is_empty() {
+        return Ok(out);
+    }
+    let candidates: Vec<u32> = s.summaries(&uids).await?.into_iter().filter(|m| m.attachments.iter().any(|n| wanted(n, ""))).map(|m| m.uid).collect();
+    for uid in candidates {
+        s.select(&folder, true).await?;
+        let Some(raw) = s.message(uid).await? else { continue };
+        out.mails += 1;
+        let head = parse_head(&raw);
+        let mid = head.message_id.clone().unwrap_or_else(|| format!("sha256:{}@elager", incoming::sha256(&raw)));
+        let atts = match attachments(&raw) {
+            Ok(x) => x,
+            Err(e) => Attachments { skipped: vec![format!("{e:#}")], ..Default::default() },
+        };
+        let (key, content) = keys(&mid, &raw, &atts.taken);
+        let m = Mail { account: a, folder: &folder, mid, key, content, head };
+        let (row, status, n, pid) = match capture(db, &m, atts).await {
+            Ok(x) => x,
+            Err(e) => {
+                // never an endless error: the mail is recorded as failed and left alone
+                tracing::warn!("Eingangsrechnung aus Mail {} (UID {uid}) nicht erfasst: {e:#}", m.mid);
+                if let Err(e2) = record_failure(db, &m, &format!("Nicht erfasst: {e:#}")).await {
+                    tracing::warn!("Mail {} nicht als Fehler vermerkt: {e2:#}", m.mid);
+                }
+                out.fehler += 1;
+                continue;
+            }
+        };
+        out.erfasst += n;
+        match status.as_str() {
+            // moved before (the user put it back): leave it
+            OK => continue,
+            // no document: left in the inbox until the user retries it
+            FAILED => {
+                out.zu_pruefen += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let target = match pid {
+            Some(p) => project_folder(db, &a.kurzname, p).await.unwrap_or_else(|e| {
+                tracing::warn!("Projektordner von Projekt #{p}: {e:#}");
+                None
+            }),
+            None => None,
+        };
+        let target = match target {
+            Some(f) => f,
+            None => match &done {
+                Some(f) => f.clone(),
+                None => match done_folder(s).await {
+                    Ok(f) => {
+                        done = Some(f.clone());
+                        f
+                    }
+                    Err(e) => {
+                        // tried again next run (the documents exist)
+                        finish(db, row, if status == COPIED { COPIED } else { OPEN }, None, pid, Some(&format!("{e:#}"))).await?;
+                        out.fehler += 1;
+                        continue;
+                    }
+                },
+            },
+        };
+        s.select(&folder, true).await?;
+        match move_one(s, uid, &target, status == COPIED).await {
+            Ok(()) => {
+                finish(db, row, OK, Some(&target), pid, None).await?;
+                out.verschoben += 1;
+            }
+            Err((copied, e)) => {
+                tracing::warn!("Mail {} (UID {uid}) nicht verschoben: {e:#}", m.mid);
+                finish(db, row, if copied { COPIED } else { OPEN }, Some(&target), pid, Some(&format!("{e:#}"))).await?;
+                out.fehler += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A mail that needs a look: not captured (`fehler`), or captured with a
+/// note or a move that failed so far.
+#[derive(Debug, Clone, Serialize)]
+pub struct MailProblem {
+    pub id: i64,
+    pub message_id: String,
+    pub konto: Option<String>,
+    pub ordner: Option<String>,
+    pub betreff: Option<String>,
+    pub von: Option<String>,
+    pub belege: Option<i64>,
+    pub status: String,
+    pub fehler: Option<String>,
+    pub zeit: Option<String>,
+}
+
+/// The mails with a problem, newest first (at most 200).
+pub async fn problems(db: &Db) -> Result<Vec<MailProblem>> {
+    use crate::db::RowExt;
+    if !incoming::available(&*db.schema().await) {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT ID, Message_ID, Konto, Ordner, Betreff, Von, Belege, Status, Fehler, Zeit FROM {MAIL_TABLE} \
+         WHERE Status <> 'ok' OR Fehler IS NOT NULL ORDER BY ID DESC LIMIT 200"
+    );
+    Ok(db
+        .query(&sql, &[])
+        .await?
+        .iter()
+        .map(|r| MailProblem {
+            id: r.int("id").unwrap_or_default(),
+            message_id: r.text("message_id").unwrap_or_default(),
+            konto: r.text("konto"),
+            ordner: r.text("ordner"),
+            betreff: r.text("betreff"),
+            von: r.text("von"),
+            belege: r.int("belege"),
+            status: r.text("status").unwrap_or_default(),
+            fehler: r.text("fehler"),
+            zeit: r.text("zeit"),
+        })
+        .collect())
+}
+
+/// Forgets failed mail `id` (status `fehler`): the next run tries it again.
+pub async fn retry(db: &Db, actor: &Actor, id: i64) -> Result<()> {
+    use crate::db::Value;
+    let mut tx = db.begin(&actor.user).await?;
+    let n = tx.execute(&format!("DELETE FROM {MAIL_TABLE} WHERE ID = ? AND Status = 'fehler'"), &[Value::Int(id)]).await?.rows_affected;
+    if n == 0 {
+        return Err(crate::domain::conflict(format!("Mail {id} ist nicht als Fehler vermerkt")));
+    }
+    tx.commit().await?;
+    tracing::info!("Eingangsrechnungs-Mail {id} wird erneut abgerufen ({})", actor.user);
+    Ok(())
+}
+
+/// One run: the account with the purpose, when there is one.
+pub async fn poll(ctx: &Ctx) -> Result<Fetched> {
+    if !incoming::available(&*ctx.db.schema().await) || ctx.db.readonly {
+        return Ok(Fetched::default());
+    }
+    let list = mail_accounts::list(&ctx.db).await?;
+    let Some(a) = account_of(&list).cloned() else { return Ok(Fetched { hinweis: Some(NO_ACCOUNT.into()), ..Default::default() }) };
+    let path = ctx.ini.clone();
+    let b = a.clone();
+    let s = tokio::task::spawn_blocking(move || -> Result<crate::imap::Settings> { crate::mail::account_imap(&b, &crate::settings::ElagerIni::load(path)?) }).await??;
+    let _g = SYNC.lock().await;
+    let db = ctx.db.clone();
+    match tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS * 5), async {
+        let mut store = Imap::connect(&s).await?;
+        let r = fetch_with(&db, &mut store, &a).await;
+        store.logout().await;
+        r
+    })
+    .await
+    {
+        Ok(r) => r,
+        Err(_) => bail!("Eingangsrechnungen abrufen: der IMAP-Server antwortet nicht (Zeitüberschreitung)"),
+    }
+}
+
+#[cfg(test)]
+#[path = "incomingmail_tests.rs"]
+mod tests;

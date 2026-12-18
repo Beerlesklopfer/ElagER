@@ -69,7 +69,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
 
 - [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
-- [ ] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, offene Verbindlichkeiten; Antworten per Message-ID zuordnen.
+- [x] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, Zahlung (Bank, Kasse, PayPal), Storno, offene Verbindlichkeiten, Kreditorennummern 70000–99999, DDL v35.
 - [ ] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
 - [ ] **J4** Bankabgleich (CAMT.053).
 - [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
@@ -77,7 +77,8 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] **IMAP Gesendet**: versendete Mails im Ordner „Gesendet“ ablegen (#178).
 - [x] **Mailordner je Projekt**: Schalter „Mail“ je Projekt (Standard aus), IMAP-Ordner `Projekte/<Name>` (anlegen, umbenennen, nie löschen), Kopien versendeter Belege mit Projekt, Antworten per Message-ID aus dem Posteingang verschieben, Reiter „Mails“ (nur Text), DDL v33.
 - [x] **Mail-App** (Reiter „Mail“, Recht `mail`): Ordner aller IMAP-Konten, Liste und Vorschau wie Evolution, Suche, Schreiben/Antworten/Weiterleiten, Entwürfe, Papierkorb, HTML bereinigt, Zuordnung zu Projekt/Rechnung/Bestellung (`elager_mail_link`, v34), Anhang als Datenblatt, MCP `mail_folders`/`mail_list`/`mail_read`/`mail_send`.
-- [ ] TODO (J2): „Als Eingangsbeleg übernehmen“ in der Mail-App freischalten (Knopf am Anhang ist vorbereitet und gesperrt), sobald es Eingangsbelege gibt.
+- [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
+- [ ] Antworten an der Rechnung oder Bestellung selbst anzeigen; Gutschriften/Erstattungen von Lieferanten; Vorsteuer bei Regelbesteuerung (offene Punkte 11–14 in `docs/BUCHHALTUNG.md`).
 
 ---
 

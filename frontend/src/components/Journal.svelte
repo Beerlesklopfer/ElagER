@@ -4,16 +4,18 @@
   // Sales → bookkeeping (#/sales/journal): the booking journal (read only, filterable
   // by period, account and document) and the open items. Bookings are written by
   // issuing, paying and cancelling invoices; "Nachbuchen" books what invoices issued
-  // before the journal lack (asks first, the server needs confirm: true).
+  // before the journal lack (asks first, the server needs confirm: true). The tabs
+  // "Eingangsbelege" and "Offene Verbindlichkeiten" (J2) are IncomingDocs.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
+  import IncomingDocs from './IncomingDocs.svelte';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  let mode = $state('journal'); // 'journal' | 'open'
+  let mode = $state('journal'); // 'journal' | 'open' | 'incoming' | 'payables'
   let periode = $state('');
   let konto = $state('');
   let beleg = $state('');
@@ -23,6 +25,7 @@
   let timer;
 
   async function load() {
+    if (mode === 'incoming' || mode === 'payables') return;
     try {
       if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
       else items = await api.get('/sales/journal/open-items');
@@ -55,16 +58,24 @@
     <div class="seg" role="tablist">
       <button role="tab" aria-selected={mode === 'journal'} class:on={mode === 'journal'} onclick={() => (mode = 'journal')}>{t('journal.journal')}</button>
       <button role="tab" aria-selected={mode === 'open'} class:on={mode === 'open'} onclick={() => (mode = 'open')}>{t('journal.open_items')}</button>
+      <button role="tab" aria-selected={mode === 'incoming'} class:on={mode === 'incoming'} onclick={() => (mode = 'incoming')}>{t('incoming.title')}</button>
+      <button role="tab" aria-selected={mode === 'payables'} class:on={mode === 'payables'} onclick={() => (mode = 'payables')}>{t('incoming.payables')}</button>
     </div>
-    {#if mode === 'journal'}
+    {#if mode === 'incoming' || mode === 'payables'}
+      <span class="grow"></span>
+    {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
       <input type="search" class="narrow" bind:value={konto} oninput={onText} placeholder={t('journal.account')} aria-label={t('journal.account')} inputmode="numeric" />
       <input type="search" class="grow" bind:value={beleg} oninput={onText} placeholder={t('journal.document')} aria-label={t('journal.document')} />
     {:else}
       <span class="grow"></span>
     {/if}
-    <button class="btn" onclick={backfill} disabled={backfilling} title={t('journal.backfill_hint')}>{t('journal.backfill')}</button>
+    {#if mode === 'journal' || mode === 'open'}<button class="btn" onclick={backfill} disabled={backfilling} title={t('journal.backfill_hint')}>{t('journal.backfill')}</button>{/if}
   </header>
+  {#if mode === 'incoming' || mode === 'payables'}
+    <p class="small muted">{t('incoming.intro')}</p>
+    <IncomingDocs view={mode} />
+  {:else}
   <p class="small muted">{t('journal.intro')}</p>
 
   <section class="panel">
@@ -84,7 +95,7 @@
                 <td class="mono">{r.haben_konto}</td>
                 <td class="num mono">{euro(r.betrag)}</td>
                 <td>{r.buchungsfall}</td>
-                <td>{t(`journal.kind.${r.belegart}`)}{#if r.belegnr} {#if r.rechnung_id}<a class="mono" href={`#/sales/${r.rechnung_id}`}>{r.belegnr}</a>{:else}<span class="mono">{r.belegnr}</span>{/if}{/if}</td>
+                <td>{t(`journal.kind.${r.belegart}`)}{#if r.belegnr} {#if r.eingangsbeleg_id}<span class="mono">{r.belegnr}</span>{:else if r.rechnung_id}<a class="mono" href={`#/sales/${r.rechnung_id}`}>{r.belegnr}</a>{:else}<span class="mono">{r.belegnr}</span>{/if}{/if}</td>
                 <td>{r.text ?? ''}</td>
                 <td class="small muted">{dateTime(r.erfasst_am)}<br />{r.erfasst_von ?? ''}</td>
               </tr>
@@ -120,6 +131,7 @@
       <p class="empty">{t('journal.no_open_items')}</p>
     {/if}
   </section>
+  {/if}
 </div>
 
 <style>

@@ -1,6 +1,8 @@
 # DATEV-Kontenrahmen SKR03: Zuordnung Buchungsfall -> Konto. Vorschlag, mit der Steuerberatung bestätigen.
 # Konto Kleinunternehmer vom Nutzer festgelegt, Bestätigung durch Steuerberater steht aus.
 # Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
+# J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); SKR04 gegen die GnuCash-Vorlage SKR04 abgeglichen,
+# SKR03 1210 (PayPal), 3100, 4964, 1571/1576 nicht in der GnuCash-Vorlage SKR03 (beta): Steuerberater prüft.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR03;erloese_19;8400;Erlöse 19 % USt
@@ -18,3 +20,14 @@ SKR03;skonto_kleinunternehmer;8730;Gewährte Skonti
 SKR03;nebenkosten_geldverkehr;4970;Nebenkosten des Geldverkehrs
 SKR03;umsatzsteuer_19;1776;Umsatzsteuer 19 %
 SKR03;umsatzsteuer_7;1771;Umsatzsteuer 7 %
+SKR03;paypal;1210;PayPal (eigenes Finanzkonto wie ein Bankkonto)
+SKR03;verbindlichkeiten;1600;Verbindlichkeiten aus Lieferungen und Leistungen
+SKR03;wareneingang;3200;Wareneingang
+SKR03;werkzeug;4985;Werkzeuge und Kleingeräte
+SKR03;gwg;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter
+SKR03;buerobedarf;4930;Bürobedarf
+SKR03;porto;4910;Porto
+SKR03;software;4964;Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen, Software)
+SKR03;fremdleistung;3100;Fremdleistungen
+SKR03;vorsteuer_19;1576;Abziehbare Vorsteuer 19 %
+SKR03;vorsteuer_7;1571;Abziehbare Vorsteuer 7 %

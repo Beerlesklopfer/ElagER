@@ -306,7 +306,7 @@
       // the dialog is the confirmation: its button books, the hint says bookings are final
       const r = await api.post(`/sales/invoices/${inv.id}/payment`, {
         confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
-        bankkonto_id: !cash && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
+        bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
         gegen_bankkonto_id: payForm.gegen_bankkonto_id ? Number(payForm.gegen_bankkonto_id) : null,
         skonto, gebuehr: cash ? null : gebuehr,
       });
@@ -318,7 +318,7 @@
     } catch (err) { fail(err); } finally { paying = false; }
   }
   // a payment head (bank or cash to receivables) not yet reversed: reversible as a whole
-  const reversible = (b) => b.belegart === 'Zahlung' && (b.buchungsfall === 'bank' || b.buchungsfall === 'kasse')
+  const reversible = (b) => b.belegart === 'Zahlung' && ['bank', 'kasse', 'paypal'].includes(b.buchungsfall)
     && !(inv?.buchungen ?? []).some((x) => x.storno_von_id === b.id);
   let reversing = $state(false);
   async function cancelPayment(b) {
@@ -676,6 +676,7 @@
         <select bind:value={payForm.konto}>
           <option value="bank">{t('sales.pay_bank')}</option>
           <option value="kasse">{t('sales.pay_cash')}</option>
+          <option value="paypal">{t('sales.pay_paypal')}</option>
         </select>
       </label>
       {#if payForm.konto === 'bank' && ownBanks.length}
@@ -695,7 +696,7 @@
       {/if}
       <div class="row2">
         {#if inv.kleinunternehmer}<label class="field">{t('sales.pay_discount')}<input bind:value={payForm.skonto} inputmode="decimal" /></label>{/if}
-        {#if payForm.konto === 'bank'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+        {#if payForm.konto !== 'kasse'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
       </div>
       <p class="small muted">{t('sales.payment_hint')}</p>
     </form>
