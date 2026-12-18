@@ -1,0 +1,1528 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Incoming documents – the expenses (phase J2 of `docs/BUCHHALTUNG.md`).
+//! Tables and lock triggers: `db::ddl_incoming`; the bookings go into the
+//! journal of J1 (`domain::journal`, column `Eingangsbeleg_ID`).
+//!
+//! * Capture: by hand (fields, optionally a file) or from a file (PDF,
+//!   ZUGFeRD PDF, XRechnung CII/UBL XML, picture) with the fields prefilled
+//!   from the e-invoice (`domain::einvoice_read`): supplier by VAT id, IBAN
+//!   or name, invoice number, dates, amounts per rate, purchase order. The
+//!   IMAP poll (`crate::incomingmail`) captures every PDF/XML attachment the
+//!   same way (`Quelle` imap). Every document gets its number `EB<Jahr>-NNNN`
+//!   (gap-free) on capture and starts as `neu`: nothing is booked.
+//! * Creditor numbers: the first document of a supplier gives the address
+//!   its number 70000–99999 (`elager_kreditor`), never changed.
+//! * Release (`freigeben`, explicit): books the gross amount (small business,
+//!   § 19 UStG: no input tax) – expense (booking case of the document) to
+//!   payables (`verbindlichkeiten`, the supplier as personal account
+//!   `Adr_ID`), or, when already paid, expense to bank, cash or PayPal dated
+//!   the payment. Regular taxation is refused (input tax per rate is only
+//!   prepared in the account mapping). From then on the document is locked.
+//! * Payment of an open document: payables to bank, cash or PayPal (partial
+//!   payments allowed, never more than is open), optional fee
+//!   (`nebenkosten_geldverkehr`). A payment is reversed as a whole
+//!   (`Zahlungsstorno`).
+//! * Cancellation (`storniert`): every booking of the document not reversed
+//!   yet is mirrored (release as `Storno`, payments as `Zahlungsstorno`): the
+//!   document was captured wrongly. A refund or credit note of the supplier
+//!   is a new document (later), not a cancellation.
+//! * Open payables: the balance of each released document on its payables
+//!   account (credit +, debit −).
+
+use super::einvoice_read::{self, Read};
+use super::invoice::{dcol, dec, date, dval, insert, lock_suffix, opt_int, opt_text, text};
+use super::journal::{self, Accounts, Booking, Post, BANK, BANK_FEES, CASH, PAYPAL};
+use super::sales::{self, DocKind};
+use super::sales_company;
+use super::{conflict, invalid, not_found, Actor};
+use crate::db::decimal::{self, Scale};
+use crate::db::schema::ColKind;
+use crate::db::{Backend, Db, Row, RowExt, Tx, Value};
+use anyhow::{anyhow, Result};
+use chrono::{Datelike, NaiveDate};
+use rust_decimal::Decimal;
+use serde::Serialize;
+use serde_json::{Map, Value as J};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+pub const TABLE: &str = "elager_eingangsbeleg";
+pub const CREDITORS: &str = "elager_kreditor";
+
+/// `Status` of a document.
+pub const NEW: &str = "neu";
+pub const RELEASED: &str = "freigegeben";
+pub const DISCARDED: &str = "verworfen";
+pub const CANCELLED: &str = "storniert";
+
+/// `Quelle` of a document.
+pub const SOURCE_MANUAL: &str = "manuell";
+pub const SOURCE_IMAP: &str = "imap";
+
+/// Booking case of the payables (Verbindlichkeiten aus Lieferungen und Leistungen).
+pub const PAYABLES: &str = "verbindlichkeiten";
+
+/// Largest file of a document.
+pub const MAX_FILE: usize = 20 * 1024 * 1024;
+
+/// Net limit of a low-value asset (GWG, § 6 Abs. 2 EStG) in euro.
+pub const GWG_LIMIT: i64 = 800;
+pub const GWG: &str = "gwg";
+
+/// The expense cases a document may book (key, German label). A further
+/// case of the account mapping whose key starts with `aufwand_` is allowed too.
+pub const EXPENSE_CASES: &[(&str, &str)] = &[
+    ("wareneingang", "Wareneingang / Material"),
+    ("werkzeug", "Werkzeuge und Kleingeräte"),
+    (GWG, "Geringwertiges Wirtschaftsgut (bis 800 € netto)"),
+    ("buerobedarf", "Bürobedarf"),
+    ("porto", "Porto"),
+    ("software", "Software"),
+    ("fremdleistung", "Fremdleistung"),
+    ("nebenkosten_geldverkehr", "Nebenkosten des Geldverkehrs (Bank- und PayPal-Gebühren)"),
+];
+
+const NEEDS_V35: &str = "Die Eingangsbelege fehlen (ElageR-Erweiterung v35): ElageR einmal mit beschreibbarer Datenbank starten";
+
+/// The tables exist (DDL v35).
+pub fn available(schema: &crate::db::Schema) -> bool {
+    schema.has_table(TABLE) && journal::available(schema) && journal::has_incoming(schema)
+}
+
+fn require(schema: &crate::db::Schema) -> Result<()> {
+    match available(schema) {
+        true => Ok(()),
+        false => Err(conflict(NEEDS_V35)),
+    }
+}
+
+fn check_case(case: &str) -> Result<String> {
+    let c = case.trim().to_lowercase();
+    if EXPENSE_CASES.iter().any(|(k, _)| *k == c) || (c.starts_with("aufwand_") && c.len() > 8) {
+        return Ok(c);
+    }
+    Err(invalid(format!(
+        "Buchungsfall „{case}“ ist kein Aufwand: {} (oder ein eigener Fall aufwand_… der Kontenzuordnung)",
+        EXPENSE_CASES.iter().map(|c| c.0).collect::<Vec<_>>().join(", ")
+    )))
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/// An incoming document (without the file itself).
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct IncomingDoc {
+    pub id: i64,
+    pub belegnr: String,
+    pub status: String,
+    pub adr_id: Option<i64>,
+    pub kreditor_nr: Option<i64>,
+    pub lieferant_name: Option<String>,
+    pub lieferant_anschrift: Option<String>,
+    pub lieferant_ustidnr: Option<String>,
+    pub lieferant_iban: Option<String>,
+    pub fremd_belegnr: Option<String>,
+    pub belegdatum: Option<NaiveDate>,
+    pub eingang_am: Option<NaiveDate>,
+    pub faellig: Option<NaiveDate>,
+    pub waehrung: String,
+    pub brutto: Option<Decimal>,
+    pub netto_19: Option<Decimal>,
+    pub ust_19: Option<Decimal>,
+    pub netto_7: Option<Decimal>,
+    pub ust_7: Option<Decimal>,
+    pub netto_0: Option<Decimal>,
+    pub buchungsfall: Option<String>,
+    pub text: Option<String>,
+    pub zahlungsart: Option<String>,
+    pub bezahlt_am: Option<NaiveDate>,
+    pub zahlungskonto_id: Option<i64>,
+    pub bestellung_id: Option<i64>,
+    pub bestellung_nr: Option<String>,
+    pub projekt_id: Option<i64>,
+    pub datei_name: Option<String>,
+    pub datei_typ: Option<String>,
+    pub datei_sha256: Option<String>,
+    pub datei_groesse: Option<i64>,
+    pub format: Option<String>,
+    pub quelle: String,
+    pub message_id: Option<String>,
+    pub anhang_nr: Option<i64>,
+    pub mailkonto_id: Option<i64>,
+    pub postfach: Option<String>,
+    pub bemerkung: Option<String>,
+    pub erfasst_von: Option<String>,
+    pub freigegeben_am: Option<String>,
+    pub freigegeben_von: Option<String>,
+    /// open payable (released, not paid at release): gross less payments
+    pub saldo: Option<Decimal>,
+    /// paid so far (at release or later)
+    pub bezahlt: Option<Decimal>,
+    /// the bookings of the document (detail only)
+    pub buchungen: Vec<Booking>,
+}
+
+fn length_of(b: Backend, col: &str) -> String {
+    match b {
+        Backend::Postgres => format!("octet_length({col})"),
+        _ => format!("LENGTH({col})"),
+    }
+}
+
+fn select_sql(b: Backend) -> String {
+    let m = |c: &str| dcol(b, &format!("e.{c}"));
+    format!(
+        "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
+         e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, \
+         e.Bezahlt_Am, e.Zahlungskonto_ID, e.Bestellung_ID, b.Nummer AS bestellung_nr, e.Projekt_ID, e.Datei_Name, e.Datei_Typ, e.Datei_SHA256, \
+         {} AS datei_groesse, e.Format, e.Quelle, e.Message_ID, e.Anhang_Nr, e.Mailkonto_ID, e.Postfach, e.Bemerkung, e.Erfasst_Von, \
+         e.Freigegeben_Am, e.Freigegeben_Von FROM {TABLE} e LEFT JOIN {CREDITORS} k ON k.Adr_ID = e.Adr_ID \
+         LEFT JOIN elager_bestellung b ON b.ID = e.Bestellung_ID",
+        m("Brutto"),
+        m("Netto_19"),
+        m("USt_19"),
+        m("Netto_7"),
+        m("USt_7"),
+        m("Netto_0"),
+        length_of(b, "e.Datei")
+    )
+}
+
+fn opt(r: &Row, k: &str) -> Option<String> {
+    r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn money(r: &Row, k: &str) -> Result<Option<Decimal>> {
+    Ok(dec(r, k)?.map(|d| decimal::fixed(d, Scale::Money)))
+}
+
+fn doc_of(r: &Row) -> Result<IncomingDoc> {
+    Ok(IncomingDoc {
+        id: r.int("id").unwrap_or_default(),
+        belegnr: text(r, "belegnr"),
+        status: text(r, "status"),
+        adr_id: r.int("adr_id"),
+        kreditor_nr: r.int("kreditor_nr"),
+        lieferant_name: opt(r, "lieferant_name"),
+        lieferant_anschrift: opt(r, "lieferant_anschrift"),
+        lieferant_ustidnr: opt(r, "lieferant_ustidnr"),
+        lieferant_iban: opt(r, "lieferant_iban"),
+        fremd_belegnr: opt(r, "fremd_belegnr"),
+        belegdatum: date(r, "belegdatum"),
+        eingang_am: date(r, "eingang_am"),
+        faellig: date(r, "faellig"),
+        waehrung: opt(r, "waehrung").unwrap_or_else(|| "EUR".into()),
+        brutto: money(r, "brutto")?,
+        netto_19: money(r, "netto_19")?,
+        ust_19: money(r, "ust_19")?,
+        netto_7: money(r, "netto_7")?,
+        ust_7: money(r, "ust_7")?,
+        netto_0: money(r, "netto_0")?,
+        buchungsfall: opt(r, "buchungsfall"),
+        text: opt(r, "text"),
+        zahlungsart: opt(r, "zahlungsart"),
+        bezahlt_am: date(r, "bezahlt_am"),
+        zahlungskonto_id: r.int("zahlungskonto_id"),
+        bestellung_id: r.int("bestellung_id"),
+        bestellung_nr: opt(r, "bestellung_nr"),
+        projekt_id: r.int("projekt_id"),
+        datei_name: opt(r, "datei_name"),
+        datei_typ: opt(r, "datei_typ"),
+        datei_sha256: opt(r, "datei_sha256"),
+        datei_groesse: r.int("datei_groesse"),
+        format: opt(r, "format"),
+        quelle: opt(r, "quelle").unwrap_or_else(|| SOURCE_MANUAL.into()),
+        message_id: opt(r, "message_id"),
+        anhang_nr: r.int("anhang_nr"),
+        mailkonto_id: r.int("mailkonto_id"),
+        postfach: opt(r, "postfach"),
+        bemerkung: opt(r, "bemerkung"),
+        erfasst_von: opt(r, "erfasst_von"),
+        freigegeben_am: opt(r, "freigegeben_am"),
+        freigegeben_von: opt(r, "freigegeben_von"),
+        ..Default::default()
+    })
+}
+
+/// Bookings of document `id`, in order.
+async fn rows_of(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
+    let sql = format!("{} WHERE Eingangsbeleg_ID = ? ORDER BY ID", journal::select_sql(tx.backend, true));
+    tx.query(&sql, &[Value::Int(id)]).await?.iter().map(journal::booking_of).collect()
+}
+
+fn is_release(b: &Booking) -> bool {
+    b.belegart == journal::KIND_INVOICE && b.storno_von_id.is_none()
+}
+
+/// The payables account of a document released unpaid: the credit of its
+/// release booking (None when it was paid at release).
+fn payable_of(rows: &[Booking], paid_at_release: bool) -> Option<String> {
+    match paid_at_release {
+        true => None,
+        false => rows.iter().find(|b| is_release(b)).map(|b| b.haben_konto.clone()),
+    }
+}
+
+/// Open payable on account `v`: credit +, debit −.
+fn balance(rows: &[Booking], v: &str) -> Decimal {
+    rows.iter()
+        .map(|b| match (b.haben_konto == v, b.soll_konto == v) {
+            (true, false) => b.betrag,
+            (false, true) => -b.betrag,
+            _ => Decimal::ZERO,
+        })
+        .sum()
+}
+
+/// (open, paid) of a document from its bookings.
+fn amounts(d: &IncomingDoc, rows: &[Booking]) -> (Option<Decimal>, Option<Decimal>) {
+    if rows.is_empty() {
+        return (None, None);
+    }
+    let paid_at_release = d.zahlungsart.is_some();
+    let heads = |kind: &str| -> Decimal { rows.iter().filter(|b| b.belegart == kind && is_payment_head(b)).map(|b| b.betrag).sum() };
+    let later = heads(journal::KIND_PAYMENT) - heads(journal::KIND_PAYMENT_CANCEL);
+    match payable_of(rows, paid_at_release) {
+        Some(v) => {
+            let saldo = balance(rows, &v);
+            (Some(decimal::fixed(saldo, Scale::Money)), Some(decimal::fixed(later, Scale::Money)))
+        }
+        None => {
+            // paid at release: the release (less its reversal) is the payment
+            let rel: Decimal = rows.iter().filter(|b| is_release(b)).map(|b| b.betrag).sum();
+            let back: Decimal = rows.iter().filter(|b| b.belegart == journal::KIND_CANCEL).map(|b| b.betrag).sum();
+            (Some(Decimal::ZERO.round_dp(2)), Some(decimal::fixed(rel - back + later, Scale::Money)))
+        }
+    }
+}
+
+fn is_payment_head(b: &Booking) -> bool {
+    (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) && [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str())
+}
+
+/// One document with its bookings and balance.
+pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin_read().await?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let mut d = doc_of(&r)?;
+    let rows = rows_of(&mut tx, id).await?;
+    (d.saldo, d.bezahlt) = amounts(&d, &rows);
+    d.buchungen = rows;
+    Ok(d)
+}
+
+/// Filter of [`list`].
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+pub struct ListFilter {
+    /// neu | freigegeben | verworfen | storniert | offen (released, open payable)
+    pub status: Option<String>,
+    /// number, supplier's number or supplier (part of it)
+    pub q: Option<String>,
+    pub jahr: Option<i32>,
+    pub adr_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+/// Documents, newest first (without bookings; with the balance).
+pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<IncomingDoc>> {
+    if !available(&*db.schema().await) {
+        return Ok(Vec::new());
+    }
+    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend));
+    let mut p = Vec::new();
+    let open_only = f.status.as_deref().map(str::trim) == Some("offen");
+    if let Some(s) = f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let s = if open_only { RELEASED } else { s };
+        if !crate::db::ddl_incoming::STATES.contains(&s) {
+            return Err(invalid(format!("Status „{s}“ unbekannt: neu, freigegeben, verworfen, storniert oder offen")));
+        }
+        sql.push_str(" AND e.Status = ?");
+        p.push(Value::Text(s.into()));
+    }
+    if let Some(q) = f.q.as_deref().filter(|q| !q.trim().is_empty()) {
+        sql.push_str(" AND (LOWER(e.Belegnr) LIKE ? OR LOWER(e.Fremd_Belegnr) LIKE ? OR LOWER(e.Lieferant_Name) LIKE ?)");
+        for _ in 0..3 {
+            p.push(super::like(q));
+        }
+    }
+    if let Some(y) = f.jahr {
+        sql.push_str(" AND e.Eingang_Am >= ? AND e.Eingang_Am <= ?");
+        p.push(Value::Date(NaiveDate::from_ymd_opt(y, 1, 1).ok_or_else(|| invalid("Jahr ungültig"))?));
+        p.push(Value::Date(NaiveDate::from_ymd_opt(y, 12, 31).ok_or_else(|| invalid("Jahr ungültig"))?));
+    }
+    if let Some(a) = f.adr_id {
+        sql.push_str(" AND e.Adr_ID = ?");
+        p.push(Value::Int(a));
+    }
+    sql.push_str(&format!(" ORDER BY e.ID DESC LIMIT {}", f.limit.unwrap_or(500).clamp(1, 5000)));
+    let mut docs: Vec<IncomingDoc> = db.query(&sql, &p).await?.iter().map(doc_of).collect::<Result<_>>()?;
+    let by = bookings_by_doc(db, docs.iter().filter(|d| d.status != NEW && d.status != DISCARDED).map(|d| d.id).collect()).await?;
+    for d in &mut docs {
+        if let Some(rows) = by.get(&d.id) {
+            (d.saldo, d.bezahlt) = amounts(d, rows);
+        }
+    }
+    if open_only {
+        docs.retain(|d| d.saldo.is_some_and(|s| !s.is_zero()));
+    }
+    Ok(docs)
+}
+
+/// The bookings of the documents `ids`, by document.
+async fn bookings_by_doc(db: &Db, ids: Vec<i64>) -> Result<BTreeMap<i64, Vec<Booking>>> {
+    let mut by: BTreeMap<i64, Vec<Booking>> = BTreeMap::new();
+    if ids.is_empty() {
+        return Ok(by);
+    }
+    for chunk in ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let sql = format!("{} WHERE Eingangsbeleg_ID IN ({marks}) ORDER BY ID", journal::select_sql(db.backend, true));
+        let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+        for r in db.query(&sql, &params).await? {
+            let b = journal::booking_of(&r)?;
+            by.entry(b.eingangsbeleg_id.unwrap_or_default()).or_default().push(b);
+        }
+    }
+    Ok(by)
+}
+
+/// An open payable: a released document whose balance is not 0.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenPayable {
+    pub eingangsbeleg_id: i64,
+    pub belegnr: String,
+    pub fremd_belegnr: Option<String>,
+    pub status: String,
+    pub adr_id: Option<i64>,
+    pub kreditor_nr: Option<i64>,
+    pub lieferant_name: Option<String>,
+    pub belegdatum: Option<NaiveDate>,
+    pub faellig: Option<NaiveDate>,
+    pub betrag: Option<Decimal>,
+    pub bezahlt: Option<Decimal>,
+    /// open (negative: credit with the supplier)
+    pub saldo: Decimal,
+    pub tage_ueberfaellig: Option<i64>,
+}
+
+/// Open payables (balance ≠ 0), oldest first; optionally of one supplier.
+pub async fn open_payables(db: &Db, adr_id: Option<i64>) -> Result<Vec<OpenPayable>> {
+    let docs = list(db, &ListFilter { status: Some("offen".into()), adr_id, limit: Some(5000), ..Default::default() }).await?;
+    let today = super::today();
+    let mut out: Vec<OpenPayable> = docs
+        .into_iter()
+        .filter_map(|d| {
+            let saldo = d.saldo?;
+            Some(OpenPayable {
+                eingangsbeleg_id: d.id,
+                belegnr: d.belegnr,
+                fremd_belegnr: d.fremd_belegnr,
+                status: d.status,
+                adr_id: d.adr_id,
+                kreditor_nr: d.kreditor_nr,
+                lieferant_name: d.lieferant_name,
+                belegdatum: d.belegdatum,
+                faellig: d.faellig,
+                betrag: d.brutto,
+                bezahlt: d.bezahlt,
+                saldo,
+                tage_ueberfaellig: d.faellig.filter(|f| *f < today && saldo > Decimal::ZERO).map(|f| (today - f).num_days()),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.belegdatum, a.eingangsbeleg_id).cmp(&(b.belegdatum, b.eingangsbeleg_id)));
+    Ok(out)
+}
+
+/// The stored file of document `id`: (name, content type, bytes).
+pub async fn file(db: &Db, id: i64) -> Result<(String, String, Vec<u8>)> {
+    require(&*db.schema().await)?;
+    let r = db
+        .query_one(&format!("SELECT Belegnr, Datei, Datei_Name, Datei_Typ FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let bytes = match r.get("datei") {
+        Some(Value::Blob(b)) => b.clone(),
+        Some(Value::Text(t)) => t.clone().into_bytes(),
+        _ => return Err(not_found(format!("Eingangsbeleg {} hat keine Datei", text(&r, "belegnr")))),
+    };
+    let name = opt(&r, "datei_name").unwrap_or_else(|| format!("{}.bin", text(&r, "belegnr")));
+    let typ = opt(&r, "datei_typ").unwrap_or_else(|| mime_of(&name, &bytes).into());
+    Ok((name, typ, bytes))
+}
+
+/// The content type of a file from its name and first bytes.
+pub fn mime_of(name: &str, bytes: &[u8]) -> &'static str {
+    let n = name.to_ascii_lowercase();
+    if bytes.starts_with(b"%PDF") || n.ends_with(".pdf") {
+        "application/pdf"
+    } else if n.ends_with(".xml") || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
+        "application/xml"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || n.ends_with(".jpg") || n.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"\x89PNG") || n.ends_with(".png") {
+        "image/png"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Prefill: supplier, purchase order
+// ---------------------------------------------------------------------------
+
+/// What a file says, with the supplier and order found in the database.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Prefill {
+    #[serde(flatten)]
+    pub read: Read,
+    pub adr_id: Option<i64>,
+    /// how the supplier was found: ustid | iban | name
+    pub treffer: Option<String>,
+    pub adr_name: Option<String>,
+    pub kreditor_nr: Option<i64>,
+    pub bestellung_id: Option<i64>,
+    pub projekt_id: Option<i64>,
+    /// a document with the same supplier and invoice number (EB…)
+    pub doppelt: Option<String>,
+    pub datei_sha256: Option<String>,
+}
+
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_uppercase()
+}
+
+async fn unique_ids(db: &Db, sql: &str, p: &[Value]) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = db.query(sql, p).await?.iter().filter_map(|r| r.int("id")).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// The supplier address of an invoice: by VAT id, else IBAN, else exact name
+/// (only a unique hit counts).
+pub async fn match_supplier(db: &Db, r: &Read, hints: &mut Vec<String>) -> Result<Option<(i64, &'static str)>> {
+    let schema = db.schema().await.clone();
+    if !schema.has_table("adr") {
+        return Ok(None);
+    }
+    let mut tries: Vec<(&'static str, String, Vec<Value>)> = Vec::new();
+    if let Some(u) = r.lieferant_ustid.as_deref().map(norm).filter(|u| u.len() > 4) {
+        tries.push(("ustid", "SELECT ID FROM adr WHERE UPPER(REPLACE(UsSTID, ' ', '')) = ?".into(), vec![Value::Text(u)]));
+    }
+    if let Some(i) = r.lieferant_iban.as_deref().map(norm).filter(|i| i.len() > 10) {
+        let mut sql = "SELECT ID FROM adr WHERE UPPER(REPLACE(IBAN, ' ', '')) = ?".to_string();
+        let mut p = vec![Value::Text(i.clone())];
+        if schema.has_table(sales_company::BANK) {
+            sql = format!("{sql} UNION SELECT Adr_ID AS ID FROM {} WHERE Adr_ID IS NOT NULL AND UPPER(REPLACE(IBAN, ' ', '')) = ?", sales_company::BANK);
+            p.push(Value::Text(i));
+        }
+        tries.push(("iban", sql, p));
+    }
+    if let Some(n) = r.lieferant_name.as_deref().map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
+        tries.push(("name", "SELECT ID FROM adr WHERE LOWER(TRIM(Firma)) = ? OR LOWER(TRIM(Bezeichnung)) = ?".into(), vec![Value::Text(n.clone()), Value::Text(n)]));
+    }
+    for (how, sql, p) in tries {
+        match unique_ids(db, &sql, &p).await?.as_slice() {
+            [] => {}
+            [one] => return Ok(Some((*one, how))),
+            more => hints.push(format!("Lieferant per {how} nicht eindeutig ({} Adressen): bitte wählen", more.len())),
+        }
+    }
+    if r.lieferant_name.is_some() {
+        hints.push("Lieferant nicht unter den Adressen gefunden: Adresse wählen oder anlegen".into());
+    }
+    Ok(None)
+}
+
+/// The purchase order with number `nr` and its project, when exactly one
+/// project is named by its lines.
+pub async fn match_order(db: &Db, nr: &str) -> Result<Option<(i64, Option<i64>)>> {
+    let schema = db.schema().await.clone();
+    if !schema.has_table("elager_bestellung") {
+        return Ok(None);
+    }
+    let Some(id) = db.scalar("SELECT ID FROM elager_bestellung WHERE Nummer = ?", &[Value::Text(nr.trim().into())]).await?.as_i64() else { return Ok(None) };
+    Ok(Some((id, order_project(db, id).await?)))
+}
+
+/// The one project of purchase order `id` (via EleLa's `bestellen.Projekt_ID`), if exactly one.
+pub async fn order_project(db: &Db, id: i64) -> Result<Option<i64>> {
+    if !db.schema().await.has_table("bestellen") {
+        return Ok(None);
+    }
+    let ids = unique_ids(
+        db,
+        "SELECT o.Projekt_ID AS ID FROM elager_bestellungpos p JOIN bestellen o ON o.ID = p.Bestellen_ID WHERE p.Bestellung_ID = ? AND o.Projekt_ID > 0",
+        &[Value::Int(id)],
+    )
+    .await?;
+    Ok(match ids.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    })
+}
+
+/// Reads `bytes` and looks up supplier, order and an earlier document.
+pub async fn prefill(db: &Db, name: &str, bytes: &[u8]) -> Result<Prefill> {
+    if bytes.len() > MAX_FILE {
+        return Err(invalid(format!("Datei ist zu groß (höchstens {} MB)", MAX_FILE >> 20)));
+    }
+    let read = einvoice_read::read(name, bytes);
+    let mut hints = read.hints_clone();
+    let found = match_supplier(db, &read, &mut hints).await?;
+    let mut p = Prefill { read, datei_sha256: Some(sha256(bytes)), ..Default::default() };
+    if let Some((id, how)) = found {
+        p.adr_id = Some(id);
+        p.treffer = Some(how.into());
+        p.adr_name = supplier_snapshot(db, id).await?.map(|s| s.name);
+        p.kreditor_nr = creditor_of(db, id).await?;
+    }
+    if let Some(nr) = p.read.bestellung.clone() {
+        if let Some((bid, pid)) = match_order(db, &nr).await? {
+            p.bestellung_id = Some(bid);
+            p.projekt_id = pid;
+        }
+    }
+    if let (Some(a), Some(nr)) = (p.adr_id, p.read.nummer.as_deref()) {
+        p.doppelt = duplicate(db, a, nr, None).await?;
+        if let Some(d) = &p.doppelt {
+            hints.push(format!("Rechnung {nr} dieses Lieferanten ist schon als {d} erfasst"));
+        }
+    }
+    if let Some(d) = same_file(db, p.datei_sha256.as_deref().unwrap_or_default()).await? {
+        hints.push(format!("Dieselbe Datei ist schon als {d} erfasst"));
+    }
+    p.read.hinweise = hints;
+    Ok(p)
+}
+
+impl Read {
+    fn hints_clone(&self) -> Vec<String> {
+        self.hinweise.clone()
+    }
+}
+
+/// A document (not discarded or cancelled) of supplier `adr` with invoice number `nr`.
+async fn duplicate(db: &Db, adr: i64, nr: &str, not: Option<i64>) -> Result<Option<String>> {
+    if !available(&*db.schema().await) {
+        return Ok(None);
+    }
+    let r = db
+        .query_one(
+            &format!("SELECT Belegnr FROM {TABLE} WHERE Adr_ID = ? AND Fremd_Belegnr = ? AND Status IN ('neu', 'freigegeben') AND ID <> ? ORDER BY ID"),
+            &[Value::Int(adr), Value::Text(nr.trim().into()), Value::Int(not.unwrap_or(0))],
+        )
+        .await?;
+    Ok(r.and_then(|r| opt(&r, "belegnr")))
+}
+
+async fn same_file(db: &Db, sha: &str) -> Result<Option<String>> {
+    if sha.is_empty() || !available(&*db.schema().await) {
+        return Ok(None);
+    }
+    let r = db.query_one(&format!("SELECT Belegnr FROM {TABLE} WHERE Datei_SHA256 = ? AND Status <> 'verworfen' ORDER BY ID"), &[Value::Text(sha.into())]).await?;
+    Ok(r.and_then(|r| opt(&r, "belegnr")))
+}
+
+pub fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Name, address line, VAT id and IBAN of an address.
+#[derive(Debug, Clone)]
+pub struct SupplierSnapshot {
+    pub name: String,
+    pub anschrift: Option<String>,
+    pub ustid: Option<String>,
+    pub iban: Option<String>,
+}
+
+pub async fn supplier_snapshot(db: &Db, adr: i64) -> Result<Option<SupplierSnapshot>> {
+    let Some(r) = db.query_one("SELECT Bezeichnung, Firma, Strasse, PLZ, Ort, Land, UsSTID, IBAN FROM adr WHERE ID = ?", &[Value::Int(adr)]).await? else {
+        return Ok(None);
+    };
+    let name = opt(&r, "firma").or_else(|| opt(&r, "bezeichnung")).unwrap_or_else(|| format!("Adresse {adr}"));
+    let ort = [opt(&r, "plz"), opt(&r, "ort")].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let anschrift = [opt(&r, "strasse"), Some(ort).filter(|o| !o.is_empty()), opt(&r, "land")].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    Ok(Some(SupplierSnapshot {
+        name,
+        anschrift: Some(anschrift).filter(|a| !a.is_empty()),
+        ustid: opt(&r, "usstid").map(|u| norm(&u)),
+        iban: opt(&r, "iban").map(|i| norm(&i)),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Creditor numbers
+// ---------------------------------------------------------------------------
+
+/// The creditor number of address `adr`, if it has one.
+pub async fn creditor_of(db: &Db, adr: i64) -> Result<Option<i64>> {
+    if !db.schema().await.has_table(CREDITORS) {
+        return Ok(None);
+    }
+    Ok(db.scalar(&format!("SELECT Kreditor_Nr FROM {CREDITORS} WHERE Adr_ID = ?"), &[Value::Int(adr)]).await?.as_i64())
+}
+
+/// The creditor number of address `adr`: the stored one, else the next free
+/// one of 70000–99999 (own transaction, retried when another one took it).
+pub async fn ensure_creditor(db: &Db, actor: &Actor, adr: i64) -> Result<i64> {
+    use crate::db::ddl_incoming::{CREDITOR_MAX, CREDITOR_MIN};
+    require(&*db.schema().await)?;
+    if db.scalar("SELECT ID FROM adr WHERE ID = ?", &[Value::Int(adr)]).await?.as_i64().is_none() {
+        return Err(invalid(format!("Adresse {adr} nicht gefunden")));
+    }
+    let mut last = None;
+    for _ in 0..5 {
+        if let Some(n) = creditor_of(db, adr).await? {
+            return Ok(n);
+        }
+        let mut tx = db.begin(&actor.user).await?;
+        let max = tx.scalar(&format!("SELECT MAX(Kreditor_Nr) FROM {CREDITORS}"), &[]).await?.as_i64().unwrap_or(CREDITOR_MIN - 1);
+        let next = max.max(CREDITOR_MIN - 1) + 1;
+        if next > CREDITOR_MAX {
+            return Err(conflict(format!("Kreditorennummern {CREDITOR_MIN}–{CREDITOR_MAX} sind aufgebraucht")));
+        }
+        let r = tx
+            .execute_owned(
+                &format!("INSERT INTO {CREDITORS} (Adr_ID, Kreditor_Nr, Vergeben_Am, Vergeben_Von) VALUES (?, ?, ?, ?)"),
+                vec![Value::Int(adr), Value::Int(next), Value::DateTime(crate::db::value::now()), opt_text(&actor.user)],
+            )
+            .await;
+        match r {
+            Ok(_) => {
+                tx.commit().await?;
+                tracing::info!("Kreditorennummer {next} für Adresse {adr} vergeben ({})", actor.user);
+                return Ok(next);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow!("Kreditorennummer nicht vergeben")))
+}
+
+// ---------------------------------------------------------------------------
+// Capture and change (status neu)
+// ---------------------------------------------------------------------------
+
+/// The editable fields of a document.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Form {
+    pub adr_id: Option<i64>,
+    pub lieferant_name: Option<String>,
+    pub lieferant_anschrift: Option<String>,
+    pub lieferant_ustidnr: Option<String>,
+    pub lieferant_iban: Option<String>,
+    pub fremd_belegnr: Option<String>,
+    pub belegdatum: Option<NaiveDate>,
+    pub eingang_am: Option<NaiveDate>,
+    pub faellig: Option<NaiveDate>,
+    pub brutto: Option<Decimal>,
+    pub netto_19: Option<Decimal>,
+    pub ust_19: Option<Decimal>,
+    pub netto_7: Option<Decimal>,
+    pub ust_7: Option<Decimal>,
+    pub netto_0: Option<Decimal>,
+    pub buchungsfall: Option<String>,
+    pub text: Option<String>,
+    pub zahlungsart: Option<String>,
+    pub bezahlt_am: Option<NaiveDate>,
+    pub zahlungskonto_id: Option<i64>,
+    pub bestellung_id: Option<i64>,
+    pub projekt_id: Option<i64>,
+    pub bemerkung: Option<String>,
+}
+
+/// The fields a client may send ([`apply`]).
+pub const FIELDS: &[&str] = &[
+    "adr_id",
+    "lieferant_name",
+    "lieferant_anschrift",
+    "lieferant_ustidnr",
+    "lieferant_iban",
+    "fremd_belegnr",
+    "belegdatum",
+    "eingang_am",
+    "faellig",
+    "brutto",
+    "netto_19",
+    "ust_19",
+    "netto_7",
+    "ust_7",
+    "netto_0",
+    "buchungsfall",
+    "text",
+    "zahlungsart",
+    "bezahlt_am",
+    "zahlungskonto_id",
+    "bestellung_id",
+    "projekt_id",
+    "bemerkung",
+];
+
+impl Form {
+    fn of(d: &IncomingDoc) -> Form {
+        Form {
+            adr_id: d.adr_id,
+            lieferant_name: d.lieferant_name.clone(),
+            lieferant_anschrift: d.lieferant_anschrift.clone(),
+            lieferant_ustidnr: d.lieferant_ustidnr.clone(),
+            lieferant_iban: d.lieferant_iban.clone(),
+            fremd_belegnr: d.fremd_belegnr.clone(),
+            belegdatum: d.belegdatum,
+            eingang_am: d.eingang_am,
+            faellig: d.faellig,
+            brutto: d.brutto,
+            netto_19: d.netto_19,
+            ust_19: d.ust_19,
+            netto_7: d.netto_7,
+            ust_7: d.ust_7,
+            netto_0: d.netto_0,
+            buchungsfall: d.buchungsfall.clone(),
+            text: d.text.clone(),
+            zahlungsart: d.zahlungsart.clone(),
+            bezahlt_am: d.bezahlt_am,
+            zahlungskonto_id: d.zahlungskonto_id,
+            bestellung_id: d.bestellung_id,
+            projekt_id: d.projekt_id,
+            bemerkung: d.bemerkung.clone(),
+        }
+    }
+
+    /// The fields of a prefill (only what it found).
+    fn from_prefill(p: &Prefill) -> Form {
+        let r = &p.read;
+        let ort = [r.lieferant_plz.clone(), r.lieferant_ort.clone()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let anschrift = [r.lieferant_strasse.clone(), Some(ort).filter(|o| !o.is_empty()), r.lieferant_land.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
+        Form {
+            adr_id: p.adr_id,
+            lieferant_name: r.lieferant_name.clone(),
+            lieferant_anschrift: Some(anschrift).filter(|a| !a.is_empty()),
+            lieferant_ustidnr: r.lieferant_ustid.clone(),
+            lieferant_iban: r.lieferant_iban.clone(),
+            fremd_belegnr: r.nummer.clone(),
+            belegdatum: r.datum,
+            faellig: r.faellig,
+            brutto: r.brutto,
+            netto_19: r.netto_19,
+            ust_19: r.ust_19,
+            netto_7: r.netto_7,
+            ust_7: r.ust_7,
+            netto_0: r.netto_0,
+            bestellung_id: p.bestellung_id,
+            projekt_id: p.projekt_id,
+            ..Default::default()
+        }
+    }
+}
+
+fn j_text(v: &J, k: &str) -> Result<Option<String>> {
+    match v {
+        J::Null => Ok(None),
+        J::String(s) => Ok(Some(s.trim().to_string()).filter(|s| !s.is_empty())),
+        J::Number(n) => Ok(Some(n.to_string())),
+        _ => Err(invalid(format!("{k}: Text erwartet"))),
+    }
+}
+
+fn j_int(v: &J, k: &str) -> Result<Option<i64>> {
+    match v {
+        J::Null => Ok(None),
+        J::Number(n) => n.as_i64().map(Some).ok_or_else(|| invalid(format!("{k}: ganze Zahl erwartet"))),
+        J::String(s) if s.trim().is_empty() => Ok(None),
+        J::String(s) => s.trim().parse().map(Some).map_err(|_| invalid(format!("{k}: ganze Zahl erwartet"))),
+        _ => Err(invalid(format!("{k}: ganze Zahl erwartet"))),
+    }
+}
+
+fn j_date(v: &J, k: &str) -> Result<Option<NaiveDate>> {
+    match j_text(v, k)? {
+        None => Ok(None),
+        Some(s) => NaiveDate::parse_from_str(&s, "%Y-%m-%d").map(Some).map_err(|_| invalid(format!("{k}: Datum JJJJ-MM-TT erwartet"))),
+    }
+}
+
+fn j_money(v: &J, k: &str) -> Result<Option<Decimal>> {
+    match decimal::from_json(v, k)? {
+        None => Ok(None),
+        Some(d) if d < Decimal::ZERO => Err(invalid(format!("{k}: Betrag darf nicht negativ sein"))),
+        Some(d) => Ok(Some(Scale::Money.check(d, k)?)),
+    }
+}
+
+/// Applies the keys of `input` that are present (null clears) to `f`.
+pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
+    for (k, v) in input {
+        match k.as_str() {
+            "adr_id" => f.adr_id = j_int(v, k)?,
+            "lieferant_name" => f.lieferant_name = j_text(v, k)?,
+            "lieferant_anschrift" => f.lieferant_anschrift = j_text(v, k)?,
+            "lieferant_ustidnr" => f.lieferant_ustidnr = j_text(v, k)?.map(|s| norm(&s)),
+            "lieferant_iban" => f.lieferant_iban = j_text(v, k)?.map(|s| norm(&s)),
+            "fremd_belegnr" => f.fremd_belegnr = j_text(v, k)?,
+            "belegdatum" => f.belegdatum = j_date(v, k)?,
+            "eingang_am" => f.eingang_am = j_date(v, k)?,
+            "faellig" => f.faellig = j_date(v, k)?,
+            "brutto" => f.brutto = j_money(v, k)?,
+            "netto_19" => f.netto_19 = j_money(v, k)?,
+            "ust_19" => f.ust_19 = j_money(v, k)?,
+            "netto_7" => f.netto_7 = j_money(v, k)?,
+            "ust_7" => f.ust_7 = j_money(v, k)?,
+            "netto_0" => f.netto_0 = j_money(v, k)?,
+            "buchungsfall" => f.buchungsfall = j_text(v, k)?.map(|c| check_case(&c)).transpose()?,
+            "text" => f.text = j_text(v, k)?,
+            "zahlungsart" => {
+                f.zahlungsart = match j_text(v, k)? {
+                    None => None,
+                    Some(z) => Some(journal::payment_account(Some(&z))?.to_string()),
+                }
+            }
+            "bezahlt_am" => f.bezahlt_am = j_date(v, k)?,
+            "zahlungskonto_id" => f.zahlungskonto_id = j_int(v, k)?,
+            "bestellung_id" => f.bestellung_id = j_int(v, k)?,
+            "projekt_id" => f.projekt_id = j_int(v, k)?,
+            "bemerkung" => f.bemerkung = j_text(v, k)?,
+            other => return Err(invalid(format!("Feld „{other}“ unbekannt (erlaubt: {})", FIELDS.join(", ")))),
+        }
+    }
+    let cut = |s: &mut Option<String>, n: usize| {
+        if let Some(t) = s.as_mut() {
+            *t = t.chars().take(n).collect();
+        }
+    };
+    cut(&mut f.lieferant_name, 150);
+    cut(&mut f.lieferant_anschrift, 250);
+    cut(&mut f.lieferant_ustidnr, 30);
+    cut(&mut f.lieferant_iban, 34);
+    cut(&mut f.fremd_belegnr, 60);
+    cut(&mut f.text, 250);
+    Ok(())
+}
+
+/// Checks that need the database (address, order, project, own bank account)
+/// and fills the supplier snapshot from the address when `refresh`.
+async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<()> {
+    if let Some(a) = f.adr_id {
+        let snap = supplier_snapshot(db, a).await?.ok_or_else(|| invalid(format!("Adresse {a} nicht gefunden")))?;
+        if refresh {
+            f.lieferant_name = Some(snap.name);
+            f.lieferant_anschrift = snap.anschrift.or(f.lieferant_anschrift.take());
+            f.lieferant_ustidnr = snap.ustid.or(f.lieferant_ustidnr.take());
+            f.lieferant_iban = f.lieferant_iban.take().or(snap.iban);
+        }
+    }
+    if let Some(b) = f.bestellung_id {
+        if db.scalar("SELECT ID FROM elager_bestellung WHERE ID = ?", &[Value::Int(b)]).await?.as_i64().is_none() {
+            return Err(invalid(format!("Bestellung {b} nicht gefunden")));
+        }
+        if f.projekt_id.is_none() {
+            f.projekt_id = order_project(db, b).await?;
+        }
+    }
+    if let Some(p) = f.projekt_id {
+        if db.schema().await.has_table("projekt") && db.scalar("SELECT ID FROM projekt WHERE ID = ?", &[Value::Int(p)]).await?.as_i64().is_none() {
+            return Err(invalid(format!("Projekt {p} nicht gefunden")));
+        }
+    }
+    match (f.zahlungsart.as_deref(), f.zahlungskonto_id) {
+        (Some(BANK), Some(k)) => {
+            let mut tx = db.begin_read().await?;
+            journal::own_bank_account(&mut tx, Some(k)).await?;
+        }
+        (_, Some(_)) => return Err(invalid("Zahlungskonto (Bankkonto) nur bei Zahlungsart bank angeben")),
+        _ => {}
+    }
+    if f.zahlungsart.is_none() {
+        f.bezahlt_am = None;
+    }
+    Ok(())
+}
+
+/// A file of a new document.
+#[derive(Debug, Clone)]
+pub struct NewFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Where an IMAP document came from.
+#[derive(Debug, Clone, Default)]
+pub struct MailSource {
+    pub message_id: String,
+    pub anhang_nr: i64,
+    pub mailkonto_id: Option<i64>,
+    pub postfach: Option<String>,
+}
+
+fn clean_name(n: &str) -> String {
+    let n: String = n.rsplit(['/', '\\']).next().unwrap_or("").chars().filter(|c| !c.is_control()).collect();
+    let n = n.trim();
+    match n.is_empty() {
+        true => "beleg".into(),
+        false => n.chars().take(250).collect(),
+    }
+}
+
+/// Inserts a new document `f` (status neu) with its number in `tx`; returns (ID, number).
+pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option<(&NewFile, &str)>, source: Option<&MailSource>) -> Result<(i64, String)> {
+    let eingang = f.eingang_am.unwrap_or_else(super::today);
+    let nr = sales::next_number(tx, DocKind::IncomingDoc, eingang.year()).await?;
+    let m = decimal::param(Scale::Money);
+    let date_v = |d: Option<NaiveDate>| d.map(Value::Date).unwrap_or(Value::NullOf(ColKind::Date));
+    let money_v = |d: Option<Decimal>| d.map(dval).unwrap_or(Value::Null);
+    let (datei, name, typ, sha, format) = match file {
+        Some((nf, format)) => (
+            Value::Blob(nf.bytes.clone()),
+            Value::Text(clean_name(&nf.name)),
+            Value::Text(mime_of(&nf.name, &nf.bytes).into()),
+            Value::Text(sha256(&nf.bytes)),
+            Value::Text(format.into()),
+        ),
+        None => (Value::NullOf(ColKind::Blob), Value::Null, Value::Null, Value::Null, Value::Null),
+    };
+    let (quelle, mid, anhang, konto, postfach) = match source {
+        Some(s) => (SOURCE_IMAP, Value::Text(s.message_id.chars().take(255).collect()), Value::Int(s.anhang_nr), opt_int(s.mailkonto_id), s.postfach.as_deref().map(opt_text).unwrap_or(Value::Null)),
+        None => (SOURCE_MANUAL, Value::Null, Value::NullOf(ColKind::Int), Value::NullOf(ColKind::Int), Value::Null),
+    };
+    let t = |s: &Option<String>| s.as_deref().map(opt_text).unwrap_or(Value::Null);
+    let id = insert(
+        tx,
+        &format!(
+            "INSERT INTO {TABLE} (Belegnr, Status, Adr_ID, Lieferant_Name, Lieferant_Anschrift, Lieferant_UStIdNr, Lieferant_IBAN, Fremd_Belegnr, \
+             Belegdatum, Eingang_Am, Faellig, Waehrung, Brutto, Netto_19, USt_19, Netto_7, USt_7, Netto_0, Buchungsfall, Text, Zahlungsart, Bezahlt_Am, \
+             Zahlungskonto_ID, Bestellung_ID, Projekt_ID, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Format, Quelle, Message_ID, Anhang_Nr, \
+             Mailkonto_ID, Postfach, Bemerkung, Erfasst_Von) \
+             VALUES (?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', {m}, {m}, {m}, {m}, {m}, {m}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        vec![
+            Value::Text(nr.clone()),
+            opt_int(f.adr_id),
+            t(&f.lieferant_name),
+            t(&f.lieferant_anschrift),
+            t(&f.lieferant_ustidnr),
+            t(&f.lieferant_iban),
+            t(&f.fremd_belegnr),
+            date_v(f.belegdatum),
+            Value::Date(eingang),
+            date_v(f.faellig),
+            money_v(f.brutto),
+            money_v(f.netto_19),
+            money_v(f.ust_19),
+            money_v(f.netto_7),
+            money_v(f.ust_7),
+            money_v(f.netto_0),
+            t(&f.buchungsfall),
+            t(&f.text),
+            t(&f.zahlungsart),
+            date_v(f.bezahlt_am),
+            opt_int(f.zahlungskonto_id),
+            opt_int(f.bestellung_id),
+            opt_int(f.projekt_id),
+            datei,
+            name,
+            typ,
+            sha,
+            format,
+            Value::Text(quelle.into()),
+            mid,
+            anhang,
+            konto,
+            postfach,
+            t(&f.bemerkung),
+            opt_text(&actor.user),
+        ],
+    )
+    .await?;
+    Ok((id, nr))
+}
+
+/// Captures a document (status neu): `input` holds the fields (see
+/// [`FIELDS`]); with a file and `prefill`, what the file says fills the
+/// fields `input` does not name. Nothing is booked.
+pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option<NewFile>, prefill_fields: bool) -> Result<IncomingDoc> {
+    require(&*db.schema().await)?;
+    if let Some(f) = &file {
+        if f.bytes.len() > MAX_FILE {
+            return Err(invalid(format!("Datei ist zu groß (höchstens {} MB)", MAX_FILE >> 20)));
+        }
+        if f.bytes.is_empty() {
+            return Err(invalid("Datei ist leer"));
+        }
+    }
+    let (mut form, format) = match &file {
+        Some(nf) => {
+            let p = prefill(db, &nf.name, &nf.bytes).await?;
+            let fmt = p.read.format.clone();
+            (if prefill_fields { Form::from_prefill(&p) } else { Form::default() }, Some(fmt))
+        }
+        None => (Form::default(), None),
+    };
+    apply(&mut form, input)?;
+    // the snapshot from the address unless the caller sent its own name
+    let refresh = !input.contains_key("lieferant_name");
+    check_form(db, &mut form, refresh).await?;
+    if let Some(a) = form.adr_id {
+        ensure_creditor(db, actor, a).await?;
+    }
+    let mut tx = db.begin(&actor.user).await?;
+    let fmt = format.unwrap_or_default();
+    let (id, nr) = insert_tx(&mut tx, actor, &form, file.as_ref().map(|f| (f, fmt.as_str())), None).await?;
+    tx.commit().await?;
+    tracing::info!("Eingangsbeleg {nr} erfasst ({})", actor.user);
+    get(db, id).await
+}
+
+/// Changes a document while it is `neu`: the keys of `input` (null clears).
+pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> Result<IncomingDoc> {
+    let d = get(db, id).await?;
+    if d.status != NEW {
+        return Err(conflict(format!("Eingangsbeleg {} ist {}: nur neue Belege sind änderbar (Korrektur per Storno)", d.belegnr, d.status)));
+    }
+    let mut f = Form::of(&d);
+    apply(&mut f, input)?;
+    let refresh = input.contains_key("adr_id") && f.adr_id != d.adr_id && !input.contains_key("lieferant_name");
+    check_form(db, &mut f, refresh).await?;
+    if let Some(a) = f.adr_id {
+        ensure_creditor(db, actor, a).await?;
+    }
+    let mut tx = db.begin(&actor.user).await?;
+    let st = tx.scalar(&format!("SELECT Status FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)]).await?.to_text().unwrap_or_default();
+    if st != NEW {
+        return Err(conflict(format!("Eingangsbeleg {} ist inzwischen {st}", d.belegnr)));
+    }
+    let m = decimal::param(Scale::Money);
+    let date_v = |d: Option<NaiveDate>| d.map(Value::Date).unwrap_or(Value::NullOf(ColKind::Date));
+    let money_v = |d: Option<Decimal>| d.map(dval).unwrap_or(Value::Null);
+    let t = |s: &Option<String>| s.as_deref().map(opt_text).unwrap_or(Value::Null);
+    tx.execute_owned(
+        &format!(
+            "UPDATE {TABLE} SET Adr_ID = ?, Lieferant_Name = ?, Lieferant_Anschrift = ?, Lieferant_UStIdNr = ?, Lieferant_IBAN = ?, Fremd_Belegnr = ?, \
+             Belegdatum = ?, Eingang_Am = ?, Faellig = ?, Brutto = {m}, Netto_19 = {m}, USt_19 = {m}, Netto_7 = {m}, USt_7 = {m}, Netto_0 = {m}, \
+             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ? WHERE ID = ?"
+        ),
+        vec![
+            opt_int(f.adr_id),
+            t(&f.lieferant_name),
+            t(&f.lieferant_anschrift),
+            t(&f.lieferant_ustidnr),
+            t(&f.lieferant_iban),
+            t(&f.fremd_belegnr),
+            date_v(f.belegdatum),
+            Value::Date(f.eingang_am.or(d.eingang_am).unwrap_or_else(super::today)),
+            date_v(f.faellig),
+            money_v(f.brutto),
+            money_v(f.netto_19),
+            money_v(f.ust_19),
+            money_v(f.netto_7),
+            money_v(f.ust_7),
+            money_v(f.netto_0),
+            t(&f.buchungsfall),
+            t(&f.text),
+            t(&f.zahlungsart),
+            date_v(f.bezahlt_am),
+            opt_int(f.zahlungskonto_id),
+            opt_int(f.bestellung_id),
+            opt_int(f.projekt_id),
+            t(&f.bemerkung),
+            Value::Int(id),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    get(db, id).await
+}
+
+/// Discards a document that is `neu` (status verworfen; its number stays used).
+pub async fn discard(db: &Db, actor: &Actor, id: i64) -> Result<IncomingDoc> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin(&actor.user).await?;
+    let r = tx
+        .query_one(&format!("SELECT Belegnr, Status FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let (nr, st) = (text(&r, "belegnr"), text(&r, "status"));
+    if st != NEW {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist {st}: nur neue Belege lassen sich verwerfen (gebuchte per Storno)")));
+    }
+    tx.execute(&format!("UPDATE {TABLE} SET Status = 'verworfen' WHERE ID = ?"), &[Value::Int(id)]).await?;
+    tx.commit().await?;
+    tracing::info!("Eingangsbeleg {nr} verworfen ({})", actor.user);
+    get(db, id).await
+}
+
+// ---------------------------------------------------------------------------
+// Release, payment, reversal
+// ---------------------------------------------------------------------------
+
+/// What a release will book (shown before asking).
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleasePlan {
+    pub eingangsbeleg_id: i64,
+    pub belegnr: String,
+    pub kontenrahmen: String,
+    pub belegdatum: NaiveDate,
+    pub soll_konto: String,
+    pub haben_konto: String,
+    pub buchungsfall: String,
+    pub gegen_buchungsfall: String,
+    pub betrag: Decimal,
+    pub kreditor_nr: Option<i64>,
+    pub text: String,
+}
+
+fn booking_text_of(d: &IncomingDoc) -> String {
+    let mut t = d.belegnr.clone();
+    if let Some(n) = d.lieferant_name.as_deref() {
+        t.push(' ');
+        t.push_str(n);
+    }
+    if let Some(n) = d.fremd_belegnr.as_deref() {
+        t.push(' ');
+        t.push_str(n);
+    }
+    t
+}
+
+/// Checks a document for its release and works out the booking (no write).
+async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
+    let nr = &d.belegnr;
+    if d.status != NEW {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist {}: nur neue Belege lassen sich freigeben", d.status)));
+    }
+    let adr = d.adr_id.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: Lieferant (Adresse) fehlt")))?;
+    let datum = d.belegdatum.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: Belegdatum fehlt")))?;
+    let brutto = d.brutto.filter(|b| *b > Decimal::ZERO).ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: Bruttobetrag fehlt oder ist 0")))?;
+    let case = check_case(d.buchungsfall.as_deref().ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: Buchungsfall (Aufwandskonto) fehlt")))?)?;
+    let today = super::today();
+    if datum > today {
+        return Err(invalid(format!("Belegdatum {} liegt in der Zukunft", super::einvoice::de_date(datum))));
+    }
+    if d.waehrung != "EUR" {
+        return Err(invalid(format!("Eingangsbeleg {nr}: nur Euro wird gebucht")));
+    }
+    let parts = [d.netto_19, d.ust_19, d.netto_7, d.ust_7, d.netto_0];
+    if parts.iter().any(Option::is_some) {
+        let sum: Decimal = parts.iter().map(|x| x.unwrap_or_default()).sum();
+        if sum != brutto {
+            return Err(invalid(format!(
+                "Eingangsbeleg {nr}: Netto und USt je Satz ergeben {}, der Bruttobetrag ist {} – Beträge prüfen",
+                journal::money(sum),
+                journal::money(brutto)
+            )));
+        }
+    }
+    if case == GWG {
+        let netto: Decimal = if parts.iter().any(Option::is_some) { [d.netto_19, d.netto_7, d.netto_0].iter().map(|x| x.unwrap_or_default()).sum() } else { brutto };
+        if netto > Decimal::from(GWG_LIMIT) {
+            return Err(invalid(format!(
+                "Eingangsbeleg {nr}: {} netto liegt über der GWG-Grenze von {GWG_LIMIT} € – Anlagenbuchhaltung ist nicht im Umfang, Steuerberater fragen",
+                journal::money(netto)
+            )));
+        }
+    }
+    let c = sales_company::valid_on_tx(tx, datum, false).await?.ok_or_else(|| sales_company::none_on(datum))?;
+    if !c.kleinunternehmer {
+        return Err(invalid(
+            "Regelbesteuerung: Eingangsbelege mit Vorsteuer bucht ElageR noch nicht (Vorsteuer je Satz ist vorbereitet, aber nicht freigegeben) – der Beleg bleibt neu",
+        ));
+    }
+    if let Some(f) = d.fremd_belegnr.as_deref() {
+        let dup = tx
+            .query_one(
+                &format!("SELECT Belegnr FROM {TABLE} WHERE Adr_ID = ? AND Fremd_Belegnr = ? AND Status = 'freigegeben' AND ID <> ?"),
+                &[Value::Int(adr), Value::Text(f.into()), Value::Int(d.id)],
+            )
+            .await?;
+        if let Some(r) = dup {
+            return Err(conflict(format!("Rechnung {f} dieses Lieferanten ist schon als {} gebucht – doppelt? Den neuen Beleg verwerfen", text(&r, "belegnr"))));
+        }
+    }
+    let acc = Accounts::on(tx, datum).await?;
+    let (gegen, belegdatum) = match d.zahlungsart.as_deref() {
+        None => (PAYABLES.to_string(), datum),
+        Some(z) => {
+            let am = d.bezahlt_am.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: bezahlt per {z}, aber ohne Zahlungsdatum")))?;
+            if am > today {
+                return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
+            }
+            (journal::payment_account(Some(z))?.to_string(), am)
+        }
+    };
+    let kreditor = tx.scalar(&format!("SELECT Kreditor_Nr FROM {CREDITORS} WHERE Adr_ID = ?"), &[Value::Int(adr)]).await?.as_i64();
+    Ok(ReleasePlan {
+        eingangsbeleg_id: d.id,
+        belegnr: nr.clone(),
+        kontenrahmen: acc.chart.clone(),
+        belegdatum,
+        soll_konto: acc.get(&case)?,
+        haben_konto: acc.get(&gegen)?,
+        buchungsfall: case,
+        gegen_buchungsfall: gegen,
+        betrag: brutto,
+        kreditor_nr: kreditor,
+        text: booking_text_of(d),
+    })
+}
+
+/// What the release of document `id` would book (nothing written).
+pub async fn release_plan(db: &Db, id: i64) -> Result<ReleasePlan> {
+    let d = get(db, id).await?;
+    let mut tx = db.begin_read().await?;
+    plan_tx(&mut tx, &d).await
+}
+
+/// Result of a booking action.
+#[derive(Debug, Clone, Serialize)]
+pub struct Booked {
+    pub eingangsbeleg_id: i64,
+    pub status: String,
+    /// open payable afterwards
+    pub saldo: Option<Decimal>,
+    pub buchungen: Vec<String>,
+}
+
+/// Releases document `id`: books it (expense to payables, or to bank, cash
+/// or PayPal when already paid) and locks it. Explicit only.
+pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
+    let d = get(db, id).await?;
+    if let Some(a) = d.adr_id.filter(|_| d.status == NEW) {
+        ensure_creditor(db, actor, a).await?;
+    }
+    let mut tx = db.begin(&actor.user).await?;
+    let st = tx.scalar(&format!("SELECT Status FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)]).await?.to_text().unwrap_or_default();
+    let d = IncomingDoc { status: st, ..d };
+    let plan = plan_tx(&mut tx, &d).await?;
+    let bank = match d.zahlungsart.as_deref() {
+        Some(BANK) => journal::own_bank_account(&mut tx, d.zahlungskonto_id).await?,
+        _ => None,
+    };
+    let p = Post {
+        belegdatum: plan.belegdatum,
+        soll: plan.soll_konto.clone(),
+        haben: plan.haben_konto.clone(),
+        kontenrahmen: plan.kontenrahmen.clone(),
+        betrag: plan.betrag,
+        buchungsfall: plan.buchungsfall.clone(),
+        belegart: journal::KIND_INVOICE,
+        belegnr: d.belegnr.clone(),
+        rechnung_id: None,
+        adr_id: d.adr_id,
+        bankkonto_id: bank,
+        gegen_bankkonto_id: None,
+        storno_von_id: None,
+        text: plan.text.clone(),
+        eingangsbeleg_id: Some(id),
+    };
+    let nr = journal::post(&mut tx, actor, &p).await?;
+    tx.execute_owned(
+        &format!("UPDATE {TABLE} SET Status = 'freigegeben', Freigegeben_Am = ?, Freigegeben_Von = ? WHERE ID = ?"),
+        vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(id)],
+    )
+    .await?;
+    tx.commit().await?;
+    tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({nr}, {})", d.belegnr, actor.user);
+    let after = get(db, id).await?;
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr] })
+}
+
+/// A payment of an open document.
+#[derive(Debug, Default, Clone, serde::Deserialize)]
+pub struct PaymentInput {
+    /// default today
+    pub am: Option<NaiveDate>,
+    /// default the open balance
+    pub betrag: Option<Decimal>,
+    /// bank (default), kasse or paypal
+    pub konto: Option<String>,
+    /// own bank account (bank only); default the standard account
+    pub bankkonto_id: Option<i64>,
+    /// fee of this payment (bank or PayPal)
+    pub gebuehr: Option<Decimal>,
+}
+
+/// Locks document `id` and reads it with its bookings (in `tx`).
+async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
+    tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let d = doc_of(&r)?;
+    let rows = rows_of(tx, id).await?;
+    Ok((d, rows))
+}
+
+/// Books a payment of a released, open document: payables to bank, cash or
+/// PayPal, optional fee; never more than is open.
+pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -> Result<Booked> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin(&actor.user).await?;
+    let (d, rows) = locked(&mut tx, id).await?;
+    let nr = d.belegnr.clone();
+    if d.status != RELEASED {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist {}: Zahlung nur für freigegebene Belege", d.status)));
+    }
+    let v = payable_of(&rows, d.zahlungsart.is_some()).ok_or_else(|| conflict(format!("Eingangsbeleg {nr} wurde bei der Freigabe schon als bezahlt gebucht")))?;
+    let open = balance(&rows, &v);
+    let today = super::today();
+    let am = p.am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
+    }
+    if let Some(datum) = d.belegdatum.filter(|b| am < *b) {
+        return Err(invalid(format!("Zahlungsdatum {} liegt vor dem Belegdatum {}", super::einvoice::de_date(am), super::einvoice::de_date(datum))));
+    }
+    let own = journal::payment_account(p.konto.as_deref())?;
+    let gebuehr = journal::positive(p.gebuehr, "Gebühr")?;
+    if own == CASH && gebuehr.is_some() {
+        return Err(invalid("Gebühren gibt es nur bei Zahlung per Bank oder PayPal, nicht bar"));
+    }
+    if own != BANK && p.bankkonto_id.is_some() {
+        return Err(invalid("Bankkonto nur bei Zahlung per Bank angeben"));
+    }
+    let betrag = match journal::positive(p.betrag, "Zahlbetrag")? {
+        Some(b) => b,
+        None if p.betrag.is_some() => return Err(invalid("Zahlbetrag 0,00 € muss größer als 0 sein")),
+        None if open <= Decimal::ZERO => return Err(conflict(format!("Eingangsbeleg {nr} ist bezahlt (offen {})", journal::money(open)))),
+        None => open,
+    };
+    if betrag > open {
+        return Err(invalid(format!("Zahlbetrag {} ist größer als der offene Betrag {} von {nr}", journal::money(betrag), journal::money(open))));
+    }
+    let chart = rows.iter().find(|b| is_release(b)).map(|b| b.kontenrahmen.clone()).ok_or_else(|| anyhow!("Eingangsbeleg {nr}: Freigabebuchung fehlt"))?;
+    let acc = Accounts::of_chart(&mut tx, &chart).await?;
+    let bank = if own == BANK { journal::own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let base = Post {
+        belegdatum: am,
+        soll: v.clone(),
+        haben: acc.get(own)?,
+        kontenrahmen: acc.chart.clone(),
+        betrag,
+        buchungsfall: own.into(),
+        belegart: journal::KIND_PAYMENT,
+        belegnr: nr.clone(),
+        rechnung_id: None,
+        adr_id: d.adr_id,
+        bankkonto_id: bank,
+        gegen_bankkonto_id: None,
+        storno_von_id: None,
+        text: format!("Zahlung {}", booking_text_of(&d)),
+        eingangsbeleg_id: Some(id),
+    };
+    let fee = gebuehr.map(|g| acc.get(BANK_FEES).map(|k| (g, k))).transpose()?;
+    let mut done = vec![journal::post(&mut tx, actor, &base).await?];
+    if let Some((g, k)) = fee {
+        let f = Post { soll: k, haben: base.haben.clone(), betrag: g, buchungsfall: BANK_FEES.into(), adr_id: None, text: format!("Gebühr Zahlung {nr}"), ..base.clone() };
+        done.push(journal::post(&mut tx, actor, &f).await?);
+    }
+    let rows = rows_of(&mut tx, id).await?;
+    let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
+    tx.commit().await?;
+    tracing::info!("Zahlung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
+    Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done })
+}
+
+/// Mirror of booking `b` dated `am` (accounts swapped, `Storno_Von_ID`).
+fn mirror(b: &Booking, am: NaiveDate, kind: &'static str, text: String) -> Post {
+    Post {
+        belegdatum: am,
+        soll: b.haben_konto.clone(),
+        haben: b.soll_konto.clone(),
+        kontenrahmen: b.kontenrahmen.clone(),
+        betrag: b.betrag,
+        buchungsfall: b.buchungsfall.clone(),
+        belegart: kind,
+        belegnr: b.belegnr.clone().unwrap_or_default(),
+        rechnung_id: None,
+        adr_id: b.adr_id,
+        bankkonto_id: b.bankkonto_id,
+        gegen_bankkonto_id: b.gegen_bankkonto_id,
+        storno_von_id: Some(b.id),
+        text,
+        eingangsbeleg_id: b.eingangsbeleg_id,
+    }
+}
+
+fn check_reversal_date(am: Option<NaiveDate>, not_before: Option<NaiveDate>, what: &str) -> Result<NaiveDate> {
+    let today = super::today();
+    let am = am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Stornodatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
+    }
+    if let Some(n) = not_before.filter(|n| am < *n) {
+        return Err(invalid(format!("Stornodatum {} liegt vor {what} {}", super::einvoice::de_date(am), super::einvoice::de_date(n))));
+    }
+    Ok(am)
+}
+
+/// Reverses one payment of a document as a whole (`Zahlungsstorno`): its
+/// head booking and the fee booked with it.
+pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<Booked> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin(&actor.user).await?;
+    let head = tx
+        .query_one(&format!("{} WHERE ID = ?", journal::select_sql(tx.backend, true)), &[Value::Int(booking_id)])
+        .await?
+        .map(|r| journal::booking_of(&r))
+        .transpose()?
+        .ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;
+    let id = head.eingangsbeleg_id.ok_or_else(|| invalid(format!("Buchung {} gehört zu keinem Eingangsbeleg", head.buchungsnr)))?;
+    let (d, rows) = locked(&mut tx, id).await?;
+    let i = rows.iter().position(|b| b.id == booking_id).ok_or_else(|| anyhow!("Buchung {} fehlt beim Beleg", head.buchungsnr))?;
+    if !(head.belegart == journal::KIND_PAYMENT && [BANK, CASH, PAYPAL].contains(&head.buchungsfall.as_str())) {
+        return Err(invalid(format!("Buchung {} ist keine Zahlung eines Eingangsbelegs – nur ganze Zahlungen sind stornierbar", head.buchungsnr)));
+    }
+    if rows.iter().any(|b| b.storno_von_id == Some(booking_id)) {
+        return Err(conflict(format!("Die Zahlung {} ist schon storniert", head.buchungsnr)));
+    }
+    let am = check_reversal_date(am, head.belegdatum, "dem Zahlungsdatum")?;
+    let mut group = vec![rows[i].clone()];
+    group.extend(rows[i + 1..].iter().take_while(|b| b.belegart == journal::KIND_PAYMENT && b.buchungsfall == BANK_FEES).cloned());
+    let mut done = Vec::new();
+    for b in &group {
+        done.push(journal::post(&mut tx, actor, &mirror(b, am, journal::KIND_PAYMENT_CANCEL, format!("Storno Zahlung {} ({})", b.buchungsnr, d.belegnr))).await?);
+    }
+    let rows = rows_of(&mut tx, id).await?;
+    let saldo = payable_of(&rows, d.zahlungsart.is_some()).map(|v| decimal::fixed(balance(&rows, &v), Scale::Money));
+    tx.commit().await?;
+    tracing::info!("Zahlung {} zu Eingangsbeleg {} storniert ({})", head.buchungsnr, d.belegnr, actor.user);
+    Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done })
+}
+
+/// Cancels a released document: every booking of it not reversed yet is
+/// mirrored (release as `Storno`, payments as `Zahlungsstorno`); status
+/// `storniert`. For a document captured wrongly – a refund of the supplier
+/// is no cancellation.
+pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> Result<Booked> {
+    require(&*db.schema().await)?;
+    let mut tx = db.begin(&actor.user).await?;
+    let (d, rows) = locked(&mut tx, id).await?;
+    if d.status != RELEASED {
+        return Err(conflict(format!("Eingangsbeleg {} ist {}: nur freigegebene Belege lassen sich stornieren (neue verwerfen)", d.belegnr, d.status)));
+    }
+    let last = rows.iter().filter_map(|b| b.belegdatum).max();
+    let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
+    let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+    let mut done = Vec::new();
+    for b in rows.iter().filter(|b| b.storno_von_id.is_none() && !reversed.contains(&b.id)) {
+        let (kind, txt) = match b.belegart.as_str() {
+            journal::KIND_INVOICE => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
+            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno Zahlung {} ({})", b.buchungsnr, d.belegnr)),
+        };
+        done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
+    }
+    tx.execute(&format!("UPDATE {TABLE} SET Status = 'storniert' WHERE ID = ?"), &[Value::Int(id)]).await?;
+    tx.commit().await?;
+    tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
+    let after = get(db, id).await?;
+    Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done })
+}
+
+#[cfg(test)]
+#[path = "incoming_tests.rs"]
+pub(crate) mod tests;

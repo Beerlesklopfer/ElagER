@@ -41,8 +41,13 @@
 //! v32 also adds the booking cases the journal needs but the account mapping
 //! of v24 lacked (`umsatzsteuer_19`, `umsatzsteuer_7`) to the built-in charts
 //! already seeded, once (marker [`CASES_V32`]).
+//!
+//! v35 (phase J2, `db::ddl_incoming`) adds `elager_buchung.Eingangsbeleg_ID`:
+//! the incoming document a booking belongs to (release, payment, reversal),
+//! the open payables are its balance. The column is added before the lock
+//! triggers are created again, so they protect it like every other column.
 
-use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers};
+use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK, TRY};
 use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Col, Rule, Ty, ACCOUNTS_SEEDED, PG_AUDIT_FN, PG_STAMP_FN};
 use super::Backend;
 
@@ -78,6 +83,8 @@ pub(super) const BUCHUNG: &[Col] = &[
     ("Belegnr", Ty::Str(40), ""),
     // open items: the invoice (also for its payments and its cancellation)
     ("Rechnung_ID", Ty::Int, ""),
+    // (v35) open payables: the incoming document (its release, payments, reversals)
+    ("Eingangsbeleg_ID", Ty::Int, ""),
     // personal account (debtor), else NULL
     ("Adr_ID", Ty::Int, ""),
     // payments: own account (elager_bankkonto, NULL for cash) and the customer's
@@ -219,11 +226,19 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
 /// a user's deletion stays. A chart seeded fresh by this upgrade already has
 /// them from its CSV.
 fn new_cases(b: Backend) -> Vec<String> {
+    add_cases(b, CASES_V32, NEW_CASES_V32, "Buchungsfälle v32 ergänzt")
+}
+
+/// The booking cases `cases` for every built-in chart that was seeded before
+/// (it has rows) and lacks them; once (marker `marker` in `elager_meta`, text
+/// `txt`), so a user's deletion or change stays. A chart seeded fresh by the
+/// same upgrade already has them from its CSV.
+pub(super) fn add_cases(b: Backend, marker_name: &str, cases: &[&str], txt: &str) -> Vec<String> {
     let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
     let q = |s: &str| s.replace('\'', "''");
     let ty = if b == Backend::MySql { "CHAR" } else { "VARCHAR" };
-    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{CASES_V32}')");
-    let rows: Vec<_> = crate::domain::sales_company::builtin_accounts().into_iter().filter(|r| NEW_CASES_V32.contains(&r.buchungsfall.as_str())).collect();
+    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{marker_name}')");
+    let rows: Vec<_> = crate::domain::sales_company::builtin_accounts().into_iter().filter(|r| cases.contains(&r.buchungsfall.as_str())).collect();
     let mut v = Vec::new();
     if !rows.is_empty() {
         let sel = rows
@@ -249,7 +264,22 @@ fn new_cases(b: Backend) -> Vec<String> {
              AND NOT EXISTS (SELECT 1 FROM elager_konto_zuordnung z WHERE z.Kontenrahmen = seed.kr AND z.Buchungsfall = seed.bf)"
         ));
     }
-    v.push(format!("INSERT INTO elager_meta (name, val, txt) SELECT '{CASES_V32}', 1, 'Buchungsfälle v32 ergänzt'{dual} WHERE {todo}"));
+    v.push(format!("INSERT INTO elager_meta (name, val, txt) SELECT '{marker_name}', 1, '{}'{dual} WHERE {todo}", q(txt)));
+    v
+}
+
+/// v35: `elager_buchung.Eingangsbeleg_ID` on a journal created by v32..v34
+/// (before the lock triggers, which name it, are created again).
+fn columns_v35(b: Backend) -> Vec<String> {
+    let mut v = vec![match b {
+        Backend::Postgres => "ALTER TABLE elager_buchung ADD COLUMN IF NOT EXISTS Eingangsbeleg_ID INTEGER".to_string(),
+        _ => format!("{TRY}ALTER TABLE elager_buchung ADD COLUMN Eingangsbeleg_ID INTEGER"),
+    }];
+    if b != Backend::Postgres {
+        v.push(format!(
+            "{CHECK}Spalte Eingangsbeleg_ID von elager_buchung fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Eingangsbeleg_ID FROM elager_buchung WHERE 1 = 0"
+        ));
+    }
     v
 }
 
@@ -274,6 +304,8 @@ pub fn statements(b: Backend) -> Vec<String> {
         create_table(b, "elager_periode", PERIODE, &[]),
         index(b, true, "elager_periode_ux", "elager_periode", "Periode"),
     ];
+    v.extend(columns_v35(b));
+    v.push(index(b, false, "elager_buchung_eb_ix", "elager_buchung", "Eingangsbeleg_ID"));
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_buchung", &buchung_rules(b)));
     v.extend(lock_triggers(b, "elager_periode", &periode_rules(b)));

@@ -1,6 +1,7 @@
 # DATEV-Kontenrahmen SKR04: Zuordnung Buchungsfall -> Konto. Vorschlag, mit der Steuerberatung bestätigen.
 # Konto Kleinunternehmer vom Nutzer festgelegt, Bestätigung durch Steuerberater steht aus.
 # Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
+# J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); Bezeichnungen gegen die GnuCash-Vorlage SKR04 abgeglichen.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR04;erloese_kleinunternehmer;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR04;erloese_19;4400;Erlöse 19 % USt
@@ -18,3 +19,14 @@ SKR04;skonto_kleinunternehmer;4730;Gewährte Skonti
 SKR04;nebenkosten_geldverkehr;6855;Nebenkosten des Geldverkehrs
 SKR04;umsatzsteuer_19;3806;Umsatzsteuer 19 %
 SKR04;umsatzsteuer_7;3801;Umsatzsteuer 7 %
+SKR04;paypal;1810;PayPal (eigenes Finanzkonto wie ein Bankkonto)
+SKR04;verbindlichkeiten;3300;Verbindlichkeiten aus Lieferungen und Leistungen
+SKR04;wareneingang;5200;Wareneingang
+SKR04;werkzeug;6845;Werkzeuge und Kleingeräte
+SKR04;gwg;6260;Sofortabschreibung geringwertiger Wirtschaftsgüter
+SKR04;buerobedarf;6815;Bürobedarf
+SKR04;porto;6800;Porto
+SKR04;software;6837;Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen, Software)
+SKR04;fremdleistung;5900;Fremdleistungen
+SKR04;vorsteuer_19;1406;Abziehbare Vorsteuer 19 %
+SKR04;vorsteuer_7;1401;Abziehbare Vorsteuer 7 %

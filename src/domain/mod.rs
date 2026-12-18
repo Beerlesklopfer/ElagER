@@ -31,6 +31,8 @@ pub mod reserve;
 pub mod sales;
 pub mod sales_company;
 pub mod einvoice;
+pub mod einvoice_read;
+pub mod incoming;
 pub mod invoice;
 pub mod invoice_mail;
 pub mod journal;

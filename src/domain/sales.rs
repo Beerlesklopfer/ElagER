@@ -31,6 +31,8 @@ pub enum DocKind {
     Offer,
     /// booking of the journal (`domain::journal`)
     Booking,
+    /// incoming document, an expense (`domain::incoming`)
+    IncomingDoc,
 }
 
 impl DocKind {
@@ -43,6 +45,7 @@ impl DocKind {
             DocKind::PurchaseOrder => "Bestellung",
             DocKind::Offer => "Angebot",
             DocKind::Booking => "Buchung",
+            DocKind::IncomingDoc => "Eingangsbeleg",
         }
     }
 
@@ -55,6 +58,7 @@ impl DocKind {
             DocKind::PurchaseOrder => "BE",
             DocKind::Offer => "AN",
             DocKind::Booking => "BU",
+            DocKind::IncomingDoc => "EB",
         }
     }
 
