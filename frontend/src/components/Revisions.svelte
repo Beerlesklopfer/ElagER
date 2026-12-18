@@ -173,10 +173,13 @@
   let dnValues = $state({});
   let dnError = $state(null);
   const dnFields = $derived([{ key: 'display_name', label: t('variants.display_name'), max: 50, hint: t('variants.display_name_hint') }]);
-  function openDisplayName() { dnError = null; dnValues = { display_name: cur?.display_name ?? '' }; dnOpen = true; }
+  // line whose display name the dialog changes (toolbar: the chosen line, heading: that line)
+  let dnLine = $state(null);
+  const lineKey = (l) => (!l || l.main ? 'main' : l.name);
+  function openDisplayName(l = cur) { dnError = null; dnLine = l; dnValues = { display_name: l?.display_name ?? '' }; dnOpen = true; }
   async function saveDisplayName(v) {
     dnError = null;
-    try { await api.put(`/projects/${projectId}/variants/${encodeURIComponent(curName)}`, { display_name: (v.display_name ?? dnValues.display_name ?? '').trim() || null }); }
+    try { await api.put(`/projects/${projectId}/variants/${encodeURIComponent(lineKey(dnLine))}`, { display_name: (v.display_name ?? dnValues.display_name ?? '').trim() || null }); }
     catch (e) { dnError = e.message; throw e; }
     toast(t('variants.saved'));
     try { await load(); onchange(); } catch (e) { fail(e); }
@@ -188,6 +191,39 @@
     try { await api.del(`/projects/${projectId}/variants/${encodeURIComponent(n)}`); toast(t('variants.deleted', { name: n })); line = 'main'; await load(); onchange(); }
     catch (e) { fail(e); } finally { busy = false; }
   }
+  // metadata of a released version (name, description, status, editor);
+  // version, revision and tag stay, frozen projects included
+  let edOpen = $state(false);
+  let edValues = $state({});
+  let edError = $state(null);
+  let edVersion = $state(null);
+  const edFields = $derived([
+    { key: 'bezeichnung', label: t('common.name'), required: true, wide: true, max: 100 },
+    { key: 'status', label: t('common.status'), type: 'select', options: statusOpts, numeric: true, required: true },
+    { key: 'bearbeiter', label: t('docs.editor'), max: 50 },
+    { key: 'beschreibung', label: t('common.description'), type: 'textarea', hint: t('revisions.edit_hint') },
+  ]);
+  function openEdit(v) {
+    edError = null;
+    edVersion = v;
+    const r = v.row;
+    edValues = { bezeichnung: r.bezeichnung ?? '', status: r.status ?? 0, bearbeiter: r.bearbeiter ?? '', beschreibung: r.beschreibung ?? '' };
+    edOpen = true;
+  }
+  async function saveEdit(v) {
+    edError = null;
+    const val = { ...edValues, ...v };
+    const body = {
+      bezeichnung: String(val.bezeichnung ?? '').trim(),
+      beschreibung: String(val.beschreibung ?? ''),
+      status: Number(val.status),
+      bearbeiter: String(val.bearbeiter ?? '').trim(),
+    };
+    try { await api.put(`/projects/${projectId}/revisions/${edVersion.row.id}`, body); }
+    catch (e) { edError = t('revisions.edit_failed', { error: e.message }); throw e; }
+    toast(t('revisions.edited', { v: edVersion.label }));
+    try { await load(); onchange(); } catch (e) { fail(e); }
+  }
   // firmware releases (from the firmware section) per hardware revision
   let fw = $state(null);
   const fwFor = (vid) => (fw?.releases ?? []).filter((r) => r.hardware.some((h) => h.id === vid)).map((r) => r.tag);
@@ -198,7 +234,7 @@
     <h2 class="grow">{t('projects.tab.revisions')}{#if lines.length > 1 && cur} <span class="muted small">· {lineTitle(cur)}</span>{/if}</h2>
     {#if mayVariant}
       <button class="btn" onclick={openVariant} disabled={busy} title={t('variants.new_hint')}>{t('variants.new')}</button>
-      <button class="btn" onclick={openDisplayName} disabled={busy}>{t('variants.rename')}</button>
+      <button class="btn" onclick={() => openDisplayName()} disabled={busy}>{t('variants.rename')}</button>
     {/if}
     {#if !isMain}
       <button class="btn" onclick={deleteVariant} disabled={busy} title={t('variants.delete_hint')}>{t('variants.delete')}</button>
@@ -252,7 +288,8 @@
   {#if relfilesError}<p class="bad small">{t('relfiles.title')}: {relfilesError}</p>{/if}
   {#if ov.versions.length}
     {#each groups as g (g.l?.name ?? '')}
-    {#if g.l}<h3 class:curline={same(g.l.main ? 'main' : g.l.name, curName)}>{lineTitle(g.l)}{#if !g.l.main} <span class="muted small mono">{g.l.branch}</span>{/if}</h3>{/if}
+    {#if g.l}<h3 class:curline={same(g.l.main ? 'main' : g.l.name, curName)}>{lineTitle(g.l)}{#if !g.l.main} <span class="muted small mono">{g.l.branch}</span>{/if}
+      <button class="btn small quiet pencil" onclick={() => openDisplayName(g.l)} disabled={busy} title={t('variants.rename')} aria-label={`${t('variants.rename')} · ${lineTitle(g.l)}`}>✎</button></h3>{/if}
     {#if g.vs.length}
     <table class="data">
       <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
@@ -277,6 +314,7 @@
             <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
             <td class="small"><ReleaseFiles {projectId} kind="hw" refId={v.row.id} overview={relfiles} label={v.tag ?? v.label} projectName={name} onchange={loadFiles} /></td>
             <td class="num rowbtns">
+              <button class="btn small quiet" onclick={() => openEdit(v)} disabled={busy} title={t('revisions.edit_hint')}>✎ {t('common.edit')}</button>
               {#if same(v.line, 'main')}<button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>{/if}
               {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
             </td>
@@ -302,7 +340,8 @@
 {/if}
 
 <FormDialog bind:open={varOpen} title={t('variants.new')} fields={varFields} values={varValues} onsave={createVariant} saveLabel={t('variants.new')} error={varError} />
-<FormDialog bind:open={dnOpen} title={`${t('variants.rename')} · ${cur ? lineTitle(cur) : ''}`} fields={dnFields} values={dnValues} onsave={saveDisplayName} error={dnError} />
+<FormDialog bind:open={dnOpen} title={`${t('variants.rename')} · ${dnLine ? lineTitle(dnLine) : ''}`} fields={dnFields} values={dnValues} onsave={saveDisplayName} error={dnError} />
+<FormDialog bind:open={edOpen} title={t('revisions.edit_title', { v: edVersion?.label ?? '' })} fields={edFields} values={edValues} onsave={saveEdit} error={edError} />
 <FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : isMain ? t('revisions.release') : `${t('revisions.release')} · ${curName}`} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
 
 {#snippet pickFiles()}
@@ -346,5 +385,6 @@
   .rowbtns { white-space: nowrap; }
   .pre { white-space: pre-line; }
   h3.curline { color: var(--copper); }
+  h3 .pencil { margin-left: var(--s2); vertical-align: middle; }
   .pickfiles { display: grid; gap: 2px; font-size: 0.86rem; color: var(--ink-2); margin-top: var(--s3); }
 </style>

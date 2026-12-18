@@ -4,6 +4,11 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-18 – Revisionen in der Oberfläche bearbeiten (`fix/revisionen-bearbeiten`)
+
+- **Revision bearbeiten:** Jede Zeile im Reiter „Revisionen“ hat **✎ Bearbeiten** – Dialog mit Bezeichnung (höchstens 100 Zeichen, einzeilig), Beschreibung, Status und Bearbeiter (höchstens 50 Zeichen). Wirkt auch bei freigegebenen Revisionen und eingefrorenen Projekten; Version, Revision, Tag und Commit bleiben, das Repository wird nicht angefasst. Lehnt der Server ab, nennt der Dialog den Grund. Neuer Endpunkt `PUT /api/projects/{id}/revisions/{vid}` (Recht `projekte`) mit denselben Regeln wie das MCP-Werkzeug `update_project_revision`.
+- **Anzeigename einer Linie:** Neben jeder Linienüberschrift der Revisionsliste („Hauptlinie“, Varianten) ein Stift ✎ „Anzeigename ändern“ für genau diese Linie; der Knopf oben rechts bleibt und wirkt auf die gewählte Linie.
+
 ### 2026-12-17 – Buchhaltung J1: Journal, automatische Buchungen, offene Posten (`feat/fibu-j1`)
 
 - **Buchungsjournal** (Erweiterung **v32**, SQLite, PostgreSQL, MariaDB): neue Tabellen `elager_buchung` (eine Zeile = eine Buchung Soll an Haben, Betrag als Dezimalzahl, Kontenrahmen, Buchungsfall, Beleg, Rechnung, Kunde, Bankkonten, `Storno_Von_ID`, Periode) und `elager_periode` (festgeschriebene Monate; nur Tabelle und Sperre, Oberfläche folgt). Buchungsnummern `BU<Jahr>-000001` lückenlos aus dem Nummernkreis (Art `Buchung`) in derselben Transaktion. Sperr-Trigger `elager_buchung_lock_*`: Ändern und Löschen (damit auch REPLACE) immer verweigert, Einfügen nur mit freier Nummer, Betrag > 0, passender Periode, nicht in festgeschriebene Monate; eine Gegenbuchung muss die stornierte Buchung spiegeln.

@@ -612,6 +612,7 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/order-missing", post(project_order_missing))
         .route("/projects/{id}/revisions", get(project_revisions).post(project_release))
         .route("/projects/{id}/revisions/unfreeze", post(project_unfreeze))
+        .route("/projects/{id}/revisions/{vid}", put(project_revision_update))
         .route("/projects/{id}/variants", get(project_variants).post(project_variant_create))
         .route("/projects/{id}/variants/{name}", put(project_variant_update).delete(project_variant_delete))
         .route("/projects/{id}/variants/{name}/snapshot", get(project_variant_snapshot))
@@ -3510,6 +3511,18 @@ async fn project_variant_delete(State(st): State<Shared>, User(a): User, Path((i
     Ok(Json(delete_line_variant(&st, &a, id, &name).await?))
 }
 
+/// Metadata (Bezeichnung, Beschreibung, Status, Bearbeiter) of an existing
+/// version, like the MCP tool update_project_revision: frozen projects too,
+/// version, revision, tag and repository untouched. Answered like one version
+/// of the revisions overview.
+async fn project_revision_update(State(st): State<Shared>, User(a): User, Path((id, vid)): Path<(i64, i64)>, Json(m): Json<domain::revisions::MetaChange>) -> R<J> {
+    let row = domain::revisions::update_meta(&st.db, &a, id, vid, &m).await?;
+    // saved: the answer is built from the row; without folder no tag state
+    let dir = project_folder(&st, id).await.ok().flatten();
+    let line = domain::variants::line_of_version(&st.db, vid).await.unwrap_or(None);
+    Ok(Json(domain::revisions::describe(row, line, dir.as_deref()).await))
+}
+
 async fn project_revision_positions(State(st): State<Shared>, Path((id, vid)): Path<(i64, i64)>) -> R<Vec<crate::db::Row>> {
     Ok(Json(domain::revisions::positions_at(&st.db, id, vid).await?))
 }
@@ -5291,6 +5304,66 @@ mod login_tests {
         let addr2 = serve(st2).await;
         let r = http(addr2, "POST", "/api/t/wissen", &[("Authorization", "Bearer geheim")], &json!({"bezeichnung": "Mit Token"}).to_string()).await;
         assert_eq!(r.status, 200, "{}", r.body);
+    }
+
+    /// PUT /api/projects/{id}/revisions/{vid}: metadata of a released version of
+    /// a frozen project (the project stays frozen, version and tag unchanged);
+    /// invalid status, nothing to change and a foreign project are refused;
+    /// writing needs the right `projekte`.
+    #[tokio::test]
+    async fn revision_metadata_over_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), true, None);
+        let addr = serve(st.clone()).await;
+        let r = http(addr, "POST", "/api/projects", &[], &json!({"bezeichnung": "Mini"}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let id = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", "/api/projects", &[], &json!({"bezeichnung": "Andere"}).to_string()).await;
+        let other = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", &format!("/api/projects/{id}/revisions"), &[], &json!({"version": "1.0", "revision": "A", "ohne_tag": true}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let vid = r.json()["version_id"].as_i64().unwrap();
+        let path = format!("/api/projects/{id}/revisions/{vid}");
+        let body = json!({"bezeichnung": "Serie 1", "beschreibung": "Zeile 1\nZeile 2", "status": 3, "bearbeiter": "Anna"}).to_string();
+        let r = http(addr, "PUT", &path, &[], &body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let j = r.json();
+        assert_eq!((j["row"]["bezeichnung"].as_str(), j["row"]["status"].as_i64(), j["row"]["bearbeiter"].as_str()), (Some("Serie 1"), Some(3), Some("Anna")), "{j}");
+        assert_eq!(j["row"]["beschreibung"], "Zeile 1\nZeile 2");
+        assert_eq!((j["row"]["version"].as_str(), j["row"]["revision"].as_str(), j["tag"].as_str()), (Some("1.0"), Some("A"), Some("v1.0-A")), "{j}");
+        // still frozen at that version, the overview shows the change
+        let ov = http(addr, "GET", &format!("/api/projects/{id}/revisions"), &[], "").await.json();
+        assert_eq!(ov["frozen"]["version_id"].as_i64(), Some(vid), "{ov}");
+        assert!(ov["versions"].as_array().unwrap().iter().any(|v| v["row"]["status"] == 3 && v["row"]["bezeichnung"] == "Serie 1"), "{ov}");
+        // empty editor clears it
+        let r = http(addr, "PUT", &path, &[], &json!({"bearbeiter": ""}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["row"]["bearbeiter"].is_null(), "{}", r.body);
+        // refused: invalid status, nothing to change, empty name, foreign project
+        let r = http(addr, "PUT", &path, &[], &json!({"status": 7}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Status 7 unbekannt"), "{}", r.body);
+        let r = http(addr, "PUT", &path, &[], "{}").await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Nichts zu ändern"), "{}", r.body);
+        let r = http(addr, "PUT", &path, &[], &json!({"bezeichnung": "  "}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "PUT", &format!("/api/projects/{other}/revisions/{vid}"), &[], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        assert!(r.body.contains("gehört nicht zu Projekt"), "{}", r.body);
+        // with users: `lager` lacks the right `projekte`, `entwickler` has it
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lena", "lager").await;
+        add_user(&db, "Ben", "entwickler").await;
+        st.auth.changed();
+        let origin = format!("http://{addr}");
+        let (lena, ben) = (login(addr, "Lena").await, login(addr, "Ben").await);
+        let r = http(addr, "PUT", &path, &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "PUT", &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["row"]["status"], 2);
     }
 
     /// Datasheet download over REST: locked in an open network without token;

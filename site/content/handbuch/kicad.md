@@ -193,7 +193,7 @@ Eine **Revision** hält einen freigegebenen Stand fest: als annotierter Git-Tag 
 
 Status einer Revision wie in EleLa: nicht freigegeben, Freigabe aktiv, freigegeben, Prototyp, storniert, gesperrt.
 
-**Angaben einer Revision nachträglich ändern.** Bezeichnung, Beschreibung, Status und Bearbeiter einer schon angelegten Revision lassen sich korrigieren – auch bei freigegebenen Revisionen und eingefrorenen Projekten, denn es sind Angaben zur Version, nicht der Projektinhalt. Version, Revision, Tag und Commit bleiben unverändert, das Repository wird nicht angefasst. Bisher nur über das MCP-Werkzeug `update_project_revision` (die KI fragt vorher); die Oberfläche hat dafür noch keinen Dialog. Bezeichnung höchstens 100, Bearbeiter höchstens 50 Zeichen, jeweils einzeilig.
+**Angaben einer Revision nachträglich ändern.** Bezeichnung, Beschreibung, Status und Bearbeiter einer schon angelegten Revision lassen sich korrigieren – auch bei freigegebenen Revisionen und eingefrorenen Projekten, denn es sind Angaben zur Version, nicht der Projektinhalt. Version, Revision, Tag und Commit bleiben unverändert, das Repository wird nicht angefasst. Im Reiter „Revisionen“ öffnet **✎ Bearbeiten** in der Zeile der Revision den Dialog dafür (Recht „Projekte“); über die KI geht es mit dem MCP-Werkzeug `update_project_revision` (die KI fragt vorher). Bezeichnung höchstens 100, Bearbeiter höchstens 50 Zeichen, jeweils einzeilig.
 
 Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand oder eine freigegebene Revision: „In KiCad öffnen“, 3D-Ansicht, Gerber, Projektordner und Wiki zeigen dann den Stand des Tags (nur lesen). Die Dateien einer Revision gibt es als ZIP. Die Tags holt `elager-cli` beim Klonen mit.
 
@@ -203,7 +203,7 @@ Die Auswahl **Version** in der Projektansicht zeigt wahlweise den Arbeitsstand o
 
 Manchmal entwickeln sich aus einem Projekt zwei Linien, die nebeneinander weiterleben sollen – etwa eine Platine für den Raspberry Pi (Rev. A) und eine für den Banana Pi (Rev. B). Statt eines zweiten Projekts bekommt das Projekt dann eine **Variante**: einen eigenen Git-Zweig neben `main`.
 
-- **Hauptlinie:** Zweig `main` mit den Tags `v<Version>-<Revision>` wie bisher. Vorhandene Tags und Revisionen bleiben unverändert. Die Hauptlinie kann einen **Anzeigenamen** bekommen (z. B. „BPI“).
+- **Hauptlinie:** Zweig `main` mit den Tags `v<Version>-<Revision>` wie bisher. Vorhandene Tags und Revisionen bleiben unverändert. Die Hauptlinie kann einen **Anzeigenamen** bekommen (z. B. „BPI“). Ändern lässt er sich mit dem Stift ✎ neben der Überschrift der Linie in der Revisionsliste oder mit **Anzeigename ändern** oben rechts (wirkt auf die gewählte Linie).
 - **Variante:** ein Name aus Buchstaben, Ziffern, `-` und `_` (höchstens 32 Zeichen, nicht `main` und kein Windows-Gerätename wie `CON`, `NUL`, `COM1`, je Projekt eindeutig ohne Rücksicht auf Groß-/Kleinschreibung), Zweig `variante/<Name>`, Tags `v<Version>-<Name>-<Revision>` (z. B. `v1.0-RPI-A`). Die Revisionen zählen je Variante für sich.
 
 **Anlegen.** Reiter „Revisionen“ → **Variante anlegen**: Name, Ausgangsstand (eine freigegebene Revision wie `v1.0-A` oder der aktuelle Stand einer Linie) und optional ein Anzeigename. ElageR legt nur den Zweig im Repository auf dem Server an; kopiert wird nichts.
