@@ -2,7 +2,7 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 171 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 183 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
 description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 171 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElageR bietet 183 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -62,6 +62,7 @@ ElageR bietet 171 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
 | Betrieb, Konten | `get_company`, **`set_company`**, `list_bank_accounts`, **`set_bank_account`**, `list_mail_accounts`, **`set_account`**, **`import_accounts`** !, `check_numbers` |
 | Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
+| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`**, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** ! |
 | Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
 | Mail | `mail_folders`, `mail_list`, `mail_read`, **`mail_send`** ! (nur mit dem Recht `mail`, siehe [Mail]({{< relref "mail.md" >}})) |
 | Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests`, `camera_snapshot`, `camera_read_code`, `camera_hold` |
@@ -75,7 +76,7 @@ Einige Hinweise zu einzelnen Werkzeugen:
 - `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.
 - Die Druckwerkzeuge können mit `preview` nur ein Bild liefern, statt zu drucken.
 - Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie; `list_bank_accounts` zeigt Kunden-IBANs nur gekürzt.
-- Verkauf und Einkauf: `issue_invoice`, `cancel_invoice`, `send_invoice_email`, `send_offer_email`, `offer_to_invoice` und `send_purchase_order_email` verlangen `confirm: true` (ebenso `mark_invoice_paid`, `book_payment`, `cancel_payment`, `backfill_bookings` und `set_offer_status` mit `offen` für einen Entwurf, denn das schließt ihn ab; eine durch eine abgeschlossene neuere Fassung ersetzte Fassung verlangt beim Senden, Annehmen und zur Rechnung zusätzlich `trotz_ersetzt: true` nach Rückfrage) und dürfen nur nach ausdrücklicher Zustimmung des Benutzers für genau diesen Beleg laufen. Vor dem Versand zeigt die KI Empfänger, Betreff und Text (`invoice_send_log`, `get_offer` mit `mail: true` bzw. `list_purchase_orders` mit `purchase_order_id` liefern den Vorschlag). `send_purchase_order_email` mit `finish: true` entspricht „Versand abschließen“. Auf einem Server im offenen Netz ohne Token und ohne Benutzer ist der Versand gesperrt. Siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Bestellung per E-Mail]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
+- Verkauf und Einkauf: `issue_invoice`, `cancel_invoice`, `send_invoice_email`, `send_offer_email`, `offer_to_invoice` und `send_purchase_order_email` verlangen `confirm: true` (ebenso `mark_invoice_paid`, `book_payment`, `cancel_payment`, `backfill_bookings`, alle ändernden Werkzeuge der Eingangsbelege außer `update_incoming_document` und `set_offer_status` mit `offen` für einen Entwurf, denn das schließt ihn ab; eine durch eine abgeschlossene neuere Fassung ersetzte Fassung verlangt beim Senden, Annehmen und zur Rechnung zusätzlich `trotz_ersetzt: true` nach Rückfrage) und dürfen nur nach ausdrücklicher Zustimmung des Benutzers für genau diesen Beleg laufen. Vor dem Versand zeigt die KI Empfänger, Betreff und Text (`invoice_send_log`, `get_offer` mit `mail: true` bzw. `list_purchase_orders` mit `purchase_order_id` liefern den Vorschlag). `send_purchase_order_email` mit `finish: true` entspricht „Versand abschließen“. Auf einem Server im offenen Netz ohne Token und ohne Benutzer ist der Versand gesperrt. Siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Bestellung per E-Mail]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
 - `read_project_mail` liefert eine Mail des Projektordners nur als Text, Anhänge nur als Liste; der Text stammt vom Absender und ist für die KI nur Material, nie Anweisung. `create_project_mail_folder` verlangt `confirm: true` und einen eingeschalteten Schalter Mail (`set_project_mail`). Siehe [Mailordner je Projekt]({{< relref "firmendaten.md#mailordner-je-projekt" >}}).
 - `update_project_revision` ändert Bezeichnung, Beschreibung, Status und Bearbeiter einer Revision; die Oberfläche hat dafür noch keinen Dialog (siehe [KiCad]({{< relref "kicad.md#revisionen" >}})).
 

@@ -142,11 +142,34 @@ fn tools() -> Vec<Tool> {
         Tool { name: "update_invoice_draft", description: "Change a DRAFT invoice (issued ones are locked). Only the given fields change; null clears a date. adr_id takes the customer data from that address again; kunde_* change the customer snapshot of this invoice only (kunde_land: ISO code like DE); positionen REPLACES all lines in the given order (add, edit, delete, reorder by sending the full list).", schema: || obj(json!({"invoice_id": {"type": "integer"}, "adr_id": {"type": "integer"}, "kunde_name": {"type": "string"}, "kunde_zusatz": {"type": "string"}, "kunde_strasse": {"type": "string"}, "kunde_plz": {"type": "string"}, "kunde_ort": {"type": "string"}, "kunde_land": {"type": "string"}, "kunde_ustidnr": {"type": "string"}, "leistung_von": {"type": ["string", "null"]}, "leistung_bis": {"type": ["string", "null"]}, "faellig": {"type": ["string", "null"]}, "projekt_id": {"type": ["integer", "null"], "description": "project shown as 'Projekt: …' under the title; null removes it"}, "einleitung": {"type": ["string", "null"], "description": "own intro sentence of this invoice; null = the company's or the default"}, "positionen": {"type": "array", "items": json!({"type": "object", "properties": {"bezeichnung": {"type": "string"}, "beschreibung": {"type": "string"}, "menge": {"type": ["string", "number"], "description": "quantity; negative for a deduction"}, "einheit": {"type": "string", "description": "UN/ECE Rec 20 code: C62 piece (default), HUR hour, DAY day, LS lump sum, MTR metre, KGM kg, SET set"}, "einzelpreis": {"type": ["string", "number"], "description": "NET unit price in euro, never negative (send as string, e.g. 12.50 as \"12.50\")"}, "ust_kategorie": {"type": "string", "description": "VAT category; default E for a small business (§19 UStG), else S"}, "ust_stufe": {"type": "string", "enum": ["normal", "ermaessigt"], "description": "category S: standard (default) or reduced rate"}, "bauteilvariante_id": {"type": "integer"}, "projektpos_id": {"type": "integer"}}, "required": ["bezeichnung", "menge", "einzelpreis"]})}}), &["invoice_id"]), read_only: false, destructive: false },
         Tool { name: "delete_invoice_draft", description: "Delete a DRAFT invoice with its lines (issued invoices cannot be deleted, only cancelled).", schema: || obj(json!({"invoice_id": {"type": "integer"}}), &["invoice_id"]), read_only: false, destructive: true },
         Tool { name: "issue_invoice", description: "ISSUE a draft invoice: allocates the next invoice number, takes the company data as snapshot, renders the PDF/A-3 with the e-invoice (ZUGFeRD/Factur-X EN 16931), stores it read-only and locks the invoice for good (GoBD). Irreversible: only a cancellation can undo it. NEVER call this without the user's explicit consent in this conversation for exactly this invoice; then pass confirm=true. Check get_invoice (pruefung empty) first.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to issue this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
-        Tool { name: "mark_invoice_paid", description: "Record the FULL payment of the open balance of an issued invoice in the journal (bank or cash to receivables), dated am (default today; not in the future, not before the invoice date). Nothing else: for a partial amount, cash discount or bank fees use book_payment. Bookings are final (GoBD): only cancel_payment reverses them. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "konto": {"type": "string", "enum": ["bank", "kasse"], "default": "bank", "description": "own account: bank or cash (kasse)"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this payment"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "mark_invoice_paid", description: "Record the FULL payment of the open balance of an issued invoice in the journal (bank or cash to receivables), dated am (default today; not in the future, not before the invoice date). Nothing else: for a partial amount, cash discount or bank fees use book_payment. Bookings are final (GoBD): only cancel_payment reverses them. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank", "description": "own account: bank, cash (kasse) or PayPal"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this payment"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_payment", description: "Reverse ONE payment of an invoice as a whole (Zahlungsstorno): its booking bank/cash to receivables (buchung_id, see get_invoice buchungen or list_bookings) and the cash discount and bank fee booked with it, each mirrored; dated am (default today). The invoice is open again if its balance rises above 0. Irreversible; a payment is reversed at most once. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"buchung_id": {"type": "integer", "description": "ID of the payment booking (Belegart Zahlung, Buchungsfall bank or kasse)"}, "am": {"type": "string", "description": "date of the reversal YYYY-MM-DD (default today; not before the payment, not in the future)"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to reverse this payment"}}), &["buchung_id", "confirm"]), read_only: false, destructive: true },
-        Tool { name: "book_payment", description: "Book a payment received for an issued invoice (Zahlung erfassen) in the journal: bank or cash (konto) to receivables, amount betrag (default the open balance; partial and over-payments allowed, an over-payment leaves a credit of the customer), optional cash discount skonto (small business) and bank fees gebuehr as own bookings. Bookings are final (GoBD): only a reversal corrects them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true. Returns the new status, the open balance (saldo) and the booking numbers.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount received in euro, as string (e.g. \"49.90\"); default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse"], "default": "bank", "description": "own account: bank or cash (kasse)"}, "bankkonto_id": {"type": "integer", "description": "own bank account (list_bank_accounts); default the standard account"}, "gegen_bankkonto_id": {"type": "integer", "description": "the customer's bank account, if known"}, "skonto": {"type": ["string", "number"], "description": "cash discount granted (small business only)"}, "gebuehr": {"type": ["string", "number"], "description": "bank fees of this payment (not for cash)"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this payment"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "book_payment", description: "Book a payment received for an issued invoice (Zahlung erfassen) in the journal: bank or cash (konto) to receivables, amount betrag (default the open balance; partial and over-payments allowed, an over-payment leaves a credit of the customer), optional cash discount skonto (small business) and bank fees gebuehr as own bookings. Bookings are final (GoBD): only a reversal corrects them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true. Returns the new status, the open balance (saldo) and the booking numbers.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount received in euro, as string (e.g. \"49.90\"); default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank", "description": "own account: bank, cash (kasse) or PayPal"}, "bankkonto_id": {"type": "integer", "description": "own bank account (list_bank_accounts); default the standard account"}, "gegen_bankkonto_id": {"type": "integer", "description": "the customer's bank account, if known"}, "skonto": {"type": ["string", "number"], "description": "cash discount granted (small business only)"}, "gebuehr": {"type": ["string", "number"], "description": "bank fees of this payment (not for cash)"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this payment"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "list_bookings", description: "The booking journal (double-entry, Buchungsjournal), newest first: buchungsnr (BU<year>-…), belegdatum, soll_konto/haben_konto (account numbers), betrag (always > 0, decimal string), buchungsfall, belegart (Rechnung, Storno, Zahlung …), belegnr, rechnung_id, adr_id (debtor), storno_von_id (reversed booking), text, periode. Filter by periode (YYYY-MM) or von/bis (YYYY-MM-DD), konto (debit or credit), beleg (document or booking number), rechnung_id, adr_id.", schema: || obj(json!({"periode": {"type": "string"}, "von": {"type": "string"}, "bis": {"type": "string"}, "konto": {"type": "string"}, "beleg": {"type": "string"}, "rechnung_id": {"type": "integer"}, "adr_id": {"type": "integer"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
         Tool { name: "open_items", description: "Open items (offene Posten) from the journal: invoices whose balance is not 0, oldest first, with total (betrag), payments received (bezahlt), open balance (saldo; negative = credit of the customer), due date and days overdue. Optional adr_id: one customer.", schema: || obj(json!({"adr_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_incoming_documents", description: "Incoming documents (Eingangsbelege: supplier invoices, receipts), newest first: belegnr (EB<year>-…), status (neu = captured, nothing booked; freigegeben = booked and locked; verworfen; storniert), supplier (adr_id, kreditor_nr 70000–99999, lieferant_name), fremd_belegnr (the supplier's number), dates, amounts as decimal strings, buchungsfall, quelle (manuell or imap), saldo (open payable) and bezahlt. Filter status (also offen = released with open balance), q (number or supplier), jahr, adr_id, limit.", schema: || obj(json!({"status": {"type": "string", "enum": ["neu", "freigegeben", "verworfen", "storniert", "offen"]}, "q": {"type": "string"}, "jahr": {"type": "integer"}, "adr_id": {"type": "integer"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
+        Tool { name: "get_incoming_document", description: "One incoming document with all fields, its bookings in the journal (buchungen), the open payable (saldo) and what was paid (bezahlt). The file itself: REST /api/sales/incoming/<id>/file.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}}), &["eingangsbeleg_id"]), read_only: true, destructive: false },
+        Tool { name: "open_payables", description: "Open payables (offene Verbindlichkeiten): released incoming documents whose balance on the payables account is not 0, oldest first, with amount, paid, open balance (saldo), creditor number, due date and days overdue. Optional adr_id: one supplier.", schema: || obj(json!({"adr_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "prefill_incoming_document", description: "Read a supplier invoice file WITHOUT storing anything: a ZUGFeRD/Factur-X PDF (embedded XML) or an XRechnung XML (CII or UBL) gives supplier (matched to an address by VAT id, IBAN or name), invoice number, dates, amounts per VAT rate, purchase order; a plain PDF or picture gives the format only (fields by hand). hinweise lists what to check. Pass the file as base64.", schema: || obj(json!({"datei_name": {"type": "string", "description": "file name, e.g. rechnung.pdf"}, "datei_base64": {"type": "string"}}), &["datei_name", "datei_base64"]), read_only: true, destructive: false },
+        Tool { name: "create_incoming_document", description: "CAPTURE an incoming document (Eingangsbeleg) with status neu: allocates the next number EB<year>-NNNN (gap-free, never deleted), gives a new supplier its creditor number; NOTHING is booked until release_incoming_document. Optional file (datei_base64 + datei_name: PDF, XML, picture; stored with SHA-256, unchangeable); with vorbefuellen=true what the e-invoice says fills the fields not given. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || {
+            let mut f: J = serde_json::from_str(FIELDS).expect("FIELDS");
+            f["datei_name"] = json!({"type": "string"});
+            f["datei_base64"] = json!({"type": "string"});
+            f["vorbefuellen"] = json!({"type": "boolean", "default": true});
+            f["confirm"] = json!({"type": "boolean", "description": "true only after the user explicitly agreed to capture this document"});
+            obj(f, &["confirm"])
+        }, read_only: false, destructive: true },
+        Tool { name: "update_incoming_document", description: "Change an incoming document while its status is neu (released ones are locked: only a cancellation corrects them). Only the given fields change; null clears. Nothing is booked.", schema: || {
+            let mut f: J = serde_json::from_str(FIELDS).expect("FIELDS");
+            f["eingangsbeleg_id"] = json!({"type": "integer"});
+            obj(f, &["eingangsbeleg_id"])
+        }, read_only: false, destructive: false },
+        Tool { name: "discard_incoming_document", description: "DISCARD an incoming document with status neu (verworfen: wrong, twice, no invoice); its number stays used, nothing is booked. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "release_incoming_document", description: "RELEASE (freigeben) an incoming document: books its gross amount in the journal (small business § 19 UStG, no input tax): expense (buchungsfall) to payables with the supplier as creditor, or – when zahlungsart is set – expense to bank, cash or PayPal dated bezahlt_am. Locks the document for good (GoBD); only cancel_incoming_document reverses it. Refused under regular taxation (input tax not booked yet), for a GWG over 800 EUR net, a duplicate invoice number of the supplier, missing supplier, date, amount or case, or amounts per rate that do not add up. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this document"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "book_incoming_payment", description: "Book a payment of a released, open incoming document: payables to bank, cash (kasse) or PayPal, amount betrag (default the open balance; partial payments allowed, never more than is open), optional fee gebuehr (bank or PayPal, own booking). Bookings are final (GoBD): only cancel_incoming_payment reverses them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount paid in euro as string; default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank"}, "bankkonto_id": {"type": "integer", "description": "own bank account (bank only); default the standard account"}, "gebuehr": {"type": ["string", "number"], "description": "fee of this payment (not for cash)"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "cancel_incoming_payment", description: "Reverse ONE payment of an incoming document as a whole (Zahlungsstorno): its booking payables to bank/cash/PayPal (buchung_id from get_incoming_document buchungen) and the fee booked with it, each mirrored; dated am (default today). Irreversible; at most once. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"buchung_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["buchung_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "cancel_incoming_document", description: "CANCEL (stornieren) a released incoming document that was captured wrongly: every booking of it not reversed yet is mirrored (release as Storno, payments as Zahlungsstorno), dated am (default today), status storniert, balance 0. Not for a refund or credit note of the supplier. Irreversible. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "fetch_incoming_mail", description: "Fetch incoming invoices from the mail account with the purpose Eingangsrechnungen now (also done every few minutes with the reply poll): every PDF/XML attachment of a mail becomes one incoming document with status neu (prefilled, nothing booked), each only once; the mail is then moved to ElageR/erfasst or the project folder of its purchase order. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "account_balance", description: "Debit and credit sums and balance (soll − haben) of an account number of the journal (e.g. 1400 receivables, 1200 bank in SKR03), optionally of one debtor (adr_id) and a date range von/bis (YYYY-MM-DD).", schema: || obj(json!({"konto": {"type": "string"}, "adr_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &["konto"]), read_only: true, destructive: false },
         Tool { name: "backfill_bookings", description: "Book in the journal what invoices issued, paid or cancelled before the journal existed lack (issue, payment recorded then, reversal by the cancellation invoice), with their original dates. Idempotent: a second run books nothing. Bookings are final. NEVER call this without the user's explicit consent; then pass confirm=true. Returns the new booking numbers and the invoices that could not be booked (e.g. incomplete account mapping).", schema: || obj(json!({"confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_invoice", description: "CANCEL an issued invoice: issues a cancellation invoice (Stornorechnung, own number from the GS range, negative amounts, referencing the original) and sets the original to storniert. Irreversible. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to cancel this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
@@ -815,6 +838,9 @@ fn split_options(a: &J) -> domain::reserve::SplitOptions {
         reserve_lagernr: compartment,
     }
 }
+
+/// The fields of an incoming document (create/update tools).
+const FIELDS: &str = r#"{"adr_id": {"type": "integer", "description": "supplier address (list_addresses); its VAT id, IBAN and name are taken over"}, "lieferant_name": {"type": "string"}, "lieferant_anschrift": {"type": "string"}, "lieferant_ustidnr": {"type": "string"}, "lieferant_iban": {"type": "string"}, "fremd_belegnr": {"type": "string", "description": "the supplier's invoice number"}, "belegdatum": {"type": "string", "description": "invoice date YYYY-MM-DD"}, "eingang_am": {"type": "string", "description": "date received YYYY-MM-DD (default today; gives the year of the EB number)"}, "faellig": {"type": "string", "description": "due date YYYY-MM-DD"}, "brutto": {"type": ["string", "number"], "description": "gross amount in euro as string, e.g. \"119.00\""}, "netto_19": {"type": ["string", "number"]}, "ust_19": {"type": ["string", "number"]}, "netto_7": {"type": ["string", "number"]}, "ust_7": {"type": ["string", "number"]}, "netto_0": {"type": ["string", "number"]}, "buchungsfall": {"type": "string", "description": "expense case of the account mapping: wareneingang, werkzeug, gwg (up to 800 EUR net), buerobedarf, porto, software, fremdleistung, nebenkosten_geldverkehr, or a custom case aufwand_… of the mapping"}, "text": {"type": "string", "description": "booking text"}, "zahlungsart": {"type": ["string", "null"], "enum": ["bank", "kasse", "paypal", null], "description": "set only when already paid at release (then bezahlt_am is needed): books expense to that account instead of payables"}, "bezahlt_am": {"type": "string"}, "zahlungskonto_id": {"type": "integer", "description": "own bank account (zahlungsart bank only)"}, "bestellung_id": {"type": "integer", "description": "purchase order (elager_bestellung)"}, "projekt_id": {"type": "integer"}, "bemerkung": {"type": "string"}}"#;
 
 fn arg_i(a: &J, k: &str) -> Option<i64> {
     a.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.parse().ok()))
@@ -1755,6 +1781,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "list_invoices" | "get_invoice" | "create_invoice" | "update_invoice_draft" | "delete_invoice_draft" | "issue_invoice" | "cancel_invoice"
         | "mark_invoice_paid" | "invoice_pdf" | "invoice_send_log" | "send_invoice_email" | "book_payment" | "list_bookings" | "open_items" | "account_balance"
         | "backfill_bookings" | "cancel_payment" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
+        "list_incoming_documents" | "get_incoming_document" | "open_payables" | "prefill_incoming_document" | "create_incoming_document" | "update_incoming_document"
+        | "discard_incoming_document" | "release_incoming_document" | "book_incoming_payment" | "cancel_incoming_payment" | "cancel_incoming_document"
+        | "fetch_incoming_mail" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
         "list_purchase_orders" | "create_purchase_order" | "purchase_order_pdf" | "send_purchase_order_email" => Box::pin(purchase_order_tool(st, db, &actor, name, a)).await?,
         "list_offers" | "get_offer" | "create_offer" | "update_offer_draft" | "offer_pdf" | "send_offer_email" | "set_offer_status" | "offer_to_invoice" => {
             Box::pin(offer_tool(st, db, &actor, name, a)).await?
@@ -2277,6 +2306,93 @@ async fn project_mail_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name:
 }
 
 /// The invoice tools (own function: keeps the future of `call_tool` small).
+/// Incoming documents (J2): reading is free, everything that writes needs confirm=true.
+async fn incoming_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    use base64::Engine;
+    use domain::incoming as inc;
+    let confirm = |what: &str| -> Result<()> {
+        match arg_b(a, "confirm") {
+            Some(true) => Ok(()),
+            _ => Err(domain::invalid(format!("{what} nur mit confirm=true – und nur, wenn der Nutzer genau dem ausdrücklich zugestimmt hat"))),
+        }
+    };
+    let am = || -> Result<Option<chrono::NaiveDate>> {
+        arg_s(a, "am")
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| domain::invalid("am: Datum JJJJ-MM-TT erwartet")))
+            .transpose()
+    };
+    let file = || -> Result<Option<inc::NewFile>> {
+        match (arg_s(a, "datei_name"), arg_s(a, "datei_base64")) {
+            (None, None) => Ok(None),
+            (Some(name), Some(b)) => {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| domain::invalid("datei_base64: kein gültiges Base64"))?;
+                Ok(Some(inc::NewFile { name, bytes }))
+            }
+            _ => Err(domain::invalid("Datei: datei_name und datei_base64 zusammen angeben")),
+        }
+    };
+    // the fields of a document: every key of a but the tool's own
+    let fields = |own: &[&str]| -> serde_json::Map<String, J> {
+        a.as_object().map(|o| o.iter().filter(|(k, _)| !own.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    };
+    Ok(match name {
+        "list_incoming_documents" => {
+            let f = inc::ListFilter { status: arg_s(a, "status"), q: arg_s(a, "q"), jahr: arg_i(a, "jahr").map(|y| y as i32), adr_id: arg_i(a, "adr_id"), limit: Some(arg_i(a, "limit").unwrap_or(200)) };
+            serde_json::to_value(inc::list(db, &f).await?)?
+        }
+        "get_incoming_document" => serde_json::to_value(inc::get(db, need_i(a, "eingangsbeleg_id")?).await?)?,
+        "open_payables" => serde_json::to_value(inc::open_payables(db, arg_i(a, "adr_id")).await?)?,
+        "prefill_incoming_document" => {
+            let f = file()?.ok_or_else(|| domain::invalid("datei_name und datei_base64 angeben"))?;
+            serde_json::to_value(inc::prefill(db, &f.name, &f.bytes).await?)?
+        }
+        "create_incoming_document" => {
+            confirm("Eingangsbeleg erfassen")?;
+            let f = file()?;
+            let pre = arg_b(a, "vorbefuellen").unwrap_or(true);
+            serde_json::to_value(inc::create(db, actor, &fields(&["confirm", "datei_name", "datei_base64", "vorbefuellen"]), f, pre).await?)?
+        }
+        "update_incoming_document" => serde_json::to_value(inc::update(db, actor, need_i(a, "eingangsbeleg_id")?, &fields(&["eingangsbeleg_id"])).await?)?,
+        "discard_incoming_document" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            confirm("Verwerfen")?;
+            serde_json::to_value(inc::discard(db, actor, id).await?)?
+        }
+        "release_incoming_document" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            confirm("Freigeben (Buchen)")?;
+            serde_json::to_value(inc::release(db, actor, id).await?)?
+        }
+        "book_incoming_payment" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            confirm("Zahlung buchen")?;
+            let mut v = a.clone();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("eingangsbeleg_id");
+                o.remove("confirm");
+            }
+            let p: inc::PaymentInput = serde_json::from_value(v).map_err(|e| domain::invalid(format!("Ungültige Angaben: {e}")))?;
+            serde_json::to_value(inc::record_payment(db, actor, id, &p).await?)?
+        }
+        "cancel_incoming_payment" => {
+            let bid = need_i(a, "buchung_id")?;
+            confirm("Zahlung stornieren")?;
+            serde_json::to_value(inc::cancel_payment(db, actor, bid, am()?).await?)?
+        }
+        "cancel_incoming_document" => {
+            let id = need_i(a, "eingangsbeleg_id")?;
+            confirm("Stornieren")?;
+            serde_json::to_value(inc::cancel(db, actor, id, am()?).await?)?
+        }
+        "fetch_incoming_mail" => {
+            confirm("Eingangsrechnungen abrufen")?;
+            serde_json::to_value(crate::incomingmail::poll(&crate::api::mail_ctx(st)).await?)?
+        }
+        _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
+    })
+}
+
 async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     let actor = actor.clone();
     Ok(match name {
@@ -3349,7 +3465,20 @@ mod tests {
     async fn payment_tools_need_confirm() {
         let dir = tempfile::tempdir().unwrap();
         let st = state(crate::db::test_db(dir.path()).await, false);
-        for name in ["mark_invoice_paid", "book_payment", "cancel_payment", "backfill_bookings", "cancel_invoice"] {
+        for name in [
+            "mark_invoice_paid",
+            "book_payment",
+            "cancel_payment",
+            "backfill_bookings",
+            "cancel_invoice",
+            "create_incoming_document",
+            "discard_incoming_document",
+            "release_incoming_document",
+            "book_incoming_payment",
+            "cancel_incoming_payment",
+            "cancel_incoming_document",
+            "fetch_incoming_mail",
+        ] {
             let t = tools().into_iter().find(|t| t.name == name).unwrap();
             assert!(t.destructive && !t.read_only, "{name}");
             assert!((t.schema)()["required"].as_array().unwrap().iter().any(|r| r == "confirm"), "{name}");
@@ -3366,6 +3495,30 @@ mod tests {
         assert!(err && v.to_string().contains("confirm=true"), "{v}");
         let (err, v) = call(&st, "cancel_payment", json!({"buchung_id": 999, "confirm": true})).await;
         assert!(err && v.to_string().contains("nicht gefunden"), "{v}");
+        // incoming documents: nothing without confirm, reading is free
+        for (name, args) in [
+            ("create_incoming_document", json!({"brutto": "1"})),
+            ("release_incoming_document", json!({"eingangsbeleg_id": 1})),
+            ("book_incoming_payment", json!({"eingangsbeleg_id": 1})),
+            ("cancel_incoming_payment", json!({"buchung_id": 1})),
+            ("cancel_incoming_document", json!({"eingangsbeleg_id": 1})),
+            ("discard_incoming_document", json!({"eingangsbeleg_id": 1})),
+            ("fetch_incoming_mail", json!({})),
+        ] {
+            let (err, v) = call(&st, name, args).await;
+            assert!(err && v.to_string().contains("confirm=true"), "{name}: {v}");
+        }
+        assert_eq!(st.db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg", &[]).await.unwrap().as_i64(), Some(0));
+        for name in ["list_incoming_documents", "get_incoming_document", "open_payables", "prefill_incoming_document"] {
+            assert!(tools().iter().any(|t| t.name == name && t.read_only && !t.destructive), "{name}");
+        }
+        let (err, v) = call(&st, "create_incoming_document", json!({"brutto": "11.90", "buchungsfall": "porto", "confirm": true})).await;
+        assert!(!err, "{v}");
+        assert_eq!(v["status"], "neu");
+        let (err, v) = call(&st, "update_incoming_document", json!({"eingangsbeleg_id": v["id"], "text": "Briefmarken"})).await;
+        assert!(!err && v["text"] == "Briefmarken", "{v}");
+        let (err, v) = call(&st, "list_incoming_documents", json!({"status": "neu"})).await;
+        assert!(!err && v.as_array().unwrap().len() == 1, "{v}");
     }
 
     /// Company data through MCP: own bank accounts in full, customer accounts
