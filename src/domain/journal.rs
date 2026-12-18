@@ -55,6 +55,8 @@ pub const KIND_INVOICE: &str = "Rechnung";
 pub const KIND_CANCEL: &str = "Storno";
 pub const KIND_PAYMENT: &str = "Zahlung";
 pub const KIND_PAYMENT_CANCEL: &str = "Zahlungsstorno";
+/// a manual booking (J3): its own receipt with a text
+pub const KIND_OWN: &str = "Eigenbeleg";
 
 /// Booking cases of the account mapping used by J1.
 pub const RECEIVABLES: &str = "forderungen";
@@ -112,6 +114,8 @@ pub struct Booking {
     pub storno_von_id: Option<i64>,
     pub text: Option<String>,
     pub periode: String,
+    /// project of a manual booking (J3, v38)
+    pub projekt_id: Option<i64>,
 }
 
 /// The column `Eingangsbeleg_ID` exists (v35; a read-only server may run on an older journal).
@@ -120,11 +124,26 @@ pub(crate) fn has_incoming(schema: &Schema) -> bool {
 }
 
 pub(crate) fn select_sql(tx_backend: crate::db::Backend, incoming: bool) -> String {
+    select_sql_with(tx_backend, incoming, false)
+}
+
+/// The column `Projekt_ID` exists (v38).
+pub(crate) fn has_project(schema: &Schema) -> bool {
+    schema.has_col(TABLE, "Projekt_ID")
+}
+
+/// The SELECT of the journal for `schema` (every column it has).
+pub(crate) fn select_for(backend: crate::db::Backend, schema: &Schema) -> String {
+    select_sql_with(backend, has_incoming(schema), has_project(schema))
+}
+
+fn select_sql_with(tx_backend: crate::db::Backend, incoming: bool, project: bool) -> String {
     format!(
         "SELECT ID, Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, {}, Waehrung, Buchungsfall, \
-         Belegart, Belegnr, Rechnung_ID, {} AS Eingangsbeleg_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode FROM {TABLE}",
+         Belegart, Belegnr, Rechnung_ID, {} AS Eingangsbeleg_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode, {} AS Projekt_ID FROM {TABLE}",
         dcol(tx_backend, "Betrag"),
-        if incoming { "Eingangsbeleg_ID" } else { "NULL" }
+        if incoming { "Eingangsbeleg_ID" } else { "NULL" },
+        if project { "Projekt_ID" } else { "NULL" }
     )
 }
 
@@ -152,6 +171,7 @@ pub(crate) fn booking_of(r: &Row) -> Result<Booking> {
         storno_von_id: r.int("storno_von_id"),
         text: opt("text"),
         periode: text(r, "periode"),
+        projekt_id: r.int("projekt_id"),
     })
 }
 
@@ -174,6 +194,8 @@ pub(crate) struct Post {
     pub(crate) text: String,
     /// the incoming document (J2); None for the bookings of invoices
     pub(crate) eingangsbeleg_id: Option<i64>,
+    /// project of a manual booking (J3, v38)
+    pub(crate) projekt_id: Option<i64>,
 }
 
 /// `JJJJ-MM` of a date.
@@ -186,9 +208,90 @@ fn booking_text(s: &str) -> String {
     s.trim().chars().take(TEXT_MAX).collect::<String>().trim_end().to_string()
 }
 
+/// The last locked period (`JJJJ-MM`), if any.
+pub(crate) async fn last_locked_tx(tx: &mut Tx) -> Result<Option<String>> {
+    if !tx.schema.has_table("elager_periode") {
+        return Ok(None);
+    }
+    Ok(tx.query_one("SELECT MAX(Periode) AS p FROM elager_periode", &[]).await?.and_then(|r| r.text("p")).filter(|p| !p.is_empty()))
+}
+
+/// Refuses a booking dated in a locked period (or before the last one: periods
+/// are locked gap-free forwards) with a message naming the period. The
+/// trigger refuses it as well; this gives the reason in plain words.
+pub(crate) async fn check_open_period(tx: &mut Tx, d: NaiveDate) -> Result<()> {
+    if let Some(last) = last_locked_tx(tx).await? {
+        if period(d) <= last {
+            return Err(conflict(format!(
+                "Belegdatum {} liegt in einer festgeschriebenen Periode (festgeschrieben bis {last}): keine Buchung mehr möglich (GoBD) – ein Datum nach {last} wählen",
+                einvoice::de_date(d)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The first day of the first open month when `d` lies in a locked period
+/// (or before the last one), else None. Locks cover ended months only, so
+/// that day is never after today; capped at today all the same.
+pub(crate) async fn shifted_date(tx: &mut Tx, d: NaiveDate) -> Result<Option<NaiveDate>> {
+    let Some(last) = last_locked_tx(tx).await? else { return Ok(None) };
+    if period(d) > last {
+        return Ok(None);
+    }
+    let first = NaiveDate::parse_from_str(&format!("{last}-01"), "%Y-%m-%d").map_err(|_| anyhow!("Periode {last} ungültig"))? + chrono::Months::new(1);
+    Ok(Some(first.min(super::today())))
+}
+
+/// The note on a document booked late (B1 of the review of #191).
+pub(crate) fn late_note(d: NaiveDate) -> String {
+    format!("Beleg vom {}", einvoice::de_date(d))
+}
+
+/// Takes a shared lock on the company rows: `periods::lock` takes them
+/// exclusively, so a booking and a period lock never overlap (PostgreSQL,
+/// MariaDB; SQLite serialises writers anyway).
+async fn share_period_lock(tx: &mut Tx) -> Result<()> {
+    let suffix = match tx.backend {
+        crate::db::Backend::Postgres => " FOR SHARE",
+        crate::db::Backend::MySql => " LOCK IN SHARE MODE",
+        crate::db::Backend::Sqlite => return Ok(()),
+    };
+    if tx.schema.has_table("elager_firma") {
+        tx.query(&format!("SELECT ID FROM elager_firma{suffix}"), &[]).await?;
+    }
+    Ok(())
+}
+
 /// Writes one booking with the next number of its year (in the caller's
-/// transaction). Returns the number.
+/// transaction). Returns the number. A booking whose date lies in a locked
+/// period is booked on the first day of the first open month with "Beleg vom
+/// …" in its text (automatic bookings: late documents, payments, reversals);
+/// a manual booking (own receipt) is refused – there the user picks the date.
 pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
+    share_period_lock(tx).await?;
+    let shifted = shifted_date(tx, p.belegdatum).await?;
+    if shifted.is_some() && p.belegart == KIND_OWN {
+        check_open_period(tx, p.belegdatum).await?;
+    }
+    let late = shifted.map(|_| p.belegdatum);
+    let p = &Post {
+        belegdatum: shifted.unwrap_or(p.belegdatum),
+        text: match late {
+            Some(d) => {
+                let note = late_note(d);
+                let room = TEXT_MAX.saturating_sub(note.chars().count() + 3);
+                let base = booking_text(&p.text).chars().take(room).collect::<String>();
+                format!("{} ({note})", base.trim_end())
+            }
+            None => p.text.clone(),
+        },
+        ..p.clone()
+    };
+    post_at(tx, actor, p).await
+}
+
+async fn post_at(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
     let betrag = decimal::round(p.betrag, Scale::Money);
     if betrag <= Decimal::ZERO {
         return Err(invalid("Der Betrag einer Buchung muss größer als 0 sein"));
@@ -202,6 +305,12 @@ pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String>
         Some(_) => (", Eingangsbeleg_ID", ", ?"),
         None => ("", ""),
     };
+    let (pr_col, pr_val) = match p.projekt_id {
+        Some(_) => (", Projekt_ID", ", ?"),
+        None => ("", ""),
+    };
+    // a manual booking (own receipt) is its own document: its number is the booking number
+    let belegnr = if p.belegnr.trim().is_empty() && p.belegart == KIND_OWN { nr.clone() } else { p.belegnr.clone() };
     let mut params = vec![
             Value::Text(nr.clone()),
             Value::Date(p.belegdatum),
@@ -213,7 +322,7 @@ pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String>
             dval(betrag),
             Value::Text(p.buchungsfall.clone()),
             Value::Text(p.belegart.to_string()),
-            opt_text(&p.belegnr),
+            opt_text(&belegnr),
             opt_int(p.rechnung_id),
             opt_int(p.adr_id),
             opt_int(p.bankkonto_id),
@@ -225,12 +334,15 @@ pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String>
     if let Some(eb) = p.eingangsbeleg_id {
         params.push(Value::Int(eb));
     }
+    if let Some(pr) = p.projekt_id {
+        params.push(Value::Int(pr));
+    }
     insert(
         tx,
         &format!(
             "INSERT INTO {TABLE} (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, \
-             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode{eb_col}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{eb_val})",
+             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode{eb_col}{pr_col}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{eb_val}{pr_val})",
             decimal::param(Scale::Money)
         ),
         params,
@@ -497,6 +609,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 storno_von_id: None,
                 text: format!("Rechnung {nummer} {kunde}"),
                 eingangsbeleg_id: None,
+                projekt_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -526,6 +639,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 storno_von_id: None,
                 text: format!("Zahlung {nummer} (nachgebucht)"),
                 eingangsbeleg_id: None,
+                projekt_id: None,
             };
             done.push(post(tx, actor, &p).await?);
             rows = invoice_rows(tx, id).await?;
@@ -562,6 +676,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 storno_von_id: Some(b.id),
                 text: format!("Storno {nummer} durch {snr}"),
                 eingangsbeleg_id: None,
+                projekt_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -732,6 +847,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         storno_von_id: None,
         text: format!("Zahlung {nummer} {kunde}"),
         eingangsbeleg_id: None,
+        projekt_id: None,
     };
     // all accounts are resolved before the first row is written
     let discount = skonto.map(|s| acc.get(DISCOUNT_SMALL).map(|k| (s, k))).transpose()?;
@@ -853,6 +969,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             storno_von_id: Some(b.id),
             text: format!("Storno Zahlung {} ({nummer})", b.buchungsnr),
             eingangsbeleg_id: None,
+            projekt_id: None,
         };
         done.push(post(&mut tx, actor, &p).await?);
     }
@@ -968,7 +1085,7 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<Booking>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend, has_incoming(&*db.schema().await)));
+    let mut sql = format!("{} WHERE 1 = 1", select_for(db.backend, &*db.schema().await));
     let mut params = Vec::new();
     if let Some(p) = f.periode.as_deref().filter(|p| !p.trim().is_empty()) {
         sql.push_str(" AND Periode = ?");

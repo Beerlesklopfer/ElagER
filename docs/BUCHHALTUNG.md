@@ -55,7 +55,12 @@ sind die Zahlungen, nicht die Forderungen.
   Die Art wird **einmalig** in Einstellungen → Betrieb gewählt und ist danach
   nicht mehr änderbar (Nutzer, 15.12.2026): *von Hand* (mit Warnung bei
   offenen Monaten älter als 2 Monate) oder *automatisch* nach einer ebenfalls
-  einmalig festgelegten Frist (z. B. 10 Tage nach Monatsende).
+  einmalig festgelegten Frist (z. B. 10 Tage nach Monatsende). Umgesetzt in
+  J3 (v38): nur lückenlos vorwärts und nur abgelaufene Monate, nie
+  zurücknehmbar; gesperrt ist jede Buchung mit Belegdatum im festgeschriebenen
+  Monat **oder davor** (siehe „Umsetzung J3“). Verspätete Belege, Zahlungen
+  und Stornos mit Datum in einem festgeschriebenen Monat bucht ElageR zum
+  1. des ersten offenen Monats (Nutzer, 18.12.2026).
 - **Nachvollziehbar:** `elager_audit` protokolliert wie bei allen Tabellen.
 - **Aufbewahrung:** Buchungen und Belege bleiben bei `db uninstall --purge`
   erhalten; Löschen nur nach Ablauf der gesetzlichen Fristen und nur per
@@ -87,6 +92,11 @@ Format wie DATEV (Konto/Gegenkonto), damit der Export eins zu eins geht.
 | `Text` | Buchungstext (max. 60 Zeichen wie DATEV) |
 | `Periode` | `JJJJ-MM`, abgeleitet aus Belegdatum |
 
+`Belegdatum` der Buchung ist das **Buchungsdatum**; bei einer verspäteten
+automatischen Buchung (siehe „Perioden festschreiben“) weicht es vom Datum des
+Belegs ab, das am Beleg bleibt und im Text steht („Beleg vom TT.MM.JJJJ“).
+| `Projekt_ID` | (v38) Projekt einer manuellen Buchung, sonst NULL |
+
 Trigger `elager_buchung_lock`: BEFORE UPDATE/DELETE immer verweigern;
 BEFORE INSERT verweigern, wenn die Periode festgeschrieben ist oder
 `Betrag ≤ 0`; dieselben REPLACE-Schutzregeln wie in R0.
@@ -94,7 +104,20 @@ BEFORE INSERT verweigern, wenn die Periode festgeschrieben ist oder
 ### `elager_periode`
 
 `Periode` (`JJJJ-MM`), `Festgeschrieben_Am`, `Festgeschrieben_Von`. Nur
-Einfügen, nie Zurücknehmen.
+Einfügen, nie Zurücknehmen. Ab v38 verweigert der INSERT-Trigger außerdem
+jeden Monat außer dem Folgemonat der letzten Festschreibung, den laufenden
+und künftige Monate und – bei der ersten Festschreibung – einen Monat, vor
+dem es noch Buchungen gibt (lückenlos vorwärts).
+
+### `elager_konto` (v38, vollständiger Kontenrahmen)
+
+Eine Tabelle für alle Kontenrahmen (Spalte `Kontenrahmen`, keine
+Zwischentabelle): `Kontenrahmen`, `Konto`, `Bezeichnung`, `Typ` (`aktiv`,
+`passiv`, `ertrag`, `aufwand`), `Klasse`, `EUER_Zeile` (Bezeichnung der Zeile
+der Anlage EÜR, ohne Nummer), `Quelle` (`elager`, `gnucash`, `scka`,
+`zuordnung`); eindeutig je (`Kontenrahmen`, `Konto`). Die Kontenzuordnung
+`elager_konto_zuordnung` bleibt, wie sie ist (Schlüssel Buchungsfall); ein
+Konto, das man dort neu einträgt, kommt mit Quelle `zuordnung` dazu.
 
 ### Personenkonten (Debitoren)
 
@@ -411,14 +434,16 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
 
 - **Offene Posten** je Kunde und Rechnung (Saldo ≠ 0), mit Fälligkeit und
   Tagen überfällig.
-- **Kontoblatt** eines Kontos bzw. Personenkontos mit laufendem Saldo.
-- **Summen- und Saldenliste** je Periode.
-- **Einnahmen-Überschuss-Rechnung (EÜR)** (Nutzer, 15.12.2026): Betriebseinnahmen
-  und -ausgaben nach Zahlungsdatum aus den Buchungen auf Bank/Kasse, je Monat und
-  Jahr, gegliedert nach den Erlös- bzw. Aufwandskonten. Forderungen zählen erst,
-  wenn sie bezahlt sind. **Vorschlag, offen:** Zuordnung der Konten zu den Zeilen
-  der Anlage EÜR als weitere Spalte in der Kontenzuordnung; das Formular selbst
-  füllt der Steuerberater bzw. ELSTER aus.
+- **Kontoblatt** eines Kontos bzw. Personenkontos mit laufendem Saldo
+  (umgesetzt in J3).
+- **Summen- und Saldenliste** je Periode (umgesetzt in J3).
+- **Einnahmen-Überschuss-Rechnung (EÜR)** (Nutzer, 15.12.2026; umgesetzt in J3,
+  Regeln unter „Umsetzung J3“): Betriebseinnahmen und -ausgaben nach
+  Zahlungsdatum aus den Buchungen auf Bank/Kasse/PayPal, je Monat und Jahr,
+  gegliedert nach den Erlös- bzw. Aufwandskonten. Forderungen zählen erst, wenn
+  sie bezahlt sind. Die Zuordnung der Konten zu den Zeilen der Anlage EÜR steht
+  als Spalte `EUER_Zeile` im Kontenrahmen (Nutzer, 18.12.2026; Steuerberater
+  prüft); das Formular selbst füllt der Steuerberater bzw. ELSTER aus.
 - **Ergebnis je Projekt** (Nutzer, 18.12.2026; umgesetzt mit `feat/projekt-ergebnis`,
   `src/domain/projectresult.rs`): was ein Kundenprojekt eingebracht hat, als
   **interne Auswertung**, keine Steuerberechnung (die Gewinnermittlung kommt
@@ -463,6 +488,208 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
     (lesend). Oberfläche: Reiter „Ergebnis“ im Projekt (nur mit dem Recht)
     und „Ergebnis je Projekt“ unter Verkauf → Buchhaltung. Keine DDL-Änderung.
 
+## Umsetzung J3 (DDL v38, `feat/fibu-j3`, 18.12.2026)
+
+Interne Auswertungen, überall gekennzeichnet: **„Interne Auswertung – keine
+Steuerberatung“**.
+
+### Vollständiger Kontenrahmen (Nutzer, 18.12.2026)
+
+- Quellen, lokal eingelesen (nur Nummer, Bezeichnung, Typ und Klasse):
+  - **SKR04:** GnuCash-Vorlage `acctchrt_skr04` (vollständig; GnuCash,
+    <https://github.com/Gnucash/gnucash>, Lizenz GPL-2.0-or-later), ergänzt um
+    die SKR04-Liste von scka-de/german-accounting
+    (<https://github.com/scka-de/german-accounting>, MIT, Copyright (c) 2026
+    german-accounting contributors).
+  - **SKR03:** Vereinigung der scka-Liste mit der GnuCash-Vorlage
+    `acctchrt_skr03` (dort nur „beta“). **Auch so ist SKR03 nicht der
+    vollständige DATEV-Kontenrahmen** (gut 300 statt mehrerer tausend Konten);
+    fehlende Konten trägt man in der Kontenzuordnung ein, sie kommen dann mit
+    Quelle `zuordnung` in den Kontenrahmen.
+  - Die Konten der bisherigen Kontenzuordnung (`skr03.csv`/`skr04.csv`) haben
+    immer Vorrang: Nummer und Bezeichnung bleiben (u. a. 8195/4185, 1890/2180,
+    PayPal 1210/1810, alle J2-Konten).
+- Dateien `data/kontenrahmen/skr03_konten.csv` und `skr04_konten.csv`
+  (`Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle`); Lizenzen in
+  `LICENSES/` und `REUSE.toml`.
+- Einspielen beim Einrichten und bei jedem Upgrade idempotent: fehlende Konten
+  werden angelegt, vorhandene nie geändert oder gelöscht. In der Oberfläche
+  änderbar sind nur Typ und EÜR-Zeile (`PUT /api/sales/accounts/{id}`).
+- Neuer Buchungsfall `privatentnahme`: SKR03 1800 / SKR04 2100 „Privatentnahmen
+  allgemein“ (**Steuerberater prüft**). Privatentnahmen und Privateinlagen sind
+  Unterkonten des Eigenkapitals und haben in beiden Rahmen den Typ `passiv`
+  (Review #191; scka führte SKR03 1800 als `aktiv`). Die übrigen Privatkonten
+  (z. B. SKR03 1810 ff.) behalten den Typ ihrer Quelle – Steuerberater prüft.
+- Der Import einer Kontenzuordnung (CSV) und `set_account` tragen ein Konto,
+  das im Kontenrahmen fehlt, mit Quelle `zuordnung` nach.
+
+### Manuelle Buchungen (Eigenbeleg)
+
+- Belegart `Eigenbeleg`, Belegnummer = Buchungsnummer, Pflichttext höchstens 60
+  Zeichen (länger wird abgewiesen, nicht gekürzt), Betrag > 0, Belegdatum nicht
+  in der Zukunft und nicht in einer festgeschriebenen Periode, optional Projekt
+  (`Projekt_ID`). Konten des am Belegdatum gültigen Kontenrahmens.
+- Vorlagen (Nutzer, 18.12.2026), Konten aus der Kontenzuordnung:
+
+  | Vorlage | Soll | Haben | Buchungsfall |
+  | --- | --- | --- | --- |
+  | frei | Konto | Gegenkonto | `manuell` |
+  | Privatentnahme | `privatentnahme` | Bank/Kasse/PayPal | `privatentnahme` |
+  | Privateinlage (Geld) | Bank/Kasse/PayPal | `privateinlage` | `privateinlage` |
+  | Geldtransit | nach (Bank/Kasse/PayPal) | von | `geldtransit` |
+  | Korrekturbuchung | Konto | Gegenkonto, beide Aufwand oder beide Erlös | `korrektur` |
+
+  Geldtransit wird direkt Konto an Konto gebucht (kein Transitkonto 1360/1460).
+  Die Korrekturbuchung braucht einen Bezug (Buchungs- oder Belegnummer des
+  Journals); der Text beginnt mit „Korr. <Bezug>:“. Forderungen und
+  Verbindlichkeiten lassen sich nicht frei bebuchen (offene Posten laufen über
+  Rechnung bzw. Eingangsbeleg). Die Kontonummern der Vorlagen: Steuerberater
+  prüft.
+- Unveränderbar wie jede Buchung; Korrektur nur per Storno (gespiegelte
+  Buchung, Belegart `Storno`, `Storno_Von_ID`), und nur bei manuellen
+  Buchungen – alle anderen storniert man über ihren Beleg.
+- Recht: wie die übrige Buchhaltung `einstellungen` (alle `/api/sales/…`
+  ändernden Aufrufe; ein eigenes Recht `buchhaltung` gibt es nicht – die
+  mitgelieferte Rolle dieses Namens hat nur `bestellungen`).
+
+### Kontoblatt und Summen- und Saldenliste
+
+- **Kontoblatt:** alle Buchungen eines Kontos (optional eines Personenkontos
+  über `adr_id`) im Zeitraum, mit Anfangssaldo vor `von`, laufendem Saldo
+  (Soll − Haben), Summen und Endsaldo. Erfolgskonten (Ertrag/Aufwand) werden
+  wie in der Summen- und Saldenliste erst ab dem 1.1. des `von`-Jahres saldiert
+  (Feld `saldo_ab`, Hinweis in der Oberfläche; Review #191).
+- **Summen- und Saldenliste** eines Monats oder Jahres: je Konto Anfangssaldo,
+  Soll, Haben, Endsaldo. Bestandskonten tragen alles Vorherige vor;
+  Erfolgskonten (Typ Ertrag/Aufwand) beginnen jedes Kalenderjahr bei 0.
+- Es gibt **keinen Abschluss**: Das Ergebnis eines Jahres wird nicht auf das
+  Kapitalkonto vorgetragen (für die EÜR nicht nötig); die Summe der
+  Anfangssalden eines Folgejahres ist daher nicht 0.
+- **Konten ohne Typ** (weder im Kontenrahmen noch über einen Buchungsfall der
+  Zuordnung bekannt) zählen überall als Bestandskonten (Vortrag, in der EÜR
+  „nicht erfasst“ mit Warnung). Der Typ wird bewusst nicht aus der
+  Kontenklasse abgeleitet: Klassen bedeuten in SKR03 und SKR04 Verschiedenes
+  und mischen teils Bestands- und Erfolgskonten (z. B. SKR04 Klasse 2/9).
+  Ein vollständiger Kontenrahmen bringt den Typ mit; fehlt er, setzt man ihn in
+  der Kontenliste.
+
+### EÜR (Zuflussprinzip, § 4 Abs. 3 EStG)
+
+Gezählt wird das Geld, das im Zeitraum geflossen ist, zum **Buchungsdatum**
+(Spalte `Belegdatum` der Buchung; bei verspäteten Belegen der 1. des ersten
+offenen Monats, das Datum des Belegs steht nur im Text):
+
+- Geldkonto (Bank, Kasse, PayPal) gegen Erlöskonto = Einnahme, gegen
+  Aufwandskonto = Ausgabe (z. B. bei Freigabe bezahlter Beleg, Bankgebühr).
+- Geld gegen **Forderungen** (Zahlung einer Rechnung) ist Einnahme auf den
+  Erlöskonten der Rechnung, anteilig nach ihren Ausstellungsbuchungen
+  (centgenau). Forderungen zählen also erst bei Zahlung; Skonto bewegt kein
+  Geld und zählt nicht.
+- Geld gegen **Verbindlichkeiten** (Zahlung eines Eingangsbelegs) ist Ausgabe
+  auf den Aufwandskonten des Belegs, ebenso anteilig.
+- Geld gegen ein Steuerkonto (Vorsteuer, Umsatzsteuer) ist Ausgabe.
+- **Privat bezahlt und Sacheinlage:** Aufwand gegen Privateinlagen zählt als
+  Betriebsausgabe **zum Buchungsdatum (Freigabe)**. Begründung: Es fließt kein
+  Geld des Betriebs, aber der Inhaber hat für den Betrieb bezahlt bzw. ihm
+  Wirtschaftsgüter überlassen; der Aufwand ist im Betrieb angefallen. Ohne
+  Geldfluss gibt es keinen späteren Zahlungszeitpunkt, an dem er sonst zählen
+  könnte – der frühestmögliche und einzige Zeitpunkt im Journal ist die
+  Buchung. Beim Einlagebeleg ist das Belegdatum der Tag der Einlage.
+  (Steuerberater prüft, insbesondere die Bewertung der Sacheinlage.)
+- Zwei Erlös- oder zwei Aufwandskonten gegeneinander (Korrekturbuchung)
+  verschieben den Betrag zwischen den Konten.
+- **Nicht erfasst** (eigens ausgewiesen): Privateinlagen und -entnahmen von
+  Geld, Geldtransit, Geld gegen Konten ohne Typ Ertrag/Aufwand (Warnung:
+  Kontotyp prüfen).
+- Storni zählen mit umgekehrtem Vorzeichen im Monat ihres eigenen Datums.
+- Je Monat und Jahr, gegliedert nach Konten; dazu Summen je **Zeile der Anlage
+  EÜR** (Spalte `EUER_Zeile`). Die Zeilen werden **nur mit Bezeichnung, ohne
+  Zeilennummer** geführt – die Nummern ändern sich von Jahr zu Jahr und waren
+  aus keiner lokal vorhandenen Quelle zu belegen. Vorbelegt sind nur
+  „Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer“ (8195/4185),
+  „Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten“
+  (`wareneingang`) und „Bezogene Fremdleistungen“ (`fremdleistung`); alles
+  andere steht zunächst unter „ohne Zuordnung“ und wird in der Oberfläche je
+  Konto zugeordnet (Hinweis in der EÜR-Ansicht). **Steuerberater prüft.**
+- REST `GET /api/sales/euer?jahr=` bzw. `?von=&bis=`, CSV
+  `GET /api/sales/euer.csv` (`;`, Dezimalkomma, UTF-8 mit BOM), MCP
+  `euer_report`.
+
+### Perioden festschreiben
+
+- Art einmalig in Einstellungen → Betrieb (seit v24, durch Trigger fest).
+- Nur **lückenlos vorwärts**: als Nächstes ist der Monat nach der letzten
+  Festschreibung dran; die erste Festschreibung beginnt beim Monat der
+  frühesten Buchung (ohne Buchungen: Vormonat). Nur abgelaufene Monate. Nie
+  zurücknehmbar (Trigger auf UPDATE/DELETE, PostgreSQL auch TRUNCATE).
+- Jede Buchung mit Belegdatum im festgeschriebenen Monat oder davor wird auf
+  allen drei Datenbanken abgewiesen (Trigger auf `elager_buchung`, auch für
+  direktes SQL).
+- **Verspätete Belege (Nutzer, 18.12.2026, Review #191):** Liegt das Datum
+  einer **automatischen** Buchung (Eingangsbeleg-Freigabe, Zahlungseingang und
+  -ausgang, Stornos, Rechnung ausstellen) in einem festgeschriebenen Monat,
+  bucht `journal::post` zentral zum **1. des ersten offenen Monats** (höchstens
+  heute; nie in die Zukunft, nie in einen festgeschriebenen Monat). Das
+  Belegdatum bleibt am Beleg und steht im Buchungstext („… (Beleg vom
+  TT.MM.JJJJ)“, auf 60 Zeichen gekürzt). Die Freigabe-Zusammenfassung zeigt den
+  Hinweis als Warnung; die Zahlungsdialoge fragen vorher nach
+  (`GET /api/sales/periods/booking-date?datum=`). EÜR, Kontoblatt und Summen-
+  und Saldenliste zählen das Buchungsdatum. Rechnungen werden mit heutigem
+  Datum ausgestellt und sind daher nie betroffen.
+- **Manuelle Buchungen** und ihr Storno mit einem Datum im festgeschriebenen
+  Monat werden weiter abgewiesen – dort wählt der Nutzer das Datum selbst.
+- Buchen und Festschreiben laufen nie gleichzeitig: `journal::post` nimmt
+  eine gemeinsame Sperre auf die Zeilen von `elager_firma` (PostgreSQL
+  `FOR SHARE`, MariaDB `LOCK IN SHARE MODE`), das Festschreiben sperrt sie
+  exklusiv (`FOR UPDATE`); SQLite serialisiert Schreiber ohnehin.
+- „Heute“ ist für ElageR das lokale Datum des Servers; der Trigger von
+  `elager_periode` vergleicht mit dem Datum der Datenbank. Um Mitternacht am
+  Monatsende können beide kurz abweichen: dann weist der Trigger ab, was ElageR
+  erlaubt hätte (nie umgekehrt, solange die Datenbankuhr nicht nachgeht).
+- *Von Hand:* Warnung bei offenen Monaten, die älter als zwei Monate sind.
+  *Automatisch:* der Server schreibt stündlich jeden Monat fest, dessen Frist
+  (Tage nach Monatsende) abgelaufen ist, der Reihe nach (Benutzer
+  „ElageR (automatisch)“); von Hand festschreiben geht in beiden Arten. Die
+  Automatik beginnt erst, **wenn mindestens ein Monat von Hand festgeschrieben
+  wurde** (sonst tut sie nichts, die Oberfläche sagt es). Einen Monat mit
+  Eingangsbelegen im Status `neu` oder Rechnungs-/Angebotsentwürfen mit Datum
+  darin überspringt sie nicht, sondern **hält dort an** (lückenlos) und nennt
+  den Grund in Protokoll und Oberfläche (Nutzer, 18.12.2026).
+- Oberfläche (Verkauf → Buchhaltung → Perioden) mit Zusammenfassung
+  (Buchungen und Summe des Monats, nicht freigegebene Eingangsbelege und
+  Rechnungsentwürfe bis Monatsende) und Sicherheitsabfrage; REST
+  `GET /api/sales/periods`, `GET /api/sales/periods/{JJJJ-MM}/summary`,
+  `POST /api/sales/periods/lock` (`confirm: true`). **Kein MCP-Werkzeug zum
+  Festschreiben**; `period_status` liest nur.
+
+### Nachgereichte Anhänge an Eigen- und Einlagebelegen (Nutzer, 18.12.2026)
+
+`POST /api/sales/incoming/{id}/attachments` (Multipart, Dateien `anhang`,
+`confirm=true`) und MCP `add_incoming_attachments` (Base64, `confirm: true`):
+nur solange der Beleg den Status `neu` hat; fortlaufend nummeriert, SHA-256 je
+Anhang, höchstens 20 je Beleg und 40 MB zusammen, eine `.pdf` muss mit `%PDF`
+beginnen, dieselbe Datei nicht zweimal. Das gerenderte Beleg-PDF bleibt
+unverändert. Entfernen eines Anhangs gibt es bewusst nicht (der Sperr-Trigger
+verbietet Löschen, und es entstünden Nummernlücken): ein falscher Beleg wird
+verworfen und neu erstellt.
+
+### IMAP-Abruf: eigene Rechnungen (Nutzer, 18.12.2026, Review #191)
+
+„Mails abrufen“ übernimmt keinen Anhang, der ein eigener Beleg ist:
+
+- der **Verkäufer ist der eigene Betrieb** (gleiche USt-IdNr. wie
+  `elager_firma` oder IBAN eines eigenen Bankkontos; verglichen ohne
+  Leerzeichen, Bindestriche und Punkte, in Großbuchstaben), oder
+- die Datei ist **dieselbe (SHA-256)** wie das PDF einer eigenen Rechnung,
+  Gutschrift oder Stornorechnung, eines Angebots oder einer Bestellung.
+
+Der Absender allein entscheidet nichts: Eine Lieferantenrechnung, die von
+einer eigenen Adresse weitergeleitet wird, wird erfasst. Hat eine Mail nur
+eigene Belege, gibt es statt eines Eingangsbelegs einen Eintrag im
+Abruf-Protokoll (Status `uebersprungen`); die Mail bleibt im Posteingang.
+„Erneut abrufen“ geht auch für übersprungene Mails. Anlass: die eigene
+Rechnung RE2026-0002 (BCC-Kopie) war als EB2026-0001 übernommen worden.
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
@@ -501,8 +728,9 @@ Perioden werden als festgeschrieben exportiert.
 ## Oberfläche und MCP
 
 - Reiter „Buchhaltung“: Journal (filterbar), offene Posten, Kontoblatt,
-  Perioden festschreiben.
-- Manuelle Buchung (Eigenbeleg) mit Pflichttext, nur mit Recht `buchhaltung`.
+  Summen und Salden, EÜR, Perioden festschreiben (J3).
+- Manuelle Buchung (Eigenbeleg) mit Pflichttext; Recht wie die übrige
+  Buchhaltung (`einstellungen`, siehe „Umsetzung J3“).
 - Reiter „Eingangsbelege“ und „Offene Verbindlichkeiten“ (J2): Liste,
   Erfassen per Upload mit Vorschau der Vorbefüllung oder von Hand, Freigeben
   mit Zusammenfassung und Sicherheitsabfrage, Zahlung erfassen (Bank, Kasse,
@@ -521,10 +749,19 @@ Perioden werden als festgeschrieben exportiert.
   `GET /api/sales/incoming/{id}/attachments/{nr}`.
 - Reiter „Ergebnis je Projekt“ (Verkauf → Buchhaltung) und „Ergebnis“ im
   Projekt: siehe Auswertungen.
-- MCP: `list_bookings`, `open_items`, `account_balance`, `project_result` lesend;
-  `book_payment` und `post_manual_booking` nur mit ausdrücklicher Bestätigung
-  (`confirm: true`); kein MCP-Werkzeug zum Festschreiben. Bankdaten von
-  Kunden per MCP nur gekürzt.
+- MCP: `list_bookings`, `open_items`, `account_balance`, `project_result`,
+  (J3) `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`,
+  `period_status` lesend; `book_payment`, (J3) `post_manual_booking`,
+  `cancel_manual_booking` und `add_incoming_attachments` nur mit
+  ausdrücklicher Bestätigung (`confirm: true`); kein MCP-Werkzeug zum
+  Festschreiben. Bankdaten von Kunden per MCP nur gekürzt.
+- REST (J3): `GET /api/sales/accounts`, `PUT /api/sales/accounts/{id}`,
+  `POST /api/sales/journal/manual`, `POST /api/sales/journal/{id}/cancel`,
+  `GET /api/sales/journal/sheet`, `GET /api/sales/journal/trial-balance`,
+  `GET /api/sales/euer`, `GET /api/sales/euer.csv`, `GET /api/sales/periods`,
+  `GET /api/sales/periods/{periode}/summary`, `POST /api/sales/periods/lock`,
+  `GET /api/sales/periods/booking-date?datum=` (wohin eine automatische
+  Buchung dieses Datums fällt).
 
 ## Phasen
 
@@ -532,7 +769,7 @@ Perioden werden als festgeschrieben exportiert.
 | --- | --- | --- |
 | J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten, „Zahlung erfassen“ statt „Bezahlt“ | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
 | J2 | Eingangsbelege: Tabelle, Erfassung von Hand und aus ZUGFeRD/XRechnung, Freigabe mit Buchung, Zahlung, offene Verbindlichkeiten; Abholen aus dem IMAP-Postfach | Testbelege (PDF, ZUGFeRD, XRechnung) werden richtig vorbefüllt; vor der Freigabe keine Buchung; IMAP-Abruf legt jeden Anhang genau einmal an |
-| J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt |
+| J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben; vollständiger Kontenrahmen. **Umgesetzt** (`feat/fibu-j3`, DDL v38) | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt – beides getestet auf SQLite, PostgreSQL und MariaDB (`ledger_tests.rs`) |
 | J4 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
 | J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
 | J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
@@ -567,3 +804,12 @@ anzeigen ist noch offen.
 12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto (AfA) lehnt die Freigabe als GWG ab; Anlagenbuchhaltung ist nicht im Umfang.
 13. Vorsteuer bei Regelbesteuerung buchen (Aufwand netto + Vorsteuer je Satz an Verbindlichkeiten); bis dahin lehnt die Freigabe ab.
 14. Überzahlung an einen Lieferanten (Guthaben beim Lieferanten): bis dahin abgewiesen.
+15. ~~Kontenrahmen vollständig~~: GnuCash SKR04 + scka, SKR03 aus scka + GnuCash-Beta (Nutzer, 18.12.2026). SKR03 bleibt unvollständig gegenüber DATEV.
+16. Zeilennummern der Anlage EÜR: bewusst nicht geführt (keine belastbare lokale Quelle, jährlich wechselnd); Zuordnung nur nach Bezeichnung, Steuerberater prüft. Offen, ob eine Nummer je Formularjahr nachgetragen werden soll.
+17. Kontonummern der neuen Vorlagen (`privatentnahme` SKR03 1800 / SKR04 2100) und die Typen der Konten aus den Quellen: Steuerberater prüft.
+18. Bewertung der Sacheinlage (Einlagebeleg) und ihr Zeitpunkt als Betriebsausgabe zur Freigabe: Steuerberater prüft.
+19. Manuelle Buchungen mit Projekt zählen noch nicht im Ergebnis je Projekt (`projectresult` liest Rechnungen und Eingangsbelege).
+20. Nachgereichte Anhänge lassen sich nicht entfernen (Trigger, Nummernlücken); Abhilfe: Beleg verwerfen und neu erstellen.
+21. ~~Verspäteter Beleg in festgeschriebenem Monat~~: automatische Buchungen zum 1. des ersten offenen Monats, Belegdatum im Text; manuelle weiter abgewiesen (Nutzer, 18.12.2026).
+22. ~~Automatische Festschreibung~~: erst nach der ersten Festschreibung von Hand; hält an Monaten mit neuen Eingangsbelegen oder Entwürfen an (Nutzer, 18.12.2026).
+23. Kein Jahresabschluss: kein Vortrag des Ergebnisses auf das Kapitalkonto (für die EÜR nicht nötig). Offen, ob ein Abschluss je Jahr gewünscht ist.

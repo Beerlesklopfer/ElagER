@@ -212,7 +212,7 @@ pub struct Attachment {
 pub const KIND_OWN: &str = "eigenbeleg";
 pub const KIND_DEPOSIT: &str = "einlagebeleg";
 
-fn length_of(b: Backend, col: &str) -> String {
+pub(crate) fn length_of(b: Backend, col: &str) -> String {
     match b {
         Backend::Postgres => format!("octet_length({col})"),
         _ => format!("LENGTH({col})"),
@@ -1582,7 +1582,19 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
         betrag: brutto,
         kreditor_nr: kreditor,
         text: booking_text_of(d),
-        warnungen: warnings_tx(tx, d).await?,
+        warnungen: {
+            let mut w = warnings_tx(tx, d).await?;
+            // B1: a late document in a locked month is booked in the first open one
+            if let Some(on) = journal::shifted_date(tx, datum).await? {
+                w.push(format!(
+                    "Belegdatum {} liegt in einer festgeschriebenen Periode: gebucht wird zum {} (Buchungstext „{}“)",
+                    super::einvoice::de_date(datum),
+                    super::einvoice::de_date(on),
+                    journal::late_note(datum)
+                ));
+            }
+            w
+        },
     })
 }
 
@@ -1638,6 +1650,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
         storno_von_id: None,
         text: plan.text.clone(),
         eingangsbeleg_id: Some(id),
+        projekt_id: None,
     };
     let nr = journal::post(&mut tx, actor, &p).await?;
     tx.execute_owned(
@@ -1733,6 +1746,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         storno_von_id: None,
         text: format!("Zahlung {}", booking_text_of(&d)),
         eingangsbeleg_id: Some(id),
+        projekt_id: None,
     };
     let fee = gebuehr.map(|g| acc.get(BANK_FEES).map(|k| (g, k))).transpose()?;
     let mut done = vec![journal::post(&mut tx, actor, &base).await?];
@@ -1765,6 +1779,7 @@ fn mirror(b: &Booking, am: NaiveDate, kind: &'static str, text: String) -> Post 
         storno_von_id: Some(b.id),
         text,
         eingangsbeleg_id: b.eingangsbeleg_id,
+        projekt_id: b.projekt_id,
     }
 }
 

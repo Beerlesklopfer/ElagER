@@ -137,6 +137,26 @@
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
+  // own receipts and contributions take further attachments while new (the PDF stays)
+  const canAttach = (d) => d?.status === 'neu' && (d.art === 'eigenbeleg' || d.art === 'einlagebeleg');
+  const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} kB`);
+  async function addAttachments(e) {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (!files.length || !doc) return;
+    // attachments stay for good: list them first
+    const list = files.map((f) => `${f.name} (${size(f.size)})`).join('\n');
+    if (!(await ask({ title: t('own.attach_more'), text: t('incoming.attach_confirm', { nr: doc.belegnr, list }), ok: t('incoming.attach_ok') }))) return;
+    const fd = new FormData();
+    fd.append('confirm', 'true');
+    for (const file of files) fd.append('anhang', file, file.name);
+    busy = true;
+    try {
+      // confirmed above; the server refuses after the release
+      setDoc(await api.uploadForm(`/sales/incoming/${doc.id}/attachments`, fd));
+      toast(t('own.attach_done', { n: files.length }));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
   async function discard() {
     if (!(await ask({ title: t('incoming.discard'), text: t('incoming.discard_text', { nr: doc.belegnr }), ok: t('incoming.discard'), danger: true }))) return;
     busy = true;
@@ -211,6 +231,14 @@
       if (std) payForm.bankkonto_id = String(std.id);
     } catch { ownBanks = []; }
   }
+  // a date in a locked month is booked in the first open one: say so first
+  async function lateOk(am) {
+    if (!am) return true;
+    try {
+      const bd = await api.get(`/sales/periods/booking-date${qs({ datum: am })}`);
+      return !bd.hinweis || (await ask({ title: t('sales.late_booking'), text: bd.hinweis, ok: t('sales.late_booking_ok') }));
+    } catch { return true; }
+  }
   async function pay(e) {
     e.preventDefault();
     if (busy) return;
@@ -218,6 +246,7 @@
     const betrag = num(payForm.betrag), gebuehr = num(payForm.gebuehr);
     if ((payForm.betrag.trim() !== '' && betrag === null) || (payForm.gebuehr.trim() !== '' && gebuehr === null)) { fail(new Error(t('sales.bad_amount'))); return; }
     const cash = payForm.konto === 'kasse';
+    if (!(await lateOk(payForm.am))) return;
     busy = true;
     try {
       // the dialog is the confirmation: its button books, the hint says bookings are final
@@ -242,6 +271,7 @@
       const r = await api.post('/sales/incoming/poll', {});
       if (r.hinweis) toast(r.hinweis, 'warn', 10000);
       else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler, p: r.zu_pruefen ?? 0 }));
+      if (r.uebersprungen) toast(t('incoming.polled_skipped', { n: r.uebersprungen }), 'warn', 8000);
       load();
       loadMails();
     } catch (err) { fail(err); } finally { polling = false; }
@@ -326,7 +356,7 @@
             <td class="mono">{dateTime(m.zeit)}</td>
             <td>{m.von ?? ''}<div class="small muted">{m.betreff ?? m.message_id}</div></td>
             <td><span class={m.status === 'fehler' ? 'bad' : 'warn'}>{t(`incoming.mail_status.${m.status}`)}</span>{#if m.fehler}<div class="small">{m.fehler}</div>{/if}</td>
-            <td>{#if m.status === 'fehler'}<button class="btn small" type="button" onclick={() => retryMail(m)}>{t('incoming.mail_retry')}</button>{/if}</td>
+            <td>{#if m.status === 'fehler' || m.status === 'uebersprungen'}<button class="btn small" type="button" onclick={() => retryMail(m)}>{t('incoming.mail_retry')}</button>{/if}</td>
           </tr>
         {/each}
       </tbody>
@@ -429,13 +459,17 @@
       {/if}
       {#if doc.belegtyp && doc.belegtyp !== '380'}<p class="small">{t('incoming.doc_type')} <span class="mono">{doc.belegtyp}</span></p>{/if}
       {@render fields(form, doc.status === 'neu')}
-      {#if doc.anhaenge?.length}
+      {#if doc.anhaenge?.length || (canAttach(doc))}
         <h4>{t('own.attachments')}</h4>
         <ul class="files">
-          {#each doc.anhaenge as a (a.nr)}
+          {#each doc.anhaenge ?? [] as a (a.nr)}
             <li><button class="link" type="button" onclick={() => showAttachment(a)}>{a.datei_name ?? `${t('own.attachment')} ${a.nr}`}</button> <span class="small muted mono" title="SHA-256">{a.datei_sha256.slice(0, 12)}…</span></li>
           {/each}
         </ul>
+        {#if canAttach(doc)}
+          <label class="btn small" class:disabled={busy}>{t('own.attach_more')}<input type="file" multiple hidden accept=".pdf,application/pdf,image/*" onchange={addAttachments} disabled={busy} /></label>
+          <span class="small muted">{t('own.attach_more_hint')}</span>
+        {/if}
       {/if}
       {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
       {#if doc.buchungen?.length}

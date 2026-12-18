@@ -21,6 +21,14 @@
 //!   with UIDPLUS; without it the original stays flagged \Deleted, never an
 //!   EXPUNGE). A copy made before a failure is recorded (`kopiert`) and never
 //!   made twice.
+//! * Own documents are skipped (J3, review #191): an attachment whose seller
+//!   is the own company (same VAT id as `elager_firma`, or the IBAN of an own
+//!   bank account), or whose SHA-256 equals the PDF of an own invoice, credit
+//!   note, offer or purchase order (e.g. the BCC copy of an own invoice). The
+//!   sender alone decides nothing: a supplier invoice forwarded from an own
+//!   address is captured. A mail with only own documents gets a row with
+//!   status `uebersprungen` and the reason, no document, and stays in the
+//!   inbox; [`retry`] lets it be looked at again.
 
 use crate::db::Db;
 use crate::domain::incoming::{self, Form, MailSource, NewFile};
@@ -44,6 +52,8 @@ const OPEN: &str = "offen";
 const COPIED: &str = "kopiert";
 const OK: &str = "ok";
 const FAILED: &str = "fehler";
+/// only own documents: no incoming document (J3)
+pub const SKIPPED: &str = "uebersprungen";
 
 /// Attachments larger than this are skipped (with a note in the log).
 const MAX_ATTACHMENT: usize = incoming::MAX_FILE;
@@ -61,6 +71,8 @@ pub struct Fetched {
     pub fehler: usize,
     /// mails left in the inbox without a document (see [`problems`])
     pub zu_pruefen: usize,
+    /// mails with only own documents, not captured (status `uebersprungen`)
+    pub uebersprungen: usize,
     /// no account with the purpose
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hinweis: Option<String>,
@@ -123,6 +135,65 @@ fn keys(mid: &str, raw: &[u8], taken: &[(i64, String, Vec<u8>)]) -> (String, Str
         false => incoming::sha256(taken.iter().map(|(nr, _, b)| format!("{nr}:{}\n", incoming::sha256(b))).collect::<String>().as_bytes()),
     };
     (incoming::sha256(mid.as_bytes()), content)
+}
+
+/// What identifies the own business: the VAT ids of the company versions,
+/// the IBANs of the own bank accounts (normalized by [`norm_id`]) and the
+/// SHA-256 of the own issued PDFs (invoices and credit notes, offers,
+/// purchase orders) with what they are.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Own {
+    pub(crate) ustids: Vec<String>,
+    pub(crate) ibans: Vec<String>,
+    pub(crate) pdfs: std::collections::HashMap<String, String>,
+}
+
+/// A VAT id or IBAN for comparison: without spaces, hyphens and dots, upper case.
+pub(crate) fn norm_id(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '.').collect::<String>().to_uppercase()
+}
+
+impl Own {
+    pub(crate) async fn load(db: &Db) -> Result<Own> {
+        use crate::db::RowExt;
+        let mut own = Own::default();
+        let schema = db.schema().await.clone();
+        if schema.has_col("elager_firma", "UStIdNr") {
+            own.ustids = db.query("SELECT UStIdNr FROM elager_firma", &[]).await?.iter().filter_map(|r| r.text("ustidnr")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
+        }
+        if schema.has_table("elager_bankkonto") {
+            own.ibans = db.query("SELECT IBAN FROM elager_bankkonto WHERE Adr_ID IS NULL", &[]).await?.iter().filter_map(|r| r.text("iban")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
+        }
+        // invoices and credit notes share elager_rechnung (column Art)
+        for (table, what) in [("elager_rechnung", "Rechnung"), ("elager_angebot", "Angebot"), ("elager_bestellung", "Bestellung")] {
+            if !schema.has_col(table, "Sha256") {
+                continue;
+            }
+            let art = if schema.has_col(table, "Art") { "Art" } else { "NULL" };
+            for r in db.query(&format!("SELECT Nummer, Sha256, {art} AS Art FROM {table} WHERE Sha256 IS NOT NULL"), &[]).await? {
+                let Some(sha) = r.text("sha256").map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) else { continue };
+                let what = r.text("art").filter(|a| !a.is_empty()).unwrap_or_else(|| what.to_string());
+                own.pdfs.insert(sha, format!("{what} {}", r.text("nummer").unwrap_or_default()).trim().to_string());
+            }
+        }
+        Ok(own)
+    }
+
+    /// Why the attachment is an own issued PDF, if it is (same SHA-256).
+    pub(crate) fn pdf(&self, bytes: &[u8]) -> Option<String> {
+        self.pdfs.get(&incoming::sha256(bytes)).map(|d| format!("gleiche Datei wie eigene(s) {d}"))
+    }
+
+    /// Why the seller of a prefilled document is the own company, if it is.
+    pub(crate) fn seller(&self, r: &crate::domain::einvoice_read::Read) -> Option<String> {
+        if let Some(u) = r.lieferant_ustid.as_deref().map(norm_id).filter(|u| self.ustids.contains(u)) {
+            return Some(format!("Verkäufer ist der eigene Betrieb (USt-IdNr. {u})"));
+        }
+        if let Some(i) = r.lieferant_iban.as_deref().map(norm_id).filter(|i| self.ibans.contains(i)) {
+            return Some(format!("Verkäufer ist der eigene Betrieb (IBAN …{} eines eigenen Bankkontos)", &i[i.len().saturating_sub(4)..]));
+        }
+        None
+    }
 }
 
 /// The row of a mail in `elager_eingang_mail`: (ID, status, project).
@@ -204,7 +275,7 @@ async fn record_failure(db: &Db, m: &Mail<'_>, why: &str) -> Result<()> {
 
 /// Captures the documents of one mail (once): (row ID, row status,
 /// documents captured now, project of the documents).
-async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, String, usize, Option<i64>)> {
+async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own) -> Result<(i64, String, usize, Option<i64>)> {
     use crate::db::Value;
     if let Some((id, st, pid)) = row_of(db, &m.key, &m.content).await? {
         return Ok((id, st, 0, pid));
@@ -223,6 +294,7 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, Strin
     let twin = db.scalar(&format!("SELECT ID FROM {MAIL_TABLE} WHERE Mail_Key = ?"), &[Value::Text(m.key.clone())]).await?.as_i64().is_some();
     // prefill outside the transaction (reads only), creditor numbers in their own
     let mut docs: Vec<(Form, NewFile, String, i64)> = Vec::new();
+    let mut own_docs: Vec<String> = Vec::new();
     for (nr, name, bytes) in atts.taken {
         let taken = db
             .scalar(
@@ -235,6 +307,11 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, Strin
         if taken {
             continue;
         }
+        // an own issued PDF (e.g. the BCC copy of an own invoice): no incoming document
+        if let Some(why) = own.pdf(&bytes) {
+            own_docs.push(format!("{name}: {why}"));
+            continue;
+        }
         let mut notes: Vec<String> = [m.head.from.as_deref().map(|v| format!("Mail von {v}")), m.head.subject.as_deref().map(|s| format!("Betreff: {s}"))].into_iter().flatten().collect();
         if twin {
             notes.push("Gleiche Message-ID wie eine früher erfasste Mail, aber anderer Inhalt: auf Doppel prüfen".into());
@@ -242,6 +319,11 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, Strin
         // a file that cannot be read still becomes a document, without prefill
         let (mut f, format) = match incoming::prefill(db, &name, &bytes).await {
             Ok(p) => {
+                // an own invoice (seller = own company): no incoming document
+                if let Some(why) = own.seller(&p.read) {
+                    own_docs.push(format!("{name}: {why}"));
+                    continue;
+                }
                 notes.extend(p.read.hinweise.iter().cloned());
                 (Form::from_prefill(&p), p.read.format.clone())
             }
@@ -258,6 +340,9 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, Strin
         }
         docs.push((f, NewFile { name, bytes }, format, nr));
     }
+    if docs.is_empty() && !own_docs.is_empty() {
+        return skip(db, m, &format!("Übersprungen: {}", own_docs.join("; "))).await;
+    }
     let mut p: Vec<i64> = docs.iter().filter_map(|d| d.0.projekt_id).collect();
     p.sort_unstable();
     p.dedup();
@@ -270,11 +355,24 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments) -> Result<(i64, Strin
         tracing::info!("Eingangsbeleg {belegnr} aus Mail {} ({}) erfasst", m.mid, file.name);
         n += 1;
     }
-    let note = Some(atts.skipped.join("; ")).filter(|s| !s.is_empty());
+    let mut skipped = atts.skipped.clone();
+    skipped.extend(own_docs.iter().map(|o| format!("übersprungen: {o}")));
+    let note = Some(skipped.join("; ")).filter(|s| !s.is_empty());
     insert_row(&mut tx, m, OPEN, n, pid, note.as_deref()).await?;
     tx.commit().await?;
     let (id, st, _) = row_of(db, &m.key, &m.content).await?.ok_or_else(|| anyhow!("Mail {} nicht vermerkt", m.mid))?;
     Ok((id, st, n, pid))
+}
+
+/// Records mail `m` as skipped (own mail or own invoice): no document, it
+/// stays in the inbox and is not looked at again.
+async fn skip(db: &Db, m: &Mail<'_>, why: &str) -> Result<(i64, String, usize, Option<i64>)> {
+    let mut tx = db.begin("ElageR").await?;
+    insert_row(&mut tx, m, SKIPPED, 0, None, Some(why)).await?;
+    tx.commit().await?;
+    tracing::info!("Mail {} übersprungen: {why}", m.mid);
+    let (id, st, pid) = row_of(db, &m.key, &m.content).await?.ok_or_else(|| anyhow!("Mail {} nicht vermerkt", m.mid))?;
+    Ok((id, st, 0, pid))
 }
 
 /// The folder `ElageR/erfasst` on `s` (created and subscribed when missing).
@@ -331,6 +429,7 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
     if uids.is_empty() {
         return Ok(out);
     }
+    let own = Own::load(db).await?;
     let candidates: Vec<u32> = s.summaries(&uids).await?.into_iter().filter(|m| m.attachments.iter().any(|n| wanted(n, ""))).map(|m| m.uid).collect();
     for uid in candidates {
         s.select(&folder, true).await?;
@@ -344,7 +443,7 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
         };
         let (key, content) = keys(&mid, &raw, &atts.taken);
         let m = Mail { account: a, folder: &folder, mid, key, content, head };
-        let (row, status, n, pid) = match capture(db, &m, atts).await {
+        let (row, status, n, pid) = match capture(db, &m, atts, &own).await {
             Ok(x) => x,
             Err(e) => {
                 // never an endless error: the mail is recorded as failed and left alone
@@ -363,6 +462,11 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
             // no document: left in the inbox until the user retries it
             FAILED => {
                 out.zu_pruefen += 1;
+                continue;
+            }
+            // own mail or own invoice: logged, left alone
+            SKIPPED => {
+                out.uebersprungen += 1;
                 continue;
             }
             _ => {}
@@ -453,13 +557,14 @@ pub async fn problems(db: &Db) -> Result<Vec<MailProblem>> {
         .collect())
 }
 
-/// Forgets failed mail `id` (status `fehler`): the next run tries it again.
+/// Forgets failed or skipped mail `id` (status `fehler` or `uebersprungen`):
+/// the next run looks at it again.
 pub async fn retry(db: &Db, actor: &Actor, id: i64) -> Result<()> {
     use crate::db::Value;
     let mut tx = db.begin(&actor.user).await?;
-    let n = tx.execute(&format!("DELETE FROM {MAIL_TABLE} WHERE ID = ? AND Status = 'fehler'"), &[Value::Int(id)]).await?.rows_affected;
+    let n = tx.execute(&format!("DELETE FROM {MAIL_TABLE} WHERE ID = ? AND Status IN ('fehler', 'uebersprungen')"), &[Value::Int(id)]).await?.rows_affected;
     if n == 0 {
-        return Err(crate::domain::conflict(format!("Mail {id} ist nicht als Fehler vermerkt")));
+        return Err(crate::domain::conflict(format!("Mail {id} ist weder als Fehler noch als übersprungen vermerkt")));
     }
     tx.commit().await?;
     tracing::info!("Eingangsrechnungs-Mail {id} wird erneut abgerufen ({})", actor.user);

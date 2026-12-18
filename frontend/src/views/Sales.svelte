@@ -304,6 +304,14 @@
     } catch { ownBanks = []; }
     try { customerBanks = inv.adr_id ? (await api.get(`/addresses/${inv.adr_id}/bank-accounts`)).filter((b) => b.aktiv) : []; } catch { customerBanks = []; }
   }
+  // a date in a locked month is booked in the first open one: say so first
+  async function lateOk(am) {
+    if (!am) return true;
+    try {
+      const bd = await api.get(`/sales/periods/booking-date${qs({ datum: am })}`);
+      return !bd.hinweis || (await ask({ title: t('sales.late_booking'), text: bd.hinweis, ok: t('sales.late_booking_ok') }));
+    } catch { return true; }
+  }
   async function pay(e) {
     e.preventDefault();
     if (paying) return;
@@ -313,6 +321,7 @@
       fail(new Error(t('sales.bad_amount'))); return;
     }
     const cash = payForm.konto === 'kasse';
+    if (!(await lateOk(payForm.am))) return;
     paying = true;
     try {
       // the dialog is the confirmation: its button books, the hint says bookings are final

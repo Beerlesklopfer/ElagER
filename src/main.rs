@@ -789,6 +789,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             // replies to project-related mails into the project folders (`[Mail] Antwortabruf`)
             if !state.db.readonly {
                 projectmail::spawn_poller(api::mail_ctx(&state));
+                // automatic period lock (J3), when chosen in Einstellungen → Betrieb
+                domain::periods::spawn(state.db.clone());
             }
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {

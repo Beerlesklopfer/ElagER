@@ -70,7 +70,7 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 
 - [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
 - [x] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, Zahlung (Bank, Kasse, PayPal), Storno, offene Verbindlichkeiten, Kreditorennummern 70000–99999, DDL v35.
-- [ ] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR, Perioden festschreiben.
+- [x] **J3** Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR (Zeilen der Anlage EÜR nur nach Bezeichnung), Perioden festschreiben, vollständiger Kontenrahmen (v38).
 - [ ] **J4** Bankabgleich (CAMT.053).
 - [ ] **J5** DATEV-Export, Debitoren- und Kreditoren-Stammdaten.
 - [ ] **J6** Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität), überall als „unverbindlich“ gekennzeichnet.

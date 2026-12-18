@@ -363,7 +363,7 @@ fn de_qty(v: f64) -> String {
 /// A text cell of the CSV: text a spreadsheet would take for a formula
 /// (starting with = + - @, tab or CR) gets a leading apostrophe; numbers
 /// are written with [`csv_field`] only.
-fn csv_text(s: &str) -> String {
+pub(crate) fn csv_text(s: &str) -> String {
     if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         csv_field(&format!("'{s}"))
     } else {
