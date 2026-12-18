@@ -1,0 +1,447 @@
+<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  // Sales → bookkeeping → incoming documents (J2): the list, capture by upload (the
+  // e-invoice prefills the form, shown before anything is stored) or by hand, the
+  // detail with release (summary first, books and locks), payment, reversal, the
+  // file; view 'payables' shows the open payables. Nothing is booked before the
+  // release; the server needs confirm: true for every booking.
+  import Modal from './Modal.svelte';
+  import PdfPreview from './PdfPreview.svelte';
+  import SearchSelect from './SearchSelect.svelte';
+  import { api, qs } from '../lib/api.js';
+  import { t } from '../lib/i18n.svelte.js';
+  import { ask } from '../lib/confirm.svelte.js';
+  import { euro, date, dateTime } from '../lib/format.js';
+  import { fail, toast } from '../lib/toast.svelte.js';
+  import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { decInput, localToday } from '../lib/sales.js';
+  import { EXPENSE_CASES, MONEY_FIELDS, toForm, fromForm, amountsOk } from '../lib/incoming.js';
+
+  let { view = 'incoming' } = $props();
+  const uid = Math.random().toString(36).slice(2, 8);
+
+  let status = $state('');
+  let q = $state('');
+  let rows = $state([]);
+  let payables = $state([]);
+  let loaded = $state(false);
+  let timer;
+
+  async function load() {
+    try {
+      if (view === 'payables') payables = await api.get('/sales/incoming/open');
+      else rows = await api.get(`/sales/incoming${qs({ status, q: q.trim() })}`);
+      loaded = true;
+    } catch (e) { fail(e); }
+  }
+  $effect(() => { view; status; load(); });
+  $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  function onQ() { clearTimeout(timer); timer = setTimeout(load, 250); }
+
+  const supplierOptions = $derived(
+    lookups.addresses.filter((a) => !Number(a.gesperrt)).map((a) => ({ value: a.id, label: a.bezeichnung, hint: [a.ort, a.usstid].filter(Boolean).join(' · ') })),
+  );
+  const caseLabel = (c) => (c ? t(`incoming.case.${c}`) : '');
+  const openSum = $derived(payables.reduce((s, r) => s + Number(r.saldo), 0));
+
+  // ---- capture: upload → prefill preview → store ----
+  let capOpen = $state(false);
+  let capFile = $state(null);
+  let capRead = $state(null);
+  let capForm = $state(null);
+  let capBusy = $state(false);
+  function openCapture() {
+    capFile = null; capRead = null; capForm = toForm({ eingang_am: localToday() }); capOpen = true;
+  }
+  async function pickFile(e) {
+    const f = e.currentTarget.files?.[0];
+    if (!f) return;
+    capFile = f;
+    capBusy = true;
+    try {
+      const p = await api.upload(`/sales/incoming/prefill${qs({ name: f.name })}`, f);
+      capRead = p;
+      const ort = [p.lieferant_plz, p.lieferant_ort].filter(Boolean).join(' ');
+      const anschrift = [p.lieferant_strasse, ort, p.lieferant_land].filter(Boolean).join(', ');
+      capForm = toForm({
+        ...p, fremd_belegnr: p.nummer, belegdatum: p.datum, eingang_am: capForm?.eingang_am || localToday(),
+        buchungsfall: capForm?.buchungsfall, lieferant_ustidnr: p.lieferant_ustid, lieferant_anschrift: anschrift,
+      });
+    } catch (err) { fail(err); } finally { capBusy = false; }
+  }
+  async function capture(e) {
+    e.preventDefault();
+    if (capBusy) return;
+    const body = fromForm(capForm, decInput);
+    if (!body) { fail(new Error(t('sales.bad_amount'))); return; }
+    const fd = new FormData();
+    fd.append('felder', JSON.stringify(body));
+    fd.append('vorbefuellen', 'false');
+    if (capFile) fd.append('datei', capFile, capFile.name);
+    capBusy = true;
+    try {
+      const d = await api.uploadForm('/sales/incoming', fd);
+      capOpen = false;
+      toast(t('incoming.captured', { nr: d.belegnr }));
+      load();
+      openDoc(d.id);
+    } catch (err) { fail(err); } finally { capBusy = false; }
+  }
+
+  // ---- detail ----
+  let docOpen = $state(false);
+  let doc = $state(null);
+  let form = $state(null);
+  let busy = $state(false);
+  async function openDoc(id) {
+    try {
+      doc = await api.get(`/sales/incoming/${id}`);
+      form = toForm(doc);
+      docOpen = true;
+    } catch (e) { fail(e); }
+  }
+  function setDoc(d) { doc = d; form = toForm(d); load(); }
+  async function save(e) {
+    e?.preventDefault();
+    const body = fromForm(form, decInput);
+    if (!body) { fail(new Error(t('sales.bad_amount'))); return false; }
+    busy = true;
+    try { setDoc(await api.put(`/sales/incoming/${doc.id}`, body)); toast(t('common.saved')); return true; } catch (err) { fail(err); return false; } finally { busy = false; }
+  }
+  async function release() {
+    if (!(await save())) return;
+    let plan;
+    try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
+    const yes = await ask({
+      title: t('incoming.release'),
+      text: t('incoming.release_text', {
+        nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
+        soll: `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
+        haben: `${plan.haben_konto} ${t(`incoming.against.${plan.gegen_buchungsfall}`)}`,
+        rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
+      }),
+      ok: t('incoming.release_ok'),
+    });
+    if (!yes) return;
+    busy = true;
+    try {
+      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true });
+      toast(t('incoming.released', { nr: r.buchungen.join(', ') }));
+      setDoc(await api.get(`/sales/incoming/${doc.id}`));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+  async function discard() {
+    if (!(await ask({ title: t('incoming.discard'), text: t('incoming.discard_text', { nr: doc.belegnr }), ok: t('incoming.discard'), danger: true }))) return;
+    busy = true;
+    try { setDoc(await api.post(`/sales/incoming/${doc.id}/discard`, { confirm: true })); } catch (err) { fail(err); } finally { busy = false; }
+  }
+  async function cancelDoc() {
+    if (!(await ask({ title: t('incoming.cancel'), text: t('incoming.cancel_text', { nr: doc.belegnr }), ok: t('incoming.cancel'), danger: true }))) return;
+    busy = true;
+    try {
+      await api.post(`/sales/incoming/${doc.id}/cancel`, { confirm: true });
+      setDoc(await api.get(`/sales/incoming/${doc.id}`));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+  const reversible = (b) => b.belegart === 'Zahlung' && ['bank', 'kasse', 'paypal'].includes(b.buchungsfall)
+    && !(doc?.buchungen ?? []).some((x) => x.storno_von_id === b.id);
+  async function cancelPayment(b) {
+    if (!(await ask({ title: t('sales.cancel_payment'), text: t('sales.cancel_payment_text', { nr: b.buchungsnr, betrag: euro(b.betrag) }), ok: t('sales.cancel_payment'), danger: true }))) return;
+    busy = true;
+    try {
+      const r = await api.post(`/sales/incoming/payments/${b.id}/cancel`, { confirm: true });
+      toast(t('sales.payment_cancelled', { saldo: euro(r.saldo ?? 0) }));
+      setDoc(await api.get(`/sales/incoming/${doc.id}`));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+
+  // ---- the file ----
+  let pdfOpen = $state(false);
+  async function showFile() {
+    if (doc.datei_typ === 'application/pdf') { pdfOpen = true; return; }
+    try {
+      const b = await (await api.raw(`/sales/incoming/${doc.id}/file`)).blob();
+      const url = URL.createObjectURL(b);
+      const a = document.createElement('a');
+      a.href = url; a.download = doc.datei_name || `${doc.belegnr}.bin`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) { fail(err); }
+  }
+
+  // ---- payment ----
+  let payOpen = $state(false);
+  let payFor = $state(null);
+  let payForm = $state(null);
+  let ownBanks = $state([]);
+  async function openPay(id, saldo) {
+    payFor = { id, saldo };
+    payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '' };
+    payOpen = true;
+    try {
+      ownBanks = (await api.get('/company/bank-accounts')).filter((b) => b.aktiv);
+      const std = ownBanks.find((b) => b.standard) ?? ownBanks[0];
+      if (std) payForm.bankkonto_id = String(std.id);
+    } catch { ownBanks = []; }
+  }
+  async function pay(e) {
+    e.preventDefault();
+    if (busy) return;
+    const num = (v) => (String(v ?? '').trim() === '' ? null : decInput(v));
+    const betrag = num(payForm.betrag), gebuehr = num(payForm.gebuehr);
+    if ((payForm.betrag.trim() !== '' && betrag === null) || (payForm.gebuehr.trim() !== '' && gebuehr === null)) { fail(new Error(t('sales.bad_amount'))); return; }
+    const cash = payForm.konto === 'kasse';
+    busy = true;
+    try {
+      // the dialog is the confirmation: its button books, the hint says bookings are final
+      const r = await api.post(`/sales/incoming/${payFor.id}/payment`, {
+        confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
+        bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
+        gebuehr: cash ? null : gebuehr,
+      });
+      payOpen = false;
+      toast(t('sales.payment_booked', { saldo: euro(r.saldo ?? 0) }));
+      if (docOpen && doc?.id === payFor.id) setDoc(await api.get(`/sales/incoming/${doc.id}`));
+      else load();
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+  const bankLabel = (b) => [b.bezeichnung, b.iban ? `…${String(b.iban).slice(-4)}` : ''].filter(Boolean).join(' ');
+
+  // ---- mail ----
+  let polling = $state(false);
+  async function poll() {
+    polling = true;
+    try {
+      const r = await api.post('/sales/incoming/poll', {});
+      if (r.hinweis) toast(r.hinweis, 'warn', 10000);
+      else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler }));
+      load();
+    } catch (err) { fail(err); } finally { polling = false; }
+  }
+  const statusClass = (s) => ({ neu: 'copper', freigegeben: 'ok', storniert: 'muted', verworfen: 'muted' })[s] ?? '';
+</script>
+
+{#snippet fields(f, editable)}
+  <div class="grid">
+    <label class="field wide">{t('incoming.supplier')}
+      {#if editable}<SearchSelect bind:value={f.adr_id} options={supplierOptions} empty="—" />{:else}<input value={doc?.lieferant_name ?? ''} disabled />{/if}
+    </label>
+    {#if f.lieferant_name && !f.adr_id}<p class="small warn wide">{t('incoming.supplier_unknown', { name: f.lieferant_name })}</p>{/if}
+    <label class="field">{t('incoming.their_number')}<input bind:value={f.fremd_belegnr} disabled={!editable} maxlength="60" /></label>
+    <label class="field">{t('incoming.doc_date')}<input type="date" bind:value={f.belegdatum} disabled={!editable} /></label>
+    <label class="field">{t('incoming.received')}<input type="date" bind:value={f.eingang_am} disabled={!editable || !!doc?.id} /></label>
+    <label class="field">{t('sales.due')}<input type="date" bind:value={f.faellig} disabled={!editable} /></label>
+    <label class="field">{t('incoming.gross')}<input bind:value={f.brutto} inputmode="decimal" disabled={!editable} required={editable} /></label>
+    <label class="field wide">{t('incoming.case_label')}
+      <select bind:value={f.buchungsfall} disabled={!editable}>
+        <option value="">—</option>
+        {#each EXPENSE_CASES as c}<option value={c}>{caseLabel(c)}</option>{/each}
+        {#if f.buchungsfall && !EXPENSE_CASES.includes(f.buchungsfall)}<option value={f.buchungsfall}>{f.buchungsfall}</option>{/if}
+      </select>
+    </label>
+    <details class="wide" open={MONEY_FIELDS.slice(1).some((k) => f[k])}>
+      <summary class="small">{t('incoming.per_rate')}</summary>
+      <div class="grid3">
+        {#each MONEY_FIELDS.slice(1) as k}<label class="field">{t(`incoming.${k}`)}<input bind:value={f[k]} inputmode="decimal" disabled={!editable} /></label>{/each}
+      </div>
+      {#if !amountsOk(f, decInput)}<p class="small warn">{t('incoming.sum_mismatch')}</p>{/if}
+    </details>
+    <label class="field wide">{t('journal.text')}<input bind:value={f.text} disabled={!editable} maxlength="250" /></label>
+    <label class="field">{t('incoming.paid_already')}
+      <select bind:value={f.zahlungsart} disabled={!editable}>
+        <option value="">{t('incoming.open_payable')}</option>
+        <option value="bank">{t('sales.pay_bank')}</option>
+        <option value="kasse">{t('sales.pay_cash')}</option>
+        <option value="paypal">{t('sales.pay_paypal')}</option>
+      </select>
+    </label>
+    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable} /></label>{/if}
+    <label class="field wide">{t('incoming.note')}<textarea rows="2" bind:value={f.bemerkung} disabled={!editable}></textarea></label>
+  </div>
+{/snippet}
+
+<div class="toolbar">
+  {#if view === 'incoming'}
+    <select bind:value={status} aria-label={t('incoming.status_label')}>
+      <option value="">{t('incoming.all')}</option>
+      {#each ['neu', 'freigegeben', 'offen', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
+    </select>
+    <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('incoming.search')} aria-label={t('incoming.search')} />
+    <button class="btn" onclick={poll} disabled={polling} title={t('incoming.poll_hint')}>{t('incoming.poll')}</button>
+    <button class="btn primary" onclick={openCapture}>{t('incoming.capture')}</button>
+  {:else}
+    <span class="grow small muted">{t('incoming.payables_intro')}</span>
+  {/if}
+</div>
+
+<section class="panel">
+  {#if view === 'incoming'}
+    {#if rows.length}
+      <table class="data">
+        <thead><tr>
+          <th>{t('incoming.number')}</th><th>{t('incoming.supplier')}</th><th>{t('incoming.their_number')}</th><th>{t('incoming.doc_date')}</th>
+          <th class="num">{t('incoming.gross')}</th><th>{t('incoming.case_label')}</th><th>{t('incoming.status_label')}</th><th class="num">{t('journal.balance')}</th>
+        </tr></thead>
+        <tbody>
+          {#each rows as r (r.id)}
+            <tr class="click" onclick={() => openDoc(r.id)}>
+              <td class="mono"><button class="link mono" type="button" onclick={(e) => { e.stopPropagation(); openDoc(r.id); }}>{r.belegnr}</button>{#if r.quelle === 'imap'} <span class="small muted" title={t('incoming.from_mail')}>✉</span>{/if}</td>
+              <td>{r.lieferant_name ?? ''}{#if r.kreditor_nr}<div class="small muted mono">{r.kreditor_nr}</div>{/if}</td>
+              <td class="mono">{r.fremd_belegnr ?? ''}</td>
+              <td class="mono">{date(r.belegdatum)}</td>
+              <td class="num mono">{r.brutto != null ? euro(r.brutto) : ''}</td>
+              <td>{caseLabel(r.buchungsfall)}</td>
+              <td><span class={statusClass(r.status)}>{t(`incoming.status.${r.status}`)}</span></td>
+              <td class="num mono">{r.saldo != null ? euro(r.saldo) : ''}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else if loaded}
+      <p class="empty">{t('incoming.empty')}</p>
+    {/if}
+  {:else if payables.length}
+    <table class="data">
+      <thead><tr>
+        <th>{t('incoming.number')}</th><th>{t('incoming.supplier')}</th><th>{t('incoming.their_number')}</th><th>{t('incoming.doc_date')}</th><th>{t('sales.due')}</th>
+        <th class="num">{t('sales.amount')}</th><th class="num">{t('journal.paid')}</th><th class="num">{t('journal.balance')}</th><th></th>
+      </tr></thead>
+      <tbody>
+        {#each payables as o (o.eingangsbeleg_id)}
+          <tr>
+            <td class="mono"><button class="link mono" onclick={() => openDoc(o.eingangsbeleg_id)}>{o.belegnr}</button></td>
+            <td>{o.lieferant_name ?? ''}{#if o.kreditor_nr}<div class="small muted mono">{o.kreditor_nr}</div>{/if}</td>
+            <td class="mono">{o.fremd_belegnr ?? ''}</td>
+            <td class="mono">{date(o.belegdatum)}</td>
+            <td class="mono">{date(o.faellig)}{#if o.tage_ueberfaellig}<div class="small bad">{t('journal.overdue_days', { n: o.tage_ueberfaellig })}</div>{/if}</td>
+            <td class="num mono">{o.betrag != null ? euro(o.betrag) : ''}</td>
+            <td class="num mono">{euro(o.bezahlt ?? 0)}</td>
+            <td class="num mono"><strong>{euro(o.saldo)}</strong></td>
+            <td>{#if Number(o.saldo) > 0}<button class="btn small" onclick={() => openPay(o.eingangsbeleg_id, o.saldo)}>{t('sales.record_payment')}</button>{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+      <tfoot><tr><td colspan="7">{t('journal.open_sum')}</td><td class="num mono"><strong>{euro(openSum)}</strong></td><td></td></tr></tfoot>
+    </table>
+  {:else if loaded}
+    <p class="empty">{t('incoming.no_payables')}</p>
+  {/if}
+</section>
+
+<Modal bind:open={capOpen} title={t('incoming.capture')} width={640}>
+  {#if capForm}
+    <form id={`cap-${uid}`} class="form" onsubmit={capture}>
+      <label class="field">{t('incoming.file')}<input type="file" accept=".pdf,.xml,application/pdf,application/xml,text/xml,image/*" onchange={pickFile} /></label>
+      {#if capRead}
+        <div class="note">
+          <strong>{t(`incoming.format.${capRead.format}`)}</strong>
+          {#if capRead.treffer} · {t(`incoming.match.${capRead.treffer}`, { name: capRead.adr_name ?? '' })}{/if}
+          {#if capRead.kreditor_nr} · {t('incoming.creditor')} <span class="mono">{capRead.kreditor_nr}</span>{/if}
+          {#each capRead.hinweise ?? [] as h}<div class="small warn">{h}</div>{/each}
+        </div>
+      {/if}
+      {@render fields(capForm, true)}
+      <p class="small muted">{t('incoming.capture_hint')}</p>
+    </form>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (capOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`cap-${uid}`} disabled={capBusy}>{t('incoming.capture_ok')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={docOpen} title={doc ? `${t('incoming.doc')} ${doc.belegnr}` : ''} width={720}>
+  {#if doc && form}
+    <form id={`doc-${uid}`} class="form" onsubmit={save}>
+      <p class="small">
+        <span class={statusClass(doc.status)}>{t(`incoming.status.${doc.status}`)}</span>
+        {#if doc.kreditor_nr} · {t('incoming.creditor')} <span class="mono">{doc.kreditor_nr}</span>{/if}
+        · {t(`incoming.source.${doc.quelle}`)}{#if doc.message_id} <span class="small muted">({doc.postfach})</span>{/if}
+        {#if doc.bestellung_nr} · {t('incoming.order')} <span class="mono">{doc.bestellung_nr}</span>{/if}
+        {#if doc.freigegeben_am} · {t('incoming.released_on', { am: dateTime(doc.freigegeben_am), von: doc.freigegeben_von ?? '' })}{/if}
+        {#if doc.saldo != null} · {t('journal.balance')} <strong class="mono">{euro(doc.saldo)}</strong>{/if}
+      </p>
+      {@render fields(form, doc.status === 'neu')}
+      {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
+      {#if doc.buchungen?.length}
+        <h4>{t('journal.bookings')}</h4>
+        <table class="data small">
+          <tbody>
+            {#each doc.buchungen as b (b.id)}
+              <tr class:rev={b.storno_von_id}>
+                <td class="mono">{b.buchungsnr}</td><td class="mono">{date(b.belegdatum)}</td><td>{t(`journal.kind.${b.belegart}`)}</td>
+                <td class="mono">{b.soll_konto} / {b.haben_konto}</td><td class="num mono">{euro(b.betrag)}</td>
+                <td>{#if reversible(b) && doc.status === 'freigegeben'}<button type="button" class="btn small" onclick={() => cancelPayment(b)} disabled={busy}>{t('sales.cancel_payment')}</button>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </form>
+  {/if}
+  {#snippet actions()}
+    {#if doc?.datei_sha256}<button class="btn" type="button" onclick={showFile}>{doc.datei_typ === 'application/pdf' ? t('pdf.show') : t('pdf.download')}</button>{/if}
+    {#if doc?.status === 'neu'}
+      <button class="btn danger" type="button" onclick={discard} disabled={busy}>{t('incoming.discard')}</button>
+      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy}>{t('common.save')}</button>
+      <button class="btn primary" type="button" onclick={release} disabled={busy}>{t('incoming.release')}</button>
+    {:else if doc?.status === 'freigegeben'}
+      <button class="btn danger" type="button" onclick={cancelDoc} disabled={busy}>{t('incoming.cancel')}</button>
+      {#if Number(doc.saldo) > 0}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}
+    {/if}
+    <button class="btn" type="button" onclick={() => (docOpen = false)}>{t('common.close')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={payOpen} title={t('sales.record_payment')} width={460}>
+  {#if payFor && payForm}
+    <form id={`ipay-${uid}`} class="form" onsubmit={pay}>
+      <p class="small">{t('journal.balance')}: <strong class="mono">{euro(payFor.saldo)}</strong></p>
+      <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
+      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t('sales.payment_rest')} /></label>
+      <label class="field">{t('sales.pay_account')}
+        <select bind:value={payForm.konto}>
+          <option value="bank">{t('sales.pay_bank')}</option>
+          <option value="kasse">{t('sales.pay_cash')}</option>
+          <option value="paypal">{t('sales.pay_paypal')}</option>
+        </select>
+      </label>
+      {#if payForm.konto === 'bank' && ownBanks.length}
+        <label class="field">{t('sales.pay_own_bank')}
+          <select bind:value={payForm.bankkonto_id}>
+            {#each ownBanks as b (b.id)}<option value={String(b.id)}>{bankLabel(b)}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if payForm.konto !== 'kasse'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+      <p class="small muted">{t('sales.payment_hint')}</p>
+    </form>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (payOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`ipay-${uid}`} disabled={busy}>{t('sales.book_payment')}</button>
+  {/snippet}
+</Modal>
+
+{#if doc}<PdfPreview bind:open={pdfOpen} path={`/sales/incoming/${doc.id}/file`} filename={doc.datei_name ?? `${doc.belegnr}.pdf`} title={doc.belegnr} />{/if}
+
+<style>
+  .toolbar { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 12em; }
+  .panel { padding: var(--s3) var(--s4) var(--s4); overflow: auto; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2) var(--s3); }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2) var(--s3); margin-top: var(--s2); }
+  .wide { grid-column: 1 / -1; }
+  tr.click { cursor: pointer; }
+  tr.rev td { color: var(--ink-2); font-style: italic; }
+  td { vertical-align: top; }
+  tfoot td { font-weight: 600; border-top: 1px solid var(--line-2); }
+  .note { padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 1px solid var(--line-2); background: var(--silk); }
+  .warn { color: var(--amber-ink, #8a5a00); }
+  .bad { color: var(--danger, #b00020); }
+  .ok { color: var(--ok, #2e7d32); }
+  .copper { color: var(--copper, #b0652b); }
+  .muted { color: var(--ink-2); }
+  button.link { background: none; border: 0; padding: 0; color: var(--link, inherit); text-decoration: underline; cursor: pointer; }
+  h4 { margin: var(--s2) 0 0; }
+</style>

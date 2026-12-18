@@ -1,0 +1,59 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// Incoming documents (J2): the form of a document and back to the fields the
+// server takes (PUT/POST /api/sales/incoming). Amounts travel as decimal strings.
+import { decShow } from './sales.js';
+
+/** The expense cases a document may book (keys of the account mapping). */
+export const EXPENSE_CASES = ['wareneingang', 'werkzeug', 'gwg', 'buerobedarf', 'porto', 'software', 'fremdleistung', 'nebenkosten_geldverkehr'];
+
+/** The amount fields: gross first, then net and VAT per rate. */
+export const MONEY_FIELDS = ['brutto', 'netto_19', 'ust_19', 'netto_7', 'ust_7', 'netto_0'];
+
+const TEXT_FIELDS = ['fremd_belegnr', 'belegdatum', 'eingang_am', 'faellig', 'buchungsfall', 'text', 'zahlungsart', 'bezahlt_am', 'bemerkung'];
+const SUPPLIER_FIELDS = ['lieferant_name', 'lieferant_anschrift', 'lieferant_ustidnr', 'lieferant_iban'];
+
+/** The form of a document (or of a prefill): strings for the inputs. */
+export function toForm(d = {}) {
+  const f = { adr_id: d.adr_id ?? null, bestellung_id: d.bestellung_id ?? null, projekt_id: d.projekt_id ?? null };
+  for (const k of [...TEXT_FIELDS, ...SUPPLIER_FIELDS]) f[k] = d[k] ?? '';
+  for (const k of MONEY_FIELDS) f[k] = decShow(d[k]);
+  return f;
+}
+
+/**
+ * The fields for the server from form `f`; `dec` turns an input into a decimal
+ * string (null when it is none). Null: an amount is not a number. With an
+ * address the supplier data come from it (the server fills them in).
+ */
+export function fromForm(f, dec) {
+  const out = { adr_id: f.adr_id ?? null };
+  for (const k of TEXT_FIELDS) out[k] = String(f[k] ?? '').trim() || null;
+  for (const k of MONEY_FIELDS) {
+    const s = String(f[k] ?? '').trim();
+    if (!s) { out[k] = null; continue; }
+    const v = dec(s);
+    if (v === null || v.startsWith('-')) return null;
+    out[k] = v;
+  }
+  if (!out.zahlungsart) out.bezahlt_am = null;
+  if (!f.adr_id) for (const k of SUPPLIER_FIELDS) out[k] = String(f[k] ?? '').trim() || null;
+  if (f.bestellung_id) out.bestellung_id = f.bestellung_id;
+  if (f.projekt_id) out.projekt_id = f.projekt_id;
+  return out;
+}
+
+const cents = (s) => {
+  const [i, d = ''] = s.split('.');
+  return Number(i) * 100 + Number((d + '00').slice(0, 2));
+};
+
+/** Net and VAT per rate add up to the gross amount (or none is given). */
+export function amountsOk(f, dec) {
+  const parts = MONEY_FIELDS.slice(1).map((k) => String(f[k] ?? '').trim()).filter(Boolean);
+  if (!parts.length) return true;
+  const g = dec(String(f.brutto ?? '').trim());
+  const vals = parts.map((p) => dec(p));
+  if (g === null || vals.some((v) => v === null)) return false;
+  return vals.reduce((s, v) => s + cents(v), 0) === cents(g);
+}
