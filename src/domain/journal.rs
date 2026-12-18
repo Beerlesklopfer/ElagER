@@ -28,6 +28,10 @@
 //! * Payments and their cash discount and fees use the chart of the invoice's
 //!   issue bookings. A wrong payment is reversed as a whole ([`cancel_payment`]:
 //!   `Zahlungsstorno`, every booking of that payment mirrored).
+//! * Refund of a customer's credit ([`refund`], open point 10): receivables
+//!   to bank, cash or PayPal (`Belegart` `Zahlung` in the opposite direction:
+//!   the receivables account is debited), at most the credit; reversed like a
+//!   payment ([`cancel_payment`]).
 //! * Open items: the balance of an invoice is the sum of its bookings on its
 //!   receivables account (debit +, credit −); the account is the one its issue
 //!   bookings used. Balance ≤ 0 after a payment ⇒ status `bezahlt`.
@@ -57,6 +61,9 @@ pub const KIND_PAYMENT: &str = "Zahlung";
 pub const KIND_PAYMENT_CANCEL: &str = "Zahlungsstorno";
 /// a manual booking (J3): its own receipt with a text
 pub const KIND_OWN: &str = "Eigenbeleg";
+/// the release of a supplier's credit note (incoming document, `Belegtyp` 381):
+/// payables to expense
+pub const KIND_CREDIT: &str = "Gutschrift";
 
 /// Booking cases of the account mapping used by J1.
 pub const RECEIVABLES: &str = "forderungen";
@@ -387,12 +394,21 @@ pub(crate) fn balance(rows: &[Booking], f: &str) -> Decimal {
 }
 
 /// Money received for an invoice: payments credited to its receivables
-/// account, less the reversed ones.
+/// account, less the reversed ones and the refunds (receivables debited).
 fn paid(rows: &[Booking], f: &str) -> Decimal {
-    let money = |b: &&Booking| b.buchungsfall != DISCOUNT_SMALL;
-    let got: Decimal = rows.iter().filter(|b| b.belegart == KIND_PAYMENT && b.haben_konto == f).filter(money).map(|b| b.betrag).sum();
-    let back: Decimal = rows.iter().filter(|b| b.belegart == KIND_PAYMENT_CANCEL && b.soll_konto == f).filter(money).map(|b| b.betrag).sum();
-    got - back
+    rows.iter()
+        .filter(|b| (b.belegart == KIND_PAYMENT || b.belegart == KIND_PAYMENT_CANCEL) && b.buchungsfall != DISCOUNT_SMALL)
+        .map(|b| match (b.haben_konto == f, b.soll_konto == f) {
+            (true, false) => b.betrag,
+            (false, true) => -b.betrag,
+            _ => Decimal::ZERO,
+        })
+        .sum()
+}
+
+/// A refund of a customer's credit: a payment head that debits the receivables account `f`.
+pub(crate) fn is_refund(b: &Booking, f: &str) -> bool {
+    is_payment_head(b) && b.soll_konto == f
 }
 
 /// The chart of an invoice's issue bookings (its payments use the same).
@@ -725,6 +741,9 @@ pub struct PaymentResult {
     /// open balance after the payment (negative: credit of the customer)
     pub saldo: Decimal,
     pub buchungen: Vec<String>,
+    /// what to check afterwards (a refund left without the payment it paid back)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
 }
 
 pub(crate) fn money(d: Decimal) -> String {
@@ -874,7 +893,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
     tx.commit().await?;
     tracing::info!("Zahlung {} zu {shown} gebucht ({})", money(betrag), actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 
 /// Sets status and payment columns of invoice `id` from its balance on `f`
@@ -936,7 +955,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     let nummer = text(&h, "nummer");
     let rows = invoice_rows(&mut tx, id).await?;
     let group = payment_group(&rows, booking_id)
-        .ok_or_else(|| invalid(format!("Buchung {} ist keine Zahlung (Bank oder Kasse an Forderungen) – nur ganze Zahlungen sind stornierbar", head.buchungsnr)))?;
+        .ok_or_else(|| invalid(format!("Buchung {} ist keine Zahlung oder Erstattung (Bank, Kasse oder PayPal gegen Forderungen) – nur ganze Zahlungen sind stornierbar", head.buchungsnr)))?;
     if rows.iter().any(|b| b.storno_von_id == Some(booking_id)) {
         return Err(conflict(format!("Die Zahlung {} ist schon storniert", head.buchungsnr)));
     }
@@ -951,6 +970,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
         }
     }
     let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {nummer}: Forderungskonto nicht bestimmbar"))?;
+    let what = if is_refund(&head, &f) { "Erstattung" } else { "Zahlung" };
     let mut done = Vec::new();
     for b in &group {
         let p = Post {
@@ -967,16 +987,133 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             bankkonto_id: b.bankkonto_id,
             gegen_bankkonto_id: b.gegen_bankkonto_id,
             storno_von_id: Some(b.id),
-            text: format!("Storno Zahlung {} ({nummer})", b.buchungsnr),
+            text: format!("Storno {what} {} ({nummer})", b.buchungsnr),
             eingangsbeleg_id: None,
             projekt_id: None,
         };
         done.push(post(&mut tx, actor, &p).await?);
     }
     let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
+    // a payment reversed while a refund of its over-payment stays booked
+    let mut warnungen = Vec::new();
+    if what == "Zahlung" {
+        let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+        let refunds: Vec<&str> = rows.iter().filter(|b| is_refund(b, &f) && !reversed.contains(&b.id)).map(|b| b.buchungsnr.as_str()).collect();
+        if !refunds.is_empty() {
+            warnungen.push(format!(
+                "Zu {nummer} ist eine Erstattung an den Kunden gebucht ({}): nach dem Storno dieser Zahlung ist sie ohne Guthaben – prüfen, ob auch die Erstattung zu stornieren ist",
+                refunds.join(", ")
+            ));
+        }
+    }
     tx.commit().await?;
-    tracing::info!("Zahlung {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
-    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done })
+    tracing::info!("{what} {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
+    for w in &warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen })
+}
+
+/// A refund of a customer's credit ("Guthaben erstatten", open point 10).
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct RefundInput {
+    /// default today
+    pub am: Option<NaiveDate>,
+    /// default the whole credit; never more
+    pub betrag: Option<Decimal>,
+    /// own account: `bank` (default), `kasse` or `paypal`
+    pub konto: Option<String>,
+    /// own bank account (bank only); default the standard account
+    pub bankkonto_id: Option<i64>,
+    /// the customer's bank account the money goes to, if known
+    pub gegen_bankkonto_id: Option<i64>,
+}
+
+/// Refunds the credit of a customer on invoice `id` (a paid, then cancelled
+/// invoice or an over-payment): receivables (debtor) to bank, cash or PayPal,
+/// at most the credit (negative balance), dated `am` (default today; not in
+/// the future, not before the invoice's last booking). A date in a locked
+/// period is moved like every automatic booking ([`post`]). Reversed as a
+/// whole with [`cancel_payment`]. The status follows the balance (a
+/// cancelled invoice stays cancelled).
+pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<PaymentResult> {
+    let mut tx = db.begin(&actor.user).await?;
+    require(&tx)?;
+    tx.query_one(&format!("SELECT ID FROM elager_rechnung WHERE ID = ?{}", invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| super::not_found(format!("Rechnung {id} nicht gefunden")))?;
+    let h = invoice_head(&mut tx, id).await?;
+    let status = text(&h, "status");
+    let nummer = text(&h, "nummer");
+    let shown = if nummer.is_empty() { id.to_string() } else { nummer.clone() };
+    if text(&h, "art") != "Rechnung" {
+        return Err(invalid(format!("{shown} ist keine Rechnung")));
+    }
+    if status != ISSUED && status != PAID && status != CANCELLED {
+        return Err(conflict(format!("Rechnung {shown} ist {status}: kein Guthaben zu erstatten")));
+    }
+    let own = payment_account(p.konto.as_deref())?;
+    if own != BANK && p.bankkonto_id.is_some() {
+        return Err(invalid("Bankkonto nur bei Erstattung über die Bank angeben"));
+    }
+    let adr_id = h.int("adr_id");
+    if let Some(g) = p.gegen_bankkonto_id {
+        let owner = tx.scalar(&format!("SELECT Adr_ID FROM {} WHERE ID = ?", sales_company::BANK), &[Value::Int(g)]).await?.as_i64();
+        if owner.is_none() || owner != adr_id {
+            return Err(invalid(format!("Bankkonto {g} gehört nicht zum Kunden der Rechnung {shown}")));
+        }
+    }
+    let mut done = sync_invoice(&mut tx, actor, id).await?;
+    let rows = invoice_rows(&mut tx, id).await?;
+    let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Forderungskonto nicht bestimmbar"))?;
+    let open = balance(&rows, &f);
+    if open >= Decimal::ZERO {
+        return Err(conflict(format!("Rechnung {shown} hat kein Guthaben des Kunden (Saldo {}): nichts zu erstatten", money(open))));
+    }
+    let credit = -open;
+    let betrag = match positive(p.betrag, "Erstattungsbetrag")? {
+        Some(b) => b,
+        None if p.betrag.is_some() => return Err(invalid("Erstattungsbetrag 0,00 € muss größer als 0 sein")),
+        None => credit,
+    };
+    if betrag > credit {
+        return Err(invalid(format!("Erstattungsbetrag {} ist größer als das Guthaben {} der Rechnung {shown}", money(betrag), money(credit))));
+    }
+    let today = super::today();
+    let am = p.am.unwrap_or(today);
+    if am > today {
+        return Err(invalid(format!("Erstattungsdatum {} liegt in der Zukunft", einvoice::de_date(am))));
+    }
+    // the credit exists from the invoice's last booking on (payment, cancellation)
+    if let Some(last) = rows.iter().filter_map(|b| b.belegdatum).max().filter(|l| am < *l) {
+        return Err(invalid(format!("Erstattungsdatum {} liegt vor der letzten Buchung der Rechnung vom {}", einvoice::de_date(am), einvoice::de_date(last))));
+    }
+    let bankkonto_id = if own == BANK { own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Kontenrahmen nicht bestimmbar"))?;
+    let acc = Accounts::of_chart(&mut tx, &chart).await?;
+    let post_ = Post {
+        belegdatum: am,
+        soll: f.clone(),
+        haben: acc.get(own)?,
+        kontenrahmen: acc.chart.clone(),
+        betrag,
+        buchungsfall: own.into(),
+        belegart: KIND_PAYMENT,
+        belegnr: nummer.clone(),
+        rechnung_id: Some(id),
+        adr_id,
+        bankkonto_id,
+        gegen_bankkonto_id: p.gegen_bankkonto_id,
+        storno_von_id: None,
+        text: format!("Erstattung {nummer} {}", text(&h, "kunde_name")),
+        eingangsbeleg_id: None,
+        projekt_id: None,
+    };
+    done.push(post(&mut tx, actor, &post_).await?);
+    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
+    tx.commit().await?;
+    tracing::info!("Guthaben {} zu {shown} erstattet ({})", money(betrag), actor.user);
+    Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 
 /// The own bank account of a payment: the given one (must be the company's
@@ -1287,3 +1424,7 @@ pub async fn account_balance(db: &Db, konto: &str, adr_id: Option<i64>, von: Opt
 #[cfg(test)]
 #[path = "journal_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "refund_tests.rs"]
+pub(crate) mod refund_tests;

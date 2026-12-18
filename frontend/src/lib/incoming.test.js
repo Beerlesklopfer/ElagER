@@ -30,6 +30,18 @@ test('bad or negative amounts are refused, the payment date needs a payment', ()
   assert.equal(b.bezahlt_am, null);
 });
 
+test('a credit note: type code and original go along, an unchanged type code stays the server\'s', () => {
+  const b = fromForm({ ...toForm({ adr_id: 60, brutto: '19' }), belegtyp: '381', bezug_id: 7 }, decInput);
+  assert.equal(b.belegtyp, '381');
+  assert.equal(b.bezug_id, 7);
+  const back = fromForm({ ...toForm({ adr_id: 60, belegtyp: '381', bezug_id: 7 }), belegtyp: '' }, decInput);
+  assert.equal(back.belegtyp, null, 'back to an invoice');
+  assert.equal(back.bezug_id, null, 'no original without a credit note');
+  const einvoice = fromForm(toForm({ adr_id: 60, typ: '384' }), decInput);
+  assert.ok(!('belegtyp' in einvoice), 'the code of the file is not sent back');
+  assert.equal(fromForm(toForm({ belegtyp: '380' }), decInput).belegtyp, undefined);
+});
+
 test('amounts per rate add up', () => {
   assert.ok(amountsOk({ brutto: '22,60', netto_19: '10', ust_19: '1,90', netto_7: '10', ust_7: '0,70' }, decInput));
   assert.ok(!amountsOk({ brutto: '22,50', netto_19: '10', ust_19: '1,90', netto_7: '10', ust_7: '0,70' }, decInput));

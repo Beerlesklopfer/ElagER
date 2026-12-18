@@ -439,3 +439,38 @@ async fn upgrade_adds_the_settings_table() {
     assert_eq!(settings(&db).await.unwrap().beraternummer, Some(1001), "kept");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_datev").await, 1);
 }
+
+/// v39 → v40: a database at v39 (with `elager_eingangsbeleg.Bezug_ID` and a reference in use)
+/// gets `elager_datev`; the reference stays untouched. Idempotent.
+#[tokio::test]
+async fn upgrade_from_v39_keeps_the_reference() {
+    use crate::db::ddl;
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::test_db(dir.path()).await;
+    db.execute_raw("INSERT INTO elager_eingangsbeleg (Belegnr, Eingang_Am) VALUES ('EB-1', '2026-01-02')").await.unwrap();
+    let first = count(&db, "SELECT MAX(ID) FROM elager_eingangsbeleg").await;
+    db.execute_raw(&format!(
+        "INSERT INTO elager_eingangsbeleg (Belegnr, Eingang_Am, Bezug_ID) VALUES ('EB-2', '2026-01-03', {first})"
+    ))
+    .await
+    .unwrap();
+    let reference = "SELECT Bezug_ID FROM elager_eingangsbeleg WHERE Belegnr = 'EB-2'";
+    // the state of v39: no DATEV table yet
+    db.execute_raw("DROP TABLE elager_datev").await.unwrap();
+    db.execute_raw("UPDATE elager_meta SET val = 39 WHERE name = 'ddl_version'").await.unwrap();
+    db.reload_schema().await.unwrap();
+    assert!(!available(&*db.schema().await));
+    assert!(inc::has_reference(&*db.schema().await));
+    assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(39));
+    assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
+    assert!(available(&*db.schema().await));
+    assert!(inc::has_reference(&*db.schema().await), "Bezug_ID stays");
+    assert_eq!(count(&db, reference).await, first, "the reference stays");
+    // again: nothing changes
+    db.execute_raw("UPDATE elager_meta SET val = 39 WHERE name = 'ddl_version'").await.unwrap();
+    db.reload_schema().await.unwrap();
+    ddl::upgrade(&db).await.unwrap();
+    assert!(available(&*db.schema().await));
+    assert_eq!(count(&db, reference).await, first);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_datev").await, 0);
+}

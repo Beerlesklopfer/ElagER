@@ -264,22 +264,23 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   `nebenkosten_geldverkehr` oder ein eigener Fall `aufwand_…`), Netto und USt
   je Satz ergeben den Bruttobetrag (wenn angegeben), dieselbe
   Rechnungsnummer des Lieferanten ist nicht schon freigegeben, GWG höchstens
-  800 € netto, bei schon bezahlt ein Zahlungsdatum, keine Gutschrift
-(`Belegtyp` 381, offener Punkt 11). **Regelbesteuerung** wird
+  800 € netto, bei schon bezahlt ein Zahlungsdatum. Eine Gutschrift
+  (`Belegtyp` 381) bucht seit v39 umgekehrt (siehe „Erstattungen,
+  Lieferantengutschriften, Überzahlung“). **Regelbesteuerung** wird
   mit Meldung abgelehnt (Vorsteuer-Buchungsfälle `vorsteuer_19`/`vorsteuer_7`
   sind nur vorbelegt). Gebucht wird im Kontenrahmen des Belegdatums; offen am
   Belegdatum, schon bezahlt am Zahlungsdatum (eine Buchung Aufwand an Bank,
   Kasse oder PayPal).
 - **Zahlung** nur für einen offen freigegebenen Beleg, im Kontenrahmen der
   Freigabe, nicht vor dem Belegdatum, nicht in der Zukunft und **nie mehr als
-  offen** (vorsichtigste Variante; eine Überzahlung an den Lieferanten ist
-  nicht vorgesehen). Gebühr (Bank oder PayPal) als eigene Buchung
+  offen** (vorsichtigste Variante; seit v39 eine Überzahlung nur
+  ausdrücklich, siehe Punkt 14). Gebühr (Bank oder PayPal) als eigene Buchung
   `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze Zahlung mit
   ihrer Gebühr.
 - **Storno des Belegs** bedeutet „falsch erfasst“: jede noch nicht
   gegengebuchte Buchung des Belegs wird gespiegelt (Freigabe als `Storno`,
   Zahlungen als `Zahlungsstorno`), Status `storniert`, Saldo 0. Erstattungen
-  und Gutschriften des Lieferanten sind kein Storno (offener Punkt 11).
+  und Gutschriften des Lieferanten sind kein Storno (seit v39 eigene Wege).
 - **Offene Verbindlichkeiten** = Saldo je Beleg auf seinem
   Verbindlichkeitenkonto (Haben +, Soll −) aus dem Journal.
 - **Vorbefüllung**: ZUGFeRD/Factur-X-PDF, XRechnung CII und UBL. Das PDF
@@ -293,14 +294,15 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   Lieferant per USt-IdNr., sonst IBAN (Adresse oder ihre Bankkonten), sonst
   genauer Name – nur ein eindeutiger Treffer zählt. Bestellung per
   `OrderReference` = Nummer `BE…`, Projekt nur wenn ihre Positionen genau ein
-  Projekt nennen. Gutschriften (Typ 381), fremde Währung, Sätze außer 19/7/0 %
+  Projekt nennen. Gutschriften (Typ 381; Hinweis auf den Bezug), fremde Währung, Sätze außer 19/7/0 %
   und abweichende Summen erscheinen als Hinweis. Der Typcode wird als
   `Belegtyp` gespeichert, die Art der Lieferantenzuordnung als `Zuordnung`
   (`ustid`, `iban`, `name`, `manuell`).
 - **Warnungen vor der Freigabe** (Detail und Sicherheitsabfrage, auch für
   IMAP-Belege): Lieferant nur über den Namen zugeordnet; IBAN der Rechnung
   ist keine hinterlegte Bankverbindung des Lieferanten (Adresse oder seine
-  Bankkonten) oder es ist keine hinterlegt; Gutschrift. Die IBAN der
+  Bankkonten) oder es ist keine hinterlegt; bei einer Gutschrift ein noch
+  offener Ursprungsbeleg (keine Verrechnung, v39). Die IBAN der
   Rechnung bleibt im Schnappschuss des Belegs, die Adresse wird nie
   geändert.
 - **Eingangsdatum**: nur im Jahr der Belegnummer änderbar (sonst verwerfen
@@ -690,6 +692,102 @@ Abruf-Protokoll (Status `uebersprungen`); die Mail bleibt im Posteingang.
 „Erneut abrufen“ geht auch für übersprungene Mails. Anlass: die eigene
 Rechnung RE2026-0002 (BCC-Kopie) war als EB2026-0001 übernommen worden.
 
+## Erstattungen, Lieferantengutschriften, Überzahlung (DDL v39, `feat/fibu-erstattungen`, 18.12.2026)
+
+Offene Punkte 10, 11, 14 und 19. Neue Belegarten im Journal braucht es nicht:
+eine Erstattung ist eine `Zahlung` in Gegenrichtung, die Freigabe einer
+Lieferantengutschrift trägt die schon vorhandene Belegart `Gutschrift` (mit
+`Eingangsbeleg_ID`). DDL v39 ergänzt nur `elager_eingangsbeleg.Bezug_ID`
+(ursprünglicher Beleg einer Gutschrift; SQLite/MariaDB per `ALTER TABLE` mit
+Prüfung danach, PostgreSQL `ADD COLUMN IF NOT EXISTS`; vor den Sperr-Triggern,
+die die Spalte ab der Freigabe sperren).
+
+| Vorgang | Soll | Haben | Belegart | Betrag |
+| --- | --- | --- | --- | --- |
+| Guthaben des Kunden erstatten (Punkt 10) | Forderungen (Debitor) | Bank, Kasse bzw. PayPal | `Zahlung` (Buchungsfall `bank`/`kasse`/`paypal`) | höchstens das Guthaben |
+| Freigabe einer Lieferantengutschrift (Typ 381, Punkt 11) | Verbindlichkeiten (Kreditor) | Aufwand (Buchungsfall des Belegs) | `Gutschrift` | Brutto |
+| Freigabe einer Gutschrift, Geld schon erhalten | Bank, Kasse bzw. PayPal | Aufwand (Buchungsfall) | `Gutschrift` | Brutto |
+| Erstattung durch den Lieferanten („Erstattung erhalten“, Punkte 11 und 14) | Bank, Kasse bzw. PayPal | Verbindlichkeiten (Kreditor) | `Zahlung` | höchstens das Guthaben |
+| Überzahlung an einen Lieferanten (Punkt 14) | Verbindlichkeiten (Kreditor) | Bank, Kasse bzw. PayPal | `Zahlung` | mehr als offen, nur ausdrücklich |
+| Storno einer Erstattung | Gegenbuchung (`Zahlungsstorno`, `Storno_Von_ID`) | | | |
+
+- **Guthaben erstatten** (`journal::refund`): an einer Rechnung (Art
+  `Rechnung`, Status ausgestellt, bezahlt oder storniert) mit negativem Saldo;
+  Betrag höchstens das Guthaben (leer: das ganze), Datum nicht in der Zukunft
+  und nicht vor der letzten Buchung der Rechnung; eigenes Bankkonto und Konto
+  des Kunden wie bei der Zahlung. Danach Saldo 0 (oder der Rest), offene Posten
+  stimmen; eine stornierte Rechnung bleibt storniert. Storno über „Zahlung
+  stornieren“ (`cancel_payment`, im Text „Storno Erstattung“).
+- **Lieferantengutschrift**: Belegtyp 381 aus der E-Rechnung (ZUGFeRD,
+  XRechnung erkennen ihn; dort fest) oder von Hand (380/381); optional
+  `Bezug_ID` = ursprünglicher Eingangsbeleg. Der Bezug muss freigegeben, keine
+  Gutschrift und vom selben Lieferanten sein; ohne Projekt übernimmt die
+  Gutschrift das Projekt des Ursprungs. Die Gutschriften auf einen Beleg dürfen
+  zusammen nicht mehr als sein Brutto sein; die Freigabe sperrt dazu den
+  Ursprung (`FOR UPDATE`), gleichzeitige Freigaben und sein Storno laufen
+  nacheinander. Mit Bezug übernimmt die Gutschrift auch dessen Bestellung,
+  wenn keine angegeben ist. Ein Storno des Ursprungs storniert seine
+  Gutschriften nicht (Warnung vorher und in der Antwort). Eine Gutschrift hat keinen
+  Zahlungs-, nur einen Erstattungsweg. Ihr Saldo ist negativ (Guthaben beim
+  Lieferanten) und steht so in den offenen Verbindlichkeiten.
+- **Nicht geraten, abgewiesen:** eine Gutschrift, die selbst privat bezahlt
+  ist, ein Eigen- oder Einlagebeleg ist oder sich auf einen privat bezahlten
+  Beleg bzw. Eigen-/Einlagebeleg bezieht. Ob sie die Privateinlage mindert oder
+  eine Privatentnahme ist, ist steuerlich nicht festgelegt (offener Punkt 20).
+- **Keine Verrechnung:** Eine Gutschrift auf einen noch offenen Beleg oder eine
+  spätere Rechnung desselben Kreditors wird nicht verrechnet. Eine Buchung
+  Verbindlichkeiten an Verbindlichkeiten (derselbe Kreditor) verbietet der CHECK
+  `Soll <> Haben`, und eine Ausweichbuchung über ein Verrechnungskonto wäre
+  nicht sauber genug; der Ursprungsbeleg bleibt offen, die Gutschrift
+  Guthaben, bis Zahlung und Erstattung gebucht sind. Die Oberfläche warnt vor
+  der Freigabe (offener Punkt 21).
+- **Überzahlung an einen Lieferanten**: `record_payment` lehnt mehr als offen
+  ab, außer mit `ueberzahlung: true` (Oberfläche: Rückfrage mit dem
+  Überschuss), und nur solange etwas offen ist. Der Beleg hat danach einen
+  negativen Saldo und wird über „Erstattung erhalten“ ausgeglichen (nicht vor
+  der letzten Buchung des Belegs). Wird eine Zahlung storniert, deren
+  Überzahlung schon erstattet ist, warnt ElageR (`warnungen`; ebenso bei
+  Rechnungen) – die Erstattung bleibt stehen, bis sie selbst storniert wird.
+- **Festschreibung:** Erstattungen sind wie Zahlungen automatische Buchungen:
+  ein Datum in einem festgeschriebenen Monat wird von `journal::post` auf den
+  ersten Tag des ersten offenen Monats gelegt (die Oberfläche sagt es vorher,
+  `GET /api/sales/periods/booking-date`); nur manuelle Buchungen werden
+  abgewiesen. Gleiche Regel wie bei „Zahlung erfassen“ in J3.
+
+**EÜR (Zuflussprinzip).** Eine Erstattung an den Kunden ist ein negativer
+Zufluss im Monat der Erstattung und wird – wie jede Zahlung auf Forderungen in
+J3 – anteilig auf die Erlöskonten der Rechnung verteilt (Freigabe- bzw.
+Ausstellungsbuchungen ohne Storno). Begründung: Das Geld fließt zurück, weil
+die Einnahme ganz oder teilweise entfällt (Storno, Überzahlung); die Minderung
+gehört deshalb in denselben Erlöszeilen ausgewiesen wie die ursprüngliche
+Zahlung, im Monat, in dem das Geld abfließt (§ 11 EStG). Spiegelbildlich
+mindert eine Erstattung des Lieferanten die Ausgaben im Zahlungsmonat, verteilt
+auf die Aufwandskonten des Belegs; bei einer Gutschrift sind das deren eigene
+(negative) Teile. Eine Gutschrift ohne Geldfluss (Verbindlichkeiten an Aufwand)
+zählt nicht; eine bei der Freigabe schon erhaltene (Bank an Aufwand) mindert
+die Ausgaben im Monat der Freigabe. Eine Überzahlung zählt im Zahlungsmonat
+voll als Ausgabe, ihre Erstattung mindert sie im Monat des Rückflusses.
+Steuerberater prüft (offener Punkt 22).
+
+**Ergebnis je Projekt.** Eine Lieferantengutschrift mindert den Aufwand ihres
+Projekts (Gruppe nach Buchungsfall), ihre Erstattung zählt als negative
+Zahlung. Manuelle Buchungen mit `Projekt_ID` (ohne Rechnung und
+Eingangsbeleg) zählen je Seite nach dem Typ des Kontos (`elager_konto.Typ`):
+Ertragskonten im Haben als Erlös, Aufwandskonten im Soll als Aufwand (Gruppe
+nach dem ersten Buchungsfall, den das Konto in der Kontenzuordnung bedient,
+sonst „sonstige“); Geld-, Privat- und andere Bestandskonten zählen nicht.
+Ein Storno kehrt das Vorzeichen um. Die Belegliste zeigt sie als „Buchung“.
+
+REST: `POST /api/sales/invoices/{id}/refund` (`confirm: true`, `am`,
+`betrag`, `konto`, `bankkonto_id`, `gegen_bankkonto_id`; Antwort: die
+Rechnung), `POST /api/sales/incoming/{id}/refund` (`confirm: true`, `am`,
+`betrag`, `konto`, `bankkonto_id`), `POST /api/sales/incoming/{id}/payment`
+mit `ueberzahlung: true`; Felder `belegtyp` und `bezug_id` beim Erfassen und
+Ändern. MCP: `refund_credit` und `book_incoming_refund` (nur mit
+`confirm: true`), `book_incoming_payment` mit `ueberzahlung`. Tests:
+`src/domain/refund_tests.rs` auf SQLite und in der Server-Suite
+(PostgreSQL, MariaDB).
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
@@ -854,7 +952,7 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   `open_payables`, `prefill_incoming_document` lesend;
   `create_incoming_document`, `discard_incoming_document`,
   `release_incoming_document`, `book_incoming_payment`,
-  `cancel_incoming_payment`, `cancel_incoming_document`,
+  `book_incoming_refund` (v39), `cancel_incoming_payment`, `cancel_incoming_document`,
   `fetch_incoming_mail` nur mit `confirm: true`; `update_incoming_document`
   nur für neue Belege. Ab v37 `create_own_receipt` (Eigenbeleg) und
   `create_deposit_receipt` (Einlagebeleg, Anhänge als Base64) nur mit
@@ -866,7 +964,7 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   Projekt: siehe Auswertungen.
 - MCP: `list_bookings`, `open_items`, `account_balance`, `project_result`,
   (J3) `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`,
-  `period_status`, (J5) `datev_export_summary` (nur Kennzahlen) lesend; `book_payment`, (J3) `post_manual_booking`,
+  `period_status`, (J5) `datev_export_summary` (nur Kennzahlen) lesend; `book_payment`, `refund_credit` (v39), (J3) `post_manual_booking`,
   `cancel_manual_booking` und `add_incoming_attachments` nur mit
   ausdrücklicher Bestätigung (`confirm: true`); kein MCP-Werkzeug zum
   Festschreiben. Bankdaten von Kunden per MCP nur gekürzt.
@@ -916,16 +1014,19 @@ anzeigen ist noch offen.
 7. ~~PayPal~~: drittes Zahlungskonto, eigenes Finanzkonto SKR03 1210 / SKR04 1810 (Nutzer, 18.12.2026; Kontonummer: Steuerberater prüft).
 8. ~~Kreditorennummer~~: eigener Nummernkreis 70000–99999, vergeben beim ersten Eingangsbeleg (Nutzer, 18.12.2026).
 9. ~~Aufwandskonten~~: Wareneingang/Material, Werkzeug, GWG, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten des Geldverkehrs, dazu Verbindlichkeiten (Nutzer, 18.12.2026; Tabelle unter „Umsetzung J2“).
-10. Erstattung eines Guthabens (stornierte, bezahlte Rechnung oder Überzahlung): Buchung Forderungen an Bank bzw. Kasse; in J1 noch nicht umgesetzt.
-11. Gutschrift oder Erstattung eines Lieferanten (Typ 381, Rücksendung): Gegenbuchung Verbindlichkeiten bzw. Bank an Aufwand als eigener Belegtyp; bis dahin Warnung am Beleg, die Freigabe lehnt eine Gutschrift ab (Belegtyp 381).
+10. ~~Erstattung eines Guthabens~~: „Guthaben erstatten“, Forderungen an Bank, Kasse bzw. PayPal (v39, siehe „Erstattungen, Lieferantengutschriften, Überzahlung“).
+11. ~~Gutschrift oder Erstattung eines Lieferanten~~ (Typ 381): Freigabe Verbindlichkeiten an Aufwand, optional mit Bezug; „Erstattung erhalten“ (v39).
 12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto (AfA) lehnt die Freigabe als GWG ab; Anlagenbuchhaltung ist nicht im Umfang.
 13. Vorsteuer bei Regelbesteuerung buchen (Aufwand netto + Vorsteuer je Satz an Verbindlichkeiten); bis dahin lehnt die Freigabe ab.
-14. Überzahlung an einen Lieferanten (Guthaben beim Lieferanten): bis dahin abgewiesen.
+14. ~~Überzahlung an einen Lieferanten~~: nur ausdrücklich (`ueberzahlung`), Guthaben negativ in den offenen Verbindlichkeiten, Ausgleich per „Erstattung erhalten“ (v39). Verrechnung siehe 21.
 15. ~~Kontenrahmen vollständig~~: GnuCash SKR04 + scka, SKR03 aus scka + GnuCash-Beta (Nutzer, 18.12.2026). SKR03 bleibt unvollständig gegenüber DATEV.
 16. Zeilennummern der Anlage EÜR: bewusst nicht geführt (keine belastbare lokale Quelle, jährlich wechselnd); Zuordnung nur nach Bezeichnung, Steuerberater prüft. Offen, ob eine Nummer je Formularjahr nachgetragen werden soll.
 17. Kontonummern der neuen Vorlagen (`privatentnahme` SKR03 1800 / SKR04 2100) und die Typen der Konten aus den Quellen: Steuerberater prüft.
 18. Bewertung der Sacheinlage (Einlagebeleg) und ihr Zeitpunkt als Betriebsausgabe zur Freigabe: Steuerberater prüft.
-19. Manuelle Buchungen mit Projekt zählen noch nicht im Ergebnis je Projekt (`projectresult` liest Rechnungen und Eingangsbelege).
+19. ~~Manuelle Buchungen mit Projekt im Ergebnis je Projekt~~: Ertrags- und Aufwandskonten nach Kontotyp, Geld- und Privatkonten nicht (v39).
+20. Lieferantengutschrift zu einem privat bezahlten Beleg bzw. Eigen- oder Einlagebeleg: mindert sie die Privateinlage oder ist sie eine Privatentnahme? Bis zur Antwort des Steuerberaters lehnt die Freigabe ab.
+21. Verrechnung einer Gutschrift oder eines Lieferantenguthabens mit einem offenen oder späteren Beleg desselben Kreditors: nicht umgesetzt (Verbindlichkeiten an Verbindlichkeiten verbietet der CHECK `Soll <> Haben`; ein Verrechnungskonto bräuchte eine Festlegung). Bis dahin Zahlung und Erstattung getrennt buchen.
+22. EÜR-Behandlung von Erstattungen und Überzahlungen (anteilig auf die Erlös- bzw. Aufwandskonten im Monat des Geldflusses): Steuerberater prüft. Gebühren einer Erstattung werden nicht erfasst.
 20. Nachgereichte Anhänge lassen sich nicht entfernen (Trigger, Nummernlücken); Abhilfe: Beleg verwerfen und neu erstellen.
 21. ~~Verspäteter Beleg in festgeschriebenem Monat~~: automatische Buchungen zum 1. des ersten offenen Monats, Belegdatum im Text; manuelle weiter abgewiesen (Nutzer, 18.12.2026).
 22. ~~Automatische Festschreibung~~: erst nach der ersten Festschreibung von Hand; hält an Monaten mit neuen Eingangsbelegen oder Entwürfen an (Nutzer, 18.12.2026).

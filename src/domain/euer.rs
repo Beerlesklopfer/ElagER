@@ -18,6 +18,14 @@
 //!   a cash discount moves no money and does not count.
 //! * Money against payables (a payment of an incoming document) is expense
 //!   of the document's expense accounts, split likewise.
+//! * Refunds (open points 10, 11, 14) are money the other way: a refund to a
+//!   customer (receivables debited, money credited) reduces the income of the
+//!   invoice's revenue accounts, a refund received from a supplier (money
+//!   debited, payables credited) reduces the expense of the document's
+//!   expense accounts – both in the month of the refund, split like a
+//!   payment. A supplier's credit note itself (payables to expense) moves no
+//!   money and does not count; its refund reduces the expense of the credit
+//!   note's expense account.
 //! * Expense against private deposits (paid privately, contribution in kind
 //!   of an Einlagebeleg) is an expense on the date of the booking: no money of
 //!   the business flows, but the owner paid for the business – the expense
@@ -177,7 +185,8 @@ type Parts = HashMap<i64, Vec<(String, Decimal)>>;
 async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
     let incoming = journal::has_incoming(&tx.schema);
     let cond = if incoming { "(Rechnung_ID IS NOT NULL OR Eingangsbeleg_ID IS NOT NULL)" } else { "Rechnung_ID IS NOT NULL" };
-    let sql = format!("{} WHERE Belegart = 'Rechnung' AND Storno_Von_ID IS NULL AND {cond} ORDER BY ID", journal::select_for(tx.backend, &tx.schema));
+    // a supplier's credit note (`Gutschrift`, payables to expense) is a negative part of its document
+    let sql = format!("{} WHERE Belegart IN ('Rechnung', 'Gutschrift') AND Storno_Von_ID IS NULL AND {cond} ORDER BY ID", journal::select_for(tx.backend, &tx.schema));
     let (mut inv, mut doc): (Parts, Parts) = (HashMap::new(), HashMap::new());
     for r in tx.query(&sql, &[]).await? {
         let b = journal::booking_of(&r)?;
@@ -185,7 +194,11 @@ async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
         if let Some(e) = b.eingangsbeleg_id {
             if info.is(c, &b.haben_konto, PAYABLES) {
                 doc.entry(e).or_default().push((b.soll_konto.clone(), b.betrag));
+            } else if info.is(c, &b.soll_konto, PAYABLES) {
+                doc.entry(e).or_default().push((b.haben_konto.clone(), -b.betrag));
             }
+        } else if b.belegart == journal::KIND_CREDIT {
+            continue;
         } else if let Some(i) = b.rechnung_id {
             if info.is(c, &b.soll_konto, journal::RECEIVABLES) {
                 inv.entry(i).or_default().push((b.haben_konto.clone(), b.betrag));

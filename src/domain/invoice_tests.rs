@@ -631,6 +631,8 @@ async fn fresh_server_db(url: String) -> Db {
     db
 }
 
+/// The sub-suites are boxed: their state lives on the heap, not on the test
+/// thread's stack (2 MiB; one inlined state machine overflowed it).
 async fn server_suite(db: &Db) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store { root: dir.path().join(DIR_NAME) };
@@ -681,7 +683,7 @@ async fn server_suite(db: &Db) {
 
     // e-mail (v25): addresses per purpose, sending through the stub, send log
     db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail, Kunde) VALUES (7, 'Kunde Sieben', 'info@example.com', 1)").await.unwrap();
-    crate::domain::address_emails::tests::suite(db).await;
+    Box::pin(crate::domain::address_emails::tests::suite(db)).await;
     let to = crate::domain::address_emails::AdrEmailInput { zweck: Some("rechnung".into()), email: "erika@example.com".into(), ..Default::default() };
     crate::domain::address_emails::replace(db, &actor(), 1, &[to]).await.unwrap();
     use crate::domain::invoice_mail::{self as im, Kind, SendRequest};
@@ -706,28 +708,31 @@ async fn server_suite(db: &Db) {
     assert!(im::send(db, &store, Ok(cfg), &actor(), b, &SendRequest { art: Kind::Erinnerung, ..req }).await.unwrap_err().to_string().contains("bezahlt"));
 
     // purchase orders to suppliers (v27): numbers, locks, sending
-    crate::domain::purchase_order::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::purchase_order::tests::server_suite(db, &store)).await;
 
     // offers on kosten/kostenpos (v31): drafts, locks, versions, invoice, sending
-    crate::domain::offer::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::offer::tests::server_suite(db, &store)).await;
 
     // the journal (v32): immutable, balances, backfill
-    crate::domain::journal::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::journal::tests::server_suite(db, &store)).await;
 
     // the incoming documents (v35): no booking before the release, locks, creditors, balances
-    crate::domain::incoming::tests::server_suite(db).await;
+    Box::pin(crate::domain::incoming::tests::server_suite(db)).await;
 
     // the result per project: revenue less expense from the journal
-    crate::domain::projectresult::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::projectresult::tests::server_suite(db, &store)).await;
 
     // own receipts and contributions in kind (v37): PDF, attachments, release
-    crate::domain::ownreceipt::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::ownreceipt::tests::server_suite(db, &store)).await;
 
     // J3 (v38): chart, manual bookings, sheet, trial balance, EÜR, period lock
-    crate::domain::ledger::tests::server_suite(db, &store).await;
+    Box::pin(crate::domain::ledger::tests::server_suite(db, &store)).await;
+
+    // open points 10, 11, 14, 19 (v39): refunds, credit notes, over-payment, manual bookings per project
+    Box::pin(crate::domain::journal::refund_tests::server_suite(db, &store)).await;
 
     // J5 (v40): the DATEV export
-    crate::domain::datev::tests::server_suite(db).await;
+    Box::pin(crate::domain::datev::tests::server_suite(db)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -736,7 +741,7 @@ async fn invoices_postgres() {
         assert!(std::env::var_os("ELAGER_TEST_SALES_REQUIRED").is_none(), "ELAGER_TEST_SALES_PG_URL fehlt, ELAGER_TEST_SALES_REQUIRED ist gesetzt");
         return;
     };
-    server_suite(&fresh_server_db(url).await).await;
+    Box::pin(server_suite(&fresh_server_db(url).await)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -745,5 +750,5 @@ async fn invoices_mysql() {
         assert!(std::env::var_os("ELAGER_TEST_SALES_REQUIRED").is_none(), "ELAGER_TEST_SALES_MYSQL_URL fehlt, ELAGER_TEST_SALES_REQUIRED ist gesetzt");
         return;
     };
-    server_suite(&fresh_server_db(url).await).await;
+    Box::pin(server_suite(&fresh_server_db(url).await)).await;
 }
