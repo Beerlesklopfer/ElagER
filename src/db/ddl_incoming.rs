@@ -50,18 +50,36 @@
 //! (no triggers, like `elager_mail_ablage`). All three stay on `db
 //! uninstall` (also `--purge`): documents are kept for the retention periods.
 //!
+//! v37 adds `elager_eingangsbeleg.Zahlung_Privat` (1: the owner paid
+//! privately, booked expense to `privateinlage`; `Zahlungsart` stays NULL –
+//! its CHECK of v35 cannot be changed on SQLite), `Art` (`eigenbeleg`: own
+//! receipt for a missing original, `einlagebeleg`: contribution in kind of
+//! the owner; NULL: a supplier's document) with `Positionen` (JSON of the
+//! lines on its PDF) – both fixed from the capture like the file –, the
+//! table `elager_eingangsbeleg_anhang` (further files of a document, e.g. the
+//! private receipts of a contribution: only added while the document is
+//! `neu`, never changed or deleted) and the booking case
+//! `privateinlage` to the built-in charts already seeded (marker
+//! [`CASES_V37`]).
+//!
 //! v35 also adds the booking cases of the expenses, the payables, PayPal and
 //! the input tax (prepared) to the built-in charts already seeded, once
 //! (marker [`CASES_V35`]); `elager_buchung.Eingangsbeleg_ID` comes with
 //! `db::ddl_journal`.
 
-use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK};
+use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK, TRY};
 use super::ddl_journal::add_cases;
 use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Col, Rule, Ty, PG_AUDIT_FN, PG_STAMP_FN};
 use super::Backend;
 
 /// The tables with stamp/audit and lock triggers (removed again by uninstall).
-pub const INCOMING_TABLES: &[&str] = &["elager_eingangsbeleg", "elager_kreditor"];
+pub const INCOMING_TABLES: &[&str] = &["elager_eingangsbeleg", "elager_kreditor", ATTACHMENTS];
+
+/// Further files of a document (v37).
+pub const ATTACHMENTS: &str = "elager_eingangsbeleg_anhang";
+
+/// Values of `elager_eingangsbeleg.Art` (v37); NULL is a supplier's document.
+pub const KINDS: &[&str] = &["eigenbeleg", "einlagebeleg"];
 
 /// The table of the mails the poll took documents from.
 pub const MAIL_TABLE: &str = "elager_eingang_mail";
@@ -83,6 +101,12 @@ pub const NEW_CASES_V35: &[&str] = &[
     "vorsteuer_19",
     "vorsteuer_7",
 ];
+
+/// Marker in `elager_meta`: the booking case of v37 (private deposit) was added.
+pub const CASES_V37: &str = "konto_cases_v37";
+
+/// Booking cases added to the built-in charts by v37.
+pub const NEW_CASES_V37: &[&str] = &["privateinlage"];
 
 /// Values of `elager_eingangsbeleg.Status`.
 pub const STATES: &[&str] = &["neu", "freigegeben", "verworfen", "storniert"];
@@ -121,6 +145,8 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     ("Zahlungsart", Ty::Str(10), ""),
     ("Bezahlt_Am", Ty::Date, ""),
     ("Zahlungskonto_ID", Ty::Int, ""),
+    // v37: 1 = paid privately by the owner (private deposit), Zahlungsart NULL
+    ("Zahlung_Privat", Ty::Int, ""),
     // purchase order (elager_bestellung.ID) and project (projekt.ID)
     ("Bestellung_ID", Ty::Int, ""),
     ("Projekt_ID", Ty::Int, ""),
@@ -148,6 +174,20 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     ("Belegtyp", Ty::Str(3), ""),
     // how the supplier was assigned: ustid | iban | name | manuell
     ("Zuordnung", Ty::Str(10), ""),
+    // v37: eigenbeleg | einlagebeleg (NULL: supplier's document) and its lines (JSON)
+    ("Art", Ty::Str(12), ""),
+    ("Positionen", Ty::Text, ""),
+];
+
+/// v37: further files of a document (the private receipts of a contribution …).
+const ANHANG: &[Col] = &[
+    ("Eingangsbeleg_ID", Ty::Int, "NOT NULL"),
+    ("Nr", Ty::Int, "NOT NULL"),
+    ("Datei", Ty::Blob, "NOT NULL"),
+    ("Datei_Name", Ty::Str(250), ""),
+    ("Datei_Typ", Ty::Str(100), ""),
+    ("Datei_SHA256", Ty::Str(64), "NOT NULL"),
+    ("Erfasst_Von", Ty::Str(100), ""),
 ];
 
 const KREDITOR: &[Col] = &[("Adr_ID", Ty::Int, "NOT NULL"), ("Kreditor_Nr", Ty::Int, "NOT NULL"), ("Vergeben_Am", Ty::Ts, ""), ("Vergeben_Von", Ty::Str(100), "")];
@@ -179,6 +219,8 @@ fn eb_checks(b: Backend) -> Vec<String> {
         format!("CHECK (Status IN ({st}))"),
         "CHECK (Quelle IN ('manuell', 'imap'))".to_string(),
         "CHECK (Zahlungsart IS NULL OR Zahlungsart IN ('bank', 'kasse', 'paypal'))".to_string(),
+        format!("CHECK {}", V37_CHECKS[0].1),
+        format!("CHECK {}", kinds_check()),
         "CHECK (Datei IS NULL OR Datei_SHA256 IS NOT NULL)".to_string(),
         // a booked document has what its booking needs
         "CHECK (Status IN ('neu', 'verworfen') OR (Adr_ID IS NOT NULL AND Belegdatum IS NOT NULL AND Brutto > 0 AND Buchungsfall IS NOT NULL))".to_string(),
@@ -199,6 +241,8 @@ const MSG_EB_DEL: &str = "Eingangsbelege werden nicht gelöscht (lückenlose Num
 const MSG_EB_FILE: &str = "Datei und Herkunft eines Eingangsbelegs sind nach der Erfassung unveränderbar";
 const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElageR)";
 const MSG_EB_NEWCANCEL: &str = "Ein neuer Eingangsbeleg wird verworfen, nicht storniert";
+const MSG_AN: &str = "Anhänge eines Eingangsbelegs sind unveränderbar und werden nicht gelöscht";
+const MSG_AN_NEW: &str = "Anhänge nur an einen neuen Eingangsbeleg und nur mit neuer Nummer";
 const MSG_KR: &str = "Kreditorennummern sind fest: weder änderbar noch löschbar";
 const MSG_KR_NEW: &str = "Kreditorennummer schon vergeben, Adresse hat schon eine, oder Nummer nicht in 70000–99999";
 
@@ -211,7 +255,7 @@ fn eb_rules(b: Backend) -> Vec<Rule> {
              OR (NEW.Mail_Key IS NOT NULL AND o.Mail_Key = NEW.Mail_Key AND o.Anhang_Nr = NEW.Anhang_Nr AND o.Datei_SHA256 = NEW.Datei_SHA256)){not_self})"
         )
     };
-    let source = ["Quelle", "Message_ID", "Mail_Key", "Anhang_Nr", "Mailkonto_ID", "Postfach"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
+    let source = ["Quelle", "Message_ID", "Mail_Key", "Anhang_Nr", "Mailkonto_ID", "Postfach", "Art", "Positionen"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
     let file = ["Datei", "Datei_Name", "Datei_Typ", "Datei_SHA256", "Format"].iter().map(|c| differs(c)).collect::<Vec<_>>().join(" OR ");
     vec![
         Rule::new("INSERT", "NEW.Status <> 'neu'", MSG_EB_NEW),
@@ -247,6 +291,21 @@ fn kreditor_rules(b: Backend) -> Vec<Rule> {
                  OR EXISTS (SELECT 1 FROM elager_kreditor o WHERE o.ID = NEW.ID OR o.Adr_ID = NEW.Adr_ID OR o.Kreditor_Nr = NEW.Kreditor_Nr)"
             ),
             MSG_KR_NEW,
+        ),
+    ]
+}
+
+fn anhang_rules(b: Backend) -> Vec<Rule> {
+    vec![
+        Rule::new("UPDATE", protected_changed(b, ANHANG, &[]), MSG_AN),
+        Rule::new("DELETE", "1 = 1", MSG_AN),
+        Rule::new(
+            "INSERT",
+            format!(
+                "NOT EXISTS (SELECT 1 FROM elager_eingangsbeleg e WHERE e.ID = NEW.Eingangsbeleg_ID AND e.Status = 'neu') \
+                 OR EXISTS (SELECT 1 FROM {ATTACHMENTS} o WHERE o.ID = NEW.ID OR (o.Eingangsbeleg_ID = NEW.Eingangsbeleg_ID AND o.Nr = NEW.Nr))"
+            ),
+            MSG_AN_NEW,
         ),
     ]
 }
@@ -312,13 +371,19 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, true, "elager_eingangsbeleg_mailkey_ux", "elager_eingangsbeleg", "Mail_Key, Anhang_Nr, Datei_SHA256"),
         index(b, false, "elager_eingangsbeleg_adr_ix", "elager_eingangsbeleg", "Adr_ID"),
         index(b, false, "elager_eingangsbeleg_status_ix", "elager_eingangsbeleg", "Status"),
+    ];
+    // v37: the column on a table created by v35/v36, before the lock triggers (they name it) are created again
+    v.extend(columns_v37(b));
+    v.extend([
         create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
         index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
         index(b, true, "elager_kreditor_nr_ux", "elager_kreditor", "Kreditor_Nr"),
         create_table(b, MAIL_TABLE, EINGANG_MAIL, &[]),
+        create_table(b, ATTACHMENTS, ANHANG, &[]),
+        index(b, true, "elager_eingangsbeleg_anhang_ux", ATTACHMENTS, "Eingangsbeleg_ID, Nr"),
         index(b, true, "elager_eingang_mail_key_ux", MAIL_TABLE, "Mail_Key, Inhalt_SHA256"),
         index(b, false, "elager_eingang_mail_mid_ix", MAIL_TABLE, "Mail_Key"),
-    ];
+    ]);
     if b == Backend::MySql {
         // MariaDB/MySQL create indexes as TRY steps: a unique index that failed
         // would leave the keys unguarded – the version is not raised then
@@ -328,6 +393,7 @@ pub fn statements(b: Backend) -> Vec<String> {
             ("elager_kreditor", "elager_kreditor_adr_ux"),
             ("elager_kreditor", "elager_kreditor_nr_ux"),
             (MAIL_TABLE, "elager_eingang_mail_key_ux"),
+            (ATTACHMENTS, "elager_eingangsbeleg_anhang_ux"),
         ] {
             v.push(format!("{CHECK}Eindeutiger Index {i} fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {t} FORCE INDEX ({i}) WHERE 1 = 0"));
         }
@@ -335,16 +401,70 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_eingangsbeleg", &eb_rules(b)));
     v.extend(lock_triggers(b, "elager_kreditor", &kreditor_rules(b)));
+    v.extend(lock_triggers(b, ATTACHMENTS, &anhang_rules(b)));
     if b == Backend::Postgres {
         v.extend(pg_truncate_guard());
     }
     v.extend(add_cases(b, CASES_V35, NEW_CASES_V35, "Buchungsfälle v35 (Eingangsbelege) ergänzt"));
+    v.extend(add_cases(b, CASES_V37, NEW_CASES_V37, "Buchungsfall v37 (Privateinlage) ergänzt"));
+    v
+}
+
+/// v37: `Zahlung_Privat` (idempotent; the version is not raised when it is missing afterwards).
+/// The CHECKs of the v37 columns (name, condition; `Art` see [`kinds_check`]).
+const V37_CHECKS: &[(&str, &str)] = &[("elager_eingangsbeleg_privat_ck", "(Zahlung_Privat IS NULL OR (Zahlung_Privat = 1 AND Zahlungsart IS NULL))")];
+
+fn kinds_check() -> String {
+    format!("(Art IS NULL OR Art IN ({}))", KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", "))
+}
+
+/// v35/v36 → v37: the new columns, and on PostgreSQL and MariaDB/MySQL their
+/// CHECKs as named constraints (a new table has them in `CREATE TABLE`; an
+/// upgraded one gets them here, once). SQLite cannot add a CHECK to an
+/// existing table: there the columns stay unchecked after an upgrade – the
+/// application writes only valid values, the lock triggers keep them fixed.
+fn columns_v37(b: Backend) -> Vec<String> {
+    let text = Ty::Text.sql(b);
+    let mut v = Vec::new();
+    for (c, ty) in [("Zahlung_Privat", "INTEGER".to_string()), ("Art", "VARCHAR(12)".to_string()), ("Positionen", text)] {
+        match b {
+            Backend::Postgres => v.push(format!("ALTER TABLE elager_eingangsbeleg ADD COLUMN IF NOT EXISTS {c} {ty}")),
+            _ => {
+                v.push(format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN {c} {ty}"));
+                v.push(format!(
+                    "{CHECK}Spalte {c} von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT {c} FROM elager_eingangsbeleg WHERE 1 = 0"
+                ));
+            }
+        }
+    }
+    let kinds = kinds_check();
+    for (name, cond) in [V37_CHECKS[0], ("elager_eingangsbeleg_art_ck", kinds.as_str())] {
+        match b {
+            Backend::Postgres => v.push(format!(
+                "DO $f$ BEGIN\n  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{name}') THEN\n    \
+                 ALTER TABLE elager_eingangsbeleg ADD CONSTRAINT {name} CHECK {cond};\n  END IF;\nEND $f$"
+            )),
+            // fails when it exists already (MySQL has no ADD CONSTRAINT IF NOT EXISTS)
+            Backend::MySql => v.push(format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD CONSTRAINT {name} CHECK {cond}")),
+            Backend::Sqlite => {}
+        }
+    }
     v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The v37 CHECKs come to upgraded tables on PostgreSQL (once, by name) and MariaDB (TRY), not on SQLite.
+    #[test]
+    fn v37_checks_on_upgrade() {
+        let pg = columns_v37(Backend::Postgres).join("\n");
+        assert!(pg.contains("conname = 'elager_eingangsbeleg_privat_ck'") && pg.contains("ADD CONSTRAINT elager_eingangsbeleg_art_ck CHECK (Art IS NULL OR Art IN ('eigenbeleg', 'einlagebeleg'))"), "{pg}");
+        let my = columns_v37(Backend::MySql);
+        assert_eq!(my.iter().filter(|s| s.starts_with(TRY) && s.contains("ADD CONSTRAINT")).count(), 2, "{my:?}");
+        assert!(!columns_v37(Backend::Sqlite).join("\n").contains("CONSTRAINT"));
+    }
 
     #[test]
     fn statements_name_all_tables() {
@@ -365,7 +485,7 @@ mod tests {
     fn builtin_charts_have_the_new_cases() {
         let rows = crate::domain::sales_company::builtin_accounts();
         for chart in ["SKR03", "SKR04"] {
-            for case in NEW_CASES_V35 {
+            for case in NEW_CASES_V35.iter().chain(NEW_CASES_V37) {
                 assert!(rows.iter().any(|r| r.kontenrahmen == chart && r.buchungsfall == *case && r.konto.is_some()), "{chart} {case}");
             }
         }

@@ -39,6 +39,8 @@ pub const DEFAULT_TEMPLATE: &str = include_str!("../../assets/invoice/rechnung.t
 pub const ORDER_TEMPLATE: &str = include_str!("../../assets/invoice/bestellung.typ");
 /// The built-in template of offers (`domain::offer`).
 pub const OFFER_TEMPLATE: &str = include_str!("../../assets/invoice/angebot.typ");
+/// The built-in template of own receipts and contributions in kind (`domain::ownreceipt`).
+pub const OWN_RECEIPT_TEMPLATE: &str = include_str!("../../assets/invoice/eigenbeleg.typ");
 /// Name of the attached XML (Factur-X 1.0 / ZUGFeRD 2.1 and later).
 pub const XML_NAME: &str = "factur-x.xml";
 

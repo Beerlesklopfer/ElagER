@@ -175,6 +175,8 @@ Sie werden als **Eingangsbelege** erfasst und erst nach Freigabe gebucht
 | `Brutto`, `Netto_19`, `USt_19`, `Netto_7`, `USt_7`, `Netto_0` | Beträge `DECIMAL(15,2)`; als Kleinunternehmer ist der Bruttobetrag die Ausgabe (keine Vorsteuer) |
 | `Buchungsfall` | Aufwandskonto aus der Kontenzuordnung, z. B. `wareneingang`, `buerobedarf`, `porto`, `software`, `fremdleistung`, `nebenkosten_geldverkehr` |
 | `Zahlungsart`, `Bezahlt_Am`, `Zahlungskonto_ID` | nur wenn bei der Freigabe schon bezahlt: Bank, Kasse oder PayPal (drittes Zahlungskonto, Nutzer 18.12.2026); EÜR zählt nach `Bezahlt_Am` |
+| `Zahlung_Privat` | ab v37: `1` = privat bezahlt (Privateinlage); `Zahlungsart` bleibt dann leer (ihr CHECK aus v35 lässt sich auf SQLite nicht ändern), API und MCP zeigen `zahlungsart: privat` |
+| `Art`, `Positionen` | ab v37: `eigenbeleg` oder `einlagebeleg` (sonst leer) und deren Positionen als JSON; ab der Erfassung fest |
 | `Bestellung_ID`, `Projekt_ID` | optionaler Bezug zu Bestellschein (`BE…`) und Projekt |
 | `Datei`, `Datei_Name`, `Datei_SHA256` | PDF, ZUGFeRD-PDF oder XRechnung-XML als BLOB, nach der Erfassung unveränderbar |
 | `Quelle` | `manuell` oder `imap` (mit `Message_ID` und Postfach) |
@@ -200,6 +202,7 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 | --- | --- | --- | --- |
 | Freigabe, noch nicht bezahlt | Aufwand (Buchungsfall) | Verbindlichkeiten (Kreditor) | Brutto (Kleinunternehmer) |
 | Freigabe, bereits bezahlt (z. B. AliExpress, PayPal) | Aufwand (Buchungsfall) | Bank, Kasse bzw. PayPal | Brutto |
+| Freigabe, privat bezahlt; Einlagebeleg | Aufwand (Buchungsfall) | Privateinlagen (`privateinlage`, SKR03 1890, SKR04 2180) | Brutto |
 | Zahlung einer offenen Lieferantenrechnung | Verbindlichkeiten (Kreditor) | Bank bzw. Kasse | gezahlter Betrag |
 | Storno eines Eingangsbelegs | Gegenbuchung aller Buchungen des Belegs | | |
 
@@ -335,6 +338,75 @@ SKR04-Bezeichnungen sind gegen die GnuCash-Vorlage SKR04 geprüft; die
 SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
 „Steuerberater prüft“ markiert.
 
+### Privateinlage, Eigenbeleg und Einlagebeleg (v37, Nutzer 18.12.2026)
+
+- **Privat bezahlt (Privateinlage):** Zahlungsart `privat` am Eingangsbeleg.
+  Die Freigabe bucht **Aufwand an Privateinlagen** (neuer Buchungsfall
+  `privateinlage`, SKR03 1890, SKR04 2180, „Steuerberater prüft“; bestehende
+  Installationen bekommen ihn einmal ergänzt, Marker `konto_cases_v37`). Keine
+  Verbindlichkeit, der Beleg gilt als bezahlt, `Bezahlt_Am` = Belegdatum oder
+  das eingetragene Datum. Eine Zahlung lässt sich nicht mehr buchen; der Storno
+  spiegelt die Buchung (Privateinlagen an Aufwand).
+- **Eigenbeleg** (`Art` `eigenbeleg`): Ersatz für **einen** fehlenden
+  Originalbeleg (verloren, Barkauf ohne Quittung). ElageR erzeugt aus Datum,
+  Verkäufer/Empfänger (Adresse oder freier Name), Positionen, Summe, **Grund**
+  (Pflicht), Projekt, Buchungsfall und Zahlungsart ein PDF „Eigenbeleg“ mit
+  Nummer `EB…`, Erstelldatum, Ersteller und Zeile „Ort, Datum, Unterschrift“
+  (Vorlage `assets/invoice/eigenbeleg.typ`, eigene Vorlage
+  `vorlage/eigenbeleg.typ` im Rechnungsordner). Das PDF wird die Datei des
+  Belegs (BLOB, SHA-256), Status `neu`, dann normale Freigabe. Ist eine
+  Zahlungsart gewählt, gilt ohne Angabe das Belegdatum als Zahltag. Was das
+  PDF zeigt, bleibt fest (Prüfung nach `check_form` gegen den gespeicherten
+  Stand): Lieferant/Name, Zahlungsart, Zahltag, Buchungsfall, Projekt,
+  Belegdatum, Beträge und `Bemerkung` (Grund) – sonst verwerfen und neu
+  erstellen. Einzige Ausnahme: Stand beim Eigenbeleg nur ein freier Name,
+  darf eine Adresse nachgetragen werden, deren Name diesem Namen entspricht
+  (Groß-/Kleinschreibung und Leerzeichen egal); der Name im Beleg bleibt der
+  des PDFs. Änderbar bleiben Text, Fälligkeit und Rechnungsnummer. Längen:
+  Name ≤ 150, Text ≤ 250, Grund ≤ 500, Bemerkung ≤ 2000, Bezeichnung ≤ 250
+  Zeichen – längere Eingaben lehnt ElageR ab, statt sie still zu kürzen. Die
+  Freigabe warnt „Eigenbeleg – nur in Ausnahmefällen anerkannt“.
+- **Einlagebeleg** (`Art` `einlagebeleg`, Sacheinlage): Waren, die der Inhaber
+  privat gekauft hat und dem Betrieb überlässt. Positionen mit Wert =
+  privater Brutto-Einkaufspreis, Verkäufer und Kaufdatum; die privaten
+  Kaufbelege als **Anhänge** (`elager_eingangsbeleg_anhang`). PDF
+  „Einlagebeleg“ mit Summe, Hinweis „Sacheinlage aus dem Privatvermögen“ und
+  Unterschriftszeile. Immer `Zahlung_Privat`; gebucht wird bei der Freigabe
+  **eine** Buchung über die Summe: Buchungsfall des Belegs (Vorgabe
+  `wareneingang`) an Privateinlagen. Das ist die einfachste GoBD-saubere
+  Variante: ein Beleg, eine Buchung, Belege als Anhang. Verschiedene
+  Aufwandsarten sind getrennte Einlagebelege. Die Adresse des Inhabers
+  (Einlegender) ist schon beim Erstellen Pflicht – sie steht im PDF und die
+  Freigabe braucht sie; sie bekommt wie jeder Lieferant eine
+  Kreditorennummer, auf der nie etwas offen steht.
+- **Positionen aus Lagerbewegungen:** Vorschläge sind Zugänge, deren Grund
+  das Wort „Einlage“ nennt (auch „Sacheinlage“, „Privateinlage“; nicht
+  „Einlagerung“, „einlagern“). Mit Projekt zählt die `Projekt_ID` der
+  Bewegung; nur ohne sie „Projekt <id>“ im Grund als ganze Zahl („Projekt 4“
+  ist nicht 40). Dazu Entnahmen für das Projekt – aber nicht, wenn derselbe
+  Teil (Variante) schon als Einlage-Zugang vorgeschlagen ist (dieselbe Ware
+  nur einmal, der Zugang zuerst). Die Position merkt sich `bewegung_id`; eine
+  Bewegung steckt höchstens in einem Einlagebeleg (neu oder freigegeben),
+  Vorschläge zeigen ihn an. Wert, Verkäufer und Kaufdatum trägt der Nutzer
+  ein (das Datum der Lagerbuchung ist nur Hinweis, kein Kaufdatum).
+- **Anhänge** (`elager_eingangsbeleg_anhang`: `Eingangsbeleg_ID`, `Nr`,
+  `Datei`, `Datei_Name`, `Datei_Typ`, `Datei_SHA256`, `Erfasst_Von`): nur an
+  einen Beleg mit Status `neu` und mit neuer Nummer (Trigger), nie geändert
+  oder gelöscht; höchstens 20 je Beleg, 20 MB je Datei, 40 MB zusammen.
+- Beide fließen über `Projekt_ID` in das Ergebnis je Projekt ein. Eigen- und
+  Einlagebeleg ersetzen keine Prüfung durch den Steuerberater.
+- **PDF in der Schreibtransaktion:** Nummer, Beleg, PDF und Anhänge entstehen
+  in einer Transaktion (alles oder nichts). Das Typst-Rendern läuft darin und
+  hält den Nummernkreis so lange gesperrt (Bruchteile einer Sekunde) – bewusst
+  in Kauf genommen.
+- **Upgrade v35/v36 → v37:** Die neuen Spalten kommen per `ALTER TABLE`; ihre
+  CHECKs (`Zahlung_Privat`, `Art`) setzt ElageR auf PostgreSQL und
+  MariaDB/MySQL als benannte Constraints `elager_eingangsbeleg_privat_ck`
+  bzw. `…_art_ck` nach (einmal; PostgreSQL prüft den Namen, MariaDB als
+  TRY-Schritt). SQLite kann einer bestehenden Tabelle keinen CHECK geben:
+  dort bleiben die Spalten nach einem Upgrade ungeprüft; ElageR schreibt nur
+  gültige Werte, die Sperr-Trigger halten sie fest.
+
 ## Auswertungen
 
 - **Offene Posten** je Kunde und Rechnung (Saldo ≠ 0), mit Fälligkeit und
@@ -347,6 +419,49 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   wenn sie bezahlt sind. **Vorschlag, offen:** Zuordnung der Konten zu den Zeilen
   der Anlage EÜR als weitere Spalte in der Kontenzuordnung; das Formular selbst
   füllt der Steuerberater bzw. ELSTER aus.
+- **Ergebnis je Projekt** (Nutzer, 18.12.2026; umgesetzt mit `feat/projekt-ergebnis`,
+  `src/domain/projectresult.rs`): was ein Kundenprojekt eingebracht hat, als
+  **interne Auswertung**, keine Steuerberechnung (die Gewinnermittlung kommt
+  mit der EÜR in J3). Quelle ist allein das Journal; Entwürfe und Belege mit
+  Status `neu` haben keine Buchungen und zählen nicht.
+  - **Zuordnung:** Rechnung (`Art` Rechnung, ausgestellt) über ihr
+    `Projekt_ID`; Eingangsbeleg (freigegeben oder storniert) über sein
+    `Projekt_ID`, sonst über `Bestellung_ID`, wenn die Positionen der
+    Bestellung genau ein Projekt nennen (`bestellen.Projekt_ID`). Nennt die
+    Bestellung mehrere Projekte, wird der Beleg **nicht** gezählt und als
+    „nicht eindeutig“ gemeldet (bei jedem der genannten Projekte und in der
+    Übersicht); Abhilfe: Projekt am Beleg eintragen.
+  - **Erlöse:** die Erlösbuchungen (`erloese_…`) der Rechnungen, mit
+    Vorzeichen über das Forderungskonto (Soll Forderungen = Erlös); das Storno
+    (Gegenbuchung mit `Rechnung_ID` der stornierten Rechnung) gleicht aus,
+    gewährtes Skonto (`skonto_…`) mindert. Umsatzsteuerbuchungen zählen nicht:
+    als Kleinunternehmer ist der Erlös brutto, bei Regelbesteuerung netto –
+    die Auswertung folgt der Buchung und zeigt die Basis (`brutto`/`netto`)
+    nach der Betriebs-Einstellung des Tages. **Bekannte Grenze:** Die Basis
+    kommt aus der heute gültigen Firmenversion; wechselt der Betrieb die
+    Besteuerung, mischt ein Zeitraum über den Wechsel brutto und netto
+    gebuchte Belege unter einer Basis.
+  - **Aufwand:** die Aufwandsbuchungen der Eingangsbelege (ihr Buchungsfall,
+    Gebühren), Storni negativ; Zahlungen, Verbindlichkeiten und Vorsteuer
+    zählen nicht. Gegliedert nach Material (`wareneingang`), Fremdleistung,
+    Werkzeug/GWG und Sonstiges. Gebühren von Zahlungseingängen auf Rechnungen
+    des Projekts zählen als sonstiger Aufwand.
+  - **Ergebnis** = Erlöse − Aufwand; **Marge** = Ergebnis / Erlöse in %
+    (eine Nachkommastelle, ohne Erlöse keine). Gerechnet mit `Decimal`, keine
+    Gleitkommasummen.
+  - **Davon bezahlt / offen:** Zahlungen im Zeitraum (Zahlung − Zahlungsstorno;
+    bei schon bei der Freigabe bezahlten Belegen die Freigabe selbst) und der
+    offene Saldo auf Forderungen bzw. Verbindlichkeiten **am Ende des
+    Zeitraums** (alle Buchungen bis `bis`). Diese Beträge sind immer brutto;
+    ein negativer offener Betrag einer Rechnung ist ein Guthaben des Kunden.
+  - **Zeitraum** (optional, `von`/`bis`): Belegdatum der **Buchungen**; ein
+    Beleg ohne Buchung im Zeitraum fehlt. Ein Storno in einem späteren
+    Zeitraum mindert also diesen, nicht den der Rechnung (wie im Journal).
+  - REST `GET /api/sales/projects/{id}/result` und
+    `GET /api/sales/project-results?sort=ergebnis|erloese|aufwand|marge|projekt&aufsteigend=true`
+    (Recht wie die Buchhaltung: `einstellungen`), MCP `project_result`
+    (lesend). Oberfläche: Reiter „Ergebnis“ im Projekt (nur mit dem Recht)
+    und „Ergebnis je Projekt“ unter Verkauf → Buchhaltung. Keine DDL-Änderung.
 
 ## Unverbindliche Prognosen
 
@@ -398,8 +513,15 @@ Perioden werden als festgeschrieben exportiert.
   `release_incoming_document`, `book_incoming_payment`,
   `cancel_incoming_payment`, `cancel_incoming_document`,
   `fetch_incoming_mail` nur mit `confirm: true`; `update_incoming_document`
-  nur für neue Belege.
-- MCP: `list_bookings`, `open_items`, `account_balance` lesend;
+  nur für neue Belege. Ab v37 `create_own_receipt` (Eigenbeleg) und
+  `create_deposit_receipt` (Einlagebeleg, Anhänge als Base64) nur mit
+  `confirm: true`, `deposit_suggestions` lesend; REST
+  `POST /api/sales/incoming/own` (Multipart `felder` + `anhang`),
+  `GET /api/sales/incoming/deposit-suggestions`,
+  `GET /api/sales/incoming/{id}/attachments/{nr}`.
+- Reiter „Ergebnis je Projekt“ (Verkauf → Buchhaltung) und „Ergebnis“ im
+  Projekt: siehe Auswertungen.
+- MCP: `list_bookings`, `open_items`, `account_balance`, `project_result` lesend;
   `book_payment` und `post_manual_booking` nur mit ausdrücklicher Bestätigung
   (`confirm: true`); kein MCP-Werkzeug zum Festschreiben. Bankdaten von
   Kunden per MCP nur gekürzt.

@@ -2,7 +2,7 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 183 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 187 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
 description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 183 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElageR bietet 187 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -61,8 +61,8 @@ ElageR bietet 183 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Revisionen, Varianten, Firmware | `project_revisions`, **`release_project_revision`**, **`update_project_revision`**, **`start_new_revision`**, **`create_project_variant`**, **`update_project_variant`**, **`delete_project_variant`** !, **`init_project_repo`**, `firmware_releases`, **`init_firmware_repo`**, **`release_firmware`**, `release_files`, **`add_release_file`**, `project_gerber_zip`, **`regenerate_gerbers`**, `project_orders` |
 | Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
 | Betrieb, Konten | `get_company`, **`set_company`**, `list_bank_accounts`, **`set_bank_account`**, `list_mail_accounts`, **`set_account`**, **`import_accounts`** !, `check_numbers` |
-| Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
-| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** ! |
+| Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, `project_result`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
+| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** !, **`create_own_receipt`** !, **`create_deposit_receipt`** !, `deposit_suggestions` |
 | Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
 | Mail | `mail_folders`, `mail_list`, `mail_read`, **`mail_send`** ! (nur mit dem Recht `mail`, siehe [Mail]({{< relref "mail.md" >}})) |
 | Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests`, `camera_snapshot`, `camera_read_code`, `camera_hold` |

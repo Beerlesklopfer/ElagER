@@ -9,6 +9,7 @@
   import Modal from './Modal.svelte';
   import PdfPreview from './PdfPreview.svelte';
   import SearchSelect from './SearchSelect.svelte';
+  import OwnReceiptDialog from './OwnReceiptDialog.svelte';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
@@ -18,7 +19,8 @@
   import { decInput, localToday } from '../lib/sales.js';
   import { EXPENSE_CASES, MONEY_FIELDS, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
-  let { view = 'incoming' } = $props();
+  // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
+  let { view = 'incoming', openId = null } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
 
   let status = $state('');
@@ -101,6 +103,7 @@
       docOpen = true;
     } catch (e) { fail(e); }
   }
+  $effect(() => { if (openId) openDoc(openId); });
   function setDoc(d) { doc = d; form = toForm(d); load(); }
   async function save(e) {
     e?.preventDefault();
@@ -170,6 +173,27 @@
       a.href = url; a.download = doc.datei_name || `${doc.belegnr}.bin`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (err) { fail(err); }
+  }
+
+  // a further file (v37: the private receipts of a contribution): always downloaded
+  async function showAttachment(a) {
+    try {
+      const b = await (await api.raw(`/sales/incoming/${doc.id}/attachments/${a.nr}`)).blob();
+      const url = URL.createObjectURL(b);
+      const el = document.createElement('a');
+      el.href = url; el.download = a.datei_name || `${doc.belegnr}-${a.nr}`; el.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (err) { fail(err); }
+  }
+
+  // ---- own receipt / contribution in kind (v37) ----
+  let ownOpen = $state(false);
+  let ownKind = $state('eigenbeleg');
+  function openOwn(k) { ownKind = k; ownOpen = true; }
+  function ownCreated(d) {
+    toast(t('incoming.captured', { nr: d.belegnr }));
+    load();
+    openDoc(d.id);
   }
 
   // ---- payment ----
@@ -266,9 +290,11 @@
         <option value="bank">{t('sales.pay_bank')}</option>
         <option value="kasse">{t('sales.pay_cash')}</option>
         <option value="paypal">{t('sales.pay_paypal')}</option>
+        <option value="privat">{t('incoming.pay_private')}</option>
       </select>
     </label>
-    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable} /></label>{/if}
+    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>{/if}
+    {#if f.zahlungsart === 'privat'}<p class="small muted wide">{t('incoming.pay_private_hint')}</p>{/if}
     <label class="field wide">{t('incoming.note')}<textarea rows="2" bind:value={f.bemerkung} disabled={!editable}></textarea></label>
   </div>
 {/snippet}
@@ -281,6 +307,8 @@
     </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('incoming.search')} aria-label={t('incoming.search')} />
     <button class="btn" onclick={poll} disabled={polling} title={t('incoming.poll_hint')}>{t('incoming.poll')}</button>
+    <button class="btn" onclick={() => openOwn('eigenbeleg')} title={t('own.own_hint')}>{t('own.own_create')}</button>
+    <button class="btn" onclick={() => openOwn('einlagebeleg')} title={t('own.deposit_hint')}>{t('own.deposit_create')}</button>
     <button class="btn primary" onclick={openCapture}>{t('incoming.capture')}</button>
   {:else}
     <span class="grow small muted">{t('incoming.payables_intro')}</span>
@@ -317,7 +345,7 @@
         <tbody>
           {#each rows as r (r.id)}
             <tr class="click" onclick={() => openDoc(r.id)}>
-              <td class="mono"><button class="link mono" type="button" onclick={(e) => { e.stopPropagation(); openDoc(r.id); }}>{r.belegnr}</button>{#if r.quelle === 'imap'} <span class="small muted" title={t('incoming.from_mail')}>✉</span>{/if}</td>
+              <td class="mono"><button class="link mono" type="button" onclick={(e) => { e.stopPropagation(); openDoc(r.id); }}>{r.belegnr}</button>{#if r.quelle === 'imap'} <span class="small muted" title={t('incoming.from_mail')}>✉</span>{/if}{#if r.art}<div class="small copper">{t(`own.kind.${r.art}`)}</div>{/if}</td>
               <td>{r.lieferant_name ?? ''}{#if r.kreditor_nr}<div class="small muted mono">{r.kreditor_nr}</div>{/if}</td>
               <td class="mono">{r.fremd_belegnr ?? ''}</td>
               <td class="mono">{date(r.belegdatum)}</td>
@@ -388,7 +416,7 @@
       <p class="small">
         <span class={statusClass(doc.status)}>{t(`incoming.status.${doc.status}`)}</span>
         {#if doc.kreditor_nr} · {t('incoming.creditor')} <span class="mono">{doc.kreditor_nr}</span>{/if}
-        · {t(`incoming.source.${doc.quelle}`)}{#if doc.message_id} <span class="small muted">({doc.postfach})</span>{/if}
+        · {doc.art ? t(`own.kind.${doc.art}`) : t(`incoming.source.${doc.quelle}`)}{#if doc.message_id} <span class="small muted">({doc.postfach})</span>{/if}
         {#if doc.bestellung_nr} · {t('incoming.order')} <span class="mono">{doc.bestellung_nr}</span>{/if}
         {#if doc.freigegeben_am} · {t('incoming.released_on', { am: dateTime(doc.freigegeben_am), von: doc.freigegeben_von ?? '' })}{/if}
         {#if doc.saldo != null} · {t('journal.balance')} <strong class="mono">{euro(doc.saldo)}</strong>{/if}
@@ -401,6 +429,14 @@
       {/if}
       {#if doc.belegtyp && doc.belegtyp !== '380'}<p class="small">{t('incoming.doc_type')} <span class="mono">{doc.belegtyp}</span></p>{/if}
       {@render fields(form, doc.status === 'neu')}
+      {#if doc.anhaenge?.length}
+        <h4>{t('own.attachments')}</h4>
+        <ul class="files">
+          {#each doc.anhaenge as a (a.nr)}
+            <li><button class="link" type="button" onclick={() => showAttachment(a)}>{a.datei_name ?? `${t('own.attachment')} ${a.nr}`}</button> <span class="small muted mono" title="SHA-256">{a.datei_sha256.slice(0, 12)}…</span></li>
+          {/each}
+        </ul>
+      {/if}
       {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
       {#if doc.buchungen?.length}
         <h4>{t('journal.bookings')}</h4>
@@ -462,6 +498,8 @@
   {/snippet}
 </Modal>
 
+<OwnReceiptDialog bind:open={ownOpen} kind={ownKind} oncreated={ownCreated} />
+
 {#if doc}<PdfPreview bind:open={pdfOpen} path={`/sales/incoming/${doc.id}/file`} filename={doc.datei_name ?? `${doc.belegnr}.pdf`} title={doc.belegnr} />{/if}
 
 <style>
@@ -486,4 +524,5 @@
   .muted { color: var(--ink-2); }
   button.link { background: none; border: 0; padding: 0; color: var(--link, inherit); text-decoration: underline; cursor: pointer; }
   h4 { margin: var(--s2) 0 0; }
+  .files { margin: var(--s1, 4px) 0; padding-left: 1.2em; }
 </style>

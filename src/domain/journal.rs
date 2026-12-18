@@ -251,7 +251,7 @@ fn is_issue(b: &Booking) -> bool {
 
 /// The receivables account of an invoice: the account all its issue bookings
 /// share (the debit of a single one).
-fn receivable_of(rows: &[Booking]) -> Option<String> {
+pub(crate) fn receivable_of(rows: &[Booking]) -> Option<String> {
     let issue: Vec<&Booking> = rows.iter().filter(|b| is_issue(b)).collect();
     let first = issue.first()?;
     if issue.len() == 1 {
@@ -264,7 +264,7 @@ fn receivable_of(rows: &[Booking]) -> Option<String> {
 }
 
 /// Balance of an invoice on its receivables account `f`: debit +, credit −.
-fn balance(rows: &[Booking], f: &str) -> Decimal {
+pub(crate) fn balance(rows: &[Booking], f: &str) -> Decimal {
     rows.iter()
         .map(|b| match (b.soll_konto == f, b.haben_konto == f) {
             (true, false) => b.betrag,

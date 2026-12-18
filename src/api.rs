@@ -577,6 +577,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/open-items", get(journal_open_items))
         .route("/sales/journal/balance", get(journal_balance))
         .route("/sales/journal/backfill", post(journal_backfill))
+        .route("/sales/project-results", get(project_results))
+        .route("/sales/projects/{id}/result", get(project_result))
         .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
         .route("/sales/incoming/open", get(incoming_open))
         .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
@@ -591,6 +593,9 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/payment", post(incoming_payment))
         .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
         .route("/sales/incoming/{id}/file", get(incoming_file))
+        .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
+        .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
+        .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1467,6 +1472,28 @@ async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>
     Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
 }
 
+/// Period and sorting of the result per project (`domain::projectresult`).
+#[derive(Deserialize)]
+struct ResultQuery {
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+    sort: Option<String>,
+    aufsteigend: Option<bool>,
+}
+
+/// Result per project: all projects with documents in the period (read only, right like the bookkeeping).
+async fn project_results(State(st): State<Shared>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::Overview> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    let s = domain::projectresult::Sort { sort: q.sort, aufsteigend: q.aufsteigend };
+    Ok(Json(domain::projectresult::overview(&st.db, &f, &s).await?))
+}
+
+/// Result of one project with its documents.
+async fn project_result(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::ProjectResult> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    Ok(Json(domain::projectresult::project(&st.db, id, &f).await?))
+}
+
 /// Books what invoices issued before the journal lack; idempotent. Explicit only.
 async fn journal_backfill(State(st): State<Shared>, User(a): User, Json(c): Json<Confirm>) -> R<domain::journal::BackfillReport> {
     confirmed(&c, "Nachbuchen")?;
@@ -1538,6 +1565,52 @@ async fn incoming_create(State(st): State<Shared>, User(a): User, mut form: axum
     Ok(Json(domain::incoming::create(&st.db, &a, &felder, file, prefill).await?))
 }
 
+/// Creates an own receipt or a contribution in kind (v37) with its PDF: field
+/// `felder` (JSON of `ownreceipt::Input` plus `art` = eigenbeleg |
+/// einlagebeleg and `confirm: true`), files `anhang` (any number, the private
+/// receipts). Status neu: nothing is booked before the release.
+async fn incoming_own(State(st): State<Shared>, User(a): User, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut felder = None;
+    let mut files = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => felder = Some(field.text().await.map_err(bad)?),
+            "anhang" => {
+                let name = field.file_name().unwrap_or("anhang").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                files.push(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, anhang)")).into()),
+        }
+    }
+    let felder = felder.ok_or_else(|| domain::invalid("felder fehlt"))?;
+    let body: OwnReceiptBody = serde_json::from_str(&felder).map_err(|e| domain::invalid(format!("felder: {e}")))?;
+    confirmed(&Confirm { confirm: body.confirm }, if body.art == domain::incoming::KIND_DEPOSIT { "Einlagebeleg erstellen" } else { "Eigenbeleg erstellen" })?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::ownreceipt::create(&st.db, &store, &a, &body.art, &body.input, files).await?))
+}
+
+#[derive(Deserialize)]
+struct OwnReceiptBody {
+    art: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::ownreceipt::Input,
+}
+
+#[derive(Deserialize)]
+struct SuggestionQuery {
+    projekt_id: Option<i64>,
+}
+
+/// Lines for a contribution from stock movements (see `ownreceipt::suggestions`).
+async fn incoming_deposit_suggestions(State(st): State<Shared>, Query(q): Query<SuggestionQuery>) -> R<Vec<domain::ownreceipt::Suggestion>> {
+    Ok(Json(domain::ownreceipt::suggestions(&st.db, q.projekt_id).await?))
+}
+
 /// Changes a document while it is neu: the keys sent (null clears).
 async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<serde_json::Map<String, J>>) -> R<domain::incoming::IncomingDoc> {
     Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
@@ -1579,12 +1652,22 @@ async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path
 /// The stored file: PDF inline, everything else as download (never rendered).
 async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let (name, typ, bytes) = domain::incoming::file(&st.db, id).await?;
-    let safe = name.replace(['"', '\\', '\r', '\n'], "_");
+    stored_file(name, typ, bytes)
+}
+
+/// A further file of a document (v37: the private receipts of a contribution …).
+async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::incoming::attachment(&st.db, id, nr).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
+fn stored_file(name: String, typ: String, bytes: Vec<u8>) -> Result<Response, ApiError> {
     let pdf = typ == "application/pdf";
     let mut headers = HeaderMap::new();
     for (k, v) in [
         (header::CONTENT_TYPE, if pdf { typ.clone() } else { "application/octet-stream".to_string() }),
-        (header::CONTENT_DISPOSITION, format!("{}; filename=\"{safe}\"", if pdf { "inline" } else { "attachment" })),
+        (header::CONTENT_DISPOSITION, content_disposition(if pdf { "inline" } else { "attachment" }, &name)),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (header::CACHE_CONTROL, "private, no-store".to_string()),
         (header::REFERRER_POLICY, "no-referrer".to_string()),
@@ -1593,6 +1676,15 @@ async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<
     }
     headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox"));
     Ok((headers, bytes).into_response())
+}
+
+/// `Content-Disposition` for any file name: an ASCII fallback (`filename`) and
+/// the name itself percent-encoded (`filename*`, RFC 6266) – a header value
+/// must be visible ASCII, `ü` would otherwise end in a 500.
+fn content_disposition(disp: &str, name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect();
+    let utf8 = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("{disp}; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")
 }
 
 /// Mails of the incoming-invoice account that need a look (not captured, a note, a move failing).
@@ -4370,6 +4462,24 @@ async fn roles_delete(State(st): State<Shared>, access: Access, User(a): User, P
     crate::auth::delete_role(&st.db, &a, id).await?;
     st.auth.changed();
     Ok(ok())
+}
+
+#[cfg(test)]
+mod stored_file_tests {
+    use super::*;
+
+    /// A file name with umlauts gives a valid header (no 500): ASCII fallback plus `filename*`.
+    #[test]
+    fn non_ascii_file_name() {
+        for (typ, disp) in [("image/jpeg", "attachment"), ("application/pdf", "inline")] {
+            let r = stored_file("Quittung_Bäcker.jpg".into(), typ.into(), vec![1, 2, 3]).unwrap_or_else(|_| panic!("{typ}"));
+            let h = r.headers().get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().to_string();
+            assert_eq!(h, format!("{disp}; filename=\"Quittung_B_cker.jpg\"; filename*=UTF-8''Quittung%5FB%C3%A4cker%2Ejpg"));
+        }
+        let h = content_disposition("attachment", "a\"b\r\n.pdf");
+        assert!(h.parse::<header::HeaderValue>().is_ok(), "{h}");
+        assert!(h.starts_with("attachment; filename=\"a_b__.pdf\""), "{h}");
+    }
 }
 
 #[cfg(test)]

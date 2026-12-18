@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toForm, fromForm, amountsOk, EXPENSE_CASES } from './incoming.js';
+import { toForm, fromForm, amountsOk, EXPENSE_CASES, ownLines, suggestionLine } from './incoming.js';
 import { decInput } from './sales.js';
 
 test('a document becomes a form and back', () => {
@@ -35,4 +35,30 @@ test('amounts per rate add up', () => {
   assert.ok(!amountsOk({ brutto: '22,50', netto_19: '10', ust_19: '1,90', netto_7: '10', ust_7: '0,70' }, decInput));
   assert.ok(amountsOk({ brutto: '5' }, decInput));
   assert.equal(EXPENSE_CASES.length, 8);
+});
+
+test('own receipt lines: exact cents, empty rows skipped, bad rows refused', () => {
+  const r = ownLines([
+    { bezeichnung: 'Schlauchschellen', menge: '4', einzelpreis: '1,25' },
+    { bezeichnung: '', menge: '', einzelpreis: '' },
+    { bezeichnung: 'Kabelbinder', menge: '3', einzelpreis: '0,10' },
+  ], decInput);
+  assert.equal(r.summe, '5.30');
+  assert.equal(r.positionen.length, 2);
+  assert.ok(!('verkaeufer' in r.positionen[0]));
+  assert.equal(ownLines([{ bezeichnung: 'X', menge: '0', einzelpreis: '1' }], decInput), null);
+  assert.equal(ownLines([{ bezeichnung: '', menge: '1', einzelpreis: '1' }], decInput), null);
+  assert.equal(ownLines([{ bezeichnung: 'X', menge: '1', einzelpreis: '' }], decInput, true), null);
+  const d = ownLines([{ bezeichnung: 'Ventil', menge: '2', einzelpreis: '18,90', verkaeufer: ' Baumarkt ', kaufdatum: '2025-03-01' }], decInput, true);
+  assert.deepEqual(d.positionen[0], { bezeichnung: 'Ventil', menge: '2', einzelpreis: '18.90', verkaeufer: 'Baumarkt', kaufdatum: '2025-03-01' });
+  assert.equal(d.summe, '37.80');
+});
+
+test('a stock movement becomes an editable line', () => {
+  const l = suggestionLine({ bewegung_id: 7, bezeichnung: 'Magnetventil', menge: '2', epreis: null, bauteilvariante_id: 3, datum: '2025-03-01' });
+  assert.deepEqual([l.bezeichnung, l.menge, l.einzelpreis, l.bauteilvariante_id, l.kaufdatum, l.lager_datum], ['Magnetventil', '2', '', 3, '', '2025-03-01'], 'no purchase date from the stock booking');
+  const b = ownLines([{ ...l, einzelpreis: '18,90' }], decInput, true);
+  assert.equal(b.positionen[0].bewegung_id, 7);
+  assert.equal(b.positionen[0].kaufdatum, null);
+  assert.equal(suggestionLine({ bezeichnung: 'X', menge: '1', epreis: '1.5' }).einzelpreis, '1,5');
 });

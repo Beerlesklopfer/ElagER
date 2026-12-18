@@ -5,17 +5,23 @@
   // by period, account and document) and the open items. Bookings are written by
   // issuing, paying and cancelling invoices; "Nachbuchen" books what invoices issued
   // before the journal lack (asks first, the server needs confirm: true). The tabs
-  // "Eingangsbelege" and "Offene Verbindlichkeiten" (J2) are IncomingDocs.
+  // "Eingangsbelege" and "Offene Verbindlichkeiten" (J2) are IncomingDocs; "Ergebnis je
+  // Projekt" is ProjectResult (#/sales/journal?tab=ergebnis). #/sales/journal?eingangsbeleg=<id>
+  // opens that incoming document.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import IncomingDocs from './IncomingDocs.svelte';
+  import ProjectResult from './ProjectResult.svelte';
+  import { route } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  let mode = $state('journal'); // 'journal' | 'open' | 'incoming' | 'payables'
+  let mode = $state('journal'); // 'journal' | 'open' | 'incoming' | 'payables' | 'results'
+  const openDoc = $derived(Number(route.query.eingangsbeleg) || null);
+  $effect(() => { if (openDoc) mode = 'incoming'; else if (route.query.tab === 'ergebnis') mode = 'results'; });
   let periode = $state('');
   let konto = $state('');
   let beleg = $state('');
@@ -25,7 +31,7 @@
   let timer;
 
   async function load() {
-    if (mode === 'incoming' || mode === 'payables') return;
+    if (mode === 'incoming' || mode === 'payables' || mode === 'results') return;
     try {
       if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
       else items = await api.get('/sales/journal/open-items');
@@ -73,8 +79,9 @@
       <button role="tab" aria-selected={mode === 'open'} class:on={mode === 'open'} onclick={() => (mode = 'open')}>{t('journal.open_items')}</button>
       <button role="tab" aria-selected={mode === 'incoming'} class:on={mode === 'incoming'} onclick={() => (mode = 'incoming')}>{t('incoming.title')}</button>
       <button role="tab" aria-selected={mode === 'payables'} class:on={mode === 'payables'} onclick={() => (mode = 'payables')}>{t('incoming.payables')}</button>
+      <button role="tab" aria-selected={mode === 'results'} class:on={mode === 'results'} onclick={() => (mode = 'results')}>{t('journal.results')}</button>
     </div>
-    {#if mode === 'incoming' || mode === 'payables'}
+    {#if mode === 'incoming' || mode === 'payables' || mode === 'results'}
       <span class="grow"></span>
     {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
@@ -85,9 +92,11 @@
     {/if}
     {#if mode === 'journal' || mode === 'open'}<button class="btn" onclick={backfill} disabled={backfilling} title={t('journal.backfill_hint')}>{t('journal.backfill')}</button>{/if}
   </header>
-  {#if mode === 'incoming' || mode === 'payables'}
+  {#if mode === 'results'}
+    <section class="panel"><ProjectResult /></section>
+  {:else if mode === 'incoming' || mode === 'payables'}
     <p class="small muted">{t('incoming.intro')}</p>
-    <IncomingDocs view={mode} />
+    <IncomingDocs view={mode} openId={mode === 'incoming' ? openDoc : null} />
   {:else}
   <p class="small muted">{t('journal.intro')}</p>
 

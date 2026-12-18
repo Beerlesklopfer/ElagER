@@ -712,6 +712,12 @@ async fn server_suite(db: &Db) {
 
     // the incoming documents (v35): no booking before the release, locks, creditors, balances
     crate::domain::incoming::tests::server_suite(db).await;
+
+    // the result per project: revenue less expense from the journal
+    crate::domain::projectresult::tests::server_suite(db, &store).await;
+
+    // own receipts and contributions in kind (v37): PDF, attachments, release
+    crate::domain::ownreceipt::tests::server_suite(db, &store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

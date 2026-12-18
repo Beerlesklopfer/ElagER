@@ -147,6 +147,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "book_payment", description: "Book a payment received for an issued invoice (Zahlung erfassen) in the journal: bank or cash (konto) to receivables, amount betrag (default the open balance; partial and over-payments allowed, an over-payment leaves a credit of the customer), optional cash discount skonto (small business) and bank fees gebuehr as own bookings. Bookings are final (GoBD): only a reversal corrects them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true. Returns the new status, the open balance (saldo) and the booking numbers.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount received in euro, as string (e.g. \"49.90\"); default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank", "description": "own account: bank, cash (kasse) or PayPal"}, "bankkonto_id": {"type": "integer", "description": "own bank account (list_bank_accounts); default the standard account"}, "gegen_bankkonto_id": {"type": "integer", "description": "the customer's bank account, if known"}, "skonto": {"type": ["string", "number"], "description": "cash discount granted (small business only)"}, "gebuehr": {"type": ["string", "number"], "description": "bank fees of this payment (not for cash)"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this payment"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "list_bookings", description: "The booking journal (double-entry, Buchungsjournal), newest first: buchungsnr (BU<year>-…), belegdatum, soll_konto/haben_konto (account numbers), betrag (always > 0, decimal string), buchungsfall, belegart (Rechnung, Storno, Zahlung …), belegnr, rechnung_id, adr_id (debtor), storno_von_id (reversed booking), text, periode. Filter by periode (YYYY-MM) or von/bis (YYYY-MM-DD), konto (debit or credit), beleg (document or booking number), rechnung_id, adr_id.", schema: || obj(json!({"periode": {"type": "string"}, "von": {"type": "string"}, "bis": {"type": "string"}, "konto": {"type": "string"}, "beleg": {"type": "string"}, "rechnung_id": {"type": "integer"}, "adr_id": {"type": "integer"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
         Tool { name: "open_items", description: "Open items (offene Posten) from the journal: invoices whose balance is not 0, oldest first, with total (betrag), payments received (bezahlt), open balance (saldo; negative = credit of the customer), due date and days overdue. Optional adr_id: one customer.", schema: || obj(json!({"adr_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "project_result", description: "Result per project (Ergebnis je Projekt), read from the journal only: revenue (erloese) of the project's issued invoices less cancellations and cash discounts, expense (aufwand) of its released incoming documents (by Projekt_ID, else through the purchase order when its lines name exactly one project), split into material, fremdleistung, werkzeug (tools/GWG) and sonstige; ergebnis = erloese - aufwand, marge in percent, paid (bezahlt) and open (offen) amounts, the documents (belege) and incoming documents whose order names several projects (nicht_eindeutig, not counted). Drafts and documents with status neu never count. Amounts are decimal strings, gross for a small business (basis brutto), net under regular taxation. An internal evaluation, no tax calculation. With projekt_id one project, without it the overview of all projects (sort: ergebnis, erloese, aufwand, marge, projekt). Optional period von/bis (YYYY-MM-DD, booking date).", schema: || obj(json!({"projekt_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}, "sort": {"type": "string", "enum": ["ergebnis", "erloese", "aufwand", "marge", "projekt"], "default": "ergebnis"}, "aufsteigend": {"type": "boolean", "default": false}}), &[]), read_only: true, destructive: false },
         Tool { name: "list_incoming_documents", description: "Incoming documents (Eingangsbelege: supplier invoices, receipts), newest first: belegnr (EB<year>-…), status (neu = captured, nothing booked; freigegeben = booked and locked; verworfen; storniert), supplier (adr_id, kreditor_nr 70000–99999, lieferant_name), fremd_belegnr (the supplier's number), dates, amounts as decimal strings, buchungsfall, quelle (manuell or imap), saldo (open payable) and bezahlt. Filter status (also offen = released with open balance), q (number or supplier), jahr, adr_id, limit.", schema: || obj(json!({"status": {"type": "string", "enum": ["neu", "freigegeben", "verworfen", "storniert", "offen"]}, "q": {"type": "string"}, "jahr": {"type": "integer"}, "adr_id": {"type": "integer"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
         Tool { name: "get_incoming_document", description: "One incoming document with all fields, its bookings in the journal (buchungen), the open payable (saldo) and what was paid (bezahlt). The file itself: REST /api/sales/incoming/<id>/file.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}}), &["eingangsbeleg_id"]), read_only: true, destructive: false },
         Tool { name: "open_payables", description: "Open payables (offene Verbindlichkeiten): released incoming documents whose balance on the payables account is not 0, oldest first, with amount, paid, open balance (saldo), creditor number, due date and days overdue. Optional adr_id: one supplier.", schema: || obj(json!({"adr_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
@@ -166,10 +167,21 @@ fn tools() -> Vec<Tool> {
             obj(f, &["eingangsbeleg_id", "confirm"])
         }, read_only: false, destructive: true },
         Tool { name: "discard_incoming_document", description: "DISCARD an incoming document with status neu (verworfen: wrong, twice, no invoice); its number stays used, nothing is booked. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
-        Tool { name: "release_incoming_document", description: "RELEASE (freigeben) an incoming document: books its gross amount in the journal (small business § 19 UStG, no input tax): expense (buchungsfall) to payables with the supplier as creditor, or – when zahlungsart is set – expense to bank, cash or PayPal dated bezahlt_am. Locks the document for good (GoBD); only cancel_incoming_document reverses it. Refused under regular taxation (input tax not booked yet), for a GWG over 800 EUR net, a duplicate invoice number of the supplier, missing supplier, date, amount or case, or amounts per rate that do not add up. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this document"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "release_incoming_document", description: "RELEASE (freigeben) an incoming document: books its gross amount in the journal (small business § 19 UStG, no input tax): expense (buchungsfall) to payables with the supplier as creditor, or – when zahlungsart is set – expense to bank, cash or PayPal dated bezahlt_am, or with zahlungsart privat expense to private deposits (Privateinlagen, the owner paid privately). Locks the document for good (GoBD); only cancel_incoming_document reverses it. Refused under regular taxation (input tax not booked yet), for a GWG over 800 EUR net, a duplicate invoice number of the supplier, missing supplier, date, amount or case, or amounts per rate that do not add up. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book this document"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "book_incoming_payment", description: "Book a payment of a released, open incoming document: payables to bank, cash (kasse) or PayPal, amount betrag (default the open balance; partial payments allowed, never more than is open), optional fee gebuehr (bank or PayPal, own booking). Bookings are final (GoBD): only cancel_incoming_payment reverses them. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string", "description": "payment date YYYY-MM-DD (default today; not in the future, not before the invoice date)"}, "betrag": {"type": ["string", "number"], "description": "amount paid in euro as string; default the open balance"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"], "default": "bank"}, "bankkonto_id": {"type": "integer", "description": "own bank account (bank only); default the standard account"}, "gebuehr": {"type": ["string", "number"], "description": "fee of this payment (not for cash)"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_incoming_payment", description: "Reverse ONE payment of an incoming document as a whole (Zahlungsstorno): its booking payables to bank/cash/PayPal (buchung_id from get_incoming_document buchungen) and the fee booked with it, each mirrored; dated am (default today). Irreversible; at most once. NEVER call this without the user's explicit consent for exactly this payment; then pass confirm=true.", schema: || obj(json!({"buchung_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["buchung_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_incoming_document", description: "CANCEL (stornieren) a released incoming document that was captured wrongly: every booking of it not reversed yet is mirrored – the release as Storno AND every payment booked for it as Zahlungsstorno (the payments are reversed too: the money counts as not paid in the books) –, dated am (default today), status storniert, balance 0. Not for a refund or credit note of the supplier. Irreversible. NEVER call this without the user's explicit consent for exactly this document; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "am": {"type": "string"}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "create_own_receipt", description: "CREATE an own receipt (Eigenbeleg) for ONE expense whose original receipt is missing (lost, cash purchase without receipt): ElageR renders a PDF \"Eigenbeleg\" (number EB<year>-…, all details, creation date and user, a signature line) and stores it as the file of a new incoming document with status neu, art eigenbeleg; nothing is booked until release_incoming_document. Tax offices accept own receipts only in exceptions – the release shows that warning. Required: belegdatum (YYYY-MM-DD, not in the future), seller/recipient as adr_id or name (an address is needed for the release), positionen (bezeichnung, menge > 0, einzelpreis gross; optional bauteilvariante_id), grund (why the original is missing), buchungsfall (expense case). Optional brutto (must equal the sum of the lines), projekt_id, zahlungsart (bank, kasse, paypal, privat; none = open payable), bezahlt_am (default belegdatum), text, bemerkung. Everything the PDF shows (amount, date, seller, payment, case, project, reason) is fixed afterwards; only an address whose name is the free name may be added. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || {
+            let mut s = own_receipt_schema(false);
+            s["required"] = json!(["belegdatum", "positionen", "grund", "buchungsfall", "confirm"]);
+            s
+        }, read_only: false, destructive: true },
+        Tool { name: "create_deposit_receipt", description: "CREATE a contribution in kind (Einlagebeleg, Sacheinlage): goods the owner bought privately and gives to the business. ElageR renders a PDF \"Einlagebeleg\" (lines, total, \"Sacheinlage aus dem Privatvermögen\", signature line) and stores it with the private purchase receipts as attachments (anhaenge: datei_name + datei_base64 each; locked after the release; over HTTP one MCP request carries at most 16 MiB, base64 included – about 12 MB of files: larger sets go through REST POST /api/sales/incoming/own) as an incoming document with status neu, art einlagebeleg, zahlungsart privat. release_incoming_document then books the total on buchungsfall (default wareneingang) against private deposits (Privateinlagen, SKR03 1890 / SKR04 2180). Required: belegdatum (date of the contribution), adr_id (the owner's address: in the PDF, needed for the release), positionen (bezeichnung, menge > 0, einzelpreis = private gross purchase price per unit, verkaeufer = where bought, kaufdatum; optional bauteilvariante_id). Optional projekt_id (counts for project_result), brutto (must equal the sum), text, bemerkung. deposit_suggestions proposes lines from stock movements. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || {
+            let mut s = own_receipt_schema(true);
+            s["required"] = json!(["belegdatum", "adr_id", "positionen", "confirm"]);
+            s
+        }, read_only: false, destructive: true },
+        Tool { name: "deposit_suggestions", description: "Lines for a contribution in kind (create_deposit_receipt) from stock movements: stock receipts whose reason names a contribution (\"Einlage\") and – with projekt_id – only those of that project plus the withdrawals for that project. Each: bewegung_id, art (zugang/abgang), datum, bauteil/variante ids, bezeichnung, menge (positive), epreis (if the movement has one; usually the value must come from the user), grund, kiste. Reads only.", schema: || obj(json!({"projekt_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "fetch_incoming_mail", description: "Fetch incoming invoices from the mail account with the purpose Eingangsrechnungen now (also done every few minutes with the reply poll): every PDF/XML attachment of a mail becomes one incoming document with status neu (prefilled, nothing booked), each only once; the mail is then moved to ElageR/erfasst or the project folder of its purchase order. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "account_balance", description: "Debit and credit sums and balance (soll − haben) of an account number of the journal (e.g. 1400 receivables, 1200 bank in SKR03), optionally of one debtor (adr_id) and a date range von/bis (YYYY-MM-DD).", schema: || obj(json!({"konto": {"type": "string"}, "adr_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &["konto"]), read_only: true, destructive: false },
         Tool { name: "backfill_bookings", description: "Book in the journal what invoices issued, paid or cancelled before the journal existed lack (issue, payment recorded then, reversal by the cancellation invoice), with their original dates. Idempotent: a second run books nothing. Bookings are final. NEVER call this without the user's explicit consent; then pass confirm=true. Returns the new booking numbers and the invoices that could not be booked (e.g. incomplete account mapping).", schema: || obj(json!({"confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["confirm"]), read_only: false, destructive: true },
@@ -840,8 +852,44 @@ fn split_options(a: &J) -> domain::reserve::SplitOptions {
     }
 }
 
+/// The input of create_own_receipt (`deposit` false) and create_deposit_receipt.
+fn own_receipt_schema(deposit: bool) -> J {
+    let mut line = json!({
+        "bezeichnung": {"type": "string"},
+        "menge": {"type": ["string", "number"]},
+        "einzelpreis": {"type": ["string", "number"], "description": if deposit { "private gross purchase price per unit (EUR)" } else { "gross per unit (EUR)" }},
+        "bauteilvariante_id": {"type": "integer"},
+    });
+    if deposit {
+        line["verkaeufer"] = json!({"type": "string", "description": "where it was bought privately"});
+        line["kaufdatum"] = json!({"type": "string", "description": "YYYY-MM-DD"});
+        line["bewegung_id"] = json!({"type": "integer", "description": "the stock movement from deposit_suggestions (each movement in one contribution only)"});
+    }
+    let mut p = json!({
+        "belegdatum": {"type": "string", "description": "YYYY-MM-DD"},
+        "adr_id": {"type": "integer"},
+        "positionen": {"type": "array", "items": {"type": "object", "properties": line, "required": ["bezeichnung", "menge", "einzelpreis"]}},
+        "brutto": {"type": ["string", "number"], "description": "gross total; must equal the sum of the lines"},
+        "projekt_id": {"type": "integer"},
+        "text": {"type": "string"},
+        "bemerkung": {"type": "string"},
+        "confirm": {"type": "boolean"},
+    });
+    if deposit {
+        p["buchungsfall"] = json!({"type": "string", "default": "wareneingang"});
+        p["anhaenge"] = json!({"type": "array", "items": {"type": "object", "properties": {"datei_name": {"type": "string"}, "datei_base64": {"type": "string"}}, "required": ["datei_name", "datei_base64"]}});
+    } else {
+        p["name"] = json!({"type": "string", "description": "seller/recipient as free text when there is no address"});
+        p["grund"] = json!({"type": "string", "description": "why the original receipt is missing"});
+        p["buchungsfall"] = json!({"type": "string"});
+        p["zahlungsart"] = json!({"type": "string", "enum": ["bank", "kasse", "paypal", "privat"]});
+        p["bezahlt_am"] = json!({"type": "string"});
+    }
+    json!({"type": "object", "properties": p})
+}
+
 /// The fields of an incoming document (create/update tools).
-const FIELDS: &str = r#"{"adr_id": {"type": "integer", "description": "supplier address (list_addresses); its VAT id, IBAN and name are taken over"}, "lieferant_name": {"type": "string"}, "lieferant_anschrift": {"type": "string"}, "lieferant_ustidnr": {"type": "string"}, "lieferant_iban": {"type": "string"}, "fremd_belegnr": {"type": "string", "description": "the supplier's invoice number"}, "belegdatum": {"type": "string", "description": "invoice date YYYY-MM-DD"}, "eingang_am": {"type": "string", "description": "date received YYYY-MM-DD (default today; gives the year of the EB number)"}, "faellig": {"type": "string", "description": "due date YYYY-MM-DD"}, "brutto": {"type": ["string", "number"], "description": "gross amount in euro as string, e.g. \"119.00\""}, "netto_19": {"type": ["string", "number"]}, "ust_19": {"type": ["string", "number"]}, "netto_7": {"type": ["string", "number"]}, "ust_7": {"type": ["string", "number"]}, "netto_0": {"type": ["string", "number"]}, "buchungsfall": {"type": "string", "description": "expense case of the account mapping: wareneingang, werkzeug, gwg (up to 800 EUR net), buerobedarf, porto, software, fremdleistung, nebenkosten_geldverkehr, or a custom case aufwand_… of the mapping"}, "text": {"type": "string", "description": "booking text"}, "zahlungsart": {"type": ["string", "null"], "enum": ["bank", "kasse", "paypal", null], "description": "set only when already paid at release (then bezahlt_am is needed): books expense to that account instead of payables"}, "bezahlt_am": {"type": "string"}, "zahlungskonto_id": {"type": "integer", "description": "own bank account (zahlungsart bank only)"}, "bestellung_id": {"type": "integer", "description": "purchase order (elager_bestellung)"}, "projekt_id": {"type": "integer"}, "bemerkung": {"type": "string"}}"#;
+const FIELDS: &str = r#"{"adr_id": {"type": "integer", "description": "supplier address (list_addresses); its VAT id, IBAN and name are taken over"}, "lieferant_name": {"type": "string"}, "lieferant_anschrift": {"type": "string"}, "lieferant_ustidnr": {"type": "string"}, "lieferant_iban": {"type": "string"}, "fremd_belegnr": {"type": "string", "description": "the supplier's invoice number"}, "belegdatum": {"type": "string", "description": "invoice date YYYY-MM-DD"}, "eingang_am": {"type": "string", "description": "date received YYYY-MM-DD (default today; gives the year of the EB number)"}, "faellig": {"type": "string", "description": "due date YYYY-MM-DD"}, "brutto": {"type": ["string", "number"], "description": "gross amount in euro as string, e.g. \"119.00\""}, "netto_19": {"type": ["string", "number"]}, "ust_19": {"type": ["string", "number"]}, "netto_7": {"type": ["string", "number"]}, "ust_7": {"type": ["string", "number"]}, "netto_0": {"type": ["string", "number"]}, "buchungsfall": {"type": "string", "description": "expense case of the account mapping: wareneingang, werkzeug, gwg (up to 800 EUR net), buerobedarf, porto, software, fremdleistung, nebenkosten_geldverkehr, or a custom case aufwand_… of the mapping"}, "text": {"type": "string", "description": "booking text"}, "zahlungsart": {"type": ["string", "null"], "enum": ["bank", "kasse", "paypal", "privat", null], "description": "set only when already paid at release (then bezahlt_am is needed): books expense to that account instead of payables; privat = the owner paid with private money: expense to private deposits (privateinlage), no payable, bezahlt_am defaults to belegdatum"}, "bezahlt_am": {"type": "string"}, "zahlungskonto_id": {"type": "integer", "description": "own bank account (zahlungsart bank only)"}, "bestellung_id": {"type": "integer", "description": "purchase order (elager_bestellung)"}, "projekt_id": {"type": "integer"}, "bemerkung": {"type": "string"}}"#;
 
 fn arg_i(a: &J, k: &str) -> Option<i64> {
     a.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str()?.parse().ok()))
@@ -1778,13 +1826,29 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             };
             json!({"order": orders::change_line(db, &actor, id, &change).await?})
         }
+        "project_result" => {
+            let date = |k: &str| -> Result<Option<chrono::NaiveDate>> {
+                arg_s(a, k)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| domain::invalid(format!("{k}: Datum JJJJ-MM-TT erwartet"))))
+                    .transpose()
+            };
+            let f = domain::projectresult::Filter { von: date("von")?, bis: date("bis")? };
+            match arg_i(a, "projekt_id") {
+                Some(id) => serde_json::to_value(domain::projectresult::project(db, id, &f).await?)?,
+                None => {
+                    let s = domain::projectresult::Sort { sort: arg_s(a, "sort"), aufsteigend: a.get("aufsteigend").and_then(J::as_bool) };
+                    serde_json::to_value(domain::projectresult::overview(db, &f, &s).await?)?
+                }
+            }
+        }
         "mail_folders" | "mail_list" | "mail_read" | "mail_send" => Box::pin(crate::mailapp::mcp::call(st, sess.user.as_deref(), &actor, name, a)).await?,
         "list_invoices" | "get_invoice" | "create_invoice" | "update_invoice_draft" | "delete_invoice_draft" | "issue_invoice" | "cancel_invoice"
         | "mark_invoice_paid" | "invoice_pdf" | "invoice_send_log" | "send_invoice_email" | "book_payment" | "list_bookings" | "open_items" | "account_balance"
         | "backfill_bookings" | "cancel_payment" => Box::pin(invoice_tool(st, db, &actor, name, a)).await?,
         "list_incoming_documents" | "get_incoming_document" | "open_payables" | "prefill_incoming_document" | "create_incoming_document" | "update_incoming_document"
         | "discard_incoming_document" | "release_incoming_document" | "book_incoming_payment" | "cancel_incoming_payment" | "cancel_incoming_document"
-        | "fetch_incoming_mail" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
+        | "fetch_incoming_mail" | "create_own_receipt" | "create_deposit_receipt" | "deposit_suggestions" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
         "list_purchase_orders" | "create_purchase_order" | "purchase_order_pdf" | "send_purchase_order_email" => Box::pin(purchase_order_tool(st, db, &actor, name, a)).await?,
         "list_offers" | "get_offer" | "create_offer" | "update_offer_draft" | "offer_pdf" | "send_offer_email" | "set_offer_status" | "offer_to_invoice" => {
             Box::pin(offer_tool(st, db, &actor, name, a)).await?
@@ -2390,6 +2454,23 @@ async fn incoming_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &st
             confirm("Stornieren")?;
             serde_json::to_value(inc::cancel(db, actor, id, am()?).await?)?
         }
+        "create_own_receipt" | "create_deposit_receipt" => {
+            let deposit = name == "create_deposit_receipt";
+            confirm(if deposit { "Einlagebeleg erstellen" } else { "Eigenbeleg erstellen" })?;
+            let input: domain::ownreceipt::Input = serde_json::from_value(J::Object(fields(&["confirm", "anhaenge"]))).map_err(|e| domain::invalid(format!("Eingaben: {e}")))?;
+            let mut files = Vec::new();
+            for f in a.get("anhaenge").and_then(J::as_array).into_iter().flatten() {
+                let (Some(n), Some(b)) = (f.get("datei_name").and_then(J::as_str), f.get("datei_base64").and_then(J::as_str)) else {
+                    return Err(domain::invalid("anhaenge: je datei_name und datei_base64 angeben"));
+                };
+                let bytes = base64::engine::general_purpose::STANDARD.decode(b.trim()).map_err(|_| domain::invalid(format!("Anhang {n}: kein gültiges Base64")))?;
+                files.push(inc::NewFile { name: n.to_string(), bytes });
+            }
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            let kind = if deposit { inc::KIND_DEPOSIT } else { inc::KIND_OWN };
+            serde_json::to_value(domain::ownreceipt::create(db, &store, actor, kind, &input, files).await?)?
+        }
+        "deposit_suggestions" => serde_json::to_value(domain::ownreceipt::suggestions(db, arg_i(a, "projekt_id")).await?)?,
         "fetch_incoming_mail" => {
             confirm("Eingangsrechnungen abrufen")?;
             serde_json::to_value(crate::incomingmail::poll(&crate::api::mail_ctx(st)).await?)?
@@ -3487,6 +3568,8 @@ mod tests {
             "cancel_incoming_payment",
             "cancel_incoming_document",
             "fetch_incoming_mail",
+            "create_own_receipt",
+            "create_deposit_receipt",
         ] {
             let t = tools().into_iter().find(|t| t.name == name).unwrap();
             assert!(t.destructive && !t.read_only, "{name}");
@@ -3514,12 +3597,14 @@ mod tests {
             ("cancel_incoming_document", json!({"eingangsbeleg_id": 1})),
             ("discard_incoming_document", json!({"eingangsbeleg_id": 1})),
             ("fetch_incoming_mail", json!({})),
+            ("create_own_receipt", json!({"belegdatum": "2025-03-01", "name": "Markt", "grund": "verloren", "buchungsfall": "porto", "positionen": [{"bezeichnung": "X", "menge": 1, "einzelpreis": "1"}]})),
+            ("create_deposit_receipt", json!({"belegdatum": "2025-03-01", "adr_id": 1, "positionen": [{"bezeichnung": "X", "menge": 1, "einzelpreis": "1"}]})),
         ] {
             let (err, v) = call(&st, name, args).await;
             assert!(err && v.to_string().contains("confirm=true"), "{name}: {v}");
         }
         assert_eq!(st.db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg", &[]).await.unwrap().as_i64(), Some(0));
-        for name in ["list_incoming_documents", "get_incoming_document", "open_payables", "prefill_incoming_document"] {
+        for name in ["list_incoming_documents", "get_incoming_document", "open_payables", "prefill_incoming_document", "deposit_suggestions"] {
             assert!(tools().iter().any(|t| t.name == name && t.read_only && !t.destructive), "{name}");
         }
         let (err, v) = call(&st, "create_incoming_document", json!({"brutto": "11.90", "buchungsfall": "porto", "confirm": true})).await;

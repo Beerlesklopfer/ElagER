@@ -78,6 +78,8 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] **Mailordner je Projekt**: Schalter „Mail“ je Projekt (Standard aus), IMAP-Ordner `Projekte/<Name>` (anlegen, umbenennen, nie löschen), Kopien versendeter Belege mit Projekt, Antworten per Message-ID aus dem Posteingang verschieben, Reiter „Mails“ (nur Text), DDL v33.
 - [x] **Mail-App** (Reiter „Mail“, Recht `mail`): Ordner aller IMAP-Konten, Liste und Vorschau wie Evolution, Suche, Schreiben/Antworten/Weiterleiten, Entwürfe, Papierkorb, HTML bereinigt, Zuordnung zu Projekt/Rechnung/Bestellung (`elager_mail_link`, v34), Anhang als Datenblatt, MCP `mail_folders`/`mail_list`/`mail_read`/`mail_send`.
 - [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
+- [x] **Privateinlage, Eigenbeleg, Einlagebeleg** (v37): Zahlungsart privat (Aufwand an Privateinlagen), Eigenbeleg für fehlende Originale und Einlagebeleg (Sacheinlage) als PDF mit Anhängen, Positionen aus Lagerbewegungen.
+- [x] **Ergebnis je Projekt**: Erlöse aus Rechnungen minus Aufwand aus Eingangsbelegen des Projekts (auch über die Bestellung), nach Aufwandsart, Marge, bezahlt/offen, Zeitraum; Reiter im Projekt und unter Buchhaltung, REST und MCP `project_result`.
 - [ ] Antworten an der Rechnung oder Bestellung selbst anzeigen; Gutschriften/Erstattungen von Lieferanten; Vorsteuer bei Regelbesteuerung (offene Punkte 11–14 in `docs/BUCHHALTUNG.md`).
 
 ---
