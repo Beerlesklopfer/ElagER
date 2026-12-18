@@ -24,6 +24,7 @@ mod gitrepo;
 mod helptexts;
 mod httpc;
 mod imap;
+mod imaputf7;
 mod instance;
 mod kicadapp;
 mod kicadprog;
@@ -33,6 +34,7 @@ mod mail;
 mod mailapp;
 mod mcp;
 mod projectgit;
+mod projectmail;
 mod projectwiki;
 mod prompt;
 mod reload;
@@ -783,6 +785,10 @@ async fn run(mut cli: Cli) -> Result<()> {
                     let _ = tokio::task::spawn_blocking(move || domain::lineview::remove_stale(s)).await;
                 }
             });
+            // replies to project-related mails into the project folders (`[Mail] Antwortabruf`)
+            if !state.db.readonly {
+                projectmail::spawn_poller(api::mail_ctx(&state));
+            }
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {
                 daemon::write_pid_file(&log_file);

@@ -1860,8 +1860,9 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
                 }
             };
             // the copy into the account's IMAP folder Gesendet: after the log, in the background
+            // and into the project's mail folder (`crate::projectmail`)
             if let Some(c) = copy {
-                c.spawn();
+                c.spawn_for(o.projekt_id.into_iter().collect(), "angebot", id);
             }
             Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung })
         }

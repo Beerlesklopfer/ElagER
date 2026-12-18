@@ -37,6 +37,12 @@ pub const RECHNUNGSVERSAND: &str = "rechnungsversand";
 pub const BESTELLUNGEN: &str = "bestellungen";
 /// Sending offers to customers (falls back to the invoice account, see [`fallbacks`]).
 pub const ANGEBOTE: &str = "angebote";
+/// Replies to sent mails (matched into project folders, `domain::projectmail`).
+pub const ANTWORTEN: &str = "antworten";
+/// General mail (last purpose asked for the project folders).
+pub const ALLGEMEIN: &str = "allgemein";
+/// The account that holds the project folders `Projekte/<Name>` (`domain::projectmail`).
+pub const PROJEKTE: &str = "projekte";
 
 /// The purposes of an account (key, German label). Only the first two choose a
 /// sender today; incoming invoices and replies are read in a later version.
@@ -45,8 +51,9 @@ pub const PURPOSES: &[(&str, &str)] = &[
     (ANGEBOTE, "Angebote"),
     (BESTELLUNGEN, "Bestellungen"),
     ("eingangsrechnungen", "Eingangsrechnungen"),
-    ("antworten", "Antworten"),
-    ("allgemein", "Allgemein"),
+    (ANTWORTEN, "Antworten"),
+    (PROJEKTE, "Projektordner"),
+    (ALLGEMEIN, "Allgemein"),
 ];
 
 /// Longest short name (the column is VARCHAR(32)).
@@ -177,6 +184,26 @@ pub fn pick<'a>(accounts: &'a [MailAccount], purpose: &str) -> Option<&'a MailAc
     fallbacks(purpose).into_iter().find_map(with).or_else(|| active().find(|a| a.standard))
 }
 
+/// The purposes asked in turn for the account that holds the project
+/// folders (then the default account, see [`pick_imap`]).
+pub const PROJECT_FOLDER_PURPOSES: &[&str] = &[PROJEKTE, ANTWORTEN, ALLGEMEIN];
+
+/// The active account with an IMAP server for the project folders: the first
+/// of [`PROJECT_FOLDER_PURPOSES`] that an account has (the default account
+/// first, then the lowest ID), else the active default account when it has
+/// IMAP; None: no account can hold project folders.
+pub fn pick_imap(accounts: &[MailAccount]) -> Option<&MailAccount> {
+    let usable = || accounts.iter().filter(|a| a.aktiv && a.imap_server.is_some());
+    let with = |p: &str| usable().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
+    PROJECT_FOLDER_PURPOSES.iter().find_map(|p| with(p)).or_else(|| usable().find(|a| a.standard))
+}
+
+/// Whether replies are matched at all: an active account with IMAP has the
+/// purpose `antworten` or `projekte`.
+pub fn replies_enabled(accounts: &[MailAccount]) -> bool {
+    accounts.iter().any(|a| a.aktiv && a.imap_server.is_some() && (a.has_purpose(ANTWORTEN) || a.has_purpose(PROJEKTE)))
+}
+
 /// A valid short name (the ini section `[Mail.<kurzname>]`).
 pub fn check_kurzname(s: &str) -> Result<String> {
     let k = s.trim();
@@ -192,12 +219,11 @@ pub fn check_kurzname(s: &str) -> Result<String> {
     Ok(k.to_string())
 }
 
-/// A folder name: no line break, no `"` or `\` (sent to the IMAP server as is).
+/// A folder name: no line break, no `"` or `\`; umlauts are sent in
+/// modified UTF-7 (`crate::imap::wire_name`).
 fn check_folder(s: Option<String>, what: &str) -> Result<Option<String>> {
     match s {
         Some(f) if f.contains(['\r', '\n', '"', '\\']) || f.chars().any(char::is_control) => Err(invalid(format!("{what}: ungültiger Ordnername"))),
-        // IMAP names folders in modified UTF-7, which ElageR does not encode yet
-        Some(f) if !f.is_ascii() => Err(invalid(format!("{what} „{f}“: nur ASCII-Zeichen (Umlaute in Ordnernamen kann ElageR noch nicht an IMAP übergeben)"))),
         other => Ok(other),
     }
 }

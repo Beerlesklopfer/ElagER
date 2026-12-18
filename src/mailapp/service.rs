@@ -8,7 +8,6 @@
 
 use super::parse::{self, ListItem};
 use super::store::{FolderInfo, MailStore, Selected, Special};
-use super::utf7;
 use crate::domain::{conflict, invalid};
 use anyhow::Result;
 use serde::Serialize;
@@ -62,7 +61,7 @@ pub fn folder_tree(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<Fo
     let mut v: Vec<FolderView> = list
         .iter()
         .map(|f| {
-            let pfad = if f.name.eq_ignore_ascii_case("INBOX") { "INBOX".to_string() } else { utf7::decode(&f.name) };
+            let pfad = if f.name.eq_ignore_ascii_case("INBOX") { "INBOX".to_string() } else { crate::imaputf7::display(&f.name) };
             let parts: Vec<&str> = match f.delimiter.as_deref().filter(|d| !d.is_empty()) {
                 Some(d) => pfad.split(d).collect(),
                 None => vec![pfad.as_str()],
@@ -310,7 +309,7 @@ pub async fn move_to<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &s
         return Err(invalid("Quell- und Zielordner sind gleich"));
     }
     if !folders.iter().any(|f| f.name == target && !f.noselect) {
-        return Err(invalid(format!("Zielordner „{}“ gibt es nicht", utf7::decode(target))));
+        return Err(invalid(format!("Zielordner „{}“ gibt es nicht", crate::imaputf7::display(target))));
     }
     select_write(s, folder, expect).await?;
     relocate(s, uids, target).await

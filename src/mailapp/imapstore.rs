@@ -138,7 +138,7 @@ impl MailStore for ImapStore {
             true => self.session.select(folder).await,
             false => self.session.examine(folder).await,
         };
-        let m = r.map_err(|e| anyhow!("Ordner „{}“ nicht zu öffnen: {}", super::utf7::decode(folder), clean(e, &self.secret)))?;
+        let m = r.map_err(|e| anyhow!("Ordner „{}“ nicht zu öffnen: {}", crate::imaputf7::display(folder), clean(e, &self.secret)))?;
         self.selected = Some((folder.to_string(), write));
         Ok(Selected { uidvalidity: m.uid_validity.unwrap_or(0), exists: m.exists })
     }
@@ -217,12 +217,12 @@ impl MailStore for ImapStore {
         if !self.has_move {
             bail!("Der Mailserver kann kein MOVE");
         }
-        self.session.uid_mv(uid_set(uids), target).await.map_err(|e| anyhow!("Verschieben nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)))
+        self.session.uid_mv(uid_set(uids), target).await.map_err(|e| anyhow!("Verschieben nach „{}“: {}", crate::imaputf7::display(target), clean(e, &self.secret)))
     }
 
     async fn copy_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
         check_name(target)?;
-        self.session.uid_copy(uid_set(uids), target).await.map_err(|e| anyhow!("Kopieren nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)))
+        self.session.uid_copy(uid_set(uids), target).await.map_err(|e| anyhow!("Kopieren nach „{}“: {}", crate::imaputf7::display(target), clean(e, &self.secret)))
     }
 
     async fn expunge(&mut self, uids: &[u32]) -> Result<()> {
@@ -244,7 +244,7 @@ impl MailStore for ImapStore {
         self.session
             .append(folder, Some(flags), None, message)
             .await
-            .map_err(|e| anyhow!("Ablage in „{}“: {}", super::utf7::decode(folder), clean(e, &self.secret)))
+            .map_err(|e| anyhow!("Ablage in „{}“: {}", crate::imaputf7::display(folder), clean(e, &self.secret)))
     }
 }
 

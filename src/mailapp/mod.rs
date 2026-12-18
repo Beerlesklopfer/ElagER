@@ -10,8 +10,8 @@
 //!   with a small connection pool; [`service`]: the logic (folder tree,
 //!   paging by UID, trash rules, drafts); [`parse`]: MIME and HTML
 //!   sanitising; [`compose`]: replies and outgoing messages; [`api`]: REST
-//!   under `/api/mail/…`; [`mcp`]: the MCP tools `mail_*`; [`utf7`]: folder
-//!   names.
+//!   under `/api/mail/…`; [`mcp`]: the MCP tools `mail_*`; folder
+//!   names: `crate::imaputf7`.
 //! * Right `mail` (`auth::Right::Mail`): only users with it see the app and
 //!   may use all accounts; this computer and the token as for every right; an
 //!   open network server (no token, no users) refuses the app.
@@ -26,7 +26,6 @@ pub mod mcp;
 pub mod parse;
 pub mod service;
 pub mod store;
-pub mod utf7;
 
 use crate::api::{Access, AppState};
 use crate::domain::mail_accounts::{self, MailAccount};

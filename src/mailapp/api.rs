@@ -267,7 +267,7 @@ async fn delete(State(st): State<Shared>, access: Access, User(actor): User, Pat
     let (folder, n) = (b.ordner.clone(), b.uids.len());
     let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &tree, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await?;
     if d.endgueltig {
-        tracing::info!("Mail-App: {n} Nachricht(en) in „{}“ von Konto „{}“ endgültig gelöscht von {}", super::utf7::decode(&folder), a.kurzname, actor.user);
+        tracing::info!("Mail-App: {n} Nachricht(en) in „{}“ von Konto „{}“ endgültig gelöscht von {}", crate::imaputf7::display(&folder), a.kurzname, actor.user);
     }
     Ok(Json(d))
 }
@@ -439,7 +439,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
     let (msg, id) = compose::build(&cfg.sender, &out, false).map_err(|e| invalid(e.to_string()))?;
     let bytes = msg.formatted();
     let n = out.to.len() + out.cc.len() + out.bcc.len();
-    let (id, copy) = crate::mail::send_prepared(&cfg, msg, id).await?;
+    let (id, copy) = crate::mail::send_prepared(&cfg, msg, id, &out.subject).await?;
     tracing::info!("Mail-App: {id} über Konto „{}“ an {n} Empfänger versendet von {}", a.kurzname, actor.user);
     let mut kopie = None;
     match copy {
