@@ -1506,6 +1506,15 @@ pub struct Conflict {
 /// are created; a pair already stored with another account or designation is
 /// a conflict and stays unless `overwrite`; `dry_run` changes nothing. One
 /// transaction: all or nothing.
+/// An account of an imported mapping row comes into the chart when it lacks
+/// it (review #191, K5).
+async fn ensure_in_chart(tx: &mut crate::db::Tx, r: &AccountRow) -> Result<()> {
+    match r.konto.as_deref() {
+        Some(k) => super::ledger::ensure_account_tx(tx, &r.kontenrahmen, k, r.bezeichnung.as_deref()).await,
+        None => Ok(()),
+    }
+}
+
 pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool, dry_run: bool) -> Result<ImportReport> {
     ensure(db).await?;
     let rows = parse_accounts_csv(csv)?;
@@ -1531,6 +1540,7 @@ pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool,
             None => {
                 if !dry_run {
                     crud::insert(&mut tx, ACCOUNTS, &data).await?;
+                    ensure_in_chart(&mut tx, &r).await?;
                 }
                 rep.angelegt.push(r);
             }
@@ -1538,6 +1548,7 @@ pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool,
             Some(o) if overwrite => {
                 if !dry_run {
                     crud::update(&mut tx, ACCOUNTS, o.id, &data).await?;
+                    ensure_in_chart(&mut tx, &r).await?;
                 }
                 rep.ueberschrieben.push(r);
             }

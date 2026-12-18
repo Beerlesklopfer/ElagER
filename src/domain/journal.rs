@@ -231,9 +231,67 @@ pub(crate) async fn check_open_period(tx: &mut Tx, d: NaiveDate) -> Result<()> {
     Ok(())
 }
 
+/// The first day of the first open month when `d` lies in a locked period
+/// (or before the last one), else None. Locks cover ended months only, so
+/// that day is never after today; capped at today all the same.
+pub(crate) async fn shifted_date(tx: &mut Tx, d: NaiveDate) -> Result<Option<NaiveDate>> {
+    let Some(last) = last_locked_tx(tx).await? else { return Ok(None) };
+    if period(d) > last {
+        return Ok(None);
+    }
+    let first = NaiveDate::parse_from_str(&format!("{last}-01"), "%Y-%m-%d").map_err(|_| anyhow!("Periode {last} ungültig"))? + chrono::Months::new(1);
+    Ok(Some(first.min(super::today())))
+}
+
+/// The note on a document booked late (B1 of the review of #191).
+pub(crate) fn late_note(d: NaiveDate) -> String {
+    format!("Beleg vom {}", einvoice::de_date(d))
+}
+
+/// Takes a shared lock on the company rows: `periods::lock` takes them
+/// exclusively, so a booking and a period lock never overlap (PostgreSQL,
+/// MariaDB; SQLite serialises writers anyway).
+async fn share_period_lock(tx: &mut Tx) -> Result<()> {
+    let suffix = match tx.backend {
+        crate::db::Backend::Postgres => " FOR SHARE",
+        crate::db::Backend::MySql => " LOCK IN SHARE MODE",
+        crate::db::Backend::Sqlite => return Ok(()),
+    };
+    if tx.schema.has_table("elager_firma") {
+        tx.query(&format!("SELECT ID FROM elager_firma{suffix}"), &[]).await?;
+    }
+    Ok(())
+}
+
 /// Writes one booking with the next number of its year (in the caller's
-/// transaction). Returns the number.
+/// transaction). Returns the number. A booking whose date lies in a locked
+/// period is booked on the first day of the first open month with "Beleg vom
+/// …" in its text (automatic bookings: late documents, payments, reversals);
+/// a manual booking (own receipt) is refused – there the user picks the date.
 pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
+    share_period_lock(tx).await?;
+    let shifted = shifted_date(tx, p.belegdatum).await?;
+    if shifted.is_some() && p.belegart == KIND_OWN {
+        check_open_period(tx, p.belegdatum).await?;
+    }
+    let late = shifted.map(|_| p.belegdatum);
+    let p = &Post {
+        belegdatum: shifted.unwrap_or(p.belegdatum),
+        text: match late {
+            Some(d) => {
+                let note = late_note(d);
+                let room = TEXT_MAX.saturating_sub(note.chars().count() + 3);
+                let base = booking_text(&p.text).chars().take(room).collect::<String>();
+                format!("{} ({note})", base.trim_end())
+            }
+            None => p.text.clone(),
+        },
+        ..p.clone()
+    };
+    post_at(tx, actor, p).await
+}
+
+async fn post_at(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
     let betrag = decimal::round(p.betrag, Scale::Money);
     if betrag <= Decimal::ZERO {
         return Err(invalid("Der Betrag einer Buchung muss größer als 0 sein"));
@@ -241,7 +299,6 @@ pub(crate) async fn post(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String>
     if p.soll == p.haben {
         return Err(invalid(format!("Soll- und Habenkonto sind gleich ({}) – Kontenzuordnung prüfen", p.soll)));
     }
-    check_open_period(tx, p.belegdatum).await?;
     let nr = sales::next_number(tx, DocKind::Booking, p.belegdatum.year()).await?;
     // the column of v35 only when it is used (bookings of invoices work on any journal)
     let (eb_col, eb_val) = match p.eingangsbeleg_id {

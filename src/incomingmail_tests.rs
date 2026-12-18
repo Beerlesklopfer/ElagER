@@ -271,29 +271,34 @@ async fn same_message_id_with_other_content_is_captured_again_with_a_note() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail").await, 2);
 }
 
-/// J3: the BCC copy of an own invoice (sender = an own mail account) and an
-/// invoice whose seller is the own company (own VAT id or own IBAN) give no
-/// incoming document; the mail is logged as `uebersprungen` with the reason
-/// and stays in the inbox. Another supplier's invoice in the same run is
-/// captured as before.
+/// J3 and review #191: an attachment that is an own issued PDF (same
+/// SHA-256 as an own invoice, e.g. its BCC copy) and an invoice whose seller
+/// is the own company (own VAT id or own IBAN) give no incoming document; the
+/// mail is logged as `uebersprungen` with the reason and stays in the inbox.
+/// The sender alone decides nothing: a supplier invoice forwarded from an own
+/// address is captured. A skipped mail can be retried.
 #[tokio::test]
-async fn own_mails_and_own_invoices_are_skipped() {
+async fn own_documents_are_skipped_not_own_senders() {
     let (_dir, db) = setup().await;
     // the own company: VAT id DE987654321 (the seller of the UBL fixture), bank DE89… (the IBAN of the ZUGFeRD fixture)
     db.execute_raw(
-        "INSERT INTO elager_firma (Gueltig_Ab, Name, Land, UStIdNr, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt', 'DE', 'de 987 654 321', 1)",
+        "INSERT INTO elager_firma (Gueltig_Ab, Name, Land, UStIdNr, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt', 'DE', 'de 987.654-321', 1)",
     )
     .await
     .unwrap();
+    // an own invoice with its PDF
+    let own_pdf = b"%PDF-1.4\n% eigene Rechnung RE2026-0002\n%%EOF\n".to_vec();
+    db.execute_raw(&format!("INSERT INTO elager_rechnung (Nummer, Art, Status, Sha256) VALUES ('RE2026-0002', 'Rechnung', 'Entwurf', '{}')", incoming::sha256(&own_pdf)))
+        .await
+        .unwrap();
     let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
-    // the BCC copy of an own invoice, sent from the own account
-    let own = mail("re2026-0002@example.org", "Rechnung RE2026-0002", &[("RE2026-0002.pdf", "application/pdf", &zugferd_pdf())])
-        .replace("From: Bauteile Versand <rechnung@lieferant.example>", "From: Musterwerkstatt <Belege@Example.org>");
-    let bcc = f.put("INBOX", &own);
+    let from_own = |m: String| m.replace("From: Bauteile Versand <rechnung@lieferant.example>", "From: Musterwerkstatt <Belege@Example.org>");
+    // the BCC copy of the own invoice, sent from the own account
+    let bcc = f.put("INBOX", &from_own(mail("re2026-0002@example.org", "Rechnung RE2026-0002", &[("RE2026-0002.pdf", "application/pdf", &own_pdf)])));
     // an invoice of the own company sent from elsewhere (seller VAT id = own)
     let ustid = f.put("INBOX", &mail("eigen@weiter.example", "Weitergeleitet", &[("r.xml", "application/xml", UBL.as_bytes())]));
-    // a supplier's invoice
-    f.put("INBOX", &mail("r9@lieferant", "Rechnung R-4711", &[("R-4711.pdf", "application/pdf", &zugferd_pdf())]));
+    // a supplier's invoice forwarded from the own address: captured
+    f.put("INBOX", &from_own(mail("fw-r9@example.org", "WG: Rechnung R-4711", &[("R-4711.pdf", "application/pdf", &zugferd_pdf())])));
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
     assert_eq!((r.mails, r.erfasst, r.verschoben, r.uebersprungen), (3, 1, 1, 2), "{r:?}");
     assert_eq!(f.uids("INBOX"), vec![bcc, ustid], "skipped mails stay");
@@ -301,7 +306,7 @@ async fn own_mails_and_own_invoices_are_skipped() {
     let p = problems(&db).await.unwrap();
     let skipped: Vec<_> = p.iter().filter(|m| m.status == SKIPPED).collect();
     assert_eq!(skipped.len(), 2, "{p:?}");
-    assert!(skipped.iter().any(|m| m.fehler.as_deref().unwrap().contains("belege@example.org ist ein eigenes Mailkonto")), "{skipped:?}");
+    assert!(skipped.iter().any(|m| m.fehler.as_deref().unwrap().contains("gleiche Datei wie eigene(s) Rechnung RE2026-0002")), "{skipped:?}");
     assert!(skipped.iter().any(|m| m.fehler.as_deref().unwrap().contains("USt-IdNr. DE987654321")), "{skipped:?}");
     // the next run: logged once, still no document
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
@@ -309,8 +314,18 @@ async fn own_mails_and_own_invoices_are_skipped() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'uebersprungen'").await, 2);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 1);
 
+    // a skipped mail can be retried: the row goes, the next run looks again
+    let a = Actor::new("tester");
+    let id = skipped.iter().find(|m| m.fehler.as_deref().unwrap().contains("RE2026-0002")).unwrap().id;
+    retry(&db, &a, id).await.unwrap();
+    assert!(retry(&db, &a, id).await.is_err());
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'uebersprungen'").await, 1);
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.uebersprungen), (0, 2));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'uebersprungen'").await, 2);
+
     // the own IBAN: an own bank account makes the ZUGFeRD fixture an own invoice
-    db.execute_raw("INSERT INTO elager_bankkonto (Bezeichnung, IBAN, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES ('Geschäft', 'DE89 3704 0044 0532 0130 00', 1, 1, 1, 1)")
+    db.execute_raw("INSERT INTO elager_bankkonto (Bezeichnung, IBAN, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES ('Geschäft', 'DE89-3704-0044-0532-0130-00', 1, 1, 1, 1)")
         .await
         .unwrap();
     f.put("INBOX", &mail("iban@lieferant", "Rechnung", &[("x.pdf", "application/pdf", &zugferd_pdf())]));
@@ -320,8 +335,7 @@ async fn own_mails_and_own_invoices_are_skipped() {
 }
 
 #[test]
-fn from_header_address() {
-    assert_eq!(address_of("Muster <A@B.de>").as_deref(), Some("a@b.de"));
-    assert_eq!(address_of("a@b.de").as_deref(), Some("a@b.de"));
-    assert_eq!(address_of("kein").as_deref(), None);
+fn ids_are_compared_without_separators() {
+    assert_eq!(norm_id(" de 987.654-321 "), "DE987654321");
+    assert_eq!(norm_id("DE89 3704-0044.0532 0130 00"), "DE89370400440532013000");
 }

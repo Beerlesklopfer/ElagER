@@ -564,6 +564,8 @@ pub async fn cancel_manual(db: &Db, actor: &Actor, booking_id: i64, am: Option<N
     if b.belegdatum.is_some_and(|d| am < d) {
         return Err(invalid(format!("Stornodatum {} liegt vor dem Belegdatum der Buchung", super::einvoice::de_date(am))));
     }
+    // the user picks this date: refused in a locked period, not moved
+    journal::check_open_period(&mut tx, am).await?;
     let text = match grund.map(str::trim).filter(|g| !g.is_empty()) {
         Some(g) => manual_text(&format!("Storno {}: {g}", b.buchungsnr)).map_err(|_| invalid(format!("Storno-Text ist länger als {TEXT_MAX} Zeichen – Grund kürzen")))?,
         None => format!("Storno {}", b.buchungsnr),
@@ -655,8 +657,13 @@ pub struct Sheet {
     pub adr_name: Option<String>,
     pub von: Option<NaiveDate>,
     pub bis: Option<NaiveDate>,
-    /// balance before `von` (debit − credit)
+    /// balance before `von` (debit − credit); revenue and expense accounts
+    /// only from [`Sheet::saldo_ab`] on
     pub anfangssaldo: Decimal,
+    /// revenue and expense accounts with `von`: January 1 of the `von` year,
+    /// from which on they are balanced (like the trial balance)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saldo_ab: Option<NaiveDate>,
     pub summe_soll: Decimal,
     pub summe_haben: Decimal,
     pub endsaldo: Decimal,
@@ -712,6 +719,7 @@ pub async fn account_sheet(db: &Db, f: &SheetFilter) -> Result<Sheet> {
         von: f.von,
         bis: f.bis,
         anfangssaldo: money2(Decimal::ZERO),
+        saldo_ab: None,
         summe_soll: money2(Decimal::ZERO),
         summe_haben: money2(Decimal::ZERO),
         endsaldo: money2(Decimal::ZERO),
@@ -728,11 +736,18 @@ pub async fn account_sheet(db: &Db, f: &SheetFilter) -> Result<Sheet> {
     if let Some(a) = f.adr_id {
         out.adr_name = tx.scalar("SELECT Bezeichnung FROM adr WHERE ID = ?", &[Value::Int(a)]).await?.to_text();
     }
+    // revenue and expense accounts start each calendar year at 0 (review #191, S3)
+    if matches!(out.typ.as_deref(), Some(INCOME) | Some(EXPENSE)) {
+        out.saldo_ab = f.von.and_then(|v| NaiveDate::from_ymd_opt(v.year(), 1, 1));
+    }
     let rows = bookings_of(&mut tx, Some(&chart), Some(&konto), f.adr_id, f.bis).await?;
     let mut saldo = Decimal::ZERO;
     let (mut s, mut h) = (Decimal::ZERO, Decimal::ZERO);
     for b in rows {
         let v = signed(&b, &konto);
+        if out.saldo_ab.is_some_and(|y| b.belegdatum.is_some_and(|d| d < y)) {
+            continue;
+        }
         if f.von.is_some_and(|von| b.belegdatum.is_some_and(|d| d < von)) {
             out.anfangssaldo += v;
             saldo += v;

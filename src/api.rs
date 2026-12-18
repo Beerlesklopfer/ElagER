@@ -588,6 +588,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/periods", get(periods_status))
         .route("/sales/periods/{periode}/summary", get(periods_summary))
         .route("/sales/periods/lock", post(periods_lock))
+        .route("/sales/periods/booking-date", get(periods_booking_date))
         .route("/sales/project-results", get(project_results))
         .route("/sales/projects/{id}/result", get(project_result))
         .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
@@ -1571,6 +1572,16 @@ async fn periods_status(State(st): State<Shared>) -> R<domain::periods::Status> 
 
 async fn periods_summary(State(st): State<Shared>, Path(periode): Path<String>) -> R<domain::periods::Summary> {
     Ok(Json(domain::periods::summary(&st.db, &periode).await?))
+}
+
+#[derive(Deserialize)]
+struct BookingDateQ {
+    datum: chrono::NaiveDate,
+}
+
+/// Where an automatic booking of that date lands (a locked month: the first open one).
+async fn periods_booking_date(State(st): State<Shared>, Query(q): Query<BookingDateQ>) -> R<domain::periods::BookingDate> {
+    Ok(Json(domain::periods::booking_date(&st.db, q.datum).await?))
 }
 
 #[derive(Deserialize)]

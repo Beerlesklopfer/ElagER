@@ -10,14 +10,24 @@
 //!   booking (without bookings: the previous month). Only months that have
 //!   ended. The trigger of `elager_periode` enforces the same order, and the
 //!   trigger of `elager_buchung` refuses every booking dated in or before a
-//!   locked month – also the automatic ones (issuing, payments, reversals,
-//!   releases); `journal::post` says so in plain words first.
+//!   locked month (also direct SQL); `journal::post` moves automatic
+//!   bookings out of locked months first (below).
 //! * The mode (`manuell` or `automatisch` with a deadline in days after the
 //!   end of the month) is chosen once in Einstellungen → Betrieb
 //!   (`sales_company::set_period_lock`, fixed by trigger). Manual: a warning
 //!   lists open months that ended more than two months ago. Automatic:
 //!   [`auto_lock`] (hourly from the server) locks every month whose deadline
-//!   has passed, in order. Locking by hand is possible in both modes.
+//!   has passed, in order – but only after a first month was locked by hand,
+//!   and never a month with incoming documents still `neu` or invoice or
+//!   offer drafts dated in it: it stops there (gap-free) and the status says
+//!   why. Locking by hand is possible in both modes.
+//! * "Today" is the server's local date in Rust; the trigger of
+//!   `elager_periode` compares with the database's current date. Around
+//!   midnight of a month's end the two may differ for a moment: the trigger
+//!   then refuses what Rust allowed (never the other way round, as long as
+//!   the database clock is not behind).
+//! * A booking dated in a locked month: automatic ones are moved to the first
+//!   day of the first open month (`journal::post`), manual ones refused.
 //! * No MCP tool locks a period (concept); the GUI asks with a summary first.
 
 use super::journal;
@@ -59,6 +69,67 @@ pub struct Status {
     /// automatic mode: months whose deadline has passed
     pub faellig: Vec<String>,
     pub warnung: Option<String>,
+    /// automatic mode: why nothing (more) is locked automatically
+    pub auto_hinweis: Option<String>,
+}
+
+/// The date a booking dated `datum` gets (B1 of the review of #191).
+#[derive(Debug, Clone, Serialize)]
+pub struct BookingDate {
+    pub datum: NaiveDate,
+    /// differs from `datum` when that lies in a locked month
+    pub gebucht_am: NaiveDate,
+    /// the note for the GUI when moved
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hinweis: Option<String>,
+}
+
+/// Where an automatic booking dated `datum` lands (payments, reversals,
+/// releases): in a locked month on the first day of the first open one.
+pub async fn booking_date(db: &Db, datum: NaiveDate) -> Result<BookingDate> {
+    let mut out = BookingDate { datum, gebucht_am: datum, hinweis: None };
+    if !journal::available(&*db.schema().await) {
+        return Ok(out);
+    }
+    let mut tx = db.begin_read().await?;
+    if let Some(on) = journal::shifted_date(&mut tx, datum).await? {
+        out.gebucht_am = on;
+        out.hinweis = Some(format!(
+            "{} liegt in einer festgeschriebenen Periode: gebucht wird zum {} (Buchungstext „{}“)",
+            super::einvoice::de_date(datum),
+            super::einvoice::de_date(on),
+            journal::late_note(datum)
+        ));
+    }
+    Ok(out)
+}
+
+/// Why month `p` is not locked automatically: incoming documents still `neu`
+/// or invoice / offer drafts dated in it.
+async fn blockers_tx(tx: &mut Tx, p: &str) -> Result<Option<String>> {
+    let first = first_day(p)?;
+    let (a, b) = (Value::Date(first), Value::Date(month_end(first)));
+    let mut why = Vec::new();
+    if tx.schema.has_table(super::incoming::TABLE) {
+        let n: Vec<String> = tx
+            .query(&format!("SELECT Belegnr FROM {} WHERE Status = 'neu' AND Belegdatum >= ? AND Belegdatum <= ? ORDER BY Belegnr", super::incoming::TABLE), &[a.clone(), b.clone()])
+            .await?
+            .iter()
+            .filter_map(|r| r.text("belegnr"))
+            .collect();
+        if !n.is_empty() {
+            why.push(format!("Eingangsbelege noch neu: {}", n.join(", ")));
+        }
+    }
+    for (table, what) in [("elager_rechnung", "Rechnungsentwürfe"), ("elager_angebot", "Angebotsentwürfe")] {
+        if tx.schema.has_table(table) {
+            let n = tx.scalar(&format!("SELECT COUNT(*) FROM {table} WHERE Status = 'Entwurf' AND Datum >= ? AND Datum <= ?"), &[a.clone(), b.clone()]).await?.as_i64().unwrap_or(0);
+            if n > 0 {
+                why.push(format!("{n} {what}"));
+            }
+        }
+    }
+    Ok((!why.is_empty()).then(|| format!("{p} wird nicht automatisch festgeschrieben: {} – erst erledigen (Freigeben, Verwerfen, Ausstellen) oder von Hand festschreiben", why.join("; "))))
 }
 
 /// First day of `JJJJ-MM`.
@@ -117,11 +188,20 @@ async fn status_tx(tx: &mut Tx, today: NaiveDate) -> Result<Status> {
     let letzte = festgeschrieben.last().map(|l| l.periode.clone());
     let naechste = next_tx(tx, today).await?;
     let naechste_moeglich = naechste < journal::period(today);
-    let mut st = Status { art: art.clone(), festgeschrieben, letzte, naechste: Some(naechste.clone()), naechste_moeglich, offen_alt: vec![], faellig: vec![], warnung: None };
+    let manual_first = letzte.is_none();
+    let mut st = Status { art: art.clone(), festgeschrieben, letzte, naechste: Some(naechste.clone()), naechste_moeglich, offen_alt: vec![], faellig: vec![], warnung: None, auto_hinweis: None };
     match art.as_ref().map(|a| a.art.as_str()) {
         Some("automatisch") => {
             let days = art.as_ref().and_then(|a| a.frist_tage).unwrap_or(0);
             st.faellig = open_months(&naechste, today, |end| end + chrono::Duration::days(days) < today)?;
+            st.auto_hinweis = if manual_first {
+                Some("Die Automatik beginnt erst, wenn ein Monat von Hand festgeschrieben ist".into())
+            } else {
+                match st.faellig.first() {
+                    Some(p) => blockers_tx(tx, p).await?,
+                    None => None,
+                }
+            };
         }
         Some(_) => {
             st.offen_alt = open_months(&naechste, today, |end| end.checked_add_months(Months::new(2)).is_some_and(|d| d < today))?;
@@ -202,7 +282,10 @@ async fn summary_tx(tx: &mut Tx, periode: &str, today: NaiveDate) -> Result<Summ
         .ok()
         .and_then(|v| v.as_i64())
         .unwrap_or(0) as usize;
-    let mut hinweise = vec![format!("Danach ist keine Buchung mit Belegdatum bis {} mehr möglich – auch nicht automatisch (Rechnung, Zahlung, Storno, Freigabe). Nicht umkehrbar.", super::einvoice::de_date(end))];
+    let mut hinweise = vec![format!(
+        "Danach ist keine manuelle Buchung mit Belegdatum bis {} mehr möglich; spätere automatische Buchungen (Freigabe, Zahlung, Storno) zu Belegen aus diesem Zeitraum landen im ersten offenen Monat (mit „Beleg vom …“ im Text). Nicht umkehrbar.",
+        super::einvoice::de_date(end)
+    )];
     if !belege_neu.is_empty() {
         hinweise.push(format!("{} Eingangsbeleg(e) mit Belegdatum bis {} sind noch nicht freigegeben: {}", belege_neu.len(), super::einvoice::de_date(end), belege_neu.join(", ")));
     }
@@ -279,13 +362,17 @@ pub(crate) async fn auto_lock_on(db: &Db, today: NaiveDate) -> Result<Vec<String
         return Ok(done);
     }
     sales_company::lock_versions_pub(&mut tx).await?;
-    // without any booking there is nothing to lock automatically
-    let any = tx.scalar(&format!("SELECT COUNT(*) FROM {}", journal::TABLE), &[]).await?.as_i64().unwrap_or(0) > 0;
-    if !any {
+    // only after a first month was locked by hand
+    if journal::last_locked_tx(&mut tx).await?.is_none() {
         return Ok(done);
     }
     let next = next_tx(&mut tx, today).await?;
     for p in open_months(&next, today, |end| end + chrono::Duration::days(days) < today)? {
+        // open documents or drafts in the month: stop here (gap-free)
+        if let Some(why) = blockers_tx(&mut tx, &p).await? {
+            tracing::warn!("Automatische Festschreibung: {why}");
+            break;
+        }
         lock_tx(&mut tx, AUTO_USER, &p, today).await?;
         done.push(p);
     }

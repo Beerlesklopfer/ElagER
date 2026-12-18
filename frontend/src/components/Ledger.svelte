@@ -131,7 +131,7 @@
           <th>{t('journal.document')}</th><th>{t('journal.text')}</th>
         </tr></thead>
         <tbody>
-          <tr class="sum"><td colspan="5">{t('ledger.opening')}</td><td class="num mono">{euro(sheet.anfangssaldo)}</td><td colspan="2"></td></tr>
+          <tr class="sum"><td colspan="5">{t('ledger.opening')}{#if sheet.saldo_ab} <span class="small muted">({t('ledger.sheet_pl_from', { datum: date(sheet.saldo_ab) })})</span>{/if}</td><td class="num mono">{euro(sheet.anfangssaldo)}</td><td colspan="2"></td></tr>
           {#each sheet.zeilen as r (r.id)}
             <tr class:rev={r.storno_von_id}>
               <td class="mono">{r.buchungsnr}</td>
@@ -184,7 +184,7 @@
         </tbody>
         <tfoot><tr><td colspan="4">{t('ledger.sums')} {date(trial.von)} – {date(trial.bis)}</td><td class="num mono">{euro(trial.summe_soll)}</td><td class="num mono">{euro(trial.summe_haben)}</td><td></td></tr></tfoot>
       </table>
-      <p class="small muted">{t('ledger.trial_hint')} {trial.hinweis}</p>
+      <p class="small muted">{t('ledger.trial_hint')} {t('ledger.trial_no_carry')} {trial.hinweis}</p>
     {:else if trial}
       <p class="empty">{t('journal.empty')}</p>
     {/if}
@@ -198,6 +198,7 @@
   {#if euer}
     <p class="note" role="note"><strong>{euer.hinweis}</strong> · {euer.zeilen_hinweis}</p>
     <p class="small muted">{t('ledger.euer_intro')}</p>
+    <p class="small muted">{t('ledger.euer_lines_few')}</p>
     {#each [['einnahme', euer.einnahmen, euer.summe_einnahmen], ['ausgabe', euer.ausgaben, euer.summe_ausgaben]] as [art, lines, total] (art)}
       <section class="panel">
         <h3>{t(`ledger.euer_${art}`)}</h3>
@@ -265,6 +266,7 @@
       <p>{t('ledger.locked_until')}: <strong class="mono">{status.letzte ?? '—'}</strong></p>
       {#if status.warnung}<p class="warn" role="alert">⚠ {status.warnung}</p>{/if}
       {#if status.faellig.length}<p class="small">{t('ledger.due', { list: status.faellig.join(', ') })}</p>{/if}
+      {#if status.auto_hinweis}<p class="small warn" role="status">ⓘ {status.auto_hinweis}</p>{/if}
       <p>
         <button class="btn danger" onclick={lock} disabled={!status.art || !status.naechste_moeglich || locking}>{t('ledger.lock_button', { periode: status.naechste ?? '' })}</button>
         {#if !status.naechste_moeglich}<span class="small muted">{t('ledger.lock_not_yet', { periode: status.naechste ?? '' })}</span>{/if}

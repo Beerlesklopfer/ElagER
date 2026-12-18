@@ -1582,7 +1582,19 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
         betrag: brutto,
         kreditor_nr: kreditor,
         text: booking_text_of(d),
-        warnungen: warnings_tx(tx, d).await?,
+        warnungen: {
+            let mut w = warnings_tx(tx, d).await?;
+            // B1: a late document in a locked month is booked in the first open one
+            if let Some(on) = journal::shifted_date(tx, datum).await? {
+                w.push(format!(
+                    "Belegdatum {} liegt in einer festgeschriebenen Periode: gebucht wird zum {} (Buchungstext „{}“)",
+                    super::einvoice::de_date(datum),
+                    super::einvoice::de_date(on),
+                    journal::late_note(datum)
+                ));
+            }
+            w
+        },
     })
 }
 

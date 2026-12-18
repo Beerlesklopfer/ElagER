@@ -7,8 +7,8 @@
 //! template with their refusals and reversal, the account sheet, the trial
 //! balance, the EÜR from test data (cash principle: invoices count when paid,
 //! private and transit not at all, a contribution in kind at its release) and
-//! the period lock (gap-free forwards, final, every booking in a locked month
-//! refused – also the automatic ones). The server suite shares one database
+//! the period lock (gap-free forwards, final, manual bookings in a locked
+//! month refused, automatic ones moved to the first open month). The server suite shares one database
 //! with the other suites: the EÜR is checked as the difference its own data
 //! makes. Invented data.
 
@@ -285,18 +285,27 @@ async fn euer_from_data(db: &Db, store: &Store, p: i64) {
     assert!(trial_balance(db, Some("2026-13"), None).await.is_err());
 }
 
-/// The period lock: gap-free forwards, final; every booking dated in a
-/// locked month refused, also the automatic ones. Uses 2001 (the server
-/// suite locked 2001-02 in `journal::tests::immutable`).
+/// The period lock: gap-free forwards, final; a manual booking dated in a
+/// locked month refused, an automatic one (late release) moved to the first
+/// day of the first open month. Uses 2001 (the server suite locked 2001-02 in
+/// `journal::tests::immutable`).
 async fn period_lock(db: &Db, sup: i64) {
     let a = actor();
     // bookings in 2001-03 while open: a revenue (P&L) and a deposit
-    post_manual(db, &a, &ManualInput { soll: Some("4970".into()), haben: Some("1000".into()), ..manual("frei", date("2001-03-10"), "5.00", "Altbuchung") }).await.unwrap();
+    let old = post_manual(db, &a, &ManualInput { soll: Some("4970".into()), haben: Some("1000".into()), ..manual("frei", date("2001-03-10"), "5.00", "Altbuchung") }).await.unwrap();
     post_manual(db, &a, &manual("privateinlage", date("2001-03-11"), "50.00", "Einlage alt")).await.unwrap();
     // revenue and expense start each year at 0, balance accounts carry
     let t = trial_balance(db, None, Some(2002)).await.unwrap();
     assert!(!t.zeilen.iter().any(|r| r.konto == "4970" && r.kontenrahmen == "SKR03"), "P&L starts at 0");
     assert!(t.zeilen.iter().any(|r| r.konto == "1890" && r.kontenrahmen == "SKR03" && r.anfangssaldo <= d("-50.00")));
+    // the account sheet the same way (S3): from January 1 of the von year
+    let sheet = |konto: &str, von: &str| SheetFilter { konto: konto.into(), kontenrahmen: Some("SKR03".into()), von: Some(date(von)), bis: Some(date("2002-12-31")), ..Default::default() };
+    let s = account_sheet(db, &sheet("4970", "2002-03-01")).await.unwrap();
+    assert_eq!((s.saldo_ab, s.anfangssaldo, s.endsaldo), (Some(date("2002-01-01")), d("0.00"), d("0.00")), "P&L starts at 0");
+    let s = account_sheet(db, &sheet("4970", "2001-04-01")).await.unwrap();
+    assert!(s.saldo_ab == Some(date("2001-01-01")) && s.anfangssaldo >= d("5.00"), "{s:?}");
+    let s = account_sheet(db, &sheet("1890", "2002-03-01")).await.unwrap();
+    assert!(s.saldo_ab.is_none() && s.anfangssaldo <= d("-50.00"), "balance accounts carry: {s:?}");
     let t = trial_balance(db, Some("2001-03"), None).await.unwrap();
     assert!(t.zeilen.iter().any(|r| r.konto == "4970" && r.soll >= d("5.00")));
 
@@ -326,18 +335,38 @@ async fn period_lock(db: &Db, sup: i64) {
     assert_eq!((st.letzte.as_deref(), st.naechste.as_deref()), (Some("2001-03"), Some("2001-04")));
     assert!(periods::lock(db, &a, "2001-03").await.unwrap_err().to_string().contains("schon festgeschrieben"));
     assert!(periods::lock(db, &a, "2001-06").await.unwrap_err().to_string().contains("lückenlos"));
-    // no booking dated in it or before: manual, automatic (release), direct SQL
+    // no manual booking dated in it or before, no manual reversal dated in it
     let e = post_manual(db, &a, &manual("privateinlage", date("2001-03-20"), "1.00", "zu spät")).await.unwrap_err();
     assert!(e.to_string().contains("festgeschrieben"), "{e}");
     let e = post_manual(db, &a, &manual("privateinlage", date("2000-12-20"), "1.00", "zu spät")).await.unwrap_err();
     assert!(e.to_string().contains("festgeschrieben"), "{e}");
+    let e = cancel_manual(db, &a, old.id, Some(date("2001-03-25")), None).await.unwrap_err();
+    assert!(e.to_string().contains("festgeschrieben"), "{e}");
+    // a late document (B1): released, booked on the first day of the first open month
     let late = inc::create(db, &a, &map(json!({ "adr_id": sup, "fremd_belegnr": format!("J3-{sup}-alt"), "belegdatum": "2001-03-05", "brutto": "3.00", "buchungsfall": "porto", "zahlungsart": "kasse", "bezahlt_am": "2001-03-05" })), None, false)
         .await
         .unwrap();
-    let e = inc::release(db, &a, late.id).await.unwrap_err();
-    assert!(e.to_string().contains("festgeschrieben"), "{e}");
-    assert_eq!(inc::get(db, late.id).await.unwrap().status, inc::NEW, "nothing booked");
-    inc::discard(db, &a, late.id).await.unwrap();
+    let plan = inc::release_plan(db, late.id).await.unwrap();
+    assert!(plan.warnungen.iter().any(|w| w.contains("festgeschriebenen Periode") && w.contains("01.04.2001") && w.contains("Beleg vom 05.03.2001")), "{:?}", plan.warnungen);
+    let bd = periods::booking_date(db, date("2001-03-05")).await.unwrap();
+    assert!(bd.gebucht_am == date("2001-04-01") && bd.hinweis.is_some(), "{bd:?}");
+    assert!(periods::booking_date(db, date("2001-04-05")).await.unwrap().hinweis.is_none());
+    let f2001 = EuerFilter { jahr: Some(2001), ..Default::default() };
+    let before = euer::report(db, &f2001).await.unwrap();
+    inc::release(db, &a, late.id).await.unwrap();
+    let got = inc::get(db, late.id).await.unwrap();
+    assert_eq!((got.status.as_str(), got.belegdatum), ("freigegeben", Some(date("2001-03-05"))), "the document keeps its date");
+    let rows = db.query(&format!("SELECT Belegdatum, Text, Periode FROM elager_buchung WHERE Eingangsbeleg_ID = {}", late.id), &[]).await.unwrap();
+    assert!(!rows.is_empty(), "booked");
+    for r in &rows {
+        assert_eq!(r.text("periode").as_deref(), Some("2001-04"));
+        assert!(r.text("text").is_some_and(|t| t.contains("(Beleg vom 05.03.2001)") && t.chars().count() <= TEXT_MAX), "{r:?}");
+    }
+    // the EÜR counts the booking date: April, not the locked March
+    let after = euer::report(db, &f2001).await.unwrap();
+    let mon = |x: &euer::Euer, m: &str| x.monate.iter().find(|y| y.periode == m).map(|y| y.ausgaben).unwrap_or_default();
+    assert_eq!(mon(&after, "2001-04") - mon(&before, "2001-04"), d("3.00"));
+    assert_eq!(mon(&after, "2001-03"), mon(&before, "2001-03"));
     refused(
         db,
         "INSERT INTO elager_buchung (Buchungsnr, Belegdatum, Erfasst_Am, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Buchungsfall, Belegart, Periode) \
@@ -383,21 +412,51 @@ async fn ledger_on_sqlite() {
     suite(&db, &store, 340).await;
 }
 
-/// Automatic mode: every month whose deadline has passed, in order; again: nothing.
+/// Automatic mode (S1 of the review of #191): nothing before a first month is
+/// locked by hand; then every month whose deadline has passed, in order, up
+/// to a month with an incoming document still `neu` (the status says why).
 #[tokio::test]
 async fn automatic_period_lock() {
     let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
     let a = actor();
     company_from_2000(&db).await;
     sales_company::set_period_lock(&db, &a, "automatisch", Some(10)).await.unwrap();
-    assert!(periods::auto_lock_on(&db, date("2001-05-15")).await.unwrap().is_empty(), "no booking: nothing to lock");
+    post_manual(&db, &a, &manual("privateinlage", date("2001-02-10"), "5.00", "Einlage")).await.unwrap();
     post_manual(&db, &a, &manual("privateinlage", date("2001-03-10"), "5.00", "Einlage")).await.unwrap();
+    // no month locked by hand yet: nothing, and the status says so
+    assert!(periods::auto_lock_on(&db, date("2001-05-15")).await.unwrap().is_empty(), "not before a manual lock");
+    let st = periods::status(&db).await.unwrap();
+    assert!(st.auto_hinweis.as_deref().is_some_and(|h| h.contains("von Hand")), "{:?}", st.auto_hinweis);
+    // the first month by hand, then the automatic run
+    periods::lock(&db, &a, "2001-02").await.unwrap();
     assert_eq!(periods::auto_lock_on(&db, date("2001-05-15")).await.unwrap(), vec!["2001-03".to_string(), "2001-04".to_string()]);
     assert!(periods::auto_lock_on(&db, date("2001-05-15")).await.unwrap().is_empty());
     let e = post_manual(&db, &a, &manual("privateinlage", date("2001-04-30"), "5.00", "Einlage")).await.unwrap_err();
     assert!(e.to_string().contains("festgeschrieben"), "{e}");
     let locked = count(&db, "SELECT COUNT(*) FROM elager_periode WHERE Festgeschrieben_Von = 'ElageR (automatisch)'").await;
     assert_eq!(locked, 2);
+    // an incoming document still new in 2001-05 stops the run there
+    let doc = inc::create(&db, &a, &map(json!({ "lieferant_name": "Bürohandel", "belegdatum": "2001-05-20", "brutto": "4.00", "buchungsfall": "porto" })), None, false).await.unwrap();
+    assert!(periods::auto_lock_on(&db, date("2001-07-15")).await.unwrap().is_empty(), "blocked by the new document");
+    let st = periods::status(&db).await.unwrap();
+    assert!(st.auto_hinweis.as_deref().is_some_and(|h| h.contains("2001-05") && h.contains("neu")), "{:?}", st.auto_hinweis);
+    // done with it: the run goes on
+    inc::discard(&db, &a, doc.id).await.unwrap();
+    assert_eq!(periods::auto_lock_on(&db, date("2001-07-15")).await.unwrap(), vec!["2001-05".to_string(), "2001-06".to_string()]);
+}
+
+/// The import of a mapping CSV puts an account the chart lacks into it (K5).
+#[tokio::test]
+async fn mapping_import_adds_the_account_to_the_chart() {
+    let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
+    let a = actor();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '49999'").await, 0);
+    let csv = "Kontenrahmen;Buchungsfall;Konto;Bezeichnung\nSKR03;gwg;49999;GWG Sonderkonto\n";
+    sales_company::import_accounts(&db, &a, csv, true, false).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '49999' AND Quelle = 'zuordnung'").await, 1);
+    // again: nothing twice
+    sales_company::import_accounts(&db, &a, csv, true, false).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '49999'").await, 1);
 }
 
 #[test]

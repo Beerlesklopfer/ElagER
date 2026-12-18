@@ -207,7 +207,7 @@ const EINGANG_MAIL: &[Col] = &[
     // where the mail was moved (as the server names it) and the project, if any
     ("Ziel", Ty::Str(500), ""),
     ("Projekt_ID", Ty::Int, ""),
-    // offen | kopiert | ok | fehler
+    // offen | kopiert | ok | fehler | uebersprungen (J3: only own documents, no incoming document)
     ("Status", Ty::Str(16), ""),
     ("Fehler", Ty::Str(500), ""),
     ("Zeit", Ty::Ts, ""),
