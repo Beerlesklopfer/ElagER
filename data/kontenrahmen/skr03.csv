@@ -3,6 +3,7 @@
 # Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
 # J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); SKR04 gegen die GnuCash-Vorlage SKR04 abgeglichen,
 # SKR03 1210 (PayPal), 3100, 4964, 1571/1576 nicht in der GnuCash-Vorlage SKR03 (beta): Steuerberater prüft.
+# J3 (18.12.2026): privatentnahme für manuelle Buchungen (SKR03 1800 / SKR04 2100, Steuerberater prüft). Der vollständige Kontenrahmen steht in skr03_konten.csv.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR03;erloese_19;8400;Erlöse 19 % USt
@@ -23,6 +24,7 @@ SKR03;umsatzsteuer_7;1771;Umsatzsteuer 7 %
 SKR03;paypal;1210;PayPal (eigenes Finanzkonto wie ein Bankkonto)
 SKR03;verbindlichkeiten;1600;Verbindlichkeiten aus Lieferungen und Leistungen
 SKR03;privateinlage;1890;Privateinlagen (Steuerberater prüft)
+SKR03;privatentnahme;1800;Privatentnahmen allgemein (Steuerberater prüft)
 SKR03;wareneingang;3200;Wareneingang
 SKR03;werkzeug;4985;Werkzeuge und Kleingeräte
 SKR03;gwg;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter

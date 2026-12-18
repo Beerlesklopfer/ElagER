@@ -161,6 +161,31 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     // attachments: added while neu, never changed or removed
     refused(db, &format!("UPDATE elager_eingangsbeleg_anhang SET Datei_Name = 'x' WHERE Eingangsbeleg_ID = {}", dep.id), "Anh").await;
     refused(db, &format!("DELETE FROM elager_eingangsbeleg_anhang WHERE Eingangsbeleg_ID = {}", dep.id), "Anh").await;
+    // attachments added later (while neu): numbered on, SHA-256, umlaut names kept
+    let nf = |name: &str, bytes: &[u8]| NewFile { name: name.into(), bytes: bytes.to_vec() };
+    let got = add_attachments(db, &a, dep.id, vec![nf("Quittung Gärtnerei.pdf", b"%PDF-1.4 gaertnerei")]).await.unwrap();
+    assert_eq!(got.anhaenge.len(), 3);
+    assert_eq!((got.anhaenge[2].nr, got.anhaenge[2].datei_sha256.clone()), (3, inc::sha256(b"%PDF-1.4 gaertnerei")));
+    let (name, typ, _) = inc::attachment(db, dep.id, 3).await.unwrap();
+    assert_eq!((name.as_str(), typ.as_str()), ("Quittung Gärtnerei.pdf", "application/pdf"));
+    // twice the same content (stored or in one upload), a fake PDF, nothing, empty
+    let e = add_attachments(db, &a, dep.id, vec![nf("nochmal.pdf", b"%PDF-1.4 bon")]).await.unwrap_err();
+    assert!(e.to_string().contains("schon am Beleg"), "{e}");
+    let e = add_attachments(db, &a, dep.id, vec![nf("a.png", b"\x89PNG a"), nf("b.png", b"\x89PNG a")]).await.unwrap_err();
+    assert!(e.to_string().contains("schon am Beleg"), "{e}");
+    let e = add_attachments(db, &a, dep.id, vec![nf("falsch.pdf", b"<html>")]).await.unwrap_err();
+    assert!(e.to_string().contains("keine PDF"), "{e}");
+    assert!(add_attachments(db, &a, dep.id, vec![]).await.is_err());
+    assert!(add_attachments(db, &a, dep.id, vec![nf("leer.jpg", b"")]).await.unwrap_err().to_string().contains("leer"));
+    // at most 20 per document: 3 stored + 18 is one too many, 17 fit
+    let many = |n: usize| (0..n).map(|i| nf(&format!("bon-{i}.jpg"), format!("\u{FF}bon {i}").as_bytes())).collect::<Vec<_>>();
+    let e = add_attachments(db, &a, dep.id, many(18)).await.unwrap_err();
+    assert!(e.to_string().contains("Höchstens 20"), "{e}");
+    assert_eq!(add_attachments(db, &a, dep.id, many(17)).await.unwrap().anhaenge.len(), 20);
+    assert!(add_attachments(db, &a, dep.id, vec![nf("x.jpg", b"x")]).await.unwrap_err().to_string().contains("Höchstens 20"));
+    // only own receipts and contributions
+    let e = add_attachments(db, &a, -1, vec![nf("x.jpg", b"x")]).await.unwrap_err();
+    assert!(e.to_string().contains("nicht gefunden"), "{e}");
     let plan = inc::release_plan(db, dep.id).await.unwrap();
     assert_eq!((plan.gegen_buchungsfall.as_str(), plan.belegdatum), (inc::PRIVATE_DEPOSIT, date("2025-03-15")));
     inc::release(db, &a, dep.id).await.unwrap();
@@ -171,7 +196,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     let mut tx = db.begin("test").await.unwrap();
     let e = tx
         .execute(
-            "INSERT INTO elager_eingangsbeleg_anhang (Eingangsbeleg_ID, Nr, Datei, Datei_SHA256) VALUES (?, 3, ?, 'x')",
+            "INSERT INTO elager_eingangsbeleg_anhang (Eingangsbeleg_ID, Nr, Datei, Datei_SHA256) VALUES (?, 21, ?, 'x')",
             &[Value::Int(dep.id), Value::Blob(vec![0])],
         )
         .await
@@ -179,7 +204,12 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
         .expect("attachment after the release");
     assert!(format!("{e:#}").contains("Anh"), "{e:#}");
     drop(tx);
-    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_eingangsbeleg_anhang WHERE Eingangsbeleg_ID = {}", dep.id)).await, 2);
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_eingangsbeleg_anhang WHERE Eingangsbeleg_ID = {}", dep.id)).await, 20);
+    // after the release: refused with a clear message (the released own receipt as well)
+    let e = add_attachments(db, &a, dep.id, vec![nf("spaet.jpg", b"spaet")]).await.unwrap_err();
+    assert!(e.to_string().contains("nur bei neuen Belegen"), "{e}");
+    let e = add_attachments(db, &a, own.id, vec![nf("spaet.jpg", b"spaet")]).await.unwrap_err();
+    assert!(e.to_string().contains("nur bei neuen Belegen"), "{e}");
 
     // both count for the project
     let r = projectresult::project(db, p, &Filter::default()).await.unwrap();

@@ -51,7 +51,7 @@ async fn every_attachment_once_and_the_mail_moved() {
     let plain = f.put("INBOX", &mail("n1@lieferant", "Newsletter", &[]));
     let only_text = f.put("INBOX", &mail("n2@lieferant", "Liste", &[("liste.txt", "text/plain", b"x")]));
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
-    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, zu_pruefen: 0, hinweis: None });
+    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, zu_pruefen: 0, uebersprungen: 0, hinweis: None });
     assert_eq!(f.uids("INBOX"), vec![plain, only_text], "the others stay");
     assert_eq!(f.uids("ElageR/erfasst").len(), 1);
     assert!(f.log.contains(&"CREATE ElageR".to_string()) && f.log.contains(&format!("MOVE {two} ElageR/erfasst")));
@@ -269,4 +269,59 @@ async fn same_message_id_with_other_content_is_captured_again_with_a_note() {
     assert!(!docs[1].bemerkung.as_deref().unwrap_or("").contains("Gleiche Message-ID"));
     assert_eq!(count(&db, "SELECT COUNT(DISTINCT Mail_Key) FROM elager_eingang_mail").await, 1);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail").await, 2);
+}
+
+/// J3: the BCC copy of an own invoice (sender = an own mail account) and an
+/// invoice whose seller is the own company (own VAT id or own IBAN) give no
+/// incoming document; the mail is logged as `uebersprungen` with the reason
+/// and stays in the inbox. Another supplier's invoice in the same run is
+/// captured as before.
+#[tokio::test]
+async fn own_mails_and_own_invoices_are_skipped() {
+    let (_dir, db) = setup().await;
+    // the own company: VAT id DE987654321 (the seller of the UBL fixture), bank DE89… (the IBAN of the ZUGFeRD fixture)
+    db.execute_raw(
+        "INSERT INTO elager_firma (Gueltig_Ab, Name, Land, UStIdNr, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt', 'DE', 'de 987 654 321', 1)",
+    )
+    .await
+    .unwrap();
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    // the BCC copy of an own invoice, sent from the own account
+    let own = mail("re2026-0002@example.org", "Rechnung RE2026-0002", &[("RE2026-0002.pdf", "application/pdf", &zugferd_pdf())])
+        .replace("From: Bauteile Versand <rechnung@lieferant.example>", "From: Musterwerkstatt <Belege@Example.org>");
+    let bcc = f.put("INBOX", &own);
+    // an invoice of the own company sent from elsewhere (seller VAT id = own)
+    let ustid = f.put("INBOX", &mail("eigen@weiter.example", "Weitergeleitet", &[("r.xml", "application/xml", UBL.as_bytes())]));
+    // a supplier's invoice
+    f.put("INBOX", &mail("r9@lieferant", "Rechnung R-4711", &[("R-4711.pdf", "application/pdf", &zugferd_pdf())]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.mails, r.erfasst, r.verschoben, r.uebersprungen), (3, 1, 1, 2), "{r:?}");
+    assert_eq!(f.uids("INBOX"), vec![bcc, ustid], "skipped mails stay");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 1);
+    let p = problems(&db).await.unwrap();
+    let skipped: Vec<_> = p.iter().filter(|m| m.status == SKIPPED).collect();
+    assert_eq!(skipped.len(), 2, "{p:?}");
+    assert!(skipped.iter().any(|m| m.fehler.as_deref().unwrap().contains("belege@example.org ist ein eigenes Mailkonto")), "{skipped:?}");
+    assert!(skipped.iter().any(|m| m.fehler.as_deref().unwrap().contains("USt-IdNr. DE987654321")), "{skipped:?}");
+    // the next run: logged once, still no document
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.uebersprungen), (0, 2));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'uebersprungen'").await, 2);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 1);
+
+    // the own IBAN: an own bank account makes the ZUGFeRD fixture an own invoice
+    db.execute_raw("INSERT INTO elager_bankkonto (Bezeichnung, IBAN, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES ('Geschäft', 'DE89 3704 0044 0532 0130 00', 1, 1, 1, 1)")
+        .await
+        .unwrap();
+    f.put("INBOX", &mail("iban@lieferant", "Rechnung", &[("x.pdf", "application/pdf", &zugferd_pdf())]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.erfasst, r.uebersprungen), (0, 3));
+    assert!(problems(&db).await.unwrap().iter().any(|m| m.fehler.as_deref().unwrap_or("").contains("IBAN …3000")));
+}
+
+#[test]
+fn from_header_address() {
+    assert_eq!(address_of("Muster <A@B.de>").as_deref(), Some("a@b.de"));
+    assert_eq!(address_of("a@b.de").as_deref(), Some("a@b.de"));
+    assert_eq!(address_of("kein").as_deref(), None);
 }

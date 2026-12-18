@@ -222,20 +222,7 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
     too_long("Grund", grund.as_deref().unwrap_or(""), MAX_REASON)?;
     too_long("Text", input.text.as_deref().unwrap_or(""), 250)?;
     too_long("Bemerkung", input.bemerkung.as_deref().unwrap_or(""), MAX_NOTE)?;
-    if attachments.len() > MAX_ATTACHMENTS {
-        return Err(invalid(format!("Höchstens {MAX_ATTACHMENTS} Anhänge")));
-    }
-    if attachments.iter().map(|a| a.bytes.len()).sum::<usize>() > MAX_TOTAL {
-        return Err(invalid(format!("Anhänge zusammen höchstens {} MB", MAX_TOTAL >> 20)));
-    }
-    for a in &attachments {
-        if a.bytes.is_empty() {
-            return Err(invalid(format!("Anhang {} ist leer", a.name)));
-        }
-        if a.bytes.len() > MAX_FILE {
-            return Err(invalid(format!("Anhang {} ist zu groß (höchstens {} MB)", a.name, MAX_FILE >> 20)));
-        }
-    }
+    check_files(&attachments, 0, 0, &[])?;
     let zahlungsart = match deposit {
         true => {
             if trimmed(&input.zahlungsart).is_some_and(|z| !z.eq_ignore_ascii_case(PRIVATE)) {
@@ -388,6 +375,91 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
     }
     tx.commit().await?;
     tracing::info!("{title} {nr} erstellt ({})", actor.user);
+    incoming::get(db, id).await
+}
+
+/// Checks attachments before storing them: at most `MAX_ATTACHMENTS` per
+/// document and `MAX_TOTAL` bytes together (with the `count` files of `bytes`
+/// already stored), none empty or above `MAX_FILE`, a file named .pdf really a
+/// PDF, and no file twice (by SHA-256, also against the stored ones `known`).
+fn check_files(files: &[NewFile], count: usize, bytes: usize, known: &[String]) -> Result<()> {
+    if count + files.len() > MAX_ATTACHMENTS {
+        return Err(invalid(format!("Höchstens {MAX_ATTACHMENTS} Anhänge je Beleg (vorhanden {count}, neu {})", files.len())));
+    }
+    if bytes + files.iter().map(|a| a.bytes.len()).sum::<usize>() > MAX_TOTAL {
+        return Err(invalid(format!("Anhänge zusammen höchstens {} MB je Beleg", MAX_TOTAL >> 20)));
+    }
+    let mut seen: Vec<String> = known.to_vec();
+    for a in files {
+        if a.bytes.is_empty() {
+            return Err(invalid(format!("Anhang {} ist leer", a.name)));
+        }
+        if a.bytes.len() > MAX_FILE {
+            return Err(invalid(format!("Anhang {} ist zu groß (höchstens {} MB)", a.name, MAX_FILE >> 20)));
+        }
+        if a.name.to_ascii_lowercase().ends_with(".pdf") && !a.bytes.starts_with(b"%PDF") {
+            return Err(invalid(format!("Anhang {} ist keine PDF-Datei (beginnt nicht mit %PDF)", a.name)));
+        }
+        let sha = incoming::sha256(&a.bytes);
+        if seen.contains(&sha) {
+            return Err(conflict(format!("Anhang {} ist schon am Beleg (gleicher Inhalt)", a.name)));
+        }
+        seen.push(sha);
+    }
+    Ok(())
+}
+
+/// Adds attachments (the private receipts) to an own receipt or contribution
+/// that is still new: numbered on from the last, each with its SHA-256. The
+/// rendered PDF of the document stays as it is; after the release, a reversal
+/// or discarding the attachments are locked (also by trigger).
+pub async fn add_attachments(db: &Db, actor: &Actor, id: i64, files: Vec<NewFile>) -> Result<IncomingDoc> {
+    let schema = db.schema().await;
+    if !(incoming::available(&schema) && schema.has_table(incoming::ATTACHMENTS)) {
+        return Err(invalid("Anhänge an Eingangsbelege fehlen in der Datenbank: Datenbank-Upgrade ausführen"));
+    }
+    drop(schema);
+    if files.is_empty() {
+        return Err(invalid("Keine Datei angegeben (Feld anhang)"));
+    }
+    let mut tx = db.begin(&actor.user).await?;
+    let r = tx
+        .query_one(&format!("SELECT Belegnr, Status, Art FROM {} WHERE ID = ?{}", incoming::TABLE, invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
+        .await?
+        .ok_or_else(|| super::not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let nr = r.get("belegnr").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let status = r.get("status").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let art = r.get("art").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    if art != KIND_OWN && art != KIND_DEPOSIT {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist kein Eigen- oder Einlagebeleg: Anhänge lassen sich nur dort nachreichen")));
+    }
+    if status != incoming::NEW {
+        return Err(conflict(format!("Eingangsbeleg {nr} ist {status}: Anhänge lassen sich nur bei neuen Belegen nachreichen")));
+    }
+    let rows = tx
+        .query(&format!("SELECT Nr, Datei_SHA256, {} AS Groesse FROM {} WHERE Eingangsbeleg_ID = ?", incoming::length_of(tx.backend, "Datei"), incoming::ATTACHMENTS), &[Value::Int(id)])
+        .await?;
+    let known: Vec<String> = rows.iter().filter_map(|r| r.get("datei_sha256").and_then(|v| v.as_str().map(str::to_string))).collect();
+    let bytes: usize = rows.iter().filter_map(|r| r.get("groesse").and_then(|v| v.as_i64())).map(|n| n.max(0) as usize).sum();
+    let last = rows.iter().filter_map(|r| r.get("nr").and_then(|v| v.as_i64())).max().unwrap_or(0);
+    check_files(&files, rows.len(), bytes, &known)?;
+    for (i, a) in files.iter().enumerate() {
+        tx.execute(
+            &format!("INSERT INTO {} (Eingangsbeleg_ID, Nr, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Erfasst_Von) VALUES (?, ?, ?, ?, ?, ?, ?)", incoming::ATTACHMENTS),
+            &[
+                Value::Int(id),
+                Value::Int(last + i as i64 + 1),
+                Value::Blob(a.bytes.clone()),
+                Value::Text(incoming::clean_name(&a.name)),
+                Value::Text(incoming::mime_of(&a.name, &a.bytes).into()),
+                Value::Text(incoming::sha256(&a.bytes)),
+                super::invoice::opt_text(&actor.user),
+            ],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    tracing::info!("Eingangsbeleg {nr}: {} Anhang/Anhänge nachgereicht ({})", files.len(), actor.user);
     incoming::get(db, id).await
 }
 

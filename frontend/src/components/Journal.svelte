@@ -7,21 +7,41 @@
   // before the journal lack (asks first, the server needs confirm: true). The tabs
   // "Eingangsbelege" and "Offene Verbindlichkeiten" (J2) are IncomingDocs; "Ergebnis je
   // Projekt" is ProjectResult (#/sales/journal?tab=ergebnis). #/sales/journal?eingangsbeleg=<id>
-  // opens that incoming document.
+  // opens that incoming document. J3: "Manuelle Buchung" (own receipt, ManualBooking) and
+  // its reversal; the tabs account sheet, trial balance, EÜR and periods are Ledger.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { ask } from '../lib/confirm.svelte.js';
+  import { ask, askText } from '../lib/confirm.svelte.js';
   import { euro, date, dateTime } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import IncomingDocs from './IncomingDocs.svelte';
   import ProjectResult from './ProjectResult.svelte';
+  import Ledger from './Ledger.svelte';
+  import ManualBooking from './ManualBooking.svelte';
   import { route } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  let mode = $state('journal'); // 'journal' | 'open' | 'incoming' | 'payables' | 'results'
+  // 'journal' | 'open' | 'incoming' | 'payables' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods'
+  let mode = $state('journal');
+  const LEDGER = ['sheet', 'trial', 'euer', 'periods'];
   const openDoc = $derived(Number(route.query.eingangsbeleg) || null);
-  $effect(() => { if (openDoc) mode = 'incoming'; else if (route.query.tab === 'ergebnis') mode = 'results'; });
+  $effect(() => {
+    if (openDoc) mode = 'incoming';
+    else if (route.query.tab === 'ergebnis') mode = 'results';
+    else if (LEDGER.includes(route.query.tab)) mode = route.query.tab;
+  });
+  let manualOpen = $state(false);
+  // a manual booking (own receipt) is reversed by a mirrored booking, never changed
+  async function cancelManual(r) {
+    const grund = await askText({ title: t('ledger.cancel_title', { nr: r.buchungsnr }), label: t('ledger.cancel_reason'), text: t('ledger.cancel_text', { nr: r.buchungsnr, betrag: euro(r.betrag) }) });
+    if (grund === null) return;
+    try {
+      const b = await api.post(`/sales/journal/${r.id}/cancel`, { confirm: true, grund });
+      toast(t('ledger.cancel_done', { nr: b.buchungsnr }));
+      load();
+    } catch (e) { fail(e); }
+  }
   let periode = $state('');
   let konto = $state('');
   let beleg = $state('');
@@ -31,7 +51,7 @@
   let timer;
 
   async function load() {
-    if (mode === 'incoming' || mode === 'payables' || mode === 'results') return;
+    if (mode === 'incoming' || mode === 'payables' || mode === 'results' || LEDGER.includes(mode)) return;
     try {
       if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
       else items = await api.get('/sales/journal/open-items');
@@ -80,8 +100,11 @@
       <button role="tab" aria-selected={mode === 'incoming'} class:on={mode === 'incoming'} onclick={() => (mode = 'incoming')}>{t('incoming.title')}</button>
       <button role="tab" aria-selected={mode === 'payables'} class:on={mode === 'payables'} onclick={() => (mode = 'payables')}>{t('incoming.payables')}</button>
       <button role="tab" aria-selected={mode === 'results'} class:on={mode === 'results'} onclick={() => (mode = 'results')}>{t('journal.results')}</button>
+      {#each LEDGER as m (m)}
+        <button role="tab" aria-selected={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{t(`ledger.tab.${m}`)}</button>
+      {/each}
     </div>
-    {#if mode === 'incoming' || mode === 'payables' || mode === 'results'}
+    {#if mode === 'incoming' || mode === 'payables' || mode === 'results' || LEDGER.includes(mode)}
       <span class="grow"></span>
     {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
@@ -91,8 +114,12 @@
       <span class="grow"></span>
     {/if}
     {#if mode === 'journal' || mode === 'open'}<button class="btn" onclick={backfill} disabled={backfilling} title={t('journal.backfill_hint')}>{t('journal.backfill')}</button>{/if}
+    {#if mode === 'journal'}<button class="btn primary" onclick={() => (manualOpen = true)} title={t('ledger.manual_hint')}>{t('ledger.manual')}</button>{/if}
   </header>
-  {#if mode === 'results'}
+  <ManualBooking bind:open={manualOpen} onbooked={() => load()} />
+  {#if LEDGER.includes(mode)}
+    <Ledger bind:mode />
+  {:else if mode === 'results'}
     <section class="panel"><ProjectResult /></section>
   {:else if mode === 'incoming' || mode === 'payables'}
     <p class="small muted">{t('incoming.intro')}</p>
@@ -106,7 +133,7 @@
         <table class="data">
           <thead><tr>
             <th>{t('journal.number')}</th><th>{t('journal.doc_date')}</th><th>{t('journal.debit')}</th><th>{t('journal.credit')}</th>
-            <th class="num">{t('sales.amount')}</th><th>{t('journal.case')}</th><th>{t('journal.document')}</th><th>{t('journal.text')}</th><th>{t('journal.captured')}</th>
+            <th class="num">{t('sales.amount')}</th><th>{t('journal.case')}</th><th>{t('journal.document')}</th><th>{t('journal.text')}</th><th>{t('journal.captured')}</th><th></th>
           </tr></thead>
           <tbody>
             {#each rows as r (r.id)}
@@ -120,17 +147,18 @@
                 <td>{t(`journal.kind.${r.belegart}`)}{#if r.belegnr} {#if r.eingangsbeleg_id}<span class="mono">{r.belegnr}</span>{:else if r.rechnung_id}<a class="mono" href={`#/sales/${r.rechnung_id}`}>{r.belegnr}</a>{:else}<span class="mono">{r.belegnr}</span>{/if}{/if}</td>
                 <td>{r.text ?? ''}</td>
                 <td class="small muted">{dateTime(r.erfasst_am)}<br />{r.erfasst_von ?? ''}</td>
+                <td>{#if r.belegart === 'Eigenbeleg' && !r.storno_von_id && !rows.some((x) => x.storno_von_id === r.id)}<button class="btn small" type="button" onclick={() => cancelManual(r)}>{t('ledger.cancel')}</button>{/if}</td>
               </tr>
             {/each}
           </tbody>
           <tfoot>
-            <tr><td colspan="9">{t('journal.count', { n: rows.length })}</td></tr>
+            <tr><td colspan="10">{t('journal.count', { n: rows.length })}</td></tr>
             {#each balances as b (b.konto)}
               <tr class="bal">
                 <td colspan="2">{t('journal.balance_of', { konto: b.konto })}</td>
                 <td class="mono" colspan="2">{b.saldo > 0 ? t('journal.debit') : b.saldo < 0 ? t('journal.credit') : ''}</td>
                 <td class="num mono">{euro(Math.abs(b.saldo))}</td>
-                <td colspan="4"></td>
+                <td colspan="5"></td>
               </tr>
             {/each}
           </tfoot>

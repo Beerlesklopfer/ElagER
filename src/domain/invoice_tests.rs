@@ -581,10 +581,10 @@ async fn previous_year_over_the_limit_blocks() {
 /// A database with the ElageR base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
-    use crate::db::{ddl, ddl_incoming, ddl_journal, ddl_offers, ddl_sales, ConnectOptions};
+    use crate::db::{ddl, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_sales, ConnectOptions};
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
     let incoming = ddl_incoming::INCOMING_TABLES.iter().rev().chain(std::iter::once(&ddl_incoming::MAIL_TABLE));
-    for t in incoming.chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
+    for t in std::iter::once(&ddl_ledger::TABLE).chain(incoming).chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
         let s = match db.backend {
             Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
             _ => format!("DROP TABLE IF EXISTS {t}"),
@@ -623,6 +623,8 @@ async fn fresh_server_db(url: String) -> Db {
     assert!(db.locked_unless(&[], probe, &ddl_journal::statements(db.backend)).await.unwrap());
     // the incoming documents (v35)
     assert!(db.locked_unless(&[], probe, &ddl_incoming::statements(db.backend)).await.unwrap());
+    // the full charts (v38)
+    assert!(db.locked_unless(&[], probe, &ddl_ledger::statements(db.backend)).await.unwrap());
     db.reload_schema().await.unwrap();
     db
 }
@@ -718,6 +720,9 @@ async fn server_suite(db: &Db) {
 
     // own receipts and contributions in kind (v37): PDF, attachments, release
     crate::domain::ownreceipt::tests::server_suite(db, &store).await;
+
+    // J3 (v38): chart, manual bookings, sheet, trial balance, EÜR, period lock
+    crate::domain::ledger::tests::server_suite(db, &store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

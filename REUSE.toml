@@ -41,3 +41,13 @@ path = ["assets/fonts/*.ttf", "assets/fonts/LICENSE"]
 precedence = "override"
 SPDX-FileCopyrightText = ["2003 Bitstream, Inc.; DejaVu changes are in the public domain", "2006 Tavmjong Bah (glyphs imported from Arev)"]
 SPDX-License-Identifier = "Bitstream-Vera AND LicenseRef-Arev"
+
+# Full charts of accounts (J3): account numbers and designations taken from
+# the GnuCash account templates acctchrt_skr03.xea / acctchrt_skr04.xea
+# (GPL-2.0-or-later) and from scka-de/german-accounting skr03.json /
+# skr04.json (MIT). Only number, designation, type and class were taken.
+[[annotations]]
+path = ["data/kontenrahmen/skr03_konten.csv", "data/kontenrahmen/skr04_konten.csv"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 ElageR contributors", "GnuCash contributors", "2026 german-accounting contributors"]
+SPDX-License-Identifier = "AGPL-3.0-only AND GPL-2.0-or-later AND MIT"

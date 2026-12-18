@@ -577,6 +577,17 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/open-items", get(journal_open_items))
         .route("/sales/journal/balance", get(journal_balance))
         .route("/sales/journal/backfill", post(journal_backfill))
+        .route("/sales/journal/manual", post(journal_manual))
+        .route("/sales/journal/{id}/cancel", post(journal_manual_cancel))
+        .route("/sales/journal/sheet", get(journal_sheet))
+        .route("/sales/journal/trial-balance", get(journal_trial_balance))
+        .route("/sales/accounts", get(ledger_accounts))
+        .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
+        .route("/sales/euer", get(euer_report))
+        .route("/sales/euer.csv", get(euer_csv))
+        .route("/sales/periods", get(periods_status))
+        .route("/sales/periods/{periode}/summary", get(periods_summary))
+        .route("/sales/periods/lock", post(periods_lock))
         .route("/sales/project-results", get(project_results))
         .route("/sales/projects/{id}/result", get(project_result))
         .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
@@ -593,6 +604,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/payment", post(incoming_payment))
         .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
         .route("/sales/incoming/{id}/file", get(incoming_file))
+        .route("/sales/incoming/{id}/attachments", post(incoming_add_attachments).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
         .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
         .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
         .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
@@ -1472,6 +1484,108 @@ async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>
     Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
 }
 
+/// A manual booking (`domain::ledger::post_manual`) with `confirm: true`.
+#[derive(Deserialize)]
+struct ManualBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::ledger::ManualInput,
+}
+
+async fn journal_manual(State(st): State<Shared>, User(a): User, Json(b): Json<ManualBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Manuelle Buchung")?;
+    Ok(Json(domain::ledger::post_manual(&st.db, &a, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct ManualCancelBody {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    grund: Option<String>,
+}
+
+/// Reverses a manual booking (own receipt) by a mirrored booking.
+async fn journal_manual_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<ManualCancelBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Storno der Buchung")?;
+    Ok(Json(domain::ledger::cancel_manual(&st.db, &a, id, b.am, b.grund.as_deref()).await?))
+}
+
+async fn journal_sheet(State(st): State<Shared>, Query(f): Query<domain::ledger::SheetFilter>) -> R<domain::ledger::Sheet> {
+    Ok(Json(domain::ledger::account_sheet(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct TrialQuery {
+    periode: Option<String>,
+    jahr: Option<i32>,
+}
+
+async fn journal_trial_balance(State(st): State<Shared>, Query(q): Query<TrialQuery>) -> R<domain::ledger::TrialBalance> {
+    Ok(Json(domain::ledger::trial_balance(&st.db, q.periode.as_deref(), q.jahr).await?))
+}
+
+async fn ledger_accounts(State(st): State<Shared>, Query(f): Query<domain::ledger::AccountFilter>) -> R<Vec<domain::ledger::Account>> {
+    Ok(Json(domain::ledger::accounts(&st.db, &f).await?))
+}
+
+/// Type and EÜR line of an account (`null` clears; a missing key stays).
+#[derive(Deserialize)]
+struct AccountInfoBody {
+    #[serde(default, deserialize_with = "some_value")]
+    typ: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_value")]
+    euer_zeile: Option<Option<String>>,
+}
+
+/// A present key (also `null`) is `Some`, a missing one `None`.
+fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::<String>::deserialize(d)?))
+}
+
+async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AccountInfoBody>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::ledger::set_account_info(&st.db, &a, id, b.typ, b.euer_zeile).await?))
+}
+
+async fn euer_report(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> R<domain::euer::Euer> {
+    Ok(Json(domain::euer::report(&st.db, &f).await?))
+}
+
+async fn euer_csv(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> Result<Response, ApiError> {
+    let e = domain::euer::report(&st.db, &f).await?;
+    let name = format!("euer-{}-bis-{}.csv", e.von, e.bis);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        domain::euer::csv(&e),
+    )
+        .into_response())
+}
+
+async fn periods_status(State(st): State<Shared>) -> R<domain::periods::Status> {
+    Ok(Json(domain::periods::status(&st.db).await?))
+}
+
+async fn periods_summary(State(st): State<Shared>, Path(periode): Path<String>) -> R<domain::periods::Summary> {
+    Ok(Json(domain::periods::summary(&st.db, &periode).await?))
+}
+
+#[derive(Deserialize)]
+struct LockBody {
+    #[serde(default)]
+    confirm: bool,
+    periode: String,
+}
+
+/// Locks a month for good (GUI only: no MCP tool, concept J3).
+async fn periods_lock(State(st): State<Shared>, User(a): User, Json(b): Json<LockBody>) -> R<domain::periods::Status> {
+    confirmed(&Confirm { confirm: b.confirm }, "Festschreiben")?;
+    Ok(Json(domain::periods::lock(&st.db, &a, &b.periode).await?))
+}
+
 /// Period and sorting of the result per project (`domain::projectresult`).
 #[derive(Deserialize)]
 struct ResultQuery {
@@ -1590,6 +1704,28 @@ async fn incoming_own(State(st): State<Shared>, User(a): User, mut form: axum::e
     confirmed(&Confirm { confirm: body.confirm }, if body.art == domain::incoming::KIND_DEPOSIT { "Einlagebeleg erstellen" } else { "Eigenbeleg erstellen" })?;
     let store = invoice_store(&st)?;
     Ok(Json(domain::ownreceipt::create(&st.db, &store, &a, &body.art, &body.input, files).await?))
+}
+
+/// Adds attachments to a new own receipt or contribution (files `anhang`,
+/// any number; field `confirm` = true). The rendered PDF stays as it is.
+async fn incoming_add_attachments(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut confirm = false;
+    let mut files = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "confirm" => confirm = field.text().await.map_err(bad)?.trim() == "true",
+            "anhang" => {
+                let name = field.file_name().unwrap_or("anhang").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                files.push(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (confirm, anhang)")).into()),
+        }
+    }
+    confirmed(&Confirm { confirm }, "Anhänge hinzufügen")?;
+    Ok(Json(domain::ownreceipt::add_attachments(&st.db, &a, id, files).await?))
 }
 
 #[derive(Deserialize)]
@@ -6316,6 +6452,17 @@ mod login_tests {
         assert_eq!(route_right(&Method::GET, "/validate/report"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::GET, "/validate"), None);
         assert_eq!(route_right(&Method::POST, "/company/period-lock"), Some(crate::auth::Right::Einstellungen));
+        for (m, p) in [
+            (Method::POST, "/sales/periods/lock"),
+            (Method::POST, "/sales/journal/manual"),
+            (Method::POST, "/sales/journal/7/cancel"),
+            (Method::PUT, "/sales/accounts/7"),
+            (Method::GET, "/sales/euer"),
+            (Method::GET, "/sales/journal/sheet"),
+            (Method::POST, "/sales/incoming/7/attachments"),
+        ] {
+            assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
+        }
         assert_eq!(route_right(&Method::POST, "/company/accounts/import"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::DELETE, "/t/geheim/1"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::GET, "/parts"), None);

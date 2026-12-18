@@ -96,6 +96,8 @@ pub(super) const BUCHUNG: &[Col] = &[
     ("Text", Ty::Str(60), ""),
     // JJJJ-MM of Belegdatum
     ("Periode", Ty::Str(7), "NOT NULL"),
+    // (v38) project of a manual booking (projekt.ID, no foreign key)
+    ("Projekt_ID", Ty::Int, ""),
 ];
 
 const PERIODE: &[Col] = &[("Periode", Ty::Str(7), "NOT NULL"), ("Festgeschrieben_Am", Ty::Ts, "NOT NULL"), ("Festgeschrieben_Von", Ty::Str(100), "")];
@@ -104,10 +106,12 @@ const MSG_BU: &str = "Buchungen sind unveränderbar (GoBD): Korrektur nur per Ge
 const MSG_BU_NR: &str = "Buchungsnummer oder ID ist schon vergeben, oder die Buchung ist schon storniert";
 const MSG_BETRAG: &str = "Der Betrag einer Buchung muss größer als 0 sein";
 const MSG_PERIODE: &str = "Die Periode der Buchung muss zum Belegdatum passen (JJJJ-MM)";
-const MSG_FEST: &str = "Die Periode ist festgeschrieben: keine Buchung mit Datum in dieser Periode mehr möglich";
+const MSG_FEST: &str = "Die Periode ist festgeschrieben: keine Buchung mit Datum in dieser oder einer früheren Periode mehr möglich";
 const MSG_STORNO: &str = "Eine Gegenbuchung muss die Buchung spiegeln (gleicher Betrag, Soll und Haben getauscht)";
 const MSG_PE: &str = "Festgeschriebene Perioden sind endgültig: weder änderbar noch löschbar";
 const MSG_PE_NEU: &str = "Periode ist schon festgeschrieben oder ungültig (JJJJ-MM)";
+// MySQL/MariaDB: SIGNAL texts at most 128 characters
+const MSG_PE_ORDER: &str = "Festschreiben nur lückenlos vorwärts: nur der Folgemonat der letzten Festschreibung und nur abgelaufene Monate";
 
 fn checks(b: Backend) -> Vec<String> {
     let kinds = DOC_KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ");
@@ -142,7 +146,8 @@ fn buchung_rules(b: Backend) -> Vec<Rule> {
              OR (NEW.Storno_Von_ID IS NOT NULL AND o.Storno_Von_ID = NEW.Storno_Von_ID))", MSG_BU_NR),
         Rule::new("INSERT", "NEW.Betrag IS NULL OR NEW.Betrag <= 0", MSG_BETRAG),
         Rule::new("INSERT", format!("NEW.Periode IS NULL OR NEW.Belegdatum IS NULL OR NEW.Periode <> {}", period_of(b, "NEW.Belegdatum")), MSG_PERIODE),
-        Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_periode p WHERE p.Periode = NEW.Periode)", MSG_FEST),
+        // (v38) also every period before a locked one: periods are locked gap-free forwards
+        Rule::new("INSERT", "EXISTS (SELECT 1 FROM elager_periode p WHERE p.Periode >= NEW.Periode)", MSG_FEST),
         Rule::new(
             "INSERT",
             "NEW.Storno_Von_ID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM elager_buchung o WHERE o.ID = NEW.Storno_Von_ID \
@@ -158,10 +163,34 @@ fn periode_rules(b: Backend) -> Vec<Rule> {
         Backend::Postgres => "NEW.Periode !~ '^[0-9]{4}-(0[1-9]|1[0-2])$'",
         Backend::MySql => "NEW.Periode NOT REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])$'",
     };
+    let invalid = format!("NEW.Periode IS NULL OR {bad} OR EXISTS (SELECT 1 FROM elager_periode o WHERE o.ID = NEW.ID OR o.Periode = NEW.Periode)");
+    // (v38) gap-free and forwards only, never the running month: the month
+    // after the last locked one; the first lock may not leave a month with
+    // bookings before it open. Only for a valid new period (one message each).
+    let (next, now) = match b {
+        Backend::Sqlite => (
+            "strftime('%Y-%m', (SELECT MAX(o.Periode) FROM elager_periode o) || '-01', '+1 month')".to_string(),
+            "strftime('%Y-%m', 'now', 'localtime')".to_string(),
+        ),
+        Backend::Postgres => (
+            "to_char(to_date((SELECT MAX(o.Periode) FROM elager_periode o) || '-01', 'YYYY-MM-DD') + interval '1 month', 'YYYY-MM')".to_string(),
+            "to_char(CURRENT_DATE, 'YYYY-MM')".to_string(),
+        ),
+        Backend::MySql => (
+            "DATE_FORMAT(DATE_ADD(STR_TO_DATE(CONCAT((SELECT MAX(o.Periode) FROM elager_periode o), '-01'), '%Y-%m-%d'), INTERVAL 1 MONTH), '%Y-%m')".to_string(),
+            "DATE_FORMAT(CURDATE(), '%Y-%m')".to_string(),
+        ),
+    };
+    let order = format!(
+        "NOT ({invalid}) AND (NEW.Periode >= {now} \
+         OR (EXISTS (SELECT 1 FROM elager_periode o) AND NEW.Periode <> {next}) \
+         OR (NOT EXISTS (SELECT 1 FROM elager_periode o) AND EXISTS (SELECT 1 FROM elager_buchung x WHERE x.Periode < NEW.Periode)))"
+    );
     vec![
         Rule::new("UPDATE", frozen(b, PERIODE), MSG_PE),
         Rule::new("DELETE", "1 = 1", MSG_PE),
-        Rule::new("INSERT", format!("NEW.Periode IS NULL OR {bad} OR EXISTS (SELECT 1 FROM elager_periode o WHERE o.ID = NEW.ID OR o.Periode = NEW.Periode)"), MSG_PE_NEU),
+        Rule::new("INSERT", invalid, MSG_PE_NEU),
+        Rule::new("INSERT", order, MSG_PE_ORDER),
     ]
 }
 
@@ -283,6 +312,21 @@ fn columns_v35(b: Backend) -> Vec<String> {
     v
 }
 
+/// v38: `elager_buchung.Projekt_ID` (project of a manual booking) on a
+/// journal created before, ahead of the lock triggers that name it.
+fn columns_v38(b: Backend) -> Vec<String> {
+    let mut v = vec![match b {
+        Backend::Postgres => "ALTER TABLE elager_buchung ADD COLUMN IF NOT EXISTS Projekt_ID INTEGER".to_string(),
+        _ => format!("{TRY}ALTER TABLE elager_buchung ADD COLUMN Projekt_ID INTEGER"),
+    }];
+    if b != Backend::Postgres {
+        v.push(format!(
+            "{CHECK}Spalte Projekt_ID von elager_buchung fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Projekt_ID FROM elager_buchung WHERE 1 = 0"
+        ));
+    }
+    v
+}
+
 /// `elager_meta.name` of the seed marker of the chart `seed.kr` (`konto_seeded:SKR03`).
 fn seeded_marker(b: Backend) -> String {
     match b {
@@ -305,6 +349,7 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, true, "elager_periode_ux", "elager_periode", "Periode"),
     ];
     v.extend(columns_v35(b));
+    v.extend(columns_v38(b));
     v.push(index(b, false, "elager_buchung_eb_ix", "elager_buchung", "Eingangsbeleg_ID"));
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_buchung", &buchung_rules(b)));

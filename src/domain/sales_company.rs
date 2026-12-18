@@ -981,6 +981,26 @@ async fn lock_versions(tx: &mut Tx) -> Result<Vec<i64>> {
     Ok(tx.query(&format!("SELECT ID FROM {TABLE} ORDER BY ID{lock}"), &[]).await?.iter().filter_map(|r| r.int("id")).collect())
 }
 
+/// All company versions, locked (serializes period locks and the mode choice).
+pub(crate) async fn lock_versions_pub(tx: &mut Tx) -> Result<Vec<i64>> {
+    lock_versions(tx).await
+}
+
+/// The chosen period lock inside a transaction, plain read (also in a
+/// read-only transaction); None without the columns or the choice.
+pub(crate) async fn period_lock_read_tx(tx: &mut Tx) -> Result<Option<PeriodLock>> {
+    if !tx.schema.has_col(TABLE, "Festschreibung_Art") {
+        return Ok(None);
+    }
+    let r = tx
+        .query_one(
+            &format!("SELECT Festschreibung_Art AS art, Festschreibung_Frist_Tage AS frist FROM {TABLE} WHERE Festschreibung_Art IS NOT NULL ORDER BY ID LIMIT 1"),
+            &[],
+        )
+        .await?;
+    Ok(r.and_then(|r| Some(PeriodLock { art: r.text("art")?, frist_tage: r.int("frist") })))
+}
+
 /// The chosen period lock inside a transaction (a locking read: MySQL's
 /// snapshot of earlier plain reads would not see a choice committed since).
 async fn period_lock_tx(tx: &mut Tx) -> Result<Option<PeriodLock>> {
@@ -1375,7 +1395,7 @@ pub struct AccountRow {
 }
 
 /// Splits one CSV line at `sep`; fields may be quoted ("…", "" inside).
-fn csv_fields(line: &str, sep: char) -> Vec<String> {
+pub(crate) fn csv_fields(line: &str, sep: char) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     let mut quoted = false;
@@ -1678,8 +1698,13 @@ pub async fn set_account(db: &Db, actor: &Actor, chart: &str, case: &str, konto:
         .query_one(&format!("SELECT ID, Kontenrahmen, Buchungsfall, Konto, Bezeichnung FROM {ACCOUNTS} WHERE ID = ?"), &[Value::Int(id)])
         .await?
         .ok_or_else(|| not_found("Zuordnung verschwunden"))?;
+    let a = account_of(&r);
+    // the full chart (v38) knows every account the mapping uses
+    if let Some(k) = &a.konto {
+        super::ledger::ensure_account_tx(&mut tx, &a.kontenrahmen, k, a.bezeichnung.as_deref()).await?;
+    }
     tx.commit().await?;
-    Ok(account_of(&r))
+    Ok(a)
 }
 
 /// Deletes a mapping row; the last row of a chart a company version uses
