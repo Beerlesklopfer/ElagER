@@ -67,7 +67,7 @@ HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare
 - **Absender:** Ist die Absenderadresse bei einer ElageR-Adresse eingetragen (E-Mail, E-Mail 2 oder die E-Mail-Liste der Adresse), steht neben ihr ein Verweis auf die Adresse mit ihrer Rolle (Kunde, Lieferant, Hersteller).
 - **Zuordnen:** eine Mail einem **Projekt**, einer **Rechnung** oder einer **Bestellung** zuordnen. ElageR speichert die Zuordnung in der Tabelle `elager_mail_link` (Erweiterung v34) über die **Message-ID** der Mail, dazu Konto, Ordner, UID und UIDVALIDITY, Betreff, Absender und Datum. Die Mail selbst bleibt auf dem Mailserver. Die Vorschau zeigt die Zuordnungen; × entfernt eine.
 - **Als Datenblatt übernehmen** (mit dem Recht `teile`): einen Anhang als Datenblatt eines Bauteils speichern – die Datei kommt in die Datenbank wie beim Hochladen im Bauteil.
-- **Als Eingangsbeleg übernehmen** ist vorbereitet, aber noch gesperrt: Eingangsbelege kommen mit der Buchhaltungsphase J2.
+- **Als Eingangsbeleg übernehmen** (PDF- und XML-Anhänge, Recht `einstellungen`) erfasst den Anhang als Eingangsbeleg mit Status neu, vorbefüllt aus der E-Rechnung; gebucht wird erst bei der Freigabe (siehe [Rechnungen: Eingangsbelege]({{< relref "rechnungen.md#eingangsbelege-ausgaben" >}})).
 
 ## KI (MCP)
 

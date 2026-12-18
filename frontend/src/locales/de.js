@@ -2462,7 +2462,7 @@ export default {
   'mail.download': "Herunterladen",
   'mail.as_datasheet': "Als Datenblatt übernehmen",
   'mail.as_receipt': "Als Eingangsbeleg übernehmen",
-  'mail.as_receipt_later': "Kommt mit den Eingangsbelegen der Buchhaltung (Phase J2).",
+  'mail.as_receipt_text': "„{name}“ wird als Eingangsbeleg erfasst (Status neu, vorbefüllt aus der E-Rechnung). Gebucht wird erst bei der Freigabe unter Verkauf → Buchhaltung → Eingangsbelege.",
   'mail.images_blocked': "{n} externe Bilder wurden blockiert.",
   'mail.load_images': "Bilder laden",
   'mail.body': "Inhalt der Nachricht",

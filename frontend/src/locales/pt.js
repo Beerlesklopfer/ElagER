@@ -2416,7 +2416,7 @@ export default {
   'mail.download': "Transferir",
   'mail.as_datasheet': "Usar como folha de dados",
   'mail.as_receipt': "Usar como documento de entrada",
-  'mail.as_receipt_later': "Chega com os documentos de entrada da contabilidade (fase J2).",
+  'mail.as_receipt_text': "«{name}» é registado como documento recebido (estado novo, preenchido a partir da fatura eletrónica). Contabiliza-se só na aprovação em Vendas → Contabilidade → Documentos recebidos.",
   'mail.images_blocked': "{n} imagens externas foram bloqueadas.",
   'mail.load_images': "Carregar imagens",
   'mail.body': "Conteúdo da mensagem",

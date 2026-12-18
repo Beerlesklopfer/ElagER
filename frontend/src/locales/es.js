@@ -2416,7 +2416,7 @@ export default {
   'mail.download': "Descargar",
   'mail.as_datasheet': "Usar como hoja de datos",
   'mail.as_receipt': "Usar como justificante de entrada",
-  'mail.as_receipt_later': "Llega con los justificantes de entrada de la contabilidad (fase J2).",
+  'mail.as_receipt_text': "«{name}» se registra como documento recibido (estado nuevo, rellenado desde la factura electrónica). Se contabiliza solo al aprobar en Ventas → Contabilidad → Documentos recibidos.",
   'mail.images_blocked': "Se bloquearon {n} imágenes externas.",
   'mail.load_images': "Cargar imágenes",
   'mail.body': "Contenido del mensaje",

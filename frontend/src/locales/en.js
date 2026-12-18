@@ -2462,7 +2462,7 @@ export default {
   'mail.download': "Download",
   'mail.as_datasheet': "Take as datasheet",
   'mail.as_receipt': "Take as incoming document",
-  'mail.as_receipt_later': "Comes with the incoming documents of the accounting (phase J2).",
+  'mail.as_receipt_text': "“{name}” is captured as incoming document (status new, prefilled from the e-invoice). Booking only at release under Sales → Bookkeeping → Incoming documents.",
   'mail.images_blocked': "{n} remote pictures were blocked.",
   'mail.load_images': "Load pictures",
   'mail.body': "Message content",

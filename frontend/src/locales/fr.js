@@ -2416,7 +2416,7 @@ export default {
   'mail.download': "Télécharger",
   'mail.as_datasheet': "Reprendre comme fiche technique",
   'mail.as_receipt': "Reprendre comme pièce d’entrée",
-  'mail.as_receipt_later': "Arrive avec les pièces d’entrée de la comptabilité (phase J2).",
+  'mail.as_receipt_text': "« {name} » est saisie comme pièce entrante (statut nouvelle, préremplie depuis la facture électronique). Comptabilisation seulement à la validation sous Ventes → Comptabilité → Pièces entrantes.",
   'mail.images_blocked': "{n} images externes ont été bloquées.",
   'mail.load_images': "Charger les images",
   'mail.body': "Contenu du message",

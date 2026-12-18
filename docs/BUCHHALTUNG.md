@@ -174,11 +174,11 @@ Sie werden als **Eingangsbelege** erfasst und erst nach Freigabe gebucht
 | `Belegdatum`, `Eingang_Am` | Datum der Lieferantenrechnung, Eingang in ElageR |
 | `Brutto`, `Netto_19`, `USt_19`, `Netto_7`, `USt_7`, `Netto_0` | Beträge `DECIMAL(15,2)`; als Kleinunternehmer ist der Bruttobetrag die Ausgabe (keine Vorsteuer) |
 | `Buchungsfall` | Aufwandskonto aus der Kontenzuordnung, z. B. `wareneingang`, `buerobedarf`, `porto`, `software`, `fremdleistung`, `nebenkosten_geldverkehr` |
-| `Zahlungsart`, `Bezahlt_Am`, `Zahlungskonto_ID` | Bank, Kasse oder **Vorschlag, offen:** PayPal als drittes Zahlungskonto; EÜR zählt nach `Bezahlt_Am` |
+| `Zahlungsart`, `Bezahlt_Am`, `Zahlungskonto_ID` | nur wenn bei der Freigabe schon bezahlt: Bank, Kasse oder PayPal (drittes Zahlungskonto, Nutzer 18.12.2026); EÜR zählt nach `Bezahlt_Am` |
 | `Bestellung_ID`, `Projekt_ID` | optionaler Bezug zu Bestellschein (`BE…`) und Projekt |
 | `Datei`, `Datei_Name`, `Datei_SHA256` | PDF, ZUGFeRD-PDF oder XRechnung-XML als BLOB, nach der Erfassung unveränderbar |
 | `Quelle` | `manuell` oder `imap` (mit `Message_ID` und Postfach) |
-| `Status` | `neu` (noch änderbar) → `freigegeben` (gebucht, gesperrt) oder `verworfen` |
+| `Status` | `neu` (noch änderbar) → `freigegeben` (gebucht, gesperrt) → `storniert`; oder `neu` → `verworfen` |
 
 Trigger wie bei den Rechnungen: Ab `freigegeben` sind Beträge, Konto, Datei
 und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
@@ -204,8 +204,101 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 | Storno eines Eingangsbelegs | Gegenbuchung aller Buchungen des Belegs | | |
 
 Bei Regelbesteuerung (später) zusätzlich Vorsteuer je Satz. Kreditorennummer:
-**Vorschlag, offen:** EleLa-Lieferantennummer der Adresse, Bereich 70000–99999
-für den DATEV-Export.
+eigener Nummernkreis 70000–99999, von ElageR beim ersten Eingangsbeleg eines
+Lieferanten vergeben (Nutzer, 18.12.2026).
+
+Umsetzung J2 (Festlegungen, 18.12.2026):
+
+- **DDL v35**: `elager_eingangsbeleg` (Spalten wie oben, dazu
+  `Lieferant_Name/_Anschrift/_UStIdNr/_IBAN` als Schnappschuss, `Faellig`,
+  `Waehrung`, `Text`, `Datei_Typ`, `Format`, `Anhang_Nr`, `Mailkonto_ID`,
+  `Bemerkung`, `Erfasst_Von`, `Freigegeben_Am/_Von`), `elager_kreditor`
+  (`Adr_ID` → `Kreditor_Nr`, eine Nummer je Adresse, keine EleLa-Spalte
+  geändert), `elager_eingang_mail` (je abgerufener Mail: Message-ID, Konto,
+  Ziel, Status `offen`/`kopiert`/`ok`/`fehler`) und die Spalte
+  `elager_buchung.Eingangsbeleg_ID`. Nummernkreis `Eingangsbeleg`, Präfix
+  `EB`, Jahr = Eingangsdatum.
+- **Sperren** (Trigger auf SQLite, PostgreSQL, MariaDB, auch gegen REPLACE
+  und `UPDATE OR REPLACE`): ein neuer Beleg beginnt mit `neu`; Datei und
+  Herkunft (Quelle, Message-ID, Anhang, Konto, Postfach) sind ab der
+  Erfassung fest; ab `freigegeben` ist jede Spalte gesperrt, erlaubt ist nur
+  noch `freigegeben` → `storniert`. Belege werden nie gelöscht (`verworfen`
+  statt löschen); TRUNCATE ist auf PostgreSQL gesperrt. Kreditorennummern
+  sind weder änderbar noch löschbar und liegen per CHECK und Trigger in
+  70000–99999.
+- **Journal**: die Buchungen der Eingangsbelege verwenden die Belegarten von
+  J1 (`Rechnung` = Freigabe, `Zahlung`, `Storno`, `Zahlungsstorno`) und tragen
+  `Eingangsbeleg_ID`; `Adr_ID` ist der Kreditor. Die Belegart-Liste wurde
+  nicht erweitert (ein CHECK lässt sich auf SQLite nicht ändern).
+- **Freigabe** prüft: Status `neu`, Lieferant, Belegdatum (nicht in der
+  Zukunft), Brutto > 0, Euro, Buchungsfall ist ein Aufwand (`wareneingang`,
+  `werkzeug`, `gwg`, `buerobedarf`, `porto`, `software`, `fremdleistung`,
+  `nebenkosten_geldverkehr` oder ein eigener Fall `aufwand_…`), Netto und USt
+  je Satz ergeben den Bruttobetrag (wenn angegeben), dieselbe
+  Rechnungsnummer des Lieferanten ist nicht schon freigegeben, GWG höchstens
+  800 € netto, bei schon bezahlt ein Zahlungsdatum. **Regelbesteuerung** wird
+  mit Meldung abgelehnt (Vorsteuer-Buchungsfälle `vorsteuer_19`/`vorsteuer_7`
+  sind nur vorbelegt). Gebucht wird im Kontenrahmen des Belegdatums; offen am
+  Belegdatum, schon bezahlt am Zahlungsdatum (eine Buchung Aufwand an Bank,
+  Kasse oder PayPal).
+- **Zahlung** nur für einen offen freigegebenen Beleg, im Kontenrahmen der
+  Freigabe, nicht vor dem Belegdatum, nicht in der Zukunft und **nie mehr als
+  offen** (vorsichtigste Variante; eine Überzahlung an den Lieferanten ist
+  nicht vorgesehen). Gebühr (Bank oder PayPal) als eigene Buchung
+  `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze Zahlung mit
+  ihrer Gebühr.
+- **Storno des Belegs** bedeutet „falsch erfasst“: jede noch nicht
+  gegengebuchte Buchung des Belegs wird gespiegelt (Freigabe als `Storno`,
+  Zahlungen als `Zahlungsstorno`), Status `storniert`, Saldo 0. Erstattungen
+  und Gutschriften des Lieferanten sind kein Storno (offener Punkt 11).
+- **Offene Verbindlichkeiten** = Saldo je Beleg auf seinem
+  Verbindlichkeitenkonto (Haben +, Soll −) aus dem Journal.
+- **Vorbefüllung**: ZUGFeRD/Factur-X-PDF (eingebettete Datei, Flate-Strom
+  begrenzt entpackt), XRechnung CII und UBL; XML ohne DTD (keine externen
+  Entitäten), höchstens 5 MB und 200 000 Knoten; Dateien bis 20 MB.
+  Lieferant per USt-IdNr., sonst IBAN (Adresse oder ihre Bankkonten), sonst
+  genauer Name – nur ein eindeutiger Treffer zählt. Bestellung per
+  `OrderReference` = Nummer `BE…`, Projekt nur wenn ihre Positionen genau ein
+  Projekt nennen. Gutschriften (Typ 381), fremde Währung, Sätze außer 19/7/0 %
+  und abweichende Summen erscheinen als Hinweis.
+- **IMAP**: Mailkonto aktiv, mit IMAP und Zweck „Eingangsrechnungen“ (kein
+  Rückgriff auf andere Konten); Ordner `Ordner_Eingang`, sonst INBOX; die
+  letzten 30 Tage, ohne \Deleted, höchstens 500 Mails je Lauf. Läuft im
+  selben Lauf wie der Antwortabruf (`[Mail] Antwortabruf`) und auf Knopfdruck.
+  Belege einer Mail und ihre Zeile in `elager_eingang_mail` in einer
+  Transaktion; eine Mail ohne Message-ID bekommt `sha256:<Inhalt>@elager`.
+  Verschieben nach `ElageR/erfasst` (wird angelegt) bzw. in den
+  Projektordner; zweistufig wie in #184 (Kopie vermerkt als `kopiert`, nie
+  zweimal kopiert), ohne UIDPLUS nie EXPUNGE, nur \Deleted. Ist der
+  Projektordner nicht bereit, bleibt die Mail im Posteingang und wird beim
+  nächsten Lauf verschoben (ohne neuen Beleg).
+- **Rechte**: REST unter `/api/sales/incoming…` mit dem Recht wie die übrige
+  Buchhaltung (`einstellungen`); MCP lesend frei, alles Schreibende außer
+  `update_incoming_document` (nur `neu`, bucht nichts) nur mit
+  `confirm: true` und als zerstörend gekennzeichnet; der KI-Chat der
+  Oberfläche bekommt keine schreibenden Werkzeuge.
+
+Gewählte Konten (vorbelegt in `data/kontenrahmen/skr03.csv`/`skr04.csv`,
+bestehende Installationen bekommen sie einmal ergänzt, ohne Änderungen des
+Nutzers zu überschreiben):
+
+| Buchungsfall | SKR03 | SKR04 | Bemerkung |
+| --- | --- | --- | --- |
+| `paypal` | 1210 | 1810 | eigenes Finanzkonto wie ein Bankkonto (Bestand, abstimmbar), **nicht** das Geldtransitkonto 1360/1460 (Saldo dort stets 0); **Steuerberater prüft**; SKR03 1210 fehlt in der GnuCash-Vorlage |
+| `verbindlichkeiten` | 1600 | 3300 | Verbindlichkeiten aus Lieferungen und Leistungen (Kreditoren-Sammelkonto) |
+| `wareneingang` | 3200 | 5200 | Wareneingang / Material |
+| `werkzeug` | 4985 | 6845 | Werkzeuge und Kleingeräte |
+| `gwg` | 4855 | 6260 | Sofortabschreibung GWG (bis 800 € netto) |
+| `buerobedarf` | 4930 | 6815 | Bürobedarf |
+| `porto` | 4910 | 6800 | Porto |
+| `software` | 4964 | 6837 | SKR04 „Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen)“; SKR03 4964 **Steuerberater prüft** |
+| `fremdleistung` | 3100 | 5900 | Fremdleistungen; SKR03 3100 **Steuerberater prüft** |
+| `vorsteuer_19` / `vorsteuer_7` | 1576 / 1571 | 1406 / 1401 | nur vorbereitet (Regelbesteuerung); SKR03 **Steuerberater prüft** |
+
+`nebenkosten_geldverkehr` (Bank- und PayPal-Gebühren) gibt es seit J1.
+SKR04-Bezeichnungen sind gegen die GnuCash-Vorlage SKR04 geprüft; die
+SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
+„Steuerberater prüft“ markiert.
 
 ## Auswertungen
 
@@ -260,6 +353,17 @@ Perioden werden als festgeschrieben exportiert.
 - Reiter „Buchhaltung“: Journal (filterbar), offene Posten, Kontoblatt,
   Perioden festschreiben.
 - Manuelle Buchung (Eigenbeleg) mit Pflichttext, nur mit Recht `buchhaltung`.
+- Reiter „Eingangsbelege“ und „Offene Verbindlichkeiten“ (J2): Liste,
+  Erfassen per Upload mit Vorschau der Vorbefüllung oder von Hand, Freigeben
+  mit Zusammenfassung und Sicherheitsabfrage, Zahlung erfassen (Bank, Kasse,
+  PayPal), Zahlung und Beleg stornieren, PDF ansehen, Mails abrufen.
+- MCP (J2): `list_incoming_documents`, `get_incoming_document`,
+  `open_payables`, `prefill_incoming_document` lesend;
+  `create_incoming_document`, `discard_incoming_document`,
+  `release_incoming_document`, `book_incoming_payment`,
+  `cancel_incoming_payment`, `cancel_incoming_document`,
+  `fetch_incoming_mail` nur mit `confirm: true`; `update_incoming_document`
+  nur für neue Belege.
 - MCP: `list_bookings`, `open_items`, `account_balance` lesend;
   `book_payment` und `post_manual_booking` nur mit ausdrücklicher Bestätigung
   (`confirm: true`); kein MCP-Werkzeug zum Festschreiben. Bankdaten von
@@ -284,8 +388,9 @@ Projekt in `Projekte/<Name>` ab, merkt sich ihre Message-ID
 in den Projektordner (`src/projectmail.rs`, Abruf alle `[Mail] Antwortabruf`
 Minuten). J2 hängt den Abruf der Eingangsrechnungen an denselben Lauf
 (`projectmail::poll_replies`): Eingangsrechnungen zu Bestellungen eines
-Projekts gehen dann ebenfalls in dessen Ordner. Antworten an der Rechnung
-oder Bestellung selbst anzeigen kommt mit J2.
+Projekts gehen dann ebenfalls in dessen Ordner (umgesetzt mit J2,
+`src/incomingmail.rs`). Antworten an der Rechnung oder Bestellung selbst
+anzeigen ist noch offen.
 
 ## Offene Punkte
 
@@ -297,7 +402,11 @@ oder Bestellung selbst anzeigen kommt mit J2.
 6. Skonto bei Regelbesteuerung: Umsatzsteuer anteilig korrigieren (Buchungsfall
    je Steuersatz); beim Kleinunternehmer entfällt das. Bis dahin lehnt ElageR
    Skonto bei Regelbesteuerung ab.
-7. PayPal als drittes Zahlungskonto (Einkäufe bei AliExpress/eBay laufen meist darüber).
-8. Kreditorennummer: EleLa-Lieferantennummer oder eigener Nummernkreis.
-9. Aufwandskonten: welche Buchungsfälle werden in SKR03/SKR04 vorbelegt (Wareneingang, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten Geldverkehr).
+7. ~~PayPal~~: drittes Zahlungskonto, eigenes Finanzkonto SKR03 1210 / SKR04 1810 (Nutzer, 18.12.2026; Kontonummer: Steuerberater prüft).
+8. ~~Kreditorennummer~~: eigener Nummernkreis 70000–99999, vergeben beim ersten Eingangsbeleg (Nutzer, 18.12.2026).
+9. ~~Aufwandskonten~~: Wareneingang/Material, Werkzeug, GWG, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten des Geldverkehrs, dazu Verbindlichkeiten (Nutzer, 18.12.2026; Tabelle unter „Umsetzung J2“).
 10. Erstattung eines Guthabens (stornierte, bezahlte Rechnung oder Überzahlung): Buchung Forderungen an Bank bzw. Kasse; in J1 noch nicht umgesetzt.
+11. Gutschrift oder Erstattung eines Lieferanten (Typ 381, Rücksendung): Gegenbuchung Verbindlichkeiten bzw. Bank an Aufwand als eigener Belegtyp; bis dahin nur Hinweis bei der Vorbefüllung.
+12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto (AfA) lehnt die Freigabe als GWG ab; Anlagenbuchhaltung ist nicht im Umfang.
+13. Vorsteuer bei Regelbesteuerung buchen (Aufwand netto + Vorsteuer je Satz an Verbindlichkeiten); bis dahin lehnt die Freigabe ab.
+14. Überzahlung an einen Lieferanten (Guthaben beim Lieferanten): bis dahin abgewiesen.
