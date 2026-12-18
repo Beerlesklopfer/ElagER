@@ -394,6 +394,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["printers", "discover"] => Some(Benutzer),
             // mail accounts (Einstellungen → Mail): server names and users of the mailboxes
             ["mail-accounts", ..] => Some(Einstellungen),
+            // the mails of a project folder (correspondence with customers and suppliers)
+            ["projects", _, "mails", ..] => Some(Projekte),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
@@ -623,6 +625,11 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/gerber-zip/info", get(project_gerber_info))
         .route("/projects/{id}/gerber/regenerate", post(project_gerber_regenerate))
         .route("/projects/{id}/orders", get(project_orders))
+        .route("/projects/{id}/mail", get(project_mail).put(project_mail_set))
+        .route("/projects/{id}/mail/folder", post(project_mail_folder))
+        .route("/projects/{id}/mails", get(project_mails))
+        .route("/projects/{id}/mails/{uid}", get(project_mail_read))
+        .route("/projects/{id}/mails/{uid}/attachments/{nr}", get(project_mail_attachment))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
         .route("/projects/{id}/repo", post(project_repo_init))
         .route("/projects/{id}/firmware", get(firmware_overview))
@@ -1511,13 +1518,23 @@ async fn company_mail(st: &AppState) -> Option<String> {
 /// (password from `[Mail.<Kurzname>]`), else `[Mail]` of the elager.ini (a
 /// German error when not set up); the ini is read off the async runtime.
 pub(crate) async fn mail_config(st: &AppState, purpose: &str) -> anyhow::Result<crate::mail::Config> {
-    match mail_account_for(st, purpose).await? {
+    let mut cfg = match mail_account_for(st, purpose).await? {
         Some(a) => {
             let path = st.elager_ini.clone();
-            tokio::task::spawn_blocking(move || crate::mail::Config::from_account(&a, &crate::settings::ElagerIni::load(path)?, true)).await?
+            tokio::task::spawn_blocking(move || crate::mail::Config::from_account(&a, &crate::settings::ElagerIni::load(path)?, true)).await??
         }
-        None => ini_mail_config(st).await,
+        None => ini_mail_config(st).await?,
+    };
+    // copies of project-related mails go into the project's mail folder too
+    if domain::projectmail::available(&*st.db.schema().await) {
+        cfg.filer = Some(crate::projectmail::filer(mail_ctx(st)));
     }
+    Ok(cfg)
+}
+
+/// What the project mail jobs need (`crate::projectmail`).
+pub(crate) fn mail_ctx(st: &AppState) -> crate::projectmail::Ctx {
+    crate::projectmail::Ctx { db: st.db.clone(), ini: st.elager_ini.clone() }
 }
 
 /// The settings of `[Mail]` in the elager.ini (the fallback).
@@ -1720,7 +1737,17 @@ pub(crate) async fn mail_accounts_overview(st: &AppState) -> anyhow::Result<J> {
         "zwecke": ma::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
         "konten": list.iter().map(|a| mail_account_view(a, &ini)).collect::<Vec<_>>(),
         // per purpose the account that is used (null: the fallback [Mail] of the elager.ini)
-        "verwendung": ma::PURPOSES.iter().map(|(k, _)| json!({"zweck": k, "konto": ma::pick(&list, k).map(|a| a.kurzname.clone())})).collect::<Vec<_>>(),
+        // the project folders need IMAP: their own choice (`pick_imap`)
+        "verwendung": ma::PURPOSES
+            .iter()
+            .map(|(k, _)| {
+                let a = match *k {
+                    ma::PROJEKTE => ma::pick_imap(&list),
+                    _ => ma::pick(&list, k),
+                };
+                json!({"zweck": k, "konto": a.map(|a| a.kurzname.clone())})
+            })
+            .collect::<Vec<_>>(),
         "fallback": fallback,
         "ini_datei": st.elager_ini.display().to_string(),
     }))
@@ -2053,14 +2080,109 @@ pub fn lock_writer(access: &Access) -> Option<String> {
     }
 }
 
-async fn create_project(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
-    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
-    Ok(Json(json!({"id": id})))
+/// Takes the switch "Mail" (`mail`: true/false) out of a project body.
+fn take_mail_switch(b: &mut J) -> Result<Option<bool>, ApiError> {
+    match b.as_object_mut().and_then(|o| o.remove("mail")) {
+        None | Some(J::Null) => Ok(None),
+        Some(J::Bool(v)) => Ok(Some(v)),
+        // the GUI's form dialog sends checkboxes as 1/0
+        Some(J::Number(n)) if matches!(n.as_i64(), Some(0 | 1)) => Ok(Some(n.as_i64() == Some(1))),
+        Some(_) => Err(domain::invalid("mail: true oder false erwartet").into()),
+    }
 }
 
-async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {
-    projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
+async fn create_project(State(st): State<Shared>, User(a): User, Json(mut b): Json<J>) -> R<J> {
+    let mail = take_mail_switch(&mut b)?;
+    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
+    // the switch and the folder after the project's transaction; never blocks the project
+    let mut hinweis = None;
+    if mail == Some(true) {
+        match domain::projectmail::set_active(&st.db, &a, id, true).await {
+            Ok(_) => crate::projectmail::spawn_sync(mail_ctx(&st), id),
+            Err(e) => hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}")),
+        }
+    }
+    Ok(Json(json!({"id": id, "hinweis": hinweis})))
+}
+
+async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(mut b): Json<J>) -> R<J> {
+    let mail = take_mail_switch(&mut b)?;
+    let renamed = b.get("bezeichnung").is_some();
+    if b.as_object().is_some_and(|o| !o.is_empty()) {
+        projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
+    }
+    if let Some(on) = mail {
+        domain::projectmail::set_active(&st.db, &a, id, on).await?;
+    }
+    // a new name renames the mail folder (switch on), in the background
+    if renamed || mail == Some(true) {
+        crate::projectmail::spawn_sync(mail_ctx(&st), id);
+    }
     Ok(ok())
+}
+
+/// The mail state of a project (switch, folder, last step) and whether an
+/// account can hold project folders.
+async fn project_mail(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    let state = domain::projectmail::get(&st.db, id).await?;
+    let konto = domain::mail_accounts::list(&st.db).await.map(|l| domain::mail_accounts::pick_imap(&l).map(|a| a.kurzname.clone())).unwrap_or(None);
+    Ok(Json(json!({
+        "verfuegbar": domain::projectmail::available(&*st.db.schema().await),
+        "mail": state,
+        "konto": konto,
+        "hinweis": konto.is_none().then_some(crate::projectmail::NO_ACCOUNT_NOTE),
+    })))
+}
+
+#[derive(Deserialize)]
+struct MailSwitch {
+    aktiv: bool,
+}
+
+/// Sets the switch "Mail" of a project; on: the folder is created in the background.
+async fn project_mail_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<MailSwitch>) -> R<domain::projectmail::State> {
+    let s = domain::projectmail::set_active(&st.db, &a, id, b.aktiv).await?;
+    if b.aktiv {
+        crate::projectmail::spawn_sync(mail_ctx(&st), s.projekt_id);
+    }
+    Ok(Json(s))
+}
+
+/// "Mailordner anlegen": the folder step now (idempotent; also the retry).
+async fn project_mail_folder(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::projectmail::State> {
+    let s = domain::projectmail::get(&st.db, id).await?;
+    if !s.aktiv {
+        return Err(domain::invalid("Mail ist für dieses Projekt ausgeschaltet: erst den Schalter „Mail“ einschalten").into());
+    }
+    Ok(Json(crate::projectmail::sync_now(&mail_ctx(&st), s.projekt_id).await?))
+}
+
+/// The mails of the project's folder (newest first).
+async fn project_mails(State(st): State<Shared>, Path(id): Path<i64>) -> R<crate::projectmail::Listing> {
+    Ok(Json(crate::projectmail::list(&mail_ctx(&st), id).await?))
+}
+
+/// One mail of the project's folder as plain text.
+async fn project_mail_read(State(st): State<Shared>, Path((id, uid)): Path<(i64, u32)>) -> R<crate::projectmail::MailText> {
+    Ok(Json(crate::projectmail::read(&mail_ctx(&st), id, uid).await?))
+}
+
+/// An attachment of a mail of the project's folder, always as download.
+async fn project_mail_attachment(State(st): State<Shared>, Path((id, uid, nr)): Path<(i64, u32, u32)>) -> Result<Response, ApiError> {
+    let (name, _, bytes) = crate::projectmail::attachment(&mail_ctx(&st), id, uid, nr).await?;
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect();
+    let utf8 = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        // never rendered in the browser: a download of bytes
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
 }
 
 /// Deleting into the trash and restoring move files on the server: the right
@@ -4956,6 +5078,39 @@ mod login_tests {
             ui: Default::default(),
             auth: Arc::new(crate::auth::Auth::new(true, false)),
         })
+    }
+
+    /// A project with the switch "Mail" on is created even when no account
+    /// can hold its folder; the switch goes through REST, off by default.
+    #[tokio::test]
+    async fn project_mail_switch_never_blocks_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), true, None);
+        let Json(r) = create_project(State(st.clone()), User(Actor::new("t")), Json(json!({"bezeichnung": "Mit Mail", "mail": true}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        let id = r["id"].as_i64().unwrap();
+        assert!(r["hinweis"].is_null());
+        assert!(domain::projectmail::state_of(&db, id).await.unwrap().aktiv);
+        // the folder step: no account, a note, never an error
+        let s = crate::projectmail::sync_now(&mail_ctx(&st), id).await.unwrap();
+        assert_eq!(s.status.as_deref(), Some(domain::projectmail::NO_ACCOUNT));
+        let Json(m) = project_mail(State(st.clone()), Path(id)).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(m["mail"]["aktiv"].as_bool().unwrap() && m["konto"].is_null() && m["hinweis"].is_string());
+        // without the flag: off
+        let Json(r) = create_project(State(st.clone()), User(Actor::new("t")), Json(json!({"bezeichnung": "Ohne"}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        let other = r["id"].as_i64().unwrap();
+        assert!(!domain::projectmail::state_of(&db, other).await.unwrap().aktiv);
+        let Json(s) = project_mail_set(State(st.clone()), User(Actor::new("t")), Path(other), Json(MailSwitch { aktiv: true })).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(s.aktiv);
+        // a rename with the switch on is only a background step for the project
+        let _ = update_project(State(st.clone()), User(Actor::new("t")), Path(other), Json(json!({"bezeichnung": "Umbenannt", "mail": false}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(!domain::projectmail::state_of(&db, other).await.unwrap().aktiv);
+        assert!(project_mail_folder(State(st.clone()), Path(other)).await.is_err(), "switch off: no folder step");
+        let Json(l) = project_mails(State(st.clone()), Path(other)).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(l.mails.is_empty() && l.hinweis.unwrap().contains("ausgeschaltet"));
+        assert!(create_project(State(st), User(Actor::new("t")), Json(json!({"bezeichnung": "X", "mail": "ja"}))).await.is_err());
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/3/mails"), Some(crate::auth::Right::Projekte));
+        assert_eq!(route_right(&axum::http::Method::PUT, "/projects/3/mail"), Some(crate::auth::Right::Projekte));
     }
 
     /// The SMTP password of elager.ini never shows up in any answer (info,

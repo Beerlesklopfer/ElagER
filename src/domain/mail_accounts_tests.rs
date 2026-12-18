@@ -223,3 +223,32 @@ async fn readonly_refused() {
     assert!(e.contains("schreibgeschützt"), "{e}");
     assert!(list(&ro).await.unwrap().is_empty(), "reading works");
 }
+
+#[test]
+fn project_folder_account_needs_imap() {
+    let with_imap = |mut a: MailAccount| {
+        a.imap_server = Some("imap.example.org".into());
+        a
+    };
+    // no IMAP anywhere: no account, replies off
+    let list = vec![acc(1, "haupt", &[], true, true), acc(2, "proj", &[PROJEKTE], false, true)];
+    assert!(pick_imap(&list).is_none());
+    assert!(!replies_enabled(&list));
+    // the default account with IMAP serves when no purpose matches; replies stay off
+    let list = vec![with_imap(acc(1, "haupt", &[], true, true)), acc(2, "proj", &[PROJEKTE], false, true)];
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "haupt");
+    assert!(!replies_enabled(&list));
+    // projekte before antworten before allgemein; inactive accounts do not count
+    let list = vec![
+        with_imap(acc(1, "haupt", &[], true, true)),
+        with_imap(acc(2, "allg", &[ALLGEMEIN], false, true)),
+        with_imap(acc(3, "antw", &[ANTWORTEN], false, true)),
+        with_imap(acc(4, "alt", &[PROJEKTE], false, false)),
+    ];
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "antw");
+    assert!(replies_enabled(&list));
+    let mut list = list;
+    list.push(with_imap(acc(5, "proj", &[PROJEKTE], false, true)));
+    assert_eq!(pick_imap(&list).unwrap().kurzname, "proj");
+    assert_eq!(parse_purposes("projekte, antworten"), [ANTWORTEN, PROJEKTE], "known purpose, in the order of PURPOSES");
+}

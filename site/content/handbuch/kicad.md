@@ -236,6 +236,10 @@ Wiki und Firmware-Repository gelten für das ganze Projekt, nicht je Variante. �
 
 **Fertigung buchen** bucht nach einer Rückfrage alle Teile für N Platinen aus dem Lager – ganz oder gar nicht: Fehlt etwas, ändert sich nichts. Rückgängig geht das nur durch Zurückbuchen von Hand. **Fehlteile bestellen** legt Bestellpositionen für alles an, was für N Platinen fehlt.
 
+## Mails eines Projekts
+
+Der Reiter **Mails** eines Projekts hat den Schalter **Mail** (Standard: aus). Eingeschaltet führt ElageR im Mailkonto für Projektordner den IMAP-Ordner `Projekte/<Projektname>`: Kopien der versendeten Rechnungen, Angebote und Bestellungen des Projekts und die Antworten darauf landen dort, dazu alles, was man selbst hineinzieht. Der Reiter listet die Mails und zeigt eine Mail nur als Text (nie HTML, keine nachgeladenen Inhalte), Anhänge zum Herunterladen. Umbenennen des Projekts benennt den Ordner um; Ausschalten oder Löschen des Projekts lässt den Ordner stehen. Einzelheiten: [Mailordner je Projekt]({{< relref "firmendaten.md#mailordner-je-projekt" >}}).
+
 ## 3D- und Gerber-Ansicht
 
 **3D-Ansicht** (Reiter im Projekt): ElageR exportiert die Platine mit `kicad-cli pcb export glb` auf dem Server und zeigt sie im Browser zum Drehen, Verschieben und Zoomen. Dafür braucht der Server **KiCad 9 oder neuer** (`kicad-cli` im `PATH` oder über `ELAGER_KICAD_CLI`) und die 3D-Modelle: die Standardmodelle aus dem KiCad-Paket (`kicad-packages3d`) und die eigenen über `${ELAGER_LIB}`, das ElageR auf die Arbeitskopie der Bibliothek setzt.

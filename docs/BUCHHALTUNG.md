@@ -277,8 +277,15 @@ Perioden werden als festgeschrieben exportiert.
 | J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
 
 Die IMAP-Ablage gesendeter Mails im Ordner „Gesendet“ ist mit #178 schon
-umgesetzt. Antworten über die Message-ID an Rechnung oder Bestellung zeigen
-kommt mit J2 (gleicher IMAP-Abruf).
+umgesetzt. Mit den Mailordnern je Projekt (`feat/mail-projektordner`, DDL
+v33) legt ElageR Kopien von Rechnungen, Angeboten und Bestellungen mit
+Projekt in `Projekte/<Name>` ab, merkt sich ihre Message-ID
+(`elager_mail_ablage`) und verschiebt Antworten darauf aus dem Posteingang
+in den Projektordner (`src/projectmail.rs`, Abruf alle `[Mail] Antwortabruf`
+Minuten). J2 hängt den Abruf der Eingangsrechnungen an denselben Lauf
+(`projectmail::poll_replies`): Eingangsrechnungen zu Bestellungen eines
+Projekts gehen dann ebenfalls in dessen Ordner. Antworten an der Rechnung
+oder Bestellung selbst anzeigen kommt mit J2.
 
 ## Offene Punkte
 

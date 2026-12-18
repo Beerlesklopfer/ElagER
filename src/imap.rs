@@ -14,7 +14,8 @@
 //!   only the tests talk plain IMAP to a fake server in this process.
 //! * The password never appears in messages or logs.
 //!
-//! Fetching incoming invoices and matching replies come later (0.5).
+//! The project folders (create, rename, copies, replies) are in
+//! `crate::projectmail`; fetching incoming invoices comes later (0.5).
 
 use crate::mail::Security;
 use anyhow::{anyhow, bail, Context, Result};
@@ -24,7 +25,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 /// Seconds for the whole exchange of a test or an append.
-const TIMEOUT_SECS: u64 = 30;
+pub(crate) const TIMEOUT_SECS: u64 = 30;
 
 /// Most folder names reported by a test.
 const MAX_FOLDERS: usize = 500;
@@ -48,6 +49,11 @@ impl std::fmt::Debug for Settings {
 }
 
 impl Settings {
+    /// The password, for cleaning error texts (never for output).
+    pub(crate) fn secret(&self) -> &str {
+        &self.password
+    }
+
     pub fn new(host: &str, port: Option<u16>, security: Security, user: &str, password: String) -> Settings {
         let port = port.unwrap_or(match security {
             Security::Tls => 993,
@@ -73,13 +79,13 @@ pub struct Tested {
     pub fehlende: Vec<String>,
 }
 
-trait Io: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Io for T {}
 
-type Session = async_imap::Session<Box<dyn Io>>;
+pub(crate) type Session = async_imap::Session<Box<dyn Io>>;
 
 /// Error text without the password (servers may echo the command).
-fn clean(e: impl std::fmt::Display, password: &str) -> String {
+pub(crate) fn clean(e: impl std::fmt::Display, password: &str) -> String {
     let mut s: String = format!("{e:#}").replace(['\r', '\n'], " ").chars().take(500).collect();
     if !password.is_empty() {
         s = s.replace(password, "***");
@@ -103,7 +109,7 @@ async fn greet<T: Io>(client: &mut async_imap::Client<T>, s: &Settings) -> Resul
 }
 
 /// Connects, secures and logs in.
-async fn login(s: &Settings) -> Result<Session> {
+pub(crate) async fn login(s: &Settings) -> Result<Session> {
     let tcp = tokio::net::TcpStream::connect((s.host.as_str(), s.port)).await.with_context(|| format!("IMAP-Server {}:{} nicht erreichbar", s.host, s.port))?;
     let client: async_imap::Client<Box<dyn Io>> = match s.security {
         Security::StartTls => {
