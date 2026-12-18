@@ -11,7 +11,7 @@ import { session } from './session.svelte.js';
 export const auth = $state({ me: null, needLogin: false, checked: false });
 
 /** All rights beyond reading (as the server names them). */
-export const RIGHTS = ['bestand', 'teile', 'bestellungen', 'projekte', 'drucken', 'einstellungen', 'benutzer'];
+export const RIGHTS = ['bestand', 'teile', 'bestellungen', 'projekte', 'drucken', 'einstellungen', 'benutzer', 'mail'];
 
 /** Logged in with an ElageR user (not the token, not this computer). */
 export const loggedIn = () => auth.me?.via === 'session' && !!auth.me?.user;

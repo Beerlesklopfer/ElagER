@@ -699,21 +699,22 @@ impl SentCopy {
 /// writing its send log, so the answer never waits for IMAP).
 pub async fn send_message(cfg: &Config, out: &Outgoing) -> Result<(String, Option<SentCopy>)> {
     let built = build(cfg, out)?;
-    let copy = cfg.sent_copy.as_ref().map(|(imap, folder)| SentCopy {
-        imap: imap.clone(),
-        folder: folder.clone(),
-        bytes: built.message.formatted(),
-        message_id: built.message_id.clone(),
-    });
+    send_prepared(cfg, built.message, built.message_id).await
+}
+
+/// Sends a message built by the caller (the mail app: Cc, In-Reply-To,
+/// References); like [`send_message`] otherwise. `message_id` with `<>`.
+pub async fn send_prepared(cfg: &Config, message: Message, message_id: String) -> Result<(String, Option<SentCopy>)> {
+    let copy = cfg.sent_copy.as_ref().map(|(imap, folder)| SentCopy { imap: imap.clone(), folder: folder.clone(), bytes: message.formatted(), message_id: message_id.clone() });
     match &cfg.via {
         #[cfg(test)]
-        Via::Stub(t) => t.send(built.message).await.map_err(|e| anyhow!("Versand fehlgeschlagen: {e}"))?,
+        Via::Stub(t) => t.send(message).await.map_err(|e| anyhow!("Versand fehlgeschlagen: {e}"))?,
         Via::Smtp => {
             let t = cfg.transport()?;
-            t.send(built.message).await.map(|_| ()).map_err(|e| anyhow!("Versand über {}:{} fehlgeschlagen: {}", cfg.server, cfg.port, chain(&e)))?
+            t.send(message).await.map(|_| ()).map_err(|e| anyhow!("Versand über {}:{} fehlgeschlagen: {}", cfg.server, cfg.port, chain(&e)))?
         }
     };
-    Ok((built.message_id, copy))
+    Ok((message_id, copy))
 }
 
 /// Sends `out` and starts the copy into Gesendet at once; returns the Message-ID.

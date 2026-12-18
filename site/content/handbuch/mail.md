@@ -1,0 +1,79 @@
+---
+title: "Mail"
+linkTitle: "Mail"
+weight: 38
+kurz: "Die Mail-App nach dem Vorbild von Evolution: Ordner aller IMAP-Konten, Nachrichtenliste, Vorschau, Schreiben und Antworten, Verschieben und Papierkorb, Absender als ElageR-Adresse, Zuordnung zu Projekt, Rechnung oder Bestellung, Anhang als Datenblatt."
+description: "Die Mail-App von ElageR: Ordnerbaum je Mailkonto mit ungelesenen Nachrichten, Liste und Vorschau wie in GNOME Evolution, Suche im Ordner per IMAP, HTML-Mails bereinigt und ohne Skripte, externe Bilder erst auf Klick, Schreiben, Antworten, Weiterleiten, Entwürfe, Papierkorb, Recht mail und MCP-Werkzeuge."
+---
+
+Der Reiter **Mail** (Adresse `#/mail`) ist ein Mailprogramm im Browser, aufgebaut wie GNOME Evolution: links die Ordner aller Mailkonten, in der Mitte die Nachrichtenliste, darunter die Vorschau. Er erscheint nur mit dem Recht **`mail`**; wer es hat, darf **alle** Mailkonten lesen und aus allen senden.
+
+## Voraussetzungen
+
+- Ein **Mailkonto mit IMAP** unter **Einstellungen → Mail** (Kapitel [Betrieb und Adressen]({{< relref "firmendaten.md" >}})). Konten ohne IMAP-Server können nur senden; im Ordnerbaum erscheinen sie nicht, beim Schreiben stehen sie als Absender zur Wahl.
+- Das **Passwort** steht wie immer nur im Abschnitt `[Mail.<Kurzname>]` der `elager.ini` auf dem Server, nie in der Datenbank, in der Oberfläche oder bei der KI. `Server=` im Abschnitt muss zum Server des Kontos passen, sonst verweigert ElageR die Verbindung.
+- Das Recht **`mail`**. Die Rolle **admin** bekommt es mit der Erweiterung **v33** einmalig dazu; andere Rollen unter **Einstellungen → Benutzer**. Ohne Anmeldung (dieser Rechner, Token) gilt es wie die anderen Rechte als vorhanden; ein im Netzwerk **ohne** `--token` offener Server sperrt die Mail-App ganz.
+
+## Lesen
+
+| Bereich | Inhalt |
+|---|---|
+| **Ordner** (links) | je Konto ein aufklappbarer Baum, Unterordner eingerückt, Zahl der ungelesenen Nachrichten. Ordner mit besonderer Rolle (Posteingang, Gesendet, Entwürfe, Papierkorb, Spam, Archiv) erkennt ElageR an der IMAP-Kennung (`\Sent`, `\Trash` …), sonst an üblichen Namen (`Sent`, `Gesendet`, `Trash`, `Papierkorb` …), und zeigt sie oben. Namen mit Umlauten (modifiziertes UTF-7) werden richtig angezeigt. |
+| **Liste** (Mitte) | Datum, Absender (in „Gesendet“ und „Entwürfe“ der Empfänger), Betreff, Zeichen für markiert ⚑, Anhang 📎, beantwortet ↩, weitergeleitet ↪; ungelesene fett. Ein Klick auf eine Spaltenüberschrift sortiert. ElageR lädt 100 Nachrichten (nur die Kopfzeilen), **Ältere laden** holt die nächsten. Alle zwei Minuten schaut ElageR nach neuen Nachrichten. |
+| **Vorschau** | Betreff, Von, An, Cc, Datum, die Anhänge, der Text. Der Knopf rechts oben in der Werkzeugleiste stellt die Vorschau **rechts** neben die Liste statt darunter (der Browser merkt sich das). |
+
+**Suche:** Das Suchfeld sucht im gewählten Ordner auf dem Mailserver (IMAP `SEARCH`) – in Absender, Betreff, Text oder allem. Enter startet, Escape hebt die Suche auf.
+
+**Öffnen** einer Nachricht markiert sie als gelesen. **Herunterladen** speichert einen Anhang (immer als Download, nie im Browser geöffnet); **Quelltext (.eml)** die ganze Nachricht.
+
+### HTML-Mails und Bilder
+
+HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare, Ereignis-Attribute (`onclick`, `onerror` …), `iframe`, `object`, `embed`, externe Stylesheets und `javascript:`-Adressen fallen weg. Die Nachricht steht in einem abgeschotteten Rahmen (`sandbox` ohne Skripte, eigene Content-Security-Policy) und erreicht ElageR nicht. **Externe Bilder** sind gesperrt – sie würden dem Absender verraten, dass die Mail gelesen wurde. Ein gelber Balken nennt ihre Zahl; **Bilder laden** zeigt sie für diese eine Nachricht. In die Mail eingebettete Bilder (`cid:`) zeigt ElageR immer. **Nur Text** zeigt statt HTML den Textteil (der Browser merkt sich die Wahl).
+
+## Schreiben, Antworten, Weiterleiten
+
+**Neue Mail**, **Antworten**, **Allen antworten** und **Weiterleiten** öffnen das Schreibfenster:
+
+- **Von:** das Mailkonto, über das gesendet wird (vorgewählt: das Konto des Ordners).
+- **An, Cc, Bcc:** mehrere Adressen mit Komma. Ab zwei Buchstaben schlägt ElageR Adressen aus den **ElageR-Adressen** und ihren E-Mail-Listen vor (Pfeiltasten, Enter).
+- **Text:** reiner Text. Eine Antwort zitiert die Nachricht mit `>`, setzt `AW:` vor den Betreff und die Kopfzeilen `In-Reply-To` und `References`, damit Mailprogramme den Verlauf erkennen. „Allen antworten“ nimmt alle Empfänger außer der eigenen Adresse.
+- **Weiterleiten:** `WG:` und der Text der Nachricht; ihre Anhänge sind angehakt und gehen mit. **Ganze Nachricht als Anhang weiterleiten** hängt stattdessen die Original-Mail als `.eml` an.
+- **Datei anhängen …:** zusammen bis 20 MB.
+- **Senden** (Strg+Enter) geht über die SMTP-Einstellungen des Kontos, wie der Rechnungsversand. Danach legt ElageR im Hintergrund eine Kopie in den Ordner **Gesendet** (den unter Einstellungen → Mail eingetragenen, sonst den Ordner mit der Rolle „Gesendet“) und markiert das Original als beantwortet oder weitergeleitet.
+- **Als Entwurf speichern** legt die Mail in den Ordner **Entwürfe**. Dort öffnet **Entwurf bearbeiten** sie wieder; nach dem Senden verschwindet der Entwurf.
+
+## Verschieben, Löschen, Markieren
+
+- **Verschieben:** Nachrichten mit der Maus auf einen Ordner desselben Kontos ziehen oder **Verschieben nach …** wählen. Mehrere Nachrichten wählt Strg+Klick oder Umschalt+Klick.
+- **Löschen** (Entf) verschiebt in den **Papierkorb** (Ordner mit der Rolle `\Trash`, sonst `Trash`/`Papierkorb`). Gibt es keinen, lehnt ElageR ab, statt endgültig zu löschen.
+- **Endgültig löschen** gibt es nur **im Papierkorb** und nur nach einer Rückfrage; der Server-Log hält fest, wer wie viele Nachrichten gelöscht hat.
+- **Gelesen/Ungelesen** (Strg+K) und **Markieren** schalten die Kennzeichen um.
+
+| Taste | Wirkung |
+|---|---|
+| Entf | Löschen (in den Papierkorb; im Papierkorb mit Rückfrage endgültig) |
+| Strg+R | Antworten |
+| Strg+Umschalt+R | Allen antworten |
+| Strg+F | Weiterleiten (wie in Evolution) |
+| Strg+N | Neue Mail |
+| Strg+Umschalt+F oder `/` | ins Suchfeld |
+| Strg+K | Gelesen/Ungelesen |
+| ↑ ↓ | vorige/nächste Nachricht |
+
+## Verknüpfungen mit ElageR
+
+- **Absender:** Ist die Absenderadresse bei einer ElageR-Adresse eingetragen (E-Mail, E-Mail 2 oder die E-Mail-Liste der Adresse), steht neben ihr ein Verweis auf die Adresse mit ihrer Rolle (Kunde, Lieferant, Hersteller).
+- **Zuordnen:** eine Mail einem **Projekt**, einer **Rechnung** oder einer **Bestellung** zuordnen. ElageR speichert die Zuordnung in der Tabelle `elager_mail_link` (Erweiterung v33) über die **Message-ID** der Mail, dazu Konto, Ordner, UID und UIDVALIDITY, Betreff, Absender und Datum. Die Mail selbst bleibt auf dem Mailserver. Die Vorschau zeigt die Zuordnungen; × entfernt eine.
+- **Als Datenblatt übernehmen** (mit dem Recht `teile`): einen Anhang als Datenblatt eines Bauteils speichern – die Datei kommt in die Datenbank wie beim Hochladen im Bauteil.
+- **Als Eingangsbeleg übernehmen** ist vorbereitet, aber noch gesperrt: Eingangsbelege kommen mit der Buchhaltungsphase J2.
+
+## KI (MCP)
+
+Vier Werkzeuge, nur für Sitzungen, die die Mail-App nutzen dürfen (siehe Voraussetzungen; nennt ein MCP-Client mit `--user` einen Benutzer, braucht dieser das Recht `mail`):
+
+- `mail_folders` – ohne `account` die Konten, mit `account` (ID oder Kurzname) den Ordnerbaum,
+- `mail_list` – Nachrichten eines Ordners, seitenweise (`before_uid`), mit Suche (`query`, `field`),
+- `mail_read` – Kopfzeilen und **nur den Text** einer Nachricht; Anhänge werden aufgelistet, ihr Inhalt geht nie an die KI,
+- `mail_send` – sendet eine echte Mail (auch als Antwort mit `reply_to_uid`), als zerstörend gekennzeichnet und nur mit `confirm: true` nach ausdrücklicher Zustimmung.
+
+Der KI-Chat in der Oberfläche bekommt keine Mail-Werkzeuge.

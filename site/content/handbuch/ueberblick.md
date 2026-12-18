@@ -138,6 +138,7 @@ Wer sich wie anmeldet:
 | `drucken` | Etiketten, Kanban-Karten |
 | `einstellungen` | Einstellungen, Drucker, Etikettenmedien, `elager-cli server status/reload`; Einstellungen → Betrieb ändern, der Reiter **Verkauf** (Rechnungen), Bankverbindungen von Adressen |
 | `benutzer` | Benutzer und Rollen, außerdem alles, was einer Übernahme des Servers gleichkäme (Token, Datenbankverbindung, freigegebene Ordner, KI-Server) |
+| `mail` | die Mail-App: alle Mailkonten lesen, Mails schreiben, verschieben und löschen (Kapitel [Mail]({{< relref "mail.md" >}})) |
 
 Mitgeliefert sind diese Rollen; weitere lassen sich anlegen:
 

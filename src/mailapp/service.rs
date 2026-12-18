@@ -1,0 +1,451 @@
+// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The mail app's operations on any [`MailStore`]: the folder tree with the
+//! special folders, a page of the message list by UID, reading, flags,
+//! moving, deleting (into the trash; for good only there and only
+//! confirmed) and drafts.
+
+use super::parse::{self, ListItem};
+use super::store::{FolderInfo, MailStore, Special};
+use super::utf7;
+use crate::domain::invalid;
+use anyhow::Result;
+use serde::Serialize;
+
+/// Most messages of one page of the list.
+pub const MAX_PAGE: usize = 200;
+
+/// One folder of the tree.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FolderView {
+    /// the name on the server (modified UTF-7): the key in every request
+    pub name: String,
+    /// the full path as text (decoded)
+    pub pfad: String,
+    /// the last part of the path, as shown
+    pub anzeige: String,
+    /// depth in the tree (0: top level)
+    pub ebene: usize,
+    pub special: Option<Special>,
+    pub noselect: bool,
+    pub total: Option<u32>,
+    pub unseen: Option<u32>,
+}
+
+/// Well-known names of the special folders, for servers without special-use
+/// attributes (compared without case, also below `INBOX.`/`INBOX/`).
+fn fallback_names(s: Special) -> &'static [&'static str] {
+    match s {
+        Special::Sent => &["Sent", "Gesendet", "Sent Items", "Sent Messages", "Gesendete Elemente", "Gesendete Objekte"],
+        Special::Drafts => &["Drafts", "Entwürfe", "Draft"],
+        Special::Trash => &["Trash", "Papierkorb", "Deleted Items", "Deleted Messages", "Gelöschte Elemente", "Gelöschte Objekte"],
+        Special::Junk => &["Junk", "Spam", "Junk E-Mail", "Junk-E-Mail"],
+        Special::Archive => &["Archive", "Archiv"],
+        _ => &[],
+    }
+}
+
+/// The folder of role `s`: the one marked so by the server, else a
+/// well-known name (`configured_sent` first for Sent).
+pub fn find_special<'a>(folders: &'a [FolderView], s: Special) -> Option<&'a FolderView> {
+    if let Some(f) = folders.iter().find(|f| f.special == Some(s) && !f.noselect) {
+        return Some(f);
+    }
+    None
+}
+
+/// The tree from the server's list: specials marked (by attribute, else by
+/// name), INBOX first, then the special folders, then the others by name;
+/// children right after their parent.
+pub fn folder_tree(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<FolderView> {
+    let mut v: Vec<FolderView> = list
+        .iter()
+        .map(|f| {
+            let pfad = if f.name.eq_ignore_ascii_case("INBOX") { "INBOX".to_string() } else { utf7::decode(&f.name) };
+            let parts: Vec<&str> = match f.delimiter.as_deref().filter(|d| !d.is_empty()) {
+                Some(d) => pfad.split(d).collect(),
+                None => vec![pfad.as_str()],
+            };
+            let special = if f.name.eq_ignore_ascii_case("INBOX") { Some(Special::Inbox) } else { f.special };
+            FolderView {
+                name: f.name.clone(),
+                anzeige: parts.last().copied().unwrap_or("").to_string(),
+                ebene: parts.len().saturating_sub(1),
+                pfad: pfad.clone(),
+                special,
+                noselect: f.noselect,
+                total: f.total,
+                unseen: f.unseen,
+            }
+        })
+        .collect();
+    // the account's own folder Gesendet wins
+    if let Some(c) = configured_sent {
+        if let Some(i) = v.iter().position(|f| f.name == c || f.pfad == c) {
+            for f in v.iter_mut() {
+                if f.special == Some(Special::Sent) {
+                    f.special = None;
+                }
+            }
+            v[i].special = Some(Special::Sent);
+        }
+    }
+    for s in [Special::Sent, Special::Drafts, Special::Trash, Special::Junk, Special::Archive] {
+        if v.iter().any(|f| f.special == Some(s)) {
+            continue;
+        }
+        let names = fallback_names(s);
+        let hit = v.iter().position(|f| {
+            f.special.is_none() && !f.noselect && {
+                let p = f.pfad.to_lowercase();
+                let short = p.strip_prefix("inbox.").or_else(|| p.strip_prefix("inbox/")).unwrap_or(&p);
+                names.iter().any(|n| n.to_lowercase() == short)
+            }
+        });
+        if let Some(i) = hit {
+            v[i].special = Some(s);
+        }
+    }
+    let rank = |s: Option<Special>| match s {
+        Some(Special::Inbox) => 0,
+        Some(Special::Drafts) => 1,
+        Some(Special::Sent) => 2,
+        Some(Special::Archive) => 3,
+        Some(Special::Junk) => 4,
+        Some(Special::Trash) => 5,
+        _ => 10,
+    };
+    // sort key: per level (rank of the folder at that level, its name)
+    let by_path: std::collections::HashMap<String, Option<Special>> = v.iter().map(|f| (f.pfad.clone(), f.special)).collect();
+    let delim: std::collections::HashMap<String, Option<String>> = list.iter().map(|f| (f.name.clone(), f.delimiter.clone())).collect();
+    let key = |f: &FolderView| -> Vec<(i32, String)> {
+        let d = delim.get(&f.name).cloned().flatten().filter(|d| !d.is_empty());
+        let parts: Vec<&str> = match &d {
+            Some(d) => f.pfad.split(d.as_str()).collect(),
+            None => vec![f.pfad.as_str()],
+        };
+        let mut out = Vec::new();
+        for i in 0..parts.len() {
+            let prefix = match &d {
+                Some(d) => parts[..=i].join(d),
+                None => f.pfad.clone(),
+            };
+            out.push((rank(by_path.get(&prefix).copied().flatten()), parts[i].to_lowercase()));
+        }
+        out
+    };
+    v.sort_by_cached_key(key);
+    v
+}
+
+/// One page of the list.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Page {
+    pub uidvalidity: u32,
+    /// messages in the folder
+    pub gesamt: u32,
+    /// matching messages (the whole folder without a search)
+    pub treffer: usize,
+    pub nachrichten: Vec<ListItem>,
+    /// for the next page: `vor_uid` (None: this was the last)
+    pub naechste_vor_uid: Option<u32>,
+}
+
+/// An IMAP quoted string of user input (no control characters, at most 200).
+fn quoted(s: &str) -> Result<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Err(invalid("Suchtext fehlt"));
+    }
+    if t.chars().count() > 200 || t.chars().any(char::is_control) {
+        return Err(invalid("Suchtext: höchstens 200 Zeichen, keine Steuerzeichen"));
+    }
+    Ok(format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+/// The IMAP search criteria for `text` in `field` (von | betreff | text | alle).
+pub fn search_criteria(field: &str, text: &str) -> Result<String> {
+    let q = quoted(text)?;
+    let c = match field.trim().to_ascii_lowercase().as_str() {
+        "von" | "from" => format!("FROM {q}"),
+        "betreff" | "subject" => format!("SUBJECT {q}"),
+        "text" | "body" => format!("BODY {q}"),
+        "" | "alle" | "all" => format!("OR OR FROM {q} SUBJECT {q} BODY {q}"),
+        o => return Err(invalid(format!("Suchfeld „{o}“ unbekannt: von, betreff, text oder alle"))),
+    };
+    Ok(match text.is_ascii() {
+        true => c,
+        false => format!("CHARSET UTF-8 {c}"),
+    })
+}
+
+/// A page of `folder`, newest UID first: the messages below `before` (all
+/// without), at most `limit`, matching `search` (field, text) if given.
+pub async fn list_page<S: MailStore>(s: &mut S, folder: &str, before: Option<u32>, limit: usize, search: Option<(&str, &str)>) -> Result<Page> {
+    let limit = limit.clamp(1, MAX_PAGE);
+    let sel = s.select(folder, false).await?;
+    let mut page = Page { uidvalidity: sel.uidvalidity, gesamt: sel.exists, ..Default::default() };
+    if before == Some(0) || before == Some(1) || sel.exists == 0 {
+        return Ok(page);
+    }
+    let mut criteria = match before {
+        Some(b) => format!("UID 1:{}", b - 1),
+        None => "ALL".to_string(),
+    };
+    if let Some((field, text)) = search {
+        let c = search_criteria(field, text)?;
+        // CHARSET must come first
+        criteria = match c.strip_prefix("CHARSET UTF-8 ") {
+            Some(rest) => format!("CHARSET UTF-8 {criteria} {rest}"),
+            None => format!("{criteria} {c}"),
+        };
+    }
+    let mut uids = s.search(&criteria).await?;
+    // a server answers UID n:* with the highest UID even when it is below n
+    if let Some(b) = before {
+        uids.retain(|u| *u < b);
+    }
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    uids.dedup();
+    page.treffer = uids.len();
+    let chunk: Vec<u32> = uids.iter().take(limit).copied().collect();
+    if uids.len() > limit {
+        page.naechste_vor_uid = chunk.last().copied();
+    }
+    let mut items: Vec<ListItem> = s.fetch_headers(&chunk).await?.iter().map(parse::list_item).collect();
+    items.sort_by(|a, b| b.uid.cmp(&a.uid));
+    page.nachrichten = items;
+    Ok(page)
+}
+
+/// The raw message `uid` of `folder`; `mark_seen` sets `\Seen` (Evolution
+/// marks a mail read when it is shown).
+pub async fn read<S: MailStore>(s: &mut S, folder: &str, uid: u32, mark_seen: bool) -> Result<(u32, Vec<u8>)> {
+    let sel = s.select(folder, mark_seen).await?;
+    let raw = s.fetch_message(uid).await?.ok_or_else(|| crate::domain::not_found(format!("Nachricht {uid} ist nicht mehr im Ordner")))?;
+    if mark_seen {
+        s.store_flags(&[uid], true, "\\Seen").await?;
+    }
+    Ok((sel.uidvalidity, raw))
+}
+
+/// The IMAP flag of a flag name of the GUI.
+pub fn flag_name(f: &str) -> Result<&'static str> {
+    match f.trim().to_ascii_lowercase().as_str() {
+        "gelesen" | "seen" => Ok("\\Seen"),
+        "markiert" | "flagged" => Ok("\\Flagged"),
+        "beantwortet" | "answered" => Ok("\\Answered"),
+        "weitergeleitet" | "forwarded" => Ok("$Forwarded"),
+        o => Err(invalid(format!("Unbekannte Markierung „{o}“: gelesen, markiert, beantwortet oder weitergeleitet"))),
+    }
+}
+
+fn check_uids(uids: &[u32]) -> Result<()> {
+    if uids.is_empty() {
+        return Err(invalid("Keine Nachricht gewählt"));
+    }
+    if uids.len() > 1000 {
+        return Err(invalid("Höchstens 1000 Nachrichten auf einmal"));
+    }
+    if uids.contains(&0) {
+        return Err(invalid("UID 0 gibt es nicht"));
+    }
+    Ok(())
+}
+
+/// Sets or clears a flag.
+pub async fn set_flag<S: MailStore>(s: &mut S, folder: &str, uids: &[u32], flag: &str, on: bool) -> Result<()> {
+    check_uids(uids)?;
+    let f = flag_name(flag)?;
+    s.select(folder, true).await?;
+    s.store_flags(uids, on, f).await
+}
+
+/// Moves messages into `target` (a selectable folder of the tree).
+pub async fn move_to<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], target: &str) -> Result<()> {
+    check_uids(uids)?;
+    if folder == target {
+        return Err(invalid("Quell- und Zielordner sind gleich"));
+    }
+    if !folders.iter().any(|f| f.name == target && !f.noselect) {
+        return Err(invalid(format!("Zielordner „{}“ gibt es nicht", utf7::decode(target))));
+    }
+    s.select(folder, true).await?;
+    s.move_to(uids, target).await
+}
+
+/// What [`delete`] did.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Deleted {
+    /// moved into this folder (the trash)
+    pub papierkorb: Option<String>,
+    /// deleted for good
+    pub endgueltig: bool,
+    pub anzahl: usize,
+}
+
+/// Deletes messages: into the trash (special-use `\Trash`, else a folder
+/// named Trash/Papierkorb …); inside the trash only for good, and only with
+/// `confirmed` (the GUI asks first).
+pub async fn delete<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], permanent: bool, confirmed: bool) -> Result<Deleted> {
+    check_uids(uids)?;
+    let trash = find_special(folders, Special::Trash);
+    let in_trash = trash.is_some_and(|t| t.name == folder);
+    if permanent || in_trash {
+        if !in_trash {
+            return Err(invalid("Endgültig löschen geht nur im Papierkorb – sonst wird die Nachricht in den Papierkorb verschoben"));
+        }
+        if !confirmed {
+            return Err(invalid("Endgültig löschen nur nach Bestätigung (bestaetigt: true): die Nachrichten sind danach unwiederbringlich weg"));
+        }
+        s.select(folder, true).await?;
+        s.expunge(uids).await?;
+        return Ok(Deleted { papierkorb: None, endgueltig: true, anzahl: uids.len() });
+    }
+    let t = trash.ok_or_else(|| invalid("Kein Papierkorb gefunden (Ordner mit \\Trash oder namens Trash/Papierkorb): Nachricht nicht gelöscht"))?;
+    s.select(folder, true).await?;
+    s.move_to(uids, &t.name).await?;
+    Ok(Deleted { papierkorb: Some(t.name.clone()), endgueltig: false, anzahl: uids.len() })
+}
+
+/// Stores a draft in the Drafts folder (flags `\Draft \Seen`); `replace`:
+/// the UID of the older version there, deleted afterwards. Returns the folder.
+pub async fn save_draft<S: MailStore>(s: &mut S, folders: &[FolderView], message: &[u8], replace: Option<u32>) -> Result<String> {
+    let drafts = find_special(folders, Special::Drafts).ok_or_else(|| invalid("Kein Entwürfe-Ordner gefunden (Ordner mit \\Drafts oder namens Drafts/Entwürfe)"))?;
+    let name = drafts.name.clone();
+    s.append(&name, "(\\Draft \\Seen)", message).await?;
+    if let Some(old) = replace.filter(|u| *u > 0) {
+        s.select(&name, true).await?;
+        s.expunge(&[old]).await?;
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::store::fake::FakeStore;
+    use super::*;
+
+    fn info(name: &str, special: Option<Special>) -> FolderInfo {
+        FolderInfo { name: name.into(), delimiter: Some("/".into()), special, noselect: false, total: None, unseen: None }
+    }
+
+    #[test]
+    fn tree_with_special_folders() {
+        let list = vec![
+            info("Archiv/2026", None),
+            info("Gel&APY-schte Elemente", Some(Special::Trash)),
+            info("INBOX", None),
+            info("Entw&APw-rfe", None),
+            info("Sent", Some(Special::Sent)),
+            info("Archiv", None),
+            info("INBOX/Lieferanten", None),
+            FolderInfo { noselect: true, ..info("Projekte", None) },
+            info("Projekte/Gr&APYA3w-e", None),
+        ];
+        let t = folder_tree(&list, None);
+        let names: Vec<&str> = t.iter().map(|f| f.pfad.as_str()).collect();
+        assert_eq!(names, ["INBOX", "INBOX/Lieferanten", "Entwürfe", "Sent", "Archiv", "Archiv/2026", "Gelöschte Elemente", "Projekte", "Projekte/Größe"]);
+        let sp = |n: &str| t.iter().find(|f| f.pfad == n).unwrap().special;
+        assert_eq!(sp("INBOX"), Some(Special::Inbox));
+        assert_eq!(sp("Entwürfe"), Some(Special::Drafts), "by name");
+        assert_eq!(sp("Gelöschte Elemente"), Some(Special::Trash), "by attribute");
+        assert_eq!(sp("Archiv"), Some(Special::Archive));
+        let g = t.iter().find(|f| f.pfad == "Projekte/Größe").unwrap();
+        assert_eq!((g.anzeige.as_str(), g.ebene, g.name.as_str()), ("Größe", 1, "Projekte/Gr&APYA3w-e"));
+        // the account's configured folder Gesendet wins over the attribute
+        let t = folder_tree(&[info("Sent", Some(Special::Sent)), info("Gesendet", None)], Some("Gesendet"));
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Gesendet");
+        // INBOX.Trash style
+        let t = folder_tree(&[FolderInfo { delimiter: Some(".".into()), ..info("INBOX.Trash", None) }], None);
+        assert_eq!(t[0].special, Some(Special::Trash));
+    }
+
+    fn mail(n: u32, from: &str, subject: &str) -> String {
+        format!("From: {from}\r\nSubject: {subject}\r\nMessage-ID: <m{n}@x>\r\nDate: Fri, 18 Dec 2026 10:00:00 +0100\r\n\r\nText {n}\r\n")
+    }
+
+    fn store() -> (FakeStore, Vec<FolderView>) {
+        let mut s = FakeStore::new(&[("INBOX", None), ("Trash", Some(Special::Trash)), ("Drafts", Some(Special::Drafts)), ("Archiv", None)]);
+        for i in 1..=7u32 {
+            s.put("INBOX", if i % 2 == 0 { &["\\Seen"] } else { &[] }, &mail(i, if i == 3 { "Reichelt <shop@reichelt.de>" } else { "anna@example.com" }, &format!("Nachricht {i}")));
+        }
+        let tree = folder_tree(&futures_util::FutureExt::now_or_never(s.folders()).unwrap().unwrap(), None);
+        (s, tree)
+    }
+
+    #[tokio::test]
+    async fn list_pages_by_uid() {
+        let (mut s, _) = store();
+        let p = list_page(&mut s, "INBOX", None, 3, None).await.unwrap();
+        assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [7, 6, 5]);
+        assert_eq!((p.gesamt, p.treffer, p.naechste_vor_uid, p.uidvalidity), (7, 7, Some(5), 100));
+        assert!(p.nachrichten[1].gelesen && !p.nachrichten[0].gelesen);
+        let p = list_page(&mut s, "INBOX", Some(5), 3, None).await.unwrap();
+        assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [4, 3, 2]);
+        let p = list_page(&mut s, "INBOX", Some(2), 3, None).await.unwrap();
+        assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [1]);
+        assert_eq!(p.naechste_vor_uid, None);
+        // search by sender, only headers fetched
+        let p = list_page(&mut s, "INBOX", None, 50, Some(("von", "reichelt"))).await.unwrap();
+        assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [3]);
+        assert!(s.log.iter().any(|l| l.starts_with("SEARCH ALL FROM \"reichelt\"")), "{:?}", s.log);
+        assert!(s.log.iter().all(|l| !l.starts_with("SELECT")), "the list examines, never selects: {:?}", s.log);
+    }
+
+    #[test]
+    fn search_criteria_are_quoted() {
+        assert_eq!(search_criteria("betreff", "a \"b\" \\c").unwrap(), "SUBJECT \"a \\\"b\\\" \\\\c\"");
+        assert_eq!(search_criteria("von", "Jörg").unwrap(), "CHARSET UTF-8 FROM \"Jörg\"");
+        assert!(search_criteria("von", "a\r\nb").is_err());
+        assert!(search_criteria("x", "a").is_err());
+        assert!(search_criteria("alle", "  ").is_err());
+    }
+
+    #[tokio::test]
+    async fn delete_moves_to_trash_and_purges_only_there() {
+        let (mut s, tree) = store();
+        let d = delete(&mut s, &tree, "INBOX", &[7, 6], false, false).await.unwrap();
+        assert_eq!(d, Deleted { papierkorb: Some("Trash".into()), endgueltig: false, anzahl: 2 });
+        assert_eq!(s.uids("INBOX"), [1, 2, 3, 4, 5]);
+        assert_eq!(s.uids("Trash").len(), 2);
+        // for good: not outside the trash, not without confirmation
+        let e = delete(&mut s, &tree, "INBOX", &[5], true, true).await.unwrap_err().to_string();
+        assert!(e.contains("nur im Papierkorb"), "{e}");
+        assert_eq!(s.uids("INBOX").len(), 5);
+        let e = delete(&mut s, &tree, "Trash", &[1], false, false).await.unwrap_err().to_string();
+        assert!(e.contains("Bestätigung"), "{e}");
+        assert_eq!(s.uids("Trash").len(), 2);
+        let d = delete(&mut s, &tree, "Trash", &[1], true, true).await.unwrap();
+        assert!(d.endgueltig);
+        assert_eq!(s.uids("Trash"), [2]);
+        // no trash at all: nothing is deleted
+        let mut bare = FakeStore::new(&[("INBOX", None)]);
+        bare.put("INBOX", &[], &mail(1, "a@b", "x"));
+        let t = folder_tree(&[info("INBOX", None)], None);
+        assert!(delete(&mut bare, &t, "INBOX", &[1], false, false).await.is_err());
+        assert_eq!(bare.uids("INBOX"), [1]);
+    }
+
+    #[tokio::test]
+    async fn flags_move_read_and_drafts() {
+        let (mut s, tree) = store();
+        set_flag(&mut s, "INBOX", &[1], "markiert", true).await.unwrap();
+        assert!(s.folders["INBOX"].messages[&1].0.contains(&"\\Flagged".to_string()));
+        assert!(set_flag(&mut s, "INBOX", &[1], "geloescht", true).await.is_err(), "\\Deleted is never set this way");
+        let (_, raw) = read(&mut s, "INBOX", 1, true).await.unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("Text 1"));
+        assert!(s.folders["INBOX"].messages[&1].0.contains(&"\\Seen".to_string()));
+        move_to(&mut s, &tree, "INBOX", &[1], "Archiv").await.unwrap();
+        assert_eq!(s.uids("Archiv").len(), 1);
+        assert!(move_to(&mut s, &tree, "INBOX", &[2], "Gibtsnicht").await.is_err());
+        assert!(read(&mut s, "INBOX", 1, false).await.is_err(), "moved away");
+        let f = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        assert_eq!(f, "Drafts");
+        let first = s.uids("Drafts")[0];
+        save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", Some(first)).await.unwrap();
+        assert_eq!(s.uids("Drafts").len(), 1, "the older draft is replaced");
+        assert!(s.folders["Drafts"].messages.values().all(|(f, _)| f.contains(&"\\Draft".to_string())));
+    }
+}
