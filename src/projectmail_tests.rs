@@ -19,6 +19,10 @@ struct Fake {
     selected: Option<String>,
     next_uid: u32,
     log: Vec<String>,
+    /// STORE fails this many times
+    fail_store: usize,
+    /// CREATE of these folders fails
+    fail_create: Vec<String>,
 }
 
 impl Fake {
@@ -65,6 +69,9 @@ impl Store for Fake {
     }
     async fn create(&mut self, name: &str) -> Result<()> {
         self.log.push(format!("CREATE {name}"));
+        if self.fail_create.iter().any(|f| f == name) {
+            bail!("NO [CANNOT] {name}");
+        }
         if self.boxes.contains_key(name) {
             bail!("NO exists");
         }
@@ -94,7 +101,7 @@ impl Store for Fake {
         Ok(())
     }
     async fn search(&mut self, query: &str) -> Result<Vec<u32>> {
-        self.log.push(format!("SEARCH {}", query.split(' ').next().unwrap_or("")));
+        self.log.push(format!("SEARCH {query}"));
         Ok(self.cur().iter().filter(|m| !m.2).map(|m| m.0).collect())
     }
     async fn headers(&mut self, uids: &[u32]) -> Result<Vec<(u32, Vec<u8>)>> {
@@ -135,6 +142,10 @@ impl Store for Fake {
     }
     async fn uid_mark_deleted(&mut self, uid: u32) -> Result<()> {
         self.log.push(format!("STORE {uid} +\\Deleted"));
+        if self.fail_store > 0 {
+            self.fail_store -= 1;
+            bail!("NO STORE failed");
+        }
         for m in self.cur().iter_mut().filter(|m| m.0 == uid) {
             m.2 = true;
         }
@@ -157,16 +168,16 @@ fn mail(mid: &str, refs: &str, subject: &str) -> String {
 #[tokio::test]
 async fn folder_create_is_idempotent() {
     let mut f = Fake::new("/", &["INBOX", "Sent"], &[]);
-    let e = ensure(&mut f, "Netzteil 5V", 1, None).await.unwrap();
+    let e = ensure(&mut f, "Netzteil 5V", 1, None, &[]).await.unwrap();
     assert_eq!(e, Ensured { display: "Projekte/Netzteil 5V".into(), raw: "Projekte/Netzteil 5V".into(), action: Action::Created });
     assert_eq!(f.log, ["LIST", "CREATE Projekte", "SUBSCRIBE Projekte", "CREATE Projekte/Netzteil 5V", "SUBSCRIBE Projekte/Netzteil 5V"]);
     f.log.clear();
-    let e = ensure(&mut f, "Netzteil 5V", 1, Some("Projekte/Netzteil 5V")).await.unwrap();
+    let e = ensure(&mut f, "Netzteil 5V", 1, Some("Projekte/Netzteil 5V"), &[]).await.unwrap();
     assert_eq!(e.action, Action::Exists);
     assert_eq!(f.log, ["LIST"], "nothing created twice");
     // a second project: the root is there already
     f.log.clear();
-    ensure(&mut f, "Lüfter", 2, None).await.unwrap();
+    ensure(&mut f, "Lüfter", 2, None, &[]).await.unwrap();
     assert_eq!(f.log, ["LIST", "CREATE Projekte/L&APw-fter", "SUBSCRIBE Projekte/L&APw-fter"]);
 }
 
@@ -175,15 +186,15 @@ async fn folder_rename_and_umlauts() {
     let mut f = Fake::new(".", &["INBOX", "INBOX.Sent", "INBOX.Projekte", "INBOX.Projekte.Alt"], &[]);
     assert_eq!(layout(&f.folders().await.unwrap()), Layout { delimiter: Some(".".into()), prefix: "INBOX.".into() });
     f.log.clear();
-    let e = ensure(&mut f, "Größe/Maß v1.2", 5, Some("INBOX.Projekte.Alt")).await.unwrap();
+    let e = ensure(&mut f, "Größe/Maß v1.2", 5, Some("INBOX.Projekte.Alt"), &[]).await.unwrap();
     assert_eq!(e.display, "Projekte.Größe-Maß v1-2", "delimiter and slash replaced");
     assert_eq!(e.raw, "INBOX.Projekte.Gr&APYA3w-e-Ma&AN8- v1-2");
     assert_eq!(e.action, Action::Renamed { from: "INBOX.Projekte.Alt".into() });
     assert_eq!(f.log, ["LIST", "RENAME INBOX.Projekte.Alt INBOX.Projekte.Gr&APYA3w-e-Ma&AN8- v1-2", "SUBSCRIBE INBOX.Projekte.Gr&APYA3w-e-Ma&AN8- v1-2"]);
     assert_eq!(crate::imaputf7::decode(&e.raw).unwrap(), "INBOX.Projekte.Größe-Maß v1-2");
-    // the old folder is gone (renamed): a later step with the old name stored creates nothing anew
+    // the next step (new name recorded) creates nothing anew
     f.log.clear();
-    ensure(&mut f, "Größe/Maß v1.2", 5, Some("INBOX.Projekte.Alt")).await.unwrap();
+    ensure(&mut f, "Größe/Maß v1.2", 5, Some(e.raw.as_str()), &[]).await.unwrap();
     assert_eq!(f.log, ["LIST"]);
     // flat servers: no prefix when other folders lie beside INBOX
     assert_eq!(layout(&[Folder { name: "INBOX".into(), delimiter: Some("/".into()) }, Folder { name: "Sent".into(), delimiter: Some("/".into()) }]).prefix, "");
@@ -401,4 +412,94 @@ fn poll_interval_from_ini() {
     std::fs::write(&p, "[Mail]\n").unwrap();
     assert_eq!(poll_minutes(&crate::settings::ElagerIni::load(p).unwrap()), DEFAULT_POLL_MINUTES);
     assert_eq!(imap_date(chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()), "1-Dec-2026");
+}
+
+#[tokio::test]
+async fn shared_names_never_share_a_folder() {
+    let mut f = Fake::new("/", &["INBOX", "Projekte", "Projekte/Fremd"], &[]);
+    // project 1 gets "A"; project 2 with the same name (or A/B vs A-B) gets "A (#2)"
+    let a = ensure(&mut f, "A-B", 1, None, &[]).await.unwrap();
+    assert_eq!(a.raw, "Projekte/A-B");
+    let taken = vec![a.raw.clone()];
+    let b = ensure(&mut f, "A/B", 2, None, &taken).await.unwrap();
+    assert_eq!((b.raw.as_str(), &b.action), ("Projekte/A-B (#2)", &Action::Created));
+    // a rename of project 2 onto a folder of project 1: never RENAME it away, never adopt it
+    f.log.clear();
+    let b2 = ensure(&mut f, "A-B", 2, Some("Projekte/A-B (#2)"), &taken).await.unwrap();
+    assert_eq!((b2.raw.as_str(), &b2.action), ("Projekte/A-B (#2)", &Action::Exists));
+    assert!(!f.log.iter().any(|l| l.starts_with("RENAME") || l.starts_with("CREATE")), "{:?}", f.log);
+    // project 2 stored project 1's folder as old (it must not rename it)
+    f.log.clear();
+    let c = ensure(&mut f, "Neu", 2, Some("Projekte/A-B"), &taken).await.unwrap();
+    assert_eq!(c.action, Action::Created);
+    assert!(f.boxes.contains_key("Projekte/A-B"), "the folder of project 1 stays");
+    // an existing folder no project of ours made: not taken over
+    let d = ensure(&mut f, "Fremd", 3, None, &[]).await.unwrap();
+    assert_eq!((d.raw.as_str(), &d.action), ("Projekte/Fremd (#3)", &Action::Created));
+}
+
+#[test]
+fn layout_with_non_ascii_names_and_long_names() {
+    let fs = |names: &[&str]| names.iter().map(|n| Folder { name: n.to_string(), delimiter: Some(".".into()) }).collect::<Vec<_>>();
+    // no panic on multi-byte names shorter or around the prefix length
+    assert_eq!(layout(&fs(&["INBOX", "ÄÖÜ", "INBOX.Sent"])).prefix, "");
+    assert_eq!(layout(&fs(&["INBOX", "INBÖX.x", "INBOX.Sent"])).prefix, "");
+    assert_eq!(layout(&fs(&["INBOX", "inbox.Sent", "INBOX.Ä"])).prefix, "inbox.");
+    // a name whose encoding is longer than the column is shortened, also with the suffix
+    let l = Layout { delimiter: Some("/".into()), prefix: String::new() };
+    let long = "😀".repeat(200);
+    for own in [false, true] {
+        let (display, raw) = folder_names(&l, &long, 9, own).unwrap();
+        assert!(raw.len() <= pm::POSTFACH_MAX && display.chars().count() <= pm::ORDNER_MAX, "{}", raw.len());
+        assert_eq!(crate::imaputf7::decode(&raw).unwrap(), display);
+        assert_eq!(display.ends_with(" (#9)"), own);
+    }
+    let (display, _) = folder_names(&l, "Kurz", 9, false).unwrap();
+    assert_eq!(display, "Projekte/Kurz");
+}
+
+#[tokio::test]
+async fn poll_goes_on_past_dead_and_failing_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::test_db(dir.path()).await;
+    let good = project_with_mail(&db, "Gut").await;
+    let dead = project_with_mail(&db, "Tot").await;
+    let broken = project_with_mail(&db, "Kaputt").await;
+    sent(&db, good, "<g@me>", 1).await;
+    sent(&db, dead, "<d@me>", 2).await;
+    sent(&db, broken, "<b@me>", 3).await;
+    db.execute_raw(&format!("DELETE FROM projekt WHERE ID = {dead}")).await.unwrap();
+    let mut f = Fake::new("/", &["INBOX", "Projekte"], &["MOVE"]);
+    f.fail_create = vec!["Projekte/Kaputt".into()];
+    let to_dead = f.put("INBOX", &mail("rd@kunde", "In-Reply-To: <d@me>", "Re: tot"));
+    let to_broken = f.put("INBOX", &mail("rb@kunde", "In-Reply-To: <b@me>", "Re: kaputt"));
+    let to_broken2 = f.put("INBOX", &mail("rb2@kunde", "In-Reply-To: <b@me>", "Re: kaputt 2"));
+    let to_good = f.put("INBOX", &mail("rg@kunde", "In-Reply-To: <g@me>", "Re: gut"));
+    let p = match_replies(&db, &mut f, "haupt").await.unwrap();
+    assert_eq!(p, Polled { verschoben: 1, fehler: 2 });
+    assert_eq!(f.uids("INBOX"), [to_dead, to_broken, to_broken2]);
+    assert!(f.boxes["Projekte/Gut"].len() == 1 && !f.log.contains(&format!("MOVE {to_good} Projekte/Kaputt")));
+    assert_eq!(f.log.iter().filter(|l| l.as_str() == "CREATE Projekte/Kaputt").count(), 1, "one folder try per project and poll");
+}
+
+#[tokio::test]
+async fn copy_fallback_never_copies_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::test_db(dir.path()).await;
+    let pid = project_with_mail(&db, "Netzteil").await;
+    sent(&db, pid, "<r1@me.example>", 1).await;
+    let mut f = Fake::new("/", &["INBOX"], &["UIDPLUS"]);
+    f.fail_store = 1;
+    let a = f.put("INBOX", &mail("a1@kunde", "In-Reply-To: <r1@me.example>", "Re"));
+    assert_eq!(match_replies(&db, &mut f, "haupt").await.unwrap(), Polled { verschoben: 0, fehler: 1 });
+    assert_eq!(pm::find(&db, pm::REPLY, "a1@kunde").await.unwrap().unwrap().status.as_deref(), Some(pm::COPIED));
+    assert_eq!(f.boxes["Projekte/Netzteil"].len(), 1);
+    // next poll: only \Deleted and EXPUNGE, no second copy
+    f.log.clear();
+    assert_eq!(match_replies(&db, &mut f, "haupt").await.unwrap(), Polled { verschoben: 1, fehler: 0 });
+    assert!(!f.log.iter().any(|l| l.starts_with("COPY")), "{:?}", f.log);
+    assert!(f.log.contains(&format!("UID EXPUNGE {a}")));
+    assert_eq!(f.boxes["Projekte/Netzteil"].len(), 1);
+    assert!(f.log.iter().any(|l| l.starts_with("SEARCH SINCE ") && l.ends_with(" UNDELETED")), "{:?}", f.log);
+    assert_eq!(pm::find(&db, pm::REPLY, "a1@kunde").await.unwrap().unwrap().status.as_deref(), Some(pm::OK));
 }

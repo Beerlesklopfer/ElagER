@@ -453,8 +453,10 @@ pub fn layout(folders: &[Folder]) -> Layout {
         Some(d) => {
             let below = format!("INBOX{d}");
             let others: Vec<&Folder> = folders.iter().filter(|f| !f.name.eq_ignore_ascii_case("INBOX")).collect();
-            match !others.is_empty() && others.iter().all(|f| f.name.len() > below.len() && f.name[..below.len()].eq_ignore_ascii_case(&below)) {
-                true => format!("{}{d}", &others[0].name[..5]),
+            // byte-wise: folder names may hold any UTF-8 (no slicing inside a character)
+            let under = |f: &&Folder| f.name.len() > below.len() && f.name.as_bytes()[..below.len()].eq_ignore_ascii_case(below.as_bytes());
+            match !others.is_empty() && others.iter().all(under) {
+                true => format!("{}{d}", others[0].name.get(..5).unwrap_or("INBOX")),
                 false => String::new(),
             }
         }
@@ -481,15 +483,52 @@ pub struct Ensured {
     pub action: Action,
 }
 
+/// The folder of project `pid` named `name` on a server with layout `l`:
+/// (as shown, as the server names it). `own` appends ` (#<pid>)` (the plain
+/// name belongs to someone else). The name is shortened until both fit their
+/// columns ([`pm::ORDNER_MAX`], [`pm::POSTFACH_MAX`]).
+pub fn folder_names(l: &Layout, name: &str, pid: i64, own: bool) -> Result<(String, String)> {
+    let d = l.delimiter.as_deref();
+    let mut base: Vec<char> = pm::segment(name, d, pid).chars().collect();
+    let suffix = if own { format!(" (#{pid})") } else { String::new() };
+    loop {
+        let cut: String = base.iter().collect();
+        let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+        let seg = match (cut.is_empty(), own) {
+            (true, false) => format!("Projekt {pid}"),
+            (true, true) => format!("Projekt #{pid}"),
+            (false, _) => format!("{cut}{suffix}"),
+        };
+        let display = format!("{}{}{seg}", pm::ROOT, d.unwrap_or("/"));
+        let raw = format!("{}{}", l.prefix, crate::imaputf7::encode(&display));
+        if raw.len() <= pm::POSTFACH_MAX && display.chars().count() <= pm::ORDNER_MAX {
+            return Ok((display, raw));
+        }
+        if base.pop().is_none() {
+            bail!("Projekt #{pid}: kein Ordnername passt (Präfix „{}“ zu lang)", l.prefix);
+        }
+    }
+}
+
 /// Makes sure the folder of project `pid` named `name` exists: nothing when
 /// it does; renames `old_raw` (the folder of the old name) when that exists;
-/// else creates it (and the root `Projekte`) and subscribes it.
-pub async fn ensure<S: Store>(s: &mut S, name: &str, pid: i64, old_raw: Option<&str>) -> Result<Ensured> {
+/// else creates it (and the root `Projekte`) and subscribes it. `taken`: the
+/// folders other projects point to. A folder another project points to is
+/// never renamed, and an existing folder that is not this project's is never
+/// taken over: the project then gets `<Name> (#<pid>)`.
+pub async fn ensure<S: Store>(s: &mut S, name: &str, pid: i64, old_raw: Option<&str>, taken: &[String]) -> Result<Ensured> {
     let fs = s.folders().await?;
     let l = layout(&fs);
-    let display = pm::display_name(name, l.delimiter.as_deref(), pid);
-    let raw = format!("{}{}", l.prefix, crate::imaputf7::encode(&display));
     let exists = |n: &str| fs.iter().any(|f| f.name == n);
+    let is_taken = |n: &str| taken.iter().any(|t| t == n);
+    let (mut display, mut raw) = folder_names(&l, name, pid, false)?;
+    if is_taken(&raw) || (exists(&raw) && old_raw != Some(raw.as_str())) {
+        (display, raw) = folder_names(&l, name, pid, true)?;
+        if is_taken(&raw) {
+            bail!("Projekt #{pid}: der Ordner „{display}“ gehört einem anderen Projekt");
+        }
+    }
+    let old_raw = old_raw.filter(|o| !is_taken(o));
     if exists(&raw) {
         if let Some(old) = old_raw.filter(|o| *o != raw && exists(o)) {
             let msg = format!("Projekt #{pid}: Ordner „{display}“ gibt es schon, der alte Ordner „{old}“ bleibt unverändert");
@@ -528,7 +567,8 @@ pub async fn sync_with<S: Store>(db: &Db, s: &mut S, konto: &str, pid: i64) -> R
     let (_, name, _) = pm::project(db, pid).await?;
     // a folder of another account is not renamed here: it is created anew
     let old = st.postfach.as_deref().filter(|_| st.konto.as_deref().is_none_or(|k| k.eq_ignore_ascii_case(konto)));
-    let step = match ensure(s, &name, pid, old).await {
+    let taken = pm::taken_by_others(db, pid, konto).await?;
+    let step = match ensure(s, &name, pid, old, &taken).await {
         Ok(e) => {
             match &e.action {
                 Action::Created => tracing::info!("Mailordner „{}“ für Projekt #{pid} angelegt ({konto})", e.display),
@@ -699,20 +739,26 @@ fn imap_date(d: chrono::NaiveDate) -> String {
 /// Moves `uid` of the selected folder to `to`: MOVE when the server can,
 /// else COPY, \Deleted and UID EXPUNGE of that UID only (UIDPLUS); without
 /// UIDPLUS the original stays flagged \Deleted (no EXPUNGE of other mails).
-pub async fn move_one<S: Store>(s: &mut S, uid: u32, to: &str) -> Result<()> {
-    if s.capable("MOVE").await? {
-        return s.uid_move(uid, to).await;
+/// `copied`: the copy is there from an earlier poll, only the original is
+/// removed. The error says whether the copy exists (never copy twice).
+pub async fn move_one<S: Store>(s: &mut S, uid: u32, to: &str, copied: bool) -> std::result::Result<(), (bool, anyhow::Error)> {
+    if !copied {
+        if s.capable("MOVE").await.map_err(|e| (false, e))? {
+            return s.uid_move(uid, to).await.map_err(|e| (false, e));
+        }
+        s.uid_copy(uid, to).await.map_err(|e| (false, e))?;
     }
-    s.uid_copy(uid, to).await?;
-    s.uid_mark_deleted(uid).await?;
-    if s.capable("UIDPLUS").await? {
-        s.uid_expunge(uid).await?;
+    s.uid_mark_deleted(uid).await.map_err(|e| (true, e))?;
+    if s.capable("UIDPLUS").await.map_err(|e| (true, e))? {
+        s.uid_expunge(uid).await.map_err(|e| (true, e))?;
     }
     Ok(())
 }
 
 /// Looks into INBOX of `s` (account `konto`) for replies to recorded sent
-/// mails and moves each into its project folder, once.
+/// mails and moves each into its project folder, once. A mail or project
+/// that fails counts in `fehler` and is retried next time; it never stops
+/// the others.
 pub async fn match_replies<S: Store>(db: &Db, s: &mut S, konto: &str) -> Result<Polled> {
     let mut out = Polled::default();
     let sent = pm::sent_index(db).await?;
@@ -721,67 +767,96 @@ pub async fn match_replies<S: Store>(db: &Db, s: &mut S, konto: &str) -> Result<
     }
     s.select("INBOX", true).await?;
     let since = chrono::Local::now().date_naive() - chrono::Duration::days(SCAN_DAYS);
-    let mut uids = s.search(&format!("SINCE {}", imap_date(since))).await?;
+    // UNDELETED: originals flagged \Deleted (copied, no UIDPLUS) are done
+    let mut uids = s.search(&format!("SINCE {} UNDELETED", imap_date(since))).await?;
     if uids.len() > MAX_SCAN {
         uids = uids.split_off(uids.len() - MAX_SCAN);
     }
     let active = pm::active(db).await?;
-    let mut folders: HashMap<i64, String> = HashMap::new();
+    // per project: its folder, or None after a failed folder step (not retried in this poll)
+    let mut folders: HashMap<i64, Option<String>> = HashMap::new();
     for (uid, raw) in s.headers(&uids).await? {
-        let h = parse_head(&raw);
-        let Some(mid) = h.message_id.clone() else { continue };
-        let Some(orig) = h.refs.iter().find_map(|r| sent.get(r)) else { continue };
-        let pid = orig.projekt_id;
-        // the switch off: the reply stays in INBOX
-        let Some(state) = active.get(&pid) else { continue };
-        // moved once: never again (also when the user moved it back)
-        if pm::find(db, pm::REPLY, &mid).await?.is_some_and(|f| f.status.as_deref() == Some(pm::OK)) {
-            continue;
-        }
-        let folder = match folders.get(&pid) {
-            Some(f) => f.clone(),
-            None => {
-                let st = match (state.status.as_deref(), &state.postfach) {
-                    (Some(pm::OK), Some(_)) if state.konto.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(konto)) => state.clone(),
-                    _ => sync_with(db, s, konto, pid).await?,
-                };
-                match (st.status.as_deref(), st.postfach) {
-                    (Some(pm::OK), Some(p)) => {
-                        folders.insert(pid, p.clone());
-                        p
-                    }
-                    _ => {
-                        out.fehler += 1;
-                        continue;
-                    }
-                }
-            }
-        };
-        let n = pm::NewFiled {
-            projekt_id: pid,
-            art: pm::REPLY,
-            message_id: &mid,
-            bezug: Some(&orig.message_id),
-            beleg: orig.beleg.as_deref(),
-            beleg_id: orig.beleg_id,
-            betreff: h.subject.as_deref(),
-            von: h.from.as_deref(),
-        };
-        let (id, _) = pm::claim(db, &n).await?;
-        match move_one(s, uid, &folder).await {
-            Ok(()) => {
-                pm::finish(db, id, None).await?;
-                tracing::info!("Antwort {mid} ({}) in den Mailordner von Projekt #{pid} verschoben", h.subject.as_deref().unwrap_or(""));
-                out.verschoben += 1;
-            }
+        match reply_one(db, s, konto, uid, &raw, &sent, &active, &mut folders).await {
+            Ok(true) => out.verschoben += 1,
+            Ok(false) => {}
             Err(e) => {
-                tracing::warn!("Antwort {mid} nicht verschoben: {e:#}");
-                pm::finish(db, id, Some(&format!("{e:#}"))).await?;
+                tracing::warn!("Antwort (UID {uid}) nicht verschoben: {e:#}");
                 out.fehler += 1;
             }
         }
     }
     Ok(out)
+}
+
+/// One mail of [`match_replies`]: true when it was moved, false when it is
+/// no reply to file (or filed before).
+#[allow(clippy::too_many_arguments)]
+async fn reply_one<S: Store>(
+    db: &Db,
+    s: &mut S,
+    konto: &str,
+    uid: u32,
+    raw: &[u8],
+    sent: &HashMap<String, pm::Filed>,
+    active: &HashMap<i64, State>,
+    folders: &mut HashMap<i64, Option<String>>,
+) -> Result<bool> {
+    let h = parse_head(raw);
+    let Some(mid) = h.message_id.clone() else { return Ok(false) };
+    let Some(orig) = h.refs.iter().find_map(|r| sent.get(r)) else { return Ok(false) };
+    let pid = orig.projekt_id;
+    // the switch off, or the project gone: the reply stays in INBOX
+    let Some(state) = active.get(&pid) else { return Ok(false) };
+    // moved once: never again (also when the user moved it back)
+    let prev = pm::find(db, pm::REPLY, &mid).await?;
+    if prev.as_ref().is_some_and(|f| f.status.as_deref() == Some(pm::OK)) {
+        return Ok(false);
+    }
+    let folder = match folders.get(&pid) {
+        Some(f) => f.clone(),
+        None => {
+            let st = match (state.status.as_deref(), &state.postfach) {
+                (Some(pm::OK), Some(_)) if state.konto.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(konto)) => Ok(state.clone()),
+                _ => sync_with(db, s, konto, pid).await,
+            };
+            let f = match st {
+                Ok(st) if st.status.as_deref() == Some(pm::OK) => st.postfach,
+                Ok(_) => None,
+                Err(e) => {
+                    tracing::warn!("Mailordner von Projekt #{pid}: {e:#}");
+                    None
+                }
+            };
+            folders.insert(pid, f.clone());
+            f
+        }
+    };
+    let Some(folder) = folder else { bail!("Mailordner von Projekt #{pid} nicht bereit") };
+    // copied by an earlier poll (original not removed then): only remove it now
+    let copied = prev.as_ref().is_some_and(|f| f.projekt_id == pid && f.status.as_deref() == Some(pm::COPIED));
+    let n = pm::NewFiled {
+        projekt_id: pid,
+        art: pm::REPLY,
+        message_id: &mid,
+        bezug: Some(&orig.message_id),
+        beleg: orig.beleg.as_deref(),
+        beleg_id: orig.beleg_id,
+        betreff: h.subject.as_deref(),
+        von: h.from.as_deref(),
+    };
+    let (id, _) = pm::claim(db, &n).await?;
+    match move_one(s, uid, &folder, copied).await {
+        Ok(()) => {
+            pm::finish(db, id, None).await?;
+            tracing::info!("Antwort {mid} ({}) in den Mailordner von Projekt #{pid} verschoben", h.subject.as_deref().unwrap_or(""));
+            Ok(true)
+        }
+        Err((copied, e)) => {
+            let status = if copied { pm::COPIED } else { pm::FAILED };
+            pm::finish_as(db, id, status, Some(&format!("{e:#}"))).await?;
+            Err(e)
+        }
+    }
 }
 
 /// One poll: replies of the account for the project folders, when replies

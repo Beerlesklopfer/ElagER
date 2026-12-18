@@ -1778,10 +1778,18 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             let d = field_data(db, "projekt", PROJECT_FIELDS, &a).await?;
             let id = projects::create(db, &actor, d).await?;
             // the switch after the project's transaction; the folder in the background
+            // the project exists now: a failing mail step is a note, never an error
+            let mut hinweis = None;
             if arg_b(&a, "mail") == Some(true) {
-                Box::pin(project_mail_tool(st, db, &actor, "set_project_mail", &json!({"project_id": id, "aktiv": true}))).await?;
+                if let Err(e) = Box::pin(project_mail_tool(st, db, &actor, "set_project_mail", &json!({"project_id": id, "aktiv": true}))).await {
+                    hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}"));
+                }
             }
-            serde_json::to_value(projects::detail(db, id).await?)?
+            let mut v = serde_json::to_value(projects::detail(db, id).await?)?;
+            if let (Some(h), Some(o)) = (hinweis, v.as_object_mut()) {
+                o.insert("hinweis".into(), J::String(h));
+            }
+            v
         }
         "move_project" => {
             let id = need_i(a, "project_id")?;
@@ -4506,6 +4514,23 @@ mod tests {
         // roles: lesen may not write, lager and entwickler (teile) may
         let may = |role: &str| crate::auth::DEFAULT_ROLES.iter().any(|(n, r, _)| *n == role && r.contains(&crate::auth::Right::Teile));
         assert!(!may("lesen") && may("lager") && may("entwickler"));
+    }
+
+    /// create_project with mail=true: the project is created even when the
+    /// mail switch cannot be set; the reason comes back as a note.
+    #[tokio::test]
+    async fn create_project_mail_failure_is_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false);
+        let (err, r) = call(&st, "create_project", json!({"name": "Mit Mail", "mail": true})).await;
+        assert!(!err && r.get("hinweis").is_none(), "{r}");
+        st.db.execute_raw("DROP TABLE elager_projekt_mail").await.unwrap();
+        st.db.reload_schema().await.unwrap();
+        let (err, r) = call(&st, "create_project", json!({"name": "Ohne Tabelle", "mail": true})).await;
+        assert!(!err, "{r}");
+        assert!(r["hinweis"].as_str().unwrap().contains("Mail-Schalter nicht gesetzt"), "{r}");
+        let id = r["projekt"]["id"].as_i64().or_else(|| r["id"].as_i64()).expect("project id");
+        assert!(projects::detail(&st.db, id).await.is_ok());
     }
 
     /// Packages, part/variant updates and pictures, as the WaterCoolant session needed them.

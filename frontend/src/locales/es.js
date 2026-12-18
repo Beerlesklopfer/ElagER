@@ -2203,7 +2203,7 @@ export default {
   'mailacc.sec.none': "ninguno",
   'mailacc.user': "Usuario",
   'mailacc.smtp_hint': "Sin servidor el correo va al relé local (localhost, puerto 25, sin inicio de sesión). Con usuario hace falta la contraseña en el elager.ini y STARTTLS o TLS.",
-  'mailacc.imap_hint': "Solo la prueba de conexión y, con carpeta Enviados, una copia de cada correo enviado. Usuario vacío: el usuario SMTP, si no la dirección del remitente. La misma contraseña que SMTP. Nombres de carpeta solo en ASCII (sin acentos).",
+  'mailacc.imap_hint': "Solo la prueba de conexión y, con carpeta Enviados, una copia de cada correo enviado. Usuario vacío: el usuario SMTP, si no la dirección del remitente. La misma contraseña que SMTP. Los nombres de carpeta pueden llevar acentos.",
   'mailacc.conn_locked': "Hay una contraseña de esta cuenta en el elager.ini: nombre corto, servidor, puerto, cifrado y usuario solo los cambia quien tiene el derecho «Usuarios».",
   'mailacc.pw_rule_short': "La contraseña no va aquí, sino en el elager.ini del servidor: {section} Passwort=…",
   'mailacc.pw_missing_toast': "Guardado. Falta aún la contraseña en el elager.ini: {section} Passwort=…",

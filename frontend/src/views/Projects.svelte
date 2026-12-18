@@ -314,6 +314,8 @@
       else {
         const r = await api.post('/projects', v);
         go('projects', r.id);
+        // the project is there; a mail switch that could not be set is a note from the server
+        if (r.hinweis) toast(r.hinweis, 'warn', 8000);
         // the project exists now: a failed upload is reported, the dialog closes anyway
         if (newZip) {
           const f = newZip; newZip = null;

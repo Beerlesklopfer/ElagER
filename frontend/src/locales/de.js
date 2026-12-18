@@ -2249,7 +2249,7 @@ export default {
   'mailacc.sec.none': "keine",
   'mailacc.user': "Benutzer",
   'mailacc.smtp_hint': "Ohne Server geht die Mail an das lokale Relay (localhost, Port 25, ohne Anmeldung). Mit Benutzer braucht es das Passwort in der elager.ini und STARTTLS oder TLS.",
-  'mailacc.imap_hint': "Nur Verbindungstest und, mit Ordner Gesendet, eine Kopie jeder versendeten Mail. Benutzer leer: der SMTP-Benutzer, sonst die Absender-Adresse. Dasselbe Passwort wie SMTP. Ordnernamen nur in ASCII (ohne Umlaute).",
+  'mailacc.imap_hint': "Nur Verbindungstest und, mit Ordner Gesendet, eine Kopie jeder versendeten Mail. Benutzer leer: der SMTP-Benutzer, sonst die Absender-Adresse. Dasselbe Passwort wie SMTP. Ordnernamen dürfen Umlaute enthalten.",
   'mailacc.conn_locked': "Für dieses Konto steht ein Passwort in der elager.ini: Kurzname, Server, Port, Verschlüsselung und Benutzer ändert nur, wer das Recht „Benutzer“ hat.",
   'mailacc.pw_rule_short': "Das Passwort gehört nicht hierher, sondern in die elager.ini des Servers: {section} Passwort=…",
   'mailacc.pw_missing_toast': "Gespeichert. Das Passwort fehlt noch in der elager.ini: {section} Passwort=…",

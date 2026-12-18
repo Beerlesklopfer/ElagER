@@ -33,6 +33,16 @@ pub const ROOT: &str = "Projekte";
 /// Longest folder level made from a project name (characters).
 const SEGMENT_MAX: usize = 120;
 
+/// Column widths: the folder as shown (`Ordner`, characters) and as the
+/// server names it (`Postfach`, modified UTF-7 is ASCII); folder names are
+/// shortened to fit before the folder is created.
+pub const ORDNER_MAX: usize = 255;
+pub const POSTFACH_MAX: usize = 500;
+
+/// Longest Message-ID kept (`elager_mail_ablage.Message_ID`, characters);
+/// [`norm_id`] cuts every ID to it, so inserts and lookups agree.
+pub const MID_MAX: usize = 255;
+
 /// Kinds of filed mails (`elager_mail_ablage.Art`).
 pub const SENT: &str = "gesendet";
 pub const REPLY: &str = "antwort";
@@ -42,6 +52,9 @@ pub const OK: &str = "ok";
 pub const FAILED: &str = "fehler";
 pub const NO_ACCOUNT: &str = "kein_konto";
 pub const PENDING: &str = "offen";
+/// A reply copied into the project folder whose original could not yet be
+/// removed from INBOX: the next poll only removes it, never copies again.
+pub const COPIED: &str = "kopiert";
 
 /// The mail state of a project.
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -214,23 +227,43 @@ pub fn display_name(name: &str, delimiter: Option<&str>, pid: i64) -> String {
     format!("{ROOT}{d}{}", segment(name, delimiter, pid))
 }
 
-/// The projects with the switch on and their state.
+/// The live projects with the switch on and their state; projects in the
+/// trash or deleted are left out (their folders stay, nothing is filed).
 pub async fn active(db: &Db) -> Result<HashMap<i64, State>> {
     let mut m = HashMap::new();
     if !available(&*db.schema().await) {
         return Ok(m);
     }
     for r in db.query(&format!("SELECT {COLS} FROM {TABLE} WHERE Aktiv = 1"), &[]).await? {
-        if let Some(pid) = r.int("projekt_id") {
-            m.insert(pid, of(&r, pid));
+        let Some(pid) = r.int("projekt_id") else { continue };
+        match project(db, pid).await {
+            Ok(_) => {
+                m.insert(pid, of(&r, pid));
+            }
+            Err(e) => tracing::debug!("Mailordner von Projekt #{pid} übergangen: {e:#}"),
         }
     }
     Ok(m)
 }
 
-/// A Message-ID without angle brackets and spaces (how both sides compare).
+/// The server folder names other projects point to (in account `konto`, or
+/// without an account recorded): a project never takes over or renames them.
+pub async fn taken_by_others(db: &Db, pid: i64, konto: &str) -> Result<Vec<String>> {
+    if !available(&*db.schema().await) {
+        return Ok(Vec::new());
+    }
+    let rows = db.query(&format!("SELECT Postfach, Konto FROM {TABLE} WHERE Projekt_ID <> ? AND Postfach IS NOT NULL"), &[Value::Int(pid)]).await?;
+    Ok(rows
+        .iter()
+        .filter(|r| r.text("konto").map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).is_none_or(|k| k.eq_ignore_ascii_case(konto)))
+        .filter_map(|r| r.text("postfach").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()))
+        .collect())
+}
+
+/// A Message-ID without angle brackets and spaces, cut to [`MID_MAX`]
+/// characters (how both sides compare and how it is stored).
 pub fn norm_id(s: &str) -> String {
-    s.trim().trim_start_matches('<').trim_end_matches('>').trim().to_string()
+    s.trim().trim_start_matches('<').trim_end_matches('>').trim().chars().take(MID_MAX).collect()
 }
 
 /// What ElageR filed for a project (newest first).
@@ -325,7 +358,7 @@ pub async fn claim(db: &Db, n: &NewFiled<'_>) -> Result<(i64, bool)> {
     }
     let cut = |s: Option<&str>| s.map(|s| Value::Text(s.chars().take(255).collect())).unwrap_or(Value::Null);
     let d = crate::data! {
-        "projekt_id" => n.projekt_id, "art" => n.art.to_string(), "message_id" => mid.chars().take(255).collect::<String>(),
+        "projekt_id" => n.projekt_id, "art" => n.art.to_string(), "message_id" => mid.clone(),
         "bezug" => cut(n.bezug.map(norm_id).as_deref()), "beleg" => cut(n.beleg), "beleg_id" => n.beleg_id.map(Value::Int).unwrap_or(Value::Null),
         "betreff" => cut(n.betreff), "von" => cut(n.von),
         "zeit" => Value::DateTime(crate::db::value::now()), "status" => PENDING.to_string(),
@@ -337,9 +370,14 @@ pub async fn claim(db: &Db, n: &NewFiled<'_>) -> Result<(i64, bool)> {
 
 /// Sets the state of entry `id` (ok, or fehler with the reason).
 pub async fn finish(db: &Db, id: i64, error: Option<&str>) -> Result<()> {
+    finish_as(db, id, if error.is_some() { FAILED } else { OK }, error).await
+}
+
+/// Sets state `status` (with the reason, if any) of entry `id`.
+pub async fn finish_as(db: &Db, id: i64, status: &str, error: Option<&str>) -> Result<()> {
     let mut tx = db.begin("ElageR").await?;
     let d = crate::data! {
-        "status" => if error.is_some() { FAILED } else { OK }.to_string(),
+        "status" => status.to_string(),
         "fehler" => error.map(|e| Value::Text(e.chars().take(500).collect())).unwrap_or(Value::Null),
     };
     crud::update(&mut tx, ABLAGE, id, &d).await?;
@@ -370,7 +408,10 @@ pub(crate) mod tests {
         record(db, 5, &Step { status: FAILED, fehler: Some("x".repeat(900)), ..Default::default() }).await.unwrap();
         let s = state_of(db, 5).await.unwrap();
         assert!(s.aktiv && s.ordner.as_deref() == Some("Projekte/Lüfter") && s.fehler.unwrap().chars().count() == 500);
-        assert_eq!(active(db).await.unwrap().len(), 1);
+        // project #5 need not exist here (left out then): the queries run on every backend
+        assert!(active(db).await.unwrap().len() <= 1);
+        assert_eq!(taken_by_others(db, 6, "K").await.unwrap(), ["Projekte/L&APw-fter"]);
+        assert!(taken_by_others(db, 5, "k").await.unwrap().is_empty());
         let n = NewFiled { projekt_id: 5, art: SENT, message_id: "<m@x>", beleg: Some("bestellung"), beleg_id: Some(2), betreff: Some(&"b".repeat(400)), ..Default::default() };
         let (id, new) = claim(db, &n).await.unwrap();
         assert!(new && !claim(db, &n).await.unwrap().1);
@@ -400,6 +441,9 @@ pub(crate) mod tests {
     fn message_ids() {
         assert_eq!(norm_id(" <abc@example.org> "), "abc@example.org");
         assert_eq!(norm_id("abc@example.org"), "abc@example.org");
+        let long = format!("<{}@x>", "ä".repeat(400));
+        assert_eq!(norm_id(&long).chars().count(), MID_MAX);
+        assert_eq!(norm_id(&norm_id(&long)), norm_id(&long), "cutting twice changes nothing");
     }
 
     #[tokio::test]
@@ -432,5 +476,35 @@ pub(crate) mod tests {
         assert_eq!(idx["m1@x"].beleg_id, Some(4));
         assert_eq!(find(&db, SENT, "<m1@x>").await.unwrap().unwrap().status.as_deref(), Some(OK));
         assert_eq!(filed(&db, pid).await.unwrap().len(), 1);
+
+        // a Message-ID longer than the column: stored cut, found and claimed again by the full ID
+        let long = format!("<{}@example.org>", "x".repeat(400));
+        let n = NewFiled { projekt_id: pid, art: REPLY, message_id: &long, ..Default::default() };
+        let (id, new) = claim(&db, &n).await.unwrap();
+        assert!(new);
+        assert_eq!(claim(&db, &n).await.unwrap(), (id, false), "no second insert (unique key) for a long ID");
+        finish_as(&db, id, COPIED, Some("STORE fehlgeschlagen")).await.unwrap();
+        let e = find(&db, REPLY, &long).await.unwrap().unwrap();
+        assert_eq!((e.id, e.status.as_deref()), (id, Some(COPIED)));
+    }
+
+    /// Projects in the trash are not active; folders of other projects are known.
+    #[tokio::test]
+    async fn active_skips_dead_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("t");
+        let live = super::super::projects::create(&db, &a, crate::data! {"bezeichnung" => "Lebt"}).await.unwrap();
+        let dead = super::super::projects::create(&db, &a, crate::data! {"bezeichnung" => "Weg"}).await.unwrap();
+        set_active(&db, &a, live, true).await.unwrap();
+        set_active(&db, &a, dead, true).await.unwrap();
+        record(&db, dead, &Step { postfach: Some("Projekte/Weg".into()), konto: Some("haupt".into()), status: OK, ..Default::default() }).await.unwrap();
+        // gone from the database (as after a hard delete): left out, no error
+        db.execute_raw(&format!("DELETE FROM projekt WHERE ID = {dead}")).await.unwrap();
+        let m = active(&db).await.unwrap();
+        assert!(m.contains_key(&live) && !m.contains_key(&dead), "{m:?}");
+        assert_eq!(taken_by_others(&db, live, "HAUPT").await.unwrap(), ["Projekte/Weg"]);
+        assert!(taken_by_others(&db, live, "anders").await.unwrap().is_empty());
+        assert!(taken_by_others(&db, dead, "haupt").await.unwrap().is_empty());
     }
 }

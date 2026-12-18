@@ -98,7 +98,6 @@ fn apply_checks() {
     assert!(bad(json!({"imap_sicherheit": "none"})).contains("IMAP nur verschlüsselt"));
     assert!(bad(json!({"imap_server": null})).contains("IMAP-Server"), "folders without IMAP server");
     assert!(bad(json!({"ordner_gesendet": "Sent\"x"})).contains("Ordnername"));
-    assert!(bad(json!({"ordner_gesendet": "Gesendete Objekte – ä"})).contains("ASCII"));
     assert!(bad(json!({"zwecke": ["werbung"]})).contains("Unbekannter Zweck"));
     assert!(bad(json!({"standard": true, "aktiv": false})).contains("inaktives"));
     assert!(bad(json!({"irgendwas": 1})).contains("Unbekanntes Feld"));

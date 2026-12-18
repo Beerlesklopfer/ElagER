@@ -148,6 +148,16 @@ async fn folders(session: &mut Session, password: &str) -> Result<Vec<String>> {
 
 /// Connection test: login and folder list; `wanted` are the configured
 /// folders (label, name) that must exist.
+/// A folder name as entered (Ordner Gesendet/Eingang) as the server names
+/// it: names with non-ASCII characters in modified UTF-7; ASCII names as they
+/// are (they may already be encoded, e.g. `Entw&APw-rfe`).
+pub(crate) fn wire_name(folder: &str) -> String {
+    match folder.is_ascii() {
+        true => folder.to_string(),
+        false => crate::imaputf7::encode(folder),
+    }
+}
+
 pub async fn test(s: &Settings, wanted: &[(&str, &str)]) -> Result<Tested> {
     let run = async {
         let mut session = login(s).await?;
@@ -156,7 +166,7 @@ pub async fn test(s: &Settings, wanted: &[(&str, &str)]) -> Result<Tested> {
         let list = list?;
         let fehlende: Vec<String> = wanted
             .iter()
-            .filter(|(_, name)| !list.iter().any(|f| f == name || (f.eq_ignore_ascii_case("INBOX") && name.eq_ignore_ascii_case("INBOX"))))
+            .filter(|(_, name)| !list.iter().any(|f| *f == wire_name(name) || (f.eq_ignore_ascii_case("INBOX") && name.eq_ignore_ascii_case("INBOX"))))
             .map(|(label, name)| format!("{label} „{name}“"))
             .collect();
         let sec = match s.security {
@@ -181,7 +191,7 @@ pub async fn test(s: &Settings, wanted: &[(&str, &str)]) -> Result<Tested> {
 pub async fn append_sent(s: &Settings, folder: &str, message: &[u8]) -> Result<()> {
     let run = async {
         let mut session = login(s).await?;
-        let r = session.append(folder, Some("(\\Seen)"), None, message).await.map_err(|e| anyhow!("Ablage in „{folder}“ fehlgeschlagen: {}", clean(e, &s.password)));
+        let r = session.append(wire_name(folder), Some("(\\Seen)"), None, message).await.map_err(|e| anyhow!("Ablage in „{folder}“ fehlgeschlagen: {}", clean(e, &s.password)));
         let _ = session.logout().await;
         r
     };
@@ -276,6 +286,13 @@ mod tests {
         let (seen, appended) = h.await.unwrap();
         assert_eq!(seen, ["LOGIN", "APPEND", "LOGOUT"]);
         assert_eq!(appended, msg);
+    }
+
+    #[test]
+    fn folder_names_on_the_wire() {
+        assert_eq!(wire_name("Sent"), "Sent");
+        assert_eq!(wire_name("Entw&APw-rfe"), "Entw&APw-rfe", "ASCII (maybe encoded already) as is");
+        assert_eq!(wire_name("Gesendete Elemente – ä"), "Gesendete Elemente &IBM- &AOQ-");
     }
 
     #[test]

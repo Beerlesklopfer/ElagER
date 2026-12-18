@@ -219,12 +219,11 @@ pub fn check_kurzname(s: &str) -> Result<String> {
     Ok(k.to_string())
 }
 
-/// A folder name: no line break, no `"` or `\` (sent to the IMAP server as is).
+/// A folder name: no line break, no `"` or `\`; umlauts are sent in
+/// modified UTF-7 (`crate::imap::wire_name`).
 fn check_folder(s: Option<String>, what: &str) -> Result<Option<String>> {
     match s {
         Some(f) if f.contains(['\r', '\n', '"', '\\']) || f.chars().any(char::is_control) => Err(invalid(format!("{what}: ungültiger Ordnername"))),
-        // IMAP names folders in modified UTF-7, which ElageR does not encode yet
-        Some(f) if !f.is_ascii() => Err(invalid(format!("{what} „{f}“: nur ASCII-Zeichen (Umlaute in Ordnernamen kann ElageR noch nicht an IMAP übergeben)"))),
         other => Ok(other),
     }
 }

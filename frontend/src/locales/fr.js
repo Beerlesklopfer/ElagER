@@ -2203,7 +2203,7 @@ export default {
   'mailacc.sec.none': "aucun",
   'mailacc.user': "Utilisateur",
   'mailacc.smtp_hint': "Sans serveur, le mail part vers le relais local (localhost, port 25, sans connexion). Avec un utilisateur, le mot de passe doit être dans l'elager.ini et STARTTLS ou TLS est requis.",
-  'mailacc.imap_hint': "Seulement le test de connexion et, avec un dossier Envoyés, une copie de chaque mail envoyé. Utilisateur vide : l'utilisateur SMTP, sinon l'adresse d'expéditeur. Même mot de passe que SMTP. Noms de dossiers en ASCII uniquement (sans accents).",
+  'mailacc.imap_hint': "Seulement le test de connexion et, avec un dossier Envoyés, une copie de chaque mail envoyé. Utilisateur vide : l'utilisateur SMTP, sinon l'adresse d'expéditeur. Même mot de passe que SMTP. Les noms de dossiers peuvent contenir des accents.",
   'mailacc.conn_locked': "Un mot de passe de ce compte se trouve dans l'elager.ini : nom court, serveur, port, chiffrement et utilisateur ne se modifient qu'avec le droit « Utilisateurs ».",
   'mailacc.pw_rule_short': "Le mot de passe ne va pas ici mais dans l'elager.ini du serveur : {section} Passwort=…",
   'mailacc.pw_missing_toast': "Enregistré. Le mot de passe manque encore dans l'elager.ini : {section} Passwort=…",

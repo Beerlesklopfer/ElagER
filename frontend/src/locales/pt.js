@@ -2203,7 +2203,7 @@ export default {
   'mailacc.sec.none': "nenhuma",
   'mailacc.user': "Utilizador",
   'mailacc.smtp_hint': "Sem servidor o e-mail vai para o relay local (localhost, porta 25, sem início de sessão). Com utilizador é preciso a palavra-passe no elager.ini e STARTTLS ou TLS.",
-  'mailacc.imap_hint': "Apenas o teste de ligação e, com pasta Enviados, uma cópia de cada e-mail enviado. Utilizador vazio: o utilizador SMTP, senão o endereço do remetente. A mesma palavra-passe que SMTP. Nomes de pastas apenas em ASCII (sem acentos).",
+  'mailacc.imap_hint': "Apenas o teste de ligação e, com pasta Enviados, uma cópia de cada e-mail enviado. Utilizador vazio: o utilizador SMTP, senão o endereço do remetente. A mesma palavra-passe que SMTP. Os nomes de pastas podem ter acentos.",
   'mailacc.conn_locked': "Há uma palavra-passe desta conta no elager.ini: nome curto, servidor, porta, cifragem e utilizador só são alterados por quem tem o direito «Utilizadores».",
   'mailacc.pw_rule_short': "A palavra-passe não vai aqui, mas no elager.ini do servidor: {section} Passwort=…",
   'mailacc.pw_missing_toast': "Guardado. Ainda falta a palavra-passe no elager.ini: {section} Passwort=…",
