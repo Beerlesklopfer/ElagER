@@ -572,6 +572,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/invoices/{id}/issue", post(invoice_issue))
         .route("/sales/invoices/{id}/paid", post(invoice_paid))
         .route("/sales/invoices/{id}/payment", post(invoice_payment))
+        .route("/sales/invoices/{id}/refund", post(invoice_refund))
         .route("/sales/payments/{booking_id}/cancel", post(payment_cancel))
         .route("/sales/journal", get(journal_list))
         .route("/sales/journal/open-items", get(journal_open_items))
@@ -603,6 +604,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/release", post(incoming_release))
         .route("/sales/incoming/{id}/discard", post(incoming_discard))
         .route("/sales/incoming/{id}/payment", post(incoming_payment))
+        .route("/sales/incoming/{id}/refund", post(incoming_refund))
         .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
         .route("/sales/incoming/{id}/file", get(incoming_file))
         .route("/sales/incoming/{id}/attachments", post(incoming_add_attachments).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
@@ -1442,6 +1444,21 @@ async fn invoice_payment(State(st): State<Shared>, User(a): User, Path(id): Path
     Ok(Json(domain::invoice::get(&st.db, id).await?))
 }
 
+/// "Guthaben erstatten": the customer's credit back (open point 10); bookings are final.
+#[derive(Deserialize)]
+struct RefundBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    refund: domain::journal::RefundInput,
+}
+
+async fn invoice_refund(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<RefundBody>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Guthaben erstatten")?;
+    domain::journal::refund(&st.db, &a, id, &p.refund).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
 #[derive(Deserialize)]
 struct PaymentCancel {
     #[serde(default)]
@@ -1784,6 +1801,20 @@ struct IncomingPaymentBody {
 async fn incoming_payment(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<IncomingPaymentBody>) -> R<domain::incoming::Booked> {
     confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
     Ok(Json(domain::incoming::record_payment(&st.db, &a, id, &p.payment).await?))
+}
+
+/// "Erstattung erhalten": money back from the supplier (credit note, over-payment).
+#[derive(Deserialize)]
+struct IncomingRefundBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    refund: domain::incoming::RefundInput,
+}
+
+async fn incoming_refund(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<IncomingRefundBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: p.confirm }, "Erstattung buchen")?;
+    Ok(Json(domain::incoming::record_refund(&st.db, &a, id, &p.refund).await?))
 }
 
 async fn incoming_payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {

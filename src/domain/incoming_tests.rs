@@ -239,17 +239,15 @@ pub(crate) async fn suite(db: &Db) {
     let e = update(db, &a, bare.id, &map(json!({ "eingang_am": format!("{}-06-30", year - 1) }))).await.unwrap_err();
     assert!(e.to_string().contains("Jahr der Belegnummer"), "{e}");
     update(db, &a, bare.id, &map(json!({ "eingang_am": format!("{year}-01-02") }))).await.unwrap();
-    // a credit note is refused at the release (and named before it)
+    // a credit note is taken as such (its release is tested in refund_tests)
     let credit = UBL.replace("<cbc:InvoiceTypeCode>380", "<cbc:InvoiceTypeCode>381").replace("2026-0815", "GS-1");
     let gs = create(db, &a, &map(json!({ "buchungsfall": "wareneingang" })), Some(NewFile { name: "gutschrift.xml".into(), bytes: credit.into_bytes() }), true).await.unwrap();
     assert_eq!((gs.belegtyp.as_deref(), gs.zuordnung.as_deref()), (Some("381"), Some("name")));
-    assert!(gs.warnungen.iter().any(|w| w.contains("Gutschrift")), "{:?}", gs.warnungen);
+    assert!(gs.gutschrift && gs.bezug_id.is_none());
+    assert!(!gs.warnungen.iter().any(|w| w.contains("Gutschrift")), "{:?}", gs.warnungen);
     // found by name only, the invoice's IBAN unknown at the supplier: said before the release
     assert!(gs.warnungen.iter().any(|w| w.contains("nur über den Namen")), "{:?}", gs.warnungen);
     assert!(gs.warnungen.iter().any(|w| w.contains("keine IBAN hinterlegt")), "{:?}", gs.warnungen);
-    let e = release(db, &a, gs.id).await.unwrap_err();
-    assert!(e.to_string().contains("Gutschrift"), "{e}");
-    assert_eq!(bookings(db, gs.id).await, 0);
     // another IBAN at the supplier: a mismatch; chosen by hand: no name warning
     db.execute_raw("UPDATE adr SET IBAN = 'DE89 3704 0044 0532 0130 00' WHERE ID = 61").await.unwrap();
     let g = get(db, gs.id).await.unwrap();

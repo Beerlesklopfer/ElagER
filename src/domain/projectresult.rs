@@ -22,9 +22,15 @@
 //!   fee), reversals negative; payments, payables and input tax
 //!   (`vorsteuer_…`) are left out. Fees of invoice payments count as other
 //!   expense of the project.
+//!   A supplier's credit note (`Belegtyp` 381, booked payables to expense)
+//!   reduces the expense of its project.
+//! * Manual bookings with a project (`elager_buchung.Projekt_ID`, J3): their
+//!   revenue accounts count as revenue, their expense accounts as expense
+//!   (by the account's type; grouped by the booking case the account serves
+//!   in the mapping); money, private and other balance accounts do not count.
 //! * Paid/open: payments booked in the period (receivables or payables
-//!   cleared; for a document paid at release, its release); the open balance
-//!   at the end of the period (all bookings up to `bis`).
+//!   cleared, refunds negative; for a document paid at release, its release);
+//!   the open balance at the end of the period (all bookings up to `bis`).
 //! * Period (`von`/`bis`, booking date `Belegdatum`): only bookings inside
 //!   count; a document without a booking in the period is left out.
 //!   Nothing from drafts or documents with status `neu`: they have no
@@ -33,6 +39,7 @@
 use super::incoming;
 use super::invoice::text;
 use super::journal::{self, Booking, BANK, BANK_FEES, CASH, PAYPAL, RECEIVABLES};
+use super::ledger::{ChartInfo, EXPENSE, INCOME, PRIVATE_DEPOSIT, PRIVATE_WITHDRAWAL};
 use super::{invalid, not_found};
 use crate::db::decimal::{self, Scale};
 use crate::db::{Db, RowExt, Tx, Value};
@@ -122,7 +129,8 @@ pub fn group_of(case: &str) -> &'static str {
 /// One document behind a result.
 #[derive(Debug, Clone, Serialize)]
 pub struct DocLine {
-    /// `rechnung` (outgoing invoice, link `#/sales/<id>`) or `eingangsbeleg`
+    /// `rechnung` (outgoing invoice, link `#/sales/<id>`), `eingangsbeleg` or
+    /// `buchung` (a manual booking with the project; `id` is the booking's)
     pub art: &'static str,
     pub id: i64,
     pub nummer: String,
@@ -233,11 +241,11 @@ struct Acc {
 
 impl Acc {
     fn push(&mut self, l: DocLine, groups: &Expenses) {
+        self.erloese += l.erloese;
         if l.art == ART_INVOICE {
-            self.erloese += l.erloese;
             self.erloese_bezahlt += l.bezahlt;
             self.erloese_offen += l.offen;
-        } else {
+        } else if l.art == ART_INCOMING {
             self.aufwand_bezahlt += l.bezahlt;
             self.aufwand_offen += l.offen;
         }
@@ -251,6 +259,7 @@ impl Acc {
 
 const ART_INVOICE: &str = "rechnung";
 const ART_INCOMING: &str = "eingangsbeleg";
+const ART_MANUAL: &str = "buchung";
 
 fn is_revenue(case: &str) -> bool {
     case.starts_with("erloese_") || case.starts_with("skonto_")
@@ -271,11 +280,12 @@ fn invoice_line(rows: &[Booking], f: &Filter) -> Option<(Decimal, Expenses, Deci
             revenue += if b.soll_konto == recv { b.betrag } else { -b.betrag };
         } else if b.buchungsfall == BANK_FEES {
             fees.add(OTHER, if b.storno_von_id.is_some() { -b.betrag } else { b.betrag });
-        } else if !b.buchungsfall.starts_with("skonto") {
-            match b.belegart.as_str() {
-                journal::KIND_PAYMENT if b.haben_konto == recv => paid += b.betrag,
-                journal::KIND_PAYMENT_CANCEL if b.soll_konto == recv => paid -= b.betrag,
-                _ => {}
+        } else if !b.buchungsfall.starts_with("skonto") && (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) {
+            // payments credit the receivables, refunds (and reversed payments) debit them
+            if b.haben_konto == recv {
+                paid += b.betrag;
+            } else if b.soll_konto == recv {
+                paid -= b.betrag;
             }
         }
     }
@@ -289,26 +299,33 @@ fn is_money_case(case: &str) -> bool {
     [BANK, CASH, PAYPAL, incoming::PAYABLES, incoming::PRIVATE_DEPOSIT, RECEIVABLES].contains(&case) || case.starts_with("vorsteuer_")
 }
 
-/// The sums of one incoming document in the period: (expense per group, paid, open).
-fn incoming_line(rows: &[Booking], paid_at_release: bool, f: &Filter) -> Option<(Expenses, Decimal, Decimal)> {
+/// The sums of one incoming document in the period: (expense per group, paid,
+/// open). `credit`: a supplier's credit note – its release (payables or money
+/// to expense) reduces the expense, its refund the money paid.
+fn incoming_line(rows: &[Booking], paid_at_release: bool, credit: bool, f: &Filter) -> Option<(Expenses, Decimal, Decimal)> {
     if !rows.iter().any(|b| f.inside(b)) {
         return None;
     }
+    let v = incoming::payable_account(rows);
     let mut exp = Expenses::default();
     let mut paid = Decimal::ZERO;
     for b in rows.iter().filter(|b| f.inside(b)) {
-        let sign = if b.storno_von_id.is_some() { -Decimal::ONE } else { Decimal::ONE };
+        let mut sign = if b.storno_von_id.is_some() { -Decimal::ONE } else { Decimal::ONE };
         if !is_money_case(&b.buchungsfall) {
+            let release = b.belegart == journal::KIND_INVOICE || b.belegart == journal::KIND_CREDIT || b.belegart == journal::KIND_CANCEL;
+            if credit && b.buchungsfall != BANK_FEES {
+                sign = -sign;
+            }
             exp.add(group_of(&b.buchungsfall), sign * b.betrag);
             // paid at release: the release (expense to bank, cash, PayPal) is the payment
-            let release = b.belegart == journal::KIND_INVOICE || b.belegart == journal::KIND_CANCEL;
             if paid_at_release && release {
                 paid += sign * b.betrag;
             }
-        } else if [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str()) {
-            match b.belegart.as_str() {
-                journal::KIND_PAYMENT => paid += b.betrag,
-                journal::KIND_PAYMENT_CANCEL => paid -= b.betrag,
+        } else if [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str()) && (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) {
+            // payments debit the payables, refunds received (and reversed payments) credit them
+            match &v {
+                Some(v) if &b.soll_konto == v => paid += b.betrag,
+                Some(v) if &b.haben_konto == v => paid -= b.betrag,
                 _ => {}
             }
         }
@@ -316,8 +333,6 @@ fn incoming_line(rows: &[Booking], paid_at_release: bool, f: &Filter) -> Option<
     let open = match paid_at_release {
         true => Decimal::ZERO,
         false => {
-            // the payables account: the credit of the release booking
-            let v = rows.iter().find(|b| b.belegart == journal::KIND_INVOICE && b.storno_von_id.is_none()).map(|b| b.haben_konto.clone());
             match v {
                 Some(v) => rows
                     .iter()
@@ -428,7 +443,7 @@ async fn collect(db: &Db, f: &Filter, only: Option<i64>) -> Result<(BTreeMap<i64
         let heads = tx
             .query(
                 &format!(
-                    "SELECT e.ID, e.Belegnr, e.Status, e.Belegdatum, e.Lieferant_Name, e.Buchungsfall, e.Zahlungsart, {} AS zahlung_privat, e.Projekt_ID, \
+                    "SELECT e.ID, e.Belegnr, e.Status, e.Belegdatum, e.Lieferant_Name, e.Buchungsfall, e.Zahlungsart, {} AS zahlung_privat, e.Projekt_ID, e.Belegtyp, \
                      e.Bestellung_ID, b.Nummer AS bestellung_nr FROM {} e LEFT JOIN elager_bestellung b ON b.ID = e.Bestellung_ID \
                      WHERE e.Status IN ('{}', '{}') ORDER BY e.ID",
                     if incoming::has_private(&tx.schema) { "e.Zahlung_Privat" } else { "NULL" },
@@ -477,7 +492,8 @@ async fn collect(db: &Db, f: &Filter, only: Option<i64>) -> Result<(BTreeMap<i64
         for (id, pid, how, h) in picked {
             // paid at release: bank, cash, PayPal or privately (private deposit, v37)
             let paid_at_release = h.text("zahlungsart").is_some_and(|z| !z.trim().is_empty()) || h.int("zahlung_privat") == Some(1);
-            let Some((exp, paid, open)) = rows.get(&id).and_then(|r| incoming_line(r, paid_at_release, f)) else { continue };
+            let credit = h.text("belegtyp").is_some_and(|t| t.trim() == incoming::CREDIT_NOTE);
+            let Some((exp, paid, open)) = rows.get(&id).and_then(|r| incoming_line(r, paid_at_release, credit, f)) else { continue };
             let case = h.text("buchungsfall").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             let line = DocLine {
                 art: ART_INCOMING,
@@ -498,7 +514,75 @@ async fn collect(db: &Db, f: &Filter, only: Option<i64>) -> Result<(BTreeMap<i64
             by.entry(pid).or_default().push(line, &exp);
         }
     }
+
+    // manual bookings with a project (J3, v38): revenue and expense accounts only
+    if journal::has_project(&tx.schema) {
+        let info = ChartInfo::load(&mut tx).await?;
+        let mut sql = format!("{} WHERE Projekt_ID > 0 AND Rechnung_ID IS NULL", journal::select_for(tx.backend, &tx.schema));
+        if journal::has_incoming(&tx.schema) {
+            sql.push_str(" AND Eingangsbeleg_ID IS NULL");
+        }
+        let mut params = Vec::new();
+        if let Some(p) = only {
+            sql.push_str(" AND Projekt_ID = ?");
+            params.push(Value::Int(p));
+        }
+        sql.push_str(" ORDER BY ID");
+        let rows: Vec<Booking> = tx.query(&sql, &params).await?.iter().map(journal::booking_of).collect::<Result<_>>()?;
+        let reversed: BTreeMap<i64, String> = rows.iter().filter_map(|b| Some((b.storno_von_id?, b.buchungsnr.clone()))).collect();
+        for b in rows.iter().filter(|b| f.inside(b)) {
+            let Some(pid) = b.projekt_id else { continue };
+            let Some((revenue, exp)) = manual_line(&info, b) else { continue };
+            let line = DocLine {
+                art: ART_MANUAL,
+                id: b.id,
+                nummer: b.buchungsnr.clone(),
+                datum: b.belegdatum,
+                partner: b.text.clone(),
+                status: b.belegart.clone(),
+                buchungsfall: Some(b.buchungsfall.clone()),
+                gruppe: None,
+                zuordnung: "projekt",
+                storno: reversed.get(&b.id).cloned().into_iter().collect(),
+                erloese: decimal::fixed(revenue, Scale::Money),
+                aufwand: decimal::fixed(exp.total(), Scale::Money),
+                bezahlt: decimal::fixed(Decimal::ZERO, Scale::Money),
+                offen: decimal::fixed(Decimal::ZERO, Scale::Money),
+            };
+            by.entry(pid).or_default().push(line, &exp);
+        }
+    }
     Ok((by, ambiguous))
+}
+
+/// Revenue and expense of a manual booking: each side on a revenue account
+/// (credit +, debit −) or an expense account (debit +, credit −, grouped by
+/// the booking case it serves); money, private and other accounts do not
+/// count. None when neither side counts.
+fn manual_line(info: &ChartInfo, b: &Booking) -> Option<(Decimal, Expenses)> {
+    let c = b.kontenrahmen.as_str();
+    let money = info.money(c);
+    let mut revenue = Decimal::ZERO;
+    let mut exp = Expenses::default();
+    let mut any = false;
+    for (k, debit) in [(&b.soll_konto, true), (&b.haben_konto, false)] {
+        if money.contains(k) || info.is(c, k, PRIVATE_DEPOSIT) || info.is(c, k, PRIVATE_WITHDRAWAL) {
+            continue;
+        }
+        match info.typ(c, k) {
+            Some(INCOME) => {
+                revenue += if debit { -b.betrag } else { b.betrag };
+                any = true;
+            }
+            Some(EXPENSE) => {
+                let group = info.cases_of(c, k).iter().map(|x| group_of(x)).find(|g| *g != OTHER).unwrap_or(OTHER);
+                exp.add(group, if debit { b.betrag } else { -b.betrag });
+                any = true;
+            }
+            _ => {}
+        }
+    }
+    any.then_some((revenue, exp))
 }
 
 /// Result / revenue in percent, 1 decimal; None without positive revenue.

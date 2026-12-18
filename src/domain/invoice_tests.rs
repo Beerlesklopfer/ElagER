@@ -723,6 +723,9 @@ async fn server_suite(db: &Db) {
 
     // J3 (v38): chart, manual bookings, sheet, trial balance, EÜR, period lock
     crate::domain::ledger::tests::server_suite(db, &store).await;
+
+    // open points 10, 11, 14, 19 (v39): refunds, credit notes, over-payment, manual bookings per project
+    crate::domain::journal::refund_tests::server_suite(db, &store).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

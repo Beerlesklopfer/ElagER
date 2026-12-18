@@ -181,7 +181,7 @@
               <td class="mono">{date(o.faellig)}{#if o.tage_ueberfaellig}<div class="small bad">{t('journal.overdue_days', { n: o.tage_ueberfaellig })}</div>{/if}</td>
               <td class="num mono">{euro(o.betrag)}</td>
               <td class="num mono">{euro(o.bezahlt)}</td>
-              <td class="num mono"><strong>{euro(o.saldo)}</strong>{#if Number(o.saldo) < 0}<div class="small muted">{t('journal.credit_note')}</div>{/if}</td>
+              <td class="num mono"><strong>{euro(o.saldo)}</strong>{#if Number(o.saldo) < 0}<div class="small muted">{t('journal.credit_note')} · <a href={`#/sales/${o.rechnung_id}`} title={t('sales.refund_hint')}>{t('sales.refund')}</a></div>{/if}</td>
             </tr>
           {/each}
         </tbody>

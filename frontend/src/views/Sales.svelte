@@ -290,10 +290,14 @@
   let ownBanks = $state([]);
   let customerBanks = $state([]);
   let paying = $state(false);
-  async function openPay() {
+  // the same dialog refunds a customer's credit ("Guthaben erstatten": receivables to bank, cash or PayPal)
+  let refunding = $state(false);
+  const credit = $derived(inv?.saldo != null && Number(inv.saldo) < 0 ? -Number(inv.saldo) : 0);
+  async function openPay(refund = false) {
     const open = inv.saldo != null ? Number(inv.saldo) : Number(inv.summe_brutto);
+    refunding = refund === true;
     payForm = {
-      am: localToday(), betrag: open > 0 ? decShow(inv.saldo ?? inv.summe_brutto) : '',
+      am: localToday(), betrag: refunding ? decShow(credit) : open > 0 ? decShow(inv.saldo ?? inv.summe_brutto) : '',
       konto: 'bank', bankkonto_id: '', gegen_bankkonto_id: '', skonto: '', gebuehr: '',
     };
     payOpen = true;
@@ -321,8 +325,33 @@
       fail(new Error(t('sales.bad_amount'))); return;
     }
     const cash = payForm.konto === 'kasse';
+    if (refunding) {
+      // a refund books money out: name what goes where before it is booked
+      const amount = betrag ?? credit;
+      if (amount > credit) { fail(new Error(t('sales.refund_too_much', { betrag: euro(credit) }))); return; }
+      const yes = await ask({
+        title: t('sales.refund'),
+        text: t('sales.refund_text', { betrag: euro(amount), kunde: inv.kunde_name ?? '', nr: inv.nummer ?? '', konto: t(`sales.pay_${payForm.konto === 'kasse' ? 'cash' : payForm.konto}`), am: date(payForm.am) }),
+        ok: t('sales.refund_book'),
+      });
+      if (!yes) return;
+    }
     if (!(await lateOk(payForm.am))) return;
     paying = true;
+    if (refunding) {
+      try {
+        inv = await api.post(`/sales/invoices/${inv.id}/refund`, {
+          confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
+          bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
+          gegen_bankkonto_id: payForm.gegen_bankkonto_id ? Number(payForm.gegen_bankkonto_id) : null,
+        });
+        form = toForm(inv);
+        payOpen = false;
+        toast(t('sales.refund_booked', { saldo: euro(inv.saldo ?? 0) }));
+        load();
+      } catch (err) { fail(err); } finally { paying = false; }
+      return;
+    }
     try {
       // the dialog is the confirmation: its button books, the hint says bookings are final
       const r = await api.post(`/sales/invoices/${inv.id}/payment`, {
@@ -341,13 +370,17 @@
   // a payment head (bank or cash to receivables) not yet reversed: reversible as a whole
   const reversible = (b) => b.belegart === 'Zahlung' && ['bank', 'kasse', 'paypal'].includes(b.buchungsfall)
     && !(inv?.buchungen ?? []).some((x) => x.storno_von_id === b.id);
+  // a refund debits the receivables (the debit account of the invoice's issue booking)
+  const receivables = $derived((inv?.buchungen ?? []).find((x) => x.belegart === 'Rechnung' && !x.storno_von_id)?.soll_konto ?? null);
+  const isRefund = (b) => b.belegart === 'Zahlung' && receivables != null && b.soll_konto === receivables;
   let reversing = $state(false);
   async function cancelPayment(b) {
     if (reversing) return;
+    const what = isRefund(b) ? 'sales.cancel_refund' : 'sales.cancel_payment';
     const yes = await ask({
-      title: t('sales.cancel_payment'),
-      text: t('sales.cancel_payment_text', { nr: b.buchungsnr, betrag: euro(b.betrag) }),
-      ok: t('sales.cancel_payment'), danger: true,
+      title: t(what),
+      text: t(`${what}_text`, { nr: b.buchungsnr, betrag: euro(b.betrag) }),
+      ok: t(what), danger: true,
     });
     if (!yes) return;
     reversing = true;
@@ -560,8 +593,11 @@
             <button class="btn" onclick={() => showPdf()}>{t('sales.show_pdf')}</button>
             <button class="btn" onclick={downloadPdf}>{t('sales.download_pdf')}</button>
             {#if inv.art === 'Rechnung' && (inv.status === 'ausgestellt' || inv.status === 'bezahlt')}
-              <button class="btn" onclick={openPay}>{t('sales.record_payment')}</button>
+              <button class="btn" onclick={() => openPay()}>{t('sales.record_payment')}</button>
               <button class="btn danger" onclick={cancel}>{t('sales.cancel')}</button>
+            {/if}
+            {#if inv.art === 'Rechnung' && credit > 0 && ['ausgestellt', 'bezahlt', 'storniert'].includes(inv.status)}
+              <button class="btn" onclick={() => openPay(true)} title={t('sales.refund_hint')}>{t('sales.refund')}</button>
             {/if}
             {#if inv.status !== 'storniert'}
               <button class="btn" onclick={() => openMail('Rechnung')} disabled={!mailReady} title={mailReady ? '' : t('sales.mail_not_set')}>{t('sales.send_mail')}</button>
@@ -599,7 +635,7 @@
                   {#each inv.buchungen as b (b.id)}
                     <tr><td class="mono">{b.buchungsnr}</td><td class="mono">{date(b.belegdatum)}</td><td class="mono">{b.soll_konto}</td><td class="mono">{b.haben_konto}</td>
                       <td class="num mono">{euro(b.betrag)}</td><td>{t(`journal.kind.${b.belegart}`)} <span class="mono">{b.belegnr ?? ''}</span><div class="small muted">{b.buchungsfall}</div></td>
-                      <td>{#if inv.art === 'Rechnung' && reversible(b)}<button class="btn small danger" disabled={reversing} onclick={() => cancelPayment(b)}>{t('sales.cancel_payment')}</button>{/if}</td></tr>
+                      <td>{#if inv.art === 'Rechnung' && reversible(b)}<button class="btn small danger" disabled={reversing} onclick={() => cancelPayment(b)}>{t(isRefund(b) ? 'sales.cancel_refund' : 'sales.cancel_payment')}</button>{/if}</td></tr>
                   {/each}
                 </tbody>
               </table>
@@ -690,12 +726,13 @@
   {/snippet}
 </Modal>
 
-<Modal bind:open={payOpen} title={t('sales.record_payment')} width={460}>
+<Modal bind:open={payOpen} title={t(refunding ? 'sales.refund' : 'sales.record_payment')} width={460}>
   {#if inv && payForm}
     <form id={`pay-${uid}`} class="form" onsubmit={pay}>
       {#if inv.saldo != null}<p class="small">{t('journal.balance')}: <strong class="mono">{euro(inv.saldo)}</strong></p>{/if}
-      <label class="field">{t('sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
-      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t('sales.payment_rest')} /></label>
+      {#if refunding}<p class="small">{t('sales.refund_credit')}: <strong class="mono">{euro(credit)}</strong></p>{/if}
+      <label class="field">{t(refunding ? 'sales.refunded_on' : 'sales.paid_on')}<input type="date" bind:value={payForm.am} required /></label>
+      <label class="field">{t('sales.amount')}<input bind:value={payForm.betrag} inputmode="decimal" placeholder={t(refunding ? 'sales.refund_all' : 'sales.payment_rest')} /></label>
       <label class="field">{t('sales.pay_account')}
         <select bind:value={payForm.konto}>
           <option value="bank">{t('sales.pay_bank')}</option>
@@ -718,16 +755,16 @@
           </select>
         </label>
       {/if}
-      <div class="row2">
+      {#if !refunding}<div class="row2">
         {#if inv.kleinunternehmer}<label class="field">{t('sales.pay_discount')}<input bind:value={payForm.skonto} inputmode="decimal" /></label>{/if}
         {#if payForm.konto !== 'kasse'}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
-      </div>
-      <p class="small muted">{t('sales.payment_hint')}</p>
+      </div>{/if}
+      <p class="small muted">{t(refunding ? 'sales.refund_hint' : 'sales.payment_hint')}</p>
     </form>
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (payOpen = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="submit" form={`pay-${uid}`} disabled={paying}>{t('sales.book_payment')}</button>
+    <button class="btn primary" type="submit" form={`pay-${uid}`} disabled={paying}>{t(refunding ? 'sales.refund_book' : 'sales.book_payment')}</button>
   {/snippet}
 </Modal>
 

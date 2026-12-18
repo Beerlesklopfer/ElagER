@@ -318,7 +318,10 @@ fn vat_group(r: &mut Read, cat: Option<&str>, rate: Option<Decimal>, basis: Opti
 
 fn finish(r: &mut Read) {
     if let Some(t) = r.typ.as_deref() {
-        if !matches!(t, "380" | "326" | "384" | "389" | "875" | "876" | "877") {
+        if t == "381" {
+            // booked as a supplier's credit note (payables to expense) at the release
+            r.hinweise.push("Gutschrift (Belegtyp 381): die Freigabe bucht sie als Lieferantengutschrift (Verbindlichkeiten an Aufwand) – ursprünglichen Beleg als Bezug angeben".to_string());
+        } else if !matches!(t, "380" | "326" | "384" | "389" | "875" | "876" | "877") {
             r.hinweise.push(format!("Belegart {t} ist keine Rechnung (381 = Gutschrift): nicht als Ausgabe freigeben, ohne es zu prüfen"));
         }
     }
