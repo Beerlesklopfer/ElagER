@@ -101,6 +101,14 @@ async fn customer(db: &Db, store: &Store) -> Decimal {
     err(cancel_payment(db, &a, last.id, None).await, "schon storniert");
     assert_eq!(invoice_balance(db, inv).await.unwrap().map(|x| x.0), Some(d("-60.00")));
 
+    Box::pin(customer_overpayment(db, store)).await;
+    // income: 100 − 40 (the 60 reversed) and 80 − 30
+    d("110.00")
+}
+
+/// Point 10 with an over-payment: 80 on 50, 30 refunded; the payment reversed with a warning.
+async fn customer_overpayment(db: &Db, store: &Store) {
+    let a = actor();
     // an over-payment: 80 on 50, 30 back; the invoice stays paid
     let over = invoice(db, store, "50.00").await;
     let r = record_payment(db, &a, over, &PaymentInput { betrag: Some(d("80.00")), ..Default::default() }).await.unwrap();
@@ -118,42 +126,59 @@ async fn customer(db: &Db, store: &Store) -> Decimal {
     assert_eq!(r.saldo, d("50.00"));
     let r = record_payment(db, &a, over, &PaymentInput::default()).await.unwrap();
     assert_eq!((r.status.as_str(), r.saldo), (invoice::PAID, d("0.00")));
-    // income: 100 − 40 (the 60 reversed) and 80 − 30
-    d("110.00")
 }
 
 /// Points 11 and 14: credit notes, over-payment, refunds received. Returns
-/// the change of the expenses.
+/// the change of the expenses. Split into boxed parts: one async fn this long
+/// needs a stack frame of its own size in a debug build (CI: stack overflow).
 async fn supplier(db: &Db, p: i64) -> Decimal {
-    let a = actor();
-    let today = crate::domain::today();
-    let sup = p + 1;
-    let other = p + 2;
+    let (sup, other) = (p + 1, p + 2);
     db.execute_raw(&format!(
         "INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land) VALUES ({sup}, 'Bauteilhandel Gutschrift', 'Weg 1', '11111', 'Musterstadt', 'DE'), ({other}, 'Anderer Handel', 'Weg 2', '11111', 'Musterstadt', 'DE')"
     ))
     .await
     .unwrap();
-    let nr = |s: &str| format!("RF{p}-{s}");
-    let doc = |fields: J| async move { inc::create(db, &actor(), &map(fields), None, false).await.unwrap() };
+    let orig = Box::pin(credit_note(db, p)).await;
+    Box::pin(credit_limits(db, p, orig)).await;
+    Box::pin(credit_on_open_original(db, p)).await;
+    Box::pin(credit_race(db, p)).await;
+    Box::pin(credit_refused_cases(db, p)).await;
+    Box::pin(overpayment(db, p)).await;
+    // expenses: 119 − 19, −10, 35 − 5 (reversed, then 30), 5 paid privately (counts at its release)
+    d("125.00")
+}
 
+fn nr(p: i64, s: &str) -> String {
+    format!("RF{p}-{s}")
+}
+
+/// A new incoming document from `fields`.
+async fn doc(db: &Db, fields: J) -> inc::IncomingDoc {
+    inc::create(db, &actor(), &map(fields), None, false).await.unwrap()
+}
+
+/// The original paid, a credit note with reference released and refunded; returns the original.
+async fn credit_note(db: &Db, p: i64) -> i64 {
+    let a = actor();
+    let today = crate::domain::today();
+    let (sup, other) = (p + 1, p + 2);
     // the original: material for the project, released and paid
-    let orig = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("1"), "belegdatum": today, "brutto": "119.00", "buchungsfall": "wareneingang", "projekt_id": p })).await;
+    let orig = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "1"), "belegdatum": today, "brutto": "119.00", "buchungsfall": "wareneingang", "projekt_id": p })).await;
     let rel = inc::release(db, &a, orig.id).await.unwrap();
     assert_eq!(rel.saldo, Some(d("119.00")));
     inc::record_payment(db, &a, orig.id, &inc::PaymentInput { am: Some(today), ..Default::default() }).await.unwrap();
 
     // the reference: only with 381, never a credit note, never a document of another supplier
-    let bad = inc::create(db, &a, &map(json!({ "adr_id": sup, "fremd_belegnr": nr("X"), "brutto": "1.00", "buchungsfall": "wareneingang", "bezug_id": orig.id })), None, false).await;
+    let bad = inc::create(db, &a, &map(json!({ "adr_id": sup, "fremd_belegnr": nr(p, "X"), "brutto": "1.00", "buchungsfall": "wareneingang", "bezug_id": orig.id })), None, false).await;
     err(bad, "381");
     err(inc::create(db, &a, &map(json!({ "adr_id": sup, "belegtyp": "999", "brutto": "1.00" })), None, false).await, "380");
-    let theirs = doc(json!({ "adr_id": other, "fremd_belegnr": nr("O"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "porto" })).await;
+    let theirs = doc(db, json!({ "adr_id": other, "fremd_belegnr": nr(p, "O"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "porto" })).await;
     inc::release(db, &a, theirs.id).await.unwrap();
     let bad = inc::create(db, &a, &map(json!({ "adr_id": sup, "belegtyp": "381", "brutto": "1.00", "buchungsfall": "porto", "bezug_id": theirs.id })), None, false).await;
     err(bad, "anderen Lieferanten");
 
     // the credit note: payables to expense, the project of the original; a credit with the supplier
-    let gs = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GS1"), "belegdatum": today, "brutto": "19.00", "buchungsfall": "wareneingang", "belegtyp": "381", "bezug_id": orig.id })).await;
+    let gs = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GS1"), "belegdatum": today, "brutto": "19.00", "buchungsfall": "wareneingang", "belegtyp": "381", "bezug_id": orig.id })).await;
     assert!(gs.gutschrift);
     assert_eq!((gs.bezug_id, gs.projekt_id), (Some(orig.id), Some(p)));
     assert_eq!(inc::get(db, gs.id).await.unwrap().bezug_belegnr.as_deref(), Some(orig.belegnr.as_str()));
@@ -189,31 +214,44 @@ async fn supplier(db: &Db, p: i64) -> Decimal {
     assert!(g.buchungen.iter().any(|b| b.storno_von_id == Some(refund_row.id) && b.text.as_deref().is_some_and(|t| t.starts_with("Storno Erstattung"))));
     inc::record_refund(db, &a, gs.id, &inc::RefundInput { konto: Some("kasse".into()), ..Default::default() }).await.unwrap();
     assert_eq!(inc::get(db, gs.id).await.unwrap().saldo, Some(d("0.00")));
+    orig.id
+}
 
+/// More credit than the original, a credit note paid privately, one refunded at once.
+async fn credit_limits(db: &Db, p: i64, orig: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let sup = p + 1;
     // more credit than the original: refused
-    let gs2 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GS2"), "belegdatum": today, "brutto": "101.00", "buchungsfall": "wareneingang", "belegtyp": "381", "bezug_id": orig.id })).await;
+    let gs2 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GS2"), "belegdatum": today, "brutto": "101.00", "buchungsfall": "wareneingang", "belegtyp": "381", "bezug_id": orig })).await;
     err(inc::release(db, &a, gs2.id).await, "mehr als der Beleg");
     inc::discard(db, &a, gs2.id).await.unwrap();
 
     // paid privately: not guessed, refused
-    let private = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GSP"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "zahlungsart": "privat", "bezahlt_am": today })).await;
+    let private = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GSP"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "zahlungsart": "privat", "bezahlt_am": today })).await;
     err(inc::release(db, &a, private.id).await, "Steuerberater");
     assert_eq!(inc::get(db, private.id).await.unwrap().status, inc::NEW);
     inc::discard(db, &a, private.id).await.unwrap();
 
     // refunded at once (paid at release): money to expense
-    let cash = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GSB"), "belegdatum": today, "brutto": "10.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "zahlungsart": "bank", "bezahlt_am": today })).await;
+    let cash = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GSB"), "belegdatum": today, "brutto": "10.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "zahlungsart": "bank", "bezahlt_am": today })).await;
     inc::release(db, &a, cash.id).await.unwrap();
     let g = inc::get(db, cash.id).await.unwrap();
     assert_eq!((g.saldo, g.bezahlt), (Some(d("0.00")), Some(d("-10.00"))));
     assert_eq!((g.buchungen.len(), g.buchungen[0].belegart.as_str(), g.buchungen[0].buchungsfall.as_str()), (1, KIND_CREDIT, "buerobedarf"));
+}
 
+/// A credit note on an open original: warning, the order taken over, the original cancelled.
+async fn credit_on_open_original(db: &Db, p: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let sup = p + 1;
     // a credit note on an open original: a warning, nothing offset
     db.execute_raw(&format!("INSERT INTO elager_bestellung (Nummer, Status, Datum, Adr_ID) VALUES ('BE{p}-R', 'Entwurf', '2025-03-01', {sup})")).await.unwrap();
     let order = db.scalar(&format!("SELECT ID FROM elager_bestellung WHERE Nummer = 'BE{p}-R'"), &[]).await.unwrap().as_i64().unwrap();
-    let orig2 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("2"), "belegdatum": today, "brutto": "50.00", "buchungsfall": "buerobedarf", "bestellung_id": order })).await;
+    let orig2 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "2"), "belegdatum": today, "brutto": "50.00", "buchungsfall": "buerobedarf", "bestellung_id": order })).await;
     inc::release(db, &a, orig2.id).await.unwrap();
-    let gs3 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GS3"), "belegdatum": today, "brutto": "20.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig2.id })).await;
+    let gs3 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GS3"), "belegdatum": today, "brutto": "20.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig2.id })).await;
     let g = inc::get(db, gs3.id).await.unwrap();
     assert!(g.warnungen.iter().any(|w| w.contains("verrechnet")), "{:?}", g.warnungen);
     inc::release(db, &a, gs3.id).await.unwrap();
@@ -229,13 +267,20 @@ async fn supplier(db: &Db, p: i64) -> Decimal {
     // fixed after the release, also for direct SQL
     let e = db.execute_raw(&format!("UPDATE elager_eingangsbeleg SET Bezug_ID = NULL WHERE ID = {}", gs3.id)).await;
     assert!(e.is_err(), "the trigger keeps the reference");
+}
 
+/// Two credit notes released at the same time: together never more than the original.
+async fn credit_race(db: &Db, p: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let sup = p + 1;
     // two credit notes released at the same time: together never more than the original
-    let orig4 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("4"), "belegdatum": today, "brutto": "100.00", "buchungsfall": "buerobedarf" })).await;
+    let orig4 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "4"), "belegdatum": today, "brutto": "100.00", "buchungsfall": "buerobedarf" })).await;
     inc::release(db, &a, orig4.id).await.unwrap();
-    let c1 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GS4a"), "belegdatum": today, "brutto": "60.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig4.id })).await;
-    let c2 = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GS4b"), "belegdatum": today, "brutto": "60.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig4.id })).await;
-    let (r1, r2) = tokio::join!(inc::release(db, &a, c1.id), inc::release(db, &a, c2.id));
+    let c1 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GS4a"), "belegdatum": today, "brutto": "60.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig4.id })).await;
+    let c2 = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GS4b"), "belegdatum": today, "brutto": "60.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": orig4.id })).await;
+    // boxed: two release futures side by side stay off the stack
+    let (r1, r2) = tokio::join!(Box::pin(inc::release(db, &a, c1.id)), Box::pin(inc::release(db, &a, c2.id)));
     let won = [&r1, &r2].iter().filter(|r| r.is_ok()).count();
     assert!(won <= 1, "both released: {r1:?} {r2:?}");
     // the one left over (a lost race, or busy) is refused by the sum
@@ -246,25 +291,37 @@ async fn supplier(db: &Db, p: i64) -> Decimal {
     err(inc::release(db, &a, second).await, "mehr als der Beleg");
     let released = count(db, &format!("SELECT COUNT(*) FROM elager_eingangsbeleg WHERE Bezug_ID = {} AND Status = 'freigegeben'", orig4.id)).await;
     assert_eq!(released, 1);
+}
 
+/// A privately paid original; the type code of an e-invoice.
+async fn credit_refused_cases(db: &Db, p: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let sup = p + 1;
     // a privately paid original: a credit note on it is not guessed
-    let priv_orig = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("P"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "buerobedarf", "zahlungsart": "privat", "bezahlt_am": today })).await;
+    let priv_orig = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "P"), "belegdatum": today, "brutto": "5.00", "buchungsfall": "buerobedarf", "zahlungsart": "privat", "bezahlt_am": today })).await;
     inc::release(db, &a, priv_orig.id).await.unwrap();
-    let on_priv = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("GSPO"), "belegdatum": today, "brutto": "1.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": priv_orig.id })).await;
+    let on_priv = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "GSPO"), "belegdatum": today, "brutto": "1.00", "buchungsfall": "buerobedarf", "belegtyp": "381", "bezug_id": priv_orig.id })).await;
     err(inc::release(db, &a, on_priv.id).await, "Steuerberater");
     inc::discard(db, &a, on_priv.id).await.unwrap();
 
     // the type code of an e-invoice stays
-    let ubl = crate::domain::einvoice_read::tests::UBL.replace("2026-0815", &nr("X1"));
+    let ubl = crate::domain::einvoice_read::tests::UBL.replace("2026-0815", &nr(p, "X1"));
     let e = inc::create(db, &a, &map(json!({ "belegtyp": "381" })), Some(inc::NewFile { name: "r.xml".into(), bytes: ubl.clone().into_bytes() }), true).await;
     err(e, "nicht änderbar");
     let x = inc::create(db, &a, &map(json!({})), Some(inc::NewFile { name: "r.xml".into(), bytes: ubl.into_bytes() }), true).await.unwrap();
     assert_eq!(x.belegtyp.as_deref(), Some("380"));
     err(inc::update(db, &a, x.id, &map(json!({ "belegtyp": "381" }))).await, "nicht änderbar");
     inc::discard(db, &a, x.id).await.unwrap();
+}
 
+/// Point 14: over-payment, its refund, warnings, the refund date.
+async fn overpayment(db: &Db, p: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let sup = p + 1;
     // point 14: an over-payment only when asked for; the rest comes back
-    let over = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("3"), "belegdatum": today, "brutto": "30.00", "buchungsfall": "buerobedarf" })).await;
+    let over = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "3"), "belegdatum": today, "brutto": "30.00", "buchungsfall": "buerobedarf" })).await;
     inc::release(db, &a, over.id).await.unwrap();
     err(inc::record_payment(db, &a, over.id, &inc::PaymentInput { betrag: Some(d("35.00")), ..Default::default() }).await, "Überzahlung");
     let r = inc::record_payment(db, &a, over.id, &inc::PaymentInput { betrag: Some(d("35.00")), ueberzahlung: true, ..Default::default() }).await.unwrap();
@@ -291,7 +348,7 @@ async fn supplier(db: &Db, p: i64) -> Decimal {
     // a refund not before the document's last booking
     let early = (today - chrono::Days::new(10)).max(NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap());
     if early < today {
-        let late = doc(json!({ "adr_id": sup, "fremd_belegnr": nr("5"), "belegdatum": early, "brutto": "10.00", "buchungsfall": "porto" })).await;
+        let late = doc(db, json!({ "adr_id": sup, "fremd_belegnr": nr(p, "5"), "belegdatum": early, "brutto": "10.00", "buchungsfall": "porto" })).await;
         inc::release(db, &a, late.id).await.unwrap();
         inc::record_payment(db, &a, late.id, &inc::PaymentInput { betrag: Some(d("12.00")), ueberzahlung: true, ..Default::default() }).await.unwrap();
         err(inc::record_refund(db, &a, late.id, &inc::RefundInput { am: Some(early), ..Default::default() }).await, "letzten Buchung");
@@ -303,9 +360,6 @@ async fn supplier(db: &Db, p: i64) -> Decimal {
         assert!(texts.iter().any(|t| t.starts_with("Storno Erstattung")), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("Storno Zahlung")), "{texts:?}");
     }
-
-    // expenses: 119 − 19, −10, 35 − 5 (reversed, then 30), 5 paid privately (counts at its release)
-    d("125.00")
 }
 
 /// Point 19 and the credit note in the result per project.
@@ -349,15 +403,15 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     db.execute_raw(&format!("INSERT INTO projekt (ID, Bezeichnung) VALUES ({p}, 'Erstattungen')")).await.unwrap();
     let f = EuerFilter { jahr: Some(today.year()), ..Default::default() };
     let before = euer::report(db, &f).await.unwrap();
-    let income = customer(db, store).await;
+    let income = Box::pin(customer(db, store)).await;
     let after = euer::report(db, &f).await.unwrap();
     assert_eq!(after.summe_einnahmen, before.summe_einnahmen + income, "refunds reduce the income");
     assert_eq!(after.summe_ausgaben, before.summe_ausgaben);
-    let expense = supplier(db, p).await;
+    let expense = Box::pin(supplier(db, p)).await;
     let end = euer::report(db, &f).await.unwrap();
     assert_eq!(end.summe_ausgaben, after.summe_ausgaben + expense, "refunds reduce the expenses, credit notes without money do not count");
     assert_eq!(end.summe_einnahmen, after.summe_einnahmen);
-    project_result(db, p).await;
+    Box::pin(project_result(db, p)).await;
 }
 
 /// Called from `invoice::tests::server_suite` after the ledger suite.
