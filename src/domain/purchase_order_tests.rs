@@ -703,7 +703,7 @@ async fn draft_of_a_first_mail_then_sent_from_the_mail_app() {
     let raw = fake.lock().await.folders["Entw&APw-rfe"].messages.values().next().unwrap().1.clone();
     assert!(String::from_utf8_lossy(&raw).contains(&format!("filename=\"{}.pdf\"", nr(1))));
     let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
-    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().unwrap();
     assert!(row.datei.is_some() && row.sha256.is_some() && row.stand.is_some());
     let info = doc_drafts::SentInfo { message_id: "<b@example.org>".into(), an: "shop@example.com".into(), bcc: None, absender: "einkauf@example.org".into(), betreff: format!("Bestellung {}", nr(1)) };
     let (_, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
@@ -728,7 +728,7 @@ async fn draft_with_changed_lines_is_not_completed() {
     db.execute_raw("UPDATE bestellen SET Menge = 7 WHERE ID = 1").await.unwrap();
     let raw = fake.lock().await.folders["Drafts"].messages.values().next().unwrap().1.clone();
     let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
-    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().unwrap();
     let info = doc_drafts::SentInfo { message_id: "<c@example.org>".into(), an: "shop@example.com".into(), ..Default::default() };
     let (_, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
     assert!(warn.iter().any(|w| w.contains("nicht als versendet abgeschlossen")), "{warn:?}");

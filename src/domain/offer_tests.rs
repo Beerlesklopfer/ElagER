@@ -385,7 +385,12 @@ async fn offer_draft_and_signature() {
     let (mut cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
     let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])));
     cfg.drafts_stub = Some(fake.clone());
-    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { entwurf: true, abschliessen: true, ..Default::default() }).await.unwrap();
+    // finalizing (the number) needs the confirmation also for a draft mail
+    let e = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { entwurf: true, abschliessen: true, ..Default::default() }).await.unwrap_err().to_string();
+    assert!(e.contains("confirm"), "{e}");
+    assert_eq!(get(&db, id).await.unwrap().status, DRAFT, "nothing given for good");
+    assert!(fake.lock().await.folders.get("Drafts").is_none(), "no draft stored");
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { entwurf: true, abschliessen: true, confirm: true, ..Default::default() }).await.unwrap();
     assert_eq!(r.entwurf_ordner.as_deref(), Some("Drafts"));
     assert!(stub.messages().await.is_empty());
     let o = get(&db, id).await.unwrap();
@@ -393,7 +398,7 @@ async fn offer_draft_and_signature() {
     assert!(o.versand.is_empty());
     let raw = fake.lock().await.folders["Drafts"].messages.values().next().unwrap().1.clone();
     let (beleg, bid, token) = doc_drafts::header_of(&raw).unwrap();
-    let row = doc_drafts::find(&db, &beleg, bid, &token).await.unwrap().unwrap();
+    let row = doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().unwrap();
     let info = doc_drafts::SentInfo { message_id: "<o@example.org>".into(), an: "erika@example.com".into(), ..Default::default() };
     let (projects, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
     assert!(warn.is_empty() && projects.is_empty());

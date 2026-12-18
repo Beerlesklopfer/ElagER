@@ -277,14 +277,14 @@ async fn append_or_create(session: &mut Session, password: &str, folder: &str, m
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     /// A minimal IMAP server in this process (plain, no TLS): greeting,
     /// LOGIN (user `u`, password `geheim pw`), LIST, APPEND, LOGOUT. Returns
     /// the port and the commands it saw (and appended bytes).
-    async fn fake() -> (u16, tokio::task::JoinHandle<(Vec<String>, Vec<u8>)>) {
+    pub(crate) async fn fake() -> (u16, tokio::task::JoinHandle<(Vec<String>, Vec<u8>)>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let h = tokio::spawn(async move {

@@ -56,6 +56,8 @@ pub struct Row {
     pub beleg_id: i64,
     pub art: Option<String>,
     pub token: String,
+    /// the account that stored it (None: unknown, any account may send it)
+    pub konto_id: Option<i64>,
     pub datum: Option<chrono::NaiveDate>,
     pub datei: Option<String>,
     pub sha256: Option<String>,
@@ -63,7 +65,7 @@ pub struct Row {
     pub versendet: bool,
 }
 
-const COLS: &str = "ID, Beleg, Beleg_ID, Art, Token, Zeit, Konto, Ordner, An, Betreff, Benutzer, Datum, Datei, Sha256, Stand, Versendet, Versand_Message_ID";
+const COLS: &str = "ID, Beleg, Beleg_ID, Art, Token, Zeit, Konto_ID, Konto, Ordner, An, Betreff, Benutzer, Datum, Datei, Sha256, Stand, Versendet, Versand_Message_ID";
 
 fn entry(r: &crate::db::Row) -> Entry {
     let t = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
@@ -89,6 +91,7 @@ fn row(r: &crate::db::Row) -> Row {
         beleg_id: r.int("beleg_id").unwrap_or_default(),
         art: t("art"),
         token: t("token").unwrap_or_default(),
+        konto_id: r.int("konto_id"),
         datum: t("datum").and_then(|d| chrono::NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d").ok()),
         datei: t("datei"),
         sha256: t("sha256"),
@@ -111,14 +114,84 @@ pub fn header_value(beleg: &str, id: i64, art: Option<&str>, token: &str) -> Str
     format!("{beleg} {id} {} {token}", art.filter(|a| !a.is_empty()).unwrap_or("-"))
 }
 
-/// The value of the header of a raw message, if it carries a valid one.
+/// Where the header of a raw message ends (the empty line; the whole
+/// message without one).
+fn head_end(raw: &[u8]) -> usize {
+    let crlf = raw.windows(4).position(|w| w == b"\r\n\r\n");
+    let lf = raw.windows(2).position(|w| w == b"\n\n");
+    match (crlf, lf) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b).unwrap_or(raw.len()),
+    }
+}
+
+/// The header fields of a raw message with their byte ranges: (name, value
+/// unfolded, start, end incl. the line break). A field folded over several
+/// lines (RFC 5322 2.2.3, continuation lines start with space or tab) is one.
+fn fields(raw: &[u8]) -> Vec<(String, String, usize, usize)> {
+    let end = head_end(raw);
+    let mut out: Vec<(String, String, usize, usize)> = Vec::new();
+    let mut pos = 0;
+    while pos < end {
+        let nl = raw[pos..].iter().position(|&b| b == b'\n').map(|i| pos + i + 1).unwrap_or(raw.len());
+        let line = String::from_utf8_lossy(&raw[pos..nl.min(end)]).trim_end_matches(['\r', '\n']).to_string();
+        match (line.starts_with([' ', '\t']), out.last_mut()) {
+            (true, Some(f)) => {
+                f.1.push(' ');
+                f.1.push_str(line.trim());
+                f.3 = nl;
+            }
+            _ => {
+                if let Some((name, value)) = line.split_once(':') {
+                    out.push((name.trim().to_ascii_lowercase(), value.trim().to_string(), pos, nl));
+                }
+            }
+        }
+        pos = nl;
+    }
+    out
+}
+
+/// The value of the header of a raw message, if it carries a valid one
+/// (also folded over several lines).
 pub fn header_line(raw: &[u8]) -> Option<String> {
-    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").or_else(|| raw.windows(2).position(|w| w == b"\n\n")).unwrap_or(raw.len());
-    let head = String::from_utf8_lossy(&raw[..head_end]);
-    let prefix = format!("{}:", mail::DOC_HEADER.to_ascii_lowercase());
-    let line = head.lines().find(|l| l.to_ascii_lowercase().starts_with(&prefix))?;
-    let value = line[prefix.len()..].trim().to_string();
+    let name = mail::DOC_HEADER.to_ascii_lowercase();
+    let value = fields(raw).into_iter().find(|f| f.0 == name)?.1;
     parse(&value).map(|_| value)
+}
+
+/// `raw` without the fields that must not leave the house: `X-ElageR-Beleg`
+/// (the token of a document draft) and `Bcc` (a draft keeps it) – for a
+/// message forwarded as attachment. Only the top header; the body stays.
+pub fn without_private_headers(raw: &[u8]) -> Vec<u8> {
+    let name = mail::DOC_HEADER.to_ascii_lowercase();
+    let drop: Vec<(usize, usize)> = fields(raw).into_iter().filter(|f| f.0 == name || f.0 == "bcc").map(|f| (f.2, f.3)).collect();
+    if drop.is_empty() {
+        return raw.to_vec();
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    let mut pos = 0;
+    for (a, b) in drop {
+        out.extend_from_slice(&raw[pos..a]);
+        pos = b;
+    }
+    out.extend_from_slice(&raw[pos..]);
+    out
+}
+
+/// SHA-256 of `bytes` (hex).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The document's PDF stored with draft `r` goes out with `attachments`
+/// (same SHA-256); false when the draft row knows no PDF.
+pub fn carries_pdf(r: &Row, attachments: &[mail::Attachment]) -> bool {
+    match &r.sha256 {
+        Some(sha) => attachments.iter().any(|a| sha256_hex(&a.bytes).eq_ignore_ascii_case(sha)),
+        None => false,
+    }
 }
 
 fn parse(value: &str) -> Option<(String, i64, String)> {
@@ -136,13 +209,18 @@ pub fn header_of(raw: &[u8]) -> Option<(String, i64, String)> {
     parse(&header_line(raw)?)
 }
 
-/// The open (not yet sent) draft row of `token` for document `beleg` #`id`.
-pub async fn find(db: &Db, beleg: &str, id: i64, token: &str) -> Result<Option<Row>> {
+/// The open (not yet sent) draft row of `token` for document `beleg` #`id`,
+/// stored through mail account `konto_id` (the token is bound to it: a copy
+/// of the draft in another account links nothing).
+pub async fn find(db: &Db, beleg: &str, id: i64, token: &str, konto_id: i64) -> Result<Option<Row>> {
     if !available(&*db.schema().await) {
         return Ok(None);
     }
     let r = db
-        .query_one(&format!("SELECT {COLS} FROM {TABLE} WHERE Token = ? AND Beleg = ? AND Beleg_ID = ?"), &[Value::Text(token.into()), Value::Text(beleg.into()), Value::Int(id)])
+        .query_one(
+            &format!("SELECT {COLS} FROM {TABLE} WHERE Token = ? AND Beleg = ? AND Beleg_ID = ? AND (Konto_ID = ? OR Konto_ID IS NULL)"),
+            &[Value::Text(token.into()), Value::Text(beleg.into()), Value::Int(id), Value::Int(konto_id)],
+        )
         .await?;
     Ok(r.as_ref().map(row).filter(|r| !r.versendet))
 }
@@ -155,7 +233,8 @@ pub struct Info {
     pub absender: String,
     pub betreff: String,
     /// purchase order in draft status: date, file and hash of the stored PDF,
-    /// fingerprint of its lines
+    /// fingerprint of its lines (the hash of the attached PDF for any other
+    /// document, see [`store`])
     pub datum: Option<chrono::NaiveDate>,
     pub datei: Option<String>,
     pub sha256: Option<String>,
@@ -225,7 +304,9 @@ pub async fn store(db: &Db, cfg: &mail::Config, actor: &Actor, beleg: &str, bele
     d.insert("benutzer".into(), Value::Text(cut(&actor.user, 100)));
     d.insert("datum".into(), info.datum.map(Value::Date).unwrap_or(Value::Null));
     d.insert("datei".into(), opt(info.datei.as_deref(), 250));
-    d.insert("sha256".into(), opt(info.sha256.as_deref(), 64));
+    // the PDF that must go out with the draft (checked when the mail app sends it)
+    let sha = info.sha256.clone().or_else(|| out.attachments.first().map(|a| sha256_hex(&a.bytes)));
+    d.insert("sha256".into(), opt(sha.as_deref(), 64));
     d.insert("stand".into(), opt(info.stand.as_deref(), 64));
     let id = match crud::insert(&mut tx, TABLE, &d).await {
         Ok(id) => id,
@@ -299,22 +380,44 @@ pub struct SentInfo {
     pub betreff: String,
 }
 
-/// After the mail app sent the draft `r`: the send log of the document gets
-/// its row (and a purchase order still in draft status is marked sent with
-/// the PDF stored with the draft), the draft row is marked sent. Returns the
-/// projects for the copy into their mail folders and warnings.
+/// After the mail app sent the draft `r`: the draft row is marked sent –
+/// only if it was not yet (two sends of the same draft enter one) – then the
+/// send log of the document gets its row (and a purchase order still in
+/// draft status is marked sent with the PDF stored with the draft). Returns
+/// the projects for the copy into their mail folders and warnings.
 pub async fn record_send(db: &Db, store: &super::invoice::Store, actor: &Actor, r: &Row, sent: &SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
-    let (projects, warnings) = match r.beleg.as_str() {
-        "rechnung" => super::invoice_mail::log_from_draft(db, actor, r, sent).await?,
-        "angebot" => super::offer::log_from_draft(db, actor, r, sent).await?,
-        "bestellung" => super::purchase_order::log_from_draft(db, store, actor, r, sent).await?,
-        o => return Err(invalid(format!("Unbekannter Beleg {o}"))),
-    };
+    if !crate::db::ddl_drafts::KINDS.contains(&r.beleg.as_str()) {
+        return Err(invalid(format!("Unbekannter Beleg {}", r.beleg)));
+    }
     let mut tx = db.begin(&actor.user).await?;
-    let d = crate::data! {"versendet" => Value::DateTime(crate::db::value::now()), "versand_message_id" => cut(&sent.message_id, 255)};
-    crud::update(&mut tx, TABLE, r.id, &d).await?;
+    let n = tx
+        .execute(
+            &format!("UPDATE {TABLE} SET Versendet = ?, Versand_Message_ID = ? WHERE ID = ? AND Versendet IS NULL"),
+            &[Value::DateTime(crate::db::value::now()), Value::Text(cut(&sent.message_id, 255)), Value::Int(r.id)],
+        )
+        .await?
+        .rows_affected;
     tx.commit().await?;
-    Ok((projects, warnings))
+    if n != 1 {
+        return Err(conflict(format!("Der Entwurf zu {} #{} ist schon als versendet eingetragen: nicht noch einmal", r.beleg, r.beleg_id)));
+    }
+    let logged = match r.beleg.as_str() {
+        "rechnung" => super::invoice_mail::log_from_draft(db, actor, r, sent).await,
+        "angebot" => super::offer::log_from_draft(db, actor, r, sent).await,
+        _ => super::purchase_order::log_from_draft(db, store, actor, r, sent).await,
+    };
+    if logged.is_err() {
+        // not entered: the draft row counts as open again
+        let undo = async {
+            let mut tx = db.begin(&actor.user).await?;
+            tx.execute(&format!("UPDATE {TABLE} SET Versendet = NULL, Versand_Message_ID = NULL WHERE ID = ?"), &[Value::Int(r.id)]).await?;
+            tx.commit().await
+        };
+        if let Err(e) = undo.await {
+            tracing::error!("Belegentwurf #{}: Versendet nicht zurückgesetzt: {e:#}", r.id);
+        }
+    }
+    logged
 }
 
 #[cfg(test)]
@@ -330,5 +433,19 @@ mod tests {
         assert_eq!(header_of(format!("Subject: x\r\n\r\n{}: {v}\r\n", mail::DOC_HEADER).as_bytes()), None);
         assert_eq!(header_of(b"X-ElageR-Beleg: kiste 1 - 0123456789abcdef0123\r\n\r\n"), None);
         assert_eq!(header_of(b"X-ElageR-Beleg: rechnung 1 - kurz\r\n\r\n"), None);
+        // folded over lines (RFC 5322), also with LF only
+        let folded = "From: a@b\r\nX-ElageR-Beleg: rechnung 42\r\n Rechnung\r\n\t0123456789abcdef0123456789abcdef\r\nSubject: x\r\n\r\nText\r\n";
+        assert_eq!(header_of(folded.as_bytes()), Some(("rechnung".into(), 42, "0123456789abcdef0123456789abcdef".into())));
+        assert_eq!(header_of(folded.replace("\r\n", "\n").as_bytes()).map(|h| h.1), Some(42));
+    }
+
+    /// A message forwarded as attachment loses the token and the Bcc of the
+    /// draft (also folded), nothing else.
+    #[test]
+    fn private_headers_removed() {
+        let raw = "Bcc: buero@example.org,\r\n chef@example.org\r\nFrom: a@b\r\nX-ElageR-Beleg: rechnung 42 Rechnung\r\n 0123456789abcdef0123456789abcdef\r\nSubject: x\r\n\r\nBcc: im Text bleibt\r\n";
+        let out = String::from_utf8(without_private_headers(raw.as_bytes())).unwrap();
+        assert_eq!(out, "From: a@b\r\nSubject: x\r\n\r\nBcc: im Text bleibt\r\n");
+        assert_eq!(without_private_headers(b"From: a@b\r\n\r\nx"), b"From: a@b\r\n\r\nx");
     }
 }

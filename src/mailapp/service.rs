@@ -105,8 +105,9 @@ pub async fn ensure_special<S: MailStore>(s: &mut S, folders: &[FolderView], sp:
 
 /// Which of several folders with the attribute of `s` keeps the role (the
 /// smallest wins): selectable, then the usual English name (`Sent`, also
-/// below `INBOX.`), then the most messages, then the name.
-fn special_preference(f: &FolderView, s: Special) -> (bool, bool, std::cmp::Reverse<u32>, String) {
+/// below `INBOX.`), then the name – nothing that changes between sessions
+/// (the account's configured folder Gesendet wins before, see [`folder_tree`]).
+fn special_preference(f: &FolderView, s: Special) -> (bool, bool, String) {
     let usual = match s {
         Special::Junk => "junk",
         Special::Archive => "archive",
@@ -114,7 +115,7 @@ fn special_preference(f: &FolderView, s: Special) -> (bool, bool, std::cmp::Reve
     };
     let p = f.pfad.to_lowercase();
     let short = p.strip_prefix("inbox.").or_else(|| p.strip_prefix("inbox/")).unwrap_or(&p);
-    (f.noselect, !short.eq_ignore_ascii_case(usual), std::cmp::Reverse(f.total.unwrap_or(0)), p.clone())
+    (f.noselect, !short.eq_ignore_ascii_case(usual), p.clone())
 }
 
 /// The tree from the server's list: specials marked (by attribute, else by
@@ -493,9 +494,9 @@ mod tests {
         let mut swapped = both.clone();
         swapped.reverse();
         assert_eq!(find_special(&folder_tree(&swapped, None), Special::Sent).unwrap().name, "Sent", "independent of the order");
-        // without the usual name the one with messages wins; the configured one always
-        let t = folder_tree(&[FolderInfo { total: Some(0), ..info("Gesendet", Some(Special::Sent)) }, FolderInfo { total: Some(5), ..info("Sent Items", Some(Special::Sent)) }], None);
-        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Sent Items");
+        // without the usual name: by name, never by the message count; the configured one always
+        let t = folder_tree(&[FolderInfo { total: Some(9), ..info("Sent Items", Some(Special::Sent)) }, FolderInfo { total: Some(0), ..info("Gesendet", Some(Special::Sent)) }], None);
+        assert_eq!(find_special(&t, Special::Sent).unwrap().name, "Gesendet");
         assert_eq!(find_special(&folder_tree(&both, Some("Sent Messages")), Special::Sent).unwrap().name, "Sent Messages");
         // INBOX.Trash style
         let t = folder_tree(&[FolderInfo { delimiter: Some(".".into()), ..info("INBOX.Trash", None) }], None);

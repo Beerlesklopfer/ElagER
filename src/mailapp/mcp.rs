@@ -118,7 +118,8 @@ pub async fn call(st: &Shared, user: Option<&str>, actor: &Actor, name: &str, a:
                 art,
                 ..Default::default()
             };
-            send_mail(st, actor, &b).await
+            // MCP sends no drafts: no document send to enter
+            send_mail(st, actor, &crate::api::Access::Token, &b).await
         }
         o => Err(invalid(format!("Unbekanntes Werkzeug {o}"))),
     }

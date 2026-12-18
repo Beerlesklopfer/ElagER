@@ -267,15 +267,16 @@
   }
   const mailReadyToSend = $derived(!!mail && mailChecked && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim() && (!mail.schon_versendet || mailAgain));
   const prevSent = $derived(mail?.versand?.find((v) => v.ok) ?? null);
-  // „Als Entwurf speichern“: the same mail into the account's Drafts folder (no tick needed)
-  const draftReady = $derived(!!mail && !sending && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim());
+  // „Als Entwurf speichern“: the same mail into the account's Drafts folder (no
+  // tick needed – except for an offer in draft: storing finalizes it, number and PDF)
+  const draftReady = $derived(!!mail && !sending && (!mail.entwurf || mailChecked) && recipientsOk(mail.an) && !!(mail.betreff ?? '').trim() && !!(mail.text ?? '').trim());
   async function saveDraft() {
     if (!draftReady) return;
     sending = true;
     try {
       const r = await api.post(`/sales/offers/${off.id}/send`, {
         an: mail.an, bcc: mailBcc, betreff: mail.betreff, text: mail.text,
-        entwurf: true, abschliessen: !!mail.entwurf, trotz_ersetzt: !!mail.ersetzt_warnung,
+        entwurf: true, abschliessen: !!mail.entwurf, confirm: !!mail.entwurf && mailChecked, trotz_ersetzt: !!mail.ersetzt_warnung,
       });
       mailOpen = false;
       toast(t('sales.mail_draft_saved', { ordner: r.entwurf_ordner ?? '' }));

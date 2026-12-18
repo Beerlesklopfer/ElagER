@@ -1775,6 +1775,10 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     if draft && !req.abschliessen {
         return Err(invalid("Ein Entwurf wird vor dem Versand abgeschlossen (Nummer, PDF): abschliessen: true"));
     }
+    // finalizing gives the number for good: also for a mail stored as draft only after checking
+    if draft && !req.confirm {
+        return Err(invalid("Ein Angebot im Entwurf wird dabei abgeschlossen (Nummer, PDF): nur mit ausdrücklicher Bestätigung (confirm: true), Empfänger und Text vorher prüfen"));
+    }
     if !draft && (is_unlogged(db, id) || o.versand.iter().any(|e| e.ok)) && !req.erneut && !req.entwurf {
         let prev = o.versand.iter().find(|e| e.ok);
         return Err(conflict(format!(

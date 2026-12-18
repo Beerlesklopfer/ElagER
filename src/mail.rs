@@ -797,9 +797,6 @@ pub struct SentCopy {
     message_id: String,
     subject: String,
     filer: Option<Filer>,
-    /// "BCC an mich" left out because of the copy in Gesendet: sent after
-    /// all (to these envelope recipients) when that copy fails
-    bcc_fallback: Option<(Config, lettre::address::Envelope)>,
 }
 
 impl SentCopy {
@@ -811,7 +808,7 @@ impl SentCopy {
     /// Like [`SentCopy::spawn`], and hands the message to the filer for
     /// `projects` (document `beleg` #`beleg_id`) when there are any.
     pub fn spawn_for(self, projects: Vec<i64>, beleg: &'static str, beleg_id: i64) {
-        let SentCopy { imap, bytes, message_id, subject, filer, bcc_fallback } = self;
+        let SentCopy { imap, bytes, message_id, subject, filer } = self;
         if let (Some(f), false) = (filer, projects.is_empty()) {
             f(Filing { bytes: bytes.clone(), message_id: message_id.clone(), subject, projects, beleg, beleg_id });
         }
@@ -819,16 +816,7 @@ impl SentCopy {
         tokio::spawn(async move {
             match crate::imap::append_sent(&imap, &folder, &bytes).await {
                 Ok(()) => tracing::info!("{message_id} in IMAP-Ordner „{folder}“ von {} abgelegt", imap.host),
-                Err(e) => {
-                    tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e:#}");
-                    if let Some((cfg, env)) = bcc_fallback {
-                        let to = env.to().iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ");
-                        match cfg.send_raw(&env, &bytes).await {
-                            Ok(()) => tracing::warn!("{message_id}: statt der Kopie in „{folder}“ BCC an {to} nachgesendet"),
-                            Err(e) => tracing::warn!("{message_id}: BCC an {to} ließ sich auch nicht nachsenden: {e:#}"),
-                        }
-                    }
-                }
+                Err(e) => tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt: {e:#}"),
             }
         });
     }
@@ -849,16 +837,36 @@ pub async fn send_message(cfg: &Config, out: &Outgoing) -> Result<(String, Optio
 pub async fn send_prepared(cfg: &Config, message: Message, message_id: String, subject: &str) -> Result<(String, Option<SentCopy>)> {
     let bytes = message.formatted();
     let (envelope, left_out) = without_own_bcc(cfg, &message);
-    let copy = (cfg.sent_copy.is_some() || cfg.filer.is_some()).then(|| SentCopy {
-        imap: cfg.sent_copy.clone(),
-        bytes: bytes.clone(),
-        message_id: message_id.clone(),
-        subject: subject.to_string(),
-        filer: cfg.filer.clone(),
-        bcc_fallback: left_out.map(|e| (cfg.clone(), e)),
-    });
     cfg.send_raw(&envelope, &bytes).await?;
+    let mut imap = cfg.sent_copy.clone();
+    // "BCC an mich" left out: the copy into Gesendet is filed now (not in the
+    // background), and if that fails the BCC goes out after all
+    if let (Some(env), Some((settings, folder))) = (left_out, imap.take()) {
+        file_or_bcc(cfg, &settings, &folder, &env, &bytes, &message_id).await;
+    }
+    let copy = (imap.is_some() || cfg.filer.is_some()).then(|| SentCopy { imap, bytes, message_id: message_id.clone(), subject: subject.to_string(), filer: cfg.filer.clone() });
     Ok((message_id, copy))
+}
+
+/// How long the copy into Gesendet may take before "BCC an mich" goes out instead.
+const SENT_COPY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Files the copy into `folder` within [`SENT_COPY_TIMEOUT`]; on an error or
+/// timeout sends the left-out own BCC (`env`) instead, so no copy is lost.
+async fn file_or_bcc(cfg: &Config, settings: &crate::imap::Settings, folder: &str, env: &lettre::address::Envelope, bytes: &[u8], message_id: &str) {
+    let why = match tokio::time::timeout(SENT_COPY_TIMEOUT, crate::imap::append_sent(settings, folder, bytes)).await {
+        Ok(Ok(())) => {
+            tracing::info!("{message_id} in IMAP-Ordner „{folder}“ von {} abgelegt (statt BCC an mich)", settings.host);
+            return;
+        }
+        Ok(Err(e)) => format!("{e:#}"),
+        Err(_) => format!("Zeitüberschreitung nach {} s", SENT_COPY_TIMEOUT.as_secs()),
+    };
+    let to = env.to().iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ");
+    tracing::warn!("{message_id} versendet, aber nicht in IMAP-Ordner „{folder}“ abgelegt ({why}): BCC an {to} geht stattdessen hinaus");
+    if let Err(e) = cfg.send_raw(env, bytes).await {
+        tracing::warn!("{message_id}: BCC an {to} ließ sich auch nicht senden: {e:#}");
+    }
 }
 
 /// The envelope without "BCC an mich" when the account files a copy into
@@ -1203,16 +1211,11 @@ mod tests {
             attachments: vec![],
         };
         let (_, copy) = send_message(&cfg, &out).await.unwrap();
+        assert!(copy.is_none(), "filed (or failed) before the answer, nothing left in the background");
+        // the copy failed before send_message returned: the BCC went out at once
         let msgs = stub.messages().await;
-        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs.len(), 2);
         assert_eq!(to_of(&msgs[0].0), ["kunde@example.com", "buchhaltung@example.com"], "own BCC left out, others stay");
-        copy.unwrap().spawn();
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while stub.messages().await.len() < 2 {
-            assert!(std::time::Instant::now() < deadline, "no BCC after the failed copy");
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        let msgs = stub.messages().await;
         assert_eq!(to_of(&msgs[1].0), ["RECHNUNG@example.org"], "sent after all, to the own address only");
         assert_eq!(msgs[1].1, msgs[0].1, "the same message");
         // the own address in To stays; without a copy into Gesendet nothing is left out
@@ -1220,9 +1223,19 @@ mod tests {
         let (_, c) = send_message(&cfg, &visible).await.unwrap();
         drop(c);
         assert!(to_of(&stub.messages().await[2].0).contains(&"rechnung@example.org".to_string()), "in To: never left out");
+        // the copy filed: only the one message, without the own BCC
+        let (iport, h) = crate::imap::tests::fake().await;
+        cfg.sent_copy = Some((crate::imap::Settings::new("127.0.0.1", Some(iport), Security::None, "u", "geheim pw".into()), "Sent".into()));
+        let (_, copy) = send_message(&cfg, &out).await.unwrap();
+        assert!(copy.is_none());
+        let (seen, appended) = h.await.unwrap();
+        assert_eq!(seen, ["LOGIN", "APPEND", "LOGOUT"], "filed before the answer");
+        assert_eq!(String::from_utf8_lossy(&appended), stub.messages().await[3].1);
+        assert_eq!(stub.messages().await.len(), 4, "no BCC");
+        assert_eq!(to_of(&stub.messages().await[3].0), ["kunde@example.com", "buchhaltung@example.com"]);
         cfg.sent_copy = None;
         send_message(&cfg, &out).await.unwrap();
-        assert_eq!(to_of(&stub.messages().await[3].0), ["kunde@example.com", "RECHNUNG@example.org", "buchhaltung@example.com"]);
+        assert_eq!(to_of(&stub.messages().await[4].0), ["kunde@example.com", "RECHNUNG@example.org", "buchhaltung@example.com"]);
     }
 
     #[test]
