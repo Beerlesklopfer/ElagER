@@ -50,12 +50,18 @@
 //! (no triggers, like `elager_mail_ablage`). All three stay on `db
 //! uninstall` (also `--purge`): documents are kept for the retention periods.
 //!
+//! v37 adds `elager_eingangsbeleg.Zahlung_Privat` (1: the owner paid
+//! privately, booked expense to `privateinlage`; `Zahlungsart` stays NULL –
+//! its CHECK of v35 cannot be changed on SQLite) and the booking case
+//! `privateinlage` to the built-in charts already seeded (marker
+//! [`CASES_V37`]).
+//!
 //! v35 also adds the booking cases of the expenses, the payables, PayPal and
 //! the input tax (prepared) to the built-in charts already seeded, once
 //! (marker [`CASES_V35`]); `elager_buchung.Eingangsbeleg_ID` comes with
 //! `db::ddl_journal`.
 
-use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK};
+use super::ddl::{mysql_stamp_triggers, sqlite_stamp_triggers, CHECK, TRY};
 use super::ddl_journal::add_cases;
 use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Col, Rule, Ty, PG_AUDIT_FN, PG_STAMP_FN};
 use super::Backend;
@@ -83,6 +89,12 @@ pub const NEW_CASES_V35: &[&str] = &[
     "vorsteuer_19",
     "vorsteuer_7",
 ];
+
+/// Marker in `elager_meta`: the booking case of v37 (private deposit) was added.
+pub const CASES_V37: &str = "konto_cases_v37";
+
+/// Booking cases added to the built-in charts by v37.
+pub const NEW_CASES_V37: &[&str] = &["privateinlage"];
 
 /// Values of `elager_eingangsbeleg.Status`.
 pub const STATES: &[&str] = &["neu", "freigegeben", "verworfen", "storniert"];
@@ -121,6 +133,8 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     ("Zahlungsart", Ty::Str(10), ""),
     ("Bezahlt_Am", Ty::Date, ""),
     ("Zahlungskonto_ID", Ty::Int, ""),
+    // v37: 1 = paid privately by the owner (private deposit), Zahlungsart NULL
+    ("Zahlung_Privat", Ty::Int, ""),
     // purchase order (elager_bestellung.ID) and project (projekt.ID)
     ("Bestellung_ID", Ty::Int, ""),
     ("Projekt_ID", Ty::Int, ""),
@@ -179,6 +193,7 @@ fn eb_checks(b: Backend) -> Vec<String> {
         format!("CHECK (Status IN ({st}))"),
         "CHECK (Quelle IN ('manuell', 'imap'))".to_string(),
         "CHECK (Zahlungsart IS NULL OR Zahlungsart IN ('bank', 'kasse', 'paypal'))".to_string(),
+        "CHECK (Zahlung_Privat IS NULL OR (Zahlung_Privat = 1 AND Zahlungsart IS NULL))".to_string(),
         "CHECK (Datei IS NULL OR Datei_SHA256 IS NOT NULL)".to_string(),
         // a booked document has what its booking needs
         "CHECK (Status IN ('neu', 'verworfen') OR (Adr_ID IS NOT NULL AND Belegdatum IS NOT NULL AND Brutto > 0 AND Buchungsfall IS NOT NULL))".to_string(),
@@ -312,13 +327,17 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, true, "elager_eingangsbeleg_mailkey_ux", "elager_eingangsbeleg", "Mail_Key, Anhang_Nr, Datei_SHA256"),
         index(b, false, "elager_eingangsbeleg_adr_ix", "elager_eingangsbeleg", "Adr_ID"),
         index(b, false, "elager_eingangsbeleg_status_ix", "elager_eingangsbeleg", "Status"),
+    ];
+    // v37: the column on a table created by v35/v36, before the lock triggers (they name it) are created again
+    v.extend(columns_v37(b));
+    v.extend([
         create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
         index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
         index(b, true, "elager_kreditor_nr_ux", "elager_kreditor", "Kreditor_Nr"),
         create_table(b, MAIL_TABLE, EINGANG_MAIL, &[]),
         index(b, true, "elager_eingang_mail_key_ux", MAIL_TABLE, "Mail_Key, Inhalt_SHA256"),
         index(b, false, "elager_eingang_mail_mid_ix", MAIL_TABLE, "Mail_Key"),
-    ];
+    ]);
     if b == Backend::MySql {
         // MariaDB/MySQL create indexes as TRY steps: a unique index that failed
         // would leave the keys unguarded – the version is not raised then
@@ -339,7 +358,21 @@ pub fn statements(b: Backend) -> Vec<String> {
         v.extend(pg_truncate_guard());
     }
     v.extend(add_cases(b, CASES_V35, NEW_CASES_V35, "Buchungsfälle v35 (Eingangsbelege) ergänzt"));
+    v.extend(add_cases(b, CASES_V37, NEW_CASES_V37, "Buchungsfall v37 (Privateinlage) ergänzt"));
     v
+}
+
+/// v37: `Zahlung_Privat` (idempotent; the version is not raised when it is missing afterwards).
+fn columns_v37(b: Backend) -> Vec<String> {
+    match b {
+        Backend::Postgres => vec!["ALTER TABLE elager_eingangsbeleg ADD COLUMN IF NOT EXISTS Zahlung_Privat INTEGER".to_string()],
+        _ => vec![
+            format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN Zahlung_Privat INTEGER"),
+            format!(
+                "{CHECK}Spalte Zahlung_Privat von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Zahlung_Privat FROM elager_eingangsbeleg WHERE 1 = 0"
+            ),
+        ],
+    }
 }
 
 #[cfg(test)]
@@ -365,7 +398,7 @@ mod tests {
     fn builtin_charts_have_the_new_cases() {
         let rows = crate::domain::sales_company::builtin_accounts();
         for chart in ["SKR03", "SKR04"] {
-            for case in NEW_CASES_V35 {
+            for case in NEW_CASES_V35.iter().chain(NEW_CASES_V37) {
                 assert!(rows.iter().any(|r| r.kontenrahmen == chart && r.buchungsfall == *case && r.konto.is_some()), "{chart} {case}");
             }
         }

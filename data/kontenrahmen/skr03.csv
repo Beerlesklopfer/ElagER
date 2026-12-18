@@ -22,6 +22,7 @@ SKR03;umsatzsteuer_19;1776;Umsatzsteuer 19 %
 SKR03;umsatzsteuer_7;1771;Umsatzsteuer 7 %
 SKR03;paypal;1210;PayPal (eigenes Finanzkonto wie ein Bankkonto)
 SKR03;verbindlichkeiten;1600;Verbindlichkeiten aus Lieferungen und Leistungen
+SKR03;privateinlage;1890;Privateinlagen (Steuerberater prüft)
 SKR03;wareneingang;3200;Wareneingang
 SKR03;werkzeug;4985;Werkzeuge und Kleingeräte
 SKR03;gwg;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter

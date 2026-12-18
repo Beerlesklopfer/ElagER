@@ -268,9 +268,11 @@
         <option value="bank">{t('sales.pay_bank')}</option>
         <option value="kasse">{t('sales.pay_cash')}</option>
         <option value="paypal">{t('sales.pay_paypal')}</option>
+        <option value="privat">{t('incoming.pay_private')}</option>
       </select>
     </label>
-    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable} /></label>{/if}
+    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>{/if}
+    {#if f.zahlungsart === 'privat'}<p class="small muted wide">{t('incoming.pay_private_hint')}</p>{/if}
     <label class="field wide">{t('incoming.note')}<textarea rows="2" bind:value={f.bemerkung} disabled={!editable}></textarea></label>
   </div>
 {/snippet}

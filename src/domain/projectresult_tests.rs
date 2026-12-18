@@ -239,3 +239,14 @@ async fn without_bookings_nothing() {
 pub(crate) async fn server_suite(db: &Db, store: &Store) {
     suite(db, store, 140, false).await;
 }
+
+/// Bought privately by the owner (Privateinlage): the expense counts, paid, nothing open.
+#[tokio::test]
+async fn private_deposit_counts_as_expense() {
+    let (_dir, db, _store) = setup().await;
+    db.execute_raw("INSERT INTO projekt (ID, Bezeichnung) VALUES (6, 'Privat gekauft')").await.unwrap();
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (60, 'Versandhandel')").await.unwrap();
+    released(&db, json!({ "adr_id": 60, "fremd_belegnr": "AE-9", "belegdatum": "2025-03-10", "brutto": "36.20", "buchungsfall": "wareneingang", "projekt_id": 6, "zahlungsart": "privat" })).await;
+    let r = project(&db, 6, &Filter::default()).await.unwrap();
+    assert_eq!((r.aufwand_nach_art.material, r.aufwand_bezahlt, r.aufwand_offen, r.ergebnis), (d("36.20"), d("36.20"), d("0.00"), d("-36.20")));
+}

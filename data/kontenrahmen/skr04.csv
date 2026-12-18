@@ -21,6 +21,7 @@ SKR04;umsatzsteuer_19;3806;Umsatzsteuer 19 %
 SKR04;umsatzsteuer_7;3801;Umsatzsteuer 7 %
 SKR04;paypal;1810;PayPal (eigenes Finanzkonto wie ein Bankkonto)
 SKR04;verbindlichkeiten;3300;Verbindlichkeiten aus Lieferungen und Leistungen
+SKR04;privateinlage;2180;Privateinlagen (Steuerberater prüft)
 SKR04;wareneingang;5200;Wareneingang
 SKR04;werkzeug;6845;Werkzeuge und Kleingeräte
 SKR04;gwg;6260;Sofortabschreibung geringwertiger Wirtschaftsgüter

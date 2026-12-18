@@ -121,7 +121,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 36;
+pub const DDL_VERSION: i64 = 37;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -336,7 +336,8 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(super::ddl_projectmail::statements(backend));
     // v34: the mail app (one block, see ddl_mail)
     v.extend(super::ddl_mail::statements(backend));
-    // v35: incoming documents (one block, see ddl_incoming; the journal column in ddl_journal)
+    // v35: incoming documents (one block, see ddl_incoming; the journal column in ddl_journal);
+    // v37: their column Zahlung_Privat and the booking case privateinlage (same block)
     v.extend(super::ddl_incoming::statements(backend));
     // v36: drafts of document mails and the signature of mail accounts (see ddl_drafts)
     v.extend(super::ddl_drafts::statements(backend));

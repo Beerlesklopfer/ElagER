@@ -286,7 +286,7 @@ fn invoice_line(rows: &[Booking], f: &Filter) -> Option<(Decimal, Expenses, Deci
 }
 
 fn is_money_case(case: &str) -> bool {
-    [BANK, CASH, PAYPAL, incoming::PAYABLES, RECEIVABLES].contains(&case) || case.starts_with("vorsteuer_")
+    [BANK, CASH, PAYPAL, incoming::PAYABLES, incoming::PRIVATE_DEPOSIT, RECEIVABLES].contains(&case) || case.starts_with("vorsteuer_")
 }
 
 /// The sums of one incoming document in the period: (expense per group, paid, open).
@@ -428,9 +428,10 @@ async fn collect(db: &Db, f: &Filter, only: Option<i64>) -> Result<(BTreeMap<i64
         let heads = tx
             .query(
                 &format!(
-                    "SELECT e.ID, e.Belegnr, e.Status, e.Belegdatum, e.Lieferant_Name, e.Buchungsfall, e.Zahlungsart, e.Projekt_ID, e.Bestellung_ID, \
-                     b.Nummer AS bestellung_nr FROM {} e LEFT JOIN elager_bestellung b ON b.ID = e.Bestellung_ID \
+                    "SELECT e.ID, e.Belegnr, e.Status, e.Belegdatum, e.Lieferant_Name, e.Buchungsfall, e.Zahlungsart, {} AS zahlung_privat, e.Projekt_ID, \
+                     e.Bestellung_ID, b.Nummer AS bestellung_nr FROM {} e LEFT JOIN elager_bestellung b ON b.ID = e.Bestellung_ID \
                      WHERE e.Status IN ('{}', '{}') ORDER BY e.ID",
+                    if incoming::has_private(&tx.schema) { "e.Zahlung_Privat" } else { "NULL" },
                     incoming::TABLE,
                     incoming::RELEASED,
                     incoming::CANCELLED
@@ -474,7 +475,8 @@ async fn collect(db: &Db, f: &Filter, only: Option<i64>) -> Result<(BTreeMap<i64
         let ids: Vec<i64> = picked.iter().map(|p| p.0).collect();
         let rows = bookings_by(&mut tx, "Eingangsbeleg_ID", &ids).await?;
         for (id, pid, how, h) in picked {
-            let paid_at_release = h.text("zahlungsart").is_some_and(|z| !z.trim().is_empty());
+            // paid at release: bank, cash, PayPal or privately (private deposit, v37)
+            let paid_at_release = h.text("zahlungsart").is_some_and(|z| !z.trim().is_empty()) || h.int("zahlung_privat") == Some(1);
             let Some((exp, paid, open)) = rows.get(&id).and_then(|r| incoming_line(r, paid_at_release, f)) else { continue };
             let case = h.text("buchungsfall").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
             let line = DocLine {

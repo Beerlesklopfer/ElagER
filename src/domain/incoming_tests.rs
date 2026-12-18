@@ -369,3 +369,69 @@ fn file_types_and_names() {
     assert_eq!(clean_name(""), "beleg");
     assert!(check_case("Porto").is_ok() && check_case("aufwand_miete").is_ok() && check_case("bank").is_err());
 }
+
+/// Paid privately by the owner (Privateinlage, v37): expense to private
+/// deposits at the document date, no payable, no payment, the cancellation
+/// mirrors it; stored as `Zahlung_Privat` with `Zahlungsart` NULL.
+#[tokio::test]
+async fn private_deposit() {
+    let (_dir, db) = setup(true).await;
+    suppliers(&db).await;
+    let a = actor();
+    let mut f = form(60, "AE-1", "36.20", "wareneingang");
+    f.insert("zahlungsart".into(), json!("Privat"));
+    let doc = create(&db, &a, &f, None, false).await.unwrap();
+    assert_eq!((doc.zahlungsart.as_deref(), doc.bezahlt_am), (Some(PRIVATE), Some(date("2025-03-10"))), "the document date");
+    assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM elager_eingangsbeleg WHERE ID = {} AND Zahlungsart IS NULL AND Zahlung_Privat = 1", doc.id)).await, 1);
+    // no own bank account with it
+    let e = update(&db, &a, doc.id, &map(json!({ "zahlungskonto_id": 1 }))).await.unwrap_err();
+    assert!(e.to_string().contains("nur bei Zahlungsart bank"), "{e}");
+    let plan = release_plan(&db, doc.id).await.unwrap();
+    assert_eq!((plan.gegen_buchungsfall.as_str(), plan.haben_konto.as_str(), plan.belegdatum), (PRIVATE_DEPOSIT, "1890", date("2025-03-10")));
+    let b = release(&db, &a, doc.id).await.unwrap();
+    assert_eq!(b.saldo, Some(d("0.00")));
+    let got = get(&db, doc.id).await.unwrap();
+    assert_eq!((got.bezahlt, got.buchungen.len()), (Some(d("36.20")), 1));
+    assert_eq!((got.buchungen[0].soll_konto.as_str(), got.buchungen[0].haben_konto.as_str()), ("3200", "1890"));
+    assert!(open_payables(&db, None).await.unwrap().is_empty(), "no open payable");
+    let e = record_payment(&db, &a, doc.id, &PaymentInput::default()).await.unwrap_err();
+    assert!(e.to_string().contains("schon als bezahlt"), "{e}");
+    // locked like any released document
+    refused(&db, &format!("UPDATE elager_eingangsbeleg SET Zahlung_Privat = NULL WHERE ID = {}", doc.id), "gesperrt").await;
+    cancel(&db, &a, doc.id, None).await.unwrap();
+    let got = get(&db, doc.id).await.unwrap();
+    assert_eq!((got.status.as_str(), got.bezahlt, got.buchungen.len()), (CANCELLED, Some(d("0.00")), 2));
+    assert_eq!((got.buchungen[1].soll_konto.as_str(), got.buchungen[1].haben_konto.as_str()), ("1890", "3200"));
+    // a user's own date counts; an unknown kind is refused
+    let mut f = form(60, "AE-2", "10.00", "porto");
+    f.insert("zahlungsart".into(), json!("privat"));
+    f.insert("bezahlt_am".into(), json!("2025-03-12"));
+    let doc = create(&db, &a, &f, None, false).await.unwrap();
+    assert_eq!(release_plan(&db, doc.id).await.unwrap().belegdatum, date("2025-03-12"));
+    let mut f = form(60, "AE-3", "10.00", "porto");
+    f.insert("zahlungsart".into(), json!("tausch"));
+    assert!(create(&db, &a, &f, None, false).await.unwrap_err().to_string().contains("privat"));
+}
+
+/// v36 → v37: the booking case privateinlage comes once (a user's deletion stays).
+#[tokio::test]
+async fn upgrade_adds_private_deposit() {
+    use crate::db::{ddl, ddl_incoming};
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path()).await;
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR04' AND Buchungsfall = 'privateinlage' AND Konto = '2180'").await, 1);
+    db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Buchungsfall = 'privateinlage'").await.unwrap();
+    db.execute_raw(&format!("DELETE FROM elager_meta WHERE name = '{}'", ddl_incoming::CASES_V37)).await.unwrap();
+    db.execute_raw("UPDATE elager_meta SET val = 36 WHERE name = 'ddl_version'").await.unwrap();
+    db.reload_schema().await.unwrap();
+    assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(36));
+    assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Buchungsfall = 'privateinlage'").await, 2);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'privateinlage' AND Konto = '1890'").await, 1);
+    db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'privateinlage'").await.unwrap();
+    db.execute_raw("UPDATE elager_meta SET val = 36 WHERE name = 'ddl_version'").await.unwrap();
+    db.reload_schema().await.unwrap();
+    ddl::upgrade(&db).await.unwrap();
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'privateinlage'").await, 0);
+    assert!(has_private(&*db.schema().await));
+}

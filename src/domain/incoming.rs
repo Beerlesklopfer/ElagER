@@ -68,6 +68,17 @@ pub const CREDIT_NOTE: &str = "381";
 pub const MATCH_NAME: &str = "name";
 pub const MATCH_MANUAL: &str = "manuell";
 
+/// `zahlungsart` of a document the owner paid privately: booked expense to
+/// the private deposit (`privateinlage`); stored as `Zahlung_Privat` = 1 (v37).
+pub const PRIVATE: &str = "privat";
+/// Booking case of the private deposit (Privateinlagen).
+pub const PRIVATE_DEPOSIT: &str = "privateinlage";
+
+/// The column `Zahlung_Privat` exists (v37; a read-only server may run on an older database).
+pub(crate) fn has_private(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "Zahlung_Privat")
+}
+
 /// Booking case of the payables (Verbindlichkeiten aus Lieferungen und Leistungen).
 pub const PAYABLES: &str = "verbindlichkeiten";
 
@@ -187,11 +198,12 @@ fn length_of(b: Backend, col: &str) -> String {
     }
 }
 
-fn select_sql(b: Backend) -> String {
+fn select_sql(b: Backend, private: bool) -> String {
     let m = |c: &str| dcol(b, &format!("e.{c}"));
+    let privat = if private { "e.Zahlung_Privat" } else { "NULL" };
     format!(
         "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
-         e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, \
+         e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, {privat} AS zahlung_privat, \
          e.Bezahlt_Am, e.Zahlungskonto_ID, e.Bestellung_ID, b.Nummer AS bestellung_nr, e.Projekt_ID, e.Datei_Name, e.Datei_Typ, e.Datei_SHA256, \
          {} AS datei_groesse, e.Format, e.Quelle, e.Message_ID, e.Anhang_Nr, e.Mailkonto_ID, e.Postfach, e.Bemerkung, e.Belegtyp, e.Zuordnung, \
          e.Erfasst_Von, e.Freigegeben_Am, e.Freigegeben_Von FROM {TABLE} e LEFT JOIN {CREDITORS} k ON k.Adr_ID = e.Adr_ID \
@@ -238,7 +250,10 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
         netto_0: money(r, "netto_0")?,
         buchungsfall: opt(r, "buchungsfall"),
         text: opt(r, "text"),
-        zahlungsart: opt(r, "zahlungsart"),
+        zahlungsart: match r.int("zahlung_privat") {
+            Some(1) => Some(PRIVATE.to_string()),
+            _ => opt(r, "zahlungsart"),
+        },
         bezahlt_am: date(r, "bezahlt_am"),
         zahlungskonto_id: r.int("zahlungskonto_id"),
         bestellung_id: r.int("bestellung_id"),
@@ -324,7 +339,7 @@ fn is_payment_head(b: &Booking) -> bool {
 pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     require(&*db.schema().await)?;
     let mut tx = db.begin_read().await?;
-    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend, has_private(&tx.schema))), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
     let mut d = doc_of(&r)?;
     let rows = rows_of(&mut tx, id).await?;
     (d.saldo, d.bezahlt) = amounts(&d, &rows);
@@ -396,7 +411,7 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
-    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend));
+    let mut sql = format!("{} WHERE 1 = 1", select_sql(db.backend, has_private(&*db.schema().await)));
     let mut p = Vec::new();
     let open_only = f.status.as_deref().map(str::trim) == Some("offen");
     if let Some(s) = f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -966,7 +981,12 @@ pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
             "zahlungsart" => {
                 f.zahlungsart = match j_text(v, k)? {
                     None => None,
-                    Some(z) => Some(journal::payment_account(Some(&z))?.to_string()),
+                    Some(z) if z.trim().eq_ignore_ascii_case(PRIVATE) => Some(PRIVATE.to_string()),
+                    Some(z) => Some(
+                        journal::payment_account(Some(&z))
+                            .map_err(|_| invalid(format!("Zahlungsart „{z}“ unbekannt: bank, kasse, paypal oder privat (Privateinlage)")))?
+                            .to_string(),
+                    ),
                 }
             }
             "bezahlt_am" => f.bezahlt_am = j_date(v, k)?,
@@ -1027,6 +1047,13 @@ async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<()> {
     if f.zahlungsart.is_none() {
         f.bezahlt_am = None;
     }
+    if f.zahlungsart.as_deref() == Some(PRIVATE) {
+        if !has_private(&*db.schema().await) {
+            return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37: ElageR einmal mit beschreibbarer Datenbank starten"));
+        }
+        // paid by the owner with the purchase: the document date unless given
+        f.bezahlt_am = f.bezahlt_am.or(f.belegdatum);
+    }
     Ok(())
 }
 
@@ -1086,14 +1113,22 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
         None => (SOURCE_MANUAL, Value::Null, Value::Null, Value::NullOf(ColKind::Int), Value::NullOf(ColKind::Int), Value::Null),
     };
     let t = |s: &Option<String>| s.as_deref().map(opt_text).unwrap_or(Value::Null);
+    // privately paid: Zahlungsart stays NULL (its CHECK of v35), Zahlung_Privat = 1 (v37)
+    let private = f.zahlungsart.as_deref() == Some(PRIVATE);
+    let zahlungsart = if private { None } else { f.zahlungsart.clone() };
+    let (pcol, pval) = match (private, has_private(&tx.schema)) {
+        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37")),
+        (true, true) => (", Zahlung_Privat", ", 1"),
+        (false, _) => ("", ""),
+    };
     let id = insert(
         tx,
         &format!(
             "INSERT INTO {TABLE} (Belegnr, Status, Adr_ID, Lieferant_Name, Lieferant_Anschrift, Lieferant_UStIdNr, Lieferant_IBAN, Fremd_Belegnr, \
              Belegdatum, Eingang_Am, Faellig, Waehrung, Brutto, Netto_19, USt_19, Netto_7, USt_7, Netto_0, Buchungsfall, Text, Zahlungsart, Bezahlt_Am, \
              Zahlungskonto_ID, Bestellung_ID, Projekt_ID, Datei, Datei_Name, Datei_Typ, Datei_SHA256, Format, Quelle, Message_ID, Mail_Key, Anhang_Nr, \
-             Mailkonto_ID, Postfach, Bemerkung, Belegtyp, Zuordnung, Erfasst_Von) \
-             VALUES (?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', {m}, {m}, {m}, {m}, {m}, {m}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             Mailkonto_ID, Postfach, Bemerkung, Belegtyp, Zuordnung, Erfasst_Von{pcol}) \
+             VALUES (?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EUR', {m}, {m}, {m}, {m}, {m}, {m}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{pval})"
         ),
         vec![
             Value::Text(nr.clone()),
@@ -1114,7 +1149,7 @@ pub(crate) async fn insert_tx(tx: &mut Tx, actor: &Actor, f: &Form, file: Option
             money_v(f.netto_0),
             t(&f.buchungsfall),
             t(&f.text),
-            t(&f.zahlungsart),
+            t(&zahlungsart),
             date_v(f.bezahlt_am),
             opt_int(f.zahlungskonto_id),
             opt_int(f.bestellung_id),
@@ -1220,11 +1255,19 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     let date_v = |d: Option<NaiveDate>| d.map(Value::Date).unwrap_or(Value::NullOf(ColKind::Date));
     let money_v = |d: Option<Decimal>| d.map(dval).unwrap_or(Value::Null);
     let t = |s: &Option<String>| s.as_deref().map(opt_text).unwrap_or(Value::Null);
+    let private = f.zahlungsart.as_deref() == Some(PRIVATE);
+    let zahlungsart = if private { None } else { f.zahlungsart.clone() };
+    let pset = match (private, has_private(&tx.schema)) {
+        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37")),
+        (true, true) => ", Zahlung_Privat = 1",
+        (false, true) => ", Zahlung_Privat = NULL",
+        (false, false) => "",
+    };
     tx.execute_owned(
         &format!(
             "UPDATE {TABLE} SET Adr_ID = ?, Lieferant_Name = ?, Lieferant_Anschrift = ?, Lieferant_UStIdNr = ?, Lieferant_IBAN = ?, Fremd_Belegnr = ?, \
              Belegdatum = ?, Eingang_Am = ?, Faellig = ?, Brutto = {m}, Netto_19 = {m}, USt_19 = {m}, Netto_7 = {m}, USt_7 = {m}, Netto_0 = {m}, \
-             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ?, Zuordnung = ? WHERE ID = ?"
+             Buchungsfall = ?, Text = ?, Zahlungsart = ?, Bezahlt_Am = ?, Zahlungskonto_ID = ?, Bestellung_ID = ?, Projekt_ID = ?, Bemerkung = ?, Zuordnung = ?{pset} WHERE ID = ?"
         ),
         vec![
             opt_int(f.adr_id),
@@ -1244,7 +1287,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
             money_v(f.netto_0),
             t(&f.buchungsfall),
             t(&f.text),
-            t(&f.zahlungsart),
+            t(&zahlungsart),
             date_v(f.bezahlt_am),
             opt_int(f.zahlungskonto_id),
             opt_int(f.bestellung_id),
@@ -1375,11 +1418,20 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
     let (gegen, belegdatum) = match d.zahlungsart.as_deref() {
         None => (PAYABLES.to_string(), datum),
         Some(z) => {
-            let am = d.bezahlt_am.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: bezahlt per {z}, aber ohne Zahlungsdatum")))?;
+            // privately paid: the document date unless a date was set
+            let am = match z {
+                PRIVATE => d.bezahlt_am.or(Some(datum)),
+                _ => d.bezahlt_am,
+            };
+            let am = am.ok_or_else(|| invalid(format!("Eingangsbeleg {nr}: bezahlt per {z}, aber ohne Zahlungsdatum")))?;
             if am > today {
                 return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
             }
-            (journal::payment_account(Some(z))?.to_string(), am)
+            match z {
+                // the owner paid with private money: expense to private deposit (no payable, no payment)
+                PRIVATE => (PRIVATE_DEPOSIT.to_string(), am),
+                _ => (journal::payment_account(Some(z))?.to_string(), am),
+            }
         }
     };
     let kreditor = tx.scalar(&format!("SELECT Kreditor_Nr FROM {CREDITORS} WHERE Adr_ID = ?"), &[Value::Int(adr)]).await?.as_i64();
@@ -1484,7 +1536,7 @@ async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
     tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
-    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
+    let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_sql(tx.backend, has_private(&tx.schema))), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
     let d = doc_of(&r)?;
     let rows = rows_of(tx, id).await?;
     Ok((d, rows))
