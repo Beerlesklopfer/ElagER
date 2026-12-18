@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-18 – Journal: Saldo je Konto statt Summe (`fix/journal-saldo`)
+
+- **Fußzeile des Journals:** Statt einer Summe aller Beträge zeigt die Liste den Saldo je Konto über die angezeigten Buchungen (Soll positiv, Haben negativ, gerechnet in Cent). Die alte Summe zählte eine Stornobuchung als weiteren Umsatz mit (z. B. 2.099,13 € Rechnung + 2.099,13 € Storno + 1.079,54 € = 5.277,80 €); jetzt steht dort Forderungen 1400 1.079,54 € Soll und Erlöse 8195 1.079,54 € Haben. Mit Kontofilter bleibt nur dessen Saldo.
+
 ### 2026-12-18 – Finanzbuchhaltung J2: Eingangsbelege (`feat/fibu-j2`)
 
 - **Eingangsbelege** (Erweiterung **v35**, SQLite, PostgreSQL, MariaDB): neue Tabelle `elager_eingangsbeleg` mit Nummernkreis **`EB<Jahr>-0001`** (lückenlos, Jahr des Eingangs), Lieferant als Adresse und Schnappschuss, Rechnungsnummer des Lieferanten, Beträge je Satz, Aufwand (Buchungsfall), Datei als BLOB mit SHA-256, Quelle `manuell` oder `imap`. Status `neu` → `freigegeben` → `storniert` bzw. `verworfen`. **Nichts wird vor der Freigabe gebucht.** Sperr-Trigger wie bei den Rechnungen: Datei und Herkunft ab der Erfassung fest, ab `freigegeben` alles gesperrt (auch gegen REPLACE, `UPDATE OR REPLACE` und auf PostgreSQL TRUNCATE), Belege werden nie gelöscht.

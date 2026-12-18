@@ -35,7 +35,20 @@
   $effect(() => { mode; periode; load(); });
   function onText() { clearTimeout(timer); timer = setTimeout(load, 250); }
 
-  const sum = $derived(rows.reduce((s, r) => s + Number(r.betrag), 0));
+  // Balance per account over the shown bookings: debit (Soll) positive, credit (Haben)
+  // negative, in cents to avoid float drift. A plain sum of all amounts would count a
+  // reversal (Storno) as turnover instead of cancelling the original booking.
+  const balances = $derived.by(() => {
+    const m = new Map();
+    const add = (k, c) => { if (k) m.set(k, (m.get(k) ?? 0) + c); };
+    for (const r of rows) {
+      const c = Math.round(Number(r.betrag) * 100);
+      add(r.soll_konto, c);
+      add(r.haben_konto, -c);
+    }
+    return [...m].sort((a, b) => String(a[0]).localeCompare(String(b[0]), undefined, { numeric: true }))
+      .map(([k, c]) => ({ konto: k, saldo: c / 100 }));
+  });
   const openSum = $derived(items.reduce((s, r) => s + Number(r.saldo), 0));
 
   let backfilling = $state(false);
@@ -101,7 +114,17 @@
               </tr>
             {/each}
           </tbody>
-          <tfoot><tr><td colspan="4">{t('journal.count', { n: rows.length })}</td><td class="num mono">{euro(sum)}</td><td colspan="4"></td></tr></tfoot>
+          <tfoot>
+            <tr><td colspan="9">{t('journal.count', { n: rows.length })}</td></tr>
+            {#each balances as b (b.konto)}
+              <tr class="bal">
+                <td colspan="2">{t('journal.balance_of', { konto: b.konto })}</td>
+                <td class="mono" colspan="2">{b.saldo > 0 ? t('journal.debit') : b.saldo < 0 ? t('journal.credit') : ''}</td>
+                <td class="num mono">{euro(Math.abs(b.saldo))}</td>
+                <td colspan="4"></td>
+              </tr>
+            {/each}
+          </tfoot>
         </table>
       {:else if loaded}
         <p class="empty">{t('journal.empty')}</p>
@@ -146,6 +169,7 @@
   td { vertical-align: top; }
   tr.rev td { color: var(--ink-2); font-style: italic; }
   tfoot td { font-weight: 600; border-top: 1px solid var(--line-2); }
+  tfoot tr.bal td { font-weight: 400; border-top: none; }
   .bad { color: var(--danger, #b00020); }
   p.small { margin: 0; }
 </style>

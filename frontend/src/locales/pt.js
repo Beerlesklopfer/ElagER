@@ -2108,6 +2108,7 @@ export default {
   'journal.kind.Zahlungsstorno': "Estorno de pagamento",
   'journal.kind.Eigenbeleg': "Documento interno",
   'journal.count': "{n} lançamentos",
+  'journal.balance_of': "Saldo da conta {konto}",
   'journal.empty': "Sem lançamentos para esta seleção.",
   'journal.paid': "Pago",
   'journal.balance': "Saldo",
