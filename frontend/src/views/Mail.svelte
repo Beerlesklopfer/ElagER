@@ -225,17 +225,23 @@
 
   const chosen = () => (selected.length ? selected : []);
 
+  // the folder changed on the server since it was listed (409): show it anew
+  function failed(e) {
+    fail(e);
+    if (e?.status === 409) loadList(true);
+  }
+
   async function setFlag(flag, wert) {
     const uids = chosen();
     if (!uids.length) return;
     try {
-      await api.post(`/mail/accounts/${cur.konto}/flags`, { ordner: cur.ordner, uids, flag, wert });
+      await api.post(`/mail/accounts/${cur.konto}/flags`, { ordner: cur.ordner, uids, flag, wert, uidvalidity });
       for (const m of messages) {
         if (!uids.includes(m.uid)) continue;
         if (flag === 'gelesen') { if (m.gelesen !== wert) bumpUnseen(wert ? -1 : 1); m.gelesen = wert; }
         if (flag === 'markiert') m.markiert = wert;
       }
-    } catch (e) { fail(e); }
+    } catch (e) { failed(e); }
   }
   const toggleRead = () => setFlag('gelesen', !(one?.gelesen ?? messages.find((m) => m.uid === selected[0])?.gelesen));
   const toggleFlag = () => setFlag('markiert', !(one?.markiert ?? messages.find((m) => m.uid === selected[0])?.markiert));
@@ -263,26 +269,26 @@
           danger: true,
         });
         if (!ok) return;
-        await api.post(`/mail/accounts/${cur.konto}/delete`, { ordner: cur.ordner, uids, endgueltig: true, bestaetigt: true });
+        await api.post(`/mail/accounts/${cur.konto}/delete`, { ordner: cur.ordner, uids, endgueltig: true, bestaetigt: true, uidvalidity });
         toast(t('mail.purged', { n: uids.length }));
       } else {
-        const r = await api.post(`/mail/accounts/${cur.konto}/delete`, { ordner: cur.ordner, uids });
+        const r = await api.post(`/mail/accounts/${cur.konto}/delete`, { ordner: cur.ordner, uids, uidvalidity });
         toast(t('mail.trashed', { n: r.anzahl, ordner: r.papierkorb ?? '' }));
       }
       dropRows(uids);
       loadTree(cur.konto, true);
-    } catch (e) { fail(e); }
+    } catch (e) { failed(e); }
   }
 
   async function moveTo(target, uids = chosen(), from = cur.ordner) {
     if (!target || !uids.length || target === from) return;
     try {
-      await api.post(`/mail/accounts/${cur.konto}/move`, { ordner: from, uids, ziel: target });
+      await api.post(`/mail/accounts/${cur.konto}/move`, { ordner: from, uids, ziel: target, uidvalidity: from === cur.ordner ? uidvalidity : null });
       const f = curFolders.find((x) => x.name === target);
       toast(t('mail.moved', { n: uids.length, ordner: f?.pfad ?? target }));
       if (from === cur.ordner) dropRows(uids);
       loadTree(cur.konto, true);
-    } catch (e) { fail(e); }
+    } catch (e) { failed(e); }
   }
 
   // drag & drop: rows onto a folder of the same account
@@ -324,7 +330,7 @@
         ...tpl,
         konto_id: cur.konto,
         art,
-        bezug: { konto_id: cur.konto, ordner: cur.ordner, uid: m.uid },
+        bezug: { konto_id: cur.konto, ordner: cur.ordner, uid: m.uid, uidvalidity },
         originale: art === 'weiterleiten' ? (v?.anhaenge ?? []) : [],
         titel: t(`mail.title.${art}`, { betreff: tpl.betreff }),
       });
@@ -334,7 +340,7 @@
   function editDraft() {
     const v = view;
     if (!v) return;
-    const ref = { konto_id: cur.konto, ordner: cur.ordner, uid: v.uid };
+    const ref = { konto_id: cur.konto, ordner: cur.ordner, uid: v.uid, uidvalidity: v.uidvalidity };
     compose({
       konto_id: cur.konto,
       an: personsText(v.an), cc: personsText(v.cc), bcc: personsText(v.bcc),

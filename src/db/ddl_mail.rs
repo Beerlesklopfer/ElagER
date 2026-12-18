@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! DDL of the mail app (extension v33, domain: `domain::mail_links`).
+//! DDL of the mail app (extension v34, domain: `domain::mail_links`).
 //!
 //! * `elager_mail_link` – a received or sent mail assigned to a project, an
 //!   invoice or a purchase order: the mail account (`Konto_ID`, short name as
@@ -9,7 +9,7 @@
 //!   later), its `Message_ID` (the stable key), subject, sender and date as a
 //!   snapshot, and the target (`Ziel_Art` projekt | rechnung | bestellung,
 //!   `Ziel_ID`). One mail per target at most (unique index).
-//! * The role `admin` gets the new right `mail` once (marker [`ADMIN_MAIL_V33`]),
+//! * The role `admin` gets the new right `mail` once (marker [`ADMIN_MAIL_V34`]),
 //!   so "admin: everything" stays true; removing it afterwards sticks.
 //!
 //! The table follows EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and
@@ -23,8 +23,8 @@ use super::Backend;
 /// The mail app's tables (stamp/audit triggers, removed again by uninstall).
 pub const MAIL_TABLES: &[&str] = &["elager_mail_link"];
 
-/// Marker in `elager_meta`: the role admin got the right `mail` (v33).
-pub const ADMIN_MAIL_V33: &str = "rolle_admin_mail_v33";
+/// Marker in `elager_meta`: the role admin got the right `mail` (v34).
+pub const ADMIN_MAIL_V34: &str = "rolle_admin_mail_v34";
 
 /// Values of `elager_mail_link.Ziel_Art`.
 pub const TARGET_KINDS: &[&str] = &["projekt", "rechnung", "bestellung"];
@@ -90,7 +90,7 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
 /// The right `mail` for the role admin, once.
 fn admin_right(b: Backend) -> Vec<String> {
     let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
-    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{ADMIN_MAIL_V33}')");
+    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{ADMIN_MAIL_V34}')");
     let concat = match b {
         Backend::MySql => "CONCAT(COALESCE(Rechte, ''), ',mail')".to_string(),
         _ => "COALESCE(Rechte, '') || ',mail'".to_string(),
@@ -99,11 +99,11 @@ fn admin_right(b: Backend) -> Vec<String> {
         format!(
             "UPDATE elager_rolle SET Rechte = {concat} WHERE LOWER(Name) = 'admin' AND LOWER(COALESCE(Rechte, '')) NOT LIKE '%mail%' AND {todo}"
         ),
-        format!("INSERT INTO elager_meta (name, val, txt) SELECT '{ADMIN_MAIL_V33}', 1, 'Recht mail für admin'{dual} WHERE {todo}"),
+        format!("INSERT INTO elager_meta (name, val, txt) SELECT '{ADMIN_MAIL_V34}', 1, 'Recht mail für admin'{dual} WHERE {todo}"),
     ]
 }
 
-/// All statements of v33 (each idempotent; needs the sales tables and their
+/// All statements of v34 (each idempotent; needs the sales tables and their
 /// PostgreSQL functions, i.e. `ddl_sales::statements` first, and the user tables).
 pub fn statements(b: Backend) -> Vec<String> {
     let checks = checks();
@@ -128,7 +128,7 @@ mod tests {
             let s = statements(b).join("\n");
             assert!(s.contains("CREATE TABLE IF NOT EXISTS elager_mail_link ("), "{b:?}");
             assert!(s.contains("elager_mail_link_ux"), "{b:?}");
-            assert!(s.contains(ADMIN_MAIL_V33), "{b:?}");
+            assert!(s.contains(ADMIN_MAIL_V34), "{b:?}");
         }
     }
 }

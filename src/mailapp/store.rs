@@ -55,6 +55,17 @@ pub struct HeaderItem {
     pub header: Vec<u8>,
 }
 
+/// What the server can do beyond IMAP4rev1 (CAPABILITY).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caps {
+    /// MOVE (RFC 6851)
+    pub mv: bool,
+    /// UIDPLUS (RFC 4315): UID EXPUNGE removes exactly the given messages;
+    /// without it ElageR never expunges (EXPUNGE would remove every
+    /// message marked `\Deleted` in the folder, also other clients' ones).
+    pub uidplus: bool,
+}
+
 /// The operations of a mailbox. Every message operation works on the folder
 /// chosen last by [`MailStore::select`].
 pub trait MailStore: Send {
@@ -71,9 +82,14 @@ pub trait MailStore: Send {
     fn fetch_message(&mut self, uid: u32) -> impl Future<Output = Result<Option<Vec<u8>>>> + Send;
     /// Adds (`add`) or removes the flags (`\Seen`, `\Flagged` …, space separated).
     fn store_flags(&mut self, uids: &[u32], add: bool, flags: &str) -> impl Future<Output = Result<()>> + Send;
-    /// Moves the messages into `target`.
+    /// The capabilities of the server.
+    fn caps(&self) -> Caps;
+    /// Moves the messages into `target` (UID MOVE; only with [`Caps::mv`]).
     fn move_to(&mut self, uids: &[u32], target: &str) -> impl Future<Output = Result<()>> + Send;
-    /// Deletes the messages for good (`\Deleted` and expunge of exactly these).
+    /// Copies the messages into `target` (UID COPY).
+    fn copy_to(&mut self, uids: &[u32], target: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Removes exactly these messages, which must carry `\Deleted` (UID
+    /// EXPUNGE; only with [`Caps::uidplus`], refused otherwise).
     fn expunge(&mut self, uids: &[u32]) -> impl Future<Output = Result<()>> + Send;
     /// Puts `message` into `folder` with `flags` (e.g. `(\Seen \Draft)`).
     fn append(&mut self, folder: &str, flags: &str, message: &[u8]) -> impl Future<Output = Result<()>> + Send;
@@ -102,6 +118,9 @@ pub mod fake {
         pub selected: Option<String>,
         /// commands seen (for assertions)
         pub log: Vec<String>,
+        /// the server lacks MOVE / UIDPLUS
+        pub no_move: bool,
+        pub no_uidplus: bool,
     }
 
     impl FakeStore {
@@ -133,13 +152,17 @@ pub mod fake {
 
     /// The few search criteria the app builds: `ALL`, `UID a:b`, and one
     /// `FROM`/`SUBJECT`/`BODY`/`TEXT` "…" (case-insensitive substring).
-    fn matches(criteria: &str, uid: u32, raw: &str) -> bool {
+    fn matches(criteria: &str, uid: u32, flags: &[String], raw: &str) -> bool {
         let mut ok = true;
         let mut rest = criteria.trim();
         while !rest.is_empty() {
             let (word, tail) = rest.split_once(' ').unwrap_or((rest, ""));
             match word.to_ascii_uppercase().as_str() {
                 "ALL" | "CHARSET" | "UTF-8" => rest = tail.trim_start(),
+                "UNDELETED" => {
+                    ok &= !flags.iter().any(|f| f.eq_ignore_ascii_case("\\Deleted"));
+                    rest = tail.trim_start();
+                }
                 "UID" => {
                     let (range, t) = tail.split_once(' ').unwrap_or((tail, ""));
                     let (a, b) = range.split_once(':').unwrap_or((range, range));
@@ -197,7 +220,7 @@ pub mod fake {
         async fn search(&mut self, criteria: &str) -> Result<Vec<u32>> {
             self.log.push(format!("SEARCH {criteria}"));
             let f = self.cur()?;
-            Ok(f.messages.iter().filter(|(u, (_, raw))| matches(criteria, **u, &String::from_utf8_lossy(raw))).map(|(u, _)| *u).collect())
+            Ok(f.messages.iter().filter(|(u, (fl, raw))| matches(criteria, **u, fl, &String::from_utf8_lossy(raw))).map(|(u, _)| *u).collect())
         }
         async fn fetch_headers(&mut self, uids: &[u32]) -> Result<Vec<HeaderItem>> {
             self.log.push(format!("FETCH {}", uids.len()));
@@ -229,8 +252,28 @@ pub mod fake {
             }
             Ok(())
         }
+        fn caps(&self) -> Caps {
+            Caps { mv: !self.no_move, uidplus: !self.no_uidplus }
+        }
+        async fn copy_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
+            self.log.push(format!("COPY {target}"));
+            let copies: Vec<_> = {
+                let f = self.cur()?;
+                uids.iter().filter_map(|u| f.messages.get(u).cloned()).collect()
+            };
+            let t = self.folders.get_mut(target).ok_or_else(|| anyhow!("NO [TRYCREATE] {target} fehlt"))?;
+            for (mut fl, raw) in copies {
+                fl.retain(|x| !x.eq_ignore_ascii_case("\\Deleted"));
+                t.messages.insert(t.next_uid, (fl, raw));
+                t.next_uid += 1;
+            }
+            Ok(())
+        }
         async fn move_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
             self.log.push(format!("MOVE {target}"));
+            if self.no_move {
+                bail!("BAD MOVE nicht unterstützt");
+            }
             if !self.folders.contains_key(target) {
                 bail!("NO [TRYCREATE] {target} fehlt");
             }
@@ -252,9 +295,14 @@ pub mod fake {
         }
         async fn expunge(&mut self, uids: &[u32]) -> Result<()> {
             self.log.push("EXPUNGE".into());
+            if self.no_uidplus {
+                bail!("BAD UID EXPUNGE nicht unterstützt");
+            }
             let f = self.cur()?;
             for u in uids {
-                f.messages.remove(u);
+                if f.messages.get(u).is_some_and(|(fl, _)| fl.iter().any(|x| x.eq_ignore_ascii_case("\\Deleted"))) {
+                    f.messages.remove(u);
+                }
             }
             Ok(())
         }

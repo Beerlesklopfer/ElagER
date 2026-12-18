@@ -278,7 +278,9 @@ pub fn sanitize_html(html: &str, images: bool, cids: HashMap<String, String>) ->
                     if ["expression(", "javascript:", "behavior:", "-moz-binding", "@import"].iter().any(|bad| compact.contains(bad)) {
                         return None;
                     }
-                    if compact.contains("url(") && !images {
+                    // CSS escapes (\75rl( is url() and image-set() can load pictures
+                    // in ways a substring check misses: the whole value goes
+                    if !images && (compact.contains("url(") || value.contains('\\') || compact.contains("image-set(")) {
                         b2.fetch_add(1, Ordering::Relaxed);
                         return None;
                     }
@@ -367,6 +369,28 @@ mod tests {
         assert!(body.contains("Hallo"));
         assert_eq!(blocked, 1, "the style url() counts as a blocked picture");
         assert!(p.contains("Content-Security-Policy") && p.contains("default-src 'none'") && p.contains("img-src data:;"), "{p}");
+    }
+
+    /// Escapes and image-set() in a style: without "Bilder laden" the whole
+    /// style goes and counts as a blocked picture.
+    #[test]
+    fn escaped_style_urls_are_dropped() {
+        for html in [
+            r#"<div style="background:\75rl(https://evil.example/t.gif)">x</div>"#,
+            r#"<div style="background-image:-webkit-IMAGE-SET('https://evil.example/t.gif' 1x)">x</div>"#,
+            r#"<div style="color:red;background:Image-Set(&quot;https://evil.example/t.gif&quot; 1x)">x</div>"#,
+            r#"<div style="font-family:'a\'b'">x</div>"#,
+        ] {
+            let (p, blocked) = page(html, false);
+            let body = p.split("<body>").nth(1).unwrap();
+            assert!(!body.contains("style=") && !body.contains("evil.example"), "{body}");
+            assert_eq!(blocked, 1, "{html}");
+        }
+        let (p, blocked) = page(r#"<div style="color:red">x</div>"#, false);
+        assert!(p.contains("style=\"color:red\"") && blocked == 0, "{p}");
+        // with pictures allowed the style stays (the CSP still applies)
+        let (p, _) = page(r#"<div style="background:image-set('https://ok.example/a.png' 1x)">x</div>"#, true);
+        assert!(p.contains("image-set"), "{p}");
     }
 
     #[test]

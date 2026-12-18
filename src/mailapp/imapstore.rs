@@ -14,7 +14,7 @@
 //!   changed account never reuses an old login.
 //! * Lists fetch headers only; a message body only when it is opened.
 
-use super::store::{FolderInfo, HeaderItem, MailStore, Selected, Special};
+use super::store::{Caps, FolderInfo, HeaderItem, MailStore, Selected, Special};
 use crate::imap::{clean, Session, Settings};
 use anyhow::{anyhow, bail, Result};
 use async_imap::types::{Flag, NameAttribute};
@@ -208,32 +208,33 @@ impl MailStore for ImapStore {
         Ok(())
     }
 
+    fn caps(&self) -> Caps {
+        Caps { mv: self.has_move, uidplus: self.has_uidplus }
+    }
+
     async fn move_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
         check_name(target)?;
-        if self.has_move {
-            return self.session.uid_mv(uid_set(uids), target).await.map_err(|e| anyhow!("Verschieben nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)));
+        if !self.has_move {
+            bail!("Der Mailserver kann kein MOVE");
         }
-        // without MOVE: copy, then delete exactly these from the source
-        self.session.uid_copy(uid_set(uids), target).await.map_err(|e| anyhow!("Kopieren nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)))?;
-        self.expunge(uids).await
+        self.session.uid_mv(uid_set(uids), target).await.map_err(|e| anyhow!("Verschieben nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)))
+    }
+
+    async fn copy_to(&mut self, uids: &[u32], target: &str) -> Result<()> {
+        check_name(target)?;
+        self.session.uid_copy(uid_set(uids), target).await.map_err(|e| anyhow!("Kopieren nach „{}“: {}", super::utf7::decode(target), clean(e, &self.secret)))
     }
 
     async fn expunge(&mut self, uids: &[u32]) -> Result<()> {
-        self.store_flags(uids, true, "\\Deleted").await?;
+        // never a plain EXPUNGE: it would remove every \Deleted message of the folder
+        if !self.has_uidplus {
+            bail!("{}", super::service::NO_UIDPLUS);
+        }
         let secret = self.secret.clone();
-        if self.has_uidplus {
-            let s = self.session.uid_expunge(uid_set(uids)).await.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
-            let mut s = std::pin::pin!(s);
-            while let Some(r) = s.next().await {
-                r.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
-            }
-        } else {
-            // no UIDPLUS: EXPUNGE removes every message marked \Deleted in the folder
-            let s = self.session.expunge().await.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
-            let mut s = std::pin::pin!(s);
-            while let Some(r) = s.next().await {
-                r.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
-            }
+        let s = self.session.uid_expunge(uid_set(uids)).await.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
+        let mut s = std::pin::pin!(s);
+        while let Some(r) = s.next().await {
+            r.map_err(|e| anyhow!("Löschen: {}", clean(e, &secret)))?;
         }
         Ok(())
     }
@@ -415,8 +416,8 @@ mod tests {
         assert!(p.nachrichten[0].gelesen);
         let (_, raw) = super::super::service::read(&mut st, "INBOX", 9, false).await.unwrap();
         assert!(String::from_utf8_lossy(&raw).contains("Hallo"));
-        super::super::service::delete(&mut st, &tree, "INBOX", &[9], false, false).await.unwrap();
-        super::super::service::delete(&mut st, &tree, "M&APw-ll", &[9], true, true).await.unwrap();
+        super::super::service::delete(&mut st, &tree, "INBOX", &[9], false, false, None).await.unwrap();
+        super::super::service::delete(&mut st, &tree, "M&APw-ll", &[9], true, true, None).await.unwrap();
         let _ = st.session.logout().await;
         let seen = h.await.unwrap();
         assert!(seen.iter().any(|c| c.starts_with("EXAMINE \"INBOX\"")), "{seen:?}");

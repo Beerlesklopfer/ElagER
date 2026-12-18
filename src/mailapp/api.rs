@@ -236,6 +236,9 @@ struct UidsReq {
     endgueltig: bool,
     #[serde(default)]
     bestaetigt: bool,
+    /// UIDVALIDITY the UIDs were listed with (409 when the folder changed)
+    #[serde(default)]
+    uidvalidity: Option<u32>,
 }
 
 async fn flags(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(b): Json<UidsReq>) -> R<J> {
@@ -243,7 +246,7 @@ async fn flags(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Js
     let a = account(&st, id).await?;
     let flag = b.flag.clone().ok_or_else(|| invalid("flag fehlt (gelesen, markiert …)"))?;
     let on = b.wert.unwrap_or(true);
-    with_store(&st, &a, move |s| Box::pin(async move { service::set_flag(s, &b.ordner, &b.uids, &flag, on).await })).await?;
+    with_store(&st, &a, move |s| Box::pin(async move { service::set_flag(s, &b.ordner, &b.uids, &flag, on, b.uidvalidity).await })).await?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -253,7 +256,7 @@ async fn move_messages(State(st): State<Shared>, access: Access, Path(id): Path<
     let target = b.ziel.clone().ok_or_else(|| invalid("ziel fehlt"))?;
     let tree = super::tree(&st, &a).await?;
     let t2 = target.clone();
-    with_store(&st, &a, move |s| Box::pin(async move { service::move_to(s, &tree, &b.ordner, &b.uids, &t2).await })).await?;
+    with_store(&st, &a, move |s| Box::pin(async move { service::move_to(s, &tree, &b.ordner, &b.uids, &t2, b.uidvalidity).await })).await?;
     Ok(Json(json!({"ok": true, "ziel": target})))
 }
 
@@ -262,7 +265,7 @@ async fn delete(State(st): State<Shared>, access: Access, User(actor): User, Pat
     let a = account(&st, id).await?;
     let tree = super::tree(&st, &a).await?;
     let (folder, n) = (b.ordner.clone(), b.uids.len());
-    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &tree, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt).await })).await?;
+    let d = with_store(&st, &a, move |s| Box::pin(async move { service::delete(s, &tree, &b.ordner, &b.uids, b.endgueltig, b.bestaetigt, b.uidvalidity).await })).await?;
     if d.endgueltig {
         tracing::info!("Mail-App: {n} Nachricht(en) in „{}“ von Konto „{}“ endgültig gelöscht von {}", super::utf7::decode(&folder), a.kurzname, actor.user);
     }
@@ -298,11 +301,26 @@ async fn datasheet(State(st): State<Shared>, access: Access, User(actor): User, 
 }
 
 /// A message to refer to (answered, forwarded, a draft being edited).
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct MsgRef {
     pub konto_id: i64,
     pub ordner: String,
     pub uid: u32,
+    /// UIDVALIDITY the UID was read with (checked where the message is changed)
+    #[serde(default)]
+    pub uidvalidity: Option<u32>,
+}
+
+/// The draft being edited (`entwurf`): only a message of the Drafts folder
+/// of the sending account, else 400 – a send or save must never remove
+/// another message.
+pub fn draft_ref(entwurf: Option<&MsgRef>, konto_id: i64, tree: &[service::FolderView]) -> anyhow::Result<Option<MsgRef>> {
+    let Some(e) = entwurf else { return Ok(None) };
+    let drafts = service::find_special(tree, Special::Drafts).map(|f| f.name.as_str());
+    if e.konto_id != konto_id || drafts != Some(e.ordner.as_str()) || e.uid == 0 {
+        return Err(invalid("Entwurf: nur eine Nachricht im Entwürfe-Ordner des sendenden Kontos"));
+    }
+    Ok(Some(e.clone()))
 }
 
 #[derive(Deserialize, Clone)]
@@ -412,6 +430,10 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
     let a = account(st, b.konto_id).await?;
     let ini = load_ini(st).await?;
     let cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
+    let draft = match &b.entwurf {
+        Some(_) => draft_ref(b.entwurf.as_ref(), b.konto_id, &super::tree(st, &a).await?)?,
+        None => None,
+    };
     let original = referred(st, b.bezug.as_ref()).await?;
     let out = outgoing(b, original.as_deref())?;
     let (msg, id) = compose::build(&cfg.sender, &out, false).map_err(|e| invalid(e.to_string()))?;
@@ -449,7 +471,6 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
         (Some(r), Some(Kind::Forward)) => Some((r.clone(), "$Forwarded")),
         _ => None,
     };
-    let draft = b.entwurf.clone();
     if mark.is_some() || draft.is_some() {
         let st2 = st.clone();
         tokio::spawn(async move {
@@ -457,7 +478,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
                 if let Ok(acc) = account(&st2, r.konto_id).await {
                     let _ = with_store(&st2, &acc, move |s| {
                         Box::pin(async move {
-                            s.select(&r.ordner, true).await?;
+                            service::select_write(s, &r.ordner, r.uidvalidity).await?;
                             s.store_flags(&[r.uid], true, flag).await
                         })
                     })
@@ -468,8 +489,8 @@ pub async fn send_mail(st: &Shared, actor: &Actor, b: &ComposeReq) -> anyhow::Re
                 if let Ok(acc) = account(&st2, d.konto_id).await {
                     if let Err(e) = with_store(&st2, &acc, move |s| {
                         Box::pin(async move {
-                            s.select(&d.ordner, true).await?;
-                            s.expunge(&[d.uid]).await
+                            service::select_write(s, &d.ordner, d.uidvalidity).await?;
+                            service::discard(s, &[d.uid]).await.map(|_| ())
                         })
                     })
                     .await
@@ -497,9 +518,8 @@ async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<Comp
     let (msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
     let bytes = msg.formatted();
     let tree = super::tree(&st, &a).await?;
-    let drafts = service::find_special(&tree, Special::Drafts).map(|f| f.name.clone());
     // the older version is replaced only when it lies in this account's Drafts folder
-    let replace = b.entwurf.as_ref().filter(|e| e.konto_id == b.konto_id && Some(&e.ordner) == drafts.as_ref()).map(|e| e.uid);
+    let replace = draft_ref(b.entwurf.as_ref(), b.konto_id, &tree)?.map(|e| (e.uid, e.uidvalidity));
     let folder = with_store(&st, &a, move |s| Box::pin(async move { service::save_draft(s, &tree, &bytes, replace).await })).await?;
     Ok(Json(json!({"ok": true, "ordner": folder})))
 }
@@ -608,6 +628,23 @@ async fn link_delete(State(st): State<Shared>, access: Access, User(actor): User
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// send and save take a draft only from the Drafts folder of the sending account.
+    #[test]
+    fn draft_only_from_the_drafts_folder() {
+        let info = |n: &str, sp| super::super::store::FolderInfo { name: n.into(), delimiter: Some("/".into()), special: sp, noselect: false, total: None, unseen: None };
+        let tree = service::folder_tree(&[info("INBOX", None), info("Entw&APw-rfe", Some(Special::Drafts))], None);
+        let r = |konto_id, ordner: &str, uid| MsgRef { konto_id, ordner: ordner.into(), uid, uidvalidity: Some(5) };
+        assert!(draft_ref(None, 1, &tree).unwrap().is_none());
+        let ok = draft_ref(Some(&r(1, "Entw&APw-rfe", 3)), 1, &tree).unwrap().unwrap();
+        assert_eq!((ok.uid, ok.uidvalidity), (3, Some(5)));
+        for bad in [r(1, "INBOX", 3), r(2, "Entw&APw-rfe", 3), r(1, "Entwürfe", 3), r(1, "Entw&APw-rfe", 0)] {
+            let e = draft_ref(Some(&bad), 1, &tree).unwrap_err();
+            assert!(matches!(e.downcast_ref::<domain::DomainError>(), Some(domain::DomainError::Invalid(_))), "{e}");
+        }
+        // no Drafts folder at all: no draft
+        assert!(draft_ref(Some(&r(1, "Drafts", 3)), 1, &service::folder_tree(&[info("INBOX", None)], None)).is_err());
+    }
 
     #[test]
     fn outgoing_of_a_forward_and_reply() {

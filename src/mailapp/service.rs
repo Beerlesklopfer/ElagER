@@ -7,9 +7,9 @@
 //! confirmed) and drafts.
 
 use super::parse::{self, ListItem};
-use super::store::{FolderInfo, MailStore, Special};
+use super::store::{FolderInfo, MailStore, Selected, Special};
 use super::utf7;
-use crate::domain::invalid;
+use crate::domain::{conflict, invalid};
 use anyhow::Result;
 use serde::Serialize;
 
@@ -189,9 +189,10 @@ pub async fn list_page<S: MailStore>(s: &mut S, folder: &str, before: Option<u32
     if before == Some(0) || before == Some(1) || sel.exists == 0 {
         return Ok(page);
     }
+    // messages only marked \Deleted (a server without UIDPLUS) are not shown
     let mut criteria = match before {
-        Some(b) => format!("UID 1:{}", b - 1),
-        None => "ALL".to_string(),
+        Some(b) => format!("UID 1:{} UNDELETED", b - 1),
+        None => "UNDELETED".to_string(),
     };
     if let Some((field, text)) = search {
         let c = search_criteria(field, text)?;
@@ -254,16 +255,56 @@ fn check_uids(uids: &[u32]) -> Result<()> {
     Ok(())
 }
 
+/// Refusal of a permanent delete on a server without UIDPLUS.
+pub const NO_UIDPLUS: &str = "Server unterstützt UIDPLUS nicht – endgültiges Löschen nicht möglich";
+
+/// Refusal when the folder changed (UIDVALIDITY) since the GUI listed it.
+pub const STALE: &str = "Ordner wurde zwischenzeitlich verändert, bitte neu laden";
+
+/// Opens `folder` for writing; `expect`: the UIDVALIDITY the caller listed
+/// the UIDs with (a different one means other messages: 409).
+pub async fn select_write<S: MailStore>(s: &mut S, folder: &str, expect: Option<u32>) -> Result<Selected> {
+    let sel = s.select(folder, true).await?;
+    if expect.is_some_and(|v| v != sel.uidvalidity) {
+        return Err(conflict(STALE));
+    }
+    Ok(sel)
+}
+
+/// Removes messages of the selected folder: `\Deleted`, then UID EXPUNGE
+/// where the server has UIDPLUS; without it they stay marked only (never a
+/// plain EXPUNGE, which would take other `\Deleted` messages along).
+/// Returns whether they are gone.
+pub async fn discard<S: MailStore>(s: &mut S, uids: &[u32]) -> Result<bool> {
+    s.store_flags(uids, true, "\\Deleted").await?;
+    if !s.caps().uidplus {
+        return Ok(false);
+    }
+    s.expunge(uids).await?;
+    Ok(true)
+}
+
+/// Moves messages of the selected folder into `target`: MOVE, else COPY and
+/// [`discard`].
+pub async fn relocate<S: MailStore>(s: &mut S, uids: &[u32], target: &str) -> Result<()> {
+    if s.caps().mv {
+        return s.move_to(uids, target).await;
+    }
+    s.copy_to(uids, target).await?;
+    discard(s, uids).await?;
+    Ok(())
+}
+
 /// Sets or clears a flag.
-pub async fn set_flag<S: MailStore>(s: &mut S, folder: &str, uids: &[u32], flag: &str, on: bool) -> Result<()> {
+pub async fn set_flag<S: MailStore>(s: &mut S, folder: &str, uids: &[u32], flag: &str, on: bool, expect: Option<u32>) -> Result<()> {
     check_uids(uids)?;
     let f = flag_name(flag)?;
-    s.select(folder, true).await?;
+    select_write(s, folder, expect).await?;
     s.store_flags(uids, on, f).await
 }
 
 /// Moves messages into `target` (a selectable folder of the tree).
-pub async fn move_to<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], target: &str) -> Result<()> {
+pub async fn move_to<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], target: &str, expect: Option<u32>) -> Result<()> {
     check_uids(uids)?;
     if folder == target {
         return Err(invalid("Quell- und Zielordner sind gleich"));
@@ -271,8 +312,8 @@ pub async fn move_to<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &s
     if !folders.iter().any(|f| f.name == target && !f.noselect) {
         return Err(invalid(format!("Zielordner „{}“ gibt es nicht", utf7::decode(target))));
     }
-    s.select(folder, true).await?;
-    s.move_to(uids, target).await
+    select_write(s, folder, expect).await?;
+    relocate(s, uids, target).await
 }
 
 /// What [`delete`] did.
@@ -288,7 +329,7 @@ pub struct Deleted {
 /// Deletes messages: into the trash (special-use `\Trash`, else a folder
 /// named Trash/Papierkorb …); inside the trash only for good, and only with
 /// `confirmed` (the GUI asks first).
-pub async fn delete<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], permanent: bool, confirmed: bool) -> Result<Deleted> {
+pub async fn delete<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &str, uids: &[u32], permanent: bool, confirmed: bool, expect: Option<u32>) -> Result<Deleted> {
     check_uids(uids)?;
     let trash = find_special(folders, Special::Trash);
     let in_trash = trash.is_some_and(|t| t.name == folder);
@@ -299,25 +340,34 @@ pub async fn delete<S: MailStore>(s: &mut S, folders: &[FolderView], folder: &st
         if !confirmed {
             return Err(invalid("Endgültig löschen nur nach Bestätigung (bestaetigt: true): die Nachrichten sind danach unwiederbringlich weg"));
         }
-        s.select(folder, true).await?;
-        s.expunge(uids).await?;
+        if !s.caps().uidplus {
+            return Err(conflict(NO_UIDPLUS));
+        }
+        select_write(s, folder, expect).await?;
+        discard(s, uids).await?;
         return Ok(Deleted { papierkorb: None, endgueltig: true, anzahl: uids.len() });
     }
     let t = trash.ok_or_else(|| invalid("Kein Papierkorb gefunden (Ordner mit \\Trash oder namens Trash/Papierkorb): Nachricht nicht gelöscht"))?;
-    s.select(folder, true).await?;
-    s.move_to(uids, &t.name).await?;
+    select_write(s, folder, expect).await?;
+    relocate(s, uids, &t.name).await?;
     Ok(Deleted { papierkorb: Some(t.name.clone()), endgueltig: false, anzahl: uids.len() })
 }
 
 /// Stores a draft in the Drafts folder (flags `\Draft \Seen`); `replace`:
-/// the UID of the older version there, deleted afterwards. Returns the folder.
-pub async fn save_draft<S: MailStore>(s: &mut S, folders: &[FolderView], message: &[u8], replace: Option<u32>) -> Result<String> {
+/// the UID of the older version there (with the UIDVALIDITY it was read
+/// with), removed afterwards (see [`discard`]). Returns the folder.
+pub async fn save_draft<S: MailStore>(s: &mut S, folders: &[FolderView], message: &[u8], replace: Option<(u32, Option<u32>)>) -> Result<String> {
     let drafts = find_special(folders, Special::Drafts).ok_or_else(|| invalid("Kein Entwürfe-Ordner gefunden (Ordner mit \\Drafts oder namens Drafts/Entwürfe)"))?;
     let name = drafts.name.clone();
+    // a stale UID would hit another message: check before anything is stored
+    let replace = replace.filter(|(u, _)| *u > 0);
+    if let Some((_, v)) = replace {
+        select_write(s, &name, v).await?;
+    }
     s.append(&name, "(\\Draft \\Seen)", message).await?;
-    if let Some(old) = replace.filter(|u| *u > 0) {
-        s.select(&name, true).await?;
-        s.expunge(&[old]).await?;
+    if let Some((old, v)) = replace {
+        select_write(s, &name, v).await?;
+        discard(s, &[old]).await?;
     }
     Ok(name)
 }
@@ -390,7 +440,7 @@ mod tests {
         // search by sender, only headers fetched
         let p = list_page(&mut s, "INBOX", None, 50, Some(("von", "reichelt"))).await.unwrap();
         assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [3]);
-        assert!(s.log.iter().any(|l| l.starts_with("SEARCH ALL FROM \"reichelt\"")), "{:?}", s.log);
+        assert!(s.log.iter().any(|l| l.starts_with("SEARCH UNDELETED FROM \"reichelt\"")), "{:?}", s.log);
         assert!(s.log.iter().all(|l| !l.starts_with("SELECT")), "the list examines, never selects: {:?}", s.log);
     }
 
@@ -406,46 +456,91 @@ mod tests {
     #[tokio::test]
     async fn delete_moves_to_trash_and_purges_only_there() {
         let (mut s, tree) = store();
-        let d = delete(&mut s, &tree, "INBOX", &[7, 6], false, false).await.unwrap();
+        let d = delete(&mut s, &tree, "INBOX", &[7, 6], false, false, None).await.unwrap();
         assert_eq!(d, Deleted { papierkorb: Some("Trash".into()), endgueltig: false, anzahl: 2 });
         assert_eq!(s.uids("INBOX"), [1, 2, 3, 4, 5]);
         assert_eq!(s.uids("Trash").len(), 2);
         // for good: not outside the trash, not without confirmation
-        let e = delete(&mut s, &tree, "INBOX", &[5], true, true).await.unwrap_err().to_string();
+        let e = delete(&mut s, &tree, "INBOX", &[5], true, true, None).await.unwrap_err().to_string();
         assert!(e.contains("nur im Papierkorb"), "{e}");
         assert_eq!(s.uids("INBOX").len(), 5);
-        let e = delete(&mut s, &tree, "Trash", &[1], false, false).await.unwrap_err().to_string();
+        let e = delete(&mut s, &tree, "Trash", &[1], false, false, None).await.unwrap_err().to_string();
         assert!(e.contains("Bestätigung"), "{e}");
         assert_eq!(s.uids("Trash").len(), 2);
-        let d = delete(&mut s, &tree, "Trash", &[1], true, true).await.unwrap();
+        let d = delete(&mut s, &tree, "Trash", &[1], true, true, None).await.unwrap();
         assert!(d.endgueltig);
         assert_eq!(s.uids("Trash"), [2]);
         // no trash at all: nothing is deleted
         let mut bare = FakeStore::new(&[("INBOX", None)]);
         bare.put("INBOX", &[], &mail(1, "a@b", "x"));
         let t = folder_tree(&[info("INBOX", None)], None);
-        assert!(delete(&mut bare, &t, "INBOX", &[1], false, false).await.is_err());
+        assert!(delete(&mut bare, &t, "INBOX", &[1], false, false, None).await.is_err());
         assert_eq!(bare.uids("INBOX"), [1]);
     }
 
     #[tokio::test]
     async fn flags_move_read_and_drafts() {
         let (mut s, tree) = store();
-        set_flag(&mut s, "INBOX", &[1], "markiert", true).await.unwrap();
+        set_flag(&mut s, "INBOX", &[1], "markiert", true, None).await.unwrap();
         assert!(s.folders["INBOX"].messages[&1].0.contains(&"\\Flagged".to_string()));
-        assert!(set_flag(&mut s, "INBOX", &[1], "geloescht", true).await.is_err(), "\\Deleted is never set this way");
+        assert!(set_flag(&mut s, "INBOX", &[1], "geloescht", true, None).await.is_err(), "\\Deleted is never set this way");
         let (_, raw) = read(&mut s, "INBOX", 1, true).await.unwrap();
         assert!(String::from_utf8_lossy(&raw).contains("Text 1"));
         assert!(s.folders["INBOX"].messages[&1].0.contains(&"\\Seen".to_string()));
-        move_to(&mut s, &tree, "INBOX", &[1], "Archiv").await.unwrap();
+        move_to(&mut s, &tree, "INBOX", &[1], "Archiv", None).await.unwrap();
         assert_eq!(s.uids("Archiv").len(), 1);
-        assert!(move_to(&mut s, &tree, "INBOX", &[2], "Gibtsnicht").await.is_err());
+        assert!(move_to(&mut s, &tree, "INBOX", &[2], "Gibtsnicht", None).await.is_err());
         assert!(read(&mut s, "INBOX", 1, false).await.is_err(), "moved away");
         let f = save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
         assert_eq!(f, "Drafts");
         let first = s.uids("Drafts")[0];
-        save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", Some(first)).await.unwrap();
+        save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", Some((first, None))).await.unwrap();
         assert_eq!(s.uids("Drafts").len(), 1, "the older draft is replaced");
         assert!(s.folders["Drafts"].messages.values().all(|(f, _)| f.contains(&"\\Draft".to_string())));
+    }
+
+    /// Without UIDPLUS ElageR never expunges: moving (no MOVE either) and
+    /// replacing a draft only mark \Deleted, the marked ones disappear from
+    /// the list, deleting for good is refused.
+    #[tokio::test]
+    async fn no_expunge_without_uidplus() {
+        let (mut s, tree) = store();
+        s.no_move = true;
+        s.no_uidplus = true;
+        let d = delete(&mut s, &tree, "INBOX", &[7], false, false, None).await.unwrap();
+        assert_eq!(d.papierkorb.as_deref(), Some("Trash"));
+        assert_eq!(s.uids("Trash").len(), 1, "copied into the trash");
+        assert!(s.folders["INBOX"].messages[&7].0.iter().any(|f| f == "\\Deleted"), "only marked");
+        move_to(&mut s, &tree, "INBOX", &[6], "Archiv", None).await.unwrap();
+        assert_eq!(s.uids("Archiv").len(), 1);
+        let p = list_page(&mut s, "INBOX", None, 50, None).await.unwrap();
+        assert_eq!(p.nachrichten.iter().map(|m| m.uid).collect::<Vec<_>>(), [5, 4, 3, 2, 1], "marked ones hidden");
+        save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        let first = s.uids("Drafts")[0];
+        save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", Some((first, None))).await.unwrap();
+        assert!(s.folders["Drafts"].messages[&first].0.iter().any(|f| f == "\\Deleted"));
+        let e = delete(&mut s, &tree, "Trash", &[1], true, true, None).await.unwrap_err().to_string();
+        assert!(e.contains("UIDPLUS"), "{e}");
+        assert!(s.log.iter().all(|l| l != "EXPUNGE" && !l.starts_with("MOVE")), "{:?}", s.log);
+        assert_eq!(s.uids("Trash").len(), 1, "nothing deleted for good");
+    }
+
+    /// A UIDVALIDITY other than the one the GUI listed with: 409, nothing changed.
+    #[tokio::test]
+    async fn stale_uidvalidity_is_refused() {
+        let (mut s, tree) = store();
+        let v = s.folders["INBOX"].uidvalidity;
+        let e = set_flag(&mut s, "INBOX", &[1], "markiert", true, Some(v + 1)).await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<crate::domain::DomainError>(), Some(crate::domain::DomainError::Conflict(_))), "{e}");
+        assert!(e.to_string().contains("neu laden"));
+        assert!(move_to(&mut s, &tree, "INBOX", &[1], "Archiv", Some(v + 1)).await.is_err());
+        assert!(delete(&mut s, &tree, "INBOX", &[1], false, false, Some(v + 1)).await.is_err());
+        assert_eq!(s.uids("INBOX").len(), 7);
+        assert!(s.folders["INBOX"].messages[&1].0.is_empty());
+        set_flag(&mut s, "INBOX", &[1], "markiert", true, Some(v)).await.unwrap();
+        save_draft(&mut s, &tree, b"Subject: E\r\n\r\nx", None).await.unwrap();
+        let dv = s.folders["Drafts"].uidvalidity;
+        assert!(save_draft(&mut s, &tree, b"Subject: E2\r\n\r\nx", Some((1, Some(dv + 1)))).await.is_err());
+        assert_eq!(s.uids("Drafts").len(), 1, "nothing stored on a stale draft");
     }
 }

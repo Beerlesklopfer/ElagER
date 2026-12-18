@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Mails assigned to a project, an invoice or a purchase order
-//! (`elager_mail_link`, extension v33; the mail app, `crate::mailapp`).
+//! (`elager_mail_link`, extension v34; the mail app, `crate::mailapp`).
 //!
 //! A link names the mail by its Message-ID within a mail account (the stable
 //! key) and keeps where it was seen (folder, UID, UIDVALIDITY) plus subject,
@@ -62,7 +62,7 @@ pub struct NewLink {
 
 const COLS: &str = "ID, Konto_ID, Konto, Ordner, Uid, Uidvalidity, Message_ID, Betreff, Absender, Datum, Ziel_Art, Ziel_ID, Erstellt_Von";
 
-/// The table exists (extension v33).
+/// The table exists (extension v34).
 pub fn available(schema: &crate::db::Schema) -> bool {
     schema.has_table(TABLE)
 }
@@ -96,7 +96,7 @@ fn target_table(art: &str) -> Result<&'static str> {
 }
 
 /// The mails of a project, an invoice or a purchase order, newest first
-/// (empty before v33).
+/// (empty before v34).
 pub async fn list_for_target(db: &Db, art: &str, id: i64) -> Result<Vec<MailLink>> {
     target_table(art)?;
     if !available(&*db.schema().await) {
@@ -127,7 +127,7 @@ fn cut(s: Option<String>, max: usize) -> Option<String> {
 /// same target only once.
 pub async fn add(db: &Db, actor: &Actor, n: &NewLink) -> Result<MailLink> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Mails zuordnen braucht die ElageR-Erweiterung v33 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Mails zuordnen braucht die ElageR-Erweiterung v34 (ElageR einmal mit beschreibbarer Datenbank starten)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: Zuordnungen lassen sich nicht speichern"));

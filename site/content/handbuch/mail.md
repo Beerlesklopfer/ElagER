@@ -12,7 +12,7 @@ Der Reiter **Mail** (Adresse `#/mail`) ist ein Mailprogramm im Browser, aufgebau
 
 - Ein **Mailkonto mit IMAP** unter **Einstellungen → Mail** (Kapitel [Betrieb und Adressen]({{< relref "firmendaten.md" >}})). Konten ohne IMAP-Server können nur senden; im Ordnerbaum erscheinen sie nicht, beim Schreiben stehen sie als Absender zur Wahl.
 - Das **Passwort** steht wie immer nur im Abschnitt `[Mail.<Kurzname>]` der `elager.ini` auf dem Server, nie in der Datenbank, in der Oberfläche oder bei der KI. `Server=` im Abschnitt muss zum Server des Kontos passen, sonst verweigert ElageR die Verbindung.
-- Das Recht **`mail`**. Die Rolle **admin** bekommt es mit der Erweiterung **v33** einmalig dazu; andere Rollen unter **Einstellungen → Benutzer**. Ohne Anmeldung (dieser Rechner, Token) gilt es wie die anderen Rechte als vorhanden; ein im Netzwerk **ohne** `--token` offener Server sperrt die Mail-App ganz.
+- Das Recht **`mail`**. Die Rolle **admin** bekommt es mit der Erweiterung **v34** einmalig dazu; andere Rollen unter **Einstellungen → Benutzer**. Ohne Anmeldung (dieser Rechner, Token) gilt es wie die anderen Rechte als vorhanden; ein im Netzwerk **ohne** `--token` offener Server sperrt die Mail-App ganz.
 
 ## Lesen
 
@@ -47,6 +47,8 @@ HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare
 - **Verschieben:** Nachrichten mit der Maus auf einen Ordner desselben Kontos ziehen oder **Verschieben nach …** wählen. Mehrere Nachrichten wählt Strg+Klick oder Umschalt+Klick.
 - **Löschen** (Entf) verschiebt in den **Papierkorb** (Ordner mit der Rolle `\Trash`, sonst `Trash`/`Papierkorb`). Gibt es keinen, lehnt ElageR ab, statt endgültig zu löschen.
 - **Endgültig löschen** gibt es nur **im Papierkorb** und nur nach einer Rückfrage; der Server-Log hält fest, wer wie viele Nachrichten gelöscht hat.
+- Kann der Mailserver kein **UIDPLUS**, löscht ElageR nie selbst endgültig: Verschieben (ohne MOVE) und das Ersetzen eines Entwurfs markieren die alte Nachricht nur als gelöscht, ElageR blendet sie aus; endgültig löschen im Papierkorb wird dann abgelehnt.
+- Hat sich ein Ordner auf dem Server geändert, seit ElageR ihn angezeigt hat (andere UIDVALIDITY), lehnt ElageR Verschieben, Markieren und Löschen ab und lädt den Ordner neu.
 - **Gelesen/Ungelesen** (Strg+K) und **Markieren** schalten die Kennzeichen um.
 
 | Taste | Wirkung |
@@ -63,7 +65,7 @@ HTML-Mails bereinigt der Server, bevor der Browser sie sieht: Skripte, Formulare
 ## Verknüpfungen mit ElageR
 
 - **Absender:** Ist die Absenderadresse bei einer ElageR-Adresse eingetragen (E-Mail, E-Mail 2 oder die E-Mail-Liste der Adresse), steht neben ihr ein Verweis auf die Adresse mit ihrer Rolle (Kunde, Lieferant, Hersteller).
-- **Zuordnen:** eine Mail einem **Projekt**, einer **Rechnung** oder einer **Bestellung** zuordnen. ElageR speichert die Zuordnung in der Tabelle `elager_mail_link` (Erweiterung v33) über die **Message-ID** der Mail, dazu Konto, Ordner, UID und UIDVALIDITY, Betreff, Absender und Datum. Die Mail selbst bleibt auf dem Mailserver. Die Vorschau zeigt die Zuordnungen; × entfernt eine.
+- **Zuordnen:** eine Mail einem **Projekt**, einer **Rechnung** oder einer **Bestellung** zuordnen. ElageR speichert die Zuordnung in der Tabelle `elager_mail_link` (Erweiterung v34) über die **Message-ID** der Mail, dazu Konto, Ordner, UID und UIDVALIDITY, Betreff, Absender und Datum. Die Mail selbst bleibt auf dem Mailserver. Die Vorschau zeigt die Zuordnungen; × entfernt eine.
 - **Als Datenblatt übernehmen** (mit dem Recht `teile`): einen Anhang als Datenblatt eines Bauteils speichern – die Datei kommt in die Datenbank wie beim Hochladen im Bauteil.
 - **Als Eingangsbeleg übernehmen** ist vorbereitet, aber noch gesperrt: Eingangsbelege kommen mit der Buchhaltungsphase J2.
 

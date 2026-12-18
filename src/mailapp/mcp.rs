@@ -103,7 +103,7 @@ pub async fn call(st: &Shared, user: Option<&str>, actor: &Actor, name: &str, a:
         }
         "mail_send" => {
             let reply = match u(a, "reply_to_uid")? {
-                Some(uid) => Some(MsgRef { konto_id: acc.id.unwrap_or(0), ordner: s(a, "folder").unwrap_or_else(|| "INBOX".into()), uid }),
+                Some(uid) => Some(MsgRef { konto_id: acc.id.unwrap_or(0), ordner: s(a, "folder").unwrap_or_else(|| "INBOX".into()), uid, uidvalidity: None }),
                 None => None,
             };
             let art = reply.as_ref().map(|_| if a.get("reply_all").and_then(J::as_bool) == Some(true) { "allen" } else { "antwort" }.to_string());
