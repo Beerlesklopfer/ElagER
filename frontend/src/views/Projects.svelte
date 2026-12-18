@@ -35,6 +35,7 @@
   import ProjectDelete from '../components/ProjectDelete.svelte';
   import ProjectTrash from '../components/ProjectTrash.svelte';
   import { uploadProjectZip, zipBlocked, zipResultText } from '../lib/projectzip.js';
+  import { revView } from '../lib/revisionview.svelte.js';
 
   let list = $state([]);
   let printOpen = $state(false);
@@ -154,7 +155,8 @@
     if (ver && !tagged.some((v) => v.row.id === ver)) { ver = ''; verPath = null; }
   }
   // the versions of the chosen line only; another line drops a version of the former
-  const lineTagged = $derived(tagged.filter((v) => sameLine(v.line, line)));
+  // cancelled ones only with "Stornierte zeigen" (revisions tab) or while chosen
+  const lineTagged = $derived(tagged.filter((v) => sameLine(v.line, line) && (!v.cancelled || revView.showCancelled || v.row.id === ver)));
   $effect(() => { line; untrack(() => { if (ver && !tagged.some((v) => v.row.id === ver && sameLine(v.line, line))) { ver = ''; verPath = null; } }); });
   async function pickVersion(v) {
     ver = v; verPath = null;
@@ -571,7 +573,7 @@
             {#if d.projekt.beschreibung}<p class="desc">{d.projekt.beschreibung}</p>{/if}
             {#if d.projekt.auftrag}<p class="muted small">{t('orders.order_no')}: {d.projekt.auftrag}</p>{/if}
           {/if}
-          {#if d.frozen}<p class="frozen small">{t('revisions.frozen', { v: d.frozen.label })}</p>{/if}
+          {#if d.frozen}<p class="frozen small">{t('revisions.frozen', { v: d.frozen.label })}{#if d.frozen.cancelled} <span class="bad">({t('revisions.cancelled_mark')})</span>{/if}</p>{/if}
           {#if folderLock}
             <p class="frozen small folderlock" title={folderLock.path ?? ''}>
               🔒 {t('projects.locked_by', { user: folderLock.user, since: dateTime(folderLock.since) })}{#if folderLock.workstation} {t('projects.locked_at', { workstation: folderLock.workstation })}{/if}
@@ -851,6 +853,7 @@
   .pre { white-space: pre-line; }
   .withpic { display: flex; gap: var(--s2); align-items: center; }
   .frozen { display: inline-block; margin-top: var(--s2); padding: 2px var(--s2); border-left: 3px solid var(--copper); background: var(--copper-tint); }
+  .frozen .bad { color: var(--red); }
   .folderlock { display: flex; align-items: center; gap: var(--s2); width: fit-content; }
   .lock { font-weight: 400; font-size: 0.85em; }
   .vsel { gap: var(--s2); align-self: center; }
