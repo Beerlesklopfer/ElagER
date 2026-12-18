@@ -13,8 +13,13 @@
   import { vatIdError, taxNumberError } from '../lib/company.js';
   import BankAccounts from './BankAccounts.svelte';
   import OfferSettings from './OfferSettings.svelte';
+  import DatevSettings from './DatevSettings.svelte';
 
   let { dirty = $bindable(0) } = $props();
+  // unsaved input of the company form and of the DATEV settings: either keeps the page dirty
+  let formDirty = $state(0);
+  let datevDirty = $state(0);
+  $effect(() => { dirty = formDirty || datevDirty ? 1 : 0; });
   const uid = $props.id();
 
   let data = $state(null);
@@ -46,7 +51,7 @@
     v = x ? Object.fromEntries(FIELDS.map((k) => [k, x[k] ?? (k === 'kleinunternehmer' ? false : '')])) : { land: 'DE', kontenrahmen: data?.kontenrahmen?.[0] ?? 'SKR03', kleinunternehmer: false, gueltig_ab: data?.heute ?? '' };
     asNew = !x || !!x.gesperrt;
     newFrom = x && x.gesperrt ? (x.gueltig_ab < data.heute ? data.heute : '') : (data?.heute ?? '');
-    dirty = 0;
+    formDirty = 0;
   }
 
   const err = (k) => (k ? t(k) : null);
@@ -130,7 +135,7 @@
     if (sel && !asNew) {
       try { await uploadLogo(sel); toast(t('company.logo_saved')); await load(sel); } catch (e) { fail(e); }
     } else {
-      dirty = 1;
+      formDirty = 1;
     }
   }
   async function logoRemove() {
@@ -224,7 +229,7 @@
   {#if locked}<p class="note">{t('company.locked', { n: version.rechnungen })}</p>{/if}
   {#if missing.length}<p class="note">{t('company.missing', { fields: missing.join(', ') })}</p>{/if}
 
-  <form id="company-form-{uid}" class="form" onsubmit={save} oninput={() => (dirty = 1)}>
+  <form id="company-form-{uid}" class="form" onsubmit={save} oninput={() => (formDirty = 1)}>
     <label class="field wide">{t('company.name')}<input type="text" bind:value={v.name} required maxlength="100" /></label>
     <label class="field wide">{t('company.addition')}<input type="text" bind:value={v.zusatz} maxlength="100" /></label>
     <label class="field wide">{t('company.street')}<input type="text" bind:value={v.strasse} maxlength="100" /></label>
@@ -238,13 +243,13 @@
       {#if taxMsg}<span class="err">{taxMsg}</span>{:else}<span class="hint">{t('company.tax_number_hint')}</span>{/if}</label>
     <label class="field">{t('company.vat_id')}<input type="text" class="mono" bind:value={v.ustidnr} maxlength="20" placeholder="DE365346233" />
       {#if vatMsg}<span class="err">{vatMsg}</span>{:else if vatServer.warnung}<span class="hint">{vatServer.warnung}</span>{/if}</label>
-    <label class="field check wide"><span><input type="checkbox" bind:checked={v.kleinunternehmer} onchange={() => (dirty = 1)} /> {t('company.small_business')}</span>
+    <label class="field check wide"><span><input type="checkbox" bind:checked={v.kleinunternehmer} onchange={() => (formDirty = 1)} /> {t('company.small_business')}</span>
       <span class="hint">{t('company.small_business_hint')}</span></label>
     <label class="field">{t('company.payment_days')}<input type="number" min="0" max="365" step="1" bind:value={v.zahlungsziel_tage} /></label>
     <label class="field">{t('company.hourly_rate')}<input type="text" inputmode="decimal" bind:value={v.stundensatz} placeholder="0,00" /></label>
     <label class="field">{t('company.markup')}<input type="text" inputmode="decimal" bind:value={v.aufschlag} placeholder="0" /></label>
     <label class="field">{t('company.chart')}
-      <select bind:value={v.kontenrahmen} onchange={() => (dirty = 1)}>
+      <select bind:value={v.kontenrahmen} onchange={() => (formDirty = 1)}>
         {#each data.kontenrahmen as c}<option value={c}>{c}</option>{/each}
       </select></label>
     <label class="field wide">{t('company.intro_invoice')}<textarea rows="2" bind:value={v.einleitung} maxlength="2000" placeholder={t('company.intro_default')}></textarea>
@@ -311,6 +316,10 @@
 
 <section class="panel">
   <OfferSettings />
+</section>
+
+<section class="panel">
+  <DatevSettings bind:dirty={datevDirty} />
 </section>
 
 <section class="panel">

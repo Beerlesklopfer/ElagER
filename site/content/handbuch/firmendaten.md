@@ -229,6 +229,8 @@ Ein weiterer Kontenrahmen ist eine neue Zeile mit neuem Namen (**Hinzufügen**) 
 
 **Festschreibung des Journals.** Hier wird einmalig festgelegt, wie das künftige Journal gebuchte Zeiträume festschreibt: **Manuell** oder **Automatisch nach einer Frist** in Tagen. Dafür müssen die Betriebsdaten gespeichert sein. Die Wahl ist endgültig: Nach **Festschreibung endgültig festlegen** verweigert die Datenbank selbst jede Änderung, auch per SQL (Trigger der Datenbank).
 
+**DATEV-Export.** Beraternummer und Mandantennummer vom Steuerberater, Sachkontenlänge (Vorgabe 4) und Beginn des Wirtschaftsjahres (Vorgabe 01.01.). Ohne Berater- und Mandantennummer verweigert der DATEV-Export (Verkauf → Buchhaltung → DATEV-Export) mit Hinweis. Die Angaben sind nicht versioniert: Sie gelten für jeden Export ab dem Speichern.
+
 ## Prüfziffern von IBAN und USt-IdNr.
 
 ElageR prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen, KI-Schnittstelle):

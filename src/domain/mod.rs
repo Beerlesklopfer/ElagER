@@ -41,6 +41,7 @@ pub mod invoice_mail;
 pub mod journal;
 pub mod ledger;
 pub mod euer;
+pub mod datev;
 pub mod periods;
 pub mod mail_accounts;
 pub mod mail_links;

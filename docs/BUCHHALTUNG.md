@@ -816,12 +816,132 @@ Kundenadresse (Tabelle Bankkonten) → offene Rechnungen; Verwendungszweck mit
 Rechnungsnummer hat Vorrang. Vorschläge werden bestätigt, nicht automatisch
 gebucht.
 
-## DATEV-Export (Phase R4)
+## DATEV-Export (Phase R4 = J5)
 
 Buchungsstapel im DATEV-Format (EXTF) direkt aus dem Journal: Umsatz,
 Soll/Haben-Kennzeichen, Konto, Gegenkonto, Belegdatum, Belegfeld 1
-(Belegnr), Buchungstext; dazu Debitoren-Stammdaten. Festgeschriebene
-Perioden werden als festgeschrieben exportiert.
+(Belegnr), Buchungstext; dazu Debitoren- und Kreditoren-Stammdaten.
+Festgeschriebene Perioden werden als festgeschrieben exportiert.
+
+### Umsetzung J5 (DDL v40, `feat/fibu-datev`, 18.12.2026)
+
+- **Einstellungen** (Einstellungen → Betrieb → DATEV-Export): Beraternummer,
+  Mandantennummer (trägt der Nutzer ein; ohne beide kein Export, Meldung
+  „Beraternummer fehlt …“), Sachkontenlänge (Vorgabe 4, erlaubt 4–8),
+  Beginn des Wirtschaftsjahres (Vorgabe 01.01.; immer der 1. eines Monats).
+  **Ablage:** eigene Tabelle `elager_datev` mit genau einer Zeile
+  (`Schluessel` = `datev`, eindeutig), nicht in `elager_firma`. Begründung:
+  `elager_firma` ist nach `Gueltig_Ab` versioniert, und eine Version, die eine
+  ausgestellte Rechnung nennt, wird nie geändert – die DATEV-Angaben stehen
+  auf keinem Beleg und gelten ab dem Speichern für jeden Export (neuer
+  Steuerberater = neue Nummern für alle Jahre); eine Versionierung würde nur
+  neue Firmenversionen erzwingen. Bereiche nur in Rust geprüft (kein CHECK,
+  SQLite kann ihn nachträglich nicht ändern). DDL **v40** (v39 belegt
+  `feat/fibu-erstattungen`); Upgrade idempotent, Stempel-/Audit-Trigger wie
+  die übrigen Verkaufstabellen.
+- **Zeitraum:** `von`/`bis` innerhalb **eines** Wirtschaftsjahres (sonst
+  Ablehnung mit Nennung des Wirtschaftsjahres); ohne Angabe das
+  Wirtschaftsjahr von heute. Ein Stapel je Wirtschaftsjahr; Buchungsdatum
+  (`Belegdatum` der Buchung) zählt, wie in EÜR und Kontoblatt.
+- **Zeilen:** eine je Buchung: Umsatz (immer > 0, Dezimalkomma, ohne
+  Tausenderpunkt), `S`, `EUR`, Konto = Soll-Konto, Gegenkonto = Haben-Konto,
+  kein BU-Schlüssel (Kleinunternehmer), Belegdatum `TTMM`, Belegfeld 1 =
+  Belegnummer (sonst Buchungsnummer; Zeichen außer `A–Z a–z 0–9 $&%*+-/`
+  werden `-`, höchstens 36, mit Hinweis), Buchungstext (≤ 60),
+  Festschreibung 1 für Buchungen in festgeschriebenen Monaten
+  (`Periode` ≤ letzte Festschreibung), sonst 0. Stornos gehen so hinaus, wie
+  sie im Journal stehen (gespiegelte Buchung, positiver Betrag), ohne
+  Generalumkehr-Kennzeichen.
+- **Personenkonten:** steht auf einer Seite das Sammelkonto `forderungen`
+  der Kontenzuordnung und hat die Buchung eine Adresse, steht dort die
+  **Kundennummer der Adresse** (`adr.KundNr`), die numerisch und im
+  Debitorenbereich 10^L … 7·10^L − 1 liegen muss (L = Sachkontenlänge;
+  10000–69999); bei `verbindlichkeiten` die **Kreditorennummer** aus
+  `elager_kreditor` (70000–99999, also nur bei Sachkontenlänge 4). Fehlt eine
+  Nummer, passt sie nicht oder gehört dieselbe Nummer zu zwei Adressen,
+  verweigert der Export mit Nennung der Adresse (nie eine erfundene Nummer).
+  Sachkonten müssen genau L Ziffern haben; mehrere Kontenrahmen im Zeitraum
+  werden abgewiesen (ein Stapel kennt einen SKR).
+- **Sammelkonten erkennen (Review #193):** Die Kontenzuordnung
+  `forderungen`/`verbindlichkeiten` lässt sich auch nach Buchungen ändern
+  (`set_account` prüft das nicht). Deshalb gilt als Sammelkonto nicht nur die
+  heutige Zuordnung, sondern auch jedes Konto, das das Journal selbst als
+  solches benutzt hat – nur aus eindeutigen Buchungen: Soll-Konto der
+  Rechnungsbuchung (`Rechnung_ID`, kein Storno) = Forderungen; Haben-Konto
+  der Freigabe eines Eingangsbelegs ohne Sofort-/Privatzahlung und ohne
+  Belegtyp 381 sowie Soll-Konto seiner Zahlung (Belegart `Zahlung`, Haben ein
+  Geldkonto, Soll keines) = Verbindlichkeiten. Erstattungen, Gutschriften,
+  Überzahlungen und Stornos zählen nie; ein Konto, das die heutige Zuordnung
+  für einen anderen Buchungsfall nutzt (Bank, Kasse, Aufwand …) oder dessen
+  Typ Ertrag/Aufwand ist, gilt nie als Sammelkonto. Buchungen
+  auf dem früheren Sammelkonto gehen so weiter auf das Personenkonto; die
+  Vorschau warnt („Kontenzuordnung … wurde geändert“). Steht ein Konto in
+  beiden Mengen, verweigert der Export.
+- **Warnungen zum Debitor (Review #193):** `adr.KundNr` ist bei Lieferanten
+  „unsere Kundennummer beim Lieferanten“; Debitorennummer bleibt dennoch die
+  EleLa-Kundennummer (Nutzer, 15.12.2026). Die Vorschau (und MCP) warnt,
+  wenn eine als Debitor exportierte Adresse auch Lieferant ist bzw. eine
+  Kreditorennummer hat, und wenn ihre heutige Kundennummer von der
+  `Kunde_Nr` auf ihren Rechnungen im Zeitraum abweicht (exportiert wird die
+  heutige). Warnungen zu gekürzten Belegfeldern stehen zusammengefasst
+  (Anzahl und die ersten fünf).
+- **Stammdaten (Debitoren/Kreditoren):** nur die im Zeitraum bebuchten
+  Personenkonten: Kontonummer, Name (Firma → Adressatentyp Unternehmen, sonst
+  „keine Angabe“), Kurzbezeichnung, USt-IdNr. (Land und Nummer getrennt),
+  Anschrift (Adressart `STR`, Land als ISO-Code), erste aktive
+  Bankverbindung **der Adresse** aus `elager_bankkonto` (nie das alte
+  `adr.IBAN`) mit IBAN, BIC, Bank, Kontoinhaber. Die IBAN steht vollständig
+  in der Datei (für den Steuerberater), wird aber nirgends protokolliert und
+  nie über MCP geliefert.
+- **Datei:** Windows-1252, CR LF, `;`, Texte in `"` mit verdoppeltem `"`,
+  Zeilenumbrüche im Text werden Leerzeichen; Zeichen, die Windows-1252 nicht
+  kennt, werden `?` (Hinweis mit Anzahl). Dateinamen
+  `EXTF_Buchungsstapel_<JJJJMMTT>_<JJJJMMTT>.csv` und
+  `EXTF_Stammdaten_Debitoren_Kreditoren_<JJJJMMTT>_<JJJJMMTT>.csv`
+  (`Content-Disposition: attachment`, `Cache-Control: no-store`).
+- **REST** (Recht wie die Buchhaltung, `einstellungen`):
+  `GET/PUT /api/sales/datev/settings`, `GET /api/sales/datev/preview?von=&bis=`,
+  `GET /api/sales/datev/buchungsstapel.csv`, `GET /api/sales/datev/stammdaten.csv`.
+  **MCP** `datev_export_summary` (lesend): Anzahl, Summen Soll/Haben,
+  Zeitraum, Wirtschaftsjahr, festgeschriebene Buchungen, offene Monate,
+  Anzahl Debitoren/Kreditoren, Fehler und Warnungen – keine Datei, keine
+  Anschrift, keine IBAN. Oberfläche: Reiter „DATEV-Export“ unter Verkauf →
+  Buchhaltung (Zeitraum, Vorschau, zwei Downloads).
+
+**Annahmen zum DATEV-Format** (keine lokale Quelle der Spezifikation
+vorhanden – **mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen**;
+im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
+`src/domain/datev.rs`):
+
+1. Kopfzeile Formatversion 700 mit 31 Feldern in der Reihenfolge
+   `"EXTF";700;Kategorie;Formatname;Formatversion;Erzeugt am
+   (JJJJMMTTHHMMSSmmm);Importiert;Herkunft "RE";Exportiert von;Importiert
+   von;Berater;Mandant;WJ-Beginn;Sachkontenlänge;Datum vom;Datum bis;
+   Bezeichnung;Diktatkürzel;Buchungstyp 1;Rechnungslegungszweck 0;
+   Festschreibung;WKZ;reserviert;Derivatskennzeichen;reserviert;reserviert;
+   SKR;Branchenlösungs-ID;reserviert;reserviert;Anwendungsinformation`.
+2. Buchungsstapel: Kategorie 21, Formatversion **13**, 125 Spalten;
+   Festschreibung ist Spalte 114. Kopf-Festschreibung = 1 nur, wenn **alle**
+   Zeilen in festgeschriebenen Monaten liegen, sonst 0 (die Zeile trägt ihr
+   eigenes Kennzeichen).
+3. Debitoren/Kreditoren: Kategorie 16, Formatversion **5**; ElageR schreibt
+   die ersten 51 Spalten (bis zur ersten Bankverbindung) und lässt die
+   übrigen weg – angenommen, der Import nimmt fehlende Spalten am Ende als
+   leer. Im Kopf bleiben Datum vom/bis, Buchungstyp, Rechnungslegungszweck,
+   Festschreibung und WKZ leer. Adressatentyp `2` = Unternehmen, `0` = keine
+   Angabe; Adressart `STR`; EU-Land/EU-UStID getrennt.
+4. Bereiche: Beraternummer 1001–9999999, Mandantennummer 1–99999,
+   Sachkontenlänge 4–8, Personenkonten L+1 Stellen (Debitoren 10000–69999,
+   Kreditoren 70000–99999 bei L = 4). Ein kürzeres Sachkonto wird nicht
+   aufgefüllt, sondern abgewiesen.
+5. Konto = Soll, Gegenkonto = Haben, Kennzeichen immer `S`; Storno ohne
+   Generalumkehr; Länge Belegfeld 1 ≤ 36 mit eingeschränktem Zeichensatz;
+   „Exportiert von“ ≤ 25 Zeichen, Bezeichnung ≤ 30.
+6. Zeichensatz Windows-1252 („ANSI“), Zeilenende CR LF. Zahlen und
+   Kennzeichen (Umsatz, Konten, Festschreibung, Adressatentyp,
+   Hauptbankverbindung …) stehen ohne Anführungszeichen, Texte in `"`.
+7. Nicht belegt: Buchungs-GUID, Leistungsdatum, Beleglink, KOST,
+   Zahlungsbedingungen und weitere Bankverbindungen.
 
 ## Oberfläche und MCP
 
@@ -849,7 +969,7 @@ Perioden werden als festgeschrieben exportiert.
   Projekt: siehe Auswertungen.
 - MCP: `list_bookings`, `open_items`, `account_balance`, `project_result`,
   (J3) `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`,
-  `period_status` lesend; `book_payment`, `refund_credit` (v39), (J3) `post_manual_booking`,
+  `period_status`, (J5) `datev_export_summary` (nur Kennzahlen) lesend; `book_payment`, `refund_credit` (v39), (J3) `post_manual_booking`,
   `cancel_manual_booking` und `add_incoming_attachments` nur mit
   ausdrücklicher Bestätigung (`confirm: true`); kein MCP-Werkzeug zum
   Festschreiben. Bankdaten von Kunden per MCP nur gekürzt.
@@ -859,7 +979,9 @@ Perioden werden als festgeschrieben exportiert.
   `GET /api/sales/euer`, `GET /api/sales/euer.csv`, `GET /api/sales/periods`,
   `GET /api/sales/periods/{periode}/summary`, `POST /api/sales/periods/lock`,
   `GET /api/sales/periods/booking-date?datum=` (wohin eine automatische
-  Buchung dieses Datums fällt).
+  Buchung dieses Datums fällt). J5: `GET/PUT /api/sales/datev/settings`,
+  `GET /api/sales/datev/preview`, `GET /api/sales/datev/buchungsstapel.csv`,
+  `GET /api/sales/datev/stammdaten.csv`.
 
 ## Phasen
 
@@ -869,7 +991,7 @@ Perioden werden als festgeschrieben exportiert.
 | J2 | Eingangsbelege: Tabelle, Erfassung von Hand und aus ZUGFeRD/XRechnung, Freigabe mit Buchung, Zahlung, offene Verbindlichkeiten; Abholen aus dem IMAP-Postfach | Testbelege (PDF, ZUGFeRD, XRechnung) werden richtig vorbefüllt; vor der Freigabe keine Buchung; IMAP-Abruf legt jeden Anhang genau einmal an |
 | J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben; vollständiger Kontenrahmen. **Umgesetzt** (`feat/fibu-j3`, DDL v38) | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt – beides getestet auf SQLite, PostgreSQL und MariaDB (`ledger_tests.rs`) |
 | J4 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
-| J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten | Import in einem Prüfwerkzeug ohne Fehler |
+| J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten. **Umgesetzt** (`feat/fibu-datev`, DDL v40); Format ohne lokale Spezifikation, Annahmen unter „Umsetzung J5“ | Import in einem Prüfwerkzeug ohne Fehler – **steht noch aus** (DATEV-Prüfprogramm/Steuerberater); getestet sind Aufbau, Kodierung und Inhalt auf SQLite, PostgreSQL und MariaDB (`datev_tests.rs`) |
 | J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
 
 Die IMAP-Ablage gesendeter Mails im Ordner „Gesendet“ ist mit #178 schon
@@ -914,3 +1036,6 @@ anzeigen ist noch offen.
 21. ~~Verspäteter Beleg in festgeschriebenem Monat~~: automatische Buchungen zum 1. des ersten offenen Monats, Belegdatum im Text; manuelle weiter abgewiesen (Nutzer, 18.12.2026).
 22. ~~Automatische Festschreibung~~: erst nach der ersten Festschreibung von Hand; hält an Monaten mit neuen Eingangsbelegen oder Entwürfen an (Nutzer, 18.12.2026).
 23. Kein Jahresabschluss: kein Vortrag des Ergebnisses auf das Kapitalkonto (für die EÜR nicht nötig). Offen, ob ein Abschluss je Jahr gewünscht ist.
+24. DATEV-Format (Feldfolge von Kopf, Buchungsstapel und Debitoren/Kreditoren, Formatversionen 13 und 5, Festschreibung im Kopf, Adressatentyp, gekürzte Stammdaten mit 51 Spalten): ohne lokale Spezifikation umgesetzt – mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen (Annahmen unter „Umsetzung J5“).
+25. Abweichende Sachkontenlänge (≠ 4): Kreditorennummern von ElageR sind fünfstellig und passen dann nicht; der Export lehnt ab. Offen, ob Konten mit Nullen aufgefüllt werden sollen.
+26. Eigene Debitorennummer analog `elager_kreditor` (vergeben bei der ersten Rechnung, unveränderlich) statt `adr.KundNr`, das bei Lieferanten die eigene Kundennummer beim Lieferanten ist und änderbar bleibt: Nutzer entscheidet; bis dahin warnt der Export (Review #193).

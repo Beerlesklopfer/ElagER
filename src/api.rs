@@ -586,6 +586,10 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
         .route("/sales/euer", get(euer_report))
         .route("/sales/euer.csv", get(euer_csv))
+        .route("/sales/datev/settings", get(datev_settings).put(datev_settings_save))
+        .route("/sales/datev/preview", get(datev_preview))
+        .route("/sales/datev/buchungsstapel.csv", get(datev_batch))
+        .route("/sales/datev/stammdaten.csv", get(datev_master))
         .route("/sales/periods", get(periods_status))
         .route("/sales/periods/{periode}/summary", get(periods_summary))
         .route("/sales/periods/lock", post(periods_lock))
@@ -1581,6 +1585,61 @@ async fn euer_csv(State(st): State<Shared>, Query(f): Query<domain::euer::Filter
         domain::euer::csv(&e),
     )
         .into_response())
+}
+
+/// Period of the DATEV export (`JJJJ-MM-TT`; empty: the fiscal year of today).
+#[derive(Deserialize)]
+struct DatevQuery {
+    von: Option<String>,
+    bis: Option<String>,
+}
+
+impl DatevQuery {
+    fn dates(&self) -> Result<(Option<chrono::NaiveDate>, Option<chrono::NaiveDate>), ApiError> {
+        let d = |k: &str, v: &Option<String>| -> Result<Option<chrono::NaiveDate>, ApiError> {
+            match v.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => Ok(None),
+                Some(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map(Some).map_err(|_| domain::invalid(format!("{k}: Datum JJJJ-MM-TT erwartet")).into()),
+            }
+        };
+        Ok((d("von", &self.von)?, d("bis", &self.bis)?))
+    }
+}
+
+async fn datev_settings(State(st): State<Shared>) -> R<domain::datev::Settings> {
+    Ok(Json(domain::datev::settings(&st.db).await?))
+}
+
+async fn datev_settings_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<domain::datev::Settings> {
+    Ok(Json(domain::datev::save_settings(&st.db, &a, &b).await?))
+}
+
+async fn datev_preview(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> R<domain::datev::Summary> {
+    let (von, bis) = q.dates()?;
+    Ok(Json(domain::datev::summary(&st.db, &a, von, bis).await?))
+}
+
+/// A DATEV file: Windows-1252, as download. The content is never logged.
+fn datev_file(f: domain::datev::File) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=windows-1252".to_string()),
+            (header::CONTENT_DISPOSITION, content_disposition("attachment", &f.name)),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        f.bytes,
+    )
+        .into_response()
+}
+
+async fn datev_batch(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> Result<Response, ApiError> {
+    let (von, bis) = q.dates()?;
+    Ok(datev_file(domain::datev::batch(&st.db, &a, von, bis).await?))
+}
+
+async fn datev_master(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> Result<Response, ApiError> {
+    let (von, bis) = q.dates()?;
+    Ok(datev_file(domain::datev::master_data(&st.db, &a, von, bis).await?))
 }
 
 async fn periods_status(State(st): State<Shared>) -> R<domain::periods::Status> {
@@ -6515,6 +6574,11 @@ mod login_tests {
             (Method::POST, "/sales/journal/7/cancel"),
             (Method::PUT, "/sales/accounts/7"),
             (Method::GET, "/sales/euer"),
+            (Method::GET, "/sales/datev/preview"),
+            (Method::GET, "/sales/datev/settings"),
+            (Method::PUT, "/sales/datev/settings"),
+            (Method::GET, "/sales/datev/buchungsstapel.csv"),
+            (Method::GET, "/sales/datev/stammdaten.csv"),
             (Method::GET, "/sales/journal/sheet"),
             (Method::POST, "/sales/incoming/7/attachments"),
         ] {

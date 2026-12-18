@@ -4,6 +4,27 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-18 – Finanzbuchhaltung J5: DATEV-Export, Debitoren und Kreditoren (`feat/fibu-datev`)
+
+- **DATEV-Export** unter Verkauf → Buchhaltung → **DATEV-Export**: Zeitraum (innerhalb eines Wirtschaftsjahres, je Wirtschaftsjahr ein Stapel), Vorschau mit Anzahl der Buchungen, Summe Soll/Haben, Anzahl festgeschriebener Buchungen, nicht festgeschriebenen Monaten als Hinweis und allem, was den Export verhindert; Downloads **Buchungsstapel** (`EXTF_Buchungsstapel_<von>_<bis>.csv`) und **Debitoren/Kreditoren** (`EXTF_Stammdaten_Debitoren_Kreditoren_<von>_<bis>.csv`).
+- **Buchungsstapel** (EXTF, Kategorie 21) direkt aus dem Journal: Umsatz mit Dezimalkomma, `S`, `EUR`, Konto/Gegenkonto, Belegdatum TTMM, Belegfeld 1 = Belegnummer, Buchungstext (≤ 60), Festschreibung 1 für Buchungen in festgeschriebenen Monaten, sonst 0; kein BU-Schlüssel (Kleinunternehmer). Stornos wie im Journal als Gegenbuchung. Windows-1252, CR LF, Texte mit Semikolon und Anführungszeichen korrekt in Anführungszeichen; Zeichen außerhalb von Windows-1252 werden `?` (Hinweis).
+- **Personenkonten**: Forderungen gehen auf den Debitor = Kundennummer der Adresse (10000–69999 bei Sachkontenlänge 4), Verbindlichkeiten auf die Kreditorennummer (70000–99999). Fehlende oder ungeeignete Nummern verweigern den Export mit Nennung der Adresse – ElageR erfindet keine Nummer.
+- **Debitoren/Kreditoren** (Kategorie 16): nur die im Zeitraum bebuchten Personenkonten mit Name, Anschrift, USt-IdNr. und der ersten aktiven Bankverbindung der Adresse (IBAN vollständig, nur in der Datei, nie im Protokoll oder über MCP).
+- **Einstellungen → Betrieb → DATEV-Export**: Beraternummer, Mandantennummer (ohne sie kein Export), Sachkontenlänge (Vorgabe 4), Beginn des Wirtschaftsjahres (Vorgabe 01.01.). Eigene Tabelle `elager_datev` (DDL **v40**, nicht versioniert wie `elager_firma`, Begründung in `docs/BUCHHALTUNG.md`).
+- REST `GET/PUT /api/sales/datev/settings`, `GET /api/sales/datev/preview`, `GET /api/sales/datev/buchungsstapel.csv`, `GET /api/sales/datev/stammdaten.csv` (Recht `einstellungen`); MCP `datev_export_summary` (lesend, nur Kennzahlen; jetzt 198 Werkzeuge).
+- **Wichtig:** Das DATEV-Format ist ohne lokal vorliegende Spezifikation umgesetzt; alle Annahmen (Feldfolge, Formatversionen 13/5, Festschreibung im Kopf, gekürzte Stammdaten) stehen in `docs/BUCHHALTUNG.md` unter „Umsetzung J5“ – vor der ersten Übergabe mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen lassen.
+- Tests: Kopfzeile, Feldanzahl je Zeile, Kodierung, Dezimalformat, Personenkonten, Festschreibekennzeichen, Wirtschaftsjahr-Grenze (auch abweichendes Wirtschaftsjahr), fehlende Berater-/Mandantennummer, ungeeignete Kundennummer, Storno, Texte mit Semikolon/Anführungszeichen/Umlauten, Upgrade auf v40 – auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
+
+Nach dem Review (#193):
+
+- **Personenkonten** werden nicht mehr allein über die heutige Kontenzuordnung erkannt: auch Konten, die das Journal selbst als Forderungen (Rechnungsbuchung) bzw. Verbindlichkeiten (Freigabe/Zahlung eines Eingangsbelegs) benutzt hat, gehen auf Debitor/Kreditor; wurde die Zuordnung nach Buchungen geändert, warnt die Vorschau.
+- **Warnungen** in Vorschau und MCP, wenn ein Debitor zugleich Lieferant ist bzw. eine Kreditorennummer hat und wenn die Kundennummer einer Adresse von der auf ihren Rechnungen abweicht; gekürzte Belegfelder zusammengefasst (Anzahl und die ersten fünf). Eigene Debitorennummer als offener Punkt 26 im Konzept.
+- Zahlen und Kennzeichen in beiden Dateien einheitlich ohne Anführungszeichen (Annahme, Prüfung durch Steuerberater).
+- Oberfläche: veraltete Antworten der Vorschau werden verworfen, ein geleertes Datumsfeld wird nicht sofort wieder gefüllt; ungespeicherte DATEV-Einstellungen zählen für die Rückfrage beim Verlassen von Einstellungen → Betrieb; gleichzeitiges erstes Speichern ergibt eine deutsche Meldung statt eines Datenbankfehlers.
+- Handbuch: DATEV-Dateien nicht in Excel öffnen und speichern. `docs/DATENMODELL.md` um `elager_datev` ergänzt.
+- Sammelkonten aus dem Journal nur aus eindeutigen Buchungen (keine Erstattungen, Gutschriften, Überzahlungen, Stornos); Geld-, Aufwands- und Erlöskonten und Konten anderer Buchungsfälle gelten nie als Sammelkonto (behebt den abgewiesenen Export nach #192).
+- Tests: geänderte Kontenzuordnung, Debitor-Warnungen, Export nach Erstattungen und Gutschriften (#192) im selben Journal, Upgrade v39→v40, DDL von `elager_datev` zweimal ausgeführt (idempotent) auf SQLite und über die Server-Suite auf PostgreSQL und MariaDB.
+
 ### 2026-12-18 – Erstattungen, Lieferantengutschriften, Überzahlung, manuelle Buchungen im Projektergebnis (`feat/fibu-erstattungen`)
 
 - **Guthaben erstatten** (offener Punkt 10): An einer Rechnung mit negativem Saldo (bezahlt, dann storniert, oder überzahlt) bucht „Guthaben erstatten“ **Forderungen an Bank, Kasse bzw. PayPal** – Betrag höchstens das Guthaben (Vorgabe: alles), Datum nicht in der Zukunft und nicht vor der letzten Buchung der Rechnung, eigenes Bankkonto und Konto des Kunden wählbar; Zusammenfassung und Rückfrage vor dem Buchen. Danach Saldo 0, offene Posten stimmen (Link „Guthaben erstatten“ dort); eine stornierte Rechnung bleibt storniert. Storno per Gegenbuchung („Erstattung stornieren“). EÜR: die Erstattung mindert die Einnahmen im Monat der Erstattung, anteilig auf die Erlöskonten der Rechnung wie Zahlungen in J3 (Begründung im Konzept).
