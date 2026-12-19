@@ -821,7 +821,9 @@ gebucht.
 
 Entscheidungen des Nutzers: Formate CAMT.053 (Tagesauszug), CAMT.052
 (Umsätze untertags), MT940 und PayPal-CSV; nicht zuordenbare Umsätze „mit
-Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler).
+Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler). Nach dem
+ersten Stand (19.12.2026): Sammelzahlung im selben PR, je eigenem Bankkonto
+ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
 
 - **Tabellen** (`src/db/ddl_bank.rs`, SQLite, PostgreSQL, MariaDB):
   `elager_kontoauszug` – eine Zeile je importierter Datei mit der Datei selbst
@@ -838,10 +840,20 @@ Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler).
   Bankdaten sind unveränderlich; änderbar sind nur Status und Zuordnung
   (Trigger), `zugeordnet` nur mit vorhandener Buchung, `ignoriert` nur mit
   Grund. Gelöscht wird nichts.
+  `elager_bankumsatz_teil` – die Buchungen, mit denen ein Umsatz erledigt
+  ist: je Teil Art (`rechnung`, `eingangsbeleg`, `vorlage`), Kopfbuchung,
+  Beleg bzw. Vorlage, Betrag (ohne Vorzeichen) und `Fremdbuchung` (1: nur mit
+  einer vom anderen Konto aus gebuchten Umbuchung verknüpft). Beim Lösen wird
+  jeder Teil einmal als gelöst markiert (`Geloest_Am`, `Geloest_Von`); sonst
+  ist der Teil unveränderlich und wird nie gelöscht (Trigger). Die Spalten
+  `Buchung_ID`, `Rechnung_ID`, `Eingangsbeleg_ID`, `Vorlage` des Umsatzes
+  nennen den ersten Teil.
 - **Formate** (`src/domain/bankimport.rs`, reine Parser): CAMT.053/.052 in
   den Versionen .001.02 bis .001.08 (nur gebuchte Einträge `BOOK`; vorgemerkte
   werden übersprungen und genannt; Sammelbuchungen mit Beträgen je
-  Einzelposten werden aufgeteilt; Endsaldo `CLBD` bzw. `ITBD`), MT940
+  Einzelposten werden nur aufgeteilt, wenn die Einzelbeträge zusammen genau
+  den Betrag des Eintrags in seiner Währung ergeben – sonst bleibt der
+  Eintrag ein Umsatz, mit Hinweis; Endsaldo `CLBD` bzw. `ITBD`), MT940
   (`:20:` `:25:` `:28C:` `:60F:` `:61:` `:86:` `:62F:`, deutsche Unterfelder
   ?00 Buchungstext, ?20–?29/?60–?63 Verwendungszweck mit `SVWZ+`/`EREF+`,
   ?30 BIC, ?31 IBAN/Konto, ?32/?33 Name; UTF-8 oder Windows-1252), PayPal-CSV
@@ -856,19 +868,42 @@ Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler).
   nie zur Kasse; eine IBAN, die nicht zum gewählten Bankkonto passt, wird
   abgewiesen. Dieselbe Datei (SHA-256) wird abgewiesen; überlappende Auszüge
   übernehmen nur neue Umsätze. Dedupe-Schlüssel = SHA-256 aus Zahlungskonto,
-  Bankkonto und Bank-Referenz, ohne Referenz aus Buchungstag, Betrag,
-  Gegen-IBAN, Verwendungszweck und laufender Nummer gleicher Umsätze in der
-  Datei.
+  Bankkonto, Bank-Referenz, Buchungstag, Betrag und laufender Nummer gleicher
+  Umsätze in der Datei (eine Bank kann eine Referenz an einem anderen Tag
+  wieder vergeben; dieselbe Referenz zweimal in einer Datei bricht den Import
+  nicht ab), ohne Referenz aus Buchungstag, Betrag, Gegen-IBAN,
+  Verwendungszweck und laufender Nummer. **Mögliche Duplikate**: ein neuer
+  Umsatz mit gleichem Zahlungs- und Bankkonto, Tag, Betrag und Gegen-IBAN wie
+  ein gespeicherter mit anderem Schlüssel (erst CAMT.052, dann CAMT.053; MT940
+  und CAMT desselben Kontos) wird in der Vorschau genannt; der Nutzer hakt ihn
+  zum Überspringen an (`ueberspringen`) oder übernimmt ihn (Hinweis am
+  Auszug).
 - **Vorschläge** (nur Vorschläge, nie automatisch gebucht), je offenem Umsatz
   höchstens fünf mit Konfidenz 0–100 und Grund:
   1. ElageR-Nummer im Verwendungszweck (Rechnung, Storno-/Gutschriftsnummer,
-     Eingangsbeleg `EB…`; nicht gefolgt von einer Ziffer): 100 bei gleichem
-     Betrag, 92 Teilbetrag, 90 mehr als offen;
+     Eingangsbeleg `EB…`) als eigenes Wort – kein Buchstabe und keine Ziffer
+     direkt davor oder dahinter, Leerzeichen und Satzzeichen zwischen ihren
+     Zeichen erlaubt (Zeilenumbrüche der Bank): 100 bei gleichem Betrag, 92
+     Teilbetrag, 90 mehr als offen;
   2. Rechnungsnummer des Lieferanten (`Fremd_Belegnr`) als eigenes Wort: 95/88/86;
   3. IBAN der Gegenseite gehört zur Adresse (Tabelle Bankkonten) bzw. zum
      Eingangsbeleg (`Lieferant_IBAN`): 80 bei gleichem Betrag, 50 als einziger
      offener Posten dieser Adresse, sonst 30;
-  4. nur Eingangsbelege: Name der Gegenseite passt zum Lieferanten: 60/25.
+  4. nur Eingangsbelege: Name der Gegenseite passt zum Lieferanten: 60/25;
+  5. **Sammelzahlung** (Art `kombination` mit den Teilen): mehrere Nummern im
+     Verwendungszweck, deren offene Beträge zusammen genau den Umsatz ergeben
+     (98) bzw. mehr (70, der letzte Beleg teilweise); sonst die offenen Posten
+     derselben Adresse (IBAN), von denen 2–5 (aus den ältesten zwölf) genau auf
+     den Cent den Betrag ergeben (75);
+  6. **Geldtransit** (Art `geldtransit`): eine nicht stornierte
+     Geldtransit-Buchung über denselben Betrag, mit dem Sachkonto dieses
+     Kontos auf der richtigen Seite, höchstens 5 Tage entfernt und noch nicht
+     von diesem Konto aus verknüpft (85) – verknüpfen statt doppelt buchen.
+
+  Liegt der Buchungstag vor dem Rechnungs- bzw. Belegdatum, trägt der
+  Vorschlag einen Hinweis: eine **Vorauszahlung** bucht ElageR nicht
+  (`record_payment` weist eine Zahlung vor dem Rechnungsdatum ab); Datum des
+  Belegs prüfen oder den Umsatz anders buchen bzw. ignorieren.
 
   Die Richtung entscheidet: Geldeingang → Zahlung einer Rechnung oder
   Erstattung eines Lieferanten-Guthabens; Geldausgang → Zahlung eines
@@ -878,27 +913,70 @@ Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler).
   `journal::record_payment` / `refund` bzw. `incoming::record_payment` /
   `record_refund` (als `_tx`-Varianten, damit Buchung und Zuordnung in einer
   Transaktion stehen) – mit Buchungstag, Betrag, Zahlungskonto und Bankkonto
-  des Umsatzes; Teilzahlungen wie dort, Überzahlung eines Eingangsbelegs nur
-  ausdrücklich. Ein festgeschriebener Monat verschiebt die Buchung wie bei
-  jeder automatischen Buchung auf den 1. des ersten offenen Monats. Vorher
-  zeigt ein Probelauf (`plan`), was gebucht würde.
+  des Umsatzes; Teilzahlungen wie dort. Überzahlung nur ausdrücklich
+  (`ueberzahlung: true`): bei Eingangsbelegen wie in `incoming`, bei
+  Rechnungen prüft der Bankabgleich vorher (eine bezahlte Rechnung oder ein
+  Betrag über dem offenen wird sonst abgewiesen; die Zahlung von Hand erlaubt
+  die Überzahlung weiterhin). Ein festgeschriebener Monat verschiebt die
+  Buchung wie bei jeder automatischen Buchung auf den 1. des ersten offenen
+  Monats. Vorher zeigt ein Probelauf (`plan`), was gebucht würde.
+- **Sammelzahlung**: statt eines Belegs `teile` – je Teil Rechnung,
+  Eingangsbeleg oder Vorlage (für den Rest) mit Betrag; die Summe muss genau
+  den Umsatz ergeben, jeder Beleg höchstens einmal, höchstens 20 Teile. Jeder
+  Teil bucht über dieselben Funktionen, alles in einer Transaktion (ein
+  abgewiesener Teil verwirft alle).
 - **Vorlagen** für Umsätze ohne Beleg über `ledger::post_manual`:
   Nebenkosten des Geldverkehrs (neue Vorlage `nebenkosten`, Buchungsfall
   `nebenkosten_geldverkehr` an Bank/PayPal; nur Abbuchungen), Privatentnahme
   (Abbuchungen), Privateinlage (Gutschriften), Geldtransit zu bzw. von einem
-  anderen Zahlungskonto. Text vorgegeben aus Vorlage und Verwendungszweck
+  anderen Zahlungskonto – auch einem anderen eigenen Bankkonto
+  (`gegen_bankkonto_id`). Text vorgegeben aus Vorlage und Verwendungszweck
   (höchstens 60 Zeichen). Eine manuelle Buchung im festgeschriebenen Monat
   wird wie immer abgewiesen; der Nutzer wählt ein Datum im offenen Monat.
+  **Geldtransit nie doppelt**: gibt es schon eine passende Geldtransit-Buchung
+  (gleicher Betrag, dieselben zwei Sachkonten, ±5 Tage), weist ElageR eine
+  zweite ab und nennt sie; der Umsatz der Gegenseite wird mit ihr nur
+  verknüpft (`buchung_id`, Teil mit `Fremdbuchung = 1`, nichts gebucht).
+  Doppelt buchen nur ausdrücklich (`doppelt: true`).
 - **Ignorieren** nur mit Grund (nichts gebucht). **Lösen**: ignoriert →
-  offen; zugeordnet → Storno der Buchung mit `cancel_payment` bzw.
-  `cancel_manual` (Gegenbuchung, nie Löschen), dann offen. Wurde die Buchung
-  schon anderswo storniert, wird nur die Zuordnung gelöst (Warnung).
+  offen; zugeordnet → Storno der Buchungen aller Teile mit `cancel_payment`
+  (Rechnung bzw. Eingangsbeleg) bzw. `cancel_manual` (Vorlage) in einer
+  Transaktion (Gegenbuchung, nie Löschen), Teile als gelöst markiert, dann
+  offen. Wurde eine Buchung schon anderswo storniert, wird nur ihre Zuordnung
+  gelöst (Warnung). Ein nur verknüpfter Geldtransit wird nicht storniert (er
+  gehört zum anderen Konto); storniert die Gegenseite ihn, nennt die Warnung
+  den verknüpften Umsatz, der dann ebenfalls zu lösen ist.
+- **Sachkonto je Bankkonto**: jedes eigene Bankkonto bekommt ein eigenes
+  Sachkonto über den Buchungsfall `bank_<ID>` der Kontenzuordnung
+  (`journal::bank_case`); ohne Zuordnung gilt das Konto von `bank` (SKR03
+  1200, SKR04 1800). Zahlungen (Rechnung, Eingangsbeleg, Erstattungen, auch
+  von Hand), Freigaben mit Zahlung und Vorlagen mit Bankkonto buchen auf das
+  Sachkonto ihres Bankkontos; Stornos kehren die Konten der Originalbuchung
+  um. Die Liste unter Bankabgleich → „Sachkonten und Eröffnungsbuchung“
+  schlägt für ein weiteres Konto die nächste freie Nummer nach dem Konto von
+  `bank` im selben Hunderterbereich vor (ein Aktivkonto des Kontenrahmens
+  bevorzugt); der Nutzer bestätigt. Abgewiesen wird eine Nummer, die schon
+  einem anderen Buchungsfall gehört, oder ein Konto, das im Kontenrahmen kein
+  Aktivkonto ist. PayPal bleibt beim Buchungsfall `paypal` (SKR03 1210 / SKR04
+  1810), die Kasse bei `kasse`. EÜR, DATEV und Projektergebnis zählen die
+  `bank_<ID>`-Konten zu den Geldkonten.
+- **Eröffnungsbuchung** (Vorlage `eroeffnung` in `ledger::post_manual`): einmal
+  je Zahlungskonto (Sachkonto) zum Stichtag, Anfangsbestand Konto an
+  Saldenvorträge (Buchungsfall `saldenvortrag`, SKR03/SKR04 9000 – Steuerberater
+  prüft) oder an Privateinlage; ein negativer Bestand (Überziehung)
+  Saldenvorträge an Konto, nie als Privateinlage. Vorschlag aus dem
+  Anfangssaldo des ersten Kontoauszugs des Kontos. Als manuelle Buchung im
+  festgeschriebenen Monat abgewiesen. Eine zweite wird abgewiesen, solange die
+  erste nicht storniert ist (Korrektur: im Journal stornieren, neu buchen).
+  Der Buchungsfall `saldenvortrag` kommt mit v41 in schon angelegte
+  Kontenrahmen.
 - **Saldenabgleich**: Endsaldo des Auszugs (CAMT/MT940 Endsaldo, PayPal
-  letztes „Guthaben“) gegen den Saldo des Sachkontos des Zahlungskontos im
-  Journal am selben Tag. Eine Differenz ist eine Warnung mit Hinweis auf noch
-  offene Umsätze, nicht gebuchte Anfangsbestände oder verschobene Buchungen;
-  bei mehreren eigenen Bankkonten auf demselben Sachkonto zusätzlich ein
-  Hinweis, dass der Journalsaldo alle umfasst.
+  letztes „Guthaben“) gegen den Saldo des Sachkontos dieses Bankkontos (bzw.
+  von PayPal) im Journal am selben Tag. Gezählt werden die offenen Umsätze
+  dieses Bankkontos. Eine Differenz ist eine Warnung mit Hinweis auf noch
+  offene Umsätze, eine fehlende Eröffnungsbuchung oder verschobene
+  Buchungen; buchen weitere eigene Bankkonten auf dasselbe Sachkonto (keine
+  eigene Zuordnung), sagt eine Warnung, dass der Journalsaldo alle umfasst.
 - Recht `einstellungen` wie die übrige Buchhaltung (alle `/api/sales/…`).
 
 ## DATEV-Export (Phase R4 = J5)
@@ -1090,7 +1168,7 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
 | J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten, „Zahlung erfassen“ statt „Bezahlt“ | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
 | J2 | Eingangsbelege: Tabelle, Erfassung von Hand und aus ZUGFeRD/XRechnung, Freigabe mit Buchung, Zahlung, offene Verbindlichkeiten; Abholen aus dem IMAP-Postfach | Testbelege (PDF, ZUGFeRD, XRechnung) werden richtig vorbefüllt; vor der Freigabe keine Buchung; IMAP-Abruf legt jeden Anhang genau einmal an |
 | J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben; vollständiger Kontenrahmen. **Umgesetzt** (`feat/fibu-j3`, DDL v38) | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt – beides getestet auf SQLite, PostgreSQL und MariaDB (`ledger_tests.rs`) |
-| J4 | Bankabgleich: CAMT.053/.052, MT940, PayPal-CSV, Vorschläge, Bestätigen über die Zahlungsfunktionen, Vorlagen, Saldenabgleich. **Umgesetzt** (`feat/fibu-bankabgleich`, DDL v41); Annahmen unter „Umsetzung J4“ | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu – getestet auf SQLite, PostgreSQL und MariaDB (`bank_tests.rs`, Parser in `bankimport_tests.rs`) |
+| J4 | Bankabgleich: CAMT.053/.052, MT940, PayPal-CSV, Vorschläge, Bestätigen über die Zahlungsfunktionen, Sammelzahlung, Vorlagen, Geldtransit verknüpfen, Sachkonto je Bankkonto, Eröffnungsbuchung, Saldenabgleich. **Umgesetzt** (`feat/fibu-bankabgleich`, DDL v41); Annahmen unter „Umsetzung J4“ | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu – getestet auf SQLite, PostgreSQL und MariaDB (`bank_tests.rs`, Parser in `bankimport_tests.rs`) |
 | J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten. **Umgesetzt** (`feat/fibu-datev`, DDL v40); Format ohne lokale Spezifikation, Annahmen unter „Umsetzung J5“ | Import in einem Prüfwerkzeug ohne Fehler – **steht noch aus** (DATEV-Prüfprogramm/Steuerberater); getestet sind Aufbau, Kodierung und Inhalt auf SQLite, PostgreSQL und MariaDB (`datev_tests.rs`) |
 | J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
 
@@ -1139,7 +1217,9 @@ anzeigen ist noch offen.
 24. DATEV-Format (Feldfolge von Kopf, Buchungsstapel und Debitoren/Kreditoren, Formatversionen 13 und 5, Festschreibung im Kopf, Adressatentyp, gekürzte Stammdaten mit 51 Spalten): ohne lokale Spezifikation umgesetzt – mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen (Annahmen unter „Umsetzung J5“).
 25. Abweichende Sachkontenlänge (≠ 4): Kreditorennummern von ElageR sind fünfstellig und passen dann nicht; der Export lehnt ab. Offen, ob Konten mit Nullen aufgefüllt werden sollen.
 26. Eigene Debitorennummer analog `elager_kreditor` (vergeben bei der ersten Rechnung, unveränderlich) statt `adr.KundNr`, das bei Lieferanten die eigene Kundennummer beim Lieferanten ist und änderbar bleibt: Nutzer entscheidet; bis dahin warnt der Export (Review #193).
-27. Bankabgleich (J4): ein Umsatz gleicht genau einen Beleg aus (keine Sammelzahlung über mehrere Rechnungen, keine Aufteilung); bei Bedarf Teilzahlung bestätigen und den Rest von Hand buchen. Offen, ob Aufteilen gewünscht ist.
-28. Bankabgleich: Vorlagen-Buchungen tragen kein Bankkonto (`Bankkonto_ID`) – das Journal kennt je Zahlungskonto ein Sachkonto; der Saldenabgleich bei mehreren eigenen Bankkonten auf einem Sachkonto warnt nur. Offen, ob je Bankkonto ein eigenes Sachkonto (z. B. 1200/1210 …) geführt werden soll (Steuerberater).
+27. ~~Bankabgleich: Sammelzahlung~~: ein Umsatz in Teilen auf mehrere Rechnungen und Eingangsbelege, Rest mit Vorlage (Nutzer, 19.12.2026; „Umsetzung J4“).
+28. ~~Bankabgleich: Sachkonto je Bankkonto~~: Buchungsfall `bank_<ID>`, Vorschlag der nächsten freien Nummer, Nutzer bestätigt (Nutzer, 19.12.2026). Die Nummern der weiteren Bankkonten: Steuerberater prüft.
 29. Bankabgleich: Fremdwährungsumsätze (PayPal in USD u. a.) werden übersprungen und genannt; ebenso vorgemerkte CAMT-Einträge. Konto der Nebenkosten des Geldverkehrs (aus der Kontenzuordnung, Buchungsfall `nebenkosten_geldverkehr`) und Buchung von PayPal-Gebühren als eigene Umsätze: Steuerberater prüft.
-30. Bankabgleich: ein nicht gebuchter Anfangsbestand eines Kontos erscheint als Differenz im Saldenabgleich (Warnung). Offen, ob ElageR eine Eröffnungsbuchung (Saldovortrag) anbieten soll.
+30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Zahlungskonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
+31. Bankabgleich: eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung, Anzahlung) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater).
+32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite; storniert diese, bleibt die Verknüpfung (Warnung nennt den Umsatz). Offen, ob ElageR sie dann selbst lösen soll.

@@ -29,7 +29,7 @@ text = "Kisten mit Fächer-Raster, Bestellungen nach Lieferant, Einlagern mit Ve
 
 [[eintrag]]
 titel = "Rechnungen und Buchhaltung"
-text = "Rechnungen mit E-Rechnung, Eingangsbelege, Buchungsjournal mit EÜR, Festschreibung und DATEV-Export. Der Bankabgleich liest Kontoauszüge (CAMT.053/.052, MT940) und PayPal-Exporte ein und schlägt zu jedem Umsatz die passende Rechnung oder den Eingangsbeleg vor – gebucht wird erst nach Bestätigung."
+text = "Rechnungen mit E-Rechnung, Eingangsbelege, Buchungsjournal mit EÜR, Festschreibung und DATEV-Export. Der Bankabgleich liest Kontoauszüge (CAMT.053/.052, MT940) und PayPal-Exporte ein und schlägt zu jedem Umsatz die passende Rechnung oder den Eingangsbeleg vor, auch Sammelzahlungen – gebucht wird erst nach Bestätigung; je Bankkonto ein eigenes Sachkonto und eine Eröffnungsbuchung."
 
 [[eintrag]]
 titel = "Anmeldung mit Rollen"
