@@ -2,8 +2,8 @@
 title: "KiCad: Bibliothek, Projekte und Revisionen"
 linkTitle: "KiCad"
 weight: 40
-kurz: "Eigene Bibliotheken in Git, Abgleich durch elager-cli, „In KiCad öffnen“ mit Sperre, Revisionen als Git-Tags, Stückliste, Fertigung buchen, 3D- und Gerber-Ansicht, das Lager als HTTP-Bibliothek in KiCad."
-description: "KiCad mit ElagER: eigene Bibliotheken als Git-Repository, ELAGER_LIB, Projekte als Git-Repositories, In KiCad öffnen mit Sperre, Revisionen, Stückliste, 3D-Ansicht, KiCad-HTTP-Bibliothek mit Lagerbestand und Lagerort."
+kurz: "Eigene Bibliotheken in Git, Abgleich durch elager-cli, „In KiCad öffnen“ mit Sperre, Revisionen als Git-Tags, Stückliste, Fertigung buchen, Lagerort und Bestückerkiste, 3D- und Gerber-Ansicht, das Lager als HTTP-Bibliothek in KiCad."
+description: "KiCad mit ElagER: eigene Bibliotheken als Git-Repository, ELAGER_LIB, Projekte als Git-Repositories, In KiCad öffnen mit Sperre, Revisionen, Stückliste, Lagerort und Bestückerkiste, 3D-Ansicht, KiCad-HTTP-Bibliothek mit Lagerbestand und Lagerort."
 ---
 
 Im Serverbetrieb ist ElagER das Zuhause der KiCad-Daten: der eigenen Bibliotheken und der Projektordner. Beides liegt auf dem Server unter Git. Gearbeitet wird aber immer mit einem **lokalen KiCad** auf dem Arbeitsplatz – nie direkt auf einer Netzfreigabe. Das Programm `elager-cli` holt die Dateien, startet KiCad und bringt die Änderungen danach zurück.
@@ -237,6 +237,28 @@ Wiki und Firmware-Repository gelten für das ganze Projekt, nicht je Variante. �
 **Verfügbarkeit** für N Platinen: Bedarf gegen Bestand je Variante, einschließlich austauschbarer (verwandter) Varianten. Die **Summenstückliste** zeigt je Variante Menge pro Platine und gesamt, Bestand, Fehlmenge und das günstigste Lieferantenangebot mit Kosten; Export als CSV.
 
 **Fertigung buchen** bucht nach einer Rückfrage alle Teile für N Platinen aus dem Lager – ganz oder gar nicht: Fehlt etwas, ändert sich nichts. Rückgängig geht das nur durch Zurückbuchen von Hand. **Fehlteile bestellen** legt Bestellpositionen für alles an, was für N Platinen fehlt.
+
+## Lagerort und Bestückerkiste
+
+Ein Projekt hat zwei Lagerorte, beide im Kopf des Projekts unter dem Namen und über „Lagerort ändern“ zu ändern (auch bei einem eingefrorenen Projekt – der Lagerort ist Organisation, nicht Inhalt der Version):
+
+- **Lagerort (Projektkiste):** wo das Projekt liegt – Platinen, Muster, Gehäuse, Material. Eine Kiste und auf Wunsch ein Fach darin. Die Kiste steht in EleLas Spalte `projekt.Kiste_ID`, das Fach in der ElagER-Tabelle `elager_projekt_lagerort` (Erweiterung ab Version 46); eine andere Kiste leert das Fach.
+- **Bestückerkiste:** wo das Material zum Bauen gesammelt wird (EleLa `projekt.BKiste_ID`). Den **Status** der Bestückerkiste aus EleLa (`BKisteStatus`) zeigt ElagER in Klammern an, ändert ihn aber nie – seine Werte sind von EleLa nicht beschrieben.
+
+**Unterprojekte erben.** Hat ein Unterprojekt (z. B. die Anzeigeplatine unter dem Fräslift) keinen eigenen Lagerort oder keine eigene Bestückerkiste, gilt der Wert des nächsten übergeordneten Projekts, das einen hat – je Art getrennt. Geerbte Werte stehen grau mit „über <Projekt>“. Ein eigener Wert geht immer vor.
+
+**Kiste und Suche.** Die Seite einer Kiste nennt die Projekte, die sie als Lagerort oder Bestückerkiste eingetragen haben (mit Fach, Status und wie viele Unterprojekte erben). Die Suche findet ein Projekt auch über seine Kiste: der gescannte Kisten-Code `EL-K<Nr>` zeigt Kiste und Projekte, der Name der Kiste die Projekte darin.
+
+**Etikett.** Das Projektetikett hat eine zusätzliche Zeile „Lagerort“, vorbelegt mit dem gültigen Lagerort („Lagerort: Projektregal 1 Fach 3“); leer bleibt sie weg.
+
+**Material in Bestückerkiste umlagern.** Im Bereich „Verfügbarkeit“ (Hauptlinie, Recht „Bestand“) legt „In Bestückerkiste umlagern“ das Material der Stückliste für N Platinen in die Bestückerkiste (die eigene oder die geerbte):
+
+1. **Vorschau – es wird nichts gebucht.** Je Variante: Bedarf, was schon in der Bestückerkiste liegt, wie viel von welchem Lagerplatz kommt und was fehlt. Genommen wird nur verfügbarer Bestand wie bei der Verfügbarkeit (nicht aus gesperrten Lagerplätzen, nicht aus Projektkisten mit EleLa-Status, nicht aus der Bestückerkiste eines Projekts – dort liegt schon gesammeltes Material), der vollste Platz zuerst. **Fehlmengen bleiben stehen**, ElagER erfindet keinen Bestand.
+2. **Buchen nach Bestätigung.** ElagER rechnet mit dem aktuellen Bestand neu und bucht jede Bewegung als gewöhnliche **Umlagerung** mit zwei Journalzeilen („Umlagerung nach …“ / „Umlagerung von …“). Fehlt der Variante noch ein Platz in der Bestückerkiste, wird er angelegt und dem Projekt zugeordnet (`bauteilkiste.Projekt_ID`); ein vorhandener Platz ohne Projekt wird ebenfalls dem Projekt zugeordnet.
+
+Ein zweiter Lauf lagert nur noch um, was zu den schon gesammelten Teilen fehlt. Hat eine Variante in der Bestückerkiste schon einen Platz für ein **anderes** Projekt oder liegt sie dort mehrfach im selben Fach, ist der Zielplatz unklar: die Zeile wird übersprungen und genannt, sie lässt sich von Hand umlagern. Positionen ohne zugeordnete Variante werden ebenfalls genannt.
+
+Für die KI: `get_project` liefert beide Lagerorte (`lagerort`, je mit `eigen`, `wirksam`, `ueber`), `set_project_location` setzt oder leert sie, `kit_project` zeigt die Vorschau und bucht erst mit `confirm: true`.
 
 ## Mails eines Projekts
 

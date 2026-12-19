@@ -470,11 +470,12 @@ fn double_frame(cv: &mut Canvas, u: f64) -> f64 {
     }
 }
 
-/// Project label: name (bold, lines broken by hand kept), an extra line and
-/// the version. The frame is the double frame of the box label; with `code`
-/// (`EL-P<project>`) a QR code stands before the text as on the box label.
+/// Project label: name (bold, lines broken by hand kept), an extra line, the
+/// version and the storage location (each smaller line only when set). The
+/// frame is the double frame of the box label; with `code` (`EL-P<project>`)
+/// a QR code stands before the text as on the box label.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, version: &str, code: &str, frame: bool, spread: u32) -> Result<()> {
+pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, version: &str, lagerort: &str, code: &str, frame: bool, spread: u32) -> Result<()> {
     let (w, h) = (cv.w as f64, cv.h as f64);
     let u = dpi as f64 / 300.0;
     let (pad, x) = frame_and_code(cv, dpi, code, frame, spread, 14.0 * u)?;
@@ -482,6 +483,7 @@ pub fn draw_project(cv: &mut Canvas, dpi: u32, name: &str, subtitle: &str, versi
     let mut items: Vec<Item> = lines.iter().map(|l| Item { text: l, weight: Weight::Bold, rel: 1.0 }).collect();
     items.push(Item { text: subtitle, weight: Weight::Regular, rel: 0.55 });
     items.push(Item { text: version, weight: Weight::Regular, rel: 0.55 });
+    items.push(Item { text: lagerort, weight: Weight::Regular, rel: 0.5 });
     centred(cv, &items, x, pad, w - pad - x, h - 2.0 * pad);
     Ok(())
 }
@@ -1370,6 +1372,9 @@ pub enum Layout {
         subtitle: String,
         #[serde(default, deserialize_with = "text_or_number")]
         version: String,
+        /// Storage location line („Lagerort: Kiste 12 Fach 3“), empty = none
+        #[serde(default, deserialize_with = "text_or_number")]
+        lagerort: String,
         /// QR code content (e.g. `EL-P<project>`), empty = none
         #[serde(default, deserialize_with = "text_or_number")]
         code: String,
@@ -1496,10 +1501,11 @@ impl Layout {
                     return Err(anyhow!("QR-Code: höchstens 80 Zeichen"));
                 }
             }
-            Layout::Projekt { name, subtitle, version, code } => {
+            Layout::Projekt { name, subtitle, version, lagerort, code } => {
                 clip(name, 200);
                 clip(subtitle, 200);
                 clip(version, 100);
+                clip(lagerort, 100);
                 if code.chars().count() > 80 {
                     return Err(anyhow!("QR-Code: höchstens 80 Zeichen"));
                 }
@@ -1743,7 +1749,7 @@ pub fn render(job: &Job, g: Geometry, spread: u32) -> Result<Rendered> {
             let mut cv = if turned { Canvas::new(along, across) } else { Canvas::new(across, along) };
             match layout {
                 Layout::Kiste { title, subtitle, code } => draw_box(&mut cv, g.dpi, title, subtitle, code, outline, spread)?,
-                Layout::Projekt { name, subtitle, version, code } => draw_project(&mut cv, g.dpi, name, subtitle, version, code, outline, spread)?,
+                Layout::Projekt { name, subtitle, version, lagerort, code } => draw_project(&mut cv, g.dpi, name, subtitle, version, lagerort, code, outline, spread)?,
                 Layout::Inhalt { title, cols, rows, cells } => draw_contents(&mut cv, g.dpi, title, *cols, *rows, cells, outline),
                 Layout::Kanban { title, rows, note, code } => draw_kanban(&mut cv, g.dpi, title, rows, note, code, outline, spread)?,
                 Layout::Reserve { title, rows, note, note_short, code } => {
