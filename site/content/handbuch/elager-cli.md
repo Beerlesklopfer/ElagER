@@ -46,6 +46,7 @@ Die Sitzung gilt so lange, wie `[Server] CliSitzung` in der `elager.ini` des Ser
 | `library sync` | Jetzt abgleichen: committen, holen, umsetzen, hochladen. Hebt nach einem von Hand gelösten Konflikt den Stopp auf. |
 | `library import ORDNER` | Einen vorhandenen Bibliotheksordner in den Klon kopieren und hochladen. Gibt es eine Datei im Klon schon mit anderem Inhalt, wird nichts kopiert. |
 | `library setup [--dry-run\|--apply] [--kicad-version X.Y] [--kicad-closed] [--keep-stale]` | KiCad auf den Klon einrichten: Pfadvariable `ELAGER_LIB` und die Bibliotheken des Klons in `sym-lib-table` und `fp-lib-table`. Ohne `--apply` nur zeigen. `--kicad-closed` bestätigt, dass KiCad nicht läuft, wo `elager-cli` das nicht selbst prüfen kann. `--keep-stale` lässt Einträge stehen, deren Bibliothek es nicht mehr gibt. |
+| `library httplib [--dry-run\|--apply] [--kicad-version X.Y] [--kicad-closed]` | Das Lager als KiCad-HTTP-Bibliothek einrichten: `ElagER.kicad_httplib` mit dem eigenen Lese-Schlüssel vom Server holen und als Bibliothek „ElagER“ (Typ HTTP) in `sym-lib-table` eintragen, siehe [KiCad]({{< relref "kicad.md#das-lager-in-kicad-http-bibliothek" >}}). Ohne `--apply` nur zeigen. |
 
 ### Projekte
 
