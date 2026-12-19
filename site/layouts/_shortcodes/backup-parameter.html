@@ -1,0 +1,50 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Input fields for the backup examples of the page. Every field names
+       the placeholder it replaces (data-token); js/backup-parameter.js writes
+       the values into all code blocks and inline code of the page. Without
+       JavaScript the form stays hidden and the placeholders remain. Nothing
+       leaves the browser. */ -}}
+{{- $felder := slice
+  (dict "id" "prefix" "token" "<prefix>" "label" "Namensvorsatz der Bareos-Ressourcen" "wert" "elager" "hilfe" "Client <prefix>-fd, Job <prefix>-backup, FileSet <prefix>-fileset, Zeitplan <prefix>-zeitplan, Pools <prefix>-full/-incr/-archiv")
+  (dict "id" "db" "token" "<db>" "label" "Name der Datenbank" "wert" "elela")
+  (dict "id" "benutzer" "token" "<benutzer>" "label" "Datenbankbenutzer von ElageR" "wert" "elager")
+  (dict "id" "sicherung" "token" "<sicherung>" "label" "Eigener Datenbankbenutzer für die Sicherung" "wert" "elager_sicherung" "hilfe" "nur Lesen und Dateien schreiben; nicht der Benutzer von ElageR")
+  (dict "id" "server" "token" "<server>" "label" "Datenbankserver (Rechnername)" "wert" "localhost")
+  (dict "id" "ordner" "token" "<ordner>" "label" "Sicherungsordner für die CSV-Dateien (auf dem Datenbankserver)" "wert" "/var/backups/elager/db")
+  (dict "id" "daten" "token" "<daten>" "label" "Datenordner von ElageR" "wert" "/var/lib/elager")
+  (dict "id" "konfig" "token" "<konfig>" "label" "Konfigurationsordner" "wert" "/etc/elager")
+  (dict "id" "storage" "token" "<storage>" "label" "Bareos-Storage" "wert" "File")
+  (dict "id" "ret-full" "token" "<aufbewahrung-full>" "label" "Aufbewahrung Vollsicherungen" "wert" "60 days")
+  (dict "id" "ret-incr" "token" "<aufbewahrung-incr>" "label" "Aufbewahrung inkrementelle Sicherungen" "wert" "14 days")
+  (dict "id" "ret-archiv" "token" "<aufbewahrung-archiv>" "label" "Aufbewahrung Archiv-Vollsicherungen" "wert" "10 years")
+  (dict "id" "tag-full" "token" "<tag-full>" "label" "Wochentag der Vollsicherung" "wert" "sun" "hilfe" "mon, tue, wed, thu, fri, sat oder sun")
+  (dict "id" "zeit-full" "token" "<zeit-full>" "label" "Uhrzeit der Vollsicherung" "wert" "23:05")
+  (dict "id" "tage-incr" "token" "<tage-incr>" "label" "Tage der inkrementellen Sicherungen" "wert" "mon-sat" "hilfe" "ohne den Tag der Vollsicherung, z. B. mon-sat")
+  (dict "id" "zeit-incr" "token" "<zeit-incr>" "label" "Uhrzeit der inkrementellen Sicherungen" "wert" "23:05")
+  (dict "id" "ziel" "token" "<ziel>" "label" "Zielordner der Rücksicherung" "wert" "/var/backups/elager/rueck")
+}}
+<form class="backup-parameter" id="backup-parameter" hidden aria-labelledby="backup-parameter-titel">
+  <p class="bp-titel" id="backup-parameter-titel">Eigene Werte eintragen</p>
+  <p class="bp-hinweis">Die Werte ersetzen die Platzhalter in allen Beispielen dieser Seite. Sie bleiben in diesem Browser; nichts wird gesendet.</p>
+  <div class="bp-feld">
+    <label for="bp-dbart">Datenbankart</label>
+    <select id="bp-dbart" name="dbart">
+      <option value="pg">PostgreSQL</option>
+      <option value="my">MySQL/MariaDB</option>
+      <option value="sqlite">SQLite</option>
+    </select>
+  </div>
+  {{- range $felder }}
+  <div class="bp-feld">
+    <label for="bp-{{ .id }}">{{ .label }} <code>{{ .token }}</code></label>
+    <input id="bp-{{ .id }}" name="{{ .id }}" type="text" value="{{ .wert }}" data-token="{{ .token }}" data-standard="{{ .wert }}" autocomplete="off" spellcheck="false"{{ if .hilfe }} aria-describedby="bp-{{ .id }}-hilfe"{{ end }}>
+    {{- if .hilfe }}<span class="bp-hilfe" id="bp-{{ .id }}-hilfe">{{ .hilfe }}</span>{{ end }}
+  </div>
+  {{- end }}
+  <div class="bp-knoepfe">
+    <label class="bp-merken"><input type="checkbox" id="bp-merken"> Werte in diesem Browser merken</label>
+    <button type="button" id="bp-zuruecksetzen">Standardwerte</button>
+  </div>
+  <p class="sr-status" role="status" id="bp-status"></p>
+</form>

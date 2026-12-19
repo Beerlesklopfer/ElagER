@@ -29,5 +29,10 @@
   {{- with resources.Get "js/kopieren.js" | minify | fingerprint }}
   <script src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}" defer></script>
   {{- end }}
+  {{- if .HasShortcode "backup-parameter" }}
+  {{- with resources.Get "js/backup-parameter.js" | minify | fingerprint }}
+  <script src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}" defer></script>
+  {{- end }}
+  {{- end }}
 </body>
 </html>

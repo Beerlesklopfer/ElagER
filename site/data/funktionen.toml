@@ -40,5 +40,9 @@ titel = "Server hinter nginx"
 text = "Für einen zentralen Server bringt das Debian-Paket einen System-Dienst, einen eigenen Systembenutzer und eine nginx-Site mit HTTPS und WebSocket mit. Eingeschaltet wird davon nichts automatisch."
 
 [[eintrag]]
+titel = "Datensicherung"
+text = "elager db backup sichert die Datenbank als CSV-Dateien mit Schema, Manifest und Prüfsummen – bei PostgreSQL und MySQL/MariaDB über eine Prozedur auf dem Datenbankserver, bei SQLite selbst, in jedem Fall in einem Stand und bei laufendem Server. elager db restore spielt nur in eine leere Datenbank zurück und prüft Zeilenzahlen und Prüfsummen."
+
+[[eintrag]]
 titel = "Ein Programm, fünf Sprachen"
 text = "Eine Datei enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server. Die Oberfläche spricht Englisch, Deutsch, Französisch, Spanisch und Portugiesisch."

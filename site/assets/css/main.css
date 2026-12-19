@@ -326,3 +326,38 @@ strong { color: inherit; }
 .statistik-knoepfe button:hover { border-color: var(--red); color: var(--red-dark); }
 [data-statistik-einstellung][hidden] { display: none; }
 .statistik:focus { outline: 2px solid var(--red); outline-offset: -2px; }
+
+/* --- input fields for the backup examples (shortcode backup-parameter) --- */
+
+.backup-parameter {
+  max-width: 46rem;
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--box);
+  border: 1px solid var(--line);
+}
+.bp-titel { font-weight: bold; margin: 0 0 0.3rem; }
+.bp-hinweis { font-size: 0.9rem; color: var(--ink-soft); margin: 0 0 0.6rem; }
+.bp-feld { display: flex; flex-direction: column; margin-bottom: 0.55rem; }
+.bp-feld label { font-size: 0.9rem; margin-bottom: 0.15rem; }
+.bp-feld input, .bp-feld select {
+  font: 0.95rem var(--mono);
+  padding: 0.2rem 0.35rem;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  max-width: 100%;
+}
+.bp-feld input:focus-visible, .bp-feld select:focus-visible,
+.bp-knoepfe button:focus-visible, .bp-merken input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.bp-hilfe { font-size: 0.85rem; color: var(--ink-soft); }
+.bp-knoepfe { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-top: 0.4rem; }
+.bp-knoepfe button {
+  font: 0.9rem var(--sans);
+  background: var(--box); color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 0.15rem 0.7rem; cursor: pointer;
+}
+.bp-knoepfe button:hover { border-color: var(--red); color: var(--red-dark); }
+.nur-db { border-left: 3px solid var(--line); padding-left: 0.75rem; margin: 0 0 1rem; }
+.nur-db-label { font-size: 0.9rem; color: var(--ink-soft); font-weight: bold; margin-bottom: 0.3rem; }

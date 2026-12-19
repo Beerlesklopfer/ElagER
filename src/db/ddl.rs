@@ -102,6 +102,11 @@
 //!   ihre Umsätze und die Teile ihrer Zuordnung zu Buchungen (Sammelzahlung,
 //!   verknüpfter Geldtransit; nie gelöscht, nur gelöst); Buchungsfall
 //!   `saldenvortrag` für die Eröffnungsbuchung (`db::ddl_bank`, `domain::bank`)
+//! * `elager_backup` – (ab v42) keine Tabelle: Funktion (PostgreSQL) bzw. Prozedur
+//!   (MySQL/MariaDB), die die Datenbank als CSV-Dateien, Schema und Manifest in
+//!   einen Ordner des Datenbankservers schreibt (`db::ddl_backup`, `db::backup`);
+//!   bei MySQL/MariaDB dazu `elager_backup_objects` (zählt Routinen und Trigger
+//!   mit den Rechten des Installierenden)
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`
@@ -120,7 +125,7 @@
 //! `elager_benutzer` (Anmeldung, Rollen und Rechte); v15 `elager_ordnersperre` (Sperren von
 //! Projektordnern); v16 die Fach-Bezeichnungen `Namen` in `elager_fachraster`; v17 `Arbeitsplatz`, `Client_ID` und `Erneuert` in
 //! `elager_ordnersperre`; v18 `elager_firmware_release`; v19 `elager_release_file`; v20 `elager_cli_sitzung`; v21 `elager_projekt_papierkorb`; v22 `elager_lagerplatz` und
-//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`); v37 Privateinlage, Eigen- und Einlagebelege (`elager_eingangsbeleg.Zahlung_Privat`, `.Art`, `.Positionen`, `elager_eingangsbeleg_anhang`, Buchungsfall `privateinlage`); v38 vollständige Kontenrahmen (`elager_konto`), `elager_buchung.Projekt_ID`, Festschreibung nur lückenlos vorwärts, Buchungsfall `privatentnahme`; v39 `elager_eingangsbeleg.Bezug_ID` (ursprünglicher Beleg einer Lieferantengutschrift); v40 Einstellungen des DATEV-Exports (`elager_datev`); v41 Bankabgleich (`elager_kontoauszug`, `elager_bankumsatz`, `elager_bankumsatz_teil`, Buchungsfall `saldenvortrag`). Eine ältere Datenbank wird beim Start (nicht
+//! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`); v37 Privateinlage, Eigen- und Einlagebelege (`elager_eingangsbeleg.Zahlung_Privat`, `.Art`, `.Positionen`, `elager_eingangsbeleg_anhang`, Buchungsfall `privateinlage`); v38 vollständige Kontenrahmen (`elager_konto`), `elager_buchung.Projekt_ID`, Festschreibung nur lückenlos vorwärts, Buchungsfall `privatentnahme`; v39 `elager_eingangsbeleg.Bezug_ID` (ursprünglicher Beleg einer Lieferantengutschrift); v40 Einstellungen des DATEV-Exports (`elager_datev`); v41 Bankabgleich (`elager_kontoauszug`, `elager_bankumsatz`, `elager_bankumsatz_teil`, Buchungsfall `saldenvortrag`); v42 die Sicherungsprozedur `elager_backup` (PostgreSQL-Funktion bzw. MySQL/MariaDB-Prozedur, `db::ddl_backup`). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
 //! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
@@ -131,7 +136,7 @@
 use super::{Backend, Db, Schema};
 use anyhow::{bail, Result};
 
-pub const DDL_VERSION: i64 = 41;
+pub const DDL_VERSION: i64 = 42;
 
 /// Tabellen, die Trigger erhalten: alle EleLa-Tabellen mit ID, IDGUID,
 /// IDGUIDT und AendDatum.
@@ -221,6 +226,7 @@ pub fn uninstall_statements(backend: Backend, tables: &[String], purge: bool) ->
     v.extend(super::ddl_ledger::uninstall_statements(backend));
     v.extend(super::ddl_datev::uninstall_statements(backend));
     v.extend(super::ddl_bank::uninstall_statements(backend));
+    v.extend(super::ddl_backup::uninstall_statements(backend));
     // elager_cad, the label tables, elager_fachraster, elager_datenblatt, elager_firmware_release,
     // elager_release_file, elager_projekt_papierkorb, elager_lagerplatz, elager_reservekiste,
     // elager_projektlinie, elager_projektversion_linie (v28), elager_mailkonto (v29), elager_linienpos (v30),
@@ -361,6 +367,8 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
     v.extend(super::ddl_datev::statements(backend));
     // v41: the bank reconciliation (see ddl_bank)
     v.extend(super::ddl_bank::statements(backend));
+    // v42: the backup procedure elager_backup (see ddl_backup)
+    v.extend(super::ddl_backup::statements(backend));
     v.push(KINDS_COLUMNS_CHECK.to_string());
     v.push(RASTER_COLUMNS_CHECK.to_string());
     v.push(FOLDER_LOCK_COLUMNS_CHECK.to_string());

@@ -177,6 +177,39 @@ Mit
 .B \-\-purge
 wird auch die Audit-Tabelle gelöscht.
 .TP
+.BR "db backup " [ \-\-replace ] " " [\fIOrdner\fP]
+Sichert die ganze Datenbank in den
+.I Ordner
+(Standard:
+.B [Backup] Ordner
+der ElageR.ini): je Tabelle eine CSV-Datei,
+.BR schema.txt ,
+.B MANIFEST
+(als letztes geschrieben) und
+.BR SHA256SUMS .
+PostgreSQL und MySQL/MariaDB: Die Prozedur
+.B elager_backup
+der Erweiterung (v42) schreibt die Dateien auf dem Datenbankserver, der
+.I Ordner
+liegt also dort; der aufrufende Datenbankbenutzer (am besten ein eigener
+Sicherungsbenutzer, nicht der von ElageR) braucht die Rolle
+.B pg_write_server_files
+bzw. das Recht
+.BR FILE .
+SQLite: eine Kopie der Datenbankdatei und dieselben Dateien auf diesem Rechner.
+Nur lesend, ein Schnappschuss, auch während ElageR läuft.
+Der Ordner muss leer sein;
+.B \-\-replace
+entfernt vorher eine frühere Sicherung darin.
+Gleichbedeutend:
+.BR "elager \-\-backup " [\fIOrdner\fP].
+.TP
+.BI "db restore " Ordner
+Spielt eine Sicherung in eine leere Datenbank derselben Art zurück (keine
+Tabelle der Sicherung darf existieren): erst die Prüfsummen, dann Schema,
+Daten, Schlüssel und Trigger, zuletzt die Zeilenzahlen gegen das Manifest.
+Für diese Datenbank darf kein ElageR laufen.
+.TP
 .BI "new\-db " Pfad
 Legt unter
 .I Pfad
