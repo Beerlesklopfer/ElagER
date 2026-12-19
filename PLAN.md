@@ -54,6 +54,13 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
+### Sicherheit und Lieferkette
+- [x] `SECURITY.md` (Meldeweg, unterstützte Versionen), Einordnung unter den CRA (`docs/CRA.md`, Stand 19.12.2026).
+- [x] CI: `cargo deny` (RustSec, Lizenzen, Quellen) und `npm audit`; JUnit-Testbericht je Job und Datenbank mit Markdown-Zusammenfassung.
+- [x] Release: Testbericht, SBOM (CycloneDX), `SHA256SUMS`, Herkunftsnachweis (Build Provenance).
+- [ ] Ignorierte Advisories abbauen: `rsa` über `sqlx-mysql` (#200), `quick-xml` über Typst (#201), gebündeltes SQLite in `sqlx-sqlite` (#202).
+- [ ] CRA-Einschätzung neu prüfen, bevor es ein kommerzielles Angebot rund um ElageR gibt (Support, Hosting, Vorstellung als Gemeinschaftsprodukt).
+
 ### EleLa-Kompatibilität – offen
 - [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElageR muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
 

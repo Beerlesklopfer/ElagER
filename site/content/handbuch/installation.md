@@ -25,6 +25,26 @@ elager status                   # laufende Instanzen
 
 ElageR sucht die `EleLa.ini` neben dem Programm, dann im Arbeitsordner. Liegt sie woanders, steht der Pfad in der eigenen Einstellungsdatei `ElageR.ini` unter `[EleLa] Ini=`. Diese Datei liegt unter Linux in `~/.config/elager/ElageR.ini`, unter macOS in `~/Library/Application Support/ElageR/ElageR.ini` und unter Windows in `%APPDATA%\ElageR\ElageR.ini`.
 
+## Download prüfen
+
+Jedes Release auf GitHub enthält neben den Paketen:
+
+- `SHA256SUMS` (bzw. `SHA256SUMS-main` für main-Builds): Prüfsummen aller Dateien des Release,
+- einen **Herkunftsnachweis** (Build Provenance, signiert über Sigstore): belegt, dass die Datei von der Release-Pipeline dieses Repositorys aus einem bestimmten Commit gebaut wurde,
+- **SBOMs** im CycloneDX-Format: `elager-<version>-sbom-rust.cdx.json` (Server und `elager-cli`), `elager-<version>-sbom-wasm.cdx.json` (Code-Leser der Oberfläche), `elager-<version>-sbom-frontend.cdx.json` (Laufzeitabhängigkeiten der Oberfläche),
+- den **Testbericht** der CI: `elager-<version>-testbericht.md` (Zahlen je Testlauf und Datenbank, sicherheitsrelevante Testgruppen) und `elager-<version>-testbericht-junit.tar.gz` (JUnit XML).
+
+```sh
+# Prüfsumme (im Ordner mit SHA256SUMS und der Datei)
+sha256sum --check --ignore-missing SHA256SUMS
+# Herkunft (GitHub CLI)
+gh attestation verify elager_<version>_amd64.deb --repo Beerlesklopfer/ElageR
+```
+
+Unter Windows: `Get-FileHash elager-<version>-windows-x86_64-setup.exe` und den Wert mit `SHA256SUMS` vergleichen. Die Pakete aus den Paketquellen (apt, dnf) prüft der Paketmanager über die Signatur der Quelle.
+
+**Schwachstellen** bitte nicht als öffentliches Issue melden, sondern vertraulich über GitHub (Security → Report a vulnerability); Ablauf und unterstützte Versionen: [SECURITY.md](https://github.com/Beerlesklopfer/ElageR/blob/development/SECURITY.md). ElageR ist freie Software ohne Geschäftstätigkeit und fällt nach eigener Einschätzung (keine Rechtsberatung) derzeit nicht unter den Cyber Resilience Act; was das ändern würde, steht in [docs/CRA.md](https://github.com/Beerlesklopfer/ElageR/blob/development/docs/CRA.md).
+
 ## Server: Paket installieren
 
 Die Paketquellen für Debian/Ubuntu (apt) und Fedora/RHEL (dnf) stehen auf der Startseite: [apt]({{< relref "/_index.md#debian-und-ubuntu-apt" >}}), [dnf]({{< relref "/_index.md#fedora-und-rhel-dnf" >}}). Auf dem Server das Paket `elager` installieren, dazu `git` und `nginx`:
