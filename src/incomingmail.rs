@@ -29,6 +29,9 @@
 //!   address is captured. A mail with only own documents gets a row with
 //!   status `uebersprungen` and the reason, no document, and stays in the
 //!   inbox; [`retry`] lets it be looked at again.
+//! * Scans (a PDF without text layer, a picture) are read by the AI when
+//!   `[KI] Belege=1` (`crate::belegocr`): prefill only, within
+//!   `belegocr::RUN_BUDGET` per run; a failure is a note in the remark.
 //! * Order confirmations of suppliers (`orderconfmail::Classifier`: sender
 //!   is a supplier or the mail answers an own purchase order, and it looks
 //!   like an AB) are left alone: no incoming document, no move; a row with
@@ -288,7 +291,7 @@ async fn record_failure(db: &Db, m: &Mail<'_>, why: &str) -> Result<()> {
 
 /// Captures the documents of one mail (once): (row ID, row status,
 /// documents captured now, project of the documents).
-async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own) -> Result<(i64, String, usize, Option<i64>)> {
+async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own, ocr: Option<&crate::belegocr::Auto>) -> Result<(i64, String, usize, Option<i64>)> {
     use crate::db::Value;
     if let Some((id, st, pid)) = row_of(db, &m.key, &m.content).await? {
         return Ok((id, st, 0, pid));
@@ -330,12 +333,16 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own) -> Result<
             notes.push("Gleiche Message-ID wie eine früher erfasste Mail, aber anderer Inhalt: auf Doppel prüfen".into());
         }
         // a file that cannot be read still becomes a document, without prefill
-        let (mut f, format) = match incoming::prefill(db, &name, &bytes).await {
+        // a scan is read by the AI when that is switched on (prefill only, never an error)
+        let (mut f, format) = match incoming::prefill_with(db, &name, &bytes, ocr).await {
             Ok(p) => {
                 // an own invoice (seller = own company): no incoming document
                 if let Some(why) = own.seller(&p.read) {
                     own_docs.push(format!("{name}: {why}"));
                     continue;
+                }
+                if let Some(k) = &p.ki {
+                    notes.push(k.vermerk.clone());
                 }
                 notes.extend(p.read.hinweise.iter().cloned());
                 (Form::from_prefill(&p), p.read.format.clone())
@@ -429,7 +436,13 @@ async fn project_folder(db: &Db, konto: &str, pid: i64) -> Result<Option<String>
 }
 
 /// One run on an open store `s` of account `a`.
+#[cfg(test)]
 pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result<Fetched> {
+    fetch_with_ocr(db, s, a, None).await
+}
+
+/// Like [`fetch_with`]; with `ocr` scans are read by the AI (`crate::belegocr`).
+pub async fn fetch_with_ocr<S: Store>(db: &Db, s: &mut S, a: &MailAccount, ocr: Option<&crate::belegocr::Auto>) -> Result<Fetched> {
     let mut out = Fetched::default();
     // order confirmations are the AB fetch's (only when it can store them: v44)
     let ab = match crate::domain::orderconf::available(&*db.schema().await) {
@@ -471,7 +484,7 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
                 continue;
             }
         }
-        let (row, status, n, pid) = match capture(db, &m, atts, &own).await {
+        let (row, status, n, pid) = match capture(db, &m, atts, &own, ocr).await {
             Ok(x) => x,
             Err(e) => {
                 // never an endless error: the mail is recorded as failed and left alone
@@ -643,11 +656,17 @@ async fn poll_invoices(ctx: &Ctx) -> Result<Fetched> {
     let path = ctx.ini.clone();
     let b = a.clone();
     let s = tokio::task::spawn_blocking(move || -> Result<crate::imap::Settings> { crate::mail::account_imap(&b, &crate::settings::ElagerIni::load(path)?) }).await??;
+    // reading scans by AI (when switched on) gets its own time on top of the fetch's
+    let mut ocr = crate::belegocr::auto(&ctx.ini, Some(crate::belegocr::RUN_BUDGET)).await;
+    let limit = Duration::from_secs(TIMEOUT_SECS * 5) + if ocr.is_some() { crate::belegocr::RUN_BUDGET } else { Duration::ZERO };
     let _g = SYNC.lock().await;
+    if let Some(o) = ocr.as_mut() {
+        o.until = Some(std::time::Instant::now() + crate::belegocr::RUN_BUDGET);
+    }
     let db = ctx.db.clone();
-    match tokio::time::timeout(Duration::from_secs(TIMEOUT_SECS * 5), async {
+    match tokio::time::timeout(limit, async {
         let mut store = Imap::connect(&s).await?;
-        let r = fetch_with(&db, &mut store, &a).await;
+        let r = fetch_with_ocr(&db, &mut store, &a, ocr.as_ref()).await;
         store.logout().await;
         r
     })

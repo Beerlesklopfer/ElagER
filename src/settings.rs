@@ -484,6 +484,13 @@ pub const ELAGER: &[Param] = &[
     // Url, ApiKey, Modell, CA and the models Modell<N>[.Name|.Kann|.Rollen] (read on every request)
     pe("KI", "Standard", TEXT, ""),
     pe("KI", "Suche", TEXT, ""),
+    // reading scanned incoming invoices by AI (crate::belegocr): off unless 1; server
+    // (empty = Standard) and model (empty = the server's image model, else its chat model)
+    pe("KI", "Belege", BOOL, ""),
+    pe("KI", "BelegeServer", TEXT, ""),
+    pe("KI", "BelegeModell", TEXT, ""),
+    pe("KI", "BelegeSeiten", Kind::Int { min: 1, max: 5 }, ""),
+    pe("KI", "BelegeKontext", Kind::Int { min: 4096, max: 1048576 }, ""),
 ];
 
 /// Section of an AI chat endpoint (`[KI <name>]`): its name.
