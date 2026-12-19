@@ -34,7 +34,7 @@ Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf E
 
 Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
-**Ausbaustufen** (geplant): ElageR Lager und ElageR ERP aus einer Codebasis, Cargo-Feature `erp`, zwei Pakete `elager`/`elager-erp` – Konzept und PR-Folge in [docs/AUSBAUSTUFEN.md](docs/AUSBAUSTUFEN.md).
+**Ausbaustufen** (geplant): ElageR Lager und ElageR ERP aus einer Codebasis, Cargo-Feature `erp`, zwei Pakete `elager` (voll, wie bisher) und `elager-lager` (schlank, neu) – Konzept und PR-Folge in [docs/AUSBAUSTUFEN.md](docs/AUSBAUSTUFEN.md).
 
 ---
 

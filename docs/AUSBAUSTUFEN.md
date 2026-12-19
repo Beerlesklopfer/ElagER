@@ -18,6 +18,11 @@ Nur Planung – dieses Dokument ändert keinen Code.
   -Prozeduren legt der Lager-Build nicht an.
 - **Auslieferung als zwei Pakete**, gebaut über ein Cargo-Feature (`erp`). Das
   Lager-Paket enthält **keinen** ERP-Code. CI baut und testet beide.
+- **Paketnamen (Entscheidung 19.12.2026):** `elager` bleibt das **volle**
+  Programm (ERP, Standard-Build); die schlanke Lager-Ausgabe ist das neue Paket
+  **`elager-lager`** (gebaut ohne Feature `erp`). Bestehende Installationen
+  bleiben auf `elager` und ändern sich nicht; die Lager-Ausgabe ist ein Angebot
+  zum Umsteigen, kein Zwang.
 - **Versionen zählen die Zeit, nicht die Ausbaustufe:** 0.6 Lager und 0.6 ERP
   sind derselbe Stand.
 
@@ -219,8 +224,9 @@ Positionen aus `bauteilbewegung`, Rechnung aus Projekt/Stückliste, Projektergeb
 
 ```toml
 [features]
-# Vorschlag: ERP bleibt während der Umstellung Standard, damit cargo build,
-# deploy.sh und alle Entwicklerabläufe unverändert das heutige Programm bauen.
+# Folgt aus der Entscheidung zu den Paketnamen: das Paket elager ist das volle
+# Programm, also baut cargo build ohne Angabe ERP; deploy.sh und alle
+# Entwicklerabläufe bleiben unverändert. Lager: --no-default-features.
 default = ["erp"]
 erp = [
   "dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:comemo",   # Belege als PDF/A-3
@@ -276,7 +282,7 @@ erp = [
 - Lager-Build auf einer DB mit `erp_tables: true`: Hinweis in der Oberfläche
   (Einstellungen → ElageR und einmal als Banner): „Diese Datenbank enthält
   ERP-Daten (Rechnungen, Buchungen). Diese Ausgabe zeigt und ändert sie nicht;
-  dafür das Paket elager-erp installieren.“
+  dafür das Paket elager installieren.“
 
 ### 2.4 Frontend je Ausbaustufe
 
@@ -328,7 +334,7 @@ Umstellung ordnet sie dann zu.
 | Lager-Start auf DB mit ERP-Tabellen | hebt nur den Kern; ERP-Tabellen, -Trigger, -Prozeduren bleiben unberührt; Hinweis 2.3 |
 | ERP-Start auf Lager-DB (Wechsel Lager → ERP) | Kern-Upgrade, dann ERP-Blöcke; `erp_ddl_version` gesetzt |
 | ERP → Lager → ERP | ERP findet seine Tabellen, hebt höchstens auf neuere ERP-Version |
-| Lager `db uninstall` auf DB mit ERP-Tabellen | **verweigert**: „ERP-Tabellen vorhanden – mit elager-erp deinstallieren“. Grund: die ERP-Trigger an `adr` und die Sperr-Trigger hängen an Kern-Hilfsobjekten (`elager_session`, Audit) |
+| Lager `db uninstall` auf DB mit ERP-Tabellen | **verweigert**: „ERP-Tabellen vorhanden – mit dem Paket elager (volle Ausgabe) deinstallieren“. Grund: die ERP-Trigger an `adr` und die Sperr-Trigger hängen an Kern-Hilfsobjekten (`elager_session`, Audit) |
 | ERP `db uninstall` | wie heute alles (mit `--purge` die Daten) |
 | `elager db ddl` | gibt die DDL der eigenen Ausbaustufe aus |
 | `elager db info` | zeigt beide Zähler und die Ausbaustufe des Programms |
@@ -355,27 +361,35 @@ Umstellung ordnet sie dann zu.
 
 ### 3.1 Debian
 
-| | `elager` (Lager) | `elager-erp` (ERP) |
+| | `elager` (ERP, voll – wie heute) | `elager-lager` (neu, schlank) |
 | :--- | :--- | :--- |
 | Programm | `/usr/bin/elager` | `/usr/bin/elager` (dieselbe Datei) |
 | `Provides` | `elager-server` | `elager-server` |
 | `Conflicts`, `Replaces` | `elager-server` | `elager-server` |
-| `Depends` | `libc6 (>= …)` | `libc6 (>= …), fonts-liberation (>= 1:2.1) \| fonts-liberation2` |
-| Beschreibung | „Lagerverwaltung für Elektrotechnik …“ | „Werkstatt-, Lager- und Verkaufsverwaltung … mit Rechnungen, Mail und Buchhaltung“ |
+| `Depends` | `libc6 (>= …), fonts-liberation (>= 1:2.1) \| fonts-liberation2` (wie heute) | `libc6 (>= …)` |
+| Beschreibung | wie heute: „Werkstatt- und Verkaufsverwaltung … mit Rechnungen, Mail und Buchhaltung“ | „Lagerverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (ohne Verkauf, Mail, Buchhaltung)“ |
 
 - Muster „virtuelles Paket, das man selbst bereitstellt und mit dem man
-  kollidiert“ (wie `mail-transport-agent`): `apt install elager-erp` ersetzt
-  `elager` und umgekehrt, beide Richtungen gleich.
+  kollidiert“ (wie `mail-transport-agent`): `apt install elager-lager` ersetzt
+  `elager` und `apt install elager` wieder `elager-lager`, beide Richtungen gleich.
+- **Bestehende Installationen** (auch der eigene Server) bleiben auf `elager`
+  und bekommen mit dem Update weiter das volle Programm. Die sudoers-Regel für
+  `elager-install-deb` und dessen Prüfung des Paketnamens `elager` bleiben
+  gültig. Wer die Lager-Ausgabe über `elager-install-deb` installieren will,
+  braucht eine Erweiterung der Namensprüfung auf `elager-lager` – erst in PR 10,
+  und nur, wenn gewünscht.
 - Gemeinsame Dateien (`/usr/bin/elager`, systemd-Einheit, Manpages,
-  `/usr/share/elager/nginx`, Doku) übernimmt das neue Paket über `Replaces`.
+  `/usr/share/elager/nginx`, Doku, `elager-install-deb`) übernimmt das jeweils
+  neue Paket über `Replaces`.
 - **Konfiguration:** es gibt keine Conffiles (`deploy.sh`, Kommentar „no
   conffiles“); `/etc/elager` und `/var/lib/elager` legt `postinst` an und kein
   Skript löscht sie beim Wechsel – bleibt so.
 - **Wichtig, `packaging/debian/prerm`:** bei `remove` führt es heute
   `systemctl disable --now elager-server` aus. Beim Paketwechsel ruft dpkg
-  `prerm remove in-favour elager-erp <version>` – der Dienst wäre danach
-  abgeschaltet. `prerm` muss bei `in-favour` nur stoppen (nicht deaktivieren),
-  `postinst` des neuen Pakets startet ihn wieder, wenn er aktiviert war.
+  `prerm remove in-favour elager-lager <version>` (bzw. `in-favour elager`) – der
+  Dienst wäre danach abgeschaltet. `prerm` muss bei `in-favour` nur stoppen (nicht
+  deaktivieren), `postinst` des neuen Pakets startet ihn wieder, wenn er
+  aktiviert war.
 - `postrm purge` (nginx-Seite) läuft beim Wechsel nicht (dpkg entfernt, löscht
   aber nicht) – passt.
 - `elager-cli` bleibt **ein** Paket für beide Ausbaustufen.
@@ -384,30 +398,33 @@ Umstellung ordnet sie dann zu.
 
 `packaging/rpm/build-rpm.sh` übersetzt die `.deb`. Vorschlag: beide RPMs
 `Provides: elager-server` und gegenseitig `Conflicts:` auf den **Paketnamen** des
-anderen (`elager` ↔ `elager-erp`) statt auf das virtuelle Paket – das ist
+anderen (`elager` ↔ `elager-lager`) statt auf das virtuelle Paket – das ist
 eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
-`dnf swap elager elager-erp`.
+`dnf swap elager elager-lager` (und zurück `dnf swap elager-lager elager`).
 
 ### 3.3 Windows, macOS
 
-- Windows: zwei Setups `elager-<v>-windows-x86_64-setup.exe` (Lager) und
-  `elager-erp-<v>-windows-x86_64-setup.exe` mit **derselben** Inno-`AppId` –
-  das andere Setup aktualisiert die Installation an Ort und Stelle, die
-  Konfiguration bleibt. Zip je Ausbaustufe. `packaging/windows/elager.iss` bekommt
-  `/DEdition=`.
+- Windows: `elager-<v>-windows-x86_64-setup.exe` bleibt das volle Programm (wie
+  heute), neu kommt `elager-lager-<v>-windows-x86_64-setup.exe`, beide mit
+  **derselben** Inno-`AppId` – das andere Setup aktualisiert die Installation an
+  Ort und Stelle, die Konfiguration bleibt. Zip je Ausbaustufe
+  (`elager-<v>-windows-x86_64.zip`, `elager-lager-<v>-windows-x86_64.zip`).
+  `packaging/windows/elager.iss` bekommt `/DEdition=`.
 - macOS: es wird nur `elager-cli` ausgeliefert – unverändert.
 
 ### 3.4 `deploy.sh` und `release.yml`
 
 - `deploy.sh --edition lager|erp|both` (Vorgabe `both` mit `--no-install`, beim
-  lokalen Installieren `erp`): Frontend zweimal (`ELAGER_EDITION=lager npm run
+  lokalen Installieren `erp`, also wie heute das Paket `elager`): Frontend zweimal (`ELAGER_EDITION=lager npm run
   build` → `dist-lager`), `cargo build --release --bin elager` und
   `cargo build --release --no-default-features --bin elager
   --target-dir target/lager`; `elager-cli` einmal (`--no-default-features`).
 - `release.yml`: Job `frontend` baut beide `dist-*`; `linux` und `windows`
-  bauen beide Programme; Paketliste im Kopfkommentar um `elager-erp_*` ergänzen;
+  bauen beide Programme; Paketliste im Kopfkommentar um `elager-lager_*`,
+  `elager-lager-*.rpm`, `elager-lager-*-setup.exe` und `-*.zip` ergänzen; die
+  bisherigen `elager`-Dateinamen bleiben;
   `pages.yml` (apt/dnf-Repository) nimmt beide Pakete auf.
-- Paket- und Dateinamen tragen die Ausbaustufe, die Versionsnummer nicht.
+- Nur die Lager-Ausgabe trägt die Ausbaustufe im Namen (`elager-lager`), die Versionsnummer nie.
 
 ---
 
@@ -456,8 +473,8 @@ Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und
 | 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #195, #198, #205 übernommen |
 | 8 | `feat/frontend-lager-build` | `__ERP__`, Umzug nach `frontend/src/erp/`, ERP-Locales getrennt, `dist-lager`/`dist-erp`, `rust-embed` je Feature, `test-lager` mit Frontend und Marker-Suche, Hinweis „ERP-Daten vorhanden“ | `frontend/**`, `web.rs`, `build.rs`, `ci.yml` | 6, 7 |
 | 9 | `ci/edition-compat` | Job `edition-compat` (Tabelle in Abschnitt 4) | `ci.yml`, `.github/scripts/` | 8 |
-| 10 | `build/pakete-ausbaustufen` | `deploy.sh --edition`, `elager-erp`-Paket, `prerm` „in-favour“, RPM, Windows-Setups, `release.yml`, `pages.yml` | `deploy.sh`, `packaging/**`, `release.yml`, `pages.yml` | 8 |
-| 11 | `docs/ausbaustufen-handbuch` | Handbuch: Seite „Ausbaustufen“, Kennzeichnung „nur ERP“ auf `angebote`, `rechnungen`, `mail`, `firmendaten`, `verfahrensdokumentation`; Installation (`apt install elager` / `elager-erp`, Wechsel); Manpages (`--invoice-dir`, `[Rechnung]`, `[Mail]` „nur ERP“); README; `PLAN.md`-Versionslinien | `site/**`, `man/**`, `README.md`, `PLAN.md` | 10 |
+| 10 | `build/pakete-ausbaustufen` | `deploy.sh --edition`, neues Paket `elager-lager`, `prerm` „in-favour“, RPM, Windows-Setups, `release.yml`, `pages.yml` | `deploy.sh`, `packaging/**`, `release.yml`, `pages.yml` | 8 |
+| 11 | `docs/ausbaustufen-handbuch` | Handbuch: Seite „Ausbaustufen“, Kennzeichnung „nur ERP“ auf `angebote`, `rechnungen`, `mail`, `firmendaten`, `verfahrensdokumentation`; Installation (`apt install elager` voll / `elager-lager` schlank, Wechsel); Manpages (`--invoice-dir`, `[Rechnung]`, `[Mail]` „nur ERP“); README; `PLAN.md`-Versionslinien | `site/**`, `man/**`, `README.md`, `PLAN.md` | 10 |
 
 Hinweise:
 - Schritte 4, 5 und 8 sind große, rein mechanische Verschiebungen. Sie sollten
@@ -475,44 +492,46 @@ Hinweise:
 
 ### Risiken
 
-1. **Stilles Herabstufen bestehender Installationen.** Heute heißt das volle
-   Paket `elager`. Wird `elager` zur Lager-Ausgabe, verliert ein `apt upgrade`
-   bei bestehenden ERP-Nutzern (auch auf dem eigenen Server) Verkauf, Mail und
-   Buchhaltung – ohne Datenverlust, aber unerwartet. Gegenmittel: Hinweis aus
-   2.3, deutlicher Changelog- und Release-Text, eigene Deploy-Abläufe vorher auf
-   `elager-erp` umstellen (die freigegebene `dpkg -i`-Zeile nennt dann einen
-   anderen Dateinamen).
-2. **Löschen von Adressen im Lager** (K9) kann ERP-Belege verwaisen lassen, wenn
+1. **Löschen von Adressen im Lager** (K9) kann ERP-Belege verwaisen lassen, wenn
    der Kern die ERP-Verweise nicht als Daten kennt.
-3. **Offener Rechnungsordner** (K4), wenn die Sperre mit ins ERP wandert.
-4. **Zwei Zähler** machen DDL-Fehler wahrscheinlicher (falscher Zähler,
+2. **Offener Rechnungsordner** (K4), wenn die Sperre mit ins ERP wandert.
+3. **Zwei Zähler** machen DDL-Fehler wahrscheinlicher (falscher Zähler,
    vergessene Zuordnung). Gegenmittel: `edition-compat` und je ein Test, dass
    `upgrade_statements` keine ERP-Tabellen nennt.
-5. **Wartungsaufwand:** jede Funktion braucht eine Zuordnung, die CI-Zeit steigt
+4. **Wartungsaufwand:** jede Funktion braucht eine Zuordnung, die CI-Zeit steigt
    um rund 60 %, Fehler „kompiliert nur mit ERP“ landen sonst erst im Release.
-6. **Große Verschiebe-PRs** (4, 5, 8) kollidieren mit allem, was gleichzeitig in
+5. **Große Verschiebe-PRs** (4, 5, 8) kollidieren mit allem, was gleichzeitig in
    `api.rs`, `mcp.rs` oder `frontend/` offen ist.
-7. **Frontend-Tree-Shaking:** bleibt eine statische Kante zu ERP-Code, landet er
+6. **Frontend-Tree-Shaking:** bleibt eine statische Kante zu ERP-Code, landet er
    doch im Lager-Bundle; nur die Marker-Suche fängt das.
+
+Das früher hier genannte Risiko „stilles Herabstufen bestehender
+Installationen“ entfällt mit der Entscheidung zu den Paketnamen: `elager` bleibt
+das volle Programm, die Lager-Ausgabe muss man ausdrücklich wählen.
+
+### Entscheidungen
+
+- **19.12.2026 – Paketnamen:** `elager` bleibt das volle Programm (ERP,
+  Standard-Build, daraus `default = ["erp"]`); die schlanke Lager-Ausgabe heißt
+  `elager-lager` und wird ohne Feature `erp` gebaut. Bestehende Installationen,
+  die sudoers-Regel für `elager-install-deb` und dessen Paketnamen-Prüfung
+  bleiben gültig.
 
 ### Offene Fragen an den Eigentümer
 
-1. **Paketnamen:** `elager` = Lager und `elager-erp` = ERP (wie vorgegeben, mit
-   Risiko 1) – oder `elager` bleibt das volle Programm und das neue Paket heißt
-   `elager-lager`?
-2. **Standard-Feature:** bleibt `default = ["erp"]` dauerhaft (bequem für
-   Entwicklung und eigenen Server), oder soll später `cargo build` ohne Angabe die
-   Lager-Ausgabe bauen?
-3. **E-Mail-Liste je Adresse** (`elager_adr_email`): ERP (Empfehlung) oder Lager?
-4. **Bestellhistorie je Projekt:** Lager in reduzierter Form (netto, ohne
+1. **Standard-Feature:** `default = ["erp"]` folgt aus der Paketentscheidung.
+   Offen bleibt nur, ob es dauerhaft so bleibt oder später `cargo build` ohne
+   Angabe die Lager-Ausgabe bauen soll.
+2. **E-Mail-Liste je Adresse** (`elager_adr_email`): ERP (Empfehlung) oder Lager?
+3. **Bestellhistorie je Projekt:** Lager in reduzierter Form (netto, ohne
    Bestellscheine) wie empfohlen, oder ganz ERP?
-5. **Betrieb und Bankverbindungen der Adressen:** ganz ERP (Empfehlung)?
-6. **Pflegelinie 0.3:** `release/0.3` ist inhaltlich bereits eine Lager-Ausgabe.
+4. **Betrieb und Bankverbindungen der Adressen:** ganz ERP (Empfehlung)?
+5. **Pflegelinie 0.3:** `release/0.3` ist inhaltlich bereits eine Lager-Ausgabe.
    Soll die künftige Lager-Ausgabe sie ersetzen (dann nur noch eine Pflegelinie
    für beide Stufen statt 0.3/0.4/0.5 nebeneinander), und ab welcher Version gibt
    es zwei Pakete (Vorschlag 0.6)?
-7. **Windows:** beide Ausgaben als Setup ausliefern oder auf Windows nur ERP?
-8. **Unterfeatures:** reicht `erp` dauerhaft, oder sollen Mail und Buchhaltung
+6. **Windows:** beide Ausgaben als Setup ausliefern oder auf Windows nur ERP?
+7. **Unterfeatures:** reicht `erp` dauerhaft, oder sollen Mail und Buchhaltung
    später einzeln zuschaltbar werden (dann wären es mehr als zwei Pakete)?
-9. **Marketing/Website:** eine Vergleichsseite „Lager oder ERP“ auf der Website
+8. **Marketing/Website:** eine Vergleichsseite „Lager oder ERP“ auf der Website
    (passt zum Ziel „Community-Produkt“) – gewünscht?
