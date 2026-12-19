@@ -23,7 +23,7 @@ Diese Seite verweist auf Inhalte anderer Anbieter, vor allem auf GitHub und auf 
 
 ### Urheberrecht und Lizenz
 
-Texte und Gestaltung dieser Seite © 2026 ElageR contributors. Seite und Programm stehen unter der [GNU Affero General Public License 3.0](https://github.com/Beerlesklopfer/ElageR/blob/development/LICENSE); der Quelltext liegt im [Projekt bei GitHub](https://github.com/Beerlesklopfer/ElageR). EleLa ist ein Programm von MmVisual; ElageR ist kein offizielles Projekt von EleLa/MmVisual.
+Texte und Gestaltung dieser Seite © 2026 ElageR contributors. Seite und Programm stehen unter der [GNU Affero General Public License 3.0](https://github.com/Beerlesklopfer/ElageR/blob/development/LICENSE); der Quelltext liegt im [Projekt bei GitHub](https://github.com/Beerlesklopfer/ElageR). EleLa ist ein Programm von MmVisual. ElageR ist ein unabhängiges Projekt, das das Datenbankformat von EleLa nutzt; es ist kein Produkt von MmVisual und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die [Issues des Projekts auf GitHub](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor.
 
 ## Datenschutz {#datenschutz}
 

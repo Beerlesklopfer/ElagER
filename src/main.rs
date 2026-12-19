@@ -256,10 +256,6 @@ fn protected_dirs(elager_ini: &std::path::Path, elela_ini: Option<&str>, db_url:
     out
 }
 
-fn local_only(bind: SocketAddr, behind_proxy: bool) -> bool {
-    bind.ip().is_loopback() && !behind_proxy
-}
-
 /// [`shutdown_signal`], then tells the MCP sessions over IPC that the stop is meant.
 async fn shutdown_announced() {
     shutdown_signal().await;
@@ -640,7 +636,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 _ => bail!("Für HTTPS braucht es beides: --tls-cert und --tls-key ([Server] TlsCert und TlsKey)"),
             };
             daemon::set_tls(tls.is_some());
-            let loopback_only = local_only(bind, cli.behind_proxy);
+            let loopback_only = auth::local_only(bind, cli.behind_proxy);
             // the library repository: server mode only (network or behind a proxy)
             let mut files = files;
             match (&cli.library, loopback_only) {
@@ -728,11 +724,11 @@ async fn run(mut cli: Cli) -> Result<()> {
             if !loopback_only && token.is_none() && users {
                 tracing::info!("Anmeldung mit ElageR-Benutzern; MCP-Clients aus dem Netz brauchen --token");
             }
-            if !loopback_only && token.is_none() && !users {
+            if auth::open_without_login(loopback_only, token.is_some(), users) {
                 if cli.behind_proxy {
-                    tracing::warn!("Server hinter einem Proxy ({bind}) ohne --token und ohne Benutzer – jeder, den der Proxy durchlässt, kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin)");
+                    tracing::warn!("Server hinter einem Proxy ({bind}) ohne --token und ohne Benutzer – jeder, den der Proxy durchlässt, kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin). Nur im geschützten LAN oder über VPN betreiben – siehe Handbuch „Sicherer Betrieb“");
                 } else {
-                    tracing::warn!("Server lauscht im Netzwerk ({bind}) ohne --token und ohne Benutzer – jeder im Netz kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin)");
+                    tracing::warn!("Server lauscht im Netzwerk ({bind}) ohne --token und ohne Benutzer – jeder im Netz kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin). Nur im geschützten LAN oder über VPN betreiben – siehe Handbuch „Sicherer Betrieb“");
                 }
             }
             if !bind.ip().is_loopback() && tls.is_none() {
@@ -1207,9 +1203,9 @@ mod tests {
         let lo = "127.0.0.1:8484".parse().unwrap();
         let lo6 = "[::1]:8484".parse().unwrap();
         let lan = "0.0.0.0:8484".parse().unwrap();
-        assert!(super::local_only(lo, false) && super::local_only(lo6, false));
-        assert!(!super::local_only(lo, true) && !super::local_only(lo6, true));
-        assert!(!super::local_only(lan, false) && !super::local_only(lan, true));
+        assert!(crate::auth::local_only(lo, false) && crate::auth::local_only(lo6, false));
+        assert!(!crate::auth::local_only(lo, true) && !crate::auth::local_only(lo6, true));
+        assert!(!crate::auth::local_only(lan, false) && !crate::auth::local_only(lan, true));
         // [Server] Proxy in the ElageR.ini switches it on, the command line cannot switch it off
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("ElageR.ini");

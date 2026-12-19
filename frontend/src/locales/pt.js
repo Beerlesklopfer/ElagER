@@ -4,6 +4,8 @@ export default {
   'app.tagline': 'Gestão de oficina e vendas para eletrotecnia',
   'app.updated': "O ElageR foi atualizado. Esta página ainda usa a interface antiga – recarregue-a.",
   'app.reload': "Recarregar",
+  'app.open_network': "O ElageR está acessível na rede sem início de sessão. Use-o apenas numa LAN protegida ou via VPN – consulte o manual «Sicherer Betrieb» (operação segura).",
+  'app.open_network_hide': "Ocultar nesta sessão",
   'nav.overview': 'Resumo',
   'nav.parts': 'Componentes',
   'nav.storage': 'Armazém',
@@ -603,6 +605,7 @@ export default {
   'settings.token_hint': 'Só necessário se o servidor foi iniciado com --token.',
   'settings.database': 'Base de dados',
   'settings.elela_version': 'Versão da base de dados EleLa',
+  'settings.independent': "O ElageR é um projeto independente que usa o formato de base de dados do EleLa (MmVisual). Não é um produto da MmVisual, que não o verifica nem lhe dá suporte. Envie perguntas e relatórios de erros para os issues do ElageR no GitHub, não para o autor do EleLa.",
   'settings.extension': 'Extensão ElageR (triggers, histórico)',
   'settings.not_installed': 'não instalada – executar «elager db install» para ativar o histórico',
 

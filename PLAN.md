@@ -54,6 +54,9 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
+### EleLa-Kompatibilität – offen
+- [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElageR muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
+
 ### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
 - [x] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
 - [x] Texte: Aufbewahrungsfrist neutral formulieren, Ortsangaben „ElageR.ini“ in Mail-Hinweisen korrigieren.
