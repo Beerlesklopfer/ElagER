@@ -276,11 +276,13 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   Belegdatum, schon bezahlt am Zahlungsdatum (eine Buchung Aufwand an Bank,
   Kasse oder PayPal).
 - **Zahlung** nur für einen offen freigegebenen Beleg, im Kontenrahmen der
-  Freigabe, nicht vor dem Belegdatum, nicht in der Zukunft und **nie mehr als
-  offen** (vorsichtigste Variante; seit v39 eine Überzahlung nur
-  ausdrücklich, siehe Punkt 14). Gebühr (Bank oder PayPal) als eigene Buchung
-  `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze Zahlung mit
-  ihrer Gebühr.
+  Freigabe, nicht in der Zukunft und **nie mehr als offen** (vorsichtigste
+  Variante; seit v39 eine Überzahlung nur ausdrücklich, siehe Punkt 14).
+  Seit dem FiBu-Nachzug (19.12.2026) darf das Zahlungsdatum vor dem
+  Belegdatum liegen (**Vorkasse**, siehe „FiBu-Nachzug“); ein optionaler
+  Buchungstext ersetzt den Standardtext. Gebühr (Bank oder PayPal) als eigene
+  Buchung `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze
+  Zahlung mit ihrer Gebühr.
 - **Storno des Belegs** bedeutet „falsch erfasst“: jede noch nicht
   gegengebuchte Buchung des Belegs wird gespiegelt (Freigabe als `Storno`,
   Zahlungen als `Zahlungsstorno`), Status `storniert`, Saldo 0. Erstattungen
@@ -699,7 +701,13 @@ verworfen und neu erstellt.
   Gutschrift oder Stornorechnung, eines Angebots oder einer Bestellung.
 
 Der Absender allein entscheidet nichts: Eine Lieferantenrechnung, die von
-einer eigenen Adresse weitergeleitet wird, wird erfasst. Hat eine Mail nur
+einer eigenen Adresse weitergeleitet wird, wird erfasst. Seit dem
+FiBu-Nachzug (19.12.2026) wird außerdem die **Kopie einer eigenen
+ausgehenden Mail** übersprungen – Absender ist genau die Adresse eines
+eigenen Mailkontos, und die Mail ist nicht (An/Cc) an das Konto der
+Eingangsrechnungen gerichtet (die BCC-Kopie einer eigenen Rechnung); sowie
+eine Rechnung mit der **eigenen Steuernummer** als Verkäufer (ein
+Kleinunternehmer hat keine USt-IdNr.). Hat eine Mail nur
 eigene Belege, gibt es statt eines Eingangsbelegs einen Eintrag im
 Abruf-Protokoll (Status `uebersprungen`); die Mail bleibt im Posteingang.
 „Erneut abrufen“ geht auch für übersprungene Mails. Anlass: die eigene
@@ -1009,6 +1017,77 @@ WE/RE-Konto nie: Es steht bei Belegbuchungen nur im Soll, und die
 Ausgleichsbuchungen eines Belegs haben ein Aufwandskonto im Haben, das kein
 Sammelkonto wird.
 
+## FiBu-Nachzug (`feat/fibu-nachzug`, 19.12.2026, ohne DDL-Änderung)
+
+Acht Nachzügler aus dem Betrieb (Nutzer, 18./19.12.2026). Alle Status sind
+**abgeleitet** und werden nie gespeichert – eine stornierte Zahlung nimmt
+sie zurück, EleLas Spalten sehen keinen neuen Wert.
+
+1. **Vorkasse.** Die Zahlung eines Eingangsbelegs (REST
+   `/sales/incoming/{id}/payment`, MCP `book_incoming_payment`, Dialog
+   „Zahlung erfassen“) darf vor dem Belegdatum liegen – etwa die
+   Reichelt-Rechnung vom 17.12.2026, per PayPal bezahlt am 09.12.2026. Sie
+   wird an ihrem Tag gebucht (Verbindlichkeiten an PayPal; das Kreditorenkonto
+   ist bis zur Rechnung kurz im Soll); nicht in der Zukunft; ein
+   festgeschriebener Monat bucht wie jede automatische Buchung zum 1. des
+   ersten offenen Monats („Beleg vom …“ im Text). Optionales Feld `text`
+   (höchstens 60 Zeichen, länger wird abgewiesen) ersetzt den Standardtext
+   „Zahlung <Belegnr> <Lieferant> <Rechnungsnr>“. Der Bankabgleich nennt bei
+   der Zahlung eines Eingangsbelegs keinen Vorauszahlungs-Hinweis mehr.
+2. **Wie und wann bezahlt.** `Zahlungsart`/`Bezahlt_Am` bleiben, was sie
+   sind: „bei der Freigabe schon bezahlt“ (die Freigabe bucht dann gegen Bank,
+   Kasse, PayPal oder Privateinlage, eine spätere Zahlung ist nicht möglich).
+   Neu sind die abgeleiteten Felder `letzte_zahlung_am` und
+   `letzte_zahlung_konto` (bank, kasse, paypal, privat): die Zahlung bei der
+   Freigabe oder die jüngste nicht stornierte Zahlungsbuchung
+   (Verbindlichkeiten an Geld; Erstattungen zählen nicht). Die Oberfläche
+   zeigt sie im Kopf des Belegs und statt des leeren „Bezahlt am“.
+3. **USt-IdNr. aus der Adresse.** Erfassen und Ändern mit `adr_id` füllen ein
+   leeres `Lieferant_UStIdNr` aus `adr.UsSTID` – auch wenn der Aufrufer den
+   Namen selbst schickt oder die Adresse gleich bleibt. Ein ausdrücklich
+   mitgegebener Wert bleibt (auch beim Wechsel der Adresse).
+4. **Freigabedialog:** die WE/RE-Hinweise (etwa „… Schlussrechnung wählen“)
+   stehen auch in den Warnungen des Plans; der Dialog zeigt sie nur einmal
+   (ℹ), die übrigen Warnungen mit ⚠.
+5. **IMAP-Abruf:** übersprungen werden auch Kopien eigener ausgehender Mails
+   (Absender genau die Adresse eines Mailkontos aus `elager_mailkonto` oder
+   des Eingangsrechnungs-Kontos, nicht nur dieselbe Domain; die Mail ist
+   nicht an das Eingangsrechnungs-Konto adressiert – die BCC-Kopie einer
+   eigenen Rechnung) und Rechnungen mit der eigenen Steuernummer als
+   Verkäufer (CII `schemeID="FC"`, UBL `PartyTaxScheme` ≠ VAT; verglichen
+   werden die Ziffern, mindestens 10). Ein Scan vom Bürokopierer, der an das
+   Eingangsrechnungs-Konto geschickt wird, wird erfasst – auch wenn er mit
+   einer eigenen Adresse als Absender kommt; ein Scan hat keinen Text, die
+   Verkäuferprüfung greift dort nicht. Status `uebersprungen` mit Grund wie
+   bisher, „Erneut abrufen“ geht.
+6. **Zahlstatus der Eingangsbelege** (`zahlstatus`, nur freigegeben): `offen`
+   (nichts bezahlt), `teilweise_bezahlt` (0 < bezahlt, Saldo > 0), `bezahlt`
+   (Saldo 0, auch bei der Freigabe bezahlt), `guthaben` (Saldo < 0:
+   Gutschrift oder Überzahlung). Aus Saldo und Bezahlt der Buchungen, also
+   nach einem Zahlungsstorno wieder `teilweise_bezahlt` bzw. `offen`. In
+   `list_incoming_documents`/`get_incoming_document`, REST und der Liste
+   „Eingangsbelege“; Filter `status` = `bezahlt` oder `teilweise_bezahlt`
+   (neben `offen` = Saldo ≠ 0).
+7. **Bestellung „abgeschlossen“** (`anzeige_status`): eine Bestellposition
+   mit EleLa-Status 3 (eingelagert), deren Lieferantenrechnungen alle
+   freigegeben und bezahlt sind. Zur Position gehören die Eingangsbelege, die
+   ihre Wareneingänge auf WE/RE verrechnet haben (`elager_buchung.Bewegung_ID`
+   → `bauteilbewegung.Bestellen_ID`), die auf ihrem Bestellschein stehen
+   (`Bestellung_ID`) oder ihre Auftragsnummer beim selben Lieferanten nennen
+   (`Lieferant_Auftrag`); verworfene und stornierte zählen nicht, mindestens
+   eine Rechnung (nicht nur Gutschriften) muss dabei sein, jede mit
+   `zahlstatus` `bezahlt`. Die EleLa-Spalte bleibt 3.
+8. **Bestellung „AB erhalten“:** EleLa-Status 1 (bestellt) und eine
+   Auftragsbestätigung (v44) mit Status `neu` oder `uebernommen` ist der
+   Position zugeordnet (`elager_auftragsbestaetigung_pos.Bestellen_ID`) oder
+   beantwortet ihren Bestellschein (`Bestellung_ID`); abgelehnte und
+   ignorierte zählen nicht. Die EleLa-Spalte bleibt 1.
+
+Anzeigereihenfolge der Bestellungen (Liste und Filter): offen → bestellt →
+AB erhalten → geliefert / Teillieferung → eingelagert → abgeschlossen;
+später und storniert unverändert. REST `GET /api/orders?anzeige=ab_erhalten,abgeschlossen`,
+MCP `list_orders` mit `display_status`; jede Zeile trägt `anzeige_status`.
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
@@ -1120,10 +1199,13 @@ ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
      Kontos auf der richtigen Seite, höchstens 5 Tage entfernt und noch nicht
      von diesem Konto aus verknüpft (85) – verknüpfen statt doppelt buchen.
 
-  Liegt der Buchungstag vor dem Rechnungs- bzw. Belegdatum, trägt der
-  Vorschlag einen Hinweis: eine **Vorauszahlung** bucht ElageR nicht
-  (`record_payment` weist eine Zahlung vor dem Rechnungsdatum ab); Datum des
-  Belegs prüfen oder den Umsatz anders buchen bzw. ignorieren.
+  Liegt der Buchungstag vor dem Rechnungsdatum (bzw. bei einer Erstattung
+  vor dem Belegdatum), trägt der Vorschlag einen Hinweis: eine
+  **Vorauszahlung** bucht ElageR dort nicht (`record_payment` weist eine
+  Zahlung vor dem Rechnungsdatum ab); Datum des Belegs prüfen oder den Umsatz
+  anders buchen bzw. ignorieren. Die Zahlung eines **Eingangsbelegs** vor
+  seinem Belegdatum ist seit dem FiBu-Nachzug erlaubt (Vorkasse) und hat
+  keinen Hinweis mehr.
 
   Die Richtung entscheidet: Geldeingang → Zahlung einer Rechnung oder
   Erstattung eines Lieferanten-Guthabens; Geldausgang → Zahlung eines
@@ -1473,7 +1555,7 @@ anzeigen ist noch offen.
 28. ~~Bankabgleich: Sachkonto je Bankkonto~~: Buchungsfall `bank_<ID>`, Vorschlag der nächsten freien Nummer, Nutzer bestätigt (Nutzer, 19.12.2026). Die Nummern der weiteren Bankkonten: Steuerberater prüft.
 29. Bankabgleich: Fremdwährungsumsätze (PayPal in USD u. a.) werden übersprungen und genannt; ebenso vorgemerkte CAMT-Einträge. Konto der Nebenkosten des Geldverkehrs (aus der Kontenzuordnung, Buchungsfall `nebenkosten_geldverkehr`) und Buchung von PayPal-Gebühren als eigene Umsätze: Steuerberater prüft.
 30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Sachkonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
-31. Bankabgleich: eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung, Anzahlung) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater).
+31. Bankabgleich: eine Zahlung vor dem Rechnungsdatum (Vorauszahlung, Anzahlung eines Kunden) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater). ~~Vorkasse an Lieferanten~~: die Zahlung eines Eingangsbelegs darf vor seinem Belegdatum liegen und wird an ihrem Tag gebucht (Nutzer, 19.12.2026); ob sie bis zur Rechnung als geleistete Anzahlung zu führen wäre: Steuerberater prüft.
 32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite. Löst der Nutzer den buchenden Umsatz, löst ElageR die Verknüpfung mit (Review, 19.12.2026); wird die Buchung direkt im Journal storniert, bleibt sie (Warnung nennt den Umsatz). Offen, ob ElageR auch dann selbst lösen soll.
 33. ~~Bankabgleich: Vorlagen-Teil einer Sammelzahlung im festgeschriebenen Monat~~: wandert wie die Zahlungsteile zum 1. des ersten offenen Monats, Text „Umsatz vom …“, alles in einer Transaktion (Inhaber, 19.12.2026).
 34. WE/RE-Verrechnungskonto SKR03 1792 / SKR04 3630 („Sonstige Verrechnungskonten“; SKR03 1792 nicht in der lokalen Quelle): Steuerberater prüft (Nutzer, 19.12.2026: WE/RE-Verrechnung buchen).

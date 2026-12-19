@@ -603,3 +603,56 @@ pub(crate) async fn server_suite(db: &Db) {
     db.reload_schema().await.unwrap();
     Box::pin(suite(db)).await;
 }
+
+/// The display state of an order line (Nutzer 19.12.2026), derived on reading
+/// and never written into EleLa's column: `ab_erhalten` while ordered with a
+/// received order confirmation (new or applied – not one set aside),
+/// `abgeschlossen` once stored and the supplier invoice cleared against the
+/// receipt is released and fully paid; a payment reversal reverts it.
+#[tokio::test]
+async fn order_display_states() {
+    let (_dir, db) = setup(true, "2020-01-01").await;
+    let a = actor();
+    let f = fx(&db, &a, "S").await;
+    let l = line_at(&db, &f, 2.0, 1.0, Some(5.0), "AUF-77").await;
+    let other = line_at(&db, &f, 1.0, 1.0, Some(5.0), "AUF-78").await;
+    let shown = |rows: &[crate::db::Row], id: i64| rows.iter().find(|r| r.int("id") == Some(id)).and_then(|r| r.text(orders::DISPLAY_KEY));
+    let list = || async { orders::list(&db, &Default::default()).await.unwrap() };
+    let rows = list().await;
+    assert_eq!(shown(&rows, l).as_deref(), Some("bestellt"));
+
+    // an order confirmation assigned to the line
+    db.execute_raw("INSERT INTO elager_auftragsbestaetigung (Mail_Key, Status, Adr_ID) VALUES ('k1', 'neu', 1)").await.unwrap();
+    let ab = count(&db, "SELECT MAX(ID) FROM elager_auftragsbestaetigung").await;
+    db.execute_raw(&format!("INSERT INTO elager_auftragsbestaetigung_pos (AB_ID, Nr, Bestellen_ID) VALUES ({ab}, 1, {l})")).await.unwrap();
+    let rows = list().await;
+    assert_eq!((shown(&rows, l).as_deref(), shown(&rows, other).as_deref()), (Some(orders::SHOW_AB), Some("bestellt")));
+    assert_eq!(count(&db, &format!("SELECT Status FROM bestellen WHERE ID = {l}")).await, 1, "EleLa's column stays");
+    let only = orders::list(&db, &orders::OrderFilter { anzeige: Some(vec![orders::SHOW_AB.into()]), ..Default::default() }).await.unwrap();
+    assert_eq!(only.iter().filter_map(|r| r.int("id")).collect::<Vec<_>>(), vec![l]);
+    assert!(orders::list(&db, &orders::OrderFilter { anzeige: Some(vec!["unsinn".into()]), ..Default::default() }).await.is_err());
+    db.execute_raw(&format!("UPDATE elager_auftragsbestaetigung SET Status = 'ignoriert' WHERE ID = {ab}")).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some("bestellt"), "set aside: no AB");
+    db.execute_raw(&format!("UPDATE elager_auftragsbestaetigung SET Status = 'uebernommen' WHERE ID = {ab}")).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some(orders::SHOW_AB));
+
+    // stored: eingelagert until its invoice is released and paid
+    receive(&db, &a, l, 2.0).await;
+    assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"));
+    let doc = incoming::create(&db, &a, &plain_doc(f.sup, "R-77", "11.90", Some("AUF-77")), None, false).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"), "not released");
+    incoming::release_with(&db, &a, doc.id, &opts(None, false)).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"), "not paid");
+    incoming::record_payment(&db, &a, doc.id, &incoming::PaymentInput { betrag: Some(d("5.00")), ..Default::default() }).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"), "partly paid");
+    let p = incoming::record_payment(&db, &a, doc.id, &Default::default()).await.unwrap();
+    let rows = list().await;
+    assert_eq!(shown(&rows, l).as_deref(), Some(orders::SHOW_DONE));
+    assert_eq!(count(&db, &format!("SELECT Status FROM bestellen WHERE ID = {l}")).await, 3, "EleLa's column stays 3");
+    let done = orders::list(&db, &orders::OrderFilter { anzeige: Some(vec![orders::SHOW_DONE.into()]), ..Default::default() }).await.unwrap();
+    assert_eq!(done.iter().filter_map(|r| r.int("id")).collect::<Vec<_>>(), vec![l]);
+    // the reversal of the last payment opens it again
+    let head = count(&db, &format!("SELECT ID FROM elager_buchung WHERE Buchungsnr = '{}'", p.buchungen[0])).await;
+    incoming::cancel_payment(&db, &a, head, None).await.unwrap();
+    assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"));
+}

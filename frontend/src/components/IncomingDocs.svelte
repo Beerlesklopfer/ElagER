@@ -192,8 +192,10 @@
       ? `${t('wenr.release_text', { what: clearingWhat(c), verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher) })}\n\n`
       : '';
     const hints = c?.hinweise?.length ? `${c.hinweise.map((h) => `ℹ ${h}`).join('\n')}\n\n` : '';
-    // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
-    const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
+    // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking;
+    // the WE/RE notes are part of the plan's warnings too: shown once, as notes (ℹ)
+    const warnings = (plan.warnungen ?? []).filter((w) => !(c?.hinweise ?? []).includes(w));
+    const warn = warnings.length ? `${t('incoming.warnings')}\n${warnings.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     // a credit note books the other way round: payables (or the money refunded) to the expense
     const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
     const args = {
@@ -322,7 +324,7 @@
   // refund: "Erstattung erhalten" (money from the supplier for a credit: credit note, over-payment)
   async function openPay(id, saldo, refund = false) {
     payFor = { id, saldo, refund };
-    payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '' };
+    payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '', text: '' };
     payOpen = true;
     try {
       ownBanks = (await api.get('/company/bank-accounts')).filter((b) => b.aktiv);
@@ -378,6 +380,7 @@
         confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
         bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
         gebuehr: cash ? null : gebuehr,
+        text: payForm.text.trim() || null,
       });
       payOpen = false;
       toast(t('sales.payment_booked', { saldo: euro(r.saldo ?? 0) }));
@@ -412,6 +415,9 @@
     try { await api.post(`/sales/incoming/mails/${m.id}/retry`, {}); toast(t('incoming.mail_retried')); loadMails(); } catch (err) { fail(err); }
   }
   const statusClass = (s) => ({ neu: 'copper', freigegeben: 'ok', storniert: 'muted', verworfen: 'muted' })[s] ?? '';
+  // payment state of a released document (derived from its bookings by the server)
+  const payClass = (z) => ({ offen: 'copper', teilweise_bezahlt: 'warn', bezahlt: 'ok', guthaben: 'copper' })[z] ?? '';
+  const payAccount = (k) => (k ? t(k === 'privat' ? 'incoming.pay_private' : `sales.pay_${k === 'kasse' ? 'cash' : k}`) : '');
 </script>
 
 {#snippet fields(f, editable)}
@@ -464,7 +470,8 @@
         <option value="privat">{t('incoming.pay_private')}</option>
       </select>
     </label>
-    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>{/if}
+    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>
+    {:else if !editable && f === form && doc?.letzte_zahlung_am}<label class="field">{t('sales.paid_on')}<input value={`${date(doc.letzte_zahlung_am)} · ${payAccount(doc.letzte_zahlung_konto)}`} disabled /></label>{/if}
     {#if f.zahlungsart === 'privat'}<p class="small muted wide">{t('incoming.pay_private_hint')}</p>{/if}
     <label class="field wide">{t('incoming.note')}<textarea rows="2" bind:value={f.bemerkung} disabled={!editable}></textarea></label>
   </div>
@@ -474,7 +481,7 @@
   {#if view === 'incoming'}
     <select bind:value={status} aria-label={t('incoming.status_label')}>
       <option value="">{t('incoming.all')}</option>
-      {#each ['neu', 'freigegeben', 'offen', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
+      {#each ['neu', 'freigegeben', 'offen', 'teilweise_bezahlt', 'bezahlt', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
     </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('incoming.search')} aria-label={t('incoming.search')} />
     <button class="btn" onclick={poll} disabled={polling} title={t('incoming.poll_hint')}>{t('incoming.poll')}</button>
@@ -522,7 +529,7 @@
               <td class="mono">{date(r.belegdatum)}</td>
               <td class="num mono">{r.brutto != null ? euro(r.brutto) : ''}</td>
               <td>{caseLabel(r.buchungsfall)}</td>
-              <td><span class={statusClass(r.status)}>{t(`incoming.status.${r.status}`)}</span></td>
+              <td><span class={statusClass(r.status)}>{t(`incoming.status.${r.status}`)}</span>{#if r.zahlstatus}<div class="small {payClass(r.zahlstatus)}">{t(`incoming.paystate.${r.zahlstatus}`)}</div>{/if}</td>
               <td class="num mono">{r.saldo != null ? euro(r.saldo) : ''}</td>
             </tr>
           {/each}
@@ -591,6 +598,8 @@
         {#if doc.bestellung_nr} · {t('incoming.order')} <span class="mono">{doc.bestellung_nr}</span>{/if}
         {#if doc.freigegeben_am} · {t('incoming.released_on', { am: dateTime(doc.freigegeben_am), von: doc.freigegeben_von ?? '' })}{/if}
         {#if doc.saldo != null} · {t('journal.balance')} <strong class="mono">{euro(doc.saldo)}</strong>{/if}
+        {#if doc.zahlstatus} · <span class={payClass(doc.zahlstatus)}>{t(`incoming.paystate.${doc.zahlstatus}`)}</span>{/if}
+        {#if doc.letzte_zahlung_am} · {t('incoming.last_payment', { am: date(doc.letzte_zahlung_am), konto: payAccount(doc.letzte_zahlung_konto) })}{/if}
       </p>
       {#if doc.warnungen?.length}
         <div class="note warnbox" role="alert">
@@ -664,6 +673,8 @@
         </label>
       {/if}
       {#if payForm.konto !== 'kasse' && !payFor.refund}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+      {#if !payFor.refund}<label class="field">{t('incoming.pay_text')}<input bind:value={payForm.text} maxlength="60" placeholder={t('incoming.pay_text_default')} /></label>
+        <p class="small muted">{t('incoming.prepayment_hint')}</p>{/if}
       <p class="small muted">{t(payFor.refund ? 'incoming.refund_hint' : 'incoming.payment_hint')}</p>
     </form>
   {/if}

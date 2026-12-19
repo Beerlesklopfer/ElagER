@@ -63,6 +63,8 @@ pub struct Read {
     pub lieferant_land: Option<String>,
     pub lieferant_ustid: Option<String>,
     pub lieferant_iban: Option<String>,
+    /// the seller's tax number (BT-32, CII scheme FC; a small business has no VAT id)
+    pub lieferant_steuernr: Option<String>,
     /// the buyer's order reference (BT-13): our purchase order number
     pub bestellung: Option<String>,
     pub brutto: Option<Decimal>,
@@ -369,6 +371,12 @@ fn cii(root: Node) -> Read {
                 .and_then(|i| i.text())
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty());
+            r.lieferant_steuernr = children(s, "SpecifiedTaxRegistration")
+                .filter_map(|t| at(t, &["ID"]))
+                .find(|i| i.attribute("schemeID") == Some("FC"))
+                .and_then(|i| i.text())
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
         }
         r.bestellung = txt(ag, &["BuyerOrderReferencedDocument", "IssuerAssignedID"]);
     }
@@ -404,6 +412,7 @@ fn ubl(root: Node) -> Read {
         r.lieferant_ort = txt(p, &["PostalAddress", "CityName"]);
         r.lieferant_land = txt(p, &["PostalAddress", "Country", "IdentificationCode"]);
         r.lieferant_ustid = children(p, "PartyTaxScheme").find(|t| txt(*t, &["TaxScheme", "ID"]).as_deref() == Some("VAT")).and_then(|t| txt(t, &["CompanyID"]));
+        r.lieferant_steuernr = children(p, "PartyTaxScheme").find(|t| txt(*t, &["TaxScheme", "ID"]).as_deref() != Some("VAT")).and_then(|t| txt(t, &["CompanyID"]));
     }
     r.lieferant_iban = children(root, "PaymentMeans").find_map(|m| txt(m, &["PayeeFinancialAccount", "ID"]));
     for tt in children(root, "TaxTotal") {

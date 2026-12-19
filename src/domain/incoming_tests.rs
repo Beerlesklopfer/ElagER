@@ -176,8 +176,6 @@ pub(crate) async fn suite(db: &Db) {
     // payments: too much, partial, the rest, no more
     let e = record_payment(db, &a, doc.id, &PaymentInput { betrag: Some(d("30")), am: Some(date("2025-03-20")), ..Default::default() }).await.unwrap_err();
     assert!(e.to_string().contains("größer als der offene"), "{e}");
-    let e = record_payment(db, &a, doc.id, &PaymentInput { betrag: Some(d("10")), am: Some(date("2025-03-01")), ..Default::default() }).await.unwrap_err();
-    assert!(e.to_string().contains("vor dem Belegdatum"), "{e}");
     let e = record_payment(db, &a, doc.id, &PaymentInput { gebuehr: Some(d("0.35")), konto: Some("kasse".into()), am: Some(date("2025-03-20")), ..Default::default() }).await.unwrap_err();
     assert!(e.to_string().contains("nicht bar"), "{e}");
     let p1 = record_payment(db, &a, doc.id, &PaymentInput { betrag: Some(d("10.00")), am: Some(date("2025-03-20")), ..Default::default() }).await.unwrap();
@@ -189,6 +187,8 @@ pub(crate) async fn suite(db: &Db) {
     assert!(record_payment(db, &a, doc.id, &PaymentInput::default()).await.unwrap_err().to_string().contains("bezahlt"));
     let g = get(db, doc.id).await.unwrap();
     assert_eq!((g.saldo, g.bezahlt), (Some(d("0.00")), Some(d("22.60"))));
+    assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PAID), Some(date("2025-03-21")), Some("paypal")));
+    assert_eq!(g.zahlungsart, None, "zahlungsart keeps meaning paid at release");
     assert!(open_payables(db, None).await.unwrap().iter().all(|o| o.eingangsbeleg_id != doc.id));
 
     // payment storno: the PayPal payment with its fee comes back as open
@@ -217,7 +217,9 @@ pub(crate) async fn suite(db: &Db) {
     assert_eq!(r.saldo, Some(d("0.00")));
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Eingangsbeleg_ID = {} AND Soll_Konto = '4910' AND Haben_Konto = '1000'", paid.id)).await, 1);
     assert!(record_payment(db, &a, paid.id, &PaymentInput::default()).await.unwrap_err().to_string().contains("schon als bezahlt"));
-    assert_eq!(get(db, paid.id).await.unwrap().bezahlt, Some(d("4.95")));
+    let g = get(db, paid.id).await.unwrap();
+    assert_eq!(g.bezahlt, Some(d("4.95")));
+    assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PAID), Some(date("2025-04-02")), Some("kasse")));
 
     // the same invoice twice is refused at the release; GWG over 800 € net
     let dup = create(db, &a, &form(61, "Q-1", "4.95", "porto"), None, false).await.unwrap();
@@ -432,4 +434,85 @@ async fn upgrade_adds_private_deposit() {
     ddl::upgrade(&db).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'privateinlage'").await, 0);
     assert!(has_private(&*db.schema().await));
+}
+
+/// Prepayment (Vorkasse, Nutzer 19.12.2026): an invoice of 17.12. paid by
+/// PayPal on 09.12. is booked on the payment date with its own text; a date in
+/// a locked month moves to the first open one. The payment state follows the
+/// bookings (partial, paid, back to open after a reversal) and so do the date
+/// and account of the last payment; the list filters by it.
+#[tokio::test]
+async fn prepayment_and_payment_state() {
+    let (_dir, db) = setup(true).await;
+    suppliers(&db).await;
+    let a = actor();
+    let doc = create(&db, &a, &map(json!({ "adr_id": 60, "fremd_belegnr": "V-17", "belegdatum": "2025-12-17", "brutto": "30.00", "buchungsfall": "wareneingang" })), None, false).await.unwrap();
+    assert_eq!(doc.zahlstatus, None, "not released: no payment state");
+    release(&db, &a, doc.id).await.unwrap();
+    let g = get(&db, doc.id).await.unwrap();
+    assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am), (Some(PAY_OPEN), None));
+
+    // too long a text is refused, nothing booked
+    let long = "x".repeat(61);
+    let e = record_payment(&db, &a, doc.id, &PaymentInput { am: Some(date("2025-12-09")), text: Some(long), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("zu lang"), "{e}");
+    // part of it before the invoice date: allowed, dated the payment, own text
+    let p = PaymentInput { am: Some(date("2025-12-09")), betrag: Some(d("10.00")), konto: Some("paypal".into()), text: Some(" PayPal Vorkasse Bestellung 4711 ".into()), ..Default::default() };
+    let r = record_payment(&db, &a, doc.id, &p).await.unwrap();
+    assert_eq!(r.saldo, Some(d("20.00")));
+    let n = count(&db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Eingangsbeleg_ID = {} AND Belegdatum = '2025-12-09' AND Text = 'PayPal Vorkasse Bestellung 4711' AND Buchungsfall = 'paypal'", doc.id)).await;
+    assert_eq!(n, 1);
+    let g = get(&db, doc.id).await.unwrap();
+    assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PARTLY), Some(date("2025-12-09")), Some("paypal")));
+    let part = list(&db, &ListFilter { status: Some(PAY_PARTLY.into()), ..Default::default() }).await.unwrap();
+    assert_eq!(part.iter().map(|d| d.id).collect::<Vec<_>>(), vec![doc.id]);
+    assert!(list(&db, &ListFilter { status: Some(PAY_PAID.into()), ..Default::default() }).await.unwrap().is_empty());
+
+    // November locked: a payment of 20.11. is booked on 01.12. with the note, standard text
+    db.execute_raw("INSERT INTO elager_periode (Periode, Festgeschrieben_Am, Festgeschrieben_Von) VALUES ('2025-11', '2025-12-05 00:00:00', 'test')").await.unwrap();
+    let r = record_payment(&db, &a, doc.id, &PaymentInput { am: Some(date("2025-11-20")), ..Default::default() }).await.unwrap();
+    assert_eq!(r.saldo, Some(d("0.00")));
+    let rows = db.query(&format!("SELECT Belegdatum, Text FROM elager_buchung WHERE Buchungsnr = '{}'", r.buchungen[0]), &[]).await.unwrap();
+    assert_eq!(rows[0].text("belegdatum").as_deref().map(|s| &s[..10]), Some("2025-12-01"));
+    let text = rows[0].text("text").unwrap_or_default();
+    assert!(text.starts_with(&format!("Zahlung {}", doc.belegnr)) && text.contains("Beleg vom 20.11.2025"), "{text}");
+    let g = get(&db, doc.id).await.unwrap();
+    assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PAID), Some(date("2025-12-09")), Some("paypal")), "the newest payment date");
+    assert_eq!(list(&db, &ListFilter { status: Some(PAY_PAID.into()), ..Default::default() }).await.unwrap().len(), 1);
+    assert!(list(&db, &ListFilter { status: Some("offen".into()), ..Default::default() }).await.unwrap().is_empty());
+
+    // reversing the PayPal payment: partly paid again, the last payment is the other one
+    let head = g.buchungen.iter().find(|b| b.buchungsfall == "paypal").unwrap().id;
+    cancel_payment(&db, &a, head, None).await.unwrap();
+    let g = get(&db, doc.id).await.unwrap();
+    assert_eq!((g.saldo, g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(d("10.00")), Some(PAY_PARTLY), Some(date("2025-12-01")), Some("bank")));
+    // cancelled: no payment state, no last payment
+    cancel(&db, &a, doc.id, None).await.unwrap();
+    let g = get(&db, doc.id).await.unwrap();
+    assert_eq!((g.zahlstatus, g.letzte_zahlung_am), (None, None));
+}
+
+/// The VAT id of the address fills an empty `lieferant_ustidnr` (also when
+/// the address stays the same); one given by the caller is kept.
+#[tokio::test]
+async fn vat_id_from_the_address() {
+    let (_dir, db) = setup(true).await;
+    suppliers(&db).await;
+    let a = actor();
+    // the caller sends its own name (no snapshot): the VAT id still comes from the address
+    let doc = create(&db, &a, &map(json!({ "adr_id": 60, "lieferant_name": "Bauteile Versand" })), None, false).await.unwrap();
+    assert_eq!(doc.lieferant_ustidnr.as_deref(), Some("DE123456789"));
+    // an older document without it: an update naming the same address fills it
+    db.execute_raw(&format!("UPDATE elager_eingangsbeleg SET Lieferant_UStIdNr = NULL WHERE ID = {}", doc.id)).await.unwrap();
+    let g = update(&db, &a, doc.id, &map(json!({ "adr_id": 60 }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("DE123456789"));
+    // an explicit value wins, also over the snapshot of a newly chosen address
+    let g = update(&db, &a, doc.id, &map(json!({ "lieferant_ustidnr": "ATU12345678" }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"));
+    let other = create(&db, &a, &map(json!({ "adr_id": 61 })), None, false).await.unwrap();
+    assert_eq!(other.lieferant_ustidnr, None, "the address has none");
+    let g = update(&db, &a, other.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "ATU12345678" }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"));
+    let g = update(&db, &a, other.id, &map(json!({ "adr_id": 61 }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"), "an address without a VAT id does not clear it");
 }

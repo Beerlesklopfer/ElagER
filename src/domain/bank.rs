@@ -1345,7 +1345,7 @@ impl Context {
                 grund: why,
                 teilzahlung: amount < open,
                 ueberzahlung: aktion == PAYMENT && amount > open,
-                hinweis: early(d, l),
+                hinweis: early(d, l, aktion == PAYMENT),
                 teile: Vec::new(),
             });
         }
@@ -1402,8 +1402,12 @@ impl Context {
 }
 
 /// A payment dated before the document is refused by the payment functions:
-/// the reason, shown on the suggestion.
-fn early(d: &Doc, l: &LineRow) -> Option<String> {
+/// the reason, shown on the suggestion. Not for the payment of an incoming
+/// document (`payment`): a prepayment (Vorkasse) is booked on its own date.
+fn early(d: &Doc, l: &LineRow, payment: bool) -> Option<String> {
+    if payment && d.art == INCOMING {
+        return None;
+    }
     let datum = d.datum.filter(|x| l.buchungstag < *x)?;
     Some(format!(
         "Zahlung vom {} liegt vor dem {} {} vom {}: eine Vorauszahlung bucht ElageR nicht – {} prüfen oder den Umsatz anders buchen",
@@ -1803,7 +1807,7 @@ async fn book_part(tx: &mut Tx, actor: &Actor, l: &LineRow, nr: i64, p: &Part, u
             (r.buchungen, r.warnungen, Some(id), None)
         }
         (INCOMING, false, Some(id)) => {
-            let q = incoming::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gebuehr: None, ueberzahlung };
+            let q = incoming::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gebuehr: None, ueberzahlung, text: None };
             let r = incoming::record_payment_tx(tx, actor, id, &q).await?;
             (r.buchungen, r.warnungen, None, Some(id))
         }
@@ -1954,7 +1958,7 @@ pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
         } else if p.betrag < open {
             hinweise.push(format!("{}: Teilbetrag, danach noch {} offen", d.nummer, money(open - p.betrag)));
         }
-        hinweise.extend(early(d, &l));
+        hinweise.extend(early(d, &l, aktion == PAYMENT));
         let sign = if d.saldo > Decimal::ZERO || overpay { Decimal::ONE } else { -Decimal::ONE };
         teile.push(PlanPart {
             art: p.art.into(),

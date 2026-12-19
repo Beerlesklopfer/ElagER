@@ -2805,6 +2805,7 @@ async fn list_orders(State(st): State<Shared>, Query(q): Query<OrderQ>) -> R<Vec
         variante_id: q.variante_id,
         q: q.q,
         limit: q.limit,
+        anzeige: q.anzeige.map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
     };
     Ok(Json(orders::list(&st.db, &f).await?))
 }
@@ -2819,6 +2820,8 @@ struct OrderQ {
     variante_id: Option<i64>,
     q: Option<String>,
     limit: Option<i64>,
+    /// Comma separated display states (`orders::DISPLAY`, e.g. ab_erhalten,abgeschlossen).
+    anzeige: Option<String>,
 }
 
 async fn create_order(State(st): State<Shared>, User(a): User, Json(b): Json<orders::NewOrder>) -> R<orders::OrderCreated> {

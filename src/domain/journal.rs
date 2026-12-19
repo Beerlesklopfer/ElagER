@@ -76,7 +76,7 @@ pub const DISCOUNT_SMALL: &str = "skonto_kleinunternehmer";
 pub const BANK_FEES: &str = "nebenkosten_geldverkehr";
 
 /// Longest booking text (DATEV).
-const TEXT_MAX: usize = 60;
+pub(crate) const TEXT_MAX: usize = 60;
 
 const NEEDS_V32: &str = "Das Buchungsjournal fehlt (ElageR-Erweiterung v32): ElageR einmal mit beschreibbarer Datenbank starten";
 

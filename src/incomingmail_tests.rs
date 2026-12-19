@@ -364,3 +364,53 @@ async fn order_confirmation_is_left_to_the_ab_fetch() {
     assert_eq!((r.auftragsbestaetigungen, r.erfasst, r.verschoben), (0, 0, 0), "{r:?}");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 1);
 }
+
+/// Case EB2026-0001 (Nutzer 18.12.2026): the BCC copy of an own invoice in the
+/// inbox of the invoice account. A mail from the exact address of an own mail
+/// account that is not addressed to the invoice account is a copy of an own
+/// outgoing mail: skipped with the reason, whatever its PDF is. A mail an own
+/// address sends straight to the invoice account (a scan of the office
+/// scanner, a forwarded supplier invoice) and a sender of the same domain
+/// that is no own account are captured. A small business's own invoice is
+/// recognised by its tax number.
+#[tokio::test]
+async fn own_outgoing_copies_are_skipped_scans_are_not() {
+    let (_dir, db) = setup().await;
+    db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Land, Steuernummer, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt', 'DE', '123/456/78901', 1)").await.unwrap();
+    db.execute_raw("INSERT INTO elager_mailkonto (Kurzname, Absender_Email, Zwecke) VALUES ('verkauf', 'Verkauf@Example.org', 'rechnungen')").await.unwrap();
+    // a PDF without text or XML, like a scan or a regenerated own invoice
+    let pdf = b"%PDF-1.4\n% Bild\n%%EOF\n".to_vec();
+    let from = |m: String, f: &str, to: &str| m.replace("From: Bauteile Versand <rechnung@lieferant.example>", &format!("From: {f}")).replace("To: belege@example.org", &format!("To: {to}"));
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    // the BCC copy: from the sales account to the customer
+    let bcc = f.put("INBOX", &from(mail("re2026-0002@example.org", "Rechnung RE2026-0002", &[("RE2026-0002.pdf", "application/pdf", &pdf)]), "\"Musterwerkstatt, Verkauf\" <verkauf@example.org>", "Kunde <kunde@kunde.example>"));
+    // the copy sent from the invoice account itself (also its own address)
+    let self_copy = f.put("INBOX", &from(mail("re2026-0003@example.org", "Rechnung RE2026-0003", &[("RE2026-0003.pdf", "application/pdf", &pdf)]), "belege@example.org", "kunde@kunde.example"));
+    // a scan sent by the scanner as the sales account, to the invoice account
+    f.put("INBOX", &from(mail("scan-1@example.org", "Scan", &[("scan.pdf", "application/pdf", &pdf)]), "Verkauf <verkauf@example.org>", "belege@example.org"));
+    // a scan from the scanner's own address of the same domain (no own account)
+    f.put("INBOX", &from(mail("scan-2@example.org", "Scan", &[("scan2.pdf", "application/pdf", b"%PDF-1.4\n% Bild 2\n%%EOF\n")]), "scanner@example.org", "kunde@kunde.example"));
+    // an own invoice (seller tax number = own) sent from elsewhere
+    let ubl = UBL.replace("<cbc:CompanyID>DE987654321</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID>", "<cbc:CompanyID>12345678901</cbc:CompanyID><cac:TaxScheme><cbc:ID>FC</cbc:ID>");
+    let taxno = f.put("INBOX", &mail("eigen-fc@weiter.example", "Weitergeleitet", &[("r.xml", "application/xml", ubl.as_bytes())]));
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.mails, r.erfasst, r.uebersprungen), (5, 2, 3), "{r:?}");
+    assert_eq!(f.uids("INBOX"), vec![bcc, self_copy, taxno], "skipped mails stay");
+    let p = problems(&db).await.unwrap();
+    let why = |needle: &str| p.iter().any(|m| m.status == SKIPPED && m.fehler.as_deref().unwrap_or("").contains(needle));
+    assert!(why("eigenen Mailkonto verkauf@example.org an kunde@kunde.example"), "{p:?}");
+    assert!(why("eigenen Mailkonto belege@example.org"), "{p:?}");
+    assert!(why("eigene Steuernummer"), "{p:?}");
+    let docs = incoming::list(&db, &Default::default()).await.unwrap();
+    let names: Vec<_> = docs.iter().filter_map(|d| d.datei_name.clone()).collect();
+    assert!(names.contains(&"scan.pdf".to_string()) && names.contains(&"scan2.pdf".to_string()), "{names:?}");
+}
+
+#[test]
+fn addresses_of_headers() {
+    assert_eq!(addresses_of("\"Bernau, J.\" <A@B.example>, c@d.example"), vec!["a@b.example", "c@d.example"]);
+    assert_eq!(addresses_of("x@y.example"), vec!["x@y.example"]);
+    assert!(addresses_of("Unbekannt").is_empty());
+    assert_eq!(norm_tax_no("123/456/78901").as_deref(), Some("12345678901"));
+    assert_eq!(norm_tax_no("12/3"), None);
+}

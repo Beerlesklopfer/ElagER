@@ -22,6 +22,154 @@ pub struct OrderFilter {
     pub variante_id: Option<i64>,
     pub q: Option<String>,
     pub limit: Option<i64>,
+    /// Display states ([`DISPLAY`]), derived ones included (`ab_erhalten`, `abgeschlossen`).
+    pub anzeige: Option<Vec<String>>,
+}
+
+/// Key of each line's display state (`anzeige_status`) in [`list`].
+pub const DISPLAY_KEY: &str = "anzeige_status";
+/// Derived display states: the EleLa column keeps its code (1 resp. 3) – EleLa
+/// itself must never see a value it does not know.
+pub const SHOW_AB: &str = "ab_erhalten";
+pub const SHOW_DONE: &str = "abgeschlossen";
+
+/// The display states in the order of the order's life (later and cancelled
+/// last) with the EleLa code each one stands on.
+pub const DISPLAY: &[(&str, i64)] = &[
+    ("offen", BEST_OFFEN),
+    ("bestellt", codes::BEST_BESTELLT),
+    (SHOW_AB, codes::BEST_BESTELLT),
+    ("geliefert", codes::BEST_GELIEFERT),
+    ("teillieferung", BEST_TEILLIEFERUNG),
+    ("eingelagert", BEST_EINGELAGERT),
+    (SHOW_DONE, BEST_EINGELAGERT),
+    ("spaeter", 4),
+    ("storniert", codes::BEST_STORNIERT),
+];
+
+/// The display state of EleLa status `code` before anything is derived.
+fn base_display(code: i64) -> &'static str {
+    DISPLAY.iter().find(|(k, c)| *c == code && *k != SHOW_AB && *k != SHOW_DONE).map(|(k, _)| *k).unwrap_or("unbekannt")
+}
+
+/// (line, other id) pairs of `sql` (with `{ids}` for the placeholders of `ids`).
+async fn pairs(db: &Db, sql: &str, ids: &[i64]) -> Result<Vec<(i64, i64)>> {
+    let mut out = Vec::new();
+    for chunk in ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+        for r in db.query(&sql.replace("{ids}", &marks), &params).await? {
+            if let (Some(a), Some(b)) = (r.int("line"), r.int("other")) {
+                out.push((a, b));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Order lines of `ids` (status bestellt) with an order confirmation that was
+/// received and not set aside (`neu` or `uebernommen`): assigned to the line,
+/// or answering the purchase order the line is on.
+async fn lines_with_ab(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+    use crate::db::ddl_orderconf::{POS as AB_POS, TABLE as AB};
+    let schema = db.schema().await.clone();
+    let mut out = std::collections::HashSet::new();
+    if ids.is_empty() || !super::orderconf::available(&schema) {
+        return Ok(out);
+    }
+    let live = format!("a.Status IN ('{}', '{}')", super::orderconf::NEW, super::orderconf::APPLIED);
+    let sql = format!("SELECT p.Bestellen_ID AS line, a.ID AS other FROM {AB_POS} p JOIN {AB} a ON a.ID = p.AB_ID WHERE {live} AND p.Bestellen_ID IN ({{ids}})");
+    out.extend(pairs(db, &sql, ids).await?.into_iter().map(|(l, _)| l));
+    if schema.has_table(super::purchase_order::POS) {
+        let sql = format!(
+            "SELECT bp.Bestellen_ID AS line, a.ID AS other FROM {} bp JOIN {AB} a ON a.Bestellung_ID = bp.Bestellung_ID WHERE {live} AND bp.Bestellen_ID IN ({{ids}})",
+            super::purchase_order::POS
+        );
+        out.extend(pairs(db, &sql, ids).await?.into_iter().map(|(l, _)| l));
+    }
+    Ok(out)
+}
+
+/// Order lines of `ids` (status eingelagert) whose supplier invoices are all
+/// released and paid: the incoming documents of the line – cleared against
+/// its receipts on WE/RE (`elager_buchung.Bewegung_ID`), on the purchase order
+/// of the line, or naming the line's order number (`Lieferant_Auftrag`, same
+/// supplier) – discarded and cancelled ones aside; at least one invoice (not
+/// only credit notes), and every one of them `bezahlt` (balance 0).
+async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+    use super::incoming as inc;
+    let schema = db.schema().await.clone();
+    let mut out = std::collections::HashSet::new();
+    if ids.is_empty() || !inc::available(&schema) {
+        return Ok(out);
+    }
+    let mut links: Vec<(i64, i64)> = Vec::new();
+    if super::journal::has_movement(&schema) && super::journal::has_incoming(&schema) && schema.has_table("bauteilbewegung") {
+        let sql = format!(
+            "SELECT DISTINCT m.Bestellen_ID AS line, j.Eingangsbeleg_ID AS other FROM {} j JOIN bauteilbewegung m ON m.ID = j.Bewegung_ID \
+             WHERE j.Eingangsbeleg_ID IS NOT NULL AND m.Bestellen_ID IN ({{ids}})",
+            super::journal::TABLE
+        );
+        links.extend(pairs(db, &sql, ids).await?);
+    }
+    if schema.has_table(super::purchase_order::POS) {
+        let sql = format!(
+            "SELECT bp.Bestellen_ID AS line, e.ID AS other FROM {} bp JOIN {} e ON e.Bestellung_ID = bp.Bestellung_ID WHERE bp.Bestellen_ID IN ({{ids}})",
+            super::purchase_order::POS,
+            inc::TABLE
+        );
+        links.extend(pairs(db, &sql, ids).await?);
+    }
+    if inc::has_order_ref(&schema) {
+        let sql = format!(
+            "SELECT o.ID AS line, e.ID AS other FROM bestellen o JOIN {} e ON e.Lieferant_Auftrag = TRIM(o.Auftrag) \
+             AND e.Adr_ID = (CASE WHEN o.UseLief12 = 2 THEN o.Lief2_Adr_ID ELSE o.Lief1_Adr_ID END) \
+             WHERE o.Auftrag IS NOT NULL AND TRIM(o.Auftrag) <> '' AND o.ID IN ({{ids}})",
+            inc::TABLE
+        );
+        links.extend(pairs(db, &sql, ids).await?);
+    }
+    let mut doc_ids: Vec<i64> = links.iter().map(|(_, d)| *d).collect();
+    doc_ids.sort_unstable();
+    doc_ids.dedup();
+    let docs = inc::docs_by_id(db, &doc_ids).await?;
+    let mut by_line: std::collections::HashMap<i64, Vec<&inc::IncomingDoc>> = std::collections::HashMap::new();
+    for (l, d) in &links {
+        if let Some(doc) = docs.get(d).filter(|x| x.status != inc::DISCARDED && x.status != inc::CANCELLED) {
+            let v = by_line.entry(*l).or_default();
+            if !v.iter().any(|x| x.id == doc.id) {
+                v.push(doc);
+            }
+        }
+    }
+    for (l, v) in by_line {
+        let all_paid = v.iter().all(|d| d.status == inc::RELEASED && d.zahlstatus.as_deref() == Some(inc::PAY_PAID));
+        if all_paid && v.iter().any(|d| !d.gutschrift) {
+            out.insert(l);
+        }
+    }
+    Ok(out)
+}
+
+/// Sets the display state of every row ([`DISPLAY_KEY`]): the EleLa status,
+/// `ab_erhalten` for an ordered line with an order confirmation,
+/// `abgeschlossen` for a stored line whose supplier invoices are paid.
+/// Never written to the database.
+pub async fn annotate(db: &Db, rows: &mut [Row]) -> Result<()> {
+    let of = |code: i64| rows.iter().filter(|r| r.int("status").unwrap_or(0) == code).filter_map(|r| r.int("id")).collect::<Vec<i64>>();
+    let ab = lines_with_ab(db, &of(codes::BEST_BESTELLT)).await?;
+    let done = lines_settled(db, &of(BEST_EINGELAGERT)).await?;
+    for r in rows.iter_mut() {
+        let id = r.int("id").unwrap_or(0);
+        let code = r.int("status").unwrap_or(0);
+        let show = match code {
+            codes::BEST_BESTELLT if ab.contains(&id) => SHOW_AB,
+            BEST_EINGELAGERT if done.contains(&id) => SHOW_DONE,
+            c => base_display(c),
+        };
+        r.insert(DISPLAY_KEY.into(), Value::Text(show.into()));
+    }
+    Ok(())
 }
 
 pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
@@ -38,6 +186,19 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
                 st.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",")
             ));
         }
+    }
+    let shown: Option<Vec<String>> = f.anzeige.as_ref().map(|v| v.iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()).filter(|v: &Vec<String>| !v.is_empty());
+    if let Some(v) = &shown {
+        let mut codes_of: Vec<i64> = Vec::new();
+        for k in v {
+            let c = DISPLAY.iter().find(|(d, _)| d == k).map(|(_, c)| *c).ok_or_else(|| {
+                invalid(format!("Anzeigestatus „{k}“ unbekannt: {}", DISPLAY.iter().map(|(d, _)| *d).collect::<Vec<_>>().join(", ")))
+            })?;
+            codes_of.push(c);
+        }
+        codes_of.sort_unstable();
+        codes_of.dedup();
+        wh.push(format!("o.Status IN ({})", codes_of.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",")));
     }
     if let Some(l) = f.lieferant_id {
         wh.push("(o.Lief1_Adr_ID = ? OR o.Lief2_Adr_ID = ?)".into());
@@ -58,7 +219,8 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
             p.push(super::like(q));
         }
     }
-    db.query(
+    let limit = f.limit.unwrap_or(1000).clamp(1, 10000);
+    let mut rows = db.query(
         &format!(
             "SELECT o.*, b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, g.Bezeichnung AS gehause, \
              l1.Bezeichnung AS lieferant1, l2.Bezeichnung AS lieferant2, pr.Bezeichnung AS projekt, \
@@ -78,11 +240,18 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
              LEFT JOIN kiste x ON x.ID = k.Kiste_ID \
              WHERE {} ORDER BY o.Status, l1.Bezeichnung, o.Bezeichnung LIMIT {}",
             wh.join(" AND "),
-            f.limit.unwrap_or(1000).clamp(1, 10000)
+            // a derived state is filtered below: cut after that
+            if shown.is_some() { 10000 } else { limit }
         ),
         &p,
     )
-    .await
+    .await?;
+    annotate(db, &mut rows).await?;
+    if let Some(v) = &shown {
+        rows.retain(|r| r.text(DISPLAY_KEY).is_some_and(|s| v.contains(&s)));
+        rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Default, Deserialize)]

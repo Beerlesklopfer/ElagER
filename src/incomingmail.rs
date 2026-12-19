@@ -24,9 +24,14 @@
 //! * Own documents are skipped (J3, review #191): an attachment whose seller
 //!   is the own company (same VAT id as `elager_firma`, or the IBAN of an own
 //!   bank account), or whose SHA-256 equals the PDF of an own invoice, credit
-//!   note, offer or purchase order (e.g. the BCC copy of an own invoice). The
-//!   sender alone decides nothing: a supplier invoice forwarded from an own
-//!   address is captured. A mail with only own documents gets a row with
+//!   note, offer or purchase order (e.g. the BCC copy of an own invoice), or
+//!   whose seller has the own tax number (a small business has no VAT id).
+//!   A copy of an own outgoing mail is skipped as a whole (FiBu-Nachzug,
+//!   19.12.2026; case RE2026-0002 → EB2026-0001): sent from the exact address
+//!   of an own mail account and not addressed (To/Cc) to the invoice account.
+//!   Otherwise the sender decides nothing: a supplier invoice forwarded from
+//!   an own address, or a scan the office scanner sends to the invoice
+//!   account as an own address, is captured. A mail with only own documents gets a row with
 //!   status `uebersprungen` and the reason, no document, and stays in the
 //!   inbox; [`retry`] lets it be looked at again.
 //! * Order confirmations of suppliers (`orderconfmail::Classifier`: sender
@@ -157,8 +162,42 @@ fn keys(mid: &str, raw: &[u8], taken: &[(i64, String, Vec<u8>)]) -> (String, Str
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Own {
     pub(crate) ustids: Vec<String>,
+    /// tax numbers of the company versions, digits only (a small business has no VAT id)
+    pub(crate) steuernrs: Vec<String>,
     pub(crate) ibans: Vec<String>,
     pub(crate) pdfs: std::collections::HashMap<String, String>,
+    /// the sender addresses of the own mail accounts (`elager_mailkonto`), lower case
+    pub(crate) senders: Vec<String>,
+}
+
+/// A tax number for comparison: its digits (none below 10 digits: too short to tell).
+pub(crate) fn norm_tax_no(s: &str) -> Option<String> {
+    Some(s.chars().filter(char::is_ascii_digit).collect::<String>()).filter(|d| d.len() >= 10)
+}
+
+/// The bare addresses of an address header ("Name <a@b>, c@d"), lower case.
+pub(crate) fn addresses_of(h: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = String::new();
+    let mut it = h.chars();
+    // <…> first; what is outside may hold bare addresses
+    while let Some(c) = it.next() {
+        if c == '<' {
+            let a: String = it.by_ref().take_while(|c| *c != '>').collect();
+            out.push(a.trim().to_lowercase());
+            rest.push(' ');
+        } else {
+            rest.push(c);
+        }
+    }
+    for w in rest.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let w = w.trim_matches(|c: char| c == '"' || c == '\'' || c == '(' || c == ')');
+        if w.contains('@') && !w.starts_with('@') && !w.ends_with('@') {
+            out.push(w.to_lowercase());
+        }
+    }
+    out.retain(|a| a.contains('@'));
+    out
 }
 
 /// A VAT id or IBAN for comparison: without spaces, hyphens and dots, upper case.
@@ -173,6 +212,19 @@ impl Own {
         let schema = db.schema().await.clone();
         if schema.has_col("elager_firma", "UStIdNr") {
             own.ustids = db.query("SELECT UStIdNr FROM elager_firma", &[]).await?.iter().filter_map(|r| r.text("ustidnr")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
+        }
+        if schema.has_col("elager_firma", "Steuernummer") {
+            own.steuernrs = db.query("SELECT Steuernummer FROM elager_firma", &[]).await?.iter().filter_map(|r| r.text("steuernummer")).filter_map(|s| norm_tax_no(&s)).collect();
+        }
+        if schema.has_col(mail_accounts::TABLE, "Absender_Email") {
+            own.senders = db
+                .query(&format!("SELECT Absender_Email FROM {}", mail_accounts::TABLE), &[])
+                .await?
+                .iter()
+                .filter_map(|r| r.text("absender_email"))
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| s.contains('@'))
+                .collect();
         }
         if schema.has_table("elager_bankkonto") {
             own.ibans = db.query("SELECT IBAN FROM elager_bankkonto WHERE Adr_ID IS NULL", &[]).await?.iter().filter_map(|r| r.text("iban")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
@@ -205,7 +257,31 @@ impl Own {
         if let Some(i) = r.lieferant_iban.as_deref().map(norm_id).filter(|i| self.ibans.contains(i)) {
             return Some(format!("Verkäufer ist der eigene Betrieb (IBAN …{} eines eigenen Bankkontos)", &i[i.len().saturating_sub(4)..]));
         }
+        if r.lieferant_steuernr.as_deref().and_then(norm_tax_no).is_some_and(|n| self.steuernrs.contains(&n)) {
+            return Some("Verkäufer ist der eigene Betrieb (eigene Steuernummer)".into());
+        }
         None
+    }
+
+    /// Why mail `m` is a copy of an own outgoing mail, if it is: sent from
+    /// the exact address of an own mail account (not just the same domain)
+    /// and not addressed (To/Cc) to the account of the incoming invoices –
+    /// the BCC copy of an own invoice. A mail an own address sends straight
+    /// to that account (a supplier invoice forwarded, a scan of the office
+    /// scanner sent as an own address) is captured as before.
+    pub(crate) fn own_copy(&self, m: &Mail<'_>) -> Option<String> {
+        let from = m.head.from.as_deref().map(addresses_of).unwrap_or_default();
+        let sender = from.into_iter().find(|a| self.senders.contains(a) || a.eq_ignore_ascii_case(m.account.absender_email.trim()))?;
+        let mut ours = vec![m.account.absender_email.trim().to_lowercase(), m.account.imap_user().trim().to_lowercase()];
+        ours.retain(|a| a.contains('@'));
+        let to: Vec<String> = [m.head.to.as_deref(), m.head.cc.as_deref()].into_iter().flatten().flat_map(addresses_of).collect();
+        if to.iter().any(|a| ours.contains(a)) {
+            return None;
+        }
+        Some(format!(
+            "Übersprungen: Mail vom eigenen Mailkonto {sender} an {} – Kopie einer eigenen ausgehenden Mail (z. B. BCC einer eigenen Rechnung), kein Eingangsbeleg",
+            if to.is_empty() { "(kein Empfänger)".to_string() } else { to.join(", ") }
+        ))
     }
 }
 
@@ -241,7 +317,7 @@ fn cut(s: Option<&str>, n: usize) -> crate::db::Value {
 }
 
 /// One mail as fetched.
-struct Mail<'a> {
+pub(crate) struct Mail<'a> {
     account: &'a MailAccount,
     folder: &'a str,
     mid: String,
@@ -292,6 +368,10 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own) -> Result<
     use crate::db::Value;
     if let Some((id, st, pid)) = row_of(db, &m.key, &m.content).await? {
         return Ok((id, st, 0, pid));
+    }
+    // a copy of an own outgoing mail (the BCC of an own invoice): never an incoming document
+    if let Some(why) = own.own_copy(m) {
+        return skip(db, m, &why).await;
     }
     if atts.taken.is_empty() {
         let why = match atts.skipped.is_empty() {
