@@ -22,6 +22,8 @@ Die Beispiele enthalten Platzhalter in spitzen Klammern, etwa &lt;prefix&gt;, &l
 |---|---|---|
 | `<prefix>` | Vorsatz für die Namen der Bareos-Ressourcen; der Client heißt `<prefix>-fd` | `elager` |
 | `<db>`, `<benutzer>`, `<server>` | Datenbank, Datenbankbenutzer von ElageR, Datenbankserver | `elela`, `elager`, `localhost` |
+| `<sicherung>` | eigener Datenbankbenutzer nur für die Sicherung (PostgreSQL, MySQL/MariaDB) | `elager_sicherung` |
+| `<passwort>` | Passwort von `<sicherung>`; dafür gibt es bewusst kein Eingabefeld, es wird nur im Terminal eingesetzt | – |
 | `<ordner>` | Ordner für die CSV-Dateien, auf dem Datenbankserver | `/var/backups/elager/db` |
 | `<daten>` | Datenordner von ElageR (Projekte, Bibliothek, Rechnungen, Uploads, Datenblätter) | `/var/lib/elager` |
 | `<konfig>` | Konfigurationsordner | `/etc/elager` |
@@ -29,32 +31,56 @@ Die Beispiele enthalten Platzhalter in spitzen Klammern, etwa &lt;prefix&gt;, &l
 | `<aufbewahrung-full>`, `<aufbewahrung-incr>`, `<aufbewahrung-archiv>` | Aufbewahrung der Volumes je Pool | `60 days`, `14 days`, `10 years` |
 | `<tag-full>`, `<zeit-full>` | Wochentag und Uhrzeit der Vollsicherung | `sun`, `23:05` |
 | `<tage-incr>`, `<zeit-incr>` | Tage und Uhrzeit der inkrementellen Sicherungen | `mon-sat`, `23:05` |
-| `<ziel>` | Ordner, in den Bareos zurücksichert | `/tmp/bareos-restores` |
+| `<ziel>` | Ordner, in den Bareos zurücksichert (nicht unter `/tmp` und nicht in einem gesicherten Ordner) | `/var/backups/elager/rueck` |
 
 ## Vorbereitung auf dem Datenbankserver
 
-Die ElageR-Erweiterung muss mindestens Version 42 haben (`elager db info`); das Upgrade macht ElageR beim Start selbst. Dann einmal die Rechte für die Sicherung vergeben und den Ordner anlegen:
+Die ElageR-Erweiterung muss mindestens Version 42 haben (`elager db info`); das Upgrade macht ElageR beim Start selbst. Dann einmal einen eigenen Datenbankbenutzer `<sicherung>` für die Sicherung anlegen und den Ordner anlegen. Ein eigener Benutzer, weil das Recht zum Schreiben von Serverdateien (`pg_write_server_files` bzw. `FILE`) beliebige Dateien mit den Rechten des Datenbankdienstes schreiben lässt – das soll nicht das Konto haben, mit dem ElageR ständig arbeitet und dessen Zugangsdaten in der `elager.ini` stehen. `<sicherung>` darf nur lesen und Dateien schreiben.
 
 {{< nur-db "pg" >}}
 ```sh
-# Recht, Dateien auf dem Server zu schreiben (gilt für den ganzen Cluster)
-sudo -u postgres psql -c "GRANT pg_write_server_files TO <benutzer>;"
+sudo -u postgres psql -d <db> <<'SQL'
+CREATE ROLE <sicherung> LOGIN PASSWORD '<passwort>';
+-- Dateien auf dem Server schreiben (gilt für den ganzen Cluster)
+GRANT pg_write_server_files TO <sicherung>;
+-- alles lesen, auch Tabellen, die ElageR später anlegt
+GRANT CONNECT ON DATABASE <db> TO <sicherung>;
+GRANT USAGE ON SCHEMA public TO <sicherung>;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO <sicherung>;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO <sicherung>;
+ALTER DEFAULT PRIVILEGES FOR ROLE <benutzer> IN SCHEMA public GRANT SELECT ON TABLES TO <sicherung>;
+ALTER DEFAULT PRIVILEGES FOR ROLE <benutzer> IN SCHEMA public GRANT SELECT ON SEQUENCES TO <sicherung>;
+-- die Sicherungsfunktion aufrufen; PUBLIC bleibt ausgeschlossen
+GRANT EXECUTE ON FUNCTION elager_backup(text) TO <sicherung>;
+SQL
 # Ordner gehört dem Dienstbenutzer postgres
 sudo install -d -o postgres -g postgres -m 0750 <ordner>
 ```
+
+`<sicherung>` hat nur Leserechte; die Funktion muss deshalb in einer Transaktion `REPEATABLE READ` laufen (so ruft `elager db backup` sie auf). Ohne diese Transaktion würde sie die Tabellen sperren, und dafür fehlt ihr das Recht.
 {{< /nur-db >}}
 
 {{< nur-db "my" >}}
 ```sh
-# Recht FILE; der Rechnerteil des Kontos ist der Rechner, von dem ElageR sich
+# der Rechnerteil des Kontos ist der Rechner, von dem die Sicherung sich
 # verbindet – hier derselbe Rechner
-sudo mysql -e "GRANT FILE ON *.* TO '<benutzer>'@'localhost';"
+sudo mysql <<'SQL'
+CREATE USER '<sicherung>'@'localhost' IDENTIFIED BY '<passwort>';
+GRANT FILE ON *.* TO '<sicherung>'@'localhost';
+-- lesen, Trigger sehen (TRIGGER), Hilfstabellen der Prozedur, Prozedur aufrufen
+GRANT SELECT, SHOW VIEW, TRIGGER, CREATE TEMPORARY TABLES, EXECUTE ON `<db>`.* TO '<sicherung>'@'localhost';
+-- Definitionen der Prozeduren und Funktionen lesen: MariaDB
+GRANT SELECT ON mysql.proc TO '<sicherung>'@'localhost';
+-- MySQL 8 statt der Zeile davor: GRANT SHOW_ROUTINE ON *.* TO '<sicherung>'@'localhost';
+SQL
 # Ordner gehört dem Dienstbenutzer mysql
 sudo install -d -o mysql -g mysql -m 0750 <ordner>
 sudo mysql -e "SELECT @@secure_file_priv;"
 ```
 
-`secure_file_priv` muss den Ordner zulassen: leer heißt überall, ein Pfad heißt nur darunter, `NULL` heißt gar nicht. Ändern lässt es sich nur in der Konfiguration des Servers (bei Debian zum Beispiel `/etc/mysql/mariadb.conf.d/50-server.cnf`, Abschnitt `[mysqld]`, Zeile `secure_file_priv = <ordner>`) und mit einem Neustart des Datenbankdienstes. Ordner unter `/home` gehen oft nicht, weil der Dienst sie nicht sehen darf.
+`secure_file_priv` muss auf genau diesen Ordner zeigen: ein Pfad heißt nur darunter, leer hieße überall (dann könnte `<sicherung>` überall schreiben, wo der Dienst es darf – nicht so lassen), `NULL` heißt gar nicht. Ändern lässt es sich nur in der Konfiguration des Servers (bei Debian zum Beispiel `/etc/mysql/mariadb.conf.d/50-server.cnf`, Abschnitt `[mysqld]`, Zeile `secure_file_priv = <ordner>`) und mit einem Neustart des Datenbankdienstes. Ordner unter `/home` gehen oft nicht, weil der Dienst sie nicht sehen darf.
+
+Fehlt `<sicherung>` ein Recht zum Lesen der Trigger oder Prozeduren, bricht die Sicherung mit einer Meldung ab, statt sie stillschweigend auszulassen.
 {{< /nur-db >}}
 
 {{< nur-db "sqlite" >}}
@@ -63,18 +89,53 @@ Bei SQLite sind keine Rechte nötig: `elager db backup` liest die Datenbankdatei
 
 Ein erster Lauf von Hand zeigt, ob alles passt:
 
+{{< nur-db "pg" >}}
+```sh
+sudo elager --config <konfig>/elager.ini --db 'postgres://<sicherung>:<passwort>@<server>/<db>' db backup --replace <ordner>
+```
+{{< /nur-db >}}
+
+{{< nur-db "my" >}}
+```sh
+sudo elager --config <konfig>/elager.ini --db 'mysql://<sicherung>:<passwort>@<server>/<db>' db backup --replace <ordner>
+```
+{{< /nur-db >}}
+
+{{< nur-db "sqlite" >}}
 ```sh
 sudo elager --config <konfig>/elager.ini db backup --replace <ordner>
 ```
+{{< /nur-db >}}
 
-Die Ausgabe nennt die Tabellen und Zeilenzahlen; ein Rückgabewert ungleich 0 heißt, dass die Sicherung nicht vollständig ist, und die Meldung sagt, woran es lag (fehlendes Recht, Ordner nicht beschreibbar, Erweiterung zu alt).
+Die Ausgabe nennt die Tabellen und Zeilenzahlen; ein Rückgabewert ungleich 0 heißt, dass die Sicherung nicht vollständig ist, und die Meldung sagt, woran es lag (fehlendes Recht, Ordner nicht beschreibbar, Erweiterung zu alt, eine Zeile länger als `max_allowed_packet`). `<passwort>` ist das Passwort von `<sicherung>`; es steht nur in diesem Befehl und im Skript unten, nicht in der `elager.ini`.
 
 ## Skripte vor und nach dem Job
 
 Bareos führt die Befehle aus `Client Run Before Job` und `Client Run After Job` ohne Shell aus. Mit zwei kleinen Skripten bleibt die Job-Ressource frei von Anführungszeichen und Umleitungen.
 
-`/usr/local/sbin/elager-bareos-vorher`:
+`/usr/local/sbin/elager-bareos-vorher` (mit dem eigenen Sicherungsbenutzer; bei SQLite ohne `--db`):
 
+{{< nur-db "pg" >}}
+```sh
+#!/bin/sh
+# Bareos: Datenbank vor der Sicherung nach <ordner> schreiben.
+# Ein Fehler hier bricht den Job ab, es wird also kein halber Stand gesichert.
+set -eu
+exec elager --config <konfig>/elager.ini --db 'postgres://<sicherung>:<passwort>@<server>/<db>' db backup --replace <ordner>
+```
+{{< /nur-db >}}
+
+{{< nur-db "my" >}}
+```sh
+#!/bin/sh
+# Bareos: Datenbank vor der Sicherung nach <ordner> schreiben.
+# Ein Fehler hier bricht den Job ab, es wird also kein halber Stand gesichert.
+set -eu
+exec elager --config <konfig>/elager.ini --db 'mysql://<sicherung>:<passwort>@<server>/<db>' db backup --replace <ordner>
+```
+{{< /nur-db >}}
+
+{{< nur-db "sqlite" >}}
 ```sh
 #!/bin/sh
 # Bareos: Datenbank vor der Sicherung nach <ordner> schreiben.
@@ -82,6 +143,7 @@ Bareos führt die Befehle aus `Client Run Before Job` und `Client Run After Job`
 set -eu
 exec elager --config <konfig>/elager.ini db backup --replace <ordner>
 ```
+{{< /nur-db >}}
 
 `/usr/local/sbin/elager-bareos-nachher`:
 
@@ -100,10 +162,12 @@ fi
 **Vorgabe: die letzte Sicherung bleibt auf dem Rechner.** In `<ordner>` liegt immer genau der Stand des letzten Laufs. Ältere Stände gibt es dort nicht, denn `--replace` ersetzt sie beim nächsten Lauf; sie stehen nur noch in Bareos. So lässt sich der letzte Stand ohne Bareos sofort zurückspielen. Wer den Platz auf dem Server sparen will, setzt im Skript `LOESCHEN=1`; dann löscht es nach jedem erfolgreichen Job die Dateien, und zurückgespielt wird immer aus Bareos.
 
 ```sh
-sudo chmod 0750 /usr/local/sbin/elager-bareos-vorher /usr/local/sbin/elager-bareos-nachher
+# nur root: das Skript davor enthält das Passwort von <sicherung>
+sudo chown root:root /usr/local/sbin/elager-bareos-vorher /usr/local/sbin/elager-bareos-nachher
+sudo chmod 0700 /usr/local/sbin/elager-bareos-vorher /usr/local/sbin/elager-bareos-nachher
 ```
 
-`bareos-fd` läuft üblicherweise als root und darf damit die Konfiguration lesen und im Ordner löschen. `--replace` löscht nur Dateien einer früheren ElageR-Sicherung; liegt etwas anderes im Ordner, bricht es ab, ohne etwas zu löschen.
+`bareos-fd` läuft üblicherweise als root und darf damit die Konfiguration lesen und im Ordner löschen. `--replace` löscht nur die Dateien, die im `MANIFEST` der früheren Sicherung stehen (dazu `MANIFEST`, `schema.txt`, `SHA256SUMS`); liegt etwas anderes im Ordner, etwa Reste eines abgebrochenen Laufs ohne `MANIFEST`, bricht es ab, ohne etwas zu löschen. Solche Reste dann von Hand entfernen.
 
 ## Ressourcen im Director
 
@@ -241,6 +305,13 @@ In Onesimus geht es genauso: Client `<prefix>-fd` und FileSet `<prefix>-fileset`
 
 Bareos legt die Dateien unter ihrem vollen Pfad unterhalb von `<ziel>` ab, die Sicherung liegt danach also in `<ziel><ordner>`. Ablage und Konfiguration holt man auf dieselbe Weise zurück (`<daten>`, `<konfig>`); wer sie direkt an ihren alten Platz schreiben will, setzt `where=/`, aber nur bei angehaltenem ElageR.
 
+Bareos stellt auch Eigentümer und Rechte wieder her; die Dateien gehören danach meist dem Datenbankdienst. `elager db restore` liest aber nur einen Ordner und Dateien, die dem aufrufenden Benutzer oder root gehören, für niemanden sonst beschreibbar sind und keine symbolischen Links sind – sonst könnte ein anderer Benutzer dort Daten unterschieben. Deshalb vor dem Zurückspielen:
+
+```sh
+sudo chown -R "$(id -un)" <ziel><ordner>
+chmod -R go-w <ziel><ordner>
+```
+
 ### Prüfen
 
 ```sh
@@ -296,7 +367,7 @@ Läuft die echte Datenbank auf demselben Server, steht die zurückgespielte dane
 
 Läuft die Datenbank (PostgreSQL oder MySQL/MariaDB) nicht auf dem ElageR-Server, schreibt `elager_backup` die CSV-Dateien auf den **Datenbankserver**. Dann gibt es zwei Bareos-Clients und zwei Jobs:
 
-- **Datenbankserver:** ein Job mit `Client Run Before Job` und einem FileSet nur mit `<ordner>`. Ist ElageR dort nicht installiert, ruft das Skript die Prozedur direkt auf: PostgreSQL `psql -h <server> -U <benutzer> -d <db> -c "SELECT elager_backup('<ordner>')"`, MySQL/MariaDB vorher den Ordner leeren und dann `mysql -h <server> -u <benutzer> <db> -e "CALL elager_backup('<ordner>')"`. Die Datei `SHA256SUMS` fehlt dann; `cd <ordner> && sha256sum MANIFEST schema.txt *.csv > SHA256SUMS` im Skript holt sie nach (als root, der Ordner gehört dem Datenbankdienst).
+- **Datenbankserver:** ein Job mit `Client Run Before Job` und einem FileSet nur mit `<ordner>`. Ist ElageR dort nicht installiert, ruft das Skript die Prozedur direkt auf, als `<sicherung>`: PostgreSQL `psql -h <server> -U <sicherung> -d <db> -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT elager_backup('<ordner>'); COMMIT;"` (ein Stand ohne Tabellensperren; `<sicherung>` dürfte die Tabellen gar nicht sperren), MySQL/MariaDB vorher den Ordner leeren und dann `mysql -h <server> -u <sicherung> <db> -e "CALL elager_backup('<ordner>')"`. Das Passwort gehört dabei in `~/.pgpass` bzw. `~/.my.cnf` des Benutzers, unter dem das Skript läuft (nur für ihn lesbar). Die Datei `SHA256SUMS` fehlt dann; `cd <ordner> && sha256sum MANIFEST schema.txt *.csv > SHA256SUMS` im Skript holt sie nach (als root, der Ordner gehört dem Datenbankdienst).
 - **ElageR-Server:** ein Job ohne Skripte mit einem FileSet aus `<daten>` und `<konfig>`.
 
 Beide Jobs zur selben Zeit laufen lassen, damit Datenbank und Ablage zueinander passen.

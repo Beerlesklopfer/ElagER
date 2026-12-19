@@ -283,64 +283,81 @@ pub fn csv_line(fields: &[Option<String>]) -> String {
 
 /// Reader of the CSV files written by the backup (see the module docs): an
 /// unquoted empty field is NULL. A `\r` right before the end of a record is
-/// dropped.
-pub struct CsvReader<'a> {
-    data: &'a str,
-    pos: usize,
+/// dropped. Reads record by record from `inner`: only the current record is in
+/// memory, not the whole file.
+pub struct CsvReader<R> {
+    inner: R,
+    line: Vec<u8>,
     record: usize,
 }
 
-impl<'a> CsvReader<'a> {
-    pub fn new(data: &'a str) -> Self {
-        CsvReader { data, pos: 0, record: 0 }
+impl<R: std::io::BufRead> CsvReader<R> {
+    pub fn new(inner: R) -> Self {
+        CsvReader { inner, line: Vec::new(), record: 0 }
+    }
+
+    /// Reads the next physical line (with its `\n`) into `self.line`; false at the end.
+    fn read_line(&mut self) -> Result<bool> {
+        self.line.clear();
+        Ok(self.inner.read_until(b'\n', &mut self.line).with_context(|| format!("CSV-Datensatz {} nicht lesbar", self.record))? > 0)
+    }
+
+    fn text(&self, bytes: Vec<u8>) -> Result<String> {
+        String::from_utf8(bytes).map_err(|_| anyhow!("CSV-Datensatz {}: kein gültiges UTF-8", self.record))
     }
 
     /// The next record, None at the end.
     pub fn next_record(&mut self) -> Result<Option<Vec<Option<String>>>> {
-        let b = self.data.as_bytes();
-        if self.pos >= b.len() {
+        if !self.read_line()? {
             return Ok(None);
         }
         self.record += 1;
         let mut fields = Vec::new();
+        let mut pos = 0;
         loop {
             // one field
-            if b.get(self.pos) == Some(&b'"') {
-                self.pos += 1;
-                let mut val = String::new();
+            if self.line.get(pos) == Some(&b'"') {
+                pos += 1;
+                let mut val = Vec::new();
                 loop {
-                    let rest = &self.data[self.pos..];
-                    let Some(q) = rest.find('"') else {
-                        bail!("CSV-Datensatz {}: schließendes Anführungszeichen fehlt", self.record);
-                    };
-                    val.push_str(&rest[..q]);
-                    self.pos += q + 1;
-                    if b.get(self.pos) == Some(&b'"') {
-                        val.push('"');
-                        self.pos += 1;
-                    } else {
-                        break;
+                    match self.line[pos..].iter().position(|&b| b == b'"') {
+                        Some(q) => {
+                            val.extend_from_slice(&self.line[pos..pos + q]);
+                            pos += q + 1;
+                            if self.line.get(pos) == Some(&b'"') {
+                                val.push(b'"');
+                                pos += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        None => {
+                            // the quoted value goes on in the next line
+                            val.extend_from_slice(&self.line[pos..]);
+                            pos = 0;
+                            if !self.read_line()? {
+                                bail!("CSV-Datensatz {}: schließendes Anführungszeichen fehlt", self.record);
+                            }
+                        }
                     }
                 }
-                fields.push(Some(val));
+                fields.push(Some(self.text(val)?));
             } else {
-                let rest = &self.data[self.pos..];
-                let end = rest.find([',', '\n']).unwrap_or(rest.len());
-                let v = rest[..end].trim_end_matches('\r');
-                fields.push(if v.is_empty() { None } else { Some(v.to_string()) });
-                self.pos += end;
+                let rest = &self.line[pos..];
+                let end = rest.iter().position(|&b| b == b',' || b == b'\n').unwrap_or(rest.len());
+                let mut v = &rest[..end];
+                while let [head @ .., b'\r'] = v {
+                    v = head;
+                }
+                let v = v.to_vec();
+                fields.push(if v.is_empty() { None } else { Some(self.text(v)?) });
+                pos += end;
             }
-            match b.get(self.pos) {
-                Some(b',') => self.pos += 1,
-                Some(b'\n') => {
-                    self.pos += 1;
-                    return Ok(Some(fields));
-                }
-                Some(b'\r') if b.get(self.pos + 1) == Some(&b'\n') => {
-                    self.pos += 2;
-                    return Ok(Some(fields));
-                }
-                None => return Ok(Some(fields)),
+            match self.line.get(pos) {
+                Some(b',') => pos += 1,
+                // read_until stops at the newline: it is the last byte of the line
+                Some(b'\n') | None => return Ok(Some(fields)),
+                Some(b'\r') if self.line.get(pos + 1) == Some(&b'\n') => return Ok(Some(fields)),
                 Some(_) => bail!("CSV-Datensatz {}: Zeichen nach dem schließenden Anführungszeichen", self.record),
             }
         }
@@ -387,18 +404,70 @@ fn backup_files(m: &Manifest, sqlite_copy: bool) -> Vec<String> {
     v
 }
 
+/// Creates `path` as a new file, on Unix readable for this user only: never
+/// overwrites one and never follows a symbolic link (`O_EXCL`).
+fn create_new(path: &Path) -> Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)
+        .with_context(|| format!("{} nicht anlegbar (existiert die Datei schon?)", path.display()))
+}
+
+fn write_new(path: &Path, content: &[u8]) -> Result<()> {
+    let mut f = create_new(path)?;
+    f.write_all(content).and_then(|_| f.flush()).with_context(|| format!("{} nicht schreibbar", path.display()))
+}
+
 /// Writes `SHA256SUMS` over `files` in `dir`.
 fn write_sums(dir: &Path, files: &[String]) -> Result<()> {
     let mut s = String::new();
     for f in files {
         s.push_str(&format!("{}  {f}\n", sha256_file(&dir.join(f))?));
     }
-    std::fs::write(dir.join(SUMS), s).with_context(|| format!("{} nicht schreibbar", dir.join(SUMS).display()))
+    write_new(&dir.join(SUMS), s.as_bytes())
+}
+
+/// A backup is read from or written into `path` (folder or file): no symbolic
+/// link, and on Unix owned by this user or root and not writable for group or
+/// others – otherwise another user could swap or plant files in it.
+pub fn check_trusted(path: &Path) -> Result<()> {
+    let md = std::fs::symlink_metadata(path).with_context(|| format!("{} nicht lesbar", path.display()))?;
+    if md.file_type().is_symlink() {
+        bail!("{} ist ein symbolischer Link: Sicherungen werden nur aus echten Ordnern und Dateien gelesen und geschrieben", path.display());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // SAFETY: geteuid has no preconditions.
+        let me = unsafe { libc::geteuid() };
+        if md.uid() != 0 && md.uid() != me {
+            bail!(
+                "{} gehört einem anderen Benutzer (UID {}): nur eigene oder root gehörende Sicherungen werden verwendet, z. B. „chown -R $(id -un) {}“",
+                path.display(),
+                md.uid(),
+                path.display()
+            );
+        }
+        if md.mode() & 0o022 != 0 {
+            bail!(
+                "{} ist für Gruppe oder alle beschreibbar: so könnte ein anderer Benutzer Dateien unterschieben; „chmod -R go-w {}“",
+                path.display(),
+                path.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Checks `SHA256SUMS` (None: there is none).
 fn verify_sums(dir: &Path) -> Result<Option<usize>> {
     let path = dir.join(SUMS);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => check_trusted(&path)?,
+    }
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -411,6 +480,7 @@ fn verify_sums(dir: &Path) -> Result<Option<usize>> {
         if file.contains(['/', '\\']) || file == ".." {
             bail!("{SUMS}: Dateiname mit Pfad: {file}");
         }
+        check_trusted(&dir.join(file))?;
         let got = sha256_file(&dir.join(file))?;
         if !got.eq_ignore_ascii_case(sum.trim()) {
             bail!("Prüfsumme von {file} stimmt nicht: die Sicherung ist beschädigt oder wurde verändert");
@@ -424,13 +494,20 @@ fn verify_sums(dir: &Path) -> Result<Option<usize>> {
 // The backup folder on this computer
 // ---------------------------------------------------------------------------
 
-/// Is this a file a backup writes?
-fn backup_file_name(name: &str) -> bool {
-    matches!(name, MANIFEST | SCHEMA | SUMS | SQLITE_COPY) || name.ends_with(".csv")
+/// The files `--replace` may remove: those the manifest of the earlier backup
+/// lists, and the manifest, schema and checksums. Without a readable manifest
+/// only the latter three.
+fn replaceable_files(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = [MANIFEST, SCHEMA, SUMS].map(String::from).to_vec();
+    if let Some(m) = std::fs::read_to_string(dir.join(MANIFEST)).ok().and_then(|t| Manifest::parse(&t).ok()) {
+        v.extend(backup_files(&m, m.backend == backend_key(Backend::Sqlite)));
+    }
+    v
 }
 
 /// The folder must be empty; with `replace` the files of an earlier backup in
-/// it are removed first (the manifest first), any other file stops.
+/// it (as its manifest names them) are removed first, the manifest first; any
+/// other file stops before anything is removed.
 fn ensure_empty(dir: &Path, replace: bool) -> Result<()> {
     let mut names = Vec::new();
     for e in std::fs::read_dir(dir).with_context(|| format!("Sicherungsordner {} nicht lesbar", dir.display()))? {
@@ -445,10 +522,12 @@ fn ensure_empty(dir: &Path, replace: bool) -> Result<()> {
             dir.display()
         );
     }
-    let foreign: Vec<&String> = names.iter().filter(|n| !backup_file_name(n)).collect();
+    let known = replaceable_files(dir);
+    let foreign: Vec<&String> = names.iter().filter(|n| !known.contains(n)).collect();
     if !foreign.is_empty() {
         bail!(
-            "Im Sicherungsordner {} liegen andere Dateien als eine ElageR-Sicherung ({}); nichts gelöscht",
+            "Im Sicherungsordner {} liegen Dateien, die nicht im {MANIFEST} der früheren Sicherung stehen ({}); nichts gelöscht. \
+             Reste einer abgebrochenen Sicherung bitte von Hand entfernen",
             dir.display(),
             foreign.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
         );
@@ -460,6 +539,20 @@ fn ensure_empty(dir: &Path, replace: bool) -> Result<()> {
         std::fs::remove_file(&p).with_context(|| format!("{} nicht löschbar", p.display()))?;
     }
     Ok(())
+}
+
+/// Is the server's backup folder visible on this computer? A folder this user
+/// may not read (e.g. 0750 postgres) counts as not visible: only the database
+/// service writes there.
+fn visible_here(dir: &Path) -> Result<bool> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    match std::fs::read_dir(dir) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("Sicherungsordner {} nicht lesbar", dir.display())),
+    }
 }
 
 #[cfg(unix)]
@@ -524,10 +617,12 @@ pub async fn backup(db: &Db, dir: &str, replace: bool) -> Result<BackupSummary> 
     let local = PathBuf::from(&d);
     let mut sum = BackupSummary { dir: d.clone(), backend: db.backend, manifest: None, answer: None, sums: false, notes: Vec::new() };
     if db.backend == Backend::Sqlite {
-        if local.exists() {
+        if std::fs::symlink_metadata(&local).is_ok() {
+            check_trusted(&local)?;
             ensure_empty(&local, replace)?;
         }
         create_private_dir(&local)?;
+        check_trusted(&local)?;
         let m = sqlite_backup(db, &local).await?;
         write_sums(&local, &backup_files(&m, true))?;
         sum.sums = true;
@@ -543,7 +638,7 @@ pub async fn backup(db: &Db, dir: &str, replace: bool) -> Result<BackupSummary> 
         None => bail!("Die ElageR-Erweiterung ist nicht installiert, damit fehlt die Sicherungsprozedur elager_backup: zuerst „elager db install“"),
     }
     // the folder is on the database server; if it is visible here too, it must be empty
-    let visible = local.is_dir();
+    let visible = visible_here(&local)?;
     if visible {
         ensure_empty(&local, replace)?;
     } else if replace {
@@ -627,6 +722,11 @@ fn explain(e: anyhow::Error, backend: Backend, dir: &str) -> anyhow::Error {
             }
         }
         Backend::MySql => match number {
+            _ if lower.contains("max_allowed_packet") => Some(
+                "Eine Zeile ist zu lang für max_allowed_packet des Servers (Binärdaten werden als Hex doppelt so lang): \
+                 den Wert in der Serverkonfiguration erhöhen (Abschnitt [mysqld], z. B. max_allowed_packet = 1G) und die Sicherung wiederholen"
+                    .to_string(),
+            ),
             Some(1305) => Some("Die Prozedur elager_backup fehlt: „elager db install“ ausführen".to_string()),
             Some(1045) | Some(1227) | Some(1142) | Some(1370) => Some(
                 "Dem Datenbankbenutzer fehlt das Recht FILE (bzw. EXECUTE auf elager_backup): als Administrator „GRANT FILE ON *.* TO '<benutzer>'@'<rechner>';“ ausführen".to_string(),
@@ -671,7 +771,7 @@ async fn sqlite_backup(db: &Db, dir: &Path) -> Result<Manifest> {
     let mut m = res?;
     m.database = db.display_url.clone();
     // the manifest last
-    std::fs::write(dir.join(MANIFEST), m.render()).with_context(|| format!("{MANIFEST} nicht schreibbar"))?;
+    write_new(&dir.join(MANIFEST), m.render().as_bytes())?;
     Ok(m)
 }
 
@@ -707,7 +807,7 @@ async fn sqlite_export(src: &sqlx::SqlitePool, dir: &Path) -> Result<Manifest> {
             schema.push((Phase::Post, format!("INSERT INTO sqlite_sequence (name, seq) SELECT '{t}', {n} WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = '{t}')")));
         }
     }
-    std::fs::write(dir.join(SCHEMA), render_schema(&schema)).with_context(|| format!("{SCHEMA} nicht schreibbar"))?;
+    write_new(&dir.join(SCHEMA), render_schema(&schema).as_bytes())?;
     if m.tables.iter().any(|(t, _)| t.eq_ignore_ascii_case("param")) {
         m.elela = sqlx::query_scalar::<_, Option<String>>("SELECT CAST(ValText AS TEXT) FROM param WHERE ParNr = 1").fetch_optional(src).await.ok().flatten().flatten().unwrap_or_default();
     }
@@ -731,7 +831,7 @@ async fn sqlite_table_csv(src: &sqlx::SqlitePool, table: &str, file: &Path) -> R
     let quote = |c: &str| format!("\"{}\"", c.replace('"', "\"\""));
     let order = if pk.is_empty() { "rowid".to_string() } else { pk.iter().map(|(c, _)| quote(c)).collect::<Vec<_>>().join(", ") };
     let cols = info.iter().map(|(c, _)| quote(c)).collect::<Vec<_>>().join(", ");
-    let mut out = std::io::BufWriter::new(std::fs::File::create(file).with_context(|| format!("{} nicht schreibbar", file.display()))?);
+    let mut out = std::io::BufWriter::new(create_new(file)?);
     out.write_all(info.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>().join(",").as_bytes())?;
     out.write_all(b"\n")?;
     let sql = format!("SELECT {cols} FROM \"{table}\" ORDER BY {order}");
@@ -809,6 +909,9 @@ impl RestoreSummary {
 /// Reads and checks the manifest of a backup folder.
 pub fn read_manifest(dir: &Path) -> Result<Manifest> {
     let path = dir.join(MANIFEST);
+    if std::fs::symlink_metadata(&path).is_ok() {
+        check_trusted(&path)?;
+    }
     let text = std::fs::read_to_string(&path).with_context(|| {
         format!("{} fehlt oder ist nicht lesbar: {} ist keine vollständige ElageR-Sicherung", path.display(), dir.display())
     })?;
@@ -824,13 +927,16 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest> {
 
 /// `elager db restore`: into an empty database of the same kind only (no
 /// table of the backup may exist). Checks the checksums first and the row
-/// counts last. PostgreSQL and SQLite restore in one transaction; MySQL/MariaDB
-/// commits DDL implicitly, so after a failure the database has to be emptied
-/// (dropped and created anew) before the next try.
+/// counts last, before the commit. PostgreSQL and SQLite restore in one
+/// transaction; MySQL/MariaDB commits DDL implicitly, so after a failure (also
+/// a wrong row count) the database has to be emptied (dropped and created
+/// anew) before the next try. The folder and its files must be trusted
+/// ([`check_trusted`]).
 pub async fn restore(db: &Db, dir: &Path) -> Result<RestoreSummary> {
     if db.readonly {
         bail!("Datenbank ist schreibgeschützt geöffnet (--readonly): Rücksicherung nicht möglich");
     }
+    check_trusted(dir)?;
     let m = read_manifest(dir)?;
     if m.backend != backend_key(db.backend) {
         bail!(
@@ -842,11 +948,19 @@ pub async fn restore(db: &Db, dir: &Path) -> Result<RestoreSummary> {
     let checked = verify_sums(dir)?;
     for (t, _) in &m.tables {
         let f = dir.join(csv_name(t));
-        if !f.is_file() {
+        if std::fs::symlink_metadata(&f).is_err() {
             bail!("{} fehlt: die Sicherung ist unvollständig", f.display());
         }
+        check_trusted(&f)?;
+        if !f.is_file() {
+            bail!("{} ist keine Datei: die Sicherung ist unvollständig", f.display());
+        }
     }
-    let schema = parse_schema(&std::fs::read_to_string(dir.join(SCHEMA)).with_context(|| format!("{SCHEMA} fehlt in {}", dir.display()))?)?;
+    let schema_file = dir.join(SCHEMA);
+    if std::fs::symlink_metadata(&schema_file).is_ok() {
+        check_trusted(&schema_file)?;
+    }
+    let schema = parse_schema(&std::fs::read_to_string(&schema_file).with_context(|| format!("{SCHEMA} fehlt in {}", dir.display()))?)?;
     db.reload_schema().await?;
     {
         let s = db.schema().await;
@@ -868,13 +982,6 @@ pub async fn restore(db: &Db, dir: &Path) -> Result<RestoreSummary> {
         Pool::Sqlite(p) => restore_sqlite(p, dir, &m, &pre, &post).await?,
     }
     db.reload_schema().await?;
-    // the row counts as the manifest says
-    for (t, want) in &m.tables {
-        let got = db.scalar(&format!("SELECT COUNT(*) AS n FROM {}", quote_ident(db.backend, t)), &[]).await?.as_i64().unwrap_or(-1);
-        if got != *want as i64 {
-            bail!("Tabelle {t}: {got} Zeilen zurückgesichert, laut Manifest {want}");
-        }
-    }
     Ok(RestoreSummary { manifest: m, checked })
 }
 
@@ -886,11 +993,23 @@ fn quote_ident(b: Backend, name: &str) -> String {
     }
 }
 
-/// Header and text of a table's CSV file.
-fn read_csv(dir: &Path, table: &str) -> Result<String> {
+/// A table's CSV file, read record by record.
+fn open_csv(dir: &Path, table: &str) -> Result<CsvReader<std::io::BufReader<std::fs::File>>> {
     let f = dir.join(csv_name(table));
-    let bytes = std::fs::read(&f).with_context(|| format!("{} nicht lesbar", f.display()))?;
-    String::from_utf8(bytes).map_err(|_| anyhow!("{} ist kein gültiges UTF-8", f.display()))
+    let file = std::fs::File::open(&f).with_context(|| format!("{} nicht lesbar", f.display()))?;
+    Ok(CsvReader::new(std::io::BufReader::with_capacity(1 << 16, file)))
+}
+
+/// The row count of a restored table against the manifest (before the commit).
+fn check_count(table: &str, got: i64, want: u64) -> Result<()> {
+    if got != want as i64 {
+        bail!("Tabelle {table}: {got} Zeilen zurückgesichert, laut Manifest {want}");
+    }
+    Ok(())
+}
+
+fn count_sql(b: Backend, table: &str) -> String {
+    format!("SELECT COUNT(*) FROM {}", quote_ident(b, table))
 }
 
 async fn restore_pg(p: &sqlx::PgPool, dir: &Path, m: &Manifest, pre: &[&str], post: &[&str]) -> Result<()> {
@@ -898,22 +1017,34 @@ async fn restore_pg(p: &sqlx::PgPool, dir: &Path, m: &Manifest, pre: &[&str], po
     for s in pre {
         sqlx::raw_sql(s).execute(&mut *tx).await.with_context(|| format!("Schema: {}", first_line(s)))?;
     }
-    for (t, _) in &m.tables {
-        let text = read_csv(dir, t)?;
-        let header = CsvReader::new(&text).next_record()?.unwrap_or_default();
+    for (t, want) in &m.tables {
+        let header = open_csv(dir, t)?.next_record().with_context(|| csv_name(t))?.unwrap_or_default();
         let cols = header.iter().map(|c| quote_ident(Backend::Postgres, c.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(", ");
         let sql = format!("COPY {} ({cols}) FROM STDIN WITH (FORMAT csv, HEADER true, ENCODING 'UTF8')", quote_ident(Backend::Postgres, t));
+        // the file goes to the server in pieces of 1 MiB, never whole in memory
+        let path = dir.join(csv_name(t));
+        let mut file = std::fs::File::open(&path).with_context(|| format!("{} nicht lesbar", path.display()))?;
         let mut copy = tx.copy_in_raw(&sql).await.with_context(|| format!("Tabelle {t}"))?;
-        let mut rest = text.as_bytes();
-        while !rest.is_empty() {
-            let n = rest.len().min(1 << 20);
-            if let Err(e) = copy.send(&rest[..n]).await {
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = match std::io::Read::read(&mut file, &mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    let _ = copy.abort("Rücksicherung abgebrochen").await;
+                    return Err(e).with_context(|| format!("{} nicht lesbar", path.display()));
+                }
+            };
+            if let Err(e) = copy.send(&buf[..n]).await {
                 let _ = copy.abort("Rücksicherung abgebrochen").await;
                 return Err(e).with_context(|| format!("Tabelle {t}"));
             }
-            rest = &rest[n..];
         }
         copy.finish().await.with_context(|| format!("Tabelle {t}"))?;
+        // the row count inside the transaction: a mismatch commits nothing
+        let got: i64 = sqlx::query_scalar(&count_sql(Backend::Postgres, t)).fetch_one(&mut *tx).await?;
+        check_count(t, got, *want)?;
     }
     for s in post {
         sqlx::raw_sql(s).execute(&mut *tx).await.with_context(|| format!("Schema: {}", first_line(s)))?;
@@ -950,6 +1081,13 @@ impl Conn<'_> {
         .with_context(|| format!("Schema: {}", first_line(sql)))
     }
 
+    async fn count(&mut self, sql: &str) -> Result<i64> {
+        Ok(match self {
+            Conn::Lite(c) => sqlx::query_scalar(sql).fetch_one(&mut **c).await?,
+            Conn::My(c) => sqlx::query_scalar(sql).fetch_one(&mut **c).await?,
+        })
+    }
+
     async fn insert(&mut self, sql: &str, params: Vec<Value>) -> Result<()> {
         match self {
             Conn::Lite(c) => bind_all_sqlite(sqlx::query(sql), params).execute(&mut **c).await.map(|_| ()),
@@ -980,15 +1118,17 @@ impl Conn<'_> {
     }
 }
 
-/// Loads every table's CSV file with multi-row INSERTs.
+/// Loads every table's CSV file with multi-row INSERTs, record by record, and
+/// checks its row count against the manifest (SQLite: before the commit).
 async fn load_rows(conn: &mut Conn<'_>, backend: Backend, dir: &Path, m: &Manifest) -> Result<()> {
     // SQLite allows 32766 parameters (older versions 999), MySQL 65535
     let max_params = if backend == Backend::Sqlite { 999 } else { 20_000 };
-    for (t, _) in &m.tables {
-        let text = read_csv(dir, t)?;
-        let mut rd = CsvReader::new(&text);
-        let header: Vec<String> = rd.next_record()?.unwrap_or_default().into_iter().map(|c| c.unwrap_or_default()).collect();
+    for (t, want) in &m.tables {
+        let file = csv_name(t);
+        let mut rd = open_csv(dir, t)?;
+        let header: Vec<String> = rd.next_record().with_context(|| file.clone())?.unwrap_or_default().into_iter().map(|c| c.unwrap_or_default()).collect();
         if header.is_empty() {
+            check_count(t, conn.count(&count_sql(backend, t)).await?, *want)?;
             continue;
         }
         let binary = conn.binary_columns(t).await?;
@@ -1005,7 +1145,7 @@ async fn load_rows(conn: &mut Conn<'_>, backend: Backend, dir: &Path, m: &Manife
         let mut bytes = 0usize;
         let mut line = 1usize;
         loop {
-            let rec = rd.next_record()?;
+            let rec = rd.next_record().with_context(|| file.clone())?;
             let flush = match &rec {
                 None => rows > 0,
                 Some(_) => rows >= per_batch || bytes > 4 << 20,
@@ -1035,6 +1175,7 @@ async fn load_rows(conn: &mut Conn<'_>, backend: Backend, dir: &Path, m: &Manife
             }
             rows += 1;
         }
+        check_count(t, conn.count(&count_sql(backend, t)).await?, *want)?;
     }
     Ok(())
 }
@@ -1074,6 +1215,8 @@ async fn restore_my(p: &sqlx::MySqlPool, dir: &Path, m: &Manifest, pre: &[&str],
     }
     .await;
     let _ = sqlx::Connection::close(conn).await;
+    // MySQL/MariaDB: the row counts are checked before the end too, but the
+    // tables (DDL) are committed already
     res.map_err(|e| {
         e.context("Rücksicherung abgebrochen; MySQL/MariaDB übernimmt Tabellen sofort: die Zieldatenbank löschen, neu anlegen und den Befehl wiederholen")
     })

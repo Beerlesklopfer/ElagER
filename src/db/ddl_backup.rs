@@ -9,10 +9,16 @@
 //!   right to write server files (superuser or role `pg_write_server_files`).
 //!   `EXECUTE` is revoked from PUBLIC, so only the owner (the database user that
 //!   installed the extension) and roles it grants it to may call it.
+//!   It first replaces a `MANIFEST` of an earlier run by one with `complete=0`
+//!   (COPY TO is not undone by a rollback).
 //! * MySQL/MariaDB: procedure `elager_backup(IN dir VARCHAR(500))`, called as
 //!   `CALL elager_backup('<dir>')`. SQL SECURITY INVOKER: the caller needs the
 //!   FILE privilege, and `secure_file_priv` must allow the folder. MySQL has no
-//!   PUBLIC grant: callers are the users with EXECUTE on the database.
+//!   PUBLIC grant: callers are the users with EXECUTE on the database. It stops
+//!   (nothing of that table written, no MANIFEST) when a line would exceed
+//!   `max_allowed_packet` (HEX/CONCAT return NULL there), and when the caller
+//!   sees fewer routine definitions or triggers than `elager_backup_objects`
+//!   (SQL SECURITY DEFINER) counts for the installing user.
 //! * SQLite: nothing in the database; `elager db backup` writes the same folder
 //!   itself.
 //!
@@ -83,6 +89,17 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = ns AND relkind = 'r' AND relname !~ '^[A-Za-z0-9_]+$') THEN
     RAISE EXCEPTION 'elager_backup: Tabellennamen mit anderen Zeichen als A-Z, a-z, 0-9 und _ werden nicht unterstützt' USING ERRCODE = '0A000';
   END IF;
+
+  -- COPY TO files is not undone by a rollback: before anything else, replace a
+  -- MANIFEST of an earlier run by one with complete=0, so a run that fails from
+  -- here on leaves no folder marked complete. It lists the tables (rows=0 until
+  -- the end), so `elager db backup --replace` knows which files it may remove.
+  manifest := ARRAY['format=1', 'backend=postgresql']
+    || coalesce((SELECT array_agg(format('table=%s;rows=0', relname) ORDER BY relname) FROM pg_class
+         WHERE relnamespace = ns AND relkind = 'r' AND relname <> 'elager_temp'), ARRAY[]::text[])
+    || ARRAY['schema=schema.txt', 'complete=0'];
+  EXECUTE format('COPY (SELECT x.l FROM unnest(%L::text[]) WITH ORDINALITY AS x(l, n) ORDER BY x.n) TO %L',
+    manifest, d || '/MANIFEST');
 
   -- one view of the data: a snapshot (REPEATABLE READ, SERIALIZABLE) or SHARE locks
   IF current_setting('transaction_isolation') NOT IN ('repeatable read', 'serializable') THEN
@@ -242,6 +259,11 @@ BEGIN
   DECLARE pksel LONGTEXT;
   DECLARE pknull LONGTEXT;
   DECLARE pkord LONGTEXT;
+  DECLARE pkid LONGTEXT;
+  DECLARE msg VARCHAR(128);
+  DECLARE n_seen INT DEFAULT 0;
+  DECLARE n_routines INT DEFAULT 0;
+  DECLARE n_triggers INT DEFAULT 0;
   DECLARE eng VARCHAR(64);
   DECLARE coll VARCHAR(64);
   DECLARE cmt VARCHAR(2048);
@@ -289,6 +311,34 @@ BEGIN
                ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME AND t.TABLE_TYPE = 'BASE TABLE'
              WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME <> 'elager_temp' AND c.COLUMN_NAME NOT REGEXP '^[A-Za-z0-9_]+$') THEN
     SIGNAL SQLSTATE '0A000' SET MESSAGE_TEXT = 'elager_backup: Tabellen- und Spaltennamen mit anderen Zeichen als A-Z, a-z, 0-9 und _ werden nicht unterstützt';
+  END IF;
+
+  -- routines and triggers the invoker cannot read would be missing from the
+  -- backup without a word: information_schema hides a routine's definition
+  -- without SHOW_ROUTINE (MySQL) or SELECT on mysql.proc (MariaDB), and the
+  -- triggers of tables without the TRIGGER privilege. elager_backup_objects
+  -- (SQL SECURITY DEFINER, installed with this procedure) counts what the
+  -- installing user sees.
+  SELECT MIN(ROUTINE_NAME) INTO tn FROM information_schema.ROUTINES
+    WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_DEFINITION IS NULL;
+  IF tn IS NOT NULL THEN
+    SET msg = LEFT(CONCAT('elager_backup: Routine ', CONVERT(tn USING utf8mb4) COLLATE utf8mb4_bin,
+      ' nicht lesbar, dem Benutzer fehlt SHOW_ROUTINE bzw. SELECT auf mysql.proc'), 128);
+    SIGNAL SQLSTATE '42000' SET MESSAGE_TEXT = msg;
+  END IF;
+  CALL elager_backup_objects(n_routines, n_triggers);
+  SELECT COUNT(*) INTO n_seen FROM information_schema.ROUTINES
+    WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_DEFINITION IS NOT NULL;
+  IF n_seen < n_routines THEN
+    SET msg = CONCAT('elager_backup: nur ', n_seen, ' von ', n_routines,
+      ' Routinen lesbar, dem Benutzer fehlt SHOW_ROUTINE bzw. SELECT auf mysql.proc');
+    SIGNAL SQLSTATE '42000' SET MESSAGE_TEXT = msg;
+  END IF;
+  SELECT COUNT(*) INTO n_seen FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE();
+  IF n_seen < n_triggers THEN
+    SET msg = CONCAT('elager_backup: nur ', n_seen, ' von ', n_triggers,
+      ' Triggern lesbar, dem Benutzer fehlt das Recht TRIGGER auf den Tabellen');
+    SIGNAL SQLSTATE '42000' SET MESSAGE_TEXT = msg;
   END IF;
 
   -- functions and procedures (after the data, before the triggers), each with the
@@ -347,7 +397,7 @@ BEGIN
                  CONCAT('IF(`', COLUMN_NAME, '` IS NULL, '''', CONCAT(''"'', CAST(`', COLUMN_NAME, '` + 0 AS CHAR), ''"''))')
                ELSE
                  CONCAT('IF(`', COLUMN_NAME, '` IS NULL, '''', CONCAT(''"'', REPLACE(CAST(`', COLUMN_NAME, '` AS CHAR CHARACTER SET utf8mb4), ''"'', ''""''), ''"''))')
-          END, ' USING utf8mb4) COLLATE utf8mb4_bin')) ORDER BY ORDINAL_POSITION SEPARATOR ', '),
+          END, ' USING utf8mb4) COLLATE utf8mb4_bin')) ORDER BY ORDINAL_POSITION SEPARATOR ', '','', '),
         GROUP_CONCAT(IF(EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%', NULL, COLUMN_NAME) ORDER BY ORDINAL_POSITION SEPARATOR ',')
       INTO coldefs, lineexpr, hdr
       FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = tn;
@@ -355,8 +405,9 @@ BEGIN
     SELECT GROUP_CONCAT(CONCAT('`', COLUMN_NAME, '`', IF(SUB_PART IS NULL, '', CONCAT('(', SUB_PART, ')'))) ORDER BY SEQ_IN_INDEX SEPARATOR ', '),
         GROUP_CONCAT(CONCAT(', `', COLUMN_NAME, '` AS elager_p', SEQ_IN_INDEX) ORDER BY SEQ_IN_INDEX SEPARATOR ''),
         GROUP_CONCAT(', NULL' ORDER BY SEQ_IN_INDEX SEPARATOR ''),
-        GROUP_CONCAT(CONCAT(', elager_p', SEQ_IN_INDEX) ORDER BY SEQ_IN_INDEX SEPARATOR '')
-      INTO pkcols, pksel, pknull, pkord
+        GROUP_CONCAT(CONCAT(', elager_p', SEQ_IN_INDEX) ORDER BY SEQ_IN_INDEX SEPARATOR ''),
+        GROUP_CONCAT(CONCAT('CONVERT(elager_p', SEQ_IN_INDEX, ' USING utf8mb4) COLLATE utf8mb4_bin') ORDER BY SEQ_IN_INDEX SEPARATOR ', ')
+      INTO pkcols, pksel, pknull, pkord, pkid
       FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = tn AND INDEX_NAME = 'PRIMARY';
 
     SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT, AUTO_INCREMENT INTO eng, coll, cmt, ai
@@ -371,7 +422,25 @@ BEGIN
     PREPARE elager_st FROM @elager_q;
     EXECUTE elager_st;
     DEALLOCATE PREPARE elager_st;
-    SET @elager_q = CONCAT('SELECT elager_l FROM (SELECT 1 AS elager_k, CONCAT_WS('','', ', lineexpr, ') AS elager_l',
+    -- every line must be whole: HEX() and CONCAT() return NULL (with a warning
+    -- only) once a result exceeds max_allowed_packet, and the line would lose
+    -- fields. Each field is non-NULL otherwise ('' for NULL), so a NULL line
+    -- means exactly that; stop before the file of the table is written.
+    SET @elager_bad = 0;
+    SET @elager_badrow = NULL;
+    SET @elager_q = CONCAT('SELECT COUNT(*), MIN(', IF(pkid IS NULL, 'NULL', CONCAT('CONCAT_WS(''/'', ', pkid, ')')),
+      ') INTO @elager_bad, @elager_badrow FROM (SELECT CONCAT(', lineexpr, ') AS elager_l', COALESCE(pksel, ''), ' FROM ', qt,
+      ') AS elager_x WHERE elager_l IS NULL');
+    PREPARE elager_st FROM @elager_q;
+    EXECUTE elager_st;
+    DEALLOCATE PREPARE elager_st;
+    IF @elager_bad > 0 THEN
+      SET msg = LEFT(CONCAT('elager_backup: Tabelle ', CONVERT(tn USING utf8mb4) COLLATE utf8mb4_bin, ', Zeile ',
+        CONVERT(COALESCE(@elager_badrow, 'ohne Schlüssel') USING utf8mb4) COLLATE utf8mb4_bin,
+        ': länger als max_allowed_packet'), 128);
+      SIGNAL SQLSTATE '22001' SET MESSAGE_TEXT = msg;
+    END IF;
+    SET @elager_q = CONCAT('SELECT elager_l FROM (SELECT 1 AS elager_k, CONCAT(', lineexpr, ') AS elager_l',
       COALESCE(pksel, ''), ' FROM ', qt, ' UNION ALL SELECT 0, CONVERT(', QUOTE(hdr), ' USING utf8mb4) COLLATE utf8mb4_bin', COALESCE(pknull, ''), ') AS elager_x ORDER BY elager_k',
       COALESCE(pkord, ', elager_l'), ' INTO OUTFILE ', QUOTE(CONCAT(d, '/', LOWER(tn), '.csv')), opts);
     PREPARE elager_st FROM @elager_q;
@@ -458,6 +527,17 @@ BEGIN
   SELECT CONCAT(nt, ' Tabellen, ', total, ' Zeilen nach ', d, ' gesichert') AS result;
 END"#;
 
+/// Counts the routines and triggers of the database as the user who installed
+/// the extension sees them (SQL SECURITY DEFINER); `elager_backup` compares
+/// that with what its invoker can read and stops if something would be missing.
+const MY_OBJECTS: &str = r#"CREATE PROCEDURE elager_backup_objects(OUT n_routines INT, OUT n_triggers INT)
+SQL SECURITY DEFINER
+READS SQL DATA
+BEGIN
+  SELECT COUNT(*) INTO n_routines FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE();
+  SELECT COUNT(*) INTO n_triggers FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE();
+END"#;
+
 /// All statements of v42 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     match b {
@@ -467,7 +547,12 @@ pub fn statements(b: Backend) -> Vec<String> {
             // only the owner (ElageR's database user) and whom it grants it to
             "REVOKE ALL ON FUNCTION elager_backup(text) FROM PUBLIC".to_string(),
         ],
-        Backend::MySql => vec!["DROP PROCEDURE IF EXISTS elager_backup".to_string(), MY_PROCEDURE.to_string()],
+        Backend::MySql => vec![
+            "DROP PROCEDURE IF EXISTS elager_backup_objects".to_string(),
+            MY_OBJECTS.to_string(),
+            "DROP PROCEDURE IF EXISTS elager_backup".to_string(),
+            MY_PROCEDURE.to_string(),
+        ],
     }
 }
 
@@ -476,7 +561,7 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
     match b {
         Backend::Sqlite => Vec::new(),
         Backend::Postgres => vec!["DROP FUNCTION IF EXISTS elager_backup(text)".to_string()],
-        Backend::MySql => vec!["DROP PROCEDURE IF EXISTS elager_backup".to_string()],
+        Backend::MySql => vec!["DROP PROCEDURE IF EXISTS elager_backup".to_string(), "DROP PROCEDURE IF EXISTS elager_backup_objects".to_string()],
     }
 }
 
@@ -491,14 +576,25 @@ mod tests {
         assert!(pg[0].starts_with("CREATE OR REPLACE FUNCTION elager_backup(dir text)"));
         assert!(pg[1].contains("FROM PUBLIC"));
         let my = statements(Backend::MySql);
-        assert!(my[0].starts_with("DROP PROCEDURE IF EXISTS") && my[1].contains("SQL SECURITY INVOKER"));
+        assert!(my[0].starts_with("DROP PROCEDURE IF EXISTS elager_backup_objects") && my[1].contains("SQL SECURITY DEFINER"));
+        assert!(my[2].starts_with("DROP PROCEDURE IF EXISTS elager_backup") && my[3].contains("SQL SECURITY INVOKER"));
         // no backslash in the MySQL procedure: NO_BACKSLASH_ESCAPES must not matter
-        assert!(!MY_PROCEDURE.contains('\\'));
+        assert!(!MY_PROCEDURE.contains('\\') && !MY_OBJECTS.contains('\\'));
+        // a line is one CONCAT (NULL past max_allowed_packet propagates), checked before its file
+        assert!(!MY_PROCEDURE.contains("CONCAT_WS(','") && !MY_PROCEDURE.contains("CONCAT_WS('','"));
+        let check = MY_PROCEDURE.find("WHERE elager_l IS NULL").unwrap();
+        assert!(check < MY_PROCEDURE.find("'.csv'").unwrap() && MY_PROCEDURE.contains("max_allowed_packet"));
+        // invisible routines and triggers stop the backup
+        assert!(MY_PROCEDURE.contains("CALL elager_backup_objects(") && MY_PROCEDURE.contains("ROUTINE_DEFINITION IS NULL"));
+        // PostgreSQL first replaces an old MANIFEST by one with complete=0
+        let first = PG_FUNCTION.find("/MANIFEST").unwrap();
+        assert!(PG_FUNCTION[..first].contains("'complete=0'") && first < PG_FUNCTION.find(".csv").unwrap());
         // the manifest is written last
         for body in [PG_FUNCTION, MY_PROCEDURE] {
             let m = body.rfind("/MANIFEST").unwrap();
             assert!(body.rfind(".csv").unwrap() < m && body.rfind("/schema.txt").unwrap() < m);
         }
         assert_eq!(uninstall_statements(Backend::Postgres), vec!["DROP FUNCTION IF EXISTS elager_backup(text)"]);
+        assert!(uninstall_statements(Backend::MySql).iter().any(|s| s.ends_with("elager_backup_objects")));
     }
 }

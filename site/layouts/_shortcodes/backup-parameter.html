@@ -9,6 +9,7 @@
   (dict "id" "prefix" "token" "<prefix>" "label" "Namensvorsatz der Bareos-Ressourcen" "wert" "elager" "hilfe" "Client <prefix>-fd, Job <prefix>-backup, FileSet <prefix>-fileset, Zeitplan <prefix>-zeitplan, Pools <prefix>-full/-incr/-archiv")
   (dict "id" "db" "token" "<db>" "label" "Name der Datenbank" "wert" "elela")
   (dict "id" "benutzer" "token" "<benutzer>" "label" "Datenbankbenutzer von ElageR" "wert" "elager")
+  (dict "id" "sicherung" "token" "<sicherung>" "label" "Eigener Datenbankbenutzer für die Sicherung" "wert" "elager_sicherung" "hilfe" "nur Lesen und Dateien schreiben; nicht der Benutzer von ElageR")
   (dict "id" "server" "token" "<server>" "label" "Datenbankserver (Rechnername)" "wert" "localhost")
   (dict "id" "ordner" "token" "<ordner>" "label" "Sicherungsordner für die CSV-Dateien (auf dem Datenbankserver)" "wert" "/var/backups/elager/db")
   (dict "id" "daten" "token" "<daten>" "label" "Datenordner von ElageR" "wert" "/var/lib/elager")
@@ -21,7 +22,7 @@
   (dict "id" "zeit-full" "token" "<zeit-full>" "label" "Uhrzeit der Vollsicherung" "wert" "23:05")
   (dict "id" "tage-incr" "token" "<tage-incr>" "label" "Tage der inkrementellen Sicherungen" "wert" "mon-sat" "hilfe" "ohne den Tag der Vollsicherung, z. B. mon-sat")
   (dict "id" "zeit-incr" "token" "<zeit-incr>" "label" "Uhrzeit der inkrementellen Sicherungen" "wert" "23:05")
-  (dict "id" "ziel" "token" "<ziel>" "label" "Zielordner der Rücksicherung" "wert" "/tmp/bareos-restores")
+  (dict "id" "ziel" "token" "<ziel>" "label" "Zielordner der Rücksicherung" "wert" "/var/backups/elager/rueck")
 }}
 <form class="backup-parameter" id="backup-parameter" hidden aria-labelledby="backup-parameter-titel">
   <p class="bp-titel" id="backup-parameter-titel">Eigene Werte eintragen</p>

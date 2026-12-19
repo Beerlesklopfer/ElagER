@@ -190,7 +190,8 @@ de ElageR.ini): un archivo CSV por tabla,
 PostgreSQL y MySQL/MariaDB: el procedimiento
 .B elager_backup
 de la extensión (v42) escribe los archivos en el servidor de base de datos;
-el usuario necesita el rol
+el usuario que la llama (mejor un usuario de copia propio, no el de
+ElageR) necesita el rol
 .B pg_write_server_files
 o el privilegio
 .BR FILE .

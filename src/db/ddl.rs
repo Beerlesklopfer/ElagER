@@ -104,7 +104,9 @@
 //!   `saldenvortrag` für die Eröffnungsbuchung (`db::ddl_bank`, `domain::bank`)
 //! * `elager_backup` – (ab v42) keine Tabelle: Funktion (PostgreSQL) bzw. Prozedur
 //!   (MySQL/MariaDB), die die Datenbank als CSV-Dateien, Schema und Manifest in
-//!   einen Ordner des Datenbankservers schreibt (`db::ddl_backup`, `db::backup`)
+//!   einen Ordner des Datenbankservers schreibt (`db::ddl_backup`, `db::backup`);
+//!   bei MySQL/MariaDB dazu `elager_backup_objects` (zählt Routinen und Trigger
+//!   mit den Rechten des Installierenden)
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`

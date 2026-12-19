@@ -103,7 +103,7 @@ fn csv_null_empty_quotes_newlines() {
     text.push_str(&csv_line(&rec));
     text.push_str(&csv_line(&[None]));
     text.push_str(&csv_line(&[Some(String::new())]));
-    let mut r = CsvReader::new(&text);
+    let mut r = CsvReader::new(text.as_bytes());
     assert_eq!(r.next_record().unwrap().unwrap(), ["id", "a", "b", "c", "d", "e"].map(|s| Some(s.to_string())).to_vec());
     assert_eq!(r.next_record().unwrap().unwrap(), rec);
     // a record with one NULL is an empty line
@@ -111,12 +111,22 @@ fn csv_null_empty_quotes_newlines() {
     assert_eq!(r.next_record().unwrap().unwrap(), vec![Some(String::new())]);
     assert!(r.next_record().unwrap().is_none());
     // PostgreSQL's CSV with CRLF and a last line without newline
-    let mut r = CsvReader::new("a,b\r\n\"1\",\r\n\"2\",\"x\"");
+    let mut r = CsvReader::new("a,b\r\n\"1\",\r\n\"2\",\"x\"".as_bytes());
     r.next_record().unwrap();
     assert_eq!(r.next_record().unwrap().unwrap(), vec![Some("1".into()), None]);
     assert_eq!(r.next_record().unwrap().unwrap(), vec![Some("2".into()), Some("x".into())]);
-    assert!(CsvReader::new("\"offen\n").next_record().is_err());
-    assert!(CsvReader::new("\"a\"b\n").next_record().is_err());
+    assert!(CsvReader::new("\"offen\n".as_bytes()).next_record().is_err());
+    assert!(CsvReader::new("\"a\"b\n".as_bytes()).next_record().is_err());
+    // invalid UTF-8 is an error, not a lossy value
+    assert!(CsvReader::new(&b"\"\xff\"\n"[..]).next_record().unwrap_err().to_string().contains("UTF-8"));
+    // record by record from a reader with a tiny buffer: values across lines and buffer ends
+    let big = format!("{}\n{}", "x".repeat(10_000), "y\"z");
+    let text = format!("a,b\n{}{}", csv_line(&[Some(big.clone()), None]), csv_line(&[Some("2".into()), Some("".into())]));
+    let mut r = CsvReader::new(std::io::BufReader::with_capacity(7, text.as_bytes()));
+    r.next_record().unwrap();
+    assert_eq!(r.next_record().unwrap().unwrap(), vec![Some(big), None]);
+    assert_eq!(r.next_record().unwrap().unwrap(), vec![Some("2".into()), Some(String::new())]);
+    assert!(r.next_record().unwrap().is_none());
     assert_eq!(unhex("\\x00ff10"), Some(vec![0, 255, 16]));
     assert_eq!(unhex("\\x0"), None);
     assert_eq!(unhex("x00"), None);
@@ -127,20 +137,75 @@ fn csv_null_empty_quotes_newlines() {
 fn folder_must_be_empty() {
     let dir = tempfile::tempdir().unwrap();
     ensure_empty(dir.path(), false).unwrap();
-    std::fs::write(dir.path().join(MANIFEST), "complete=1\n").unwrap();
+    std::fs::write(dir.path().join(MANIFEST), "format=1\nbackend=postgresql\ntable=adr;rows=0\ncomplete=0\n").unwrap();
     std::fs::write(dir.path().join("adr.csv"), "id\n").unwrap();
+    std::fs::write(dir.path().join(SCHEMA), "").unwrap();
     assert!(ensure_empty(dir.path(), false).unwrap_err().to_string().contains("--replace"));
-    std::fs::write(dir.path().join("fremd.txt"), "x").unwrap();
-    assert!(ensure_empty(dir.path(), true).unwrap_err().to_string().contains("fremd.txt"));
+    // --replace removes only what the old manifest lists: not another CSV file
+    std::fs::write(dir.path().join("fremd.csv"), "x").unwrap();
+    let e = ensure_empty(dir.path(), true).unwrap_err().to_string();
+    assert!(e.contains("fremd.csv") && !e.contains("adr.csv"), "{e}");
     assert!(dir.path().join(MANIFEST).exists(), "nothing removed");
-    std::fs::remove_file(dir.path().join("fremd.txt")).unwrap();
+    std::fs::remove_file(dir.path().join("fremd.csv")).unwrap();
     ensure_empty(dir.path(), true).unwrap();
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    // without a manifest only manifest, schema and checksums are known
+    std::fs::write(dir.path().join("adr.csv"), "id\n").unwrap();
+    std::fs::write(dir.path().join(SUMS), "").unwrap();
+    assert!(ensure_empty(dir.path(), true).unwrap_err().to_string().contains("adr.csv"));
+    std::fs::remove_file(dir.path().join("adr.csv")).unwrap();
+    ensure_empty(dir.path(), true).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn trusted_folders_and_files() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("s");
+    std::fs::create_dir(&d).unwrap();
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    check_trusted(&d).unwrap();
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(check_trusted(&d).unwrap_err().to_string().contains("beschreibbar"));
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let f = d.join(MANIFEST);
+    std::fs::write(&f, "x").unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o620)).unwrap();
+    assert!(check_trusted(&f).unwrap_err().to_string().contains("beschreibbar"));
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&d, &link).unwrap();
+    assert!(check_trusted(&link).unwrap_err().to_string().contains("symbolischer Link"));
+    // new files never replace one, nor follow a link
+    std::os::unix::fs::symlink(dir.path().join("ziel"), d.join("a.csv")).unwrap();
+    assert!(create_new(&d.join("a.csv")).is_err());
+    assert!(!dir.path().join("ziel").exists());
+    // a server folder this user may not read is "not visible here", no error
+    assert!(visible_here(&d).unwrap());
+    assert!(!visible_here(&dir.path().join("fehlt")).unwrap());
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(!visible_here(&d).unwrap());
+    }
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 // ---------------------------------------------------------------------------
 // SQLite end to end
 // ---------------------------------------------------------------------------
+
+/// Only this user may write `p` (restore refuses others' files whatever the umask).
+fn private(p: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if p.is_dir() { 0o700 } else { 0o600 };
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = p;
+}
 
 /// All rows of every table (except elager_temp), sorted, for comparing two databases.
 pub(crate) async fn snapshot(db: &Db) -> std::collections::BTreeMap<String, Vec<String>> {
@@ -262,16 +327,30 @@ async fn restore_refuses_damaged_backups() {
     assert!(e.contains("keine vollständige ElageR-Sicherung"), "{e}");
     // another backend
     std::fs::write(out.join(MANIFEST), man.replace("backend=sqlite", "backend=postgresql")).unwrap();
+    private(&out.join(MANIFEST));
     let e = restore(&empty("d.sq3").await, &out).await.unwrap_err().to_string();
     assert!(e.contains("dieselbe Datenbankart"), "{e}");
     // without SHA256SUMS: restored, the report says only the counts were checked
     std::fs::write(out.join(MANIFEST), &man).unwrap();
     let r = restore(&empty("e.sq3").await, &out).await.unwrap();
     assert!(r.checked.is_none() && r.report(&out).contains("nur die Zeilenzahlen"));
-    // a row count that does not match the manifest
+    // a row count that does not match the manifest: checked before the commit
     std::fs::write(out.join(MANIFEST), man.replace("table=tree_typ;rows=0", "table=tree_typ;rows=5")).unwrap();
-    let e = restore(&empty("f.sq3").await, &out).await.unwrap_err().to_string();
+    let f = empty("f.sq3").await;
+    let e = format!("{:#}", restore(&f, &out).await.unwrap_err());
     assert!(e.contains("tree_typ") && e.contains("laut Manifest 5"), "{e}");
+    f.reload_schema().await.unwrap();
+    assert!(!f.schema().await.has_table("adr"), "nothing committed");
+    // a group-writable backup folder is refused
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(out.join(MANIFEST), &man).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let e = restore(&empty("g.sq3").await, &out).await.unwrap_err().to_string();
+        assert!(e.contains("beschreibbar"), "{e}");
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
 }
 
 /// v41 → v42: nothing to add on SQLite, the version rises; the upgrade runs twice without harm.
@@ -395,14 +474,17 @@ async fn fetch_files(db: &Db, server_dir: &str, local: &Path) -> Manifest {
         }
     };
     std::fs::create_dir_all(local).unwrap();
+    private(local);
     let man = read(MANIFEST.to_string()).await;
     std::fs::write(local.join(MANIFEST), &man).unwrap();
+    private(&local.join(MANIFEST));
     let m = Manifest::parse(std::str::from_utf8(&man).unwrap()).unwrap();
     let mut files: Vec<String> = m.tables.iter().map(|(t, _)| csv_name(t)).collect();
     files.push(SCHEMA.to_string());
     for f in files {
         let bytes = read(f.clone()).await;
         std::fs::write(local.join(&f), bytes).unwrap();
+        private(&local.join(&f));
     }
     write_sums(local, &backup_files(&m, false)).unwrap();
     m
@@ -507,6 +589,23 @@ async fn server_suite(url: String) {
     }
     // never into a database with tables
     assert!(Box::pin(restore(&dst, &local)).await.unwrap_err().to_string().contains("nicht leer"));
+
+    // MariaDB: a line longer than max_allowed_packet (HEX doubles a blob) stops the
+    // backup with table and row, before that table's file is written, instead of
+    // a line with missing fields. aaa_gross is the first table, so the check runs
+    // before the "file exists" of the earlier backup in the same folder.
+    if src.backend == Backend::MySql {
+        let max = src.scalar("SELECT CAST(@@max_allowed_packet AS SIGNED) AS m", &[]).await.unwrap().as_i64().unwrap();
+        if max <= 64 << 20 {
+            src.execute_raw("CREATE TABLE aaa_gross (ID INTEGER NOT NULL PRIMARY KEY, b LONGBLOB)").await.unwrap();
+            src.execute_raw(&format!("INSERT INTO aaa_gross VALUES (7, REPEAT(X'AB', {}))", max / 2 + 1)).await.unwrap();
+            let e = format!("{:#}", explain(Box::pin(call_procedure(&src, &server_dir)).await.unwrap_err(), src.backend, &server_dir));
+            assert!(e.contains("aaa_gross") && e.contains("Zeile 7") && e.contains("max_allowed_packet"), "{e}");
+            src.execute_raw("DROP TABLE aaa_gross").await.unwrap();
+        } else {
+            eprintln!("max_allowed_packet = {max}: Test der überlangen Zeile übersprungen");
+        }
+    }
 
     // uninstall removes the procedure
     for s in ddl_backup::uninstall_statements(src.backend) {
