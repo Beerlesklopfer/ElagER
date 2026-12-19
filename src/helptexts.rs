@@ -283,6 +283,17 @@ pub const TEXTS: &[Entry] = &[
             "A interface de IA só pode ler",
         ],
     ),
+    ("/backup#value", FOLDER),
+    (
+        "/backup",
+        [
+            "Back up the database into DIR, same as `db backup [DIR]` (default: [Backup] Ordner)",
+            "Datenbank in ORDNER sichern, wie `db backup [ORDNER]` (Standard: [Backup] Ordner)",
+            "Sauvegarder la base de données dans DOSSIER, comme `db backup [DOSSIER]` (par défaut : [Backup] Ordner)",
+            "Respaldar la base de datos en CARPETA, igual que `db backup [CARPETA]` (por defecto: [Backup] Ordner)",
+            "Fazer cópia de segurança da base de dados em PASTA, como `db backup [PASTA]` (padrão: [Backup] Ordner)",
+        ],
+    ),
     // commands
     (
         "serve",
@@ -362,6 +373,58 @@ pub const TEXTS: &[Entry] = &[
             "Supprimer aussi la table d'audit",
             "Borrar también la tabla de auditoría",
             "Apagar também a tabela de auditoria",
+        ],
+    ),
+    (
+        "db backup",
+        [
+            "Back up the whole database into a folder: one CSV file per table, schema and manifest (PostgreSQL, MySQL/MariaDB: procedure elager_backup on the database server; SQLite: copy of the file). Read-only, also while ElageR runs",
+            "Ganze Datenbank in einen Ordner sichern: je Tabelle eine CSV-Datei, Schema und Manifest (PostgreSQL, MySQL/MariaDB: Prozedur elager_backup auf dem Datenbankserver; SQLite: Kopie der Datei). Nur lesend, auch während ElageR läuft",
+            "Sauvegarder toute la base de données dans un dossier : un fichier CSV par table, schéma et manifeste (PostgreSQL, MySQL/MariaDB : procédure elager_backup sur le serveur de base de données ; SQLite : copie du fichier). En lecture seule, aussi pendant qu'ElageR tourne",
+            "Respaldar toda la base de datos en una carpeta: un archivo CSV por tabla, esquema y manifiesto (PostgreSQL, MySQL/MariaDB: procedimiento elager_backup en el servidor de base de datos; SQLite: copia del archivo). Solo lectura, también con ElageR en marcha",
+            "Fazer cópia de segurança de toda a base de dados numa pasta: um ficheiro CSV por tabela, esquema e manifesto (PostgreSQL, MySQL/MariaDB: procedimento elager_backup no servidor da base de dados; SQLite: cópia do ficheiro). Só leitura, também com o ElageR em funcionamento",
+        ],
+    ),
+    ("db backup/dir#value", FOLDER),
+    (
+        "db backup/dir",
+        [
+            "Folder (on the database server); default: [Backup] Ordner of the ElageR.ini",
+            "Ordner (auf dem Datenbankserver); Standard: [Backup] Ordner der ElageR.ini",
+            "Dossier (sur le serveur de base de données) ; par défaut : [Backup] Ordner de ElageR.ini",
+            "Carpeta (en el servidor de base de datos); por defecto: [Backup] Ordner de ElageR.ini",
+            "Pasta (no servidor da base de dados); padrão: [Backup] Ordner do ElageR.ini",
+        ],
+    ),
+    (
+        "db backup/replace",
+        [
+            "Replace an earlier backup in the folder (only its files are removed)",
+            "Frühere Sicherung im Ordner ersetzen (nur deren Dateien werden gelöscht)",
+            "Remplacer une sauvegarde antérieure dans le dossier (seuls ses fichiers sont supprimés)",
+            "Sustituir un respaldo anterior en la carpeta (solo se borran sus archivos)",
+            "Substituir uma cópia anterior na pasta (só os seus ficheiros são apagados)",
+        ],
+    ),
+    (
+        "db restore",
+        [
+            "Restore a backup into an empty database of the same kind (ElageR must not run)",
+            "Sicherung in eine leere Datenbank derselben Art zurückspielen (ElageR darf nicht laufen)",
+            "Restaurer une sauvegarde dans une base de données vide du même type (ElageR ne doit pas tourner)",
+            "Restaurar un respaldo en una base de datos vacía del mismo tipo (ElageR no debe estar en marcha)",
+            "Restaurar uma cópia numa base de dados vazia do mesmo tipo (o ElageR não pode estar em funcionamento)",
+        ],
+    ),
+    ("db restore/dir#value", FOLDER),
+    (
+        "db restore/dir",
+        [
+            "Folder of the backup on this computer",
+            "Ordner der Sicherung auf diesem Rechner",
+            "Dossier de la sauvegarde sur cet ordinateur",
+            "Carpeta del respaldo en este equipo",
+            "Pasta da cópia neste computador",
         ],
     ),
     (

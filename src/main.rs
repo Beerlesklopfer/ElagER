@@ -145,6 +145,9 @@ struct Cli {
     /// AI interface may only read.
     #[arg(long, global = true)]
     ai_readonly: bool,
+    /// Back up the database into DIR, same as `db backup [DIR]` (default: [Backup] Ordner).
+    #[arg(long, value_name = "DIR", num_args = 0..=1)]
+    backup: Option<Option<String>>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -212,6 +215,21 @@ enum DbCmd {
         /// Also drop the audit table.
         #[arg(long)]
         purge: bool,
+    },
+    /// Back up the whole database into a folder: one CSV file per table, schema and
+    /// manifest (PostgreSQL, MySQL/MariaDB: procedure elager_backup on the database
+    /// server; SQLite: copy of the file). Read-only, also while ElageR runs.
+    Backup {
+        /// Folder (on the database server); default: [Backup] Ordner of the ElageR.ini.
+        dir: Option<String>,
+        /// Replace an earlier backup in the folder (only its files are removed).
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Restore a backup into an empty database of the same kind (ElageR must not run).
+    Restore {
+        /// Folder of the backup on this computer.
+        dir: PathBuf,
     },
 }
 
@@ -391,6 +409,13 @@ async fn run(mut cli: Cli) -> Result<()> {
             Some(_) => bail!("-m/--mcp startet nur den MCP-Server über stdin/stdout und lässt sich nicht mit einem anderen Befehl kombinieren"),
         }
     }
+    // `elager --backup [DIR]` is `elager db backup [DIR]`
+    if let Some(dir) = cli.backup.take() {
+        if cli.cmd.is_some() {
+            bail!("--backup sichert die Datenbank und lässt sich nicht mit einem anderen Befehl kombinieren");
+        }
+        cli.cmd = Some(Cmd::Db { cmd: DbCmd::Backup { dir, replace: false } });
+    }
     // what the user gave explicitly, for the server `--mcp` may have to start
     let passthrough = serve_passthrough(&cli);
     let explicit_ai_user = cli.ai_user.clone();
@@ -506,7 +531,9 @@ async fn run(mut cli: Cli) -> Result<()> {
             let hello = instance::Hello::new(&display_url, None, "mcp", cli.readonly, cli.ai_readonly);
             ipc.extend(claim(&kind, hello, state_rx.clone(), true, |h| db_taken(&display_url, h)).await?);
         }
-        Some(Cmd::Db { cmd: DbCmd::Install | DbCmd::Uninstall { .. } }) | Some(Cmd::User { .. }) => {
+        // a restore writes the whole database: like install, never next to a running ElageR.
+        // A backup only reads (one snapshot) and runs while the server runs: no claim.
+        Some(Cmd::Db { cmd: DbCmd::Install | DbCmd::Uninstall { .. } | DbCmd::Restore { .. } }) | Some(Cmd::User { .. }) => {
             let hello = instance::Hello::new(&display_url, None, "admin", cli.readonly, true);
             ipc.extend(
                 claim(&kind, hello, state_rx.clone(), false, |h| match h {
@@ -527,6 +554,8 @@ async fn run(mut cli: Cli) -> Result<()> {
         }
     }
 
+    let restoring = matches!(cli.cmd, Some(Cmd::Db { cmd: DbCmd::Restore { .. } }));
+    let backing_up = matches!(cli.cmd, Some(Cmd::Db { cmd: DbCmd::Backup { .. } }));
     // IPC clients see why the start takes longer
     let waiting = |note: String| {
         let _ = state_tx.send(instance::State::Waiting(note));
@@ -539,13 +568,15 @@ async fn run(mut cli: Cli) -> Result<()> {
         };
         let db = db::Db::connect(db::ConnectOptions {
             url: url.clone(),
-            readonly: cli.readonly,
-            create: false,
+            // a backup never writes; a restore may start from a new SQLite file
+            readonly: cli.readonly || backing_up,
+            create: restoring,
         })
         .await?;
         {
             let s = db.schema().await;
-            if !s.is_elela() {
+            // the target of a restore is empty (it checks that itself)
+            if !s.is_elela() && !restoring {
                 return Err(daemon::Lasting::unusable(format!(
                     "{} ist keine EleLa-Datenbank (Tabellen bauteil/bauteilvariante/kiste fehlen)",
                     db.display_url
@@ -879,6 +910,23 @@ async fn run(mut cli: Cli) -> Result<()> {
                         _ => "",
                     }
                 );
+            }
+            DbCmd::Backup { dir, replace } => {
+                let dir = match dir {
+                    Some(d) => d,
+                    None => elager_ini.get("Backup", "Ordner").map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Kein Sicherungsordner: „elager db backup <ordner>“ oder [Backup] Ordner= in {} eintragen",
+                            elager_ini.path.display()
+                        )
+                    })?,
+                };
+                let s = db::backup::backup(&db, &dir, replace).await?;
+                println!("{}", s.report());
+            }
+            DbCmd::Restore { dir } => {
+                let s = db::backup::restore(&db, &dir).await?;
+                println!("{}", s.report(&dir));
             }
         },
         Cmd::User { .. } => {

@@ -8,9 +8,11 @@
 //! automatisch in `$1, $2, …` übersetzt. Bezeichner bleiben unquotiert, so wie
 //! EleLa (Zeos) sie anlegt.
 
+pub mod backup;
 pub mod crud;
 pub mod decimal;
 pub mod ddl;
+pub mod ddl_backup;
 pub mod ddl_bank;
 pub mod ddl_datev;
 pub mod ddl_orderconf;
