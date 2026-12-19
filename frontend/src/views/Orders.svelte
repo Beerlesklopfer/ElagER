@@ -21,6 +21,8 @@
 
   let archive = $state(false);
   let q = $state('');
+  // display state filter ('' = all): EleLa's status plus the derived ab_erhalten / abgeschlossen
+  let shownState = $state('');
   let rows = $state([]);
   let editOpen = $state(false);
   let editValues = $state({});
@@ -80,9 +82,9 @@
   let shownQ = $state('');
   async function load() {
     const f = q;
-    try { rows = await api.get(`/orders${qs({ archiv: archive, q: f })}`); shownQ = f; } catch (e) { fail(e); }
+    try { rows = await api.get(`/orders${qs({ archiv: archive, q: f, anzeige: shownState || null })}`); shownQ = f; } catch (e) { fail(e); }
   }
-  $effect(() => { archive; load(); });
+  $effect(() => { archive; shownState; load(); });
   $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 
@@ -112,7 +114,8 @@
       .map((g) => {
         const dates = g.list.map((o) => o.sdatum).filter(Boolean).sort();
         const states = [...new Set(g.list.map((o) => o.status ?? 0))];
-        return { ...g, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null };
+        const shown = [...new Set(g.list.map(display))];
+        return { ...g, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null, shown: shown.length === 1 ? shown[0] : null };
       })
       .sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || String(b.last ?? '').localeCompare(String(a.last ?? '')) || a.name.localeCompare(b.name) || a.nr.localeCompare(b.nr));
   });
@@ -136,6 +139,11 @@
   const statusOpts = Array.from({ length: 7 }, (_, i) => ({ value: i, label: codeText('bestell_status', i) }));
   const canReceive = (o) => o.bauteilvariante_id && [0, 1, 2, 5].includes(o.status);
   const statusClass = (s) => ({ 0: '', 1: 'copper', 2: 'ok', 3: 'ok', 4: '', 5: 'warn', 6: 'bad' })[s] ?? '';
+  // the display state (server: anzeige_status, derived, never stored) in the order of an order's life
+  const DISPLAY = ['offen', 'bestellt', 'ab_erhalten', 'geliefert', 'teillieferung', 'eingelagert', 'abgeschlossen', 'spaeter', 'storniert'];
+  const display = (o) => o.anzeige_status ?? '';
+  const derived = (o) => display(o) === 'ab_erhalten' || display(o) === 'abgeschlossen';
+  const displayClass = (k) => ({ bestellt: 'copper', ab_erhalten: 'copper', geliefert: 'ok', eingelagert: 'ok', abgeschlossen: 'done', teillieferung: 'warn', storniert: 'bad' })[k] ?? '';
 
   async function setStatus(o, s) {
     try { await api.post(`/orders/${o.id}/status`, { status: Number(s) }); toast(t('common.saved')); changed(); } catch (e) { fail(e); changed(); }
@@ -199,6 +207,10 @@
       <button role="tab" aria-selected={!archive} class:on={!archive} onclick={() => (archive = false)}>{t('orders.current')}</button>
       <button role="tab" aria-selected={archive} class:on={archive} onclick={() => (archive = true)}>{t('orders.archive')}</button>
     </div>
+    <select bind:value={shownState} aria-label={t('orders.display_filter')}>
+      <option value="">{t('orders.display_all')}</option>
+      {#each DISPLAY as k}<option value={k}>{t(`orders.display.${k}`)}</option>{/each}
+    </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
     {#if !archive}<button class="btn primary" onclick={() => putAway(null)}>{t('goods_in.open_btn')}</button>{/if}
     {#if !archive && rows.length}<p class="sum">{t('orders.sum_open')} <strong class="mono">{money(sumAll)}</strong></p>{/if}
@@ -223,7 +235,7 @@
               <td class="mono">{g.nr || t('orders.no_order_no')}</td>
               <td class="mono">{g.first ? date(g.first) : ''}{#if g.last && date(g.last) !== date(g.first)} – {date(g.last)}{/if}</td>
               <td class="num mono">{g.list.length}</td>
-              <td>{#if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
+              <td>{#if g.shown}<span class="pill {displayClass(g.shown)}">{t(`orders.display.${g.shown}`)}</span>{:else if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
               <td class="num mono strong">{money(g.sum)}</td>
               <td class="num">{#if !archive && canPutAway(g)}<button class="btn small" onclick={(e) => { e.stopPropagation(); putAway(g); }}>{t('goods_in.book')}</button>{/if}</td>
             </tr>
@@ -252,6 +264,7 @@
                           <select class="status {statusClass(o.status)}" value={o.status} onchange={(e) => setStatus(o, e.currentTarget.value)} aria-label={t('orders.set_status')}>
                             {#each statusOpts as so}<option value={so.value}>{so.label}</option>{/each}
                           </select>
+                          {#if derived(o)}<div><span class="pill {displayClass(display(o))}" title={t(`orders.display_hint.${display(o)}`)}>{t(`orders.display.${display(o)}`)}</span></div>{/if}
                           {#if o.sdatum}<div class="small muted">{date(o.sdatum)}</div>{/if}
                         </td>
                         <td class="num rowbtns">
@@ -352,6 +365,7 @@
   .pill.ok { border-color: var(--green); }
   .pill.warn { border-color: var(--amber); background: var(--amber-tint); }
   .pill.bad { border-color: var(--red); color: var(--red); }
+  .pill.done { border-color: var(--green); background: var(--green-tint); font-weight: 600; }
   .strong { font-weight: 700; }
   @media (prefers-reduced-motion: reduce) { .twisty { transition: none; } }
   .rowbtns { white-space: nowrap; }

@@ -24,9 +24,14 @@
 //! * Own documents are skipped (J3, review #191): an attachment whose seller
 //!   is the own company (same VAT id as `elager_firma`, or the IBAN of an own
 //!   bank account), or whose SHA-256 equals the PDF of an own invoice, credit
-//!   note, offer or purchase order (e.g. the BCC copy of an own invoice). The
-//!   sender alone decides nothing: a supplier invoice forwarded from an own
-//!   address is captured. A mail with only own documents gets a row with
+//!   note, offer or purchase order (e.g. the BCC copy of an own invoice), or
+//!   whose seller has the own tax number (a small business has no VAT id).
+//!   A copy of an own outgoing mail is skipped as a whole (FiBu-Nachzug,
+//!   19.12.2026; case RE2026-0002 → EB2026-0001): sent from the exact address
+//!   of an own mail account and not addressed (To/Cc) to the invoice account.
+//!   Otherwise the sender decides nothing: a supplier invoice forwarded from
+//!   an own address, or a scan the office scanner sends to the invoice
+//!   account as an own address, is captured. A mail with only own documents gets a row with
 //!   status `uebersprungen` and the reason, no document, and stays in the
 //!   inbox; [`retry`] lets it be looked at again.
 //! * Scans (a PDF without text layer, a picture) are read by the AI when
@@ -65,6 +70,9 @@ pub const SKIPPED: &str = "uebersprungen";
 /// an order confirmation of a supplier: left to the AB fetch (`crate::orderconfmail`),
 /// no incoming document, not moved
 pub const ORDER_CONF: &str = "ab";
+/// asked to look again ([`retry`]): the next run reads the mail as new, without
+/// the own-copy check ([`Own::own_copy`]); its row gives way to the result
+pub const RETRY: &str = "erneut";
 
 /// Attachments larger than this are skipped (with a note in the log).
 const MAX_ATTACHMENT: usize = incoming::MAX_FILE;
@@ -160,8 +168,55 @@ fn keys(mid: &str, raw: &[u8], taken: &[(i64, String, Vec<u8>)]) -> (String, Str
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Own {
     pub(crate) ustids: Vec<String>,
+    /// tax numbers of the company versions, digits only (a small business has no VAT id)
+    pub(crate) steuernrs: Vec<String>,
     pub(crate) ibans: Vec<String>,
     pub(crate) pdfs: std::collections::HashMap<String, String>,
+}
+
+/// A tax number for comparison: its digits (none below 10 digits: too short to tell).
+pub(crate) fn norm_tax_no(s: &str) -> Option<String> {
+    Some(s.chars().filter(char::is_ascii_digit).collect::<String>()).filter(|d| d.len() >= 10)
+}
+
+/// The bare addresses of an address header ("Name <a@b>, c@d"), lower case.
+/// Quoted display names (`"rechnung@x via Portal" <noreply@portal>`) and
+/// comments in parentheses are never addresses; an entry with `<…>` gives only
+/// that address, bare words only count in an entry without `<…>`.
+pub(crate) fn addresses_of(h: &str) -> Vec<String> {
+    // split into entries at commas/semicolons outside quotes, <…> and (…)
+    let mut entries: Vec<(String, Option<String>)> = Vec::new();
+    let (mut bare, mut angle) = (String::new(), None::<String>);
+    let (mut quoted, mut depth) = (false, 0usize);
+    let mut it = h.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if quoted => {
+                it.next();
+            }
+            '"' if depth == 0 => quoted = !quoted,
+            _ if quoted => {}
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            '<' => {
+                let a: String = it.by_ref().take_while(|c| *c != '>').collect();
+                angle.get_or_insert(a);
+            }
+            ',' | ';' => entries.push((std::mem::take(&mut bare), angle.take())),
+            c => bare.push(c),
+        }
+    }
+    entries.push((bare, angle));
+    let mut out = Vec::new();
+    for (bare, angle) in entries {
+        match angle {
+            Some(a) => out.push(a.trim().to_lowercase()),
+            None => out.extend(bare.split_whitespace().filter(|w| w.contains('@') && !w.starts_with('@') && !w.ends_with('@')).map(str::to_lowercase)),
+        }
+    }
+    out.retain(|a| a.contains('@'));
+    out
 }
 
 /// A VAT id or IBAN for comparison: without spaces, hyphens and dots, upper case.
@@ -177,6 +232,9 @@ impl Own {
         let schema = db.schema().await.clone();
         if schema.has_col("elager_firma", "UStIdNr") {
             own.ustids = db.query("SELECT UStIdNr FROM elager_firma", &[]).await?.iter().filter_map(|r| r.text("ustidnr")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
+        }
+        if schema.has_col("elager_firma", "Steuernummer") {
+            own.steuernrs = db.query("SELECT Steuernummer FROM elager_firma", &[]).await?.iter().filter_map(|r| r.text("steuernummer")).filter_map(|s| norm_tax_no(&s)).collect();
         }
         if schema.has_table("elager_bankkonto") {
             own.ibans = db.query("SELECT IBAN FROM elager_bankkonto WHERE Adr_ID IS NULL", &[]).await?.iter().filter_map(|r| r.text("iban")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
@@ -216,15 +274,51 @@ impl Own {
         if let Some(i) = r.lieferant_iban.as_deref().map(norm_id).filter(|i| self.ibans.contains(i)) {
             return Some(format!("Verkäufer ist der eigene Betrieb (IBAN …{} eines eigenen Bankkontos)", &i[i.len().saturating_sub(4)..]));
         }
+        if r.lieferant_steuernr.as_deref().and_then(norm_tax_no).is_some_and(|n| self.steuernrs.contains(&n)) {
+            return Some("Verkäufer ist der eigene Betrieb (eigene Steuernummer)".into());
+        }
         None
     }
+
+    /// Why mail `m` is a copy of an own outgoing mail, if it is: sent from
+    /// the exact sender address of the fetched account itself (not another
+    /// own account, not just the same domain) and not addressed (To/Cc) to
+    /// that account – the BCC copy of an own invoice sent from it. Mails of
+    /// other own addresses (a supplier invoice forwarded from a personal
+    /// mailbox with the account in Bcc, aliases and distribution lists
+    /// delivering into it, the office scanner) are captured as before.
+    pub(crate) fn own_copy(&self, m: &Mail<'_>) -> Option<String> {
+        let own = m.account.absender_email.trim();
+        if !own.contains('@') {
+            return None;
+        }
+        let from = m.head.from.as_deref().map(addresses_of).unwrap_or_default();
+        let sender = from.into_iter().find(|a| a.eq_ignore_ascii_case(own))?;
+        let mut ours = vec![m.account.absender_email.trim().to_lowercase(), m.account.imap_user().trim().to_lowercase()];
+        ours.retain(|a| a.contains('@'));
+        let to: Vec<String> = [m.head.to.as_deref(), m.head.cc.as_deref()].into_iter().flatten().flat_map(addresses_of).collect();
+        if to.iter().any(|a| ours.contains(a)) {
+            return None;
+        }
+        Some(format!(
+            "Übersprungen: Mail vom Rechnungs-Postfach selbst ({sender}) an {} – Kopie einer eigenen ausgehenden Mail (z. B. BCC einer eigenen Rechnung), kein Eingangsbeleg",
+            if to.is_empty() { "(kein Empfänger)".to_string() } else { to.join(", ") }
+        ))
+    }
+}
+
+/// The user asked to look at mail `m` again ([`retry`]).
+async fn retried(db: &Db, m: &Mail<'_>) -> Result<bool> {
+    use crate::db::Value;
+    let sql = format!("SELECT ID FROM {MAIL_TABLE} WHERE Mail_Key = ? AND Inhalt_SHA256 = ? AND Status = '{RETRY}'");
+    Ok(db.query_one(&sql, &[Value::Text(m.key.clone()), Value::Text(m.content.clone())]).await?.is_some())
 }
 
 /// The row of a mail in `elager_eingang_mail`: (ID, status, project).
 async fn row_of(db: &Db, key: &str, content: &str) -> Result<Option<(i64, String, Option<i64>)>> {
     use crate::db::{RowExt, Value};
     let r = db
-        .query_one(&format!("SELECT ID, Status, Projekt_ID FROM {MAIL_TABLE} WHERE Mail_Key = ? AND Inhalt_SHA256 = ?"), &[Value::Text(key.into()), Value::Text(content.into())])
+        .query_one(&format!("SELECT ID, Status, Projekt_ID FROM {MAIL_TABLE} WHERE Mail_Key = ? AND Inhalt_SHA256 = ? AND Status <> '{RETRY}'"), &[Value::Text(key.into()), Value::Text(content.into())])
         .await?;
     Ok(r.map(|r| (r.int("id").unwrap_or_default(), r.text("status").unwrap_or_default(), r.int("projekt_id"))))
 }
@@ -252,7 +346,7 @@ fn cut(s: Option<&str>, n: usize) -> crate::db::Value {
 }
 
 /// One mail as fetched.
-struct Mail<'a> {
+pub(crate) struct Mail<'a> {
     account: &'a MailAccount,
     folder: &'a str,
     mid: String,
@@ -264,6 +358,8 @@ struct Mail<'a> {
 /// Inserts the row of `m` in `tx` (status, documents, project, note).
 async fn insert_row(tx: &mut crate::db::Tx, m: &Mail<'_>, status: &str, belege: usize, pid: Option<i64>, note: Option<&str>) -> Result<()> {
     use crate::db::Value;
+    // the mark of a retry gives way to what the new look found
+    tx.execute(&format!("DELETE FROM {MAIL_TABLE} WHERE Mail_Key = ? AND Inhalt_SHA256 = ? AND Status = '{RETRY}'"), &[Value::Text(m.key.clone()), Value::Text(m.content.clone())]).await?;
     tx.execute_owned(
         &format!(
             "INSERT INTO {MAIL_TABLE} (Message_ID, Mail_Key, Inhalt_SHA256, Konto_ID, Konto, Ordner, Betreff, Von, Belege, Projekt_ID, Status, Fehler, Zeit) \
@@ -303,6 +399,13 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own, ocr: Optio
     use crate::db::Value;
     if let Some((id, st, pid)) = row_of(db, &m.key, &m.content).await? {
         return Ok((id, st, 0, pid));
+    }
+    // a copy of an own outgoing mail (the BCC of an own invoice): never an
+    // incoming document – unless the user asked to look at it again
+    if !retried(db, m).await? {
+        if let Some(why) = own.own_copy(m) {
+            return skip(db, m, &why).await;
+        }
     }
     if atts.taken.is_empty() {
         let why = match atts.skipped.is_empty() {
@@ -610,12 +713,17 @@ pub async fn problems(db: &Db) -> Result<Vec<MailProblem>> {
         .collect())
 }
 
-/// Forgets failed or skipped mail `id` (status `fehler` or `uebersprungen`):
-/// the next run looks at it again.
+/// Marks failed or skipped mail `id` (status `fehler` or `uebersprungen`) for
+/// a new look ([`RETRY`]): the next run reads it again, and a mail the user
+/// asked for is never skipped as an own copy again (the PDF and seller checks
+/// still apply).
 pub async fn retry(db: &Db, actor: &Actor, id: i64) -> Result<()> {
     use crate::db::Value;
     let mut tx = db.begin(&actor.user).await?;
-    let n = tx.execute(&format!("DELETE FROM {MAIL_TABLE} WHERE ID = ? AND Status IN ('fehler', 'uebersprungen')"), &[Value::Int(id)]).await?.rows_affected;
+    let n = tx
+        .execute(&format!("UPDATE {MAIL_TABLE} SET Status = '{RETRY}', Fehler = NULL WHERE ID = ? AND Status IN ('fehler', 'uebersprungen')"), &[Value::Int(id)])
+        .await?
+        .rows_affected;
     if n == 0 {
         return Err(crate::domain::conflict(format!("Mail {id} ist weder als Fehler noch als übersprungen vermerkt")));
     }
