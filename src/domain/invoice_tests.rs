@@ -581,7 +581,7 @@ async fn previous_year_over_the_limit_blocks() {
 /// The EleLa tables a goods receipt reads and writes (part, variant, box,
 /// place, movement, order line, offer), with the columns of EleLa v4 that
 /// ElageR uses; automatic IDs (no `param` row needed on MariaDB).
-fn elela_stock_tables(b: Backend) -> Vec<String> {
+pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
     let (id, dbl, ts) = match b {
         Backend::Postgres => ("ID SERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP"),
         _ => ("ID INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME"),
@@ -663,10 +663,6 @@ async fn fresh_server_db(url: String) -> Db {
     .await
     .unwrap();
     db.execute_raw("CREATE TABLE projekt (ID INTEGER NOT NULL PRIMARY KEY, Bezeichnung VARCHAR(100))").await.unwrap();
-    // the EleLa stock tables goods receipts write (WE/RE suite, v43)
-    for s in elela_stock_tables(db.backend) {
-        db.execute_raw(&s).await.unwrap();
-    }
     let probe = match db.backend {
         Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
         _ => "SELECT 1 WHERE 1 = 0",

@@ -586,5 +586,11 @@ async fn upgrade_v41_to_v43() {
 
 /// PostgreSQL and MariaDB (company and bank account of the invoice suite).
 pub(crate) async fn server_suite(db: &Db) {
+    // the EleLa stock tables goods receipts write, with automatic IDs; created
+    // here because the purchase order suite replaces some of them by reduced ones
+    for s in crate::domain::invoice::tests::elela_stock_tables(db.backend) {
+        db.execute_raw(&s).await.unwrap();
+    }
+    db.reload_schema().await.unwrap();
     Box::pin(suite(db)).await;
 }
