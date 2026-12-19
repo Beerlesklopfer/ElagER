@@ -378,6 +378,8 @@ pub struct SentInfo {
     pub bcc: Option<String>,
     pub absender: String,
     pub betreff: String,
+    /// the mail account that sent (short name)
+    pub konto: Option<String>,
 }
 
 /// After the mail app sent the draft `r`: the draft row is marked sent –

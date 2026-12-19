@@ -142,6 +142,17 @@ if command -v systemd-sysusers >/dev/null 2>&1; then
     systemd-sysusers elager.conf >/dev/null 2>&1 || true
 fi
 install -d -m 0755 -o root -g root /etc/elager
+# personal mailboxes (v45): users set their mailbox password themselves, the
+# service writes it into elager.ini (in place, root stays owner); once per
+# installation (marker), an admin who sets 0640 again keeps it
+ini=/etc/elager/elager.ini
+mark=/etc/elager/.elager-ini-schreibbar
+if [ -f "$ini" ] && [ ! -L "$ini" ] && [ ! -e "$mark" ] && getent group elager >/dev/null 2>&1; then
+    if chown root:elager "$ini" && chmod 0660 "$ini"; then
+        : >"$mark"
+        echo "ElageR-Server: /etc/elager/elager.ini für den Dienst beschreibbar (root:elager 0660) – Benutzer setzen das Passwort ihres Postfachs selbst."
+    fi
+fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     if [ "$1" -ge 2 ]; then

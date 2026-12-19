@@ -120,6 +120,9 @@ pub struct Config {
     /// "BCC an mich" goes here when set (the account's own address); None:
     /// the company e-mail (Einstellungen → Betrieb)
     pub bcc: Option<Mailbox>,
+    /// `bcc` is the company's archive address (sent from a personal mailbox,
+    /// v45): always delivered, never replaced by the copy into Gesendet
+    pub bcc_archive: bool,
     /// a copy of each sent message goes into this IMAP folder (account with
     /// IMAP and folder Gesendet); best effort, a failure is only logged
     sent_copy: Option<(crate::imap::Settings, String)>,
@@ -128,8 +131,6 @@ pub struct Config {
     pub filer: Option<Filer>,
     /// own CA (PEM) trusted besides the webpki roots (`[Mail.<Kurzname>] CA`)
     pub ca: Option<std::path::PathBuf>,
-    /// the account's signature as entered (placeholders not filled yet)
-    pub signatur: Option<String>,
     /// IMAP of the account, for drafts (`crate::belegdraft`): None without
     /// IMAP, Err: why it cannot be used (no password …)
     pub(crate) imap: Option<std::result::Result<(i64, crate::imap::Settings), String>>,
@@ -171,13 +172,16 @@ pub struct Status {
     /// address of "BCC an mich" when an account sends (its own address)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bcc: Option<String>,
-    /// the account's signature as entered (placeholders not filled yet)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signatur: Option<String>,
     /// the IMAP folder a copy of each sent message goes into; "BCC an mich"
     /// is then that copy (no BCC to the own address unless the copy fails)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kopie_gesendet: Option<String>,
+    /// the account is the personal mailbox of the user who sends (v45)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub persoenlich: bool,
+    /// a note for the send dialog, e.g. why the personal mailbox is not used
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hinweis: Option<String>,
 }
 
 fn value(ini: &ElagerIni, key: &str) -> Option<String> {
@@ -270,10 +274,10 @@ impl Config {
             relay,
             konto: None,
             bcc: None,
+            bcc_archive: false,
             sent_copy: None,
             filer: None,
             ca: None,
-            signatur: None,
             imap: None,
             #[cfg(test)]
             drafts_stub: None,
@@ -339,11 +343,11 @@ impl Config {
             user,
             password,
             bcc: Some(Mailbox::new(None, sender.email.clone())),
+            bcc_archive: false,
             sender,
             reply_to: None,
             relay,
             konto: Some(k.clone()),
-            signatur: a.signatur.clone(),
             imap: match (read_secret, &a.imap_server, a.id) {
                 (true, Some(_), Some(id)) => Some(account_imap(a, ini).map(|s| (id, s)).map_err(|e| format!("{e:#}"))),
                 _ => None,
@@ -370,10 +374,10 @@ impl Config {
             relay: false,
             konto: None,
             bcc: None,
+            bcc_archive: false,
             sent_copy: None,
             filer: None,
             ca: None,
-            signatur: None,
             imap: None,
             drafts_stub: None,
             via: Via::Stub(t.clone()),
@@ -442,8 +446,9 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             fehler: None,
             bcc: c.bcc.map(|m| m.to_string()),
             konto,
-            signatur: a.signatur.clone(),
             kopie_gesendet,
+            persoenlich: false,
+            hinweis: None,
         },
         Err(e) => Status {
             configured: false,
@@ -452,8 +457,9 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             fehler: Some(format!("{e:#}")),
             bcc: None,
             konto,
-            signatur: a.signatur.clone(),
             kopie_gesendet: None,
+            persoenlich: false,
+            hinweis: None,
         },
     }
 }
@@ -503,6 +509,60 @@ pub fn account_ini_lines(a: &MailAccount) -> Vec<String> {
     v.push(format!("; oder statt Passwort: PasswortDatei=/etc/elager/mail-{}.pass", a.kurzname.to_lowercase()));
     v.push("; optional eine eigene CA (PEM): CA=/etc/elager/mail-ca.pem".into());
     v
+}
+
+/// Longest mailbox password accepted from a user (characters).
+pub const PASSWORD_MAX: usize = 256;
+
+/// A mailbox password a user may set: not empty, no control characters, no
+/// blanks at the start or end (the ini reader trims values).
+pub fn check_mailbox_password(pw: &str) -> Result<()> {
+    if pw.is_empty() {
+        bail!("Passwort fehlt");
+    }
+    if pw.chars().count() > PASSWORD_MAX {
+        bail!("Passwort: höchstens {PASSWORD_MAX} Zeichen");
+    }
+    if pw.chars().any(char::is_control) {
+        bail!("Passwort: keine Steuerzeichen oder Zeilenumbrüche");
+    }
+    if pw.trim() != pw {
+        bail!("Passwort: keine Leerzeichen am Anfang oder Ende");
+    }
+    Ok(())
+}
+
+/// Writes the password of account `a` into the elager.ini at `path`: the
+/// section `[Mail.<Kurzname>]` gets the servers, ports and encryption the
+/// password is bound to (as [`account_ini_lines`]) and `Passwort`; an older
+/// binding and a `PasswortDatei` of the section go. The file keeps its
+/// comments and order (`settings::IniDoc`) and stays readable by the owner
+/// only. The password is never logged, stored in the database or returned.
+pub fn write_account_password(path: &std::path::Path, a: &MailAccount, password: &str) -> Result<()> {
+    check_mailbox_password(password)?;
+    crate::settings::with_save_lock(|| {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => bail!("Passwort nicht gespeichert: {} nicht lesbar ({}) – bitte den Administrator bitten, es dort einzutragen", path.display(), e.kind()),
+        };
+        let mut doc = crate::settings::IniDoc::parse(&bytes);
+        let section = account_section(&a.kurzname);
+        for k in ["Server", "Port", "TLS", "IMAPServer", "IMAPPort", "IMAPTLS", "PasswortDatei", "Passwort"] {
+            doc.set(&section, k, None)?;
+        }
+        for l in account_ini_lines(a).iter().skip(1).filter(|l| !l.starts_with(';')) {
+            if let Some((k, v)) = l.split_once('=').filter(|(k, _)| *k != "Passwort") {
+                doc.set(&section, k, Some(v))?;
+            }
+        }
+        doc.set(&section, "Passwort", Some(password))?;
+        let out = doc.to_bytes()?;
+        // no backup: a copy of the file would hold every password in it
+        // (and the service's backup folder lies below its data folder)
+        crate::settings::write_file(path, &out, true, None)
+            .map_err(|e| anyhow!("Passwort nicht gespeichert: {} nicht beschreibbar ({e:#}) – bitte den Administrator bitten, es dort einzutragen", path.display()))
+    })
 }
 
 /// The password of an account is used only for the server named in its ini
@@ -841,8 +901,11 @@ pub async fn send_prepared(cfg: &Config, message: Message, message_id: String, s
     let mut imap = cfg.sent_copy.clone();
     // "BCC an mich" left out: the copy into Gesendet is filed now (not in the
     // background), and if that fails the BCC goes out after all
-    if let (Some(env), Some((settings, folder))) = (left_out, imap.take()) {
-        file_or_bcc(cfg, &settings, &folder, &env, &bytes, &message_id).await;
+    // (nothing left out – no own BCC: the copy stays for the background)
+    if let Some(env) = left_out {
+        if let Some((settings, folder)) = imap.take() {
+            file_or_bcc(cfg, &settings, &folder, &env, &bytes, &message_id).await;
+        }
     }
     let copy = (imap.is_some() || cfg.filer.is_some()).then(|| SentCopy { imap, bytes, message_id: message_id.clone(), subject: subject.to_string(), filer: cfg.filer.clone() });
     Ok((message_id, copy))
@@ -882,7 +945,8 @@ fn without_own_bcc(cfg: &Config, message: &Message) -> (lettre::address::Envelop
         return (env, None);
     }
     let low = |a: &lettre::Address| a.to_string().to_lowercase();
-    let own: Vec<String> = std::iter::once(&cfg.sender).chain(cfg.bcc.as_ref()).map(|m| low(&m.email)).collect();
+    // an archive BCC (personal mailbox) is no own copy: it always goes out
+    let own: Vec<String> = std::iter::once(&cfg.sender).chain(cfg.bcc.as_ref().filter(|_| !cfg.bcc_archive)).map(|m| low(&m.email)).collect();
     let headers = message.headers();
     let visible: Vec<String> = headers
         .get::<To>()
@@ -1236,6 +1300,25 @@ mod tests {
         cfg.sent_copy = None;
         send_message(&cfg, &out).await.unwrap();
         assert_eq!(to_of(&stub.messages().await[4].0), ["kunde@example.com", "RECHNUNG@example.org", "buchhaltung@example.com"]);
+    }
+
+    /// A personal mailbox (v45): its BCC to the company's archive address
+    /// always goes out, also when the copy into its own Gesendet is filed.
+    #[tokio::test]
+    async fn archive_bcc_is_never_left_out() {
+        let (mut cfg, stub) = Config::stub("Anna Muster <anna@example.org>", true);
+        cfg.bcc = Some(mailbox("rechnung@example.org").unwrap());
+        cfg.bcc_archive = true;
+        let (iport, h) = crate::imap::tests::fake().await;
+        cfg.sent_copy = Some((crate::imap::Settings::new("127.0.0.1", Some(iport), Security::None, "u", "geheim pw".into()), "Sent".into()));
+        let out = Outgoing { to: mailboxes("kunde@example.com").unwrap(), bcc: vec![cfg.bcc.clone().unwrap()], subject: "Rechnung".into(), body: "x".into(), attachments: vec![] };
+        let (_, copy) = send_message(&cfg, &out).await.unwrap();
+        let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+        assert_eq!(to, ["kunde@example.com", "rechnung@example.org"], "the archive copy goes out");
+        // the copy into anna's Gesendet is filed in the background as usual
+        copy.unwrap().spawn_for(vec![], "rechnung", 1);
+        let (seen, _) = h.await.unwrap();
+        assert!(seen.contains(&"APPEND".to_string()), "{seen:?}");
     }
 
     #[test]

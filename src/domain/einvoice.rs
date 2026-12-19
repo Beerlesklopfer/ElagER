@@ -70,6 +70,15 @@ pub struct Party {
     pub web: String,
 }
 
+/// The seller's contact point (BG-6: BT-41 name, BT-42 phone, BT-43 e-mail):
+/// the clerk of the document (`domain::clerk`).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Contact {
+    pub name: String,
+    pub telefon: String,
+    pub email: String,
+}
+
 /// Bank account of the seller (SEPA transfer).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Bank {
@@ -175,6 +184,10 @@ pub struct Doc {
     pub einleitung: String,
     /// number of the offer the invoice comes from (printed as "Bezug: Angebot …")
     pub angebot: Option<String>,
+    /// the clerk (printed as "Ihr Ansprechpartner: …", seller contact in the XML)
+    pub kontakt: Option<Contact>,
+    /// the text after "Ihr Ansprechpartner:" (`clerk::line`, also the function)
+    pub ansprechpartner: Option<String>,
 }
 
 /// Default sentence before the lines of an invoice / a cancellation invoice.
@@ -518,10 +531,22 @@ impl Xml {
     }
 }
 
-fn party(x: &mut Xml, tag: &'static str, p: &Party) {
+fn party(x: &mut Xml, tag: &'static str, p: &Party, contact: Option<&Contact>) {
     x.open(tag);
     x.opt("ram:ID", &p.id);
     x.leaf("ram:Name", p.name.trim());
+    // BG-6 (seller contact) comes after the name and before the address
+    if let Some(c) = contact.filter(|c| !c.name.trim().is_empty()) {
+        x.open("ram:DefinedTradeContact");
+        x.leaf("ram:PersonName", c.name.trim());
+        if !c.telefon.trim().is_empty() {
+            x.open("ram:TelephoneUniversalCommunication").leaf("ram:CompleteNumber", c.telefon.trim()).close();
+        }
+        if !c.email.trim().is_empty() {
+            x.open("ram:EmailURIUniversalCommunication").leaf("ram:URIID", c.email.trim()).close();
+        }
+        x.close();
+    }
     x.open("ram:PostalTradeAddress");
     x.opt("ram:PostcodeCode", &p.plz);
     x.opt("ram:LineOne", &p.strasse);
@@ -613,8 +638,8 @@ pub fn cii_xml(doc: &Doc) -> String {
     if seller.id.trim().is_empty() && seller.ustidnr.trim().is_empty() {
         seller.id = seller.steuernummer.trim().to_string();
     }
-    party(&mut x, "ram:SellerTradeParty", &seller);
-    party(&mut x, "ram:BuyerTradeParty", &doc.kaeufer);
+    party(&mut x, "ram:SellerTradeParty", &seller, doc.kontakt.as_ref());
+    party(&mut x, "ram:BuyerTradeParty", &doc.kaeufer, None);
     x.close();
 
     x.open("ram:ApplicableHeaderTradeDelivery");
@@ -772,6 +797,7 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         "projekt": doc.projekt.as_deref().map(str::trim).filter(|p| !p.is_empty()),
         "einleitung": doc.einleitung.trim(),
         "angebot": doc.angebot.as_deref().map(str::trim).filter(|a| !a.is_empty()),
+        "ansprechpartner": doc.ansprechpartner.as_deref().map(str::trim).filter(|a| !a.is_empty()),
         "kundennr": Some(doc.kaeufer.id.trim()).filter(|k| !k.is_empty()),
         // abroad: last line of the address, country name in capitals (DIN 5008)
         "kaeufer_land": (!doc.kaeufer.land.is_empty() && doc.kaeufer.land != doc.verkaeufer.land)

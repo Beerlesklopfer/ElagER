@@ -59,7 +59,8 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 # elager.ini only (written in place; "-": no error if it is missing). The
-# file mode decides: with 0640 it stays read-only. Not the folder and not
+# file mode decides: with 0640 it stays read-only; the package sets 0660
+# root:elager once so users can set the password of their personal mailbox. Not the folder and not
 # elela.ini (database password) nor deb-signing.gpg (root installs with it).
 # The mount follows the file present at start: after replacing it (install,
 # sed -i) or creating it later, restart the service. Behind the proxy the

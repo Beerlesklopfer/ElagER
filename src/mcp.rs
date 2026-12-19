@@ -1138,7 +1138,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         return Err(domain::conflict("Die KI-Schnittstelle ist schreibgeschützt (--ai-readonly)"));
     }
     let db = &st.db;
-    let actor = Actor::new(sess.ai_user.clone().unwrap_or_else(|| st.ai_user.clone()));
+    // mail goes out in the name of `[Mail] KiBenutzer` only (personal mailbox,
+    // clerk), never of a name the client sends; without it: company accounts
+    let actor = Actor::new(sess.ai_user.clone().unwrap_or_else(|| st.ai_user.clone())).acting_as(crate::api::bound_user(st).await);
     // the knowledge base and the project wikis are not written on an open network server
     if matches!(name, "knowledge_write" | "knowledge_append" | "wiki_write" | "wiki_append") && crate::api::open_network(st).await {
         return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
@@ -2891,11 +2893,11 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
         }
         "invoice_send_log" => {
             let id = need_i(a, "invoice_id")?;
-            let status = crate::api::mail_status(st, domain::mail_accounts::RECHNUNGSVERSAND).await;
+            let status = crate::api::mail_status(st, domain::mail_accounts::RECHNUNGSVERSAND, actor.person()).await;
             let inv = domain::invoice::get(db, id).await?;
             let mut vorschlag = serde_json::Map::new();
             for k in [domain::invoice_mail::Kind::Rechnung, domain::invoice_mail::Kind::Erinnerung] {
-                let v = match domain::invoice_mail::prepare(db, status.clone(), id, k).await {
+                let v = match domain::invoice_mail::prepare(db, status.clone(), &actor, id, k).await {
                     Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "schon_versendet": p.schon_versendet}),
                     Err(e) => json!({"grund": e.to_string()}),
                 };
@@ -2926,7 +2928,7 @@ async fn invoice_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str
                 entwurf: false,
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::RECHNUNGSVERSAND).await, &actor, id, &req).await?)?
+            serde_json::to_value(domain::invoice_mail::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::RECHNUNGSVERSAND, actor.person()).await, &actor, id, &req).await?)?
         }
         "invoice_pdf" => {
             let id = need_i(a, "invoice_id")?;
@@ -2964,8 +2966,8 @@ async fn offer_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, 
             let id = need_i(a, "offer_id")?;
             let o = of::get(db, id).await?;
             if arg_b(a, "mail") == Some(true) {
-                let status = crate::api::mail_status(st, domain::mail_accounts::ANGEBOTE).await;
-                let vorschlag = match of::prepare(db, status.clone(), id).await {
+                let status = crate::api::mail_status(st, domain::mail_accounts::ANGEBOTE, actor.person()).await;
+                let vorschlag = match of::prepare(db, status.clone(), &actor, id).await {
                     Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "entwurf": p.entwurf, "schon_versendet": p.schon_versendet, "ersetzt_warnung": p.ersetzt_warnung}),
                     Err(e) => json!({"grund": e.to_string()}),
                 };
@@ -3030,7 +3032,7 @@ async fn offer_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, 
                 trotz_ersetzt: arg_b(a, "trotz_ersetzt") == Some(true),
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(of::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::ANGEBOTE).await, &actor, id, &req).await?)?
+            serde_json::to_value(of::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::ANGEBOTE, actor.person()).await, &actor, id, &req).await?)?
         }
         "set_offer_status" => {
             let id = need_i(a, "offer_id")?;
@@ -3065,9 +3067,9 @@ async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, nam
                 serde_json::to_value(po::list(db, &f).await?)?
             }
             Some(id) => {
-                let status = crate::api::mail_status(st, domain::mail_accounts::BESTELLUNGEN).await;
+                let status = crate::api::mail_status(st, domain::mail_accounts::BESTELLUNGEN, actor.person()).await;
                 let doc = po::get(db, id).await?;
-                let vorschlag = match po::prepare(db, status.clone(), id).await {
+                let vorschlag = match po::prepare(db, status.clone(), &actor, id).await {
                     Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "schon_versendet": p.schon_versendet, "probleme": p.probleme}),
                     Err(e) => json!({"grund": e.to_string()}),
                 };
@@ -3136,7 +3138,7 @@ async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, nam
                 entwurf: false,
             };
             let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
-            serde_json::to_value(po::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::BESTELLUNGEN).await, &actor, id, &req).await?)?
+            serde_json::to_value(po::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::BESTELLUNGEN, actor.person()).await, &actor, id, &req).await?)?
         }
         _ => unreachable!("purchase order tool {name}"),
     })

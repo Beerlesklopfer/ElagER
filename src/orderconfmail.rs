@@ -51,7 +51,7 @@ const CHUNK: usize = 100;
 
 /// The accounts to look into.
 pub fn accounts_of(list: &[MailAccount]) -> Vec<&MailAccount> {
-    let mut v: Vec<&MailAccount> = list.iter().filter(|a| a.aktiv && a.imap_server.is_some() && a.has_purpose(mail_accounts::BESTELLUNGEN)).collect();
+    let mut v: Vec<&MailAccount> = list.iter().filter(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some() && a.has_purpose(mail_accounts::BESTELLUNGEN)).collect();
     if v.is_empty() {
         v.extend(crate::incomingmail::account_of(list));
     }

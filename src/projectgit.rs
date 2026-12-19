@@ -191,7 +191,7 @@ async fn create_repo(st: &Shared, id: i64, dir: &Path, user: &str, writer: Optio
         return Err(refuse(StatusCode::CONFLICT, format!("Der Projektordner von Projekt #{id} liegt in einem anderen Repository ({p}) – Git gibt es nur für ein eigenes Repository je Projekt")));
     }
     folderlocks::check_project(&st.db, &st.files, id, writer).await.map_err(|e| refuse(StatusCode::LOCKED, e.to_string()))?;
-    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into() };
+    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into(), person: None };
     let commit = crate::domain::revisions::init_repo(&st.db, &actor, id, dir).await.map_err(|e| refuse(StatusCode::CONFLICT, format!("Projekt #{id}: {e}")))?;
     tracing::info!("Projekt #{id}: Repository in {} angelegt (Commit {}, für {user})", dir.display(), &commit[..commit.len().min(12)]);
     Ok(())

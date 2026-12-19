@@ -299,9 +299,23 @@ async fn drop_column(db: &Db, column: &str) -> Result<()> {
         Backend::Postgres => format!("ALTER TABLE {TABLE} DROP COLUMN IF EXISTS {column}"),
         _ => format!("ALTER TABLE {TABLE} DROP COLUMN {column}"),
     };
-    let Err(e) = db.execute_bounded(&sql).await else { return Ok(()) };
-    if !columns(db).await?.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+    let Err(mut e) = db.execute_bounded(&sql).await else { return Ok(()) };
+    let present = |cols: Vec<String>| cols.iter().any(|c| c.eq_ignore_ascii_case(column));
+    if !present(columns(db).await?) {
         return Ok(());
+    }
+    // SQLite: the pooled connection may still hold the schema from before
+    // another process added this column ("no such column" although it is
+    // there) – re-read the schema and try exactly once more
+    if db.backend == Backend::Sqlite && format!("{e:#}").contains("no such column") {
+        match db.execute_fresh_schema(&sql).await {
+            Ok(()) => return Ok(()),
+            Err(again) if !present(columns(db).await?) => {
+                tracing::debug!("Upgrade-Marker {TABLE}.{column} inzwischen von anderer Seite entfernt: {again:#}");
+                return Ok(());
+            }
+            Err(again) => e = again,
+        }
     }
     if db.backend == Backend::Sqlite {
         // sqlx brings its own SQLite (≥ 3.35); only an unusual build lacks DROP COLUMN
@@ -622,6 +636,34 @@ mod tests {
             let none = machine_id_in(&[], &ro.join("state"));
             std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(none, None);
+        }
+    }
+
+    /// Two processes on one SQLite file: the other one adds a marker column
+    /// after this process's connections have read the schema. Dropping it must
+    /// not fail with "no such column" on a stale connection schema (seen in CI:
+    /// the loser of two concurrent starts could not back off and started
+    /// without waiting).
+    #[tokio::test]
+    async fn sqlite_drops_a_column_added_by_another_process() {
+        use crate::db::ConnectOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("g.sq3").display());
+        let me = Db::connect(ConnectOptions { url: url.clone(), readonly: false, create: true }).await.unwrap();
+        let other = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
+        create_table(&me).await.unwrap();
+        for round in 0..3 {
+            let col = format!("upgrade_v9_pc_0a1b2c3d_{round}");
+            // warm every pooled connection of `me` with the current schema
+            let sql = format!("SELECT * FROM {TABLE}");
+            let q = || me.query(&sql, &[]);
+            let (a, b, c, d) = tokio::join!(q(), q(), q(), q());
+            for r in [a, b, c, d] {
+                r.unwrap();
+            }
+            other.execute_bounded(&format!("ALTER TABLE {TABLE} ADD COLUMN {col} INTEGER")).await.unwrap();
+            drop_column(&me, &col).await.unwrap();
+            assert!(!columns(&other).await.unwrap().contains(&col), "round {round}");
         }
     }
 }
