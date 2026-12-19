@@ -564,6 +564,23 @@ impl Db {
     /// table (pgAdmin, a hanging client) must not block a start without limit.
     /// PostgreSQL: `SET LOCAL lock_timeout` in its own transaction; MySQL/MariaDB:
     /// `lock_wait_timeout` for this one statement; SQLite: the busy timeout.
+    /// SQLite: runs a DDL statement on one connection after making that
+    /// connection re-read the schema. SQLite compiles `ALTER TABLE` against the
+    /// schema the connection has cached and only notices a change by another
+    /// process once it reads the database again, so a column just added
+    /// elsewhere is "no such column" there. Other backends: [`Self::execute_bounded`].
+    pub async fn execute_fresh_schema(&self, sql: &str) -> Result<()> {
+        let Pool::Sqlite(p) = &self.pool else { return self.execute_bounded(sql).await };
+        if self.readonly {
+            bail!("Datenbank ist schreibgeschützt geöffnet");
+        }
+        let mut c = p.acquire().await?;
+        // reading sqlite_master checks the schema cookie and reloads a stale schema
+        sqlx::raw_sql("SELECT count(*) FROM sqlite_master").execute(&mut *c).await?;
+        sqlx::raw_sql(sql).execute(&mut *c).await?;
+        Ok(())
+    }
+
     pub async fn execute_bounded(&self, sql: &str) -> Result<()> {
         if self.readonly {
             bail!("Datenbank ist schreibgeschützt geöffnet");
