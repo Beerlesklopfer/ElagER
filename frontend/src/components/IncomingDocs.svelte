@@ -5,7 +5,10 @@
   // e-invoice prefills the form, shown before anything is stored) or by hand, the
   // detail with release (summary first, books and locks), payment, reversal, the
   // file; view 'payables' shows the open payables. Nothing is booked before the
-  // release; the server needs confirm: true for every booking.
+  // release; the server needs confirm: true for every booking. A scan (no e-invoice,
+  // no text) may be read by the configured AI: automatically on upload when switched
+  // on (Einstellungen → KI → Belege), or by hand with „Mit KI lesen“ on a new document
+  // (fills empty fields; differing filled ones only after asking).
   import Modal from './Modal.svelte';
   import PdfPreview from './PdfPreview.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -93,6 +96,8 @@
         // the buyer's order reference of an e-invoice is the supplier's order number (WE/RE)
         lieferant_auftrag: p.lieferant_auftrag ?? p.bestellung ?? '',
         buchungsfall: capForm?.buchungsfall, lieferant_ustidnr: p.lieferant_ustid, lieferant_anschrift: anschrift,
+        // read by the AI: the note (origin, fields to check) goes into the remark
+        bemerkung: p.ki ? [p.ki.vermerk, ...(p.hinweise ?? [])].join('\n') : capForm?.bemerkung,
       });
     } catch (err) { fail(err); } finally { capBusy = false; }
   }
@@ -133,8 +138,43 @@
     onopened?.();
   });
   function setDoc(d) { doc = d; form = toForm(d); load(); }
+
+  // ---- reading the file by AI (scans, pictures) ----
+  let aiReady = $state(null); // null = not asked yet; true when a KI server is set up
+  let aiBusy = $state(false);
+  async function checkAi() {
+    if (aiReady !== null) return;
+    aiReady = false;
+    try { aiReady = (await api.get('/ai/endpoints')).length > 0; } catch { aiReady = false; }
+  }
+  const aiReadable = (d) => d?.status === 'neu' && !d.art && !!d.datei_sha256 && !einvoice(d.format);
+  $effect(() => { if (docOpen && aiReadable(doc)) checkAi(); });
+  // form edits not saved yet: the reading works on the stored document
+  const unsaved = () => !!doc && JSON.stringify(fromForm(form, decInput)) !== JSON.stringify(fromForm(toForm(doc), decInput));
+  async function aiRead() {
+    if (!doc || aiBusy || busy) return;
+    if (unsaved()) {
+      if (!(await ask({ title: t('incoming.ai_read'), text: t('incoming.ai_unsaved'), ok: t('common.save') }))) return;
+      if (!(await save())) return;
+    }
+    aiBusy = true;
+    try {
+      const r = await api.post(`/sales/incoming/${doc.id}/ki-lesen`, { ueberschreiben: false });
+      setDoc(r.beleg);
+      toast(r.felder.length ? t('incoming.ai_done', { felder: r.felder.join(', ') }) : t('incoming.ai_nothing'), r.felder.length ? 'ok' : 'warn', 8000);
+      for (const h of r.hinweise ?? []) toast(h, 'warn', 10000);
+      if (r.abweichend?.length) {
+        const show = (v) => (v == null || v === '' ? '–' : String(v));
+        const list = r.abweichend.map((x) => `${x.name}: ${show(x.bisher)} → ${show(x.ki)}`).join('\n');
+        if (await ask({ title: t('incoming.ai_overwrite_title'), text: t('incoming.ai_overwrite_text', { list }), ok: t('incoming.ai_overwrite_ok') })) {
+          setDoc(await api.put(`/sales/incoming/${doc.id}`, Object.fromEntries(r.abweichend.map((x) => [x.feld, x.ki]))));
+        }
+      }
+    } catch (err) { fail(err); } finally { aiBusy = false; }
+  }
   async function save(e) {
     e?.preventDefault();
+    if (aiBusy) return false;
     const body = fromForm(form, decInput);
     if (!body) { fail(new Error(t('sales.bad_amount'))); return false; }
     busy = true;
@@ -581,8 +621,11 @@
           <strong>{t(`incoming.format.${capRead.format}`)}</strong>
           {#if capRead.treffer} · {t(`incoming.match.${capRead.treffer}`, { name: capRead.adr_name ?? '' })}{/if}
           {#if capRead.kreditor_nr} · {t('incoming.creditor')} <span class="mono">{capRead.kreditor_nr}</span>{/if}
+          {#if capRead.ki} · {t('incoming.ai_by', { server: capRead.ki.server, modell: capRead.ki.modell })}{/if}
           {#each capRead.hinweise ?? [] as h}<div class="small warn">{h}</div>{/each}
         </div>
+      {:else if capBusy}
+        <p class="small muted">{t('incoming.reading')}</p>
       {/if}
       {@render fields(capForm, true)}
       <p class="small muted">{t('incoming.capture_hint')}</p>
@@ -613,7 +656,7 @@
           <ul>{#each doc.warnungen as w}<li>{w}</li>{/each}</ul>
         </div>
       {/if}
-      {@render fields(form, doc.status === 'neu')}
+      {@render fields(form, doc.status === 'neu' && !aiBusy)}
       {#if doc.anhaenge?.length || (canAttach(doc))}
         <h4>{t('own.attachments')}</h4>
         <ul class="files">
@@ -645,10 +688,13 @@
   {/if}
   {#snippet actions()}
     {#if doc?.datei_sha256}<button class="btn" type="button" onclick={showFile}>{doc.datei_typ === 'application/pdf' ? t('pdf.show') : t('pdf.download')}</button>{/if}
+    {#if aiReady && aiReadable(doc)}
+      <button class="btn" type="button" onclick={aiRead} disabled={busy || aiBusy} title={t('incoming.ai_read_hint')}>{aiBusy ? t('incoming.ai_reading') : t('incoming.ai_read')}</button>
+    {/if}
     {#if doc?.status === 'neu'}
-      <button class="btn danger" type="button" onclick={discard} disabled={busy}>{t('incoming.discard')}</button>
-      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy}>{t('common.save')}</button>
-      <button class="btn primary" type="button" onclick={release} disabled={busy}>{t('incoming.release')}</button>
+      <button class="btn danger" type="button" onclick={discard} disabled={busy || aiBusy}>{t('incoming.discard')}</button>
+      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy || aiBusy}>{t('common.save')}</button>
+      <button class="btn primary" type="button" onclick={release} disabled={busy || aiBusy}>{t('incoming.release')}</button>
     {:else if doc?.status === 'freigegeben'}
       <button class="btn danger" type="button" onclick={cancelDoc} disabled={busy}>{t('incoming.cancel')}</button>
       {#if Number(doc.saldo) > 0 && !doc.gutschrift}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}

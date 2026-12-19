@@ -397,6 +397,29 @@ commençant par
 ou
 .BR https:// .
 Vide\~: pas de recherche web.
+.TP
+.BR Belege " (0 ou 1 ; défaut : 0)"
+1 : lire avec le modèle image les factures fournisseurs numérisées (PDF sans
+couche texte, photos ; jamais ZUGFeRD/XRechnung) à la relève du courrier et au
+téléversement. Préremplit seulement la pièce (reste nouvelle), rien n'est comptabilisé.
+Les PDF numérisés nécessitent
+.BR pdftoppm (1)
+(paquet poppler-utils).
+.TP
+.BR BelegeServer " (nom ; défaut : vide)"
+Serveur pour lire les pièces ; vide : le serveur par défaut.
+.TP
+.BR BelegeModell " (modèle ; défaut : vide)"
+Modèle pour lire les pièces ; vide : le modèle du serveur au rôle
+.BR bild ,
+sinon son modèle de chat. Il doit lire les images.
+.TP
+.BR BelegeSeiten " (1\(en5 ; défaut : 2)"
+Pages d'un PDF lues par pièce.
+.TP
+.BR BelegeKontext " (tokens ; défaut : 32768)"
+Fenêtre de contexte du modèle ; environ 2400 tokens par page (1600 px), les
+pages qui ne tiennent pas sont laissées de côté.
 .SS [KI \fInom\fP]
 Une section par serveur d'IA doté d'une API compatible OpenAI (par exemple un
 serveur local)\~; le nom après

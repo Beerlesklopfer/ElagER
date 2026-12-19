@@ -395,6 +395,29 @@ que empieza por
 o
 .BR https:// .
 Vacío: sin búsqueda web.
+.TP
+.BR Belege " (0 o 1; predeterminado: 0)"
+1: leer con el modelo de imagen las facturas recibidas escaneadas (PDF sin capa
+de texto, fotos; nunca ZUGFeRD/XRechnung) al recoger el correo y al subir.
+Solo rellena el comprobante (sigue nuevo), no se contabiliza nada.
+Los PDF escaneados necesitan
+.BR pdftoppm (1)
+(paquete poppler-utils).
+.TP
+.BR BelegeServer " (nombre; predeterminado: vacío)"
+Servidor para leer comprobantes; vacío: el servidor predeterminado.
+.TP
+.BR BelegeModell " (modelo; predeterminado: vacío)"
+Modelo para leer comprobantes; vacío: el modelo del servidor con el rol
+.BR bild ,
+si no su modelo de chat. Debe leer imágenes.
+.TP
+.BR BelegeSeiten " (1\(en5; predeterminado: 2)"
+Páginas de un PDF leídas por comprobante.
+.TP
+.BR BelegeKontext " (tokens; predeterminado: 32768)"
+Ventana de contexto del modelo; unos 2400 tokens por página (1600 px), las
+páginas que no caben se omiten.
 .SS [KI \fInombre\fP]
 Una sección por servidor de IA con API compatible con OpenAI (por ejemplo un
 servidor local); el nombre tras

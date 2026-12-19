@@ -392,6 +392,29 @@ a começar por
 ou
 .BR https:// .
 Vazio: sem pesquisa web.
+.TP
+.BR Belege " (0 ou 1; padrão: 0)"
+1: ler com o modelo de imagem as faturas recebidas digitalizadas (PDF sem camada
+de texto, fotos; nunca ZUGFeRD/XRechnung) ao obter o correio e ao carregar.
+Só preenche o comprovativo (fica novo), nada é lançado.
+PDF digitalizados precisam de
+.BR pdftoppm (1)
+(pacote poppler-utils).
+.TP
+.BR BelegeServer " (nome; padrão: vazio)"
+Servidor para ler comprovativos; vazio: o servidor predefinido.
+.TP
+.BR BelegeModell " (modelo; padrão: vazio)"
+Modelo para ler comprovativos; vazio: o modelo do servidor com o papel
+.BR bild ,
+senão o seu modelo de chat. Tem de ler imagens.
+.TP
+.BR BelegeSeiten " (1\(en5; padrão: 2)"
+Páginas de um PDF lidas por comprovativo.
+.TP
+.BR BelegeKontext " (tokens; padrão: 32768)"
+Janela de contexto do modelo; cerca de 2400 tokens por página (1600 px), as
+páginas que não cabem ficam de fora.
 .SS [KI \fInome\fP]
 Uma secção por servidor de IA com API compatível com OpenAI (por exemplo um
 servidor local); o nome a seguir a

@@ -91,7 +91,7 @@ pub(crate) fn has_order_ref(schema: &crate::db::Schema) -> bool {
 }
 
 /// E-invoice formats: their type code is fixed (it comes from the file).
-const EINVOICE_FORMATS: &[&str] = &["zugferd", "xrechnung_cii", "xrechnung_ubl"];
+pub(crate) const EINVOICE_FORMATS: &[&str] = &["zugferd", "xrechnung_cii", "xrechnung_ubl"];
 
 /// `Zuordnung` of the supplier: found by VAT id, IBAN or name (prefill), or chosen.
 pub const MATCH_NAME: &str = "name";
@@ -936,6 +936,10 @@ pub struct Prefill {
     /// a document with the same supplier and invoice number (EB…)
     pub doppelt: Option<String>,
     pub datei_sha256: Option<String>,
+    /// read by the AI (a scan without e-invoice data, `crate::belegocr`): the
+    /// fields filled and the note for the remark
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ki: Option<crate::belegocr::KiRead>,
 }
 
 fn norm(s: &str) -> String {
@@ -1014,14 +1018,29 @@ pub async fn order_project(db: &Db, id: i64) -> Result<Option<i64>> {
 }
 
 /// Reads `bytes` and looks up supplier, order and an earlier document.
+#[cfg(test)]
 pub async fn prefill(db: &Db, name: &str, bytes: &[u8]) -> Result<Prefill> {
+    prefill_with(db, name, bytes, None).await
+}
+
+/// Like [`prefill`]; with `ocr` (the automatic AI reading switched on) a scan
+/// without e-invoice data is read by the AI first (`crate::belegocr`; failures
+/// are notes, never errors).
+pub async fn prefill_with(db: &Db, name: &str, bytes: &[u8], ocr: Option<&crate::belegocr::Auto>) -> Result<Prefill> {
     if bytes.len() > MAX_FILE {
         return Err(invalid(format!("Datei ist zu groß (höchstens {} MB)", MAX_FILE >> 20)));
     }
-    let read = read_file(name, bytes).await?;
+    let mut read = read_file(name, bytes).await?;
+    let ki = match ocr {
+        Some(o) => {
+            let own = crate::incomingmail::Own::ids(db).await?;
+            crate::belegocr::auto_fill(o, name, bytes, &mut read, &own).await
+        }
+        None => None,
+    };
     let mut hints = read.hints_clone();
     let found = match_supplier(db, &read, &mut hints).await?;
-    let mut p = Prefill { read, datei_sha256: Some(sha256(bytes)), ..Default::default() };
+    let mut p = Prefill { read, datei_sha256: Some(sha256(bytes)), ki, ..Default::default() };
     if let Some((id, how)) = found {
         p.adr_id = Some(id);
         p.treffer = Some(how.into());
@@ -1058,6 +1077,11 @@ impl Read {
     fn hints_clone(&self) -> Vec<String> {
         self.hinweise.clone()
     }
+}
+
+/// Another document (not `not`) of supplier `adr` with invoice number `nr`.
+pub(crate) async fn duplicate_of(db: &Db, adr: i64, nr: &str, not: i64) -> Result<Option<String>> {
+    duplicate(db, adr, nr, Some(not)).await
 }
 
 /// A document (not discarded or cancelled) of supplier `adr` with invoice number `nr`.
@@ -1284,7 +1308,7 @@ impl Form {
             netto_0: r.netto_0,
             bestellung_id: p.bestellung_id,
             projekt_id: p.projekt_id,
-            lieferant_auftrag: r.bestellung.clone(),
+            lieferant_auftrag: r.lieferant_auftrag.clone().or_else(|| r.bestellung.clone()),
             belegtyp: r.typ.as_deref().map(|t| t.trim().chars().take(3).collect()).filter(|t: &String| !t.is_empty()),
             zuordnung: p.adr_id.and(p.treffer.clone()),
             ..Default::default()
@@ -1634,7 +1658,14 @@ fn given_ustid(input: &Map<String, J>, f: &Form) -> Option<Option<String>> {
 /// Captures a document (status neu): `input` holds the fields (see
 /// [`FIELDS`]); with a file and `prefill`, what the file says fills the
 /// fields `input` does not name. Nothing is booked.
+#[cfg(test)]
 pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option<NewFile>, prefill_fields: bool) -> Result<IncomingDoc> {
+    create_with(db, actor, input, file, prefill_fields, None).await
+}
+
+/// Like [`create`]; with `ocr` and `prefill_fields` a scan is read by the AI
+/// (`crate::belegocr`) and its note goes into the remark unless `input` names one.
+pub async fn create_with(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option<NewFile>, prefill_fields: bool, ocr: Option<&crate::belegocr::Auto>) -> Result<IncomingDoc> {
     require(&*db.schema().await)?;
     if let Some(f) = &file {
         if f.bytes.len() > MAX_FILE {
@@ -1645,7 +1676,7 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
         }
     }
     let pre = match &file {
-        Some(nf) => Some(prefill(db, &nf.name, &nf.bytes).await?),
+        Some(nf) => Some(prefill_with(db, &nf.name, &nf.bytes, ocr.filter(|_| prefill_fields)).await?),
         None => None,
     };
     let format = pre.as_ref().map(|p| p.read.format.clone());
@@ -1653,11 +1684,17 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
         (Some(p), true) => Form::from_prefill(p),
         _ => Form::default(),
     };
+    if let (Some(k), true) = (pre.as_ref().and_then(|p| p.ki.as_ref()), prefill_fields) {
+        let notes: Vec<String> = std::iter::once(k.vermerk.clone()).chain(pre.as_ref().map(|p| p.read.hinweise.clone()).unwrap_or_default()).collect();
+        form.bemerkung = Some(notes.join("\n"));
+    }
     apply(&mut form, input)?;
     // type code and how the supplier was found come from the file, also
     // when the client sent the (prefilled, reviewed) fields itself
     let from_file = pre.as_ref().map(Form::from_prefill).unwrap_or_default();
-    if let Some(ft) = from_file.belegtyp {
+    // only an e-invoice fixes the type code (one read from a scan is a proposal)
+    let einvoice = pre.as_ref().is_some_and(|p| EINVOICE_FORMATS.contains(&p.read.format.as_str()));
+    if let Some(ft) = from_file.belegtyp.filter(|_| einvoice) {
         // the e-invoice says what it is; by hand only without one
         if input.contains_key("belegtyp") && form.belegtyp.as_deref() != Some(ft.as_str()) {
             return Err(invalid(format!("Belegtyp {ft} steht in der E-Rechnung und ist nicht änderbar")));
@@ -1689,6 +1726,12 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
 
 /// Changes a document while it is `neu`: the keys of `input` (null clears).
 pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> Result<IncomingDoc> {
+    update_matched(db, actor, id, input, None).await
+}
+
+/// Like [`update`]; `matched`: how a changed supplier was found (by the AI
+/// reading: ustid | iban | name) instead of „manuell“.
+pub(crate) async fn update_matched(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>, matched: Option<&str>) -> Result<IncomingDoc> {
     let d = get(db, id).await?;
     if d.status != NEW {
         return Err(conflict(format!("Eingangsbeleg {} ist {}: nur neue Belege sind änderbar (Korrektur per Storno)", d.belegnr, d.status)));
@@ -1702,7 +1745,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
         return Err(invalid(format!("Eingangsbeleg {}: eine Gutschrift kann sich nicht auf sich selbst beziehen", d.belegnr)));
     }
     if f.adr_id != d.adr_id {
-        f.zuordnung = f.adr_id.map(|_| MATCH_MANUAL.to_string());
+        f.zuordnung = f.adr_id.map(|_| matched.unwrap_or(MATCH_MANUAL).to_string());
     }
     if let (Some(neu), Some(alt)) = (f.eingang_am, d.eingang_am) {
         if neu.year() != alt.year() {

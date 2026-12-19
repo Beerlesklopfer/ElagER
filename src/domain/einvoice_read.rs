@@ -67,6 +67,9 @@ pub struct Read {
     pub lieferant_steuernr: Option<String>,
     /// the buyer's order reference (BT-13): our purchase order number
     pub bestellung: Option<String>,
+    /// the supplier's own order number (only read from scans, `crate::belegocr`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lieferant_auftrag: Option<String>,
     pub brutto: Option<Decimal>,
     pub netto_19: Option<Decimal>,
     pub ust_19: Option<Decimal>,
