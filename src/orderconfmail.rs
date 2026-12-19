@@ -7,17 +7,22 @@
 //! * Accounts: every active account with IMAP and the purpose
 //!   `bestellungen`; when none has it, the account of the incoming invoices
 //!   (`eingangsrechnungen`, `crate::incomingmail::account_of`).
+//! * When: on demand (REST, MCP) and automatically after the invoice poll
+//!   (`incomingmail::poll`, the run of `[Mail] Antwortabruf`); the invoice
+//!   poll leaves the mails [`Classifier::is_ab`] recognises alone.
 //! * Folders: the inbox of the account (`Ordner_Eingang`, else INBOX) and,
-//!   on the account of the incoming invoices, also `ElageR/erfasst`: the
-//!   invoice poll moves every mail with a PDF there, an AB with its PDF too.
-//!   Only read (EXAMINE, BODY.PEEK): no mail is moved, flagged or marked read
-//!   by the fetch. The last [`SCAN_DAYS`] days, at most [`MAX_SCAN`] mails
-//!   per folder.
+//!   on the account of the incoming invoices, also `ElageR/erfasst` (where
+//!   the invoice poll put ABs before it learnt to leave them). Only read
+//!   (EXAMINE, BODY.PEEK): no mail is ever moved; \Seen only after apply.
+//!   The last [`SCAN_DAYS`] days, at most [`MAX_SCAN`] mails per folder,
+//!   newest first; UIDs up to the last one looked at (per folder and
+//!   UIDVALIDITY, in `elager_meta`) are skipped unless `alle`.
 //! * A mail is looked at only when its sender maps to a supplier address
-//!   (`orderconf::match_sender`) or it answers one of our purchase orders;
-//!   then it must look like an AB (`orderconf_parse::detect`; a reply also
-//!   with a PDF or positions). Known Message-IDs are skipped before the body
-//!   is fetched.
+//!   (`orderconf::match_sender`) or it answers one of our purchase orders,
+//!   and its subject does not name an invoice, shipping notice or newsletter
+//!   (before the body is fetched); then it must look like an AB
+//!   (`orderconf_parse::detect`; a reply also with a PDF). Known Message-IDs
+//!   are skipped. A mail that fails is a note; the run goes on.
 //! * Reading: the HTML part with its table cells (`html_to_text`), else the
 //!   text part; when neither gives positions, the text of the PDF
 //!   attachments (`datasheet_text`, in its child process). Head fields
@@ -342,7 +347,7 @@ pub async fn fetch_with<S: MailStore>(db: &Db, s: &mut S, a: &MailAccount, dry_r
         uids.reverse();
         for chunk in uids.chunks(CHUNK) {
             let mut heads = s.fetch_headers(chunk).await?;
-            heads.sort_by(|x, y| y.uid.cmp(&x.uid));
+            heads.sort_by_key(|x| std::cmp::Reverse(x.uid));
             for h in heads {
                 if std::time::Instant::now() > deadline {
                     out.hinweise.push(format!("Mailkonto {}: Zeit für diesen Abruf aufgebraucht, der Rest folgt beim nächsten Abruf", a.kurzname));
@@ -436,8 +441,8 @@ async fn look_at<S: MailStore>(
         out.keine_ab += 1;
         return Ok(());
     }
-    if !known_nrs.contains_key(&sender.adr_id) {
-        known_nrs.insert(sender.adr_id, oc::known_numbers(db, sender.adr_id).await?);
+    if let std::collections::hash_map::Entry::Vacant(e) = known_nrs.entry(sender.adr_id) {
+        e.insert(oc::known_numbers(db, sender.adr_id).await?);
     }
     let (parsed, quelle, text) = read(&parts, &known_nrs[&sender.adr_id]).await;
     let c = Capture {

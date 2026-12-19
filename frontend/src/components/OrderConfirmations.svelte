@@ -19,6 +19,8 @@
   let filter = $state('neu');
   let rows = $state([]);
   let fetching = $state(false);
+  // also mails looked at in earlier runs
+  let again = $state(false);
   let fetched = $state(null);
 
   async function load() {
@@ -36,7 +38,7 @@
   async function fetchNow(dryRun) {
     fetching = true;
     try {
-      fetched = await api.post('/order-confirmations/fetch', { dry_run: dryRun });
+      fetched = await api.post('/order-confirmations/fetch', { dry_run: dryRun, alle: again });
       if (!dryRun) toast(t('oc.fetched', { n: fetched.erfasst }));
       load();
     } catch (e) { fail(e); } finally { fetching = false; }
@@ -49,8 +51,17 @@
   let busy = $state(false);
   function setView(v) {
     view = v;
-    // all proposals are ticked at first; the user unticks what should not happen
-    ticked = Object.fromEntries((v.aenderungen ?? []).map((c) => [c.key, true]));
+    // clear proposals are ticked at first; ambiguous ones (packs or pieces) wait for a choice
+    ticked = Object.fromEntries((v.aenderungen ?? []).map((c) => [c.key, !!c.vorgewaehlt]));
+  }
+  // one quantity per order line: packs (menge) or pieces (menge_stueck)
+  function tick(c, on) {
+    const next = { ...ticked, [c.key]: on };
+    if (on && c.art.startsWith('menge')) {
+      const other = c.art === 'menge' ? `menge_stueck:${c.bestellen_id}` : `menge:${c.bestellen_id}`;
+      if (other in next) next[other] = false;
+    }
+    ticked = next;
   }
   async function openAb(id) {
     try { setView(await api.get(`/order-confirmations/${id}`)); open = true; } catch (e) { fail(e); }
@@ -67,8 +78,10 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   async function apply() {
-    if (busy || !keys.length) return;
-    if (!(await ask({ title: t('oc.apply'), text: t('oc.apply_text', { n: keys.length }), ok: t('oc.apply') }))) return;
+    if (busy) return;
+    // without ticks: the AB is closed and the assignment recorded, no order line changes
+    const text = keys.length ? t('oc.apply_text', { n: keys.length }) : t('oc.apply_none_text');
+    if (!(await ask({ title: t('oc.apply'), text, ok: t('oc.apply') }))) return;
     busy = true;
     try {
       const r = await api.post(`/order-confirmations/${view.id}/apply`, { aenderungen: keys, confirm: true });
@@ -115,6 +128,7 @@
       </select>
       <button class="btn" onclick={() => fetchNow(true)} disabled={fetching} title={t('oc.check_hint')}>{t('oc.check')}</button>
       <button class="btn primary" onclick={() => fetchNow(false)} disabled={fetching} title={t('oc.fetch_hint')}>{fetching ? t('oc.fetching') : t('oc.fetch')}</button>
+      <label class="check small" title={t('oc.again_hint')}><input type="checkbox" bind:checked={again} /> {t('oc.again')}</label>
     </div>
     {#if fetched}
       <div class="note">
@@ -124,6 +138,7 @@
         {#if fetched.dry_run && fetched.gefunden.length}
           <ul class="small">{#each fetched.gefunden as f}<li>{f.lieferant}: {f.betreff ?? ''} {#if f.auftrag}· <span class="mono">{f.auftrag}</span>{/if} · {t('oc.n_positions', { n: f.positionen })}</li>{/each}</ul>
         {/if}
+        {#if fetched.fehler}<div class="small warn">{t('oc.result_errors', { n: fetched.fehler })}</div>{/if}
         {#each fetched.hinweise as h}<div class="small warn">{h}</div>{/each}
       </div>
     {/if}
@@ -161,7 +176,7 @@
     <div class="form">
       <p><span class="pill {statusClass(view.status)}">{t(`oc.status.${view.status}`)}</span>
         <strong>{view.lieferant ?? t('oc.no_supplier')}</strong>
-        {#if view.erkannt}<span class="small muted">({t('oc.recognised_by', { how: view.erkannt })})</span>{/if}
+        {#if view.erkannt}<span class="small muted">({t(`oc.how.${view.erkannt}`)})</span>{/if}
         {#if view.auftrag_datum} · {date(view.auftrag_datum)}{/if}
         {#if view.kunden_nr} · {t('po.customer_no')} <span class="mono">{view.kunden_nr}</span>{/if}
         {#if view.bestellung_nr} · {t('oc.our_po')} <span class="mono">{view.bestellung_nr}</span>{:else if view.bezug} · {t('oc.reference')} <span class="mono">{view.bezug}</span>{/if}</p>
@@ -202,7 +217,7 @@
             {#each changesOf(p.nr) as c (c.key)}
               <tr class="change">
                 <td></td>
-                <td colspan="6"><label class="check"><input type="checkbox" bind:checked={ticked[c.key]} /> {c.text}</label></td>
+                <td colspan="6"><label class="check" class:choose={!c.vorgewaehlt}><input type="checkbox" checked={!!ticked[c.key]} onchange={(e) => tick(c, e.currentTarget.checked)} /> {c.text}</label></td>
               </tr>
             {/each}
           {/each}
@@ -232,7 +247,7 @@
       <button class="btn quiet" type="button" disabled={busy} onclick={() => setStatus('neu')}>{t('oc.to.neu')}</button>
     {/if}
     <button class="btn" type="button" onclick={() => (open = false)}>{t('common.close')}</button>
-    {#if view?.status === 'neu'}<button class="btn primary" type="button" disabled={busy || !keys.length} onclick={apply}>{t('oc.apply')}</button>{/if}
+    {#if view?.status === 'neu'}<button class="btn primary" type="button" disabled={busy} onclick={apply} title={keys.length ? '' : t('oc.apply_none_hint')}>{t('oc.apply')}</button>{/if}
   {/snippet}
 </Modal>
 
@@ -246,6 +261,7 @@
   .strong { font-weight: 700; }
   tr.unclear { background: var(--amber-tint); }
   tr.change td { border-top: 0; padding-top: 0; }
+  label.choose { color: var(--amber); }
   .pill { font-size: 0.85rem; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-2); white-space: nowrap; }
   .pill.ok { border-color: var(--green); }
   .pill.warn { border-color: var(--amber); color: inherit; }

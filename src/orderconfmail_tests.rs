@@ -100,7 +100,7 @@ fn accounts_and_own_mail() {
     b.kurzname = "einkauf".into();
     let list = vec![a.clone(), b];
     assert_eq!(accounts_of(&list).iter().map(|x| x.kurzname.as_str()).collect::<Vec<_>>(), vec!["einkauf"]);
-    assert_eq!(accounts_of(&[a.clone()]).iter().map(|x| x.kurzname.as_str()).collect::<Vec<_>>(), vec!["rechnung"]);
+    assert_eq!(accounts_of(std::slice::from_ref(&a)).iter().map(|x| x.kurzname.as_str()).collect::<Vec<_>>(), vec!["rechnung"]);
     assert!(accounts_of(&[account(&["rechnungsversand"])]).is_empty());
 }
 

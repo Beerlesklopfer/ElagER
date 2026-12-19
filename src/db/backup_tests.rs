@@ -364,7 +364,8 @@ async fn upgrade_to_v42() {
         assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(41));
         assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
     }
-    assert_eq!(ddl::DDL_VERSION, PROCEDURE_DDL_VERSION);
+    // later versions keep the procedure (v43 #209, v44 order confirmations)
+    assert!(ddl::DDL_VERSION >= PROCEDURE_DDL_VERSION);
     // the procedure is part of the upgrade on the servers, and of uninstall
     for b in [Backend::Postgres, Backend::MySql] {
         let up = ddl::upgrade_statements(b);

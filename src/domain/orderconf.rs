@@ -50,6 +50,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(test)]
 use std::str::FromStr;
 
 /// Status values.
@@ -143,7 +144,7 @@ pub struct AdrKeys {
 }
 
 /// The supplier a mail came from.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Sender {
     pub adr_id: i64,
     pub name: String,
@@ -519,7 +520,7 @@ pub fn de(x: f64, dp: u32) -> String {
     let digits: Vec<char> = int.trim_start_matches('-').chars().collect();
     let mut g = String::new();
     for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             g.push('.');
         }
         g.push(*c);
@@ -913,8 +914,8 @@ pub async fn list(db: &Db, status: Option<&str>, limit: Option<i64>) -> Result<V
         let n = p.len();
         let changes = match (h.status == NEW, h.adr_id) {
             (true, Some(a)) => {
-                if !open.contains_key(&a) {
-                    open.insert(a, open_lines(db, a).await?);
+                if let std::collections::hash_map::Entry::Vacant(e) = open.entry(a) {
+                    e.insert(open_lines(db, a).await?);
                 }
                 view_with(db, h.clone(), p, open[&a].clone()).await?.aenderungen.len()
             }
@@ -1004,12 +1005,6 @@ pub struct Capture {
     #[serde(skip)]
     pub anhaenge: Vec<(String, String, Vec<u8>)>,
     pub anhang_namen: Vec<String>,
-}
-
-impl Default for Sender {
-    fn default() -> Self {
-        Sender { adr_id: 0, name: String::new(), erkannt: String::new() }
-    }
 }
 
 /// `s` trimmed, at most `n` characters, without NUL (PostgreSQL refuses it in text).
@@ -1369,11 +1364,6 @@ pub struct ApplyInput {
     pub aenderungen: Vec<String>,
     #[serde(default)]
     pub confirm: bool,
-}
-
-/// A decimal from a stored text (tests, MCP).
-pub fn dec(s: &str) -> Decimal {
-    Decimal::from_str(s).unwrap_or_default()
 }
 
 #[cfg(test)]
