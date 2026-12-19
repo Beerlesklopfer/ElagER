@@ -207,25 +207,38 @@ Zwei Belege, die ElageR selbst als PDF erstellt – beide landen als Eingangsbel
 
 ### Wareneingang ohne Rechnung (WE/RE-Verrechnung)
 
-Kommt die Ware vor der Rechnung, bucht ElageR den Wareneingang schon beim **Einlagern**. Das gilt für Bestellungen, Wareneingangs-Assistent, Kanban-Scan und MCP `receive_order`. Voraussetzungen: Firmendaten sind angelegt, die Bestellposition gehört zu einem Bestellschein (`BE…`) und hat einen Preis. Dann bucht ElageR je Lagerbewegung genau einmal **Wareneingang an WE/RE-Verrechnung** (SKR03 3200 an 1792, SKR04 5200 an 3630).
+Kommt die Ware vor der Rechnung, bucht ElageR den Wareneingang schon beim **Einlagern** – mit oder ohne Bestellschein. Das gilt für Bestellungen, Wareneingangs-Assistent, Kanban-Scan und MCP `receive_order`. Voraussetzungen: Firmendaten sind angelegt, die Bestellposition hat einen Lieferanten und einen Preis. Dann bucht ElageR je Lagerbewegung genau einmal **Wareneingang an WE/RE-Verrechnung** (SKR03 3200 an 1792, SKR04 5200 an 3630).
 
-- **Betrag:** Stück × Stückpreis (Einzelpreis je VPE ÷ VPE, abzüglich Rabatt). Als Kleinunternehmer brutto mit dem Regelsteuersatz des Tages, bei Regelbesteuerung netto.
+- **Lieferant und Preis:** vom versendeten Bestellschein (`BE…`), sonst vom aktiven Lieferanten der Position. Betrag = Stück × Stückpreis (Einzelpreis je VPE abzüglich Rabatt ÷ VPE). Als Kleinunternehmer brutto mit dem Regelsteuersatz des Tages, bei Regelbesteuerung netto.
 - **Datum:** der Tag des Einlagerns. In einem festgeschriebenen Monat bucht ElageR zum 1. des ersten offenen Monats; das Belegdatum steht dann im Text.
-- **Ohne Buchung:** Fehlt der Preis oder der Bestellschein, wird nur eingelagert. Die Meldung sagt, warum keine WE/RE-Buchung entstand („ohne Preis – keine WE/RE-Buchung“).
+- **Ohne Buchung:** Fehlt der Preis oder ist die Kontenzuordnung unvollständig, wird nur eingelagert – das Einlagern scheitert nie an der Buchhaltung. Die Meldung sagt, warum keine WE/RE-Buchung entstand; „ohne Preis“ zeigt ElageR einmal je Sitzung.
+- Die Buchungen beim Einlagern laufen unter dem Recht **Bestand**; sie folgen aus dem Einlagern.
 
-**Rechnung freigeben:** Nennt der Eingangsbeleg die Bestellung (`BE…`), verrechnet die Freigabe zuerst die offenen Wareneingänge dieser Bestellung. Der älteste Eingang kommt zuerst, verrechnet wird höchstens bis zum Rechnungsbetrag, nie mehr als offen. Gebucht wird dafür **WE/RE-Verrechnung an Verbindlichkeiten** (bzw. an Bank, Kasse, PayPal oder Privateinlage, wenn schon bezahlt). Nur der Rest der Rechnung geht wie bisher auf den Aufwand des Belegs, also Versand, Mehrpreis oder noch nicht gelieferte Ware. Die Verbindlichkeit ist immer der ganze Rechnungsbetrag.
+**Rechnung freigeben:** Die Freigabe verrechnet offene Wareneingänge **desselben Lieferanten**, älteste zuerst, höchstens bis zum Rechnungsbetrag, nie mehr als offen. Welche, entscheidet in dieser Reihenfolge:
+
+1. die im Freigabedialog **ausgewählten** Wareneingänge,
+2. der **Bestellschein** des Belegs (`BE…`),
+3. die **Auftragsnr. des Lieferanten** im Beleg (z. B. Reichelt I-189846; bei E-Rechnungen aus der Bestellreferenz vorbelegt). Sie muss zur Bestellnr. der Position passen; Leerzeichen, Bindestriche und Groß-/Kleinschreibung zählen nicht.
+4. Passt nichts, hat der Lieferant aber offene Wareneingänge, zeigt die Freigabe sie zur **Auswahl**. „Ohne Zuordnung“ bucht den ganzen Betrag wie bisher als Aufwand.
+
+Gebucht wird **WE/RE-Verrechnung an Verbindlichkeiten** (bzw. an Bank, Kasse, PayPal oder Privateinlage, wenn schon bezahlt). Nur der Rest der Rechnung geht wie bisher auf den Aufwand des Belegs, also Versand, Mehrpreis oder noch nicht gelieferte Ware. Die Verbindlichkeit ist immer der ganze Rechnungsbetrag; der Bestätigungstext zeigt die Aufteilung.
 
 - **Teilrechnung:** Bleibt nach der Freigabe etwas offen, fragt ElageR, ob es die **Schlussrechnung** ist.
   - **Nein:** Der Rest bleibt offen und wartet auf die nächste Rechnung.
-  - **Ja:** Der Rest wird gegen den Aufwand ausgeglichen (**WE/RE-Verrechnung an Aufwand**). Die Ware war dann beim Einlagern zu hoch bewertet, etwa wegen eines Rabatts.
-- **Rechnung vor der Ware:** Wird nach der Freigabe noch Ware der Bestellung eingelagert, bucht ElageR den Wareneingang und gleicht ihn sofort gegen den schon gebuchten Aufwand der Rechnung aus. Der Aufwand zählt also nur einmal.
+  - **Ja:** Der Rest wird gegen den Aufwand ausgeglichen (**WE/RE-Verrechnung an Aufwand**). Die Ware war dann beim Einlagern zu hoch bewertet, etwa wegen eines Rabatts. Auch Ware, die danach noch kommt, wird ganz ausgeglichen.
+- **Rechnung vor der Ware:** Wird nach der Freigabe noch Ware eingelagert (gleicher Bestellschein oder gleicher Lieferant mit gleicher Auftragsnr.), bucht ElageR den Wareneingang und gleicht ihn sofort gegen den schon gebuchten Aufwand der Rechnung aus. Die Meldung beim Einlagern nennt Beleg und Betrag. Der Aufwand zählt also nur einmal.
+- **Gutschrift des Lieferanten** (Belegtyp 381): gleicht Ware aus, die nach der Rechnung zurückgenommen wurde (siehe Lager, „Wareneingang zurücknehmen“).
 - **Beleg stornieren** bucht auch die Verrechnung zurück: Die Wareneingänge sind wieder offen.
 
-**Liste:** Der Reiter **WE ohne Rechnung** (Verkauf → Buchhaltung) zeigt die offenen Wareneingänge je Position, je Bestellung und je Lieferant. Dazu kommen Wert, Datum des Eingangs und Alter in Tagen; Einträge älter als 30 Tage sind hervorgehoben. Die Summe steht auch in der Summen- und Saldenliste auf dem Verrechnungskonto.
+**Liste:** Der Reiter **WE ohne Rechnung** (Verkauf → Buchhaltung) zeigt die offenen Wareneingänge je Position, je Bestellung und je Lieferant. Dazu kommen Wert, Datum des Eingangs und Alter in Tagen; Einträge älter als 30 Tage sind hervorgehoben. Die Summe steht auch in der Summen- und Saldenliste auf dem Verrechnungskonto. Ein negativer Betrag ist Ware, die nach der Rechnung zurückging: Der Lieferant schuldet eine Gutschrift.
 
-**Nachbuchen:** Ältere Eingänge haben noch keine WE/RE-Buchung. Dafür ein Datum wählen und **Prüfen**: Die Vorschau listet die Eingänge seit diesem Tag ohne WE/RE-Buchung, deren Bestellung noch keine freigegebene Rechnung hat. Erst **Nachbuchen** schreibt die Buchungen, nach Rückfrage.
+**Ausgleichen:** Kommt zu einem Eingang keine Rechnung mehr (oder keine Gutschrift), gleicht **Ausgleichen** in der Liste den offenen Betrag gegen den Wareneingang aus. ElageR fragt nach dem Grund und bucht dann endgültig.
 
-**EÜR:** Das Einlagern ist keine Ausgabe. Die Ware zählt als Ausgabe „Waren, Rohstoffe und Hilfsstoffe“ erst, wenn die Rechnung bezahlt wird (bzw. bei Freigabe, wenn sie schon bezahlt oder privat bezahlt war). Verrechnungskonto und EÜR-Behandlung: **vom Steuerberater prüfen lassen.**
+**Nachbuchen:** Ältere Eingänge haben noch keine WE/RE-Buchung. Dafür ein Datum wählen und **Prüfen**: Die Vorschau listet die Eingänge seit diesem Tag ohne WE/RE-Buchung, deren Bestellung noch keine freigegebene Rechnung hat, bewertet mit dem Preis der Bestellposition. Gebucht werden nur die **angehakten** Eingänge, nach Rückfrage.
+
+> **Achtung – doppelter Aufwand:** War die Ware schon in einer freigegebenen Rechnung als Aufwand gebucht (etwa weil die Rechnung keine Bestellung nannte), verdoppelt das Nachbuchen den Aufwand. Die Vorschau markiert jeden Eingang mit **prüfen**, wenn der Lieferant ab dem Eingangstag freigegebene Belege hat, und hakt ihn nicht vor. Erst die genannten Belege ansehen; steckt die Ware dort schon drin, nicht nachbuchen.
+
+**EÜR:** Das Einlagern, Zurücknehmen und Ausgleichen ist keine Ausgabe. Die Ware zählt als Ausgabe „Waren, Rohstoffe und Hilfsstoffe“ erst, wenn die Rechnung bezahlt wird (bzw. bei Freigabe, wenn sie schon bezahlt oder privat bezahlt war). Verrechnungskonto und EÜR-Behandlung: **vom Steuerberater prüfen lassen.**
 
 ## Zahlungserinnerung
 

@@ -555,6 +555,9 @@ pub struct Received {
     /// Why no WE/RE booking was written (no price, no purchase order, account mapping).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnungen: Vec<String>,
+    /// Goods after the invoice: the incoming documents the receipt was cleared against, with the amount.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ausgleich: Vec<super::we_re::Settled>,
 }
 
 /// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
@@ -565,8 +568,11 @@ pub async fn receive(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Rec
 
 async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Received> {
     let mut tx = db.begin_stock(&actor.user).await?;
-    // Locked read: a second receive of the same line waits and then sees the
-    // updated Lager_MengeVPESum (lock order: bestellen → variant → entries).
+    // Its sent purchase order first (WE/RE; as purchase_order::mark_sent),
+    // then the locked read: a second receive of the same line waits and then
+    // sees the updated Lager_MengeVPESum (lock order: purchase order →
+    // bestellen → variant → entries → supplier).
+    super::we_re::lock_order_of_line(&mut tx, id).await?;
     let o = crud::lock_row(&mut tx, "bestellen", id)
         .await?
         .ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
@@ -663,7 +669,7 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
             .collect(),
         None => vec![super::we_re::Movement { bewegung_id: booking.bewegung_id, stueck }],
     };
-    let fibu = super::we_re::on_receipt(&mut tx, actor, &o, &moves, ep_stueck, today()).await?;
+    let fibu = super::we_re::on_receipt(&mut tx, actor, &o, &moves, today()).await?;
     let summe = schon + menge;
     let status = if summe + 1e-9 >= bestellt { BEST_EINGELAGERT } else { BEST_TEILLIEFERUNG };
     crud::update(
@@ -687,5 +693,6 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         split,
         buchungen: fibu.buchungen,
         warnungen: fibu.warnungen,
+        ausgleich: fibu.ausgleich,
     })
 }

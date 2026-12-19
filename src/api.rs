@@ -424,6 +424,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // stock
         ["stock", ..] => Some(Bestand),
         ["orders", _, "receive"] => Some(Bestand),
+        // taking back a goods receipt (stock withdrawal and its WE/RE reversal)
+        ["orders", "receipts", _, "reverse"] => Some(Bestand),
         ["boxes", id, "raster"] | ["boxes", id, "reserve"] if num(id) => Some(Bestand),
         // orders, supplier offers, prices
         ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] | ["orders", _, "gerber"] => Some(Bestellungen),
@@ -600,6 +602,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/open", get(incoming_open))
         .route("/sales/we-re", get(we_re_open))
         .route("/sales/we-re/backfill", post(we_re_backfill))
+        .route("/sales/we-re/settle", post(we_re_settle))
         .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
         .route("/sales/incoming/poll", post(incoming_poll))
         .route("/sales/incoming/mails", get(incoming_mails))
@@ -654,6 +657,8 @@ pub fn router(state: Shared) -> Router {
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
         .route("/orders/{id}/receive", post(order_receive))
+        .route("/orders/{id}/receipts", get(order_receipts))
+        .route("/orders/receipts/{bewegung_id}/reverse", post(order_receipt_reverse))
         .route("/deliveries", get(deliveries_list))
         .route("/deliveries/open", post(delivery_open))
         .route("/deliveries/match", post(delivery_match))
@@ -1901,6 +1906,20 @@ async fn we_re_backfill(State(st): State<Shared>, User(a): User, Json(b): Json<W
     Ok(Json(domain::we_re::backfill(&st.db, &a, &b.input).await?))
 }
 
+#[derive(Deserialize)]
+struct WeReSettleBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::SettleInput,
+}
+
+/// Clears open WE/RE of chosen receipts against their goods account (WE/RE ausgleichen).
+async fn we_re_settle(State(st): State<Shared>, User(a): User, Json(b): Json<WeReSettleBody>) -> R<domain::we_re::SettleReport> {
+    confirmed(&Confirm { confirm: b.confirm }, "WE/RE ausgleichen")?;
+    Ok(Json(domain::we_re::settle(&st.db, &a, &b.input).await?))
+}
+
 async fn incoming_discard(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::IncomingDoc> {
     confirmed(&c, "Eingangsbeleg verwerfen")?;
     Ok(Json(domain::incoming::discard(&st.db, &a, id).await?))
@@ -2748,6 +2767,25 @@ async fn order_status(State(st): State<Shared>, User(a): User, Path(id): Path<i6
 
 async fn order_receive(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<orders::Receive>) -> R<orders::Received> {
     Ok(Json(orders::receive(&st.db, &a, id, &b).await?))
+}
+
+/// The receipts of an order line (with what was taken back and their WE/RE).
+async fn order_receipts(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::we_re::LineReceipt>> {
+    Ok(Json(domain::we_re::line_receipts(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct ReverseBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::ReverseInput,
+}
+
+/// Takes back (part of) a goods receipt: withdrawal, order line, WE/RE reversal.
+async fn order_receipt_reverse(State(st): State<Shared>, User(a): User, Path(bewegung_id): Path<i64>, Json(b): Json<ReverseBody>) -> R<domain::we_re::Reversed> {
+    confirmed(&Confirm { confirm: b.confirm }, "Wareneingang zurücknehmen")?;
+    Ok(Json(domain::we_re::reverse_receipt(&st.db, &a, bewegung_id, &b.input).await?))
 }
 
 /// Goods receipt: the open deliveries (supplier and order number) for the choice.
@@ -6856,6 +6894,7 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
+        assert_eq!(route_right(&Method::POST, "/orders/receipts/12/reverse"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/purchase-orders"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::POST, "/purchase-orders/3/send"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::PUT, "/purchase-orders/3"), Some(crate::auth::Right::Bestellungen));

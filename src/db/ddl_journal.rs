@@ -52,7 +52,11 @@ use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Co
 use super::Backend;
 
 /// The journal tables (stamp/audit triggers, removed again by uninstall).
-pub const JOURNAL_TABLES: &[&str] = &["elager_buchung", "elager_periode"];
+pub const JOURNAL_TABLES: &[&str] = &["elager_buchung", "elager_periode", RETURNS];
+
+/// (v43) Reversals of goods receipts (`domain::we_re::reverse_receipt`):
+/// append-only, one row per reversal of (part of) a receipt movement.
+pub const RETURNS: &str = "elager_we_ruecknahme";
 
 /// Marker in `elager_meta`: the booking cases new in v32 were added to the
 /// built-in charts already seeded.
@@ -103,6 +107,17 @@ pub(super) const BUCHUNG: &[Col] = &[
     ("Bewegung_ID", Ty::Int, ""),
 ];
 
+const RUECKNAHME: &[Col] = &[
+    // the receipt movement (bauteilbewegung.ID) and the withdrawal that reverses it
+    ("Bewegung_ID", Ty::Int, "NOT NULL"),
+    ("Rueck_Bewegung_ID", Ty::Int, "NOT NULL"),
+    ("Bestellen_ID", Ty::Int, ""),
+    ("Stueck", Ty::Qty, "NOT NULL"),
+    ("Grund", Ty::Str(200), ""),
+    ("Erfasst_Am", Ty::Ts, "NOT NULL"),
+    ("Erfasst_Von", Ty::Str(100), ""),
+];
+
 const PERIODE: &[Col] = &[("Periode", Ty::Str(7), "NOT NULL"), ("Festgeschrieben_Am", Ty::Ts, "NOT NULL"), ("Festgeschrieben_Von", Ty::Str(100), "")];
 
 const MSG_BU: &str = "Buchungen sind unveränderbar (GoBD): Korrektur nur per Gegenbuchung (Storno)";
@@ -111,6 +126,7 @@ const MSG_BETRAG: &str = "Der Betrag einer Buchung muss größer als 0 sein";
 const MSG_PERIODE: &str = "Die Periode der Buchung muss zum Belegdatum passen (JJJJ-MM)";
 const MSG_FEST: &str = "Die Periode ist festgeschrieben: keine Buchung mit Datum in dieser oder einer früheren Periode mehr möglich";
 const MSG_STORNO: &str = "Eine Gegenbuchung muss die Buchung spiegeln (gleicher Betrag, Soll und Haben getauscht)";
+const MSG_RN: &str = "Rücknahmen von Wareneingängen sind unveränderbar (nur neue Rücknahme, Stück > 0)";
 const MSG_WE: &str = "Wareneingang ist schon gebucht: je Lagerbewegung genau eine WE/RE-Buchung";
 const MSG_PE: &str = "Festgeschriebene Perioden sind endgültig: weder änderbar noch löschbar";
 const MSG_PE_NEU: &str = "Periode ist schon festgeschrieben oder ungültig (JJJJ-MM)";
@@ -158,14 +174,24 @@ fn buchung_rules(b: Backend) -> Vec<Rule> {
              AND o.Betrag = NEW.Betrag AND o.Soll_Konto = NEW.Haben_Konto AND o.Haben_Konto = NEW.Soll_Konto)",
             MSG_STORNO,
         ),
-        // (v43) one receipt booking per stock movement: the booking that names a
-        // movement without an incoming document and is no reversal
+        // (v43) one receipt booking per stock movement: case we_re_verrechnung,
+        // naming a movement, without an incoming document and no reversal
         Rule::new(
             "INSERT",
-            "NEW.Bewegung_ID IS NOT NULL AND NEW.Eingangsbeleg_ID IS NULL AND NEW.Storno_Von_ID IS NULL AND EXISTS (SELECT 1 FROM elager_buchung o \
-             WHERE o.Bewegung_ID = NEW.Bewegung_ID AND o.Eingangsbeleg_ID IS NULL AND o.Storno_Von_ID IS NULL)",
+            "NEW.Bewegung_ID IS NOT NULL AND NEW.Buchungsfall = 'we_re_verrechnung' AND NEW.Eingangsbeleg_ID IS NULL AND NEW.Storno_Von_ID IS NULL \
+             AND EXISTS (SELECT 1 FROM elager_buchung o WHERE o.Bewegung_ID = NEW.Bewegung_ID AND o.Buchungsfall = 'we_re_verrechnung' \
+             AND o.Eingangsbeleg_ID IS NULL AND o.Storno_Von_ID IS NULL)",
             MSG_WE,
         ),
+    ]
+}
+
+fn returns_rules(b: Backend) -> Vec<Rule> {
+    vec![
+        Rule::new("INSERT", "NEW.Stueck IS NULL OR NEW.Stueck <= 0", MSG_RN),
+        // the stamp trigger (AendDatum, IDGUID) may write, nothing else
+        Rule::new("UPDATE", frozen(b, RUECKNAHME), MSG_RN),
+        Rule::new("DELETE", "1 = 1", MSG_RN),
     ]
 }
 
@@ -390,9 +416,12 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(columns_v43(b));
     v.push(index(b, false, "elager_buchung_eb_ix", "elager_buchung", "Eingangsbeleg_ID"));
     v.push(index(b, false, "elager_buchung_bew_ix", "elager_buchung", "Bewegung_ID"));
+    v.push(create_table(b, RETURNS, RUECKNAHME, &[]));
+    v.push(index(b, false, "elager_we_ruecknahme_bew_ix", RETURNS, "Bewegung_ID"));
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_buchung", &buchung_rules(b)));
     v.extend(lock_triggers(b, "elager_periode", &periode_rules(b)));
+    v.extend(lock_triggers(b, RETURNS, &returns_rules(b)));
     if b == Backend::Postgres {
         v.extend(pg_truncate_guard());
     }

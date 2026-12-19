@@ -82,6 +82,12 @@ pub(crate) fn has_reference(schema: &crate::db::Schema) -> bool {
     schema.has_col(TABLE, "Bezug_ID")
 }
 
+/// The columns `Lieferant_Auftrag` (the supplier's order number) and
+/// `Schlussrechnung` (v43) exist.
+pub(crate) fn has_order_ref(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, "Lieferant_Auftrag") && schema.has_col(TABLE, "Schlussrechnung")
+}
+
 /// E-invoice formats: their type code is fixed (it comes from the file).
 const EINVOICE_FORMATS: &[&str] = &["zugferd", "xrechnung_cii", "xrechnung_ubl"];
 
@@ -201,6 +207,10 @@ pub struct IncomingDoc {
     /// a credit note's original document (v39) and its number
     pub bezug_id: Option<i64>,
     pub bezug_belegnr: Option<String>,
+    /// the supplier's order number (v43; `bestellen.Auftrag`, e-invoice BuyerOrderReference)
+    pub lieferant_auftrag: Option<String>,
+    /// released as the final invoice of its goods (v43, WE/RE)
+    pub schlussrechnung: bool,
     /// how the supplier was found: ustidnr | iban | name | manuell
     pub zuordnung: Option<String>,
     pub erfasst_von: Option<String>,
@@ -247,13 +257,18 @@ pub(crate) fn length_of(b: Backend, col: &str) -> String {
 
 /// The SELECT of the documents for `schema` (every column it has).
 fn select_for(b: Backend, schema: &crate::db::Schema) -> String {
-    select_sql_with(b, has_private(schema), has_reference(schema))
+    select_sql_with(b, has_private(schema), has_reference(schema), has_order_ref(schema))
 }
 
-fn select_sql_with(b: Backend, v37: bool, v39: bool) -> String {
+fn select_sql_with(b: Backend, v37: bool, v39: bool, v43: bool) -> String {
     let m = |c: &str| dcol(b, &format!("e.{c}"));
     let privat = if v37 { "e.Zahlung_Privat AS zahlung_privat, e.Art AS art, e.Positionen AS positionen" } else { "NULL AS zahlung_privat, NULL AS art, NULL AS positionen" };
-    let privat = format!("{privat}, {} AS bezug_id", if v39 { "e.Bezug_ID" } else { "NULL" });
+    let privat = format!(
+        "{privat}, {} AS bezug_id, {} AS lieferant_auftrag, {} AS schlussrechnung",
+        if v39 { "e.Bezug_ID" } else { "NULL" },
+        if v43 { "e.Lieferant_Auftrag" } else { "NULL" },
+        if v43 { "e.Schlussrechnung" } else { "NULL" }
+    );
     format!(
         "SELECT e.ID, e.Belegnr, e.Status, e.Adr_ID, k.Kreditor_Nr, e.Lieferant_Name, e.Lieferant_Anschrift, e.Lieferant_UStIdNr, e.Lieferant_IBAN, \
          e.Fremd_Belegnr, e.Belegdatum, e.Eingang_Am, e.Faellig, e.Waehrung, {}, {}, {}, {}, {}, {}, e.Buchungsfall, e.Text, e.Zahlungsart, {privat}, \
@@ -326,6 +341,8 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
         belegtyp: opt(r, "belegtyp"),
         gutschrift: opt(r, "belegtyp").as_deref() == Some(CREDIT_NOTE),
         bezug_id: r.int("bezug_id"),
+        lieferant_auftrag: opt(r, "lieferant_auftrag"),
+        schlussrechnung: r.int("schlussrechnung") == Some(1),
         zuordnung: opt(r, "zuordnung"),
         erfasst_von: opt(r, "erfasst_von"),
         freigegeben_am: opt(r, "freigegeben_am"),
@@ -1072,6 +1089,8 @@ pub struct Form {
     pub belegtyp: Option<String>,
     /// a credit note's original document (v39)
     pub bezug_id: Option<i64>,
+    /// the supplier's order number (v43)
+    pub lieferant_auftrag: Option<String>,
     /// not sent by a client: how the supplier was found (see [`MATCH_NAME`])
     pub zuordnung: Option<String>,
 }
@@ -1103,6 +1122,7 @@ pub const FIELDS: &[&str] = &[
     "bemerkung",
     "belegtyp",
     "bezug_id",
+    "lieferant_auftrag",
 ];
 
 impl Form {
@@ -1133,6 +1153,7 @@ impl Form {
             bemerkung: d.bemerkung.clone(),
             belegtyp: d.belegtyp.clone(),
             bezug_id: d.bezug_id,
+            lieferant_auftrag: d.lieferant_auftrag.clone(),
             zuordnung: d.zuordnung.clone(),
         }
     }
@@ -1159,6 +1180,7 @@ impl Form {
             netto_0: r.netto_0,
             bestellung_id: p.bestellung_id,
             projekt_id: p.projekt_id,
+            lieferant_auftrag: r.bestellung.clone(),
             belegtyp: r.typ.as_deref().map(|t| t.trim().chars().take(3).collect()).filter(|t: &String| !t.is_empty()),
             zuordnung: p.adr_id.and(p.treffer.clone()),
             ..Default::default()
@@ -1245,6 +1267,7 @@ pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
                 }
             }
             "bezug_id" => f.bezug_id = j_int(v, k)?,
+            "lieferant_auftrag" => f.lieferant_auftrag = j_text(v, k)?,
             other => return Err(invalid(format!("Feld „{other}“ unbekannt (erlaubt: {})", FIELDS.join(", ")))),
         }
     }
@@ -1258,6 +1281,7 @@ pub fn apply(f: &mut Form, input: &Map<String, J>) -> Result<()> {
     cut(&mut f.lieferant_ustidnr, 30);
     cut(&mut f.lieferant_iban, 34);
     cut(&mut f.fremd_belegnr, 60);
+    cut(&mut f.lieferant_auftrag, 60);
     cut(&mut f.text, 250);
     Ok(())
 }
@@ -1410,6 +1434,11 @@ pub(crate) async fn insert_kind_tx(
         (false, _) => (String::new(), String::new()),
     };
     let mut kind_vals = Vec::new();
+    if let Some(o) = f.lieferant_auftrag.as_deref().filter(|_| has_order_ref(&tx.schema)) {
+        pcol.push_str(", Lieferant_Auftrag");
+        pval.push_str(", ?");
+        kind_vals.push(Value::Text(o.into()));
+    }
     if let Some(b) = f.bezug_id {
         if !has_reference(&tx.schema) {
             return Err(conflict("Der Bezug einer Gutschrift braucht die ElageR-Erweiterung v39"));
@@ -1587,9 +1616,17 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
         (false, false) => "",
     };
     // v39: the original of a credit note (checked in check_form)
-    let (rset, rval) = match has_reference(&tx.schema) {
-        true => (", Bezug_ID = ?", vec![opt_int(f.bezug_id)]),
-        false => ("", vec![]),
+    let (rset, mut rval) = match has_reference(&tx.schema) {
+        true => (", Bezug_ID = ?".to_string(), vec![opt_int(f.bezug_id)]),
+        false => (String::new(), vec![]),
+    };
+    // v43: the supplier's order number
+    let rset = match has_order_ref(&tx.schema) {
+        true => {
+            rval.push(t(&f.lieferant_auftrag));
+            format!("{rset}, Lieferant_Auftrag = ?")
+        }
+        false => rset,
     };
     tx.execute_owned(
         &format!(
@@ -1728,6 +1765,32 @@ pub struct ReleaseOptions {
     /// the order is cleared against the document's booking case
     #[serde(default)]
     pub schlussrechnung: bool,
+    /// goods received not invoiced: the receipts (stock movements) this
+    /// document clears, chosen by the user; without: by purchase order, else
+    /// by the supplier's order number (`lieferant_auftrag`)
+    #[serde(default, deserialize_with = "id_list")]
+    pub bewegungen: Option<Vec<i64>>,
+}
+
+/// A list of ids as JSON array or as text `1,2,3` (query string).
+pub(crate) fn id_list<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<i64>>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum L {
+        Ids(Vec<i64>),
+        Text(String),
+    }
+    match <Option<L> as serde::Deserialize>::deserialize(d)? {
+        None => Ok(None),
+        Some(L::Ids(v)) => Ok(Some(v)),
+        Some(L::Text(t)) => t
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<i64>().map_err(|_| serde::de::Error::custom(format!("bewegungen: Zahl erwartet statt „{s}“"))))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map(Some),
+    }
 }
 
 fn booking_text_of(d: &IncomingDoc) -> String {
@@ -1831,7 +1894,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         false => (acc.get(&case)?, gegen_konto),
         true => (gegen_konto, acc.get(&case)?),
     };
-    let we_re = we_re::plan_release(tx, d, &acc.chart, brutto, o.schlussrechnung).await?;
+    let we_re = we_re::plan_release(tx, d, &acc.chart, brutto, o.schlussrechnung, o.bewegungen.as_deref()).await?;
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
@@ -1866,6 +1929,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
 }
 
 /// What the release of document `id` would book (nothing written).
+#[cfg(test)]
 pub async fn release_plan(db: &Db, id: i64) -> Result<ReleasePlan> {
     release_plan_with(db, id, &ReleaseOptions::default()).await
 }
@@ -1892,6 +1956,7 @@ pub struct Booked {
 
 /// Releases document `id`: books it (expense to payables, or to bank, cash
 /// or PayPal when already paid) and locks it. Explicit only.
+#[cfg(test)]
 pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
     release_with(db, actor, id, &ReleaseOptions::default()).await
 }
@@ -1913,9 +1978,13 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         if let Some(a) = d.adr_id.filter(|a| Some(*a) != first.adr_id) {
             return Err(conflict(format!("Eingangsbeleg {}: Lieferant wurde inzwischen geändert (Adresse {a}) – bitte erneut freigeben", d.belegnr)));
         }
-        // receipts, releases and cancellations of one purchase order one at a time
-        if let Some(b) = d.bestellung_id.filter(|_| !d.gutschrift) {
+        // receipts, releases and cancellations of one purchase order and one
+        // supplier one at a time (lock order: document → purchase order → supplier)
+        if let Some(b) = d.bestellung_id {
             we_re::lock_order(&mut tx, b).await?;
+        }
+        if let Some(a) = d.adr_id.filter(|_| we_re::available(&tx.schema)) {
+            we_re::lock_supplier(&mut tx, a).await?;
         }
         let plan = plan_tx(&mut tx, &d, o).await?;
         let bank = match d.zahlungsart.as_deref() {
@@ -1927,14 +1996,19 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         // first the clearing (its credit is the payables account of the document)
         if let Some(c) = &clearing {
             for x in c.positionen.iter().filter(|x| x.verrechnet > Decimal::ZERO) {
+                // a credit note: payables (or the money refunded) to WE/RE
+                let (soll, haben) = match plan.gutschrift {
+                    true => (plan.soll_konto.clone(), x.konto.clone()),
+                    false => (x.konto.clone(), plan.haben_konto.clone()),
+                };
                 let p = Post {
                     belegdatum: plan.belegdatum,
-                    soll: x.konto.clone(),
-                    haben: plan.haben_konto.clone(),
+                    soll,
+                    haben,
                     kontenrahmen: plan.kontenrahmen.clone(),
                     betrag: x.verrechnet,
                     buchungsfall: we_re::CASE.into(),
-                    belegart: journal::KIND_INVOICE,
+                    belegart: if plan.gutschrift { journal::KIND_CREDIT } else { journal::KIND_INVOICE },
                     belegnr: d.belegnr.clone(),
                     rechnung_id: None,
                     adr_id: d.adr_id,
@@ -1997,8 +2071,10 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
                 nrs.push(journal::post(&mut tx, actor, &p).await?);
             }
         }
+        // the final invoice is remembered: receipts after it clear their rest too
+        let fin = if o.schlussrechnung && !plan.gutschrift && has_order_ref(&tx.schema) { ", Schlussrechnung = 1" } else { "" };
         tx.execute_owned(
-            &format!("UPDATE {TABLE} SET Status = 'freigegeben', Freigegeben_Am = ?, Freigegeben_Von = ? WHERE ID = ?"),
+            &format!("UPDATE {TABLE} SET Status = 'freigegeben', Freigegeben_Am = ?, Freigegeben_Von = ?{fin} WHERE ID = ?"),
             vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(id)],
         )
         .await?;
@@ -2343,9 +2419,12 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
         if d.status != RELEASED {
             return Err(conflict(format!("Eingangsbeleg {} ist {}: nur freigegebene Belege lassen sich stornieren (neue verwerfen)", d.belegnr, d.status)));
         }
-        // WE/RE: a receipt matching this document waits (lock order document → purchase order)
-        if let Some(b) = d.bestellung_id.filter(|_| !d.gutschrift) {
+        // WE/RE: a receipt matching this document waits (lock order document → purchase order → supplier)
+        if let Some(b) = d.bestellung_id {
             we_re::lock_order(&mut tx, b).await?;
+        }
+        if let Some(a) = d.adr_id.filter(|_| we_re::available(&tx.schema)) {
+            we_re::lock_supplier(&mut tx, a).await?;
         }
         let last = rows.iter().filter_map(|b| b.belegdatum).max();
         let am = check_reversal_date(am, last, "der letzten Buchung vom")?;

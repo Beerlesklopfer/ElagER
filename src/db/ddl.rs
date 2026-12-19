@@ -103,7 +103,10 @@
 //!   verknüpfter Geldtransit; nie gelöscht, nur gelöst); Buchungsfall
 //!   `saldenvortrag` für die Eröffnungsbuchung (`db::ddl_bank`, `domain::bank`)
 //! * `elager_buchung.Bewegung_ID` – (ab v43) Wareneingang ohne Rechnung: die
-//!   Lagerbewegung einer WE/RE-Buchung (`db::ddl_journal`, `domain::we_re`)
+//!   Lagerbewegung einer WE/RE-Buchung (`db::ddl_journal`, `domain::we_re`);
+//!   `elager_we_ruecknahme` die Rücknahmen von Wareneingängen (nur anfügen),
+//!   `elager_eingangsbeleg.Lieferant_Auftrag` und `.Schlussrechnung`
+//!   (`db::ddl_incoming`)
 //! * `elager_temp`    – Upgrade-Marker (siehe `db::guard`)
 //!
 //! Versionen: v1 Trigger + Audit, v2 zusätzlich `elager_cad`, v3 `path_hash`

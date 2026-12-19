@@ -13,8 +13,9 @@
   import LabelPrint from './LabelPrint.svelte';
   import { api } from '../lib/api.js';
   import { t, codeText } from '../lib/i18n.svelte.js';
-  import { qty, date, pic, parseQty } from '../lib/format.js';
+  import { qty, date, pic, parseQty, euro } from '../lib/format.js';
   import { toast, fail } from '../lib/toast.svelte.js';
+  import { notifyReceipt } from '../lib/wenr.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { scan } from '../lib/scan.svelte.js';
   import { parseSize } from '../lib/boxsize.js';
@@ -205,8 +206,8 @@
       booked = [...booked, entry];
       last = entry;
       toast(r.split?.meldung ?? t('goods_in.booked', { n: qty(r.stueck), place: entry.place }));
-      // goods received not invoiced: why no WE/RE booking was written
-      for (const w of r.warnungen ?? []) toast(w, 'warn', 8000);
+      // goods received not invoiced: why no WE/RE booking was written, which invoice took the goods
+      notifyReceipt(r, { t, euro, toast });
       window.dispatchEvent(new Event('elager:stock'));
       await reload();
       if (r.status === 3) lines = lines.map((x) => (x.id === l.id ? { ...x, finished: true } : x));

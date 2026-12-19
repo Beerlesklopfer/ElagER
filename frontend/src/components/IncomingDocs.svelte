@@ -88,6 +88,8 @@
       const anschrift = [p.lieferant_strasse, ort, p.lieferant_land].filter(Boolean).join(', ');
       capForm = toForm({
         ...p, fremd_belegnr: p.nummer, belegdatum: p.datum, eingang_am: capForm?.eingang_am || localToday(),
+        // the buyer's order reference of an e-invoice is the supplier's order number (WE/RE)
+        lieferant_auftrag: p.lieferant_auftrag ?? p.bestellung ?? '',
         buchungsfall: capForm?.buchungsfall, lieferant_ustidnr: p.lieferant_ustid, lieferant_anschrift: anschrift,
       });
     } catch (err) { fail(err); } finally { capBusy = false; }
@@ -132,46 +134,90 @@
     busy = true;
     try { setDoc(await api.put(`/sales/incoming/${doc.id}`, body)); toast(t('common.saved')); return true; } catch (err) { fail(err); return false; } finally { busy = false; }
   }
+  // goods received not invoiced (WE/RE): the supplier's open receipts to choose
+  // from when the document names neither purchase order nor order number
+  let pick = $state(null); // { kandidaten, chosen, gutschrift, resolve }
+  let pickOpen = $state(false);
+  function choose(c, gutschrift) {
+    return new Promise((resolve) => { pick = { kandidaten: c.kandidaten, chosen: [], gutschrift, resolve }; pickOpen = true; });
+  }
+  function pickDone(v) {
+    const p = pick;
+    pick = null;
+    pickOpen = false;
+    p?.resolve(v);
+  }
+  // closed with the window's own button: cancelled
+  $effect(() => { if (!pickOpen && pick) pickDone(null); });
+  function togglePick(id, on) {
+    if (!pick) return;
+    pick.chosen = on ? [...pick.chosen, id] : pick.chosen.filter((x) => x !== id);
+  }
+  // how the release found the receipts: purchase order, order number, choice
+  function clearingWhat(c) {
+    if (c.regel === 'bestellung') return t('wenr.rule_order', { nr: c.bestellnr ?? '' });
+    if (c.regel === 'auftrag') return t('wenr.rule_number', { nr: c.auftrag ?? '' });
+    return t('wenr.rule_selection');
+  }
+  const planUrl = (id, schlussrechnung, bewegungen) => `/sales/incoming/${id}/plan${qs({ schlussrechnung, bewegungen: bewegungen?.length ? bewegungen.join(',') : null })}`;
   async function release() {
     if (!(await save())) return;
     let plan;
-    try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
-    // goods received not invoiced (WE/RE): is this the last invoice of the purchase order?
+    let bewegungen = null;
+    try { plan = await api.get(planUrl(doc.id)); } catch (err) { fail(err); return; }
+    // nothing assigned, but the supplier has open receipts: let the user choose
+    if (plan.we_re?.regel === 'keine' && plan.we_re.kandidaten?.length) {
+      const ids = await choose(plan.we_re, plan.gutschrift);
+      if (ids === null) return;
+      if (ids.length) {
+        bewegungen = ids;
+        try { plan = await api.get(planUrl(doc.id, false, bewegungen)); } catch (err) { fail(err); return; }
+      }
+    }
+    // is this the last invoice of these goods?
     let schlussrechnung = false;
-    if (Number(plan.we_re?.offen_nachher) > 0) {
+    if (!plan.gutschrift && Number(plan.we_re?.offen_nachher) > 0 && Number(plan.we_re?.offen_vorher) > 0) {
       schlussrechnung = await ask({
         title: t('wenr.final_title'),
-        text: t('wenr.final_text', { nr: plan.we_re.bestellnr ?? '', offen: euro(plan.we_re.offen_nachher) }),
+        text: t('wenr.final_text', { what: clearingWhat(plan.we_re), offen: euro(plan.we_re.offen_nachher) }),
         ok: t('wenr.final_yes'), cancel: t('wenr.final_no'),
       });
       if (schlussrechnung) {
-        try { plan = await api.get(`/sales/incoming/${doc.id}/plan?schlussrechnung=true`); } catch (err) { fail(err); return; }
+        try { plan = await api.get(planUrl(doc.id, true, bewegungen)); } catch (err) { fail(err); return; }
       }
     }
     const c = plan.we_re;
-    const clearing = c && Number(c.offen_vorher) > 0
-      ? `${t('wenr.release_text', { verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher), nr: c.bestellnr ?? '' })}\n\n`
+    const cleared = c && (Number(c.verrechnet) > 0 || Number(c.ausgleich) > 0);
+    const clearing = cleared
+      ? `${t('wenr.release_text', { what: clearingWhat(c), verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher) })}\n\n`
       : '';
+    const hints = c?.hinweise?.length ? `${c.hinweise.map((h) => `ℹ ${h}`).join('\n')}\n\n` : '';
     // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
     const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     // a credit note books the other way round: payables (or the money refunded) to the expense
     const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
+    const args = {
+      nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
+      soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
+      haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
+      rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
+    };
+    // with WE/RE the document's amount is split: the cleared part debits WE/RE, only the rest the expense
+    const main = cleared && !plan.gutschrift
+      ? t('incoming.release_text_we_re', { ...args, verrechnet: euro(c.verrechnet), we: c.positionen[0]?.konto ?? '', aufwand: euro(c.aufwand) })
+      : t('incoming.release_text', args);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + clearing + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + t('incoming.release_text', {
-        nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
-        soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
-        haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
-        rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
-      }),
+      text: warn + clearing + hints + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
       ok: t('incoming.release_ok'),
       danger: !!warn,
     });
     if (!yes) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung });
+      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung, ...(bewegungen ? { bewegungen } : {}) });
       toast(t('incoming.released', { nr: r.buchungen.join(', ') }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
@@ -373,6 +419,7 @@
     </label>
     {#if f.lieferant_name && !f.adr_id}<p class="small warn wide">{t('incoming.supplier_unknown', { name: f.lieferant_name })}</p>{/if}
     <label class="field">{t('incoming.their_number')}<input bind:value={f.fremd_belegnr} disabled={!editable} maxlength="60" /></label>
+    <label class="field" title={t('incoming.their_order_hint')}>{t('incoming.their_order')}<input bind:value={f.lieferant_auftrag} disabled={!editable} maxlength="60" /></label>
     <label class="field">{t('incoming.doc_date')}<input type="date" bind:value={f.belegdatum} disabled={!editable} /></label>
     <label class="field">{t('incoming.received')}<input type="date" bind:value={f.eingang_am} disabled={!editable || !!doc?.id} /></label>
     <label class="field">{t('sales.due')}<input type="date" bind:value={f.faellig} disabled={!editable} /></label>
@@ -628,6 +675,32 @@
 
 {#if doc}<PdfPreview bind:open={pdfOpen} path={`/sales/incoming/${doc.id}/file`} filename={doc.datei_name ?? `${doc.belegnr}.pdf`} title={doc.belegnr} />{/if}
 
+
+<Modal bind:open={pickOpen} title={t('wenr.pick_title')} width={680} name="wenr-pick">
+  {#if pick}
+    <p class="small">{t(pick.gutschrift ? 'wenr.pick_text_credit' : 'wenr.pick_text')}</p>
+    <table class="data">
+      <thead><tr><th></th><th>{t('wenr.receipt')}</th><th>{t('wenr.order')}</th><th>{t('wenr.item')}</th><th class="num">{t('wenr.pieces')}</th><th class="num">{t('wenr.open')}</th></tr></thead>
+      <tbody>
+        {#each pick.kandidaten as k (k.bewegung_id)}
+          <tr>
+            <td><input type="checkbox" aria-label={t('wenr.pick_one', { id: k.bewegung_id })} checked={pick.chosen.includes(k.bewegung_id)} onchange={(e) => togglePick(k.bewegung_id, e.currentTarget.checked)} /></td>
+            <td>{date(k.datum)}</td>
+            <td class="mono">{k.auftrag ?? k.belegnr ?? '–'}</td>
+            <td>{k.bezeichnung ?? '–'}</td>
+            <td class="num">{k.stueck ?? ''}</td>
+            <td class="num mono">{euro(k.offen)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => pickDone(null)}>{t('common.cancel')}</button>
+    <button class="btn" type="button" onclick={() => pickDone([])}>{t('wenr.pick_none')}</button>
+    <button class="btn primary" type="button" disabled={!pick?.chosen.length} onclick={() => pickDone([...pick.chosen])}>{t('wenr.pick_ok')}</button>
+  {/snippet}
+</Modal>
 <style>
   .toolbar { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 12em; }

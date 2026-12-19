@@ -318,7 +318,11 @@ fn incoming_line(rows: &[Booking], paid_at_release: bool, credit: bool, f: &Filt
             // project result does not count – the document stays its amount
             continue;
         } else if b.buchungsfall == we_re::CASE {
-            // receipts cleared by the document (WE/RE an Verbindlichkeiten …): material
+            // receipts cleared by the document (WE/RE an Verbindlichkeiten …):
+            // material; a credit note's (Verbindlichkeiten an WE/RE) less material
+            if credit {
+                sign = -sign;
+            }
             exp.add(MATERIAL, sign * b.betrag);
             if paid_at_release {
                 paid += sign * b.betrag;

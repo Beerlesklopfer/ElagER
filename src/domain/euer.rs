@@ -202,7 +202,7 @@ async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
             if info.is(c, &b.haben_konto, PAYABLES) {
                 doc.entry(e).or_default().push((goods_of(info, c, &b.soll_konto), b.betrag));
             } else if info.is(c, &b.soll_konto, PAYABLES) {
-                doc.entry(e).or_default().push((b.haben_konto.clone(), -b.betrag));
+                doc.entry(e).or_default().push((goods_of(info, c, &b.haben_konto), -b.betrag));
             }
         } else if b.belegart == journal::KIND_CREDIT {
             continue;

@@ -6,9 +6,10 @@
   import Modal from './Modal.svelte';
   import { api, qs } from '../lib/api.js';
   import { t, codeText } from '../lib/i18n.svelte.js';
-  import { qty, parseQty } from '../lib/format.js';
+  import { qty, parseQty, euro } from '../lib/format.js';
   import { go } from '../lib/router.svelte.js';
   import { toast } from '../lib/toast.svelte.js';
+  import { notifyReceipt } from '../lib/wenr.js';
 
   /** variant: the variant id; part: its part id */
   let { open = $bindable(false), variant = null, part = null } = $props();
@@ -72,8 +73,8 @@
       if (places.length > 1 && !target[o.id]) throw new Error(t('kanban.choose_place'));
       const r = await api.post(`/orders/${o.id}/receive`, { menge, bauteilkiste_id: target[o.id] ?? null });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
-      // goods received not invoiced: why no WE/RE booking was written
-      for (const w of r.warnungen ?? []) toast(w, 'warn', 8000);
+      // goods received not invoiced: why no WE/RE booking was written, which invoice took the goods
+      notifyReceipt(r, { t, euro, toast });
       await load();
     } catch (e) { error = e.message; }
     finally { busy = false; }

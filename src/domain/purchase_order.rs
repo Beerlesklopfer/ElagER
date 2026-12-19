@@ -849,23 +849,28 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
         return Err(invalid("Keine Änderung angegeben"));
     }
     refuse_while_sending(db, id)?;
-    let mut tx = db.begin(&actor.user).await?;
-    let h = locked_draft(&mut tx, id).await?;
-    let adr = h.int("adr_id").unwrap_or_default();
-    let mut d = Data::new();
-    if let Some(ids) = &p.positionen {
-        let (_, rows) = checked_lines(&mut tx, ids, Some(adr), Some(id)).await?;
-        let lines = lines_of(&rows);
-        write_lines(&mut tx, id, &lines).await?;
-        d.insert("summe".into(), decimal::crud_value(sum(&lines), Scale::Money));
-    }
-    if let Some(b) = &p.bemerkung {
-        d.insert("bemerkung".into(), clean_note(b.as_deref())?.map(Value::Text).unwrap_or(Value::Null));
-    }
-    if !d.is_empty() {
-        crud::update(&mut tx, TABLE, id, &d).await?;
-    }
-    tx.commit().await?;
+    // the whole transaction again after a deadlock (it locks the draft, then its lines)
+    crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let h = locked_draft(&mut tx, id).await?;
+        let adr = h.int("adr_id").unwrap_or_default();
+        let mut d = Data::new();
+        if let Some(ids) = &p.positionen {
+            let (_, rows) = checked_lines(&mut tx, ids, Some(adr), Some(id)).await?;
+            let lines = lines_of(&rows);
+            write_lines(&mut tx, id, &lines).await?;
+            d.insert("summe".into(), decimal::crud_value(sum(&lines), Scale::Money));
+        }
+        if let Some(b) = &p.bemerkung {
+            d.insert("bemerkung".into(), clean_note(b.as_deref())?.map(Value::Text).unwrap_or(Value::Null));
+        }
+        if !d.is_empty() {
+            crud::update(&mut tx, TABLE, id, &d).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    })
+    .await?;
     get(db, id).await
 }
 
@@ -1349,6 +1354,12 @@ async fn store_final(store: &Store, v: &View) -> Result<(String, String, Vec<u8>
 /// this supplier; an order number already in a line stays. Returns the lines
 /// changed and what was left out (the mail is out: warnings, no error).
 async fn mark_sent(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: &str, sha: &str) -> Result<(usize, Vec<String>)> {
+    // the whole transaction again after a deadlock (draft first, then its lines
+    // in id order; receipts take a sent purchase order before their line too)
+    crate::db::retry_deadlock(|| mark_sent_once(db, actor, po, v, datei, sha)).await
+}
+
+async fn mark_sent_once(db: &Db, actor: &Actor, po: &PurchaseOrder, v: &View, datei: &str, sha: &str) -> Result<(usize, Vec<String>)> {
     let mut tx = db.begin(&actor.user).await?;
     locked_draft(&mut tx, po.id).await?;
     write_lines(&mut tx, po.id, &v.lines).await?;
