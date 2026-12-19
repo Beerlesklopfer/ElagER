@@ -788,29 +788,34 @@ fn clean_note(n: Option<&str>) -> Result<Option<String>> {
 pub async fn create(db: &Db, actor: &Actor, n: &NewPurchaseOrder) -> Result<PurchaseOrder> {
     ensure(db).await?;
     let note = clean_note(n.bemerkung.as_deref())?;
-    let mut tx = db.begin(&actor.user).await?;
-    let (adr, rows) = checked_lines(&mut tx, &n.positionen, n.lieferant_id, None).await?;
-    let sup = supplier(&mut tx, adr).await?;
-    if sup.gesperrt {
-        return Err(conflict(format!("Lieferant „{}“ ist gesperrt (Adressen → Gesperrt)", sup.party.name)));
-    }
-    let today = super::today();
-    let nummer = sales::next_number(&mut tx, DocKind::PurchaseOrder, today.year()).await?;
-    invoice::check_number(&nummer)?;
-    let lines = lines_of(&rows);
-    let mut d = Data::new();
-    d.insert("nummer".into(), Value::Text(nummer.clone()));
-    d.insert("status".into(), Value::Text(DRAFT.into()));
-    d.insert("datum".into(), Value::Date(today));
-    d.insert("adr_id".into(), Value::Int(adr));
-    d.insert("lieferant_name".into(), Value::Text(sup.party.name.chars().take(100).collect()));
-    d.insert("bemerkung".into(), note.map(Value::Text).unwrap_or(Value::Null));
-    d.insert("summe".into(), decimal::crud_value(sum(&lines), Scale::Money));
-    d.insert("erstellt_von".into(), Value::Text(actor.user.chars().take(100).collect()));
-    let id = crud::insert(&mut tx, TABLE, &d).await?;
-    write_lines(&mut tx, id, &lines).await?;
-    tx.commit().await?;
-    tracing::info!("Bestellung {nummer} an {} angelegt ({})", sup.party.name, actor.user);
+    // the whole transaction again after a deadlock (number range, see `sales::next_number`)
+    let id = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let (adr, rows) = checked_lines(&mut tx, &n.positionen, n.lieferant_id, None).await?;
+        let sup = supplier(&mut tx, adr).await?;
+        if sup.gesperrt {
+            return Err(conflict(format!("Lieferant „{}“ ist gesperrt (Adressen → Gesperrt)", sup.party.name)));
+        }
+        let today = super::today();
+        let nummer = sales::next_number(&mut tx, DocKind::PurchaseOrder, today.year()).await?;
+        invoice::check_number(&nummer)?;
+        let lines = lines_of(&rows);
+        let mut d = Data::new();
+        d.insert("nummer".into(), Value::Text(nummer.clone()));
+        d.insert("status".into(), Value::Text(DRAFT.into()));
+        d.insert("datum".into(), Value::Date(today));
+        d.insert("adr_id".into(), Value::Int(adr));
+        d.insert("lieferant_name".into(), Value::Text(sup.party.name.chars().take(100).collect()));
+        d.insert("bemerkung".into(), note.clone().map(Value::Text).unwrap_or(Value::Null));
+        d.insert("summe".into(), decimal::crud_value(sum(&lines), Scale::Money));
+        d.insert("erstellt_von".into(), Value::Text(actor.user.chars().take(100).collect()));
+        let id = crud::insert(&mut tx, TABLE, &d).await?;
+        write_lines(&mut tx, id, &lines).await?;
+        tx.commit().await?;
+        tracing::info!("Bestellung {nummer} an {} angelegt ({})", sup.party.name, actor.user);
+        Ok(id)
+    })
+    .await?;
     get(db, id).await
 }
 

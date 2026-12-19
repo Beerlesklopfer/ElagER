@@ -1146,7 +1146,7 @@ pub struct Finalized {
 pub async fn finalize(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Finalized> {
     ensure(db).await?;
     let (db, store, actor) = (db.clone(), store.clone(), actor.clone());
-    tokio::spawn(async move { finalize_now(&db, &store, &actor, id).await }).await.map_err(|e| anyhow!("Abschließen abgebrochen: {e}"))?
+    tokio::spawn(async move { crate::db::retry_deadlock(|| finalize_now(&db, &store, &actor, id)).await }).await.map_err(|e| anyhow!("Abschließen abgebrochen: {e}"))?
 }
 
 async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Finalized> {
