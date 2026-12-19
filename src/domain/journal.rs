@@ -790,9 +790,13 @@ pub(crate) fn positive(d: Option<Decimal>, what: &str) -> Result<Option<Decimal>
 /// follows from the balance (≤ 0 ⇒ `bezahlt`). Partial and over-payments
 /// are allowed.
 pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -> Result<PaymentResult> {
-    let mut tx = db.begin(&actor.user).await?;
-    let r = record_payment_tx(&mut tx, actor, id, p).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = record_payment_tx(&mut tx, actor, id, p).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Zahlung zu Rechnung {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
     Ok(r)
 }
@@ -971,9 +975,13 @@ async fn settle(tx: &mut Tx, id: i64, status: &str, f: &str, am: NaiveDate) -> R
 /// payment, not in the future). The status follows the balance again. A
 /// reversed payment cannot be reversed twice.
 pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<PaymentResult> {
-    let mut tx = db.begin(&actor.user).await?;
-    let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Zahlung (Buchung {booking_id}) zu Rechnung {} storniert ({})", r.rechnung_id, actor.user);
     for w in &r.warnungen {
         tracing::warn!("{w}");
@@ -1077,9 +1085,13 @@ pub struct RefundInput {
 /// whole with [`cancel_payment`]. The status follows the balance (a
 /// cancelled invoice stays cancelled).
 pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<PaymentResult> {
-    let mut tx = db.begin(&actor.user).await?;
-    let r = refund_tx(&mut tx, actor, id, p).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = refund_tx(&mut tx, actor, id, p).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Guthaben zu Rechnung {id} erstattet ({}): {}", actor.user, r.buchungen.join(", "));
     Ok(r)
 }

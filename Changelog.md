@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Nummernkreis: kein Deadlock beim ersten Beleg eines Jahres auf MySQL/MariaDB (`fix/nummernkreis-deadlock`)
+
+- **Ursache:** Fehlte die Zeile eines Nummernkreises für das Jahr, liefen zwei gleichzeitige Transaktionen (z. B. zwei Rechnungen ausstellen) beide bis zum `INSERT … ON DUPLICATE KEY UPDATE`; die zweite wartete mit einer Next-Key-Sperre vor der neuen Zeile, die erste legte danach im selben Bereich des Index den nächsten Nummernkreis an (Rechnung → Journal-Buchung) – InnoDB brach mit Fehler 1213 ab. Unter READ COMMITTED sperrt das `SELECT … FOR UPDATE` auf eine fehlende Zeile nichts; der alte Kommentar galt nur für PostgreSQL.
+- **Behebung:** `sales::next_number` legt einen fehlenden Nummernkreis auf MySQL/MariaDB nur noch unter einer Zeilensperre auf `elager_meta` (`ddl_version`) an und liest danach erneut; die zweite Transaktion wartet auf diese Sperre statt auf eine Lückensperre und findet die Zeile fertig vor. Gilt für alle Nummernkreise (RE, GS, LS, BE, AN, BU, EB). PostgreSQL und SQLite unverändert.
+- **Wiederholung nach Deadlock** (`db::retry_deadlock`, MySQL 1213, PostgreSQL 40P01/40001): Rechnung ausstellen und stornieren, Angebot abschließen, Bestellung anlegen, Zahlung/Erstattung/Zahlungsstorno zu Rechnungen, Eingangsbeleg freigeben/stornieren sowie Zahlung, Erstattung und Zahlungsstorno zu Eingangsbelegen. Die ganze Transaktion wird wiederholt, die zurückgerollte Nummer neu vergeben – keine Lücke.
+- Test: erste Nummern eines Jahres in acht gleichzeitigen Transaktionen mit je zwei neuen Nummernkreisen (Rechnung + Bestellung), ohne Wiederholung, auf SQLite, PostgreSQL und MariaDB.
+
 ### 2026-12-19 – Wareneingangs-Assistent: eine Lieferung Position für Position einlagern (`feat/wareneingang`)
 
 - **Lieferung einlagern** (Bestellungen → „Lieferung einlagern“ oder „Einlagern“ in der Zeile einer Bestellung): Lieferung per Auftragsnummer (z. B. Reichelt `I-189846`), Lieferant oder gescanntem Code (Lieferschein, Auftragsfeld eines Etiketts, Beutel-Etikett eines Bauteils) öffnen; gezeigt werden alle offenen Positionen (Status 0/1/2/4/5, nicht archiviert).

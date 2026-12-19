@@ -1873,42 +1873,47 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Booked> {
     if let Some(a) = first.adr_id.filter(|_| first.status == NEW) {
         ensure_creditor(db, actor, a).await?;
     }
-    let mut tx = db.begin(&actor.user).await?;
-    let (d, _) = locked(&mut tx, id).await?;
-    if let Some(a) = d.adr_id.filter(|a| Some(*a) != first.adr_id) {
-        return Err(conflict(format!("Eingangsbeleg {}: Lieferant wurde inzwischen geändert (Adresse {a}) – bitte erneut freigeben", d.belegnr)));
-    }
-    let plan = plan_tx(&mut tx, &d).await?;
-    let bank = match d.zahlungsart.as_deref() {
-        Some(BANK) => journal::own_bank_account(&mut tx, d.zahlungskonto_id).await?,
-        _ => None,
-    };
-    let p = Post {
-        belegdatum: plan.belegdatum,
-        soll: plan.soll_konto.clone(),
-        haben: plan.haben_konto.clone(),
-        kontenrahmen: plan.kontenrahmen.clone(),
-        betrag: plan.betrag,
-        buchungsfall: plan.buchungsfall.clone(),
-        belegart: if plan.gutschrift { journal::KIND_CREDIT } else { journal::KIND_INVOICE },
-        belegnr: d.belegnr.clone(),
-        rechnung_id: None,
-        adr_id: d.adr_id,
-        bankkonto_id: bank,
-        gegen_bankkonto_id: None,
-        storno_von_id: None,
-        text: plan.text.clone(),
-        eingangsbeleg_id: Some(id),
-        projekt_id: None,
-    };
-    let nr = journal::post(&mut tx, actor, &p).await?;
-    tx.execute_owned(
-        &format!("UPDATE {TABLE} SET Status = 'freigegeben', Freigegeben_Am = ?, Freigegeben_Von = ? WHERE ID = ?"),
-        vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(id)],
-    )
+    // the whole transaction again after a deadlock (number range, see `sales::next_number`)
+    let nr = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let (d, _) = locked(&mut tx, id).await?;
+        if let Some(a) = d.adr_id.filter(|a| Some(*a) != first.adr_id) {
+            return Err(conflict(format!("Eingangsbeleg {}: Lieferant wurde inzwischen geändert (Adresse {a}) – bitte erneut freigeben", d.belegnr)));
+        }
+        let plan = plan_tx(&mut tx, &d).await?;
+        let bank = match d.zahlungsart.as_deref() {
+            Some(BANK) => journal::own_bank_account(&mut tx, d.zahlungskonto_id).await?,
+            _ => None,
+        };
+        let p = Post {
+            belegdatum: plan.belegdatum,
+            soll: plan.soll_konto.clone(),
+            haben: plan.haben_konto.clone(),
+            kontenrahmen: plan.kontenrahmen.clone(),
+            betrag: plan.betrag,
+            buchungsfall: plan.buchungsfall.clone(),
+            belegart: if plan.gutschrift { journal::KIND_CREDIT } else { journal::KIND_INVOICE },
+            belegnr: d.belegnr.clone(),
+            rechnung_id: None,
+            adr_id: d.adr_id,
+            bankkonto_id: bank,
+            gegen_bankkonto_id: None,
+            storno_von_id: None,
+            text: plan.text.clone(),
+            eingangsbeleg_id: Some(id),
+            projekt_id: None,
+        };
+        let nr = journal::post(&mut tx, actor, &p).await?;
+        tx.execute_owned(
+            &format!("UPDATE {TABLE} SET Status = 'freigegeben', Freigegeben_Am = ?, Freigegeben_Von = ? WHERE ID = ?"),
+            vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(id)],
+        )
+        .await?;
+        tx.commit().await?;
+        tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({nr}, {})", d.belegnr, actor.user);
+        Ok(nr)
+    })
     .await?;
-    tx.commit().await?;
-    tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({nr}, {})", d.belegnr, actor.user);
     let after = get(db, id).await?;
     Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: vec![nr], warnungen: Vec::new() })
 }
@@ -1947,9 +1952,13 @@ async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
 /// PayPal, optional fee; never more than is open.
 pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -> Result<Booked> {
     require(&*db.schema().await)?;
-    let mut tx = db.begin(&actor.user).await?;
-    let r = record_payment_tx(&mut tx, actor, id, p).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = record_payment_tx(&mut tx, actor, id, p).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Zahlung zu Eingangsbeleg {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
     Ok(r)
 }
@@ -2055,9 +2064,13 @@ pub struct RefundInput {
 /// ([`cancel_payment`]).
 pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<Booked> {
     require(&*db.schema().await)?;
-    let mut tx = db.begin(&actor.user).await?;
-    let r = record_refund_tx(&mut tx, actor, id, p).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = record_refund_tx(&mut tx, actor, id, p).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Erstattung zu Eingangsbeleg {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
     Ok(r)
 }
@@ -2167,9 +2180,13 @@ fn check_reversal_date(am: Option<NaiveDate>, not_before: Option<NaiveDate>, wha
 /// head booking and the fee booked with it.
 pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<Booked> {
     require(&*db.schema().await)?;
-    let mut tx = db.begin(&actor.user).await?;
-    let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
-    tx.commit().await?;
+    let r = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await?;
     tracing::info!("Zahlung (Buchung {booking_id}) zu Eingangsbeleg {} storniert ({})", r.eingangsbeleg_id, actor.user);
     for w in &r.warnungen {
         tracing::warn!("{w}");
@@ -2222,29 +2239,34 @@ pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i6
 /// is no cancellation.
 pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> Result<Booked> {
     require(&*db.schema().await)?;
-    let mut tx = db.begin(&actor.user).await?;
-    let (d, rows) = locked(&mut tx, id).await?;
-    if d.status != RELEASED {
-        return Err(conflict(format!("Eingangsbeleg {} ist {}: nur freigegebene Belege lassen sich stornieren (neue verwerfen)", d.belegnr, d.status)));
-    }
-    let last = rows.iter().filter_map(|b| b.belegdatum).max();
-    let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
-    let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
-    let v = payable_account(&rows);
-    let mut done = Vec::new();
-    for b in rows.iter().filter(|b| b.storno_von_id.is_none() && !reversed.contains(&b.id)) {
-        // a refund received credits the payables account
-        let what = if b.belegart == journal::KIND_PAYMENT && v.as_deref() == Some(b.haben_konto.as_str()) { "Erstattung" } else { "Zahlung" };
-        let (kind, txt) = match b.belegart.as_str() {
-            journal::KIND_INVOICE | journal::KIND_CREDIT => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
-            _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr)),
-        };
-        done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
-    }
-    tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
-    let warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
-    tx.commit().await?;
-    tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
+    // the whole transaction again after a deadlock (number range, see `sales::next_number`)
+    let (done, warnungen) = crate::db::retry_deadlock(|| async {
+        let mut tx = db.begin(&actor.user).await?;
+        let (d, rows) = locked(&mut tx, id).await?;
+        if d.status != RELEASED {
+            return Err(conflict(format!("Eingangsbeleg {} ist {}: nur freigegebene Belege lassen sich stornieren (neue verwerfen)", d.belegnr, d.status)));
+        }
+        let last = rows.iter().filter_map(|b| b.belegdatum).max();
+        let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
+        let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
+        let v = payable_account(&rows);
+        let mut done = Vec::new();
+        for b in rows.iter().filter(|b| b.storno_von_id.is_none() && !reversed.contains(&b.id)) {
+            // a refund received credits the payables account
+            let what = if b.belegart == journal::KIND_PAYMENT && v.as_deref() == Some(b.haben_konto.as_str()) { "Erstattung" } else { "Zahlung" };
+            let (kind, txt) = match b.belegart.as_str() {
+                journal::KIND_INVOICE | journal::KIND_CREDIT => (journal::KIND_CANCEL, format!("Storno {}", booking_text_of(&d))),
+                _ => (journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr)),
+            };
+            done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
+        }
+        tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
+        let warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
+        tx.commit().await?;
+        tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
+        Ok((done, warnungen))
+    })
+    .await?;
     let after = get(db, id).await?;
     Ok(Booked { eingangsbeleg_id: id, status: after.status, saldo: after.saldo, buchungen: done, warnungen })
 }

@@ -89,6 +89,23 @@ pub fn format_number_width(prefix: &str, year: i32, nr: i64, width: usize) -> St
 /// `FOR NO KEY UPDATE`, MySQL/MariaDB `FOR UPDATE`; SQLite: the write lock of
 /// `BEGIN IMMEDIATE`, see `Db::begin`). The row of a new year is created on
 /// demand with the prefix of the kind's latest earlier year (else the default).
+///
+/// Creating that row concurrently is where deadlocks came from on
+/// MySQL/MariaDB: write transactions run with READ COMMITTED (`Db::begin`), so
+/// the locking read of a missing row locks nothing and two transactions both
+/// reach the `INSERT … ON DUPLICATE KEY UPDATE`. The second waits for the
+/// first one's new row with a next-key lock request that covers the gap in
+/// front of it; when the first transaction then creates a second range row in
+/// that gap (an invoice takes `Rechnung` and then the journal's `Buchung`),
+/// its insert intention lock waits for the waiting request: error 1213. So on
+/// MySQL a missing row is created only under a row lock on `elager_meta`
+/// (`ddl_version`, written by the DDL only): the second transaction waits for
+/// that lock (no gap lock queued on the range table), then finds the
+/// committed row with its second locking read and never inserts. Only the
+/// first allocation of a kind in a year takes it.
+/// PostgreSQL has no gap locks: `ON CONFLICT DO NOTHING` waits for the
+/// concurrent insert and the locking read after it returns the row (READ
+/// COMMITTED). SQLite serialises all writers with `BEGIN IMMEDIATE`.
 pub async fn next_number(tx: &mut Tx, kind: DocKind, year: i32) -> Result<String> {
     if !(2000..=9999).contains(&year) {
         return Err(invalid(format!("Ungültiges Jahr für den Nummernkreis: {year}")));
@@ -100,6 +117,12 @@ pub async fn next_number(tx: &mut Tx, kind: DocKind, year: i32) -> Result<String
     );
     let key = [Value::Text(art.into()), Value::Int(year.into())];
     let mut row = tx.query_one(&select, &key).await?;
+    if row.is_none() && tx.backend == Backend::MySql {
+        // serialise the creation (see above), then look again: READ COMMITTED
+        // sees a row another transaction committed meanwhile
+        tx.query("SELECT name FROM elager_meta WHERE name = 'ddl_version' FOR UPDATE", &[]).await?;
+        row = tx.query_one(&select, &key).await?;
+    }
     if row.is_none() {
         let prefix = tx
             .query_one(
@@ -109,8 +132,10 @@ pub async fn next_number(tx: &mut Tx, kind: DocKind, year: i32) -> Result<String
             .await?
             .and_then(|r| r.text("praefix"))
             .unwrap_or_else(|| kind.default_prefix().to_string());
-        // a concurrent first allocation of the year may insert the same row: the
-        // statement then waits for it and does nothing (MySQL: takes its lock)
+        // PostgreSQL: a concurrent first allocation of the year may insert the
+        // same row, the statement then waits for it and does nothing. MySQL:
+        // only another program could get here first (ElageR holds the
+        // `elager_meta` lock); the duplicate then becomes a no-op as well.
         let tail = match tx.backend {
             Backend::MySql => " ON DUPLICATE KEY UPDATE Letzte_Nr = Letzte_Nr",
             _ => " ON CONFLICT (Art, Jahr) DO NOTHING",
