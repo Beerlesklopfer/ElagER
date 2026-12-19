@@ -1303,6 +1303,17 @@ impl Auth {
         Ok(())
     }
 
+    /// Too many wrong KiCad keys from `ip` (`kicadhttp`): counted like failed
+    /// logins per address, in the same window, under a key of their own.
+    pub fn key_blocked(&self, ip: &str) -> bool {
+        self.fails.lock().unwrap().count(&format!("kicad:{ip}")) >= FAIL_PER_IP
+    }
+
+    /// Counts a wrong KiCad key from `ip`.
+    pub fn key_failed(&self, ip: &str) {
+        self.fails.lock().unwrap().add(format!("kicad:{ip}"));
+    }
+
     /// A good password: the attempt does not count, the name's failures from this address are forgotten.
     fn succeeded(&self, name: &str, ip: &str) {
         let (n, i) = Self::keys(name, ip);

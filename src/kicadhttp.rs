@@ -26,13 +26,17 @@
 //!   - `t.<hex>`: of the server token (`--token`), HMAC-SHA256 keyed with it –
 //!     void once the token changes.
 //!
-//! The Origin check of `/api` applies here too (see `api::guard`).
+//! The Origin check of `/api` applies here too (see `api::guard`). Wrong
+//! keys are counted per client address (the login limiter of `auth`).
+//!
+//! Which fields go out: see [`crate::domain::kicadlib`]; the internal ones
+//! only with `[KiCad] HttpIntern=1` in the ElageR.ini.
 
 use crate::api::{resolve_access, server_url, Access, AppState, Shared};
 use crate::db::{RowExt, Value};
 use crate::domain::kicadlib::{self, LibPart, Links};
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{header, Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -99,20 +103,25 @@ async fn active_hash(st: &AppState, id: i64) -> Option<String> {
     (r.int("aktiv").unwrap_or(0) != 0).then(|| r.text("passwort_hash")).flatten().filter(|h| !h.is_empty())
 }
 
-/// Whether `key` is a valid KiCad key of this server.
+/// Stands in for the password hash of an unknown or inactive user, so every
+/// check computes one HMAC and compares (no timing difference to tell them apart).
+const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$ZWxhZ2VyLWtpY2FkLWR1bW15$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// Whether `key` is a valid KiCad key of this server. Every call computes
+/// both candidates (token and user key) and compares in constant time, valid
+/// or not, known user or not.
 pub async fn key_ok(st: &AppState, key: &str) -> bool {
     let key = key.trim();
-    if let Some(t) = &st.token {
-        if key.starts_with("t.") && crate::api::constant_eq(key.as_bytes(), token_key(t).as_bytes()) {
-            return true;
-        }
-    }
-    let Some((id, _)) = key.strip_prefix('u').and_then(|r| r.split_once('.')) else { return false };
-    let Ok(id) = id.parse::<i64>() else { return false };
-    match active_hash(st, id).await {
-        Some(h) => crate::api::constant_eq(key.as_bytes(), user_key(id, &h).as_bytes()),
-        None => false,
-    }
+    let token = st.token.as_deref().map(token_key).unwrap_or_else(|| token_key(DUMMY_HASH));
+    let token_ok = st.token.is_some() && crate::api::constant_eq(key.as_bytes(), token.as_bytes());
+    let id = key.strip_prefix('u').and_then(|r| r.split_once('.')).and_then(|(i, _)| i.parse::<i64>().ok());
+    let hash = match id {
+        Some(id) => active_hash(st, id).await,
+        None => None,
+    };
+    let user = user_key(id.unwrap_or(0), hash.as_deref().unwrap_or(DUMMY_HASH));
+    let user_ok = crate::api::constant_eq(key.as_bytes(), user.as_bytes()) && hash.is_some();
+    token_ok | user_ok
 }
 
 /// The key the caller may put into its `.kicad_httplib`: its own user key, the
@@ -129,9 +138,20 @@ pub async fn key_for(st: &AppState, access: &Access) -> Result<String, String> {
     }
 }
 
-/// The `.kicad_httplib` file for `access`.
-pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -> Result<J, String> {
-    let token = key_for(st, access).await?;
+/// Why no file can be made: (HTTP status, message).
+type Refusal = (StatusCode, String);
+
+/// The `.kicad_httplib` file for `access`. Refused when the server's address
+/// cannot be told from the request (no usable Host): KiCad needs a full URL.
+pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -> Result<J, Refusal> {
+    let root_url = server_url(st, headers, ROOT);
+    if !(root_url.starts_with("http://") || root_url.starts_with("https://")) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Die Adresse dieses Servers lässt sich aus der Anfrage nicht bestimmen (Host-Kopfzeile fehlt oder ist ungültig) – ElageR über seine volle Adresse aufrufen, z. B. https://elager.lan/, und die Datei dann erneut holen".into(),
+        ));
+    }
+    let token = key_for(st, access).await.map_err(|e| (StatusCode::CONFLICT, e))?;
     Ok(json!({
         "meta": {"version": 1.0},
         "name": "ElageR",
@@ -139,7 +159,7 @@ pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -
         "source": {
             "type": "REST_API",
             "api_version": API_VERSION,
-            "root_url": server_url(st, headers, ROOT),
+            "root_url": root_url,
             "token": token,
             "timeout_parts_seconds": 60,
             "timeout_categories_seconds": 600
@@ -153,8 +173,9 @@ pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -
 /// the `/api` login; reading is enough).
 pub async fn httplib(State(st): State<Shared>, headers: HeaderMap, access: Access) -> Response {
     match httplib_file(&st, &headers, &access).await {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => deny(StatusCode::CONFLICT, &e),
+        // the GUI says whether the internal fields go out
+        Ok(v) => ([("x-elager-kicad-intern", if internal_fields(&st) { "1" } else { "0" })], Json(v)).into_response(),
+        Err((status, e)) => deny(status, &e),
     }
 }
 
@@ -162,8 +183,10 @@ fn deny(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({"error": msg}))).into_response()
 }
 
-/// Lets in the KiCad key and whatever may read in ElageR.
-async fn check(st: &AppState, headers: &HeaderMap) -> Result<(), Response> {
+/// Lets in the KiCad key and whatever may read in ElageR. Wrong keys are
+/// counted per client address like failed logins; past the limit a key is not
+/// even checked (429) until the window is over.
+async fn check(st: &AppState, headers: &HeaderMap, ext: &Extensions) -> Result<(), Response> {
     let kicad = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -171,9 +194,15 @@ async fn check(st: &AppState, headers: &HeaderMap) -> Result<(), Response> {
         .map(str::trim)
         .filter(|k| !k.is_empty());
     if let Some(k) = kicad {
+        let peer = ext.get::<ConnectInfo<crate::auth::Peer>>().map(|c| c.0 .0);
+        let ip = crate::auth::client_ip(&st.auth, headers, peer);
+        if st.auth.key_blocked(&ip) {
+            return Err(deny(StatusCode::TOO_MANY_REQUESTS, "KiCad-Bibliothek: zu viele falsche Schlüssel von dieser Adresse – später erneut"));
+        }
         if key_ok(st, k).await {
             return Ok(());
         }
+        st.auth.key_failed(&ip);
     }
     if resolve_access(st, headers, true).await.is_some() {
         return Ok(());
@@ -181,8 +210,16 @@ async fn check(st: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     Err(deny(StatusCode::UNAUTHORIZED, "KiCad-Bibliothek: Schlüssel fehlt oder gilt nicht mehr – .kicad_httplib neu herunterladen"))
 }
 
+/// The ElageR.ini switch for the internal fields (read on every request, so a
+/// change applies without a restart; off when the file is missing or unreadable).
+pub const INTERNAL_KEY: (&str, &str) = ("KiCad", "HttpIntern");
+
+fn internal_fields(st: &AppState) -> bool {
+    crate::settings::ElagerIni::load(st.elager_ini.clone()).is_ok_and(|i| i.flag(INTERNAL_KEY.0, INTERNAL_KEY.1))
+}
+
 fn links(st: &AppState, headers: &HeaderMap) -> Links {
-    Links { base: server_url(st, headers, "") }
+    Links { base: server_url(st, headers, ""), internal: internal_fields(st) }
 }
 
 /// `12.json` → 12
@@ -218,16 +255,16 @@ fn failed(e: anyhow::Error) -> Response {
     deny(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}"))
 }
 
-async fn root(State(st): State<Shared>, headers: HeaderMap) -> Response {
-    if let Err(r) = check(&st, &headers).await {
+async fn root(State(st): State<Shared>, headers: HeaderMap, ext: Extensions) -> Response {
+    if let Err(r) = check(&st, &headers, &ext).await {
         return r;
     }
     let base = server_url(&st, &headers, &format!("{ROOT}/{API_VERSION}"));
     Json(json!({"categories": format!("{base}/categories.json"), "parts": format!("{base}/parts/")})).into_response()
 }
 
-async fn categories(State(st): State<Shared>, headers: HeaderMap) -> Response {
-    if let Err(r) = check(&st, &headers).await {
+async fn categories(State(st): State<Shared>, headers: HeaderMap, ext: Extensions) -> Response {
+    if let Err(r) = check(&st, &headers, &ext).await {
         return r;
     }
     match kicadlib::categories(&st.db).await {
@@ -241,8 +278,8 @@ async fn categories(State(st): State<Shared>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn category_parts(State(st): State<Shared>, headers: HeaderMap, Path(file): Path<String>) -> Response {
-    if let Err(r) = check(&st, &headers).await {
+async fn category_parts(State(st): State<Shared>, headers: HeaderMap, ext: Extensions, Path(file): Path<String>) -> Response {
+    if let Err(r) = check(&st, &headers, &ext).await {
         return r;
     }
     let Some(id) = json_id(&file) else { return deny(StatusCode::NOT_FOUND, "Unbekannte Kategorie") };
@@ -257,8 +294,8 @@ async fn category_parts(State(st): State<Shared>, headers: HeaderMap, Path(file)
     }
 }
 
-async fn part(State(st): State<Shared>, headers: HeaderMap, Path(file): Path<String>) -> Response {
-    if let Err(r) = check(&st, &headers).await {
+async fn part(State(st): State<Shared>, headers: HeaderMap, ext: Extensions, Path(file): Path<String>) -> Response {
+    if let Err(r) = check(&st, &headers, &ext).await {
         return r;
     }
     let Some(id) = json_id(&file) else { return deny(StatusCode::NOT_FOUND, "Unbekanntes Bauteil") };

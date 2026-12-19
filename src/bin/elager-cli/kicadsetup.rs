@@ -499,7 +499,7 @@ pub fn plan_httplib(config_dir: &Path, kicad: &str, file: &Path) -> Result<Plan>
     }
     match lib_items(&doc).into_iter().find(|(_, n, _)| n == HTTP_NICK) {
         Some((_, _, u)) if u == uri => sym.present.push(HTTP_NICK.into()),
-        Some((_, _, u)) => sym.clashes.push(format!("{HTTP_NICK}: schon eingetragen mit {u} (nicht {uri}) – nicht überschrieben")),
+        Some((_, _, u)) => sym.clashes.push(u),
         None => sym.add.push(LibEntry { name: HTTP_NICK.into(), uri, kind: "HTTP".into(), descr: HTTP_DESCR.into() }),
     }
     sym.text = Some(text);
@@ -526,10 +526,24 @@ pub fn describe_httplib(p: &Plan) -> String {
     if !p.sym.present.is_empty() {
         o += &format!("  schon eingetragen: {}\n", p.sym.present.join(", "));
     }
-    for c in &p.sym.clashes {
-        o += &format!("  ! {c}\n");
+    for u in &p.sym.clashes {
+        o += &format!("  ! {HTTP_NICK}: schon eingetragen mit {u} – nicht überschrieben\n");
     }
     o
+}
+
+/// Refuses a [`plan_httplib`] whose nickname is taken by another library: the
+/// message says that nothing was added and how to resolve it.
+pub fn check_httplib_clash(p: &Plan) -> Result<()> {
+    match p.sym.clashes.first() {
+        None => Ok(()),
+        Some(u) => bail!(
+            "Nichts eingetragen: In {} gibt es schon eine Bibliothek „{HTTP_NICK}“ mit dem Pfad {u}. \
+             Diesen Eintrag in KiCad unter Einstellungen → Symbolbibliotheken verwalten (Reiter Global) entfernen \
+             oder umbenennen, KiCad schließen und dann erneut: elager-cli library httplib --apply",
+            p.sym.file.display()
+        ),
+    }
 }
 
 /// The plan for the user (German).
@@ -1115,6 +1129,10 @@ mod tests {
         assert!(!plan_httplib(&cfg, "KiCad 9.0", &file).unwrap().changes());
         let p = plan_httplib(&cfg, "KiCad 9.0", &d.path().join("anders.kicad_httplib")).unwrap();
         assert!(!p.changes() && p.sym.clashes.len() == 1, "{:?}", p.sym.clashes);
+        // refused with its own message naming the entry and the way out (exit code 1)
+        let e = check_httplib_clash(&p).unwrap_err().to_string();
+        assert!(e.starts_with("Nichts eingetragen") && e.contains(file.to_str().unwrap()) && e.contains("Symbolbibliotheken verwalten"), "{e}");
+        assert!(check_httplib_clash(&plan_httplib(&cfg, "KiCad 9.0", &file).unwrap()).is_ok());
         // a missing table: refused with the hint to start KiCad once
         std::fs::remove_file(cfg.join("sym-lib-table")).unwrap();
         assert!(plan_httplib(&cfg, "KiCad 9.0", &file).unwrap_err().to_string().contains("KiCad einmal starten"));

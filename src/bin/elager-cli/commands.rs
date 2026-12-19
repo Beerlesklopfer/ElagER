@@ -539,6 +539,8 @@ async fn library_httplib(paths: &Paths, server: &Server, apply: bool, version: O
     .await??;
     println!("Datei:      {}{}", path.display(), if unchanged { " (aktuell)" } else if path.exists() { " (wird erneuert)" } else { " (wird angelegt)" });
     print!("{}", crate::kicadsetup::describe_httplib(&plan));
+    // another library under the same nickname: nothing is written, exit code 1
+    crate::kicadsetup::check_httplib_clash(&plan)?;
     if !apply {
         if !unchanged || plan.changes() {
             println!("Probelauf – nichts geändert. Übernehmen mit: elager-cli library httplib --apply");
@@ -568,14 +570,25 @@ async fn library_httplib(paths: &Paths, server: &Server, apply: bool, version: O
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("kicad_httplib.tmp");
+    // a leftover temporary file (crash) would keep its wider rights: start fresh
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(anyhow::anyhow!("{}: {e}", tmp.display())),
+        _ => {}
+    }
     let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+    o.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
     let mut f = o.open(&tmp).map_err(|e| anyhow::anyhow!("{}: {e}", tmp.display()))?;
+    // the mode above is masked by the umask only to fewer rights; make sure before the key goes in
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
@@ -1050,6 +1063,24 @@ fn ask_readonly(msg: &str) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(unix)]
+    fn httplib_file_is_private_even_over_a_leftover() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("ElageR.kicad_httplib");
+        // a stale temporary file readable by everybody, and an old file
+        let tmp = path.with_extension("kicad_httplib.tmp");
+        std::fs::write(&tmp, "alt").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&path, "alt").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::write_private(&path, b"{\"token\": \"u1.x\"}\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"token\": \"u1.x\"}\n");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!tmp.exists());
+    }
+
     use super::*;
 
     #[test]

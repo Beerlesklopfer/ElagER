@@ -16,6 +16,14 @@
 //! - Only variants with a full symbol id (`Library:Symbol`) are listed; the
 //!   others are counted ([`Categories::skipped`]) and left out. Variants or
 //!   parts marked deleted by EleLa (`Geloescht = 1`) never appear.
+//! - Variants with status "verschrottet" (6) or "gesperrt" (7, see
+//!   [`super::codes::VARIANTE_STATUS`]) are hidden.
+//! - **Fields:** KiCad copies them into the schematic for good, so by default
+//!   only what describes the part goes out (value, footprint, a web datasheet,
+//!   description, manufacturer, article number, the code `EL-V<ID>`). Stock,
+//!   places, supplier and order number, the link into ElageR (with host) and
+//!   the datasheet stored in ElageR are internals: only with `[KiCad]
+//!   HttpIntern=1` in the ElageR.ini ([`Links::internal`]).
 //! - Every list is a fixed number of queries (variants, places, suppliers,
 //!   datasheets), whatever the number of parts: KiCad asks often.
 
@@ -76,7 +84,13 @@ pub struct LibPart {
 #[derive(Debug, Clone, Default)]
 pub struct Links {
     pub base: String,
+    /// also send the internal fields (stock, places, supplier, link, stored datasheet)
+    pub internal: bool,
 }
+
+/// `bauteilvariante.Status` values that are never listed: 6 verschrottet,
+/// 7 gesperrt (codes as in [`super::codes::VARIANTE_STATUS`]).
+pub const HIDDEN_STATUS: [i64; 2] = [6, super::codes::VARIANTE_GESPERRT];
 
 /// What a column list needs to know about the database (older EleLa versions
 /// may lack a column).
@@ -93,10 +107,14 @@ async fn cols(db: &Db) -> Cols {
     let s = db.schema().await;
     let mut alive = Vec::new();
     if s.has_col("bauteilvariante", "Geloescht") {
-        alive.push("COALESCE(v.Geloescht, 0) = 0");
+        alive.push("COALESCE(v.Geloescht, 0) = 0".to_string());
     }
     if s.has_col("bauteil", "Geloescht") {
-        alive.push("COALESCE(b.Geloescht, 0) = 0");
+        alive.push("COALESCE(b.Geloescht, 0) = 0".to_string());
+    }
+    if s.has_col("bauteilvariante", "Status") {
+        let hidden = HIDDEN_STATUS.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(", ");
+        alive.push(format!("COALESCE(v.Status, 0) NOT IN ({hidden})"));
     }
     Cols {
         alive: if alive.is_empty() { "1 = 1".into() } else { alive.join(" AND ") },
@@ -287,6 +305,8 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
     }
     // storage places: box and compartment with their stock
     let mut places: HashMap<i64, Vec<(String, String, f64)>> = HashMap::new();
+    let mut suppliers: HashMap<i64, (String, String)> = HashMap::new();
+    if links.internal {
     for r in db
         .query(
             &format!(
@@ -302,7 +322,6 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
         }
     }
     // the first supplier offer with an order number (by supplier name, smallest quantity tier)
-    let mut suppliers: HashMap<i64, (String, String)> = HashMap::new();
     for r in db
         .query(
             &format!(
@@ -316,6 +335,7 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
     {
         let (Some(v), Some(nr)) = (r.int("vid"), r.text("bestellnr").filter(|s| !s.trim().is_empty())) else { continue };
         suppliers.entry(v).or_insert_with(|| (r.text("lieferant").unwrap_or_default().trim().to_string(), nr.trim().to_string()));
+    }
     }
     let datasheets = if c.datasheets { datasheet_urls(db, &ids, params, links).await? } else { Default::default() };
     let parts = rows
@@ -355,16 +375,19 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
             if !mpn.is_empty() {
                 put(F_MPN, mpn.clone(), false);
             }
-            if let Some((l, nr)) = suppliers.get(&id) {
-                if !l.is_empty() {
-                    put(F_SUPPLIER, l.clone(), false);
-                }
-                put(F_ORDER_NO, nr.clone(), false);
-            }
-            put(F_STOCK, pieces(r.float("menge").unwrap_or(0.0)), false);
-            put(F_PLACE, places.get(&id).map(|p| place_list(p)).unwrap_or_default(), false);
             put(F_CODE, code.clone(), false);
-            put(F_LINK, format!("{}/#/parts/{part_id}", links.base), false);
+            // internals (off by default): KiCad keeps them in the schematic for good
+            if links.internal {
+                put(F_STOCK, pieces(r.float("menge").unwrap_or(0.0)), false);
+                put(F_PLACE, places.get(&id).map(|p| place_list(p)).unwrap_or_default(), false);
+                if let Some((l, nr)) = suppliers.get(&id) {
+                    if !l.is_empty() {
+                        put(F_SUPPLIER, l.clone(), false);
+                    }
+                    put(F_ORDER_NO, nr.clone(), false);
+                }
+                put(F_LINK, format!("{}/#/parts/{part_id}", links.base), false);
+            }
             let keywords = [mpn.as_str(), maker.as_str(), gehause.as_str(), code.as_str()].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
             LibPart {
                 id: id.to_string(),
@@ -381,8 +404,8 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
 }
 
 /// The datasheet address per variant: a file stored in ElageR (served by
-/// `/api/datasheets/{id}/file`) before a web link, the variant's own before
-/// the part's.
+/// `/api/datasheets/{id}/file`, only with [`Links::internal`]) before a web
+/// link, the variant's own before the part's.
 async fn datasheet_urls(db: &Db, ids: &str, params: &[Value], links: &Links) -> Result<HashMap<i64, String>> {
     let table = super::datasheets::TABLE;
     let live = super::datasheets::LIVE;
@@ -404,13 +427,13 @@ async fn datasheet_urls(db: &Db, ids: &str, params: &[Value], links: &Links) -> 
     for r in rows {
         let Some(vid) = r.int("vid") else { continue };
         let own = r.int("variante_id").is_some();
-        let (rank, url) = if r.text("dateiname").is_some_and(|s| !s.trim().is_empty()) {
-            (if own { 0 } else { 1 }, format!("{}/api/datasheets/{}/file", links.base, r.int("id").unwrap_or_default()))
-        } else {
-            match r.text("url").map(|s| s.trim().to_string()).filter(|u| super::datasheets::is_url(u)) {
-                Some(u) => (if own { 2 } else { 3 }, u),
-                None => continue,
-            }
+        let file = r.text("dateiname").is_some_and(|s| !s.trim().is_empty());
+        // a web address: a link, or the source a stored file was downloaded from
+        let web = r.text("url").map(|s| s.trim().to_string()).filter(|u| super::datasheets::is_url(u));
+        let (rank, url) = match (file && links.internal, web) {
+            (true, _) => (if own { 0 } else { 1 }, format!("{}/api/datasheets/{}/file", links.base, r.int("id").unwrap_or_default())),
+            (false, Some(u)) => (if own { 2 } else { 3 }, u),
+            (false, None) => continue,
         };
         match best.get(&vid) {
             Some((r0, _)) if *r0 <= rank => {}
