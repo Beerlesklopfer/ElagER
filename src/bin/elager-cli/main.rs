@@ -197,6 +197,24 @@ pub enum LibraryCmd {
         #[arg(long)]
         keep_stale: bool,
     },
+    /// Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElagER.kicad_httplib mit dem
+    /// eigenen Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElagER“ (Typ HTTP) in
+    /// die globale sym-lib-table eintragen. Ohne --apply wird nur gezeigt, was sich ändern würde.
+    Httplib {
+        /// Nur zeigen, was sich ändern würde (Standard).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Datei schreiben und eintragen (Sicherung der Tabelle; nicht, solange KiCad läuft).
+        #[arg(long)]
+        apply: bool,
+        /// KiCad-Version der Einstellungen (z. B. 9.0); sonst von kicad-cli oder der neueste Ordner.
+        #[arg(long, value_name = "X.Y")]
+        kicad_version: Option<String>,
+        /// Bestätigt, dass kein KiCad-Programm läuft – nur nötig, wo elager-cli die Prozesse
+        /// nicht auflisten kann.
+        #[arg(long, requires = "apply")]
+        kicad_closed: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -326,6 +344,9 @@ mod tests {
         assert!(parse(&["library", "setup", "--apply", "--dry-run"]).is_err());
         assert!(parse(&["library", "setup", "--kicad-closed"]).is_err());
         assert!(matches!(parse(&["library", "setup", "--keep-stale"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Setup { apply: false, keep_stale: true, .. } }));
+        assert!(matches!(parse(&["library", "httplib"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Httplib { apply: false, .. } }));
+        assert!(matches!(parse(&["library", "httplib", "--apply"]).unwrap().cmd, Cmd::Library { cmd: LibraryCmd::Httplib { apply: true, .. } }));
+        assert!(parse(&["library", "httplib", "--apply", "--dry-run"]).is_err());
         assert!(matches!(parse(&["open-url", "--read-only", "elager://kicad?url=x"]).unwrap().cmd, Cmd::OpenUrl { read_only: true, .. }));
         assert!(matches!(parse(&["projects", "discard", "4", "-y"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, variant: None, yes: true, force: false } }));
         assert!(matches!(parse(&["projects", "discard", "4", "--force"]).unwrap().cmd, Cmd::Projects { cmd: ProjectsCmd::Discard { id: 4, variant: None, yes: false, force: true } }));

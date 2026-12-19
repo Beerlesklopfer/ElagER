@@ -21,6 +21,7 @@ pub mod firmware;
 pub mod folderlocks;
 pub mod kanban;
 pub mod kicad;
+pub mod kicadlib;
 pub mod linebom;
 pub mod lineview;
 pub mod knowledge;

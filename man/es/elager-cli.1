@@ -66,6 +66,15 @@ elager-cli \- puesto de trabajo ElagER: inicio de sesión en el servidor ElagER,
 .SY elager-cli
 .RB [ \-\-server
 .IR URL ]
+.B library httplib
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
 .B projects
 .BR status " | " push
 .I id
@@ -281,6 +290,23 @@ como
 .BI ${ELAGER_LIB}/ ruta\fR;
 ver
 .BR "BIBLIOTECA Y PROYECTOS" .
+.TP
+\fBlibrary httplib\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+Configurar el almacén como biblioteca HTTP de KiCad (KiCad 8 o posterior).
+Obtiene del servidor
+.I ElagER.kicad_httplib
+con la propia clave de lectura, lo escribe (legible solo por este usuario) en
+.I ~/.local/share/elager\-cli/kicad/
+y lo inscribe como biblioteca de símbolos
+.B ElagER
+de tipo HTTP en la
+.I sym\-lib\-table
+global.
+Sin
+.B \-\-apply
+solo muestra lo que cambiaría; una entrada
+.B ElagER
+con otra ruta nunca se sobrescribe: entonces no se escribe nada y el código de salida es 1.
 .TP
 .B projects status
 Copias de proyectos de este puesto (KiCad abierto, sin subir, error).
