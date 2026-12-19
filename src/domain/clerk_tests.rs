@@ -184,3 +184,44 @@ async fn upgrade_v44_to_v45_takes_over_the_signature() {
     db.execute_raw("UPDATE elager_mailkonto SET Benutzer_ID = 5 WHERE ID = 2").await.unwrap();
     assert!(db.execute_raw("UPDATE elager_mailkonto SET Benutzer_ID = 5 WHERE ID = 3").await.is_err());
 }
+
+/// The own e-mail of a profile: the own mailbox's address or a domain of the
+/// business (company e-mail, company mailboxes); a personal mailbox's domain
+/// is no business domain. `checked_reply_to` drops anything else with a note.
+#[tokio::test]
+async fn own_email_only_own_mailbox_or_business_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path()).await;
+    db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Email, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt', 'buero@example.org', 1)").await.unwrap();
+    db.execute_raw(
+        "INSERT INTO elager_mailkonto (Kurzname, Absender_Email, Zwecke, Aktiv, Benutzer_ID) VALUES \
+         ('info', 'info@werkstatt.example', '', 1, NULL), ('anna', 'anna@post.example', '', 1, 1), ('bernd', 'bernd@web.example', '', 1, 2)",
+    )
+    .await
+    .unwrap();
+    db.reload_schema().await.unwrap();
+    for (user, email, ok) in [
+        (Some(1), "anna@post.example", true),
+        (Some(1), " Anna@Post.Example ", true),
+        (Some(2), "anna@post.example", false),
+        (None, "anna@post.example", false),
+        (Some(2), "bernd@example.org", true),
+        (Some(2), "bernd@EXAMPLE.org", true),
+        (Some(2), "bernd@werkstatt.example", true),
+        (Some(1), "anna@web.example", false),
+        (Some(1), "anna@fremd.example", false),
+        (Some(1), "", true),
+    ] {
+        assert_eq!(email_allowed(&db, user, email).await.unwrap(), ok, "{user:?} {email}");
+    }
+    let sender = crate::mail::mailbox("Musterwerkstatt <info@werkstatt.example>").unwrap();
+    let foreign = Clerk { email: Some("anna@fremd.example".into()), ..anna() };
+    let (r, note) = checked_reply_to(&db, Some(&foreign), &sender).await.unwrap();
+    assert!(r.is_none() && note.as_deref().is_some_and(|n| n.contains("Ohne Antwortadresse") && n.contains("anna@fremd.example")), "{note:?}");
+    let own = Clerk { email: Some("anna@post.example".into()), ..anna() };
+    let (r, note) = checked_reply_to(&db, Some(&own), &sender).await.unwrap();
+    assert_eq!((r.map(|m| m.email.to_string()), note), (Some("anna@post.example".into()), None));
+    // the sending address itself: no Reply-To and no note
+    let same = Clerk { email: Some("info@werkstatt.example".into()), ..anna() };
+    assert_eq!(checked_reply_to(&db, Some(&same), &sender).await.unwrap(), (None, None));
+}

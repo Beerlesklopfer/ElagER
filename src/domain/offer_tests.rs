@@ -406,3 +406,24 @@ async fn offer_draft_and_signature() {
     let o = get(&db, id).await.unwrap();
     assert!(o.versand.len() == 1 && o.versand[0].ok);
 }
+
+/// The footer is added after the text is rendered: a value in it that looks
+/// like a placeholder (here the clerk's display name) stays as written, as in
+/// the invoice mail.
+#[tokio::test]
+async fn footer_values_are_not_rendered_twice() {
+    use crate::auth::{create_user, hash_password, update_profile, NewUser, ProfilePatch};
+    let (_dir, db, store) = setup(true).await;
+    let h = hash_password("geheim123").unwrap();
+    let u = create_user(&db, &Actor::new("t"), &NewUser { name: "test".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
+    let p = ProfilePatch { anzeigename: Some(Some("Anna {{firma}} {{nummer}}".into())), ..Default::default() };
+    update_profile(&db, &Actor::new("test"), u.id, &p).await.unwrap();
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{sachbearbeiter}}"), true).await.unwrap();
+    db.execute_raw("UPDATE adr SET EMail = 'erika@example.com' WHERE ID = 1").await.unwrap();
+    let id = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("Gerät", "1", "50")]), ..Default::default() }).await.unwrap();
+    let (cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
+    send(&db, &store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, abschliessen: true, ..Default::default() }).await.unwrap();
+    let raw = stub.messages().await[0].1.clone();
+    let body = raw.replace("=\r\n", "").replace("=7B", "{").replace("=7D", "}");
+    assert!(body.contains("Anna {{firma}} {{nummer}}"), "{body}");
+}

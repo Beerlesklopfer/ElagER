@@ -741,3 +741,52 @@ async fn personal_mailbox_bcc_is_no_incoming_document() {
     let why = db.scalar("SELECT Fehler FROM elager_eingang_mail", &[]).await.unwrap();
     assert!(format!("{why:?}").contains(&nummer), "{why:?}");
 }
+
+/// From a personal mailbox the archive copy to the company's address goes
+/// out also without "BCC an mich"; from a company mailbox without the tick
+/// nobody gets a BCC.
+#[tokio::test]
+async fn archive_bcc_also_without_the_tick() {
+    let (_dir, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let no_tick = SendRequest { bcc: Some(false), ..req(Kind::Rechnung) };
+    let (mut cfg, stub) = mail::Config::stub("Anna Muster <anna@example.org>", true);
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    cfg.bcc_archive = true;
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &no_tick).await.unwrap();
+    assert_eq!(s.bcc.as_deref(), Some("rechnung@example.org"));
+    let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert!(to.contains(&"rechnung@example.org".to_string()), "{to:?}");
+    let (mut cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    let again = SendRequest { erneut: true, ..no_tick };
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &again).await.unwrap();
+    assert_eq!(s.bcc, None);
+    let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert_eq!(to, vec!["erika@example.com".to_string()]);
+}
+
+/// A clerk e-mail outside the rule (foreign domain, e.g. entered before the
+/// rule) is no Reply-To: the mail goes without one and says so; an address of
+/// the business is.
+#[tokio::test]
+async fn foreign_clerk_email_is_no_reply_to() {
+    let (_dir, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let clerk = crate::domain::clerk::Clerk { name: "Anna Muster".into(), email: Some("anna@fremd.example".into()), ..Default::default() };
+    crate::domain::clerk::keep(&db, "rechnung", id, &clerk).await.unwrap();
+    let (cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert!(s.warnung.as_deref().is_some_and(|w| w.contains("Ohne Antwortadresse")), "{:?}", s.warnung);
+    let raw = stub.messages().await[0].1.clone();
+    assert!(!raw.contains("Reply-To"), "{raw}");
+
+    let (id, _) = issued(&db, &store, None).await;
+    let clerk = crate::domain::clerk::Clerk { name: "Anna Muster".into(), email: Some("anna@example.org".into()), ..Default::default() };
+    crate::domain::clerk::keep(&db, "rechnung", id, &clerk).await.unwrap();
+    let (cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert_eq!(s.warnung, None);
+    let raw = stub.messages().await[0].1.clone();
+    assert!(raw.contains("Reply-To: \"Anna Muster\" <anna@example.org>"), "{raw}");
+}

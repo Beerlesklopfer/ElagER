@@ -227,6 +227,16 @@ pub fn with_save_lock<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Reads a settings file while no save of this process runs. A save may
+/// write in place (truncate, then write: the service's elager.ini in a folder
+/// owned by root), so a reader without the lock could see an empty or half
+/// written file – and, say, send a document mail from the wrong mailbox.
+/// Never call it from inside [`with_save_lock`] (the lock is not reentrant).
+pub fn read_locked(path: &Path) -> std::io::Result<Vec<u8>> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::read(path)
+}
+
 /// Creates a new file that is never more readable than `mode` (Unix), not even briefly.
 /// `exact`: set exactly `mode` (copy of an existing file); otherwise the umask applies.
 fn create_with_mode(path: &Path, mode: u32, exact: bool) -> std::io::Result<std::fs::File> {
@@ -258,7 +268,11 @@ fn create_with_mode(path: &Path, mode: u32, exact: bool) -> std::io::Result<std:
 ///   root), in place; the backup then goes to `backup_dir`, readable by the owner only.
 ///
 /// New files with secrets (ElageR.ini) are created readable only by the owner.
-pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: &Path) -> Result<()> {
+/// `backup_dir` None: no backup at all (neither `<name>.bak` nor in a backup
+/// folder) – for writing a password, whose file copy would spread every
+/// secret of the file; in place the previous content is then only kept in
+/// memory and written back if the new one cannot be written completely.
+pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: Option<&Path>) -> Result<()> {
     use std::io::Write;
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
@@ -307,7 +321,7 @@ pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: &Path) -
             let _ = std::fs::remove_file(&tmp);
             return Err(e.context(format!("{} nicht schreibbar", dir.display())));
         }
-        if existing.is_some() {
+        if existing.is_some() && backup_dir.is_some() {
             let _ = std::fs::copy(&target, dir.join(format!("{name}.bak")));
         }
         if let Err(e) = std::fs::rename(&tmp, &target) {
@@ -319,7 +333,20 @@ pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: &Path) -
             let _ = d.sync_all();
         }
         Ok(())
-    } else if existing.is_some() {
+    } else if existing.is_some() && backup_dir.is_none() {
+        let old = std::fs::read(&target)?;
+        let open = || std::fs::OpenOptions::new().write(true).truncate(true).open(&target);
+        let mut f = open().with_context(|| format!("{} nicht schreibbar", target.display()))?;
+        if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+            drop(f);
+            let back = open().and_then(|mut f| f.write_all(&old).and_then(|_| f.sync_all()));
+            return Err(anyhow::Error::from(e).context(match back {
+                Ok(()) => format!("{} nicht geschrieben – der vorige Inhalt ist wiederhergestellt", target.display()),
+                Err(_) => format!("{} unvollständig geschrieben und der vorige Inhalt nicht wiederherstellbar", target.display()),
+            }));
+        }
+        Ok(())
+    } else if let (Some(backup_dir), true) = (backup_dir, existing.is_some()) {
         std::fs::create_dir_all(backup_dir).with_context(|| format!("Sicherungsordner {} nicht anlegbar", backup_dir.display()))?;
         // one backup per original file (two EleLa.ini from different folders do not collide)
         let tag = &fingerprint(dir.as_os_str().to_string_lossy().as_bytes())[..8];
@@ -742,7 +769,7 @@ pub fn view(id: &'static str, path: Option<&Path>, schema: &'static [Param], loc
             entries: vec![],
         });
     };
-    let bytes = match std::fs::read(path) {
+    let bytes = match read_locked(path) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => bail!("{} nicht lesbar: {e}", path.display()),
@@ -951,7 +978,7 @@ pub fn save(path: &Path, schema: &[Param], s: &Save, private: bool) -> Result<us
         let out = doc.to_bytes().map_err(|e| crate::domain::DomainError::Invalid(format!("{e:#}")))?;
         if out != bytes {
             let backup = crate::daemon::default_log().with_file_name("backup");
-            write_file(path, &out, private, &backup)?;
+            write_file(path, &out, private, Some(&backup))?;
         }
     }
     Ok(n)
@@ -992,7 +1019,7 @@ pub struct ElagerIni {
 
 impl ElagerIni {
     pub fn load(path: PathBuf) -> Result<ElagerIni> {
-        let doc = match std::fs::read(&path) {
+        let doc = match read_locked(&path) {
             Ok(b) => IniDoc::parse(&b),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => IniDoc::default(),
             Err(e) => bail!("{} nicht lesbar: {e}", path.display()),
@@ -1404,7 +1431,7 @@ mod tests {
         }
         assert!(can_write(&f));
         let backup = dir.path().join("backup");
-        write_file(&f, b"[DB]\nPort=2\n", false, &backup).unwrap();
+        write_file(&f, b"[DB]\nPort=2\n", false, Some(&backup)).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[DB]\nPort=2\n");
         let bak = std::fs::read_dir(&backup).unwrap().flatten().next().unwrap().path();
@@ -1421,9 +1448,46 @@ mod tests {
         let f = dir.path().join("ElageR.ini");
         std::fs::write(&f, "").unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
-        write_file(&f, b"[A]\nb=c\n", true, dir.path()).unwrap();
+        write_file(&f, b"[A]\nb=c\n", true, Some(dir.path())).unwrap();
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o640);
         assert!(!std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("elager-tmp")));
+    }
+
+    /// Without a backup folder (writing a password) no copy of the file is
+    /// left anywhere: neither `<name>.bak` beside it nor elsewhere.
+    #[test]
+    fn no_backup_when_none_is_wanted() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("elager.ini");
+        std::fs::write(&f, "[Mail.anna]\nPasswort=alt\n").unwrap();
+        write_file(&f, b"[Mail.anna]\nPasswort=neu\n", true, None).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[Mail.anna]\nPasswort=neu\n");
+        let names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["elager.ini".to_string()]);
+    }
+
+    /// A reader waits while a save of this process runs (a save in place
+    /// truncates first: a reader must never see the empty file).
+    #[test]
+    fn readers_wait_for_a_running_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("elager.ini");
+        std::fs::write(&f, "[Mail]\nKiBenutzer=anna\n").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let g = f.clone();
+        let writer = std::thread::spawn(move || {
+            with_save_lock(|| {
+                // as an in-place write: truncated, then (later) written
+                std::fs::write(&g, "").unwrap();
+                tx.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                std::fs::write(&g, "[Mail]\nKiBenutzer=bernd\n").unwrap();
+            })
+        });
+        rx.recv().unwrap();
+        let ini = ElagerIni::load(f.clone()).unwrap();
+        writer.join().unwrap();
+        assert_eq!(ini.get("Mail", "KiBenutzer").as_deref(), Some("bernd"));
     }
 
     #[test]

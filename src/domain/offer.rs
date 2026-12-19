@@ -1832,17 +1832,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, set) = company_now(db).await?;
-    let bcc = match req.bcc.unwrap_or(true) {
-        false => Vec::new(),
-        // the sending mail account's own address, else the company e-mail
-        true => match &cfg.bcc {
-            Some(m) => vec![m.clone()],
-            None => {
-                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-            }
-        },
-    };
+    let bcc = super::invoice_mail::document_bcc(&cfg, req.bcc.unwrap_or(true), own_mail)?;
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let subject_tpl = match req.betreff.as_deref().map(str::trim) {
         None => own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into()),
@@ -1855,21 +1845,30 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         true => super::clerk::of_user(db, actor.person()).await?,
         false => super::clerk::current(db, actor.person(), "angebot", id).await?,
     };
-    if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
-        cfg.reply_to = Some(r);
+    // the clerk's address only if it passes the profile rule (else a note)
+    let (reply, reply_note) = super::clerk::checked_reply_to(db, clerk.as_ref(), &cfg.sender).await?;
+    if reply.is_some() {
+        cfg.reply_to = reply;
     }
     let footer = super::mail_footer::rendered(db, clerk.as_ref()).await?;
-    let text_tpl = match req.text.as_deref() {
-        // the template with the footer (the dialog shows both)
-        None => super::mail_footer::append(&super::clerk::drop_empty_lines(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), clerk.as_ref()), footer.as_deref()),
+    // the text is rendered first and the (already rendered) footer added
+    // afterwards: a value in the footer that looks like a placeholder stays
+    let (text_tpl, given) = match req.text.as_deref() {
+        // the template; the footer below it (the dialog shows both)
+        None => (super::clerk::drop_empty_lines(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), clerk.as_ref()), false),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
-        // the footer goes under every mail: added unless the text has it (or its own)
-        Some(t) => super::mail_footer::ensure(t, footer.as_deref()),
+        Some(t) => (t.to_string(), true),
     };
     let rendered = |o: &Offer| -> Result<(String, String)> {
         let mut vals = values(o, &firma, &anrede);
         vals.extend(super::clerk::values(clerk.as_ref()));
-        let (b, t) = (render_subject(&subject_tpl, &vals), render(&text_tpl, &vals));
+        let body = render(&text_tpl, &vals);
+        let t = match given {
+            false => super::mail_footer::append(&body, footer.as_deref()),
+            // the footer goes under every mail: added unless the text has it (or its own)
+            true => super::mail_footer::ensure(&body, footer.as_deref()),
+        };
+        let b = render_subject(&subject_tpl, &vals);
         if t.chars().count() > MAX_MAIL_TEXT {
             return Err(invalid(format!("Text: höchstens {MAX_MAIL_TEXT} Zeichen")));
         }
@@ -1910,7 +1909,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     if req.entwurf {
         let info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
         let d = super::doc_drafts::store(db, &cfg, actor, "angebot", id, None, &out, &info).await?;
-        return Ok(Sent { ok: true, nummer, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: None, entwurf_ordner: Some(d.ordner) });
+        return Ok(Sent { ok: true, nummer, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: reply_note, entwurf_ordner: Some(d.ordner) });
     }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
@@ -1933,7 +1932,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             if let Some(c) = copy {
                 c.spawn_for(o.projekt_id.into_iter().collect(), "angebot", id);
             }
-            Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung, entwurf_ordner: None })
+            Ok(Sent { ok: true, nummer, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung: super::invoice_mail::join_notes(warnung, reply_note), entwurf_ordner: None })
         }
         Err(e) => {
             let msg = e.to_string();

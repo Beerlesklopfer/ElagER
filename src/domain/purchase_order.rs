@@ -1548,25 +1548,17 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, company) = company_now(db).await?;
-    let bcc = match req.bcc.unwrap_or(true) {
-        false => Vec::new(),
-        // the sending mail account's own address, else the company e-mail
-        true => match &cfg.bcc {
-            Some(m) => vec![m.clone()],
-            None => {
-                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-            }
-        },
-    };
+    let bcc = super::invoice_mail::document_bcc(&cfg, req.bcc.unwrap_or(true), own_mail)?;
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let datum = if first { super::today() } else { po.datum.unwrap_or_else(super::today) };
     let kn = customer_number(db, &po).await?;
     // the clerk: the stored one, else the sender; stored only once the final
     // PDF naming them is kept (sent, or kept with a draft), never on failure
     let clerk = super::clerk::current(db, actor.person(), "bestellung", id).await?;
-    if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
-        cfg.reply_to = Some(r);
+    // the clerk's address only if it passes the profile rule (else a note)
+    let (reply, reply_note) = super::clerk::checked_reply_to(db, clerk.as_ref(), &cfg.sender).await?;
+    if reply.is_some() {
+        cfg.reply_to = reply;
     }
     let mut vals = values(&po, datum, kn.as_deref(), &firma, &anrede);
     vals.extend(super::clerk::values(clerk.as_ref()));
@@ -1646,14 +1638,14 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             anhang,
             positionen_bestellt: 0,
             protokoll_id: 0,
-            warnung: None,
+            warnung: reply_note,
             entwurf_ordner: Some(d.ordner),
         });
     }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             tracing::info!("Bestellung {} per E-Mail an {} versendet von {} ({mid})", po.nummer, an_text, actor.user);
-            let mut warnungen = Vec::new();
+            let mut warnungen: Vec<String> = reply_note.into_iter().collect();
             let mut n = 0;
             if let Some((v, rel, sha, written)) = fresh {
                 // the mail went out with this file: it stays in any case

@@ -79,7 +79,8 @@
       <label class="field">{t('profile.display_name')}<input type="text" bind:value={p.anzeigename} maxlength="100" autocomplete="name" /></label>
       <label class="field">{t('profile.function')}<input type="text" bind:value={p.funktion} maxlength="100" placeholder={t('profile.function_ph')} /></label>
       <label class="field">{t('profile.phone')}<input type="tel" bind:value={p.telefon} maxlength="50" autocomplete="tel" /></label>
-      <label class="field">{t('profile.email')}<input type="email" bind:value={p.email} maxlength="250" autocomplete="email" /></label>
+      <label class="field">{t('profile.email')}<input type="email" bind:value={p.email} maxlength="250" autocomplete="email" />
+        <span class="hint">{t('profile.email_hint')}</span></label>
     </form>
     <p class="small">{t('profile.contact_line')}: {#if profile.ansprechpartner}<b>{profile.ansprechpartner}</b>{:else}<span class="muted">{t('profile.no_contact')}</span>{/if}</p>
     <div><button class="btn primary small" type="submit" form={`profile-${uid}`} disabled={busy}>{t('common.save')}</button></div>

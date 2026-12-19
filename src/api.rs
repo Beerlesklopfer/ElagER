@@ -2725,6 +2725,20 @@ async fn me_profile(State(st): State<Shared>, access: Access) -> R<J> {
 /// E-Mail, Telefon, Funktion; nothing else).
 async fn me_profile_save(State(st): State<Shared>, access: Access, Json(b): Json<crate::auth::ProfilePatch>) -> R<J> {
     let u = session_user(&access)?.clone();
+    // the own e-mail becomes Reply-To and contact on documents: without the
+    // right "Benutzer" only the own mailbox's address or one of the business
+    // (an address an administrator entered may stay as it is)
+    if let Some(Some(e)) = &b.email {
+        let e = e.trim();
+        let current = crate::auth::get_user(&st.db, u.id).await?.email.unwrap_or_default();
+        if !e.is_empty()
+            && !e.eq_ignore_ascii_case(current.trim())
+            && server_tools_allowed(&st, &access, &[crate::auth::Right::Benutzer]).is_err()
+            && !domain::clerk::email_allowed(&st.db, Some(u.id), e).await?
+        {
+            return Err(DomainError::Invalid(domain::clerk::EMAIL_FOREIGN.into()).into());
+        }
+    }
     crate::auth::update_profile(&st.db, &Actor::new(u.name.clone()), u.id, &b).await?;
     me_profile(State(st), access).await
 }
@@ -6577,6 +6591,25 @@ mod login_tests {
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.json()["ansprechpartner"], "Anna Muster, Inhaberin, Tel. 0123 456789, E-Mail anna@example.org");
         let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "keine adresse"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        // the own e-mail (Reply-To and contact on documents): the own mailbox's
+        // address or one of the business; any other only by an administrator
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "anna@fremd.example"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Absenderadresse des eigenen Postfachs"), "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "a.muster@example.org"}"#).await;
+        assert_eq!(r.status, 200, "a business address: {}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "anna@example.org"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &chef, r#"{"anzeigename": "Chef", "email": "chef@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "the right „Benutzer“ enters any: {}", r.body);
+        let bernd_s = login(addr, "bernd").await;
+        let bernd_h = [("Cookie", bernd_s.as_str()), ("Origin", origin.as_str())];
+        let r = http(addr, "PUT", &format!("/api/users/{bernd_id}"), &chef, r#"{"email": "bernd@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &bernd_h, r#"{"anzeigename": "Bernd", "email": "bernd@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "an address the administrator entered stays: {}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &bernd_h, r#"{"email": "bernd@anders.example"}"#).await;
         assert_eq!(r.status, 400, "{}", r.body);
         let r = http(addr, "PUT", "/api/me/profile", &[], r#"{"anzeigename": "X"}"#).await;
         assert_eq!(r.status, 409, "only for a session: {}", r.body);

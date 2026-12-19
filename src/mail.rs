@@ -558,8 +558,9 @@ pub fn write_account_password(path: &std::path::Path, a: &MailAccount, password:
         }
         doc.set(&section, "Passwort", Some(password))?;
         let out = doc.to_bytes()?;
-        let backup = crate::daemon::default_log().with_file_name("backup");
-        crate::settings::write_file(path, &out, true, &backup)
+        // no backup: a copy of the file would hold every password in it
+        // (and the service's backup folder lies below its data folder)
+        crate::settings::write_file(path, &out, true, None)
             .map_err(|e| anyhow!("Passwort nicht gespeichert: {} nicht beschreibbar ({e:#}) – bitte den Administrator bitten, es dort einzutragen", path.display()))
     })
 }

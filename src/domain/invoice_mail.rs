@@ -601,6 +601,34 @@ impl Drop for SendingGuard {
     }
 }
 
+/// Two notes for the sender in one (either may be missing).
+pub(super) fn join_notes(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The BCC of a document mail: with "BCC an mich" the sending account's own
+/// address, else the company e-mail; the archive copy of a personal mailbox
+/// (`cfg.bcc_archive`: the company's address) always, also without the tick –
+/// the business keeps every document mail sent from a personal mailbox.
+pub(super) fn document_bcc(cfg: &mail::Config, want: bool, own_mail: Option<String>) -> Result<Vec<lettre::message::Mailbox>> {
+    if cfg.bcc_archive {
+        return Ok(cfg.bcc.iter().cloned().collect());
+    }
+    if !want {
+        return Ok(Vec::new());
+    }
+    match &cfg.bcc {
+        Some(m) => Ok(vec![m.clone()]),
+        None => {
+            let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
+            mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))
+        }
+    }
+}
+
 /// Sends invoice `id` (or its payment reminder) by e-mail with the stored PDF.
 /// `cfg`: the mail settings (an error when mail is not set up).
 pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
@@ -654,24 +682,16 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, tpl) = company_now(db).await?;
-    let bcc = match req.bcc.unwrap_or(true) {
-        false => Vec::new(),
-        // the sending mail account's own address, else the company e-mail
-        true => match &cfg.bcc {
-            Some(m) => vec![m.clone()],
-            None => {
-                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-            }
-        },
-    };
+    let bcc = document_bcc(&cfg, req.bcc.unwrap_or(true), own_mail)?;
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     // the clerk stored when the invoice was issued (its PDF and XML name
     // them); an invoice without one (issued before v45 or by a user without a
     // profile) names the sender in this mail only, nothing is stored
     let clerk = super::clerk::current(db, actor.person(), "rechnung", id).await?;
-    if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
-        cfg.reply_to = Some(r);
+    // the clerk's address only if it passes the profile rule (else a note)
+    let (reply, reply_note) = super::clerk::checked_reply_to(db, clerk.as_ref(), &cfg.sender).await?;
+    if reply.is_some() {
+        cfg.reply_to = reply;
     }
     let mut vals = values(&inv, &firma, &anrede);
     vals.extend(super::clerk::values(clerk.as_ref()));
@@ -725,7 +745,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     if req.entwurf {
         let info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
         let d = super::doc_drafts::store(db, &cfg, actor, "rechnung", id, Some(kind.as_str()), &out, &info).await?;
-        return Ok(Sent { ok: true, art: kind, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: None, entwurf_ordner: Some(d.ordner) });
+        return Ok(Sent { ok: true, art: kind, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: reply_note, entwurf_ordner: Some(d.ordner) });
     }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
@@ -745,7 +765,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             if let Some(c) = copy {
                 c.spawn_for(inv.projekt_id.into_iter().collect(), "rechnung", id);
             }
-            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung, entwurf_ordner: None })
+            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung: join_notes(warnung, reply_note), entwurf_ordner: None })
         }
         Err(e) => {
             let msg = e.to_string();

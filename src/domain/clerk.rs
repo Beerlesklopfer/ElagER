@@ -255,6 +255,69 @@ pub fn reply_to(c: Option<&Clerk>, sender: &Mailbox) -> Option<Mailbox> {
     Some(Mailbox::new(Some(c.name.trim().to_string()).filter(|n| !n.is_empty()), m.email))
 }
 
+/// The domain of an e-mail address, lower case ("" without one).
+fn domain_of(email: &str) -> String {
+    email.trim().rsplit_once('@').map(|(_, d)| d.trim().trim_end_matches('>').to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// The domains of the business: of the company e-mail (Einstellungen →
+/// Betrieb) and of the company mailboxes (not the personal ones).
+async fn company_domains(db: &Db) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    if let Some(e) = super::sales_company::valid_on(db, super::today()).await?.and_then(|c| c.email) {
+        out.push(domain_of(&e));
+    }
+    if super::mail_accounts::available(&*db.schema().await) {
+        out.extend(super::mail_accounts::list(db).await?.iter().filter(|a| !a.is_personal()).map(|a| domain_of(&a.absender_email)));
+    }
+    out.retain(|d| !d.is_empty());
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// May user `user_id` give `email` as their own e-mail without an
+/// administrator? Only the sender address of their own personal mailbox or an
+/// address of a domain of the business ([`company_domains`]): the address
+/// becomes the Reply-To of their document mails and is printed as contact,
+/// so nobody redirects answers to a foreign address on their own.
+pub async fn email_allowed(db: &Db, user_id: Option<i64>, email: &str) -> Result<bool> {
+    let email = email.trim();
+    if email.is_empty() {
+        return Ok(true);
+    }
+    if let Some(uid) = user_id {
+        if super::mail_accounts::available(&*db.schema().await)
+            && super::mail_accounts::list(db).await?.iter().any(|a| a.benutzer_id == Some(uid) && a.absender_email.trim().eq_ignore_ascii_case(email))
+        {
+            return Ok(true);
+        }
+    }
+    let d = domain_of(email);
+    Ok(!d.is_empty() && company_domains(db).await?.contains(&d))
+}
+
+/// Refusal of a foreign e-mail in the own profile.
+pub const EMAIL_FOREIGN: &str = "Als eigene E-Mail geht nur die Absenderadresse des eigenen Postfachs oder eine Adresse des Betriebs \
+     (Domain der E-Mail unter Einstellungen → Betrieb bzw. der Postfächer des Betriebs); eine andere Adresse trägt ein Administrator \
+     (Recht „Benutzer“) unter Einstellungen → Benutzer ein";
+
+/// [`reply_to`], but only for an address the clerk may use ([`email_allowed`]
+/// – set by an administrator before the rule, or the business domain changed
+/// since): otherwise no Reply-To and a note for the sender.
+pub async fn checked_reply_to(db: &Db, c: Option<&Clerk>, sender: &Mailbox) -> Result<(Option<Mailbox>, Option<String>)> {
+    let Some(r) = reply_to(c, sender) else { return Ok((None, None)) };
+    if email_allowed(db, c.and_then(|c| c.benutzer_id), r.email.as_ref()).await? {
+        return Ok((Some(r), None));
+    }
+    let note = format!(
+        "Ohne Antwortadresse versendet: die E-Mail des Sachbearbeiters ({}) ist weder die Adresse seines Postfachs noch eine Adresse des Betriebs.",
+        r.email
+    );
+    tracing::warn!("{note}");
+    Ok((None, Some(note)))
+}
+
 #[cfg(test)]
 #[path = "clerk_tests.rs"]
 mod tests;
