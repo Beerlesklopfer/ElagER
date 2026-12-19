@@ -64,7 +64,7 @@ pub const BY_HAND: &str = "manuell";
 /// Largest PDF attachment kept (bytes).
 pub const MAX_ATTACHMENT: usize = 20 << 20;
 /// Longest text kept per AB (characters).
-pub const MAX_TEXT: usize = 100_000;
+pub const MAX_TEXT: usize = 60_000;
 
 const NEEDS_V44: &str = "Auftragsbestätigungen fehlen (ElageR-Erweiterung v44): ElageR einmal mit beschreibbarer Datenbank starten";
 
@@ -88,7 +88,23 @@ fn require(schema: &crate::db::Schema) -> Result<()> {
 const FREEMAIL: &[&str] = &[
     "gmail.com", "googlemail.com", "web.de", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "t-online.de", "outlook.com", "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "yahoo.com",
     "yahoo.de", "icloud.com", "me.com", "mac.com", "aol.com", "aol.de", "freenet.de", "posteo.de", "posteo.net", "mailbox.org", "proton.me", "protonmail.com", "online.de", "arcor.de", "1und1.de", "vodafone.de",
+    "mail.de", "email.de", "gmx.com", "gmx.eu", "msn.com", "ymail.com", "yahoo.co.uk", "hotmail.co.uk", "outlook.at", "live.at", "web.at", "kabelmail.de", "magenta.de", "versanet.de", "netcologne.de",
+    "pm.me", "tutanota.com", "tutanota.de", "tuta.io", "zoho.com", "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com",
 ];
+
+/// Marketplaces and payment or mail platforms: many sellers send from their
+/// domains (`amazon.de`, `marketplace.amazon.de`, `ebay.de`, `paypal.de` …), so
+/// only the exact address counts, never the domain (any label of the domain).
+const PLATFORMS: &[&str] = &["amazon", "amazonses", "ebay", "aliexpress", "alibaba", "paypal", "etsy", "temu", "otto", "kaufland", "shopify", "sendgrid", "mailchimp", "mcsv", "mailjet", "klarna"];
+
+fn platform(domain: &str) -> bool {
+    domain.split('.').any(|l| PLATFORMS.contains(&l))
+}
+
+/// Free mail or platform domain: only exact addresses count.
+fn exact_only(domain: &str) -> bool {
+    FREEMAIL.contains(&domain) || platform(domain)
+}
 
 /// The address part of a `From` header (`Name <a@b.de>` → `a@b.de`), lower case.
 pub fn email_of(from: &str) -> Option<String> {
@@ -138,14 +154,16 @@ pub struct Sender {
 /// The address of sender `email`: Ok(None) unknown, Err(note) ambiguous.
 pub fn match_sender(email: &str, list: &[AdrKeys], with_open_lines: &HashSet<i64>) -> std::result::Result<Option<Sender>, String> {
     let Some(dom) = domain_of_email(email) else { return Ok(None) };
-    let free = FREEMAIL.contains(&dom.as_str());
+    let free = exact_only(&dom);
     let mut exact: Vec<&AdrKeys> = list.iter().filter(|a| a.emails.iter().any(|e| e == email)).collect();
     let mut how = "absender";
     if exact.is_empty() && !free {
-        exact = list.iter().filter(|a| a.emails.iter().filter_map(|e| domain_of_email(e)).any(|d| !FREEMAIL.contains(&d.as_str()) && same_or_sub(&dom, &d))).collect();
+        // by domain only a supplier: marked as one, or with open order lines
+        let supplier = |a: &&AdrKeys| a.lieferant || with_open_lines.contains(&a.adr_id);
+        exact = list.iter().filter(supplier).filter(|a| a.emails.iter().filter_map(|e| domain_of_email(e)).any(|d| !exact_only(&d) && same_or_sub(&dom, &d))).collect();
         how = "domain";
         if exact.is_empty() {
-            exact = list.iter().filter(|a| a.web.as_deref().is_some_and(|w| same_or_sub(&dom, w))).collect();
+            exact = list.iter().filter(supplier).filter(|a| a.web.as_deref().is_some_and(|w| !exact_only(w) && same_or_sub(&dom, w))).collect();
             how = "webseite";
         }
     }
@@ -361,7 +379,10 @@ pub struct Pos {
     pub gesamtpreis: Option<Decimal>,
     pub unklar: bool,
     pub roh: Option<String>,
+    /// as stored (set by hand or when applied); the shown assignment is `Assigned`
+    #[serde(rename = "gespeichert_bestellen_id")]
     pub bestellen_id: Option<i64>,
+    #[serde(rename = "gespeichert_zuordnung")]
     pub zuordnung: Option<String>,
 }
 
@@ -476,6 +497,8 @@ pub struct Change {
     pub neu: J,
     /// German description
     pub text: String,
+    /// ticked at first (false: an ambiguous proposal the user must choose)
+    pub vorgewaehlt: bool,
 }
 
 /// What the changes depend on besides position and line.
@@ -512,7 +535,7 @@ fn f(d: Decimal) -> f64 {
 pub fn changes_for(b: &Basis, p: &Pos, l: &OrderLine) -> (Vec<Change>, Vec<String>) {
     let mut out = Vec::new();
     let mut notes = Vec::new();
-    let mk = |art: &str, alt: J, neu: J, text: String| Change { key: format!("{art}:{}", l.id), art: art.into(), bestellen_id: l.id, pos_nr: p.nr, alt, neu, text };
+    let mk = |art: &str, alt: J, neu: J, text: String| Change { key: format!("{art}:{}", l.id), art: art.into(), bestellen_id: l.id, pos_nr: p.nr, alt, neu, text, vorgewaehlt: true };
     if let Some(a) = b.auftrag.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         if l.auftrag.as_deref() != Some(a) {
             out.push(mk("auftrag", json!(l.auftrag), json!(a), format!("Auftrag: {} → {a}", l.auftrag.as_deref().unwrap_or("–"))));
@@ -523,6 +546,8 @@ pub fn changes_for(b: &Basis, p: &Pos, l: &OrderLine) -> (Vec<Change>, Vec<Strin
     }
     // quantity: the AB counts packs, or pieces when it equals the ordered pieces
     let mut pieces = false;
+    // packs or pieces cannot be told apart: nothing about quantity and price is ticked
+    let mut ambiguous = false;
     if let Some(q) = p.menge.map(f) {
         let pcs = |packs: f64| if l.vpe > 1.0 { format!(" ({} St.)", de(packs * l.vpe, 4)) } else { String::new() };
         if (q - l.menge).abs() < 1e-9 {
@@ -532,9 +557,18 @@ pub fn changes_for(b: &Basis, p: &Pos, l: &OrderLine) -> (Vec<Change>, Vec<Strin
         } else if q + 1e-9 < l.eingelagert {
             notes.push(format!("Menge laut AB {} ist kleiner als schon eingelagert ({} VPE): nicht übernehmbar", de(q, 4), de(l.eingelagert, 4)));
         } else {
-            out.push(mk("menge", json!(l.menge), json!(q), format!("Menge: {}{} → {} VPE{}", de(l.menge, 4), pcs(l.menge), de(q, 4), pcs(q))));
-            if l.vpe > 1.0 && (q / l.vpe).fract().abs() < 1e-9 && (q / l.vpe - l.menge).abs() > 1e-9 {
-                notes.push(format!("Falls die AB Stück zählt, wären es {} VPE", de(q / l.vpe, 4)));
+            let as_packs = q / l.vpe;
+            ambiguous = l.vpe > 1.0 && as_packs >= 1.0 && as_packs.fract().abs() < 1e-9 && (as_packs - l.menge).abs() > 1e-9;
+            let mut c = mk("menge", json!(l.menge), json!(q), format!("Menge: {}{} → {} VPE{}", de(l.menge, 4), pcs(l.menge), de(q, 4), pcs(q)));
+            c.vorgewaehlt = !ambiguous;
+            out.push(c);
+            if ambiguous {
+                notes.push(format!("Unklar, ob die AB VPE oder Stück zählt ({} VPE zu je {} St.): bitte eine Menge wählen; der Preis ist dann ebenfalls nicht vorgewählt", de(l.menge, 4), de(l.vpe, 4)));
+                if as_packs + 1e-9 >= l.eingelagert {
+                    let mut c = mk("menge_stueck", json!(l.menge), json!(as_packs), format!("Menge, falls die AB Stück zählt: {}{} → {} VPE{}", de(l.menge, 4), pcs(l.menge), de(as_packs, 4), pcs(as_packs)));
+                    c.vorgewaehlt = false;
+                    out.push(c);
+                }
             }
         }
     }
@@ -555,12 +589,18 @@ pub fn changes_for(b: &Basis, p: &Pos, l: &OrderLine) -> (Vec<Change>, Vec<Strin
             let new_ep = (new_ep * 10_000.0).round() / 10_000.0;
             let how = if b.netto { "netto" } else { "brutto" };
             match l.epreis {
-                None => out.push(mk("preis", J::Null, json!(new_ep), format!("Preis je VPE netto: – → {} € (AB {} € {how})", de(new_ep, 4), de(f(u), 4)))),
+                None => {
+                    let mut c = mk("preis", J::Null, json!(new_ep), format!("Preis je VPE netto: – → {} € (AB {} € {how})", de(new_ep, 4), de(f(u), 4)));
+                    c.vorgewaehlt = !ambiguous;
+                    out.push(c);
+                }
                 Some(ep) => {
                     let eff = ep * (1.0 - rab / 100.0);
                     if (net - eff).abs() > (eff.abs() * 0.005).max(0.01) {
                         let r = if rab > 0.0 { format!(", Rabatt {} % bleibt", de(rab, 2)) } else { String::new() };
-                        out.push(mk("preis", json!(ep), json!(new_ep), format!("Preis je VPE netto: {} → {} € (AB {} € {how}{r})", de(ep, 4), de(new_ep, 4), de(f(u), 4))));
+                        let mut c = mk("preis", json!(ep), json!(new_ep), format!("Preis je VPE netto: {} → {} € (AB {} € {how}{r})", de(ep, 4), de(new_ep, 4), de(f(u), 4)));
+                        c.vorgewaehlt = !ambiguous;
+                        out.push(c);
                     }
                 }
             }
@@ -698,20 +738,35 @@ fn head_of(r: &Row) -> Result<Head> {
 }
 
 async fn positions(db: &Db, id: i64) -> Result<Vec<Pos>> {
+    Ok(positions_of(db, &[id]).await?.remove(&id).unwrap_or_default())
+}
+
+/// The positions of the ABs `ids` (one query).
+async fn positions_of(db: &Db, ids: &[i64]) -> Result<HashMap<i64, Vec<Pos>>> {
+    let mut out: HashMap<i64, Vec<Pos>> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
     let b = db.backend;
+    let marks = vec!["?"; ids.len()].join(", ");
     let rows = db
         .query(
             &format!(
-                "SELECT Nr, ArtikelNr, Bezeichnung, {}, {}, {}, Unklar, Roh, Bestellen_ID, Zuordnung FROM {POS} WHERE AB_ID = ? ORDER BY Nr",
+                "SELECT AB_ID, Nr, ArtikelNr, Bezeichnung, {}, {}, {}, Unklar, Roh, Bestellen_ID, Zuordnung FROM {POS} WHERE AB_ID IN ({marks}) ORDER BY AB_ID, Nr",
                 dcol(b, "Menge"),
                 dcol(b, "Einzelpreis"),
                 dcol(b, "Gesamtpreis")
             ),
-            &[Value::Int(id)],
+            &ids.iter().map(|i| Value::Int(*i)).collect::<Vec<_>>(),
         )
         .await?;
-    rows.iter()
-        .map(|r| {
+    for r in &rows {
+        out.entry(r.int("ab_id").unwrap_or_default()).or_default().push(pos_of(r)?);
+    }
+    Ok(out)
+}
+
+fn pos_of(r: &Row) -> Result<Pos> {
             Ok(Pos {
                 nr: r.int("nr").unwrap_or_default(),
                 artikel_nr: opt_t(r, "artikelnr"),
@@ -724,8 +779,6 @@ async fn positions(db: &Db, id: i64) -> Result<Vec<Pos>> {
                 bestellen_id: r.int("bestellen_id"),
                 zuordnung: opt_t(r, "zuordnung"),
             })
-        })
-        .collect()
 }
 
 async fn head(db: &Db, id: i64) -> Result<Head> {
@@ -760,6 +813,11 @@ async fn view_of(db: &Db, h: Head, pos: Vec<Pos>) -> Result<View> {
         Some(a) => open_lines(db, a).await?,
         None => Vec::new(),
     };
+    view_with(db, h, pos, open).await
+}
+
+/// [`view_of`] with the open lines of the supplier already read.
+async fn view_with(db: &Db, h: Head, pos: Vec<Pos>, open: Vec<OrderLine>) -> Result<View> {
     let preferred = match h.bestellung_id {
         Some(po) if super::purchase_order::available(&*db.schema().await) => po_lines(db, po).await?,
         _ => HashSet::new(),
@@ -845,13 +903,23 @@ pub async fn list(db: &Db, status: Option<&str>, limit: Option<i64>) -> Result<V
     };
     let lim = limit.unwrap_or(100).clamp(1, 1000);
     let rows = db.query(&format!("{}{wh} ORDER BY a.ID DESC LIMIT {lim}", head_select(db.backend)), &p).await?;
+    // a few queries for the whole list: positions at once, open lines once per supplier
+    let heads: Vec<Head> = rows.iter().map(head_of).collect::<Result<_>>()?;
+    let mut pos = positions_of(db, &heads.iter().map(|h| h.id).collect::<Vec<_>>()).await?;
+    let mut open: HashMap<i64, Vec<OrderLine>> = HashMap::new();
     let mut out = Vec::new();
-    for r in rows {
-        let id = r.int("id").unwrap_or_default();
-        let h = head(db, id).await?;
-        let pos = positions(db, id).await?;
-        let n = pos.len();
-        let changes = if h.status == NEW { view_of(db, h.clone(), pos).await?.aenderungen.len() } else { 0 };
+    for h in heads {
+        let p = pos.remove(&h.id).unwrap_or_default();
+        let n = p.len();
+        let changes = match (h.status == NEW, h.adr_id) {
+            (true, Some(a)) => {
+                if !open.contains_key(&a) {
+                    open.insert(a, open_lines(db, a).await?);
+                }
+                view_with(db, h.clone(), p, open[&a].clone()).await?.aenderungen.len()
+            }
+            _ => 0,
+        };
         out.push(Summary { head: h, positionen: n, aenderungen: changes });
     }
     Ok(out)
@@ -887,7 +955,7 @@ pub async fn mail_ref(db: &Db, id: i64) -> Result<MailRef> {
         konto_id: r.int("konto_id"),
         ordner: opt_t(&r, "ordner"),
         uid: opt_t(&r, "uid").and_then(|s| s.parse().ok()),
-        uidvalidity: opt_t(&r, "uidvalidity").and_then(|s| s.parse().ok()),
+        uidvalidity: opt_t(&r, "uidvalidity").and_then(|s| s.parse().ok()).filter(|v| *v != 0),
         message_id: opt_t(&r, "message_id"),
     })
 }
@@ -944,11 +1012,26 @@ impl Default for Sender {
     }
 }
 
+/// `s` trimmed, at most `n` characters, without NUL (PostgreSQL refuses it in text).
 fn cut(s: Option<&str>, n: usize) -> Value {
     match s.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) => Value::Text(s.chars().take(n).collect()),
+        Some(s) => Value::Text(s.chars().filter(|c| *c != '\0').take(n).collect()),
         None => Value::Null,
     }
+}
+
+/// A long text for a TEXT column: at most [`MAX_TEXT`] bytes (MySQL/MariaDB
+/// TEXT holds 65 535 bytes), cut at a character boundary, without NUL.
+fn cut_text(s: &str) -> Value {
+    let s: String = s.trim().chars().filter(|c| *c != '\0').collect();
+    if s.is_empty() {
+        return Value::Null;
+    }
+    let mut end = s.len().min(MAX_TEXT);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    Value::Text(s[..end].to_string())
 }
 
 fn dec_val(d: Option<Decimal>, scale: Scale) -> Value {
@@ -973,6 +1056,17 @@ pub async fn store(db: &Db, actor: &Actor, c: &Capture) -> Result<Option<i64>> {
     if p.auftrag.is_none() {
         hints.push("Keine Auftragsnummer des Lieferanten erkannt".into());
     }
+    // MySQL/MariaDB refuse a statement larger than max_allowed_packet: such an
+    // attachment is left out (the mail keeps it), with a note
+    let packet = match db.backend {
+        crate::db::Backend::MySql => db.scalar("SELECT CAST(@@max_allowed_packet AS SIGNED) AS m", &[]).await.ok().and_then(|v| v.as_i64()).map(|m| m.max(0) as usize),
+        _ => None,
+    };
+    let fits = |n: usize| packet.is_none_or(|m| n + (64 << 10) < m);
+    let files: Vec<&(String, String, Vec<u8>)> = c.anhaenge.iter().filter(|(_, _, b)| fits(b.len())).collect();
+    for (name, _, b) in c.anhaenge.iter().filter(|(_, _, b)| !fits(b.len())) {
+        hints.push(format!("Anhang „{name}“ ({} KB) nicht gespeichert: größer als max_allowed_packet der Datenbank; er liegt weiter in der Mail", b.len() >> 10));
+    }
     let mut tx = db.begin(&actor.user).await?;
     let mut d: Data = Data::new();
     for (k, v) in [
@@ -982,7 +1076,8 @@ pub async fn store(db: &Db, actor: &Actor, c: &Capture) -> Result<Option<i64>> {
         ("konto", cut(Some(&c.konto), 32)),
         ("ordner", cut(Some(&c.ordner), 500)),
         ("uid", Value::Text(c.uid.to_string())),
-        ("uidvalidity", Value::Text(c.uidvalidity.to_string())),
+        // 0: the server gave none – never compared later (no mark read)
+        ("uidvalidity", if c.uidvalidity == 0 { Value::Null } else { Value::Text(c.uidvalidity.to_string()) }),
         ("betreff", cut(c.betreff.as_deref(), 255)),
         ("von", cut(c.von.as_deref(), 255)),
         ("mail_datum", cut(c.mail_datum.as_deref(), 64)),
@@ -999,8 +1094,8 @@ pub async fn store(db: &Db, actor: &Actor, c: &Capture) -> Result<Option<i64>> {
         ("waehrung", cut(p.waehrung.as_deref(), 3)),
         ("netto", Value::Int(p.netto as i64)),
         ("quelle", cut(Some(&c.quelle), 10)),
-        ("text", cut(Some(&c.text.chars().take(MAX_TEXT).collect::<String>()), MAX_TEXT)),
-        ("hinweise", cut(Some(&hints.join("\n")), 4000)),
+        ("text", cut_text(&c.text)),
+        ("hinweise", cut_text(&hints.join("\n"))),
         ("status", Value::Text(NEW.into())),
         ("erfasst", Value::DateTime(crate::db::value::now())),
         ("gelesen", Value::Int(0)),
@@ -1030,7 +1125,7 @@ pub async fn store(db: &Db, actor: &Actor, c: &Capture) -> Result<Option<i64>> {
         };
         crud::insert(&mut tx, POS, &d).await?;
     }
-    for (i, (name, typ, bytes)) in c.anhaenge.iter().enumerate() {
+    for (i, (name, typ, bytes)) in files.into_iter().enumerate() {
         let d = crate::data! {
             "ab_id" => id,
             "nr" => (i + 1) as i64,
@@ -1073,6 +1168,11 @@ fn status_of(r: &Row) -> String {
 /// of AB `id` in one transaction, records the assignment of its positions
 /// and sets it `uebernommen`. An empty list only closes the AB.
 pub async fn apply(db: &Db, actor: &Actor, id: i64, keys: &[String]) -> Result<Applied> {
+    // a deadlock (MySQL 1213, PostgreSQL 40P01) rolled everything back: once more
+    crate::db::retry_deadlock(|| apply_once(db, actor, id, keys)).await
+}
+
+async fn apply_once(db: &Db, actor: &Actor, id: i64, keys: &[String]) -> Result<Applied> {
     require(&*db.schema().await)?;
     let v = get(db, id).await?;
     if v.head.status != NEW {
@@ -1087,6 +1187,10 @@ pub async fn apply(db: &Db, actor: &Actor, id: i64, keys: &[String]) -> Result<A
             "Änderung(en) {} sind nicht (mehr) vorgeschlagen – Auftragsbestätigung neu laden",
             unknown.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(", ")
         )));
+    }
+    // one quantity per line: packs or pieces, not both
+    if let Some(k) = wanted.iter().find(|k| k.starts_with("menge_stueck:") && wanted.contains(&k.replacen("menge_stueck:", "menge:", 1))) {
+        return Err(invalid(format!("Für Bestellposition #{} nur eine Menge wählen (VPE oder Stück)", &k["menge_stueck:".len()..])));
     }
     let adr = v.head.adr_id.ok_or_else(|| conflict("Die Auftragsbestätigung hat keinen Lieferanten"))?;
     let basis = Basis { auftrag: v.head.auftrag.clone(), netto: v.head.netto, ust_satz: v.ust_satz };
@@ -1131,7 +1235,7 @@ pub async fn apply(db: &Db, actor: &Actor, id: i64, keys: &[String]) -> Result<A
                     d.insert("status".into(), Value::Int(BEST_BESTELLT));
                     d.insert("sdatum".into(), Value::Text(today().format("%Y-%m-%d").to_string()));
                 }
-                "menge" => {
+                "menge" | "menge_stueck" => {
                     let q = c.neu.as_f64().unwrap_or(0.0);
                     if q <= 0.0 || q + 1e-9 < l.eingelagert {
                         return Err(conflict(format!("Bestellposition #{line_id}: Menge {q} nicht möglich (eingelagert {})", l.eingelagert)));
@@ -1183,7 +1287,7 @@ pub async fn apply(db: &Db, actor: &Actor, id: i64, keys: &[String]) -> Result<A
         "status" => APPLIED,
         "erledigt_am" => Value::DateTime(crate::db::value::now()),
         "erledigt_von" => cut(Some(&actor.user), 100),
-        "ergebnis" => result,
+        "ergebnis" => cut_text(&result),
     };
     crud::update(&mut tx, TABLE, id, &d).await?;
     tx.commit().await?;

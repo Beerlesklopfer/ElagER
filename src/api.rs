@@ -391,6 +391,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
             ["sales", ..] => Some(Einstellungen),
             // purchase order documents and the send dialog (supplier mail addresses)
             ["purchase-orders", _, "pdf" | "preview" | "mail"] => Some(Bestellungen),
+            // order confirmations: supplier mails, prices, PDF attachments
+            ["order-confirmations", ..] => Some(Bestellungen),
             ["printers", "discover"] => Some(Benutzer),
             // mail accounts (Einstellungen → Mail): server names and users of the mailboxes
             ["mail-accounts", ..] => Some(Einstellungen),
@@ -2663,11 +2665,14 @@ async fn oc_list(State(st): State<Shared>, Query(q): Query<OcListQ>) -> R<Vec<do
 struct OcFetchReq {
     #[serde(default)]
     dry_run: bool,
+    /// also mails looked at in earlier runs
+    #[serde(default)]
+    alle: bool,
 }
 
 /// Fetches order confirmations from the mailbox now (`crate::orderconfmail`; nothing is applied).
 async fn oc_fetch(State(st): State<Shared>, User(_a): User, Json(b): Json<OcFetchReq>) -> R<crate::orderconfmail::Fetched> {
-    Ok(Json(crate::orderconfmail::run(&st, b.dry_run).await?))
+    Ok(Json(crate::orderconfmail::run(&st, b.dry_run, b.alle).await?))
 }
 
 /// One order confirmation with positions, assignment and proposed changes.
@@ -6896,8 +6901,10 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
-        // order confirmations: reading is free, fetching and applying need Bestellungen
-        assert_eq!(route_right(&Method::GET, "/order-confirmations/3"), None);
+        // order confirmations (supplier mails, prices, PDFs): reading needs Bestellungen too
+        for p in ["/order-confirmations", "/order-confirmations/3", "/order-confirmations/3/attachments/1"] {
+            assert_eq!(route_right(&Method::GET, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
         for p in ["/order-confirmations/fetch", "/order-confirmations/3/apply", "/order-confirmations/3/status"] {
             assert_eq!(route_right(&Method::POST, p), Some(crate::auth::Right::Bestellungen), "{p}");
         }

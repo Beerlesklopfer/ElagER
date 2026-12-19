@@ -120,6 +120,25 @@ fn sender_to_supplier() {
     // the one with open lines wins
     let open: HashSet<i64> = [24].into_iter().collect();
     assert_eq!(match_sender("c@zwei.de", &list, &open).unwrap().unwrap().adr_id, 24);
+    // by domain or web site only a supplier (marked, or with open order lines)
+    let customer = vec![keys(40, "Kunde GmbH", &["einkauf@kunde.de"], Some("kunde.de"), false)];
+    assert_eq!(match_sender("info@kunde.de", &customer, &none).unwrap(), None);
+    assert_eq!(match_sender("info@kunde.de", &customer, &[40].into_iter().collect()).unwrap().unwrap().adr_id, 40);
+    assert_eq!(match_sender("einkauf@kunde.de", &customer, &none).unwrap().unwrap().erkannt, "absender", "the exact address counts always");
+    // marketplaces and platforms: only the exact address
+    let platforms = vec![
+        keys(50, "Amazon-Händler", &["shop@marketplace.amazon.de"], Some("amazon.de"), true),
+        keys(51, "Ebay-Händler", &["x@ebay.de"], None, true),
+        keys(52, "PayPal", &["service@paypal.de"], Some("paypal.de"), true),
+    ];
+    assert_eq!(match_sender("auto-confirm@amazon.de", &platforms, &none).unwrap(), None);
+    assert_eq!(match_sender("other@marketplace.amazon.de", &platforms, &none).unwrap(), None);
+    assert_eq!(match_sender("y@members.ebay.de", &platforms, &none).unwrap(), None);
+    assert_eq!(match_sender("noreply@paypal.de", &platforms, &none).unwrap(), None);
+    assert_eq!(match_sender("shop@marketplace.amazon.de", &platforms, &none).unwrap().unwrap().adr_id, 50);
+    // more free mail domains
+    let free = vec![keys(60, "Bastler", &["a@mail.de"], None, true)];
+    assert_eq!(match_sender("b@mail.de", &free, &none).unwrap(), None);
 }
 
 fn ol(id: i64, bez: &str, nr: Option<&str>, menge: f64, vpe: f64, ep: Option<f64>, status: i64) -> OrderLine {
@@ -188,9 +207,14 @@ fn quantity_difference_packs_and_pieces() {
     let (c, notes) = changes_for(&b, &pos(1, None, "x", "100", "0.24"), &l);
     assert!(!c.iter().any(|c| c.art == "menge" || c.art == "preis"), "{c:#?}");
     assert!(notes[0].contains("zählt Stück"), "{notes:?}");
-    // a multiple of the pack: both readings named
-    let (_, notes) = changes_for(&b, &pos(1, None, "x", "120", "0.24"), &l);
-    assert!(notes.iter().any(|n| n.contains("wären es 12 VPE")), "{notes:?}");
+    assert!(c.iter().all(|c| c.vorgewaehlt));
+    // a multiple of the pack: packs or pieces? both offered, nothing of quantity and price ticked
+    let (c, notes) = changes_for(&b, &pos(1, None, "x", "120", "0.24"), &l);
+    let m: Vec<(&str, Option<f64>, bool)> = c.iter().filter(|c| c.art.starts_with("menge")).map(|c| (c.key.as_str(), c.neu.as_f64(), c.vorgewaehlt)).collect();
+    assert_eq!(m, vec![("menge:7", Some(120.0), false), ("menge_stueck:7", Some(12.0), false)], "{c:#?}");
+    assert!(c.iter().filter(|c| c.art == "preis").all(|c| !c.vorgewaehlt), "{c:#?}");
+    assert!(c.iter().filter(|c| c.art == "auftrag" || c.art == "status").all(|c| c.vorgewaehlt));
+    assert!(notes.iter().any(|n| n.contains("VPE oder Stück")), "{notes:?}");
     // price: gross 3,99 = net 3,3529 against 3,00
     let l3 = ol(8, "Sichtbox", Some("464660"), 4.0, 1.0, Some(3.0), 1);
     let (c, _) = changes_for(&Basis { auftrag: None, ..b.clone() }, &pos(1, None, "x", "4", "3.99"), &l3);

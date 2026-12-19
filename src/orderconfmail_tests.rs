@@ -61,7 +61,7 @@ async fn fetch_dry_run_then_once() {
     let a = account(&["rechnungsversand", "eingangsrechnungen"]);
     let mut s = mailbox();
     let mut out = Fetched::default();
-    fetch_with(&db, &mut s, &a, true, &mut out).await.unwrap();
+    fetch_with(&db, &mut s, &a, true, false, &mut out).await.unwrap();
     assert_eq!(out.ordner, vec!["INBOX".to_string(), "ElageR/erfasst".to_string()], "the invoice account looks into erfasst too");
     assert_eq!(out.gefunden.len(), 1, "{out:#?}");
     let f = &out.gefunden[0];
@@ -75,7 +75,7 @@ async fn fetch_dry_run_then_once() {
     assert!(s.log.iter().all(|l| !l.starts_with("SELECT")), "EXAMINE only: {:?}", s.log);
 
     let mut out = Fetched::default();
-    fetch_with(&db, &mut s, &a, false, &mut out).await.unwrap();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
     assert_eq!(out.erfasst, 1);
     let id = out.gefunden[0].id.expect("stored");
     let v = crate::domain::orderconf::get(&db, id).await.unwrap();
@@ -86,7 +86,7 @@ async fn fetch_dry_run_then_once() {
     let raw = s.folders["INBOX"].messages[&1].1.clone();
     s.put("ElageR/erfasst", &[], &String::from_utf8(raw).unwrap());
     let mut out = Fetched::default();
-    fetch_with(&db, &mut s, &a, false, &mut out).await.unwrap();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
     assert_eq!((out.erfasst, out.schon_erfasst), (0, 1), "{out:#?}");
     assert_eq!(crate::domain::orderconf::list(&db, None, None).await.unwrap().len(), 1);
 }
@@ -111,7 +111,7 @@ async fn mark_read_only_where_it_is() {
     let a = account(&["bestellungen"]);
     let mut s = mailbox();
     let mut out = Fetched::default();
-    fetch_with(&db, &mut s, &a, false, &mut out).await.unwrap();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
     assert_eq!(out.ordner, vec!["INBOX".to_string()], "no erfasst folder for an orders account");
     let id = out.gefunden[0].id.unwrap();
     let r = crate::domain::orderconf::mail_ref(&db, id).await.unwrap();
@@ -127,4 +127,74 @@ async fn mark_read_only_where_it_is() {
     assert!(mark_read_with(&mut s, &r).await.unwrap());
     assert!(s.folders["INBOX"].messages[&1].0.iter().any(|f| f == "\\Seen"));
     assert!(!s.folders["INBOX"].messages[&2].0.iter().any(|f| f == "\\Seen"));
+}
+
+/// Newest first; a later run only looks at new mails (last UID per folder),
+/// `alle` at all of them again.
+#[tokio::test]
+async fn newest_first_and_only_new_mails() {
+    let (_dir, db) = setup().await;
+    let a = account(&["bestellungen"]);
+    let mut s = mailbox();
+    let newer = s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-90311@sichtboxen.com>", "Bestellung 90311 auf Sichtboxen", SICHTBOXEN, None));
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!(out.gefunden.len(), 2);
+    assert_eq!(out.gefunden[0].auftrag.as_deref(), Some("90204"), "the body names 90204 either way");
+    let ids: Vec<i64> = out.gefunden.iter().map(|f| f.id.unwrap()).collect();
+    assert!(ids[0] < ids[1] && newer == 5, "the newest mail first: {ids:?}");
+    let first = crate::domain::orderconf::mail_ref(&db, ids[0]).await.unwrap();
+    assert_eq!(first.uid, Some(newer));
+    // nothing new: no header, no body fetched
+    s.log.clear();
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!((out.gesehen, out.erfasst), (0, 0), "{out:#?}");
+    assert!(!s.log.iter().any(|l| l.starts_with("FETCH")), "{:?}", s.log);
+    // a new mail: only that one
+    s.put("INBOX", &[], &mail("Fremd <info@unbekannt.org>", "<x2@unbekannt.org>", "Hallo", "x", None));
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!((out.gesehen, out.unbekannt), (1, 1), "{out:#?}");
+    // all again: known ones counted, nothing twice
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, true, &mut out).await.unwrap();
+    assert_eq!((out.gesehen, out.schon_erfasst, out.erfasst), (6, 2, 0), "{out:#?}");
+    // a dry run never moves the mark
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, true, true, &mut out).await.unwrap();
+    assert_eq!(out.gesehen, 6);
+}
+
+/// A mail that cannot be stored is a note; the others are stored, and the
+/// failed one is looked at again in the next run.
+#[tokio::test]
+async fn a_store_error_does_not_stop_the_run() {
+    let (_dir, db) = setup().await;
+    let a = account(&["bestellungen"]);
+    let mut s = mailbox();
+    s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-kaputt@sichtboxen.com>", "Auftragsbestätigung kaputt", SICHTBOXEN, None));
+    db.execute_raw("CREATE TRIGGER test_no_kaputt BEFORE INSERT ON elager_auftragsbestaetigung WHEN NEW.Betreff LIKE '%kaputt%' BEGIN SELECT RAISE(ABORT, 'kaputt'); END").await.unwrap();
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!((out.erfasst, out.fehler), (1, 1), "{out:#?}");
+    assert!(out.hinweise.iter().any(|h| h.contains("kaputt")), "{:?}", out.hinweise);
+    db.execute_raw("DROP TRIGGER test_no_kaputt").await.unwrap();
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!((out.erfasst, out.fehler), (1, 0), "{out:#?}");
+    assert_eq!(out.gefunden[0].betreff.as_deref(), Some("Auftragsbestätigung kaputt"));
+}
+
+/// Mails from an own address (any mail account, the company) are never an AB.
+#[tokio::test]
+async fn own_addresses() {
+    let (_dir, db) = setup().await;
+    db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Email) VALUES ('2026-01-01', 'Wir', 'Info@Sichtboxen.com')").await.unwrap();
+    let a = account(&["bestellungen"]);
+    let mut s = FakeStore::new(&[("INBOX", Some(Special::Inbox))]);
+    s.put("INBOX", &[], &mail("Wir <info@sichtboxen.com>", "<own@x>", "Auftragsbestätigung 1", SICHTBOXEN, None));
+    let mut out = Fetched::default();
+    fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
+    assert_eq!((out.gesehen, out.erfasst, out.unbekannt), (1, 0, 0), "{out:#?}");
 }

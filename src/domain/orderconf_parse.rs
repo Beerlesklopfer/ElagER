@@ -108,8 +108,10 @@ const OTHER_KIND: &[&str] = &[
 /// How a mail looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Detect {
-    /// a strong word in subject, text or the name of a PDF
+    /// a strong word in the subject or the name of a PDF
     pub strong: bool,
+    /// a strong word in the text only (does not outweigh an invoice subject)
+    pub strong_text: bool,
     /// a weaker hint: `Bestellung <Nr>`, `Ihre Bestellung`, `your order`
     pub weak: bool,
     /// the subject names another kind of mail (invoice, shipping notice …)
@@ -119,8 +121,16 @@ pub struct Detect {
 impl Detect {
     /// Counts as an order confirmation.
     pub fn is_ab(&self) -> bool {
-        self.strong || (self.weak && !self.other)
+        self.strong || ((self.strong_text || self.weak) && !self.other)
     }
+}
+
+/// Whether a mail with `subject` may be an order confirmation, before its
+/// body is fetched: not when the subject names another kind of mail
+/// (invoice, shipping notice, newsletter) without a strong word.
+pub fn subject_may_be_ab(subject: &str) -> bool {
+    let s = subject.to_lowercase();
+    STRONG.iter().any(|k| s.contains(k)) || !OTHER_KIND.iter().any(|k| s.contains(k))
 }
 
 /// Whether `text` holds `Bestellung <Nr>` / `Order #<Nr>` (a number with at least three digits).
@@ -152,10 +162,11 @@ pub fn detect(subject: &str, text: &str, files: &[String]) -> Detect {
         let f = f.to_lowercase();
         f.ends_with(".pdf") && ["auftragsbest", "bestellbest", "order_confirmation", "orderconfirmation", "order-confirmation", "auftragsbestaetigung"].iter().any(|k| f.contains(k))
     });
-    let strong = pdf_named || STRONG.iter().any(|k| s.contains(k) || t.contains(k));
+    let strong = pdf_named || STRONG.iter().any(|k| s.contains(k));
+    let strong_text = STRONG.iter().any(|k| t.contains(k));
     let weak = order_number_named(&s) || ["ihre bestellung", "deine bestellung", "your order", "vielen dank für ihre bestellung", "danke für ihre bestellung"].iter().any(|k| s.contains(k) || t.contains(k));
     let other = OTHER_KIND.iter().any(|k| s.contains(k));
-    Detect { strong, weak, other }
+    Detect { strong, strong_text, weak, other }
 }
 
 // ---------------------------------------------------------------------------
