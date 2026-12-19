@@ -479,7 +479,7 @@ pub async fn prepare(db: &Db, status: mail::Status, actor: &Actor, id: i64, kind
     }
     let (firma, bcc, tpl) = company_now(db).await?;
     let r = recipients(db, inv.adr_id, kind).await?;
-    let clerk = super::clerk::current(db, &actor.user, "rechnung", id).await?;
+    let clerk = super::clerk::current(db, actor.person(), "rechnung", id).await?;
     let mut vals = values(&inv, &firma, &salutation_of(r.rows.first()));
     vals.extend(super::clerk::values(clerk.as_ref()));
     let (an, an_quelle) = (r.emails.join(", "), r.source);
@@ -666,8 +666,10 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         },
     };
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
-    // the clerk: stored at issue (or now, for an invoice from before v45); replies go to them
-    let clerk = super::clerk::ensure(db, &actor.user, "rechnung", id).await?;
+    // the clerk stored when the invoice was issued (its PDF and XML name
+    // them); an invoice without one (issued before v45 or by a user without a
+    // profile) names the sender in this mail only, nothing is stored
+    let clerk = super::clerk::current(db, actor.person(), "rechnung", id).await?;
     if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
         cfg.reply_to = Some(r);
     }

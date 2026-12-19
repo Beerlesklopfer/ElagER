@@ -690,7 +690,7 @@
   </section>
 </div>
 
-<MailCompose bind:open={composeOpen} accounts={accounts} {footer} init={composeInit} onsent={sent} />
+<MailCompose bind:open={composeOpen} accounts={accounts} {footer} vorgabe={preferred} init={composeInit} onsent={sent} />
 
 <Modal bind:open={linkOpen} title={t('mail.link_title')} width={480}>
   <form id="mail-link" onsubmit={saveLink} class="dlg">

@@ -55,9 +55,23 @@ fn never_twice_under_a_mail() {
     // the user changed the footer in the dialog: their separator line counts
     let edited = "Hallo\n\n-- \nAnna (heute im Urlaub)";
     assert_eq!(ensure(edited, Some(footer)), edited);
-    // a quoted separator is no separator
+    // "--" without the blank counts as the user's separator too
+    let dashes = "Hallo\n\n--\nAnna";
+    assert_eq!(ensure(dashes, Some(footer)), dashes);
+    // a quoted separator is no separator; the footer goes above the quote
     let reply = "Danke!\n\n> -- \n> Kunde";
-    assert!(ensure(reply, Some(footer)).ends_with("\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik"));
+    assert_eq!(ensure(reply, Some(footer)), "Danke!\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik\n\n> -- \n> Kunde");
+    let reply = "Danke!\n\nAm 18.12.2026 um 10:00 schrieb Kunde <k@example.com>:\n> Hallo,\n> -- \n> Kunde GmbH";
+    assert_eq!(
+        ensure(reply, Some(footer)),
+        "Danke!\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik\n\nAm 18.12.2026 um 10:00 schrieb Kunde <k@example.com>:\n> Hallo,\n> -- \n> Kunde GmbH"
+    );
+    // a forward: the original's own (unquoted) signature is someone else's
+    let fwd = "Zur Info\n\n-------- Weitergeleitete Nachricht --------\nBetreff: X\nVon: k@example.com\n\nText\n-- \nKunde GmbH";
+    assert_eq!(ensure(fwd, Some(footer)), format!("Zur Info\n\n-- \n{footer}\n\n-------- Weitergeleitete Nachricht --------\nBetreff: X\nVon: k@example.com\n\nText\n-- \nKunde GmbH"));
+    // the compose window put it above the quote already: unchanged
+    let composed = format!("Danke!\n\n-- \n{footer}\n\nAm 18.12.2026 schrieb Kunde:\n> Hallo");
+    assert_eq!(ensure(&composed, Some(footer)), composed);
     // switched off or empty: the text as it is
     assert_eq!(ensure("Hallo", None), "Hallo");
     assert_eq!(ensure("Hallo", Some("  ")), "Hallo");

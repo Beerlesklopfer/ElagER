@@ -7,7 +7,9 @@
   // page only shows whether one is there and the lines to add. Without an
   // account for a purpose the old [Mail] of the elager.ini sends.
   // An account can be a user's personal mailbox (v45: owner chosen only with
-  // the right „Benutzer“); it then sends that user's document mails. Below:
+  // the right „Benutzer“); it then sends that user's document mails and
+  // serves nobody else: no purposes, never the default; only the right
+  // „Benutzer“ changes, deletes or tests it. Below:
   // the one footer of the organisation under every mail (v45, replaces the
   // signature per account; changed only with the right „Benutzer“).
   import { api } from '../lib/api.js';
@@ -72,6 +74,8 @@
   };
   // only the administration right chooses the owner of a personal mailbox
   const ownerLocked = $derived(loggedIn() && !can('benutzer'));
+  // a personal mailbox: changed, deleted and tested only with the right „Benutzer“
+  const mayTouch = (k) => !k.benutzer_id || !ownerLocked;
   $effect(() => { load(); });
 
   const SEC = ['starttls', 'tls', 'none'];
@@ -104,7 +108,8 @@
       smtp_server: s(v.smtp_server), smtp_port: n(v.smtp_port), smtp_sicherheit: v.smtp_sicherheit || 'starttls', smtp_benutzer: s(v.smtp_benutzer),
       imap_server: s(v.imap_server), imap_port: n(v.imap_port), imap_sicherheit: v.imap_sicherheit || 'tls', imap_benutzer: s(v.imap_benutzer),
       ordner_gesendet: s(v.ordner_gesendet), ordner_eingang: s(v.ordner_eingang),
-      zwecke: v.zwecke ?? [], standard: !!v.standard, aktiv: !!v.aktiv,
+      // a personal mailbox serves only its owner: no purposes, never the default
+      zwecke: v.benutzer_id ? [] : (v.zwecke ?? []), standard: v.benutzer_id ? false : !!v.standard, aktiv: !!v.aktiv,
       // the owner (v45): only sent when the database has the column
       ...(data?.persoenlich_verfuegbar ? { benutzer_id: v.benutzer_id ?? null } : {}),
     };
@@ -180,7 +185,7 @@
           {#if k.benutzer_id}<span class="chip">{t('mailacc.personal_chip', { name: ownerName(k.benutzer_id) })}</span>{/if}
           {#if !k.aktiv}<span class="chip">{t('mailacc.inactive')}</span>{/if}
           <span class="spacer"></span>
-          {#if editable}
+          {#if editable && mayTouch(k)}
             <button class="btn small" type="button" onclick={() => edit(k)}>{t('common.edit')}</button>
             <button class="btn small" type="button" onclick={() => remove(k)}>{t('common.delete')}</button>
           {/if}
@@ -206,11 +211,13 @@
           </details>
         {/if}
         {#if k.versand && !k.versand.configured && k.versand.fehler}<p class="small err">{k.versand.fehler}</p>{/if}
+        {#if mayTouch(k)}
         <p class="tests">
           <button class="btn small" type="button" onclick={() => test(k, 'smtp')} disabled={!!testing}>{t('mailacc.test_smtp')}</button>
           <button class="btn small" type="button" onclick={() => test(k, 'imap')} disabled={!!testing || !k.imap_server}>{t('mailacc.test_imap')}</button>
           {#if testing?.startsWith(`${k.id}-`)}<span class="muted small">{t('mailacc.testing')}</span>{/if}
         </p>
+        {/if}
         {#each ['smtp', 'imap'] as art}
           {#if tests[k.id]?.[art]}
             {@const r = tests[k.id][art]}
@@ -285,7 +292,7 @@
 
     {#if data?.persoenlich_verfuegbar}
       <label class="field wide">{t('mailacc.owner')}
-        <select bind:value={v.benutzer_id} disabled={ownerLocked}>
+        <select bind:value={v.benutzer_id} disabled={ownerLocked} onchange={() => { if (v.benutzer_id) { v.zwecke = []; v.standard = false; } }}>
           <option value={null}>{t('mailacc.owner_none')}</option>
           {#each data.benutzer ?? [] as u (u.id)}<option value={u.id}>{u.anzeigename ? `${u.anzeigename} (${u.name})` : u.name}{u.aktiv ? '' : ` – ${t('mailacc.inactive')}`}</option>{/each}
         </select>
@@ -293,6 +300,9 @@
       </label>
     {/if}
 
+    {#if v.benutzer_id}
+      <p class="wide small hint">{t('mailacc.personal_only_owner')}</p>
+    {:else}
     <fieldset class="wide">
       <legend>{t('mailacc.purposes')}</legend>
       <div class="purposes">
@@ -304,6 +314,7 @@
     </fieldset>
     <label class="field check"><span><input type="checkbox" bind:checked={v.standard} disabled={!v.aktiv} /> {t('mailacc.default')}</span>
       <span class="hint">{t('mailacc.default_hint')}</span></label>
+    {/if}
     <label class="field check"><span><input type="checkbox" bind:checked={v.aktiv} onchange={() => { if (!v.aktiv) v.standard = false; }} /> {t('mailacc.active')}</span></label>
     <p class="wide small hint">{t('mailacc.pw_rule_short', { section: `[Mail.${v.kurzname || '<Kurzname>'}]` })}</p>
   </form>

@@ -1210,7 +1210,7 @@ async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<
     };
     let mut doc = doc_of(&h, &pos, &c, small, today, &nummer, kunde_nr.clone(), projekt, &set);
     // the clerk (logged-in user) as snapshot, in this transaction
-    let clerk = super::clerk::ensure_tx(&mut tx, "angebot", id, &actor.user).await?;
+    let clerk = super::clerk::ensure_tx(&mut tx, "angebot", id, actor.person()).await?;
     doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let schluss = h.text("schluss").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| set.closing());
     let vorg = predecessor_number(&mut tx, &h).await?;
@@ -1674,7 +1674,7 @@ pub async fn prepare(db: &Db, status: mail::Status, actor: &Actor, id: i64) -> R
     // BCC: the sending mail account's own address, else the company e-mail
     let bcc = status.bcc.clone().or(own_mail);
     let r = super::address_emails::resolve_rows(db, o.adr_id, super::address_emails::FOR_OFFER).await?;
-    let clerk = super::clerk::current(db, &actor.user, "angebot", id).await?;
+    let clerk = super::clerk::current(db, actor.person(), "angebot", id).await?;
     let mut vals = values(&o, &firma, &salutation_of(r.rows.first()));
     vals.extend(super::clerk::values(clerk.as_ref()));
     let s = own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into());
@@ -1849,10 +1849,11 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         Some("") => return Err(invalid("Betreff ist leer")),
         Some(b) => b.to_string(),
     };
-    // the clerk as it will be stored at finalizing (a finalized offer keeps its own)
+    // the clerk as it will be stored at finalizing (a finalized offer keeps its
+    // own; one finalized before v45 gets none stored: its PDF names nobody)
     let clerk = match draft {
-        true => super::clerk::of_user(db, &actor.user).await?,
-        false => super::clerk::ensure(db, &actor.user, "angebot", id).await?,
+        true => super::clerk::of_user(db, actor.person()).await?,
+        false => super::clerk::current(db, actor.person(), "angebot", id).await?,
     };
     if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
         cfg.reply_to = Some(r);

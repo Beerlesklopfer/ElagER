@@ -474,6 +474,9 @@ pub const ELAGER: &[Param] = &[
     pe("Mail", "PasswortDatei", ANY_FILE, ""),
     pe("Mail", "Absender", TEXT, ""),
     pe("Mail", "Antwort_An", TEXT, ""),
+    // the ElageR user in whose name access without a login (MCP/AI, token,
+    // this computer) sends mail: personal mailbox and clerk (v45); read on every use
+    pe("Mail", "KiBenutzer", TEXT, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
     pe("KiCad", "Server", TEXT, ""),
     pe("Mouser", "ApiKey", SECRET, ""),

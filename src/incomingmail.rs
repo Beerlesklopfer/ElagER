@@ -107,7 +107,7 @@ pub const NO_ACCOUNT: &str = "Kein aktives Mailkonto mit IMAP und Zweck „Einga
 
 /// The account for incoming invoices: active, with IMAP and the purpose.
 pub fn account_of(list: &[MailAccount]) -> Option<&MailAccount> {
-    list.iter().filter(|a| a.aktiv && a.imap_server.is_some() && a.has_purpose(PURPOSE)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)))
+    list.iter().filter(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some() && a.has_purpose(PURPOSE)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)))
 }
 
 fn wanted(name: &str, typ: &str) -> bool {

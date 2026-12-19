@@ -922,6 +922,16 @@ struct View {
 const COMPANY_ADDRESS: &str = "Betriebsdaten unvollständig: Lieferanschrift und Absender brauchen Name, Straße, PLZ und Ort (Einstellungen → Betrieb)";
 
 /// Reads what the PDF of draft or document `po` shows today (company, supplier, logo).
+/// Stores the clerk the kept final PDF names (see `clerk::keep`); a failure
+/// is logged only: the mail and the PDF are what count.
+async fn keep_clerk(db: &Db, id: i64, clerk: Option<&super::clerk::Clerk>) {
+    if let Some(c) = clerk {
+        if let Err(e) = super::clerk::keep(db, "bestellung", id, c).await {
+            tracing::warn!("Sachbearbeiter zu Bestellung #{id} nicht gespeichert: {e}");
+        }
+    }
+}
+
 async fn view(db: &Db, po: &PurchaseOrder, datum: NaiveDate) -> Result<View> {
     let ext = invoice::Ext::of(db).await;
     let mut tx = db.begin_read().await?;
@@ -1209,7 +1219,7 @@ pub async fn prepare(db: &Db, status: mail::Status, actor: &Actor, id: i64) -> R
     let r = super::address_emails::resolve_rows(db, Some(po.adr_id), super::address_emails::FOR_ORDER).await?;
     let datum = if po.status == DRAFT { super::today() } else { po.datum.unwrap_or_else(super::today) };
     let kn = customer_number(db, &po).await?;
-    let clerk = super::clerk::current(db, &actor.user, "bestellung", id).await?;
+    let clerk = super::clerk::current(db, actor.person(), "bestellung", id).await?;
     let mut vals = values(&po, datum, kn.as_deref(), &firma, &salutation_of(r.rows.first()));
     vals.extend(super::clerk::values(clerk.as_ref()));
     let (s, t) = pick(c.as_ref());
@@ -1552,8 +1562,9 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
     let datum = if first { super::today() } else { po.datum.unwrap_or_else(super::today) };
     let kn = customer_number(db, &po).await?;
-    // the clerk: stored at the first send (before the PDF names them), kept afterwards
-    let clerk = super::clerk::ensure(db, &actor.user, "bestellung", id).await?;
+    // the clerk: the stored one, else the sender; stored only once the final
+    // PDF naming them is kept (sent, or kept with a draft), never on failure
+    let clerk = super::clerk::current(db, actor.person(), "bestellung", id).await?;
     if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
         cfg.reply_to = Some(r);
     }
@@ -1584,7 +1595,10 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     // the attachment: first send – the final PDF, stored now; else the stored one
     let attachment = match first {
         true => match view(db, &po, datum).await {
-            Ok(v) => store_final(store, &v).await.map(|(rel, sha, bytes, w)| (bytes, Some((v, rel, sha, w)))),
+            Ok(mut v) => {
+                v.ansprechpartner = clerk.as_ref().map(super::clerk::line);
+                store_final(store, &v).await.map(|(rel, sha, bytes, w)| (bytes, Some((v, rel, sha, w))))
+            }
             Err(e) => Err(e),
         },
         false => pdf(db, store, id).await.map(|(_, b)| (b, None)),
@@ -1621,6 +1635,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         let d = super::doc_drafts::store(db, &cfg, actor, "bestellung", id, None, &out, &info).await?;
         if let Some((_, _, _, written)) = fresh {
             written.keep();
+            keep_clerk(db, id, clerk.as_ref()).await;
         }
         return Ok(Sent {
             ok: true,
@@ -1643,6 +1658,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
             if let Some((v, rel, sha, written)) = fresh {
                 // the mail went out with this file: it stays in any case
                 written.keep();
+                keep_clerk(db, id, clerk.as_ref()).await;
                 match mark_sent(db, actor, &po, &v, &rel, &sha).await {
                     Ok((k, w)) => {
                         n = k;

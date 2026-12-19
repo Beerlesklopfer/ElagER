@@ -9,12 +9,16 @@
 //!   `.Email`, `.Telefon`, `.Funktion`; own profile or user administration).
 //!   A user without a display name is no clerk: the document then names
 //!   nobody (the login name is not printed).
-//! * When a document is finalized (invoice issued, offer finalized, purchase
-//!   order first sent) – or, for a document from before v45, when it is
-//!   first sent – the clerk is stored as a snapshot in
-//!   `elager_beleg_bearbeiter` ([`ensure_tx`], [`ensure`]). The snapshot is
-//!   written once (append-only by trigger): a later change of the profile
-//!   never changes what the document says.
+//! * When the final PDF of a document is made (invoice issued, offer
+//!   finalized: [`ensure_tx`]; purchase order: once its final PDF went out
+//!   or was kept with a draft, never after a failed send: [`keep`]) the
+//!   clerk is stored as a snapshot in `elager_beleg_bearbeiter`. A document
+//!   finalized before v45 gets none stored: its PDF names nobody (its mails
+//!   name the sender, see [`current`]). The snapshot is written once
+//!   (append-only by trigger): a later change of the profile never changes
+//!   what the document says.
+//! * The clerk is the acting person (`Actor::person`): the logged-in user,
+//!   for access without a login only the user of `[Mail] KiBenutzer`.
 //! * The snapshot is printed in the PDF header ([`line`]: „Ihr
 //!   Ansprechpartner: …“), goes into the seller contact of the e-invoice
 //!   (BT-41/42/43, [`contact`]), is the Reply-To of the document mails when
@@ -70,10 +74,10 @@ fn of_row(r: &Row, id_col: &str, login_col: &str) -> Option<Clerk> {
     Some(Clerk { benutzer_id: r.int(id_col), benutzer: opt(r, login_col), name, funktion: opt(r, "funktion"), telefon: opt(r, "telefon"), email: opt(r, "email") })
 }
 
-const PROFILE_SQL: &str = "SELECT ID, Name, Anzeigename, Email, Telefon, Funktion FROM elager_benutzer WHERE LOWER(Name) = LOWER(?)";
+const PROFILE_SQL: &str = "SELECT ID, Name, Anzeigename, Email, Telefon, Funktion FROM elager_benutzer WHERE LOWER(Name) = LOWER(?) AND Aktiv <> 0";
 
 /// The clerk data of user `user` (login name, case-insensitive); None: no
-/// such user, no display name, or a database before v45.
+/// such active user, no display name, or a database before v45.
 pub async fn of_user(db: &Db, user: &str) -> Result<Option<Clerk>> {
     if !has_profile(&*db.schema().await) || user.trim().is_empty() {
         return Ok(None);
@@ -146,29 +150,29 @@ pub async fn ensure_tx(tx: &mut Tx, beleg: &str, id: i64, user: &str) -> Result<
     Ok(Some(c))
 }
 
-/// Like [`ensure_tx`] in a transaction of its own (sending): the stored
-/// clerk, else the sender's profile, stored now. A concurrent send that
-/// stored one first wins.
-pub async fn ensure(db: &Db, user: &str, beleg: &str, id: i64) -> Result<Option<Clerk>> {
+/// Stores clerk `c` (from [`current`]) for document `beleg` #`id` unless one
+/// is stored already: once the document with their name went out (or its
+/// final PDF was kept). Returns the clerk in force; a concurrent one stored
+/// first wins. Read-only database or before v45: nothing stored.
+pub async fn keep(db: &Db, beleg: &str, id: i64, c: &Clerk) -> Result<Clerk> {
     check_kind(beleg)?;
     if db.readonly || !available(&*db.schema().await) {
-        return get(db, beleg, id).await;
+        return Ok(c.clone());
     }
-    if let Some(c) = get(db, beleg, id).await? {
-        return Ok(Some(c));
+    if let Some(stored) = get(db, beleg, id).await? {
+        return Ok(stored);
     }
-    let Some(c) = of_user(db, user).await? else { return Ok(None) };
-    let mut tx = db.begin(user).await?;
-    match insert(&mut tx, beleg, id, &c).await {
+    let mut tx = db.begin(c.benutzer.as_deref().unwrap_or("ElageR")).await?;
+    match insert(&mut tx, beleg, id, c).await {
         Ok(()) => {
             tx.commit().await?;
-            Ok(Some(c))
+            Ok(c.clone())
         }
         Err(e) => {
             drop(tx);
             // another send stored its clerk in between: that one stays
             match get(db, beleg, id).await? {
-                Some(other) => Ok(Some(other)),
+                Some(other) => Ok(other),
                 None => Err(e),
             }
         }

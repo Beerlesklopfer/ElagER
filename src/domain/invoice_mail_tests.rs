@@ -703,3 +703,41 @@ async fn clerk_reply_to_footer_and_account_in_the_log() {
     send(&db, &store, Ok(cfg2), &actor(), id, &SendRequest { erneut: true, ..req(Kind::Rechnung) }).await.unwrap();
     assert!(!stub2.messages().await[0].1.contains("Reply-To:"));
 }
+
+/// An invoice sent from a personal mailbox (v45) with its BCC to the
+/// company's invoice account: that copy, fetched there, is the own invoice
+/// (same PDF) and never becomes an incoming document. The invoice keeps the
+/// clerk stored at issue; sending stores no other one.
+#[tokio::test]
+async fn personal_mailbox_bcc_is_no_incoming_document() {
+    let (_dir, db, store) = setup().await;
+    let (id, nummer) = issued(&db, &store, None).await;
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none(), "no profile at issue: nobody named");
+    let (mut cfg, stub) = mail::Config::stub("Anna Muster <anna@example.org>", true);
+    cfg.konto = Some("anna".into());
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    cfg.bcc_archive = true;
+    send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none(), "sending stores no clerk the PDF does not name");
+    let msgs = stub.messages().await;
+    let to: Vec<String> = msgs[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert!(to.contains(&"rechnung@example.org".to_string()), "{to:?}");
+    // the BCC copy arrives in the invoice account and is fetched
+    let account = crate::domain::mail_accounts::MailAccount {
+        id: Some(1),
+        kurzname: "rechnung".into(),
+        absender_email: "rechnung@example.org".into(),
+        imap_server: Some("imap.example.org".into()),
+        zwecke: vec![crate::incomingmail::PURPOSE.into()],
+        aktiv: true,
+        ..Default::default()
+    };
+    let mut f = crate::projectmail::tests::Fake::new("/", &["INBOX"], &["MOVE"]);
+    f.put("INBOX", &msgs[0].1);
+    let r = crate::incomingmail::fetch_with(&db, &mut f, &account).await.unwrap();
+    assert_eq!((r.erfasst, r.uebersprungen), (0, 1), "{r:?}");
+    let n = db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg", &[]).await.unwrap().as_i64().unwrap();
+    assert_eq!(n, 0);
+    let why = db.scalar("SELECT Fehler FROM elager_eingang_mail", &[]).await.unwrap();
+    assert!(format!("{why:?}").contains(&nummer), "{why:?}");
+}

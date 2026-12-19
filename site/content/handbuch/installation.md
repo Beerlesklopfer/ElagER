@@ -58,10 +58,10 @@ Der Dienst liest zwei Dateien in `/etc/elager`:
 - `elager.ini` – die Einstellungen von ElageR (Vorlage: `elager-server.ini`).
 - `elela.ini` – die Datenbankverbindung im Format der `EleLa.ini`, Abschnitt `[DB]`.
 
-Beide gehören `root:elager` mit Modus 0640: Der Dienst liest sie, ändern kann er sie nicht. Bearbeitet wird mit `sudoedit`, danach den Dienst neu starten.
+Beide gehören `root:elager`. Die `elela.ini` hat Modus 0640: Der Dienst liest sie, ändern kann er sie nicht. Die `elager.ini` hat Modus 0660, damit Benutzer das Passwort ihres persönlichen Postfachs selbst setzen können (ElageR schreibt es in den Abschnitt `[Mail.<Kurzname>]`, siehe [Persönliches Postfach]({{< relref "firmendaten.md#mailkonten-einstellungen--mail" >}})); andere Benutzer des Rechners lesen keine der beiden. Das Paket stellt eine vorhandene `elager.ini` einmalig auf `root:elager` 0660 um (Marker `/etc/elager/.elager-ini-schreibbar`); wer sie mit `sudo chmod 0640 /etc/elager/elager.ini` wieder sperrt, behält das – dann trägt ein Administrator die Passwörter von Hand ein, und „Passwort setzen“ meldet, dass die Datei nicht beschreibbar ist. Bearbeitet wird mit `sudoedit`, danach den Dienst neu starten.
 
 ```sh
-sudo install -m 0640 -o root -g elager /usr/share/doc/elager/examples/elager-server.ini /etc/elager/elager.ini
+sudo install -m 0660 -o root -g elager /usr/share/doc/elager/examples/elager-server.ini /etc/elager/elager.ini
 sudo install -m 0640 -o root -g elager /dev/null /etc/elager/elela.ini
 sudoedit /etc/elager/elela.ini      # [DB] Protocol, HostName, Port, Database, User, Password
 sudoedit /etc/elager/elager.ini     # Token setzen, Ordner prüfen
@@ -109,10 +109,11 @@ Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüs
 | `[KI]` | `Standard`, `Suche` | Standard-KI-Server; Adresse einer SearXNG-Suchmaschine |
 | `[KI]` | `Belege`, `BelegeServer`, `BelegeModell`, `BelegeSeiten`, `BelegeKontext` | gescannte Eingangsrechnungen per KI lesen (ab Werk aus), Server, Modell, Seiten je Beleg (2), Kontext des Modells (32768 Tokens); gescannte PDFs brauchen `pdftoppm` (Paket poppler-utils, vom Paket empfohlen) |
 | `[Mail]` | `Server`, `Port`, `Sicherheit`, `Benutzer`, `Passwort` oder `PasswortDatei`, `Absender`, `Antwort_An` | E-Mail-Versand von Rechnungen und Bestellungen; ohne `Server` über das lokale Relay auf `localhost:25`, siehe [E-Mail-Versand]({{< relref "firmendaten.md#schritt-6-e-mail-versand" >}}) |
+| `[Mail]` | `KiBenutzer` | Anmeldename des ElageR-Benutzers, in dessen Namen die KI (MCP), der Token und dieser Rechner Mails senden (sein persönliches Postfach, seine Kontaktdaten als Sachbearbeiter); leer: nur die Postfächer des Betriebs, kein Sachbearbeiter |
 
 Kommandozeile und Umgebungsvariablen (`ELAGER_*`) haben Vorrang vor der Datei. Die Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]` und `[LCSC]` nehmen Zugangsdaten der Distributoren auf; diese Version von ElageR nutzt sie noch nicht.
 
-**Im Browser ändern.** Die Seite „Einstellungen“ zeigt beide Dateien in den Reitern **ElageR.ini** und **EleLa.ini**. Mit Modus 0640 sind sie dort gesperrt. Wer KI-Server und Websuche im Browser pflegen will, gibt nur der `elager.ini` Schreibrecht für die Gruppe (`sudo chmod 0660 /etc/elager/elager.ini`). Auch dann lässt ElageR hinter nginx im Browser nur die KI-Server, die Websuche (`[KI]`) und die Shop-Zugänge ändern; alles andere, auch `[Mail]` und `[Rechnung]`, bleibt `sudoedit` vorbehalten. Den Ordner `/etc/elager` nicht freigeben: Dort liegt auch der Schlüssel, mit dem `elager-install-deb` Pakete prüft.
+**Im Browser ändern.** Die Seite „Einstellungen“ zeigt beide Dateien in den Reitern **ElageR.ini** und **EleLa.ini**. Die `elela.ini` (0640) ist dort gesperrt; die `elager.ini` (0660) lässt sich ändern. Auch dann lässt ElageR hinter nginx im Browser nur die KI-Server, die Websuche (`[KI]`) und die Shop-Zugänge ändern; alles andere, auch `[Mail]` und `[Rechnung]`, bleibt `sudoedit` vorbehalten. Den Ordner `/etc/elager` nicht freigeben: Dort liegt auch der Schlüssel, mit dem `elager-install-deb` Pakete prüft.
 
 **Ohne Neustart.** `elager-cli server reload` (Recht `einstellungen`) liest die Datei neu. Sofort wirkt derzeit nur `[Server] CliSitzung`; `[KI …]`, `[KI] Standard`/`Suche` und `[Mail]` liest der Server ohnehin bei jeder Anfrage bzw. bei jedem Versand. Der Befehl nennt alle Schlüssel, die erst nach einem Neustart gelten.
 

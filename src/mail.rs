@@ -120,6 +120,9 @@ pub struct Config {
     /// "BCC an mich" goes here when set (the account's own address); None:
     /// the company e-mail (Einstellungen → Betrieb)
     pub bcc: Option<Mailbox>,
+    /// `bcc` is the company's archive address (sent from a personal mailbox,
+    /// v45): always delivered, never replaced by the copy into Gesendet
+    pub bcc_archive: bool,
     /// a copy of each sent message goes into this IMAP folder (account with
     /// IMAP and folder Gesendet); best effort, a failure is only logged
     sent_copy: Option<(crate::imap::Settings, String)>,
@@ -176,6 +179,9 @@ pub struct Status {
     /// the account is the personal mailbox of the user who sends (v45)
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub persoenlich: bool,
+    /// a note for the send dialog, e.g. why the personal mailbox is not used
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hinweis: Option<String>,
 }
 
 fn value(ini: &ElagerIni, key: &str) -> Option<String> {
@@ -268,6 +274,7 @@ impl Config {
             relay,
             konto: None,
             bcc: None,
+            bcc_archive: false,
             sent_copy: None,
             filer: None,
             ca: None,
@@ -336,6 +343,7 @@ impl Config {
             user,
             password,
             bcc: Some(Mailbox::new(None, sender.email.clone())),
+            bcc_archive: false,
             sender,
             reply_to: None,
             relay,
@@ -366,6 +374,7 @@ impl Config {
             relay: false,
             konto: None,
             bcc: None,
+            bcc_archive: false,
             sent_copy: None,
             filer: None,
             ca: None,
@@ -439,6 +448,7 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             konto,
             kopie_gesendet,
             persoenlich: false,
+            hinweis: None,
         },
         Err(e) => Status {
             configured: false,
@@ -449,6 +459,7 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             konto,
             kopie_gesendet: None,
             persoenlich: false,
+            hinweis: None,
         },
     }
 }
@@ -533,7 +544,7 @@ pub fn write_account_password(path: &std::path::Path, a: &MailAccount, password:
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => bail!("{} nicht lesbar: {}", path.display(), e.kind()),
+            Err(e) => bail!("Passwort nicht gespeichert: {} nicht lesbar ({}) – bitte den Administrator bitten, es dort einzutragen", path.display(), e.kind()),
         };
         let mut doc = crate::settings::IniDoc::parse(&bytes);
         let section = account_section(&a.kurzname);
@@ -889,8 +900,11 @@ pub async fn send_prepared(cfg: &Config, message: Message, message_id: String, s
     let mut imap = cfg.sent_copy.clone();
     // "BCC an mich" left out: the copy into Gesendet is filed now (not in the
     // background), and if that fails the BCC goes out after all
-    if let (Some(env), Some((settings, folder))) = (left_out, imap.take()) {
-        file_or_bcc(cfg, &settings, &folder, &env, &bytes, &message_id).await;
+    // (nothing left out – no own BCC: the copy stays for the background)
+    if let Some(env) = left_out {
+        if let Some((settings, folder)) = imap.take() {
+            file_or_bcc(cfg, &settings, &folder, &env, &bytes, &message_id).await;
+        }
     }
     let copy = (imap.is_some() || cfg.filer.is_some()).then(|| SentCopy { imap, bytes, message_id: message_id.clone(), subject: subject.to_string(), filer: cfg.filer.clone() });
     Ok((message_id, copy))
@@ -930,7 +944,8 @@ fn without_own_bcc(cfg: &Config, message: &Message) -> (lettre::address::Envelop
         return (env, None);
     }
     let low = |a: &lettre::Address| a.to_string().to_lowercase();
-    let own: Vec<String> = std::iter::once(&cfg.sender).chain(cfg.bcc.as_ref()).map(|m| low(&m.email)).collect();
+    // an archive BCC (personal mailbox) is no own copy: it always goes out
+    let own: Vec<String> = std::iter::once(&cfg.sender).chain(cfg.bcc.as_ref().filter(|_| !cfg.bcc_archive)).map(|m| low(&m.email)).collect();
     let headers = message.headers();
     let visible: Vec<String> = headers
         .get::<To>()
@@ -1284,6 +1299,25 @@ mod tests {
         cfg.sent_copy = None;
         send_message(&cfg, &out).await.unwrap();
         assert_eq!(to_of(&stub.messages().await[4].0), ["kunde@example.com", "RECHNUNG@example.org", "buchhaltung@example.com"]);
+    }
+
+    /// A personal mailbox (v45): its BCC to the company's archive address
+    /// always goes out, also when the copy into its own Gesendet is filed.
+    #[tokio::test]
+    async fn archive_bcc_is_never_left_out() {
+        let (mut cfg, stub) = Config::stub("Anna Muster <anna@example.org>", true);
+        cfg.bcc = Some(mailbox("rechnung@example.org").unwrap());
+        cfg.bcc_archive = true;
+        let (iport, h) = crate::imap::tests::fake().await;
+        cfg.sent_copy = Some((crate::imap::Settings::new("127.0.0.1", Some(iport), Security::None, "u", "geheim pw".into()), "Sent".into()));
+        let out = Outgoing { to: mailboxes("kunde@example.com").unwrap(), bcc: vec![cfg.bcc.clone().unwrap()], subject: "Rechnung".into(), body: "x".into(), attachments: vec![] };
+        let (_, copy) = send_message(&cfg, &out).await.unwrap();
+        let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+        assert_eq!(to, ["kunde@example.com", "rechnung@example.org"], "the archive copy goes out");
+        // the copy into anna's Gesendet is filed in the background as usual
+        copy.unwrap().spawn_for(vec![], "rechnung", 1);
+        let (seen, _) = h.await.unwrap();
+        assert!(seen.contains(&"APPEND".to_string()), "{seen:?}");
     }
 
     #[test]

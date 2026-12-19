@@ -82,14 +82,33 @@ use serde::Serialize;
 pub struct Actor {
     pub user: String,
     pub computer: String,
+    /// The ElageR user in whose name mail goes out (personal mailbox, clerk
+    /// of documents, v45). `Actor::new` acts as `user` itself; the server
+    /// sets it per request: a session the logged-in user, any other access
+    /// only the user of `[Mail] KiBenutzer`, never a name the client sends
+    /// (None: company mail accounts only, no clerk).
+    pub person: Option<String>,
 }
 
 impl Actor {
     pub fn new(user: impl Into<String>) -> Actor {
+        let user = user.into();
         Actor {
-            user: user.into(),
+            person: Some(user.clone()),
+            user,
             computer: hostname(),
         }
+    }
+
+    /// The same actor acting in the name of `person` (see [`Actor::person`]).
+    pub fn acting_as(mut self, person: Option<String>) -> Actor {
+        self.person = person.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+        self
+    }
+
+    /// The login name of [`Actor::person`] ("" without one: matches no user).
+    pub fn person(&self) -> &str {
+        self.person.as_deref().unwrap_or("")
     }
 }
 

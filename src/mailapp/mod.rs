@@ -61,19 +61,29 @@ pub fn allowed(access: &Access) -> Result<()> {
 /// Refusal of someone else's personal mailbox.
 pub const NOT_YOURS: &str = "Dieses Postfach ist das persönliche Postfach eines anderen Benutzers";
 
-/// A personal mailbox (v45) is used in the app only by its owner; this
-/// computer and the token see all accounts.
-pub fn may_use(access: &Access, a: &MailAccount) -> bool {
-    match (access, a.benutzer_id) {
-        (Access::Session(u), Some(owner)) => u.id == owner,
-        _ => true,
+/// The user whose personal mailbox `access` may use (v45): a session its
+/// user; any other access (token, MCP, this computer) only the user of
+/// `[Mail] KiBenutzer` (`crate::api::bound_user`). None: nobody's.
+pub async fn viewer(st: &AppState, access: &Access) -> Option<i64> {
+    match access {
+        Access::Session(u) => Some(u.id),
+        _ => match crate::api::bound_user(st).await {
+            Some(n) => crate::api::user_id_of(st, &n).await,
+            None => None,
+        },
     }
+}
+
+/// A personal mailbox (v45) serves only its owner (`viewer`); the
+/// accounts of the company anyone with the right „Mail“.
+pub fn may_use(viewer: Option<i64>, a: &MailAccount) -> bool {
+    a.benutzer_id.is_none() || a.benutzer_id == viewer
 }
 
 /// An active mail account `access` may use ([`may_use`]).
 pub async fn account_of(st: &AppState, access: &Access, id: i64) -> Result<MailAccount> {
     let a = account(st, id).await?;
-    if !may_use(access, &a) {
+    if !may_use(viewer(st, access).await, &a) {
         return Err(DomainError::Forbidden(NOT_YOURS.into()).into());
     }
     Ok(a)
@@ -89,15 +99,17 @@ pub async fn account(st: &AppState, id: i64) -> Result<MailAccount> {
 }
 
 /// An active account by id or short name (MCP).
-pub async fn account_by(st: &AppState, key: &serde_json::Value) -> Result<MailAccount> {
-    let list = mail_accounts::list(&st.db).await?;
+pub async fn account_by(st: &AppState, access: &Access, key: &serde_json::Value) -> Result<MailAccount> {
+    let me = viewer(st, access).await;
+    let list: Vec<MailAccount> = mail_accounts::list(&st.db).await?.into_iter().filter(|a| may_use(me, a)).collect();
     let found = match key {
         serde_json::Value::Number(n) => list.into_iter().find(|a| a.id == n.as_i64()),
         serde_json::Value::String(s) => {
             let s = s.trim();
             list.into_iter().find(|a| a.kurzname.eq_ignore_ascii_case(s) || s.parse::<i64>().ok().is_some_and(|n| a.id == Some(n)))
         }
-        serde_json::Value::Null => list.into_iter().filter(|a| a.aktiv && a.imap_server.is_some()).min_by_key(|a| (!a.standard, a.id)),
+        // without a key: the own mailbox, else the default (company) account
+        serde_json::Value::Null => list.into_iter().filter(|a| a.aktiv && a.imap_server.is_some()).min_by_key(|a| (a.benutzer_id.is_none(), !a.standard, a.id)),
         _ => None,
     };
     let a = found.ok_or_else(|| not_found("Mailkonto nicht gefunden (Kurzname oder ID, siehe mail_folders ohne account)"))?;

@@ -69,7 +69,7 @@ async fn user_with_profile(db: &Db, name: &str, display: &str) -> i64 {
 }
 
 /// The snapshot is written once, then kept: a profile change, a second
-/// ensure by someone else and direct UPDATE/DELETE leave it as it was.
+/// keep by someone else and direct UPDATE/DELETE leave it as it was.
 #[tokio::test]
 async fn snapshot_is_written_once_and_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -81,14 +81,17 @@ async fn snapshot_is_written_once_and_kept() {
     let h = hash_password("geheim123").unwrap();
     create_user(&db, &Actor::new("t"), &NewUser { name: "ohne".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
     assert!(of_user(&db, "ohne").await.unwrap().is_none());
-    assert!(ensure(&db, "ohne", "bestellung", 7).await.unwrap().is_none());
+    assert!(current(&db, "ohne", "bestellung", 7).await.unwrap().is_none());
     assert!(get(&db, "bestellung", 7).await.unwrap().is_none(), "nothing stored for nobody");
 
     assert_eq!(current(&db, "ANNA", "bestellung", 7).await.unwrap().unwrap().name, "Anna Muster", "login names case-insensitive");
-    let c = ensure(&db, "anna", "bestellung", 7).await.unwrap().unwrap();
+    assert!(get(&db, "bestellung", 7).await.unwrap().is_none(), "current stores nothing");
+    let anna = current(&db, "anna", "bestellung", 7).await.unwrap().unwrap();
+    let c = keep(&db, "bestellung", 7, &anna).await.unwrap();
     assert_eq!((c.name.as_str(), c.benutzer_id, c.benutzer.as_deref()), ("Anna Muster", Some(uid), Some("anna")));
     // someone else sends it again: the stored clerk stays
-    assert_eq!(ensure(&db, "bernd", "bestellung", 7).await.unwrap().unwrap().name, "Anna Muster");
+    let bernd = of_user(&db, "bernd").await.unwrap().unwrap();
+    assert_eq!(keep(&db, "bestellung", 7, &bernd).await.unwrap().name, "Anna Muster");
     assert_eq!(current(&db, "bernd", "bestellung", 7).await.unwrap().unwrap().name, "Anna Muster");
     // the profile changes, the document does not
     update_profile(&db, &Actor::new("anna"), uid, &ProfilePatch { anzeigename: Some(Some("Anna Neu".into())), telefon: Some(None), ..Default::default() }).await.unwrap();

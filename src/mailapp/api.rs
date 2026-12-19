@@ -54,11 +54,10 @@ pub fn routes() -> Router<Shared> {
 async fn accounts(State(st): State<Shared>, access: Access, User(actor): User) -> R<J> {
     allowed(&access)?;
     let list = domain::mail_accounts::list(&st.db).await?;
-    let own = match &access {
-        Access::Session(u) => list.iter().find(|a| a.aktiv && a.benutzer_id == Some(u.id)).and_then(|a| a.id),
-        _ => None,
-    };
-    let usable: Vec<&domain::mail_accounts::MailAccount> = list.iter().filter(|a| a.aktiv && super::may_use(&access, a)).collect();
+    let me = super::viewer(&st, &access).await;
+    let own = me.and_then(|u| domain::mail_accounts::personal(&list, u)).and_then(|a| a.id);
+    let usable: Vec<&domain::mail_accounts::MailAccount> = list.iter().filter(|a| a.aktiv && super::may_use(me, a)).collect();
+    let actor = crate::api::acting(&st, &access, actor).await;
     let vorgabe = own.or_else(|| usable.iter().find(|a| a.standard).and_then(|a| a.id)).or_else(|| usable.first().and_then(|a| a.id));
     let konten: Vec<J> = usable
         .iter()
@@ -71,7 +70,7 @@ async fn accounts(State(st): State<Shared>, access: Access, User(actor): User) -
             })
         })
         .collect();
-    let clerk = domain::clerk::of_user(&st.db, &actor.user).await?;
+    let clerk = domain::clerk::of_user(&st.db, actor.person()).await?;
     Ok(Json(json!({
         "verfuegbar": domain::mail_accounts::available(&*st.db.schema().await),
         "konten": konten,
@@ -86,7 +85,7 @@ async fn accounts(State(st): State<Shared>, access: Access, User(actor): User) -
 /// (logged): the mail goes out all the same.
 pub async fn with_footer(st: &Shared, actor: &Actor, text: &str) -> String {
     let footer = async {
-        let clerk = domain::clerk::of_user(&st.db, &actor.user).await?;
+        let clerk = domain::clerk::of_user(&st.db, actor.person()).await?;
         domain::mail_footer::rendered(&st.db, clerk.as_ref()).await
     };
     match footer.await {
@@ -667,6 +666,7 @@ pub async fn record_doc_send(
 
 async fn send(State(st): State<Shared>, access: Access, User(actor): User, Json(b): Json<ComposeReq>) -> R<J> {
     allowed(&access)?;
+    let actor = crate::api::acting(&st, &access, actor).await;
     Ok(Json(send_mail(&st, &actor, &access, &b).await?))
 }
 
@@ -676,6 +676,7 @@ async fn save_draft(State(st): State<Shared>, access: Access, User(actor): User,
     let sender = crate::mail::account_sender(&a).map_err(|e| invalid(format!("{e:#}")))?;
     let original = referred(&st, &access, b.bezug.as_ref()).await?;
     let mut out = outgoing(&b, original.as_deref())?;
+    let actor = crate::api::acting(&st, &access, actor).await;
     out.text = with_footer(&st, &actor, &out.text).await;
     let (mut msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
     let tree = super::tree(&st, &a).await?;

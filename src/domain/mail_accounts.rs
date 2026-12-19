@@ -100,6 +100,12 @@ impl MailAccount {
     pub fn has_purpose(&self, p: &str) -> bool {
         self.zwecke.iter().any(|z| z == p)
     }
+
+    /// A personal mailbox (v45): it serves only its owner and never a
+    /// purpose, the default or the company-wide fetches.
+    pub fn is_personal(&self) -> bool {
+        self.benutzer_id.is_some()
+    }
 }
 
 const COLS: &str = "ID, Kurzname, Bezeichnung, Absender_Email, Absender_Name, Smtp_Server, Smtp_Port, Smtp_Sicherheit, Smtp_Benutzer, \
@@ -203,7 +209,7 @@ pub fn fallbacks(purpose: &str) -> Vec<&str> {
 /// for sending invoices ([`fallbacks`]) –, else the active default account;
 /// None: the elager.ini `[Mail]` (or the local relay).
 pub fn pick<'a>(accounts: &'a [MailAccount], purpose: &str) -> Option<&'a MailAccount> {
-    let active = || accounts.iter().filter(|a| a.aktiv);
+    let active = || accounts.iter().filter(|a| a.aktiv && !a.is_personal());
     let with = |p: &str| active().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
     fallbacks(purpose).into_iter().find_map(with).or_else(|| active().find(|a| a.standard))
 }
@@ -222,7 +228,7 @@ pub const PROJECT_FOLDER_PURPOSES: &[&str] = &[PROJEKTE, ANTWORTEN, ALLGEMEIN];
 /// first, then the lowest ID), else the active default account when it has
 /// IMAP; None: no account can hold project folders.
 pub fn pick_imap(accounts: &[MailAccount]) -> Option<&MailAccount> {
-    let usable = || accounts.iter().filter(|a| a.aktiv && a.imap_server.is_some());
+    let usable = || accounts.iter().filter(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some());
     let with = |p: &str| usable().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
     PROJECT_FOLDER_PURPOSES.iter().find_map(|p| with(p)).or_else(|| usable().find(|a| a.standard))
 }
@@ -230,7 +236,7 @@ pub fn pick_imap(accounts: &[MailAccount]) -> Option<&MailAccount> {
 /// Whether replies are matched at all: an active account with IMAP has the
 /// purpose `antworten` or `projekte`.
 pub fn replies_enabled(accounts: &[MailAccount]) -> bool {
-    accounts.iter().any(|a| a.aktiv && a.imap_server.is_some() && (a.has_purpose(ANTWORTEN) || a.has_purpose(PROJEKTE)))
+    accounts.iter().any(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some() && (a.has_purpose(ANTWORTEN) || a.has_purpose(PROJEKTE)))
 }
 
 /// A valid short name (the ini section `[Mail.<kurzname>]`).
@@ -402,6 +408,12 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
     }
     if a.standard && !a.aktiv {
         errs.push("Ein inaktives Konto kann nicht Standard sein".into());
+    }
+    if a.is_personal() && !a.zwecke.is_empty() {
+        errs.push("Ein persönliches Postfach dient nur seinem Besitzer und hat keine Zwecke".into());
+    }
+    if a.is_personal() && a.standard {
+        errs.push("Ein persönliches Postfach kann nicht Standardkonto sein".into());
     }
     match errs.is_empty() {
         true => Ok(()),

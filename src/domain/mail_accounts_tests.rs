@@ -110,7 +110,7 @@ fn apply_checks() {
     assert_eq!(r.zwecke, [RECHNUNGSVERSAND, "allgemein"]);
     // the owner (v45): an ID, "" or null clears it; the signature (v36) is ignored now
     let mut s = a.clone();
-    apply(&mut s, &json!({"benutzer_id": 7, "signatur": "alt", "benutzer": "anna"})).unwrap();
+    apply(&mut s, &json!({"benutzer_id": 7, "zwecke": [], "standard": false, "signatur": "alt", "benutzer": "anna"})).unwrap();
     assert_eq!(s.benutzer_id, Some(7));
     apply(&mut s, &json!({"benutzer_id": ""})).unwrap();
     assert_eq!(s.benutzer_id, None);
@@ -276,6 +276,39 @@ fn personal_mailbox_before_the_purpose() {
     assert_eq!(pick(&all, RECHNUNGSVERSAND).unwrap().kurzname, "rechnung", "the purpose choice is unchanged");
     let off = vec![MailAccount { aktiv: false, ..anna }];
     assert!(personal(&off, 7).is_none(), "an inactive mailbox: the purpose choice");
+}
+
+/// A personal mailbox serves only its owner: never chosen for a purpose, as
+/// the default, for project folders, replies or the fetches – even when an
+/// older version stored purposes or the default flag on it – and saving
+/// one with purposes or as default is refused.
+#[test]
+fn personal_mailbox_serves_only_its_owner() {
+    let mut anna = acc(3, "anna", &[RECHNUNGSVERSAND, ANTWORTEN, PROJEKTE, crate::incomingmail::PURPOSE], true, true);
+    anna.benutzer_id = Some(7);
+    anna.imap_server = Some("imap.example.org".into());
+    let only = vec![anna.clone()];
+    assert!(pick(&only, RECHNUNGSVERSAND).is_none(), "not by purpose");
+    assert!(pick(&only, BESTELLUNGEN).is_none(), "not as the default");
+    assert!(pick_imap(&only).is_none());
+    assert!(!replies_enabled(&only));
+    let mut company = acc(1, "rechnung", &[RECHNUNGSVERSAND], false, true);
+    company.imap_server = Some("imap.example.org".into());
+    let all = vec![anna.clone(), company];
+    assert_eq!(pick(&all, RECHNUNGSVERSAND).unwrap().kurzname, "rechnung");
+    assert_eq!(pick(&all, ANGEBOTE).unwrap().kurzname, "rechnung", "the fallback of offers neither");
+    assert!(crate::incomingmail::account_of(&[anna.clone()]).is_none());
+    // saving: no purposes, not the default
+    let mut a = acc(3, "anna", &[], false, true);
+    a.benutzer_id = Some(7);
+    let e = apply(&mut a.clone(), &json!({"zwecke": [RECHNUNGSVERSAND]})).unwrap_err().to_string();
+    assert!(e.contains("persönliches Postfach dient nur seinem Besitzer"), "{e}");
+    let e = apply(&mut a.clone(), &json!({"standard": true})).unwrap_err().to_string();
+    assert!(e.contains("nicht Standardkonto"), "{e}");
+    let mut c = acc(1, "rechnung", &[RECHNUNGSVERSAND], true, true);
+    let e = apply(&mut c, &json!({"benutzer_id": 7})).unwrap_err().to_string();
+    assert!(e.contains("keine Zwecke") && e.contains("Standardkonto"), "made personal with purposes and default: {e}");
+    apply(&mut a, &json!({"bezeichnung": "Anna"})).unwrap();
 }
 
 /// Owner of an account (v45): an existing user, at most one account each.

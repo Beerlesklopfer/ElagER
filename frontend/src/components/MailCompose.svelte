@@ -17,7 +17,7 @@
   import { ask } from '../lib/confirm.svelte.js';
   import { sizeText, base64Size, splitAddresses, withFooter } from '../lib/mail.js';
 
-  let { open = $bindable(false), accounts = [], footer = null, init = null, onsent = undefined } = $props();
+  let { open = $bindable(false), accounts = [], footer = null, vorgabe = null, init = null, onsent = undefined } = $props();
 
   // attachments of one mail together, before base64 (the server takes 30 MB of JSON)
   const MAX_TOTAL = 20 * 1024 * 1024;
@@ -40,8 +40,8 @@
   $effect(() => {
     if (open && init && init !== lastInit) {
       lastInit = init;
-      // the own mailbox first, then the default account
-      const def = accounts.find((a) => a.persoenlich) ?? accounts.find((a) => a.standard) ?? accounts[0];
+      // the server's choice (the acting user's own mailbox, else the default account)
+      const def = accounts.find((a) => a.id === vorgabe) ?? accounts.find((a) => a.standard) ?? accounts[0];
       form = { ...empty(), ...pick(init), konto_id: init.konto_id ?? def?.id ?? null };
       // new mail, reply, forward: the footer of the organisation, visible and
       // editable (a draft has it in its text already)

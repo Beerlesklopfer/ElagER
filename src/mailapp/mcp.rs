@@ -58,10 +58,12 @@ pub async fn call(st: &Shared, user: Option<&str>, actor: &Actor, name: &str, a:
     }
     if name == "mail_folders" && a.get("account").is_none_or(J::is_null) {
         // without account: the accounts
+        let me = super::viewer(st, &crate::api::Access::Token).await;
         let list = domain::mail_accounts::list(&st.db).await?;
-        return Ok(json!({"konten": list.iter().filter(|x| x.aktiv).map(|x| json!({"id": x.id, "kurzname": x.kurzname, "absender": x.absender_email, "imap": x.imap_server.is_some(), "standard": x.standard})).collect::<Vec<_>>()}));
+        return Ok(json!({"konten": list.iter().filter(|x| x.aktiv && super::may_use(me, x)).map(|x| json!({"id": x.id, "kurzname": x.kurzname, "absender": x.absender_email, "imap": x.imap_server.is_some(), "standard": x.standard})).collect::<Vec<_>>()}));
     }
-    let acc = account_by(st, a.get("account").unwrap_or(&J::Null)).await?;
+    // the AI sees the company accounts and only the personal mailbox of `[Mail] KiBenutzer`
+    let acc = account_by(st, &crate::api::Access::Token, a.get("account").unwrap_or(&J::Null)).await?;
     match name {
         "mail_folders" => {
             let tree = super::fresh_tree(st, &acc).await?;

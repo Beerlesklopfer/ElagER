@@ -741,3 +741,35 @@ async fn draft_with_changed_lines_is_not_completed() {
     assert_eq!(po.status, DRAFT);
     assert!(po.abschluss_offen, "the send is logged: „Versand abschließen“ follows");
 }
+
+/// The clerk of a purchase order (v45): stored only once its final PDF went
+/// out (or was kept with a draft) – a failed send stores nobody, and the
+/// PDF names the same person as the stored snapshot.
+#[tokio::test]
+async fn clerk_only_after_a_successful_send() {
+    let (_d, db, store) = setup().await;
+    let h = crate::auth::hash_password("geheim123").unwrap();
+    let new_user = |name: &str| crate::auth::NewUser { name: name.into(), rolle: Some(serde_json::json!("admin")), ..Default::default() };
+    let anna = crate::auth::create_user(&db, &actor(), &new_user("anna"), h.clone()).await.unwrap();
+    let bernd = crate::auth::create_user(&db, &actor(), &new_user("bernd"), h).await.unwrap();
+    for (u, name) in [(anna.id, "Anna Muster"), (bernd.id, "Bernd Beispiel")] {
+        crate::auth::update_profile(&db, &actor(), u, &crate::auth::ProfilePatch { anzeigename: Some(Some(name.into())), ..Default::default() }).await.unwrap();
+    }
+    let a = create(&db, &actor(), &new(&[1])).await.unwrap();
+    // anna's send fails: nobody stored
+    let (bad, _) = mail::Config::stub("einkauf@example.org", false);
+    assert!(send(&db, &store, Ok(bad), &Actor::new("anna"), a.id, &req()).await.is_err());
+    assert!(crate::domain::clerk::get(&db, "bestellung", a.id).await.unwrap().is_none(), "a failed send stores no clerk");
+    // bernd sends it: bernd is stored and printed
+    let (cfg, stub) = mail::Config::stub("einkauf@example.org", true);
+    send(&db, &store, Ok(cfg.clone()), &Actor::new("bernd"), a.id, &req()).await.unwrap();
+    assert_eq!(crate::domain::clerk::get(&db, "bestellung", a.id).await.unwrap().unwrap().name, "Bernd Beispiel");
+    let po = get(&db, a.id).await.unwrap();
+    let pdf = std::fs::read(store.path(po.datei.as_deref().unwrap()).unwrap()).unwrap();
+    let text = pdf_extract::extract_text_from_mem(&pdf).unwrap().replace('\u{a0}', " ");
+    assert!(text.contains("Bernd Beispiel"), "{text}");
+    // sent again by anna: bernd stays
+    send(&db, &store, Ok(cfg), &Actor::new("anna"), a.id, &SendRequest { erneut: true, ..req() }).await.unwrap();
+    assert_eq!(crate::domain::clerk::get(&db, "bestellung", a.id).await.unwrap().unwrap().name, "Bernd Beispiel");
+    assert_eq!(stub.messages().await.len(), 2);
+}

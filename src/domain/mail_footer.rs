@@ -185,16 +185,43 @@ pub fn append(text: &str, footer: Option<&str>) -> String {
     signature::append(text, footer)
 }
 
-/// The text as it is sent: unchanged when it carries the footer already or
-/// has a separator line `-- ` of its own (the user edited the footer in the
-/// dialog), else with the footer appended.
+/// Where the quoted original of a reply or forward starts (byte offset in
+/// `norm`, `\n` line ends): a line `-------- … --------` (forward), a line
+/// ending in `:` followed by a quoted line (`Am … schrieb …:`), or the first
+/// quoted line (`>`). None: no quote.
+fn quote_start(norm: &str) -> Option<usize> {
+    let lines: Vec<&str> = norm.split('\n').collect();
+    let mut pos = 0;
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim_end();
+        let next_quoted = lines.get(i + 1).is_some_and(|n| n.starts_with('>'));
+        if (t.starts_with("-------- ") && t.ends_with(" --------")) || t.starts_with('>') || (t.ends_with(':') && next_quoted) {
+            return Some(pos);
+        }
+        pos += l.len() + 1;
+    }
+    None
+}
+
+/// The text as it is sent: unchanged when the own part (above a quoted
+/// original) carries the footer already or a separator line of its own
+/// (`-- ` or `--`: the user edited the footer in the dialog), else with the
+/// footer added – at the end, or above the quoted original of a reply or
+/// forward (a separator in the quote is someone else's and does not count).
 pub fn ensure(text: &str, footer: Option<&str>) -> String {
     let Some(f) = footer.filter(|f| !f.trim().is_empty()) else { return text.to_string() };
     let norm = text.replace("\r\n", "\n");
-    if norm.contains(&format!("{SEPARATOR}\n{f}")) || norm.split('\n').any(|l| l == SEPARATOR) {
+    let (own, quote) = match quote_start(&norm) {
+        Some(i) => norm.split_at(i),
+        None => (norm.as_str(), ""),
+    };
+    if own.contains(&format!("{SEPARATOR}\n{f}")) || own.split('\n').any(|l| l.trim_end() == "--") {
         return text.to_string();
     }
-    append(text, Some(f))
+    match quote.is_empty() {
+        true => append(text, Some(f)),
+        false => format!("{}\n\n{SEPARATOR}\n{f}\n\n{quote}", own.trim_end()),
+    }
 }
 
 #[cfg(test)]

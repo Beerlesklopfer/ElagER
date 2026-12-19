@@ -282,7 +282,7 @@ async fn draft_preview_and_zero_total() {
     assert!(inv.pruefung.iter().any(|m| m.contains("Gesamtbetrag ist 0")), "{:?}", inv.pruefung);
     assert!(issue(&db, &store, &actor(), id).await.is_err());
     // the preview renders the draft without taking a number or storing a file
-    let pdf = preview(&db, &store, id).await.unwrap();
+    let pdf = preview_as(&db, &store, id, "").await.unwrap();
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
     assert!(text.contains("ENTWURF"), "{text}");
     // no electronic invoice attached: a saved preview cannot be read in as an invoice

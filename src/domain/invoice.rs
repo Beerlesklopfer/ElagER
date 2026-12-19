@@ -1615,7 +1615,7 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     let nummer = sales::next_number(tx, kind, today.year()).await?;
     let mut doc = Doc { nummer: nummer.clone(), ..probe };
     // the clerk (logged-in user) as snapshot, in this transaction: printed and in the XML
-    let clerk = super::clerk::ensure_tx(tx, "rechnung", id, &actor.user).await?;
+    let clerk = super::clerk::ensure_tx(tx, "rechnung", id, actor.person()).await?;
     doc.kontakt = clerk.as_ref().map(super::clerk::contact);
     doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let logo = load_logo(tx, c.logo_id).await?;
@@ -1787,12 +1787,8 @@ pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<s
 
 /// Preview of draft `id` as PDF: laid out like issuing, with "ENTWURF" in place of
 /// the number and across every page, without the electronic invoice attached;
-/// nothing stored, no number taken. Read-only.
-pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
-    preview_as(db, store, id, "").await
-}
-
-/// [`preview`] with the clerk the document would name when `user` issued it.
+/// nothing stored, no number taken. Read-only. The clerk: the one the invoice
+/// would name when `user` issued it ("": none).
 pub async fn preview_as(db: &Db, store: &Store, id: i64, user: &str) -> Result<Vec<u8>> {
     let clerk = super::clerk::current(db, user, "rechnung", id).await?;
     let ext = Ext::of(db).await;
