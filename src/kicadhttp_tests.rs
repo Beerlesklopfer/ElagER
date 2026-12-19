@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The KiCad HTTP library over HTTP: JSON shape as KiCad reads it, access,
@@ -151,7 +151,7 @@ fn field<'a>(p: &'a J, k: &str) -> &'a J {
 }
 
 /// Internal fields of a part (off by default).
-const INTERNAL: [&str; 5] = ["Lagerbestand", "Lagerort", "Lieferant", "Bestellnummer", "ElageR-Link"];
+const INTERNAL: [&str; 5] = ["Lagerbestand", "Lagerort", "Lieferant", "Bestellnummer", "ElagER-Link"];
 
 #[tokio::test]
 async fn json_shape_and_default_fields() {
@@ -199,7 +199,7 @@ async fn json_shape_and_default_fields() {
     }
     // the default set: no internals, the web datasheet instead of the stored file
     let keys: Vec<&str> = p["fields"].as_object().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(keys, ["value", "footprint", "datasheet", "description", "Hersteller", "Artikelnummer", "ElageR"], "{p}");
+    assert_eq!(keys, ["value", "footprint", "datasheet", "description", "Hersteller", "Artikelnummer", "ElagER"], "{p}");
     for k in INTERNAL {
         assert!(p["fields"].get(k).is_none(), "{k} must not go out by default");
     }
@@ -210,8 +210,8 @@ async fn json_shape_and_default_fields() {
     assert_eq!(field(p, "datasheet"), "https://www.onsemi.com/pdf/datasheet/bc547-d.pdf");
     assert_eq!(field(p, "Hersteller"), "onsemi");
     assert_eq!(field(p, "Artikelnummer"), "BC547BTA");
-    assert_eq!(field(p, "ElageR"), &json!(format!("EL-V{}", ids.v_bc547)));
-    assert_eq!(p["fields"]["ElageR"]["visible"], "False");
+    assert_eq!(field(p, "ElagER"), &json!(format!("EL-V{}", ids.v_bc547)));
+    assert_eq!(p["fields"]["ElagER"]["visible"], "False");
     // the SMD variant: the part's symbol, the part's web datasheet, no footprint
     let s = &list[1];
     assert_eq!(s["symbolIdStr"], "Transistor_BJT:BC847");
@@ -258,7 +258,7 @@ async fn internal_fields_when_switched_on() {
     assert_eq!(field(&p, "Lagerort"), "Reserve, Sorter 5/27h");
     assert_eq!(field(&p, "Lieferant"), "Reichelt");
     assert_eq!(field(&p, "Bestellnummer"), "BC 547B");
-    assert!(field(&p, "ElageR-Link").as_str().unwrap().starts_with(&format!("http://{addr}/#/parts/")), "{p}");
+    assert!(field(&p, "ElagER-Link").as_str().unwrap().starts_with(&format!("http://{addr}/#/parts/")), "{p}");
     // the SMD variant: no stock, no place, no supplier
     let s = http(addr, &format!("/kicad/v1/parts/{}.json", ids.v_bc547_smd), &[]).await.json();
     assert_eq!(field(&s, "Lagerbestand"), "0");
@@ -367,6 +367,13 @@ async fn wrong_keys_are_limited_per_address() {
     assert_eq!(http(addr, cats, &[("Authorization", &good)]).await.status, 429);
     // other ways in stay open (the token as bearer is not a KiCad key)
     assert_eq!(http(addr, cats, &[("Authorization", "Bearer geheimertoken")]).await.status, 200);
+    // this computer without token: a stale key in the file neither counts nor blocks
+    let lst = state(db.clone(), true, None);
+    let local = serve(lst.clone()).await;
+    for _ in 0..25 {
+        assert_eq!(http(local, cats, &[("Authorization", "Token veraltet")]).await.status, 200);
+    }
+    assert!(!lst.auth.key_blocked("127.0.0.1"));
 }
 
 #[tokio::test]
@@ -382,6 +389,8 @@ async fn no_file_without_a_full_server_address() {
     let r = http(addr, "/api/kicad/httplib", &[]).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.head.to_ascii_lowercase().contains("x-elager-kicad-intern: 0"), "{}", r.head);
+    // the file may hold a key: never cached
+    assert!(r.head.to_ascii_lowercase().contains("cache-control: no-store"), "{}", r.head);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // The stock as KiCad HTTP library: downloads the .kicad_httplib file for this
@@ -29,7 +29,7 @@
       }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + '\n'], { type: 'application/json' }));
-      a.download = 'ElageR.kicad_httplib';
+      a.download = 'ElagER.kicad_httplib';
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       toast(t(file.source.token ? 'kicadlib.downloaded_key' : 'kicadlib.downloaded'));

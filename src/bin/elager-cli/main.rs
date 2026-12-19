@@ -197,8 +197,8 @@ pub enum LibraryCmd {
         #[arg(long)]
         keep_stale: bool,
     },
-    /// Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElageR.kicad_httplib mit dem
-    /// eigenen Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElageR“ (Typ HTTP) in
+    /// Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElagER.kicad_httplib mit dem
+    /// eigenen Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElagER“ (Typ HTTP) in
     /// die globale sym-lib-table eintragen. Ohne --apply wird nur gezeigt, was sich ändern würde.
     Httplib {
         /// Nur zeigen, was sich ändern würde (Standard).

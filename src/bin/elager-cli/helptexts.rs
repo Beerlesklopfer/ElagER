@@ -285,21 +285,21 @@ pub const TEXTS: &[Entry] = &[
     (
         "library httplib",
         [
-            "Set up the stock as KiCad HTTP library: fetch the file ElageR.kicad_httplib with the own read key \
-             from the server and register it as symbol library \"ElageR\" (type HTTP) in the global sym-lib-table. \
+            "Set up the stock as KiCad HTTP library: fetch the file ElagER.kicad_httplib with the own read key \
+             from the server and register it as symbol library \"ElagER\" (type HTTP) in the global sym-lib-table. \
              Without --apply it only shows what would change",
-            "Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElageR.kicad_httplib mit dem eigenen \
-             Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElageR“ (Typ HTTP) in die globale \
+            "Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElagER.kicad_httplib mit dem eigenen \
+             Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElagER“ (Typ HTTP) in die globale \
              sym-lib-table eintragen. Ohne --apply wird nur gezeigt, was sich ändern würde",
             "Configurer le stock comme bibliothèque HTTP KiCad : récupérer sur le serveur le fichier \
-             ElageR.kicad_httplib avec sa propre clé de lecture et l'inscrire comme bibliothèque de symboles \
-             « ElageR » (type HTTP) dans la sym-lib-table globale. Sans --apply, montre seulement ce qui changerait",
+             ElagER.kicad_httplib avec sa propre clé de lecture et l'inscrire comme bibliothèque de symboles \
+             « ElagER » (type HTTP) dans la sym-lib-table globale. Sans --apply, montre seulement ce qui changerait",
             "Configurar el almacén como biblioteca HTTP de KiCad: obtener del servidor el archivo \
-             ElageR.kicad_httplib con la propia clave de lectura e inscribirlo como biblioteca de símbolos \
-             «ElageR» (tipo HTTP) en la sym-lib-table global. Sin --apply solo muestra lo que cambiaría",
+             ElagER.kicad_httplib con la propia clave de lectura e inscribirlo como biblioteca de símbolos \
+             «ElagER» (tipo HTTP) en la sym-lib-table global. Sin --apply solo muestra lo que cambiaría",
             "Configurar o armazém como biblioteca HTTP do KiCad: obter do servidor o ficheiro \
-             ElageR.kicad_httplib com a própria chave de leitura e registá-lo como biblioteca de símbolos \
-             «ElageR» (tipo HTTP) na sym-lib-table global. Sem --apply só mostra o que mudaria",
+             ElagER.kicad_httplib com a própria chave de leitura e registá-lo como biblioteca de símbolos \
+             «ElagER» (tipo HTTP) na sym-lib-table global. Sem --apply só mostra o que mudaria",
         ],
     ),
     (

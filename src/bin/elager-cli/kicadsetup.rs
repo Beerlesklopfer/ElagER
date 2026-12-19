@@ -471,10 +471,10 @@ pub fn plan(config_dir: &Path, kicad: &str, lib: &Path, keep_stale: bool) -> Res
     Ok(plan)
 }
 
-/// Nickname of ElageR's HTTP library (the stock) in the symbol table.
-pub const HTTP_NICK: &str = "ElageR";
+/// Nickname of ElagER's HTTP library (the stock) in the symbol table.
+pub const HTTP_NICK: &str = "ElagER";
 /// Description of that entry.
-const HTTP_DESCR: &str = "ElageR-Lager (HTTP-Bibliothek, elager-cli)";
+const HTTP_DESCR: &str = "ElagER-Lager (HTTP-Bibliothek, elager-cli)";
 
 /// What `library httplib --apply` changes in KiCad in `config_dir`: the entry
 /// [`HTTP_NICK`] of type `HTTP` pointing at `file` (the `.kicad_httplib`) in
@@ -1111,11 +1111,11 @@ mod tests {
     #[test]
     fn httplib_entry() {
         let (d, cfg, _lib, sym, _fp) = world();
-        let file = d.path().join("data/ElageR.kicad_httplib");
+        let file = d.path().join("data/ElagER.kicad_httplib");
         let p = plan_httplib(&cfg, "KiCad 9.0", &file).unwrap();
         assert!(p.changes() && !p.fp.changes() && p.var_change.is_none());
         assert_eq!(p.sym.add.len(), 1);
-        assert!(describe_httplib(&p).contains("+ ElageR (HTTP) → "), "{}", describe_httplib(&p));
+        assert!(describe_httplib(&p).contains("+ ElagER (HTTP) → "), "{}", describe_httplib(&p));
         let backups = commit(&prepare(&p).unwrap(), None).unwrap();
         assert_eq!(backups.len(), 1, "only the symbol table changes");
         let new_sym = std::fs::read_to_string(cfg.join("sym-lib-table")).unwrap();
@@ -1124,7 +1124,7 @@ mod tests {
         let old = sexpr::parse(&sym).unwrap();
         assert_eq!(&doc.root.items()[..old.root.items().len()], old.root.items());
         let e = doc.root.items().last().unwrap();
-        assert_eq!((e.field("name"), e.field("type"), e.field("uri")), (Some("ElageR"), Some("HTTP"), Some(file.to_str().unwrap())));
+        assert_eq!((e.field("name"), e.field("type"), e.field("uri")), (Some("ElagER"), Some("HTTP"), Some(file.to_str().unwrap())));
         // again: nothing to do; another path under the same name is never overwritten
         assert!(!plan_httplib(&cfg, "KiCad 9.0", &file).unwrap().changes());
         let p = plan_httplib(&cfg, "KiCad 9.0", &d.path().join("anders.kicad_httplib")).unwrap();

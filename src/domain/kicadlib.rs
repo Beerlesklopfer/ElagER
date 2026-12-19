@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The stock as a KiCad HTTP library (KiCad 8+, read-only): categories and
 //! parts as KiCad's symbol chooser shows them.
 //!
-//! - **Category** = an ElageR part category (`tree_typ`); its name is the
+//! - **Category** = an ElagER part category (`tree_typ`); its name is the
 //!   path in the category tree (`Transistor / N-Mosfet`). Only categories with
 //!   at least one listed part appear.
 //! - **Part** = a *variant* (`bauteilvariante`), not the part: EleLa keeps the
@@ -21,8 +21,8 @@
 //! - **Fields:** KiCad copies them into the schematic for good, so by default
 //!   only what describes the part goes out (value, footprint, a web datasheet,
 //!   description, manufacturer, article number, the code `EL-V<ID>`). Stock,
-//!   places, supplier and order number, the link into ElageR (with host) and
-//!   the datasheet stored in ElageR are internals: only with `[KiCad]
+//!   places, supplier and order number, the link into ElagER (with host) and
+//!   the datasheet stored in ElagER are internals: only with `[KiCad]
 //!   HttpIntern=1` in the ElageR.ini ([`Links::internal`]).
 //! - Every list is a fixed number of queries (variants, places, suppliers,
 //!   datasheets), whatever the number of parts: KiCad asks often.
@@ -43,8 +43,8 @@ pub const F_MAKER: &str = "Hersteller";
 pub const F_MPN: &str = "Artikelnummer";
 pub const F_SUPPLIER: &str = "Lieferant";
 pub const F_ORDER_NO: &str = "Bestellnummer";
-pub const F_CODE: &str = "ElageR";
-pub const F_LINK: &str = "ElageR-Link";
+pub const F_CODE: &str = "ElagER";
+pub const F_LINK: &str = "ElagER-Link";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Category {
@@ -403,7 +403,7 @@ async fn load(db: &Db, where_sql: &str, params: &[Value], links: &Links) -> Resu
     Ok((parts, skipped))
 }
 
-/// The datasheet address per variant: a file stored in ElageR (served by
+/// The datasheet address per variant: a file stored in ElagER (served by
 /// `/api/datasheets/{id}/file`, only with [`Links::internal`]) before a web
 /// link, the variant's own before the part's.
 async fn datasheet_urls(db: &Db, ids: &str, params: &[Value], links: &Links) -> Result<HashMap<i64, String>> {

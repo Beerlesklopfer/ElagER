@@ -520,7 +520,7 @@ async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version:
 /// read key: in the private data folder, never in the library clone, which is
 /// shared through git).
 pub fn httplib_path(paths: &Paths) -> std::path::PathBuf {
-    paths.data_dir.join("kicad").join("ElageR.kicad_httplib")
+    paths.data_dir.join("kicad").join("ElagER.kicad_httplib")
 }
 
 /// `elager-cli library httplib [--dry-run|--apply]`
@@ -1143,7 +1143,7 @@ mod tests {
     fn httplib_file_is_private_even_over_a_leftover() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("ElageR.kicad_httplib");
+        let path = d.path().join("ElagER.kicad_httplib");
         // a stale temporary file readable by everybody, and an old file
         let tmp = path.with_extension("kicad_httplib.tmp");
         std::fs::write(&tmp, "alt").unwrap();

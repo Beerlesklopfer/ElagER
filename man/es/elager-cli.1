@@ -294,18 +294,18 @@ ver
 \fBlibrary httplib\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 Configurar el almacén como biblioteca HTTP de KiCad (KiCad 8 o posterior).
 Obtiene del servidor
-.I ElageR.kicad_httplib
+.I ElagER.kicad_httplib
 con la propia clave de lectura, lo escribe (legible solo por este usuario) en
 .I ~/.local/share/elager\-cli/kicad/
 y lo inscribe como biblioteca de símbolos
-.B ElageR
+.B ElagER
 de tipo HTTP en la
 .I sym\-lib\-table
 global.
 Sin
 .B \-\-apply
 solo muestra lo que cambiaría; una entrada
-.B ElageR
+.B ElagER
 con otra ruta nunca se sobrescribe: entonces no se escribe nada y el código de salida es 1.
 .TP
 .B projects status

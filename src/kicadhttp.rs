@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! KiCad HTTP library (KiCad 8+): the stock as a read-only symbol library.
@@ -16,7 +16,7 @@
 //!
 //! **Access.** KiCad sends `Authorization: Token <key>` and cannot log in, so
 //! these routes have their own check and are outside `/api`:
-//! - everything the rest of ElageR lets in for reading (this computer, the
+//! - everything the rest of ElagER lets in for reading (this computer, the
 //!   open network server, the API token as bearer, a session), and
 //! - a **KiCad key** (`Token <key>`), which opens nothing but these routes
 //!   (read-only, no write route accepts it). It is derived, so nothing new is
@@ -148,14 +148,14 @@ pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -
     if !(root_url.starts_with("http://") || root_url.starts_with("https://")) {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Die Adresse dieses Servers lässt sich aus der Anfrage nicht bestimmen (Host-Kopfzeile fehlt oder ist ungültig) – ElageR über seine volle Adresse aufrufen, z. B. https://elager.lan/, und die Datei dann erneut holen".into(),
+            "Die Adresse dieses Servers lässt sich aus der Anfrage nicht bestimmen (Host-Kopfzeile fehlt oder ist ungültig) – ElagER über seine volle Adresse aufrufen, z. B. https://elager.lan/, und die Datei dann erneut holen".into(),
         ));
     }
     let token = key_for(st, access).await.map_err(|e| (StatusCode::CONFLICT, e))?;
     Ok(json!({
         "meta": {"version": 1.0},
-        "name": "ElageR",
-        "description": "Bauteile aus dem ElageR-Lager (mit Lagerbestand und Lagerort)",
+        "name": "ElagER",
+        "description": if internal_fields(st) { "Bauteile aus dem ElagER-Lager (mit Lagerbestand und Lagerort)" } else { "Bauteile aus dem ElagER-Lager" },
         "source": {
             "type": "REST_API",
             "api_version": API_VERSION,
@@ -174,7 +174,8 @@ pub async fn httplib_file(st: &AppState, headers: &HeaderMap, access: &Access) -
 pub async fn httplib(State(st): State<Shared>, headers: HeaderMap, access: Access) -> Response {
     match httplib_file(&st, &headers, &access).await {
         // the GUI says whether the internal fields go out
-        Ok(v) => ([("x-elager-kicad-intern", if internal_fields(&st) { "1" } else { "0" })], Json(v)).into_response(),
+        // the file holds a key: no cache keeps it
+        Ok(v) => ([("x-elager-kicad-intern", if internal_fields(&st) { "1" } else { "0" }), ("cache-control", "no-store")], Json(v)).into_response(),
         Err((status, e)) => deny(status, &e),
     }
 }
@@ -183,9 +184,11 @@ fn deny(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({"error": msg}))).into_response()
 }
 
-/// Lets in the KiCad key and whatever may read in ElageR. Wrong keys are
-/// counted per client address like failed logins; past the limit a key is not
-/// even checked (429) until the window is over.
+/// Lets in the KiCad key and whatever may read in ElagER. Wrong keys are
+/// counted per client address like failed logins, but only when nothing else
+/// lets the caller in (a stale key on this computer or on the open network
+/// server is no attack). Past the limit a key is not even checked (429) until
+/// the window is over.
 async fn check(st: &AppState, headers: &HeaderMap, ext: &Extensions) -> Result<(), Response> {
     let kicad = headers
         .get(header::AUTHORIZATION)
@@ -193,20 +196,25 @@ async fn check(st: &AppState, headers: &HeaderMap, ext: &Extensions) -> Result<(
         .and_then(|v| v.strip_prefix("Token "))
         .map(str::trim)
         .filter(|k| !k.is_empty());
-    if let Some(k) = kicad {
-        let peer = ext.get::<ConnectInfo<crate::auth::Peer>>().map(|c| c.0 .0);
-        let ip = crate::auth::client_ip(&st.auth, headers, peer);
-        if st.auth.key_blocked(&ip) {
-            return Err(deny(StatusCode::TOO_MANY_REQUESTS, "KiCad-Bibliothek: zu viele falsche Schlüssel von dieser Adresse – später erneut"));
-        }
-        if key_ok(st, k).await {
-            return Ok(());
-        }
-        st.auth.key_failed(&ip);
+    let Some(k) = kicad else {
+        return match resolve_access(st, headers, true).await {
+            Some(_) => Ok(()),
+            None => Err(deny(StatusCode::UNAUTHORIZED, "KiCad-Bibliothek: Schlüssel fehlt oder gilt nicht mehr – .kicad_httplib neu herunterladen")),
+        };
+    };
+    let peer = ext.get::<ConnectInfo<crate::auth::Peer>>().map(|c| c.0 .0);
+    let ip = crate::auth::client_ip(&st.auth, headers, peer);
+    let blocked = st.auth.key_blocked(&ip);
+    if !blocked && key_ok(st, k).await {
+        return Ok(());
     }
     if resolve_access(st, headers, true).await.is_some() {
         return Ok(());
     }
+    if blocked {
+        return Err(deny(StatusCode::TOO_MANY_REQUESTS, "KiCad-Bibliothek: zu viele falsche Schlüssel von dieser Adresse – später erneut"));
+    }
+    st.auth.key_failed(&ip);
     Err(deny(StatusCode::UNAUTHORIZED, "KiCad-Bibliothek: Schlüssel fehlt oder gilt nicht mehr – .kicad_httplib neu herunterladen"))
 }
 

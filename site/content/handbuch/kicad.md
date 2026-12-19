@@ -261,13 +261,13 @@ Der Reiter **Mails** eines Projekts hat den Schalter **Mail** (Standard: aus). E
 
 ## CAD-Daten an Varianten
 
-ElageR liest, was EleLa an KiCad-Daten speichert: das Schaltplansymbol an der Variante (`Library:Symbol`), die Footprints am Gehäuse (`F1`, `F2` … als `Bibliothek:Footprint`), die 3D-Modelle aus den Footprint-Dateien. Dazu lassen sich CAD-Dateien (STEP, GLB, STL, WRL …) direkt an eine Variante hängen. Die Bauteilansicht zeigt das alles unter „CAD“ im Variantenbaum, mit dem Hinweis, ob ein Symbol, Footprint oder Modell gefunden wurde oder fehlt.
+ElagER liest, was EleLa an KiCad-Daten speichert: das Schaltplansymbol an der Variante (`Library:Symbol`), die Footprints am Gehäuse (`F1`, `F2` … als `Bibliothek:Footprint`), die 3D-Modelle aus den Footprint-Dateien. Dazu lassen sich CAD-Dateien (STEP, GLB, STL, WRL …) direkt an eine Variante hängen. Die Bauteilansicht zeigt das alles unter „CAD“ im Variantenbaum, mit dem Hinweis, ob ein Symbol, Footprint oder Modell gefunden wurde oder fehlt.
 
 ## Das Lager in KiCad (HTTP-Bibliothek)
 
-Ab KiCad 8 kann KiCad Bauteile aus einer **HTTP-Bibliothek** holen. ElageR stellt das Lager so bereit: Im Symbol-Wähler von KiCad erscheint eine Bibliothek „ElageR“ mit den Kategorien von ElageR (Typ-Baum, z. B. „Transistor / Bipolar“). Wer ein Bauteil daraus setzt, bekommt Symbol, Footprint, Datenblatt, Hersteller und Artikelnummer – auf Wunsch auch, was im Lager steht.
+Ab KiCad 8 kann KiCad Bauteile aus einer **HTTP-Bibliothek** holen. ElagER stellt das Lager so bereit: Im Symbol-Wähler von KiCad erscheint eine Bibliothek „ElagER“ mit den Kategorien von ElagER (Typ-Baum, z. B. „Transistor / Bipolar“). Wer ein Bauteil daraus setzt, bekommt Symbol, Footprint, Datenblatt, Hersteller und Artikelnummer – auf Wunsch auch, was im Lager steht.
 
-**Was erscheint.** Ein Eintrag in KiCad ist eine **Variante**, nicht das Bauteil: Symbol, Gehäuse (Footprint), Hersteller, Artikelnummer und Bestand hängen in ElageR an der Variante. Aufgeführt wird nur, was ein vollständiges Symbol hat (`Bibliothek:Symbol`, siehe [CAD-Daten an Varianten](#cad-daten-an-varianten)); hat die Variante keins, zählt das Symbol des Bauteils. Varianten ohne Symbol fehlen (das Log nennt ihre Zahl auf Stufe *debug*), ebenso in EleLa gelöschte und solche mit dem Status „verschrottet“ oder „gesperrt“. Der Name in KiCad ist „Variante Gehäuse (EL-V*Nummer*)“ – der Code macht ihn eindeutig und ist derselbe wie auf den Kanban-Karten.
+**Was erscheint.** Ein Eintrag in KiCad ist eine **Variante**, nicht das Bauteil: Symbol, Gehäuse (Footprint), Hersteller, Artikelnummer und Bestand hängen in ElagER an der Variante. Aufgeführt wird nur, was ein vollständiges Symbol hat (`Bibliothek:Symbol`, siehe [CAD-Daten an Varianten](#cad-daten-an-varianten)); hat die Variante keins, zählt das Symbol des Bauteils. Varianten ohne Symbol fehlen (das Log nennt ihre Zahl auf Stufe *debug*), ebenso in EleLa gelöschte und solche mit dem Status „verschrottet“ oder „gesperrt“. Der Name in KiCad ist „Variante Gehäuse (EL-V*Nummer*)“ – der Code macht ihn eindeutig und ist derselbe wie auf den Kanban-Karten.
 
 **Felder.** KiCad kopiert die Felder beim Setzen eines Symbols **dauerhaft in den Schaltplan** – und damit in jede Datei, die man weitergibt (Kunde, Fertiger, öffentliches Repository). Deshalb gehen standardmäßig nur Angaben hinaus, die das Bauteil beschreiben; Interna des eigenen Lagers bleiben aus:
 
@@ -278,44 +278,44 @@ Ab KiCad 8 kann KiCad Bauteile aus einer **HTTP-Bibliothek** holen. ElageR stell
 | Datasheet | Web-Adresse des Datenblatts (Hersteller-Link oder die Quelle eines gespeicherten Datenblatts) | ja |
 | Description | Beschreibung des Bauteils | ja |
 | Hersteller, Artikelnummer | von der Variante, falls eingetragen | ja |
-| ElageR | der Code `EL-V<Nummer>` (ohne Serveradresse) | ja |
+| ElagER | der Code `EL-V<Nummer>` (ohne Serveradresse) | ja |
 | Lagerbestand | Stück über alle Lagerplätze | nur intern |
 | Lagerort | Kiste/Fach der Plätze mit Bestand (z. B. „Reserve, Sorter 5/27h“), höchstens fünf; ohne Bestand alle Plätze der Variante | nur intern |
 | Lieferant, Bestellnummer | das erste Lieferantenangebot mit Bestellnummer, falls vorhanden | nur intern |
-| ElageR-Link | Link auf das Bauteil in ElageR, mit Serveradresse | nur intern |
-| Datasheet (intern) | das in ElageR gespeicherte Datenblatt (`/api/datasheets/<ID>/file`) statt des Web-Links | nur intern |
+| ElagER-Link | Link auf das Bauteil in ElagER, mit Serveradresse | nur intern |
+| Datasheet (intern) | das in ElagER gespeicherte Datenblatt (`/api/datasheets/<ID>/file`) statt des Web-Links | nur intern |
 
-Die internen Felder schaltet `HttpIntern=1` im Abschnitt `[KiCad]` der ElageR.ini ein (Einstellungen → ElageR, im Serverbetrieb per `sudoedit /etc/elager/elager.ini`). Der Schalter gilt sofort, ohne Neustart, und für alle, die die Bibliothek nutzen. Sinnvoll ist er nur, wenn die Schaltpläne im Haus bleiben. Der Abschnitt „KiCad-HTTP-Bibliothek“ in den Einstellungen sagt nach dem Herunterladen, ob er an ist.
+Die internen Felder schaltet `HttpIntern=1` im Abschnitt `[KiCad]` der ElageR.ini ein (Einstellungen → ElagER, im Serverbetrieb per `sudoedit /etc/elager/elager.ini`). Der Schalter gilt sofort, ohne Neustart, und für alle, die die Bibliothek nutzen. Sinnvoll ist er nur, wenn die Schaltpläne im Haus bleiben. Der Abschnitt „KiCad-HTTP-Bibliothek“ in den Einstellungen sagt nach dem Herunterladen, ob er an ist.
 
 Bis auf „Value“ sind alle Felder im Schaltplan ausgeblendet. Lagerbestand und Lagerort sind der Stand beim Setzen des Symbols; „Symbole aus Bibliothek aktualisieren“ in KiCad holt den aktuellen Stand. Die Stückliste aus KiCad trägt die Felder mit. Einmal übernommene Felder entfernt das Ausschalten nicht aus vorhandenen Schaltplänen.
 
 ### Einrichten
 
-1. **Datei holen.** In ElageR unter *Einstellungen → Allgemein* auf „ElageR.kicad_httplib herunterladen“ klicken. Die Datei enthält die Adresse des Servers, wie der Browser ihn erreicht, und einen Schlüssel (siehe unten). Auf einem Arbeitsplatz mit `elager-cli` geht es auch ohne Browser:
+1. **Datei holen.** In ElagER unter *Einstellungen → Allgemein* auf „ElagER.kicad_httplib herunterladen“ klicken. Die Datei enthält die Adresse des Servers, wie der Browser ihn erreicht, und einen Schlüssel (siehe unten). Auf einem Arbeitsplatz mit `elager-cli` geht es auch ohne Browser:
 
    ```sh
    elager-cli library httplib            # Probelauf: zeigt, was sich ändern würde
    elager-cli library httplib --apply    # holt die Datei und trägt sie ein (KiCad vorher schließen)
    ```
 
-   `--apply` legt die Datei unter `~/.local/share/elager-cli/kicad/ElageR.kicad_httplib` ab (nur für den eigenen Benutzer lesbar; nie in den Bibliotheksklon, denn der wird über Git geteilt) und trägt sie als Bibliothek „ElageR“ vom Typ *HTTP* in die globale `sym-lib-table` ein – mit Sicherung und denselben Schutzregeln wie `library setup`. Gibt es schon einen Eintrag „ElageR“ mit anderem Pfad, trägt der Befehl nichts ein, schreibt auch die Datei nicht, sagt, wie man den Eintrag in KiCad entfernt, und endet mit Rückgabewert 1.
+   `--apply` legt die Datei unter `~/.local/share/elager-cli/kicad/ElagER.kicad_httplib` ab (nur für den eigenen Benutzer lesbar; nie in den Bibliotheksklon, denn der wird über Git geteilt) und trägt sie als Bibliothek „ElagER“ vom Typ *HTTP* in die globale `sym-lib-table` ein – mit Sicherung und denselben Schutzregeln wie `library setup`. Gibt es schon einen Eintrag „ElagER“ mit anderem Pfad, trägt der Befehl nichts ein, schreibt auch die Datei nicht, sagt, wie man den Eintrag in KiCad entfernt, und endet mit Rückgabewert 1.
 
-2. **Von Hand in KiCad eintragen** (ohne `elager-cli`): KiCad → *Einstellungen → Symbolbibliotheken verwalten…* → Reiter *Global* → Ordnersymbol „Vorhandene Bibliothek hinzufügen“ → die Datei `ElageR.kicad_httplib` wählen. KiCad erkennt den Typ *HTTP* an der Endung; Spitzname z. B. `ElageR`.
+2. **Von Hand in KiCad eintragen** (ohne `elager-cli`): KiCad → *Einstellungen → Symbolbibliotheken verwalten…* → Reiter *Global* → Ordnersymbol „Vorhandene Bibliothek hinzufügen“ → die Datei `ElagER.kicad_httplib` wählen. KiCad erkennt den Typ *HTTP* an der Endung; Spitzname z. B. `ElagER`.
 
-3. **Ausprobieren:** Symbol hinzufügen (`A`) → Bibliothek „ElageR“ aufklappen → Kategorie wählen. Die Kategorienliste hält KiCad zehn Minuten, ein Bauteil eine Minute; neue Bauteile erscheinen danach oder nach einem Neustart von KiCad.
+3. **Ausprobieren:** Symbol hinzufügen (`A`) → Bibliothek „ElagER“ aufklappen → Kategorie wählen. Die Kategorienliste hält KiCad zehn Minuten, ein Bauteil eine Minute; neue Bauteile erscheinen danach oder nach einem Neustart von KiCad.
 
 Die Symbole und Footprints selbst kommen weiter aus den Bibliotheken, die KiCad kennt (KiCad-Standardbibliotheken, die eigene Bibliothek über `${ELAGER_LIB}`). Fehlt dem Rechner die Bibliothek eines Symbols, zeigt KiCad ein leeres Symbol mit Hinweis.
 
 ### Schlüssel und Rechte
 
-KiCad kann sich nicht anmelden; es schickt bei jeder Anfrage den Schlüssel aus der Datei (`Authorization: Token …`). Dieser **KiCad-Schlüssel** öffnet nur die Bibliothek unter `/kicad/v1/` – lesend, nichts sonst in ElageR. Welcher in der Datei steht, hängt davon ab, wie man sie holt:
+KiCad kann sich nicht anmelden; es schickt bei jeder Anfrage den Schlüssel aus der Datei (`Authorization: Token …`). Dieser **KiCad-Schlüssel** öffnet nur die Bibliothek unter `/kicad/v1/` – lesend, nichts sonst in ElagER. Welcher in der Datei steht, hängt davon ab, wie man sie holt:
 
 - **angemeldet** (Browser oder `elager-cli`): der eigene Schlüssel des Benutzers. Er gilt nicht mehr, sobald das Passwort geändert oder der Zugang gesperrt wird – dann die Datei neu holen. Abmelden macht ihn nicht ungültig.
 - **mit dem Server-Token**: ein aus dem Token abgeleiteter Schlüssel (nie der Token selbst, der auch schreiben dürfte). Er gilt, bis der Token geändert wird.
-- **ElageR auf diesem Rechner** (127.0.0.1 ohne Token) oder **offener Netzbetrieb**: kein Schlüssel; die Bibliothek ist dort so offen wie der Rest von ElageR.
+- **ElagER auf diesem Rechner** (127.0.0.1 ohne Token) oder **offener Netzbetrieb**: kein Schlüssel; die Bibliothek ist dort so offen wie der Rest von ElagER.
 
-Gespeichert wird dafür nichts: Der Schlüssel wird bei jeder Anfrage aus Passwort-Hash bzw. Token nachgerechnet (HMAC-SHA256). Die Datei nicht weitergeben – wer sie hat, kann das Lager lesen, bis der Schlüssel ungültig wird. Fremde Webseiten (Origin) lehnt `/kicad/` ab wie `/api`. Falsche Schlüssel zählt ElageR je Adresse wie fehlgeschlagene Anmeldungen: Nach 20 in 15 Minuten antwortet `/kicad/` dieser Adresse auf Schlüssel mit 429, bis die Frist um ist.
+Gespeichert wird dafür nichts: Der Schlüssel wird bei jeder Anfrage aus Passwort-Hash bzw. Token nachgerechnet (HMAC-SHA256). Die Datei nicht weitergeben – wer sie hat, kann das Lager lesen, bis der Schlüssel ungültig wird. Fremde Webseiten (Origin) lehnt `/kicad/` ab wie `/api`. Falsche Schlüssel zählt ElagER je Adresse wie fehlgeschlagene Anmeldungen, sofern die Anfrage nicht ohnehin hereindarf (ein veralteter Schlüssel auf diesem Rechner zählt nicht): Nach 20 in 15 Minuten antwortet `/kicad/` dieser Adresse auf Schlüssel mit 429, bis die Frist um ist. Die heruntergeladene Datei schickt ElagER mit `Cache-Control: no-store`.
 
-Die Datei braucht die volle Adresse des Servers. Lässt sie sich aus der Anfrage nicht bestimmen (keine brauchbare Host-Kopfzeile), liefert ElageR keine Datei (422) und die Oberfläche zeigt einen Hinweis statt eines unbrauchbaren Downloads.
+Die Datei braucht die volle Adresse des Servers. Lässt sie sich aus der Anfrage nicht bestimmen (keine brauchbare Host-Kopfzeile), liefert ElagER keine Datei (422) und die Oberfläche zeigt einen Hinweis statt eines unbrauchbaren Downloads.
 
-Der Datenblatt-Link öffnet sich im Browser; hinter einer Anmeldung muss der Browser dafür in ElageR angemeldet sein.
+Der Datenblatt-Link öffnet sich im Browser; hinter einer Anmeldung muss der Browser dafür in ElagER angemeldet sein.

@@ -293,17 +293,17 @@ see
 \fBlibrary httplib\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
 Set up the stock as KiCad HTTP library (KiCad 8 or newer).
 Fetches
-.I ElageR.kicad_httplib
+.I ElagER.kicad_httplib
 with the own read key from the server, writes it (readable by this user only) to
 .I ~/.local/share/elager\-cli/kicad/
 and registers it as symbol library
-.B ElageR
+.B ElagER
 of type HTTP in the global
 .IR sym\-lib\-table .
 Without
 .B \-\-apply
 it only shows what would change; an entry
-.B ElageR
+.B ElagER
 with another path is never overwritten: then nothing is written and the exit status is 1.
 .TP
 .B projects status
