@@ -289,6 +289,7 @@ if [[ $build -eq 1 ]]; then
         glibc=$(grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$bin" | sed 's/GLIBC_//' | sort -uV | tail -n1 || true)
         # Liberation Sans: the only font of the invoice PDFs (loaded from the package folder)
         depends="libc6${glibc:+ (>= $glibc)}, fonts-liberation (>= 1:2.1) | fonts-liberation2"
+        # poppler-utils (Recommends): pdftoppm renders scanned PDFs for reading them by AI ([KI] Belege)
         size=$(du -sk "$pkg/usr" | cut -f1)
         cat >"$pkg/DEBIAN/control" <<EOF
 Package: elager
@@ -297,6 +298,7 @@ Architecture: amd64
 Maintainer: ElageR contributors
 Installed-Size: $size
 Depends: $depends
+Recommends: poppler-utils
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR

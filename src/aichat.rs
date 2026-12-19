@@ -268,7 +268,7 @@ fn known_vision_at(url: &str, model: &str, now: Instant) -> Option<bool> {
     (can || now.saturating_duration_since(at) < FORGET_NO_IMAGES).then_some(can)
 }
 
-fn remember_vision(url: &str, model: &str, can: bool) {
+pub(crate) fn remember_vision(url: &str, model: &str, can: bool) {
     if !model.trim().is_empty() {
         KNOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(known_key(url, model), (can, Instant::now()));
     }
@@ -276,7 +276,7 @@ fn remember_vision(url: &str, model: &str, can: bool) {
 
 impl Endpoint {
     /// `model` reads images: as set by hand (`Kann`), else what is known.
-    fn vision_of(&self, model: &str) -> Option<bool> {
+    pub(crate) fn vision_of(&self, model: &str) -> Option<bool> {
         if let Some(c) = self.models.iter().find(|m| m.id.eq_ignore_ascii_case(model)).and_then(|m| m.caps) {
             return Some(c.bild);
         }
@@ -293,7 +293,7 @@ impl Endpoint {
 
     /// Asks the server once per session which of its models read images (short
     /// timeout, errors ignored), unless everything needed is known already.
-    async fn probe_once(&self) {
+    pub(crate) async fn probe_once(&self) {
         let mut wanted: Vec<String> = self.models.iter().filter(|m| m.caps.is_none()).map(|m| m.id.clone()).collect();
         if !self.model.is_empty() && !self.models.iter().any(|m| m.id.eq_ignore_ascii_case(&self.model)) {
             wanted.push(self.model.clone());
@@ -553,7 +553,7 @@ pub struct ModelsReq {
 }
 
 /// An error text with the key replaced by `***` (a server may echo it back).
-fn masked(text: String, key: Option<&str>) -> String {
+pub(crate) fn masked(text: String, key: Option<&str>) -> String {
     match key.map(str::trim).filter(|k| k.len() >= 3) {
         Some(k) => text.replace(k, "***"),
         None => text,
@@ -953,7 +953,7 @@ pub fn is_temperature_refusal(e: &anyhow::Error) -> bool {
 }
 
 /// Picture data URL check: only images, so nothing else is passed on.
-fn image_ok(u: &str) -> bool {
+pub(crate) fn image_ok(u: &str) -> bool {
     ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"].iter().any(|p| u.starts_with(p))
 }
 
@@ -1041,7 +1041,7 @@ pub async fn chat(st: &Shared, req: ChatReq) -> Result<ChatReply> {
 }
 
 /// The endpoint named in a request (empty = the default one, the first).
-fn pick_endpoint<'a>(eps: &'a [Endpoint], name: Option<&str>) -> Result<&'a Endpoint> {
+pub(crate) fn pick_endpoint<'a>(eps: &'a [Endpoint], name: Option<&str>) -> Result<&'a Endpoint> {
     if eps.is_empty() {
         bail!("Keine KI eingerichtet: in den Einstellungen (ElageR) einen Abschnitt [KI <Name>] mit Url, ApiKey und Modell anlegen");
     }

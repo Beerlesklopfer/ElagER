@@ -10,6 +10,9 @@
   // automatic), Modell<N>.Rollen (chat,bild,ocr,suche; one model per role). The old key
   // Modell stays the chat model when no numbered model has the role chat, and is kept
   // equal to the chat model (older versions read it).
+  // Reading scanned incoming invoices ([KI] Belege=1, BelegeServer, BelegeModell; empty =
+  // default server, its image model, else its chat model): the server follows a rename,
+  // a deleted server falls back to the default.
   // The API key is write-only: the server only says whether one is set; an empty
   // field keeps it, "remove key" deletes it.
   import { api } from '../lib/api.js';
@@ -46,6 +49,14 @@
   let defaultTouched = $state(false);
   let search = $state('');
   let origSearch = '';
+  // reading documents by AI: on/off, server (id of a server, '' = default, 'raw' = a name not found), model ('' = automatic)
+  let docsOn = $state(false);
+  let docsServer = $state('');
+  let docsModel = $state('');
+  // pages per document and the model's context window ('' = defaults 2 and 32768)
+  let docsPages = $state('');
+  let docsCtx = $state('');
+  let orig = $state({ docsOn: false, docsServer: '', docsModel: '', docsPages: '', docsCtx: '' });
   let origDefault = '';
   let nextId = 0;
   let saving = $state(false);
@@ -119,6 +130,13 @@
     defaultTouched = false;
     origSearch = (first('KI', 'Suche')?.value ?? '').trim();
     search = origSearch;
+    const dv = (k) => (first('KI', k)?.value ?? '').trim();
+    orig = { docsOn: ['1', 'true', 'yes'].includes(lc(dv('Belege'))), docsServer: dv('BelegeServer'), docsModel: dv('BelegeModell'), docsPages: dv('BelegeSeiten'), docsCtx: dv('BelegeKontext') };
+    docsPages = orig.docsPages;
+    docsCtx = orig.docsCtx;
+    docsOn = orig.docsOn;
+    docsServer = orig.docsServer ? String(list.find((s) => lc(s.name) === lc(orig.docsServer))?.id ?? 'raw') : '';
+    docsModel = orig.docsModel;
     tests = {};
     vtests = {};
     models = {};
@@ -208,6 +226,12 @@
     if ((defaultTouched || lost) && name !== origDefault) out.push({ section: 'KI', key: 'Standard', value: name || null });
     else if (!defaultTouched && moved) out.push({ section: 'KI', key: 'Standard', value: moved.name.trim() });
     if (search.trim() !== origSearch) out.push({ section: 'KI', key: 'Suche', value: search.trim() || null });
+    if (docsOn !== orig.docsOn) out.push({ section: 'KI', key: 'Belege', value: docsOn ? '1' : null });
+    const ds = docsServerName();
+    if (ds !== orig.docsServer) out.push({ section: 'KI', key: 'BelegeServer', value: ds || null });
+    if (docsModel.trim() !== orig.docsModel) out.push({ section: 'KI', key: 'BelegeModell', value: docsModel.trim() || null });
+    if (String(docsPages ?? '').trim() !== orig.docsPages) out.push({ section: 'KI', key: 'BelegeSeiten', value: String(docsPages ?? '').trim() || null });
+    if (String(docsCtx ?? '').trim() !== orig.docsCtx) out.push({ section: 'KI', key: 'BelegeKontext', value: String(docsCtx ?? '').trim() || null });
     return out;
   });
   $effect(() => { dirty = changes.length + renames.length; });
@@ -228,7 +252,9 @@
     return '';
   }
   const searchError = $derived(search.trim() && !/^https?:\/\/\S+$/i.test(search.trim()) ? t('aiset.err_url') : '');
-  const invalid = $derived(visible.some((s) => error(s)) || !!searchError);
+  const intIn = (v, min, max) => { const t = String(v ?? '').trim(); return !t || (/^\d+$/.test(t) && +t >= min && +t <= max); };
+  const docsError = $derived(!intIn(docsPages, 1, 5) || !intIn(docsCtx, 4096, 1048576) ? t('aiset.docs_err') : '');
+  const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError);
 
   function add() {
     const s = { id: nextId++, section: '', saved: false, name: '', origName: '', url: '', ca: '', orig: { url: '', ca: '' }, keySet: false, key: '', removeKey: false, deleted: false, keys: [], models: [], legacyModel: '', maxNum: 0 };
@@ -236,6 +262,18 @@
     addModel(servers[servers.length - 1]);
   }
   function makeDefault(s) { defaultId = s.id; defaultTouched = true; }
+  // the name to store for the server reading documents (follows a rename; '' when deleted)
+  function docsServerName() {
+    if (docsServer === 'raw') return orig.docsServer;
+    if (docsServer === '') return '';
+    return visible.find((s) => String(s.id) === String(docsServer))?.name.trim() ?? '';
+  }
+  // the server the documents go to and its models to choose from
+  const docsSrv = $derived(docsServer === '' || docsServer === 'raw' ? visible.find((s) => s.id === effectiveDefault) ?? null : visible.find((s) => String(s.id) === String(docsServer)) ?? null);
+  const docsModels = $derived.by(() => {
+    const ids = docsSrv ? live(docsSrv).map((r) => r.id.trim()).filter(Boolean) : [];
+    return docsModel.trim() && !ids.some((m) => lc(m) === lc(docsModel)) ? [docsModel.trim(), ...ids] : ids;
+  });
 
   // ---- models of a server ----
   function addModel(s, id = '', roles = null) {
@@ -600,6 +638,36 @@
     </div>
   </section>
 
+  {#if visible.length}
+    <section class="panel">
+      <h3>{t('aiset.docs')}</h3>
+      <label class="check" title={roTitle}><input type="checkbox" bind:checked={docsOn} disabled={ro} /> {t('aiset.docs_on')} <span class="mono key">[KI] Belege</span></label>
+      <div class="row docs">
+        <label class="f" for={`${uid}-docs-server`}>{t('aiset.docs_server')} <span class="mono key">[KI] BelegeServer</span>
+          <select id={`${uid}-docs-server`} bind:value={docsServer} disabled={ro} title={roTitle}>
+            <option value="">{t('aiset.docs_default')}</option>
+            {#if docsServer === 'raw'}<option value="raw">{orig.docsServer}</option>{/if}
+            {#each visible as s (s.id)}<option value={String(s.id)}>{s.name.trim() || t('aiset.new')}</option>{/each}
+          </select>
+        </label>
+        <label class="f" for={`${uid}-docs-model`}>{t('aiset.docs_model')} <span class="mono key">[KI] BelegeModell</span>
+          <select id={`${uid}-docs-model`} bind:value={docsModel} disabled={ro} title={roTitle}>
+            <option value="">{t('aiset.docs_auto')}</option>
+            {#each docsModels as m (m)}<option value={m}>{m}</option>{/each}
+          </select>
+        </label>
+        <label class="f" for={`${uid}-docs-pages`}>{t('aiset.docs_pages')} <span class="mono key">[KI] BelegeSeiten</span>
+          <input id={`${uid}-docs-pages`} type="number" min="1" max="5" placeholder="2" bind:value={docsPages} disabled={ro} title={roTitle} />
+        </label>
+        <label class="f" for={`${uid}-docs-ctx`}>{t('aiset.docs_ctx')} <span class="mono key">[KI] BelegeKontext</span>
+          <input id={`${uid}-docs-ctx`} type="number" min="4096" step="1024" placeholder="32768" bind:value={docsCtx} disabled={ro} title={roTitle} />
+        </label>
+      </div>
+      {#if docsError}<span class="bad small">{docsError}</span>{/if}
+      <span class="hint">{t('aiset.docs_hint')}</span>
+    </section>
+  {/if}
+
   {#if changes.length || renames.length}
     <div class="savebar panel" role="region" aria-label={t('ini.unsaved', { n: changes.length + renames.length })}>
       <span class="grow">{t('ini.unsaved', { n: changes.length + renames.length })}</span>
@@ -647,6 +715,8 @@
   .rowarn p { margin: 0; }
   .uses .row { gap: var(--s4); flex-wrap: wrap; }
   .uses select { min-width: 14rem; }
+  .docs { gap: var(--s4); flex-wrap: wrap; align-items: start; }
+  .docs select { min-width: 14rem; }
   .models { display: grid; gap: var(--s2); }
   .mhead { align-items: center; gap: var(--s3); flex-wrap: wrap; }
   h4 { margin: 0; font-size: 0.92rem; }
