@@ -404,3 +404,57 @@ async fn kitting_books_transfers_with_journal_and_target_place() {
     assert_eq!((ol.umlagern, o.umlagerungen), (0.0, 0));
     assert_eq!(menge(db, t).await, 9.0);
 }
+
+/// Review of #216: never take material already kitted for another project;
+/// a free target place becomes the project's when booking (no second project
+/// counts it); two places with the target's compartment are a problem, as
+/// the transfer could not tell them apart.
+#[tokio::test]
+async fn kitting_respects_other_kits_and_ambiguous_targets() {
+    let f = fx().await;
+    let (db, a) = (&f.db, &f.a);
+    let r = variant(&f, "R 1k").await;
+    let src = place(&f, r, f.sorter, "1", 10.0).await;
+    // project A collects its material in its own kitting box
+    let mut tx = db.begin("t").await.unwrap();
+    let kit_a = crud::insert(&mut tx, "kiste", &data! {"bezeichnung" => "Bestückerkiste B"}).await.unwrap();
+    tx.commit().await.unwrap();
+    let pa = project(&f, "Platine A", None).await;
+    set(db, a, pa, &input(None, None, Some(Some(kit_a)))).await.unwrap();
+    pos(&f, pa, Some(r), "R1", 4.0).await;
+    let ra = kit(db, a, pa, 1.0, true).await.unwrap();
+    assert_eq!(ra.umlagerungen, 1);
+    assert_eq!(menge(db, src).await, 6.0);
+    // project B (other kitting box) needs 10: only the 6 left in the sorter, never A's 4
+    let pb = project(&f, "Platine B", None).await;
+    set(db, a, pb, &input(None, None, Some(Some(f.kitting)))).await.unwrap();
+    pos(&f, pb, Some(r), "R1", 10.0).await;
+    let free = place(&f, r, f.kitting, "", 0.0).await;
+    let plan = kit(db, a, pb, 1.0, false).await.unwrap();
+    let l = &plan.lines[0];
+    assert_eq!((l.umlagern, l.fehlt, l.ziel_bauteilkiste_id), (6.0, 4.0, Some(free)));
+    assert_eq!(l.moves.iter().map(|m| m.von_bauteilkiste_id).collect::<Vec<_>>(), vec![src]);
+    // booking assigns the free place to B
+    kit(db, a, pb, 1.0, true).await.unwrap();
+    let fp = crud::get(db, "bauteilkiste", free).await.unwrap().unwrap();
+    assert_eq!((fp.int("projekt_id"), fp.float("menge")), (Some(pb), Some(6.0)));
+    // a third project sharing B's kitting box does not count B's material
+    let pc = project(&f, "Platine C", None).await;
+    set(db, a, pc, &input(None, None, Some(Some(f.kitting)))).await.unwrap();
+    pos(&f, pc, Some(r), "R1", 1.0).await;
+    let c = kit(db, a, pc, 1.0, false).await.unwrap();
+    assert!(c.lines[0].problem.as_deref().unwrap().contains(&format!("Projekt #{pb}")), "{:?}", c.lines[0].problem);
+    assert_eq!(c.lines[0].schon_da, 0.0);
+
+    // B's own place and a second place with the same compartment: target unclear
+    let s2 = place(&f, r, f.regal, "", 3.0).await;
+    // (EleLa allows such duplicates; ElagER itself would refuse to create one)
+    let bid = crud::get(db, "bauteilkiste", free).await.unwrap().unwrap().int("bauteil_id");
+    let mut tx = db.begin("t").await.unwrap();
+    crud::insert(&mut tx, "bauteilkiste", &data! {"bauteil_id" => bid, "bauteilvariante_id" => r, "kiste_id" => f.kitting, "menge" => 0.0, "status" => 0}).await.unwrap();
+    tx.commit().await.unwrap();
+    let p = kit(db, a, pb, 1.0, false).await.unwrap();
+    assert!(p.lines[0].problem.as_deref().unwrap().contains("mehrfach"), "{:?}", p.lines[0].problem);
+    let b = kit(db, a, pb, 1.0, true).await.unwrap();
+    assert_eq!((b.umlagerungen, menge(db, s2).await), (0, 3.0));
+}

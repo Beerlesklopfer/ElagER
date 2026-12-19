@@ -374,6 +374,10 @@ pub struct KitLine {
     /// Target place in the kitting box (None: created when booking).
     pub ziel_bauteilkiste_id: Option<i64>,
     pub ziel_fach: Option<String>,
+    /// The target is a place without a project: it is assigned to the
+    /// project when booking, so no other project counts its material.
+    #[serde(skip)]
+    ziel_frei: bool,
     pub moves: Vec<KitMove>,
     /// Why the line cannot be kitted (it is skipped when booking).
     pub problem: Option<String>,
@@ -413,8 +417,9 @@ fn place_text(kiste_id: Option<i64>, kiste: Option<String>, fach: Option<String>
 /// Plans the kitting of project `id` for `boards` boards (main BOM): per
 /// variant need = Σ quantity × boards, less what the project's place in the
 /// kitting box already holds; the rest comes from the variant's available
-/// places (EleLa's rules: not from entries with status 1/4, not from project
-/// or kitting boxes, never from the kitting box itself), the fullest first.
+/// places (EleLa's rules: not from entries with status 1/4, not from boxes
+/// with status 5–8; never from the kitting box itself nor from any project's
+/// kitting box, whose material is already kitted), the fullest first.
 pub async fn kit_plan(db: &Db, id: i64, boards: f64) -> Result<KitResult> {
     if !(boards.is_finite() && boards > 0.0) {
         return Err(invalid("Anzahl Platinen muss größer 0 sein"));
@@ -442,6 +447,7 @@ pub async fn kit_plan(db: &Db, id: i64, boards: f64) -> Result<KitResult> {
             fehlt: 0.0,
             ziel_bauteilkiste_id: None,
             ziel_fach: None,
+            ziel_frei: false,
             moves: vec![],
             problem: None,
             fehler: None,
@@ -474,8 +480,21 @@ pub async fn kit_plan(db: &Db, id: i64, boards: f64) -> Result<KitResult> {
             }
         };
         if let Some(t) = target {
+            let fach = stock::norm_fach(t.text("lagernr"));
+            // the transfer finds its target by box and compartment: another place
+            // of the variant with the same compartment would take the material
+            // (and the next run would count the target as empty again)
+            if places.iter().any(|r| r.int("id") != t.int("id") && stock::norm_fach(r.text("lagernr")) == fach) {
+                line.problem = Some(format!(
+                    "liegt in der Bestückerkiste mehrfach im Fach „{}“ – Zielplatz unklar, bitte von Hand umlagern",
+                    fach.as_deref().unwrap_or("ohne Fach")
+                ));
+                lines.push(line);
+                continue;
+            }
             line.ziel_bauteilkiste_id = t.int("id");
-            line.ziel_fach = stock::norm_fach(t.text("lagernr"));
+            line.ziel_fach = fach;
+            line.ziel_frei = box_id(t.int("projekt_id")).is_none();
             line.schon_da = t.float("menge").unwrap_or(0.0).max(0.0);
         }
         let mut rest = (line.bedarf - line.schon_da).max(0.0);
@@ -484,6 +503,7 @@ pub async fn kit_plan(db: &Db, id: i64, boards: f64) -> Result<KitResult> {
                 &format!(
                     "SELECT e.ID, e.Kiste_ID, e.Lagernr, e.Menge, o.Bezeichnung AS kiste FROM bauteilkiste e LEFT JOIN kiste o ON o.ID = e.Kiste_ID \
                      WHERE e.BauteilVariante_ID = ? AND e.Menge > 0 AND (e.Kiste_ID IS NULL OR e.Kiste_ID <> ?) \
+                     AND (e.Kiste_ID IS NULL OR e.Kiste_ID NOT IN (SELECT q.BKiste_ID FROM projekt q WHERE q.BKiste_ID IS NOT NULL)) \
                      AND (e.Status IS NULL OR e.Status NOT IN {}) AND (o.Status IS NULL OR o.Status NOT IN {}) \
                      ORDER BY e.Menge DESC, e.ID",
                     super::codes::KISTE_EINTRAG_NICHT_VERFUEGBAR,
@@ -549,11 +569,22 @@ pub async fn kit(db: &Db, actor: &Actor, id: i64, boards: f64, confirm: bool) ->
         if line.problem.is_some() || line.moves.is_empty() {
             continue;
         }
+        if let (true, Some(t)) = (line.ziel_frei, line.ziel_bauteilkiste_id) {
+            // the free place becomes the project's (only while still free)
+            if let Err(e) = claim_place(db, actor, t, pid).await {
+                line.fehler = Some(format!("Zielplatz nicht dem Projekt zugeordnet: {e}"));
+                line.fehlt += line.umlagern;
+                line.umlagern = 0.0;
+                line.moves.clear();
+                continue;
+            }
+        }
         if line.ziel_bauteilkiste_id.is_none() {
             match stock::create_project_entry(db, actor, line.variante_id, bk, None, pid).await {
                 Ok(t) => line.ziel_bauteilkiste_id = Some(t),
                 Err(e) => {
                     line.fehler = Some(format!("Zielplatz nicht angelegt: {e}"));
+                    line.fehlt += line.umlagern;
                     line.umlagern = 0.0;
                     line.moves.clear();
                     continue;
@@ -584,6 +615,21 @@ pub async fn kit(db: &Db, actor: &Actor, id: i64, boards: f64, confirm: bool) ->
     plan.umlagerungen = booked;
     plan.complete = plan.unlinked.is_empty() && plan.lines.iter().all(|l| l.fehlt <= 1e-9 && l.problem.is_none() && l.fehler.is_none());
     Ok(plan)
+}
+
+/// Assigns the free place `id` (no `Projekt_ID`) to project `pid`; refused
+/// when another project took it meanwhile.
+async fn claim_place(db: &Db, actor: &Actor, id: i64, pid: i64) -> Result<()> {
+    let mut tx = db.begin(&actor.user).await?;
+    let r = crud::lock_row(&mut tx, "bauteilkiste", id).await?.ok_or_else(|| not_found(format!("Lagereintrag #{id} nicht gefunden")))?;
+    match box_id(r.int("projekt_id")) {
+        Some(p) if p == pid => {}
+        Some(p) => return Err(super::conflict(format!("Lagereintrag #{id} gehört inzwischen zu Projekt #{p}"))),
+        None => {
+            crud::update(&mut tx, "bauteilkiste", id, &crate::data! {"projekt_id" => pid}).await?;
+        }
+    }
+    tx.commit().await
 }
 
 #[cfg(test)]
