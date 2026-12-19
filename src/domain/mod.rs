@@ -67,6 +67,7 @@ pub mod stock;
 pub mod stockvalue;
 pub mod validate;
 pub mod variants;
+pub mod we_re;
 pub mod wiki;
 
 use crate::db::{Row, Value};

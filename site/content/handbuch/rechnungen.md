@@ -205,6 +205,28 @@ Zwei Belege, die ElageR selbst als PDF erstellt – beide landen als Eingangsbel
 
 **Eingangsrechnungen per Mail:** Hat ein Mailkonto mit IMAP den Zweck **Eingangsrechnungen** (Einstellungen → Mail), holt ElageR alle paar Minuten (im selben Lauf wie der Antwortabruf, `[Mail] Antwortabruf`) und per Knopf **Mails abrufen** neue Mails aus dessen Posteingang (letzte 30 Tage). Jeder PDF- oder XML-Anhang wird genau einmal ein Beleg mit Status neu (vorbefüllt, nichts gebucht, ✉ in der Liste). Danach verschiebt ElageR die Mail in den Ordner **ElageR/erfasst** – oder, wenn die Rechnung eine Bestellung `BE…` eines Projekts mit eingeschaltetem Mailordner nennt, in den Ordner dieses Projekts. In den Projektordner nur, wenn er schon angelegt ist und auf demselben Mailkonto liegt; sonst ebenfalls **ElageR/erfasst**. Kann der Server weder MOVE noch UIDPLUS, bleibt das Original mit `\Deleted` markiert stehen (kein EXPUNGE). Ein Anhang, der sich nicht lesen lässt, wird trotzdem Beleg (ohne Vorbefüllung). Wird aus einer Mail mit PDF-/XML-Anhang kein Beleg (Anhang leer oder größer als 20 MB, Fehler beim Erfassen), bleibt sie im Posteingang und erscheint über der Liste unter **Mails zum Prüfen** mit dem Grund; **Erneut abrufen** lässt sie beim nächsten Abruf noch einmal lesen. Schickt ein Absender eine andere Rechnung mit derselben Message-ID, wird sie neu erfasst, mit dem Hinweis „auf Doppel prüfen“ in der Bemerkung. **Eigene Rechnungen** übernimmt ElageR nicht: Nennt ein Anhang den eigenen Betrieb als Verkäufer (gleiche USt-IdNr. oder IBAN eines eigenen Bankkontos) oder ist er dieselbe Datei wie das PDF einer eigenen Rechnung, Gutschrift, eines Angebots oder einer Bestellung (etwa die BCC-Kopie), wird er kein Beleg. Hat die Mail nur solche Anhänge, steht sie mit „übersprungen“ unter Mails zum Prüfen und bleibt im Posteingang; **Erneut abrufen** geht auch hier. Der Absender allein zählt nicht: Eine Lieferantenrechnung, die du von deiner eigenen Adresse weiterleitest, wird erfasst.
 
+### Wareneingang ohne Rechnung (WE/RE-Verrechnung)
+
+Kommt die Ware vor der Rechnung, bucht ElageR den Wareneingang schon beim **Einlagern**. Das gilt für Bestellungen, Wareneingangs-Assistent, Kanban-Scan und MCP `receive_order`. Voraussetzungen: Firmendaten sind angelegt, die Bestellposition gehört zu einem Bestellschein (`BE…`) und hat einen Preis. Dann bucht ElageR je Lagerbewegung genau einmal **Wareneingang an WE/RE-Verrechnung** (SKR03 3200 an 1792, SKR04 5200 an 3630).
+
+- **Betrag:** Stück × Stückpreis (Einzelpreis je VPE ÷ VPE, abzüglich Rabatt). Als Kleinunternehmer brutto mit dem Regelsteuersatz des Tages, bei Regelbesteuerung netto.
+- **Datum:** der Tag des Einlagerns. In einem festgeschriebenen Monat bucht ElageR zum 1. des ersten offenen Monats; das Belegdatum steht dann im Text.
+- **Ohne Buchung:** Fehlt der Preis oder der Bestellschein, wird nur eingelagert. Die Meldung sagt, warum keine WE/RE-Buchung entstand („ohne Preis – keine WE/RE-Buchung“).
+
+**Rechnung freigeben:** Nennt der Eingangsbeleg die Bestellung (`BE…`), verrechnet die Freigabe zuerst die offenen Wareneingänge dieser Bestellung. Der älteste Eingang kommt zuerst, verrechnet wird höchstens bis zum Rechnungsbetrag, nie mehr als offen. Gebucht wird dafür **WE/RE-Verrechnung an Verbindlichkeiten** (bzw. an Bank, Kasse, PayPal oder Privateinlage, wenn schon bezahlt). Nur der Rest der Rechnung geht wie bisher auf den Aufwand des Belegs, also Versand, Mehrpreis oder noch nicht gelieferte Ware. Die Verbindlichkeit ist immer der ganze Rechnungsbetrag.
+
+- **Teilrechnung:** Bleibt nach der Freigabe etwas offen, fragt ElageR, ob es die **Schlussrechnung** ist.
+  - **Nein:** Der Rest bleibt offen und wartet auf die nächste Rechnung.
+  - **Ja:** Der Rest wird gegen den Aufwand ausgeglichen (**WE/RE-Verrechnung an Aufwand**). Die Ware war dann beim Einlagern zu hoch bewertet, etwa wegen eines Rabatts.
+- **Rechnung vor der Ware:** Wird nach der Freigabe noch Ware der Bestellung eingelagert, bucht ElageR den Wareneingang und gleicht ihn sofort gegen den schon gebuchten Aufwand der Rechnung aus. Der Aufwand zählt also nur einmal.
+- **Beleg stornieren** bucht auch die Verrechnung zurück: Die Wareneingänge sind wieder offen.
+
+**Liste:** Der Reiter **WE ohne Rechnung** (Verkauf → Buchhaltung) zeigt die offenen Wareneingänge je Position, je Bestellung und je Lieferant. Dazu kommen Wert, Datum des Eingangs und Alter in Tagen; Einträge älter als 30 Tage sind hervorgehoben. Die Summe steht auch in der Summen- und Saldenliste auf dem Verrechnungskonto.
+
+**Nachbuchen:** Ältere Eingänge haben noch keine WE/RE-Buchung. Dafür ein Datum wählen und **Prüfen**: Die Vorschau listet die Eingänge seit diesem Tag ohne WE/RE-Buchung, deren Bestellung noch keine freigegebene Rechnung hat. Erst **Nachbuchen** schreibt die Buchungen, nach Rückfrage.
+
+**EÜR:** Das Einlagern ist keine Ausgabe. Die Ware zählt als Ausgabe „Waren, Rohstoffe und Hilfsstoffe“ erst, wenn die Rechnung bezahlt wird (bzw. bei Freigabe, wenn sie schon bezahlt oder privat bezahlt war). Verrechnungskonto und EÜR-Behandlung: **vom Steuerberater prüfen lassen.**
+
 ## Zahlungserinnerung
 
 **Zahlungserinnerung senden** gibt es für ausgestellte, unbezahlte Rechnungen, deren Fälligkeit verstrichen ist (nicht für Stornorechnungen). Es ist derselbe Dialog mit der Vorlage für Erinnerungen und dem Rechnungs-PDF als Anhang; die Empfänger kommen zuerst aus dem Zweck „Mahnungen“, dann „Rechnungen“, „Allgemein“ und der E-Mail der Adresse. Keine Gebühren, keine Mahnstufen.

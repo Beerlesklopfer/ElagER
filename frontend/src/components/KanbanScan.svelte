@@ -72,6 +72,8 @@
       if (places.length > 1 && !target[o.id]) throw new Error(t('kanban.choose_place'));
       const r = await api.post(`/orders/${o.id}/receive`, { menge, bauteilkiste_id: target[o.id] ?? null });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
+      // goods received not invoiced: why no WE/RE booking was written
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 8000);
       await load();
     } catch (e) { error = e.message; }
     finally { busy = false; }

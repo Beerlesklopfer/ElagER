@@ -598,6 +598,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/projects/{id}/result", get(project_result))
         .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
         .route("/sales/incoming/open", get(incoming_open))
+        .route("/sales/we-re", get(we_re_open))
+        .route("/sales/we-re/backfill", post(we_re_backfill))
         .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
         .route("/sales/incoming/poll", post(incoming_poll))
         .route("/sales/incoming/mails", get(incoming_mails))
@@ -1739,8 +1741,8 @@ async fn incoming_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain
     Ok(Json(domain::incoming::get(&st.db, id).await?))
 }
 
-async fn incoming_plan(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::incoming::ReleasePlan> {
-    Ok(Json(domain::incoming::release_plan(&st.db, id).await?))
+async fn incoming_plan(State(st): State<Shared>, Path(id): Path<i64>, Query(o): Query<domain::incoming::ReleaseOptions>) -> R<domain::incoming::ReleasePlan> {
+    Ok(Json(domain::incoming::release_plan_with(&st.db, id, &o).await?))
 }
 
 #[derive(Deserialize)]
@@ -1861,9 +1863,42 @@ async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path
     Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
 }
 
-async fn incoming_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::Booked> {
-    confirmed(&c, "Eingangsbeleg freigeben und buchen")?;
-    Ok(Json(domain::incoming::release(&st.db, &a, id).await?))
+#[derive(Deserialize)]
+struct ReleaseBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    options: domain::incoming::ReleaseOptions,
+}
+
+async fn incoming_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<ReleaseBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: b.confirm }, "Eingangsbeleg freigeben und buchen")?;
+    Ok(Json(domain::incoming::release_with(&st.db, &a, id, &b.options).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Goods received not invoiced (Wareneingang ohne Rechnung, WE/RE, v43)
+// ---------------------------------------------------------------------------
+
+async fn we_re_open(State(st): State<Shared>, Query(f): Query<domain::we_re::Filter>) -> R<domain::we_re::OpenList> {
+    Ok(Json(domain::we_re::open_list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct WeReBackfillBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::BackfillInput,
+}
+
+/// Lists (dry_run, the default) or books (dry_run=false with confirm=true) the
+/// WE/RE bookings past receipts lack.
+async fn we_re_backfill(State(st): State<Shared>, User(a): User, Json(b): Json<WeReBackfillBody>) -> R<domain::we_re::BackfillReport> {
+    if !b.input.dry_run {
+        confirmed(&Confirm { confirm: b.confirm }, "WE/RE nachbuchen")?;
+    }
+    Ok(Json(domain::we_re::backfill(&st.db, &a, &b.input).await?))
 }
 
 async fn incoming_discard(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::IncomingDoc> {

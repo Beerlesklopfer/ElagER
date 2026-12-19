@@ -136,13 +136,29 @@
     if (!(await save())) return;
     let plan;
     try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
+    // goods received not invoiced (WE/RE): is this the last invoice of the purchase order?
+    let schlussrechnung = false;
+    if (Number(plan.we_re?.offen_nachher) > 0) {
+      schlussrechnung = await ask({
+        title: t('wenr.final_title'),
+        text: t('wenr.final_text', { nr: plan.we_re.bestellnr ?? '', offen: euro(plan.we_re.offen_nachher) }),
+        ok: t('wenr.final_yes'), cancel: t('wenr.final_no'),
+      });
+      if (schlussrechnung) {
+        try { plan = await api.get(`/sales/incoming/${doc.id}/plan?schlussrechnung=true`); } catch (err) { fail(err); return; }
+      }
+    }
+    const c = plan.we_re;
+    const clearing = c && Number(c.offen_vorher) > 0
+      ? `${t('wenr.release_text', { verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher), nr: c.bestellnr ?? '' })}\n\n`
+      : '';
     // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
     const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     // a credit note books the other way round: payables (or the money refunded) to the expense
     const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + t('incoming.release_text', {
+      text: warn + clearing + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + t('incoming.release_text', {
         nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
         soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
         haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
@@ -154,7 +170,7 @@
     if (!yes) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true });
+      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung });
       toast(t('incoming.released', { nr: r.buchungen.join(', ') }));
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }

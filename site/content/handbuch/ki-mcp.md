@@ -2,7 +2,7 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 202 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 204 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
 description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 202 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElageR bietet 204 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -62,7 +62,7 @@ ElageR bietet 202 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
 | Betrieb, Konten | `get_company`, **`set_company`**, `list_bank_accounts`, **`set_bank_account`**, `list_mail_accounts`, **`set_account`**, **`import_accounts`** !, `check_numbers` |
 | Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`refund_credit`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, `project_result`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
-| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`book_incoming_refund`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** !, **`create_own_receipt`** !, **`create_deposit_receipt`** !, **`add_incoming_attachments`** !, `deposit_suggestions` |
+| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`book_incoming_refund`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** !, **`create_own_receipt`** !, **`create_deposit_receipt`** !, **`add_incoming_attachments`** !, `deposit_suggestions`, `goods_received_not_invoiced`, **`backfill_goods_receipts`** ! (ohne `dry_run: false` und `confirm: true` nur Probelauf) |
 | Buchhaltung (J3) | `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`, `period_status`, `datev_export_summary`, **`post_manual_booking`** !, **`cancel_manual_booking`** ! (Perioden festschreiben nur in der Oberfläche, nie per KI; DATEV-Dateien nur in der Oberfläche, die KI sieht nur Kennzahlen) |
 | Bankabgleich (J4) | `bank_statements`, `bank_open_lines` (mit Vorschlägen, Gegen-IBAN maskiert), **`bank_confirm_line`** ! (ohne `confirm: true` nur Probelauf; auch Sammelzahlung mit `teile`; Kontoauszüge importieren, mit Vorlage buchen, Geldtransit verknüpfen, ignorieren, lösen, Sachkonten und Eröffnungsbuchung nur in der Oberfläche) |
 | Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
@@ -74,6 +74,7 @@ Einige Hinweise zu einzelnen Werkzeugen:
 - `search` findet Bauteile, Varianten (Artikelnummer, SMD-Aufdruck, EAN), Bestellnummern, Kisten, Projekte, Adressen, Gehäuse und Wissen. Der übliche Weg ist `search` → `get_part` → `book_stock` oder `create_order`.
 - Mengen in `book_stock` sind Stück (negativ = Entnahme), Mengen in Bestellungen Verpackungseinheiten.
 - Wareneingang: `delivery_lines` listet ohne Argumente die offenen Lieferungen, mit `order_no` (z. B. `I-189846`), `supplier_id` oder `code` deren offene Positionen mit Platzvorschlägen (Platz der Bestellung, der Variante, des Bauteils, freies Fach bei gleicher Kategorie oder gleichem Gehäuse). Gebucht wird je Position mit `receive_order` (`bauteilkiste_id` = `place_id` oder `box_id` + `compartment`, Menge in Packungen) – nach Rückfrage beim Nutzer.
+- Wareneingang ohne Rechnung: `receive_order` nennt die WE/RE-Buchungen des Einlagerns (`buchungen`) bzw. warum keine entstand (`warnungen`). `goods_received_not_invoiced` listet die offenen Wareneingänge je Position, Bestellung und Lieferant. `release_incoming_document` mit `schlussrechnung: true` gleicht den Rest der Bestellung aus. `backfill_goods_receipts` mit `seit` ist ein Probelauf; erst `dry_run: false` und `confirm: true` buchen, nach Rückfrage beim Nutzer.
 - Reservelager: `book_stock` und `receive_order` mit `split_reserve` füllen den Lagerplatz bis zu seiner Höchstmenge (`update_storage_place` mit `max_quantity`) und buchen den Rest auf den Reserveplatz (`reserve_box_id`, optional `reserve_compartment`; `dry_run` zeigt nur die Aufteilung, `print_label` druckt das Beutel-Etikett). Ohne `split_reserve` bucht `book_stock` wie bisher.
 - `read_datasheet` liefert den Text eines gespeicherten Datenblatts seitenweise mit Seitennummern; `query` sucht passende Absätze.
 - `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.

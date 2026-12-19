@@ -40,8 +40,15 @@
 //!   and money against any other account (no type income/expense).
 //! * Reversals (`Storno`, `Zahlungsstorno`) count with the opposite sign in
 //!   the period of their own date.
+//! * Goods received not invoiced (v43, `domain::we_re`): the receipt
+//!   (`wareneingang` an WE/RE) moves no money and does not count. A document
+//!   that cleared receipts booked WE/RE an Verbindlichkeiten (or money, or
+//!   private deposits); that part counts as expense of the `wareneingang`
+//!   account of the chart when it is paid – like any other expense of the
+//!   document (Steuerberater prüft).
 
 use super::journal::{self, Booking};
+use super::we_re;
 use super::ledger::{ChartInfo, EXPENSE, INCOME, NOT_ADVICE, PAYABLES, PRIVATE_DEPOSIT, PRIVATE_WITHDRAWAL};
 use super::invalid;
 use crate::db::decimal::{self, Scale};
@@ -193,7 +200,7 @@ async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
         let c = &b.kontenrahmen;
         if let Some(e) = b.eingangsbeleg_id {
             if info.is(c, &b.haben_konto, PAYABLES) {
-                doc.entry(e).or_default().push((b.soll_konto.clone(), b.betrag));
+                doc.entry(e).or_default().push((goods_of(info, c, &b.soll_konto), b.betrag));
             } else if info.is(c, &b.soll_konto, PAYABLES) {
                 doc.entry(e).or_default().push((b.haben_konto.clone(), -b.betrag));
             }
@@ -208,6 +215,20 @@ async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
         }
     }
     Ok((inv, doc))
+}
+
+/// WE/RE clearing account (v43): an expense of the goods account once paid.
+fn clearing(info: &ChartInfo, c: &str, k: &str) -> bool {
+    info.is(c, k, we_re::CASE) && info.case(c, we_re::GOODS).is_some()
+}
+
+/// The account an expense on `k` counts on: the goods account for the WE/RE
+/// clearing account, else `k`.
+fn goods_of(info: &ChartInfo, c: &str, k: &str) -> String {
+    match clearing(info, c, k) {
+        true => info.case(c, we_re::GOODS).unwrap_or(k).to_string(),
+        false => k.to_string(),
+    }
 }
 
 fn private(info: &ChartInfo, c: &str, k: &str) -> bool {
@@ -242,6 +263,9 @@ fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, 
                         warn.push(format!("Buchung {}: Zahlung auf Verbindlichkeiten ohne freigegebenen Beleg – nicht als Ausgabe gezählt", b.buchungsnr));
                     }
                 }
+            } else if clearing(info, c, other) {
+                // a document paid at release that cleared receipts (WE/RE an Bank …)
+                acc.add(OUT, c, &goods_of(info, c, other), month, -inflow);
             } else if TAX_CASES.iter().any(|t| info.is(c, other, t)) {
                 // input tax paid, VAT paid to (or refunded by) the tax office
                 acc.add(OUT, c, other, month, -inflow);
@@ -268,6 +292,11 @@ fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, 
                 book(s, ts, true);
             } else if ps && pl(th) {
                 book(h, th, false);
+            } else if ph && clearing(info, c, s) {
+                // paid privately, clearing receipts (WE/RE an Privateinlagen)
+                book(&goods_of(info, c, s), Some(EXPENSE), true);
+            } else if ps && clearing(info, c, h) {
+                book(&goods_of(info, c, h), Some(EXPENSE), false);
             } else if pl(ts) && pl(th) {
                 book(s, ts, true);
                 book(h, th, false);

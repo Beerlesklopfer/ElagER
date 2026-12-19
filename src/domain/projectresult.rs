@@ -37,6 +37,7 @@
 //!   bookings.
 
 use super::incoming;
+use super::we_re;
 use super::invoice::text;
 use super::journal::{self, Booking, BANK, BANK_FEES, CASH, PAYPAL, RECEIVABLES};
 use super::ledger::{ChartInfo, EXPENSE, INCOME, PRIVATE_DEPOSIT, PRIVATE_WITHDRAWAL};
@@ -311,7 +312,18 @@ fn incoming_line(rows: &[Booking], paid_at_release: bool, credit: bool, f: &Filt
     let mut paid = Decimal::ZERO;
     for b in rows.iter().filter(|b| f.inside(b)) {
         let mut sign = if b.storno_von_id.is_some() { -Decimal::ONE } else { Decimal::ONE };
-        if !is_money_case(&b.buchungsfall) {
+        if b.buchungsfall == we_re::ADJUST {
+            // WE/RE cleared against the expense account (final invoice, receipt
+            // after the invoice): corrects the receipt bookings, which the
+            // project result does not count – the document stays its amount
+            continue;
+        } else if b.buchungsfall == we_re::CASE {
+            // receipts cleared by the document (WE/RE an Verbindlichkeiten …): material
+            exp.add(MATERIAL, sign * b.betrag);
+            if paid_at_release {
+                paid += sign * b.betrag;
+            }
+        } else if !is_money_case(&b.buchungsfall) {
             let release = b.belegart == journal::KIND_INVOICE || b.belegart == journal::KIND_CREDIT || b.belegart == journal::KIND_CANCEL;
             if credit && b.buchungsfall != BANK_FEES {
                 sign = -sign;

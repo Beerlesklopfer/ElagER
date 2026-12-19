@@ -738,6 +738,9 @@ async fn server_suite(db: &Db) {
 
     // J4 (v41): the bank reconciliation
     Box::pin(crate::domain::bank::tests::server_suite(db, &store)).await;
+
+    // v43: goods received not invoiced (WE/RE)
+    Box::pin(crate::domain::we_re::tests::server_suite(db)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

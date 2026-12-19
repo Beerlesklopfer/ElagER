@@ -4,6 +4,38 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Wareneingang ohne Rechnung: WE/RE-Verrechnung (`feat/we-re-verrechnung`)
+
+- **Einlagern bucht den Wareneingang:** Hat eine Bestellposition auf einem Bestellschein (`BE…`) einen Preis und sind Firmendaten angelegt, bucht ElageR beim Einlagern in derselben Transaktion wie die Lagerbewegung **Wareneingang an WE/RE-Verrechnung**. Das gilt für Bestellungen, Wareneingangs-Assistent, Kanban-Scan, REST und MCP `receive_order`.
+  - Betrag: Stück × Stückpreis, als Kleinunternehmer brutto.
+  - Je Lagerbewegung genau eine Buchung; ein Trigger lehnt eine zweite ab.
+  - In festgeschriebenen Monaten bucht ElageR zum 1. des ersten offenen Monats.
+  - Ohne Preis oder Bestellschein wird nur eingelagert, mit Hinweis („ohne Preis – keine WE/RE-Buchung“).
+- **Freigabe der Lieferantenrechnung zur Bestellung:** Die Freigabe verrechnet die offenen Wareneingänge der Bestellung, älteste zuerst, nie mehr als offen und nie mehr als der Beleg: **WE/RE an Verbindlichkeiten**. Nur der Rest (Versand, Mehrpreis) geht auf den Aufwand.
+  - **Teilrechnung:** Der Rest bleibt offen.
+  - **Schlussrechnung:** Auf Rückfrage bzw. mit `schlussrechnung: true` wird der Rest gegen den Aufwand ausgeglichen.
+  - **Ware nach der Rechnung:** ElageR gleicht sie sofort gegen den schon gebuchten Aufwand aus.
+  - **Storno des Belegs:** Die Wareneingänge sind wieder offen.
+- **Liste „WE ohne Rechnung“** (Verkauf → Buchhaltung): offene Wareneingänge je Position, Bestellung und Lieferant mit Wert, Datum und Alter in Tagen. REST `GET /api/sales/we-re`, MCP `goods_received_not_invoiced` (lesend).
+- **Nachbuchen** älterer Eingänge seit einem Datum: zuerst Vorschau, Buchen erst nach Bestätigung. REST `POST /api/sales/we-re/backfill`, MCP `backfill_goods_receipts`, Probelauf als Vorgabe; jetzt 204 Werkzeuge.
+- **Konten:** SKR03 1792 bzw. SKR04 3630 „Sonstige Verrechnungskonten (Interimskonto)“, Buchungsfall `we_re_verrechnung`; **Steuerberater prüft**. SKR03 1792 wurde im Kontenrahmen ergänzt.
+- **Auswertungen:**
+  - **EÜR:** Das Einlagern zählt nicht. Der verrechnete Teil zählt bei Zahlung als Wareneinkauf (Steuerberater prüft).
+  - **Ergebnis je Projekt:** Es trägt weiter den Rechnungsbetrag.
+  - **Summen- und Saldenliste:** Sie zeigt den offenen Betrag auf dem Verrechnungskonto.
+  - **DATEV:** Der Export übernimmt die Buchungen mit ihren Sachkonten.
+- **DDL v43** (v42 ist für #199 reserviert): `elager_buchung.Bewegung_ID` mit Index und Trigger, Buchungsfall `we_re_verrechnung`.
+- Oberfläche in DE/EN/FR/ES/PT; Handbuch „Rechnungen → Wareneingang ohne Rechnung“, Konzept `docs/BUCHHALTUNG.md`.
+- **Tests:** Diese Fälle laufen auf SQLite und in der Server-Suite (PostgreSQL, MariaDB). Gesperrter Monat und netto laufen nur auf SQLite.
+  - Einlagern mit Preis bucht einmal; ohne Preis und ohne Bestellschein wird nicht gebucht.
+  - Zweite Buchung derselben Bewegung wird abgelehnt.
+  - Teillieferung und Teilrechnung, Rechnung über den Eingängen (Preisdifferenz), Storno öffnet wieder, Schlussrechnung gleicht aus.
+  - Ware nach der Rechnung.
+  - Liste und Summen- und Saldenliste.
+  - EÜR erst bei Zahlung; Ergebnis je Projekt.
+  - Nachbuchen mit Probelauf.
+  - DATEV-Vorschau ausgeglichen.
+
 ### 2026-12-19 – Nummernkreis: kein Deadlock beim ersten Beleg eines Jahres auf MySQL/MariaDB (`fix/nummernkreis-deadlock`)
 
 - **Ursache:** Fehlte die Zeile eines Nummernkreises für das Jahr, liefen zwei gleichzeitige Transaktionen (z. B. zwei Rechnungen ausstellen) beide bis zum `INSERT … ON DUPLICATE KEY UPDATE`; die zweite wartete mit einer Next-Key-Sperre vor der neuen Zeile, die erste legte danach im selben Bereich des Index den nächsten Nummernkreis an (Rechnung → Journal-Buchung) – InnoDB brach mit Fehler 1213 ab. Unter READ COMMITTED sperrt das `SELECT … FOR UPDATE` auf eine fehlende Zeile nichts; der alte Kommentar galt nur für PostgreSQL.

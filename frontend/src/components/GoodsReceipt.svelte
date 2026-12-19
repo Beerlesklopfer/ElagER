@@ -205,6 +205,8 @@
       booked = [...booked, entry];
       last = entry;
       toast(r.split?.meldung ?? t('goods_in.booked', { n: qty(r.stueck), place: entry.place }));
+      // goods received not invoiced: why no WE/RE booking was written
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 8000);
       window.dispatchEvent(new Event('elager:stock'));
       await reload();
       if (r.status === 3) lines = lines.map((x) => (x.id === l.id ? { ...x, finished: true } : x));

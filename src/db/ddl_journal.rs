@@ -98,6 +98,9 @@ pub(super) const BUCHUNG: &[Col] = &[
     ("Periode", Ty::Str(7), "NOT NULL"),
     // (v38) project of a manual booking (projekt.ID, no foreign key)
     ("Projekt_ID", Ty::Int, ""),
+    // (v43) goods received not invoiced: the stock movement (bauteilbewegung.ID,
+    // no foreign key) of a WE/RE booking (receipt, clearing, their reversals)
+    ("Bewegung_ID", Ty::Int, ""),
 ];
 
 const PERIODE: &[Col] = &[("Periode", Ty::Str(7), "NOT NULL"), ("Festgeschrieben_Am", Ty::Ts, "NOT NULL"), ("Festgeschrieben_Von", Ty::Str(100), "")];
@@ -108,6 +111,7 @@ const MSG_BETRAG: &str = "Der Betrag einer Buchung muss größer als 0 sein";
 const MSG_PERIODE: &str = "Die Periode der Buchung muss zum Belegdatum passen (JJJJ-MM)";
 const MSG_FEST: &str = "Die Periode ist festgeschrieben: keine Buchung mit Datum in dieser oder einer früheren Periode mehr möglich";
 const MSG_STORNO: &str = "Eine Gegenbuchung muss die Buchung spiegeln (gleicher Betrag, Soll und Haben getauscht)";
+const MSG_WE: &str = "Wareneingang ist schon gebucht: je Lagerbewegung genau eine WE/RE-Buchung";
 const MSG_PE: &str = "Festgeschriebene Perioden sind endgültig: weder änderbar noch löschbar";
 const MSG_PE_NEU: &str = "Periode ist schon festgeschrieben oder ungültig (JJJJ-MM)";
 // MySQL/MariaDB: SIGNAL texts at most 128 characters
@@ -153,6 +157,14 @@ fn buchung_rules(b: Backend) -> Vec<Rule> {
             "NEW.Storno_Von_ID IS NOT NULL AND NOT EXISTS (SELECT 1 FROM elager_buchung o WHERE o.ID = NEW.Storno_Von_ID \
              AND o.Betrag = NEW.Betrag AND o.Soll_Konto = NEW.Haben_Konto AND o.Haben_Konto = NEW.Soll_Konto)",
             MSG_STORNO,
+        ),
+        // (v43) one receipt booking per stock movement: the booking that names a
+        // movement without an incoming document and is no reversal
+        Rule::new(
+            "INSERT",
+            "NEW.Bewegung_ID IS NOT NULL AND NEW.Eingangsbeleg_ID IS NULL AND NEW.Storno_Von_ID IS NULL AND EXISTS (SELECT 1 FROM elager_buchung o \
+             WHERE o.Bewegung_ID = NEW.Bewegung_ID AND o.Eingangsbeleg_ID IS NULL AND o.Storno_Von_ID IS NULL)",
+            MSG_WE,
         ),
     ]
 }
@@ -327,6 +339,31 @@ fn columns_v38(b: Backend) -> Vec<String> {
     v
 }
 
+/// v43: `elager_buchung.Bewegung_ID` (the stock movement of a WE/RE booking)
+/// on a journal created before, ahead of the lock triggers that name it.
+fn columns_v43(b: Backend) -> Vec<String> {
+    let mut v = vec![match b {
+        Backend::Postgres => "ALTER TABLE elager_buchung ADD COLUMN IF NOT EXISTS Bewegung_ID INTEGER".to_string(),
+        _ => format!("{TRY}ALTER TABLE elager_buchung ADD COLUMN Bewegung_ID INTEGER"),
+    }];
+    if b != Backend::Postgres {
+        v.push(format!(
+            "{CHECK}Spalte Bewegung_ID von elager_buchung fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Bewegung_ID FROM elager_buchung WHERE 1 = 0"
+        ));
+    }
+    v
+}
+
+/// Marker of the booking case added in v43 and the case.
+pub const CASES_V43: &str = "konto_cases_v43";
+pub const NEW_CASES_V43: &[&str] = &["we_re_verrechnung"];
+
+/// v43: the booking case `we_re_verrechnung` for charts seeded before (once;
+/// after the chart tables, see `ddl::upgrade_statements`).
+pub fn cases_v43(b: Backend) -> Vec<String> {
+    add_cases(b, CASES_V43, NEW_CASES_V43, "Buchungsfall v43 (WE/RE-Verrechnung) ergänzt")
+}
+
 /// `elager_meta.name` of the seed marker of the chart `seed.kr` (`konto_seeded:SKR03`).
 fn seeded_marker(b: Backend) -> String {
     match b {
@@ -350,7 +387,9 @@ pub fn statements(b: Backend) -> Vec<String> {
     ];
     v.extend(columns_v35(b));
     v.extend(columns_v38(b));
+    v.extend(columns_v43(b));
     v.push(index(b, false, "elager_buchung_eb_ix", "elager_buchung", "Eingangsbeleg_ID"));
+    v.push(index(b, false, "elager_buchung_bew_ix", "elager_buchung", "Bewegung_ID"));
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, "elager_buchung", &buchung_rules(b)));
     v.extend(lock_triggers(b, "elager_periode", &periode_rules(b)));

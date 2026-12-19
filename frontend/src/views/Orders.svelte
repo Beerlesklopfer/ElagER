@@ -148,6 +148,8 @@
         kiste_id: recvBox ? Number(recvBox) : null,
       });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
+      // goods received not invoiced: why no WE/RE booking was written
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 8000);
       recvOpen = false;
       changed();
     } catch (err) { fail(err); }

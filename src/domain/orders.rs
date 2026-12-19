@@ -549,6 +549,12 @@ pub struct Received {
     /// The split between home place and reserve store (`split_reserve`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<super::reserve::SplitResult>,
+    /// Goods received not invoiced (`domain::we_re`): the WE/RE bookings of the receipt.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buchungen: Vec<String>,
+    /// Why no WE/RE booking was written (no price, no purchase order, account mapping).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
 }
 
 /// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
@@ -649,6 +655,15 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         crud::update(&mut tx, "bauteilvariante", vid, &crate::data! {"epreis" => neu}).await?;
         epreis_neu = Some(neu);
     }
+    // goods received not invoiced: one WE/RE booking per movement, in this transaction
+    let moves: Vec<super::we_re::Movement> = match &split {
+        Some(sp) => [(sp.home.as_ref(), sp.home_qty), (sp.reserve.as_ref(), sp.reserve_qty)]
+            .into_iter()
+            .filter_map(|(b, n)| b.map(|b| super::we_re::Movement { bewegung_id: b.bewegung_id, stueck: n }))
+            .collect(),
+        None => vec![super::we_re::Movement { bewegung_id: booking.bewegung_id, stueck }],
+    };
+    let fibu = super::we_re::on_receipt(&mut tx, actor, &o, &moves, ep_stueck, today()).await?;
     let summe = schon + menge;
     let status = if summe + 1e-9 >= bestellt { BEST_EINGELAGERT } else { BEST_TEILLIEFERUNG };
     crud::update(
@@ -670,5 +685,7 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         booking,
         epreis_neu,
         split,
+        buchungen: fibu.buchungen,
+        warnungen: fibu.warnungen,
     })
 }
