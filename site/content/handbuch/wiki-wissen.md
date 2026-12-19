@@ -3,10 +3,10 @@ title: "Projekt-Wiki und Wissen"
 linkTitle: "Projekt-Wiki und Wissen"
 weight: 60
 kurz: "Markdown-Wiki im Repository jedes Projekts, die allgemeine Wissensdatenbank, Links, Verlauf und was die KI dort schreiben darf."
-description: "Projekt-Wiki im Git-Repository des Projekts und Wissensdatenbank von ElageR: Bearbeiten, Links, Verlauf, MCP-Werkzeuge."
+description: "Projekt-Wiki im Git-Repository des Projekts und Wissensdatenbank von ElagER: Bearbeiten, Links, Verlauf, MCP-Werkzeuge."
 ---
 
-ElageR hat zwei Orte für Text:
+ElagER hat zwei Orte für Text:
 
 | | Projekt-Wiki | Wissen |
 |---|---|---|
@@ -23,22 +23,22 @@ Jedes Projekt mit Git-Repository hat ein Wiki, Reiter „Wiki“ in der Projekta
 - **Ablage:** `wiki/<Seite>.md`, Unterordner sind erlaubt (`wiki/Platine/Bestückung.md`). Die Startseite ist `wiki/index.md`, Bilder liegen in `wiki/bilder/`.
 - **Bearbeiten:** visueller Editor (wie bei den Wissensseiten) oder Markdown mit Vorschau. Gespeichert wird Markdown; Formatierungen ohne Markdown-Entsprechung, etwa Farben oder verbundene Tabellenzellen, gehen dabei verloren. Bilder lassen sich einfügen, aus der Zwischenablage einfügen oder hineinziehen.
 - **Seiten** anlegen, umbenennen, löschen; der **Verlauf** zeigt alte Stände.
-- **Commits:** Jede Änderung ist ein Commit genau der betroffenen Dateien, mit dem ElageR-Benutzer als Autor („Wiki: &lt;Seite&gt; geändert“).
+- **Commits:** Jede Änderung ist ein Commit genau der betroffenen Dateien, mit dem ElagER-Benutzer als Autor („Wiki: &lt;Seite&gt; geändert“).
 - **Revisionen:** Ist in der Projektansicht eine ältere Revision gewählt, zeigt das Wiki den Stand ihres Tags, nur lesend. `elager-cli` nimmt das Wiki beim Auschecken für KiCad mit.
 - **Adresse:** `#/projects/<ID>?wiki=<Seite>` öffnet den Reiter mit dieser Seite.
 
-**Schreiben** braucht das Recht `projekte`, eine beschreibbare Datenbank und ein Projekt mit eigenem Repository, das weder eingefroren noch ein älterer Versionsstand ist. Ist der Projektordner gesperrt – von jemand anderem oder vom Schreibenden selbst über einen `elager-cli`-Checkout –, lehnt ElageR mit 423 ab: Sonst würde der Commit des Wikis mit dem Hochladen aus KiCad kollidieren. Wer gleichzeitig dieselbe Seite ändert, überschreibt nichts: Jede Seite trägt eine Prüfsumme ihres Inhalts, ein Speichern auf einem veralteten Stand bekommt 409.
+**Schreiben** braucht das Recht `projekte`, eine beschreibbare Datenbank und ein Projekt mit eigenem Repository, das weder eingefroren noch ein älterer Versionsstand ist. Ist der Projektordner gesperrt – von jemand anderem oder vom Schreibenden selbst über einen `elager-cli`-Checkout –, lehnt ElagER mit 423 ab: Sonst würde der Commit des Wikis mit dem Hochladen aus KiCad kollidieren. Wer gleichzeitig dieselbe Seite ändert, überschreibt nichts: Jede Seite trägt eine Prüfsumme ihres Inhalts, ein Speichern auf einem veralteten Stand bekommt 409.
 
 Seitennamen: höchstens 5 Ebenen, keine versteckten Namen, kein `..`, keine Zeichen `< > : " \ | ? * # % [ ]`, keine Windows-Gerätenamen. Eine Seite, die sich von einer vorhandenen nur in Groß-/Kleinschreibung unterscheidet, wird abgelehnt – unter Windows und macOS wären es dieselben Dateien. Seiten bis 1 MiB, Bilder bis 10 MiB.
 
 ## Wissen
 
-Das Menü „Wissen“ ist die Wissensdatenbank aus EleLa (Tabelle `wissen`), in ElageR als Wiki dargestellt.
+Das Menü „Wissen“ ist die Wissensdatenbank aus EleLa (Tabelle `wissen`), in ElagER als Wiki dargestellt.
 
 - Ein Klick auf einen Eintrag öffnet ihn als Seite. Der Text wird als Markdown dargestellt; einfache Zeilenumbrüche bleiben erhalten, so sehen die in EleLa geschriebenen Texte aus wie vorher.
 - **Bearbeiten** mit dem visuellen Editor (TinyMCE, auf dem Server mitgeliefert, ohne Cloud-Dienst) oder als Markdown mit Vorschau.
 - Titel sind eindeutig (ohne Groß-/Kleinschreibung). Kategorien ordnen die Seiten in einen Baum.
-- Das Änderungsprotokoll der ElageR-Erweiterung sagt, wer eine Seite wann angelegt, geändert oder gelöscht hat. Frühere Texte speichert die Wissensdatenbank nicht.
+- Das Änderungsprotokoll der ElagER-Erweiterung sagt, wer eine Seite wann angelegt, geändert oder gelöscht hat. Frühere Texte speichert die Wissensdatenbank nicht.
 
 ## Links und sichere Darstellung
 
@@ -51,7 +51,7 @@ In beiden gelten dieselben Links:
 | `[[kiste:5]]` | der Kiste 5 |
 | `[Text](Seite.md)` | (Projekt-Wiki) einer Seite relativ zur aktuellen |
 
-Der Server wandelt Markdown selbst in HTML um. Rohes HTML erscheint als Text, `javascript:`-Links werden zu Text, Bilder kommen nur aus dem Wiki bzw. von ElageR selbst. Beim Lesen ruft der Browser also keine fremden Adressen ab.
+Der Server wandelt Markdown selbst in HTML um. Rohes HTML erscheint als Text, `javascript:`-Links werden zu Text, Bilder kommen nur aus dem Wiki bzw. von ElagER selbst. Beim Lesen ruft der Browser also keine fremden Adressen ab.
 
 ## Was die KI dort darf
 

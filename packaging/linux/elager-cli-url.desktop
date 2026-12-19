@@ -1,20 +1,20 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-# Handler of elager:// links (button "Open in KiCad" of an ElageR server):
+# Handler of elager:// links (button "Open in KiCad" of an ElagER server):
 # `elager-cli open-url` (package elager-cli) checks the link, mounts the WebDAV folder and starts KiCad.
 [Desktop Entry]
 Type=Application
 Version=1.5
-Name=ElageR link helper
-Name[de]=ElageR-Link-Helfer
-Name[fr]=Assistant de liens ElageR
-Name[es]=Asistente de enlaces de ElageR
-Name[pt]=Assistente de links do ElageR
-Comment=Open KiCad projects from an ElageR server
-Comment[de]=KiCad-Projekte von einem ElageR-Server öffnen
-Comment[fr]=Ouvrir des projets KiCad depuis un serveur ElageR
-Comment[es]=Abrir proyectos de KiCad desde un servidor ElageR
-Comment[pt]=Abrir projetos do KiCad de um servidor ElageR
+Name=ElagER link helper
+Name[de]=ElagER-Link-Helfer
+Name[fr]=Assistant de liens ElagER
+Name[es]=Asistente de enlaces de ElagER
+Name[pt]=Assistente de links do ElagER
+Comment=Open KiCad projects from an ElagER server
+Comment[de]=KiCad-Projekte von einem ElagER-Server öffnen
+Comment[fr]=Ouvrir des projets KiCad depuis un serveur ElagER
+Comment[es]=Abrir proyectos de KiCad desde un servidor ElagER
+Comment[pt]=Abrir projetos do KiCad de um servidor ElagER
 Exec=elager-cli open-url -- %u
 TryExec=elager-cli
 Icon=elager-cli

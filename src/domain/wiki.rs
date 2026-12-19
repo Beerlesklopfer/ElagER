@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Knowledge base as a small wiki: the Markdown in `wissen.Beschreibung` is
@@ -312,7 +312,7 @@ fn safe_url(link_type: LinkType, url: &str) -> bool {
 }
 
 /// Pictures load in every reader's browser (and the preview on every key): only
-/// ElageR's own (`/api/photos/…`, `#/…`), never another server (tracking, or a GET
+/// ElagER's own (`/api/photos/…`, `#/…`), never another server (tracking, or a GET
 /// against a device in the intranet). "//host" and "/\\host" lead to other servers.
 fn own_image(url: &str) -> bool {
     let u = url.trim();
@@ -855,7 +855,7 @@ mod tests {
         assert!(h.contains("<a href=\"http://192.168.1.1/cgi?action=reboot\">neu starten</a>"), "{h}");
         assert!(h.contains("<a href=\"https://example.org/x.png\">"), "{h}");
         assert!(!h.contains("//example.org/a.png") && !h.contains("example.org/b.png"), "{h}");
-        // ElageR's own pictures stay pictures
+        // ElagER's own pictures stay pictures
         let h = html("![Foto](/api/photos/12)");
         assert!(h.contains("<img src=\"/api/photos/12\" alt=\"Foto\""), "{h}");
     }

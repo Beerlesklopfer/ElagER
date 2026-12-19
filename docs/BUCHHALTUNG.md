@@ -1,4 +1,4 @@
-# Konzept: Buchungsjournal (doppelte Buchführung) in ElageR
+# Konzept: Buchungsjournal (doppelte Buchführung) in ElagER
 
 Stand: 17.12.2026. Status: **Entwurf.** Kennzeichnung wie in
 `docs/ANGEBOT-RECHNUNG.md`: **(Nutzer, TT.MM.JJJJ)** = Entscheidung des Nutzers,
@@ -20,7 +20,7 @@ den späteren DATEV-Export.
 | Kontenrahmen: eine Tabelle mit Spalte Kontenrahmen, Vorbelegung SKR03/SKR04 aus CSV | (Nutzer, 15.12.2026) |
 | Bankkonten: eine Tabelle für eigenen Betrieb und Kunden | (Nutzer, 15.12.2026) |
 | Preise werden netto erfasst, brutto berechnet; eigener Betrieb ist Kleinunternehmer (§ 19 UStG) | (Nutzer, 15.12.2026) |
-| Gewinnermittlung per **EÜR**; eine rechtsverbindliche Bilanz liefert ElageR nicht | (Nutzer, 15.12.2026) |
+| Gewinnermittlung per **EÜR**; eine rechtsverbindliche Bilanz liefert ElagER nicht | (Nutzer, 15.12.2026) |
 | **Unverbindliche Prognosen** (auch bilanzähnliche Vorschau) sind ausdrücklich erwünscht | (Nutzer, 15.12.2026) |
 | Skonto und Bankgebühren als eigene Buchungsfälle | (Nutzer, 15.12.2026) |
 | Kasse (Barzahlung) als zweites Zahlungskonto neben Bank | (Nutzer, 15.12.2026) |
@@ -59,7 +59,7 @@ sind die Zahlungen, nicht die Forderungen.
   J3 (v38): nur lückenlos vorwärts und nur abgelaufene Monate, nie
   zurücknehmbar; gesperrt ist jede Buchung mit Belegdatum im festgeschriebenen
   Monat **oder davor** (siehe „Umsetzung J3“). Verspätete Belege, Zahlungen
-  und Stornos mit Datum in einem festgeschriebenen Monat bucht ElageR zum
+  und Stornos mit Datum in einem festgeschriebenen Monat bucht ElagER zum
   1. des ersten offenen Monats (Nutzer, 18.12.2026).
 - **Nachvollziehbar:** `elager_audit` protokolliert wie bei allen Tabellen.
 - **Aufbewahrung:** Buchungen und Belege bleiben bei `db uninstall --purge`
@@ -74,7 +74,7 @@ Format wie DATEV (Konto/Gegenkonto), damit der Export eins zu eins geht.
 
 | Spalte | Inhalt |
 | --- | --- |
-| `ID`, `IDGUID`, `IDGUIDT`, `AendDatum` | wie alle ElageR-Tabellen |
+| `ID`, `IDGUID`, `IDGUIDT`, `AendDatum` | wie alle ElagER-Tabellen |
 | `Buchungsnr` | lückenlos, eindeutig, `BU2026-000001` |
 | `Belegdatum` | Datum des Belegs (Rechnungs-, Zahlungsdatum) |
 | `Erfasst_Am`, `Erfasst_Von` | Zeitpunkt und Benutzer der Erfassung |
@@ -127,12 +127,12 @@ Personenkonto. Debitorennummer ist die **EleLa-Kundennummer** der Adresse
 Debitorenbereich des Kontenrahmens liegen (bei 4-stelligen Sachkonten
 10000–69999); fehlt sie oder passt sie nicht, verweigert der Export die
 Buchung mit Hinweis auf die Adresse, statt eine Nummer zu erfinden. Beim
-Ausstellen einer Rechnung warnt ElageR bereits, wenn die Kundennummer fehlt.
+Ausstellen einer Rechnung warnt ElagER bereits, wenn die Kundennummer fehlt.
 
 ## Automatische Buchungen
 
 Die Konten kommen aus der Kontenzuordnung des Betriebs (SKR03/SKR04, Tabelle
-mit Spalte Kontenrahmen). Ohne vollständige Zuordnung verweigert ElageR das
+mit Spalte Kontenrahmen). Ohne vollständige Zuordnung verweigert ElagER das
 Ausstellen mit Hinweis, statt falsch zu buchen.
 
 | Vorgang | Soll | Haben | Betrag |
@@ -190,11 +190,11 @@ Sie werden als **Eingangsbelege** erfasst und erst nach Freigabe gebucht
 
 | Spalte | Inhalt |
 | --- | --- |
-| `ID`, `IDGUID`, `IDGUIDT`, `AendDatum` | wie alle ElageR-Tabellen |
+| `ID`, `IDGUID`, `IDGUIDT`, `AendDatum` | wie alle ElagER-Tabellen |
 | `Belegnr` | interne Nummer, lückenlos, `EB2026-0001`, vergeben bei der Erfassung |
 | `Adr_ID` | Lieferant (Adresse), Schnappschuss von Name und Anschrift |
 | `Fremd_Belegnr` | Rechnungsnummer des Lieferanten |
-| `Belegdatum`, `Eingang_Am` | Datum der Lieferantenrechnung, Eingang in ElageR |
+| `Belegdatum`, `Eingang_Am` | Datum der Lieferantenrechnung, Eingang in ElagER |
 | `Brutto`, `Netto_19`, `USt_19`, `Netto_7`, `USt_7`, `Netto_0` | Beträge `DECIMAL(15,2)`; als Kleinunternehmer ist der Bruttobetrag die Ausgabe (keine Vorsteuer) |
 | `Buchungsfall` | Aufwandskonto aus der Kontenzuordnung, z. B. `wareneingang`, `buerobedarf`, `porto`, `software`, `fremdleistung`, `nebenkosten_geldverkehr` |
 | `Zahlungsart`, `Bezahlt_Am`, `Zahlungskonto_ID` | nur wenn bei der Freigabe schon bezahlt: Bank, Kasse oder PayPal (drittes Zahlungskonto, Nutzer 18.12.2026); EÜR zählt nach `Bezahlt_Am` |
@@ -211,11 +211,11 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 ### Erfassung
 
 - **Von Hand:** Datei hochladen oder fotografieren (Kamera), Felder ausfüllen.
-- **Aus ZUGFeRD/XRechnung:** ElageR liest das eingebettete bzw. reine
+- **Aus ZUGFeRD/XRechnung:** ElagER liest das eingebettete bzw. reine
   CII-/UBL-XML und füllt Lieferant (per USt-IdNr., IBAN oder Name),
   Rechnungsnummer, Datum und Beträge vor; der Nutzer prüft.
 - **Aus dem IMAP-Postfach** (`rechnung@forgeiec.io`, Mailkonto mit Zweck
-  „Eingangsrechnungen“ aus #178): ElageR holt neue Mails ab, legt je
+  „Eingangsrechnungen“ aus #178): ElagER holt neue Mails ab, legt je
   Anhang (PDF/XML) einen Beleg mit Status `neu` an und verschiebt die Mail in
   einen Ordner „ElageR/erfasst“. Nichts wird ohne Freigabe gebucht.
 
@@ -228,9 +228,13 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 | Freigabe, privat bezahlt; Einlagebeleg | Aufwand (Buchungsfall) | Privateinlagen (`privateinlage`, SKR03 1890, SKR04 2180) | Brutto |
 | Zahlung einer offenen Lieferantenrechnung | Verbindlichkeiten (Kreditor) | Bank bzw. Kasse | gezahlter Betrag |
 | Storno eines Eingangsbelegs | Gegenbuchung aller Buchungen des Belegs | | |
+| Einlagern einer Bestellposition mit Preis (v43) | Wareneingang (`wareneingang`) | WE/RE-Verrechnung (`we_re_verrechnung`) | Stück × Stückpreis, brutto (Kleinunternehmer) |
+| Freigabe eines Belegs mit zugeordneten offenen Wareneingängen (v43) | WE/RE-Verrechnung | Verbindlichkeiten (bzw. Geld, Privateinlagen) | verrechneter Teil; der Rest wie oben auf den Aufwand |
+| Wareneingang zurücknehmen (v43) | WE/RE-Verrechnung | Wareneingang | Anteil der Eingangsbuchung (`we_re_ruecknahme`) |
+| WE/RE ausgleichen, keine Rechnung mehr (v43) | WE/RE-Verrechnung | Wareneingang | offener Betrag (`we_re_ausgleich`) |
 
 Bei Regelbesteuerung (später) zusätzlich Vorsteuer je Satz. Kreditorennummer:
-eigener Nummernkreis 70000–99999, von ElageR beim ersten Eingangsbeleg eines
+eigener Nummernkreis 70000–99999, von ElagER beim ersten Eingangsbeleg eines
 Lieferanten vergeben (Nutzer, 18.12.2026).
 
 Umsetzung J2 (Festlegungen, 18.12.2026):
@@ -272,11 +276,13 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
   Belegdatum, schon bezahlt am Zahlungsdatum (eine Buchung Aufwand an Bank,
   Kasse oder PayPal).
 - **Zahlung** nur für einen offen freigegebenen Beleg, im Kontenrahmen der
-  Freigabe, nicht vor dem Belegdatum, nicht in der Zukunft und **nie mehr als
-  offen** (vorsichtigste Variante; seit v39 eine Überzahlung nur
-  ausdrücklich, siehe Punkt 14). Gebühr (Bank oder PayPal) als eigene Buchung
-  `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze Zahlung mit
-  ihrer Gebühr.
+  Freigabe, nicht in der Zukunft und **nie mehr als offen** (vorsichtigste
+  Variante; seit v39 eine Überzahlung nur ausdrücklich, siehe Punkt 14).
+  Seit dem FiBu-Nachzug (19.12.2026) darf das Zahlungsdatum vor dem
+  Belegdatum liegen (**Vorkasse**, siehe „FiBu-Nachzug“); ein optionaler
+  Buchungstext ersetzt den Standardtext. Gebühr (Bank oder PayPal) als eigene
+  Buchung `nebenkosten_geldverkehr`. Zahlungsstorno wie in J1: die ganze
+  Zahlung mit ihrer Gebühr.
 - **Storno des Belegs** bedeutet „falsch erfasst“: jede noch nicht
   gegengebuchte Buchung des Belegs wird gespiegelt (Freigabe als `Storno`,
   Zahlungen als `Zahlungsstorno`), Status `storniert`, Saldo 0. Erstattungen
@@ -284,7 +290,7 @@ Umsetzung J2 (Festlegungen, 18.12.2026):
 - **Offene Verbindlichkeiten** = Saldo je Beleg auf seinem
   Verbindlichkeitenkonto (Haben +, Soll −) aus dem Journal.
 - **Vorbefüllung**: ZUGFeRD/Factur-X-PDF, XRechnung CII und UBL. Das PDF
-  wird **nicht** als Ganzes geladen: ElageR sucht in den Rohbytes nur die
+  wird **nicht** als Ganzes geladen: ElagER sucht in den Rohbytes nur die
   Ströme eingebetteter Dateien (`/EmbeddedFile` oder XML-Subtyp), entpackt
   jeden Flate-Strom mit harter Grenze und für das ganze PDF mit einem
   Gesamtbudget (höchstens 16 Kandidaten); Objektströme (`/ObjStm`) und
@@ -373,7 +379,7 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   das eingetragene Datum. Eine Zahlung lässt sich nicht mehr buchen; der Storno
   spiegelt die Buchung (Privateinlagen an Aufwand).
 - **Eigenbeleg** (`Art` `eigenbeleg`): Ersatz für **einen** fehlenden
-  Originalbeleg (verloren, Barkauf ohne Quittung). ElageR erzeugt aus Datum,
+  Originalbeleg (verloren, Barkauf ohne Quittung). ElagER erzeugt aus Datum,
   Verkäufer/Empfänger (Adresse oder freier Name), Positionen, Summe, **Grund**
   (Pflicht), Projekt, Buchungsfall und Zahlungsart ein PDF „Eigenbeleg“ mit
   Nummer `EB…`, Erstelldatum, Ersteller und Zeile „Ort, Datum, Unterschrift“
@@ -389,7 +395,7 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   (Groß-/Kleinschreibung und Leerzeichen egal); der Name im Beleg bleibt der
   des PDFs. Änderbar bleiben Text, Fälligkeit und Rechnungsnummer. Längen:
   Name ≤ 150, Text ≤ 250, Grund ≤ 500, Bemerkung ≤ 2000, Bezeichnung ≤ 250
-  Zeichen – längere Eingaben lehnt ElageR ab, statt sie still zu kürzen. Die
+  Zeichen – längere Eingaben lehnt ElagER ab, statt sie still zu kürzen. Die
   Freigabe warnt „Eigenbeleg – nur in Ausnahmefällen anerkannt“.
 - **Einlagebeleg** (`Art` `einlagebeleg`, Sacheinlage): Waren, die der Inhaber
   privat gekauft hat und dem Betrieb überlässt. Positionen mit Wert =
@@ -425,11 +431,11 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
   hält den Nummernkreis so lange gesperrt (Bruchteile einer Sekunde) – bewusst
   in Kauf genommen.
 - **Upgrade v35/v36 → v37:** Die neuen Spalten kommen per `ALTER TABLE`; ihre
-  CHECKs (`Zahlung_Privat`, `Art`) setzt ElageR auf PostgreSQL und
+  CHECKs (`Zahlung_Privat`, `Art`) setzt ElagER auf PostgreSQL und
   MariaDB/MySQL als benannte Constraints `elager_eingangsbeleg_privat_ck`
   bzw. `…_art_ck` nach (einmal; PostgreSQL prüft den Namen, MariaDB als
   TRY-Schritt). SQLite kann einer bestehenden Tabelle keinen CHECK geben:
-  dort bleiben die Spalten nach einem Upgrade ungeprüft; ElageR schreibt nur
+  dort bleiben die Spalten nach einem Upgrade ungeprüft; ElagER schreibt nur
   gültige Werte, die Sperr-Trigger halten sie fest.
 
 ## Auswertungen
@@ -473,6 +479,8 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
     zählen nicht. Gegliedert nach Material (`wareneingang`), Fremdleistung,
     Werkzeug/GWG und Sonstiges. Gebühren von Zahlungseingängen auf Rechnungen
     des Projekts zählen als sonstiger Aufwand.
+    Wareneingänge ohne Rechnung, Rücknahmen (`we_re_ruecknahme`) und Ausgleichsbuchungen (`we_re_ausgleich`)
+    zählen nicht – das Projekt trägt den Rechnungsbetrag.
   - **Ergebnis** = Erlöse − Aufwand; **Marge** = Ergebnis / Erlöse in %
     (eine Nachkommastelle, ohne Erlöse keine). Gerechnet mit `Decimal`, keine
     Gleitkommasummen.
@@ -539,6 +547,7 @@ Steuerberatung“**.
   | Privatentnahme | `privatentnahme` | Bank/Kasse/PayPal | `privatentnahme` |
   | Privateinlage (Geld) | Bank/Kasse/PayPal | `privateinlage` | `privateinlage` |
   | Geldtransit | nach (Bank/Kasse/PayPal) | von | `geldtransit` |
+  | Nebenkosten des Geldverkehrs (J4) | `nebenkosten_geldverkehr` | Bank/Kasse/PayPal | `nebenkosten_geldverkehr` |
   | Korrekturbuchung | Konto | Gegenkonto, beide Aufwand oder beide Erlös | `korrektur` |
 
   Geldtransit wird direkt Konto an Konto gebucht (kein Transitkonto 1360/1460).
@@ -604,6 +613,12 @@ offenen Monats, das Datum des Belegs steht nur im Text):
   Geld, Geldtransit, Geld gegen Konten ohne Typ Ertrag/Aufwand (Warnung:
   Kontotyp prüfen).
 - Storni zählen mit umgekehrtem Vorzeichen im Monat ihres eigenen Datums.
+- **WE/RE-Verrechnung (v43):** Das Einlagern (Wareneingang an WE/RE) bewegt
+  kein Geld und zählt nicht. Den über WE/RE verrechneten Teil eines Belegs
+  zählt die EÜR bei Zahlung als Ausgabe auf dem Konto `wareneingang`, schon
+  bezahlte oder privat bezahlte Belege bei der Freigabe. Ausgleichsbuchungen
+  (WE/RE an Aufwand) zählen nicht. Steuerberater prüft (siehe „Wareneingang
+  ohne Rechnung“).
 - Je Monat und Jahr, gegliedert nach Konten; dazu Summen je **Zeile der Anlage
   EÜR** (Spalte `EUER_Zeile`). Die Zeilen werden **nur mit Bezeichnung, ohne
   Zeilennummer** geführt – die Nummern ändern sich von Jahr zu Jahr und waren
@@ -644,14 +659,14 @@ offenen Monats, das Datum des Belegs steht nur im Text):
   eine gemeinsame Sperre auf die Zeilen von `elager_firma` (PostgreSQL
   `FOR SHARE`, MariaDB `LOCK IN SHARE MODE`), das Festschreiben sperrt sie
   exklusiv (`FOR UPDATE`); SQLite serialisiert Schreiber ohnehin.
-- „Heute“ ist für ElageR das lokale Datum des Servers; der Trigger von
+- „Heute“ ist für ElagER das lokale Datum des Servers; der Trigger von
   `elager_periode` vergleicht mit dem Datum der Datenbank. Um Mitternacht am
-  Monatsende können beide kurz abweichen: dann weist der Trigger ab, was ElageR
+  Monatsende können beide kurz abweichen: dann weist der Trigger ab, was ElagER
   erlaubt hätte (nie umgekehrt, solange die Datenbankuhr nicht nachgeht).
 - *Von Hand:* Warnung bei offenen Monaten, die älter als zwei Monate sind.
   *Automatisch:* der Server schreibt stündlich jeden Monat fest, dessen Frist
   (Tage nach Monatsende) abgelaufen ist, der Reihe nach (Benutzer
-  „ElageR (automatisch)“); von Hand festschreiben geht in beiden Arten. Die
+  „ElagER (automatisch)“); von Hand festschreiben geht in beiden Arten. Die
   Automatik beginnt erst, **wenn mindestens ein Monat von Hand festgeschrieben
   wurde** (sonst tut sie nichts, die Oberfläche sagt es). Einen Monat mit
   Eingangsbelegen im Status `neu` oder Rechnungs-/Angebotsentwürfen mit Datum
@@ -686,7 +701,13 @@ verworfen und neu erstellt.
   Gutschrift oder Stornorechnung, eines Angebots oder einer Bestellung.
 
 Der Absender allein entscheidet nichts: Eine Lieferantenrechnung, die von
-einer eigenen Adresse weitergeleitet wird, wird erfasst. Hat eine Mail nur
+einer eigenen Adresse weitergeleitet wird, wird erfasst. Seit dem
+FiBu-Nachzug (19.12.2026) wird außerdem die **Kopie einer eigenen
+ausgehenden Mail** übersprungen – Absender ist genau die Adresse eines
+eigenen Mailkontos, und die Mail ist nicht (An/Cc) an das Konto der
+Eingangsrechnungen gerichtet (die BCC-Kopie einer eigenen Rechnung); sowie
+eine Rechnung mit der **eigenen Steuernummer** als Verkäufer (ein
+Kleinunternehmer hat keine USt-IdNr.). Hat eine Mail nur
 eigene Belege, gibt es statt eines Eingangsbelegs einen Eintrag im
 Abruf-Protokoll (Status `uebersprungen`); die Mail bleibt im Posteingang.
 „Erneut abrufen“ geht auch für übersprungene Mails. Anlass: die eigene
@@ -746,7 +767,7 @@ die die Spalte ab der Freigabe sperren).
   Überschuss), und nur solange etwas offen ist. Der Beleg hat danach einen
   negativen Saldo und wird über „Erstattung erhalten“ ausgeglichen (nicht vor
   der letzten Buchung des Belegs). Wird eine Zahlung storniert, deren
-  Überzahlung schon erstattet ist, warnt ElageR (`warnungen`; ebenso bei
+  Überzahlung schon erstattet ist, warnt ElagER (`warnungen`; ebenso bei
   Rechnungen) – die Erstattung bleibt stehen, bis sie selbst storniert wird.
 - **Festschreibung:** Erstattungen sind wie Zahlungen automatische Buchungen:
   ein Datum in einem festgeschriebenen Monat wird von `journal::post` auf den
@@ -788,6 +809,313 @@ mit `ueberzahlung: true`; Felder `belegtyp` und `bezug_id` beim Erfassen und
 `src/domain/refund_tests.rs` auf SQLite und in der Server-Suite
 (PostgreSQL, MariaDB).
 
+## Wareneingang ohne Rechnung (WE/RE-Verrechnung, DDL v43, `feat/we-re-verrechnung`, 19.12.2026)
+
+Nutzer, 19.12.2026: Wird Ware eingelagert, bevor die Lieferantenrechnung
+vorliegt, bucht ElagER den Wareneingang sofort über ein
+WE/RE-Verrechnungskonto („Wareneingang ohne Rechnung“). Das gilt für jede
+Bestellposition, **mit oder ohne Bestellschein** (Nutzer, 19.12.2026: „Auch
+ohne BE buchen“) – die eigenen Bestellungen sind meist einfache
+EleLa-Positionen (`bestellen`) mit der Auftragsnummer des Lieferanten, z. B.
+Reichelt I-189846. Umsetzung in `src/domain/we_re.rs`.
+
+**Konten** (Buchungsfall `we_re_verrechnung`, Typ Verbindlichkeit;
+**Steuerberater prüft**):
+
+| Kontenrahmen | Konto | Bezeichnung | Quelle |
+| --- | --- | --- | --- |
+| SKR03 | 1792 | Sonstige Verrechnungskonten (Interimskonto) | in der lokalen SKR03-Quelle nicht enthalten, als Quelle `elager` ergänzt |
+| SKR04 | 3630 | Sonstige Verrechnungskonten (Interimskonto) | GnuCash SKR04 (passiv) |
+
+Ein eigenes Konto „Wareneingang ohne Rechnung“ kennen die mitgelieferten
+Kontenrahmen nicht. Alternativen: eine freie Nummer im Bereich der sonstigen
+Verbindlichkeiten (z. B. SKR04 3570–3598) oder ein vom Steuerberater
+genanntes Konto (Kontenzuordnung, Handbuch „Firmendaten“, Schritt 8).
+
+**DDL v43** (v42 ist die Datensicherung aus PR #199):
+
+- `elager_buchung.Bewegung_ID` (die Lagerbewegung `bauteilbewegung.ID`,
+  Index); ein Trigger lehnt eine zweite Eingangsbuchung derselben Bewegung ab
+  (Buchungsfall `we_re_verrechnung`, `Eingangsbeleg_ID` und `Storno_Von_ID`
+  leer).
+- `elager_eingangsbeleg.Lieferant_Auftrag` (Auftragsnummer des Lieferanten,
+  vorbelegt aus der BuyerOrderReference einer E-Rechnung) und
+  `elager_eingangsbeleg.Schlussrechnung` (bei der Freigabe gesetzt).
+- `elager_we_ruecknahme`: Rücknahmen von Wareneingängen (Bewegung,
+  Gegenbewegung, Position, Stück, Grund), nur anfügen (Trigger).
+- Buchungsfall `we_re_verrechnung` in der Kontenzuordnung (SKR03 1792,
+  SKR04 3630). Die `Belegart` bleibt „Rechnung“ (die Liste der Belegarten
+  ist ein CHECK, den SQLite nicht ändern kann; Gutschrift-Verrechnungen
+  „Gutschrift“).
+
+### Einlagern
+
+`orders::receive` – Bestellungen, Wareneingangs-Assistent, Kanban-Scan, REST,
+MCP `receive_order`. Bedingungen: Journal v43, eine am Eingangstag gültige
+Firmenversion, ein Lieferant und ein Preis. Dann bucht ElagER **in derselben
+Transaktion** wie die Lagerbewegung je Bewegung (bei Aufteilung ins
+Reservelager je Teil) einmal **Wareneingang an WE/RE-Verrechnung**:
+
+- **Lieferant**: der des versendeten Bestellscheins `BE…`, sonst der aktive
+  Lieferant der Position (`UseLief12` → `Lief1_Adr_ID`/`Lief2_Adr_ID`).
+  Entwürfe zählen nicht (ihre Positionen sind noch nicht bestellt).
+- **Preis**: der Positionspreis des versendeten Bestellscheins
+  (Einzelpreis je VPE abzüglich Rabatt ÷ VPE), sonst der Preis der Position
+  beim aktiven Lieferanten (`LiefN_EPreis` abzüglich `LiefN_Rabatt` ÷
+  `LiefN_MengeVPE`, wie `receive` den Einkaufspreis rechnet).
+  Kleinunternehmer brutto mit dem Regelsteuersatz des Tages (wie die
+  Bestellhistorie des Projekts), Regelbesteuerung netto.
+- Belegnr ist der Bestellschein, sonst die Auftragsnummer, sonst
+  „Pos. <ID>“; `Adr_ID` der Lieferant; Text „WE … Lieferant“; Datum der
+  Eingangstag (in einem festgeschriebenen Monat der 1. des ersten offenen
+  Monats, „Beleg vom …“ im Text).
+- **Nie blockierend**: Alles, was die Buchung braucht (Firmenversion,
+  Lieferant, Preis, Kontenzuordnung, zwei verschiedene Konten, USt-Satz,
+  gültiges Jahr), prüft ElagER vor dem ersten Schreiben. Fehlt etwas, wird
+  nur eingelagert und die Antwort nennt den Grund (`warnungen`, z. B. „ohne
+  Preis – keine WE/RE-Buchung“; die Oberfläche zeigt diesen Hinweis einmal je
+  Sitzung). Fehlt am Eingangstag eine Firmenversion, obwohl es Firmendaten
+  gibt, warnt die Antwort; ohne jede Firmenversion ist die Buchhaltung nicht
+  eingerichtet und es gibt keinen Hinweis.
+- **Recht**: Die automatischen Buchungen beim Einlagern laufen unter dem
+  Recht „Bestand“ (Nutzer, 19.12.2026: automatisch). Sie sind die Folge der
+  Einlagerung, keine frei wählbare Buchung; das Recht „Buchhaltung“ braucht
+  nur, wer Belege freigibt, ausgleicht oder nachbucht.
+
+### Zuordnungsregel bei der Freigabe
+
+Offen je Lagerbewegung = Haben − Soll auf dem WE/RE-Konto ihrer
+Eingangsbuchung über alle Buchungen mit dieser `Bewegung_ID` (nur im
+Kontenrahmen der Freigabe; offene Beträge in einem anderen Kontenrahmen nennt
+ein Hinweis). Eine Freigabe verrechnet nur Wareneingänge **desselben
+Lieferanten**. Welche, entscheidet die erste passende Regel:
+
+1. **Auswahl** (`bewegungen`): die Lagerbewegungen, die der Nutzer im
+   Freigabedialog (oder per MCP `release_incoming_document`) gewählt hat;
+   jede muss ein offener Wareneingang dieses Lieferanten sein.
+2. **Bestellschein** (`Bestellung_ID` des Belegs): alle Bewegungen der
+   Positionen des Bestellscheins.
+3. **Auftragsnummer** (`Lieferant_Auftrag` des Belegs): die Bewegungen der
+   Positionen, deren `bestellen.Auftrag` gleich ist – verglichen nur über
+   Buchstaben und Ziffern, ohne Groß-/Kleinschreibung („i 189846“ =
+   „I-189846“).
+4. **Keine Zuordnung**: Hat der Lieferant offene Wareneingänge, bietet der
+   Freigabedialog sie zur Auswahl an („Ohne Zuordnung“ bucht wie bisher den
+   ganzen Betrag als Aufwand).
+
+Dann:
+
+- Älteste Eingangsbuchung zuerst (FIFO nach Datum, dann Nummer). Verrechnet
+  wird je Bewegung höchstens ihr offener Betrag und insgesamt höchstens der
+  Bruttobetrag des Belegs: **WE/RE an Verbindlichkeiten** (bzw. Bank, Kasse,
+  PayPal, Privateinlagen bei „Bei Freigabe“), je Bewegung eine Buchung mit
+  `Bewegung_ID` und `Eingangsbeleg_ID`.
+- Der Rest des Belegs (Versand, Mehrpreis, noch nicht gelieferte Ware) geht
+  wie bisher auf den Buchungsfall des Belegs. Die Verbindlichkeit ist immer
+  der ganze Beleg. Der Bestätigungstext der Freigabe zeigt die Aufteilung
+  (Teil gegen WE/RE, Teil auf den Aufwand).
+- **Teillieferung und Teilrechnung**: Was nicht verrechnet ist, bleibt offen
+  und wird von der nächsten Rechnung genommen.
+- **Schlussrechnung** (`schlussrechnung: true`, die Oberfläche fragt bei
+  offenem Rest): Was danach offen bleibt, wird gegen den Aufwand des Belegs
+  ausgeglichen (**WE/RE an Aufwand**, `we_re_ausgleich`). Der Beleg merkt
+  sich das (`Schlussrechnung`).
+- **Gutschrift** (381): verrechnet Wareneingänge, die nach der Rechnung
+  zurückgenommen wurden (WE/RE im Soll), **Verbindlichkeiten an WE/RE**.
+- **Ware nach der Rechnung**: Wird nach der Freigabe noch Ware eingelagert,
+  gleicht ElagER die neue Eingangsbuchung sofort gegen den Aufwand
+  freigegebener Belege aus (Bestellschein, sonst gleicher Lieferant und
+  Auftragsnummer; **WE/RE an Aufwand**, `we_re_ausgleich`, mit
+  `Eingangsbeleg_ID`): höchstens, was der Beleg auf seinen Buchungsfall
+  gebucht und noch keine Lieferung genommen hat. War der Beleg eine
+  Schlussrechnung, wird auch der Rest der neuen Eingangsbuchung gegen dessen
+  Aufwand ausgeglichen. Die Antwort des Einlagerns nennt Beleg und Betrag
+  (`ausgleich`), die Oberfläche zeigt es an.
+- **Storno des Belegs** spiegelt alle seine Buchungen samt `Bewegung_ID`: die
+  Wareneingänge sind wieder offen.
+- **Gleichzeitigkeit**: Einlagern und Rücknahme sperren den versendeten
+  Bestellschein vor der Position (wie das Versenden eines Bestellscheins),
+  dann Variante, Lagerplätze und zuletzt die Adresse des Lieferanten;
+  Freigabe und Storno sperren Beleg → Bestellschein → Lieferant. Die Sperre
+  auf den Lieferanten verhindert, dass zwei Freigaben oder eine Freigabe und
+  ein Einlagern denselben offenen Betrag zweimal verrechnen.
+
+### Wareneingang zurücknehmen
+
+Nutzer, 19.12.2026 („Ja, mit Gegenbuchung“). REST
+`POST /api/orders/receipts/{bewegung_id}/reverse` (`confirm: true`, `stueck`,
+`grund`), MCP `reverse_goods_receipt` (`confirm: true`), Oberfläche
+Bestellungen → Position → „Eingänge“ → „Zurücknehmen“. In einer
+Transaktion:
+
+1. Entnahme der Stückzahl (Vorgabe: der Rest des Eingangs) **vom selben
+   Lagerplatz**; liegt dort weniger, lehnt ElagER ab („Nicht genug
+   Bestand“).
+2. Eintrag in `elager_we_ruecknahme`; die Liefermenge der Position sinkt, ihr
+   Status geht auf „bestellt“ (nichts mehr geliefert) bzw. „Teillieferung“.
+3. **WE/RE an Wareneingang** (`we_re_ruecknahme`) über den Anteil der
+   Eingangsbuchung (Stück ÷ eingelagerte Stück; die letzte Rücknahme nimmt den
+   Rest, keine Rundungsreste).
+4. **Schon berechnet**: Hat eine Rechnung den Eingang schon verrechnet, wird
+   trotzdem der ganze Anteil gegen den Wareneingang storniert. Das WE/RE-Konto
+   steht dann für diesen Eingang im **Soll** (offen negativ = „berechnet,
+   aber zurückgeschickt“, eine Forderung an den Lieferanten), die Antwort
+   nennt die Differenz (`differenz`). Die Gutschrift des Lieferanten gleicht
+   es aus (Freigabe mit Auftragsnummer, Bestellschein oder Auswahl:
+   **Verbindlichkeiten an WE/RE**). Kommt keine Gutschrift, gleicht
+   „WE/RE ausgleichen“ es gegen den Wareneingang aus. So bleibt der
+   Wareneinkauf beim Rücknehmen sofort richtig, und die offene Forderung ist
+   in der Liste „Wareneingang ohne Rechnung“ sichtbar. **Steuerberater
+   prüft.**
+
+### WE/RE ausgleichen
+
+Für Eingänge, zu denen keine Rechnung (oder Gutschrift) mehr kommt
+(Nutzer-Entscheidung im Review, 19.12.2026). REST
+`POST /api/sales/we-re/settle` (`confirm: true`, `bewegungen` und/oder
+`bestellung_id`, `grund` Pflicht, `datum`), MCP `settle_goods_receipts`,
+Oberfläche „WE ohne Rechnung“ → „Ausgleichen“. Je Bewegung eine Buchung
+`we_re_ausgleich` mit `Bewegung_ID`, ohne Eingangsbeleg: offen im Haben
+**WE/RE an Wareneingang**, offen im Soll **Wareneingang an WE/RE**. Endgültig
+(nur eine manuelle Gegenbuchung macht es rückgängig).
+
+### Liste, Nachbuchen, Auswertungen
+
+**Liste „Wareneingang ohne Rechnung“**: offene Bewegungen je Position, je
+Bestellung und je Lieferant mit Wert, Eingangstag und Alter in Tagen, dazu die
+Summe je Kontenrahmen und Konto (dieselbe zeigt die Summen- und
+Saldenliste). REST `GET /api/sales/we-re?adr_id=&bestellung_id=`, MCP
+`goods_received_not_invoiced` (lesend), Reiter „WE ohne Rechnung“
+(`#/sales/journal?tab=wenr`).
+
+**Nachbuchen**: Eingänge seit einem Tag ohne WE/RE-Buchung, deren Bestellung
+(Bestellschein, sonst Lieferant und Auftragsnummer) keinen freigegebenen
+Eingangsbeleg hat, bewertet mit dem **Preis der Bestellposition** wie beim
+Einlagern (nicht mit `bauteilbewegung.EPreis`: den schreibt EleLa selbst,
+seine Bedeutung ist dort nicht gesichert). Probelauf als Vorgabe. Gebucht
+werden **nur ausgewählte** Eingänge (`bewegungen` oder `bestellen`), nie alle
+auf einmal. Der Probelauf markiert jeden Eingang mit **„prüfen“**, wenn der
+Lieferant ab dem Eingangstag freigegebene Belege (keine Gutschriften) hat:
+Steckt die Ware dort schon als Aufwand, verdoppelt das Nachbuchen den Aufwand.
+Solche Eingänge wählt die Oberfläche nicht vor; der Bestätigungstext warnt.
+REST `POST /api/sales/we-re/backfill`, MCP `backfill_goods_receipts`.
+
+**EÜR** (Zuflussprinzip): Das Einlagern, die Rücknahme und das Ausgleichen
+bewegen kein Geld und zählen nicht. Den über WE/RE verrechneten Teil eines
+Belegs zählt die EÜR bei Zahlung als Wareneinkauf (Konto `wareneingang`),
+schon bezahlte oder privat bezahlte Belege bei der Freigabe; eine Gutschrift
+mindert ihn bei der Erstattung. Die EÜR zeigt also den Wareneinkauf erst mit
+der bezahlten Rechnung, unabhängig vom Lager. **Steuerberater prüft.**
+
+**Projektergebnis**: Das Projekt trägt den Rechnungsbetrag; Eingangs-,
+Rücknahme- und Ausgleichsbuchungen zählen nicht (siehe dort).
+
+**DATEV**: Alle WE/RE-Buchungen gehen mit ihren Sachkonten in den
+Buchungsstapel (Konto = Soll, Gegenkonto = Haben). Die Erkennung der
+Kreditoren-Sammelkonten (Haben-Konto freigegebener Belege) nimmt das
+WE/RE-Konto nie: Es steht bei Belegbuchungen nur im Soll, und die
+Ausgleichsbuchungen eines Belegs haben ein Aufwandskonto im Haben, das kein
+Sammelkonto wird.
+
+## FiBu-Nachzug (`feat/fibu-nachzug`, 19.12.2026, ohne DDL-Änderung)
+
+Acht Nachzügler aus dem Betrieb (Nutzer, 18./19.12.2026). Alle Status sind
+**abgeleitet** und werden nie gespeichert – eine stornierte Zahlung nimmt
+sie zurück, EleLas Spalten sehen keinen neuen Wert.
+
+1. **Vorkasse.** Die Zahlung eines Eingangsbelegs (REST
+   `/sales/incoming/{id}/payment`, MCP `book_incoming_payment`, Dialog
+   „Zahlung erfassen“) darf vor dem Belegdatum liegen – etwa die
+   Reichelt-Rechnung vom 17.12.2026, per PayPal bezahlt am 09.12.2026. Sie
+   wird an ihrem Tag gebucht (Verbindlichkeiten an PayPal; das Kreditorenkonto
+   ist bis zur Rechnung kurz im Soll); nicht in der Zukunft; ein
+   festgeschriebener Monat bucht wie jede automatische Buchung zum 1. des
+   ersten offenen Monats („Beleg vom …“ im Text). Optionales Feld `text`
+   (höchstens 60 Zeichen, länger wird abgewiesen) ersetzt den Standardtext
+   „Zahlung <Belegnr> <Lieferant> <Rechnungsnr>“. Der Bankabgleich nennt bei
+   der Zahlung eines Eingangsbelegs keinen Vorauszahlungs-Hinweis mehr und
+   schlägt auch Sammelzahlungen mehrerer Eingangsbelege vor, die nach dem
+   Buchungstag datiert sind (nach dem Review von #212).
+2. **Wie und wann bezahlt.** `Zahlungsart`/`Bezahlt_Am` bleiben, was sie
+   sind: „bei der Freigabe schon bezahlt“ (die Freigabe bucht dann gegen Bank,
+   Kasse, PayPal oder Privateinlage, eine spätere Zahlung ist nicht möglich).
+   Neu sind die abgeleiteten Felder `letzte_zahlung_am` und
+   `letzte_zahlung_konto` (bank, kasse, paypal, privat): die Zahlung bei der
+   Freigabe oder die jüngste nicht stornierte Zahlungsbuchung
+   (Verbindlichkeiten an Geld; Erstattungen zählen nicht). Das Datum ist der
+   Zahlungstag: wurde die Zahlung aus einem festgeschriebenen Monat zum 1. des
+   ersten offenen verschoben, gilt das Datum aus „(Beleg vom …)“ am Ende des
+   Buchungstexts, nicht der Buchungstag. Eine Lieferantengutschrift zeigt
+   keine letzte Zahlung – was dort bei der Freigabe oder später floss, ist
+   eine Erstattung. Die Oberfläche zeigt sie im Kopf des Belegs und statt des
+   leeren „Bezahlt am“.
+3. **USt-IdNr. aus der Adresse.** Erfassen und Ändern mit `adr_id` füllen ein
+   leeres `Lieferant_UStIdNr` aus `adr.UsSTID` – auch wenn der Aufrufer den
+   Namen selbst schickt oder die Adresse gleich bleibt. Ein ausdrücklich
+   mitgegebener Wert bleibt (auch beim Wechsel der Adresse); ein leerer
+   Text `""` leert das Feld bewusst, auch mit Adresse; `null` oder kein Feld
+   lässt die Adresse füllen.
+4. **Freigabedialog:** die WE/RE-Hinweise (etwa „… Schlussrechnung wählen“)
+   stehen auch in den Warnungen des Plans; der Dialog zeigt sie nur einmal
+   (ℹ), die übrigen Warnungen mit ⚠.
+5. **IMAP-Abruf:** übersprungen werden auch Kopien eigener ausgehender Mails
+   (Absender genau die Absenderadresse des abgerufenen
+   Eingangsrechnungs-Kontos selbst, Groß-/Kleinschreibung egal – nicht die
+   anderer eigener Mailkonten und nicht nur dieselbe Domain; die Mail ist
+   nicht an dieses Konto adressiert – die BCC-Kopie einer eigenen Rechnung,
+   Fall RE2026-0002). Mails anderer eigener Adressen (Weiterleitung aus einem
+   persönlichen Postfach mit dem Konto in Bcc, Aliase und Verteiler, der
+   Bürokopierer) werden erfasst. Adresskopfzeilen werden mit Anzeigenamen
+   gelesen: `"rechnung@… via Portal" <noreply@portal>` ist noreply@portal.
+   „Erneut abrufen“ markiert die Zeile mit Status `erneut`; der nächste Lauf
+   liest die Mail neu und überspringt sie **nicht** mehr als eigene Kopie
+   (PDF- und Verkäuferprüfung gelten weiter). Ebenso übersprungen werden
+   Rechnungen mit der eigenen Steuernummer als
+   Verkäufer (CII `schemeID="FC"`, UBL `PartyTaxScheme` ≠ VAT; verglichen
+   werden die Ziffern, mindestens 10). Ein Scan vom Bürokopierer, der an das
+   Eingangsrechnungs-Konto geschickt wird, wird erfasst – auch wenn er mit
+   einer eigenen Adresse als Absender kommt; ein Scan hat keinen Text, die
+   Verkäuferprüfung greift dort nicht. Status `uebersprungen` mit Grund wie
+   bisher, „Erneut abrufen“ geht.
+6. **Zahlstatus der Eingangsbelege** (`zahlstatus`, nur freigegeben): `offen`
+   (nichts bezahlt), `teilweise_bezahlt` (0 < bezahlt, Saldo > 0), `bezahlt`
+   (Saldo 0, auch bei der Freigabe bezahlt), `guthaben` (Saldo < 0:
+   Gutschrift oder Überzahlung). Aus Saldo und Bezahlt der Buchungen, also
+   nach einem Zahlungsstorno wieder `teilweise_bezahlt` bzw. `offen`. In
+   `list_incoming_documents`/`get_incoming_document`, REST und der Liste
+   „Eingangsbelege“; Filter `status` = `teilweise_bezahlt`, `bezahlt` oder
+   `guthaben`; `offen` heißt seit dem Review von #212 „noch zu zahlen“
+   (Saldo > 0, also `zahlstatus` `offen` oder `teilweise_bezahlt`), ein
+   Guthaben gehört nicht mehr dazu. Die offenen Posten (`open_payables`)
+   zeigen Guthaben weiter. Plakette und Filter heißen beide „offen“.
+7. **Bestellung „abgeschlossen“** (`anzeige_status`): eine Bestellposition
+   mit EleLa-Status 3 (eingelagert), deren Lieferantenrechnungen alle
+   freigegeben und bezahlt sind. Zur Position gehören die Eingangsbelege, die
+   ihre Wareneingänge auf WE/RE verrechnet haben (`elager_buchung.Bewegung_ID`
+   → `bauteilbewegung.Bestellen_ID`), die auf ihrem Bestellschein stehen
+   (`Bestellung_ID`) oder ihre Auftragsnummer beim selben Lieferanten nennen
+   (`Lieferant_Auftrag`, verglichen wie bei WE/RE mit `norm_order`: nur
+   Buchstaben und Ziffern, groß – in Rust, kein Kollationsmix zwischen EleLa-
+   und ElagER-Spalten); verworfene und stornierte zählen nicht, mindestens
+   eine Rechnung (nicht nur Gutschriften) muss dabei sein, jede mit
+   `zahlstatus` `bezahlt`. **Und die Position selbst ist abgerechnet**
+   (Review von #212): ihre eigenen Wareneingänge haben auf WE/RE nichts mehr
+   offen (mindestens eine WE/RE-Buchung, jede Bewegung offen = 0) oder unter
+   ihren Belegen ist eine freigegebene Schlussrechnung. Eine bezahlte
+   Teilrechnung des Bestellscheins für Position A schließt Position B ohne
+   Rechnung nicht ab; eine Position ohne WE/RE-Buchung (EleLa, vor v43)
+   braucht eine Schlussrechnung. Die EleLa-Spalte bleibt 3.
+8. **Bestellung „AB erhalten“:** EleLa-Status 1 (bestellt) und eine
+   Auftragsbestätigung (v44) mit Status `neu` oder `uebernommen` ist der
+   Position zugeordnet (`elager_auftragsbestaetigung_pos.Bestellen_ID`) oder
+   beantwortet ihren Bestellschein (`Bestellung_ID`); abgelehnte und
+   ignorierte zählen nicht. Die EleLa-Spalte bleibt 1.
+
+Anzeigereihenfolge der Bestellungen (Liste und Filter): offen → bestellt →
+AB erhalten → geliefert / Teillieferung → eingelagert → abgeschlossen;
+später und storniert unverändert. REST `GET /api/orders?anzeige=ab_erhalten,abgeschlossen`,
+MCP `list_orders` mit `display_status`; jede Zeile trägt `anzeige_status`.
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
@@ -806,15 +1134,204 @@ Rechtsberatung“** gekennzeichnet, mit Stichtag und den getroffenen Annahmen.
 | **Umsatz je Kunde/Projekt** | Rechnungen und Zahlungen; Trend je Quartal |
 
 Die Annahmen (Hochrechnungsart, Rücklagensatz, Zeitraum) stellt der Nutzer
-ein; ElageR speichert keine Prognose als Beleg und bucht nichts aufgrund
+ein; ElagER speichert keine Prognose als Beleg und bucht nichts aufgrund
 einer Prognose.
 
-## Bankabgleich (spätere Phase)
+## Bankabgleich (Phase J4)
 
 Import von Kontoauszügen (CAMT.053). Zuordnung: IBAN des Zahlers →
 Kundenadresse (Tabelle Bankkonten) → offene Rechnungen; Verwendungszweck mit
 Rechnungsnummer hat Vorrang. Vorschläge werden bestätigt, nicht automatisch
 gebucht.
+
+### Umsetzung J4 (DDL v41, `feat/fibu-bankabgleich`, 19.12.2026)
+
+Entscheidungen des Nutzers: Formate CAMT.053 (Tagesauszug), CAMT.052
+(Umsätze untertags), MT940 und PayPal-CSV; nicht zuordenbare Umsätze „mit
+Vorlage buchen“; Saldenabgleich „mit Warnung“ (kein Fehler). Nach dem
+ersten Stand (19.12.2026): Sammelzahlung im selben PR, je eigenem Bankkonto
+ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
+
+- **Tabellen** (`src/db/ddl_bank.rs`, SQLite, PostgreSQL, MariaDB):
+  `elager_kontoauszug` – eine Zeile je importierter Datei mit der Datei selbst
+  (BLOB) und ihrem SHA-256 (eindeutig), Format, Zahlungskonto (`bank`,
+  `paypal`), eigenem Bankkonto, IBAN bzw. BLZ/Konto laut Datei,
+  Auszugsnummer, Zeitraum, Anfangs- und Endsaldo, Zahl der Umsätze in der
+  Datei und der neu übernommenen, Hinweisen des Imports. Trigger verbieten
+  jedes UPDATE und DELETE (GoBD: die Originaldatei bleibt unverändert).
+  `elager_bankumsatz` – je Umsatz Buchungstag, Valuta, Betrag mit Vorzeichen
+  (Eingang positiv), Währung, Gegenname, Gegen-IBAN/BIC,
+  Verwendungszweck, Buchungstext, Bank-Referenz, End-to-End-ID, Saldo danach
+  (PayPal), Dedupe-Schlüssel (eindeutig), Status `offen` | `zugeordnet` |
+  `ignoriert`, Buchung, Rechnung bzw. Eingangsbeleg, Vorlage, Grund. Die
+  Bankdaten sind unveränderlich; änderbar sind nur Status und Zuordnung
+  (Trigger), `zugeordnet` nur mit vorhandener Buchung, `ignoriert` nur mit
+  Grund. Gelöscht wird nichts.
+  `elager_bankumsatz_teil` – die Buchungen, mit denen ein Umsatz erledigt
+  ist: je Teil Art (`rechnung`, `eingangsbeleg`, `vorlage`), Kopfbuchung,
+  Beleg bzw. Vorlage, Betrag (ohne Vorzeichen) und `Fremdbuchung` (1: nur mit
+  einer vom anderen Konto aus gebuchten Umbuchung verknüpft). Beim Lösen wird
+  jeder Teil einmal als gelöst markiert (`Geloest_Am`, `Geloest_Von`); sonst
+  ist der Teil unveränderlich und wird nie gelöscht (Trigger). Die Spalten
+  `Buchung_ID`, `Rechnung_ID`, `Eingangsbeleg_ID`, `Vorlage` des Umsatzes
+  nennen den ersten Teil.
+- **Formate** (`src/domain/bankimport.rs`, reine Parser): CAMT.053/.052 in
+  den Versionen .001.02 bis .001.08 (nur gebuchte Einträge `BOOK`; vorgemerkte
+  werden übersprungen und genannt; Sammelbuchungen mit Beträgen je
+  Einzelposten werden nur aufgeteilt, wenn die Einzelbeträge zusammen genau
+  den Betrag des Eintrags in seiner Währung ergeben – sonst bleibt der
+  Eintrag ein Umsatz, mit Hinweis; Endsaldo `CLBD` bzw. `ITBD`), MT940
+  (`:20:` `:25:` `:28C:` `:60F:` `:61:` `:86:` `:62F:`, deutsche Unterfelder
+  ?00 Buchungstext, ?20–?29/?60–?63 Verwendungszweck mit `SVWZ+`/`EREF+`,
+  ?30 BIC, ?31 IBAN/Konto, ?32/?33 Name; UTF-8 oder Windows-1252), PayPal-CSV
+  (deutscher oder englischer Export, `;` oder `,`, Spalten nach Kopfzeile,
+  Dezimalkomma oder -punkt; nur abgeschlossene Zahlungen in Euro, Gebühr als
+  eigener Umsatz mit Referenz `<Transaktionscode>-GEBUEHR`, Endsaldo aus der
+  Spalte „Guthaben“). Höchstens 20 MB je Datei.
+- **Import**: Vorschau ohne Speichern (Format, Konto laut Datei, Zeitraum,
+  Summen, schon bekannte Umsätze, Vorschlag für das Zahlungskonto: das eigene
+  Bankkonto mit der IBAN des Auszugs bzw. mit BLZ/Kontonummer aus MT940
+  `:25:`). CAMT und MT940 nur zum Zahlungskonto Bank, PayPal-CSV nur zu PayPal,
+  nie zur Kasse; eine IBAN, die nicht zum gewählten Bankkonto passt, wird
+  abgewiesen. Dieselbe Datei (SHA-256) wird abgewiesen; überlappende Auszüge
+  übernehmen nur neue Umsätze. Dedupe-Schlüssel = SHA-256 aus Zahlungskonto,
+  Bankkonto, Bank-Referenz, Buchungstag, Betrag und laufender Nummer gleicher
+  Umsätze in der Datei (eine Bank kann eine Referenz an einem anderen Tag
+  wieder vergeben; dieselbe Referenz zweimal in einer Datei bricht den Import
+  nicht ab), ohne Referenz aus Buchungstag, Betrag, Gegen-IBAN,
+  Verwendungszweck und laufender Nummer. **Mögliche Duplikate**: ein neuer
+  Umsatz mit gleichem Zahlungs- und Bankkonto, Tag, Betrag und Gegen-IBAN wie
+  ein gespeicherter mit anderem Schlüssel (erst CAMT.052, dann CAMT.053; MT940
+  und CAMT desselben Kontos) wird in der Vorschau genannt; der Nutzer hakt ihn
+  zum Überspringen an (`ueberspringen`) oder übernimmt ihn (Hinweis am
+  Auszug).
+- **Vorschläge** (nur Vorschläge, nie automatisch gebucht), je offenem Umsatz
+  höchstens fünf mit Konfidenz 0–100 und Grund:
+  1. ElagER-Nummer im Verwendungszweck (Rechnung, Storno-/Gutschriftsnummer,
+     Eingangsbeleg `EB…`) als eigenes Wort – kein Buchstabe und keine Ziffer
+     direkt davor oder dahinter, Leerzeichen und Satzzeichen zwischen ihren
+     Zeichen erlaubt (Zeilenumbrüche der Bank): 100 bei gleichem Betrag, 92
+     Teilbetrag, 90 mehr als offen;
+  2. Rechnungsnummer des Lieferanten (`Fremd_Belegnr`) als eigenes Wort: 95/88/86;
+  3. IBAN der Gegenseite gehört zur Adresse (Tabelle Bankkonten) bzw. zum
+     Eingangsbeleg (`Lieferant_IBAN`): 80 bei gleichem Betrag, 50 als einziger
+     offener Posten dieser Adresse, sonst 30;
+  4. nur Eingangsbelege: Name der Gegenseite passt zum Lieferanten: 60/25;
+  5. **Sammelzahlung** (Art `kombination` mit den Teilen): mehrere Nummern im
+     Verwendungszweck, deren offene Beträge zusammen genau den Umsatz ergeben
+     (98) bzw. mehr (70, der letzte Beleg teilweise); sonst die offenen Posten
+     derselben Adresse (IBAN), von denen 2–5 (aus den ältesten zwölf) genau auf
+     den Cent den Betrag ergeben (75);
+  6. **Geldtransit** (Art `geldtransit`): eine nicht stornierte
+     Geldtransit-Buchung über denselben Betrag, mit dem Sachkonto dieses
+     Kontos auf der richtigen Seite, höchstens 5 Tage entfernt und noch nicht
+     von diesem Konto aus verknüpft (85) – verknüpfen statt doppelt buchen.
+
+  Liegt der Buchungstag vor dem Rechnungsdatum (bzw. bei einer Erstattung
+  vor dem Belegdatum), trägt der Vorschlag einen Hinweis: eine
+  **Vorauszahlung** bucht ElagER dort nicht (`record_payment` weist eine
+  Zahlung vor dem Rechnungsdatum ab); Datum des Belegs prüfen oder den Umsatz
+  anders buchen bzw. ignorieren. Die Zahlung eines **Eingangsbelegs** vor
+  seinem Belegdatum ist seit dem FiBu-Nachzug erlaubt (Vorkasse) und hat
+  keinen Hinweis mehr.
+
+  Die Richtung entscheidet: Geldeingang → Zahlung einer Rechnung oder
+  Erstattung eines Lieferanten-Guthabens; Geldausgang → Zahlung eines
+  Eingangsbelegs oder Erstattung eines Kunden-Guthabens (nur bis zur Höhe des
+  Guthabens).
+- **Bestätigen** ruft die vorhandenen Funktionen auf –
+  `journal::record_payment` / `refund` bzw. `incoming::record_payment` /
+  `record_refund` (als `_tx`-Varianten, damit Buchung und Zuordnung in einer
+  Transaktion stehen) – mit Buchungstag, Betrag, Zahlungskonto und Bankkonto
+  des Umsatzes; Teilzahlungen wie dort. Überzahlung nur ausdrücklich
+  (`ueberzahlung: true`): bei Eingangsbelegen wie in `incoming`, bei
+  Rechnungen prüft der Bankabgleich vorher (eine bezahlte Rechnung oder ein
+  Betrag über dem offenen wird sonst abgewiesen; die Zahlung von Hand erlaubt
+  die Überzahlung weiterhin). Ein festgeschriebener Monat verschiebt die
+  Buchung wie bei jeder automatischen Buchung auf den 1. des ersten offenen
+  Monats. Vorher zeigt ein Probelauf (`plan`), was gebucht würde.
+- **Sammelzahlung**: statt eines Belegs `teile` – je Teil Rechnung,
+  Eingangsbeleg oder Vorlage (für den Rest) mit Betrag; die Summe muss genau
+  den Umsatz ergeben, jeder Beleg höchstens einmal, höchstens 20 Teile. Jeder
+  Teil bucht über dieselben Funktionen, alles in einer Transaktion (ein
+  abgewiesener Teil verwirft alle). Liegt der Buchungstag in einem
+  festgeschriebenen Monat, buchen alle Teile zum 1. des ersten offenen Monats
+  (`journal::shifted_date`, wie Zahlungen und verspätete Belege) – auch ein
+  Vorlagen-Teil (z. B. Nebenkosten des Geldverkehrs); dessen Text endet dann
+  auf „(Umsatz vom TT.MM.JJJJ)“. Der Probelauf zeigt das verschobene Datum
+  (Inhaber, 19.12.2026). Eine einzelne Vorlagenbuchung („Mit Vorlage buchen“)
+  bleibt eine manuelle Buchung: dort wählt der Nutzer ein offenes Datum.
+- **Vorlagen** für Umsätze ohne Beleg über `ledger::post_manual`:
+  Nebenkosten des Geldverkehrs (neue Vorlage `nebenkosten`, Buchungsfall
+  `nebenkosten_geldverkehr` an Bank/PayPal; nur Abbuchungen), Privatentnahme
+  (Abbuchungen), Privateinlage (Gutschriften), Geldtransit zu bzw. von einem
+  anderen Zahlungskonto – auch einem anderen eigenen Bankkonto
+  (`gegen_bankkonto_id`). Text vorgegeben aus Vorlage und Verwendungszweck
+  (höchstens 60 Zeichen). Eine manuelle Buchung im festgeschriebenen Monat
+  wird wie immer abgewiesen; der Nutzer wählt ein Datum im offenen Monat.
+  **Geldtransit nie doppelt**: gibt es schon eine passende Geldtransit-Buchung
+  (gleicher Betrag, dieselben zwei Sachkonten, ±5 Tage), weist ElagER eine
+  zweite ab und nennt sie; der Umsatz der Gegenseite wird mit ihr nur
+  verknüpft (`buchung_id`, Teil mit `Fremdbuchung = 1`, nichts gebucht).
+  Doppelt buchen nur ausdrücklich (`doppelt: true`).
+- **Ignorieren** nur mit Grund (nichts gebucht). **Lösen**: ignoriert →
+  offen; zugeordnet → Storno der Buchungen aller Teile mit `cancel_payment`
+  (Rechnung bzw. Eingangsbeleg) bzw. `cancel_manual` (Vorlage) in einer
+  Transaktion (Gegenbuchung, nie Löschen), Teile als gelöst markiert, dann
+  offen. Wurde eine Buchung schon anderswo storniert, wird nur ihre Zuordnung
+  gelöst (Warnung). Ein nur verknüpfter Geldtransit wird nicht storniert (er
+  gehört zum anderen Konto). Löst der Nutzer den Umsatz, der den Geldtransit
+  gebucht hat, storniert ElagER ihn und löst in derselben Transaktion auch die
+  Verknüpfung des Umsatzes der Gegenseite (der wieder offen ist; die Meldung
+  nennt ihn). Wird die Buchung anders storniert (Journal), bleibt die
+  Verknüpfung, und die Warnung nennt den Umsatz.
+- **Sachkonto je Bankkonto**: jedes eigene Bankkonto bekommt ein eigenes
+  Sachkonto über den Buchungsfall `bank_<ID>` der Kontenzuordnung
+  (`journal::bank_case`); ohne Zuordnung gilt das Konto von `bank` (SKR03
+  1200, SKR04 1800). Zahlungen (Rechnung, Eingangsbeleg, Erstattungen, auch
+  von Hand), Freigaben mit Zahlung und Vorlagen mit Bankkonto buchen auf das
+  Sachkonto ihres Bankkontos; Stornos kehren die Konten der Originalbuchung
+  um. Die Liste unter Bankabgleich → „Sachkonten und Eröffnungsbuchung“
+  schlägt für ein weiteres Konto die nächste freie Nummer nach dem Konto von
+  `bank` im selben Hunderterbereich vor (ein Aktivkonto des Kontenrahmens
+  bevorzugt); der Nutzer bestätigt. Abgewiesen wird eine Nummer, die schon
+  einem anderen Buchungsfall gehört, oder ein Konto, das im Kontenrahmen kein
+  Aktivkonto ist. PayPal bleibt beim Buchungsfall `paypal` (SKR03 1210 / SKR04
+  1810), die Kasse bei `kasse`. EÜR, DATEV und Projektergebnis zählen die
+  `bank_<ID>`-Konten zu den Geldkonten – und zusätzlich jedes Konto, auf das
+  das Journal mit den Buchungsfällen `bank`, `bank_<ID>`, `kasse`, `paypal`,
+  `geldtransit` oder `eroeffnung` gebucht hat (ohne Forderungen,
+  Verbindlichkeiten, Erfolgskonten und Konten anderer Buchungsfälle): ändert
+  der Nutzer die Zuordnung von `bank`, bleibt das alte Bankkonto ein Geldkonto
+  für EÜR, DATEV-Export und Projektergebnis.
+  **Einmal gebucht, bleibt die Zuordnung:** gibt es Buchungen dieses
+  Bankkontos (`Bankkonto_ID`) oder auf seinem Sachkonto, lässt sich ein
+  zugeordnetes `bank_<ID>` nicht mehr ändern, lösen oder löschen (auch nicht
+  über die Kontenzuordnung oder deren CSV-Import). Die erste Zuordnung ist
+  erlaubt; frühere Buchungen bleiben auf dem Konto von `bank`, der
+  Saldenabgleich warnt dann („hat früher auf das Sachkonto … gebucht“).
+- **Eröffnungsbuchung** (Vorlage `eroeffnung` in `ledger::post_manual`): einmal
+  je Sachkonto (Bankkonten ohne eigenes Sachkonto teilen sich die von `bank`)
+  zum Stichtag, nie nach einer anderen Buchung dieses Sachkontos (stornierte
+  Paare zählen nicht); die Zeilen der Kontenzuordnung des Sachkontos werden
+  vor der Prüfung gesperrt, zwei gleichzeitige Eröffnungsbuchungen gehen so
+  nicht beide durch; Anfangsbestand Konto an
+  Saldenvorträge (Buchungsfall `saldenvortrag`, SKR03/SKR04 9000 – Steuerberater
+  prüft) oder an Privateinlage; ein negativer Bestand (Überziehung)
+  Saldenvorträge an Konto, nie als Privateinlage. Vorschlag aus dem
+  Anfangssaldo des ersten Kontoauszugs des Kontos. Als manuelle Buchung im
+  festgeschriebenen Monat abgewiesen. Eine zweite wird abgewiesen, solange die
+  erste nicht storniert ist (Korrektur: im Journal stornieren, neu buchen).
+  Der Buchungsfall `saldenvortrag` kommt mit v41 in schon angelegte
+  Kontenrahmen.
+- **Saldenabgleich**: Endsaldo des Auszugs (CAMT/MT940 Endsaldo, PayPal
+  letztes „Guthaben“) gegen den Saldo des Sachkontos dieses Bankkontos (bzw.
+  von PayPal) im Journal am selben Tag. Gezählt werden die offenen Umsätze
+  dieses Bankkontos. Eine Differenz ist eine Warnung mit Hinweis auf noch
+  offene Umsätze, eine fehlende Eröffnungsbuchung oder verschobene
+  Buchungen; buchen weitere eigene Bankkonten auf dasselbe Sachkonto (keine
+  eigene Zuordnung), sagt eine Warnung, dass der Journalsaldo alle umfasst.
+- Recht `einstellungen` wie die übrige Buchhaltung (alle `/api/sales/…`).
 
 ## DATEV-Export (Phase R4 = J5)
 
@@ -924,7 +1441,7 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
    Festschreibung ist Spalte 114. Kopf-Festschreibung = 1 nur, wenn **alle**
    Zeilen in festgeschriebenen Monaten liegen, sonst 0 (die Zeile trägt ihr
    eigenes Kennzeichen).
-3. Debitoren/Kreditoren: Kategorie 16, Formatversion **5**; ElageR schreibt
+3. Debitoren/Kreditoren: Kategorie 16, Formatversion **5**; ElagER schreibt
    die ersten 51 Spalten (bis zur ersten Bankverbindung) und lässt die
    übrigen weg – angenommen, der Import nimmt fehlende Spalten am Ende als
    leer. Im Kopf bleiben Datum vom/bis, Buchungstyp, Rechnungslegungszweck,
@@ -965,6 +1482,14 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   `POST /api/sales/incoming/own` (Multipart `felder` + `anhang`),
   `GET /api/sales/incoming/deposit-suggestions`,
   `GET /api/sales/incoming/{id}/attachments/{nr}`.
+- Reiter „Bankabgleich“ (J4, `#/sales/journal?tab=bank`): Datei wählen,
+  Vorschau mit Zahlungskonto und Bankkonto, Import; Umsätze nach Status und
+  Auszug, Vorschläge als Chips (Konfidenz, Grund), Bestätigen nach Probelauf,
+  offenen Posten von Hand zuordnen, mit Vorlage buchen, ignorieren, lösen;
+  Saldo-Banner; Originaldatei herunterladen. MCP: `bank_statements`,
+  `bank_open_lines` (mit Vorschlägen, Gegen-IBAN gekürzt) lesend,
+  `bank_confirm_line` ohne `confirm: true` nur Probelauf. Importieren, Vorlagen,
+  Ignorieren und Lösen nur in der Oberfläche bzw. per REST.
 - Reiter „Ergebnis je Projekt“ (Verkauf → Buchhaltung) und „Ergebnis“ im
   Projekt: siehe Auswertungen.
 - MCP: `list_bookings`, `open_items`, `account_balance`, `project_result`,
@@ -981,7 +1506,22 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   `GET /api/sales/periods/booking-date?datum=` (wohin eine automatische
   Buchung dieses Datums fällt). J5: `GET/PUT /api/sales/datev/settings`,
   `GET /api/sales/datev/preview`, `GET /api/sales/datev/buchungsstapel.csv`,
-  `GET /api/sales/datev/stammdaten.csv`.
+  `GET /api/sales/datev/stammdaten.csv`. J4: `POST /api/sales/bank/preview`
+  und `POST /api/sales/bank/import` (Multipart `datei`, `konto`,
+  `bankkonto_id`), `GET /api/sales/bank/statements`, `…/statements/{id}`,
+  `…/statements/{id}/balance`, `…/statements/{id}/file`,
+  `GET /api/sales/bank/lines?status=&auszug_id=&konto=&von=&bis=&vorschlaege=true`,
+  `GET …/lines/{id}`, `GET …/lines/{id}/suggestions`, `POST …/lines/{id}/plan`,
+  `POST …/lines/{id}/confirm`, `…/book`, `…/unlink` (je `confirm: true`),
+  `POST …/lines/{id}/ignore` (`grund`).
+
+- Wareneingang ohne Rechnung (v43): Reiter „WE ohne Rechnung“ mit Ausgleichen
+  und Nachbuchen (Auswahl); Freigabe ordnet über Bestellschein,
+  Auftragsnummer oder Auswahl zu und fragt nach der Schlussrechnung;
+  Bestellungen → „Eingänge“ → „Zurücknehmen“; MCP
+  `goods_received_not_invoiced` lesend, `backfill_goods_receipts`
+  (Probelauf als Vorgabe), `settle_goods_receipts`, `reverse_goods_receipt`,
+  `release_incoming_document` mit `schlussrechnung` und `bewegungen`.
 
 ## Phasen
 
@@ -990,13 +1530,13 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
 | J1 | `elager_buchung`, Sperr-Trigger, Nummernkreis `BU`, automatische Buchungen bei Ausstellen/Zahlung/Storno, Nachbuchen bereits ausgestellter Rechnungen, offene Posten, „Zahlung erfassen“ statt „Bezahlt“ | Tests auf allen drei DBs: Journal unveränderbar (auch per REPLACE), Saldo je Rechnung korrekt bei Voll-/Teil-/Überzahlung und Storno, Nachbuchen idempotent |
 | J2 | Eingangsbelege: Tabelle, Erfassung von Hand und aus ZUGFeRD/XRechnung, Freigabe mit Buchung, Zahlung, offene Verbindlichkeiten; Abholen aus dem IMAP-Postfach | Testbelege (PDF, ZUGFeRD, XRechnung) werden richtig vorbefüllt; vor der Freigabe keine Buchung; IMAP-Abruf legt jeden Anhang genau einmal an |
 | J3 | Manuelle Buchungen, Kontoblatt, Summen- und Saldenliste, EÜR-Auswertung nach Zahlungsdatum, Perioden festschreiben; vollständiger Kontenrahmen. **Umgesetzt** (`feat/fibu-j3`, DDL v38) | Buchung in festgeschriebener Periode wird abgewiesen; EÜR aus Testdaten stimmt – beides getestet auf SQLite, PostgreSQL und MariaDB (`ledger_tests.rs`) |
-| J4 | Bankabgleich CAMT.053 | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu |
+| J4 | Bankabgleich: CAMT.053/.052, MT940, PayPal-CSV, Vorschläge, Bestätigen über die Zahlungsfunktionen, Sammelzahlung, Vorlagen, Geldtransit verknüpfen, Sachkonto je Bankkonto, Eröffnungsbuchung, Saldenabgleich. **Umgesetzt** (`feat/fibu-bankabgleich`, DDL v41); Annahmen unter „Umsetzung J4“ | Testauszug ordnet Zahlungen per IBAN und Rechnungsnummer richtig zu – getestet auf SQLite, PostgreSQL und MariaDB (`bank_tests.rs`, Parser in `bankimport_tests.rs`) |
 | J5 | DATEV-Export (= R4), Debitoren- und Kreditoren-Stammdaten. **Umgesetzt** (`feat/fibu-datev`, DDL v40); Format ohne lokale Spezifikation, Annahmen unter „Umsetzung J5“ | Import in einem Prüfwerkzeug ohne Fehler – **steht noch aus** (DATEV-Prüfprogramm/Steuerberater); getestet sind Aufbau, Kodierung und Inhalt auf SQLite, PostgreSQL und MariaDB (`datev_tests.rs`) |
 | J6 | Unverbindliche Prognosen (Kleinunternehmer-Grenzen, EÜR-Hochrechnung, Liquidität, bilanzähnliche Vorschau, Steuerrücklage) | Prognosen mit festen Testdaten reproduzierbar; Kennzeichnung „unverbindlich“ überall vorhanden |
 
 Die IMAP-Ablage gesendeter Mails im Ordner „Gesendet“ ist mit #178 schon
 umgesetzt. Mit den Mailordnern je Projekt (`feat/mail-projektordner`, DDL
-v33) legt ElageR Kopien von Rechnungen, Angeboten und Bestellungen mit
+v33) legt ElagER Kopien von Rechnungen, Angeboten und Bestellungen mit
 Projekt in `Projekte/<Name>` ab, merkt sich ihre Message-ID
 (`elager_mail_ablage`) und verschiebt Antworten darauf aus dem Posteingang
 in den Projektordner (`src/projectmail.rs`, Abruf alle `[Mail] Antwortabruf`
@@ -1014,7 +1554,7 @@ anzeigen ist noch offen.
 4. ~~Skonto und Bankgebühren~~: eigene Buchungsfälle (Nutzer, 15.12.2026).
 5. ~~Kasse~~: zweites Zahlungskonto (Nutzer, 15.12.2026).
 6. Skonto bei Regelbesteuerung: Umsatzsteuer anteilig korrigieren (Buchungsfall
-   je Steuersatz); beim Kleinunternehmer entfällt das. Bis dahin lehnt ElageR
+   je Steuersatz); beim Kleinunternehmer entfällt das. Bis dahin lehnt ElagER
    Skonto bei Regelbesteuerung ab.
 7. ~~PayPal~~: drittes Zahlungskonto, eigenes Finanzkonto SKR03 1210 / SKR04 1810 (Nutzer, 18.12.2026; Kontonummer: Steuerberater prüft).
 8. ~~Kreditorennummer~~: eigener Nummernkreis 70000–99999, vergeben beim ersten Eingangsbeleg (Nutzer, 18.12.2026).
@@ -1037,5 +1577,18 @@ anzeigen ist noch offen.
 22. ~~Automatische Festschreibung~~: erst nach der ersten Festschreibung von Hand; hält an Monaten mit neuen Eingangsbelegen oder Entwürfen an (Nutzer, 18.12.2026).
 23. Kein Jahresabschluss: kein Vortrag des Ergebnisses auf das Kapitalkonto (für die EÜR nicht nötig). Offen, ob ein Abschluss je Jahr gewünscht ist.
 24. DATEV-Format (Feldfolge von Kopf, Buchungsstapel und Debitoren/Kreditoren, Formatversionen 13 und 5, Festschreibung im Kopf, Adressatentyp, gekürzte Stammdaten mit 51 Spalten): ohne lokale Spezifikation umgesetzt – mit dem DATEV-Prüfprogramm bzw. vom Steuerberater prüfen (Annahmen unter „Umsetzung J5“).
-25. Abweichende Sachkontenlänge (≠ 4): Kreditorennummern von ElageR sind fünfstellig und passen dann nicht; der Export lehnt ab. Offen, ob Konten mit Nullen aufgefüllt werden sollen.
+25. Abweichende Sachkontenlänge (≠ 4): Kreditorennummern von ElagER sind fünfstellig und passen dann nicht; der Export lehnt ab. Offen, ob Konten mit Nullen aufgefüllt werden sollen.
 26. Eigene Debitorennummer analog `elager_kreditor` (vergeben bei der ersten Rechnung, unveränderlich) statt `adr.KundNr`, das bei Lieferanten die eigene Kundennummer beim Lieferanten ist und änderbar bleibt: Nutzer entscheidet; bis dahin warnt der Export (Review #193).
+27. ~~Bankabgleich: Sammelzahlung~~: ein Umsatz in Teilen auf mehrere Rechnungen und Eingangsbelege, Rest mit Vorlage (Nutzer, 19.12.2026; „Umsetzung J4“).
+28. ~~Bankabgleich: Sachkonto je Bankkonto~~: Buchungsfall `bank_<ID>`, Vorschlag der nächsten freien Nummer, Nutzer bestätigt (Nutzer, 19.12.2026). Die Nummern der weiteren Bankkonten: Steuerberater prüft.
+29. Bankabgleich: Fremdwährungsumsätze (PayPal in USD u. a.) werden übersprungen und genannt; ebenso vorgemerkte CAMT-Einträge. Konto der Nebenkosten des Geldverkehrs (aus der Kontenzuordnung, Buchungsfall `nebenkosten_geldverkehr`) und Buchung von PayPal-Gebühren als eigene Umsätze: Steuerberater prüft.
+30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Sachkonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
+31. Bankabgleich: eine Zahlung vor dem Rechnungsdatum (Vorauszahlung, Anzahlung eines Kunden) bucht ElagER nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater). ~~Vorkasse an Lieferanten~~: die Zahlung eines Eingangsbelegs darf vor seinem Belegdatum liegen und wird an ihrem Tag gebucht (Nutzer, 19.12.2026); ob sie bis zur Rechnung als geleistete Anzahlung zu führen wäre: Steuerberater prüft.
+32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite. Löst der Nutzer den buchenden Umsatz, löst ElagER die Verknüpfung mit (Review, 19.12.2026); wird die Buchung direkt im Journal storniert, bleibt sie (Warnung nennt den Umsatz). Offen, ob ElagER auch dann selbst lösen soll.
+33. ~~Bankabgleich: Vorlagen-Teil einer Sammelzahlung im festgeschriebenen Monat~~: wandert wie die Zahlungsteile zum 1. des ersten offenen Monats, Text „Umsatz vom …“, alles in einer Transaktion (Inhaber, 19.12.2026).
+34. WE/RE-Verrechnungskonto SKR03 1792 / SKR04 3630 („Sonstige Verrechnungskonten“; SKR03 1792 nicht in der lokalen Quelle): Steuerberater prüft (Nutzer, 19.12.2026: WE/RE-Verrechnung buchen).
+35. EÜR-Behandlung der WE/RE-Buchungen (Ausgabe erst bei Zahlung der Rechnung, Einlagern zählt nicht): Steuerberater prüft.
+36. ~~Bestellpositionen ohne Bestellschein~~: buchen WE/RE unter dem aktiven Lieferanten der Position; die Freigabe ordnet über die Auftragsnummer des Lieferanten oder die Auswahl zu (Nutzer, 19.12.2026: „Auch ohne BE buchen“).
+37. ~~Ware nach der Rechnung~~: automatisch ausgeglichen, Antwort und Oberfläche nennen Beleg und Betrag (Nutzer, 19.12.2026: „Automatisch, im Hinweis zeigen“).
+38. ~~Rücknahme einer Einlagerung~~: „Wareneingang zurücknehmen“ mit Gegenbuchung (Nutzer, 19.12.2026). Rücknahme nach der Rechnung lässt WE/RE im Soll, bis eine Gutschrift oder „WE/RE ausgleichen“ es ausgleicht: Steuerberater prüft.
+39. Nachbuchen alter Wareneingänge: nur ausgewählte, „prüfen“ bei freigegebenen Belegen des Lieferanten ab dem Eingangstag. Ob Eingänge vor Einführung der Buchhaltung überhaupt nachgebucht werden sollen (Aufwand schon über die Rechnung gebucht): Nutzer und Steuerberater entscheiden je Fall.

@@ -1,9 +1,9 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Firmware of a project: its own git repository (/git/projects/<id>/firmware.git,
   // next to the hardware repository of the project folder) and the releases,
-  // tagged fw-<x.y.z> by ElageR, with the hardware revisions they fit.
+  // tagged fw-<x.y.z> by ElagER, with the hardware revisions they fit.
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';

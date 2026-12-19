@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The users' own KiCad libraries under version control (server mode only).
 //!
 //! - The library folder (`[Dateien] Library`, `--library`) is a working checkout
 //!   of a bare repository next to it: `/var/lib/elager/library` →
-//!   `/var/lib/elager/library.git`. On start ElageR creates what is missing: the
+//!   `/var/lib/elager/library.git`. On start ElagER creates what is missing: the
 //!   bare repository (branch `main`, non-fast-forward pushes and deletions
 //!   refused) and the checkout; files already in the folder become the first
 //!   commit (author "ElageR"), except hidden entries, lock and backup files and
@@ -13,7 +13,7 @@
 //!   overwritten. A folder that holds other shared, writable or protected folders
 //!   is refused ([`check_location`]).
 //! - `/git/library.git` serves the bare repository over git's smart HTTP
-//!   protocol through `git http-backend` ([`crate::githttp`]: ElageR's own
+//!   protocol through `git http-backend` ([`crate::githttp`]: ElagER's own
 //!   authentication like `/dav`, only the smart-HTTP endpoints, a process group
 //!   killed as a whole on timeout, oversize or when the client goes away).
 //!   Reading needs a login, pushing the right `projekte`.
@@ -22,7 +22,7 @@
 //!   it as `${ELAGER_LIB}` ([`checkout_dir`]).
 //! - Every git call of this module ignores the system and global git
 //!   configuration (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`): the repositories
-//!   are ElageR's own, and nothing configured for people (aliases, hooks paths,
+//!   are ElagER's own, and nothing configured for people (aliases, hooks paths,
 //!   default branch, credential helpers) should change what happens to them.
 //! - In local mode (loopback server without proxy) nothing of this is set up and
 //!   `/git/…` answers 404.
@@ -50,7 +50,7 @@ pub const BACKEND_TIMEOUT: Duration = Duration::from_secs(3600);
 const STALE_LOCK: Duration = Duration::from_secs(300);
 /// Name of the bare repository in the checkout's remotes.
 const REMOTE: &str = "elager";
-/// Identity of the commits ElageR makes itself (import of existing files).
+/// Identity of the commits ElagER makes itself (import of existing files).
 const ELAGER_ID: (&str, &str) = ("ElageR", "elager@localhost");
 
 /// State of the server checkout after the last update.
@@ -251,7 +251,7 @@ pub async fn setup(dir: &Path) -> Result<Library> {
                 if skipped > 0 {
                     tracing::info!("Bibliothek: {skipped} versteckte, Sperr-/Sicherungs- bzw. Einstellungs-/Datenbankdateien nicht übernommen (bleiben im Ordner)");
                 }
-                must(&checkout, &["commit", "-q", "--allow-empty", "-m", "Bibliothek übernommen (ElageR)"], Some(&id()), TIMEOUT_LONG).await?;
+                must(&checkout, &["commit", "-q", "--allow-empty", "-m", "Bibliothek übernommen (ElagER)"], Some(&id()), TIMEOUT_LONG).await?;
                 must(&checkout, &["push", "-q", REMOTE, "main:main"], None, TIMEOUT_LONG).await?;
             }
             must(&checkout, &["branch", "-q", "--set-upstream-to", &format!("{REMOTE}/main"), "main"], None, TIMEOUT).await?;

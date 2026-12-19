@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Users of the login (elager_benutzer) and their roles (elager_rolle, a set
@@ -76,6 +76,27 @@
     pw = '';
   }
 
+  // contact data (v45): the clerk of the documents the user finalizes
+  let contactOpen = $state(false);
+  let cUser = $state(null);
+  let c = $state({ anzeigename: '', funktion: '', telefon: '', email: '' });
+  function editContact(u) {
+    cUser = u;
+    c = { anzeigename: u.anzeigename ?? '', funktion: u.funktion ?? '', telefon: u.telefon ?? '', email: u.email ?? '' };
+    contactOpen = true;
+  }
+  async function saveContact(e) {
+    e?.preventDefault();
+    try {
+      await api.put(`/users/${cUser.id}`, c);
+      contactOpen = false;
+      toast(t('common.saved'));
+      await load();
+    } catch (err) { fail(err); }
+  }
+  // the server has the contact columns (v45)
+  const hasContact = $derived(users.some((u) => 'anzeigename' in u));
+
   // ---- roles
   let roleOpen = $state(false);
   let role = $state({ id: null, name: '', rechte: [], info: '' });
@@ -119,11 +140,12 @@
     <p class="hint">{t('users.hint')}</p>
     {#if users.length}
       <table class="data">
-        <thead><tr><th>{t('auth.name')}</th><th>{t('users.role')}</th><th>{t('users.active')}</th><th>{t('users.last_login')}</th><th>{t('users.info')}</th><th></th></tr></thead>
+        <thead><tr><th>{t('auth.name')}</th>{#if hasContact}<th>{t('profile.display_name')}</th>{/if}<th>{t('users.role')}</th><th>{t('users.active')}</th><th>{t('users.last_login')}</th><th>{t('users.info')}</th><th></th></tr></thead>
         <tbody>
           {#each users as u (u.id)}
             <tr class:off={!u.aktiv}>
               <td>{u.name}</td>
+              {#if hasContact}<td>{#if u.anzeigename}{u.anzeigename}{#if u.funktion}<div class="hint">{u.funktion}</div>{/if}{:else}<span class="muted">–</span>{/if}</td>{/if}
               <td>
                 <select value={u.rolle_id} onchange={(e) => patchUser(u, { rolle_id: Number(e.currentTarget.value) })} aria-label={t('users.role')}>
                   {#each roles as r}<option value={r.id}>{r.name}</option>{/each}
@@ -132,7 +154,7 @@
               <td><input type="checkbox" checked={u.aktiv} onchange={(e) => patchUser(u, { aktiv: e.currentTarget.checked })} aria-label={t('users.active')} /></td>
               <td class="mono small">{u.letzte_anmeldung ?? '–'}</td>
               <td><input type="text" value={u.info ?? ''} maxlength="255" onchange={(e) => patchUser(u, { info: e.currentTarget.value })} aria-label={t('users.info')} /></td>
-              <td><button class="btn small" onclick={() => resetPassword(u)}>{t('users.reset')}</button></td>
+              <td>{#if hasContact}<button class="btn small" onclick={() => editContact(u)}>{t('users.contact')}</button> {/if}<button class="btn small" onclick={() => resetPassword(u)}>{t('users.reset')}</button></td>
             </tr>
           {/each}
         </tbody>
@@ -177,6 +199,20 @@
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (userOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary" type="submit" form={`user-form-${uid}`}>{t('common.save')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={contactOpen} title={t('users.contact_title', { name: cUser?.name ?? '' })} width={460} name="user-contact">
+  <form id={`contact-form-${uid}`} class="form" onsubmit={saveContact}>
+    <p class="hint">{t('profile.hint')}</p>
+    <label class="field">{t('profile.display_name')}<input type="text" bind:value={c.anzeigename} maxlength="100" /></label>
+    <label class="field">{t('profile.function')}<input type="text" bind:value={c.funktion} maxlength="100" placeholder={t('profile.function_ph')} /></label>
+    <label class="field">{t('profile.phone')}<input type="tel" bind:value={c.telefon} maxlength="50" /></label>
+    <label class="field">{t('profile.email')}<input type="email" bind:value={c.email} maxlength="250" /></label>
+  </form>
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (contactOpen = false)}>{t('common.cancel')}</button>
+    <button class="btn primary" type="submit" form={`contact-form-${uid}`}>{t('common.save')}</button>
   {/snippet}
 </Modal>
 

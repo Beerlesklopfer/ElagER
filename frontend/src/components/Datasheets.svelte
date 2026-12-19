@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // Datasheets of a part and its variants (ElageR table elager_datenblatt): files stored
+  // Datasheets of a part and its variants (ElagER table elager_datenblatt): files stored
   // in the database or references (URL, path). EleLa's single "Handbuch" field stays apart.
   import { api, qs, datasheetUrl, datasheetHref } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';

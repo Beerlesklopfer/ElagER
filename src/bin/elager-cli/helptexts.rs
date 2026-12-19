@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Help texts of `elager-cli` in English, German, French, Spanish and
@@ -24,11 +24,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "",
         [
-            "ElageR workstation client: login to an ElageR server, link helper for KiCad, server administration",
-            "ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für KiCad, Verwaltung des Servers",
-            "Poste de travail ElageR : connexion au serveur ElageR, assistant de liens pour KiCad, administration du serveur",
-            "Puesto de trabajo ElageR: inicio de sesión en el servidor ElageR, asistente de enlaces para KiCad, administración del servidor",
-            "Posto de trabalho ElageR: início de sessão no servidor ElageR, assistente de ligações para o KiCad, administração do servidor",
+            "ElagER workstation client: login to an ElagER server, link helper for KiCad, server administration",
+            "ElagER-Arbeitsplatz: Anmeldung am ElagER-Server, Link-Helfer für KiCad, Verwaltung des Servers",
+            "Poste de travail ElagER : connexion au serveur ElagER, assistant de liens pour KiCad, administration du serveur",
+            "Puesto de trabajo ElagER: inicio de sesión en el servidor ElagER, asistente de enlaces para KiCad, administración del servidor",
+            "Posto de trabalho ElagER: início de sessão no servidor ElagER, assistente de ligações para o KiCad, administração do servidor",
         ],
     ),
     (
@@ -50,11 +50,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "/server",
         [
-            "Address of the ElageR server (e.g. https://elager.example); otherwise the one of the login or [Server] Url of elager-cli.ini",
-            "Adresse des ElageR-Servers (z. B. https://elager.example); sonst die der Anmeldung oder [Server] Url der elager-cli.ini",
-            "Adresse du serveur ElageR (p. ex. https://elager.example) ; sinon celle de la connexion ou [Server] Url de elager-cli.ini",
-            "Dirección del servidor ElageR (p. ej. https://elager.example); si no, la del inicio de sesión o [Server] Url de elager-cli.ini",
-            "Endereço do servidor ElageR (p. ex. https://elager.example); senão o do início de sessão ou [Server] Url do elager-cli.ini",
+            "Address of the ElagER server (e.g. https://elager.example); otherwise the one of the login or [Server] Url of elager-cli.ini",
+            "Adresse des ElagER-Servers (z. B. https://elager.example); sonst die der Anmeldung oder [Server] Url der elager-cli.ini",
+            "Adresse du serveur ElagER (p. ex. https://elager.example) ; sinon celle de la connexion ou [Server] Url de elager-cli.ini",
+            "Dirección del servidor ElagER (p. ej. https://elager.example); si no, la del inicio de sesión o [Server] Url de elager-cli.ini",
+            "Endereço do servidor ElagER (p. ex. https://elager.example); senão o do início de sessão ou [Server] Url do elager-cli.ini",
         ],
     ),
     (
@@ -71,11 +71,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "login/user",
         [
-            "ElageR user name (default: the one last logged in, else the login name on this computer)",
-            "ElageR-Benutzername (Standard: der zuletzt angemeldete, sonst der Anmeldename am Rechner)",
-            "Nom d'utilisateur ElageR (par défaut : le dernier connecté, sinon le nom de connexion sur cet ordinateur)",
-            "Nombre de usuario de ElageR (por defecto: el último que inició sesión, si no, el nombre de inicio de sesión en este equipo)",
-            "Nome de utilizador ElageR (padrão: o último que iniciou sessão, senão o nome de início de sessão neste computador)",
+            "ElagER user name (default: the one last logged in, else the login name on this computer)",
+            "ElagER-Benutzername (Standard: der zuletzt angemeldete, sonst der Anmeldename am Rechner)",
+            "Nom d'utilisateur ElagER (par défaut : le dernier connecté, sinon le nom de connexion sur cet ordinateur)",
+            "Nombre de usuario de ElagER (por defecto: el último que inició sesión, si no, el nombre de inicio de sesión en este equipo)",
+            "Nome de utilizador ElagER (padrão: o último que iniciou sessão, senão o nome de início de sessão neste computador)",
         ],
     ),
     (
@@ -111,19 +111,19 @@ pub const TEXTS: &[Entry] = &[
     (
         "open-url",
         [
-            "Open an elager:// link (KiCad project from the ElageR server); called by the desktop for links \
+            "Open an elager:// link (KiCad project from the ElagER server); called by the desktop for links \
              from the browser. With project=<ID> the daemon locks the project, fetches it with git and uploads \
              it again after KiCad; with variant=<name> a variant (branch variante/<name>, own lock and copy); with readonly=1 (or --read-only) read-only, without a lock",
-            "Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop für Links aus dem Browser \
+            "Einen elager://-Link öffnen (KiCad-Projekt vom ElagER-Server); vom Desktop für Links aus dem Browser \
              aufgerufen. Mit project=<ID> sperrt der Daemon das Projekt, holt es per Git und lädt es nach KiCad \
              wieder hoch; mit variant=<Name> eine Variante (Zweig variante/<Name>, eigene Sperre und Kopie); mit readonly=1 (oder --read-only) nur lesend, ohne Sperre",
-            "Ouvrir un lien elager:// (projet KiCad du serveur ElageR) ; appelé par le bureau pour les liens du \
+            "Ouvrir un lien elager:// (projet KiCad du serveur ElagER) ; appelé par le bureau pour les liens du \
              navigateur. Avec project=<ID>, le démon verrouille le projet, le récupère avec git et le renvoie \
              après KiCad ; avec variant=<nom> une variante (branche variante/<nom>, verrou et copie propres) ; avec readonly=1 (ou --read-only) en lecture seule, sans verrou",
-            "Abrir un enlace elager:// (proyecto KiCad del servidor ElageR); lo llama el escritorio para enlaces \
+            "Abrir un enlace elager:// (proyecto KiCad del servidor ElagER); lo llama el escritorio para enlaces \
              del navegador. Con project=<ID> el demonio bloquea el proyecto, lo trae con git y lo vuelve a subir \
              tras KiCad; con variant=<nombre> una variante (rama variante/<nombre>, bloqueo y copia propios); con readonly=1 (o --read-only) solo lectura, sin bloqueo",
-            "Abrir uma ligação elager:// (projeto KiCad do servidor ElageR); chamado pelo ambiente de trabalho \
+            "Abrir uma ligação elager:// (projeto KiCad do servidor ElagER); chamado pelo ambiente de trabalho \
              para ligações do navegador. Com project=<ID> o serviço bloqueia o projeto, obtém-no com git e \
              volta a enviá-lo depois do KiCad; com variant=<nome> uma variante (ramo variante/<nome>, bloqueio e cópia próprios); com readonly=1 (ou --read-only) só leitura, sem bloqueio",
         ],
@@ -388,11 +388,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "server",
         [
-            "Administer the ElageR server (status and reload: right “Einstellungen”)",
-            "Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“)",
-            "Administrer le serveur ElageR (état et rechargement : droit « Einstellungen »)",
-            "Administrar el servidor ElageR (estado y recarga: derecho «Einstellungen»)",
-            "Administrar o servidor ElageR (estado e recarga: direito «Einstellungen»)",
+            "Administer the ElagER server (status and reload: right “Einstellungen”)",
+            "Den ElagER-Server verwalten (Status und Neu laden: Recht „Einstellungen“)",
+            "Administrer le serveur ElagER (état et rechargement : droit « Einstellungen »)",
+            "Administrar el servidor ElagER (estado y recarga: derecho «Einstellungen»)",
+            "Administrar o servidor ElagER (estado e recarga: direito «Einstellungen»)",
         ],
     ),
     (

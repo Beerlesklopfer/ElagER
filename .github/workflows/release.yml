@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Build the release packages and attach them to the GitHub release
@@ -613,7 +613,7 @@ jobs:
               "$GITHUB_REPOSITORY" "$TAG" >>"$RUNNER_TEMP/notes-cut.md"
             mv "$RUNNER_TEMP/notes-cut.md" "$RUNNER_TEMP/notes.md"
           fi
-          gh release create "$TAG" --verify-tag --title "ElageR $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "ElagER $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
       - name: Dateien hochladen
         run: gh release upload "$TAG" upload/* --clobber
       # earlier main builds of this release: file names "<version>.git<N>.<hash>"

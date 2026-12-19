@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager-cli(1), formato man(7).
-.TH ELAGER-CLI 1 2026-12-13 "ElageR 0.5.0" "Órdenes de usuario"
+.TH ELAGER-CLI 1 2026-12-13 "ElagER 0.5.0" "Órdenes de usuario"
 .nh
 .SH NOMBRE
-elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR, asistente de enlaces para KiCad, administración del servidor
+elager-cli \- puesto de trabajo ElagER: inicio de sesión en el servidor ElagER, asistente de enlaces para KiCad, administración del servidor
 .SH SINOPSIS
 .SY elager-cli
 .RB [ \-\-server
@@ -76,10 +76,10 @@ elager-cli \- puesto de trabajo ElageR: inicio de sesión en el servidor ElageR,
 .YS
 .SH DESCRIPCIÓN
 .B elager-cli
-es el programa ElageR de un puesto de trabajo (paquete
+es el programa ElagER de un puesto de trabajo (paquete
 .BR elager\-cli ).
 No tiene base de datos ni lee su configuración; todo pasa por la API HTTP de
-un servidor ElageR (paquete
+un servidor ElagER (paquete
 .BR elager ).
 .PP
 El inicio de sesión funciona como
@@ -129,7 +129,7 @@ del servidor (10 horas por defecto) y se puede renovar hasta siete días
 después del inicio de sesión.
 Una sesión anterior en otro servidor se revoca primero.
 El servidor conserva la sesión tras un reinicio (solo se guarda un hash del
-secreto, extensión ElageR v20).
+secreto, extensión ElagER v20).
 El servidor solo acepta el inicio de sesión por https (o desde su propia máquina).
 .TP
 .B status
@@ -155,7 +155,7 @@ Asistente para enlaces
 .BR elager:// ,
 llamado por el escritorio
 .RI ( elager\-cli\-url.desktop )
-al pulsar el botón «Abrir en KiCad» de un servidor ElageR.
+al pulsar el botón «Abrir en KiCad» de un servidor ElagER.
 Solo acepta
 .BI elager://kicad?url= dirección\-https
 cuyo servidor está permitido (véase
@@ -340,7 +340,7 @@ indican el modo; con eventos mira igualmente cada
 .B Nachsehen
 segundos); tras un cambio y
 .B Ruhezeit
-segundos de calma hace commit (autor: el usuario de ElageR,
+segundos de calma hace commit (autor: el usuario de ElagER,
 .IR usuario@puesto ),
 trae, hace rebase de sus commits sobre los del servidor y sube; trae cada
 .B Abgleich
@@ -590,7 +590,7 @@ Los enlaces sin
 .SH OPCIONES
 .TP
 .BI \-\-server " URL"
-Dirección del servidor ElageR, p.\~ej.
+Dirección del servidor ElagER, p.\~ej.
 .BR https://elager.example.org .
 Entorno:
 .BR ELAGER_SERVER .

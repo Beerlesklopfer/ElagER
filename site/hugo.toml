@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Project website, published by .github/workflows/pages.yml.
@@ -6,13 +6,13 @@
 baseURL = "https://elager.bernau.family/"
 locale = "de"
 defaultContentLanguage = "de"
-title = "ElageR"
+title = "ElagER"
 # "section" stays on for the handbook (content/handbuch/)
 disableKinds = ["taxonomy", "term", "RSS"]
 enableRobotsTXT = true
 
 [params]
-description = "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit Web-Oberfläche und KI-Schnittstelle (MCP). Freie Software unter AGPL-3.0."
+description = "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit Web-Oberfläche und KI-Schnittstelle (MCP). Freie Software unter AGPL-3.0."
 repo = "https://github.com/Beerlesklopfer/ElageR"
 releases = "https://github.com/Beerlesklopfer/ElageR/releases/latest"
 

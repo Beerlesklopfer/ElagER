@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the WebDAV endpoint over real HTTP (in-process server, ephemeral port).
@@ -717,7 +717,7 @@ async fn folder_locks_over_api_and_dav() {
 /// KiCad on a mounted share takes the lock with its lock files `~<file>.lck` and
 /// gives it back when the last one is gone; others (also their KiCad) get 423;
 /// the holder's client keeps working (LOCK/UNLOCK, PROPPATCH, temp file + MOVE);
-/// a release in ElageR removes stale lock files.
+/// a release in ElagER removes stale lock files.
 #[tokio::test]
 async fn kicad_lock_files_take_and_release_the_lock() {
     let f = fixture().await;

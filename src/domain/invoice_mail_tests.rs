@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sending invoices by e-mail on SQLite, through lettre's stub transport (no
@@ -158,7 +158,7 @@ async fn send_invoice_end_to_end() {
     let st = mail::Status { configured: true, absender: Some("rechnung@example.org".into()), fehler: None, relay: false, ..Default::default() };
 
     // prefilled: the address's EMail, BCC the company's e-mail, rendered template
-    let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("erika@example.com", "adresse"));
     assert_eq!(p.bcc.as_deref(), Some("buero@example.org"));
     assert_eq!(p.betreff, format!("Rechnung {nr}"));
@@ -168,7 +168,7 @@ async fn send_invoice_end_to_end() {
     // the invoice e-mail of the address wins
     let row = |z: &str, e: &str| crate::domain::address_emails::AdrEmailInput { zweck: Some(z.into()), email: e.into(), ..Default::default() };
     crate::domain::address_emails::replace(&db, &actor(), 1, &[row("rechnung", "buchhaltung@example.com"), row("mahnung", "mahnung@example.com")]).await.unwrap();
-    let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("buchhaltung@example.com", "rechnung"));
     assert!(p.text.starts_with("Sehr geehrte Damen und Herren,\n\n"), "{}", p.text);
     // the contact person of the first recipient gives {anrede}
@@ -193,7 +193,7 @@ async fn send_invoice_end_to_end() {
     )
     .await
     .unwrap();
-    let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert_eq!(p.an, "buchhaltung@example.com, chef@example.com");
     assert!(p.text.starts_with("Sehr geehrte Frau Beispiel,\n\nanbei"), "{}", p.text);
     assert!(!p.betreff.contains("Frau"), "{}", p.betreff);
@@ -201,7 +201,7 @@ async fn send_invoice_end_to_end() {
 
     // company templates (v25 columns)
     db.execute_raw("UPDATE elager_firma SET Mail_Betreff_Rechnung = 'Ihre {art} {{nummer}} ({{ kundennummer }})'").await.unwrap();
-    let p = prepare(&db, st.clone(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert_eq!(p.betreff, format!("Ihre Rechnung {nr} (K-7)"));
 
     let (cfg, stub) = mail::Config::stub("Werkstatt <rechnung@example.org>", true);
@@ -277,7 +277,7 @@ async fn refusals() {
     // a draft is never sent
     let draft = create_draft(&db, &actor(), &NewDraft { adr_id: Some(1), positionen: Some(vec![line("A", "10")]), ..Default::default() }).await.unwrap();
     for k in [Kind::Rechnung, Kind::Erinnerung] {
-        assert!(prepare(&db, st.clone(), draft, k).await.unwrap_err().to_string().contains("Entwurf"));
+        assert!(prepare(&db, st.clone(), &actor(), draft, k).await.unwrap_err().to_string().contains("Entwurf"));
         assert!(send(&db, &store, Ok(cfg.clone()), &actor(), draft, &req(k)).await.unwrap_err().to_string().contains("Entwurf"));
     }
     assert!(log_rows(&db, draft).await.is_empty());
@@ -300,7 +300,7 @@ async fn refusals() {
     let (od, nr) = issued(&db, &store, Some(past)).await;
     let inv = crate::domain::invoice::get(&db, od).await.unwrap();
     assert!(inv.erinnerung_moeglich);
-    let p = prepare(&db, st.clone(), od, Kind::Erinnerung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), od, Kind::Erinnerung).await.unwrap();
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("erika@example.com", "adresse"));
     assert_eq!(p.betreff, format!("Zahlungserinnerung zur Rechnung {nr}"));
     assert!(p.text.contains(&past.format("%d.%m.%Y").to_string()), "{}", p.text);
@@ -324,7 +324,7 @@ async fn refusals() {
     )
     .await
     .unwrap();
-    let p = prepare(&db, st.clone(), od, Kind::Erinnerung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), od, Kind::Erinnerung).await.unwrap();
     assert_eq!(p.an, "mahnung@example.com");
     assert!(p.text.starts_with("Hallo Kim,\n\n"), "{}", p.text);
     // sent without text: from the template, {anrede} of the (edited) first recipient
@@ -348,7 +348,7 @@ async fn refusals() {
     )
     .await
     .unwrap();
-    let p = prepare(&db, st.clone(), od, Kind::Erinnerung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), od, Kind::Erinnerung).await.unwrap();
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("erika@example.com", "adresse"));
     assert!(p.text.starts_with("Sehr geehrte Damen und Herren,\n\n"), "{}", p.text);
     let n0 = stub.messages().await.len();
@@ -377,7 +377,7 @@ async fn refusals() {
     assert!(send(&db, &store, Ok(cfg.clone()), &actor(), od2, &req(Kind::Erinnerung)).await.unwrap_err().to_string().contains("storniert"));
     assert!(send(&db, &store, Ok(cfg.clone()), &actor(), od2, &req(Kind::Rechnung)).await.unwrap_err().to_string().contains("storniert"));
     assert!(send(&db, &store, Ok(cfg.clone()), &actor(), s.id, &req(Kind::Erinnerung)).await.unwrap_err().to_string().contains("Storno"));
-    let p = prepare(&db, st.clone(), s.id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, st.clone(), &actor(), s.id, Kind::Rechnung).await.unwrap();
     assert_eq!(p.betreff, format!("Stornorechnung {}", s.nummer));
     assert!(p.text.contains(&nr2), "{}", p.text);
 
@@ -435,7 +435,7 @@ async fn log_failure_after_send() {
     let e = send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap_err().to_string();
     assert!(e.contains("erneut"), "{e}");
     assert_eq!(stub.messages().await.len(), 1);
-    let p = prepare(&db, mail::Status::default(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, mail::Status::default(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert!(p.schon_versendet);
 }
 
@@ -496,7 +496,7 @@ async fn draft_then_sent_from_the_mail_app() {
     let (_dir, db, store) = setup().await;
     let (id, nr) = issued(&db, &store, None).await;
     let (mut cfg, stub) = mail::Config::stub("Werkstatt <rechnung@example.org>", true);
-    cfg.signatur = Some("{{firma}}\nTel. {{telefon}}\n{{anschrift}}".into());
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{firma}}\nTel. {{telefon}}\n{{anschrift}}"), true).await.unwrap();
     let fake = drafts_box();
     cfg.drafts_stub = Some(fake.clone());
     let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { art: Kind::Rechnung, entwurf: true, ..Default::default() }).await.unwrap();
@@ -518,8 +518,9 @@ async fn draft_then_sent_from_the_mail_app() {
     assert!(body.ends_with("\n\n-- \nMusterwerkstatt Elektronik\nBeispielweg 1, 12345 Musterstadt"), "{body}");
     assert!(!body.contains("Tel."), "{body}");
     // the dialog lists the draft; nothing counts as sent; its text has the signature
-    let st = mail::Status { signatur: Some("{{firma}}".into()), ..Default::default() };
-    let p = prepare(&db, st, id, Kind::Rechnung).await.unwrap();
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{firma}}"), true).await.unwrap();
+    let st = mail::Status::default();
+    let p = prepare(&db, st, &actor(), id, Kind::Rechnung).await.unwrap();
     assert_eq!(p.entwuerfe.len(), 1);
     assert_eq!(p.entwuerfe[0].ordner.as_deref(), Some("Drafts"));
     assert!(!p.schon_versendet);
@@ -545,25 +546,25 @@ async fn draft_then_sent_from_the_mail_app() {
     // a header with another token links nothing
     assert!(doc_drafts::find(&db, "rechnung", id, "0000000000000000ffff", 1).await.unwrap().is_none());
     let row = doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().unwrap();
-    let info = doc_drafts::SentInfo { message_id: mid.clone(), an: "erika@example.com".into(), bcc: None, absender: cfg.sender.to_string(), betreff: v.betreff.clone() };
+    let info = doc_drafts::SentInfo { message_id: mid.clone(), an: "erika@example.com".into(), bcc: None, absender: cfg.sender.to_string(), betreff: v.betreff.clone(), konto: None };
     let (projects, warn) = doc_drafts::record_send(&db, &store, &actor(), &row, &info).await.unwrap();
     assert!(warn.is_empty() && projects.is_empty(), "{warn:?}");
     let l = log_rows(&db, id).await;
     assert!(l.len() == 1 && l[0].ok && l[0].art == "Rechnung" && l[0].message_id.as_deref() == Some(mid.as_str()), "{l:?}");
     assert!(doc_drafts::find(&db, &beleg, bid, &token, 1).await.unwrap().is_none(), "entered once");
     assert!(doc_drafts::list(&db, "rechnung", id).await.unwrap()[0].versendet.is_some());
-    let p = prepare(&db, mail::Status::default(), id, Kind::Rechnung).await.unwrap();
+    let p = prepare(&db, mail::Status::default(), &actor(), id, Kind::Rechnung).await.unwrap();
     assert!(p.schon_versendet);
 }
 
-/// The account's signature below the template text when sent without the
-/// dialog's text (MCP), once.
+/// The footer of the organisation below the template text when sent
+/// without the dialog's text (MCP), once.
 #[tokio::test]
-async fn signature_in_the_sent_text() {
+async fn footer_in_the_sent_text() {
     let (_dir, db, store) = setup().await;
     let (id, _) = issued(&db, &store, None).await;
-    let (mut cfg, stub) = mail::Config::stub("rechnung@example.org", true);
-    cfg.signatur = Some("{{firma}}\n{{email}}".into());
+    let (cfg, stub) = mail::Config::stub("rechnung@example.org", true);
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{firma}}\n{{email}}"), true).await.unwrap();
     send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
     let msgs = stub.messages().await;
     let body = crate::mailapp::parse::view(msgs[0].1.as_bytes(), false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
@@ -616,22 +617,22 @@ async fn mail_app_sends_a_document_draft() {
     let sender = cfg.sender.to_string();
 
     // without the document's right: sent, not entered
-    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), false, &row, &out, &mid, &sender).await;
+    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), false, &row, &out, &mid, &sender, None).await;
     assert!(f.is_none() && w[0].contains("Recht"), "{w:?}");
     // without the PDF: not entered
     let no_pdf = outgoing(&ComposeReq { original_anhaenge: vec![], ..with_pdf.clone() }, Some(&raw)).unwrap();
-    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &no_pdf, &mid, &sender).await;
+    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &no_pdf, &mid, &sender, None).await;
     assert!(f.is_none() && w[0].contains("PDF"), "{w:?}");
     assert!(log_rows(&db, id).await.is_empty());
     assert!(doc_draft_of(&db, &raw, 7).await.is_some(), "still open");
 
-    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &out, &mid, &sender).await;
+    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &out, &mid, &sender, None).await;
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(f.map(|f| (f.1, f.2)), Some(("rechnung", id)));
     let l = log_rows(&db, id).await;
     assert!(l.len() == 1 && l[0].message_id.as_deref() == Some(mid.as_str()), "{l:?}");
     // the same draft once more (two sends at once): entered once only
-    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &out, &mid, &sender).await;
+    let (f, w) = record_doc_send(&db, Ok(store.clone()), &actor(), true, &row, &out, &mid, &sender, None).await;
     assert!(f.is_none() && w[0].contains("schon"), "{w:?}");
     assert_eq!(log_rows(&db, id).await.len(), 1);
     assert!(doc_draft_of(&db, &raw, 7).await.is_none());
@@ -645,4 +646,147 @@ async fn mail_app_sends_a_document_draft() {
     assert!(!may_record(&user(vec![Right::Mail, Right::Bestellungen]), "angebot"));
     assert!(may_record(&user(vec![Right::Mail, Right::Bestellungen]), "bestellung"));
     assert!(may_record(&Access::Local, "angebot") && may_record(&Access::Token, "bestellung"));
+}
+
+/// A clerk with a profile (v45): the invoice keeps the clerk of its issue;
+/// its mails answer to the clerk (Reply-To) when the sending address is
+/// another one, fill the clerk placeholders and the footer, and the log
+/// names the account that sent.
+#[tokio::test]
+async fn clerk_reply_to_footer_and_account_in_the_log() {
+    let (_dir, db, store) = setup().await;
+    let h = crate::auth::hash_password("geheim123").unwrap();
+    let u = crate::auth::create_user(&db, &actor(), &crate::auth::NewUser { name: "test".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
+    let p = crate::auth::ProfilePatch {
+        anzeigename: Some(Some("Anna Muster".into())),
+        funktion: Some(Some("Inhaberin".into())),
+        email: Some(Some("anna@example.org".into())),
+        ..Default::default()
+    };
+    crate::auth::update_profile(&db, &actor(), u.id, &p).await.unwrap();
+    let (id, _) = issued(&db, &store, None).await;
+    assert_eq!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().unwrap().name, "Anna Muster", "stored at issue");
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{sachbearbeiter}}\nTel. {{sachbearbeiter_telefon}}\n{{firma}}"), true).await.unwrap();
+    db.execute_raw("UPDATE elager_firma SET Mail_Text_Rechnung = '{{anrede}}\nIhr Ansprechpartner: {{sachbearbeiter}} ({{sachbearbeiter_funktion}})\nTel. {{sachbearbeiter_telefon}}'").await.unwrap();
+    // the dialog: the clerk, the template without the empty phone line, the footer below
+    let p = prepare(&db, mail::Status::default(), &Actor::new("jemand"), id, Kind::Rechnung).await.unwrap();
+    assert_eq!(p.sachbearbeiter.as_ref().map(|c| c.name.as_str()), Some("Anna Muster"), "the stored clerk, not the one who opens the dialog");
+    assert!(p.text.ends_with("Ihr Ansprechpartner: Anna Muster (Inhaberin)\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik"), "{}", p.text);
+    assert!(!p.text.contains("Tel."), "{}", p.text);
+    // a later profile change does not reach the invoice
+    crate::auth::update_profile(&db, &actor(), u.id, &crate::auth::ProfilePatch { anzeigename: Some(Some("Anna Neu".into())), ..Default::default() }).await.unwrap();
+    let (mut cfg, stub) = mail::Config::stub("Werkstatt <rechnung@example.org>", true);
+    cfg.konto = Some("rechnung".into());
+    send(&db, &store, Ok(cfg.clone()), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    let msgs = stub.messages().await;
+    let raw = &msgs[0].1;
+    assert!(raw.contains("Reply-To: \"Anna Muster\" <anna@example.org>"), "{raw}");
+    let body = crate::mailapp::parse::view(raw.as_bytes(), false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
+    assert!(body.ends_with("Ihr Ansprechpartner: Anna Muster (Inhaberin)\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik"), "{body}");
+    assert!(!body.contains("Anna Neu"));
+    let l = log_rows(&db, id).await;
+    assert_eq!((l[0].konto.as_deref(), l[0].benutzer.as_deref()), (Some("rechnung"), Some("test")));
+    // a text of the dialog with the footer already: not twice
+    let r = SendRequest { text: Some(p.text.clone()), erneut: true, ..req(Kind::Rechnung) };
+    send(&db, &store, Ok(cfg.clone()), &actor(), id, &r).await.unwrap();
+    let msgs = stub.messages().await;
+    let body = crate::mailapp::parse::view(msgs[1].1.as_bytes(), false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
+    assert_eq!(body.matches("-- \n").count(), 1, "{body}");
+    // a text without it: the footer is added
+    let r = SendRequest { text: Some("Kurz und knapp".into()), erneut: true, ..req(Kind::Rechnung) };
+    send(&db, &store, Ok(cfg.clone()), &actor(), id, &r).await.unwrap();
+    let msgs = stub.messages().await;
+    let body = crate::mailapp::parse::view(msgs[2].1.as_bytes(), false).unwrap().text.unwrap_or_default().replace("\r\n", "\n");
+    assert_eq!(body, "Kurz und knapp\n\n-- \nAnna Muster\nMusterwerkstatt Elektronik");
+    // sent from the clerk's own address: no Reply-To
+    let (cfg2, stub2) = mail::Config::stub("Anna Muster <anna@example.org>", true);
+    send(&db, &store, Ok(cfg2), &actor(), id, &SendRequest { erneut: true, ..req(Kind::Rechnung) }).await.unwrap();
+    assert!(!stub2.messages().await[0].1.contains("Reply-To:"));
+}
+
+/// An invoice sent from a personal mailbox (v45) with its BCC to the
+/// company's invoice account: that copy, fetched there, is the own invoice
+/// (same PDF) and never becomes an incoming document. The invoice keeps the
+/// clerk stored at issue; sending stores no other one.
+#[tokio::test]
+async fn personal_mailbox_bcc_is_no_incoming_document() {
+    let (_dir, db, store) = setup().await;
+    let (id, nummer) = issued(&db, &store, None).await;
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none(), "no profile at issue: nobody named");
+    let (mut cfg, stub) = mail::Config::stub("Anna Muster <anna@example.org>", true);
+    cfg.konto = Some("anna".into());
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    cfg.bcc_archive = true;
+    send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none(), "sending stores no clerk the PDF does not name");
+    let msgs = stub.messages().await;
+    let to: Vec<String> = msgs[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert!(to.contains(&"rechnung@example.org".to_string()), "{to:?}");
+    // the BCC copy arrives in the invoice account and is fetched
+    let account = crate::domain::mail_accounts::MailAccount {
+        id: Some(1),
+        kurzname: "rechnung".into(),
+        absender_email: "rechnung@example.org".into(),
+        imap_server: Some("imap.example.org".into()),
+        zwecke: vec![crate::incomingmail::PURPOSE.into()],
+        aktiv: true,
+        ..Default::default()
+    };
+    let mut f = crate::projectmail::tests::Fake::new("/", &["INBOX"], &["MOVE"]);
+    f.put("INBOX", &msgs[0].1);
+    let r = crate::incomingmail::fetch_with(&db, &mut f, &account).await.unwrap();
+    assert_eq!((r.erfasst, r.uebersprungen), (0, 1), "{r:?}");
+    let n = db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg", &[]).await.unwrap().as_i64().unwrap();
+    assert_eq!(n, 0);
+    let why = db.scalar("SELECT Fehler FROM elager_eingang_mail", &[]).await.unwrap();
+    assert!(format!("{why:?}").contains(&nummer), "{why:?}");
+}
+
+/// From a personal mailbox the archive copy to the company's address goes
+/// out also without "BCC an mich"; from a company mailbox without the tick
+/// nobody gets a BCC.
+#[tokio::test]
+async fn archive_bcc_also_without_the_tick() {
+    let (_dir, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let no_tick = SendRequest { bcc: Some(false), ..req(Kind::Rechnung) };
+    let (mut cfg, stub) = mail::Config::stub("Anna Muster <anna@example.org>", true);
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    cfg.bcc_archive = true;
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &no_tick).await.unwrap();
+    assert_eq!(s.bcc.as_deref(), Some("rechnung@example.org"));
+    let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert!(to.contains(&"rechnung@example.org".to_string()), "{to:?}");
+    let (mut cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    cfg.bcc = Some(mail::mailbox("rechnung@example.org").unwrap());
+    let again = SendRequest { erneut: true, ..no_tick };
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &again).await.unwrap();
+    assert_eq!(s.bcc, None);
+    let to: Vec<String> = stub.messages().await[0].0.to().iter().map(|a| a.to_string()).collect();
+    assert_eq!(to, vec!["erika@example.com".to_string()]);
+}
+
+/// A clerk e-mail outside the rule (foreign domain, e.g. entered before the
+/// rule) is no Reply-To: the mail goes without one and says so; an address of
+/// the business is.
+#[tokio::test]
+async fn foreign_clerk_email_is_no_reply_to() {
+    let (_dir, db, store) = setup().await;
+    let (id, _) = issued(&db, &store, None).await;
+    let clerk = crate::domain::clerk::Clerk { name: "Anna Muster".into(), email: Some("anna@fremd.example".into()), ..Default::default() };
+    crate::domain::clerk::keep(&db, "rechnung", id, &clerk).await.unwrap();
+    let (cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert!(s.warnung.as_deref().is_some_and(|w| w.contains("Ohne Antwortadresse")), "{:?}", s.warnung);
+    let raw = stub.messages().await[0].1.clone();
+    assert!(!raw.contains("Reply-To"), "{raw}");
+
+    let (id, _) = issued(&db, &store, None).await;
+    let clerk = crate::domain::clerk::Clerk { name: "Anna Muster".into(), email: Some("anna@example.org".into()), ..Default::default() };
+    crate::domain::clerk::keep(&db, "rechnung", id, &clerk).await.unwrap();
+    let (cfg, stub) = mail::Config::stub("Musterwerkstatt <rechnung@example.org>", true);
+    let s = send(&db, &store, Ok(cfg), &actor(), id, &req(Kind::Rechnung)).await.unwrap();
+    assert_eq!(s.warnung, None);
+    let raw = stub.messages().await[0].1.clone();
+    assert!(raw.contains("Reply-To: \"Anna Muster\" <anna@example.org>"), "{raw}");
 }

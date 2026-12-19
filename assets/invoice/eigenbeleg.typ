@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Vorlage für Eigenbeleg und Einlagebeleg von ElageR (Typst,
+// Vorlage für Eigenbeleg und Einlagebeleg von ElagER (Typst,
 // https://typst.app/docs), Schrift und Kopf wie die Rechnung.
 //
 // Anpassen: diese Datei als `vorlage/eigenbeleg.typ` in den Rechnungsordner
-// des Servers kopieren und dort ändern; ElageR nimmt dann sie statt der
+// des Servers kopieren und dort ändern; ElagER nimmt dann sie statt der
 // eingebauten. Die Variable `data` enthält alle Angaben (Beträge schon deutsch
 // formatiert): `titel` (Eigenbeleg oder Einlagebeleg), `nummer`, `datum`,
 // `erstellt`, `ersteller`, `betrieb`, `partner_titel`, `partner` (Zeilen),
@@ -27,7 +27,7 @@
     line(length: 100%, stroke: 0.4pt + grey)
     grid(
       columns: (1fr, auto),
-      [#data.titel #data.nummer · erstellt mit ElageR am #data.erstellt],
+      [#data.titel #data.nummer · erstellt mit ElagER am #data.erstellt],
       [Seite #counter(page).display("1 von 1", both: true)],
     )
   },

@@ -1,6 +1,6 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Requests to the ElageR server (JSON over HTTPS, the session as bearer).
+//! Requests to the ElagER server (JSON over HTTPS, the session as bearer).
 
 use crate::CliError;
 use anyhow::Result;

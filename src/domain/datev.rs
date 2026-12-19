@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DATEV export (phase J5 of `docs/BUCHHALTUNG.md`, = R4 of
@@ -26,7 +26,7 @@
 //!   in 10^L … 7·10^L − 1 (L = Sachkontenlänge: 10000–69999 for 4); on the
 //!   payables account (`verbindlichkeiten`) the creditor number of
 //!   `elager_kreditor` (70000–99999, so only with L = 4). A missing or
-//!   unsuitable number refuses the export with the address named – ElageR
+//!   unsuitable number refuses the export with the address named – ElagER
 //!   never invents a number.
 //! * **Encoding:** Windows-1252 ("ANSI"), lines end with CR LF, fields
 //!   separated by `;`, texts in `"` with `"` doubled; characters Windows-1252
@@ -63,7 +63,7 @@ use serde::Serialize;
 use serde_json::Value as J;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const NEEDS_V40: &str = "Die DATEV-Einstellungen fehlen (ElageR-Erweiterung v40): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V40: &str = "Die DATEV-Einstellungen fehlen (ElagER-Erweiterung v40): ElagER einmal mit beschreibbarer Datenbank starten";
 
 /// ASSUMPTION: consultant numbers 1001–9999999, client numbers 1–99999.
 pub const BERATER_MIN: i64 = 1001;
@@ -280,7 +280,7 @@ pub fn period_or_default(von: Option<NaiveDate>, bis: Option<NaiveDate>, month: 
 
 /// The columns of the Buchungsstapel. ASSUMPTION: format version 700,
 /// Buchungsstapel format version 13 with these 125 columns in this order;
-/// ElageR fills 1–3, 7, 8, 10, 11, 14 and 114 (Festschreibung).
+/// ElagER fills 1–3, 7, 8, 10, 11, 14 and 114 (Festschreibung).
 pub const BATCH_COLUMNS: &[&str] = &[
     "Umsatz (ohne Soll/Haben-Kz)",
     "Soll/Haben-Kennzeichen",
@@ -415,7 +415,7 @@ fn col(name: &str) -> usize {
 }
 
 /// The columns of the master data "Debitoren/Kreditoren". ASSUMPTION:
-/// format version 5; ElageR writes the first 51 columns (up to the first bank
+/// format version 5; ElagER writes the first 51 columns (up to the first bank
 /// account) and leaves out the rest (bank accounts 2–5, dunning, payment
 /// terms …), assuming the import takes missing trailing columns as empty.
 pub const MASTER_COLUMNS: &[&str] = &[
@@ -577,7 +577,7 @@ pub fn header(h: &Head, kind: Kind) -> String {
     let batch = kind == Kind::Batch;
     let (kat, name, ver) = if batch { ("21", "Buchungsstapel", "13") } else { ("16", "Debitoren/Kreditoren", "5") };
     let user: String = h.benutzer.chars().take(25).collect();
-    let bez = if batch { format!("ElageR Buchungen {}", h.wj_beginn.year()) } else { "ElageR Debitoren/Kreditoren".to_string() };
+    let bez = if batch { format!("ElagER Buchungen {}", h.wj_beginn.year()) } else { "ElagER Debitoren/Kreditoren".to_string() };
     let opt = |b: bool, f: F| if b { f } else { F::Empty };
     let fields = vec![
         F::Text("EXTF".into()),
@@ -1036,7 +1036,7 @@ pub(crate) async fn prepare(db: &Db, actor: &Actor, von: Option<NaiveDate>, bis:
                     numbers.insert((*adr, false), n);
                 }
                 Some(n) => fehler.push(format!(
-                    "Adresse „{name}“: Kreditorennummer {n} passt nicht zur Sachkontenlänge {len} ({}–{}); Kreditorennummern von ElageR sind fünfstellig, also Sachkontenlänge 4",
+                    "Adresse „{name}“: Kreditorennummer {n} passt nicht zur Sachkontenlänge {len} ({}–{}); Kreditorennummern von ElagER sind fünfstellig, also Sachkontenlänge 4",
                     cred.0, cred.1
                 )),
             }

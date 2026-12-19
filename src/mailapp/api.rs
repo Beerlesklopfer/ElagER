@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! REST of the mail app under `/api/mail/…` (right `mail`, see
@@ -6,7 +6,7 @@
 
 use super::compose::{self, Kind};
 use super::store::{MailStore, Special};
-use super::{account, allowed, load_ini, parse, service, with_store};
+use super::{account, account_of, allowed, load_ini, parse, service, with_store};
 use crate::api::{Access, ApiError, Shared, User};
 use crate::db::{RowExt, Value};
 use crate::domain::{self, conflict, invalid, mail_links, Actor};
@@ -46,30 +46,60 @@ pub fn routes() -> Router<Shared> {
         .route("/mail/links/{id}", axum::routing::delete(link_delete))
 }
 
-/// The accounts of the app: all active ones (sending), `imap` when they can be read.
-async fn accounts(State(st): State<Shared>, access: Access) -> R<J> {
+/// The accounts of the app: all active ones the user may use (sending;
+/// someone else's personal mailbox is left out), `imap` when they can be
+/// read; `vorgabe`: the account a new mail starts with (the user's own
+/// mailbox, else the default one); `fusszeile`: the footer of the
+/// organisation for this user, filled into every new mail, reply and forward.
+async fn accounts(State(st): State<Shared>, access: Access, User(actor): User) -> R<J> {
     allowed(&access)?;
     let list = domain::mail_accounts::list(&st.db).await?;
-    let company = domain::sales_company::valid_on(&st.db, domain::today()).await.ok().flatten();
-    let konten: Vec<J> = list
+    let me = super::viewer(&st, &access).await;
+    let own = me.and_then(|u| domain::mail_accounts::personal(&list, u)).and_then(|a| a.id);
+    let usable: Vec<&domain::mail_accounts::MailAccount> = list.iter().filter(|a| a.aktiv && super::may_use(me, a)).collect();
+    let actor = crate::api::acting(&st, &access, actor).await;
+    let vorgabe = own.or_else(|| usable.iter().find(|a| a.standard).and_then(|a| a.id)).or_else(|| usable.first().and_then(|a| a.id));
+    let konten: Vec<J> = usable
         .iter()
-        .filter(|a| a.aktiv)
         .map(|a| {
             json!({
                 "id": a.id, "kurzname": a.kurzname, "bezeichnung": a.bezeichnung,
                 "absender": crate::mail::account_sender(a).map(|m| m.to_string()).unwrap_or_else(|_| a.absender_email.clone()),
                 "absender_email": a.absender_email, "imap": a.imap_server.is_some(), "standard": a.standard,
-                // filled in when a new mail, reply or forward is written
-                "signatur": domain::signature::render(a.signatur.as_deref(), company.as_ref()),
+                "persoenlich": a.benutzer_id.is_some(),
             })
         })
         .collect();
-    Ok(Json(json!({"verfuegbar": domain::mail_accounts::available(&*st.db.schema().await), "konten": konten})))
+    let clerk = domain::clerk::of_user(&st.db, actor.person()).await?;
+    Ok(Json(json!({
+        "verfuegbar": domain::mail_accounts::available(&*st.db.schema().await),
+        "konten": konten,
+        "vorgabe": vorgabe,
+        "fusszeile": domain::mail_footer::rendered(&st.db, clerk.as_ref()).await?,
+    })))
+}
+
+/// `text` with the footer of the organisation for user `actor` (the clerk
+/// block from their profile) – unchanged when it has it already or a
+/// separator line of its own. A footer that cannot be read is left out
+/// (logged): the mail goes out all the same.
+pub async fn with_footer(st: &Shared, actor: &Actor, text: &str) -> String {
+    let footer = async {
+        let clerk = domain::clerk::of_user(&st.db, actor.person()).await?;
+        domain::mail_footer::rendered(&st.db, clerk.as_ref()).await
+    };
+    match footer.await {
+        Ok(f) => domain::mail_footer::ensure(text, f.as_deref()),
+        Err(e) => {
+            tracing::warn!("Mail-Fußzeile nicht lesbar: {e:#}");
+            text.to_string()
+        }
+    }
 }
 
 async fn folders(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<J> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let tree = super::fresh_tree(&st, &a).await?;
     Ok(Json(json!({"ordner": tree})))
 }
@@ -89,7 +119,7 @@ struct ListQ {
 
 async fn messages(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Query(q): Query<ListQ>) -> R<service::Page> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let search = q.suche.clone().filter(|s| !s.trim().is_empty());
     let field = q.feld.clone().unwrap_or_else(|| "alle".into());
     let page = with_store(&st, &a, move |s| {
@@ -124,7 +154,7 @@ async fn raw(st: &Shared, a: &domain::mail_accounts::MailAccount, folder: &str, 
     with_store(st, a, move |s| Box::pin(async move { service::read(s, &folder, uid, mark).await })).await
 }
 
-/// Addresses of ElageR whose e-mail (adr.EMail/EMail2 or the e-mail list) is `email`.
+/// Addresses of ElagER whose e-mail (adr.EMail/EMail2 or the e-mail list) is `email`.
 pub async fn addresses_of(db: &crate::db::Db, email: &str) -> anyhow::Result<Vec<J>> {
     let e = email.trim().to_lowercase();
     if e.is_empty() {
@@ -161,7 +191,7 @@ pub async fn addresses_of(db: &crate::db::Db, email: &str) -> anyhow::Result<Vec
 
 async fn message(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Query(q): Query<MsgQ>) -> R<J> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let (uidvalidity, bytes) = raw(&st, &a, &q.ordner, q.uid, q.gelesen.unwrap_or(1) != 0).await?;
     let v = tokio::task::spawn_blocking(move || parse::view(&bytes, q.bilder.unwrap_or(0) != 0)).await.map_err(anyhow::Error::from)?.ok_or_else(|| invalid("Nachricht nicht lesbar"))?;
     let sender = v.von.first().map(|p| p.email.clone()).unwrap_or_default();
@@ -202,7 +232,7 @@ fn download(name: &str, mime: &str, bytes: Vec<u8>) -> Result<Response, ApiError
 
 async fn attachment(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Query(q): Query<MsgQ>) -> Result<Response, ApiError> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let index = q.index.ok_or_else(|| invalid("index fehlt"))?;
     let (_, bytes) = raw(&st, &a, &q.ordner, q.uid, false).await?;
     let (name, mime, data) = tokio::task::spawn_blocking(move || parse::attachment(&bytes, index)).await.map_err(anyhow::Error::from)?.ok_or_else(|| domain::not_found(format!("Anhang {index} gibt es nicht")))?;
@@ -211,14 +241,14 @@ async fn attachment(State(st): State<Shared>, access: Access, Path(id): Path<i64
 
 async fn source(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Query(q): Query<MsgQ>) -> Result<Response, ApiError> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let (_, bytes) = raw(&st, &a, &q.ordner, q.uid, false).await?;
     download(&format!("nachricht-{}.eml", q.uid), "message/rfc822", bytes)
 }
 
 async fn template(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Query(q): Query<MsgQ>) -> R<compose::Template> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let kind = Kind::parse(q.art.as_deref().unwrap_or("antwort")).map_err(|e| invalid(e.to_string()))?;
     let (_, bytes) = raw(&st, &a, &q.ordner, q.uid, false).await?;
     let own = vec![a.absender_email.clone()];
@@ -246,7 +276,7 @@ struct UidsReq {
 
 async fn flags(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(b): Json<UidsReq>) -> R<J> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let flag = b.flag.clone().ok_or_else(|| invalid("flag fehlt (gelesen, markiert …)"))?;
     let on = b.wert.unwrap_or(true);
     with_store(&st, &a, move |s| Box::pin(async move { service::set_flag(s, &b.ordner, &b.uids, &flag, on, b.uidvalidity).await })).await?;
@@ -255,7 +285,7 @@ async fn flags(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Js
 
 async fn move_messages(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(b): Json<UidsReq>) -> R<J> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let target = b.ziel.clone().ok_or_else(|| invalid("ziel fehlt"))?;
     let tree = super::tree(&st, &a).await?;
     let t2 = target.clone();
@@ -265,7 +295,7 @@ async fn move_messages(State(st): State<Shared>, access: Access, Path(id): Path<
 
 async fn delete(State(st): State<Shared>, access: Access, User(actor): User, Path(id): Path<i64>, Json(b): Json<UidsReq>) -> R<service::Deleted> {
     allowed(&access)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let tree = super::tree(&st, &a).await?;
     let (folder, n) = (b.ordner.clone(), b.uids.len());
     let t2 = tree.clone();
@@ -297,7 +327,7 @@ async fn datasheet(State(st): State<Shared>, access: Access, User(actor): User, 
     allowed(&access)?;
     crate::api::server_tools_allowed(&st, &access, &[crate::auth::Right::Teile])?;
     let owner = domain::datasheets::Owner::from_ids(b.part_id, b.variant_id)?;
-    let a = account(&st, id).await?;
+    let a = account_of(&st, &access, id).await?;
     let (_, bytes) = raw(&st, &a, &b.ordner, b.uid, false).await?;
     let index = b.index;
     let (name, _, data) = tokio::task::spawn_blocking(move || parse::attachment(&bytes, index)).await.map_err(anyhow::Error::from)?.ok_or_else(|| domain::not_found(format!("Anhang {index} gibt es nicht")))?;
@@ -424,9 +454,9 @@ pub fn outgoing(b: &ComposeReq, original: Option<&[u8]>) -> anyhow::Result<compo
 }
 
 /// The referred message, if any.
-async fn referred(st: &Shared, r: Option<&MsgRef>) -> anyhow::Result<Option<Vec<u8>>> {
+async fn referred(st: &Shared, access: &Access, r: Option<&MsgRef>) -> anyhow::Result<Option<Vec<u8>>> {
     let Some(r) = r else { return Ok(None) };
-    let a = account(st, r.konto_id).await?;
+    let a = account_of(st, access, r.konto_id).await?;
     Ok(Some(raw(st, &a, &r.ordner, r.uid, false).await?.1))
 }
 
@@ -435,14 +465,14 @@ async fn referred(st: &Shared, r: Option<&MsgRef>) -> anyhow::Result<Option<Vec<
 /// special-use Sent folder), \Answered or $Forwarded on the original, the
 /// draft removed. Returns the Message-ID.
 pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeReq) -> anyhow::Result<J> {
-    let a = account(st, b.konto_id).await?;
+    let a = account_of(st, access, b.konto_id).await?;
     let ini = load_ini(st).await?;
     let mut cfg = crate::mail::Config::from_account(&a, &ini, true).map_err(|e| conflict(format!("{e:#}")))?;
     let draft = match &b.entwurf {
         Some(_) => draft_ref(b.entwurf.as_ref(), b.konto_id, &super::tree(st, &a).await?)?,
         None => None,
     };
-    // a document mail ElageR stored as draft: its send is entered at the document
+    // a document mail ElagER stored as draft: its send is entered at the document
     let doc = match &draft {
         Some(d) => doc_draft(st, &a, d).await,
         None => None,
@@ -450,8 +480,10 @@ pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeR
     if doc.is_some() && domain::projectmail::available(&*st.db.schema().await) {
         cfg.filer = Some(crate::projectmail::filer(crate::api::mail_ctx(st)));
     }
-    let original = referred(st, b.bezug.as_ref()).await?;
-    let out = outgoing(b, original.as_deref())?;
+    let original = referred(st, access, b.bezug.as_ref()).await?;
+    let mut out = outgoing(b, original.as_deref())?;
+    // the footer of the organisation under every mail (not twice: see `mail_footer::ensure`)
+    out.text = with_footer(st, actor, &out.text).await;
     let (msg, id) = compose::build(&cfg.sender, &out, false).map_err(|e| invalid(e.to_string()))?;
     let bytes = msg.formatted();
     let n = out.to.len() + out.cc.len() + out.bcc.len();
@@ -461,7 +493,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeR
     let mut filing = None;
     if let Some(r) = &doc {
         let store = crate::api::invoice_store(st).map_err(|e| e.into_inner());
-        let (f, w) = record_doc_send(&st.db, store, actor, may_record(access, &r.beleg), r, &out, &id, &cfg.sender.to_string()).await;
+        let (f, w) = record_doc_send(&st.db, store, actor, may_record(access, &r.beleg), r, &out, &id, &cfg.sender.to_string(), Some(&a.kurzname)).await;
         filing = f;
         warnungen.extend(w);
     }
@@ -543,7 +575,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeR
 }
 
 /// The document draft row behind the draft `d` (header `X-ElageR-Beleg`
-/// with a token ElageR stored), if any; problems are only logged.
+/// with a token ElagER stored), if any; problems are only logged.
 async fn doc_draft(st: &Shared, a: &crate::domain::mail_accounts::MailAccount, d: &MsgRef) -> Option<domain::doc_drafts::Row> {
     let raw = match raw(st, a, &d.ordner, d.uid, false).await {
         Ok((_, r)) => r,
@@ -598,6 +630,7 @@ pub async fn record_doc_send(
     out: &compose::Outgoing,
     message_id: &str,
     absender: &str,
+    konto: Option<&str>,
 ) -> (Option<(Vec<i64>, &'static str, i64)>, Vec<String>) {
     let what = format!("{} #{}", r.beleg, r.beleg_id);
     if !may {
@@ -610,7 +643,7 @@ pub async fn record_doc_send(
     }
     let names = |v: &[lettre::message::Mailbox]| v.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let an = [names(&out.to), names(&out.cc)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
-    let info = domain::doc_drafts::SentInfo { message_id: message_id.to_string(), an, bcc: (!out.bcc.is_empty()).then(|| names(&out.bcc)), absender: absender.to_string(), betreff: out.subject.clone() };
+    let info = domain::doc_drafts::SentInfo { message_id: message_id.to_string(), an, bcc: (!out.bcc.is_empty()).then(|| names(&out.bcc)), absender: absender.to_string(), betreff: out.subject.clone(), konto: konto.map(str::to_string) };
     let recorded = match store {
         Ok(store) => domain::doc_drafts::record_send(db, &store, actor, r, &info).await,
         Err(e) => Err(e),
@@ -633,15 +666,18 @@ pub async fn record_doc_send(
 
 async fn send(State(st): State<Shared>, access: Access, User(actor): User, Json(b): Json<ComposeReq>) -> R<J> {
     allowed(&access)?;
+    let actor = crate::api::acting(&st, &access, actor).await;
     Ok(Json(send_mail(&st, &actor, &access, &b).await?))
 }
 
-async fn save_draft(State(st): State<Shared>, access: Access, Json(b): Json<ComposeReq>) -> R<J> {
+async fn save_draft(State(st): State<Shared>, access: Access, User(actor): User, Json(b): Json<ComposeReq>) -> R<J> {
     allowed(&access)?;
-    let a = account(&st, b.konto_id).await?;
+    let a = account_of(&st, &access, b.konto_id).await?;
     let sender = crate::mail::account_sender(&a).map_err(|e| invalid(format!("{e:#}")))?;
-    let original = referred(&st, b.bezug.as_ref()).await?;
-    let out = outgoing(&b, original.as_deref())?;
+    let original = referred(&st, &access, b.bezug.as_ref()).await?;
+    let mut out = outgoing(&b, original.as_deref())?;
+    let actor = crate::api::acting(&st, &access, actor).await;
+    out.text = with_footer(&st, &actor, &out.text).await;
     let (mut msg, _) = compose::build(&sender, &out, true).map_err(|e| invalid(e.to_string()))?;
     let tree = super::tree(&st, &a).await?;
     // the older version is replaced only when it lies in this account's Drafts folder

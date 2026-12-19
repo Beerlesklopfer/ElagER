@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! "Gerber neu erzeugen": the Gerber and drill files of a line (main or a
@@ -8,7 +8,7 @@
 //! - **What is read:** the head commit of the line, from the git objects
 //!   (never from the folder's working tree or a user's checkout). The KiCad
 //!   files in the top of the project (`*.kicad_*`, library tables) are written
-//!   to a temporary folder below ElageR's cache; the board is found there as
+//!   to a temporary folder below ElagER's cache; the board is found there as
 //!   [`crate::kicadapp::pcb_file`] finds it in a project folder.
 //! - **Settings "as set in KiCad":** a board with stored plot settings
 //!   (`pcbplotparams`) is plotted with `kicad-cli pcb export gerbers
@@ -26,7 +26,7 @@
 //!   Every file kicad-cli wrote goes there; the Gerber/drill files there that
 //!   kicad-cli did not write again are removed (stale).
 //! - **Commit:** one commit `Gerber neu erzeugt aus <commit7>` on the line's
-//!   branch, author the ElageR user; byte-identical output makes none. A
+//!   branch, author the ElagER user; byte-identical output makes none. A
 //!   variant's branch moves by compare-and-swap of the ref; the main line
 //!   fast-forwards the project folder (`merge --ff-only`, nothing in the way
 //!   is overwritten), as an accepted push does ([`crate::projectgit`]).
@@ -60,7 +60,7 @@ use std::time::Duration;
 
 /// Folder for the files when the line has none and the board names none.
 pub const DEFAULT_DIR: &str = "gerber";
-/// Folder below ElageR's cache for the temporary folders of the exports.
+/// Folder below ElagER's cache for the temporary folders of the exports.
 const WORK_DIR: &str = "gerber-regen";
 /// Temporary folders older than this are leftovers (an export takes at most
 /// two kicad-cli calls of [`CLI_TIMEOUT`]).
@@ -104,13 +104,13 @@ pub struct Exporter {
 
 impl Exporter {
     /// kicad-cli as found on this machine ([`crate::kicadprog::candidates`],
-    /// `ELAGER_KICAD_CLI` first), temporary files in ElageR's cache.
+    /// `ELAGER_KICAD_CLI` first), temporary files in ElagER's cache.
     pub fn local() -> Exporter {
         Exporter { progs: crate::kicadprog::candidates(crate::kicadprog::Tool::Cli), work: crate::kicadprog::cache_dir().join(WORK_DIR) }
     }
 }
 
-/// Removes temporary folders that an ElageR ended during an export left in
+/// Removes temporary folders that an ElagER ended during an export left in
 /// `<cache>/gerber-regen` (only there, only ones older than an hour).
 pub fn remove_leftovers() {
     let n = remove_old_in(&crate::kicadprog::cache_dir().join(WORK_DIR), LEFTOVER_AGE);
@@ -503,7 +503,7 @@ fn default_layers(inner: &[String]) -> String {
     l.join(",")
 }
 
-/// Author and committer: the ElageR user (as the wiki's commits).
+/// Author and committer: the ElagER user (as the wiki's commits).
 fn identity(a: &Actor) -> (String, String) {
     crate::projectwiki::identity(a)
 }
@@ -571,7 +571,7 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
     run_cli(&ex.progs, &d).await?;
 
     // every file kicad-cli wrote into the fresh folder (whatever its
-    // extension: Protel names, job file), except ones ElageR never takes in
+    // extension: Protel names, job file), except ones ElagER never takes in
     let rel = |n: &str| if out_rel.is_empty() { n.to_string() } else { format!("{out_rel}/{n}") };
     let mut produced: Vec<(String, PathBuf)> = Vec::new();
     let mut rd = tokio::fs::read_dir(&out).await?;
@@ -641,7 +641,7 @@ async fn run(db: &Db, fa: &FileAccess, actor: &Actor, id: i64, dir: &Path, p: &R
     let msg = format!("Gerber neu erzeugt aus {short}");
     let new = git_must(dir, &["commit-tree", &tree, "-p", head, "-m", &msg], Some(&id_), &git_env(None)).await?.text();
     if l.is_some() {
-        let o = git_in(dir, &["update-ref", "-m", "ElageR: Gerber neu erzeugt", &format!("refs/heads/{branch}"), &new, head], None, &git_env(None)).await?;
+        let o = git_in(dir, &["update-ref", "-m", "ElagER: Gerber neu erzeugt", &format!("refs/heads/{branch}"), &new, head], None, &git_env(None)).await?;
         if !o.ok {
             return Err(conflict(format!("Zweig {branch} nicht übernommen ({}) – bitte Gerber noch einmal neu erzeugen", o.reason())));
         }

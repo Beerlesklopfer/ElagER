@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Compartment grid of a box: blocked and joined compartments (ElageR
+//! Compartment grid of a box: blocked and joined compartments (ElagER
 //! extension v6, table `elager_fachraster`, at most one row per box).
 //!
 //! The grid itself comes from `kiste.Groesse` ("8x6 …" = 8 columns × 6 rows),
@@ -321,7 +321,7 @@ fn refusal(l: &Layout, cols: u32, lagernr: &str) -> Option<String> {
 }
 
 /// The layout row of box `kiste` (its IDGUID `guid`): a row of an earlier box
-/// with this ID (deleted outside ElageR) does not count.
+/// with this ID (deleted outside ElagER) does not count.
 fn own<'a>(rows: &'a [Row], guid: &Option<String>) -> Option<&'a Row> {
     rows.iter().find(|r| r.text("kiste_guid").is_none() || r.text("kiste_guid") == *guid)
 }
@@ -396,7 +396,7 @@ async fn kind_of(tx: &mut Tx, input: &LayoutInput, stored: Option<&Row>) -> Resu
     };
     if input.kistenart_id.is_some_and(|k| k.is_some_and(|k| k > 0)) {
         if !tx.schema.has_col(TABLE, "Kistenart_ID") || !tx.schema.has_table(KINDS) {
-            return Err(invalid("Kistenvorlagen gibt es erst mit der ElageR-Erweiterung v7 (Server neu starten)"));
+            return Err(invalid("Kistenvorlagen gibt es erst mit der ElagER-Erweiterung v7 (Server neu starten)"));
         }
         let k = kind.unwrap_or(0);
         // share-locked: the kind cannot be deleted under the reference
@@ -529,7 +529,7 @@ pub async fn check_template(tx: &mut Tx, id: Option<i64>, data: &mut crud::Data)
 /// storage place may lie in a compartment that becomes blocked or covered.
 pub async fn save(db: &Db, actor: &Actor, kiste_id: i64, input: &LayoutInput) -> Result<Layout> {
     if !db.schema().await.has_table(TABLE) {
-        return Err(invalid(format!("Die Tabelle {TABLE} fehlt (ElageR-Erweiterung v6 nicht installiert)")));
+        return Err(invalid(format!("Die Tabelle {TABLE} fehlt (ElagER-Erweiterung v6 nicht installiert)")));
     }
     let mut box_data = match &input.kiste {
         Some(v) => {
@@ -709,7 +709,7 @@ fn merge_names(tx: &Tx, input: &LayoutInput, stored: Option<&Row>, groesse: Opti
     let has = tx.schema.has_col(TABLE, NAMES_COL);
     if !has {
         if input.namen.as_ref().is_some_and(|m| !m.is_empty()) {
-            return Err(invalid("Fach-Bezeichnungen gibt es erst mit der ElageR-Erweiterung v16 (Server neu starten)"));
+            return Err(invalid("Fach-Bezeichnungen gibt es erst mit der ElagER-Erweiterung v16 (Server neu starten)"));
         }
         return Ok(BTreeMap::new());
     }

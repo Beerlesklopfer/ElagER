@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # cargo-deny (https://embarkstudios.github.io/cargo-deny/): checked in CI
@@ -10,7 +10,7 @@
 
 [graph]
 all-features = false
-# all platforms ElageR ships for (Linux server and elager-cli on Windows and
+# all platforms ElagER ships for (Linux server and elager-cli on Windows and
 # macOS); dependencies of other targets are not checked
 targets = [
   "x86_64-unknown-linux-gnu",
@@ -34,7 +34,7 @@ ignore = [
   # release, needs sqlx with rsa 0.10. #200
   { id = "RUSTSEC-2023-0071", reason = "sqlx-mysql uses only RSA public-key encryption; no fix in rsa 0.9, see issue #200" },
   # quick-xml 0.38 through typst -> hayagriva -> citationberg (CSL styles):
-  # ElageR renders only built-in templates without bibliography, no external
+  # ElagER renders only built-in templates without bibliography, no external
   # XML reaches it; fixed in quick-xml >= 0.41, needs a typst update. #201
   { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 only via typst/citationberg, no untrusted CSL/XML parsed; see issue #201" },
   { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 only via typst/citationberg, no untrusted CSL/XML parsed; see issue #201" },

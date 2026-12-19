@@ -1,8 +1,8 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 'use strict';
 
-// runStream against a local fake ElageR (random port on 127.0.0.1).
+// runStream against a local fake ElagER (random port on 127.0.0.1).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');

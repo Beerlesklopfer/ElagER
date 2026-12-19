@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
   <title id="t">Hardware-Revisionen und Firmware-Freigaben eines Projekts</title>
   <desc id="d">Oben die Hardware-Revisionen im Projektordner mit den Tags v1.0-A, v1.0-B und v2.0-A, je eine Zeile in projektversion. Unten die Firmware-Freigaben im Firmware-Repository mit den Tags fw-1.0.0, fw-1.1.0 und fw-2.0.0. Linien zeigen, zu welchen Hardware-Revisionen eine Firmware passt: fw-1.0.0 zu v1.0-A, fw-1.1.0 zu v1.0-A und v1.0-B, fw-2.0.0 zu v2.0-A. An beiden Arten von Freigaben hängen Dateien wie Gerber-ZIP oder Firmware-Image, außerhalb der Repositories.</desc>
-  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

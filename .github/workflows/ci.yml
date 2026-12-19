@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Build the GUI and run the Rust tests on every pull request and on pushes
@@ -75,7 +75,7 @@ jobs:
       - name: Schrift Liberation Sans installieren
         run: sudo apt-get install -y --no-install-recommends fonts-liberation
 
-      # tests/einzelinstanz.rs starts ElageR in its own PID namespace
+      # tests/einzelinstanz.rs starts ElagER in its own PID namespace
       # (unshare -rpf) and skips those cases when that is not allowed; Ubuntu
       # 24.04 restricts unprivileged user namespaces through AppArmor.
       - name: Benutzer-Namensräume erlauben
@@ -160,12 +160,33 @@ jobs:
       - name: Schrift Liberation Sans installieren
         run: sudo apt-get install -y --no-install-recommends fonts-liberation
 
+      # db::backup: elager_backup writes files on the server (FILE privilege)
+      # and the test creates its own databases elager_bk_src/elager_bk_dst;
+      # the PostgreSQL user of the service is a superuser already
+      - name: MariaDB-Rechte für die Sicherungstests
+        run: |
+          # the image starts with secure_file_priv = NULL (no file writes at all);
+          # allow /tmp and restart the service container
+          id=${{ job.services.mariadb.id }}
+          printf '[mysqld]\nsecure_file_priv = /tmp\n' | docker exec -i "$id" sh -c 'cat > /etc/mysql/conf.d/zz-elager-backup.cnf'
+          docker restart "$id"
+          for i in $(seq 1 60); do
+            [ "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy ] && break
+            sleep 2
+          done
+          docker exec "$id" mariadb -uroot -proot -e 'SELECT @@secure_file_priv'
+          docker exec -i "$id" mariadb -uroot -proot <<'SQL'
+          GRANT FILE ON *.* TO 'elager'@'%';
+          GRANT ALL PRIVILEGES ON `elager\_bk\_%`.* TO 'elager'@'%';
+          FLUSH PRIVILEGES;
+          SQL
+
       - name: cargo test (Verkauf)
         shell: bash
         run: |
           mkdir -p frontend/dist target/testbericht
           set +e
-          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice 2>&1 | tee target/testbericht/sales-db.log
+          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice db::backup 2>&1 | tee target/testbericht/sales-db.log
           rc=${PIPESTATUS[0]}
           echo "$rc" >target/testbericht/sales-db.rc
           exit "$rc"
@@ -392,7 +413,7 @@ jobs:
         run: |
           mkdir -p testbericht
           python3 .github/scripts/testbericht.py summary testbericht/*.xml \
-            --title "Testbericht ElageR" --note "$NOTE" --out testbericht/testbericht.md >/dev/null
+            --title "Testbericht ElagER" --note "$NOTE" --out testbericht/testbericht.md >/dev/null
 
       - uses: actions/upload-artifact@v4
         with:
@@ -450,12 +471,15 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
+      # runs also when cargo deny failed: the summary shows both results
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: lts/*
 
       # runtime dependencies only (what the browser loads); the lock file is enough
       - name: npm audit
+        if: ${{ !cancelled() }}
         working-directory: frontend
         shell: bash
         run: |

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // The app's own questions instead of the browser's confirm()/prompt(): one <ConfirmHost/>
 // in App.svelte shows them, callers await the answer.
