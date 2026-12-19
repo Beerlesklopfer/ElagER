@@ -171,6 +171,10 @@ pub mod fake {
             let (word, tail) = rest.split_once(' ').unwrap_or((rest, ""));
             match word.to_ascii_uppercase().as_str() {
                 "ALL" | "CHARSET" | "UTF-8" => rest = tail.trim_start(),
+                // dates are not checked: every message of the double is recent
+                "SINCE" | "BEFORE" | "ON" => {
+                    rest = tail.split_once(' ').map(|(_, t)| t).unwrap_or("").trim_start();
+                }
                 "UNDELETED" => {
                     ok &= !flags.iter().any(|f| f.eq_ignore_ascii_case("\\Deleted"));
                     rest = tail.trim_start();

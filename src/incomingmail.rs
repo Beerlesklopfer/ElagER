@@ -29,6 +29,11 @@
 //!   address is captured. A mail with only own documents gets a row with
 //!   status `uebersprungen` and the reason, no document, and stays in the
 //!   inbox; [`retry`] lets it be looked at again.
+//! * Order confirmations of suppliers (`orderconfmail::Classifier`: sender
+//!   is a supplier or the mail answers an own purchase order, and it looks
+//!   like an AB) are left alone: no incoming document, no move; a row with
+//!   status `ab` keeps the poll from looking at them again. [`poll`] then runs
+//!   the AB fetch (`orderconfmail::run_with`), which stores them.
 
 use crate::db::Db;
 use crate::domain::incoming::{self, Form, MailSource, NewFile};
@@ -54,6 +59,9 @@ const OK: &str = "ok";
 const FAILED: &str = "fehler";
 /// only own documents: no incoming document (J3)
 pub const SKIPPED: &str = "uebersprungen";
+/// an order confirmation of a supplier: left to the AB fetch (`crate::orderconfmail`),
+/// no incoming document, not moved
+pub const ORDER_CONF: &str = "ab";
 
 /// Attachments larger than this are skipped (with a note in the log).
 const MAX_ATTACHMENT: usize = incoming::MAX_FILE;
@@ -73,6 +81,11 @@ pub struct Fetched {
     pub zu_pruefen: usize,
     /// mails with only own documents, not captured (status `uebersprungen`)
     pub uebersprungen: usize,
+    /// order confirmations of suppliers: no incoming document, left in the inbox (status `ab`)
+    pub auftragsbestaetigungen: usize,
+    /// the AB fetch in the same run (`crate::orderconfmail`): stored, notes
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ab_abruf: Option<AbRun>,
     /// no account with the purpose
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hinweis: Option<String>,
@@ -418,6 +431,11 @@ async fn project_folder(db: &Db, konto: &str, pid: i64) -> Result<Option<String>
 /// One run on an open store `s` of account `a`.
 pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result<Fetched> {
     let mut out = Fetched::default();
+    // order confirmations are the AB fetch's (only when it can store them: v44)
+    let ab = match crate::domain::orderconf::available(&*db.schema().await) {
+        true => crate::orderconfmail::Classifier::load(db).await.map_err(|e| tracing::warn!("Erkennung der Auftragsbestätigungen nicht geladen: {e:#}")).ok(),
+        false => None,
+    };
     let folder = a.ordner_eingang.clone().filter(|f| !f.trim().is_empty()).unwrap_or_else(|| "INBOX".into());
     let mut done: Option<String> = None;
     s.select(&folder, true).await?;
@@ -443,6 +461,16 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
         };
         let (key, content) = keys(&mid, &raw, &atts.taken);
         let m = Mail { account: a, folder: &folder, mid, key, content, head };
+        if let Some(cls) = &ab {
+            if row_of(db, &m.key, &m.content).await?.is_none() && cls.is_ab(db, &raw).await.unwrap_or(false) {
+                let mut tx = db.begin("ElageR").await?;
+                insert_row(&mut tx, &m, ORDER_CONF, 0, None, Some("Auftragsbestätigung eines Lieferanten: kein Eingangsbeleg, bleibt für den AB-Abholer im Posteingang")).await?;
+                tx.commit().await?;
+                tracing::info!("Mail {} ist eine Auftragsbestätigung: kein Eingangsbeleg", m.mid);
+                out.auftragsbestaetigungen += 1;
+                continue;
+            }
+        }
         let (row, status, n, pid) = match capture(db, &m, atts, &own).await {
             Ok(x) => x,
             Err(e) => {
@@ -469,6 +497,8 @@ pub async fn fetch_with<S: Store>(db: &Db, s: &mut S, a: &MailAccount) -> Result
                 out.uebersprungen += 1;
                 continue;
             }
+            // an order confirmation (an earlier run): left alone
+            ORDER_CONF => continue,
             _ => {}
         }
         let target = match pid {
@@ -536,7 +566,7 @@ pub async fn problems(db: &Db) -> Result<Vec<MailProblem>> {
     }
     let sql = format!(
         "SELECT ID, Message_ID, Konto, Ordner, Betreff, Von, Belege, Status, Fehler, Zeit FROM {MAIL_TABLE} \
-         WHERE Status <> 'ok' OR Fehler IS NOT NULL ORDER BY ID DESC LIMIT 200"
+         WHERE Status <> '{ORDER_CONF}' AND (Status <> 'ok' OR Fehler IS NOT NULL) ORDER BY ID DESC LIMIT 200"
     );
     Ok(db
         .query(&sql, &[])
@@ -571,8 +601,40 @@ pub async fn retry(db: &Db, actor: &Actor, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// One run: the account with the purpose, when there is one.
+/// The AB fetch of a run, in short.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AbRun {
+    pub erfasst: usize,
+    pub hinweise: Vec<String>,
+}
+
+/// One run: the account with the purpose, when there is one; then the AB
+/// fetch (`crate::orderconfmail`, its own accounts) in the same run.
 pub async fn poll(ctx: &Ctx) -> Result<Fetched> {
+    let r = poll_invoices(ctx).await;
+    if ctx.db.readonly || !crate::domain::orderconf::available(&*ctx.db.schema().await) {
+        return r;
+    }
+    // after the invoices: their poll has left the ABs where they were
+    let ab = match crate::orderconfmail::run_with(&ctx.db, &ctx.ini, false, false).await {
+        Ok(f) => {
+            if f.erfasst > 0 || f.fehler > 0 {
+                tracing::info!("Auftragsbestätigungen abgerufen: {} erfasst, {} fehlgeschlagen", f.erfasst, f.fehler);
+            }
+            let notes = f.hinweise.into_iter().filter(|h| h != crate::orderconfmail::NO_ACCOUNT).collect();
+            AbRun { erfasst: f.erfasst, hinweise: notes }
+        }
+        Err(e) => {
+            tracing::warn!("Auftragsbestätigungen abrufen: {e:#}");
+            AbRun { erfasst: 0, hinweise: vec![format!("Auftragsbestätigungen: {e:#}")] }
+        }
+    };
+    let mut f = r?;
+    f.ab_abruf = Some(ab);
+    Ok(f)
+}
+
+async fn poll_invoices(ctx: &Ctx) -> Result<Fetched> {
     if !incoming::available(&*ctx.db.schema().await) || ctx.db.readonly {
         return Ok(Fetched::default());
     }

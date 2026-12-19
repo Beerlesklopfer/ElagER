@@ -26,6 +26,8 @@ pub mod lineview;
 pub mod knowledge;
 pub mod misc;
 pub mod orders;
+pub mod orderconf;
+pub mod orderconf_parse;
 pub mod parts;
 pub mod photos;
 pub mod printers;

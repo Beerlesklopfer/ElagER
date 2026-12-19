@@ -51,7 +51,7 @@ async fn every_attachment_once_and_the_mail_moved() {
     let plain = f.put("INBOX", &mail("n1@lieferant", "Newsletter", &[]));
     let only_text = f.put("INBOX", &mail("n2@lieferant", "Liste", &[("liste.txt", "text/plain", b"x")]));
     let r = fetch_with(&db, &mut f, &account()).await.unwrap();
-    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, zu_pruefen: 0, uebersprungen: 0, hinweis: None });
+    assert_eq!(r, Fetched { mails: 1, erfasst: 2, verschoben: 1, fehler: 0, zu_pruefen: 0, uebersprungen: 0, hinweis: None, ..Default::default() });
     assert_eq!(f.uids("INBOX"), vec![plain, only_text], "the others stay");
     assert_eq!(f.uids("ElageR/erfasst").len(), 1);
     assert!(f.log.contains(&"CREATE ElageR".to_string()) && f.log.contains(&format!("MOVE {two} ElageR/erfasst")));
@@ -338,4 +338,29 @@ async fn own_documents_are_skipped_not_own_senders() {
 fn ids_are_compared_without_separators() {
     assert_eq!(norm_id(" de 987.654-321 "), "DE987654321");
     assert_eq!(norm_id("DE89 3704-0044.0532 0130 00"), "DE89370400440532013000");
+}
+
+/// An order confirmation of a supplier (with its PDF) is no incoming
+/// document: left in the inbox for the AB fetch, never moved, not looked at again.
+#[tokio::test]
+async fn order_confirmation_is_left_to_the_ab_fetch() {
+    let (_dir, db) = setup().await;
+    db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail, Lieferant) VALUES (61, 'Teileshop', 'verkauf@teileshop.example', 1)").await.unwrap();
+    let pdf = zugferd_pdf();
+    let mut f = Fake::new("/", &["INBOX"], &["MOVE"]);
+    let ab = mail("ab1@teileshop", "Auftragsbestätigung 4711", &[("auftragsbestaetigung_4711.pdf", "application/pdf", &pdf)]).replace("From: Bauteile Versand <rechnung@lieferant.example>", "From: Teileshop <noreply@teileshop.example>");
+    let ab = f.put("INBOX", &ab);
+    // an invoice of the same supplier is still captured
+    let inv = mail("re1@teileshop", "Rechnung 4711 zur Bestellung", &[("R-4711.pdf", "application/pdf", &pdf)]).replace("From: Bauteile Versand <rechnung@lieferant.example>", "From: Teileshop <noreply@teileshop.example>");
+    f.put("INBOX", &inv);
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.auftragsbestaetigungen, r.erfasst, r.verschoben), (1, 1, 1), "{r:?}");
+    assert_eq!(f.uids("INBOX"), vec![ab], "the AB stays in the inbox");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingang_mail WHERE Status = 'ab'").await, 1);
+    let p = problems(&db).await.unwrap();
+    assert!(!p.iter().any(|m| m.status == ORDER_CONF), "an AB is no problem: {p:?}");
+    // the next run: nothing new
+    let r = fetch_with(&db, &mut f, &account()).await.unwrap();
+    assert_eq!((r.auftragsbestaetigungen, r.erfasst, r.verschoben), (0, 0, 0), "{r:?}");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_eingangsbeleg").await, 1);
 }

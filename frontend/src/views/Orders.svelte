@@ -16,6 +16,7 @@
   import Photo from '../components/Photo.svelte';
   import Modal from '../components/Modal.svelte';
   import PurchaseOrders from '../components/PurchaseOrders.svelte';
+  import OrderConfirmations from '../components/OrderConfirmations.svelte';
   import GoodsReceipt from '../components/GoodsReceipt.svelte';
 
   let archive = $state(false);
@@ -204,6 +205,7 @@
   </header>
 
   {#if !archive}<PurchaseOrders bind:this={poPanel} onchange={load} />{/if}
+  {#if !archive}<OrderConfirmations onchange={() => { load(); poPanel?.reload(); }} />{/if}
 
   {#if rows.length}
     <section class="panel">

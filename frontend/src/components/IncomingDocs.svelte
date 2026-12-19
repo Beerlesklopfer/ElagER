@@ -396,6 +396,8 @@
       if (r.hinweis) toast(r.hinweis, 'warn', 10000);
       else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler, p: r.zu_pruefen ?? 0 }));
       if (r.uebersprungen) toast(t('incoming.polled_skipped', { n: r.uebersprungen }), 'warn', 8000);
+      // order confirmations are no incoming documents: the AB fetch took them (Bestellungen)
+      if (r.auftragsbestaetigungen || r.ab_abruf?.erfasst) toast(t('incoming.polled_ab', { n: r.auftragsbestaetigungen ?? 0, m: r.ab_abruf?.erfasst ?? 0 }), 'ok', 8000);
       load();
       loadMails();
     } catch (err) { fail(err); } finally { polling = false; }
