@@ -54,6 +54,21 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
+### Lager-Ausbau (0.3) – geplant
+Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree (19.12.2026). Lagerfunktionen entstehen auf `release/0.3` und werden danach nach `development` gemergt.
+
+- [ ] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElageR (Vorbild Part-DB, inventree_kicad). In Arbeit.
+- [ ] **Bauteil aus Shop-URL anlegen:** Link einfügen, Daten, Datenblatt und Preis werden ausgelesen (strukturierte Daten der Seite, sonst KI); Vorbild Part-DB „AI Web Extractor“.
+- [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB).
+- [ ] **Stückliste mit Staffelpreisen kalkulieren:** günstigster Lieferant je Losgröße, Übernahme ins Angebot (Vorbild KiCost).
+- [ ] **Bestand für eine Fertigung vormerken:** Reservierung zu `produce_project`, Verfügbarkeit abzüglich Vormerkungen (Vorbild Part-DB „Planned builds“, InvenTree Build Orders).
+- [ ] **Bestellimport aus Shop-Bestellungen** (DigiKey, Mouser, AliExpress) als Wareneingang (Vorbild Binner).
+- [ ] **Scan-Oberfläche fürs Handy** als PWA: am Regal suchen, ein- und ausbuchen, Lieferanten-Barcode scannen (Vorbild InvenTree-App).
+- [ ] **Regelmäßige Bestandsstände** (Schnappschüsse) für die Inventur zum Jahresende, ergänzend zur vorhandenen Inventur (Vorbild InvenTree Stocktake).
+- [ ] **OpenAPI-Dokumentation, Docker-Image, öffentliche Demo** (Vorbild Part-DB, InvenTree).
+- [ ] **Import aus Part-DB, InvenTree und PartKeepr** (PartKeepr ist seit 07/2025 archiviert).
+- Vorhanden und daher nicht aufgenommen: Lieferanten-Barcodes nach ISO 15434 (DigiKey, Mouser), LCSC und TME beim Wareneingang (`src/domain/scancode.rs`), Inventur. Ein Plugin-System lohnt erst mit weiteren Nutzern.
+
 ### EleLa-Kompatibilität – offen
 - [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElageR muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
 

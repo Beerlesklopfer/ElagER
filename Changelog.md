@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **PLAN.md: Lager-Ausbau (0.3).** Zehn Vorhaben aus dem Vergleich mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree aufgenommen (KiCad-HTTP-Bibliothek, Bauteil aus Shop-URL, Händler-APIs, Staffelpreis-Kalkulation, Fertigungsreservierung, Bestellimport, Handy-Scan, Bestandsschnappschüsse, OpenAPI/Docker/Demo, Import aus anderen Lagerprogrammen).
+
 ### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
 
 - **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.
