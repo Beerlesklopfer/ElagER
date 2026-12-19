@@ -2,13 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Build the GUI and run the Rust tests on every pull request and on pushes
-# to development.
+# to development. Every test job writes its `cargo test` output as JUnit XML
+# (.github/scripts/testbericht.py); the job "Testbericht" sums them up as
+# Markdown (counts per job and database, failed tests, security-relevant test
+# groups). The release workflow calls this workflow (workflow_call) and
+# attaches that report to the release.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [development]
+  workflow_call:
 
 permissions:
   contents: read
@@ -76,9 +81,31 @@ jobs:
       - name: Benutzer-Namensräume erlauben
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
-      # elager and the shared code reader crates/scanread (same fixtures as the server)
+      # elager and the shared code reader crates/scanread (same fixtures as the server);
+      # --no-fail-fast: all test binaries run, the report lists every failure
       - name: cargo test
-        run: cargo test --locked -p elager -p scanread
+        shell: bash
+        run: |
+          mkdir -p target/testbericht
+          set +e
+          cargo test --locked --no-fail-fast -p elager -p scanread 2>&1 | tee target/testbericht/sqlite.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" >target/testbericht/sqlite.rc
+          exit "$rc"
+
+      - name: Testbericht (JUnit)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/scripts/testbericht.py junit --suite "SQLite: Server und scanread" \
+            --log target/testbericht/sqlite.log --exit-code "$(cat target/testbericht/sqlite.rc 2>/dev/null || echo 1)" \
+            --out target/testbericht/junit-sqlite.xml
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-sqlite
+          path: target/testbericht/junit-*.xml
+          if-no-files-found: warn
 
   # Sales tables (extension v23): number allocation and lock triggers on the
   # other two databases. The tests need no EleLa schema; they drop and recreate
@@ -155,9 +182,28 @@ jobs:
           SQL
 
       - name: cargo test (Verkauf)
+        shell: bash
         run: |
-          mkdir -p frontend/dist
-          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice db::backup
+          mkdir -p frontend/dist target/testbericht
+          set +e
+          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice db::backup 2>&1 | tee target/testbericht/sales-db.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" >target/testbericht/sales-db.rc
+          exit "$rc"
+
+      - name: Testbericht (JUnit)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/scripts/testbericht.py junit --suite "PostgreSQL und MariaDB: Verkauf und Rechnungen" \
+            --log target/testbericht/sales-db.log --exit-code "$(cat target/testbericht/sales-db.rc 2>/dev/null || echo 1)" \
+            --out target/testbericht/junit-pg-mariadb.xml
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-pg-mariadb
+          path: target/testbericht/junit-*.xml
+          if-no-files-found: warn
 
   # Invoices (R1): the tests write fixture invoices (small business B2C, B2B,
   # cancellation, regular taxation 19/7 % and its cancellation, the layout
@@ -192,9 +238,15 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends fonts-liberation
 
       - name: Beispielrechnungen erzeugen
+        shell: bash
         run: |
-          mkdir -p frontend/dist
-          cargo test --locked -p elager --bin elager -- --test-threads=2 domain::invoice domain::einvoice
+          mkdir -p frontend/dist target/testbericht
+          set +e
+          cargo test --locked -p elager --bin elager -- --test-threads=2 domain::invoice domain::einvoice 2>&1 | tee target/testbericht/e-rechnung.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" >target/testbericht/e-rechnung.rc
+          set -e
+          test "$rc" -eq 0
           ls -l "$ELAGER_INVOICE_FIXTURES"
           test "$(ls "$ELAGER_INVOICE_FIXTURES"/*.pdf | wc -l)" -ge 6
 
@@ -225,6 +277,20 @@ jobs:
             fi
           done
           exit $fail
+
+      - name: Testbericht (JUnit)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/scripts/testbericht.py junit --suite "SQLite: E-Rechnung (Beispielrechnungen)" \
+            --log target/testbericht/e-rechnung.log --exit-code "$(cat target/testbericht/e-rechnung.rc 2>/dev/null || echo 1)" \
+            --out target/testbericht/junit-e-rechnung.xml
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-e-rechnung
+          path: target/testbericht/junit-*.xml
+          if-no-files-found: warn
 
       - name: Prüfberichte und Beispielrechnungen aufheben
         if: always()
@@ -271,7 +337,30 @@ jobs:
         run: cargo build --locked --bin elager-cli --bin elager-cli-launch
 
       - name: cargo test --bin elager-cli
-        run: cargo test --locked --bin elager-cli
+        shell: bash
+        run: |
+          mkdir -p target/testbericht
+          set +e
+          cargo test --locked --bin elager-cli 2>&1 | tee target/testbericht/cli.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" >target/testbericht/cli.rc
+          exit "$rc"
+
+      # Windows: "python" (python3 may be the Microsoft Store stub)
+      - name: Testbericht (JUnit)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} .github/scripts/testbericht.py junit --suite "elager-cli auf ${{ runner.os }}" \
+            --log target/testbericht/cli.log --exit-code "$(cat target/testbericht/cli.rc 2>/dev/null || echo 1)" \
+            --out target/testbericht/junit-cli-${{ runner.os }}.xml
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-cli-${{ runner.os }}
+          path: target/testbericht/junit-*.xml
+          if-no-files-found: warn
 
       - name: Inno-Setup-Skript elager-cli.iss übersetzen (Windows)
         if: runner.os == 'Windows'
@@ -297,3 +386,111 @@ jobs:
           test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$app/Contents/Info.plist")" = elager
           codesign --verify --deep "$app"
           "$app/Contents/MacOS/elager-cli" --version
+
+  # Test report: the JUnit files of all test jobs as Markdown (job summary
+  # and artifact "testbericht"; the release workflow attaches it). Runs also
+  # when tests failed, so the report shows which ones.
+  testbericht:
+    name: Testbericht
+    needs: [test, sales-db, einvoice, cli]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          merge-multiple: true
+          path: testbericht
+
+      - name: Zusammenfassung
+        env:
+          NOTE: "Commit `${{ github.sha }}` (${{ github.ref_name }}), Lauf ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}; Ergebnisse der Jobs: Oberfläche/cargo test ${{ needs.test.result }}, PostgreSQL/MariaDB ${{ needs.sales-db.result }}, E-Rechnung ${{ needs.einvoice.result }}, elager-cli Windows/macOS ${{ needs.cli.result }}."
+        run: |
+          mkdir -p testbericht
+          python3 .github/scripts/testbericht.py summary testbericht/*.xml \
+            --title "Testbericht ElagER" --note "$NOTE" --out testbericht/testbericht.md >/dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testbericht
+          path: testbericht/
+          if-no-files-found: error
+
+  # Known vulnerabilities and licences of the dependencies: cargo-deny with
+  # deny.toml (RustSec advisories – vulnerabilities fail, unmaintained and
+  # unsound crates warn –, licences compatible with AGPL-3.0, allowed
+  # sources) and npm audit for the runtime dependencies of the GUI.
+  # Ignored advisories need a reason and an issue (deny.toml, SECURITY.md).
+  deps:
+    name: Abhängigkeiten prüfen (RustSec, Lizenzen, npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+
+      # caches ~/.cargo/bin: cargo-deny is built once
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: cargo-deny installieren
+        run: |
+          v=0.22.3
+          if [ "$(cargo deny --version 2>/dev/null)" != "cargo-deny $v" ]; then
+            cargo install --locked cargo-deny --version "$v"
+          fi
+
+      - name: cargo deny check
+        shell: bash
+        run: |
+          set +e
+          cargo deny --locked --color never check -W unmaintained -W unsound advisories bans licenses sources 2>&1 | tee "$RUNNER_TEMP/deny.log"
+          rc=${PIPESTATUS[0]}
+          {
+            echo "## cargo deny (RustSec, Lizenzen, Quellen)"
+            echo
+            if [ "$rc" -eq 0 ]; then echo "Bestanden."; else echo "**Fehlgeschlagen** (siehe Log)."; fi
+            echo
+            echo '```'
+            grep -E '^(error|warning)\[|ID: RUSTSEC|^(advisories|bans|licenses|sources) ' "$RUNNER_TEMP/deny.log" || true
+            echo '```'
+            echo
+            echo "Bewusst ignoriert (Begründung und Issue in deny.toml):"
+            sed -n 's/^ *{ id = "\(RUSTSEC-[0-9-]*\)".*see issue \(#[0-9]*\).*/- \1 (\2)/p' deny.toml
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # runs also when cargo deny failed: the summary shows both results
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
+        with:
+          node-version: lts/*
+
+      # runtime dependencies only (what the browser loads); the lock file is enough
+      - name: npm audit
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        shell: bash
+        run: |
+          set +e
+          npm audit --omit=dev --audit-level=high 2>&1 | tee "$RUNNER_TEMP/npm-audit.log"
+          rc=${PIPESTATUS[0]}
+          {
+            echo "## npm audit (Oberfläche, ohne Entwicklungsabhängigkeiten)"
+            echo
+            echo '```'
+            tail -n 40 "$RUNNER_TEMP/npm-audit.log"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit "$rc"

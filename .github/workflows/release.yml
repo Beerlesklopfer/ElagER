@@ -24,6 +24,17 @@
 #   the zip take them, the setups afterwards; SHA256SUMS is computed in the
 #   publish job over the signed files. Without the secret the files stay
 #   unsigned (warning in the run).
+# Supply chain (docs/CRA.md, SECURITY.md), attached to every release run:
+#   - the whole CI (ci.yml, workflow_call) runs as job "tests"; without green
+#     tests and dependency checks nothing is published. Its test report goes
+#     to the release as elager-<v>-testbericht.md and
+#     elager-<v>-testbericht-junit.tar.gz (JUnit XML per job/database).
+#   - SBOMs in CycloneDX JSON: elager-<v>-sbom-rust.cdx.json (server and
+#     elager-cli), elager-<v>-sbom-wasm.cdx.json (code reader of the GUI),
+#     elager-<v>-sbom-frontend.cdx.json (npm runtime dependencies of the GUI).
+#   - build provenance attestations (SLSA, Sigstore) for the packages and
+#     SBOMs: gh attestation verify <file> --repo <owner>/ElageR.
+#   SHA256SUMS covers all of these files.
 # Afterwards the Website workflow (pages.yml) rebuilds the apt and dnf
 # repositories, which take the packages of all releases.
 name: Release
@@ -422,9 +433,103 @@ jobs:
             dist/*.zip
           if-no-files-found: error
 
+  # the whole CI: tests on SQLite, PostgreSQL and MariaDB, e-invoice check,
+  # elager-cli on Windows and macOS, dependency checks, test report (artifact
+  # "testbericht")
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  sbom:
+    name: SBOM (CycloneDX)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FILEVER: ${{ needs.check.outputs.filever }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+      # caches ~/.cargo/bin: cargo-cyclonedx is built once
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: cargo-cyclonedx installieren
+        run: |
+          v=0.5.10
+          if ! cargo cyclonedx --version 2>/dev/null | grep -qx "cargo-cyclonedx-cyclonedx $v"; then
+            cargo install --locked cargo-cyclonedx --version "$v"
+          fi
+      # one SBOM per workspace member: elager (server and elager-cli, with
+      # crates/scanread), scanread-wasm (in the GUI); all target platforms
+      - name: SBOM Rust
+        run: |
+          cargo cyclonedx --format json --spec-version 1.5 --target all --override-filename sbom
+          mkdir -p sbom
+          mv sbom.json "sbom/elager-${FILEVER}-sbom-rust.cdx.json"
+          mv crates/scanread-wasm/sbom.json "sbom/elager-${FILEVER}-sbom-wasm.cdx.json"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # runtime dependencies of the GUI (what ships in frontend/dist)
+      - name: SBOM Oberfläche
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --spec-version 1.5 \
+            --output-format JSON --output-file "../sbom/elager-${FILEVER}-sbom-frontend.cdx.json"
+      - name: SBOMs prüfen
+        run: |
+          for f in sbom/*.cdx.json; do
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["bomFormat"]=="CycloneDX"; print(sys.argv[1], len(d.get("components",[])), "Komponenten")' "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/*.cdx.json
+          if-no-files-found: error
+
+  # build provenance (SLSA v1, signed with Sigstore, stored at GitHub) for the
+  # final packages (Windows: after signing) and the SBOMs; the only job with
+  # id-token and attestations write
+  provenance:
+    name: Herkunftsnachweis (Attestation)
+    needs: [linux, windows, macos, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: subjects
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: subjects
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: subjects
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: subjects
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: subjects/*
+
   publish:
     name: Release veröffentlichen
-    needs: [check, linux, windows, macos]
+    needs: [check, linux, windows, macos, tests, sbom, provenance]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -434,6 +539,7 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
       TAG: ${{ needs.check.outputs.tag }}
       KIND: ${{ needs.check.outputs.kind }}
+      FILEVER: ${{ needs.check.outputs.filever }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v4
@@ -452,6 +558,20 @@ jobs:
         with:
           name: macos
           path: upload
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: upload
+      # test report of the CI run above ("tests"): Markdown and the JUnit files
+      - uses: actions/download-artifact@v4
+        with:
+          name: testbericht
+          path: ${{ runner.temp }}/testbericht
+      - name: Testbericht beilegen
+        run: |
+          cp "$RUNNER_TEMP/testbericht/testbericht.md" "upload/elager-${FILEVER}-testbericht.md"
+          tar -czf "upload/elager-${FILEVER}-testbericht-junit.tar.gz" -C "$RUNNER_TEMP/testbericht" \
+            $(cd "$RUNNER_TEMP/testbericht" && ls junit-*.xml)
       # over the final files: the Windows ones are already signed here
       - name: Prüfsummen
         working-directory: upload

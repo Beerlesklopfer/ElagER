@@ -69,6 +69,13 @@ Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki
 - [ ] **Import aus Part-DB, InvenTree und PartKeepr** (PartKeepr ist seit 07/2025 archiviert).
 - Vorhanden und daher nicht aufgenommen: Lieferanten-Barcodes nach ISO 15434 (DigiKey, Mouser), LCSC und TME beim Wareneingang (`src/domain/scancode.rs`), Inventur. Ein Plugin-System lohnt erst mit weiteren Nutzern.
 
+### Sicherheit und Lieferkette
+- [x] `SECURITY.md` (Meldeweg, unterstützte Versionen), Einordnung unter den CRA (`docs/CRA.md`, Stand 19.12.2026).
+- [x] CI: `cargo deny` (RustSec, Lizenzen, Quellen) und `npm audit`; JUnit-Testbericht je Job und Datenbank mit Markdown-Zusammenfassung.
+- [x] Release: Testbericht, SBOM (CycloneDX), `SHA256SUMS`, Herkunftsnachweis (Build Provenance).
+- [ ] Ignorierte Advisories abbauen: `rsa` über `sqlx-mysql` (#200), `quick-xml` über Typst (#201), gebündeltes SQLite in `sqlx-sqlite` (#202).
+- [ ] CRA-Einschätzung neu prüfen, bevor es ein kommerzielles Angebot rund um ElagER gibt (Support, Hosting, Vorstellung als Gemeinschaftsprodukt).
+
 ### EleLa-Kompatibilität – offen
 - [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElagER muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
 - [ ] **Anmeldung über die EleLa-Tabelle `recht`** (kommt laut EleLa-Doku mit V4.3; Bitte des EleLa-Autors: ein Webfrontend nutzt `recht` für die Anmeldung und ändert sie nie). Trigger gleichen EleLa → ElagER ab (Benutzername, E-Mail, gesperrt bei `Aktiv` = 0 oder `Geloescht` ≠ 0); ElagER schreibt nie in `recht`. Das EleLa-Passwort wird erst genutzt, wenn seine Speicherform geklärt ist (Klartext wird nicht übernommen). ElagER erkennt, ob `recht` vorhanden ist, und arbeitet ohne sie wie bisher mit `elager_benutzer`.
