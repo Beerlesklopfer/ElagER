@@ -10,6 +10,9 @@
   import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision } from '../lib/aichat.svelte.js';
   import { camera, takePictures, heldPictures, held, currentIndex } from '../lib/camera.svelte.js';
   import PutAway from './PutAway.svelte';
+  import { createHistory, historyKey } from '../lib/inputhistory.js';
+  import { loginName } from '../lib/auth.svelte.js';
+  import { session } from '../lib/session.svelte.js';
 
   // onsetup: the link to the settings was followed (the camera window may close)
   let { onsetup } = $props();
@@ -18,6 +21,9 @@
   let error = $state('');
   let log = $state();
   let input = $state();
+  // questions sent before (Up/Down like a shell), kept in this browser per user
+  // (a login reloads the page, so the user is fixed for the life of this component)
+  const history = createHistory(historyKey('elager.aichat.history', loginName() || session.user));
 
   // a text handed over (code reading: "ask the AI") lands in the input, the user sends it
   let draftSeen = chat.draftN;
@@ -25,6 +31,8 @@
     if (chat.draftN !== draftSeen) {
       draftSeen = chat.draftN;
       text = chat.draft.slice(0, 1000);
+      // the handed-over text is the new draft, not an entry being browsed
+      history.reset();
       tick().then(() => { input?.focus(); input?.scrollIntoView({ block: 'nearest' }); });
     }
   });
@@ -81,6 +89,7 @@
     if (withPics && canPics) {
       try { blobs = await grab(); } catch (err) { error = err.message; return; }
     }
+    history.push(q);
     text = '';
     await send(q || t('camera.ask_ai_default'), blobs);
   }
@@ -95,6 +104,7 @@
       const [blob] = await grab();
       if (!blob) throw new Error(t('aichat.ocr_no_picture'));
       const q = text.trim();
+      history.push(q);
       // null: the chat got busy meanwhile, nothing done
       if ((await readPrint(blob, q, () => { text = ''; })) === false) error = t('aichat.ocr_empty');
     } catch (err) { error = err.message; }
@@ -103,6 +113,18 @@
   // the model writes a little Markdown: bold only, the rest stays text (escaped first)
   const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (x) => esc(x).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
+
+  // Up/Down in the input: earlier questions; typing ends browsing
+  function onkey(e) {
+    // 229: IME still composing (Safari reports isComposing late); readonly while the chat is busy
+    if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || chat.busy) return;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const next = e.key === 'ArrowUp' ? history.up(text) : history.down();
+    if (next == null) return;
+    e.preventDefault();
+    text = next;
+    tick().then(() => input?.setSelectionRange(text.length, text.length));
+  }
 
   function putaway(p) {
     putBox = { id: p.box_id, bezeichnung: p.box };
@@ -153,7 +175,7 @@
       <p class="muted small">{t('aichat.intro')}</p>
     {/if}
     <form class="ask" onsubmit={submit}>
-      <input type="text" bind:this={input} bind:value={text} maxlength="1000" placeholder={t('aichat.placeholder')} aria-label={t('aichat.placeholder')} readonly={chat.busy} aria-busy={chat.busy} />
+      <input type="text" bind:this={input} bind:value={text} maxlength="1000" onkeydown={onkey} oninput={() => history.reset()} placeholder={t('aichat.placeholder')} aria-label={t('aichat.placeholder')} readonly={chat.busy} aria-busy={chat.busy} />
       <button type="submit" class="btn primary" disabled={chat.busy || grabbing || (!text.trim() && !(withPics && canPics))}>{t('aichat.send')}</button>
       {#if canOcr}<button type="button" class="btn" disabled={chat.busy || grabbing} aria-busy={chat.reading} title={t('aichat.ocr_hint', { model: ep.ocr_model })} onclick={ocr}>{t('aichat.ocr')}</button>{/if}
     </form>
