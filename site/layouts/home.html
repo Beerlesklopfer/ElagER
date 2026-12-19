@@ -15,11 +15,24 @@
       MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs und Lagerbuchungen werden
       so geschrieben, wie EleLa sie erwartet.
     </p>
-    <p>
-      ElageR ist ein <strong>unabhängiges Projekt</strong>. Es ist kein Produkt von MmVisual, dem Autor von
-      EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die
-      <a href="{{ site.Params.repo }}/issues">Issues des Projekts auf GitHub</a>, nicht an den EleLa-Autor.
-    </p>
+    <h2 id="ueber-dieses-projekt">Über dieses Projekt</h2>
+    <ul>
+      <li><strong>Ein Werkzeug für einen Freiberufler.</strong> ElageR ist für den eigenen Bedarf eines Freiberuflers in der
+        Elektrotechnik entstanden: Werkstatt, Lager, Projekte, Angebote, Rechnungen, Bestellungen und
+        Einnahmen-Überschuss-Rechnung. Es ist kein allgemeines ERP und kein kommerzielles Produkt.</li>
+      <li><strong>Unabhängiges Projekt.</strong> ElageR ist kein Produkt von MmVisual, dem Autor von EleLa, und wird
+        von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die
+        <a href="{{ site.Params.repo }}/issues">Issues des Projekts auf GitHub</a>, nicht an den EleLa-Autor.</li>
+      <li><strong>Mit KI entwickelt.</strong> Große Teile von Code, Tests und Dokumentation sind mit einem
+        KI-Assistenten (Claude von Anthropic) entstanden; der Autor prüft und verantwortet die Änderungen.</li>
+      <li><strong>Keine Steuer- oder Rechtsberatung.</strong> Buchhaltung, EÜR, DATEV-Export und Prognosen sind
+        Hilfsmittel; Kontenzuordnungen sind mit der Steuerberatung abzustimmen. ElageR ist nicht GoBD-zertifiziert.</li>
+      <li><strong>Eingriff in die EleLa-Datenbank.</strong> ElageR legt eigene Tabellen sowie Trigger und Prozeduren
+        in der EleLa-Datenbank an; die Trigger wirken auch, wenn EleLa schreibt. Spalten der EleLa-Tabellen bleiben
+        unverändert. <code>elager db uninstall</code> entfernt die Erweiterung; vorher sichern.</li>
+      <li><strong>Ohne Gewähr, eingeschränkter Support.</strong> Nutzung auf eigenes Risiko (AGPL-3.0). Fehlerberichte
+        sind willkommen; Hilfe im Rahmen der verfügbaren Zeit, ohne Zusage für Support oder fremde Anforderungen.</li>
+    </ul>
     <p>
       Dazu kommen eine Web-Oberfläche für Lager, Bestellungen und Projekte und eine
       <strong>KI-Schnittstelle (MCP)</strong>, über die ein Sprachmodell Bauteile sucht, Bestand bucht

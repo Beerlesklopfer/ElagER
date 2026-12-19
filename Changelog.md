@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+- **README und Webseite: Abschnitt „Über dieses Projekt“.** Offenlegung, wofür ElageR gedacht ist (Werkzeug für den Bedarf eines Freiberuflers, kein allgemeines ERP, kein kommerzielles Produkt), dass es mit KI-Unterstützung entwickelt wird, dass es keine Steuer- oder Rechtsberatung ist (nicht GoBD-zertifiziert), welche Eingriffe es in die EleLa-Datenbank vornimmt (eigene Tabellen, Trigger, Prozeduren; entfernbar mit `elager db uninstall`) und dass Nutzung ohne Gewähr bei eingeschränktem Support erfolgt. Der Hinweis „unabhängiges Projekt“ ist Teil des Abschnitts.
+
 ### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
 
 - **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.

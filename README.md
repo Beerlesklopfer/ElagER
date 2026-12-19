@@ -2,7 +2,14 @@
 
 Plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, **drop-in kompatibel zu EleLa** (MmVisual), mit moderner Web-Oberfläche und **KI-Schnittstelle (MCP)**.
 
-> ElageR ist ein **unabhängiges Projekt**. Es ist kein Produkt von MmVisual, dem Autor von EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die [Issues dieses Repositories](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor.
+## Über dieses Projekt
+
+- **Ein Werkzeug für einen Freiberufler.** Ich habe ElageR für meinen eigenen Bedarf als Freiberufler in der Elektrotechnik geschrieben: Werkstatt, Lager, Projekte, Angebote, Rechnungen, Bestellungen und Einnahmen-Überschuss-Rechnung. Es ist kein allgemeines ERP und kein kommerzielles Produkt. Was ich nicht brauche, fehlt womöglich.
+- **Unabhängiges Projekt.** ElageR ist kein Produkt von MmVisual, dem Autor von EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die [Issues dieses Repositories](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor.
+- **Mit KI entwickelt.** Große Teile von Code, Tests und Dokumentation sind mit einem KI-Assistenten (Claude von Anthropic) entstanden. Ich prüfe und verantworte die Änderungen; die Commits tragen den Co-Author-Vermerk.
+- **Keine Steuer- oder Rechtsberatung.** Buchhaltung, EÜR, DATEV-Export und Prognosen sind Hilfsmittel. Kontenzuordnungen und Buchungsfälle sind mit der Steuerberatung abzustimmen. ElageR ist nicht GoBD-zertifiziert; eine Verfahrensdokumentation liegt nicht bei.
+- **Eingriff in die EleLa-Datenbank.** ElageR legt eigene Tabellen (`elager_*`) sowie Trigger und Prozeduren in der EleLa-Datenbank an. Die Trigger füllen `IDGUID`/`AendDatum` und protokollieren Änderungen, auch wenn EleLa selbst schreibt. An den Spalten der EleLa-Tabellen ändert ElageR nichts. `elager db uninstall` entfernt die Erweiterung wieder; vorher eine Sicherung anlegen.
+- **Ohne Gewähr, eingeschränkter Support.** Nutzung auf eigenes Risiko (AGPL-3.0, keine Gewährleistung). Fehlerberichte sind als Issue willkommen; ich helfe im Rahmen meiner Zeit, sichere aber keinen Support und keine Umsetzung fremder Anforderungen zu.
 
 ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite, PostgreSQL, MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs, `IDGUID`/`IDGUIDT`/`AendDatum` und Lagerbuchungen werden so geschrieben, wie EleLa sie erwartet.
 
