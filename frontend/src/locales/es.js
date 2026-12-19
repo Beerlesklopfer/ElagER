@@ -2319,6 +2319,7 @@ export default {
   'incoming.ai_overwrite_title': "¿Sobrescribir campos rellenos?",
   'incoming.ai_overwrite_text': "La IA leyó de otra forma estos campos ya rellenos (actual → IA):\n{list}\n\n¿Sobrescribir con los valores de la IA?",
   'incoming.ai_overwrite_ok': "Sobrescribir",
+  'incoming.ai_unsaved': "El formulario tiene cambios sin guardar. ¿Guardar primero y después leer con IA?",
   'incoming.ai_by': "leído con IA ({server} / {modell}) – revisar",
   'incoming.reading': "Leyendo el archivo … (un escaneo leído con IA puede tardar hasta dos minutos)",
   'incoming.discard': "Descartar",

@@ -202,25 +202,39 @@ pub struct KiRead {
     pub vermerk: String,
 }
 
+/// Whether a file may be worth reading with the model, before any work:
+/// a picture or a PDF without e-invoice data.
+fn candidate(read: &Read) -> bool {
+    matches!(read.format.as_str(), FMT_IMAGE | FMT_PDF)
+}
+
 /// A file that has no e-invoice data and no text: worth reading with the model.
-/// `Err`: worth it, but this file cannot be sent (note).
-pub async fn wanted(read: &Read, name: &str, bytes: &[u8]) -> std::result::Result<bool, String> {
+/// The text layer of a PDF is looked for within `limit`. `Err`: not read (note):
+/// a picture format the model cannot take, or a text layer that could not be
+/// checked (busy, timeout, unreadable – a PDF with text must not go to the AI).
+pub async fn wanted(read: &Read, name: &str, bytes: &[u8], limit: Duration) -> std::result::Result<bool, String> {
     match read.format.as_str() {
         FMT_IMAGE => match image_mime(bytes) {
             Some(_) => Ok(true),
             None => Err(format!("„{name}“: nur JPEG-, PNG- und WebP-Bilder können per KI gelesen werden")),
         },
-        FMT_PDF => Ok(text_chars(name, bytes).await < MIN_TEXT),
+        FMT_PDF => Ok(text_chars(name, bytes, limit.min(TEXT_TIMEOUT)).await? < MIN_TEXT),
         _ => Ok(false),
     }
 }
 
-/// Letters and digits of a PDF's text layer (0 when it cannot be read).
-async fn text_chars(name: &str, bytes: &[u8]) -> usize {
-    let ex = tokio::time::timeout(TEXT_TIMEOUT, crate::domain::datasheet_text::extract_cached(bytes.to_vec(), "application/pdf", name, None)).await;
+/// Letters and digits of a PDF's text layer (stops counting at enough);
+/// `Err` when it could not be checked.
+async fn text_chars(name: &str, bytes: &[u8], limit: Duration) -> std::result::Result<usize, String> {
+    let why = |w: String| format!("Textebene von „{name}“ nicht prüfbar ({w}) – im Beleg „Mit KI lesen“ wählen");
+    let ex = tokio::time::timeout(limit, crate::domain::datasheet_text::extract_cached(bytes.to_vec(), "application/pdf", name, None)).await;
     match ex {
-        Ok(Ok((ex, _))) => ex.pages.iter().map(|p| p.chars().filter(|c| c.is_alphanumeric()).count()).sum(),
-        _ => 0,
+        Ok(Ok((ex, _))) => match ex.error {
+            Some(e) if ex.pages.is_empty() => Err(why(e)),
+            _ => Ok(ex.pages.iter().map(|p| p.chars().filter(|c| c.is_alphanumeric()).count()).sum()),
+        },
+        Ok(Err(e)) => Err(why(format!("{e:#}"))),
+        Err(_) => Err(why(format!("nach {} s abgebrochen", limit.as_secs()))),
     }
 }
 
@@ -253,8 +267,29 @@ pub fn image_tokens(w: u32, h: u32) -> usize {
     ((w.div_ceil(28) * h.div_ceil(28)) as usize).max(256)
 }
 
-/// Size of a JPEG or PNG from its header.
+/// Size of a WebP from its header (VP8, VP8L, VP8X).
+fn webp_dimensions(b: &[u8]) -> Option<(u32, u32)> {
+    if b.len() < 30 || &b[..4] != b"RIFF" || &b[8..12] != b"WEBP" {
+        return None;
+    }
+    let le24 = |i: usize| b[i] as u32 | (b[i + 1] as u32) << 8 | (b[i + 2] as u32) << 16;
+    match &b[12..16] {
+        b"VP8X" => Some((le24(24) + 1, le24(27) + 1)),
+        b"VP8 " => Some(((b[26] as u32 | (b[27] as u32) << 8) & 0x3FFF, (b[28] as u32 | (b[29] as u32) << 8) & 0x3FFF)),
+        b"VP8L" if b[20] == 0x2F => {
+            let (b1, b2, b3, b4) = (b[21] as u32, b[22] as u32, b[23] as u32, b[24] as u32);
+            Some((1 + (b1 | (b2 & 0x3F) << 8), 1 + (b2 >> 6 | b3 << 2 | (b4 & 0x0F) << 10)))
+        }
+        _ => None,
+    }
+    .filter(|(w, h)| *w > 0 && *h > 0)
+}
+
+/// Size of a JPEG, PNG or WebP from its header.
 fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if let Some(d) = webp_dimensions(bytes) {
+        return Some(d);
+    }
     if bytes.starts_with(b"\x89PNG") && bytes.len() >= 24 {
         let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
         return Some((be(16), be(20)));
@@ -322,18 +357,22 @@ fn shrink(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 pub async fn pages(name: &str, bytes: &[u8], max: usize) -> Result<Vec<Page>> {
     if let Some(m) = image_mime(bytes) {
         let dims = dimensions(bytes);
-        let big = dims.is_some_and(|(w, h)| w.max(h) > MAX_SIDE) && m != "image/webp";
-        if big {
+        if m == "image/webp" {
+            // no WebP decoder: only a small WebP of known size goes as it is
+            match dims {
+                Some((w, h)) if w.max(h) <= MAX_SIDE && bytes.len() <= MAX_IMAGE => return Ok(vec![Page { url: data_url(m, bytes), tokens: image_tokens(w, h) }]),
+                Some((w, h)) => bail!("WebP-Bild „{name}“ ({w} × {h}) ist zu groß und lässt sich nicht verkleinern: als JPEG oder PNG speichern"),
+                None => bail!("WebP-Bild „{name}“: Größe nicht lesbar – als JPEG oder PNG speichern"),
+            }
+        }
+        // larger than wanted or of unknown size: decoded and scaled (also checks it is a picture)
+        if dims.is_none_or(|(w, h)| w.max(h) > MAX_SIDE) || bytes.len() > MAX_IMAGE {
             let b = bytes.to_vec();
             let (w, h, png) = tokio::task::spawn_blocking(move || shrink(&b)).await.map_err(|e| anyhow!("{e}"))?.map_err(|e| anyhow!("„{name}“: {e:#}"))?;
             return Ok(vec![Page { url: data_url("image/png", &png), tokens: image_tokens(w, h) }]);
         }
-        if bytes.len() > MAX_IMAGE {
-            bail!("Bild „{name}“ ist zu groß für die KI (höchstens {} MB)", MAX_IMAGE >> 20);
-        }
-        // unknown size (WebP): counted as a full page
-        let tokens = dims.map(|(w, h)| image_tokens(w, h)).unwrap_or_else(|| image_tokens(MAX_SIDE, MAX_SIDE));
-        return Ok(vec![Page { url: data_url(m, bytes), tokens }]);
+        let (w, h) = dims.expect("checked");
+        return Ok(vec![Page { url: data_url(m, bytes), tokens: image_tokens(w, h) }]);
     }
     if !bytes.starts_with(b"%PDF") && !bytes.windows(5).take(1024).any(|w| w == b"%PDF-") {
         bail!("„{name}“ ist weder PDF noch Bild (JPEG, PNG, WebP)");
@@ -342,6 +381,7 @@ pub async fn pages(name: &str, bytes: &[u8], max: usize) -> Result<Vec<Page>> {
     for page in 1..=max.clamp(1, MAX_PAGES) {
         match render(bytes, page).await? {
             Some(jpeg) => {
+                // pdftoppm keeps to MAX_SIDE; an unreadable header counts as the largest page
                 let tokens = dimensions(&jpeg).map(|(w, h)| image_tokens(w, h)).unwrap_or_else(|| image_tokens(MAX_SIDE, MAX_SIDE));
                 out.push(Page { url: data_url("image/jpeg", &jpeg), tokens });
             }
@@ -358,6 +398,7 @@ pub async fn pages(name: &str, bytes: &[u8], max: usize) -> Result<Vec<Page>> {
 pub fn fit_pages(pages: Vec<Page>, context: usize) -> Result<(Vec<Page>, usize)> {
     let budget = context.saturating_sub(PROMPT_TOKENS + ANSWER_TOKENS) * 9 / 10;
     let total = pages.len();
+    let first = pages.first().map(|p| p.tokens).unwrap_or(0);
     let mut used = 0;
     let mut out = Vec::new();
     for p in pages {
@@ -368,7 +409,7 @@ pub fn fit_pages(pages: Vec<Page>, context: usize) -> Result<(Vec<Page>, usize)>
         out.push(p);
     }
     if out.is_empty() {
-        bail!("Eine Seite (etwa {} Tokens Bild) passt nicht ins Kontextfenster von {context} Tokens: unter Einstellungen → KI → Belege den Kontext des Modells prüfen", image_tokens(MAX_SIDE, MAX_SIDE * 1414 / 1000));
+        bail!("Die erste Seite (etwa {first} Tokens Bild) passt nicht ins Kontextfenster von {context} Tokens: unter Einstellungen → KI → Belege den Kontext des Modells prüfen");
     }
     Ok((out, total))
 }
@@ -400,20 +441,41 @@ async fn render(pdf: &[u8], page: usize) -> Result<Option<Vec<u8>>> {
     let mut stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
     let run = tokio::time::timeout(RENDER_TIMEOUT, async {
-        let mut out = Vec::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = stdout.read(&mut buf).await?;
-            if n == 0 {
-                break;
+        // stdout and stderr at the same time: a full stderr pipe must not stall the child
+        let read_out = async {
+            let (mut out, mut too_big) = (Vec::new(), false);
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = stdout.read(&mut buf).await?;
+                if n == 0 {
+                    return Ok::<_, std::io::Error>((!too_big).then_some(out));
+                }
+                // too large: drained to the end (the child must not block), nothing kept
+                if !too_big {
+                    out.extend_from_slice(&buf[..n]);
+                    if out.len() > MAX_IMAGE {
+                        too_big = true;
+                        out = Vec::new();
+                    }
+                }
             }
-            out.extend_from_slice(&buf[..n]);
-            if out.len() > MAX_IMAGE {
-                return Ok::<_, std::io::Error>((out, None));
+        };
+        let read_err = async {
+            // kept: the first 4 KiB; the rest is read and dropped
+            let mut err = Vec::new();
+            let mut buf = vec![0u8; 8 * 1024];
+            while let Ok(n) = stderr.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                if err.len() < 4096 {
+                    err.extend_from_slice(&buf[..n.min(4096 - err.len())]);
+                }
             }
-        }
-        let mut err = Vec::new();
-        let _ = (&mut stderr).take(4096).read_to_end(&mut err).await;
+            err
+        };
+        let (out, err) = tokio::join!(read_out, read_err);
+        let Some(out) = out? else { return Ok::<_, std::io::Error>((Vec::new(), None)) };
         let st = child.wait().await?;
         Ok((out, Some((st, String::from_utf8_lossy(&err).trim().to_string()))))
     })
@@ -547,8 +609,10 @@ pub fn money(v: &J) -> Option<Decimal> {
                 // several commas group thousands (1,234,567); one comma is the decimal comma
                 (Some(_), None) if s.matches(',').count() > 1 => s.replace(',', ""),
                 (Some(_), None) => s.replace(',', "."),
-                // several dots group thousands (1.234.567); one dot is the decimal point (asked for)
+                // several dots group thousands (1.234.567), so does one dot before exactly three
+                // digits (German 1.234: amounts have two decimals); else the decimal point
                 (None, Some(_)) if s.matches('.').count() > 1 => s.replace('.', ""),
+                (None, Some(d)) if s.len() - d - 1 == 3 && !s[..d].trim_start_matches('-').is_empty() && !s[..d].trim_start_matches('-').starts_with('0') => s.replace('.', ""),
                 _ => s,
             };
             Decimal::from_str(&norm).ok()?
@@ -622,9 +686,16 @@ fn parse_at(text: &str, today: NaiveDate) -> Result<Parsed> {
         }
         _ => r.datum = d,
     }
+    // due date: not before the document's date and within a year of it; without
+    // one within five years back and a year ahead
     let f = m.get("faellig").and_then(date);
-    match (f, r.datum) {
-        (Some(f), Some(d)) if f < d || f > d + chrono::Duration::days(366) => h.push(format!("Fälligkeit {} (per KI gelesen) ist unplausibel: nicht übernommen", f.format("%d.%m.%Y"))),
+    let bad = match (f, r.datum) {
+        (Some(f), Some(d)) => f < d || f > d + chrono::Duration::days(366),
+        (Some(f), None) => f < today - chrono::Duration::days(5 * 366) || f > today + chrono::Duration::days(366),
+        (None, _) => false,
+    };
+    match f {
+        Some(f) if bad => h.push(format!("Fälligkeit {} (per KI gelesen) ist unplausibel: nicht übernommen", f.format("%d.%m.%Y"))),
         _ => r.faellig = f,
     }
     let typ = text_of(&m, &["belegtyp", "typ"], 20).map(|t| t.to_lowercase());
@@ -789,16 +860,32 @@ pub async fn read_file(cfg: &Config, name: &str, bytes: &[u8], limit: Duration) 
     }
 }
 
+/// Drops a VAT id or IBAN the model read that is the own business's (a direct
+/// debit text "wir buchen von Ihrem Konto … ab" names the buyer's account):
+/// it must neither make the document look like an own one nor pick the own
+/// address as supplier. Returns the notes.
+pub(crate) fn drop_own(read: &mut Read, own: &crate::incomingmail::Own) -> Vec<String> {
+    use crate::incomingmail::norm_id;
+    let mut notes = Vec::new();
+    if read.lieferant_ustid.as_deref().map(norm_id).is_some_and(|u| own.ustids.contains(&u)) {
+        read.lieferant_ustid = None;
+        notes.push("Per KI gelesene USt-IdNr. ist die eigene: nicht als Lieferant übernommen".to_string());
+    }
+    if read.lieferant_iban.as_deref().map(norm_id).is_some_and(|i| own.ibans.contains(&i)) {
+        read.lieferant_iban = None;
+        notes.push("Per KI gelesene IBAN ist die eines eigenen Bankkontos (Lastschrift?): nicht als Lieferant übernommen".to_string());
+    }
+    notes
+}
+
 /// The automatic reading of a captured file: fills the empty fields of
 /// `read` when the file is a scan. Every failure is a note in `read.hinweise`.
-pub async fn auto_fill(auto: &Auto, name: &str, bytes: &[u8], read: &mut Read) -> Option<KiRead> {
-    match wanted(read, name, bytes).await {
-        Ok(true) => {}
-        Ok(false) => return None,
-        Err(e) => {
-            read.hinweise.push(format!("Nicht per KI gelesen: {e}"));
-            return None;
-        }
+/// Order: cheap checks first (format, settings, time left), then the text
+/// layer within the time left, then the model with what is left after that.
+/// A VAT id or IBAN of the own business (`own`) is never taken.
+pub async fn auto_fill(auto: &Auto, name: &str, bytes: &[u8], read: &mut Read, own: &crate::incomingmail::Own) -> Option<KiRead> {
+    if !candidate(read) {
+        return None;
     }
     let cfg = match &auto.cfg {
         Ok(c) => c,
@@ -807,15 +894,31 @@ pub async fn auto_fill(auto: &Auto, name: &str, bytes: &[u8], read: &mut Read) -
             return None;
         }
     };
+    let spent = "Nicht per KI gelesen: die Zeit dieses Abrufs ist aufgebraucht – im Beleg „Mit KI lesen“ wählen";
     let left = auto.left();
     if left < MIN_LEFT {
-        read.hinweise.push("Nicht per KI gelesen: die Zeit dieses Abrufs ist aufgebraucht – im Beleg „Mit KI lesen“ wählen".into());
+        read.hinweise.push(spent.into());
+        return None;
+    }
+    match wanted(read, name, bytes, left).await {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => {
+            read.hinweise.push(format!("Nicht per KI gelesen: {e}"));
+            return None;
+        }
+    }
+    let left = auto.left();
+    if left < MIN_LEFT {
+        read.hinweise.push(spent.into());
         return None;
     }
     match read_file(cfg, name, bytes, left).await {
-        Ok(p) => {
+        Ok(mut p) => {
+            let notes = drop_own(&mut p.read, own);
             let felder = fill(read, &p.read);
             read.hinweise.extend(p.hinweise.iter().cloned());
+            read.hinweise.extend(notes);
             if felder.is_empty() {
                 read.hinweise.push("Per KI gelesen, aber nichts erkannt: Felder von Hand ausfüllen".into());
             }
@@ -896,15 +999,19 @@ fn same(a: &J, b: &J) -> bool {
     }
 }
 
+/// The supplier fields of a document: a snapshot of its address once it has one.
+const SUPPLIER_FIELDS: [&str; 4] = ["lieferant_name", "lieferant_anschrift", "lieferant_ustidnr", "lieferant_iban"];
+
 /// What a reading changes on document `d`: the input for `incoming::update`,
 /// the fields filled and the differing ones (all of them taken with `overwrite`).
-pub fn changes(d: &IncomingDoc, ki: &incoming::Form, overwrite: bool) -> (Map<String, J>, Vec<String>, Vec<Differs>) {
+/// `skip`: fields left out entirely (neither filled nor differing).
+pub fn changes(d: &IncomingDoc, ki: &incoming::Form, overwrite: bool, skip: &[&str]) -> (Map<String, J>, Vec<String>, Vec<Differs>) {
     let mut input = Map::new();
     let mut filled = Vec::new();
     let mut differs = Vec::new();
     // amounts as one group: never a mix of stored and read amounts
     let money = ["brutto", "netto_19", "ust_19", "netto_7", "ust_7", "netto_0"];
-    let all = pairs(d, ki);
+    let all: Vec<_> = pairs(d, ki).into_iter().filter(|(k, _, _)| !skip.contains(k)).collect();
     let stored_money = all.iter().any(|(k, old, _)| money.contains(k) && !old.is_null());
     let read_money = all.iter().any(|(k, _, new)| money.contains(k) && !new.is_null());
     for (k, old, new) in all {
@@ -934,29 +1041,50 @@ pub fn changes(d: &IncomingDoc, ki: &incoming::Form, overwrite: bool) -> (Map<St
     (input, filled, differs)
 }
 
-/// „Mit KI lesen“: reads the file of document `id` (status neu, a scan or
-/// picture) and fills its empty fields – all with `overwrite`. Nothing is booked.
-pub async fn reread(db: &Db, actor: &Actor, ini_path: &Path, id: i64, overwrite: bool) -> Result<Reread> {
-    let d = incoming::get(db, id).await?;
+/// Why document `d` cannot be read by the model, if it cannot.
+fn refuse(d: &IncomingDoc) -> Option<anyhow::Error> {
     if d.status != incoming::NEW {
-        return Err(conflict(format!("Eingangsbeleg {} ist {}: nur neue Belege können per KI gelesen werden", d.belegnr, d.status)));
+        return Some(conflict(format!("Eingangsbeleg {} ist {}: nur neue Belege können per KI gelesen werden", d.belegnr, d.status)));
     }
     if d.art.is_some() {
-        return Err(invalid(format!("{} ist ein Eigen- oder Einlagebeleg: seine Angaben stehen schon im PDF", d.belegnr)));
+        return Some(invalid(format!("{} ist ein Eigen- oder Einlagebeleg: seine Angaben stehen schon im PDF", d.belegnr)));
     }
     if d.datei_sha256.is_none() {
-        return Err(invalid(format!("Eingangsbeleg {} hat keine Datei", d.belegnr)));
+        return Some(invalid(format!("Eingangsbeleg {} hat keine Datei", d.belegnr)));
     }
     if d.format.as_deref().is_some_and(|f| incoming::EINVOICE_FORMATS.contains(&f)) {
-        return Err(invalid(format!("{} ist eine E-Rechnung: ihre Angaben kommen aus dem XML", d.belegnr)));
+        return Some(invalid(format!("{} ist eine E-Rechnung: ihre Angaben kommen aus dem XML", d.belegnr)));
     }
+    None
+}
+
+/// „Mit KI lesen“: reads the file of document `id` (status neu, a scan or
+/// picture) and fills its empty fields – all with `overwrite`. Nothing is booked.
+/// The changes are worked out on the document as it is after the model's
+/// answer (edits saved meanwhile stay), and the update checks the status again.
+pub async fn reread(db: &Db, actor: &Actor, ini_path: &Path, id: i64, overwrite: bool) -> Result<Reread> {
+    let d = incoming::get(db, id).await?;
+    if let Some(e) = refuse(&d) {
+        return Err(e);
+    }
+    let sha = d.datei_sha256.clone();
     let path = ini_path.to_path_buf();
     let ini = tokio::task::spawn_blocking(move || ElagerIni::load(path)).await.map_err(|e| anyhow!("{e}"))??;
     let cfg = resolve_checked(&ini).await.map_err(|e| invalid(format!("{e:#}")))?;
     let (name, _, bytes) = incoming::file(db, id).await?;
     // outside any transaction: the model may take its time
-    let p = read_file(&cfg, &name, &bytes, DOC_TIMEOUT).await.map_err(|e| invalid(format!("{e:#}")))?;
+    let mut p = read_file(&cfg, &name, &bytes, DOC_TIMEOUT).await.map_err(|e| invalid(format!("{e:#}")))?;
     let mut hints = p.hinweise.clone();
+    let own = crate::incomingmail::Own::ids(db).await?;
+    hints.extend(drop_own(&mut p.read, &own));
+    // the document as it is now: edited, released or given another file meanwhile?
+    let d = incoming::get(db, id).await?;
+    if let Some(e) = refuse(&d) {
+        return Err(e);
+    }
+    if d.datei_sha256 != sha {
+        return Err(conflict(format!("Die Datei von {} wurde während des Lesens ersetzt: bitte erneut „Mit KI lesen“", d.belegnr)));
+    }
     let mut pre = incoming::Prefill { read: p.read.clone(), ..Default::default() };
     // supplier and purchase order like the prefill finds them
     let mut matched: Option<String> = None;
@@ -977,14 +1105,15 @@ pub async fn reread(db: &Db, actor: &Actor, ini_path: &Path, id: i64, overwrite:
         }
     }
     let form = incoming::Form::from_prefill(&pre);
-    let (mut input, mut felder, abweichend) = changes(&d, &form, overwrite);
+    // with an address the supplier fields are its snapshot, never what was read
+    let skip: &[&str] = match pre.adr_id.or(d.adr_id) {
+        Some(_) => &SUPPLIER_FIELDS,
+        None => &[],
+    };
+    let (mut input, mut felder, abweichend) = changes(&d, &form, overwrite, skip);
     if let Some(adr) = pre.adr_id {
         input.insert("adr_id".into(), json!(adr));
         felder.push("Lieferant (Adresse)".into());
-        // the address's own name and VAT id instead of what was read
-        for k in ["lieferant_name", "lieferant_anschrift", "lieferant_ustidnr", "lieferant_iban"] {
-            input.remove(k);
-        }
     }
     if let Some(bid) = pre.bestellung_id {
         input.insert("bestellung_id".into(), json!(bid));
@@ -995,12 +1124,26 @@ pub async fn reread(db: &Db, actor: &Actor, ini_path: &Path, id: i64, overwrite:
             }
         }
     }
+    let srv = cfg.ep.name.clone();
+    if input.is_empty() {
+        // nothing new: no note, no change (AendDatum stays)
+        hints.push(match abweichend.is_empty() {
+            true => "Per KI gelesen: nichts Neues für diesen Beleg".to_string(),
+            false => "Per KI gelesen: nur Abweichungen zu schon gefüllten Feldern".to_string(),
+        });
+        return Ok(Reread { beleg: d, server: srv, modell: cfg.model.clone(), felder, abweichend, hinweise: hints });
+    }
     let note = vermerk(&cfg, &felder, &p);
-    let bem = match d.bemerkung.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        Some(b) => format!("{b}\n{note}"),
-        None => note,
-    };
-    input.insert("bemerkung".into(), J::String(bem));
+    let old = d.bemerkung.as_deref().map(str::trim).filter(|b| !b.is_empty());
+    match old {
+        Some(b) if b.contains(&note) => {}
+        Some(b) => {
+            input.insert("bemerkung".into(), J::String(format!("{b}\n{note}")));
+        }
+        None => {
+            input.insert("bemerkung".into(), J::String(note));
+        }
+    }
     if let Some(nr) = form.fremd_belegnr.as_deref().filter(|_| input.contains_key("fremd_belegnr")) {
         if let Some(adr) = pre.adr_id.or(d.adr_id) {
             if let Some(other) = incoming::duplicate_of(db, adr, nr, id).await? {
@@ -1009,8 +1152,8 @@ pub async fn reread(db: &Db, actor: &Actor, ini_path: &Path, id: i64, overwrite:
         }
     }
     let beleg = incoming::update_matched(db, actor, id, &input, matched.as_deref()).await?;
-    tracing::info!("Eingangsbeleg {} per KI gelesen ({} / {}; {})", beleg.belegnr, cfg.ep.name, cfg.model, actor.user);
-    Ok(Reread { beleg, server: cfg.ep.name.clone(), modell: cfg.model.clone(), felder, abweichend, hinweise: hints })
+    tracing::info!("Eingangsbeleg {} per KI gelesen ({} / {}; {})", beleg.belegnr, srv, cfg.model, actor.user);
+    Ok(Reread { beleg, server: srv, modell: cfg.model.clone(), felder, abweichend, hinweise: hints })
 }
 
 #[cfg(test)]

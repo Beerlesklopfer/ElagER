@@ -2319,6 +2319,7 @@ export default {
   'incoming.ai_overwrite_title': "Substituir campos preenchidos?",
   'incoming.ai_overwrite_text': "A IA leu de outra forma estes campos já preenchidos (atual → IA):\n{list}\n\nSubstituir pelos valores da IA?",
   'incoming.ai_overwrite_ok': "Substituir",
+  'incoming.ai_unsaved': "O formulário tem alterações não guardadas. Guardar primeiro e depois ler com IA?",
   'incoming.ai_by': "lido com IA ({server} / {modell}) – verificar",
   'incoming.reading': "A ler o ficheiro … (uma digitalização lida com IA pode demorar até dois minutos)",
   'incoming.discard': "Descartar",

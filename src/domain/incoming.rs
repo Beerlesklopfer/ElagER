@@ -928,7 +928,10 @@ pub async fn prefill_with(db: &Db, name: &str, bytes: &[u8], ocr: Option<&crate:
     }
     let mut read = read_file(name, bytes).await?;
     let ki = match ocr {
-        Some(o) => crate::belegocr::auto_fill(o, name, bytes, &mut read).await,
+        Some(o) => {
+            let own = crate::incomingmail::Own::ids(db).await?;
+            crate::belegocr::auto_fill(o, name, bytes, &mut read, &own).await
+        }
         None => None,
     };
     let mut hints = read.hints_clone();

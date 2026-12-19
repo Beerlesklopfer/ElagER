@@ -120,7 +120,7 @@ fn bad_values_are_dropped_with_a_note() {
 
 #[test]
 fn money_and_dates_in_many_spellings() {
-    for (s, want) in [("12,5", 1250), ("1.234,56", 123456), ("1,234.56", 123456), ("1234.5", 123450), ("EUR 3,00", 300), ("1.234.567", 123456700)] {
+    for (s, want) in [("12,5", 1250), ("1.234,56", 123456), ("1,234.56", 123456), ("1234.5", 123450), ("EUR 3,00", 300), ("1.234.567", 123456700), ("1.234", 123400), ("12.50", 1250), ("0.126", 13)] {
         assert_eq!(money(&json!(s)), Some(Decimal::new(want, 2)), "{s}");
     }
     assert_eq!(money(&json!(7.1)), Some(Decimal::new(710, 2)));
@@ -178,7 +178,7 @@ async fn a_picture_is_read_and_fills_the_empty_fields() {
     let auto = Auto { cfg: Ok(cfg_for(port)), until: None };
     let mut read = einvoice_read::read("scan.png", PNG);
     assert_eq!(read.format, FMT_IMAGE);
-    let k = auto_fill(&auto, "scan.png", PNG, &mut read).await.expect("read");
+    let k = auto_fill(&auto, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.expect("read");
     assert_eq!(st.calls.load(Ordering::SeqCst), 1);
     let body = st.last.lock().unwrap().clone().unwrap();
     assert_eq!(body["model"], "vl");
@@ -194,9 +194,9 @@ async fn a_picture_is_read_and_fills_the_empty_fields() {
 async fn garbage_and_timeouts_leave_the_document_as_it_was() {
     let (port, st) = stand_in("Das ist kein Beleg.").await;
     let auto = Auto { cfg: Ok(cfg_for(port)), until: None };
-    let mut read = einvoice_read::read("scan.jpg", b"\xFF\xD8\xFF\xE0fake");
+    let mut read = einvoice_read::read("scan.png", PNG);
     let before = read.clone();
-    assert!(auto_fill(&auto, "scan.jpg", b"\xFF\xD8\xFF\xE0fake", &mut read).await.is_none());
+    assert!(auto_fill(&auto, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert_eq!(read.nummer, before.nummer);
     assert!(read.hinweise.iter().any(|h| h.starts_with("Nicht per KI gelesen") && h.contains("kein JSON")), "{:?}", read.hinweise);
     // a slow server: the reading ends at its limit
@@ -208,19 +208,19 @@ async fn garbage_and_timeouts_leave_the_document_as_it_was() {
     let n = st.calls.load(Ordering::SeqCst);
     let late = Auto { cfg: Ok(cfg_for(port)), until: Some(Instant::now() + Duration::from_secs(1)) };
     let mut read = einvoice_read::read("scan.png", PNG);
-    assert!(auto_fill(&late, "scan.png", PNG, &mut read).await.is_none());
+    assert!(auto_fill(&late, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert_eq!(st.calls.load(Ordering::SeqCst), n);
     assert!(read.hinweise.iter().any(|h| h.contains("aufgebraucht")), "{:?}", read.hinweise);
     // a server that is down: a note, no error
     let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
     let auto = Auto { cfg: Ok(cfg_for(dead)), until: None };
     let mut read = einvoice_read::read("scan.png", PNG);
-    assert!(auto_fill(&auto, "scan.png", PNG, &mut read).await.is_none());
+    assert!(auto_fill(&auto, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert!(read.hinweise.iter().any(|h| h.starts_with("Nicht per KI gelesen")), "{:?}", read.hinweise);
     // a configuration error is a note as well
     let broken = Auto { cfg: Err("kein Modell".into()), until: None };
     let mut read = einvoice_read::read("scan.png", PNG);
-    assert!(auto_fill(&broken, "scan.png", PNG, &mut read).await.is_none());
+    assert!(auto_fill(&broken, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert!(read.hinweise.iter().any(|h| h == "Nicht per KI gelesen: kein Modell"), "{:?}", read.hinweise);
 }
 
@@ -259,13 +259,23 @@ async fn a_pdf_with_text_or_an_einvoice_is_not_sent() {
     let text = pdf(Some("Rechnung Nr. 4711 vom 01.12.2026 Muster Elektronik GmbH Summe 11,90 EUR"));
     let mut read = einvoice_read::read("r.pdf", &text);
     assert_eq!(read.format, FMT_PDF);
-    assert!(auto_fill(&auto, "r.pdf", &text, &mut read).await.is_none());
+    assert!(auto_fill(&auto, "r.pdf", &text, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     let zf = crate::domain::einvoice_read::tests::zugferd_pdf();
     let mut read = einvoice_read::read("z.pdf", &zf);
-    assert!(auto_fill(&auto, "z.pdf", &zf, &mut read).await.is_none());
+    assert!(auto_fill(&auto, "z.pdf", &zf, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert_eq!(st.calls.load(Ordering::SeqCst), 0, "no call for a text PDF or an e-invoice");
-    assert!(wanted(&einvoice_read::read("s.pdf", &pdf(None)), "s.pdf", &pdf(None)).await.unwrap(), "a PDF without text is a scan");
-    assert!(wanted(&einvoice_read::read("x.heic", b"....ftypheic"), "x.heic", b"....ftypheic").await.is_err());
+    let t = Duration::from_secs(30);
+    assert!(wanted(&einvoice_read::read("s.pdf", &pdf(None)), "s.pdf", &pdf(None), t).await.unwrap(), "a PDF without text is a scan");
+    assert!(wanted(&einvoice_read::read("x.heic", b"....ftypheic"), "x.heic", b"....ftypheic", t).await.is_err());
+    // a text layer that cannot be checked in time: not sent (it may have text), with a note
+    let other = pdf(Some("Noch nie gesehen, also nicht im Zwischenspeicher"));
+    let e = wanted(&einvoice_read::read("t.pdf", &other), "t.pdf", &other, Duration::ZERO).await.unwrap_err();
+    assert!(e.contains("nicht prüfbar") && e.contains("Mit KI lesen"), "{e}");
+    // the settings and the time left come before the text check: nothing to do at all
+    let broken = Auto { cfg: Err("aus".into()), until: None };
+    let mut read = einvoice_read::read("t.pdf", &other);
+    assert!(auto_fill(&broken, "t.pdf", &other, &mut read, &crate::incomingmail::Own::default()).await.is_none());
+    assert_eq!(read.hinweise, vec!["Nicht per KI gelesen: aus".to_string()]);
 }
 
 /// Needs pdftoppm (poppler-utils); skipped where it is missing.
@@ -310,6 +320,13 @@ async fn reread_fills_empty_fields_and_reports_the_others() {
     assert_eq!(b.lieferant_auftrag.as_deref(), Some("A-9"));
     assert!(b.bemerkung.as_deref().unwrap_or("").contains("Per KI gelesen (Test / vl) – prüfen"), "{:?}", b.bemerkung);
     assert!(r.abweichend.is_empty(), "{:?}", r.abweichend);
+    // again: nothing new – no second note, no change; the supplier fields are the address's
+    let before = incoming::get(&db, d.id).await.unwrap();
+    let r = reread(&db, &actor, &ini, d.id, false).await.unwrap();
+    assert!(r.felder.is_empty() && r.abweichend.iter().all(|x| !x.feld.starts_with("lieferant_")), "{:?} {:?}", r.felder, r.abweichend);
+    assert!(r.hinweise.iter().any(|h| h.contains("nichts Neues") || h.contains("nur Abweichungen")), "{:?}", r.hinweise);
+    let after = incoming::get(&db, d.id).await.unwrap();
+    assert_eq!(after.bemerkung, before.bemerkung);
 
     // a filled field is reported, not overwritten …
     let mut input = Map::new();
@@ -441,7 +458,44 @@ async fn a_context_refusal_is_a_clear_note_without_retry() {
     let (port, st) = stand_in("HTTP400:the request exceeds the available context size, try increasing it").await;
     let auto = Auto { cfg: Ok(cfg_for(port)), until: None };
     let mut read = einvoice_read::read("scan.png", PNG);
-    assert!(auto_fill(&auto, "scan.png", PNG, &mut read).await.is_none());
+    assert!(auto_fill(&auto, "scan.png", PNG, &mut read, &crate::incomingmail::Own::default()).await.is_none());
     assert_eq!(st.calls.load(Ordering::SeqCst), 1, "no retry");
     assert!(read.hinweise.iter().any(|h| h.contains("Kontextfenster")), "{:?}", read.hinweise);
+}
+
+#[tokio::test]
+async fn an_own_iban_or_vat_id_read_by_the_ai_is_dropped() {
+    // a direct-debit text names the buyer's account: never the supplier's, never "own invoice"
+    let (port, _st) = stand_in(&good_answer()).await;
+    let auto = Auto { cfg: Ok(cfg_for(port)), until: None };
+    let own = crate::incomingmail::Own { ustids: vec!["DE136695976".into()], ibans: vec!["DE89370400440532013000".into()], ..Default::default() };
+    let mut read = einvoice_read::read("scan.png", PNG);
+    let k = auto_fill(&auto, "scan.png", PNG, &mut read, &own).await.expect("read");
+    assert!(read.lieferant_ustid.is_none() && read.lieferant_iban.is_none());
+    assert_eq!(read.nummer.as_deref(), Some("R-2026-17"), "the rest is taken");
+    assert!(own.seller(&read).is_none(), "not taken for an own invoice");
+    assert!(!k.felder.iter().any(|f| f.contains("IBAN") || f.contains("USt-IdNr")), "{:?}", k.felder);
+    let h = read.hinweise.join("\n");
+    assert!(h.contains("IBAN ist die eines eigenen Bankkontos") && h.contains("USt-IdNr. ist die eigene"), "{h}");
+}
+
+#[test]
+fn a_due_date_is_checked_also_without_a_document_date() {
+    let p = parse(&format!("{{\"faellig\": \"{}\"}}", today_s(-800))).unwrap();
+    assert!(p.read.faellig.is_none());
+    assert!(p.hinweise.iter().any(|h| h.contains("Fälligkeit")), "{:?}", p.hinweise);
+    let p = parse(&format!("{{\"faellig\": \"{}\"}}", today_s(-14))).unwrap();
+    assert!(p.read.faellig.is_some());
+    let p = parse(&format!("{{\"belegdatum\": \"{}\", \"faellig\": \"{}\"}}", today_s(3), today_s(10))).unwrap();
+    assert!(p.read.faellig.is_none(), "before the document date");
+}
+
+#[tokio::test]
+async fn a_webp_of_unknown_size_is_refused() {
+    let mut w = b"RIFF\0\0\0\0WEBPXXXX".to_vec();
+    w.extend_from_slice(&[0u8; 32]);
+    let e = pages("bild.webp", &w, 1).await.unwrap_err().to_string();
+    assert!(e.contains("Größe nicht lesbar"), "{e}");
+    // a JPEG that cannot be decoded is not sent as it is
+    assert!(pages("x.jpg", b"\xFF\xD8\xFF\xE0kaputt", 1).await.is_err());
 }

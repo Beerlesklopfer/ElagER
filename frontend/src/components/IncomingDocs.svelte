@@ -143,8 +143,14 @@
   }
   const aiReadable = (d) => d?.status === 'neu' && !d.art && !!d.datei_sha256 && !einvoice(d.format);
   $effect(() => { if (docOpen && aiReadable(doc)) checkAi(); });
+  // form edits not saved yet: the reading works on the stored document
+  const unsaved = () => !!doc && JSON.stringify(fromForm(form, decInput)) !== JSON.stringify(fromForm(toForm(doc), decInput));
   async function aiRead() {
-    if (!doc || aiBusy) return;
+    if (!doc || aiBusy || busy) return;
+    if (unsaved()) {
+      if (!(await ask({ title: t('incoming.ai_read'), text: t('incoming.ai_unsaved'), ok: t('common.save') }))) return;
+      if (!(await save())) return;
+    }
     aiBusy = true;
     try {
       const r = await api.post(`/sales/incoming/${doc.id}/ki-lesen`, { ueberschreiben: false });
@@ -162,6 +168,7 @@
   }
   async function save(e) {
     e?.preventDefault();
+    if (aiBusy) return false;
     const body = fromForm(form, decInput);
     if (!body) { fail(new Error(t('sales.bad_amount'))); return false; }
     busy = true;
@@ -634,7 +641,7 @@
           <ul>{#each doc.warnungen as w}<li>{w}</li>{/each}</ul>
         </div>
       {/if}
-      {@render fields(form, doc.status === 'neu')}
+      {@render fields(form, doc.status === 'neu' && !aiBusy)}
       {#if doc.anhaenge?.length || (canAttach(doc))}
         <h4>{t('own.attachments')}</h4>
         <ul class="files">
@@ -670,9 +677,9 @@
       <button class="btn" type="button" onclick={aiRead} disabled={busy || aiBusy} title={t('incoming.ai_read_hint')}>{aiBusy ? t('incoming.ai_reading') : t('incoming.ai_read')}</button>
     {/if}
     {#if doc?.status === 'neu'}
-      <button class="btn danger" type="button" onclick={discard} disabled={busy}>{t('incoming.discard')}</button>
-      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy}>{t('common.save')}</button>
-      <button class="btn primary" type="button" onclick={release} disabled={busy}>{t('incoming.release')}</button>
+      <button class="btn danger" type="button" onclick={discard} disabled={busy || aiBusy}>{t('incoming.discard')}</button>
+      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy || aiBusy}>{t('common.save')}</button>
+      <button class="btn primary" type="button" onclick={release} disabled={busy || aiBusy}>{t('incoming.release')}</button>
     {:else if doc?.status === 'freigegeben'}
       <button class="btn danger" type="button" onclick={cancelDoc} disabled={busy}>{t('incoming.cancel')}</button>
       {#if Number(doc.saldo) > 0 && !doc.gutschrift}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}

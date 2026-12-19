@@ -170,7 +170,8 @@ pub(crate) fn norm_id(s: &str) -> String {
 }
 
 impl Own {
-    pub(crate) async fn load(db: &Db) -> Result<Own> {
+    /// Only the VAT ids and IBANs (no PDF hashes).
+    pub(crate) async fn ids(db: &Db) -> Result<Own> {
         use crate::db::RowExt;
         let mut own = Own::default();
         let schema = db.schema().await.clone();
@@ -180,6 +181,13 @@ impl Own {
         if schema.has_table("elager_bankkonto") {
             own.ibans = db.query("SELECT IBAN FROM elager_bankkonto WHERE Adr_ID IS NULL", &[]).await?.iter().filter_map(|r| r.text("iban")).map(|s| norm_id(&s)).filter(|s| !s.is_empty()).collect();
         }
+        Ok(own)
+    }
+
+    pub(crate) async fn load(db: &Db) -> Result<Own> {
+        use crate::db::RowExt;
+        let mut own = Own::ids(db).await?;
+        let schema = db.schema().await.clone();
         // invoices and credit notes share elager_rechnung (column Art)
         for (table, what) in [("elager_rechnung", "Rechnung"), ("elager_angebot", "Angebot"), ("elager_bestellung", "Bestellung")] {
             if !schema.has_col(table, "Sha256") {
@@ -336,7 +344,9 @@ async fn capture(db: &Db, m: &Mail<'_>, atts: Attachments, own: &Own, ocr: Optio
         // a scan is read by the AI when that is switched on (prefill only, never an error)
         let (mut f, format) = match incoming::prefill_with(db, &name, &bytes, ocr).await {
             Ok(p) => {
-                // an own invoice (seller = own company): no incoming document
+                // an own invoice (seller = own company): no incoming document; a VAT id
+                // or IBAN of the own business read by the AI is already dropped
+                // (belegocr::drop_own), so a direct-debit text cannot hide a supplier invoice
                 if let Some(why) = own.seller(&p.read) {
                     own_docs.push(format!("{name}: {why}"));
                     continue;

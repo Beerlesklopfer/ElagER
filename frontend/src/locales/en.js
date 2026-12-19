@@ -2365,6 +2365,7 @@ export default {
   'incoming.ai_overwrite_title': "Overwrite filled fields?",
   'incoming.ai_overwrite_text': "The AI read these filled fields differently (so far → AI):\n{list}\n\nOverwrite with the AI's values?",
   'incoming.ai_overwrite_ok': "Overwrite",
+  'incoming.ai_unsaved': "The form has unsaved changes. Save first, then read with AI?",
   'incoming.ai_by': "read by AI ({server} / {modell}) – check",
   'incoming.reading': "Reading the file … (a scan read by AI may take up to two minutes)",
   'incoming.discard': "Discard",

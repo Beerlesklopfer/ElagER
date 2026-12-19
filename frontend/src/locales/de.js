@@ -2365,6 +2365,7 @@ export default {
   'incoming.ai_overwrite_title': "Ausgefüllte Felder überschreiben?",
   'incoming.ai_overwrite_text': "Die KI hat diese schon ausgefüllten Felder anders gelesen (bisher → KI):\n{list}\n\nMit den Werten der KI überschreiben?",
   'incoming.ai_overwrite_ok': "Überschreiben",
+  'incoming.ai_unsaved': "Das Formular hat ungespeicherte Änderungen. Erst speichern, dann per KI lesen?",
   'incoming.ai_by': "per KI gelesen ({server} / {modell}) – prüfen",
   'incoming.reading': "Datei wird gelesen … (ein Scan per KI kann bis zu zwei Minuten dauern)",
   'incoming.discard': "Verwerfen",

@@ -2319,6 +2319,7 @@ export default {
   'incoming.ai_overwrite_title': "Écraser les champs remplis ?",
   'incoming.ai_overwrite_text': "L'IA a lu autrement ces champs déjà remplis (actuel → IA) :\n{list}\n\nÉcraser avec les valeurs de l'IA ?",
   'incoming.ai_overwrite_ok': "Écraser",
+  'incoming.ai_unsaved': "Le formulaire contient des modifications non enregistrées. Enregistrer d’abord, puis lire par IA ?",
   'incoming.ai_by': "lu par l'IA ({server} / {modell}) – à vérifier",
   'incoming.reading': "Lecture du fichier … (un scan lu par IA peut prendre jusqu'à deux minutes)",
   'incoming.discard': "Écarter",
