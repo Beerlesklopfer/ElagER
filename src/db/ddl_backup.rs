@@ -295,10 +295,10 @@ BEGIN
   -- sql_mode it was created with (|| or "" mean something else in another mode)
   INSERT INTO elager_backup_line (kind, ord, l)
     SELECT 's', 4, x.l FROM (
-    SELECT r.ROUTINE_NAME AS nm, 0 AS k, CONCAT('SET SESSION sql_mode = ', QUOTE(r.SQL_MODE)) AS l
+    SELECT r.ROUTINE_NAME AS nm, 0 AS k, CONVERT(CONCAT('SET SESSION sql_mode = ', QUOTE(r.SQL_MODE)) USING utf8mb4) COLLATE utf8mb4_bin AS l
     FROM information_schema.ROUTINES r WHERE r.ROUTINE_SCHEMA = DATABASE() AND r.ROUTINE_DEFINITION IS NOT NULL
     UNION ALL
-    SELECT r.ROUTINE_NAME, 1, CONCAT('CREATE ', r.ROUTINE_TYPE, ' `', r.ROUTINE_NAME, '`(',
+    SELECT r.ROUTINE_NAME, 1, CONVERT(CONCAT('CREATE ', r.ROUTINE_TYPE, ' `', r.ROUTINE_NAME, '`(',
         COALESCE((SELECT GROUP_CONCAT(CONCAT(IF(r.ROUTINE_TYPE = 'PROCEDURE', CONCAT(p.PARAMETER_MODE, ' '), ''),
                   '`', p.PARAMETER_NAME, '` ', p.DTD_IDENTIFIER) ORDER BY p.ORDINAL_POSITION SEPARATOR ', ')
                   FROM information_schema.PARAMETERS p
@@ -308,7 +308,7 @@ BEGIN
         IF(r.IS_DETERMINISTIC = 'YES', ' DETERMINISTIC', ''),
         ' ', r.SQL_DATA_ACCESS, ' SQL SECURITY ', r.SECURITY_TYPE,
         IF(r.ROUTINE_COMMENT = '', '', CONCAT(' COMMENT ', QUOTE(r.ROUTINE_COMMENT))),
-        nl, r.ROUTINE_DEFINITION)
+        nl, r.ROUTINE_DEFINITION) USING utf8mb4) COLLATE utf8mb4_bin
     FROM information_schema.ROUTINES r
     WHERE r.ROUTINE_SCHEMA = DATABASE() AND r.ROUTINE_DEFINITION IS NOT NULL
     ) AS x ORDER BY x.nm, x.k;
@@ -341,13 +341,13 @@ BEGIN
           IF(COLUMN_COMMENT = '', '', CONCAT(' COMMENT ', QUOTE(COLUMN_COMMENT))))
           ORDER BY ORDINAL_POSITION SEPARATOR ', '),
         GROUP_CONCAT(IF(EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%', NULL,
-          CASE WHEN DATA_TYPE IN ('tinyblob', 'blob', 'mediumblob', 'longblob', 'binary', 'varbinary') THEN
+          CONCAT('CONVERT(', CASE WHEN DATA_TYPE IN ('tinyblob', 'blob', 'mediumblob', 'longblob', 'binary', 'varbinary') THEN
                  CONCAT('IF(`', COLUMN_NAME, '` IS NULL, '''', CONCAT(''"'', CHAR(92 USING utf8mb4), ''x'', LOWER(HEX(`', COLUMN_NAME, '`)), ''"''))')
                WHEN DATA_TYPE = 'bit' THEN
                  CONCAT('IF(`', COLUMN_NAME, '` IS NULL, '''', CONCAT(''"'', CAST(`', COLUMN_NAME, '` + 0 AS CHAR), ''"''))')
                ELSE
                  CONCAT('IF(`', COLUMN_NAME, '` IS NULL, '''', CONCAT(''"'', REPLACE(CAST(`', COLUMN_NAME, '` AS CHAR CHARACTER SET utf8mb4), ''"'', ''""''), ''"''))')
-          END) ORDER BY ORDINAL_POSITION SEPARATOR ', '),
+          END, ' USING utf8mb4) COLLATE utf8mb4_bin')) ORDER BY ORDINAL_POSITION SEPARATOR ', '),
         GROUP_CONCAT(IF(EXTRA LIKE '%VIRTUAL GENERATED%' OR EXTRA LIKE '%STORED GENERATED%', NULL, COLUMN_NAME) ORDER BY ORDINAL_POSITION SEPARATOR ',')
       INTO coldefs, lineexpr, hdr
       FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = tn;
@@ -372,7 +372,7 @@ BEGIN
     EXECUTE elager_st;
     DEALLOCATE PREPARE elager_st;
     SET @elager_q = CONCAT('SELECT elager_l FROM (SELECT 1 AS elager_k, CONCAT_WS('','', ', lineexpr, ') AS elager_l',
-      COALESCE(pksel, ''), ' FROM ', qt, ' UNION ALL SELECT 0, ', QUOTE(hdr), COALESCE(pknull, ''), ') AS elager_x ORDER BY elager_k',
+      COALESCE(pksel, ''), ' FROM ', qt, ' UNION ALL SELECT 0, CONVERT(', QUOTE(hdr), ' USING utf8mb4) COLLATE utf8mb4_bin', COALESCE(pknull, ''), ') AS elager_x ORDER BY elager_k',
       COALESCE(pkord, ', elager_l'), ' INTO OUTFILE ', QUOTE(CONCAT(d, '/', LOWER(tn), '.csv')), opts);
     PREPARE elager_st FROM @elager_q;
     EXECUTE elager_st;
@@ -408,11 +408,11 @@ BEGIN
       GROUP BY k.CONSTRAINT_NAME, k.REFERENCED_TABLE_NAME, r.DELETE_RULE, r.UPDATE_RULE ORDER BY k.CONSTRAINT_NAME;
     INSERT INTO elager_backup_line (kind, ord, l)
       SELECT 's', 5, x.l FROM (
-      SELECT ACTION_TIMING AS tm, EVENT_MANIPULATION AS ev, ACTION_ORDER AS ao, 0 AS k, CONCAT('SET SESSION sql_mode = ', QUOTE(SQL_MODE)) AS l
+      SELECT ACTION_TIMING AS tm, EVENT_MANIPULATION AS ev, ACTION_ORDER AS ao, 0 AS k, CONVERT(CONCAT('SET SESSION sql_mode = ', QUOTE(SQL_MODE)) USING utf8mb4) COLLATE utf8mb4_bin AS l
       FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = tn
       UNION ALL
-      SELECT ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER, 1, CONCAT('CREATE TRIGGER `', REPLACE(TRIGGER_NAME, '`', '``'), '` ', ACTION_TIMING, ' ', EVENT_MANIPULATION,
-          ' ON ', qt, ' FOR EACH ROW ', ACTION_STATEMENT)
+      SELECT ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER, 1, CONVERT(CONCAT('CREATE TRIGGER `', REPLACE(TRIGGER_NAME, '`', '``'), '` ', ACTION_TIMING, ' ', EVENT_MANIPULATION,
+          ' ON ', qt, ' FOR EACH ROW ', ACTION_STATEMENT) USING utf8mb4) COLLATE utf8mb4_bin
       FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = tn
       ) AS x ORDER BY x.tm, x.ev, x.ao, x.k;
     IF ai IS NOT NULL THEN

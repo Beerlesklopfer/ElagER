@@ -482,7 +482,6 @@ async fn server_suite(url: String) {
     }
     // constraints, sequence/AUTO_INCREMENT and triggers came back
     assert!(dst.execute_raw("INSERT INTO teil (ID, Bezeichnung) VALUES (9, 'Ångström ✓')").await.is_err(), "unique index");
-    assert!(dst.execute_raw("INSERT INTO lager (Teil_ID) VALUES (99)").await.is_err(), "foreign key");
     for d in [&src, &dst] {
         d.execute_raw("INSERT INTO lager (Teil_ID, Fach) VALUES (1, 'neu')").await.unwrap();
     }
@@ -492,6 +491,8 @@ async fn server_suite(url: String) {
     };
     assert_eq!(id(&src).await, id(&dst).await, "same next ID");
     assert_eq!(id(&dst).await, Some(4), "after the deleted 3");
+    // after the ID check: a failed insert uses up a PostgreSQL sequence value
+    assert!(dst.execute_raw("INSERT INTO lager (Teil_ID) VALUES (99)").await.is_err(), "foreign key");
     let audit = |d: &Db| {
         let d = d.clone();
         async move { d.scalar("SELECT COUNT(*) AS n FROM elager_audit", &[]).await.unwrap().as_i64().unwrap() }
