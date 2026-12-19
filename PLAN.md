@@ -54,6 +54,13 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
+### Sicherheit und Lieferkette
+- [x] `SECURITY.md` (Meldeweg, unterstützte Versionen), Einordnung unter den CRA (`docs/CRA.md`, Stand 19.12.2026).
+- [x] CI: `cargo deny` (RustSec, Lizenzen, Quellen) und `npm audit`; JUnit-Testbericht je Job und Datenbank mit Markdown-Zusammenfassung.
+- [x] Release: Testbericht, SBOM (CycloneDX), `SHA256SUMS`, Herkunftsnachweis (Build Provenance).
+- [ ] Ignorierte Advisories abbauen: `rsa` über `sqlx-mysql` (#200), `quick-xml` über Typst (#201), gebündeltes SQLite in `sqlx-sqlite` (#202).
+- [ ] CRA-Einschätzung neu prüfen, bevor es ein kommerzielles Angebot rund um ElagER gibt (Support, Hosting, Vorstellung als Gemeinschaftsprodukt).
+
 ### EleLa-Kompatibilität – offen
 - [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElagER muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
 
@@ -83,6 +90,8 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
 - [x] **Privateinlage, Eigenbeleg, Einlagebeleg** (v37): Zahlungsart privat (Aufwand an Privateinlagen), Eigenbeleg für fehlende Originale und Einlagebeleg (Sacheinlage) als PDF mit Anhängen, Positionen aus Lagerbewegungen.
 - [x] **Ergebnis je Projekt**: Erlöse aus Rechnungen minus Aufwand aus Eingangsbelegen des Projekts (auch über die Bestellung), nach Aufwandsart, Marge, bezahlt/offen, Zeitraum; Reiter im Projekt und unter Buchhaltung, REST und MCP `project_result`.
+- [x] **Verfahrensdokumentation (Vorlage)** nach GoBD: `docs/verfahrensdokumentation/VORLAGE.md`, Handbuchseite „Verfahrensdokumentation“.
+- [ ] **Verfahrensdokumentation automatisch aus Einstellungen vorbefüllen**: Betriebsdaten, ElagER- und DDL-Version, Benutzer und Rollen, Festschreibungsart und festgeschriebene Perioden, Kontenrahmen und Kontenzuordnung, Mailkonto für Eingangsrechnungen als Entwurf ausgeben (ohne Passwörter, IBAN gekürzt); dazu die Lücken aus Abschnitt 6 der Vorlage schließen (Lese-Rolle Buchhaltung, Export nach Beschreibungsstandard).
 - [ ] **J7 Kontenrahmen-Verwaltung** (Einstellungen → Kontenrahmen): alle Konten von SKR03/SKR04 mit Suche und Filter (Typ, Klasse, EÜR-Zeile, Herkunft scka/GnuCash/ElagER/eigen, bebucht ja/nein); Bezeichnung, Typ und EÜR-Zeile änderbar; eigene Konten anlegen (Nummernbereich des Kontenrahmens geprüft); Konten deaktivieren statt löschen, bebuchte Konten nie löschbar; Zuordnung der Buchungsfälle in derselben Maske; Kennzeichen „Steuerberater prüft“ als eigenes Feld statt im Kontonamen (Zusatz bei Privateinlagen entfällt); Abgleich mit der mitgelieferten Vorlage (neue Konten übernehmen, eigene Änderungen behalten); Import und Export als CSV; jede Änderung im Änderungsprotokoll (GoBD); REST und MCP.
 - [ ] **Anlagevermögen**: Buchungsfall für Wirtschaftsgüter über der GWG-Grenze (z. B. Computerhardware, Nutzungsdauer 1 Jahr nach BMF-Schreiben zu digitalen Wirtschaftsgütern), Anlagenverzeichnis mit AfA und Restwert, Sacheinlagen von Anlagegütern (Einlagewert); Grundlage für das AVEÜR.
 - [ ] **Datenaustausch mit „tax“ (Buhl Data Service)**: Anlage EÜR, Anlagenverzeichnis, Belege (PDF) sowie Privateinlagen und -entnahmen; Format folgt den Import-Möglichkeiten der installierten tax-Version (öffentlich nicht dokumentiert).
