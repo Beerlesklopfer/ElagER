@@ -1,6 +1,6 @@
 # ElageR
 
-Plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, **drop-in kompatibel zu EleLa** (MMVisual), mit moderner Web-Oberfläche und **KI-Schnittstelle (MCP)**.
+Plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, **drop-in kompatibel zu EleLa** (MmVisual), mit moderner Web-Oberfläche und **KI-Schnittstelle (MCP)**.
 
 > ElageR ist ein **unabhängiges Projekt**. Es ist kein Produkt von MmVisual, dem Autor von EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die [Issues dieses Repositories](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor.
 
@@ -87,7 +87,7 @@ Wichtige Optionen von `elager serve`:
   - `elager db uninstall --purge` entfernt `elager_temp` mit, außer ein anderes ElageR hat gerade einen Marker gesetzt.
 - **systemd:** Für einen gehärteten Dienst `RuntimeDirectory=elager` setzen. Lässt sich gar kein IPC-Kanal anlegen, läuft ElageR mit Warnung ohne IPC weiter.
 
-Fremde Webseiten haben keinen Zugriff: `/api` und `/mcp` lehnen Anfragen mit fremdem `Origin` ab; bei Bindung an `127.0.0.1` werden nur Loopback-Hostnamen (`localhost`, `127.x.x.x`, `[::1]`) akzeptiert. Ein Reverse-Proxy vor einem Loopback-gebundenen ElageR muss daher den Host nicht durchreichen (bei nginx kein `proxy_set_header Host $host`).
+Fremde Webseiten haben keinen Zugriff: `/api` und `/mcp` lehnen Anfragen mit fremdem `Origin` ab; bei Bindung an `127.0.0.1` werden nur Loopback-Hostnamen (`localhost`, `127.x.x.x`, `[::1]`) akzeptiert. Ein Reverse-Proxy vor einem Loopback-gebundenen ElageR muss daher den Host nicht durchreichen (bei nginx kein `proxy_set_header Host $host`). Wichtig: hinter einem Proxy immer `[Server] Proxy=1` (bzw. `--behind-proxy`) setzen; sonst gelten alle Anfragen über den Proxy als lokal, und jeder im Netz hat ohne Anmeldung vollen Zugriff (siehe Handbuch „Sicherer Betrieb“).
 
 ## Oberfläche
 

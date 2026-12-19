@@ -46,7 +46,7 @@ Dasselbe gilt für die Datenbank selbst (PostgreSQL, MySQL/MariaDB, die SQLite-D
 
 - **HTTPS** über einen Reverse-Proxy (siehe [nginx]({{< relref "installation.md#nginx" >}})) oder direkt mit `--tls-cert`/`--tls-key`. Ohne HTTPS gehen Kennwörter, Token und Daten unverschlüsselt durchs Netz.
 - **Anmeldung eingeschaltet:** mindestens einen Benutzer anlegen (`elager user add <name> --role admin`, siehe [Benutzer und Token]({{< relref "installation.md#benutzer-und-token" >}})). Ohne Benutzer und ohne Token kann jeder im Netz lesen und buchen. ElageR meldet das beim Start im Log und zeigt in der Oberfläche einen Warnhinweis.
-- ElageR hinter einem Proxy nur an `127.0.0.1` binden, damit niemand am Proxy vorbei zugreift.
+- ElageR hinter einem Proxy nur an `127.0.0.1` binden, damit niemand am Proxy vorbei zugreift, **und `[Server] Proxy=1` setzen** (bzw. `--behind-proxy`). Ohne diese Einstellung hält ElageR alle Anfragen über den Proxy für lokale Anfragen vom Server selbst: jeder im LAN hätte dann ohne Anmeldung vollen Zugriff, und es erscheint keine Warnung. Das mitgelieferte `elager-server.ini` setzt `Proxy=1` bereits.
 
 **MCP-Token wie ein Kennwort behandeln.** Der Token aus `[Server] Token` öffnet die ganze KI-Schnittstelle:
 
