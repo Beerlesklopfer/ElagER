@@ -29,6 +29,7 @@ mod imaputf7;
 mod incomingmail;
 mod instance;
 mod kicadapp;
+mod kicadhttp;
 mod kicadprog;
 mod library;
 mod linkhelper;
