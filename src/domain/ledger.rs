@@ -194,7 +194,12 @@ pub(crate) struct ChartInfo {
     accounts: HashMap<(String, String), Account>,
     /// (chart, case) → account
     cases: HashMap<(String, String), String>,
+    /// chart → money accounts the journal has booked on (also after the mapping changed)
+    used_money: HashMap<String, Vec<String>>,
 }
+
+/// Journal booking cases with a payment account on (at least) one side.
+const MONEY_CASES: &[&str] = &[BANK, CASH, PAYPAL, "geldtransit", OPENING];
 
 impl ChartInfo {
     pub(crate) async fn load(tx: &mut Tx) -> Result<ChartInfo> {
@@ -213,7 +218,72 @@ impl ChartInfo {
                 }
             }
         }
+        if journal::available(&tx.schema) {
+            info.load_used_money(tx).await?;
+        }
         Ok(info)
+    }
+
+    /// The money accounts of earlier bookings: in the journal rows of the
+    /// payment cases every side that is no account of another booking case
+    /// (receivables, payables, Saldenvorträge, private deposit …), no
+    /// receivables or payables account of an issued invoice or a released
+    /// document and no income or expense account – so a payment account whose mapping changed
+    /// stays a money account for EÜR, DATEV and the balances.
+    async fn load_used_money(&mut self, tx: &mut Tx) -> Result<()> {
+        let list = MONEY_CASES.iter().map(|c| format!("'{c}'")).collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT DISTINCT Kontenrahmen, Buchungsfall, Soll_Konto, Haben_Konto FROM {} WHERE Buchungsfall IN ({list}) OR Buchungsfall LIKE 'bank%'",
+            journal::TABLE
+        );
+        // the receivables and payables of issued invoices and released documents (also after a remap)
+        let t = journal::TABLE;
+        let mut sides = vec![
+            format!("SELECT DISTINCT Kontenrahmen, Soll_Konto AS k FROM {t} WHERE Belegart = 'Rechnung' AND Rechnung_ID IS NOT NULL"),
+            format!("SELECT DISTINCT Kontenrahmen, Haben_Konto AS k FROM {t} WHERE Belegart = 'Gutschrift' AND Rechnung_ID IS NOT NULL"),
+        ];
+        if super::incoming::available(&tx.schema) {
+            let e = super::incoming::TABLE;
+            sides.push(format!(
+                "SELECT DISTINCT b.Kontenrahmen, b.Haben_Konto AS k FROM {t} b JOIN {e} e ON e.ID = b.Eingangsbeleg_ID WHERE b.Belegart = 'Rechnung' AND e.Zahlungsart IS NULL"
+            ));
+            sides.push(format!(
+                "SELECT DISTINCT b.Kontenrahmen, b.Soll_Konto AS k FROM {t} b JOIN {e} e ON e.ID = b.Eingangsbeleg_ID WHERE b.Belegart = 'Gutschrift' AND e.Zahlungsart IS NULL"
+            ));
+        }
+        let mut counter: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        for q in sides {
+            for r in tx.query(&q, &[]).await? {
+                if let (Some(c), Some(k)) = (r.text("kontenrahmen"), r.text("k")) {
+                    counter.insert((c.trim().to_string(), k.trim().to_string()));
+                }
+            }
+        }
+        let mut used: HashMap<String, Vec<String>> = HashMap::new();
+        for r in tx.query(&sql, &[]).await? {
+            let t = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let (Some(c), Some(b)) = (t("kontenrahmen"), t("buchungsfall")) else { continue };
+            if !(MONEY_CASES.contains(&b.as_str()) || is_bank_case(&b)) {
+                continue;
+            }
+            for k in [t("soll_konto"), t("haben_konto")].into_iter().flatten() {
+                let other_case = self.cases.iter().any(|((ch, case), acc)| ch == &c && acc == &k && !Self::is_money_case(case));
+                let pl = matches!(self.account(&c, &k).and_then(|a| a.typ.as_deref()), Some(INCOME) | Some(EXPENSE));
+                let v = used.entry(c.clone()).or_default();
+                if !other_case && !pl && !counter.contains(&(c.clone(), k.clone())) && !v.contains(&k) {
+                    v.push(k);
+                }
+            }
+        }
+        for v in used.values_mut() {
+            v.sort();
+        }
+        self.used_money = used;
+        Ok(())
+    }
+
+    fn is_money_case(case: &str) -> bool {
+        [BANK, CASH, PAYPAL].contains(&case) || is_bank_case(case)
     }
 
     /// The account of `case` in `chart`.
@@ -258,11 +328,14 @@ impl ChartInfo {
         self.account(chart, konto).is_some() || self.cases.iter().any(|((c, _), k)| c == chart && k == konto)
     }
 
-    /// Bank, cash and PayPal of `chart`, with the accounts of further own bank accounts (`bank_<id>`, J4).
+    /// Bank, cash and PayPal of `chart`, with the accounts of further own bank
+    /// accounts (`bank_<id>`, J4) and every money account the journal has
+    /// booked on before a mapping changed.
     pub(crate) fn money(&self, chart: &str) -> Vec<String> {
         let mut v: Vec<String> = [BANK, CASH, PAYPAL].iter().filter_map(|c| self.case(chart, c).map(str::to_string)).collect();
         let mut more: Vec<String> = self.cases.iter().filter(|((c, b), _)| c == chart && is_bank_case(b)).map(|(_, k)| k.clone()).collect();
         more.sort();
+        more.extend(self.used_money.get(chart).into_iter().flatten().cloned());
         for k in more {
             if !v.contains(&k) {
                 v.push(k);
@@ -535,7 +608,9 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
                 PRIVATE_DEPOSIT => return Err(invalid("Ein negativer Anfangsbestand (Überziehung) ist keine Privateinlage: gegen Saldenvorträge buchen")),
                 g => return Err(invalid(format!("Eröffnungsbuchung gegen „{g}“: saldenvortrag oder privateinlage"))),
             };
-            // once per payment account (ledger account and own bank account); a reversed one does not count
+            // once per ledger account (bank accounts sharing one share it); a reversed one does not count.
+            // The mapping rows of the account are locked first, so two opening bookings cannot both pass the check.
+            crate::db::crud::lock_where(tx, ACCOUNTS, "Kontenrahmen = ? AND Konto = ?", &[Value::Text(chart.clone()), Value::Text(m.clone())]).await?;
             let open = tx
                 .query(
                     &format!(
@@ -547,7 +622,26 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
                 )
                 .await?;
             if let Some(nr) = open.first().and_then(|r| r.text("buchungsnr")) {
-                return Err(conflict(format!("Für Konto {m} gibt es schon die Eröffnungsbuchung {nr}: nur eine je Zahlungskonto – erst stornieren, dann neu buchen")));
+                return Err(conflict(format!("Für Konto {m} gibt es schon die Eröffnungsbuchung {nr}: nur eine je Sachkonto – erst stornieren, dann neu buchen")));
+            }
+            // the opening balance comes before every other booking of the account (reversed pairs aside)
+            let first = tx
+                .query(
+                    &format!(
+                        "SELECT b.Buchungsnr, b.Belegdatum FROM {t} b WHERE b.Kontenrahmen = ? AND (b.Soll_Konto = ? OR b.Haben_Konto = ?) AND b.Belegdatum < ? \
+                         AND b.Storno_Von_ID IS NULL AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.Storno_Von_ID = b.ID) ORDER BY b.Belegdatum, b.ID LIMIT 1",
+                        t = journal::TABLE
+                    ),
+                    &[Value::Text(chart.clone()), Value::Text(m.clone()), Value::Text(m.clone()), Value::Date(datum)],
+                )
+                .await?;
+            if let Some(r) = first.first() {
+                let nr = r.text("buchungsnr").unwrap_or_default();
+                let am = crate::domain::invoice::date(r, "belegdatum").map(super::einvoice::de_date).unwrap_or_default();
+                return Err(conflict(format!(
+                    "Auf Konto {m} gibt es schon die Buchung {nr} vom {am}, vor dem {}: die Eröffnungsbuchung muss vor allen Buchungen des Kontos liegen – Stichtag früher wählen",
+                    super::einvoice::de_date(datum)
+                )));
             }
             if input.negativ {
                 (counter, m, OPENING.to_string())

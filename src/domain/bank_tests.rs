@@ -438,6 +438,11 @@ async fn collective_and_accounts(db: &Db, store: &Store, p: i64, own_id: i64) {
     assert_eq!((open_invoice(db, inv_a).await, open_invoice(db, inv_b).await), (d("0.00"), d("0.00")));
     // a paid invoice is refused unless the user agreed to an over-payment
     err(confirm(db, &a, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ..Default::default() }).await, "ist bezahlt");
+    // the dry run shows such an over-payment only with consent
+    err(plan(db, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ..Default::default() }).await, "keinen offenen Betrag");
+    let pl = plan(db, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: true, ..Default::default() }).await.unwrap();
+    assert_eq!((pl.teile[0].offen_vorher, pl.teile[0].offen_nachher), (Some(d("0.00")), Some(-l2.betrag)), "{pl:?}");
+    assert!(pl.hinweise.iter().any(|h| h.contains("Überzahlung")) && !pl.hinweise.iter().any(|h| h.contains("Richtung")), "{:?}", pl.hinweise);
     // unlinking reverses every part in one go
     let un = unlink(db, &a, l1.id, None, None).await.unwrap();
     assert!(un.buchungen.len() >= 2 && un.umsatz.teile.is_empty(), "{:?}", un.buchungen);
@@ -508,8 +513,36 @@ async fn collective_and_accounts(db: &Db, store: &Store, p: i64, own_id: i64) {
     let k = la.iter().filter_map(|l| l.vorschlag.clone()).find(|v| Some(v) != bank_k.as_ref()).expect("a free number");
     assert!(la.iter().filter(|l| l.konto == BANK && l.sachkonto.is_none()).all(|l| l.vorschlag.is_some()), "{la:?}");
     err(set_ledger_account(db, &a, own_id, mapped(db, CASH).await.as_deref()).await, "schon dem Buchungsfall");
+    let year = crate::domain::euer::Filter { jahr: Some(chrono::Datelike::year(&today)), ..Default::default() };
+    let euer = |r: crate::domain::euer::Euer| (r.summe_einnahmen, r.summe_ausgaben, r.ergebnis, r.einnahmen, r.ausgaben);
+    let before = euer(crate::domain::euer::report(db, &year).await.unwrap());
     let set = set_ledger_account(db, &a, own_id, Some(&k)).await.unwrap();
     assert_eq!((set.sachkonto.as_deref(), set.wirksam.as_deref(), set.geteilt_mit.len()), (Some(k.as_str()), Some(k.as_str()), 0));
+    // the first mapping leaves the EÜR as it was
+    assert_eq!(euer(crate::domain::euer::report(db, &year).await.unwrap()), before);
+    // the account has bookings of this bank account (on the account of `bank`): fixed now
+    err(set_ledger_account(db, &a, own_id, bank_k.as_deref()).await, "nicht mehr ändern");
+    err(set_ledger_account(db, &a, own_id, None).await, "nicht mehr ändern");
+    assert_eq!(set_ledger_account(db, &a, own_id, Some(&k)).await.unwrap().sachkonto.as_deref(), Some(k.as_str()), "the same account is no change");
+    // remapping `bank` itself: the journal's earlier bank account stays a money account in the EÜR
+    let chart = ledger::current_chart(db).await.unwrap();
+    let base: u32 = bank_k.as_deref().unwrap().parse().unwrap();
+    let mut spare = None;
+    for n in (base + 1..base + 99).rev() {
+        let c = n.to_string();
+        let free = count(db, &format!("SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Konto = '{c}'")).await == 0
+            && count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Soll_Konto = '{c}' OR Haben_Konto = '{c}'")).await == 0
+            && count(db, &format!("SELECT COUNT(*) FROM elager_konto WHERE Konto = '{c}' AND Typ IS NOT NULL AND Typ <> 'aktiv'")).await == 0;
+        if free && c != k {
+            spare = Some(c);
+            break;
+        }
+    }
+    let spare = spare.expect("a spare bank number");
+    crate::domain::sales_company::set_account(db, &a, &chart, BANK, Some(&spare), None).await.unwrap();
+    let after = euer(crate::domain::euer::report(db, &year).await.unwrap());
+    crate::domain::sales_company::set_account(db, &a, &chart, BANK, bank_k.as_deref(), None).await.unwrap();
+    assert_eq!(after, before, "a remapped bank account is still money");
 
     // the opening booking: proposed from the first statement, not in a locked month, once per account
     let op = opening_proposal(db, BANK, Some(own_id)).await.unwrap();
@@ -564,6 +597,10 @@ async fn collective_and_accounts(db: &Db, store: &Store, p: i64, own_id: i64) {
     let un = unlink(db, &a, t1.id, None, None).await.unwrap();
     assert!(un.warnungen.iter().any(|w| w.contains(&format!("Umsatz {}", t2.id))), "{:?}", un.warnungen);
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {tb_id}")).await, 1);
+    // … and releases the linked line in the same transaction
+    let t2_now = lines_of(db, r5.auszug.id).await[0].clone();
+    assert!(t2_now.status == OPEN && t2_now.teile.is_empty(), "{t2_now:?}");
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_bankumsatz_teil WHERE Umsatz_ID = {} AND Geloest_Am IS NULL", t2.id)).await, 0);
 
     // a possible duplicate (same day, amount and counterparty, another reference): the user decides
     let file6 = camt(
@@ -689,6 +726,33 @@ async fn balance_matches_after_booking() {
     assert!(bc.stimmt && bc.warnungen.is_empty(), "{bc:?}");
     assert_eq!((bc.saldo_journal, bc.differenz, bc.offene_umsaetze), (Some(d("238.40")), Some(d("0.00")), 0));
     assert_eq!(open_invoice(&db, inv).await, open - d("243.00"));
+}
+
+/// The opening booking: never after another booking of the account, and only
+/// one even when two are posted at the same time.
+#[tokio::test]
+async fn opening_before_all_bookings_and_once() {
+    let (_dir, db, _store) = crate::domain::projectresult::tests::setup().await;
+    let a = actor();
+    let today = crate::domain::today();
+    let day = |n: u64| today - chrono::Days::new(n);
+    let deposit = ledger::ManualInput {
+        vorlage: Some("privateinlage".into()),
+        belegdatum: Some(day(10)),
+        betrag: Some(d("40.00")),
+        text: Some("Einlage Kasse".into()),
+        konto: Some(CASH.into()),
+        ..Default::default()
+    };
+    ledger::post_manual(&db, &a, &deposit).await.unwrap();
+    let oi = |datum: NaiveDate, konto: &str| OpeningInput { konto: konto.into(), bankkonto_id: None, datum, betrag: d("100.00"), gegen: None, text: None };
+    err(opening(&db, &a, &oi(day(5), CASH)).await, "vor allen Buchungen");
+    opening(&db, &a, &oi(day(10), CASH)).await.unwrap();
+    // two at once on PayPal: one is booked, the other refused
+    let pp = oi(day(3), PAYPAL);
+    let (x, y) = tokio::join!(opening(&db, &a, &pp), opening(&db, &a, &pp));
+    assert_eq!([x.is_ok(), y.is_ok()].iter().filter(|o| **o).count(), 1, "{x:?} {y:?}");
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_buchung WHERE Buchungsfall = 'eroeffnung'").await, 2);
 }
 
 /// PayPal and MT940 end to end: the account kind, the fee as its own line,

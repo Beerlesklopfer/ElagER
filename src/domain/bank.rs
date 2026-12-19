@@ -851,7 +851,33 @@ pub async fn balance_check(db: &Db, id: i64) -> Result<BalanceCheck> {
             .collect();
         shared = ids.iter().filter(|i| acc.payment(BANK, Some(**i)).ok().as_deref() == Some(sachkonto.as_str())).count();
     }
+    // payments of this account booked on another ledger account before its mapping changed
+    let info = ledger::ChartInfo::load(&mut tx).await?;
+    let money_accounts = info.money(&acc.chart);
+    let (bk_cond, mut bk_par) = match a.bankkonto_id {
+        Some(b) => (" AND Bankkonto_ID = ?", vec![Value::Int(b)]),
+        None => (" AND Bankkonto_ID IS NULL", Vec::new()),
+    };
+    let mut par = vec![Value::Text(a.konto.clone()), Value::Text(acc.chart.clone()), Value::Date(day)];
+    par.append(&mut bk_par);
+    let mut earlier: BTreeSet<String> = BTreeSet::new();
+    for r in tx
+        .query(&format!("SELECT DISTINCT Soll_Konto, Haben_Konto FROM {} WHERE Buchungsfall = ? AND Kontenrahmen = ? AND Belegdatum <= ?{bk_cond}", journal::TABLE), &par)
+        .await?
+    {
+        for k in [text(&r, "soll_konto"), text(&r, "haben_konto")] {
+            if k != sachkonto && money_accounts.contains(&k) {
+                earlier.insert(k);
+            }
+        }
+    }
     drop(tx);
+    if !earlier.is_empty() {
+        let list = earlier.into_iter().collect::<Vec<_>>().join(", ");
+        out.warnungen.push(format!(
+            "Dieses Zahlungskonto hat früher auf das Sachkonto {list} gebucht (Zuordnung geändert): der Journalsaldo von {sachkonto} enthält diese Buchungen nicht"
+        ));
+    }
     let j = journal::account_balance(db, &sachkonto, None, None, Some(day)).await?;
     out.sachkonto = Some(sachkonto.clone());
     out.saldo_journal = Some(decimal::fixed(j.saldo, Scale::Money));
@@ -1838,6 +1864,26 @@ pub struct PlanPart {
     pub offen_nachher: Option<Decimal>,
 }
 
+/// An issued invoice that is not among the open items (paid, or with a credit), for the plan of an over-payment.
+async fn paid_invoice(db: &Db, id: i64) -> Result<Option<Doc>> {
+    let mut tx = db.begin_read().await?;
+    let Some(saldo) = journal::invoice_open_tx(&mut tx, id).await? else { return Ok(None) };
+    let Some(r) = tx.query_one("SELECT Nummer, Kunde_Name, Datum, Adr_ID FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await? else { return Ok(None) };
+    let nummer = r.text("nummer").unwrap_or_else(|| id.to_string());
+    Ok(Some(Doc {
+        art: INVOICE,
+        id,
+        adr_id: r.int("adr_id"),
+        own: vec![compact(&nummer)],
+        foreign: Vec::new(),
+        nummer,
+        partner: text(&r, "kunde_name"),
+        saldo,
+        ibans: BTreeSet::new(),
+        datum: date(&r, "datum"),
+    }))
+}
+
 /// The plan of [`confirm`] for line `id` (checks what can be checked without writing).
 pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
     require(&*db.schema().await)?;
@@ -1868,15 +1914,25 @@ pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
         }
         let pid = p.id.unwrap_or_default();
         let what = if p.art == INVOICE { "Rechnung" } else { "Eingangsbeleg" };
-        let d = ctx.docs.iter().find(|d| d.art == p.art && d.id == pid).ok_or_else(|| conflict(format!("{what} {pid} hat keinen offenen Betrag (oder gibt es nicht)")))?;
+        let paid;
+        let d = match ctx.docs.iter().find(|d| d.art == p.art && d.id == pid) {
+            Some(d) => d,
+            // a paid invoice is shown when the user agreed to an over-payment (confirm books it then)
+            None if p.art == INVOICE && money_in && input.ueberzahlung => {
+                paid = paid_invoice(db, pid).await?.ok_or_else(|| not_found(format!("Rechnung {pid} nicht gefunden oder nicht ausgestellt")))?;
+                &paid
+            }
+            None => return Err(conflict(format!("{what} {pid} hat keinen offenen Betrag (oder gibt es nicht)"))),
+        };
         let aktion = match (p.art, money_in) {
             (INVOICE, true) | (INCOMING, false) => PAYMENT,
             _ => REFUND,
         };
-        if (aktion == PAYMENT) != (d.saldo > Decimal::ZERO) {
+        let overpay = aktion == PAYMENT && input.ueberzahlung && d.saldo <= Decimal::ZERO;
+        if (aktion == PAYMENT) != (d.saldo > Decimal::ZERO) && !overpay {
             hinweise.push(format!("Die Richtung passt nicht: {} hat {} – die Buchung wird abgewiesen", d.nummer, if d.saldo > Decimal::ZERO { "einen offenen Betrag" } else { "ein Guthaben" }));
         }
-        let open = d.saldo.abs();
+        let open = if overpay { Decimal::ZERO } else { d.saldo.abs() };
         if p.betrag > open {
             hinweise.push(match aktion {
                 PAYMENT if input.ueberzahlung => format!("{}: Überzahlung {} mehr als offen – Guthaben", d.nummer, money(p.betrag - open)),
@@ -1887,7 +1943,7 @@ pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
             hinweise.push(format!("{}: Teilbetrag, danach noch {} offen", d.nummer, money(open - p.betrag)));
         }
         hinweise.extend(early(d, &l));
-        let sign = if d.saldo > Decimal::ZERO { Decimal::ONE } else { -Decimal::ONE };
+        let sign = if d.saldo > Decimal::ZERO || overpay { Decimal::ONE } else { -Decimal::ONE };
         teile.push(PlanPart {
             art: p.art.into(),
             id: p.id,
@@ -2103,6 +2159,8 @@ pub async fn ignore(db: &Db, actor: &Actor, id: i64, grund: &str) -> Result<Line
 /// (dated `am`, default today) – unless reversed already, and except a part
 /// that only links a transfer booked from the other side – in one
 /// transaction; the parts are marked undone and the line is open again.
+/// Reversing a transfer this line booked also releases the other account's
+/// line linked to it (open again).
 pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grund: Option<&str>) -> Result<Done> {
     require(&*db.schema().await)?;
     let mut tx = db.begin(&actor.user).await?;
@@ -2133,8 +2191,26 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
                         .iter()
                         .filter_map(|r| r.int("umsatz_id"))
                         .collect();
+                    // the other account's line linked to this transfer is released in the same transaction
                     for o in others {
-                        warnungen.push(format!("Umsatz {o} ist mit {shown} verknüpft: dort zeigt die Zuordnung nun eine stornierte Buchung – Umsatz {o} ebenfalls lösen"));
+                        let ol = locked_line(&mut tx, o).await?;
+                        let rest = ol.teile.iter().filter(|t| !(t.fremdbuchung && t.buchung_id == p.buchung_id)).count();
+                        if rest > 0 {
+                            return Err(conflict(format!(
+                                "Umsatz {o} ist mit {shown} und weiteren Buchungen verknüpft: erst Umsatz {o} lösen, dann diesen Umsatz"
+                            )));
+                        }
+                        tx.execute_owned(
+                            &format!("UPDATE {PARTS} SET Geloest_Am = ?, Geloest_Von = ? WHERE Umsatz_ID = ? AND Buchung_ID = ? AND Fremdbuchung = 1 AND Geloest_Am IS NULL"),
+                            vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(o), Value::Int(p.buchung_id)],
+                        )
+                        .await?;
+                        tx.execute(
+                            &format!("UPDATE {LINES} SET Status = 'offen', Buchung_ID = NULL, Rechnung_ID = NULL, Eingangsbeleg_ID = NULL, Vorlage = NULL, Grund = NULL, Erledigt_Am = NULL, Erledigt_Von = NULL WHERE ID = ?"),
+                            &[Value::Int(o)],
+                        )
+                        .await?;
+                        warnungen.push(format!("Umsatz {o} war mit dem Geldtransit {shown} verknüpft: diese Verknüpfung ist mit gelöst, Umsatz {o} ist wieder offen"));
                     }
                     let r = ledger::cancel_manual_tx(&mut tx, actor, p.buchung_id, am, grund).await?;
                     buchungen.push(r.buchungsnr);
@@ -2397,7 +2473,7 @@ pub struct OpeningInput {
     pub text: Option<String>,
 }
 
-/// Books the opening balance of a payment account once (`ledger::post_manual`, template `eroeffnung`).
+/// Books the opening balance of a payment account (`ledger::post_manual`, template `eroeffnung`): once per ledger account, before its other bookings.
 pub async fn opening(db: &Db, actor: &Actor, input: &OpeningInput) -> Result<journal::Booking> {
     let betrag = Scale::Money.check(input.betrag, "Betrag")?;
     if betrag.is_zero() {
