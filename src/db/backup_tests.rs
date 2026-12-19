@@ -353,7 +353,7 @@ async fn restore_refuses_damaged_backups() {
     }
 }
 
-/// v41 → v42: nothing to add on SQLite, the version rises; the upgrade runs twice without harm.
+/// v41 → current (v42 the backup procedure): nothing to add for it on SQLite, the version rises; the upgrade runs twice without harm.
 #[tokio::test]
 async fn upgrade_to_v42() {
     let dir = tempfile::tempdir().unwrap();
@@ -364,7 +364,7 @@ async fn upgrade_to_v42() {
         assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(41));
         assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
     }
-    assert_eq!(ddl::DDL_VERSION, PROCEDURE_DDL_VERSION);
+    assert!(ddl::DDL_VERSION >= PROCEDURE_DDL_VERSION, "the procedure came with v42, later versions keep it");
     // the procedure is part of the upgrade on the servers, and of uninstall
     for b in [Backend::Postgres, Backend::MySql] {
         let up = ddl::upgrade_statements(b);

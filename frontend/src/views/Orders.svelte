@@ -7,9 +7,10 @@
   import { partClick } from '../lib/partpopup.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t, codeText } from '../lib/i18n.svelte.js';
-  import { askDelete } from '../lib/confirm.svelte.js';
-  import { qty, money, date, pic, parseQty } from '../lib/format.js';
+  import { ask, askDelete, askText } from '../lib/confirm.svelte.js';
+  import { qty, money, date, pic, parseQty, euro } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
+  import { notifyReceipt } from '../lib/wenr.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import FormDialog from '../components/FormDialog.svelte';
   import Photo from '../components/Photo.svelte';
@@ -26,6 +27,40 @@
   let recv = $state(null);
   let recvQty = $state('');
   let recvBox = $state(null);
+  // the receipts of an order line, each can be taken back (Wareneingang zurücknehmen)
+  let rcOpen = $state(false);
+  let rcLine = $state(null);
+  let rcList = $state([]);
+  let rcBusy = $state(false);
+  async function openReceipts(o) {
+    rcLine = o;
+    rcList = [];
+    rcOpen = true;
+    try { rcList = await api.get(`/orders/${o.id}/receipts`); } catch (e) { fail(e); }
+  }
+  async function takeBack(rc) {
+    const n = await askText({ title: t('orders.take_back'), label: t('orders.take_back_qty', { rest: qty(rc.rest) }), value: String(rc.rest) });
+    if (n === null) return;
+    const stueck = parseQty(n);
+    if (stueck == null || stueck <= 0 || stueck > rc.rest) { fail(new Error(t('orders.take_back_bad', { rest: qty(rc.rest) }))); return; }
+    const grund = await askText({ title: t('orders.take_back'), label: t('orders.take_back_reason') });
+    if (grund === null) return;
+    const yes = await ask({
+      title: t('orders.take_back'),
+      text: t('orders.take_back_text', { n: qty(stueck), ort: rc.ort ?? '–', betrag: rc.betrag != null ? euro(rc.betrag) : '–' }),
+      ok: t('orders.take_back_ok'),
+      danger: true,
+    });
+    if (!yes) return;
+    rcBusy = true;
+    try {
+      const r = await api.post(`/orders/receipts/${rc.bewegung_id}/reverse`, { confirm: true, stueck, grund });
+      toast(t('orders.taken_back', { n: qty(r.stueck), betrag: r.betrag != null ? euro(r.betrag) : '–' }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
+      rcList = await api.get(`/orders/${rcLine.id}/receipts`);
+      changed();
+    } catch (e) { fail(e); } finally { rcBusy = false; }
+  }
   // goods receipt assistant: a whole delivery, item by item
   let giOpen = $state(false);
   let giPreset = $state(null);
@@ -148,6 +183,8 @@
         kiste_id: recvBox ? Number(recvBox) : null,
       });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
+      // goods received not invoiced: why no WE/RE booking was written, which invoice took the goods
+      notifyReceipt(r, { t, euro, toast });
       recvOpen = false;
       changed();
     } catch (err) { fail(err); }
@@ -217,6 +254,7 @@
                         </td>
                         <td class="num rowbtns">
                           {#if !archive && canReceive(o)}<button class="btn small primary" onclick={() => openReceive(o)}>{t('orders.receive')}</button>{/if}
+                          {#if o.lager_mengevpesum > 0}<button class="btn small quiet" onclick={() => openReceipts(o)}>{t('orders.receipts')}</button>{/if}
                           <button class="btn small quiet" onclick={() => edit(o)}>{t('common.edit')}</button>
                           <button class="btn small quiet" onclick={() => setArchive(o, !archive)}>{archive ? t('orders.unarchive') : t('orders.archive_it')}</button>
                           <button class="btn small quiet danger" onclick={() => del(o)} aria-label={t('common.delete')}>✕</button>
@@ -259,6 +297,36 @@
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (recvOpen = false)}>{t('common.cancel')}</button>
     <button class="btn primary" type="submit" form={formId}>{t('orders.receive')}</button>
+  {/snippet}
+</Modal>
+
+<Modal bind:open={rcOpen} title={t('orders.receipts')} width={640} name="order-receipts">
+  {#if rcLine}
+    <p class="muted">{rcLine.bauteil ?? rcLine.bezeichnung} {rcLine.variante ?? ''} · {sup(rcLine).name ?? ''}</p>
+    {#if rcList.length}
+      <table class="data">
+        <thead><tr><th>{t('common.date')}</th><th>{t('storage.box')}</th><th class="num">{t('storage.pieces')}</th><th class="num">{t('orders.taken_back_col')}</th><th class="num">{t('wenr.booked')}</th><th class="num">{t('wenr.open')}</th><th></th></tr></thead>
+        <tbody>
+          {#each rcList as rc (rc.bewegung_id)}
+            <tr>
+              <td>{date(rc.datum)}</td>
+              <td>{rc.ort ?? '–'}</td>
+              <td class="num mono">{qty(rc.stueck)}</td>
+              <td class="num mono">{rc.zurueck ? qty(rc.zurueck) : ''}</td>
+              <td class="num mono">{rc.betrag != null ? euro(rc.betrag) : '–'}</td>
+              <td class="num mono">{rc.offen != null ? euro(rc.offen) : '–'}</td>
+              <td class="num">{#if rc.rest > 0}<button class="btn small quiet danger" disabled={rcBusy} onclick={() => takeBack(rc)}>{t('orders.take_back')}</button>{/if}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="small muted">{t('orders.take_back_hint')}</p>
+    {:else}
+      <p class="muted">{t('orders.no_receipts')}</p>
+    {/if}
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (rcOpen = false)}>{t('common.close')}</button>
   {/snippet}
 </Modal>
 

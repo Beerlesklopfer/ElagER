@@ -4,6 +4,48 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Wareneingang ohne Rechnung: WE/RE-Verrechnung (`feat/we-re-verrechnung`)
+
+- **Einlagern bucht den Wareneingang** – mit oder ohne Bestellschein: Hat eine Bestellposition einen Lieferanten und einen Preis und sind Firmendaten angelegt, bucht ElageR beim Einlagern in derselben Transaktion wie die Lagerbewegung **Wareneingang an WE/RE-Verrechnung**.
+  - Lieferant und Preis vom versendeten Bestellschein (`BE…`), sonst vom aktiven Lieferanten der Position. Betrag: Stück × Stückpreis, als Kleinunternehmer brutto.
+  - Je Lagerbewegung genau eine Buchung; ein Trigger lehnt eine zweite ab.
+  - In festgeschriebenen Monaten bucht ElageR zum 1. des ersten offenen Monats.
+  - Die Buchhaltung blockiert das Einlagern nie: Ohne Preis, ohne Firmendaten am Tag oder mit fehlerhafter Kontenzuordnung wird nur eingelagert, mit Hinweis. „Ohne Preis“ zeigt die Oberfläche einmal je Sitzung.
+  - Die Buchungen laufen unter dem Recht „Bestand“.
+- **Freigabe der Lieferantenrechnung:** Die Freigabe verrechnet offene Wareneingänge desselben Lieferanten, älteste zuerst, nie mehr als offen und nie mehr als der Beleg: **WE/RE an Verbindlichkeiten**. Nur der Rest (Versand, Mehrpreis) geht auf den Aufwand; der Bestätigungstext zeigt die Aufteilung.
+  - Zuordnung: ausgewählte Wareneingänge, sonst der Bestellschein, sonst die neue **Auftragsnr. des Lieferanten** am Beleg (aus der Bestellreferenz der E-Rechnung vorbelegt, z. B. Reichelt I-189846). Passt nichts, bietet der Freigabedialog die offenen Wareneingänge des Lieferanten zur Auswahl an; MCP `release_incoming_document` mit `bewegungen`.
+  - **Teilrechnung:** Der Rest bleibt offen.
+  - **Schlussrechnung:** Auf Rückfrage bzw. mit `schlussrechnung: true` wird der Rest gegen den Aufwand ausgeglichen; der Beleg merkt es sich, später eingelagerte Ware wird ebenfalls ganz ausgeglichen.
+  - **Ware nach der Rechnung:** ElageR gleicht sie sofort gegen den schon gebuchten Aufwand aus. Antwort und Oberfläche nennen Beleg und Betrag (`ausgleich`).
+  - **Gutschrift des Lieferanten:** verrechnet Ware, die nach der Rechnung zurückgenommen wurde.
+  - **Storno des Belegs:** Die Wareneingänge sind wieder offen.
+  - Hinweise der Freigabe erscheinen danach als Meldung.
+- **Wareneingang zurücknehmen:** Bestellungen → „Eingänge“ → „Zurücknehmen“, REST `POST /api/orders/receipts/{id}/reverse`, MCP `reverse_goods_receipt` (je `confirm: true`). Bucht die Stück vom selben Lagerplatz aus (abgelehnt, wenn dort zu wenig liegt), senkt die Liefermenge, setzt den Status auf bestellt bzw. Teillieferung zurück und storniert den Anteil der WE/RE-Buchung. War der Eingang schon berechnet, bleibt die Differenz bis zur Gutschrift auf dem WE/RE-Konto (Steuerberater prüft).
+- **WE/RE ausgleichen:** für Eingänge ohne kommende Rechnung oder Gutschrift, mit Grund. REST `POST /api/sales/we-re/settle`, MCP `settle_goods_receipts`, Knopf „Ausgleichen“ in der Liste.
+- **Liste „WE ohne Rechnung“** (Verkauf → Buchhaltung): offene Wareneingänge je Position, Bestellung und Lieferant mit Wert, Datum und Alter in Tagen („1 Tag“). REST `GET /api/sales/we-re`, MCP `goods_received_not_invoiced` (lesend).
+- **Nachbuchen** älterer Eingänge seit einem Datum: zuerst Vorschau mit dem Preis der Bestellposition, gebucht werden nur angehakte Eingänge. Eingänge, deren Lieferant ab dem Eingangstag freigegebene Belege hat, sind mit „prüfen“ markiert und nicht vorgewählt (sonst droht doppelter Aufwand). REST `POST /api/sales/we-re/backfill`, MCP `backfill_goods_receipts`, Probelauf als Vorgabe; jetzt 206 Werkzeuge.
+- **Konten:** SKR03 1792 bzw. SKR04 3630 „Sonstige Verrechnungskonten (Interimskonto)“, Buchungsfall `we_re_verrechnung`; **Steuerberater prüft**. SKR03 1792 wurde im Kontenrahmen ergänzt.
+- **Auswertungen:**
+  - **EÜR:** Einlagern, Zurücknehmen und Ausgleichen zählen nicht. Der verrechnete Teil zählt bei Zahlung als Wareneinkauf (Steuerberater prüft).
+  - **Ergebnis je Projekt:** Es trägt weiter den Rechnungsbetrag.
+  - **Summen- und Saldenliste:** Sie zeigt den offenen Betrag auf dem Verrechnungskonto.
+  - **DATEV:** Der Export übernimmt alle Buchungen mit ihren Sachkonten; das WE/RE-Konto wird nie Kreditoren-Sammelkonto.
+- **Sperren:** Einlagern und Rücknahme sperren den versendeten Bestellschein vor der Bestellposition, wie das Versenden; Versenden und Ändern eines Bestellscheins laufen nach einem Deadlock erneut. Die Sperre auf den Lieferanten verhindert doppeltes Verrechnen.
+- **DDL v43** (v42 ist die Datensicherung aus #199): `elager_buchung.Bewegung_ID` mit Index und Trigger, `elager_eingangsbeleg.Lieferant_Auftrag` und `.Schlussrechnung`, Tabelle `elager_we_ruecknahme` (nur anfügen), Buchungsfall `we_re_verrechnung`.
+- Oberfläche in DE/EN/FR/ES/PT; Handbuch „Rechnungen → Wareneingang ohne Rechnung“ und „Lager → Wareneingang zurücknehmen“, Konzept `docs/BUCHHALTUNG.md`.
+- **Tests:** Diese Fälle laufen auf SQLite und in der Server-Suite (PostgreSQL, MariaDB; die Suite legt dafür die EleLa-Lagertabellen an). Gesperrter Monat, netto, Fehlkonfiguration und Upgrade v41 → v43 laufen nur auf SQLite.
+  - Einlagern mit Preis bucht einmal, mit und ohne Bestellschein; ohne Preis wird nicht gebucht.
+  - Zweite Buchung derselben Bewegung wird abgelehnt.
+  - Teillieferung und Teilrechnung, Rechnung über den Eingängen (Preisdifferenz), Storno öffnet wieder, Schlussrechnung gleicht aus.
+  - Zuordnung über Auftragsnr. und Auswahl, ungültige Auswahl abgelehnt.
+  - Ware nach der Rechnung, auch nach einer Schlussrechnung.
+  - Zurücknehmen: teilweise, ganz, nach der Rechnung mit Gutschrift, zu wenig Bestand.
+  - Ausgleichen; Liste und Summen- und Saldenliste.
+  - EÜR erst bei Zahlung; Ergebnis je Projekt.
+  - Nachbuchen nur ausgewählter Eingänge, mit Preis der Position und „prüfen“.
+  - Fehlende Firmendaten und gleiche Konten blockieren das Einlagern nicht.
+  - DATEV-Vorschau ausgeglichen.
+
 ### 2026-12-19 – Datensicherung: `elager db backup` und `elager db restore`, Prozedur `elager_backup` (`feat/db-backup`)
 
 - **`elager db backup [<ordner>]`** (auch `elager --backup [<ordner>]`) sichert die Datenbank in einen Ordner: je Tabelle eine CSV-Datei (alle EleLa-Tabellen und `elager_*`; UTF-8, Kopfzeile, `NULL` als leeres Feld ohne Anführungszeichen und damit vom leeren Text unterscheidbar, Binärdaten hexadezimal, nach Primärschlüssel sortiert), `schema.txt` (Tabellen, Schlüssel, Indizes, Fremdschlüssel, Trigger, Funktionen, Sequenz- bzw. `AUTO_INCREMENT`-Stände), `MANIFEST` als letzte Datei mit `complete=1` und `SHA256SUMS`. Standardordner `[Backup] Ordner` in der `elager.ini` (Einstellungsseite mit Ordnerauswahl). Die Sicherung liest nur, braucht keinen angehaltenen Server und geht mit `--readonly`; Rückgabewert ≠ 0 bei jedem Fehler, `--replace` ersetzt eine frühere Sicherung im Ordner und löscht dabei nur die Dateien, die im `MANIFEST` der früheren Sicherung stehen (dazu `MANIFEST`, `schema.txt`, `SHA256SUMS`; jede andere Datei lehnt es ab, ohne etwas zu löschen). SQLite legt jede Datei neu an (`O_EXCL`, nur für den eigenen Benutzer lesbar, folgt keinem symbolischen Link) und verlangt einen eigenen, nicht für andere beschreibbaren Ordner. Ein Serverordner, den der aufrufende Benutzer nicht lesen darf, gilt als „hier nicht sichtbar“ statt als Fehler.

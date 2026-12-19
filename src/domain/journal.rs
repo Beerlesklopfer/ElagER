@@ -123,6 +123,14 @@ pub struct Booking {
     pub periode: String,
     /// project of a manual booking (J3, v38)
     pub projekt_id: Option<i64>,
+    /// stock movement of a WE/RE booking (goods received not invoiced, v43)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bewegung_id: Option<i64>,
+}
+
+/// The column `Bewegung_ID` exists (v43).
+pub(crate) fn has_movement(schema: &Schema) -> bool {
+    schema.has_col(TABLE, "Bewegung_ID")
 }
 
 /// The column `Eingangsbeleg_ID` exists (v35; a read-only server may run on an older journal).
@@ -131,7 +139,7 @@ pub(crate) fn has_incoming(schema: &Schema) -> bool {
 }
 
 pub(crate) fn select_sql(tx_backend: crate::db::Backend, incoming: bool) -> String {
-    select_sql_with(tx_backend, incoming, false)
+    select_sql_with(tx_backend, incoming, false, false)
 }
 
 /// The column `Projekt_ID` exists (v38).
@@ -141,16 +149,18 @@ pub(crate) fn has_project(schema: &Schema) -> bool {
 
 /// The SELECT of the journal for `schema` (every column it has).
 pub(crate) fn select_for(backend: crate::db::Backend, schema: &Schema) -> String {
-    select_sql_with(backend, has_incoming(schema), has_project(schema))
+    select_sql_with(backend, has_incoming(schema), has_project(schema), has_movement(schema))
 }
 
-fn select_sql_with(tx_backend: crate::db::Backend, incoming: bool, project: bool) -> String {
+fn select_sql_with(tx_backend: crate::db::Backend, incoming: bool, project: bool, movement: bool) -> String {
     format!(
         "SELECT ID, Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, {}, Waehrung, Buchungsfall, \
-         Belegart, Belegnr, Rechnung_ID, {} AS Eingangsbeleg_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode, {} AS Projekt_ID FROM {TABLE}",
+         Belegart, Belegnr, Rechnung_ID, {} AS Eingangsbeleg_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode, {} AS Projekt_ID, \
+         {} AS Bewegung_ID FROM {TABLE}",
         dcol(tx_backend, "Betrag"),
         if incoming { "Eingangsbeleg_ID" } else { "NULL" },
-        if project { "Projekt_ID" } else { "NULL" }
+        if project { "Projekt_ID" } else { "NULL" },
+        if movement { "Bewegung_ID" } else { "NULL" }
     )
 }
 
@@ -179,6 +189,7 @@ pub(crate) fn booking_of(r: &Row) -> Result<Booking> {
         text: opt("text"),
         periode: text(r, "periode"),
         projekt_id: r.int("projekt_id"),
+        bewegung_id: r.int("bewegung_id"),
     })
 }
 
@@ -203,6 +214,8 @@ pub(crate) struct Post {
     pub(crate) eingangsbeleg_id: Option<i64>,
     /// project of a manual booking (J3, v38)
     pub(crate) projekt_id: Option<i64>,
+    /// stock movement of a WE/RE booking (v43)
+    pub(crate) bewegung_id: Option<i64>,
 }
 
 /// `JJJJ-MM` of a date.
@@ -316,6 +329,10 @@ async fn post_at(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
         Some(_) => (", Projekt_ID", ", ?"),
         None => ("", ""),
     };
+    let (bw_col, bw_val) = match p.bewegung_id {
+        Some(_) => (", Bewegung_ID", ", ?"),
+        None => ("", ""),
+    };
     // a manual booking (own receipt) is its own document: its number is the booking number
     let belegnr = if p.belegnr.trim().is_empty() && p.belegart == KIND_OWN { nr.clone() } else { p.belegnr.clone() };
     let mut params = vec![
@@ -344,12 +361,15 @@ async fn post_at(tx: &mut Tx, actor: &Actor, p: &Post) -> Result<String> {
     if let Some(pr) = p.projekt_id {
         params.push(Value::Int(pr));
     }
+    if let Some(bw) = p.bewegung_id {
+        params.push(Value::Int(bw));
+    }
     insert(
         tx,
         &format!(
             "INSERT INTO {TABLE} (Buchungsnr, Belegdatum, Erfasst_Am, Erfasst_Von, Soll_Konto, Haben_Konto, Kontenrahmen, Betrag, Waehrung, \
-             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode{eb_col}{pr_col}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{eb_val}{pr_val})",
+             Buchungsfall, Belegart, Belegnr, Rechnung_ID, Adr_ID, Bankkonto_ID, Gegen_Bankkonto_ID, Storno_Von_ID, Text, Periode{eb_col}{pr_col}{bw_col}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, {}, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{eb_val}{pr_val}{bw_val})",
             decimal::param(Scale::Money)
         ),
         params,
@@ -651,6 +671,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 text: format!("Rechnung {nummer} {kunde}"),
                 eingangsbeleg_id: None,
                 projekt_id: None,
+                bewegung_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -681,6 +702,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 text: format!("Zahlung {nummer} (nachgebucht)"),
                 eingangsbeleg_id: None,
                 projekt_id: None,
+                bewegung_id: None,
             };
             done.push(post(tx, actor, &p).await?);
             rows = invoice_rows(tx, id).await?;
@@ -718,6 +740,7 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
                 text: format!("Storno {nummer} durch {snr}"),
                 eingangsbeleg_id: None,
                 projekt_id: None,
+                bewegung_id: None,
             };
             done.push(post(tx, actor, &p).await?);
         }
@@ -905,6 +928,7 @@ pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &P
         text: format!("Zahlung {nummer} {kunde}"),
         eingangsbeleg_id: None,
         projekt_id: None,
+        bewegung_id: None,
     };
     // all accounts are resolved before the first row is written
     let discount = skonto.map(|s| acc.get(DISCOUNT_SMALL).map(|k| (s, k))).transpose()?;
@@ -1042,6 +1066,7 @@ pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i6
             text: format!("Storno {what} {} ({nummer})", b.buchungsnr),
             eingangsbeleg_id: None,
             projekt_id: None,
+            bewegung_id: None,
         };
         done.push(post(tx, actor, &p).await?);
     }
@@ -1168,6 +1193,7 @@ pub(crate) async fn refund_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &RefundInp
         text: format!("Erstattung {nummer} {}", text(&h, "kunde_name")),
         eingangsbeleg_id: None,
         projekt_id: None,
+        bewegung_id: None,
     };
     done.push(post(tx, actor, &post_).await?);
     let (new_status, saldo) = settle(tx, id, &status, &f, am).await?;
