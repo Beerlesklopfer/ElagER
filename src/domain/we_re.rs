@@ -1528,6 +1528,40 @@ async fn on_reversal(tx: &mut Tx, actor: &Actor, line: &Row, mid: i64, q: f64, p
     Ok(out)
 }
 
+/// Order lines of `ids` whose receipts were booked on WE/RE and have nothing
+/// open there any more (all invoiced, or settled by hand): at least one
+/// receipt booking, every movement of the line with open = 0. A line without
+/// any WE/RE receipt booking (EleLa, before v43, no bookkeeping) is not in it.
+pub(crate) async fn lines_cleared(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+    let mut out = std::collections::HashSet::new();
+    if ids.is_empty() || !available(&*db.schema().await) {
+        return Ok(out);
+    }
+    let select = journal::select_for(db.backend, &*db.schema().await);
+    for chunk in ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+        let mut line_of: BTreeMap<i64, i64> = BTreeMap::new();
+        for r in db.query(&format!("SELECT ID AS id, Bestellen_ID AS line FROM bauteilbewegung WHERE Bestellen_ID IN ({marks})"), &params).await? {
+            if let (Some(m), Some(l)) = (r.int("id"), r.int("line")) {
+                line_of.insert(m, l);
+            }
+        }
+        let sql = format!("{select} WHERE Bewegung_ID IN (SELECT m.ID FROM bauteilbewegung m WHERE m.Bestellen_ID IN ({marks})) ORDER BY ID");
+        let rows: Vec<Booking> = db.query(&sql, &params).await?.iter().map(journal::booking_of).collect::<Result<_>>()?;
+        // per line: (has a receipt booking, something open)
+        let mut state: BTreeMap<i64, (bool, bool)> = BTreeMap::new();
+        for m in open_moves(rows) {
+            let Some(l) = line_of.get(&m.bewegung_id) else { continue };
+            let s = state.entry(*l).or_default();
+            s.0 = true;
+            s.1 |= !m.offen.is_zero();
+        }
+        out.extend(state.into_iter().filter(|(_, (any, open))| *any && !*open).map(|(l, _)| l));
+    }
+    Ok(out)
+}
+
 /// A receipt of an order line with what was taken back and its WE/RE.
 #[derive(Debug, Clone, Serialize)]
 pub struct LineReceipt {

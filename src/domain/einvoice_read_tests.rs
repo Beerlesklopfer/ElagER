@@ -88,6 +88,22 @@ pub(crate) fn plain_pdf() -> Vec<u8> {
     crate::domain::invoicepdf::render_plain(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &einvoice::template_data(&doc), None, doc.datum).unwrap()
 }
 
+/// A small business has a tax number, no VAT id: the seller's tax number is
+/// read as well (CII scheme FC, UBL tax scheme other than VAT) – the IMAP
+/// fetch recognises own invoices by it.
+#[test]
+fn seller_tax_number_is_read() {
+    let mut doc = supplier_doc();
+    doc.verkaeufer.ustidnr = String::new();
+    doc.verkaeufer.steuernummer = "123/456/78901".into();
+    let r = read("rechnung.xml", einvoice::cii_xml(&doc).as_bytes());
+    assert_eq!((r.lieferant_ustid.as_deref(), r.lieferant_steuernr.as_deref()), (None, Some("123/456/78901")));
+    let ubl = UBL.replace("<cbc:CompanyID>DE987654321</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID>", "<cbc:CompanyID>123/456/78901</cbc:CompanyID><cac:TaxScheme><cbc:ID>FC</cbc:ID>");
+    let r = read("rechnung.xml", ubl.as_bytes());
+    assert_eq!((r.lieferant_ustid.as_deref(), r.lieferant_steuernr.as_deref()), (None, Some("123/456/78901")));
+    assert_eq!(read("rechnung.xml", UBL.as_bytes()).lieferant_steuernr, None);
+}
+
 #[test]
 fn zugferd_pdf_prefills_from_the_embedded_xml() {
     let r = read("R-4711.pdf", &zugferd_pdf());

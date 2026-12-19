@@ -76,7 +76,7 @@ pub const DISCOUNT_SMALL: &str = "skonto_kleinunternehmer";
 pub const BANK_FEES: &str = "nebenkosten_geldverkehr";
 
 /// Longest booking text (DATEV).
-const TEXT_MAX: usize = 60;
+pub(crate) const TEXT_MAX: usize = 60;
 
 const NEEDS_V32: &str = "Das Buchungsjournal fehlt (ElageR-Erweiterung v32): ElageR einmal mit beschreibbarer Datenbank starten";
 
@@ -266,6 +266,14 @@ pub(crate) async fn shifted_date(tx: &mut Tx, d: NaiveDate) -> Result<Option<Nai
 /// The note on a document booked late (B1 of the review of #191).
 pub(crate) fn late_note(d: NaiveDate) -> String {
     format!("Beleg vom {}", einvoice::de_date(d))
+}
+
+/// The real date of a booking moved out of a locked period: the date of
+/// "(Beleg vom …)" at the end of its text ([`post`]), if it is before `booked`.
+pub(crate) fn late_date(text: &str, booked: NaiveDate) -> Option<NaiveDate> {
+    let t = text.trim_end().strip_suffix(')')?;
+    let (_, d) = t.rsplit_once("(Beleg vom ")?;
+    NaiveDate::parse_from_str(d.trim(), "%d.%m.%Y").ok().filter(|d| *d < booked)
 }
 
 /// Takes a shared lock on the company rows: `periods::lock` takes them

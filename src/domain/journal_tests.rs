@@ -528,3 +528,12 @@ async fn upgrade_adds_journal_and_cases() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'umsatzsteuer_7'").await, 0);
     assert!(available(&*db.schema().await));
 }
+
+#[test]
+fn late_date_from_the_note() {
+    let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+    assert_eq!(late_date("Zahlung EB2025-0001 (Beleg vom 20.11.2025)", d("2025-12-01")), Some(d("2025-11-20")));
+    assert_eq!(late_date("Zahlung EB2025-0001", d("2025-12-01")), None);
+    assert_eq!(late_date("Zahlung (Beleg vom 20.11.2025) Rest", d("2025-12-01")), None, "only at the end");
+    assert_eq!(late_date("x (Beleg vom 02.12.2025)", d("2025-12-01")), None, "not after the booking day");
+}
