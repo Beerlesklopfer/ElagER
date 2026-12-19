@@ -17,6 +17,7 @@
   import UserSettings from '../components/UserSettings.svelte';
   import CompanySettings from '../components/CompanySettings.svelte';
   import MailSettings from '../components/MailSettings.svelte';
+  import ProfileSettings from '../components/ProfileSettings.svelte';
   import { auth, can, loggedIn, loginName, logout, changePassword } from '../lib/auth.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import Modal from '../components/Modal.svelte';
@@ -187,6 +188,9 @@
       <span class="hint">{t('settings.exe_hint')}</span>
     </label>
   </section>
+
+  <!-- the own contact data and mailbox (v45, logged in only) -->
+  {#if loggedIn() && app.info?.elager_ddl_version >= 45}<ProfileSettings />{/if}
 
   {#if app.info}
     <section class="panel">

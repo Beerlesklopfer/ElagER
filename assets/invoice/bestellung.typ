@@ -117,6 +117,10 @@
 #v(inhalt-y - rand-oben)
 
 #text(size: 14pt, weight: "bold", "Bestellung " + data.nummer)
+#if data.at("ansprechpartner", default: none) != none [
+  #v(-0.3em)
+  Ihr Ansprechpartner: #data.ansprechpartner
+]
 #v(0.5em)
 Hiermit bestellen wir zur Lieferung an:
 #v(-0.2em)

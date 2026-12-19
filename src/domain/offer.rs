@@ -1062,6 +1062,8 @@ fn doc_of(h: &Row, pos: &[OfferLine], c: &invoice::Company, small: bool, datum: 
         projekt,
         einleitung: h.text("einleitung").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| set.intro()),
         angebot: None,
+        kontakt: None,
+        ansprechpartner: None,
     }
 }
 
@@ -1076,7 +1078,13 @@ async fn predecessor_number(tx: &mut Tx, h: &Row) -> Result<Option<String>> {
 /// Preview of draft `id` as PDF: "ENTWURF" in place of the number and across
 /// every page; nothing stored, no number taken. Read-only.
 pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
+    preview_as(db, store, id, "").await
+}
+
+/// [`preview`] with the clerk the offer would name when `user` finalized it.
+pub async fn preview_as(db: &Db, store: &Store, id: i64, user: &str) -> Result<Vec<u8>> {
     ensure(db).await?;
+    let clerk = super::clerk::current(db, user, "angebot", id).await?;
     let mut tx = db.begin_read().await?;
     let h = header(&mut tx, id, false).await?;
     if text(&h, "status") != DRAFT {
@@ -1095,7 +1103,8 @@ pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
         None => None,
     };
     let kunde_nr = customer_no(&mut tx, &h).await?;
-    let doc = doc_of(&h, &pos, &c, c.kleinunternehmer, today, "ENTWURF", kunde_nr, projekt, &set);
+    let mut doc = doc_of(&h, &pos, &c, c.kleinunternehmer, today, "ENTWURF", kunde_nr, projekt, &set);
+    doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let gueltig = invoice::date(&h, "gueltig_bis").unwrap_or_else(|| today + chrono::Days::new(set.valid_days() as u64));
     let schluss = h.text("schluss").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| set.closing());
     let vorg = predecessor_number(&mut tx, &h).await?;
@@ -1199,7 +1208,10 @@ async fn finalize_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<
         Some(p) => invoice::project_name(&mut tx, p).await?,
         None => None,
     };
-    let doc = doc_of(&h, &pos, &c, small, today, &nummer, kunde_nr.clone(), projekt, &set);
+    let mut doc = doc_of(&h, &pos, &c, small, today, &nummer, kunde_nr.clone(), projekt, &set);
+    // the clerk (logged-in user) as snapshot, in this transaction
+    let clerk = super::clerk::ensure_tx(&mut tx, "angebot", id, &actor.user).await?;
+    doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let schluss = h.text("schluss").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).unwrap_or_else(|| set.closing());
     let vorg = predecessor_number(&mut tx, &h).await?;
     let data = template_data(&doc, Some(gueltig), &schluss, vorg.as_deref());
@@ -1464,6 +1476,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ("projekt", "Projekt"),
     ("fassung", "Fassung (1, 2 …)"),
     ("firma", "eigener Firmenname"),
+    ("sachbearbeiter", "Name des Sachbearbeiters (angemeldeter Benutzer, Anzeigename)"),
+    ("sachbearbeiter_funktion", "Funktion des Sachbearbeiters"),
+    ("sachbearbeiter_telefon", "Telefon des Sachbearbeiters"),
+    ("sachbearbeiter_email", "E-Mail des Sachbearbeiters"),
 ];
 
 pub const DEFAULT_SUBJECT: &str = "Angebot {{nummer}}";
@@ -1529,10 +1545,11 @@ fn refusal(o: &Offer) -> Option<String> {
 
 /// The send log exists.
 async fn log(db: &Db, id: i64) -> Result<Vec<LogEntry>> {
+    let konto = if db.schema().await.has_col(LOG, "konto") { ", v.Konto" } else { "" };
     let rows = db
         .query(
             &format!(
-                "SELECT v.ID, v.Zeit, v.An, v.Bcc, v.Absender, v.Betreff, v.Message_ID, v.Benutzer, v.Ok, v.Fehler FROM {LOG} v \
+                "SELECT v.ID, v.Zeit, v.An, v.Bcc, v.Absender, v.Betreff, v.Message_ID, v.Benutzer, v.Ok, v.Fehler{konto} FROM {LOG} v \
                  JOIN {TABLE} a ON a.ID = v.Angebot_ID WHERE a.Kosten_ID = ? ORDER BY v.Zeit DESC, v.ID DESC"
             ),
             &[Value::Int(id)],
@@ -1552,6 +1569,7 @@ async fn log(db: &Db, id: i64) -> Result<Vec<LogEntry>> {
                 betreff: t("betreff"),
                 message_id: t("message_id"),
                 benutzer: t("benutzer"),
+                konto: t("konto"),
                 ok: r.int("ok").unwrap_or(0) != 0,
                 fehler: t("fehler"),
             }
@@ -1581,6 +1599,8 @@ struct Attempt<'a> {
     betreff: &'a str,
     message_id: Option<&'a str>,
     fehler: Option<&'a str>,
+    /// the sending mail account (short name)
+    konto: Option<&'a str>,
 }
 
 async fn write_log(db: &Db, actor: &Actor, id: i64, a: &Attempt<'_>) -> Result<i64> {
@@ -1602,6 +1622,9 @@ async fn write_log(db: &Db, actor: &Actor, id: i64, a: &Attempt<'_>) -> Result<i
     d.insert("benutzer".into(), Value::Text(cut(&actor.user, 100)));
     d.insert("ok".into(), Value::Int(a.fehler.is_none() as i64));
     d.insert("fehler".into(), opt(a.fehler, 4000));
+    if tx.schema.has_col(LOG, "konto") {
+        d.insert("konto".into(), opt(a.konto, 32));
+    }
     let n = crud::insert(&mut tx, LOG, &d).await?;
     tx.commit().await?;
     Ok(n)
@@ -1628,6 +1651,8 @@ pub struct Prepared {
     pub schon_versendet: bool,
     /// a finalized newer version exists: sending needs `trotz_ersetzt`
     pub ersetzt_warnung: Option<String>,
+    /// the clerk the mail names (stored at finalizing, else the user who sends)
+    pub sachbearbeiter: Option<super::clerk::Clerk>,
 }
 
 /// Company name, e-mail and the offer defaults valid today.
@@ -1640,7 +1665,7 @@ async fn company_now(db: &Db) -> Result<(String, Option<String>, Settings)> {
 }
 
 /// Prefilled data of the send dialog.
-pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared> {
+pub async fn prepare(db: &Db, status: mail::Status, actor: &Actor, id: i64) -> Result<Prepared> {
     let o = get(db, id).await?;
     if let Some(why) = refusal(&o) {
         return Err(invalid(why));
@@ -1649,11 +1674,13 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
     // BCC: the sending mail account's own address, else the company e-mail
     let bcc = status.bcc.clone().or(own_mail);
     let r = super::address_emails::resolve_rows(db, o.adr_id, super::address_emails::FOR_OFFER).await?;
-    let vals = values(&o, &firma, &salutation_of(r.rows.first()));
+    let clerk = super::clerk::current(db, &actor.user, "angebot", id).await?;
+    let mut vals = values(&o, &firma, &salutation_of(r.rows.first()));
+    vals.extend(super::clerk::values(clerk.as_ref()));
     let s = own(&set.mail_betreff).unwrap_or_else(|| DEFAULT_SUBJECT.into());
-    let t = own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into());
-    // the signature of the sending account, visible and editable in the dialog
-    let sig = super::signature::rendered(db, status.signatur.as_deref()).await?;
+    let t = super::clerk::drop_empty_lines(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), clerk.as_ref());
+    // the footer of the organisation, visible and editable in the dialog
+    let sig = super::mail_footer::rendered(db, clerk.as_ref()).await?;
     Ok(Prepared {
         angebot_id: id,
         entwuerfe: super::doc_drafts::list(db, "angebot", id).await?,
@@ -1663,7 +1690,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         an_quelle: r.source,
         bcc,
         betreff: render_subject(&s, &vals),
-        text: super::signature::append(&render(&t, &vals), sig.as_deref()),
+        text: super::mail_footer::append(&render(&t, &vals), sig.as_deref()),
         anhang: match &o.nummer {
             Some(n) => format!("{n}.pdf"),
             None => "{{nummer}}.pdf".into(),
@@ -1672,6 +1699,7 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64) -> Result<Prepared>
         schon_versendet: is_unlogged(db, id) || o.versand.iter().any(|e| e.ok),
         ersetzt_warnung: superseded(&o),
         versand: o.versand,
+        sachbearbeiter: clerk,
     })
 }
 
@@ -1769,7 +1797,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         return Err(invalid(why));
     }
     check_superseded(&o, req.trotz_ersetzt)?;
-    let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
+    let mut cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
     let draft = o.status == DRAFT;
     if draft && !req.abschliessen {
@@ -1821,14 +1849,25 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         Some("") => return Err(invalid("Betreff ist leer")),
         Some(b) => b.to_string(),
     };
+    // the clerk as it will be stored at finalizing (a finalized offer keeps its own)
+    let clerk = match draft {
+        true => super::clerk::of_user(db, &actor.user).await?,
+        false => super::clerk::ensure(db, &actor.user, "angebot", id).await?,
+    };
+    if let Some(r) = super::clerk::reply_to(clerk.as_ref(), &cfg.sender) {
+        cfg.reply_to = Some(r);
+    }
+    let footer = super::mail_footer::rendered(db, clerk.as_ref()).await?;
     let text_tpl = match req.text.as_deref() {
-        // the template with the account's signature (the dialog shows both)
-        None => super::signature::append(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), super::signature::rendered(db, cfg.signatur.as_deref()).await?.as_deref()),
+        // the template with the footer (the dialog shows both)
+        None => super::mail_footer::append(&super::clerk::drop_empty_lines(&own(&set.mail_text).unwrap_or_else(|| DEFAULT_TEXT.into()), clerk.as_ref()), footer.as_deref()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
-        Some(t) => t.to_string(),
+        // the footer goes under every mail: added unless the text has it (or its own)
+        Some(t) => super::mail_footer::ensure(t, footer.as_deref()),
     };
     let rendered = |o: &Offer| -> Result<(String, String)> {
-        let vals = values(o, &firma, &anrede);
+        let mut vals = values(o, &firma, &anrede);
+        vals.extend(super::clerk::values(clerk.as_ref()));
         let (b, t) = (render_subject(&subject_tpl, &vals), render(&text_tpl, &vals));
         if t.chars().count() > MAX_MAIL_TEXT {
             return Err(invalid(format!("Text: höchstens {MAX_MAIL_TEXT} Zeichen")));
@@ -1853,7 +1892,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         Err(e) if req.entwurf => return Err(e),
         Err(e) => {
             let msg = e.to_string();
-            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
+            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg), konto: cfg.konto.as_deref() };
             if let Err(le) = write_log(db, actor, id, &a).await {
                 tracing::error!("Versandprotokoll zu Angebot #{id} nicht geschrieben: {le}");
             }
@@ -1875,7 +1914,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             tracing::info!("Angebot {nummer} per E-Mail an {an_text} versendet von {} ({mid})", actor.user);
-            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
+            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None, konto: cfg.konto.as_deref() };
             let (log_id, warnung) = match write_log(db, actor, id, &a).await {
                 Ok(l) => (l, None),
                 Err(e) => {
@@ -1897,7 +1936,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
         }
         Err(e) => {
             let msg = e.to_string();
-            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
+            let a = Attempt { an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg), konto: cfg.konto.as_deref() };
             if let Err(le) = write_log(db, actor, id, &a).await {
                 tracing::error!("Versandprotokoll zu Angebot #{id} nicht geschrieben: {le}");
             }
@@ -1910,7 +1949,7 @@ pub async fn send(db: &Db, store: &Store, cfg: Result<mail::Config>, actor: &Act
 /// row the dialog would have written. Returns the project and warnings.
 pub async fn log_from_draft(db: &Db, actor: &Actor, r: &super::doc_drafts::Row, sent: &super::doc_drafts::SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
     let o = get(db, r.beleg_id).await?;
-    let a = Attempt { an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None };
+    let a = Attempt { an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None, konto: sent.konto.as_deref() };
     tracing::info!("Angebot {} aus der Mail-App versendet ({}) von {}", o.nummer.clone().unwrap_or_default(), sent.message_id, actor.user);
     let mut warn = Vec::new();
     if let Err(e) = write_log(db, actor, r.beleg_id, &a).await {

@@ -27,6 +27,9 @@
 
   let available = $state(true);
   let accounts = $state([]);
+  // the footer of the organisation for this user and the account a new mail starts with
+  let footer = $state(null);
+  let preferred = $state(null);
   let loaded = $state(false);
   // per account: { folders, error, loading, collapsed }
   let trees = $state({});
@@ -77,10 +80,12 @@
       const r = await api.get('/mail/accounts');
       available = r.verfuegbar;
       accounts = r.konten;
+      footer = r.fusszeile ?? null;
+      preferred = r.vorgabe ?? null;
     } catch (e) { fail(e); }
     loaded = true;
     for (const a of imapAccounts) loadTree(a.id);
-    const first = imapAccounts.find((a) => a.standard) ?? imapAccounts[0];
+    const first = imapAccounts.find((a) => a.id === preferred) ?? imapAccounts.find((a) => a.standard) ?? imapAccounts[0];
     if (first) choose(first.id, 'INBOX');
   }
 
@@ -318,7 +323,8 @@
     composeInit = { ...init };
     composeOpen = true;
   }
-  const newMail = () => compose({ konto_id: cur.konto ?? imapAccounts[0]?.id ?? accounts[0]?.id, titel: t('mail.new') });
+  // a new mail goes out from the own mailbox when there is one
+  const newMail = () => compose({ konto_id: preferred ?? cur.konto ?? imapAccounts[0]?.id ?? accounts[0]?.id, titel: t('mail.new') });
 
   async function respond(art) {
     const m = one;
@@ -684,7 +690,7 @@
   </section>
 </div>
 
-<MailCompose bind:open={composeOpen} accounts={accounts} init={composeInit} onsent={sent} />
+<MailCompose bind:open={composeOpen} accounts={accounts} {footer} init={composeInit} onsent={sent} />
 
 <Modal bind:open={linkOpen} title={t('mail.link_title')} width={480}>
   <form id="mail-link" onsubmit={saveLink} class="dlg">

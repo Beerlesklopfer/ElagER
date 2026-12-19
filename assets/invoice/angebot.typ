@@ -143,6 +143,10 @@
   #v(-0.3em)
   Projekt: #data.projekt
 ]
+#if data.at("ansprechpartner", default: none) != none [
+  #v(-0.3em)
+  Ihr Ansprechpartner: #data.ansprechpartner
+]
 #v(0.5em)
 #if data.einleitung != "" [
   #data.einleitung

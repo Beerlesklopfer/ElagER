@@ -276,7 +276,7 @@ async fn settings_and_mail() {
     // recipients by purpose angebot before the address's e-mail
     let row = crate::domain::address_emails::AdrEmailInput { zweck: Some("angebot".into()), email: "einkauf@example.com".into(), ..Default::default() };
     crate::domain::address_emails::replace(&db, &actor(), 1, &[row]).await.unwrap();
-    let p = prepare(&db, Default::default(), id).await.unwrap();
+    let p = prepare(&db, Default::default(), &actor(), id).await.unwrap();
     assert!(p.entwurf);
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("einkauf@example.com", "angebot"));
     assert_eq!(p.betreff, "Unser Angebot {{nummer}}");
@@ -379,8 +379,9 @@ async fn offer_draft_and_signature() {
     use crate::domain::doc_drafts;
     let (_dir, db, store) = setup(true).await;
     let id = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("Gerät", "1", "50")]), ..Default::default() }).await.unwrap();
-    let st = crate::mail::Status { signatur: Some("{{firma}}".into()), ..Default::default() };
-    let p = prepare(&db, st, id).await.unwrap();
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{firma}}"), true).await.unwrap();
+    let st = crate::mail::Status::default();
+    let p = prepare(&db, st, &actor(), id).await.unwrap();
     assert!(p.text.ends_with("\n\n-- \nMusterwerkstatt Elektronik"), "{}", p.text);
     let (mut cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
     let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])));

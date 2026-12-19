@@ -128,8 +128,6 @@ pub struct Config {
     pub filer: Option<Filer>,
     /// own CA (PEM) trusted besides the webpki roots (`[Mail.<Kurzname>] CA`)
     pub ca: Option<std::path::PathBuf>,
-    /// the account's signature as entered (placeholders not filled yet)
-    pub signatur: Option<String>,
     /// IMAP of the account, for drafts (`crate::belegdraft`): None without
     /// IMAP, Err: why it cannot be used (no password …)
     pub(crate) imap: Option<std::result::Result<(i64, crate::imap::Settings), String>>,
@@ -171,13 +169,13 @@ pub struct Status {
     /// address of "BCC an mich" when an account sends (its own address)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bcc: Option<String>,
-    /// the account's signature as entered (placeholders not filled yet)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signatur: Option<String>,
     /// the IMAP folder a copy of each sent message goes into; "BCC an mich"
     /// is then that copy (no BCC to the own address unless the copy fails)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kopie_gesendet: Option<String>,
+    /// the account is the personal mailbox of the user who sends (v45)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub persoenlich: bool,
 }
 
 fn value(ini: &ElagerIni, key: &str) -> Option<String> {
@@ -273,7 +271,6 @@ impl Config {
             sent_copy: None,
             filer: None,
             ca: None,
-            signatur: None,
             imap: None,
             #[cfg(test)]
             drafts_stub: None,
@@ -343,7 +340,6 @@ impl Config {
             reply_to: None,
             relay,
             konto: Some(k.clone()),
-            signatur: a.signatur.clone(),
             imap: match (read_secret, &a.imap_server, a.id) {
                 (true, Some(_), Some(id)) => Some(account_imap(a, ini).map(|s| (id, s)).map_err(|e| format!("{e:#}"))),
                 _ => None,
@@ -373,7 +369,6 @@ impl Config {
             sent_copy: None,
             filer: None,
             ca: None,
-            signatur: None,
             imap: None,
             drafts_stub: None,
             via: Via::Stub(t.clone()),
@@ -442,8 +437,8 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             fehler: None,
             bcc: c.bcc.map(|m| m.to_string()),
             konto,
-            signatur: a.signatur.clone(),
             kopie_gesendet,
+            persoenlich: false,
         },
         Err(e) => Status {
             configured: false,
@@ -452,8 +447,8 @@ pub fn status_account(a: &MailAccount, ini: &ElagerIni) -> Status {
             fehler: Some(format!("{e:#}")),
             bcc: None,
             konto,
-            signatur: a.signatur.clone(),
             kopie_gesendet: None,
+            persoenlich: false,
         },
     }
 }
@@ -503,6 +498,59 @@ pub fn account_ini_lines(a: &MailAccount) -> Vec<String> {
     v.push(format!("; oder statt Passwort: PasswortDatei=/etc/elager/mail-{}.pass", a.kurzname.to_lowercase()));
     v.push("; optional eine eigene CA (PEM): CA=/etc/elager/mail-ca.pem".into());
     v
+}
+
+/// Longest mailbox password accepted from a user (characters).
+pub const PASSWORD_MAX: usize = 256;
+
+/// A mailbox password a user may set: not empty, no control characters, no
+/// blanks at the start or end (the ini reader trims values).
+pub fn check_mailbox_password(pw: &str) -> Result<()> {
+    if pw.is_empty() {
+        bail!("Passwort fehlt");
+    }
+    if pw.chars().count() > PASSWORD_MAX {
+        bail!("Passwort: höchstens {PASSWORD_MAX} Zeichen");
+    }
+    if pw.chars().any(char::is_control) {
+        bail!("Passwort: keine Steuerzeichen oder Zeilenumbrüche");
+    }
+    if pw.trim() != pw {
+        bail!("Passwort: keine Leerzeichen am Anfang oder Ende");
+    }
+    Ok(())
+}
+
+/// Writes the password of account `a` into the elager.ini at `path`: the
+/// section `[Mail.<Kurzname>]` gets the servers, ports and encryption the
+/// password is bound to (as [`account_ini_lines`]) and `Passwort`; an older
+/// binding and a `PasswortDatei` of the section go. The file keeps its
+/// comments and order (`settings::IniDoc`) and stays readable by the owner
+/// only. The password is never logged, stored in the database or returned.
+pub fn write_account_password(path: &std::path::Path, a: &MailAccount, password: &str) -> Result<()> {
+    check_mailbox_password(password)?;
+    crate::settings::with_save_lock(|| {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => bail!("{} nicht lesbar: {}", path.display(), e.kind()),
+        };
+        let mut doc = crate::settings::IniDoc::parse(&bytes);
+        let section = account_section(&a.kurzname);
+        for k in ["Server", "Port", "TLS", "IMAPServer", "IMAPPort", "IMAPTLS", "PasswortDatei", "Passwort"] {
+            doc.set(&section, k, None)?;
+        }
+        for l in account_ini_lines(a).iter().skip(1).filter(|l| !l.starts_with(';')) {
+            if let Some((k, v)) = l.split_once('=').filter(|(k, _)| *k != "Passwort") {
+                doc.set(&section, k, Some(v))?;
+            }
+        }
+        doc.set(&section, "Passwort", Some(password))?;
+        let out = doc.to_bytes()?;
+        let backup = crate::daemon::default_log().with_file_name("backup");
+        crate::settings::write_file(path, &out, true, &backup)
+            .map_err(|e| anyhow!("Passwort nicht gespeichert: {} nicht beschreibbar ({e:#}) – bitte den Administrator bitten, es dort einzutragen", path.display()))
+    })
 }
 
 /// The password of an account is used only for the server named in its ini

@@ -15,9 +15,9 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
-  import { sizeText, base64Size, splitAddresses, withSignature, swapSignature } from '../lib/mail.js';
+  import { sizeText, base64Size, splitAddresses, withFooter } from '../lib/mail.js';
 
-  let { open = $bindable(false), accounts = [], init = null, onsent = undefined } = $props();
+  let { open = $bindable(false), accounts = [], footer = null, init = null, onsent = undefined } = $props();
 
   // attachments of one mail together, before base64 (the server takes 30 MB of JSON)
   const MAX_TOTAL = 20 * 1024 * 1024;
@@ -40,27 +40,17 @@
   $effect(() => {
     if (open && init && init !== lastInit) {
       lastInit = init;
-      const def = accounts.find((a) => a.standard) ?? accounts[0];
+      // the own mailbox first, then the default account
+      const def = accounts.find((a) => a.persoenlich) ?? accounts.find((a) => a.standard) ?? accounts[0];
       form = { ...empty(), ...pick(init), konto_id: init.konto_id ?? def?.id ?? null };
-      // new mail, reply, forward: the account's signature (a draft has its own text)
-      if (!init.entwurf) form.text = withSignature(form.text, sigOf(form.konto_id));
-      lastKonto = form.konto_id;
+      // new mail, reply, forward: the footer of the organisation, visible and
+      // editable (a draft has it in its text already)
+      if (!init.entwurf) form.text = withFooter(form.text, footer);
       files = [];
       originals = (init.originale ?? []).map((o) => ({ ...o, on: !o.inline }));
       asAttachment = !!init.als_anhang;
       showBcc = !!init.bcc;
       dirty = false;
-    }
-  });
-
-  const sigOf = (id) => accounts.find((a) => a.id === Number(id))?.signatur ?? null;
-  // another sending account: its signature replaces the old one
-  let lastKonto = null;
-  $effect(() => {
-    const k = form.konto_id;
-    if (open && lastKonto != null && k !== lastKonto) {
-      form.text = swapSignature(form.text, sigOf(lastKonto), sigOf(k));
-      lastKonto = k;
     }
   });
 

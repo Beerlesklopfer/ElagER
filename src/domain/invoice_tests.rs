@@ -158,6 +158,48 @@ async fn small_business_issue_end_to_end() {
     assert!(pdf(&db, &store, id).await.unwrap_err().to_string().contains("verändert"));
 }
 
+/// A user with a profile (v45): the issued invoice names the clerk in the
+/// PDF header and as seller contact (BG-6: BT-41/42/43) of the e-invoice;
+/// the snapshot stays when the profile changes later. The fixture goes
+/// through Mustang in CI.
+#[tokio::test]
+async fn issue_with_clerk_names_the_contact() {
+    let (_dir, db, store) = setup(true).await;
+    let h = crate::auth::hash_password("geheim123").unwrap();
+    let u = crate::auth::create_user(&db, &actor(), &crate::auth::NewUser { name: "test".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
+    let p = crate::auth::ProfilePatch {
+        anzeigename: Some(Some("Anna Muster".into())),
+        funktion: Some(Some("Inhaberin".into())),
+        telefon: Some(Some("0123 456789".into())),
+        email: Some(Some("anna@example.org".into())),
+    };
+    crate::auth::update_profile(&db, &actor(), u.id, &p).await.unwrap();
+    let id = draft(&db, 2, vec![li("Steuerplatine Typ A", "2", "18.40")]).await;
+    // the preview names who would be the clerk, nothing stored yet
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none());
+    let r = issue(&db, &store, &actor(), id).await.unwrap();
+    let (_, bytes) = pdf(&db, &store, id).await.unwrap();
+    let (xml, _) = read_pdf(&bytes);
+    let flat: String = xml.lines().map(str::trim).collect();
+    assert!(
+        flat.contains(
+            "<ram:DefinedTradeContact><ram:PersonName>Anna Muster</ram:PersonName><ram:TelephoneUniversalCommunication><ram:CompleteNumber>0123 456789</ram:CompleteNumber></ram:TelephoneUniversalCommunication><ram:EmailURIUniversalCommunication><ram:URIID>anna@example.org</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact><ram:PostalTradeAddress>"
+        ),
+        "{xml}"
+    );
+    // only the seller has a contact
+    assert_eq!(xml.matches("DefinedTradeContact>").count(), 2, "{xml}");
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    assert!(text.contains("Ihr Ansprechpartner: Anna Muster, Inhaberin, Tel. 0123 456789, E-Mail anna@example.org"), "{text}");
+    fixture("kleinunternehmer-ansprechpartner", &bytes, &xml);
+    // a later profile change leaves the invoice's clerk as it was
+    let p = crate::auth::ProfilePatch { anzeigename: Some(Some("Anna Neu".into())), ..Default::default() };
+    crate::auth::update_profile(&db, &actor(), u.id, &p).await.unwrap();
+    let c = crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().unwrap();
+    assert_eq!((c.name.as_str(), c.benutzer_id), ("Anna Muster", Some(u.id)));
+    assert_eq!(r.nummer, get(&db, id).await.unwrap().nummer.unwrap());
+}
+
 #[tokio::test]
 async fn small_business_b2b_with_vat_id() {
     let (_dir, db, store) = setup(true).await;

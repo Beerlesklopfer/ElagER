@@ -806,6 +806,8 @@ fn draft_doc(
         projekt,
         einleitung,
         angebot: None,
+        kontakt: None,
+        ansprechpartner: None,
     }
 }
 
@@ -1611,7 +1613,11 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     }
     let kind = if storno { DocKind::CreditNote } else { DocKind::Invoice };
     let nummer = sales::next_number(tx, kind, today.year()).await?;
-    let doc = Doc { nummer: nummer.clone(), ..probe };
+    let mut doc = Doc { nummer: nummer.clone(), ..probe };
+    // the clerk (logged-in user) as snapshot, in this transaction: printed and in the XML
+    let clerk = super::clerk::ensure_tx(tx, "rechnung", id, &actor.user).await?;
+    doc.kontakt = clerk.as_ref().map(super::clerk::contact);
+    doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let logo = load_logo(tx, c.logo_id).await?;
     let (datei, sha256, written) = render_and_store(store, &doc, logo).await?;
     // lines first (still a draft), then the header: from then on the triggers lock both
@@ -1783,6 +1789,12 @@ pub async fn mark_paid(db: &Db, actor: &Actor, id: i64, p: &Payment) -> Result<s
 /// the number and across every page, without the electronic invoice attached;
 /// nothing stored, no number taken. Read-only.
 pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
+    preview_as(db, store, id, "").await
+}
+
+/// [`preview`] with the clerk the document would name when `user` issued it.
+pub async fn preview_as(db: &Db, store: &Store, id: i64, user: &str) -> Result<Vec<u8>> {
+    let clerk = super::clerk::current(db, user, "rechnung", id).await?;
     let ext = Ext::of(db).await;
     let mut tx = db.begin_read().await?;
     let h = header(&mut tx, &ext, id, false).await?;
@@ -1804,6 +1816,7 @@ pub async fn preview(db: &Db, store: &Store, id: i64) -> Result<Vec<u8>> {
     };
     let mut doc = draft_doc(&h, &pos, &c, small, today, "ENTWURF", None, projekt, kunde_nr);
     doc.angebot = offer_number(&mut tx, h.int("kosten_id").filter(|k| *k > 0)).await?;
+    doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let logo = load_logo(&mut tx, c.logo_id).await?;
     drop(tx);
     let template = store.template()?;

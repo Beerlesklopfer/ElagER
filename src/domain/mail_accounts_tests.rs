@@ -108,14 +108,18 @@ fn apply_checks() {
     let mut r = acc(0, "relay", &[], false, true);
     apply(&mut r, &json!({"smtp_sicherheit": "none", "zwecke": "rechnungsversand, allgemein"})).unwrap();
     assert_eq!(r.zwecke, [RECHNUNGSVERSAND, "allgemein"]);
-    // the signature keeps its lines, loses trailing blanks and CRLF; empty clears it
+    // the owner (v45): an ID, "" or null clears it; the signature (v36) is ignored now
     let mut s = a.clone();
-    apply(&mut s, &json!({"signatur": "{{firma}}\r\nTel. {{telefon}}\n\n"})).unwrap();
-    assert_eq!(s.signatur.as_deref(), Some("{{firma}}\nTel. {{telefon}}"));
-    apply(&mut s, &json!({"signatur": "  "})).unwrap();
-    assert_eq!(s.signatur, None);
-    assert!(bad(json!({"signatur": "x".repeat(SIGNATUR_MAX + 1)})).contains("Signatur"));
-    assert!(bad(json!({"signatur": 5})).contains("Text erwartet"));
+    apply(&mut s, &json!({"benutzer_id": 7, "signatur": "alt", "benutzer": "anna"})).unwrap();
+    assert_eq!(s.benutzer_id, Some(7));
+    apply(&mut s, &json!({"benutzer_id": ""})).unwrap();
+    assert_eq!(s.benutzer_id, None);
+    apply(&mut s, &json!({"benutzer_id": "3"})).unwrap();
+    assert_eq!(s.benutzer_id, Some(3));
+    apply(&mut s, &json!({"benutzer_id": null})).unwrap();
+    assert_eq!(s.benutzer_id, None);
+    assert!(bad(json!({"benutzer_id": "anna"})).contains("Benutzer-ID"));
+    assert!(bad(json!({"benutzer_id": true})).contains("Benutzer"));
 }
 
 #[test]
@@ -258,4 +262,38 @@ fn project_folder_account_needs_imap() {
     list.push(with_imap(acc(5, "proj", &[PROJEKTE], false, true)));
     assert_eq!(pick_imap(&list).unwrap().kurzname, "proj");
     assert_eq!(parse_purposes("projekte, antworten"), [ANTWORTEN, PROJEKTE], "known purpose, in the order of PURPOSES");
+}
+
+/// The personal mailbox (v45): only the active account linked to the user;
+/// the purpose choice of the company accounts stays as it was.
+#[test]
+fn personal_mailbox_before_the_purpose() {
+    let mut anna = acc(3, "anna", &[], false, true);
+    anna.benutzer_id = Some(7);
+    let all = vec![acc(1, "rechnung", &[RECHNUNGSVERSAND], false, true), anna.clone()];
+    assert_eq!(personal(&all, 7).map(|a| a.kurzname.as_str()), Some("anna"));
+    assert!(personal(&all, 8).is_none());
+    assert_eq!(pick(&all, RECHNUNGSVERSAND).unwrap().kurzname, "rechnung", "the purpose choice is unchanged");
+    let off = vec![MailAccount { aktiv: false, ..anna }];
+    assert!(personal(&off, 7).is_none(), "an inactive mailbox: the purpose choice");
+}
+
+/// Owner of an account (v45): an existing user, at most one account each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_unique_and_existing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::db::test_db(dir.path()).await;
+    let a = Actor::new("tester");
+    assert!(has_owner(&*db.schema().await));
+    let h = crate::auth::hash_password("geheim123").unwrap();
+    let u = crate::auth::create_user(&db, &a, &crate::auth::NewUser { name: "anna".into(), rolle: Some(json!("admin")), ..Default::default() }, h).await.unwrap();
+    let k = save(&db, &a, &json!({"kurzname": "anna", "absender_email": "anna@example.org", "benutzer_id": u.id}), |_, _| Ok(())).await.unwrap();
+    assert_eq!(k.benutzer_id, Some(u.id));
+    let e = save(&db, &a, &json!({"kurzname": "anna2", "absender_email": "a2@example.org", "benutzer_id": u.id}), |_, _| Ok(())).await.unwrap_err().to_string();
+    assert!(e.contains("schon ein persönliches Postfach"), "{e}");
+    let e = save(&db, &a, &json!({"kurzname": "geist", "absender_email": "g@example.org", "benutzer_id": 9999}), |_, _| Ok(())).await.unwrap_err().to_string();
+    assert!(e.contains("nicht gefunden"), "{e}");
+    // cleared again: a company account
+    let k = save(&db, &a, &json!({"id": k.id, "benutzer_id": null}), |_, _| Ok(())).await.unwrap();
+    assert_eq!(k.benutzer_id, None);
 }

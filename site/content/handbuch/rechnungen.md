@@ -82,10 +82,21 @@ Das Ausstellen tut dann in einem Schritt:
 3. Summen nach EN 16931 runden: je Position auf Cent, die Umsatzsteuer je Steuersatz auf die Summe.
 4. Das PDF/A-3 mit eingebetteter **E-Rechnung** erzeugen (ZUGFeRD/Factur-X, Profil EN 16931, Datei `factur-x.xml`).
 5. Das PDF schreibgeschützt als `<Rechnungsordner>/<Jahr>/<Nummer>.pdf` ablegen und seine SHA-256 speichern.
+6. Den **Sachbearbeiter** festhalten (ab Erweiterung v45, siehe unten).
 
 Scheitert ein Schritt, bleibt alles beim Alten – auch die Nummer wird nicht verbraucht. Liegt im Rechnungsordner schon eine Datei mit der neuen Nummer, ersetzt ElageR sie nie: Das Ausstellen bricht ab („PDF … existiert bereits im Rechnungsordner – Nummernkreis und Ordner prüfen“).
 
 **Danach ist die Rechnung gesperrt.** Trigger in der Datenbank verweigern jede Änderung, auch per SQL (Unveränderbarkeit, wie sie die GoBD fordern; keine Zertifizierung und keine Rechtsberatung). Erlaubt bleiben nur der Zahlungseingang und die Wechsel ausgestellt → bezahlt bzw. storniert, bezahlt → storniert und bezahlt → ausgestellt (nach einem Zahlungsstorno). Löschen geht nie. **PDF anzeigen** und **PDF herunterladen** prüfen die SHA-256 und melden, wenn die Datei verändert wurde. Die Prüfsumme steht unter der Rechnung.
+
+### Sachbearbeiter
+
+Ab Erweiterung v45 nennen Belege, wer sie bearbeitet hat: der angemeldete Benutzer, der eine Rechnung ausstellt, ein Angebot abschließt oder eine Bestellung zum ersten Mal versendet. Seine Angaben pflegt jeder Benutzer unter Einstellungen → Allgemein → **Meine Kontaktdaten** (Anzeigename, Funktion wie „Inhaber“, Telefon, E-Mail); ein Administrator kann sie unter Einstellungen → Benutzer → **Kontakt** ändern. Ohne Anzeigename nennt der Beleg niemanden.
+
+- **Im PDF** steht im Kopf „Ihr Ansprechpartner: Name, Funktion, Tel. …, E-Mail …“ (leere Teile entfallen).
+- **In der E-Rechnung** steht der Sachbearbeiter als Kontakt des Verkäufers (BG-6: BT-41 Name, BT-42 Telefon, BT-43 E-Mail).
+- **In der Mail** ist er die Antwortadresse (`Reply-To`), wenn seine E-Mail nicht die des Absenderkontos ist, und füllt die Platzhalter `{{sachbearbeiter}}`, `{{sachbearbeiter_funktion}}`, `{{sachbearbeiter_telefon}}` und `{{sachbearbeiter_email}}` der Vorlagen und der Mail-Fußzeile. Eine Vorlagenzeile, deren Sachbearbeiter-Platzhalter alle leer bleiben, entfällt.
+
+Der Sachbearbeiter wird beim Ausstellen bzw. Abschließen als Momentaufnahme in `elager_beleg_bearbeiter` gespeichert und danach nie geändert (Trigger, wie bei der Rechnung selbst): Ändert jemand später sein Profil, bleibt der Beleg, wie er war. Belege von vor v45 bekommen ihren Sachbearbeiter beim ersten Versand danach; im PDF erscheint er bei ihnen nicht nachträglich.
 
 ## Steuer: Kleinunternehmer oder Regelbesteuerung
 
@@ -102,7 +113,7 @@ Der Dialog füllt alles vor; alles ist änderbar:
 - **An:** die E-Mail-Adressen der Adresse mit Zweck „Rechnungen“, sonst „Allgemein“, sonst die E-Mail der Adresse; mehrere mit Komma. Darunter steht, woher die Empfänger stammen.
 - **BCC an mich:** die E-Mail unter Einstellungen → Betrieb; sie steht nicht im Kopf der Mail.
   Legt das Absenderkonto eine Kopie in seinen IMAP-Ordner **Gesendet** (IMAP und Ordner Gesendet in Einstellungen → Mail eingetragen), heißt der Haken **Kopie in Gesendet (…)**: Die Kopie im Ordner Gesendet ist dann die Kopie, ein BCC an die eigene Adresse des Kontos geht nicht hinaus – sonst läge die Mail zusätzlich im Posteingang. ElageR legt die Kopie dann gleich beim Senden ab und wartet darauf höchstens 15 Sekunden; klappt die Ablage nicht oder dauert sie länger, geht sofort das BCC wie bisher hinaus, damit nichts verloren geht. BCC an fremde Adressen bleibt unverändert.
-- **Betreff** und **Text** aus den Vorlagen unter Einstellungen → Betrieb. Der Text beginnt mit der Anrede des ersten Empfängers (`{{anrede}}`, z. B. „Sehr geehrte Frau Muster,“, sonst „Sehr geehrte Damen und Herren,“). Wer die Empfänger ändert, passt die Anrede im Text selbst an. Hat das Absenderkonto eine **Signatur** (Einstellungen → Mail), steht sie unter dem Text nach der Zeile `-- ` – sichtbar und änderbar wie der übrige Text. Der Text darf höchstens 20 000 Zeichen haben.
+- **Betreff** und **Text** aus den Vorlagen unter Einstellungen → Betrieb. Der Text beginnt mit der Anrede des ersten Empfängers (`{{anrede}}`, z. B. „Sehr geehrte Frau Muster,“, sonst „Sehr geehrte Damen und Herren,“). Wer die Empfänger ändert, passt die Anrede im Text selbst an. Unter dem Text steht die **Mail-Fußzeile** der Organisation (Einstellungen → Mail) nach der Zeile `-- ` – sichtbar und änderbar wie der übrige Text; der Sachbearbeiter-Block darin nennt den Sachbearbeiter des Belegs. Antworten des Kunden gehen an den Sachbearbeiter (`Reply-To`), wenn seine E-Mail-Adresse nicht die des Absenderkontos ist. Gesendet wird über das persönliche Postfach des angemeldeten Benutzers, sonst über das Konto des Zwecks. Der Text darf höchstens 20 000 Zeichen haben.
 - **Anhang:** immer das gespeicherte PDF/A-3 als `<Nummer>.pdf`, mit eingebetteter E-Rechnung; die Prüfsumme wird vor dem Senden geprüft. Der Dialog nennt den Absender.
 
 **Senden** geht erst nach dem Haken **Empfänger und Text geprüft**. Wurde dieselbe Art schon versendet, nennt der Dialog Datum und Empfänger und verlangt zusätzlich den Haken **Ja, erneut senden**.
@@ -252,7 +263,7 @@ Der Beleg heißt bewusst nicht „Gutschrift“: Das wäre nach § 14 Abs. 2 USt
 
 ## Versandprotokoll
 
-Jeder Versuch, eine Rechnung oder Erinnerung zu senden, steht im **Versandprotokoll** der Rechnung: Zeit, Art, An (und BCC), Status „versendet“ oder „fehlgeschlagen“ mit Meldung. Das Protokoll wird nur ergänzt, nie geändert. Die Liste zeigt bei versendeten Rechnungen „versendet …“ mit Datum.
+Jeder Versuch, eine Rechnung oder Erinnerung zu senden, steht im **Versandprotokoll** der Rechnung: Zeit, Art, An (und BCC), Benutzer, das sendende Mailkonto (ab Erweiterung v45), Status „versendet“ oder „fehlgeschlagen“ mit Meldung. Das Protokoll wird nur ergänzt, nie geändert. Die Liste zeigt bei versendeten Rechnungen „versendet …“ mit Datum.
 
 Ging die Mail hinaus, ließ sich aber der Protokolleintrag nicht schreiben, meldet ElageR den Erfolg mit Warnung, schreibt den Versand ins Server-Log und behandelt die Rechnung bis zum Neustart als versendet – so wird sie nicht versehentlich doppelt verschickt.
 
@@ -262,7 +273,7 @@ Auf einem Server im Netz ohne Token und ohne Benutzer (siehe [Überblick]({{< re
 
 ## Eigene Vorlage
 
-Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Eine Kopie unter `<Rechnungsordner>/vorlage/rechnung.typ` ersetzt es, ohne ElageR neu zu bauen. Die Vorlage bekommt alle Angaben als `data` (Beträge schon deutsch formatiert); die E-Rechnung hängt ElageR selbst an. Die Pflichtangaben nach § 14 Abs. 4 UStG müssen auf der Rechnung bleiben. Für Bestellungen gilt dasselbe mit `bestellung.typ`.
+Das Layout (DIN 5008 Form B) steht in `assets/invoice/rechnung.typ` (Typst). Eine Kopie unter `<Rechnungsordner>/vorlage/rechnung.typ` ersetzt es, ohne ElageR neu zu bauen. Die Vorlage bekommt alle Angaben als `data` (Beträge schon deutsch formatiert; der Sachbearbeiter als `data.ansprechpartner`, fehlt er, ist der Schlüssel `none`); die E-Rechnung hängt ElageR selbst an. Die Pflichtangaben nach § 14 Abs. 4 UStG müssen auf der Rechnung bleiben. Für Bestellungen gilt dasselbe mit `bestellung.typ`.
 
 ## Ergebnis je Projekt
 

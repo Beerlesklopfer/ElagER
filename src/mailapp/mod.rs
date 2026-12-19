@@ -58,6 +58,27 @@ pub fn allowed(access: &Access) -> Result<()> {
     }
 }
 
+/// Refusal of someone else's personal mailbox.
+pub const NOT_YOURS: &str = "Dieses Postfach ist das persönliche Postfach eines anderen Benutzers";
+
+/// A personal mailbox (v45) is used in the app only by its owner; this
+/// computer and the token see all accounts.
+pub fn may_use(access: &Access, a: &MailAccount) -> bool {
+    match (access, a.benutzer_id) {
+        (Access::Session(u), Some(owner)) => u.id == owner,
+        _ => true,
+    }
+}
+
+/// An active mail account `access` may use ([`may_use`]).
+pub async fn account_of(st: &AppState, access: &Access, id: i64) -> Result<MailAccount> {
+    let a = account(st, id).await?;
+    if !may_use(access, &a) {
+        return Err(DomainError::Forbidden(NOT_YOURS.into()).into());
+    }
+    Ok(a)
+}
+
 /// An active mail account.
 pub async fn account(st: &AppState, id: i64) -> Result<MailAccount> {
     let a = mail_accounts::get(&st.db, id).await?;

@@ -41,7 +41,7 @@ Im Entwurf ist alles änderbar: Betreff, Kundenanschrift (nur für dieses Angebo
 
 ## Schritt 2: Abschließen
 
-**Abschließen** zeigt Kunde, Gültigkeit, Positionen und Betrag, dazu die Vorschau. Nach dem Haken vergibt ElageR die Nummer `AN<Jahr>-<nnnn>` aus einem eigenen Nummernkreis, setzt Datum und „gültig bis“ und legt das PDF unter `angebote/<Jahr>/<Nummer>.pdf` im Rechnungsordner ab (mit SHA-256-Prüfsumme). Danach ist das Angebot gesperrt – auch für direktes SQL.
+**Abschließen** zeigt Kunde, Gültigkeit, Positionen und Betrag, dazu die Vorschau. Nach dem Haken vergibt ElageR die Nummer `AN<Jahr>-<nnnn>` aus einem eigenen Nummernkreis, setzt Datum und „gültig bis“ und legt das PDF unter `angebote/<Jahr>/<Nummer>.pdf` im Rechnungsordner ab (mit SHA-256-Prüfsumme). Danach ist das Angebot gesperrt – auch für direktes SQL. Der angemeldete Benutzer wird als **Sachbearbeiter** festgehalten und steht im PDF als „Ihr Ansprechpartner: …“ (ab Erweiterung v45, siehe [Rechnungen: Sachbearbeiter]({{< relref "rechnungen.md#sachbearbeiter" >}})).
 
 Das PDF hat das Layout der Rechnung (DIN 5008 Form B, gleiche Schrift), Titel „Angebot“ und den Satz „Dieses Angebot gilt bis zum …“. Eine E-Rechnung (ZUGFeRD-XML) hängt an Angeboten nicht.
 

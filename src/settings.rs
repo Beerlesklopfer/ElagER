@@ -221,6 +221,12 @@ pub fn fingerprint(bytes: &[u8]) -> String {
 /// One save at a time: read, compare fingerprint and write must not interleave.
 static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Runs `f` (read, change, write of a settings file) while no other save runs.
+pub fn with_save_lock<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 /// Creates a new file that is never more readable than `mode` (Unix), not even briefly.
 /// `exact`: set exactly `mode` (copy of an existing file); otherwise the umask applies.
 fn create_with_mode(path: &Path, mode: u32, exact: bool) -> std::io::Result<std::fs::File> {
