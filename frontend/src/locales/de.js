@@ -4,6 +4,8 @@ export default {
   'app.tagline': 'Werkstatt- und Verkaufsverwaltung für Elektrotechnik',
   'app.updated': "ElageR wurde aktualisiert. Diese Seite läuft noch mit der alten Oberfläche – bitte neu laden.",
   'app.reload': "Neu laden",
+  'app.open_network': "ElageR ist ohne Anmeldung im Netzwerk erreichbar. Nur im geschützten LAN oder über VPN betreiben – siehe Handbuch „Sicherer Betrieb“.",
+  'app.open_network_hide': "Für diese Sitzung ausblenden",
   'nav.overview': 'Übersicht',
   'nav.parts': 'Bauteile',
   'nav.storage': 'Lager',
@@ -603,6 +605,7 @@ export default {
   'settings.token_hint': 'Nur nötig, wenn der Server mit --token gestartet wurde.',
   'settings.database': 'Datenbank',
   'settings.elela_version': 'EleLa-Datenbankversion',
+  'settings.independent': "ElageR ist ein unabhängiges Projekt und nutzt das Datenbankformat von EleLa (MmVisual). Es ist kein Produkt von MmVisual und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen bitte an die ElageR-Issues auf GitHub, nicht an den EleLa-Autor.",
   'settings.extension': 'ElageR-Erweiterung (Trigger, Änderungsprotokoll)',
   'settings.not_installed': 'nicht installiert – „elager db install“ ausführen, um das Änderungsprotokoll zu aktivieren',
 

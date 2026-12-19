@@ -502,7 +502,7 @@ pub(crate) const OPEN_WIKI_WRITE: &str = "Im Netzwerk ohne --token gesperrt: Wis
 /// Open network operation: not only on loopback, no token and no users, so every
 /// client gets [`Access::Open`] (the MCP clients of that server included).
 pub(crate) async fn open_network(st: &AppState) -> bool {
-    !st.loopback_only && st.token.is_none() && !st.auth.login_enabled(&st.db).await
+    crate::auth::open_without_login(st.loopback_only, st.token.is_some(), st.auth.login_enabled(&st.db).await)
 }
 
 /// Writing the knowledge base (`wissen`) refused on an open network server (409).
@@ -1071,6 +1071,8 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "library_status": st.files.library.as_ref().filter(|_| !matches!(access, Access::Open)).map(|l| l.status()),
         // ElageR runs on this machine: desktop actions (open in KiCad) make sense
         "local": st.loopback_only,
+        // reachable from other machines without token and without users: the GUI warns
+        "open_network": open_network(&st).await,
         // the read key (photo URLs for the AI) only for token clients: a session
         // user would keep it after logout or being disabled
         "read_token": st.token.as_ref().filter(|_| matches!(access, Access::Token)).map(|_| st.read_token.clone()),

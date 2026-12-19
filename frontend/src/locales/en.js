@@ -4,6 +4,8 @@ export default {
   'app.tagline': 'Workshop and sales management for electrical engineering',
   'app.updated': "ElageR has been updated. This page still runs the old interface – please reload.",
   'app.reload': "Reload",
+  'app.open_network': "ElageR can be reached on the network without login. Run it only in a protected LAN or via VPN – see the handbook “Sicherer Betrieb” (secure operation).",
+  'app.open_network_hide': "Hide for this session",
   'nav.overview': 'Overview',
   'nav.parts': 'Parts',
   'nav.storage': 'Storage',
@@ -603,6 +605,7 @@ export default {
   'settings.token_hint': 'Only needed if the server was started with --token.',
   'settings.database': 'Database',
   'settings.elela_version': 'EleLa database version',
+  'settings.independent': "ElageR is an independent project that uses the database format of EleLa (MmVisual). It is not a product of MmVisual and is neither reviewed nor supported by MmVisual. Please send questions and bug reports to the ElageR issues on GitHub, not to the EleLa author.",
   'settings.extension': 'ElageR extension (triggers, change log)',
   'settings.not_installed': 'not installed – run “elager db install” to enable the change log',
 

@@ -179,6 +179,8 @@ Kennwörter liegen nur als argon2id-Hash in der Datenbank. Nach mehreren Fehlver
 
 Den **Token** in `[Server] Token` setzen. Er ist für KI-Clients, Skripte und die VS-Code-Erweiterung gedacht, nicht für Menschen im Browser.
 
+Was sonst zum Betrieb im Netz gehört (kein Zugang aus dem Internet, VPN, HTTPS, Umgang mit dem Token, Sicherung), steht unter [Sicherer Betrieb]({{< relref "betrieb.md#sicherer-betrieb" >}}).
+
 ## nginx
 
 ```sh

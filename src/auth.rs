@@ -884,6 +884,19 @@ fn key_of(id: &str) -> [u8; 32] {
     Sha256::digest(id.as_bytes()).into()
 }
 
+/// The server answers only this computer: bound to a loopback address and not
+/// behind a reverse proxy (which would forward other machines).
+pub fn local_only(bind: std::net::SocketAddr, behind_proxy: bool) -> bool {
+    bind.ip().is_loopback() && !behind_proxy
+}
+
+/// Others than this computer reach the server and nothing asks who calls: no
+/// bearer token and no ElageR users (browser login off). Only what the server
+/// itself knows counts; a proxy in front of a loopback bind is not guessed.
+pub fn open_without_login(loopback_only: bool, token: bool, users: bool) -> bool {
+    !loopback_only && !token && !users
+}
+
 impl Auth {
     pub fn new(behind_proxy: bool, tls: bool) -> Auth {
         Auth { behind_proxy, tls, ..Default::default() }
@@ -1633,6 +1646,33 @@ pub fn me_json(via: &str, user: Option<&SessionUser>, login: bool) -> J {
         },
         "login": login,
     })
+}
+
+#[cfg(test)]
+mod open_network_tests {
+    use super::{local_only, open_without_login};
+
+    #[test]
+    fn open_without_login_table() {
+        // (bind, behind proxy, token, users, expected)
+        let cases = [
+            ("127.0.0.1:8484", false, false, false, false),
+            ("[::1]:8484", false, false, false, false),
+            ("127.0.0.1:8484", true, false, false, true),
+            ("127.0.0.1:8484", true, false, true, false),
+            ("0.0.0.0:8484", false, false, false, true),
+            ("[::]:8484", false, false, false, true),
+            ("192.168.1.10:8484", false, false, false, true),
+            ("0.0.0.0:8484", false, true, false, false),
+            ("0.0.0.0:8484", false, false, true, false),
+            ("0.0.0.0:8484", false, true, true, false),
+            ("[fd00::5]:8484", false, false, false, true),
+        ];
+        for (bind, proxy, token, users, want) in cases {
+            let loopback = local_only(bind.parse().unwrap(), proxy);
+            assert_eq!(open_without_login(loopback, token, users), want, "{bind} proxy={proxy} token={token} users={users}");
+        }
+    }
 }
 
 #[cfg(test)]

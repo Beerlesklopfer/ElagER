@@ -14,6 +14,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 - Neue Vorlage **Nebenkosten des Geldverkehrs** auch in der manuellen Buchung.
 - DDL **v41**: `elager_kontoauszug`, `elager_bankumsatz` (SQLite, PostgreSQL, MariaDB; Upgrade v40→v41).
 - REST `/api/sales/bank/…` (Vorschau und Import als Multipart, Auszüge, Saldenabgleich, Originaldatei, Umsätze mit Filter und Vorschlägen, Probelauf, Bestätigen, Vorlage, Ignorieren, Lösen; Recht `einstellungen`); MCP `bank_statements`, `bank_open_lines` (lesend, Gegen-IBAN gekürzt) und `bank_confirm_line` (ohne `confirm: true` nur Probelauf) – jetzt 201 Werkzeuge.
+### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
+
+- **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.
+- **Warnhinweis in der Oberfläche:** Lauscht der Server im Netz (Nicht-Loopback-Adresse oder hinter dem Proxy) ohne Token und ohne Benutzer, liefert `/api/info` `open_network: true` und die Oberfläche zeigt einen Hinweis, der sich je Browsersitzung ausblenden lässt (DE/EN/FR/ES/PT). Die Warnung im Log verweist jetzt auf das Handbuch. Die Bedingung steht als reine Funktion `auth::open_without_login` mit Tabellentest.
+- **Unabhängiges Projekt:** README, Startseite und Impressum der Website sowie Einstellungen → Datenbank stellen klar, dass ElageR kein Produkt von MmVisual ist und von dort weder geprüft noch unterstützt wird; Fragen und Fehlermeldungen gehören in die ElageR-Issues auf GitHub, nicht an den EleLa-Autor.
+- **EleLa V4.3:** offener Punkt im `PLAN.md` (neue Felder sichten, Schematest, Kompatibilitätsangaben). Kurz geprüft: ElageR liest Zeilen per Spaltenname und schreibt nur bekannte Spalten, zusätzliche Spalten stören nicht.
 
 ### 2026-12-18 – Finanzbuchhaltung J5: DATEV-Export, Debitoren und Kreditoren (`feat/fibu-datev`)
 
