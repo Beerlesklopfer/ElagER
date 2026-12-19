@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Wareneingangs-Assistent: eine Lieferung Position für Position einlagern (`feat/wareneingang`)
+
+- **Lieferung einlagern** (Bestellungen → „Lieferung einlagern“ oder „Einlagern“ in der Zeile einer Bestellung): Lieferung per Auftragsnummer (z. B. Reichelt `I-189846`), Lieferant oder gescanntem Code (Lieferschein, Auftragsfeld eines Etiketts, Beutel-Etikett eines Bauteils) öffnen; gezeigt werden alle offenen Positionen (Status 0/1/2/4/5, nicht archiviert).
+- **Je Position:** erkennen per Handscanner, „Code lesen“ im Kamerafenster (Bestellnummer des Lieferanten – Reichelt-Artikelnummer ohne Rücksicht auf Leerzeichen –, Herstellernummer, Kanban-Karte, DigiKey/Mouser/LCSC/TME-Etikett, sonst Bestandssuche) oder Auswahl aus der Liste; Menge in Packungen × VPE (weniger = Teillieferung, mehr nur nach Bestätigung); **Platzvorschlag mit Bestätigung**: Platz der Bestellposition, Platz der Variante, Platz einer anderen Variante desselben Bauteils, sonst freies Fach in einer Kiste mit Bauteilen derselben Kategorie (dann Oberkategorie) oder desselben Gehäuses, nah an ihnen; nie Reservelager; zwei Positionen bekommen nicht dasselbe freie Fach. Anderer Platz frei wählbar, Fachraster der Kiste mit markiertem Ziel, Fach per Klick.
+- **Buchen mit einem Klick** über die vorhandene Einlagerung (`orders::receive`: Stück, gewichteter Einkaufspreis, Status, Journal, Aufteilen ins Reservelager bei Höchstmenge); danach Fach- bzw. Reserve-Etikett drucken. Abschluss mit Zusammenfassung (was wohin, was offen bleibt).
+- `orders::Receive` und MCP `receive_order` kennen jetzt **Kiste + Fach** (`lagernr` bzw. `compartment`): der Platz der Variante dort oder ein neuer, in derselben Transaktion angelegt und gegen das Fachraster geprüft.
+- REST `GET /api/deliveries`, `POST /api/deliveries/open`, `POST /api/deliveries/match` (nur lesend); MCP **`delivery_lines`** (lesend: offene Lieferungen bzw. Positionen mit Platzvorschlägen; jetzt 202 Werkzeuge). Neues Modul `domain::delivery`, nur Lager, kein ERP-Code.
+- Oberfläche in DE/EN/FR/ES/PT; Handbuch „Lager → Wareneingangs-Assistent“.
+- Tests: Rangfolge der Vorschläge (Variante > Bauteil > Kategorie > Gehäuse, Oberkategorie, kein Reservelager, kein Fach doppelt), freie Fächer mit gesperrten/verbundenen/geteilten Fächern, Lieferung per Auftragsnummer und Code, Teil- und Mehrlieferung sowie neues Fach über `receive`, MCP `delivery_lines`/`receive_order` mit Fach; Frontend-Logik `lib/goodsin.js` (node --test).
+
 ### 2026-12-19 – Finanzbuchhaltung J4: Bankabgleich (`feat/fibu-bankabgleich`)
 
 - **Bankabgleich** unter Verkauf → Buchhaltung → **Bankabgleich**: Kontoauszüge einlesen – **CAMT.053** (Tagesauszug) und **CAMT.052** (Umsätze untertags) in den Versionen .001.02 bis .001.08, **MT940** (mit den deutschen Unterfeldern ?20–?33 im `:86:`) und der **PayPal-Aktivitätenexport** (CSV, deutsch oder englisch, Spalten nach Kopfzeile, PayPal-Gebühr als eigener Umsatz). Vorschau mit Format, Konto laut Datei, Zeitraum, Summen und Vorschlag für das Zahlungskonto (eigenes Bankkonto nach IBAN bzw. BLZ/Konto; PayPal); CAMT/MT940 nur zur Bank, PayPal-CSV nur zu PayPal.

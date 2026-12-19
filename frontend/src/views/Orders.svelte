@@ -15,6 +15,7 @@
   import Photo from '../components/Photo.svelte';
   import Modal from '../components/Modal.svelte';
   import PurchaseOrders from '../components/PurchaseOrders.svelte';
+  import GoodsReceipt from '../components/GoodsReceipt.svelte';
 
   let archive = $state(false);
   let q = $state('');
@@ -25,6 +26,15 @@
   let recv = $state(null);
   let recvQty = $state('');
   let recvBox = $state(null);
+  // goods receipt assistant: a whole delivery, item by item
+  let giOpen = $state(false);
+  let giPreset = $state(null);
+  function putAway(g) {
+    const o = g?.list[0];
+    giPreset = o ? { order: g.nr || null, supplier_id: (o.uselief12 === 2 ? o.lief2_adr_id : o.lief1_adr_id) ?? null, without_order: !g.nr } : null;
+    giOpen = true;
+  }
+  const canPutAway = (g) => g.list.some((o) => o.bauteilvariante_id && [0, 1, 2, 4, 5].includes(o.status ?? 0));
   let timer;
   // the purchase order panel lists open lines too: it follows every change here
   let poPanel = $state(null);
@@ -152,6 +162,7 @@
       <button role="tab" aria-selected={archive} class:on={archive} onclick={() => (archive = true)}>{t('orders.archive')}</button>
     </div>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
+    {#if !archive}<button class="btn primary" onclick={() => putAway(null)}>{t('goods_in.open_btn')}</button>{/if}
     {#if !archive && rows.length}<p class="sum">{t('orders.sum_open')} <strong class="mono">{money(sumAll)}</strong></p>{/if}
   </header>
 
@@ -162,7 +173,7 @@
       <table class="data orders">
         <thead><tr>
           <th class="tw"></th><th>{t('orders.supplier')}</th><th>{t('orders.order_no')}</th><th>{t('common.date')}</th>
-          <th class="num">{t('orders.lines')}</th><th>{t('common.status')}</th><th class="num">{t('orders.total')}</th>
+          <th class="num">{t('orders.lines')}</th><th>{t('common.status')}</th><th class="num">{t('orders.total')}</th><th></th>
         </tr></thead>
         <tbody>
           {#each orders as g (g.key)}
@@ -175,9 +186,10 @@
               <td class="num mono">{g.list.length}</td>
               <td>{#if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
               <td class="num mono strong">{money(g.sum)}</td>
+              <td class="num">{#if !archive && canPutAway(g)}<button class="btn small" onclick={(e) => { e.stopPropagation(); putAway(g); }}>{t('goods_in.book')}</button>{/if}</td>
             </tr>
             {#if isOpen(g)}
-              <tr class="lines"><td></td><td colspan="6">
+              <tr class="lines"><td></td><td colspan="7">
                 <table class="data">
                   <thead><tr>
                     <th>{t('orders.item')}</th><th>{t('supplier.order_no')}</th><th class="num">{t('orders.packs')}</th><th class="num">{t('supplier.pack')}</th>
@@ -223,6 +235,8 @@
     <p class="empty">{t('orders.empty')}</p>
   {/if}
 </div>
+
+<GoodsReceipt bind:open={giOpen} preset={giPreset} ondone={changed} />
 
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} />
 
