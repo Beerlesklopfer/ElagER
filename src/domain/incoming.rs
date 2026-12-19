@@ -462,8 +462,14 @@ fn pay_status(d: &IncomingDoc) -> Option<&'static str> {
 
 /// The last payment of a document not reversed: (date, account). Paid at
 /// release: its payment; else the newest payment booking (payables to bank,
-/// cash or PayPal; refunds received do not count).
+/// cash or PayPal; refunds received do not count). The date is the day of
+/// the payment – for a booking moved out of a locked month the one of its
+/// "(Beleg vom …)" note, not the booking day. None for a credit note: what it
+/// shows paid at release or later is a refund received, no payment.
 fn last_payment(d: &IncomingDoc, rows: &[Booking]) -> Option<(NaiveDate, String)> {
+    if d.gutschrift {
+        return None;
+    }
     let rel = rows.iter().find(|b| is_release(b))?;
     if rows.iter().any(|b| b.storno_von_id == Some(rel.id)) {
         return None;
@@ -475,7 +481,7 @@ fn last_payment(d: &IncomingDoc, rows: &[Booking]) -> Option<(NaiveDate, String)
     rows.iter()
         .filter(|b| b.belegart == journal::KIND_PAYMENT && [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str()) && b.soll_konto == v)
         .filter(|b| !rows.iter().any(|x| x.storno_von_id == Some(b.id)))
-        .filter_map(|b| b.belegdatum.map(|am| (am, b.id, b.buchungsfall.clone())))
+        .filter_map(|b| b.belegdatum.map(|am| (b.text.as_deref().and_then(|t| journal::late_date(t, am)).unwrap_or(am), b.id, b.buchungsfall.clone())))
         .max()
         .map(|(am, _, k)| (am, k))
 }
@@ -704,8 +710,9 @@ async fn check_credit(tx: &mut Tx, d: &IncomingDoc, brutto: Decimal) -> Result<(
 /// Filter of [`list`].
 #[derive(Debug, Default, Clone, serde::Deserialize)]
 pub struct ListFilter {
-    /// neu | freigegeben | verworfen | storniert | offen (released, balance
-    /// not 0) | bezahlt | teilweise_bezahlt (released, by `zahlstatus`)
+    /// neu | freigegeben | verworfen | storniert | offen (released, something
+    /// left to pay: `zahlstatus` offen or teilweise_bezahlt) | bezahlt |
+    /// teilweise_bezahlt | guthaben (released, by `zahlstatus`)
     pub status: Option<String>,
     /// number, supplier's number or supplier (part of it)
     pub q: Option<String>,
@@ -730,11 +737,11 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     let wanted = f.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let open_only = wanted == Some("offen");
     // derived from the balance: filtered below, cut after that
-    let pay_only = wanted.filter(|s| [PAY_PAID, PAY_PARTLY].contains(s));
+    let pay_only = wanted.filter(|s| [PAY_PAID, PAY_PARTLY, PAY_CREDIT].contains(s));
     if let Some(s) = wanted {
         let s = if open_only || pay_only.is_some() { RELEASED } else { s };
         if !crate::db::ddl_incoming::STATES.contains(&s) {
-            return Err(invalid(format!("Status „{s}“ unbekannt: neu, freigegeben, verworfen, storniert, offen, bezahlt oder teilweise_bezahlt")));
+            return Err(invalid(format!("Status „{s}“ unbekannt: neu, freigegeben, verworfen, storniert, offen, teilweise_bezahlt, bezahlt oder guthaben")));
         }
         sql.push_str(" AND e.Status = ?");
         p.push(Value::Text(s.into()));
@@ -756,7 +763,7 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     }
     sql.push_str(" ORDER BY e.ID DESC");
     if let (Some(n), false) = (limit, open_only || pay_only.is_some()) {
-        // `offen` is filtered by the balance below: cut after that
+        // `offen` and the payment states are filtered below: cut after that
         sql.push_str(&format!(" LIMIT {n}"));
     }
     let mut docs: Vec<IncomingDoc> = db.query(&sql, &p).await?.iter().map(doc_of).collect::<Result<_>>()?;
@@ -771,7 +778,8 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     }
     if open_only || pay_only.is_some() {
         if open_only {
-            docs.retain(|d| d.saldo.is_some_and(|s| !s.is_zero()));
+            // left to pay; a credit with the supplier is `guthaben`
+            docs.retain(|d| d.saldo.is_some_and(|s| s > Decimal::ZERO));
         }
         if let Some(n) = limit {
             docs.truncate(usize::try_from(n).unwrap_or(usize::MAX));
@@ -846,8 +854,9 @@ pub struct OpenPayable {
 
 /// Open payables (balance ≠ 0), oldest first; optionally of one supplier.
 pub async fn open_payables(db: &Db, adr_id: Option<i64>) -> Result<Vec<OpenPayable>> {
-    // all of them: a cut list would hide debts
-    let docs = list_upto(db, &ListFilter { status: Some("offen".into()), adr_id, ..Default::default() }, None).await?;
+    // all of them: a cut list would hide debts; credits with the supplier too
+    let docs = list_upto(db, &ListFilter { status: Some(RELEASED.into()), adr_id, ..Default::default() }, None).await?;
+    let docs = docs.into_iter().filter(|d| d.saldo.is_some_and(|s| !s.is_zero()));
     let today = super::today();
     let mut out: Vec<OpenPayable> = docs
         .into_iter()
@@ -1611,10 +1620,15 @@ pub(crate) async fn insert_kind_tx(
     Ok((id, nr))
 }
 
-/// The supplier's VAT id as the caller gave it (`lieferant_ustidnr` in
-/// `input`, not empty): it wins over the one of the address.
-fn given_ustid(input: &Map<String, J>, f: &Form) -> Option<String> {
-    input.contains_key("lieferant_ustidnr").then(|| f.lieferant_ustidnr.clone()).flatten()
+/// The supplier's VAT id as the caller gave it: it wins over the one of the
+/// address. `lieferant_ustidnr` absent or null: None (the address fills an
+/// empty field); a value: Some(it); an empty string: Some(None) – the field
+/// stays empty although the address has a VAT id.
+fn given_ustid(input: &Map<String, J>, f: &Form) -> Option<Option<String>> {
+    match input.get("lieferant_ustidnr") {
+        None | Some(J::Null) => None,
+        Some(_) => Some(f.lieferant_ustidnr.clone()),
+    }
 }
 
 /// Captures a document (status neu): `input` holds the fields (see
@@ -1660,7 +1674,7 @@ pub async fn create(db: &Db, actor: &Actor, input: &Map<String, J>, file: Option
     let ustid = given_ustid(input, &form);
     check_form(db, &mut form, refresh).await?;
     if let Some(u) = ustid {
-        form.lieferant_ustidnr = Some(u);
+        form.lieferant_ustidnr = u;
     }
     if let Some(a) = form.adr_id {
         ensure_creditor(db, actor, a).await?;
@@ -1703,7 +1717,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, input: &Map<String, J>) -> 
     let ustid = given_ustid(input, &f);
     check_form(db, &mut f, refresh).await?;
     if let Some(u) = ustid {
-        f.lieferant_ustidnr = Some(u);
+        f.lieferant_ustidnr = u;
     }
     if d.art.is_some() {
         own_fixed(&d, &mut f)?;

@@ -1308,7 +1308,9 @@ impl Context {
             let by_number = d.own.iter().find(|n| has_own_number(&purpose, n)).cloned();
             let by_foreign = if by_number.is_none() { d.foreign.iter().find(|n| has_foreign_number(&purpose, n)).cloned() } else { None };
             let by_iban = iban.as_ref().is_some_and(|i| d.ibans.contains(i));
-            if aktion == PAYMENT && d.datum.is_none_or(|x| x <= l.buchungstag) {
+            // a document dated after the bank day: an invoice payment cannot be
+            // earlier, an incoming document can (prepayment, like `early`)
+            if aktion == PAYMENT && (d.art == INCOMING || d.datum.is_none_or(|x| x <= l.buchungstag)) {
                 if by_number.is_some() || by_foreign.is_some() {
                     named.push(d);
                 } else if by_iban {

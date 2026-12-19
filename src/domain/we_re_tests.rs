@@ -656,3 +656,64 @@ async fn order_display_states() {
     incoming::cancel_payment(&db, &a, head, None).await.unwrap();
     assert_eq!(shown(&list().await, l).as_deref(), Some("eingelagert"));
 }
+
+/// `abgeschlossen` per line, not per purchase order (review of PR #212): an
+/// invoice of the purchase order covering line A does not settle line B
+/// received without invoice; the order number matches like WE/RE does
+/// (`norm_order`); a line without WE/RE receipt booking needs a final invoice.
+#[tokio::test]
+async fn order_done_per_line() {
+    let (_dir, db) = setup(true, "2020-01-01").await;
+    let a = actor();
+    let f = fx(&db, &a, "P").await;
+    let shown = |rows: &[crate::db::Row], id: i64| rows.iter().find(|r| r.int("id") == Some(id)).and_then(|r| r.text(orders::DISPLAY_KEY));
+    let list = || async { orders::list(&db, &Default::default()).await.unwrap() };
+    let pay = |id: i64| {
+        let db = &db;
+        let a = &a;
+        async move { incoming::record_payment(db, a, id, &Default::default()).await.unwrap() }
+    };
+
+    // purchase order with lines A and B; only A is invoiced and paid
+    let la = line(&db, &f, 1.0, 1.0, Some(5.0)).await;
+    let lb = line(&db, &f, 1.0, 1.0, Some(5.0)).await;
+    let bid = order(&db, &a, &[la, lb]).await;
+    receive(&db, &a, la, 1.0).await;
+    receive(&db, &a, lb, 1.0).await;
+    let ra = incoming::create(&db, &a, &doc(f.sup, bid, "R-A", "5.95"), None, false).await.unwrap();
+    incoming::release_with(&db, &a, ra.id, &opts(None, false)).await.unwrap();
+    pay(ra.id).await;
+    let rows = list().await;
+    assert_eq!((shown(&rows, la).as_deref(), shown(&rows, lb).as_deref()), (Some(orders::SHOW_DONE), Some("eingelagert")), "B is received, not invoiced");
+    // B's invoice arrives and is paid: B is done as well
+    let rb = incoming::create(&db, &a, &doc(f.sup, bid, "R-B", "5.95"), None, false).await.unwrap();
+    incoming::release_with(&db, &a, rb.id, &opts(None, false)).await.unwrap();
+    assert_eq!(shown(&list().await, la).as_deref(), Some("eingelagert"), "an unpaid invoice of the purchase order");
+    pay(rb.id).await;
+    let rows = list().await;
+    assert_eq!((shown(&rows, la).as_deref(), shown(&rows, lb).as_deref()), (Some(orders::SHOW_DONE), Some(orders::SHOW_DONE)));
+
+    // the order number written differently on the invoice
+    let lc = line_at(&db, &f, 1.0, 1.0, Some(5.0), "I-189846").await;
+    receive(&db, &a, lc, 1.0).await;
+    let rc = incoming::create(&db, &a, &plain_doc(f.sup, "R-C", "5.95", Some("i 189846")), None, false).await.unwrap();
+    incoming::release_with(&db, &a, rc.id, &opts(None, false)).await.unwrap();
+    pay(rc.id).await;
+    assert_eq!(shown(&list().await, lc).as_deref(), Some(orders::SHOW_DONE));
+
+    // received without WE/RE booking (EleLa): only a final invoice settles it
+    let ld = line_at(&db, &f, 1.0, 1.0, Some(5.0), "AUF-D").await;
+    bare_receipt(&db, &a, &f, ld, 1.0).await;
+    db.execute_raw(&format!("UPDATE bestellen SET Status = 3 WHERE ID = {ld}")).await.unwrap();
+    let rd = incoming::create(&db, &a, &plain_doc(f.sup, "R-D", "5.95", Some("AUF-D")), None, false).await.unwrap();
+    incoming::release_with(&db, &a, rd.id, &opts(None, false)).await.unwrap();
+    pay(rd.id).await;
+    assert_eq!(shown(&list().await, ld).as_deref(), Some("eingelagert"), "no WE/RE, no final invoice");
+    let le = line_at(&db, &f, 1.0, 1.0, Some(5.0), "AUF-E").await;
+    bare_receipt(&db, &a, &f, le, 1.0).await;
+    db.execute_raw(&format!("UPDATE bestellen SET Status = 3 WHERE ID = {le}")).await.unwrap();
+    let re = incoming::create(&db, &a, &plain_doc(f.sup, "R-E", "5.95", Some("AUF-E")), None, false).await.unwrap();
+    incoming::release_with(&db, &a, re.id, &opts(None, true)).await.unwrap();
+    pay(re.id).await;
+    assert_eq!(shown(&list().await, le).as_deref(), Some(orders::SHOW_DONE), "final invoice");
+}

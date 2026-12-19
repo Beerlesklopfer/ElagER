@@ -867,15 +867,31 @@ async fn prepayment_of_an_incoming_document() {
     let before = today - chrono::Duration::days(8);
     db.execute_raw("INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land) VALUES (77, 'Vorkasse-Shop', 'Weg 1', '11111', 'Musterstadt', 'DE')").await.unwrap();
     let y = released(&db, json!({ "adr_id": 77, "fremd_belegnr": "VK-1", "belegdatum": today.to_string(), "brutto": "12.00", "buchungsfall": "porto" })).await;
+    // two more of the shop, paid in advance with one transfer (collective payment)
+    let y2 = released(&db, json!({ "adr_id": 77, "fremd_belegnr": "VK-2", "belegdatum": today.to_string(), "brutto": "3.00", "buchungsfall": "porto" })).await;
+    let y3 = released(&db, json!({ "adr_id": 77, "fremd_belegnr": "VK-3", "belegdatum": today.to_string(), "brutto": "4.00", "buchungsfall": "porto" })).await;
     let (inv, nr, _) = issued(&db, &store, 1, "50.00").await;
     let own = bankimport::tests::OWN_IBAN;
-    let file = camt(own, "vk", "0.00", "38.00", today, &[e("-12.00", before, None, Some("Vorkasse-Shop"), None, &format!("Beleg {}", y.belegnr)), e("50.00", before, None, None, None, &nr)]);
+    let file = camt(
+        own,
+        "vk",
+        "0.00",
+        "31.00",
+        today,
+        &[
+            e("-12.00", before, None, Some("Vorkasse-Shop"), None, &format!("Beleg {}", y.belegnr)),
+            e("50.00", before, None, None, None, &nr),
+            e("-7.00", before, None, Some("Vorkasse-Shop"), None, &format!("Belege {} und {}", y2.belegnr, y3.belegnr)),
+        ],
+    );
     let r = import(&db, &a, "vk.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await.unwrap();
     let ls = lines_of(&db, r.auszug.id).await;
     let s = ls[0].vorschlaege.iter().find(|s| s.id == y.id).unwrap();
     assert_eq!(s.hinweis, None, "{s:?}");
     let si = ls[1].vorschlaege.iter().find(|s| s.id == inv).unwrap();
     assert!(si.hinweis.as_deref().is_some_and(|h| h.contains("Vorauszahlung")), "{si:?}");
+    let c = ls[2].vorschlaege.iter().find(|s| s.art == COMBINATION).unwrap_or_else(|| panic!("{:?}", ls[2].vorschlaege));
+    assert!(c.konfidenz >= 90 && c.teile.len() == 2, "{c:?}");
     let done = confirm(&db, &a, ls[0].id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert_eq!(booking_day(&db, done.umsatz.buchung_id.unwrap()).await, before);
     assert_eq!(open_doc(&db, y.id).await, d("0.00"));

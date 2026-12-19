@@ -268,6 +268,14 @@ pub(crate) fn late_note(d: NaiveDate) -> String {
     format!("Beleg vom {}", einvoice::de_date(d))
 }
 
+/// The real date of a booking moved out of a locked period: the date of
+/// "(Beleg vom …)" at the end of its text ([`post`]), if it is before `booked`.
+pub(crate) fn late_date(text: &str, booked: NaiveDate) -> Option<NaiveDate> {
+    let t = text.trim_end().strip_suffix(')')?;
+    let (_, d) = t.rsplit_once("(Beleg vom ")?;
+    NaiveDate::parse_from_str(d.trim(), "%d.%m.%Y").ok().filter(|d| *d < booked)
+}
+
 /// Takes a shared lock on the company rows: `periods::lock` takes them
 /// exclusively, so a booking and a period lock never overlap (PostgreSQL,
 /// MariaDB; SQLite serialises writers anyway).

@@ -20,7 +20,9 @@
   import { EXPENSE_CASES, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
   // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
-  let { view = 'incoming', openId = null } = $props();
+  // onopened: called once openId was taken over, so the parent can forget it (the same
+  // id linked again opens the dialog again)
+  let { view = 'incoming', openId = null, onopened = null } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
 
   let status = $state('');
@@ -125,7 +127,11 @@
       docOpen = true;
     } catch (e) { fail(e); }
   }
-  $effect(() => { if (openId) openDoc(openId); });
+  $effect(() => {
+    if (!openId) return;
+    openDoc(openId);
+    onopened?.();
+  });
   function setDoc(d) { doc = d; form = toForm(d); load(); }
   async function save(e) {
     e?.preventDefault();
@@ -481,7 +487,7 @@
   {#if view === 'incoming'}
     <select bind:value={status} aria-label={t('incoming.status_label')}>
       <option value="">{t('incoming.all')}</option>
-      {#each ['neu', 'freigegeben', 'offen', 'teilweise_bezahlt', 'bezahlt', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
+      {#each ['neu', 'freigegeben', 'offen', 'teilweise_bezahlt', 'bezahlt', 'guthaben', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
     </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('incoming.search')} aria-label={t('incoming.search')} />
     <button class="btn" onclick={poll} disabled={polling} title={t('incoming.poll_hint')}>{t('incoming.poll')}</button>

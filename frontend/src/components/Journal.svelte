@@ -44,7 +44,8 @@
     const qs = q.toString();
     replaceHash(`#/${route.view}${route.id ? `/${route.id}` : ''}${qs ? `?${qs}` : ''}`);
   });
-  // leaving the tab forgets the deep link: coming back shows only the list
+  // taken over by the list (onopened) or the tab left: forgotten, coming back shows
+  // only the list, and the same id linked again opens the dialog again
   $effect(() => { if (mode !== 'incoming') openDoc = null; });
   $effect(() => {
     if (route.query.eingangsbeleg) return;
@@ -155,7 +156,7 @@
     <section class="panel"><ProjectResult /></section>
   {:else if mode === 'incoming' || mode === 'payables'}
     <p class="small muted">{t('incoming.intro')}</p>
-    <IncomingDocs view={mode} openId={mode === 'incoming' ? openDoc : null} />
+    <IncomingDocs view={mode} openId={mode === 'incoming' ? openDoc : null} onopened={() => (openDoc = null)} />
   {:else}
   <p class="small muted">{t('journal.intro')}</p>
 

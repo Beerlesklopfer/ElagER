@@ -90,14 +90,20 @@ async fn lines_with_ab(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet
     Ok(out)
 }
 
-/// Order lines of `ids` (status eingelagert) whose supplier invoices are all
-/// released and paid: the incoming documents of the line – cleared against
-/// its receipts on WE/RE (`elager_buchung.Bewegung_ID`), on the purchase order
-/// of the line, or naming the line's order number (`Lieferant_Auftrag`, same
-/// supplier) – discarded and cancelled ones aside; at least one invoice (not
-/// only credit notes), and every one of them `bezahlt` (balance 0).
+/// Order lines of `ids` (status eingelagert) that are settled: invoiced in
+/// full and paid. The incoming documents of the line – cleared against its
+/// receipts on WE/RE (`elager_buchung.Bewegung_ID`), on the purchase order of
+/// the line, or naming the line's order number (`Lieferant_Auftrag`, same
+/// supplier, compared like `we_re::norm_order`) – discarded and cancelled ones
+/// aside: at least one invoice (not only credit notes), every one of them
+/// released and `bezahlt` (balance 0). And the line itself is invoiced: its
+/// own receipts have nothing open on WE/RE (`we_re::lines_cleared`), or a
+/// released final invoice (`Schlussrechnung`) is among its documents. An
+/// invoice of the purchase order alone does not settle every line of it
+/// (partial invoices).
 async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
     use super::incoming as inc;
+    use super::we_re::norm_order;
     let schema = db.schema().await.clone();
     let mut out = std::collections::HashSet::new();
     if ids.is_empty() || !inc::available(&schema) {
@@ -121,13 +127,35 @@ async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet
         links.extend(pairs(db, &sql, ids).await?);
     }
     if inc::has_order_ref(&schema) {
-        let sql = format!(
-            "SELECT o.ID AS line, e.ID AS other FROM bestellen o JOIN {} e ON e.Lieferant_Auftrag = TRIM(o.Auftrag) \
-             AND e.Adr_ID = (CASE WHEN o.UseLief12 = 2 THEN o.Lief2_Adr_ID ELSE o.Lief1_Adr_ID END) \
-             WHERE o.Auftrag IS NOT NULL AND TRIM(o.Auftrag) <> '' AND o.ID IN ({{ids}})",
-            inc::TABLE
-        );
-        links.extend(pairs(db, &sql, ids).await?);
+        // the order number is compared in Rust (letters and digits, upper
+        // case): no collation mix between EleLa's and ElageR's columns
+        let mut wanted: std::collections::HashMap<i64, Vec<(i64, String)>> = std::collections::HashMap::new();
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+            let sql = format!(
+                "SELECT ID AS id, Auftrag AS auftrag, CASE WHEN UseLief12 = 2 THEN Lief2_Adr_ID ELSE Lief1_Adr_ID END AS adr FROM bestellen WHERE ID IN ({marks})"
+            );
+            for r in db.query(&sql, &params).await? {
+                let a = norm_order(&r.text("auftrag").unwrap_or_default());
+                if let (Some(l), Some(adr), false) = (r.int("id"), r.int("adr"), a.is_empty()) {
+                    wanted.entry(adr).or_default().push((l, a));
+                }
+            }
+        }
+        let adrs: Vec<i64> = wanted.keys().copied().collect();
+        for chunk in adrs.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+            let sql = format!("SELECT ID AS id, Adr_ID AS adr, Lieferant_Auftrag AS auftrag FROM {} WHERE Lieferant_Auftrag IS NOT NULL AND Adr_ID IN ({marks})", inc::TABLE);
+            for r in db.query(&sql, &params).await? {
+                let (Some(doc), Some(adr)) = (r.int("id"), r.int("adr")) else { continue };
+                let a = norm_order(&r.text("auftrag").unwrap_or_default());
+                for (l, _) in wanted.get(&adr).into_iter().flatten().filter(|(_, x)| !a.is_empty() && *x == a) {
+                    links.push((*l, doc));
+                }
+            }
+        }
     }
     let mut doc_ids: Vec<i64> = links.iter().map(|(_, d)| *d).collect();
     doc_ids.sort_unstable();
@@ -142,9 +170,12 @@ async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet
             }
         }
     }
+    let lines: Vec<i64> = by_line.keys().copied().collect();
+    let cleared = super::we_re::lines_cleared(db, &lines).await?;
     for (l, v) in by_line {
         let all_paid = v.iter().all(|d| d.status == inc::RELEASED && d.zahlstatus.as_deref() == Some(inc::PAY_PAID));
-        if all_paid && v.iter().any(|d| !d.gutschrift) {
+        let invoiced = cleared.contains(&l) || v.iter().any(|d| d.schlussrechnung && !d.gutschrift);
+        if all_paid && invoiced && v.iter().any(|d| !d.gutschrift) {
             out.insert(l);
         }
     }

@@ -485,11 +485,25 @@ async fn prepayment_and_payment_state() {
     let head = g.buchungen.iter().find(|b| b.buchungsfall == "paypal").unwrap().id;
     cancel_payment(&db, &a, head, None).await.unwrap();
     let g = get(&db, doc.id).await.unwrap();
-    assert_eq!((g.saldo, g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(d("10.00")), Some(PAY_PARTLY), Some(date("2025-12-01")), Some("bank")));
+    assert_eq!((g.saldo, g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(d("10.00")), Some(PAY_PARTLY), Some(date("2025-11-20")), Some("bank")), "the real payment day, not the booking day 01.12.");
     // cancelled: no payment state, no last payment
     cancel(&db, &a, doc.id, None).await.unwrap();
     let g = get(&db, doc.id).await.unwrap();
     assert_eq!((g.zahlstatus, g.letzte_zahlung_am), (None, None));
+
+    // over-paid: a credit with the supplier – `guthaben`, not `offen`
+    let o = create(&db, &a, &map(json!({ "adr_id": 60, "fremd_belegnr": "V-18", "belegdatum": "2025-12-17", "brutto": "5.00", "buchungsfall": "wareneingang" })), None, false).await.unwrap();
+    release(&db, &a, o.id).await.unwrap();
+    record_payment(&db, &a, o.id, &PaymentInput { am: Some(date("2025-12-18")), betrag: Some(d("8.00")), ueberzahlung: true, ..Default::default() }).await.unwrap();
+    assert_eq!(get(&db, o.id).await.unwrap().zahlstatus.as_deref(), Some(PAY_CREDIT));
+    let ids = |st: &str| {
+        let db = &db;
+        let st = st.to_string();
+        async move { list(db, &ListFilter { status: Some(st), ..Default::default() }).await.unwrap().iter().map(|d| d.id).collect::<Vec<_>>() }
+    };
+    assert_eq!(ids(PAY_CREDIT).await, vec![o.id]);
+    assert!(!ids("offen").await.contains(&o.id), "a credit is nothing to pay");
+    assert!(open_payables(&db, None).await.unwrap().iter().any(|p| p.eingangsbeleg_id == o.id), "open items still show the credit");
 }
 
 /// The VAT id of the address fills an empty `lieferant_ustidnr` (also when
@@ -515,4 +529,11 @@ async fn vat_id_from_the_address() {
     assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"));
     let g = update(&db, &a, other.id, &map(json!({ "adr_id": 61 }))).await.unwrap();
     assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"), "an address without a VAT id does not clear it");
+    // an empty string clears it even with the address set; null fills it again
+    let g = update(&db, &a, doc.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "" }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr, None, "cleared on purpose");
+    let g = update(&db, &a, doc.id, &map(json!({ "lieferant_ustidnr": null }))).await.unwrap();
+    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("DE123456789"), "null: from the address");
+    let empty = create(&db, &a, &map(json!({ "adr_id": 60, "lieferant_ustidnr": " " })), None, false).await.unwrap();
+    assert_eq!(empty.lieferant_ustidnr, None);
 }

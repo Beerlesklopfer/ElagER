@@ -1033,27 +1033,44 @@ sie zurück, EleLas Spalten sehen keinen neuen Wert.
    ersten offenen Monats („Beleg vom …“ im Text). Optionales Feld `text`
    (höchstens 60 Zeichen, länger wird abgewiesen) ersetzt den Standardtext
    „Zahlung <Belegnr> <Lieferant> <Rechnungsnr>“. Der Bankabgleich nennt bei
-   der Zahlung eines Eingangsbelegs keinen Vorauszahlungs-Hinweis mehr.
+   der Zahlung eines Eingangsbelegs keinen Vorauszahlungs-Hinweis mehr und
+   schlägt auch Sammelzahlungen mehrerer Eingangsbelege vor, die nach dem
+   Buchungstag datiert sind (nach dem Review von #212).
 2. **Wie und wann bezahlt.** `Zahlungsart`/`Bezahlt_Am` bleiben, was sie
    sind: „bei der Freigabe schon bezahlt“ (die Freigabe bucht dann gegen Bank,
    Kasse, PayPal oder Privateinlage, eine spätere Zahlung ist nicht möglich).
    Neu sind die abgeleiteten Felder `letzte_zahlung_am` und
    `letzte_zahlung_konto` (bank, kasse, paypal, privat): die Zahlung bei der
    Freigabe oder die jüngste nicht stornierte Zahlungsbuchung
-   (Verbindlichkeiten an Geld; Erstattungen zählen nicht). Die Oberfläche
-   zeigt sie im Kopf des Belegs und statt des leeren „Bezahlt am“.
+   (Verbindlichkeiten an Geld; Erstattungen zählen nicht). Das Datum ist der
+   Zahlungstag: wurde die Zahlung aus einem festgeschriebenen Monat zum 1. des
+   ersten offenen verschoben, gilt das Datum aus „(Beleg vom …)“ am Ende des
+   Buchungstexts, nicht der Buchungstag. Eine Lieferantengutschrift zeigt
+   keine letzte Zahlung – was dort bei der Freigabe oder später floss, ist
+   eine Erstattung. Die Oberfläche zeigt sie im Kopf des Belegs und statt des
+   leeren „Bezahlt am“.
 3. **USt-IdNr. aus der Adresse.** Erfassen und Ändern mit `adr_id` füllen ein
    leeres `Lieferant_UStIdNr` aus `adr.UsSTID` – auch wenn der Aufrufer den
    Namen selbst schickt oder die Adresse gleich bleibt. Ein ausdrücklich
-   mitgegebener Wert bleibt (auch beim Wechsel der Adresse).
+   mitgegebener Wert bleibt (auch beim Wechsel der Adresse); ein leerer
+   Text `""` leert das Feld bewusst, auch mit Adresse; `null` oder kein Feld
+   lässt die Adresse füllen.
 4. **Freigabedialog:** die WE/RE-Hinweise (etwa „… Schlussrechnung wählen“)
    stehen auch in den Warnungen des Plans; der Dialog zeigt sie nur einmal
    (ℹ), die übrigen Warnungen mit ⚠.
 5. **IMAP-Abruf:** übersprungen werden auch Kopien eigener ausgehender Mails
-   (Absender genau die Adresse eines Mailkontos aus `elager_mailkonto` oder
-   des Eingangsrechnungs-Kontos, nicht nur dieselbe Domain; die Mail ist
-   nicht an das Eingangsrechnungs-Konto adressiert – die BCC-Kopie einer
-   eigenen Rechnung) und Rechnungen mit der eigenen Steuernummer als
+   (Absender genau die Absenderadresse des abgerufenen
+   Eingangsrechnungs-Kontos selbst, Groß-/Kleinschreibung egal – nicht die
+   anderer eigener Mailkonten und nicht nur dieselbe Domain; die Mail ist
+   nicht an dieses Konto adressiert – die BCC-Kopie einer eigenen Rechnung,
+   Fall RE2026-0002). Mails anderer eigener Adressen (Weiterleitung aus einem
+   persönlichen Postfach mit dem Konto in Bcc, Aliase und Verteiler, der
+   Bürokopierer) werden erfasst. Adresskopfzeilen werden mit Anzeigenamen
+   gelesen: `"rechnung@… via Portal" <noreply@portal>` ist noreply@portal.
+   „Erneut abrufen“ markiert die Zeile mit Status `erneut`; der nächste Lauf
+   liest die Mail neu und überspringt sie **nicht** mehr als eigene Kopie
+   (PDF- und Verkäuferprüfung gelten weiter). Ebenso übersprungen werden
+   Rechnungen mit der eigenen Steuernummer als
    Verkäufer (CII `schemeID="FC"`, UBL `PartyTaxScheme` ≠ VAT; verglichen
    werden die Ziffern, mindestens 10). Ein Scan vom Bürokopierer, der an das
    Eingangsrechnungs-Konto geschickt wird, wird erfasst – auch wenn er mit
@@ -1066,17 +1083,28 @@ sie zurück, EleLas Spalten sehen keinen neuen Wert.
    Gutschrift oder Überzahlung). Aus Saldo und Bezahlt der Buchungen, also
    nach einem Zahlungsstorno wieder `teilweise_bezahlt` bzw. `offen`. In
    `list_incoming_documents`/`get_incoming_document`, REST und der Liste
-   „Eingangsbelege“; Filter `status` = `bezahlt` oder `teilweise_bezahlt`
-   (neben `offen` = Saldo ≠ 0).
+   „Eingangsbelege“; Filter `status` = `teilweise_bezahlt`, `bezahlt` oder
+   `guthaben`; `offen` heißt seit dem Review von #212 „noch zu zahlen“
+   (Saldo > 0, also `zahlstatus` `offen` oder `teilweise_bezahlt`), ein
+   Guthaben gehört nicht mehr dazu. Die offenen Posten (`open_payables`)
+   zeigen Guthaben weiter. Plakette und Filter heißen beide „offen“.
 7. **Bestellung „abgeschlossen“** (`anzeige_status`): eine Bestellposition
    mit EleLa-Status 3 (eingelagert), deren Lieferantenrechnungen alle
    freigegeben und bezahlt sind. Zur Position gehören die Eingangsbelege, die
    ihre Wareneingänge auf WE/RE verrechnet haben (`elager_buchung.Bewegung_ID`
    → `bauteilbewegung.Bestellen_ID`), die auf ihrem Bestellschein stehen
    (`Bestellung_ID`) oder ihre Auftragsnummer beim selben Lieferanten nennen
-   (`Lieferant_Auftrag`); verworfene und stornierte zählen nicht, mindestens
+   (`Lieferant_Auftrag`, verglichen wie bei WE/RE mit `norm_order`: nur
+   Buchstaben und Ziffern, groß – in Rust, kein Kollationsmix zwischen EleLa-
+   und ElageR-Spalten); verworfene und stornierte zählen nicht, mindestens
    eine Rechnung (nicht nur Gutschriften) muss dabei sein, jede mit
-   `zahlstatus` `bezahlt`. Die EleLa-Spalte bleibt 3.
+   `zahlstatus` `bezahlt`. **Und die Position selbst ist abgerechnet**
+   (Review von #212): ihre eigenen Wareneingänge haben auf WE/RE nichts mehr
+   offen (mindestens eine WE/RE-Buchung, jede Bewegung offen = 0) oder unter
+   ihren Belegen ist eine freigegebene Schlussrechnung. Eine bezahlte
+   Teilrechnung des Bestellscheins für Position A schließt Position B ohne
+   Rechnung nicht ab; eine Position ohne WE/RE-Buchung (EleLa, vor v43)
+   braucht eine Schlussrechnung. Die EleLa-Spalte bleibt 3.
 8. **Bestellung „AB erhalten“:** EleLa-Status 1 (bestellt) und eine
    Auftragsbestätigung (v44) mit Status `neu` oder `uebernommen` ist der
    Position zugeordnet (`elager_auftragsbestaetigung_pos.Bestellen_ID`) oder
