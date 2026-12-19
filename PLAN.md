@@ -57,7 +57,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 ### Lager-Ausbau (0.3) – geplant
 Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree (19.12.2026). Lagerfunktionen entstehen auf `release/0.3` und werden danach nach `development` gemergt.
 
-- [ ] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElagER (Vorbild Part-DB, inventree_kicad). In Arbeit (PR #198).
+- [x] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElagER (Vorbild Part-DB, inventree_kicad). Erledigt mit PR #198; Bestand, Lagerort und Lieferant gehen nur mit `[KiCad] HttpIntern=1` hinaus.
 - [ ] **Bauteil aus Shop-URL anlegen:** Link einfügen, Daten, Datenblatt und Preis werden ausgelesen (strukturierte Daten der Seite, sonst KI); Vorbild Part-DB „AI Web Extractor“.
 - [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB).
 - [ ] **Stückliste mit Staffelpreisen kalkulieren:** günstigster Lieferant je Losgröße, Übernahme ins Angebot (Vorbild KiCost).
