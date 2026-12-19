@@ -2785,7 +2785,7 @@ export default {
   'bank.skip': "ignorer",
   'bank.imported_skipped': "{n} doublons possibles ignorés",
   'bank.accounts_title': "Comptes généraux et écriture d'ouverture",
-  'bank.accounts_hint': "Chaque compte bancaire propre utilise son propre compte général – sinon ils partagent le compte de la banque et le contrôle de solde les couvre tous. Un changement vaut pour les nouvelles écritures. L'écriture d'ouverture fixe le solde initial une fois par compte de paiement (contre reports à nouveau – à voir avec le conseiller fiscal – ou apport personnel).",
+  'bank.accounts_hint': "Chaque compte bancaire propre utilise son propre compte général – sinon ils partagent le compte de la banque et le contrôle de solde les couvre tous. Dès que le compte bancaire a des écritures, son compte général reste fixe. L'écriture d'ouverture fixe le solde initial une fois par compte général, avant ses autres écritures, (contre reports à nouveau – à voir avec le conseiller fiscal – ou apport personnel).",
   'bank.ledger': "Compte général",
   'bank.ledger_effective': "comptabilise sur {k}",
   'bank.ledger_suggest': "proposition {k}",

@@ -2831,7 +2831,7 @@ export default {
   'bank.skip': "überspringen",
   'bank.imported_skipped': "{n} mögliche Duplikate übersprungen",
   'bank.accounts_title': "Sachkonten und Eröffnungsbuchung",
-  'bank.accounts_hint': "Jedes eigene Bankkonto bucht auf ein eigenes Sachkonto – sonst teilen sie das Konto der Bank, und der Saldenabgleich umfasst alle. Eine Änderung gilt für neue Buchungen. Die Eröffnungsbuchung setzt den Anfangsbestand einmal je Zahlungskonto (gegen Saldenvorträge – mit dem Steuerberater abstimmen – oder Privateinlage).",
+  'bank.accounts_hint': "Jedes eigene Bankkonto bucht auf ein eigenes Sachkonto – sonst teilen sie das Konto der Bank, und der Saldenabgleich umfasst alle. Hat das Bankkonto schon Buchungen, bleibt das zugeordnete Sachkonto fest. Die Eröffnungsbuchung setzt den Anfangsbestand einmal je Sachkonto, vor allen anderen Buchungen des Kontos, (gegen Saldenvorträge – mit dem Steuerberater abstimmen – oder Privateinlage).",
   'bank.ledger': "Sachkonto",
   'bank.ledger_effective': "bucht auf {k}",
   'bank.ledger_suggest': "Vorschlag {k}",

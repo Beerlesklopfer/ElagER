@@ -2831,7 +2831,7 @@ export default {
   'bank.skip': "skip",
   'bank.imported_skipped': "{n} possible duplicates skipped",
   'bank.accounts_title': "Ledger accounts and opening booking",
-  'bank.accounts_hint': "Each own bank account books to its own ledger account – otherwise they share the bank's account and the balance check covers all of them. A change applies to new bookings. The opening booking sets the opening balance once per payment account (against opening balances – agree with the tax adviser – or a private deposit).",
+  'bank.accounts_hint': "Each own bank account books to its own ledger account – otherwise they share the bank's account and the balance check covers all of them. Once the bank account has bookings, its ledger account stays fixed. The opening booking sets the opening balance once per ledger account, before its other bookings, (against opening balances – agree with the tax adviser – or a private deposit).",
   'bank.ledger': "Ledger account",
   'bank.ledger_effective': "books to {k}",
   'bank.ledger_suggest': "suggestion {k}",

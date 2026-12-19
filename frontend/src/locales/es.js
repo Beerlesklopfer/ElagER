@@ -2785,7 +2785,7 @@ export default {
   'bank.skip': "omitir",
   'bank.imported_skipped': "{n} posibles duplicados omitidos",
   'bank.accounts_title': "Cuentas contables y asiento de apertura",
-  'bank.accounts_hint': "Cada cuenta bancaria propia contabiliza en su propia cuenta contable; si no, comparten la cuenta del banco y la conciliación de saldo las abarca todas. Un cambio rige para asientos nuevos. El asiento de apertura fija el saldo inicial una vez por cuenta de pago (contra saldos de apertura –acordar con el asesor fiscal– o aportación privada).",
+  'bank.accounts_hint': "Cada cuenta bancaria propia contabiliza en su propia cuenta contable; si no, comparten la cuenta del banco y la conciliación de saldo las abarca todas. Si la cuenta bancaria ya tiene asientos, su cuenta contable queda fija. El asiento de apertura fija el saldo inicial una vez por cuenta contable, antes de sus demás asientos, (contra saldos de apertura –acordar con el asesor fiscal– o aportación privada).",
   'bank.ledger': "Cuenta contable",
   'bank.ledger_effective': "contabiliza en {k}",
   'bank.ledger_suggest': "propuesta {k}",

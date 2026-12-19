@@ -944,8 +944,11 @@ ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
   Transaktion (Gegenbuchung, nie Löschen), Teile als gelöst markiert, dann
   offen. Wurde eine Buchung schon anderswo storniert, wird nur ihre Zuordnung
   gelöst (Warnung). Ein nur verknüpfter Geldtransit wird nicht storniert (er
-  gehört zum anderen Konto); storniert die Gegenseite ihn, nennt die Warnung
-  den verknüpften Umsatz, der dann ebenfalls zu lösen ist.
+  gehört zum anderen Konto). Löst der Nutzer den Umsatz, der den Geldtransit
+  gebucht hat, storniert ElageR ihn und löst in derselben Transaktion auch die
+  Verknüpfung des Umsatzes der Gegenseite (der wieder offen ist; die Meldung
+  nennt ihn). Wird die Buchung anders storniert (Journal), bleibt die
+  Verknüpfung, und die Warnung nennt den Umsatz.
 - **Sachkonto je Bankkonto**: jedes eigene Bankkonto bekommt ein eigenes
   Sachkonto über den Buchungsfall `bank_<ID>` der Kontenzuordnung
   (`journal::bank_case`); ohne Zuordnung gilt das Konto von `bank` (SKR03
@@ -959,9 +962,24 @@ ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
   einem anderen Buchungsfall gehört, oder ein Konto, das im Kontenrahmen kein
   Aktivkonto ist. PayPal bleibt beim Buchungsfall `paypal` (SKR03 1210 / SKR04
   1810), die Kasse bei `kasse`. EÜR, DATEV und Projektergebnis zählen die
-  `bank_<ID>`-Konten zu den Geldkonten.
+  `bank_<ID>`-Konten zu den Geldkonten – und zusätzlich jedes Konto, auf das
+  das Journal mit den Buchungsfällen `bank`, `bank_<ID>`, `kasse`, `paypal`,
+  `geldtransit` oder `eroeffnung` gebucht hat (ohne Forderungen,
+  Verbindlichkeiten, Erfolgskonten und Konten anderer Buchungsfälle): ändert
+  der Nutzer die Zuordnung von `bank`, bleibt das alte Bankkonto ein Geldkonto
+  für EÜR, DATEV-Export und Projektergebnis.
+  **Einmal gebucht, bleibt die Zuordnung:** gibt es Buchungen dieses
+  Bankkontos (`Bankkonto_ID`) oder auf seinem Sachkonto, lässt sich ein
+  zugeordnetes `bank_<ID>` nicht mehr ändern, lösen oder löschen (auch nicht
+  über die Kontenzuordnung oder deren CSV-Import). Die erste Zuordnung ist
+  erlaubt; frühere Buchungen bleiben auf dem Konto von `bank`, der
+  Saldenabgleich warnt dann („hat früher auf das Sachkonto … gebucht“).
 - **Eröffnungsbuchung** (Vorlage `eroeffnung` in `ledger::post_manual`): einmal
-  je Zahlungskonto (Sachkonto) zum Stichtag, Anfangsbestand Konto an
+  je Sachkonto (Bankkonten ohne eigenes Sachkonto teilen sich die von `bank`)
+  zum Stichtag, nie nach einer anderen Buchung dieses Sachkontos (stornierte
+  Paare zählen nicht); die Zeilen der Kontenzuordnung des Sachkontos werden
+  vor der Prüfung gesperrt, zwei gleichzeitige Eröffnungsbuchungen gehen so
+  nicht beide durch; Anfangsbestand Konto an
   Saldenvorträge (Buchungsfall `saldenvortrag`, SKR03/SKR04 9000 – Steuerberater
   prüft) oder an Privateinlage; ein negativer Bestand (Überziehung)
   Saldenvorträge an Konto, nie als Privateinlage. Vorschlag aus dem
@@ -1220,6 +1238,6 @@ anzeigen ist noch offen.
 27. ~~Bankabgleich: Sammelzahlung~~: ein Umsatz in Teilen auf mehrere Rechnungen und Eingangsbelege, Rest mit Vorlage (Nutzer, 19.12.2026; „Umsetzung J4“).
 28. ~~Bankabgleich: Sachkonto je Bankkonto~~: Buchungsfall `bank_<ID>`, Vorschlag der nächsten freien Nummer, Nutzer bestätigt (Nutzer, 19.12.2026). Die Nummern der weiteren Bankkonten: Steuerberater prüft.
 29. Bankabgleich: Fremdwährungsumsätze (PayPal in USD u. a.) werden übersprungen und genannt; ebenso vorgemerkte CAMT-Einträge. Konto der Nebenkosten des Geldverkehrs (aus der Kontenzuordnung, Buchungsfall `nebenkosten_geldverkehr`) und Buchung von PayPal-Gebühren als eigene Umsätze: Steuerberater prüft.
-30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Zahlungskonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
+30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Sachkonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
 31. Bankabgleich: eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung, Anzahlung) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater).
-32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite; storniert diese, bleibt die Verknüpfung (Warnung nennt den Umsatz). Offen, ob ElageR sie dann selbst lösen soll.
+32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite. Löst der Nutzer den buchenden Umsatz, löst ElageR die Verknüpfung mit (Review, 19.12.2026); wird die Buchung direkt im Journal storniert, bleibt sie (Warnung nennt den Umsatz). Offen, ob ElageR auch dann selbst lösen soll.

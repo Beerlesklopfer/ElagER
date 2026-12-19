@@ -2785,7 +2785,7 @@ export default {
   'bank.skip': "ignorar",
   'bank.imported_skipped': "{n} possíveis duplicados ignorados",
   'bank.accounts_title': "Contas do razão e lançamento de abertura",
-  'bank.accounts_hint': "Cada conta bancária própria lança numa conta do razão própria – caso contrário partilham a conta do banco e a conferência de saldo abrange todas. Uma alteração vale para lançamentos novos. O lançamento de abertura fixa o saldo inicial uma vez por conta de pagamento (contra saldos de abertura – combinar com o contabilista – ou entrada privada).",
+  'bank.accounts_hint': "Cada conta bancária própria lança numa conta do razão própria – caso contrário partilham a conta do banco e a conferência de saldo abrange todas. Quando a conta bancária já tem lançamentos, a sua conta do razão fica fixa. O lançamento de abertura fixa o saldo inicial uma vez por conta do razão, antes dos seus outros lançamentos, (contra saldos de abertura – combinar com o contabilista – ou entrada privada).",
   'bank.ledger': "Conta do razão",
   'bank.ledger_effective': "lança em {k}",
   'bank.ledger_suggest': "sugestão {k}",
