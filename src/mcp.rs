@@ -218,6 +218,9 @@ fn tools() -> Vec<Tool> {
         Tool { name: "purchase_order_pdf", description: "The PDF of a purchase order: for a sent one the stored file (path on the server, REST download /api/purchase-orders/<id>/pdf, size, SHA-256 checked); for a draft a preview with ENTWURF across every page (REST /api/purchase-orders/<id>/preview; nothing stored). with_content=true also returns the PDF as base64.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["purchase_order_id"]), read_only: true, destructive: false },
         Tool { name: "send_purchase_order_email", description: "SENDS A REAL E-MAIL to the supplier: the purchase order with its PDF attached. The first send stores the final PDF, locks the document and sets all its order lines to status 1 (ordered) with the order number and date. ALWAYS ask the user first and show recipients, subject and text (see list_purchase_orders with purchase_order_id, vorschlag); call only after the user explicitly agreed for exactly this order, then pass confirm=true. an: recipients separated by comma (default: the supplier's e-mails for orders, else general, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the company's templates (placeholders {{name}} such as {{anrede}}, {{nummer}}, {{positionen}}). erneut=true only when the user agreed to send it again. Every attempt is logged. An order line that already has an order number keeps it (reported in warnung), lines no longer open are left out. finish=true sends NOTHING: it completes a draft whose e-mail went out but was not marked sent (abschluss_offen in list_purchase_orders) with the stored PDF; also needs confirm=true.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}, "finish": {"type": "boolean", "default": false}}), &["purchase_order_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "set_order_status", description: "Change the status of an order line.", schema: || obj(json!({"order_id": {"type": "integer"}, "status": {"type": "integer"}}), &["order_id", "status"]), read_only: false, destructive: false },
+        Tool { name: "fetch_order_confirmations", description: "Order confirmations (Auftragsbestätigungen, AB) from suppliers: look into the mailbox now (account with purpose bestellungen, else the incoming-invoice account; its inbox and ElageR/erfasst). A mail counts when its sender maps to a supplier address (e-mail, domain or web site) or it answers one of our purchase orders, and it looks like an AB (Auftragsbestätigung, Bestellbestätigung, 'Bestellung <nr>', order confirmation, a PDF named auftragsbest*). Positions, order number, customer number, shipping, total and payment method are read from the mail text or PDF (no AI). dry_run=true (default): only show what would be captured. dry_run=false: store new ones (each Message-ID once). Nothing is applied to the order lines; mails are not moved or marked read.", schema: || obj(json!({"dry_run": {"type": "boolean", "default": true}}), &[]), read_only: false, destructive: false },
+        Tool { name: "list_order_confirmations", description: "Stored order confirmations of suppliers. Without id: the list (status neu by default; also uebernommen, abgelehnt, ignoriert or alle) with supplier, order number, positions and number of proposed changes. With id: one AB with its positions (article number, description, quantity, unit price, line total, unklar + raw text when read ambiguously), the order line each one is assigned to (by order number, description or by hand) and its differences, the proposed changes (aenderungen: key art:bestellen_id, art auftrag|status|menge|preis, alt, neu, text), ordered lines not confirmed (nicht_bestaetigt), shipping, total and payment method (only shown: they belong to the incoming invoice). Quantities are packs (VPE); prices net per pack. Changes nothing.", schema: || obj(json!({"id": {"type": "integer"}, "status": {"type": "string", "enum": ["neu", "uebernommen", "abgelehnt", "ignoriert", "alle"]}}), &[]), read_only: true, destructive: false },
+        Tool { name: "apply_order_confirmation", description: "Apply the changes of an order confirmation the user has explicitly chosen: changes = list of keys from list_order_confirmations (aenderungen[].key, e.g. 'menge:12', 'auftrag:12', 'status:12', 'preis:12'), applied in one transaction to the order lines, the positions' assignment recorded and the AB set to uebernommen (an empty list only closes it). Never apply changes the user did not confirm one by one; show them first. Alternatively status=abgelehnt|ignoriert (with grund) or neu (open again). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"id": {"type": "integer"}, "changes": {"type": "array", "items": {"type": "string"}}, "status": {"type": "string", "enum": ["abgelehnt", "ignoriert", "neu"]}, "grund": {"type": "string"}, "confirm": {"type": "boolean"}}), &["id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "delivery_lines", description: "Goods receipt (put-away assistant), read-only. Without arguments: the open deliveries (supplier + order number, number of open lines). With order_no (supplier order number, e.g. Reichelt I-189846), supplier_id or code (a scanned delivery note or bag label): the delivery's open order lines (status 0/1/2/4/5) with open packs, pack size, expected pieces and suggested places, best first: the line's own place, a place of the variant, where another variant of the part lies, a free compartment in a box with parts of the same category or package. Book each line with receive_order: bauteilkiste_id = place_id, or box_id + compartment for a new place; quantity in packs (less = partial delivery). Ask the user before booking.", schema: || obj(json!({"order_no": {"type": "string"}, "supplier_id": {"type": "integer"}, "without_order_no": {"type": "boolean", "description": "with supplier_id: only lines without an order number"}, "code": {"type": "string", "description": "scanned text: delivery note / order number or a bag label; matched lines are listed in 'matched'"}}), &[]), read_only: true, destructive: false },
         Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. Target: bauteilkiste_id (a place of the ordered variant), or box_id with compartment (the variant's place there, created if missing; as delivery_lines suggests), else the line's own place. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment (Lagernr) in box_id"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElageR build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
@@ -1993,6 +1996,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "post_manual_booking" | "cancel_manual_booking" | "account_sheet" | "trial_balance" | "euer_report" | "list_accounts" | "period_status" | "datev_export_summary" => Box::pin(ledger_tool(db, &actor, name, a)).await?,
         "bank_statements" | "bank_open_lines" | "bank_confirm_line" => Box::pin(bank_tool(db, &actor, name, a)).await?,
         "list_purchase_orders" | "create_purchase_order" | "purchase_order_pdf" | "send_purchase_order_email" => Box::pin(purchase_order_tool(st, db, &actor, name, a)).await?,
+        "fetch_order_confirmations" | "list_order_confirmations" | "apply_order_confirmation" => Box::pin(order_confirmation_tool(st, db, &actor, name, a)).await?,
         "list_offers" | "get_offer" | "create_offer" | "update_offer_draft" | "offer_pdf" | "send_offer_email" | "set_offer_status" | "offer_to_invoice" => {
             Box::pin(offer_tool(st, db, &actor, name, a)).await?
         }
@@ -2532,6 +2536,47 @@ async fn project_mail_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name:
 
 /// The invoice tools (own function: keeps the future of `call_tool` small).
 /// Incoming documents (J2): reading is free, everything that writes needs confirm=true.
+/// Order confirmations of suppliers (`domain::orderconf`, `crate::orderconfmail`).
+async fn order_confirmation_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    use domain::orderconf as oc;
+    Ok(match name {
+        "fetch_order_confirmations" => serde_json::to_value(crate::orderconfmail::run(st, arg_b(a, "dry_run").unwrap_or(true)).await?)?,
+        "list_order_confirmations" => match arg_i(a, "id") {
+            Some(id) => serde_json::to_value(oc::get(db, id).await?)?,
+            None => {
+                let status = arg_s(a, "status").unwrap_or_else(|| oc::NEW.into());
+                let status = Some(status.as_str()).filter(|s| *s != "alle");
+                serde_json::to_value(oc::list(db, status, Some(200)).await?)?
+            }
+        },
+        "apply_order_confirmation" => {
+            let id = need_i(a, "id")?;
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Auftragsbestätigung übernehmen nur mit confirm=true – und nur, wenn der Nutzer genau diesen Änderungen ausdrücklich zugestimmt hat"));
+            }
+            match arg_s(a, "status") {
+                Some(s) => {
+                    if a.get("changes").is_some_and(|c| !c.is_null()) {
+                        return Err(domain::invalid("Entweder changes oder status angeben, nicht beides"));
+                    }
+                    serde_json::to_value(oc::set_status(db, actor, id, s.trim(), arg_s(a, "grund").as_deref()).await?)?
+                }
+                None => {
+                    let changes: Vec<String> = match a.get("changes") {
+                        Some(J::Array(v)) => v.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| domain::invalid("changes: Liste von Schlüsseln (Text) erwartet"))).collect::<Result<_>>()?,
+                        Some(J::Null) | None => return Err(domain::invalid("changes fehlt: die Schlüssel der Änderungen, denen der Nutzer zugestimmt hat (leere Liste: ohne Änderung abschließen)")),
+                        _ => return Err(domain::invalid("changes: Liste von Schlüsseln erwartet")),
+                    };
+                    let r = oc::apply(db, actor, id, &changes).await?;
+                    let note = crate::orderconfmail::mark_read(st, id).await;
+                    json!({"ergebnis": r, "mail_hinweis": note})
+                }
+            }
+        }
+        _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
+    })
+}
+
 async fn incoming_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     use base64::Engine;
     use domain::incoming as inc;
@@ -3754,6 +3799,7 @@ mod tests {
             "cancel_incoming_payment",
             "cancel_incoming_document",
             "fetch_incoming_mail",
+            "apply_order_confirmation",
             "create_own_receipt",
             "create_deposit_receipt",
             "add_incoming_attachments",
@@ -3788,6 +3834,7 @@ mod tests {
             ("cancel_incoming_document", json!({"eingangsbeleg_id": 1})),
             ("discard_incoming_document", json!({"eingangsbeleg_id": 1})),
             ("fetch_incoming_mail", json!({})),
+            ("apply_order_confirmation", json!({"id": 1, "changes": []})),
             ("create_own_receipt", json!({"belegdatum": "2025-03-01", "name": "Markt", "grund": "verloren", "buchungsfall": "porto", "positionen": [{"bezeichnung": "X", "menge": 1, "einzelpreis": "1"}]})),
             ("create_deposit_receipt", json!({"belegdatum": "2025-03-01", "adr_id": 1, "positionen": [{"bezeichnung": "X", "menge": 1, "einzelpreis": "1"}]})),
             ("add_incoming_attachments", json!({"eingangsbeleg_id": 1, "anhaenge": [{"datei_name": "a.pdf", "datei_base64": "JVBERg=="}]})),

@@ -429,6 +429,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] | ["orders", _, "gerber"] => Some(Bestellungen),
         // purchase orders to suppliers (create, change, cancel, send by e-mail)
         ["purchase-orders", ..] => Some(Bestellungen),
+        // order confirmations: fetch from the mailbox, assign, apply, reject
+        ["order-confirmations", ..] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
         ["boxes", "kinds", _, "offers"] | ["boxes", "kinds", "offers", _] => Some(Bestellungen),
         ["projects", _, "order-missing"] => Some(Bestellungen),
@@ -666,6 +668,13 @@ pub fn router(state: Shared) -> Router {
         .route("/purchase-orders/{id}/mail", get(po_mail_prepare))
         .route("/purchase-orders/{id}/send", post(po_send))
         .route("/purchase-orders/{id}/finish", post(po_finish))
+        .route("/order-confirmations", get(oc_list))
+        .route("/order-confirmations/fetch", post(oc_fetch))
+        .route("/order-confirmations/{id}", get(oc_get))
+        .route("/order-confirmations/{id}/apply", post(oc_apply))
+        .route("/order-confirmations/{id}/status", post(oc_status))
+        .route("/order-confirmations/{id}/positions/{nr}", put(oc_assign))
+        .route("/order-confirmations/{id}/attachments/{nr}", get(oc_attachment))
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/trash", get(projects_trash))
         .route("/projects/{id}", get(get_project).put(update_project).delete(delete_project))
@@ -2636,6 +2645,72 @@ async fn po_send(State(st): State<Shared>, access: Access, User(a): User, Path(i
     }
     let store = invoice_store(&st)?;
     Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st, domain::mail_accounts::BESTELLUNGEN).await, &a, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct OcListQ {
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+/// Order confirmations (`domain::orderconf`), newest first; `status` neu | uebernommen | abgelehnt | ignoriert (empty: all).
+async fn oc_list(State(st): State<Shared>, Query(q): Query<OcListQ>) -> R<Vec<domain::orderconf::Summary>> {
+    let status = q.status.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "alle");
+    Ok(Json(domain::orderconf::list(&st.db, status, q.limit).await?))
+}
+
+#[derive(Deserialize, Default)]
+struct OcFetchReq {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Fetches order confirmations from the mailbox now (`crate::orderconfmail`; nothing is applied).
+async fn oc_fetch(State(st): State<Shared>, User(_a): User, Json(b): Json<OcFetchReq>) -> R<crate::orderconfmail::Fetched> {
+    Ok(Json(crate::orderconfmail::run(&st, b.dry_run).await?))
+}
+
+/// One order confirmation with positions, assignment and proposed changes.
+async fn oc_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::orderconf::View> {
+    Ok(Json(domain::orderconf::get(&st.db, id).await?))
+}
+
+/// Applies the ticked changes (`aenderungen`, keys `art:bestellen_id`; `confirm: true`)
+/// in one transaction, then marks the mail read (a failure there is only reported).
+async fn oc_apply(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::orderconf::ApplyInput>) -> R<J> {
+    if !b.confirm {
+        return Err(DomainError::Invalid("Übernehmen nur mit confirm: true".into()).into());
+    }
+    let r = domain::orderconf::apply(&st.db, &a, id, &b.aenderungen).await?;
+    let mail = crate::orderconfmail::mark_read(&st, id).await;
+    Ok(Json(json!({"ergebnis": r, "mail_hinweis": mail})))
+}
+
+#[derive(Deserialize)]
+struct OcStatusReq {
+    status: String,
+    grund: Option<String>,
+}
+
+/// Rejects or ignores an order confirmation, or opens it again (status `neu`).
+async fn oc_status(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OcStatusReq>) -> R<domain::orderconf::Head> {
+    Ok(Json(domain::orderconf::set_status(&st.db, &a, id, b.status.trim(), b.grund.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct OcAssignReq {
+    bestellen_id: Option<i64>,
+}
+
+/// Assigns a position by hand to an open order line of the supplier (null: automatic again).
+async fn oc_assign(State(st): State<Shared>, User(a): User, Path((id, nr)): Path<(i64, i64)>, Json(b): Json<OcAssignReq>) -> R<domain::orderconf::View> {
+    Ok(Json(domain::orderconf::assign_by_hand(&st.db, &a, id, nr, b.bestellen_id).await?))
+}
+
+/// A PDF attachment of an order confirmation.
+async fn oc_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::orderconf::attachment(&st.db, id, nr).await?;
+    stored_file(name, typ, bytes)
 }
 
 /// Completes a draft whose e-mail went out but which was not marked sent
@@ -6821,6 +6896,12 @@ mod login_tests {
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
+        // order confirmations: reading is free, fetching and applying need Bestellungen
+        assert_eq!(route_right(&Method::GET, "/order-confirmations/3"), None);
+        for p in ["/order-confirmations/fetch", "/order-confirmations/3/apply", "/order-confirmations/3/status"] {
+            assert_eq!(route_right(&Method::POST, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        assert_eq!(route_right(&Method::PUT, "/order-confirmations/3/positions/1"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::POST, "/purchase-orders"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::POST, "/purchase-orders/3/send"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::PUT, "/purchase-orders/3"), Some(crate::auth::Right::Bestellungen));

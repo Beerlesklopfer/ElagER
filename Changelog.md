@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – AB-Abholer: Auftragsbestätigungen aus dem Postfach holen und gegen offene Bestellungen abgleichen (`feat/ab-abholer`)
+
+- **Abholen** (Bestellungen → Abschnitt „Auftragsbestätigungen“, „Postfach prüfen“ = Probelauf, „Abholen“): liest das Konto mit Zweck „Bestellungen“, sonst das Eingangsrechnungs-Konto (Posteingang und `ElageR/erfasst`, letzte 30 Tage, nur lesend). Eine Mail gilt als AB, wenn der Absender zu einem Lieferanten passt (E-Mail, E-Mail-Liste, Domain der E-Mail oder der Webseite; Freemail nur genau) oder sie auf eine eigene Bestellung `BE…` antwortet (In-Reply-To/References), und AB-Stichwörter oder ein PDF `auftragsbest…` hat. Dubletten über die Message-ID ausgeschlossen; Mail und PDF-Anhänge in `elager_auftragsbestaetigung`, `…_pos`, `…_anhang`.
+- **Lesen ohne KI** (`domain::orderconf_parse`): Auftragsnummer, Datum, Kundennummer, eigene Bestellnummer, Positionen (Art.-Nr., Bezeichnung, Menge, Einzel-/Gesamtpreis), Versand, Summe, Zahlungsart, netto/brutto; aus Text, HTML-Tabelle oder PDF-Text. Zusammengeklebte Shop-Tabellen werden über Menge × Einzelpreis = Gesamtpreis und die Länge der Artikelnummern zerlegt; Mehrdeutiges bleibt „unklar“ mit Rohzeile.
+- **Abgleich** mit offenen Bestellpositionen des Lieferanten (Status 0/1/4/5, nicht archiviert): über die Bestellnummer des aktiven Lieferanten, sonst über die Ähnlichkeit der Bezeichnung; Zuordnung von Hand änderbar. Vorschläge mit Haken: Bestellnr. = Auftragsnummer, Status → bestellt mit Datum, Menge (VPE, Stück-Hinweis), Preis (brutto → netto mit Normalsteuersatz, Rabatt beachtet). Genannt werden auch bestellte, aber nicht bestätigte Positionen und AB-Positionen ohne Bestellung. Versand und Summe nur zur Anzeige.
+- **Übernehmen** in einer Transaktion mit Protokoll, danach Mail auf gelesen; Ablehnen, Ignorieren, Wieder öffnen.
+- REST `/api/order-confirmations…` (Recht `bestellungen`); MCP `fetch_order_confirmations` (Standard Probelauf), `list_order_confirmations`, `apply_order_confirmation` (nur mit `confirm: true` und ausdrücklicher Liste) – jetzt 205 Werkzeuge.
+- **Datenbank:** ElageR-Erweiterung **v44** (v42/v43 sind für parallele PRs reserviert).
+- Tests: Parser mit der Sichtboxen-AB (zusammengeklebte Tabelle, geänderte Menge 10 → 12), Zuordnung und Mengenabweichung, Übernehmen in einer Transaktion (Abbruch rollt alles zurück), Abholen zweimal mit derselben Message-ID, unbekannter Absender, Probelauf ohne Schreibzugriff aufs Postfach (Fake-IMAP); SQLite lokal, PostgreSQL/MariaDB in der Server-Suite.
+
 ### 2026-12-19 – Nummernkreis: kein Deadlock beim ersten Beleg eines Jahres auf MySQL/MariaDB (`fix/nummernkreis-deadlock`)
 
 - **Ursache:** Fehlte die Zeile eines Nummernkreises für das Jahr, liefen zwei gleichzeitige Transaktionen (z. B. zwei Rechnungen ausstellen) beide bis zum `INSERT … ON DUPLICATE KEY UPDATE`; die zweite wartete mit einer Next-Key-Sperre vor der neuen Zeile, die erste legte danach im selben Bereich des Index den nächsten Nummernkreis an (Rechnung → Journal-Buchung) – InnoDB brach mit Fehler 1213 ab. Unter READ COMMITTED sperrt das `SELECT … FOR UPDATE` auf eine fehlende Zeile nichts; der alte Kommentar galt nur für PostgreSQL.

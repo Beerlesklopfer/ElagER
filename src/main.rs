@@ -34,6 +34,7 @@ mod linkhelper;
 mod mail;
 mod mailapp;
 mod mcp;
+mod orderconfmail;
 mod projectgit;
 mod projectmail;
 mod projectwiki;

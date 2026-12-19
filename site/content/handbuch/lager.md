@@ -116,6 +116,38 @@ Weitere Fälle:
 
 Betreff und Text der Mail stellt man unter Einstellungen → Betrieb ein ([E-Mail-Vorlagen]({{< relref "firmendaten.md#schritt-7-e-mail-vorlagen" >}})). Die KI hat dafür `list_purchase_orders`, `create_purchase_order`, `purchase_order_pdf` und `send_purchase_order_email` (nur mit `confirm: true`, mit `finish: true` für „Versand abschließen“).
 
+### Auftragsbestätigungen abholen
+
+Bestätigt ein Lieferant eine Bestellung per E-Mail (Auftragsbestätigung, kurz AB), holt ElageR sie aus dem Postfach, liest Auftragsnummer und Positionen und schlägt Änderungen an den offenen Bestellpositionen vor. **Übernommen wird nichts ohne Haken und Klick.** Voraussetzungen: ElageR-Erweiterung **v44**, ein E-Mail-Konto mit IMAP und Zweck **„Bestellungen“** (gibt es keins, nimmt ElageR das Konto mit Zweck „Eingangsrechnungen“), Recht `bestellungen`.
+
+Unter der Bestellung an Lieferanten steht auf der Seite **Bestellungen** (Reiter „Aktuell“) der Abschnitt **Auftragsbestätigungen**:
+
+- **Postfach prüfen** zeigt nur, was abgeholt würde (Probelauf, nichts wird gespeichert, keine Mail verändert).
+- **Abholen** erfasst neue ABs. Gelesen werden der Posteingang des Kontos und beim Eingangsrechnungs-Konto zusätzlich `ElageR/erfasst` (dorthin verschiebt der Abruf der Eingangsrechnungen jede Mail mit PDF), jeweils die Mails der letzten 30 Tage. Jede Mail wird über ihre **Message-ID** nur einmal erfasst; die Mail selbst bleibt, wo sie ist, und wird nur gelesen.
+
+**Woran ElageR eine AB erkennt:**
+
+1. **Absender = Lieferant:** Die Absenderadresse steht bei einer Adresse (E-Mail, E-Mail 2, E-Mail-Liste der Adresse), oder ihre Domain passt zur Domain einer dieser E-Mail-Adressen oder zur **Webseite** der Adresse (etwa `noreply@sichtboxen.com` zur Webseite `www.sichtboxen.com`). Freemail-Domains (gmx.de, web.de, gmail.com …) zählen nur mit der genauen Adresse. Passen mehrere Adressen, gewinnt die als Lieferant markierte bzw. die mit offenen Bestellpositionen; bleibt es mehrdeutig, wird die Mail nicht zugeordnet. Mails unbekannter Absender bleiben unberührt.
+2. **Antwort auf unsere Bestellung:** Verweist die Mail (In-Reply-To/References) auf eine von ElageR gesendete Bestellung `BE…`, ist der Lieferant der dieser Bestellung.
+3. **Stichwörter:** „Auftragsbestätigung“, „Bestellbestätigung“, „Bestellung <Nr>“, „order confirmation“ u. ä. im Betreff oder Text, oder ein PDF namens `auftragsbest…`. Rechnungen, Versandmeldungen und Newsletter werden übergangen.
+
+**Was ElageR liest** (aus dem Mailtext, bei HTML-Mails aus der Tabelle; reicht das nicht, aus dem Text des PDF-Anhangs): Auftragsnummer des Lieferanten, Datum, unsere Kundennummer, unsere Bestellnummer (`BE…`, falls genannt), die Positionen mit Art.-Nr. des Lieferanten, Bezeichnung, Menge, Einzel- und Gesamtpreis, dazu Versandkosten, Summe und Zahlungsart. Preise gelten als **brutto**, außer die AB sagt „netto“ bzw. „zzgl. MwSt.“. Das Lesen ist eine feste Regel ohne KI. Auch zusammengeklebte Tabellen aus Shop-Mails („45553310St. …“) werden zerlegt, indem Menge × Einzelpreis = Gesamtpreis geprüft wird; lässt sich eine Zeile nicht eindeutig lesen, steht sie als **unklar** mit dem Originaltext da und wird nicht geraten.
+
+**Zuordnung:** Jede Position sucht ihre offene Bestellposition beim selben Lieferanten (Status offen, bestellt, später oder Teillieferung, nicht archiviert): zuerst über die **Bestellnummer** des Lieferanten (Lieferant 1 oder 2, je nachdem, bei wem bestellt wird), sonst über eine ähnliche **Bezeichnung**. Die Auswahl in der Spalte „Bestellposition“ ändert die Zuordnung von Hand.
+
+**Vorgeschlagene Änderungen** stehen unter der Position, jede mit Haken:
+
+- **Bestellnr.** = Auftragsnummer des Lieferanten (eine eigene `BE…`-Nummer wird nur ersetzt, wenn die AB sie nennt),
+- **Status** offen/später → **bestellt** mit Bestelldatum,
+- **Menge**, wenn die AB eine andere Zahl bestätigt (Bestellmenge in VPE; nennt die AB offenbar Stück, zeigt ElageR beides und schlägt nur eine ganze Zahl VPE vor),
+- **Preis**, wenn der bestätigte Einzelpreis vom Preis der Position abweicht (bei Brutto-ABs mit dem Normalsteuersatz auf netto gerechnet, Rabatt berücksichtigt).
+
+Darunter nennt ElageR bestellte Positionen, die die AB **nicht bestätigt**, und AB-Positionen **ohne Bestellposition**. Versand, Summe und Zahlungsart werden nur angezeigt; sie gehören später zur Eingangsrechnung.
+
+**Übernehmen** schreibt alle angehakten Änderungen in einem Schritt (eine Transaktion, im Protokoll unter dem eigenen Benutzer) und setzt die Mail danach auf gelesen. **Ablehnen** oder **Ignorieren** ändert keine Bestellposition; „Wieder öffnen“ holt eine abgelehnte oder ignorierte AB zurück. Der PDF-Anhang liegt in der Datenbank und öffnet sich mit 📎.
+
+Die KI hat dafür `fetch_order_confirmations` (ohne Angabe nur Probelauf), `list_order_confirmations` und `apply_order_confirmation` (nur mit `confirm: true` und einer ausdrücklichen Liste der Änderungen, nach Zustimmung des Benutzers).
+
 ## Datenblätter
 
 Datenblätter liegen **als Dateien in der Datenbank** (Tabelle `elager_datenblatt`), für ein Bauteil (gilt für alle Varianten) oder für eine einzelne Variante. Die Spalte „Datenblätter“ im Reiter Varianten zählt, wie viele für eine Variante gelten; eine 0 fällt auf.
