@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – KI-Chat: frühere Fragen mit ↑/↓ (PR `feat/kichat-verlauf`)
+
+- **Verlauf im Eingabefeld des KI-Chats** (Kamerafenster): ↑ holt die vorige Frage zurück, ↓ die nächste; hinter der neuesten erscheint wieder der Text, der vor dem Blättern im Feld stand. Tippen beendet das Blättern. Wie in einer Shell werden direkt wiederholte Fragen nur einmal gemerkt.
+- Gemerkt werden nur die eigenen Fragen (keine Antworten, keine Bilder), höchstens 50, im Browser (`localStorage`, Schlüssel `elager.aichat.history`); bei vollem oder gesperrtem Speicher bleibt der Verlauf bis zum Neuladen erhalten. Mit Strg/Alt/Umschalt oder während einer Texteingabe per IME bleibt ↑/↓ unverändert.
+- Test: `frontend/src/lib/inputhistory.test.js` (Blättern, Entwurf, leere und wiederholte Fragen, Grenze, kaputter oder voller Speicher).
+
 - **Reservelager (Massenlager) mit aufgeteilter Buchung** (`feat/reservelager`): Passt nicht alles in ein Fach, kommt der Rest in ein Reservelager. Jeder Lagerplatz kann eine **Höchstmenge** tragen, jede Kiste die Markierung **„Reservelager“** (mehrere möglich). Beim Einbuchen (Buchungsdialog, `book_stock` und `receive_order` mit `split_reserve`) füllt ElageR den Stammplatz bis zur Höchstmenge und bucht den Rest auf den Reserveplatz der Variante; fehlt er, entsteht er in der gewählten Reservelager-Kiste (optional mit Fach) und merkt sich seinen **Stammplatz**. Im Dialog lassen sich beide Mengen vor dem Buchen ändern; ohne `split_reserve` bucht `book_stock` wie bisher. Beide Buchungen stehen im Journal.
   - **Beutel-Etikett:** neue Etikettenart „Reserve“ (Bauteil, Variante, Menge, Datum, Stammplatz wie „Sorter 5 · Fach 27h“, Hinweis „Reserve – Entnahme nur per Umbuchung auf den Stammplatz, nicht als Verbrauch buchen“, QR-Code). Gedruckt über das vorhandene Etikettensystem; ohne eigenen Drucker für „reserve“ nimmt ElageR den Kanban-Drucker. Der Dialog bietet das Etikett nach dem Aufteilen an.
   - **Neuer Code `EL-R<ID>`** (ID des Reserveplatzes): Scanner, Kamera, Suche und KI-Chat erkennen ihn; er öffnet das **Nachfüllen** – Umbuchung Reserve → Stammplatz über die vorhandene Umbuchung, mit der bis zur Höchstmenge fehlenden Menge als Vorschlag. Bauteil- und Lageransicht zeigen Höchstmenge und Reserve eines Platzes mit Knopf „Nachfüllen“.

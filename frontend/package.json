@@ -8,7 +8,7 @@
     "build": "node scripts/build-scanread.mjs && vite build",
     "build:wasm": "node scripts/build-scanread.mjs",
     "test:wasm": "node --test scripts/scanread.test.mjs",
-    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js src/lib/projectWiki.test.js src/lib/wikiMarkdown.test.js src/lib/kicadlink.test.js"
+    "test": "node --test src/lib/stockinput.test.js src/lib/fachraster.test.js src/lib/headedit.test.js src/lib/labels.test.js src/lib/projectWiki.test.js src/lib/wikiMarkdown.test.js src/lib/kicadlink.test.js src/lib/inputhistory.test.js"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
