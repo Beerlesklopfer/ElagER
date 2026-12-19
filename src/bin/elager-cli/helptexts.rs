@@ -283,6 +283,67 @@ pub const TEXTS: &[Entry] = &[
         ],
     ),
     (
+        "library httplib",
+        [
+            "Set up the stock as KiCad HTTP library: fetch the file ElagER.kicad_httplib with the own read key \
+             from the server and register it as symbol library \"ElagER\" (type HTTP) in the global sym-lib-table. \
+             Without --apply it only shows what would change",
+            "Das Lager als KiCad-HTTP-Bibliothek einrichten: die Datei ElagER.kicad_httplib mit dem eigenen \
+             Lese-Schlüssel vom Server holen und als Symbolbibliothek „ElagER“ (Typ HTTP) in die globale \
+             sym-lib-table eintragen. Ohne --apply wird nur gezeigt, was sich ändern würde",
+            "Configurer le stock comme bibliothèque HTTP KiCad : récupérer sur le serveur le fichier \
+             ElagER.kicad_httplib avec sa propre clé de lecture et l'inscrire comme bibliothèque de symboles \
+             « ElagER » (type HTTP) dans la sym-lib-table globale. Sans --apply, montre seulement ce qui changerait",
+            "Configurar el almacén como biblioteca HTTP de KiCad: obtener del servidor el archivo \
+             ElagER.kicad_httplib con la propia clave de lectura e inscribirlo como biblioteca de símbolos \
+             «ElagER» (tipo HTTP) en la sym-lib-table global. Sin --apply solo muestra lo que cambiaría",
+            "Configurar o armazém como biblioteca HTTP do KiCad: obter do servidor o ficheiro \
+             ElagER.kicad_httplib com a própria chave de leitura e registá-lo como biblioteca de símbolos \
+             «ElagER» (tipo HTTP) na sym-lib-table global. Sem --apply só mostra o que mudaria",
+        ],
+    ),
+    (
+        "library httplib/dry_run",
+        [
+            "Only show what would change (default)",
+            "Nur zeigen, was sich ändern würde (Standard)",
+            "Montrer seulement ce qui changerait (par défaut)",
+            "Solo mostrar lo que cambiaría (por defecto)",
+            "Só mostrar o que mudaria (padrão)",
+        ],
+    ),
+    (
+        "library httplib/apply",
+        [
+            "Write the file and register it (backup of the table; not while KiCad is running)",
+            "Datei schreiben und eintragen (Sicherung der Tabelle; nicht, solange KiCad läuft)",
+            "Écrire le fichier et l'inscrire (sauvegarde de la table ; pas tant que KiCad tourne)",
+            "Escribir el archivo e inscribirlo (copia de seguridad de la tabla; no mientras KiCad esté en marcha)",
+            "Escrever o ficheiro e registá-lo (cópia de segurança da tabela; não enquanto o KiCad corre)",
+        ],
+    ),
+    ("library httplib/kicad_version#value", ["X.Y"; 5]),
+    (
+        "library httplib/kicad_version",
+        [
+            "KiCad version of the settings (e.g. 9.0); otherwise from kicad-cli or the newest folder",
+            "KiCad-Version der Einstellungen (z. B. 9.0); sonst von kicad-cli oder der neueste Ordner",
+            "Version KiCad des réglages (p. ex. 9.0) ; sinon celle de kicad-cli ou le dossier le plus récent",
+            "Versión de KiCad de la configuración (p. ej. 9.0); si no, la de kicad-cli o la carpeta más reciente",
+            "Versão do KiCad das definições (p. ex. 9.0); senão a do kicad-cli ou a pasta mais recente",
+        ],
+    ),
+    (
+        "library httplib/kicad_closed",
+        [
+            "Confirms that no KiCad program is running – only needed where elager-cli cannot list the processes",
+            "Bestätigt, dass kein KiCad-Programm läuft – nur nötig, wo elager-cli die Prozesse nicht auflisten kann",
+            "Confirme qu'aucun programme KiCad ne tourne – nécessaire seulement là où elager-cli ne peut pas lister les processus",
+            "Confirma que ningún programa de KiCad está en marcha – solo hace falta donde elager-cli no puede listar los procesos",
+            "Confirma que nenhum programa do KiCad está a correr – só é preciso onde o elager-cli não consegue listar os processos",
+        ],
+    ),
+    (
         "projects",
         [
             "Project copies that could not be uploaded after KiCad",
