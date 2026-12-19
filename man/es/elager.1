@@ -177,6 +177,35 @@ Con
 .BR \-\-purge ,
 también se borra la tabla de auditoría.
 .TP
+.BR "db backup " [ \-\-replace ] " " [\fIcarpeta\fP]
+Respalda toda la base de datos en
+.I carpeta
+(por defecto:
+.B [Backup] Ordner
+de ElageR.ini): un archivo CSV por tabla,
+.BR schema.txt ,
+.B MANIFEST
+(escrito al final) y
+.BR SHA256SUMS .
+PostgreSQL y MySQL/MariaDB: el procedimiento
+.B elager_backup
+de la extensión (v41) escribe los archivos en el servidor de base de datos;
+el usuario necesita el rol
+.B pg_write_server_files
+o el privilegio
+.BR FILE .
+SQLite: una copia del archivo y los mismos archivos en este equipo.
+Solo lectura, una sola instantánea, también con ElageR en marcha.
+La carpeta debe estar vacía;
+.B \-\-replace
+borra antes un respaldo anterior.
+Igual que
+.BR "elager \-\-backup " [\fIcarpeta\fP].
+.TP
+.BI "db restore " carpeta
+Restaura un respaldo en una base vacía del mismo tipo y comprueba sumas de
+control y número de filas. ElageR no debe estar en marcha para esta base.
+.TP
 .BI "new\-db " ruta
 Crea una base de datos SQLite nueva y vacía, compatible con EleLa, en
 .I ruta

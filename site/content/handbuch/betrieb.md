@@ -32,7 +32,7 @@ Die KI löscht mit `delete_project` und holt mit `restore_project` zurück; sie 
 
 ## Datensicherung
 
-ElageR hat keine eigene Sicherungsfunktion. Gesichert werden muss:
+Gesichert werden muss (die Datenbank sichert `elager db backup`, siehe [unten](#sicherung-mit-elager-db-backup)):
 
 | Was | Wo (Server-Paket) | Inhalt |
 |---|---|---|
@@ -49,6 +49,58 @@ Nicht anfassen:
 - die Hilfstabelle `elager_temp` mit Upgrade-Markern, solange ein ElageR läuft.
 
 Auf den Arbeitsplätzen liegt nichts, was nur dort existiert, solange alle Projektkopien hochgeladen sind. `elager-cli projects status` zeigt, ob noch etwas offen ist.
+
+### Sicherung mit `elager db backup`
+
+`elager db backup <ordner>` schreibt die ganze Datenbank in einen Ordner: je Tabelle eine CSV-Datei, dazu das Schema und ein Manifest. Der Befehl liest nur, aus einem einzigen Schnappschuss der Datenbank, und läuft auch, während ElageR und EleLa arbeiten – der Dienst muss dafür nicht angehalten werden. Gleichbedeutend ist `elager --backup <ordner>`. Ohne Ordner gilt `[Backup] Ordner` aus der `elager.ini` (Einstellungen → ElageR, Abschnitt Sicherung). Der Ordner muss leer sein; `--replace` löscht vorher eine frühere Sicherung darin (nur deren Dateien; liegt dort etwas anderes, bricht der Befehl ab). Geht etwas schief, endet der Befehl mit einem Rückgabewert ungleich 0 und einer Meldung, was fehlt.
+
+| Datenbank | Wer schreibt | Wo liegt der Ordner |
+|---|---|---|
+| PostgreSQL | die Funktion `elager_backup` in der Datenbank (`SELECT elager_backup('<ordner>')`) | auf dem **Datenbankserver** |
+| MySQL/MariaDB | die Prozedur `elager_backup` (`CALL elager_backup('<ordner>')`) | auf dem **Datenbankserver** |
+| SQLite | `elager db backup` selbst | auf dem Rechner, auf dem der Befehl läuft |
+
+Funktion und Prozedur gehören zur ElageR-Erweiterung (ab v41): `elager db install` und das Upgrade beim Start legen sie an, `elager db uninstall` entfernt sie. Sie schreiben mit den Rechten des Aufrufers, verschaffen also niemandem zusätzliche Rechte. Nötig sind:
+
+- **PostgreSQL:** der Datenbankbenutzer braucht das Recht, Dateien auf dem Server zu schreiben. Als Superuser einmal `GRANT pg_write_server_files TO <benutzer>;`. Aufrufen dürfen die Funktion nur ihr Eigentümer (der Benutzer, mit dem die Erweiterung installiert wurde) und wem er sie freigibt; `PUBLIC` hat kein Ausführungsrecht. Der Ordner muss existieren und dem Dienstbenutzer `postgres` gehören: `sudo install -d -o postgres -g postgres -m 0750 <ordner>`.
+- **MySQL/MariaDB:** das Recht `FILE` (`GRANT FILE ON *.* TO '<benutzer>'@'<rechner>';`) und `secure_file_priv` muss den Ordner erlauben (`SELECT @@secure_file_priv;` – leer: überall, ein Ordner: nur dort, `NULL`: gar nicht). Der Ordner muss existieren und dem Dienstbenutzer `mysql` gehören. MySQL/MariaDB überschreibt keine Dateien: vor jeder Sicherung muss der Ordner leer sein.
+- **SQLite:** Schreibrecht im Ordner; `elager db backup` legt ihn an (nur für den eigenen Benutzer lesbar).
+
+Inhalt des Ordners, für alle drei Datenbanken gleich:
+
+| Datei | Inhalt |
+|---|---|
+| `<tabelle>.csv` | je Tabelle (alle EleLa-Tabellen und alle `elager_*`-Tabellen außer `elager_temp`): UTF-8, erste Zeile die Spaltennamen, jeder Wert in Anführungszeichen, ein leeres Feld ohne Anführungszeichen ist `NULL` (anders als der leere Text `""`), Binärdaten (Bilder, Datenblätter) als `"\x<hex>"`, sortiert nach Primärschlüssel |
+| `schema.txt` | Tabellen, Schlüssel, Indizes, Fremdschlüssel, Trigger, Funktionen und der Stand der Sequenzen bzw. `AUTO_INCREMENT`, eine Anweisung je Zeile |
+| `MANIFEST` | Formatversion, Datenbankart, Version der ElageR-Erweiterung, EleLa-Version, Zeitpunkt, je Tabelle die Zeilenzahl; als **letzte** Datei geschrieben und mit `complete=1` abgeschlossen. Fehlt sie oder diese Zeile, ist die Sicherung unvollständig |
+| `SHA256SUMS` | Prüfsummen aller Dateien (`sha256sum -c SHA256SUMS`). Schreibt `elager db backup`, wenn der Ordner auf seinem Rechner lesbar ist – bei PostgreSQL und MySQL/MariaDB also, wenn der Befehl auf dem Datenbankserver läuft. Sonst steht in der Ausgabe, wie man sie dort nachholt |
+| `datenbank.sq3` | nur SQLite: eine vollständige Kopie der Datenbankdatei, die man auch einfach zurückkopieren kann |
+
+Grenzen: Die Sicherung gibt einen Stand der Datenbank wieder; PostgreSQL liest dazu in einer Transaktion `REPEATABLE READ` (ruft man die Funktion von Hand ohne Transaktion auf, sperrt sie die Tabellen kurz gegen Schreiben), MySQL/MariaDB mit `START TRANSACTION WITH CONSISTENT SNAPSHOT` – das gilt nur für InnoDB-Tabellen. Rechte (`GRANT`) werden nicht gesichert. Zurückgespielt wird nur in dieselbe Datenbankart (PostgreSQL nach PostgreSQL usw.).
+
+**Mit Ablage und Konfiguration in ein Archiv** (Beispiel für einen Server, auf dem auch die Datenbank läuft):
+
+```sh
+sudo elager --config /etc/elager/elager.ini db backup --replace /var/backups/elager/db
+sudo tar -C / -czf /sicherung/elager-$(date +%F).tar.gz var/backups/elager/db var/lib/elager etc/elager
+```
+
+Das Archiv enthält dann alles aus der Tabelle oben: Datenbank, Ablage (Projekte, Bibliothek, Rechnungen, Uploads) und Konfiguration. Wer mit Bareos oder Onesimus sichert, findet FileSet, Job, Zeitplan und Rücksicherung auf der Seite [Sicherung mit Bareos / Onesimus]({{< relref "backup-bareos.md" >}}).
+
+**Zurückspielen** geht nur in eine **leere** Datenbank derselben Art: eine neu angelegte PostgreSQL- oder MySQL/MariaDB-Datenbank bzw. eine neue SQLite-Datei. Für diese Datenbank darf kein ElageR laufen.
+
+```sh
+# PostgreSQL: leere Datenbank anlegen
+sudo -u postgres createdb -O <benutzer> <db>
+# MySQL/MariaDB
+mysql -h <server> -u root -p -e "CREATE DATABASE <db> CHARACTER SET utf8mb4"
+
+elager --db 'postgres://<benutzer>@<server>/<db>' db restore /pfad/zur/sicherung
+```
+
+`db restore` liest die Dateien auf dem Rechner, auf dem es läuft (die Daten gehen über die normale Datenbankverbindung, kein Dateizugriff auf dem Server nötig). Es prüft zuerst die Prüfsummen, legt dann Tabellen an, lädt die Daten, legt danach Schlüssel, Indizes und Trigger an (so lösen die Trigger beim Laden nichts aus) und vergleicht zum Schluss die Zeilenzahl jeder Tabelle mit dem Manifest. Existiert eine Tabelle der Sicherung schon, bricht es ab, bevor es etwas ändert. PostgreSQL und SQLite spielen alles in einer Transaktion zurück; bei MySQL/MariaDB bleibt nach einem Fehler ein Teil stehen – dann die Datenbank löschen, neu anlegen und den Befehl wiederholen.
+
+**Rücksicherung testen:** auf einem Testrechner eine leere Datenbank anlegen, `elager db restore` ausführen, ElageR mit `--readonly` starten und Stichproben ansehen (Lagerwert, ein Projekt mit Revisionen, eine Rechnung mit PDF); `elager db info` zeigt EleLa-Version und Stand der Erweiterung. Bei SQLite kann man statt `db restore` auch `datenbank.sq3` als Datenbankdatei verwenden.
 
 ## Updates
 

@@ -132,9 +132,13 @@ elager db info        # Verbindung, EleLa-Version, Erweiterung
 elager db ddl         # DDL anzeigen
 elager db install     # Trigger für Zeitstempel/Benutzer + Audit-Tabelle elager_audit
 elager db uninstall [--purge]
+elager db backup [<ordner>]    # Sicherung als CSV + Schema + Manifest (auch: elager --backup)
+elager db restore <ordner>     # nur in eine leere Datenbank derselben Art
 ```
 
 Die Trigger stempeln `AendDatum`/`IDGUID`/`IDGUIDT` auch bei Änderungen durch EleLa oder andere Programme und schreiben ein Änderungsprotokoll mit Benutzer. Die EleLa-Tabellen selbst werden nicht verändert. `db install` legt außerdem die `elager_*`-Tabellen an. Optional ist die Erweiterung nur für einen Einzelplatz: Ohne sie fehlen Benutzer und Anmeldung, Ordnersperren, Datenblätter in der Datenbank, Etikettendruck, Firmware-Freigaben und Papierkorb. Ein Server braucht sie also (siehe „Server hinter nginx“).
+
+**Datensicherung:** `elager db backup` schreibt je Tabelle eine CSV-Datei (UTF-8, `NULL` unterscheidbar vom leeren Text, nach Primärschlüssel sortiert), `schema.txt`, `MANIFEST` (zuletzt, mit `complete=1`) und `SHA256SUMS`. Bei PostgreSQL und MySQL/MariaDB schreibt das die Prozedur `elager_backup` der Erweiterung (ab v41) auf dem Datenbankserver, in einem Snapshot (Rechte: `pg_write_server_files` bzw. `FILE`); bei SQLite schreibt `elager` selbst, dazu eine Kopie `datenbank.sq3`. Der Standardordner steht in `[Backup] Ordner`. Die Sicherung liest nur und läuft auch bei laufendem Server; `elager db restore` spielt nur in eine leere Datenbank zurück und prüft Prüfsummen und Zeilenzahlen. Details und ein Beispiel für Bareos stehen im Handbuch (Betrieb → Datensicherung, „Sicherung mit Bareos / Onesimus“).
 
 ## Bauen und installieren
 

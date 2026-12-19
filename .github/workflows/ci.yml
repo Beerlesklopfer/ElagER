@@ -133,10 +133,21 @@ jobs:
       - name: Schrift Liberation Sans installieren
         run: sudo apt-get install -y --no-install-recommends fonts-liberation
 
+      # db::backup: elager_backup writes files on the server (FILE privilege)
+      # and the test creates its own databases elager_bk_src/elager_bk_dst;
+      # the PostgreSQL user of the service is a superuser already
+      - name: MariaDB-Rechte für die Sicherungstests
+        run: |
+          docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -proot <<'SQL'
+          GRANT FILE ON *.* TO 'elager'@'%';
+          GRANT ALL PRIVILEGES ON `elager\_bk\_%`.* TO 'elager'@'%';
+          FLUSH PRIVILEGES;
+          SQL
+
       - name: cargo test (Verkauf)
         run: |
           mkdir -p frontend/dist
-          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice
+          cargo test --locked -p elager --bin elager -- --test-threads=1 domain::sales domain::invoice db::backup
 
   # Invoices (R1): the tests write fixture invoices (small business B2C, B2B,
   # cancellation, regular taxation 19/7 % and its cancellation, the layout
