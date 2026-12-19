@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Konzept: Ausbaustufen Lager und ERP (`docs/ausbaustufen`)
+
+- **Neues Konzept `docs/AUSBAUSTUFEN.md`** (nur Dokumentation, kein Code): ElageR in zwei Ausbaustufen aus einer Codebasis – **ElageR Lager** (reine Lagerverwaltung) und **ElageR ERP** (zusätzlich Verkauf, Bestellscheine, Mail, Buchhaltung). Bestandsaufnahme aller Module, Routen (≈ 109 von 283 ERP), MCP-Werkzeuge (71 von 198 ERP), DDL-Blöcke, Oberfläche, Handbuch, Manpages und CI-Jobs mit Zuordnung Lager/ERP/gemeinsam und den 14 Kopplungsstellen, an denen Lager-Code heute ERP-Code ruft.
+- **Mechanismus:** Cargo-Feature `erp` (Typst, lettre, async-imap, mail-parser, ammonia, roxmltree werden optional), ERP-Routen und -Werkzeuge in eigenen Dateien, `/api/info` meldet `edition`, Frontend je Ausbaustufe über `__ERP__` und Erweiterungspunkte, zweiter DDL-Zähler `erp_ddl_version` – ein Lager-Programm auf einer Datenbank mit ERP-Tabellen läuft weiter und entfernt nie etwas davon.
+- **Pakete und CI:** Debian-Pakete `elager` und `elager-erp` (gegenseitig ersetzbar, dieselbe `/usr/bin/elager`, gemeinsame Konfiguration; `prerm` darf beim Wechsel den Dienst nicht abschalten), Windows-Setups mit derselben AppId, `elager-cli` bleibt ein Paket; neue CI-Jobs `test-lager` und `edition-compat`.
+- **Migrationsplan** in elf kleinen PRs nach den offenen PRs #195, #199, #203, #204, #196/#197 und der Übernahme von #198/#205; Risiken und offene Fragen (Paketnamen bei bestehenden Installationen, E-Mail-Liste je Adresse, Bestellhistorie je Projekt, Pflegelinie 0.3).
+
 ### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
 
 - **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.
