@@ -4,6 +4,17 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Finanzbuchhaltung J4: Bankabgleich (`feat/fibu-bankabgleich`)
+
+- **Bankabgleich** unter Verkauf → Buchhaltung → **Bankabgleich**: Kontoauszüge einlesen – **CAMT.053** (Tagesauszug) und **CAMT.052** (Umsätze untertags) in den Versionen .001.02 bis .001.08, **MT940** (mit den deutschen Unterfeldern ?20–?33 im `:86:`) und der **PayPal-Aktivitätenexport** (CSV, deutsch oder englisch, Spalten nach Kopfzeile, PayPal-Gebühr als eigener Umsatz). Vorschau mit Format, Konto laut Datei, Zeitraum, Summen und Vorschlag für das Zahlungskonto (eigenes Bankkonto nach IBAN bzw. BLZ/Konto; PayPal); CAMT/MT940 nur zur Bank, PayPal-CSV nur zu PayPal.
+- Die Datei wird unverändert mit SHA-256 gespeichert (GoBD, Trigger gegen Ändern und Löschen) und ist nicht zweimal einlesbar; überlappende Auszüge übernehmen nur neue Umsätze (Schlüssel aus Bank-Referenz bzw. Tag, Betrag, IBAN, Zweck).
+- **Vorschläge, nie automatisch gebucht:** Rechnungs- bzw. Belegnummer im Verwendungszweck vor Rechnungsnummer des Lieferanten vor IBAN der Gegenseite (Bankverbindungen der Adresse, IBAN am Eingangsbeleg) vor Name; Konfidenz und Grund je Vorschlag, Teilbeträge erkannt. **Bestätigen** bucht über die vorhandenen Zahlungsfunktionen (Rechnung, Eingangsbeleg, Erstattung) mit Buchungstag, Betrag und Konto des Umsatzes – Buchung und Zuordnung in einer Transaktion; in festgeschriebenen Monaten zum 1. des ersten offenen Monats.
+- Umsätze ohne Beleg **mit Vorlage buchen** (Nebenkosten des Geldverkehrs, Privatentnahme, Privateinlage, Geldtransit) oder **ignorieren** mit Grund; **Lösen** storniert die Buchung (Gegenbuchung, nie Löschen) und macht den Umsatz wieder offen.
+- **Saldenabgleich**: Endsaldo des Auszugs gegen den Journalsaldo des Zahlungskontos am selben Tag; eine Differenz ist eine Warnung.
+- Neue Vorlage **Nebenkosten des Geldverkehrs** auch in der manuellen Buchung.
+- DDL **v41**: `elager_kontoauszug`, `elager_bankumsatz` (SQLite, PostgreSQL, MariaDB; Upgrade v40→v41).
+- REST `/api/sales/bank/…` (Vorschau und Import als Multipart, Auszüge, Saldenabgleich, Originaldatei, Umsätze mit Filter und Vorschlägen, Probelauf, Bestätigen, Vorlage, Ignorieren, Lösen; Recht `einstellungen`); MCP `bank_statements`, `bank_open_lines` (lesend, Gegen-IBAN gekürzt) und `bank_confirm_line` (ohne `confirm: true` nur Probelauf) – jetzt 201 Werkzeuge.
+
 ### 2026-12-18 – Finanzbuchhaltung J5: DATEV-Export, Debitoren und Kreditoren (`feat/fibu-datev`)
 
 - **DATEV-Export** unter Verkauf → Buchhaltung → **DATEV-Export**: Zeitraum (innerhalb eines Wirtschaftsjahres, je Wirtschaftsjahr ein Stapel), Vorschau mit Anzahl der Buchungen, Summe Soll/Haben, Anzahl festgeschriebener Buchungen, nicht festgeschriebenen Monaten als Hinweis und allem, was den Export verhindert; Downloads **Buchungsstapel** (`EXTF_Buchungsstapel_<von>_<bis>.csv`) und **Debitoren/Kreditoren** (`EXTF_Stammdaten_Debitoren_Kreditoren_<von>_<bis>.csv`).

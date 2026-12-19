@@ -28,6 +28,10 @@ titel = "Lager, Bestellungen, Inventur"
 text = "Kisten mit Fächer-Raster, Bestellungen nach Lieferant, Einlagern mit Verpackungseinheit und gewichtetem Einkaufspreis, Lagerwert und Inventurliste."
 
 [[eintrag]]
+titel = "Rechnungen und Buchhaltung"
+text = "Rechnungen mit E-Rechnung, Eingangsbelege, Buchungsjournal mit EÜR, Festschreibung und DATEV-Export. Der Bankabgleich liest Kontoauszüge (CAMT.053/.052, MT940) und PayPal-Exporte ein und schlägt zu jedem Umsatz die passende Rechnung oder den Eingangsbeleg vor – gebucht wird erst nach Bestätigung."
+
+[[eintrag]]
 titel = "Anmeldung mit Rollen"
 text = "Eigene Benutzer mit Rollen – admin, lager, entwickler, buchhaltung, lesen – oder selbst angelegten. Der Server prüft jede ändernde Anfrage gegen die Rechte der Rolle; Kennwörter liegen nur als argon2id-Hash vor."
 
