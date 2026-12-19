@@ -2,6 +2,8 @@
 
 Plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, **drop-in kompatibel zu EleLa** (MMVisual), mit moderner Web-Oberfläche und **KI-Schnittstelle (MCP)**.
 
+> ElageR ist ein **unabhängiges Projekt**. Es ist kein Produkt von MmVisual, dem Autor von EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElageR bitte in die [Issues dieses Repositories](https://github.com/Beerlesklopfer/ElageR/issues), nicht an den EleLa-Autor.
+
 ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite, PostgreSQL, MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs, `IDGUID`/`IDGUIDT`/`AendDatum` und Lagerbuchungen werden so geschrieben, wie EleLa sie erwartet.
 
 Ein einzelnes Programm (`elager`) enthält Datenbank-Kern, REST-API, Web-GUI und MCP-Server.
@@ -169,6 +171,15 @@ Die beiden Pakete haben keine gemeinsame Datei (auch nicht mit dem früheren Ges
 - **CI** (`.github/workflows/ci.yml`): Jeder Pull Request und jeder Push auf `development` baut die Oberfläche und führt `cargo test` aus; dazu baut und testet sie `elager-cli` unter Windows und macOS und übersetzt dort `elager-cli.iss` bzw. baut `ElageR-Link.app`.
 - **Releases** (`.github/workflows/release.yml`): Ein Tag `v<version>` (muss zur Version in `Cargo.toml` passen) baut `elager-<version>-linux-x86_64.tar.gz`, `elager_<version>_amd64.deb` (über `./deploy.sh --no-install`), `elager-<version>-1.x86_64.rpm` (`packaging/rpm/build-rpm.sh`, aus dem Debian-Paket), dasselbe für den Arbeitsplatz (`elager-cli-…`, `elager-cli_…`), `elager-<version>-windows-x86_64-setup.exe` (Inno Setup, `packaging/windows/elager.iss`), `elager-cli-<version>-windows-x86_64-setup.exe` (`packaging/windows/elager-cli.iss`) und `elager-<version>-windows-x86_64.zip` samt `SHA256SUMS` und legt das GitHub-Release an (Text aus dem Abschnitt `## [<version>]` des Changelogs; über 120 000 Zeichen wird er an einem Zeilenende gekürzt und verweist auf den Changelog, weil GitHub längere Texte ablehnt). Ein Push auf `main` baut Pakete der Version `<version>+git<N>.<hash>` (N Commits seit dem Tag; Dateinamen mit `.git<N>.<hash>`, weil GitHub `+` in Dateinamen ersetzt) und hängt sie mit eigener `SHA256SUMS-main` an das bestehende Release `v<version>`; ältere main-Builds dieses Releases werden entfernt, die Dateien des Tags bleiben. Diese Programme sind also neuer als der Tag, an dem sie hängen; `elager --version` zeigt die Version mit Zusatz (`ELAGER_VERSION_SUFFIX` beim Bauen, auch für `deploy.sh`). dpkg und rpm sortieren sie nach der Version und vor der nächsten. Gibt es das Release noch nicht, bricht der Lauf ab. GPG-Signaturen (`.asc` für `elager-install-deb`) erzeugt die CI nicht; die Windows-Programme und -Installer eines Tag-Builds signiert der Workflow per Authenticode über die SignPath Foundation, sobald das Secret `SIGNPATH_API_TOKEN` und die `SIGNPATH_*`-Variablen gesetzt sind; sonst bleiben sie unsigniert (Warnung im Lauf). Einrichten, Prüfen und Fehlalarme von Windows Defender: [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) (dort auch der Entwurf der *Code signing policy*).
 - **Website und Paketquellen** (`.github/workflows/pages.yml`): Hugo baut `site/` für https://elager.bernau.family; dazu kommen eine apt-Quelle (`/apt`) und eine dnf-Quelle (`/rpm`) mit den Paketen aller veröffentlichten Releases (`packaging/repo/build-repos.sh`), signiert mit dem Schlüssel aus dem Secret `ELAGER_REPO_GPG_PRIVATE_KEY`. Fehlt das Secret oder hat noch kein Release Pakete, erscheint die Website ohne Paketquellen und mit Warnung – unsigniert oder leer wird nichts veröffentlicht. Die Download-Tabelle verlinkt die Dateien des neuesten Release direkt; die Version holt der Workflow mit `gh release view` (`HUGO_PARAMS_VERSION`), ohne Release verweist die Seite auf die Release-Liste. Vorschau: `hugo server --source site`, mit Links z. B. `HUGO_PARAMS_VERSION=0.2.0 hugo server --source site`.
+
+## Sicherer Betrieb
+
+- **Nicht direkt ins Internet stellen:** keine Portweiterleitung auf ElageR oder die Datenbank. Nur auf dem eigenen Rechner, im geschützten LAN oder von unterwegs über ein VPN.
+- **Im LAN:** HTTPS (nginx oder `--tls-cert`/`--tls-key`) und Anmeldung einschalten (mindestens ein Benutzer, `elager user add <name> --role admin`). Lauscht der Server im Netz ohne Token und ohne Benutzer, warnt ElageR im Log und in der Oberfläche.
+- **Token** (`[Server] Token`) wie ein Kennwort behandeln: zufällig, nicht in Git, in `.mcp.json` nur als `${ELAGER_TOKEN}`; bei Verdacht neu setzen.
+- **Sichern:** Datenbank (SQLite-Datei bei gestopptem Dienst und geschlossenem EleLa kopieren, `pg_dump`, `mysqldump`) und die Ablage (`/var/lib/elager` bzw. die Ordner aus `[Dateien]`) samt `/etc/elager`, zum selben Zeitpunkt. Die Rücksicherung regelmäßig auf einem Testrechner üben.
+
+Ausführlich: Handbuch, Kapitel [Sicherer Betrieb](https://elager.bernau.family/handbuch/betrieb/#sicherer-betrieb).
 
 ## Server hinter nginx
 

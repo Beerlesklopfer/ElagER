@@ -117,6 +117,16 @@
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', checkBuild); };
   });
 
+  // The server answers the network without asking who calls (no token, no users):
+  // a warning bar until it is hidden for this browser session.
+  const OPEN_HIDDEN = 'elager.openNetworkHidden';
+  let openHidden = $state((() => { try { return sessionStorage.getItem(OPEN_HIDDEN) === '1'; } catch { return false; } })());
+  const openWarn = $derived(!!app.info?.open_network && !openHidden);
+  function hideOpenWarn() {
+    openHidden = true;
+    try { sessionStorage.setItem(OPEN_HIDDEN, '1'); } catch { /* storage blocked: hidden until reload */ }
+  }
+
   // Load server info once (DB, read-only flag, default user). If the server cannot be
   // reached right then, it is asked again later (5 s, doubling up to 5 min): else the tab
   // would never learn its build and the reload prompt above could not work.
@@ -171,7 +181,7 @@
     </ul>
   </nav>
 
-  <div class="main">
+  <div class="main" class:warned={openWarn}>
     <header class="top">
       <GlobalSearch />
       <div class="who">
@@ -191,6 +201,12 @@
         {#if camOn}<span class="dot" aria-hidden="true"></span>{/if}
       </button>
     </header>
+    {#if openWarn}
+      <div class="openbar" role="alert">
+        <span>{t('app.open_network')}</span>
+        <button class="btn small quiet" onclick={hideOpenWarn}>{t('app.open_network_hide')}</button>
+      </div>
+    {/if}
     <main class="view">
       {#if route.view === 'overview'}<Overview />
       {:else if route.view === 'parts'}<Parts />
@@ -253,6 +269,9 @@
   .rail a.active { background: var(--silk); color: var(--mask); font-weight: 700; }
   .rail svg path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+  .main.warned { grid-template-rows: auto auto 1fr; }
+  .openbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s2) var(--s5);
+    background: #fff4e5; color: var(--ink); border-bottom: 2px solid var(--copper); font-size: 0.9rem; }
   .top { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s5); background: var(--silk); border-bottom: 1px solid var(--line); }
   .who { display: flex; align-items: center; gap: var(--s2); }
   /* camera button: a dot while the AI may look, copper while it takes a picture */
