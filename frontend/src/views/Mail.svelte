@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!--
   The mail app, laid out like GNOME Evolution: folder tree of every mail
@@ -383,7 +383,7 @@
   function setPlain(v) { plain = v; keep('plain', v ? '1' : '0'); }
   function setLayout(v) { layout = v; keep('layout', v); }
 
-  // ElageR links: project, invoice or purchase order
+  // ElagER links: project, invoice or purchase order
   let linkOpen = $state(false);
   let linkArt = $state('projekt');
   let linkId = $state(null);
@@ -673,7 +673,7 @@
             </div>
           {/if}
           {#if view.html && !plain}
-            <!-- sanitised on the server; no scripts, no same origin: the mail cannot reach ElageR -->
+            <!-- sanitised on the server; no scripts, no same origin: the mail cannot reach ElagER -->
             <iframe class="body" title={t('mail.body')} sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc={view.html}></iframe>
           {:else if view.text}
             <pre class="body plain">{view.text}</pre>

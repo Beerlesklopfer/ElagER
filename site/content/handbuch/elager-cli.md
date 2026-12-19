@@ -10,7 +10,7 @@ Diese Seite fasst die Hilfe der beiden Programme zusammen. Die vollständige Fas
 
 ## elager-cli
 
-`elager-cli` läuft auf jedem Arbeitsplatz. Es hat keine Datenbank und spricht nur mit der HTTP-Schnittstelle eines ElageR-Servers.
+`elager-cli` läuft auf jedem Arbeitsplatz. Es hat keine Datenbank und spricht nur mit der HTTP-Schnittstelle eines ElagER-Servers.
 
 ```text
 elager-cli [--server URL] <Befehl>
@@ -143,11 +143,11 @@ Ohne Befehl gilt `serve`.
 | `serve` | Oberfläche, REST-Schnittstelle und MCP starten (Standard). Ohne `-f` im Hintergrund. |
 | `mcp` | MCP über stdin/stdout, wie `-m`/`--mcp` |
 | `db info` | Verbindung, EleLa-Version und installierte Erweiterung zeigen |
-| `db ddl` | DDL der ElageR-Erweiterung ausgeben |
-| `db install` | ElageR-Erweiterung installieren |
+| `db ddl` | DDL der ElagER-Erweiterung ausgeben |
+| `db install` | ElagER-Erweiterung installieren |
 | `db uninstall [--purge]` | Erweiterung entfernen; `--purge` löscht auch die Audit-Tabelle |
 | `new-db PFAD` | eine neue, leere EleLa-kompatible SQLite-Datenbank anlegen |
-| `status` | laufende ElageR-Instanzen dieses Benutzers |
+| `status` | laufende ElagER-Instanzen dieses Benutzers |
 | `user add NAME [--role ROLLE]` | Benutzer anlegen; Kennwort vom Terminal oder erste Zeile der Standardeingabe. Standard-Rolle: `admin` für den ersten Benutzer, danach `lesen`. |
 | `user passwd NAME` | neues Kennwort; offene Sitzungen enden |
 | `user list` | Benutzer mit Rolle, Zustand und letzter Anmeldung |
@@ -183,9 +183,9 @@ Ohne Befehl gilt `serve`.
 | 0 | Erfolg; bei `serve` läuft der Hintergrundserver und antwortet |
 | 1 | Fehler (Datenbank nicht erreichbar, Hintergrundprozess fehlgeschlagen …) |
 | 2 | ungültige Kommandozeile |
-| 65 | die Datenbank weist dieses ElageR ab: Erweiterung neuer als das Programm, stehen gebliebener Upgrade-Marker, keine EleLa-Datenbank, SQLite-Datei nicht zu öffnen |
+| 65 | die Datenbank weist dieses ElagER ab: Erweiterung neuer als das Programm, stehen gebliebener Upgrade-Marker, keine EleLa-Datenbank, SQLite-Datei nicht zu öffnen |
 | 77 | auf dem Port lauscht ein Programm eines anderen Betriebssystem-Benutzers |
 | 78 | keine Datenbank angegeben (keine `EleLa.ini`, kein `--db`) |
-| 79 | Datenbank oder Port werden schon von einer anderen ElageR-Instanz dieses Benutzers bedient |
+| 79 | Datenbank oder Port werden schon von einer anderen ElagER-Instanz dieses Benutzers bedient |
 
 Bei 65, 77, 78 und 79 startet die systemd-Unit nicht neu, und `elager --mcp` versucht keinen neuen Start.

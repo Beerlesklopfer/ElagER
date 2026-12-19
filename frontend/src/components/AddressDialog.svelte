@@ -1,11 +1,11 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Create or edit an address (supplier, manufacturer, customer).
   // Only changed fields are sent; logins and EleLa's bank columns are neither loaded
-  // nor sent. Bank accounts are ElageR's own list (elager_bankkonto, extension v24),
+  // nor sent. Bank accounts are ElagER's own list (elager_bankkonto, extension v24),
   // shown only with the right einstellungen (or without login, locally).
-  // E-mail addresses per purpose (invoices, reminders, orders …) are ElageR's own
+  // E-mail addresses per purpose (invoices, reminders, orders …) are ElagER's own
   // list too (elager_adr_email, extension v25).
   import { untrack } from 'svelte';
   import { api } from '../lib/api.js';

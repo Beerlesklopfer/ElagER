@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Build the GUI and run the Rust tests on every pull request and on pushes
@@ -70,7 +70,7 @@ jobs:
       - name: Schrift Liberation Sans installieren
         run: sudo apt-get install -y --no-install-recommends fonts-liberation
 
-      # tests/einzelinstanz.rs starts ElageR in its own PID namespace
+      # tests/einzelinstanz.rs starts ElagER in its own PID namespace
       # (unshare -rpf) and skips those cases when that is not allowed; Ubuntu
       # 24.04 restricts unprivileged user namespaces through AppArmor.
       - name: Benutzer-Namensräume erlauben

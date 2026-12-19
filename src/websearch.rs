@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Web search through a SearXNG instance (`[KI] Suche` of ElageR's settings,
+//! Web search through a SearXNG instance (`[KI] Suche` of ElagER's settings,
 //! empty by default): `GET <base>/search?q=…&format=json`, used by the AI chat,
 //! the datasheet search and the MCP tool `web_search`. No address is built in.
 

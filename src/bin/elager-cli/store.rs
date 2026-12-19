@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The local session (like a Kerberos ticket cache).
 //!
@@ -167,7 +167,7 @@ impl SecretTool {
 
 impl Secrets for SecretTool {
     fn put(&self, s: &Session, secret: &str) -> Result<()> {
-        let mut args = vec!["store".to_string(), format!("--label=ElageR-Sitzung {}@{}", s.user, s.server)];
+        let mut args = vec!["store".to_string(), format!("--label=ElagER-Sitzung {}@{}", s.user, s.server)];
         args.extend(Self::attrs(s));
         let o = self.run(&args, Some(secret))?;
         if !o.status.success() {
@@ -266,7 +266,7 @@ impl Keychain {
             anyhow::bail!("Geheimnis hat unerwartete Zeichen");
         }
         // -U: replace an existing item; the secret only on stdin
-        let line = format!("add-generic-password -U -s {} -a {} -l {} -w {secret}\n", keychain_word(&self.service), keychain_word(account), keychain_word(&format!("ElageR-Sitzung:{account}")));
+        let line = format!("add-generic-password -U -s {} -a {} -l {} -w {secret}\n", keychain_word(&self.service), keychain_word(account), keychain_word(&format!("ElagER-Sitzung:{account}")));
         let o = self.run(&["-i"], Some(&line))?;
         // interactive mode does not always fail with its commands: read back
         match self.get_raw(account)? {

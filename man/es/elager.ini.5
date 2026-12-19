@@ -1,12 +1,12 @@
 .\" -*- coding: UTF-8 -*-
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager.ini(5), formato man(7).
-.TH ELAGER.INI 5 2026-12-15 "ElageR 0.5.0" "Formatos de archivo"
+.TH ELAGER.INI 5 2026-12-15 "ElagER 0.5.0" "Formatos de archivo"
 .nh
 .SH NOMBRE
-ElageR.ini \- archivo de ajustes del servidor ElageR (gestión de taller y ventas para electrotecnia)
+ElageR.ini \- archivo de ajustes del servidor ElagER (gestión de taller y ventas para electrotecnia)
 .SH SINOPSIS
 .I ElageR.ini
 junto al programa
@@ -141,7 +141,7 @@ se ignora la lista completa del archivo, sin combinarlas.
 .PP
 .I ElageR.ini
 se lee una sola vez al arrancar.
-Los cambios surten efecto después de reiniciar ElageR, con estas excepciones:
+Los cambios surten efecto después de reiniciar ElagER, con estas excepciones:
 las secciones
 .B [KI]
 y
@@ -177,7 +177,7 @@ Dirección y puerto en los que escucha el servidor, como
 .RB ( [::1]:8484
 para IPv6; no se aceptan nombres de host).
 .B 0.0.0.0:8484
-hace que ElageR sea accesible desde la red; en ese caso, establezca
+hace que ElagER sea accesible desde la red; en ese caso, establezca
 .BR Token .
 Línea de órdenes:
 .BR \-\-bind .
@@ -213,7 +213,7 @@ no bloquea la página de ajustes, de modo que puede volver a desactivarse
 desde la interfaz.
 .TP
 .BR Proxy " (predeterminado: 0)"
-ElageR funciona detrás de un proxy inverso como nginx: cada petición cuenta como procedente de la red, aunque Bind sea una dirección de bucle local. Establecer también un Token. Surte efecto tras reiniciar.
+ElagER funciona detrás de un proxy inverso como nginx: cada petición cuenta como procedente de la red, aunque Bind sea una dirección de bucle local. Establecer también un Token. Surte efecto tras reiniciar.
 .TP
 .BR Token " (secreto; predeterminado: vacío)"
 Token Bearer exigido para
@@ -249,7 +249,7 @@ Carpetas, separadas por
 cuyos archivos (carpetas de proyecto, PDF, archivos de KiCad y Gerber, hojas
 de datos) pueden servirse a la interfaz y a la IA.
 Vacío: no se sirve ningún archivo.
-Todas las carpetas deben existir; de lo contrario, ElageR no arranca.
+Todas las carpetas deben existir; de lo contrario, ElagER no arranca.
 Línea de órdenes:
 .BR \-\-doc\-root .
 .TP
@@ -291,7 +291,7 @@ Línea de órdenes:
 Carpeta de manuales en este equipo que representa el marcador
 .B ($H)
 de EleLa (rutas de hojas de datos guardadas por EleLa).
-ElageR sirve él mismo los archivos que contiene, los clientes no necesitan
+ElagER sirve él mismo los archivos que contiene, los clientes no necesitan
 acceso al recurso compartido; la carpeta cuenta como carpeta
 .B DocRoot
 y activa así el acceso a archivos incluso sin
@@ -340,7 +340,7 @@ en ella sustituye el diseño incorporado (Typst).
 Vacío: en modo servidor
 .B invoices
 junto al repositorio de la biblioteca o las carpetas de proyectos; si no, en
-la carpeta de estado de ElageR.
+la carpeta de estado de ElagER.
 Línea de órdenes:
 .BR \-\-invoice\-dir .
 .SS [Backup]
@@ -367,7 +367,7 @@ Necesario en Windows y macOS.
 .BR Server " (lista de nombres de host; por defecto: vacía)"
 Solo en el puesto de trabajo, para el asistente de enlaces
 .RB ( "elager\-cli open\-url" ):
-servidores ElageR, separados por
+servidores ElagER, separados por
 .BR ; ,
 cuyo botón «Abrir en KiCad» puede iniciar KiCad en este equipo, como
 .I host
@@ -499,7 +499,7 @@ distribuidores previstas (precios, existencias y referencias directamente del
 distribuidor; véase
 .I docs/LIEFERANTEN\-APIS.md
 en las fuentes).
-La página de ajustes las guarda; esta versión de ElageR todavía no las usa.
+La página de ajustes las guarda; esta versión de ElagER todavía no las usa.
 Su lugar está aquí y no en la base de datos compartida.
 .TP
 .BR "[Mouser] ApiKey" " (secreto)"
@@ -530,7 +530,7 @@ La página
 .BR Einstellungen )
 de la interfaz web edita tanto
 .I EleLa.ini
-(el archivo con el que funciona ElageR, el mismo que lee EleLa) como
+(el archivo con el que funciona ElagER, el mismo que lee EleLa) como
 .IR ElageR.ini :
 .IP \(bu 2
 Cada parámetro conocido aparece como campo de formulario con su valor
@@ -538,8 +538,8 @@ predeterminado; las entradas que el esquema no conoce aparecen como simples
 líneas clave/valor y se conservan.
 .IP \(bu 2
 Cada campo de carpeta o de archivo tiene un botón de selección que recorre
-las carpetas del equipo en el que funciona ElageR.
-Por seguridad, este explorador solo funciona cuando ElageR escucha en bucle
+las carpetas del equipo en el que funciona ElagER.
+Por seguridad, este explorador solo funciona cuando ElagER escucha en bucle
 local o hay un token establecido.
 .IP \(bu 2
 Los secretos (contraseña de la base de datos,
@@ -589,15 +589,15 @@ datos de servidor mientras hay una contraseña guardada, la contraseña debe
 introducirse de nuevo (o eliminarse), para que la guardada nunca se envíe a
 otro servidor.
 .IP \(bu 2
-La página es de solo lectura cuando ElageR se inició con
+La página es de solo lectura cuando ElagER se inició con
 .BR \-\-readonly ,
 y no permite guardar a través de
 .BR "elager \-\-mcp" .
-Los cambios que evalúa el propio ElageR surten efecto tras un reinicio.
+Los cambios que evalúa el propio ElagER surten efecto tras un reinicio.
 .SH PARÁMETROS DE EleLa.ini EVALUADOS POR ELAGER
 Del
 .I EleLa.ini
-propio de EleLa, ElageR solo evalúa la sección
+propio de EleLa, ElagER solo evalúa la sección
 .BR [DB] ,
 para establecer la conexión a la base de datos (salvo que se indique
 .BR \-\-db ).
@@ -619,7 +619,7 @@ PostgreSQL; por
 o
 .BR mariadb ,
 MySQL/MariaDB.
-ElageR rechaza los demás protocolos que admite EleLa (Firebird, MS SQL
+ElagER rechaza los demás protocolos que admite EleLa (Firebird, MS SQL
 Server).
 .TP
 .BR HostName " (predeterminado: " localhost )

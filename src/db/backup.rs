@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Backup and restore of the whole database as a folder of CSV files
@@ -588,7 +588,7 @@ impl BackupSummary {
     pub fn report(&self) -> String {
         let mut s = match &self.manifest {
             Some(m) => format!(
-                "Sicherung nach {}: {} Tabellen, {} Zeilen ({}, ElageR-Erweiterung {}, EleLa {}).",
+                "Sicherung nach {}: {} Tabellen, {} Zeilen ({}, ElagER-Erweiterung {}, EleLa {}).",
                 self.dir,
                 m.tables.len(),
                 m.rows(),
@@ -632,10 +632,10 @@ pub async fn backup(db: &Db, dir: &str, replace: bool) -> Result<BackupSummary> 
     match db.schema().await.elager_ddl_version {
         Some(v) if v >= PROCEDURE_DDL_VERSION => {}
         Some(v) => bail!(
-            "Die Sicherungsprozedur elager_backup kommt mit der ElageR-Erweiterung v{PROCEDURE_DDL_VERSION}, installiert ist v{v}: \
-             ElageR einmal mit Schreibrecht starten oder „elager db install“ ausführen"
+            "Die Sicherungsprozedur elager_backup kommt mit der ElagER-Erweiterung v{PROCEDURE_DDL_VERSION}, installiert ist v{v}: \
+             ElagER einmal mit Schreibrecht starten oder „elager db install“ ausführen"
         ),
-        None => bail!("Die ElageR-Erweiterung ist nicht installiert, damit fehlt die Sicherungsprozedur elager_backup: zuerst „elager db install“"),
+        None => bail!("Die ElagER-Erweiterung ist nicht installiert, damit fehlt die Sicherungsprozedur elager_backup: zuerst „elager db install“"),
     }
     // the folder is on the database server; if it is visible here too, it must be empty
     let visible = visible_here(&local)?;
@@ -888,7 +888,7 @@ impl RestoreSummary {
         let m = &self.manifest;
         let mut s = format!(
             "Rücksicherung aus {} abgeschlossen: {} Tabellen, {} Zeilen; alle Zeilenzahlen stimmen mit dem Manifest überein.\n\
-             Sicherung vom {} ({}, Datenbank {}, ElageR-Erweiterung {}, EleLa {}).",
+             Sicherung vom {} ({}, Datenbank {}, ElagER-Erweiterung {}, EleLa {}).",
             dir.display(),
             m.tables.len(),
             m.rows(),
@@ -913,14 +913,14 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest> {
         check_trusted(&path)?;
     }
     let text = std::fs::read_to_string(&path).with_context(|| {
-        format!("{} fehlt oder ist nicht lesbar: {} ist keine vollständige ElageR-Sicherung", path.display(), dir.display())
+        format!("{} fehlt oder ist nicht lesbar: {} ist keine vollständige ElagER-Sicherung", path.display(), dir.display())
     })?;
     let m = Manifest::parse(&text)?;
     if !m.complete {
         bail!("Die Sicherung in {} ist unvollständig ({MANIFEST} ohne complete=1)", dir.display());
     }
     if m.format != FORMAT {
-        bail!("Sicherungsformat {} wird nicht unterstützt (diese ElageR-Version liest Format {FORMAT})", m.format);
+        bail!("Sicherungsformat {} wird nicht unterstützt (diese ElagER-Version liest Format {FORMAT})", m.format);
     }
     Ok(m)
 }

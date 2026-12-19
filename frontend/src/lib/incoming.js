@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Incoming documents (J2): the form of a document and back to the fields the
 // server takes (PUT/POST /api/sales/incoming). Amounts travel as decimal strings.

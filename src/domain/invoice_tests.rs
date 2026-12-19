@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Invoices on SQLite: draft, issue (gap-free numbers, rollback on a failing
@@ -622,7 +622,7 @@ async fn previous_year_over_the_limit_blocks() {
 
 /// The EleLa tables a goods receipt reads and writes (part, variant, box,
 /// place, movement, order line, offer), with the columns of EleLa v4 that
-/// ElageR uses; automatic IDs (no `param` row needed on MariaDB).
+/// ElagER uses; automatic IDs (no `param` row needed on MariaDB).
 pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
     let (id, dbl, ts) = match b {
         Backend::Postgres => ("ID SERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP"),
@@ -673,7 +673,7 @@ pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
     v
 }
 
-/// A database with the ElageR base, the sales tables and the few EleLa
+/// A database with the ElagER base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
     use crate::db::{ddl, ddl_bank, ddl_datev, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_orderconf, ddl_sales, ConnectOptions};

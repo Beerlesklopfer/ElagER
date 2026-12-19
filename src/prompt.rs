@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A password prompt without echo on the terminal (Unix: termios; echo comes
 //! back on drop, on a panic and on Ctrl-C/SIGTERM/SIGHUP). Shared by `elager`

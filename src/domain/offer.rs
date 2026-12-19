@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Offers to customers (phase R3 of `docs/ANGEBOT-RECHNUNG.md`). Tables and lock
@@ -6,7 +6,7 @@
 //!
 //! * An offer is a row of EleLa's `kosten` with its lines in `kostenpos` (so
 //!   EleLa shows it); what EleLa does not know lives in `elager_angebot` /
-//!   `elager_angebotpos`. ElageR reads only its own tables; the EleLa columns
+//!   `elager_angebotpos`. ElagER reads only its own tables; the EleLa columns
 //!   written are a mirror for EleLa: `kosten.Projekt_ID`, `Adr_ID`,
 //!   `Bezeichnung`, `DAngebot`, `DGueltig`, `GPreis` (net total) and
 //!   `kostenpos.Kosten_ID`, `Projekt_ID`, `ProjektPos_ID`, `BauteilVariante_ID`,
@@ -78,7 +78,7 @@ async fn ensure(db: &Db) -> Result<()> {
     match available(&*db.schema().await) {
         true => Ok(()),
         false => Err(invalid(
-            "Angebote brauchen EleLas Tabellen kosten/kostenpos und die ElageR-Erweiterung v31 (ElageR einmal mit beschreibbarer Datenbank starten)",
+            "Angebote brauchen EleLas Tabellen kosten/kostenpos und die ElagER-Erweiterung v31 (ElagER einmal mit beschreibbarer Datenbank starten)",
         )),
     }
 }
@@ -343,7 +343,7 @@ fn header_sql(b: crate::db::Backend, s: &crate::db::Schema) -> String {
 /// Header of offer `id` (`kosten.ID`); `lock`: the offer row FOR UPDATE.
 /// The lock is taken on `elager_angebot` alone: PostgreSQL refuses FOR UPDATE
 /// on the nullable side of the LEFT JOIN with `kosten`, and EleLa's row is
-/// never locked by ElageR.
+/// never locked by ElagER.
 async fn header(tx: &mut Tx, id: i64, lock: bool) -> Result<Row> {
     if lock {
         let sql = format!("SELECT ID FROM {TABLE} WHERE Kosten_ID = ?{}", invoice::lock_suffix(tx.backend));

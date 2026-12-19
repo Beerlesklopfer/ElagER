@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! HTTPS/WSS for the server (`--tls-cert`/`--tls-key`, `[Server] TlsCert/TlsKey`).
 //!
 //! A listener for `axum::serve` that does the TLS handshake (rustls, ring),
 //! several handshakes at a time so one slow client cannot hold up the others;
-//! and a probe that recognises an ElageR answering over TLS (start checks).
+//! and a probe that recognises an ElagER answering over TLS (start checks).
 
 use anyhow::{Context, Result};
 use rustls::pki_types::pem::PemObject;
@@ -132,7 +132,7 @@ impl axum::serve::Listener for TlsListener {
 }
 
 /// Accepts any certificate: only for [`probe`], which asks the own machine
-/// whether ElageR answers there and sends nothing secret.
+/// whether ElagER answers there and sends nothing secret.
 #[derive(Debug)]
 struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
 
@@ -195,7 +195,7 @@ mod tests {
 
         let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = tcp.local_addr().unwrap();
-        let app = axum::Router::new().route("/", axum::routing::get(|| async { "<title>ElageR</title>" }));
+        let app = axum::Router::new().route("/", axum::routing::get(|| async { "<title>ElagER</title>" }));
         tokio::spawn(async move { axum::serve(TlsListener::new(tcp, cfg), app).await.unwrap() });
         // clients that never finish their handshake do not block others, not even
         // when one address holds more than its share
@@ -210,6 +210,6 @@ mod tests {
             stuck.push(sock.connect(addr).await.unwrap());
         }
         let page = tokio::task::spawn_blocking(move || probe(addr)).await.unwrap().unwrap();
-        assert!(page.contains("<title>ElageR</title>"), "{page}");
+        assert!(page.contains("<title>ElagER</title>"), "{page}");
     }
 }

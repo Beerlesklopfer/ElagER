@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Single instance per database and per port (IPC), end to end with scratch
@@ -58,7 +58,7 @@ impl Env {
     fn cmd(&self) -> Command {
         self.setup(Command::new(EXE))
     }
-    /// ElageR in a new PID namespace (`unshare -rpf`, it is PID 1 there);
+    /// ElagER in a new PID namespace (`unshare -rpf`, it is PID 1 there);
     /// stopping `unshare` stops it too.
     fn cmd_in_pid_ns(&self) -> Command {
         let mut c = Command::new("unshare");
@@ -96,7 +96,7 @@ impl Env {
     }
     fn serve_with(&self, c: Command, db: &str, port: u16, log: &str) -> Server {
         let s = self.spawn_serve(c, db, port, log);
-        s.wait_log("ElageR läuft");
+        s.wait_log("ElagER läuft");
         s
     }
     /// Like [`Env::serve_with`], without waiting for the server to be up.
@@ -238,7 +238,7 @@ fn second_serve_same_db_refused_and_db_install_too() {
     // own exit code: the systemd unit neither restarts nor fails on it
     assert_eq!(o.status.code(), Some(EXIT_TAKEN), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("läuft bereits ElageR") && t.contains(&pid) && t.contains("127.0.0.1:8501"), "{t}");
+    assert!(t.contains("läuft bereits ElagER") && t.contains(&pid) && t.contains("127.0.0.1:8501"), "{t}");
 
     // detaching default: says so, opens the running GUI (not here: --no-browser), starts nothing
     let o = env
@@ -254,7 +254,7 @@ fn second_serve_same_db_refused_and_db_install_too() {
     // the same database through another spelling of the path
     let rel = format!("sqlite://{}/./a.sq3", env.dir.path().display());
     let o = env.cmd().args(["serve", "-f", "--db", &rel, "--bind", "127.0.0.1:8504"]).output().unwrap();
-    assert!(!o.status.success() && text(&o).contains("läuft bereits ElageR"), "{}", text(&o));
+    assert!(!o.status.success() && text(&o).contains("läuft bereits ElagER"), "{}", text(&o));
 
     // write admin commands wait for the instance to stop; reading ones may run
     let o = env.cmd().args(["db", "install", "--db", &db]).output().unwrap();
@@ -283,7 +283,7 @@ fn same_port_other_db_refused() {
     let o = env.cmd().args(["serve", "-f", "--db", &b, "--bind", "127.0.0.1:8506"]).output().unwrap();
     assert_eq!(o.status.code(), Some(EXIT_TAKEN), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("Port 8506 ist bereits von einer ElageR-Instanz belegt") && t.contains(&s.child.id().to_string()) && t.contains("a.sq3"), "{t}");
+    assert!(t.contains("Port 8506 ist bereits von einer ElagER-Instanz belegt") && t.contains(&s.child.id().to_string()) && t.contains("a.sq3"), "{t}");
     // other database, other port: fine – both run side by side
     let s2 = env.serve(&b, 8507, "b.log");
     assert!(std::net::TcpStream::connect("127.0.0.1:8506").is_ok() && std::net::TcpStream::connect("127.0.0.1:8507").is_ok());
@@ -340,7 +340,7 @@ fn mcp_proxies_to_running_instance() {
     let err = m.finish();
     // the proxy never opened the database itself
     assert!(!err.contains("EleLa V") && !err.contains("· EleLa"), "{err}");
-    assert!(err.contains("MCP über die laufende ElageR-Instanz"), "{err}");
+    assert!(err.contains("MCP über die laufende ElagER-Instanz"), "{err}");
     s.wait_log("MCP-Sitzung über IPC beendet");
     assert!(s.log().contains("MCP-Sitzung über IPC geöffnet"));
 }
@@ -434,7 +434,7 @@ fn other_runtime_dir_same_file_refused_by_sqlite_lock() {
     // other run dir, same path: the endpoint lock (state dir) names the holder
     let o = env.cmd().env("XDG_RUNTIME_DIR", env.path("run2")).args(["serve", "-f", "--db", &db, "--bind", "127.0.0.1:8511"]).output().unwrap();
     assert!(!o.status.success());
-    assert!(text(&o).contains("läuft bereits ElageR") && text(&o).contains(&s.child.id().to_string()), "{}", text(&o));
+    assert!(text(&o).contains("läuft bereits ElagER") && text(&o).contains(&s.child.id().to_string()), "{}", text(&o));
     // other run dir and another name for the same file (hard link): only the
     // SQLite lock (device + inode) can tell
     std::fs::hard_link(env.path("a.sq3"), env.path("link.sq3")).unwrap();
@@ -442,7 +442,7 @@ fn other_runtime_dir_same_file_refused_by_sqlite_lock() {
     let o = env.cmd().env("XDG_RUNTIME_DIR", env.path("run2")).args(["serve", "-f", "--db", &link, "--bind", "127.0.0.1:8511"]).output().unwrap();
     assert!(!o.status.success());
     let t = text(&o);
-    assert!(t.contains("wird bereits von einem anderen ElageR-Prozess benutzt") && t.contains(&format!("PID {}", s.child.id())), "{t}");
+    assert!(t.contains("wird bereits von einem anderen ElagER-Prozess benutzt") && t.contains(&format!("PID {}", s.child.id())), "{t}");
     assert!(!t.contains("Fehler: Fehler:"), "{t}");
     // nothing was created next to the database
     let mut names: Vec<_> = std::fs::read_dir(env.dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -504,7 +504,7 @@ fn mcp_never_restarts_a_stopped_instance() {
     let s_other = env.serve(&other, 8515, "other.log");
     std::thread::sleep(Duration::from_secs(3));
     let r = m.call(serde_json::json!({"jsonrpc":"2.0","id":"gap","method":"tools/list"}));
-    assert!(r["error"]["message"].as_str().is_some_and(|e| e.contains("Keine Verbindung zur ElageR-Instanz")), "{r}");
+    assert!(r["error"]["message"].as_str().is_some_and(|e| e.contains("Keine Verbindung zur ElagER-Instanz")), "{r}");
     let o = env.cmd().args(["status"]).output().unwrap();
     assert!(!text(&o).contains("a.sq3"), "Proxy hat einen Server gestartet:\n{}", text(&o));
     drop(s_other);
@@ -515,8 +515,8 @@ fn mcp_never_restarts_a_stopped_instance() {
     assert_eq!(r["id"], "x", "{r}");
     assert_eq!(r["result"]["isError"], false, "{r}");
     let err = m.finish();
-    assert!(err.contains("Die ElageR-Instanz wurde beendet"), "kein bye:\n{err}");
-    assert!(err.contains("Wieder mit der ElageR-Instanz verbunden"), "{err}");
+    assert!(err.contains("Die ElagER-Instanz wurde beendet"), "kein bye:\n{err}");
+    assert!(err.contains("Wieder mit der ElagER-Instanz verbunden"), "{err}");
     assert_eq!(err.matches("starte 'elager serve'").count(), 1, "{err}");
     drop(s);
     assert_eq!(env.notified(), "");
@@ -540,7 +540,7 @@ fn mcp_lasting_start_failure_is_not_retried() {
         .unwrap();
     let t = text(&o);
     assert_eq!(o.status.code(), Some(EXIT_TAKEN), "{t}");
-    assert!(t.contains("Port 8522 ist bereits von einer ElageR-Instanz belegt"), "{t}");
+    assert!(t.contains("Port 8522 ist bereits von einer ElagER-Instanz belegt"), "{t}");
     assert_eq!(t.matches("starte 'elager serve'").count(), 1, "{t}");
     assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
     assert_eq!(env.notified(), "");
@@ -595,7 +595,7 @@ fn mcp_reports_the_real_start_error() {
     assert_eq!(env.notified(), "");
 }
 
-// --- protection of the ElageR extension: version check and upgrade marker ---
+// --- protection of the ElagER extension: version check and upgrade marker ---
 
 /// The extension version this build installs, read from its source so the
 /// tests follow every new version.
@@ -651,13 +651,13 @@ fn meta(url: &str, name: &str) -> Option<String> {
     sql(url, &[&q]).into_iter().next()
 }
 
-/// The host name as ElageR puts it into marker columns.
+/// The host name as ElagER puts it into marker columns.
 fn host_tag() -> String {
     let h = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap().trim().to_lowercase();
     h.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(20).collect()
 }
 
-/// The id ElageR started by `env` puts into marker columns: machine id
+/// The id ElagER started by `env` puts into marker columns: machine id
 /// (first 8 chars of `/etc/machine-id` if hex, else the random id in the state
 /// dir of `env`) and PID namespace of this test (the same for its children),
 /// hashed like `db::guard::compose_identity`.
@@ -711,14 +711,14 @@ fn wait_until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
     }
 }
 
-/// An older ElageR (here: an extension newer than this binary knows) is refused
+/// An older ElagER (here: an extension newer than this binary knows) is refused
 /// everywhere that works on the database, `db info` still runs.
 fn check_newer_extension_refused(env: &Env, db: &str, port: u16) {
     install(env, db);
     let me = env!("CARGO_PKG_VERSION");
     assert_eq!(meta(db, "elager_version"), Some(format!("{}|{me}", ddl())));
     sql(db, &["UPDATE elager_meta SET val = 99 WHERE name = 'ddl_version'", "UPDATE elager_meta SET txt = '9.9.9' WHERE name = 'elager_version'"]);
-    let expect = format!("Die Datenbank hat ElageR-Schema v99 (zuletzt aktualisiert von ElageR 9.9.9), diese ElageR-Version ({me}) kennt nur bis v{} – bitte ElageR aktualisieren.", ddl());
+    let expect = format!("Die Datenbank hat ElagER-Schema v99 (zuletzt aktualisiert von ElagER 9.9.9), diese ElagER-Version ({me}) kennt nur bis v{} – bitte ElagER aktualisieren.", ddl());
     let bind = format!("127.0.0.1:{port}");
     let o = env.cmd().args(["serve", "-f", "--db", db, "--bind", &bind]).output().unwrap();
     assert!(!o.status.success() && text(&o).contains(&expect), "{}", text(&o));
@@ -742,7 +742,7 @@ fn check_newer_extension_refused(env: &Env, db: &str, port: u16) {
 }
 
 const FOREIGN: &str = "upgrade_v4_fremderhost_0badc0de_4242";
-const FOREIGN_TEXT: &str = "Upgrade der ElageR-Erweiterung auf v4 (Rechner fremderhost, PID 4242)";
+const FOREIGN_TEXT: &str = "Upgrade der ElagER-Erweiterung auf v4 (Rechner fremderhost, PID 4242)";
 
 fn set_foreign_marker(db: &str) {
     sql(db, &["CREATE TABLE IF NOT EXISTS elager_temp (id INTEGER PRIMARY KEY)", &format!("ALTER TABLE elager_temp ADD COLUMN {FOREIGN} INTEGER")]);
@@ -782,7 +782,7 @@ fn check_marker_wait_and_fail(env: &Env, db: &str, port: u16) {
     });
     assert!(std::net::TcpStream::connect(&bind).is_err(), "Server läuft trotz Marker");
     drop_foreign_marker(db);
-    s.wait_log("ElageR läuft");
+    s.wait_log("ElagER läuft");
     drop(s);
 
     // orphan of this machine (process gone): reported with --readonly, removed otherwise
@@ -817,7 +817,7 @@ fn check_long_marker_wait(env: &Env, db: &str, port: u16) {
     std::thread::sleep(Duration::from_secs(3)); // longer than the base wait
     drop_foreign_marker(db);
     let o = starter.join().unwrap();
-    assert!(o.status.success() && text(&o).contains("ElageR läuft im Hintergrund"), "{}", text(&o));
+    assert!(o.status.success() && text(&o).contains("ElagER läuft im Hintergrund"), "{}", text(&o));
     stop_pid(listed_pid(env, db, log.to_str().unwrap()));
 
     set_foreign_marker(db);
@@ -855,10 +855,10 @@ fn check_uninstall_marker(env: &Env, db: &str, port: u16) {
     // another "machine" (own run and state dirs): the admin command holds this one's IPC endpoint
     let other = Env::new();
     let s = other.spawn_serve(other.cmd(), db, port, "uninstall-wait.log");
-    s.wait_log("Warte auf das laufende Entfernen der ElageR-Erweiterung (Rechner");
+    s.wait_log("Warte auf das laufende Entfernen der ElagER-Erweiterung (Rechner");
     let o = un.join().unwrap();
-    assert!(o.status.success() && text(&o).contains("ElageR-Erweiterung entfernt."), "{}", text(&o));
-    s.wait_log("ElageR läuft");
+    assert!(o.status.success() && text(&o).contains("ElagER-Erweiterung entfernt."), "{}", text(&o));
+    s.wait_log("ElagER läuft");
     drop(s);
     assert!(markers(db).is_empty(), "{:?}", markers(db));
     assert_eq!(meta(db, "ddl_version"), None);
@@ -874,7 +874,7 @@ fn upgraded(s: &Server) -> bool {
     s.log().contains(&format!("v1 → v{} aktualisiert", ddl()))
 }
 
-/// Two ElageR on the same database that do not see each other (other run and
+/// Two ElagER on the same database that do not see each other (other run and
 /// state dirs, as on two machines) start at once:
 /// * on an older extension without `elager_temp` (both create it at once): it
 ///   is upgraded exactly once, the other start waits for the marker, and no
@@ -902,19 +902,19 @@ fn check_concurrent_starts(db: &str, ports: [u16; 2]) {
     let sa = a.spawn_serve(hold(&a), db, ports[0], "a.log");
     let sb = b.spawn_serve(hold(&b), db, ports[1], "b.log");
     let set = |s: &Server| s.log().lines().any(|l| l.contains("Upgrade-Marker elager_temp.upgrade_v") && l.contains("gesetzt"));
-    let waiting = format!("Warte auf das laufende Upgrade der ElageR-Erweiterung auf v{}", ddl());
+    let waiting = format!("Warte auf das laufende Upgrade der ElagER-Erweiterung auf v{}", ddl());
     let deadline = Instant::now() + Duration::from_secs(30);
     while !((set(&sa) && sb.log().contains(&waiting)) || (set(&sb) && sa.log().contains(&waiting))) {
         assert!(Instant::now() < deadline, "kein Start wartet auf den Marker des anderen\nA:\n{}\nB:\n{}", sa.log(), sb.log());
         std::thread::sleep(Duration::from_millis(50));
     }
     std::fs::remove_file(&gate).unwrap();
-    sa.wait_log("ElageR läuft");
-    sb.wait_log("ElageR läuft");
+    sa.wait_log("ElagER läuft");
+    sb.wait_log("ElagER läuft");
     assert_eq!([&sa, &sb].iter().filter(|s| upgraded(s)).count(), 1, "A:\n{}\nB:\n{}", sa.log(), sb.log());
     let (who, other) = if upgraded(&sa) { (&sa, &sb) } else { (&sb, &sa) };
     assert!(who.log().contains(&format!("Upgrade-Marker elager_temp.upgrade_v{}_", ddl())) && who.log().contains("entfernt"), "{}", who.log());
-    assert!(other.log().contains(&format!("Warte auf das laufende Upgrade der ElageR-Erweiterung auf v{}", ddl())), "{}", other.log());
+    assert!(other.log().contains(&format!("Warte auf das laufende Upgrade der ElagER-Erweiterung auf v{}", ddl())), "{}", other.log());
     assert!(!other.log().contains("ließ sich nicht aktualisieren"), "{}", other.log());
     assert!(markers(db).is_empty(), "{:?}", markers(db));
     assert_eq!(meta(db, "ddl_version").unwrap().split('|').next(), Some(ddl().to_string().as_str()));
@@ -927,8 +927,8 @@ fn check_concurrent_starts(db: &str, ports: [u16; 2]) {
     sql(db, &[&format!("ALTER TABLE elager_temp ADD COLUMN {orphan} INTEGER")]);
     let sa = a.spawn_serve(a.cmd(), db, ports[0], "a2.log");
     let sb = b.spawn_serve(b.cmd(), db, ports[1], "b2.log");
-    sa.wait_log("ElageR läuft");
-    sb.wait_log("ElageR läuft");
+    sa.wait_log("ElagER läuft");
+    sb.wait_log("ElagER läuft");
     assert!(sa.log().contains("Verwaisten Upgrade-Marker") || sb.log().contains("Verwaisten Upgrade-Marker"), "A:\n{}\nB:\n{}", sa.log(), sb.log());
     assert!(markers(db).is_empty(), "{:?}", markers(db));
     drop(sa);
@@ -953,9 +953,9 @@ fn check_reused_pid_marker(env: &Env, db: &str, port: u16) {
     drop(s);
 }
 
-/// PID namespaces: a marker set by a live ElageR outside looks dead from
+/// PID namespaces: a marker set by a live ElagER outside looks dead from
 /// inside a new PID namespace (its PID is not visible there). The id of the
-/// PID space differs, so the ElageR inside waits instead of removing it.
+/// PID space differs, so the ElagER inside waits instead of removing it.
 fn check_pid_namespace(env: &Env, db: &str, port: u16) {
     if !pid_ns_available() {
         eprintln!("unshare -rpf nicht verfügbar – PID-Namensraum-Test übersprungen");
@@ -971,10 +971,10 @@ fn check_pid_namespace(env: &Env, db: &str, port: u16) {
     let mut c = other.cmd_in_pid_ns();
     c.env("ELAGER_UPGRADE_WAIT", "60");
     let s = other.spawn_serve(c, db, port, "pidns.log");
-    s.wait_log(&format!("Warte auf das laufende Upgrade der ElageR-Erweiterung auf v{}", ddl()));
+    s.wait_log(&format!("Warte auf das laufende Upgrade der ElagER-Erweiterung auf v{}", ddl()));
     let o = inst.join().unwrap();
     assert!(o.status.success(), "{}", text(&o));
-    s.wait_log("ElageR läuft");
+    s.wait_log("ElagER läuft");
     assert!(!s.log().contains("Verwaisten Upgrade-Marker"), "{}", s.log());
     drop(s);
     assert!(markers(db).is_empty(), "{:?}", markers(db));
@@ -1057,7 +1057,7 @@ fn postgres_version_guard_marker_and_side_by_side() {
     pg.wait_log("MCP-Sitzung über IPC geöffnet");
     // the same PostgreSQL database again on another port: refused
     let o = env.cmd().args(["serve", "-f", "--db", &url, "--bind", "127.0.0.1:8518"]).output().unwrap();
-    assert!(!o.status.success() && text(&o).contains("läuft bereits ElageR"), "{}", text(&o));
+    assert!(!o.status.success() && text(&o).contains("läuft bereits ElagER"), "{}", text(&o));
     drop(sq);
     drop(pg);
 }

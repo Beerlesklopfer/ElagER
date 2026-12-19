@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bank reconciliation, phase J4 of `docs/BUCHHALTUNG.md` (tables:
@@ -12,7 +12,7 @@
 //!   account's IBAN must match the statement's when the file names one.
 //! * **Suggestions, never automatic bookings:** for each open line the open
 //!   invoices and incoming documents it may settle ([`suggestions`]): a
-//!   document number in the purpose first (RE…/GS… of ElageR, EB… and the
+//!   document number in the purpose first (RE…/GS… of ElagER, EB… and the
 //!   supplier's invoice number), then the counterparty's IBAN (bank accounts
 //!   of the address, IBAN of the incoming document), then the supplier's
 //!   name; each with a confidence and a German reason.
@@ -67,7 +67,7 @@ pub const LINK: &str = "verknuepfen";
 /// Templates for unmatched lines (`ledger::TEMPLATES`).
 pub const TEMPLATES: &[&str] = &["nebenkosten", "privatentnahme", "privateinlage", "geldtransit"];
 
-const NEEDS_V41: &str = "Der Bankabgleich fehlt (ElageR-Erweiterung v41): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V41: &str = "Der Bankabgleich fehlt (ElagER-Erweiterung v41): ElagER einmal mit beschreibbarer Datenbank starten";
 
 /// The tables exist (DDL v41).
 pub fn available(schema: &Schema) -> bool {
@@ -613,7 +613,7 @@ pub struct ImportResult {
 pub async fn import(db: &Db, actor: &Actor, name: &str, bytes: Vec<u8>, input: &ImportInput) -> Result<ImportResult> {
     require(&*db.schema().await)?;
     if !journal::available(&*db.schema().await) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     let st = parse_file(name, &bytes).await?;
     let konto = journal::payment_account(input.konto.as_deref())?;
@@ -1042,7 +1042,7 @@ struct Doc {
     art: &'static str,
     id: i64,
     adr_id: Option<i64>,
-    /// numbers that may stand in the purpose: ElageR's (compact match) and others (token match)
+    /// numbers that may stand in the purpose: ElagER's (compact match) and others (token match)
     own: Vec<String>,
     foreign: Vec<String>,
     nummer: String,
@@ -1412,7 +1412,7 @@ fn early(d: &Doc, l: &LineRow, payment: bool) -> Option<String> {
     }
     let datum = d.datum.filter(|x| l.buchungstag < *x)?;
     Some(format!(
-        "Zahlung vom {} liegt vor dem {} {} vom {}: eine Vorauszahlung bucht ElageR nicht – {} prüfen oder den Umsatz anders buchen",
+        "Zahlung vom {} liegt vor dem {} {} vom {}: eine Vorauszahlung bucht ElagER nicht – {} prüfen oder den Umsatz anders buchen",
         de(l.buchungstag),
         if d.art == INVOICE { "Rechnungsdatum der Rechnung" } else { "Belegdatum des Eingangsbelegs" },
         d.nummer,

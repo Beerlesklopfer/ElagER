@@ -1,8 +1,8 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Manual page for elager(1), man(7) format.
-.TH ELAGER 1 2026-12-15 "ElageR 0.5.0" "User Commands"
+.TH ELAGER 1 2026-12-15 "ElagER 0.5.0" "User Commands"
 .nh
 .SH NAME
 elager \- workshop and sales management for electrical engineering server compatible with EleLa, with web GUI, REST API and MCP interface
@@ -112,7 +112,7 @@ At start it checks that the database really is an EleLa database (tables
 and
 .BR kiste ).
 .PP
-ElageR's own settings live in
+ElagER's own settings live in
 .IR ElageR.ini ,
 see
 .BR elager.ini (5).
@@ -138,7 +138,7 @@ is given.
 MCP on stdin/stdout for local AI clients (Claude Code, Claude Desktop and
 others).
 It never opens the database itself: it passes the messages on to the running
-ElageR instance of the database (see
+ElagER instance of the database (see
 .BR "SINGLE INSTANCE" )
 and starts one in the background if none runs.
 The process always stays in the foreground.
@@ -147,15 +147,15 @@ Same as the global option
 .TP
 .B db info
 Show the database connection (without password), the EleLa database version,
-the number of tables and whether the ElageR extension is installed.
+the number of tables and whether the ElagER extension is installed.
 .TP
 .B db ddl
-Print the DDL of the ElageR extension for the connected database type
+Print the DDL of the ElagER extension for the connected database type
 (timestamp/user triggers and audit table).
 Nothing is changed.
 .TP
 .B db install
-Install the optional ElageR extension: triggers that stamp
+Install the optional ElagER extension: triggers that stamp
 .BR AendDatum ,
 .B IDGUID
 and
@@ -168,7 +168,7 @@ Only objects with the prefix
 are added; the EleLa tables themselves are not altered.
 .TP
 .BR "db uninstall " [ \-\-purge ]
-Remove the ElageR extension.
+Remove the ElagER extension.
 With
 .BR \-\-purge ,
 the audit table is dropped as well.
@@ -188,12 +188,12 @@ PostgreSQL and MySQL/MariaDB: the procedure
 of the extension (v42) writes the files on the database server, so
 .I dir
 is a folder there; the calling database user (best a dedicated backup
-user, not ElageR's own) needs the role
+user, not ElagER's own) needs the role
 .B pg_write_server_files
 or the privilege
 .BR FILE .
 SQLite: a copy of the database file plus the same files on this computer.
-Read-only, one snapshot, also while ElageR runs.
+Read-only, one snapshot, also while ElagER runs.
 The folder must be empty;
 .B \-\-replace
 removes an earlier backup in it first.
@@ -204,7 +204,7 @@ Same as
 Restore a backup into an empty database of the same kind (no table of the
 backup may exist): checksums first, then schema, data, constraints and
 triggers, last the row counts against the manifest.
-ElageR must not run for this database.
+ElagER must not run for this database.
 .TP
 .BI "new\-db " path
 Create a new, empty EleLa-compatible SQLite database at
@@ -224,7 +224,7 @@ section of an
 at it.
 .TP
 .B status
-List the running ElageR instances of this user with PID, address, mode,
+List the running ElagER instances of this user with PID, address, mode,
 database, state and IPC endpoint.
 .TP
 .BI "open\-url " link
@@ -236,7 +236,7 @@ kept hidden for desktop files of earlier packages.
 Link helper for
 .B elager://
 links on the workstation, called by the desktop (\fIelager\-url.desktop\fP) when the button
-\(lqOpen in KiCad\(rq of an ElageR server is clicked.
+\(lqOpen in KiCad\(rq of an ElagER server is clicked.
 Accepts only
 .BI elager://kicad?url= https\-URL
 whose host is listed in
@@ -285,11 +285,11 @@ The last active user who may manage users cannot be locked out.
 .BI "user enable " name
 Let a locked user in again.
 .IP
-The user commands go through the running ElageR instance of the database (IPC, same OS user: for the system service run them as its user, e.g.
+The user commands go through the running ElagER instance of the database (IPC, same OS user: for the system service run them as its user, e.g.
 .BR "sudo \-u elager elager user list \-\-config /etc/elager/elager.ini" );
 without a running instance they open the database themselves, like
 .BR "db install" ,
-and raise an older ElageR extension to the current version first; a missing extension is not installed, so without
+and raise an older ElagER extension to the current version first; a missing extension is not installed, so without
 .B db install
 there are no users and
 .B user add
@@ -313,7 +313,7 @@ without a command.
 Options a command does not use are ignored by it.
 .TP
 .BI \-\-config " file"
-ElageR's own settings file.
+ElagER's own settings file.
 Default:
 .I ElageR.ini
 next to the program if it exists there (portable installation), otherwise
@@ -382,7 +382,7 @@ mapped:
 .BI \-\-manual\-dir " dir"
 Folder on this machine that EleLa's placeholder
 .B ($H)
-stands for (the manuals folder). ElageR serves the manuals from it itself,
+stands for (the manuals folder). ElagER serves the manuals from it itself,
 so clients need no access to the share; the folder counts as a
 .BR \-\-doc\-root .
 ElageR.ini:
@@ -401,7 +401,7 @@ repository at
 (project ID; read: any login, push: the right
 .B projekte
 and the project's lock, fast-forward of the checked-out branch only; the push
-is checked by ElageR before it reaches the folder; the X\-ElageR\-Workstation
+is checked by ElagER before it reaches the folder; the X\-ElageR\-Workstation
 header is declared by the client and only guards against mistakes).
 Each project also gets a firmware repository of its own at
 .BI /git/projects/ id /firmware.git
@@ -415,7 +415,7 @@ no lock; branches may be created and deleted,
 .B main
 only fast-forwarded; tags
 .BI fw\- x.y.z
-are set by ElageR only, on "Firmware freigeben").
+are set by ElagER only, on "Firmware freigeben").
 Files attached to releases (build outputs such as Gerber, drill and
 pick-and-place files, firmware images; never in a repository) lie in the folder
 .B releases
@@ -447,7 +447,7 @@ Folder of the issued invoices (read-only PDF/A-3 with e-invoice, kept for
 Default in server mode:
 .B invoices
 next to the library repository or the project folder storage, else in
-ElageR's state folder.
+ElagER's state folder.
 ElageR.ini:
 .BR "[Dateien] Rechnungen" .
 .TP
@@ -455,7 +455,7 @@ ElageR.ini:
 Folder of the users' own KiCad libraries (symbols, footprints, 3D models).
 Server mode only (on the network or with
 .BR \-\-behind\-proxy ):
-ElageR keeps it as a git checkout of
+ElagER keeps it as a git checkout of
 .IB folder .git
 next to it (created on start; existing files become the first commit) and
 serves the repository at
@@ -534,7 +534,7 @@ IPv6 is written as
 .BR [::1]:8484 .
 Binding to a non-loopback address such as
 .B 0.0.0.0:8484
-makes ElageR reachable from the network; set
+makes ElagER reachable from the network; set
 .B \-\-token
 then.
 Port 0 is only allowed together with
@@ -584,14 +584,14 @@ Environment:
 .BR ELAGER_TOKEN .
 .TP
 .B \-\-behind\-proxy
-ElageR runs behind a reverse proxy such as nginx: every request counts as coming from the network, even on a loopback address (token needed, server tools only with a token, a browser Origin must match the forwarded Host).
+ElagER runs behind a reverse proxy such as nginx: every request counts as coming from the network, even on a loopback address (token needed, server tools only with a token, a browser Origin must match the forwarded Host).
 .RB "ElageR.ini: " "[Server] Proxy=1" .
 .TP
 .BI \-\-tls\-cert " file" ", \-\-tls\-key " file
 Serve HTTPS and WSS instead of HTTP: certificate chain and private key,
 both PEM (key PKCS#8, RSA or EC).
 Only both together.
-Recommended whenever ElageR is reachable from the network, since the token
+Recommended whenever ElagER is reachable from the network, since the token
 otherwise travels in plain text.
 Plain HTTP requests to that port are not answered.
 Environment:
@@ -601,7 +601,7 @@ EleLa stores paths as the Windows client saw them
 .RB ( \(rs\(rsPDC\(rsUsers\(rs... ,
 .BR H:\(rs... ,
 .BR ($P)\(rsProjekt\(rs ).
-ElageR resolves them in three steps:
+ElagER resolves them in three steps:
 .IP 1. 4
 .B ($P)
 at the start of a path is replaced by the project directory and
@@ -632,7 +632,7 @@ The result must be an absolute path that lies inside one of the
 directories after resolving symbolic links and
 .BR .. .
 .PP
-Even inside a document root, ElageR never serves hidden files or folders
+Even inside a document root, ElagER never serves hidden files or folders
 (any path component starting with a dot), settings and database files and
 their backups (names ending in
 .BR .ini ,
@@ -745,7 +745,7 @@ opens the database itself instead of using the running instance.
 For tests only.
 .TP
 .B ELAGER_UPGRADE_WAIT
-Seconds a start waits in all for an upgrade of the ElageR extension running
+Seconds a start waits in all for an upgrade of the ElagER extension running
 elsewhere (marker in
 .BR elager_temp );
 default 120.
@@ -761,12 +761,12 @@ default 30.
 and
 .B ELAGER_TOKEN
 are removed from the environment after reading, so programs started by
-ElageR (browser, KiCad, ...) do not inherit them.
+ElagER (browser, KiCad, ...) do not inherit them.
 .SH FILES
 .TP
 .I EleLa.ini
 EleLa's settings file, shared with EleLa.
-ElageR reads the database connection from its
+ElagER reads the database connection from its
 .B [DB]
 section (see
 .BR elager.ini (5))
@@ -775,7 +775,7 @@ Searched as described under
 .BR DESCRIPTION .
 .TP
 .I ElageR.ini
-ElageR's own settings, see
+ElagER's own settings, see
 .BR elager.ini (5).
 Location: see
 .BR \-\-config .
@@ -824,11 +824,11 @@ stop it, and exits with status 0.
 .PP
 If the background process ends at once or does not answer in time, the last
 lines it wrote to the log are shown and the exit status is 1.
-If ElageR of the same OS user already answers on the port, nothing is
+If ElagER of the same OS user already answers on the port, nothing is
 started: its page is opened in the browser (unless
 .BR \-\-no\-browser )
 and the exit status is 0 \(em the desktop launcher
-.B ElageR
+.B ElagER
 calls
 .B elager serve
 on every click.
@@ -887,7 +887,7 @@ ExecStart=/usr/bin/elager \-f \-\-ini /srv/elela/EleLa.ini serve \-\-no\-browser
 .EE
 .in
 .SH SINGLE INSTANCE
-Only one ElageR process may work on a database, and only one may listen on a
+Only one ElagER process may work on a database, and only one may listen on a
 port \(em one instance per database and per port.
 Other databases on other ports are never affected: next to an instance on
 PostgreSQL, a second one on a test SQLite file and another port starts
@@ -935,9 +935,9 @@ The pipes keep the default security of the process: their name is
 predictable, and neither an own access list nor a check of the process on the
 other end is implemented yet.
 On a Windows machine shared with other local users, another user could
-create the pipe first and pose as the instance; use ElageR there only for one
+create the pipe first and pose as the instance; use ElagER there only for one
 user.
-If no endpoint can be created (hardened service), ElageR warns and runs
+If no endpoint can be created (hardened service), ElagER warns and runs
 without IPC.
 Detection works per OS user: a service running under another user is not
 found by a desktop
@@ -945,30 +945,30 @@ found by a desktop
 Several users sharing one instance is not a goal.
 .TP
 .B Version check
-If the ElageR extension in the database
+If the ElagER extension in the database
 .RB ( elager_meta ,
 .BR ddl_version )
 is newer than this program knows,
 .BR serve ,
 a standalone MCP instance and
 .B db install\fR/\fPuninstall
-abort with a message naming both versions and, if recorded, the ElageR
+abort with a message naming both versions and, if recorded, the ElagER
 version that last upgraded the extension
 .RB ( elager_meta.elager_version ).
 .B db info
 still works.
-The version is checked at start only; an older ElageR that is already running
+The version is checked at start only; an older ElagER that is already running
 does not notice a later upgrade.
 .TP
 .B Upgrade marker
-Before installing, upgrading or removing the extension, ElageR adds the
+Before installing, upgrading or removing the extension, ElagER adds the
 column
 .BI upgrade_v target _ host _ id _ pid
 to the helper table
 .B elager_temp
 (its own statement, visible at once), does the work and drops the column
 again.
-Another ElageR starting on the same database meanwhile waits (see
+Another ElagER starting on the same database meanwhile waits (see
 .BR ELAGER_UPGRADE_WAIT )
 and checks the version again; a marker that stays is reported with host,
 PID and how to remove it by hand.
@@ -991,7 +991,7 @@ Removing the extension uses
 .B db uninstall \-\-purge
 also drops
 .B elager_temp
-unless another ElageR has a marker set.
+unless another ElagER has a marker set.
 .PP
 A second
 .B elager serve
@@ -1001,7 +1001,7 @@ unless
 is given, opens its GUI (exit status 0); with
 .B \-f
 it ends with exit status 79.
-Another ElageR on the same port is refused as well.
+Another ElagER on the same port is refused as well.
 .B db install
 and
 .B db uninstall
@@ -1018,7 +1018,7 @@ user service:
 .BR $XDG_RUNTIME_DIR/elager );
 clients look there too.
 .SH MCP
-ElageR speaks the Model Context Protocol.
+ElagER speaks the Model Context Protocol.
 It offers 31 tools for searching and inspecting the inventory and, if
 allowed, for booking stock, stocktaking, transfers, creating parts and
 variants, supplier offers and orders.
@@ -1038,7 +1038,7 @@ Stored passwords of addresses are never returned.
 .BR "elager mcp" )
 reads JSON-RPC messages line by line from standard input and answers on
 standard output; log output goes to standard error.
-It does not open the database: it connects to the running ElageR instance of
+It does not open the database: it connects to the running ElagER instance of
 the database over its local IPC endpoint and passes the messages on, so the
 tools are exactly those of the
 .B /mcp
@@ -1179,7 +1179,7 @@ in
 .IR ElageR.ini .
 .TP
 .B Origin check and DNS rebinding guard
-ElageR sends no CORS headers.
+ElagER sends no CORS headers.
 Requests to
 .B /api
 and
@@ -1197,13 +1197,13 @@ header must also be a loopback name
 .BR 127.x.x.x ,
 .BR [::1] ),
 which blocks DNS rebinding (a foreign domain resolving to 127.0.0.1).
-A reverse proxy in front of a loopback-bound ElageR must therefore not
+A reverse proxy in front of a loopback-bound ElagER must therefore not
 forward the original host name (nginx: no
 .BR "proxy_set_header Host $host" ).
 .TP
 .B Server-side tools
 The folder browser of the path-chooser buttons and the database connection
-test of the settings page work only when ElageR is bound to loopback or a
+test of the settings page work only when ElagER is bound to loopback or a
 token is set.
 .TP
 .B Read-only operation
@@ -1253,14 +1253,14 @@ The message is printed to standard error, prefixed with
 Invalid command line (unknown option, invalid value).
 .TP
 .B 65
-The database refuses this ElageR until somebody acts: the ElageR extension
+The database refuses this ElagER until somebody acts: the ElagER extension
 is newer than this program, an upgrade marker was left behind, it is no
 EleLa database, or the SQLite file cannot be opened.
 The systemd unit does not restart on it.
 .TP
 .B 77
 .B serve
-was refused because a program of another OS user listens on the port; ElageR
+was refused because a program of another OS user listens on the port; ElagER
 never joins another user's instance.
 The systemd unit neither restarts nor marks itself failed on it.
 .TP
@@ -1273,7 +1273,7 @@ given.
 The systemd unit neither restarts nor marks itself failed on it.
 .TP
 .B 79
-The database or the port is already served by another ElageR instance of
+The database or the port is already served by another ElagER instance of
 this user (IPC endpoint, SQLite lock or port taken), e.g. by one an
 .B elager \-\-mcp
 started.
@@ -1356,7 +1356,7 @@ elager \-\-db sqlite:///tmp/Test.sq3 db info
 .I README.md
 and
 .I docs/DATENMODELL.md
-in the ElageR sources;
+in the ElagER sources;
 the Model Context Protocol:
 .UR https://modelcontextprotocol.io/
 .UE .

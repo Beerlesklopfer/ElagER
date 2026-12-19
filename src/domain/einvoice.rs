@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The content of an invoice as issued (phase R1 of `docs/ANGEBOT-RECHNUNG.md`):
@@ -201,12 +201,12 @@ pub fn default_intro(art: DocType) -> &'static str {
 /// Gross limit of a small amount invoice (§33 UStDV), euro.
 pub const SMALL_AMOUNT: i64 = 250;
 
-/// Categories ElageR can issue in R1: regular taxation with S (standard and
+/// Categories ElagER can issue in R1: regular taxation with S (standard and
 /// reduced rate) and the small business with E. AE, K, G, Z need further
 /// mandatory content (buyer VAT id, country of delivery, notes) and follow in a
 /// later phase; [`check`] refuses them instead of computing them wrongly.
 /// Checks the mandatory content of `doc` (§14 Abs. 4 UStG, EN 16931 business
-/// rules ElageR can break). Every problem is listed, German messages.
+/// rules ElagER can break). Every problem is listed, German messages.
 pub fn check(doc: &Doc) -> Vec<String> {
     let mut e = Vec::new();
     let s = &doc.verkaeufer;
@@ -306,7 +306,7 @@ pub fn check(doc: &Doc) -> Vec<String> {
                 "S" if l.satz > Decimal::ZERO => {}
                 "S" => e.push(format!("{p}: Kategorie S braucht einen Steuersatz über 0 %")),
                 "E" => e.push(format!("{p}: Steuerbefreiung (Kategorie E) ohne Kleinunternehmerregelung ist noch nicht möglich")),
-                k => e.push(format!("{p}: USt-Kategorie {k} kann ElageR noch nicht ausstellen (möglich: S, Kleinunternehmer E)")),
+                k => e.push(format!("{p}: USt-Kategorie {k} kann ElagER noch nicht ausstellen (möglich: S, Kleinunternehmer E)")),
             }
         }
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Build an RPM package from a Debian package that deploy.sh made (the server
@@ -84,8 +84,8 @@ files="$work/files.txt"
 
 # scriptlets: the server's system user and service, or the workstation daemon
 if [[ $name == elager-cli ]]; then
-    summary="ElageR-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung"
-    description="elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an
+    summary="ElagER-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung"
+    description="elager-cli meldet den Arbeitsplatz befristet an einem ElagER-Server an
 (wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet
 den Server (Status, Konfiguration neu laden, Sperren aufheben). Ohne Datenbank."
     # no Obsoletes/Conflicts: the former single package elager shipped
@@ -103,7 +103,7 @@ fi
 if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
     systemctl --global enable elager-cli.service >/dev/null 2>&1 || true
     echo "elager-cli-Daemon eingeschaltet: startet bei der nächsten Anmeldung."
-    echo "Anmelden: elager-cli login --server https://<ElageR-Server>"
+    echo "Anmelden: elager-cli login --server https://<ElagER-Server>"
 fi
 exit 0'
     preun='if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
@@ -112,7 +112,7 @@ fi
 exit 0'
 else
     summary="Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (Server)"
-    description="ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
+    description="ElagER arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
 PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
 KI-Schnittstelle (MCP). Dieses Paket ist der Server; Arbeitsplätze
 installieren elager-cli."
@@ -132,7 +132,7 @@ if [ -L "$wants" ] && [ ! -e /usr/lib/systemd/user/elager.service ]; then
     fi
     rm -f "$wants"
     if [ ! -x /usr/bin/elager-cli ]; then
-        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElageR-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
+        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElagER-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
         echo "Auf einem Arbeitsplatz (Link-Helfer, Anmeldung am Server) das Paket elager-cli installieren: sudo dnf install elager-cli"
     fi
 fi
@@ -150,7 +150,7 @@ mark=/etc/elager/.elager-ini-schreibbar
 if [ -f "$ini" ] && [ ! -L "$ini" ] && [ ! -e "$mark" ] && getent group elager >/dev/null 2>&1; then
     if chown root:elager "$ini" && chmod 0660 "$ini"; then
         : >"$mark"
-        echo "ElageR-Server: /etc/elager/elager.ini für den Dienst beschreibbar (root:elager 0660) – Benutzer setzen das Passwort ihres Postfachs selbst."
+        echo "ElagER-Server: /etc/elager/elager.ini für den Dienst beschreibbar (root:elager 0660) – Benutzer setzen das Passwort ihres Postfachs selbst."
     fi
 fi
 if command -v systemctl >/dev/null 2>&1; then
@@ -160,7 +160,7 @@ if command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 if [ "$1" -eq 1 ]; then
-    echo "ElageR-Server installiert (nicht eingeschaltet): /etc/elager/elager.ini anlegen (Vorlage in /usr/share/doc/elager/examples),"
+    echo "ElagER-Server installiert (nicht eingeschaltet): /etc/elager/elager.ini anlegen (Vorlage in /usr/share/doc/elager/examples),"
     echo "dann systemctl enable --now elager-server; nginx: /etc/nginx/sites-available/elager.conf (ohne sites-enabled nach /etc/nginx/conf.d/ verlinken)."
     echo "Arbeitsplätze installieren das Paket elager-cli."
 fi

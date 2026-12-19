@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reading incoming e-invoices (phase J2, `domain::incoming`): what a supplier
@@ -332,7 +332,7 @@ fn finish(r: &mut Read) {
     }
     if let Some(w) = r.waehrung.as_deref() {
         if w != "EUR" {
-            r.hinweise.push(format!("Währung {w}: ElageR bucht nur in Euro, Betrag in EUR eintragen"));
+            r.hinweise.push(format!("Währung {w}: ElagER bucht nur in Euro, Betrag in EUR eintragen"));
         }
     }
     if let (Some(b), n19, u19, n7, u7, n0) = (r.brutto, r.netto_19, r.ust_19, r.netto_7, r.ust_7, r.netto_0) {

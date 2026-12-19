@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reserve stock (Reservelager, Massenlager): when a compartment cannot hold all
@@ -16,7 +16,7 @@
 //!   place>` that opens the transfer reserve → home place with a suggested quantity.
 //! - Refilling is an ordinary transfer (journaled, `stock::transfer`).
 //!
-//! The data lives in ElageR's own tables (extension v22); EleLa's tables stay as
+//! The data lives in ElagER's own tables (extension v22); EleLa's tables stay as
 //! they are. A row counts only while the GUIDs it stores match its owners (a place
 //! or box deleted elsewhere never hands its data to a new row with the same ID).
 
@@ -27,7 +27,7 @@ use crate::db::{crud, Db, Row, RowExt, Tx, Value, BUSY_MSG};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// ElageR's data of a storage place: maximum quantity, home place of a reserve place.
+/// ElagER's data of a storage place: maximum quantity, home place of a reserve place.
 pub const PLACES: &str = "elager_lagerplatz";
 /// Boxes flagged as reserve store.
 pub const BOXES: &str = "elager_reservekiste";
@@ -100,7 +100,7 @@ pub fn short_place(kiste: Option<&str>, lagernr: Option<&str>) -> String {
 }
 
 fn tables_missing() -> anyhow::Error {
-    invalid("Die Tabellen des Reservelagers fehlen (ElageR-Erweiterung v22 nicht installiert: elager db install bzw. Neustart von serve)")
+    invalid("Die Tabellen des Reservelagers fehlen (ElagER-Erweiterung v22 nicht installiert: elager db install bzw. Neustart von serve)")
 }
 
 fn need_tables(schema: &crate::db::Schema) -> Result<()> {
@@ -111,7 +111,7 @@ fn need_tables(schema: &crate::db::Schema) -> Result<()> {
     }
 }
 
-/// ElageR's data of one place.
+/// ElagER's data of one place.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Extra {
     pub hoechstmenge: Option<f64>,
@@ -174,7 +174,7 @@ async fn write_extra(tx: &mut Tx, place: i64, e: &Extra) -> Result<()> {
     Ok(())
 }
 
-/// A place leaves (deleted by ElageR): its own row goes, reserve places that
+/// A place leaves (deleted by ElagER): its own row goes, reserve places that
 /// refilled it lose their home place. Returns those reserve places.
 pub(crate) async fn forget_place(tx: &mut Tx, place: i64) -> Result<Vec<i64>> {
     if !tx.schema.has_table(PLACES) {
@@ -212,7 +212,7 @@ pub fn parse_max(v: &Value) -> Result<Option<f64>> {
     Ok(Some(n))
 }
 
-/// A change of ElageR's data of a place: `Some(None)` clears a field, `None` keeps it.
+/// A change of ElagER's data of a place: `Some(None)` clears a field, `None` keeps it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExtraChange {
     pub hoechstmenge: Option<Option<f64>>,

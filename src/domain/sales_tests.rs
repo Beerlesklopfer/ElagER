@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sales R0: number allocation, lock triggers and VAT rates on SQLite and –
@@ -540,7 +540,7 @@ async fn sales_sqlite() {
     refused(&db, "DELETE FROM elager_rechnung WHERE Status = 'storniert'", "gesperrt").await;
 }
 
-/// A database with only the ElageR base and the sales tables (no EleLa schema).
+/// A database with only the ElagER base and the sales tables (no EleLa schema).
 async fn fresh(url: String) -> Db {
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
     let mut drop = vec![];

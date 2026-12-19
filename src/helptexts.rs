@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Help texts of `elager` in English, German, French, Spanish and Portuguese
@@ -18,11 +18,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "",
         [
-            "ElageR – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with AI interface (MCP)",
-            "ElageR – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)",
-            "ElageR – gestion d'atelier et de ventes pour l'électrotechnique, compatible avec EleLa en remplacement direct, avec interface IA (MCP)",
-            "ElageR – gestión de taller y ventas para electrotecnia, compatible con EleLa como sustituto directo, con interfaz de IA (MCP)",
-            "ElageR – gestão de oficina e vendas para eletrotecnia, compatível com o EleLa como substituto direto, com interface de IA (MCP)",
+            "ElagER – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with AI interface (MCP)",
+            "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)",
+            "ElagER – gestion d'atelier et de ventes pour l'électrotechnique, compatible avec EleLa en remplacement direct, avec interface IA (MCP)",
+            "ElagER – gestión de taller y ventas para electrotecnia, compatible con EleLa como sustituto directo, con interfaz de IA (MCP)",
+            "ElagER – gestão de oficina e vendas para eletrotecnia, compatível com o EleLa como substituto direto, com interface de IA (MCP)",
         ],
     ),
     // global options
@@ -30,11 +30,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "/config",
         [
-            r"ElageR's own settings file (default: ElageR.ini next to the program if present, else ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). Command line and environment take precedence over it",
-            r"ElageRs eigene Einstellungsdatei (Standard: ElageR.ini neben dem Programm, falls vorhanden, sonst ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). Befehlszeile und Umgebung haben Vorrang",
-            r"Fichier de réglages propre à ElageR (par défaut : ElageR.ini à côté du programme s'il existe, sinon ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). La ligne de commande et l'environnement ont la priorité",
-            r"Archivo de configuración propio de ElageR (por defecto: ElageR.ini junto al programa si existe, si no ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). La línea de órdenes y el entorno tienen prioridad",
-            r"Ficheiro de definições próprio do ElageR (padrão: ElageR.ini junto ao programa, se existir, senão ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). A linha de comando e o ambiente têm prioridade",
+            r"ElagER's own settings file (default: ElageR.ini next to the program if present, else ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). Command line and environment take precedence over it",
+            r"ElagERs eigene Einstellungsdatei (Standard: ElageR.ini neben dem Programm, falls vorhanden, sonst ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). Befehlszeile und Umgebung haben Vorrang",
+            r"Fichier de réglages propre à ElagER (par défaut : ElageR.ini à côté du programme s'il existe, sinon ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). La ligne de commande et l'environnement ont la priorité",
+            r"Archivo de configuración propio de ElagER (por defecto: ElageR.ini junto al programa si existe, si no ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). La línea de órdenes y el entorno tienen prioridad",
+            r"Ficheiro de definições próprio do ElagER (padrão: ElageR.ini junto ao programa, se existir, senão ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR). A linha de comando e o ambiente têm prioridade",
         ],
     ),
     ("/ini#value", FILE),
@@ -128,22 +128,22 @@ pub const TEXTS: &[Entry] = &[
     (
         "/invoice_dir",
         [
-            "Folder of the issued invoices (read-only PDF/A-3, kept for years: back it up). Default on a server: `invoices` next to the library repository or the project folders, else `invoices` in ElageR's state folder",
-            "Ordner der ausgestellten Rechnungen (schreibgeschützte PDF/A-3, jahrelang aufzubewahren: sichern). Standard auf einem Server: `invoices` neben dem Bibliotheks-Repository oder den Projektordnern, sonst `invoices` im Zustandsordner von ElageR",
-            "Dossier des factures émises (PDF/A-3 en lecture seule, à conserver des années : à sauvegarder). Par défaut sur un serveur : `invoices` à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon `invoices` dans le dossier d'état d'ElageR",
-            "Carpeta de las facturas emitidas (PDF/A-3 de solo lectura, se conservan años: respaldarla). Por defecto en un servidor: `invoices` junto al repositorio de la biblioteca o las carpetas de proyectos; si no, `invoices` en la carpeta de estado de ElageR",
-            "Pasta das faturas emitidas (PDF/A-3 só de leitura, guardadas durante anos: fazer cópia de segurança). Predefinição num servidor: `invoices` junto ao repositório da biblioteca ou das pastas de projetos; caso contrário, `invoices` na pasta de estado do ElageR",
+            "Folder of the issued invoices (read-only PDF/A-3, kept for years: back it up). Default on a server: `invoices` next to the library repository or the project folders, else `invoices` in ElagER's state folder",
+            "Ordner der ausgestellten Rechnungen (schreibgeschützte PDF/A-3, jahrelang aufzubewahren: sichern). Standard auf einem Server: `invoices` neben dem Bibliotheks-Repository oder den Projektordnern, sonst `invoices` im Zustandsordner von ElagER",
+            "Dossier des factures émises (PDF/A-3 en lecture seule, à conserver des années : à sauvegarder). Par défaut sur un serveur : `invoices` à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon `invoices` dans le dossier d'état d'ElagER",
+            "Carpeta de las facturas emitidas (PDF/A-3 de solo lectura, se conservan años: respaldarla). Por defecto en un servidor: `invoices` junto al repositorio de la biblioteca o las carpetas de proyectos; si no, `invoices` en la carpeta de estado de ElagER",
+            "Pasta das faturas emitidas (PDF/A-3 só de leitura, guardadas durante anos: fazer cópia de segurança). Predefinição num servidor: `invoices` junto ao repositório da biblioteca ou das pastas de projetos; caso contrário, `invoices` na pasta de estado do ElagER",
         ],
     ),
     ("/library#value", FOLDER),
     (
         "/library",
         [
-            "Folder of the users' own KiCad libraries (server mode): ElageR keeps it as a git checkout of `<DIR>.git` and serves that at /git/library.git",
-            "Ordner der eigenen KiCad-Bibliotheken der Benutzer (Serverbetrieb): ElageR hält ihn als Git-Checkout von `<ORDNER>.git` und bietet diesen unter /git/library.git an",
-            "Dossier des bibliothèques KiCad propres aux utilisateurs (mode serveur) : ElageR le tient comme checkout git de `<DOSSIER>.git` et sert celui-ci sous /git/library.git",
-            "Carpeta de las bibliotecas KiCad propias de los usuarios (modo servidor): ElageR la mantiene como checkout git de `<CARPETA>.git` y lo sirve en /git/library.git",
-            "Pasta das bibliotecas KiCad próprias dos utilizadores (modo servidor): o ElageR mantém-na como checkout git de `<PASTA>.git` e serve-o em /git/library.git",
+            "Folder of the users' own KiCad libraries (server mode): ElagER keeps it as a git checkout of `<DIR>.git` and serves that at /git/library.git",
+            "Ordner der eigenen KiCad-Bibliotheken der Benutzer (Serverbetrieb): ElagER hält ihn als Git-Checkout von `<ORDNER>.git` und bietet diesen unter /git/library.git an",
+            "Dossier des bibliothèques KiCad propres aux utilisateurs (mode serveur) : ElagER le tient comme checkout git de `<DOSSIER>.git` et sert celui-ci sous /git/library.git",
+            "Carpeta de las bibliotecas KiCad propias de los usuarios (modo servidor): ElagER la mantiene como checkout git de `<CARPETA>.git` y lo sirve en /git/library.git",
+            "Pasta das bibliotecas KiCad próprias dos utilizadores (modo servidor): o ElagER mantém-na como checkout git de `<PASTA>.git` e serve-o em /git/library.git",
         ],
     ),
     (
@@ -338,31 +338,31 @@ pub const TEXTS: &[Entry] = &[
     (
         "db ddl",
         [
-            "Print the DDL of the ElageR extension (triggers + audit)",
-            "DDL der ElageR-Erweiterung ausgeben (Trigger + Audit)",
-            "Afficher le DDL de l'extension ElageR (triggers + audit)",
-            "Mostrar el DDL de la extensión ElageR (triggers + auditoría)",
-            "Mostrar o DDL da extensão ElageR (triggers + auditoria)",
+            "Print the DDL of the ElagER extension (triggers + audit)",
+            "DDL der ElagER-Erweiterung ausgeben (Trigger + Audit)",
+            "Afficher le DDL de l'extension ElagER (triggers + audit)",
+            "Mostrar el DDL de la extensión ElagER (triggers + auditoría)",
+            "Mostrar o DDL da extensão ElagER (triggers + auditoria)",
         ],
     ),
     (
         "db install",
         [
-            "Install the ElageR extension (timestamp/user triggers, audit table)",
-            "ElageR-Erweiterung installieren (Trigger für Zeitstempel/Benutzer, Audit-Tabelle)",
-            "Installer l'extension ElageR (triggers d'horodatage/utilisateur, table d'audit)",
-            "Instalar la extensión ElageR (triggers de fecha/usuario, tabla de auditoría)",
-            "Instalar a extensão ElageR (triggers de data/utilizador, tabela de auditoria)",
+            "Install the ElagER extension (timestamp/user triggers, audit table)",
+            "ElagER-Erweiterung installieren (Trigger für Zeitstempel/Benutzer, Audit-Tabelle)",
+            "Installer l'extension ElagER (triggers d'horodatage/utilisateur, table d'audit)",
+            "Instalar la extensión ElagER (triggers de fecha/usuario, tabla de auditoría)",
+            "Instalar a extensão ElagER (triggers de data/utilizador, tabela de auditoria)",
         ],
     ),
     (
         "db uninstall",
         [
-            "Remove the ElageR extension",
-            "ElageR-Erweiterung entfernen",
-            "Retirer l'extension ElageR",
-            "Quitar la extensión ElageR",
-            "Remover a extensão ElageR",
+            "Remove the ElagER extension",
+            "ElagER-Erweiterung entfernen",
+            "Retirer l'extension ElagER",
+            "Quitar la extensión ElagER",
+            "Remover a extensão ElagER",
         ],
     ),
     (
@@ -378,11 +378,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "db backup",
         [
-            "Back up the whole database into a folder: one CSV file per table, schema and manifest (PostgreSQL, MySQL/MariaDB: procedure elager_backup on the database server; SQLite: copy of the file). Read-only, also while ElageR runs",
-            "Ganze Datenbank in einen Ordner sichern: je Tabelle eine CSV-Datei, Schema und Manifest (PostgreSQL, MySQL/MariaDB: Prozedur elager_backup auf dem Datenbankserver; SQLite: Kopie der Datei). Nur lesend, auch während ElageR läuft",
-            "Sauvegarder toute la base de données dans un dossier : un fichier CSV par table, schéma et manifeste (PostgreSQL, MySQL/MariaDB : procédure elager_backup sur le serveur de base de données ; SQLite : copie du fichier). En lecture seule, aussi pendant qu'ElageR tourne",
-            "Respaldar toda la base de datos en una carpeta: un archivo CSV por tabla, esquema y manifiesto (PostgreSQL, MySQL/MariaDB: procedimiento elager_backup en el servidor de base de datos; SQLite: copia del archivo). Solo lectura, también con ElageR en marcha",
-            "Fazer cópia de segurança de toda a base de dados numa pasta: um ficheiro CSV por tabela, esquema e manifesto (PostgreSQL, MySQL/MariaDB: procedimento elager_backup no servidor da base de dados; SQLite: cópia do ficheiro). Só leitura, também com o ElageR em funcionamento",
+            "Back up the whole database into a folder: one CSV file per table, schema and manifest (PostgreSQL, MySQL/MariaDB: procedure elager_backup on the database server; SQLite: copy of the file). Read-only, also while ElagER runs",
+            "Ganze Datenbank in einen Ordner sichern: je Tabelle eine CSV-Datei, Schema und Manifest (PostgreSQL, MySQL/MariaDB: Prozedur elager_backup auf dem Datenbankserver; SQLite: Kopie der Datei). Nur lesend, auch während ElagER läuft",
+            "Sauvegarder toute la base de données dans un dossier : un fichier CSV par table, schéma et manifeste (PostgreSQL, MySQL/MariaDB : procédure elager_backup sur le serveur de base de données ; SQLite : copie du fichier). En lecture seule, aussi pendant qu'ElagER tourne",
+            "Respaldar toda la base de datos en una carpeta: un archivo CSV por tabla, esquema y manifiesto (PostgreSQL, MySQL/MariaDB: procedimiento elager_backup en el servidor de base de datos; SQLite: copia del archivo). Solo lectura, también con ElagER en marcha",
+            "Fazer cópia de segurança de toda a base de dados numa pasta: um ficheiro CSV por tabela, esquema e manifesto (PostgreSQL, MySQL/MariaDB: procedimento elager_backup no servidor da base de dados; SQLite: cópia do ficheiro). Só leitura, também com o ElagER em funcionamento",
         ],
     ),
     ("db backup/dir#value", FOLDER),
@@ -409,11 +409,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "db restore",
         [
-            "Restore a backup into an empty database of the same kind (ElageR must not run)",
-            "Sicherung in eine leere Datenbank derselben Art zurückspielen (ElageR darf nicht laufen)",
-            "Restaurer une sauvegarde dans une base de données vide du même type (ElageR ne doit pas tourner)",
-            "Restaurar un respaldo en una base de datos vacía del mismo tipo (ElageR no debe estar en marcha)",
-            "Restaurar uma cópia numa base de dados vazia do mesmo tipo (o ElageR não pode estar em funcionamento)",
+            "Restore a backup into an empty database of the same kind (ElagER must not run)",
+            "Sicherung in eine leere Datenbank derselben Art zurückspielen (ElagER darf nicht laufen)",
+            "Restaurer une sauvegarde dans une base de données vide du même type (ElagER ne doit pas tourner)",
+            "Restaurar un respaldo en una base de datos vacía del mismo tipo (ElagER no debe estar en marcha)",
+            "Restaurar uma cópia numa base de dados vazia do mesmo tipo (o ElagER não pode estar em funcionamento)",
         ],
     ),
     ("db restore/dir#value", FOLDER),
@@ -451,11 +451,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "status",
         [
-            "List the running ElageR instances of this user",
-            "Laufende ElageR-Instanzen dieses Benutzers auflisten",
-            "Lister les instances ElageR en marche de cet utilisateur",
-            "Listar las instancias de ElageR en marcha de este usuario",
-            "Listar as instâncias do ElageR em funcionamento deste utilizador",
+            "List the running ElagER instances of this user",
+            "Laufende ElagER-Instanzen dieses Benutzers auflisten",
+            "Lister les instances ElagER en marche de cet utilisateur",
+            "Listar las instancias de ElagER en marcha de este usuario",
+            "Listar as instâncias do ElagER em funcionamento deste utilizador",
         ],
     ),
     (
@@ -482,11 +482,11 @@ pub const TEXTS: &[Entry] = &[
     (
         "user",
         [
-            "Users of the GUI login (ElageR's own users with a role each)",
-            "Benutzer der Anmeldung an der Oberfläche (ElageRs eigene Benutzer mit je einer Rolle)",
-            "Utilisateurs de la connexion à l'interface (utilisateurs propres à ElageR, chacun avec un rôle)",
-            "Usuarios del inicio de sesión de la interfaz (usuarios propios de ElageR, cada uno con un rol)",
-            "Utilizadores do início de sessão da interface (utilizadores próprios do ElageR, cada um com um papel)",
+            "Users of the GUI login (ElagER's own users with a role each)",
+            "Benutzer der Anmeldung an der Oberfläche (ElagERs eigene Benutzer mit je einer Rolle)",
+            "Utilisateurs de la connexion à l'interface (utilisateurs propres à ElagER, chacun avec un rôle)",
+            "Usuarios del inicio de sesión de la interfaz (usuarios propios de ElagER, cada uno con un rol)",
+            "Utilizadores do início de sessão da interface (utilizadores próprios do ElagER, cada um com um papel)",
         ],
     ),
     (

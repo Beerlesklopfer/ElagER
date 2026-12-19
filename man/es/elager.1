@@ -1,9 +1,9 @@
 .\" -*- coding: UTF-8 -*-
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager(1), formato man(7).
-.TH ELAGER 1 2026-12-15 "ElageR 0.5.0" "Órdenes de usuario"
+.TH ELAGER 1 2026-12-15 "ElagER 0.5.0" "Órdenes de usuario"
 .nh
 .SH NOMBRE
 elager \- servidor de gestión de taller y ventas para electrotecnia compatible con EleLa, con interfaz web, API REST e interfaz MCP
@@ -114,7 +114,7 @@ Al arrancar comprueba que la base de datos es realmente de EleLa (tablas
 y
 .BR kiste ).
 .PP
-Los ajustes propios de ElageR se guardan en
+Los ajustes propios de ElagER se guardan en
 .IR ElageR.ini ,
 véase
 .BR elager.ini (5).
@@ -140,7 +140,7 @@ El navegador se abre con la interfaz, salvo que se indique
 MCP por stdin/stdout para clientes de IA locales (Claude Code, Claude Desktop
 y otros).
 Nunca abre la base de datos por sí mismo: pasa los mensajes a la instancia de
-ElageR en ejecución para esa base (véase
+ElagER en ejecución para esa base (véase
 .BR "INSTANCIA ÚNICA" )
 y arranca una en segundo plano si no hay ninguna.
 El proceso permanece siempre en primer plano.
@@ -149,16 +149,16 @@ Equivale a la opción global
 .TP
 .B db info
 Muestra la conexión a la base de datos (sin contraseña), la versión de la
-base de datos de EleLa, el número de tablas y si la extensión de ElageR está
+base de datos de EleLa, el número de tablas y si la extensión de ElagER está
 instalada.
 .TP
 .B db ddl
-Imprime el DDL de la extensión de ElageR para el tipo de base de datos
+Imprime el DDL de la extensión de ElagER para el tipo de base de datos
 conectada (disparadores de fecha y usuario, y tabla de auditoría).
 No se modifica nada.
 .TP
 .B db install
-Instala la extensión opcional de ElageR: disparadores que rellenan
+Instala la extensión opcional de ElagER: disparadores que rellenan
 .BR AendDatum ,
 .B IDGUID
 e
@@ -172,7 +172,7 @@ Solo se añaden objetos con el prefijo
 las tablas de EleLa en sí no se alteran.
 .TP
 .BR "db uninstall " [ \-\-purge ]
-Elimina la extensión de ElageR.
+Elimina la extensión de ElagER.
 Con
 .BR \-\-purge ,
 también se borra la tabla de auditoría.
@@ -191,12 +191,12 @@ PostgreSQL y MySQL/MariaDB: el procedimiento
 .B elager_backup
 de la extensión (v42) escribe los archivos en el servidor de base de datos;
 el usuario que la llama (mejor un usuario de copia propio, no el de
-ElageR) necesita el rol
+ElagER) necesita el rol
 .B pg_write_server_files
 o el privilegio
 .BR FILE .
 SQLite: una copia del archivo y los mismos archivos en este equipo.
-Solo lectura, una sola instantánea, también con ElageR en marcha.
+Solo lectura, una sola instantánea, también con ElagER en marcha.
 La carpeta debe estar vacía;
 .B \-\-replace
 borra antes un respaldo anterior.
@@ -205,7 +205,7 @@ Igual que
 .TP
 .BI "db restore " carpeta
 Restaura un respaldo en una base vacía del mismo tipo y comprueba sumas de
-control y número de filas. ElageR no debe estar en marcha para esta base.
+control y número de filas. ElagER no debe estar en marcha para esta base.
 .TP
 .BI "new\-db " ruta
 Crea una base de datos SQLite nueva y vacía, compatible con EleLa, en
@@ -226,7 +226,7 @@ de un
 apunte a ella.
 .TP
 .B status
-Lista las instancias de ElageR en ejecución de este usuario con PID,
+Lista las instancias de ElagER en ejecución de este usuario con PID,
 dirección, modo, base de datos, estado y punto de conexión IPC.
 .TP
 .BI "open\-url " enlace
@@ -238,7 +238,7 @@ se mantiene oculto para los archivos desktop de paquetes anteriores.
 Asistente de enlaces
 .B elager://
 del puesto de trabajo, llamado por el escritorio (\fIelager\-url.desktop\fP) al pulsar el botón
-«Abrir en KiCad» de un servidor ElageR.
+«Abrir en KiCad» de un servidor ElagER.
 Solo acepta
 .BI elager://kicad?url= dirección\-https
 cuyo servidor figura en
@@ -286,11 +286,11 @@ El último usuario activo que puede gestionar usuarios no se puede bloquear.
 .BI "user enable " nombre
 Desbloquea un usuario.
 .IP
-Las órdenes de usuario pasan por la instancia de ElageR en ejecución de la base de datos (IPC, mismo usuario del sistema: para el servicio del sistema, ejecutarlas como su usuario, p.\~ej.
+Las órdenes de usuario pasan por la instancia de ElagER en ejecución de la base de datos (IPC, mismo usuario del sistema: para el servicio del sistema, ejecutarlas como su usuario, p.\~ej.
 .BR "sudo \-u elager elager user list \-\-config /etc/elager/elager.ini" );
 sin instancia en ejecución abren la base de datos ellas mismas, como
 .BR "db install" ,
-y antes actualizan una extensión de ElageR más antigua a la versión actual; no instalan una extensión que falte: sin
+y antes actualizan una extensión de ElagER más antigua a la versión actual; no instalan una extensión que falte: sin
 .B db install
 no hay usuarios y
 .B user add
@@ -314,7 +314,7 @@ ninguna orden.
 Cada orden ignora las opciones que no utiliza.
 .TP
 .BI \-\-config " archivo"
-Archivo de ajustes propio de ElageR.
+Archivo de ajustes propio de ElagER.
 Predeterminado:
 .I ElageR.ini
 junto al programa, si existe allí (instalación portátil); si no,
@@ -383,7 +383,7 @@ marcador:
 .BI \-\-manual\-dir " carpeta"
 Carpeta de esta máquina que representa el marcador
 .B ($H)
-de EleLa (carpeta de manuales). ElageR sirve los manuales desde ella,
+de EleLa (carpeta de manuales). ElagER sirve los manuales desde ella,
 los clientes no necesitan acceso al recurso compartido; la carpeta cuenta como
 .BR \-\-doc\-root .
 ElageR.ini:
@@ -410,7 +410,7 @@ electrónica, se conservan 10 años: respaldarla).
 Por defecto en modo servidor:
 .B invoices
 junto al repositorio de la biblioteca o las carpetas de proyectos; si no, en
-la carpeta de estado de ElageR.
+la carpeta de estado de ElagER.
 ElageR.ini:
 .BR "[Dateien] Rechnungen" .
 .TP
@@ -418,7 +418,7 @@ ElageR.ini:
 Carpeta de las bibliotecas propias de KiCad (símbolos, huellas, modelos 3D).
 Solo en modo servidor (en la red o con
 .BR \-\-behind\-proxy ):
-ElageR la mantiene como copia de trabajo Git de
+ElagER la mantiene como copia de trabajo Git de
 .IB carpeta .git
 a su lado (creada al arrancar; los archivos existentes forman el primer commit)
 y sirve el repositorio en
@@ -444,7 +444,7 @@ sin bloqueo, rama
 .B main
 solo por avance rápido; las etiquetas
 .BI fw\- x.y.z
-solo las pone ElageR).
+solo las pone ElagER).
 Los archivos adjuntos a las liberaciones (salidas de compilación como Gerber,
 taladrado, montaje, imágenes de firmware; nunca en un repositorio) están en la
 carpeta
@@ -521,7 +521,7 @@ IPv6 se escribe como
 .BR [::1]:8484 .
 Escuchar en una dirección que no sea de bucle local, como
 .BR 0.0.0.0:8484 ,
-hace que ElageR sea accesible desde la red; en ese caso, establezca
+hace que ElagER sea accesible desde la red; en ese caso, establezca
 .BR \-\-token .
 El puerto 0 solo se permite junto con
 .BR \-f .
@@ -572,14 +572,14 @@ Entorno:
 .BR ELAGER_TOKEN .
 .TP
 .B \-\-behind\-proxy
-ElageR funciona detrás de un proxy inverso como nginx: cada petición cuenta como procedente de la red, incluso en una dirección de bucle local (token necesario, herramientas de servidor solo con token, el Origin del navegador debe coincidir con el Host reenviado).
+ElagER funciona detrás de un proxy inverso como nginx: cada petición cuenta como procedente de la red, incluso en una dirección de bucle local (token necesario, herramientas de servidor solo con token, el Origin del navegador debe coincidir con el Host reenviado).
 .RB "ElageR.ini: " "[Server] Proxy=1" .
 .TP
 .BI \-\-tls\-cert " archivo" ", \-\-tls\-key " archivo
 HTTPS y WSS en lugar de HTTP: cadena de certificados y clave privada, ambas
 en PEM (clave PKCS#8, RSA o EC).
 Solo las dos juntas.
-Recomendado en cuanto ElageR sea accesible desde la red; si no, el token
+Recomendado en cuanto ElagER sea accesible desde la red; si no, el token
 viaja en texto claro.
 Las peticiones HTTP simples a ese puerto no reciben respuesta.
 Entorno:
@@ -589,7 +589,7 @@ EleLa guarda las rutas tal como las veía el cliente de Windows
 .RB ( \(rs\(rsPDC\(rsUsers\(rs... ,
 .BR H:\(rs... ,
 .BR ($P)\(rsProjekt\(rs ).
-ElageR las resuelve en tres pasos:
+ElagER las resuelve en tres pasos:
 .IP 1. 4
 .B ($P)
 al comienzo de una ruta se sustituye por el directorio de proyectos y
@@ -622,7 +622,7 @@ directorios
 tras resolver los enlaces simbólicos y
 .BR .. .
 .PP
-Incluso dentro de una raíz de documentos, ElageR nunca sirve archivos ni
+Incluso dentro de una raíz de documentos, ElagER nunca sirve archivos ni
 carpetas ocultos (cualquier componente de la ruta que empiece por punto),
 archivos de ajustes y de bases de datos ni sus copias de seguridad (nombres
 que terminan en
@@ -738,7 +738,7 @@ abre la base por sí mismo en lugar de usar la instancia en ejecución.
 Solo para pruebas.
 .TP
 .B ELAGER_UPGRADE_WAIT
-Segundos que un arranque espera en total a una actualización de la extensión de ElageR
+Segundos que un arranque espera en total a una actualización de la extensión de ElagER
 en curso en otro lugar (marcador en
 .BR elager_temp );
 120 por defecto.
@@ -753,13 +753,13 @@ y la apertura de una sesión MCP esperan a una instancia que arranca, más
 .B ELAGER_DB_URL
 y
 .B ELAGER_TOKEN
-se eliminan del entorno tras leerlas, para que los programas que ElageR
+se eliminan del entorno tras leerlas, para que los programas que ElagER
 arranca (navegador, KiCad, ...) no las hereden.
 .SH ARCHIVOS
 .TP
 .I EleLa.ini
 Archivo de ajustes de EleLa, compartido con EleLa.
-ElageR lee la conexión a la base de datos de su sección
+ElagER lee la conexión a la base de datos de su sección
 .B [DB]
 (véase
 .BR elager.ini (5))
@@ -768,7 +768,7 @@ Se busca como se describe en
 .BR DESCRIPCIÓN .
 .TP
 .I ElageR.ini
-Ajustes propios de ElageR, véase
+Ajustes propios de ElagER, véase
 .BR elager.ini (5).
 Ubicación: véase
 .BR \-\-config .
@@ -818,18 +818,18 @@ registro y la orden para detenerlo, y termina con estado 0.
 Si el proceso en segundo plano termina enseguida o no responde a tiempo, se
 muestran las últimas líneas que escribió en el registro y el estado de salida
 es 1.
-Si ElageR del mismo usuario ya responde en el puerto, no se inicia nada: su
+Si ElagER del mismo usuario ya responde en el puerto, no se inicia nada: su
 página se abre en el navegador (salvo con
 .BR \-\-no\-browser )
 y el estado de salida es 0 \(em el lanzador de escritorio
-.B ElageR
+.B ElagER
 llama a
 .B elager serve
 en cada clic.
 Con
 .B \-f
 este caso también termina con 0, antes de abrir la base de datos.
-ElageR nunca se une a la instancia de un programa de otro usuario del
+ElagER nunca se une a la instancia de un programa de otro usuario del
 sistema: estado de salida 77 (véase
 .BR "ESTADO DE SALIDA" ).
 Cualquier otro programa en el puerto es un error.
@@ -883,7 +883,7 @@ ExecStart=/usr/bin/elager \-f \-\-ini /srv/elela/EleLa.ini serve \-\-no\-browser
 .EE
 .in
 .SH INSTANCIA ÚNICA
-Solo un proceso de ElageR puede trabajar sobre una base de datos, y solo uno
+Solo un proceso de ElagER puede trabajar sobre una base de datos, y solo uno
 puede escuchar en un puerto \(em una instancia por base y por puerto.
 Las demás bases en otros puertos nunca se ven afectadas: junto a una instancia
 sobre PostgreSQL, una segunda sobre un archivo SQLite de prueba y otro puerto
@@ -932,8 +932,8 @@ previsible, y aún no hay una lista de acceso propia ni una comprobación del
 proceso del otro extremo.
 En un equipo Windows compartido con otros usuarios locales, otro usuario
 podría crear la tubería primero y hacerse pasar por la instancia; allí use
-ElageR solo para un usuario.
-Si no se puede crear ningún punto (servicio endurecido), ElageR avisa y
+ElagER solo para un usuario.
+Si no se puede crear ningún punto (servicio endurecido), ElagER avisa y
 funciona sin IPC.
 La detección vale por usuario del sistema: un servicio que corre con otro
 usuario no lo encuentra un
@@ -942,7 +942,7 @@ del escritorio.
 El uso multiusuario no es un objetivo.
 .TP
 .B Control de versión
-Si la extensión de ElageR en la base
+Si la extensión de ElagER en la base
 .RB ( elager_meta ,
 .BR ddl_version )
 es más nueva de lo que conoce este programa,
@@ -950,20 +950,20 @@ es más nueva de lo que conoce este programa,
 una instancia MCP autónoma y
 .B db install\fR/\fPuninstall
 terminan con un mensaje que nombra ambas versiones y, si consta, la versión
-de ElageR que actualizó por última vez
+de ElagER que actualizó por última vez
 .RB ( elager_meta.elager_version ).
 .B db info
 sigue funcionando.
-La versión solo se comprueba al arrancar; un ElageR más antiguo ya en marcha
+La versión solo se comprueba al arrancar; un ElagER más antiguo ya en marcha
 no nota una actualización posterior.
 .TP
 .B Marcador de actualización
-Antes de instalar, actualizar o quitar la extensión, ElageR añade la columna
+Antes de instalar, actualizar o quitar la extensión, ElagER añade la columna
 .BI upgrade_v destino _ equipo _ id _ pid
 a la tabla auxiliar
 .B elager_temp
 (sentencia propia, visible de inmediato), hace el trabajo y borra la columna.
-Un ElageR que arranca entretanto sobre la misma base espera (véase
+Un ElagER que arranca entretanto sobre la misma base espera (véase
 .BR ELAGER_UPGRADE_WAIT )
 y vuelve a comprobar la versión; un marcador que permanece se notifica con
 equipo, PID y cómo quitarlo a mano.
@@ -988,7 +988,7 @@ Quitar la extensión usa
 .B db uninstall \-\-purge
 borra también
 .BR elager_temp ,
-salvo que otro ElageR tenga un marcador puesto.
+salvo que otro ElagER tenga un marcador puesto.
 .PP
 Un segundo
 .B elager serve
@@ -997,7 +997,7 @@ para una base ya servida informa de la instancia en ejecución y, salvo con
 abre su interfaz (código de salida 0); con
 .B \-f
 termina con el código de salida 79.
-Otra instancia de ElageR en el mismo puerto también se rechaza.
+Otra instancia de ElagER en el mismo puerto también se rechaza.
 .B db install
 y
 .B db uninstall
@@ -1014,7 +1014,7 @@ servicio de usuario:
 .BR $XDG_RUNTIME_DIR/elager );
 los clientes también buscan allí.
 .SH MCP
-ElageR habla el Model Context Protocol.
+ElagER habla el Model Context Protocol.
 Ofrece 31 herramientas para buscar y consultar el inventario y, si se
 permite, para asentar existencias, hacer inventarios, traspasos, crear
 componentes y variantes, ofertas de proveedores y pedidos.
@@ -1037,7 +1037,7 @@ Las contraseñas guardadas en las direcciones nunca se devuelven.
 lee mensajes JSON-RPC línea a línea de la entrada estándar y responde por la
 salida estándar; el registro va a la salida de error.
 No abre la base de datos: se conecta por el punto de conexión IPC local a la
-instancia de ElageR en ejecución para esa base y pasa los mensajes; las
+instancia de ElagER en ejecución para esa base y pasa los mensajes; las
 herramientas son exactamente las del punto de acceso
 .BR /mcp .
 Si no hay ninguna instancia,
@@ -1178,7 +1178,7 @@ en
 .IR ElageR.ini .
 .TP
 .B Comprobación de origen y protección contra DNS rebinding
-ElageR no envía cabeceras CORS.
+ElagER no envía cabeceras CORS.
 Las peticiones a
 .B /api
 y
@@ -1197,14 +1197,14 @@ también debe ser un nombre de bucle local
 .BR [::1] ),
 lo que bloquea el DNS rebinding (un dominio ajeno que se resuelve a
 127.0.0.1).
-Por tanto, un proxy inverso delante de un ElageR que escucha en bucle local
+Por tanto, un proxy inverso delante de un ElagER que escucha en bucle local
 no debe reenviar el nombre de host original (nginx: sin
 .BR "proxy_set_header Host $host" ).
 .TP
 .B Herramientas del lado del servidor
 El explorador de carpetas de los botones de selección de ruta y la prueba de
 conexión a la base de datos de la página de ajustes solo funcionan cuando
-ElageR escucha en bucle local o hay un token establecido.
+ElagER escucha en bucle local o hay un token establecido.
 .TP
 .B Funcionamiento de solo lectura
 .B \-\-readonly
@@ -1254,8 +1254,8 @@ El mensaje se imprime en la salida de error estándar, precedido de
 Línea de órdenes no válida (opción desconocida, valor no válido).
 .TP
 .B 65
-La base de datos rechaza este ElageR hasta que alguien intervenga: la
-extensión de ElageR es más nueva que el programa, quedó un marcador de
+La base de datos rechaza este ElagER hasta que alguien intervenga: la
+extensión de ElagER es más nueva que el programa, quedó un marcador de
 actualización, no es una base de datos de EleLa, o el archivo SQLite no se
 puede abrir.
 La unidad de systemd no se reinicia.
@@ -1263,7 +1263,7 @@ La unidad de systemd no se reinicia.
 .B 77
 Se rechazó
 .B serve
-porque un programa de otro usuario del sistema escucha en el puerto; ElageR
+porque un programa de otro usuario del sistema escucha en el puerto; ElagER
 nunca se une a la instancia de otro usuario.
 La unidad de systemd no se reinicia ni queda como fallida.
 .TP
@@ -1275,7 +1275,7 @@ ni se indicó
 La unidad de systemd no se reinicia ni queda como fallida.
 .TP
 .B 79
-La base de datos o el puerto ya los sirve otra instancia de ElageR de este
+La base de datos o el puerto ya los sirve otra instancia de ElagER de este
 usuario (punto IPC, bloqueo SQLite o puerto ocupado), p. ej. una que arrancó
 .BR "elager \-\-mcp" .
 La unidad de systemd no se reinicia ni queda como fallida.
@@ -1357,7 +1357,7 @@ elager \-\-db sqlite:///tmp/Test.sq3 db info
 .I README.md
 y
 .I docs/DATENMODELL.md
-en las fuentes de ElageR;
+en las fuentes de ElagER;
 el Model Context Protocol:
 .UR https://modelcontextprotocol.io/
 .UE .

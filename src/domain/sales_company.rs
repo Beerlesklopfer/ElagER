@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The own company (`elager_firma`, menu Einstellungen → Betrieb): master data
@@ -275,7 +275,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 async fn ensure(db: &Db) -> Result<()> {
     match available(&*db.schema().await) {
         true => Ok(()),
-        false => Err(invalid("Firmendaten brauchen die ElageR-Erweiterung v24 (ElageR einmal mit beschreibbarer Datenbank starten oder elager db install)")),
+        false => Err(invalid("Firmendaten brauchen die ElagER-Erweiterung v24 (ElagER einmal mit beschreibbarer Datenbank starten oder elager db install)")),
     }
 }
 
@@ -763,7 +763,7 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
         let all = data_of(&c);
         let stored = stored_mail_fields(&tx.schema);
         if MAIL_FIELDS.iter().any(|(k, _)| !stored.contains(k) && c.text(k).is_some()) {
-            return Err(invalid("Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+            return Err(invalid("Die Bestell-Mailvorlage braucht die ElagER-Erweiterung v27 (ElagER einmal mit beschreibbarer Datenbank starten)"));
         }
         let d: crud::Data = stored.iter().filter_map(|k| all.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
         if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
@@ -784,8 +784,8 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
     for (k, _) in MAIL_FIELDS.iter().filter(|(k, _)| !stored.contains(k)) {
         if c.text(k).is_some() {
             return Err(invalid(match ORDER_MAIL_FIELDS.contains(k) {
-                true => "Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)",
-                false => "E-Mail-Vorlagen brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)",
+                true => "Die Bestell-Mailvorlage braucht die ElagER-Erweiterung v27 (ElagER einmal mit beschreibbarer Datenbank starten)",
+                false => "E-Mail-Vorlagen brauchen die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)",
             }));
         }
         d.shift_remove(*k);
@@ -848,7 +848,7 @@ pub async fn delete(db: &Db, actor: &Actor, id: i64) -> Result<()> {
 
 /// `BildTyp` of a logo from its content: PNG, JPG or SVG (an SVG with
 /// scripts, event handlers or external references is refused: the picture is
-/// served by ElageR itself).
+/// served by ElagER itself).
 pub fn logo_type(b: &[u8]) -> Result<&'static str> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Ok("PNG");
@@ -1070,7 +1070,7 @@ pub async fn set_period_lock(db: &Db, actor: &Actor, art: &str, frist_tage: Opti
 /// `Gueltig_Ab`/`Gueltig_Bis`) and of addresses (`Adr_ID`: customers, for
 /// matching incoming payments). The old bank columns of `elager_firma` are no
 /// longer used, those of EleLa's `adr` were copied once and are not kept in
-/// sync (ElageR writes only this table). Customer accounts are sensitive: the
+/// sync (ElagER writes only this table). Customer accounts are sensitive: the
 /// API shows them only with the right `einstellungen`, MCP only masked
 /// ([`mask_iban`]) and never changes them.
 pub const BANK: &str = "elager_bankkonto";
@@ -1374,7 +1374,7 @@ pub const ACCOUNTS: &str = "elager_konto_zuordnung";
 /// Chart of a new company version.
 pub const DEFAULT_CHART: &str = "SKR03";
 
-/// The charts built into ElageR: the files of `data/kontenrahmen` (CSV,
+/// The charts built into ElagER: the files of `data/kontenrahmen` (CSV,
 /// see [`parse_accounts_csv`]), also installed as
 /// `/usr/share/elager/kontenrahmen/*.csv`. A further chart is a new file here
 /// (and a line in this list) or an import ([`import_accounts`]). The numbers
@@ -1469,7 +1469,7 @@ pub fn builtin_accounts() -> Vec<AccountRow> {
         .collect()
 }
 
-/// Booking cases ElageR knows (key, German label; in the order of the first
+/// Booking cases ElagER knows (key, German label; in the order of the first
 /// built-in chart); the mapping may hold further ones.
 pub fn booking_cases() -> Vec<(String, String)> {
     let rows = builtin_accounts();

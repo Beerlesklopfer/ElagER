@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Project mail folders against an in-memory IMAP double ([`Fake`]); no
@@ -272,7 +272,7 @@ async fn replies_move_once_and_only_matching() {
     assert_eq!(p, Polled::default());
     assert!(!f.log.iter().any(|l| l.starts_with("MOVE")), "{:?}", f.log);
 
-    // the listing knows what ElageR filed
+    // the listing knows what ElagER filed
     let (items, more) = list_with(&mut f, folder, &pm::filed(&db, pid).await.unwrap()).await.unwrap();
     assert!(!more);
     assert_eq!(items.len(), 2);

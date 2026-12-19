@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Journal (J1) on SQLite and – through `invoice::tests::server_suite`, CI job
@@ -110,7 +110,7 @@ fn replace(db: &Db, cols: &str, vals: &str) -> String {
 pub(crate) async fn immutable(db: &Db) {
     db.execute_raw(&row("TEST-0001", "2001-03-10", "12.50", "1200", "1400", None)).await.unwrap();
     let id = count(db, "SELECT ID FROM elager_buchung WHERE Buchungsnr = 'TEST-0001'").await;
-    // stamped and audited like every ElageR table
+    // stamped and audited like every ElagER table
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE ID = {id} AND IDGUID IS NOT NULL AND AendDatum IS NOT NULL")).await, 1);
     assert!(count(db, "SELECT COUNT(*) FROM elager_audit WHERE tabelle = 'elager_buchung'").await > 0);
     const U: &str = "unveränderbar";

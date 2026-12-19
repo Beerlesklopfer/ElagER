@@ -1,7 +1,7 @@
 {
   "name": "elager-kamera",
-  "displayName": "ElageR Kamera",
-  "description": "Livebild der ElageR-Kameras in VS Code, z. B. neben dem Claude-Chat; hängt das aktuelle Bild an den Chat an.",
+  "displayName": "ElagER Kamera",
+  "description": "Livebild der ElagER-Kameras in VS Code, z. B. neben dem Claude-Chat; hängt das aktuelle Bild an den Chat an.",
   "version": "0.1.2",
   "publisher": "bernau",
   "license": "AGPL-3.0-only",
@@ -21,7 +21,7 @@
       "activitybar": [
         {
           "id": "elagerKamera",
-          "title": "ElageR Kamera",
+          "title": "ElagER Kamera",
           "icon": "media/kamera.svg"
         }
       ]
@@ -31,16 +31,16 @@
         {
           "type": "webview",
           "id": "elagerKamera.view",
-          "name": "ElageR Kamera",
+          "name": "ElagER Kamera",
           "icon": "media/kamera.svg"
         }
       ]
     },
     "commands": [
-      { "command": "elagerKamera.open", "title": "Öffnen", "category": "ElageR Kamera" },
-      { "command": "elagerKamera.attach", "title": "Bild an Claude anhängen", "category": "ElageR Kamera" },
-      { "command": "elagerKamera.setToken", "title": "Token eintragen", "category": "ElageR Kamera" },
-      { "command": "elagerKamera.clearToken", "title": "Token löschen", "category": "ElageR Kamera" }
+      { "command": "elagerKamera.open", "title": "Öffnen", "category": "ElagER Kamera" },
+      { "command": "elagerKamera.attach", "title": "Bild an Claude anhängen", "category": "ElagER Kamera" },
+      { "command": "elagerKamera.setToken", "title": "Token eintragen", "category": "ElagER Kamera" },
+      { "command": "elagerKamera.clearToken", "title": "Token löschen", "category": "ElagER Kamera" }
     ],
     "keybindings": [
       {
@@ -51,12 +51,12 @@
       }
     ],
     "configuration": {
-      "title": "ElageR Kamera",
+      "title": "ElagER Kamera",
       "properties": {
         "elagerKamera.url": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Adresse des ElageR-Servers, z. B. `https://elager.local` (ohne `/camera`). Das Token wird nicht hier gespeichert, sondern mit dem Befehl **ElageR Kamera: Token eintragen**."
+          "markdownDescription": "Adresse des ElagER-Servers, z. B. `https://elager.local` (ohne `/camera`). Das Token wird nicht hier gespeichert, sondern mit dem Befehl **ElagER Kamera: Token eintragen**."
         },
         "elagerKamera.camera": {
           "type": "string",
@@ -66,7 +66,7 @@
         "elagerKamera.client": {
           "type": ["number", "null"],
           "default": null,
-          "markdownDescription": "Fester Arbeitsplatz (`client_id` des ElageR-Reiters). Leer: der Arbeitsplatz mit den meisten Kameras."
+          "markdownDescription": "Fester Arbeitsplatz (`client_id` des ElagER-Reiters). Leer: der Arbeitsplatz mit den meisten Kameras."
         },
         "elagerKamera.maxFps": {
           "type": "number",

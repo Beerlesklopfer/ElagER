@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Inline editing of table rows (variants, supplier offers, storage places): per row id the
 // edited values of `keys` against the stored ones. Save/Discard appear once something

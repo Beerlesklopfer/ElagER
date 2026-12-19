@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Offers on SQLite (EleLa's reference schema with `kosten`/`kostenpos`):
@@ -184,7 +184,7 @@ async fn draft_finalize_lock_and_eleela_rows() {
     assert_eq!(name, format!("AN{}-0001.pdf", year()));
     assert!(bytes.starts_with(b"%PDF-"));
     assert!(db.scalar(&format!("SELECT DAngebot FROM kosten WHERE ID = {id}"), &[]).await.unwrap().to_text().is_some());
-    // locked: no change through ElageR or SQL, only the status
+    // locked: no change through ElagER or SQL, only the status
     assert!(update_draft(&db, &actor(), id, &DraftPatch { bezeichnung: Some("Neu".into()), ..Default::default() }).await.is_err());
     assert!(db.execute_raw(&format!("UPDATE elager_angebot SET Kunde_Name = 'X' WHERE Kosten_ID = {id}")).await.is_err(), "header locked");
     assert!(db.execute_raw("UPDATE elager_angebotpos SET Bezeichnung = 'X'").await.is_err(), "lines locked");
@@ -318,7 +318,7 @@ async fn settings_and_mail() {
 // database with the sales and offer tables, adr and projekt)
 // ---------------------------------------------------------------------------
 
-/// EleLa's `kosten`/`kostenpos` with the columns ElageR writes.
+/// EleLa's `kosten`/`kostenpos` with the columns ElagER writes.
 async fn server_tables(db: &Db) {
     for t in ["kostenpos", "kosten"] {
         db.execute_raw(&format!("DROP TABLE IF EXISTS {t}")).await.unwrap();

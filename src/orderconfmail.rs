@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Fetching order confirmations of suppliers from the mailbox (the "AB
@@ -508,7 +508,7 @@ pub async fn run(st: &crate::api::AppState, dry_run: bool, alle: bool) -> Result
 /// the automatic run with the invoice poll).
 pub async fn run_with(db: &Db, ini: &std::path::Path, dry_run: bool, alle: bool) -> Result<Fetched> {
     if !oc::available(&*db.schema().await) {
-        return Err(crate::domain::conflict("Auftragsbestätigungen fehlen (ElageR-Erweiterung v44): ElageR einmal mit beschreibbarer Datenbank starten"));
+        return Err(crate::domain::conflict("Auftragsbestätigungen fehlen (ElagER-Erweiterung v44): ElagER einmal mit beschreibbarer Datenbank starten"));
     }
     if db.readonly && !dry_run {
         return Err(crate::domain::conflict("Die Datenbank ist schreibgeschützt: nur dry_run möglich"));

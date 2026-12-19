@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Backup and restore: the formats, SQLite end to end, and – with
@@ -324,7 +324,7 @@ async fn restore_refuses_damaged_backups() {
     assert!(e.contains("unvollständig"), "{e}");
     std::fs::remove_file(out.join(MANIFEST)).unwrap();
     let e = restore(&empty("c.sq3").await, &out).await.unwrap_err().to_string();
-    assert!(e.contains("keine vollständige ElageR-Sicherung"), "{e}");
+    assert!(e.contains("keine vollständige ElagER-Sicherung"), "{e}");
     // another backend
     std::fs::write(out.join(MANIFEST), man.replace("backend=sqlite", "backend=postgresql")).unwrap();
     private(&out.join(MANIFEST));
@@ -406,7 +406,7 @@ async fn fresh_database(admin: &Db, url: &str, name: &str) -> Db {
 /// Tables with what a backup must keep: NULL against empty text, quotes, commas,
 /// newlines, backslashes, Unicode, bytes, a table without key, a sequence / an
 /// AUTO_INCREMENT behind a deleted row, a unique index, a CHECK, a foreign key,
-/// the ElageR triggers.
+/// the ElagER triggers.
 async fn server_source(db: &Db) {
     let (id, bytes, float, ts) = match db.backend {
         Backend::Postgres => ("ID BIGSERIAL PRIMARY KEY", "BYTEA", "DOUBLE PRECISION", "TIMESTAMP(3)"),

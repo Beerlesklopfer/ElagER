@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Goods received not invoiced (WE/RE, v43) on SQLite and – through
@@ -180,7 +180,7 @@ fn plain_doc(sup: i64, nr: &str, brutto: &str, auftrag: Option<&str>) -> Map<Str
 }
 
 /// A stock receipt of order line `l` without its WE/RE booking (as EleLa or
-/// an ElageR before v43 wrote it), the movement's EPreis deliberately wrong.
+/// an ElagER before v43 wrote it), the movement's EPreis deliberately wrong.
 async fn bare_receipt(db: &Db, a: &Actor, f: &Fx, l: i64, stueck: f64) -> i64 {
     let mut tx = db.begin_stock("t").await.unwrap();
     let b = stock::Booking { bauteilkiste_id: Some(f.place), variante_id: Some(f.var), delta: stueck, bestellen_id: Some(l), epreis: Some(99.0), ..Default::default() };

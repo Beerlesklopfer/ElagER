@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Login of browser users: ElageR's own users (`elager_benutzer`) with a
+//! Login of browser users: ElagER's own users (`elager_benutzer`) with a
 //! configurable role each (`elager_rolle`, a set of [`Right`]s), passwords
 //! hashed with argon2id, browser sessions in memory, workstation sessions
 //! (`elager-cli login`) in memory and, hashed, in `elager_cli_sitzung` (they
@@ -337,7 +337,7 @@ pub async fn available(db: &Db) -> bool {
 async fn require_tables(db: &Db) -> Result<()> {
     if !available(db).await {
         return Err(conflict(
-            "Die Benutzerverwaltung braucht die ElageR-Erweiterung v14 (elager db install, oder ElageR einmal als Server starten, um sie zu aktualisieren)",
+            "Die Benutzerverwaltung braucht die ElagER-Erweiterung v14 (elager db install, oder ElagER einmal als Server starten, um sie zu aktualisieren)",
         ));
     }
     Ok(())
@@ -577,7 +577,7 @@ impl ProfilePatch {
 }
 
 /// Refusal of contact data on a database before v45.
-const NO_PROFILE: &str = "Anzeigename, E-Mail, Telefon und Funktion brauchen die ElageR-Erweiterung v45 (ElageR einmal mit beschreibbarer Datenbank starten)";
+const NO_PROFILE: &str = "Anzeigename, E-Mail, Telefon und Funktion brauchen die ElagER-Erweiterung v45 (ElagER einmal mit beschreibbarer Datenbank starten)";
 
 fn role_ref(rolle: &Option<J>, rolle_id: Option<i64>) -> Option<String> {
     rolle_id.map(|i| i.to_string()).or_else(|| match rolle {
@@ -999,7 +999,7 @@ pub fn local_only(bind: std::net::SocketAddr, behind_proxy: bool) -> bool {
 }
 
 /// Others than this computer reach the server and nothing asks who calls: no
-/// bearer token and no ElageR users (browser login off). Only what the server
+/// bearer token and no ElagER users (browser login off). Only what the server
 /// itself knows counts; a proxy in front of a loopback bind is not guessed.
 pub fn open_without_login(loopback_only: bool, token: bool, users: bool) -> bool {
     !loopback_only && !token && !users

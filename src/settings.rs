@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Settings files: the EleLa.ini (shared with EleLa) and ElageR's own
+//! Settings files: the EleLa.ini (shared with EleLa) and ElagER's own
 //! ElageR.ini. Both are edited in place: comments, order, unknown entries,
 //! BOM, encoding and line endings stay as they are. Secret values (database
 //! password, API keys, token) never leave the server; the GUI only learns
@@ -402,7 +402,7 @@ pub struct Param {
     #[serde(flatten)]
     pub kind: Kind,
     pub default: &'static str,
-    /// ElageR itself evaluates the value (changes need a restart of ElageR).
+    /// ElagER itself evaluates the value (changes need a restart of ElagER).
     pub elager: bool,
 }
 
@@ -468,7 +468,7 @@ pub const ELELA: &[Param] = &[
     p("Debug", "Mode", Kind::Choice { values: &["0", "1", "2"] }, "0"),
 ];
 
-/// ElageR's own settings. Command line and environment take precedence.
+/// ElagER's own settings. Command line and environment take precedence.
 pub const ELAGER: &[Param] = &[
     pe("EleLa", "Ini", Kind::File { ext: "ini" }, ""),
     pe("Server", "Bind", TEXT, "127.0.0.1:8484"),
@@ -501,7 +501,7 @@ pub const ELAGER: &[Param] = &[
     pe("Mail", "PasswortDatei", ANY_FILE, ""),
     pe("Mail", "Absender", TEXT, ""),
     pe("Mail", "Antwort_An", TEXT, ""),
-    // the ElageR user in whose name access without a login (MCP/AI, token,
+    // the ElagER user in whose name access without a login (MCP/AI, token,
     // this computer) sends mail: personal mailbox and clerk (v45); read on every use
     pe("Mail", "KiBenutzer", TEXT, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
@@ -706,7 +706,7 @@ fn can_write(path: &Path) -> bool {
 }
 
 /// Why `path` cannot be saved, for the user: the file or the folder, its owner
-/// and permissions and the user ElageR runs as.
+/// and permissions and the user ElagER runs as.
 fn why_not_writable(path: &Path) -> String {
     let who = whoami::username();
     #[cfg(unix)]
@@ -715,12 +715,12 @@ fn why_not_writable(path: &Path) -> String {
         // SAFETY: plain libc call without arguments.
         let me = unsafe { libc::geteuid() };
         match std::fs::metadata(p) {
-            Ok(m) => format!("Eigentümer Benutzer-ID {}, Rechte {:o}; ElageR läuft als {who} (Benutzer-ID {me})", m.uid(), m.mode() & 0o7777),
+            Ok(m) => format!("Eigentümer Benutzer-ID {}, Rechte {:o}; ElagER läuft als {who} (Benutzer-ID {me})", m.uid(), m.mode() & 0o7777),
             Err(e) => format!("{e}"),
         }
     };
     #[cfg(not(unix))]
-    let detail = |_: &Path| -> String { format!("schreibgeschützt; ElageR läuft als {who}") };
+    let detail = |_: &Path| -> String { format!("schreibgeschützt; ElagER läuft als {who}") };
     if path.exists() {
         return format!("Keine Schreibrechte für die Datei {} ({})", path.display(), detail(path));
     }
@@ -762,7 +762,7 @@ pub fn view(id: &'static str, path: Option<&Path>, schema: &'static [Param], loc
             path: None,
             exists: false,
             writable: false,
-            locked: locked.or_else(|| Some("Keine Datei: ElageR wurde mit --db gestartet".into())),
+            locked: locked.or_else(|| Some("Keine Datei: ElagER wurde mit --db gestartet".into())),
             fingerprint: fingerprint(b""),
             ansi: false,
             schema,

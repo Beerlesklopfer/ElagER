@@ -1,16 +1,16 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Generische, EleLa-konforme Schreiboperationen.
 //!
 //! Jeder Datensatz, den EleLa schreibt, trägt `IDGUID` (Delphi-GUID),
 //! `IDGUIDT` (Änderungszeit als Delphi-`TDateTime`) und `AendDatum`. Diese
-//! Felder pflegt ElageR hier genauso, damit EleLa die Datensätze nicht von
+//! Felder pflegt ElagER hier genauso, damit EleLa die Datensätze nicht von
 //! eigenen unterscheiden kann.
 //!
-//! The change time (`IDGUIDT`, `AendDatum`) always comes from ElageR's clock, the
+//! The change time (`IDGUIDT`, `AendDatum`) always comes from ElagER's clock, the
 //! same one that writes `Datum` of a booking: a database server with a wrong clock
-//! (seen: AendDatum in 2020 next to Datum of today) must not stamp ElageR's rows.
+//! (seen: AendDatum in 2020 next to Datum of today) must not stamp ElagER's rows.
 //! The stamp triggers of the extension fill these fields only when a writer
 //! leaves them empty (other programs). `IDGUID` of a table with the trigger
 //! (see `TableInfo::stamped`) still comes from the trigger; tables without one
@@ -90,7 +90,7 @@ pub async fn insert_owned(tx: &mut Tx, table: &str, data: Data) -> Result<i64> {
         // Keine automatische ID-Vergabe in dieser Datenbank: nächste freie ID
         // innerhalb der (sperrenden) Transaktion ermitteln.
         // Concurrent writers must not compute the same MAX+1 (an uncommitted
-        // row is invisible to MAX). This only serialises ElageR instances among
+        // row is invisible to MAX). This only serialises ElagER instances among
         // themselves; other programs writing without such a lock can still
         // collide (the insert then fails on the primary key).
         // - PostgreSQL: transaction-scoped advisory lock per table. Callers
@@ -259,7 +259,7 @@ pub async fn get_tx(tx: &mut Tx, table: &str, id: i64) -> Result<Option<Row>> {
 pub async fn lock_id_param(tx: &mut Tx) -> Result<()> {
     if tx.query("SELECT ParNr FROM param WHERE ParNr = 1 FOR UPDATE", &[]).await?.is_empty() {
         bail!(
-            "Tabelle param hat keine Zeile ParNr = 1 (DB-Version) – ohne sie kann ElageR \
+            "Tabelle param hat keine Zeile ParNr = 1 (DB-Version) – ohne sie kann ElagER \
              auf MySQL/MariaDB keine neuen IDs sicher vergeben"
         );
     }
@@ -320,7 +320,7 @@ pub async fn lock_row(tx: &mut Tx, table: &str, id: i64) -> Result<Option<Row>> 
 /// order (a fixed lock order avoids deadlocks; a single `… ORDER BY ID FOR
 /// UPDATE` does not guarantee the order on MySQL) and returns the locked rows.
 /// Rows inserted after the ID lookup are not included: callers lock the parent
-/// variant first, under whose lock ElageR creates new entries.
+/// variant first, under whose lock ElagER creates new entries.
 pub async fn lock_where(tx: &mut Tx, table: &str, cond: &str, params: &[Value]) -> Result<Vec<Row>> {
     check_ident(table)?;
     let ids: Vec<i64> = tx

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Locks of project folders against concurrent editing (`elager_ordnersperre`).
@@ -19,8 +19,8 @@
 //!   project folder over WebDAV locks the folder; a mounted share (gvfs, rclone,
 //!   davfs2) does that when KiCad opens the project. When the holder removes the
 //!   last of these files, the lock is released ([`crate::dav`]).
-//! - It belongs to one ElageR user and stays until then, or until the holder or an
-//!   administrator releases it in ElageR; there is no expiry. Such a release also
+//! - It belongs to one ElagER user and stays until then, or until the holder or an
+//!   administrator releases it in ElagER; there is no expiry. Such a release also
 //!   removes the `~*.lck` files left in the folder (a crashed KiCad).
 //! - While a folder is locked, every write into it by anyone else is refused
 //!   (WebDAV with 423 Locked, the project ZIP upload), also writes with the token
@@ -158,7 +158,7 @@ pub struct FolderLock {
     pub name: String,
     /// Path below `/dav/` (decoded, with trailing `/`); None when DAV does not reach it.
     pub path: Option<String>,
-    /// Holder (ElageR user name).
+    /// Holder (ElagER user name).
     pub user: String,
     pub user_id: Option<i64>,
     /// Taken at (local time, `YYYY-MM-DD HH:MM:SS`).
@@ -404,7 +404,7 @@ pub async fn project_of(db: &Db, fa: &FileAccess, folder: &Path) -> Result<Optio
     Ok(found)
 }
 
-/// Who takes a lock: the ElageR user, and for a client its workstation and id.
+/// Who takes a lock: the ElagER user, and for a client its workstation and id.
 #[derive(Debug, Clone, Default)]
 pub struct Claim {
     pub user: String,
@@ -465,7 +465,7 @@ pub async fn acquire_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Opti
     let variant = line(variant);
     if !available(&*db.schema().await) {
         return Err(conflict(format!(
-            "Sperren von Projektordnern sind nicht verfügbar: die Tabelle {TABLE} fehlt (ElageR-Erweiterung v{MIN_DDL_VERSION} nicht installiert)"
+            "Sperren von Projektordnern sind nicht verfügbar: die Tabelle {TABLE} fehlt (ElagER-Erweiterung v{MIN_DDL_VERSION} nicht installiert)"
         )));
     }
     if db.readonly {
@@ -474,13 +474,13 @@ pub async fn acquire_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Opti
     let client_cols = has_client_columns(&*db.schema().await);
     if variant.is_some() && !has_variant_column(&*db.schema().await) {
         return Err(conflict(format!(
-            "Sperren von Varianten brauchen die ElageR-Erweiterung v{} (Spalte Variante in {TABLE}) – ElageR einmal mit beschreibbarer Datenbank starten",
+            "Sperren von Varianten brauchen die ElagER-Erweiterung v{} (Spalte Variante in {TABLE}) – ElagER einmal mit beschreibbarer Datenbank starten",
             super::variants::MIN_DDL_VERSION
         )));
     }
     if claim.workstation.is_some() && !client_cols {
         return Err(conflict(format!(
-            "Sperren mit Arbeitsplatz brauchen die ElageR-Erweiterung v17 (Spalte Arbeitsplatz in {TABLE}) – ElageR einmal mit beschreibbarer Datenbank starten"
+            "Sperren mit Arbeitsplatz brauchen die ElagER-Erweiterung v17 (Spalte Arbeitsplatz in {TABLE}) – ElagER einmal mit beschreibbarer Datenbank starten"
         )));
     }
     let user = claim.user.as_str();
@@ -604,7 +604,7 @@ pub enum Releaser {
 /// takes the folder's [`guard`] (no push, tag or lock file in between); without,
 /// the caller holds it already (WebDAV). `clean`: also remove
 /// the KiCad lock files left in it, so that the next KiCad does not report the
-/// folder as open (a release in ElageR after a crashed or forgotten KiCad).
+/// folder as open (a release in ElagER after a crashed or forgotten KiCad).
 pub async fn release(db: &Db, fa: &FileAccess, folder: &Path, by: &Releaser, clean: bool) -> Result<Option<FolderLock>> {
     release_line(db, fa, folder, None, by, clean).await
 }
@@ -660,7 +660,7 @@ pub async fn release_line(db: &Db, fa: &FileAccess, folder: &Path, variant: Opti
 }
 
 /// Releases exactly the lock `l` that the caller took without workstation (a
-/// short write by ElageR itself): only that row, and only while it still has
+/// short write by ElagER itself): only that row, and only while it still has
 /// no workstation. A client of the same user that took it over meanwhile
 /// ([`acquire_claim`]) keeps it. Ok(false): nothing released.
 pub async fn release_taken(db: &Db, l: &FolderLock, who: &str) -> Result<bool> {
@@ -863,7 +863,7 @@ mod tests {
         assert!(release(&db, &fa, &f, &Releaser::User("anna".into()), false).await.unwrap().is_some());
         assert!(release(&db, &fa, &f, &Releaser::User("Anna".into()), false).await.unwrap().is_none(), "already free");
         acquire(&db, &fa, &f, "Ben", None).await.unwrap();
-        // a release in ElageR removes the KiCad lock files left behind, nothing else
+        // a release in ElagER removes the KiCad lock files left behind, nothing else
         for n in ["~Netzteil.kicad_pro.lck", "sub/~Netzteil.kicad_sch.lck", "Netzteil.kicad_pcb"] {
             std::fs::write(f.join(n), b"{}").unwrap();
         }

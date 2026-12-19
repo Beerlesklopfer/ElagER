@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Order confirmations (Auftragsbestätigungen, AB) of suppliers: what was
@@ -67,7 +67,7 @@ pub const MAX_ATTACHMENT: usize = 20 << 20;
 /// Longest text kept per AB (characters).
 pub const MAX_TEXT: usize = 60_000;
 
-const NEEDS_V44: &str = "Auftragsbestätigungen fehlen (ElageR-Erweiterung v44): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V44: &str = "Auftragsbestätigungen fehlen (ElagER-Erweiterung v44): ElagER einmal mit beschreibbarer Datenbank starten";
 
 /// The tables exist (DDL v44) and EleLa's order lines.
 pub fn available(schema: &crate::db::Schema) -> bool {

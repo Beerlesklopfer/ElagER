@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Finding and starting the local KiCad programs (KiCad, GerbView, kicad-cli)
 //! and SolidCraft, plus the per-user cache folder. Free of database and server
@@ -236,7 +236,7 @@ fn try_spawn(list: Vec<Program>, tool: Tool, files: &[PathBuf], env: &[(&str, &s
         }
         match cmd.spawn() {
             Ok(mut child) => {
-                // a program that dies right away (no display when ElageR runs as a service,
+                // a program that dies right away (no display when ElagER runs as a service,
                 // broken install) has not opened anything: try the next one, report the error
                 let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
                 let mut failed = None;
@@ -264,7 +264,7 @@ fn try_spawn(list: Vec<Program>, tool: Tool, files: &[PathBuf], env: &[(&str, &s
     Err(last)
 }
 
-/// Per-user cache folder of ElageR.
+/// Per-user cache folder of ElagER.
 pub fn cache_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let base = if cfg!(windows) {

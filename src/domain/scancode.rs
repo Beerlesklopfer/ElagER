@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a read code means: ElageR's own codes (`EL-V<variant>`, `EL-K<box>`, `EL-P<project>`,
+//! What a read code means: ElagER's own codes (`EL-V<variant>`, `EL-K<box>`, `EL-P<project>`,
 //! `EL-R<reserve place>`) or the
 //! label of a supplier's bag. Pure parsing, no database:
 //!

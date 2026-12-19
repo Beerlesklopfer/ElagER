@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Goods received not invoiced (WE/RE, v43): what a receipt answer
 // (POST /api/orders/{id}/receive) tells the user – the warnings why no WE/RE

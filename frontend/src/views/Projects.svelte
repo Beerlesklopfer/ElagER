@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from 'svelte';
@@ -267,7 +267,7 @@
   }
   // unsaved header edits go into the dialog, so its save includes them (and the header is clean after)
   function editProject() { projId = sel; projValues = { ...d.projekt, ...headChanges }; projOpen = true; }
-  // KiCad opens on the machine ElageR runs on when that is this one (loopback). From a
+  // KiCad opens on the machine ElagER runs on when that is this one (loopback). From a
   // server, the link helper on this computer (`elager-cli open-url`) opens it: with
   // project repositories (project_git) the link carries the project ID and elager-cli
   // locks the project, checks it out with git and pushes it after KiCad; the url
