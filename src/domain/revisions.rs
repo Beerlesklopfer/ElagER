@@ -866,7 +866,7 @@ async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::L
 pub async fn init_repo(db: &Db, actor: &Actor, id: i64, dir: &std::path::Path) -> Result<String> {
     refuse_readonly(db)?;
     let p = super::projects::ensure_live(db, id).await?;
-    let msg = format!("Ausgangsstand {} (ElageR, Projekt #{id})", p.text("bezeichnung").unwrap_or_default());
+    let msg = format!("Ausgangsstand {} (ElagER, Projekt #{id})", p.text("bezeichnung").unwrap_or_default());
     crate::gitrepo::init(dir, &actor.user, &actor.computer, &msg).await.map_err(|e| conflict(e.to_string()))
 }
 
