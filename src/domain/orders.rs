@@ -526,6 +526,10 @@ pub struct Receive {
     /// Ziel-Lagereintrag; sonst BauteilKiste_ID der Bestellung bzw. einziger Platz.
     pub bauteilkiste_id: Option<i64>,
     pub kiste_id: Option<i64>,
+    /// Compartment in box `kiste_id` (goods receipt): the variant's place there,
+    /// created (empty, checked against the box's grid) when it has none yet.
+    #[serde(default)]
+    pub lagernr: Option<String>,
     /// Fill the place up to its maximum quantity, the rest into the reserve store
     /// (see `domain::reserve`); without a maximum everything goes onto the place.
     #[serde(default)]
@@ -589,10 +593,17 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         .ok_or_else(|| not_found(format!("Variante #{vid} nicht gefunden")))?;
     let entries = crud::lock_where(&mut tx, "bauteilkiste", "BauteilVariante_ID = ?", &[Value::Int(vid)]).await?;
     let lager_vorher: f64 = entries.iter().filter_map(|e| e.float("menge")).sum();
+    // A box with a compartment names one place of the variant: found or created
+    // here, in the booking's transaction (variant locked above, then the box).
+    let fach = super::stock::norm_fach(r.lagernr.clone());
+    let (ziel, in_fach) = match (r.bauteilkiste_id, r.kiste_id, fach) {
+        (None, Some(kid), Some(f)) => (Some(super::stock::place_in_box_tx(&mut tx, vid, v.int("bauteil_id"), kid, Some(f)).await?), true),
+        (_, _, Some(_)) => return Err(invalid("Fach (lagernr) nur zusammen mit einer Kiste (kiste_id) und ohne Lagereintrag angeben")),
+        _ => (r.bauteilkiste_id.or(o.int("bauteilkiste_id")), false),
+    };
     // The target entry must belong to the ordered variant (checked before it
     // is locked, so no lock of a foreign variant is taken out of order).
-    let ziel = r.bauteilkiste_id.or(o.int("bauteilkiste_id"));
-    if let Some(k) = ziel {
+    if let (Some(k), false) = (ziel, in_fach) {
         if !entries.iter().any(|e| e.int("id") == Some(k)) {
             return Err(match crud::get_tx(&mut tx, "bauteilkiste", k).await? {
                 Some(_) => invalid(format!("Lagereintrag #{k} gehört nicht zu Variante #{vid} der Bestellung")),

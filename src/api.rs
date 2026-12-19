@@ -406,7 +406,7 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
     }
     let r = match seg.as_slice() {
         // read-only POSTs: scans, previews, the read-only AI chat, the own password
-        ["scan"] | ["scan", "resolve"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
+        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
         // a fresh 3D export keeps kicad-cli busy: for those who maintain projects
@@ -652,6 +652,9 @@ pub fn router(state: Shared) -> Router {
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
         .route("/orders/{id}/receive", post(order_receive))
+        .route("/deliveries", get(deliveries_list))
+        .route("/deliveries/open", post(delivery_open))
+        .route("/deliveries/match", post(delivery_match))
         .route("/orders/{id}/archive", post(order_archive))
         .route("/orders/{id}/gerber", put(order_gerber))
         .route("/purchase-orders", get(po_list).post(po_create))
@@ -2710,6 +2713,29 @@ async fn order_status(State(st): State<Shared>, User(a): User, Path(id): Path<i6
 
 async fn order_receive(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<orders::Receive>) -> R<orders::Received> {
     Ok(Json(orders::receive(&st.db, &a, id, &b).await?))
+}
+
+/// Goods receipt: the open deliveries (supplier and order number) for the choice.
+async fn deliveries_list(State(st): State<Shared>) -> R<Vec<domain::delivery::Summary>> {
+    Ok(Json(domain::delivery::open_deliveries(&st.db).await?))
+}
+
+/// Goods receipt: one delivery's open lines with suggested places (only reads; POST
+/// because a scanned code may be long and carry control characters).
+async fn delivery_open(State(st): State<Shared>, Json(b): Json<domain::delivery::Query>) -> R<domain::delivery::Delivery> {
+    if b.code.as_ref().is_some_and(|c| c.len() > 4000) {
+        return Err(DomainError::Invalid("Code zu lang".into()).into());
+    }
+    Ok(Json(domain::delivery::open(&st.db, &b).await?))
+}
+
+/// Goods receipt: the lines of the open delivery a code read during the put-away names.
+async fn delivery_match(State(st): State<Shared>, Json(b): Json<domain::delivery::Query>) -> R<domain::delivery::Match> {
+    let code = b.code.clone().unwrap_or_default();
+    if code.trim().is_empty() || code.len() > 4000 {
+        return Err(DomainError::Invalid("Code fehlt oder ist zu lang".into()).into());
+    }
+    Ok(Json(domain::delivery::match_code(&st.db, &b, &code).await?))
 }
 
 #[derive(Deserialize)]

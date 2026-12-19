@@ -218,7 +218,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "purchase_order_pdf", description: "The PDF of a purchase order: for a sent one the stored file (path on the server, REST download /api/purchase-orders/<id>/pdf, size, SHA-256 checked); for a draft a preview with ENTWURF across every page (REST /api/purchase-orders/<id>/preview; nothing stored). with_content=true also returns the PDF as base64.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["purchase_order_id"]), read_only: true, destructive: false },
         Tool { name: "send_purchase_order_email", description: "SENDS A REAL E-MAIL to the supplier: the purchase order with its PDF attached. The first send stores the final PDF, locks the document and sets all its order lines to status 1 (ordered) with the order number and date. ALWAYS ask the user first and show recipients, subject and text (see list_purchase_orders with purchase_order_id, vorschlag); call only after the user explicitly agreed for exactly this order, then pass confirm=true. an: recipients separated by comma (default: the supplier's e-mails for orders, else general, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the company's templates (placeholders {{name}} such as {{anrede}}, {{nummer}}, {{positionen}}). erneut=true only when the user agreed to send it again. Every attempt is logged. An order line that already has an order number keeps it (reported in warnung), lines no longer open are left out. finish=true sends NOTHING: it completes a draft whose e-mail went out but was not marked sent (abschluss_offen in list_purchase_orders) with the stored PDF; also needs confirm=true.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}, "finish": {"type": "boolean", "default": false}}), &["purchase_order_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "set_order_status", description: "Change the status of an order line.", schema: || obj(json!({"order_id": {"type": "integer"}, "status": {"type": "integer"}}), &["order_id", "status"]), read_only: false, destructive: false },
-        Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
+        Tool { name: "delivery_lines", description: "Goods receipt (put-away assistant), read-only. Without arguments: the open deliveries (supplier + order number, number of open lines). With order_no (supplier order number, e.g. Reichelt I-189846), supplier_id or code (a scanned delivery note or bag label): the delivery's open order lines (status 0/1/2/4/5) with open packs, pack size, expected pieces and suggested places, best first: the line's own place, a place of the variant, where another variant of the part lies, a free compartment in a box with parts of the same category or package. Book each line with receive_order: bauteilkiste_id = place_id, or box_id + compartment for a new place; quantity in packs (less = partial delivery). Ask the user before booking.", schema: || obj(json!({"order_no": {"type": "string"}, "supplier_id": {"type": "integer"}, "without_order_no": {"type": "boolean", "description": "with supplier_id: only lines without an order number"}, "code": {"type": "string", "description": "scanned text: delivery note / order number or a bag label; matched lines are listed in 'matched'"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "receive_order", description: "Book a delivered order line into stock (pieces = packs × pack size); updates the weighted purchase price. Target: bauteilkiste_id (a place of the ordered variant), or box_id with compartment (the variant's place there, created if missing; as delivery_lines suggests), else the line's own place. split_reserve=true: fill the place up to its maximum quantity and book the rest into the reserve store like book_stock (reserve_bauteilkiste_id, reserve_box_id, reserve_compartment, home_quantity); the answer carries the split.", schema: || obj(json!({"order_id": {"type": "integer"}, "quantity": {"type": "number", "description": "packs received; default = rest"}, "bauteilkiste_id": {"type": "integer"}, "box_id": {"type": "integer"}, "compartment": {"type": "string", "description": "compartment (Lagernr) in box_id"}, "split_reserve": {"type": "boolean", "default": false}, "home_quantity": {"type": "number"}, "reserve_bauteilkiste_id": {"type": "integer"}, "reserve_box_id": {"type": "integer"}, "reserve_compartment": {"type": "string"}}), &["order_id"]), read_only: false, destructive: false },
         Tool { name: "version", description: "Which ElageR build answers: version, git commit (with -dirty when built from uncommitted changes), branch, commit date and build time, plus the database it is connected to. Use it to check whether a feature from a given commit is installed.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "list_projects", description: "Projects/devices with number of BOM positions; id_id is the parent in the project tree (null = top level), projektversion_id is set while the project is frozen as a revision.", schema: || obj(json!({"query": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_project", description: "Create a project (EleLa projekt): name required; folder is the project folder (Handbuch) with the KiCad files, as this server sees it (project_files lists them). parent_id puts it under another project in the tree and it inherits the parent's type, so a device (Gerät) can only be created under an existing device; without parent_id (or 0) it is a top-level project. Search list_projects first: names need not be unique and there is no delete tool. Then import_bom with a schematic from project_files fills the BOM. mail=true switches its mail folder on (see set_project_mail; default off). Ask the user before calling.", schema: || {
@@ -1999,6 +2000,19 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
             orders::set_status(db, &actor, need_i(a, "order_id")?, need_i(a, "status")?).await?;
             json!({"ok": true})
         }
+        "delivery_lines" => {
+            let q = domain::delivery::Query {
+                order: arg_s(a, "order_no"),
+                supplier_id: arg_i(a, "supplier_id"),
+                without_order: arg_b(a, "without_order_no").unwrap_or(false),
+                code: arg_s(a, "code"),
+            };
+            if q.order.is_none() && q.supplier_id.is_none() && q.code.is_none() {
+                serde_json::to_value(domain::delivery::open_deliveries(db).await?)?
+            } else {
+                serde_json::to_value(domain::delivery::open(db, &q).await?)?
+            }
+        }
         "receive_order" => serde_json::to_value(
             orders::receive(
                 db,
@@ -2008,6 +2022,10 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
                     menge: arg_f(a, "quantity"),
                     bauteilkiste_id: arg_i(a, "bauteilkiste_id"),
                     kiste_id: arg_i(a, "box_id"),
+                    lagernr: match a.get("compartment") {
+                        Some(J::Number(n)) => Some(n.to_string()),
+                        _ => arg_s(a, "compartment"),
+                    },
                     split_reserve: arg_b(a, "split_reserve").unwrap_or(false),
                     split: split_options(a),
                 },
@@ -3914,6 +3932,40 @@ mod tests {
         let (err, r) = call(&st, "book_stock", json!({"bauteilkiste_id": place, "quantity": 5, "dry_run": false})).await;
         assert!(!err, "{r}");
         assert_eq!(menge().await, 5.0);
+    }
+
+    /// delivery_lines (read-only, also for the read-only AI) lists the open deliveries and
+    /// a delivery's lines with places; receive_order books into a new compartment.
+    #[tokio::test]
+    async fn delivery_lines_and_receive_into_a_compartment() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let mut tx = db.begin("t").await.unwrap();
+        let part = crate::db::crud::insert(&mut tx, "bauteil", &crate::data! {"tree_typ_id" => 0, "bezeichnung" => "BC547"}).await.unwrap();
+        let var = crate::db::crud::insert(&mut tx, "bauteilvariante", &crate::data! {"bauteil_id" => part, "bezeichnung" => "TO-92"}).await.unwrap();
+        let kiste = crate::db::crud::insert(&mut tx, "kiste", &crate::data! {"bezeichnung" => "Sorter", "groesse" => "3x3"}).await.unwrap();
+        let lief = crate::db::crud::insert(&mut tx, "adr", &crate::data! {"bezeichnung" => "Reichelt"}).await.unwrap();
+        let line = crate::db::crud::insert(
+            &mut tx,
+            "bestellen",
+            &crate::data! {"bauteil_id" => part, "bauteilvariante_id" => var, "auftrag" => "I-189846", "status" => 1, "menge" => 2.0, "uselief12" => 1, "lief1_adr_id" => lief, "lief1_mengevpe" => 10.0},
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut ro = (*state(db.clone(), false)).clone();
+        ro.ai_readonly = true;
+        let (err, r) = call(&Arc::new(ro), "delivery_lines", json!({})).await;
+        assert!(!err && r[0]["order"] == "I-189846" && r[0]["lines"] == 1, "{r}");
+        let st = state(db.clone(), false);
+        let (err, r) = call(&st, "delivery_lines", json!({"order_no": "i-189846"})).await;
+        assert!(!err && r["lines"][0]["id"] == line && r["lines"][0]["pieces"] == 20.0, "{r}");
+        let (err, r) = call(&st, "receive_order", json!({"order_id": line, "quantity": 1, "box_id": kiste, "compartment": 5})).await;
+        assert!(!err && r["status"] == 5, "{r}");
+        let place = crate::db::crud::get(&db, "bauteilkiste", r["booking"]["bauteilkiste_id"].as_i64().unwrap()).await.unwrap().unwrap();
+        assert_eq!((place.int("kiste_id"), place.text("lagernr").as_deref(), place.float("menge")), (Some(kiste), Some("5"), Some(10.0)));
+        let (err, r) = call(&st, "delivery_lines", json!({"order_no": "I-189846"})).await;
+        assert!(!err && r["lines"][0]["suggestions"][0]["kind"] == "order", "{r}");
     }
 
     /// delete_project / restore_project: refused for the read-only AI, the project
