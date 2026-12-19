@@ -186,7 +186,7 @@ fn tools() -> Vec<Tool> {
         Tool { name: "add_incoming_attachments", description: "ADD attachments to an own receipt or contribution in kind (create_own_receipt / create_deposit_receipt) that is still neu, e.g. the private purchase receipts delivered later. anhaenge: datei_name + datei_base64 each (a .pdf must be a real PDF; no file twice; at most 20 attachments and 2×the single-file limit per document; over HTTP one MCP request carries at most 16 MiB, base64 included – larger sets go through REST POST /api/sales/incoming/{id}/attachments). Numbered on with SHA-256; refused after the release, a reversal or discarding. The rendered PDF of the document stays unchanged. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"eingangsbeleg_id": {"type": "integer"}, "anhaenge": {"type": "array", "items": {"type": "object", "properties": {"datei_name": {"type": "string"}, "datei_base64": {"type": "string"}}, "required": ["datei_name", "datei_base64"]}}, "confirm": {"type": "boolean"}}), &["eingangsbeleg_id", "anhaenge", "confirm"]), read_only: false, destructive: true },
         Tool { name: "deposit_suggestions", description: "Lines for a contribution in kind (create_deposit_receipt) from stock movements: stock receipts whose reason names a contribution (\"Einlage\") and – with projekt_id – only those of that project plus the withdrawals for that project. Each: bewegung_id, art (zugang/abgang), datum, bauteil/variante ids, bezeichnung, menge (positive), epreis (if the movement has one; usually the value must come from the user), grund, kiste. Reads only.", schema: || obj(json!({"projekt_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "fetch_incoming_mail", description: "Fetch incoming invoices from the mail account with the purpose Eingangsrechnungen now (also done every few minutes with the reply poll): every PDF/XML attachment of a mail becomes one incoming document with status neu (prefilled, nothing booked), each only once; the mail is then moved to ElageR/erfasst or the project folder of its purchase order. Own documents (seller = own company by VAT id or IBAN, or the same file as an own invoice/offer/purchase order PDF) are skipped; the sender alone decides nothing. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
-        Tool { name: "post_manual_booking", description: "POST a manual booking (own receipt, Belegart Eigenbeleg) into the journal. vorlage: frei (default: soll and haben account numbers of the chart valid on belegdatum; receivables and payables are refused – those go through the invoice or incoming document), privatentnahme (private withdrawal: Privatentnahmen to konto bank/kasse/paypal), privateinlage (private deposit of money: konto bank/kasse/paypal to Privateinlagen), geldtransit (von → nach, each bank/kasse/paypal), korrektur (between two expense or two revenue accounts soll/haben, bezug = booking or document number it corrects; text becomes \"Korr. <bezug>: <text>\"). Required: belegdatum (YYYY-MM-DD, not in the future, not in a locked period), betrag > 0 (decimal string), text (at most 60 characters; longer is refused). Optional projekt_id. Bookings are never changed: cancel_manual_booking reverses one. Accounts of the templates come from the account mapping (the tax adviser checks them). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"vorlage": {"type": "string", "enum": ["frei", "privatentnahme", "privateinlage", "geldtransit", "korrektur"], "default": "frei"}, "belegdatum": {"type": "string"}, "betrag": {"type": ["string", "number"]}, "text": {"type": "string", "maxLength": 60}, "soll": {"type": "string"}, "haben": {"type": "string"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "von": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "nach": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "bezug": {"type": "string"}, "projekt_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["belegdatum", "betrag", "text", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "post_manual_booking", description: "POST a manual booking (own receipt, Belegart Eigenbeleg) into the journal. vorlage: frei (default: soll and haben account numbers of the chart valid on belegdatum; receivables and payables are refused – those go through the invoice or incoming document), privatentnahme (private withdrawal: Privatentnahmen to konto bank/kasse/paypal), privateinlage (private deposit of money: konto bank/kasse/paypal to Privateinlagen), geldtransit (von → nach, each bank/kasse/paypal), nebenkosten (bank or PayPal fees: Nebenkosten des Geldverkehrs to konto bank/kasse/paypal), korrektur (between two expense or two revenue accounts soll/haben, bezug = booking or document number it corrects; text becomes \"Korr. <bezug>: <text>\"). Required: belegdatum (YYYY-MM-DD, not in the future, not in a locked period), betrag > 0 (decimal string), text (at most 60 characters; longer is refused). Optional projekt_id. Bookings are never changed: cancel_manual_booking reverses one. Accounts of the templates come from the account mapping (the tax adviser checks them). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"vorlage": {"type": "string", "enum": ["frei", "privatentnahme", "privateinlage", "geldtransit", "nebenkosten", "korrektur"], "default": "frei"}, "belegdatum": {"type": "string"}, "betrag": {"type": ["string", "number"]}, "text": {"type": "string", "maxLength": 60}, "soll": {"type": "string"}, "haben": {"type": "string"}, "konto": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "von": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "nach": {"type": "string", "enum": ["bank", "kasse", "paypal"]}, "bezug": {"type": "string"}, "projekt_id": {"type": "integer"}, "confirm": {"type": "boolean"}}), &["belegdatum", "betrag", "text", "confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_manual_booking", description: "REVERSE a manual booking (Eigenbeleg) by a mirrored booking (Belegart Storno) dated am (default today; not before the booking, not in a locked period). Only manual bookings: invoices, payments and incoming documents are reversed through their own tools. Optional grund (in the text). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"buchung_id": {"type": "integer"}, "am": {"type": "string"}, "grund": {"type": "string"}, "confirm": {"type": "boolean"}}), &["buchung_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "account_sheet", description: "Account sheet (Kontoblatt) of one account number of the journal: every booking with counter account, debit (soll), credit (haben) and running balance (saldo = soll − haben), the opening balance before von, sums and closing balance. Optional adr_id: the personal account of one debtor or creditor (e.g. 1400 receivables of a customer, 1600 payables of a supplier in SKR03); kontenrahmen (default the chart valid today); von/bis (YYYY-MM-DD). Reads only.", schema: || obj(json!({"konto": {"type": "string"}, "kontenrahmen": {"type": "string"}, "adr_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &["konto"]), read_only: true, destructive: false },
         Tool { name: "trial_balance", description: "Trial balance (Summen- und Saldenliste) of a month (periode YYYY-MM) or a year (jahr; default this year): per account opening balance, debit, credit and closing balance (debit − credit). Revenue and expense accounts start each calendar year at 0. Internal evaluation – no tax advice. Reads only.", schema: || obj(json!({"periode": {"type": "string"}, "jahr": {"type": "integer"}}), &[]), read_only: true, destructive: false },
@@ -194,6 +194,9 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_accounts", description: "Accounts of the full chart (Kontenrahmen SKR03/SKR04; default the one valid today) with designation, type (aktiv, passiv, ertrag, aufwand), the line of the Anlage EÜR and the booking cases of the account mapping that use it. q: number prefix or part of the designation; typ; limit. Reads only.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "q": {"type": "string"}, "typ": {"type": "string", "enum": ["aktiv", "passiv", "ertrag", "aufwand"]}, "limit": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "period_status", description: "State of the period lock (Festschreibung) of the journal: chosen mode (manuell/automatisch with deadline), locked months, the month locked next and whether it can be locked, open months older than two months (warning) or due in automatic mode, and auto_hinweis (why the automatic mode locks nothing: no month locked by hand yet, or new incoming documents or drafts in the next month). Locking itself is only possible in the GUI (Verkauf → Buchhaltung → Perioden), never through MCP. Reads only.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "datev_export_summary", description: "Preview of the DATEV export (Buchungsstapel EXTF and Debitoren/Kreditoren master data) for von/bis (JJJJ-MM-TT, one fiscal year; default the fiscal year of today): number of bookings, debit/credit sums, chart, how many are in locked months, months not locked (warning), number of debtors and creditors, file names, errors that refuse the export (missing consultant/client number, customer numbers unsuitable as debtor numbers, accounts not matching the account length) and warnings. Metadata only: the files themselves (with addresses and IBANs) are downloaded in the GUI (Verkauf → Buchhaltung → DATEV-Export), never through MCP. The DATEV format is not yet checked with the DATEV checking program. Reads only.", schema: || obj(json!({"von": {"type": "string"}, "bis": {"type": "string"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "bank_statements", description: "Imported bank statements and PayPal exports (Bankabgleich, J4), newest first: format (camt.053, camt.052, mt940, paypal), payment account (konto bank/paypal, own bankkonto_id), period von/bis, opening and closing balance, lines in the file, new lines stored, lines still open, notes of the import. Files are imported only in the GUI (Buchhaltung → Bankabgleich). With auszug_id: one statement plus its balance check (closing balance against the journal balance of the payment account on that day; a difference is a warning, not an error).", schema: || obj(json!({"auszug_id": {"type": "integer"}, "limit": {"type": "integer", "default": 50}}), &[]), read_only: true, destructive: false },
+        Tool { name: "bank_open_lines", description: "Lines of imported bank statements (default status offen = not yet booked) with suggestions which invoice (rechnung) or incoming document (eingangsbeleg) a line settles: art, id, aktion (zahlung/erstattung), nummer, partner, open amount, konfidenz 0–100 and a German reason (own document number in the purpose first, then the supplier's number, the payer's IBAN, the name). Suggestions are never booked automatically: bank_confirm_line books one after the user agreed. Counterparty IBANs are masked. Filters: status (offen, zugeordnet, ignoriert), auszug_id, konto (bank/paypal), von/bis (YYYY-MM-DD), limit (default 50).", schema: || obj(json!({"status": {"type": "string", "enum": ["offen", "zugeordnet", "ignoriert"], "default": "offen"}, "auszug_id": {"type": "integer"}, "konto": {"type": "string", "enum": ["bank", "paypal"]}, "von": {"type": "string"}, "bis": {"type": "string"}, "limit": {"type": "integer", "default": 50}}), &[]), read_only: true, destructive: false },
+        Tool { name: "bank_confirm_line", description: "Settle an open bank statement line (umsatz_id from bank_open_lines) with an invoice or incoming document (art rechnung or eingangsbeleg, id): books the payment or refund exactly as book_payment / refund_credit / book_incoming_payment / book_incoming_refund do (date = the line's booking day, amount = the line's amount, partial payments allowed; a locked month moves the booking to the first open month) and links the line. Without confirm=true NOTHING is booked: the answer is a dry run (what would be booked, open amount before and after, notes). Call with confirm=true ONLY after the user explicitly agreed to exactly that. ueberzahlung=true: an incoming document may be paid above its open amount (only with the user's consent).", schema: || obj(json!({"umsatz_id": {"type": "integer"}, "art": {"type": "string", "enum": ["rechnung", "eingangsbeleg"]}, "id": {"type": "integer"}, "ueberzahlung": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &["umsatz_id", "art", "id"]), read_only: false, destructive: true },
         Tool { name: "account_balance", description: "Debit and credit sums and balance (soll − haben) of an account number of the journal (e.g. 1400 receivables, 1200 bank in SKR03), optionally of one debtor (adr_id) and a date range von/bis (YYYY-MM-DD). The single bookings with running balance: account_sheet.", schema: || obj(json!({"konto": {"type": "string"}, "adr_id": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &["konto"]), read_only: true, destructive: false },
         Tool { name: "backfill_bookings", description: "Book in the journal what invoices issued, paid or cancelled before the journal existed lack (issue, payment recorded then, reversal by the cancellation invoice), with their original dates. Idempotent: a second run books nothing. Bookings are final. NEVER call this without the user's explicit consent; then pass confirm=true. Returns the new booking numbers and the invoices that could not be booked (e.g. incomplete account mapping).", schema: || obj(json!({"confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["confirm"]), read_only: false, destructive: true },
         Tool { name: "cancel_invoice", description: "CANCEL an issued invoice: issues a cancellation invoice (Stornorechnung, own number from the GS range, negative amounts, referencing the original) and sets the original to storniert. Irreversible. NEVER call this without the user's explicit consent for exactly this invoice; then pass confirm=true.", schema: || obj(json!({"invoice_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to cancel this invoice"}}), &["invoice_id", "confirm"]), read_only: false, destructive: true },
@@ -906,6 +909,66 @@ async fn ledger_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
         }
         "period_status" => serde_json::to_value(domain::periods::status(db).await?)?,
         "datev_export_summary" => serde_json::to_value(domain::datev::summary(db, actor, date("von")?, date("bis")?).await?)?,
+        _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
+    })
+}
+
+/// Bank reconciliation (J4): statements and open lines read-only; a line is
+/// confirmed only with confirm=true (otherwise a dry run).
+async fn bank_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    let date = |k: &str| -> Result<Option<chrono::NaiveDate>> {
+        arg_s(a, k)
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| domain::invalid(format!("{k}: Datum JJJJ-MM-TT erwartet"))))
+            .transpose()
+    };
+    // counterparty IBANs are personal data: masked as with the customers' accounts
+    let masked = |mut v: J| -> J {
+        let mask = |l: &mut J| {
+            if let Some(i) = l.get("gegen_iban").and_then(J::as_str).map(domain::sales_company::mask_iban) {
+                l["gegen_iban"] = J::String(i);
+            }
+        };
+        match &mut v {
+            J::Array(rows) => rows.iter_mut().for_each(mask),
+            row => {
+                if let Some(l) = row.get_mut("umsatz") {
+                    mask(l);
+                }
+            }
+        }
+        v
+    };
+    Ok(match name {
+        "bank_statements" => match arg_i(a, "auszug_id") {
+            Some(id) => json!({"auszug": domain::bank::statement(db, id).await?, "saldo": domain::bank::balance_check(db, id).await?}),
+            None => serde_json::to_value(domain::bank::statements(db, Some(arg_i(a, "limit").unwrap_or(50))).await?)?,
+        },
+        "bank_open_lines" => {
+            let f = domain::bank::LineFilter {
+                status: Some(arg_s(a, "status").unwrap_or_else(|| domain::bank::OPEN.into())),
+                auszug_id: arg_i(a, "auszug_id"),
+                konto: arg_s(a, "konto"),
+                von: date("von")?,
+                bis: date("bis")?,
+                limit: Some(arg_i(a, "limit").unwrap_or(50)),
+                vorschlaege: true,
+            };
+            masked(serde_json::to_value(domain::bank::lines(db, &f).await?)?)
+        }
+        "bank_confirm_line" => {
+            let id = need_i(a, "umsatz_id")?;
+            let input = domain::bank::ConfirmInput { art: arg_s(a, "art").unwrap_or_default(), id: need_i(a, "id")?, ueberzahlung: arg_b(a, "ueberzahlung").unwrap_or(false) };
+            if arg_b(a, "confirm") != Some(true) {
+                let plan = domain::bank::plan(db, id, &input).await?;
+                return Ok(json!({
+                    "probelauf": true,
+                    "plan": plan,
+                    "hinweis": "Nichts gebucht. Erst nach ausdrücklicher Zustimmung des Nutzers mit confirm=true aufrufen."
+                }));
+            }
+            masked(serde_json::to_value(domain::bank::confirm(db, actor, id, &input).await?)?)
+        }
         _ => return Err(anyhow!("Unbekanntes Werkzeug: {name}")),
     })
 }
@@ -1922,6 +1985,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         | "discard_incoming_document" | "release_incoming_document" | "book_incoming_payment" | "book_incoming_refund" | "cancel_incoming_payment" | "cancel_incoming_document"
         | "fetch_incoming_mail" | "create_own_receipt" | "create_deposit_receipt" | "deposit_suggestions" | "add_incoming_attachments" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
         "post_manual_booking" | "cancel_manual_booking" | "account_sheet" | "trial_balance" | "euer_report" | "list_accounts" | "period_status" | "datev_export_summary" => Box::pin(ledger_tool(db, &actor, name, a)).await?,
+        "bank_statements" | "bank_open_lines" | "bank_confirm_line" => Box::pin(bank_tool(db, &actor, name, a)).await?,
         "list_purchase_orders" | "create_purchase_order" | "purchase_order_pdf" | "send_purchase_order_email" => Box::pin(purchase_order_tool(st, db, &actor, name, a)).await?,
         "list_offers" | "get_offer" | "create_offer" | "update_offer_draft" | "offer_pdf" | "send_offer_email" | "set_offer_status" | "offer_to_invoice" => {
             Box::pin(offer_tool(st, db, &actor, name, a)).await?
@@ -3711,7 +3775,7 @@ mod tests {
             assert!(err && v.to_string().contains("confirm=true"), "{name}: {v}");
         }
         assert_eq!(st.db.scalar("SELECT COUNT(*) FROM elager_eingangsbeleg", &[]).await.unwrap().as_i64(), Some(0));
-        for name in ["account_sheet", "trial_balance", "euer_report", "list_accounts", "period_status", "datev_export_summary"] {
+        for name in ["account_sheet", "trial_balance", "euer_report", "list_accounts", "period_status", "datev_export_summary", "bank_statements", "bank_open_lines"] {
             assert!(tools().iter().any(|t| t.name == name && t.read_only && !t.destructive), "{name}");
         }
         assert!(!tools().iter().any(|t| t.name.contains("lock_period") || t.name.contains("festschreib")), "no MCP tool locks a period");
@@ -3725,6 +3789,36 @@ mod tests {
         assert!(!err && v["text"] == "Briefmarken", "{v}");
         let (err, v) = call(&st, "list_incoming_documents", json!({"status": "neu"})).await;
         assert!(!err && v.as_array().unwrap().len() == 1, "{v}");
+    }
+
+    /// Bank reconciliation: reading is free, confirming without confirm=true is a dry run.
+    #[tokio::test]
+    async fn bank_line_needs_confirm() {
+        use crate::domain::bank::tests::{camt, e, issued};
+        let (_dir, db, store) = crate::domain::projectresult::tests::setup().await;
+        let st = state(db.clone(), false);
+        let today = crate::domain::today();
+        let (inv, nr, _) = issued(&db, &store, 1, "80.00").await;
+        let file = camt("DE02120300000000202051", "1", "0.00", "80.00", today, &[e("80.00", today, None, Some("Erika Mustermann"), Some("DE89370400440532013000"), &nr)]);
+        domain::bank::import(&db, &Actor::new("test"), "a.xml", file, &domain::bank::ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await.unwrap();
+        let t = tools().into_iter().find(|t| t.name == "bank_confirm_line").unwrap();
+        assert!(t.destructive && !t.read_only);
+        for name in ["bank_statements", "bank_open_lines"] {
+            assert!(tools().iter().any(|t| t.name == name && t.read_only && !t.destructive), "{name}");
+        }
+        let (err, v) = call(&st, "bank_open_lines", json!({})).await;
+        assert!(!err, "{v}");
+        let line = &v.as_array().unwrap()[0];
+        assert_eq!(line["gegen_iban"], "DE…3000", "masked");
+        assert_eq!(line["vorschlaege"][0]["id"], inv);
+        let id = line["id"].as_i64().unwrap();
+        let (err, v) = call(&st, "bank_confirm_line", json!({"umsatz_id": id, "art": "rechnung", "id": inv})).await;
+        assert!(!err && v["probelauf"] == true && v["plan"]["offen_nachher"] == "0.00", "{v}");
+        assert_eq!(domain::bank::line(&db, id).await.unwrap().status, "offen", "nothing booked");
+        let (err, v) = call(&st, "bank_confirm_line", json!({"umsatz_id": id, "art": "rechnung", "id": inv, "confirm": true})).await;
+        assert!(!err && v["umsatz"]["status"] == "zugeordnet", "{v}");
+        let (err, v) = call(&st, "bank_statements", json!({"auszug_id": 1})).await;
+        assert!(!err && v["saldo"]["stimmt"] == true, "{v}");
     }
 
     /// Company data through MCP: own bank accounts in full, customer accounts

@@ -47,7 +47,7 @@ const SUPPLIER: &str = "DE18200411330012345678";
 const OWN: &str = "DE44760100850001122334";
 
 /// One booked entry of a CAMT.053 file.
-struct E<'a> {
+pub(crate) struct E<'a> {
     amount: &'a str,
     day: NaiveDate,
     reference: Option<&'a str>,
@@ -56,12 +56,12 @@ struct E<'a> {
     purpose: &'a str,
 }
 
-fn e<'a>(amount: &'a str, day: NaiveDate, reference: Option<&'a str>, name: Option<&'a str>, iban: Option<&'a str>, purpose: &'a str) -> E<'a> {
+pub(crate) fn e<'a>(amount: &'a str, day: NaiveDate, reference: Option<&'a str>, name: Option<&'a str>, iban: Option<&'a str>, purpose: &'a str) -> E<'a> {
     E { amount, day, reference, name, iban, purpose }
 }
 
 /// A CAMT.053.001.08 statement of `iban` with `entries` (signed amounts).
-fn camt(iban: &str, nr: &str, opening: &str, closing: &str, closing_day: NaiveDate, entries: &[E]) -> Vec<u8> {
+pub(crate) fn camt(iban: &str, nr: &str, opening: &str, closing: &str, closing_day: NaiveDate, entries: &[E]) -> Vec<u8> {
     let mut x = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt><GrpHdr><MsgId>M-{nr}</MsgId></GrpHdr><Stmt><Id>S-{nr}</Id><ElctrncSeqNb>{nr}</ElctrncSeqNb>
@@ -106,7 +106,7 @@ fn li(name: &str, preis: &str) -> LineInput {
 }
 
 /// An issued invoice of `adr`: (id, number, open amount).
-async fn issued(db: &Db, store: &Store, adr: i64, preis: &str) -> (i64, String, Decimal) {
+pub(crate) async fn issued(db: &Db, store: &Store, adr: i64, preis: &str) -> (i64, String, Decimal) {
     let a = actor();
     let id = create_draft(db, &a, &NewDraft { adr_id: Some(adr), positionen: Some(vec![li("Reparatur", preis)]), ..Default::default() }).await.unwrap();
     issue(db, store, &a, id).await.unwrap();
