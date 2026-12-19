@@ -24,6 +24,7 @@ mod helptexts;
 mod httpc;
 mod instance;
 mod kicadapp;
+mod kicadhttp;
 mod kicadprog;
 mod library;
 mod linkhelper;

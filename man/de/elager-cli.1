@@ -66,6 +66,15 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .SY elager-cli
 .RB [ \-\-server
 .IR URL ]
+.B library httplib
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
 .B projects
 .BR status " | " push
 .I ID
@@ -282,6 +291,23 @@ ein, als
 .BI ${ELAGER_LIB}/ Pfad\fR;
 siehe
 .BR "BIBLIOTHEK UND PROJEKTE" .
+.TP
+\fBlibrary httplib\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+Das Lager als KiCad-HTTP-Bibliothek einrichten (KiCad 8 oder neuer).
+Holt
+.I ElageR.kicad_httplib
+mit dem eigenen Lese-Schlüssel vom Server, legt sie (nur für diesen Benutzer lesbar) in
+.I ~/.local/share/elager\-cli/kicad/
+ab und trägt sie als Symbolbibliothek
+.B ElageR
+vom Typ HTTP in die globale
+.I sym\-lib\-table
+ein.
+Ohne
+.B \-\-apply
+nur zeigen, was sich ändern würde; einen Eintrag
+.B ElageR
+mit anderem Pfad überschreibt der Befehl nie.
 .TP
 .B projects status
 Projektkopien dieses Arbeitsplatzes (KiCad offen, nicht hochgeladen, Fehler).

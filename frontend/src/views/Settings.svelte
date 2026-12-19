@@ -12,6 +12,7 @@
   import LabelSettings from '../components/LabelSettings.svelte';
   import BoxKindSettings from '../components/BoxKindSettings.svelte';
   import DatasheetImport from '../components/DatasheetImport.svelte';
+  import KicadHttpLib from '../components/KicadHttpLib.svelte';
   import AiSettings from '../components/AiSettings.svelte';
   import AiInterface from './AiInterface.svelte';
   import UserSettings from '../components/UserSettings.svelte';
@@ -193,6 +194,7 @@
         {#if app.info.build?.build_time}<dt>{t('settings.build_time')}</dt><dd class="mono">{app.info.build.build_time}</dd>{/if}
       </dl>
     </section>
+    <KicadHttpLib />
     {#if app.info.elager_ddl_version >= 11}
       <DatasheetImport />
     {/if}

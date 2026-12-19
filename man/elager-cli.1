@@ -66,6 +66,15 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .SY elager-cli
 .RB [ \-\-server
 .IR URL ]
+.B library httplib
+.RB [ \-\-dry\-run | \-\-apply ]
+.RB [ \-\-kicad\-version
+.IR X.Y ]
+.RB [ \-\-kicad\-closed ]
+.YS
+.SY elager-cli
+.RB [ \-\-server
+.IR URL ]
 .B projects
 .BR status " | " push
 .I id
@@ -278,6 +287,22 @@ as
 .BI ${ELAGER_LIB}/ path\fR;
 see
 .BR "LIBRARY AND PROJECTS" .
+.TP
+\fBlibrary httplib\fR [\fB\-\-dry\-run\fR|\fB\-\-apply\fR] [\fB\-\-kicad\-version\fR \fIX.Y\fR] [\fB\-\-kicad\-closed\fR]
+Set up the stock as KiCad HTTP library (KiCad 8 or newer).
+Fetches
+.I ElageR.kicad_httplib
+with the own read key from the server, writes it (readable by this user only) to
+.I ~/.local/share/elager\-cli/kicad/
+and registers it as symbol library
+.B ElageR
+of type HTTP in the global
+.IR sym\-lib\-table .
+Without
+.B \-\-apply
+it only shows what would change; an entry
+.B ElageR
+with another path is never overwritten.
 .TP
 .B projects status
 Project copies of this workstation (KiCad open, not yet pushed, error).

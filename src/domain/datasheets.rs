@@ -36,7 +36,7 @@ const URL_MAX: usize = 1000;
 const META: &str = "d.ID, d.Bauteil_ID, d.Variante_ID, d.Bezeichnung, d.Dateiname, d.Mime, d.Groesse, d.Sha256, d.Url, d.Info, d.AendDatum";
 
 /// An entry whose owner still exists (same ID and, where stored, same IDGUID).
-const LIVE: &str = "((d.Variante_ID IS NULL AND EXISTS (SELECT 1 FROM bauteil o WHERE o.ID = d.Bauteil_ID \
+pub(crate) const LIVE: &str = "((d.Variante_ID IS NULL AND EXISTS (SELECT 1 FROM bauteil o WHERE o.ID = d.Bauteil_ID \
     AND (d.Bauteil_GUID IS NULL OR d.Bauteil_GUID = o.IDGUID))) \
     OR (d.Variante_ID IS NOT NULL AND d.Bauteil_ID IS NULL AND EXISTS (SELECT 1 FROM bauteilvariante o WHERE o.ID = d.Variante_ID \
     AND (d.Variante_GUID IS NULL OR d.Variante_GUID = o.IDGUID))))";

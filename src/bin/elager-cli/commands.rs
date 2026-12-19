@@ -32,6 +32,9 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
             LibraryCmd::Sync => library_sync(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings).await,
             LibraryCmd::Import { ordner } => library_import(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, &settings, &ordner).await,
             LibraryCmd::Setup { apply, kicad_version, kicad_closed, keep_stale, .. } => library_setup(&paths, &settings, apply, kicad_version.as_deref(), kicad_closed, keep_stale).await,
+            LibraryCmd::Httplib { apply, kicad_version, kicad_closed, .. } => {
+                library_httplib(&paths, &session_server(&store, &settings, cli.server.as_deref())?, apply, kicad_version.as_deref(), kicad_closed).await
+            }
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
@@ -508,6 +511,75 @@ async fn library_setup(paths: &Paths, settings: &Settings, apply: bool, version:
     if clashes > 0 {
         println!("{clashes} Bibliothek(en) mit gleichem Namen und anderem Pfad wurden nicht angetastet (siehe „!“).");
     }
+    Ok(())
+}
+
+/// Where `library httplib` keeps the `.kicad_httplib` (it holds the user's
+/// read key: in the private data folder, never in the library clone, which is
+/// shared through git).
+pub fn httplib_path(paths: &Paths) -> std::path::PathBuf {
+    paths.data_dir.join("kicad").join("ElageR.kicad_httplib")
+}
+
+/// `elager-cli library httplib [--dry-run|--apply]`
+async fn library_httplib(paths: &Paths, server: &Server, apply: bool, version: Option<&str>, kicad_closed: bool) -> Result<()> {
+    let file = server.call("GET", "/api/kicad/httplib", None).await?;
+    if file["source"]["root_url"].as_str().is_none_or(|u| !u.starts_with("http")) {
+        bail!("Der Server {} hat keine gültige KiCad-Bibliothek geliefert", server.base);
+    }
+    let path = httplib_path(paths);
+    let mut text = serde_json::to_string_pretty(&file)?;
+    text.push('\n');
+    let unchanged = std::fs::read_to_string(&path).is_ok_and(|t| t == text);
+    let (version, p) = (version.map(String::from), path.clone());
+    let plan = tokio::task::spawn_blocking(move || -> Result<_> {
+        let (dir, kicad) = crate::kicadsetup::find_config(version.as_deref())?;
+        crate::kicadsetup::plan_httplib(&dir, &kicad, &p)
+    })
+    .await??;
+    println!("Datei:      {}{}", path.display(), if unchanged { " (aktuell)" } else if path.exists() { " (wird erneuert)" } else { " (wird angelegt)" });
+    print!("{}", crate::kicadsetup::describe_httplib(&plan));
+    if !apply {
+        if !unchanged || plan.changes() {
+            println!("Probelauf – nichts geändert. Übernehmen mit: elager-cli library httplib --apply");
+        } else {
+            println!("Nichts zu ändern – KiCad kennt das Lager schon als Bibliothek „{}“.", crate::kicadsetup::HTTP_NICK);
+        }
+        return Ok(());
+    }
+    if !unchanged {
+        let dir = path.parent().expect("file in a folder");
+        crate::paths::private_dir(dir)?;
+        write_private(&path, text.as_bytes())?;
+        println!("Geschrieben: {}", path.display());
+    }
+    if plan.changes() {
+        let backups = tokio::task::spawn_blocking(move || crate::kicadsetup::apply(&plan, kicad_closed)).await??;
+        for b in &backups {
+            println!("Sicherung: {}", b.display());
+        }
+        println!("Eingetragen; die Bibliothek „{}“ erscheint beim nächsten Start von KiCad.", crate::kicadsetup::HTTP_NICK);
+    }
+    Ok(())
+}
+
+/// Writes `bytes` to `path` readable by this user only (it holds a key),
+/// through a temporary file and a rename.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("kicad_httplib.tmp");
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp).map_err(|e| anyhow::anyhow!("{}: {e}", tmp.display()))?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
     Ok(())
 }
 
