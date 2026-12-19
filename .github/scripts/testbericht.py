@@ -36,6 +36,8 @@ RESULT_LINE = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ign
 TOTALS = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored")
 FAILURE_HEAD = re.compile(r"^---- (\S+)(?: - should panic)? (stdout|stderr) ----$")
 MAX_DETAIL = 20000
+# colour codes: the CI sets CARGO_TERM_COLOR=always
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 # Security-relevant groups: matched against the full test name (module path
 # and function), lower case. Listed explicitly in the summary.
@@ -74,7 +76,7 @@ def parse_log(text):
     buf = []
     in_failures = False
     for raw in text.splitlines():
-        line = raw.rstrip("\r")
+        line = ANSI.sub("", raw.rstrip("\r"))
         m = RUNNING.match(line)
         if m:
             binary = m.group(1) or ("doctests " + m.group(2))
