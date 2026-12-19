@@ -40,10 +40,10 @@ Sie ist gegliedert wie die GoBD und die Muster von AWV (Belegablage) und BStBK/D
 
 ## So füllen Sie sie aus
 
-1. **Version festhalten:** `elager --version` und `elager db info` in den Kopf eintragen. Die Vorlage beschreibt ElagER 0.5; bei einer anderen Version die Abschnitte mit dem Changelog abgleichen.
+1. **Version festhalten:** `elager --version` und `elager db info` in den Kopf eintragen. Die Vorlage beschreibt den Entwicklungsstand vom 19.12.2026 (ElagER 0.5, Datenbank-Erweiterung v45); bei einer anderen Version die Abschnitte mit dem Changelog abgleichen.
 2. **Platzhalter ersetzen:** Alles in `[[…]]` betrifft Ihren Betrieb – Namen, Zuständigkeiten, Postfach, Scanvorgang, Sicherungsort. Was nicht zutrifft, mit „entfällt, weil …“ beantworten, nicht einfach löschen.
 3. **Vorbefüllten Text prüfen:** Die Absätze „ElagER“ beschreiben das Programm. Streichen Sie, was Sie nicht nutzen (z. B. IMAP-Abruf, PayPal), und prüfen Sie die Einstellungen in Ihrer Installation: Kleinunternehmer, Festschreibungsart, Kontenzuordnung.
-4. **Lücken regeln:** Abschnitt 6 listet, was ElagER nicht abdeckt – etwa eine reine Lese-Rolle für Prüfer, ein Kassenbuch, eine eingebaute Sicherung, die Archivierung der E-Mails selbst. Für jede Zeile tragen Sie Ihre Regelung ein.
+4. **Lücken regeln:** Abschnitt 6 listet, was ElagER nicht abdeckt – etwa eine reine Lese-Rolle für Prüfer, ein Kassenbuch, die Sicherung von Rechnungsordner und Konfiguration neben der Datenbank, die Archivierung der E-Mails selbst. Für jede Zeile tragen Sie Ihre Regelung ein.
 5. **Anlagen sammeln:** Bildschirmfotos der Einstellungen, Benutzerliste, Nachweis der Sicherung, Protokoll eines Rücksicherungstests (Vorlage im Abschnitt 7).
 6. **Mit der Steuerberatung abstimmen**, besonders Kontenzuordnung, EÜR-Zeilen, DATEV-Übergabe und ob Sie Papierbelege nach dem Scannen vernichten wollen (dafür braucht es eine eigene Scan-Verfahrensdokumentation).
 7. **Freigeben und datieren**, alte Fassungen aufbewahren. Bei jedem ElagER-Update und jeder Änderung im Ablauf die Änderungshistorie ergänzen.
@@ -53,14 +53,17 @@ Sie ist gegliedert wie die GoBD und die Muster von AWV (Belegablage) und BStBK/D
 Kurz, ausführlich in der Vorlage und in den Kapiteln [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Löschen, Sichern, Updates]({{< relref "betrieb.md" >}}):
 
 - **Lückenlose Nummern** je Jahr (`RE`, `GS`, `AN`, `BE`, `EB`, `BU`), vergeben in derselben Transaktion wie der Beleg.
-- **Unveränderbarkeit per Datenbank-Trigger:** ausgestellte Rechnungen, Buchungen, freigegebene Eingangsbelege, festgeschriebene Monate und Versandprotokolle lassen sich nicht ändern oder löschen, auch nicht am Programm vorbei per SQL. Korrigiert wird nur per Storno.
+- **Unveränderbarkeit per Datenbank-Trigger:** ausgestellte Rechnungen, Buchungen, freigegebene Eingangsbelege, eingelesene Kontoauszüge, festgeschriebene Monate und Versandprotokolle lassen sich nicht ändern oder löschen, auch nicht am Programm vorbei per SQL. Korrigiert wird nur per Storno.
 - **Festschreibung** je Monat, von Hand oder automatisch nach Frist; danach keine Buchung mit Datum in diesem Monat.
 - **Belege mit Prüfsumme:** Rechnungs-PDF/A-3 mit eingebetteter E-Rechnung schreibgeschützt im Rechnungsordner, Eingangsbelege im Empfangsformat in der Datenbank, jeweils mit SHA-256.
 - **Protokolle:** Änderungsprotokoll `elager_audit`, Versandprotokolle, Abrufprotokoll der Eingangsmails, Erfasser und Zeitpunkt an jeder Buchung.
+- **Bankabgleich:** Kontoauszüge (CAMT, MT940, PayPal-CSV) unverändert mit SHA-256 gespeichert, Vorschläge zu jedem Umsatz, gebucht wird erst nach Bestätigung; Saldenabgleich gegen das Journal.
+- **WE/RE-Verrechnung:** Einlagern bucht den Wareneingang, die Lieferantenrechnung verrechnet ihn; offene Eingänge stehen in einer eigenen Liste.
+- **Datensicherung:** `elager db backup` und `elager db restore` (nur die Datenbank).
 - **Übergabe:** DATEV-Buchungsstapel und EÜR als CSV.
 
 ## Ehrlich: was fehlt
 
-Die Vorlage nennt jede bekannte Lücke beim Namen (Abschnitt 6). Die wichtigsten: Buchhaltung lesen und schreiben brauchen dasselbe Recht `einstellungen` – eine reine Lese-Rolle für die Außenprüfung gibt es noch nicht (Abhilfe: eine zurückgespielte Sicherung mit `--readonly` starten). Ein Export nach dem Beschreibungsstandard der Finanzverwaltung fehlt. Das Änderungsprotokoll speichert, wer wann eine Zeile geändert hat, aber nicht den alten Wert. ElagER führt kein Kassenbuch. Die Datensicherung organisiert der Betrieb selbst, sofern seine ElagER-Version noch kein `elager db backup` hat.
+Die Vorlage nennt jede bekannte Lücke beim Namen (Abschnitt 6). Die wichtigsten: Buchhaltung lesen und schreiben brauchen dasselbe Recht `einstellungen` – eine reine Lese-Rolle für die Außenprüfung gibt es noch nicht (Abhilfe: eine zurückgespielte Sicherung mit `--readonly` starten). Ein Export nach dem Beschreibungsstandard der Finanzverwaltung fehlt. Das Änderungsprotokoll speichert, wer wann eine Zeile geändert hat, aber nicht den alten Wert. ElagER führt kein Kassenbuch. `elager db backup` sichert nur die Datenbank – Rechnungsordner und Konfiguration, Aufbewahrung und Schutz der Sicherungen regelt der Betrieb. Rechtliche Angaben, die wir nicht abschließend prüfen konnten (etwa Randnummern der 2024/2025 geänderten GoBD), sind in der Vorlage mit „vom Steuerberater prüfen“ markiert.
 
 Eine spätere Version soll Teile der Vorlage automatisch aus den Einstellungen vorbefüllen (Betriebsdaten, Version, Benutzer und Rollen, Festschreibungsart).

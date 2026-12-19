@@ -7,7 +7,7 @@
 > ist kein Zertifikat und keine Bestätigung der GoBD-Konformität.
 
 Stand der Vorlage: 19.12.2026, beschreibt ElagER 0.5 (Datenbank-Erweiterung
-DDL v40, Entwicklungszweig `development`). Rechtsstand: siehe
+DDL v45, Entwicklungszweig `development`). Rechtsstand: siehe
 [Abschnitt 9 „Quellen“](#9-quellen).
 
 ---
@@ -37,12 +37,19 @@ dieser Gliederung und ergänzt sie um Elemente der Muster von AWV
 **Kennzeichnungen**
 
 - `[[…]]` – vom Betrieb auszufüllen.
+- **Vom Steuerberater prüfen** – rechtliche Angabe, die wir nach bestem
+  Wissen zusammengefasst, aber nicht abschließend geprüft haben (z. B. eine
+  Randnummer der geänderten GoBD). Vor der Freigabe klären.
 - **Lücke** – ElagER deckt das nicht (vollständig) ab; der Betrieb regelt es
   organisatorisch. Alle Lücken stehen gesammelt in
   [Abschnitt 6](#6-lücken-und-organisatorische-regelungen).
-- *Falls vorhanden* – Funktion, die es in Ihrer ElagER-Version vielleicht
-  noch nicht gibt (z. B. eine eingebaute Datensicherung). Mit
-  `elager --version` prüfen und den Absatz anpassen.
+- *Optional* – Funktion, die ab Werk ausgeschaltet ist (z. B. „Belege per
+  KI lesen“). Nutzen Sie sie nicht, streichen Sie den Absatz.
+
+**Versionsstand.** Die Vorlage beschreibt den Entwicklungsstand vom
+19.12.2026. Ältere Versionen haben manche Funktionen noch nicht (z. B.
+Bankabgleich, WE/RE-Verrechnung, `elager db backup`). Mit
+`elager --version` und `Changelog.md` prüfen und die Absätze anpassen.
 
 **Pflege.** Die Verfahrensdokumentation ist selbst eine aufbewahrungspflichtige
 Organisationsunterlage (§ 147 Abs. 1 Nr. 1 AO, 10 Jahre). Jede Änderung –
@@ -152,13 +159,18 @@ Kundenkreis, ob Bargeschäfte vorkommen.
   - 6 Jahre: empfangene und abgesandte Handels- und Geschäftsbriefe
     (Angebote, Bestellungen, Schriftverkehr), sonstige Unterlagen.
   - Die Frist beginnt mit dem Ende des Kalenderjahres, in dem die Unterlage
-    entstanden ist, und läuft nicht ab, solange die Festsetzungsfrist noch
-    offen ist (§ 147 Abs. 3 Satz 5 AO).
+    entstanden ist (§ 147 Abs. 4 AO), und läuft nicht ab, soweit und solange
+    die Unterlagen für Steuern von Bedeutung sind, deren Festsetzungsfrist
+    noch nicht abgelaufen ist (§ 147 Abs. 3 AO).
+  - Die Zuordnung einzelner Unterlagen zu 8 oder 10 Jahren (z. B.
+    Kontoauszüge als Buchungsbeleg, EÜR wie ein Jahresabschluss) und die
+    Übergangsregel: **vom Steuerberater prüfen**.
 - **GoBD** – BMF-Schreiben vom 28.11.2019, geändert am 11.03.2024
   (Datenzugriff, „Datenüberlassung“ statt „Datenträgerüberlassung“) und am
   14.07.2025 (Aufbewahrung von E-Rechnungen: bei einer E-Rechnung genügt der
   strukturierte Teil; eingehende elektronische Unterlagen sind im
-  Empfangsformat aufzubewahren).
+  Empfangsformat aufzubewahren). Die in dieser Vorlage genannten
+  Randnummern der geänderten Fassungen: **vom Steuerberater prüfen**.
 - **E-Rechnung** – seit 1.1.2025 müssen inländische Unternehmen
   E-Rechnungen empfangen können; die Pflicht zum Ausstellen im Inland-B2B
   folgt mit Übergangsfristen bis Ende 2027; Kleinunternehmer sind vom
@@ -204,6 +216,12 @@ Eingang:  E-Mail-Anhang (IMAP) / Upload / Foto / E-Rechnung
           ─► Eingangsbeleg EB… Status „neu“ (Datei + SHA-256 in der Datenbank)
           ─► Prüfung ─► Freigabe (Buchung, Beleg gesperrt)
           ─► Zahlung erfassen (Buchung) ─► ggf. Storno (Gegenbuchung)
+
+Lager:    Einlagern einer Bestellung ─► Buchung Wareneingang an WE/RE
+          ─► Freigabe der Lieferantenrechnung verrechnet WE/RE
+
+Bank:     Kontoauszug (CAMT/MT940, PayPal-CSV) einlesen (Datei + SHA-256)
+          ─► Vorschläge ─► Bestätigen durch den Menschen (Buchung)
 
 Journal:  Buchungen BU… (unveränderbar) ─► Monatsabschluss: Festschreiben
           ─► Auswertungen (Kontoblatt, Summen und Salden, EÜR)
@@ -338,9 +356,14 @@ Versand, Korrektur.
 5. **Anzeigen/Herunterladen** prüft die SHA-256 und meldet, wenn die Datei
    verändert wurde.
 6. **Versand per E-Mail:** Anhang ist immer das gespeicherte PDF (Prüfsumme
-   geprüft). Jeder Versuch – auch fehlgeschlagene – steht im
-   Versandprotokoll `elager_rechnung_versand` (nur anhängen, Trigger gegen
-   Ändern/Löschen). Kopie an die eigene Adresse per BCC.
+   geprüft). Jeder Versuch – auch fehlgeschlagene – steht mit dem sendenden
+   Mailkonto im Versandprotokoll `elager_rechnung_versand` (nur anhängen,
+   Trigger gegen Ändern/Löschen). Gesendet wird über das persönliche Postfach
+   des handelnden Benutzers, falls eingerichtet – dann immer mit einer
+   BCC-Kopie an das Postfach des Betriebs –, sonst über das Postfach des
+   Betriebs. Den Sachbearbeiter (Name, Funktion, Kontakt) speichert ElagER
+   beim Ausstellen als unveränderliche Momentaufnahme
+   (`elager_beleg_bearbeiter`).
 7. **Korrektur:** nur durch **Stornorechnung** (`GS…`, negative Positionen,
    Verweis auf das Original, in der E-Rechnung Typ 381) und gegebenenfalls
    eine neue Rechnung. Das Original bleibt erhalten und wird „storniert“;
@@ -362,7 +385,10 @@ Versand, Korrektur.
 ElagER als PDF; versendete Bestellungen werden als Datei mit SHA-256
 gespeichert, Angebote dürfen neu erzeugt werden. Versand und Protokoll wie bei
 Rechnungen (`elager_angebot_versand`, `elager_bestellung_versand`).
-E-Mails selbst liegen im Postfach des Mailanbieters; ElagER legt Kopien
+Auftragsbestätigungen von Lieferanten kann ElagER aus einem Postfach abholen
+(`elager_auftragsbestaetigung`, PDF-Anhänge als BLOB mit SHA-256); sie werden
+der Bestellung zugeordnet, buchen aber nichts. E-Mails selbst liegen im
+Postfach des Mailanbieters; ElagER legt Kopien
 versendeter Belege auf Wunsch im IMAP-Ordner des Projekts und gesendete Mails
 im Ordner „Gesendet“ ab, archiviert aber keine Mails in der eigenen Datenbank
 (**Lücke**, siehe 6).
@@ -377,19 +403,32 @@ Konto: Bank, Kasse oder PayPal; optional Skonto und Gebühr) erzeugt
 Buchungen im Journal. Teil- und Überzahlungen sind möglich; eine falsche
 Zahlung wird durch „Zahlung stornieren“ gegengebucht, nie geändert.
 Erstattungen von Guthaben sind eigene Zahlungsbuchungen. Der Status einer
-Rechnung (offen/bezahlt) ergibt sich aus dem Saldo der Buchungen.
+Rechnung bzw. eines Eingangsbelegs (offen, teilweise bezahlt, bezahlt,
+Guthaben) ergibt sich aus dem Saldo der Buchungen. Die Zahlung eines
+Eingangsbelegs darf vor dessen Belegdatum liegen (Vorkasse).
 
-Einen automatischen Abgleich mit Kontoauszügen hat ElagER auf `development`
-noch nicht (*falls vorhanden:* Bankabgleich aus CAMT/MT940 – dann hier
-beschreiben). **Lücke:** Die Abstimmung Kontoauszug ↔ Journal ist von Hand
-zu machen.
+**Bankabgleich** (Verkauf → Buchhaltung → Bankabgleich): ElagER liest
+Kontoauszüge im Format CAMT.053/CAMT.052 und MT940 sowie den
+PayPal-Aktivitätenexport (CSV). Die Datei wird unverändert mit SHA-256
+gespeichert (`elager_kontoauszug`, Trigger gegen Ändern und Löschen) und
+kann nicht zweimal eingelesen werden; überlappende Auszüge übernehmen nur neue
+Umsätze, mögliche Duplikate zeigt die Vorschau. Zu jedem Umsatz schlägt
+ElagER Rechnungen und Eingangsbelege vor (Belegnummer im Verwendungszweck,
+IBAN, Name) – **gebucht wird nie automatisch**, sondern erst nach Bestätigen
+durch einen Menschen, über dieselben Zahlungsfunktionen wie oben. Umsätze
+ohne Beleg werden mit einer Vorlage gebucht (Nebenkosten des Geldverkehrs,
+Privatentnahme, Privateinlage, Geldtransit) oder mit Grund ignoriert;
+„Lösen“ storniert die Buchungen eines Umsatzes (Gegenbuchung). Der
+**Saldenabgleich** vergleicht den Endsaldo des Auszugs mit dem Journalsaldo
+des Bankkontos; eine Differenz ist nur eine Warnung.
 
 **Ihre Angaben:**
 
-- Kontoauszüge: [[Format, Abruf, Ablage – z. B. „monatlich PDF aus dem
-  Online-Banking, als Eingangsbeleg ohne Buchung / im Ordner …“]]
-- Abstimmung Bank ↔ Journal: [[wer, wie oft, Nachweis]]
-- PayPal: [[Monatsübersicht als PDF/CSV, Ablage …]]
+- Kontoauszüge: [[Format (CAMT/MT940/PDF), Abruf, wie oft eingelesen;
+  ggf. zusätzliche Ablage der PDF-Auszüge im Ordner …]]
+- Abstimmung Bank ↔ Journal: [[wer, wie oft, Nachweis – z. B. Saldenabgleich
+  ohne Differenz je Monatsende, abgezeichnet]]
+- PayPal: [[Aktivitätenexport als CSV einlesen, wie oft]]
 
 ### 2.6 Eingangsbelege (Ausgaben)
 
@@ -408,13 +447,22 @@ Ablage der Originale.
   in den Ordner `ElageR/erfasst` (oder den Projektordner) verschoben. Jede
   abgerufene Mail steht im Abrufprotokoll `elager_eingang_mail`; Mails, aus
   denen kein Beleg wurde, erscheinen unter „Mails zum Prüfen“. Eigene
-  Rechnungen (z. B. die BCC-Kopie) übernimmt ElagER nicht.
+  Rechnungen (z. B. die BCC-Kopie) übernimmt ElagER nicht (Status
+  „übersprungen“ mit Grund, auf Wunsch erneut abrufbar).
+- **Belege per KI lesen** (*optional*, ab Werk aus; Einstellungen → KI):
+  Für Scans und Fotos ohne Textebene kann ein vom Betrieb eingerichteter
+  KI-Server (z. B. ein lokales Bild-Modell) die Felder vorbefüllen. Der
+  Beleg bleibt „neu“, gebucht oder freigegeben wird nichts; die Bemerkung
+  nennt Server, Modell und was zu prüfen ist. Der Scan geht dabei an diesen
+  Server (Datenschutz, siehe 6).
 - **Speicherung:** Die Datei wird im **Empfangsformat** (PDF bzw. XML) als
   BLOB in der Datenbank gespeichert, mit Dateiname und SHA-256, und ist ab
   der Erfassung unveränderbar (Trigger). Der Beleg bekommt die Nummer `EB…`.
 - **Freigabe** nach Prüfung und Sicherheitsabfrage, mit Warnungen (Lieferant
   nur über den Namen erkannt, abweichende IBAN, dieselbe Rechnungsnummer schon
   freigegeben). Erst die Freigabe bucht; danach ist jede Spalte gesperrt.
+  Gibt es zum Lieferanten offene Wareneingänge, verrechnet die Freigabe sie
+  (siehe 2.6.3).
 - **Fehler:** ein noch nicht freigegebener Beleg wird „verworfen“ (bleibt mit
   Nummer erhalten); ein freigegebener wird storniert (Gegenbuchung, Status
   „storniert“), nie gelöscht.
@@ -455,13 +503,35 @@ Abgleich mit dem Original, Vernichtung) regelt ElagER nicht
 **ElagER:** E-Rechnungen werden im Empfangsformat gespeichert: eine
 XRechnung als XML, eine ZUGFeRD-/Factur-X-Rechnung als PDF mit eingebettetem
 XML. Nach GoBD Rz. 119 (Fassung 14.07.2025) genügt bei einer E-Rechnung die
-Aufbewahrung des strukturierten Teils; ElagER behält die ganze Datei.
+Aufbewahrung des strukturierten Teils (Randnummer: **vom Steuerberater
+prüfen**); ElagER behält die ganze Datei.
 ElagER zeigt die gelesenen Felder im Beleg an und liefert die
 Originaldatei zum Herunterladen, bietet aber keine eigene
 Sichtdarstellung einer reinen XRechnung-XML (**Lücke**: für Prüfung und
 Prüfer einen Viewer bereithalten).
 
 **Ihre Angaben:** Viewer für XRechnung: [[Programm, Version]]
+
+#### 2.6.3 Wareneingang und WE/RE-Verrechnung
+
+**ElagER:** Wird eine Bestellposition mit Lieferant und Preis eingelagert,
+bucht ElagER in derselben Transaktion wie die Lagerbewegung **Wareneingang an
+WE/RE-Verrechnung** (SKR03 1792 bzw. SKR04 3630; je Lagerbewegung genau eine
+Buchung, per Trigger gesichert). Ohne Preis oder Firmendaten wird nur
+eingelagert, mit Hinweis. Die Freigabe der Lieferantenrechnung verrechnet
+die offenen Wareneingänge (**WE/RE an Verbindlichkeiten**), der Rest geht
+auf den Aufwand; Teil- und Schlussrechnungen werden unterschieden. Ein
+Wareneingang wird nur durch „Zurücknehmen“ (Gegenbuchung,
+`elager_we_ruecknahme`, nur anfügen) oder „Ausgleichen“ mit Grund
+aufgehoben. Die Liste „WE ohne Rechnung“ zeigt offene Eingänge mit Alter.
+In der EÜR zählt erst die Zahlung. Kontenwahl und EÜR-Behandlung: **vom
+Steuerberater prüfen**.
+
+Diese Buchungen entstehen beim Einlagern unter dem Recht `bestand`, nicht
+unter dem Buchhaltungsrecht `einstellungen` (siehe 4.2, L14).
+
+**Ihre Angaben:** Wer lagert ein: [[…]]; Durchsicht „WE ohne Rechnung“:
+[[wer, wie oft]]
 
 ### 2.7 Eigenbeleg, Einlagebeleg, privat bezahlte Ausgaben
 
@@ -521,9 +591,10 @@ täglich aufzuzeichnen (§ 146 Abs. 1 AO).
   Automatik beginnt erst nach der ersten Festschreibung von Hand und hält an
   einem Monat an, in dem noch Eingangsbelege im Status „neu“ oder
   Rechnungs-/Angebotsentwürfe liegen; den Grund zeigt die Oberfläche.
-- **Verspätete Belege:** Automatische Buchungen (Freigabe, Zahlung, Storno)
+- **Verspätete Belege:** Automatische Buchungen (Freigabe, Zahlung, Storno,
+  Wareneingang, bestätigter Bankumsatz)
   mit Datum in einem festgeschriebenen Monat bucht ElagER zum 1. des ersten
-  offenen Monats; das Belegdatum bleibt am Beleg und steht im Buchungstext.
+  offenen Monats; das Belegdatum bleibt am Beleg.
   Manuelle Buchungen in festgeschriebene Monate werden abgewiesen.
 - Vor dem Festschreiben zeigt ElagER eine Zusammenfassung (Buchungen, Summe,
   offene Entwürfe und Belege). Über die KI-Schnittstelle kann nicht
@@ -599,7 +670,7 @@ zurückgestuft.
 
 | Von | Bis | ElagER-Version | DDL | Installiert von | Bemerkung |
 | --- | --- | --- | --- | --- | --- |
-| [[TT.MM.JJJJ]] | | [[0.5.0]] | [[40]] | [[…]] | [[…]] |
+| [[TT.MM.JJJJ]] | | [[0.5.0]] | [[45]] | [[…]] | [[…]] |
 
 ### 3.3 Datenhaltung (buchhaltungsrelevante Tabellen)
 
@@ -613,10 +684,14 @@ zurückgestuft.
 | `elager_rechnung_versand` | Versandprotokoll der Rechnungen |
 | `elager_angebot…`, `kosten`, `kostenpos` | Angebote (EleLa-Tabellen plus Erweiterung) |
 | `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen an Lieferanten |
+| `elager_auftragsbestaetigung` (`_pos`, `_anhang`) | Auftragsbestätigungen von Lieferanten mit PDF (BLOB) und SHA-256 |
+| `elager_beleg_bearbeiter` | Sachbearbeiter eines Belegs als unveränderliche Momentaufnahme |
 | `elager_eingangsbeleg`, `elager_eingangsbeleg_anhang` | Eingangs-, Eigen- und Einlagebelege mit Datei (BLOB) und SHA-256 |
 | `elager_eingang_mail` | Abrufprotokoll der Eingangsrechnungs-Mails |
 | `elager_kreditor` | Kreditorennummern |
-| `elager_buchung` | Buchungsjournal |
+| `elager_buchung` | Buchungsjournal (mit Verweis auf die Lagerbewegung bei Wareneingängen) |
+| `elager_we_ruecknahme` | zurückgenommene Wareneingänge |
+| `elager_kontoauszug`, `elager_bankumsatz`, `elager_bankumsatz_teil` | eingelesene Kontoauszüge (Datei mit SHA-256), Umsätze und ihre Zuordnung |
 | `elager_periode` | festgeschriebene Monate |
 | `elager_konto`, `elager_konto_zuordnung` | Kontenrahmen und Kontenzuordnung |
 | `elager_bankkonto` | eigene Bankkonten und Bankverbindungen von Adressen |
@@ -645,6 +720,9 @@ PostgreSQL, `TRUNCATE`). Sie gelten also auch für Zugriffe am Programm vorbei.
 | Eingangsbeleg | Datei und Herkunft ab Erfassung fest; ab Freigabe alles fest; nie löschen |
 | Anhänge zu Eigen-/Einlagebelegen | nur an neue Belege, nie ändern oder löschen |
 | Versandprotokolle | nur anhängen |
+| Kontoauszug (`elager_kontoauszug`) | Datei nie ändern oder löschen, nicht zweimal einlesen |
+| Wareneingangsbuchung | je Lagerbewegung höchstens eine; Rücknahmen nur anfügen |
+| Sachbearbeiter-Momentaufnahme | nie ändern oder löschen |
 | Kreditorennummer | weder änderbar noch löschbar |
 | Festschreibungsart | einmal gewählt, nicht mehr änderbar |
 
@@ -669,7 +747,8 @@ werden können, siehe 4.4).
   schreibgeschützt, SHA-256 in `elager_rechnung`. Geprüft wird die Prüfsumme
   beim Anzeigen, Herunterladen und Versenden.
 - **Versendete Bestellungen:** ebenso unter `bestellungen/<Jahr>/`.
-- **Eingangsbelege und Anhänge:** in der Datenbank (BLOB) mit SHA-256.
+- **Eingangsbelege und Anhänge, Kontoauszüge, Auftragsbestätigungen:** in
+  der Datenbank (BLOB) mit SHA-256.
 - **Lücke:** Eine regelmäßige Gesamtprüfung aller Rechnungsdateien gegen ihre
   Prüfsummen gibt es nicht; Rechnungsordner und Datenbank müssen gemeinsam
   gesichert und zurückgespielt werden.
@@ -706,13 +785,22 @@ werden können, siehe 4.4).
 **ElagER:**
 
 - **Web-Oberfläche und REST-API** – Rechte wie in 4.2.
-- **KI-Schnittstelle (MCP):** lesende Werkzeuge frei; jedes schreibende
-  Werkzeug der Buchhaltung nur mit ausdrücklicher Bestätigung
-  (`confirm: true`), kein Werkzeug zum Festschreiben. Mit `--ai-readonly`
+- **KI-Schnittstelle (MCP):** lesende Werkzeuge frei; Werkzeuge, die
+  ausstellen, versenden, freigeben, buchen oder stornieren, nur mit
+  ausdrücklicher Bestätigung (`confirm: true`), kein Werkzeug zum
+  Festschreiben. Ohne Bestätigung laufen dagegen Entwürfe (Rechnung,
+  Angebot, Bestellung), Stammdaten (Betrieb, Bankkonten, Adressen,
+  Kontenimport) und das Einlagern (`receive_order`, bucht den Wareneingang,
+  siehe 2.6.3). Mit `--ai-readonly`
   (bzw. `[Server] AiReadonly`) darf die KI nur lesen. Änderungen über die KI
   laufen unter einem eigenen Benutzernamen (Vorgabe „KI-Agent“).
-- **E-Mail:** SMTP für den Versand, IMAP für Eingangsrechnungen. Passwörter
-  stehen in der `elager.ini`, nie in der Datenbank.
+- **E-Mail:** SMTP für den Versand, IMAP für Eingangsrechnungen und
+  Auftragsbestätigungen. Passwörter stehen in der `elager.ini`, nie in der
+  Datenbank.
+- **KI-Server** (nur wenn eingerichtet): „Belege per KI lesen“ schickt Scans
+  an den in Einstellungen → KI gewählten Server.
+- **Kontoauszüge:** Datei-Upload (CAMT, MT940, PayPal-CSV), keine
+  Verbindung zur Bank.
 - **DATEV-Export** (Datei-Download).
 - **EleLa:** ElagER teilt die Datenbank mit dem Programm EleLa. EleLa kennt
   die Buchhaltungstabellen nicht; sie sind durch Trigger geschützt.
@@ -747,8 +835,10 @@ Vor jedem Update ist eine Datensicherung zu machen.
   `einstellungen`, `benutzer`, `mail`. Lesen darf jede Rolle. Mitgelieferte
   Rollen: `admin`, `lager`, `entwickler`, `buchhaltung` (nur Bestellungen),
   `lesen`.
-- **Buchhaltung und Verkauf** (Rechnungen, Eingangsbelege, Journal, EÜR,
-  DATEV) brauchen das Recht `einstellungen` – zum Lesen **und** zum Schreiben.
+- **Buchhaltung und Verkauf** (Rechnungen, Eingangsbelege, Bankabgleich,
+  Journal, EÜR, DATEV) brauchen das Recht `einstellungen` – zum Lesen **und**
+  zum Schreiben. Ausnahme: Einlagern und Zurücknehmen eines Wareneingangs
+  (Recht `bestand`) buchen WE/RE im Journal (siehe 2.6.3).
   **Lücke:** Es gibt keine Rolle, die die Buchhaltung nur lesen darf (z. B.
   für Steuerberatung oder Außenprüfung). Abhilfe siehe 4.6.
 - Benutzer werden gesperrt, nicht gelöscht; ein gesperrter Benutzer verliert
@@ -788,14 +878,15 @@ zurückspielen, ElagER mit `--readonly` starten, Stichproben (Rechnung mit PDF,
 Journal, EÜR). Beispiele für SQLite, PostgreSQL und MySQL/MariaDB: Handbuch,
 Kapitel „Löschen, Sichern, Updates“ → „Datensicherung“.
 
-*Falls vorhanden* (ab einer ElagER-Version mit `elager db backup`): Die
-eingebaute Sicherung schreibt je Tabelle eine CSV-Datei, das Schema, ein
-Manifest und `SHA256SUMS`; `elager db restore` spielt sie in eine leere
-Datenbank zurück. Dann hier beschreiben und den Rechnungsordner weiterhin
-mitsichern.
-
-**Lücke** (auf `development` ohne eingebaute Sicherung): Die Sicherung
-organisiert der Betrieb selbst.
+**Eingebaute Sicherung:** `elager db backup [<ordner>]` schreibt je Tabelle
+eine CSV-Datei, das Schema, ein `MANIFEST` und `SHA256SUMS`, im laufenden
+Betrieb und nur lesend; `elager db restore <ordner>` spielt sie in eine
+**leere** Datenbank derselben Art zurück und prüft dabei Prüfsummen und
+Zeilenzahlen. Die Sicherung umfasst nur die Datenbank: Rechnungsordner bzw.
+Ablage und Konfiguration sind zusätzlich zu sichern (**Lücke L7**). Wohin
+die Sicherung kommt, wie lange sie aufbewahrt und wie sie vor Änderung
+geschützt wird, regelt der Betrieb (Beispiel mit Bareos: Handbuch, Seite
+„Sicherung mit Bareos / Onesimus“).
 
 **Ihre Angaben:**
 
@@ -846,12 +937,13 @@ gewährt (§ 147 Abs. 6 AO, GoBD Rz. 158 ff.).
   berechtigten Person.
 - **Z2 (mittelbarer Zugriff):** Auswertungen nach Vorgabe der Prüfung durch
   den Betrieb in ElagER (Filter im Journal, Kontoblatt, Summen und Salden,
-  EÜR). Die Rz. 166 wurde 2025 neu gefasst; Einzelheiten mit der
-  Steuerberatung klären.
+  EÜR). Umfang und Form des mittelbaren Zugriffs nach den geänderten GoBD:
+  **vom Steuerberater prüfen**.
 - **Z3 (Datenüberlassung):** ElagER liefert den DATEV-Buchungsstapel, die
   Debitoren/Kreditoren, die EÜR als CSV und jede Beleg-Datei einzeln
-  (Rechnungs-PDF mit XML, Eingangsbeleg im Empfangsformat). *Falls
-  vorhanden:* `elager db backup` liefert alle Tabellen als CSV mit Schema.
+  (Rechnungs-PDF mit XML, Eingangsbeleg im Empfangsformat, eingelesener
+  Kontoauszug). `elager db backup` liefert alle Tabellen als CSV mit
+  Schema.
   **Lücke:** Einen Export nach dem „Beschreibungsstandard für die
   Datenüberlassung“ (mit `index.xml`) und einen Gesamtexport aller Belege
   mit Verzeichnis gibt es nicht; das Paket stellt der Betrieb (mit der
@@ -889,8 +981,10 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | Unveränderbarkeit per Trigger | siehe 3.4 |
 | SHA-256 der Dateien | Veränderung von Rechnungs-PDFs wird beim Abruf erkannt |
 | Festschreibung | keine Buchung in abgeschlossene Monate |
-| Rechte und Anmeldung | Buchhaltung nur mit Recht `einstellungen` |
-| KI nur mit Bestätigung | schreibende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben |
+| Rechte und Anmeldung | Buchhaltung nur mit Recht `einstellungen` (Ausnahme Wareneingang, siehe 4.2) |
+| KI nur mit Bestätigung | buchende, ausstellende, freigebende und versendende KI-Werkzeuge nur mit `confirm: true`, nie Festschreiben |
+| Bankabgleich | Kontoauszug nicht doppelt einlesbar, Duplikate gemeldet, Buchung nur nach Bestätigung, Saldenabgleich gegen das Journal |
+| WE/RE-Verrechnung | Wareneingang ohne Rechnung bleibt sichtbar offen (Liste mit Alter), doppelte Buchung je Lagerbewegung abgewiesen |
 
 **Organisatorische Kontrollen des Betriebs**
 
@@ -898,7 +992,8 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | --- | --- | --- | --- |
 | Postfach „Mails zum Prüfen“ abarbeiten | [[…]] | [[wöchentlich]] | [[…]] |
 | Eingangsbelege im Status „neu“ prüfen und freigeben | [[…]] | [[…]] | [[…]] |
-| Abstimmung Bankkonto ↔ Journal (Saldo je Monatsende) | [[…]] | [[monatlich]] | [[Kontoblatt mit Kontoauszug, abgezeichnet]] |
+| Kontoauszüge einlesen, offene Umsätze abarbeiten, Saldenabgleich (je Monatsende) | [[…]] | [[monatlich]] | [[Saldenabgleich ohne Differenz, abgezeichnet]] |
+| Liste „WE ohne Rechnung“ durchsehen | [[…]] | [[monatlich]] | [[…]] |
 | Abstimmung PayPal, Kasse | [[…]] | [[…]] | [[…]] |
 | Offene Posten und Verbindlichkeiten durchsehen | [[…]] | [[…]] | [[…]] |
 | Festschreiben | [[…]] | [[…]] | Liste der Perioden in ElagER |
@@ -922,19 +1017,20 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | L4 | `elager_audit` ohne alte/neue Werte, selbst nicht gesperrt, entfällt bei `db uninstall --purge` | [[Sicherungen aufbewahren; Erweiterung nicht entfernen]] |
 | L5 | Datenbank-Administrator kann Trigger entfernen | [[Admin-Zugang beschränken, unveränderbare Sicherungen]] |
 | L6 | Rechnungs-PDFs liegen als Dateien außerhalb der Datenbank; keine regelmäßige Gesamtprüfung der Prüfsummen | [[gemeinsame Sicherung, Stichproben]] |
-| L7 | Keine eingebaute Datensicherung (auf `development`); *falls vorhanden* `elager db backup` | [[Sicherungskonzept 4.4]] |
+| L7 | `elager db backup` sichert nur die Datenbank, nicht Rechnungsordner/Ablage und Konfiguration; Aufbewahrung und Schutz der Sicherungen regelt ElagER nicht | [[Sicherungskonzept 4.4]] |
 | L8 | E-Mails selbst (Text, Kopfzeilen) werden nicht in ElagER archiviert, nur Anhänge als Belege | [[Mailarchiv/Postfach aufbewahren]] |
 | L9 | Keine Sichtdarstellung reiner XRechnung-XML | [[Viewer bereithalten]] |
 | L10 | Ersetzendes Scannen: Scanvorgang und Vernichtung der Papierbelege nicht geregelt | [[Original aufbewahren oder Scan-Verfahrensdokumentation]] |
 | L11 | Keine Löschfunktion nach Fristablauf | [[Löschkonzept, frühestens nach Fristende]] |
 | L12 | Regelbesteuerung: keine Vorsteuerbuchung (Eingangsbelege werden abgewiesen), keine USt-Voranmeldung | [[entfällt bei § 19 UStG / anderes Verfahren]] |
 | L13 | Keine Bilanz, kein Jahresabschluss, keine Anlagenbuchhaltung/AfA, kein Lohn | [[Steuerberatung / andere Software]] |
-| L14 | Kein Bankabgleich (auf `development`); Abstimmung von Hand | [[monatliche Abstimmung, 5]] |
+| L14 | Einlagern (Recht `bestand`) bucht Wareneingang an WE/RE im Journal, ohne Buchhaltungsrecht und über die KI ohne Bestätigung | [[wer einlagern darf; Durchsicht „WE ohne Rechnung“, 5]] |
 | L15 | DATEV-Format ohne Spezifikation umgesetzt, Import noch nicht geprüft | [[Prüfung durch Steuerberatung, Anlage A9]] |
 | L16 | Zeilen der Anlage EÜR nur nach Bezeichnung; Kontennummern einzelner Buchungsfälle „Steuerberater prüft“ | [[Abstimmung mit Steuerberatung, Anlage A3]] |
 | L17 | Zeitstempel kommen von der Uhr von Server und Datenbank | [[Zeitsynchronisation (NTP) auf beiden]] |
 | L18 | Direkter Zugriff auf die Datenbank (EleLa, Datenbankwerkzeuge) umgeht die Rechteprüfung von ElagER (die Sperr-Trigger gelten weiter) | [[Datenbank-Zugangsdaten nur für …]] |
 | L19 | Keine Ausstellung von XRechnung für öffentliche Auftraggeber | [[entfällt / anderes Verfahren]] |
+| L20 | „Belege per KI lesen“ (falls eingeschaltet) schickt Scans an einen KI-Server; dessen Ergebnis ist nur ein Vorschlag | [[ausgeschaltet / nur lokaler Server …; Belege werden immer vom Menschen geprüft]] |
 
 ---
 
@@ -953,6 +1049,7 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | A9 | Prüfergebnis des ersten DATEV-Imports | [[ ]] | [[…]] |
 | A10 | Bildschirmfoto Mailkonto „Eingangsrechnungen“ (ohne Passwort) | [[ ]] | [[…]] |
 | A11 | Liste der festgeschriebenen Perioden (Verkauf → Buchhaltung → Perioden) | [[ ]] | [[…]] |
+| A14 | Saldenabgleich der Bankkonten zum Jahresende (Bankabgleich) | [[ ]] | [[…]] |
 | A12 | Kassenbuch-Regelung (falls Bargeschäfte) | [[ ]] | [[…]] |
 | A13 | ElagER-Dokumentation der eingesetzten Version: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`, `Changelog.md`, Handbuch | [[ ]] | [[…]] |
 
@@ -979,6 +1076,7 @@ Vorlage für das Rücksicherungsprotokoll (A6):
 | SHA-256 | Prüfsumme; ändert sich, sobald sich ein Byte der Datei ändert |
 | Storno | Gegenbuchung bzw. Stornorechnung, die einen Vorgang aufhebt, ohne ihn zu löschen |
 | Trigger | Regel in der Datenbank, die bei jedem Schreibzugriff greift, auch am Programm vorbei |
+| WE/RE-Verrechnung | Zwischenkonto für Ware, die eingelagert, aber noch nicht berechnet ist |
 | Z1/Z2/Z3 | unmittelbarer Zugriff, mittelbarer Zugriff, Datenüberlassung (§ 147 Abs. 6 AO) |
 | ZUGFeRD / Factur-X / XRechnung | Formate der E-Rechnung nach EN 16931 |
 
@@ -1005,7 +1103,8 @@ andere ist zusammengefasst.
    Zusammenfassung bei KPMG (07/2025):
    <https://kpmg.com/de/de/themen/2025/07/bmf-gobd-zweite-aenderung.html>.
    Rz. 131: eingehende elektronische Unterlagen müssen „in dem Format
-   aufbewahrt werden, in dem sie empfangen wurden“.
+   aufbewahrt werden, in dem sie empfangen wurden“ (Randnummer und Wortlaut:
+   **vom Steuerberater prüfen**).
 4. § 146 AO: <https://www.gesetze-im-internet.de/ao_1977/__146.html> –
    Abs. 4: Aufzeichnungen dürfen „nicht in einer Weise verändert werden,
    dass der ursprüngliche Inhalt nicht mehr feststellbar ist“.
