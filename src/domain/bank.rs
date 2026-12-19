@@ -2171,17 +2171,17 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
 // Ledger accounts of the own bank accounts, opening booking
 // ---------------------------------------------------------------------------
 
-/// The ledger account of an own bank account (or of PayPal) in the chart valid today.
+/// The ledger account of an own bank account (or of the cash box, PayPal) in the chart valid today.
 #[derive(Debug, Clone, Serialize)]
 pub struct LedgerAccount {
-    /// bank | paypal
+    /// bank | kasse | paypal
     pub konto: String,
     pub bankkonto_id: Option<i64>,
     pub bezeichnung: Option<String>,
     pub iban: Option<String>,
     pub standard: bool,
     pub kontenrahmen: String,
-    /// mapped explicitly (case `bank_<id>`; PayPal: `paypal`)
+    /// mapped explicitly (case `bank_<id>`; cash box, PayPal: `kasse`, `paypal`)
     pub sachkonto: Option<String>,
     /// what bookings use: the explicit one, else the one of `bank`
     pub wirksam: Option<String>,
@@ -2191,7 +2191,7 @@ pub struct LedgerAccount {
     pub geteilt_mit: Vec<i64>,
 }
 
-/// The ledger accounts of the active own bank accounts and of PayPal.
+/// The ledger accounts of the active own bank accounts, of the cash box and of PayPal.
 pub async fn ledger_accounts(db: &Db) -> Result<Vec<LedgerAccount>> {
     let own = sales_company::bank_accounts(db, None, false).await?;
     let mut tx = db.begin_read().await?;
@@ -2251,6 +2251,18 @@ pub async fn ledger_accounts(db: &Db) -> Result<Vec<LedgerAccount>> {
             l.vorschlag = Some(k);
         }
     }
+    out.push(LedgerAccount {
+        konto: CASH.into(),
+        bankkonto_id: None,
+        bezeichnung: None,
+        iban: None,
+        standard: false,
+        kontenrahmen: chart.clone(),
+        sachkonto: info.case(&chart, CASH).map(str::to_string),
+        wirksam: acc.get(CASH).ok(),
+        vorschlag: None,
+        geteilt_mit: Vec::new(),
+    });
     out.push(LedgerAccount {
         konto: PAYPAL.into(),
         bankkonto_id: None,
