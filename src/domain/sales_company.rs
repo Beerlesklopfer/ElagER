@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The own company (`elager_firma`, menu Einstellungen → Betrieb): master data
@@ -275,7 +275,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 async fn ensure(db: &Db) -> Result<()> {
     match available(&*db.schema().await) {
         true => Ok(()),
-        false => Err(invalid("Firmendaten brauchen die ElageR-Erweiterung v24 (ElageR einmal mit beschreibbarer Datenbank starten oder elager db install)")),
+        false => Err(invalid("Firmendaten brauchen die ElagER-Erweiterung v24 (ElagER einmal mit beschreibbarer Datenbank starten oder elager db install)")),
     }
 }
 
@@ -763,7 +763,7 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
         let all = data_of(&c);
         let stored = stored_mail_fields(&tx.schema);
         if MAIL_FIELDS.iter().any(|(k, _)| !stored.contains(k) && c.text(k).is_some()) {
-            return Err(invalid("Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+            return Err(invalid("Die Bestell-Mailvorlage braucht die ElagER-Erweiterung v27 (ElagER einmal mit beschreibbarer Datenbank starten)"));
         }
         let d: crud::Data = stored.iter().filter_map(|k| all.get(*k).map(|v| ((*k).to_string(), v.clone()))).collect();
         if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
@@ -784,8 +784,8 @@ pub async fn save(db: &Db, actor: &Actor, input: &J) -> Result<Saved> {
     for (k, _) in MAIL_FIELDS.iter().filter(|(k, _)| !stored.contains(k)) {
         if c.text(k).is_some() {
             return Err(invalid(match ORDER_MAIL_FIELDS.contains(k) {
-                true => "Die Bestell-Mailvorlage braucht die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)",
-                false => "E-Mail-Vorlagen brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)",
+                true => "Die Bestell-Mailvorlage braucht die ElagER-Erweiterung v27 (ElagER einmal mit beschreibbarer Datenbank starten)",
+                false => "E-Mail-Vorlagen brauchen die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)",
             }));
         }
         d.shift_remove(*k);
@@ -848,7 +848,7 @@ pub async fn delete(db: &Db, actor: &Actor, id: i64) -> Result<()> {
 
 /// `BildTyp` of a logo from its content: PNG, JPG or SVG (an SVG with
 /// scripts, event handlers or external references is refused: the picture is
-/// served by ElageR itself).
+/// served by ElagER itself).
 pub fn logo_type(b: &[u8]) -> Result<&'static str> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Ok("PNG");
@@ -1070,7 +1070,7 @@ pub async fn set_period_lock(db: &Db, actor: &Actor, art: &str, frist_tage: Opti
 /// `Gueltig_Ab`/`Gueltig_Bis`) and of addresses (`Adr_ID`: customers, for
 /// matching incoming payments). The old bank columns of `elager_firma` are no
 /// longer used, those of EleLa's `adr` were copied once and are not kept in
-/// sync (ElageR writes only this table). Customer accounts are sensitive: the
+/// sync (ElagER writes only this table). Customer accounts are sensitive: the
 /// API shows them only with the right `einstellungen`, MCP only masked
 /// ([`mask_iban`]) and never changes them.
 pub const BANK: &str = "elager_bankkonto";
@@ -1374,7 +1374,7 @@ pub const ACCOUNTS: &str = "elager_konto_zuordnung";
 /// Chart of a new company version.
 pub const DEFAULT_CHART: &str = "SKR03";
 
-/// The charts built into ElageR: the files of `data/kontenrahmen` (CSV,
+/// The charts built into ElagER: the files of `data/kontenrahmen` (CSV,
 /// see [`parse_accounts_csv`]), also installed as
 /// `/usr/share/elager/kontenrahmen/*.csv`. A further chart is a new file here
 /// (and a line in this list) or an import ([`import_accounts`]). The numbers
@@ -1469,7 +1469,7 @@ pub fn builtin_accounts() -> Vec<AccountRow> {
         .collect()
 }
 
-/// Booking cases ElageR knows (key, German label; in the order of the first
+/// Booking cases ElagER knows (key, German label; in the order of the first
 /// built-in chart); the mapping may hold further ones.
 pub fn booking_cases() -> Vec<(String, String)> {
     let rows = builtin_accounts();
@@ -1546,6 +1546,7 @@ pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool,
             }
             Some(o) if o.konto == r.konto && o.bezeichnung == r.bezeichnung => rep.unveraendert += 1,
             Some(o) if overwrite => {
+                bank_mapping_guard(&mut tx, &r.kontenrahmen, &r.buchungsfall, o.konto.as_deref(), r.konto.as_deref()).await?;
                 if !dry_run {
                     crud::update(&mut tx, ACCOUNTS, o.id, &data).await?;
                     ensure_in_chart(&mut tx, &r).await?;
@@ -1661,6 +1662,34 @@ pub async fn accounts(db: &Db, chart: Option<&str>) -> Result<Vec<Account>> {
     Ok(v)
 }
 
+/// The ledger account of an own bank account (`bank_<id>`, J4) is fixed once
+/// it is booked on: changing or clearing an explicit mapping is refused when
+/// the journal has bookings of that bank account or on its account (the
+/// balance, the bank reconciliation and the DATEV export depend on it).
+pub(crate) async fn bank_mapping_guard(tx: &mut crate::db::Tx, chart: &str, case: &str, old: Option<&str>, new: Option<&str>) -> Result<()> {
+    let Some(id) = case.strip_prefix("bank_").filter(|_| super::ledger::is_bank_case(case)).and_then(|n| n.parse::<i64>().ok()) else { return Ok(()) };
+    let Some(old) = old.filter(|o| Some(*o) != new) else { return Ok(()) };
+    if !super::journal::available(&tx.schema) {
+        return Ok(());
+    }
+    let hit = tx
+        .query_one(
+            &format!(
+                "SELECT Buchungsnr FROM {} WHERE Kontenrahmen = ? AND (Bankkonto_ID = ? OR Gegen_Bankkonto_ID = ? OR Soll_Konto = ? OR Haben_Konto = ?) ORDER BY ID LIMIT 1",
+                super::journal::TABLE
+            ),
+            &[Value::Text(chart.into()), Value::Int(id), Value::Int(id), Value::Text(old.into()), Value::Text(old.into())],
+        )
+        .await?;
+    if let Some(nr) = hit.and_then(|r| r.text("buchungsnr")) {
+        return Err(conflict(format!(
+            "Das Bankkonto {id} ist dem Sachkonto {old} zugeordnet und es gibt schon Buchungen (z. B. {nr}): die Zuordnung lässt sich nicht mehr ändern oder lösen – \
+             sonst stimmen Saldo, Bankabgleich, EÜR und DATEV-Export nicht mehr. Ein anderes Sachkonto nur für ein neues Bankkonto"
+        )));
+    }
+    Ok(())
+}
+
 /// Sets the account of `case` in `chart` (a new chart or case is a new row).
 /// `konto` None or "" clears the number; `bezeichnung` None keeps it.
 pub async fn set_account(db: &Db, actor: &Actor, chart: &str, case: &str, konto: Option<&str>, bezeichnung: Option<&str>) -> Result<Account> {
@@ -1669,10 +1698,12 @@ pub async fn set_account(db: &Db, actor: &Actor, chart: &str, case: &str, konto:
     let case = check_case(case)?;
     let konto = konto.map(str::trim).filter(|k| !k.is_empty()).map(check_account).transpose()?;
     let mut tx = db.begin(&actor.user).await?;
-    let found = tx
-        .query_one(&format!("SELECT ID FROM {ACCOUNTS} WHERE Kontenrahmen = ? AND Buchungsfall = ?{}", tx.for_update()), &[Value::Text(chart.clone()), Value::Text(case.clone())])
-        .await?
-        .and_then(|r| r.int("id"));
+    let row = tx
+        .query_one(&format!("SELECT ID, Konto FROM {ACCOUNTS} WHERE Kontenrahmen = ? AND Buchungsfall = ?{}", tx.for_update()), &[Value::Text(chart.clone()), Value::Text(case.clone())])
+        .await?;
+    let found = row.as_ref().and_then(|r| r.int("id"));
+    let old = row.as_ref().and_then(|r| r.text("konto")).map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    bank_mapping_guard(&mut tx, &chart, &case, old.as_deref(), konto.as_deref()).await?;
     let mut d = crate::data! {"konto" => konto.map(Value::Text).unwrap_or(Value::Null)};
     match bezeichnung {
         Some(b) if b.trim().is_empty() => {
@@ -1730,6 +1761,7 @@ pub async fn delete_account(db: &Db, actor: &Actor, id: i64) -> Result<()> {
     if left <= 1 && used > 0 {
         return Err(conflict(format!("Kontenrahmen {} wird von Firmendaten verwendet; die letzte Zuordnung bleibt", a.kontenrahmen)));
     }
+    bank_mapping_guard(&mut tx, &a.kontenrahmen, &a.buchungsfall, a.konto.as_deref(), None).await?;
     crud::delete(&mut tx, ACCOUNTS, id).await?;
     tx.commit().await?;
     Ok(())

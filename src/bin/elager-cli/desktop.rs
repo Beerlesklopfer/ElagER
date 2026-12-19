@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Desktop integration of elager-cli: notifications, the handler of
 //! `elager://` links (`register-url`) and the daemon's autostart (`autostart`),
@@ -58,7 +58,7 @@ pub fn notify(title: &str, body: &str, critical: bool, wait: bool) {
     {
         let _ = wait;
         let mut c = std::process::Command::new("notify-send");
-        c.args(["--app-name=ElageR", "--icon=elager-cli"]);
+        c.args(["--app-name=ElagER", "--icon=elager-cli"]);
         if critical {
             c.arg("--urgency=critical");
         }

@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Remote control of open GUIs by the AI.
 //!
-//! Every browser tab with ElageR keeps a WebSocket (`/api/ui/ws`, wss:// under
+//! Every browser tab with ElagER keeps a WebSocket (`/api/ui/ws`, wss:// under
 //! TLS) to the instance and reports where it is (page, open record). AI tools
 //! (`ui_*` in `mcp`) send it commands – go to a page, open a record, search,
 //! show a message – and wait for the tab's answer. Nothing here writes to the
@@ -445,7 +445,7 @@ impl UiHub {
 
     /// Starts watching a live stream of tab `target`, by default the camera tab of
     /// `user` used last, else any tab with a camera on (other stations may watch, too:
-    /// the caller is an authenticated ElageR user). The first viewer tells the tab to
+    /// the caller is an authenticated ElagER user). The first viewer tells the tab to
     /// start sending; every further viewer reads the same frames (one upload per stream).
     pub fn watch_stream(self: &std::sync::Arc<Self>, target: Option<u64>, user: &str, cam: StreamCam) -> Result<StreamViewer, StreamError> {
         let mut g = self.lock();
@@ -460,7 +460,7 @@ impl UiHub {
                 .filter(|(_, c)| has_camera(&c.state))
                 .max_by_key(|(_, c)| (c.user.eq_ignore_ascii_case(user), rank(c)))
                 .map(|(id, _)| *id)
-                .ok_or_else(|| StreamError::NotFound("Keine Oberfläche mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten".into()))?,
+                .ok_or_else(|| StreamError::NotFound("Keine Oberfläche mit eingeschalteter Kamera – in ElagER über den Kamera-Knopf oben rechts einschalten".into()))?,
         };
         let c = &g.clients[&client];
         let cameras: Vec<String> = c.state.get("cameras").and_then(J::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -590,7 +590,7 @@ impl UiHub {
             client
         };
         let Some(client) = client else {
-            return Ok(json!({"shown": false, "stored": true, "note": "Keine Oberfläche verbunden: die Antwort steht im Kamera-Chat, sobald ElageR wieder offen ist"}));
+            return Ok(json!({"shown": false, "stored": true, "note": "Keine Oberfläche verbunden: die Antwort steht im Kamera-Chat, sobald ElagER wieder offen ist"}));
         };
         let mut args = json!({"text": text.chars().take(500).collect::<String>()});
         if let Some(r) = request_id {
@@ -856,7 +856,7 @@ fn pick(g: &Inner, target: Option<u64>, user: Option<&str>, camera: bool) -> any
                     anyhow::bail!("Oberfläche #{t} gehört {} – Kamerabilder nur von eigenen Oberflächen", c.user);
                 }
                 if !has_camera(&c.state) {
-                    anyhow::bail!("Oberfläche #{t} hat keine Kamera eingeschaltet – in ElageR über den Kamera-Knopf oben rechts einschalten");
+                    anyhow::bail!("Oberfläche #{t} hat keine Kamera eingeschaltet – in ElagER über den Kamera-Knopf oben rechts einschalten");
                 }
             }
             t
@@ -868,8 +868,8 @@ fn pick(g: &Inner, target: Option<u64>, user: Option<&str>, camera: bool) -> any
             .max_by_key(|(_, c)| rank(c))
             .map(|(id, _)| *id)
             .ok_or_else(|| match user {
-                Some(u) => anyhow::anyhow!("Keine Oberfläche von {u} mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
-                None => anyhow::anyhow!("Keine Oberfläche mit eingeschalteter Kamera – in ElageR über den Kamera-Knopf oben rechts einschalten"),
+                Some(u) => anyhow::anyhow!("Keine Oberfläche von {u} mit eingeschalteter Kamera – in ElagER über den Kamera-Knopf oben rechts einschalten"),
+                None => anyhow::anyhow!("Keine Oberfläche mit eingeschalteter Kamera – in ElagER über den Kamera-Knopf oben rechts einschalten"),
             })?,
         None => g
             .clients
@@ -883,12 +883,12 @@ fn pick(g: &Inner, target: Option<u64>, user: Option<&str>, camera: bool) -> any
                     others.sort_unstable();
                     others.dedup();
                     anyhow::anyhow!(
-                        "Keine ElageR-Oberfläche von {u} verbunden (verbunden: {}) – mit user oder client_id eine andere wählen",
+                        "Keine ElagER-Oberfläche von {u} verbunden (verbunden: {}) – mit user oder client_id eine andere wählen",
                         others.join(", ")
                     )
                 }
-                Some(u) => anyhow::anyhow!("Keine ElageR-Oberfläche von {u} verbunden"),
-                None => anyhow::anyhow!("Keine ElageR-Oberfläche verbunden – ElageR im Browser öffnen"),
+                Some(u) => anyhow::anyhow!("Keine ElagER-Oberfläche von {u} verbunden"),
+                None => anyhow::anyhow!("Keine ElagER-Oberfläche verbunden – ElagER im Browser öffnen"),
             })?,
     };
     Ok(client)
@@ -1118,7 +1118,7 @@ mod tests {
     async fn command_roundtrip_and_errors() {
         let hub = std::sync::Arc::new(UiHub::default());
         let e = hub.command(None, None, "notify", json!({})).await.unwrap_err();
-        assert!(e.to_string().contains("Keine ElageR-Oberfläche"), "{e}");
+        assert!(e.to_string().contains("Keine ElagER-Oberfläche"), "{e}");
 
         let (a, mut rx_a) = hub.register("anna", json!({"view": "parts", "visible": true})).unwrap();
         let (hidden, _rx_h) = hub.register("anna", json!({"view": "parts", "visible": false})).unwrap();

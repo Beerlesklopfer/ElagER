@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Totals, checks and XML of `einvoice` (invented data only).
@@ -56,6 +56,8 @@ pub(crate) fn sample(small_business: bool) -> Doc {
         projekt: None,
         einleitung: default_intro(DocType::Rechnung).into(),
         angebot: None,
+        kontakt: None,
+        ansprechpartner: None,
     }
 }
 

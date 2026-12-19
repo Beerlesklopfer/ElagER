@@ -1,6 +1,6 @@
-# Entwicklungsplan & Roadmap (ElageR)
+# Entwicklungsplan & Roadmap (ElagER)
 
-ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
+ElagER ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
 
 Stand: 18.12.2026, `development` = 0.5.0 (DDL-Version 34).
 
@@ -57,7 +57,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 ### Lager-Ausbau (0.3) – geplant
 Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree (19.12.2026). Lagerfunktionen entstehen auf `release/0.3` und werden danach nach `development` gemergt.
 
-- [ ] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElageR (Vorbild Part-DB, inventree_kicad). In Arbeit.
+- [ ] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElagER (Vorbild Part-DB, inventree_kicad). In Arbeit (PR #198).
 - [ ] **Bauteil aus Shop-URL anlegen:** Link einfügen, Daten, Datenblatt und Preis werden ausgelesen (strukturierte Daten der Seite, sonst KI); Vorbild Part-DB „AI Web Extractor“.
 - [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB).
 - [ ] **Stückliste mit Staffelpreisen kalkulieren:** günstigster Lieferant je Losgröße, Übernahme ins Angebot (Vorbild KiCost).
@@ -70,10 +70,10 @@ Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki
 - Vorhanden und daher nicht aufgenommen: Lieferanten-Barcodes nach ISO 15434 (DigiKey, Mouser), LCSC und TME beim Wareneingang (`src/domain/scancode.rs`), Inventur. Ein Plugin-System lohnt erst mit weiteren Nutzern.
 
 ### EleLa-Kompatibilität – offen
-- [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElageR muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
-- [ ] **Anmeldung über die EleLa-Tabelle `recht`** (kommt laut EleLa-Doku mit V4.3; Bitte des EleLa-Autors: ein Webfrontend nutzt `recht` für die Anmeldung und ändert sie nie). Trigger gleichen EleLa → ElageR ab (Benutzername, E-Mail, gesperrt bei `Aktiv` = 0 oder `Geloescht` ≠ 0); ElageR schreibt nie in `recht`. Das EleLa-Passwort wird erst genutzt, wenn seine Speicherform geklärt ist (Klartext wird nicht übernommen). ElageR erkennt, ob `recht` vorhanden ist, und arbeitet ohne sie wie bisher mit `elager_benutzer`.
+- [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElagER muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
+- [ ] **Anmeldung über die EleLa-Tabelle `recht`** (kommt laut EleLa-Doku mit V4.3; Bitte des EleLa-Autors: ein Webfrontend nutzt `recht` für die Anmeldung und ändert sie nie). Trigger gleichen EleLa → ElagER ab (Benutzername, E-Mail, gesperrt bei `Aktiv` = 0 oder `Geloescht` ≠ 0); ElagER schreibt nie in `recht`. Das EleLa-Passwort wird erst genutzt, wenn seine Speicherform geklärt ist (Klartext wird nicht übernommen). ElagER erkennt, ob `recht` vorhanden ist, und arbeitet ohne sie wie bisher mit `elager_benutzer`.
   - Offen: Speicherform von `Passwort`, Format von `Rechte`, Bedeutung von `Status`, Unterscheidung Gruppen-/Personenzeilen (beim EleLa-Autor erfragen). Ob V4.3 öffentlich herunterladbar wird, ist offen (Hinweis auf mmvisual.de zu CRA); ohne V4.3-Datenbank kein Test.
-  - Testkette in der CI (SQLite, PostgreSQL, MariaDB): Abgleich bei Anlegen, Ändern, Sperren, Löschen, Umbenennen durch direkte SQL-Schreibzugriffe; kein Schreibweg von ElageR (REST, MCP, Trigger) ändert `recht` (Prüfsumme vorher/nachher); gesperrte Benutzer verlieren Anmeldung und Sitzung; Passwortprüfung ohne Benutzer-Aufzählung, Sperre nach Fehlversuchen; kein Passwort in Logs, Antworten, Audit oder Backups; Upgrade und `db uninstall` entfernen die Trigger, `recht` bleibt unverändert. Die CI erzeugt einen Testbericht (JUnit + Markdown je Datenbank), der bei Releases an die Release-Notes angehängt wird.
+  - Testkette in der CI (SQLite, PostgreSQL, MariaDB): Abgleich bei Anlegen, Ändern, Sperren, Löschen, Umbenennen durch direkte SQL-Schreibzugriffe; kein Schreibweg von ElagER (REST, MCP, Trigger) ändert `recht` (Prüfsumme vorher/nachher); gesperrte Benutzer verlieren Anmeldung und Sitzung; Passwortprüfung ohne Benutzer-Aufzählung, Sperre nach Fehlversuchen; kein Passwort in Logs, Antworten, Audit oder Backups; Upgrade und `db uninstall` entfernen die Trigger, `recht` bleibt unverändert. Die CI erzeugt einen Testbericht (JUnit + Markdown je Datenbank), der bei Releases an die Release-Notes angehängt wird.
 
 ### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
 - [x] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
@@ -87,7 +87,7 @@ Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki
 - [x] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
 ### Finanzbuchhaltung (0.5) – geplant
-Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
+Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElagER nicht.
 
 - [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
 - [x] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, Zahlung (Bank, Kasse, PayPal), Storno, offene Verbindlichkeiten, Kreditorennummern 70000–99999, DDL v35.
@@ -101,6 +101,9 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
 - [x] **Privateinlage, Eigenbeleg, Einlagebeleg** (v37): Zahlungsart privat (Aufwand an Privateinlagen), Eigenbeleg für fehlende Originale und Einlagebeleg (Sacheinlage) als PDF mit Anhängen, Positionen aus Lagerbewegungen.
 - [x] **Ergebnis je Projekt**: Erlöse aus Rechnungen minus Aufwand aus Eingangsbelegen des Projekts (auch über die Bestellung), nach Aufwandsart, Marge, bezahlt/offen, Zeitraum; Reiter im Projekt und unter Buchhaltung, REST und MCP `project_result`.
+- [ ] **J7 Kontenrahmen-Verwaltung** (Einstellungen → Kontenrahmen): alle Konten von SKR03/SKR04 mit Suche und Filter (Typ, Klasse, EÜR-Zeile, Herkunft scka/GnuCash/ElagER/eigen, bebucht ja/nein); Bezeichnung, Typ und EÜR-Zeile änderbar; eigene Konten anlegen (Nummernbereich des Kontenrahmens geprüft); Konten deaktivieren statt löschen, bebuchte Konten nie löschbar; Zuordnung der Buchungsfälle in derselben Maske; Kennzeichen „Steuerberater prüft“ als eigenes Feld statt im Kontonamen (Zusatz bei Privateinlagen entfällt); Abgleich mit der mitgelieferten Vorlage (neue Konten übernehmen, eigene Änderungen behalten); Import und Export als CSV; jede Änderung im Änderungsprotokoll (GoBD); REST und MCP.
+- [ ] **Anlagevermögen**: Buchungsfall für Wirtschaftsgüter über der GWG-Grenze (z. B. Computerhardware, Nutzungsdauer 1 Jahr nach BMF-Schreiben zu digitalen Wirtschaftsgütern), Anlagenverzeichnis mit AfA und Restwert, Sacheinlagen von Anlagegütern (Einlagewert); Grundlage für das AVEÜR.
+- [ ] **Datenaustausch mit „tax“ (Buhl Data Service)**: Anlage EÜR, Anlagenverzeichnis, Belege (PDF) sowie Privateinlagen und -entnahmen; Format folgt den Import-Möglichkeiten der installierten tax-Version (öffentlich nicht dokumentiert).
 - [ ] Antworten an der Rechnung oder Bestellung selbst anzeigen; Gutschriften/Erstattungen von Lieferanten; Vorsteuer bei Regelbesteuerung (offene Punkte 11–14 in `docs/BUCHHALTUNG.md`).
 
 ---
@@ -108,7 +111,7 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 ## 4. Ordnerstruktur
 
 ```text
-ElageR/
+ElagER/
 ├── Cargo.toml              # Programm elager und elager-cli
 ├── src/
 │   ├── main.rs             # Server: REST, Weboberfläche, MCP, WebDAV, Git

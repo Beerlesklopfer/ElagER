@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The mail app's operations on any [`MailStore`]: the folder tree with the
@@ -54,7 +54,7 @@ pub fn find_special<'a>(folders: &'a [FolderView], s: Special) -> Option<&'a Fol
     None
 }
 
-/// What ElageR creates for a missing special folder: the usual English name
+/// What ElagER creates for a missing special folder: the usual English name
 /// (below the server's prefix), the special-use attribute, the German label.
 fn created_as(s: Special) -> Option<(&'static str, &'static str, &'static str)> {
     match s {
@@ -65,7 +65,7 @@ fn created_as(s: Special) -> Option<(&'static str, &'static str, &'static str)> 
     }
 }
 
-/// The special folders ElageR needs (Entwürfe, Papierkorb, Gesendet) that
+/// The special folders ElagER needs (Entwürfe, Papierkorb, Gesendet) that
 /// the server's list `list` lacks, as German labels (`configured_sent`: the
 /// account's folder Gesendet).
 pub fn missing_specials(list: &[FolderInfo], configured_sent: Option<&str>) -> Vec<String> {
@@ -87,7 +87,7 @@ pub async fn ensure_special<S: MailStore>(s: &mut S, folders: &[FolderView], sp:
     if let Some(f) = find_special(folders, sp) {
         return Ok(f.name.clone());
     }
-    let (base, attr, label) = created_as(sp).ok_or_else(|| invalid("Diesen Sonderordner legt ElageR nicht an"))?;
+    let (base, attr, label) = created_as(sp).ok_or_else(|| invalid("Diesen Sonderordner legt ElagER nicht an"))?;
     let list = s.folders().await?;
     if let Some(f) = find_special(&folder_tree(&list, None), sp) {
         return Ok(f.name.clone());
@@ -681,7 +681,7 @@ mod tests {
         assert!(s.folders["Drafts"].messages.values().all(|(f, _)| f.contains(&"\\Draft".to_string())));
     }
 
-    /// Without UIDPLUS ElageR never expunges: moving (no MOVE either) and
+    /// Without UIDPLUS ElagER never expunges: moving (no MOVE either) and
     /// replacing a draft only mark \Deleted, the marked ones disappear from
     /// the list, deleting for good is refused.
     #[tokio::test]

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # elager-cli: enable the workstation daemon for all users (starts at their next
 # login), only on the first installation: an upgrade keeps an admin's
@@ -16,6 +16,6 @@ if [ "$1" = configure ] && [ -z "$2" ] && command -v systemctl >/dev/null 2>&1; 
     systemctl --global enable elager-cli.service >/dev/null 2>&1 || true
     echo "elager-cli-Daemon eingeschaltet: startet bei der nächsten Anmeldung."
     echo "Sofort starten: systemctl --user start elager-cli  ·  Für einen Benutzer abschalten: systemctl --user mask --now elager-cli"
-    echo "Anmelden: elager-cli login --server https://<ElageR-Server>"
+    echo "Anmelden: elager-cli login --server https://<ElagER-Server>"
 fi
 exit 0

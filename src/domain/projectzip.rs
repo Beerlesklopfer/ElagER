@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A project folder from a ZIP ("Projektordner hochladen"): the archive of a KiCad
@@ -49,7 +49,7 @@ pub static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 /// Why the upload is unavailable, for the user.
 pub fn not_configured(fa: &FileAccess) -> String {
     let base = "Projektordner-Ablage ist nicht eingerichtet: in der ElageR.ini unter [Dateien] ProjektRoot \
-                (oder --project-root) einen Ordner innerhalb eines DocRoot eintragen und ElageR neu starten";
+                (oder --project-root) einen Ordner innerhalb eines DocRoot eintragen und ElagER neu starten";
     match &fa.project_root_error {
         Some(e) => format!("{base} ({e})"),
         None => base.to_string(),
@@ -104,7 +104,7 @@ pub struct Options {
     /// The project already has a folder with content: link the new one anyway
     /// (the old folder stays untouched).
     pub replace_link: bool,
-    /// The logged-in ElageR user uploading (None: token or this computer, no
+    /// The logged-in ElagER user uploading (None: token or this computer, no
     /// user): a project folder locked by anyone else refuses the upload.
     pub writer: Option<String>,
 }

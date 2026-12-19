@@ -4,6 +4,8 @@
 # J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); SKR04 gegen die GnuCash-Vorlage SKR04 abgeglichen,
 # SKR03 1210 (PayPal), 3100, 4964, 1571/1576 nicht in der GnuCash-Vorlage SKR03 (beta): Steuerberater prüft.
 # J3 (18.12.2026): privatentnahme für manuelle Buchungen (SKR03 1800 / SKR04 2100, Steuerberater prüft). Der vollständige Kontenrahmen steht in skr03_konten.csv.
+# J4 (19.12.2026): saldenvortrag für die Eröffnungsbuchung eines Zahlungskontos (SKR03 9000 / SKR04 9000 Saldenvorträge Sachkonten, Steuerberater prüft).
+# WE/RE (19.12.2026): we_re_verrechnung für Wareneingang ohne Rechnung (SKR03 1792 / SKR04 3630 Sonstige Verrechnungskonten (Interimskonto); kein eigenes WE/RE-Konto im Standard, Steuerberater prüft).
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR03;erloese_19;8400;Erlöse 19 % USt
@@ -34,3 +36,5 @@ SKR03;software;4964;Aufwendungen für die zeitlich befristete Überlassung von R
 SKR03;fremdleistung;3100;Fremdleistungen
 SKR03;vorsteuer_19;1576;Abziehbare Vorsteuer 19 %
 SKR03;vorsteuer_7;1571;Abziehbare Vorsteuer 7 %
+SKR03;saldenvortrag;9000;Saldenvorträge Sachkonten (Eröffnungsbuchung, Steuerberater prüft)
+SKR03;we_re_verrechnung;1792;WE/RE-Verrechnung (Wareneingang ohne Rechnung, Steuerberater prüft)

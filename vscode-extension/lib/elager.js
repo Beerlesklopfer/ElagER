@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 'use strict';
 
-// HTTP access to the ElageR server with Node built-ins only: camera tabs, the MJPEG
+// HTTP access to the ElagER server with Node built-ins only: camera tabs, the MJPEG
 // live stream and the MCP camera tools. The token always goes in the Authorization
 // header, never in the URL.
 
@@ -49,7 +49,7 @@ function request(url, opts) {
 }
 
 /**
- * The text of an error answer: ElageR sends {error: "..."}.
+ * The text of an error answer: ElagER sends {error: "..."}.
  * @param {number} status
  * @param {string} body
  */

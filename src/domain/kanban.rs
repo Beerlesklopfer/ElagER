@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Kanban cards of variants, put together from the database and printed by the
 //! server (no browser needed): part, variant, places, supplier, maker, minimum

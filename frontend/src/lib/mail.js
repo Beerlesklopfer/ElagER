@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the mail app (views/Mail.svelte): addresses, list sorting,
 // keyboard shortcuts as in Evolution, download names. No DOM, no API.
@@ -136,29 +136,22 @@ export const specialFolder = (folders, kind) => (folders ?? []).find((f) => f.sp
 /** Total size (bytes) of base64 data once decoded. */
 export const base64Size = (b64) => Math.floor((String(b64 ?? '').length * 3) / 4);
 
-/** The signature block: the separator line „-- “ (with the space) and the text. */
-export function signatureBlock(sig) {
-  return sig && sig.trim() ? `-- \n${sig}` : '';
+/** The footer block: the separator line „-- “ (with the space) and the text. */
+export function footerBlock(footer) {
+  return footer && footer.trim() ? `-- \n${footer}` : '';
 }
 
 /**
- * The text of a new mail, reply or forward with the account's signature:
+ * The text of a new mail, reply or forward with the footer of the
+ * organisation (the same for every account, with the user's clerk data):
  * an empty text gets it after two blank lines; a reply or forward gets it
- * above the quoted original (the user writes on top). Never twice.
+ * above the quoted original (the user writes on top). Never twice – the
+ * server adds it only to a mail that has neither it nor a line „-- “.
  */
-export function withSignature(text, sig) {
-  const block = signatureBlock(sig);
+export function withFooter(text, footer) {
+  const block = footerBlock(footer);
   const t = text ?? '';
   if (!block || t.includes(block)) return t;
   if (!t.trim()) return `\n\n${block}`;
   return `\n\n${block}\n\n${t.replace(/^\s+/, '')}`;
-}
-
-/** Swaps the signature of the old account for the new one's (account changed while writing). */
-export function swapSignature(text, oldSig, newSig) {
-  const oldBlock = signatureBlock(oldSig);
-  const newBlock = signatureBlock(newSig);
-  const t = text ?? '';
-  if (oldBlock && t.includes(oldBlock)) return newBlock ? t.replace(oldBlock, newBlock) : t.replace(`\n\n${oldBlock}`, '').replace(oldBlock, '');
-  return newBlock ? withSignature(t, newSig) : t;
 }

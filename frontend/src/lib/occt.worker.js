@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Triangulates one STEP file with OpenCascade (occt-import-js, LGPL-2.1) off the
 // main thread, so the page stays responsive. The page terminates the worker after

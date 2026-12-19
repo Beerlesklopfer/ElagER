@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 600" width="920" height="600" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="14">
-  <title id="t">Aufbau von ElageR im Serverbetrieb</title>
+  <title id="t">Aufbau von ElagER im Serverbetrieb</title>
   <desc id="d">Auf dem Arbeitsplatz laufen Browser, elager-cli (Daemon) und KiCad; ein KI-Client spricht über MCP. Alle gehen über nginx (HTTPS) zum Server elager auf 127.0.0.1:8484. elager liest und schreibt die EleLa-Datenbank mit den eigenen elager-Tabellen, hält Bibliothek, Projektordner und Firmware als Git-Repositories und benutzt kicad-cli für die 3D-Ansicht. EleLa kann parallel auf dieselbe Datenbank zugreifen.</desc>
-  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <marker id="pfeil" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -19,7 +19,7 @@
 
   <rect x="36" y="62" width="250" height="62" fill="#fff" stroke="#000"/>
   <text x="50" y="86" font-weight="bold">Browser</text>
-  <text x="50" y="106">Oberfläche von ElageR</text>
+  <text x="50" y="106">Oberfläche von ElagER</text>
 
   <rect x="36" y="176" width="250" height="92" fill="#fff" stroke="#000"/>
   <text x="50" y="200" font-weight="bold">elager-cli (Daemon)</text>

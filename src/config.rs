@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Verbindungskonfiguration – direkt aus der `EleLa.ini` (Drop-in-Betrieb)
@@ -9,7 +9,7 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Ausschnitt der EleLa.ini, den ElageR auswertet.
+/// Ausschnitt der EleLa.ini, den ElagER auswertet.
 #[derive(Debug, Clone, Default)]
 pub struct EleLaIni {
     pub path: PathBuf,
@@ -91,7 +91,7 @@ impl EleLaIni {
             Ok(format!("mysql://{cred}{host}:{port}/{}", enc(db)))
         } else {
             bail!(
-                "Das EleLa-Datenbankprotokoll '{proto}' wird von ElageR (noch) nicht unterstützt. \
+                "Das EleLa-Datenbankprotokoll '{proto}' wird von ElagER (noch) nicht unterstützt. \
                  Unterstützt: SQLite, PostgreSQL, MySQL/MariaDB."
             )
         }

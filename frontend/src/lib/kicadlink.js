@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // "In KiCad öffnen" in server mode: the per-browser choice "do not show the dialog
 // again" (localStorage, like the other per-browser settings) and the texts the

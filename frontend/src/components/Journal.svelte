@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Sales → bookkeeping (#/sales/journal): the booking journal (read only, filterable
@@ -9,6 +9,7 @@
   // Projekt" is ProjectResult (#/sales/journal?tab=ergebnis). #/sales/journal?eingangsbeleg=<id>
   // opens that incoming document. J3: "Manuelle Buchung" (own receipt, ManualBooking) and
   // its reversal; the tabs account sheet, trial balance, EÜR and periods are Ledger.
+  // J4: "Bankabgleich" (#/sales/journal?tab=bank) is BankReconciliation.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask, askText } from '../lib/confirm.svelte.js';
@@ -19,19 +20,40 @@
   import Ledger from './Ledger.svelte';
   import ManualBooking from './ManualBooking.svelte';
   import DatevExport from './DatevExport.svelte';
-  import { route } from '../lib/router.svelte.js';
+  import BankReconciliation from './BankReconciliation.svelte';
+  import GoodsNotInvoiced from './GoodsNotInvoiced.svelte';
+  import { route, replaceHash } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  // 'journal' | 'open' | 'incoming' | 'payables' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
+  // 'journal' | 'open' | 'incoming' | 'payables' | 'wenr' | 'bank' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
   let mode = $state('journal');
   const LEDGER = ['sheet', 'trial', 'euer', 'periods'];
-  const openDoc = $derived(Number(route.query.eingangsbeleg) || null);
+  // A deep link #/sales/journal?eingangsbeleg=<id> opens the document once: the id is
+  // taken over here and removed from the address, so changing tabs (which remounts the
+  // incoming documents list) does not open the dialog again.
+  let openDoc = $state(null);
   $effect(() => {
-    if (openDoc) mode = 'incoming';
-    else if (route.query.tab === 'ergebnis') mode = 'results';
+    const id = Number(route.query.eingangsbeleg) || null;
+    if (!id) return;
+    openDoc = id;
+    mode = 'incoming';
+    const q = new URLSearchParams(route.query);
+    q.delete('eingangsbeleg');
+    q.delete('tab');
+    const qs = q.toString();
+    replaceHash(`#/${route.view}${route.id ? `/${route.id}` : ''}${qs ? `?${qs}` : ''}`);
+  });
+  // taken over by the list (onopened) or the tab left: forgotten, coming back shows
+  // only the list, and the same id linked again opens the dialog again
+  $effect(() => { if (mode !== 'incoming') openDoc = null; });
+  $effect(() => {
+    if (route.query.eingangsbeleg) return;
+    if (route.query.tab === 'ergebnis') mode = 'results';
     else if (LEDGER.includes(route.query.tab)) mode = route.query.tab;
     else if (route.query.tab === 'datev') mode = 'datev';
+    else if (route.query.tab === 'bank') mode = 'bank';
+    else if (route.query.tab === 'wenr') mode = 'wenr';
   });
   let manualOpen = $state(false);
   // a manual booking (own receipt) is reversed by a mirrored booking, never changed
@@ -53,7 +75,7 @@
   let timer;
 
   async function load() {
-    if (mode === 'incoming' || mode === 'payables' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)) return;
+    if (mode === 'incoming' || mode === 'payables' || mode === 'wenr' || mode === 'bank' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)) return;
     try {
       if (mode === 'journal') rows = await api.get(`/sales/journal${qs({ periode, konto: konto.trim(), beleg: beleg.trim() })}`);
       else items = await api.get('/sales/journal/open-items');
@@ -101,13 +123,15 @@
       <button role="tab" aria-selected={mode === 'open'} class:on={mode === 'open'} onclick={() => (mode = 'open')}>{t('journal.open_items')}</button>
       <button role="tab" aria-selected={mode === 'incoming'} class:on={mode === 'incoming'} onclick={() => (mode = 'incoming')}>{t('incoming.title')}</button>
       <button role="tab" aria-selected={mode === 'payables'} class:on={mode === 'payables'} onclick={() => (mode = 'payables')}>{t('incoming.payables')}</button>
+      <button role="tab" aria-selected={mode === 'wenr'} class:on={mode === 'wenr'} onclick={() => (mode = 'wenr')} title={t('wenr.hint')}>{t('wenr.tab')}</button>
+      <button role="tab" aria-selected={mode === 'bank'} class:on={mode === 'bank'} onclick={() => (mode = 'bank')}>{t('bank.tab')}</button>
       <button role="tab" aria-selected={mode === 'results'} class:on={mode === 'results'} onclick={() => (mode = 'results')}>{t('journal.results')}</button>
       {#each LEDGER as m (m)}
         <button role="tab" aria-selected={mode === m} class:on={mode === m} onclick={() => (mode = m)}>{t(`ledger.tab.${m}`)}</button>
       {/each}
       <button role="tab" aria-selected={mode === 'datev'} class:on={mode === 'datev'} onclick={() => (mode = 'datev')}>{t('datev.tab')}</button>
     </div>
-    {#if mode === 'incoming' || mode === 'payables' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)}
+    {#if mode === 'incoming' || mode === 'payables' || mode === 'wenr' || mode === 'bank' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)}
       <span class="grow"></span>
     {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
@@ -124,11 +148,15 @@
     <Ledger bind:mode />
   {:else if mode === 'datev'}
     <DatevExport />
+  {:else if mode === 'bank'}
+    <BankReconciliation />
+  {:else if mode === 'wenr'}
+    <GoodsNotInvoiced />
   {:else if mode === 'results'}
     <section class="panel"><ProjectResult /></section>
   {:else if mode === 'incoming' || mode === 'payables'}
     <p class="small muted">{t('incoming.intro')}</p>
-    <IncomingDocs view={mode} openId={mode === 'incoming' ? openDoc : null} />
+    <IncomingDocs view={mode} openId={mode === 'incoming' ? openDoc : null} onopened={() => (openDoc = null)} />
   {:else}
   <p class="small muted">{t('journal.intro')}</p>
 

@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Clipboard with fallback: navigator.clipboard only exists on HTTPS/localhost,
-// ElageR is often opened over plain http in the LAN.
+// ElagER is often opened over plain http in the LAN.
 export async function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);

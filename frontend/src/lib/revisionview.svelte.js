@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // "Stornierte zeigen": cancelled revisions (status 4) are hidden by default.
 // The choice is remembered per browser and shared by the revisions list and

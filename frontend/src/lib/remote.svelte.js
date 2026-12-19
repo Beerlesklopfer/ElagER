@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Remote control by the AI: this tab keeps a WebSocket to the server (wss:// under HTTPS),
 // reports where it is and carries out the AI's commands (show a page, search, message).

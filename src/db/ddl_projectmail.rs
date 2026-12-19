@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DDL of the project mail folders (extension v33, `domain::projectmail`).
@@ -10,7 +10,7 @@
 //!   UTF-7), the account that holds it (`Konto`, short name), and the state
 //!   of the last folder step (`Status`, `Fehler`, `Geprueft`). A project
 //!   without a row has the switch off.
-//! * `elager_mail_ablage` – what ElageR filed into project folders: `Art`
+//! * `elager_mail_ablage` – what ElagER filed into project folders: `Art`
 //!   `gesendet` (a copy of a sent invoice, offer or purchase order; its
 //!   Message-ID is what replies are matched against) or `antwort` (a reply
 //!   moved from INBOX). Unique per (Art, Message_ID, Projekt_ID): a reply is

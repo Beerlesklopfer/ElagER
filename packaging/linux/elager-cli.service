@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # The elager-cli daemon of a workstation as a systemd user service (package
@@ -14,7 +14,7 @@
 # (exec, same PID) at a quiet moment: no restart of the unit needed.
 
 [Unit]
-Description=ElageR workstation daemon (elager-cli)
+Description=ElagER workstation daemon (elager-cli)
 Documentation=man:elager-cli(1)
 After=graphical-session.target
 StartLimitIntervalSec=300

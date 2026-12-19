@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! ECAD data of the variants of a part, as EleLa stores it:
@@ -7,7 +7,7 @@
 //! - footprints at the variant's package: `gehause.LibraryRef`, a JSON object
 //!   `{"F1": "<Library>:<Footprint>", "F2": …}` (one entry per footprint),
 //! - 3D models are not in the database: they are read from the footprint files,
-//! - CAD files linked directly to the variant (ElageR table `elager_cad`, see
+//! - CAD files linked directly to the variant (ElagER table `elager_cad`, see
 //!   `cadfiles`), independent of a package.
 //!
 //! Symbols and footprints are resolved against the local KiCad library tables
@@ -88,9 +88,9 @@ pub struct PartCad {
     /// or resolution is off (server in the network without token)
     pub kicad_config: Option<String>,
     pub resolved: bool,
-    /// table `elager_cad` exists (ElageR extension v2), files can be linked
+    /// table `elager_cad` exists (ElagER extension v2), files can be linked
     pub files_available: bool,
-    /// installed ElageR extension version (None: not installed)
+    /// installed ElagER extension version (None: not installed)
     pub extension_version: Option<i64>,
     pub variants: Vec<VariantCad>,
 }

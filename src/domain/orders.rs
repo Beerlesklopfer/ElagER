@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bestellwesen (`bestellen`): Vorschlag → bestellt → geliefert → eingelagert.
@@ -22,6 +22,185 @@ pub struct OrderFilter {
     pub variante_id: Option<i64>,
     pub q: Option<String>,
     pub limit: Option<i64>,
+    /// Display states ([`DISPLAY`]), derived ones included (`ab_erhalten`, `abgeschlossen`).
+    pub anzeige: Option<Vec<String>>,
+}
+
+/// Key of each line's display state (`anzeige_status`) in [`list`].
+pub const DISPLAY_KEY: &str = "anzeige_status";
+/// Derived display states: the EleLa column keeps its code (1 resp. 3) – EleLa
+/// itself must never see a value it does not know.
+pub const SHOW_AB: &str = "ab_erhalten";
+pub const SHOW_DONE: &str = "abgeschlossen";
+
+/// The display states in the order of the order's life (later and cancelled
+/// last) with the EleLa code each one stands on.
+pub const DISPLAY: &[(&str, i64)] = &[
+    ("offen", BEST_OFFEN),
+    ("bestellt", codes::BEST_BESTELLT),
+    (SHOW_AB, codes::BEST_BESTELLT),
+    ("geliefert", codes::BEST_GELIEFERT),
+    ("teillieferung", BEST_TEILLIEFERUNG),
+    ("eingelagert", BEST_EINGELAGERT),
+    (SHOW_DONE, BEST_EINGELAGERT),
+    ("spaeter", 4),
+    ("storniert", codes::BEST_STORNIERT),
+];
+
+/// The display state of EleLa status `code` before anything is derived.
+fn base_display(code: i64) -> &'static str {
+    DISPLAY.iter().find(|(k, c)| *c == code && *k != SHOW_AB && *k != SHOW_DONE).map(|(k, _)| *k).unwrap_or("unbekannt")
+}
+
+/// (line, other id) pairs of `sql` (with `{ids}` for the placeholders of `ids`).
+async fn pairs(db: &Db, sql: &str, ids: &[i64]) -> Result<Vec<(i64, i64)>> {
+    let mut out = Vec::new();
+    for chunk in ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+        for r in db.query(&sql.replace("{ids}", &marks), &params).await? {
+            if let (Some(a), Some(b)) = (r.int("line"), r.int("other")) {
+                out.push((a, b));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Order lines of `ids` (status bestellt) with an order confirmation that was
+/// received and not set aside (`neu` or `uebernommen`): assigned to the line,
+/// or answering the purchase order the line is on.
+async fn lines_with_ab(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+    use crate::db::ddl_orderconf::{POS as AB_POS, TABLE as AB};
+    let schema = db.schema().await.clone();
+    let mut out = std::collections::HashSet::new();
+    if ids.is_empty() || !super::orderconf::available(&schema) {
+        return Ok(out);
+    }
+    let live = format!("a.Status IN ('{}', '{}')", super::orderconf::NEW, super::orderconf::APPLIED);
+    let sql = format!("SELECT p.Bestellen_ID AS line, a.ID AS other FROM {AB_POS} p JOIN {AB} a ON a.ID = p.AB_ID WHERE {live} AND p.Bestellen_ID IN ({{ids}})");
+    out.extend(pairs(db, &sql, ids).await?.into_iter().map(|(l, _)| l));
+    if schema.has_table(super::purchase_order::POS) {
+        let sql = format!(
+            "SELECT bp.Bestellen_ID AS line, a.ID AS other FROM {} bp JOIN {AB} a ON a.Bestellung_ID = bp.Bestellung_ID WHERE {live} AND bp.Bestellen_ID IN ({{ids}})",
+            super::purchase_order::POS
+        );
+        out.extend(pairs(db, &sql, ids).await?.into_iter().map(|(l, _)| l));
+    }
+    Ok(out)
+}
+
+/// Order lines of `ids` (status eingelagert) that are settled: invoiced in
+/// full and paid. The incoming documents of the line – cleared against its
+/// receipts on WE/RE (`elager_buchung.Bewegung_ID`), on the purchase order of
+/// the line, or naming the line's order number (`Lieferant_Auftrag`, same
+/// supplier, compared like `we_re::norm_order`) – discarded and cancelled ones
+/// aside: at least one invoice (not only credit notes), every one of them
+/// released and `bezahlt` (balance 0). And the line itself is invoiced: its
+/// own receipts have nothing open on WE/RE (`we_re::lines_cleared`), or a
+/// released final invoice (`Schlussrechnung`) is among its documents. An
+/// invoice of the purchase order alone does not settle every line of it
+/// (partial invoices).
+async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+    use super::incoming as inc;
+    use super::we_re::norm_order;
+    let schema = db.schema().await.clone();
+    let mut out = std::collections::HashSet::new();
+    if ids.is_empty() || !inc::available(&schema) {
+        return Ok(out);
+    }
+    let mut links: Vec<(i64, i64)> = Vec::new();
+    if super::journal::has_movement(&schema) && super::journal::has_incoming(&schema) && schema.has_table("bauteilbewegung") {
+        let sql = format!(
+            "SELECT DISTINCT m.Bestellen_ID AS line, j.Eingangsbeleg_ID AS other FROM {} j JOIN bauteilbewegung m ON m.ID = j.Bewegung_ID \
+             WHERE j.Eingangsbeleg_ID IS NOT NULL AND m.Bestellen_ID IN ({{ids}})",
+            super::journal::TABLE
+        );
+        links.extend(pairs(db, &sql, ids).await?);
+    }
+    if schema.has_table(super::purchase_order::POS) {
+        let sql = format!(
+            "SELECT bp.Bestellen_ID AS line, e.ID AS other FROM {} bp JOIN {} e ON e.Bestellung_ID = bp.Bestellung_ID WHERE bp.Bestellen_ID IN ({{ids}})",
+            super::purchase_order::POS,
+            inc::TABLE
+        );
+        links.extend(pairs(db, &sql, ids).await?);
+    }
+    if inc::has_order_ref(&schema) {
+        // the order number is compared in Rust (letters and digits, upper
+        // case): no collation mix between EleLa's and ElagER's columns
+        let mut wanted: std::collections::HashMap<i64, Vec<(i64, String)>> = std::collections::HashMap::new();
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+            let sql = format!(
+                "SELECT ID AS id, Auftrag AS auftrag, CASE WHEN UseLief12 = 2 THEN Lief2_Adr_ID ELSE Lief1_Adr_ID END AS adr FROM bestellen WHERE ID IN ({marks})"
+            );
+            for r in db.query(&sql, &params).await? {
+                let a = norm_order(&r.text("auftrag").unwrap_or_default());
+                if let (Some(l), Some(adr), false) = (r.int("id"), r.int("adr"), a.is_empty()) {
+                    wanted.entry(adr).or_default().push((l, a));
+                }
+            }
+        }
+        let adrs: Vec<i64> = wanted.keys().copied().collect();
+        for chunk in adrs.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+            let sql = format!("SELECT ID AS id, Adr_ID AS adr, Lieferant_Auftrag AS auftrag FROM {} WHERE Lieferant_Auftrag IS NOT NULL AND Adr_ID IN ({marks})", inc::TABLE);
+            for r in db.query(&sql, &params).await? {
+                let (Some(doc), Some(adr)) = (r.int("id"), r.int("adr")) else { continue };
+                let a = norm_order(&r.text("auftrag").unwrap_or_default());
+                for (l, _) in wanted.get(&adr).into_iter().flatten().filter(|(_, x)| !a.is_empty() && *x == a) {
+                    links.push((*l, doc));
+                }
+            }
+        }
+    }
+    let mut doc_ids: Vec<i64> = links.iter().map(|(_, d)| *d).collect();
+    doc_ids.sort_unstable();
+    doc_ids.dedup();
+    let docs = inc::docs_by_id(db, &doc_ids).await?;
+    let mut by_line: std::collections::HashMap<i64, Vec<&inc::IncomingDoc>> = std::collections::HashMap::new();
+    for (l, d) in &links {
+        if let Some(doc) = docs.get(d).filter(|x| x.status != inc::DISCARDED && x.status != inc::CANCELLED) {
+            let v = by_line.entry(*l).or_default();
+            if !v.iter().any(|x| x.id == doc.id) {
+                v.push(doc);
+            }
+        }
+    }
+    let lines: Vec<i64> = by_line.keys().copied().collect();
+    let cleared = super::we_re::lines_cleared(db, &lines).await?;
+    for (l, v) in by_line {
+        let all_paid = v.iter().all(|d| d.status == inc::RELEASED && d.zahlstatus.as_deref() == Some(inc::PAY_PAID));
+        let invoiced = cleared.contains(&l) || v.iter().any(|d| d.schlussrechnung && !d.gutschrift);
+        if all_paid && invoiced && v.iter().any(|d| !d.gutschrift) {
+            out.insert(l);
+        }
+    }
+    Ok(out)
+}
+
+/// Sets the display state of every row ([`DISPLAY_KEY`]): the EleLa status,
+/// `ab_erhalten` for an ordered line with an order confirmation,
+/// `abgeschlossen` for a stored line whose supplier invoices are paid.
+/// Never written to the database.
+pub async fn annotate(db: &Db, rows: &mut [Row]) -> Result<()> {
+    let of = |code: i64| rows.iter().filter(|r| r.int("status").unwrap_or(0) == code).filter_map(|r| r.int("id")).collect::<Vec<i64>>();
+    let ab = lines_with_ab(db, &of(codes::BEST_BESTELLT)).await?;
+    let done = lines_settled(db, &of(BEST_EINGELAGERT)).await?;
+    for r in rows.iter_mut() {
+        let id = r.int("id").unwrap_or(0);
+        let code = r.int("status").unwrap_or(0);
+        let show = match code {
+            codes::BEST_BESTELLT if ab.contains(&id) => SHOW_AB,
+            BEST_EINGELAGERT if done.contains(&id) => SHOW_DONE,
+            c => base_display(c),
+        };
+        r.insert(DISPLAY_KEY.into(), Value::Text(show.into()));
+    }
+    Ok(())
 }
 
 pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
@@ -38,6 +217,19 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
                 st.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",")
             ));
         }
+    }
+    let shown: Option<Vec<String>> = f.anzeige.as_ref().map(|v| v.iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()).filter(|v: &Vec<String>| !v.is_empty());
+    if let Some(v) = &shown {
+        let mut codes_of: Vec<i64> = Vec::new();
+        for k in v {
+            let c = DISPLAY.iter().find(|(d, _)| d == k).map(|(_, c)| *c).ok_or_else(|| {
+                invalid(format!("Anzeigestatus „{k}“ unbekannt: {}", DISPLAY.iter().map(|(d, _)| *d).collect::<Vec<_>>().join(", ")))
+            })?;
+            codes_of.push(c);
+        }
+        codes_of.sort_unstable();
+        codes_of.dedup();
+        wh.push(format!("o.Status IN ({})", codes_of.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",")));
     }
     if let Some(l) = f.lieferant_id {
         wh.push("(o.Lief1_Adr_ID = ? OR o.Lief2_Adr_ID = ?)".into());
@@ -58,7 +250,8 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
             p.push(super::like(q));
         }
     }
-    db.query(
+    let limit = f.limit.unwrap_or(1000).clamp(1, 10000);
+    let mut rows = db.query(
         &format!(
             "SELECT o.*, b.Bezeichnung AS bauteil, v.Bezeichnung AS variante, g.Bezeichnung AS gehause, \
              l1.Bezeichnung AS lieferant1, l2.Bezeichnung AS lieferant2, pr.Bezeichnung AS projekt, \
@@ -78,11 +271,18 @@ pub async fn list(db: &Db, f: &OrderFilter) -> Result<Vec<Row>> {
              LEFT JOIN kiste x ON x.ID = k.Kiste_ID \
              WHERE {} ORDER BY o.Status, l1.Bezeichnung, o.Bezeichnung LIMIT {}",
             wh.join(" AND "),
-            f.limit.unwrap_or(1000).clamp(1, 10000)
+            // a derived state is filtered below: cut after that
+            if shown.is_some() { 10000 } else { limit }
         ),
         &p,
     )
-    .await
+    .await?;
+    annotate(db, &mut rows).await?;
+    if let Some(v) = &shown {
+        rows.retain(|r| r.text(DISPLAY_KEY).is_some_and(|s| v.contains(&s)));
+        rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -526,6 +726,10 @@ pub struct Receive {
     /// Ziel-Lagereintrag; sonst BauteilKiste_ID der Bestellung bzw. einziger Platz.
     pub bauteilkiste_id: Option<i64>,
     pub kiste_id: Option<i64>,
+    /// Compartment in box `kiste_id` (goods receipt): the variant's place there,
+    /// created (empty, checked against the box's grid) when it has none yet.
+    #[serde(default)]
+    pub lagernr: Option<String>,
     /// Fill the place up to its maximum quantity, the rest into the reserve store
     /// (see `domain::reserve`); without a maximum everything goes onto the place.
     #[serde(default)]
@@ -545,6 +749,15 @@ pub struct Received {
     /// The split between home place and reserve store (`split_reserve`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub split: Option<super::reserve::SplitResult>,
+    /// Goods received not invoiced (`domain::we_re`): the WE/RE bookings of the receipt.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub buchungen: Vec<String>,
+    /// Why no WE/RE booking was written (no price, no purchase order, account mapping).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnungen: Vec<String>,
+    /// Goods after the invoice: the incoming documents the receipt was cleared against, with the amount.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ausgleich: Vec<super::we_re::Settled>,
 }
 
 /// „In Lager buchen“: Stück = Menge × VPE, Status eingelagert/Teillieferung,
@@ -555,8 +768,11 @@ pub async fn receive(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Rec
 
 async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Received> {
     let mut tx = db.begin_stock(&actor.user).await?;
-    // Locked read: a second receive of the same line waits and then sees the
-    // updated Lager_MengeVPESum (lock order: bestellen → variant → entries).
+    // Its sent purchase order first (WE/RE; as purchase_order::mark_sent),
+    // then the locked read: a second receive of the same line waits and then
+    // sees the updated Lager_MengeVPESum (lock order: purchase order →
+    // bestellen → variant → entries → supplier).
+    super::we_re::lock_order_of_line(&mut tx, id).await?;
     let o = crud::lock_row(&mut tx, "bestellen", id)
         .await?
         .ok_or_else(|| not_found(format!("Bestellposition #{id} nicht gefunden")))?;
@@ -589,10 +805,17 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         .ok_or_else(|| not_found(format!("Variante #{vid} nicht gefunden")))?;
     let entries = crud::lock_where(&mut tx, "bauteilkiste", "BauteilVariante_ID = ?", &[Value::Int(vid)]).await?;
     let lager_vorher: f64 = entries.iter().filter_map(|e| e.float("menge")).sum();
+    // A box with a compartment names one place of the variant: found or created
+    // here, in the booking's transaction (variant locked above, then the box).
+    let fach = super::stock::norm_fach(r.lagernr.clone());
+    let (ziel, in_fach) = match (r.bauteilkiste_id, r.kiste_id, fach) {
+        (None, Some(kid), Some(f)) => (Some(super::stock::place_in_box_tx(&mut tx, vid, v.int("bauteil_id"), kid, Some(f)).await?), true),
+        (_, _, Some(_)) => return Err(invalid("Fach (lagernr) nur zusammen mit einer Kiste (kiste_id) und ohne Lagereintrag angeben")),
+        _ => (r.bauteilkiste_id.or(o.int("bauteilkiste_id")), false),
+    };
     // The target entry must belong to the ordered variant (checked before it
     // is locked, so no lock of a foreign variant is taken out of order).
-    let ziel = r.bauteilkiste_id.or(o.int("bauteilkiste_id"));
-    if let Some(k) = ziel {
+    if let (Some(k), false) = (ziel, in_fach) {
         if !entries.iter().any(|e| e.int("id") == Some(k)) {
             return Err(match crud::get_tx(&mut tx, "bauteilkiste", k).await? {
                 Some(_) => invalid(format!("Lagereintrag #{k} gehört nicht zu Variante #{vid} der Bestellung")),
@@ -638,6 +861,15 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         crud::update(&mut tx, "bauteilvariante", vid, &crate::data! {"epreis" => neu}).await?;
         epreis_neu = Some(neu);
     }
+    // goods received not invoiced: one WE/RE booking per movement, in this transaction
+    let moves: Vec<super::we_re::Movement> = match &split {
+        Some(sp) => [(sp.home.as_ref(), sp.home_qty), (sp.reserve.as_ref(), sp.reserve_qty)]
+            .into_iter()
+            .filter_map(|(b, n)| b.map(|b| super::we_re::Movement { bewegung_id: b.bewegung_id, stueck: n }))
+            .collect(),
+        None => vec![super::we_re::Movement { bewegung_id: booking.bewegung_id, stueck }],
+    };
+    let fibu = super::we_re::on_receipt(&mut tx, actor, &o, &moves, today()).await?;
     let summe = schon + menge;
     let status = if summe + 1e-9 >= bestellt { BEST_EINGELAGERT } else { BEST_TEILLIEFERUNG };
     crud::update(
@@ -659,5 +891,8 @@ async fn receive_once(db: &Db, actor: &Actor, id: i64, r: &Receive) -> Result<Re
         booking,
         epreis_neu,
         split,
+        buchungen: fibu.buchungen,
+        warnungen: fibu.warnungen,
+        ausgleich: fibu.ausgleich,
     })
 }

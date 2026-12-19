@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Einstellungen → Mail: mail accounts (table elager_mailkonto) with sender,
@@ -6,6 +6,12 @@
   // live only in the server's elager.ini ([Mail.<Kurzname>] Passwort=…); the
   // page only shows whether one is there and the lines to add. Without an
   // account for a purpose the old [Mail] of the elager.ini sends.
+  // An account can be a user's personal mailbox (v45: owner chosen only with
+  // the right „Benutzer“); it then sends that user's document mails and
+  // serves nobody else: no purposes, never the default; only the right
+  // „Benutzer“ changes, deletes or tests it. Below:
+  // the one footer of the organisation under every mail (v45, replaces the
+  // signature per account; changed only with the right „Benutzer“).
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
@@ -26,6 +32,11 @@
   // connection tests per account: { [id]: { smtp?: {...}, imap?: {...} } }
   let tests = $state({});
   let testing = $state(null);
+  // the footer of the organisation (/api/mail-footer)
+  let footer = $state(null);
+  let fText = $state('');
+  let fActive = $state(true);
+  let fBusy = $state(false);
 
   const editable = $derived(!!data && !data.schreibgeschuetzt && (!loggedIn() || can('einstellungen')));
   const purposeLabel = (z) => t(`mailacc.purpose.${z}`);
@@ -35,12 +46,41 @@
   async function load() {
     error = null;
     try { data = await api.get('/mail-accounts'); } catch (e) { error = e.message; }
+    loadFooter();
   }
+
+  async function loadFooter() {
+    try {
+      footer = await api.get('/mail-footer');
+      fText = footer.text ?? footer.standard;
+      fActive = footer.aktiv;
+    } catch (e) { footer = null; }
+  }
+
+  async function saveFooter() {
+    fBusy = true;
+    try {
+      // the default unchanged is stored as „no own text“ (it follows later versions)
+      const text = fText.trim() && fText.trim() !== footer.standard.trim() ? fText : null;
+      footer = await api.put('/mail-footer', { text, aktiv: fActive });
+      fText = footer.text ?? footer.standard;
+      toast(t('mailfooter.saved'));
+    } catch (e) { fail(e); } finally { fBusy = false; }
+  }
+
+  const ownerName = (id) => {
+    const u = data?.benutzer?.find((b) => b.id === id);
+    return u ? (u.anzeigename ? `${u.anzeigename} (${u.name})` : u.name) : `#${id}`;
+  };
+  // only the administration right chooses the owner of a personal mailbox
+  const ownerLocked = $derived(loggedIn() && !can('benutzer'));
+  // a personal mailbox: changed, deleted and tested only with the right „Benutzer“
+  const mayTouch = (k) => !k.benutzer_id || !ownerLocked;
   $effect(() => { load(); });
 
   const SEC = ['starttls', 'tls', 'none'];
   function add() {
-    v = { aktiv: true, smtp_sicherheit: 'starttls', imap_sicherheit: 'tls', zwecke: [], standard: false };
+    v = { aktiv: true, smtp_sicherheit: 'starttls', imap_sicherheit: 'tls', zwecke: [], standard: false, benutzer_id: null };
     formError = null;
     open = true;
   }
@@ -68,9 +108,10 @@
       smtp_server: s(v.smtp_server), smtp_port: n(v.smtp_port), smtp_sicherheit: v.smtp_sicherheit || 'starttls', smtp_benutzer: s(v.smtp_benutzer),
       imap_server: s(v.imap_server), imap_port: n(v.imap_port), imap_sicherheit: v.imap_sicherheit || 'tls', imap_benutzer: s(v.imap_benutzer),
       ordner_gesendet: s(v.ordner_gesendet), ordner_eingang: s(v.ordner_eingang),
-      zwecke: v.zwecke ?? [], standard: !!v.standard, aktiv: !!v.aktiv,
-      // the signature keeps its line breaks; only sent when the database has the column (v36)
-      ...(data?.signatur?.verfuegbar ? { signatur: (v.signatur ?? '').trim() ? v.signatur : null } : {}),
+      // a personal mailbox serves only its owner: no purposes, never the default
+      zwecke: v.benutzer_id ? [] : (v.zwecke ?? []), standard: v.benutzer_id ? false : !!v.standard, aktiv: !!v.aktiv,
+      // the owner (v45): only sent when the database has the column
+      ...(data?.persoenlich_verfuegbar ? { benutzer_id: v.benutzer_id ?? null } : {}),
     };
     try {
       const saved = await api.post('/mail-accounts', body);
@@ -141,9 +182,10 @@
           <strong class="mono">{k.kurzname}</strong>
           {#if k.bezeichnung}<span>{k.bezeichnung}</span>{/if}
           {#if k.standard}<span class="chip">{t('mailacc.default')}</span>{/if}
+          {#if k.benutzer_id}<span class="chip">{t('mailacc.personal_chip', { name: ownerName(k.benutzer_id) })}</span>{/if}
           {#if !k.aktiv}<span class="chip">{t('mailacc.inactive')}</span>{/if}
           <span class="spacer"></span>
-          {#if editable}
+          {#if editable && mayTouch(k)}
             <button class="btn small" type="button" onclick={() => edit(k)}>{t('common.edit')}</button>
             <button class="btn small" type="button" onclick={() => remove(k)}>{t('common.delete')}</button>
           {/if}
@@ -169,11 +211,13 @@
           </details>
         {/if}
         {#if k.versand && !k.versand.configured && k.versand.fehler}<p class="small err">{k.versand.fehler}</p>{/if}
+        {#if mayTouch(k)}
         <p class="tests">
           <button class="btn small" type="button" onclick={() => test(k, 'smtp')} disabled={!!testing}>{t('mailacc.test_smtp')}</button>
           <button class="btn small" type="button" onclick={() => test(k, 'imap')} disabled={!!testing || !k.imap_server}>{t('mailacc.test_imap')}</button>
           {#if testing?.startsWith(`${k.id}-`)}<span class="muted small">{t('mailacc.testing')}</span>{/if}
         </p>
+        {/if}
         {#each ['smtp', 'imap'] as art}
           {#if tests[k.id]?.[art]}
             {@const r = tests[k.id][art]}
@@ -183,6 +227,31 @@
         {/each}
       </section>
     {/each}
+
+    <h3>{t('mailfooter.title')}</h3>
+    {#if !footer}<p class="muted small">{t('common.loading')}</p>
+    {:else if !footer.verfuegbar}<p class="muted small">{t('mailfooter.upgrade')}</p>
+    {:else}
+      <section class="footer">
+        <p class="small">{t('mailfooter.intro')}</p>
+        <label class="field check"><span><input type="checkbox" bind:checked={fActive} disabled={!footer.darf_aendern} /> {t('mailfooter.active')}</span></label>
+        <textarea bind:value={fText} rows="10" maxlength={footer.max} class="mono" aria-label={t('mailfooter.title')} disabled={!footer.darf_aendern || !fActive}></textarea>
+        <span class="hint">{t('mailfooter.placeholders', { list: footer.platzhalter.map((p) => p.name).join(', ') })}</span>
+        {#if footer.vorschau}
+          <details>
+            <summary class="small">{t('mailfooter.preview')}</summary>
+            <pre class="ini">-- {'\n'}{footer.vorschau}</pre>
+          </details>
+        {/if}
+        {#if footer.geaendert_von}<p class="small muted">{t('mailfooter.changed', { who: footer.geaendert_von, when: footer.geaendert_am ?? '' })}</p>{/if}
+        {#if footer.darf_aendern}
+          <div class="tests">
+            <button class="btn quiet small" type="button" onclick={() => (fText = footer.standard)}>{t('mailfooter.default_btn')}</button>
+            <button class="btn primary small" type="button" onclick={saveFooter} disabled={fBusy}>{t('common.save')}</button>
+          </div>
+        {:else}<p class="small hint">{t('mailfooter.readonly')}</p>{/if}
+      </section>
+    {/if}
   {/if}
 </div>
 
@@ -221,15 +290,19 @@
       <span class="hint">{t('mailacc.imap_hint')}</span>
     </fieldset>
 
-    {#if data?.signatur?.verfuegbar}
-      <fieldset class="wide">
-        <legend>{t('mailacc.signature')}</legend>
-        <textarea bind:value={v.signatur} rows="6" maxlength="2000" class="mono" aria-label={t('mailacc.signature')} placeholder={data.signatur.vorschlag}></textarea>
-        <div><button class="btn quiet small" type="button" onclick={() => (v.signatur = data.signatur.vorschlag)}>{t('mailacc.signature_suggest')}</button></div>
-        <span class="hint">{t('mailacc.signature_hint', { list: data.signatur.platzhalter.map((p) => p.name).join(', ') })}</span>
-      </fieldset>
+    {#if data?.persoenlich_verfuegbar}
+      <label class="field wide">{t('mailacc.owner')}
+        <select bind:value={v.benutzer_id} disabled={ownerLocked} onchange={() => { if (v.benutzer_id) { v.zwecke = []; v.standard = false; } }}>
+          <option value={null}>{t('mailacc.owner_none')}</option>
+          {#each data.benutzer ?? [] as u (u.id)}<option value={u.id}>{u.anzeigename ? `${u.anzeigename} (${u.name})` : u.name}{u.aktiv ? '' : ` – ${t('mailacc.inactive')}`}</option>{/each}
+        </select>
+        <span class="hint">{t('mailacc.owner_hint')}</span>
+      </label>
     {/if}
 
+    {#if v.benutzer_id}
+      <p class="wide small hint">{t('mailacc.personal_only_owner')}</p>
+    {:else}
     <fieldset class="wide">
       <legend>{t('mailacc.purposes')}</legend>
       <div class="purposes">
@@ -241,6 +314,7 @@
     </fieldset>
     <label class="field check"><span><input type="checkbox" bind:checked={v.standard} disabled={!v.aktiv} /> {t('mailacc.default')}</span>
       <span class="hint">{t('mailacc.default_hint')}</span></label>
+    {/if}
     <label class="field check"><span><input type="checkbox" bind:checked={v.aktiv} onchange={() => { if (!v.aktiv) v.standard = false; }} /> {t('mailacc.active')}</span></label>
     <p class="wide small hint">{t('mailacc.pw_rule_short', { section: `[Mail.${v.kurzname || '<Kurzname>'}]` })}</p>
   </form>
@@ -276,4 +350,5 @@
   .err { color: var(--danger, #b00020); }
   .ok { color: var(--ok, #2e7d32); }
   .chip { margin-left: 2px; }
+  .footer { display: grid; gap: var(--s2); max-width: 680px; }
 </style>
