@@ -74,3 +74,8 @@ test('a stock movement becomes an editable line', () => {
   assert.equal(b.positionen[0].kaufdatum, null);
   assert.equal(suggestionLine({ bezeichnung: 'X', menge: '1', epreis: '1.5' }).einzelpreis, '1,5');
 });
+
+test('the supplier order number travels as text, empty as null', () => {
+  assert.equal(fromForm(toForm({ lieferant_auftrag: ' I-189846 ' }), decInput).lieferant_auftrag, 'I-189846');
+  assert.equal(fromForm(toForm({}), decInput).lieferant_auftrag, null);
+});

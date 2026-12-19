@@ -1832,4 +1832,4 @@ pub async fn pdf(db: &Db, store: &Store, id: i64) -> Result<(String, Vec<u8>)> {
 
 #[cfg(test)]
 #[path = "invoice_tests.rs"]
-mod tests;
+pub(crate) mod tests;

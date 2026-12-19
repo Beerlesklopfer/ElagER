@@ -228,6 +228,10 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 | Freigabe, privat bezahlt; Einlagebeleg | Aufwand (Buchungsfall) | Privateinlagen (`privateinlage`, SKR03 1890, SKR04 2180) | Brutto |
 | Zahlung einer offenen Lieferantenrechnung | Verbindlichkeiten (Kreditor) | Bank bzw. Kasse | gezahlter Betrag |
 | Storno eines Eingangsbelegs | Gegenbuchung aller Buchungen des Belegs | | |
+| Einlagern einer Bestellposition mit Preis (v43) | Wareneingang (`wareneingang`) | WE/RE-Verrechnung (`we_re_verrechnung`) | Stück × Stückpreis, brutto (Kleinunternehmer) |
+| Freigabe eines Belegs mit zugeordneten offenen Wareneingängen (v43) | WE/RE-Verrechnung | Verbindlichkeiten (bzw. Geld, Privateinlagen) | verrechneter Teil; der Rest wie oben auf den Aufwand |
+| Wareneingang zurücknehmen (v43) | WE/RE-Verrechnung | Wareneingang | Anteil der Eingangsbuchung (`we_re_ruecknahme`) |
+| WE/RE ausgleichen, keine Rechnung mehr (v43) | WE/RE-Verrechnung | Wareneingang | offener Betrag (`we_re_ausgleich`) |
 
 Bei Regelbesteuerung (später) zusätzlich Vorsteuer je Satz. Kreditorennummer:
 eigener Nummernkreis 70000–99999, von ElageR beim ersten Eingangsbeleg eines
@@ -473,6 +477,8 @@ SKR03-Vorlage von GnuCash ist nur Beta, Nummern, die dort fehlen, sind als
     zählen nicht. Gegliedert nach Material (`wareneingang`), Fremdleistung,
     Werkzeug/GWG und Sonstiges. Gebühren von Zahlungseingängen auf Rechnungen
     des Projekts zählen als sonstiger Aufwand.
+    Wareneingänge ohne Rechnung, Rücknahmen (`we_re_ruecknahme`) und Ausgleichsbuchungen (`we_re_ausgleich`)
+    zählen nicht – das Projekt trägt den Rechnungsbetrag.
   - **Ergebnis** = Erlöse − Aufwand; **Marge** = Ergebnis / Erlöse in %
     (eine Nachkommastelle, ohne Erlöse keine). Gerechnet mit `Decimal`, keine
     Gleitkommasummen.
@@ -605,6 +611,12 @@ offenen Monats, das Datum des Belegs steht nur im Text):
   Geld, Geldtransit, Geld gegen Konten ohne Typ Ertrag/Aufwand (Warnung:
   Kontotyp prüfen).
 - Storni zählen mit umgekehrtem Vorzeichen im Monat ihres eigenen Datums.
+- **WE/RE-Verrechnung (v43):** Das Einlagern (Wareneingang an WE/RE) bewegt
+  kein Geld und zählt nicht. Den über WE/RE verrechneten Teil eines Belegs
+  zählt die EÜR bei Zahlung als Ausgabe auf dem Konto `wareneingang`, schon
+  bezahlte oder privat bezahlte Belege bei der Freigabe. Ausgleichsbuchungen
+  (WE/RE an Aufwand) zählen nicht. Steuerberater prüft (siehe „Wareneingang
+  ohne Rechnung“).
 - Je Monat und Jahr, gegliedert nach Konten; dazu Summen je **Zeile der Anlage
   EÜR** (Spalte `EUER_Zeile`). Die Zeilen werden **nur mit Bezeichnung, ohne
   Zeilennummer** geführt – die Nummern ändern sich von Jahr zu Jahr und waren
@@ -788,6 +800,214 @@ mit `ueberzahlung: true`; Felder `belegtyp` und `bezug_id` beim Erfassen und
 `confirm: true`), `book_incoming_payment` mit `ueberzahlung`. Tests:
 `src/domain/refund_tests.rs` auf SQLite und in der Server-Suite
 (PostgreSQL, MariaDB).
+
+## Wareneingang ohne Rechnung (WE/RE-Verrechnung, DDL v43, `feat/we-re-verrechnung`, 19.12.2026)
+
+Nutzer, 19.12.2026: Wird Ware eingelagert, bevor die Lieferantenrechnung
+vorliegt, bucht ElageR den Wareneingang sofort über ein
+WE/RE-Verrechnungskonto („Wareneingang ohne Rechnung“). Das gilt für jede
+Bestellposition, **mit oder ohne Bestellschein** (Nutzer, 19.12.2026: „Auch
+ohne BE buchen“) – die eigenen Bestellungen sind meist einfache
+EleLa-Positionen (`bestellen`) mit der Auftragsnummer des Lieferanten, z. B.
+Reichelt I-189846. Umsetzung in `src/domain/we_re.rs`.
+
+**Konten** (Buchungsfall `we_re_verrechnung`, Typ Verbindlichkeit;
+**Steuerberater prüft**):
+
+| Kontenrahmen | Konto | Bezeichnung | Quelle |
+| --- | --- | --- | --- |
+| SKR03 | 1792 | Sonstige Verrechnungskonten (Interimskonto) | in der lokalen SKR03-Quelle nicht enthalten, als Quelle `elager` ergänzt |
+| SKR04 | 3630 | Sonstige Verrechnungskonten (Interimskonto) | GnuCash SKR04 (passiv) |
+
+Ein eigenes Konto „Wareneingang ohne Rechnung“ kennen die mitgelieferten
+Kontenrahmen nicht. Alternativen: eine freie Nummer im Bereich der sonstigen
+Verbindlichkeiten (z. B. SKR04 3570–3598) oder ein vom Steuerberater
+genanntes Konto (Kontenzuordnung, Handbuch „Firmendaten“, Schritt 8).
+
+**DDL v43** (v42 ist die Datensicherung aus PR #199):
+
+- `elager_buchung.Bewegung_ID` (die Lagerbewegung `bauteilbewegung.ID`,
+  Index); ein Trigger lehnt eine zweite Eingangsbuchung derselben Bewegung ab
+  (Buchungsfall `we_re_verrechnung`, `Eingangsbeleg_ID` und `Storno_Von_ID`
+  leer).
+- `elager_eingangsbeleg.Lieferant_Auftrag` (Auftragsnummer des Lieferanten,
+  vorbelegt aus der BuyerOrderReference einer E-Rechnung) und
+  `elager_eingangsbeleg.Schlussrechnung` (bei der Freigabe gesetzt).
+- `elager_we_ruecknahme`: Rücknahmen von Wareneingängen (Bewegung,
+  Gegenbewegung, Position, Stück, Grund), nur anfügen (Trigger).
+- Buchungsfall `we_re_verrechnung` in der Kontenzuordnung (SKR03 1792,
+  SKR04 3630). Die `Belegart` bleibt „Rechnung“ (die Liste der Belegarten
+  ist ein CHECK, den SQLite nicht ändern kann; Gutschrift-Verrechnungen
+  „Gutschrift“).
+
+### Einlagern
+
+`orders::receive` – Bestellungen, Wareneingangs-Assistent, Kanban-Scan, REST,
+MCP `receive_order`. Bedingungen: Journal v43, eine am Eingangstag gültige
+Firmenversion, ein Lieferant und ein Preis. Dann bucht ElageR **in derselben
+Transaktion** wie die Lagerbewegung je Bewegung (bei Aufteilung ins
+Reservelager je Teil) einmal **Wareneingang an WE/RE-Verrechnung**:
+
+- **Lieferant**: der des versendeten Bestellscheins `BE…`, sonst der aktive
+  Lieferant der Position (`UseLief12` → `Lief1_Adr_ID`/`Lief2_Adr_ID`).
+  Entwürfe zählen nicht (ihre Positionen sind noch nicht bestellt).
+- **Preis**: der Positionspreis des versendeten Bestellscheins
+  (Einzelpreis je VPE abzüglich Rabatt ÷ VPE), sonst der Preis der Position
+  beim aktiven Lieferanten (`LiefN_EPreis` abzüglich `LiefN_Rabatt` ÷
+  `LiefN_MengeVPE`, wie `receive` den Einkaufspreis rechnet).
+  Kleinunternehmer brutto mit dem Regelsteuersatz des Tages (wie die
+  Bestellhistorie des Projekts), Regelbesteuerung netto.
+- Belegnr ist der Bestellschein, sonst die Auftragsnummer, sonst
+  „Pos. <ID>“; `Adr_ID` der Lieferant; Text „WE … Lieferant“; Datum der
+  Eingangstag (in einem festgeschriebenen Monat der 1. des ersten offenen
+  Monats, „Beleg vom …“ im Text).
+- **Nie blockierend**: Alles, was die Buchung braucht (Firmenversion,
+  Lieferant, Preis, Kontenzuordnung, zwei verschiedene Konten, USt-Satz,
+  gültiges Jahr), prüft ElageR vor dem ersten Schreiben. Fehlt etwas, wird
+  nur eingelagert und die Antwort nennt den Grund (`warnungen`, z. B. „ohne
+  Preis – keine WE/RE-Buchung“; die Oberfläche zeigt diesen Hinweis einmal je
+  Sitzung). Fehlt am Eingangstag eine Firmenversion, obwohl es Firmendaten
+  gibt, warnt die Antwort; ohne jede Firmenversion ist die Buchhaltung nicht
+  eingerichtet und es gibt keinen Hinweis.
+- **Recht**: Die automatischen Buchungen beim Einlagern laufen unter dem
+  Recht „Bestand“ (Nutzer, 19.12.2026: automatisch). Sie sind die Folge der
+  Einlagerung, keine frei wählbare Buchung; das Recht „Buchhaltung“ braucht
+  nur, wer Belege freigibt, ausgleicht oder nachbucht.
+
+### Zuordnungsregel bei der Freigabe
+
+Offen je Lagerbewegung = Haben − Soll auf dem WE/RE-Konto ihrer
+Eingangsbuchung über alle Buchungen mit dieser `Bewegung_ID` (nur im
+Kontenrahmen der Freigabe; offene Beträge in einem anderen Kontenrahmen nennt
+ein Hinweis). Eine Freigabe verrechnet nur Wareneingänge **desselben
+Lieferanten**. Welche, entscheidet die erste passende Regel:
+
+1. **Auswahl** (`bewegungen`): die Lagerbewegungen, die der Nutzer im
+   Freigabedialog (oder per MCP `release_incoming_document`) gewählt hat;
+   jede muss ein offener Wareneingang dieses Lieferanten sein.
+2. **Bestellschein** (`Bestellung_ID` des Belegs): alle Bewegungen der
+   Positionen des Bestellscheins.
+3. **Auftragsnummer** (`Lieferant_Auftrag` des Belegs): die Bewegungen der
+   Positionen, deren `bestellen.Auftrag` gleich ist – verglichen nur über
+   Buchstaben und Ziffern, ohne Groß-/Kleinschreibung („i 189846“ =
+   „I-189846“).
+4. **Keine Zuordnung**: Hat der Lieferant offene Wareneingänge, bietet der
+   Freigabedialog sie zur Auswahl an („Ohne Zuordnung“ bucht wie bisher den
+   ganzen Betrag als Aufwand).
+
+Dann:
+
+- Älteste Eingangsbuchung zuerst (FIFO nach Datum, dann Nummer). Verrechnet
+  wird je Bewegung höchstens ihr offener Betrag und insgesamt höchstens der
+  Bruttobetrag des Belegs: **WE/RE an Verbindlichkeiten** (bzw. Bank, Kasse,
+  PayPal, Privateinlagen bei „Bei Freigabe“), je Bewegung eine Buchung mit
+  `Bewegung_ID` und `Eingangsbeleg_ID`.
+- Der Rest des Belegs (Versand, Mehrpreis, noch nicht gelieferte Ware) geht
+  wie bisher auf den Buchungsfall des Belegs. Die Verbindlichkeit ist immer
+  der ganze Beleg. Der Bestätigungstext der Freigabe zeigt die Aufteilung
+  (Teil gegen WE/RE, Teil auf den Aufwand).
+- **Teillieferung und Teilrechnung**: Was nicht verrechnet ist, bleibt offen
+  und wird von der nächsten Rechnung genommen.
+- **Schlussrechnung** (`schlussrechnung: true`, die Oberfläche fragt bei
+  offenem Rest): Was danach offen bleibt, wird gegen den Aufwand des Belegs
+  ausgeglichen (**WE/RE an Aufwand**, `we_re_ausgleich`). Der Beleg merkt
+  sich das (`Schlussrechnung`).
+- **Gutschrift** (381): verrechnet Wareneingänge, die nach der Rechnung
+  zurückgenommen wurden (WE/RE im Soll), **Verbindlichkeiten an WE/RE**.
+- **Ware nach der Rechnung**: Wird nach der Freigabe noch Ware eingelagert,
+  gleicht ElageR die neue Eingangsbuchung sofort gegen den Aufwand
+  freigegebener Belege aus (Bestellschein, sonst gleicher Lieferant und
+  Auftragsnummer; **WE/RE an Aufwand**, `we_re_ausgleich`, mit
+  `Eingangsbeleg_ID`): höchstens, was der Beleg auf seinen Buchungsfall
+  gebucht und noch keine Lieferung genommen hat. War der Beleg eine
+  Schlussrechnung, wird auch der Rest der neuen Eingangsbuchung gegen dessen
+  Aufwand ausgeglichen. Die Antwort des Einlagerns nennt Beleg und Betrag
+  (`ausgleich`), die Oberfläche zeigt es an.
+- **Storno des Belegs** spiegelt alle seine Buchungen samt `Bewegung_ID`: die
+  Wareneingänge sind wieder offen.
+- **Gleichzeitigkeit**: Einlagern und Rücknahme sperren den versendeten
+  Bestellschein vor der Position (wie das Versenden eines Bestellscheins),
+  dann Variante, Lagerplätze und zuletzt die Adresse des Lieferanten;
+  Freigabe und Storno sperren Beleg → Bestellschein → Lieferant. Die Sperre
+  auf den Lieferanten verhindert, dass zwei Freigaben oder eine Freigabe und
+  ein Einlagern denselben offenen Betrag zweimal verrechnen.
+
+### Wareneingang zurücknehmen
+
+Nutzer, 19.12.2026 („Ja, mit Gegenbuchung“). REST
+`POST /api/orders/receipts/{bewegung_id}/reverse` (`confirm: true`, `stueck`,
+`grund`), MCP `reverse_goods_receipt` (`confirm: true`), Oberfläche
+Bestellungen → Position → „Eingänge“ → „Zurücknehmen“. In einer
+Transaktion:
+
+1. Entnahme der Stückzahl (Vorgabe: der Rest des Eingangs) **vom selben
+   Lagerplatz**; liegt dort weniger, lehnt ElageR ab („Nicht genug
+   Bestand“).
+2. Eintrag in `elager_we_ruecknahme`; die Liefermenge der Position sinkt, ihr
+   Status geht auf „bestellt“ (nichts mehr geliefert) bzw. „Teillieferung“.
+3. **WE/RE an Wareneingang** (`we_re_ruecknahme`) über den Anteil der
+   Eingangsbuchung (Stück ÷ eingelagerte Stück; die letzte Rücknahme nimmt den
+   Rest, keine Rundungsreste).
+4. **Schon berechnet**: Hat eine Rechnung den Eingang schon verrechnet, wird
+   trotzdem der ganze Anteil gegen den Wareneingang storniert. Das WE/RE-Konto
+   steht dann für diesen Eingang im **Soll** (offen negativ = „berechnet,
+   aber zurückgeschickt“, eine Forderung an den Lieferanten), die Antwort
+   nennt die Differenz (`differenz`). Die Gutschrift des Lieferanten gleicht
+   es aus (Freigabe mit Auftragsnummer, Bestellschein oder Auswahl:
+   **Verbindlichkeiten an WE/RE**). Kommt keine Gutschrift, gleicht
+   „WE/RE ausgleichen“ es gegen den Wareneingang aus. So bleibt der
+   Wareneinkauf beim Rücknehmen sofort richtig, und die offene Forderung ist
+   in der Liste „Wareneingang ohne Rechnung“ sichtbar. **Steuerberater
+   prüft.**
+
+### WE/RE ausgleichen
+
+Für Eingänge, zu denen keine Rechnung (oder Gutschrift) mehr kommt
+(Nutzer-Entscheidung im Review, 19.12.2026). REST
+`POST /api/sales/we-re/settle` (`confirm: true`, `bewegungen` und/oder
+`bestellung_id`, `grund` Pflicht, `datum`), MCP `settle_goods_receipts`,
+Oberfläche „WE ohne Rechnung“ → „Ausgleichen“. Je Bewegung eine Buchung
+`we_re_ausgleich` mit `Bewegung_ID`, ohne Eingangsbeleg: offen im Haben
+**WE/RE an Wareneingang**, offen im Soll **Wareneingang an WE/RE**. Endgültig
+(nur eine manuelle Gegenbuchung macht es rückgängig).
+
+### Liste, Nachbuchen, Auswertungen
+
+**Liste „Wareneingang ohne Rechnung“**: offene Bewegungen je Position, je
+Bestellung und je Lieferant mit Wert, Eingangstag und Alter in Tagen, dazu die
+Summe je Kontenrahmen und Konto (dieselbe zeigt die Summen- und
+Saldenliste). REST `GET /api/sales/we-re?adr_id=&bestellung_id=`, MCP
+`goods_received_not_invoiced` (lesend), Reiter „WE ohne Rechnung“
+(`#/sales/journal?tab=wenr`).
+
+**Nachbuchen**: Eingänge seit einem Tag ohne WE/RE-Buchung, deren Bestellung
+(Bestellschein, sonst Lieferant und Auftragsnummer) keinen freigegebenen
+Eingangsbeleg hat, bewertet mit dem **Preis der Bestellposition** wie beim
+Einlagern (nicht mit `bauteilbewegung.EPreis`: den schreibt EleLa selbst,
+seine Bedeutung ist dort nicht gesichert). Probelauf als Vorgabe. Gebucht
+werden **nur ausgewählte** Eingänge (`bewegungen` oder `bestellen`), nie alle
+auf einmal. Der Probelauf markiert jeden Eingang mit **„prüfen“**, wenn der
+Lieferant ab dem Eingangstag freigegebene Belege (keine Gutschriften) hat:
+Steckt die Ware dort schon als Aufwand, verdoppelt das Nachbuchen den Aufwand.
+Solche Eingänge wählt die Oberfläche nicht vor; der Bestätigungstext warnt.
+REST `POST /api/sales/we-re/backfill`, MCP `backfill_goods_receipts`.
+
+**EÜR** (Zuflussprinzip): Das Einlagern, die Rücknahme und das Ausgleichen
+bewegen kein Geld und zählen nicht. Den über WE/RE verrechneten Teil eines
+Belegs zählt die EÜR bei Zahlung als Wareneinkauf (Konto `wareneingang`),
+schon bezahlte oder privat bezahlte Belege bei der Freigabe; eine Gutschrift
+mindert ihn bei der Erstattung. Die EÜR zeigt also den Wareneinkauf erst mit
+der bezahlten Rechnung, unabhängig vom Lager. **Steuerberater prüft.**
+
+**Projektergebnis**: Das Projekt trägt den Rechnungsbetrag; Eingangs-,
+Rücknahme- und Ausgleichsbuchungen zählen nicht (siehe dort).
+
+**DATEV**: Alle WE/RE-Buchungen gehen mit ihren Sachkonten in den
+Buchungsstapel (Konto = Soll, Gegenkonto = Haben). Die Erkennung der
+Kreditoren-Sammelkonten (Haben-Konto freigegebener Belege) nimmt das
+WE/RE-Konto nie: Es steht bei Belegbuchungen nur im Soll, und die
+Ausgleichsbuchungen eines Belegs haben ein Aufwandskonto im Haben, das kein
+Sammelkonto wird.
 
 ## Unverbindliche Prognosen
 
@@ -1185,6 +1405,14 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   `POST …/lines/{id}/confirm`, `…/book`, `…/unlink` (je `confirm: true`),
   `POST …/lines/{id}/ignore` (`grund`).
 
+- Wareneingang ohne Rechnung (v43): Reiter „WE ohne Rechnung“ mit Ausgleichen
+  und Nachbuchen (Auswahl); Freigabe ordnet über Bestellschein,
+  Auftragsnummer oder Auswahl zu und fragt nach der Schlussrechnung;
+  Bestellungen → „Eingänge“ → „Zurücknehmen“; MCP
+  `goods_received_not_invoiced` lesend, `backfill_goods_receipts`
+  (Probelauf als Vorgabe), `settle_goods_receipts`, `reverse_goods_receipt`,
+  `release_incoming_document` mit `schlussrechnung` und `bewegungen`.
+
 ## Phasen
 
 | Phase | Inhalt | Exitkriterium |
@@ -1248,3 +1476,9 @@ anzeigen ist noch offen.
 31. Bankabgleich: eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung, Anzahlung) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater).
 32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite. Löst der Nutzer den buchenden Umsatz, löst ElageR die Verknüpfung mit (Review, 19.12.2026); wird die Buchung direkt im Journal storniert, bleibt sie (Warnung nennt den Umsatz). Offen, ob ElageR auch dann selbst lösen soll.
 33. ~~Bankabgleich: Vorlagen-Teil einer Sammelzahlung im festgeschriebenen Monat~~: wandert wie die Zahlungsteile zum 1. des ersten offenen Monats, Text „Umsatz vom …“, alles in einer Transaktion (Inhaber, 19.12.2026).
+34. WE/RE-Verrechnungskonto SKR03 1792 / SKR04 3630 („Sonstige Verrechnungskonten“; SKR03 1792 nicht in der lokalen Quelle): Steuerberater prüft (Nutzer, 19.12.2026: WE/RE-Verrechnung buchen).
+35. EÜR-Behandlung der WE/RE-Buchungen (Ausgabe erst bei Zahlung der Rechnung, Einlagern zählt nicht): Steuerberater prüft.
+36. ~~Bestellpositionen ohne Bestellschein~~: buchen WE/RE unter dem aktiven Lieferanten der Position; die Freigabe ordnet über die Auftragsnummer des Lieferanten oder die Auswahl zu (Nutzer, 19.12.2026: „Auch ohne BE buchen“).
+37. ~~Ware nach der Rechnung~~: automatisch ausgeglichen, Antwort und Oberfläche nennen Beleg und Betrag (Nutzer, 19.12.2026: „Automatisch, im Hinweis zeigen“).
+38. ~~Rücknahme einer Einlagerung~~: „Wareneingang zurücknehmen“ mit Gegenbuchung (Nutzer, 19.12.2026). Rücknahme nach der Rechnung lässt WE/RE im Soll, bis eine Gutschrift oder „WE/RE ausgleichen“ es ausgleicht: Steuerberater prüft.
+39. Nachbuchen alter Wareneingänge: nur ausgewählte, „prüfen“ bei freigegebenen Belegen des Lieferanten ab dem Eingangstag. Ob Eingänge vor Einführung der Buchhaltung überhaupt nachgebucht werden sollen (Aufwand schon über die Rechnung gebucht): Nutzer und Steuerberater entscheiden je Fall.

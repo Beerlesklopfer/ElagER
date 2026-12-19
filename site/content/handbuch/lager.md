@@ -74,6 +74,16 @@ Die Seite **Bestellungen** zeigt eine Zeile je Bestellung (Lieferant und Bestell
 - **Bestellposition anlegen:** im Bauteil, über „Nachbestellen“ auf der Kanban-Karte oder aus einem Projekt („Fehlteile bestellen“).
 - **Wareneingang:** „Einlagern“ an der Position bucht die gelieferte Menge in den Lagerplatz. Dabei rechnet ElageR die VPE in Stück um und pflegt den Einkaufspreis der Variante als gewichteten Mittelwert.
 
+### Wareneingang zurücknehmen
+
+Falsch gezählt oder Ware zurückgeschickt: In **Bestellungen** zeigt **Eingänge** an einer gelieferten Position jede Einlagerung mit Datum, Lagerplatz, Stück, schon zurückgenommenen Stück und WE/RE-Wert. **Zurücknehmen** fragt nach Stückzahl und Grund und bucht dann in einem Schritt:
+
+- die Stück **vom selben Lagerplatz** aus – liegt dort weniger, lehnt ElageR ab („Nicht genug Bestand“);
+- die Liefermenge der Position sinkt, ihr Status geht zurück auf **bestellt** bzw. **Teillieferung**;
+- den Anteil der WE/RE-Buchung zurück (**WE/RE-Verrechnung an Wareneingang**).
+
+Hat eine Rechnung den Eingang schon verrechnet, steht danach der Betrag als **negativer** offener Wareneingang in „WE ohne Rechnung“: Der Lieferant schuldet eine Gutschrift. Die Gutschrift (Eingangsbeleg, Belegtyp 381, mit Auftragsnr. oder ausgewähltem Eingang) gleicht ihn aus; kommt keine, **Ausgleichen** in der Liste. Ohne Buchhaltung wird nur der Bestand zurückgebucht. MCP: `reverse_goods_receipt` (mit `confirm: true`).
+
 ### Wareneingangs-Assistent: eine Lieferung einlagern
 
 Für eine ganze Lieferung gibt es auf der Seite **Bestellungen** die Schaltfläche **„Lieferung einlagern“** (oder „Einlagern“ in der Zeile einer Bestellung). Der Assistent führt Position für Position durch das Einlagern:

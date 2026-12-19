@@ -183,6 +183,12 @@ pub(super) const EINGANGSBELEG: &[Col] = &[
     ("Positionen", Ty::Text, ""),
     // v39: the original document of a credit note (elager_eingangsbeleg.ID, no foreign key)
     ("Bezug_ID", Ty::Int, ""),
+    // v43: the supplier's order number the document names (Reichelt I-189846,
+    // BuyerOrderReference): matches `bestellen.Auftrag` for the WE/RE clearing
+    ("Lieferant_Auftrag", Ty::Str(60), ""),
+    // v43: released as the supplier's final invoice of its goods (open WE/RE
+    // of the order cleared against the expense; receipts afterwards too)
+    ("Schlussrechnung", Ty::Flag, ""),
 ];
 
 /// v37: further files of a document (the private receipts of a contribution …).
@@ -381,6 +387,7 @@ pub fn statements(b: Backend) -> Vec<String> {
     // v37: the column on a table created by v35/v36, before the lock triggers (they name it) are created again
     v.extend(columns_v37(b));
     v.extend(columns_v39(b));
+    v.extend(columns_v43(b));
     v.extend([
         create_table(b, "elager_kreditor", KREDITOR, &[&format!("CHECK (Kreditor_Nr BETWEEN {CREDITOR_MIN} AND {CREDITOR_MAX})")]),
         index(b, true, "elager_kreditor_adr_ux", "elager_kreditor", "Adr_ID"),
@@ -425,6 +432,22 @@ fn columns_v39(b: Backend) -> Vec<String> {
         _ => vec![
             format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN Bezug_ID INTEGER"),
             format!("{CHECK}Spalte Bezug_ID von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Bezug_ID FROM elager_eingangsbeleg WHERE 1 = 0"),
+        ],
+    }
+}
+
+/// v43: `Lieferant_Auftrag` and `Schlussrechnung` on a table created before (idempotent).
+fn columns_v43(b: Backend) -> Vec<String> {
+    match b {
+        Backend::Postgres => vec![
+            "ALTER TABLE elager_eingangsbeleg ADD COLUMN IF NOT EXISTS Lieferant_Auftrag VARCHAR(60)".to_string(),
+            "ALTER TABLE elager_eingangsbeleg ADD COLUMN IF NOT EXISTS Schlussrechnung SMALLINT".to_string(),
+        ],
+        _ => vec![
+            format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN Lieferant_Auftrag VARCHAR(60)"),
+            format!("{CHECK}Spalte Lieferant_Auftrag von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Lieferant_Auftrag FROM elager_eingangsbeleg WHERE 1 = 0"),
+            format!("{TRY}ALTER TABLE elager_eingangsbeleg ADD COLUMN Schlussrechnung SMALLINT"),
+            format!("{CHECK}Spalte Schlussrechnung von elager_eingangsbeleg fehlt nach dem Upgrade (ALTER TABLE fehlgeschlagen?), Version nicht erhöht\nSELECT Schlussrechnung FROM elager_eingangsbeleg WHERE 1 = 0"),
         ],
     }
 }

@@ -183,6 +183,8 @@ fn type_of_case(case: &str) -> Option<&'static str> {
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
         c if is_bank_case(c) => Some(ASSET),
         "verbindlichkeiten" | "umsatzsteuer_19" | "umsatzsteuer_7" | "privateinlage" | "privatentnahme" => Some(LIABILITY),
+        // goods received not invoiced (WE/RE clearing, v43): a balance account
+        super::we_re::CASE => Some(LIABILITY),
         _ => None,
     }
 }
@@ -707,6 +709,7 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
         text,
         eingangsbeleg_id: None,
         projekt_id: input.projekt_id,
+        bewegung_id: None,
     };
     let nr = journal::post(tx, actor, &p).await?;
     let b = one_tx(tx, &nr).await?;
@@ -780,6 +783,7 @@ pub(crate) async fn cancel_manual_tx(tx: &mut Tx, actor: &Actor, booking_id: i64
         text,
         eingangsbeleg_id: None,
         projekt_id: b.projekt_id,
+        bewegung_id: None,
     };
     let nr = journal::post(tx, actor, &p).await?;
     let out = one_tx(tx, &nr).await?;

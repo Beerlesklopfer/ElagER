@@ -578,6 +578,59 @@ async fn previous_year_over_the_limit_blocks() {
 // with the v24 snapshots, row locks and parameters instead of subselects
 // ---------------------------------------------------------------------------
 
+/// The EleLa tables a goods receipt reads and writes (part, variant, box,
+/// place, movement, order line, offer), with the columns of EleLa v4 that
+/// ElageR uses; automatic IDs (no `param` row needed on MariaDB).
+pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
+    let (id, dbl, ts) = match b {
+        Backend::Postgres => ("ID SERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP"),
+        _ => ("ID INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME"),
+    };
+    let stamp = format!("AendDatum {ts}, IDGUID CHAR(38), IDGUIDT {dbl}, Geloescht INTEGER");
+    let tables = ["bestellen", "bauteilbewegung", "bauteilkiste", "bauteiladr", "kiste", "bauteilvariante", "gehause", "bauteil", "tree_typ"];
+    let mut v: Vec<String> = tables
+        .iter()
+        .map(|t| match b {
+            Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
+            _ => format!("DROP TABLE IF EXISTS {t}"),
+        })
+        .collect();
+    v.extend([
+        format!("CREATE TABLE tree_typ ({id}, ID_ID INTEGER, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, BarFormat VARCHAR(40), Bemerkung TEXT, {stamp})"),
+        format!("CREATE TABLE bauteil ({id}, tree_typ_ID INTEGER NOT NULL, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, Beschreibung TEXT, Info VARCHAR(255), {stamp})"),
+        format!("CREATE TABLE gehause ({id}, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, SMD INTEGER, {stamp})"),
+        format!(
+            "CREATE TABLE bauteilvariante ({id}, Bauteil_ID INTEGER NOT NULL, Gehause_ID INTEGER, Adr_ID INTEGER, Foto_ID INTEGER, Bezeichnung VARCHAR(100), \
+             ArtikelNr VARCHAR(40), SMD INTEGER NOT NULL DEFAULT 0, SMD_Text VARCHAR(50), EPreis {dbl}, VPreis {dbl}, Barcode VARCHAR(30), Art INTEGER, \
+             Einheit VARCHAR(40), MengeBestellen {dbl}, Status INTEGER NOT NULL DEFAULT 0, {stamp})"
+        ),
+        format!("CREATE TABLE kiste ({id}, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, Nummer INTEGER, Lagerort VARCHAR(100), Groesse VARCHAR(100), Bemerkung TEXT, Barcode VARCHAR(30), ID_ID INTEGER, Status INTEGER, {stamp})"),
+        format!(
+            "CREATE TABLE bauteilkiste ({id}, Bauteil_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER NOT NULL, Kiste_ID INTEGER, Foto_ID INTEGER, Projekt_ID INTEGER, \
+             Bezeichnung VARCHAR(100), Menge {dbl}, MengeRes {dbl}, MengeV {dbl}, MengeMin {dbl}, Status INTEGER NOT NULL DEFAULT 0, Lagernr VARCHAR(40), \
+             BWare INTEGER, Bemerkung TEXT, Barcode VARCHAR(30), Einzel INTEGER, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bauteilbewegung ({id}, Bauteil_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER NOT NULL, Bestellen_ID INTEGER, Projekt_ID INTEGER, \
+             ProjektPos_ID INTEGER, UserName VARCHAR(50), ComputerName VARCHAR(50), Grund VARCHAR(200), PMMenge {dbl}, Menge {dbl}, Datum {ts}, \
+             BauteilKiste_ID INTEGER, Fracht VARCHAR(50), EPreis {dbl}, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bauteiladr ({id}, Bauteil_ID INTEGER NOT NULL, Adr_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER, BestellNr VARCHAR(50), \
+             EPreis {dbl}, EPMenge INTEGER, VPEMenge {dbl}, DivMenge {dbl}, Rabatt {dbl}, EPreisM {dbl}, MengeEP {dbl}, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bestellen ({id}, Bauteil_ID INTEGER, BauteilVariante_ID INTEGER, Foto_ID INTEGER, Projekt_ID INTEGER, Bezeichnung VARCHAR(100), \
+             Auftrag VARCHAR(50), Menge {dbl}, Status INTEGER, SDatum DATE, Termin1 DATE, Termin2 DATE, Archiv INTEGER, Bemerkung TEXT, Info VARCHAR(255), \
+             UseLief12 INTEGER, Lief_MengeVPE {dbl}, Lief_MengeVPESum {dbl}, Lager_MengeVPESum {dbl}, \
+             Lief1_Adr_ID INTEGER, Lief1_BauteilAdr_ID INTEGER, Lief1_BestellNr VARCHAR(50), Lief1_MengeVPE {dbl}, Lief1_EPreis {dbl}, Lief1_GPreis {dbl}, Lief1_Rabatt {dbl}, \
+             Lief2_Adr_ID INTEGER, Lief2_BauteilAdr_ID INTEGER, Lief2_BestellNr VARCHAR(50), Lief2_MengeVPE {dbl}, Lief2_EPreis {dbl}, Lief2_GPreis {dbl}, Lief2_Rabatt {dbl}, \
+             Kennz INTEGER, Prio INTEGER, BauteilKiste_ID INTEGER, Fracht VARCHAR(50), {stamp})"
+        ),
+    ]);
+    v
+}
+
 /// A database with the ElageR base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
@@ -740,6 +793,9 @@ async fn server_suite(db: &Db) {
 
     // J4 (v41): the bank reconciliation
     Box::pin(crate::domain::bank::tests::server_suite(db, &store)).await;
+
+    // v43: goods received not invoiced (WE/RE)
+    Box::pin(crate::domain::we_re::tests::server_suite(db)).await;
 
     // v44: order confirmations (uses the bestellen tables of the purchase order suite)
     Box::pin(crate::domain::orderconf::tests::server_suite(db)).await;
