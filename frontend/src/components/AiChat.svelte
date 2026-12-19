@@ -10,7 +10,9 @@
   import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision } from '../lib/aichat.svelte.js';
   import { camera, takePictures, heldPictures, held, currentIndex } from '../lib/camera.svelte.js';
   import PutAway from './PutAway.svelte';
-  import { createHistory } from '../lib/inputhistory.js';
+  import { createHistory, historyKey } from '../lib/inputhistory.js';
+  import { loginName } from '../lib/auth.svelte.js';
+  import { session } from '../lib/session.svelte.js';
 
   // onsetup: the link to the settings was followed (the camera window may close)
   let { onsetup } = $props();
@@ -19,8 +21,9 @@
   let error = $state('');
   let log = $state();
   let input = $state();
-  // questions sent before (Up/Down like a shell), kept in this browser
-  const history = createHistory('elager.aichat.history');
+  // questions sent before (Up/Down like a shell), kept in this browser per user
+  // (a login reloads the page, so the user is fixed for the life of this component)
+  const history = createHistory(historyKey('elager.aichat.history', loginName() || session.user));
 
   // a text handed over (code reading: "ask the AI") lands in the input, the user sends it
   let draftSeen = chat.draftN;
@@ -28,6 +31,8 @@
     if (chat.draftN !== draftSeen) {
       draftSeen = chat.draftN;
       text = chat.draft.slice(0, 1000);
+      // the handed-over text is the new draft, not an entry being browsed
+      history.reset();
       tick().then(() => { input?.focus(); input?.scrollIntoView({ block: 'nearest' }); });
     }
   });
@@ -111,7 +116,8 @@
 
   // Up/Down in the input: earlier questions; typing ends browsing
   function onkey(e) {
-    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // 229: IME still composing (Safari reports isComposing late); readonly while the chat is busy
+    if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || chat.busy) return;
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     const next = e.key === 'ArrowUp' ? history.up(text) : history.down();
     if (next == null) return;

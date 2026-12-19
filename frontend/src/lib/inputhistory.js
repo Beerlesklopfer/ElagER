@@ -1,11 +1,17 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Input history like a shell: Up shows the previous question, Down the next one;
 // past the newest entry the text typed before browsing comes back.
-// Kept per browser in localStorage (only the user's own questions, never answers).
+// Kept per browser and user in localStorage (only the user's own questions, never answers).
 
 export const HISTORY_MAX = 50;
+
+// storage key of one user: several people sharing a browser do not see each other's questions
+export function historyKey(base, user) {
+  const u = String(user ?? '').trim();
+  return u ? `${base}.${encodeURIComponent(u)}` : base;
+}
 
 export function createHistory(key, storage = globalThis.localStorage, max = HISTORY_MAX) {
   let items = [];

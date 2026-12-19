@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // node --test: Up/Down history of the AI chat input.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHistory } from './inputhistory.js';
+import { createHistory, historyKey } from './inputhistory.js';
 
 const mem = (init = {}) => {
   const m = new Map(Object.entries(init));
@@ -57,4 +57,14 @@ test('push and reset end browsing', () => {
   assert.equal(h.up('neu'), 'b');
   h.push('c');
   assert.equal(h.up(''), 'c');
+});
+
+test('one key per user', () => {
+  assert.equal(historyKey('elager.aichat.history', ''), 'elager.aichat.history');
+  assert.equal(historyKey('elager.aichat.history', null), 'elager.aichat.history');
+  assert.equal(historyKey('elager.aichat.history', ' Änne M. '), 'elager.aichat.history.%C3%84nne%20M.');
+  const s = mem();
+  createHistory(historyKey('h', 'a'), s).push('von a');
+  assert.deepEqual(createHistory(historyKey('h', 'b'), s).items, []);
+  assert.deepEqual(createHistory(historyKey('h', 'a'), s).items, ['von a']);
 });
