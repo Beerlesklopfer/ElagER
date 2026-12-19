@@ -824,7 +824,7 @@ Kontenrahmen nicht. Alternativen: eine freie Nummer im Bereich der sonstigen
 Verbindlichkeiten (z. B. SKR04 3570–3598) oder ein vom Steuerberater
 genanntes Konto (Kontenzuordnung, Handbuch „Firmendaten“, Schritt 8).
 
-**DDL v43** (v42 ist für PR #199 reserviert):
+**DDL v43** (v42 ist die Datensicherung aus PR #199):
 
 - `elager_buchung.Bewegung_ID` (die Lagerbewegung `bauteilbewegung.ID`,
   Index); ein Trigger lehnt eine zweite Eingangsbuchung derselben Bewegung ab
