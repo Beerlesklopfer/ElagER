@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! CAD files linked directly to a variant (STEP, SolidCraft, GLB …).
 //!
-//! EleLa has no field for them, so they live in the ElageR extension table
+//! EleLa has no field for them, so they live in the ElagER extension table
 //! `elager_cad` (extension v2, with `path_hash` since v3, see `db::ddl`), keyed by the variant's IDGUID.
 //! Time stamp, user and audit entries are maintained by the table's triggers.
 
@@ -19,14 +19,14 @@ pub const TABLE: &str = "elager_cad";
 const MAX_PATH: usize = 500;
 const MAX_NOTE: usize = 255;
 
-/// Version of the ElageR extension that brings `elager_cad`.
+/// Version of the ElagER extension that brings `elager_cad`.
 pub const MIN_DDL_VERSION: i64 = 3;
 
 async fn missing_table(db: &Db) -> anyhow::Error {
     if db.schema().await.elager_ddl_version.is_none() {
-        conflict("CAD-Dateien an Varianten brauchen die ElageR-Erweiterung in der Datenbank; sie ist nicht installiert – bitte an den Administrator wenden")
+        conflict("CAD-Dateien an Varianten brauchen die ElagER-Erweiterung in der Datenbank; sie ist nicht installiert – bitte an den Administrator wenden")
     } else {
-        conflict("CAD-Dateien an Varianten sind noch nicht eingerichtet: die Tabelle elager_cad wird beim nächsten Start des ElageR-Servers (ohne --readonly) angelegt")
+        conflict("CAD-Dateien an Varianten sind noch nicht eingerichtet: die Tabelle elager_cad wird beim nächsten Start des ElagER-Servers (ohne --readonly) angelegt")
     }
 }
 
@@ -470,7 +470,7 @@ pub mod tests {
         let long = format!("/{}/Gehaeuse_v", "x".repeat(300));
         link(&db, &a, var, &format!("{long}1.step"), None).await.unwrap();
         link(&db, &a, var, &format!("{long}2.step"), None).await.unwrap();
-        // EleLa (no ElageR code involved) deletes the variant: the trigger drops its links
+        // EleLa (no ElagER code involved) deletes the variant: the trigger drops its links
         db.execute_raw(&format!("DELETE FROM bauteilvariante WHERE ID = {var}")).await.unwrap();
         assert_eq!(db.scalar("SELECT COUNT(*) FROM elager_cad", &[]).await.unwrap().as_i64(), Some(0));
     }
@@ -554,7 +554,7 @@ pub mod tests {
         // without extension: the application stamps
         let (a, g, t, u) = crud_round(&db).await;
         assert!(a.is_some() && g.is_some() && t.is_some() && u.is_some() && u != a);
-        // with extension: IDGUID from the trigger, the change time from ElageR
+        // with extension: IDGUID from the trigger, the change time from ElagER
         crate::db::ddl::install(&db).await.unwrap();
         let (a, g, t, u) = crud_round(&db).await;
         assert!(a.is_some(), "AendDatum set on INSERT");
@@ -567,9 +567,9 @@ pub mod tests {
         assert!(r.text("aenddatum").is_some() && r.text("idguid").is_some() && r.float("idguidt").is_some(), "{r:?}");
     }
 
-    /// The database server's clock does not stamp ElageR's rows: a trigger that
+    /// The database server's clock does not stamp ElagER's rows: a trigger that
     /// fills a wrong time (a server clock in 2020, as seen on a PDC) is not used,
-    /// AendDatum and IDGUIDT come from ElageR's clock like `Datum` of a booking.
+    /// AendDatum and IDGUIDT come from ElagER's clock like `Datum` of a booking.
     #[tokio::test]
     async fn change_time_from_the_application_clock() {
         let dir = tempfile::tempdir().unwrap();
@@ -594,17 +594,17 @@ pub mod tests {
         let close_to_now = |a: &Option<String>, t: Option<f64>| {
             let a = a.as_deref().and_then(crate::db::value::parse_datetime).expect("AendDatum");
             let age = (crate::db::value::now() - a).num_seconds().abs();
-            assert!(age < 60, "AendDatum from ElageR's clock, not the database's: {a}");
+            assert!(age < 60, "AendDatum from ElagER's clock, not the database's: {a}");
             let t = t.expect("IDGUIDT");
             assert!((t - crate::db::value::delphi_datetime(a)).abs() < 1e-6, "IDGUIDT matches AendDatum: {t} / {a}");
         };
         let (a, _, t, u) = crud_round(&db).await;
         close_to_now(&a, t);
         let u = u.as_deref().and_then(crate::db::value::parse_datetime).expect("AendDatum after update");
-        assert!((crate::db::value::now() - u).num_seconds().abs() < 60, "update stamped by ElageR: {u}");
+        assert!((crate::db::value::now() - u).num_seconds().abs() < 60, "update stamped by ElagER: {u}");
     }
 
-    /// Stamping is decided per table: a table without the ElageR trigger (added by a
+    /// Stamping is decided per table: a table without the ElagER trigger (added by a
     /// later EleLa update, or after `db uninstall`) is stamped by the application.
     #[tokio::test]
     async fn stamping_per_table() {

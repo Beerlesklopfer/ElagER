@@ -1,8 +1,8 @@
 #!/bin/sh
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Installs an ElageR Debian package, and only that: run through sudo by the
+# Installs an ElagER Debian package, and only that: run through sudo by the
 # group elager-admin (see /usr/share/doc/elager/examples/sudoers-elager).
 #   elager-install-deb elager_<version>_amd64.deb
 # The package needs a detached signature next to it (<file>.asc, made by
@@ -48,4 +48,4 @@ pkg=$(dpkg-deb -f "$work/elager.deb" Package)
 # in the package); the options keep an old installation's obsolete conffile
 # untouched without a prompt that offers a shell
 DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold -i "$work/elager.deb"
-echo "ElageR $(dpkg-deb -f "$work/elager.deb" Version) installiert. Neu starten: systemctl restart elager-server.service"
+echo "ElagER $(dpkg-deb -f "$work/elager.deb" Version) installiert. Neu starten: systemctl restart elager-server.service"

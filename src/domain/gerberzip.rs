@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! "Gerber als ZIP": the fabrication files (Gerber, drill, job file) of one
@@ -7,7 +7,7 @@
 //! - **Which files:** every file of kind `gerber` ([`crate::files::classify`],
 //!   `.gbr`, `.gbrjob`, `.drl`, the Protel extensions …) anywhere in the
 //!   project, loose in the root or in a subfolder; never `*-backups`, dot paths
-//!   or other files ElageR does not hand out ([`crate::gitpaths::withheld_import`]).
+//!   or other files ElagER does not hand out ([`crate::gitpaths::withheld_import`]).
 //! - **Which state:** a version given: the files of its git tag (main line
 //!   `v<V>-<Rev>`, variant `v<V>-<Name>-<Rev>`). No version ("Arbeitsstand"
 //!   in the project view): the head of the line given (default main; branch

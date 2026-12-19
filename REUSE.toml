@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Files that cannot carry a comment header (JSON, lock files, Markdown,
@@ -22,7 +22,7 @@ path = [
   "site/static/CNAME",
 ]
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 ElageR contributors"
+SPDX-FileCopyrightText = "2026 ElagER contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 # Schema of the EleLa demo database (third party: EleLa by MMVisual), kept
@@ -49,5 +49,5 @@ SPDX-License-Identifier = "Bitstream-Vera AND LicenseRef-Arev"
 [[annotations]]
 path = ["data/kontenrahmen/skr03_konten.csv", "data/kontenrahmen/skr04_konten.csv"]
 precedence = "override"
-SPDX-FileCopyrightText = ["2026 ElageR contributors", "GnuCash contributors", "2026 german-accounting contributors"]
+SPDX-FileCopyrightText = ["2026 ElagER contributors", "GnuCash contributors", "2026 german-accounting contributors"]
 SPDX-License-Identifier = "AGPL-3.0-only AND GPL-2.0-or-later AND MIT"

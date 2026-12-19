@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Global search across all EleLa areas (parts, variants, order numbers,
@@ -20,7 +20,7 @@ pub struct Hit {
     pub subtitle: String,
 }
 
-/// Reads an ElageR code (Kanban card `EL-V<variant>`, box `EL-K<box>`, project `EL-P<project>`,
+/// Reads an ElagER code (Kanban card `EL-V<variant>`, box `EL-K<box>`, project `EL-P<project>`,
 /// reserve bag `EL-R<reserve place>`) as a scanner types it. A scanner set to a US layout
 /// on a German keyboard types the dash as `ß` (and lower case with Caps
 /// Lock), so any single separator and either case are accepted.
@@ -62,7 +62,7 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
     let p1 = [like(q)];
     let mut hits = Vec::new();
 
-    // ElageR's own codes (Kanban card, box and project label) lead straight to their record.
+    // ElagER's own codes (Kanban card, box and project label) lead straight to their record.
     match scan_code(q) {
         Some(('V', id)) => {
             let rows = db

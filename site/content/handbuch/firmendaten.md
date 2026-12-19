@@ -3,14 +3,14 @@ title: "Betrieb und Adressen einrichten"
 linkTitle: "Betrieb und Adressen"
 weight: 35
 kurz: "Einstellungen → Betrieb: Firmendaten mit Versionen, Kleinunternehmer, Logo, Bankkonten, Einleitungstexte, E-Mail-Versand und E-Mail-Vorlagen, Kontenrahmen. Einstellungen → Mail: Mailkonten mit Zweck. Adressen als Kunde oder Lieferant mit E-Mail-Adressen je Zweck."
-description: "Den eigenen Betrieb in ElageR einrichten: Firmendaten, Gültig-ab-Versionen, Kleinunternehmer (§ 19 UStG), Bankkonten, Logo, Einleitungstexte, E-Mail-Versand ([Mail], lokales Relay, Mailkonten mit Zweck unter Einstellungen → Mail, Passwörter nur in der elager.ini), E-Mail-Vorlagen mit Platzhaltern, Kontenzuordnung, Prüfziffern; Adressen mit Kunde/Lieferant und E-Mail-Adressen je Zweck."
+description: "Den eigenen Betrieb in ElagER einrichten: Firmendaten, Gültig-ab-Versionen, Kleinunternehmer (§ 19 UStG), Bankkonten, Logo, Einleitungstexte, E-Mail-Versand ([Mail], lokales Relay, Mailkonten mit Zweck unter Einstellungen → Mail, Passwörter nur in der elager.ini), E-Mail-Vorlagen mit Platzhaltern, Kontenzuordnung, Prüfziffern; Adressen mit Kunde/Lieferant und E-Mail-Adressen je Zweck."
 ---
 
-Seit Version 0.4 stellt ElageR Rechnungen aus und schickt Bestellungen per E-Mail an Lieferanten. Beides braucht zuerst zwei Dinge: die Angaben zum **eigenen Betrieb** unter **Einstellungen → Betrieb** und **Adressen**, die als Kunde oder Lieferant markiert sind und die richtigen E-Mail-Adressen tragen. Diese Seite geht beides in der Reihenfolge durch, in der man es einrichtet. Wie danach eine Rechnung entsteht, steht in [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}), die Bestellung per E-Mail in [Lager im Alltag]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
+Seit Version 0.4 stellt ElagER Rechnungen aus und schickt Bestellungen per E-Mail an Lieferanten. Beides braucht zuerst zwei Dinge: die Angaben zum **eigenen Betrieb** unter **Einstellungen → Betrieb** und **Adressen**, die als Kunde oder Lieferant markiert sind und die richtigen E-Mail-Adressen tragen. Diese Seite geht beides in der Reihenfolge durch, in der man es einrichtet. Wie danach eine Rechnung entsteht, steht in [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}), die Bestellung per E-Mail in [Lager im Alltag]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}).
 
 ## Voraussetzungen
 
-- **ElageR-Erweiterung:** Den Reiter **Betrieb** gibt es ab Erweiterung v24, die E-Mail-Adressen je Zweck ab v25, Ansprechpartner ab v26, Bestellbelege und ihre Vorlagen ab v27, Mailkonten (Einstellungen → Mail) ab v29. ElageR bringt v29 mit und hebt eine eingerichtete Erweiterung beim Start mit beschreibbarer Datenbank selbst an (siehe [Installation]({{< relref "installation.md#datenbank-und-erweiterung" >}})).
+- **ElagER-Erweiterung:** Den Reiter **Betrieb** gibt es ab Erweiterung v24, die E-Mail-Adressen je Zweck ab v25, Ansprechpartner ab v26, Bestellbelege und ihre Vorlagen ab v27, Mailkonten (Einstellungen → Mail) ab v29. ElagER bringt v29 mit und hebt eine eingerichtete Erweiterung beim Start mit beschreibbarer Datenbank selbst an (siehe [Installation]({{< relref "installation.md#datenbank-und-erweiterung" >}})).
 - **Rechte:** Lesen darf jeder. Ändern braucht das Recht `einstellungen`, ebenso der Reiter **Verkauf**. E-Mail-Adressen an einer Adresse pflegt, wer das Recht `teile` hat; Bankverbindungen von Adressen nur mit `einstellungen`.
 
 ## Schritt 1: Firmendaten
@@ -35,7 +35,7 @@ Fehlt etwas, was jede Rechnung braucht, nennt der Reiter es oben: „Für Rechnu
 
 - Solange keine ausgestellte Rechnung eine Version nennt, lässt sie sich direkt ändern und speichern.
 - Steht eine Version auf einer ausgestellten Rechnung, ist sie **gesperrt**: „Diese Version steht auf … ausgestellten Rechnung(en) und bleibt unverändert.“ Änderungen werden dann eine neue Version.
-- Eine neue Version legt man im Abschnitt **Gültigkeit** an: Haken **Als neue Version speichern**, Datum unter **Neue Version gültig ab**, dann **Neue Version speichern**. Die bisherige Version bleibt erhalten. Gibt es an diesem Datum schon eine Version, fragt ElageR nach („Version vorhanden“); eine gesperrte wird nie überschrieben.
+- Eine neue Version legt man im Abschnitt **Gültigkeit** an: Haken **Als neue Version speichern**, Datum unter **Neue Version gültig ab**, dann **Neue Version speichern**. Die bisherige Version bleibt erhalten. Gibt es an diesem Datum schon eine Version, fragt ElagER nach („Version vorhanden“); eine gesperrte wird nie überschrieben.
 
 ## Schritt 2: Kleinunternehmer oder Regelbesteuerung
 
@@ -45,7 +45,7 @@ Wer zur Regelbesteuerung wechselt, speichert eine **neue Version ohne den Haken*
 
 ## Schritt 3: Logo
 
-Im Abschnitt **Logo**: **Logo wählen …** nimmt PNG, JPG oder SVG bis 2 MB. Das Logo gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElageR ab. **Logo entfernen** nimmt es aus der gewählten Version.
+Im Abschnitt **Logo**: **Logo wählen …** nimmt PNG, JPG oder SVG bis 2 MB. Das Logo gehört zu einer Version; eine neue Version übernimmt das Logo der vorigen. SVG-Dateien mit Skripten oder externen Verweisen lehnt ElagER ab. **Logo entfernen** nimmt es aus der gewählten Version.
 
 ## Schritt 4: Bankkonten
 
@@ -55,7 +55,7 @@ Die eigenen Konten stehen unter **Bankkonten**, unabhängig von den Versionen. *
 - **Standard:** Das Standardkonto steht zuerst und ist das Zahlungskonto der E-Rechnung. Es gibt höchstens eines.
 - **Aktiv:** Konten werden nie gelöscht, sondern deaktiviert. Inaktive Konten bleiben erhalten, werden aber nicht mehr verwendet.
 
-Auf eine Rechnung kommen alle aktiven Konten mit „auf Rechnung“, die am Rechnungsdatum gültig sind. IBAN und BIC prüft ElageR beim Speichern (siehe [Prüfziffern](#prüfziffern-von-iban-und-ust-idnr)).
+Auf eine Rechnung kommen alle aktiven Konten mit „auf Rechnung“, die am Rechnungsdatum gültig sind. IBAN und BIC prüft ElagER beim Speichern (siehe [Prüfziffern](#prüfziffern-von-iban-und-ust-idnr)).
 
 ## Schritt 5: Einleitungstexte
 
@@ -75,11 +75,11 @@ Rechnungen, Zahlungserinnerungen und Bestellungen schickt der **Server** selbst 
 
 ### Der einfachste Weg: lokales Relay
 
-Läuft auf dem Server ein Mailserver, der Mails von `localhost` annimmt und weiterleitet, genügt eine **E-Mail** in den Firmendaten (Schritt 1). Fehlt in der `elager.ini` ein `[Mail] Server` (oder der ganze Abschnitt `[Mail]`), gibt ElageR die Mail an `localhost`, Port 25 ab, ohne TLS und ohne Anmeldung. Ein `Port` in `[Mail]` gilt auch hier; `Sicherheit` gilt nicht.
+Läuft auf dem Server ein Mailserver, der Mails von `localhost` annimmt und weiterleitet, genügt eine **E-Mail** in den Firmendaten (Schritt 1). Fehlt in der `elager.ini` ein `[Mail] Server` (oder der ganze Abschnitt `[Mail]`), gibt ElagER die Mail an `localhost`, Port 25 ab, ohne TLS und ohne Anmeldung. Ein `Port` in `[Mail]` gilt auch hier; `Sicherheit` gilt nicht.
 
 ### Eigener SMTP-Server: Abschnitt `[Mail]`
 
-Ein externer SMTP-Server steht nur in der `elager.ini` des Servers, nie in der Datenbank. ElageR liest den Abschnitt bei jedem Versand neu; ein Neustart ist nicht nötig.
+Ein externer SMTP-Server steht nur in der `elager.ini` des Servers, nie in der Datenbank. ElagER liest den Abschnitt bei jedem Versand neu; ein Neustart ist nicht nötig.
 
 ```ini
 [Mail]
@@ -104,9 +104,9 @@ Antwort_An=buero@example.org
 | `Absender` | `adresse` oder `Name <adresse>`; ohne Angabe die E-Mail unter Einstellungen → Betrieb |
 | `Antwort_An` | optional: Adresse für Antworten (`Reply-To`) |
 
-Regeln, die ElageR prüft:
+Regeln, die ElagER prüft:
 
-- `Benutzer`, `Passwort` oder `PasswortDatei` ohne `Server` lehnt ElageR ab: Das lokale Relay nimmt keine Anmeldung.
+- `Benutzer`, `Passwort` oder `PasswortDatei` ohne `Server` lehnt ElagER ab: Das lokale Relay nimmt keine Anmeldung.
 - Ohne `Absender` und ohne E-Mail in den Firmendaten ist der Versand nicht eingerichtet („Absender fehlt“).
 - Das Passwort steht nie in der Datenbank und erscheint in keiner Antwort von Oberfläche, REST oder KI. Die Oberfläche erfährt nur, ob der Versand eingerichtet ist, und den Absender.
 - Eine Mail hat höchstens 20 Empfänger (An und BCC zusammen) und höchstens 20 MB Anhänge.
@@ -124,12 +124,18 @@ Ab Erweiterung v29 gibt es unter **Einstellungen → Mail** beliebig viele **Mai
 | Absender-Adresse, Anzeigename | `From:` der Mails, z. B. `Musterwerkstatt <blacksmith@example.org>`; dieselbe Adresse bekommt „BCC an mich“ |
 | SMTP: Server, Port, Verschlüsselung, Benutzer | wie `[Mail]`: ohne Server das lokale Relay (`localhost`, Port 25, ohne Anmeldung); Port leer: 587 bei STARTTLS, 465 bei TLS; Anmeldung nur mit STARTTLS oder TLS |
 | IMAP: Server, Port, Verschlüsselung, Benutzer | Port leer: 993 bei TLS, 143 bei STARTTLS; unverschlüsselt geht nicht. Benutzer leer: der SMTP-Benutzer, sonst die Absender-Adresse |
-| Ordner Gesendet, Ordner Eingang | optional, so wie der IMAP-Server sie nennt (z. B. `Sent`, `INBOX`); Umlaute sind erlaubt, ElageR übergibt sie dem Server als modifiziertes UTF-7 (z. B. `Entwürfe` als `Entw&APw-rfe`). Mit **Ordner Gesendet** legt ElageR nach jedem Versand im Hintergrund eine Kopie der Mail dort ab (als gelesen); der Versand wartet nicht darauf. Klappt das nicht, gilt die Mail trotzdem als versendet und der Server-Log nennt den Grund |
+| Ordner Gesendet, Ordner Eingang | optional, so wie der IMAP-Server sie nennt (z. B. `Sent`, `INBOX`); Umlaute sind erlaubt, ElagER übergibt sie dem Server als modifiziertes UTF-7 (z. B. `Entwürfe` als `Entw&APw-rfe`). Mit **Ordner Gesendet** legt ElagER nach jedem Versand im Hintergrund eine Kopie der Mail dort ab (als gelesen); der Versand wartet nicht darauf. Klappt das nicht, gilt die Mail trotzdem als versendet und der Server-Log nennt den Grund |
 | Zwecke | Rechnungsversand, Angebote, Bestellungen, Eingangsrechnungen, Antworten, Projektordner, Allgemein (mehrere möglich) |
 | Standard | höchstens ein Konto; sendet für jeden Zweck ohne eigenes Konto. Kein Konto wird von selbst Standard, auch nicht das erste |
 | Aktiv | ein inaktives Konto wird nie verwendet |
 
-**Welches Konto sendet.** Rechnungen, Stornorechnungen und Zahlungserinnerungen nehmen das aktive Konto mit Zweck **Rechnungsversand**, Angebote das mit Zweck **Angebote**, ohne ein solches das mit Zweck **Rechnungsversand**, Bestellungen an Lieferanten das mit Zweck **Bestellungen** (bei mehreren: das Standardkonto, sonst das zuerst angelegte). Gibt es keins, sendet das **Standardkonto**; gibt es auch das nicht, gilt `[Mail]` der `elager.ini` wie bisher. Ist das gewählte Konto nicht vollständig eingerichtet (Passwort fehlt, `Server=` passt nicht, CA-Datei fehlt), lehnt ElageR den Versand mit einer Meldung ab, die Konto und `elager.ini`-Abschnitt nennt – es weicht nie stillschweigend auf `[Mail]` aus. Die Tabelle **Verwendung** oben auf der Seite zeigt das für jeden Zweck. Absender und „BCC an mich“ folgen dem gewählten Konto; im Versanddialog steht, von welcher Adresse die Mail geht. Die Mailordner je Projekt liegen im Konto mit Zweck **Projektordner** (siehe unten); aus dem Konto mit Zweck **Eingangsrechnungen** holt ElageR Lieferantenrechnungen per IMAP als Eingangsbelege ab (siehe [Rechnungen: Eingangsbelege]({{< relref "rechnungen.md#eingangsbelege-ausgaben" >}})).
+**Persönliches Postfach (ab Erweiterung v45).** Ein Konto kann einem ElagER-Benutzer gehören: Feld **Persönliches Postfach von** im Kontodialog. Jeder Benutzer hat höchstens ein persönliches Postfach. Es dient **nur seinem Besitzer**: Es hat keine Zwecke, ist nie Standardkonto und wird nie für Projektordner, den Antwortabgleich, Eingangsrechnungen oder Auftragsbestätigungen genommen. Anlegen, ändern, löschen und testen darf ein persönliches Postfach nur, wer das Recht `benutzer` hat. Versendet der Besitzer ein Angebot, eine Rechnung, eine Zahlungserinnerung oder eine Bestellung, geht die Mail über sein Postfach, die Kopie in dessen Ordner Gesendet und – damit der Betrieb seine Kopie behält – als BCC an das Postfach des Zwecks (z. B. rechnung@; ohne ein solches an die E-Mail unter Betrieb). Diese BCC-Kopie erkennt der Abruf der Eingangsrechnungen als eigene Rechnung und legt keinen Eingangsbeleg an. Das Versandprotokoll nennt Konto und Benutzer. In der [Mail-App]({{< relref "mail.md" >}}) sieht und nutzt ein persönliches Postfach nur sein Besitzer.
+
+Unter Einstellungen → Allgemein → **Mein Postfach** ändert der Besitzer den Anzeigenamen des Absenders, die Ordner und das **Passwort**. Absenderadresse, Server, Ports, Verschlüsselung und Anmeldename legt der Administrator fest, damit niemand unter einer fremden Adresse sendet. ElagER schreibt das Passwort in den Abschnitt `[Mail.<Kurzname>]` der `elager.ini` des Servers, zusammen mit den Zeilen `Server=`, `Port=` und `TLS=` des Kontos (die Bindung unten), und zeigt es nie wieder an. Dafür muss der ElagER-Dienst die `elager.ini` schreiben dürfen (das Paket stellt sie auf `root:elager` 0660, siehe [Installation]({{< relref "installation.md" >}})); sonst meldet ElagER „nicht beschreibbar“, und ein Administrator trägt das Passwort wie unten von Hand ein. Ändert der Administrator Server, Port oder Verschlüsselung, gilt das alte Passwort nicht mehr, bis der Besitzer es neu setzt. Solange das persönliche Postfach nicht senden kann (Passwort fehlt), geht die Mail wie ohne persönliches Postfach über das Konto des Zwecks; der Versanddialog sagt das.
+
+**Die KI und Zugriffe ohne Anmeldung.** Die KI (MCP), der Token und dieser Rechner handeln in Mails nur im Namen des Benutzers, der in der `elager.ini` unter `[Mail] KiBenutzer` steht: dessen persönliches Postfach, dessen Kontaktdaten als Sachbearbeiter. Ohne Eintrag senden sie über die Postfächer des Betriebs und ohne Sachbearbeiter. Ein Benutzername, den ein Client mitschickt, zählt dafür nie. Die Mailwerkzeuge der KI und die Mail-App sehen dann nur die Konten des Betriebs und das Postfach dieses Benutzers.
+
+**Welches Konto sendet.** Das aktive persönliche Postfach des handelnden Benutzers geht vor, wenn es senden kann. Ohne eines gilt: Rechnungen, Stornorechnungen und Zahlungserinnerungen nehmen das aktive Konto mit Zweck **Rechnungsversand**, Angebote das mit Zweck **Angebote**, ohne ein solches das mit Zweck **Rechnungsversand**, Bestellungen an Lieferanten das mit Zweck **Bestellungen** (bei mehreren: das Standardkonto, sonst das zuerst angelegte). Gibt es keins, sendet das **Standardkonto**; gibt es auch das nicht, gilt `[Mail]` der `elager.ini` wie bisher. Ist das gewählte Konto nicht vollständig eingerichtet (Passwort fehlt, `Server=` passt nicht, CA-Datei fehlt), lehnt ElagER den Versand mit einer Meldung ab, die Konto und `elager.ini`-Abschnitt nennt – es weicht nie stillschweigend auf `[Mail]` aus. Die Tabelle **Verwendung** oben auf der Seite zeigt das für jeden Zweck. Absender und „BCC an mich“ folgen dem gewählten Konto; im Versanddialog steht, von welcher Adresse die Mail geht. Die Mailordner je Projekt liegen im Konto mit Zweck **Projektordner** (siehe unten); aus dem Konto mit Zweck **Eingangsrechnungen** holt ElagER Lieferantenrechnungen per IMAP als Eingangsbelege ab (siehe [Rechnungen: Eingangsbelege]({{< relref "rechnungen.md#eingangsbelege-ausgaben" >}})).
 
 ### Passwörter nur in der `elager.ini`
 
@@ -151,40 +157,47 @@ CA=/etc/elager/mail-ca.pem
 ```
 
 - Ein Passwort gilt für SMTP und IMAP des Kontos.
-- **Das Passwort ist an den Server gebunden:** `Server=` nennt den SMTP-Server, `IMAPServer=` den IMAP-Server (fehlt die Zeile, gilt `Server=` auch für IMAP). Vor jeder Anmeldung vergleicht ElageR den in der Oberfläche eingetragenen Server mit diesen Zeilen (Groß-/Kleinschreibung egal) und verweigert die Anmeldung, wenn sie fehlen oder nicht passen. Wer den Server eines Kontos in der Oberfläche ändert, muss also auch die `elager.ini` anpassen; das Passwort geht so nie an einen fremden Server.
-- **Port und Verschlüsselung** lassen sich genauso binden (optional): `Port=` und `TLS=` für SMTP, `IMAPPort=` und `IMAPTLS=` für IMAP. `TLS` ist `starttls` oder `tls` (`ssl` gilt als `tls`); unverschlüsselt nimmt ElageR hier nie an. Stehen die Zeilen da, müssen sie zum Konto passen (ein leerer Port im Konto gilt als Standardport: 587 bei STARTTLS, 465 bei TLS, IMAP 993 bzw. 143), sonst verwendet ElageR das Passwort nicht und nennt den Unterschied. Die Seite zeigt diese Zeilen mit den aktuellen Werten des Kontos. Ein Kommentar hinter dem Wert (`; …`) ist bei diesen Zeilen erlaubt, nicht bei `Passwort=`.
+- **Das Passwort ist an den Server gebunden:** `Server=` nennt den SMTP-Server, `IMAPServer=` den IMAP-Server (fehlt die Zeile, gilt `Server=` auch für IMAP). Vor jeder Anmeldung vergleicht ElagER den in der Oberfläche eingetragenen Server mit diesen Zeilen (Groß-/Kleinschreibung egal) und verweigert die Anmeldung, wenn sie fehlen oder nicht passen. Wer den Server eines Kontos in der Oberfläche ändert, muss also auch die `elager.ini` anpassen; das Passwort geht so nie an einen fremden Server.
+- **Port und Verschlüsselung** lassen sich genauso binden (optional): `Port=` und `TLS=` für SMTP, `IMAPPort=` und `IMAPTLS=` für IMAP. `TLS` ist `starttls` oder `tls` (`ssl` gilt als `tls`); unverschlüsselt nimmt ElagER hier nie an. Stehen die Zeilen da, müssen sie zum Konto passen (ein leerer Port im Konto gilt als Standardport: 587 bei STARTTLS, 465 bei TLS, IMAP 993 bzw. 143), sonst verwendet ElagER das Passwort nicht und nennt den Unterschied. Die Seite zeigt diese Zeilen mit den aktuellen Werten des Kontos. Ein Kommentar hinter dem Wert (`; …`) ist bei diesen Zeilen erlaubt, nicht bei `Passwort=`.
 - Die Beispieldatei `/usr/share/doc/elager/examples/elager-server.ini` enthält einen auskommentierten Abschnitt `[Mail.rechnung]` als Vorlage; vorhandene `elager.ini`-Dateien ändert ein Update nicht.
-- `CA=` nennt eine PEM-Datei mit einer eigenen Zertifizierungsstelle, der ElageR für SMTP und IMAP dieses Kontos zusätzlich zu den üblichen öffentlichen vertraut (z. B. für einen Mailserver mit Zertifikat der Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit.
-- Kann ElageR eine `PasswortDatei` nicht lesen, verweigert es den Versand, wenn sich der SMTP-Server anmelden muss; ohne SMTP-Anmeldung (lokales Relay) geht die Mail hinaus und nur die Kopie nach Gesendet entfällt (mit Eintrag im Server-Log).
+- `CA=` nennt eine PEM-Datei mit einer eigenen Zertifizierungsstelle, der ElagER für SMTP und IMAP dieses Kontos zusätzlich zu den üblichen öffentlichen vertraut (z. B. für einen Mailserver mit Zertifikat der Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit.
+- Kann ElagER eine `PasswortDatei` nicht lesen, verweigert es den Versand, wenn sich der SMTP-Server anmelden muss; ohne SMTP-Anmeldung (lokales Relay) geht die Mail hinaus und nur die Kopie nach Gesendet entfällt (mit Eintrag im Server-Log).
 - Die Seite zeigt je Konto nur, **ob** ein Passwort in der Datei steht, und bei fehlendem Passwort genau die Zeilen, die einzutragen sind (mit `Server=`/`IMAPServer=` des Kontos, ohne Passwort).
-- ElageR liest die Datei bei jeder Verwendung neu, ein Neustart ist nicht nötig. Auf einem Server: `sudoedit /etc/elager/elager.ini` (siehe [Installation]({{< relref "installation.md#konfiguration" >}})).
+- ElagER liest die Datei bei jeder Verwendung neu, ein Neustart ist nicht nötig. Auf einem Server: `sudoedit /etc/elager/elager.ini` (siehe [Installation]({{< relref "installation.md#konfiguration" >}})).
 - Wird ein Konto gelöscht, bleiben seine Zeilen in der `elager.ini`, bis man sie dort entfernt.
 
 ### Mailordner je Projekt
 
-Ab Erweiterung v33 hat jedes Projekt einen Schalter **Mail** (Reiter **Mails** im Projekt, beim Anlegen auch im Dialog; Standard: aus). Ist er an, führt ElageR im IMAP-Postfach den Ordner **`Projekte/<Projektname>`**:
+Ab Erweiterung v33 hat jedes Projekt einen Schalter **Mail** (Reiter **Mails** im Projekt, beim Anlegen auch im Dialog; Standard: aus). Ist er an, führt ElagER im IMAP-Postfach den Ordner **`Projekte/<Projektname>`**:
 
-- **Welches Konto:** das aktive Konto mit IMAP und Zweck **Projektordner**, sonst **Antworten**, sonst **Allgemein**, sonst das Standardkonto mit IMAP. Hat keines IMAP, legt ElageR das Projekt trotzdem an; der Reiter Mails nennt den Grund, warum kein Ordner da ist.
-- **Anlegen und Umbenennen:** Beim Einschalten (und beim Anlegen mit Schalter an) legt ElageR den Ordner im Hintergrund an und abonniert ihn; wird das Projekt umbenannt, benennt ElageR den Ordner um. Gelöscht wird ein Mailordner nie – auch nicht beim Ausschalten oder wenn das Projekt in den Papierkorb geht. Der Name ist nur der Projektname ohne Nummer; das Trennzeichen des Servers (`/` oder `.`), `/`, `*`, `%` und Anführungszeichen werden zu `-`, Umlaute gehen als modifiziertes UTF-7 an den Server. Liegen auf dem Server alle Ordner unter `INBOX` (etwa `INBOX.Sent`), landet der Projektordner unter `INBOX.Projekte`. Zwei Projekte teilen sich nie einen Ordner: Ergibt ein Projektname denselben Ordner wie der eines anderen Projekts (gleicher Name, oder `A/B` und `A-B`) oder gibt es den Ordner auf dem Server schon, ohne dass er zu diesem Projekt gehört, heißt der Ordner `Projekte/<Projektname> (#<Nummer>)`; den Ordner eines anderen Projekts benennt ElageR nie um. Sehr lange Namen werden gekürzt, bis sie in die Datenbank passen. Schlägt der Schritt fehl (Server nicht erreichbar, kein Passwort), zeigt der Reiter Mails den Grund und den Knopf **Erneut versuchen** („Mailordner anlegen“, auch für schon bestehende Projekte).
+- **Welches Konto:** das aktive Konto mit IMAP und Zweck **Projektordner**, sonst **Antworten**, sonst **Allgemein**, sonst das Standardkonto mit IMAP. Hat keines IMAP, legt ElagER das Projekt trotzdem an; der Reiter Mails nennt den Grund, warum kein Ordner da ist.
+- **Anlegen und Umbenennen:** Beim Einschalten (und beim Anlegen mit Schalter an) legt ElagER den Ordner im Hintergrund an und abonniert ihn; wird das Projekt umbenannt, benennt ElagER den Ordner um. Gelöscht wird ein Mailordner nie – auch nicht beim Ausschalten oder wenn das Projekt in den Papierkorb geht. Der Name ist nur der Projektname ohne Nummer; das Trennzeichen des Servers (`/` oder `.`), `/`, `*`, `%` und Anführungszeichen werden zu `-`, Umlaute gehen als modifiziertes UTF-7 an den Server. Liegen auf dem Server alle Ordner unter `INBOX` (etwa `INBOX.Sent`), landet der Projektordner unter `INBOX.Projekte`. Zwei Projekte teilen sich nie einen Ordner: Ergibt ein Projektname denselben Ordner wie der eines anderen Projekts (gleicher Name, oder `A/B` und `A-B`) oder gibt es den Ordner auf dem Server schon, ohne dass er zu diesem Projekt gehört, heißt der Ordner `Projekte/<Projektname> (#<Nummer>)`; den Ordner eines anderen Projekts benennt ElagER nie um. Sehr lange Namen werden gekürzt, bis sie in die Datenbank passen. Schlägt der Schritt fehl (Server nicht erreichbar, kein Passwort), zeigt der Reiter Mails den Grund und den Knopf **Erneut versuchen** („Mailordner anlegen“, auch für schon bestehende Projekte).
 - **Kopien:** Jede versendete Rechnung, jedes Angebot und jede Bestellung mit Projekt (bei Bestellungen: die Projekte ihrer Positionen) landet zusätzlich zur Kopie in Gesendet als gelesene Kopie im Projektordner. Der Versand wartet nicht darauf.
-- **Antworten:** Hat ein Konto mit IMAP den Zweck **Antworten** oder **Projektordner**, sieht ElageR alle paar Minuten im Posteingang dieses Kontos nach Antworten auf solche Mails (über `In-Reply-To`/`References` und die beim Versand gespeicherte Message-ID) und verschiebt sie in den Projektordner – mit `MOVE`, sonst kopieren, als gelöscht markieren und genau diese Mail entfernen (`UID EXPUNGE`); ohne diese Erweiterung bleibt das Original als gelöscht markiert im Posteingang, andere Mails rührt ElageR nie an. Jede Antwort wird höchstens einmal verschoben, auch wenn man sie zurück in den Posteingang legt. Ist eine Antwort schon kopiert, das Original aber nicht entfernt (Server-Fehler), entfernt der nächste Lauf nur noch das Original und kopiert nicht erneut. Projekte im Papierkorb und ein Projekt, dessen Ordner nicht angelegt werden kann, halten den Lauf für die anderen nicht auf. Der Abstand steht in der `elager.ini`: `[Mail] Antwortabruf=5` (Minuten, `0` = aus).
+- **Antworten:** Hat ein Konto mit IMAP den Zweck **Antworten** oder **Projektordner**, sieht ElagER alle paar Minuten im Posteingang dieses Kontos nach Antworten auf solche Mails (über `In-Reply-To`/`References` und die beim Versand gespeicherte Message-ID) und verschiebt sie in den Projektordner – mit `MOVE`, sonst kopieren, als gelöscht markieren und genau diese Mail entfernen (`UID EXPUNGE`); ohne diese Erweiterung bleibt das Original als gelöscht markiert im Posteingang, andere Mails rührt ElagER nie an. Jede Antwort wird höchstens einmal verschoben, auch wenn man sie zurück in den Posteingang legt. Ist eine Antwort schon kopiert, das Original aber nicht entfernt (Server-Fehler), entfernt der nächste Lauf nur noch das Original und kopiert nicht erneut. Projekte im Papierkorb und ein Projekt, dessen Ordner nicht angelegt werden kann, halten den Lauf für die anderen nicht auf. Der Abstand steht in der `elager.ini`: `[Mail] Antwortabruf=5` (Minuten, `0` = aus).
 - **Von Hand:** Mails, die man selbst in den Ordner zieht, zeigt der Reiter Mails genauso.
-- **Lesen:** Der Reiter **Mails** listet Datum, Absender, Betreff und Anhänge (neueste zuerst, höchstens 300) und kennzeichnet, was ElageR abgelegt hat (Gesendet/Antwort mit Beleg). Eine Mail öffnet sich nur lesend und nur als Text: HTML wird nie dargestellt, Bilder und andere Inhalte aus dem Netz werden nie geladen; Anhänge gibt es nur zum Herunterladen. Lesen braucht das Recht `projekte`.
+- **Lesen:** Der Reiter **Mails** listet Datum, Absender, Betreff und Anhänge (neueste zuerst, höchstens 300) und kennzeichnet, was ElagER abgelegt hat (Gesendet/Antwort mit Beleg). Eine Mail öffnet sich nur lesend und nur als Text: HTML wird nie dargestellt, Bilder und andere Inhalte aus dem Netz werden nie geladen; Anhänge gibt es nur zum Herunterladen. Lesen braucht das Recht `projekte`.
 - **KI:** `set_project_mail` (Schalter), `create_project_mail_folder` (`confirm: true`), lesend `project_mails` und `read_project_mail` (Text, Anhänge nur als Liste); `create_project` nimmt `mail: true`.
 
 ### Verbindung testen
 
-Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren und welche Sonderordner (Entwürfe, Papierkorb, Gesendet) fehlen – die legt ElageR beim ersten Bedarf an; gelesen oder geändert wird nichts. Schlägt ein Test fehl, nennt die Meldung die ganze Ursachenkette (etwa den TLS-Grund eines abgelehnten Zertifikats), nie das Passwort.
+Jedes Konto hat zwei Knöpfe: **SMTP testen** verbindet sich, startet TLS und meldet sich an, ohne eine Mail zu senden. **IMAP testen** meldet sich an, listet die Ordner und meldet, ob die eingetragenen Ordner Gesendet und Eingang existieren und welche Sonderordner (Entwürfe, Papierkorb, Gesendet) fehlen – die legt ElagER beim ersten Bedarf an; gelesen oder geändert wird nichts. Schlägt ein Test fehl, nennt die Meldung die ganze Ursachenkette (etwa den TLS-Grund eines abgelehnten Zertifikats), nie das Passwort.
 
-### Signatur
+### Mail-Fußzeile der Organisation
 
-Jedes Mailkonto kann eine **Signatur** haben (ab Erweiterung v36, sonst leer). Sie steht unter Rechnungs-, Erinnerungs-, Angebots- und Bestellmails und unter neuen Mails, Antworten und Weiterleitungen der [Mail-App]({{< relref "mail.md" >}}), getrennt durch die Zeile `-- ` (zwei Striche, ein Leerzeichen). Im Versanddialog ist sie Teil des Textes und lässt sich dort ändern.
+Ab Erweiterung v45 gibt es **eine Fußzeile für alle Mails** (unten auf der Seite Einstellungen → Mail). Sie steht unter jeder ausgehenden Mail, gleich aus welchem Postfach: Rechnungen, Erinnerungen, Angebote, Bestellungen, als Entwurf abgelegte Belegmails und neue Mails, Antworten und Weiterleitungen der [Mail-App]({{< relref "mail.md" >}}), getrennt durch die Zeile `-- ` (zwei Striche, ein Leerzeichen). Im Versanddialog und im Schreibfenster ist sie Teil des Textes und lässt sich dort für diese eine Mail ändern; fehlt sie im gesendeten Text (etwa bei der KI), hängt der Server sie an. Doppelt erscheint sie nie: Ein Text, der sie schon enthält oder eine eigene Zeile `-- ` hat, bleibt, wie er ist – auch beim erneuten Bearbeiten eines Entwurfs.
 
-Platzhalter in doppelten geschweiften Klammern holen die Daten aus Einstellungen → Betrieb (die heute gültige Version): `{{firma}}`, `{{zusatz}}`, `{{anschrift}}` (Straße, PLZ Ort), `{{strasse}}`, `{{plz}}`, `{{ort}}`, `{{telefon}}`, `{{email}}`, `{{web}}`, `{{steuernummer}}`, `{{ust_id}}`. Eine Zeile, deren Platzhalter alle leer bleiben (etwa „Tel. {{telefon}}“ ohne Telefonnummer), fällt weg. **Signatur aus Betriebsdaten** füllt eine Vorlage mit den Zeilen ein, für die es Daten gibt.
+Die Fußzeile ändert nur, wer das Recht `benutzer` hat; alle anderen sehen sie und eine Vorschau mit ihrem Profil. Leer gilt die Vorlage **Standard**: der Sachbearbeiter-Block und der Firmenteil. Platzhalter in doppelten geschweiften Klammern:
+
+- **Sachbearbeiter** (aus dem Profil des angemeldeten Benutzers, bei Belegmails der gespeicherte Sachbearbeiter des Belegs, siehe [Rechnungen]({{< relref "rechnungen.md#sachbearbeiter" >}})): `{{sachbearbeiter}}`, `{{sachbearbeiter_funktion}}`, `{{sachbearbeiter_telefon}}`, `{{sachbearbeiter_email}}`.
+- **Betrieb** (Einstellungen → Betrieb, die heute gültige Version): `{{firma}}`, `{{zusatz}}`, `{{anschrift}}` (Straße, PLZ Ort), `{{strasse}}`, `{{plz}}`, `{{ort}}`, `{{telefon}}`, `{{email}}`, `{{web}}`, `{{steuernummer}}`, `{{ust_id}}` und `{{kleinunternehmer}}` (der Satz „Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.“, nur als Kleinunternehmer).
+
+Eine Zeile, deren Platzhalter alle leer bleiben (etwa „Tel. {{sachbearbeiter_telefon}}“ ohne Telefonnummer), fällt weg; mehrere Leerzeilen werden zu einer. Ohne Haken bei **Fußzeile anfügen** bekommt keine Mail eine Fußzeile.
+
+Die frühere **Signatur je Mailkonto** (v36) gibt es nicht mehr: Beim Upgrade auf v45 wird die Signatur des ersten Kontos, das eine hat, einmal zum Startwert der Fußzeile; die Spalte bleibt in der Datenbank, wird aber nicht mehr verwendet.
 
 ### Rechte
 
-Mailkonten sehen und ändern braucht das Recht `einstellungen`, wie die Seite Betrieb. Steht für ein Konto ein Passwort in der `elager.ini`, ändert dessen **Verbindung** (Server, Port, Verschlüsselung, Benutzer, Kurzname) nur, wer zusätzlich das Recht `benutzer` hat – sonst ließe sich das gespeicherte Passwort an einen anderen Server schicken. Name, Anzeigename, Zwecke, Ordner, Standard und Aktiv bleiben mit `einstellungen` änderbar, die Absender-Adresse ebenfalls – außer sie dient als IMAP-Benutzer (IMAP-Server eingetragen, aber weder IMAP- noch SMTP-Benutzer), dann zählt sie zur Verbindung. In der Oberfläche sind die Verbindungsfelder für solche Konten gesperrt. Ist die Datenbank schreibgeschützt geöffnet, lassen sich Konten nur ansehen und testen. Die KI liest die Konten mit `list_mail_accounts` (ohne Passwörter) und ändert sie nie.
+Mailkonten sehen und ändern braucht das Recht `einstellungen`, wie die Seite Betrieb. Persönliche Postfächer (auch ihren Besitzer) und die Mail-Fußzeile ändert nur, wer das Recht `benutzer` hat. Steht für ein Konto ein Passwort in der `elager.ini`, ändert dessen **Verbindung** (Server, Port, Verschlüsselung, Benutzer, Kurzname) nur, wer zusätzlich das Recht `benutzer` hat – sonst ließe sich das gespeicherte Passwort an einen anderen Server schicken. Name, Anzeigename, Zwecke, Ordner, Standard und Aktiv bleiben mit `einstellungen` änderbar, die Absender-Adresse ebenfalls – außer sie dient als IMAP-Benutzer (IMAP-Server eingetragen, aber weder IMAP- noch SMTP-Benutzer), dann zählt sie zur Verbindung. In der Oberfläche sind die Verbindungsfelder für solche Konten gesperrt. Ist die Datenbank schreibgeschützt geöffnet, lassen sich Konten nur ansehen und testen. Die KI liest die Konten mit `list_mail_accounts` (ohne Passwörter) und ändert sie nie.
 
 ## Schritt 7: E-Mail-Vorlagen
 
@@ -217,13 +230,13 @@ Die Vorlagen gehören zur Version der Firmendaten. Weil sie nicht auf der Rechnu
 | `{{summe}}` | – | Summe der Positionen mit Preis laut Angebot |
 | `{{firma}}` | eigener Firmenname | eigener Firmenname |
 
-Die Standardtexte beginnen mit `{{anrede}}`. Im Betreff bleiben `{{anrede}}` und `{{positionen}}` leer. Eigene, schon gespeicherte Vorlagen ändert ElageR nicht: dort `{{anrede}}` bei Bedarf selbst einsetzen. Die Standard-Betreffe sind `{{art}} {{nummer}}`, `Zahlungserinnerung zur Rechnung {{nummer}}` und `Bestellung {{nummer}}`.
+Die Standardtexte beginnen mit `{{anrede}}`. Im Betreff bleiben `{{anrede}}` und `{{positionen}}` leer. Eigene, schon gespeicherte Vorlagen ändert ElagER nicht: dort `{{anrede}}` bei Bedarf selbst einsetzen. Die Standard-Betreffe sind `{{art}} {{nummer}}`, `Zahlungserinnerung zur Rechnung {{nummer}}` und `Bestellung {{nummer}}`.
 
 ## Schritt 8: Kontenzuordnung und Festschreibung
 
-Diese beiden Abschnitte bereiten die Finanzbuchhaltung vor, die erst mit Version 0.5 kommen soll (Buchungsjournal, EÜR, DATEV-Export; noch nicht gebaut). ElageR 0.4 speichert die Angaben, bucht aber noch nichts.
+Diese beiden Abschnitte bereiten die Finanzbuchhaltung vor, die erst mit Version 0.5 kommen soll (Buchungsjournal, EÜR, DATEV-Export; noch nicht gebaut). ElagER 0.4 speichert die Angaben, bucht aber noch nichts.
 
-**Kontenzuordnung.** Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs, ab v32 Umsatzsteuer 19 % und 7 %, ab v35 PayPal, Verbindlichkeiten und die Aufwände der Eingangsbelege: Wareneingang, Werkzeuge, GWG, Bürobedarf, Porto, Software, Fremdleistung, dazu Vorsteuer 19 %/7 % vorbereitet) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElageR einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie, ergänzen in einem schon angelegten Kontenrahmen aber einmalig neue Buchungsfälle (v32: Umsatzsteuer, SKR03 1776/1771, SKR04 3806/3801; v35: PayPal SKR03 1210 / SKR04 1810, Verbindlichkeiten 1600 / 3300, Wareneingang 3200 / 5200 und die übrigen Aufwandskonten). Die automatischen Buchungen (Verkauf → Buchhaltung) nehmen ihre Konten von hier; fehlt ein benötigtes Konto, wird keine Rechnung ausgestellt. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
+**Kontenzuordnung.** Die Tabelle ordnet jedem Buchungsfall (Erlöse 19 %, 7 %, Kleinunternehmer, innergemeinschaftliche Lieferung, Reverse Charge, Ausfuhr, gewährte Skonti, Forderungen, Bank, Kasse, Nebenkosten des Geldverkehrs, ab v32 Umsatzsteuer 19 % und 7 %, ab v35 PayPal, Verbindlichkeiten und die Aufwände der Eingangsbelege: Wareneingang, Werkzeuge, GWG, Bürobedarf, Porto, Software, Fremdleistung, dazu Vorsteuer 19 %/7 % vorbereitet, ab v43 WE/RE-Verrechnung für Wareneingang ohne Rechnung) ein Konto des gewählten Kontenrahmens zu. SKR03 und SKR04 legt ElagER einmalig aus den mitgelieferten CSV-Dateien an (`/usr/share/elager/kontenrahmen/`); spätere Updates überschreiben eigene Änderungen nie, ergänzen in einem schon angelegten Kontenrahmen aber einmalig neue Buchungsfälle (v32: Umsatzsteuer, SKR03 1776/1771, SKR04 3806/3801; v35: PayPal SKR03 1210 / SKR04 1810, Verbindlichkeiten 1600 / 3300, Wareneingang 3200 / 5200 und die übrigen Aufwandskonten). Die automatischen Buchungen (Verkauf → Buchhaltung) nehmen ihre Konten von hier; fehlt ein benötigtes Konto, wird keine Rechnung ausgestellt. **Die vorgeschlagenen Konten bitte mit der Steuerberatung abstimmen.**
 
 Ein weiterer Kontenrahmen ist eine neue Zeile mit neuem Namen (**Hinzufügen**) oder eine CSV-Datei über **CSV importieren …** (Trennzeichen `;`, Kopfzeile `Kontenrahmen;Buchungsfall;Konto;Bezeichnung`, UTF-8, kein Feld über mehrere Zeilen). Weicht ein vorhandenes Konto ab, meldet der Import den Konflikt und lässt es stehen, bis man **Konflikte überschreiben** wählt.
 
@@ -233,11 +246,11 @@ Ein weiterer Kontenrahmen ist eine neue Zeile mit neuem Namen (**Hinzufügen**) 
 
 ## Prüfziffern von IBAN und USt-IdNr.
 
-ElageR prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen, KI-Schnittstelle):
+ElagER prüft überall, wo sie eingegeben werden (Betrieb, Bankkonten, Adressen, KI-Schnittstelle):
 
 - **IBAN:** Länge des Landes (alle SEPA-Länder) und Prüfziffer (ISO 13616).
 - **BIC:** 8 oder 11 Zeichen mit Länderkennung.
-- **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL (bei FR mit Buchstabenschlüssel und tschechischen Personennummern nur das Format). Für die übrigen EU-Länder prüft ElageR nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Bei Adressen sind auch Nummern außerhalb der EU (etwa `CHE-123.456.789 MWST`) erlaubt, mit Hinweis; für den eigenen Betrieb nicht. Ein Online-Abgleich (VIES) findet nicht statt.
+- **USt-IdNr.:** Prüfziffer für DE, AT, BE, CZ, DK, ES, FR, IT, LU, NL und PL (bei FR mit Buchstabenschlüssel und tschechischen Personennummern nur das Format). Für die übrigen EU-Länder prüft ElagER nur das Format und zeigt einen Hinweis; speichern geht trotzdem. Bei Adressen sind auch Nummern außerhalb der EU (etwa `CHE-123.456.789 MWST`) erlaubt, mit Hinweis; für den eigenen Betrieb nicht. Ein Online-Abgleich (VIES) findet nicht statt.
 
 Eine falsche Prüfziffer verhindert das Speichern („USt-IdNr.: Prüfziffer falsch“). Schon gespeicherte Daten bleiben lesbar; welche Nummern nicht stimmen, zeigt `GET /api/validate/report` bzw. das MCP-Werkzeug `check_numbers` (Kunden-IBANs gekürzt).
 
@@ -248,11 +261,11 @@ Kunden und Lieferanten sind gewöhnliche **Adressen** (EleLa-Tabelle `adr`). Im 
 - **Kunde:** Nur Adressen mit dem Haken „Kunde“ erscheinen in der Kundenauswahl einer Rechnung, und nur sie nimmt der Server für einen Entwurf an. Gesperrte Adressen (Haken **Gesperrt**) erscheinen nicht.
 - **Lieferant:** Bestellungen gehen an den Lieferanten, bei dem die Bestellposition bestellt wird (siehe [Lager im Alltag]({{< relref "lager.md#bestellen-und-wareneingang" >}})).
 - **Kundennr.:** Bei einem Kunden ist es seine Kundennummer bei uns; sie wird mit der Rechnung gespeichert. Bei einem Lieferanten, der **nicht** als Kunde markiert ist, gilt das Feld als **unsere** Kundennummer bei ihm und steht auf der Bestellung („Unsere Kundennr.“).
-- **USt-IdNr.** eines Kunden prüft ElageR beim Speichern und noch einmal beim Ausstellen.
+- **USt-IdNr.** eines Kunden prüft ElagER beim Speichern und noch einmal beim Ausstellen.
 
 ### E-Mail-Adressen je Zweck
 
-Im Adress-Dialog führt die Liste **E-Mail-Adressen** (**+ E-Mail**) beliebig viele Adressen je **Zweck**: Rechnungen, Mahnungen und Zahlungserinnerungen, Bestellungen, Angebote, Lieferscheine, Allgemein. Jede Zeile hat eine **Bemerkung** (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Angebote und Lieferscheine verschickt ElageR noch nicht; die Zwecke lassen sich aber schon pflegen.
+Im Adress-Dialog führt die Liste **E-Mail-Adressen** (**+ E-Mail**) beliebig viele Adressen je **Zweck**: Rechnungen, Mahnungen und Zahlungserinnerungen, Bestellungen, Angebote, Lieferscheine, Allgemein. Jede Zeile hat eine **Bemerkung** (z. B. „Buchhaltung Frau Muster“). Alle Adressen eines Zwecks bekommen den Beleg. Angebote und Lieferscheine verschickt ElagER noch nicht; die Zwecke lassen sich aber schon pflegen.
 
 Wohin eine Mail geht, bestimmt diese Reihenfolge. Es gilt der erste Zweck, für den es mindestens eine Zeile gibt:
 
@@ -277,8 +290,8 @@ Zu jeder E-Mail-Adresse lässt sich der Ansprechpartner eintragen: **Anrede** (�
 
 Der Sendedialog zeigt den Text schon mit Anrede. Wer dort die Empfänger ändert, passt die Anrede im Text selbst an. Namen dürfen höchstens 50 Zeichen haben, ohne Zeilenumbrüche, Steuer- oder unsichtbare Formatzeichen.
 
-ElageR führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
+ElagER führt die Liste in einer eigenen Tabelle (`elager_adr_email`); EleLas Adresse bleibt unverändert.
 
 ### Bankverbindungen von Adressen
 
-Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`). Je Inhaber gibt es höchstens ein Standardkonto; wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. ElageR führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.
+Bankverbindungen von Kunden pflegt man im Adress-Dialog unter **Bankverbindungen** (nur mit dem Recht `einstellungen`). Je Inhaber gibt es höchstens ein Standardkonto; wird eine Adresse gelöscht, verschwinden auch ihre Bankverbindungen. ElagER führt sie in einer eigenen Tabelle; die Bankfelder von EleLa wurden beim Upgrade einmal übernommen und bleiben unberührt. Die KI-Schnittstelle zeigt Kunden-IBANs nur gekürzt (`DE…1234`) und ändert sie nie.

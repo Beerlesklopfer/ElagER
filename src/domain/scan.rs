@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reading codes from a camera frame (`POST /api/scan`): all barcodes and 2D codes of the
@@ -73,7 +73,7 @@ fn check_size(w: u32, h: u32) -> Result<()> {
 }
 
 /// Reads a PNG row by row straight into grey: no buffer of the whole colour picture.
-fn png_gray(bytes: &[u8]) -> Result<Gray> {
+pub(crate) fn png_gray(bytes: &[u8]) -> Result<Gray> {
     let unreadable = |e: png::DecodingError| invalid(format!("PNG nicht lesbar: {e}"));
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
@@ -560,7 +560,7 @@ mod tests {
     }
 
     fn to_pgm(g: &Gray) -> Vec<u8> {
-        let mut b = format!("P5\n# ElageR\n{} {}\n255\n", g.w, g.h).into_bytes();
+        let mut b = format!("P5\n# ElagER\n{} {}\n255\n", g.w, g.h).into_bytes();
         b.extend_from_slice(&g.px);
         b
     }

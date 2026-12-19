@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Raster print jobs for Brother QL (300 dpi, 720-dot head) and PT (180 dpi,
@@ -143,7 +143,7 @@ pub fn geometry(serie: &str, breite: f64, laenge: f64) -> Result<Geometry> {
                 width_mm: w,
                 length_mm: l,
             })
-            .ok_or_else(|| anyhow::anyhow!("Für QL-Medium {breite} × {laenge} mm kennt ElageR die Druckfläche nicht (Breitformat 102 mm wird noch nicht unterstützt)")),
+            .ok_or_else(|| anyhow::anyhow!("Für QL-Medium {breite} × {laenge} mm kennt ElagER die Druckfläche nicht (Breitformat 102 mm wird noch nicht unterstützt)")),
         "PT" => {
             if laenge > 0.0 {
                 bail!("PT-Bänder sind endlos");
@@ -152,7 +152,7 @@ pub fn geometry(serie: &str, breite: f64, laenge: f64) -> Result<Geometry> {
                 .iter()
                 .find(|t| near(breite, t.0) || (t.0 == 3.5 && near(breite, 4.0)))
                 .map(|&(w, dots, margin)| Geometry { dots, margin, length: None, dpi: 180, width_mm: w.round() as u8, length_mm: 0 })
-                .ok_or_else(|| anyhow::anyhow!("Für ein {breite}-mm-Band kennt ElageR die Druckfläche nicht (TZe 3,5–24 mm)"))
+                .ok_or_else(|| anyhow::anyhow!("Für ein {breite}-mm-Band kennt ElagER die Druckfläche nicht (TZe 3,5–24 mm)"))
         }
         other => bail!("Unbekannte Druckerserie {other}"),
     }

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Variants of a KiCad project: git branches that live side by side in the
@@ -55,7 +55,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 }
 
 fn unavailable() -> anyhow::Error {
-    conflict(format!("Projektvarianten brauchen die ElageR-Erweiterung v{MIN_DDL_VERSION} – ElageR einmal mit beschreibbarer Datenbank starten"))
+    conflict(format!("Projektvarianten brauchen die ElagER-Erweiterung v{MIN_DDL_VERSION} – ElagER einmal mit beschreibbarer Datenbank starten"))
 }
 
 /// The main line: no name, empty or `main` (any case).

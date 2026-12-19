@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Firmware repository of a project over HTTP (server mode only): the second
@@ -22,13 +22,13 @@
 //!   Frozen hardware revisions do not matter here.
 //! - **What a push may change:** branches below `refs/heads/` – create, update,
 //!   delete; `main` only by fast-forward and never deleted. No tag, no other ref
-//!   (`receive.hideRefs`): the tags `fw-<x.y.z>` are made by ElageR only
+//!   (`receive.hideRefs`): the tags `fw-<x.y.z>` are made by ElagER only
 //!   ("Firmware freigeben", [`release`]). Objects are checked
 //!   (`receive.fsckObjects`); symlinks, submodules and secret or database
 //!   files ([`refused_path`]) in any new commit refuse the push.
 //! - **A push is received into a staging repository** inside the bare
 //!   repository (`elager-incoming.git`, borrowing its objects, holding a copy of
-//!   its branches), then ElageR decides under the repository's guard, to the end
+//!   its branches), then ElagER decides under the repository's guard, to the end
 //!   even when the client goes away, and takes the branches over
 //!   (`fetch --atomic --prune`) – or refuses the whole push with `ng <ref> <reason>`
 //!   (German), the repository stays as it was. Hooks never run, the system and
@@ -61,7 +61,7 @@ const STAGING: &str = "elager-incoming.git";
 /// `.gitignore` of a new firmware repository: build outputs and local state of
 /// the usual tool chains (PlatformIO, CMake, Arduino, STM32CubeIDE, Keil, IAR, Zephyr).
 pub const FIRMWARE_GITIGNORE: &str = "\
-# Firmware build outputs and local state (written by ElageR)
+# Firmware build outputs and local state (written by ElagER)
 build/
 Build/
 _build/
@@ -240,7 +240,7 @@ pub async fn repo_ready(dir: &Path) -> Result<bool> {
     let o = git(dir, &["config", "--show-scope", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"]).await?;
     let local: Vec<String> = o.text().lines().filter_map(|l| l.split_once('\t')).filter(|(s, _)| matches!(*s, "local" | "worktree")).map(|(_, k)| k.to_string()).collect();
     if !local.is_empty() {
-        anyhow::bail!("Das Firmware-Repository definiert eigene Git-Filter ({}); aus Sicherheitsgründen arbeitet ElageR damit nicht", local.join(", "));
+        anyhow::bail!("Das Firmware-Repository definiert eigene Git-Filter ({}); aus Sicherheitsgründen arbeitet ElagER damit nicht", local.join(", "));
     }
     Ok(true)
 }
@@ -289,7 +289,7 @@ async fn heads(repo: &Path) -> Result<BTreeMap<String, String>> {
     Ok(o.text().lines().filter_map(|l| l.split_once(' ')).map(|(r, s)| (r.to_string(), s.to_string())).collect())
 }
 
-/// Identity of the commits and tags ElageR makes for `user`.
+/// Identity of the commits and tags ElagER makes for `user`.
 fn identity(user: &str) -> (String, String) {
     let user = if user.trim().is_empty() { "ElageR" } else { user.trim() };
     let local: String = user.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
@@ -340,7 +340,7 @@ async fn create_inner(st: &Shared, actor: &Actor, id: i64) -> Result<Created> {
         must(&work, &["init", "-q", "-b", MAIN]).await?;
         tokio::fs::write(work.join(".gitignore"), FIRMWARE_GITIGNORE).await?;
         must(&work, &["add", ".gitignore"]).await?;
-        let o = run_env(&work, &["commit", "-q", "-m", "Firmware-Repository angelegt (ElageR)"], Some(&identity(&actor.user)), TIMEOUT_LONG, &isolated()).await?;
+        let o = run_env(&work, &["commit", "-q", "-m", "Firmware-Repository angelegt (ElagER)"], Some(&identity(&actor.user)), TIMEOUT_LONG, &isolated()).await?;
         if !o.ok {
             anyhow::bail!("git commit: {}", o.reason());
         }
@@ -441,12 +441,12 @@ async fn resolve_commit(repo: &Path, want: Option<&str>) -> Result<String> {
     Ok(sha)
 }
 
-/// Marker line ElageR writes into the message of a release tag.
+/// Marker line ElagER writes into the message of a release tag.
 fn tag_marker(id: i64, guid: &str) -> String {
     format!("ElageR: Projekt #{id} ({guid})")
 }
 
-/// Whether the existing tag `tag` is one ElageR made for this project on
+/// Whether the existing tag `tag` is one ElagER made for this project on
 /// `commit` (annotated, with [`tag_marker`]): left behind by a release whose
 /// database step never ran (server stopped), so a retry takes it over.
 async fn adoptable(repo: &Path, tag: &str, id: i64, guid: &str, commit: &str) -> Result<bool> {
@@ -463,7 +463,7 @@ async fn adoptable(repo: &Path, tag: &str, id: i64, guid: &str, commit: &str) ->
 /// "Firmware freigeben": the annotated tag `fw-<x.y.z>` on the chosen commit
 /// (default: tip of `main`) and its row in `elager_firmware_release`. Refuses a
 /// version that is not strict `x.y.z`, a tag that exists (in the table, or in
-/// the repository unless ElageR made it for this project on this commit and
+/// the repository unless ElagER made it for this project on this commit and
 /// only the row is missing: then it is taken over) and hardware revisions that
 /// are not this project's. Runs as a task of its own (a client that goes away
 /// does not leave a tag without its row); a failed database step removes the tag again.
@@ -491,7 +491,7 @@ async fn release_inner(st: &Shared, actor: &Actor, id: i64, r: &NewRelease) -> R
         if !adoptable(&repo, &tag, id, &guid, &commit).await? {
             return Err(conflict(format!("Tag {tag} gibt es im Firmware-Repository schon")));
         }
-        tracing::warn!("Projekt #{id}: Tag {tag} ohne Freigabe-Eintrag gefunden (von ElageR, gleicher Commit) – wird übernommen");
+        tracing::warn!("Projekt #{id}: Tag {tag} ohne Freigabe-Eintrag gefunden (von ElagER, gleicher Commit) – wird übernommen");
         true
     } else {
         false
@@ -616,7 +616,7 @@ fn receive_config(body_max: u64) -> Vec<(String, String)> {
         ("receive.fsckObjects", "true"),
         ("http.receivepack", "true"),
         ("core.logAllRefUpdates", "false"),
-        // no tags (the releases are ElageR's), no notes or other refs
+        // no tags (the releases are ElagER's), no notes or other refs
         ("receive.hideRefs", "refs/"),
         ("receive.hideRefs", "!refs/heads/"),
     ]
@@ -688,7 +688,7 @@ async fn decide_inner(repo: &Path, sp: &Path, user: &str) -> std::result::Result
     Ok(true)
 }
 
-/// Everything ElageR checks and does after git took a push into the staging
+/// Everything ElagER checks and does after git took a push into the staging
 /// repository; returns the report for the client (refused: `ng` with the reason).
 async fn decide(id: i64, repo: PathBuf, user: String, report: Vec<u8>) -> Vec<u8> {
     let sp = repo.join(STAGING);
@@ -748,7 +748,7 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     let missing = || {
         text(
             StatusCode::NOT_FOUND,
-            &format!("Projekt #{id} hat noch kein Firmware-Repository – es entsteht, wenn jemand mit dem Recht „Projekte“ in ElageR „Firmware-Repository anlegen“ wählt"),
+            &format!("Projekt #{id} hat noch kein Firmware-Repository – es entsteht, wenn jemand mit dem Recht „Projekte“ in ElagER „Firmware-Repository anlegen“ wählt"),
         )
     };
     match check_repo(&repo, id, &guid).await {
@@ -765,9 +765,9 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
         };
     }
     let Some(writer) = caller.user.writer().map(str::to_string) else {
-        return text(StatusCode::FORBIDDEN, "Hochladen in ein Firmware-Repository nur als angemeldeter ElageR-Benutzer (Benutzername und Kennwort) – der Token hat keinen Benutzer");
+        return text(StatusCode::FORBIDDEN, "Hochladen in ein Firmware-Repository nur als angemeldeter ElagER-Benutzer (Benutzername und Kennwort) – der Token hat keinen Benutzer");
     };
-    // no second push and no release on this repository until ElageR decided
+    // no second push and no release on this repository until ElagER decided
     let guard = folderlocks::guard(&[crate::domain::projecttrash::project_guard_key(id), repo.clone()]).await;
     // (in the trash or removed meanwhile? then there is nothing to push into)
     if let Err(e) = fwdb::original_project(&st.db, id).await {

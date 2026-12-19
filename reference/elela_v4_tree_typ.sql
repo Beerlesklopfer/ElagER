@@ -1,4 +1,4 @@
--- SPDX-FileCopyrightText: 2026 ElageR contributors
+-- SPDX-FileCopyrightText: 2026 ElagER contributors
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Category tree (tree_typ) as shipped in EleLa V4.2's EleLa.sq3; `elager new-db` starts with it,
 -- since every part needs a category (bauteil.tree_typ_ID NOT NULL). Pictures (Foto_ID) are not taken over.

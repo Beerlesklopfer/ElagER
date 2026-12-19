@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Locking periods of the journal (phase J3 of `docs/BUCHHALTUNG.md`).
@@ -222,7 +222,7 @@ async fn status_tx(tx: &mut Tx, today: NaiveDate) -> Result<Status> {
 /// The state of the period lock.
 pub async fn status(db: &Db) -> Result<Status> {
     if !journal::available(&*db.schema().await) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     let mut tx = db.begin_read().await?;
     status_tx(&mut tx, super::today()).await
@@ -304,7 +304,7 @@ async fn summary_tx(tx: &mut Tx, periode: &str, today: NaiveDate) -> Result<Summ
 /// The summary shown before locking `periode`.
 pub async fn summary(db: &Db, periode: &str) -> Result<Summary> {
     if !journal::available(&*db.schema().await) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     let mut tx = db.begin_read().await?;
     summary_tx(&mut tx, periode, super::today()).await
@@ -328,7 +328,7 @@ async fn lock_tx(tx: &mut Tx, user: &str, periode: &str, today: NaiveDate) -> Re
 /// chosen. Never through MCP.
 pub async fn lock(db: &Db, actor: &Actor, periode: &str) -> Result<Status> {
     if !journal::available(&*db.schema().await) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     let mut tx = db.begin(&actor.user).await?;
     if sales_company::period_lock_read_tx(&mut tx).await?.is_none() {

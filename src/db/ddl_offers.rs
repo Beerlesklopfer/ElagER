@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DDL of the offers (extension v31, `domain::offer`, see `docs/ANGEBOT-RECHNUNG.md`).
@@ -7,7 +7,7 @@
 //! EleLa keeps showing it. EleLa's tables are never altered: everything EleLa
 //! does not know lives in extension tables keyed to the EleLa rows.
 //!
-//! * `elager_angebot` – one row per `kosten` row written by ElageR
+//! * `elager_angebot` – one row per `kosten` row written by ElagER
 //!   (`Kosten_ID`, unique): status (Entwurf | offen | angenommen | abgelehnt;
 //!   "abgelaufen" is derived from `Gueltig_Bis`), number `AN<Jahr>-<NNNN>`
 //!   from `elager_nummernkreis` (kind `Angebot`, assigned when the offer is

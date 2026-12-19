@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // Change log from the ElageR extension (elager_audit), if installed.
+  // Change log from the ElagER extension (elager_audit), if installed.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { dateTime } from '../lib/format.js';

@@ -1,7 +1,7 @@
-; SPDX-FileCopyrightText: 2026 ElageR contributors
+; SPDX-FileCopyrightText: 2026 ElagER contributors
 ; SPDX-License-Identifier: AGPL-3.0-only
 ;
-; Inno Setup 6 script for the Windows installer of elager-cli, the ElageR
+; Inno Setup 6 script for the Windows installer of elager-cli, the ElagER
 ; workstation client. Installs per user (no admin rights) to
 ; %LOCALAPPDATA%\Programs\elager-cli, adds that folder to the user's PATH,
 ; registers elager:// links (HKCU\Software\Classes\elager -> elager-cli-launch
@@ -43,11 +43,11 @@ AppId={{B3E4A0D2-7C51-4F0B-9E2D-1A6C8F3B5D47}
 AppName=elager-cli
 AppVersion={#AppVersion}
 AppVerName=elager-cli {#AppVersion}
-AppPublisher=ElageR contributors
+AppPublisher=ElagER contributors
 AppPublisherURL=https://elager.bernau.family/
 AppSupportURL=https://github.com/Beerlesklopfer/ElageR/issues
 AppUpdatesURL=https://github.com/Beerlesklopfer/ElageR/releases
-AppCopyright=(c) 2026 ElageR contributors
+AppCopyright=(c) 2026 ElagER contributors
 VersionInfoVersion={#AppVersionNumeric}
 VersionInfoDescription=elager-cli Setup
 ; per user: the link handler, the autostart and the session are per user anyway

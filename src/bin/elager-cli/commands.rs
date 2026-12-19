@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands of elager-cli.
 
@@ -86,7 +86,7 @@ pub fn login_server(flag: Option<&str>, last: &Last, settings: &Settings) -> Res
     let raw = flag.map(String::from).or_else(|| last.server.clone()).or_else(|| settings.server.clone());
     match raw {
         Some(r) => normalize_server(&r),
-        None => bail!("Kein Server bekannt: elager-cli login --server https://<ElageR-Server>"),
+        None => bail!("Kein Server bekannt: elager-cli login --server https://<ElagER-Server>"),
     }
 }
 
@@ -313,7 +313,7 @@ async fn server_status(srv: &Server) -> Result<()> {
 pub fn status_text(v: &J) -> String {
     let mut o = String::new();
     let up = Duration::from_secs(v["uptime_s"].as_u64().unwrap_or(0));
-    o += &format!("ElageR {} – läuft seit {} ({})\n", v["version"].as_str().unwrap_or("?"), shown(v["started_at"].as_str().unwrap_or("")), span(up));
+    o += &format!("ElagER {} – läuft seit {} ({})\n", v["version"].as_str().unwrap_or("?"), shown(v["started_at"].as_str().unwrap_or("")), span(up));
     o += &format!(
         "Datenbank:     {} ({}){}\n",
         v["db"].as_str().unwrap_or("?"),
@@ -371,7 +371,7 @@ pub fn reload_text(v: &J) -> String {
     if restart.is_empty() {
         o += "  Keine geänderten Startparameter – kein Neustart nötig.\n";
     } else {
-        o += "  Geändert seit dem Start, wirkt erst nach einem Neustart von ElageR (sudo systemctl restart elager-server):\n";
+        o += "  Geändert seit dem Start, wirkt erst nach einem Neustart von ElagER (sudo systemctl restart elager-server):\n";
         for r in restart {
             o += &format!("    {r}\n");
         }
@@ -1014,7 +1014,7 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) 
         let mut answer = open_in_daemon(paths, link, readonly)?;
         if let Opened::Locked(msg) = &answer {
             if !ask_readonly(msg)? {
-                bail!("{msg}\nNur lesen öffnen: in ElageR „Nur lesen öffnen“ oder elager-cli open-url --read-only '{link}'");
+                bail!("{msg}\nNur lesen öffnen: in ElagER „Nur lesen öffnen“ oder elager-cli open-url --read-only '{link}'");
             }
             answer = open_in_daemon(paths, link, true)?;
         }
@@ -1031,7 +1031,7 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) 
         }
     })();
     if let Err(e) = &r {
-        crate::desktop::notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true, true);
+        crate::desktop::notify("ElagER: KiCad-Link nicht geöffnet", &format!("{e:#}"), true, true);
     }
     r
 }

@@ -1,5 +1,5 @@
 # Vollständiger Kontenrahmen SKR04 laut GnuCash-Vorlage: Kontenrahmen, Kontonummer, Bezeichnung, Typ, Klasse, Zeile der Anlage EÜR, Quelle; erzeugt am 18.12.2026.
-# Quellen: Konten der Kontenzuordnung von ElageR (Vorrang), GnuCash-Vorlage acctchrt_skr04.xea (GPL-2.0-or-later),
+# Quellen: Konten der Kontenzuordnung von ElagER (Vorrang), GnuCash-Vorlage acctchrt_skr04.xea (GPL-2.0-or-later),
 # ergänzt um scka-de/german-accounting skr04.json (MIT, Copyright (c) 2026 german-accounting contributors).
 # Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
 # Steuerberater prüft. Zeilen nur mit Bezeichnung, ohne Zeilennummer.

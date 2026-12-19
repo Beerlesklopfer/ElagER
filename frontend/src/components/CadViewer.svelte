@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Dialog for a CAD file in the file overview: the 3D model and, for a SolidCraft
@@ -19,7 +19,7 @@
 
   const name = $derived(path ? path.split(/[\\/]/).pop() : '');
   const isSc = $derived(/\.sc$/i.test(name));
-  // SolidCraft opens its designs and STEP files (when ElageR runs on this computer)
+  // SolidCraft opens its designs and STEP files (when ElagER runs on this computer)
   const scOpens = $derived(!!app.info?.local && /\.(sc|step|stp)$/i.test(name));
 
   async function openSolidCraft() {

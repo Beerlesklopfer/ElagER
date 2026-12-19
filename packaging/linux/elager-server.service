@@ -1,7 +1,7 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# ElageR as a system service on a server (e.g. the PDC), behind nginx
+# ElagER as a system service on a server (e.g. the PDC), behind nginx
 # (/etc/nginx/sites-available/elager.conf). Not enabled by the package:
 #   install -m 0640 -o root -g elager /usr/share/doc/elager/examples/elager-server.ini /etc/elager/elager.ini
 #   install -m 0640 -o root -g elager /dev/null /etc/elager/elela.ini
@@ -17,12 +17,12 @@
 # caches and the folders of the old EleLa share under English names: datasheets (Bauteile), pictures (Bilder),
 # docs (Doku), devices (Geräte), manuals (Handbuch), library (Library),
 # projects (Projekte), templates (Vorlagen).
-# Only one ElageR may serve a database: stop the instances on the desktops
+# Only one ElagER may serve a database: stop the instances on the desktops
 # (systemctl --user mask --now elager) and on this server switch off the user
 # service for logins (systemctl --global disable elager).
 
 [Unit]
-Description=ElageR server, workshop and sales management for electrical engineering (behind a reverse proxy)
+Description=ElagER server, workshop and sales management for electrical engineering (behind a reverse proxy)
 Documentation=man:elager(1)
 After=network-online.target
 Wants=network-online.target
@@ -59,7 +59,8 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 # elager.ini only (written in place; "-": no error if it is missing). The
-# file mode decides: with 0640 it stays read-only. Not the folder and not
+# file mode decides: with 0640 it stays read-only; the package sets 0660
+# root:elager once so users can set the password of their personal mailbox. Not the folder and not
 # elela.ini (database password) nor deb-signing.gpg (root installs with it).
 # The mount follows the file present at start: after replacing it (install,
 # sed -i) or creating it later, restart the service. Behind the proxy the

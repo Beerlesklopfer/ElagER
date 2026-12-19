@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Build ElageR (frontend + release binaries), package it into dist/
+# Build ElagER (frontend + release binaries), package it into dist/
 # (tar.gz and .deb, each for the server `elager` and the workstation client
 # `elager-cli`) and install both to /usr/bin.
 # Same behaviour as deploy.fish.
@@ -25,7 +25,7 @@ Baut die Oberfläche (frontend/dist) und die Programme elager und elager-cli
   --server        mit --deb: auch das Server-Paket elager installieren
   --run           danach /usr/bin/elager im Hintergrund starten, mit den
                   Argumenten nach -- (z. B. -- --ini /opt/EleLa/EleLa.ini)
-  --rerun         laufende ElageR-Server aus /usr/bin/elager beenden und mit
+  --rerun         laufende ElagER-Server aus /usr/bin/elager beenden und mit
                   denselben Argumenten, demselben Arbeitsordner und denselben
                   ELAGER_*-Variablen neu starten (MCP-Instanzen bleiben
                   unberührt); läuft keiner, wie --run. Argumente nach --
@@ -83,7 +83,7 @@ if [[ $run -eq 1 && $rerun -eq 1 ]]; then
     die "--run und --rerun schließen sich aus"
 fi
 if [[ ($run -eq 1 || $rerun -eq 1) && $EUID -eq 0 ]]; then
-    die "--run/--rerun nicht als root: ElageR soll als normaler Benutzer laufen"
+    die "--run/--rerun nicht als root: ElagER soll als normaler Benutzer laufen"
 fi
 start_dir=$PWD
 if [[ $build -eq 0 && $install -eq 0 ]]; then
@@ -151,7 +151,7 @@ umask 022
 # elager shipped elager-url.desktop and elager.svg, so the two packages share
 # no file and install in any order, without Breaks/Replaces. The local
 # GUI launcher elager.desktop and the user service elager.service are no longer
-# packaged (ElageR runs as a server; the files stay in packaging/linux/).
+# packaged (ElagER runs as a server; the files stay in packaging/linux/).
 install_desktop() {
     local root=$1 sudo=${2:-}
     $sudo install -Dm644 packaging/linux/elager-cli-url.desktop "$root/usr/share/applications/elager-cli-url.desktop"
@@ -270,11 +270,11 @@ if [[ $build -eq 1 ]]; then
         install -m755 "$bin" "$pkg/usr/bin/elager"
         {
             echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
-            echo "Upstream-Name: ElageR"
+            echo "Upstream-Name: ElagER"
             echo "Source: https://github.com/Beerlesklopfer/ElageR"
             echo
             echo "Files: *"
-            echo "Copyright: 2026 ElageR contributors"
+            echo "Copyright: 2026 ElagER contributors"
             echo "License: AGPL-3.0-only"
             # Debian has no AGPL text in /usr/share/common-licenses: include it.
             sed -e 's/^[[:space:]]*$/./' -e 's/^/ /' LICENSE
@@ -289,19 +289,21 @@ if [[ $build -eq 1 ]]; then
         glibc=$(grep -aoE 'GLIBC_[0-9]+(\.[0-9]+)+' "$bin" | sed 's/GLIBC_//' | sort -uV | tail -n1 || true)
         # Liberation Sans: the only font of the invoice PDFs (loaded from the package folder)
         depends="libc6${glibc:+ (>= $glibc)}, fonts-liberation (>= 1:2.1) | fonts-liberation2"
+        # poppler-utils (Recommends): pdftoppm renders scanned PDFs for reading them by AI ([KI] Belege)
         size=$(du -sk "$pkg/usr" | cut -f1)
         cat >"$pkg/DEBIAN/control" <<EOF
 Package: elager
 Version: $version
 Architecture: amd64
-Maintainer: ElageR contributors
+Maintainer: ElagER contributors
 Installed-Size: $size
 Depends: $depends
+Recommends: poppler-utils
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR
 Description: Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (Server)
- ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
+ ElagER arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite,
  PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine
  KI-Schnittstelle (MCP). Dieses Paket ist der Server (systemd-Dienst
  elager-server, nginx-Site); Arbeitsplätze installieren elager-cli.
@@ -335,15 +337,15 @@ EOF
 Package: elager-cli
 Version: $version
 Architecture: amd64
-Maintainer: ElageR contributors
+Maintainer: ElagER contributors
 Installed-Size: $csize
 Depends: libc6${cglibc:+ (>= $cglibc)}
 Recommends: git, libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin
 Section: misc
 Priority: optional
 Homepage: https://github.com/Beerlesklopfer/ElageR
-Description: ElageR-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung
- elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an
+Description: ElagER-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung
+ elager-cli meldet den Arbeitsplatz befristet an einem ElagER-Server an
  (wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet
  den Server (Status, Konfiguration neu laden, Sperren aufheben). Ein
  Benutzer-Dienst hält die Anmeldung aktuell. Ohne Datenbank.
@@ -413,7 +415,7 @@ if [[ $install -eq 1 ]]; then
     pidfile="${XDG_STATE_HOME:-$HOME/.local/state}/elager/elager.pid"
     [[ $run -eq 1 || $rerun -eq 1 ]] || cat <<EOF
 
-Hinweis: Eine bereits laufende ElageR-Instanz im Hintergrund arbeitet noch mit
+Hinweis: Eine bereits laufende ElagER-Instanz im Hintergrund arbeitet noch mit
 dem alten Programm und muss neu gestartet werden. Finden:
   ss -ltnp | grep elager
   cat $pidfile
@@ -440,7 +442,7 @@ shown() {
     printf '%q ' "${out[@]}"
 }
 
-# PIDs of this user's ElageR servers running /usr/bin/elager (also an
+# PIDs of this user's ElagER servers running /usr/bin/elager (also an
 # overwritten, "deleted" one) that listen on a port; MCP-over-stdio instances
 # of Claude Code never listen and are left alone.
 servers() {
@@ -478,10 +480,10 @@ if [[ $run -eq 1 || $rerun -eq 1 ]]; then
     fi
     mapfile -t pids < <(if [[ $rerun -eq 1 ]]; then servers; fi)
     if [[ ${#run_args[@]} -gt 0 && ${#pids[@]} -gt 1 ]]; then
-        die "${#pids[@]} ElageR-Server laufen (PID ${pids[*]}) – Argumente nach -- sind nur bei einem eindeutig"
+        die "${#pids[@]} ElagER-Server laufen (PID ${pids[*]}) – Argumente nach -- sind nur bei einem eindeutig"
     fi
     if [[ ${#pids[@]} -eq 0 && $svc -eq 0 ]]; then
-        [[ $rerun -eq 1 ]] && echo "Kein laufender ElageR-Server aus /usr/bin/elager gefunden – starte neu."
+        [[ $rerun -eq 1 ]] && echo "Kein laufender ElagER-Server aus /usr/bin/elager gefunden – starte neu."
         no_env=()
         start_server "$start_dir" no_env "${run_args[@]}"
     fi

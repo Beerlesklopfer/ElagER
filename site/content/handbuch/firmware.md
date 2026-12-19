@@ -3,10 +3,10 @@ title: "Firmware"
 linkTitle: "Firmware"
 weight: 50
 kurz: "Ein eigenes Git-Repository je Projekt, Freigaben als fw-Tags, welche Firmware zu welcher Hardware-Revision passt, was ins Repository gehört."
-description: "Firmware mit ElageR: Firmware-Repository je Projekt, fw-Tags, Firmware freigeben, Zuordnung zu Hardware-Revisionen, Dateien an Freigaben."
+description: "Firmware mit ElagER: Firmware-Repository je Projekt, fw-Tags, Firmware freigeben, Zuordnung zu Hardware-Revisionen, Dateien an Freigaben."
 ---
 
-Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [KiCad]({{< relref "kicad.md#projekte-als-git-repositories" >}})) ein eigenes **Firmware-Repository**. Hardware und Firmware haben so jede ihre eigene Geschichte und ihre eigenen Versionsnummern. Was zusammenpasst, hält ElageR bei jeder Firmware-Freigabe fest.
+Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [KiCad]({{< relref "kicad.md#projekte-als-git-repositories" >}})) ein eigenes **Firmware-Repository**. Hardware und Firmware haben so jede ihre eigene Geschichte und ihre eigenen Versionsnummern. Was zusammenpasst, hält ElagER bei jeder Firmware-Freigabe fest.
 
 {{< bild src="img/handbuch/hardware-firmware.svg" alt="Zwei Zeitstrahlen: oben Hardware-Revisionen v1.0-A, v1.0-B, v2.0-A; unten Firmware-Freigaben fw-1.0.0, fw-1.1.0, fw-2.0.0; Linien zeigen, welche Firmware zu welcher Hardware-Revision passt." text="Hardware-Revisionen und Firmware-Freigaben eines Projekts. Eine Firmware kann zu mehreren Hardware-Revisionen passen." >}}
 
@@ -16,13 +16,13 @@ Jedes Projekt hat neben dem Hardware-Repository (dem Projektordner, siehe [KiCad
 | Adresse | `/git/projects/<ID>.git` | `/git/projects/<ID>/firmware.git` |
 | Freigabe | „Revision freigeben“ | „Firmware freigeben“ |
 | Tag | `v<Version>-<Revision>`, z. B. `v1.0-A` | `fw-<x.y.z>`, z. B. `fw-1.2.0` |
-| Datenbank | EleLa-Tabelle `projektversion` | ElageR-Tabelle `elager_firmware_release` |
+| Datenbank | EleLa-Tabelle `projektversion` | ElagER-Tabelle `elager_firmware_release` |
 | Hochladen | nur mit der Sperre des Projekts | ohne Sperre |
 | Werkzeug am Arbeitsplatz | `elager-cli` (sperrt, holt, lädt hoch) | normales `git` |
 
 ## Repository anlegen
 
-Ein Firmware-Repository entsteht nur auf Wunsch: in der Projektansicht im Abschnitt „Firmware“ (bei den Revisionen) mit **„Firmware-Repository anlegen“** (Recht `projekte`). ElageR legt den Zweig `main` an, mit einer `.gitignore` für die Build-Ausgaben der üblichen Werkzeuge (PlatformIO, CMake, Arduino, STM32CubeIDE, Keil, IAR, Zephyr): `build/`, `.pio/`, `cmake-build-*/`, `*.o`, `*.elf`, `*.bin`, `*.hex`, `*.uf2`, `*.map` und andere. Klonen und Hochladen legen nie etwas an; ohne Repository antwortet der Server 404.
+Ein Firmware-Repository entsteht nur auf Wunsch: in der Projektansicht im Abschnitt „Firmware“ (bei den Revisionen) mit **„Firmware-Repository anlegen“** (Recht `projekte`). ElagER legt den Zweig `main` an, mit einer `.gitignore` für die Build-Ausgaben der üblichen Werkzeuge (PlatformIO, CMake, Arduino, STM32CubeIDE, Keil, IAR, Zephyr): `build/`, `.pio/`, `cmake-build-*/`, `*.o`, `*.elf`, `*.bin`, `*.hex`, `*.uf2`, `*.map` und andere. Klonen und Hochladen legen nie etwas an; ohne Repository antwortet der Server 404.
 
 Danach zeigt die Projektansicht die Zeile zum Klonen:
 
@@ -34,12 +34,12 @@ git clone https://elager.example.org/git/projects/42/firmware.git
 
 Das Firmware-Repository benutzt man mit dem normalen `git`. Eine Unterstützung in `elager-cli` gibt es für die Firmware noch nicht.
 
-- **Anmeldung:** ElageR-Benutzername und Kennwort (HTTP Basic, nur über HTTPS). git fragt danach; wer es nicht jedes Mal eintippen will, benutzt den Credential-Helfer seines Systems.
+- **Anmeldung:** ElagER-Benutzername und Kennwort (HTTP Basic, nur über HTTPS). git fragt danach; wer es nicht jedes Mal eintippen will, benutzt den Credential-Helfer seines Systems.
 - **Klonen:** jede Anmeldung.
-- **Hochladen:** ein ElageR-Benutzer mit dem Recht `projekte`. Der Token wird abgelehnt: Er gehört keinem Benutzer.
+- **Hochladen:** ein ElagER-Benutzer mit dem Recht `projekte`. Der Token wird abgelehnt: Er gehört keinem Benutzer.
 - **Keine Sperre:** Anders als bei der Hardware braucht ein Push keine Sperre, und eingefrorene Hardware-Revisionen spielen keine Rolle.
 - **Zweige:** Eigene Zweige dürfen angelegt, umgeschrieben und gelöscht werden. `main` nur per Fast-Forward und nie löschen.
-- **Tags:** lehnt der Server ab. Die `fw-*`-Tags setzt nur ElageR beim Freigeben.
+- **Tags:** lehnt der Server ab. Die `fw-*`-Tags setzt nur ElagER beim Freigeben.
 
 Jeder neue Commit wird geprüft, nicht nur der letzte Stand. Abgelehnt werden:
 
@@ -51,9 +51,9 @@ Erlaubt sind `platformio.ini` (genau dieser Name, in jedem Ordner) sowie verstec
 
 ## Was ins Repository gehört
 
-ElageR prüft nur die Dateien oben. Was darüber hinaus ins Repository gehört, entscheidet das Projekt. Eine Empfehlung, die zu den Regeln des Servers passt:
+ElagER prüft nur die Dateien oben. Was darüber hinaus ins Repository gehört, entscheidet das Projekt. Eine Empfehlung, die zu den Regeln des Servers passt:
 
-**Ins Repository:** Quelltext, Build-Beschreibung (`platformio.ini`, `CMakeLists.txt`, Makefiles), Partitionstabellen, Linker-Skripte, Dokumentation. Bei ESP-IDF die Vorgaben in `sdkconfig.defaults` statt der erzeugten `sdkconfig`: Die erzeugte Datei hängt von der Werkzeugversion ab und kann Zugangsdaten enthalten, wenn man sie über `menuconfig` eingetragen hat. ElageR erkennt eine `sdkconfig` nicht als Geheimnis – darauf muss man selbst achten.
+**Ins Repository:** Quelltext, Build-Beschreibung (`platformio.ini`, `CMakeLists.txt`, Makefiles), Partitionstabellen, Linker-Skripte, Dokumentation. Bei ESP-IDF die Vorgaben in `sdkconfig.defaults` statt der erzeugten `sdkconfig`: Die erzeugte Datei hängt von der Werkzeugversion ab und kann Zugangsdaten enthalten, wenn man sie über `menuconfig` eingetragen hat. ElagER erkennt eine `sdkconfig` nicht als Geheimnis – darauf muss man selbst achten.
 
 **Nie ins Repository:**
 
@@ -71,7 +71,7 @@ ElageR prüft nur die Dateien oben. Was darüber hinaus ins Repository gehört, 
 - **Hardware-Revisionen,** zu denen diese Firmware passt: ein Häkchen je Revision des Projekts.
 - **Dateien** (optional): Firmware-Images, die gleich an die Freigabe gehängt werden.
 
-ElageR setzt den annotierten Tag `fw-1.2.0` und trägt die Freigabe in `elager_firmware_release` ein: Projekt, Tag, Version, Commit, Notiz, wer, wann und die passenden Hardware-Revisionen. Ein schon vorhandener Tag wird abgelehnt, ebenso Revisionen eines anderen Projekts. Bricht der Browser ab, läuft die Freigabe trotzdem zu Ende.
+ElagER setzt den annotierten Tag `fw-1.2.0` und trägt die Freigabe in `elager_firmware_release` ein: Projekt, Tag, Version, Commit, Notiz, wer, wann und die passenden Hardware-Revisionen. Ein schon vorhandener Tag wird abgelehnt, ebenso Revisionen eines anderen Projekts. Bricht der Browser ab, läuft die Freigabe trotzdem zu Ende.
 
 ## Welche Firmware passt zu welcher Hardware?
 
@@ -89,7 +89,7 @@ Build-Ausgaben kommen nie in ein Repository. Sie hängen an einer Freigabe – a
 
 - **Anhängen:** Spalte „Dateien“ → „Anhängen“ in der Revisionsliste bzw. bei den Firmware-Freigaben, oder gleich im Freigabe-Dialog. Recht `projekte`.
 - **Grenzen:** je Datei 256 MiB, je Freigabe zusammen 1 GiB und 100 Dateien. Hinter nginx gilt das nur mit dem Block für diese Adressen aus der mitgelieferten `nginx-elager.conf`; ohne ihn lässt nginx höchstens 80 MB je Hochladen durch. Ein Dateiname ist je Freigabe eindeutig; ein vorhandener wird abgelehnt, nie ersetzt.
-- **Herunterladen:** jede Anmeldung, einzeln oder alle als ZIP. ElageR liefert die SHA-256 jeder Datei mit.
+- **Herunterladen:** jede Anmeldung, einzeln oder alle als ZIP. ElagER liefert die SHA-256 jeder Datei mit.
 - **Löschen:** mit dem Recht `projekte`; es steht mit Benutzer, Name, Größe und Prüfsumme im Protokoll.
 
 Auf dem Server liegen die Dateien unter `releases/hw/…` bzw. `releases/fw/…`, sortiert nach den GUIDs von Projekt und Freigabe, und in der Tabelle `elager_release_file`.

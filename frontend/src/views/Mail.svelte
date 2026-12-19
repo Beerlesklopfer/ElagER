@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!--
   The mail app, laid out like GNOME Evolution: folder tree of every mail
@@ -27,6 +27,9 @@
 
   let available = $state(true);
   let accounts = $state([]);
+  // the footer of the organisation for this user and the account a new mail starts with
+  let footer = $state(null);
+  let preferred = $state(null);
   let loaded = $state(false);
   // per account: { folders, error, loading, collapsed }
   let trees = $state({});
@@ -77,10 +80,12 @@
       const r = await api.get('/mail/accounts');
       available = r.verfuegbar;
       accounts = r.konten;
+      footer = r.fusszeile ?? null;
+      preferred = r.vorgabe ?? null;
     } catch (e) { fail(e); }
     loaded = true;
     for (const a of imapAccounts) loadTree(a.id);
-    const first = imapAccounts.find((a) => a.standard) ?? imapAccounts[0];
+    const first = imapAccounts.find((a) => a.id === preferred) ?? imapAccounts.find((a) => a.standard) ?? imapAccounts[0];
     if (first) choose(first.id, 'INBOX');
   }
 
@@ -318,7 +323,8 @@
     composeInit = { ...init };
     composeOpen = true;
   }
-  const newMail = () => compose({ konto_id: cur.konto ?? imapAccounts[0]?.id ?? accounts[0]?.id, titel: t('mail.new') });
+  // a new mail goes out from the own mailbox when there is one
+  const newMail = () => compose({ konto_id: preferred ?? cur.konto ?? imapAccounts[0]?.id ?? accounts[0]?.id, titel: t('mail.new') });
 
   async function respond(art) {
     const m = one;
@@ -377,7 +383,7 @@
   function setPlain(v) { plain = v; keep('plain', v ? '1' : '0'); }
   function setLayout(v) { layout = v; keep('layout', v); }
 
-  // ElageR links: project, invoice or purchase order
+  // ElagER links: project, invoice or purchase order
   let linkOpen = $state(false);
   let linkArt = $state('projekt');
   let linkId = $state(null);
@@ -667,7 +673,7 @@
             </div>
           {/if}
           {#if view.html && !plain}
-            <!-- sanitised on the server; no scripts, no same origin: the mail cannot reach ElageR -->
+            <!-- sanitised on the server; no scripts, no same origin: the mail cannot reach ElagER -->
             <iframe class="body" title={t('mail.body')} sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc={view.html}></iframe>
           {:else if view.text}
             <pre class="body plain">{view.text}</pre>
@@ -684,7 +690,7 @@
   </section>
 </div>
 
-<MailCompose bind:open={composeOpen} accounts={accounts} init={composeInit} onsent={sent} />
+<MailCompose bind:open={composeOpen} accounts={accounts} {footer} vorgabe={preferred} init={composeInit} onsent={sent} />
 
 <Modal bind:open={linkOpen} title={t('mail.link_title')} width={480}>
   <form id="mail-link" onsubmit={saveLink} class="dlg">

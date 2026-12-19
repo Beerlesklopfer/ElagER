@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sending an issued invoice by e-mail, and the payment reminder
@@ -88,6 +88,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ("projekt", "Projekt"),
     ("firma", "eigener Firmenname"),
     ("bezug", "stornierte Rechnung (bei Stornorechnungen)"),
+    ("sachbearbeiter", "Name des Sachbearbeiters (angemeldeter Benutzer, Anzeigename)"),
+    ("sachbearbeiter_funktion", "Funktion des Sachbearbeiters"),
+    ("sachbearbeiter_telefon", "Telefon des Sachbearbeiters"),
+    ("sachbearbeiter_email", "E-Mail des Sachbearbeiters"),
 ];
 
 pub const DEFAULT_SUBJECT_INVOICE: &str = "{{art}} {{nummer}}";
@@ -332,6 +336,8 @@ pub struct LogEntry {
     pub betreff: Option<String>,
     pub message_id: Option<String>,
     pub benutzer: Option<String>,
+    /// the mail account that sent (short name, v45; None: `[Mail]` of the ini or older)
+    pub konto: Option<String>,
     pub ok: bool,
     pub fehler: Option<String>,
 }
@@ -346,9 +352,10 @@ pub async fn log(db: &Db, id: i64) -> Result<Vec<LogEntry>> {
     if !available(&*db.schema().await) {
         return Ok(Vec::new());
     }
+    let konto = if db.schema().await.has_col(TABLE, "konto") { ", Konto" } else { "" };
     let rows = db
         .query(
-            &format!("SELECT ID, Art, Zeit, An, Bcc, Absender, Betreff, Message_ID, Benutzer, Ok, Fehler FROM {TABLE} WHERE Rechnung_ID = ? ORDER BY Zeit DESC, ID DESC"),
+            &format!("SELECT ID, Art, Zeit, An, Bcc, Absender, Betreff, Message_ID, Benutzer, Ok, Fehler{konto} FROM {TABLE} WHERE Rechnung_ID = ? ORDER BY Zeit DESC, ID DESC"),
             &[Value::Int(id)],
         )
         .await?;
@@ -366,6 +373,7 @@ pub async fn log(db: &Db, id: i64) -> Result<Vec<LogEntry>> {
                 betreff: t("betreff"),
                 message_id: t("message_id"),
                 benutzer: t("benutzer"),
+                konto: t("konto"),
                 ok: r.int("ok").unwrap_or(0) != 0,
                 fehler: t("fehler"),
             }
@@ -386,6 +394,8 @@ struct Attempt<'a> {
     betreff: &'a str,
     message_id: Option<&'a str>,
     fehler: Option<&'a str>,
+    /// the sending mail account (short name)
+    konto: Option<&'a str>,
 }
 
 async fn write_log(db: &Db, actor: &Actor, id: i64, a: &Attempt<'_>) -> Result<i64> {
@@ -403,6 +413,9 @@ async fn write_log(db: &Db, actor: &Actor, id: i64, a: &Attempt<'_>) -> Result<i
     d.insert("benutzer".into(), Value::Text(cut(&actor.user, 100)));
     d.insert("ok".into(), Value::Int(a.fehler.is_none() as i64));
     d.insert("fehler".into(), opt(a.fehler, 4000));
+    if tx.schema.has_col(TABLE, "konto") {
+        d.insert("konto".into(), opt(a.konto, 32));
+    }
     let n = crud::insert(&mut tx, TABLE, &d).await?;
     tx.commit().await?;
     Ok(n)
@@ -435,6 +448,8 @@ pub struct Prepared {
     /// a successful send of the same kind exists: sending again needs `erneut`
     pub schon_versendet: bool,
     pub erinnerung_moeglich: bool,
+    /// the clerk the mail names (stored at the invoice, else the user who sends)
+    pub sachbearbeiter: Option<super::clerk::Clerk>,
 }
 
 /// Recipients of `kind` to address `adr` (see `address_emails::resolve_rows`).
@@ -456,7 +471,7 @@ async fn company_now(db: &Db) -> Result<(String, Option<String>, Templates)> {
 
 /// Prefilled data of the send dialog; refused for drafts and where `kind` is
 /// not possible (reminder before the due date …).
-pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Result<Prepared> {
+pub async fn prepare(db: &Db, status: mail::Status, actor: &Actor, id: i64, kind: Kind) -> Result<Prepared> {
     let inv = invoice::get(db, id).await?;
     let today = super::today();
     if let Some(why) = refusal(&inv, kind, today) {
@@ -464,11 +479,14 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
     }
     let (firma, bcc, tpl) = company_now(db).await?;
     let r = recipients(db, inv.adr_id, kind).await?;
-    let vals = values(&inv, &firma, &salutation_of(r.rows.first()));
+    let clerk = super::clerk::current(db, actor.person(), "rechnung", id).await?;
+    let mut vals = values(&inv, &firma, &salutation_of(r.rows.first()));
+    vals.extend(super::clerk::values(clerk.as_ref()));
     let (an, an_quelle) = (r.emails.join(", "), r.source);
     let (s, t) = tpl.pick(kind, inv.art == "Storno");
-    // the signature of the sending account, visible and editable in the dialog
-    let sig = super::signature::rendered(db, status.signatur.as_deref()).await?;
+    let t = super::clerk::drop_empty_lines(&t, clerk.as_ref());
+    // the footer of the organisation, visible and editable in the dialog
+    let sig = super::mail_footer::rendered(db, clerk.as_ref()).await?;
     let versand = log(db, id).await?;
     Ok(Prepared {
         rechnung_id: id,
@@ -479,13 +497,14 @@ pub async fn prepare(db: &Db, status: mail::Status, id: i64, kind: Kind) -> Resu
         // "BCC an mich": the sending account's address, else the company e-mail
         bcc: status.bcc.clone().or(bcc),
         betreff: render_subject(&s, &vals),
-        text: super::signature::append(&render(&t, &vals), sig.as_deref()),
+        text: super::mail_footer::append(&render(&t, &vals), sig.as_deref()),
         anhang: format!("{}.pdf", inv.nummer.clone().unwrap_or_default()),
         mail: status,
         schon_versendet: is_unlogged(db, id, kind) || versand.iter().any(|e| e.ok && e.art == kind.as_str()),
         versand,
         entwuerfe: super::doc_drafts::list(db, "rechnung", id).await?,
         erinnerung_moeglich: reminder_possible(&inv, today),
+        sachbearbeiter: clerk,
     })
 }
 
@@ -582,6 +601,34 @@ impl Drop for SendingGuard {
     }
 }
 
+/// Two notes for the sender in one (either may be missing).
+pub(super) fn join_notes(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The BCC of a document mail: with "BCC an mich" the sending account's own
+/// address, else the company e-mail; the archive copy of a personal mailbox
+/// (`cfg.bcc_archive`: the company's address) always, also without the tick –
+/// the business keeps every document mail sent from a personal mailbox.
+pub(super) fn document_bcc(cfg: &mail::Config, want: bool, own_mail: Option<String>) -> Result<Vec<lettre::message::Mailbox>> {
+    if cfg.bcc_archive {
+        return Ok(cfg.bcc.iter().cloned().collect());
+    }
+    if !want {
+        return Ok(Vec::new());
+    }
+    match &cfg.bcc {
+        Some(m) => Ok(vec![m.clone()]),
+        None => {
+            let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
+            mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))
+        }
+    }
+}
+
 /// Sends invoice `id` (or its payment reminder) by e-mail with the stored PDF.
 /// `cfg`: the mail settings (an error when mail is not set up).
 pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, actor: &Actor, id: i64, req: &SendRequest) -> Result<Sent> {
@@ -590,14 +637,14 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
     }
     if !available(&*db.schema().await) {
-        return Err(invalid("Rechnungsversand braucht die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Rechnungsversand braucht die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     let kind = req.art;
     let inv = invoice::get(db, id).await?;
     if let Some(why) = refusal(&inv, kind, super::today()) {
         return Err(invalid(why));
     }
-    let cfg = cfg.map_err(|e| invalid(e.to_string()))?;
+    let mut cfg = cfg.map_err(|e| invalid(e.to_string()))?;
     let _guard = SendingGuard::take(db, id)?;
     let before = log(db, id).await?;
     if is_unlogged(db, id, kind) && !req.erneut && !req.entwurf {
@@ -635,20 +682,22 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     };
     let an_text = to.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
     let (firma, own_mail, tpl) = company_now(db).await?;
-    let bcc = match req.bcc.unwrap_or(true) {
-        false => Vec::new(),
-        // the sending mail account's own address, else the company e-mail
-        true => match &cfg.bcc {
-            Some(m) => vec![m.clone()],
-            None => {
-                let e = own_mail.ok_or_else(|| invalid("BCC an mich: unter Einstellungen → Betrieb ist keine E-Mail-Adresse eingetragen"))?;
-                mail::mailboxes(&e).map_err(|e| invalid(format!("E-Mail des Betriebs: {e}")))?
-            }
-        },
-    };
+    let bcc = document_bcc(&cfg, req.bcc.unwrap_or(true), own_mail)?;
     let bcc_text = (!bcc.is_empty()).then(|| bcc.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", "));
-    let vals = values(&inv, &firma, &anrede);
+    // the clerk stored when the invoice was issued (its PDF and XML name
+    // them); an invoice without one (issued before v45 or by a user without a
+    // profile) names the sender in this mail only, nothing is stored
+    let clerk = super::clerk::current(db, actor.person(), "rechnung", id).await?;
+    // the clerk's address only if it passes the profile rule (else a note)
+    let (reply, reply_note) = super::clerk::checked_reply_to(db, clerk.as_ref(), &cfg.sender).await?;
+    if reply.is_some() {
+        cfg.reply_to = reply;
+    }
+    let mut vals = values(&inv, &firma, &anrede);
+    vals.extend(super::clerk::values(clerk.as_ref()));
     let (st, tt) = tpl.pick(kind, inv.art == "Storno");
+    let tt = super::clerk::drop_empty_lines(&tt, clerk.as_ref());
+    let footer = super::mail_footer::rendered(db, clerk.as_ref()).await?;
     // not given: from the template; given but empty: refused
     let betreff = match req.betreff.as_deref().map(str::trim) {
         None => render_subject(&st, &vals),
@@ -656,10 +705,11 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         Some(b) => b.to_string(),
     };
     let text = match req.text.as_deref() {
-        // the template with the account's signature (the dialog shows both)
-        None => super::signature::append(&render(&tt, &vals), super::signature::rendered(db, cfg.signatur.as_deref()).await?.as_deref()),
+        // the template with the footer (the dialog shows both)
+        None => super::mail_footer::append(&render(&tt, &vals), footer.as_deref()),
         Some(t) if t.trim().is_empty() => return Err(invalid("Text ist leer")),
-        Some(t) => t.to_string(),
+        // the footer goes under every mail: added unless the text has it (or its own)
+        Some(t) => super::mail_footer::ensure(t, footer.as_deref()),
     };
     if text.chars().count() > MAX_TEXT {
         return Err(invalid(format!("Text: höchstens {MAX_TEXT} Zeichen")));
@@ -678,7 +728,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         Err(e) if req.entwurf => return Err(e),
         Err(e) => {
             let msg = e.to_string();
-            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
+            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg), konto: cfg.konto.as_deref() };
             if let Err(le) = write_log(db, actor, id, &a).await {
                 tracing::error!("Versandprotokoll zu Rechnung #{id} nicht geschrieben: {le}");
             }
@@ -695,13 +745,13 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
     if req.entwurf {
         let info = super::doc_drafts::Info { an: an_text.clone(), bcc: bcc_text.clone(), absender, betreff, ..Default::default() };
         let d = super::doc_drafts::store(db, &cfg, actor, "rechnung", id, Some(kind.as_str()), &out, &info).await?;
-        return Ok(Sent { ok: true, art: kind, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: None, entwurf_ordner: Some(d.ordner) });
+        return Ok(Sent { ok: true, art: kind, message_id: d.message_id, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: 0, warnung: reply_note, entwurf_ordner: Some(d.ordner) });
     }
     match mail::send_message(&cfg, &out).await {
         Ok((mid, copy)) => {
             // logged before the database row: the server log keeps the send even if the row fails
             tracing::info!("{} {} per E-Mail an {} versendet von {} ({mid})", kind.label(), inv.nummer.clone().unwrap_or_default(), an_text, actor.user);
-            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None };
+            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: Some(&mid), fehler: None, konto: cfg.konto.as_deref() };
             let (log_id, warnung) = match write_log(db, actor, id, &a).await {
                 Ok(l) => (l, None),
                 Err(e) => {
@@ -715,11 +765,11 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
             if let Some(c) = copy {
                 c.spawn_for(inv.projekt_id.into_iter().collect(), "rechnung", id);
             }
-            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung, entwurf_ordner: None })
+            Ok(Sent { ok: true, art: kind, message_id: mid, an: an_text, bcc: bcc_text, anhang: name, protokoll_id: log_id, warnung: join_notes(warnung, reply_note), entwurf_ordner: None })
         }
         Err(e) => {
             let msg = e.to_string();
-            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg) };
+            let a = Attempt { kind, an: &an_text, bcc: bcc_text.as_deref(), absender: &absender, betreff: &betreff, message_id: None, fehler: Some(&msg), konto: cfg.konto.as_deref() };
             if let Err(le) = write_log(db, actor, id, &a).await {
                 tracing::error!("Versandprotokoll zu Rechnung #{id} nicht geschrieben: {le}");
             }
@@ -734,7 +784,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
 pub async fn log_from_draft(db: &Db, actor: &Actor, r: &super::doc_drafts::Row, sent: &super::doc_drafts::SentInfo) -> Result<(Vec<i64>, Vec<String>)> {
     let kind = Kind::parse(r.art.as_deref().unwrap_or(""))?;
     let inv = invoice::get(db, r.beleg_id).await?;
-    let a = Attempt { kind, an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None };
+    let a = Attempt { kind, an: &sent.an, bcc: sent.bcc.as_deref(), absender: &sent.absender, betreff: &sent.betreff, message_id: Some(&sent.message_id), fehler: None, konto: sent.konto.as_deref() };
     tracing::info!("{} {} aus der Mail-App versendet ({}) von {}", kind.label(), inv.nummer.clone().unwrap_or_default(), sent.message_id, actor.user);
     let mut warn = Vec::new();
     if let Err(e) = write_log(db, actor, r.beleg_id, &a).await {

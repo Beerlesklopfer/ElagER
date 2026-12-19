@@ -1,5 +1,5 @@
 # Kontenrahmen SKR03 (nicht vollständig): Kontenrahmen, Kontonummer, Bezeichnung, Typ, Klasse, Zeile der Anlage EÜR, Quelle; erzeugt am 18.12.2026.
-# Quellen: Konten der Kontenzuordnung von ElageR (Vorrang), scka-de/german-accounting skr03.json (MIT, Copyright (c) 2026
+# Quellen: Konten der Kontenzuordnung von ElagER (Vorrang), scka-de/german-accounting skr03.json (MIT, Copyright (c) 2026
 # german-accounting contributors), ergänzt um die GnuCash-Vorlage acctchrt_skr03.xea (Beta, GPL-2.0-or-later).
 # Auch die Vereinigung ist NICHT der vollständige DATEV-Kontenrahmen SKR03; fehlende Konten lassen sich importieren.
 # Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
@@ -126,6 +126,7 @@ SKR03;1787;Umsatzsteuer § 13b UStG 19%;passiv;1;;gnucash
 SKR03;1789;Umsatzsteuer laufendes Jahr;passiv;1;;scka
 SKR03;1790;Umsatzsteuer Vorjahr;passiv;1;;scka
 SKR03;1791;Umsatzsteuer frühere Jahre;passiv;1;;gnucash
+SKR03;1792;Sonstige Verrechnungskonten (Interimskonto);passiv;1;;elager
 SKR03;1800;Privatentnahmen allgemein (Steuerberater prüft);passiv;1;;elager
 SKR03;1810;Privatsteuern;aktiv;1;;scka
 SKR03;1820;Sonderausgaben beschränkt abzugsfähig;passiv;1;;gnucash

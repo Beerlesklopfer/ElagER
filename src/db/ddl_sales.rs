@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DDL of the sales tables (extension v23, see `docs/ANGEBOT-RECHNUNG.md`):
@@ -41,7 +41,7 @@
 //!   but are no longer used. On EleLa databases the bank details of `adr`
 //!   (`Bank`, `SWIFT`, `IBAN`) are copied once (marker [`ADR_BANK_MIGRATED`],
 //!   [`adr_bank_statements`]); `adr` stays untouched and is not kept in sync:
-//!   ElageR reads and writes only its own table from then on
+//!   ElagER reads and writes only its own table from then on
 //! * (v25) `elager_firma.Mail_Betreff_Rechnung`, `Mail_Text_Rechnung`,
 //!   `Mail_Betreff_Erinnerung`, `Mail_Text_Erinnerung` – e-mail templates for
 //!   sending invoices and payment reminders (empty: the code's default)
@@ -80,7 +80,7 @@
 //! `DECIMAL(15,2)`, quantities and unit prices `DECIMAL(15,4)`, rates
 //! `DECIMAL(5,2)`; in Rust they are `rust_decimal::Decimal`, never `f64`.
 //!
-//! Lock triggers (hold against direct SQL, not only through ElageR):
+//! Lock triggers (hold against direct SQL, not only through ElagER):
 //! * `elager_rechnung`: once `Status` ≠ `Entwurf` no DELETE; an UPDATE may only
 //!   change `Status` (ausgestellt → bezahlt | storniert, bezahlt → storniert,
 //!   bezahlt → ausgestellt when a payment is reversed, since v32) and,
@@ -115,7 +115,7 @@
 //! * SQLite: validity dates must be real dates (`CHECK (x = date(x))`).
 //!
 //! On `db uninstall` (also `--purge`) the stamp/audit triggers go, the tables and
-//! the lock triggers stay: issued documents remain locked without ElageR.
+//! the lock triggers stay: issued documents remain locked without ElagER.
 
 use super::ddl::{mysql_stamp_triggers, pg_audit_fn, pg_stamp_fn, sqlite_stamp_triggers, CHECK, TRY};
 use super::Backend;
@@ -590,7 +590,7 @@ pub(super) fn create_table(b: Backend, name: &str, cols: &[Col], checks: &[&str]
         .collect();
     parts.extend(checks.iter().map(|c| c.to_string()));
     // default collation on purpose: with utf8mb4_bin the driver reports the
-    // columns as binary and ElageR's row decoder reads them as BLOBs. `differs`
+    // columns as binary and ElagER's row decoder reads them as BLOBs. `differs`
     // compares the bytes instead (case, accents, trailing spaces).
     let cs = if b == Backend::MySql { " DEFAULT CHARSET=utf8mb4" } else { "" };
     format!("CREATE TABLE IF NOT EXISTS {name} ({}){cs}", parts.join(", "))
@@ -1034,7 +1034,7 @@ fn vat_seed(b: Backend) -> Vec<String> {
 /// `domain::sales_company::CHART_FILES`): each chart once (marker
 /// `ACCOUNTS_SEEDED:<chart>` in `elager_meta`) and only while the table has no
 /// row of that chart, so a user's change or deletion survives every upgrade and
-/// a chart added to ElageR later is seeded by the next upgrade.
+/// a chart added to ElagER later is seeded by the next upgrade.
 fn account_seed(b: Backend) -> Vec<String> {
     let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
     let q = |s: &str| s.replace('\'', "''");

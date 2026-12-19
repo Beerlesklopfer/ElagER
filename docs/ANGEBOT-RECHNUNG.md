@@ -1,4 +1,4 @@
-# Planung: Angebot und Rechnung in ElageR
+# Planung: Angebot und Rechnung in ElagER
 
 Stand: 15.12.2026. Status: **Entwurf.** Kennzeichnung wie in den
 Onesimus-Plänen: **(Nutzer, TT.MM.JJJJ)** = Entscheidung des Nutzers,
@@ -6,18 +6,18 @@ Onesimus-Plänen: **(Nutzer, TT.MM.JJJJ)** = Entscheidung des Nutzers,
 
 ## Ziel und Rahmen
 
-ElageR bekommt die Funktionen, die Einzelunternehmer und kleine Firmen für den Verkauf
+ElagER bekommt die Funktionen, die Einzelunternehmer und kleine Firmen für den Verkauf
 brauchen: **Angebot → Lieferschein → Rechnung** (plus Gutschrift/Storno), als PDF mit
 eingebetteter E-Rechnung, aus denselben Adressen, Projekten und Varianten,
-die ElageR schon verwaltet. Kein ERP: keine Finanzbuchhaltung, kein
+die ElagER schon verwaltet. Kein ERP: keine Finanzbuchhaltung, kein
 Mahnwesen mit Zinsen, kein Mehrmandantenbetrieb.
 
 | Entscheidung | Stand |
 | --- | --- |
 | ERPNext/Odoo statt Eigenbau | verworfen, zu groß für den Ein-Mann-Betrieb (Nutzer, 15.12.2026) |
 | Umfang: nur Angebot und Rechnung | (Nutzer, 15.12.2026) |
-| Umsetzung als Erweiterung von ElageR | (Nutzer, 15.12.2026) |
-| Zielgruppe | Einzelunternehmer **und kleine Unternehmen**; ElageR ist ein Produkt, nicht nur für den eigenen Betrieb (Nutzer, 15.12.2026) |
+| Umsetzung als Erweiterung von ElagER | (Nutzer, 15.12.2026) |
+| Zielgruppe | Einzelunternehmer **und kleine Unternehmen**; ElagER ist ein Produkt, nicht nur für den eigenen Betrieb (Nutzer, 15.12.2026) |
 | Besteuerung | Kleinunternehmer nach §19 UStG **und** Regelbesteuerung, umschaltbar je Firma (Nutzer, 15.12.2026) |
 | Kunden | B2B und B2C (Nutzer, 15.12.2026) |
 | Berechnet werden | gefertigte Geräte, Bauteile aus dem Lager und Arbeitszeit (Nutzer, 15.12.2026) |
@@ -26,14 +26,14 @@ Mahnwesen mit Zinsen, kein Mehrmandantenbetrieb.
 ### Kleinunternehmer (Kennzeichen in `elager_firma` gesetzt)
 
 - **Nie Umsatzsteuer ausweisen.** Eine Rechnung mit USt-Ausweis machte die
-  Steuer nach §14c UStG geschuldet. ElageR lässt deshalb bei gesetztem
+  Steuer nach §14c UStG geschuldet. ElagER lässt deshalb bei gesetztem
   Kleinunternehmer-Kennzeichen keinen Steuersatz > 0 zu; jede Position hat
   USt-Kategorie `E` (steuerbefreit) mit dem Befreiungsgrund
   „Kleinunternehmer gemäß § 19 UStG“, auf dem PDF als Pflichthinweis.
 - **Umsatzgrenzen** (seit 01.01.2025): Vorjahr höchstens 25.000 €, laufendes
   Jahr höchstens 100.000 €. Wird 100.000 € im laufenden Jahr überschritten,
   gilt die Regelbesteuerung **ab dem Umsatz, der die Grenze überschreitet**.
-  ElageR summiert die ausgestellten Rechnungen je Kalenderjahr, warnt ab
+  ElagER summiert die ausgestellten Rechnungen je Kalenderjahr, warnt ab
   80 % beider Grenzen und **verweigert das Ausstellen**, wenn eine Rechnung
   die 100.000-€-Grenze überschreiten würde, bis das Kennzeichen umgestellt
   ist. Der Wechsel zur Regelbesteuerung ist eine neue Version von
@@ -59,7 +59,7 @@ Elektronikumfeld braucht; je Position gewählt, Vorgabe aus der Variante bzw.
 | `Z` | Nullsatz §12 Abs. 3 UStG (Photovoltaik) | nur Inland |
 
 Weitere Fälle (OSS-Fernverkauf B2C ins EU-Ausland mit Satz des
-Bestimmungslands, Differenzbesteuerung) erst nach Bedarf; ElageR verweigert
+Bestimmungslands, Differenzbesteuerung) erst nach Bedarf; ElagER verweigert
 dann das Ausstellen mit Hinweis statt falsch zu rechnen.
 
 Rundung: Steuer je Kategorie und Satz auf die Summe der Positionen, nicht je
@@ -71,13 +71,13 @@ Nicht im Umfang: Buchhaltung, Bankabgleich, Lohn.
 
 Diese Punkte bestimmen das Datenmodell und sind daher von Anfang an Pflicht.
 
-| Anforderung | Folge für ElageR |
+| Anforderung | Folge für ElagER |
 | --- | --- |
 | **§14 Abs. 4 UStG** Pflichtangaben: Name/Anschrift beider Parteien, Steuernummer oder USt-IdNr., Ausstellungsdatum, fortlaufende eindeutige Rechnungsnummer, Menge und Art der Leistung, Leistungszeitpunkt/-zeitraum, Entgelt nach Steuersätzen, Steuersatz und Steuerbetrag bzw. Hinweis auf Steuerbefreiung | Rechnungskopf und -positionen tragen alle Felder als **Schnappschuss** (Adresse, eigene Firmendaten), nicht als Verweis; spätere Adressänderungen ändern keine Rechnung |
 | **Kleinunternehmer §19 UStG** (falls zutreffend) | kein USt-Ausweis, Pflichthinweis auf §19; E-Rechnung **empfangen** Pflicht, **ausstellen** nicht |
 | **E-Rechnung** (Wachstumschancengesetz): Empfang seit 01.01.2025; Ausstellung im Inland-B2B ab 01.01.2027 bei Vorjahresumsatz > 800.000 €, sonst ab 01.01.2028 | Rechnung als **ZUGFeRD/Factur-X, Profil EN 16931** (PDF/A-3 mit eingebettetem CII-XML). Bei B2C bleibt PDF zulässig; dasselbe Dokument schadet dort nicht |
 | **GoBD**: Unveränderbarkeit, Nachvollziehbarkeit, Vollständigkeit, Verfahrensdokumentation | ausgestellte Rechnungen sind schreibgeschützt (DB-Trigger + Anwendung); Korrektur nur über Storno/Gutschrift; Nummern ohne Lücken; Audit über `elager_audit`; erzeugte Datei mit SHA-256 festgehalten |
-| **Aufbewahrung** §147 AO: Rechnungen/Buchungsbelege 8 Jahre (seit BEG IV, 2025) | PDF/XML im Ordner `invoices/` des Servers, durch das Onesimus-FileSet `ElageR-fs` (`/var/lib/elager`) bereits gesichert; Löschen in ElageR nicht möglich |
+| **Aufbewahrung** §147 AO: Rechnungen/Buchungsbelege 8 Jahre (seit BEG IV, 2025) | PDF/XML im Ordner `invoices/` des Servers, durch das Onesimus-FileSet `ElagER-fs` (`/var/lib/elager`) bereits gesichert; Löschen in ElagER nicht möglich |
 
 ## Datenmodell
 
@@ -94,7 +94,7 @@ stehen in `elager_angebot_ext (kosten_guid, …)` und
 
 Offen: Bedeutung von `kosten.Status` (gegen EleLa prüfen, wie Backlog #4).
 
-### Lieferschein und Rechnung: neue Tabellen (ElageR-Erweiterung, DDL v23)
+### Lieferschein und Rechnung: neue Tabellen (ElagER-Erweiterung, DDL v23)
 
 EleLa hat keine Rechnungen. Beträge als `DECIMAL(15,2)` bzw. Mengen
 `DECIMAL(15,4)` (in Rust `rust_decimal`), nie `DOUBLE`.
@@ -189,6 +189,7 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 - **Vorlagen** je Version in `elager_firma.Mail_Betreff_Rechnung`, `Mail_Text_Rechnung`, `Mail_Betreff_Erinnerung`, `Mail_Text_Erinnerung` mit Platzhaltern (`{{nummer}}`, `{{art}}`, `{{datum}}`, `{{faellig}}`, `{{betrag}}`, `{{kunde}}`, `{{kundennummer}}`, `{{projekt}}`, `{{firma}}`, `{{bezug}}`; eine Ersetzung in einem Durchgang, `{{ name }}` mit Leerzeichen erlaubt, die ältere Form `{name}` gilt weiter, Werte werden nicht erneut ersetzt); leer: Standardtexte in `domain::invoice_mail`. Nicht GoBD-relevant (nicht auf der Rechnung): an einer gesperrten Version bleiben nur diese vier Spalten änderbar.
 - **Zahlungserinnerung** (`Art` = Erinnerung): nur ausgestellt, unbezahlt, Fälligkeit verstrichen, Art Rechnung; ohne Gebühren und Stufen.
 - **Versandprotokoll** `elager_rechnung_versand` (Rechnung_ID, Art, Zeit, An, Bcc, Absender, Betreff, Message_ID, Benutzer, Ok, Fehler), nur anhängen (Trigger gegen UPDATE/DELETE); jeder Versuch ab PDF-Prüfung wird geschrieben, auch Fehler. `elager_rechnung` wird nicht angefasst. Erneutes Senden derselben Art nur mit `erneut: true` (GUI: eigener Pflicht-Haken). Scheitert nach erfolgreichem SMTP-Versand nur die Protokollzeile: Erfolg mit `warnung`, Eintrag im Server-Log, Merker im Speicher (gilt bis zum Neustart als versendet). Im offenen Netzbetrieb (ohne Token, ohne Benutzer) ist Versand per REST und MCP gesperrt.
+- **Absender und Sachbearbeiter (v45, `domain::clerk`, `domain::mail_footer`, `db::ddl_sender`):** Die handelnde Person ist `Actor::person`: eine Sitzung ihr Benutzer, jeder andere Zugriff (MCP, Token, dieser Rechner) nur `[Mail] KiBenutzer` (`api::person_of`, nie `X-ElageR-User`). Gesendet wird über deren aktives persönliches Postfach (`elager_mailkonto.Benutzer_ID`, eindeutig; `api::mail_choice`), wenn es senden kann, mit BCC an das Konto des Zwecks (`Config::bcc_archive`: nie durch die Gesendet-Kopie ersetzt); sonst `mail_accounts::pick` nach Zweck (nie ein persönliches Postfach), sonst `[Mail]`. Persönliche Postfächer haben keine Zwecke, sind nie Standard und nie Abrufkonto; ändern/löschen/testen nur mit Recht `benutzer`, der Besitzer selbst nur Anzeigename, Ordner und Passwort. Der Sachbearbeiter (Profil in `elager_benutzer`: `Anzeigename`, `Email`, `Telefon`, `Funktion`) wird mit dem endgültigen PDF in `elager_beleg_bearbeiter` festgehalten (Ausstellen/Abschließen: `clerk::ensure_tx`; Bestellung nach erfolgreichem Versand oder behaltenem Entwurf: `clerk::keep`; nur anhängen, Trigger) und steht im PDF (`data.ansprechpartner`), in der CII als `SellerTradeParty/DefinedTradeContact` (BT-41/42/43), als `Reply-To` (wenn ≠ Absender) und in den Platzhaltern `{{sachbearbeiter*}}`. Die Fußzeile der Organisation (`elager_mail_vorlage`, Name `fusszeile`; leer = `mail_footer::DEFAULT`) ersetzt die Signatur je Konto und steht unter jeder Mail (`mail_footer::ensure`: nie doppelt, über einem Zitat). Die Versandprotokolle haben die Spalte `Konto`.
 - **REST:** `GET /api/sales/invoices/{id}/mail?art=Rechnung|Erinnerung` (vorbefüllt), `POST /api/sales/invoices/{id}/send` (`confirm: true`), `GET/PUT /api/addresses/{id}/emails`. Recht wie das Ausstellen (`einstellungen`), E-Mail-Adressen schreiben `teile`. **MCP:** `invoice_send_log`, `send_invoice_email` (nur `confirm: true`, Beschreibung verlangt Rückfrage), `list_addresses`/`create_address`/`update_address` mit `emails`.
 
 ## Bestellung an Lieferanten per E-Mail (`feat/bestellung-mail`, DDL v27)
@@ -205,9 +206,9 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 | --- | --- | --- |
 | R0 | Firmenstammdaten, USt-Sätze, Nummernkreise (Rechnung, Lieferschein), Tabellen für Lieferschein und Rechnung mit Sperr-Triggern (SQLite, PostgreSQL, MariaDB) | Tests: Nummernvergabe parallel ohne Lücke/Doppelung; UPDATE/DELETE eines ausgestellten Belegs schlägt auf allen drei DBs fehl, auch per direktem SQL |
 | R1 | Rechnung ohne Lieferschein: Entwurf, Ausstellen, PDF/A-3 + CII, Storno, bezahlt | KoSIT- und Mustang-Validierung grün für Fixtures: Kleinunternehmer B2B und B2C; Regelbesteuerung 19 %/7 % gemischt; `AE`, `K`, `G`, `Z`; Storno je Fall; dazu ein Test, dass ein Steuersatz > 0 bei Kleinunternehmer abgewiesen wird, und die Grenzprüfung 25.000/100.000 €; Summenrundung je Steuersatz nach EN 16931 |
-| R1 – Stand | **umgesetzt** (`feat/rechnung-r1`): Entwurf (frei, aus Projekt: Gerät oder Stückliste), Ausstellen, PDF/A-3 + CII (Typst, Vorlage `assets/invoice/rechnung.typ`, DIN 5008 Form B), Storno (`GS…`), bezahlt; GUI-Reiter „Verkauf“ und MCP-Werkzeuge schon hier (aus R4 vorgezogen) | Mustang (veraPDF + EN-16931-Schematron) in CI grün für Kleinunternehmer B2C, B2B, Storno, Regelbesteuerung 19 %/7 % und deren Storno. Rechnungstests auch auf PostgreSQL und MariaDB (CI-Job „Verkaufstabellen“). Seit dem Review auf DDL v24: Bankkonten aus `elager_bankkonto`, Prüfziffern von USt-IdNr. und IBAN, Teilzahlungen gesperrt bis zum Journal. **Offen:** `AE`, `K`, `G`, `Z` (ElageR weist sie beim Ausstellen ab); KoSIT (die offizielle Konfiguration kennt nur XRechnung-Szenarien); Rabatt je Position; Teilzahlungen (Journal) |
+| R1 – Stand | **umgesetzt** (`feat/rechnung-r1`): Entwurf (frei, aus Projekt: Gerät oder Stückliste), Ausstellen, PDF/A-3 + CII (Typst, Vorlage `assets/invoice/rechnung.typ`, DIN 5008 Form B), Storno (`GS…`), bezahlt; GUI-Reiter „Verkauf“ und MCP-Werkzeuge schon hier (aus R4 vorgezogen) | Mustang (veraPDF + EN-16931-Schematron) in CI grün für Kleinunternehmer B2C, B2B, Storno, Regelbesteuerung 19 %/7 % und deren Storno. Rechnungstests auch auf PostgreSQL und MariaDB (CI-Job „Verkaufstabellen“). Seit dem Review auf DDL v24: Bankkonten aus `elager_bankkonto`, Prüfziffern von USt-IdNr. und IBAN, Teilzahlungen gesperrt bis zum Journal. **Offen:** `AE`, `K`, `G`, `Z` (ElagER weist sie beim Ausstellen ab); KoSIT (die offizielle Konfiguration kennt nur XRechnung-Szenarien); Rabatt je Position; Teilzahlungen (Journal) |
 | R2 | Lieferschein: Ausliefern mit Lagerabgang und Seriennummern, Storno mit Gegenbuchung, Rücklieferschein; Rechnung aus Lieferscheinen (Sammelrechnung) | Bestand und `bauteilbewegung` nach Ausliefern/Storno exakt wie erwartet; Fehlbestand bricht ohne jede Buchung ab; Rechnungsstorno lässt das Lager unberührt und gibt die Lieferscheine frei |
-| R3 | Angebote auf `kosten`/`kostenpos`, Angebot → Lieferschein/Rechnung, Positionen aus Projekt/Variante | EleLa zeigt ein von ElageR angelegtes Angebot korrekt an (Rundreise mit der Demo-DB) |
+| R3 | Angebote auf `kosten`/`kostenpos`, Angebot → Lieferschein/Rechnung, Positionen aus Projekt/Variante | EleLa zeigt ein von ElagER angelegtes Angebot korrekt an (Rundreise mit der Demo-DB) |
 | R3 – Stand | **umgesetzt** (`feat/angebote`, DDL v31): Angebote auf `kosten`/`kostenpos` mit Erweiterung `elager_angebot*`, Entwurf (frei oder aus Projekt), Abschließen mit `AN<Jahr>-<NNNN>`, PDF (Vorlage `assets/invoice/angebot.typ`, ohne XML), Versand per E-Mail, Status, Fassungen `AN…-2`, Angebot → Rechnungsentwurf (`Kosten_ID`, „Bezug: Angebot …“ im PDF), GUI, MCP | Tests auf SQLite, PostgreSQL und MariaDB (Stub-Transport). **Offen:** Angebot → Lieferschein (kommt mit R2); Rundreise mit EleLa selbst (EleLas `kosten.Status`/`Art` werden nicht gesetzt, Bedeutung weiter offen, Punkt 4) |
 | R4 | GUI-Reiter „Verkauf“, MCP-Werkzeuge, CSV/DATEV-Export, Verfahrensdokumentation (Vorlage); DATEV-Export umgesetzt als J5 (`docs/BUCHHALTUNG.md`, „Umsetzung J5“) | DATEV-Import beim Steuerberater bzw. in einem Prüfwerkzeug ohne Fehler (steht noch aus) |
 | Versand – Stand | **umgesetzt** (`feat/rechnung-versand`, DDL v25): Rechnung und Zahlungserinnerung per E-Mail (SMTP), Versandprotokoll, E-Mail-Adressen je Zweck, Mail-Vorlagen | Tests mit lettres Stub-Transport (kein Netz), Versand und Tabellen auch auf PostgreSQL und MariaDB |
@@ -216,7 +217,7 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 
 ## Offene Punkte
 
-1. ~~Besteuerung~~: Kleinunternehmer und Regelbesteuerung, weil ElageR auch
+1. ~~Besteuerung~~: Kleinunternehmer und Regelbesteuerung, weil ElagER auch
    für kleine Unternehmen gebaut wird (Nutzer, 15.12.2026).
 2. ~~Kunden~~: B2B und B2C (Nutzer, 15.12.2026). Öffentliche Auftraggeber
    (XRechnung, Leitweg-ID) vorerst nicht.
@@ -226,5 +227,5 @@ Platz mit Bestand, wird er vorgeschlagen (wie beim Einlagern).
 5. ~~Typst als Abhängigkeit~~: Typst 0.15 als Bibliothek (Apache-2.0), R1.
    Schrift Liberation Sans (SIL OFL 1.1) als Paketabhängigkeit, nicht im
    Programm.
-6. Verfahrensdokumentation: ElageR liefert eine Vorlage, der Nutzer ergänzt
+6. Verfahrensdokumentation: ElagER liefert eine Vorlage, der Nutzer ergänzt
    seinen Ablauf.

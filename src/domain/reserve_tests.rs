@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reserve stock: split, reserve place, label, code, refill and the v22 tables.
@@ -124,7 +124,7 @@ async fn split_booking_creates_and_reuses_the_reserve_place() {
     let f = fixture().await;
     let (db, a) = (&f.db, &f.actor);
     stock::book(db, a, &booking(f.home, 80.0)).await.unwrap();
-    // the maximum goes through the place's update (ElageR's own table)
+    // the maximum goes through the place's update (ElagER's own table)
     stock::update_entry(db, a, f.home, data! {"hoechstmenge" => "100"}).await.unwrap();
     assert!(stock::update_entry(db, a, f.home, data! {"hoechstmenge" => -1.0}).await.is_err());
 

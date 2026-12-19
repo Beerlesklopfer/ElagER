@@ -1,8 +1,8 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Own receipts and contributions in kind (v37, `docs/BUCHHALTUNG.md`,
-//! Eingangsbelege): two kinds of incoming documents ElageR writes itself.
+//! Eingangsbelege): two kinds of incoming documents ElagER writes itself.
 //!
 //! * **Eigenbeleg** – replaces a missing original receipt of one purchase:
 //!   date of the expense, seller/recipient (address or free name), lines,
@@ -193,7 +193,7 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
         incoming::available(&schema) && incoming::has_private(&schema) && schema.has_table(incoming::ATTACHMENTS)
     };
     if !ready {
-        return Err(conflict("Eigen- und Einlagebelege brauchen die ElageR-Erweiterung v37: ElageR einmal mit beschreibbarer Datenbank starten"));
+        return Err(conflict("Eigen- und Einlagebelege brauchen die ElagER-Erweiterung v37: ElagER einmal mit beschreibbarer Datenbank starten"));
     }
     let deposit = match kind {
         KIND_OWN => false,

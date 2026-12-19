@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { t } from '../lib/i18n.svelte.js';
@@ -32,9 +32,9 @@
   const installed = (p) => !p || /^\/usr\//.test(p) || /^[A-Za-z]:\\/.test(p) ? p : '/usr/bin/elager';
   const exe = $derived(session.exe.trim() || installed(app.info?.exe_path) || 'elager');
   const iniKnown = $derived(Boolean(session.ini.trim() || app.info?.ini_path));
-  // Not a loopback ElageR without proxy (network, behind nginx, or /api/info
+  // Not a loopback ElagER without proxy (network, behind nginx, or /api/info
   // refused without a token): MCP over HTTP needs the token, and stdio only
-  // works on the machine ElageR runs on, under the same user (IPC).
+  // works on the machine ElagER runs on, under the same user (IPC).
   const foreign = $derived(!app.info?.local);
   // Project scope goes into .mcp.json in the repository: never put the token there,
   // Claude Code expands ${ELAGER_TOKEN} from the environment instead.

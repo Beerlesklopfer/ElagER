@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Deleting a project into the trash ("Papierkorb") and restoring it.
@@ -138,7 +138,7 @@ fn refuse_readonly(db: &Db) -> Result<()> {
 async fn require_table(db: &Db) -> Result<()> {
     if !trash_available(&*db.schema().await) {
         return Err(conflict(format!(
-            "Die Tabelle {TRASH_TABLE} fehlt (ElageR-Erweiterung v21 nicht installiert) – ElageR einmal mit beschreibbarer Datenbank starten"
+            "Die Tabelle {TRASH_TABLE} fehlt (ElagER-Erweiterung v21 nicht installiert) – ElagER einmal mit beschreibbarer Datenbank starten"
         )));
     }
     Ok(())

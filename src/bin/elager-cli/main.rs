@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `elager-cli` – the ElageR client of a workstation (package `elager-cli`).
+//! `elager-cli` – the ElagER client of a workstation (package `elager-cli`).
 //!
 //! One program, two roles:
 //! - **client** (the commands): login/status/logout like kinit/klist/kdestroy,
-//!   the link helper `open-url`, and ElageR-level administration of the server
+//!   the link helper `open-url`, and ElagER-level administration of the server
 //!   (`server status|reload|unlock`) over its API;
 //! - **daemon** (`elager-cli daemon`, run by the systemd user unit
 //!   `elager-cli.service`): one per user and workstation, keeps the session
@@ -69,14 +69,14 @@ use clap::{Parser, Subcommand};
     // help text wrapped at the terminal width, at most 80 columns
     max_term_width = 80,
     version = buildinfo::long_static(),
-    about = "ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für KiCad, Verwaltung des Servers",
+    about = "ElagER-Arbeitsplatz: Anmeldung am ElagER-Server, Link-Helfer für KiCad, Verwaltung des Servers",
     after_help = "Rückgabewerte: 0 in Ordnung, 1 Fehler, 2 Aufruf falsch, 3 nicht angemeldet oder Sitzung abgelaufen, \
                   4 keine Berechtigung, 5 Server nicht erreichbar, 6 Daemon läuft bereits"
 )]
 // The help shown comes from helptexts (five languages, see clihelp); the doc
 // comments below are the German source of those texts.
 pub struct Cli {
-    /// Adresse des ElageR-Servers (z. B. https://elager.example); sonst die der Anmeldung
+    /// Adresse des ElagER-Servers (z. B. https://elager.example); sonst die der Anmeldung
     /// oder [Server] Url der elager-cli.ini.
     #[arg(long, global = true, env = "ELAGER_SERVER", value_name = "URL")]
     pub server: Option<String>,
@@ -89,7 +89,7 @@ pub enum Cmd {
     /// Am Server anmelden (wie kinit): fragt das Kennwort ab und legt nur eine
     /// befristete Sitzung ab, nie das Kennwort.
     Login {
-        /// ElageR-Benutzername (Standard: der zuletzt angemeldete, sonst der Anmeldename am Rechner).
+        /// ElagER-Benutzername (Standard: der zuletzt angemeldete, sonst der Anmeldename am Rechner).
         #[arg(long, short = 'u', value_name = "NAME")]
         user: Option<String>,
     },
@@ -99,7 +99,7 @@ pub enum Cmd {
     Logout,
     /// Den Daemon im Vordergrund starten (das macht die Benutzer-Unit elager-cli.service).
     Daemon,
-    /// Einen elager://-Link öffnen (KiCad-Projekt vom ElageR-Server); vom Desktop
+    /// Einen elager://-Link öffnen (KiCad-Projekt vom ElagER-Server); vom Desktop
     /// für Links aus dem Browser aufgerufen. Mit project=<ID> sperrt der Daemon das
     /// Projekt, holt es per Git und lädt es nach KiCad wieder hoch; mit readonly=1
     /// (oder --read-only) nur lesend, ohne Sperre.
@@ -136,7 +136,7 @@ pub enum Cmd {
         #[arg(value_parser = ["on", "off", "status"], default_value = "status")]
         action: String,
     },
-    /// Den ElageR-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
+    /// Den ElagER-Server verwalten (Status und Neu laden: Recht „Einstellungen“).
     Server {
         #[command(subcommand)]
         cmd: ServerCmd,
@@ -359,11 +359,11 @@ mod tests {
         let problems = clihelp::check_rendered(&cmd, helptexts::TEXTS);
         assert!(problems.is_empty(), "{problems:#?}");
         let root = |lang| clihelp::render_all(&cmd, helptexts::TEXTS, lang).remove(0).1;
-        assert!(root(clihelp::Lang::En).starts_with("ElageR workstation client:"));
-        assert!(root(clihelp::Lang::De).starts_with("ElageR-Arbeitsplatz:"));
-        assert!(root(clihelp::Lang::Fr).starts_with("Poste de travail ElageR\u{a0}: connexion"));
-        assert!(root(clihelp::Lang::Es).starts_with("Puesto de trabajo ElageR:"));
-        assert!(root(clihelp::Lang::Pt).starts_with("Posto de trabalho ElageR:"));
+        assert!(root(clihelp::Lang::En).starts_with("ElagER workstation client:"));
+        assert!(root(clihelp::Lang::De).starts_with("ElagER-Arbeitsplatz:"));
+        assert!(root(clihelp::Lang::Fr).starts_with("Poste de travail ElagER\u{a0}: connexion"));
+        assert!(root(clihelp::Lang::Es).starts_with("Puesto de trabajo ElagER:"));
+        assert!(root(clihelp::Lang::Pt).starts_with("Posto de trabalho ElagER:"));
         let de = root(clihelp::Lang::De);
         assert!(de.contains("Aufruf: elager-cli [OPTIONS] <BEFEHL>"), "{de}");
         assert!(de.contains("Befehle:\n") && de.contains("Optionen:\n"), "{de}");
