@@ -22,17 +22,33 @@
   import DatevExport from './DatevExport.svelte';
   import BankReconciliation from './BankReconciliation.svelte';
   import GoodsNotInvoiced from './GoodsNotInvoiced.svelte';
-  import { route } from '../lib/router.svelte.js';
+  import { route, replaceHash } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
   // 'journal' | 'open' | 'incoming' | 'payables' | 'wenr' | 'bank' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
   let mode = $state('journal');
   const LEDGER = ['sheet', 'trial', 'euer', 'periods'];
-  const openDoc = $derived(Number(route.query.eingangsbeleg) || null);
+  // A deep link #/sales/journal?eingangsbeleg=<id> opens the document once: the id is
+  // taken over here and removed from the address, so changing tabs (which remounts the
+  // incoming documents list) does not open the dialog again.
+  let openDoc = $state(null);
   $effect(() => {
-    if (openDoc) mode = 'incoming';
-    else if (route.query.tab === 'ergebnis') mode = 'results';
+    const id = Number(route.query.eingangsbeleg) || null;
+    if (!id) return;
+    openDoc = id;
+    mode = 'incoming';
+    const q = new URLSearchParams(route.query);
+    q.delete('eingangsbeleg');
+    q.delete('tab');
+    const qs = q.toString();
+    replaceHash(`#/${route.view}${route.id ? `/${route.id}` : ''}${qs ? `?${qs}` : ''}`);
+  });
+  // leaving the tab forgets the deep link: coming back shows only the list
+  $effect(() => { if (mode !== 'incoming') openDoc = null; });
+  $effect(() => {
+    if (route.query.eingangsbeleg) return;
+    if (route.query.tab === 'ergebnis') mode = 'results';
     else if (LEDGER.includes(route.query.tab)) mode = route.query.tab;
     else if (route.query.tab === 'datev') mode = 'datev';
     else if (route.query.tab === 'bank') mode = 'bank';
