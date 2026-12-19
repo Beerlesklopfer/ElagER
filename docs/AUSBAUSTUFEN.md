@@ -498,9 +498,9 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 **Voraussetzung:** zuerst landen die offenen PRs, deren Dateien der Umbau
 berührt: #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #198
 (KiCad-HTTP-Bibliothek: `api.rs`, `main.rs`, `settings.rs`, `Settings.svelte`),
-#205 (KI-Chat), #204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195
-(Bankabgleich, v41) und #199 (Datensicherung, v42) sind bereits in `development`;
-ihre DDL-Nummern sind in 1.4 zugeordnet.
+#204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195 (Bankabgleich, v41),
+#199 (Datensicherung, v42) und #205 (KI-Chat-Verlauf) sind bereits in
+`development`; die DDL-Nummern sind in 1.4 zugeordnet.
 
 Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und es
 ändert sich nichts am Verhalten.
@@ -513,7 +513,7 @@ Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und
 | 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3, #198 |
 | 5 | `refactor/mcp-erp` | ERP-Werkzeuge nach `mcp_erp.rs`; Parameter `mail`/`emails` ERP-only; Werkzeugzahl in Doku je Ausbaustufe | `mcp.rs`, neu `mcp_erp.rs`, `ki-mcp.md`, `README.md`, `funktionen.toml` | 4 |
 | 6 | `feat/feature-erp` | `#[cfg]` an den `mod`-Zeilen, `erp::start` (K5), `settings.rs` (K10), optionale Abhängigkeiten; `check-lager` wird Pflicht; `test-lager` (nur Rust) | `domain/mod.rs`, `main.rs`, `db/mod.rs`, `settings.rs`, `Cargo.toml`, `ci.yml` | 5 |
-| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #198, #205 |
+| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #198 |
 | 8 | `feat/frontend-lager-build` | `__ERP__`, Umzug nach `frontend/src/erp/`, ERP-Locales getrennt, `dist-lager`/`dist-erp`, `rust-embed` je Feature, `test-lager` mit Frontend und Marker-Suche, Hinweis „ERP-Daten vorhanden“ | `frontend/**`, `web.rs`, `build.rs`, `ci.yml` | 6, 7 |
 | 9 | `ci/edition-compat` | Job `edition-compat` (Tabelle in Abschnitt 4) | `ci.yml`, `.github/scripts/` | 8 |
 | 10 | `build/pakete-ausbaustufen` | `deploy.sh --edition`, neues Paket `elager-lager`, `prerm` „in-favour“, RPM, Windows-Setups, `release.yml`, `pages.yml` | `deploy.sh`, `packaging/**`, `release.yml`, `pages.yml` | 8 |
