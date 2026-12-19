@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2026 ElagER contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# cargo-deny (https://embarkstudios.github.io/cargo-deny/): checked in CI
+# (job "Abhängigkeiten prüfen") with
+#   cargo deny check advisories bans licenses sources
+# Known vulnerabilities (RustSec) fail the build; unmaintained and unsound
+# crates are listed as warnings (CI passes -W unmaintained -W unsound). An entry in
+# `ignore` needs a reason and an issue, see SECURITY.md.
+
+[graph]
+all-features = false
+# all platforms ElagER ships for (Linux server and elager-cli on Windows and
+# macOS); dependencies of other targets are not checked
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "wasm32-unknown-unknown",
+]
+
+[advisories]
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# vulnerabilities are always errors; unmaintained and unsound advisories of
+# all crates are reported, CI turns them into warnings (e.g. chrono,
+# RUSTSEC-2026-0543: no replacement yet; lru 0.16 through dav-server)
+unmaintained = "all"
+unsound = "all"
+yanked = "warn"
+ignore = [
+  # rsa 0.9 (Marvin attack) through sqlx-mysql: only encrypts the password
+  # with the server's public key, never uses a private key; no fixed 0.9
+  # release, needs sqlx with rsa 0.10. #200
+  { id = "RUSTSEC-2023-0071", reason = "sqlx-mysql uses only RSA public-key encryption; no fix in rsa 0.9, see issue #200" },
+  # quick-xml 0.38 through typst -> hayagriva -> citationberg (CSL styles):
+  # ElagER renders only built-in templates without bibliography, no external
+  # XML reaches it; fixed in quick-xml >= 0.41, needs a typst update. #201
+  { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 only via typst/citationberg, no untrusted CSL/XML parsed; see issue #201" },
+  { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 only via typst/citationberg, no untrusted CSL/XML parsed; see issue #201" },
+  # SQLite bundled in libsqlite3-sys 0.30 (sqlx-sqlite 0.8): only exposed
+  # when opening a database file (with -wal) written by a less trusted
+  # party; fixed in libsqlite3-sys >= 0.39, needs sqlx 0.9 or
+  # sqlite-unbundled. Real but small risk, documented in SECURITY.md. #202
+  { id = "RUSTSEC-2026-0459", reason = "bundled SQLite of sqlx-sqlite 0.8; only foreign database files are a risk; see issue #202" },
+]
+
+[licenses]
+# compatible with AGPL-3.0-only (README, "Lizenz"). Copyleft beyond the
+# AGPL itself: MPL-2.0 (file-level, GPL-compatible via its secondary
+# licence clause). CDLA-Permissive-2.0: the root certificate data of
+# webpki-roots.
+allow = [
+  "AGPL-3.0-only",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "MIT-0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unlicense",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# many crates come in two major versions through typst, rxing and sqlx;
+# listing them all would only be noise
+multiple-versions = "allow"
+# path dependencies inside the workspace (crates/scanread) have no version
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# konnect-sexp (KiCad file parsing), pinned to a revision in Cargo.toml
+allow-git = ["https://github.com/mixelpixx/Konnect"]

@@ -195,7 +195,10 @@ entfernt alle.
 - `.github/workflows/ci.yml`: `test` (npm + `cargo test -p elager -p scanread`,
   ≈ 8,5 min), `sales-db` (Verkaufstabellen auf PostgreSQL/MariaDB, ≈ 4 min, E),
   `einvoice` (Mustang, PDF/A-3, ≈ 3 min, E), `cli` (Windows ≈ 3 min, macOS
-  ≈ 1,5 min, L). Laufzeiten aus dem Lauf vom 19.12.2026.
+  ≈ 1,5 min, L). Laufzeiten aus dem Lauf vom 19.12.2026. Seit #203 dazu
+  `testbericht` (JUnit/Markdown aus allen Jobs; nimmt künftig auch `test-lager`
+  und `edition-compat` auf) und `deps` (`cargo deny`, `npm audit`; im
+  Lager-Build fallen die Advisories über Typst weg).
 - `.github/workflows/release.yml`: `check`, `frontend`, `linux`
   (`deploy.sh --no-install` → `elager_<v>_amd64.deb`, `elager-cli_<v>_amd64.deb`,
   RPMs über `packaging/rpm/build-rpm.sh`), `windows` (`elager.iss`,
@@ -496,17 +499,17 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 ## 5. Migrationsplan (kleine PRs, jeder einzeln mergebar)
 
 **Voraussetzung:** zuerst landen die offenen PRs, deren Dateien der Umbau
-berührt: #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #204 und #196/#197
-(nur Doku, `PLAN.md`/`README.md`). #195 (Bankabgleich, v41), #199
-(Datensicherung, v42), #198 (KiCad-HTTP-Bibliothek) und #205 (KI-Chat-Verlauf)
-sind bereits in `development`; die DDL-Nummern sind in 1.4 zugeordnet.
+berührt: #204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195
+(Bankabgleich, v41), #199 (Datensicherung, v42), #198 (KiCad-HTTP-Bibliothek),
+#203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`) und #205 (KI-Chat-Verlauf) sind
+bereits in `development`; die DDL-Nummern sind in 1.4 zugeordnet.
 
 Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und es
 ändert sich nichts am Verhalten.
 
 | Nr. | PR | Inhalt | berührt | wartet auf |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `refactor/edition-grundlage` | `[features] default = ["erp"]`, `erp = []` (noch ohne optionale Abhängigkeiten), `src/edition.rs`, `/api/info.edition`, `--version`, MCP `version`; CI-Job `check-lager` nur `cargo check --no-default-features` als **erlaubter Fehlschlag** | `Cargo.toml`, `buildinfo.rs`, `api.rs` (eine Zeile), `ci.yml` | #203 |
+| 1 | `refactor/edition-grundlage` | `[features] default = ["erp"]`, `erp = []` (noch ohne optionale Abhängigkeiten), `src/edition.rs`, `/api/info.edition`, `--version`, MCP `version`; CI-Job `check-lager` nur `cargo check --no-default-features` als **erlaubter Fehlschlag** | `Cargo.toml`, `buildinfo.rs`, `api.rs` (eine Zeile), `ci.yml` | – |
 | 2 | `refactor/ddl-zwei-zaehler` | `db::erp_tables`, ERP-Blöcke aus `upgrade_statements` in `erp_upgrade_statements`, `erp_ddl_version` mit Übernahme der Bestandsdatenbanken, `db uninstall`-Verweigerung, Tests der Tabelle in 2.5 (noch im ERP-Build) | `db/ddl.rs`, `db/schema.rs`, `db/guard.rs`, `main.rs` (`db`-Befehle) | 1 |
 | 3 | `refactor/kern-entkoppeln` | K2, K3 (`line_of` nach `orders`), K4 (Rechnungsordner im Kern), K9 (ERP-Verweise beim Löschen von Adressen), K11, K15 (WE/RE-Haken im Wareneingang), K16 | `domain/orders.rs`, `projectorders.rs`, `files.rs`, `misc.rs`, `validate.rs`, `auth.rs` | 2 |
 | 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3 |
