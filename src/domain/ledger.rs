@@ -170,12 +170,18 @@ fn account_of(r: &Row) -> Account {
 
 /// Type of an account from the booking cases it serves in the mapping (for
 /// accounts the chart lacks or has without a type).
+/// `bank_<id>`: the ledger account of a further own bank account (J4).
+pub(crate) fn is_bank_case(case: &str) -> bool {
+    case.strip_prefix("bank_").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
 fn type_of_case(case: &str) -> Option<&'static str> {
     match case {
         c if c.starts_with("erloese_") || c.starts_with("skonto_") => Some(INCOME),
         c if c.starts_with("aufwand_") => Some(EXPENSE),
         "wareneingang" | "werkzeug" | "gwg" | "buerobedarf" | "porto" | "software" | "fremdleistung" | "nebenkosten_geldverkehr" => Some(EXPENSE),
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
+        c if is_bank_case(c) => Some(ASSET),
         "verbindlichkeiten" | "umsatzsteuer_19" | "umsatzsteuer_7" | "privateinlage" | "privatentnahme" => Some(LIABILITY),
         _ => None,
     }
@@ -252,9 +258,17 @@ impl ChartInfo {
         self.account(chart, konto).is_some() || self.cases.iter().any(|((c, _), k)| c == chart && k == konto)
     }
 
-    /// Bank, cash and PayPal of `chart`.
+    /// Bank, cash and PayPal of `chart`, with the accounts of further own bank accounts (`bank_<id>`, J4).
     pub(crate) fn money(&self, chart: &str) -> Vec<String> {
-        [BANK, CASH, PAYPAL].iter().filter_map(|c| self.case(chart, c).map(str::to_string)).collect()
+        let mut v: Vec<String> = [BANK, CASH, PAYPAL].iter().filter_map(|c| self.case(chart, c).map(str::to_string)).collect();
+        let mut more: Vec<String> = self.cases.iter().filter(|((c, b), _)| c == chart && is_bank_case(b)).map(|(_, k)| k.clone()).collect();
+        more.sort();
+        for k in more {
+            if !v.contains(&k) {
+                v.push(k);
+            }
+        }
+        v
     }
 }
 
@@ -372,7 +386,12 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("geldtransit", "Geldtransit zwischen Bank, Kasse und PayPal"),
     ("nebenkosten", "Nebenkosten des Geldverkehrs (Bank- und PayPal-Gebühren an Bank, Kasse oder PayPal)"),
     ("korrektur", "Korrekturbuchung zwischen zwei Aufwands- oder zwei Erlöskonten"),
+    ("eroeffnung", "Eröffnungsbuchung eines Zahlungskontos (Anfangsbestand an Saldenvorträge oder Privateinlage, einmal je Konto)"),
 ];
+
+/// Booking case of an opening booking (J4) and of the account it is booked against.
+pub const OPENING: &str = "eroeffnung";
+pub const OPENING_BALANCES: &str = "saldenvortrag";
 
 /// A manual booking.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
@@ -395,11 +414,33 @@ pub struct ManualInput {
     /// korrektur: the booking or document corrected (number)
     pub bezug: Option<String>,
     pub projekt_id: Option<i64>,
+    /// the own bank account of `konto` (or of `von` in geldtransit) when it is bank (J4; default the standard account)
+    #[serde(default)]
+    pub bankkonto_id: Option<i64>,
+    /// geldtransit: the own bank account of `nach`
+    #[serde(default)]
+    pub nach_bankkonto_id: Option<i64>,
+    /// eroeffnung: saldenvortrag (default) or privateinlage
+    #[serde(default)]
+    pub gegen: Option<String>,
+    /// eroeffnung: the opening balance is negative (overdraft): Saldenvorträge an Konto
+    #[serde(default)]
+    pub negativ: bool,
+}
+
+/// A payment account of a manual booking: its case, the own bank account (bank only) and its ledger account.
+async fn money_side(tx: &mut Tx, acc: &Accounts, konto: Option<&str>, bankkonto: Option<i64>) -> Result<(&'static str, Option<i64>, String)> {
+    let c = journal::payment_account(konto)?;
+    if c != BANK && bankkonto.is_some() {
+        return Err(invalid("Bankkonto nur beim Zahlungskonto Bank angeben"));
+    }
+    let id = if c == BANK { journal::own_bank_account(tx, bankkonto).await? } else { None };
+    Ok((c, id, acc.payment(c, id)?))
 }
 
 fn template(v: Option<&str>) -> Result<&'static str> {
     let v = v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("frei").to_lowercase();
-    TEMPLATES.iter().map(|t| t.0).find(|t| *t == v).ok_or_else(|| invalid(format!("Vorlage „{v}“ unbekannt: frei, privatentnahme, privateinlage, geldtransit, nebenkosten oder korrektur")))
+    TEMPLATES.iter().map(|t| t.0).find(|t| *t == v).ok_or_else(|| invalid(format!("Vorlage „{v}“ unbekannt: frei, privatentnahme, privateinlage, geldtransit, nebenkosten, korrektur oder eroeffnung")))
 }
 
 /// Checks a manual text: trimmed, not empty, at most [`TEXT_MAX`] characters.
@@ -448,30 +489,71 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
     let acc = Accounts::on(tx, datum).await?;
     let info = ChartInfo::load(tx).await?;
     let chart = acc.chart.clone();
-    let money = |k: Option<&str>| -> Result<(&'static str, String)> {
-        let c = journal::payment_account(k)?;
-        Ok((c, acc.get(c)?))
-    };
+    if !["geldtransit", "privatentnahme", "privateinlage", "nebenkosten", OPENING].contains(&kind) && (input.bankkonto_id.is_some() || input.nach_bankkonto_id.is_some()) {
+        return Err(invalid("Bankkonto nur bei den Vorlagen mit Zahlungskonto angeben"));
+    }
+    // the own bank accounts of the booking (J4): bank side, and the other side of a transfer between two
+    let (mut bank_id, mut other_bank_id) = (None, None);
     let (soll, haben, case) = match kind {
         "privatentnahme" => {
-            let (_, m) = money(input.konto.as_deref())?;
+            let (_, b, m) = money_side(tx, &acc, input.konto.as_deref(), input.bankkonto_id).await?;
+            bank_id = b;
             (acc.get(PRIVATE_WITHDRAWAL)?, m, PRIVATE_WITHDRAWAL.to_string())
         }
         "privateinlage" => {
-            let (_, m) = money(input.konto.as_deref())?;
+            let (_, b, m) = money_side(tx, &acc, input.konto.as_deref(), input.bankkonto_id).await?;
+            bank_id = b;
             (m, acc.get(PRIVATE_DEPOSIT)?, PRIVATE_DEPOSIT.to_string())
         }
         "geldtransit" => {
-            let (from, a) = money(Some(input.von.as_deref().ok_or_else(|| invalid("Geldtransit: von (bank, kasse, paypal) angeben"))?))?;
-            let (to, b) = money(Some(input.nach.as_deref().ok_or_else(|| invalid("Geldtransit: nach (bank, kasse, paypal) angeben"))?))?;
-            if from == to {
+            let von = input.von.as_deref().ok_or_else(|| invalid("Geldtransit: von (bank, kasse, paypal) angeben"))?;
+            let nach = input.nach.as_deref().ok_or_else(|| invalid("Geldtransit: nach (bank, kasse, paypal) angeben"))?;
+            let (from, fb, a) = money_side(tx, &acc, Some(von), input.bankkonto_id).await?;
+            let (to, tb, b) = money_side(tx, &acc, Some(nach), input.nach_bankkonto_id).await?;
+            // between two own bank accounts with their own ledger accounts (J4) a transfer is fine
+            if from == to && (from != BANK || fb == tb || a == b) {
                 return Err(invalid("Geldtransit: von und nach sind dasselbe Konto"));
             }
+            (bank_id, other_bank_id) = match (fb, tb) {
+                (Some(f), t) => (Some(f), t),
+                (None, t) => (t, None),
+            };
             (b, a, "geldtransit".to_string())
         }
         "nebenkosten" => {
-            let (_, m) = money(input.konto.as_deref())?;
+            let (_, b, m) = money_side(tx, &acc, input.konto.as_deref(), input.bankkonto_id).await?;
+            bank_id = b;
             (acc.get(journal::BANK_FEES)?, m, journal::BANK_FEES.to_string())
+        }
+        OPENING => {
+            let (_, b, m) = money_side(tx, &acc, input.konto.as_deref(), input.bankkonto_id).await?;
+            bank_id = b;
+            let gegen = input.gegen.as_deref().map(str::trim).filter(|g| !g.is_empty()).unwrap_or(OPENING_BALANCES).to_lowercase();
+            let counter = match gegen.as_str() {
+                OPENING_BALANCES => acc.get(OPENING_BALANCES)?,
+                PRIVATE_DEPOSIT if !input.negativ => acc.get(PRIVATE_DEPOSIT)?,
+                PRIVATE_DEPOSIT => return Err(invalid("Ein negativer Anfangsbestand (Überziehung) ist keine Privateinlage: gegen Saldenvorträge buchen")),
+                g => return Err(invalid(format!("Eröffnungsbuchung gegen „{g}“: saldenvortrag oder privateinlage"))),
+            };
+            // once per payment account (ledger account and own bank account); a reversed one does not count
+            let open = tx
+                .query(
+                    &format!(
+                        "SELECT b.Buchungsnr FROM {t} b WHERE b.Buchungsfall = ? AND b.Kontenrahmen = ? AND (b.Soll_Konto = ? OR b.Haben_Konto = ?) \
+                         AND b.Storno_Von_ID IS NULL AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.Storno_Von_ID = b.ID)",
+                        t = journal::TABLE
+                    ),
+                    &[Value::Text(OPENING.into()), Value::Text(chart.clone()), Value::Text(m.clone()), Value::Text(m.clone())],
+                )
+                .await?;
+            if let Some(nr) = open.first().and_then(|r| r.text("buchungsnr")) {
+                return Err(conflict(format!("Für Konto {m} gibt es schon die Eröffnungsbuchung {nr}: nur eine je Zahlungskonto – erst stornieren, dann neu buchen")));
+            }
+            if input.negativ {
+                (counter, m, OPENING.to_string())
+            } else {
+                (m, counter, OPENING.to_string())
+            }
         }
         _ => {
             let s = sales_company::check_account(input.soll.as_deref().unwrap_or(""))?;
@@ -525,8 +607,8 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
         belegnr: String::new(),
         rechnung_id: None,
         adr_id: None,
-        bankkonto_id: None,
-        gegen_bankkonto_id: None,
+        bankkonto_id: bank_id,
+        gegen_bankkonto_id: other_bank_id,
         storno_von_id: None,
         text,
         eingangsbeleg_id: None,

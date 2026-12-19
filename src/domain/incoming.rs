@@ -1809,9 +1809,11 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<ReleasePlan> {
     };
     let kreditor = tx.scalar(&format!("SELECT Kreditor_Nr FROM {CREDITORS} WHERE Adr_ID = ?"), &[Value::Int(adr)]).await?.as_i64();
     // a credit note the other way round: payables (or the refund's money account) to expense
+    // paid by bank at the release: the account of that own bank account (J4)
+    let gegen_konto = if gegen == BANK { acc.payment(BANK, journal::own_bank_account(tx, d.zahlungskonto_id).await?)? } else { acc.get(&gegen)? };
     let (soll_konto, haben_konto) = match d.gutschrift {
-        false => (acc.get(&case)?, acc.get(&gegen)?),
-        true => (acc.get(&gegen)?, acc.get(&case)?),
+        false => (acc.get(&case)?, gegen_konto),
+        true => (gegen_konto, acc.get(&case)?),
     };
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
@@ -2006,7 +2008,7 @@ pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &P
     let base = Post {
         belegdatum: am,
         soll: v.clone(),
-        haben: acc.get(own)?,
+        haben: acc.payment(own, bank)?,
         kontenrahmen: acc.chart.clone(),
         betrag,
         buchungsfall: own.into(),
@@ -2104,7 +2106,7 @@ pub(crate) async fn record_refund_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &Re
     let bank = if own == BANK { journal::own_bank_account(tx, p.bankkonto_id).await? } else { None };
     let post = Post {
         belegdatum: am,
-        soll: acc.get(own)?,
+        soll: acc.payment(own, bank)?,
         haben: v.clone(),
         kontenrahmen: acc.chart.clone(),
         betrag,

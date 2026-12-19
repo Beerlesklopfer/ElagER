@@ -21,6 +21,16 @@
 //!   `ignoriert` (with a reason); unlinking sets it back to `offen`. The data
 //!   of the bank never changes; only the state columns do.
 //!
+//! * `elager_bankumsatz_teil` – the bookings a line was settled with: one
+//!   row per part (a collective payment over several invoices or incoming
+//!   documents, a remainder booked with a template), with its amount and the
+//!   booking. Unlinking marks every part of the line as undone
+//!   (`Geloest_Am`) after reversing its booking; nothing is deleted. A part
+//!   with `Fremdbuchung = 1` only links a booking written from the other side
+//!   of a transfer between own accounts: undoing it reverses nothing.
+//! * The booking case `saldenvortrag` (SKR03/SKR04 9000) for the opening
+//!   booking of a payment account is added to charts seeded before (once).
+//!
 //! Lock triggers (also against direct SQL): no UPDATE of a statement, no
 //! DELETE of either table, no INSERT on an existing ID, file or line key; a
 //! new line is `offen`; `zugeordnet` only with an existing booking. PostgreSQL:
@@ -37,8 +47,18 @@ pub const STATEMENTS: &str = "elager_kontoauszug";
 /// A line of a statement.
 pub const LINES: &str = "elager_bankumsatz";
 
+/// A part of a line's settlement (one booking).
+pub const PARTS: &str = "elager_bankumsatz_teil";
+
 /// The tables with stamp/audit and lock triggers.
-pub const BANK_TABLES: &[&str] = &[STATEMENTS, LINES];
+pub const BANK_TABLES: &[&str] = &[STATEMENTS, LINES, PARTS];
+
+/// Values of `elager_bankumsatz_teil.Art`.
+pub const PART_KINDS: &[&str] = &["rechnung", "eingangsbeleg", "vorlage"];
+
+/// Marker of the booking case added in v41 and the case.
+pub const CASES_V41: &str = "konto_cases_v41";
+pub const NEW_CASES_V41: &[&str] = &["saldenvortrag"];
 
 /// Values of `Format`.
 pub const FORMATS: &[&str] = &["camt053", "camt052", "mt940", "paypal"];
@@ -109,6 +129,32 @@ pub(super) const BANKUMSATZ: &[Col] = &[
     ("Erledigt_Von", Ty::Str(100), ""),
 ];
 
+pub(super) const TEIL: &[Col] = &[
+    ("Umsatz_ID", Ty::Int, "NOT NULL"),
+    // order within the line
+    ("Nr", Ty::Int, "NOT NULL"),
+    // rechnung | eingangsbeleg | vorlage
+    ("Art", Ty::Str(15), "NOT NULL"),
+    // the head booking of this part (payment, refund or template booking)
+    ("Buchung_ID", Ty::Int, "NOT NULL"),
+    ("Rechnung_ID", Ty::Int, ""),
+    ("Eingangsbeleg_ID", Ty::Int, ""),
+    ("Vorlage", Ty::Str(20), ""),
+    // the part of the line's amount (without sign)
+    ("Betrag", Ty::Money, "NOT NULL"),
+    // 1: the booking was written elsewhere (a transfer between two own
+    // accounts booked from the other side); undoing only releases the link
+    ("Fremdbuchung", Ty::Int, "NOT NULL DEFAULT 0"),
+    ("Erfasst_Am", Ty::Ts, ""),
+    ("Erfasst_Von", Ty::Str(100), ""),
+    // set once when the part was undone (its booking reversed)
+    ("Geloest_Am", Ty::Ts, ""),
+    ("Geloest_Von", Ty::Str(100), ""),
+];
+
+/// The columns set once when a part is undone.
+const TEIL_DONE: &[Col] = &[("Geloest_Am", Ty::Ts, ""), ("Geloest_Von", Ty::Str(100), "")];
+
 /// The state columns of a line (everything else is the bank's and fixed).
 const LINE_FREE: &[&str] = &["Status", "Buchung_ID", "Rechnung_ID", "Eingangsbeleg_ID", "Vorlage", "Grund", "Erledigt_Am", "Erledigt_Von"];
 
@@ -148,6 +194,26 @@ const MSG_BU: &str = "Umsätze eines Kontoauszugs sind unveränderbar (GoBD): nu
 const MSG_BU_DEL: &str = "Umsätze eines Kontoauszugs werden nicht gelöscht (GoBD): ignorieren statt löschen";
 const MSG_BU_NEW: &str = "Ein neuer Umsatz beginnt offen; ID oder Umsatz (Dedupe-Schlüssel) schon vorhanden";
 const MSG_BU_LINK: &str = "Ein Umsatz wird nur mit einer vorhandenen Buchung zugeordnet";
+const MSG_TEIL: &str = "Teile eines zugeordneten Umsatzes sind unveränderbar und werden nicht gelöscht (GoBD): nur einmal als gelöst markieren";
+const MSG_TEIL_NEW: &str = "Ein neuer Teil braucht eine vorhandene Buchung und ist nicht gelöst";
+
+fn part_checks() -> Vec<String> {
+    vec![format!("CHECK (Art IN ({}))", list(PART_KINDS)), "CHECK (Betrag > 0)".to_string(), "CHECK (Fremdbuchung IN (0, 1))".to_string()]
+}
+
+fn part_rules(b: Backend) -> Vec<Rule> {
+    vec![
+        Rule::new(
+            "INSERT",
+            format!("NEW.Geloest_Am IS NOT NULL OR EXISTS (SELECT 1 FROM {PARTS} o WHERE o.ID = NEW.ID) OR NOT EXISTS (SELECT 1 FROM elager_buchung x WHERE x.ID = NEW.Buchung_ID)"),
+            MSG_TEIL_NEW,
+        ),
+        Rule::new("UPDATE", protected_changed(b, TEIL, &["Geloest_Am", "Geloest_Von"]), MSG_TEIL),
+        // once undone, the stamp of undoing is fixed (the stamp triggers may still touch the row)
+        Rule::new("UPDATE", format!("OLD.Geloest_Am IS NOT NULL AND {}", protected_changed(b, TEIL_DONE, &[])), MSG_TEIL),
+        Rule::new("DELETE", "1 = 1", MSG_TEIL),
+    ]
+}
 
 fn statement_rules(b: Backend) -> Vec<Rule> {
     vec![
@@ -233,6 +299,9 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, false, "elager_bankumsatz_auszug_ix", LINES, "Auszug_ID"),
         index(b, false, "elager_bankumsatz_status_ix", LINES, "Status"),
         index(b, false, "elager_bankumsatz_buchung_ix", LINES, "Buchung_ID"),
+        create_table(b, PARTS, TEIL, &part_checks().iter().map(String::as_str).collect::<Vec<_>>()),
+        index(b, false, "elager_bankumsatz_teil_umsatz_ix", PARTS, "Umsatz_ID"),
+        index(b, false, "elager_bankumsatz_teil_buchung_ix", PARTS, "Buchung_ID"),
     ];
     if b == Backend::MySql {
         // MariaDB/MySQL create indexes as TRY steps: without the unique index a
@@ -244,6 +313,8 @@ pub fn statements(b: Backend) -> Vec<String> {
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, STATEMENTS, &statement_rules(b)));
     v.extend(lock_triggers(b, LINES, &line_rules(b)));
+    v.extend(lock_triggers(b, PARTS, &part_rules(b)));
+    v.extend(super::ddl_journal::add_cases(b, CASES_V41, NEW_CASES_V41, "Buchungsfall v41 (Saldenvortrag) ergänzt"));
     if b == Backend::Postgres {
         v.extend(pg_truncate_guard());
     }

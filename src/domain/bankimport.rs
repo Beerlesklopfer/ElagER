@@ -261,8 +261,21 @@ fn camt(bytes: &[u8]) -> Result<Statement, String> {
                 info = Some(format!("Rückbuchung{}", info.map(|i| format!(": {i}")).unwrap_or_default()));
             }
             let details: Vec<Node> = children(e, "NtryDtls").flat_map(|d| children(d, "TxDtls").collect::<Vec<_>>()).collect();
-            // a batch booking with amounts per detail: one line each
-            let split = details.len() > 1 && details.iter().all(|d| tx_amount(*d, e).is_some());
+            // a batch booking with amounts per detail: one line each – only when the
+            // details add up to the entry in its currency (else the entry stays one line)
+            let split = details.len() > 1 && {
+                let parts: Vec<Option<Decimal>> = details.iter().map(|d| tx_amount(*d, e)).collect();
+                let same_ccy = details.iter().all(|d| tx_ccy(*d).is_none_or(|c| c == ccy));
+                let whole = parts.iter().all(Option::is_some) && same_ccy && parts.iter().flatten().copied().sum::<Decimal>() == total;
+                if !whole && parts.iter().any(Option::is_some) {
+                    st.hinweise.push(format!(
+                        "Sammelbuchung vom {} über {} {ccy}: Einzelposten ergeben nicht den Betrag bzw. andere Währung – als ein Umsatz übernommen",
+                        day.format("%d.%m.%Y"),
+                        total
+                    ));
+                }
+                whole
+            };
             let list: Vec<(Option<Node>, Decimal, Option<String>)> = if split {
                 details.iter().enumerate().map(|(i, d)| (Some(*d), tx_amount(*d, e).unwrap_or_default(), bank_ref.as_ref().map(|r| format!("{r}/{}", i + 1)))).collect()
             } else {
@@ -335,6 +348,11 @@ fn camt(bytes: &[u8]) -> Result<Statement, String> {
 }
 
 /// The amount of a transaction detail (signed by its own indicator, else the entry's).
+/// Currency of a detail's amount, when it names one.
+fn tx_ccy(d: Node) -> Option<String> {
+    path(d, &["AmtDtls", "TxAmt", "Amt"]).or_else(|| child(d, "Amt")).and_then(|a| a.attribute("Ccy")).map(str::to_string)
+}
+
 fn tx_amount(d: Node, entry: Node) -> Option<Decimal> {
     let amt = path(d, &["AmtDtls", "TxAmt", "Amt"]).or_else(|| child(d, "Amt"))?;
     let a = Decimal::from_str(amt.text()?.trim()).ok()?;

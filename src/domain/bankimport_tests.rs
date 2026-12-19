@@ -251,3 +251,24 @@ fn amounts() {
         assert_eq!(csv_amount(s), None, "{s}");
     }
 }
+
+#[test]
+fn camt_batch_kept_when_details_do_not_add_up() {
+    let entry = |details: &str| {
+        format!(
+            r#"<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Id>S</Id><Acct><Id><IBAN>{OWN_IBAN}</IBAN></Id></Acct>
+<Ntry><Amt Ccy="EUR">30.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2009-04-02</Dt></BookgDt><AcctSvcrRef>SAMMEL-10</AcctSvcrRef>
+<NtryDtls>{details}</NtryDtls></Ntry></Stmt></BkToCstmrStmt></Document>"#
+        )
+    };
+    // 10 + 15 is not 30: one line over the whole amount, with a note
+    let short = entry(r#"<TxDtls><Amt Ccy="EUR">10.00</Amt></TxDtls><TxDtls><Amt Ccy="EUR">15.00</Amt></TxDtls>"#);
+    let st = parse("a.xml", short.as_bytes()).unwrap();
+    assert_eq!(st.zeilen.len(), 1);
+    assert_eq!((st.zeilen[0].betrag, st.zeilen[0].referenz.as_deref()), (d("30.00"), Some("SAMMEL-10")));
+    assert!(st.hinweise.iter().any(|h| h.contains("Sammelbuchung")), "{:?}", st.hinweise);
+    // another currency in a detail: kept as one line as well
+    let usd = entry(r#"<TxDtls><Amt Ccy="USD">10.00</Amt></TxDtls><TxDtls><Amt Ccy="EUR">20.00</Amt></TxDtls>"#);
+    let st = parse("b.xml", usd.as_bytes()).unwrap();
+    assert_eq!((st.zeilen.len(), st.zeilen[0].betrag), (1, d("30.00")));
+}

@@ -364,6 +364,13 @@ async fn invoice_rows(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
     tx.query(&sql, &[Value::Int(id)]).await?.iter().map(booking_of).collect()
 }
 
+/// What is open on invoice `id` (negative: credit of the customer); None
+/// when it has no issue bookings yet (issued before J1: synced on payment).
+pub(crate) async fn invoice_open_tx(tx: &mut Tx, id: i64) -> Result<Option<Decimal>> {
+    let rows = invoice_rows(tx, id).await?;
+    Ok(receivable_of(&rows).map(|f| balance(&rows, &f)))
+}
+
 fn is_issue(b: &Booking) -> bool {
     b.belegart == KIND_INVOICE && b.storno_von_id.is_none()
 }
@@ -479,6 +486,18 @@ impl Accounts {
         Ok(Accounts { chart, map })
     }
 
+    /// The ledger account of payment account `own` (bank, kasse, paypal): for
+    /// the bank the own bank account's account (case `bank_<id>`, J4) when it
+    /// is mapped, else the one of `bank`.
+    pub(crate) fn payment(&self, own: &str, bankkonto: Option<i64>) -> Result<String> {
+        if own == BANK {
+            if let Some(k) = bankkonto.and_then(|id| self.map.get(&bank_case(id))) {
+                return Ok(k.clone());
+            }
+        }
+        self.get(own)
+    }
+
     /// The account of `case`; Err with a German message naming what to fix.
     pub(crate) fn get(&self, case: &str) -> Result<String> {
         self.map.get(case).cloned().ok_or_else(|| {
@@ -488,6 +507,12 @@ impl Accounts {
             ))
         })
     }
+}
+
+/// The booking case of the ledger account of own bank account `id` (J4):
+/// unmapped, the account of `bank` is used.
+pub fn bank_case(id: i64) -> String {
+    format!("bank_{id}")
 }
 
 /// Key part of a VAT rate in a booking case: `19`, `7`, `5_5`.
@@ -861,7 +886,7 @@ pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &P
     let kunde = text(&h, "kunde_name");
     let base = Post {
         belegdatum: am,
-        soll: acc.get(own)?,
+        soll: acc.payment(own, bankkonto_id)?,
         haben: f.clone(),
         kontenrahmen: acc.chart.clone(),
         betrag,
@@ -1117,7 +1142,7 @@ pub(crate) async fn refund_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &RefundInp
     let post_ = Post {
         belegdatum: am,
         soll: f.clone(),
-        haben: acc.get(own)?,
+        haben: acc.payment(own, bankkonto_id)?,
         kontenrahmen: acc.chart.clone(),
         betrag,
         buchungsfall: own.into(),

@@ -39,7 +39,7 @@ use super::invoice::{date, dcol, dec, dval, insert, lock_suffix, opt_date, opt_i
 use super::journal::{self, Accounts, BANK, CASH, PAYPAL};
 use super::{conflict, incoming, invalid, ledger, not_found, sales_company, Actor};
 use crate::db::decimal::{self, Scale};
-use crate::db::ddl_bank::{LINES, STATEMENTS};
+use crate::db::ddl_bank::{LINES, PARTS, STATEMENTS};
 use crate::db::{Db, Row, RowExt, Schema, Tx, Value};
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
@@ -57,6 +57,12 @@ pub const INCOMING: &str = "eingangsbeleg";
 /// What a confirmation books.
 pub const PAYMENT: &str = "zahlung";
 pub const REFUND: &str = "erstattung";
+/// Suggestion kinds besides documents: several documents, an existing transfer booking.
+pub const COMBINATION: &str = "kombination";
+pub const TRANSIT: &str = "geldtransit";
+/// Kind of a part booked with a template, and the action of linking an existing booking.
+pub const TEMPLATE: &str = "vorlage";
+pub const LINK: &str = "verknuepfen";
 
 /// Templates for unmatched lines (`ledger::TEMPLATES`).
 pub const TEMPLATES: &[&str] = &["nebenkosten", "privatentnahme", "privateinlage", "geldtransit"];
@@ -162,8 +168,30 @@ pub struct LineRow {
     pub grund: Option<String>,
     pub erledigt_am: Option<String>,
     pub erledigt_von: Option<String>,
+    /// the bookings the line was settled with (a collective payment has several)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub teile: Vec<PartRow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub vorschlaege: Vec<Suggestion>,
+}
+
+/// A part of a line's settlement (`elager_bankumsatz_teil`, active only).
+#[derive(Debug, Clone, Serialize)]
+pub struct PartRow {
+    pub nr: i64,
+    /// rechnung | eingangsbeleg | vorlage
+    pub art: String,
+    pub buchung_id: i64,
+    pub buchungsnr: Option<String>,
+    pub buchung_storniert: bool,
+    pub rechnung_id: Option<i64>,
+    pub rechnung_nr: Option<String>,
+    pub eingangsbeleg_id: Option<i64>,
+    pub eingangsbeleg_nr: Option<String>,
+    pub vorlage: Option<String>,
+    pub betrag: Decimal,
+    /// only linked: the booking was written from the other side of a transfer
+    pub fremdbuchung: bool,
 }
 
 fn statement_of(r: &Row) -> Result<StatementRow> {
@@ -246,14 +274,54 @@ fn line_of(r: &Row) -> Result<LineRow> {
         grund: opt("grund"),
         erledigt_am: opt("erledigt_am"),
         erledigt_von: opt("erledigt_von"),
+        teile: Vec::new(),
         vorschlaege: Vec::new(),
     })
+}
+
+/// The active parts of the lines `ids`, per line in order.
+async fn parts_of(tx: &mut Tx, ids: &[i64]) -> Result<HashMap<i64, Vec<PartRow>>> {
+    let mut out: HashMap<i64, Vec<PartRow>> = HashMap::new();
+    if !tx.schema.has_table(PARTS) {
+        return Ok(out);
+    }
+    for chunk in ids.chunks(200) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let sql = format!(
+            "SELECT t.Umsatz_ID, t.Nr, t.Art, t.Buchung_ID, b.Buchungsnr AS buchungsnr, t.Rechnung_ID, r.Nummer AS rechnung_nr, t.Eingangsbeleg_ID, \
+             e.Belegnr AS eingangsbeleg_nr, t.Vorlage, {}, t.Fremdbuchung, (SELECT COUNT(*) FROM elager_buchung s WHERE s.Storno_Von_ID = t.Buchung_ID) AS storniert \
+             FROM {PARTS} t LEFT JOIN elager_buchung b ON b.ID = t.Buchung_ID LEFT JOIN elager_rechnung r ON r.ID = t.Rechnung_ID \
+             LEFT JOIN elager_eingangsbeleg e ON e.ID = t.Eingangsbeleg_ID WHERE t.Geloest_Am IS NULL AND t.Umsatz_ID IN ({marks}) ORDER BY t.Umsatz_ID, t.Nr",
+            dcol(tx.backend, "t.Betrag")
+        );
+        let params: Vec<Value> = chunk.iter().map(|i| Value::Int(*i)).collect();
+        for r in tx.query(&sql, &params).await? {
+            let opt = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            out.entry(r.int("umsatz_id").unwrap_or_default()).or_default().push(PartRow {
+                nr: r.int("nr").unwrap_or_default(),
+                art: text(&r, "art"),
+                buchung_id: r.int("buchung_id").unwrap_or_default(),
+                buchungsnr: opt("buchungsnr"),
+                buchung_storniert: r.int("storniert").unwrap_or(0) > 0,
+                rechnung_id: r.int("rechnung_id"),
+                rechnung_nr: opt("rechnung_nr"),
+                eingangsbeleg_id: r.int("eingangsbeleg_id"),
+                eingangsbeleg_nr: opt("eingangsbeleg_nr"),
+                vorlage: opt("vorlage"),
+                betrag: decimal::fixed(dec(&r, "betrag")?.unwrap_or_default(), Scale::Money),
+                fremdbuchung: r.int("fremdbuchung").unwrap_or(0) != 0,
+            });
+        }
+    }
+    Ok(out)
 }
 
 async fn line_tx(tx: &mut Tx, id: i64) -> Result<LineRow> {
     let sql = format!("{} WHERE u.ID = ?", line_sql(tx.backend));
     let r = tx.query_one(&sql, &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Umsatz {id} nicht gefunden")))?;
-    line_of(&r)
+    let mut l = line_of(&r)?;
+    l.teile = parts_of(tx, &[id]).await?.remove(&id).unwrap_or_default();
+    Ok(l)
 }
 
 /// Locks line `id` (until commit) and reads it.
@@ -268,17 +336,18 @@ async fn locked_line(tx: &mut Tx, id: i64) -> Result<LineRow> {
 // Import
 // ---------------------------------------------------------------------------
 
-/// The key that makes a line unique: the bank's reference where it has one,
-/// else date, amount, IBAN, purpose and the place among equal lines of the
-/// file (`seq`); always with the payment account.
+/// The key that makes a line unique: the bank's reference with the booking
+/// day and the amount where it has one (a bank may reuse a reference on
+/// another day), else date, amount, IBAN and purpose; both with the place
+/// among equal lines of the file (`seq`) and the payment account.
 pub(crate) fn line_key(konto: &str, bankkonto_id: Option<i64>, l: &Line, seq: usize) -> String {
     let bk = bankkonto_id.map(|b| b.to_string()).unwrap_or_default();
+    let amount = decimal::fixed(l.betrag, Scale::Money);
     let raw = match &l.referenz {
-        Some(r) => format!("v1|{konto}|{bk}|ref|{r}"),
+        Some(r) => format!("v2|{konto}|{bk}|ref|{r}|{}|{amount}|{seq}", l.buchungstag),
         None => format!(
-            "v1|{konto}|{bk}|{}|{}|{}|{}|{seq}",
+            "v2|{konto}|{bk}|{}|{amount}|{}|{}|{seq}",
             l.buchungstag,
-            decimal::fixed(l.betrag, Scale::Money),
             l.gegen_iban.as_deref().map(iban_key).unwrap_or_default(),
             compact(l.zweck.as_deref().unwrap_or(""))
         ),
@@ -292,17 +361,95 @@ fn keys(konto: &str, bankkonto_id: Option<i64>, lines: &[Line]) -> Vec<String> {
     lines
         .iter()
         .map(|l| {
-            let seq = if l.referenz.is_none() {
-                let k = format!("{}|{}|{}|{}", l.buchungstag, decimal::fixed(l.betrag, Scale::Money), l.gegen_iban.as_deref().unwrap_or(""), compact(l.zweck.as_deref().unwrap_or("")));
-                let n = seen.entry(k).or_default();
-                *n += 1;
-                *n - 1
-            } else {
-                0
+            let amount = decimal::fixed(l.betrag, Scale::Money);
+            let k = match &l.referenz {
+                Some(r) => format!("ref|{r}|{}|{amount}", l.buchungstag),
+                None => format!("{}|{amount}|{}|{}", l.buchungstag, l.gegen_iban.as_deref().map(iban_key).unwrap_or_default(), compact(l.zweck.as_deref().unwrap_or(""))),
             };
-            line_key(konto, bankkonto_id, l, seq)
+            let n = seen.entry(k).or_default();
+            *n += 1;
+            line_key(konto, bankkonto_id, l, *n - 1)
         })
         .collect()
+}
+
+/// A line of a file that may be stored already under another key: same
+/// payment account, day, amount and counterparty IBAN (CAMT.052 before
+/// CAMT.053, MT940 and CAMT of the same account …). The user decides.
+#[derive(Debug, Clone, Serialize)]
+pub struct PossibleDuplicate {
+    /// place of the line in the file (0-based), for `ueberspringen`
+    pub index: usize,
+    pub buchungstag: NaiveDate,
+    pub betrag: Decimal,
+    pub gegen_name: Option<String>,
+    pub verwendungszweck: Option<String>,
+    /// the stored line it resembles
+    pub vorhanden_id: i64,
+    pub vorhanden_auszug_id: i64,
+    pub vorhanden_format: String,
+    pub grund: String,
+}
+
+/// The lines of `lines` (with their `keys`) not stored yet that resemble a
+/// stored line of the same payment account with another key.
+async fn possible_duplicates(tx: &mut Tx, konto: &str, bankkonto_id: Option<i64>, lines: &[Line], ks: &[String], known: &BTreeSet<String>) -> Result<Vec<PossibleDuplicate>> {
+    let fresh: Vec<usize> = (0..lines.len()).filter(|i| !known.contains(&ks[*i])).collect();
+    let (Some(from), Some(to)) = (fresh.iter().map(|i| lines[*i].buchungstag).min(), fresh.iter().map(|i| lines[*i].buchungstag).max()) else {
+        return Ok(Vec::new());
+    };
+    let mut sql = format!(
+        "SELECT ID, Auszug_ID, Format, Buchungstag, {}, Gegen_IBAN, Dedupe_Key FROM {LINES} WHERE Konto = ? AND Buchungstag >= ? AND Buchungstag <= ?",
+        dcol(tx.backend, "Betrag")
+    );
+    let mut p = vec![Value::Text(konto.into()), Value::Date(from), Value::Date(to)];
+    match bankkonto_id {
+        Some(b) => {
+            sql.push_str(" AND Bankkonto_ID = ?");
+            p.push(Value::Int(b));
+        }
+        None => sql.push_str(" AND Bankkonto_ID IS NULL"),
+    }
+    sql.push_str(" ORDER BY ID");
+    let mine: BTreeSet<&String> = ks.iter().collect();
+    let mut stored = Vec::new();
+    for r in tx.query(&sql, &p).await? {
+        let key = text(&r, "dedupe_key");
+        if mine.contains(&key) {
+            continue;
+        }
+        stored.push((
+            r.int("id").unwrap_or_default(),
+            r.int("auszug_id").unwrap_or_default(),
+            text(&r, "format"),
+            date(&r, "buchungstag"),
+            decimal::fixed(dec(&r, "betrag")?.unwrap_or_default(), Scale::Money),
+            r.text("gegen_iban").map(|i| iban_key(&i)).unwrap_or_default(),
+        ));
+    }
+    let mut out = Vec::new();
+    for i in fresh {
+        let l = &lines[i];
+        let amount = decimal::fixed(l.betrag, Scale::Money);
+        let iban = l.gegen_iban.as_deref().map(iban_key).unwrap_or_default();
+        if let Some(s) = stored.iter().find(|s| s.3 == Some(l.buchungstag) && s.4 == amount && s.5 == iban) {
+            out.push(PossibleDuplicate {
+                index: i,
+                buchungstag: l.buchungstag,
+                betrag: amount,
+                gegen_name: l.gegen_name.clone(),
+                verwendungszweck: l.zweck.clone(),
+                vorhanden_id: s.0,
+                vorhanden_auszug_id: s.1,
+                vorhanden_format: s.2.clone(),
+                grund: format!(
+                    "Gleicher Tag, Betrag und Gegenkonto wie Umsatz {} (Kontoauszug {}, {}) – vielleicht derselbe Umsatz aus einer anderen Datei",
+                    s.0, s.1, s.2
+                ),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Keys of `keys` already stored.
@@ -344,6 +491,8 @@ pub struct Preview {
     pub schon_importiert: Option<i64>,
     /// lines already stored (overlap), for the account suggested
     pub bekannt: usize,
+    /// lines that may be stored already under another key (the user decides: skip or keep)
+    pub moegliche_duplikate: Vec<PossibleDuplicate>,
 }
 
 fn parse_blocking(name: String, bytes: Vec<u8>) -> Result<Statement> {
@@ -393,9 +542,14 @@ pub async fn preview(db: &Db, name: &str, bytes: &[u8]) -> Result<Preview> {
     let sha = incoming::sha256(bytes);
     let mut tx = db.begin_read().await?;
     let schon = tx.scalar(&format!("SELECT ID FROM {STATEMENTS} WHERE Datei_SHA256 = ?"), &[Value::Text(sha)]).await?.as_i64();
-    let bekannt = match &konto {
-        Some(k) => known_keys(&mut tx, &keys(k, bankkonto_id, &st.zeilen)).await?.len(),
-        None => 0,
+    let (bekannt, moegliche_duplikate) = match &konto {
+        Some(k) => {
+            let ks = keys(k, bankkonto_id, &st.zeilen);
+            let known = known_keys(&mut tx, &ks).await?;
+            let dups = possible_duplicates(&mut tx, k, bankkonto_id, &st.zeilen, &ks, &known).await?;
+            (known.len(), dups)
+        }
+        None => (0, Vec::new()),
     };
     let mut hinweise = st.hinweise.clone();
     if konto.is_none() {
@@ -424,6 +578,7 @@ pub async fn preview(db: &Db, name: &str, bytes: &[u8]) -> Result<Preview> {
         bankkonto_id,
         schon_importiert: schon,
         bekannt,
+        moegliche_duplikate,
     })
 }
 
@@ -434,6 +589,9 @@ pub struct ImportInput {
     pub konto: Option<String>,
     /// own bank account (bank only); default: the one the statement's IBAN names, else the standard account
     pub bankkonto_id: Option<i64>,
+    /// places (0-based) of possible duplicates the user chose to skip (see [`Preview::moegliche_duplikate`])
+    #[serde(default)]
+    pub ueberspringen: Vec<usize>,
 }
 
 /// Result of [`import`].
@@ -444,6 +602,10 @@ pub struct ImportResult {
     pub neu: usize,
     /// lines that were known already (same file or overlapping statement)
     pub doppelt: usize,
+    /// possible duplicates skipped on the user's choice
+    pub uebersprungen: usize,
+    /// possible duplicates stored nevertheless (kept)
+    pub moegliche_duplikate: usize,
     pub saldo: BalanceCheck,
 }
 
@@ -489,8 +651,20 @@ pub async fn import(db: &Db, actor: &Actor, name: &str, bytes: Vec<u8>, input: &
     }
     let ks = keys(konto, bankkonto_id, &st.zeilen);
     let known = known_keys(&mut tx, &ks).await?;
-    let fresh: Vec<(&Line, &String)> = st.zeilen.iter().zip(ks.iter()).filter(|(_, k)| !known.contains(*k)).collect();
+    let dups = possible_duplicates(&mut tx, konto, bankkonto_id, &st.zeilen, &ks, &known).await?;
+    let skip: BTreeSet<usize> = input.ueberspringen.iter().copied().collect();
+    if let Some(i) = skip.iter().find(|i| !dups.iter().any(|d| d.index == **i)) {
+        return Err(invalid(format!("Zeile {} der Datei ist kein mögliches Duplikat: nur solche lassen sich überspringen", i + 1)));
+    }
+    let fresh: Vec<(&Line, &String)> = st.zeilen.iter().zip(ks.iter()).enumerate().filter(|(i, (_, k))| !known.contains(*k) && !skip.contains(i)).map(|(_, x)| x).collect();
+    let kept = dups.len() - skip.len();
     let mut hinweise = st.hinweise.clone();
+    if !skip.is_empty() {
+        hinweise.push(format!("{} mögliche Duplikate auf Wunsch übersprungen", skip.len()));
+    }
+    if kept > 0 {
+        hinweise.push(format!("{kept} mögliche Duplikate (gleicher Tag, Betrag, Gegenkonto wie schon gespeicherte Umsätze) übernommen – bitte prüfen"));
+    }
     if st.waehrung.as_deref().is_some_and(|w| !w.eq_ignore_ascii_case("EUR")) {
         hinweise.push(format!("Konto in {} – das Journal führt Euro", st.waehrung.as_deref().unwrap_or("")));
     }
@@ -560,10 +734,10 @@ pub async fn import(db: &Db, actor: &Actor, name: &str, bytes: Vec<u8>, input: &
         .await?;
     }
     tx.commit().await?;
-    tracing::info!("Kontoauszug {name} ({}) importiert: {} neue Umsätze, {} schon bekannt ({})", st.format, fresh.len(), st.zeilen.len() - fresh.len(), actor.user);
+    tracing::info!("Kontoauszug {name} ({}) importiert: {} neue Umsätze, {} schon bekannt, {} übersprungen ({})", st.format, fresh.len(), known.len(), skip.len(), actor.user);
     let auszug = statement(db, id).await?;
     let saldo = balance_check(db, id).await?;
-    Ok(ImportResult { auszug, neu: fresh.len(), doppelt: st.zeilen.len() - fresh.len(), saldo })
+    Ok(ImportResult { auszug, neu: fresh.len(), doppelt: known.len(), uebersprungen: skip.len(), moegliche_duplikate: kept, saldo })
 }
 
 /// One statement.
@@ -639,11 +813,15 @@ pub async fn balance_check(db: &Db, id: i64) -> Result<BalanceCheck> {
         return Ok(out);
     };
     let mut tx = db.begin_read().await?;
+    // open lines of this payment account (and own bank account) only
+    let (bk_sql, mut bk_p) = match a.bankkonto_id {
+        Some(b) => (" AND Bankkonto_ID = ?", vec![Value::Int(b)]),
+        None => (" AND Bankkonto_ID IS NULL", Vec::new()),
+    };
+    let mut p = vec![Value::Text(a.konto.clone()), Value::Date(day)];
+    p.append(&mut bk_p);
     out.offene_umsaetze = tx
-        .scalar(
-            &format!("SELECT COUNT(*) FROM {LINES} WHERE Konto = ? AND Status = 'offen' AND Buchungstag <= ?"),
-            &[Value::Text(a.konto.clone()), Value::Date(day)],
-        )
+        .scalar(&format!("SELECT COUNT(*) FROM {LINES} WHERE Konto = ? AND Status = 'offen' AND Buchungstag <= ?{bk_sql}"), &p)
         .await?
         .as_i64()
         .unwrap_or(0);
@@ -654,25 +832,32 @@ pub async fn balance_check(db: &Db, id: i64) -> Result<BalanceCheck> {
             return Ok(out);
         }
     };
-    let sachkonto = match acc.get(&a.konto) {
+    let sachkonto = match acc.payment(&a.konto, a.bankkonto_id) {
         Ok(k) => k,
         Err(e) => {
             out.warnungen.push(format!("Kein Saldenabgleich: {e}"));
             return Ok(out);
         }
     };
-    let own_banks = if a.konto == BANK {
-        tx.scalar(&format!("SELECT COUNT(*) FROM {} WHERE Adr_ID IS NULL AND Aktiv = 1", sales_company::BANK), &[]).await?.as_i64().unwrap_or(0)
-    } else {
-        0
-    };
+    // other active own bank accounts booking on the same ledger account
+    let mut shared = 0;
+    if a.konto == BANK {
+        let ids: Vec<i64> = tx
+            .query(&format!("SELECT ID FROM {} WHERE Adr_ID IS NULL AND Aktiv = 1", sales_company::BANK), &[])
+            .await?
+            .iter()
+            .filter_map(|r| r.int("id"))
+            .filter(|i| Some(*i) != a.bankkonto_id)
+            .collect();
+        shared = ids.iter().filter(|i| acc.payment(BANK, Some(**i)).ok().as_deref() == Some(sachkonto.as_str())).count();
+    }
     drop(tx);
     let j = journal::account_balance(db, &sachkonto, None, None, Some(day)).await?;
     out.sachkonto = Some(sachkonto.clone());
     out.saldo_journal = Some(decimal::fixed(j.saldo, Scale::Money));
-    if own_banks > 1 {
+    if shared > 0 {
         out.warnungen.push(format!(
-            "Alle {own_banks} eigenen Bankkonten buchen auf das Sachkonto {sachkonto}: der Journalsaldo umfasst alle, der Auszug nur dieses Konto"
+            "{shared} weitere eigene Bankkonten buchen auf das Sachkonto {sachkonto}: der Journalsaldo umfasst alle, der Auszug nur dieses Konto – je Bankkonto ein eigenes Sachkonto zuordnen (Bankabgleich → Sachkonten)"
         ));
     }
     let Some(s) = a.endsaldo else {
@@ -752,7 +937,14 @@ pub async fn lines(db: &Db, f: &LineFilter) -> Result<Vec<LineRow>> {
     }
     let n = f.limit.unwrap_or(500).clamp(1, 5000);
     sql.push_str(&format!(" ORDER BY u.Buchungstag DESC, u.ID DESC LIMIT {n}"));
-    let mut v: Vec<LineRow> = db.query(&sql, &p).await?.iter().map(line_of).collect::<Result<_>>()?;
+    let mut tx = db.begin_read().await?;
+    let mut v: Vec<LineRow> = tx.query(&sql, &p).await?.iter().map(line_of).collect::<Result<_>>()?;
+    let linked: Vec<i64> = v.iter().filter(|l| l.status == LINKED).map(|l| l.id).collect();
+    let mut parts = parts_of(&mut tx, &linked).await?;
+    drop(tx);
+    for l in v.iter_mut() {
+        l.teile = parts.remove(&l.id).unwrap_or_default();
+    }
     if f.vorschlaege && v.iter().any(|l| l.status == OPEN) {
         let ctx = Context::load(db).await?;
         for l in v.iter_mut().filter(|l| l.status == OPEN) {
@@ -779,13 +971,15 @@ pub async fn suggestions(db: &Db, id: i64) -> Result<Vec<Suggestion>> {
     Ok(line(db, id).await?.vorschlaege)
 }
 
-/// A document a line may settle.
+/// A document (or a combination of documents, or an existing transfer
+/// booking) a line may settle.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Suggestion {
-    /// rechnung | eingangsbeleg
+    /// rechnung | eingangsbeleg | kombination (several documents, see `teile`)
+    /// | geldtransit (link with an existing transfer booking, `id` = booking)
     pub art: String,
     pub id: i64,
-    /// zahlung | erstattung
+    /// zahlung | erstattung | verknuepfen
     pub aktion: String,
     pub nummer: String,
     pub partner: String,
@@ -798,8 +992,24 @@ pub struct Suggestion {
     pub grund: String,
     /// less than open
     pub teilzahlung: bool,
-    /// more than open (incoming documents: only with ueberzahlung)
+    /// more than open (only with ueberzahlung)
     pub ueberzahlung: bool,
+    /// a reason the booking will be refused (payment dated before the document)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hinweis: Option<String>,
+    /// kombination: the parts to confirm with
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub teile: Vec<SuggestionPart>,
+}
+
+/// A part of a combination suggestion.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SuggestionPart {
+    pub art: String,
+    pub id: i64,
+    pub nummer: String,
+    pub offen: Decimal,
+    pub betrag: Decimal,
 }
 
 struct Doc {
@@ -813,25 +1023,56 @@ struct Doc {
     partner: String,
     saldo: Decimal,
     ibans: BTreeSet<String>,
+    /// invoice or document date: a payment before it is refused
+    datum: Option<NaiveDate>,
+}
+
+/// A transfer booking between two own payment accounts that is not reversed.
+struct Transit {
+    id: i64,
+    nummer: String,
+    datum: NaiveDate,
+    soll: String,
+    haben: String,
+    betrag: Decimal,
+    /// (Konto, Bankkonto_ID) of the lines it is linked with already
+    linked: Vec<(String, Option<i64>)>,
 }
 
 /// What suggestions are made from (loaded once per request).
 struct Context {
     docs: Vec<Doc>,
+    transits: Vec<Transit>,
+    /// the account mapping valid today (the ledger account of a line's payment account)
+    acc: Option<Accounts>,
 }
 
-/// `n` (compact) in the compact purpose, not followed by a digit.
-fn has_own_number(purpose_compact: &str, n: &str) -> bool {
-    if n.len() < 4 {
+/// Number `n` (its letters and digits) in the purpose as a whole word: no
+/// letter or digit right before or after it; blanks and punctuation between
+/// its characters are allowed (bank purposes break lines anywhere). Works on
+/// characters, never on byte offsets.
+fn has_own_number(purpose: &str, n: &str) -> bool {
+    let want: Vec<char> = n.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect();
+    if want.len() < 4 {
         return false;
     }
-    let mut from = 0;
-    while let Some(i) = purpose_compact[from..].find(n) {
-        let end = from + i + n.len();
-        if !purpose_compact[end..].starts_with(|c: char| c.is_ascii_digit()) {
+    let p: Vec<char> = purpose.chars().flat_map(char::to_uppercase).collect();
+    'start: for s in 0..p.len() {
+        if p[s] != want[0] || (s > 0 && p[s - 1].is_alphanumeric()) {
+            continue;
+        }
+        let (mut i, mut k) = (s, 0);
+        while k < want.len() {
+            match p.get(i) {
+                Some(c) if *c == want[k] => k += 1,
+                Some(c) if !c.is_alphanumeric() => {}
+                _ => continue 'start,
+            }
+            i += 1;
+        }
+        if p.get(i).is_none_or(|c| !c.is_alphanumeric()) {
             return true;
         }
-        from += i + 1;
     }
     false
 }
@@ -854,8 +1095,7 @@ fn has_foreign_number(purpose: &str, n: &str) -> bool {
         }
         from = s + n.chars().next().map(char::len_utf8).unwrap_or(1);
     }
-    let c = compact(&n);
-    c.len() >= 6 && has_own_number(&compact(&p), &c)
+    compact(&n).len() >= 6 && has_own_number(&p, &n)
 }
 
 /// Words of a name (lower case, at least 3 characters, no legal forms).
@@ -872,6 +1112,55 @@ fn same_name(a: &str, b: &str) -> bool {
     let (x, y) = (name_words(a), name_words(b));
     let (small, big) = if x.len() <= y.len() { (x, y) } else { (y, x) };
     !small.is_empty() && small.iter().all(|w| big.contains(w))
+}
+
+/// Transfer bookings (`geldtransit`) that are not reversed, with the lines linked to them.
+async fn transits_tx(tx: &mut Tx) -> Result<Vec<Transit>> {
+    if !journal::available(&tx.schema) {
+        return Ok(Vec::new());
+    }
+    let t = journal::TABLE;
+    let sql = format!(
+        "SELECT b.ID, b.Buchungsnr, b.Belegdatum, b.Soll_Konto, b.Haben_Konto, {} FROM {t} b WHERE b.Buchungsfall = 'geldtransit' \
+         AND b.Storno_Von_ID IS NULL AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.Storno_Von_ID = b.ID) ORDER BY b.ID",
+        dcol(tx.backend, "b.Betrag")
+    );
+    let mut out = Vec::new();
+    for r in tx.query(&sql, &[]).await? {
+        let Some(datum) = date(&r, "belegdatum") else { continue };
+        out.push(Transit {
+            id: r.int("id").unwrap_or_default(),
+            nummer: text(&r, "buchungsnr"),
+            datum,
+            soll: text(&r, "soll_konto"),
+            haben: text(&r, "haben_konto"),
+            betrag: decimal::fixed(dec(&r, "betrag")?.unwrap_or_default(), Scale::Money),
+            linked: Vec::new(),
+        });
+    }
+    if !out.is_empty() && tx.schema.has_table(PARTS) {
+        let sql = format!("SELECT t.Buchung_ID, u.Konto, u.Bankkonto_ID FROM {PARTS} t JOIN {LINES} u ON u.ID = t.Umsatz_ID WHERE t.Geloest_Am IS NULL AND t.Vorlage = 'geldtransit'");
+        for r in tx.query(&sql, &[]).await? {
+            let b = r.int("buchung_id").unwrap_or_default();
+            if let Some(x) = out.iter_mut().find(|x| x.id == b) {
+                x.linked.push((text(&r, "konto"), r.int("bankkonto_id")));
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl Transit {
+    /// Line `l` (ledger account `sachkonto` of its payment account) may be the
+    /// other side of this transfer: same amount, the money on the right side,
+    /// at most 5 days apart, and not linked from this payment account yet.
+    fn fits(&self, l: &LineRow, sachkonto: &str) -> bool {
+        let side = if l.betrag > Decimal::ZERO { &self.soll } else { &self.haben };
+        side == sachkonto
+            && self.betrag == decimal::fixed(l.betrag.abs(), Scale::Money)
+            && (self.datum - l.buchungstag).num_days().abs() <= 5
+            && !self.linked.iter().any(|(k, b)| *k == l.konto && *b == l.bankkonto_id)
+    }
 }
 
 impl Context {
@@ -910,6 +1199,7 @@ impl Context {
                 partner: o.kunde_name.clone(),
                 saldo: o.saldo,
                 ibans: o.adr_id.and_then(|a| adr_ibans.get(&a).cloned()).unwrap_or_default(),
+                datum: o.datum,
             });
         }
         // incoming documents: EB number, the supplier's number, the IBAN of the document
@@ -937,17 +1227,21 @@ impl Context {
                     partner: p.lieferant_name.clone().unwrap_or_default(),
                     saldo: p.saldo,
                     ibans,
+                    datum: p.belegdatum,
                 });
             }
         }
-        Ok(Context { docs })
+        let mut tx = db.begin_read().await?;
+        let transits = transits_tx(&mut tx).await?;
+        let acc = Accounts::on(&mut tx, super::today()).await.ok();
+        drop(tx);
+        Ok(Context { docs, transits, acc })
     }
 
-    /// The suggestions for line `l`, best first (at most 5).
+    /// The suggestions for line `l`, best first (at most 6).
     fn suggest(&self, l: &LineRow) -> Vec<Suggestion> {
         let amount = l.betrag.abs();
         let purpose = [l.verwendungszweck.as_deref(), l.end_to_end_id.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-        let pc = compact(&purpose);
         let iban = l.gegen_iban.as_deref().map(iban_key).filter(|i| !i.is_empty());
         let money_in = l.betrag > Decimal::ZERO;
         // open documents per address (for "the only open item of this payer")
@@ -958,6 +1252,8 @@ impl Context {
             }
         }
         let mut out: Vec<Suggestion> = Vec::new();
+        // documents to pay in full by this line, named in the purpose / of the counterparty
+        let (mut named, mut of_payer): (Vec<&Doc>, Vec<&Doc>) = (Vec::new(), Vec::new());
         for d in &self.docs {
             // which way the money goes decides payment or refund
             let aktion = match (d.art, money_in, d.saldo > Decimal::ZERO) {
@@ -974,8 +1270,6 @@ impl Context {
                 "Betrag stimmt mit dem offenen Betrag überein".to_string()
             } else if amount < open {
                 format!("Teilbetrag: {} von {shown_open} offen", money(amount))
-            } else if d.art == INVOICE {
-                format!("Betrag {} größer als offen {shown_open} (Überzahlung: Guthaben des Kunden)", money(amount))
             } else {
                 format!("Betrag {} größer als offen {shown_open} (Überzahlung nur ausdrücklich)", money(amount))
             };
@@ -985,12 +1279,22 @@ impl Context {
                 (INVOICE, _) => "Rechnungs- bzw. Gutschriftsnummer",
                 _ => "Belegnummer",
             };
-            let (conf, why) = if let Some(n) = d.own.iter().find(|n| has_own_number(&pc, n)) {
-                let shown = if d.art == INVOICE && compact(&d.nummer) != *n { format!("{n} (zu {})", d.nummer) } else { d.nummer.clone() };
+            let by_number = d.own.iter().find(|n| has_own_number(&purpose, n)).cloned();
+            let by_foreign = if by_number.is_none() { d.foreign.iter().find(|n| has_foreign_number(&purpose, n)).cloned() } else { None };
+            let by_iban = iban.as_ref().is_some_and(|i| d.ibans.contains(i));
+            if aktion == PAYMENT && d.datum.is_none_or(|x| x <= l.buchungstag) {
+                if by_number.is_some() || by_foreign.is_some() {
+                    named.push(d);
+                } else if by_iban {
+                    of_payer.push(d);
+                }
+            }
+            let (conf, why) = if let Some(n) = by_number {
+                let shown = if d.art == INVOICE && compact(&d.nummer) != n { format!("{n} (zu {})", d.nummer) } else { d.nummer.clone() };
                 (if exact { 100 } else if amount < open { 92 } else { 90 }, format!("{what} {shown} im Verwendungszweck; {fit}"))
-            } else if let Some(n) = d.foreign.iter().find(|n| has_foreign_number(&purpose, n)) {
+            } else if let Some(n) = by_foreign {
                 (if exact { 95 } else if amount < open { 88 } else { 86 }, format!("Rechnungsnummer des Lieferanten {n} im Verwendungszweck ({}); {fit}", d.nummer))
-            } else if iban.as_ref().is_some_and(|i| d.ibans.contains(i)) {
+            } else if by_iban {
                 let only = d.adr_id.is_some_and(|a| per_adr.get(&(a, d.art)).copied().unwrap_or(0) == 1);
                 let who = if money_in { "Zahlers" } else { "Empfängers" };
                 match (exact, only) {
@@ -1015,28 +1319,201 @@ impl Context {
                 grund: why,
                 teilzahlung: amount < open,
                 ueberzahlung: aktion == PAYMENT && amount > open,
+                hinweis: early(d, l),
+                teile: Vec::new(),
             });
         }
+        // a collective payment: several numbers in the purpose, or the amount is
+        // the sum of several open items of the same counterparty
+        if named.len() >= 2 {
+            out.extend(combination(&named, amount, true));
+        }
+        if !out.iter().any(|s| s.art == COMBINATION && s.konfidenz >= 90) {
+            let mut by_adr: BTreeMap<i64, Vec<&Doc>> = BTreeMap::new();
+            for d in of_payer.iter().chain(named.iter()) {
+                if let Some(a) = d.adr_id {
+                    by_adr.entry(a).or_default().push(d);
+                }
+            }
+            for docs in by_adr.values().filter(|v| v.len() >= 2) {
+                if let Some(c) = subset_sum(docs, amount) {
+                    out.extend(combination(&c, amount, false));
+                }
+            }
+        }
+        // the other side of a transfer between own accounts that is booked already
+        if let Some(sachkonto) = self.acc.as_ref().and_then(|a| a.payment(&l.konto, l.bankkonto_id).ok()) {
+            for t in self.transits.iter().filter(|t| t.fits(l, &sachkonto)) {
+                out.push(Suggestion {
+                    art: TRANSIT.into(),
+                    id: t.id,
+                    aktion: LINK.into(),
+                    nummer: t.nummer.clone(),
+                    partner: format!("{} an {}", t.soll, t.haben),
+                    offen: t.betrag,
+                    betrag: decimal::fixed(amount, Scale::Money),
+                    konfidenz: 85,
+                    grund: format!(
+                        "Geldtransit {} vom {} über {} ({} an {}) ist schon gebucht – mit dieser Buchung verknüpfen statt doppelt buchen",
+                        t.nummer,
+                        de(t.datum),
+                        money(t.betrag),
+                        t.soll,
+                        t.haben
+                    ),
+                    teilzahlung: false,
+                    ueberzahlung: false,
+                    hinweis: None,
+                    teile: Vec::new(),
+                });
+            }
+        }
         out.sort_by(|a, b| b.konfidenz.cmp(&a.konfidenz).then(a.art.cmp(&b.art)).then(a.id.cmp(&b.id)));
-        out.truncate(5);
+        out.dedup_by(|a, b| a.art == COMBINATION && b.art == COMBINATION && a.teile == b.teile);
+        out.truncate(6);
         out
     }
+}
+
+/// A payment dated before the document is refused by the payment functions:
+/// the reason, shown on the suggestion.
+fn early(d: &Doc, l: &LineRow) -> Option<String> {
+    let datum = d.datum.filter(|x| l.buchungstag < *x)?;
+    Some(format!(
+        "Zahlung vom {} liegt vor dem {} {} vom {}: eine Vorauszahlung bucht ElageR nicht – {} prüfen oder den Umsatz anders buchen",
+        de(l.buchungstag),
+        if d.art == INVOICE { "Rechnungsdatum der Rechnung" } else { "Belegdatum des Eingangsbelegs" },
+        d.nummer,
+        de(datum),
+        if d.art == INVOICE { "Rechnungsdatum" } else { "Belegdatum" }
+    ))
+}
+
+/// At most 5 of `docs` (the oldest 12 tried) whose open amounts add up to `amount` exactly.
+fn subset_sum<'a>(docs: &[&'a Doc], amount: Decimal) -> Option<Vec<&'a Doc>> {
+    let mut v: Vec<&Doc> = docs.to_vec();
+    v.sort_by_key(|d| (d.datum, d.id));
+    v.dedup_by_key(|d| (d.art, d.id));
+    v.truncate(12);
+    fn walk<'a>(v: &[&'a Doc], start: usize, left: Decimal, pick: &mut Vec<&'a Doc>, size: usize) -> bool {
+        if pick.len() == size {
+            return left.is_zero();
+        }
+        for i in start..v.len() {
+            let o = v[i].saldo;
+            if o <= left {
+                pick.push(v[i]);
+                if walk(v, i + 1, left - o, pick, size) {
+                    return true;
+                }
+                pick.pop();
+            }
+        }
+        false
+    }
+    for size in 2..=5.min(v.len()) {
+        let mut pick = Vec::new();
+        if walk(&v, 0, amount, &mut pick, size) {
+            return Some(pick);
+        }
+    }
+    None
+}
+
+/// A combination suggestion over `docs` (each paid in full, the last one
+/// partly when they add up to more than `amount`; none when they add up to less).
+fn combination(docs: &[&Doc], amount: Decimal, named: bool) -> Option<Suggestion> {
+    let mut v: Vec<&Doc> = docs.to_vec();
+    v.sort_by_key(|d| (d.datum, d.id));
+    v.dedup_by_key(|d| (d.art, d.id));
+    if v.len() < 2 || v.len() > 5 {
+        return None;
+    }
+    let total: Decimal = v.iter().map(|d| d.saldo).sum();
+    if total < amount {
+        return None;
+    }
+    let mut left = amount;
+    let mut teile = Vec::new();
+    for d in &v {
+        if left <= Decimal::ZERO {
+            break;
+        }
+        let b = d.saldo.min(left);
+        left -= b;
+        teile.push(SuggestionPart { art: d.art.into(), id: d.id, nummer: d.nummer.clone(), offen: decimal::fixed(d.saldo, Scale::Money), betrag: decimal::fixed(b, Scale::Money) });
+    }
+    if teile.len() < 2 {
+        return None;
+    }
+    let exact = total == amount;
+    let numbers = teile.iter().map(|t| t.nummer.as_str()).collect::<Vec<_>>().join(", ");
+    let mut partners: Vec<&str> = v.iter().map(|d| d.partner.as_str()).collect();
+    partners.dedup();
+    let grund = match (named, exact) {
+        (true, true) => format!("Sammelzahlung: {numbers} im Verwendungszweck, Summe {} stimmt mit dem Betrag überein", money(total)),
+        (true, false) => format!("Sammelzahlung: {numbers} im Verwendungszweck, Summe offen {} größer als der Betrag – der letzte Beleg teilweise", money(total)),
+        (false, _) => format!("Sammelzahlung: Summe der {} offenen Posten {numbers} von {} ergibt genau den Betrag", teile.len(), partners.join(", ")),
+    };
+    Some(Suggestion {
+        art: COMBINATION.into(),
+        id: 0,
+        aktion: PAYMENT.into(),
+        nummer: numbers,
+        partner: partners.join(", "),
+        offen: decimal::fixed(total, Scale::Money),
+        betrag: decimal::fixed(amount, Scale::Money),
+        konfidenz: match (named, exact) {
+            (true, true) => 98,
+            (true, false) => 70,
+            (false, _) => 75,
+        },
+        grund,
+        teilzahlung: !exact,
+        ueberzahlung: false,
+        hinweis: None,
+        teile,
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Confirm, template, ignore, unlink
 // ---------------------------------------------------------------------------
 
-/// What a line is confirmed with.
+/// What a line is confirmed with: one document (`art`, `id`) for the whole
+/// amount, or several parts (`teile`, a collective payment) adding up to it.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ConfirmInput {
-    /// rechnung | eingangsbeleg
+    /// rechnung | eingangsbeleg (without `teile`)
+    #[serde(default)]
     pub art: String,
-    /// its ID
+    /// its ID (without `teile`)
+    #[serde(default)]
     pub id: i64,
-    /// incoming document: pay more than is open (only after the user agreed)
+    /// pay more than is open, or a document that is paid already (only after the user agreed)
     #[serde(default)]
     pub ueberzahlung: bool,
+    /// a collective payment: the parts, their amounts add up to the line's amount
+    #[serde(default)]
+    pub teile: Vec<PartInput>,
+}
+
+/// A part of a confirmation.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PartInput {
+    /// rechnung | eingangsbeleg | vorlage
+    pub art: String,
+    /// the document (rechnung, eingangsbeleg)
+    pub id: Option<i64>,
+    /// without sign; required with several parts
+    pub betrag: Option<Decimal>,
+    /// vorlage: nebenkosten | privatentnahme | privateinlage | geldtransit
+    pub vorlage: Option<String>,
+    /// vorlage geldtransit: the other payment account and its own bank account
+    pub gegenkonto: Option<String>,
+    pub gegen_bankkonto_id: Option<i64>,
+    /// vorlage: booking text (default from the line)
+    pub text: Option<String>,
 }
 
 /// Result of a confirmation, template booking or unlink.
@@ -1053,7 +1530,8 @@ fn kind(art: &str) -> Result<&'static str> {
     match art.trim().to_lowercase().as_str() {
         INVOICE => Ok(INVOICE),
         INCOMING => Ok(INCOMING),
-        a => Err(invalid(format!("Art „{a}“ unbekannt: rechnung oder eingangsbeleg"))),
+        TEMPLATE => Ok(TEMPLATE),
+        a => Err(invalid(format!("Art „{a}“ unbekannt: rechnung, eingangsbeleg oder vorlage"))),
     }
 }
 
@@ -1065,6 +1543,67 @@ fn check_open(l: &LineRow) -> Result<()> {
         return Err(invalid(format!("Umsatz {} ist in {}: das Journal führt Euro", l.id, l.waehrung)));
     }
     Ok(())
+}
+
+/// A checked part: kind, document or template, amount.
+#[derive(Debug, Clone)]
+struct Part {
+    art: &'static str,
+    id: Option<i64>,
+    betrag: Decimal,
+    vorlage: Option<String>,
+    gegenkonto: Option<String>,
+    gegen_bankkonto_id: Option<i64>,
+    text: Option<String>,
+}
+
+/// The parts of a confirmation of line `l`: one for the whole amount without
+/// `teile`; with `teile` each positive, no document twice, the sum the line's amount.
+fn parts(l: &LineRow, input: &ConfirmInput) -> Result<Vec<Part>> {
+    let amount = l.betrag.abs();
+    if input.teile.is_empty() {
+        let art = kind(&input.art)?;
+        if art == TEMPLATE {
+            return Err(invalid("Vorlage ohne Teile: „Mit Vorlage buchen“ verwenden"));
+        }
+        return Ok(vec![Part { art, id: Some(input.id), betrag: amount, vorlage: None, gegenkonto: None, gegen_bankkonto_id: None, text: None }]);
+    }
+    if input.teile.len() > 20 {
+        return Err(invalid("Höchstens 20 Teile je Umsatz"));
+    }
+    let single = input.teile.len() == 1;
+    let mut out: Vec<Part> = Vec::new();
+    for (i, t) in input.teile.iter().enumerate() {
+        let n = i + 1;
+        let art = kind(&t.art)?;
+        let betrag = match t.betrag {
+            Some(b) => Scale::Money.check(b, "Betrag")?,
+            None if single => amount,
+            None => return Err(invalid(format!("Teil {n}: Betrag fehlt"))),
+        };
+        if betrag <= Decimal::ZERO {
+            return Err(invalid(format!("Teil {n}: Betrag muss größer als 0 sein")));
+        }
+        let (id, vorlage) = match art {
+            TEMPLATE => {
+                let v = t.vorlage.as_deref().map(|v| v.trim().to_lowercase()).unwrap_or_default();
+                if !TEMPLATES.contains(&v.as_str()) {
+                    return Err(invalid(format!("Teil {n}: Vorlage „{v}“ unbekannt: nebenkosten, privatentnahme, privateinlage oder geldtransit")));
+                }
+                (None, Some(v))
+            }
+            _ => (Some(t.id.ok_or_else(|| invalid(format!("Teil {n}: id des Belegs fehlt")))?), None),
+        };
+        if id.is_some() && out.iter().any(|p| p.art == art && p.id == id) {
+            return Err(invalid(format!("Teil {n}: derselbe Beleg zweimal – einen Teil mit dem ganzen Betrag angeben")));
+        }
+        out.push(Part { art, id, betrag, vorlage, gegenkonto: t.gegenkonto.clone(), gegen_bankkonto_id: t.gegen_bankkonto_id, text: t.text.clone() });
+    }
+    let sum: Decimal = out.iter().map(|p| p.betrag).sum();
+    if sum != amount {
+        return Err(invalid(format!("Die Teile ergeben {}, der Umsatz beträgt {}: die Summe muss genau stimmen (Rest z. B. mit einer Vorlage buchen)", money(sum), money(amount))));
+    }
+    Ok(out)
 }
 
 /// The customer's account the money came from (an active one of the invoice's address with the line's IBAN).
@@ -1099,6 +1638,7 @@ async fn head_booking(tx: &mut Tx, numbers: &[String]) -> Result<i64> {
     Err(anyhow!("Zahlungsbuchung nicht gefunden ({})", numbers.join(", ")))
 }
 
+/// Sets line `line` to `zugeordnet` with its first part's booking and document.
 async fn link(tx: &mut Tx, actor: &Actor, line: i64, booking: i64, rechnung: Option<i64>, beleg: Option<i64>, vorlage: Option<&str>) -> Result<()> {
     tx.execute_owned(
         &format!("UPDATE {LINES} SET Status = 'zugeordnet', Buchung_ID = ?, Rechnung_ID = ?, Eingangsbeleg_ID = ?, Vorlage = ?, Grund = NULL, Erledigt_Am = ?, Erledigt_Von = ? WHERE ID = ?"),
@@ -1116,46 +1656,157 @@ async fn link(tx: &mut Tx, actor: &Actor, line: i64, booking: i64, rechnung: Opt
     Ok(())
 }
 
-/// Confirms line `id` with an invoice or incoming document: books the payment
-/// (or refund) with the existing functions and links the line, in one transaction.
+/// `e` with `what: ` before its message, of the same kind (HTTP status).
+fn prefixed(e: anyhow::Error, what: &str) -> anyhow::Error {
+    use super::DomainError as D;
+    match e.downcast::<D>() {
+        Ok(D::NotFound(m)) => not_found(format!("{what}: {m}")),
+        Ok(D::Invalid(m)) => invalid(format!("{what}: {m}")),
+        Ok(D::Conflict(m)) => conflict(format!("{what}: {m}")),
+        Ok(other) => other.into(),
+        Err(e) => e.context(what.to_string()),
+    }
+}
+
+/// A part as booked: its head booking and what it was booked with.
+struct BookedPart {
+    nr: i64,
+    art: &'static str,
+    buchung_id: i64,
+    rechnung: Option<i64>,
+    beleg: Option<i64>,
+    vorlage: Option<String>,
+    betrag: Decimal,
+    fremd: bool,
+}
+
+/// Stores the parts and links the line with the first.
+async fn store_parts(tx: &mut Tx, actor: &Actor, line: i64, parts: &[BookedPart]) -> Result<()> {
+    let first = parts.first().ok_or_else(|| anyhow!("Umsatz {line}: keine Buchung"))?;
+    let m = decimal::param(Scale::Money);
+    for p in parts {
+        insert(
+            tx,
+            &format!(
+                "INSERT INTO {PARTS} (Umsatz_ID, Nr, Art, Buchung_ID, Rechnung_ID, Eingangsbeleg_ID, Vorlage, Betrag, Fremdbuchung, Erfasst_Am, Erfasst_Von) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, {m}, ?, ?, ?)"
+            ),
+            vec![
+                Value::Int(line),
+                Value::Int(p.nr),
+                Value::Text(p.art.into()),
+                Value::Int(p.buchung_id),
+                opt_int(p.rechnung),
+                opt_int(p.beleg),
+                p.vorlage.clone().map(Value::Text).unwrap_or(Value::Null),
+                dval(p.betrag),
+                Value::Int(i64::from(p.fremd)),
+                Value::DateTime(crate::db::value::now()),
+                opt_text(&actor.user),
+            ],
+        )
+        .await?;
+    }
+    let rechnung = parts.iter().find_map(|p| p.rechnung);
+    let beleg = parts.iter().find_map(|p| p.beleg);
+    let vorlage = parts.iter().find_map(|p| p.vorlage.clone());
+    link(tx, actor, line, first.buchung_id, rechnung, beleg, vorlage.as_deref()).await
+}
+
+/// Refuses paying an invoice more than is open (or one that is paid) unless the user agreed.
+async fn invoice_guard(tx: &mut Tx, id: i64, betrag: Decimal, ueberzahlung: bool) -> Result<()> {
+    if ueberzahlung {
+        return Ok(());
+    }
+    let Some(open) = journal::invoice_open_tx(tx, id).await? else { return Ok(()) };
+    let nr = tx.scalar("SELECT Nummer FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await?.as_str().map(str::to_string).unwrap_or_else(|| id.to_string());
+    if open <= Decimal::ZERO {
+        return Err(conflict(format!("Rechnung {nr} ist bezahlt (offen {}): eine weitere Zahlung nur ausdrücklich als Überzahlung (ueberzahlung: true) – Guthaben des Kunden", money(open))));
+    }
+    if betrag > open {
+        return Err(invalid(format!(
+            "Zahlbetrag {} ist größer als der offene Betrag {} der Rechnung {nr}: eine Überzahlung (Guthaben des Kunden) nur ausdrücklich (ueberzahlung: true)",
+            money(betrag),
+            money(open)
+        )));
+    }
+    Ok(())
+}
+
+/// Books part `p` of line `l` with the existing functions.
+async fn book_part(tx: &mut Tx, actor: &Actor, l: &LineRow, nr: i64, p: &Part, ueberzahlung: bool) -> Result<(BookedPart, Vec<String>, Vec<String>)> {
+    let bank = if l.konto == BANK { l.bankkonto_id } else { None };
+    let money_in = l.betrag > Decimal::ZERO;
+    let amount = p.betrag;
+    let (buchungen, warnungen, rechnung, beleg) = match (p.art, money_in, p.id) {
+        (TEMPLATE, _, _) => {
+            let t = TemplateInput {
+                vorlage: p.vorlage.clone().unwrap_or_default(),
+                gegenkonto: p.gegenkonto.clone(),
+                gegen_bankkonto_id: p.gegen_bankkonto_id,
+                text: p.text.clone(),
+                ..Default::default()
+            };
+            let (b, w) = template_booking(tx, actor, l, &t, amount).await?;
+            let bp = BookedPart { nr, art: TEMPLATE, buchung_id: b.id, rechnung: None, beleg: None, vorlage: p.vorlage.clone(), betrag: amount, fremd: false };
+            return Ok((bp, vec![b.buchungsnr], w));
+        }
+        (INVOICE, true, Some(id)) => {
+            invoice_guard(tx, id, amount, ueberzahlung).await?;
+            let gegen = counter_account(tx, l, id).await?;
+            let q = journal::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gegen_bankkonto_id: gegen, skonto: None, gebuehr: None };
+            let r = journal::record_payment_tx(tx, actor, id, &q).await?;
+            (r.buchungen, r.warnungen, Some(id), None)
+        }
+        (INVOICE, false, Some(id)) => {
+            let gegen = counter_account(tx, l, id).await?;
+            let q = journal::RefundInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gegen_bankkonto_id: gegen };
+            let r = journal::refund_tx(tx, actor, id, &q).await?;
+            (r.buchungen, r.warnungen, Some(id), None)
+        }
+        (INCOMING, false, Some(id)) => {
+            let q = incoming::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gebuehr: None, ueberzahlung };
+            let r = incoming::record_payment_tx(tx, actor, id, &q).await?;
+            (r.buchungen, r.warnungen, None, Some(id))
+        }
+        (INCOMING, true, Some(id)) => {
+            let q = incoming::RefundInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank };
+            let r = incoming::record_refund_tx(tx, actor, id, &q).await?;
+            (r.buchungen, r.warnungen, None, Some(id))
+        }
+        _ => return Err(invalid("Beleg fehlt")),
+    };
+    let head = head_booking(tx, &buchungen).await?;
+    Ok((BookedPart { nr, art: p.art, buchung_id: head, rechnung, beleg, vorlage: None, betrag: amount, fremd: false }, buchungen, warnungen))
+}
+
+/// Confirms line `id` with an invoice or incoming document – or several and a
+/// template for the rest (collective payment): books each part with the
+/// existing functions and links the line, all in one transaction.
 pub async fn confirm(db: &Db, actor: &Actor, id: i64, input: &ConfirmInput) -> Result<Done> {
     require(&*db.schema().await)?;
-    let art = kind(&input.art)?;
     let mut tx = db.begin(&actor.user).await?;
     let l = locked_line(&mut tx, id).await?;
     check_open(&l)?;
-    let amount = l.betrag.abs();
-    let bank = if l.konto == BANK { l.bankkonto_id } else { None };
-    let money_in = l.betrag > Decimal::ZERO;
-    let (buchungen, warnungen, rechnung, beleg) = match (art, money_in) {
-        (INVOICE, true) => {
-            let gegen = counter_account(&mut tx, &l, input.id).await?;
-            let p = journal::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gegen_bankkonto_id: gegen, skonto: None, gebuehr: None };
-            let r = journal::record_payment_tx(&mut tx, actor, input.id, &p).await?;
-            (r.buchungen, r.warnungen, Some(input.id), None)
-        }
-        (INVOICE, false) => {
-            let gegen = counter_account(&mut tx, &l, input.id).await?;
-            let p = journal::RefundInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gegen_bankkonto_id: gegen };
-            let r = journal::refund_tx(&mut tx, actor, input.id, &p).await?;
-            (r.buchungen, r.warnungen, Some(input.id), None)
-        }
-        (_, false) => {
-            let p = incoming::PaymentInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank, gebuehr: None, ueberzahlung: input.ueberzahlung };
-            let r = incoming::record_payment_tx(&mut tx, actor, input.id, &p).await?;
-            (r.buchungen, r.warnungen, None, Some(input.id))
-        }
-        (_, true) => {
-            let p = incoming::RefundInput { am: Some(l.buchungstag), betrag: Some(amount), konto: Some(l.konto.clone()), bankkonto_id: bank };
-            let r = incoming::record_refund_tx(&mut tx, actor, input.id, &p).await?;
-            (r.buchungen, r.warnungen, None, Some(input.id))
-        }
-    };
-    let head = head_booking(&mut tx, &buchungen).await?;
-    link(&mut tx, actor, id, head, rechnung, beleg, None).await?;
+    let ps = parts(&l, input)?;
+    let (mut buchungen, mut warnungen, mut booked) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, p) in ps.iter().enumerate() {
+        let (b, nrs, w) = book_part(&mut tx, actor, &l, i as i64 + 1, p, input.ueberzahlung).await.map_err(|e| {
+            if ps.len() > 1 {
+                let what = p.id.map(|d| format!("{} {d}", p.art)).or(p.vorlage.clone()).unwrap_or_default();
+                prefixed(e, &format!("Teil {} ({what})", i + 1))
+            } else {
+                e
+            }
+        })?;
+        buchungen.extend(nrs);
+        warnungen.extend(w);
+        booked.push(b);
+    }
+    store_parts(&mut tx, actor, id, &booked).await?;
     let umsatz = line_tx(&mut tx, id).await?;
     tx.commit().await?;
-    tracing::info!("Umsatz {id} ({}) mit {art} {} zugeordnet: {} ({})", money(l.betrag), input.id, buchungen.join(", "), actor.user);
+    tracing::info!("Umsatz {id} ({}) zugeordnet ({} Teile): {} ({})", money(l.betrag), booked.len(), buchungen.join(", "), actor.user);
     Ok(Done { umsatz, buchungen, warnungen })
 }
 
@@ -1163,72 +1814,101 @@ pub async fn confirm(db: &Db, actor: &Actor, id: i64, input: &ConfirmInput) -> R
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     pub umsatz_id: i64,
+    pub betrag: Decimal,
+    pub konto: String,
+    pub datum: NaiveDate,
+    /// the booking date when `datum` lies in a locked month (payments; a template part is refused there)
+    pub gebucht_am: NaiveDate,
+    pub teile: Vec<PlanPart>,
+    pub hinweise: Vec<String>,
+}
+
+/// A part of a [`Plan`].
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanPart {
     pub art: String,
-    pub id: i64,
+    pub id: Option<i64>,
+    pub vorlage: Option<String>,
+    /// zahlung | erstattung | vorlage
     pub aktion: String,
     pub nummer: String,
     pub partner: String,
     pub betrag: Decimal,
-    pub konto: String,
-    pub datum: NaiveDate,
-    /// the booking date when `datum` lies in a locked month
-    pub gebucht_am: NaiveDate,
-    pub offen_vorher: Decimal,
-    pub offen_nachher: Decimal,
-    pub hinweise: Vec<String>,
+    pub offen_vorher: Option<Decimal>,
+    pub offen_nachher: Option<Decimal>,
 }
 
 /// The plan of [`confirm`] for line `id` (checks what can be checked without writing).
 pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
     require(&*db.schema().await)?;
-    let art = kind(&input.art)?;
     let mut tx = db.begin_read().await?;
     let l = line_tx(&mut tx, id).await?;
     drop(tx);
     check_open(&l)?;
+    let ps = parts(&l, input)?;
     let ctx = Context::load(db).await?;
-    let d = ctx
-        .docs
-        .iter()
-        .find(|d| d.art == art && d.id == input.id)
-        .ok_or_else(|| conflict(format!("{} {} hat keinen offenen Betrag (oder gibt es nicht)", if art == INVOICE { "Rechnung" } else { "Eingangsbeleg" }, input.id)))?;
     let money_in = l.betrag > Decimal::ZERO;
-    let aktion = match (art, money_in) {
-        (INVOICE, true) | (INCOMING, false) => PAYMENT,
-        _ => REFUND,
-    };
-    let amount = l.betrag.abs();
     let mut hinweise = Vec::new();
-    if (aktion == PAYMENT) != (d.saldo > Decimal::ZERO) {
-        hinweise.push(format!("Die Richtung passt nicht: {} hat {} – die Buchung wird abgewiesen", d.nummer, if d.saldo > Decimal::ZERO { "einen offenen Betrag" } else { "ein Guthaben" }));
-    }
-    let open = d.saldo.abs();
-    if amount > open {
-        hinweise.push(match (art, aktion) {
-            (INVOICE, PAYMENT) => format!("Überzahlung: {} mehr als offen – Guthaben des Kunden", money(amount - open)),
-            (INCOMING, PAYMENT) if input.ueberzahlung => format!("Überzahlung: {} mehr als offen – Guthaben beim Lieferanten", money(amount - open)),
-            (INCOMING, PAYMENT) => "Mehr als offen: nur mit ueberzahlung=true (Zustimmung des Nutzers), sonst abgewiesen".to_string(),
-            _ => "Mehr als das Guthaben: wird abgewiesen".to_string(),
+    let mut teile = Vec::new();
+    for p in &ps {
+        if p.art == TEMPLATE {
+            teile.push(PlanPart {
+                art: TEMPLATE.into(),
+                id: None,
+                vorlage: p.vorlage.clone(),
+                aktion: TEMPLATE.into(),
+                nummer: p.vorlage.clone().unwrap_or_default(),
+                partner: String::new(),
+                betrag: decimal::fixed(p.betrag, Scale::Money),
+                offen_vorher: None,
+                offen_nachher: None,
+            });
+            hinweise.push(format!("Vorlage {}: als Eigenbeleg gebucht; in einem festgeschriebenen Monat abgewiesen", p.vorlage.as_deref().unwrap_or("")));
+            continue;
+        }
+        let pid = p.id.unwrap_or_default();
+        let what = if p.art == INVOICE { "Rechnung" } else { "Eingangsbeleg" };
+        let d = ctx.docs.iter().find(|d| d.art == p.art && d.id == pid).ok_or_else(|| conflict(format!("{what} {pid} hat keinen offenen Betrag (oder gibt es nicht)")))?;
+        let aktion = match (p.art, money_in) {
+            (INVOICE, true) | (INCOMING, false) => PAYMENT,
+            _ => REFUND,
+        };
+        if (aktion == PAYMENT) != (d.saldo > Decimal::ZERO) {
+            hinweise.push(format!("Die Richtung passt nicht: {} hat {} – die Buchung wird abgewiesen", d.nummer, if d.saldo > Decimal::ZERO { "einen offenen Betrag" } else { "ein Guthaben" }));
+        }
+        let open = d.saldo.abs();
+        if p.betrag > open {
+            hinweise.push(match aktion {
+                PAYMENT if input.ueberzahlung => format!("{}: Überzahlung {} mehr als offen – Guthaben", d.nummer, money(p.betrag - open)),
+                PAYMENT => format!("{}: mehr als offen – nur mit ueberzahlung=true (Zustimmung des Nutzers), sonst abgewiesen", d.nummer),
+                _ => format!("{}: mehr als das Guthaben – wird abgewiesen", d.nummer),
+            });
+        } else if p.betrag < open {
+            hinweise.push(format!("{}: Teilbetrag, danach noch {} offen", d.nummer, money(open - p.betrag)));
+        }
+        hinweise.extend(early(d, &l));
+        let sign = if d.saldo > Decimal::ZERO { Decimal::ONE } else { -Decimal::ONE };
+        teile.push(PlanPart {
+            art: p.art.into(),
+            id: p.id,
+            vorlage: None,
+            aktion: aktion.into(),
+            nummer: d.nummer.clone(),
+            partner: d.partner.clone(),
+            betrag: decimal::fixed(p.betrag, Scale::Money),
+            offen_vorher: Some(decimal::fixed(d.saldo, Scale::Money)),
+            offen_nachher: Some(decimal::fixed(d.saldo - sign * p.betrag, Scale::Money)),
         });
-    } else if amount < open {
-        hinweise.push(format!("Teilbetrag: danach noch {} offen", money(open - amount)));
     }
     let bd = super::periods::booking_date(db, l.buchungstag).await?;
     hinweise.extend(bd.hinweis.clone());
-    let sign = if d.saldo > Decimal::ZERO { Decimal::ONE } else { -Decimal::ONE };
     Ok(Plan {
         umsatz_id: id,
-        art: art.into(),
-        id: input.id,
-        aktion: aktion.into(),
-        nummer: d.nummer.clone(),
-        partner: d.partner.clone(),
-        betrag: decimal::fixed(amount, Scale::Money),
+        betrag: decimal::fixed(l.betrag.abs(), Scale::Money),
         konto: l.konto.clone(),
         datum: l.buchungstag,
         gebucht_am: bd.gebucht_am,
-        offen_vorher: decimal::fixed(d.saldo, Scale::Money),
-        offen_nachher: decimal::fixed(d.saldo - sign * amount, Scale::Money),
+        teile,
         hinweise,
     })
 }
@@ -1240,11 +1920,19 @@ pub struct TemplateInput {
     pub vorlage: String,
     /// geldtransit: the other payment account (bank, kasse, paypal)
     pub gegenkonto: Option<String>,
+    /// geldtransit to/from another own bank account: its ID
+    pub gegen_bankkonto_id: Option<i64>,
     /// default the line's booking day (a locked month is refused: manual booking)
     pub datum: Option<NaiveDate>,
     /// default from the line (at most 60 characters)
     pub text: Option<String>,
     pub projekt_id: Option<i64>,
+    /// geldtransit: link the line with this existing transfer booking (booked
+    /// from the other account's side) instead of booking again
+    pub buchung_id: Option<i64>,
+    /// geldtransit: book although a matching transfer booking exists
+    #[serde(default)]
+    pub doppelt: bool,
 }
 
 /// The default text of a template booking: what and from the line, at most 60 characters.
@@ -1260,7 +1948,98 @@ fn template_text(vorlage: &str, l: &LineRow) -> String {
     s.chars().take(ledger::TEXT_MAX).collect::<String>().trim_end().to_string()
 }
 
-/// Books line `id` with a template (`ledger::post_manual`) and links it.
+/// Books `amount` of line `l` with template `t` (`ledger::post_manual_tx`);
+/// a transfer that is booked already (from the other account) is refused
+/// unless `doppelt`.
+async fn template_booking(tx: &mut Tx, actor: &Actor, l: &LineRow, t: &TemplateInput, amount: Decimal) -> Result<(journal::Booking, Vec<String>)> {
+    let vorlage = t.vorlage.trim().to_lowercase();
+    if !TEMPLATES.contains(&vorlage.as_str()) {
+        return Err(invalid(format!("Vorlage „{vorlage}“ für Umsätze unbekannt: nebenkosten, privatentnahme, privateinlage oder geldtransit")));
+    }
+    let money_in = l.betrag > Decimal::ZERO;
+    match vorlage.as_str() {
+        "nebenkosten" | "privatentnahme" if money_in => return Err(invalid(format!("Vorlage {vorlage} nur für Abbuchungen (Betrag negativ)"))),
+        "privateinlage" if !money_in => return Err(invalid("Vorlage privateinlage nur für Gutschriften (Betrag positiv)")),
+        _ => {}
+    }
+    let bank = if l.konto == BANK { l.bankkonto_id } else { None };
+    let mut warnungen = Vec::new();
+    let (von, nach, von_bank, nach_bank) = if vorlage == "geldtransit" {
+        let other = journal::payment_account(Some(t.gegenkonto.as_deref().ok_or_else(|| invalid("Geldtransit: gegenkonto (bank, kasse, paypal) angeben"))?))?.to_string();
+        if other != BANK && t.gegen_bankkonto_id.is_some() {
+            return Err(invalid("gegen_bankkonto_id nur beim Gegenkonto bank angeben"));
+        }
+        let ob = if other == BANK { journal::own_bank_account(tx, t.gegen_bankkonto_id).await? } else { None };
+        // the same transfer booked already from the other side?
+        let acc = Accounts::on(tx, t.datum.unwrap_or(l.buchungstag)).await?;
+        let (mine, theirs) = (acc.payment(&l.konto, bank)?, acc.payment(&other, ob)?);
+        let (soll, haben) = if money_in { (&mine, &theirs) } else { (&theirs, &mine) };
+        let twins: Vec<Transit> = transits_tx(tx).await?.into_iter().filter(|x| x.fits(l, &mine) && x.betrag == decimal::fixed(amount, Scale::Money) && &x.soll == soll && &x.haben == haben).collect();
+        if let Some(x) = twins.first() {
+            let msg = format!(
+                "Geldtransit {} vom {} über {} ({} an {}) ist schon gebucht – mit dieser Buchung verknüpfen (buchung_id {}) statt doppelt buchen",
+                x.nummer,
+                de(x.datum),
+                money(x.betrag),
+                x.soll,
+                x.haben,
+                x.id
+            );
+            if !t.doppelt {
+                return Err(conflict(format!("{msg}; ausdrücklich doppelt buchen nur mit doppelt: true")));
+            }
+            warnungen.push(format!("{msg} – trotzdem gebucht"));
+        }
+        if money_in { (Some(other), Some(l.konto.clone()), ob, bank) } else { (Some(l.konto.clone()), Some(other), bank, ob) }
+    } else {
+        (None, None, bank, None)
+    };
+    let m = ledger::ManualInput {
+        vorlage: Some(vorlage.clone()),
+        belegdatum: Some(t.datum.unwrap_or(l.buchungstag)),
+        betrag: Some(amount),
+        text: Some(t.text.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| template_text(&vorlage, l))),
+        soll: None,
+        haben: None,
+        konto: Some(l.konto.clone()),
+        von,
+        nach,
+        bezug: None,
+        projekt_id: t.projekt_id,
+        bankkonto_id: von_bank,
+        nach_bankkonto_id: nach_bank,
+        gegen: None,
+        negativ: false,
+    };
+    Ok((ledger::post_manual_tx(tx, actor, &m).await?, warnungen))
+}
+
+/// Links line `l` with the existing transfer booking `booking` (written from
+/// the other account's side): nothing is booked.
+async fn link_transit(tx: &mut Tx, l: &LineRow, booking: i64) -> Result<Transit> {
+    let acc = Accounts::on(tx, l.buchungstag).await?;
+    let mine = acc.payment(&l.konto, if l.konto == BANK { l.bankkonto_id } else { None })?;
+    let all = transits_tx(tx).await?;
+    let x = all
+        .into_iter()
+        .find(|x| x.id == booking)
+        .ok_or_else(|| conflict(format!("Buchung {booking} ist kein (unstornierter) Geldtransit")))?;
+    if !x.fits(l, &mine) {
+        return Err(conflict(format!(
+            "Geldtransit {} ({} an {}, {} am {}) passt nicht zu Umsatz {}: Betrag, Konto {mine} auf der richtigen Seite und höchstens 5 Tage Abstand nötig, nicht schon von diesem Konto verknüpft",
+            x.nummer,
+            x.soll,
+            x.haben,
+            money(x.betrag),
+            de(x.datum),
+            l.id
+        )));
+    }
+    Ok(x)
+}
+
+/// Books line `id` with a template (`ledger::post_manual`) – or links it with
+/// an existing transfer booking (`buchung_id`) – and links it.
 pub async fn book_template(db: &Db, actor: &Actor, id: i64, input: &TemplateInput) -> Result<Done> {
     require(&*db.schema().await)?;
     let vorlage = input.vorlage.trim().to_lowercase();
@@ -1270,37 +2049,27 @@ pub async fn book_template(db: &Db, actor: &Actor, id: i64, input: &TemplateInpu
     let mut tx = db.begin(&actor.user).await?;
     let l = locked_line(&mut tx, id).await?;
     check_open(&l)?;
-    let money_in = l.betrag > Decimal::ZERO;
-    match vorlage.as_str() {
-        "nebenkosten" | "privatentnahme" if money_in => return Err(invalid(format!("Vorlage {vorlage} nur für Abbuchungen (Betrag negativ)"))),
-        "privateinlage" if !money_in => return Err(invalid("Vorlage privateinlage nur für Gutschriften (Betrag positiv)")),
-        _ => {}
-    }
-    let (von, nach) = if vorlage == "geldtransit" {
-        let other = journal::payment_account(Some(input.gegenkonto.as_deref().ok_or_else(|| invalid("Geldtransit: gegenkonto (bank, kasse, paypal) angeben"))?))?.to_string();
-        if money_in { (Some(other), Some(l.konto.clone())) } else { (Some(l.konto.clone()), Some(other)) }
-    } else {
-        (None, None)
+    let amount = l.betrag.abs();
+    let (part, buchungen, warnungen) = match input.buchung_id {
+        Some(b) => {
+            if vorlage != "geldtransit" {
+                return Err(invalid("buchung_id nur bei der Vorlage geldtransit"));
+            }
+            let x = link_transit(&mut tx, &l, b).await?;
+            let part = BookedPart { nr: 1, art: TEMPLATE, buchung_id: x.id, rechnung: None, beleg: None, vorlage: Some(vorlage.clone()), betrag: amount, fremd: true };
+            (part, Vec::new(), vec![format!("Mit dem Geldtransit {} verknüpft: nichts neu gebucht", x.nummer)])
+        }
+        None => {
+            let (b, w) = template_booking(&mut tx, actor, &l, input, amount).await?;
+            let part = BookedPart { nr: 1, art: TEMPLATE, buchung_id: b.id, rechnung: None, beleg: None, vorlage: Some(vorlage.clone()), betrag: amount, fremd: false };
+            (part, vec![b.buchungsnr], w)
+        }
     };
-    let m = ledger::ManualInput {
-        vorlage: Some(vorlage.clone()),
-        belegdatum: Some(input.datum.unwrap_or(l.buchungstag)),
-        betrag: Some(l.betrag.abs()),
-        text: Some(input.text.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| template_text(&vorlage, &l))),
-        soll: None,
-        haben: None,
-        konto: Some(l.konto.clone()),
-        von,
-        nach,
-        bezug: None,
-        projekt_id: input.projekt_id,
-    };
-    let b = ledger::post_manual_tx(&mut tx, actor, &m).await?;
-    link(&mut tx, actor, id, b.id, None, None, Some(&vorlage)).await?;
+    store_parts(&mut tx, actor, id, &[part]).await?;
     let umsatz = line_tx(&mut tx, id).await?;
     tx.commit().await?;
-    tracing::info!("Umsatz {id} ({}) mit Vorlage {vorlage} gebucht: {} ({})", money(l.betrag), b.buchungsnr, actor.user);
-    Ok(Done { umsatz, buchungen: vec![b.buchungsnr], warnungen: Vec::new() })
+    tracing::info!("Umsatz {id} ({}) mit Vorlage {vorlage} erledigt: {} ({})", money(l.betrag), buchungen.join(", "), actor.user);
+    Ok(Done { umsatz, buchungen, warnungen })
 }
 
 /// Marks line `id` as ignored (nothing booked); `grund` is required.
@@ -1329,9 +2098,11 @@ pub async fn ignore(db: &Db, actor: &Actor, id: i64, grund: &str) -> Result<Line
     Ok(out)
 }
 
-/// Undoes line `id`: an ignored line is open again; a linked one gets its
-/// booking reversed with the existing cancel functions (dated `am`, default
-/// today) – unless it was reversed already – and is open again.
+/// Undoes line `id`: an ignored line is open again; a linked one gets the
+/// bookings of all its parts reversed with the existing cancel functions
+/// (dated `am`, default today) – unless reversed already, and except a part
+/// that only links a transfer booked from the other side – in one
+/// transaction; the parts are marked undone and the line is open again.
 pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grund: Option<&str>) -> Result<Done> {
     require(&*db.schema().await)?;
     let mut tx = db.begin(&actor.user).await?;
@@ -1339,25 +2110,49 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
     let (mut buchungen, mut warnungen) = (Vec::new(), Vec::new());
     match l.status.as_str() {
         IGNORED => {}
+        LINKED if l.teile.is_empty() => return Err(anyhow!("Umsatz {id}: Zuordnung ohne Teile")),
         LINKED => {
-            let b = l.buchung_id.ok_or_else(|| anyhow!("Umsatz {id}: Buchung fehlt"))?;
-            let done = tx.scalar(&format!("SELECT COUNT(*) FROM {} WHERE Storno_Von_ID = ?", journal::TABLE), &[Value::Int(b)]).await?.as_i64().unwrap_or(0) > 0;
-            if done {
-                warnungen.push(format!("Die Buchung {} war schon storniert: nur die Zuordnung wird gelöst", l.buchungsnr.as_deref().unwrap_or("")));
-            } else if l.vorlage.is_some() {
-                let r = ledger::cancel_manual_tx(&mut tx, actor, b, am, grund).await?;
-                buchungen.push(r.buchungsnr);
-            } else if l.rechnung_id.is_some() {
-                let r = journal::cancel_payment_tx(&mut tx, actor, b, am).await?;
-                buchungen.extend(r.buchungen);
-                warnungen.extend(r.warnungen);
-            } else if l.eingangsbeleg_id.is_some() {
-                let r = incoming::cancel_payment_tx(&mut tx, actor, b, am).await?;
-                buchungen.extend(r.buchungen);
-                warnungen.extend(r.warnungen);
-            } else {
-                return Err(anyhow!("Umsatz {id}: Zuordnung ohne Beleg oder Vorlage"));
+            for p in l.teile.iter().rev() {
+                let shown = p.buchungsnr.clone().unwrap_or_else(|| p.buchung_id.to_string());
+                if p.fremdbuchung {
+                    warnungen.push(format!("Verknüpfung mit dem Geldtransit {shown} gelöst: die Buchung bleibt (sie gehört zum anderen Konto)"));
+                    continue;
+                }
+                if p.buchung_storniert {
+                    warnungen.push(format!("Die Buchung {shown} war schon storniert: nur die Zuordnung wird gelöst"));
+                    continue;
+                }
+                // a transfer this line booked may be linked from the other account's line
+                if p.art == TEMPLATE {
+                    let others: Vec<i64> = tx
+                        .query(
+                            &format!("SELECT Umsatz_ID FROM {PARTS} WHERE Buchung_ID = ? AND Geloest_Am IS NULL AND Fremdbuchung = 1 AND Umsatz_ID <> ?"),
+                            &[Value::Int(p.buchung_id), Value::Int(id)],
+                        )
+                        .await?
+                        .iter()
+                        .filter_map(|r| r.int("umsatz_id"))
+                        .collect();
+                    for o in others {
+                        warnungen.push(format!("Umsatz {o} ist mit {shown} verknüpft: dort zeigt die Zuordnung nun eine stornierte Buchung – Umsatz {o} ebenfalls lösen"));
+                    }
+                    let r = ledger::cancel_manual_tx(&mut tx, actor, p.buchung_id, am, grund).await?;
+                    buchungen.push(r.buchungsnr);
+                } else if p.art == INVOICE {
+                    let r = journal::cancel_payment_tx(&mut tx, actor, p.buchung_id, am).await?;
+                    buchungen.extend(r.buchungen);
+                    warnungen.extend(r.warnungen);
+                } else {
+                    let r = incoming::cancel_payment_tx(&mut tx, actor, p.buchung_id, am).await?;
+                    buchungen.extend(r.buchungen);
+                    warnungen.extend(r.warnungen);
+                }
             }
+            tx.execute_owned(
+                &format!("UPDATE {PARTS} SET Geloest_Am = ?, Geloest_Von = ? WHERE Umsatz_ID = ? AND Geloest_Am IS NULL"),
+                vec![Value::DateTime(crate::db::value::now()), opt_text(&actor.user), Value::Int(id)],
+            )
+            .await?;
         }
         _ => return Err(conflict(format!("Umsatz {id} ist offen: nichts zu lösen"))),
     }
@@ -1370,6 +2165,245 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
     tx.commit().await?;
     tracing::info!("Umsatz {id} gelöst ({}): {}", actor.user, buchungen.join(", "));
     Ok(Done { umsatz, buchungen, warnungen })
+}
+
+// ---------------------------------------------------------------------------
+// Ledger accounts of the own bank accounts, opening booking
+// ---------------------------------------------------------------------------
+
+/// The ledger account of an own bank account (or of PayPal) in the chart valid today.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerAccount {
+    /// bank | paypal
+    pub konto: String,
+    pub bankkonto_id: Option<i64>,
+    pub bezeichnung: Option<String>,
+    pub iban: Option<String>,
+    pub standard: bool,
+    pub kontenrahmen: String,
+    /// mapped explicitly (case `bank_<id>`; PayPal: `paypal`)
+    pub sachkonto: Option<String>,
+    /// what bookings use: the explicit one, else the one of `bank`
+    pub wirksam: Option<String>,
+    /// a free number to confirm (none when mapped)
+    pub vorschlag: Option<String>,
+    /// further own bank accounts booking on the same ledger account
+    pub geteilt_mit: Vec<i64>,
+}
+
+/// The ledger accounts of the active own bank accounts and of PayPal.
+pub async fn ledger_accounts(db: &Db) -> Result<Vec<LedgerAccount>> {
+    let own = sales_company::bank_accounts(db, None, false).await?;
+    let mut tx = db.begin_read().await?;
+    let acc = Accounts::on(&mut tx, super::today()).await?;
+    let info = ledger::ChartInfo::load(&mut tx).await?;
+    drop(tx);
+    let chart = acc.chart.clone();
+    let bank = acc.get(BANK).ok();
+    let mut out = Vec::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    for a in own.iter().filter(|a| a.aktiv) {
+        let Some(id) = a.id else { continue };
+        let explicit = info.case(&chart, &journal::bank_case(id)).map(str::to_string);
+        let wirksam = acc.payment(BANK, Some(id)).ok();
+        out.push(LedgerAccount {
+            konto: BANK.into(),
+            bankkonto_id: Some(id),
+            bezeichnung: a.bezeichnung.clone().or(a.bank.clone()),
+            iban: Some(a.iban.clone()),
+            standard: a.standard,
+            kontenrahmen: chart.clone(),
+            sachkonto: explicit,
+            wirksam,
+            vorschlag: None,
+            geteilt_mit: Vec::new(),
+        });
+    }
+    // who shares a ledger account
+    let eff: Vec<(Option<i64>, Option<String>)> = out.iter().map(|l| (l.bankkonto_id, l.wirksam.clone())).collect();
+    for l in out.iter_mut() {
+        l.geteilt_mit = eff.iter().filter(|(i, w)| *i != l.bankkonto_id && w.is_some() && *w == l.wirksam).filter_map(|(i, _)| *i).collect();
+    }
+    // suggestions: the standard account keeps the one of `bank`; the others
+    // the next number after it in the same hundred that no booking case uses
+    let used: BTreeSet<String> = [BANK, CASH, PAYPAL].iter().filter_map(|c| info.case(&chart, c)).map(str::to_string).chain(out.iter().filter_map(|l| l.sachkonto.clone())).collect();
+    taken.extend(used);
+    let first_shared = out.iter().position(|l| l.sachkonto.is_none() && l.standard).or_else(|| out.iter().position(|l| l.sachkonto.is_none()));
+    for (i, l) in out.iter_mut().enumerate() {
+        if l.sachkonto.is_some() {
+            continue;
+        }
+        if Some(i) == first_shared && bank.is_some() {
+            l.vorschlag = bank.clone();
+            continue;
+        }
+        let Some(b) = bank.as_deref().and_then(|b| b.parse::<u32>().ok()) else { continue };
+        let end = (b / 100 + 1) * 100;
+        let free = |n: &u32| {
+            let k = n.to_string();
+            !taken.contains(&k) && info.cases_of(&chart, &k).is_empty() && info.account(&chart, &k).and_then(|x| x.typ.as_deref()).is_none_or(|t| t == ledger::ASSET)
+        };
+        // prefer a number of the chart, else any free one
+        let pick = (b + 1..end).filter(free).find(|n| info.account(&chart, &n.to_string()).is_some()).or_else(|| (b + 1..end).find(free));
+        if let Some(n) = pick {
+            let k = n.to_string();
+            taken.insert(k.clone());
+            l.vorschlag = Some(k);
+        }
+    }
+    out.push(LedgerAccount {
+        konto: PAYPAL.into(),
+        bankkonto_id: None,
+        bezeichnung: Some("PayPal".into()),
+        iban: None,
+        standard: false,
+        kontenrahmen: chart.clone(),
+        sachkonto: info.case(&chart, PAYPAL).map(str::to_string),
+        wirksam: acc.get(PAYPAL).ok(),
+        vorschlag: None,
+        geteilt_mit: Vec::new(),
+    });
+    Ok(out)
+}
+
+/// Maps own bank account `bankkonto_id` to ledger account `konto` (case
+/// `bank_<id>`) in the chart valid today; empty clears the mapping (the
+/// account of `bank` is used again).
+pub async fn set_ledger_account(db: &Db, actor: &Actor, bankkonto_id: i64, konto: Option<&str>) -> Result<LedgerAccount> {
+    let own = sales_company::bank_accounts(db, None, true).await?;
+    let a = own.iter().find(|a| a.id == Some(bankkonto_id)).ok_or_else(|| not_found(format!("Eigenes Bankkonto {bankkonto_id} nicht gefunden")))?;
+    let mut tx = db.begin_read().await?;
+    let acc = Accounts::on(&mut tx, super::today()).await?;
+    let info = ledger::ChartInfo::load(&mut tx).await?;
+    drop(tx);
+    let case = journal::bank_case(bankkonto_id);
+    let konto = konto.map(str::trim).filter(|k| !k.is_empty()).map(sales_company::check_account).transpose()?;
+    if let Some(k) = &konto {
+        let other: Vec<String> = info.cases_of(&acc.chart, k).into_iter().filter(|c| c != &case && c != BANK).collect();
+        if !other.is_empty() {
+            return Err(conflict(format!("Sachkonto {k} ist schon dem Buchungsfall {} zugeordnet: je Bankkonto ein eigenes Geldkonto wählen", other.join(", "))));
+        }
+        if let Some(t) = info.account(&acc.chart, k).and_then(|x| x.typ.as_deref()) {
+            if t != ledger::ASSET {
+                return Err(invalid(format!("Sachkonto {k} ist im {} kein Aktivkonto ({t}): ein Bankkonto braucht ein Geldkonto", acc.chart)));
+            }
+        }
+    }
+    let label = format!("Bank {}", a.bezeichnung.clone().or(a.bank.clone()).unwrap_or_else(|| a.iban.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect()));
+    sales_company::set_account(db, actor, &acc.chart, &case, konto.as_deref(), Some(&label)).await?;
+    tracing::info!("Bankkonto {bankkonto_id}: Sachkonto {} ({})", konto.as_deref().unwrap_or("wie bank"), actor.user);
+    ledger_accounts(db).await?.into_iter().find(|l| l.bankkonto_id == Some(bankkonto_id)).ok_or_else(|| anyhow!("Bankkonto {bankkonto_id} verschwunden"))
+}
+
+/// The opening booking of a payment account: the existing one, or a proposal
+/// from the first statement's opening balance.
+#[derive(Debug, Clone, Serialize)]
+pub struct OpeningProposal {
+    pub konto: String,
+    pub bankkonto_id: Option<i64>,
+    pub sachkonto: Option<String>,
+    /// the opening booking that exists (not reversed)
+    pub buchung_id: Option<i64>,
+    pub buchungsnr: Option<String>,
+    pub gebucht_datum: Option<NaiveDate>,
+    pub gebucht_betrag: Option<Decimal>,
+    /// proposal: cut-off day and balance (signed) from the first statement
+    pub datum: Option<NaiveDate>,
+    pub betrag: Option<Decimal>,
+    pub quelle: Option<String>,
+}
+
+/// The opening booking of payment account `konto` (bank with `bankkonto_id`, or paypal).
+pub async fn opening_proposal(db: &Db, konto: &str, bankkonto_id: Option<i64>) -> Result<OpeningProposal> {
+    require(&*db.schema().await)?;
+    let konto = journal::payment_account(Some(konto))?;
+    let mut tx = db.begin_read().await?;
+    let bk = if konto == BANK { journal::own_bank_account(&mut tx, bankkonto_id).await? } else { None };
+    let acc = Accounts::on(&mut tx, super::today()).await?;
+    let sachkonto = acc.payment(konto, bk).ok();
+    let mut out = OpeningProposal { konto: konto.into(), bankkonto_id: bk, sachkonto: sachkonto.clone(), buchung_id: None, buchungsnr: None, gebucht_datum: None, gebucht_betrag: None, datum: None, betrag: None, quelle: None };
+    if let Some(k) = &sachkonto {
+        let t = journal::TABLE;
+        let sql = format!(
+            "SELECT b.ID, b.Buchungsnr, b.Belegdatum, b.Soll_Konto, {} FROM {t} b WHERE b.Buchungsfall = ? AND b.Kontenrahmen = ? AND (b.Soll_Konto = ? OR b.Haben_Konto = ?) \
+             AND b.Storno_Von_ID IS NULL AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.Storno_Von_ID = b.ID) ORDER BY b.ID",
+            dcol(tx.backend, "b.Betrag")
+        );
+        if let Some(r) = tx.query(&sql, &[Value::Text(ledger::OPENING.into()), Value::Text(acc.chart.clone()), Value::Text(k.clone()), Value::Text(k.clone())]).await?.first() {
+            let b = dec(r, "betrag")?.unwrap_or_default();
+            out.buchung_id = r.int("id");
+            out.buchungsnr = r.text("buchungsnr");
+            out.gebucht_datum = date(r, "belegdatum");
+            out.gebucht_betrag = Some(decimal::fixed(if text(r, "soll_konto") == *k { b } else { -b }, Scale::Money));
+        }
+    }
+    let (cond, mut p) = match bk {
+        Some(b) => (" AND Bankkonto_ID = ?", vec![Value::Int(b)]),
+        None => (" AND Bankkonto_ID IS NULL", Vec::new()),
+    };
+    let mut params = vec![Value::Text(konto.into())];
+    params.append(&mut p);
+    let sql = format!(
+        "SELECT ID, Format, Von, Auszug_Nr, {} FROM {STATEMENTS} WHERE Konto = ?{cond} AND Anfangssaldo IS NOT NULL AND Von IS NOT NULL ORDER BY Von, ID",
+        dcol(tx.backend, "Anfangssaldo")
+    );
+    if let Some(r) = tx.query(&sql, &params).await?.first() {
+        out.datum = date(r, "von");
+        out.betrag = dec(r, "anfangssaldo")?.map(|d| decimal::fixed(d, Scale::Money));
+        out.quelle = Some(format!(
+            "Anfangssaldo des ersten Kontoauszugs ({} {}, ab {})",
+            text(r, "format"),
+            r.text("auszug_nr").unwrap_or_else(|| format!("Nr. {}", r.int("id").unwrap_or_default())),
+            out.datum.map(de).unwrap_or_default()
+        ));
+    }
+    Ok(out)
+}
+
+/// An opening booking.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OpeningInput {
+    /// bank | kasse | paypal
+    pub konto: String,
+    pub bankkonto_id: Option<i64>,
+    /// the cut-off day
+    pub datum: NaiveDate,
+    /// the balance on that day, signed (negative: overdraft)
+    pub betrag: Decimal,
+    /// saldenvortrag (default) | privateinlage
+    pub gegen: Option<String>,
+    pub text: Option<String>,
+}
+
+/// Books the opening balance of a payment account once (`ledger::post_manual`, template `eroeffnung`).
+pub async fn opening(db: &Db, actor: &Actor, input: &OpeningInput) -> Result<journal::Booking> {
+    let betrag = Scale::Money.check(input.betrag, "Betrag")?;
+    if betrag.is_zero() {
+        return Err(invalid("Anfangsbestand 0,00 €: keine Eröffnungsbuchung nötig"));
+    }
+    let konto = journal::payment_account(Some(&input.konto))?;
+    let text = input.text.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+        let what = match konto {
+            BANK => "Bank",
+            CASH => "Kasse",
+            _ => "PayPal",
+        };
+        format!("Eröffnung {what} zum {}", de(input.datum))
+    });
+    let m = ledger::ManualInput {
+        vorlage: Some(ledger::OPENING.into()),
+        belegdatum: Some(input.datum),
+        betrag: Some(betrag.abs()),
+        text: Some(text),
+        konto: Some(konto.into()),
+        bankkonto_id: if konto == BANK { input.bankkonto_id } else { None },
+        gegen: input.gegen.clone(),
+        negativ: betrag < Decimal::ZERO,
+        ..Default::default()
+    };
+    let b = ledger::post_manual(db, actor, &m).await?;
+    tracing::info!("Eröffnungsbuchung {} für {konto} ({})", b.buchungsnr, actor.user);
+    Ok(b)
 }
 
 /// Counts per state (for the overview and MCP).

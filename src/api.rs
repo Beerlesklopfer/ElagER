@@ -629,6 +629,9 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/bank/lines/{id}/book", post(bank_book))
         .route("/sales/bank/lines/{id}/ignore", post(bank_ignore))
         .route("/sales/bank/lines/{id}/unlink", post(bank_unlink))
+        .route("/sales/bank/ledger-accounts", get(bank_ledger_accounts))
+        .route("/sales/bank/ledger-accounts/{id}", put(bank_ledger_account_set))
+        .route("/sales/bank/opening", get(bank_opening_proposal).post(bank_opening))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1914,7 +1917,7 @@ async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64
     stored_file(name, typ, bytes)
 }
 
-/// A statement file from a multipart form: `datei` plus the text fields `konto` and `bankkonto_id`.
+/// A statement file from a multipart form: `datei` plus the text fields `konto`, `bankkonto_id` and `ueberspringen`.
 async fn bank_form(mut form: axum::extract::Multipart) -> Result<(String, Vec<u8>, domain::bank::ImportInput), ApiError> {
     let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
     let (mut file, mut input) = (None, domain::bank::ImportInput::default());
@@ -1936,7 +1939,14 @@ async fn bank_form(mut form: axum::extract::Multipart) -> Result<(String, Vec<u8
                     t => Some(t.parse().map_err(|_| domain::invalid(format!("bankkonto_id „{t}“ ist keine Zahl")))?),
                 };
             }
-            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (datei, konto, bankkonto_id)")).into()),
+            // places (0-based, comma separated) of possible duplicates to skip
+            "ueberspringen" => {
+                let t = field.text().await.map_err(bad)?;
+                for x in t.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                    input.ueberspringen.push(x.parse().map_err(|_| domain::invalid(format!("ueberspringen: „{x}“ ist keine Zeilennummer")))?);
+                }
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (datei, konto, bankkonto_id, ueberspringen)")).into()),
         }
     }
     let (name, bytes) = file.ok_or_else(|| domain::invalid("datei fehlt: Kontoauszug (CAMT, MT940) oder PayPal-CSV wählen"))?;
@@ -2045,6 +2055,45 @@ struct BankUnlinkBody {
 async fn bank_unlink(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankUnlinkBody>) -> R<domain::bank::Done> {
     confirmed(&Confirm { confirm: b.confirm }, "Zuordnung lösen (Buchung stornieren)")?;
     Ok(Json(domain::bank::unlink(&st.db, &a, id, b.am, b.grund.as_deref()).await?))
+}
+
+/// The ledger accounts of the own bank accounts and of PayPal (with suggestions).
+async fn bank_ledger_accounts(State(st): State<Shared>) -> R<Vec<domain::bank::LedgerAccount>> {
+    Ok(Json(domain::bank::ledger_accounts(&st.db).await?))
+}
+
+#[derive(Deserialize)]
+struct BankLedgerBody {
+    /// empty: the account of `bank` again
+    konto: Option<String>,
+}
+
+async fn bank_ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankLedgerBody>) -> R<domain::bank::LedgerAccount> {
+    Ok(Json(domain::bank::set_ledger_account(&st.db, &a, id, b.konto.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningQ {
+    konto: String,
+    bankkonto_id: Option<i64>,
+}
+
+async fn bank_opening_proposal(State(st): State<Shared>, Query(q): Query<BankOpeningQ>) -> R<domain::bank::OpeningProposal> {
+    Ok(Json(domain::bank::opening_proposal(&st.db, &q.konto, q.bankkonto_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::OpeningInput,
+}
+
+/// Books the opening balance of a payment account (once; cancel and book again to correct).
+async fn bank_opening(State(st): State<Shared>, User(a): User, Json(b): Json<BankOpeningBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Eröffnungsbuchung buchen")?;
+    Ok(Json(domain::bank::opening(&st.db, &a, &b.input).await?))
 }
 
 /// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
@@ -6734,6 +6783,9 @@ mod login_tests {
             (Method::GET, "/sales/bank/lines"),
             (Method::POST, "/sales/bank/lines/7/confirm"),
             (Method::POST, "/sales/bank/lines/7/unlink"),
+            (Method::GET, "/sales/bank/ledger-accounts"),
+            (Method::PUT, "/sales/bank/ledger-accounts/7"),
+            (Method::POST, "/sales/bank/opening"),
         ] {
             assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
         }

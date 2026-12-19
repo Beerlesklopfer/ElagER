@@ -198,15 +198,15 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert_eq!((pv.zeilen, pv.bekannt, pv.schon_importiert), (6, 0, None));
 
     // wrong account kinds are refused
-    err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("paypal".into()), bankkonto_id: None }).await, "Zahlungskonto Bank");
-    err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("kasse".into()), bankkonto_id: None }).await, "nicht zur Kasse");
+    err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("paypal".into()), bankkonto_id: None, ..Default::default() }).await, "Zahlungskonto Bank");
+    err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("kasse".into()), bankkonto_id: None, ..Default::default() }).await, "nicht zur Kasse");
     let default_id = db.scalar("SELECT ID FROM elager_bankkonto WHERE Adr_ID IS NULL AND IBAN <> ? ORDER BY ID", &[Value::Text(OWN.into())]).await.unwrap().as_i64();
     if let Some(other) = default_id {
-        err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(other) }).await, "gehört zu IBAN");
+        err(import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(other), ..Default::default() }).await, "gehört zu IBAN");
     }
 
     // import: six lines, the file is kept unchanged
-    let r = import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await.unwrap();
+    let r = import(db, &a, "auszug.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await.unwrap();
     assert_eq!((r.neu, r.doppelt), (6, 0));
     assert_eq!((r.auszug.bankkonto_id, r.auszug.konto.as_str()), (Some(own_id), BANK));
     assert_eq!(r.auszug.auszug_iban.as_deref(), Some(OWN));
@@ -218,7 +218,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert!(db.execute_raw(&format!("UPDATE elager_bankumsatz SET Betrag = 1 WHERE Auszug_ID = {auszug}")).await.is_err(), "amount is fixed");
 
     // the same file again: refused; an overlapping statement: only the new line
-    err(import(db, &a, "nochmal.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await, "schon importiert");
+    err(import(db, &a, "nochmal.xml", file.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await, "schon importiert");
     assert_eq!(preview(db, "nochmal.xml", &file).await.unwrap().schon_importiert, Some(auszug));
     let overlap = camt(
         OWN,
@@ -233,7 +233,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
         ],
     );
     assert_eq!(preview(db, "neu.xml", &overlap).await.unwrap().bekannt, 2);
-    let r2_import = import(db, &a, "neu.xml", overlap, &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(own_id) }).await.unwrap();
+    let r2_import = import(db, &a, "neu.xml", overlap, &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(own_id), ..Default::default() }).await.unwrap();
     assert_eq!((r2_import.neu, r2_import.doppelt), (1, 2));
     let porto = lines_of(db, r2_import.auszug.id).await;
     assert_eq!(porto.len(), 1);
@@ -261,29 +261,30 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
 
     // the dry run writes nothing
     let before = count(db, "SELECT COUNT(*) FROM elager_buchung").await;
-    let pl = plan(db, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false }).await.unwrap();
-    assert_eq!((pl.aktion.as_str(), pl.offen_vorher, pl.offen_nachher, pl.gebucht_am), (PAYMENT, open_b, d("0.00"), today));
+    let pl = plan(db, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false, ..Default::default() }).await.unwrap();
+    let pt = &pl.teile[0];
+    assert_eq!((pl.teile.len(), pt.aktion.as_str(), pt.offen_vorher, pt.offen_nachher, pl.gebucht_am), (1, PAYMENT, Some(open_b), Some(d("0.00")), today));
     assert_eq!(count(db, "SELECT COUNT(*) FROM elager_buchung").await, before);
 
     // confirm: the payment is booked by the journal, the line linked
-    let done = confirm(db, &a, l_b.id, &ConfirmInput { art: "Rechnung".into(), id: inv_b, ueberzahlung: false }).await.unwrap();
+    let done = confirm(db, &a, l_b.id, &ConfirmInput { art: "Rechnung".into(), id: inv_b, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert!(!done.buchungen.is_empty());
     assert_eq!((done.umsatz.status.as_str(), done.umsatz.rechnung_id, done.umsatz.rechnung_nr.as_deref()), (LINKED, Some(inv_b), Some(nr_b.as_str())));
     assert_eq!(open_invoice(db, inv_b).await, d("0.00"));
     let head = journal::invoice_bookings(db, inv_b).await.unwrap().into_iter().find(|b| Some(b.id) == done.umsatz.buchung_id).unwrap();
     assert_eq!((head.bankkonto_id, head.betrag, head.belegdatum), (Some(own_id), open_b, Some(today)));
     assert!(head.gegen_bankkonto_id.is_some(), "the customer's account by the IBAN");
-    err(confirm(db, &a, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false }).await, "nur offene");
+    err(confirm(db, &a, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false, ..Default::default() }).await, "nur offene");
     // the linked invoice is no suggestion any more
     assert!(lines_of(db, auszug).await[1].vorschlaege.iter().all(|v| v.id != inv_b));
 
     // a partial payment
-    confirm(db, &a, l_part.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false }).await.unwrap();
+    confirm(db, &a, l_part.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert_eq!(open_invoice(db, inv_a).await, open_a - d("40.00"));
 
     // the incoming document; the wrong direction is refused
-    err(confirm(db, &a, l_x.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false }).await, "");
-    let dx = confirm(db, &a, l_x.id, &ConfirmInput { art: INCOMING.into(), id: x.id, ueberzahlung: false }).await.unwrap();
+    err(confirm(db, &a, l_x.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false, ..Default::default() }).await, "");
+    let dx = confirm(db, &a, l_x.id, &ConfirmInput { art: INCOMING.into(), id: x.id, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert_eq!((dx.umsatz.eingangsbeleg_id, dx.umsatz.eingangsbeleg_nr.as_deref()), (Some(x.id), Some(x.belegnr.as_str())));
     assert_eq!(open_doc(db, x.id).await, d("0.00"));
 
@@ -304,7 +305,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     err(ignore(db, &a, l_priv.id, "  ").await, "Grund fehlt");
     let ig = ignore(db, &a, l_priv.id, "privat, bucht der Steuerberater").await.unwrap();
     assert_eq!((ig.status.as_str(), ig.grund.as_deref()), (IGNORED, Some("privat, bucht der Steuerberater")));
-    err(confirm(db, &a, l_priv.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false }).await, "nur offene");
+    err(confirm(db, &a, l_priv.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: false, ..Default::default() }).await, "nur offene");
     let n = count(db, "SELECT COUNT(*) FROM elager_buchung").await;
     let un = unlink(db, &a, l_priv.id, None, None).await.unwrap();
     assert!(un.umsatz.status == OPEN && un.buchungen.is_empty());
@@ -322,7 +323,7 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     assert!(count(db, "SELECT COUNT(*) FROM elager_buchung").await > n);
     assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {}", head.id)).await, 1);
     // and linked again
-    confirm(db, &a, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false }).await.unwrap();
+    confirm(db, &a, l_b.id, &ConfirmInput { art: INVOICE.into(), id: inv_b, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert_eq!(open_invoice(db, inv_b).await, d("0.00"));
     // unlink a template booking and an incoming payment
     let un = unlink(db, &a, l_fee.id, None, Some("falsche Vorlage")).await.unwrap();
@@ -352,9 +353,230 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     let j = bc.saldo_journal.expect("journal balance");
     assert_eq!(bc.differenz, Some(d("0.00") - j));
     assert_eq!(bc.stimmt, j.is_zero());
-    assert!(bc.warnungen.iter().any(|w| w.contains("eigenen Bankkonten")), "{:?}", bc.warnungen);
+    assert_eq!(bc.sachkonto, mapped(db, BANK).await);
+    assert!(bc.warnungen.iter().any(|w| w.contains("weitere eigene Bankkonten")), "{:?}", bc.warnungen);
 
     Box::pin(locked_months(db, p + 2, own_id)).await;
+    Box::pin(collective_and_accounts(db, store, p + 3, own_id)).await;
+}
+
+/// The account of booking case `case` in the chart valid today.
+async fn mapped(db: &Db, case: &str) -> Option<String> {
+    let mut tx = db.begin_read().await.unwrap();
+    Accounts::on(&mut tx, crate::domain::today()).await.unwrap().get(case).ok()
+}
+
+const CUSTOMER2: &str = "DE26500105175566778899";
+const SUPPLIER2: &str = "DE39370400441122330001";
+const OWN2: &str = "DE14100100107788990011";
+
+/// Collective payments (with a template for the rest, unlinked in one go),
+/// the overpayment guard, refunds to a customer and from a supplier, a
+/// ledger account per bank account with the balance check per account, the
+/// opening booking (once, not in a locked month), transfers between own
+/// accounts (linked, never booked twice), the reference reused in a file and
+/// on another day, possible duplicates (`p`: address ids, new there).
+async fn collective_and_accounts(db: &Db, store: &Store, p: i64, own_id: i64) {
+    let a = actor();
+    let today = crate::domain::today();
+    let (cust, sup) = (p, p + 1);
+    db.execute_raw(&format!(
+        "INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land, KundNr, Kunde) VALUES \
+         ({cust}, 'Sammelkunde Beispiel', 'Ring 7', '54321', 'Beispielheim', 'Deutschland', '{}', 1), \
+         ({sup}, 'Erstattungshandel Beispiel', 'Weg 4', '11111', 'Musterstadt', 'DE', NULL, 0)",
+        20000 + p
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(&format!(
+        "INSERT INTO elager_bankkonto (Adr_ID, Bezeichnung, Bank, Kontoinhaber, IBAN, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES \
+         ({cust}, 'Giro', 'Beispielbank', 'Sammelkunde Beispiel', '{CUSTOMER2}', 0, 1, 1, 1), \
+         (NULL, 'Tagesgeld', 'Dritte Beispielbank', NULL, '{OWN2}', 0, 0, 1, 10)"
+    ))
+    .await
+    .unwrap();
+    let own2 = db.scalar(&format!("SELECT ID FROM elager_bankkonto WHERE IBAN = '{OWN2}'"), &[]).await.unwrap().as_i64().unwrap();
+    let bank = |own: i64| ImportInput { konto: Some(BANK.into()), bankkonto_id: Some(own), ..Default::default() };
+    let rf = |s: &str| format!("{s}-{p}");
+    let part = |art: &str, id: i64, b: Decimal| PartInput { art: art.into(), id: Some(id), betrag: Some(b), ..Default::default() };
+
+    let (inv_a, nr_a, open_a) = issued(db, store, cust, "30.00").await;
+    let (inv_b, nr_b, open_b) = issued(db, store, cust, "20.00").await;
+    let total = open_a + open_b;
+    let file = camt(
+        OWN2,
+        "21",
+        "0.00",
+        "0.00",
+        today,
+        &[
+            e(&total.to_string(), today, Some(&rf("S1")), Some("Sammelkunde Beispiel"), Some(CUSTOMER2), &format!("Rechnungen {nr_a} und {nr_b}")),
+            e(&(total + d("7.00")).to_string(), today, Some(&rf("S2")), Some("Sammelkunde Beispiel"), Some(CUSTOMER2), &format!("{nr_a}, {nr_b} plus Trinkgeld")),
+            e(&total.to_string(), today, Some(&rf("S3")), Some("Sammelkunde Beispiel"), Some(CUSTOMER2), "Danke"),
+            // the bank's reference twice on one day with the same amount, and on another day
+            e("1.00", today, Some(&rf("DUP")), None, None, "Zins"),
+            e("1.00", today, Some(&rf("DUP")), None, None, "Zins"),
+            e("1.00", today - chrono::Days::new(1), Some(&rf("DUP")), None, None, "Zins"),
+        ],
+    );
+    let r = import(db, &a, "sammel.xml", file, &ImportInput { konto: Some(BANK.into()), ..Default::default() }).await.unwrap();
+    assert_eq!((r.neu, r.doppelt, r.auszug.bankkonto_id), (6, 0, Some(own2)), "a reused reference is no duplicate");
+    let ls = lines_of(db, r.auszug.id).await;
+    let (l1, l2, l3) = (&ls[0], &ls[1], &ls[2]);
+
+    // several numbers in the purpose: a combination with exactly the amount
+    let k = l1.vorschlaege.iter().find(|s| s.art == COMBINATION).expect("combination");
+    assert_eq!((k.konfidenz, k.teile.len()), (98, 2), "{k:?}");
+    // the amount is the sum of the payer's open items: a combination without numbers
+    let k3 = l3.vorschlaege.iter().find(|s| s.art == COMBINATION).expect("sum of open items");
+    assert_eq!((k3.konfidenz, k3.teile.len()), (75, 2), "{k3:?}");
+    // the parts must add up to the line
+    err(confirm(db, &a, l1.id, &ConfirmInput { teile: vec![part(INVOICE, inv_a, open_a)], ..Default::default() }).await, "genau stimmen");
+    let teile: Vec<PartInput> = k.teile.iter().map(|t| part(&t.art, t.id, t.betrag)).collect();
+    let done = confirm(db, &a, l1.id, &ConfirmInput { teile, ..Default::default() }).await.unwrap();
+    assert_eq!(done.umsatz.teile.len(), 2);
+    assert_eq!((open_invoice(db, inv_a).await, open_invoice(db, inv_b).await), (d("0.00"), d("0.00")));
+    // a paid invoice is refused unless the user agreed to an over-payment
+    err(confirm(db, &a, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ..Default::default() }).await, "ist bezahlt");
+    // unlinking reverses every part in one go
+    let un = unlink(db, &a, l1.id, None, None).await.unwrap();
+    assert!(un.buchungen.len() >= 2 && un.umsatz.teile.is_empty(), "{:?}", un.buchungen);
+    assert_eq!((open_invoice(db, inv_a).await, open_invoice(db, inv_b).await), (open_a, open_b));
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_bankumsatz_teil WHERE Umsatz_ID = {} AND Geloest_Am IS NOT NULL", l1.id)).await, 2);
+    assert!(db.execute_raw(&format!("DELETE FROM elager_bankumsatz_teil WHERE Umsatz_ID = {}", l1.id)).await.is_err(), "parts are never deleted");
+    assert!(db.execute_raw(&format!("UPDATE elager_bankumsatz_teil SET Geloest_Am = NULL WHERE Umsatz_ID = {}", l1.id)).await.is_err(), "undone once");
+    assert!(db.execute_raw(&format!("UPDATE elager_bankumsatz_teil SET Betrag = 1 WHERE Umsatz_ID = {}", l1.id)).await.is_err(), "amount fixed");
+
+    // both invoices and the rest with a template
+    let mut teile = vec![part(INVOICE, inv_a, open_a), part(INVOICE, inv_b, open_b)];
+    teile.push(PartInput { art: TEMPLATE.into(), betrag: Some(d("7.00")), vorlage: Some("privateinlage".into()), ..Default::default() });
+    let pl = plan(db, l2.id, &ConfirmInput { teile: teile.clone(), ..Default::default() }).await.unwrap();
+    assert_eq!(pl.teile.len(), 3);
+    let done = confirm(db, &a, l2.id, &ConfirmInput { teile, ..Default::default() }).await.unwrap();
+    assert_eq!(done.umsatz.teile.iter().map(|t| t.art.as_str()).collect::<Vec<_>>(), vec![INVOICE, INVOICE, TEMPLATE]);
+    let reversals = "SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID IS NOT NULL";
+    let n = count(db, reversals).await;
+    let un = unlink(db, &a, l2.id, None, None).await.unwrap();
+    assert!(count(db, reversals).await >= n + 3, "{:?}", un.buchungen);
+    assert_eq!((open_invoice(db, inv_a).await, open_invoice(db, inv_b).await), (open_a, open_b));
+
+    // over-payment only with consent; the credit is paid back by a line out (customer refund)
+    err(confirm(db, &a, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ..Default::default() }).await, "nur ausdrücklich");
+    confirm(db, &a, l2.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ueberzahlung: true, ..Default::default() }).await.unwrap();
+    let credit = open_a - l2.betrag;
+    assert_eq!(open_invoice(db, inv_a).await, credit);
+    let y = released(db, json!({ "adr_id": sup, "fremd_belegnr": format!("ER-{p}"), "belegdatum": today, "brutto": "50.00", "buchungsfall": "wareneingang", "lieferant_iban": SUPPLIER2 })).await;
+    let file2 = camt(
+        OWN2,
+        "22",
+        "0.00",
+        "0.00",
+        today,
+        &[
+            e(&format!("-{}", -credit), today, Some(&rf("RF")), Some("Sammelkunde Beispiel"), Some(CUSTOMER2), &format!("Erstattung Guthaben {nr_a}")),
+            e("-60.00", today, Some(&rf("EP")), Some("Erstattungshandel Beispiel"), Some(SUPPLIER2), &format!("Rechnung ER-{p}")),
+            e("10.00", today, Some(&rf("ER")), Some("Erstattungshandel Beispiel"), Some(SUPPLIER2), &format!("Gutschrift zu ER-{p}")),
+        ],
+    );
+    let r2 = import(db, &a, "erstattung.xml", file2, &bank(own2)).await.unwrap();
+    let ls2 = lines_of(db, r2.auszug.id).await;
+    let (l_rf, l_ep, l_er) = (&ls2[0], &ls2[1], &ls2[2]);
+    let s = l_rf.vorschlaege.iter().find(|s| s.id == inv_a).expect("refund suggestion");
+    assert_eq!(s.aktion, REFUND);
+    confirm(db, &a, l_rf.id, &ConfirmInput { art: INVOICE.into(), id: inv_a, ..Default::default() }).await.unwrap();
+    assert_eq!(open_invoice(db, inv_a).await, d("0.00"));
+    let un = unlink(db, &a, l_rf.id, None, None).await.unwrap();
+    assert!(!un.buchungen.is_empty());
+    assert_eq!(open_invoice(db, inv_a).await, credit);
+    // supplier: 60.00 paid for 50.00 with consent, its refund of 10.00 comes in
+    err(confirm(db, &a, l_ep.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ..Default::default() }).await, "ueberzahlung");
+    confirm(db, &a, l_ep.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: true, ..Default::default() }).await.unwrap();
+    assert_eq!(open_doc(db, y.id).await, d("-10.00"));
+    assert!(lines_of(db, r2.auszug.id).await[2].vorschlaege.iter().any(|s| s.id == y.id && s.aktion == REFUND));
+    confirm(db, &a, l_er.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ..Default::default() }).await.unwrap();
+    assert_eq!(open_doc(db, y.id).await, d("0.00"));
+    let un = unlink(db, &a, l_er.id, None, None).await.unwrap();
+    assert!(!un.buchungen.is_empty());
+    assert_eq!(open_doc(db, y.id).await, d("-10.00"));
+
+    // a ledger account per bank account: a free number is suggested and confirmed
+    let la = ledger_accounts(db).await.unwrap();
+    let mine = la.iter().find(|l| l.bankkonto_id == Some(own_id)).unwrap();
+    assert!(mine.sachkonto.is_none() && !mine.geteilt_mit.is_empty(), "{mine:?}");
+    let k = mine.vorschlag.clone().expect("a free number");
+    assert_ne!(Some(&k), mapped(db, BANK).await.as_ref());
+    err(set_ledger_account(db, &a, own_id, mapped(db, CASH).await.as_deref()).await, "schon dem Buchungsfall");
+    let set = set_ledger_account(db, &a, own_id, Some(&k)).await.unwrap();
+    assert_eq!((set.sachkonto.as_deref(), set.wirksam.as_deref(), set.geteilt_mit.len()), (Some(k.as_str()), Some(k.as_str()), 0));
+
+    // the opening booking: proposed from the first statement, not in a locked month, once per account
+    let op = opening_proposal(db, BANK, Some(own_id)).await.unwrap();
+    assert_eq!((op.datum, op.betrag, op.sachkonto.as_deref(), op.buchungsnr.as_deref()), (Some(date("2009-03-20")), Some(d("0.00")), Some(k.as_str()), None), "{op:?}");
+    let oi = |datum: NaiveDate, betrag: &str| OpeningInput { konto: BANK.into(), bankkonto_id: Some(own_id), datum, betrag: d(betrag), gegen: None, text: None };
+    err(opening(db, &a, &oi(date("2009-06-30"), "500.00")).await, "festgeschrieben");
+    let ob = opening(db, &a, &oi(today, "500.00")).await.unwrap();
+    assert_eq!((ob.soll_konto.as_str(), ob.buchungsfall.as_str()), (k.as_str(), ledger::OPENING));
+    assert_eq!(Some(ob.haben_konto.clone()), mapped(db, ledger::OPENING_BALANCES).await);
+    err(opening(db, &a, &oi(today, "1.00")).await, "schon die Eröffnungsbuchung");
+    assert_eq!(opening_proposal(db, BANK, Some(own_id)).await.unwrap().buchungsnr, Some(ob.buchungsnr.clone()));
+    // reversed, it may be booked again: an overdraft against Saldenvorträge, never as a private deposit
+    ledger::cancel_manual(db, &a, ob.id, None, Some("Betrag falsch")).await.unwrap();
+    err(opening(db, &a, &OpeningInput { gegen: Some("privateinlage".into()), ..oi(today, "-50.00") }).await, "keine Privateinlage");
+    let neg = opening(db, &a, &oi(today, "-50.00")).await.unwrap();
+    assert_eq!(neg.haben_konto, k);
+    ledger::cancel_manual(db, &a, neg.id, None, None).await.unwrap();
+    opening(db, &a, &oi(today, "500.00")).await.unwrap();
+
+    // the balance check compares this account's own ledger account
+    let file3 = camt(OWN, "23", "500.00", "512.00", today, &[e("12.00", today, Some(&rf("EIN")), None, None, "Einlage")]);
+    let r3 = import(db, &a, "eigen.xml", file3, &bank(own_id)).await.unwrap();
+    let l_in = lines_of(db, r3.auszug.id).await[0].clone();
+    book_template(db, &a, l_in.id, &TemplateInput { vorlage: "privateinlage".into(), ..Default::default() }).await.unwrap();
+    let bc = balance_check(db, r3.auszug.id).await.unwrap();
+    assert_eq!((bc.sachkonto.as_deref(), bc.saldo_journal, bc.stimmt), (Some(k.as_str()), Some(d("512.00")), true), "{bc:?}");
+    assert!(!bc.warnungen.iter().any(|w| w.contains("weitere")), "{:?}", bc.warnungen);
+
+    // a transfer between two own accounts: booked from one side, linked from the other
+    let r4 = import(db, &a, "umbuchung.xml", camt(OWN2, "24", "0.00", "0.00", today, &[e("-25.00", today, Some(&rf("TR1")), None, None, "Umbuchung")]), &bank(own2)).await.unwrap();
+    let t1 = lines_of(db, r4.auszug.id).await[0].clone();
+    let tb = book_template(db, &a, t1.id, &TemplateInput { vorlage: "geldtransit".into(), gegenkonto: Some(BANK.into()), gegen_bankkonto_id: Some(own_id), ..Default::default() }).await.unwrap();
+    let tb_id = tb.umsatz.buchung_id.unwrap();
+    let r5 = import(db, &a, "umbuchung2.xml", camt(OWN, "25", "512.00", "537.00", today, &[e("25.00", today, Some(&rf("TR2")), None, None, "Umbuchung")]), &bank(own_id)).await.unwrap();
+    let t2 = lines_of(db, r5.auszug.id).await[0].clone();
+    let sg = t2.vorschlaege.iter().find(|s| s.art == TRANSIT).expect("the transfer is booked already");
+    assert_eq!((sg.id, sg.aktion.as_str()), (tb_id, LINK));
+    let again = TemplateInput { vorlage: "geldtransit".into(), gegenkonto: Some(BANK.into()), gegen_bankkonto_id: Some(own2), ..Default::default() };
+    err(book_template(db, &a, t2.id, &again).await, "schon gebucht");
+    let n = count(db, "SELECT COUNT(*) FROM elager_buchung").await;
+    let link_it = TemplateInput { vorlage: "geldtransit".into(), buchung_id: Some(tb_id), ..Default::default() };
+    let li = book_template(db, &a, t2.id, &link_it).await.unwrap();
+    assert!(li.buchungen.is_empty() && li.umsatz.teile[0].fremdbuchung, "{li:?}");
+    assert_eq!(count(db, "SELECT COUNT(*) FROM elager_buchung").await, n, "nothing booked");
+    assert!(balance_check(db, r5.auszug.id).await.unwrap().stimmt);
+    // unlinking the linked side only releases the link
+    let un = unlink(db, &a, t2.id, None, None).await.unwrap();
+    assert!(un.buchungen.is_empty() && un.warnungen.iter().any(|w| w.contains("Verknüpfung")), "{:?}", un.warnungen);
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {tb_id}")).await, 0);
+    book_template(db, &a, t2.id, &link_it).await.unwrap();
+    // unlinking the booking side reverses it and names the linked line
+    let un = unlink(db, &a, t1.id, None, None).await.unwrap();
+    assert!(un.warnungen.iter().any(|w| w.contains(&format!("Umsatz {}", t2.id))), "{:?}", un.warnungen);
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {tb_id}")).await, 1);
+
+    // a possible duplicate (same day, amount and counterparty, another reference): the user decides
+    let file6 = camt(
+        OWN2,
+        "26",
+        "0.00",
+        "0.00",
+        today,
+        &[e(&total.to_string(), today, Some(&rf("S1-052")), Some("Sammelkunde Beispiel"), Some(CUSTOMER2), "Rechnungen"), e("2.00", today, None, None, None, "Neu")],
+    );
+    let pv = preview(db, "dup.xml", &file6).await.unwrap();
+    assert_eq!(pv.moegliche_duplikate.iter().map(|x| x.index).collect::<Vec<_>>(), vec![0], "{:?}", pv.moegliche_duplikate);
+    err(import(db, &a, "dup.xml", file6.clone(), &ImportInput { ueberspringen: vec![1], ..bank(own2) }).await, "kein mögliches Duplikat");
+    let r6 = import(db, &a, "dup.xml", file6, &ImportInput { ueberspringen: vec![0], ..bank(own2) }).await.unwrap();
+    assert_eq!((r6.neu, r6.uebersprungen, r6.moegliche_duplikate), (1, 1, 0));
 }
 
 /// A line in a locked month: a payment is shifted as by hand, a template refused unless dated in an open month.
@@ -378,7 +600,7 @@ async fn locked_months(db: &Db, sup: i64, own_id: i64) {
         date("2009-03-31"),
         &[e("-20.00", date("2009-03-20"), None, Some("Altlieferant"), None, &format!("Beleg {}", y.belegnr)), e("-3.00", date("2009-03-31"), None, None, None, "Entgelt")],
     );
-    let r = import(db, &a, "alt.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(own_id) }).await.unwrap();
+    let r = import(db, &a, "alt.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(own_id), ..Default::default() }).await.unwrap();
     let ls = lines_of(db, r.auszug.id).await;
     let (pay, fee) = (&ls[0], &ls[1]);
     assert_eq!((ls[0].vorschlaege[0].id, ls[0].vorschlaege[0].konfidenz), (y.id, 100), "the own EB number");
@@ -397,9 +619,9 @@ async fn locked_months(db: &Db, sup: i64, own_id: i64) {
     }
 
     // the payment: booked on the first day of the first open month, as the journal does
-    let pl = plan(db, pay.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: false }).await.unwrap();
+    let pl = plan(db, pay.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert!(pl.gebucht_am > date("2009-12-31") && !pl.hinweise.is_empty(), "{pl:?}");
-    let done = confirm(db, &a, pay.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: false }).await.unwrap();
+    let done = confirm(db, &a, pay.id, &ConfirmInput { art: INCOMING.into(), id: y.id, ueberzahlung: false, ..Default::default() }).await.unwrap();
     assert_eq!(booking_day(db, done.umsatz.buchung_id.unwrap()).await, pl.gebucht_am);
     // a template is a manual booking: refused in the locked month, fine with an open date
     err(book_template(db, &a, fee.id, &TemplateInput { vorlage: "nebenkosten".into(), ..Default::default() }).await, "festgeschrieben");
@@ -452,14 +674,14 @@ async fn balance_matches_after_booking() {
     let own = bankimport::tests::OWN_IBAN;
     let file = camt(own, "1", "0.00", "238.40", today, &[e("243.00", today, None, Some("Erika Mustermann"), None, &nr), e("-4.60", today, None, None, None, "Kontofuehrung")]);
     // without a choice: the account by the statement's IBAN
-    let r = import(&db, &a, "a.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await.unwrap();
+    let r = import(&db, &a, "a.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await.unwrap();
     assert_eq!(r.auszug.bankkonto_id, Some(1));
     assert!(!r.saldo.stimmt);
     assert_eq!((r.saldo.saldo_journal, r.saldo.differenz, r.saldo.offene_umsaetze), (Some(d("0.00")), Some(d("238.40")), 2));
     assert!(r.saldo.warnungen.iter().any(|w| w.contains("Differenz 238,40") && w.contains("noch offen")), "{:?}", r.saldo.warnungen);
     let ls = lines_of(&db, r.auszug.id).await;
     assert_eq!(ls[0].vorschlaege[0].id, inv);
-    confirm(&db, &a, ls[0].id, &ConfirmInput { art: INVOICE.into(), id: inv, ueberzahlung: false }).await.unwrap();
+    confirm(&db, &a, ls[0].id, &ConfirmInput { art: INVOICE.into(), id: inv, ueberzahlung: false, ..Default::default() }).await.unwrap();
     book_template(&db, &a, ls[1].id, &TemplateInput { vorlage: "nebenkosten".into(), ..Default::default() }).await.unwrap();
     let bc = balance_check(&db, r.auszug.id).await.unwrap();
     assert!(bc.stimmt && bc.warnungen.is_empty(), "{bc:?}");
@@ -476,8 +698,8 @@ async fn paypal_and_mt940_import() {
     let pp = bankimport::tests::paypal_de().into_bytes();
     let pv = preview(&db, "Download.CSV", &pp).await.unwrap();
     assert_eq!((pv.konto.as_deref(), pv.bankkonto_id), (Some(PAYPAL), None));
-    err(import(&db, &a, "Download.CSV", pp.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await, "PayPal");
-    let r = import(&db, &a, "Download.CSV", pp, &ImportInput { konto: Some("paypal".into()), bankkonto_id: None }).await.unwrap();
+    err(import(&db, &a, "Download.CSV", pp.clone(), &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await, "PayPal");
+    let r = import(&db, &a, "Download.CSV", pp, &ImportInput { konto: Some("paypal".into()), bankkonto_id: None, ..Default::default() }).await.unwrap();
     assert_eq!((r.neu, r.auszug.konto.as_str(), r.auszug.endsaldo), (3, PAYPAL, Some(d("265.50"))));
     let ls = lines_of(&db, r.auszug.id).await;
     assert_eq!((ls[1].betrag, ls[1].referenz.as_deref()), (d("-10.25"), Some("PP-0001-GEBUEHR")));
@@ -486,7 +708,7 @@ async fn paypal_and_mt940_import() {
     let mt = bankimport::tests::mt940_sample().into_bytes();
     let pv = preview(&db, "auszug.sta", &mt).await.unwrap();
     assert_eq!((pv.konto.as_deref(), pv.bankkonto_id), (Some(BANK), Some(1)), "BLZ 12030000, account 202051");
-    let r = import(&db, &a, "auszug.sta", mt, &ImportInput { konto: Some("bank".into()), bankkonto_id: None }).await.unwrap();
+    let r = import(&db, &a, "auszug.sta", mt, &ImportInput { konto: Some("bank".into()), bankkonto_id: None, ..Default::default() }).await.unwrap();
     assert_eq!((r.neu, r.auszug.format.as_str(), r.auszug.bankkonto_id), (3, bankimport::MT940, Some(1)));
     assert_eq!(statements(&db, None).await.unwrap().len(), 2);
 }
@@ -504,8 +726,11 @@ async fn upgrade_adds_the_bank_tables() {
     db.reload_schema().await.unwrap();
     assert!(!available(&*db.schema().await));
     assert!(statements(&db, None).await.unwrap().is_empty(), "no tables: an empty list");
+    db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Buchungsfall = 'saldenvortrag'").await.unwrap();
+    db.execute_raw("DELETE FROM elager_meta WHERE name = 'konto_cases_v41'").await.unwrap();
     assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(40));
     assert!(available(&*db.schema().await));
+    assert!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Buchungsfall = 'saldenvortrag' AND Konto = '9000'").await >= 1, "the case comes once");
     db.execute_raw("UPDATE elager_meta SET val = 40 WHERE name = 'ddl_version'").await.unwrap();
     db.reload_schema().await.unwrap();
     ddl::upgrade(&db).await.unwrap();
@@ -514,8 +739,14 @@ async fn upgrade_adds_the_bank_tables() {
 
 #[test]
 fn numbers_in_the_purpose() {
-    assert!(has_own_number(&compact("Rechnung RE 2026-0012 danke"), &compact("RE2026-0012")));
-    assert!(!has_own_number(&compact("RE2026-00123"), &compact("RE2026-0012")), "followed by a digit");
+    assert!(has_own_number("Rechnung RE 2026-0012 danke", "RE2026-0012"));
+    assert!(has_own_number("RE2026-0012, 49,90 EUR", "RE2026-0012"), "an amount after it");
+    assert!(!has_own_number("RE2026-00123", "RE2026-0012"), "followed by a digit");
+    assert!(!has_own_number("Ref 120260012", "20260012"), "inside a longer number");
+    assert!(!has_own_number("XRE2026-0012", "RE2026-0012"), "a letter before");
+    assert!(has_own_number("Zahlung Ü1234567 und Ü123456", "Ü123456"), "non-ASCII first letter, no panic");
+    assert!(!has_own_number("ÜÜ123456", "Ü123456"));
+    assert!(!has_own_number("Ü1234567", "Ü123456"));
     assert!(has_foreign_number("Rg. LS-77/2026 Zahlung", "LS-77/2026"));
     assert!(!has_foreign_number("LS-77/20261", "LS-77/2026"));
     assert!(has_foreign_number("Rg 2026 12345", "2026-12345"), "long numbers also without separators");
