@@ -370,13 +370,14 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("privatentnahme", "Privatentnahme (Privatentnahmen an Bank, Kasse oder PayPal)"),
     ("privateinlage", "Privateinlage Geld (Bank, Kasse oder PayPal an Privateinlagen)"),
     ("geldtransit", "Geldtransit zwischen Bank, Kasse und PayPal"),
+    ("nebenkosten", "Nebenkosten des Geldverkehrs (Bank- und PayPal-Gebühren an Bank, Kasse oder PayPal)"),
     ("korrektur", "Korrekturbuchung zwischen zwei Aufwands- oder zwei Erlöskonten"),
 ];
 
 /// A manual booking.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct ManualInput {
-    /// frei (default), privatentnahme, privateinlage, geldtransit, korrektur
+    /// frei (default), privatentnahme, privateinlage, geldtransit, nebenkosten, korrektur
     #[serde(default)]
     pub vorlage: Option<String>,
     pub belegdatum: Option<NaiveDate>,
@@ -386,7 +387,7 @@ pub struct ManualInput {
     /// frei, korrektur: debit and credit account
     pub soll: Option<String>,
     pub haben: Option<String>,
-    /// privatentnahme, privateinlage: bank (default), kasse, paypal
+    /// privatentnahme, privateinlage, nebenkosten: bank (default), kasse, paypal
     pub konto: Option<String>,
     /// geldtransit: from and to (bank, kasse, paypal)
     pub von: Option<String>,
@@ -398,7 +399,7 @@ pub struct ManualInput {
 
 fn template(v: Option<&str>) -> Result<&'static str> {
     let v = v.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("frei").to_lowercase();
-    TEMPLATES.iter().map(|t| t.0).find(|t| *t == v).ok_or_else(|| invalid(format!("Vorlage „{v}“ unbekannt: frei, privatentnahme, privateinlage, geldtransit oder korrektur")))
+    TEMPLATES.iter().map(|t| t.0).find(|t| *t == v).ok_or_else(|| invalid(format!("Vorlage „{v}“ unbekannt: frei, privatentnahme, privateinlage, geldtransit, nebenkosten oder korrektur")))
 }
 
 /// Checks a manual text: trimmed, not empty, at most [`TEXT_MAX`] characters.
@@ -416,14 +417,20 @@ fn manual_text(s: &str) -> Result<String> {
 
 /// Writes a manual booking (own receipt) in one transaction and returns it.
 pub async fn post_manual(db: &Db, actor: &Actor, input: &ManualInput) -> Result<Booking> {
-    {
-        let schema = db.schema().await;
-        if !journal::available(&schema) {
-            return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
-        }
-        if !available(&schema) || !journal::has_project(&schema) {
-            return Err(conflict(NEEDS_V38));
-        }
+    let mut tx = db.begin(&actor.user).await?;
+    let b = post_manual_tx(&mut tx, actor, input).await?;
+    tx.commit().await?;
+    tracing::info!("Manuelle Buchung {} ({}) erfasst ({})", b.buchungsnr, journal::money(b.betrag), actor.user);
+    Ok(b)
+}
+
+/// [`post_manual`] in the caller's transaction (bank reconciliation); not committed.
+pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInput) -> Result<Booking> {
+    if !journal::available(&tx.schema) {
+        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+    }
+    if !available(&tx.schema) || !journal::has_project(&tx.schema) {
+        return Err(conflict(NEEDS_V38));
     }
     let kind = template(input.vorlage.as_deref())?;
     let today = super::today();
@@ -433,14 +440,13 @@ pub async fn post_manual(db: &Db, actor: &Actor, input: &ManualInput) -> Result<
     }
     let betrag = journal::positive(input.betrag, "Betrag")?.ok_or_else(|| invalid("Betrag fehlt (größer als 0)"))?;
     let mut text = manual_text(input.text.as_deref().unwrap_or(""))?;
-    let mut tx = db.begin(&actor.user).await?;
     if let Some(p) = input.projekt_id {
         if tx.scalar("SELECT COUNT(*) FROM projekt WHERE ID = ?", &[Value::Int(p)]).await?.as_i64().unwrap_or(0) == 0 {
             return Err(not_found(format!("Projekt {p} nicht gefunden")));
         }
     }
-    let acc = Accounts::on(&mut tx, datum).await?;
-    let info = ChartInfo::load(&mut tx).await?;
+    let acc = Accounts::on(tx, datum).await?;
+    let info = ChartInfo::load(tx).await?;
     let chart = acc.chart.clone();
     let money = |k: Option<&str>| -> Result<(&'static str, String)> {
         let c = journal::payment_account(k)?;
@@ -462,6 +468,10 @@ pub async fn post_manual(db: &Db, actor: &Actor, input: &ManualInput) -> Result<
                 return Err(invalid("Geldtransit: von und nach sind dasselbe Konto"));
             }
             (b, a, "geldtransit".to_string())
+        }
+        "nebenkosten" => {
+            let (_, m) = money(input.konto.as_deref())?;
+            (acc.get(journal::BANK_FEES)?, m, journal::BANK_FEES.to_string())
         }
         _ => {
             let s = sales_company::check_account(input.soll.as_deref().unwrap_or(""))?;
@@ -522,10 +532,9 @@ pub async fn post_manual(db: &Db, actor: &Actor, input: &ManualInput) -> Result<
         eingangsbeleg_id: None,
         projekt_id: input.projekt_id,
     };
-    let nr = journal::post(&mut tx, actor, &p).await?;
-    let b = one_tx(&mut tx, &nr).await?;
-    tx.commit().await?;
-    tracing::info!("Manuelle Buchung {nr} ({kind}, {}) erfasst ({})", journal::money(betrag), actor.user);
+    let nr = journal::post(tx, actor, &p).await?;
+    let b = one_tx(tx, &nr).await?;
+    tracing::debug!("Manuelle Buchung {nr} ({kind}, {}) vorbereitet ({})", journal::money(betrag), actor.user);
     Ok(b)
 }
 
@@ -540,6 +549,14 @@ async fn one_tx(tx: &mut Tx, nr: &str) -> Result<Booking> {
 /// Only manual bookings: the others are reversed through their document.
 pub async fn cancel_manual(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>, grund: Option<&str>) -> Result<Booking> {
     let mut tx = db.begin(&actor.user).await?;
+    let out = cancel_manual_tx(&mut tx, actor, booking_id, am, grund).await?;
+    tx.commit().await?;
+    tracing::info!("Manuelle Buchung {booking_id} storniert durch {} ({})", out.buchungsnr, actor.user);
+    Ok(out)
+}
+
+/// [`cancel_manual`] in the caller's transaction (bank reconciliation); not committed.
+pub(crate) async fn cancel_manual_tx(tx: &mut Tx, actor: &Actor, booking_id: i64, am: Option<NaiveDate>, grund: Option<&str>) -> Result<Booking> {
     if !journal::available(&tx.schema) {
         return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
     }
@@ -565,7 +582,7 @@ pub async fn cancel_manual(db: &Db, actor: &Actor, booking_id: i64, am: Option<N
         return Err(invalid(format!("Stornodatum {} liegt vor dem Belegdatum der Buchung", super::einvoice::de_date(am))));
     }
     // the user picks this date: refused in a locked period, not moved
-    journal::check_open_period(&mut tx, am).await?;
+    journal::check_open_period(tx, am).await?;
     let text = match grund.map(str::trim).filter(|g| !g.is_empty()) {
         Some(g) => manual_text(&format!("Storno {}: {g}", b.buchungsnr)).map_err(|_| invalid(format!("Storno-Text ist länger als {TEXT_MAX} Zeichen – Grund kürzen")))?,
         None => format!("Storno {}", b.buchungsnr),
@@ -588,10 +605,9 @@ pub async fn cancel_manual(db: &Db, actor: &Actor, booking_id: i64, am: Option<N
         eingangsbeleg_id: None,
         projekt_id: b.projekt_id,
     };
-    let nr = journal::post(&mut tx, actor, &p).await?;
-    let out = one_tx(&mut tx, &nr).await?;
-    tx.commit().await?;
-    tracing::info!("Manuelle Buchung {} storniert durch {nr} ({})", b.buchungsnr, actor.user);
+    let nr = journal::post(tx, actor, &p).await?;
+    let out = one_tx(tx, &nr).await?;
+    tracing::debug!("Manuelle Buchung {} storniert durch {nr} ({})", b.buchungsnr, actor.user);
     Ok(out)
 }
 

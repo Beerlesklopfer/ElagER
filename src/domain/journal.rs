@@ -766,12 +766,21 @@ pub(crate) fn positive(d: Option<Decimal>, what: &str) -> Result<Option<Decimal>
 /// are allowed.
 pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -> Result<PaymentResult> {
     let mut tx = db.begin(&actor.user).await?;
-    require(&tx)?;
+    let r = record_payment_tx(&mut tx, actor, id, p).await?;
+    tx.commit().await?;
+    tracing::info!("Zahlung zu Rechnung {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
+    Ok(r)
+}
+
+/// [`record_payment`] in the caller's transaction (the bank reconciliation
+/// links the statement line in the same transaction); not committed.
+pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &PaymentInput) -> Result<PaymentResult> {
+    require(tx)?;
     // the invoice row stays locked until commit (no concurrent payment or cancellation)
     tx.query_one(&format!("SELECT ID FROM elager_rechnung WHERE ID = ?{}", invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| super::not_found(format!("Rechnung {id} nicht gefunden")))?;
-    let h = invoice_head(&mut tx, id).await?;
+    let h = invoice_head(tx, id).await?;
     let status = text(&h, "status");
     let nummer = text(&h, "nummer");
     let shown = if nummer.is_empty() { id.to_string() } else { nummer.clone() };
@@ -806,7 +815,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         return Err(invalid("Bankkonto nur bei Zahlung auf die Bank angeben"));
     }
     let adr_id = h.int("adr_id");
-    let bankkonto_id = if own == BANK { own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let bankkonto_id = if own == BANK { own_bank_account(tx, p.bankkonto_id).await? } else { None };
     if let Some(g) = p.gegen_bankkonto_id {
         let owner = tx.scalar(&format!("SELECT Adr_ID FROM {} WHERE ID = ?", sales_company::BANK), &[Value::Int(g)]).await?.as_i64();
         if owner.is_none() || owner != adr_id {
@@ -815,8 +824,8 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     }
 
     // invoices issued before J1 get their bookings first
-    let mut done = sync_invoice(&mut tx, actor, id).await?;
-    let rows = invoice_rows(&mut tx, id).await?;
+    let mut done = sync_invoice(tx, actor, id).await?;
+    let rows = invoice_rows(tx, id).await?;
     let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Forderungskonto nicht bestimmbar"))?;
     let open = balance(&rows, &f);
     if let Some(s) = skonto {
@@ -848,7 +857,7 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     };
     // the chart of the invoice's issue bookings, not the one valid today
     let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Kontenrahmen nicht bestimmbar"))?;
-    let acc = Accounts::of_chart(&mut tx, &chart).await?;
+    let acc = Accounts::of_chart(tx, &chart).await?;
     let kunde = text(&h, "kunde_name");
     let base = Post {
         belegdatum: am,
@@ -871,10 +880,10 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
     // all accounts are resolved before the first row is written
     let discount = skonto.map(|s| acc.get(DISCOUNT_SMALL).map(|k| (s, k))).transpose()?;
     let fees = gebuehr.map(|g| acc.get(BANK_FEES).map(|k| (g, k))).transpose()?;
-    done.push(post(&mut tx, actor, &base).await?);
+    done.push(post(tx, actor, &base).await?);
     if let Some((s, k)) = discount {
         let d = Post { soll: k, betrag: s, buchungsfall: DISCOUNT_SMALL.into(), bankkonto_id: None, gegen_bankkonto_id: None, text: format!("Skonto {nummer} {kunde}"), ..base.clone() };
-        done.push(post(&mut tx, actor, &d).await?);
+        done.push(post(tx, actor, &d).await?);
     }
     if let Some((g, k)) = fees {
         let d = Post {
@@ -887,12 +896,11 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
             text: format!("Bankgebühr Zahlung {nummer}"),
             ..base.clone()
         };
-        done.push(post(&mut tx, actor, &d).await?);
+        done.push(post(tx, actor, &d).await?);
     }
 
-    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
-    tx.commit().await?;
-    tracing::info!("Zahlung {} zu {shown} gebucht ({})", money(betrag), actor.user);
+    let (new_status, saldo) = settle(tx, id, &status, &f, am).await?;
+    tracing::debug!("Zahlung {} zu {shown} vorbereitet ({})", money(betrag), actor.user);
     Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 
@@ -939,7 +947,18 @@ async fn settle(tx: &mut Tx, id: i64, status: &str, f: &str, am: NaiveDate) -> R
 /// reversed payment cannot be reversed twice.
 pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<PaymentResult> {
     let mut tx = db.begin(&actor.user).await?;
-    require(&tx)?;
+    let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
+    tx.commit().await?;
+    tracing::info!("Zahlung (Buchung {booking_id}) zu Rechnung {} storniert ({})", r.rechnung_id, actor.user);
+    for w in &r.warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(r)
+}
+
+/// [`cancel_payment`] in the caller's transaction; not committed.
+pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<PaymentResult> {
+    require(tx)?;
     let head = tx
         .query_one(&format!("{} WHERE ID = ?", select_sql(tx.backend, has_incoming(&tx.schema))), &[Value::Int(booking_id)])
         .await?
@@ -950,10 +969,10 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     tx.query_one(&format!("SELECT ID FROM elager_rechnung WHERE ID = ?{}", invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| super::not_found(format!("Rechnung {id} nicht gefunden")))?;
-    let h = invoice_head(&mut tx, id).await?;
+    let h = invoice_head(tx, id).await?;
     let status = text(&h, "status");
     let nummer = text(&h, "nummer");
-    let rows = invoice_rows(&mut tx, id).await?;
+    let rows = invoice_rows(tx, id).await?;
     let group = payment_group(&rows, booking_id)
         .ok_or_else(|| invalid(format!("Buchung {} ist keine Zahlung oder Erstattung (Bank, Kasse oder PayPal gegen Forderungen) – nur ganze Zahlungen sind stornierbar", head.buchungsnr)))?;
     if rows.iter().any(|b| b.storno_von_id == Some(booking_id)) {
@@ -991,9 +1010,9 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             eingangsbeleg_id: None,
             projekt_id: None,
         };
-        done.push(post(&mut tx, actor, &p).await?);
+        done.push(post(tx, actor, &p).await?);
     }
-    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
+    let (new_status, saldo) = settle(tx, id, &status, &f, am).await?;
     // a payment reversed while a refund of its over-payment stays booked
     let mut warnungen = Vec::new();
     if what == "Zahlung" {
@@ -1006,11 +1025,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             ));
         }
     }
-    tx.commit().await?;
-    tracing::info!("{what} {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
-    for w in &warnungen {
-        tracing::warn!("{w}");
-    }
+    tracing::debug!("{what} {} zu {nummer} storniert ({})", head.buchungsnr, actor.user);
     Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen })
 }
 
@@ -1038,11 +1053,19 @@ pub struct RefundInput {
 /// cancelled invoice stays cancelled).
 pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<PaymentResult> {
     let mut tx = db.begin(&actor.user).await?;
-    require(&tx)?;
+    let r = refund_tx(&mut tx, actor, id, p).await?;
+    tx.commit().await?;
+    tracing::info!("Guthaben zu Rechnung {id} erstattet ({}): {}", actor.user, r.buchungen.join(", "));
+    Ok(r)
+}
+
+/// [`refund`] in the caller's transaction; not committed.
+pub(crate) async fn refund_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &RefundInput) -> Result<PaymentResult> {
+    require(tx)?;
     tx.query_one(&format!("SELECT ID FROM elager_rechnung WHERE ID = ?{}", invoice::lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| super::not_found(format!("Rechnung {id} nicht gefunden")))?;
-    let h = invoice_head(&mut tx, id).await?;
+    let h = invoice_head(tx, id).await?;
     let status = text(&h, "status");
     let nummer = text(&h, "nummer");
     let shown = if nummer.is_empty() { id.to_string() } else { nummer.clone() };
@@ -1063,8 +1086,8 @@ pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<
             return Err(invalid(format!("Bankkonto {g} gehört nicht zum Kunden der Rechnung {shown}")));
         }
     }
-    let mut done = sync_invoice(&mut tx, actor, id).await?;
-    let rows = invoice_rows(&mut tx, id).await?;
+    let mut done = sync_invoice(tx, actor, id).await?;
+    let rows = invoice_rows(tx, id).await?;
     let f = receivable_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Forderungskonto nicht bestimmbar"))?;
     let open = balance(&rows, &f);
     if open >= Decimal::ZERO {
@@ -1088,9 +1111,9 @@ pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<
     if let Some(last) = rows.iter().filter_map(|b| b.belegdatum).max().filter(|l| am < *l) {
         return Err(invalid(format!("Erstattungsdatum {} liegt vor der letzten Buchung der Rechnung vom {}", einvoice::de_date(am), einvoice::de_date(last))));
     }
-    let bankkonto_id = if own == BANK { own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let bankkonto_id = if own == BANK { own_bank_account(tx, p.bankkonto_id).await? } else { None };
     let chart = chart_of(&rows).ok_or_else(|| anyhow!("Rechnung {shown}: Kontenrahmen nicht bestimmbar"))?;
-    let acc = Accounts::of_chart(&mut tx, &chart).await?;
+    let acc = Accounts::of_chart(tx, &chart).await?;
     let post_ = Post {
         belegdatum: am,
         soll: f.clone(),
@@ -1109,10 +1132,9 @@ pub async fn refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<
         eingangsbeleg_id: None,
         projekt_id: None,
     };
-    done.push(post(&mut tx, actor, &post_).await?);
-    let (new_status, saldo) = settle(&mut tx, id, &status, &f, am).await?;
-    tx.commit().await?;
-    tracing::info!("Guthaben {} zu {shown} erstattet ({})", money(betrag), actor.user);
+    done.push(post(tx, actor, &post_).await?);
+    let (new_status, saldo) = settle(tx, id, &status, &f, am).await?;
+    tracing::debug!("Guthaben {} zu {shown} erstattet ({})", money(betrag), actor.user);
     Ok(PaymentResult { rechnung_id: id, status: new_status, saldo: decimal::fixed(saldo, Scale::Money), buchungen: done, warnungen: Vec::new() })
 }
 

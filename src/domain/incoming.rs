@@ -1946,7 +1946,16 @@ async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
 pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -> Result<Booked> {
     require(&*db.schema().await)?;
     let mut tx = db.begin(&actor.user).await?;
-    let (d, rows) = locked(&mut tx, id).await?;
+    let r = record_payment_tx(&mut tx, actor, id, p).await?;
+    tx.commit().await?;
+    tracing::info!("Zahlung zu Eingangsbeleg {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
+    Ok(r)
+}
+
+/// [`record_payment`] in the caller's transaction (bank reconciliation); not committed.
+pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &PaymentInput) -> Result<Booked> {
+    require(&tx.schema)?;
+    let (d, rows) = locked(tx, id).await?;
     let nr = d.belegnr.clone();
     if d.status != RELEASED {
         return Err(conflict(format!("Eingangsbeleg {nr} ist {}: Zahlung nur für freigegebene Belege", d.status)));
@@ -1989,8 +1998,8 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         )));
     }
     let chart = rows.iter().find(|b| is_release(b)).map(|b| b.kontenrahmen.clone()).ok_or_else(|| anyhow!("Eingangsbeleg {nr}: Freigabebuchung fehlt"))?;
-    let acc = Accounts::of_chart(&mut tx, &chart).await?;
-    let bank = if own == BANK { journal::own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let acc = Accounts::of_chart(tx, &chart).await?;
+    let bank = if own == BANK { journal::own_bank_account(tx, p.bankkonto_id).await? } else { None };
     if betrag > open {
         tracing::warn!("Überzahlung an den Lieferanten: {} auf {nr} (offen {})", journal::money(betrag), journal::money(open));
     }
@@ -2013,15 +2022,14 @@ pub async fn record_payment(db: &Db, actor: &Actor, id: i64, p: &PaymentInput) -
         projekt_id: None,
     };
     let fee = gebuehr.map(|g| acc.get(BANK_FEES).map(|k| (g, k))).transpose()?;
-    let mut done = vec![journal::post(&mut tx, actor, &base).await?];
+    let mut done = vec![journal::post(tx, actor, &base).await?];
     if let Some((g, k)) = fee {
         let f = Post { soll: k, haben: base.haben.clone(), betrag: g, buchungsfall: BANK_FEES.into(), adr_id: None, text: format!("Gebühr Zahlung {nr}"), ..base.clone() };
-        done.push(journal::post(&mut tx, actor, &f).await?);
+        done.push(journal::post(tx, actor, &f).await?);
     }
-    let rows = rows_of(&mut tx, id).await?;
+    let rows = rows_of(tx, id).await?;
     let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
-    tx.commit().await?;
-    tracing::info!("Zahlung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
+    tracing::debug!("Zahlung {} zu Eingangsbeleg {nr} vorbereitet ({})", journal::money(betrag), actor.user);
     Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
 }
 
@@ -2046,7 +2054,16 @@ pub struct RefundInput {
 pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> Result<Booked> {
     require(&*db.schema().await)?;
     let mut tx = db.begin(&actor.user).await?;
-    let (d, rows) = locked(&mut tx, id).await?;
+    let r = record_refund_tx(&mut tx, actor, id, p).await?;
+    tx.commit().await?;
+    tracing::info!("Erstattung zu Eingangsbeleg {id} gebucht ({}): {}", actor.user, r.buchungen.join(", "));
+    Ok(r)
+}
+
+/// [`record_refund`] in the caller's transaction; not committed.
+pub(crate) async fn record_refund_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &RefundInput) -> Result<Booked> {
+    require(&tx.schema)?;
+    let (d, rows) = locked(tx, id).await?;
     let nr = d.belegnr.clone();
     if d.status != RELEASED {
         return Err(conflict(format!("Eingangsbeleg {nr} ist {}: Erstattung nur für freigegebene Belege", d.status)));
@@ -2083,8 +2100,8 @@ pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> 
         return Err(invalid("Bankkonto nur bei Erstattung auf die Bank angeben"));
     }
     let chart = rows.iter().find(|b| is_release(b)).map(|b| b.kontenrahmen.clone()).ok_or_else(|| anyhow!("Eingangsbeleg {nr}: Freigabebuchung fehlt"))?;
-    let acc = Accounts::of_chart(&mut tx, &chart).await?;
-    let bank = if own == BANK { journal::own_bank_account(&mut tx, p.bankkonto_id).await? } else { None };
+    let acc = Accounts::of_chart(tx, &chart).await?;
+    let bank = if own == BANK { journal::own_bank_account(tx, p.bankkonto_id).await? } else { None };
     let post = Post {
         belegdatum: am,
         soll: acc.get(own)?,
@@ -2103,11 +2120,10 @@ pub async fn record_refund(db: &Db, actor: &Actor, id: i64, p: &RefundInput) -> 
         eingangsbeleg_id: Some(id),
         projekt_id: None,
     };
-    let done = vec![journal::post(&mut tx, actor, &post).await?];
-    let rows = rows_of(&mut tx, id).await?;
+    let done = vec![journal::post(tx, actor, &post).await?];
+    let rows = rows_of(tx, id).await?;
     let saldo = decimal::fixed(balance(&rows, &v), Scale::Money);
-    tx.commit().await?;
-    tracing::info!("Erstattung {} zu Eingangsbeleg {nr} gebucht ({})", journal::money(betrag), actor.user);
+    tracing::debug!("Erstattung {} zu Eingangsbeleg {nr} vorbereitet ({})", journal::money(betrag), actor.user);
     Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: Some(saldo), buchungen: done, warnungen: Vec::new() })
 }
 
@@ -2150,6 +2166,18 @@ fn check_reversal_date(am: Option<NaiveDate>, not_before: Option<NaiveDate>, wha
 pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<Booked> {
     require(&*db.schema().await)?;
     let mut tx = db.begin(&actor.user).await?;
+    let r = cancel_payment_tx(&mut tx, actor, booking_id, am).await?;
+    tx.commit().await?;
+    tracing::info!("Zahlung (Buchung {booking_id}) zu Eingangsbeleg {} storniert ({})", r.eingangsbeleg_id, actor.user);
+    for w in &r.warnungen {
+        tracing::warn!("{w}");
+    }
+    Ok(r)
+}
+
+/// [`cancel_payment`] in the caller's transaction; not committed.
+pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i64, am: Option<NaiveDate>) -> Result<Booked> {
+    require(&tx.schema)?;
     let head = tx
         .query_one(&format!("{} WHERE ID = ?", journal::select_sql(tx.backend, true)), &[Value::Int(booking_id)])
         .await?
@@ -2157,7 +2185,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
         .transpose()?
         .ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;
     let id = head.eingangsbeleg_id.ok_or_else(|| invalid(format!("Buchung {} gehört zu keinem Eingangsbeleg", head.buchungsnr)))?;
-    let (d, rows) = locked(&mut tx, id).await?;
+    let (d, rows) = locked(tx, id).await?;
     let i = rows.iter().position(|b| b.id == booking_id).ok_or_else(|| anyhow!("Buchung {} fehlt beim Beleg", head.buchungsnr))?;
     if !(head.belegart == journal::KIND_PAYMENT && [BANK, CASH, PAYPAL].contains(&head.buchungsfall.as_str())) {
         return Err(invalid(format!("Buchung {} ist keine Zahlung eines Eingangsbelegs – nur ganze Zahlungen sind stornierbar", head.buchungsnr)));
@@ -2172,9 +2200,9 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
     let what = if payable_account(&rows).is_some_and(|v| head.haben_konto == v) { "Erstattung" } else { "Zahlung" };
     let mut done = Vec::new();
     for b in &group {
-        done.push(journal::post(&mut tx, actor, &mirror(b, am, journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr))).await?);
+        done.push(journal::post(tx, actor, &mirror(b, am, journal::KIND_PAYMENT_CANCEL, format!("Storno {what} {} ({})", b.buchungsnr, d.belegnr))).await?);
     }
-    let rows = rows_of(&mut tx, id).await?;
+    let rows = rows_of(tx, id).await?;
     let saldo = payable_of(&rows, d.zahlungsart.is_some()).map(|v| decimal::fixed(balance(&rows, &v), Scale::Money));
     let mut warnungen = Vec::new();
     if what == "Zahlung" {
@@ -2182,11 +2210,7 @@ pub async fn cancel_payment(db: &Db, actor: &Actor, booking_id: i64, am: Option<
             warnungen.push(format!("Zu {} ist eine Erstattung des Lieferanten gebucht ({r}): nach dem Storno dieser Zahlung ist sie ohne Überzahlung – prüfen, ob auch die Erstattung zu stornieren ist", d.belegnr));
         }
     }
-    tx.commit().await?;
-    tracing::info!("Zahlung {} zu Eingangsbeleg {} storniert ({})", head.buchungsnr, d.belegnr, actor.user);
-    for w in &warnungen {
-        tracing::warn!("{w}");
-    }
+    tracing::debug!("Zahlung {} zu Eingangsbeleg {} storniert ({})", head.buchungsnr, d.belegnr, actor.user);
     Ok(Booked { eingangsbeleg_id: id, status: d.status, saldo, buchungen: done, warnungen })
 }
 
