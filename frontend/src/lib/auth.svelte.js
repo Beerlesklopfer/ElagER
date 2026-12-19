@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Login of this browser: who it is (GET /api/me), login and logout. A server
-// with ElageR users answers 401 with `login: true`; without a token typed in
+// with ElagER users answers 401 with `login: true`; without a token typed in
 // the settings, the app then shows its login page instead of the pages.
 
 import { session } from './session.svelte.js';
@@ -11,9 +11,9 @@ import { session } from './session.svelte.js';
 export const auth = $state({ me: null, needLogin: false, checked: false });
 
 /** All rights beyond reading (as the server names them). */
-export const RIGHTS = ['bestand', 'teile', 'bestellungen', 'projekte', 'drucken', 'einstellungen', 'benutzer'];
+export const RIGHTS = ['bestand', 'teile', 'bestellungen', 'projekte', 'drucken', 'einstellungen', 'benutzer', 'mail'];
 
-/** Logged in with an ElageR user (not the token, not this computer). */
+/** Logged in with an ElagER user (not the token, not this computer). */
 export const loggedIn = () => auth.me?.via === 'session' && !!auth.me?.user;
 
 /** Name of the logged-in user, or null. */

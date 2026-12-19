@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Handbuchseite für elager-cli(1), Format man(7).
-.TH ELAGER-CLI 1 2026-12-13 "ElageR 0.3.0" "Benutzerbefehle"
+.TH ELAGER-CLI 1 2026-12-13 "ElagER 0.5.0" "Benutzerbefehle"
 .nh
 .SH NAME
-elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für KiCad, Verwaltung des Servers
+elager-cli \- ElagER-Arbeitsplatz: Anmeldung am ElagER-Server, Link-Helfer für KiCad, Verwaltung des Servers
 .SH ÜBERSICHT
 .SY elager-cli
 .RB [ \-\-server
@@ -85,10 +85,10 @@ elager-cli \- ElageR-Arbeitsplatz: Anmeldung am ElageR-Server, Link-Helfer für 
 .YS
 .SH BESCHREIBUNG
 .B elager-cli
-ist das ElageR-Programm eines Arbeitsplatzes (Paket
+ist das ElagER-Programm eines Arbeitsplatzes (Paket
 .BR elager\-cli ).
 Es hat keine Datenbank und liest keine Datenbankeinstellungen; alles läuft
-über die HTTP-Schnittstelle eines ElageR-Servers (Paket
+über die HTTP-Schnittstelle eines ElagER-Servers (Paket
 .BR elager ).
 .PP
 Die Anmeldung arbeitet wie
@@ -138,7 +138,7 @@ des Servers sagt (Standard 10 Stunden), und lässt sich bis sieben Tage nach der
 Anmeldung verlängern.
 Eine bestehende Sitzung an einem anderen Server wird vorher beendet.
 Der Server behält die Sitzung über einen Neustart (gespeichert ist nur ein
-Hash des Schlüssels, ElageR-Erweiterung v20).
+Hash des Schlüssels, ElagER-Erweiterung v20).
 Der Server nimmt die Anmeldung nur über https an (oder vom eigenen Rechner).
 .TP
 .B status
@@ -156,13 +156,15 @@ Die lokale Kopie wird auch gelöscht, wenn der Server nicht erreichbar ist.
 .B daemon
 Den Daemon im Vordergrund ausführen.
 Ein zweiter Daemon desselben Benutzers endet sofort mit Rückgabewert 6.
+Nach einem Paket-Update startet der Daemon das neue Programm von selbst, sobald
+kein Projekt mehr in KiCad offen ist und nichts mehr abgeglichen oder hochgeladen wird.
 .TP
 .BI "open\-url " Link
 Link-Helfer für
 .BR elager:// -Links,
 vom Desktop
 .RI ( elager\-cli\-url.desktop )
-aufgerufen, wenn der Knopf \(BqIn KiCad öffnen\(lq eines ElageR-Servers
+aufgerufen, wenn der Knopf \(BqIn KiCad öffnen\(lq eines ElagER-Servers
 angeklickt wird.
 Nimmt nur
 .BI elager://kicad?url= https\-Adresse
@@ -368,7 +370,7 @@ nennen den Weg; auch mit Ereignissen schaut er alle
 .B Nachsehen
 Sekunden nach); nach einer Änderung und
 .B Ruhezeit
-Sekunden Ruhe committet er (Autor: der ElageR-Benutzer,
+Sekunden Ruhe committet er (Autor: der ElagER-Benutzer,
 .IR benutzer@arbeitsplatz ),
 holt, setzt die eigenen Commits auf die des Servers und lädt hoch; alle
 .B Abgleich
@@ -620,7 +622,7 @@ Links ohne
 .SH OPTIONEN
 .TP
 .BI \-\-server " URL"
-Adresse des ElageR-Servers, z.\~B.
+Adresse des ElagER-Servers, z.\~B.
 .BR https://elager.example.org .
 Umgebung:
 .BR ELAGER_SERVER .

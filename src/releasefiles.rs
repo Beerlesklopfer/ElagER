@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Files attached to releases (server mode only): build outputs such as
 //! firmware images (`.bin`, `.hex`, `.elf`, `.uf2`), Gerber ZIPs, drill and
 //! pick-and-place files, BOM exports or schematic PDFs never go into a
-//! repository – they are attached to a release and kept by ElageR.
+//! repository – they are attached to a release and kept by ElagER.
 //!
 //! - **Releases:** a hardware revision (`projektversion` row, tag
 //!   `v<Version>-<Rev>` in the project folder, [`crate::domain::revisions`]) –
@@ -545,7 +545,7 @@ pub async fn prepare(db: &Db, fa: &FileAccess, kind: Kind, id: i64, ref_id: i64)
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet – keine Freigabe-Dateien"));
     }
     if !available(&*db.schema().await) {
-        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElageR-Erweiterung v{MIN_DDL_VERSION} nicht installiert) – ElageR einmal mit beschreibbarer Datenbank starten")));
+        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElagER-Erweiterung v{MIN_DDL_VERSION} nicht installiert) – ElagER einmal mit beschreibbarer Datenbank starten")));
     }
     let root = fa.release_root.clone().ok_or_else(|| conflict("Keine Ablage für Freigabe-Dateien auf diesem Server (nur im Serverbetrieb mit [Dateien] ProjektRoot)"))?;
     let target = resolve(db, kind, id, ref_id).await?;
@@ -715,7 +715,7 @@ fn stored_path(t: &Target, dir: &Path, f: &ReleaseFile) -> Result<PathBuf> {
 }
 
 /// One stored file, with its path on disk. The file must be there with the
-/// stored size (else 409: changed or lost outside ElageR).
+/// stored size (else 409: changed or lost outside ElagER).
 pub async fn locate(db: &Db, fa: &FileAccess, t: &Target, fid: i64) -> Result<(ReleaseFile, PathBuf)> {
     let f = list(db, t).await?.into_iter().find(|f| f.id == fid).ok_or_else(|| not_found(format!("Datei #{fid} gehört nicht zu dieser Freigabe")))?;
     let root = fa.release_root.as_deref().ok_or_else(|| conflict("Keine Ablage für Freigabe-Dateien auf diesem Server"))?;

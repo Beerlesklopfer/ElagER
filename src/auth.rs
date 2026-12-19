@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Login of browser users: ElageR's own users (`elager_benutzer`) with a
+//! Login of browser users: ElagER's own users (`elager_benutzer`) with a
 //! configurable role each (`elager_rolle`, a set of [`Right`]s), passwords
 //! hashed with argon2id, browser sessions in memory, workstation sessions
 //! (`elager-cli login`) in memory and, hashed, in `elager_cli_sitzung` (they
@@ -188,10 +188,12 @@ pub enum Right {
     Einstellungen,
     /// users and roles
     Benutzer,
+    /// the mail app: read, send and file the mail of all mail accounts
+    Mail,
 }
 
 impl Right {
-    pub const ALL: [Right; 7] = [Right::Bestand, Right::Teile, Right::Bestellungen, Right::Projekte, Right::Drucken, Right::Einstellungen, Right::Benutzer];
+    pub const ALL: [Right; 8] = [Right::Bestand, Right::Teile, Right::Bestellungen, Right::Projekte, Right::Drucken, Right::Einstellungen, Right::Benutzer, Right::Mail];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -202,6 +204,7 @@ impl Right {
             Right::Drucken => "drucken",
             Right::Einstellungen => "einstellungen",
             Right::Benutzer => "benutzer",
+            Right::Mail => "mail",
         }
     }
 
@@ -215,6 +218,7 @@ impl Right {
             Right::Drucken => "Drucken",
             Right::Einstellungen => "Einstellungen",
             Right::Benutzer => "Benutzer",
+            Right::Mail => "Mail",
         }
     }
 
@@ -307,6 +311,11 @@ pub struct UserInfo {
     pub aktiv: bool,
     pub letzte_anmeldung: Option<String>,
     pub info: Option<String>,
+    /// contact data (v45): the clerk of the documents the user finalizes
+    pub anzeigename: Option<String>,
+    pub email: Option<String>,
+    pub telefon: Option<String>,
+    pub funktion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -328,13 +337,26 @@ pub async fn available(db: &Db) -> bool {
 async fn require_tables(db: &Db) -> Result<()> {
     if !available(db).await {
         return Err(conflict(
-            "Die Benutzerverwaltung braucht die ElageR-Erweiterung v14 (elager db install, oder ElageR einmal als Server starten, um sie zu aktualisieren)",
+            "Die Benutzerverwaltung braucht die ElagER-Erweiterung v14 (elager db install, oder ElagER einmal als Server starten, um sie zu aktualisieren)",
         ));
     }
     Ok(())
 }
 
 const USER_COLS: &str = "u.ID, u.Name, u.Rolle_ID, r.Name AS rolle, r.Rechte AS rechte, u.Aktiv, u.Letzte_Anmeldung, u.Info";
+
+/// The contact columns of a user (v45, `ddl_sender::USER_COLS`).
+pub fn has_profile(schema: &crate::db::Schema) -> bool {
+    schema.has_col(USERS, "anzeigename")
+}
+
+/// The columns read for a user: with the contact data from v45 on.
+async fn user_cols(db: &Db) -> String {
+    match has_profile(&*db.schema().await) {
+        true => format!("{USER_COLS}, u.Anzeigename, u.Email, u.Telefon, u.Funktion"),
+        false => USER_COLS.to_string(),
+    }
+}
 
 fn user_from(r: &Row) -> UserInfo {
     UserInfo {
@@ -345,13 +367,21 @@ fn user_from(r: &Row) -> UserInfo {
         aktiv: r.int("aktiv").unwrap_or(0) != 0,
         letzte_anmeldung: r.text("letzte_anmeldung"),
         info: r.text("info"),
+        anzeigename: profile_text(r, "anzeigename"),
+        email: profile_text(r, "email"),
+        telefon: profile_text(r, "telefon"),
+        funktion: profile_text(r, "funktion"),
     }
+}
+
+fn profile_text(r: &Row, k: &str) -> Option<String> {
+    r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 pub async fn list_users(db: &Db) -> Result<Vec<UserInfo>> {
     require_tables(db).await?;
     let rows = db
-        .query(&format!("SELECT {USER_COLS} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID ORDER BY u.Name"), &[])
+        .query(&format!("SELECT {} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID ORDER BY u.Name", user_cols(db).await), &[])
         .await?;
     Ok(rows.iter().map(user_from).collect())
 }
@@ -359,7 +389,7 @@ pub async fn list_users(db: &Db) -> Result<Vec<UserInfo>> {
 pub async fn get_user(db: &Db, id: i64) -> Result<UserInfo> {
     require_tables(db).await?;
     let r = db
-        .query_one(&format!("SELECT {USER_COLS} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE u.ID = ?"), &[Value::Int(id)])
+        .query_one(&format!("SELECT {} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE u.ID = ?", user_cols(db).await), &[Value::Int(id)])
         .await?
         .ok_or_else(|| not_found(format!("Benutzer #{id} nicht gefunden")))?;
     Ok(user_from(&r))
@@ -368,7 +398,7 @@ pub async fn get_user(db: &Db, id: i64) -> Result<UserInfo> {
 /// User with rights (for a session), None if unknown.
 async fn user_access(db: &Db, id: i64) -> Result<Option<(UserInfo, Vec<Right>)>> {
     let r = db
-        .query_one(&format!("SELECT {USER_COLS} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE u.ID = ?"), &[Value::Int(id)])
+        .query_one(&format!("SELECT {} FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE u.ID = ?", user_cols(db).await), &[Value::Int(id)])
         .await?;
     Ok(r.map(|r| (user_from(&r), parse_rights(&r.text("rechte").unwrap_or_default()))))
 }
@@ -377,11 +407,20 @@ async fn user_access(db: &Db, id: i64) -> Result<Option<(UserInfo, Vec<Right>)>>
 async fn find_login(db: &Db, name: &str) -> Result<Option<(UserInfo, Vec<Right>, String)>> {
     let r = db
         .query_one(
-            &format!("SELECT {USER_COLS}, u.Passwort_Hash FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE LOWER(u.Name) = LOWER(?)"),
+            &format!("SELECT {}, u.Passwort_Hash FROM {USERS} u LEFT JOIN {ROLES} r ON r.ID = u.Rolle_ID WHERE LOWER(u.Name) = LOWER(?)", user_cols(db).await),
             &[Value::Text(name.trim().to_string())],
         )
         .await?;
     Ok(r.map(|r| (user_from(&r), parse_rights(&r.text("rechte").unwrap_or_default()), r.text("passwort_hash").unwrap_or_default())))
+}
+
+/// The rights of the active user `name` (case-insensitive); None: no such
+/// user or inactive. For the MCP tools that act for a named user (mail app).
+pub async fn user_rights(db: &Db, name: &str) -> Result<Option<Vec<Right>>> {
+    if !available(db).await {
+        return Ok(None);
+    }
+    Ok(find_login(db, name).await?.filter(|(u, _, _)| u.aktiv).map(|(_, r, _)| r))
 }
 
 async fn find_user_id(db: &Db, name: &str) -> Result<i64> {
@@ -488,7 +527,57 @@ pub struct NewUser {
     pub rolle_id: Option<i64>,
     pub aktiv: Option<bool>,
     pub info: Option<String>,
+    /// contact data (v45)
+    #[serde(flatten)]
+    pub profil: ProfilePatch,
 }
+
+/// Contact data of a user (v45): absent fields stay, `null` or "" clears.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub struct ProfilePatch {
+    #[serde(default, deserialize_with = "some_option")]
+    pub anzeigename: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_option")]
+    pub email: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_option")]
+    pub telefon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_option")]
+    pub funktion: Option<Option<String>>,
+}
+
+impl ProfilePatch {
+    /// The columns to write, checked (lengths, e-mail address, no control
+    /// characters).
+    pub fn data(&self) -> Result<crate::db::crud::Data> {
+        let mut d = crate::db::crud::Data::new();
+        let fields: [(&str, &str, &Option<Option<String>>, usize); 4] = [
+            ("anzeigename", "Anzeigename", &self.anzeigename, 100),
+            ("email", "E-Mail", &self.email, 250),
+            ("telefon", "Telefon", &self.telefon, 50),
+            ("funktion", "Funktion", &self.funktion, 100),
+        ];
+        for (col, label, v, max) in fields {
+            let Some(v) = v else { continue };
+            let v = v.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            if let Some(t) = v {
+                if t.chars().count() > max {
+                    return Err(invalid(format!("{label}: höchstens {max} Zeichen")));
+                }
+                if t.chars().any(char::is_control) {
+                    return Err(invalid(format!("{label}: keine Steuerzeichen")));
+                }
+                if col == "email" && t.parse::<lettre::Address>().is_err() {
+                    return Err(invalid(format!("E-Mail „{t}“ ist keine gültige Adresse")));
+                }
+            }
+            d.insert(col.into(), v.map(|t| Value::Text(t.to_string())).unwrap_or(Value::Null));
+        }
+        Ok(d)
+    }
+}
+
+/// Refusal of contact data on a database before v45.
+const NO_PROFILE: &str = "Anzeigename, E-Mail, Telefon und Funktion brauchen die ElagER-Erweiterung v45 (ElagER einmal mit beschreibbarer Datenbank starten)";
 
 fn role_ref(rolle: &Option<J>, rolle_id: Option<i64>) -> Option<String> {
     rolle_id.map(|i| i.to_string()).or_else(|| match rolle {
@@ -505,11 +594,16 @@ pub async fn create_user(db: &Db, actor: &Actor, u: &NewUser, hash: String) -> R
     let role = role_ref(&u.rolle, u.rolle_id).ok_or_else(|| invalid("Benutzer: Rolle fehlt"))?;
     let info = u.info.clone().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let aktiv = u.aktiv.unwrap_or(true);
+    let profile = u.profil.data()?;
+    if !profile.is_empty() && !has_profile(&*db.schema().await) {
+        return Err(invalid(NO_PROFILE));
+    }
     let mut tx = db.begin(&actor.user).await?;
     lock_users(&mut tx).await?;
     check_unique(&mut tx, USERS, &name, None, "Benutzer").await?;
     let rid = role_id(&mut tx, &role).await?;
-    let d = crate::data! {"name" => name.as_str(), "passwort_hash" => hash.as_str(), "rolle_id" => rid, "aktiv" => if aktiv { 1i64 } else { 0 }, "info" => info};
+    let mut d = crate::data! {"name" => name.as_str(), "passwort_hash" => hash.as_str(), "rolle_id" => rid, "aktiv" => if aktiv { 1i64 } else { 0 }, "info" => info};
+    d.extend(profile);
     let id = crate::db::crud::insert(&mut tx, USERS, &d).await?;
     keep_an_admin(&mut tx).await?;
     tx.commit().await?;
@@ -525,6 +619,9 @@ pub struct UserPatch {
     /// `null` or "" clears it
     #[serde(default, deserialize_with = "some_option")]
     pub info: Option<Option<String>>,
+    /// contact data (v45)
+    #[serde(flatten)]
+    pub profil: ProfilePatch,
 }
 
 /// Tells an absent field (None) from an explicit `null` (Some(None)).
@@ -538,6 +635,10 @@ pub async fn update_user(db: &Db, actor: &Actor, id: i64, p: &UserPatch) -> Resu
     let role = role_ref(&p.rolle, p.rolle_id);
     let aktiv = p.aktiv;
     let info = p.info.clone().map(|i| i.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+    let profile = p.profil.data()?;
+    if !profile.is_empty() && !has_profile(&*db.schema().await) {
+        return Err(invalid(NO_PROFILE));
+    }
     let mut tx = db.begin(&actor.user).await?;
     lock_users(&mut tx).await?;
     if tx.query_one(&format!("SELECT ID FROM {USERS} WHERE ID = ?"), &[Value::Int(id)]).await?.is_none() {
@@ -560,10 +661,30 @@ pub async fn update_user(db: &Db, actor: &Actor, id: i64, p: &UserPatch) -> Resu
     if let Some(i) = info {
         d.insert("info".into(), i.into());
     }
+    d.extend(profile);
     if !d.is_empty() {
         crate::db::crud::update(&mut tx, USERS, id, &d).await?;
     }
     keep_an_admin(&mut tx).await?;
+    tx.commit().await?;
+    get_user(db, id).await
+}
+
+/// The user's own contact data (profile page): only these four fields, by
+/// the logged-in user themselves.
+pub async fn update_profile(db: &Db, actor: &Actor, id: i64, p: &ProfilePatch) -> Result<UserInfo> {
+    require_tables(db).await?;
+    if !has_profile(&*db.schema().await) {
+        return Err(invalid(NO_PROFILE));
+    }
+    let d = p.data()?;
+    let mut tx = db.begin(&actor.user).await?;
+    if tx.query_one(&format!("SELECT ID FROM {USERS} WHERE ID = ?"), &[Value::Int(id)]).await?.is_none() {
+        return Err(not_found(format!("Benutzer #{id} nicht gefunden")));
+    }
+    if !d.is_empty() {
+        crate::db::crud::update(&mut tx, USERS, id, &d).await?;
+    }
     tx.commit().await?;
     get_user(db, id).await
 }
@@ -869,6 +990,19 @@ struct BasicCache {
 
 fn key_of(id: &str) -> [u8; 32] {
     Sha256::digest(id.as_bytes()).into()
+}
+
+/// The server answers only this computer: bound to a loopback address and not
+/// behind a reverse proxy (which would forward other machines).
+pub fn local_only(bind: std::net::SocketAddr, behind_proxy: bool) -> bool {
+    bind.ip().is_loopback() && !behind_proxy
+}
+
+/// Others than this computer reach the server and nothing asks who calls: no
+/// bearer token and no ElagER users (browser login off). Only what the server
+/// itself knows counts; a proxy in front of a loopback bind is not guessed.
+pub fn open_without_login(loopback_only: bool, token: bool, users: bool) -> bool {
+    !loopback_only && !token && !users
 }
 
 impl Auth {
@@ -1631,6 +1765,33 @@ pub fn me_json(via: &str, user: Option<&SessionUser>, login: bool) -> J {
         },
         "login": login,
     })
+}
+
+#[cfg(test)]
+mod open_network_tests {
+    use super::{local_only, open_without_login};
+
+    #[test]
+    fn open_without_login_table() {
+        // (bind, behind proxy, token, users, expected)
+        let cases = [
+            ("127.0.0.1:8484", false, false, false, false),
+            ("[::1]:8484", false, false, false, false),
+            ("127.0.0.1:8484", true, false, false, true),
+            ("127.0.0.1:8484", true, false, true, false),
+            ("0.0.0.0:8484", false, false, false, true),
+            ("[::]:8484", false, false, false, true),
+            ("192.168.1.10:8484", false, false, false, true),
+            ("0.0.0.0:8484", false, true, false, false),
+            ("0.0.0.0:8484", false, false, true, false),
+            ("0.0.0.0:8484", false, true, true, false),
+            ("[fd00::5]:8484", false, false, false, true),
+        ];
+        for (bind, proxy, token, users, want) in cases {
+            let loopback = local_only(bind.parse().unwrap(), proxy);
+            assert_eq!(open_without_login(loopback, token, users), want, "{bind} proxy={proxy} token={token} users={users}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Thumbnail of an EleLa picture (foto.ID). Hover or keyboard focus shows a larger

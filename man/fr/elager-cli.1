@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Page de manuel de elager-cli(1), format man(7).
-.TH ELAGER-CLI 1 2026-12-13 "ElageR 0.3.0" "Commandes de l'utilisateur"
+.TH ELAGER-CLI 1 2026-12-13 "ElagER 0.5.0" "Commandes de l'utilisateur"
 .nh
 .SH NOM
-elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant de liens pour KiCad, administration du serveur
+elager-cli \- poste de travail ElagER : connexion au serveur ElagER, assistant de liens pour KiCad, administration du serveur
 .SH SYNOPSIS
 .SY elager-cli
 .RB [ \-\-server
@@ -85,10 +85,10 @@ elager-cli \- poste de travail ElageR : connexion au serveur ElageR, assistant d
 .YS
 .SH DESCRIPTION
 .B elager-cli
-est le programme ElageR d'un poste de travail (paquet
+est le programme ElagER d'un poste de travail (paquet
 .BR elager\-cli ).
 Il n'a pas de base de données et n'en lit aucune configuration ; tout passe
-par l'API HTTP d'un serveur ElageR (paquet
+par l'API HTTP d'un serveur ElagER (paquet
 .BR elager ).
 .PP
 La connexion fonctionne comme
@@ -138,7 +138,7 @@ du serveur (10 heures par défaut) et peut être renouvelée jusqu'à sept jours
 après la connexion.
 Une session précédente sur un autre serveur est d'abord révoquée.
 Le serveur garde la session après un redémarrage (seul un hachage du secret
-est enregistré, extension ElageR v20).
+est enregistré, extension ElagER v20).
 Le serveur n'accepte la connexion qu'en https (ou depuis sa propre machine).
 .TP
 .B status
@@ -156,13 +156,15 @@ La copie locale est supprimée même si le serveur est injoignable.
 .B daemon
 Exécuter le démon au premier plan.
 Un second démon du même utilisateur se termine aussitôt avec le code 6.
+Après une mise à jour du paquet, le démon lance lui\-même le nouveau programme dès
+qu'aucun projet n'est ouvert dans KiCad et que rien n'est en cours de synchronisation ou d'envoi.
 .TP
 .BI "open\-url " lien
 Assistant pour les liens
 .BR elager:// ,
 appelé par le bureau
 .RI ( elager\-cli\-url.desktop )
-quand on clique sur le bouton \(Fo\ Ouvrir dans KiCad\ \(Fc d'un serveur ElageR.
+quand on clique sur le bouton \(Fo\ Ouvrir dans KiCad\ \(Fc d'un serveur ElagER.
 N'accepte que
 .BI elager://kicad?url= adresse\-https
 dont le serveur est autorisé (voir
@@ -367,7 +369,7 @@ nomment le mode ; avec les événements il regarde quand même toutes les
 secondes) ; après une
 modification et
 .B Ruhezeit
-secondes de calme il valide (auteur : l'utilisateur ElageR,
+secondes de calme il valide (auteur : l'utilisateur ElagER,
 .IR utilisateur@poste ),
 récupère, rebase ses commits sur ceux du serveur et envoie ; il récupère
 toutes les
@@ -628,7 +630,7 @@ Les liens sans
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"
-Adresse du serveur ElageR, p.\~ex.
+Adresse du serveur ElagER, p.\~ex.
 .BR https://elager.example.org .
 Environnement :
 .BR ELAGER_SERVER .

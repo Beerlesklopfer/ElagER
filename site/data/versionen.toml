@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 ElagER contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Release lines of the handbook, newest first. Read by build-versions.sh
+# (which lines to build, from which git ref) and by the layouts (version
+# switch, banner and canonical link on older lines).
+#
+# version  label of the line, also the key of the page list
+# titel    short description shown next to the label
+# ref      git branch the handbook of the line comes from
+# aktuell  exactly one line: built from the checkout, served at /handbuch/
+# pfad     every other line: path prefix, served at /<pfad>/handbuch/
+#
+# When release/0.4 is cut: give 0.4 ref = "release/0.4" and pfad = "0.4",
+# drop its aktuell, and add 0.5 on top with aktuell = true.
+
+[[linie]]
+version = "0.4"
+titel = "Rechnungsstellung"
+ref = "development"
+aktuell = true
+
+[[linie]]
+version = "0.3"
+titel = "Lager"
+ref = "release/0.3"
+pfad = "0.3"

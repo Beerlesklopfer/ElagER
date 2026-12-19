@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // WebDAV address of a project folder (/dav/…), so KiCad on the user's PC can open
@@ -7,7 +7,8 @@
   import { t } from '../lib/i18n.svelte.js';
   import { toast, fail } from '../lib/toast.svelte.js';
   import { copyText } from '../lib/clipboard.js';
-  let { path } = $props();
+  // fixed: an address given by the server (the read-only view of a variant), not looked up
+  let { path, fixed = null } = $props();
   let dav = $state(null);
   let writable = $state(false);
   let open = $state(false);
@@ -16,6 +17,7 @@
     const p = path;
     dav = null;
     writable = false;
+    if (fixed) { dav = fixed; return; }
     if (!p) return;
     api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === path) { dav = r.path; writable = !!r.writable; } }).catch(() => {});
   });

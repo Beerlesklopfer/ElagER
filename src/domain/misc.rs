@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Overview, lookup lists (boxes, packages, addresses, knowledge base),
@@ -26,7 +26,7 @@ pub const GENERIC_TABLES: &[(&str, &str)] = &[
 ];
 
 /// Columns of `adr` never handed out to the AI interface or the generic GET and
-/// never written through ElageR (plain-text logins and bank details in EleLa).
+/// never written through ElagER (plain-text logins and bank details in EleLa).
 pub const SECRET_COLUMNS: &[&str] = &["passwort", "wlanpasswort", "login", "bank", "blz", "konto", "swift", "iban"];
 
 pub fn strip_secrets(mut r: Row) -> Row {
@@ -186,7 +186,7 @@ pub async fn boxes(db: &Db) -> Result<Vec<Row>> {
         }
         effective_photo(r);
     }
-    // flagged as reserve store (ElageR's own data, see domain::reserve)
+    // flagged as reserve store (ElagER's own data, see domain::reserve)
     super::reserve::annotate_boxes(db, &mut rows).await?;
     Ok(rows)
 }
@@ -554,7 +554,7 @@ pub async fn save_box(db: &Db, actor: &Actor, id: Option<i64>, mut data: Data) -
     if !kinds_here {
         // nothing to clear without the extension; a template asked for is refused, not dropped
         if kind.is_some() {
-            return Err(invalid("Kistenvorlagen gibt es erst mit der ElageR-Erweiterung v7 (Server neu starten)"));
+            return Err(invalid("Kistenvorlagen gibt es erst mit der ElagER-Erweiterung v7 (Server neu starten)"));
         }
         return generic_save(db, actor, "kiste", id, data).await;
     }
@@ -619,6 +619,10 @@ pub async fn generic_save_tx(tx: &mut crate::db::Tx, table: &str, id: Option<i64
     }
     if let Some(col) = data.iter().find_map(|(k, v)| too_long(&tx.schema, table, k, v)) {
         return Err(invalid(format!("Feld {}: höchstens {} Zeichen", col.0, col.1)));
+    }
+    if table == "adr" {
+        // check digits of VAT id, IBAN, BIC (format-only warnings: MCP reports them)
+        super::validate::check_address(data)?;
     }
     check_unique_name(tx, table, required, id, data).await?;
     check_parent(tx, table, id, data).await?;
@@ -768,7 +772,7 @@ fn references(table: &str) -> &'static [Ref] {
         ],
         "gehause" => &[("bauteilvariante", "Gehause_ID", "", "Variante", "Varianten")],
         // only layouts of boxes that still exist (EleLa deletes boxes without
-        // knowing ElageR's rows), as box_kinds counts them
+        // knowing ElagER's rows), as box_kinds counts them
         "elager_kistenart" => &[(
             "elager_fachraster",
             "Kistenart_ID",
@@ -845,7 +849,7 @@ pub async fn generic_delete(db: &Db, actor: &Actor, table: &str, id: i64) -> Res
             return Err(super::conflict(format!("Wird noch verwendet: {n} {label} ({t})")));
         }
     }
-    // The labels of a box (ElageR's own table) go with it.
+    // The labels of a box (ElagER's own table) go with it.
     if table == "kiste" && tx.schema.has_table("elager_etikett") {
         tx.execute("DELETE FROM elager_etikett WHERE Tabelle = 'kiste' AND Ref_ID = ?", &[Value::Int(id)]).await?;
     }
@@ -907,7 +911,7 @@ pub async fn photo(db: &Db, id: i64) -> Result<Option<(Vec<u8>, String)>> {
     }))
 }
 
-/// Latest changes from the ElageR audit trail (if installed).
+/// Latest changes from the ElagER audit trail (if installed).
 pub async fn audit(db: &Db, table: Option<&str>, row_id: Option<i64>, limit: i64) -> Result<Vec<Row>> {
     if !db.schema().await.has_table("elager_audit") {
         return Ok(vec![]);

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Stock value and inventory list: a price per piece for every storage place,
@@ -6,7 +6,7 @@
 //!
 //! Price per piece, first that applies:
 //! 1. the variant's `EPreis` (> 0): EleLa's price per piece, kept up to date by
-//!    ElageR as weighted purchase price when an order is put away;
+//!    ElagER as weighted purchase price when an order is put away;
 //! 2. the cheapest supplier offer (`bauteiladr`) per piece, exactly as the order
 //!    code computes it: `EPreis` is the price per pack, so
 //!    `EPreis × (1 − Rabatt/100) / VPEMenge` (offer discount, else the
@@ -245,10 +245,10 @@ pub async fn place_values(db: &Db, scope: Scope, detail: Detail) -> Result<Vec<P
     // last count per place: a scan of the journal, only when asked for.
     // LOWER(): LIKE is case-sensitive on PostgreSQL, not on SQLite/MySQL.
     // MAX(Datum) is a date comparison on PostgreSQL/MySQL; on SQLite it compares
-    // the stored text, which is right for EleLa's and ElageR's
+    // the stored text, which is right for EleLa's and ElagER's
     // `YYYY-MM-DD HH:MM:SS.zzz` (and ISO with `T`). A row stored in German
     // order (`DD.MM.YYYY`, which `parse_datetime` also reads) would compare
-    // wrong; neither EleLa nor ElageR writes the journal that way.
+    // wrong; neither EleLa nor ElagER writes the journal that way.
     let mut counted: HashMap<i64, String> = HashMap::new();
     if detail.counts() {
         let mut p = vec![Value::Text(format!("{}%", INVENTUR.to_lowercase()))];
@@ -363,7 +363,7 @@ fn de_qty(v: f64) -> String {
 /// A text cell of the CSV: text a spreadsheet would take for a formula
 /// (starting with = + - @, tab or CR) gets a leading apostrophe; numbers
 /// are written with [`csv_field`] only.
-fn csv_text(s: &str) -> String {
+pub(crate) fn csv_text(s: &str) -> String {
     if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         csv_field(&format!("'{s}"))
     } else {

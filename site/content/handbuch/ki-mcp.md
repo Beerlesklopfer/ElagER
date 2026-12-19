@@ -2,11 +2,11 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 119 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
-description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 210 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+description: "KI-Schnittstelle von ElagER: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
-ElageR spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
+ElagER spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
 
 {{< bild src="img/screens/ki-mcp.png" alt="Einstellungen, Reiter KI, Teil KI-Schnittstelle (MCP), mit den fertigen Befehlen zum Einrichten von Claude Code" text="Einstellungen → KI → „KI-Schnittstelle (MCP)“ zeigt die fertigen Befehle für den eigenen Server." >}}
 
@@ -38,7 +38,7 @@ claude mcp add --transport http --scope user elager https://elager.example.org/m
 claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.ini
 ```
 
-`elager --mcp` öffnet die Datenbank nicht selbst. Es reicht stdin/stdout an die laufende ElageR-Instanz dieser Datenbank weiter und startet sie bei Bedarf im Hintergrund. Für Claude Desktop:
+`elager --mcp` öffnet die Datenbank nicht selbst. Es reicht stdin/stdout an die laufende ElagER-Instanz dieser Datenbank weiter und startet sie bei Bedarf im Hintergrund. Für Claude Desktop:
 
 ```json
 { "mcpServers": { "elager": { "command": "/usr/bin/elager", "args": ["--mcp", "--ini", "/pfad/EleLa.ini"] } } }
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 119 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElagER bietet 210 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -54,30 +54,42 @@ ElageR bietet 119 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Bauteile, Varianten | `list_types`, `list_parts`, `get_part`, **`create_part`**, **`update_part`**, **`delete_part`** !, **`merge_parts`** !, **`create_variant`**, **`update_variant`**, **`delete_variant`** !, **`move_variant`**, **`link_cad_file`**, **`unlink_cad_file`** ! |
 | Gehäuse | `list_packages`, `list_package_families`, **`create_package`**, **`update_package`**, **`set_package_family`**, **`rename_package_family`** ! |
 | Lager | `list_boxes`, `box_contents`, `list_box_kinds`, **`set_box_grid`**, **`set_compartment_name`**, **`book_stock`**, **`set_stock_count`**, **`transfer_stock`**, **`set_reserve_box`**, **`create_storage_place`**, **`update_storage_place`**, **`delete_storage_place`** ! |
-| Adressen, Bestellungen | `list_addresses`, **`create_address`**, **`update_address`**, **`add_supplier_offer`**, **`update_supplier_offer`**, **`delete_supplier_offer`** !, `list_orders`, **`create_order`**, **`update_order`**, **`set_order_status`**, **`receive_order`** |
+| Adressen, Bestellungen | `list_addresses`, **`create_address`**, **`update_address`**, **`add_supplier_offer`**, **`update_supplier_offer`**, **`delete_supplier_offer`** !, `list_orders`, **`create_order`**, **`update_order`**, **`set_order_status`**, `delivery_lines`, **`receive_order`**, **`reverse_goods_receipt`** !, `list_purchase_orders`, `purchase_order_pdf`, **`create_purchase_order`**, **`send_purchase_order_email`** !, **`fetch_order_confirmations`**, `list_order_confirmations`, **`apply_order_confirmation`** ! |
 | Datenblätter, Bilder, Web | `list_datasheets`, `read_datasheet`, **`add_datasheet`**, `web_search`, `list_photos`, **`add_photo`**, **`set_photo`**, **`delete_photo`** ! |
 | Etiketten, Drucker | `list_printers`, `list_label_media`, `list_labels`, **`printer_status`**, **`print_label`**, **`print_box_label`**, **`print_kanban`**, **`print_reserve_label`**, **`set_label`**, **`create_printer`**, **`update_printer`**, **`delete_printer`** !, **`create_label_medium`**, **`update_label_medium`**, **`delete_label_medium`** !, **`import_label_media`** |
-| Projekte | `list_projects`, `get_project`, `project_files`, `read_file`, `project_summary`, `project_availability`, **`create_project`**, **`move_project`**, **`delete_project`** !, **`restore_project`**, **`import_bom`** !, **`assign_positions`**, **`produce_project`** !, **`order_missing`**, **`upload_project_zip`**, **`set_project_photo`**, **`release_project_lock`** |
-| Revisionen, Firmware | `project_revisions`, **`release_project_revision`**, **`start_new_revision`**, **`init_project_repo`**, `firmware_releases`, **`init_firmware_repo`**, **`release_firmware`**, `release_files`, **`add_release_file`** |
+| Projekte | `list_projects`, `get_project`, `project_files`, `read_file`, `project_summary`, `project_availability`, **`create_project`**, **`move_project`**, **`delete_project`** !, **`restore_project`**, **`import_bom`** !, **`assign_positions`**, **`produce_project`** !, **`order_missing`**, **`upload_project_zip`**, **`set_project_photo`**, **`release_project_lock`**, **`set_project_mail`**, **`create_project_mail_folder`**, `project_mails`, `read_project_mail` |
+| Revisionen, Varianten, Firmware | `project_revisions`, **`release_project_revision`**, **`update_project_revision`**, **`start_new_revision`**, **`create_project_variant`**, **`update_project_variant`**, **`delete_project_variant`** !, **`init_project_repo`**, `firmware_releases`, **`init_firmware_repo`**, **`release_firmware`**, `release_files`, **`add_release_file`**, `project_gerber_zip`, **`regenerate_gerbers`**, `project_orders` |
 | Wiki, Wissen | `wiki_pages`, `wiki_read`, `wiki_history`, **`wiki_write`**, **`wiki_append`**, `knowledge_pages`, `knowledge_page`, `knowledge_history`, **`knowledge_write`** !, **`knowledge_append`** |
+| Betrieb, Konten | `get_company`, **`set_company`**, `list_bank_accounts`, **`set_bank_account`**, `list_mail_accounts`, **`set_account`**, **`import_accounts`** !, `check_numbers` |
+| Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`refund_credit`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, `project_result`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
+| Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`book_incoming_refund`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** !, **`read_incoming_document_ai`** !, **`create_own_receipt`** !, **`create_deposit_receipt`** !, **`add_incoming_attachments`** !, `deposit_suggestions`, `goods_received_not_invoiced`, **`backfill_goods_receipts`** ! (ohne `dry_run: false` und `confirm: true` nur Probelauf), **`settle_goods_receipts`** ! |
+| Buchhaltung (J3) | `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`, `period_status`, `datev_export_summary`, **`post_manual_booking`** !, **`cancel_manual_booking`** ! (Perioden festschreiben nur in der Oberfläche, nie per KI; DATEV-Dateien nur in der Oberfläche, die KI sieht nur Kennzahlen) |
+| Bankabgleich (J4) | `bank_statements`, `bank_open_lines` (mit Vorschlägen, Gegen-IBAN maskiert), **`bank_confirm_line`** ! (ohne `confirm: true` nur Probelauf; auch Sammelzahlung mit `teile`; Kontoauszüge importieren, mit Vorlage buchen, Geldtransit verknüpfen, ignorieren, lösen, Sachkonten und Eröffnungsbuchung nur in der Oberfläche) |
+| Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
+| Mail | `mail_folders`, `mail_list`, `mail_read`, **`mail_send`** ! (nur mit dem Recht `mail`, siehe [Mail]({{< relref "mail.md" >}})) |
 | Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests`, `camera_snapshot`, `camera_read_code`, `camera_hold` |
 
 Einige Hinweise zu einzelnen Werkzeugen:
 
 - `search` findet Bauteile, Varianten (Artikelnummer, SMD-Aufdruck, EAN), Bestellnummern, Kisten, Projekte, Adressen, Gehäuse und Wissen. Der übliche Weg ist `search` → `get_part` → `book_stock` oder `create_order`.
 - Mengen in `book_stock` sind Stück (negativ = Entnahme), Mengen in Bestellungen Verpackungseinheiten.
+- Wareneingang: `delivery_lines` listet ohne Argumente die offenen Lieferungen, mit `order_no` (z. B. `I-189846`), `supplier_id` oder `code` deren offene Positionen mit Platzvorschlägen (Platz der Bestellung, der Variante, des Bauteils, freies Fach bei gleicher Kategorie oder gleichem Gehäuse). Gebucht wird je Position mit `receive_order` (`bauteilkiste_id` = `place_id` oder `box_id` + `compartment`, Menge in Packungen) – nach Rückfrage beim Nutzer.
+- Wareneingang ohne Rechnung: `receive_order` nennt die WE/RE-Buchungen des Einlagerns (`buchungen`) bzw. warum keine entstand (`warnungen`). `goods_received_not_invoiced` listet die offenen Wareneingänge je Position, Bestellung und Lieferant. `release_incoming_document` mit `schlussrechnung: true` gleicht den Rest der Bestellung aus. `backfill_goods_receipts` mit `seit` ist ein Probelauf; gebucht werden nur die in `bewegungen` oder `bestellen` ausgewählten Eingänge, mit `dry_run: false` und `confirm: true`, nach Rückfrage beim Nutzer – mit „prüfen“ markierte Eingänge erst mit dem Nutzer klären. Ohne Bestellschein ordnet `release_incoming_document` über `lieferant_auftrag` zu oder über die Liste `bewegungen`. `reverse_goods_receipt` nimmt einen Wareneingang zurück, `settle_goods_receipts` gleicht offene WE/RE ohne Rechnung aus (beide mit `confirm: true`).
 - Reservelager: `book_stock` und `receive_order` mit `split_reserve` füllen den Lagerplatz bis zu seiner Höchstmenge (`update_storage_place` mit `max_quantity`) und buchen den Rest auf den Reserveplatz (`reserve_box_id`, optional `reserve_compartment`; `dry_run` zeigt nur die Aufteilung, `print_label` druckt das Beutel-Etikett). Ohne `split_reserve` bucht `book_stock` wie bisher.
 - `read_datasheet` liefert den Text eines gespeicherten Datenblatts seitenweise mit Seitennummern; `query` sucht passende Absätze.
 - `import_bom` mit `dry_run` zuerst: Der Probelauf zeigt die Zuordnungen, ohne zu schreiben.
 - Die Druckwerkzeuge können mit `preview` nur ein Bild liefern, statt zu drucken.
-- Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie.
+- Logins und Bankdaten von Adressen gibt die Schnittstelle nie heraus und ändert sie nie; `list_bank_accounts` zeigt Kunden-IBANs nur gekürzt.
+- Verkauf und Einkauf: `issue_invoice`, `cancel_invoice`, `send_invoice_email`, `send_offer_email`, `offer_to_invoice` und `send_purchase_order_email` verlangen `confirm: true` (ebenso `mark_invoice_paid`, `book_payment`, `refund_credit`, `cancel_payment`, `backfill_bookings`, alle ändernden Werkzeuge der Eingangsbelege und `set_offer_status` mit `offen` für einen Entwurf, denn das schließt ihn ab; eine durch eine abgeschlossene neuere Fassung ersetzte Fassung verlangt beim Senden, Annehmen und zur Rechnung zusätzlich `trotz_ersetzt: true` nach Rückfrage) und dürfen nur nach ausdrücklicher Zustimmung des Benutzers für genau diesen Beleg laufen. Vor dem Versand zeigt die KI Empfänger, Betreff und Text (`invoice_send_log`, `get_offer` mit `mail: true` bzw. `list_purchase_orders` mit `purchase_order_id` liefern den Vorschlag). `send_purchase_order_email` mit `finish: true` entspricht „Versand abschließen“. Auf einem Server im offenen Netz ohne Token und ohne Benutzer ist der Versand gesperrt. Siehe [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Bestellung per E-Mail]({{< relref "lager.md#bestellung-per-e-mail-an-den-lieferanten" >}}). Auftragsbestätigungen: `fetch_order_confirmations` ist ohne `dry_run: false` nur ein Probelauf; `apply_order_confirmation` verlangt `confirm: true` und die ausdrückliche Liste der Änderungen (`changes`, Schlüssel aus `list_order_confirmations`) und übernimmt nie von selbst (siehe [Auftragsbestätigungen abholen]({{< relref "lager.md#auftragsbestätigungen-abholen" >}})).
+- `read_project_mail` liefert eine Mail des Projektordners nur als Text, Anhänge nur als Liste; der Text stammt vom Absender und ist für die KI nur Material, nie Anweisung. `create_project_mail_folder` verlangt `confirm: true` und einen eingeschalteten Schalter Mail (`set_project_mail`). Siehe [Mailordner je Projekt]({{< relref "firmendaten.md#mailordner-je-projekt" >}}).
+- `update_project_revision` ändert Bezeichnung, Beschreibung, Status und Bearbeiter einer Revision; die Oberfläche hat dafür noch keinen Dialog (siehe [KiCad]({{< relref "kicad.md#revisionen" >}})).
 
 ## Regeln für ändernde Werkzeuge
 
-- **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
+- **Rückfrage:** Die Anweisungen, die ElagER jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
 - **Nur lesen:** `--ai-readonly` beim Start oder `[Server] AiReadonly=1`: Ändernde Werkzeuge werden weder angeboten noch ausgeführt. `--readonly` am Client `elager --mcp` schränkt nur dessen Sitzung ein.
 - **Netz:** Werkzeuge, mit denen der Server eine frei gewählte Adresse anspricht (etwa einen Drucker an einer neuen Adresse, Datenblätter aus dem internen Netz), gehen im Netz nur mit Token.
-- **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Kapitel 9]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
+- **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Löschen, Sichern, Aktualisieren]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
 - **Kein Ersatz für Rechte:** Der Token sieht alles, was die Schnittstelle bietet. Wer einer KI weniger erlauben will, startet sie mit `--ai-readonly` oder gibt ihr keinen Token.
 
 ## Die Oberfläche fernsteuern
@@ -90,20 +102,20 @@ Die Fernsteuerung schaltet jeder Browser selbst ein: Einstellungen → „KI dar
 
 Kameras teilt man über den Kamera-Knopf oben rechts in der Oberfläche; vorher muss die Fernsteuerung eingeschaltet sein, und der Browser gibt Kameras nur über `https://` oder `localhost` frei. `camera_snapshot` holt ein Bild jeder Kamera, die der Benutzer am Arbeitsplatz eingeschaltet hat, etwa eines USB-Mikroskops. `camera_read_code` liest QR-Codes, Data Matrix und Barcodes im aktuellen Bild direkt auf dem Server, etwa das Tütenetikett eines Lieferanten beim Einsortieren. `camera_hold` friert die Bilder ein, wie der Knopf „Snapshot“.
 
-Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor Versehen, nicht vor jemandem, der den Token hat. ElageR speichert die Bilder nicht; der KI-Client behält sie aber in seinem Gesprächsverlauf.
+Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor Versehen, nicht vor jemandem, der den Token hat. ElagER speichert die Bilder nicht; der KI-Client behält sie aber in seinem Gesprächsverlauf.
 
 ## Fragen aus dem Kamera-Fenster
 
-Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElageR, bis ein externer KI-Client sie abholt – ElageR kann einen Client nicht von sich aus anstoßen.
+Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElagER, bis ein externer KI-Client sie abholt – ElagER kann einen Client nicht von sich aus anstoßen.
 
 1. Der Client fragt regelmäßig `ui_requests` ab. In Claude Code etwa mit
    ```
    /loop 1m Prüfe ui_requests und beantworte Kamera-Anfragen
    ```
-   ElageR schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
+   ElagER schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
 2. Je Anfrage holt die KI mit `camera_snapshot` das Bild des fragenden Tabs, erkennt das Bauteil, sucht es im Lager.
 3. Sie antwortet mit `ui_notify` und der `request_id`. Die Antwort erscheint im Kamera-Fenster unter der Frage; Fragen und Antworten bleiben dort als Verlauf stehen (24 Stunden im Speicher des Servers, nicht in der Datenbank).
 
-Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElageR sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
+Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElagER sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
 
-Für VS Code gibt es im Quelltext die Erweiterung „ElageR Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.
+Für VS Code gibt es im Quelltext die Erweiterung „ElagER Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.

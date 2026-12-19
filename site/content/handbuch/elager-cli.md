@@ -10,7 +10,7 @@ Diese Seite fasst die Hilfe der beiden Programme zusammen. Die vollständige Fas
 
 ## elager-cli
 
-`elager-cli` läuft auf jedem Arbeitsplatz. Es hat keine Datenbank und spricht nur mit der HTTP-Schnittstelle eines ElageR-Servers.
+`elager-cli` läuft auf jedem Arbeitsplatz. Es hat keine Datenbank und spricht nur mit der HTTP-Schnittstelle eines ElagER-Servers.
 
 ```text
 elager-cli [--server URL] <Befehl>
@@ -32,7 +32,7 @@ Die Sitzung gilt so lange, wie `[Server] CliSitzung` in der `elager.ini` des Ser
 
 | Befehl | Wirkung |
 |---|---|
-| `daemon` | Den Daemon im Vordergrund ausführen. Unter Linux startet ihn die Benutzer-Unit `elager-cli.service`. Ein zweiter Daemon desselben Benutzers endet sofort mit Rückgabewert 6. |
+| `daemon` | Den Daemon im Vordergrund ausführen. Unter Linux startet ihn die Benutzer-Unit `elager-cli.service`. Ein zweiter Daemon desselben Benutzers endet sofort mit Rückgabewert 6. Nach einem Paket-Update startet der Daemon das neue Programm von selbst, sobald kein Projekt mehr in KiCad offen ist und nichts mehr abgeglichen oder hochgeladen wird; `open-url` sagt Bescheid, wenn noch ein Daemon einer anderen Version läuft. |
 | `autostart [on\|off\|status]` | Daemon bei jeder Anmeldung starten (`on`, startet ihn auch gleich), nicht mehr starten (`off`) oder anzeigen (`status`, Standard). Windows: `HKCU\…\Run`, macOS: LaunchAgent, Linux: `systemctl --user enable --now elager-cli.service`. |
 | `register-url [--remove]` | `elager-cli` als Öffner der `elager://`-Links eintragen. Windows: `HKCU\Software\Classes\elager`, macOS: App `ElageR-Link.app` bei LaunchServices, Linux: `xdg-mime` für `elager-cli-url.desktop`. `--remove` entfernt den Eintrag (Windows, macOS). |
 | `open-url LINK [--read-only]` | Einen `elager://`-Link öffnen; ruft der Desktop auf, wenn jemand im Browser „In KiCad öffnen“ klickt. Mit `project=<ID>` übernimmt der Daemon: Sperre, Git-Checkout, KiCad, Hochladen. Mit `--read-only` (oder `readonly=1` im Link) eine eigene Kopie ohne Sperre, die nie hochgeladen wird. Angenommen werden nur https-Server, die freigegeben sind. |
@@ -144,11 +144,11 @@ Ohne Befehl gilt `serve`.
 | `serve` | Oberfläche, REST-Schnittstelle und MCP starten (Standard). Ohne `-f` im Hintergrund. |
 | `mcp` | MCP über stdin/stdout, wie `-m`/`--mcp` |
 | `db info` | Verbindung, EleLa-Version und installierte Erweiterung zeigen |
-| `db ddl` | DDL der ElageR-Erweiterung ausgeben |
-| `db install` | ElageR-Erweiterung installieren |
+| `db ddl` | DDL der ElagER-Erweiterung ausgeben |
+| `db install` | ElagER-Erweiterung installieren |
 | `db uninstall [--purge]` | Erweiterung entfernen; `--purge` löscht auch die Audit-Tabelle |
 | `new-db PFAD` | eine neue, leere EleLa-kompatible SQLite-Datenbank anlegen |
-| `status` | laufende ElageR-Instanzen dieses Benutzers |
+| `status` | laufende ElagER-Instanzen dieses Benutzers |
 | `user add NAME [--role ROLLE]` | Benutzer anlegen; Kennwort vom Terminal oder erste Zeile der Standardeingabe. Standard-Rolle: `admin` für den ersten Benutzer, danach `lesen`. |
 | `user passwd NAME` | neues Kennwort; offene Sitzungen enden |
 | `user list` | Benutzer mit Rolle, Zustand und letzter Anmeldung |
@@ -170,6 +170,7 @@ Ohne Befehl gilt `serve`.
 | `--ai-readonly` | | KI darf nur lesen |
 | `--tls-cert PEM`, `--tls-key PEM` | `ELAGER_TLS_CERT`, `ELAGER_TLS_KEY` | selbst HTTPS/WSS sprechen statt HTTP |
 | `--doc-root`, `--path-map`, `--manual-dir`, `--project-root`, `--library`, `--dav-writable` | | Ordner und WebDAV, siehe [Installation]({{< relref "installation.md" >}}) |
+| `--invoice-dir DIR` | `ELAGER_INVOICE_DIR` | Rechnungsordner (ausgestellte Rechnungen, versendete Bestellungen); wie `[Dateien] Rechnungen` |
 | `-m`, `--mcp` | | MCP über stdin/stdout |
 | `-f`, `--foreground` | | im Vordergrund laufen (systemd, Container, Fehlersuche) |
 | `--log DATEI` | `ELAGER_LOG` | Protokolldatei des Hintergrundservers (Standard `~/.local/state/elager/elager.log`) |
@@ -183,9 +184,9 @@ Ohne Befehl gilt `serve`.
 | 0 | Erfolg; bei `serve` läuft der Hintergrundserver und antwortet |
 | 1 | Fehler (Datenbank nicht erreichbar, Hintergrundprozess fehlgeschlagen …) |
 | 2 | ungültige Kommandozeile |
-| 65 | die Datenbank weist dieses ElageR ab: Erweiterung neuer als das Programm, stehen gebliebener Upgrade-Marker, keine EleLa-Datenbank, SQLite-Datei nicht zu öffnen |
+| 65 | die Datenbank weist dieses ElagER ab: Erweiterung neuer als das Programm, stehen gebliebener Upgrade-Marker, keine EleLa-Datenbank, SQLite-Datei nicht zu öffnen |
 | 77 | auf dem Port lauscht ein Programm eines anderen Betriebssystem-Benutzers |
 | 78 | keine Datenbank angegeben (keine `EleLa.ini`, kein `--db`) |
-| 79 | Datenbank oder Port werden schon von einer anderen ElageR-Instanz dieses Benutzers bedient |
+| 79 | Datenbank oder Port werden schon von einer anderen ElagER-Instanz dieses Benutzers bedient |
 
 Bei 65, 77, 78 und 79 startet die systemd-Unit nicht neu, und `elager --mcp` versucht keinen neuen Start.

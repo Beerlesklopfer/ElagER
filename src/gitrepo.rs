@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Git repositories of project folders: revisions are annotated tags
@@ -6,7 +6,7 @@
 //!
 //! Runs the `git` program (Git for Windows on Windows; `ELAGER_GIT` overrides
 //! the path). The folder comes from the database and may be writable by others
-//! (shared or synced folders), so a repository there must not make ElageR run
+//! (shared or synced folders), so a repository there must not make ElagER run
 //! programs it names: hooks and the file-system monitor are switched off for
 //! every call, and repositories whose own configuration defines filter drivers
 //! (clean/smudge/process commands) or whose `.git` points elsewhere are refused.
@@ -24,7 +24,7 @@ pub(crate) const TIMEOUT_LONG: Duration = Duration::from_secs(900);
 
 /// `.gitignore` written into a new repository: KiCad's local and generated files.
 pub const KICAD_GITIGNORE: &str = "\
-# KiCad: local state, locks, backups and caches (written by ElageR)
+# KiCad: local state, locks, backups and caches (written by ElagER)
 *.lck
 ~*.lck
 *.kicad_prl
@@ -39,7 +39,7 @@ fp-info-cache
 .history/
 # SolidCraft / FreeCAD backups
 *.FCBak
-# Never versioned (ElageR does not serve these files either)
+# Never versioned (ElagER does not serve these files either)
 *.ini
 *.ini.bak
 *.sq3
@@ -203,7 +203,7 @@ async fn toplevel(dir: &Path) -> Result<Option<PathBuf>> {
     if o.ok {
         return Ok(Some(PathBuf::from(o.text())));
     }
-    // "dubious ownership" must not read as "no repository": ElageR would offer git init.
+    // "dubious ownership" must not read as "no repository": ElagER would offer git init.
     if o.stderr.contains("dubious ownership") {
         bail!(
             "git verweigert den Zugriff auf das Repository (gehört einem anderen Benutzer): {}",
@@ -233,7 +233,7 @@ pub async fn state(dir: &Path) -> Result<RepoState> {
 
 /// Uncommitted changes (porcelain v1 lines, untracked files included, each file
 /// of a new folder on its own line), at most 50.
-/// Untracked files ElageR never commits ([`withheld_import`]: lock and backup
+/// Untracked files ElagER never commits ([`withheld_import`]: lock and backup
 /// files, settings, hidden entries) do not count: they stay in the folder.
 pub async fn changes(dir: &Path) -> Result<Vec<String>> {
     let o = must(dir, &["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=all"], None).await?;
@@ -260,7 +260,7 @@ pub(crate) async fn own_repo(dir: &Path, env: &[(&str, &std::ffi::OsStr)]) -> Re
         bail!("{} enthält .git, Git erkennt es aber nicht als Repository ({}) – bitte von Hand prüfen", dir.display(), o.reason());
     }
     if !same_dir(Path::new(&o.text()), &dir.join(".git")) {
-        bail!("Das Repository des Projektordners liegt woanders ({}); ElageR arbeitet nur mit einem eigenen .git-Ordner", o.text());
+        bail!("Das Repository des Projektordners liegt woanders ({}); ElagER arbeitet nur mit einem eigenen .git-Ordner", o.text());
     }
     check_safe(dir).await?;
     Ok(true)
@@ -315,7 +315,7 @@ pub async fn init(dir: &Path, user: &str, computer: &str, message: &str) -> Resu
         if same_dir(&top, dir) {
             bail!("{} ist bereits ein Git-Repository", dir.display());
         }
-        bail!("{} liegt im Repository {}; ein eigenes Repository darin legt ElageR nicht an", dir.display(), top.display());
+        bail!("{} liegt im Repository {}; ein eigenes Repository darin legt ElagER nicht an", dir.display(), top.display());
     }
     // A damaged repository looks like none to rev-parse; never re-init (and on
     // failure delete) a `.git` that is already there.
@@ -402,6 +402,66 @@ pub async fn create_tag(dir: &Path, name: &str, message: &str, user: &str, compu
     Ok(head)
 }
 
+/// Checks that `dir` is the top of its own, safe repository ([`check_safe`]).
+async fn ensure_own(dir: &Path) -> Result<()> {
+    match toplevel(dir).await? {
+        Some(top) if same_dir(&top, dir) => check_safe(dir).await,
+        Some(top) => bail!("Der Projektordner liegt im Repository {}; Varianten brauchen ein eigenes Repository je Projekt", top.display()),
+        None => bail!("Der Projektordner ist kein Git-Repository – zuerst „Repository anlegen“"),
+    }
+}
+
+/// Commit of branch `branch` (`refs/heads/<branch>`), None when it does not exist.
+pub async fn branch_commit(dir: &Path, branch: &str) -> Result<Option<String>> {
+    let o = run(dir, &["rev-parse", "-q", "--verify", &format!("refs/heads/{branch}^{{commit}}")], None).await?;
+    Ok(o.ok.then(|| o.text()).filter(|s| !s.is_empty()))
+}
+
+/// The branch checked out in `dir` (None: detached HEAD).
+pub async fn checked_out_branch(dir: &Path) -> Result<Option<String>> {
+    let b = run(dir, &["symbolic-ref", "--short", "-q", "HEAD"], None).await?;
+    Ok(b.ok.then(|| b.text()).filter(|s| !s.is_empty()))
+}
+
+/// Creates branch `branch` at `commit` without touching the working tree;
+/// refused when the branch exists already.
+pub async fn create_branch(dir: &Path, branch: &str, commit: &str) -> Result<()> {
+    ensure_own(dir).await?;
+    let r = format!("refs/heads/{branch}");
+    must(dir, &["check-ref-format", &r], None).await?;
+    if branch_commit(dir, branch).await?.is_some() {
+        bail!("Den Zweig {branch} gibt es im Repository schon");
+    }
+    // empty old value: the ref must not exist (no race with a second request)
+    must(dir, &["update-ref", "-m", "ElagER: Variante angelegt", &r, commit, ""], None).await?;
+    Ok(())
+}
+
+/// Takes branch `branch` away without losing a commit: its head is kept under
+/// `keep` (a ref outside `refs/heads` and `refs/tags`, never served), then the
+/// branch is deleted. Returns the head it had.
+pub async fn retire_branch(dir: &Path, branch: &str, keep: &str) -> Result<Option<String>> {
+    ensure_own(dir).await?;
+    let Some(head) = branch_commit(dir, branch).await? else { return Ok(None) };
+    must(dir, &["check-ref-format", keep], None).await?;
+    must(dir, &["update-ref", "-m", "ElagER: Variante gelöscht", keep, &head, ""], None).await?;
+    must(dir, &["update-ref", "-d", &format!("refs/heads/{branch}"), &head], None).await?;
+    Ok(Some(head))
+}
+
+/// Annotated tag `name` on `commit` (the head of a variant branch): unlike
+/// [`create_tag`] the working tree does not matter (it belongs to the main line).
+pub async fn create_tag_on(dir: &Path, name: &str, commit: &str, message: &str, user: &str, computer: &str) -> Result<()> {
+    ensure_own(dir).await?;
+    if tag_commit(dir, name).await?.is_some() {
+        bail!("Tag {name} gibt es im Repository schon");
+    }
+    must(dir, &["check-ref-format", &format!("refs/tags/{name}")], None).await?;
+    let id = identity_for(dir, user, computer).await?;
+    must(dir, &["tag", "-a", name, "-m", message, commit], id.as_ref()).await?;
+    Ok(())
+}
+
 /// Removes a tag again (rollback when the database step fails).
 pub async fn delete_tag(dir: &Path, name: &str) -> Result<()> {
     must(dir, &["tag", "-d", name], None).await.map(|_| ())
@@ -418,9 +478,18 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
     if tag_commit(dir, tag).await?.is_none() {
         bail!("Tag {tag} gibt es im Repository nicht");
     }
+    archive_rev_zip(dir, &format!("refs/tags/{tag}"), prefix).await
+}
+
+/// ZIP of the files of `rev` (a commit or a full ref name, `git archive`),
+/// with the folder `<prefix>/` inside; the files ElagER never serves stay out.
+pub async fn archive_rev_zip(dir: &Path, rev: &str, prefix: &str) -> Result<Vec<u8>> {
+    if rev.starts_with('-') || rev.is_empty() {
+        bail!("Ungültiger Stand {rev}");
+    }
     check_safe(dir).await?;
-    let rev = format!("refs/tags/{tag}");
-    // the same files ElageR never serves stay out of the archive
+    let rev = rev.to_string();
+    // the same files ElagER never serves stay out of the archive
     let files = must_t(dir, &["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", &rev], None, TIMEOUT_LONG).await?;
     let hidden: Vec<String> = files
         .stdout
@@ -441,7 +510,51 @@ pub async fn archive_zip(dir: &Path, tag: &str, prefix: &str) -> Result<Vec<u8>>
     Ok(o.stdout)
 }
 
-/// A file of the repository ElageR does not hand out ([`crate::gitpaths::withheld`]).
+/// Regular files of commit or tag `rev` (paths relative to the repository top,
+/// sizes in bytes), read from the git objects (`git ls-tree -r -l`), never from
+/// the working tree. Left out: files ElagER never hands out, symlinks and
+/// names that are not valid UTF-8.
+pub async fn tree_files(dir: &Path, rev: &str) -> Result<Vec<(String, u64)>> {
+    check_safe(dir).await?;
+    let o = must_t(dir, &["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "-l", "--full-tree", rev], None, TIMEOUT_LONG).await?;
+    let mut out = Vec::new();
+    for entry in o.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        // a name that is not valid UTF-8 could not be named exactly again: skipped
+        let Ok(e) = std::str::from_utf8(entry) else { continue };
+        // "<mode> <type> <object> <size>\t<path>"
+        let Some((meta, path)) = e.split_once('\t') else { continue };
+        let mut it = meta.split_whitespace();
+        let (mode, kind, _obj, size) = (it.next(), it.next(), it.next(), it.next());
+        // regular files only: no symlinks (120000), no submodules
+        if kind != Some("blob") || !matches!(mode, Some("100644" | "100755")) || withheld(path) {
+            continue;
+        }
+        out.push((path.to_string(), size.and_then(|s| s.parse().ok()).unwrap_or(0)));
+    }
+    Ok(out)
+}
+
+/// ZIP of exactly the files `paths` of `rev` (`git archive`, no prefix): read
+/// from the git objects, the working tree is not touched.
+pub async fn archive_paths_zip(dir: &Path, rev: &str, paths: &[String]) -> Result<Vec<u8>> {
+    if paths.is_empty() {
+        bail!("Keine Dateien für das Archiv");
+    }
+    // many paths would not fit on a command line
+    if paths.len() > 2000 {
+        bail!("Zu viele Dateien für ein Archiv");
+    }
+    if paths.iter().any(|p| withheld(p)) {
+        bail!("Gesperrte Datei im Archiv");
+    }
+    check_safe(dir).await?;
+    let specs: Vec<String> = paths.iter().map(|p| format!(":(literal){p}")).collect();
+    let mut args = vec!["archive", "--format=zip", rev, "--"];
+    args.extend(specs.iter().map(String::as_str));
+    Ok(must_t(dir, &args, None, TIMEOUT_LONG).await?.stdout)
+}
+
+/// A file of the repository ElagER does not hand out ([`crate::gitpaths::withheld`]).
 fn withheld(path: &str) -> bool {
     crate::gitpaths::withheld(path)
 }
@@ -482,7 +595,7 @@ pub(crate) async fn unstage_withheld(dir: &Path, env: &[(&str, &std::ffi::OsStr)
 pub(crate) async fn check_safe(dir: &Path) -> Result<()> {
     let gd = must(dir, &["rev-parse", "--absolute-git-dir"], None).await?.text();
     if !same_dir(Path::new(&gd), &dir.join(".git")) {
-        bail!("Das Repository des Projektordners liegt woanders ({gd}); ElageR arbeitet nur mit einem eigenen .git-Ordner");
+        bail!("Das Repository des Projektordners liegt woanders ({gd}); ElagER arbeitet nur mit einem eigenen .git-Ordner");
     }
     let o = run(dir, &["config", "--show-scope", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$"], None).await?;
     let local: Vec<String> = o
@@ -494,7 +607,7 @@ pub(crate) async fn check_safe(dir: &Path) -> Result<()> {
         .collect();
     if !local.is_empty() {
         bail!(
-            "Das Repository definiert eigene Git-Filter ({}); aus Sicherheitsgründen arbeitet ElageR damit nicht",
+            "Das Repository definiert eigene Git-Filter ({}); aus Sicherheitsgründen arbeitet ElagER damit nicht",
             local.join(", ")
         );
     }

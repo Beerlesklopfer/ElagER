@@ -1,11 +1,11 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 [package]
 name = "elager"
-version = "0.3.0"
+version = "0.5.0"
 edition = "2021"
-description = "ElageR – moderne, plattformunabhängige Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)"
+description = "ElagER – moderne, plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa, mit KI-Schnittstelle (MCP)"
 license = "AGPL-3.0-only"
 
 [dependencies]
@@ -33,7 +33,7 @@ open = "5"
 csv = "1"
 percent-encoding = "2"
 sha2 = "0.10"
-# Passwords of the ElageR users (argon2id); OsRng for salts and session ids
+# Passwords of the ElagER users (argon2id); OsRng for salts and session ids
 argon2 = { version = "0.5", features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
@@ -73,6 +73,27 @@ zune-core = { version = "0.5", default-features = false, features = ["std"] }
 notify = "8"
 # Text of stored PDF datasheets for read_datasheet (pure Rust, MIT, on lopdf)
 pdf-extract = "0.12"
+# Invoices (docs/ANGEBOT-RECHNUNG.md): PDF/A-3 from a Typst template with the
+# ZUGFeRD/Factur-X XML attached; Apache-2.0, embedded as a library
+typst = "0.15.1"
+typst-pdf = "0.15.1"
+typst-layout = "0.15.1"
+# frees the memoisation cache of Typst after each invoice (long-running server)
+comemo = "0.5"
+# Sending issued invoices by e-mail (SMTP, src/mail.rs); MIT. Same TLS stack as the
+# server (rustls with ring, webpki roots), no native-tls/OpenSSL; no connection pool
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+# IMAP connection test of the mail accounts (Einstellungen → Mail; src/imap.rs); MIT OR Apache-2.0.
+# Tokio runtime only, TLS through tokio-rustls above (no native-tls)
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+# Reading the mails of a project folder as plain text, their attachments and the
+# headers replies are matched by (src/projectmail.rs); Apache-2.0 OR MIT
+mail-parser = "0.11"
+# Mail app: HTML of received mail sanitised on the server (no scripts, forms, frames); MIT OR Apache-2.0
+ammonia = "4"
+# Incoming e-invoices (ZUGFeRD/XRechnung, CII and UBL; domain::einvoice_read): read-only XML
+# tree, refuses any DTD (no entities, no external references); MIT OR Apache-2.0
+roxmltree = "0.21"
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]

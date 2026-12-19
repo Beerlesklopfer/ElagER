@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The user's own KiCad libraries: a local clone of the server's
 //! `/git/library.git`, kept in sync by the daemon.
@@ -17,7 +17,7 @@
 //!   (default 60): events lost on network homes, or saves made while a sync
 //!   ran, are found that way and then follow the quiet time as usual. After
 //!   `[Bibliothek] Ruhezeit` seconds without a further change it commits
-//!   (author = ElageR user, `<user>@<workstation>`, message
+//!   (author = ElagER user, `<user>@<workstation>`, message
 //!   "Bibliothek: <files> (<user>@<workstation>)"), fetches, rebases its own
 //!   commits onto the server's (fast-forward when it has none) and pushes. It
 //!   also fetches every `[Bibliothek] Abgleich` seconds. Lock files, backups,
@@ -444,7 +444,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
             let msg = crate::kicadsetup::hint(&p);
             if hinted.as_deref() != Some(msg.as_str()) {
                 eprintln!("{msg}");
-                notify(if p.new.is_empty() { "ElageR: veraltete Bibliothekseinträge" } else { "ElageR: neue Bibliotheken" }, &msg);
+                notify(if p.new.is_empty() { "ElagER: veraltete Bibliothekseinträge" } else { "ElagER: neue Bibliotheken" }, &msg);
                 hinted = Some(msg);
             }
         };
@@ -460,7 +460,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
             if let Ok(note) = std::fs::read_to_string(paths.library_conflict_file()) {
                 let note = note.trim().to_string();
                 set("konflikt", Some(note.clone()));
-                tell("ElageR: Bibliothek – Konflikt", &format!("{note}. Details: elager-cli library status"));
+                tell("ElagER: Bibliothek – Konflikt", &format!("{note}. Details: elager-cli library status"));
                 break 'round;
             }
             if !dir.join(".git").is_dir() {
@@ -489,6 +489,7 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                         break 'round;
                     }
                 }
+                let _busy = crate::selfupdate::busy().await;
                 let (d, c) = (dir.clone(), creds.clone());
                 match tokio::task::spawn_blocking(move || clone(&d, &c)).await {
                     Ok(Ok(())) => {
@@ -551,6 +552,8 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 }
                 break 'round;
             }
+            // a restart of the daemon (program updated) waits for the sync
+            let _busy = crate::selfupdate::busy().await;
             let (d, c, p) = (dir.clone(), creds.clone(), paths.clone());
             let r = tokio::task::spawn_blocking(move || sync(&p, &d, &c, false)).await;
             last_sync = Some(Instant::now());
@@ -583,13 +586,13 @@ pub async fn run_loop(paths: Paths, state: Arc<Mutex<LibState>>, notify: crate::
                 Ok(Err(e)) => match e.kind {
                     Kind::Conflict => {
                         set("konflikt", Some(e.msg.clone()));
-                        tell("ElageR: Bibliothek – Konflikt", &format!("{}. Details: elager-cli library status", e.msg));
+                        tell("ElagER: Bibliothek – Konflikt", &format!("{}. Details: elager-cli library status", e.msg));
                     }
                     // offline: quietly later again (the commit is made already)
                     Kind::Network => set("fehler", Some(e.msg)),
                     Kind::Other => {
                         set("fehler", Some(e.msg.clone()));
-                        tell("ElageR: Bibliothek nicht abgeglichen", &e.msg);
+                        tell("ElagER: Bibliothek nicht abgeglichen", &e.msg);
                     }
                 },
                 Err(_) => {}

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // "New address" from anywhere (supplier, manufacturer, customer pickers): the
 // dialog is mounted once in App.svelte; createAddress() resolves with the new id,

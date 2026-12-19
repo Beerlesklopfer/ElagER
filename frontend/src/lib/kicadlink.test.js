@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,6 +35,7 @@ test('the dialog is only skipped when the link went to elager-cli', () => {
 test('links, setup and the command by hand', () => {
   assert.equal(linkNamesProject('elager://kicad?url=https%3A%2F%2Fe%2Fdav%2Fa.kicad_pro&project=12'), true);
   assert.equal(linkNamesProject('elager://kicad?url=x&project=12&readonly=1'), true);
+  assert.equal(linkNamesProject('elager://kicad?url=x&project=24&variant=RPI'), true);
   assert.equal(linkNamesProject('elager://kicad?url=x'), false);
   assert.equal(linkNamesProject('elager://kicad?url=x&project=abc'), false);
   assert.equal(linkNamesProject(''), false);

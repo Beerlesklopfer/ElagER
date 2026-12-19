@@ -1,8 +1,8 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The AI chat of the camera window: the conversation stays in this tab (closing the
-// window keeps it, "new conversation" clears it); ElageR asks the model on the server.
+// window keeps it, "new conversation" clears it); ElagER asks the model on the server.
 import { api } from './api.js';
 import { t } from './i18n.svelte.js';
 

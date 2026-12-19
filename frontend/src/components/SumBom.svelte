@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { partClick } from '../lib/partpopup.svelte.js';
@@ -11,7 +11,8 @@
   import { fail } from '../lib/toast.svelte.js';
   import PartAssign from './PartAssign.svelte';
 
-  let { projectId, boards = 1, name = '', locked = false, onassigned } = $props();
+  // line: main or a variant (its own BOM)
+  let { projectId, boards = 1, name = '', locked = false, line = 'main', onassigned } = $props();
   let assignOpen = $state(false);
   let assignTarget = $state(null);
   function assignLine(l) {
@@ -33,7 +34,7 @@
     if (!id || !(n > 0)) return;
     timer = setTimeout(() => {
       const k = ++req;
-      api.get(`/projects/${id}/summary${qs({ quantity: n })}`)
+      api.get(`/projects/${id}/summary${qs({ quantity: n, line: line === 'main' ? null : line })}`)
         .then((r) => { if (k === req) sum = r; })
         .catch((e) => { if (k === req) fail(e); });
     }, 250);
@@ -105,7 +106,7 @@
   <p class="empty">{t('projects.no_positions')}</p>
 {/if}
 
-<PartAssign bind:open={assignOpen} {projectId} target={assignTarget} onassigned={assigned} />
+<PartAssign bind:open={assignOpen} {projectId} {line} target={assignTarget} onassigned={assigned} />
 
 <style>
   .miss { color: var(--red); font-weight: 700; }

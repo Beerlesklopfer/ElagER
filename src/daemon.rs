@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Background operation: `elager serve` restarts itself detached from the
@@ -36,7 +36,7 @@ pub fn default_log() -> PathBuf {
 /// connections on `bind` and is verifiably our child (its IPC hello or the
 /// PID file it writes names its PID). `envs` carries secrets (database URL,
 /// token): they never go into the child's argv, which every local user can
-/// read. `open_browser`: if an older ElageR (without IPC) already runs on the
+/// read. `open_browser`: if an older ElagER (without IPC) already runs on the
 /// port, open its page instead of failing (the desktop launcher calls
 /// `elager serve` on every click). `ipc_only`: no HTTP server, ready once the
 /// IPC hello of the child says so.
@@ -58,14 +58,14 @@ pub async fn detach(
         bail!("Im Hintergrund wird ein fester Port gebraucht (--bind …:8484); mit Port 0 nur zusammen mit -f");
     }
     if !ipc_only && TcpStream::connect_timeout(&probe, Duration::from_millis(300)).is_ok() {
-        // ElageR instances of this user were already asked over IPC (see instance.rs)
+        // ElagER instances of this user were already asked over IPC (see instance.rs)
         // never join (or open the browser on) the server of another OS user
         check_port_owner(bind)?;
         if is_elager(probe) && spawned_by_mcp() {
-            // an ElageR without IPC (older version): its database is unknown
+            // an ElagER without IPC (older version): its database is unknown
             return Err(Lasting::taken(format!(
-                "Port {} ist von einem ElageR ohne IPC-Kanal belegt (ältere Version?) – ob es dieselbe Datenbank bedient, ist \
-                 unklar. Dieses ElageR beenden oder für --mcp mit --bind einen freien Port angeben.",
+                "Port {} ist von einem ElagER ohne IPC-Kanal belegt (ältere Version?) – ob es dieselbe Datenbank bedient, ist \
+                 unklar. Dieses ElagER beenden oder für --mcp mit --bind einen freien Port angeben.",
                 bind.port()
             )));
         }
@@ -73,16 +73,16 @@ pub async fn detach(
             let url = browser_url(bind);
             if open_browser {
                 match open::that_detached(&url) {
-                    Ok(()) => println!("ElageR läuft bereits: {url} (im Browser geöffnet)"),
-                    Err(e) => println!("ElageR läuft bereits: {url} (Browser ließ sich nicht öffnen: {e})"),
+                    Ok(()) => println!("ElagER läuft bereits: {url} (im Browser geöffnet)"),
+                    Err(e) => println!("ElagER läuft bereits: {url} (Browser ließ sich nicht öffnen: {e})"),
                 }
             } else {
-                println!("ElageR läuft bereits: {url}");
+                println!("ElagER läuft bereits: {url}");
             }
             return Ok(());
         }
         return Err(Lasting::taken(format!(
-            "Port {} ist bereits belegt (ein anderes Programm oder ElageR eines anderen Benutzers). \
+            "Port {} ist bereits belegt (ein anderes Programm oder ElagER eines anderen Benutzers). \
              Das Programm beenden oder mit --bind einen anderen Port wählen.",
             bind.port()
         )));
@@ -121,7 +121,7 @@ pub async fn detach(
     let deadline = Instant::now() + wait;
     loop {
         if let Some(status) = child.try_wait()? {
-            let msg = format!("ElageR hat sich gleich wieder beendet ({status}).\n{}", log_tail(log, start_len));
+            let msg = format!("ElagER hat sich gleich wieder beendet ({status}).\n{}", log_tail(log, start_len));
             // the child's exit code tells a lasting failure (see main)
             return Err(match status.code() {
                 Some(code) if lasting_exit(Some(code)) => Lasting { code, msg }.into(),
@@ -148,7 +148,7 @@ pub async fn detach(
             };
             let _ = child.kill();
             bail!(
-                "ElageR antwortet nach {} s nicht auf {probe}{why} und wurde wieder beendet (PID {pid}).\n{}",
+                "ElagER antwortet nach {} s nicht auf {probe}{why} und wurde wieder beendet (PID {pid}).\n{}",
                 wait.as_secs(),
                 log_tail(log, start_len)
             );
@@ -157,7 +157,7 @@ pub async fn detach(
     }
     let url = if ipc_only { "ohne HTTP-Server, nur MCP über IPC".to_string() } else { browser_url(bind) };
     let stop = if cfg!(windows) { format!("taskkill /F /PID {pid}") } else { format!("kill {pid}") };
-    println!("ElageR läuft im Hintergrund (PID {pid}): {url}");
+    println!("ElagER läuft im Hintergrund (PID {pid}): {url}");
     println!("Log: {}  ·  Beenden: {stop}  ·  Im Vordergrund starten: -f/--foreground", log.display());
     Ok(())
 }
@@ -223,7 +223,7 @@ fn probe_addr(bind: SocketAddr) -> SocketAddr {
     }
 }
 
-/// Whether ElageR of this OS user already answers on the port of `bind`.
+/// Whether ElagER of this OS user already answers on the port of `bind`.
 pub fn elager_running(bind: SocketAddr) -> bool {
     bind.port() != 0 && !matches!(listener_owner(bind.port()), Owner::Foreign(_)) && is_elager(probe_addr(bind))
 }
@@ -244,7 +244,7 @@ impl std::fmt::Display for ForeignPort {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Port {} gehört einem Programm eines anderen Benutzers (UID {}). ElageR verbindet sich nie mit der Instanz \
+            "Port {} gehört einem Programm eines anderen Benutzers (UID {}). ElagER verbindet sich nie mit der Instanz \
              eines anderen Benutzers – mit --bind bzw. [Server] Bind in der ElageR.ini einen eigenen Port wählen.",
             self.port, self.uid
         )
@@ -337,13 +337,13 @@ impl std::fmt::Display for NoDatabase {
 
 impl std::error::Error for NoDatabase {}
 
-/// Exit code when the database or the port is already held by another ElageR
+/// Exit code when the database or the port is already held by another ElagER
 /// instance of this user (IPC claim, SQLite inode lock, port taken). Lasting: a
 /// new start would fail the same way. The systemd unit neither restarts on it
 /// nor turns failed (another start of the same database runs already).
 pub const EXIT_TAKEN: i32 = 79;
 
-/// Exit code when the database refuses this ElageR until somebody acts
+/// Exit code when the database refuses this ElagER until somebody acts
 /// (sysexits EX_DATAERR): extension newer than this program, upgrade marker
 /// left behind, no EleLa database, SQLite file not openable. No restart.
 pub const EXIT_UNUSABLE: i32 = 65;
@@ -392,7 +392,7 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
 
 /// Set by `elager --mcp` for the server it starts: nobody sits in front of that
 /// start, so a failure is never shown as a desktop notification (the proxy
-/// reports it to the MCP client instead), and an ElageR without IPC on the
+/// reports it to the MCP client instead), and an ElagER without IPC on the
 /// port is no "already running" (it may serve another database).
 pub const MCP_SPAWN_ENV: &str = "ELAGER_MCP_SPAWNED";
 
@@ -433,7 +433,7 @@ pub fn notify_failure(err: &anyhow::Error) {
     let first = format!("{err:#}");
     let body: String = first.lines().take(6).collect::<Vec<_>>().join("\n");
     let _ = Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager", "--urgency=critical", "ElageR startet nicht"])
+        .args(["--app-name=ElagER", "--icon=elager", "--urgency=critical", "ElagER startet nicht"])
         .arg(body)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -441,7 +441,13 @@ pub fn notify_failure(err: &anyhow::Error) {
         .status();
 }
 
-/// Whether the server on `addr` is ElageR: its start page carries `<title>ElageR</title>`.
+/// Whether the server on `addr` is ElagER: its start page carries `<title>ElagER</title>`
+/// (`<title>ElageR</title>` before the rename, so a running older version is still found).
+fn has_elager_title(page: &str) -> bool {
+    page.contains("<title>ElagER</title>") || page.contains("<title>ElageR</title>")
+}
+
+/// Whether the server on `addr` is ElagER, see [`has_elager_title`].
 fn is_elager(addr: SocketAddr) -> bool {
     use std::io::{Read, Write};
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
@@ -452,12 +458,12 @@ fn is_elager(addr: SocketAddr) -> bool {
     }
     let mut buf = Vec::new();
     let _ = s.take(256 * 1024).read_to_end(&mut buf);
-    if String::from_utf8_lossy(&buf).contains("<title>ElageR</title>") {
+    if has_elager_title(&String::from_utf8_lossy(&buf)) {
         return true;
     }
-    // no HTTP answer: maybe ElageR with --tls-cert (a TLS server answers plain text
+    // no HTTP answer: maybe ElagER with --tls-cert (a TLS server answers plain text
     // with an alert record, 0x15, or closes)
-    (buf.is_empty() || buf[0] == 0x15) && crate::tls::probe(addr).is_some_and(|p| p.contains("<title>ElageR</title>"))
+    (buf.is_empty() || buf[0] == 0x15) && crate::tls::probe(addr).is_some_and(|p| has_elager_title(&p))
 }
 
 /// What the background process wrote since it was started (last 20 lines).

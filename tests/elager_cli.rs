@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `elager-cli` against a real ElageR server, end to end: login, status,
+//! `elager-cli` against a real ElagER server, end to end: login, status,
 //! server status/reload, logout, the daemon's single instance. Everything
 //! lives in a temporary directory (HOME, XDG folders, database); the session
 //! goes into a file (`ELAGER_CLI_STORE=file`), never into a key store. The
@@ -35,7 +35,7 @@ fn login_status_admin_logout_and_one_daemon() {
     let mut c = env.elager();
     c.args(["serve", "-f", "--db", &db, "--bind", &format!("127.0.0.1:{port}")]).env("RUST_LOG", "info");
     let srv = spawn(c, env.path("server.log"));
-    srv.wait_log("ElageR läuft");
+    srv.wait_log("ElagER läuft");
 
     // not logged in: status says so, exit code 3; server commands too
     let o = env.cli().arg("status").output().unwrap();
@@ -136,7 +136,7 @@ fn session_survives_a_server_restart() {
         let mut c = env.elager();
         c.args(["serve", "-f", "--db", &db, "--bind", &format!("127.0.0.1:{port}")]).env("RUST_LOG", "info");
         let p = spawn(c, env.path(log));
-        p.wait_log("ElageR läuft");
+        p.wait_log("ElagER läuft");
         p
     };
     let srv = start("server1.log");

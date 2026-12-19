@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the project trash: hidden everywhere, files moved and back,
@@ -120,7 +120,7 @@ async fn delete_hides_and_restore_brings_back() {
         let err = r.expect("refused");
         assert!(err.to_string().contains("Papierkorb"), "{err:#}");
     }
-    // EleLa's tombstone stays untouched (and is not ElageR's to set)
+    // EleLa's tombstone stays untouched (and is not ElagER's to set)
     assert_eq!(crud::get(&e.db, "projekt", id).await.unwrap().unwrap().int("geloescht").unwrap_or(0), 0);
     projects::update(&e.db, &actor(), keep, crate::data! {"geloescht" => 1}).await.unwrap();
     assert!(projects::detail(&e.db, keep).await.is_ok());

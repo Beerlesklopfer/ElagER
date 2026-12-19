@@ -1,0 +1,39 @@
+# DATEV-Kontenrahmen SKR04: Zuordnung Buchungsfall -> Konto. Vorschlag, mit der Steuerberatung bestätigen.
+# Konto Kleinunternehmer vom Nutzer festgelegt, Bestätigung durch Steuerberater steht aus.
+# Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
+# J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); Bezeichnungen gegen die GnuCash-Vorlage SKR04 abgeglichen.
+# J3 (18.12.2026): privatentnahme für manuelle Buchungen (SKR03 1800 / SKR04 2100, Steuerberater prüft). Der vollständige Kontenrahmen steht in skr04_konten.csv.
+# J4 (19.12.2026): saldenvortrag für die Eröffnungsbuchung eines Zahlungskontos (SKR03 9000 / SKR04 9000 Saldenvorträge Sachkonten, Steuerberater prüft).
+# WE/RE (19.12.2026): we_re_verrechnung für Wareneingang ohne Rechnung (SKR03 1792 / SKR04 3630 Sonstige Verrechnungskonten (Interimskonto); kein eigenes WE/RE-Konto im Standard, Steuerberater prüft).
+Kontenrahmen;Buchungsfall;Konto;Bezeichnung
+SKR04;erloese_kleinunternehmer;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
+SKR04;erloese_19;4400;Erlöse 19 % USt
+SKR04;erloese_7;4300;Erlöse 7 % USt
+SKR04;erloese_igl;4125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG
+SKR04;erloese_rc_inland;4337;Erlöse aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet
+SKR04;erloese_rc_eu;4336;Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet
+SKR04;erloese_ausfuhr;4120;Steuerfreie Umsätze § 4 Nr. 1a UStG (Ausfuhr Drittland)
+SKR04;forderungen;1200;Forderungen aus Lieferungen und Leistungen
+SKR04;bank;1800;Bank
+SKR04;kasse;1600;Kasse
+SKR04;skonto_19;4736;Gewährte Skonti 19 % USt
+SKR04;skonto_7;4731;Gewährte Skonti 7 % USt
+SKR04;skonto_kleinunternehmer;4730;Gewährte Skonti
+SKR04;nebenkosten_geldverkehr;6855;Nebenkosten des Geldverkehrs
+SKR04;umsatzsteuer_19;3806;Umsatzsteuer 19 %
+SKR04;umsatzsteuer_7;3801;Umsatzsteuer 7 %
+SKR04;paypal;1810;PayPal (eigenes Finanzkonto wie ein Bankkonto)
+SKR04;verbindlichkeiten;3300;Verbindlichkeiten aus Lieferungen und Leistungen
+SKR04;privateinlage;2180;Privateinlagen (Steuerberater prüft)
+SKR04;privatentnahme;2100;Privatentnahmen allgemein (Steuerberater prüft)
+SKR04;wareneingang;5200;Wareneingang
+SKR04;werkzeug;6845;Werkzeuge und Kleingeräte
+SKR04;gwg;6260;Sofortabschreibung geringwertiger Wirtschaftsgüter
+SKR04;buerobedarf;6815;Bürobedarf
+SKR04;porto;6800;Porto
+SKR04;software;6837;Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen, Software)
+SKR04;fremdleistung;5900;Fremdleistungen
+SKR04;vorsteuer_19;1406;Abziehbare Vorsteuer 19 %
+SKR04;vorsteuer_7;1401;Abziehbare Vorsteuer 7 %
+SKR04;saldenvortrag;9000;Saldenvorträge Sachkonten (Eröffnungsbuchung, Steuerberater prüft)
+SKR04;we_re_verrechnung;3630;WE/RE-Verrechnung (Wareneingang ohne Rechnung, Steuerberater prüft)

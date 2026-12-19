@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Schema-Erkennung der angebundenen EleLa-Datenbank.
 //!
-//! ElageR verändert das EleLa-Schema nicht. Stattdessen wird beim Start gelesen,
+//! ElagER verändert das EleLa-Schema nicht. Stattdessen wird beim Start gelesen,
 //! welche Tabellen und Spalten tatsächlich vorhanden sind (je nach EleLa-Version
 //! unterschiedlich), und alle Schreibzugriffe werden auf diese Spalten begrenzt
 //! und in den passenden Datentyp umgewandelt.
@@ -82,7 +82,7 @@ pub struct TableInfo {
     pub name: String,
     /// Schlüssel: Spaltenname in Kleinbuchstaben.
     pub columns: IndexMap<String, ColumnInfo>,
-    /// The ElageR stamp trigger of this table exists (fills IDGUID, IDGUIDT and
+    /// The ElagER stamp trigger of this table exists (fills IDGUID, IDGUIDT and
     /// AendDatum); without it the application stamps (see `crud`).
     pub stamped: bool,
 }
@@ -103,7 +103,7 @@ pub struct Schema {
     pub tables: IndexMap<String, TableInfo>,
     /// EleLa-Datenbankversion aus `param` (ParNr 1).
     pub elela_version: Option<String>,
-    /// Version der ElageR-Erweiterung (Trigger/Audit), falls installiert.
+    /// Version der ElagER-Erweiterung (Trigger/Audit), falls installiert.
     pub elager_ddl_version: Option<i64>,
 }
 
@@ -273,7 +273,7 @@ pub async fn load(db: &Db) -> Result<Schema> {
             s.elela_version = r.get("valtext").and_then(Value::to_text);
         }
     }
-    // which tables carry the ElageR stamp trigger: per table, a table added later
+    // which tables carry the ElagER stamp trigger: per table, a table added later
     // (EleLa update) or a removed extension has none, and crud stamps it itself
     let triggers = match db.backend {
         Backend::Sqlite => "SELECT tbl_name AS t, name AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'elager%'",
@@ -309,7 +309,7 @@ pub async fn load(db: &Db) -> Result<Schema> {
     Ok(s)
 }
 
-/// Name of the ElageR trigger that stamps IDGUID/IDGUIDT/AendDatum of table `l`
+/// Name of the ElagER trigger that stamps IDGUID/IDGUIDT/AendDatum of table `l`
 /// (lower case), as created in `ddl`.
 pub fn stamp_trigger(backend: Backend, l: &str) -> String {
     match backend {

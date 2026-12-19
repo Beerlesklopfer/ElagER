@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Quote a path for a command line the user pastes into a shell.
 // Plain paths stay bare. Windows paths (drive letter or backslash) get double quotes,

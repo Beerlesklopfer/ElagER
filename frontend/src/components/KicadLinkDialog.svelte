@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // "Open in KiCad" when ElageR runs on a server: the browser hands an elager://kicad link
+  // "Open in KiCad" when ElagER runs on a server: the browser hands an elager://kicad link
   // to elager-cli on this workstation (`elager-cli open-url`). With project repositories
   // (the link names the project) elager-cli locks the project, fetches it with git,
   // starts KiCad and uploads the changes when KiCad has closed; a read-only link gets an
@@ -16,7 +16,9 @@
   import { copyText } from '../lib/clipboard.js';
   import { dialogSkipped, setDialogSkipped, skipDialog, linkNamesProject, setupCommands, openCommand, onWindows } from '../lib/kicadlink.js';
   // readonly: the link asks for a read-only copy (`&readonly=1`, no lock)
-  let { open = $bindable(false), url = '', link = '', readonly = false } = $props();
+  // variant: name of the chosen variant line ('' = main); it opens only through
+  // elager-cli, so without a link the dialog offers no WebDAV address for it
+  let { open = $bindable(false), url = '', link = '', readonly = false, variant = '' } = $props();
 
   const https = location.protocol === 'https:';
   const setup = setupCommands(location.origin);
@@ -58,6 +60,8 @@
       <code class="mono small">{openCommand(link, windows)}</code>
       <button class="btn small quiet" onclick={() => copy(openCommand(link, windows))}>{t('dav.copy')}</button>
     </div>
+  {:else if variant}
+    <p class="warn small">{t('kicadlink.variant_cli_only', { variant })}</p>
   {:else if url}
     <div class="line">
       <code class="mono small">{url}</code>

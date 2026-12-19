@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Lagerbuchungen: jede Mengenänderung in `bauteilkiste` erzeugt eine Zeile
@@ -459,6 +459,32 @@ fn check_fach_len(tx: &Tx, fach: &Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// The place of variant `vid` (of part `bauteil_id`) in box `kid` at compartment
+/// `lagernr`: the one it has there already, else a new empty one, checked like
+/// [`create_entry`] (length, blocked or joined compartment). The variant must be
+/// locked (lock order variant → box). Used by the goods receipt
+/// (`orders::receive` with box and compartment), inside the booking transaction.
+pub(crate) async fn place_in_box_tx(tx: &mut Tx, vid: i64, bauteil_id: Option<i64>, kid: i64, lagernr: Option<String>) -> Result<i64> {
+    let lagernr = norm_fach(lagernr);
+    if let Some(id) = place_taken(tx, vid, kid, &lagernr, None).await? {
+        return Ok(id);
+    }
+    crud::lock_box(tx, kid).await?;
+    check_fach_len(tx, &lagernr)?;
+    super::fachraster::check_place(tx, kid, lagernr.as_deref()).await?;
+    let mut d = crate::data! {
+        "bauteil_id" => bauteil_id,
+        "bauteilvariante_id" => vid,
+        "kiste_id" => kid,
+        "menge" => 0.0,
+        "status" => 0,
+    };
+    if let Some(f) = lagernr {
+        d.insert("lagernr".into(), Value::Text(f));
+    }
+    crud::insert(tx, "bauteilkiste", &d).await
+}
+
 /// Legt einen leeren Lagerplatz (bauteilkiste, Menge 0) für eine Variante an,
 /// ohne Buchung. Abgelehnt, wenn die Variante in dieser Kiste schon einen
 /// Eintrag mit demselben Fach hat.
@@ -788,7 +814,7 @@ async fn delete_entry_once(db: &Db, actor: &Actor, id: i64) -> Result<(String, O
     if crud::delete(&mut tx, "bauteilkiste", id).await? == 0 {
         return Err(not_found(format!("Lagereintrag #{id} nicht gefunden")));
     }
-    // ElageR's data of the place (maximum, reserve link) goes with it
+    // ElagER's data of the place (maximum, reserve link) goes with it
     let orphans = super::reserve::forget_place(&mut tx, id).await?;
     let warnung = (!orphans.is_empty()).then(|| {
         let list: Vec<String> = orphans.iter().map(|o| format!("#{o}")).collect();
@@ -799,7 +825,7 @@ async fn delete_entry_once(db: &Db, actor: &Actor, id: i64) -> Result<(String, O
 }
 
 /// Lagerplatz-Stammdaten (Kiste, Fach, Mindestmenge …) ändern – ohne Mengenänderung.
-/// ElageR's own fields of the place go to its table (`domain::reserve`):
+/// ElagER's own fields of the place go to its table (`domain::reserve`):
 /// `hoechstmenge` (maximum quantity, empty = none) and `stammplatz_id` (the home
 /// place a reserve place refills, empty = none).
 pub async fn update_entry(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<()> {
@@ -817,7 +843,7 @@ pub async fn update_entry(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Re
     if !data.is_empty() {
         return update_fields(db, actor, id, data, &extra).await;
     }
-    // ElageR's fields only: one transaction, checked before anything is written
+    // ElagER's fields only: one transaction, checked before anything is written
     let mut tx = db.begin(&actor.user).await?;
     if extra.is_empty() {
         crud::get_tx(&mut tx, "bauteilkiste", id).await?.ok_or_else(|| not_found(format!("Lagereintrag #{id} nicht gefunden")))?;
@@ -826,7 +852,7 @@ pub async fn update_entry(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Re
     tx.commit().await
 }
 
-/// EleLa's fields of a place and ElageR's (`extra`) in one transaction.
+/// EleLa's fields of a place and ElagER's (`extra`) in one transaction.
 async fn update_fields(db: &Db, actor: &Actor, id: i64, data: Data, extra: &super::reserve::ExtraChange) -> Result<()> {
     // Moving an entry to another variant/part would bypass the booking locks
     // (they lock the variant first) and break the journal: refused like menge.
@@ -1104,7 +1130,7 @@ mod tests {
         for (sql, id) in steps {
             tx.execute(sql, &[Value::Int(*id)]).await?;
         }
-        // Audit rows of the test writes (only if the ElageR DDL is installed).
+        // Audit rows of the test writes (only if the ElagER DDL is installed).
         if tx.schema.has_table("elager_audit") {
             tx.execute("DELETE FROM elager_audit WHERE username = ?", &[Value::Text(USER.into())])
                 .await?;
@@ -1543,7 +1569,7 @@ mod tests {
         p
     }
 
-    /// `cadfiles::link` against `delete_variant` (needs the ElageR extension
+    /// `cadfiles::link` against `delete_variant` (needs the ElagER extension
     /// with `elager_cad`, skipped without): afterwards either the variant is
     /// gone together with all its CAD links, or it exists with every link that
     /// succeeded. A link committed while the delete ran must not be left

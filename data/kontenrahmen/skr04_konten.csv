@@ -1,0 +1,1464 @@
+# Vollständiger Kontenrahmen SKR04 laut GnuCash-Vorlage: Kontenrahmen, Kontonummer, Bezeichnung, Typ, Klasse, Zeile der Anlage EÜR, Quelle; erzeugt am 18.12.2026.
+# Quellen: Konten der Kontenzuordnung von ElagER (Vorrang), GnuCash-Vorlage acctchrt_skr04.xea (GPL-2.0-or-later),
+# ergänzt um scka-de/german-accounting skr04.json (MIT, Copyright (c) 2026 german-accounting contributors).
+# Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
+# Steuerberater prüft. Zeilen nur mit Bezeichnung, ohne Zeilennummer.
+Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle
+SKR04;0050;Ausstehende Einlagen auf das Komplementär-Kapital, nicht eingefordert;aktiv;0;;gnucash
+SKR04;0060;Ausstehende Einlagen auf das Komplementär-Kapital, eingefordert;aktiv;0;;gnucash
+SKR04;0070;Ausstehende Einlagen auf das Kommandit-Kapital, nicht eingefordert;aktiv;0;;gnucash
+SKR04;0080;Ausstehende Einlagen auf das Kommandit-Kapital, eingefordert;aktiv;0;;gnucash
+SKR04;0090;Rückständige fällige Einzahlungen auf Geschäftsanteile;aktiv;0;;gnucash
+SKR04;0100;Entgeltlich erworbene Konzessionen, gewerbliche Schutzrechte und ähnliche Rechte und Werte sowie Lizenzen an solchen Rechten und Werten;aktiv;0;;gnucash
+SKR04;0110;Konzessionen;aktiv;0;;gnucash
+SKR04;0115;Ähnliche Rechte und Werte;aktiv;0;;scka
+SKR04;0120;Gewerbliche Schutzrechte;aktiv;0;;gnucash
+SKR04;0130;Ähnliche Rechte und Werte;aktiv;0;;gnucash
+SKR04;0135;EDV-Software;aktiv;0;;gnucash
+SKR04;0140;Lizenzen an gewerblichen Schutzrechten und ähnlichen Rechten und Werten;aktiv;0;;gnucash
+SKR04;0143;Selbst geschaffene immaterielle Vermögensgegenstände;aktiv;0;;gnucash
+SKR04;0144;EDV-Software;aktiv;0;;gnucash
+SKR04;0145;Lizenzen und Franchiseverträge;aktiv;0;;gnucash
+SKR04;0146;Konzessionen und gewerbliche Schutzrechte;aktiv;0;;gnucash
+SKR04;0147;Rezepte, Verfahren, Prototypen;aktiv;0;;gnucash
+SKR04;0148;Immaterielle Vermögensgegenstände in Entwicklung;aktiv;0;;gnucash
+SKR04;0150;Geschäfts- oder Firmenwert;aktiv;0;;gnucash
+SKR04;0160;Verschmelzungsmehrwert;aktiv;0;;gnucash
+SKR04;0170;Anzahlungen auf immaterielle Vermögensgegenstände;aktiv;0;;gnucash
+SKR04;0179;Anzahlungen auf Geschäfts-, Firmenwert;aktiv;0;;gnucash
+SKR04;0190;Geleistete Anzahlungen auf immaterielle Vermögensgegenstände;aktiv;0;;scka
+SKR04;0200;Grundstücke, grundstücksgleiche Rechte und Bauten einschließlich der Bauten auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0210;Grundstücke und grundstücksgleiche Rechte ohne Bauten;aktiv;0;;gnucash
+SKR04;0215;Unbebaute Grundstücke;aktiv;0;;gnucash
+SKR04;0220;Grundstücksgleiche Rechte;aktiv;0;;gnucash
+SKR04;0225;Grundstücke mit Substanzverzehr;aktiv;0;;gnucash
+SKR04;0229;Grundstücksanteil des häuslichen Arbeitszimmers;aktiv;0;;gnucash
+SKR04;0230;Bauten auf eigenen Grundstücken;aktiv;0;;gnucash
+SKR04;0235;Grundstückswert bebauter Grundstücke;aktiv;0;;gnucash
+SKR04;0240;Geschäftsbauten;aktiv;0;;gnucash
+SKR04;0250;Fabrikbauten;aktiv;0;;gnucash
+SKR04;0260;Andere Bauten;aktiv;0;;gnucash
+SKR04;0270;Garagen;aktiv;0;;gnucash
+SKR04;0280;Außenanlagen für Geschäfts-, Fabrik- und andere Bauten;aktiv;0;;gnucash
+SKR04;0285;Hof- und Wegebefestigungen;aktiv;0;;gnucash
+SKR04;0290;Einrichtungen für Geschäfts-, Fabrik- und andere Bauten;aktiv;0;;gnucash
+SKR04;0300;Wohnbauten;aktiv;0;;gnucash
+SKR04;0305;Garagen;aktiv;0;;gnucash
+SKR04;0310;Außenanlagen;aktiv;0;;gnucash
+SKR04;0315;Hof- und Wegebefestigungen;aktiv;0;;gnucash
+SKR04;0320;Einrichtungen für Wohnbauten;aktiv;0;;gnucash
+SKR04;0329;Gebäudeteil des häuslichen Arbeitszimmers;aktiv;0;;gnucash
+SKR04;0330;Bauten auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0340;Geschäftsbauten;aktiv;0;;gnucash
+SKR04;0350;Fabrikbauten;aktiv;0;;gnucash
+SKR04;0360;Wohnbauten;aktiv;0;;gnucash
+SKR04;0370;Andere Bauten;aktiv;0;;gnucash
+SKR04;0380;Garagen;aktiv;0;;gnucash
+SKR04;0390;Außenanlagen;aktiv;0;;gnucash
+SKR04;0395;Hof- und Wegebefestigungen;aktiv;0;;gnucash
+SKR04;0398;Einrichtungen für Geschäfts-, Fabrik-, Wohn- und andere Bauten;aktiv;0;;gnucash
+SKR04;0400;Technische Anlagen und Maschinen;aktiv;0;;gnucash
+SKR04;0410;Maschinen;aktiv;0;;scka
+SKR04;0420;Technische Anlagen;aktiv;0;;gnucash
+SKR04;0440;Maschinen;aktiv;0;;gnucash
+SKR04;0460;Maschinengebundene Werkzeuge;aktiv;0;;gnucash
+SKR04;0470;Betriebsvorrichtungen;aktiv;0;;gnucash
+SKR04;0500;Andere Anlagen, Betriebs- und Geschäftsausstattung;aktiv;0;;gnucash
+SKR04;0510;Andere Anlagen;aktiv;0;;gnucash
+SKR04;0520;PKW;aktiv;0;;gnucash
+SKR04;0540;LKW;aktiv;0;;gnucash
+SKR04;0550;LKW;aktiv;0;;scka
+SKR04;0560;Sonstige Transportmittel;aktiv;0;;gnucash
+SKR04;0580;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;scka
+SKR04;0620;Werkzeuge;aktiv;0;;gnucash
+SKR04;0630;Betriebsausstattung;aktiv;0;;gnucash
+SKR04;0635;Geschäftsausstattung;aktiv;0;;gnucash
+SKR04;0640;Ladeneinrichtung;aktiv;0;;gnucash
+SKR04;0650;Büroeinrichtung;aktiv;0;;gnucash
+SKR04;0660;Gerüst- und Schalungsmaterial;aktiv;0;;gnucash
+SKR04;0670;Geringwertige Wirtschaftsgüter;aktiv;0;;gnucash
+SKR04;0675;Wirtschaftsgüter (Sammelposten);aktiv;0;;gnucash
+SKR04;0680;Einbauten in fremde Grundstücke;aktiv;0;;gnucash
+SKR04;0690;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;gnucash
+SKR04;0700;Geleistete Anzahlungen und Anlagen im Bau;aktiv;0;;gnucash
+SKR04;0705;Anzahlungen auf Grundstücke und grundstücksgleiche Rechte ohne Bauten;aktiv;0;;gnucash
+SKR04;0710;Geschäfts-, Fabrik- und andere Bauten im Bau auf eigenen Grundstücken;aktiv;0;;gnucash
+SKR04;0720;Anzahlungen auf Geschäfts-, Fabrik- und andere Bauten auf eigenen Grundstücken und grundstücksgleichen Rechten;aktiv;0;;gnucash
+SKR04;0725;Wohnbauten im Bau auf eigenen Grundstücken;aktiv;0;;gnucash
+SKR04;0730;Beteiligungen;aktiv;0;;scka
+SKR04;0735;Anzahlungen auf Wohnbauten auf eigenen Grundstücken und grundstücksgleichen Rechten;aktiv;0;;gnucash
+SKR04;0740;Geschäfts-, Fabrik- und andere Bauten im Bau auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0750;Anzahlungen auf Geschäfts-, Fabrik- und andere Bauten auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0755;Wohnbauten im Bau auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0760;Ausleihungen an verbundene Unternehmen;aktiv;0;;scka
+SKR04;0765;Anzahlungen auf Wohnbauten auf fremden Grundstücken;aktiv;0;;gnucash
+SKR04;0770;Technische Anlagen und Maschinen im Bau;aktiv;0;;gnucash
+SKR04;0780;Anzahlungen auf technische Anlagen;aktiv;0;;gnucash
+SKR04;0785;Andere Anlagen, Betriebs- und Geschäftsausstattung im Bau;aktiv;0;;gnucash
+SKR04;0790;Sonstige Ausleihungen;aktiv;0;;scka
+SKR04;0795;Anzahlungen auf andere Anlagen, Betriebs- und Geschäftsausstattung;aktiv;0;;gnucash
+SKR04;0800;Anteile an verbundenen Unternehmen;aktiv;0;;gnucash
+SKR04;0803;Anteile an verbundenen Unternehmen, Personengesellschaften;aktiv;0;;gnucash
+SKR04;0804;Anteile an verbundenen Unternehmen, Kapitalgesellschaften;aktiv;0;;gnucash
+SKR04;0805;Anteile an herrschender oder mehrheitlich beteiligter Gesellschaft, Personengesellschaften;aktiv;0;;gnucash
+SKR04;0806;Anteile einer GmbH & Co. KG an einer Komplementär-GmbH;aktiv;0;;gnucash
+SKR04;0808;Anteile an herrschender oder mehrheitlich beteiligter Gesellschaft, Kapitalgesellschaften;aktiv;0;;gnucash
+SKR04;0809;Anteile an herrschender oder mehrheitlich beteiligter Gesellschaft;aktiv;0;;gnucash
+SKR04;0810;Ausleihungen an verbundene Unternehmen;aktiv;0;;gnucash
+SKR04;0813;Ausleihungen an verbundene Unternehmen, Personengesellschaften;aktiv;0;;gnucash
+SKR04;0814;Ausleihungen an verbundene Unternehmen, Kapitalgesellschaften;aktiv;0;;gnucash
+SKR04;0815;Ausleihungen an verbundene Unternehmen, Einzelunternehmen;aktiv;0;;gnucash
+SKR04;0820;Beteiligungen;aktiv;0;;gnucash
+SKR04;0829;Beteiligung einer GmbH & Co.KG an einer Komplementär GmbH;aktiv;0;;gnucash
+SKR04;0830;Typisch stille Beteiligungen;aktiv;0;;gnucash
+SKR04;0840;Atypische stille Beteiligungen;aktiv;0;;gnucash
+SKR04;0850;Andere Beteiligungen an Kapitalgesellschaften;aktiv;0;;gnucash
+SKR04;0860;Andere Beteiligungen an Personengesellschaften;aktiv;0;;gnucash
+SKR04;0880;Ausleihungen an Unternehmen, mit denen ein Beteiligungsverhältnis besteht;aktiv;0;;gnucash
+SKR04;0883;Ausleihungen an Unternehmen, mit denen ein Beteiligungsverhältnis besteht, Personengesellschaften;aktiv;0;;gnucash
+SKR04;0885;Ausleihungen an Unternehmen, mit denen ein Beteiligungsverhältnis besteht, Kapitalgesellschaften;aktiv;0;;gnucash
+SKR04;0900;Wertpapiere des Anlagevermögens;aktiv;0;;gnucash
+SKR04;0910;Wertpapiere mit Gewinnbeiligungsansprüchen;aktiv;0;;gnucash
+SKR04;0920;Festverzinsliche Wertpapiere;aktiv;0;;gnucash
+SKR04;0930;Sonstige Ausleihungen;aktiv;0;;gnucash
+SKR04;0940;Darlehen;aktiv;0;;gnucash
+SKR04;0960;Ausleihungen an Gesellschafter;aktiv;0;;gnucash
+SKR04;0961;Ausleihungen an GmbH-Gesellschafter;aktiv;0;;gnucash
+SKR04;0962;Ausleihungen an persönlich haftende Gesellschafter;aktiv;0;;gnucash
+SKR04;0963;Ausleihungen an Kommanditisten;aktiv;0;;gnucash
+SKR04;0964;Ausleihungen an stille Gesellschafter;aktiv;0;;gnucash
+SKR04;0970;Ausleihungen an nahe stehende Personen;aktiv;0;;gnucash
+SKR04;0980;Genossenschaftsanteile zum langfristigen Verbleib;aktiv;0;;gnucash
+SKR04;0990;Rückdeckungsansprüche aus Lebensversicherungen zum langfristigen Verbleib;aktiv;0;;gnucash
+SKR04;1000;Roh-, Hilfs- und Betriebsstoffe (Bestand);aktiv;1;;gnucash
+SKR04;1040;Unfertige Erzeugnisse, unfertige Leistungen (Bestand);aktiv;1;;gnucash
+SKR04;1050;Unfertige Erzeugnisse;aktiv;1;;gnucash
+SKR04;1080;Unfertige Leistungen;aktiv;1;;gnucash
+SKR04;1090;In Ausführung befindl. Bauaufträge;aktiv;1;;gnucash
+SKR04;1095;In Arbeit befindliche Aufträge;aktiv;1;;gnucash
+SKR04;1100;Fertige Erzeugnisse und Waren (Bestand);aktiv;1;;gnucash
+SKR04;1110;Fertige Erzeugnisse (Bestand);aktiv;1;;gnucash
+SKR04;1120;Bestand unfertige Leistungen;aktiv;1;;scka
+SKR04;1140;Waren (Bestand);aktiv;1;;gnucash
+SKR04;1160;Warenbestand;aktiv;1;;scka
+SKR04;1180;Geleistete Anzahlungen auf Vorräte;aktiv;1;;gnucash
+SKR04;1181;Geleistete Anzahlungen 7% Vorsteuer;aktiv;1;;gnucash
+SKR04;1182;Geleistete Anzahlungen 5% Vorsteuer;aktiv;1;;gnucash
+SKR04;1184;Geleistete Anzahlungen 16% Vorsteuer;aktiv;1;;gnucash
+SKR04;1186;Geleistete Anzahlungen 19% Vorsteuer;aktiv;1;;gnucash
+SKR04;1190;Erhaltene Anzahlungen auf Bestellungen;aktiv;1;;gnucash
+SKR04;1200;Forderungen aus Lieferungen und Leistungen;aktiv;1;;elager
+SKR04;1201;Forderungen aus Lieferungen und Leistungen;aktiv;1;;gnucash
+SKR04;1205;Forderungen aus L+L (Restlaufzeit >1J);aktiv;1;;scka
+SKR04;1210;Forderungen aus Lieferungen und Leistungen ohne Kontokorrent;aktiv;1;;gnucash
+SKR04;1215;Forderungen aus L+L allgem. Steuersatz oder eines Kleinunternehmers;aktiv;1;;gnucash
+SKR04;1216;Forderungen aus L+L ermäßigt. Steuersatz;aktiv;1;;gnucash
+SKR04;1217;Forderg. aus steuerfreien oder nicht steuerbaren steuerbaren L+L;aktiv;1;;gnucash
+SKR04;1218;Forderungen aus L+L gemäß §24 UStG;aktiv;1;;gnucash
+SKR04;1219;Gegenkonto 1215 - 1218 bei Aufteilung der Forderungen nach Steuersätzen (EÜR);aktiv;1;;gnucash
+SKR04;1220;Forderungen nach §11 Abs. 1 Satz 2 EStG für §4/3;aktiv;1;;gnucash
+SKR04;1221;Forderg.a. Lieferungen/Leistungen <= 1 J;aktiv;1;;gnucash
+SKR04;1225;Forderg.a. Lieferungen/Leistungen > 1 J;aktiv;1;;gnucash
+SKR04;1230;Wechsel aus Lieferung und Leistung;aktiv;1;;gnucash
+SKR04;1231;Wechsel a. Lieferungen/Leistungen <= 1 J;aktiv;1;;gnucash
+SKR04;1232;Wechsel a. Lieferungen/Leistungen > 1 J;aktiv;1;;gnucash
+SKR04;1235;Wechsel a. Lieferungen/Leistungen, bundesbankfähig;aktiv;1;;gnucash
+SKR04;1240;Zweifelhafte Forderungen;aktiv;1;;gnucash
+SKR04;1241;Zweifelhafte Forderungen (<= 1 Jahr);aktiv;1;;gnucash
+SKR04;1245;Zweifelhafte Forderungen (> 1 Jahr);aktiv;1;;gnucash
+SKR04;1246;Einzelwertberichtigung Forderung (<= 1J);aktiv;1;;gnucash
+SKR04;1247;Einzelwertberichtigung Forderung (> 1J);aktiv;1;;gnucash
+SKR04;1248;Pauschalwertberichtigung Forderg. < 1J;aktiv;1;;gnucash
+SKR04;1249;Pauschalwertberichtigung Forderg. > 1J;aktiv;1;;gnucash
+SKR04;1250;Forderungen aus L+L gg. Gesellschafter;aktiv;1;;gnucash
+SKR04;1251;Forderg. aus L+L gg.Gesellschafter <= 1 J;aktiv;1;;gnucash
+SKR04;1255;Forderg. aus L+L gg.Gesellschafter > 1 J;aktiv;1;;gnucash
+SKR04;1258;Gegenkonto zu sonstigen Vermögensgegenständen bei Buchungen über Debitorenkonto;aktiv;1;;gnucash
+SKR04;1259;Gegenkonto 1221-1229, 1250-1257, 1270-1279, 1290-1297 bei Aufteilung Debitorenkonto;aktiv;1;;gnucash
+SKR04;1260;Forderungen gegen verbundene Unternehmen;aktiv;1;;gnucash
+SKR04;1261;Forderungen gg. verbundene UN <= 1 J;aktiv;1;;gnucash
+SKR04;1265;Forderungen gg. verbundene UN > 1 J;aktiv;1;;gnucash
+SKR04;1266;Besitzwechsel gegen verbund. Unternehmen;aktiv;1;;gnucash
+SKR04;1267;Besitzwechsel gegen verbundene UN <= 1J;aktiv;1;;gnucash
+SKR04;1268;Besitzwechsel gegen verbundene UN > 1J;aktiv;1;;gnucash
+SKR04;1269;Besitzwechs.gg.verb.UN, bundesbankfähig;aktiv;1;;gnucash
+SKR04;1270;Forderungen aus L+L gg. verbundene UN;aktiv;1;;gnucash
+SKR04;1271;Forderungen aus L+L gg. verbund. UN <= 1J;aktiv;1;;gnucash
+SKR04;1275;Forderungen aus L+L gg. verbund. UN > 1J;aktiv;1;;gnucash
+SKR04;1276;WB Forderungen gg. verbundene UN <= 1 J;aktiv;1;;gnucash
+SKR04;1277;WB Forderungen gg. verbundene UN > 1J;aktiv;1;;gnucash
+SKR04;1280;Forderungen gegen Unternehmen, mit denen ein Beteiligungsverhältnis besteht;aktiv;1;;gnucash
+SKR04;1281;Forderg. gg. UN mit Beteiligg.verh. <= 1 J.;aktiv;1;;gnucash
+SKR04;1285;Forderg. gg. UN mit Beteiligg.verh. > 1 J;aktiv;1;;gnucash
+SKR04;1286;Besitzwechsel gg.UN m. Beteiligungsverh.;aktiv;1;;gnucash
+SKR04;1287;Besitzwechsel gg.UN m.Beteiligg.verh. <= 1 J;aktiv;1;;gnucash
+SKR04;1288;Besitzwechsel gg.UN m.Beteiligg.verh. > 1 J;aktiv;1;;gnucash
+SKR04;1289;Besitzwechsel gg.UN m.Beteiligg.verh.bbf;aktiv;1;;gnucash
+SKR04;1290;Forderg. L+L gg.UN m. Beteiligungsverh.;aktiv;1;;gnucash
+SKR04;1291;Forderg. L+L gg.UN m.Beteiligg.verh. <= 1 J;aktiv;1;;gnucash
+SKR04;1295;Forderg. L+L gg.UN m.Beteiligg.verh. > 1 J;aktiv;1;;gnucash
+SKR04;1296;WB Forderg.gg.UN m.Beteiligg.verh. b.1J;aktiv;1;;gnucash
+SKR04;1297;WB Forderg.gg.UN m.Beteiligg.verh. g.1J;aktiv;1;;gnucash
+SKR04;1298;Ausstehende Einlagen auf das gezeichnete Kapital, eingefordert;aktiv;1;;gnucash
+SKR04;1299;Eingeforderte Nachschüsse;aktiv;1;;gnucash
+SKR04;1300;Sonstige Vermögensgegenstände;aktiv;1;;gnucash
+SKR04;1301;Sonstige Vermögensgegenstände (b.1 J);aktiv;1;;gnucash
+SKR04;1305;Sonstige Vermögensgegenstände (g.1 J);aktiv;1;;gnucash
+SKR04;1307;Forderungen gegen GmbH-Gesellschafter;aktiv;1;;gnucash
+SKR04;1308;Restlaufzeit bis 1 Jahr;aktiv;1;;gnucash
+SKR04;1309;Restlaufzeit größer 1 Jahr;aktiv;1;;gnucash
+SKR04;1310;Forderungen gegen Vorstandsmitglieder und Geschäftsführer;aktiv;1;;gnucash
+SKR04;1311;Forderungen gg. Geschäftsf.(b.1J);aktiv;1;;gnucash
+SKR04;1315;Forderungen gg. Geschäftsf.(g.1J);aktiv;1;;gnucash
+SKR04;1317;Forderungen gegen persönlich haftende Gesellschafter;aktiv;1;;gnucash
+SKR04;1318;Restlaufzeit bis 1 Jahr;aktiv;1;;gnucash
+SKR04;1319;Restlaufzeit größer 1 Jahr;aktiv;1;;gnucash
+SKR04;1320;Forderungen gegen Aufsichtsrats- und Beirats-Mitglieder;aktiv;1;;gnucash
+SKR04;1321;Forderungen gg. Aufsichtsratsm. (b.1 J);aktiv;1;;gnucash
+SKR04;1325;Forderungen gg. Aufsichtsratsm. (g.1 J);aktiv;1;;gnucash
+SKR04;1327;Forderungen gegen Kommanditisten und atypisch stille Gesellschafter;aktiv;1;;gnucash
+SKR04;1328;Restlaufzeit bis 1 Jahr;aktiv;1;;gnucash
+SKR04;1329;Restlaufzeit größer 1 Jahr;aktiv;1;;gnucash
+SKR04;1330;Forderungen gegen Gesellschafter;aktiv;1;;gnucash
+SKR04;1331;Forderungen gg. Gesellschafter (b.1J);aktiv;1;;gnucash
+SKR04;1335;Forderungen gg. Gesellschafter (g.1J);aktiv;1;;gnucash
+SKR04;1337;Forderungen gegen typisch stille Gesellschafter;aktiv;1;;gnucash
+SKR04;1338;Restlaufzeit bis 1 Jahr;aktiv;1;;gnucash
+SKR04;1339;Restlaufzeit größer 1 Jahr;aktiv;1;;gnucash
+SKR04;1340;Forderungen gegen Personal aus Lohn- und Gehaltsabrechnung;aktiv;1;;gnucash
+SKR04;1341;Forderungen gegen Personal (bis 1Jahr);aktiv;1;;gnucash
+SKR04;1345;Forderungen gegen Personal (g. 1Jahr);aktiv;1;;gnucash
+SKR04;1349;Ansprüche aus betrieblicher Altersversorgung und Pensionsansprüche (Mitunternehmer);aktiv;1;;gnucash
+SKR04;1350;Kautionen;aktiv;1;;gnucash
+SKR04;1351;Kautionen (bis 1 J);aktiv;1;;gnucash
+SKR04;1355;Kautionen (g. 1 J);aktiv;1;;gnucash
+SKR04;1360;Darlehen;aktiv;1;;gnucash
+SKR04;1361;Darlehen bis 1 Jahr;aktiv;1;;gnucash
+SKR04;1365;Darlehen g. 1 Jahr;aktiv;1;;gnucash
+SKR04;1369;Forderungen gegenüber Krankenkassen aus Aufwendungsausgleichsgesetz;aktiv;1;;gnucash
+SKR04;1370;Durchlaufende Posten;aktiv;1;;gnucash
+SKR04;1374;Fremdgeld;aktiv;1;;gnucash
+SKR04;1375;Agenturwarenabrechnung;aktiv;1;;gnucash
+SKR04;1376;Nachträglich abziehbare Vorsteuer nach § 15a Abs. 2 UStG;aktiv;1;;gnucash
+SKR04;1377;Zurückzuzahlende Vorsteuer nach § 15a Abs. 2 UStG;aktiv;1;;gnucash
+SKR04;1378;Ansprüche aus Rückdeckungsversicherungen;aktiv;1;;gnucash
+SKR04;1380;Vermögensgegenstände zur Erfüllung von Pensionsrückstellungen und ähnlichen Verpflichtungen zum langfristigen Verbleib;aktiv;1;;gnucash
+SKR04;1381;Vermögensgegenstände zur Saldierung mit Pensionsrückstellungen und ähnlichen Verpflichtungen zum langfristigen Verbleib nach § 246 Abs. 2 HGB;aktiv;1;;gnucash
+SKR04;1382;Vermögensgegenstände zur Erfüllung von mit der Altersversorgung vergleichbaren langfristigen Verpflichtungen;aktiv;1;;gnucash
+SKR04;1383;Vermögensgegenstände zur Saldierung mit der Altersversorgung vergleichbaren langfristigen Verpflichtungen nach § 246 Abs. 2 HGB;aktiv;1;;gnucash
+SKR04;1390;GmbH-Anteile zum kurzfristigen Verbleib;aktiv;1;;gnucash
+SKR04;1391;Forderungen gegen Arbeitsgemeinschaften;aktiv;1;;gnucash
+SKR04;1393;Genussrechte;aktiv;1;;gnucash
+SKR04;1394;Einzahlungsansprüche zu Nebenleistungen oder Zuzahlungen;aktiv;1;;gnucash
+SKR04;1395;Genossenschaftsanteile zum kurzfristigen Verbleib;aktiv;1;;gnucash
+SKR04;1396;Nachträglich abziehbare Vorsteuer, §15a UStG, bewegliche Wirtschaftsgüter;aktiv;1;;gnucash
+SKR04;1397;Zurückzuzahlende Vorsteuer, §15a UStG, bewegliche Wirtschaftsgüter;aktiv;1;;gnucash
+SKR04;1398;Nachträglich abziehbare Vorsteuer, §15a UStG, unbewegliche Wirtschaftsgüter;aktiv;1;;gnucash
+SKR04;1399;Zurückzuzahlende Vorsteuer, §15a UStG, unbewegliche Wirtschaftsgüter;aktiv;1;;gnucash
+SKR04;1400;Abziehbare Vorsteuern Inland;aktiv;1;;gnucash
+SKR04;1401;Abziehbare Vorsteuer 7 %;aktiv;1;;elager
+SKR04;1402;Abziehbare Vorsteuer aus innergemeinschaftlichem Erwerb;aktiv;1;;gnucash
+SKR04;1403;Abziehbare Vorsteuer 5 %;aktiv;1;;gnucash
+SKR04;1404;Abziehbare Vorsteuer aus innergemeinschaftlichem Erwerb 19 %;aktiv;1;;gnucash
+SKR04;1405;Abziehbare Vorsteuer 16%;aktiv;1;;gnucash
+SKR04;1406;Abziehbare Vorsteuer 19 %;aktiv;1;;elager
+SKR04;1407;Abziehbare Vorsteuer 19 %;aktiv;1;;gnucash
+SKR04;1408;Abziehbare Vorsteuer nach §13b UStG;aktiv;1;;gnucash
+SKR04;1409;Abziehbare Vorsteuer nach §13b UStG 16%;aktiv;1;;gnucash
+SKR04;1410;Aufzuteilende Vorsteuer;aktiv;1;;gnucash
+SKR04;1411;Aufzuteilende Vorsteuer 7%;aktiv;1;;gnucash
+SKR04;1412;Aufzuteilende Vorsteuer aus innergemeinschaftlichem Erwerb;aktiv;1;;gnucash
+SKR04;1413;Aufzuteilende Vorsteuer aus innergemeinschaftlichem Erwerb 19 %;aktiv;1;;gnucash
+SKR04;1414;Aufzuteilende Vorsteuer 5 %;aktiv;1;;gnucash
+SKR04;1415;Aufzuteilende Vorsteuer 16%;aktiv;1;;gnucash
+SKR04;1416;Aufzuteilende Vorsteuer 19%;aktiv;1;;gnucash
+SKR04;1417;Aufzuteilende Vorsteuer nach §§13a/13b UStG;aktiv;1;;gnucash
+SKR04;1418;Aufzuteilende Vorsteuer nach §§13a/13b UStG 16 %;aktiv;1;;gnucash
+SKR04;1419;Aufzuteilende Vorsteuer nach §§ 13a und 13b UStG 19 %;aktiv;1;;gnucash
+SKR04;1420;Umsatzsteuerforderungen;aktiv;1;;gnucash
+SKR04;1422;USt-Forderungen Vorjahr;aktiv;1;;gnucash
+SKR04;1425;USt-Forderungen frühere Jahre;aktiv;1;;gnucash
+SKR04;1427;Forderungen aus entrichteten Verbrauchsteuern;aktiv;1;;gnucash
+SKR04;1431;Vorsteuer aus der Auslagerung von Gegenständen aus einem Umsatzsteuerlager;aktiv;1;;gnucash
+SKR04;1432;Abziehbare Vorsteuer aus innergemeinschaftlichem Erwerb von Neufahrzeugen von Lieferanten ohne UStId-Nr;aktiv;1;;gnucash
+SKR04;1433;Bezahlte Einfuhrumsatzsteuer;aktiv;1;;gnucash
+SKR04;1434;Vorsteuer im Folgejahr abziehbar;aktiv;1;;gnucash
+SKR04;1435;Steuerüberzahlungen;aktiv;1;;gnucash
+SKR04;1436;Vorsteuer aus Erwerb als letzter Abnehmer innerhalb eines Dreiecksgeschäfts;aktiv;1;;gnucash
+SKR04;1440;Steuererstattungsanspruch gegenüber anderen EG-Ländern;aktiv;1;;gnucash
+SKR04;1450;Körperschaftsteuerrückforderungen;aktiv;1;;gnucash
+SKR04;1456;Forderungen an das Finanzamt aus abgeführtem Bauabzugsbetrag;aktiv;1;;gnucash
+SKR04;1457;Forderung gegenüber Bundesagentur für Arbeit;aktiv;1;;gnucash
+SKR04;1460;Geldtransit;aktiv;1;;gnucash
+SKR04;1480;Gegenkonto Vorsteuer §4/3 EStG;aktiv;1;;gnucash
+SKR04;1481;Auflösung Vorsteuer aus Vorjahr §4/3 EStG;aktiv;1;;gnucash
+SKR04;1482;Vorsteuer aus Investitionen §4/3 EStG;aktiv;1;;gnucash
+SKR04;1483;Gegenkonto für Vorsteuer nach Durchschnittssätzen für §4 Abs. 3 EStG;aktiv;1;;gnucash
+SKR04;1484;Vorsteuer nach allgemeinen Durchschnittssätzen UStVA Kz. 63;aktiv;1;;gnucash
+SKR04;1486;Verrechnungskonto Gewinnermittlung §4/3 EStG, nicht ergebniswirksam;aktiv;1;;gnucash
+SKR04;1487;Wirtschaftsgüter des Umlaufvermögens nach § 4 Abs. 3 Satz 4 EStG;aktiv;1;;gnucash
+SKR04;1490;Verrechnungskonto Ist-Versteuerung;aktiv;1;;gnucash
+SKR04;1491;Neutralisierung ertragswirksamer Sachverhalte für § 4 Abs. 3 EStG;aktiv;1;;gnucash
+SKR04;1494;Forderungen gegen Gesellschaft/Gesamthand;aktiv;1;;gnucash
+SKR04;1495;Verrechnungskonto erhaltene Anzahlungen bei Buchung über Debitoren-Konto;aktiv;1;;gnucash
+SKR04;1498;Überleitung Kostenstellen;aktiv;1;;gnucash
+SKR04;1500;Anteile an verbundenen Unternehmen (Umlaufvermögen);aktiv;1;;gnucash
+SKR04;1504;Anteile an herrschender oder mit Mehrheit beteiligter Gesellschaft;aktiv;1;;gnucash
+SKR04;1510;sonstige Wertpapiere;aktiv;1;;gnucash
+SKR04;1520;Finanzwechsel;aktiv;1;;gnucash
+SKR04;1525;Andere Wertpapiere mit unwesentlichen Wertschwankungen im Sinne Textziffer 18 DRS 2;aktiv;1;;gnucash
+SKR04;1530;Wertpapieranlagen im Rahmen der kurzfristigen Finanzdisposition;aktiv;1;;gnucash
+SKR04;1550;Schecks;aktiv;1;;gnucash
+SKR04;1600;Kasse;aktiv;1;;elager
+SKR04;1610;Nebenkasse 1;aktiv;1;;gnucash
+SKR04;1620;Nebenkasse 2;aktiv;1;;gnucash
+SKR04;1700;Bank (Postbank);aktiv;1;;gnucash
+SKR04;1710;Bank (Postbank 1);aktiv;1;;gnucash
+SKR04;1720;Bank (Postbank 2);aktiv;1;;gnucash
+SKR04;1730;Bank (Postbank 3);aktiv;1;;gnucash
+SKR04;1740;Festgeldkonto;aktiv;1;;scka
+SKR04;1780;LZB-Guthaben;aktiv;1;;gnucash
+SKR04;1790;Bundesbankguthaben;aktiv;1;;gnucash
+SKR04;1800;Bank;aktiv;1;;elager
+SKR04;1810;PayPal (eigenes Finanzkonto wie ein Bankkonto);aktiv;1;;elager
+SKR04;1820;Bank 2;aktiv;1;;gnucash
+SKR04;1830;Bank 3;aktiv;1;;gnucash
+SKR04;1840;Bank 4;aktiv;1;;gnucash
+SKR04;1850;Bank 5;aktiv;1;;gnucash
+SKR04;1890;Finanzmittelanlagen im Rahmen der kurzfristigen Finanzdisposition;aktiv;1;;gnucash
+SKR04;1895;Verbindlichkeiten gegenüber Kreditinstituten;aktiv;1;;gnucash
+SKR04;1900;Aktive Rechnungsabgrenzung;aktiv;1;;gnucash
+SKR04;1920;Als Aufwand berücksichtigte Zölle und Verbrauchsteuern auf Vorräte;aktiv;1;;gnucash
+SKR04;1930;Als Aufwand berücksichtigte Umsatzsteuer auf Anzahlungen;aktiv;1;;gnucash
+SKR04;1940;Damnum/Disagio;aktiv;1;;gnucash
+SKR04;1950;Abgrenzung aktive latente Steuern;aktiv;1;;gnucash
+SKR04;2000;Festkapital;passiv;2;;gnucash
+SKR04;2001;Kapital (fester Anteil nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2010;Variables Kapital;passiv;2;;gnucash
+SKR04;2011;Kapital (variabler Anteil, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2020;Gesellschafter-Darlehen;passiv;2;;gnucash
+SKR04;2030;Eigenkapital Einzelunternehmer (zur freien Verfügung);passiv;2;;gnucash
+SKR04;2050;Kommandit-Kapital;passiv;2;;gnucash
+SKR04;2060;Verlustausgleichskonto;passiv;2;;gnucash
+SKR04;2070;Gesellschafter-Darlehen;passiv;2;;gnucash
+SKR04;2100;Privatentnahmen allgemein (Steuerberater prüft);passiv;2;;elager
+SKR04;2101;Privatentnahmen allgemein (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2110;Privatentnahmen allgemein;passiv;2;;gnucash
+SKR04;2111;Privatentnahmen allgemein (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2120;Privatentnahmen allgemein;passiv;2;;gnucash
+SKR04;2121;Privatentnahmen allgemein (nur Einzelunternehmen;passiv;2;;gnucash
+SKR04;2130;Unentgeltliche Wertabgaben;passiv;2;;gnucash
+SKR04;2131;Unentgeltliche Wertabgaben (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2140;Unentgeltliche Wertabgaben;passiv;2;;gnucash
+SKR04;2141;Unentgeltliche Wertabgaben (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2150;Privatsteuern;passiv;2;;gnucash
+SKR04;2151;Privatsteuern (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2160;Privatsteuern;passiv;2;;gnucash
+SKR04;2161;Privatsteuern (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2170;Privatsteuern;passiv;2;;gnucash
+SKR04;2171;Privatsteuern (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2180;Privateinlagen (Steuerberater prüft);passiv;2;;elager
+SKR04;2181;Privateinlagen (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2190;Privateinlagen;passiv;2;;gnucash
+SKR04;2191;Privateinlagen (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2200;Sonderausgaben beschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2201;Sonderausgaben beschränkt abzugsfähig (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2210;Sonderausgaben beschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2211;Sonderausgaben beschränkt abzugsfähig (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2220;Sonderausgaben beschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2221;Sonderausgaben beschränkt abzugsfähig (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2230;Sonderausgaben unbeschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2231;Sonderausgaben unbeschränkt abzugsfähig (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2240;Sonderausgaben unbeschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2241;Sonderausgaben unbeschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2250;Zuwendungen, Spenden -79;passiv;2;;gnucash
+SKR04;2251;Zuwendungen, Spenden (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2260;Zuwendungen, Spenden;passiv;2;;gnucash
+SKR04;2261;Zuwendungen, Spenden (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2270;Zuwendungen, Spenden;passiv;2;;gnucash
+SKR04;2271;Zuwendungen, Spenden (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2280;Außergewöhnliche Belastungen;passiv;2;;gnucash
+SKR04;2281;Außergewöhnliche Belastungen (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2290;Außergewöhnliche Belastungen;passiv;2;;gnucash
+SKR04;2291;Außergewöhnliche Belastungen (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2300;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2301;Grundstücksaufwand (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2309;Grundstücksaufwand (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2310;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2311;Grundstücksaufwand (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2319;Grundstücksaufwand (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2320;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2321;Grundstücksaufwand (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2329;Grundstücksaufwand (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2330;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2331;Grundstücksaufwand (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2339;Grundstücksaufwand (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2340;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2341;Grundstücksaufwand (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2349;Grundstücksaufwand (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2350;Grundstücksertrag;passiv;2;;gnucash
+SKR04;2351;Grundstücksertrag (nur Einzelunternehmen;passiv;2;;gnucash
+SKR04;2359;Grundstücksertrag (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen;passiv;2;;gnucash
+SKR04;2360;Grundstücksertrag;passiv;2;;gnucash
+SKR04;2361;Grundstücksertrag (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2369;Grundstücksertrag (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen;passiv;2;;gnucash
+SKR04;2370;Grundstücksertrag;passiv;2;;gnucash
+SKR04;2371;Grundstücksertrag (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2379;Grundstücksertrag (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen;passiv;2;;gnucash
+SKR04;2380;Grundstücksertrag;passiv;2;;gnucash
+SKR04;2381;Grundstücksertrag (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2389;Grundstücksertrag (Umsatzsteuerschlüssel möglich, nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2390;Grundstücksertrag;passiv;2;;gnucash
+SKR04;2391;Grundstücksertrag (nur Einzelunternehmen);passiv;2;;gnucash
+SKR04;2399;Grundstücksertrag (Umsatzsteuerschlüssel möglich);passiv;2;;gnucash
+SKR04;2500;Privatentnahmen allgemein (TH), FK;passiv;2;;gnucash
+SKR04;2510;Privatentnahmen allgemein (TH), FK;passiv;2;;gnucash
+SKR04;2520;Privatentnahmen allgemein (TH), FK;passiv;2;;gnucash
+SKR04;2530;Unentgeltliche Wertabgaben (TH), FK;passiv;2;;gnucash
+SKR04;2540;Unentgeltliche Wertabgaben (TH), FK;passiv;2;;gnucash
+SKR04;2550;Privatsteuern (TH), FK;passiv;2;;gnucash
+SKR04;2560;Privatsteuern (TH), FK;passiv;2;;gnucash
+SKR04;2570;Privatsteuern (TH), FK;passiv;2;;gnucash
+SKR04;2580;Privateinlagen;passiv;2;;gnucash
+SKR04;2590;Privateinlagen (TH), FK;passiv;2;;gnucash
+SKR04;2600;Sonderausgaben beschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2610;Sonderausgaben beschränkt abzugsfähig (TH), FK;passiv;2;;gnucash
+SKR04;2620;Sonderausgaben beschränkt abzugsfähig (TH), FK;passiv;2;;gnucash
+SKR04;2630;Sonderausgaben unbeschränkt abzugsfähig;passiv;2;;gnucash
+SKR04;2640;Sonderausgaben unbeschränkt abzugsfähig (TH), FK;passiv;2;;gnucash
+SKR04;2650;Zuwendungen, Spenden -79;passiv;2;;gnucash
+SKR04;2660;Zuwendungen, Spenden (TH), FK;passiv;2;;gnucash
+SKR04;2670;Zuwendungen, Spenden (TH), FK;passiv;2;;gnucash
+SKR04;2680;Außergewöhnliche Belastungen;passiv;2;;gnucash
+SKR04;2690;Außergewöhnliche Belastungen (TH), FK;passiv;2;;gnucash
+SKR04;2700;Grundstücksaufwand;passiv;2;;gnucash
+SKR04;2710;Grundstücksaufwand (TH), FK;passiv;2;;gnucash
+SKR04;2720;Grundstücksaufwand (TH), FK;passiv;2;;gnucash
+SKR04;2730;Grundstücksaufwand (TH), FK;passiv;2;;gnucash
+SKR04;2740;Grundstücksaufwand (TH), FK;passiv;2;;gnucash
+SKR04;2750;Grundstücksertrag (TH), FK;passiv;2;;gnucash
+SKR04;2760;Grundstücksertrag (TH), FK;passiv;2;;gnucash
+SKR04;2770;Grundstücksertrag (TH), FK;passiv;2;;gnucash
+SKR04;2780;Grundstücksertrag (TH), FK;passiv;2;;gnucash
+SKR04;2790;Grundstücksertrag (TH), FK;passiv;2;;gnucash
+SKR04;2900;Gezeichnetes Kapital;passiv;2;;gnucash
+SKR04;2901;Geschäftsguthaben der verbleibenden Mitglieder;passiv;2;;gnucash
+SKR04;2902;Geschäftsguthaben der ausscheidenden Mitglieder;passiv;2;;gnucash
+SKR04;2903;Geschäftsguthaben aus gekündigten Geschäftsanteilen;passiv;2;;gnucash
+SKR04;2906;Rückständige fällige Einzahlungen auf Geschäftsanteile, vermerkt;passiv;2;;gnucash
+SKR04;2907;Gegenkonto Rückständige fällige Einzahlungen auf Geschäftsanteile, vermerkt;passiv;2;;gnucash
+SKR04;2908;Kapitalerhöhung aus Gesellschaftsmitteln;passiv;2;;gnucash
+SKR04;2909;Erworbene eigene Anteile;passiv;2;;gnucash
+SKR04;2910;Ausstehende Einlagen auf das gezeichnete Kapital, nicht eingefordert;passiv;2;;gnucash
+SKR04;2920;Kapitalrücklage;passiv;2;;gnucash
+SKR04;2925;Kapitalrücklage durch Ausgabe von Anteilen über Nennbetrag;passiv;2;;gnucash
+SKR04;2926;Kapitalrücklage durch Ausgabe von Schuldverschreibungen für Wandlungsrechte und Optionsrechte zum Erwerb von Anteilen;passiv;2;;gnucash
+SKR04;2927;Kapitalrücklage durch Zuzahlungen gegen Gewährung eines Vorzugs für Anteile;passiv;2;;gnucash
+SKR04;2928;Andere Zuzahlungen in das Eigenkapital;passiv;2;;gnucash
+SKR04;2929;Eingefordertes Nachschusskapital;passiv;2;;gnucash
+SKR04;2930;Gesetzliche Rücklage;passiv;2;;gnucash
+SKR04;2935;Rücklage für Anteile an einem herrschenden oder mehrheitlich beteiligten Unternehmen;passiv;2;;gnucash
+SKR04;2937;Andere Ergebnisrücklagen;passiv;2;;gnucash
+SKR04;2950;Satzungsmäßige Rücklagen;passiv;2;;gnucash
+SKR04;2959;Gesamthänderisch gebundene Rücklagen (mit Aufteilung für Kapitalkontenentwicklung);passiv;2;;gnucash
+SKR04;2960;Andere Gewinnrücklagen;passiv;2;;gnucash
+SKR04;2961;Andere Gewinnrücklagen aus dem Erwerb eigener Anteile;passiv;2;;gnucash
+SKR04;2962;Eigenkapitalanteil von Wertaufholungen;passiv;2;;gnucash
+SKR04;2963;Gewinnrücklagen aus den Übergangsvorschriften BilMoG;passiv;2;;gnucash
+SKR04;2964;Gewinnrücklagen aus den Übergangsvorschriften BilMoG (Zuschreibung Sachanlagevermögen);passiv;2;;gnucash
+SKR04;2965;Andere Gewinnrücklagen 40% Vorbelastung;passiv;2;;gnucash
+SKR04;2966;Andere Gewinnrücklagen 0% Vorbelastung (steuerliches Einlagekonto);passiv;2;;gnucash
+SKR04;2967;Andere Gewinnrücklagen 0% Vorbelastung (EK02);passiv;2;;gnucash
+SKR04;2968;Latente Steuern (Gewinnrücklage Soll) aus erfolgsneutralen Verrechnungen;passiv;2;;gnucash
+SKR04;2969;Rechnungsabgrenzungsposten (Gewinnrücklage Soll) aus erfolgsneutralen Verrechnungen;passiv;2;;gnucash
+SKR04;2970;Gewinnvortrag vor Verwendung;passiv;2;;gnucash
+SKR04;2975;Gewinnvortrag vor Verwendung (mit Aufteilung für Kapitalkontenentwicklung);passiv;2;;gnucash
+SKR04;2977;Verlustvortrag vor Verwendung (mit Aufteilung für Kapitalkontenentwicklung);passiv;2;;gnucash
+SKR04;2978;Verlustvortrag vor Verwendung;passiv;2;;gnucash
+SKR04;2980;Übrige andere Sonderposten;passiv;2;;gnucash
+SKR04;2981;Sonderposten mit Rücklagenanteil nach §6b EStG;passiv;2;;gnucash
+SKR04;2982;Rücklage für Ersatzbeschaffung;passiv;2;;gnucash
+SKR04;2988;Rücklage für Zuschüsse;passiv;2;;gnucash
+SKR04;2990;Sonderposten mit Rücklageanteil, Sonderabschreibungen;passiv;2;;gnucash
+SKR04;2995;Ausgleichsposten bei Entnahmen § 4g EStG;passiv;2;;gnucash
+SKR04;2997;Sonderposten mit Rücklageanteil nach § 7g Abs. 5 EStG;passiv;2;;gnucash
+SKR04;2998;Sonderposten für Zuschüsse Dritter;passiv;2;;gnucash
+SKR04;2999;Sonderposten für Investitionszulagen;passiv;2;;gnucash
+SKR04;3000;Rückstellungen für Pensionen und ähnliche Verpflichtungen;passiv;3;;gnucash
+SKR04;3005;Rückstellungen für Pensionen und ähnliche Verpflichtungen gegenüber Gesellschaftern oder nahe stehenden Personen (10 % Beteiligung am Kapital);passiv;3;;gnucash
+SKR04;3009;Rückstellungen für Pensionen und ähnliche Verpflichtungen zur Saldierung mit Vermögensgegenständen zum langfristigen Verbleib nach § 246 Abs. 2 HGB;passiv;3;;gnucash
+SKR04;3010;Rückstellungen für Direktzusagen;passiv;3;;gnucash
+SKR04;3011;Rückstellungen für Zuschussverpflichtungen für Pensionskassen und Lebensversicherungen;passiv;3;;gnucash
+SKR04;3015;Rückstellungen für pensionsähnliche Verpflichtungen;passiv;3;;gnucash
+SKR04;3020;Steuerrückstellungen;passiv;3;;gnucash
+SKR04;3030;Steuerrückstellungen;passiv;3;;scka
+SKR04;3035;Gewerbesteuerrückstellung nach § 4 Abs. 5b EStG;passiv;3;;gnucash
+SKR04;3040;Körperschaftsteuerrückstellung;passiv;3;;gnucash
+SKR04;3050;Steuerrückstellung aus Steuerstundung (BStBK);passiv;3;;gnucash
+SKR04;3060;Rückstellungen für latente Steuern;passiv;3;;gnucash
+SKR04;3065;Passive latente Steuern;passiv;3;;gnucash
+SKR04;3070;Sonstige Rückstellungen;passiv;3;;gnucash
+SKR04;3074;Rückstellungen für Personalkosten;passiv;3;;gnucash
+SKR04;3075;Rückstellungen für unterlassene Aufwendungen für Instandhaltung, Nachholung in den ersten drei Monaten;passiv;3;;gnucash
+SKR04;3076;Rückstellungen für Zuschussverpflichtungen für Pensionskassen und Lebensversicherungen;passiv;3;;gnucash
+SKR04;3077;Rückstellungen für mit der Altersversorgung vergleichbare langfristige Verpflichtungen zur Saldierung mit Vermögensgegenständen zum langfristigen Verbleib nach § 246 Abs. 2 HGB;passiv;3;;gnucash
+SKR04;3079;Urlaubsrückstellungen;passiv;3;;gnucash
+SKR04;3085;Rückstellungen für Abraum- und Abfallbeseitigung;passiv;3;;gnucash
+SKR04;3090;Rückstellungen für Gewährleistung;passiv;3;;gnucash
+SKR04;3092;Rückstellungen für drohende Verluste aus schwebenden Geschäften;passiv;3;;gnucash
+SKR04;3095;Rückstellungen für Abschluß- und Prüfungskosten;passiv;3;;gnucash
+SKR04;3096;Rückstellungen zur Erfüllung der Aufbewahrungspflichten;passiv;3;;gnucash
+SKR04;3098;Aufwandsrückstellungen gemäß §249 Abs. 2 HGB;passiv;3;;gnucash
+SKR04;3099;Rückstellungen für Umweltschutz;passiv;3;;gnucash
+SKR04;3100;Anleihen, nicht konvertibel;passiv;3;;gnucash
+SKR04;3101;Anleihen, nicht konvertibel (b. 1 Jahr);passiv;3;;gnucash
+SKR04;3105;Anleihen, nicht konvertibel (1-5 Jahre);passiv;3;;gnucash
+SKR04;3110;Anleihen, nicht konvertibel (g.5 Jahre);passiv;3;;gnucash
+SKR04;3120;Anleihen konvertibel;passiv;3;;gnucash
+SKR04;3121;Anleihen konvertibel(bis 1 Jahr);passiv;3;;gnucash
+SKR04;3125;Anleihen konvertibel(1-5 Jahre);passiv;3;;gnucash
+SKR04;3130;Anleihen konvertibel(größer 5 Jahre);passiv;3;;gnucash
+SKR04;3150;Verbindlichkeiten gegenüber Kreditinstituten;passiv;3;;gnucash
+SKR04;3151;Verbindlichkeiten Kreditinstitut (b.1J);passiv;3;;gnucash
+SKR04;3160;Verbindlichkeiten Kreditinstitut (1-5J);passiv;3;;gnucash
+SKR04;3170;Verbindlichkeiten Kreditinstitut (g.5J);passiv;3;;gnucash
+SKR04;3180;TZ-Verbindlichkeit. gg. Kreditinstituten;passiv;3;;gnucash
+SKR04;3181;TZ-Verbindlichkeit. Kreditinstitut(b.1J);passiv;3;;gnucash
+SKR04;3190;TZ-Verbindlichkeit. Kreditinstitut(1-5J);passiv;3;;gnucash
+SKR04;3200;TZ-Verbindlichkeit. Kreditinstitut(g.5J);passiv;3;;gnucash
+SKR04;3249;Gegenkonto bei Aufteilung Kto 3210-48;passiv;3;;gnucash
+SKR04;3250;Erhaltene Anzahlungen;passiv;3;;gnucash
+SKR04;3260;Erhaltene Anzahlungen 7% USt;passiv;3;;gnucash
+SKR04;3261;Erhaltene Anzahlungen 5 % USt;passiv;3;;gnucash
+SKR04;3270;Erhaltene Anzahlungen 16% USt;passiv;3;;gnucash
+SKR04;3272;Erhaltene Anzahlungen 19% USt;passiv;3;;gnucash
+SKR04;3279;Erhaltene Anzahlungen - Nachsteuer;passiv;3;;gnucash
+SKR04;3280;Erhaltene Anzahlungen (bis 1 Jahr);passiv;3;;gnucash
+SKR04;3284;Erhaltene Anzahlungen (1-5 Jahre);passiv;3;;gnucash
+SKR04;3285;Erhaltene Anzahlungen (g. 5 Jahre);passiv;3;;gnucash
+SKR04;3300;Verbindlichkeiten aus Lieferungen und Leistungen;passiv;3;;elager
+SKR04;3301;Verbindlichkeiten aus Lieferungen und Leistungen;passiv;3;;gnucash
+SKR04;3305;Verbindlichkeiten aus Lieferungen und Leistungen zum allgemeinen Umsatzsteuersatz;passiv;3;;gnucash
+SKR04;3306;Verbindlichkeiten aus Lieferungen und Leistungen zum ermäßigten Umsatzsteuersatz;passiv;3;;gnucash
+SKR04;3307;Verbindlichkeiten aus Lieferungen und Leistungen ohne Vorsteuer;passiv;3;;gnucash
+SKR04;3309;Gegenkonto 3305 - 3307 bei Aufteilung der Verbindlichkeiten nach Steuersätzen;passiv;3;;gnucash
+SKR04;3310;Verbindlichkeiten aus Lieferungen und Leistungen ohne Kontokorrent;passiv;3;;gnucash
+SKR04;3334;Verbindlichkeiten aus Lieferungen und Leistungen für Investitionen für §4/3 EStG;passiv;3;;gnucash
+SKR04;3335;Verbindlichkeiten aus Lieferungen und Leistungen ohne Kontokorrent - Restlaufzeit <= 1 Jahr;passiv;3;;gnucash
+SKR04;3337;Verbindlichkeiten aus Lieferungen und Leistungen ohne Kontokorrent - Restlaufzeit 1-5 Jahre;passiv;3;;gnucash
+SKR04;3338;Verbindlichkeiten aus Lieferungen und Leistungen ohne Kontokorrent - Restlaufzeit > 5 Jahre;passiv;3;;gnucash
+SKR04;3340;Verbindlichkeiten aus Lieferungen und Leistungen gegenüber Gesellschaftern;passiv;3;;gnucash
+SKR04;3341;Verbindl. aus L+L gg. Gesellsch. b. 1J;passiv;3;;gnucash
+SKR04;3345;Verbindl. aus L+L gg. Gesellsch. 1-5 J;passiv;3;;gnucash
+SKR04;3348;Verbindl. aus L+L gg. Gesellsch. g. 5J;passiv;3;;gnucash
+SKR04;3349;Gegenkonto 3470-3499 bei Aufteilung Kreditoren-Konto;passiv;3;;gnucash
+SKR04;3350;Wechselverbindlichkeiten;passiv;3;;gnucash
+SKR04;3351;Wechselverbindlichkeiten (bis 1 Jahr);passiv;3;;gnucash
+SKR04;3380;Wechselverbindlichkeiten (1-5 Jahre);passiv;3;;gnucash
+SKR04;3390;Wechselverbindlichkeiten (g. 5 Jahre);passiv;3;;gnucash
+SKR04;3400;Verbindlichk.gegenüber verbundenen Unternehmen;passiv;3;;gnucash
+SKR04;3401;Verbindlichkeit. gg. verbundene UN (b.1 J);passiv;3;;gnucash
+SKR04;3405;Verbindlichkeit. gg. verbundene UN (1-5 J);passiv;3;;gnucash
+SKR04;3410;Verbindlichkeit. gg. verbundene UN (g.5 J);passiv;3;;gnucash
+SKR04;3420;Verbindlichkeiten aus Lieferungen und Leistungen gegenüber Gesellschaftern;passiv;3;;gnucash
+SKR04;3421;Verbindl.aus L+L gg. verbundenen UN b. 1J;passiv;3;;gnucash
+SKR04;3425;Verbindl.aus L+L gg. verbundenen UN 1-5 J;passiv;3;;gnucash
+SKR04;3430;Verbindl.aus L+L gg. verbundenen UN g. 5 J;passiv;3;;gnucash
+SKR04;3450;Verbindl. gg. UN mit Beteiligungsverh.;passiv;3;;gnucash
+SKR04;3451;Verbindl. gg. UN mit Beteiligg.verh. b. 1 J;passiv;3;;gnucash
+SKR04;3455;Verbindl. gg. UN mit Beteiligg.verh. 1-5 J;passiv;3;;gnucash
+SKR04;3460;Verbindl. gg. UN mit Beteiligg.verh. g. 5 J;passiv;3;;gnucash
+SKR04;3470;Verbindlichkeiten aus Lieferungen und Leistungen gegenüber Unternehmen, mit denen ein Beteiligungsverhältnis besteht;passiv;3;;gnucash
+SKR04;3471;Verbindl.aus L+L gg. UN m. Bet.verh. b. 1 J;passiv;3;;gnucash
+SKR04;3475;Verbindl.aus L+L gg. UN m. Bet.verh. 1-5 J;passiv;3;;gnucash
+SKR04;3480;Verbindl.aus L+L gg. UN m. Bet.verh. g. 5 J;passiv;3;;gnucash
+SKR04;3500;Sonstige Verbindlichkeiten;passiv;3;;gnucash
+SKR04;3501;Sonstige Verbindlichkeiten (bis 1 J);passiv;3;;gnucash
+SKR04;3504;Sonstige Verbindlichkeiten (1-5 J);passiv;3;;gnucash
+SKR04;3507;Sonstige Verbindlichkeiten (g. 5 J);passiv;3;;gnucash
+SKR04;3509;Sonstige Verbindlichkeiten z.B. nach §11 Abs. 2 Satz 2 EStG für §4/3 EStG;passiv;3;;gnucash
+SKR04;3510;Verbindlichkeiten gegenüber Gesellschaftern;passiv;3;;gnucash
+SKR04;3511;Verbindlichkeit.gg. Gesellschaftern b. 1 J;passiv;3;;gnucash
+SKR04;3514;Verbindlichkeit.gg. Gesellschaftern 1-5 J;passiv;3;;gnucash
+SKR04;3517;Verbindlichkeit.gg. Gesellschaftern g. 5 J;passiv;3;;gnucash
+SKR04;3519;Verbindlichkeiten gegenüber Gesellschaftern für offene Ausschüttungen;passiv;3;;gnucash
+SKR04;3520;Darlehen typisch stiller Gesellschafter;passiv;3;;gnucash
+SKR04;3521;Darlehen typ. stiller Gesellsch. (b. 1 J);passiv;3;;gnucash
+SKR04;3524;Darlehen typ. stiller Gesellsch. (1-5 J );passiv;3;;gnucash
+SKR04;3527;Darlehen typ. stiller Gesellsch. (g. 5 J);passiv;3;;gnucash
+SKR04;3530;Darlehen atypisch stiller Gesellschafter;passiv;3;;gnucash
+SKR04;3531;Darlehen atyp. stiller Gesellsch. (b. 1 J);passiv;3;;gnucash
+SKR04;3534;Darlehen atyp. stiller Gesellsch. (1-5 J);passiv;3;;gnucash
+SKR04;3537;Darlehen atyp. stiller Gesellsch. (g. 5 J);passiv;3;;gnucash
+SKR04;3540;Partiarische Darlehen;passiv;3;;gnucash
+SKR04;3541;Partiarische Darlehen (bis 1 Jahr);passiv;3;;gnucash
+SKR04;3544;Partiarische Darlehen (1-5 Jahre);passiv;3;;gnucash
+SKR04;3547;Partiarische Darlehen (g. 5 Jahre);passiv;3;;gnucash
+SKR04;3550;Erhaltene Kautionen;passiv;3;;gnucash
+SKR04;3551;Erhaltene Kautionen (bis 1 Jahr);passiv;3;;gnucash
+SKR04;3554;Erhaltene Kautionen (1-5 Jahre);passiv;3;;gnucash
+SKR04;3557;Erhaltene Kautionen (größer 5 Jahre);passiv;3;;gnucash
+SKR04;3560;Darlehen;passiv;3;;gnucash
+SKR04;3561;Darlehen bis 1 Jahr;passiv;3;;gnucash
+SKR04;3564;Darlehen 1-5 Jahre;passiv;3;;gnucash
+SKR04;3567;Darlehen g. 5 Jahre;passiv;3;;gnucash
+SKR04;3570;(frei, in Bilanz kein Restlaufzeitvermerk);passiv;3;;gnucash
+SKR04;3599;Gegenkonto 3500-3569 bei Aufteilung der Konten 3570-3598;passiv;3;;gnucash
+SKR04;3600;Agenturwarenabrechnung;passiv;3;;gnucash
+SKR04;3610;Kreditkartenabrechnung;passiv;3;;gnucash
+SKR04;3611;Verbindlichkeiten gegenüber Arbeitsgemeinschaften;passiv;3;;gnucash
+SKR04;3612;Neutralisierung aufwandswirksamer Sachverhalte für § 4 Abs. 3 EStG;passiv;3;;gnucash
+SKR04;3613;Ergebnisneutrale Sachverhalte für § 4 Abs. 3 EStG;passiv;3;;gnucash
+SKR04;3620;Gewinnverfügungskonto stille Gesellschafter;passiv;3;;gnucash
+SKR04;3630;Sonstige Verrechnungskonten;passiv;3;;gnucash
+SKR04;3634;Verbindlichkeiten gegenüber Gesellschaft/Gesamthand;passiv;3;;gnucash
+SKR04;3635;Sonstige Verbindlichkeiten aus genossenschaftlicher Rückvergütung;passiv;3;;gnucash
+SKR04;3640;Verbindlichkeiten gegenüber GmbH-Gesellschaftern;passiv;3;;gnucash
+SKR04;3641;Restlaufzeit bis 1 Jahr;passiv;3;;gnucash
+SKR04;3642;Restlaufzeit 1 bis 5 Jahre;passiv;3;;gnucash
+SKR04;3643;Restlaufzeit größer 5 Jahre;passiv;3;;gnucash
+SKR04;3645;Verbindlichkeiten gegenüber persönlich haftenden Gesellschaftern;passiv;3;;gnucash
+SKR04;3646;Restlaufzeit bis 1 Jahr;passiv;3;;gnucash
+SKR04;3647;Restlaufzeit 1 bis 5 Jahre;passiv;3;;gnucash
+SKR04;3648;Restlaufzeit größer 5 Jahre;passiv;3;;gnucash
+SKR04;3650;Verbindlichkeiten gegenüber Kommanditisten;passiv;3;;gnucash
+SKR04;3651;Restlaufzeit bis 1 Jahr;passiv;3;;gnucash
+SKR04;3652;Restlaufzeit 1 bis 5 Jahre;passiv;3;;gnucash
+SKR04;3653;Restlaufzeit größer 5 Jahre;passiv;3;;gnucash
+SKR04;3655;Verbindlichkeiten gegenüber stillen Gesellschaftern;passiv;3;;gnucash
+SKR04;3656;Restlaufzeit bis 1 Jahr;passiv;3;;gnucash
+SKR04;3657;Restlaufzeit 1 bis 5 Jahre;passiv;3;;gnucash
+SKR04;3658;Restlaufzeit größer 5 Jahre;passiv;3;;gnucash
+SKR04;3695;Verrechnung geleistete Anzahlungen;passiv;3;;gnucash
+SKR04;3700;Verbindlichkeiten aus Betriebssteuern und -abgaben;passiv;3;;gnucash
+SKR04;3701;Verbindl. Betriebsst. und -abgaben (b. 1 J);passiv;3;;gnucash
+SKR04;3710;Verbindl. Betriebsst. und -abgaben (1-5 J);passiv;3;;gnucash
+SKR04;3715;Verbindl. Betriebsst. und -abgaben (g. 5 J);passiv;3;;gnucash
+SKR04;3720;Verbindlichkeiten aus Lohn und Gehalt;passiv;3;;gnucash
+SKR04;3725;Verbindlichkeiten für Einbehaltungen von Arbeitnehmern;passiv;3;;gnucash
+SKR04;3726;Verbindlichkeiten aus an das Finanzamt abzuführendem Bauabzugsbetrag;passiv;3;;gnucash
+SKR04;3730;Verbindlichkeiten aus Lohn- und Kirchensteuer;passiv;3;;gnucash
+SKR04;3731;Solidaritätszuschlag;passiv;3;;scka
+SKR04;3732;Kirchensteuer;passiv;3;;scka
+SKR04;3740;Verbindlichkeiten im Rahmen der sozialen Sicherheit;passiv;3;;gnucash
+SKR04;3741;Verbindlichk. soziale Sicherheit (b. 1 J);passiv;3;;gnucash
+SKR04;3750;Verbindlichk. soziale Sicherheit (1-5 J);passiv;3;;gnucash
+SKR04;3755;Verbindlichk. soziale Sicherheit (g. 5 J);passiv;3;;gnucash
+SKR04;3759;Voraussichtliche Beitragsschuld gegenüber den Sozialversicherungsträgern;passiv;3;;gnucash
+SKR04;3760;Verbindlichkeiten aus Einbehaltungen;passiv;3;;gnucash
+SKR04;3761;Verbindlichkeiten für Verbrauchsteuern;passiv;3;;gnucash
+SKR04;3770;Verbindlichkeiten aus Vermögensbildung;passiv;3;;gnucash
+SKR04;3771;Verbindlichk. Vermögensbildung (b. 1 J);passiv;3;;gnucash
+SKR04;3780;Verbindlichk. Vermögensbildung (1-5 J);passiv;3;;gnucash
+SKR04;3785;Verbindlichk. Vermögensbildung (g. 5 J);passiv;3;;gnucash
+SKR04;3786;Ausgegebene Geschenkgutscheine;passiv;3;;gnucash
+SKR04;3790;Lohn- und Gehaltsverrechnungskonto;passiv;3;;gnucash
+SKR04;3791;Lohn- und Gehaltsverrechnung nach § 11 Abs. 2 Satz 2 EStG für § 4 Abs. 3 EStG;passiv;3;;gnucash
+SKR04;3796;Verbindlichkeiten im Rahmen der sozialen Sicherheit;passiv;3;;gnucash
+SKR04;3798;Umsatzsteuer aus im anderen EU-Land steuerpflichtigen elektronischen Dienstleistungen;passiv;3;;gnucash
+SKR04;3799;Steuerzahlungen aus im anderen EU-Land steuerpflichtigen Dienstleistungen;passiv;3;;gnucash
+SKR04;3800;Umsatzsteuer;passiv;3;;gnucash
+SKR04;3801;Umsatzsteuer 7 %;passiv;3;;elager
+SKR04;3802;Umsatzsteuer aus innergemeinschaftlichem Erwerb;passiv;3;;gnucash
+SKR04;3803;Umsatzsteuer 5 %;passiv;3;;gnucash
+SKR04;3804;Umsatzsteuer aus innergemeinschaftlichem Erwerb 19 %;passiv;3;;gnucash
+SKR04;3805;Umsatzsteuer 16%;passiv;3;;gnucash
+SKR04;3806;Umsatzsteuer 19 %;passiv;3;;elager
+SKR04;3807;Umsatzsteuer aus im Inland steuerpflichtigenEU-Lieferungen;passiv;3;;gnucash
+SKR04;3808;Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen 19 %;passiv;3;;gnucash
+SKR04;3809;Umsatzsteuer aus innergemeinschaftlichem Erwerb ohne Vorsteuerabzug;passiv;3;;gnucash
+SKR04;3810;Umsatzsteuer nicht fällig;passiv;3;;gnucash
+SKR04;3811;Umsatzsteuer nicht fällig 7%;passiv;3;;gnucash
+SKR04;3812;Umsatzsteuer nicht fällig aus im Inland steuerpflichtigen EU-Lieferungen;passiv;3;;gnucash
+SKR04;3813;Umsatzsteuer nicht fällig 5 %;passiv;3;;gnucash
+SKR04;3814;Umsatzsteuer nicht fällig aus im Inland steuerpflichtigen EU-Lieferungen 19 %;passiv;3;;gnucash
+SKR04;3815;Umsatzsteuer nicht fällig 16%;passiv;3;;gnucash
+SKR04;3816;Umsatzsteuer nicht fällig 19%;passiv;3;;gnucash
+SKR04;3817;Umsatzsteuer aus im anderen EU-Land steuerpflichtigen Lieferungen;passiv;3;;gnucash
+SKR04;3818;Umsatzsteuer aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen/Werklieferungen;passiv;3;;gnucash
+SKR04;3819;Umsatzsteuer aus Erwerb als letzter Abnehmer innerhalb eines Dreiecksgeschäfts;passiv;3;;gnucash
+SKR04;3820;Umsatzsteuervorauszahlungen;passiv;3;;gnucash
+SKR04;3830;Umsatzsteuervorauszahlungen 1/11;passiv;3;;gnucash
+SKR04;3831;Umsatzsteuer aus im Inland steuerpflichtigen EU-Lieferungen, nur OSS;passiv;3;;gnucash
+SKR04;3832;Nachsteuer;passiv;3;;gnucash
+SKR04;3834;USt EG-Erwerb Neufahrzeuge ohne UStID;passiv;3;;gnucash
+SKR04;3835;Umsatzsteuer nach §13b UStG;passiv;3;;gnucash
+SKR04;3837;Umsatzsteuer nach § 13b UStG 19 %;passiv;3;;gnucash
+SKR04;3838;Umsatzsteuer nach § 13b UStG 16 %;passiv;3;;gnucash
+SKR04;3839;Umsatzsteuer nach §13a UStG;passiv;3;;gnucash
+SKR04;3840;Umsatzsteuer laufendes Jahr;passiv;3;;gnucash
+SKR04;3841;Umsatzsteuer Vorjahr;passiv;3;;gnucash
+SKR04;3845;Umsatzsteuer frühere Jahre;passiv;3;;gnucash
+SKR04;3850;Aufgeschobene Einfuhr-Umsatzsteuer;passiv;3;;gnucash
+SKR04;3851;In Rechnung unberechtigt ausgewiesene und geschuldete Steuerbeträge;passiv;3;;gnucash
+SKR04;3854;Steuerzahlungen an andere EG-Länder;passiv;3;;gnucash
+SKR04;3860;Verbindlichkeiten aus Umsatzsteuer-Vorauszahlungen;passiv;3;;gnucash
+SKR04;3865;Umsatzsteuer in Folgeperiode fällig (§§ 13 Abs. 1 Nr. 6 und 13b Abs. 2 UStG);passiv;3;;gnucash
+SKR04;3900;Passive Rechnungsabgrenzung;passiv;3;;gnucash
+SKR04;3950;Abgrenzungen zur unterjährigen Kostenverrechnung für BWA;passiv;3;;gnucash
+SKR04;4000;Umsatzerlöse;ertrag;4;;gnucash
+SKR04;4100;Steuerfreie Umsätze §4 Nr. 8 ff UStG;ertrag;4;;gnucash
+SKR04;4105;Steuerfreie Umsätze nach § 4 Nr. 12 UStG (Vermietung und Verpachtung);ertrag;4;;gnucash
+SKR04;4110;Sonstige steuerfr. Umsätze Inland;ertrag;4;;gnucash
+SKR04;4120;Steuerfreie Umsätze § 4 Nr. 1a UStG (Ausfuhr Drittland);ertrag;4;;elager
+SKR04;4125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG;ertrag;4;;elager
+SKR04;4130;Innergemeinschaftl. Dreiecksgeschäft, Lieferung des ersten Abnehmers (§25b Abs. 2 UStG);ertrag;4;;gnucash
+SKR04;4135;Steuerfr. EG-Lief.v.Neufahrzg.ohne UStID;ertrag;4;;gnucash
+SKR04;4136;Umsatzerlöse nach §§ 25 und 25a UStG 19 % USt;ertrag;4;;gnucash
+SKR04;4138;Umsatzerlöse nach §§ 25 und 25a UStG ohne USt;ertrag;4;;gnucash
+SKR04;4139;Umsatzerlöse aus Reiseleistungen § 25 Abs. 2 UStG, steuerfrei;ertrag;4;;gnucash
+SKR04;4140;Steuerfreie Umsätze Offshore usw.;ertrag;4;;gnucash
+SKR04;4145;Steuerfreie Umsätze §4 Nr.14 ff UStG (Heilberufe);ertrag;4;;scka
+SKR04;4150;Steuerfreie Umsätze §4 Nr. 2-7 UStG;ertrag;4;;gnucash
+SKR04;4160;Steuerfreie Umsätze ohne Vorsteuerabzug zum Gesamtumsatz gehörend, § 4 UStG;ertrag;4;;gnucash
+SKR04;4165;Steuerfreie Umsätze ohne Vorsteuerabzug zum Gesamtumsatz gehörend;ertrag;4;;gnucash
+SKR04;4180;Erlöse die mit den Durchschnittssätzen des §24 UStG versteuert werden;ertrag;4;;gnucash
+SKR04;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG;ertrag;4;Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer;elager
+SKR04;4186;Erlöse Geldspielautomaten 16% USt;ertrag;4;;gnucash
+SKR04;4190;Erlöse aus im Inland steuerpflichtigen EU-Lieferungen;ertrag;4;;scka
+SKR04;4200;Erlöse;ertrag;4;;gnucash
+SKR04;4300;Erlöse 7 % USt;ertrag;4;;elager
+SKR04;4310;Erlöse aus im Inland steuerpflichtigen EG Lieferungen 7% USt;ertrag;4;;gnucash
+SKR04;4315;Erlöse aus im Inland steuerpflichtigen EG Lieferungen 19% USt;ertrag;4;;gnucash
+SKR04;4320;Erlöse aus im anderen EG-Land steuerpflichtigen Lieferungen;ertrag;4;;gnucash
+SKR04;4331;Erlöse aus im anderen EU-Land steuerpflichtigen elektronischen Dienstleistungen;ertrag;4;;gnucash
+SKR04;4333;Erlöse 5 % USt;ertrag;4;;gnucash
+SKR04;4334;Erlöse 7 % USt;ertrag;4;;gnucash
+SKR04;4335;Erlöse aus Lieferungen von Mobilfunkgeräten, Tablet-Computern, Spielekonsolen und integrierten Schaltkreisen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet;ertrag;4;;gnucash
+SKR04;4336;Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet;ertrag;4;;elager
+SKR04;4337;Erlöse aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet;ertrag;4;;elager
+SKR04;4338;Erlöse aus im Drittland steuerbaren Leistungen, im Inland nicht steuerbare Umsätze;ertrag;4;;gnucash
+SKR04;4339;Erlöse aus im anderen EG-Land steuerbaren Leistungen, im Inland nicht steuerbare Umsätze;ertrag;4;;gnucash
+SKR04;4340;Umsatzerlöse 16% USt;ertrag;4;;gnucash
+SKR04;4400;Erlöse 19 % USt;ertrag;4;;elager
+SKR04;4410;Erlöse 19 % USt;ertrag;4;;gnucash
+SKR04;4449;Erlöse aus im Inland steuerpflichtigen elektronischen Dienstleistungen 19 % USt;ertrag;4;;gnucash
+SKR04;4499;Nebenerlöse (Bezug zu Materialaufwand);ertrag;4;;gnucash
+SKR04;4500;Sonderbetriebseinnahmen, Tätigkeitsvergütung;ertrag;4;;gnucash
+SKR04;4501;Sonderbetriebseinnahmen, Miet-/Pachteinnahmen;ertrag;4;;gnucash
+SKR04;4502;Sonderbetriebseinnahmen, Zinseinnahmen;ertrag;4;;gnucash
+SKR04;4503;Sonderbetriebseinnahmen, Haftungsvergütung;ertrag;4;;gnucash
+SKR04;4504;Sonderbetriebseinnahmen, Pensionszahlungen;ertrag;4;;gnucash
+SKR04;4505;Sonderbetriebseinnahmen, sonstige Sonderbetriebseinnahmen;ertrag;4;;gnucash
+SKR04;4510;Erlöse Abfallverwertung;ertrag;4;;gnucash
+SKR04;4519;Erlöse aus Vermietung/Verpachtung 19% USt;ertrag;4;;scka
+SKR04;4520;Erlöse Leergut;ertrag;4;;gnucash
+SKR04;4560;Provisionsumsätze;ertrag;4;;gnucash
+SKR04;4564;Provisionsumsätze, steuerfrei § 4 Nr. 8 ff. UStG;ertrag;4;;gnucash
+SKR04;4565;Provisionsumsätze, steuerfrei § 4 Nr. 5 UStG;ertrag;4;;gnucash
+SKR04;4566;Provisionsumsätze 7 % USt;ertrag;4;;gnucash
+SKR04;4569;Provisionsumsätze 19 % USt;ertrag;4;;gnucash
+SKR04;4570;Sonstige Erträge aus Provisionen, Lizenzen und Patenten;ertrag;4;;gnucash
+SKR04;4574;Sonstige Erträge aus Provisionen, Lizenzen und Patenten, steuerfrei § 4 Nr. 8 ff. UStG;ertrag;4;;gnucash
+SKR04;4575;Sonstige Erträge aus Provisionen, Lizenzen und Patenten, steuerfrei § 4 Nr. 5 UStG;ertrag;4;;gnucash
+SKR04;4576;Sonstige Erträge aus Provisionen, Lizenzen und Patenten 7 % USt;ertrag;4;;gnucash
+SKR04;4579;Sonstige Erträge aus Provisionen, Lizenzen und Patenten 19 % USt;ertrag;4;;gnucash
+SKR04;4580;Statistisches Konto Erlöse zum allgemeinen Umsatzsteuersatz (EÜR);ertrag;4;;gnucash
+SKR04;4581;Statistisches Konto Erlöse zum ermäßigten Umsatzsteuersatz (EÜR);ertrag;4;;gnucash
+SKR04;4582;Statistisches Konto Erlöse steuerfrei und nicht steuerbar (EÜR);ertrag;4;;gnucash
+SKR04;4589;Gegenkonto 4580 - 4582 bei Aufteilung der Erlöse nach Steuersätzen (EÜR);ertrag;4;;gnucash
+SKR04;4590;Sachbezüge 19% USt;ertrag;4;;scka
+SKR04;4600;Unentgeltliche Wertabgaben;ertrag;4;;gnucash
+SKR04;4605;Entnahme von Gegenständen ohne USt;ertrag;4;;gnucash
+SKR04;4610;Entnahme Unternehmer (Waren) 7% USt;ertrag;4;;gnucash
+SKR04;4616;Entnahme durch den Unternehmer für Zwecke außerhalb des Unternehmens (Waren) 7 % USt;ertrag;4;;gnucash
+SKR04;4619;Entnahme Unternehmer (Waren) ohne USt;ertrag;4;;gnucash
+SKR04;4620;Entnahme Unternehmer (Waren) 16% USt;ertrag;4;;gnucash
+SKR04;4630;Verwendung von Gegenständen 7% USt;ertrag;4;;gnucash
+SKR04;4636;Verwendung von Gegenständen für Zwecke außerhalb des Unternehmens 7 % USt;ertrag;4;;gnucash
+SKR04;4637;Verwendung von Gegenständen für Zwecke außerhalb des Unternehmens ohne USt;ertrag;4;;gnucash
+SKR04;4638;Verwendung von Gegenständen für Zwecke außerhalb des Unternehmens ohne USt (Telefon-Nutzung);ertrag;4;;gnucash
+SKR04;4639;Verwendung von Gegenst.(Kfz) ohne USt;ertrag;4;;gnucash
+SKR04;4640;Verwendung von Gegenständen 19% USt;ertrag;4;;gnucash
+SKR04;4645;Verwendung von Gegenst. (Kfz) 19% USt;ertrag;4;;gnucash
+SKR04;4646;Verwendung von Gegenst. (Tel) 19% USt;ertrag;4;;gnucash
+SKR04;4650;Unentgeltl. Erbringung Leist. 7% USt;ertrag;4;;gnucash
+SKR04;4656;Unentgeltliche Erbringung einer sonstigen Leistung 7 % USt;ertrag;4;;gnucash
+SKR04;4659;Unentgeltl. Erbringung Leist. ohne USt;ertrag;4;;gnucash
+SKR04;4660;Unentgeltl. Erbringung Leist. 19% USt;ertrag;4;;gnucash
+SKR04;4670;Unentgeltl. Zuwend. von Waren 7% USt;ertrag;4;;gnucash
+SKR04;4676;Unentgeltliche Zuwendung von Waren 7 % USt;ertrag;4;;gnucash
+SKR04;4679;Unentgeltl. Zuwend. von Waren ohne USt;ertrag;4;;gnucash
+SKR04;4680;Unentgeltl. Zuwend. von Waren 19% USt;ertrag;4;;gnucash
+SKR04;4686;Unentgeltl. Zuwend. Gegenstände 19% USt;ertrag;4;;gnucash
+SKR04;4689;Unentgeltl. Zuwend. Gegenstände ohne USt;ertrag;4;;gnucash
+SKR04;4690;Nicht steuerbare Umsätze;ertrag;4;;gnucash
+SKR04;4695;Umsatzsteuer-Vergütungen;ertrag;4;;gnucash
+SKR04;4699;Direkt mit dem Umsatz verbundene Steuern;ertrag;4;;gnucash
+SKR04;4700;Erlösschmälerungen;ertrag;4;;gnucash
+SKR04;4701;Erlösschmälerungen für steuerfreie Umsätze nach § 4 Nr. 8 ff. UStG;ertrag;4;;gnucash
+SKR04;4702;Erlösschmälerungen für steuerfreie Umsätze nach § 4 Nr. 2 bis 7 UStG;ertrag;4;;gnucash
+SKR04;4703;Erlösschmälerungen für sonstige steuerfreie Umsätze ohne Vorsteuerabzug;ertrag;4;;gnucash
+SKR04;4704;Erlösschmälerungen für sonstige steuerfreie Umsätze mit Vorsteuerabzug;ertrag;4;;gnucash
+SKR04;4705;Erlösschmälerungen steuerfrei §4 Nr. 1a;ertrag;4;;gnucash
+SKR04;4706;Erlösschmälerungen für steuerfreie innergemeinschaftliche Dreiecksgeschäfte nach § 25b Abs. 2 und 4 UStG;ertrag;4;;gnucash
+SKR04;4710;Erlösschmälerungen 7% USt;ertrag;4;;gnucash
+SKR04;4720;Erlösschmälerungen 19% USt;ertrag;4;;gnucash
+SKR04;4724;Erlösschmälerungen steuerfr. EG-Lief.;ertrag;4;;gnucash
+SKR04;4725;Erlösschmälerung EG-Lieferung 7% USt;ertrag;4;;gnucash
+SKR04;4726;Erlösschmälerung EG-Lieferung 19% USt;ertrag;4;;gnucash
+SKR04;4727;Erlösschmäl.i.and.EG-Ld.stpfl.Liefer.;ertrag;4;;gnucash
+SKR04;4730;Gewährte Skonti;ertrag;4;;elager
+SKR04;4731;Gewährte Skonti 7 % USt;ertrag;4;;elager
+SKR04;4732;Gewährte Skonti 5 % USt;ertrag;4;;gnucash
+SKR04;4735;Gewährte Skonti 16% USt;ertrag;4;;gnucash
+SKR04;4736;Gewährte Skonti 19 % USt;ertrag;4;;elager
+SKR04;4738;Gewährte Skonti aus Lieferungen von Mobilfunkgeräten etc., für die der Leistungsempfänger die Umsatzsteuer nach § 13b Abs. 2 Nr. 10 UStG schuldet;ertrag;4;;gnucash
+SKR04;4740;Gutschriften;ertrag;4;;scka
+SKR04;4741;Gewährte Skonti aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet;ertrag;4;;gnucash
+SKR04;4742;Gewährte Skonti aus Erlösen aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet;ertrag;4;;gnucash
+SKR04;4743;Gewährte Skonti aus steuerfreien innergemeinschaftlichen Lieferungen § 4 Nr. 1b UStG;ertrag;4;;gnucash
+SKR04;4745;Gewährte Skonti aus im Inland steuerpflichtigen EU-Lieferungen;ertrag;4;;gnucash
+SKR04;4746;Gewährte Skonti aus im Inland steuerpflichtigen EU-Lieferungen 7 % USt;ertrag;4;;gnucash
+SKR04;4747;Gewährte Skonti aus im Inland steuerpflichtigen EU-Lieferungen 5 % USt;ertrag;4;;gnucash
+SKR04;4748;Gewährte Skonti aus im Inland steuerpflichtigen EU-Lieferungen 19 % USt;ertrag;4;;gnucash
+SKR04;4749;Gewährte Skonti aus im Inland steuerpflichtigen EU-Lieferungen 16 % USt;ertrag;4;;gnucash
+SKR04;4750;Gewährte Boni 7 % USt;ertrag;4;;gnucash
+SKR04;4760;Gewährte Boni 19 % USt;ertrag;4;;gnucash
+SKR04;4769;Gewährte Boni;ertrag;4;;gnucash
+SKR04;4770;Gewährte Rabatte;ertrag;4;;gnucash
+SKR04;4780;Gewährte Rabatte 7% USt;ertrag;4;;gnucash
+SKR04;4790;Gewährte Rabatte 19% USt;ertrag;4;;gnucash
+SKR04;4800;Bestandsveränderungen fertige Erzeugnisse;ertrag;4;;gnucash
+SKR04;4810;Bestandsveränd.unfertige Erzeugnisse;ertrag;4;;gnucash
+SKR04;4815;Bestandsveränderung unfertige Leistung;ertrag;4;;gnucash
+SKR04;4816;Bestandsveränderung Bauaufträge;ertrag;4;;gnucash
+SKR04;4818;Bestandsveränderung Aufträge in Arbeit;ertrag;4;;gnucash
+SKR04;4820;Andere aktivierte Eigenleistungen;ertrag;4;;gnucash
+SKR04;4824;Aktivierte Eigenleistungen (den Herstellungskosten zurechenbare Fremdkapitalzinsen);ertrag;4;;gnucash
+SKR04;4825;Aktivierte Eigenleistungen zur Erstellung von selbst geschaffenen immateriellen Vermögensgegenständen;ertrag;4;;gnucash
+SKR04;4830;Sonstige betriebliche Erträge;ertrag;4;;gnucash
+SKR04;4832;Sonstige betriebliche Erträge von verbundenen Unternehmen;ertrag;4;;gnucash
+SKR04;4833;Andere Nebenerlöse;ertrag;4;;gnucash
+SKR04;4834;Sonstige Erträge betrieblich und regelmäßig 16 % USt;ertrag;4;;gnucash
+SKR04;4835;Sonstige betriebl. regelm. Erträge;ertrag;4;;gnucash
+SKR04;4836;Sonstige Erträge betriebl., regelm. 19%;ertrag;4;;gnucash
+SKR04;4837;Sonstige betriebsfr.regelm. Erträge;ertrag;4;;gnucash
+SKR04;4839;Sonstige Erträge unregelmäßig;ertrag;4;;gnucash
+SKR04;4840;Erträge aus der Währungsumrechnung;ertrag;4;;gnucash
+SKR04;4841;Sonstige Erträge betrieblich und regelmäßig, steuerfrei § 4 Nr. 8 ff. UStG;ertrag;4;;gnucash
+SKR04;4842;Sonstige betriebliche Erträge, steuerfrei z. B. § 4 Nr. 2 bis 7 UStG;ertrag;4;;gnucash
+SKR04;4843;Erträge Bewertung Finanzmittelfonds;ertrag;4;;gnucash
+SKR04;4844;Erlöse Sachanlageverkäufe steuerfrei §4 Nr. 1a;ertrag;4;;gnucash
+SKR04;4845;Erlöse aus Verkäufen Sachanlagevermögen 19 % USt (bei Buchgewinn);ertrag;4;;gnucash
+SKR04;4847;Erträge aus der Währungsumrechnung (nicht § 256a HGB);ertrag;4;;gnucash
+SKR04;4848;Erlöse Sachanlageverkäufe steuerfrei §4 Nr. 1b;ertrag;4;;gnucash
+SKR04;4849;Erlöse Sachanlageverkäufe;ertrag;4;;gnucash
+SKR04;4850;Erlöse Verkäufe immat.Vermögensgegenst;ertrag;4;;gnucash
+SKR04;4851;Erlöse a. Verkäufen Finanzanlagen;ertrag;4;;gnucash
+SKR04;4852;Erlöse aus Verkäufen Finanzanlagen § 3 Nr. 40 EStG bzw. § 8b Abs. 2 KStG (bei Buchgewinn);ertrag;4;;gnucash
+SKR04;4855;Anlagenabgänge Sachanlagen;ertrag;4;;gnucash
+SKR04;4856;Anlagenabgänge immaterielle Vermögensgegenstände;ertrag;4;;gnucash
+SKR04;4857;Abgänge Finanzanlagen;ertrag;4;;gnucash
+SKR04;4858;Anlagenabgänge Finanzanlagen 100 %/50 % steuerfrei;ertrag;4;;gnucash
+SKR04;4860;Grundstückserträge;ertrag;4;;gnucash
+SKR04;4861;Erlöse aus Vermietung und Verpachtung, umsatzsteuerfrei § 4 Nr. 12 UStG;ertrag;4;;gnucash
+SKR04;4862;Erlöse aus Vermietung und Verpachtung 19 % USt;ertrag;4;;gnucash
+SKR04;4865;Erlöse aus Verkäufen von Wirtschaftsgütern des Umlaufvermögens 19 % USt für § 4 Abs. 3 Satz 4 EStG;ertrag;4;;gnucash
+SKR04;4866;Erlöse aus Verkäufen von Wirtschaftsgütern des Umlaufvermögens, umsatzsteuerfrei § 4 Nr. 8 ff. UStG i. V. m. § 4 Abs. 3 Satz 4 EStG;ertrag;4;;gnucash
+SKR04;4867;Erlöse aus Verkäufen von Wirtschaftsgütern des Umlaufvermögens, umsatzsteuerfrei § 4 Nr. 8 ff. UStG i. V. m. § 4 Abs. 3 Satz 4 EStG, § 3 Nr. 40 EStG bzw. § 8b Abs. 2 KStG;ertrag;4;;gnucash
+SKR04;4869;Erlöse aus Verkäufen von Wirtschaftsgütern des Umlaufvermögens nach § 4 Abs. 3 Satz 4 EStG;ertrag;4;;gnucash
+SKR04;4900;Erträge aus Abgang von Gegenständen des Anlagevermögens;ertrag;4;;gnucash
+SKR04;4901;Erträge aus der Veräußerung von Anteilen an Kapitalgesellschaften 100 %/50 % steuerfrei;ertrag;4;;gnucash
+SKR04;4905;Erträge aus dem Abgang von Gegenständen des Umlaufvermögens außer Vorräten;ertrag;4;;gnucash
+SKR04;4906;Erträge aus dem Abgang von Gegenständen des Umlaufvermögens (außer Vorräten) 100%/50% steuerfrei;ertrag;4;;gnucash
+SKR04;4910;Erträge aus Zuschreibungen des Sachanlagevermögen;ertrag;4;;gnucash
+SKR04;4911;Erträge aus Zuschreibungen des immateriellen Anlagevermög.;ertrag;4;;gnucash
+SKR04;4912;Erträge aus Zuschreibungen des Finanzanlagevermögens;ertrag;4;;gnucash
+SKR04;4913;Erträge aus Zuschreibungen des Finanzanlagevermögens 100 %/50 % steuerfrei;ertrag;4;;gnucash
+SKR04;4914;Erträge aus Zuschreibungen des anderen Anlagevermögens 100 %/50 % steuerfrei;ertrag;4;;gnucash
+SKR04;4915;Erträge aus Zuschreibungen des Umlaufvermögens außer Vorräten;ertrag;4;;gnucash
+SKR04;4916;Erträge aus Zuschreibungen des Umlaufvermögens 100 % /50 % steuerfrei;ertrag;4;;gnucash
+SKR04;4920;Erträge aus der Herabsetzung der Pauschalwertberichtigung zu Forderungen;ertrag;4;;gnucash
+SKR04;4923;Erträge aus der Herabsetzung der Einzelwertberichtigung zu Forderungen;ertrag;4;;gnucash
+SKR04;4925;Erträge aus abgeschriebenen Forderungen;ertrag;4;;gnucash
+SKR04;4927;Erträge aus der Auflösung einer steuerlichen Rücklage nach § 6b Abs. 3 EStG;ertrag;4;;gnucash
+SKR04;4928;Erträge aus der Auflösung einer steuerlichen Rücklage nach § 6b Abs. 10 EStG;ertrag;4;;gnucash
+SKR04;4929;Erträge aus der Auflösung der Rücklage für Ersatzbeschaffung, R 6.6 EStR;ertrag;4;;gnucash
+SKR04;4930;Erträge aus der Auflösung von Rückstellungen;ertrag;4;;gnucash
+SKR04;4932;Erträge aus der steuerlich niedrigeren Bewertung von Rückstellungen;ertrag;4;;gnucash
+SKR04;4935;Erträge aus der Auflösung von Sonderposten mit Rücklageanteil (steuerfreie Rücklagen);ertrag;4;;gnucash
+SKR04;4937;Erträge aus der Auflösung von Sonderposten mit Rücklageanteil (Sonderabschreibungen);ertrag;4;;gnucash
+SKR04;4938;Erträge aus der Auflösung von Sonderposten mit Rücklageanteil (aus der Währungsumstellung auf den Euro);ertrag;4;;gnucash
+SKR04;4940;Verrechnete sonstige Sachbezüge (keine Waren);ertrag;4;;gnucash
+SKR04;4941;Sachbezüge 7% USt;ertrag;4;;gnucash
+SKR04;4945;Sachbezüge 19% USt;ertrag;4;;gnucash
+SKR04;4946;Verrechnete sonstige Sachbezüge;ertrag;4;;gnucash
+SKR04;4947;Verrechnete sonstige Sachbezüge aus Kfz-Gestellung 19 % USt;ertrag;4;;gnucash
+SKR04;4948;Verrechnete sonstige Sachbezüge 19 % USt;ertrag;4;;gnucash
+SKR04;4949;Verrechnete sonstige Sachbezüge ohne Umsatzsteuer;ertrag;4;;gnucash
+SKR04;4950;Sonstige betriebliche Erträge;ertrag;4;;scka
+SKR04;4955;Nicht steuerbare Umsätze;ertrag;4;;scka
+SKR04;4960;Periodenfremde Erträge;ertrag;4;;gnucash
+SKR04;4970;Versicherungsentschädigungen;ertrag;4;;gnucash
+SKR04;4972;Erstattungen Aufwendungsausgleichsgesetz;ertrag;4;;gnucash
+SKR04;4975;Investitionszuschüsse;ertrag;4;;gnucash
+SKR04;4980;Investitionszulagen;ertrag;4;;gnucash
+SKR04;4981;Steuerfreie Erträge aus der Auflösung von Sonderposten mit Rücklageanteil;ertrag;4;;gnucash
+SKR04;4982;Sonstige steuerfreie Betriebseinnahmen;ertrag;4;;gnucash
+SKR04;4987;Erträge aus der Aktivierung unentgeltlich erworbener Vermögensgegenstände;ertrag;4;;gnucash
+SKR04;4989;Kostenerstattungen, Rückvergütungen und Gutschriften für frühere Jahre;ertrag;4;;gnucash
+SKR04;4992;Erträge aus Verwaltungskostenumlagen;ertrag;4;;gnucash
+SKR04;5000;Aufwendungen für Roh-, Hilfs- und Betriebsstoffe und für bezogene Waren;aufwand;5;;gnucash
+SKR04;5020;Bestandsveränderungen Roh-, Hilfs- und Betriebsstoffe;aufwand;5;;scka
+SKR04;5100;Einkauf von Roh-,Hilfs- und Betriebsstoffen;aufwand;5;;gnucash
+SKR04;5110;Einkauf Roh-, Hilfs- und Betriebsstoffe 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5129;Einkauf Roh-, Hilfs- und Betriebsstoffe ohne Vorsteuerabzug;aufwand;5;;gnucash
+SKR04;5130;Einkauf Roh-, Hilfs- und Betriebsstoffe 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5160;Einkauf Roh-, Hilfs- und Betriebsstoffe, innergemeinschaftlicher Erwerb 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5162;Einkauf Roh-, Hilfs- und Betriebsstoffe, innergemeinschaftlicher Erwerb 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5167;Einkauf Roh-, Hilfs- und Betriebsstoffe, innergemeinschaftlicher Erwerb ohne Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5170;Einkauf Roh-, Hilfs- und Betriebsstoffe 5,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5171;Einkauf Roh-, Hilfs- und Betriebsstoffe 10,7 % / 9,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5175;Einkauf Roh-, Hilfs- und Betriebsstoffe aus einem USt-Lager § 13a UStG 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5176;Einkauf Roh-, Hilfs- und Betriebsstoffe aus einem USt-Lager § 13a UStG 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5189;Erwerb Roh-, Hilfs- und Betriebsstoffe als letzter Abnehmer innerhalb Dreiecksgeschäft 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5190;Energiestoffe;aufwand;5;;gnucash
+SKR04;5191;Energiestoffe (Fertigung) 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5192;Energiestoffe (Fertigung) 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5200;Wareneingang;aufwand;5;Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten;elager
+SKR04;5300;Wareneingang 7% Vorsteuer;aufwand;5;;gnucash
+SKR04;5347;Wareneingang 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5348;Wareneingang 5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5400;Wareneingang 19% Vorsteuer;aufwand;5;;gnucash
+SKR04;5418;Wareneingang 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5419;Wareneingang 16 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5420;lnnergemeinschaftlicher Erwerb 7% Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5425;Innergemeinschaftlicher Erwerb 19% Vorsteuer und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5430;lnnergemeinschaftlicher Erwerb ohne Vorsteuerabzug und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5435;lnnergemeinschaftlicher Erwerb ohne Vorsteuerabzug und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5440;Innergemeinschaftlicher Erwerb von Neufahrzeugen von Lieferanten ohne UStID 16% Vorsteuer und 16% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5500;Wareneingang steuerfrei;aufwand;5;;scka
+SKR04;5505;Wareneingang 5,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5540;Wareneingang zum Durchschnittssatz nach § 24 UStG 10,7 % / 9,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5550;Steuerfreier innergemeinschaftlicher Erwerb;aufwand;5;;gnucash
+SKR04;5551;Wareneingang im Drittland steuerbar;aufwand;5;;gnucash
+SKR04;5552;Erwerb 1. Abnehmer innerhalb eines Dreiecksgeschäftes;aufwand;5;;gnucash
+SKR04;5553;Erwerb Waren als letzter Abnehmer innerhalb Dreiecksgeschäft 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5558;Wareneingang im anderen EU-Land steuerbar;aufwand;5;;gnucash
+SKR04;5559;Steuerfreie Einfuhren;aufwand;5;;gnucash
+SKR04;5560;Waren aus einem Umsatzsteuerlager, 13a UStG 7% Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5565;Waren aus einem Umsatzsteuerlager, 13a UStG 16% Vorsteuer und 16% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5600;Nicht abziehbare Vorsteuer;aufwand;5;;gnucash
+SKR04;5610;Nicht abziehbare Vorsteuer 7%;aufwand;5;;gnucash
+SKR04;5660;Nicht abziehbare Vorsteuer 19%;aufwand;5;;gnucash
+SKR04;5700;Nachlässe;aufwand;5;;gnucash
+SKR04;5701;Nachlässe aus Einkauf Roh-, Hilfsund Betriebsstoffe;aufwand;5;;gnucash
+SKR04;5710;Nachlässe 7% Vorsteuer;aufwand;5;;gnucash
+SKR04;5714;Nachlässe aus Einkauf Roh-, Hilfsund Betriebsstoffe 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5715;Nachlässe aus Einkauf Roh-, Hilfsund Betriebsstoffe 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5717;Nachlässe aus Einkauf Roh-, Hilfsund Betriebsstoffe, innergemeinschaftlicher Erwerb 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5718;Nachlässe aus Einkauf Roh-, Hilfsund Betriebsstoffe, innergemeinschaftlicher Erwerb 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5720;Nachlässe 19% Vorsteuer;aufwand;5;;gnucash
+SKR04;5724;Nachlässe aus innergemeinschaftlichem Erwerb 7% Vorsteuer/USt;aufwand;5;;gnucash
+SKR04;5725;Nachlässe aus innergemeinschaftlichem Erwerb 19% Vorsteuer/USt;aufwand;5;;gnucash
+SKR04;5730;Erhaltene Skonti;aufwand;5;;gnucash
+SKR04;5731;Erhaltene Skonti 7% Vorsteuer;aufwand;5;;gnucash
+SKR04;5732;Erhaltene Skonti 5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5733;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe;aufwand;5;;gnucash
+SKR04;5734;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5735;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5736;Erhaltene Skonti 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5737;Erhaltene Skonti 16 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5738;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5739;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 16 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5740;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe aus steuerpflichtigem innergemeinschaftlichem Erwerb 16 % Vorsteuer und 16 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5741;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe aus steuerpflichtigem innergemeinschaftlichem Erwerb 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5742;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe aus steuerpflichtigem innergemeinschaftlichem Erwerb 5 % Vorsteuer und 5 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5743;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe aus steuerpflichtigem innergemeinschaftlichem Erwerb 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5744;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe aus steuerpflichtigem innergemeinschaftlichem Erwerb;aufwand;5;;gnucash
+SKR04;5745;Erhaltene Skonti aus steuerpflichtigem innergemeinschaftlichem Erwerb;aufwand;5;;gnucash
+SKR04;5746;Erhaltene Skonti aus steuerpflichtigem innergemeinschaftlichem Erwerb 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5747;Erhaltene Skonti aus steuerpflichtigem innergemeinschaftlichem Erwerb 5 % Vorsteuer und 5 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5748;Erhaltene Skonti aus steuerpflichtigem innergemeinschaftlichem Erwerb 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5749;Erhaltene Skonti aus steuerpflichtigem innergemeinschaftlichem Erwerb 16 % Vorsteuer und 16 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5750;Erhaltene Boni 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5753;Erhaltene Boni aus Einkauf Roh-, Hilfs- und Betriebsstoffe;aufwand;5;;gnucash
+SKR04;5754;Erhaltene Boni aus Einkauf Roh-, Hilfs- und Betriebsstoffe 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5755;Erhaltene Boni aus Einkauf Roh-, Hilfs- und Betriebsstoffe 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5760;Erhaltene Boni 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5769;Erhaltene Boni;aufwand;5;;gnucash
+SKR04;5770;Erhaltene Rabatte;aufwand;5;;gnucash
+SKR04;5780;Erhaltene Rabatte 7% Vorsteuer;aufwand;5;;gnucash
+SKR04;5783;Erhaltene Rabatte aus Einkauf Roh-, Hilfs- und Betriebsstoffe;aufwand;5;;gnucash
+SKR04;5784;Erhaltene Rabatte aus Einkauf Roh-, Hilfs- und Betriebsstoffe 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5785;Erhaltene Rabatte aus Einkauf Roh-, Hilfs- und Betriebsstoffe 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5788;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 10,7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5789;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 9,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5790;Erhaltene Rabatte 16% Vorsteuer;aufwand;5;;gnucash
+SKR04;5792;Erhaltene Skonti aus Erwerb Roh-, Hilfs- und Betriebsstoffe als letzter Abnehmer innerhalb Dreiecksgeschäft 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5793;Erhaltene Skonti aus Erwerb Waren als letzter Abnehmer innerhalb Dreiecksgeschäft 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5794;Erhaltene Skonti 5,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5796;Erhaltene Skonti 10,7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5797;Erhaltene Skonti 9,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5798;Erhaltene Skonti aus Einkauf Roh-, Hilfs- und Betriebsstoffe 5,5 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5800;Bezugsnebenkosten;aufwand;5;;gnucash
+SKR04;5810;Bestandsveränderungen unfertige Erzeugnisse;aufwand;5;;scka
+SKR04;5820;Leergut;aufwand;5;;gnucash
+SKR04;5840;Zölle und Einfuhrabgaben;aufwand;5;;gnucash
+SKR04;5860;Verrechnete Stoffkosten;aufwand;5;;gnucash
+SKR04;5880;Bestandsveränderungen;aufwand;5;;gnucash
+SKR04;5881;Bestandsveränderungen Waren;aufwand;5;;gnucash
+SKR04;5885;Bestandsveränderungen Roh-, Hilfs- und Betriebsstoffe;aufwand;5;;gnucash
+SKR04;5900;Fremdleistungen;aufwand;5;Bezogene Fremdleistungen;elager
+SKR04;5906;Fremdleistungen 19 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5908;Fremdleistungen 7 % Vorsteuer;aufwand;5;;gnucash
+SKR04;5909;Fremdleistungen ohne Vorsteuer;aufwand;5;;gnucash
+SKR04;5910;Bauleistungen eines im Inland ansässigen Unternehmers 7% Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5913;Sonstige Leistungen eines im anderen EU-Land ansässigen Unternehmers 7 % Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5915;Leistungen eines im Ausland ansässigen Unternehmers 7% Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5920;Bauleistungen eines im Inland ansässigen Unternehmers 19% Vorsteuer und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5923;Sonstige Leistungen eines im anderen EU-Land ansässigen Unternehmers 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5925;Leistungen eines im Ausland ansässigen Unternehmers 19% Vorsteuer und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5930;Bauleistungen eines im Inland ansässigen Unternehmers ohne Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5933;Sonstige Leistungen eines im anderen EU-Land ansässigen Unternehmers ohne Vorsteuer und 7 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5935;Leistungen eines im Ausland ansässigen Unternehmers ohne Vorsteuer und 7% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5940;Bauleistungen eines im Inland ansässigen Unternehmers ohne Vorsteuer und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5943;Sonstige Leistungen eines im anderen EU-Land ansässigen Unternehmers ohne Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5945;Leistungen eines im Ausland ansässigen Unternehmers ohne Vorsteuer und 19% Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5950;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird;aufwand;5;;gnucash
+SKR04;5951;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird 19 % Vorsteuer und 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5952;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird 16 % Vorsteuer und 16 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5953;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird ohne Vorsteuer aber mit Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5954;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird ohne Vorsteuer, mit 19 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5955;Erhaltene Skonti aus Leistungen, für die als Leistungsempfänger die Steuer nach § 13b UStG geschuldet wird ohne Vorsteuer, mit 16 % Umsatzsteuer;aufwand;5;;gnucash
+SKR04;5960;Leistungen nach § 13b UStG mit Vorsteuerabzug;aufwand;5;;gnucash
+SKR04;5965;Leistungen nach § 13b UStG ohne Vorsteuerabzug;aufwand;5;;gnucash
+SKR04;5970;Fremdleistungen (Miet- und Pachtzinsen bewegliche Wirtschaftsgüter);aufwand;5;;gnucash
+SKR04;5975;Fremdleistungen (Miet- und Pachtzinsen unbewegliche Wirtschaftsgüter);aufwand;5;;gnucash
+SKR04;5980;Fremdleistungen (Entgelte für Rechte und Lizenzen);aufwand;5;;gnucash
+SKR04;5985;Fremdleistungen (Vergütungen für die Überlassung von Wirtschaftsgütern - mit Sonderbetriebseinnahme korrespondierend);aufwand;5;;gnucash
+SKR04;6000;Löhne und Gehälter;aufwand;6;;gnucash
+SKR04;6010;Löhne;aufwand;6;;gnucash
+SKR04;6020;Gehälter;aufwand;6;;gnucash
+SKR04;6024;Geschäftsführergehälter der GmbH-Gesellschafter;aufwand;6;;gnucash
+SKR04;6026;Tantiemen;aufwand;6;;gnucash
+SKR04;6027;Geschäftsführergehälter;aufwand;6;;gnucash
+SKR04;6028;Vergütung an angestellte Mitunternehmer 15 EStG;aufwand;6;;gnucash
+SKR04;6029;Tantiemen Arbeitnehmer;aufwand;6;;gnucash
+SKR04;6030;Aushilfslöhne;aufwand;6;;gnucash
+SKR04;6035;Löhne für Minijobs;aufwand;6;;gnucash
+SKR04;6036;Pauschale Steuer für Minijobber;aufwand;6;;gnucash
+SKR04;6037;Pauschale Steuer für Gesellschafter-Geschäftsführer;aufwand;6;;gnucash
+SKR04;6038;Pauschale Steuer für angestellte Mitunternehmer § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6039;Pauschale Steuer für Arbeitnehmer;aufwand;6;;gnucash
+SKR04;6040;Pauschale Steuer für Aushilfen;aufwand;6;;gnucash
+SKR04;6045;Bedienungsgelder;aufwand;6;;gnucash
+SKR04;6050;Ehegattengehalt;aufwand;6;;gnucash
+SKR04;6060;Freiwillige soziale Aufwendungen, lohnsteuerpflichtig;aufwand;6;;gnucash
+SKR04;6066;Freiwillige Zuwendungen an Minijobber;aufwand;6;;gnucash
+SKR04;6067;Freiwillige Zuwendungen an Gesellschafter-Geschäftsführer;aufwand;6;;gnucash
+SKR04;6068;Freiwillige Zuwendungen an angestellte Mitunternehmer § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6069;Pauschale Steuer auf sonstige Bezüge;aufwand;6;;gnucash
+SKR04;6070;Krankengeldzuschüsse;aufwand;6;;gnucash
+SKR04;6071;Sachzuwendungen und Dienstleistungen an Minijobber;aufwand;6;;gnucash
+SKR04;6072;Sachzuwendungen und Dienstleistungen an Arbeitnehmer;aufwand;6;;gnucash
+SKR04;6073;Sachzuwendungen und Dienstleistungen an Gesellschafter-Geschäftsführer;aufwand;6;;gnucash
+SKR04;6074;Sachzuwendungen und Dienstleistungen an angestellte Mitunternehmer § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6075;Zuschüsse der Agenturen für Arbeit;aufwand;6;;gnucash
+SKR04;6076;Aufwendungen aus der Veränderung von Urlaubsrückstellungen;aufwand;6;;gnucash
+SKR04;6077;Aufwendungen aus der Veränderung von Urlaubsrückstellungen für Gesellschafter-Geschäftsführer;aufwand;6;;gnucash
+SKR04;6078;Aufwendungen aus der Veränderung von Urlaubsrückstellungen für angestellte Mitunternehmer § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6079;Aufwendungen aus der Veränderung von Urlaubsrückstellungen für Minijobber;aufwand;6;;gnucash
+SKR04;6080;Vermögenswirksame Leistungen;aufwand;6;;gnucash
+SKR04;6090;Fahrtkostenerstattung Wohnung / Arbeitsstätte;aufwand;6;;gnucash
+SKR04;6100;soziale Abgaben und Aufwendungen für Altersversorgung und Unterstützung;aufwand;6;;gnucash
+SKR04;6110;Gesetzlich soziale Aufwendungen;aufwand;6;;gnucash
+SKR04;6118;Gesetzliche soziale Aufwendungen für Mitunternehmer § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6120;Beiträge zur Berufsgenossenschaft;aufwand;6;;gnucash
+SKR04;6130;Freiwillige soziale Aufwendungen lohnsteuerfrei;aufwand;6;;gnucash
+SKR04;6140;Aufwendungen für Altersversorgung;aufwand;6;;gnucash
+SKR04;6147;Pauschale Steuer auf sonstige Bezüge;aufwand;6;;gnucash
+SKR04;6148;Aufwendungen für Altersversorgung für Mitunternehmer 15 EStG;aufwand;6;;gnucash
+SKR04;6149;Aufwendungen für Altersversorgung für Gesellschafter-Geschäftsführer;aufwand;6;;gnucash
+SKR04;6150;Versorgungskassen;aufwand;6;;gnucash
+SKR04;6160;Aufwendungen für Unterstützung;aufwand;6;;gnucash
+SKR04;6170;Sonstige soziale Abgaben;aufwand;6;;gnucash
+SKR04;6171;Soziale Abgaben für Minijobber;aufwand;6;;gnucash
+SKR04;6200;Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6201;Abschreibungen auf selbst geschaffene immaterielle Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6205;Abschreibungen auf den Geschäfts- oder Firmenwert;aufwand;6;;gnucash
+SKR04;6209;Außerplanmäßige Abschreibungen auf den Geschäfts- oder Firmenwert;aufwand;6;;gnucash
+SKR04;6210;Außerplanmäßige Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6211;Außerplanmäßige Abschreibungen auf selbst geschaffene immaterielle Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6220;Abschreibungen auf das Anlagevermögen;aufwand;6;;gnucash
+SKR04;6221;Abschreibungen auf Gebäude;aufwand;6;;gnucash
+SKR04;6222;Abschreibungen auf Kfz;aufwand;6;;gnucash
+SKR04;6223;Abschreibungen auf Gebäudeteil des häuslichen Arbeitszimmers;aufwand;6;;gnucash
+SKR04;6230;Außerplanmäßige Abschreibungen auf Sachanlagen;aufwand;6;;gnucash
+SKR04;6231;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung der Gebäude;aufwand;6;;gnucash
+SKR04;6232;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung der Kfz;aufwand;6;;gnucash
+SKR04;6233;Absetzung für außergewöhnliche technische und wirtschaftliche Abnutzung sonstiger Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6240;Abschreibungen auf Sachanlagen aufgrund steuerlicher Sondervorschriften;aufwand;6;;gnucash
+SKR04;6241;Sonderabschreibungen nach 7g Abs. 1 und 2 EStG (ohne Kfz);aufwand;6;;gnucash
+SKR04;6242;Sonderabschreibungen nach 7g Abs. 1 und 2 EStG (fr Kfz);aufwand;6;;gnucash
+SKR04;6243;Kürzung der Anschaffungs- oder Herstellungskosten nach § 7g Abs. 2 EStG (ohne Kfz);aufwand;6;;gnucash
+SKR04;6244;Kürzung der Anschaffungs- oder Herstellungskosten nach § 7g Abs. 2 EStG (für Kfz);aufwand;6;;gnucash
+SKR04;6245;Sonderabschreibungen nach § 7b EStG (Mietwohnungsneubau;aufwand;6;;gnucash
+SKR04;6249;Abzugsbetrag nach § 6b EStG;aufwand;6;;gnucash
+SKR04;6250;Kaufleasing;aufwand;6;;gnucash
+SKR04;6260;Sofortabschreibung geringwertiger Wirtschaftsgüter;aufwand;6;;elager
+SKR04;6262;Abschreibungen auf aktivierte geringwertige Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6264;Abschreibungen auf den Sammelposten Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6266;Außerplanmäßige Abschreibungen auf aktivierte geringwertige Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6270;Abschreibung auf Vermögensgegenstände des Umlaufvermögens;aufwand;6;;gnucash
+SKR04;6272;Abschreibungen auf Umlaufvermögen, steuerrechtlich bedingt;aufwand;6;;gnucash
+SKR04;6278;Abschreibungen auf Roh-, Hilfsund Betriebsstoffe/Waren (soweit unüblich hoch);aufwand;6;;gnucash
+SKR04;6279;Abschreibungen auf fertige und unfertige Erzeugnisse (soweit unüblich hoch);aufwand;6;;gnucash
+SKR04;6280;Forderungsverluste;aufwand;6;;gnucash
+SKR04;6281;Forderungsverluste 7% USt;aufwand;6;;gnucash
+SKR04;6286;Forderungsverluste 19 % USt (soweit unüblich hoch);aufwand;6;;gnucash
+SKR04;6290;Abschreibungen auf Forderungen gegenüber Kapitalgesellschaften, an denen eine Beteiligung besteht (soweit unüblich hoch), § 3c EStG bzw. § 8b Abs. 3 KStG;aufwand;6;;gnucash
+SKR04;6291;Abschreibungen auf Forderungen gegenüber Gesellschaftern und nahe stehenden Personen (soweit unüblich hoch), § 8b Abs. 3 KStG;aufwand;6;;gnucash
+SKR04;6300;sonstige betriebliche Aufwendungen;aufwand;6;;gnucash
+SKR04;6302;Interimskonto für Aufwendungen in einem anderen Land, bei denen eine Vorsteuervergütung möglich ist;aufwand;6;;gnucash
+SKR04;6303;Fremdleistungen und Fremdarbeiten;aufwand;6;;gnucash
+SKR04;6304;Sonstige betriebl.u.regelm.Aufwendungen;aufwand;6;;gnucash
+SKR04;6305;Raumkosten;aufwand;6;;gnucash
+SKR04;6310;Miete;aufwand;6;;gnucash
+SKR04;6312;Miete/Aufwendungen für doppelte Haushaltsführung Unternehmer;aufwand;6;;gnucash
+SKR04;6313;Gewerbesteuerlich zu berücksichtigende Miete §8 GewStG;aufwand;6;;gnucash
+SKR04;6314;Vergütungen an Mitunternehmer für die mietweise Überlassung ihrer Wirtschaftsgüter §16 EStG;aufwand;6;;gnucash
+SKR04;6315;Pacht;aufwand;6;;gnucash
+SKR04;6316;Leasing (unbewegliche Wirtschaftsgüter);aufwand;6;;gnucash
+SKR04;6317;Aufwendungen für gemietete oder gepachtete unbewegliche Wirtschaftsgüter, die gewerbesteuerlich hinzuzurechnen sind;aufwand;6;;gnucash
+SKR04;6318;GewStl. zu berücksichtigende Pacht §8 GewStG;aufwand;6;;gnucash
+SKR04;6319;Vergütungen an Mitunternehmer für die pachtweise Überlassung ihrer Wirtschaftsgüter §15 EStG;aufwand;6;;gnucash
+SKR04;6320;Heizung;aufwand;6;;gnucash
+SKR04;6325;Gas, Strom, Wasser;aufwand;6;;gnucash
+SKR04;6330;Reinigung;aufwand;6;;gnucash
+SKR04;6335;Instandhaltung betrieblicher Räume;aufwand;6;;gnucash
+SKR04;6340;Abgaben für betrieblich genutzen Grundbesitz;aufwand;6;;gnucash
+SKR04;6345;Sonstige Raumkosten;aufwand;6;;gnucash
+SKR04;6348;Aufwendungen für ein häusliches Arbeitszimmer (abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6349;Aufwendungen für ein häusliches Arbeitszimmer (nicht abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6350;Sonstige Grundstücksaufwendungen;aufwand;6;;gnucash
+SKR04;6352;Sonstige Grundstücksaufwendungen (neutral);aufwand;6;;gnucash
+SKR04;6390;Zuwendungen, Spenden, steuerlich nicht abziehbar;aufwand;6;;gnucash
+SKR04;6391;Zuwendungen, Spenden für wissenschaftliche und kulturelle Zwecke;aufwand;6;;gnucash
+SKR04;6392;Zuwendungen, Spenden für mildtätige Zwecke;aufwand;6;;gnucash
+SKR04;6393;Zuwendungen, Spenden für kirchliche, religiöse und gemeinntüzige Zwecke;aufwand;6;;gnucash
+SKR04;6394;Zuwendungen, Spenden an politische Parteien;aufwand;6;;gnucash
+SKR04;6395;Zuwendungen, Spenden an Stiftungen für gemeinnützige Zwecke i.S.d. §52 Abs. 2 Nr. 1-3 AO;aufwand;6;;gnucash
+SKR04;6396;Zuwendungen, Spenden an Stiftungen für gemeinnützige Zwecke i.S.d. §52 Abs. 2 Nr. 4 AO;aufwand;6;;gnucash
+SKR04;6397;Zuwendungen, Spenden an Stiftungen für kirchliche, religiöse und gemeinnützige Zwecke;aufwand;6;;gnucash
+SKR04;6398;Zuwendungen, Spenden an Stiftungen für wissenschaftliche, mildtätige, kulturelle Zwecke;aufwand;6;;gnucash
+SKR04;6400;Versicherungen;aufwand;6;;gnucash
+SKR04;6405;Versicherungen für Gebäude, die zum Betriebsvermögen gehören;aufwand;6;;gnucash
+SKR04;6410;Nettoprämie für Rückdeckung künftiger Versorgungsleistungen;aufwand;6;;gnucash
+SKR04;6420;Beiträge;aufwand;6;;gnucash
+SKR04;6430;Sonstige Abgaben;aufwand;6;;gnucash
+SKR04;6436;Steuerlich abzugsfähige Verspätungszuschläge und Zwangsgelder;aufwand;6;;gnucash
+SKR04;6437;Steuerlich nicht abzugsfähige Verspätungszuschläge und Zwangsgelder;aufwand;6;;gnucash
+SKR04;6440;Ausgleichsabgabe i. S. d. Schwerbehindertengesetzes;aufwand;6;;gnucash
+SKR04;6450;Reparaturen und Instandhaltung von Bauten;aufwand;6;;gnucash
+SKR04;6460;Reparaturen und Instandhaltung von technischen Anlagen und Maschinen;aufwand;6;;gnucash
+SKR04;6470;Reparaturen und Instandhaltung von Betriebs- und Geschäftsausstattung;aufwand;6;;gnucash
+SKR04;6475;Reparaturen und Instandhaltung von anderen Anlagen und Betriebs- und Geschäftsausstattung;aufwand;6;;gnucash
+SKR04;6476;Wartungskosten für Software;aufwand;6;;scka
+SKR04;6485;Reparaturen und Instandhaltung von anderen Anlagen;aufwand;6;;gnucash
+SKR04;6490;Sonstige Reparaturen und Instandhaltung;aufwand;6;;gnucash
+SKR04;6495;Wartungskosten für Hard- und Software;aufwand;6;;gnucash
+SKR04;6498;Mietleasing bewegliche Wirtschaftsgüter für technische Anlagen und Maschinen;aufwand;6;;gnucash
+SKR04;6500;5) Fahrzeugkosten;aufwand;6;;gnucash
+SKR04;6520;Kfz-Versicherungen;aufwand;6;;gnucash
+SKR04;6530;Laufende Kfz-Betriebskosten;aufwand;6;;gnucash
+SKR04;6540;Kfz-Reparaturen;aufwand;6;;gnucash
+SKR04;6545;Kfz-Reparaturen;aufwand;6;;scka
+SKR04;6550;Garagenmiete;aufwand;6;;gnucash
+SKR04;6560;Leasingfahrzeugkosten;aufwand;6;;gnucash
+SKR04;6565;Mietleasingaufwendungen für Elektrofahrzeuge, die gewerbesteuerlich hinzuzurechnen sind;aufwand;6;;gnucash
+SKR04;6570;Sonstige Kfz-Kosten;aufwand;6;;gnucash
+SKR04;6580;Mautgebühren;aufwand;6;;gnucash
+SKR04;6590;Kfz-Kosten für betrieblich genutzte, zum Privatvermögen gehörende Kraftfahrzeuge;aufwand;6;;gnucash
+SKR04;6595;Fremdfahrzeugkosten;aufwand;6;;gnucash
+SKR04;6600;Werbekosten;aufwand;6;;gnucash
+SKR04;6605;Streuartikel;aufwand;6;;gnucash
+SKR04;6610;Geschenke abzugsfähig ohne § 37b EStG;aufwand;6;;gnucash
+SKR04;6611;Geschenke abzugsfähig mit § 37b EStG;aufwand;6;;gnucash
+SKR04;6612;Pauschale Steuer für Geschenke und Zuwendungen abzugsfähig;aufwand;6;;gnucash
+SKR04;6620;Geschenke nicht abzugsfähig ohne § 37b EStG;aufwand;6;;gnucash
+SKR04;6621;Geschenke nicht abzugsfähig mit § 37b EStG;aufwand;6;;gnucash
+SKR04;6622;Pauschale Steuer für Geschenke und Zuwendungen nicht abzugsfähig;aufwand;6;;gnucash
+SKR04;6625;Geschenke ausschlielich betrieblich genutzt;aufwand;6;;gnucash
+SKR04;6629;Zugaben mit § 37b EStG;aufwand;6;;gnucash
+SKR04;6630;Repräsentationskosten;aufwand;6;;gnucash
+SKR04;6640;Bewirtungskosten;aufwand;6;;gnucash
+SKR04;6641;Sonstige eingeschränkt abziehbare Betriebsausgaben (abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6642;Sonstige eingeschränkt abziehbare Betriebsausgaben (nicht abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6643;Aufmerksamkeiten;aufwand;6;;gnucash
+SKR04;6644;Nicht abzugsfähige Bewirtungskosten;aufwand;6;;gnucash
+SKR04;6645;Nicht abzugsfähige Betriebsausgaben aus Werbe-, Repräsentations- und Reisekosten (nicht abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6650;Reisekosten Arbeitnehmer;aufwand;6;;gnucash
+SKR04;6660;Reisekosten Arbeitnehmer Übernachtungsaufwand;aufwand;6;;gnucash
+SKR04;6663;Reisekosten Arbeitnehmer Fahrtkosten;aufwand;6;;gnucash
+SKR04;6664;Reisekosten Arbeitnehmer Verpflegungsmehraufwand;aufwand;6;;gnucash
+SKR04;6668;Kilometergelderstattung Arbeitnehmer;aufwand;6;;gnucash
+SKR04;6670;Reisekosten Unternehmer;aufwand;6;;gnucash
+SKR04;6672;Reisekosten Unternehmer (nicht abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6673;Reisekosten Unternehmer Fahrtkosten;aufwand;6;;gnucash
+SKR04;6674;Reisekosten Unternehmer Verpflegungsmehraufwand;aufwand;6;;gnucash
+SKR04;6680;Reisekosten Unternehmer Übernachtungsaufwand;aufwand;6;;gnucash
+SKR04;6688;Fahrten zwischen Wohnung und Arbeitsstätte (abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6689;Fahrten zwischen Wohnung und Arbeitsstätte (nicht abziehbarer Anteil);aufwand;6;;gnucash
+SKR04;6690;Fahrten Wohnung zwischen Wohnung und Arbeitsstätte (Haben);aufwand;6;;gnucash
+SKR04;6691;Verpflegungsmehraufwendungen im Rahmen der doppelten Haushaltsführung Unternehmer;aufwand;6;;gnucash
+SKR04;6700;7) Kosten der Warenabgabe;aufwand;6;;gnucash
+SKR04;6710;Verpackungsmaterial;aufwand;6;;gnucash
+SKR04;6730;Ausgangsfrachten;aufwand;6;;scka
+SKR04;6740;Ausgangsfrachten;aufwand;6;;gnucash
+SKR04;6760;Transportversicherungen;aufwand;6;;gnucash
+SKR04;6770;Verkaufsprovisionen;aufwand;6;;gnucash
+SKR04;6780;Fremdarbeiten (Vertrieb);aufwand;6;;gnucash
+SKR04;6790;Aufwand für Gewährleistung;aufwand;6;;gnucash
+SKR04;6800;Porto;aufwand;6;;elager
+SKR04;6805;Telefon;aufwand;6;;gnucash
+SKR04;6810;Telefax und Internetkosten;aufwand;6;;gnucash
+SKR04;6815;Bürobedarf;aufwand;6;;elager
+SKR04;6820;Zeitschriften, Bücher;aufwand;6;;gnucash
+SKR04;6821;Fortbildungskosten;aufwand;6;;gnucash
+SKR04;6822;Freiwillige Sozialleistungen;aufwand;6;;gnucash
+SKR04;6823;Vergütungen an Mitunternehmer §15 EStG;aufwand;6;;gnucash
+SKR04;6824;Haftungsvergütung an Mitunternehmer §15 EStG;aufwand;6;;gnucash
+SKR04;6825;Rechts- und Beratungskosten;aufwand;6;;gnucash
+SKR04;6827;Abschluß- und Prüfungskosten;aufwand;6;;gnucash
+SKR04;6830;Buchführungskosten;aufwand;6;;gnucash
+SKR04;6833;Vergütungen an Gesellschafter für die miet- oder pachtweise Überlassung ihrer beweglichen Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6834;Vergütungen an Mitunternehmer für die miet- oder pachtweise Überlassung ihrer beweglichen Wirtschaftsgüter § 15 EStG (mit Sonderbetriebseinnahme korrespondierend);aufwand;6;;gnucash
+SKR04;6835;Mieten für Einrichtungen;aufwand;6;;gnucash
+SKR04;6836;Pacht (bewegliche Wirtschaftsgüter;aufwand;6;;gnucash
+SKR04;6837;Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen, Software);aufwand;6;;elager
+SKR04;6838;Aufwendungen für gemietete oder gepachtete bewegliche Wirtschaftsgüter, die gewerbesteuerlich hinzuzurechnen sind;aufwand;6;;gnucash
+SKR04;6840;Mietleasing;aufwand;6;;gnucash
+SKR04;6845;Werkzeuge und Kleingeräte;aufwand;6;;elager
+SKR04;6850;Sonstiger Betriebsbedarf;aufwand;6;;gnucash
+SKR04;6854;Genossenschaftliche Rückvergütung an Mitglieder;aufwand;6;;gnucash
+SKR04;6855;Nebenkosten des Geldverkehrs;aufwand;6;;elager
+SKR04;6856;Aufwendungen aus Anteilen an Kapitalgesellschaften 100 %/ 50 % nicht abzugsfähig (inländische Kap.Ges.);aufwand;6;;gnucash
+SKR04;6857;Aufwendungen aus der Veräußerung von Anteilen an Kapitalgesellschaften 100 %/50 % nicht abzugsfähig;aufwand;6;;gnucash
+SKR04;6858;Veräußerungskosten § 3 Nr. 40 EStG bzw. § 8b Abs. 3 KStG (bei Veräußerungsverlust);aufwand;6;;gnucash
+SKR04;6859;Aufwendungen für Abraum- und Abfallbeseitigung;aufwand;6;;gnucash
+SKR04;6860;Nicht abziehbare Vorsteuer;aufwand;6;;gnucash
+SKR04;6865;Nicht abziehbare Vorsteuer 7%;aufwand;6;;gnucash
+SKR04;6871;Nicht abziehbare Vorsteuer 19 %;aufwand;6;;gnucash
+SKR04;6875;Nicht abziehbare Hälfte der Aufsichtsratsvergütungen;aufwand;6;;gnucash
+SKR04;6876;Abziehbare Aufsichtsratsvergütungen;aufwand;6;;gnucash
+SKR04;6879;Verwahrentgelt;aufwand;6;;gnucash
+SKR04;6880;Aufwendungen aus Kursdifferenzen;aufwand;6;;gnucash
+SKR04;6881;Aufwendungen aus der Währungsumrechnung (nicht § 256a HGB);aufwand;6;;gnucash
+SKR04;6883;Aufwendungen aus Bewertung Finanzmittelfonds;aufwand;6;;gnucash
+SKR04;6884;Erlöse aus Verkäufen Sachanlagevermögen steuerfrei §4 Nr. 1a UStG;aufwand;6;;gnucash
+SKR04;6885;Erlöse aus Verkäufen Sachanlagevermögen 19% USt;aufwand;6;;gnucash
+SKR04;6888;Erlöse aus Verkäufen Sachanlagevermögen steuerfrei §4 Nr. 1b UStG;aufwand;6;;gnucash
+SKR04;6889;Erlöse aus Verkäufen Sachanlagevermögen;aufwand;6;;gnucash
+SKR04;6890;Erlöse aus Verkäufen immaterieller Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6891;Erlöse aus Verkäufen Finanzanlagen;aufwand;6;;gnucash
+SKR04;6892;Erlöse aus Verkäufen Finanzanlagen 100 %/50 % nicht abzugsfähig (inländische Kap.Ges.);aufwand;6;;gnucash
+SKR04;6895;Anlagenabgänge Sachanlagen;aufwand;6;;gnucash
+SKR04;6896;Anlagenabgänge immaterielle Vermögensgegenstände;aufwand;6;;gnucash
+SKR04;6897;Anlagenabgänge Finanzanlagen;aufwand;6;;gnucash
+SKR04;6898;Anlagenabgänge Finanzanlagen 100 %/50 % nicht abzugsfähig (inländische Kap.Ges.);aufwand;6;;gnucash
+SKR04;6900;Verluste aus dem Abgang von Gegenständen des Anlagevermögens;aufwand;6;;gnucash
+SKR04;6903;Verluste aus der Veräußerung von Anteilen an Kapitalgesellschaften 100 %/50 % nicht abzugsfähig;aufwand;6;;gnucash
+SKR04;6905;Verluste aus dem Abgang von Gegenständen des Umlaufvermögens außer Vorräten;aufwand;6;;gnucash
+SKR04;6906;Verluste aus dem Abgang von Gegenständen des Umlaufvermögens (außer Vorräten) 100%/50% nicht abzugsfähig;aufwand;6;;gnucash
+SKR04;6907;Abgang von Wirtschaftsgütern des Umlaufvermögens nach § 4 Abs. 3 Satz 4 EStG;aufwand;6;;gnucash
+SKR04;6908;Abgang von Wirtschaftsgütern des Umlaufvermögens § 3 Nr. 40 EStG bzw. § 8b Abs. 3 KStG nach § 4 Abs. 3 Satz 4 EStG;aufwand;6;;gnucash
+SKR04;6910;Abschreibungen auf Umlaufvermögen außer Vorräten und Wertpapieren des UV;aufwand;6;;gnucash
+SKR04;6912;Abschreibungen auf Umlaufvermögen außer Vorräten und Wertpapieren des UV, steuerrechtlich bedingt;aufwand;6;;gnucash
+SKR04;6918;Aufwendungen aus dem Erwerb eigener Anteile;aufwand;6;;gnucash
+SKR04;6920;Einstellung in die Pauschalwertberichtigung zu Forderungen;aufwand;6;;gnucash
+SKR04;6922;Einstellungen in die steuerliche Rücklage nach § 6b Abs. 3 EStG;aufwand;6;;gnucash
+SKR04;6923;Einstellung in die Einzelwertberichtigung zu Forderungen;aufwand;6;;gnucash
+SKR04;6924;Einstellungen in die steuerliche Rücklage nach § 6b Abs. 10 EStG;aufwand;6;;gnucash
+SKR04;6925;Einstellungen in Sonderposten mit Rücklageanteil (steuerfreie Rücklagen);aufwand;6;;gnucash
+SKR04;6927;Einstellungen in Sonderposten mit Rücklageanteil (Sonderabschreibungen);aufwand;6;;gnucash
+SKR04;6928;Einstellungen in Sonderposten mit Rücklageanteil (Existenzgründerrücklage);aufwand;6;;gnucash
+SKR04;6929;Einstellungen in Sonderposten mit Rücklageanteil (§52 Abs. 16 EStG);aufwand;6;;gnucash
+SKR04;6930;Forderungsverluste;aufwand;6;;gnucash
+SKR04;6931;Forderungsverluste 7% USt;aufwand;6;;gnucash
+SKR04;6932;Forderungsverluste aus steuerfreien EG-Lieferunge;aufwand;6;;gnucash
+SKR04;6933;Forderungsverluste aus im Inland steuerpflichtigen EG-Lieferungen 7% USt;aufwand;6;;gnucash
+SKR04;6936;Forderungsverluste 19 % USt (übliche Höhe);aufwand;6;;gnucash
+SKR04;6937;Forderungsverluste 15% USt;aufwand;6;;gnucash
+SKR04;6938;Forderungsverluste aus im Inland steuerpflichtigen EU-Lieferungen 19 % USt (übliche Höhe);aufwand;6;;gnucash
+SKR04;6960;Periodenfremde Aufwendungen;aufwand;6;;gnucash
+SKR04;6967;Sonstige Aufwendungen betriebsfremd und regelmäßig;aufwand;6;;gnucash
+SKR04;6968;Sonstige nicht abziehbare Aufwendungen;aufwand;6;;gnucash
+SKR04;6969;Sonstige Aufwendungen unregelmäßig;aufwand;6;;gnucash
+SKR04;6970;Kalkulatorischer Unternehmerlohn;aufwand;6;;gnucash
+SKR04;6972;Kalkulatorische Miete und Pacht;aufwand;6;;gnucash
+SKR04;6974;Kalkulatorische Zinsen;aufwand;6;;gnucash
+SKR04;6976;Kalkulatorische Abschreibungen;aufwand;6;;gnucash
+SKR04;6978;Kalkulatorische Wagnisse;aufwand;6;;gnucash
+SKR04;6979;Kalkulatorischer Lohn für unentgeltliche Mitarbeiter;aufwand;6;;gnucash
+SKR04;6980;Verrechneter kalkulatorischer Unternehmerlohn;aufwand;6;;gnucash
+SKR04;6982;Verrechnete kalkulatorische Miete und Pacht;aufwand;6;;gnucash
+SKR04;6984;Verrechnete kalkulatorische Zinsen;aufwand;6;;gnucash
+SKR04;6986;Verrechnete kalkulatorische Abschreibungen;aufwand;6;;gnucash
+SKR04;6988;Verrechnete kalkulatorische Wagnisse;aufwand;6;;gnucash
+SKR04;6989;Verrechneter kalkulatorischer Lohn für unentgeltliche Mitarbeiter;aufwand;6;;gnucash
+SKR04;6990;Herstellungskosten;aufwand;6;;gnucash
+SKR04;6992;Verwaltungskosten;aufwand;6;;gnucash
+SKR04;6994;Vertriebskosten;aufwand;6;;gnucash
+SKR04;6999;Gegenkonto zu 6990 bis 6998;aufwand;6;;gnucash
+SKR04;7000;Erträge aus Beteiligungen;ertrag;7;;gnucash
+SKR04;7002;Erträge aus typisch stillen Beteiligungen;ertrag;7;;gnucash
+SKR04;7003;Erträge aus atypisch stillen Beteiligungen;ertrag;7;;gnucash
+SKR04;7004;Erträge aus Beteiligungen an Personengesellschaften (verbundene Unternehmen), § 9 GewStG bzw. § 18 EStG;ertrag;7;;gnucash
+SKR04;7005;Erträge aus Anteilen an Kapitalgesellschaften (Beteiligung) § 3 Nr. 40 EStG bzw. § 8b Abs. 1 KStG9;ertrag;7;;gnucash
+SKR04;7006;Laufende Erträge aus Anteilen an Kapitalgesellschaften (verbundene Unternehmen) 100 % / 50 % steuerfrei;ertrag;7;;gnucash
+SKR04;7008;Gewinnanteile aus Mitunternehmerschaften §9 GewStG;ertrag;7;;gnucash
+SKR04;7009;Erträge aus Beteiligungen an Finanzverbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7010;Erträge aus anderen Wertpapieren und Ausleihungen des Finanzanlagevermögens;ertrag;7;;gnucash
+SKR04;7011;Erträge aus Ausleihungen des Finanzanlagevermögens;ertrag;7;;gnucash
+SKR04;7012;Erträge aus Ausleihungen des Finanzanlagevermögens an verbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7013;Erträge aus Anteilen an Personengesellschaften (Finanzanlagevermögen);ertrag;7;;gnucash
+SKR04;7014;Laufende Erträge aus Anteilen an Kapitalgesellschaften (Finanzanlagevermögen) 100 %/50 % steuerfrei;ertrag;7;;gnucash
+SKR04;7015;Laufende Erträge aus Anteilen Wertpapiean Kapitalgesellschaften (verbundene Unternehmen) 100 %/50 % steuerfrei;ertrag;7;;gnucash
+SKR04;7016;Erträge aus Anteilen an Personengesellschaften (verbundene Unternehmen);ertrag;7;;gnucash
+SKR04;7017;Erträge aus anderen Wertpapieren des Finanzanlagevermögens an Kapitalgesellschaften (verbundene Unternehmen);ertrag;7;;gnucash
+SKR04;7018;Erträge aus anderen Wertpapieren des Finanzanlagevermögens an Personengesellschaften (verbundene Unternehmen);ertrag;7;;gnucash
+SKR04;7019;Erträge aus anderen Wertpapieren und Ausleihungen des Finanzanlagevermögens aus Finanzverbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7020;Zins- und Dividendenerträge;ertrag;7;;gnucash
+SKR04;7030;Erhaltene Ausgleichszahlungen (als außenstehender Aktionär);ertrag;7;;gnucash
+SKR04;7100;Sonstige Zinsen und ähnliche Erträge;ertrag;7;;gnucash
+SKR04;7103;Laufende Erträge aus Anteilen an Kapitalgesellschaften (Umlaufvermögen) 100 %/50 % steuerfrei;ertrag;7;;gnucash
+SKR04;7104;Laufende Erträge aus Anteilen an Kapitalgesellschaften (verbundene Unternehmen) 100 % / 50% steuerfrei;ertrag;7;;gnucash
+SKR04;7105;Zinserträge §233a AO;ertrag;7;;gnucash
+SKR04;7106;Zinserträge §233a AO Sonderfall Anlage A KSt;ertrag;7;;gnucash
+SKR04;7107;Zinserträge § 233a AO und § 4 Abs. 5b EStG, steuerfrei;ertrag;7;;gnucash
+SKR04;7109;Sonstige Zinsen und ähnliche Erträge aus verbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7110;Sonstige Zinserträge;ertrag;7;;gnucash
+SKR04;7115;Erträge aus anderen Wertpapieren und Ausleihungen des Umlaufvermögens;ertrag;7;;gnucash
+SKR04;7119;Sonstige Zinserträge aus verbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7120;Zinsähnliche Erträge;ertrag;7;;gnucash
+SKR04;7129;Zinsähnliche Erträge aus verbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7130;Diskonterträge;ertrag;7;;gnucash
+SKR04;7139;Diskonterträge aus verbundenen Unternehmen;ertrag;7;;gnucash
+SKR04;7140;Steuerfreie Zinserträge aus der Abzinsung von Rückstellungen;ertrag;7;;gnucash
+SKR04;7141;Zinserträge aus der Abzinsung von Verbindlichkeiten;ertrag;7;;gnucash
+SKR04;7142;Zinserträge aus der Abzinsung von Rückstellungen;ertrag;7;;gnucash
+SKR04;7143;Zinserträge aus der Abzinsung von Pensionsrückstellungen und ähnlichen/vergleichbaren Verpflichtungen;ertrag;7;;gnucash
+SKR04;7144;Zinserträge aus der Abzinsung von Pensionsrückstellungen und ähnlichen/vergleichbaren Verpflichtungen zur Verrechnung nach § 246 Abs. 2 HGB;ertrag;7;;gnucash
+SKR04;7145;Erträge aus Vermögensgegenständen zur Verrechnung nach § 246 Abs. 2 HGB;ertrag;7;;gnucash
+SKR04;7190;Erträge aus Verlustübernahme;ertrag;7;;gnucash
+SKR04;7192;Erhaltene Gewinne aufgrund einer Gewinngemeinschaft;ertrag;7;;gnucash
+SKR04;7194;Erhaltene Gewinne aufgrund eines Gewinn- oder Teilgewinnabführungsvertrags;ertrag;7;;gnucash
+SKR04;7200;Abschreibungen auf Finanzanlagen (dauerhaft);aufwand;7;;gnucash
+SKR04;7201;Abschreibungen auf Finanzanlagen (nicht dauerhaft);aufwand;7;;gnucash
+SKR04;7204;Abschreibungen auf Finanzanlagen § 3 Nr. 40 EStG bzw. § 8b Abs. 3 KStG (dauerhaft);aufwand;7;;gnucash
+SKR04;7207;Abschreibungen auf Finanzanlagen - verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7208;Abschreibungen aufgrund von Verlustanteilen an Mitunternehmerschaften §8 GewStG;aufwand;7;;gnucash
+SKR04;7210;Abschreibungen auf Wertpapiere des Umlaufvermögens;aufwand;7;;gnucash
+SKR04;7214;Abschreibungen auf Wertpapiere des Umlaufvermögens 100% / 50% nicht abzugsfähig;aufwand;7;;gnucash
+SKR04;7217;Abschreibungen auf Wertpapiere des Umlaufvermögens - verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7250;Abschreibungen auf Finanzanlagen aufgrund steuerlicher Sondervorschriften;aufwand;7;;gnucash
+SKR04;7255;Abschreibungen auf Finanzanlagen auf Grund § 6b EStG-Rücklage, § 3 Nr. 40 EStG bzw. § 8b Abs. 3 KStG;aufwand;7;;gnucash
+SKR04;7300;Zinsen und ähnliche Aufwendungen;aufwand;7;;gnucash
+SKR04;7302;Steuerlich nicht abzugsfähige andere Nebenleistungen zu Steuern § 4 Abs. 5b EStG;aufwand;7;;gnucash
+SKR04;7303;Steuerlich abzugsfähige, andere Nebenleistungen zu Steuern;aufwand;7;;gnucash
+SKR04;7304;Steuerlich nicht abzugsfähige, andere Nebenleistungen zu Steuern;aufwand;7;;gnucash
+SKR04;7305;Zinsaufwendungen §233a AO betriebliche Steuern;aufwand;7;;gnucash
+SKR04;7306;Zinsaufwendungen §§233a bis 237 AO;aufwand;7;;gnucash
+SKR04;7308;Zinsaufwendungen § 233a AO nicht abzugsfähig;aufwand;7;;gnucash
+SKR04;7309;Zinsen und ähnliche Aufwendungen an verbundene Unterbundenen nehmen;aufwand;7;;gnucash
+SKR04;7310;Zinsaufwendungen für kurzfristige Verbindlichkeiten;aufwand;7;;gnucash
+SKR04;7311;Zinsaufwendungen §§ 234 bis 237 AO abzugsfähig;aufwand;7;;gnucash
+SKR04;7313;Nicht abzugsfähige Schuldzinsen (langfristig) gemäß §4 Abs. 4a EStG;aufwand;7;;gnucash
+SKR04;7316;Zinsen für Gesellschafterdarlehen;aufwand;7;;gnucash
+SKR04;7317;Zinsen an Gesellschafter mit einer Beteiligung von mehr als 25 % bzw. diesen nahe stehende Personen;aufwand;7;;gnucash
+SKR04;7318;In Dauerschuldzinsen umqualifizierte Zinsen auf kurzfristige Verbindlichkeiten;aufwand;7;;gnucash
+SKR04;7319;Zinsaufwendungen für kurzfristige Verbindlichkeiten an verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7320;Zinsaufwendungen für langfristige Verbindlichkeiten;aufwand;7;;gnucash
+SKR04;7323;Abschreibungen auf ein Agio oder Disagio/Damnum zur Finanzierung;aufwand;7;;gnucash
+SKR04;7324;Abschreibungen auf ein Agio oder Disagio/Damnum zur Finanzierung des Anlagevermögens;aufwand;7;;gnucash
+SKR04;7325;Zinsaufwendungen für Gebäude, die zum Betriebsvermögen gehören;aufwand;7;;gnucash
+SKR04;7326;Zinsen zur Finanzierung des Anlagevermögen;aufwand;7;;gnucash
+SKR04;7327;Renten und dauernde Lasten aus Gründung/Erwerb §8 GewStG;aufwand;7;;gnucash
+SKR04;7328;Zinsaufwendungen an Mitunternehmer für die Hingabe von Kapital §15 EStG;aufwand;7;;gnucash
+SKR04;7329;Zinsaufwendungen für langfristige Verbindlichkeiten an verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7330;Zinsähnliche Aufwendungen;aufwand;7;;gnucash
+SKR04;7339;Zinsähnliche Aufwendungen an verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7340;Diskontaufwendungen;aufwand;7;;gnucash
+SKR04;7349;Diskontaufwendungen an verbundene Unternehmen;aufwand;7;;gnucash
+SKR04;7350;Zinsen und ähnliche Aufwendungen 100 %/50 % nicht abzugsfähig;aufwand;7;;gnucash
+SKR04;7351;Zinsen und ähnliche Aufwendungen an verbundene Unternehmen 100 %/50 % nicht abzugsfähig;aufwand;7;;gnucash
+SKR04;7355;Kreditprovisionen und Verwaltungskostenbeiträge;aufwand;7;;gnucash
+SKR04;7360;Zinsanteil der Zuführungen zu Pensionsrückstellungen;aufwand;7;;gnucash
+SKR04;7361;Zinsaufwendungen aus der Abzinsung von Verbindlichkeiten;aufwand;7;;gnucash
+SKR04;7362;Zinsaufwendungen aus der Abzinsung von Rückstellungen;aufwand;7;;gnucash
+SKR04;7363;Zinsaufwendungen aus der Abzinsung von Pensionsrückstellungen und ähnlichen/vergleichbaren Verpflichtungen;aufwand;7;;gnucash
+SKR04;7364;Zinsaufwendungen aus der Abzinsung von Pensionsrückstellungen und ähnlichen/vergleichbaren Verpflichtungen zur Verrechnung nach § 246 Abs. 2 HGB;aufwand;7;;gnucash
+SKR04;7365;Aufwendungen aus Vermögensgegenständen zur Verrechnung nach § 246 Abs. 2 HGB;aufwand;7;;gnucash
+SKR04;7366;Steuerlich nicht abzugsfähige Zinsaufwendungen aus der Abzinsung von Rückstellungen;aufwand;7;;gnucash
+SKR04;7390;Aufwendungen aus Verlustübernahme;aufwand;7;;gnucash
+SKR04;7392;Abgeführte Gewinne aufgrund einer Gewinngemeinschaft;aufwand;7;;gnucash
+SKR04;7394;Abgeführte Gewinne aufgrund eines Gewinn- oder Teilgewinnabführungsvertrags;aufwand;7;;gnucash
+SKR04;7399;Abgeführte Gewinnanteile an stille Gesellschafter §8 GewStG;aufwand;7;;gnucash
+SKR04;7451;Erträge durch Verschmelzung und Umwandlung;ertrag;7;;gnucash
+SKR04;7454;Gewinn aus der Veräußerung oder der Aufgabe von Geschäftsaktivitäten nach Steuern;ertrag;7;;gnucash
+SKR04;7460;Erträge aus der Anwendung von Übergangsvorschriften;ertrag;7;;gnucash
+SKR04;7464;Erträge aus der Anwendung von Übergangsvorschriften (latente Steuern);ertrag;7;;gnucash
+SKR04;7500;Außerordentliche Aufwendungen;aufwand;7;;scka
+SKR04;7551;Verluste durch Verschmelzung und Umwandlung;aufwand;7;;gnucash
+SKR04;7552;Verluste durch außergewöhnliche Schadensfälle (nur Bilanzierer);aufwand;7;;gnucash
+SKR04;7553;Aufwendungen für Restrukturierungs- und Sanierungsmaßnahmen;aufwand;7;;gnucash
+SKR04;7554;Verluste aus der Veräußerung oder der Aufgabe von Geschäftsaktivitäten nach Steuern;aufwand;7;;gnucash
+SKR04;7560;Aufwendungen aus der Anwendung von Übergangsvorschriften;aufwand;7;;gnucash
+SKR04;7561;Aufwendungen aus der Anwendung von Übergangsvorschriften (Pensionsrückstellungen);aufwand;7;;gnucash
+SKR04;7563;Aufwendungen aus der Anwendung von Übergangsvorschriften (Latente Steuern);aufwand;7;;gnucash
+SKR04;7600;Körperschaftsteuer;aufwand;7;;gnucash
+SKR04;7603;Körperschaftsteuer für Vorjahre;aufwand;7;;gnucash
+SKR04;7604;Körperschaftsteuererstattung Vorjahre;ertrag;7;;gnucash
+SKR04;7607;Solidaritätszuschlagerstattungen für Vorjahre;ertrag;7;;gnucash
+SKR04;7608;Solidaritätszuschlag;aufwand;7;;gnucash
+SKR04;7609;Solidaritätszuschlag für Vorjahre;aufwand;7;;gnucash
+SKR04;7610;Gewerbesteuer;aufwand;7;;gnucash
+SKR04;7630;Kapitalertragsteuer 25%;aufwand;7;;gnucash
+SKR04;7633;Anrechenbarer Solidaritätszuschlag auf Kapitalertragsteuer 25 %;aufwand;7;;gnucash
+SKR04;7634;Anrechenbarer Solidaritätszuschlag auf Kapitelertragsteuer 20%;aufwand;7;;gnucash
+SKR04;7638;Ausländische Steuer auf im Inland steuerfreie DBA-Einkünfte;aufwand;7;;gnucash
+SKR04;7639;Anrechnung/Abzug ausländischer Quellensteuer;aufwand;7;;gnucash
+SKR04;7641;Gewerbesteuernachzahlungen und Gewerbesteuererstattungen für Vorjahre nach § 4 Abs. 5b EStG;aufwand;7;;gnucash
+SKR04;7643;Erträge aus der Auflösung von Gewerbesteuerrückstellungen nach § 4 Abs. 5b EStG;aufwand;7;;gnucash
+SKR04;7645;Aufwendungen aus der Zuführung und Auflösung von latenten Steuern;aufwand;7;;gnucash
+SKR04;7646;Aufwendungen aus der Zuführung zu Steuerrückstellungen für Steuerstundung (BStBK);aufwand;7;;gnucash
+SKR04;7648;Erträge aus der Auflösung von Steuerrückstellungen für Steuerstundung (BStBK);aufwand;7;;gnucash
+SKR04;7649;Erträge aus der Zuführung und Auflösung von latenten Steuern;aufwand;7;;gnucash
+SKR04;7650;Sonstige Steuern;aufwand;7;;gnucash
+SKR04;7675;Verbrauchsteuer;aufwand;7;;gnucash
+SKR04;7678;Ökosteuer;aufwand;7;;gnucash
+SKR04;7680;Grundsteuer;aufwand;7;;gnucash
+SKR04;7685;Kfz-Steuer;aufwand;7;;gnucash
+SKR04;7690;Steuernachzahlungen Vorjahre für sonstige Steuern;aufwand;7;;gnucash
+SKR04;7692;Steuererstattungen Vorjahre für sonstige Steuern;ertrag;7;;gnucash
+SKR04;7694;Erträge aus der Auflösung von Rückstellungen für sonstige Steuern;aufwand;7;;gnucash
+SKR04;7700;Gewinnvortrag nach Verwendung;passiv;7;;gnucash
+SKR04;7705;Gewinnvortrag 40% Vorbelastung;passiv;7;;gnucash
+SKR04;7720;Verlustvortrag nach Verwendung;passiv;7;;gnucash
+SKR04;7725;Verlustvortrag nach Verwendung (mit Aufteilung für Kapitalkontenentwicklung;passiv;7;;gnucash
+SKR04;7730;Entnahmen aus der Kapitalrücklage;passiv;7;;gnucash
+SKR04;7735;Entnahmen aus der gesetzlichen Rücklage;passiv;7;;gnucash
+SKR04;7740;Entnahmen aus der Rücklage für eigene Anteile;passiv;7;;gnucash
+SKR04;7743;Entnahmen aus der Rücklage für Anteile an einem herrschenden oder mehrheitlich beteiligten Unternehmen;passiv;7;;gnucash
+SKR04;7744;Entnahmen aus anderen Ergebnisrücklagen;passiv;7;;gnucash
+SKR04;7745;Entnahmen aus satzungsmäßigen Rücklagen;passiv;7;;gnucash
+SKR04;7750;Entnahmen aus anderen Gewinnrücklagen;passiv;7;;gnucash
+SKR04;7751;Entnahmen aus gesamthänderisch gebundenen Rücklagen (mit Aufteilung für Kapitalkontenentwicklung);passiv;7;;gnucash
+SKR04;7755;Erträge aus Kapitalherabsetzung;passiv;7;;gnucash
+SKR04;7760;Einstellungen in die Kapitalrücklage nach den Vorschriften über die vereinfachte Kapitalherabsetzung;passiv;7;;gnucash
+SKR04;7765;Einstellungen in die gesetzliche Rücklage;passiv;7;;gnucash
+SKR04;7770;Einstellungen in die Rücklage für eigene Anteile;passiv;7;;gnucash
+SKR04;7773;Einstellungen in die Rücklage für Anteile an einem herrschenden oder mehrheitlich beteiligten Unternehmen;passiv;7;;gnucash
+SKR04;7775;Einstellungen in satzungsmäßige Rücklagen;passiv;7;;gnucash
+SKR04;7780;Einstellungen in andere Gewinnrücklagen;passiv;7;;gnucash
+SKR04;7781;Einstellungen in gesamthänderisch gebundene Rücklagen (mit Aufteilung für Kapitalkontenentwicklung);passiv;7;;gnucash
+SKR04;7785;Einstellungen in andere Ergebnisrücklagen;passiv;7;;gnucash
+SKR04;7789;Änderung steuerlicher Ausgleichsposten (mit Ergebnisverwendung - Körperschaften);passiv;7;;gnucash
+SKR04;7790;Vorabausschüttung;passiv;7;;gnucash
+SKR04;7795;Vortrag auf neue Rechnung (GuV);passiv;7;;gnucash
+SKR04;7990;Aufwendungen/Erträge aus Umrechnungsdifferenzen;passiv;7;;gnucash
+SKR04;9000;Saldenvorträge Sachkonten;passiv;9;;gnucash
+SKR04;9008;Saldenvorträge Debitoren;passiv;9;;gnucash
+SKR04;9009;Saldenvorträge Kreditoren;passiv;9;;gnucash

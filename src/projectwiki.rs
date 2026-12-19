@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Project wiki: Markdown pages in the folder `wiki/` of a project's hardware
@@ -18,7 +18,7 @@
 //!   token, see [`crate::api::server_tools_allowed`]), a writable database, a
 //!   project folder that is its own repository with a branch checked out, and a
 //!   project that is neither frozen nor an older version row. Every change is
-//!   one commit of just the files it touches, authored by the ElageR user
+//!   one commit of just the files it touches, authored by the ElagER user
 //!   (`Wiki: <Seite> geändert`). The folder's lock ([`folderlocks`]) is
 //!   respected: held by someone else → 423 naming the holder; held by the writer
 //!   from a workstation (elager-cli checkout) → 423 as well, because a commit on
@@ -114,7 +114,7 @@ pub fn clean_page(raw: &str) -> Result<String> {
         return Err(invalid(format!("Seitenname „{name}“: der Ordner „{IMAGE_DIR}“ ist für Bilder")));
     }
     if crate::gitpaths::withheld_import(&format!("{DIR}/{name}.md")) {
-        return Err(invalid(format!("Seitenname „{name}“: solche Dateien nimmt ElageR nie ins Repository")));
+        return Err(invalid(format!("Seitenname „{name}“: solche Dateien nimmt ElagER nie ins Repository")));
     }
     Ok(name.to_string())
 }
@@ -129,7 +129,7 @@ pub fn clean_file(raw: &str) -> Result<String> {
         component(c, raw)?;
     }
     if crate::gitpaths::withheld_import(&format!("{DIR}/{raw}")) {
-        return Err(invalid(format!("Pfad „{raw}“: solche Dateien gibt ElageR nicht heraus")));
+        return Err(invalid(format!("Pfad „{raw}“: solche Dateien gibt ElagER nicht heraus")));
     }
     Ok(raw.to_string())
 }
@@ -474,7 +474,7 @@ fn safe_path(dir: &Path, rel: &str) -> Result<PathBuf> {
     for c in rel.split('/') {
         p.push(c);
         match std::fs::symlink_metadata(&p) {
-            Ok(m) if m.file_type().is_symlink() => return Err(conflict(format!("{rel}: ein Teil des Pfads ist ein symbolischer Link – ElageR folgt ihm nicht"))),
+            Ok(m) if m.file_type().is_symlink() => return Err(conflict(format!("{rel}: ein Teil des Pfads ist ein symbolischer Link – ElagER folgt ihm nicht"))),
             Ok(_) => {}
             Err(_) => break,
         }
@@ -569,7 +569,7 @@ pub struct HistoryEntry {
 /// Who changes the wiki.
 #[derive(Debug, Clone)]
 pub struct Editor {
-    /// Author of the commit (the ElageR user; the AI's user name over MCP).
+    /// Author of the commit (the ElagER user; the AI's user name over MCP).
     pub actor: Actor,
     /// The logged-in user the folder's lock is compared with (None: token, MCP).
     pub writer: Option<String>,
@@ -702,10 +702,10 @@ pub async fn apply(st: &crate::api::Shared, w: &Wiki, ed: &Editor, op: Op) -> Re
     .await?
 }
 
-/// The folder's guard and, when ElageR took it for this change, its lock.
+/// The folder's guard and, when ElagER took it for this change, its lock.
 struct Hold {
     _guard: Vec<tokio::sync::OwnedMutexGuard<()>>,
-    /// the lock row ElageR took for this change (released by its id only)
+    /// the lock row ElagER took for this change (released by its id only)
     taken: Option<folderlocks::FolderLock>,
     user: String,
 }
@@ -763,8 +763,8 @@ impl Hold {
     }
 }
 
-/// Author and committer of a wiki commit: the ElageR user.
-fn identity(a: &Actor) -> (String, String) {
+/// Author and committer of a wiki commit: the ElagER user.
+pub(crate) fn identity(a: &Actor) -> (String, String) {
     let name: String = a.user.trim().chars().filter(|c| !c.is_control() && !"<>".contains(*c)).collect();
     let name = if name.trim().is_empty() { "ElageR".to_string() } else { name.trim().to_string() };
     let host = if a.computer.trim().is_empty() { "elager" } else { a.computer.trim() };

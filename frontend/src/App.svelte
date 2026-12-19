@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { route, go, replaceHash } from './lib/router.svelte.js';
@@ -16,7 +16,7 @@
   import CameraDialog from './components/CameraDialog.svelte';
   import ConfirmHost from './components/ConfirmHost.svelte';
   import Login from './components/Login.svelte';
-  import { auth, loadMe, loggedIn, loginName, logout } from './lib/auth.svelte.js';
+  import { auth, can, loadMe, loggedIn, loginName, logout } from './lib/auth.svelte.js';
   let cameraOpen = $state(false);
   const camOn = $derived(remote.connected && camera.live.length > 0);
   // the AI interface (MCP) moved into the settings (tab "KI"): old links #/ai lead there
@@ -35,9 +35,11 @@
   import Inventory from './views/Inventory.svelte';
   import Orders from './views/Orders.svelte';
   import Projects from './views/Projects.svelte';
+  import Sales from './views/Sales.svelte';
   import Directory from './views/Directory.svelte';
   import Categories from './views/Categories.svelte';
   import Settings from './views/Settings.svelte';
+  import Mail from './views/Mail.svelte';
   import AddressDialog from './components/AddressDialog.svelte';
   import { newAddress, settleAddress } from './lib/addressDialog.svelte.js';
 
@@ -52,6 +54,10 @@
     { view: 'storage', icon: 'M3 4h18v16H3zM3 9.3h18M3 14.6h18M10 4v16' },
     { view: 'orders', icon: 'M3 5h2l2.5 10h11L21 8H7M9 20a1 1 0 1 0 0-.01M18 20a1 1 0 1 0 0-.01' },
     { view: 'projects', icon: 'M4 4h16v16H4zM8 8h3v3H8zM14 13h2v3h-2zM11 9.5h5M9.5 11v3.5h4.5' },
+    // invoices: customer data and amounts, only with the right einstellungen (as the API)
+    { view: 'sales', icon: 'M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 15h7M9 19h4', right: 'einstellungen' },
+    // the mail app: all accounts with IMAP, only with the right mail (as the API)
+    { view: 'mail', icon: 'M3 5h18v14H3zM3 6l9 7 9-7', right: 'mail' },
     { view: 'addresses', icon: 'M4 20c0-4 4-6 8-6s8 2 8 6M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
     { view: 'categories', icon: 'M4 4h6v5H4zM14 4h6v5h-6zM14 15h6v5h-6zM7 9v8.5h7M7 12.5h3.5V9' },
     { view: 'packages', icon: 'M6 6h12v12H6zM2 9h4M2 15h4M18 9h4M18 15h4M9 2v4M15 2v4M9 18v4M15 18v4' },
@@ -111,6 +117,16 @@
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', checkBuild); };
   });
 
+  // The server answers the network without asking who calls (no token, no users):
+  // a warning bar until it is hidden for this browser session.
+  const OPEN_HIDDEN = 'elager.openNetworkHidden';
+  let openHidden = $state((() => { try { return sessionStorage.getItem(OPEN_HIDDEN) === '1'; } catch { return false; } })());
+  const openWarn = $derived(!!app.info?.open_network && !openHidden);
+  function hideOpenWarn() {
+    openHidden = true;
+    try { sessionStorage.setItem(OPEN_HIDDEN, '1'); } catch { /* storage blocked: hidden until reload */ }
+  }
+
   // Load server info once (DB, read-only flag, default user). If the server cannot be
   // reached right then, it is asked again later (5 s, doubling up to 5 min): else the tab
   // would never learn its build and the reload prompt above could not work.
@@ -136,17 +152,21 @@
 {:else if auth.checked}
 <div class="shell">
   <nav class="rail" aria-label="Main">
-    <a class="brand" href="#/overview" aria-label="ElageR">
-      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-        <rect x="3" y="12" width="26" height="8" rx="4" fill="var(--copper)" />
-        <rect x="10" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="15" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="20" y="12" width="2.4" height="8" fill="#1d1d1d" opacity=".55" />
+    <a class="brand" href="#/overview" aria-label="ElagER">
+      <!-- logo "ER als Leiterbahn" (assets/logo/elager-glyph.svg): traces with copper vias;
+           inline style, the rail's icon rule would restyle the paths -->
+      <svg viewBox="8 8 50 48" width="32" height="32" aria-hidden="true">
+        <path d="M29 14 H13 V50 H29 M13 32 H25" style="fill:none;stroke:var(--silk);stroke-width:4;stroke-linecap:round;stroke-linejoin:round" />
+        <path d="M37 50 V14 H45 A9 9 0 0 1 45 32 H37 M45 32 L53 50" style="fill:none;stroke:var(--silk);stroke-width:4;stroke-linecap:round;stroke-linejoin:round" />
+        {#each [[29, 14], [29, 50], [25, 32], [53, 50]] as [cx, cy]}
+          <circle {cx} {cy} r="4.2" fill="var(--copper)" />
+          <circle {cx} {cy} r="1.7" fill="var(--mask)" />
+        {/each}
       </svg>
-      <span class="brand-text">ElageR</span>
+      <span class="brand-text">ElagER</span>
     </a>
     <ul>
-      {#each nav as n}
+      {#each nav.filter((n) => !n.right || can(n.right)) as n}
         <li>
           <a href={`#/${n.view}`} class:active={route.view === n.view} aria-current={route.view === n.view ? 'page' : undefined}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d={n.icon} /></svg>
@@ -165,7 +185,7 @@
     </ul>
   </nav>
 
-  <div class="main">
+  <div class="main" class:warned={openWarn}>
     <header class="top">
       <GlobalSearch />
       <div class="who">
@@ -185,6 +205,12 @@
         {#if camOn}<span class="dot" aria-hidden="true"></span>{/if}
       </button>
     </header>
+    {#if openWarn}
+      <div class="openbar" role="alert">
+        <span>{t('app.open_network')}</span>
+        <button class="btn small quiet" onclick={hideOpenWarn}>{t('app.open_network_hide')}</button>
+      </div>
+    {/if}
     <main class="view">
       {#if route.view === 'overview'}<Overview />
       {:else if route.view === 'parts'}<Parts />
@@ -192,6 +218,8 @@
       {:else if route.view === 'inventory'}<Inventory />
       {:else if route.view === 'orders'}<Orders />
       {:else if route.view === 'projects'}<Projects />
+      {:else if route.view === 'sales' && can('einstellungen')}<Sales />
+      {:else if route.view === 'mail' && can('mail')}<Mail />
       {:else if route.view === 'categories'}<Categories />
       {:else if route.view === 'addresses' || route.view === 'packages' || route.view === 'knowledge'}<Directory kind={route.view} />
       {:else if route.view === 'settings' || route.view === 'ai'}<Settings />
@@ -245,6 +273,9 @@
   .rail a.active { background: var(--silk); color: var(--mask); font-weight: 700; }
   .rail svg path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+  .main.warned { grid-template-rows: auto auto 1fr; }
+  .openbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s2) var(--s5);
+    background: #fff4e5; color: var(--ink); border-bottom: 2px solid var(--copper); font-size: 0.9rem; }
   .top { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s5); background: var(--silk); border-bottom: 1px solid var(--line); }
   .who { display: flex; align-items: center; gap: var(--s2); }
   /* camera button: a dot while the AI may look, copper while it takes a picture */

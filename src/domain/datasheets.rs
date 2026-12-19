@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Datasheets of a part or a variant (ElageR extension v11, table
+//! Datasheets of a part or a variant (ElagER extension v11, table
 //! `elager_datenblatt`, 1:n).
 //!
 //! An entry belongs either to a part (valid for all its variants) or to one
@@ -102,7 +102,7 @@ pub const MIN_DDL_VERSION: i64 = 11;
 
 fn require(schema: &crate::db::Schema) -> Result<()> {
     if !available(schema) {
-        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElageR-Erweiterung v11 nicht installiert)")));
+        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElagER-Erweiterung v11 nicht installiert)")));
     }
     Ok(())
 }
@@ -1066,7 +1066,7 @@ pub(crate) mod tests {
         db.execute_raw(&format!("UPDATE {TABLE} SET Variante_GUID = '{{OTHER}}' WHERE ID = {l}")).await.unwrap();
         assert!(get(&db, l).await.is_err());
         assert_eq!(list(&db, b).await.unwrap().len(), 1);
-        // deleting the part through ElageR removes the rest
+        // deleting the part through ElagER removes the rest
         crate::domain::parts::delete_part(&db, &actor, b).await.unwrap();
         assert_eq!(db.scalar(&format!("SELECT COUNT(*) FROM {TABLE}"), &[]).await.unwrap().as_i64(), Some(0));
         assert!(list(&db, b).await.is_err());

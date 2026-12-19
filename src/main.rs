@@ -1,12 +1,13 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! ElageR – platform-independent electronics inventory, drop-in compatible
+//! ElagER – platform-independent workshop and sales management for electrical engineering, drop-in compatible
 //! with EleLa (MMVisual), with an AI interface (MCP).
 
 mod aichat;
 mod api;
 mod auth;
+mod belegocr;
 mod buildinfo;
 mod cliapi;
 mod clihelp;
@@ -17,19 +18,27 @@ mod db;
 mod domain;
 mod files;
 mod firmwaregit;
+mod gerberregen;
 mod githttp;
 mod gitpaths;
 mod gitrepo;
 mod helptexts;
 mod httpc;
+mod imap;
+mod imaputf7;
+mod incomingmail;
 mod instance;
 mod kicadapp;
 mod kicadhttp;
 mod kicadprog;
 mod library;
 mod linkhelper;
+mod mail;
+mod mailapp;
 mod mcp;
+mod orderconfmail;
 mod projectgit;
+mod projectmail;
 mod projectwiki;
 mod prompt;
 mod reload;
@@ -47,11 +56,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElageR – electronics inventory, drop-in compatible with EleLa, with AI interface (MCP)")]
+#[command(name = "elager", max_term_width = 80, version = buildinfo::long_static(), about = "ElagER – workshop and sales management for electrical engineering, drop-in compatible with EleLa, with AI interface (MCP)")]
 // The help shown comes from helptexts (five languages, see clihelp); the doc
 // comments below are the English source of those texts.
 struct Cli {
-    /// ElageR's own settings file (default: ElageR.ini next to the program if present,
+    /// ElagER's own settings file (default: ElageR.ini next to the program if present,
     /// else ~/.config/elager, macOS ~/Library/Application Support/ElageR, Windows %APPDATA%\ElageR).
     /// Command line and environment take precedence over it.
     #[arg(long, global = true, env = "ELAGER_CONFIG", value_name = "FILE")]
@@ -83,10 +92,15 @@ struct Cli {
     /// Without it WebDAV is read-only.
     #[arg(long = "dav-writable", global = true, value_name = "DIR")]
     dav_writable: Vec<PathBuf>,
-    /// Folder of the users' own KiCad libraries (server mode): ElageR keeps it as a
+    /// Folder of the users' own KiCad libraries (server mode): ElagER keeps it as a
     /// git checkout of `<DIR>.git` and serves that at /git/library.git.
     #[arg(long = "library", global = true, value_name = "DIR")]
     library: Option<PathBuf>,
+    /// Folder of the issued invoices (PDF/A-3, read-only, kept for years: back it up).
+    /// Default on a server: `invoices` next to the library repository or the
+    /// project folders, else `invoices` in ElagER's state folder.
+    #[arg(long = "invoice-dir", global = true, value_name = "DIR", env = "ELAGER_INVOICE_DIR")]
+    invoice_dir: Option<PathBuf>,
     /// MCP server on stdin/stdout only (same as the `mcp` command): never starts
     /// the HTTP server and never detaches. For Claude Code, Claude Desktop & co.
     #[arg(short = 'm', long = "mcp", global = true)]
@@ -133,6 +147,9 @@ struct Cli {
     /// AI interface may only read.
     #[arg(long, global = true)]
     ai_readonly: bool,
+    /// Back up the database into DIR, same as `db backup [DIR]` (default: [Backup] Ordner).
+    #[arg(long, value_name = "DIR", num_args = 0..=1)]
+    backup: Option<Option<String>>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -150,7 +167,7 @@ enum Cmd {
     },
     /// Create a new, empty EleLa-compatible SQLite database.
     NewDb { path: PathBuf },
-    /// List the running ElageR instances of this user.
+    /// List the running ElagER instances of this user.
     Status,
     /// Old place of the link helper, now `elager-cli open-url` (package elager-cli);
     /// kept hidden for links registered before. Only servers listed in
@@ -160,7 +177,7 @@ enum Cmd {
         /// The link, e.g. elager://kicad?url=https%3A%2F%2Fserver%2Fdav%2F…
         url: String,
     },
-    /// Users of the GUI login (ElageR's own users with a role each).
+    /// Users of the GUI login (ElagER's own users with a role each).
     User {
         #[command(subcommand)]
         cmd: UserCmd,
@@ -191,15 +208,30 @@ enum UserCmd {
 enum DbCmd {
     /// Show connection, EleLa version and installed extension.
     Info,
-    /// Print the DDL of the ElageR extension (triggers + audit).
+    /// Print the DDL of the ElagER extension (triggers + audit).
     Ddl,
-    /// Install the ElageR extension (timestamp/user triggers, audit table).
+    /// Install the ElagER extension (timestamp/user triggers, audit table).
     Install,
-    /// Remove the ElageR extension.
+    /// Remove the ElagER extension.
     Uninstall {
         /// Also drop the audit table.
         #[arg(long)]
         purge: bool,
+    },
+    /// Back up the whole database into a folder: one CSV file per table, schema and
+    /// manifest (PostgreSQL, MySQL/MariaDB: procedure elager_backup on the database
+    /// server; SQLite: copy of the file). Read-only, also while ElagER runs.
+    Backup {
+        /// Folder (on the database server); default: [Backup] Ordner of the ElageR.ini.
+        dir: Option<String>,
+        /// Replace an earlier backup in the folder (only its files are removed).
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Restore a backup into an empty database of the same kind (ElagER must not run).
+    Restore {
+        /// Folder of the backup on this computer.
+        dir: PathBuf,
     },
 }
 
@@ -227,14 +259,10 @@ fn protected_dirs(elager_ini: &std::path::Path, elela_ini: Option<&str>, db_url:
     out
 }
 
-fn local_only(bind: SocketAddr, behind_proxy: bool) -> bool {
-    bind.ip().is_loopback() && !behind_proxy
-}
-
 /// [`shutdown_signal`], then tells the MCP sessions over IPC that the stop is meant.
 async fn shutdown_announced() {
     shutdown_signal().await;
-    tracing::info!("ElageR wird beendet");
+    tracing::info!("ElagER wird beendet");
     instance::announce_shutdown();
 }
 
@@ -339,6 +367,9 @@ fn apply_elager_ini(cli: &mut Cli, ini: &settings::ElagerIni) -> Result<()> {
     if cli.library.is_none() {
         cli.library = ini.get("Dateien", "Library").filter(|v| !v.trim().is_empty()).map(rel);
     }
+    if cli.invoice_dir.is_none() {
+        cli.invoice_dir = ini.get("Dateien", "Rechnungen").filter(|v| !v.trim().is_empty()).map(rel);
+    }
     cli.readonly |= ini.flag("Server", "Readonly");
     if cli.cmd.is_none() {
         cli.cmd = Some(Cmd::Serve);
@@ -380,11 +411,21 @@ async fn run(mut cli: Cli) -> Result<()> {
             Some(_) => bail!("-m/--mcp startet nur den MCP-Server über stdin/stdout und lässt sich nicht mit einem anderen Befehl kombinieren"),
         }
     }
+    // `elager --backup [DIR]` is `elager db backup [DIR]`
+    if let Some(dir) = cli.backup.take() {
+        if cli.cmd.is_some() {
+            bail!("--backup sichert die Datenbank und lässt sich nicht mit einem anderen Befehl kombinieren");
+        }
+        cli.cmd = Some(Cmd::Db { cmd: DbCmd::Backup { dir, replace: false } });
+    }
     // what the user gave explicitly, for the server `--mcp` may have to start
     let passthrough = serve_passthrough(&cli);
     let explicit_ai_user = cli.ai_user.clone();
     let elager_ini = settings::ElagerIni::load(settings::elager_ini_path(cli.config.as_deref()))?;
     check_explicit_config(cli.config.as_deref(), &elager_ini.path)?;
+    if let Some(d) = elager_ini.get("Rechnung", "Schriftordner").filter(|v| !v.trim().is_empty()) {
+        domain::invoicepdf::set_font_dir(PathBuf::from(d.trim()));
+    }
     // the link helper needs no database, server or log: only the allowlist
     if let Some(Cmd::OpenUrl { url }) = &cli.cmd {
         let (url, ini) = (url.clone(), elager_ini.clone());
@@ -443,7 +484,7 @@ async fn run(mut cli: Cli) -> Result<()> {
         let op = user_op_from(cmd).await?;
         match instance::probe(&kind).await {
             instance::Probe::Running(h) => {
-                eprintln!("Über die laufende ElageR-Instanz ({}):", h.describe());
+                eprintln!("Über die laufende ElagER-Instanz ({}):", h.describe());
                 println!("{}", instance::user_request(&kind, &op).await?);
                 return Ok(());
             }
@@ -492,12 +533,14 @@ async fn run(mut cli: Cli) -> Result<()> {
             let hello = instance::Hello::new(&display_url, None, "mcp", cli.readonly, cli.ai_readonly);
             ipc.extend(claim(&kind, hello, state_rx.clone(), true, |h| db_taken(&display_url, h)).await?);
         }
-        Some(Cmd::Db { cmd: DbCmd::Install | DbCmd::Uninstall { .. } }) | Some(Cmd::User { .. }) => {
+        // a restore writes the whole database: like install, never next to a running ElagER.
+        // A backup only reads (one snapshot) and runs while the server runs: no claim.
+        Some(Cmd::Db { cmd: DbCmd::Install | DbCmd::Uninstall { .. } | DbCmd::Restore { .. } }) | Some(Cmd::User { .. }) => {
             let hello = instance::Hello::new(&display_url, None, "admin", cli.readonly, true);
             ipc.extend(
                 claim(&kind, hello, state_rx.clone(), false, |h| match h {
                     Some(h) => format!(
-                        "Für die Datenbank {display_url} läuft ElageR ({}). Bitte diese Instanz zuerst beenden, dann den Befehl wiederholen.",
+                        "Für die Datenbank {display_url} läuft ElagER ({}). Bitte diese Instanz zuerst beenden, dann den Befehl wiederholen.",
                         h.describe()
                     ),
                     None => db_taken(&display_url, None),
@@ -513,6 +556,8 @@ async fn run(mut cli: Cli) -> Result<()> {
         }
     }
 
+    let restoring = matches!(cli.cmd, Some(Cmd::Db { cmd: DbCmd::Restore { .. } }));
+    let backing_up = matches!(cli.cmd, Some(Cmd::Db { cmd: DbCmd::Backup { .. } }));
     // IPC clients see why the start takes longer
     let waiting = |note: String| {
         let _ = state_tx.send(instance::State::Waiting(note));
@@ -525,20 +570,22 @@ async fn run(mut cli: Cli) -> Result<()> {
         };
         let db = db::Db::connect(db::ConnectOptions {
             url: url.clone(),
-            readonly: cli.readonly,
-            create: false,
+            // a backup never writes; a restore may start from a new SQLite file
+            readonly: cli.readonly || backing_up,
+            create: restoring,
         })
         .await?;
         {
             let s = db.schema().await;
-            if !s.is_elela() {
+            // the target of a restore is empty (it checks that itself)
+            if !s.is_elela() && !restoring {
                 return Err(daemon::Lasting::unusable(format!(
                     "{} ist keine EleLa-Datenbank (Tabellen bauteil/bauteilvariante/kiste fehlen)",
                     db.display_url
                 )));
             }
             tracing::info!(
-                "Datenbank {} ({}) · EleLa {} · ElageR-Erweiterung {}",
+                "Datenbank {} ({}) · EleLa {} · ElagER-Erweiterung {}",
                 db.display_url,
                 db.backend.name(),
                 s.elela_version.as_deref().unwrap_or("?"),
@@ -592,7 +639,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 _ => bail!("Für HTTPS braucht es beides: --tls-cert und --tls-key ([Server] TlsCert und TlsKey)"),
             };
             daemon::set_tls(tls.is_some());
-            let loopback_only = local_only(bind, cli.behind_proxy);
+            let loopback_only = auth::local_only(bind, cli.behind_proxy);
             // the library repository: server mode only (network or behind a proxy)
             let mut files = files;
             match (&cli.library, loopback_only) {
@@ -646,6 +693,27 @@ async fn run(mut cli: Cli) -> Result<()> {
                     }
                 }
             }
+            // invoice font ([Rechnung] Schriftordner, else the package folders)
+            match domain::invoicepdf::font_status() {
+                Ok(d) => tracing::info!("Rechnungsschrift Liberation Sans aus {}", d.display()),
+                Err(e) => tracing::warn!("{e} – Rechnungen ausstellen erst nach der Installation möglich"),
+            }
+            // issued invoices: given folder, else next to the server's data, else the state folder
+            {
+                let bare = files.library.as_ref().map(|l| l.bare.clone());
+                let dir = cli
+                    .invoice_dir
+                    .clone()
+                    .or_else(|| (!loopback_only).then(|| releasefiles::default_root(bare.as_deref(), files.project_root.as_deref())).flatten().and_then(|d| d.parent().map(|p| p.join(domain::invoice::DIR_NAME))))
+                    .unwrap_or_else(|| instance::state_dir().join(domain::invoice::DIR_NAME));
+                match releasefiles::setup_root(&dir) {
+                    Ok(root) => {
+                        tracing::info!("Rechnungen im Ordner {}", root.display());
+                        files.invoice_root = Some(root);
+                    }
+                    Err(e) => tracing::error!("Rechnungsordner {}: {e:#} – Rechnungen ausstellen nicht möglich", dir.display()),
+                }
+            }
             let login = Arc::new(auth::Auth::new(cli.behind_proxy, tls.is_some()));
             // lifetime of workstation sessions, and the start values a reload compares with
             match reload::cli_lifetime(&elager_ini) {
@@ -657,13 +725,13 @@ async fn run(mut cli: Cli) -> Result<()> {
             cliapi::mark_started();
             let users = login.login_enabled(&db).await;
             if !loopback_only && token.is_none() && users {
-                tracing::info!("Anmeldung mit ElageR-Benutzern; MCP-Clients aus dem Netz brauchen --token");
+                tracing::info!("Anmeldung mit ElagER-Benutzern; MCP-Clients aus dem Netz brauchen --token");
             }
-            if !loopback_only && token.is_none() && !users {
+            if auth::open_without_login(loopback_only, token.is_some(), users) {
                 if cli.behind_proxy {
-                    tracing::warn!("Server hinter einem Proxy ({bind}) ohne --token und ohne Benutzer – jeder, den der Proxy durchlässt, kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin)");
+                    tracing::warn!("Server hinter einem Proxy ({bind}) ohne --token und ohne Benutzer – jeder, den der Proxy durchlässt, kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin). Nur im geschützten LAN oder über VPN betreiben – siehe Handbuch „Sicherer Betrieb“");
                 } else {
-                    tracing::warn!("Server lauscht im Netzwerk ({bind}) ohne --token und ohne Benutzer – jeder im Netz kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin)");
+                    tracing::warn!("Server lauscht im Netzwerk ({bind}) ohne --token und ohne Benutzer – jeder im Netz kann lesen und buchen; KI-Fernsteuerung ist gesperrt (elager user add <name> --role admin). Nur im geschützten LAN oder über VPN betreiben – siehe Handbuch „Sicherer Betrieb“");
                 }
             }
             if !bind.ip().is_loopback() && tls.is_none() {
@@ -689,11 +757,11 @@ async fn run(mut cli: Cli) -> Result<()> {
                 None
             } else {
                 let app = api::router(state.clone());
-                // Foreground (systemd unit, -f): another ElageR on the port is not an
+                // Foreground (systemd unit, -f): another ElagER on the port is not an
                 // error, otherwise the unit would restart in a loop.
                 if daemon::elager_running(bind) {
-                    tracing::info!("ElageR läuft bereits auf {} – nichts zu tun", daemon::browser_url(bind));
-                    let _ = state_tx.send(instance::State::Failed(format!("ElageR läuft bereits auf {}", daemon::browser_url(bind))));
+                    tracing::info!("ElagER läuft bereits auf {} – nichts zu tun", daemon::browser_url(bind));
+                    let _ = state_tx.send(instance::State::Failed(format!("ElagER läuft bereits auf {}", daemon::browser_url(bind))));
                     return Ok(());
                 }
                 let listener = match tokio::net::TcpListener::bind(bind).await {
@@ -706,7 +774,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                                 return Err(f);
                             }
                             daemon::Lasting::taken(format!(
-                                "Port {} ist bereits belegt (ein anderes Programm oder ElageR eines anderen Benutzers). \
+                                "Port {} ist bereits belegt (ein anderes Programm oder ElagER eines anderen Benutzers). \
                                  Das Programm beenden oder mit --bind einen anderen Port wählen.",
                                 bind.port()
                             ))
@@ -719,22 +787,40 @@ async fn run(mut cli: Cli) -> Result<()> {
                 };
                 Some((listener, app, tls))
             };
-            // Raise an installed older ElageR extension (v1/v2 → v3: table elager_cad,
+            // Raise an installed older ElagER extension (v1/v2 → v3: table elager_cad,
             // path_hash, cleanup trigger), only here in the GUI server once it owns the
             // port, never with --readonly; the marker column in elager_temp keeps other
             // starters of this database waiting. A failure (e.g. missing rights, lock
             // held elsewhere) only disables the feature; waiting for markers and the DDL
             // itself are bounded in guard::upgrade (the marker is removed on timeout).
             match db::guard::upgrade(&state.db, &waiting).await {
-                Ok(Some(old)) => tracing::info!("ElageR-Erweiterung v{old} → v{} aktualisiert", db::ddl::DDL_VERSION),
+                Ok(Some(old)) => tracing::info!("ElagER-Erweiterung v{old} → v{} aktualisiert", db::ddl::DDL_VERSION),
                 Ok(None) => {}
-                Err(e) => tracing::warn!("ElageR-Erweiterung ließ sich nicht aktualisieren: {e:#}"),
+                Err(e) => tracing::warn!("ElagER-Erweiterung ließ sich nicht aktualisieren: {e:#}"),
             }
             // workstation sessions survive a restart; the expired ones go now
             match auth::cleanup_cli_sessions(&state.db).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("{n} abgelaufene Arbeitsplatz-Sitzung(en) gelöscht"),
                 Err(e) => tracing::warn!("Abgelaufene Arbeitsplatz-Sitzungen nicht gelöscht: {e:#}"),
+            }
+            // temporary folders of Gerber exports an earlier run left behind
+            tokio::task::spawn_blocking(gerberregen::remove_leftovers);
+            // read-only copies of variant heads no view used for long: now and once a day
+            let snapshots = state.files.snapshots.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+                loop {
+                    every.tick().await;
+                    let s = snapshots.clone();
+                    let _ = tokio::task::spawn_blocking(move || domain::lineview::remove_stale(s)).await;
+                }
+            });
+            // replies to project-related mails into the project folders (`[Mail] Antwortabruf`)
+            if !state.db.readonly {
+                projectmail::spawn_poller(api::mail_ctx(&state));
+                // automatic period lock (J3), when chosen in Einstellungen → Betrieb
+                domain::periods::spawn(state.db.clone());
             }
             let _ = state_tx.send(instance::State::Ready(state));
             if daemon::is_child() {
@@ -743,7 +829,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             match http {
                 Some((listener, app, tls)) => {
                     let url = daemon::browser_url(bind);
-                    tracing::info!("ElageR läuft: {url}  ·  MCP: {url}/mcp");
+                    tracing::info!("ElagER läuft: {url}  ·  MCP: {url}/mcp");
                     if !no_browser {
                         let _ = open::that_detached(&url);
                     }
@@ -756,7 +842,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                     }
                 }
                 None => {
-                    tracing::info!("ElageR läuft ohne HTTP-Server, nur MCP über IPC (elager --mcp)");
+                    tracing::info!("ElagER läuft ohne HTTP-Server, nur MCP über IPC (elager --mcp)");
                     shutdown_announced().await;
                 }
             }
@@ -767,7 +853,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             if daemon::is_child() {
                 daemon::remove_pid_file(&log_file);
             }
-            tracing::info!("ElageR beendet");
+            tracing::info!("ElagER beendet");
         }
         Cmd::Mcp => {
             let ai_readonly = cli.ai_readonly;
@@ -797,7 +883,7 @@ async fn run(mut cli: Cli) -> Result<()> {
                 println!("EleLa-DB-Version:   {}", s.elela_version.as_deref().unwrap_or("?"));
                 println!("Tabellen:           {}", s.tables.len());
                 println!(
-                    "ElageR-Erweiterung: {}",
+                    "ElagER-Erweiterung: {}",
                     s.elager_ddl_version.map(|v| format!("v{v} installiert")).unwrap_or_else(|| "nicht installiert".into())
                 );
             }
@@ -812,20 +898,37 @@ async fn run(mut cli: Cli) -> Result<()> {
                     Ok(n)
                 })
                 .await?;
-                println!("ElageR-Erweiterung v{} installiert: Trigger auf {n} Tabellen, Audit in elager_audit.", db::ddl::DDL_VERSION);
+                println!("ElagER-Erweiterung v{} installiert: Trigger auf {n} Tabellen, Audit in elager_audit.", db::ddl::DDL_VERSION);
             }
             DbCmd::Uninstall { purge } => {
                 db::guard::with_marker(&db, db::guard::Op::Uninstall, 0, &db::guard::quiet, || db::ddl::uninstall(&db, purge)).await?;
-                // the marker table goes too, unless another ElageR has a marker set right now
+                // the marker table goes too, unless another ElagER has a marker set right now
                 let temp = purge && db::guard::drop_table_if_unused(&db).await?;
                 println!(
-                    "ElageR-Erweiterung entfernt{}.",
+                    "ElagER-Erweiterung entfernt{}.",
                     match (purge, temp) {
                         (true, true) => " (inkl. Audit-Tabelle und elager_temp)",
-                        (true, false) => " (inkl. Audit-Tabelle; elager_temp bleibt, dort steht ein Marker eines anderen ElageR)",
+                        (true, false) => " (inkl. Audit-Tabelle; elager_temp bleibt, dort steht ein Marker eines anderen ElagER)",
                         _ => "",
                     }
                 );
+            }
+            DbCmd::Backup { dir, replace } => {
+                let dir = match dir {
+                    Some(d) => d,
+                    None => elager_ini.get("Backup", "Ordner").map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "Kein Sicherungsordner: „elager db backup <ordner>“ oder [Backup] Ordner= in {} eintragen",
+                            elager_ini.path.display()
+                        )
+                    })?,
+                };
+                let s = db::backup::backup(&db, &dir, replace).await?;
+                println!("{}", s.report());
+            }
+            DbCmd::Restore { dir } => {
+                let s = db::backup::restore(&db, &dir).await?;
+                println!("{}", s.report(&dir));
             }
         },
         Cmd::User { .. } => {
@@ -833,7 +936,7 @@ async fn run(mut cli: Cli) -> Result<()> {
             if !matches!(op, auth::UserOp::List) {
                 // the tables come with extension v14: raise an older one first (as a server start would)
                 if let Some(old) = db::guard::upgrade(&db, &waiting).await? {
-                    eprintln!("ElageR-Erweiterung v{old} → v{} aktualisiert", db::ddl::DDL_VERSION);
+                    eprintln!("ElagER-Erweiterung v{old} → v{} aktualisiert", db::ddl::DDL_VERSION);
                 }
             }
             println!("{}", auth::run_op(&db, None, op).await.map_err(db::user_error)?);
@@ -945,12 +1048,12 @@ fn serve_passthrough(cli: &Cli) -> (Vec<std::ffi::OsString>, Vec<(&'static str, 
 fn db_taken(display_url: &str, h: Option<&instance::Hello>) -> String {
     match h {
         Some(h) => format!(
-            "Für die Datenbank {display_url} läuft bereits ElageR ({}). Es darf nur ein ElageR-Prozess je Datenbank laufen.",
+            "Für die Datenbank {display_url} läuft bereits ElagER ({}). Es darf nur ein ElagER-Prozess je Datenbank laufen.",
             h.describe()
         ),
         None => format!(
-            "Die Datenbank {display_url} ist von einem anderen ElageR-Prozess belegt, der nicht antwortet. \
-             Es darf nur ein ElageR-Prozess je Datenbank laufen."
+            "Die Datenbank {display_url} ist von einem anderen ElagER-Prozess belegt, der nicht antwortet. \
+             Es darf nur ein ElagER-Prozess je Datenbank laufen."
         ),
     }
 }
@@ -958,7 +1061,7 @@ fn db_taken(display_url: &str, h: Option<&instance::Hello>) -> String {
 fn port_taken(port: u16, h: Option<&instance::Hello>) -> String {
     match h {
         Some(h) => format!(
-            "Port {port} ist bereits von einer ElageR-Instanz belegt ({}). Es darf nur ein ElageR-Prozess je Port laufen – mit --bind einen anderen Port wählen.",
+            "Port {port} ist bereits von einer ElagER-Instanz belegt ({}). Es darf nur ein ElagER-Prozess je Port laufen – mit --bind einen anderen Port wählen.",
             h.describe()
         ),
         None => format!("Port {port} ist von einem anderen Prozess belegt, der nicht antwortet. Mit --bind einen anderen Port wählen."),
@@ -990,7 +1093,7 @@ async fn refuse_if_running(url: &str, bind: Option<SocketAddr>, no_browser: bool
     let display_url = db::redact_url(url);
     if let Some(h) = instance::running(&instance::Kind::db(url)?).await {
         if let Some(u) = h.url() {
-            eprintln!("ElageR läuft für {display_url} bereits ({}).", h.describe());
+            eprintln!("ElagER läuft für {display_url} bereits ({}).", h.describe());
             if !no_browser {
                 let _ = open::that_detached(&u);
                 eprintln!("Öffne {u}");
@@ -1047,11 +1150,11 @@ mod tests {
         let problems = clihelp::check_rendered(&cmd, crate::helptexts::TEXTS);
         assert!(problems.is_empty(), "{problems:#?}");
         let root = |lang| clihelp::render_all(&cmd, crate::helptexts::TEXTS, lang).remove(0).1;
-        assert!(root(Lang::En).starts_with("ElageR – electronics inventory"));
-        assert!(root(Lang::De).starts_with("ElageR – Elektronik-Lagerverwaltung"));
-        assert!(root(Lang::Fr).starts_with("ElageR – gestion de stock"));
-        assert!(root(Lang::Es).starts_with("ElageR – inventario de electrónica"));
-        assert!(root(Lang::Pt).starts_with("ElageR – inventário de eletrónica"));
+        assert!(root(Lang::En).starts_with("ElagER – workshop and sales management for electrical engineering"));
+        assert!(root(Lang::De).starts_with("ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"));
+        assert!(root(Lang::Fr).starts_with("ElagER – gestion d'atelier et de ventes pour l'électrotechnique"));
+        assert!(root(Lang::Es).starts_with("ElagER – gestión de taller y ventas para electrotecnia"));
+        assert!(root(Lang::Pt).starts_with("ElagER – gestão de oficina e vendas para eletrotecnia"));
         let es = root(Lang::Es);
         assert!(es.contains("Uso: elager [OPTIONS] [COMANDO]"), "{es}");
         assert!(es.contains("--bind <DIRECCIÓN:PUERTO>"), "{es}");
@@ -1070,7 +1173,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.kind(), clap::error::ErrorKind::DisplayHelp);
         assert_eq!(e.exit_code(), 0);
-        assert!(e.to_string().starts_with("ElageR – Elektronik-Lagerverwaltung") && e.to_string().contains("Aufruf: elager"), "{e}");
+        assert!(e.to_string().starts_with("ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik") && e.to_string().contains("Aufruf: elager"), "{e}");
         let e = clihelp::localize(<super::Cli as clap::CommandFactory>::command(), crate::helptexts::TEXTS, Lang::De)
             .try_get_matches_from(["elager", "--gibtsnicht"])
             .unwrap_err();
@@ -1103,9 +1206,9 @@ mod tests {
         let lo = "127.0.0.1:8484".parse().unwrap();
         let lo6 = "[::1]:8484".parse().unwrap();
         let lan = "0.0.0.0:8484".parse().unwrap();
-        assert!(super::local_only(lo, false) && super::local_only(lo6, false));
-        assert!(!super::local_only(lo, true) && !super::local_only(lo6, true));
-        assert!(!super::local_only(lan, false) && !super::local_only(lan, true));
+        assert!(crate::auth::local_only(lo, false) && crate::auth::local_only(lo6, false));
+        assert!(!crate::auth::local_only(lo, true) && !crate::auth::local_only(lo6, true));
+        assert!(!crate::auth::local_only(lan, false) && !crate::auth::local_only(lan, true));
         // [Server] Proxy in the ElageR.ini switches it on, the command line cannot switch it off
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("ElageR.ini");

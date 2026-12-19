@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Login page: shown instead of the app while the server wants a login
@@ -32,14 +32,20 @@
 <div class="wrap">
   <form class="panel card" onsubmit={submit}>
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="36" height="36" aria-hidden="true">
-        <rect x="3" y="12" width="26" height="8" rx="4" fill="var(--copper)" />
-        <rect x="10" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="15" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="20" y="12" width="2.4" height="8" fill="#1d1d1d" opacity=".55" />
+      <!-- logo "ER als Leiterbahn" (assets/logo/elager-mark.svg) -->
+      <svg viewBox="0 0 64 64" width="40" height="40" aria-hidden="true">
+        <rect width="64" height="64" rx="13" fill="var(--mask)" />
+        <g fill="none" stroke="var(--silk)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M29 14 H13 V50 H29 M13 32 H25" />
+          <path d="M37 50 V14 H45 A9 9 0 0 1 45 32 H37 M45 32 L53 50" />
+        </g>
+        {#each [[29, 14], [29, 50], [25, 32], [53, 50]] as [cx, cy]}
+          <circle {cx} {cy} r="4.2" fill="var(--copper)" />
+          <circle {cx} {cy} r="1.7" fill="var(--mask)" />
+        {/each}
       </svg>
       <div>
-        <h1>ElageR</h1>
+        <h1>ElagER</h1>
         <p class="sub">{t('auth.title')}</p>
       </div>
     </div>

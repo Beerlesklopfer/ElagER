@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `elager-cli library setup`: makes the installed KiCad use the library clone.
 //!
@@ -46,7 +46,7 @@ use std::time::SystemTime;
 /// The name of the path variable.
 pub const VAR: &str = "ELAGER_LIB";
 /// Description of the added entries.
-const DESCR: &str = "ElageR-Bibliothek (elager-cli)";
+const DESCR: &str = "ElagER-Bibliothek (elager-cli)";
 
 /// The base folder of KiCad's settings (without version).
 pub fn config_base() -> Option<PathBuf> {
@@ -956,14 +956,14 @@ pub fn hint(p: &Pending) -> String {
     let mut parts = Vec::new();
     if !p.new.is_empty() {
         parts.push(format!(
-            "{} Bibliothek(en) der ElageR-Bibliothek sind in KiCad noch nicht eingetragen ({}) – „elager-cli library setup“ zeigt, was es eintragen würde",
+            "{} Bibliothek(en) der ElagER-Bibliothek sind in KiCad noch nicht eingetragen ({}) – „elager-cli library setup“ zeigt, was es eintragen würde",
             p.new.len(),
             crate::gitc::files_summary(&p.new)
         ));
     }
     if !p.stale.is_empty() {
         parts.push(format!(
-            "{} Eintrag/Einträge in KiCads Bibliothekstabellen zeigen auf Bibliotheken, die es in der ElageR-Bibliothek nicht mehr (oder an anderer Stelle) gibt ({}) – „elager-cli library setup“ zeigt, was es entfernen oder anpassen würde",
+            "{} Eintrag/Einträge in KiCads Bibliothekstabellen zeigen auf Bibliotheken, die es in der ElagER-Bibliothek nicht mehr (oder an anderer Stelle) gibt ({}) – „elager-cli library setup“ zeigt, was es entfernen oder anpassen würde",
             p.stale.len(),
             crate::gitc::files_summary(&p.stale)
         ));
@@ -1049,7 +1049,7 @@ mod tests {
             "(sym_lib_table",
             "  (version 7)",
             "  (lib (name \"4xxx\")(type \"KiCad\")(uri \"${KICAD9_SYMBOL_DIR}/4xxx.kicad_sym\")(options \"\")(descr \"\"))",
-            "  (lib (name \"Alt\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Alt.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek (elager-cli)\"))",
+            "  (lib (name \"Alt\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Alt.kicad_sym\")(options \"\")(descr \"ElagER-Bibliothek (elager-cli)\"))",
             "  (lib (name \"Gut\")(type \"KiCad\")(uri \"${ELAGER_LIB}/Gut.kicad_sym\")(options \"\")(descr \"\"))",
             "  (lib (name \"Fremd\")(type \"KiCad\")(uri \"/weg/${ELAGER_LIB}/Fremd.kicad_sym\")(options \"\")(descr \"\"))",
             "  (lib (name \"Moved\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Moved.kicad_sym\")(options \"x=1\")(descr \"Meins\")(disabled))",
