@@ -108,7 +108,7 @@ BEGIN
       t.relname, format_type(t.seqtypid, NULL), t.seqincrement, t.seqmin, t.seqmax, t.seqstart, t.seqcache,
       CASE WHEN t.seqcycle THEN ' CYCLE' ELSE '' END);
     EXECUTE format('SELECT last_value, is_called FROM %I', t.relname) INTO lv, called;
-    p_seq := p_seq || format('SELECT setval(%L, %s, %s)', quote_ident(t.relname), lv, called);
+    p_seq := p_seq || format('SELECT setval(%L, %s, %s)', quote_ident(t.relname), lv, CASE WHEN called THEN 'true' ELSE 'false' END);
     SELECT format('ALTER SEQUENCE %I OWNED BY %I.%I', t.relname, tc.relname, a.attname) INTO s
       FROM pg_depend dp JOIN pg_class tc ON tc.oid = dp.refobjid
       JOIN pg_attribute a ON a.attrelid = dp.refobjid AND a.attnum = dp.refobjsubid
@@ -191,7 +191,7 @@ BEGIN
     LOOP
       s := pg_get_serial_sequence(format('%I', t.relname), c.attname);
       EXECUTE format('SELECT last_value, is_called FROM %s', s) INTO lv, called;
-      p_seq := p_seq || format('SELECT setval(pg_get_serial_sequence(%L, %L), %s, %s)', format('%I', t.relname), c.attname, lv, called);
+      p_seq := p_seq || format('SELECT setval(pg_get_serial_sequence(%L, %L), %s, %s)', format('%I', t.relname), c.attname, lv, CASE WHEN called THEN 'true' ELSE 'false' END);
     END LOOP;
   END LOOP;
 

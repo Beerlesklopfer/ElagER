@@ -138,7 +138,17 @@ jobs:
       # the PostgreSQL user of the service is a superuser already
       - name: MariaDB-Rechte für die Sicherungstests
         run: |
-          docker exec -i ${{ job.services.mariadb.id }} mariadb -uroot -proot <<'SQL'
+          # the image starts with secure_file_priv = NULL (no file writes at all);
+          # allow /tmp and restart the service container
+          id=${{ job.services.mariadb.id }}
+          printf '[mysqld]\nsecure_file_priv = /tmp\n' | docker exec -i "$id" sh -c 'cat > /etc/mysql/conf.d/zz-elager-backup.cnf'
+          docker restart "$id"
+          for i in $(seq 1 60); do
+            [ "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy ] && break
+            sleep 2
+          done
+          docker exec "$id" mariadb -uroot -proot -e 'SELECT @@secure_file_priv'
+          docker exec -i "$id" mariadb -uroot -proot <<'SQL'
           GRANT FILE ON *.* TO 'elager'@'%';
           GRANT ALL PRIVILEGES ON `elager\_bk\_%`.* TO 'elager'@'%';
           FLUSH PRIVILEGES;
