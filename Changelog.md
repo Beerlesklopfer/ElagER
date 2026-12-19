@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
+
+- **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.
+- **Warnhinweis in der Oberfläche:** Lauscht der Server im Netz (Nicht-Loopback-Adresse oder hinter dem Proxy) ohne Token und ohne Benutzer, liefert `/api/info` `open_network: true` und die Oberfläche zeigt einen Hinweis, der sich je Browsersitzung ausblenden lässt (DE/EN/FR/ES/PT). Die Warnung im Log verweist jetzt auf das Handbuch. Die Bedingung steht als reine Funktion `auth::open_without_login` mit Tabellentest.
+- **Unabhängiges Projekt:** README, Startseite und Impressum der Website sowie Einstellungen → Datenbank stellen klar, dass ElageR kein Produkt von MmVisual ist und von dort weder geprüft noch unterstützt wird; Fragen und Fehlermeldungen gehören in die ElageR-Issues auf GitHub, nicht an den EleLa-Autor.
+- **EleLa V4.3:** offener Punkt im `PLAN.md` (neue Felder sichten, Schematest, Kompatibilitätsangaben). Kurz geprüft: ElageR liest Zeilen per Spaltenname und schreibt nur bekannte Spalten, zusätzliche Spalten stören nicht.
+
 ### 2026-12-18 – Finanzbuchhaltung J5: DATEV-Export, Debitoren und Kreditoren (`feat/fibu-datev`)
 
 - **DATEV-Export** unter Verkauf → Buchhaltung → **DATEV-Export**: Zeitraum (innerhalb eines Wirtschaftsjahres, je Wirtschaftsjahr ein Stapel), Vorschau mit Anzahl der Buchungen, Summe Soll/Haben, Anzahl festgeschriebener Buchungen, nicht festgeschriebenen Monaten als Hinweis und allem, was den Export verhindert; Downloads **Buchungsstapel** (`EXTF_Buchungsstapel_<von>_<bis>.csv`) und **Debitoren/Kreditoren** (`EXTF_Stammdaten_Debitoren_Kreditoren_<von>_<bis>.csv`).

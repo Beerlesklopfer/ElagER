@@ -198,6 +198,7 @@
         <dt>ElageR</dt><dd class="mono">{app.info.version}{#if app.info.build?.git_hash} · {app.info.build.git_hash}{#if app.info.build.git_dirty} <span class="chip warn">{t('settings.build_dirty')}</span>{/if}{#if app.info.build.git_branch} <span class="chip">{app.info.build.git_branch}</span>{/if}{/if}</dd>
         {#if app.info.build?.build_time}<dt>{t('settings.build_time')}</dt><dd class="mono">{app.info.build.build_time}</dd>{/if}
       </dl>
+      <p class="hint">{t('settings.independent')}</p>
     </section>
     {#if app.info.elager_ddl_version >= 11}
       <DatasheetImport />
