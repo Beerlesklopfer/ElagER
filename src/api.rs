@@ -310,7 +310,7 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
 
 async fn guard(State(st): State<Shared>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let path = req.uri().path();
-    if (path.starts_with("/api") || path.starts_with("/mcp")) && !origin_allowed(req.headers(), st.loopback_only) {
+    if (path.starts_with("/api") || path.starts_with("/mcp") || path.starts_with(crate::kicadhttp::ROOT)) && !origin_allowed(req.headers(), st.loopback_only) {
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Zugriff von fremder Herkunft (Origin) abgelehnt"}))).into_response();
     }
     next.run(req).await
@@ -545,6 +545,7 @@ pub fn router(state: Shared) -> Router {
         .route("/parts", get(list_parts).post(create_part))
         .route("/parts/{id}", get(get_part).put(update_part).delete(delete_part))
         .route("/parts/{id}/cad", get(get_part_cad))
+        .route("/kicad/httplib", get(crate::kicadhttp::httplib))
         .route("/parts/{id}/datasheets", get(datasheets_list))
         .route(
             "/datasheets/file",
@@ -883,6 +884,8 @@ pub fn router(state: Shared) -> Router {
         .route("/dav/{*rest}", axum::routing::any(crate::dav::handle).layer(axum::extract::DefaultBodyLimit::disable()))
         // git smart HTTP of the library and the project folders (own auth like /dav; streams bodies itself)
         .route("/git/{*rest}", axum::routing::any(crate::githttp::dispatch).layer(axum::extract::DefaultBodyLimit::disable()))
+        // KiCad HTTP library (read-only; own auth: KiCad key, token, session, local)
+        .merge(crate::kicadhttp::routes())
         .fallback(crate::web::static_handler)
         .layer(axum::middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
