@@ -70,8 +70,8 @@ pub(crate) fn capture(mid: &str) -> Capture {
         parsed: crate::domain::orderconf_parse::parse(Some(SICHTBOXEN_SUBJECT), SICHTBOXEN, &known),
         quelle: "text".into(),
         text: SICHTBOXEN.into(),
-        anhaenge: vec![("auftragsbestatigung_90204.pdf".into(), "application/pdf".into(), b"%PDF-1.4 test".to_vec())],
-        anhang_namen: vec!["auftragsbestatigung_90204.pdf".into()],
+        anhaenge: vec![("auftragsbestatigung_54321.pdf".into(), "application/pdf".into(), b"%PDF-1.4 test".to_vec())],
+        anhang_namen: vec!["auftragsbestatigung_54321.pdf".into()],
     }
 }
 
@@ -194,7 +194,7 @@ fn assignment_by_number_then_description() {
 /// 10 → 12 packs with 10 pieces each: the quantity shows both; equal pieces are no difference.
 #[test]
 fn quantity_difference_packs_and_pieces() {
-    let b = Basis { auftrag: Some("90204".into()), netto: false, ust_satz: Some(d("19")) };
+    let b = Basis { auftrag: Some("54321".into()), netto: false, ust_satz: Some(d("19")) };
     let l = ol(7, "Trennstege", Some("455533"), 10.0, 10.0, Some(2.0168), 0);
     let (c, notes) = changes_for(&b, &pos(1, Some("455533"), "x", "12", "2.40"), &l);
     let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
@@ -251,13 +251,13 @@ async fn setup() -> (tempfile::TempDir, Db) {
 
 /// Store, show, apply the ticked changes in one transaction, never twice.
 pub(crate) async fn store_and_apply(db: &Db) {
-    let id = store(db, &actor(), &capture("<ab-90204@sichtboxen.com>")).await.unwrap().expect("stored");
+    let id = store(db, &actor(), &capture("<ab-54321@sichtboxen.com>")).await.unwrap().expect("stored");
     // the same Message-ID again (with or without brackets): not stored twice
-    assert_eq!(store(db, &actor(), &capture("ab-90204@sichtboxen.com")).await.unwrap(), None);
+    assert_eq!(store(db, &actor(), &capture("ab-54321@sichtboxen.com")).await.unwrap(), None);
     let v = get(db, id).await.unwrap();
     assert_eq!(v.head.status, NEW);
-    assert_eq!(v.head.auftrag.as_deref(), Some("90204"));
-    assert_eq!(v.head.kunden_nr.as_deref(), Some("93143"));
+    assert_eq!(v.head.auftrag.as_deref(), Some("54321"));
+    assert_eq!(v.head.kunden_nr.as_deref(), Some("12345"));
     assert_eq!((v.head.versand, v.head.summe), (Some(d("9.79")), Some(d("83.09"))));
     assert_eq!(v.head.zahlungsart.as_deref(), Some("PayPal"));
     assert_eq!(v.head.anhaenge.len(), 1);
@@ -277,7 +277,7 @@ pub(crate) async fn store_and_apply(db: &Db) {
     let l = list(db, Some(NEW), None).await.unwrap();
     assert_eq!((l.len(), l[0].positionen, l[0].aenderungen), (1, 3, 7));
     let (name, typ, bytes) = attachment(db, id, 1).await.unwrap();
-    assert_eq!((name.as_str(), typ.as_str(), bytes.as_slice()), ("auftragsbestatigung_90204.pdf", "application/pdf", b"%PDF-1.4 test".as_slice()));
+    assert_eq!((name.as_str(), typ.as_str(), bytes.as_slice()), ("auftragsbestatigung_54321.pdf", "application/pdf", b"%PDF-1.4 test".as_slice()));
     // an unknown key: nothing happens
     let e = apply(db, &actor(), id, &["menge:999".into()]).await.unwrap_err();
     assert!(e.to_string().contains("nicht (mehr) vorgeschlagen"), "{e}");
@@ -287,11 +287,11 @@ pub(crate) async fn store_and_apply(db: &Db) {
     let r = apply(db, &actor(), id, &picked).await.unwrap();
     assert_eq!((r.angewendet.len(), r.zugeordnet), (5, 3));
     let l101 = line(db, 101).await;
-    assert_eq!((l101.float("menge"), l101.int("status"), l101.text("auftrag").as_deref()), (Some(12.0), Some(1), Some("90204")));
+    assert_eq!((l101.float("menge"), l101.int("status"), l101.text("auftrag").as_deref()), (Some(12.0), Some(1), Some("54321")));
     assert!((l101.float("lief1_gpreis").unwrap() - 2.0168 * 12.0).abs() < 1e-9);
     assert_eq!(l101.text("sdatum").as_deref().map(|s| &s[..10]), Some(today().format("%Y-%m-%d").to_string().as_str()));
     let l103 = line(db, 103).await;
-    assert_eq!((l103.float("lief1_epreis"), l103.int("status"), l103.text("auftrag").as_deref()), (Some(35.2941), Some(0), Some("90204")));
+    assert_eq!((l103.float("lief1_epreis"), l103.int("status"), l103.text("auftrag").as_deref()), (Some(35.2941), Some(0), Some("54321")));
     assert!((l103.float("lief1_gpreis").unwrap() - 35.2941).abs() < 1e-9);
     assert_eq!(line(db, 102).await.text("auftrag"), None);
     let v = get(db, id).await.unwrap();

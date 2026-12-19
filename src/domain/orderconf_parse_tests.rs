@@ -11,16 +11,17 @@ fn d(s: &str) -> Decimal {
     Decimal::from_str(s).unwrap()
 }
 
-/// The text of the real Sichtboxen confirmation (order 90204) as the mail
+/// The text of a real Sichtboxen confirmation as the mail
 /// program makes it from its HTML: the cells of the Warenkorb table glued
 /// together, the € after each line total wrapped onto the next line. Only the
-/// customer's name is replaced.
-pub(crate) const SICHTBOXEN: &str = "Bestellung 90204 auf SichtboxenHallo Max Mustermann,
+/// customer name, customer number and order number are replaced by invented
+/// values (12345, 54321); item numbers, prices and layout are as received.
+pub(crate) const SICHTBOXEN: &str = "Bestellung 54321 auf SichtboxenHallo Max Mustermann,
 \t\tvielen Dank, wir haben Ihre Bestellung
 erhalten!Ihre Auftragsdetails:
 \t\t\t
-Kundennummer: 93143
-Bestellnummer: 90204
+Kundennummer: 12345
+Bestellnummer: 54321
 Name: Max Mustermann
 Datum: 19.12.2026
 Zahlungsweise: Paypal
@@ -44,12 +45,12 @@ Quer Trennstege E3122,4000 €28,80
 
 /// The same confirmation with every € on the line of its amount (another mail
 /// program, same cells).
-pub(crate) const SICHTBOXEN_GLUED: &str = "Bestellung 90204 auf SichtboxenHallo Max Mustermann,
+pub(crate) const SICHTBOXEN_GLUED: &str = "Bestellung 54321 auf SichtboxenHallo Max Mustermann,
 \t\tvielen Dank, wir haben Ihre Bestellung
 erhalten!Ihre Auftragsdetails:
 \t\t\t
-Kundennummer: 93143
-Bestellnummer: 90204
+Kundennummer: 12345
+Bestellnummer: 54321
 Name: Max Mustermann
 Datum: 19.12.2026
 Zahlungsweise: Paypal
@@ -68,7 +69,7 @@ Quer Trennstege E3122,4000 €28,80 €455610Ersatzschublade E3100,2500 €2,50 
 \t\t\t\tPreise inklusive Mehrwertssteuer.
 ";
 
-pub(crate) const SICHTBOXEN_SUBJECT: &str = "Bestellung 90204 auf Sichtboxen";
+pub(crate) const SICHTBOXEN_SUBJECT: &str = "Bestellung 54321 auf Sichtboxen";
 
 /// The head of the real confirmation (regression: the € wrapped after a line
 /// total made the reader panic, "slice index starts at 40 but ends at 39").
@@ -76,8 +77,8 @@ pub(crate) const SICHTBOXEN_SUBJECT: &str = "Bestellung 90204 auf Sichtboxen";
 fn sichtboxen_head() {
     for text in [SICHTBOXEN, SICHTBOXEN_GLUED] {
         let p = parse(Some(SICHTBOXEN_SUBJECT), text, &[]);
-        assert_eq!(p.auftrag.as_deref(), Some("90204"));
-        assert_eq!(p.kunden_nr.as_deref(), Some("93143"));
+        assert_eq!(p.auftrag.as_deref(), Some("54321"));
+        assert_eq!(p.kunden_nr.as_deref(), Some("12345"));
         assert_eq!(p.datum, NaiveDate::from_ymd_opt(2026, 12, 19));
         assert_eq!(p.versand, Some(d("9.79")));
         assert_eq!(p.summe, Some(d("83.09")));
@@ -192,7 +193,7 @@ fn spaced_table_net_prices() {
 /// The HTML of a shop mail: cells become tab separated and are read by column.
 #[test]
 fn html_table_by_columns() {
-    let html = "<html><head><style>td{x}</style></head><body><p>Bestellnummer: 90204</p>\
+    let html = "<html><head><style>td{x}</style></head><body><p>Bestellnummer: 54321</p>\
                 <table><tr><th>Artnr</th><th>Artikel</th><th>Anzahl</th><th>Einzelpreis</th><th>Gesamtpreis</th></tr>\
                 <tr>\n <td>455533</td><td>10St. Quer Trennstege E3</td><td>12</td><td>2,4000&nbsp;&euro;</td><td>28,80 &euro;</td></tr>\
                 <tr><td>464660</td><td>Sichtbox E3 blau</td><td>4</td><td>3,9900 €</td><td>15,96 €</td></tr>\
@@ -202,7 +203,7 @@ fn html_table_by_columns() {
     assert!(text.contains("Artnr\tArtikel\tAnzahl"), "{text}");
     assert!(!text.contains("td{x}"));
     let p = parse(None, &text, &[]);
-    assert_eq!(p.auftrag.as_deref(), Some("90204"));
+    assert_eq!(p.auftrag.as_deref(), Some("54321"));
     assert_eq!(p.positionen.len(), 3, "{:#?}", p.positionen);
     assert_eq!(p.positionen[0].artikel_nr.as_deref(), Some("455533"));
     assert_eq!(p.positionen[0].bezeichnung.as_deref(), Some("10St. Quer Trennstege E3"));
@@ -218,16 +219,16 @@ fn html_table_by_columns() {
 
 #[test]
 fn detection() {
-    let files = vec!["auftragsbestatigung_90204.pdf".to_string()];
-    assert!(detect("Bestellung 90204 auf Sichtboxen", SICHTBOXEN, &[]).is_ab());
+    let files = vec!["auftragsbestatigung_54321.pdf".to_string()];
+    assert!(detect("Bestellung 54321 auf Sichtboxen", SICHTBOXEN, &[]).is_ab());
     assert!(detect("Ihr Einkauf", "Text", &files).strong);
     assert!(detect("Auftragsbestätigung 4711", "", &[]).strong);
     assert!(detect("Order confirmation #123", "", &[]).is_ab());
     // an invoice or shipping notice that names the order is no confirmation
-    assert!(!detect("Rechnung zu Bestellung 90204", "", &[]).is_ab());
-    assert!(!detect("Versandbestätigung Bestellung 90204", "", &[]).is_ab());
+    assert!(!detect("Rechnung zu Bestellung 54321", "", &[]).is_ab());
+    assert!(!detect("Versandbestätigung Bestellung 54321", "", &[]).is_ab());
     // unless it says so
-    assert!(detect("Rechnung und Auftragsbestätigung 90204", "", &[]).is_ab());
+    assert!(detect("Rechnung und Auftragsbestätigung 54321", "", &[]).is_ab());
     assert!(!detect("Newsletter Dezember", "Neue Produkte", &[]).is_ab());
     assert!(!detect("Bestellungen im Dezember", "", &[]).is_ab());
 }

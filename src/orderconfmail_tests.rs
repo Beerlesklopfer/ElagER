@@ -44,13 +44,13 @@ async fn setup() -> (tempfile::TempDir, Db) {
 
 fn mailbox() -> FakeStore {
     let mut s = FakeStore::new(&[("INBOX", Some(Special::Inbox)), ("ElageR/erfasst", None)]);
-    s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-90204@sichtboxen.com>", SICHTBOXEN_SUBJECT, SICHTBOXEN, Some("auftragsbestatigung_90204.pdf")));
+    s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-54321@sichtboxen.com>", SICHTBOXEN_SUBJECT, SICHTBOXEN, Some("auftragsbestatigung_54321.pdf")));
     // unknown sender, although it looks like an AB
     s.put("INBOX", &[], &mail("Fremd <info@unbekannt.org>", "<x1@unbekannt.org>", "Auftragsbestätigung 4711", "Auftragsnummer 4711", None));
     // the supplier, but a newsletter
     s.put("INBOX", &[], &mail("Sichtboxen <news@sichtboxen.com>", "<n1@sichtboxen.com>", "Neu im Shop", "Unsere Neuheiten im Dezember", None));
     // an invoice naming the order
-    s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<re1@sichtboxen.com>", "Rechnung zu Bestellung 90204", "Ihre Rechnung", Some("rechnung_90204.pdf")));
+    s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<re1@sichtboxen.com>", "Rechnung zu Bestellung 54321", "Ihre Rechnung", Some("rechnung_54321.pdf")));
     s
 }
 
@@ -65,9 +65,9 @@ async fn fetch_dry_run_then_once() {
     assert_eq!(out.ordner, vec!["INBOX".to_string(), "ElageR/erfasst".to_string()], "the invoice account looks into erfasst too");
     assert_eq!(out.gefunden.len(), 1, "{out:#?}");
     let f = &out.gefunden[0];
-    assert_eq!((f.id, f.adr_id, f.erkannt.as_str(), f.auftrag.as_deref(), f.positionen, f.unklar), (None, 20, "domain", Some("90204"), 3, 0));
+    assert_eq!((f.id, f.adr_id, f.erkannt.as_str(), f.auftrag.as_deref(), f.positionen, f.unklar), (None, 20, "domain", Some("54321"), 3, 0));
     assert_eq!(f.quelle, "text");
-    assert_eq!(f.anhaenge, vec!["auftragsbestatigung_90204.pdf".to_string()]);
+    assert_eq!(f.anhaenge, vec!["auftragsbestatigung_54321.pdf".to_string()]);
     assert_eq!((out.unbekannt, out.keine_ab, out.erfasst), (1, 2, 0));
     assert!(crate::domain::orderconf::list(&db, None, None).await.unwrap().is_empty(), "dry run stores nothing");
     // read only: no flag, no move
@@ -80,7 +80,7 @@ async fn fetch_dry_run_then_once() {
     let id = out.gefunden[0].id.expect("stored");
     let v = crate::domain::orderconf::get(&db, id).await.unwrap();
     assert_eq!((v.head.konto.as_deref(), v.head.ordner.as_deref(), v.positionen.len()), (Some("rechnung"), Some("INBOX"), 3));
-    assert_eq!(v.head.anhaenge[0].name, "auftragsbestatigung_90204.pdf");
+    assert_eq!(v.head.anhaenge[0].name, "auftragsbestatigung_54321.pdf");
 
     // again, and the same mail copied into ElageR/erfasst by the invoice poll: not twice
     let raw = s.folders["INBOX"].messages[&1].1.clone();
@@ -136,11 +136,11 @@ async fn newest_first_and_only_new_mails() {
     let (_dir, db) = setup().await;
     let a = account(&["bestellungen"]);
     let mut s = mailbox();
-    let newer = s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-90311@sichtboxen.com>", "Bestellung 90311 auf Sichtboxen", SICHTBOXEN, None));
+    let newer = s.put("INBOX", &[], &mail("Sichtboxen <noreply@sichtboxen.com>", "<ab-54399@sichtboxen.com>", "Bestellung 54399 auf Sichtboxen", SICHTBOXEN, None));
     let mut out = Fetched::default();
     fetch_with(&db, &mut s, &a, false, false, &mut out).await.unwrap();
     assert_eq!(out.gefunden.len(), 2);
-    assert_eq!(out.gefunden[0].auftrag.as_deref(), Some("90204"), "the body names 90204 either way");
+    assert_eq!(out.gefunden[0].auftrag.as_deref(), Some("54321"), "the body names 54321 either way");
     let ids: Vec<i64> = out.gefunden.iter().map(|f| f.id.unwrap()).collect();
     assert!(ids[0] < ids[1] && newer == 5, "the newest mail first: {ids:?}");
     let first = crate::domain::orderconf::mail_ref(&db, ids[0]).await.unwrap();

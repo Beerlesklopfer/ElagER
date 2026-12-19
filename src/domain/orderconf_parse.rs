@@ -5,7 +5,7 @@
 //! the text of its mail or PDF: generic and heuristic, no AI.
 //!
 //! * Head: supplier order number (`Auftragsnummer`, `Bestellnummer`,
-//!   `Bestellung 90204` in the subject …), our reference (`Ihre Bestellung`:
+//!   `Bestellung 54321` in the subject …), our reference (`Ihre Bestellung`:
 //!   our purchase order number), date, our customer number, shipping, total,
 //!   payment method (only after a label such as `Zahlungsart`), currency and
 //!   whether the prices are net (`zzgl. MwSt`, `netto` without any gross
