@@ -533,10 +533,8 @@ fn mt_line(v: &str, ccy: &str) -> Option<Line> {
         (1, r)
     } else if let Some(r) = rest.strip_prefix('C') {
         (1, r)
-    } else if let Some(r) = rest.strip_prefix('D') {
-        (-1, r)
     } else {
-        return None;
+        (-1, rest.strip_prefix('D')?)
     };
     // optional funds code (third letter of the currency)
     let after = match after.chars().next() {
