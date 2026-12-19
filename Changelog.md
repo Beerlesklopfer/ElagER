@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Vorlage Verfahrensdokumentation nach GoBD (`docs/verfahrensdokumentation`)
+
+- **Vorlage** `docs/verfahrensdokumentation/VORLAGE.md` für Betriebe, die mit ElageR Rechnungen schreiben und ihre EÜR führen: gegliedert nach GoBD Rz. 151–155 (allgemeine Beschreibung, Anwenderdokumentation, technische Systemdokumentation, Betriebsdokumentation) plus internes Kontrollsystem, Änderungshistorie, Anlagen-Checkliste mit Rücksicherungsprotokoll, Glossar, Quellen und Freigabe. Jeder Abschnitt sagt, was zu beschreiben ist, enthält den vorbefüllten Text zu ElageR (Nummernkreise, Sperr-Trigger, Festschreibung, SHA-256, Protokolle, Rechte, DATEV, Aufbewahrungsfristen nach BEG IV) und Platzhalter `[[…]]` für den eigenen Betrieb. Allgemein gehalten, ohne Daten eines bestimmten Betriebs.
+- **Lücken offen benannt** (Abschnitt 6, 19 Punkte), u. a.: keine reine Lese-Rolle für die Buchhaltung (Abhilfe `--readonly`-Kopie), kein Export nach dem Beschreibungsstandard, `elager_audit` ohne alte Werte, kein Kassenbuch, keine eingebaute Sicherung auf `development`, E-Mails selbst nicht archiviert, keine Sichtdarstellung reiner XRechnung-XML.
+- **Handbuch** neue Seite „Verfahrensdokumentation (GoBD)“: was sie ist, warum sie nötig ist, wie man die Vorlage ausfüllt, Link und Download; ausdrücklich Vorlage, keine Steuer- oder Rechtsberatung.
+- README verweist auf die Vorlage; `PLAN.md`: offener Punkt „Verfahrensdokumentation automatisch aus Einstellungen vorbefüllen“. Kein Code geändert.
+
 ### 2026-12-19 – Sicherer Betrieb, unabhängiges Projekt, EleLa V4.3 vorbereiten (`docs/betrieb-sicherheit`)
 
 - **Handbuch „Sicherer Betrieb“** (Kapitel „Löschen, Sichern, Updates“): ElageR und die Datenbank nicht direkt ins Internet stellen, nur LAN oder VPN; im LAN HTTPS und Anmeldung; Umgang mit dem MCP-Token; Datensicherung mit Beispielen (SQLite-Datei bei gestopptem Dienst, `pg_dump`, `mysqldump`, Ablage und Konfiguration) und regelmäßig geübte Rücksicherung. Verweis aus „Installation → Benutzer und Token“, Kurzfassung im README.

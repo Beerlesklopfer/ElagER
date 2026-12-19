@@ -83,6 +83,8 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
 - [x] **Privateinlage, Eigenbeleg, Einlagebeleg** (v37): Zahlungsart privat (Aufwand an Privateinlagen), Eigenbeleg für fehlende Originale und Einlagebeleg (Sacheinlage) als PDF mit Anhängen, Positionen aus Lagerbewegungen.
 - [x] **Ergebnis je Projekt**: Erlöse aus Rechnungen minus Aufwand aus Eingangsbelegen des Projekts (auch über die Bestellung), nach Aufwandsart, Marge, bezahlt/offen, Zeitraum; Reiter im Projekt und unter Buchhaltung, REST und MCP `project_result`.
+- [x] **Verfahrensdokumentation (Vorlage)** nach GoBD: `docs/verfahrensdokumentation/VORLAGE.md`, Handbuchseite „Verfahrensdokumentation“.
+- [ ] **Verfahrensdokumentation automatisch aus Einstellungen vorbefüllen**: Betriebsdaten, ElageR- und DDL-Version, Benutzer und Rollen, Festschreibungsart und festgeschriebene Perioden, Kontenrahmen und Kontenzuordnung, Mailkonto für Eingangsrechnungen als Entwurf ausgeben (ohne Passwörter, IBAN gekürzt); dazu die Lücken aus Abschnitt 6 der Vorlage schließen (Lese-Rolle Buchhaltung, Export nach Beschreibungsstandard).
 - [ ] Antworten an der Rechnung oder Bestellung selbst anzeigen; Gutschriften/Erstattungen von Lieferanten; Vorsteuer bei Regelbesteuerung (offene Punkte 11–14 in `docs/BUCHHALTUNG.md`).
 
 ---

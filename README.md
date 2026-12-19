@@ -473,7 +473,7 @@ Einzelheiten:
 - ElageR.ini und Log beachten `$XDG_CONFIG_HOME` bzw. `$XDG_STATE_HOME`. Ist nur die Datei, nicht ihr Ordner beschreibbar, liegt die Sicherung unter `~/.local/state/elager/backup/` (unabhängig von `--log`).
 - Server- und KI-Optionen (`--bind`, `--token`, `--user`, `--ai-user`, `--ai-readonly`, `--no-browser`) und ihre Umgebungsvariablen gelten auch ohne Unterbefehl, also für `elager` und `elager --mcp`.
 
-Datenmodell: [docs/DATENMODELL.md](docs/DATENMODELL.md) · Distributor-APIs: [docs/LIEFERANTEN-APIS.md](docs/LIEFERANTEN-APIS.md) · Code-Signatur: [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) · Offene Punkte: [BACKLOG.md](BACKLOG.md) · Änderungen: [Changelog.md](Changelog.md)
+Datenmodell: [docs/DATENMODELL.md](docs/DATENMODELL.md) · Buchhaltung: [docs/BUCHHALTUNG.md](docs/BUCHHALTUNG.md) · Verfahrensdokumentation nach GoBD (Vorlage, keine Steuerberatung): [docs/verfahrensdokumentation/VORLAGE.md](docs/verfahrensdokumentation/VORLAGE.md) · Distributor-APIs: [docs/LIEFERANTEN-APIS.md](docs/LIEFERANTEN-APIS.md) · Code-Signatur: [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) · Offene Punkte: [BACKLOG.md](BACKLOG.md) · Änderungen: [Changelog.md](Changelog.md)
 
 **Nie gegen die Produktivdatenbank entwickeln** – immer auf einer Kopie testen.
 
