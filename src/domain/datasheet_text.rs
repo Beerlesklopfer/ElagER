@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Text of a stored datasheet, for AI clients (`read_datasheet`) and the GUI
@@ -223,7 +223,7 @@ fn recent_failure(sha: &str) -> Option<String> {
     map.retain(|_, (at, _)| at.elapsed() < RETRY_AFTER);
     map.get(sha).map(|(at, msg)| {
         let left = (RETRY_AFTER.saturating_sub(at.elapsed()).as_secs() / 60).max(1);
-        format!("{msg} – neuer Versuch mit dieser Datei frühestens in {left} min oder nach einem Neustart von ElageR")
+        format!("{msg} – neuer Versuch mit dieser Datei frühestens in {left} min oder nach einem Neustart von ElagER")
     })
 }
 
@@ -251,7 +251,7 @@ async fn extract_with(bytes: Vec<u8>, mime: &str, name: &str, lim: Limits) -> st
     if mime.starts_with("image/") {
         return Ok(Extracted::failed(
             "image",
-            format!("ein Bild ({mime}) – ElageR liest keinen Text aus Bildern (keine Texterkennung). Das Bild selbst: Download der Datei"),
+            format!("ein Bild ({mime}) – ElagER liest keinen Text aus Bildern (keine Texterkennung). Das Bild selbst: Download der Datei"),
         ));
     }
     let html = matches!(ext.as_str(), "html" | "htm" | "xhtml");
@@ -743,7 +743,7 @@ fn select(ex: &Extracted, id: i64, req: &Request, out: &mut serde_json::Map<Stri
         out.insert(
             "hint".into(),
             json!(format!(
-                "Das PDF hat {} Seiten, aber keine Textebene (gescannt oder nur Grafik). ElageR liest keinen Text aus Bildern (keine Texterkennung); die Datei selbst: GET /api/datasheets/{id}/file",
+                "Das PDF hat {} Seiten, aber keine Textebene (gescannt oder nur Grafik). ElagER liest keinen Text aus Bildern (keine Texterkennung); die Datei selbst: GET /api/datasheets/{id}/file",
                 ex.total_pages
             )),
         );

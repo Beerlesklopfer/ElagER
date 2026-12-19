@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 'use strict';
 
 /*
  * One stream per user and machine: all VS Code windows of one user watching the same
- * server, camera and station share ONE HTTP connection to ElageR (like ElageR's own
+ * server, camera and station share ONE HTTP connection to ElagER (like ElagER's own
  * single-instance rule). The user is part of the socket name, and the socket lives in a
  * directory only this user can enter ($XDG_RUNTIME_DIR, else a private 0700 directory in
  * tmpdir whose owner and mode are checked). Without such a directory, when the socket

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bauteile, Varianten (Gehäuse/Verpackung), Typ-Baum, Lieferanten-Zuordnung.
@@ -225,7 +225,7 @@ pub struct PartDetail {
     pub fotos: Vec<Row>,
     pub projekte: Vec<Row>,
     pub bestellungen: Vec<Row>,
-    /// datasheets of the part and its variants (ElageR extension v11), metadata only
+    /// datasheets of the part and its variants (ElagER extension v11), metadata only
     pub datenblaetter: Vec<Row>,
     pub menge_gesamt: f64,
 }
@@ -275,7 +275,7 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
             &p,
         )
         .await?;
-    // maximum quantity and reserve places (ElageR's own data, see domain::reserve)
+    // maximum quantity and reserve places (ElagER's own data, see domain::reserve)
     super::reserve::annotate_places(db, &mut lager).await?;
     let lieferanten = db
         .query(
@@ -546,9 +546,9 @@ async fn delete_part_once(db: &Db, actor: &Actor, id: i64) -> Result<()> {
             "Bauteil hat noch {menge} Stück Bestand – erst ausbuchen"
         )));
     }
-    // ElageR's CAD file links of the variants (elager_cad, keyed by IDGUID)
+    // ElagER's CAD file links of the variants (elager_cad, keyed by IDGUID)
     super::cadfiles::delete_for_variants(&mut tx, "Bauteil_ID = ?", &p).await?;
-    // the variants' labels (Kanban cards, ElageR's own table) go with them
+    // the variants' labels (Kanban cards, ElagER's own table) go with them
     if tx.schema.has_table("elager_etikett") {
         tx.execute(
             "DELETE FROM elager_etikett WHERE Tabelle = 'bauteilvariante' AND Ref_ID IN (SELECT ID FROM bauteilvariante WHERE Bauteil_ID = ?)",

@@ -1,11 +1,14 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Sales → bookkeeping → incoming documents (J2): the list, capture by upload (the
   // e-invoice prefills the form, shown before anything is stored) or by hand, the
   // detail with release (summary first, books and locks), payment, reversal, the
   // file; view 'payables' shows the open payables. Nothing is booked before the
-  // release; the server needs confirm: true for every booking.
+  // release; the server needs confirm: true for every booking. A scan (no e-invoice,
+  // no text) may be read by the configured AI: automatically on upload when switched
+  // on (Einstellungen → KI → Belege), or by hand with „Mit KI lesen“ on a new document
+  // (fills empty fields; differing filled ones only after asking).
   import Modal from './Modal.svelte';
   import PdfPreview from './PdfPreview.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -20,7 +23,9 @@
   import { EXPENSE_CASES, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
   // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
-  let { view = 'incoming', openId = null } = $props();
+  // onopened: called once openId was taken over, so the parent can forget it (the same
+  // id linked again opens the dialog again)
+  let { view = 'incoming', openId = null, onopened = null } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
 
   let status = $state('');
@@ -88,7 +93,11 @@
       const anschrift = [p.lieferant_strasse, ort, p.lieferant_land].filter(Boolean).join(', ');
       capForm = toForm({
         ...p, fremd_belegnr: p.nummer, belegdatum: p.datum, eingang_am: capForm?.eingang_am || localToday(),
+        // the buyer's order reference of an e-invoice is the supplier's order number (WE/RE)
+        lieferant_auftrag: p.lieferant_auftrag ?? p.bestellung ?? '',
         buchungsfall: capForm?.buchungsfall, lieferant_ustidnr: p.lieferant_ustid, lieferant_anschrift: anschrift,
+        // read by the AI: the note (origin, fields to check) goes into the remark
+        bemerkung: p.ki ? [p.ki.vermerk, ...(p.hinweise ?? [])].join('\n') : capForm?.bemerkung,
       });
     } catch (err) { fail(err); } finally { capBusy = false; }
   }
@@ -123,39 +132,140 @@
       docOpen = true;
     } catch (e) { fail(e); }
   }
-  $effect(() => { if (openId) openDoc(openId); });
+  $effect(() => {
+    if (!openId) return;
+    openDoc(openId);
+    onopened?.();
+  });
   function setDoc(d) { doc = d; form = toForm(d); load(); }
+
+  // ---- reading the file by AI (scans, pictures) ----
+  let aiReady = $state(null); // null = not asked yet; true when a KI server is set up
+  let aiBusy = $state(false);
+  async function checkAi() {
+    if (aiReady !== null) return;
+    aiReady = false;
+    try { aiReady = (await api.get('/ai/endpoints')).length > 0; } catch { aiReady = false; }
+  }
+  const aiReadable = (d) => d?.status === 'neu' && !d.art && !!d.datei_sha256 && !einvoice(d.format);
+  $effect(() => { if (docOpen && aiReadable(doc)) checkAi(); });
+  // form edits not saved yet: the reading works on the stored document
+  const unsaved = () => !!doc && JSON.stringify(fromForm(form, decInput)) !== JSON.stringify(fromForm(toForm(doc), decInput));
+  async function aiRead() {
+    if (!doc || aiBusy || busy) return;
+    if (unsaved()) {
+      if (!(await ask({ title: t('incoming.ai_read'), text: t('incoming.ai_unsaved'), ok: t('common.save') }))) return;
+      if (!(await save())) return;
+    }
+    aiBusy = true;
+    try {
+      const r = await api.post(`/sales/incoming/${doc.id}/ki-lesen`, { ueberschreiben: false });
+      setDoc(r.beleg);
+      toast(r.felder.length ? t('incoming.ai_done', { felder: r.felder.join(', ') }) : t('incoming.ai_nothing'), r.felder.length ? 'ok' : 'warn', 8000);
+      for (const h of r.hinweise ?? []) toast(h, 'warn', 10000);
+      if (r.abweichend?.length) {
+        const show = (v) => (v == null || v === '' ? '–' : String(v));
+        const list = r.abweichend.map((x) => `${x.name}: ${show(x.bisher)} → ${show(x.ki)}`).join('\n');
+        if (await ask({ title: t('incoming.ai_overwrite_title'), text: t('incoming.ai_overwrite_text', { list }), ok: t('incoming.ai_overwrite_ok') })) {
+          setDoc(await api.put(`/sales/incoming/${doc.id}`, Object.fromEntries(r.abweichend.map((x) => [x.feld, x.ki]))));
+        }
+      }
+    } catch (err) { fail(err); } finally { aiBusy = false; }
+  }
   async function save(e) {
     e?.preventDefault();
+    if (aiBusy) return false;
     const body = fromForm(form, decInput);
     if (!body) { fail(new Error(t('sales.bad_amount'))); return false; }
     busy = true;
     try { setDoc(await api.put(`/sales/incoming/${doc.id}`, body)); toast(t('common.saved')); return true; } catch (err) { fail(err); return false; } finally { busy = false; }
   }
+  // goods received not invoiced (WE/RE): the supplier's open receipts to choose
+  // from when the document names neither purchase order nor order number
+  let pick = $state(null); // { kandidaten, chosen, gutschrift, resolve }
+  let pickOpen = $state(false);
+  function choose(c, gutschrift) {
+    return new Promise((resolve) => { pick = { kandidaten: c.kandidaten, chosen: [], gutschrift, resolve }; pickOpen = true; });
+  }
+  function pickDone(v) {
+    const p = pick;
+    pick = null;
+    pickOpen = false;
+    p?.resolve(v);
+  }
+  // closed with the window's own button: cancelled
+  $effect(() => { if (!pickOpen && pick) pickDone(null); });
+  function togglePick(id, on) {
+    if (!pick) return;
+    pick.chosen = on ? [...pick.chosen, id] : pick.chosen.filter((x) => x !== id);
+  }
+  // how the release found the receipts: purchase order, order number, choice
+  function clearingWhat(c) {
+    if (c.regel === 'bestellung') return t('wenr.rule_order', { nr: c.bestellnr ?? '' });
+    if (c.regel === 'auftrag') return t('wenr.rule_number', { nr: c.auftrag ?? '' });
+    return t('wenr.rule_selection');
+  }
+  const planUrl = (id, schlussrechnung, bewegungen) => `/sales/incoming/${id}/plan${qs({ schlussrechnung, bewegungen: bewegungen?.length ? bewegungen.join(',') : null })}`;
   async function release() {
     if (!(await save())) return;
     let plan;
-    try { plan = await api.get(`/sales/incoming/${doc.id}/plan`); } catch (err) { fail(err); return; }
-    // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking
-    const warn = plan.warnungen?.length ? `${t('incoming.warnings')}\n${plan.warnungen.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
+    let bewegungen = null;
+    try { plan = await api.get(planUrl(doc.id)); } catch (err) { fail(err); return; }
+    // nothing assigned, but the supplier has open receipts: let the user choose
+    if (plan.we_re?.regel === 'keine' && plan.we_re.kandidaten?.length) {
+      const ids = await choose(plan.we_re, plan.gutschrift);
+      if (ids === null) return;
+      if (ids.length) {
+        bewegungen = ids;
+        try { plan = await api.get(planUrl(doc.id, false, bewegungen)); } catch (err) { fail(err); return; }
+      }
+    }
+    // is this the last invoice of these goods?
+    let schlussrechnung = false;
+    if (!plan.gutschrift && Number(plan.we_re?.offen_nachher) > 0 && Number(plan.we_re?.offen_vorher) > 0) {
+      schlussrechnung = await ask({
+        title: t('wenr.final_title'),
+        text: t('wenr.final_text', { what: clearingWhat(plan.we_re), offen: euro(plan.we_re.offen_nachher) }),
+        ok: t('wenr.final_yes'), cancel: t('wenr.final_no'),
+      });
+      if (schlussrechnung) {
+        try { plan = await api.get(planUrl(doc.id, true, bewegungen)); } catch (err) { fail(err); return; }
+      }
+    }
+    const c = plan.we_re;
+    const cleared = c && (Number(c.verrechnet) > 0 || Number(c.ausgleich) > 0);
+    const clearing = cleared
+      ? `${t('wenr.release_text', { what: clearingWhat(c), verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher) })}\n\n`
+      : '';
+    const hints = c?.hinweise?.length ? `${c.hinweise.map((h) => `ℹ ${h}`).join('\n')}\n\n` : '';
+    // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking;
+    // the WE/RE notes are part of the plan's warnings too: shown once, as notes (ℹ)
+    const warnings = (plan.warnungen ?? []).filter((w) => !(c?.hinweise ?? []).includes(w));
+    const warn = warnings.length ? `${t('incoming.warnings')}\n${warnings.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     // a credit note books the other way round: payables (or the money refunded) to the expense
     const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
+    const args = {
+      nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
+      soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
+      haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
+      rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
+    };
+    // with WE/RE the document's amount is split: the cleared part debits WE/RE, only the rest the expense
+    const main = cleared && !plan.gutschrift
+      ? t('incoming.release_text_we_re', { ...args, verrechnet: euro(c.verrechnet), we: c.positionen[0]?.konto ?? '', aufwand: euro(c.aufwand) })
+      : t('incoming.release_text', args);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + t('incoming.release_text', {
-        nr: plan.belegnr, betrag: euro(plan.betrag), datum: date(plan.belegdatum),
-        soll: plan.gutschrift ? `${plan.soll_konto} ${against}` : `${plan.soll_konto} ${caseLabel(plan.buchungsfall)}`,
-        haben: plan.gutschrift ? `${plan.haben_konto} ${caseLabel(plan.buchungsfall)}` : `${plan.haben_konto} ${against}`,
-        rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
-      }),
+      text: warn + clearing + hints + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
       ok: t('incoming.release_ok'),
       danger: !!warn,
     });
     if (!yes) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true });
+      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung, ...(bewegungen ? { bewegungen } : {}) });
       toast(t('incoming.released', { nr: r.buchungen.join(', ') }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
     } catch (err) { fail(err); } finally { busy = false; }
   }
@@ -260,7 +370,7 @@
   // refund: "Erstattung erhalten" (money from the supplier for a credit: credit note, over-payment)
   async function openPay(id, saldo, refund = false) {
     payFor = { id, saldo, refund };
-    payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '' };
+    payForm = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '', text: '' };
     payOpen = true;
     try {
       ownBanks = (await api.get('/company/bank-accounts')).filter((b) => b.aktiv);
@@ -316,6 +426,7 @@
         confirm: true, am: payForm.am || null, betrag, konto: payForm.konto,
         bankkonto_id: payForm.konto === 'bank' && payForm.bankkonto_id ? Number(payForm.bankkonto_id) : null,
         gebuehr: cash ? null : gebuehr,
+        text: payForm.text.trim() || null,
       });
       payOpen = false;
       toast(t('sales.payment_booked', { saldo: euro(r.saldo ?? 0) }));
@@ -334,6 +445,8 @@
       if (r.hinweis) toast(r.hinweis, 'warn', 10000);
       else toast(t('incoming.polled', { n: r.erfasst, m: r.mails, f: r.fehler, p: r.zu_pruefen ?? 0 }));
       if (r.uebersprungen) toast(t('incoming.polled_skipped', { n: r.uebersprungen }), 'warn', 8000);
+      // order confirmations are no incoming documents: the AB fetch took them (Bestellungen)
+      if (r.auftragsbestaetigungen || r.ab_abruf?.erfasst) toast(t('incoming.polled_ab', { n: r.auftragsbestaetigungen ?? 0, m: r.ab_abruf?.erfasst ?? 0 }), 'ok', 8000);
       load();
       loadMails();
     } catch (err) { fail(err); } finally { polling = false; }
@@ -348,6 +461,9 @@
     try { await api.post(`/sales/incoming/mails/${m.id}/retry`, {}); toast(t('incoming.mail_retried')); loadMails(); } catch (err) { fail(err); }
   }
   const statusClass = (s) => ({ neu: 'copper', freigegeben: 'ok', storniert: 'muted', verworfen: 'muted' })[s] ?? '';
+  // payment state of a released document (derived from its bookings by the server)
+  const payClass = (z) => ({ offen: 'copper', teilweise_bezahlt: 'warn', bezahlt: 'ok', guthaben: 'copper' })[z] ?? '';
+  const payAccount = (k) => (k ? t(k === 'privat' ? 'incoming.pay_private' : `sales.pay_${k === 'kasse' ? 'cash' : k}`) : '');
 </script>
 
 {#snippet fields(f, editable)}
@@ -357,6 +473,7 @@
     </label>
     {#if f.lieferant_name && !f.adr_id}<p class="small warn wide">{t('incoming.supplier_unknown', { name: f.lieferant_name })}</p>{/if}
     <label class="field">{t('incoming.their_number')}<input bind:value={f.fremd_belegnr} disabled={!editable} maxlength="60" /></label>
+    <label class="field" title={t('incoming.their_order_hint')}>{t('incoming.their_order')}<input bind:value={f.lieferant_auftrag} disabled={!editable} maxlength="60" /></label>
     <label class="field">{t('incoming.doc_date')}<input type="date" bind:value={f.belegdatum} disabled={!editable} /></label>
     <label class="field">{t('incoming.received')}<input type="date" bind:value={f.eingang_am} disabled={!editable || !!doc?.id} /></label>
     <label class="field">{t('sales.due')}<input type="date" bind:value={f.faellig} disabled={!editable} /></label>
@@ -399,7 +516,8 @@
         <option value="privat">{t('incoming.pay_private')}</option>
       </select>
     </label>
-    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>{/if}
+    {#if f.zahlungsart}<label class="field">{t('sales.paid_on')}<input type="date" bind:value={f.bezahlt_am} disabled={!editable} required={editable && f.zahlungsart !== 'privat'} /></label>
+    {:else if !editable && f === form && doc?.letzte_zahlung_am}<label class="field">{t('sales.paid_on')}<input value={`${date(doc.letzte_zahlung_am)} · ${payAccount(doc.letzte_zahlung_konto)}`} disabled /></label>{/if}
     {#if f.zahlungsart === 'privat'}<p class="small muted wide">{t('incoming.pay_private_hint')}</p>{/if}
     <label class="field wide">{t('incoming.note')}<textarea rows="2" bind:value={f.bemerkung} disabled={!editable}></textarea></label>
   </div>
@@ -409,7 +527,7 @@
   {#if view === 'incoming'}
     <select bind:value={status} aria-label={t('incoming.status_label')}>
       <option value="">{t('incoming.all')}</option>
-      {#each ['neu', 'freigegeben', 'offen', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
+      {#each ['neu', 'freigegeben', 'offen', 'teilweise_bezahlt', 'bezahlt', 'guthaben', 'verworfen', 'storniert'] as s}<option value={s}>{t(`incoming.status.${s}`)}</option>{/each}
     </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('incoming.search')} aria-label={t('incoming.search')} />
     <button class="btn" onclick={poll} disabled={polling} title={t('incoming.poll_hint')}>{t('incoming.poll')}</button>
@@ -457,7 +575,7 @@
               <td class="mono">{date(r.belegdatum)}</td>
               <td class="num mono">{r.brutto != null ? euro(r.brutto) : ''}</td>
               <td>{caseLabel(r.buchungsfall)}</td>
-              <td><span class={statusClass(r.status)}>{t(`incoming.status.${r.status}`)}</span></td>
+              <td><span class={statusClass(r.status)}>{t(`incoming.status.${r.status}`)}</span>{#if r.zahlstatus}<div class="small {payClass(r.zahlstatus)}">{t(`incoming.paystate.${r.zahlstatus}`)}</div>{/if}</td>
               <td class="num mono">{r.saldo != null ? euro(r.saldo) : ''}</td>
             </tr>
           {/each}
@@ -503,8 +621,11 @@
           <strong>{t(`incoming.format.${capRead.format}`)}</strong>
           {#if capRead.treffer} · {t(`incoming.match.${capRead.treffer}`, { name: capRead.adr_name ?? '' })}{/if}
           {#if capRead.kreditor_nr} · {t('incoming.creditor')} <span class="mono">{capRead.kreditor_nr}</span>{/if}
+          {#if capRead.ki} · {t('incoming.ai_by', { server: capRead.ki.server, modell: capRead.ki.modell })}{/if}
           {#each capRead.hinweise ?? [] as h}<div class="small warn">{h}</div>{/each}
         </div>
+      {:else if capBusy}
+        <p class="small muted">{t('incoming.reading')}</p>
       {/if}
       {@render fields(capForm, true)}
       <p class="small muted">{t('incoming.capture_hint')}</p>
@@ -526,6 +647,8 @@
         {#if doc.bestellung_nr} · {t('incoming.order')} <span class="mono">{doc.bestellung_nr}</span>{/if}
         {#if doc.freigegeben_am} · {t('incoming.released_on', { am: dateTime(doc.freigegeben_am), von: doc.freigegeben_von ?? '' })}{/if}
         {#if doc.saldo != null} · {t('journal.balance')} <strong class="mono">{euro(doc.saldo)}</strong>{/if}
+        {#if doc.zahlstatus} · <span class={payClass(doc.zahlstatus)}>{t(`incoming.paystate.${doc.zahlstatus}`)}</span>{/if}
+        {#if doc.letzte_zahlung_am} · {t('incoming.last_payment', { am: date(doc.letzte_zahlung_am), konto: payAccount(doc.letzte_zahlung_konto) })}{/if}
       </p>
       {#if doc.warnungen?.length}
         <div class="note warnbox" role="alert">
@@ -533,7 +656,7 @@
           <ul>{#each doc.warnungen as w}<li>{w}</li>{/each}</ul>
         </div>
       {/if}
-      {@render fields(form, doc.status === 'neu')}
+      {@render fields(form, doc.status === 'neu' && !aiBusy)}
       {#if doc.anhaenge?.length || (canAttach(doc))}
         <h4>{t('own.attachments')}</h4>
         <ul class="files">
@@ -565,10 +688,13 @@
   {/if}
   {#snippet actions()}
     {#if doc?.datei_sha256}<button class="btn" type="button" onclick={showFile}>{doc.datei_typ === 'application/pdf' ? t('pdf.show') : t('pdf.download')}</button>{/if}
+    {#if aiReady && aiReadable(doc)}
+      <button class="btn" type="button" onclick={aiRead} disabled={busy || aiBusy} title={t('incoming.ai_read_hint')}>{aiBusy ? t('incoming.ai_reading') : t('incoming.ai_read')}</button>
+    {/if}
     {#if doc?.status === 'neu'}
-      <button class="btn danger" type="button" onclick={discard} disabled={busy}>{t('incoming.discard')}</button>
-      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy}>{t('common.save')}</button>
-      <button class="btn primary" type="button" onclick={release} disabled={busy}>{t('incoming.release')}</button>
+      <button class="btn danger" type="button" onclick={discard} disabled={busy || aiBusy}>{t('incoming.discard')}</button>
+      <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy || aiBusy}>{t('common.save')}</button>
+      <button class="btn primary" type="button" onclick={release} disabled={busy || aiBusy}>{t('incoming.release')}</button>
     {:else if doc?.status === 'freigegeben'}
       <button class="btn danger" type="button" onclick={cancelDoc} disabled={busy}>{t('incoming.cancel')}</button>
       {#if Number(doc.saldo) > 0 && !doc.gutschrift}<button class="btn primary" type="button" onclick={() => openPay(doc.id, doc.saldo)}>{t('sales.record_payment')}</button>{/if}
@@ -599,6 +725,8 @@
         </label>
       {/if}
       {#if payForm.konto !== 'kasse' && !payFor.refund}<label class="field">{t('sales.pay_fee')}<input bind:value={payForm.gebuehr} inputmode="decimal" /></label>{/if}
+      {#if !payFor.refund}<label class="field">{t('incoming.pay_text')}<input bind:value={payForm.text} maxlength="60" placeholder={t('incoming.pay_text_default')} /></label>
+        <p class="small muted">{t('incoming.prepayment_hint')}</p>{/if}
       <p class="small muted">{t(payFor.refund ? 'incoming.refund_hint' : 'incoming.payment_hint')}</p>
     </form>
   {/if}
@@ -612,6 +740,32 @@
 
 {#if doc}<PdfPreview bind:open={pdfOpen} path={`/sales/incoming/${doc.id}/file`} filename={doc.datei_name ?? `${doc.belegnr}.pdf`} title={doc.belegnr} />{/if}
 
+
+<Modal bind:open={pickOpen} title={t('wenr.pick_title')} width={680} name="wenr-pick">
+  {#if pick}
+    <p class="small">{t(pick.gutschrift ? 'wenr.pick_text_credit' : 'wenr.pick_text')}</p>
+    <table class="data">
+      <thead><tr><th></th><th>{t('wenr.receipt')}</th><th>{t('wenr.order')}</th><th>{t('wenr.item')}</th><th class="num">{t('wenr.pieces')}</th><th class="num">{t('wenr.open')}</th></tr></thead>
+      <tbody>
+        {#each pick.kandidaten as k (k.bewegung_id)}
+          <tr>
+            <td><input type="checkbox" aria-label={t('wenr.pick_one', { id: k.bewegung_id })} checked={pick.chosen.includes(k.bewegung_id)} onchange={(e) => togglePick(k.bewegung_id, e.currentTarget.checked)} /></td>
+            <td>{date(k.datum)}</td>
+            <td class="mono">{k.auftrag ?? k.belegnr ?? '–'}</td>
+            <td>{k.bezeichnung ?? '–'}</td>
+            <td class="num">{k.stueck ?? ''}</td>
+            <td class="num mono">{euro(k.offen)}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => pickDone(null)}>{t('common.cancel')}</button>
+    <button class="btn" type="button" onclick={() => pickDone([])}>{t('wenr.pick_none')}</button>
+    <button class="btn primary" type="button" disabled={!pick?.chosen.length} onclick={() => pickDone([...pick.chosen])}>{t('wenr.pick_ok')}</button>
+  {/snippet}
+</Modal>
 <style>
   .toolbar { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 12em; }

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the files attached to releases over real HTTP (in-process server,
@@ -396,7 +396,7 @@ async fn firmware_and_zip() {
     assert_eq!(names, vec![("netzteil.elf".to_string(), elf.clone()), ("netzteil.uf2".to_string(), b"UF2\n".to_vec())]);
     // a release without files: 404
     assert_eq!(f.get(&format!("{}/zip", f.hw(f.v1)), "Lea").await.status, 404);
-    // a file changed outside ElageR: 409 instead of other bytes
+    // a file changed outside ElagER: 409 instead of other bytes
     std::fs::write(t.dir(&f.root()).join("netzteil.uf2"), b"anders und laenger").unwrap();
     assert_eq!(f.get(&format!("{}/zip", f.fwp()), "Lea").await.status, 409);
     // the overview lists both kinds per release

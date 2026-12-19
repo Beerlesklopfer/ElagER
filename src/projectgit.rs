@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Project folders as git repositories over HTTP (server mode only), for the
@@ -18,10 +18,10 @@
 //! - **A push never touches the folder by itself:** git receives it into a
 //!   staging repository inside the folder's `.git` (`elager-incoming.git`, bare,
 //!   borrowing the folder's objects), set to the folder's branch before every
-//!   push. Then ElageR decides ([`decide`], under the folder's
+//!   push. Then ElagER decides ([`decide`], under the folder's
 //!   [`folderlocks::guard`], to the end even when the client goes away): lock
 //!   holder and frozen state checked again, fast-forward, no changed path that
-//!   ElageR never hands out ([`crate::gitrepo::withheld_import`]: hidden entries,
+//!   ElagER never hands out ([`crate::gitrepo::withheld_import`]: hidden entries,
 //!   settings/database files, lock and backup files; a damaged staging
 //!   repository is built again) – then it fetches the commit
 //!   into the folder and fast-forwards its branch and files with
@@ -40,7 +40,7 @@
 //!   the folder may be frozen.
 //! - **What a push may change:** only the branch checked out in the folder,
 //!   fast-forward only; no deletions, no tags (those are the revisions, made by
-//!   ElageR), no other branches (`receive.hideRefs`); objects are checked
+//!   ElagER), no other branches (`receive.hideRefs`); objects are checked
 //!   (`receive.fsckObjects`); symlinks and submodules are refused, as is a
 //!   push while the folder has a detached HEAD. The path checks look at the
 //!   final diff (folder state → pushed state), not at every commit in between. Clients see only
@@ -175,7 +175,7 @@ async fn must(dir: &Path, args: &[&str]) -> anyhow::Result<Out> {
     Ok(o)
 }
 
-/// Whether `dir` is a repository ElageR may serve (cheap check, no global configuration).
+/// Whether `dir` is a repository ElagER may serve (cheap check, no global configuration).
 async fn repo_ready(id: i64, dir: &Path) -> Result<bool, Refusal> {
     crate::gitrepo::own_repo(dir, &isolated()).await.map_err(|e| refuse(StatusCode::CONFLICT, format!("Projekt #{id}: {e}")))
 }
@@ -191,7 +191,7 @@ async fn create_repo(st: &Shared, id: i64, dir: &Path, user: &str, writer: Optio
         return Err(refuse(StatusCode::CONFLICT, format!("Der Projektordner von Projekt #{id} liegt in einem anderen Repository ({p}) – Git gibt es nur für ein eigenes Repository je Projekt")));
     }
     folderlocks::check_project(&st.db, &st.files, id, writer).await.map_err(|e| refuse(StatusCode::LOCKED, e.to_string()))?;
-    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into() };
+    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into(), person: None };
     let commit = crate::domain::revisions::init_repo(&st.db, &actor, id, dir).await.map_err(|e| refuse(StatusCode::CONFLICT, format!("Projekt #{id}: {e}")))?;
     tracing::info!("Projekt #{id}: Repository in {} angelegt (Commit {}, für {user})", dir.display(), &commit[..commit.len().min(12)]);
     Ok(())
@@ -239,7 +239,7 @@ pub(crate) async fn rows_of_folder_in(db: &crate::db::Db, fa: &crate::files::Fil
 /// workstation and no lock of someone else around it.
 async fn may_push(st: &Shared, id: i64, dir: &Path, variant: Option<&str>, writer: Option<&str>, workstation: Option<&str>) -> Result<(), Refusal> {
     let Some(writer) = writer else {
-        return Err(refuse(StatusCode::FORBIDDEN, "Hochladen in ein Projekt nur als angemeldeter ElageR-Benutzer (Benutzername und Kennwort) mit der Sperre des Projekts – der Token hat keinen Benutzer"));
+        return Err(refuse(StatusCode::FORBIDDEN, "Hochladen in ein Projekt nur als angemeldeter ElagER-Benutzer (Benutzername und Kennwort) mit der Sperre des Projekts – der Token hat keinen Benutzer"));
     };
     let internal = |e: anyhow::Error| {
         tracing::error!("Projekt #{id}: Prüfung vor dem Hochladen: {e:#}");
@@ -401,7 +401,7 @@ async fn upload_config(dir: &Path, branch: &str) -> Vec<(String, String)> {
     c
 }
 
-/// Everything ElageR checks and does after git took a push into the staging
+/// Everything ElagER checks and does after git took a push into the staging
 /// repository; returns the report for the client (refused: `ng` with the reason).
 #[allow(clippy::too_many_arguments)]
 async fn decide(st: Shared, id: i64, dir: PathBuf, branch: String, variant: Option<String>, user: String, writer: Option<String>, ws: Option<String>, report: Vec<u8>) -> Vec<u8> {
@@ -448,7 +448,7 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
         }
         None => ls_tree_entries(&must(sp, &["ls-tree", "-r", "-z", &new]).await.map_err(failed)?.stdout),
     };
-    // (`--ignore-submodules=none`: the git calls of ElageR hide submodules by default)
+    // (`--ignore-submodules=none`: the git calls of ElagER hide submodules by default)
     // symlinks and submodules: the folder would get a plain file or an empty
     // directory instead, and the next revision release would stumble on it
     let links: Vec<&str> = entries.iter().filter(|(m, _)| m == "120000" || m == "160000").map(|(_, p)| p.as_str()).take(3).collect();
@@ -474,7 +474,7 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
         // a variant lives in the repository only: its branch moves, the folder's
         // files (the main line) stay; only from the state checked above
         let old_s = old.clone().unwrap_or_default();
-        let o = git(dir, &["update-ref", "-m", &format!("ElageR: Push von {user}"), &format!("refs/heads/{branch}"), &new, &old_s]).await.map_err(failed)?;
+        let o = git(dir, &["update-ref", "-m", &format!("ElagER: Push von {user}"), &format!("refs/heads/{branch}"), &new, &old_s]).await.map_err(failed)?;
         if !o.ok {
             return Err(format!("Zweig {branch} nicht übernommen ({}) – erst holen", o.reason()));
         }
@@ -565,7 +565,7 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
             Ok(false) => {
                 return text(
                     StatusCode::NOT_FOUND,
-                    &format!("Projekt #{id} hat noch kein Git-Repository – es entsteht, sobald jemand mit dem Recht „Projekte“ das Projekt sperrt (elager-cli) oder in ElageR „Repository anlegen“ wählt"),
+                    &format!("Projekt #{id} hat noch kein Git-Repository – es entsteht, sobald jemand mit dem Recht „Projekte“ das Projekt sperrt (elager-cli) oder in ElagER „Repository anlegen“ wählt"),
                 )
             }
             Err((s, m)) => return text(s, &m),
@@ -594,7 +594,7 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     }
     let workstation = req.headers().get(WORKSTATION_HEADER).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let writer = caller.user.writer().map(str::to_string);
-    // no lock change, tag or other push on this folder until ElageR decided
+    // no lock change, tag or other push on this folder until ElagER decided
     let guard = folderlocks::guard(std::slice::from_ref(&dir)).await;
     if let Err((s, m)) = may_push(&st, id, &dir, variant.as_deref(), writer.as_deref(), workstation.as_deref()).await {
         return text(s, &m);

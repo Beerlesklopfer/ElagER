@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Project revisions, compatible with EleLa's versioning (help topic
@@ -51,7 +51,7 @@ pub const STATUS_FREIGEGEBEN: i64 = 2;
 /// the GUI by default; a frozen line never stays on such a version.
 pub const STATUS_STORNIERT: i64 = 4;
 
-/// Prefix of `projektversion.Info` written by ElageR: `git <tag> <commit>`.
+/// Prefix of `projektversion.Info` written by ElagER: `git <tag> <commit>`.
 const INFO_GIT: &str = "git ";
 
 /// Frozen state of a project, from its row.
@@ -204,7 +204,7 @@ pub async fn list(db: &Db, id: i64) -> Result<Vec<Row>> {
     .await
 }
 
-/// Git tag and commit ElageR stored in `projektversion.Info`.
+/// Git tag and commit ElagER stored in `projektversion.Info`.
 pub fn git_ref(v: &Row) -> Option<(String, Option<String>)> {
     let info = v.text("info")?;
     let rest = info.strip_prefix(INFO_GIT)?;
@@ -652,7 +652,7 @@ pub async fn describe(v: Row, line: Option<String>, dir: Option<&std::path::Path
     out
 }
 
-/// Tag and commit of version `v` on line `line` (None: main): the ones ElageR
+/// Tag and commit of version `v` on line `line` (None: main): the ones ElagER
 /// stored, else the tag the scheme gives.
 pub fn tag_of(v: &Row, line: Option<&str>) -> (Option<String>, Option<String>) {
     match git_ref(v) {
@@ -679,7 +679,7 @@ pub struct RevisionInfo {
     pub line: String,
     /// Status 4 (storniert): listed, but hidden in the GUI by default.
     pub cancelled: bool,
-    /// Tag name ElageR stored, or the one the scheme gives for version/revision.
+    /// Tag name ElagER stored, or the one the scheme gives for version/revision.
     pub tag: Option<String>,
     /// Commit stored at release time.
     pub commit: Option<String>,
@@ -866,7 +866,7 @@ async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::L
 pub async fn init_repo(db: &Db, actor: &Actor, id: i64, dir: &std::path::Path) -> Result<String> {
     refuse_readonly(db)?;
     let p = super::projects::ensure_live(db, id).await?;
-    let msg = format!("Ausgangsstand {} (ElageR, Projekt #{id})", p.text("bezeichnung").unwrap_or_default());
+    let msg = format!("Ausgangsstand {} (ElagER, Projekt #{id})", p.text("bezeichnung").unwrap_or_default());
     crate::gitrepo::init(dir, &actor.user, &actor.computer, &msg).await.map_err(|e| conflict(e.to_string()))
 }
 

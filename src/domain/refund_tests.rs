@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Open points 10, 11, 14 and 19 of docs/BUCHHALTUNG.md on SQLite and –
@@ -239,6 +239,8 @@ async fn credit_limits(db: &Db, p: i64, orig: i64) {
     let g = inc::get(db, cash.id).await.unwrap();
     assert_eq!((g.saldo, g.bezahlt), (Some(d("0.00")), Some(d("-10.00"))));
     assert_eq!((g.buchungen.len(), g.buchungen[0].belegart.as_str(), g.buchungen[0].buchungsfall.as_str()), (1, KIND_CREDIT, "buerobedarf"));
+    // the refund at release is no payment: no "last payment" shown
+    assert_eq!((g.letzte_zahlung_am, g.letzte_zahlung_konto), (None, None));
 }
 
 /// A credit note on an open original: warning, the order taken over, the original cancelled.

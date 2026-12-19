@@ -1,8 +1,8 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!--
   To/Cc/Bcc field of the mail app: addresses separated by commas; the entry
-  being typed is completed from ElageR's addresses and their e-mail list
+  being typed is completed from ElagER's addresses and their e-mail list
   (/api/mail/contacts). Arrow keys move, Enter or Tab takes, Escape closes.
 -->
 <script>

@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Sales → offers (#/sales/offers/<id>): draft → finalized (number AN…, PDF stored) →
@@ -605,7 +605,11 @@
         <input type="text" bind:value={mail.an} required maxlength="500" class:bad={!recipientsOk(mail.an)} />
         <span class="small muted">{mail.an_quelle ? t(`sales.mail_src.${mail.an_quelle}`) : t('sales.mail_no_address')}</span>
       </label>
-      <label class="check" title={mail.bcc && mail.mail?.kopie_gesendet ? t('sales.mail_bcc_copy_hint', { ordner: mail.mail.kopie_gesendet }) : undefined}><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t(mail.mail?.kopie_gesendet ? 'sales.mail_bcc_copy' : 'sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
+      {#if mail.mail?.persoenlich && mail.bcc}
+        <label class="check" title={t('sales.mail_bcc_archive_hint')}><input type="checkbox" checked disabled /> {t('sales.mail_bcc_archive', { mail: mail.bcc })}</label>
+      {:else}
+        <label class="check" title={mail.bcc && mail.mail?.kopie_gesendet ? t('sales.mail_bcc_copy_hint', { ordner: mail.mail.kopie_gesendet }) : undefined}><input type="checkbox" bind:checked={mailBcc} disabled={!mail.bcc} /> {mail.bcc ? t(mail.mail?.kopie_gesendet ? 'sales.mail_bcc_copy' : 'sales.mail_bcc', { mail: mail.bcc }) : t('sales.mail_bcc_none')}</label>
+      {/if}
       <label class="field">{t('sales.mail_subject')}<input type="text" bind:value={mail.betreff} required maxlength="255" /></label>
       <label class="field">{t('sales.mail_text')}<textarea bind:value={mail.text} rows="10" maxlength="20000" required></textarea></label>
       <p class="small">📎 <span class="mono">{mail.anhang}</span> <button class="btn quiet small" type="button" onclick={showPdf}>{t('pdf.show')}</button> <span class="muted">{t('sales.mail_attachment_hint')}</span></p>

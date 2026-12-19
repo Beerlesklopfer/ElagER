@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Single instance: at most one ElageR process per database and per port on
+//! Single instance: at most one ElagER process per database and per port on
 //! this machine; other databases and other ports are never affected.
 //!
 //! * this module: a local IPC endpoint per database (`db-<hash>`) and per TCP
@@ -29,7 +29,7 @@
 //! and `GetNamedPipeServerProcessId`/`GetNamedPipeClientProcessId` plus a
 //! token SID comparison; `windows-sys` is already in the dependency tree
 //! (tokio). Not done yet because it cannot be built and tested here; until
-//! then ElageR on Windows is meant for one user per machine (man page, README).
+//! then ElagER on Windows is meant for one user per machine (man page, README).
 //!
 //! Protocol: newline-delimited JSON. The client's first line is the request:
 //! `{"op":"hello"}` → one line with [`Hello`];
@@ -62,7 +62,7 @@ pub fn base_wait() -> Duration {
 }
 
 /// Whole wait for a start: the base wait plus the time a start may wait for an
-/// upgrade of the ElageR extension running elsewhere (`db::guard::max_wait`,
+/// upgrade of the ElagER extension running elsewhere (`db::guard::max_wait`,
 /// which bounds the server's whole marker wait), plus a margin – so a
 /// background start never kills a server that is still within its marker wait.
 pub fn start_wait() -> Duration {
@@ -267,7 +267,7 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// ElageR's state dir (survives logout and reboot): `$XDG_STATE_HOME/elager`
+/// ElagER's state dir (survives logout and reboot): `$XDG_STATE_HOME/elager`
 /// (`~/.local/state/elager`), macOS `~/Library/Application Support/ElageR`,
 /// Windows `%LOCALAPPDATA%\ElageR`.
 pub fn state_dir() -> PathBuf {
@@ -865,7 +865,7 @@ async fn handle_conn<S: Io + 'static>(s: S, ctx: Arc<Ctx>) {
         }
         "mcp" => {
             if !ctx.mcp {
-                let _ = write_line(&mut w, &json!({"error": format!("Diese ElageR-Instanz (Modus {}) bietet hier kein MCP an", ctx.hello.mode)})).await;
+                let _ = write_line(&mut w, &json!({"error": format!("Diese ElagER-Instanz (Modus {}) bietet hier kein MCP an", ctx.hello.mode)})).await;
                 return;
             }
             let st = match ready(&ctx).await {
@@ -932,7 +932,7 @@ async fn ready(ctx: &Ctx) -> std::result::Result<Shared, Option<String>> {
                 State::Waiting(note) => format!(" ({note})"),
                 _ => String::new(),
             };
-            return Err(Some(format!("Die ElageR-Instanz ist nach {} s noch nicht bereit{why}", wait.as_secs())));
+            return Err(Some(format!("Die ElagER-Instanz ist nach {} s noch nicht bereit{why}", wait.as_secs())));
         }
     };
     match st {
@@ -949,16 +949,16 @@ pub async fn user_request(kind: &Kind, op: &crate::auth::UserOp) -> Result<Strin
     for ep in endpoints(kind) {
         let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(2), connect(&ep)).await else { continue };
         let (r, mut w) = tokio::io::split(s);
-        write_line(&mut w, &req).await.context("IPC zur ElageR-Instanz")?;
+        write_line(&mut w, &req).await.context("IPC zur ElagER-Instanz")?;
         let ans = read_json_line(&mut BufReader::new(r), start_wait() + Duration::from_secs(30))
             .await
-            .context("Die ElageR-Instanz hat nicht geantwortet")?;
+            .context("Die ElagER-Instanz hat nicht geantwortet")?;
         if let Some(e) = ans.get("error").and_then(|e| e.as_str()) {
             bail!("{e}");
         }
         return Ok(ans.get("result").and_then(|v| v.as_str()).unwrap_or("").to_string());
     }
-    bail!("Die laufende ElageR-Instanz ist über IPC nicht erreichbar")
+    bail!("Die laufende ElagER-Instanz ist über IPC nicht erreichbar")
 }
 
 // ---------------------------------------------------------------- MCP client
@@ -998,17 +998,17 @@ pub async fn find_or_start(o: &ProxyOpts) -> Result<Hello> {
             Probe::Running(h) => return Ok(h),
             // locked, but not answering yet: probably just starting
             Probe::Busy if Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(200)).await,
-            Probe::Busy => bail!("Die ElageR-Instanz dieser Datenbank antwortet nicht auf dem IPC-Kanal"),
+            Probe::Busy => bail!("Die ElagER-Instanz dieser Datenbank antwortet nicht auf dem IPC-Kanal"),
             Probe::Absent => {
                 attempts += 1;
-                tracing::info!("Keine ElageR-Instanz für diese Datenbank – starte 'elager serve' im Hintergrund");
+                tracing::info!("Keine ElagER-Instanz für diese Datenbank – starte 'elager serve' im Hintergrund");
                 match spawn_serve(o).await {
                     Ok(h) => return Ok(h),
                     Err(e) if attempts < START_ATTEMPTS && e.downcast_ref::<crate::daemon::Lasting>().is_none() => {
                         tracing::warn!("{e:#} – neuer Versuch");
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
-                    Err(e) => return Err(e.context("MCP braucht eine laufende ElageR-Instanz")),
+                    Err(e) => return Err(e.context("MCP braucht eine laufende ElagER-Instanz")),
                 }
             }
         }
@@ -1016,7 +1016,7 @@ pub async fn find_or_start(o: &ProxyOpts) -> Result<Hello> {
 }
 
 async fn open_session(endpoint: &str, o: &ProxyOpts) -> Result<(Rx, Tx)> {
-    let s = connect(Path::new(endpoint)).await.with_context(|| format!("ElageR-Instanz unter {endpoint} nicht erreichbar"))?;
+    let s = connect(Path::new(endpoint)).await.with_context(|| format!("ElagER-Instanz unter {endpoint} nicht erreichbar"))?;
     let (r, mut w) = tokio::io::split(s);
     let mut r = BufReader::new(r);
     let mut req = json!({"op": "mcp", "readonly": o.readonly});
@@ -1026,12 +1026,12 @@ async fn open_session(endpoint: &str, o: &ProxyOpts) -> Result<(Rx, Tx)> {
     if let Some(u) = &o.user {
         req["user"] = J::String(u.clone());
     }
-    write_line(&mut w, &req).await.context("Anfrage an die ElageR-Instanz fehlgeschlagen")?;
+    write_line(&mut w, &req).await.context("Anfrage an die ElagER-Instanz fehlgeschlagen")?;
     // the instance may still be opening its database
     match read_json_line(&mut r, start_wait() + Duration::from_secs(5)).await {
         Some(v) if v.get("ok").and_then(|o| o.as_bool()) == Some(true) => Ok((r.lines(), w)),
-        Some(v) => bail!("ElageR-Instanz lehnt MCP ab: {}", v.get("error").and_then(|e| e.as_str()).unwrap_or("unbekannter Grund")),
-        None => bail!("ElageR-Instanz unter {endpoint} antwortet nicht"),
+        Some(v) => bail!("ElagER-Instanz lehnt MCP ab: {}", v.get("error").and_then(|e| e.as_str()).unwrap_or("unbekannter Grund")),
+        None => bail!("ElagER-Instanz unter {endpoint} antwortet nicht"),
     }
 }
 
@@ -1079,10 +1079,10 @@ fn answered(m: &J, pending: &mut Vec<Pending>) {
 /// booking committed just before), so the client must not simply repeat it.
 fn lost_message(method: &str) -> &'static str {
     if method == "tools/call" {
-        "Verbindung zur ElageR-Instanz während der Ausführung verloren – Ergebnis unbekannt. Vor einer Wiederholung prüfen, \
+        "Verbindung zur ElagER-Instanz während der Ausführung verloren – Ergebnis unbekannt. Vor einer Wiederholung prüfen, \
          ob die Änderung schon ausgeführt ist (z. B. mit recent_movements oder audit_trail)."
     } else {
-        "Die ElageR-Instanz wurde beendet – Anfrage bitte wiederholen, sobald sie wieder läuft"
+        "Die ElagER-Instanz wurde beendet – Anfrage bitte wiederholen, sobald sie wieder läuft"
     }
 }
 
@@ -1121,7 +1121,7 @@ async fn refuse_line<W: AsyncWrite + Unpin>(out: &mut W, line: &str, msg: &str) 
 }
 
 /// Said to client requests while the proxy waits for an instance.
-const NO_INSTANCE: &str = "Keine Verbindung zur ElageR-Instanz dieser Datenbank – sie wurde beendet oder startet neu. MCP verbindet \
+const NO_INSTANCE: &str = "Keine Verbindung zur ElagER-Instanz dieser Datenbank – sie wurde beendet oder startet neu. MCP verbindet \
      sich von selbst wieder, sobald sie läuft (z. B. nach 'elager serve' oder 'systemctl --user start elager'). Anfrage dann bitte wiederholen.";
 
 /// Waits for an instance of the database to come back – it never starts one
@@ -1158,7 +1158,7 @@ where
                 })
                 .await;
                 if replayed != Ok(true) {
-                    bail!("MCP-Handshake mit der neuen ElageR-Instanz fehlgeschlagen");
+                    bail!("MCP-Handshake mit der neuen ElagER-Instanz fehlgeschlagen");
                 }
                 if initialized {
                     write_line(&mut tx, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
@@ -1178,12 +1178,12 @@ where
         };
         match res {
             Ok(Some((h, rx, tx))) => {
-                tracing::info!("Wieder mit der ElageR-Instanz verbunden ({})", h.describe());
+                tracing::info!("Wieder mit der ElagER-Instanz verbunden ({})", h.describe());
                 return Ok(Some((rx, tx)));
             }
             Ok(None) => {
                 if !said {
-                    tracing::info!("Keine ElageR-Instanz für diese Datenbank – warte, bis eine läuft (MCP startet keine selbst neu)");
+                    tracing::info!("Keine ElagER-Instanz für diese Datenbank – warte, bis eine läuft (MCP startet keine selbst neu)");
                     said = true;
                 }
             }
@@ -1196,7 +1196,7 @@ where
 
 /// Said to client requests that wait for the first start longer than [`base_wait`].
 const STILL_STARTING: &str =
-    "Die ElageR-Instanz startet noch (z. B. Warten auf ein Upgrade der Datenbank-Erweiterung) – bitte gleich noch einmal versuchen";
+    "Die ElagER-Instanz startet noch (z. B. Warten auf ein Upgrade der Datenbank-Erweiterung) – bitte gleich noch einmal versuchen";
 
 /// Proxies stdin/stdout to the MCP stream of the instance until stdin closes.
 /// If the instance goes away, pending requests get a JSON-RPC error and the
@@ -1211,7 +1211,7 @@ pub async fn mcp_proxy(o: &ProxyOpts) -> Result<()> {
     let mut early: Vec<(Instant, String)> = Vec::new();
     let first = async {
         let h = find_or_start(o).await?;
-        tracing::info!("MCP über die laufende ElageR-Instanz ({}) · IPC {}", h.describe(), h.endpoint);
+        tracing::info!("MCP über die laufende ElagER-Instanz ({}) · IPC {}", h.describe(), h.endpoint);
         open_session(&h.endpoint, o).await
     };
     tokio::pin!(first);
@@ -1319,9 +1319,9 @@ pub async fn mcp_proxy(o: &ProxyOpts) -> Result<()> {
             return Ok(());
         }
         if bye {
-            tracing::info!("Die ElageR-Instanz wurde beendet – warte auf eine neue (MCP startet keine selbst neu)");
+            tracing::info!("Die ElagER-Instanz wurde beendet – warte auf eine neue (MCP startet keine selbst neu)");
         } else {
-            tracing::warn!("Verbindung zur ElageR-Instanz verloren – warte auf eine laufende Instanz");
+            tracing::warn!("Verbindung zur ElagER-Instanz verloren – warte auf eine laufende Instanz");
         }
         for p in pending.drain(..) {
             write_line(&mut out, &rpc_error(&p.id, lost_message(&p.method))).await?;
@@ -1346,7 +1346,7 @@ pub async fn spawn_serve(o: &ProxyOpts) -> Result<Hello> {
     cmd.args(&o.args)
         .envs(o.envs.iter().map(|(k, v)| (*k, v.as_str())))
         // nobody sits in front of this start: no desktop notification, and an
-        // old ElageR on the port does not count as "already running"
+        // old ElagER on the port does not count as "already running"
         .env(crate::daemon::MCP_SPAWN_ENV, "1")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1368,7 +1368,7 @@ pub async fn spawn_serve(o: &ProxyOpts) -> Result<Hello> {
                     let out = child.wait_with_output().await?;
                     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                     let text: Vec<&str> = text.lines().map(|l| l.strip_prefix("Fehler: ").unwrap_or(l)).collect();
-                    let msg = format!("ElageR-Server ließ sich nicht starten ({status}): {}", text.join("\n").trim());
+                    let msg = format!("ElagER-Server ließ sich nicht starten ({status}): {}", text.join("\n").trim());
                     return Err(match status.code() {
                         Some(code) if crate::daemon::lasting_exit(Some(code)) => crate::daemon::Lasting { code, msg }.into(),
                         _ => anyhow::anyhow!(msg),
@@ -1383,7 +1383,7 @@ pub async fn spawn_serve(o: &ProxyOpts) -> Result<Hello> {
             }
         }
         if Instant::now() > deadline {
-            bail!("ElageR-Server antwortet nach {} s nicht auf dem IPC-Kanal (Log: {})", wait.as_secs(), o.log.display());
+            bail!("ElagER-Server antwortet nach {} s nicht auf dem IPC-Kanal (Log: {})", wait.as_secs(), o.log.display());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -1424,7 +1424,7 @@ pub async fn status() -> Result<()> {
                 n += 1;
                 println!("{}", h.describe());
                 println!(
-                    "    ElageR {}{} · Benutzer {} · Zustand {} · IPC {}{}",
+                    "    ElagER {}{} · Benutzer {} · Zustand {} · IPC {}{}",
                     h.elager,
                     if h.commit.is_empty() { String::new() } else { format!(" ({})", h.commit) },
                     h.user,
@@ -1438,7 +1438,7 @@ pub async fn status() -> Result<()> {
         }
     }
     if n == 0 {
-        println!("Keine laufende ElageR-Instanz gefunden.");
+        println!("Keine laufende ElagER-Instanz gefunden.");
     }
     Ok(())
 }

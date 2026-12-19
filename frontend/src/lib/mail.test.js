@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,13 +60,13 @@ test('list dates and special folders', () => {
   assert.equal(specialFolder([], 'trash'), null);
 });
 
-test('the signature comes after „-- “, above a quote, once, and follows the account', async () => {
-  const { withSignature, swapSignature } = await import('./mail.js');
-  assert.equal(withSignature('', 'Firma\nTel. 1'), '\n\n-- \nFirma\nTel. 1');
-  assert.equal(withSignature('\n\nAm 1.1. schrieb A:\n> x', 'Firma'), '\n\n-- \nFirma\n\nAm 1.1. schrieb A:\n> x');
-  const once = withSignature('', 'Firma');
-  assert.equal(withSignature(once, 'Firma'), once);
-  assert.equal(withSignature('Hallo', null), 'Hallo');
-  assert.equal(swapSignature('Hallo\n\n-- \nAlt', 'Alt', 'Neu'), 'Hallo\n\n-- \nNeu');
-  assert.equal(swapSignature('Hallo\n\n-- \nAlt', 'Alt', null), 'Hallo');
+test('the footer comes after „-- “, above a quote, once', async () => {
+  const { withFooter, footerBlock } = await import('./mail.js');
+  assert.equal(withFooter('', 'Anna Muster\nFirma'), '\n\n-- \nAnna Muster\nFirma');
+  assert.equal(withFooter('\n\nAm 1.1. schrieb A:\n> x', 'Firma'), '\n\n-- \nFirma\n\nAm 1.1. schrieb A:\n> x');
+  const once = withFooter('', 'Firma');
+  assert.equal(withFooter(once, 'Firma'), once);
+  assert.equal(withFooter('Hallo', null), 'Hallo');
+  assert.equal(withFooter('Hallo', '  '), 'Hallo');
+  assert.equal(footerBlock(null), '');
 });

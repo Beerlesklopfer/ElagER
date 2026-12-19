@@ -1,20 +1,29 @@
-# Ausbaustufen: ElageR Lager und ElageR ERP
+# Ausbaustufen: ElagER Lager und ElagER ERP
 
-Konzept, Stand 19.12.2026 (`development` bei e67c296, Version 0.5.0, DDL v40).
+Konzept, Stand 19.12.2026 (`development` bei 9c8ce73, Version 0.5.0, DDL v45;
+erste Fassung bei e67c296/DDL v40, Zahlen in 1.1 wo vermerkt von dort).
 Nur Planung – dieses Dokument ändert keinen Code.
 
 ## 0. Festgelegt (Entscheidungen des Eigentümers)
 
-- **Zwei Ausbaustufen aus einer Codebasis und einem Zweig** (`development`):
-  - **ElageR Lager** – reine Lagerverwaltung,
-  - **ElageR ERP** – Lager plus ERP-Module.
+- **Zwei Ausbaustufen aus einer Codebasis und einem Zweig** (`development`),
+  unterschieden nur beim Bauen über ein Cargo-Feature – **keine** getrennten
+  Zweige oder Forks je Ausbaustufe:
+  - **ElagER Lager** – reine Lagerverwaltung,
+  - **ElagER ERP** – Lager plus ERP-Module (das volle Programm wie heute).
 - **Lager = alles außer den ERP-Modulen.** ERP-Module sind: Verkauf (Angebote,
-  Rechnungen, Gutschriften, ZUGFeRD/Typst-PDFs, E-Rechnung), Bestellscheine an
-  Lieferanten (Belege `BE…` per Mail), Mailkonten/Mail-App/IMAP, Buchhaltung
-  (Journal, EÜR, Perioden, Eingangsbelege, Eigen- und Einlagebelege, Bankabgleich,
-  DATEV, Projektergebnis).
-- **Die ElageR-Erweiterung der Datenbank bleibt im Lager** (Benutzer/Rollen, Audit,
-  Lager-Zusatztabellen, Trigger an EleLa-Tabellen). Nur ERP-Tabellen, -Trigger und
+  Rechnungen, Gutschriften, ZUGFeRD/Typst-PDFs, E-Rechnung), Einkauf
+  (Bestellscheine `BE…` an Lieferanten, Auftragsbestätigungen der Lieferanten),
+  Mailkonten/Mail-App/IMAP mit Absender, Sachbearbeiter und Mail-Fußzeile,
+  Finanzbuchhaltung (Journal, EÜR, Perioden, Eingangsbelege samt KI-Lesen von
+  Scans, Eigen- und Einlagebelege, Bankabgleich, WE/RE-Verrechnung, DATEV,
+  Projektergebnis).
+- **Im Lager bleiben** die EleLa-Bestellungen (`bestellen`) mit Wareneingang
+  (Lieferung öffnen, Fach vorschlagen, einbuchen, Storno), Lagerwert, Inventur,
+  Projekte, KiCad, Etiketten, Datensicherung und die KI-Schnittstelle für diese
+  Bereiche.
+- **Die ElagER-Erweiterung der Datenbank bleibt im Lager** (Benutzer/Rollen, Audit,
+  Lager-Zusatztabellen, Trigger an EleLa-Tabellen, Sicherungsprozedur). Nur ERP-Tabellen, -Trigger und
   -Prozeduren legt der Lager-Build nicht an.
 - **Auslieferung als zwei Pakete**, gebaut über ein Cargo-Feature (`erp`). Das
   Lager-Paket enthält **keinen** ERP-Code. CI baut und testet beide.
@@ -41,21 +50,28 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 
 | Bereich | gesamt | L | E | G / ? |
 | :--- | ---: | ---: | ---: | ---: |
-| `src/domain/*` (Module in `domain/mod.rs`) | 61 | 37 | 22 | 2 (`address_emails` ?, `projectorders` G) |
-| übrige Rust-Module `src/*.rs` (ohne Tests) | 39 | 29 | 5 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
-| DDL-Dateien `src/db/ddl*.rs` | 10 | 1 (`ddl.rs`, Kern) | 9 | – |
-| REST-Routen (`api::router` + `mailapp::api`) | 283 | ≈ 173 | ≈ 109 | 1 (`/projects/{id}/orders`) |
-| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 198 | 126 | 71 | 1 (`project_orders`) |
-| Svelte-Komponenten `frontend/src/components` | 76 | 57 | 18 | 1 (`ProjectOrders`) |
+| `src/domain/*` (Module in `domain/mod.rs`) | 69 | 38 | 29 | 2 (`address_emails` ?, `projectorders` G) |
+| übrige Rust-Module `src/*.rs` (ohne Tests) | 41 | 29 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
+| DDL-Dateien `src/db/ddl*.rs` | 14 | 2 (`ddl.rs` Kern, `ddl_backup.rs`) | 12 | – |
+| REST-Routen (`api::router` + `mailapp::api`) | 320 | ≈ 178 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
+| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 210 | 128 | 81 | 1 (`project_orders`) |
+| Svelte-Komponenten `frontend/src/components` | 81 | 58 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
-| Handbuchseiten `site/content/handbuch` | 15 | 10 | 4 | 1 (`ki-mcp.md`) |
-| Rust-Testfunktionen (`#[test]`/`#[tokio::test]`) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
-| Rust-Quelltext (Zeilen, `src/**/*.rs`) | ≈ 128 000 | ≈ 90 000 | ≈ 38 000 | (+ ERP-Anteil in `api.rs`, `mcp.rs`) |
+| Handbuchseiten `site/content/handbuch` | 16 | 11 | 4 | 1 (`ki-mcp.md`) |
+| Rust-Testfunktionen (`#[test]`/`#[tokio::test]`, Stand e67c296) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
+| Rust-Quelltext (Zeilen, `src/**/*.rs`, Stand e67c296) | ≈ 128 000 | ≈ 90 000 | ≈ 38 000 | (+ ERP-Anteil in `api.rs`, `mcp.rs`) |
 
-Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (267) und
-`src/mailapp/api.rs` (16); ERP = Pfade unter `/sales/`, `/purchase-orders`,
-`/company`, `/mail-accounts`, `/settings/mail/test`, `/projects/{id}/mail*`,
-`/addresses/{id}/bank-accounts|emails` und die ganze Mail-App. Der ERP-Anteil von
+Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (304) und
+`src/mailapp/api.rs` (16); ERP = Pfade unter `/sales/` (seit e67c296 dazu
+Bankabgleich, WE/RE, KI-Lesen von Eingangsbelegen), `/purchase-orders`,
+`/order-confirmations`, `/company`, `/mail-accounts`, `/me/mail-account`,
+`/mail-footer`, `/settings/mail/test`, `/projects/{id}/mail*`,
+`/addresses/{id}/bank-accounts|emails` und die ganze Mail-App; Lager neu:
+`/deliveries*`, `/orders/{id}/receipts`, `/orders/receipts/{id}/reverse`.
+MCP-Werkzeuge aus `tools()` in `src/mcp.rs`; seit e67c296 neu im ERP
+`*_order_confirmation(s)`, `bank_*`, `goods_received_not_invoiced`,
+`settle_goods_receipts`, `backfill_goods_receipts`, `read_incoming_document_ai`,
+im Lager `delivery_lines`, `reverse_goods_receipt`. Der ERP-Anteil von
 `api.rs` (6 953 Zeilen) und `mcp.rs` (5 743 Zeilen) liegt grob bei einem Drittel.
 
 ### 1.2 Rust: Fachlogik `src/domain/`
@@ -67,6 +83,7 @@ Kistenvorlage), `cadfiles`, `codes`, `datasheet_text`, `datasheets`, `ecad`,
 Referenzprüfung), `orders` (EleLa `bestellen`), `parts`, `photos`, `printers`
 (+ `printers/`), `projects`, `projecttrash`, `projectzip`, `render`, `reserve`,
 `revisions`, `scan`, `scancode`, `search`, `sheet`, `stock`, `stockvalue`,
+`delivery` (Wareneingang),
 `validate` (Prüfziffern USt-IdNr./IBAN/BIC), `variants`, `wiki`.
 
 **ERP (E):** `sales` (Nummernkreise, USt-Sätze), `sales_company` (Betrieb,
@@ -74,8 +91,9 @@ Bankkonten, Kontenzuordnung), `signature`, `doc_drafts`, `einvoice`,
 `einvoice_read`, `invoice`, `invoice_mail`, `invoicepdf` (Typst), `offer`,
 `purchase_order`, `ownreceipt`, `incoming`, `journal`, `ledger`, `euer`, `datev`,
 `periods`, `mail_accounts`, `mail_links`, `projectmail` (DB-Seite),
-`projectresult` – samt ihrer `*_tests.rs` und `refund_tests.rs`.
-Nach Merge von #195 kommen `bank`, `bankimport` (+ Tests) dazu.
+`projectresult`, `bank`, `bankimport` (Bankabgleich), `we_re` (WE/RE-Verrechnung),
+`orderconf`, `orderconf_parse` (Auftragsbestätigungen), `clerk` (Sachbearbeiter),
+`mail_footer` – samt ihrer `*_tests.rs` und `refund_tests.rs`.
 
 **Grenzfälle:** `address_emails` (?, nutzt `lettre::Address` zur Prüfung, Tabelle
 aus `ddl_sales`), `projectorders` (G, siehe 1.9).
@@ -84,20 +102,22 @@ aus `ddl_sales`), `projectorders` (G, siehe 1.9).
 
 | Datei | Stufe | Anmerkung |
 | :--- | :--- | :--- |
-| `src/mail.rs`, `src/imap.rs`, `src/imaputf7.rs`, `src/incomingmail.rs` (+Tests), `src/projectmail.rs` (+Tests), `src/mailapp/*` | E | SMTP/IMAP, Mail-App, Mailordner je Projekt, Abholen von Eingangsbelegen |
+| `src/mail.rs`, `src/imap.rs`, `src/imaputf7.rs`, `src/incomingmail.rs` (+Tests), `src/projectmail.rs` (+Tests), `src/orderconfmail.rs` (+Tests), `src/mailapp/*` | E | SMTP/IMAP, Mail-App, Mailordner je Projekt, Abholen von Eingangsbelegen und Auftragsbestätigungen |
+| `src/belegocr.rs` (+Tests) | E | liest gescannte Eingangsrechnungen mit dem Bildmodell des KI-Chats (nutzt `aichat`, Richtung ERP → Lager) |
 | `src/api.rs` | G | Router, ≈ 109 ERP-Routen mit ihren Handlern, `/api/info` mit Mail-/Rechnungsstatus, `mail_ctx`, Server-Tests mit ERP-Suiten |
 | `src/mcp.rs` | G | 71 ERP-Werkzeuge in `tools()` und den `match name`-Zweigen; `create_project`/Projekt-Schalter `mail`; `create_address`/`update_address` mit `emails` |
 | `src/main.rs` | G | `--invoice-dir`/`ELAGER_INVOICE_DIR`, `[Rechnung] Schriftordner` (`invoicepdf::set_font_dir`), Startmeldung Rechnungsschrift, `periods::spawn`, `projectmail::spawn_poller`, `mod mail/imap/…` |
 | `src/files.rs` | G | `invoice_root`: der Rechnungsordner wird nie als Datei ausgeliefert |
 | `src/settings.rs` | G | Schema der `elager.ini`: `[Dateien] Rechnungen`, `[Rechnung] Schriftordner`, `[Mail]`, `[Mail.<Kurzname>]` (Passwörter) |
-| `src/auth.rs` | L | Recht `mail`, Rolle `buchhaltung` sind Daten der Kern-DDL (v14/v34) und bleiben; Rechtezuordnung der ERP-Pfade in `mapped_right` ist harmlos |
+| `src/auth.rs` | L | Recht `mail`, Rolle `buchhaltung` sind Daten der Kern-DDL (v14/v34) und bleiben; Rechtezuordnung der ERP-Pfade in `mapped_right` ist harmlos; Profilfelder aus v45 mit `lettre::Address`-Prüfung (K16, 2.1) |
+| `src/db/backup.rs` (+Tests) | L | `elager db backup/restore`; sichert alle `elager_*`-Tabellen, auch ERP-Tabellen (siehe 1.9) |
 | `src/db/decimal.rs` | L | genaue `DECIMAL`-Spalten; wird von `db/mod.rs` benutzt, keine schweren Abhängigkeiten |
 | alle übrigen (`aichat`, `cliapi`, `dav`, `firmwaregit`, `gerberregen`, `githttp`, `gitrepo`, `instance`, `kicadapp`, `library`, `linkhelper`, `projectgit`, `projectwiki`, `releasefiles`, `uihub`, `web`, `websearch`, `tls`, …) | L | keine ERP-Abhängigkeit gefunden |
 | `src/bin/elager-cli/*`, `src/bin/elager-cli-launch.rs` | L | bindet nur Kern-Dateien über `#[path]` ein, fragt `/api/info` – ausbaustufenunabhängig |
 
 ### 1.4 Datenbank-Erweiterung `src/db/ddl*.rs`
 
-Heute ein linearer Zähler `elager_meta.ddl_version` (= `DDL_VERSION` 40);
+Heute ein linearer Zähler `elager_meta.ddl_version` (= `DDL_VERSION` 45);
 `upgrade_statements` führt **alle** Blöcke idempotent aus, `uninstall_statements`
 entfernt alle.
 
@@ -120,7 +140,11 @@ entfernt alle.
 | v38 | `elager_konto` (`ddl_ledger.rs`) | E |
 | v40 | `elager_datev` (`ddl_datev.rs`) | E |
 | (`ddl_sales::adr_bank_statements`) | `elager_bankkonto` mit Lösch-Trigger **an EleLa `adr`** | E |
-| v41 (offen) | #195 Bankabgleich `ddl_bank.rs` → E; #199 Prozedur `elager_backup` (`ddl_backup.rs`) → **L** | beide wollen v41 |
+| v41 | Bankabgleich `elager_kontoauszug`, `elager_bankumsatz`, `elager_bankumsatz_teil` (`ddl_bank.rs`) | E |
+| v42 | Sicherungsprozedur `elager_backup` (`ddl_backup.rs`) | **L** |
+| v43 | WE/RE: `elager_buchung.Bewegung_ID`, Buchungsfall `we_re_verrechnung` (`ddl_journal.rs`) | E |
+| v44 | Auftragsbestätigungen `elager_auftragsbestaetigung*` (`ddl_orderconf.rs`) | E |
+| v45 | `elager_beleg_bearbeiter`, `elager_mail_vorlage`, `elager_mailkonto.Benutzer_ID`, `Konto` in den Versandprotokollen; **Profilspalten in der Kern-Tabelle `elager_benutzer`** (`Anzeigename`, `Email`, `Telefon`, `Funktion`) (`ddl_sender.rs`) | E (Kern-Spalten: K16) |
 
 ### 1.5 Frontend `frontend/src/`
 
@@ -133,15 +157,20 @@ entfernt alle.
   `DatevExport`, `DatevSettings`, `IncomingDocs`, `Journal`, `Ledger`,
   `MailAddressField`, `MailCompose`, `MailSettings`, `ManualBooking`,
   `OfferSettings`, `Offers`, `OwnReceiptDialog`, `ProjectMails`, `ProjectResult`,
-  `PurchaseOrders` (+ `BankReconciliation` aus #195). `PdfPreview` ist generisch
+  `PurchaseOrders`, `BankReconciliation`, `GoodsNotInvoiced` (WE/RE),
+  `OrderConfirmations` (21). `GoodsReceipt` (Wareneingang) ist L. `PdfPreview` ist generisch
   (L), wird heute aber nur von ERP-Komponenten benutzt.
 - **G:** `ProjectOrders` (Reiter „Bestellungen“ im Projekt).
+- **?:** `ProfileSettings` (eigenes Profil: Kontaktdaten aus `elager_benutzer`,
+  heute nur für Belege und Mails genutzt, und eigenes Postfach; siehe 1.9). Das
+  eigene Passwort (`/me/password`) ist davon getrennt und L.
 - **Einbettung von ERP in Lager-Ansichten** (Kopplung, siehe 1.8):
   `Projects.svelte` (Reiter Bestellungen/Ergebnis/Mails), `Orders.svelte`
   (`PurchaseOrders`), `AddressDialog.svelte` (`BankAccounts`, `AddressEmails`),
   `Settings.svelte` (Reiter `company`, `mail`; heute über
   `app.info.elager_ddl_version >= 24/29` geschaltet).
-- **lib:** `sales.js`, `purchase.js`, `mail.js`, `incoming.js` (+ Tests) E;
+- **lib:** `sales.js`, `purchase.js`, `mail.js`, `incoming.js`, `wenr.js` (+ Tests) E;
+  `goodsin.js` (+ Test) L;
   `company.js` G (`vatIdError` braucht auch der Adressdialog).
 - **Sprachen** (`locales/*.js`, je ≈ 2 750 Zeilen): Präfixe `sales`, `incoming`,
   `company`, `ledger`, `mail`, `mailacc`, `po`, `porders`, `offer`, `own`,
@@ -153,9 +182,9 @@ entfernt alle.
 
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
   `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“) E; `ki-mcp.md` G
-  (Werkzeugliste nach Bereichen, „198 Werkzeuge“); übrige L. Nach #204 kommt
-  `verfahrensdokumentation.md` (E) dazu, nach #199 `backup-bareos.md` (L).
-- `site/data/funktionen.toml` (Startseite) nennt 198 Werkzeuge.
+  (Werkzeugliste nach Bereichen, „210 Werkzeuge“); übrige L, darunter
+  `backup-bareos.md`. Nach #204 kommt `verfahrensdokumentation.md` (E) dazu.
+- `site/data/funktionen.toml` (Startseite) nennt 210 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).
@@ -177,7 +206,7 @@ entfernt alle.
 
 ### 1.8 Kopplungsstellen (der schwierige Teil)
 
-**Lager ruft ERP** – muss gelöst werden, bevor das Feature greift:
+**Lager ruft ERP oder ERP ergänzt Kern-Daten** – muss gelöst werden, bevor das Feature greift:
 
 | # | Stelle | Was passiert | Lösung (Vorschlag) |
 | :--- | :--- | :--- | :--- |
@@ -195,10 +224,13 @@ entfernt alle.
 | K12 | Frontend: `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | statische Importe von ERP-Komponenten | Erweiterungspunkte (Abschnitt 2.4) |
 | K13 | DDL v34 schreibt Recht `mail` in `elager_rolle` (Kern) | ERP ändert Kern-Daten | bleibt so (ERP ist Obermenge); Lager zeigt das Recht als „nur ERP“ |
 | K14 | Trigger an EleLa `adr` aus `ddl_sales` (`elager_adr_email_adr_cleanup`, `elager_bankkonto_adr_cleanup`) | gehören zum ERP, wirken aber bei jedem Löschen in `adr` – auch durch Lager oder EleLa | erwünscht; Lager-`db uninstall` darf sie nicht halb entfernen (Abschnitt 2.5) |
+| K15 | `src/domain/orders.rs` (Wareneingang, Storno, offene Zeilen) | ruft `we_re::on_receipt`/`lock_order_of_line`/`lines_cleared`/`norm_order` (WE/RE-Buchung im selben Lager-Vorgang), `journal::has_movement`, `orderconf::available` und die Tabellen der Auftragsbestätigungen und Bestellscheine | Haken `erp::on_receipt` hinter `cfg` (Lager bucht keine WE/RE-Zeile; nach Rückwechsel holt `backfill_goods_receipts` sie nach); Sperren und Filter, die nur Tabellen lesen, über `db::erp_tables` wie K2 – ein Storno im Lager muss eine vorhandene WE/RE-Buchung weiter berücksichtigen |
+| K16 | DDL v45 ergänzt die Kern-Tabelle `elager_benutzer` um Profilspalten; `ProfileSettings`/`/me/profile` | ERP erweitert Kern-Tabelle | wie K13 erlaubt; der Lager-Build liest die Spalten nur, wenn vorhanden, und verwirft sie beim Schreiben von Benutzern nie |
 
 **ERP ruft Lager** – unkritisch, die Richtung ist erlaubt: Mail-App
 `/mail/accounts/{id}/datasheet` (Anhang als Datenblatt), Eigen-/Einlagebelege mit
-Positionen aus `bauteilbewegung`, Rechnung aus Projekt/Stückliste, Projektergebnis
+Positionen aus `bauteilbewegung`, Rechnung aus Projekt/Stückliste, KI-Lesen von
+Scans über `aichat`, Auftragsbestätigungen ändern `bestellen`-Zeilen, Projektergebnis
 über Bestellungen, `doc_drafts`/`invoice_mail` → Projekt-Mailordner.
 
 ### 1.9 Grenzfälle mit Empfehlung
@@ -209,12 +241,15 @@ Positionen aus `bauteilbewegung`, Rechnung aus Projekt/Stückliste, Projektergeb
 | **Bankverbindungen** an Adressen (`elager_bankkonto`) | **ERP** | nur für Rechnungen, Lastschrift, DATEV; EleLas eigene Felder `adr.IBAN`/`SWIFT` bleiben im Lager-Adressdialog |
 | **E-Mail-Liste je Adresse** (`elager_adr_email`) | **ERP** (?) | Zwecke sind Belegversand (Rechnung, Mahnung, Bestellung); EleLas `adr.EMail` bleibt. Spricht dagegen: Ansprechpartner sind auch fürs Lager nützlich |
 | **Bestellhistorie je Projekt** (`projectorders`, Reiter „Bestellungen“) | **Lager, reduziert** | Positionen aus EleLa `bestellen`, Leiterplatten mit Gerber-ZIP, Summen netto sind Lagerdaten; Bestellscheine und Brutto kommen im ERP dazu |
+| **Wareneingang** (`delivery`, `GoodsReceipt`, `/deliveries*`, Storno `/orders/receipts/…/reverse`) | **Lager** | EleLa-Bestellungen einbuchen ist Lagerarbeit; die WE/RE-Buchung dazu ist ERP (K15) |
+| **Auftragsbestätigungen** (`orderconf`, `/order-confirmations*`) | **ERP** | kommen per Mail (IMAP) und gehören zum Einkauf mit Bestellscheinen |
+| **Eigenes Profil** (`/me/profile`, `ProfileSettings`) | **ERP** (?) | Anzeigename, E-Mail, Telefon, Funktion stehen im Benutzerkonto (Kern-Tabelle, Spalten aus ERP-v45, K16), dienen heute aber nur als Sachbearbeiter auf Belegen und in Mails; das eigene Postfach ist ERP. Das Passwort (`/me/password`) bleibt Lager |
 | **Gerber-ZIP** (`gerberzip`, `gerberregen`, `/orders/{id}/gerber`) | **Lager** | Teil der Leiterplattenbestellung über EleLa `bestellen`, keine ERP-Abhängigkeit |
 | **Lieferantenangebote** (`bauteiladr`, `boxoffers`) | **Lager** | EleLa-Kerndaten zum Bestellen |
 | **Lagerwert** (`stockvalue`), Inventur | **Lager** | Bewertung zu Einkaufspreisen ist Lagerfunktion; die EÜR liest sie nicht |
 | **Rolle `buchhaltung`, Recht `mail`** | **Kern-Daten** | stehen seit v14/v34 in der DB; Lager zeigt sie, ohne Funktion |
 | **Prüfziffern** (`validate`, `check_numbers`) | **Lager** (nur `adr`), ERP erweitert | siehe K11 |
-| **Datensicherung** (#199, `elager_backup`) | **Lager** | muss **alle** `elager_*`-Tabellen sichern, auch ERP-Tabellen, die ein Lager-Build nicht kennt (Tabellenliste zur Laufzeit aus dem Schema) |
+| **Datensicherung** (`elager db backup`, Prozedur `elager_backup`, v42) | **Lager** | sichert alle Tabellen der Datenbank (Liste zur Laufzeit aus dem Schema), also auch ERP-Tabellen, die ein Lager-Build nicht kennt |
 
 ---
 
@@ -239,10 +274,14 @@ erp = [
 - Die genannten Abhängigkeiten werden `optional = true`. Geprüft: `typst*` und
   `comemo` nur in `domain/invoicepdf.rs`; `async-imap` in `imap.rs`,
   `projectmail.rs`, `mailapp/imapstore.rs`; `mail-parser` in `incomingmail.rs`,
-  `projectmail.rs`, `mailapp/`; `ammonia` in `mailapp/parse.rs`; `roxmltree` in
-  `domain/einvoice_read.rs`; `lettre` in `mail.rs`, `mailapp/` **und
-  `domain/address_emails.rs`** (Adressprüfung – fällt mit `address_emails` ins ERP
-  oder wird durch eine eigene Prüfung ersetzt).
+  `projectmail.rs`, `orderconfmail.rs`, `mailapp/`; `ammonia` in
+  `mailapp/parse.rs`; `roxmltree` in `domain/einvoice_read.rs` und
+  `domain/bankimport.rs` (CAMT); `lettre` in `mail.rs`, `mailapp/`,
+  `domain/invoice_mail.rs`, `domain/doc_drafts.rs`, `domain/clerk.rs` **und in
+  zwei Lager-/Grenzfall-Stellen:** `domain/address_emails.rs` und `auth.rs`
+  (Prüfung der Profil-E-Mail aus v45, K16) – beide nutzen nur
+  `lettre::Address` zur Adressprüfung; dafür eine kleine eigene Prüfung im Kern
+  (Vorschlag), dann bleibt `lettre` ganz im ERP. (Stand 9c8ce73.)
 - `pdf-extract` (Datenblätter) bleibt im Kern.
 - **Ein** Feature `erp`, keine Unterfeatures (Mail, FiBu getrennt) – zwei
   Ausbaustufen, nicht 2ⁿ Kombinationen, die CI alle bauen müsste.
@@ -263,7 +302,7 @@ erp = [
 - **Router:** `#[cfg(feature = "erp")] let api = api.merge(crate::api_erp::routes());`
 - **MCP:** `tools()` hängt im ERP `mcp_erp::tools()` an; der Aufruf eines
   unbekannten Werkzeugs liefert wie heute „unbekanntes Werkzeug“. Werkzeugzahl:
-  Lager 126 (+ `project_orders`), ERP 198. Server-Hinweistext und Beschreibung von
+  Lager 128 (+ `project_orders`), ERP 210. Server-Hinweistext und Beschreibung von
   `version` nennen die Ausbaustufe.
 - **Daueraufgaben** (Perioden, Mail-Poller, Eingangsmail) nur im ERP (K5).
 - **Prüfung im CI:** `cargo check --no-default-features --all-targets` und
@@ -273,14 +312,14 @@ erp = [
 
 ```json
 "edition": "lager",          // oder "erp"
-"erp_ddl_version": 40,        // aus elager_meta, null = keine ERP-Tabellen
+"erp_ddl_version": 45,        // aus elager_meta, null = keine ERP-Tabellen
 "erp_tables": true            // DB enthält ERP-Daten (auch wenn diese Ausgabe sie nicht nutzt)
 ```
 
 - `invoices_enabled`, `mail`, `mail_bestellungen`, `mail_angebote` nur im ERP.
 - `elager --version` → `elager 0.6.0 (Lager)` bzw. `(ERP)` über `buildinfo`.
 - Lager-Build auf einer DB mit `erp_tables: true`: Hinweis in der Oberfläche
-  (Einstellungen → ElageR und einmal als Banner): „Diese Datenbank enthält
+  (Einstellungen → ElagER und einmal als Banner): „Diese Datenbank enthält
   ERP-Daten (Rechnungen, Buchungen). Diese Ausgabe zeigt und ändert sie nicht;
   dafür das Paket elager installieren.“
 
@@ -294,8 +333,7 @@ erp = [
   `if (__ERP__) await import('./erp/index.js')` – im Lager-Build ist der Zweig
   tot, Rollup erzeugt keinen ERP-Chunk.
 - ERP-Komponenten nach `frontend/src/erp/` verschieben (hier lohnt der Umzug, die
-  Dateien gehören künftig nur dem ERP) – **erst nach #195** (dessen
-  `BankReconciliation.svelte`, `Journal.svelte`, `ManualBooking.svelte`).
+  Dateien gehören künftig nur dem ERP).
 - ERP-Sprachschlüssel nach `frontend/src/erp/locales/*.js`; `i18n` führt sie beim
   Laden zusammen.
 - `Settings.svelte` schaltet die Reiter `company`/`mail` dann über die
@@ -312,21 +350,27 @@ erp = [
 
 **Zwei Zähler in `elager_meta`** (Vorschlag):
 
-- `ddl_version` – Kern; **beide** Ausbaustufen heben ihn. Er zählt nur noch
-  Kern-Schritte weiter (ab v41).
+- `ddl_version` – Kern; **beide** Ausbaustufen heben ihn. Nach dem Umbau zählt er
+  nur noch Kern-Schritte weiter.
 - `erp_ddl_version` – ERP-Blöcke; nur der ERP-Build schreibt ihn.
 - Beide wie heute mit `GREATEST`/`MAX` hochgesetzt, nie gesenkt.
 
-**Bestandsdatenbanken (heute v ≤ 40, ein Zähler):** fehlt `erp_ddl_version`,
-aber `elager_firma` existiert, dann gilt `erp_ddl_version = min(ddl_version, 40)`
-(die ERP-Blöcke bis v40 liefen mit). Der ERP-Build schreibt die Zeile beim ersten
+**Bis zum Umbau** (PR 2) zählen Kern und ERP weiter linear in einem Zähler
+(heute v45). Jeder lineare Schritt ist fest einer Seite zugeordnet (Tabelle 1.4):
+Kern sind v1–v22, v28, v30 und v42, alle anderen ERP. Der Lager-Build führt von den
+linearen Schritten nur die Kern-Schritte aus und setzt danach `ddl_version` auf
+die Umstellungsversion N (die letzte lineare Nummer) – die dazwischen liegenden
+ERP-Nummern sind für ihn leer.
+
+**Bestandsdatenbanken (ein Zähler, ≤ N):** fehlt `erp_ddl_version`, aber
+`elager_firma` existiert, dann gilt `erp_ddl_version = ddl_version` (die
+ERP-Blöcke liefen bis dahin mit). Der ERP-Build schreibt die Zeile beim ersten
 Start. Fehlen beide, ist kein ERP installiert.
 
-**Neue ERP-Schritte** zählen in `ERP_DDL_VERSION` (41, 42, …), neue Kern-Schritte
-in `DDL_VERSION` (41, 42, …). Konkret für die offenen PRs: #199 (Backup-Prozedur,
-Kern) behält v41 Kern; #195 (Bankabgleich, ERP) wird ERP-v41. Bis das Feature da
-ist, nummerieren beide wie bisher linear (wer zuerst kommt, ist v41); die
-Umstellung ordnet sie dann zu.
+**Nach dem Umbau** zählen neue ERP-Schritte in `ERP_DDL_VERSION` (N+1, N+2, …),
+neue Kern-Schritte in `DDL_VERSION` (N+1, …), unabhängig voneinander. Ein
+ERP-Schritt, der eine Kern-Tabelle ergänzt (wie v45 bei `elager_benutzer`),
+bleibt ERP-Schritt; der Kern darf die Spalten nicht voraussetzen (K16).
 
 | Fall | Verhalten |
 | :--- | :--- |
@@ -343,9 +387,10 @@ Umstellung ordnet sie dann zu.
   Kern darf **nie** ERP-Tabellen voraussetzen.
 - `db::guard` (Upgrade-Marker, `needs(elager_ddl_version)`) prüft weiter nur den
   Kern-Zähler; der ERP-Zähler bekommt dieselbe Sperre über `locked_ddl`.
-- Prozedur `elager_backup` (#199): Tabellenliste zur Laufzeit aus dem Schema
-  (`elager_%`), nicht aus einer kompilierten Liste – sonst sichert ein Lager-Build
-  die ERP-Daten nicht mit.
+- Prozedur `elager_backup` (v42): liest die Tabellenliste schon heute zur
+  Laufzeit aus dem Schema (alle Tabellen, PostgreSQL über `pg_class`), nicht aus
+  einer kompilierten Liste – ein Lager-Build sichert die ERP-Daten also mit. Das
+  muss so bleiben; `edition-compat` prüft es.
 
 ### 2.6 Konfiguration
 
@@ -434,7 +479,7 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 | :--- | :--- | :--- |
 | `test` (ERP) | npm + `cargo test` | unverändert (Standard-Feature `erp`) |
 | `test-lager` (neu) | – | `ELAGER_EDITION=lager npm run build`, `npm test` (ohne ERP-Tests), `cargo test --no-default-features -p elager -p scanread`, `cargo clippy --no-default-features`, Marker-Suche (2.4) |
-| `edition-compat` (neu) | – | ERP-Binary legt SQLite-DB mit Rechnung an; Lager-Binary startet darauf, hebt nur den Kern, ERP-Tabellen/-Zeilen unverändert, `db uninstall` verweigert; ERP-Binary danach wieder lauffähig; Lager-DB → ERP-Start legt ERP-Tabellen an |
+| `edition-compat` (neu) | – | ERP-Binary legt SQLite-DB mit Rechnung an; Lager-Binary startet darauf, hebt nur den Kern, ERP-Tabellen/-Zeilen unverändert, `db uninstall` verweigert; `db backup` des Lager-Binary enthält die ERP-Tabellen; ERP-Binary danach wieder lauffähig; Lager-DB → ERP-Start legt ERP-Tabellen an |
 | `sales-db`, `einvoice` | ERP | unverändert, nur ERP |
 | `cli` (Windows/macOS) | Standard-Features | `--no-default-features` (ohne Typst schneller) |
 
@@ -451,13 +496,11 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 ## 5. Migrationsplan (kleine PRs, jeder einzeln mergebar)
 
 **Voraussetzung:** zuerst landen die offenen PRs, deren Dateien der Umbau
-berührt: #195 (Bankabgleich: `api.rs`, `mcp.rs`, `ddl.rs`, `journal.rs`,
-`Journal.svelte`, Locales), #199 (Backup: `ddl.rs`, `main.rs`, `settings.rs`,
-`ci.yml`), #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #204 und #196/#197
-(nur Doku, `PLAN.md`/`README.md`). #198 und #205 zielen auf `release/0.3` und
-werden nach `development` übernommen – #198 berührt `api.rs`, `main.rs`,
-`settings.rs`, `Settings.svelte`. Die DDL-Kollision v41 zwischen #195 und #199
-wird beim Merge wie in #199 beschrieben aufgelöst.
+berührt: #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #198
+(KiCad-HTTP-Bibliothek: `api.rs`, `main.rs`, `settings.rs`, `Settings.svelte`),
+#205 (KI-Chat), #204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195
+(Bankabgleich, v41) und #199 (Datensicherung, v42) sind bereits in `development`;
+ihre DDL-Nummern sind in 1.4 zugeordnet.
 
 Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und es
 ändert sich nichts am Verhalten.
@@ -465,12 +508,12 @@ Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und
 | Nr. | PR | Inhalt | berührt | wartet auf |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | `refactor/edition-grundlage` | `[features] default = ["erp"]`, `erp = []` (noch ohne optionale Abhängigkeiten), `src/edition.rs`, `/api/info.edition`, `--version`, MCP `version`; CI-Job `check-lager` nur `cargo check --no-default-features` als **erlaubter Fehlschlag** | `Cargo.toml`, `buildinfo.rs`, `api.rs` (eine Zeile), `ci.yml` | #203 |
-| 2 | `refactor/ddl-zwei-zaehler` | `db::erp_tables`, ERP-Blöcke aus `upgrade_statements` in `erp_upgrade_statements`, `erp_ddl_version` mit Übernahme der Bestandsdatenbanken, `db uninstall`-Verweigerung, Tests der Tabelle in 2.5 (noch im ERP-Build) | `db/ddl.rs`, `db/schema.rs`, `db/guard.rs`, `main.rs` (`db`-Befehle) | #195, #199 |
-| 3 | `refactor/kern-entkoppeln` | K2, K3 (`line_of` nach `orders`), K4 (Rechnungsordner im Kern), K9 (ERP-Verweise beim Löschen von Adressen), K11 | `domain/orders.rs`, `projectorders.rs`, `files.rs`, `misc.rs`, `validate.rs` | 2 |
-| 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3, #198 übernommen |
+| 2 | `refactor/ddl-zwei-zaehler` | `db::erp_tables`, ERP-Blöcke aus `upgrade_statements` in `erp_upgrade_statements`, `erp_ddl_version` mit Übernahme der Bestandsdatenbanken, `db uninstall`-Verweigerung, Tests der Tabelle in 2.5 (noch im ERP-Build) | `db/ddl.rs`, `db/schema.rs`, `db/guard.rs`, `main.rs` (`db`-Befehle) | 1 |
+| 3 | `refactor/kern-entkoppeln` | K2, K3 (`line_of` nach `orders`), K4 (Rechnungsordner im Kern), K9 (ERP-Verweise beim Löschen von Adressen), K11, K15 (WE/RE-Haken im Wareneingang), K16 | `domain/orders.rs`, `projectorders.rs`, `files.rs`, `misc.rs`, `validate.rs`, `auth.rs` | 2 |
+| 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3, #198 |
 | 5 | `refactor/mcp-erp` | ERP-Werkzeuge nach `mcp_erp.rs`; Parameter `mail`/`emails` ERP-only; Werkzeugzahl in Doku je Ausbaustufe | `mcp.rs`, neu `mcp_erp.rs`, `ki-mcp.md`, `README.md`, `funktionen.toml` | 4 |
 | 6 | `feat/feature-erp` | `#[cfg]` an den `mod`-Zeilen, `erp::start` (K5), `settings.rs` (K10), optionale Abhängigkeiten; `check-lager` wird Pflicht; `test-lager` (nur Rust) | `domain/mod.rs`, `main.rs`, `db/mod.rs`, `settings.rs`, `Cargo.toml`, `ci.yml` | 5 |
-| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #195, #198, #205 übernommen |
+| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #198, #205 |
 | 8 | `feat/frontend-lager-build` | `__ERP__`, Umzug nach `frontend/src/erp/`, ERP-Locales getrennt, `dist-lager`/`dist-erp`, `rust-embed` je Feature, `test-lager` mit Frontend und Marker-Suche, Hinweis „ERP-Daten vorhanden“ | `frontend/**`, `web.rs`, `build.rs`, `ci.yml` | 6, 7 |
 | 9 | `ci/edition-compat` | Job `edition-compat` (Tabelle in Abschnitt 4) | `ci.yml`, `.github/scripts/` | 8 |
 | 10 | `build/pakete-ausbaustufen` | `deploy.sh --edition`, neues Paket `elager-lager`, `prerm` „in-favour“, RPM, Windows-Setups, `release.yml`, `pages.yml` | `deploy.sh`, `packaging/**`, `release.yml`, `pages.yml` | 8 |
@@ -496,13 +539,17 @@ Hinweise:
    der Kern die ERP-Verweise nicht als Daten kennt.
 2. **Offener Rechnungsordner** (K4), wenn die Sperre mit ins ERP wandert.
 3. **Zwei Zähler** machen DDL-Fehler wahrscheinlicher (falscher Zähler,
-   vergessene Zuordnung). Gegenmittel: `edition-compat` und je ein Test, dass
+   vergessene Zuordnung, ERP-Schritte an Kern-Tabellen wie v45). Gegenmittel: `edition-compat` und je ein Test, dass
    `upgrade_statements` keine ERP-Tabellen nennt.
 4. **Wartungsaufwand:** jede Funktion braucht eine Zuordnung, die CI-Zeit steigt
    um rund 60 %, Fehler „kompiliert nur mit ERP“ landen sonst erst im Release.
 5. **Große Verschiebe-PRs** (4, 5, 8) kollidieren mit allem, was gleichzeitig in
    `api.rs`, `mcp.rs` oder `frontend/` offen ist.
-6. **Frontend-Tree-Shaking:** bleibt eine statische Kante zu ERP-Code, landet er
+6. **WE/RE-Lücke** (K15): bucht ein Betrieb mit Buchhaltung zeitweise mit der
+   Lager-Ausgabe Wareneingänge, fehlen die WE/RE-Buchungen, bis die volle
+   Ausgabe sie nachholt (`backfill_goods_receipts`); die volle Ausgabe sollte
+   beim Start darauf hinweisen.
+7. **Frontend-Tree-Shaking:** bleibt eine statische Kante zu ERP-Code, landet er
    doch im Lager-Bundle; nur die Marker-Suche fängt das.
 
 Das früher hier genannte Risiko „stilles Herabstufen bestehender
@@ -526,6 +573,8 @@ das volle Programm, die Lager-Ausgabe muss man ausdrücklich wählen.
 3. **Bestellhistorie je Projekt:** Lager in reduzierter Form (netto, ohne
    Bestellscheine) wie empfohlen, oder ganz ERP?
 4. **Betrieb und Bankverbindungen der Adressen:** ganz ERP (Empfehlung)?
+   Ebenso das **eigene Profil** (Kontaktdaten als Sachbearbeiter, eigenes
+   Postfach): ERP (Empfehlung) oder im Lager sichtbar?
 5. **Pflegelinie 0.3:** `release/0.3` ist inhaltlich bereits eine Lager-Ausgabe.
    Soll die künftige Lager-Ausgabe sie ersetzen (dann nur noch eine Pflegelinie
    für beide Stufen statt 0.3/0.4/0.5 nebeneinander), und ab welcher Version gibt

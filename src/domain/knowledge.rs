@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Writing the knowledge base (EleLa table `wissen`) for the AI: list, write
@@ -18,7 +18,7 @@
 //!   row lock, so nothing written meanwhile is lost.
 //! - Titles compare trimmed and case-insensitively, as wiki links resolve them
 //!   (`[[Title]]`); a second page with the same title is refused.
-//! - **History:** the ElageR extension's audit trail (`elager_audit`) records who
+//! - **History:** the ElagER extension's audit trail (`elager_audit`) records who
 //!   changed a page when; earlier texts are not kept.
 
 use super::{conflict, invalid, misc, not_found, Actor};
@@ -367,13 +367,13 @@ pub struct History {
     pub id: i64,
     /// None: the page is gone (deleted)
     pub title: Option<String>,
-    /// The audit trail exists (ElageR extension installed).
+    /// The audit trail exists (ElagER extension installed).
     pub available: bool,
     pub changes: Vec<Change>,
     pub note: &'static str,
 }
 
-/// Who changed a page when, newest first (audit trail of the ElageR extension).
+/// Who changed a page when, newest first (audit trail of the ElagER extension).
 /// By id also for a deleted page.
 pub async fn history(db: &Db, id: Option<i64>, title: Option<&str>, limit: i64) -> Result<History> {
     let id = match (id, title.map(str::trim).filter(|t| !t.is_empty())) {
@@ -402,7 +402,7 @@ pub async fn history(db: &Db, id: Option<i64>, title: Option<&str>, limit: i64) 
     let note = if available {
         "Nur wer wann geändert hat – frühere Texte speichert die Wissensdatenbank nicht"
     } else {
-        "Kein Änderungsprotokoll: die ElageR-Erweiterung ist nicht installiert"
+        "Kein Änderungsprotokoll: die ElagER-Erweiterung ist nicht installiert"
     };
     Ok(History { id, title, available, changes, note })
 }

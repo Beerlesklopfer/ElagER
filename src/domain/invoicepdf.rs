@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The invoice PDF: PDF/A-3b from a Typst template with the CII XML attached
@@ -8,7 +8,7 @@
 //!
 //! The template is `assets/invoice/rechnung.typ` (built in); a file
 //! `vorlage/rechnung.typ` in the invoice folder replaces it, so the layout can
-//! be adapted without a new ElageR. The template sees the variable `data`
+//! be adapted without a new ElagER. The template sees the variable `data`
 //! (from `data.json`, see `einvoice::template_data`) and, when the company has
 //! one, the logo as file `data.logo`. The font is Liberation Sans (SIL OFL
 //! 1.1), a package dependency (`fonts-liberation`, `liberation-sans-fonts`):
@@ -197,7 +197,7 @@ fn compile(template: &str, data: &serde_json::Value, mode: Mode<'_>, logo: Optio
         data["logo"] = serde_json::Value::String(name);
     }
     files.insert(file_id("data.json"), Bytes::from_string(serde_json::to_string(&data)?));
-    // the document metadata and the attachment are ElageR's part: a changed
+    // the document metadata and the attachment are ElagER's part: a changed
     // template cannot lose the electronic invoice
     let main = match mode {
         Mode::Invoice(xml) => {

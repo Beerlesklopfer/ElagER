@@ -1,12 +1,12 @@
 .\" -*- coding: UTF-8 -*-
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Page de manuel de elager.ini(5), format man(7).
-.TH ELAGER.INI 5 2026-12-15 "ElageR 0.5.0" "Formats de fichiers"
+.TH ELAGER.INI 5 2026-12-15 "ElagER 0.5.0" "Formats de fichiers"
 .nh
 .SH NOM
-ElageR.ini \- fichier de paramètres du serveur ElageR (gestion d'atelier et de ventes pour l'électrotechnique)
+ElageR.ini \- fichier de paramètres du serveur ElagER (gestion d'atelier et de ventes pour l'électrotechnique)
 .SH SYNOPSIS
 .I ElageR.ini
 à côté du programme
@@ -142,7 +142,7 @@ non fusionnée.
 .PP
 .I ElageR.ini
 est lu une seule fois, au démarrage.
-Les modifications prennent effet après un redémarrage d'ElageR, à ces
+Les modifications prennent effet après un redémarrage d'ElagER, à ces
 exceptions près\~: les sections
 .B [KI]
 et
@@ -178,7 +178,7 @@ Adresse et port d'écoute du serveur, sous la forme
 .RB ( [::1]:8484
 pour IPv6\~; les noms d'hôte ne sont pas acceptés).
 .B 0.0.0.0:8484
-rend ElageR accessible depuis le réseau\~; définissez alors
+rend ElagER accessible depuis le réseau\~; définissez alors
 .BR Token .
 Ligne de commande\~:
 .BR \-\-bind .
@@ -214,7 +214,7 @@ ce réglage ne verrouille pas la page des paramètres\~; il peut donc être
 désactivé depuis l'interface.
 .TP
 .BR Proxy " (défaut : 0)"
-ElageR fonctionne derrière un proxy inverse comme nginx : chaque requête compte comme venant du réseau, même si Bind est une adresse de bouclage. Définir aussi un Token. Effectif après un redémarrage.
+ElagER fonctionne derrière un proxy inverse comme nginx : chaque requête compte comme venant du réseau, même si Bind est une adresse de bouclage. Définir aussi un Token. Effectif après un redémarrage.
 .TP
 .BR Token " (secret\~; par défaut\~: vide)"
 Jeton Bearer exigé pour
@@ -250,7 +250,7 @@ Dossiers, séparés par
 dont les fichiers (dossiers de projet, PDF, fichiers KiCad et Gerber, fiches
 techniques) peuvent être servis à l'interface et à l'IA.
 Vide\~: aucun fichier n'est servi.
-Chaque dossier doit exister, sinon ElageR ne démarre pas.
+Chaque dossier doit exister, sinon ElagER ne démarre pas.
 Ligne de commande\~:
 .BR \-\-doc\-root .
 .TP
@@ -292,7 +292,7 @@ Ligne de commande\~:
 Dossier des manuels sur cet ordinateur que représente l'espace réservé
 .B ($H)
 d'EleLa (chemins de fiches techniques enregistrés par EleLa).
-ElageR sert lui-même les fichiers qu'il contient, les clients n'ont pas
+ElagER sert lui-même les fichiers qu'il contient, les clients n'ont pas
 besoin d'accéder au partage\~; le dossier compte comme dossier
 .B DocRoot
 et active donc l'accès aux fichiers même sans
@@ -341,9 +341,16 @@ y remplace la mise en page intégrée (Typst).
 Vide : en mode serveur
 .B invoices
 à côté du dépôt de la bibliothèque ou des dossiers de projets, sinon dans le
-dossier d'état d'ElageR.
+dossier d'état d'ElagER.
 Ligne de commande :
 .BR \-\-invoice\-dir .
+.SS [Backup]
+.TP
+.BR Ordner " (dossier ; par défaut : vide)"
+Dossier par défaut de
+.BR "elager db backup" .
+PostgreSQL et MySQL/MariaDB : chemin absolu sur le serveur de base de données,
+accessible en écriture au service ; SQLite : un dossier de cet ordinateur.
 .SS [Rechnung]
 .TP
 .BR Schriftordner " (dossier ; défaut : vide)"
@@ -362,7 +369,7 @@ Nécessaire sous Windows et macOS.
 .BR Server " (liste de noms d'hôte ; par défaut : vide)"
 Uniquement sur le poste de travail, pour l'assistant de liens
 .RB ( "elager\-cli open\-url" ) :
-serveurs ElageR, séparés par
+serveurs ElagER, séparés par
 .BR ; ,
 dont le bouton « Ouvrir dans KiCad » peut lancer KiCad sur cet ordinateur, sous la forme
 .I hôte
@@ -390,6 +397,29 @@ commençant par
 ou
 .BR https:// .
 Vide\~: pas de recherche web.
+.TP
+.BR Belege " (0 ou 1 ; défaut : 0)"
+1 : lire avec le modèle image les factures fournisseurs numérisées (PDF sans
+couche texte, photos ; jamais ZUGFeRD/XRechnung) à la relève du courrier et au
+téléversement. Préremplit seulement la pièce (reste nouvelle), rien n'est comptabilisé.
+Les PDF numérisés nécessitent
+.BR pdftoppm (1)
+(paquet poppler-utils).
+.TP
+.BR BelegeServer " (nom ; défaut : vide)"
+Serveur pour lire les pièces ; vide : le serveur par défaut.
+.TP
+.BR BelegeModell " (modèle ; défaut : vide)"
+Modèle pour lire les pièces ; vide : le modèle du serveur au rôle
+.BR bild ,
+sinon son modèle de chat. Il doit lire les images.
+.TP
+.BR BelegeSeiten " (1\(en5 ; défaut : 2)"
+Pages d'un PDF lues par pièce.
+.TP
+.BR BelegeKontext " (tokens ; défaut : 32768)"
+Fenêtre de contexte du modèle ; environ 2400 tokens par page (1600 px), les
+pages qui ne tiennent pas sont laissées de côté.
 .SS [KI \fInom\fP]
 Une section par serveur d'IA doté d'une API compatible OpenAI (par exemple un
 serveur local)\~; le nom après
@@ -472,7 +502,7 @@ distributeurs (prix, stocks et références directement chez le distributeur\~;
 voir
 .I docs/LIEFERANTEN\-APIS.md
 dans les sources).
-La page des paramètres les enregistre\~; cette version d'ElageR ne les
+La page des paramètres les enregistre\~; cette version d'ElagER ne les
 utilise pas encore.
 Leur place est ici, et non dans la base de données partagée.
 .TP
@@ -503,7 +533,7 @@ La page
 .BR Einstellungen )
 de l'interface web modifie à la fois
 .I EleLa.ini
-(le fichier avec lequel ElageR fonctionne, celui-là même que lit EleLa) et
+(le fichier avec lequel ElagER fonctionne, celui-là même que lit EleLa) et
 .IR ElageR.ini \~:
 .IP \(bu 2
 Chaque paramètre connu apparaît comme un champ de formulaire avec sa valeur
@@ -511,8 +541,8 @@ par défaut\~; les entrées que le schéma ne connaît pas apparaissent comme de
 simples lignes clé/valeur et sont conservées.
 .IP \(bu 2
 Chaque champ de dossier ou de fichier dispose d'un bouton de sélection qui
-parcourt les dossiers de l'ordinateur sur lequel tourne ElageR.
-Par sécurité, ce navigateur ne fonctionne que si ElageR écoute sur la boucle
+parcourt les dossiers de l'ordinateur sur lequel tourne ElagER.
+Par sécurité, ce navigateur ne fonctionne que si ElagER écoute sur la boucle
 locale ou si un jeton est défini.
 .IP \(bu 2
 Les secrets (mot de passe de la base,
@@ -563,16 +593,16 @@ modifié alors qu'un mot de passe est enregistré, le mot de passe doit être
 saisi à nouveau (ou supprimé), afin que le mot de passe enregistré ne soit
 jamais envoyé à un autre serveur.
 .IP \(bu 2
-La page est en lecture seule quand ElageR a été lancé avec
+La page est en lecture seule quand ElagER a été lancé avec
 .BR \-\-readonly ,
 et l'enregistrement n'est pas disponible via
 .BR "elager \-\-mcp" .
-Les modifications qu'ElageR évalue lui-même prennent effet après un
+Les modifications qu'ElagER évalue lui-même prennent effet après un
 redémarrage.
 .SH PARAMÈTRES D'EleLa.ini LUS PAR ELAGER
 Du fichier
 .I EleLa.ini
-propre à EleLa, ElageR n'évalue lui-même que la section
+propre à EleLa, ElagER n'évalue lui-même que la section
 .BR [DB] ,
 pour établir la connexion à la base (sauf si
 .B \-\-db
@@ -596,7 +626,7 @@ ou
 .B mariadb
 MySQL/MariaDB.
 Les autres protocoles pris en charge par EleLa (Firebird, MS SQL Server) sont
-refusés par ElageR.
+refusés par ElagER.
 .TP
 .BR HostName " (par défaut\~: " localhost )
 Serveur de base de données (PostgreSQL, MySQL/MariaDB).

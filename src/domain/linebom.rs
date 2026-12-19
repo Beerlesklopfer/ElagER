@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The bill of materials of a variant line (extension v30).
@@ -31,7 +31,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 }
 
 fn unavailable() -> anyhow::Error {
-    conflict(format!("Stücklisten je Variante brauchen die ElageR-Erweiterung v{MIN_DDL_VERSION} – ElageR einmal mit beschreibbarer Datenbank starten"))
+    conflict(format!("Stücklisten je Variante brauchen die ElagER-Erweiterung v{MIN_DDL_VERSION} – ElagER einmal mit beschreibbarer Datenbank starten"))
 }
 
 /// A line given in a request: None (not given) stays None; a given line must

@@ -1,8 +1,8 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! E-mail addresses of an address per purpose (`elager_adr_email`, DDL v25):
-//! EleLa's `adr` stays untouched (drop-in compatible), ElageR keeps its own
+//! EleLa's `adr` stays untouched (drop-in compatible), ElagER keeps its own
 //! rows: `Zweck` (a code of [`PURPOSES`]), `Email`, optional `Bemerkung`
 //! ("Buchhaltung Frau X") and `Sortierung`. Several rows per purpose are
 //! allowed: all of them become recipients.
@@ -241,11 +241,11 @@ pub fn check_name(s: Option<&str>, what: &str) -> Result<Option<String>> {
 /// person. Callers check this before writing anything else (MCP create_address).
 pub fn check_schema(schema: &crate::db::Schema, rows: &[AdrEmailInput]) -> Result<()> {
     if !rows.is_empty() && !available(schema) {
-        return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     let given = rows.iter().any(|r| r.du || [&r.anrede, &r.vorname, &r.nachname].iter().any(|v| v.as_deref().is_some_and(|s| !s.trim().is_empty() && s.trim() != "-" && s.trim() != "–")));
     if given && !has_contact(schema) {
-        return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElageR-Erweiterung v26 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElagER-Erweiterung v26 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     Ok(())
 }
@@ -269,7 +269,7 @@ pub fn check_email(s: &str) -> Result<String> {
 /// order; `sortierung` defaults to the position). Returns the new list.
 pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]) -> Result<Vec<AdrEmail>> {
     if !available(&*db.schema().await) {
-        return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("E-Mail-Adressen je Zweck brauchen die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     check_schema(&*db.schema().await, rows)?;
     if rows.len() > MAX_ROWS {
@@ -290,7 +290,7 @@ pub async fn replace(db: &Db, actor: &Actor, adr_id: i64, rows: &[AdrEmailInput]
         let (anrede, vorname, nachname) = check_contact(r).map_err(|e| invalid(format!("E-Mail {}: {e}", i + 1)))?;
         let given = anrede.is_some() || vorname.is_some() || nachname.is_some() || r.du;
         if given && !contact {
-            return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElageR-Erweiterung v26 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+            return Err(invalid("Ansprechpartner (Anrede, Name, Du) brauchen die ElagER-Erweiterung v26 (ElagER einmal mit beschreibbarer Datenbank starten)"));
         }
         let mut d = crud::Data::new();
         d.insert("adr_id".into(), Value::Int(adr_id));

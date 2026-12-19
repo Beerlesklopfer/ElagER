@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reading incoming e-invoices (phase J2, `domain::incoming`): what a supplier
@@ -63,8 +63,13 @@ pub struct Read {
     pub lieferant_land: Option<String>,
     pub lieferant_ustid: Option<String>,
     pub lieferant_iban: Option<String>,
+    /// the seller's tax number (BT-32, CII scheme FC; a small business has no VAT id)
+    pub lieferant_steuernr: Option<String>,
     /// the buyer's order reference (BT-13): our purchase order number
     pub bestellung: Option<String>,
+    /// the supplier's own order number (only read from scans, `crate::belegocr`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lieferant_auftrag: Option<String>,
     pub brutto: Option<Decimal>,
     pub netto_19: Option<Decimal>,
     pub ust_19: Option<Decimal>,
@@ -327,7 +332,7 @@ fn finish(r: &mut Read) {
     }
     if let Some(w) = r.waehrung.as_deref() {
         if w != "EUR" {
-            r.hinweise.push(format!("Währung {w}: ElageR bucht nur in Euro, Betrag in EUR eintragen"));
+            r.hinweise.push(format!("Währung {w}: ElagER bucht nur in Euro, Betrag in EUR eintragen"));
         }
     }
     if let (Some(b), n19, u19, n7, u7, n0) = (r.brutto, r.netto_19, r.ust_19, r.netto_7, r.ust_7, r.netto_0) {
@@ -369,6 +374,12 @@ fn cii(root: Node) -> Read {
                 .and_then(|i| i.text())
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty());
+            r.lieferant_steuernr = children(s, "SpecifiedTaxRegistration")
+                .filter_map(|t| at(t, &["ID"]))
+                .find(|i| i.attribute("schemeID") == Some("FC"))
+                .and_then(|i| i.text())
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
         }
         r.bestellung = txt(ag, &["BuyerOrderReferencedDocument", "IssuerAssignedID"]);
     }
@@ -404,6 +415,7 @@ fn ubl(root: Node) -> Read {
         r.lieferant_ort = txt(p, &["PostalAddress", "CityName"]);
         r.lieferant_land = txt(p, &["PostalAddress", "Country", "IdentificationCode"]);
         r.lieferant_ustid = children(p, "PartyTaxScheme").find(|t| txt(*t, &["TaxScheme", "ID"]).as_deref() == Some("VAT")).and_then(|t| txt(t, &["CompanyID"]));
+        r.lieferant_steuernr = children(p, "PartyTaxScheme").find(|t| txt(*t, &["TaxScheme", "ID"]).as_deref() != Some("VAT")).and_then(|t| txt(t, &["CompanyID"]));
     }
     r.lieferant_iban = children(root, "PaymentMeans").find_map(|m| txt(m, &["PayeeFinancialAccount", "ID"]));
     for tt in children(root, "TaxTotal") {

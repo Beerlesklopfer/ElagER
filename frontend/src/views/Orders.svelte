@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // the button must name its own form, even with several instances on one page
@@ -7,17 +7,22 @@
   import { partClick } from '../lib/partpopup.svelte.js';
   import { api, qs } from '../lib/api.js';
   import { t, codeText } from '../lib/i18n.svelte.js';
-  import { askDelete } from '../lib/confirm.svelte.js';
-  import { qty, money, date, pic, parseQty } from '../lib/format.js';
+  import { ask, askDelete, askText } from '../lib/confirm.svelte.js';
+  import { qty, money, date, pic, parseQty, euro } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
+  import { notifyReceipt } from '../lib/wenr.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import FormDialog from '../components/FormDialog.svelte';
   import Photo from '../components/Photo.svelte';
   import Modal from '../components/Modal.svelte';
   import PurchaseOrders from '../components/PurchaseOrders.svelte';
+  import OrderConfirmations from '../components/OrderConfirmations.svelte';
+  import GoodsReceipt from '../components/GoodsReceipt.svelte';
 
   let archive = $state(false);
   let q = $state('');
+  // display state filter ('' = all): EleLa's status plus the derived ab_erhalten / abgeschlossen
+  let shownState = $state('');
   let rows = $state([]);
   let editOpen = $state(false);
   let editValues = $state({});
@@ -25,6 +30,49 @@
   let recv = $state(null);
   let recvQty = $state('');
   let recvBox = $state(null);
+  // the receipts of an order line, each can be taken back (Wareneingang zurücknehmen)
+  let rcOpen = $state(false);
+  let rcLine = $state(null);
+  let rcList = $state([]);
+  let rcBusy = $state(false);
+  async function openReceipts(o) {
+    rcLine = o;
+    rcList = [];
+    rcOpen = true;
+    try { rcList = await api.get(`/orders/${o.id}/receipts`); } catch (e) { fail(e); }
+  }
+  async function takeBack(rc) {
+    const n = await askText({ title: t('orders.take_back'), label: t('orders.take_back_qty', { rest: qty(rc.rest) }), value: String(rc.rest) });
+    if (n === null) return;
+    const stueck = parseQty(n);
+    if (stueck == null || stueck <= 0 || stueck > rc.rest) { fail(new Error(t('orders.take_back_bad', { rest: qty(rc.rest) }))); return; }
+    const grund = await askText({ title: t('orders.take_back'), label: t('orders.take_back_reason') });
+    if (grund === null) return;
+    const yes = await ask({
+      title: t('orders.take_back'),
+      text: t('orders.take_back_text', { n: qty(stueck), ort: rc.ort ?? '–', betrag: rc.betrag != null ? euro(rc.betrag) : '–' }),
+      ok: t('orders.take_back_ok'),
+      danger: true,
+    });
+    if (!yes) return;
+    rcBusy = true;
+    try {
+      const r = await api.post(`/orders/receipts/${rc.bewegung_id}/reverse`, { confirm: true, stueck, grund });
+      toast(t('orders.taken_back', { n: qty(r.stueck), betrag: r.betrag != null ? euro(r.betrag) : '–' }));
+      for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
+      rcList = await api.get(`/orders/${rcLine.id}/receipts`);
+      changed();
+    } catch (e) { fail(e); } finally { rcBusy = false; }
+  }
+  // goods receipt assistant: a whole delivery, item by item
+  let giOpen = $state(false);
+  let giPreset = $state(null);
+  function putAway(g) {
+    const o = g?.list[0];
+    giPreset = o ? { order: g.nr || null, supplier_id: (o.uselief12 === 2 ? o.lief2_adr_id : o.lief1_adr_id) ?? null, without_order: !g.nr } : null;
+    giOpen = true;
+  }
+  const canPutAway = (g) => g.list.some((o) => o.bauteilvariante_id && [0, 1, 2, 4, 5].includes(o.status ?? 0));
   let timer;
   // the purchase order panel lists open lines too: it follows every change here
   let poPanel = $state(null);
@@ -34,9 +82,9 @@
   let shownQ = $state('');
   async function load() {
     const f = q;
-    try { rows = await api.get(`/orders${qs({ archiv: archive, q: f })}`); shownQ = f; } catch (e) { fail(e); }
+    try { rows = await api.get(`/orders${qs({ archiv: archive, q: f, anzeige: shownState || null })}`); shownQ = f; } catch (e) { fail(e); }
   }
-  $effect(() => { archive; load(); });
+  $effect(() => { archive; shownState; load(); });
   $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 
@@ -66,7 +114,8 @@
       .map((g) => {
         const dates = g.list.map((o) => o.sdatum).filter(Boolean).sort();
         const states = [...new Set(g.list.map((o) => o.status ?? 0))];
-        return { ...g, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null };
+        const shown = [...new Set(g.list.map(display))];
+        return { ...g, sum: g.list.reduce((s, o) => s + (total(o) ?? 0), 0), first: dates[0] ?? null, last: dates.at(-1) ?? null, status: states.length === 1 ? states[0] : null, shown: shown.length === 1 ? shown[0] : null };
       })
       .sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || String(b.last ?? '').localeCompare(String(a.last ?? '')) || a.name.localeCompare(b.name) || a.nr.localeCompare(b.nr));
   });
@@ -90,6 +139,11 @@
   const statusOpts = Array.from({ length: 7 }, (_, i) => ({ value: i, label: codeText('bestell_status', i) }));
   const canReceive = (o) => o.bauteilvariante_id && [0, 1, 2, 5].includes(o.status);
   const statusClass = (s) => ({ 0: '', 1: 'copper', 2: 'ok', 3: 'ok', 4: '', 5: 'warn', 6: 'bad' })[s] ?? '';
+  // the display state (server: anzeige_status, derived, never stored) in the order of an order's life
+  const DISPLAY = ['offen', 'bestellt', 'ab_erhalten', 'geliefert', 'teillieferung', 'eingelagert', 'abgeschlossen', 'spaeter', 'storniert'];
+  const display = (o) => o.anzeige_status ?? '';
+  const derived = (o) => display(o) === 'ab_erhalten' || display(o) === 'abgeschlossen';
+  const displayClass = (k) => ({ bestellt: 'copper', ab_erhalten: 'copper', geliefert: 'ok', eingelagert: 'ok', abgeschlossen: 'done', teillieferung: 'warn', storniert: 'bad' })[k] ?? '';
 
   async function setStatus(o, s) {
     try { await api.post(`/orders/${o.id}/status`, { status: Number(s) }); toast(t('common.saved')); changed(); } catch (e) { fail(e); changed(); }
@@ -138,6 +192,8 @@
         kiste_id: recvBox ? Number(recvBox) : null,
       });
       toast(t('orders.received_msg', { n: qty(r.stueck) }));
+      // goods received not invoiced: why no WE/RE booking was written, which invoice took the goods
+      notifyReceipt(r, { t, euro, toast });
       recvOpen = false;
       changed();
     } catch (err) { fail(err); }
@@ -151,18 +207,24 @@
       <button role="tab" aria-selected={!archive} class:on={!archive} onclick={() => (archive = false)}>{t('orders.current')}</button>
       <button role="tab" aria-selected={archive} class:on={archive} onclick={() => (archive = true)}>{t('orders.archive')}</button>
     </div>
+    <select bind:value={shownState} aria-label={t('orders.display_filter')}>
+      <option value="">{t('orders.display_all')}</option>
+      {#each DISPLAY as k}<option value={k}>{t(`orders.display.${k}`)}</option>{/each}
+    </select>
     <input type="search" class="grow" bind:value={q} oninput={onQ} placeholder={t('common.filter')} aria-label={t('common.filter')} />
+    {#if !archive}<button class="btn primary" onclick={() => putAway(null)}>{t('goods_in.open_btn')}</button>{/if}
     {#if !archive && rows.length}<p class="sum">{t('orders.sum_open')} <strong class="mono">{money(sumAll)}</strong></p>{/if}
   </header>
 
   {#if !archive}<PurchaseOrders bind:this={poPanel} onchange={load} />{/if}
+  {#if !archive}<OrderConfirmations onchange={() => { load(); poPanel?.reload(); }} />{/if}
 
   {#if rows.length}
     <section class="panel">
       <table class="data orders">
         <thead><tr>
           <th class="tw"></th><th>{t('orders.supplier')}</th><th>{t('orders.order_no')}</th><th>{t('common.date')}</th>
-          <th class="num">{t('orders.lines')}</th><th>{t('common.status')}</th><th class="num">{t('orders.total')}</th>
+          <th class="num">{t('orders.lines')}</th><th>{t('common.status')}</th><th class="num">{t('orders.total')}</th><th></th>
         </tr></thead>
         <tbody>
           {#each orders as g (g.key)}
@@ -173,11 +235,12 @@
               <td class="mono">{g.nr || t('orders.no_order_no')}</td>
               <td class="mono">{g.first ? date(g.first) : ''}{#if g.last && date(g.last) !== date(g.first)} – {date(g.last)}{/if}</td>
               <td class="num mono">{g.list.length}</td>
-              <td>{#if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
+              <td>{#if g.shown}<span class="pill {displayClass(g.shown)}">{t(`orders.display.${g.shown}`)}</span>{:else if g.status !== null}<span class="pill {statusClass(g.status)}">{codeText('bestell_status', g.status)}</span>{:else}<span class="muted">{t('orders.mixed')}</span>{/if}</td>
               <td class="num mono strong">{money(g.sum)}</td>
+              <td class="num">{#if !archive && canPutAway(g)}<button class="btn small" onclick={(e) => { e.stopPropagation(); putAway(g); }}>{t('goods_in.book')}</button>{/if}</td>
             </tr>
             {#if isOpen(g)}
-              <tr class="lines"><td></td><td colspan="6">
+              <tr class="lines"><td></td><td colspan="7">
                 <table class="data">
                   <thead><tr>
                     <th>{t('orders.item')}</th><th>{t('supplier.order_no')}</th><th class="num">{t('orders.packs')}</th><th class="num">{t('supplier.pack')}</th>
@@ -201,10 +264,12 @@
                           <select class="status {statusClass(o.status)}" value={o.status} onchange={(e) => setStatus(o, e.currentTarget.value)} aria-label={t('orders.set_status')}>
                             {#each statusOpts as so}<option value={so.value}>{so.label}</option>{/each}
                           </select>
+                          {#if derived(o)}<div><span class="pill {displayClass(display(o))}" title={t(`orders.display_hint.${display(o)}`)}>{t(`orders.display.${display(o)}`)}</span></div>{/if}
                           {#if o.sdatum}<div class="small muted">{date(o.sdatum)}</div>{/if}
                         </td>
                         <td class="num rowbtns">
                           {#if !archive && canReceive(o)}<button class="btn small primary" onclick={() => openReceive(o)}>{t('orders.receive')}</button>{/if}
+                          {#if o.lager_mengevpesum > 0}<button class="btn small quiet" onclick={() => openReceipts(o)}>{t('orders.receipts')}</button>{/if}
                           <button class="btn small quiet" onclick={() => edit(o)}>{t('common.edit')}</button>
                           <button class="btn small quiet" onclick={() => setArchive(o, !archive)}>{archive ? t('orders.unarchive') : t('orders.archive_it')}</button>
                           <button class="btn small quiet danger" onclick={() => del(o)} aria-label={t('common.delete')}>✕</button>
@@ -223,6 +288,8 @@
     <p class="empty">{t('orders.empty')}</p>
   {/if}
 </div>
+
+<GoodsReceipt bind:open={giOpen} preset={giPreset} ondone={changed} />
 
 <FormDialog bind:open={editOpen} title={t('common.edit')} fields={editFields} values={editValues} onsave={saveEdit} />
 
@@ -248,6 +315,36 @@
   {/snippet}
 </Modal>
 
+<Modal bind:open={rcOpen} title={t('orders.receipts')} width={640} name="order-receipts">
+  {#if rcLine}
+    <p class="muted">{rcLine.bauteil ?? rcLine.bezeichnung} {rcLine.variante ?? ''} · {sup(rcLine).name ?? ''}</p>
+    {#if rcList.length}
+      <table class="data">
+        <thead><tr><th>{t('common.date')}</th><th>{t('storage.box')}</th><th class="num">{t('storage.pieces')}</th><th class="num">{t('orders.taken_back_col')}</th><th class="num">{t('wenr.booked')}</th><th class="num">{t('wenr.open')}</th><th></th></tr></thead>
+        <tbody>
+          {#each rcList as rc (rc.bewegung_id)}
+            <tr>
+              <td>{date(rc.datum)}</td>
+              <td>{rc.ort ?? '–'}</td>
+              <td class="num mono">{qty(rc.stueck)}</td>
+              <td class="num mono">{rc.zurueck ? qty(rc.zurueck) : ''}</td>
+              <td class="num mono">{rc.betrag != null ? euro(rc.betrag) : '–'}</td>
+              <td class="num mono">{rc.offen != null ? euro(rc.offen) : '–'}</td>
+              <td class="num">{#if rc.rest > 0}<button class="btn small quiet danger" disabled={rcBusy} onclick={() => takeBack(rc)}>{t('orders.take_back')}</button>{/if}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+      <p class="small muted">{t('orders.take_back_hint')}</p>
+    {:else}
+      <p class="muted">{t('orders.no_receipts')}</p>
+    {/if}
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => (rcOpen = false)}>{t('common.close')}</button>
+  {/snippet}
+</Modal>
+
 <style>
   .page { padding: var(--s5); display: grid; gap: var(--s4); max-width: 1400px; align-content: start; }
   .head { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
@@ -268,6 +365,7 @@
   .pill.ok { border-color: var(--green); }
   .pill.warn { border-color: var(--amber); background: var(--amber-tint); }
   .pill.bad { border-color: var(--red); color: var(--red); }
+  .pill.done { border-color: var(--green); background: var(--green-tint); font-weight: 600; }
   .strong { font-weight: 700; }
   @media (prefers-reduced-motion: reduce) { .twisty { transition: none; } }
   .rowbtns { white-space: nowrap; }

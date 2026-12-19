@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 470" width="920" height="470" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
   <title id="t">Wo KiCad-Projekte, Bibliothek und Firmware liegen</title>
   <desc id="d">Auf dem Server in /var/lib/elager: projects mit einem Ordner je Projekt, jeder ein Git-Repository mit den Revisions-Tags und dem Wiki; library als Arbeitskopie von library.git; firmware mit einem baren Repository je Projekt-ID und den fw-Tags; releases mit den Dateien an Hardware- und Firmware-Freigaben. Auf dem Arbeitsplatz: der Bibliotheks-Klon unter ~/.local/share/elager-cli/library und die Projektkopien unter ~/.cache/elager-cli/projects, solange KiCad läuft oder bis sie hochgeladen sind.</desc>
-  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

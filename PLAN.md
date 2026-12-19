@@ -1,6 +1,6 @@
-# Entwicklungsplan & Roadmap (ElageR)
+# Entwicklungsplan & Roadmap (ElagER)
 
-ElageR ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
+ElagER ist eine Werkstatt- und Verkaufsverwaltung für Elektrotechnik auf einer EleLa-kompatiblen Datenbank. Dieses Dokument hält Architektur, Versionslinien und die nächsten Schritte fest. Was schon umgesetzt ist, steht im Detail in [Changelog.md](Changelog.md); einzelne offene Pakete in [BACKLOG.md](BACKLOG.md).
 
 Stand: 18.12.2026, `development` = 0.5.0 (DDL-Version 34).
 
@@ -34,7 +34,7 @@ Konventionen: Meldungen an Benutzer auf Deutsch, Kommentare und Bezeichner auf E
 
 Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
-**Ausbaustufen** (geplant): ElageR Lager und ElageR ERP aus einer Codebasis, Cargo-Feature `erp`, zwei Pakete `elager` (voll, wie bisher) und `elager-lager` (schlank, neu) – Konzept und PR-Folge in [docs/AUSBAUSTUFEN.md](docs/AUSBAUSTUFEN.md).
+**Ausbaustufen** (geplant): ElagER Lager und ElagER ERP aus einer Codebasis (keine getrennten Zweige), Cargo-Feature `erp`, zwei Pakete `elager` (voll, wie bisher) und `elager-lager` (schlank, neu) – Konzept und PR-Folge in [docs/AUSBAUSTUFEN.md](docs/AUSBAUSTUFEN.md).
 
 ---
 
@@ -57,7 +57,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
 ### EleLa-Kompatibilität – offen
-- [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElageR muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
+- [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElagER muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
 
 ### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
 - [x] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
@@ -71,7 +71,7 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Varianten: Stückliste je Variante, 3D-, Gerber- und WebDAV-Ansicht für Varianten.
 
 ### Finanzbuchhaltung (0.5) – geplant
-Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElageR nicht.
+Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Storno nur per Gegenbuchung). Gewinnermittlung per EÜR; eine Bilanz erstellt ElagER nicht.
 
 - [x] **J1** Journal, automatische Buchungen bei Ausstellen, Zahlung und Storno, Nachbuchen bestehender Rechnungen, offene Posten, „Zahlung erfassen“.
 - [x] **J2** Eingangsbelege (Ausgaben): Erfassung von Hand, aus ZUGFeRD/XRechnung und aus dem IMAP-Postfach, Buchung nach Freigabe, Zahlung (Bank, Kasse, PayPal), Storno, offene Verbindlichkeiten, Kreditorennummern 70000–99999, DDL v35.
@@ -85,6 +85,9 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 - [x] „Als Eingangsbeleg übernehmen“ in der Mail-App (J2).
 - [x] **Privateinlage, Eigenbeleg, Einlagebeleg** (v37): Zahlungsart privat (Aufwand an Privateinlagen), Eigenbeleg für fehlende Originale und Einlagebeleg (Sacheinlage) als PDF mit Anhängen, Positionen aus Lagerbewegungen.
 - [x] **Ergebnis je Projekt**: Erlöse aus Rechnungen minus Aufwand aus Eingangsbelegen des Projekts (auch über die Bestellung), nach Aufwandsart, Marge, bezahlt/offen, Zeitraum; Reiter im Projekt und unter Buchhaltung, REST und MCP `project_result`.
+- [ ] **J7 Kontenrahmen-Verwaltung** (Einstellungen → Kontenrahmen): alle Konten von SKR03/SKR04 mit Suche und Filter (Typ, Klasse, EÜR-Zeile, Herkunft scka/GnuCash/ElagER/eigen, bebucht ja/nein); Bezeichnung, Typ und EÜR-Zeile änderbar; eigene Konten anlegen (Nummernbereich des Kontenrahmens geprüft); Konten deaktivieren statt löschen, bebuchte Konten nie löschbar; Zuordnung der Buchungsfälle in derselben Maske; Kennzeichen „Steuerberater prüft“ als eigenes Feld statt im Kontonamen (Zusatz bei Privateinlagen entfällt); Abgleich mit der mitgelieferten Vorlage (neue Konten übernehmen, eigene Änderungen behalten); Import und Export als CSV; jede Änderung im Änderungsprotokoll (GoBD); REST und MCP.
+- [ ] **Anlagevermögen**: Buchungsfall für Wirtschaftsgüter über der GWG-Grenze (z. B. Computerhardware, Nutzungsdauer 1 Jahr nach BMF-Schreiben zu digitalen Wirtschaftsgütern), Anlagenverzeichnis mit AfA und Restwert, Sacheinlagen von Anlagegütern (Einlagewert); Grundlage für das AVEÜR.
+- [ ] **Datenaustausch mit „tax“ (Buhl Data Service)**: Anlage EÜR, Anlagenverzeichnis, Belege (PDF) sowie Privateinlagen und -entnahmen; Format folgt den Import-Möglichkeiten der installierten tax-Version (öffentlich nicht dokumentiert).
 - [ ] Antworten an der Rechnung oder Bestellung selbst anzeigen; Gutschriften/Erstattungen von Lieferanten; Vorsteuer bei Regelbesteuerung (offene Punkte 11–14 in `docs/BUCHHALTUNG.md`).
 
 ---
@@ -92,7 +95,7 @@ Doppelte Buchführung mit unveränderbarem Journal (`elager_buchung`, GoBD, Stor
 ## 4. Ordnerstruktur
 
 ```text
-ElageR/
+ElagER/
 ├── Cargo.toml              # Programm elager und elager-cli
 ├── src/
 │   ├── main.rs             # Server: REST, Weboberfläche, MCP, WebDAV, Git

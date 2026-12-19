@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! WebDAV access to the document roots (`/dav/`), so KiCad on the users' PCs can
@@ -12,7 +12,7 @@
 //!   may start with `.` (`.git` with the released revisions, `.local`, `.ssh` …) or be
 //!   a settings or database file ([`crate::files::sensitive_name`]). Such entries are
 //!   left out of listings, read as 404 and refuse writing with 403.
-//! - Reading needs any access to ElageR; writing needs the right `projekte`
+//! - Reading needs any access to ElagER; writing needs the right `projekte`
 //!   (project folders belong to the projects), or local/token access. An open
 //!   network server (no users, no token) is read-only here. Writing is possible
 //!   only below the folders of `[Dateien] DavSchreibbar` (`--dav-writable`).
@@ -21,7 +21,7 @@
 //! - PUT streams into a temporary file in the target folder and renames it over the
 //!   target when complete (atomic, permissions of a replaced file kept).
 //! - WebDAV locks are faked (Windows and macOS need LOCK to mount writable). Real
-//!   locks are ElageR's project folder locks ([`crate::domain::folderlocks`]):
+//!   locks are ElagER's project folder locks ([`crate::domain::folderlocks`]):
 //!   while another user holds the lock of a project folder, every write into it
 //!   (PUT, DELETE, MKCOL, PROPPATCH, LOCK, MOVE source and target, COPY target)
 //!   answers 423 Locked with the holder's name – also with the token or from this
@@ -646,14 +646,14 @@ pub(crate) struct DavUser {
     pub(crate) name: String,
     pub(crate) write: bool,
     pub(crate) via: &'static str,
-    /// ElageR user id (Basic, session)
+    /// ElagER user id (Basic, session)
     pub(crate) id: Option<i64>,
     /// may release any folder lock: the right `benutzer`, the token, this computer
     pub(crate) admin: bool,
 }
 
 impl DavUser {
-    /// The ElageR user writing, for folder locks: None for the token and this
+    /// The ElagER user writing, for folder locks: None for the token and this
     /// computer (no user), which never hold a lock.
     pub(crate) fn writer(&self) -> Option<&str> {
         matches!(self.via, "basic" | "session" | "cli").then_some(self.name.as_str())
@@ -706,7 +706,7 @@ pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std
         if !basic_transport_ok(&st.auth, headers, peer) {
             return Err(text(
                 StatusCode::FORBIDDEN,
-                "Anmeldung mit Benutzername und Passwort nur über HTTPS: ElageR mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben – über unverschlüsseltes HTTP wird das Passwort nicht angenommen",
+                "Anmeldung mit Benutzername und Passwort nur über HTTPS: ElagER mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben – über unverschlüsseltes HTTP wird das Passwort nicht angenommen",
             ));
         }
         if st.auth.login_enabled(&st.db).await {
@@ -740,7 +740,7 @@ pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std
         }
         // network server without users and token: reading as before, never anonymous writes
         Some(Access::Open) => Ok(DavUser { name: "anonym".into(), write: false, via: "open", id: None, admin: false }),
-        None => Err(challenge("Anmeldung erforderlich (ElageR-Benutzer)")),
+        None => Err(challenge("Anmeldung erforderlich (ElagER-Benutzer)")),
     }
 }
 
@@ -780,7 +780,7 @@ fn destination_segments(v: &str) -> Option<Vec<String>> {
 /// Every request below `/dav`.
 pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     let mut resp = serve(st, req).await;
-    // files come from ElageR's own origin: never run them as a page there
+    // files come from ElagER's own origin: never run them as a page there
     let h = resp.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("content-security-policy", HeaderValue::from_static("sandbox; default-src 'none'"));
@@ -809,7 +809,7 @@ async fn serve(st: Shared, req: Request) -> Response {
     };
     if write && !user.write {
         let msg = if user.via == "open" {
-            "Schreiben über WebDAV nur mit Anmeldung: auf diesem Server gibt es noch keine ElageR-Benutzer (elager user add <name> --role entwickler)".to_string()
+            "Schreiben über WebDAV nur mit Anmeldung: auf diesem Server gibt es noch keine ElagER-Benutzer (elager user add <name> --role entwickler)".to_string()
         } else {
             format!("Keine Berechtigung: zum Schreiben im Projektordner fehlt das Recht „{}“", Right::Projekte.label())
         };
@@ -1219,7 +1219,7 @@ fn lock_folder(fa: &crate::files::FileAccess, raw: &str) -> Result<PathBuf, (Sta
 /// project, [`crate::domain::variants`]; `main` or none: the main line). A
 /// variant's lock is its own; `git_url` then names the variant's address.
 ///
-/// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElageR
+/// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElagER
 /// user (only over HTTPS or on this machine, with the login lockout), else the
 /// session cookie, the token, or this computer. Only users take locks: the token
 /// and this computer have no user to hold one. Answers JSON (`error` on failure).
@@ -1343,7 +1343,7 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             let Some(holder) = user.writer() else {
                 return json_error(
                     StatusCode::FORBIDDEN,
-                    "Sperren kann nur ein angemeldeter ElageR-Benutzer (Benutzername und Passwort) – Token und dieser Rechner haben keinen Benutzer",
+                    "Sperren kann nur ein angemeldeter ElagER-Benutzer (Benutzername und Passwort) – Token und dieser Rechner haben keinen Benutzer",
                 );
             };
             if !user.write {
@@ -1448,7 +1448,7 @@ fn top(method: &Method, headers: &HeaderMap, roots: &[(String, PathBuf)]) -> Res
                 )
             };
             let mut body = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-            body.push_str(&entry("/dav/", "ElageR", None));
+            body.push_str(&entry("/dav/", "ElagER", None));
             if !depth0 {
                 for (n, r) in roots {
                     body.push_str(&entry(&format!("/dav/{}/", enc(n)), n, std::fs::metadata(r).and_then(|m| m.modified()).ok()));
@@ -1458,7 +1458,7 @@ fn top(method: &Method, headers: &HeaderMap, roots: &[(String, PathBuf)]) -> Res
             (StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
         }
         "GET" | "HEAD" => {
-            let mut html = String::from("<!DOCTYPE html><meta charset=\"utf-8\"><title>ElageR WebDAV</title><h1>ElageR WebDAV</h1><ul>");
+            let mut html = String::from("<!DOCTYPE html><meta charset=\"utf-8\"><title>ElagER WebDAV</title><h1>ElagER WebDAV</h1><ul>");
             for (n, _) in roots {
                 html.push_str(&format!("<li><a href=\"/dav/{}/\">{}</a></li>", enc(n), xml_escape(n)));
             }

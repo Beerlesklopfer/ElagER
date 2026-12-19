@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `elager-cli daemon`: one per user and workstation (systemd user unit
 //! `elager-cli.service`). It keeps the session alive – renews it with the
@@ -191,7 +191,7 @@ async fn expired(state: &Mutex<State>, s: &Session, why: &str, notify: Notifier)
     state.lock().unwrap().last_error = Some(why.to_string());
     if tell {
         tracing_line(&format!("{why} – neu anmelden mit: elager-cli login"));
-        notify("ElageR: Anmeldung abgelaufen", &format!("{why}. Neu anmelden mit: elager-cli login"));
+        notify("ElagER: Anmeldung abgelaufen", &format!("{why}. Neu anmelden mit: elager-cli login"));
     }
     if was_valid {
         hooks::session_ended().await;

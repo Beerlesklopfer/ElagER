@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Cameras of this workstation, shared with the AI (camera_snapshot): the user picks
 // the cameras in the camera popup (header button); their streams stay open in hidden video elements so

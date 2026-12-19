@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # Package elager: the server (system service elager-server, nginx site,
 # /etc/elager). Workstations install the package elager-cli instead.
@@ -16,13 +16,26 @@ if [ "$1" = configure ]; then
     # EleLa.ini): before try-restart below, which starts with the new path
     old=/var/lib/elager
     if [ -f "$old/ElageR.ini" ] && [ ! -e /etc/elager/elager.ini ]; then
-        install -m 0640 -o root -g elager "$old/ElageR.ini" /etc/elager/elager.ini
+        install -m 0660 -o root -g elager "$old/ElageR.ini" /etc/elager/elager.ini
         if [ -f "$old/EleLa.ini" ] && [ ! -e /etc/elager/elela.ini ]; then
             install -m 0640 -o root -g elager "$old/EleLa.ini" /etc/elager/elela.ini
             sed -i 's/^\([[:space:]]*Ini[[:space:]]*=[[:space:]]*\)EleLa\.ini[[:space:]]*$/\1elela.ini/' /etc/elager/elager.ini
         fi
-        echo "ElageR-Server: Konfiguration nach /etc/elager umgezogen (elager.ini, elela.ini)."
+        echo "ElagER-Server: Konfiguration nach /etc/elager umgezogen (elager.ini, elela.ini)."
         echo "Die alten Dateien in $old enthalten weiter Token und Passwort: nach dem Prüfen löschen."
+    fi
+    # personal mailboxes (v45): a user sets the password of their mailbox
+    # themselves, the service writes it into elager.ini (in place: root stays
+    # the owner). Group elager may write, others get nothing. Once per
+    # installation (marker): an admin who sets 0640 again keeps it (then the
+    # admin enters mailbox passwords). elela.ini stays read-only.
+    ini=/etc/elager/elager.ini
+    mark=/etc/elager/.elager-ini-schreibbar
+    if [ -f "$ini" ] && [ ! -L "$ini" ] && [ ! -e "$mark" ] && getent group elager >/dev/null 2>&1; then
+        if chown root:elager "$ini" && chmod 0660 "$ini"; then
+            : >"$mark"
+            echo "ElagER-Server: /etc/elager/elager.ini für den Dienst beschreibbar (root:elager 0660) – Benutzer setzen das Passwort ihres Postfachs selbst."
+        fi
     fi
 fi
 # earlier packages shipped the local user service elager.service and enabled it
@@ -36,7 +49,7 @@ if [ "$1" = configure ] && [ -n "$2" ] && [ -L "$wants" ] && [ ! -e /usr/lib/sys
     fi
     rm -f "$wants"
     if [ ! -x /usr/bin/elager-cli ]; then
-        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElageR-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
+        echo "Hinweis: Das Paket elager ist jetzt nur noch der ElagER-Server (lokale Oberfläche und Link-Helfer sind entfallen)."
         echo "Auf einem Arbeitsplatz (Link-Helfer \"In KiCad öffnen\", Anmeldung am Server) das Paket elager-cli installieren:"
         echo "  sudo apt install elager-cli"
     fi
@@ -62,7 +75,7 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 if [ "$1" = configure ] && [ -z "$2" ]; then
-    echo "ElageR-Server installiert (nicht eingeschaltet). Einrichten: /usr/share/doc/elager/examples/elager-server.ini nach /etc/elager/elager.ini,"
+    echo "ElagER-Server installiert (nicht eingeschaltet). Einrichten: /usr/share/doc/elager/examples/elager-server.ini nach /etc/elager/elager.ini,"
     echo "dann systemctl enable --now elager-server und die nginx-Site /etc/nginx/sites-available/elager.conf"
     echo "(Vorlage: /usr/share/elager/nginx/elager.conf; Updates ändern die Site in /etc nicht)."
     echo "Arbeitsplätze installieren das Paket elager-cli."

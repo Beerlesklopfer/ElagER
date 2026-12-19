@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // "Open in KiCad" when ElageR runs on a server: the browser hands an elager://kicad link
+  // "Open in KiCad" when ElagER runs on a server: the browser hands an elager://kicad link
   // to elager-cli on this workstation (`elager-cli open-url`). With project repositories
   // (the link names the project) elager-cli locks the project, fetches it with git,
   // starts KiCad and uploads the changes when KiCad has closed; a read-only link gets an
