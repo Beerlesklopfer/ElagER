@@ -212,5 +212,6 @@ Im Kamera-Fenster fragt ElagER selbst ein Sprachmodell, ohne externen Agenten. E
 - Ist sie unsicher, fragt sie nach.
 - Sie kann einen Lagerplatz vorschlagen: Der Vorschlag erscheint als Knopf „Einlagern: Bauteil → Kiste, Fach“ und öffnet den Einlagern-Dialog vorausgefüllt. Gebucht wird erst dort, durch den Menschen.
 - Hat der KI-Server ein Modell mit der Rolle OCR, liest „Aufdruck lesen“ den Aufdruck eines Bauteils und gibt den Text an den Chat.
+- Im Eingabefeld holen **↑** und **↓** frühere Fragen zurück wie in einer Shell; hinter der neuesten steht wieder der angefangene Text. Gemerkt werden die letzten 50 eigenen Fragen, im Browser und je Benutzer.
 
 Daneben gibt es „KI fragen“ für einen **externen** KI-Client wie Claude Code; das beschreibt [KI-Schnittstelle]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).
