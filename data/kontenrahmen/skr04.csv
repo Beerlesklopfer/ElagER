@@ -3,6 +3,7 @@
 # Übrige Konten: Haufe "Das richtige Konto", NWB-Kontenübersichten, rechnungswesen-info.de.
 # J2 (18.12.2026): Ausgaben-Buchungsfälle, Verbindlichkeiten, PayPal und Vorsteuer (vorbereitet); Bezeichnungen gegen die GnuCash-Vorlage SKR04 abgeglichen.
 # J3 (18.12.2026): privatentnahme für manuelle Buchungen (SKR03 1800 / SKR04 2100, Steuerberater prüft). Der vollständige Kontenrahmen steht in skr04_konten.csv.
+# J4 (19.12.2026): saldenvortrag für die Eröffnungsbuchung eines Zahlungskontos (SKR03 9000 / SKR04 9000 Saldenvorträge Sachkonten, Steuerberater prüft).
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR04;erloese_kleinunternehmer;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR04;erloese_19;4400;Erlöse 19 % USt
@@ -33,3 +34,4 @@ SKR04;software;6837;Aufwendungen für die zeitlich befristete Überlassung von R
 SKR04;fremdleistung;5900;Fremdleistungen
 SKR04;vorsteuer_19;1406;Abziehbare Vorsteuer 19 %
 SKR04;vorsteuer_7;1401;Abziehbare Vorsteuer 7 %
+SKR04;saldenvortrag;9000;Saldenvorträge Sachkonten (Eröffnungsbuchung, Steuerberater prüft)

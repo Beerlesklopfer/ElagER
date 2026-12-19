@@ -274,15 +274,15 @@ async fn restore_refuses_damaged_backups() {
     assert!(e.contains("tree_typ") && e.contains("laut Manifest 5"), "{e}");
 }
 
-/// v40 → v41: nothing to add on SQLite, the version rises; the upgrade runs twice without harm.
+/// v41 → v42: nothing to add on SQLite, the version rises; the upgrade runs twice without harm.
 #[tokio::test]
-async fn upgrade_to_v41() {
+async fn upgrade_to_v42() {
     let dir = tempfile::tempdir().unwrap();
     let db = crate::db::test_db(dir.path()).await;
     for _ in 0..2 {
-        db.execute_raw("UPDATE elager_meta SET val = 40 WHERE name = 'ddl_version'").await.unwrap();
+        db.execute_raw("UPDATE elager_meta SET val = 41 WHERE name = 'ddl_version'").await.unwrap();
         db.reload_schema().await.unwrap();
-        assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(40));
+        assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(41));
         assert_eq!(db.schema().await.elager_ddl_version, Some(ddl::DDL_VERSION));
     }
     assert_eq!(ddl::DDL_VERSION, PROCEDURE_DDL_VERSION);
@@ -346,12 +346,12 @@ async fn server_source(db: &Db) {
         db.execute_raw(&s).await.unwrap();
     }
     ddl::run(db, &ddl::base_statements(db.backend, &["teil".to_string()])).await.unwrap();
-    db.execute_raw("UPDATE elager_meta SET val = 41 WHERE name = 'ddl_version'").await.unwrap();
+    db.execute_raw("UPDATE elager_meta SET val = 42 WHERE name = 'ddl_version'").await.unwrap();
     let probe = match db.backend {
         Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
         _ => "SELECT 1 WHERE 1 = 0",
     };
-    // the v41 statements twice: idempotent
+    // the v42 statements twice: idempotent
     for _ in 0..2 {
         assert!(db.locked_unless(&[], probe, &ddl_backup::statements(db.backend)).await.unwrap());
     }
@@ -448,7 +448,7 @@ async fn server_suite(url: String) {
     let m = Box::pin(fetch_files(&src, &server_dir, &local)).await;
     assert_eq!(m.backend, backend_key(src.backend));
     assert_eq!(m.elela, "V4.2.23A04");
-    assert_eq!(m.elager_ddl, Some(41));
+    assert_eq!(m.elager_ddl, Some(42));
     let rows = |t: &str| m.tables.iter().find(|(n, _)| n.eq_ignore_ascii_case(t)).map(|(_, n)| *n);
     assert_eq!((rows("teil"), rows("lager"), rows("ohne_schluessel")), (Some(3), Some(2), Some(3)));
     let teil = std::fs::read_to_string(local.join("teil.csv")).unwrap();

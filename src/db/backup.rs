@@ -50,7 +50,7 @@ pub const SQLITE_COPY: &str = "datenbank.sq3";
 /// The table that is never backed up (upgrade markers, see `guard`).
 const SKIP_TABLE: &str = "elager_temp";
 /// Extension version that brings the procedure.
-pub const PROCEDURE_DDL_VERSION: i64 = 41;
+pub const PROCEDURE_DDL_VERSION: i64 = 42;
 
 // ---------------------------------------------------------------------------
 // Directory argument

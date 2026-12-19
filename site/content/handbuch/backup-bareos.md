@@ -33,7 +33,7 @@ Die Beispiele enthalten Platzhalter in spitzen Klammern, etwa &lt;prefix&gt;, &l
 
 ## Vorbereitung auf dem Datenbankserver
 
-Die ElageR-Erweiterung muss mindestens Version 41 haben (`elager db info`); das Upgrade macht ElageR beim Start selbst. Dann einmal die Rechte für die Sicherung vergeben und den Ordner anlegen:
+Die ElageR-Erweiterung muss mindestens Version 42 haben (`elager db info`); das Upgrade macht ElageR beim Start selbst. Dann einmal die Rechte für die Sicherung vergeben und den Ordner anlegen:
 
 {{< nur-db "pg" >}}
 ```sh
@@ -87,12 +87,17 @@ exec elager --config <konfig>/elager.ini db backup --replace <ordner>
 
 ```sh
 #!/bin/sh
-# Bareos: nach einer erfolgreichen Sicherung die CSV-Dateien wieder löschen.
-# Wer den letzten Stand auf dem Rechner behalten will, lässt dieses Skript
-# weg; --replace ersetzt ihn beim nächsten Lauf.
+# Bareos: nach einer erfolgreichen Sicherung.
+# LOESCHEN=0 (Vorgabe): die letzte Sicherung bleibt in <ordner> liegen.
+# LOESCHEN=1: auch die letzte Sicherung löschen, wenn Platz knapp ist.
 set -eu
-find <ordner> -mindepth 1 -maxdepth 1 -type f -delete
+LOESCHEN=0
+if [ "$LOESCHEN" = 1 ]; then
+  find <ordner> -mindepth 1 -maxdepth 1 -type f -delete
+fi
 ```
+
+**Vorgabe: die letzte Sicherung bleibt auf dem Rechner.** In `<ordner>` liegt immer genau der Stand des letzten Laufs. Ältere Stände gibt es dort nicht, denn `--replace` ersetzt sie beim nächsten Lauf; sie stehen nur noch in Bareos. So lässt sich der letzte Stand ohne Bareos sofort zurückspielen. Wer den Platz auf dem Server sparen will, setzt im Skript `LOESCHEN=1`; dann löscht es nach jedem erfolgreichen Job die Dateien, und zurückgespielt wird immer aus Bareos.
 
 ```sh
 sudo chmod 0750 /usr/local/sbin/elager-bareos-vorher /usr/local/sbin/elager-bareos-nachher

@@ -114,7 +114,7 @@ Auf den Arbeitsplätzen liegt nichts, was nur dort existiert, solange alle Proje
 | MySQL/MariaDB | die Prozedur `elager_backup` (`CALL elager_backup('<ordner>')`) | auf dem **Datenbankserver** |
 | SQLite | `elager db backup` selbst | auf dem Rechner, auf dem der Befehl läuft |
 
-Funktion und Prozedur gehören zur ElageR-Erweiterung (ab v41): `elager db install` und das Upgrade beim Start legen sie an, `elager db uninstall` entfernt sie. Sie schreiben mit den Rechten des Aufrufers, verschaffen also niemandem zusätzliche Rechte. Nötig sind:
+Funktion und Prozedur gehören zur ElageR-Erweiterung (ab v42): `elager db install` und das Upgrade beim Start legen sie an, `elager db uninstall` entfernt sie. Sie schreiben mit den Rechten des Aufrufers, verschaffen also niemandem zusätzliche Rechte. Nötig sind:
 
 - **PostgreSQL:** der Datenbankbenutzer braucht das Recht, Dateien auf dem Server zu schreiben. Als Superuser einmal `GRANT pg_write_server_files TO <benutzer>;`. Aufrufen dürfen die Funktion nur ihr Eigentümer (der Benutzer, mit dem die Erweiterung installiert wurde) und wem er sie freigibt; `PUBLIC` hat kein Ausführungsrecht. Der Ordner muss existieren und dem Dienstbenutzer `postgres` gehören: `sudo install -d -o postgres -g postgres -m 0750 <ordner>`.
 - **MySQL/MariaDB:** das Recht `FILE` (`GRANT FILE ON *.* TO '<benutzer>'@'<rechner>';`) und `secure_file_priv` muss den Ordner erlauben (`SELECT @@secure_file_priv;` – leer: überall, ein Ordner: nur dort, `NULL`: gar nicht). Der Ordner muss existieren und dem Dienstbenutzer `mysql` gehören. MySQL/MariaDB überschreibt keine Dateien: vor jeder Sicherung muss der Ordner leer sein.

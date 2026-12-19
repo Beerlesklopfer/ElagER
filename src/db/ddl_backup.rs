@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElageR contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! DDL of the backup procedure `elager_backup` (extension v41; the CLI side is
+//! DDL of the backup procedure `elager_backup` (extension v42; the CLI side is
 //! `db::backup`, `elager db backup` / `elager db restore`).
 //!
 //! * PostgreSQL: function `elager_backup(dir text) RETURNS text`, called as
@@ -458,7 +458,7 @@ BEGIN
   SELECT CONCAT(nt, ' Tabellen, ', total, ' Zeilen nach ', d, ' gesichert') AS result;
 END"#;
 
-/// All statements of v41 (each idempotent).
+/// All statements of v42 (each idempotent).
 pub fn statements(b: Backend) -> Vec<String> {
     match b {
         Backend::Sqlite => Vec::new(),
