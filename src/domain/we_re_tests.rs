@@ -591,6 +591,15 @@ pub(crate) async fn server_suite(db: &Db) {
     for s in crate::domain::invoice::tests::elela_stock_tables(db.backend) {
         db.execute_raw(&s).await.unwrap();
     }
+    // the purchase order suite left sent purchase orders on order lines 1, 2, …:
+    // new lines and movements start far above, so none of them is matched
+    for t in ["bestellen", "bauteilbewegung"] {
+        let s = match db.backend {
+            crate::db::Backend::Postgres => format!("ALTER SEQUENCE {t}_id_seq RESTART WITH 100000"),
+            _ => format!("ALTER TABLE {t} AUTO_INCREMENT = 100000"),
+        };
+        db.execute_raw(&s).await.unwrap();
+    }
     db.reload_schema().await.unwrap();
     Box::pin(suite(db)).await;
 }
