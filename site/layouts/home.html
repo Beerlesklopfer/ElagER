@@ -26,7 +26,8 @@
       <li><strong>Mit KI entwickelt.</strong> Große Teile von Code, Tests und Dokumentation sind mit einem
         KI-Assistenten (Claude von Anthropic) entstanden; der Autor prüft und verantwortet die Änderungen.</li>
       <li><strong>Keine Steuer- oder Rechtsberatung.</strong> Buchhaltung, EÜR, DATEV-Export und Prognosen sind
-        Hilfsmittel; Kontenzuordnungen sind mit der Steuerberatung abzustimmen. ElagER ist nicht GoBD-zertifiziert.</li>
+        Hilfsmittel; Kontenzuordnungen sind mit der Steuerberatung abzustimmen. ElagER ist nicht GoBD-zertifiziert;
+        die Verfahrensdokumentation erstellt jeder Betrieb selbst (<a href="{{ "handbuch/verfahrensdokumentation/" | relURL }}">Vorlage</a>).</li>
       <li><strong>Eingriff in die EleLa-Datenbank.</strong> ElagER legt eigene Tabellen sowie Trigger und Prozeduren
         in der EleLa-Datenbank an; die Trigger wirken auch, wenn EleLa schreibt. Spalten der EleLa-Tabellen bleiben
         unverändert, EleLa kann parallel weiterlaufen. <code>elager db uninstall</code> entfernt Trigger und
