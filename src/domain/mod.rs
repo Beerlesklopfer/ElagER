@@ -5,6 +5,8 @@
 //! ausschließlich diese Funktionen auf – es gibt nur eine Wahrheit.
 
 pub mod address_emails;
+pub mod bank;
+pub mod bankimport;
 pub mod bommatch;
 pub mod boxoffers;
 pub mod boxlabel;
