@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from 'svelte';
@@ -266,7 +266,7 @@
     { key: 'mengeres', label: t('storage.reserved'), type: 'number' },
     { key: 'mengev', label: t('storage.qty_v'), type: 'number' },
     { key: 'mengemin', label: t('storage.minimum'), type: 'number' },
-    // ElageR's own field (not in EleLa's table): booking in fills the place up to it
+    // ElagER's own field (not in EleLa's table): booking in fills the place up to it
     { key: 'hoechstmenge', label: t('storage.max'), type: 'number', hint: t('storage.max_hint') },
     { key: 'status', label: t('common.status'), type: 'int', hint: t('storage.status_hint') },
     { key: 'einzel', label: t('storage.single'), type: 'checkbox' },
@@ -406,7 +406,7 @@
     stockMode = mode; stockEntry = entry; stockVariant = variant; stockOpen = true;
   }
 
-  // per-variant datasheet counts come only with the datasheet table (ElageR extension)
+  // per-variant datasheet counts come only with the datasheet table (ElagER extension)
   const sheetCounts = $derived(!!d?.varianten?.some((v) => v.datenblaetter != null));
   const tabs = ['variants', 'storage', 'suppliers', 'movements', 'usage', 'photos', 'datasheets', 'history'];
   const count = (k) => ({ datasheets: d?.datenblaetter?.length, variants: d?.varianten.length, storage: d?.lager.length, suppliers: d?.lieferanten.length, movements: d?.bewegungen.length, usage: (d?.projekte.length ?? 0) + (d?.bestellungen.length ?? 0), photos: d?.fotos.length })[k];

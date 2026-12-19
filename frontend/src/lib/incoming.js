@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Incoming documents (J2): the form of a document and back to the fields the
 // server takes (PUT/POST /api/sales/incoming). Amounts travel as decimal strings.
@@ -13,7 +13,8 @@ export const CREDIT_NOTE = '381';
 /** The amount fields: gross first, then net and VAT per rate. */
 export const MONEY_FIELDS = ['brutto', 'netto_19', 'ust_19', 'netto_7', 'ust_7', 'netto_0'];
 
-const TEXT_FIELDS = ['fremd_belegnr', 'belegdatum', 'eingang_am', 'faellig', 'buchungsfall', 'text', 'zahlungsart', 'bezahlt_am', 'bemerkung'];
+// lieferant_auftrag (v43): the supplier's order number the document names (WE/RE clearing)
+const TEXT_FIELDS = ['fremd_belegnr', 'belegdatum', 'eingang_am', 'faellig', 'buchungsfall', 'text', 'zahlungsart', 'bezahlt_am', 'bemerkung', 'lieferant_auftrag'];
 const SUPPLIER_FIELDS = ['lieferant_name', 'lieferant_anschrift', 'lieferant_ustidnr', 'lieferant_iban'];
 
 /** The form of a document (or of a prefill): strings for the inputs. */

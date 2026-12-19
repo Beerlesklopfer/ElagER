@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Mails assigned to a project, an invoice or a purchase order
@@ -127,7 +127,7 @@ fn cut(s: Option<String>, max: usize) -> Option<String> {
 /// same target only once.
 pub async fn add(db: &Db, actor: &Actor, n: &NewLink) -> Result<MailLink> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Mails zuordnen braucht die ElageR-Erweiterung v34 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Mails zuordnen braucht die ElagER-Erweiterung v34 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: Zuordnungen lassen sich nicht speichern"));

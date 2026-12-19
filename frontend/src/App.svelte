@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { route, go, replaceHash } from './lib/router.svelte.js';
@@ -152,14 +152,18 @@
 {:else if auth.checked}
 <div class="shell">
   <nav class="rail" aria-label="Main">
-    <a class="brand" href="#/overview" aria-label="ElageR">
-      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-        <rect x="3" y="12" width="26" height="8" rx="4" fill="var(--copper)" />
-        <rect x="10" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="15" y="12" width="2.4" height="8" fill="var(--silk)" />
-        <rect x="20" y="12" width="2.4" height="8" fill="#1d1d1d" opacity=".55" />
+    <a class="brand" href="#/overview" aria-label="ElagER">
+      <!-- logo "ER als Leiterbahn" (assets/logo/elager-glyph.svg): traces with copper vias;
+           inline style, the rail's icon rule would restyle the paths -->
+      <svg viewBox="8 8 50 48" width="32" height="32" aria-hidden="true">
+        <path d="M29 14 H13 V50 H29 M13 32 H25" style="fill:none;stroke:var(--silk);stroke-width:4;stroke-linecap:round;stroke-linejoin:round" />
+        <path d="M37 50 V14 H45 A9 9 0 0 1 45 32 H37 M45 32 L53 50" style="fill:none;stroke:var(--silk);stroke-width:4;stroke-linecap:round;stroke-linejoin:round" />
+        {#each [[29, 14], [29, 50], [25, 32], [53, 50]] as [cx, cy]}
+          <circle {cx} {cy} r="4.2" fill="var(--copper)" />
+          <circle {cx} {cy} r="1.7" fill="var(--mask)" />
+        {/each}
       </svg>
-      <span class="brand-text">ElageR</span>
+      <span class="brand-text">ElagER</span>
     </a>
     <ul>
       {#each nav.filter((n) => !n.right || can(n.right)) as n}

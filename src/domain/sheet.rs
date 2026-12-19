@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Labels on sheets of paper, printed by an office printer through CUPS: the
@@ -294,7 +294,7 @@ pub async fn queue_state(q: &str) -> (bool, String) {
 /// Hands a PDF to CUPS at 100 %.
 fn lp(q: &str, pdf: &[u8], copies: u32) -> Result<String> {
     let n = copies.to_string();
-    let o = run("lp", &["-d", q, "-n", &n, "-o", "print-scaling=none", "-o", "fit-to-page=false", "-t", "ElageR"], Some(pdf))?;
+    let o = run("lp", &["-d", q, "-n", &n, "-o", "print-scaling=none", "-o", "fit-to-page=false", "-t", "ElagER"], Some(pdf))?;
     if !o.status.success() {
         return Err(anyhow!("lp: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }

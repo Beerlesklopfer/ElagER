@@ -1,13 +1,13 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# sudo rights to run the ElageR server (elager-server.service) behind nginx,
+# sudo rights to run the ElagER server (elager-server.service) behind nginx,
 # for the members of the group "elager-admin" only - no ALL. Example, not
 # installed by the package:
 #   sudo groupadd --system elager-admin && sudo usermod -aG elager-admin <user>
 #   sudo install -m 0440 -o root -g root sudoers-elager /etc/sudoers.d/elager
 #   sudo visudo -cf /etc/sudoers.d/elager
-# Packages: only ElageR packages signed with a key root put into
+# Packages: only ElagER packages signed with a key root put into
 # /etc/elager/deb-signing.gpg (elager-install-deb checks signature and name on
 # a root-owned copy, then runs dpkg). Plain dpkg/apt would be root for anything.
 # Deliberately left out:

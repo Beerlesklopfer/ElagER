@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 770" width="920" height="770" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
   <title id="t">Ablauf von „In KiCad öffnen“ mit elager-cli</title>
   <desc id="d">Sequenzdiagramm. Der Browser übergibt einen elager-Link an elager-cli. Der Daemon nimmt beim Server die Sperre des Projekts mit Arbeitsplatz und Client-Kennung, klont oder holt das Projekt-Repository in eine dauerhafte Kopie und startet KiCad mit ELAGER_LIB. Solange KiCad läuft, erneuert er die Sperre alle 120 Sekunden. Nach dem Ende von KiCad committet er, lädt per git push hoch, der Server prüft Sperre, Arbeitsplatz, Fast-Forward und gesperrte Pfade und übernimmt den Stand in den Projektordner. Dann gibt der Daemon die Sperre frei und löscht die Kopie. Scheitert das Hochladen, bleiben Kopie und Sperre, und der Daemon versucht es später erneut.</desc>
-  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

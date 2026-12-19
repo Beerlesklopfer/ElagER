@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the firmware repositories and releases over real HTTP (in-process
@@ -262,7 +262,7 @@ async fn push_rules() {
     let (st, _, _) = request(f.addr, "GET", &format!("{}/info/refs?service=git-receive-pack", url_path(f.id)), None, &[]).await;
     assert_eq!(st, 401);
     let main = f.server_git(&["rev-parse", "refs/heads/main"]).await;
-    // no tags: those are made by ElageR ("Firmware freigeben")
+    // no tags: those are made by ElagER ("Firmware freigeben")
     git(&home, &anna, &["tag", "-a", "fw-9.9.9", "-m", "x"]).await;
     git(&home, &anna, &["tag", "v1"]).await;
     for t in ["fw-9.9.9", "v1"] {
@@ -365,7 +365,7 @@ async fn releases() {
     // twice: refused
     let e = release(&f.st, &a, f.id, &nr("1.0.0", vec![])).await.unwrap_err().to_string();
     assert!(e.contains("schon freigegeben"), "{e}");
-    // a tag made outside ElageR is not overwritten either
+    // a tag made outside ElagER is not overwritten either
     crate::gitrepo::run_env(&f.repo(), &["tag", "fw-1.1.0", "refs/heads/main"], None, TIMEOUT, &isolated()).await.unwrap();
     let e = release(&f.st, &a, f.id, &nr("1.1.0", vec![])).await.unwrap_err().to_string();
     assert!(e.contains("gibt es im Firmware-Repository schon"), "{e}");
@@ -496,7 +496,7 @@ async fn reused_project_id_is_refused() {
     assert_eq!(f.server_git(&["tag", "-l"]).await, "fw-1.0.0", "nothing tagged");
 }
 
-/// A tag ElageR made whose database row is missing (server stopped between the
+/// A tag ElagER made whose database row is missing (server stopped between the
 /// two steps) is taken over by a retry on the same commit, never on another.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_retry_adopts_its_own_tag() {

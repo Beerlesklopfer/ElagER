@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Pictures (EleLa table `foto`): store, assign as main picture, delete.
 //!
@@ -7,7 +7,7 @@
 //! point to the main picture (`ID_ID` = main picture's `ID`, not the row's).
 //! `Tabelle` names the owner kind (EleLa's short names, e.g. `bvari`).
 //!
-//! Box templates (`elager_kistenart`, ElageR's own table, `Foto_ID` from
+//! Box templates (`elager_kistenart`, ElagER's own table, `Foto_ID` from
 //! extension v13) follow the same convention; their pictures carry the table
 //! name `elager_kistenart` in `Tabelle`, a name EleLa does not know.
 
@@ -36,7 +36,7 @@ fn check_table(schema: &crate::db::Schema, table: &str, label: &str) -> Result<(
     if schema.has_col(table, "foto_id") {
         Ok(())
     } else if table.starts_with("elager_") {
-        Err(invalid(format!("Bilder zur {label} brauchen die ElageR-Erweiterung v13 (Spalte {table}.Foto_ID)")))
+        Err(invalid(format!("Bilder zur {label} brauchen die ElagER-Erweiterung v13 (Spalte {table}.Foto_ID)")))
     } else {
         Err(invalid(format!("Die Tabelle {table} hat keine Spalte Foto_ID")))
     }
@@ -78,7 +78,7 @@ pub struct NewPhoto {
     pub main: Option<bool>,
 }
 
-/// The `Tabelle` value a picture group is restricted to: only for ElageR's own
+/// The `Tabelle` value a picture group is restricted to: only for ElagER's own
 /// kinds (`elager_…`). EleLa's own pictures are not filtered: older EleLa data
 /// is not known to write `Tabelle` the same way everywhere (e.g. `tree_Typ`,
 /// empty values), a filter there could hide existing pictures.
@@ -107,7 +107,7 @@ pub(crate) async fn rehang(tx: &mut crate::db::Tx, old: Option<i64>, new: i64) -
     rehang_in(tx, old, new, None).await
 }
 
-/// [`rehang`] limited to the pictures of one ElageR kind ([`scope`]).
+/// [`rehang`] limited to the pictures of one ElagER kind ([`scope`]).
 async fn rehang_in(tx: &mut crate::db::Tx, old: Option<i64>, new: i64, only: Option<&str>) -> Result<()> {
     if let Some(old) = old.filter(|o| *o != new) {
         let ids: Vec<i64> = tx
@@ -200,7 +200,7 @@ async fn assign_in_tx(tx: &mut crate::db::Tx, table: &str, tabelle: &str, label:
                 .query_one("SELECT ID, ID_ID, Tabelle FROM foto WHERE ID = ?", &[Value::Int(f)])
                 .await?
                 .ok_or_else(|| not_found(format!("Bild #{f} nicht gefunden")))?;
-            // ElageR's own kinds: a further picture of this row also carries its Tabelle
+            // ElagER's own kinds: a further picture of this row also carries its Tabelle
             let same_kind = scope(tabelle).is_none_or(|t| r.text("tabelle").is_some_and(|x| x.eq_ignore_ascii_case(&t)));
             let own = (current.is_some() && r.int("id_id") == current && same_kind) || orphan(tx, &r, tabelle).await?;
             let new = if own {
@@ -415,7 +415,7 @@ async fn users(tx: &mut crate::db::Tx, photo: i64) -> Result<Vec<(String, i64)>>
     Ok(out)
 }
 
-/// Removes the pictures of a row of an ElageR kind ([`scope`], e.g. a box
+/// Removes the pictures of a row of an ElagER kind ([`scope`], e.g. a box
 /// template) that is about to be deleted, inside the caller's transaction.
 /// Only a group the row really owns goes: its main picture heads a group
 /// (`ID_ID` NULL), carries the kind's `Tabelle`, and no other row uses it.
@@ -462,7 +462,7 @@ pub async fn list(db: &Db, kind_name: &str, id: i64) -> Result<Vec<crate::db::Ro
         .await?
         .ok_or_else(|| not_found(format!("{label} #{id} nicht gefunden")))?;
     let Some(main) = main_of(&row) else { return Ok(vec![]) };
-    // ElageR's own kinds: only pictures of that kind (the main picture always)
+    // ElagER's own kinds: only pictures of that kind (the main picture always)
     let only = scope_sql(scope(tabelle).as_deref());
     let mut rows = db
         .query(
@@ -698,7 +698,7 @@ mod tests {
         assert!(e.contains("foto_id"), "{e}");
         assert!(super::super::misc::generic_save(&db, &actor, "kiste", None, crate::data! {"bezeichnung" => "K", "foto_id" => b1}).await.is_err());
         assert_eq!(crud::get(&db, kinds, a).await.unwrap().unwrap().int("foto_id"), None);
-        // written anyway (outside ElageR): B's main picture, then B's further one
+        // written anyway (outside ElagER): B's main picture, then B's further one
         for f in [b1, b2] {
             db.execute_raw(&format!("UPDATE elager_kistenart SET Foto_ID = {f} WHERE ID = {a}")).await.unwrap();
             let c = save(if f == b1 { "C1" } else { "C2" }).await;

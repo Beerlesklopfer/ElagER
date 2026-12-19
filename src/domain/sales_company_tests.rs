@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Company data (Einstellungen → Betrieb) and exact decimals (`db::decimal`)
@@ -479,7 +479,7 @@ async fn adr_migration(db: &Db) {
     db.execute_raw("DELETE FROM elager_bankkonto").await.unwrap();
 }
 
-/// A database with only the ElageR base and the sales tables (no EleLa
+/// A database with only the ElagER base and the sales tables (no EleLa
 /// schema, so no `foto`: logos are tested on SQLite).
 async fn fresh(url: String) -> Db {
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
@@ -494,7 +494,7 @@ async fn fresh(url: String) -> Db {
     db.execute_raw(&format!("DELETE FROM elager_meta WHERE name = '{}' OR name LIKE '{}%' OR name LIKE 'bankkonto%'", ddl_sales::VAT_SEEDED, ddl_sales::ACCOUNTS_SEEDED)).await.unwrap();
     // the columns of EleLa's adr the bank migration reads
     db.execute_raw("DROP TABLE IF EXISTS adr").await.unwrap();
-    // MariaDB/MySQL: adr in another collation than the ElageR tables (an
+    // MariaDB/MySQL: adr in another collation than the ElagER tables (an
     // EleLa database often has utf8mb4_general_ci, a new one uca1400)
     let collate = match db.backend {
         Backend::MySql => {

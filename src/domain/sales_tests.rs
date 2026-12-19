@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sales R0: number allocation, lock triggers and VAT rates on SQLite and –
@@ -89,6 +89,7 @@ async fn rate(db: &Db, level: &str, date: &str) -> Option<String> {
 /// The whole suite on one database (sequential: the cases share tables).
 async fn suite(db: &Db) {
     numbers(db).await;
+    first_of_year(db).await;
     number_range_lock(db).await;
     invoice_lock(db).await;
     delivery_note_lock(db).await;
@@ -279,6 +280,37 @@ async fn numbers(db: &Db) {
     assert_eq!(next_number(&mut tx, DocKind::Invoice, 2032).await.unwrap(), "AR2032-0001");
     assert!(next_number(&mut tx, DocKind::Invoice, 99).await.is_err());
     tx.commit().await.unwrap();
+}
+
+/// The first numbers of a year (2029: no earlier range, default prefixes),
+/// taken concurrently: every transaction creates
+/// two missing ranges one after the other, as issuing an invoice does
+/// (`Rechnung`, then the journal's `Buchung`; here `Bestellung`, which also
+/// sorts before `Rechnung`). On MySQL/MariaDB two concurrent creators used to
+/// end in a deadlock (1213, see `next_number`); no retry here, so every
+/// transaction must get through on its first attempt.
+async fn first_of_year(db: &Db) {
+    const N: usize = 8;
+    let mut tasks = Vec::new();
+    for _ in 0..N {
+        let db = db.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut tx = db.begin("tester").await?;
+            let re = next_number(&mut tx, DocKind::Invoice, 2029).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            let be = next_number(&mut tx, DocKind::PurchaseOrder, 2029).await?;
+            tx.commit().await?;
+            anyhow::Ok((re, be))
+        }));
+    }
+    let (mut res, mut bes) = (BTreeSet::new(), BTreeSet::new());
+    for t in tasks {
+        let (re, be) = t.await.unwrap().unwrap();
+        assert!(res.insert(re.clone()), "duplicate {re}");
+        assert!(bes.insert(be.clone()), "duplicate {be}");
+    }
+    assert_eq!(res, (1..=N as i64).map(|n| format_number("RE", 2029, n)).collect::<BTreeSet<_>>());
+    assert_eq!(bes, (1..=N as i64).map(|n| format_number("BE", 2029, n)).collect::<BTreeSet<_>>());
 }
 
 async fn invoice_lock(db: &Db) {
@@ -508,7 +540,7 @@ async fn sales_sqlite() {
     refused(&db, "DELETE FROM elager_rechnung WHERE Status = 'storniert'", "gesperrt").await;
 }
 
-/// A database with only the ElageR base and the sales tables (no EleLa schema).
+/// A database with only the ElagER base and the sales tables (no EleLa schema).
 async fn fresh(url: String) -> Db {
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
     let mut drop = vec![];

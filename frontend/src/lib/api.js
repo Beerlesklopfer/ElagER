@@ -1,6 +1,6 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
-// Thin client for the ElageR REST API. Errors carry the server's (German) message.
+// Thin client for the ElagER REST API. Errors carry the server's (German) message.
 import { session } from './session.svelte.js';
 import { app } from './app.svelte.js';
 import { auth, loggedIn } from './auth.svelte.js';
@@ -109,7 +109,7 @@ export const photoUrl = (id) =>
 
 // File of a datasheet stored in the database (elager_datenblatt).
 export const datasheetUrl = (id) => `/api/datasheets/${id}/file${readKey() ? `?token=${encodeURIComponent(readKey())}` : ''}`;
-// Where a datasheet entry opens: a stored file through ElageR, an http(s) link directly,
+// Where a datasheet entry opens: a stored file through ElagER, an http(s) link directly,
 // a path through the document access of the server (if set up); null: nowhere.
 export const datasheetHref = (r) => (r.art === 'datei' ? datasheetUrl(r.id)
   : /^https?:\/\//i.test(r.url ?? '') ? r.url

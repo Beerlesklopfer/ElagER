@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the project repositories and the client lock API over real HTTP
@@ -137,7 +137,7 @@ async fn first_access_imports_with_filter() {
     }
     for p in ["~Netzteil.kicad_pro.lck", "Netzteil-backups/Netzteil-2026.zip", "notiz.txt~", ".env", "EleLa.ini", "fp-info-cache"] {
         assert!(!ls.lines().any(|l| l == p), "{p} must not be committed: {ls}");
-        // (the release of the lock removed the KiCad lock file, as every release in ElageR does)
+        // (the release of the lock removed the KiCad lock file, as every release in ElagER does)
         assert!(p.ends_with(".lck") || f.folder.join(p).is_file(), "{p} stays in the folder");
     }
     assert!(work.join("anna/Netzteil.kicad_pro").is_file());
@@ -214,7 +214,7 @@ async fn push_needs_the_lock_of_the_pusher() {
     assert!(!ok, "non-fast-forward must be refused: {out}");
     assert!(!f.folder.join("anders.txt").exists());
     let branch = f.server_git(&["symbolic-ref", "--short", "HEAD"]).await;
-    // no deletion, no tags (revisions are ElageR's), no other branches
+    // no deletion, no tags (revisions are ElagER's), no other branches
     let (ok, out) = git(&home, &anna, &[&ws[..], &["push", "-q", "origin", &format!(":{branch}")]].concat()).await;
     assert!(!ok, "deleting the branch must be refused: {out}");
     git(&home, &anna, &["tag", "v9-Z"]).await;

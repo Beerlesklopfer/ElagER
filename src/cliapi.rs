@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Server side of the workstation client `elager-cli`.
 //!
@@ -8,7 +8,7 @@
 //! fixed lifetime (`[Server] CliSitzung`, default 10 h), can be renewed while
 //! valid (`/api/cli/renew`, at most 7 days after the login) and revoked
 //! (`/api/cli/logout`). Sessions live in memory and, with the secret only as
-//! SHA-256, in `elager_cli_sitzung` (ElageR extension v20): a restart of the
+//! SHA-256, in `elager_cli_sitzung` (ElagER extension v20): a restart of the
 //! server (package update) keeps them; expired rows are deleted at the start and
 //! with every login. Without the table (read-only database, older extension)
 //! they end with a restart as before and the client asks for a new login.
@@ -53,7 +53,7 @@ pub async fn login(State(st): State<Shared>, req: axum::extract::Request) -> Res
     if !crate::dav::basic_transport_ok(&st.auth, &headers, peer) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": "Anmeldung mit Kennwort nur über HTTPS: ElageR mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben"})),
+            Json(json!({"error": "Anmeldung mit Kennwort nur über HTTPS: ElagER mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben"})),
         )
             .into_response();
     }
@@ -67,7 +67,7 @@ pub async fn login(State(st): State<Shared>, req: axum::extract::Request) -> Res
     if !st.auth.login_enabled(&st.db).await {
         return (
             StatusCode::CONFLICT,
-            Json(json!({"error": "Auf diesem Server gibt es noch keine ElageR-Benutzer (elager user add <name> --role admin)"})),
+            Json(json!({"error": "Auf diesem Server gibt es noch keine ElagER-Benutzer (elager user add <name> --role admin)"})),
         )
             .into_response();
     }
@@ -79,7 +79,7 @@ pub async fn login(State(st): State<Shared>, req: axum::extract::Request) -> Res
         }
         Err(e) => {
             let (code, msg) = match e {
-                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElageR-Erweiterung v14 fehlt)".to_string()),
+                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElagER-Erweiterung v14 fehlt)".to_string()),
                 LoginError::TooMany => (StatusCode::TOO_MANY_REQUESTS, crate::auth::TOO_MANY.to_string()),
                 LoginError::Wait(s) => (StatusCode::TOO_MANY_REQUESTS, format!("Zu viele Fehlversuche für diesen Benutzernamen – nächster Versuch in {s} s möglich")),
                 LoginError::Failed => (StatusCode::UNAUTHORIZED, crate::auth::LOGIN_FAILED.to_string()),

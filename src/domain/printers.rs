@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Brother label printers (QL and PT series): finding them, asking for their
@@ -6,7 +6,7 @@
 //!
 //! Both series answer the same status request (`ESC i S`) with a 32-byte reply
 //! that names the series, the model, the loaded medium (width, length, kind,
-//! colours) and errors. That is how ElageR learns the model and the medium
+//! colours) and errors. That is how ElagER learns the model and the medium
 //! "from the interface". Media and printers set up by the user live in the
 //! tables `elager_medium` and `elager_drucker` (edited through the generic
 //! endpoints, see `misc::GENERIC_TABLES`).
@@ -74,7 +74,7 @@ pub struct MediumInfo {
 }
 
 /// QL model codes from Brother's raster command reference (status byte 4).
-/// PT models with the 128-pin, 180-dpi head that ElageR's PT raster is made for
+/// PT models with the 128-pin, 180-dpi head that ElagER's PT raster is made for
 /// (status model codes from Brother's raster references and ptouch-print). The
 /// 360-dpi models (PT-P900/P950NW, P910BT …) get no print jobs.
 const PT_MODELS: &[(u8, &str)] = &[
@@ -522,7 +522,7 @@ pub fn query_status(anschluss: &str, adresse: &str, raw: bool) -> Result<Status>
                     .and_then(|mut c| c.status())
                     .map_err(|e| anyhow!("{e:#} (SNMP: {snmp:#})"));
             }
-            Err(snmp) => bail!("{snmp:#} – den Rohport fragt ElageR nur bei eingetragenen Druckern oder mit Port in der Adresse (host:9100)"),
+            Err(snmp) => bail!("{snmp:#} – den Rohport fragt ElagER nur bei eingetragenen Druckern oder mit Port in der Adresse (host:9100)"),
         }
     }
     Conn::open(anschluss, adresse)?.status()
@@ -833,7 +833,7 @@ pub async fn available(db: &Db) -> bool {
 
 async fn need_tables(db: &Db) -> Result<()> {
     if !available(db).await {
-        return Err(invalid("Die Tabellen für den Etikettendruck fehlen (ElageR-Erweiterung v4 nicht installiert)"));
+        return Err(invalid("Die Tabellen für den Etikettendruck fehlen (ElagER-Erweiterung v4 nicht installiert)"));
     }
     Ok(())
 }
@@ -900,7 +900,7 @@ fn size_text(breite: f64, laenge: f64, art: &str) -> String {
 // Media catalogue (CSV) and its import
 // ---------------------------------------------------------------------------
 
-/// Brother's QL/PT media as shipped with ElageR (`printers/medien.csv`).
+/// Brother's QL/PT media as shipped with ElagER (`printers/medien.csv`).
 pub const CATALOGUE: &str = include_str!("printers/medien.csv");
 
 /// Columns of a media CSV (semicolon separated, header line first).
@@ -982,7 +982,7 @@ pub struct ImportReport {
     pub probelauf: bool,
 }
 
-/// Imports media from a CSV (`None`: the catalogue shipped with ElageR).
+/// Imports media from a CSV (`None`: the catalogue shipped with ElagER).
 /// Media already in the table (same name, case ignored) stay untouched;
 /// `dry_run` only reports what would be created.
 pub async fn import_media(db: &Db, actor: &super::Actor, csv: Option<&str>, dry_run: bool) -> Result<ImportReport> {
@@ -1204,7 +1204,7 @@ fn owner_name(tabelle: &str) -> &'static str {
 async fn need_label_table(db: &Db) -> Result<()> {
     need_tables(db).await?;
     if !db.schema().await.has_table("elager_etikett") {
-        return Err(invalid("Die Tabelle elager_etikett fehlt (ElageR-Erweiterung v4 nicht vollständig installiert)"));
+        return Err(invalid("Die Tabelle elager_etikett fehlt (ElagER-Erweiterung v4 nicht vollständig installiert)"));
     }
     Ok(())
 }
@@ -1301,7 +1301,7 @@ pub async fn save_label(db: &Db, actor: &super::Actor, tabelle: &str, ref_id: i6
     }
     if let Some(Some(p)) = input.drucker_id {
         if !tx.schema.has_col("elager_etikett", "Drucker_ID") {
-            return Err(invalid("Den Drucker eines Etiketts kennt erst die ElageR-Erweiterung v8"));
+            return Err(invalid("Den Drucker eines Etiketts kennt erst die ElagER-Erweiterung v8"));
         }
         if crate::db::crud::lock_ref(&mut tx, "elager_drucker", p).await?.is_none() {
             return Err(super::not_found(format!("Drucker #{p} nicht gefunden")));
@@ -1331,7 +1331,7 @@ pub async fn save_label(db: &Db, actor: &super::Actor, tabelle: &str, ref_id: i6
     }
     let key = [Value::Text(tabelle.into()), Value::Int(ref_id), Value::Text(art.into())];
     let existing = crate::db::crud::lock_where(&mut tx, "elager_etikett", "Tabelle = ? AND Ref_ID = ? AND Art = ?", &key).await?;
-    // a row of an earlier owner with this ID (deleted outside ElageR) is dropped
+    // a row of an earlier owner with this ID (deleted outside ElagER) is dropped
     let mut current = None;
     for r in &existing {
         let Some(rid) = r.get("id").and_then(Value::as_i64) else { continue };
@@ -1642,14 +1642,14 @@ pub async fn print(db: &Db, req: &PrintRequest) -> Result<PrintReport> {
     }
     let s = &check.eingelegt.status;
     if s.serie == "PT" && !PT_MODELS.iter().any(|(c, _)| *c == s.modell_code) {
-        return Err(invalid(format!("Auf {} druckt ElageR nicht: unterstützt sind PT-Drucker mit 180 dpi (PT-P700, P750W, E550W, P710BT, E500, H500)", s.modell)));
+        return Err(invalid(format!("Auf {} druckt ElagER nicht: unterstützt sind PT-Drucker mit 180 dpi (PT-P700, P750W, E550W, P710BT, E500, H500)", s.modell)));
     }
     if s.medium.art.starts_with("schrumpfschlauch") || text(&check.erwartet, "art").is_some_and(|a| a.eq_ignore_ascii_case("hse")) {
-        return Err(invalid("Schrumpfschlauch druckt ElageR noch nicht (andere Druckfläche als TZe-Band)"));
+        return Err(invalid("Schrumpfschlauch druckt ElagER noch nicht (andere Druckfläche als TZe-Band)"));
     }
     // a two-colour roll only: tapes printing red alone (TZe-222) print as usual
     if text(&check.erwartet, "druckfarben").is_some_and(|f| f.trim().eq_ignore_ascii_case("schwarz-rot")) {
-        return Err(invalid("Zweifarbige Rollen (schwarz-rot) druckt ElageR noch nicht"));
+        return Err(invalid("Zweifarbige Rollen (schwarz-rot) druckt ElagER noch nicht"));
     }
     let g = raster::geometry(&s.serie, s.medium.breite as f64, s.medium.laenge as f64).map_err(|e| invalid(format!("{e:#}")))?;
     let level = dense_print(&check.erwartet);

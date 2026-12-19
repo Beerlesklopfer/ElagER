@@ -1,12 +1,12 @@
-# Verfahrensdokumentation nach GoBD – Vorlage für Betriebe mit ElageR
+# Verfahrensdokumentation nach GoBD – Vorlage für Betriebe mit ElagER
 
 > **Vorlage, keine Steuer- oder Rechtsberatung.** Diese Vorlage beschreibt,
-> was ElageR technisch tut, und lässt Platz für das, was nur Sie selbst
+> was ElagER technisch tut, und lässt Platz für das, was nur Sie selbst
 > beschreiben können. Ob Ihre fertige Verfahrensdokumentation für Ihren
 > Betrieb ausreicht, klären Sie bitte mit Ihrer Steuerberatung. Die Vorlage
 > ist kein Zertifikat und keine Bestätigung der GoBD-Konformität.
 
-Stand der Vorlage: 19.12.2026, beschreibt ElageR 0.5 (Datenbank-Erweiterung
+Stand der Vorlage: 19.12.2026, beschreibt ElagER 0.5 (Datenbank-Erweiterung
 DDL v40, Entwicklungszweig `development`). Rechtsstand: siehe
 [Abschnitt 9 „Quellen“](#9-quellen).
 
@@ -28,7 +28,7 @@ dieser Gliederung und ergänzt sie um Elemente der Muster von AWV
 **Aufbau jedes Abschnitts**
 
 - **Was zu beschreiben ist** – was der Abschnitt nach GoBD abdecken soll.
-- **ElageR** – vorbefüllter Text, wie ElageR sich verhält. Prüfen Sie ihn
+- **ElagER** – vorbefüllter Text, wie ElagER sich verhält. Prüfen Sie ihn
   gegen Ihre Installation (Version, Einstellungen) und streichen Sie, was Sie
   nicht nutzen.
 - **Ihre Angaben** – Platzhalter `[[…]]` für Ihren Betrieb. Jeder Platzhalter
@@ -37,16 +37,16 @@ dieser Gliederung und ergänzt sie um Elemente der Muster von AWV
 **Kennzeichnungen**
 
 - `[[…]]` – vom Betrieb auszufüllen.
-- **Lücke** – ElageR deckt das nicht (vollständig) ab; der Betrieb regelt es
+- **Lücke** – ElagER deckt das nicht (vollständig) ab; der Betrieb regelt es
   organisatorisch. Alle Lücken stehen gesammelt in
   [Abschnitt 6](#6-lücken-und-organisatorische-regelungen).
-- *Falls vorhanden* – Funktion, die es in Ihrer ElageR-Version vielleicht
+- *Falls vorhanden* – Funktion, die es in Ihrer ElagER-Version vielleicht
   noch nicht gibt (z. B. eine eingebaute Datensicherung). Mit
   `elager --version` prüfen und den Absatz anpassen.
 
 **Pflege.** Die Verfahrensdokumentation ist selbst eine aufbewahrungspflichtige
 Organisationsunterlage (§ 147 Abs. 1 Nr. 1 AO, 10 Jahre). Jede Änderung –
-neue ElageR-Version, neuer Ablauf, neue Person – bekommt eine Zeile in der
+neue ElagER-Version, neuer Ablauf, neue Person – bekommt eine Zeile in der
 [Änderungshistorie](#änderungshistorie); alte Fassungen werden nicht
 überschrieben, sondern aufbewahrt (GoBD Rz. 154).
 
@@ -72,14 +72,14 @@ Art, diese Nachvollziehbarkeit zu zeigen.
 | Steuerberatung | [[Kanzlei, Ansprechpartner; „keine“]] |
 | Fassung / Stand | [[1.0]] / [[TT.MM.JJJJ]] |
 | Gültig ab | [[TT.MM.JJJJ]] |
-| Eingesetzte ElageR-Version | [[Ausgabe von `elager --version`]], Datenbank-Erweiterung [[DDL-Version aus `elager db info`]] |
+| Eingesetzte ElagER-Version | [[Ausgabe von `elager --version`]], Datenbank-Erweiterung [[DDL-Version aus `elager db info`]] |
 
 ## Änderungshistorie
 
 | Fassung | Datum | Geändert von | Abschnitt | Änderung | Anlass |
 | --- | --- | --- | --- | --- | --- |
-| 1.0 | [[TT.MM.JJJJ]] | [[Name]] | alle | Erstfassung aus der ElageR-Vorlage vom 19.12.2026 | Einführung ElageR |
-| [[1.1]] | [[…]] | [[…]] | [[…]] | [[z. B. Update auf ElageR x.y, neue Rolle, neuer Sicherungsort]] | [[…]] |
+| 1.0 | [[TT.MM.JJJJ]] | [[Name]] | alle | Erstfassung aus der ElagER-Vorlage vom 19.12.2026 | Einführung ElagER |
+| [[1.1]] | [[…]] | [[…]] | [[…]] | [[z. B. Update auf ElagER x.y, neue Rolle, neuer Sicherungsort]] | [[…]] |
 
 ---
 
@@ -90,16 +90,16 @@ Art, diese Nachvollziehbarkeit zu zeigen.
 **Was zu beschreiben ist:** Welche Bücher und Aufzeichnungen diese
 Dokumentation abdeckt, ab wann, und was ausdrücklich nicht.
 
-**ElageR:** Diese Verfahrensdokumentation beschreibt die Erstellung von
+**ElagER:** Diese Verfahrensdokumentation beschreibt die Erstellung von
 Ausgangsrechnungen, die Erfassung von Eingangsbelegen, das Buchungsjournal,
 die Einnahmen-Überschuss-Rechnung, die Aufbewahrung der Belege und die
-Übergabe an die Steuerberatung mit der Software ElageR. ElageR ist freie
+Übergabe an die Steuerberatung mit der Software ElagER. ElagER ist freie
 Software (AGPL-3.0) für Lager, Projekte, Verkauf und Finanzbuchhaltung
 kleiner Betriebe; Quelltext und Änderungsprotokoll sind öffentlich
 (<https://github.com/Beerlesklopfer/ElageR>).
 
-Nicht von ElageR abgedeckt und daher **nicht** Gegenstand der
-ElageR-Abschnitte (siehe [Abschnitt 6](#6-lücken-und-organisatorische-regelungen)):
+Nicht von ElagER abgedeckt und daher **nicht** Gegenstand der
+ElagER-Abschnitte (siehe [Abschnitt 6](#6-lücken-und-organisatorische-regelungen)):
 Bilanz und Jahresabschluss, Lohn, Anlagenbuchhaltung und Abschreibung,
 Umsatzsteuer-Voranmeldung (ELSTER), Vorsteuerabzug bei Regelbesteuerung,
 Kassenbuch im Sinne einer täglichen Kassenführung, elektronische
@@ -107,10 +107,10 @@ Aufzeichnungssysteme mit TSE.
 
 **Ihre Angaben:**
 
-- Gilt ab: [[Datum der ersten Buchung in ElageR]]
+- Gilt ab: [[Datum der ersten Buchung in ElagER]]
 - Vorher genutztes Verfahren und Übergang: [[z. B. „bis 31.12.2025
-  Tabellenkalkulation, Belege im Ordner …; Eröffnungsbuchungen in ElageR am …“]]
-- Weitere Verfahren außerhalb von ElageR: [[Lohn über …, Kasse über …,
+  Tabellenkalkulation, Belege im Ordner …; Eröffnungsbuchungen in ElagER am …“]]
+- Weitere Verfahren außerhalb von ElagER: [[Lohn über …, Kasse über …,
   Fahrtenbuch …, Anlagenverzeichnis …]]
 
 ### 1.2 Unternehmen und Tätigkeit
@@ -131,7 +131,7 @@ Kundenkreis, ob Bargeschäfte vorkommen.
 
 **Was zu beschreiben ist:** Welche Vorschriften der Betrieb einhalten muss.
 
-**ElageR (Zusammenfassung, Stand 12/2026 – mit der Steuerberatung abgleichen):**
+**ElagER (Zusammenfassung, Stand 12/2026 – mit der Steuerberatung abgleichen):**
 
 - **§ 146 AO** – Buchungen einzeln, vollständig, richtig, zeitgerecht und
   geordnet; eine Buchung darf nicht so verändert werden, dass der
@@ -184,7 +184,7 @@ Ein-Personen-Betrieb: wer im Krankheitsfall Zugriff bekommt.
 | Zahlungen erfassen, Bankabstimmung | [[…]] | [[…]] |
 | Perioden festschreiben | [[…]] | [[…]] |
 | Übergabe an Steuerberatung (DATEV-Export) | [[…]] | [[…]] |
-| ElageR-Administration (Benutzer, Updates) | [[…]] | [[…]] |
+| ElagER-Administration (Benutzer, Updates) | [[…]] | [[…]] |
 | Datensicherung und Rücksicherungstest | [[…]] | [[…]] |
 | Pflege dieser Verfahrensdokumentation | [[…]] | [[…]] |
 
@@ -193,7 +193,7 @@ Ein-Personen-Betrieb: wer im Krankheitsfall Zugriff bekommt.
 **Was zu beschreiben ist:** Der Weg eines Belegs vom Entstehen bis zur
 Ablage, als Übersicht.
 
-**ElageR:**
+**ElagER:**
 
 ```text
 Ausgang:  Entwurf ─► Ausstellen (Nummer RE…, PDF/A-3 + XML, SHA-256, Buchung)
@@ -218,7 +218,7 @@ werden montags gescannt“; „Kontoauszüge holt … monatlich als PDF“]]
 **Was zu beschreiben ist:** Alle DV-Systeme, die steuerlich relevante Daten
 erzeugen, verarbeiten oder speichern, mit Version und Zweck.
 
-**ElageR:** ElageR ist ein Programm (`elager`) mit Datenbank-Kern,
+**ElagER:** ElagER ist ein Programm (`elager`) mit Datenbank-Kern,
 REST-Schnittstelle, Web-Oberfläche und KI-Schnittstelle (MCP). Es arbeitet
 auf einer EleLa-kompatiblen Datenbank (SQLite, PostgreSQL oder
 MySQL/MariaDB) und legt seine Buchhaltungstabellen (`elager_…`) dort mit ab.
@@ -229,7 +229,7 @@ Ausgestellte Rechnungen liegen zusätzlich als PDF-Datei im Rechnungsordner
 
 | System | Version | Zweck | Standort / Betreiber |
 | --- | --- | --- | --- |
-| ElageR (Server) | [[…]] | Rechnungen, Eingangsbelege, Journal, EÜR | [[eigener Rechner / Server im Büro / …]] |
+| ElagER (Server) | [[…]] | Rechnungen, Eingangsbelege, Journal, EÜR | [[eigener Rechner / Server im Büro / …]] |
 | Datenbank | [[SQLite / PostgreSQL x / MariaDB x]] | Datenhaltung | [[…]] |
 | Betriebssystem des Servers | [[…]] | | |
 | Arbeitsplätze und Browser | [[…]] | Bedienung | |
@@ -249,7 +249,7 @@ Ausgestellte Rechnungen liegen zusätzlich als PDF-Datei im Rechnungsordner
 **Was zu beschreiben ist:** Welche Stammdaten Buchungen beeinflussen, wer sie
 pflegt und wie Änderungen nachvollziehbar bleiben.
 
-**ElageR:**
+**ElagER:**
 
 - **Betriebsdaten** (Einstellungen → Betrieb, Tabelle `elager_firma`):
   Name, Anschrift, Steuernummer, USt-IdNr., Kleinunternehmer ja/nein,
@@ -270,7 +270,7 @@ pflegt und wie Änderungen nachvollziehbar bleiben.
 - **Adressen** (Kunden, Lieferanten): Rechnungen und Eingangsbelege speichern
   Name und Anschrift als Schnappschuss; eine spätere Adressänderung ändert
   keinen Beleg. Debitorennummer ist die Kundennummer der Adresse;
-  Kreditorennummern (70000–99999) vergibt ElageR beim ersten Eingangsbeleg
+  Kreditorennummern (70000–99999) vergibt ElagER beim ersten Eingangsbeleg
   eines Lieferanten, sie sind danach weder änderbar noch löschbar.
 - **DATEV-Einstellungen** (Berater-, Mandantennummer, Sachkontenlänge,
   Beginn des Wirtschaftsjahres).
@@ -290,7 +290,7 @@ pflegt und wie Änderungen nachvollziehbar bleiben.
 **Was zu beschreiben ist:** Wie Belegnummern vergeben werden und wie
 Lückenlosigkeit gesichert ist.
 
-**ElageR:** Nummern kommen aus der Tabelle `elager_nummernkreis`, je Art und
+**ElagER:** Nummern kommen aus der Tabelle `elager_nummernkreis`, je Art und
 Jahr, vergeben in derselben Datenbank-Transaktion wie der Beleg selbst und
 unter Zeilensperre (keine Lücke, keine Doppelung). Scheitert ein Vorgang,
 wird die Nummer nicht verbraucht.
@@ -309,14 +309,14 @@ Eine manuelle Buchung hat keine eigene Belegnummer; Belegnummer ist ihre
 Buchungsnummer.
 
 **Ihre Angaben:** [[abweichende Präfixe, falls eingestellt; Nummernkreise vor
-ElageR und ihr letzter Stand]]
+ElagER und ihr letzter Stand]]
 
 ### 2.3 Ausgangsrechnungen
 
 **Was zu beschreiben ist:** Erstellung, Pflichtangaben, Ausstellung,
 Versand, Korrektur.
 
-**ElageR:**
+**ElagER:**
 
 1. **Entwurf** (frei, aus einem Projekt oder aus einem Angebot). Entwürfe sind
    änderbar und löschbar, haben keine Nummer und buchen nichts.
@@ -329,7 +329,7 @@ Versand, Korrektur.
    SHA-256 der Datei in der Datenbank; automatische Buchung im Journal
    (Forderungen an Erlöse, bei Regelbesteuerung zusätzlich Umsatzsteuer). Eine
    vorhandene Datei gleichen Namens wird nie überschrieben.
-3. **Kleinunternehmer:** ElageR lässt keinen Steuersatz über 0 % zu, druckt den
+3. **Kleinunternehmer:** ElagER lässt keinen Steuersatz über 0 % zu, druckt den
    Hinweis auf § 19 UStG und warnt ab 80 % der Umsatzgrenzen; eine Rechnung,
    die die Grenze des laufenden Jahres überschreiten würde, stellt es nicht aus.
 4. **Danach gesperrt:** Datenbank-Trigger verweigern jede Änderung und jedes
@@ -349,20 +349,20 @@ Versand, Korrektur.
 **Ihre Angaben:**
 
 - Wer prüft eine Rechnung vor dem Ausstellen: [[…]]
-- Versandweg: [[E-Mail aus ElageR / Post (Ausdruck des gespeicherten PDFs) / Portal]]
+- Versandweg: [[E-Mail aus ElagER / Post (Ausdruck des gespeicherten PDFs) / Portal]]
 - Rechnungen an öffentliche Auftraggeber (XRechnung, Leitweg-ID): [[keine /
-  über …]] – ElageR unterstützt das derzeit nicht.
+  über …]] – ElagER unterstützt das derzeit nicht.
 - Eigene Rechnungsvorlage (`vorlage/rechnung.typ`): [[nein / ja, Stand …, Anlage …]]
 
 ### 2.4 Angebote, Bestellungen und Schriftverkehr
 
 **Was zu beschreiben ist:** Handels- und Geschäftsbriefe (6 Jahre).
 
-**ElageR:** Angebote (`AN…`) und Bestellungen an Lieferanten (`BE…`) erzeugt
-ElageR als PDF; versendete Bestellungen werden als Datei mit SHA-256
+**ElagER:** Angebote (`AN…`) und Bestellungen an Lieferanten (`BE…`) erzeugt
+ElagER als PDF; versendete Bestellungen werden als Datei mit SHA-256
 gespeichert, Angebote dürfen neu erzeugt werden. Versand und Protokoll wie bei
 Rechnungen (`elager_angebot_versand`, `elager_bestellung_versand`).
-E-Mails selbst liegen im Postfach des Mailanbieters; ElageR legt Kopien
+E-Mails selbst liegen im Postfach des Mailanbieters; ElagER legt Kopien
 versendeter Belege auf Wunsch im IMAP-Ordner des Projekts und gesendete Mails
 im Ordner „Gesendet“ ab, archiviert aber keine Mails in der eigenen Datenbank
 (**Lücke**, siehe 6).
@@ -372,14 +372,14 @@ jährlich nach … / Aufbewahrung beim Anbieter, Kündigungsfolgen bedacht]]
 
 ### 2.5 Zahlungseingänge und Zahlungsausgänge
 
-**ElageR:** „Zahlung erfassen“ (Datum nicht in der Zukunft, Betrag, eigenes
+**ElagER:** „Zahlung erfassen“ (Datum nicht in der Zukunft, Betrag, eigenes
 Konto: Bank, Kasse oder PayPal; optional Skonto und Gebühr) erzeugt
 Buchungen im Journal. Teil- und Überzahlungen sind möglich; eine falsche
 Zahlung wird durch „Zahlung stornieren“ gegengebucht, nie geändert.
 Erstattungen von Guthaben sind eigene Zahlungsbuchungen. Der Status einer
 Rechnung (offen/bezahlt) ergibt sich aus dem Saldo der Buchungen.
 
-Einen automatischen Abgleich mit Kontoauszügen hat ElageR auf `development`
+Einen automatischen Abgleich mit Kontoauszügen hat ElagER auf `development`
 noch nicht (*falls vorhanden:* Bankabgleich aus CAMT/MT940 – dann hier
 beschreiben). **Lücke:** Die Abstimmung Kontoauszug ↔ Journal ist von Hand
 zu machen.
@@ -396,19 +396,19 @@ zu machen.
 **Was zu beschreiben ist:** Eingang, Digitalisierung, Prüfung, Freigabe,
 Ablage der Originale.
 
-**ElageR:**
+**ElagER:**
 
 - **Erfassung von Hand:** Datei hochladen (PDF, ZUGFeRD-/Factur-X-PDF,
   XRechnung-XML) oder fotografieren; Felder ausfüllen. Bei E-Rechnungen liest
-  ElageR das XML und füllt Lieferant, Rechnungsnummer, Datum und Beträge vor;
+  ElagER das XML und füllt Lieferant, Rechnungsnummer, Datum und Beträge vor;
   der Mensch prüft.
 - **Erfassung aus dem Postfach (IMAP):** Für ein Mailkonto mit Zweck
-  „Eingangsrechnungen“ holt ElageR neue Mails (letzte 30 Tage) und legt je
+  „Eingangsrechnungen“ holt ElagER neue Mails (letzte 30 Tage) und legt je
   PDF-/XML-Anhang genau einen Beleg mit Status „neu“ an; die Mail wird danach
   in den Ordner `ElageR/erfasst` (oder den Projektordner) verschoben. Jede
   abgerufene Mail steht im Abrufprotokoll `elager_eingang_mail`; Mails, aus
   denen kein Beleg wurde, erscheinen unter „Mails zum Prüfen“. Eigene
-  Rechnungen (z. B. die BCC-Kopie) übernimmt ElageR nicht.
+  Rechnungen (z. B. die BCC-Kopie) übernimmt ElagER nicht.
 - **Speicherung:** Die Datei wird im **Empfangsformat** (PDF bzw. XML) als
   BLOB in der Datenbank gespeichert, mit Dateiname und SHA-256, und ist ab
   der Erfassung unveränderbar (Trigger). Der Beleg bekommt die Nummer `EB…`.
@@ -419,7 +419,7 @@ Ablage der Originale.
   Nummer erhalten); ein freigegebener wird storniert (Gegenbuchung, Status
   „storniert“), nie gelöscht.
 - **Regelbesteuerung:** Die Freigabe lehnt Eingangsbelege derzeit ab, weil
-  ElageR noch keine Vorsteuer bucht (**Lücke**).
+  ElagER noch keine Vorsteuer bucht (**Lücke**).
 
 **Ihre Angaben:**
 
@@ -436,9 +436,9 @@ braucht eine eigene, genaue Beschreibung des Scanvorgangs – Muster dafür:
 BStBK/DStV, „Muster-Verfahrensdokumentation zum ersetzenden Scannen“,
 Version 2.0 (Abschnitt 9).
 
-**ElageR:** ElageR speichert Scan oder Foto unveränderbar mit SHA-256 und
+**ElagER:** ElagER speichert Scan oder Foto unveränderbar mit SHA-256 und
 Erfassungszeitpunkt. Den Scanvorgang selbst (Vollständigkeit, Lesbarkeit,
-Abgleich mit dem Original, Vernichtung) regelt ElageR nicht
+Abgleich mit dem Original, Vernichtung) regelt ElagER nicht
 (**Lücke / organisatorisch**).
 
 **Ihre Angaben:**
@@ -452,11 +452,11 @@ Abgleich mit dem Original, Vernichtung) regelt ElageR nicht
 
 #### 2.6.2 E-Rechnungen
 
-**ElageR:** E-Rechnungen werden im Empfangsformat gespeichert: eine
+**ElagER:** E-Rechnungen werden im Empfangsformat gespeichert: eine
 XRechnung als XML, eine ZUGFeRD-/Factur-X-Rechnung als PDF mit eingebettetem
 XML. Nach GoBD Rz. 119 (Fassung 14.07.2025) genügt bei einer E-Rechnung die
-Aufbewahrung des strukturierten Teils; ElageR behält die ganze Datei.
-ElageR zeigt die gelesenen Felder im Beleg an und liefert die
+Aufbewahrung des strukturierten Teils; ElagER behält die ganze Datei.
+ElagER zeigt die gelesenen Felder im Beleg an und liefert die
 Originaldatei zum Herunterladen, bietet aber keine eigene
 Sichtdarstellung einer reinen XRechnung-XML (**Lücke**: für Prüfung und
 Prüfer einen Viewer bereithalten).
@@ -465,12 +465,12 @@ Prüfer einen Viewer bereithalten).
 
 ### 2.7 Eigenbeleg, Einlagebeleg, privat bezahlte Ausgaben
 
-**ElageR:**
+**ElagER:**
 
 - **Privat bezahlt:** Eingangsbeleg mit Zahlungsart „privat“; die Freigabe
   bucht Aufwand an Privateinlagen.
 - **Eigenbeleg:** nur, wenn zu **einer** Ausgabe der Originalbeleg fehlt.
-  Grund ist Pflicht. ElageR erzeugt ein PDF „Eigenbeleg“ mit Nummer `EB…`,
+  Grund ist Pflicht. ElagER erzeugt ein PDF „Eigenbeleg“ mit Nummer `EB…`,
   Erstelldatum, Ersteller und Unterschriftszeile; die Freigabe warnt
   „Eigenbeleg – nur in Ausnahmefällen anerkannt“.
 - **Einlagebeleg** (Sacheinlage): privat gekaufte Waren, die der Betrieb
@@ -487,7 +487,7 @@ Prüfer einen Viewer bereithalten).
 
 ### 2.8 Manuelle Buchungen, Korrekturen und Storno
 
-**ElageR:** Manuelle Buchungen (Privatentnahme, Privateinlage in Geld,
+**ElagER:** Manuelle Buchungen (Privatentnahme, Privateinlage in Geld,
 Geldtransit, Korrekturbuchung, frei) brauchen einen Text (höchstens 60
 Zeichen), ein Belegdatum (nicht in der Zukunft, nicht in einem
 festgeschriebenen Monat) und eine Bestätigung. Forderungen und
@@ -507,7 +507,7 @@ endgültig sind. Die GoBD halten die Erfassung unbarer Vorgänge innerhalb von
 zehn Tagen für unbedenklich (Rz. 47); Kasseneinnahmen und -ausgaben sind
 täglich aufzuzeichnen (§ 146 Abs. 1 AO).
 
-**ElageR:**
+**ElagER:**
 
 - Jede Buchung trägt **Belegdatum** und getrennt davon **Erfassungszeitpunkt
   und Benutzer** (`Erfasst_Am`, `Erfasst_Von`).
@@ -522,10 +522,10 @@ täglich aufzuzeichnen (§ 146 Abs. 1 AO).
   einem Monat an, in dem noch Eingangsbelege im Status „neu“ oder
   Rechnungs-/Angebotsentwürfe liegen; den Grund zeigt die Oberfläche.
 - **Verspätete Belege:** Automatische Buchungen (Freigabe, Zahlung, Storno)
-  mit Datum in einem festgeschriebenen Monat bucht ElageR zum 1. des ersten
+  mit Datum in einem festgeschriebenen Monat bucht ElagER zum 1. des ersten
   offenen Monats; das Belegdatum bleibt am Beleg und steht im Buchungstext.
   Manuelle Buchungen in festgeschriebene Monate werden abgewiesen.
-- Vor dem Festschreiben zeigt ElageR eine Zusammenfassung (Buchungen, Summe,
+- Vor dem Festschreiben zeigt ElagER eine Zusammenfassung (Buchungen, Summe,
   offene Entwürfe und Belege). Über die KI-Schnittstelle kann nicht
   festgeschrieben werden.
 
@@ -539,7 +539,7 @@ täglich aufzuzeichnen (§ 146 Abs. 1 AO).
 
 ### 2.10 Kasse
 
-**ElageR:** „Kasse“ ist ein Zahlungskonto für Barzahlungen. ElageR führt
+**ElagER:** „Kasse“ ist ein Zahlungskonto für Barzahlungen. ElagER führt
 **kein Kassenbuch** mit täglichem Kassenbestand und Kassensturz und ist kein
 elektronisches Aufzeichnungssystem mit TSE (**Lücke**).
 
@@ -548,7 +548,7 @@ wird geführt in …; tägliche Aufzeichnung durch …“]]
 
 ### 2.11 Auswertungen und Übergabe an die Steuerberatung
 
-**ElageR:**
+**ElagER:**
 
 - Journal, offene Posten, offene Verbindlichkeiten, Kontoblatt, Summen- und
   Saldenliste, EÜR nach Zuflussprinzip (als CSV herunterladbar), Ergebnis je
@@ -574,7 +574,7 @@ wird geführt in …; tägliche Aufzeichnung durch …“]]
 
 ### 3.1 Systemaufbau
 
-**ElageR:** Ein Prozess `elager serve` stellt Web-Oberfläche, REST-API und
+**ElagER:** Ein Prozess `elager serve` stellt Web-Oberfläche, REST-API und
 MCP-Schnittstelle bereit (Vorgabe nur `127.0.0.1:8484`; im Netz hinter einem
 Reverse-Proxy mit HTTPS). Je Datenbank und Port läuft genau eine Instanz.
 Arbeitsplätze greifen per Browser zu; das Programm `elager-cli` auf
@@ -588,7 +588,7 @@ VPN, Proxy, Arbeitsplätze]] (Anlage A1)
 **Was zu beschreiben ist:** Welche Programmversion wann im Einsatz war
 (GoBD Rz. 154).
 
-**ElageR:** `elager --version` zeigt die Programmversion,
+**ElagER:** `elager --version` zeigt die Programmversion,
 `elager db info` den Stand der Datenbank-Erweiterung (DDL-Version).
 Jede Änderung der Software ist im öffentlichen Git-Repository und in
 `Changelog.md` beschrieben; Releases sind mit `SHA256SUMS` versehen. Die
@@ -597,13 +597,13 @@ zurückgestuft.
 
 **Ihre Angaben:** Versionsverlauf im Betrieb:
 
-| Von | Bis | ElageR-Version | DDL | Installiert von | Bemerkung |
+| Von | Bis | ElagER-Version | DDL | Installiert von | Bemerkung |
 | --- | --- | --- | --- | --- | --- |
 | [[TT.MM.JJJJ]] | | [[0.5.0]] | [[40]] | [[…]] | [[…]] |
 
 ### 3.3 Datenhaltung (buchhaltungsrelevante Tabellen)
 
-**ElageR:**
+**ElagER:**
 
 | Tabelle | Inhalt |
 | --- | --- |
@@ -633,7 +633,7 @@ Repository.
 
 ### 3.4 Unveränderbarkeit
 
-**ElageR:** Die Sperren sind als Trigger in der Datenbank umgesetzt (auf
+**ElagER:** Die Sperren sind als Trigger in der Datenbank umgesetzt (auf
 SQLite, PostgreSQL und MySQL/MariaDB, auch gegen `REPLACE` und, bei
 PostgreSQL, `TRUNCATE`). Sie gelten also auch für Zugriffe am Programm vorbei.
 
@@ -662,7 +662,7 @@ werden können, siehe 4.4).
 
 ### 3.5 Dateien und Prüfsummen
 
-**ElageR:**
+**ElagER:**
 
 - **Ausgangsrechnungen:** PDF/A-3 im Rechnungsordner (`[Dateien]
   Rechnungen` bzw. beim Server-Paket `invoices/` in der Ablage), Datei
@@ -678,12 +678,12 @@ werden können, siehe 4.4).
 
 ### 3.6 Protokollierung
 
-**ElageR:**
+**ElagER:**
 
 - **`elager_audit`:** jede Einfüge-, Änderungs- und Löschoperation auf den
   Tabellen mit installierter Erweiterung, mit Zeitpunkt, Benutzer, Tabelle,
   Zeilen-ID, Art der Operation und GUID der Zeile. Benutzer ist der in der
-  Sitzung gesetzte Name (ElageR-Benutzer, bei Änderungen über die
+  Sitzung gesetzte Name (ElagER-Benutzer, bei Änderungen über die
   KI-Schnittstelle der eingestellte KI-Benutzer, sonst „extern“).
 - **Lücke:** `elager_audit` speichert **nicht** die alten und neuen Werte,
   sondern nur, dass und wann sich eine Zeile geändert hat. Die Tabelle ist
@@ -703,7 +703,7 @@ werden können, siehe 4.4).
 
 ### 3.7 Schnittstellen
 
-**ElageR:**
+**ElagER:**
 
 - **Web-Oberfläche und REST-API** – Rechte wie in 4.2.
 - **KI-Schnittstelle (MCP):** lesende Werkzeuge frei; jedes schreibende
@@ -714,7 +714,7 @@ werden können, siehe 4.4).
 - **E-Mail:** SMTP für den Versand, IMAP für Eingangsrechnungen. Passwörter
   stehen in der `elager.ini`, nie in der Datenbank.
 - **DATEV-Export** (Datei-Download).
-- **EleLa:** ElageR teilt die Datenbank mit dem Programm EleLa. EleLa kennt
+- **EleLa:** ElagER teilt die Datenbank mit dem Programm EleLa. EleLa kennt
   die Buchhaltungstabellen nicht; sie sind durch Trigger geschützt.
 
 **Ihre Angaben:** genutzte Schnittstellen und wer sie nutzt: [[…]]
@@ -725,7 +725,7 @@ werden können, siehe 4.4).
 
 ### 4.1 Installation, Updates, Änderungsmanagement
 
-**ElageR:** Installation per Paket (deb/rpm, Windows-Installer) oder Archiv.
+**ElagER:** Installation per Paket (deb/rpm, Windows-Installer) oder Archiv.
 Updates heben die Datenbank-Erweiterung an; Releases tragen `SHA256SUMS`.
 Vor jedem Update ist eine Datensicherung zu machen.
 
@@ -738,7 +738,7 @@ Vor jedem Update ist eine Datensicherung zu machen.
 
 ### 4.2 Benutzer, Rollen und Rechte
 
-**ElageR:**
+**ElagER:**
 
 - Anmeldung mit eigenen Benutzern (`elager user add|passwd|list|disable|enable`
   oder Einstellungen → Benutzer); Kennwörter als argon2id-Hash; Sitzungen
@@ -753,7 +753,7 @@ Vor jedem Update ist eine Datensicherung zu machen.
   für Steuerberatung oder Außenprüfung). Abhilfe siehe 4.6.
 - Benutzer werden gesperrt, nicht gelöscht; ein gesperrter Benutzer verliert
   seine Sitzungen sofort.
-- Ohne Benutzer und ohne Token im Netz kann jeder lesen und buchen; ElageR
+- Ohne Benutzer und ohne Token im Netz kann jeder lesen und buchen; ElagER
   warnt im Log und in der Oberfläche. Für die Buchhaltung ist die Anmeldung
   Pflicht.
 
@@ -767,7 +767,7 @@ Vor jedem Update ist eine Datensicherung zu machen.
 
 ### 4.3 Zugriffsschutz und Netz
 
-**ElageR:** ElageR ist für das eigene Netz gebaut: nicht direkt ins
+**ElagER:** ElagER ist für das eigene Netz gebaut: nicht direkt ins
 Internet, im LAN mit HTTPS und Anmeldung, unterwegs per VPN. Token der
 KI-Schnittstelle wie ein Kennwort behandeln. Einzelheiten: Handbuch,
 Kapitel „Sicherer Betrieb“.
@@ -780,15 +780,15 @@ Bildschirmsperre, Verschlüsselung der Datenträger]]
 **Was zu beschreiben ist:** Was, wie oft, wohin, wie lange gesichert wird
 und wie die Wiederherstellung geprüft ist (GoBD Rz. 103–106).
 
-**ElageR:** Zu sichern sind **zum selben Zeitpunkt**: die Datenbank, der
+**ElagER:** Zu sichern sind **zum selben Zeitpunkt**: die Datenbank, der
 Rechnungsordner (bzw. die ganze Ablage) und die Konfiguration (`elager.ini`,
 `elela.ini`). Die Sicherung gehört auf ein anderes Gerät, eine Kopie außer
 Haus. Die Rücksicherung ist regelmäßig zu üben: auf einem Testrechner
-zurückspielen, ElageR mit `--readonly` starten, Stichproben (Rechnung mit PDF,
+zurückspielen, ElagER mit `--readonly` starten, Stichproben (Rechnung mit PDF,
 Journal, EÜR). Beispiele für SQLite, PostgreSQL und MySQL/MariaDB: Handbuch,
 Kapitel „Löschen, Sichern, Updates“ → „Datensicherung“.
 
-*Falls vorhanden* (ab einer ElageR-Version mit `elager db backup`): Die
+*Falls vorhanden* (ab einer ElagER-Version mit `elager db backup`): Die
 eingebaute Sicherung schreibt je Tabelle eine CSV-Datei, das Schema, ein
 Manifest und `SHA256SUMS`; `elager db restore` spielt sie in eine leere
 Datenbank zurück. Dann hier beschreiben und den Rechnungsordner weiterhin
@@ -812,7 +812,7 @@ organisiert der Betrieb selbst.
 
 ### 4.5 Aufbewahrung und Löschung
 
-**ElageR:** ElageR löscht keine Rechnungen, Buchungen oder Eingangsbelege;
+**ElagER:** ElagER löscht keine Rechnungen, Buchungen oder Eingangsbelege;
 auch `db uninstall --purge` lässt sie stehen. Eine Löschfunktion nach Ablauf
 der Fristen gibt es nicht (**Lücke**: Löschung nach Fristablauf, etwa aus
 Datenschutzgründen, ist bisher nicht vorgesehen; vor Ablauf der Fristen darf
@@ -820,7 +820,7 @@ ohnehin nicht gelöscht werden).
 
 Die Daten müssen während der ganzen Frist **lesbar und maschinell
 auswertbar** bleiben – auch nach einem Wechsel der Software. Bei einem
-Systemwechsel sind ElageR (in der zuletzt genutzten Version) und die
+Systemwechsel sind ElagER (in der zuletzt genutzten Version) und die
 Datenbank so aufzubewahren, dass sie sich wieder starten lassen, oder die
 Daten vollständig in ein Nachfolgesystem zu übernehmen.
 
@@ -835,20 +835,20 @@ Daten vollständig in ein Nachfolgesystem zu übernehmen.
 **Was zu beschreiben ist:** Wie der Betrieb einer Außenprüfung Zugriff
 gewährt (§ 147 Abs. 6 AO, GoBD Rz. 158 ff.).
 
-**ElageR:**
+**ElagER:**
 
 - **Z1 (unmittelbarer Zugriff, nur lesend):** Die Prüferin bzw. der Prüfer
   sieht Journal, Kontoblätter, EÜR, Rechnungen und Belege in der
   Oberfläche. **Lücke:** Es gibt keine Rolle „nur Buchhaltung lesen“ (siehe
   4.2). Abhilfen: (a) eine Kopie aus der Datensicherung auf einem eigenen
-  Rechner zurückspielen und ElageR dort mit `--readonly` starten – dann ist
+  Rechner zurückspielen und ElagER dort mit `--readonly` starten – dann ist
   jedes Schreiben gesperrt; oder (b) Zugriff nur unter Aufsicht einer
   berechtigten Person.
 - **Z2 (mittelbarer Zugriff):** Auswertungen nach Vorgabe der Prüfung durch
-  den Betrieb in ElageR (Filter im Journal, Kontoblatt, Summen und Salden,
+  den Betrieb in ElagER (Filter im Journal, Kontoblatt, Summen und Salden,
   EÜR). Die Rz. 166 wurde 2025 neu gefasst; Einzelheiten mit der
   Steuerberatung klären.
-- **Z3 (Datenüberlassung):** ElageR liefert den DATEV-Buchungsstapel, die
+- **Z3 (Datenüberlassung):** ElagER liefert den DATEV-Buchungsstapel, die
   Debitoren/Kreditoren, die EÜR als CSV und jede Beleg-Datei einzeln
   (Rechnungs-PDF mit XML, Eingangsbeleg im Empfangsformat). *Falls
   vorhanden:* `elager db backup` liefert alle Tabellen als CSV mit Schema.
@@ -874,7 +874,7 @@ Rücksicherung nach 4.4]]
 Zeitgerechtheit und Unveränderbarkeit sichern, und wie ihre Durchführung
 nachgewiesen wird (GoBD Rz. 100–102).
 
-**In ElageR eingebaute Kontrollen**
+**In ElagER eingebaute Kontrollen**
 
 | Kontrolle | Wirkung |
 | --- | --- |
@@ -901,7 +901,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 | Abstimmung Bankkonto ↔ Journal (Saldo je Monatsende) | [[…]] | [[monatlich]] | [[Kontoblatt mit Kontoauszug, abgezeichnet]] |
 | Abstimmung PayPal, Kasse | [[…]] | [[…]] | [[…]] |
 | Offene Posten und Verbindlichkeiten durchsehen | [[…]] | [[…]] | [[…]] |
-| Festschreiben | [[…]] | [[…]] | Liste der Perioden in ElageR |
+| Festschreiben | [[…]] | [[…]] | Liste der Perioden in ElagER |
 | Benutzer und Rollen überprüfen | [[…]] | [[jährlich]] | [[Ausgabe `elager user list`]] |
 | Rücksicherungstest | [[…]] | [[vierteljährlich]] | Protokoll (Anlage A6) |
 | Stichprobe Rechnungs-PDF öffnen (Prüfsumme) | [[…]] | [[…]] | [[…]] |
@@ -911,7 +911,7 @@ nachgewiesen wird (GoBD Rz. 100–102).
 
 ## 6. Lücken und organisatorische Regelungen
 
-Was ElageR (Stand 19.12.2026, `development`) nicht oder nicht vollständig
+Was ElagER (Stand 19.12.2026, `development`) nicht oder nicht vollständig
 leistet. Jede Zeile braucht eine Regelung des Betriebs.
 
 | Nr. | Lücke | Regelung des Betriebs |
@@ -923,7 +923,7 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | L5 | Datenbank-Administrator kann Trigger entfernen | [[Admin-Zugang beschränken, unveränderbare Sicherungen]] |
 | L6 | Rechnungs-PDFs liegen als Dateien außerhalb der Datenbank; keine regelmäßige Gesamtprüfung der Prüfsummen | [[gemeinsame Sicherung, Stichproben]] |
 | L7 | Keine eingebaute Datensicherung (auf `development`); *falls vorhanden* `elager db backup` | [[Sicherungskonzept 4.4]] |
-| L8 | E-Mails selbst (Text, Kopfzeilen) werden nicht in ElageR archiviert, nur Anhänge als Belege | [[Mailarchiv/Postfach aufbewahren]] |
+| L8 | E-Mails selbst (Text, Kopfzeilen) werden nicht in ElagER archiviert, nur Anhänge als Belege | [[Mailarchiv/Postfach aufbewahren]] |
 | L9 | Keine Sichtdarstellung reiner XRechnung-XML | [[Viewer bereithalten]] |
 | L10 | Ersetzendes Scannen: Scanvorgang und Vernichtung der Papierbelege nicht geregelt | [[Original aufbewahren oder Scan-Verfahrensdokumentation]] |
 | L11 | Keine Löschfunktion nach Fristablauf | [[Löschkonzept, frühestens nach Fristende]] |
@@ -933,7 +933,7 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | L15 | DATEV-Format ohne Spezifikation umgesetzt, Import noch nicht geprüft | [[Prüfung durch Steuerberatung, Anlage A9]] |
 | L16 | Zeilen der Anlage EÜR nur nach Bezeichnung; Kontennummern einzelner Buchungsfälle „Steuerberater prüft“ | [[Abstimmung mit Steuerberatung, Anlage A3]] |
 | L17 | Zeitstempel kommen von der Uhr von Server und Datenbank | [[Zeitsynchronisation (NTP) auf beiden]] |
-| L18 | Direkter Zugriff auf die Datenbank (EleLa, Datenbankwerkzeuge) umgeht die Rechteprüfung von ElageR (die Sperr-Trigger gelten weiter) | [[Datenbank-Zugangsdaten nur für …]] |
+| L18 | Direkter Zugriff auf die Datenbank (EleLa, Datenbankwerkzeuge) umgeht die Rechteprüfung von ElagER (die Sperr-Trigger gelten weiter) | [[Datenbank-Zugangsdaten nur für …]] |
 | L19 | Keine Ausstellung von XRechnung für öffentliche Auftraggeber | [[entfällt / anderes Verfahren]] |
 
 ---
@@ -954,7 +954,7 @@ leistet. Jede Zeile braucht eine Regelung des Betriebs.
 | A10 | Bildschirmfoto Mailkonto „Eingangsrechnungen“ (ohne Passwort) | [[ ]] | [[…]] |
 | A11 | Liste der festgeschriebenen Perioden (Verkauf → Buchhaltung → Perioden) | [[ ]] | [[…]] |
 | A12 | Kassenbuch-Regelung (falls Bargeschäfte) | [[ ]] | [[…]] |
-| A13 | ElageR-Dokumentation der eingesetzten Version: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`, `Changelog.md`, Handbuch | [[ ]] | [[…]] |
+| A13 | ElagER-Dokumentation der eingesetzten Version: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`, `Changelog.md`, Handbuch | [[ ]] | [[…]] |
 
 Vorlage für das Rücksicherungsprotokoll (A6):
 
@@ -969,7 +969,7 @@ Vorlage für das Rücksicherungsprotokoll (A6):
 | Begriff | Bedeutung |
 | --- | --- |
 | Belegdatum | Datum des Belegs; bei verspäteten automatischen Buchungen weicht das Buchungsdatum davon ab |
-| DDL-Version | Stand der Datenbank-Erweiterung von ElageR |
+| DDL-Version | Stand der Datenbank-Erweiterung von ElagER |
 | Eigenbeleg | vom Betrieb selbst erstellter Ersatzbeleg für einen fehlenden Originalbeleg |
 | Einlagebeleg | Beleg über eine Sacheinlage aus dem Privatvermögen |
 | EÜR | Einnahmen-Überschuss-Rechnung nach § 4 Abs. 3 EStG |
@@ -1030,7 +1030,7 @@ andere ist zusammengefasst.
     <https://www.zdh.de/ueber-uns/fachbereich-steuern-und-finanzen/umsatzsteuer/zweites-bmf-schreiben-zur-verpflichtenden-e-rechnung/>.
 13. BMF, „Ergänzende Informationen zur Datenträgerüberlassung“, Stand
     28.11.2019 (Beschreibungsstandard, Verweis aus GoBD Rz. 178).
-14. ElageR-Dokumentation: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`,
+14. ElagER-Dokumentation: `docs/BUCHHALTUNG.md`, `docs/ANGEBOT-RECHNUNG.md`,
     `docs/DATENMODELL.md`, Handbuch unter `site/content/handbuch/`.
 
 ---

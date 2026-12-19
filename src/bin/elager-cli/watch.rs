@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Change notifications for a folder (the library clone): file-system events
 //! through the `notify` crate (inotify on Linux, FSEvents on macOS,

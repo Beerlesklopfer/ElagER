@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Projects and bills of material (`projekt`, `projektpos`): availability
@@ -66,7 +66,7 @@ pub async fn placeholders(db: &Db) -> Result<crate::files::Placeholders> {
     Ok(ph)
 }
 
-/// ElageR's own table of the projects in the trash ([`super::projecttrash`],
+/// ElagER's own table of the projects in the trash ([`super::projecttrash`],
 /// extension v21). EleLa's `projekt.Geloescht` is its sync tombstone, never used.
 pub const TRASH_TABLE: &str = "elager_projekt_papierkorb";
 
@@ -860,7 +860,7 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
     if data.get("bezeichnung").and_then(Value::to_text).map(|s| s.trim().is_empty()).unwrap_or(true) {
         return Err(invalid("Bezeichnung fehlt"));
     }
-    // EleLa's sync tombstone `Geloescht` is not ElageR's to set (the trash is projecttrash)
+    // EleLa's sync tombstone `Geloescht` is not ElagER's to set (the trash is projecttrash)
     for k in ["id_id_version", "projektversion_id", "geloescht"] {
         data.shift_remove(k);
     }
@@ -892,7 +892,7 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<(
         }
     }
     // versioning columns only change through freezing/unfreezing; EleLa's sync
-    // tombstone `Geloescht` is not ElageR's to set (the trash is projecttrash)
+    // tombstone `Geloescht` is not ElagER's to set (the trash is projecttrash)
     for k in ["id_id_version", "projektversion_id", "geloescht"] {
         data.shift_remove(k);
     }

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 'use strict';
@@ -17,7 +17,7 @@ function viewHtml(cspSource, nonce) {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ElageR Kamera</title>
+<title>ElagER Kamera</title>
 <style>
   body { margin: 0; padding: 6px; color: var(--vscode-foreground); font: var(--vscode-font-size) var(--vscode-font-family); }
   .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 6px; }
@@ -43,7 +43,7 @@ function viewHtml(cspSource, nonce) {
 <body>
 <div class="row">
   <button id="ask" class="primary" title="Aktuelles Kamerabild als PNG an den Claude-Chat anhängen (Strg+Alt+K)">KI fragen</button>
-  <button id="snap" title="Bild an der Werkbank festhalten (wie der Snapshot-Knopf in ElageR)">Snapshot</button>
+  <button id="snap" title="Bild an der Werkbank festhalten (wie der Snapshot-Knopf in ElagER)">Snapshot</button>
   <button id="release" hidden title="Festgehaltenes Bild freigeben, zurück zum Livebild">Freigeben</button>
   <span id="busy" class="muted"></span>
 </div>
@@ -103,7 +103,7 @@ function viewHtml(cspSource, nonce) {
     st.textContent = '';
     if (tabs.length > 1) {
       const sel = document.createElement('select');
-      sel.title = 'Arbeitsplatz (ElageR-Reiter mit Kamera)';
+      sel.title = 'Arbeitsplatz (ElagER-Reiter mit Kamera)';
       for (const t of tabs) {
         const o = document.createElement('option');
         o.value = String(t.client_id);

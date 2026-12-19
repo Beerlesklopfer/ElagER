@@ -1,6 +1,6 @@
-/* SPDX-FileCopyrightText: 2026 ElageR contributors */
+/* SPDX-FileCopyrightText: 2026 ElagER contributors */
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* ElageR design tokens – colours taken from the printed circuit board:
+/* ElagER design tokens – colours taken from the printed circuit board:
    solder mask green, copper, silkscreen white, bench grey. */
 :root {
   --mask: #0f4f46;        /* solder mask: navigation rail */

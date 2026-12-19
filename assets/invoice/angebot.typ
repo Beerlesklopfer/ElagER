@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Angebotsvorlage von ElageR (Typst, https://typst.app/docs), Briefbogen nach
+// Angebotsvorlage von ElagER (Typst, https://typst.app/docs), Briefbogen nach
 // DIN 5008 Form B wie die Rechnung.
 //
 // Anpassen: diese Datei als `vorlage/angebot.typ` in den Rechnungsordner des
-// Servers kopieren und dort ändern; ElageR nimmt dann sie statt der
+// Servers kopieren und dort ändern; ElagER nimmt dann sie statt der
 // eingebauten. Die Variable `data` enthält alle Angaben des Angebots (Beträge
 // schon deutsch formatiert), `data.logo` den Dateinamen des Logos oder none,
 // `data.gueltig_bis` das Datum, bis zu dem das Angebot gilt, und
@@ -142,6 +142,10 @@
 #if data.projekt != none [
   #v(-0.3em)
   Projekt: #data.projekt
+]
+#if data.at("ansprechpartner", default: none) != none [
+  #v(-0.3em)
+  Ihr Ansprechpartner: #data.ansprechpartner
 ]
 #v(0.5em)
 #if data.einleitung != "" [

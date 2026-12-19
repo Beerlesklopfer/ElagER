@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Local instance lock for SQLite databases: one ElageR process per database
+//! Local instance lock for SQLite databases: one ElagER process per database
 //! file and OS user on this machine, whatever path (symlink, hard link, other
-//! run dir) it is opened through. The lock is a file in the user's ElageR state
+//! run dir) it is opened through. The lock is a file in the user's ElagER state
 //! dir named after the device and inode of the database file; nothing is
 //! created next to the database (that is EleLa's folder). Two OS users on the
 //! same file do not lock each other out (multi-user operation is no goal).
@@ -65,8 +65,8 @@ pub fn acquire(url: &str, display_url: &str) -> Result<DbLock> {
         let read = |p: &std::path::Path| std::fs::read_to_string(p).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let who = read(f).or_else(|| read(&info));
         crate::daemon::Lasting::taken(format!(
-            "Die Datenbank {display_url} wird bereits von einem anderen ElageR-Prozess benutzt ({}; Sperre {}). \
-             Es darf nur ein ElageR-Prozess je Datenbank laufen.",
+            "Die Datenbank {display_url} wird bereits von einem anderen ElagER-Prozess benutzt ({}; Sperre {}). \
+             Es darf nur ein ElagER-Prozess je Datenbank laufen.",
             who.unwrap_or_else(|| "Halter unbekannt".into()),
             f.display()
         ))

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Mail accounts (`elager_mailkonto`, extension v29; Einstellungen → Mail).
@@ -13,9 +13,12 @@
 //!   MCP or the GUI: they live only in the server's elager.ini, section
 //!   `[Mail.<kurzname>]`, key `Passwort` (or `PasswortDatei`); one password per
 //!   account for SMTP and IMAP. `crate::mail` reads them on use.
-//! * Which account sends: [`pick`] (purpose, else the default account); no
-//!   account at all keeps the old behaviour (`[Mail]` of the elager.ini or the
-//!   local relay).
+//! * Which account sends: the personal mailbox of the user who sends
+//!   ([`personal`], `Benutzer_ID`, v45: at most one account per user), else
+//!   [`pick`] (purpose, else the default account); no account at all keeps
+//!   the old behaviour (`[Mail]` of the elager.ini or the local relay).
+//! * The signature per account (v36) is replaced by the footer of the
+//!   organisation (`domain::mail_footer`, v45); the column stays, unused.
 //! * A password in the ini is bound to the account's connection: changing
 //!   server, port, security or user of such an account (or creating one whose
 //!   short name already has a password) is checked by the caller (the API asks
@@ -84,9 +87,8 @@ pub struct MailAccount {
     pub zwecke: Vec<String>,
     pub standard: bool,
     pub aktiv: bool,
-    /// signature appended below `-- ` (v36; placeholders of the company, see
-    /// `domain::signature`); None: none
-    pub signatur: Option<String>,
+    /// the user whose personal mailbox this is (v45); None: an account of the company
+    pub benutzer_id: Option<i64>,
 }
 
 impl MailAccount {
@@ -98,21 +100,29 @@ impl MailAccount {
     pub fn has_purpose(&self, p: &str) -> bool {
         self.zwecke.iter().any(|z| z == p)
     }
+
+    /// A personal mailbox (v45): it serves only its owner and never a
+    /// purpose, the default or the company-wide fetches.
+    pub fn is_personal(&self) -> bool {
+        self.benutzer_id.is_some()
+    }
 }
 
 const COLS: &str = "ID, Kurzname, Bezeichnung, Absender_Email, Absender_Name, Smtp_Server, Smtp_Port, Smtp_Sicherheit, Smtp_Benutzer, \
                     Imap_Server, Imap_Port, Imap_Sicherheit, Imap_Benutzer, Ordner_Gesendet, Ordner_Eingang, Zwecke, Standard, Aktiv";
 
-/// The column of the signature (v36).
-pub const SIGNATUR_COL: &str = "Signatur";
+/// The column of the owner (v45).
+pub const OWNER_COL: &str = "Benutzer_ID";
 
-/// Longest signature (characters).
-pub const SIGNATUR_MAX: usize = 2000;
+/// The table has the owner column (v45).
+pub fn has_owner(schema: &crate::db::Schema) -> bool {
+    schema.has_col(TABLE, OWNER_COL)
+}
 
-/// The columns read: with the signature where the column exists (v36).
+/// The columns read: with the owner where the column exists (v45).
 fn cols(schema: &crate::db::Schema) -> String {
-    match schema.has_col(TABLE, SIGNATUR_COL) {
-        true => format!("{COLS}, {SIGNATUR_COL}"),
+    match has_owner(schema) {
+        true => format!("{COLS}, {OWNER_COL}"),
         false => COLS.to_string(),
     }
 }
@@ -140,8 +150,7 @@ fn of(r: &Row) -> MailAccount {
         zwecke: parse_purposes(&t("zwecke").unwrap_or_default()),
         standard: r.int("standard").unwrap_or(0) != 0,
         aktiv: r.int("aktiv").unwrap_or(0) != 0,
-        // inner line breaks stay; only trailing blanks of the whole text go
-        signatur: r.text("signatur").map(|s| s.trim_end().replace("\r\n", "\n")).filter(|s| !s.trim().is_empty()),
+        benutzer_id: r.int("benutzer_id"),
     }
 }
 
@@ -158,7 +167,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 
 fn need_table(db: &Db, schema: &crate::db::Schema) -> Result<()> {
     if !available(schema) {
-        return Err(invalid("Mailkonten brauchen die ElageR-Erweiterung v29 (ElageR einmal mit beschreibbarer Datenbank starten oder elager db install)"));
+        return Err(invalid("Mailkonten brauchen die ElagER-Erweiterung v29 (ElagER einmal mit beschreibbarer Datenbank starten oder elager db install)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: Mailkonten lassen sich nicht ändern"));
@@ -200,9 +209,14 @@ pub fn fallbacks(purpose: &str) -> Vec<&str> {
 /// for sending invoices ([`fallbacks`]) –, else the active default account;
 /// None: the elager.ini `[Mail]` (or the local relay).
 pub fn pick<'a>(accounts: &'a [MailAccount], purpose: &str) -> Option<&'a MailAccount> {
-    let active = || accounts.iter().filter(|a| a.aktiv);
+    let active = || accounts.iter().filter(|a| a.aktiv && !a.is_personal());
     let with = |p: &str| active().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
     fallbacks(purpose).into_iter().find_map(with).or_else(|| active().find(|a| a.standard))
+}
+
+/// The personal mailbox of user `user_id`: the active account linked to them.
+pub fn personal(accounts: &[MailAccount], user_id: i64) -> Option<&MailAccount> {
+    accounts.iter().find(|a| a.aktiv && a.benutzer_id == Some(user_id))
 }
 
 /// The purposes asked in turn for the account that holds the project
@@ -214,7 +228,7 @@ pub const PROJECT_FOLDER_PURPOSES: &[&str] = &[PROJEKTE, ANTWORTEN, ALLGEMEIN];
 /// first, then the lowest ID), else the active default account when it has
 /// IMAP; None: no account can hold project folders.
 pub fn pick_imap(accounts: &[MailAccount]) -> Option<&MailAccount> {
-    let usable = || accounts.iter().filter(|a| a.aktiv && a.imap_server.is_some());
+    let usable = || accounts.iter().filter(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some());
     let with = |p: &str| usable().filter(|a| a.has_purpose(p)).min_by_key(|a| (!a.standard, a.id.unwrap_or(i64::MAX)));
     PROJECT_FOLDER_PURPOSES.iter().find_map(|p| with(p)).or_else(|| usable().find(|a| a.standard))
 }
@@ -222,7 +236,7 @@ pub fn pick_imap(accounts: &[MailAccount]) -> Option<&MailAccount> {
 /// Whether replies are matched at all: an active account with IMAP has the
 /// purpose `antworten` or `projekte`.
 pub fn replies_enabled(accounts: &[MailAccount]) -> bool {
-    accounts.iter().any(|a| a.aktiv && a.imap_server.is_some() && (a.has_purpose(ANTWORTEN) || a.has_purpose(PROJEKTE)))
+    accounts.iter().any(|a| a.aktiv && !a.is_personal() && a.imap_server.is_some() && (a.has_purpose(ANTWORTEN) || a.has_purpose(PROJEKTE)))
 }
 
 /// A valid short name (the ini section `[Mail.<kurzname>]`).
@@ -290,12 +304,13 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
     for (k, v) in obj {
         let key = k.to_lowercase();
         // the read-only fields of the view come back unchanged from the GUI
-        if matches!(key.as_str(), "id" | "passwort_in_ini" | "passwort_fehler" | "ini_abschnitt" | "ini_zeilen" | "verwendet_fuer" | "versand") {
+        // the signature (v36) gave way to the footer of the organisation (v45): ignored
+        if matches!(key.as_str(), "id" | "passwort_in_ini" | "passwort_fehler" | "ini_abschnitt" | "ini_zeilen" | "verwendet_fuer" | "versand" | "benutzer" | "signatur") {
             continue;
         }
         if key.contains("pass") || key.contains("secret") || key.contains("kennwort") {
             return Err(invalid(
-                "Passwörter nimmt ElageR hier nicht an: sie stehen nur in der elager.ini des Servers (Abschnitt [Mail.<Kurzname>], Passwort=…)",
+                "Passwörter nimmt ElagER hier nicht an: sie stehen nur in der elager.ini des Servers (Abschnitt [Mail.<Kurzname>], Passwort=…)",
             ));
         }
         match key.as_str() {
@@ -327,20 +342,19 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
             }
             "standard" => a.standard = flag(v, "Standard")?,
             "aktiv" => a.aktiv = flag(v, "Aktiv")?,
-            "signatur" => {
-                a.signatur = match v {
+            "benutzer_id" => {
+                a.benutzer_id = match v {
                     J::Null => None,
-                    J::String(s) => Some(s.trim_end().replace("\r\n", "\n")).filter(|s| !s.trim().is_empty()),
-                    _ => return Err(invalid("Signatur: Text erwartet")),
+                    J::String(s) if s.trim().is_empty() => None,
+                    J::String(s) => Some(s.trim().parse::<i64>().map_err(|_| invalid(format!("Benutzer: „{s}“ ist keine Benutzer-ID")))?),
+                    J::Number(n) => Some(n.as_i64().ok_or_else(|| invalid("Benutzer: ganze Zahl erwartet"))?),
+                    _ => return Err(invalid("Benutzer: Benutzer-ID oder null erwartet")),
                 }
             }
             _ => return Err(invalid(format!("Unbekanntes Feld {k} eines Mailkontos"))),
         }
     }
     let mut errs = vec![];
-    if a.signatur.as_ref().is_some_and(|s| s.chars().count() > SIGNATUR_MAX) {
-        errs.push(format!("Signatur: höchstens {SIGNATUR_MAX} Zeichen"));
-    }
     match check_kurzname(&a.kurzname) {
         Ok(k) => a.kurzname = k,
         Err(e) => errs.push(e.to_string()),
@@ -394,6 +408,12 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
     }
     if a.standard && !a.aktiv {
         errs.push("Ein inaktives Konto kann nicht Standard sein".into());
+    }
+    if a.is_personal() && !a.zwecke.is_empty() {
+        errs.push("Ein persönliches Postfach dient nur seinem Besitzer und hat keine Zwecke".into());
+    }
+    if a.is_personal() && a.standard {
+        errs.push("Ein persönliches Postfach kann nicht Standardkonto sein".into());
     }
     match errs.is_empty() {
         true => Ok(()),
@@ -467,10 +487,18 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
         "standard" => a.standard as i64, "aktiv" => a.aktiv as i64,
     };
     let mut d = d;
-    if tx.schema.has_col(TABLE, SIGNATUR_COL) {
-        d.insert("signatur".into(), t(&a.signatur));
-    } else if a.signatur.is_some() {
-        return Err(invalid("Signatur braucht die ElageR-Erweiterung v36 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+    if has_owner(&tx.schema) {
+        if let Some(uid) = a.benutzer_id {
+            if tx.query_one(&format!("SELECT ID FROM {} WHERE ID = ?", crate::auth::USERS), &[Value::Int(uid)]).await?.is_none() {
+                return Err(not_found(format!("Benutzer #{uid} nicht gefunden")));
+            }
+            if let Some(o) = all.iter().find(|x| x.id != id && x.benutzer_id == Some(uid)) {
+                return Err(conflict(format!("Dieser Benutzer hat schon ein persönliches Postfach: Mailkonto „{}“", o.kurzname)));
+            }
+        }
+        d.insert("benutzer_id".into(), a.benutzer_id.map(Value::Int).unwrap_or(Value::Null));
+    } else if a.benutzer_id.is_some() {
+        return Err(invalid("Persönliche Postfächer brauchen die ElagER-Erweiterung v45 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));

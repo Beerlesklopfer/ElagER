@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Prefill from e-invoices (J2): a ZUGFeRD PDF made by ElageR's own invoice
+//! Prefill from e-invoices (J2): a ZUGFeRD PDF made by ElagER's own invoice
 //! output, XRechnung CII and UBL as pure XML, a PDF without XML, hostile XML.
 //! Invented data only.
 
@@ -44,6 +44,8 @@ pub(crate) fn supplier_doc() -> Doc {
         projekt: None,
         einleitung: einvoice::default_intro(DocType::Rechnung).into(),
         angebot: None,
+        kontakt: None,
+        ansprechpartner: None,
     }
 }
 
@@ -74,7 +76,7 @@ fn xrechnung_cii_prefills() {
     assert_supplier(&r);
 }
 
-/// The ZUGFeRD PDF exactly as ElageR issues it (PDF/A-3 with factur-x.xml).
+/// The ZUGFeRD PDF exactly as ElagER issues it (PDF/A-3 with factur-x.xml).
 pub(crate) fn zugferd_pdf() -> Vec<u8> {
     let doc = supplier_doc();
     let p = crate::domain::invoicepdf::render(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &einvoice::template_data(&doc), &einvoice::cii_xml(&doc), None, doc.datum).unwrap();
@@ -82,10 +84,26 @@ pub(crate) fn zugferd_pdf() -> Vec<u8> {
     p
 }
 
-/// A PDF without XML (ElageR's plain output of the same document).
+/// A PDF without XML (ElagER's plain output of the same document).
 pub(crate) fn plain_pdf() -> Vec<u8> {
     let doc = supplier_doc();
     crate::domain::invoicepdf::render_plain(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &einvoice::template_data(&doc), None, doc.datum).unwrap()
+}
+
+/// A small business has a tax number, no VAT id: the seller's tax number is
+/// read as well (CII scheme FC, UBL tax scheme other than VAT) – the IMAP
+/// fetch recognises own invoices by it.
+#[test]
+fn seller_tax_number_is_read() {
+    let mut doc = supplier_doc();
+    doc.verkaeufer.ustidnr = String::new();
+    doc.verkaeufer.steuernummer = "123/456/78901".into();
+    let r = read("rechnung.xml", einvoice::cii_xml(&doc).as_bytes());
+    assert_eq!((r.lieferant_ustid.as_deref(), r.lieferant_steuernr.as_deref()), (None, Some("123/456/78901")));
+    let ubl = UBL.replace("<cbc:CompanyID>DE987654321</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID>", "<cbc:CompanyID>123/456/78901</cbc:CompanyID><cac:TaxScheme><cbc:ID>FC</cbc:ID>");
+    let r = read("rechnung.xml", ubl.as_bytes());
+    assert_eq!((r.lieferant_ustid.as_deref(), r.lieferant_steuernr.as_deref()), (None, Some("123/456/78901")));
+    assert_eq!(read("rechnung.xml", UBL.as_bytes()).lieferant_steuernr, None);
 }
 
 #[test]

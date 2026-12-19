@@ -1,16 +1,16 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Rechnungsvorlage von ElageR (Typst, https://typst.app/docs), Briefbogen nach
+// Rechnungsvorlage von ElagER (Typst, https://typst.app/docs), Briefbogen nach
 // DIN 5008 Form B.
 //
 // Anpassen: diese Datei als `vorlage/rechnung.typ` in den Rechnungsordner des
-// Servers kopieren und dort ändern; ElageR nimmt dann sie statt der eingebauten.
+// Servers kopieren und dort ändern; ElagER nimmt dann sie statt der eingebauten.
 // Die Variable `data` enthält alle Angaben der Rechnung (Beträge schon deutsch
 // formatiert), `data.logo` den Dateinamen des Logos oder none. Titel, Autor und
-// die angehängte E-Rechnung (factur-x.xml) setzt ElageR selbst – entfernen
+// die angehängte E-Rechnung (factur-x.xml) setzt ElagER selbst – entfernen
 // lässt sie sich deshalb nicht. Schrift ist Liberation Sans (die einzige, die
-// ElageR beim Rendern lädt). Die Pflichtangaben nach § 14 Abs. 4 UStG (Name
+// ElagER beim Rendern lädt). Die Pflichtangaben nach § 14 Abs. 4 UStG (Name
 // und Anschrift beider Seiten, Steuernummer oder USt-IdNr., Datum,
 // Rechnungsnummer, Menge und Art, Leistungsdatum, Entgelt, Steuerhinweis)
 // müssen auf der Rechnung bleiben.
@@ -150,6 +150,10 @@
 #if data.at("angebot", default: none) != none [
   #v(-0.3em)
   Bezug: Angebot #data.angebot
+]
+#if data.at("ansprechpartner", default: none) != none [
+  #v(-0.3em)
+  Ihr Ansprechpartner: #data.ansprechpartner
 ]
 #v(0.5em)
 #if data.einleitung != "" [

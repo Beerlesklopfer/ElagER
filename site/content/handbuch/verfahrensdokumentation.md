@@ -2,11 +2,11 @@
 title: "Verfahrensdokumentation (GoBD)"
 linkTitle: "Verfahrensdokumentation"
 weight: 39
-kurz: "Was eine Verfahrensdokumentation nach GoBD ist, warum Betriebe mit elektronischer Buchführung sie brauchen und wie man die mitgelieferte Vorlage für ElageR ausfüllt."
-description: "Verfahrensdokumentation nach GoBD für Betriebe, die mit ElageR Rechnungen schreiben und ihre EÜR führen: Zweck, Aufbau, Vorlage zum Herunterladen, was ElageR vorbefüllt und welche Lücken der Betrieb selbst regelt."
+kurz: "Was eine Verfahrensdokumentation nach GoBD ist, warum Betriebe mit elektronischer Buchführung sie brauchen und wie man die mitgelieferte Vorlage für ElagER ausfüllt."
+description: "Verfahrensdokumentation nach GoBD für Betriebe, die mit ElagER Rechnungen schreiben und ihre EÜR führen: Zweck, Aufbau, Vorlage zum Herunterladen, was ElagER vorbefüllt und welche Lücken der Betrieb selbst regelt."
 ---
 
-> **Vorlage, keine Steuer- oder Rechtsberatung.** Die Vorlage beschreibt, was ElageR technisch tut. Ob Ihre fertige Verfahrensdokumentation ausreicht, stimmen Sie bitte mit Ihrer Steuerberatung ab.
+> **Vorlage, keine Steuer- oder Rechtsberatung.** Die Vorlage beschreibt, was ElagER technisch tut. Ob Ihre fertige Verfahrensdokumentation ausreicht, stimmen Sie bitte mit Ihrer Steuerberatung ab.
 
 ## Was ist eine Verfahrensdokumentation?
 
@@ -16,7 +16,7 @@ Grundlage sind die **GoBD** (BMF-Schreiben vom 28.11.2019, geändert 2024 und 20
 
 ## Warum auch kleine Betriebe sie brauchen
 
-Die Pflicht gilt unabhängig von der Größe, also auch für Freiberufler und Kleinunternehmer mit EÜR. Fehlt sie, ist das allein noch kein Grund, die Buchführung zu verwerfen – aber ohne Beschreibung lässt sich schwer zeigen, dass Belege vollständig und unverändert sind. Mit ElageR ist ein großer Teil schon vorhanden: Nummernkreise, Sperren, Prüfsummen und Protokolle sind in der Vorlage beschrieben. Was bleibt, sind die Angaben zu Ihrem Betrieb.
+Die Pflicht gilt unabhängig von der Größe, also auch für Freiberufler und Kleinunternehmer mit EÜR. Fehlt sie, ist das allein noch kein Grund, die Buchführung zu verwerfen – aber ohne Beschreibung lässt sich schwer zeigen, dass Belege vollständig und unverändert sind. Mit ElagER ist ein großer Teil schon vorhanden: Nummernkreise, Sperren, Prüfsummen und Protokolle sind in der Vorlage beschrieben. Was bleibt, sind die Angaben zu Ihrem Betrieb.
 
 ## Die Vorlage
 
@@ -29,26 +29,26 @@ Sie ist gegliedert wie die GoBD und die Muster von AWV (Belegablage) und BStBK/D
 
 | Teil | Inhalt |
 |---|---|
-| Kopf und Änderungshistorie | Betrieb, Fassung, Verantwortliche, eingesetzte ElageR-Version; jede Änderung als Zeile |
+| Kopf und Änderungshistorie | Betrieb, Fassung, Verantwortliche, eingesetzte ElagER-Version; jede Änderung als Zeile |
 | 1 Allgemeine Beschreibung | Geltungsbereich, Betrieb, Rechtsgrundlagen mit Aufbewahrungsfristen, Zuständigkeiten, Belegfluss, eingesetzte Systeme |
 | 2 Anwenderdokumentation | Stammdaten, Nummernkreise, Ausgangsrechnungen, Angebote und Bestellungen, Zahlungen, Eingangsbelege mit Scannen und E-Rechnung, Eigen- und Einlagebeleg, manuelle Buchungen, Festschreibung, Kasse, Übergabe an die Steuerberatung |
 | 3 Technische Systemdokumentation | Systemaufbau, Programmversion, Tabellen, Unveränderbarkeit per Trigger, Dateien und SHA-256, Protokolle, Schnittstellen |
 | 4 Betriebsdokumentation | Updates, Benutzer und Rechte, Netz, Datensicherung und Rücksicherung, Aufbewahrung, Datenzugriff der Finanzverwaltung (Z1/Z2/Z3), Notfall |
-| 5 Internes Kontrollsystem | eingebaute Kontrollen von ElageR und Ihre eigenen, mit Nachweis |
-| 6 Lücken | was ElageR nicht leistet und Sie organisatorisch regeln |
+| 5 Internes Kontrollsystem | eingebaute Kontrollen von ElagER und Ihre eigenen, mit Nachweis |
+| 6 Lücken | was ElagER nicht leistet und Sie organisatorisch regeln |
 | 7–10 | Anlagen-Checkliste, Glossar, Quellen, Freigabe mit Unterschrift |
 
 ## So füllen Sie sie aus
 
-1. **Version festhalten:** `elager --version` und `elager db info` in den Kopf eintragen. Die Vorlage beschreibt ElageR 0.5; bei einer anderen Version die Abschnitte mit dem Changelog abgleichen.
+1. **Version festhalten:** `elager --version` und `elager db info` in den Kopf eintragen. Die Vorlage beschreibt ElagER 0.5; bei einer anderen Version die Abschnitte mit dem Changelog abgleichen.
 2. **Platzhalter ersetzen:** Alles in `[[…]]` betrifft Ihren Betrieb – Namen, Zuständigkeiten, Postfach, Scanvorgang, Sicherungsort. Was nicht zutrifft, mit „entfällt, weil …“ beantworten, nicht einfach löschen.
-3. **Vorbefüllten Text prüfen:** Die Absätze „ElageR“ beschreiben das Programm. Streichen Sie, was Sie nicht nutzen (z. B. IMAP-Abruf, PayPal), und prüfen Sie die Einstellungen in Ihrer Installation: Kleinunternehmer, Festschreibungsart, Kontenzuordnung.
-4. **Lücken regeln:** Abschnitt 6 listet, was ElageR nicht abdeckt – etwa eine reine Lese-Rolle für Prüfer, ein Kassenbuch, eine eingebaute Sicherung, die Archivierung der E-Mails selbst. Für jede Zeile tragen Sie Ihre Regelung ein.
+3. **Vorbefüllten Text prüfen:** Die Absätze „ElagER“ beschreiben das Programm. Streichen Sie, was Sie nicht nutzen (z. B. IMAP-Abruf, PayPal), und prüfen Sie die Einstellungen in Ihrer Installation: Kleinunternehmer, Festschreibungsart, Kontenzuordnung.
+4. **Lücken regeln:** Abschnitt 6 listet, was ElagER nicht abdeckt – etwa eine reine Lese-Rolle für Prüfer, ein Kassenbuch, eine eingebaute Sicherung, die Archivierung der E-Mails selbst. Für jede Zeile tragen Sie Ihre Regelung ein.
 5. **Anlagen sammeln:** Bildschirmfotos der Einstellungen, Benutzerliste, Nachweis der Sicherung, Protokoll eines Rücksicherungstests (Vorlage im Abschnitt 7).
 6. **Mit der Steuerberatung abstimmen**, besonders Kontenzuordnung, EÜR-Zeilen, DATEV-Übergabe und ob Sie Papierbelege nach dem Scannen vernichten wollen (dafür braucht es eine eigene Scan-Verfahrensdokumentation).
-7. **Freigeben und datieren**, alte Fassungen aufbewahren. Bei jedem ElageR-Update und jeder Änderung im Ablauf die Änderungshistorie ergänzen.
+7. **Freigeben und datieren**, alte Fassungen aufbewahren. Bei jedem ElagER-Update und jeder Änderung im Ablauf die Änderungshistorie ergänzen.
 
-## Was ElageR schon mitbringt
+## Was ElagER schon mitbringt
 
 Kurz, ausführlich in der Vorlage und in den Kapiteln [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}}) und [Löschen, Sichern, Updates]({{< relref "betrieb.md" >}}):
 
@@ -61,6 +61,6 @@ Kurz, ausführlich in der Vorlage und in den Kapiteln [Verkauf: Rechnungen]({{< 
 
 ## Ehrlich: was fehlt
 
-Die Vorlage nennt jede bekannte Lücke beim Namen (Abschnitt 6). Die wichtigsten: Buchhaltung lesen und schreiben brauchen dasselbe Recht `einstellungen` – eine reine Lese-Rolle für die Außenprüfung gibt es noch nicht (Abhilfe: eine zurückgespielte Sicherung mit `--readonly` starten). Ein Export nach dem Beschreibungsstandard der Finanzverwaltung fehlt. Das Änderungsprotokoll speichert, wer wann eine Zeile geändert hat, aber nicht den alten Wert. ElageR führt kein Kassenbuch. Die Datensicherung organisiert der Betrieb selbst, sofern seine ElageR-Version noch kein `elager db backup` hat.
+Die Vorlage nennt jede bekannte Lücke beim Namen (Abschnitt 6). Die wichtigsten: Buchhaltung lesen und schreiben brauchen dasselbe Recht `einstellungen` – eine reine Lese-Rolle für die Außenprüfung gibt es noch nicht (Abhilfe: eine zurückgespielte Sicherung mit `--readonly` starten). Ein Export nach dem Beschreibungsstandard der Finanzverwaltung fehlt. Das Änderungsprotokoll speichert, wer wann eine Zeile geändert hat, aber nicht den alten Wert. ElagER führt kein Kassenbuch. Die Datensicherung organisiert der Betrieb selbst, sofern seine ElagER-Version noch kein `elager db backup` hat.
 
 Eine spätere Version soll Teile der Vorlage automatisch aus den Einstellungen vorbefüllen (Betriebsdaten, Version, Benutzer und Rollen, Festschreibungsart).

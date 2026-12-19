@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! "In KiCad öffnen" with a git checkout of the project (servers with project
 //! repositories, links with `project=<id>`), run by the daemon:
@@ -11,7 +11,7 @@
 //!    not be pushed must survive a reboot);
 //! 3. start KiCad with the project file and `ELAGER_LIB` = the library clone;
 //! 4. refresh the lock while KiCad runs (`PUT`, every `[Projekte] Erneuern` s);
-//! 5. when KiCad has ended: commit what changed (author = ElageR user,
+//! 5. when KiCad has ended: commit what changed (author = ElagER user,
 //!    `<user>@<workstation>`), push, release the lock (`DELETE`), delete the copy.
 //!
 //! When the push or the release fails, copy and lock stay, the user is told,
@@ -441,7 +441,7 @@ async fn open_inner(paths: &Paths, creds: &Creds, link: &KicadLink, id: i64, nam
         }
     };
     if let Some(r) = &rescued {
-        notify(&format!("ElageR: Kopie von Projekt „{name}“ beiseitegelegt"), &format!("Eine Kopie ohne gültigen Zustand lag im Weg; sie liegt jetzt in {} (elager-cli projects status)", r.display()));
+        notify(&format!("ElagER: Kopie von Projekt „{name}“ beiseitegelegt"), &format!("Eine Kopie ohne gültigen Zustand lag im Weg; sie liegt jetzt in {} (elager-cli projects status)", r.display()));
     }
     let Some(file) = locate_file(dir, &link.segments, folder) else {
         // nothing was opened: the lock taken just now and the fresh clone go again
@@ -719,7 +719,7 @@ fn close_readonly_reported(paths: &Paths, dir: &Path, notify: crate::daemon::Not
         Ok(Some((to, files))) => {
             let msg = format!("In der Nur-lesen-Kopie sind neue Dateien entstanden ({}); sie liegt jetzt in {} und wird nicht gelöscht (elager-cli projects status)", gitc::files_summary(&files), to.display());
             eprintln!("{what}: {msg}");
-            notify(&format!("ElageR: Nur-lesen-Kopie von {what} aufbewahrt"), &msg);
+            notify(&format!("ElagER: Nur-lesen-Kopie von {what} aufbewahrt"), &msg);
         }
         Err(e) => eprintln!("{what}: {e:#}"),
     }
@@ -837,7 +837,7 @@ async fn watch(paths: &Paths, dir: &Path, mut child: Option<std::process::Child>
                         let mut m = load_meta(dir).unwrap_or_else(|| meta.clone());
                         m.error = Some(problem.clone());
                         let _ = save_meta(dir, &m);
-                        notify(&format!("ElageR: Sperre von Projekt „{}“", meta.name), &problem);
+                        notify(&format!("ElagER: Sperre von Projekt „{}“", meta.name), &problem);
                         told = Some(problem);
                     }
                 } else {
@@ -936,7 +936,7 @@ async fn finish_reported(paths: &Paths, dir: &Path, notify: crate::daemon::Notif
     match r {
         Ok(msg) => {
             eprintln!("{msg}");
-            notify("ElageR: Projekt übertragen", &msg);
+            notify("ElagER: Projekt übertragen", &msg);
         }
         Err(e) => {
             let e = format!("{e:#}");
@@ -950,7 +950,7 @@ async fn finish_reported(paths: &Paths, dir: &Path, notify: crate::daemon::Notif
             eprintln!("Projekt #{} „{}“ nicht übertragen: {e}", m.project, m.name);
             if !again {
                 notify(
-                    &format!("ElageR: Projekt „{}“ nicht hochgeladen", m.name),
+                    &format!("ElagER: Projekt „{}“ nicht hochgeladen", m.name),
                     &format!("{e}\nDie Kopie und die Sperre bleiben; neuer Versuch automatisch oder mit: elager-cli projects push {}", m.key()),
                 );
             }
@@ -1758,7 +1758,7 @@ mod tests {
         let copy = checkout_dir(&p, "https://e.lan", 7, None);
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
         git(d.path(), &["clone", "-q", bare.to_str().unwrap(), copy.to_str().unwrap()]);
-        std::fs::write(copy.join(".gitignore"), "# as ElageR writes it (gitrepo::KICAD_GITIGNORE, excerpt)\n*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n").unwrap();
+        std::fs::write(copy.join(".gitignore"), "# as ElagER writes it (gitrepo::KICAD_GITIGNORE, excerpt)\n*.lck\n~*.lck\n*.kicad_prl\n*-backups/\nfp-info-cache\n").unwrap();
         std::fs::write(copy.join("N.kicad_pro"), "{}").unwrap();
         git(&copy, &["add", "-A"]);
         git(&copy, &["commit", "-qm", "erst"]);

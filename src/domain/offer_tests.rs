@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Offers on SQLite (EleLa's reference schema with `kosten`/`kostenpos`):
@@ -184,7 +184,7 @@ async fn draft_finalize_lock_and_eleela_rows() {
     assert_eq!(name, format!("AN{}-0001.pdf", year()));
     assert!(bytes.starts_with(b"%PDF-"));
     assert!(db.scalar(&format!("SELECT DAngebot FROM kosten WHERE ID = {id}"), &[]).await.unwrap().to_text().is_some());
-    // locked: no change through ElageR or SQL, only the status
+    // locked: no change through ElagER or SQL, only the status
     assert!(update_draft(&db, &actor(), id, &DraftPatch { bezeichnung: Some("Neu".into()), ..Default::default() }).await.is_err());
     assert!(db.execute_raw(&format!("UPDATE elager_angebot SET Kunde_Name = 'X' WHERE Kosten_ID = {id}")).await.is_err(), "header locked");
     assert!(db.execute_raw("UPDATE elager_angebotpos SET Bezeichnung = 'X'").await.is_err(), "lines locked");
@@ -276,7 +276,7 @@ async fn settings_and_mail() {
     // recipients by purpose angebot before the address's e-mail
     let row = crate::domain::address_emails::AdrEmailInput { zweck: Some("angebot".into()), email: "einkauf@example.com".into(), ..Default::default() };
     crate::domain::address_emails::replace(&db, &actor(), 1, &[row]).await.unwrap();
-    let p = prepare(&db, Default::default(), id).await.unwrap();
+    let p = prepare(&db, Default::default(), &actor(), id).await.unwrap();
     assert!(p.entwurf);
     assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("einkauf@example.com", "angebot"));
     assert_eq!(p.betreff, "Unser Angebot {{nummer}}");
@@ -318,7 +318,7 @@ async fn settings_and_mail() {
 // database with the sales and offer tables, adr and projekt)
 // ---------------------------------------------------------------------------
 
-/// EleLa's `kosten`/`kostenpos` with the columns ElageR writes.
+/// EleLa's `kosten`/`kostenpos` with the columns ElagER writes.
 async fn server_tables(db: &Db) {
     for t in ["kostenpos", "kosten"] {
         db.execute_raw(&format!("DROP TABLE IF EXISTS {t}")).await.unwrap();
@@ -379,8 +379,9 @@ async fn offer_draft_and_signature() {
     use crate::domain::doc_drafts;
     let (_dir, db, store) = setup(true).await;
     let id = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("Gerät", "1", "50")]), ..Default::default() }).await.unwrap();
-    let st = crate::mail::Status { signatur: Some("{{firma}}".into()), ..Default::default() };
-    let p = prepare(&db, st, id).await.unwrap();
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{firma}}"), true).await.unwrap();
+    let st = crate::mail::Status::default();
+    let p = prepare(&db, st, &actor(), id).await.unwrap();
     assert!(p.text.ends_with("\n\n-- \nMusterwerkstatt Elektronik"), "{}", p.text);
     let (mut cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
     let fake = std::sync::Arc::new(tokio::sync::Mutex::new(crate::mailapp::store::fake::FakeStore::new(&[("INBOX", None)])));
@@ -404,4 +405,25 @@ async fn offer_draft_and_signature() {
     assert!(warn.is_empty() && projects.is_empty());
     let o = get(&db, id).await.unwrap();
     assert!(o.versand.len() == 1 && o.versand[0].ok);
+}
+
+/// The footer is added after the text is rendered: a value in it that looks
+/// like a placeholder (here the clerk's display name) stays as written, as in
+/// the invoice mail.
+#[tokio::test]
+async fn footer_values_are_not_rendered_twice() {
+    use crate::auth::{create_user, hash_password, update_profile, NewUser, ProfilePatch};
+    let (_dir, db, store) = setup(true).await;
+    let h = hash_password("geheim123").unwrap();
+    let u = create_user(&db, &Actor::new("t"), &NewUser { name: "test".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
+    let p = ProfilePatch { anzeigename: Some(Some("Anna {{firma}} {{nummer}}".into())), ..Default::default() };
+    update_profile(&db, &Actor::new("test"), u.id, &p).await.unwrap();
+    crate::domain::mail_footer::save(&db, &actor(), Some("{{sachbearbeiter}}"), true).await.unwrap();
+    db.execute_raw("UPDATE adr SET EMail = 'erika@example.com' WHERE ID = 1").await.unwrap();
+    let id = create(&db, &actor(), &NewOffer { adr_id: Some(1), positionen: Some(vec![li("Gerät", "1", "50")]), ..Default::default() }).await.unwrap();
+    let (cfg, stub) = crate::mail::Config::stub("angebot@example.org", true);
+    send(&db, &store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, abschliessen: true, ..Default::default() }).await.unwrap();
+    let raw = stub.messages().await[0].1.clone();
+    let body = raw.replace("=\r\n", "").replace("=7B", "{").replace("=7D", "}");
+    assert!(body.contains("Anna {{firma}} {{nummer}}"), "{body}");
 }

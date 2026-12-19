@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Invoices on SQLite: draft, issue (gap-free numbers, rollback on a failing
@@ -158,6 +158,48 @@ async fn small_business_issue_end_to_end() {
     assert!(pdf(&db, &store, id).await.unwrap_err().to_string().contains("verändert"));
 }
 
+/// A user with a profile (v45): the issued invoice names the clerk in the
+/// PDF header and as seller contact (BG-6: BT-41/42/43) of the e-invoice;
+/// the snapshot stays when the profile changes later. The fixture goes
+/// through Mustang in CI.
+#[tokio::test]
+async fn issue_with_clerk_names_the_contact() {
+    let (_dir, db, store) = setup(true).await;
+    let h = crate::auth::hash_password("geheim123").unwrap();
+    let u = crate::auth::create_user(&db, &actor(), &crate::auth::NewUser { name: "test".into(), rolle: Some(serde_json::json!("admin")), ..Default::default() }, h).await.unwrap();
+    let p = crate::auth::ProfilePatch {
+        anzeigename: Some(Some("Anna Muster".into())),
+        funktion: Some(Some("Inhaberin".into())),
+        telefon: Some(Some("0123 456789".into())),
+        email: Some(Some("anna@example.org".into())),
+    };
+    crate::auth::update_profile(&db, &actor(), u.id, &p).await.unwrap();
+    let id = draft(&db, 2, vec![li("Steuerplatine Typ A", "2", "18.40")]).await;
+    // the preview names who would be the clerk, nothing stored yet
+    assert!(crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().is_none());
+    let r = issue(&db, &store, &actor(), id).await.unwrap();
+    let (_, bytes) = pdf(&db, &store, id).await.unwrap();
+    let (xml, _) = read_pdf(&bytes);
+    let flat: String = xml.lines().map(str::trim).collect();
+    assert!(
+        flat.contains(
+            "<ram:DefinedTradeContact><ram:PersonName>Anna Muster</ram:PersonName><ram:TelephoneUniversalCommunication><ram:CompleteNumber>0123 456789</ram:CompleteNumber></ram:TelephoneUniversalCommunication><ram:EmailURIUniversalCommunication><ram:URIID>anna@example.org</ram:URIID></ram:EmailURIUniversalCommunication></ram:DefinedTradeContact><ram:PostalTradeAddress>"
+        ),
+        "{xml}"
+    );
+    // only the seller has a contact
+    assert_eq!(xml.matches("DefinedTradeContact>").count(), 2, "{xml}");
+    let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+    assert!(text.contains("Ihr Ansprechpartner: Anna Muster, Inhaberin, Tel. 0123 456789, E-Mail anna@example.org"), "{text}");
+    fixture("kleinunternehmer-ansprechpartner", &bytes, &xml);
+    // a later profile change leaves the invoice's clerk as it was
+    let p = crate::auth::ProfilePatch { anzeigename: Some(Some("Anna Neu".into())), ..Default::default() };
+    crate::auth::update_profile(&db, &actor(), u.id, &p).await.unwrap();
+    let c = crate::domain::clerk::get(&db, "rechnung", id).await.unwrap().unwrap();
+    assert_eq!((c.name.as_str(), c.benutzer_id), ("Anna Muster", Some(u.id)));
+    assert_eq!(r.nummer, get(&db, id).await.unwrap().nummer.unwrap());
+}
+
 #[tokio::test]
 async fn small_business_b2b_with_vat_id() {
     let (_dir, db, store) = setup(true).await;
@@ -240,7 +282,7 @@ async fn draft_preview_and_zero_total() {
     assert!(inv.pruefung.iter().any(|m| m.contains("Gesamtbetrag ist 0")), "{:?}", inv.pruefung);
     assert!(issue(&db, &store, &actor(), id).await.is_err());
     // the preview renders the draft without taking a number or storing a file
-    let pdf = preview(&db, &store, id).await.unwrap();
+    let pdf = preview_as(&db, &store, id, "").await.unwrap();
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
     assert!(text.contains("ENTWURF"), "{text}");
     // no electronic invoice attached: a saved preview cannot be read in as an invoice
@@ -578,13 +620,66 @@ async fn previous_year_over_the_limit_blocks() {
 // with the v24 snapshots, row locks and parameters instead of subselects
 // ---------------------------------------------------------------------------
 
-/// A database with the ElageR base, the sales tables and the few EleLa
+/// The EleLa tables a goods receipt reads and writes (part, variant, box,
+/// place, movement, order line, offer), with the columns of EleLa v4 that
+/// ElagER uses; automatic IDs (no `param` row needed on MariaDB).
+pub(crate) fn elela_stock_tables(b: Backend) -> Vec<String> {
+    let (id, dbl, ts) = match b {
+        Backend::Postgres => ("ID SERIAL PRIMARY KEY", "DOUBLE PRECISION", "TIMESTAMP"),
+        _ => ("ID INTEGER NOT NULL AUTO_INCREMENT PRIMARY KEY", "DOUBLE", "DATETIME"),
+    };
+    let stamp = format!("AendDatum {ts}, IDGUID CHAR(38), IDGUIDT {dbl}, Geloescht INTEGER");
+    let tables = ["bestellen", "bauteilbewegung", "bauteilkiste", "bauteiladr", "kiste", "bauteilvariante", "gehause", "bauteil", "tree_typ"];
+    let mut v: Vec<String> = tables
+        .iter()
+        .map(|t| match b {
+            Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
+            _ => format!("DROP TABLE IF EXISTS {t}"),
+        })
+        .collect();
+    v.extend([
+        format!("CREATE TABLE tree_typ ({id}, ID_ID INTEGER, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, BarFormat VARCHAR(40), Bemerkung TEXT, {stamp})"),
+        format!("CREATE TABLE bauteil ({id}, tree_typ_ID INTEGER NOT NULL, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, Beschreibung TEXT, Info VARCHAR(255), {stamp})"),
+        format!("CREATE TABLE gehause ({id}, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, SMD INTEGER, {stamp})"),
+        format!(
+            "CREATE TABLE bauteilvariante ({id}, Bauteil_ID INTEGER NOT NULL, Gehause_ID INTEGER, Adr_ID INTEGER, Foto_ID INTEGER, Bezeichnung VARCHAR(100), \
+             ArtikelNr VARCHAR(40), SMD INTEGER NOT NULL DEFAULT 0, SMD_Text VARCHAR(50), EPreis {dbl}, VPreis {dbl}, Barcode VARCHAR(30), Art INTEGER, \
+             Einheit VARCHAR(40), MengeBestellen {dbl}, Status INTEGER NOT NULL DEFAULT 0, {stamp})"
+        ),
+        format!("CREATE TABLE kiste ({id}, Foto_ID INTEGER, Bezeichnung VARCHAR(100) NOT NULL, Nummer INTEGER, Lagerort VARCHAR(100), Groesse VARCHAR(100), Bemerkung TEXT, Barcode VARCHAR(30), ID_ID INTEGER, Status INTEGER, {stamp})"),
+        format!(
+            "CREATE TABLE bauteilkiste ({id}, Bauteil_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER NOT NULL, Kiste_ID INTEGER, Foto_ID INTEGER, Projekt_ID INTEGER, \
+             Bezeichnung VARCHAR(100), Menge {dbl}, MengeRes {dbl}, MengeV {dbl}, MengeMin {dbl}, Status INTEGER NOT NULL DEFAULT 0, Lagernr VARCHAR(40), \
+             BWare INTEGER, Bemerkung TEXT, Barcode VARCHAR(30), Einzel INTEGER, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bauteilbewegung ({id}, Bauteil_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER NOT NULL, Bestellen_ID INTEGER, Projekt_ID INTEGER, \
+             ProjektPos_ID INTEGER, UserName VARCHAR(50), ComputerName VARCHAR(50), Grund VARCHAR(200), PMMenge {dbl}, Menge {dbl}, Datum {ts}, \
+             BauteilKiste_ID INTEGER, Fracht VARCHAR(50), EPreis {dbl}, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bauteiladr ({id}, Bauteil_ID INTEGER NOT NULL, Adr_ID INTEGER NOT NULL, BauteilVariante_ID INTEGER, BestellNr VARCHAR(50), \
+             EPreis {dbl}, EPMenge INTEGER, VPEMenge {dbl}, DivMenge {dbl}, Rabatt {dbl}, EPreisM {dbl}, MengeEP {dbl}, {stamp})"
+        ),
+        format!(
+            "CREATE TABLE bestellen ({id}, Bauteil_ID INTEGER, BauteilVariante_ID INTEGER, Foto_ID INTEGER, Projekt_ID INTEGER, Bezeichnung VARCHAR(100), \
+             Auftrag VARCHAR(50), Menge {dbl}, Status INTEGER, SDatum DATE, Termin1 DATE, Termin2 DATE, Archiv INTEGER, Bemerkung TEXT, Info VARCHAR(255), \
+             UseLief12 INTEGER, Lief_MengeVPE {dbl}, Lief_MengeVPESum {dbl}, Lager_MengeVPESum {dbl}, \
+             Lief1_Adr_ID INTEGER, Lief1_BauteilAdr_ID INTEGER, Lief1_BestellNr VARCHAR(50), Lief1_MengeVPE {dbl}, Lief1_EPreis {dbl}, Lief1_GPreis {dbl}, Lief1_Rabatt {dbl}, \
+             Lief2_Adr_ID INTEGER, Lief2_BauteilAdr_ID INTEGER, Lief2_BestellNr VARCHAR(50), Lief2_MengeVPE {dbl}, Lief2_EPreis {dbl}, Lief2_GPreis {dbl}, Lief2_Rabatt {dbl}, \
+             Kennz INTEGER, Prio INTEGER, BauteilKiste_ID INTEGER, Fracht VARCHAR(50), {stamp})"
+        ),
+    ]);
+    v
+}
+
+/// A database with the ElagER base, the sales tables and the few EleLa
 /// columns invoices read (`adr`, `projekt`).
 async fn fresh_server_db(url: String) -> Db {
-    use crate::db::{ddl, ddl_datev, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_sales, ConnectOptions};
+    use crate::db::{ddl, ddl_bank, ddl_datev, ddl_incoming, ddl_journal, ddl_ledger, ddl_offers, ddl_orderconf, ddl_sales, ConnectOptions};
     let db = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
     let incoming = ddl_incoming::INCOMING_TABLES.iter().rev().chain(std::iter::once(&ddl_incoming::MAIL_TABLE));
-    for t in [&ddl_datev::TABLE, &ddl_ledger::TABLE].into_iter().chain(incoming).chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
+    for t in ddl_orderconf::TABLES.iter().rev().chain(ddl_bank::BANK_TABLES.iter().rev()).chain([&ddl_datev::TABLE, &ddl_ledger::TABLE]).chain(incoming).chain(ddl_journal::JOURNAL_TABLES.iter().rev()).chain(ddl_offers::OFFER_TABLES.iter().rev()).chain(ddl_sales::SALES_TABLES.iter().rev()) {
         let s = match db.backend {
             Backend::Postgres => format!("DROP TABLE IF EXISTS {t} CASCADE"),
             _ => format!("DROP TABLE IF EXISTS {t}"),
@@ -627,6 +722,10 @@ async fn fresh_server_db(url: String) -> Db {
     assert!(db.locked_unless(&[], probe, &ddl_ledger::statements(db.backend)).await.unwrap());
     // the DATEV settings (v40)
     assert!(db.locked_unless(&[], probe, &ddl_datev::statements(db.backend)).await.unwrap());
+    // the bank reconciliation (v41)
+    assert!(db.locked_unless(&[], probe, &ddl_bank::statements(db.backend)).await.unwrap());
+    // the order confirmations (v44)
+    assert!(db.locked_unless(&[], probe, &ddl_orderconf::statements(db.backend)).await.unwrap());
     db.reload_schema().await.unwrap();
     db
 }
@@ -733,6 +832,15 @@ async fn server_suite(db: &Db) {
 
     // J5 (v40): the DATEV export
     Box::pin(crate::domain::datev::tests::server_suite(db)).await;
+
+    // J4 (v41): the bank reconciliation
+    Box::pin(crate::domain::bank::tests::server_suite(db, &store)).await;
+
+    // v43: goods received not invoiced (WE/RE)
+    Box::pin(crate::domain::we_re::tests::server_suite(db)).await;
+
+    // v44: order confirmations (uses the bestellen tables of the purchase order suite)
+    Box::pin(crate::domain::orderconf::tests::server_suite(db)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

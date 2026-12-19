@@ -1,8 +1,8 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `elager-cli open-url <link>`: the handler of `elager://` links on the workstation.
 //!
-//! An ElageR server in the network cannot start KiCad on the user's computer, so its
+//! An ElagER server in the network cannot start KiCad on the user's computer, so its
 //! button "In KiCad öffnen" navigates to `elager://kicad?url=<https WebDAV URL of the
 //! project file>`. The desktop hands that link to this command, which checks it
 //! strictly (any web page can produce such a link), mounts the server's `/dav/` with
@@ -368,7 +368,7 @@ pub struct Allow<'a> {
 pub fn run(link: &str, allow: &Allow) -> Result<()> {
     let r = check(link, allow).and_then(|l| open_via_dav(&l));
     if let Err(e) = &r {
-        notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true);
+        notify("ElagER: KiCad-Link nicht geöffnet", &format!("{e:#}"), true);
     }
     r
 }
@@ -411,7 +411,7 @@ pub fn open_via_dav(l: &KicadLink) -> Result<()> {
         None => {
             let note = format!("Projektordner auf {} wird eingebunden …", l.authority());
             eprintln!("{note}");
-            notify("ElageR", &note, false);
+            notify("ElagER", &note, false);
             let mounted = mount(gio, l, GIO_MOUNT_LIMIT);
             // a mount that appeared meanwhile (second click, file manager) is fine too
             let found = locate(gio, &root, l, GIO_INFO_LIMIT)?;
@@ -532,7 +532,7 @@ pub fn fs_limited<T: Send + 'static>(p: &Path, limit: std::time::Duration, f: fn
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn open_via_dav(_l: &KicadLink) -> Result<()> {
-    bail!("KiCad-Links öffnet ElageR bisher nur unter Linux; bitte die WebDAV-Adresse von Hand einbinden")
+    bail!("KiCad-Links öffnet ElagER bisher nur unter Linux; bitte die WebDAV-Adresse von Hand einbinden")
 }
 
 /// The local file of `l` in an existing gvfs mount: asked from gio, else found by name.
@@ -581,7 +581,7 @@ fn mount(gio: &Path, l: &KicadLink, limit: std::time::Duration) -> Result<()> {
     match run_limited(&mut cmd, limit) {
         Ran::Done(o) if o.status.success() => Ok(()),
         Ran::Done(o) => bail!(
-            "{uri} lässt sich nicht einbinden: {}\nEinmal in „Dateien“ → Andere Orte → Mit Server verbinden „{uri}“ öffnen, mit ElageR-Benutzer und Kennwort anmelden und „Passwort dauerhaft speichern“ wählen; danach öffnet der Link ohne Nachfrage.",
+            "{uri} lässt sich nicht einbinden: {}\nEinmal in „Dateien“ → Andere Orte → Mit Server verbinden „{uri}“ öffnen, mit ElagER-Benutzer und Kennwort anmelden und „Passwort dauerhaft speichern“ wählen; danach öffnet der Link ohne Nachfrage.",
             String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("unbekannter Fehler")
         ),
         Ran::Timeout => bail!("Einbinden von {uri} dauert zu lange (keine Antwort vom Server?)"),
@@ -601,7 +601,7 @@ pub fn notify(title: &str, body: &str, critical: bool) {
     }
     let body: String = escape_markup(&body.lines().take(8).collect::<Vec<_>>().join("\n"));
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=ElageR", "--icon=elager-cli"])
+        .args(["--app-name=ElagER", "--icon=elager-cli"])
         .arg(if critical { "--urgency=critical" } else { "--urgency=low" })
         .arg("--")
         .arg(title)
