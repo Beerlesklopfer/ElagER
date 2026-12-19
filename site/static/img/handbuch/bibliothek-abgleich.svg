@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" width="920" height="520" role="img" aria-labelledby="t d" font-family="Arial, Helvetica, sans-serif" font-size="13">
   <title id="t">Abgleich der eigenen KiCad-Bibliothek</title>
   <desc id="d">Auf Arbeitsplatz A speichert KiCad eine Bibliotheksdatei. Der Daemon von elager-cli bemerkt die Änderung, wartet die Ruhezeit ab, committet, holt den Stand des Servers, setzt die eigenen Commits darauf und lädt hoch. Der Server nimmt nur Fast-Forward an und zieht danach seine Arbeitskopie nach, die kicad-cli und WebDAV benutzen. Arbeitsplatz B holt alle 180 Sekunden. Solange KiCad die Bibliothek benutzt, wird nur lokal committet. Bei einem Konflikt hält der Abgleich an, bis der Benutzer ihn löst.</desc>
-  <!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+  <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
   <!-- SPDX-License-Identifier: AGPL-3.0-only -->
   <defs>
     <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

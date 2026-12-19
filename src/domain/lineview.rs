@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The working state of a variant line for the views (files, 3D, Gerber,
@@ -7,14 +7,14 @@
 //! - **Read from git:** the files come from the git objects of the branch
 //!   head (`git archive`), never from the project folder, whose working tree
 //!   stays on the main line; nothing is checked out there.
-//! - **Where:** below ElageR's cache of revision copies
+//! - **Where:** below ElagER's cache of revision copies
 //!   (`<cache>/revisions/linie-p<Projekt>-<Name>-<Commit16>/<Ordner>`), served
 //!   like the copies of released versions (read-only, never a document root).
 //!   One copy per commit: a head that did not move reuses its copy.
 //! - **Cleanup:** the age of a copy is its last use (every request for it
 //!   touches its marker `fertig`). When a line's head moved, its older copies
 //!   go once not used for [`REPLACED_AGE`] (a view may still read them); once
-//!   a day (and at the start of ElageR) copies not used for [`UNUSED_AGE`];
+//!   a day (and at the start of ElagER) copies not used for [`UNUSED_AGE`];
 //!   deleting a variant removes its copies ([`remove_line`]).
 //! - **WebDAV** asks for the head of a line on every request: the commit is
 //!   kept for [`HEAD_TTL`] ([`snapshot_cached`]).
@@ -207,7 +207,7 @@ pub fn remove_unused(cache: &Path, min_age: Duration) -> usize {
     n
 }
 
-/// Start of ElageR and once a day: line copies not used for [`UNUSED_AGE`] go.
+/// Start of ElagER and once a day: line copies not used for [`UNUSED_AGE`] go.
 pub fn remove_stale(cache: Option<PathBuf>) {
     let Some(cache) = cache else { return };
     let n = remove_unused(&cache, UNUSED_AGE);

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The mail app (navigation "Mail", modelled on GNOME Evolution): read the
@@ -135,7 +135,7 @@ pub async fn imap_settings(st: &AppState, a: &MailAccount) -> Result<crate::imap
 }
 
 /// Runs `f` on a pooled connection of account `a` with a time limit. The
-/// connection goes back to the pool after success or a refusal of ElageR
+/// connection goes back to the pool after success or a refusal of ElagER
 /// itself; after an IMAP or network error it is closed.
 pub async fn with_store<T: Send>(st: &AppState, a: &MailAccount, f: impl for<'s> FnOnce(&'s mut ImapStore) -> BoxFuture<'s, Result<T>>) -> Result<T> {
     let settings = imap_settings(st, a).await?;

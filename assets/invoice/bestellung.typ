@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Bestellvorlage von ElageR (Typst, https://typst.app/docs), Briefbogen nach
+// Bestellvorlage von ElagER (Typst, https://typst.app/docs), Briefbogen nach
 // DIN 5008 Form B wie die Rechnung.
 //
 // Anpassen: diese Datei als `vorlage/bestellung.typ` in den Rechnungsordner
-// des Servers kopieren und dort ändern; ElageR nimmt dann sie statt der
+// des Servers kopieren und dort ändern; ElagER nimmt dann sie statt der
 // eingebauten. Die Variable `data` enthält alle Angaben der Bestellung (Beträge
 // schon deutsch formatiert), `data.logo` den Dateinamen des Logos oder none.
 // `data.verkaeufer` ist der eigene Betrieb (Absender und Lieferanschrift),

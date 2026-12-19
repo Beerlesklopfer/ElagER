@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 # Package elager: on purge, remove the nginx site that postinst wrote on the
 # first installation – only while it is exactly as written (its SHA-256 was

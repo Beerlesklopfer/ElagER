@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The IMAP side of the mail folders per project (`domain::projectmail` holds
@@ -932,7 +932,7 @@ pub struct MailItem {
     pub groesse: u32,
     pub anhaenge: Vec<String>,
     pub message_id: Option<String>,
-    /// filed by ElageR: gesendet | antwort (None: put there by hand)
+    /// filed by ElagER: gesendet | antwort (None: put there by hand)
     pub art: Option<String>,
     /// the document of a filed mail: rechnung | angebot | bestellung
     pub beleg: Option<String>,
@@ -950,7 +950,7 @@ pub struct Listing {
     pub hinweis: Option<String>,
 }
 
-/// The mails of folder `folder` (newest first), annotated with what ElageR filed.
+/// The mails of folder `folder` (newest first), annotated with what ElagER filed.
 pub async fn list_with<S: Store>(s: &mut S, folder: &str, filed: &[pm::Filed]) -> Result<(Vec<MailItem>, bool)> {
     s.select(folder, false).await?;
     let mut uids = s.search("ALL").await?;

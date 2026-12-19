@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Build the signed package repositories for the project website:
@@ -105,7 +105,7 @@ if [[ ${#debs[@]} -gt 0 ]]; then
             -o APT::FTPArchive::Release::Codename=stable \
             -o APT::FTPArchive::Release::Architectures=amd64 \
             -o APT::FTPArchive::Release::Components=main \
-            -o APT::FTPArchive::Release::Description="ElageR-Pakete" \
+            -o APT::FTPArchive::Release::Description="ElagER-Pakete" \
             release dists/stable >"$work/Release"
         mv "$work/Release" dists/stable/Release
         "${gpg_sign[@]}" --clearsign -o dists/stable/InRelease dists/stable/Release
@@ -137,7 +137,7 @@ if [[ ${#rpms[@]} -gt 0 ]]; then
     "${gpg_sign[@]}" --armor --detach-sign -o "$rpmdir/repodata/repomd.xml.asc" "$rpmdir/repodata/repomd.xml"
     cat >"$rpmdir/elager.repo" <<EOF
 [elager]
-name=ElageR
+name=ElagER
 baseurl=$url/rpm
 enabled=1
 gpgcheck=1

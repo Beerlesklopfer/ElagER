@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The mail footer of the organisation (extension v45, `elager_mail_vorlage`
@@ -103,7 +103,7 @@ pub async fn get(db: &Db) -> Result<Footer> {
 /// the right (only „Benutzer“, see `api::mail_footer_save`).
 pub async fn save(db: &Db, actor: &Actor, text: Option<&str>, aktiv: bool) -> Result<Footer> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Die Mail-Fußzeile braucht die ElageR-Erweiterung v45 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Die Mail-Fußzeile braucht die ElagER-Erweiterung v45 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: die Fußzeile lässt sich nicht ändern"));

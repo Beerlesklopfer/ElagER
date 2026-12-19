@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! DDL der ElageR-Erweiterung: Zeitstempel- und Benutzer-Trigger plus Audit.
+//! DDL der ElagER-Erweiterung: Zeitstempel- und Benutzer-Trigger plus Audit.
 //!
 //! Die Erweiterung ist rein additiv. Neue Objekte tragen das Präfix
 //! `elager_`; an den EleLa-Tabellen werden ausschließlich Trigger angelegt,
@@ -18,7 +18,7 @@
 //! * `elager_drucker` – (ab v4) eingerichtete Etikettendrucker
 //! * `elager_etikett` – (ab v4) Etiketten einer Kiste (Inhalt, Kiste, Fach) oder
 //!   eines Projekts (Projekt, Gerät) mit ihrem Medium; vor dem Druck prüft
-//!   ElageR, ob es eingelegt ist
+//!   ElagER, ob es eingelegt ist
 //! * `elager_fachraster` – (ab v6) Fachraster einer Kiste (1:1): gesperrte,
 //!   verbundene und vorne/hinten geteilte Fächer; ab v7 auch ihre Kistenart,
 //!   ab v16 die Bezeichnungen der Fächer (`Namen`)
@@ -31,7 +31,7 @@
 //!   Varianten) oder einer Variante: hochgeladene Datei in der Datenbank oder
 //!   Verweis (URL, Pfad); Trigger an `bauteil`/`bauteilvariante` entfernen sie mit
 //!   ihrem Besitzer
-//! * `elager_rolle`   – (ab v14) Rollen der ElageR-Benutzer mit ihren Rechten
+//! * `elager_rolle`   – (ab v14) Rollen der ElagER-Benutzer mit ihren Rechten
 //!   (`bestand`, `teile`, `bestellungen`, `projekte`, `drucken`,
 //!   `einstellungen`, `benutzer`); beim Anlegen kommen `admin`, `lager`,
 //!   `entwickler`, `buchhaltung` und `lesen` hinein
@@ -143,7 +143,7 @@
 //! `elager_reservekiste` (Reservelager); v23 die Verkaufstabellen (`db::ddl_sales`); v24 `elager_firma.Kontenrahmen` und `elager_konto_zuordnung`; v25 `elager_adr_email`, `elager_rechnung_versand` und die Mail-Vorlagen in `elager_firma`; v26 Ansprechpartner (`Anrede`, `Vorname`, `Nachname`, `Du`) in `elager_adr_email`; v27 Bestellungen an Lieferanten (`elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand`, Mail-Vorlage in `elager_firma`); v28 Projektvarianten (`elager_projektlinie`, `elager_projektversion_linie`, `elager_ordnersperre.Variante`); v29 Mailkonten (`elager_mailkonto`); v30 Stückliste je Variante (`elager_linienpos`); v31 Angebote (`elager_angebot`, `elager_angebotpos`, `elager_angebot_versand`, `elager_angebot_vorgabe`, zu EleLas `kosten`/`kostenpos`); v32 Buchungsjournal (`elager_buchung`, `elager_periode`, Buchungsfälle `umsatzsteuer_19`/`umsatzsteuer_7`); v33 Mailordner je Projekt (`elager_projekt_mail`, `elager_mail_ablage`); v34 Mail-App (`elager_mail_link`, Recht `mail` für admin); v35 Eingangsbelege (`elager_eingangsbeleg`, `elager_kreditor`, `elager_eingang_mail`, `elager_buchung.Eingangsbeleg_ID`, Buchungsfälle der Ausgaben, PayPal, Vorsteuer); v36 Entwürfe von Belegmails (`elager_beleg_entwurf`) und die Signatur je Mailkonto (`elager_mailkonto.Signatur`); v37 Privateinlage, Eigen- und Einlagebelege (`elager_eingangsbeleg.Zahlung_Privat`, `.Art`, `.Positionen`, `elager_eingangsbeleg_anhang`, Buchungsfall `privateinlage`); v38 vollständige Kontenrahmen (`elager_konto`), `elager_buchung.Projekt_ID`, Festschreibung nur lückenlos vorwärts, Buchungsfall `privatentnahme`; v39 `elager_eingangsbeleg.Bezug_ID` (ursprünglicher Beleg einer Lieferantengutschrift); v40 Einstellungen des DATEV-Exports (`elager_datev`); v41 Bankabgleich (`elager_kontoauszug`, `elager_bankumsatz`, `elager_bankumsatz_teil`, Buchungsfall `saldenvortrag`); v42 die Sicherungsprozedur `elager_backup` (PostgreSQL-Funktion bzw. MySQL/MariaDB-Prozedur, `db::ddl_backup`); v43 Wareneingang ohne Rechnung (`elager_buchung.Bewegung_ID`, Buchungsfall `we_re_verrechnung`); v44 Auftragsbestätigungen (`elager_auftragsbestaetigung`, `elager_auftragsbestaetigung_pos`, `elager_auftragsbestaetigung_anhang`); v45 persönlicher Absender, Sachbearbeiter und Mail-Fußzeile (`elager_beleg_bearbeiter`, `elager_mail_vorlage`, Profilspalten in `elager_benutzer`, `elager_mailkonto.Benutzer_ID`, `Konto` in den Versandprotokollen; die Signatur des ersten Mailkontos wird Fußzeile). Eine ältere Datenbank wird beim Start (nicht
 //! schreibgeschützt) per [`upgrade`] gehoben.
 //!
-//! Der Benutzer kommt aus der ElageR-Transaktion (PostgreSQL:
+//! Der Benutzer kommt aus der ElagER-Transaktion (PostgreSQL:
 //! `set_config('elager.user', …, true)`, MySQL: `@elager_user`, SQLite:
 //! `elager_session`). Schreibt ein anderes Programm (z. B. EleLa), wird der
 //! Datenbankbenutzer (PostgreSQL/MySQL) bzw. `extern` (SQLite) eingetragen.
@@ -337,7 +337,7 @@ pub async fn upgrade(db: &Db) -> Result<Option<i64>> {
 /// `DROP TRIGGER IF EXISTS` of a trigger created on another connection as a no-op.
 pub async fn run(db: &Db, statements: &[String]) -> Result<()> {
     if statements.iter().any(|s| s == FILL_PATH_HASH || s.starts_with(TRY) || s.starts_with(CHECK)) {
-        bail!("DDL mit ElageR-Markern nur über Db::locked_ddl ausführen");
+        bail!("DDL mit ElagER-Markern nur über Db::locked_ddl ausführen");
     }
     if db.backend == Backend::Sqlite {
         return db.execute_raw(&statements.join(";\n")).await;
@@ -404,7 +404,7 @@ pub fn upgrade_statements(backend: Backend) -> Vec<String> {
 pub async fn uninstall(db: &Db, purge: bool) -> Result<()> {
     let schema = db.schema().await.clone();
     if !schema.has_table("elager_meta") {
-        bail!("ElageR-Erweiterung ist nicht installiert");
+        bail!("ElagER-Erweiterung ist nicht installiert");
     }
     for s in uninstall_statements(db.backend, &stamped_tables(&schema), purge) {
         db.execute_raw(&s).await?;
@@ -494,7 +494,7 @@ fn meta_upsert(backend: Backend, version: i64) -> String {
 
 /// Label media and printers. They follow EleLa's conventions (ID, IDGUID,
 /// IDGUIDT, AendDatum, Bezeichnung), so the generic endpoints keep them like
-/// EleLa's own tables; ElageR fills the maintenance fields itself. They have no
+/// EleLa's own tables; ElagER fills the maintenance fields itself. They have no
 /// stamp/audit triggers (`stamped_tables` leaves `elager_*` out): their changes
 /// do not appear in `elager_audit`.
 ///
@@ -842,7 +842,7 @@ pub const FOLDER_LOCK_COLUMNS_CHECK: &str = "-- elager:check Spalten von elager_
 /// `ID_ID_Version` NULL, the key of the firmware repository), Projekt_GUID its
 /// `IDGUID` (a project ID reused after a delete must not inherit the releases;
 /// the repository keeps it as `elager.projectGuid`), Tag the annotated
-/// tag `fw-<x.y.z>` ElageR made in that repository (unique per project), Version
+/// tag `fw-<x.y.z>` ElagER made in that repository (unique per project), Version
 /// its `x.y.z`, Commit_Sha the tagged commit, Notiz the note, Erstellt_Von and
 /// Erstellt_Am who released it and when. Hardware lists the compatible hardware
 /// revisions as `projektversion` IDs of the same project, separated by commas
@@ -878,7 +878,7 @@ pub fn firmware_statements(backend: Backend) -> Vec<String> {
 /// `ID_ID_Version` NULL), Projekt_GUID and Ref_GUID the `IDGUID`s of project and
 /// release (an ID reused after a delete must not inherit the files; the files
 /// lie in folders named by these GUIDs). Dateiname is the sanitized name, unique
-/// per release (case-insensitive, checked by ElageR), Groesse the size in bytes,
+/// per release (case-insensitive, checked by ElagER), Groesse the size in bytes,
 /// Sha256 the checksum (hex), Mime the type served, Notiz an optional note,
 /// Erstellt_Von and Erstellt_Am who uploaded it and when. The file content is not
 /// in the database: it lies below the server's `releases` folder. Like the label
@@ -918,7 +918,7 @@ pub fn release_file_statements(backend: Backend) -> Vec<String> {
 /// (UTC, no time zone questions between the backends). Rows past Ablauf are
 /// deleted at the server start and with every login; a new password or a
 /// disabled user deletes the user's rows. No IDGUID/AendDatum: nothing outside
-/// ElageR reads or syncs it. Without stamp/audit triggers like the label tables.
+/// ElagER reads or syncs it. Without stamp/audit triggers like the label tables.
 pub fn cli_session_statements(backend: Backend) -> Vec<String> {
     let (id, big) = match backend {
         Backend::Sqlite => ("ID INTEGER PRIMARY KEY AUTOINCREMENT", "INTEGER"),
@@ -947,7 +947,7 @@ pub fn cli_session_statements(backend: Backend) -> Vec<String> {
 /// project row (`ID_ID_Version` NULL); a row counts only while both match, so a
 /// project ID given again after a delete in EleLa is never taken for trashed.
 /// Schluessel is the folder `.elager-trash/<Schluessel>` its files went to,
-/// Geloescht_Am/Geloescht_Von when and by whom (ElageR's clock, local time),
+/// Geloescht_Am/Geloescht_Von when and by whom (ElagER's clock, local time),
 /// Notiz what stayed where it was. EleLa's own `projekt.Geloescht` (a tombstone
 /// for EleLa's sync) is not used. Without stamp/audit triggers like the label
 /// tables; stays with `--purge` (user data).
@@ -1082,7 +1082,7 @@ pub const FOLDER_LOCK_VARIANT_CHECK: &str = "-- elager:check Spalte Variante von
 // elager_lagerplatz, elager_reservekiste (v22): reserve stock (bulk store)
 // ---------------------------------------------------------------------------
 
-/// `elager_lagerplatz`: ElageR's own data of a storage place (`bauteilkiste`,
+/// `elager_lagerplatz`: ElagER's own data of a storage place (`bauteilkiste`,
 /// EleLa has no column for it), one row per place (unique Bauteilkiste_ID).
 /// Bauteilkiste_GUID is the place's IDGUID: a row left behind by a place deleted
 /// elsewhere (EleLa) never shows up at a new place with the same ID.
@@ -1165,7 +1165,7 @@ pub fn datasheet_statements(backend: Backend) -> Vec<String> {
         // One function per table. The triggers are created only where missing: a
         // DROP/CREATE on every upgrade would take a SHARE ROW EXCLUSIVE lock on
         // EleLa's tables each time (CREATE TRIGGER needs it once; the upgrade runs
-        // under ElageR's DDL lock, see `Db::locked_ddl`).
+        // under ElagER's DDL lock, see `Db::locked_ddl`).
         Backend::Postgres => {
             for (trig, table, col) in [(bt, "bauteil", "bauteil_id"), (bv, "bauteilvariante", "variante_id")] {
                 v.push(format!(
@@ -1204,7 +1204,7 @@ $d$"#
 
 /// Marker in a DDL list: [`Db::locked_ddl`](super::Db::locked_ddl) fills
 /// `elager_cad.path_hash` here (SHA-256 of the normalised path, computed by
-/// ElageR; duplicates by that key keep the oldest row). `db ddl` prints a note.
+/// ElagER; duplicates by that key keep the oldest row). `db ddl` prints a note.
 pub const FILL_PATH_HASH: &str = "-- elager:fill_path_hash";
 
 /// Prefix marking a statement that may fail because its object already exists
@@ -1527,13 +1527,13 @@ pub(super) fn mysql_stamp_triggers(t: &str) -> Vec<String> {
 /// Vollständiges Skript als Text (für `elager db ddl` und Dokumentation).
 pub fn script(backend: Backend, tables: &[String]) -> String {
     let mut s = format!(
-        "-- ElageR DDL v{DDL_VERSION} für {} – Trigger für Zeitstempel/Benutzer und Audit\n\
+        "-- ElagER DDL v{DDL_VERSION} für {} – Trigger für Zeitstempel/Benutzer und Audit\n\
          -- Additiv: verändert keine EleLa-Spalten. Jede Anweisung einzeln ausführen.\n\n",
         backend.name()
     );
     for st in install_statements(backend, tables) {
         if st == FILL_PATH_HASH {
-            s.push_str("-- elager_cad.path_hash: SHA-256 (hex) des normalisierten Pfads je Zeile füllt ElageR selbst\n\n");
+            s.push_str("-- elager_cad.path_hash: SHA-256 (hex) des normalisierten Pfads je Zeile füllt ElagER selbst\n\n");
         } else if let Some(t) = st.strip_prefix(TRY) {
             s.push_str("-- darf scheitern (Objekt schon vorhanden bzw. schon entfernt):\n");
             s.push_str(t);

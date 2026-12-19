@@ -1,13 +1,13 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Mail folder per project (extension v33, `db::ddl_projectmail`): the switch
 //! "Mail" of a project, the state of its IMAP folder `Projekte/<Name>` and
-//! what ElageR filed there. The IMAP side (create, rename, copies, replies,
+//! what ElagER filed there. The IMAP side (create, rename, copies, replies,
 //! reading) is `crate::projectmail`; this module only touches the database.
 //!
 //! * The switch is off unless set ([`DEFAULT_ON`]); without a row it is off.
-//! * Turning it off keeps the row, the folder and its mails: ElageR only
+//! * Turning it off keeps the row, the folder and its mails: ElagER only
 //!   stops filing new mails. Mail folders are never deleted.
 //! * Folder names: [`segment`] turns the project name into one level below
 //!   [`ROOT`] (no delimiter of the server, no wildcards, no control
@@ -81,7 +81,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 
 fn need(db: &Db, schema: &crate::db::Schema) -> Result<()> {
     if !available(schema) {
-        return Err(invalid("Mailordner je Projekt brauchen die ElageR-Erweiterung v33 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Mailordner je Projekt brauchen die ElagER-Erweiterung v33 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: der Mail-Schalter lässt sich nicht ändern"));
@@ -266,7 +266,7 @@ pub fn norm_id(s: &str) -> String {
     s.trim().trim_start_matches('<').trim_end_matches('>').trim().chars().take(MID_MAX).collect()
 }
 
-/// What ElageR filed for a project (newest first).
+/// What ElagER filed for a project (newest first).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Filed {
     pub id: i64,

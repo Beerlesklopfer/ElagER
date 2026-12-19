@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Prefill from e-invoices (J2): a ZUGFeRD PDF made by ElageR's own invoice
+//! Prefill from e-invoices (J2): a ZUGFeRD PDF made by ElagER's own invoice
 //! output, XRechnung CII and UBL as pure XML, a PDF without XML, hostile XML.
 //! Invented data only.
 
@@ -76,7 +76,7 @@ fn xrechnung_cii_prefills() {
     assert_supplier(&r);
 }
 
-/// The ZUGFeRD PDF exactly as ElageR issues it (PDF/A-3 with factur-x.xml).
+/// The ZUGFeRD PDF exactly as ElagER issues it (PDF/A-3 with factur-x.xml).
 pub(crate) fn zugferd_pdf() -> Vec<u8> {
     let doc = supplier_doc();
     let p = crate::domain::invoicepdf::render(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &einvoice::template_data(&doc), &einvoice::cii_xml(&doc), None, doc.datum).unwrap();
@@ -84,7 +84,7 @@ pub(crate) fn zugferd_pdf() -> Vec<u8> {
     p
 }
 
-/// A PDF without XML (ElageR's plain output of the same document).
+/// A PDF without XML (ElagER's plain output of the same document).
 pub(crate) fn plain_pdf() -> Vec<u8> {
     let doc = supplier_doc();
     crate::domain::invoicepdf::render_plain(crate::domain::invoicepdf::DEFAULT_TEMPLATE, &einvoice::template_data(&doc), None, doc.datum).unwrap()

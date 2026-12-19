@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // HTML of the visual wiki editor → Markdown as stored in `wissen.Beschreibung`.
 //
@@ -6,7 +6,7 @@
 // plain and readable (`- ` lists, `#` headings, no HTML ever). Mirrors what the
 // server renders (src/domain/wiki.rs): GFM tables, `~~`, task lists, wiki links
 // `[[target]]` / `[[target|label]]`, single line breaks as breaks, links only to
-// http(s), mailto and in-app addresses, pictures only from ElageR itself.
+// http(s), mailto and in-app addresses, pictures only from ElagER itself.
 //
 // Whitespace: the server shows runs of spaces and the indentation of a line as
 // no-break spaces (EleLa's plain texts align with them); here they become spaces

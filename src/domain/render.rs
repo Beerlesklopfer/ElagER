@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Labels drawn on the server: box front, contents list, project, Kanban card
 //! and compartment labels, rasterised at the printer's resolution as 1-bit

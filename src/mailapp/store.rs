@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the mail app needs from a mailbox, as a trait: the IMAP account
@@ -61,7 +61,7 @@ pub struct Caps {
     /// MOVE (RFC 6851)
     pub mv: bool,
     /// UIDPLUS (RFC 4315): UID EXPUNGE removes exactly the given messages;
-    /// without it ElageR never expunges (EXPUNGE would remove every
+    /// without it ElagER never expunges (EXPUNGE would remove every
     /// message marked `\Deleted` in the folder, also other clients' ones).
     pub uidplus: bool,
     /// CREATE-SPECIAL-USE (RFC 6154): CREATE … (USE (\Drafts)) marks the new folder

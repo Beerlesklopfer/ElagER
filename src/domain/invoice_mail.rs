@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sending an issued invoice by e-mail, and the payment reminder
@@ -637,7 +637,7 @@ pub async fn send(db: &Db, store: &invoice::Store, cfg: Result<mail::Config>, ac
         return Err(invalid("Versand braucht die ausdrückliche Bestätigung (confirm: true): Empfänger und Text vorher prüfen"));
     }
     if !available(&*db.schema().await) {
-        return Err(invalid("Rechnungsversand braucht die ElageR-Erweiterung v25 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Rechnungsversand braucht die ElagER-Erweiterung v25 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     let kind = req.art;
     let inv = invoice::get(db, id).await?;

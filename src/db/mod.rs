@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Datenbankschicht: ein Pool für SQLite, PostgreSQL oder MySQL/MariaDB mit
@@ -146,7 +146,7 @@ pub fn user_error(e: anyhow::Error) -> anyhow::Error {
     }
     if mysql_error(&e) == Some(1665) {
         return e.context(
-            "MySQL/MariaDB: ElageR schreibt mit READ COMMITTED; bei eingeschaltetem Binärlog \
+            "MySQL/MariaDB: ElagER schreibt mit READ COMMITTED; bei eingeschaltetem Binärlog \
              muss binlog_format ROW oder MIXED sein (nicht STATEMENT)",
         );
     }
@@ -263,22 +263,22 @@ async fn set_pg_server_timezone(conn: &mut sqlx::PgConnection) -> std::result::R
     Ok(())
 }
 
-/// How long a start waits for the ElageR DDL lock of another session (PostgreSQL).
+/// How long a start waits for the ElagER DDL lock of another session (PostgreSQL).
 const PG_DDL_LOCK_WAIT: Duration = Duration::from_secs(20);
 
-/// Takes the transaction-scoped ElageR DDL lock, trying for at most
+/// Takes the transaction-scoped ElagER DDL lock, trying for at most
 /// [`PG_DDL_LOCK_WAIT`] instead of waiting without limit.
 async fn pg_ddl_lock(c: &mut sqlx::PgConnection) -> Result<()> {
     let until = std::time::Instant::now() + PG_DDL_LOCK_WAIT;
     loop {
-        // fixed key for all ElageR DDL ("ELAGER" in ASCII)
+        // fixed key for all ElagER DDL ("ELAGER" in ASCII)
         let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(76698571698082)").fetch_one(&mut *c).await?;
         if got {
             return Ok(());
         }
         if std::time::Instant::now() >= until {
             bail!(
-                "Sperre für die ElageR-Erweiterung nach {} s nicht erhalten – läuft gerade „elager db install“ oder hält eine andere Sitzung sie?",
+                "Sperre für die ElagER-Erweiterung nach {} s nicht erhalten – läuft gerade „elager db install“ oder hält eine andere Sitzung sie?",
                 PG_DDL_LOCK_WAIT.as_secs()
             );
         }
@@ -338,7 +338,7 @@ impl Db {
                 .create_if_missing(opts.create)
                 // EleLa/Zeos aktiviert keine Fremdschlüssel-Prüfung und nutzt das
                 // klassische Journal; beides bleibt unverändert, damit EleLa und
-                // ElageR parallel auf derselben Datei arbeiten können.
+                // ElagER parallel auf derselben Datei arbeiten können.
                 .foreign_keys(false)
                 .journal_mode(SqliteJournalMode::Delete)
                 .busy_timeout(LOCK_TIMEOUT)
@@ -467,7 +467,7 @@ impl Db {
     /// Runs `statements` under the same database-wide lock as
     /// [`Db::locked_ddl`] unless `probe`, asked under the lock after `pre`,
     /// returns a row. True if they ran. MySQL/MariaDB: DDL commits implicitly,
-    /// so only the `GET_LOCK` serializes ElageR processes there.
+    /// so only the `GET_LOCK` serializes ElagER processes there.
     pub async fn locked_unless(&self, pre: &[String], probe: &str, statements: &[String]) -> Result<bool> {
         Ok(self.locked(None, pre, Some(probe), statements).await?.is_some())
     }
@@ -532,7 +532,7 @@ impl Db {
                 let c = &mut conn;
                 let got: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK('elager_ddl', 10)").fetch_one(&mut *c).await?;
                 if got != Some(1) {
-                    bail!("Sperre elager_ddl nicht erhalten – läuft gerade eine andere ElageR-Installation?");
+                    bail!("Sperre elager_ddl nicht erhalten – läuft gerade eine andere ElagER-Installation?");
                 }
                 let res: Result<Option<i64>> = async {
                     for s in pre {
@@ -714,7 +714,7 @@ impl Db {
     /// Other processes and computers are kept out by the database only:
     /// `BEGIN IMMEDIATE` on SQLite; on PostgreSQL and MySQL the booking code
     /// reads every row it changes with a locking read ([`crud::lock_row`]).
-    /// That protects against a second ElageR and any program that locks the
+    /// That protects against a second ElagER and any program that locks the
     /// same rows; whether EleLa does is unverified. On MySQL the transaction
     /// runs with READ COMMITTED (see [`Db::begin`]).
     ///
@@ -1130,7 +1130,7 @@ fn decode_my(row: &MySqlRow) -> Row {
     out
 }
 
-/// New, empty EleLa database (reference schema + ElageR triggers) in `dir`, for tests.
+/// New, empty EleLa database (reference schema + ElagER triggers) in `dir`, for tests.
 #[cfg(test)]
 pub async fn test_db(dir: &std::path::Path) -> Db {
     let url = format!("sqlite://{}", dir.join("test.sq3").display());

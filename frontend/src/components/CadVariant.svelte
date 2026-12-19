@@ -1,10 +1,10 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- ECAD data of one variant, shown in the variants tree below its row and grouped
      by CAD program. EleLa keeps the symbol at the variant (Library + LibraryRef)
      and the footprints at the variant's package (gehause.LibraryRef,
      {"F1": "Lib:Fp", …}); 3D models come from the footprint files. CAD files
-     linked directly to the variant (STEP, SolidCraft, GLB …) live in ElageR's
+     linked directly to the variant (STEP, SolidCraft, GLB …) live in ElagER's
      table elager_cad and work for variants with or without package. -->
 <script>
   import { untrack } from 'svelte';

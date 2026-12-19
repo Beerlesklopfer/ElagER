@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! MCP tools of the mail app: `mail_folders`, `mail_list`, `mail_read` (text
@@ -6,7 +6,7 @@
 //! (`confirm: true`, marked destructive).
 //!
 //! Who may: never on an open network server; a client that names its user
-//! (`--user`) while ElageR has users needs that user's right `mail`; the
+//! (`--user`) while ElagER has users needs that user's right `mail`; the
 //! token and this computer otherwise, as for every other tool.
 
 use super::api::{send_mail, ComposeReq, MsgRef};

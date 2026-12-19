@@ -1,8 +1,15 @@
 # Changelog
 
-Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Eintrag (neueste oben).
+Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull Request ergänzt hier einen Eintrag (neueste oben).
 
 ## [Unreleased]
+
+### 2026-12-19 – Umbenennung in ElagER, neues Logo (`feat/umbenennung-elagER`)
+
+- **Anzeigename ElagER:** Überall, wo der Name angezeigt wird, heißt das Programm jetzt „ElagER“ statt „ElageR“: Oberfläche in allen fünf Sprachen, Fenster- und Seitentitel, Kamera-Seite, WebDAV-Liste, PDF- und Mailtexte, MCP-Beschreibungen, Meldungen und Logtexte, Hilfe (`--help`), man-Seiten (alle Sprachen), README, Handbuch und Website, Paketbeschreibungen (deb, rpm, Windows, Paketquellen), VS-Code-Erweiterung, Kommentare und SPDX-Zeilen („ElagER contributors“).
+- **Unverändert (technische Namen):** Befehle und Pakete `elager`, `elager-cli`, Tabellen `elager_*`, Pfade und Dateinamen (`/etc/elager`, `/var/lib/elager`, `ElageR.ini`, `~/Library/Application Support/ElageR`, `~/Library/Logs/ElageR`, `%APPDATA%\ElageR`, `%LOCALAPPDATA%\ElageR`, Installationsordner unter Windows), HTTP-Kopfzeilen `X-ElageR-*`, IMAP-Ordner `ElageR/erfasst`, das App-Bündel `ElageR-Link.app` samt URL-Handler-Namen, der Realm `ElageR` der Basic-Anmeldung, `User-Agent: ElageR/<Version>`, `"app": "ElageR"` in `/api/info` und `/api/admin/status`, gespeicherte Werte in der Datenbank (`ElageR (automatisch)` bei Festschreibungen, Benutzer und Ersatz-Rechnername `ElageR` im Änderungsprotokoll, `elager_meta`), Git-Autor `ElageR` und die Marker `ElageR: Projekt #…` in Commit- und Tag-Texten (an ihnen erkennt ElagER eigene Tags), der IMAP-Elternordner `ElageR`, `application_name` von PostgreSQL, APT-`Origin`/`Label` der Paketquelle und die GitHub-Adressen. Ältere Changelog-Einträge bleiben, wie sie sind.
+- **Erkennung einer laufenden Instanz:** Der Hintergrundstart erkennt einen laufenden Server weiterhin am Seitentitel und nimmt dabei `ElagER` und das frühere `ElageR` an – eine ältere laufende Version wird beim Upgrade also weiter gefunden. Umgekehrt erkennt ein älteres, noch installiertes `elager` (z. B. eine zweite Kopie) den neuen Server nicht und meldet „Port belegt“; alte Starter vorher beenden bzw. aktualisieren.
+- **Neues Logo „ER als Leiterbahn“:** E und R als weiße Leiterbahnen mit Kupfer-Vias auf petrolfarbener Kachel (#0F4F46, Kupfer #B8692E). Quellen in `assets/logo/` (`elager-mark.svg` Kachel, `elager-glyph.svg` nur Zeichen); ersetzt sind Favicon der Oberfläche, Marke in der Navigationsleiste und auf der Anmeldeseite, `site/static/favicon.svg` (Website und Kopf), `packaging/linux/elager.svg` und `elager-cli.svg` sowie `packaging/windows/elager.ico` (16–256 px, aus dem SVG gerendert).
 
 ### 2026-12-19 – Absender und Sachbearbeiter: persönliches Postfach, Ansprechpartner im Beleg, eine Mail-Fußzeile (`feat/absender-sachbearbeiter`)
 

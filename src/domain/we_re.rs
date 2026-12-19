@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Goods received not invoiced (Wareneingang ohne Rechnung, WE/RE-Verrechnung;
@@ -1075,7 +1075,7 @@ async fn taken_back(tx: &mut Tx, m: i64) -> Result<f64> {
 /// supplier without order reference may hold the expense already (`pruefen`).
 pub async fn backfill(db: &Db, actor: &Actor, input: &BackfillInput) -> Result<BackfillReport> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Wareneingang ohne Rechnung braucht die ElageR-Erweiterung v43 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Wareneingang ohne Rechnung braucht die ElagER-Erweiterung v43 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if input.seit > super::today() {
         return Err(invalid("„seit“ liegt in der Zukunft"));
@@ -1233,7 +1233,7 @@ pub struct SettleReport {
 /// Wareneingang an WE/RE (taken back after the invoice, no credit note).
 pub async fn settle(db: &Db, actor: &Actor, input: &SettleInput) -> Result<SettleReport> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Wareneingang ohne Rechnung braucht die ElageR-Erweiterung v43 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Wareneingang ohne Rechnung braucht die ElagER-Erweiterung v43 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     let chosen = input.bewegungen.clone().unwrap_or_default();
     if chosen.is_empty() && input.bestellung_id.is_none() {
@@ -1357,7 +1357,7 @@ pub struct Reversed {
 /// `docs/BUCHHALTUNG.md`) – all in one transaction.
 pub async fn reverse_receipt(db: &Db, actor: &Actor, bewegung_id: i64, input: &ReverseInput) -> Result<Reversed> {
     if !db.schema().await.has_table(RETURNS) {
-        return Err(conflict("Wareneingang zurücknehmen braucht die ElageR-Erweiterung v43 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(conflict("Wareneingang zurücknehmen braucht die ElagER-Erweiterung v43 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     super::stock::retrying(|| reverse_once(db, actor, bewegung_id, input)).await
 }

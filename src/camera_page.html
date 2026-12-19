@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ElageR – Kamera live</title>
+<title>ElagER – Kamera live</title>
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
@@ -24,7 +24,7 @@
 </head>
 <body>
 <header>
-  <b>ElageR – Kamera live</b>
+  <b>ElagER – Kamera live</b>
   <span id="buttons"></span>
   <span id="status">Verbinde …</span>
 </header>
@@ -74,7 +74,7 @@
 
   // 401: login page (login on) or a token field (server with token)
   // An embedded view (VS Code Simple Browser) never gets the login cookie (SameSite=Strict),
-  // so the page also connects with the ElageR token, kept for this page in localStorage.
+  // so the page also connects with the ElagER token, kept for this page in localStorage.
   function needAuth(login) {
     const rejected = !!localStorage.getItem('elager.camera.token');
     if (rejected) localStorage.removeItem('elager.camera.token');
@@ -89,8 +89,8 @@
     const text = rejected
       ? 'Token abgelehnt. Bitte erneut eingeben.'
       : login
-        ? 'Nicht angemeldet. In einem eingebetteten Fenster (z. B. VS Code Simple Browser) klappt die Anmeldung nicht: hier das ElageR-Token eingeben.'
-        : 'Dieser Server verlangt ein Token (wie in den ElageR-Einstellungen).';
+        ? 'Nicht angemeldet. In einem eingebetteten Fenster (z. B. VS Code Simple Browser) klappt die Anmeldung nicht: hier das ElagER-Token eingeben.'
+        : 'Dieser Server verlangt ein Token (wie in den ElagER-Einstellungen).';
     show(text, f);
     status.textContent = 'Nicht angemeldet';
   }
@@ -121,7 +121,7 @@
     };
     if (tabs.length > 1) {
       const sel = document.createElement('select');
-      sel.title = 'Arbeitsplatz (ElageR-Reiter mit Kamera)';
+      sel.title = 'Arbeitsplatz (ElagER-Reiter mit Kamera)';
       for (const t of tabs) {
         const o = document.createElement('option');
         o.value = String(t.client_id);
@@ -168,7 +168,7 @@
       return retry('Kein Livebild – neuer Versuch …', 5000);
     }
     const name = decodeURIComponent(res.headers.get('x-elager-camera') || '');
-    document.title = name ? `${name} – ElageR live` : 'ElageR – Kamera live';
+    document.title = name ? `${name} – ElagER live` : 'ElagER – Kamera live';
     status.textContent = name ? `Live: ${name}` : 'Live';
     msg.hidden = true;
     try {

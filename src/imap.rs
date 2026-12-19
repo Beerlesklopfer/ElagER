@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! IMAP of the mail accounts (`domain::mail_accounts`), with `async-imap` on
@@ -233,7 +233,7 @@ pub async fn test(s: &Settings, wanted: &[(&str, &str)]) -> Result<Tested> {
             meldung.push_str(&format!(" – nicht gefunden: {}", fehlende.join(", ")));
         }
         if !fehlende_sonderordner.is_empty() {
-            meldung.push_str(&format!(" – Sonderordner fehlen: {} (ElageR legt sie beim ersten Bedarf an)", fehlende_sonderordner.join(", ")));
+            meldung.push_str(&format!(" – Sonderordner fehlen: {} (ElagER legt sie beim ersten Bedarf an)", fehlende_sonderordner.join(", ")));
         }
         Ok(Tested { meldung, ordner: list, fehlende, fehlende_sonderordner })
     };
@@ -353,7 +353,7 @@ pub(crate) mod tests {
         assert_eq!(t.fehlende, ["Eingang „Rechnungen“"]);
         // Sent is the configured Gesendet; Drafts and Trash are missing
         assert_eq!(t.fehlende_sonderordner, ["Entwürfe", "Papierkorb"]);
-        assert!(t.meldung.contains("Sonderordner fehlen: Entwürfe, Papierkorb (ElageR legt sie beim ersten Bedarf an)"), "{}", t.meldung);
+        assert!(t.meldung.contains("Sonderordner fehlen: Entwürfe, Papierkorb (ElagER legt sie beim ersten Bedarf an)"), "{}", t.meldung);
         assert!(t.meldung.contains("erfolgreich") && t.meldung.contains("3 Ordner") && !t.meldung.contains("geheim"), "{}", t.meldung);
         let (seen, _) = h.await.unwrap();
         assert_eq!(seen, ["LOGIN", "LIST", "LOGOUT"]);

@@ -2,11 +2,11 @@
 title: "Überblick und Aufbau"
 linkTitle: "Überblick und Aufbau"
 weight: 10
-kurz: "Was ElageR in welcher Version kann, die Teile und wie sie zusammenspielen, Datenbank, Rollen und Rechte."
-description: "Aufbau von ElageR: Versionslinien, Server elager, Datenbank und ElageR-Erweiterung, elager-cli auf den Arbeitsplätzen, Rollen und Rechte."
+kurz: "Was ElagER in welcher Version kann, die Teile und wie sie zusammenspielen, Datenbank, Rollen und Rechte."
+description: "Aufbau von ElagER: Versionslinien, Server elager, Datenbank und ElagER-Erweiterung, elager-cli auf den Arbeitsplätzen, Rollen und Rechte."
 ---
 
-ElageR ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**: Lager, Bestellungen, KiCad-Projekte und Firmware, dazu seit Version 0.4 Rechnungen und Bestellungen per E-Mail.
+ElagER ist eine **Werkstatt- und Verkaufsverwaltung für Elektrotechnik**: Lager, Bestellungen, KiCad-Projekte und Firmware, dazu seit Version 0.4 Rechnungen und Bestellungen per E-Mail.
 
 ## Versionen
 
@@ -20,7 +20,7 @@ Dieses Handbuch beschreibt Version 0.4.
 
 ## Die Teile
 
-ElageR besteht aus zwei Programmen und einer Datenbank:
+ElagER besteht aus zwei Programmen und einer Datenbank:
 
 | Teil | Paket | Läuft auf | Aufgabe |
 |---|---|---|---|
@@ -28,7 +28,7 @@ ElageR besteht aus zwei Programmen und einer Datenbank:
 | `elager-cli` | `elager-cli` | jedem Arbeitsplatz | Anmeldung, Link-Helfer für „In KiCad öffnen“, Abgleich der KiCad-Bibliothek, Projekte per Git holen und hochladen |
 | Datenbank | – | SQLite-Datei oder Datenbankserver | dieselbe Datenbank, die EleLa benutzt |
 
-{{< bild src="img/handbuch/architektur.svg" alt="Übersicht: Browser, KI-Client und elager-cli sprechen über nginx mit dem Server elager; elager arbeitet auf der EleLa-Datenbank und hält Projekte, Bibliothek und Firmware als Git-Repositories; EleLa kann parallel auf dieselbe Datenbank zugreifen." text="Die Teile von ElageR im Serverbetrieb. Auf einem Einzelplatz entfallen nginx und elager-cli: Der Browser spricht direkt mit `elager` auf 127.0.0.1:8484." >}}
+{{< bild src="img/handbuch/architektur.svg" alt="Übersicht: Browser, KI-Client und elager-cli sprechen über nginx mit dem Server elager; elager arbeitet auf der EleLa-Datenbank und hält Projekte, Bibliothek und Firmware als Git-Repositories; EleLa kann parallel auf dieselbe Datenbank zugreifen." text="Die Teile von ElagER im Serverbetrieb. Auf einem Einzelplatz entfallen nginx und elager-cli: Der Browser spricht direkt mit `elager` auf 127.0.0.1:8484." >}}
 
 ## Zwei Betriebsarten
 
@@ -36,12 +36,12 @@ ElageR besteht aus zwei Programmen und einer Datenbank:
 
 **Server.** `elager` läuft als System-Dienst hinter nginx und ist im Netz erreichbar. Dann gilt:
 
-- Browser melden sich mit eigenen ElageR-Benutzern an.
+- Browser melden sich mit eigenen ElagER-Benutzern an.
 - KI-Clients und Skripte benutzen einen Token (`Authorization: Bearer …`).
 - Projektordner, eigene KiCad-Bibliotheken und Firmware liegen als Git-Repositories auf dem Server.
 - Auf den Arbeitsplätzen läuft `elager-cli`. Es öffnet Projekte aus dem Browser in einem lokalen KiCad und lädt die Änderungen danach wieder hoch.
 
-Als „im Netz“ gilt ElageR, sobald es nicht auf einer Loopback-Adresse lauscht oder mit `--behind-proxy` (in der Konfiguration `[Server] Proxy=1`) läuft. Hinter nginx kommt zwar jede Anfrage von 127.0.0.1, ElageR behandelt sie aber trotzdem als Anfrage aus dem Netz.
+Als „im Netz“ gilt ElagER, sobald es nicht auf einer Loopback-Adresse lauscht oder mit `--behind-proxy` (in der Konfiguration `[Server] Proxy=1`) läuft. Hinter nginx kommt zwar jede Anfrage von 127.0.0.1, ElagER behandelt sie aber trotzdem als Anfrage aus dem Netz.
 
 ## Der Server `elager`
 
@@ -58,26 +58,26 @@ Ein Programm enthält alles: Datenbankzugriff, REST-Schnittstelle, die Web-Oberf
 | `/git/projects/<ID>/firmware.git` | Firmware eines Projekts |
 | `/camera` | Livebild der Kameras eines Arbeitsplatzes |
 
-**Eine Instanz je Datenbank und je Port.** Ein zweites `elager serve` für dieselbe Datenbank öffnet nur die Oberfläche der laufenden Instanz. Belegt eine andere Instanz den Port, bricht es mit Rückgabewert 79 ab. `elager status` listet die laufenden Instanzen des eigenen Benutzers. Auf einem Server darf deshalb neben dem System-Dienst kein weiteres ElageR dieselbe Datenbank bedienen.
+**Eine Instanz je Datenbank und je Port.** Ein zweites `elager serve` für dieselbe Datenbank öffnet nur die Oberfläche der laufenden Instanz. Belegt eine andere Instanz den Port, bricht es mit Rückgabewert 79 ab. `elager status` listet die laufenden Instanzen des eigenen Benutzers. Auf einem Server darf deshalb neben dem System-Dienst kein weiteres ElagER dieselbe Datenbank bedienen.
 
 ## Die Datenbank
 
-ElageR arbeitet direkt auf dem unveränderten Schema von EleLa V4.2. EleLa kann parallel weiterlaufen.
+ElagER arbeitet direkt auf dem unveränderten Schema von EleLa V4.2. EleLa kann parallel weiterlaufen.
 
-| Datenbank | ElageR |
+| Datenbank | ElagER |
 |---|---|
 | SQLite 3 | ja |
 | PostgreSQL | ja |
 | MySQL / MariaDB | ja |
-| MS SQL Server, Firebird | nein (EleLa kann sie, ElageR weist sie ab) |
+| MS SQL Server, Firebird | nein (EleLa kann sie, ElagER weist sie ab) |
 
 Die Verbindung kommt aus dem Abschnitt `[DB]` der `EleLa.ini` (`Protocol`, `HostName`, `Port`, `Database`, `User`, `Password`) oder aus einer Adresse wie `sqlite:///pfad/EleLa.sq3` oder `postgres://user:pass@host/EleLa`.
 
-Was ElageR schreibt, sieht aus, als hätte EleLa es geschrieben: dieselben Tabellen, IDs, `IDGUID`/`IDGUIDT`/`AendDatum`-Stempel und Lagerbuchungen.
+Was ElagER schreibt, sieht aus, als hätte EleLa es geschrieben: dieselben Tabellen, IDs, `IDGUID`/`IDGUIDT`/`AendDatum`-Stempel und Lagerbuchungen.
 
-### Die ElageR-Erweiterung
+### Die ElagER-Erweiterung
 
-Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`. Die EleLa-Tabellen bleiben unverändert. Beispiele:
+Was EleLa nicht kennt, legt ElagER in eigene Tabellen mit dem Präfix `elager_`. Die EleLa-Tabellen bleiben unverändert. Beispiele:
 
 | Tabelle | Inhalt |
 |---|---|
@@ -101,7 +101,7 @@ Was EleLa nicht kennt, legt ElageR in eigene Tabellen mit dem Präfix `elager_`.
 | `elager_bestellung`, `elager_bestellungpos`, `elager_bestellung_versand` | Bestellungen per E-Mail an Lieferanten; versendete sperrt die Datenbank |
 | `elager_lieferschein` (mit Positionen) | Lieferscheine: Tabellen angelegt, in der Oberfläche noch nicht benutzt |
 
-Die Erweiterung trägt eine Versionsnummer; ElageR 0.4 kennt Version 28. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElageR nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
+Die Erweiterung trägt eine Versionsnummer; ElagER 0.4 kennt Version 28. `elager db install` richtet sie einmal ein, danach hebt jeder Start eine ältere Erweiterung von selbst auf den neuesten Stand. Ist die Erweiterung in der Datenbank neuer, als das Programm kennt, startet ElagER nicht und bittet um ein Update. Einzelheiten in [Installation und Einrichtung]({{< relref "installation.md#datenbank-und-erweiterung" >}}).
 
 ## Der Arbeitsplatz: `elager-cli`
 
@@ -154,7 +154,7 @@ Es muss immer einen aktiven Benutzer mit dem Recht `benutzer` geben. Den letzten
 
 ## Offenes Netz ohne Token
 
-Solange es **keinen Benutzer und keinen Token** gibt, ist ein Server im Netz offen: Jeder, den nginx durchlässt, kann lesen und buchen. Das Log warnt davor. Einiges sperrt ElageR in diesem Zustand trotzdem:
+Solange es **keinen Benutzer und keinen Token** gibt, ist ein Server im Netz offen: Jeder, den nginx durchlässt, kann lesen und buchen. Das Log warnt davor. Einiges sperrt ElagER in diesem Zustand trotzdem:
 
 - WebDAV schreibt nie anonym.
 - Bibliothek, Projekt- und Firmware-Repositories gibt der Server nicht heraus.
@@ -164,4 +164,4 @@ Solange es **keinen Benutzer und keinen Token** gibt, ist ein Server im Netz off
 
 Sobald es einen Benutzer gibt (auch einen gesperrten), zeigt die Oberfläche ohne Token die Anmeldeseite. Deshalb vor dem Freischalten den ersten Administrator anlegen, siehe [Installation]({{< relref "installation.md#benutzer-und-token" >}}).
 
-Fremde Webseiten haben grundsätzlich keinen Zugriff: `/api`, `/mcp` und `/dav` lehnen Anfragen mit fremder `Origin` ab. Ein ElageR auf 127.0.0.1 nimmt außerdem nur Loopback-Namen als Host an (Schutz vor DNS-Rebinding).
+Fremde Webseiten haben grundsätzlich keinen Zugriff: `/api`, `/mcp` und `/dav` lehnen Anfragen mit fremder `Origin` ab. Ein ElagER auf 127.0.0.1 nimmt außerdem nur Loopback-Namen als Host an (Schutz vor DNS-Rebinding).

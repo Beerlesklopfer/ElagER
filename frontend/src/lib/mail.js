@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the mail app (views/Mail.svelte): addresses, list sorting,
 // keyboard shortcuts as in Evolution, download names. No DOM, no API.

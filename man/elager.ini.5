@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Manual page for elager.ini(5), man(7) format.
-.TH ELAGER.INI 5 2026-12-15 "ElageR 0.5.0" "File Formats"
+.TH ELAGER.INI 5 2026-12-15 "ElagER 0.5.0" "File Formats"
 .nh
 .SH NAME
-ElageR.ini \- settings file of the ElageR server (workshop and sales management for electrical engineering)
+ElageR.ini \- settings file of the ElagER server (workshop and sales management for electrical engineering)
 .SH SYNOPSIS
 .I ElageR.ini
 next to the
@@ -138,7 +138,7 @@ merged.
 .PP
 .I ElageR.ini
 is read once at start.
-Changes take effect after ElageR has been restarted, with these exceptions:
+Changes take effect after ElagER has been restarted, with these exceptions:
 the
 .B [KI]
 and
@@ -174,7 +174,7 @@ Address and port the server listens on, as
 .RB ( [::1]:8484
 for IPv6; host names are not accepted).
 .B 0.0.0.0:8484
-makes ElageR reachable from the network; set
+makes ElagER reachable from the network; set
 .B Token
 then.
 Command line:
@@ -210,7 +210,7 @@ this does not lock the settings page, so it can be switched off again from
 the GUI.
 .TP
 .BR Proxy " (default: 0)"
-ElageR runs behind a reverse proxy such as nginx: every request counts as coming from the network, even when Bind is a loopback address. Set a Token with it. Takes effect after a restart.
+ElagER runs behind a reverse proxy such as nginx: every request counts as coming from the network, even when Bind is a loopback address. Set a Token with it. Takes effect after a restart.
 .TP
 .BR Token " (secret; default: empty)"
 Bearer token required for
@@ -245,7 +245,7 @@ Folders, separated by
 whose files (project folders, PDFs, KiCad and Gerber files, datasheets) may
 be served to the GUI and the AI.
 Empty: no file is served.
-Every folder must exist, otherwise ElageR does not start.
+Every folder must exist, otherwise ElagER does not start.
 Command line:
 .BR \-\-doc\-root .
 .TP
@@ -287,7 +287,7 @@ Command line:
 Manuals folder on this computer that EleLa's placeholder
 .B ($H)
 stands for (datasheet paths stored by EleLa).
-ElageR serves the files below it itself, so the clients need no access to
+ElagER serves the files below it itself, so the clients need no access to
 the share; the folder counts as a
 .B DocRoot
 folder, so it switches file access on even without
@@ -334,7 +334,7 @@ in it replaces the built-in invoice layout (Typst).
 Empty: in server mode
 .B invoices
 next to the library repository or the project folder storage, else in
-ElageR's state folder.
+ElagER's state folder.
 Command line:
 .BR \-\-invoice\-dir .
 .SS [Backup]
@@ -361,7 +361,7 @@ Needed on Windows and macOS.
 .BR Server " (list of hosts; default: empty)"
 Only on the workstation, for the link helper
 .RB ( "elager\-cli open\-url" ):
-ElageR servers, separated by
+ElagER servers, separated by
 .BR ; ,
 whose button \(lqOpen in KiCad\(rq may start KiCad on this computer, as
 .I host
@@ -494,7 +494,7 @@ These sections hold the credentials for the planned distributor interfaces
 (prices, stock and order numbers directly from the distributor; see
 .I docs/LIEFERANTEN\-APIS.md
 in the sources).
-The settings page stores them; this version of ElageR does not use them yet.
+The settings page stores them; this version of ElagER does not use them yet.
 They belong here and not in the shared database.
 .TP
 .BR "[Mouser] ApiKey" " (secret)"
@@ -524,15 +524,15 @@ The page
 .BR Einstellungen )
 of the web GUI edits both
 .I EleLa.ini
-(the file ElageR runs with, the same one EleLa reads) and
+(the file ElagER runs with, the same one EleLa reads) and
 .IR ElageR.ini :
 .IP \(bu 2
 Every known parameter appears as a form field with its default; entries the
 schema does not know appear as plain key/value lines and are kept.
 .IP \(bu 2
 Every folder and file field has a chooser button that browses the folders of
-the computer ElageR runs on.
-For safety, this browser works only when ElageR is bound to loopback or a
+the computer ElagER runs on.
+For safety, this browser works only when ElagER is bound to loopback or a
 token is set.
 .IP \(bu 2
 Secrets (database password,
@@ -579,15 +579,15 @@ If the protocol, host, port or user of a server database is changed while a
 password is stored, the password has to be entered again (or removed), so the
 stored one is never sent to a different server.
 .IP \(bu 2
-The page is read-only when ElageR was started with
+The page is read-only when ElagER was started with
 .BR \-\-readonly ,
 and not available for saving through
 .BR "elager \-\-mcp" .
-Changes that ElageR itself evaluates take effect after a restart.
+Changes that ElagER itself evaluates take effect after a restart.
 .SH EleLa.ini PARAMETERS EVALUATED BY ELAGER
 Of EleLa's own
 .IR EleLa.ini ,
-ElageR itself evaluates only the
+ElagER itself evaluates only the
 .B [DB]
 section, to build the database connection (unless
 .B \-\-db
@@ -610,7 +610,7 @@ or
 .B mariadb
 MySQL/MariaDB.
 Other protocols EleLa supports (Firebird, MS SQL Server) are rejected by
-ElageR.
+ElagER.
 .TP
 .BR HostName " (default: " localhost )
 Database server (PostgreSQL, MySQL/MariaDB).

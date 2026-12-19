@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Access to documents EleLa references by path (project folders, PDFs, datasheets).
 //!
 //! EleLa stores paths as the Windows client saw them (`\\PDC\Users\…`, `H:\…`,
-//! `($P)\Projekt\`). ElageR resolves them in three steps:
+//! `($P)\Projekt\`). ElagER resolves them in three steps:
 //! 1. `($P)` is replaced by the project directory (`param` "VerzProjekt"),
 //!    `($B)` by the parts directory ("VerzBauteil").
 //! 2. `--path-map FROM=TO` rewrites prefixes (case-insensitive, `\` and `/` equal).
@@ -12,8 +12,8 @@
 //!    symlinks and `..`). Without `--doc-root` no file is served at all.
 //!
 //! `($H)` stands for the manuals folder (`--manual-dir`, ElageR.ini `[Dateien] Handbuch`),
-//! a local folder of the machine ElageR runs on; it is a document root by itself.
-//! Clients never see local paths: they ask for the EleLa path and ElageR serves the
+//! a local folder of the machine ElagER runs on; it is a document root by itself.
+//! Clients never see local paths: they ask for the EleLa path and ElagER serves the
 //! file, so `/` versus `\` is settled here, per platform. Paths chosen on the server
 //! go back into the database in EleLa's form ([`FileAccess::stored`]).
 
@@ -25,7 +25,7 @@ pub struct FileAccess {
     pub roots: Vec<PathBuf>,
     /// Prefix rewrites, normalised to `/` and sorted longest first.
     pub maps: Vec<(String, String)>,
-    /// Read-only copies of released project revisions (ElageR's cache), served
+    /// Read-only copies of released project revisions (ElagER's cache), served
     /// like a document root but not offered as one.
     pub snapshots: Option<PathBuf>,
     /// Canonical manuals folder that `($H)` stands for; also a document root.
@@ -399,7 +399,7 @@ const SEGMENT_MAX: usize = 120;
 pub const UPLOAD_MAX: usize = 64 * 1024 * 1024;
 
 /// File types that may be uploaded into the manuals folder. No HTML or SVG: they
-/// would be served from ElageR's own origin and could run script there.
+/// would be served from ElagER's own origin and could run script there.
 const UPLOAD_EXTS: [&str; 18] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "csv", "md", "doc", "docx", "xls", "xlsx", "odt", "ods", "zip", "step", "stp",
 ];

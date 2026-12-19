@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! REST of the mail app under `/api/mail/…` (right `mail`, see
@@ -154,7 +154,7 @@ async fn raw(st: &Shared, a: &domain::mail_accounts::MailAccount, folder: &str, 
     with_store(st, a, move |s| Box::pin(async move { service::read(s, &folder, uid, mark).await })).await
 }
 
-/// Addresses of ElageR whose e-mail (adr.EMail/EMail2 or the e-mail list) is `email`.
+/// Addresses of ElagER whose e-mail (adr.EMail/EMail2 or the e-mail list) is `email`.
 pub async fn addresses_of(db: &crate::db::Db, email: &str) -> anyhow::Result<Vec<J>> {
     let e = email.trim().to_lowercase();
     if e.is_empty() {
@@ -472,7 +472,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeR
         Some(_) => draft_ref(b.entwurf.as_ref(), b.konto_id, &super::tree(st, &a).await?)?,
         None => None,
     };
-    // a document mail ElageR stored as draft: its send is entered at the document
+    // a document mail ElagER stored as draft: its send is entered at the document
     let doc = match &draft {
         Some(d) => doc_draft(st, &a, d).await,
         None => None,
@@ -575,7 +575,7 @@ pub async fn send_mail(st: &Shared, actor: &Actor, access: &Access, b: &ComposeR
 }
 
 /// The document draft row behind the draft `d` (header `X-ElageR-Beleg`
-/// with a token ElageR stored), if any; problems are only logged.
+/// with a token ElagER stored), if any; problems are only logged.
 async fn doc_draft(st: &Shared, a: &crate::domain::mail_accounts::MailAccount, d: &MsgRef) -> Option<domain::doc_drafts::Row> {
     let raw = match raw(st, a, &d.ordner, d.uid, false).await {
         Ok((_, r)) => r,

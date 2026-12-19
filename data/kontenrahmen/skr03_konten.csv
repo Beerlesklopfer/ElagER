@@ -1,5 +1,5 @@
 # Kontenrahmen SKR03 (nicht vollständig): Kontenrahmen, Kontonummer, Bezeichnung, Typ, Klasse, Zeile der Anlage EÜR, Quelle; erzeugt am 18.12.2026.
-# Quellen: Konten der Kontenzuordnung von ElageR (Vorrang), scka-de/german-accounting skr03.json (MIT, Copyright (c) 2026
+# Quellen: Konten der Kontenzuordnung von ElagER (Vorrang), scka-de/german-accounting skr03.json (MIT, Copyright (c) 2026
 # german-accounting contributors), ergänzt um die GnuCash-Vorlage acctchrt_skr03.xea (Beta, GPL-2.0-or-later).
 # Auch die Vereinigung ist NICHT der vollständige DATEV-Kontenrahmen SKR03; fehlende Konten lassen sich importieren.
 # Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:

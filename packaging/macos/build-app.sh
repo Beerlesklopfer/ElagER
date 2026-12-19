@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds the macOS package of elager-cli from a release binary (runs on a Mac):
@@ -50,7 +50,7 @@ on open location theURL
 end open location
 
 on run
-	display dialog "ElageR-Link öffnet elager://-Links aus dem Browser mit elager-cli." buttons {"OK"} default button 1
+	display dialog "ElagER-Link öffnet elager://-Links aus dem Browser mit elager-cli." buttons {"OK"} default button 1
 end run
 APPLESCRIPT
 osacompile -o "$app" "$work/link.applescript"

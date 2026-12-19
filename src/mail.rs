@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sending e-mail over SMTP (lettre, rustls with ring), independent of what is
 //! sent: invoices today (`domain::invoice_mail`), orders to suppliers later.
 //!
-//! * The configuration lives only in ElageR's own ini, section `[Mail]`:
+//! * The configuration lives only in ElagER's own ini, section `[Mail]`:
 //!   `Server`, `Port`, `Sicherheit` (`starttls` | `tls` | `none`), `Benutzer`,
 //!   `Passwort` or `PasswortDatei`, `Absender`, optional `Antwort_An`. It is
 //!   read on every use, so a change on the settings page needs no restart.
@@ -743,7 +743,7 @@ pub struct Outgoing {
 
 /// Header of a document mail stored as a draft (`domain::doc_drafts`):
 /// `<beleg> <id> <art> <token>`. The mail app reads it when the draft is
-/// sent; it never leaves ElageR (a sent mail is built anew without it).
+/// sent; it never leaves ElagER (a sent mail is built anew without it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocHeader(pub String);
 

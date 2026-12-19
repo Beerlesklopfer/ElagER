@@ -1,11 +1,11 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
 # Feature list of the home page. Facts only from README.md and Changelog.md.
 
 [[eintrag]]
 titel = "Dieselbe Datenbank wie EleLa"
-text = "ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank – SQLite, PostgreSQL oder MySQL/MariaDB. Tabellen, IDs, Zeitstempel und Lagerbuchungen schreibt es so, wie EleLa sie erwartet; EleLa kann parallel weiterlaufen. Nichts muss umgezogen werden."
+text = "ElagER arbeitet direkt auf einer bestehenden EleLa-Datenbank – SQLite, PostgreSQL oder MySQL/MariaDB. Tabellen, IDs, Zeitstempel und Lagerbuchungen schreibt es so, wie EleLa sie erwartet; EleLa kann parallel weiterlaufen. Nichts muss umgezogen werden."
 
 [[eintrag]]
 titel = "KI-Schnittstelle (MCP)"
@@ -13,7 +13,7 @@ text = "Über das Model Context Protocol sucht, prüft, bucht und bestellt eine 
 
 [[eintrag]]
 titel = "Kamera und KI-Chat"
-text = "Ein USB-Mikroskop am Arbeitsplatz liefert der KI Bilder zum Erkennen von Bauteilen. Im Kamera-Fenster fragt ElageR selbst ein lokales Sprachmodell über eine OpenAI-kompatible Schnittstelle, etwa [Eliezer](https://eliezer.bernau.family/) (viele Modelle auf einer GPU) oder LM Studio, und liest Etiketten-Codes wie QR, Data Matrix und EAN."
+text = "Ein USB-Mikroskop am Arbeitsplatz liefert der KI Bilder zum Erkennen von Bauteilen. Im Kamera-Fenster fragt ElagER selbst ein lokales Sprachmodell über eine OpenAI-kompatible Schnittstelle, etwa [Eliezer](https://eliezer.bernau.family/) (viele Modelle auf einer GPU) oder LM Studio, und liest Etiketten-Codes wie QR, Data Matrix und EAN."
 
 [[eintrag]]
 titel = "Etiketten und Kanban-Karten"
@@ -21,7 +21,7 @@ text = "Fach- und Kistenetiketten auf Brother-Druckern (QL und P-touch) an USB, 
 
 [[eintrag]]
 titel = "Projekte mit KiCad-Stückliste"
-text = "Die Stückliste kommt direkt aus dem KiCad-Schaltplan oder als BOM-Export. ElageR prüft die Verfügbarkeit, bucht die Produktion, bestellt Fehlteile und gibt Revisionen als Git-Tags frei."
+text = "Die Stückliste kommt direkt aus dem KiCad-Schaltplan oder als BOM-Export. ElagER prüft die Verfügbarkeit, bucht die Produktion, bestellt Fehlteile und gibt Revisionen als Git-Tags frei."
 
 [[eintrag]]
 titel = "Lager, Bestellungen, Inventur"

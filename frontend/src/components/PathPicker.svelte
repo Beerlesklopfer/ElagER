@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // Chooses a folder or file on the machine ElageR runs on. Browsers cannot
+  // Chooses a folder or file on the machine ElagER runs on. Browsers cannot
   // hand out absolute paths, so the server lists its own directories.
   import Modal from './Modal.svelte';
   import { api, qs } from '../lib/api.js';

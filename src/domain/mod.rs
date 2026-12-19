@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Fachlogik von ElageR. GUI (REST) und KI-Schnittstelle (MCP) rufen
+//! Fachlogik von ElagER. GUI (REST) und KI-Schnittstelle (MCP) rufen
 //! ausschließlich diese Funktionen auf – es gibt nur eine Wahrheit.
 
 pub mod address_emails;
@@ -82,7 +82,7 @@ use serde::Serialize;
 pub struct Actor {
     pub user: String,
     pub computer: String,
-    /// The ElageR user in whose name mail goes out (personal mailbox, clerk
+    /// The ElagER user in whose name mail goes out (personal mailbox, clerk
     /// of documents, v45). `Actor::new` acts as `user` itself; the server
     /// sets it per request: a session the logged-in user, any other access
     /// only the user of `[Mail] KiBenutzer`, never a name the client sends

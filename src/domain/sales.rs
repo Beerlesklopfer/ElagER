@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Sales (phase R0 of `docs/ANGEBOT-RECHNUNG.md`): gap-free document numbers
@@ -134,7 +134,7 @@ pub async fn next_number(tx: &mut Tx, kind: DocKind, year: i32) -> Result<String
             .unwrap_or_else(|| kind.default_prefix().to_string());
         // PostgreSQL: a concurrent first allocation of the year may insert the
         // same row, the statement then waits for it and does nothing. MySQL:
-        // only another program could get here first (ElageR holds the
+        // only another program could get here first (ElagER holds the
         // `elager_meta` lock); the duplicate then becomes a no-op as well.
         let tail = match tx.backend {
             Backend::MySql => " ON DUPLICATE KEY UPDATE Letzte_Nr = Letzte_Nr",

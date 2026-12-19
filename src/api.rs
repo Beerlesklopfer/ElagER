@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! REST API for the GUI. Thin layer over `domain`.
@@ -36,7 +36,7 @@ pub struct AppState {
     /// Read-only key for picture and file links (`?token=`), new on every start.
     /// Links end up in browser history; this key cannot write anything.
     pub read_token: String,
-    /// ElageR's own settings file (may not exist yet).
+    /// ElagER's own settings file (may not exist yet).
     pub elager_ini: std::path::PathBuf,
     /// Settings files may not be written (read-only mode), with the reason.
     pub settings_locked: Option<String>,
@@ -979,7 +979,7 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
     };
     let shutdown = crate::instance::shutdown_watch();
     if *shutdown.borrow() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "ElageR wird beendet"}))).into_response();
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "ElagER wird beendet"}))).into_response();
     }
     let viewer = match st.ui.watch_stream(q.client, &u.user, cam) {
         Ok(v) => v,
@@ -1106,7 +1106,7 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "library_git_url": st.files.library.as_ref().map(|_| library_git_url(&st, &headers)),
         // state of the server checkout (ok / behind with the last error), for logged-in callers
         "library_status": st.files.library.as_ref().filter(|_| !matches!(access, Access::Open)).map(|l| l.status()),
-        // ElageR runs on this machine: desktop actions (open in KiCad) make sense
+        // ElagER runs on this machine: desktop actions (open in KiCad) make sense
         "local": st.loopback_only,
         // reachable from other machines without token and without users: the GUI warns
         "open_network": open_network(&st).await,
@@ -1117,7 +1117,7 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
     })))
 }
 
-/// Address of the library repository as the client reached ElageR (its Host;
+/// Address of the library repository as the client reached ElagER (its Host;
 /// behind the proxy the scheme it reports); only the path without a Host header.
 fn library_git_url(st: &AppState, headers: &HeaderMap) -> String {
     server_url(st, headers, crate::library::URL_PATH)
@@ -2256,7 +2256,7 @@ async fn invoice_preview(State(st): State<Shared>, access: Access, User(a): User
     Ok((headers, bytes).into_response())
 }
 
-/// The ID of the ElageR user `name` (case-insensitive); None without user
+/// The ID of the ElagER user `name` (case-insensitive); None without user
 /// tables, without a name or without such an active user.
 pub(crate) async fn user_id_of(st: &AppState, name: &str) -> Option<i64> {
     if name.trim().is_empty() || !crate::auth::available(&st.db).await {
@@ -2266,7 +2266,7 @@ pub(crate) async fn user_id_of(st: &AppState, name: &str) -> Option<i64> {
     r.ok().flatten().and_then(|r| crate::db::RowExt::int(&r, "id"))
 }
 
-/// `[Mail] KiBenutzer` of the elager.ini: the ElageR user in whose name
+/// `[Mail] KiBenutzer` of the elager.ini: the ElagER user in whose name
 /// access without a login (MCP, token, this computer) sends mail – their
 /// personal mailbox and clerk data. Read on every use; None: not set.
 pub(crate) const BOUND_USER: (&str, &str) = ("Mail", "KiBenutzer");
@@ -3283,7 +3283,7 @@ async fn folder_locks(State(st): State<Shared>) -> R<Vec<domain::folderlocks::Fo
     Ok(Json(domain::folderlocks::list(&st.db, &st.files).await?))
 }
 
-/// The ElageR user writing, for folder locks: None for the token, this computer
+/// The ElagER user writing, for folder locks: None for the token, this computer
 /// and an open server (no user, never the holder of a lock).
 pub fn lock_writer(access: &Access) -> Option<String> {
     match access {
@@ -3607,7 +3607,7 @@ async fn printers_media(State(st): State<Shared>) -> R<Vec<crate::db::Row>> {
 
 #[derive(Deserialize)]
 struct MediaImport {
-    /// CSV text; without it the catalogue shipped with ElageR
+    /// CSV text; without it the catalogue shipped with ElagER
     csv: Option<String>,
     #[serde(default)]
     dry_run: bool,
@@ -3960,7 +3960,7 @@ async fn generic_get(State(st): State<Shared>, Path((t, id)): Path<(String, i64)
     Ok(Json(misc::generic_get(&st.db, &t, id).await?))
 }
 
-/// Connection and address of a printer decide where ElageR sends data: changed
+/// Connection and address of a printer decide where ElagER sends data: changed
 /// only locally, with the token or with the right `benutzer` (the status request
 /// trusts the table). The same values sent along again (the form sends the whole
 /// row) are no change.
@@ -4397,7 +4397,7 @@ async fn files_upload(State(st): State<Shared>, access: Access, User(a): User, Q
     use crate::db::RowExt;
     let Some(dir) = st.files.handbuch.clone() else {
         return Err(DomainError::Conflict(
-            "Kein Handbuch-Ordner eingerichtet: unter Einstellungen → ElageR.ini → Dokumente → Handbuch-Ordner eintragen und ElageR neu starten".into(),
+            "Kein Handbuch-Ordner eingerichtet: unter Einstellungen → ElageR.ini → Dokumente → Handbuch-Ordner eintragen und ElagER neu starten".into(),
         )
         .into());
     };
@@ -4616,7 +4616,7 @@ async fn files_model(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Resul
         return Ok((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(json!({"error": format!(
-                "STEP-Datei ist mit {} MB zu groß für die Anzeige im Browser (höchstens {} MB). Lege daneben ein „{stem}.glb“ ab (Export aus dem CAD-Programm), dann zeigt ElageR dieses.",
+                "STEP-Datei ist mit {} MB zu groß für die Anzeige im Browser (höchstens {} MB). Lege daneben ein „{stem}.glb“ ab (Export aus dem CAD-Programm), dann zeigt ElagER dieses.",
                 len.div_ceil(1024 * 1024),
                 MAX_STEP / (1024 * 1024)
             )})),
@@ -4713,7 +4713,7 @@ async fn files_zip(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<
 async fn project_dir(st: &AppState, raw: &str) -> Result<std::path::PathBuf, ApiError> {
     if !st.files.enabled() {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElageR neu starten".into(),
+            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElagER neu starten".into(),
         )
         .into());
     }
@@ -5122,7 +5122,7 @@ async fn project_folder_zip(
 pub fn refuse_doc_root(st: &AppState, dir: &std::path::Path) -> Result<(), ApiError> {
     if st.files.roots.iter().any(|r| std::fs::canonicalize(dir).is_ok_and(|d| &d == r)) {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist ein ganzer freigegebener Dokumentordner – ein Repository legt ElageR nur in einem Projektordner an".into(),
+            "Der Projektordner ist ein ganzer freigegebener Dokumentordner – ein Repository legt ElagER nur in einem Projektordner an".into(),
         )
         .into());
     }
@@ -5231,7 +5231,7 @@ async fn gerbers(State(st): State<Shared>, Query(q): Query<FilesQ>) -> R<J> {
 /// Open the project's Gerber set in KiCad's GerbView on this machine.
 async fn open_gerbview(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("GerbView öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("GerbView öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     let root = project_dir(&st, &b.path).await?;
     let fa = st.files.clone();
@@ -5289,7 +5289,7 @@ async fn login(State(st): State<Shared>, req: axum::extract::Request) -> Respons
         }
         Err(e) => {
             let (code, msg) = match e {
-                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElageR-Erweiterung v14 fehlt)".to_string()),
+                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElagER-Erweiterung v14 fehlt)".to_string()),
                 LoginError::TooMany => (StatusCode::TOO_MANY_REQUESTS, crate::auth::TOO_MANY.to_string()),
                 LoginError::Wait(s) => (StatusCode::TOO_MANY_REQUESTS, format!("Zu viele Fehlversuche für diesen Benutzernamen – nächster Versuch in {s} s möglich")),
                 LoginError::Failed => (StatusCode::UNAUTHORIZED, crate::auth::LOGIN_FAILED.to_string()),
@@ -5814,15 +5814,15 @@ struct OpenKicad {
 }
 
 /// Opens the KiCad project of a folder/file with the desktop's default program.
-/// Only when ElageR listens on loopback (a remote browser would start KiCad on the
+/// Only when ElagER listens on loopback (a remote browser would start KiCad on the
 /// server, not on its own machine) and only inside the released document folders.
 async fn open_kicad(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("KiCad öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("KiCad öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     if !st.files.enabled() {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElageR neu starten".into(),
+            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElagER neu starten".into(),
         )
         .into());
     }
@@ -5857,11 +5857,11 @@ async fn open_kicad(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> 
 }
 
 /// Opens a SolidCraft design (`.sc`) or a STEP file in SolidCraft. Like KiCad only
-/// when ElageR and the browser are on the same computer, and only inside the released
+/// when ElagER and the browser are on the same computer, and only inside the released
 /// document folders.
 async fn open_solidcraft(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("SolidCraft öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("SolidCraft öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     let file = resolve_blocking(&st, &b.path)
         .await?
@@ -6054,7 +6054,7 @@ impl tokio::io::AsyncRead for HeldReader {
 async fn datasheets_ready(st: &AppState, write: bool) -> Result<(), ApiError> {
     if !domain::datasheets::available(&*st.db.schema().await) {
         return Err(DomainError::Conflict(format!(
-            "Datenblätter brauchen die ElageR-Erweiterung v{} (Tabelle {})",
+            "Datenblätter brauchen die ElagER-Erweiterung v{} (Tabelle {})",
             domain::datasheets::MIN_DDL_VERSION,
             domain::datasheets::TABLE
         ))
@@ -6144,7 +6144,7 @@ fn settings_proxy_allowed(id: &str, b: &crate::settings::Save) -> bool {
 }
 
 /// Passwords of the mail accounts are never taken over the network.
-const MAIL_PASSWORD_UI: &str = "Passwörter der Mailkonten ([Mail.<Kurzname>] Passwort/PasswortDatei) nimmt ElageR nicht über die Oberfläche an: direkt in der elager.ini des Servers eintragen (z. B. sudoedit)";
+const MAIL_PASSWORD_UI: &str = "Passwörter der Mailkonten ([Mail.<Kurzname>] Passwort/PasswortDatei) nimmt ElagER nicht über die Oberfläche an: direkt in der elager.ini des Servers eintragen (z. B. sudoedit)";
 
 async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<String>, Json(b): Json<crate::settings::Save>) -> R<J> {
     server_tools_allowed(&st, &access, SETTINGS)?;
@@ -6160,7 +6160,7 @@ async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, P
     }
     let (path, schema, private) = settings_file(&st, &id)?;
     let Some(path) = path else {
-        return Err(DomainError::Invalid("Keine EleLa.ini: ElageR wurde mit --db gestartet".into()).into());
+        return Err(DomainError::Invalid("Keine EleLa.ini: ElagER wurde mit --db gestartet".into()).into());
     };
     let shown = path.display().to_string();
     let keys: Vec<String> = b.changes.iter().map(|c| format!("[{}] {}", c.section, c.key)).collect();
@@ -6512,7 +6512,7 @@ mod login_tests {
         let conf = dir.path().join("conf");
         std::fs::create_dir(&conf).unwrap();
         let ini = conf.join("elager.ini");
-        std::fs::write(&ini, "; ElageR\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n").unwrap();
+        std::fs::write(&ini, "; ElagER\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n").unwrap();
         let a = Actor::new("t");
         crate::auth::create_role(&db, &a, &crate::auth::RoleInput { name: Some("Buero".into()), rechte: Some(vec!["einstellungen".into(), "mail".into()]), info: None }).await.unwrap();
         add_user(&db, "chef", "admin").await;
@@ -6639,7 +6639,7 @@ mod login_tests {
         seen.push_str(&r.body);
         assert_eq!(r.json()["konto"]["passwort_in_ini"], true, "{}", r.body);
         let text = std::fs::read_to_string(&ini).unwrap();
-        assert!(text.starts_with("; ElageR\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n"), "the rest stays: {text}");
+        assert!(text.starts_with("; ElagER\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n"), "the rest stays: {text}");
         assert!(text.contains("[Mail.anna]\nServer=127.0.0.1\nPort=9\nTLS=tls\nPasswort=Anna-Geheim-9"), "{text}");
         let r = http(addr, "POST", "/api/me/mail-account/password", &anna, r#"{"passwort": "zwei\nzeilen"}"#).await;
         assert_eq!(r.status, 400, "{}", r.body);

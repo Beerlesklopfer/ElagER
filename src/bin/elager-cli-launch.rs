@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `elager-cli-launch.exe` – starts `elager-cli.exe` without a console window
@@ -55,7 +55,7 @@ fn main() {
     }) {
         Ok(st) => st.code().unwrap_or(1),
         Err(e) => {
-            message_box("ElageR: elager-cli nicht startbar", &format!("elager-cli ließ sich nicht starten:\n{e}"));
+            message_box("ElagER: elager-cli nicht startbar", &format!("elager-cli ließ sich nicht starten:\n{e}"));
             1
         }
     };

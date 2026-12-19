@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bookkeeping, phase J3 of `docs/BUCHHALTUNG.md`: the full chart of
@@ -58,9 +58,9 @@ pub const TEXT_MAX: usize = 60;
 /// The note on every evaluation of J3.
 pub const NOT_ADVICE: &str = "Interne Auswertung – keine Steuerberatung";
 
-const NEEDS_V38: &str = "Der vollständige Kontenrahmen fehlt (ElageR-Erweiterung v38): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V38: &str = "Der vollständige Kontenrahmen fehlt (ElagER-Erweiterung v38): ElagER einmal mit beschreibbarer Datenbank starten";
 
-/// The full charts built into ElageR (`data/kontenrahmen/*_konten.csv`).
+/// The full charts built into ElagER (`data/kontenrahmen/*_konten.csv`).
 pub const CHART_FILES: &[(&str, &str)] = &[
     ("skr03_konten.csv", include_str!("../../data/kontenrahmen/skr03_konten.csv")),
     ("skr04_konten.csv", include_str!("../../data/kontenrahmen/skr04_konten.csv")),
@@ -189,7 +189,7 @@ fn type_of_case(case: &str) -> Option<&'static str> {
     }
 }
 
-/// What ElageR knows about the accounts of the charts: designation, type,
+/// What ElagER knows about the accounts of the charts: designation, type,
 /// EÜR line (from `elager_konto`) and the booking cases of the mapping.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ChartInfo {
@@ -543,7 +543,7 @@ pub async fn post_manual(db: &Db, actor: &Actor, input: &ManualInput) -> Result<
 /// [`post_manual`] in the caller's transaction (bank reconciliation); not committed.
 pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInput) -> Result<Booking> {
     if !journal::available(&tx.schema) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     if !available(&tx.schema) || !journal::has_project(&tx.schema) {
         return Err(conflict(NEEDS_V38));
@@ -737,7 +737,7 @@ pub async fn cancel_manual(db: &Db, actor: &Actor, booking_id: i64, am: Option<N
 /// [`cancel_manual`] in the caller's transaction (bank reconciliation); not committed.
 pub(crate) async fn cancel_manual_tx(tx: &mut Tx, actor: &Actor, booking_id: i64, am: Option<NaiveDate>, grund: Option<&str>) -> Result<Booking> {
     if !journal::available(&tx.schema) {
-        return Err(conflict("Das Buchungsjournal fehlt (ElageR-Erweiterung v32)"));
+        return Err(conflict("Das Buchungsjournal fehlt (ElagER-Erweiterung v32)"));
     }
     let sql = format!("{} WHERE ID = ?{}", journal::select_for(tx.backend, &tx.schema), tx.for_update());
     let b = tx.query_one(&sql, &[Value::Int(booking_id)]).await?.ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;

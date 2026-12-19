@@ -1,12 +1,12 @@
 .\" -*- coding: UTF-8 -*-
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Handbuchseite für elager.ini(5), Format man(7).
-.TH ELAGER.INI 5 2026-12-15 "ElageR 0.5.0" "Dateiformate"
+.TH ELAGER.INI 5 2026-12-15 "ElagER 0.5.0" "Dateiformate"
 .nh
 .SH NAME
-ElageR.ini \- Einstellungsdatei des Servers ElageR (Werkstatt- und Verkaufsverwaltung für Elektrotechnik)
+ElageR.ini \- Einstellungsdatei des Servers ElagER (Werkstatt- und Verkaufsverwaltung für Elektrotechnik)
 .SH ÜBERSICHT
 .I ElageR.ini
 neben dem Programm
@@ -144,7 +144,7 @@ zusammengeführt.
 Die
 .I ElageR.ini
 wird einmal beim Start gelesen.
-Änderungen wirken erst nach einem Neustart von ElageR, mit diesen Ausnahmen:
+Änderungen wirken erst nach einem Neustart von ElagER, mit diesen Ausnahmen:
 die Abschnitte
 .B [KI]
 und
@@ -181,7 +181,7 @@ Adresse und Port, auf denen der Server lauscht, in der Form
 .RB ( [::1]:8484
 für IPv6; Hostnamen werden nicht akzeptiert).
 .B 0.0.0.0:8484
-macht ElageR aus dem Netz erreichbar; dann sollte
+macht ElagER aus dem Netz erreichbar; dann sollte
 .B Token
 gesetzt werden.
 Kommandozeile:
@@ -217,7 +217,7 @@ sperrt dies die Seite Einstellungen nicht, sodass es sich über die
 Oberfläche wieder ausschalten lässt.
 .TP
 .BR Proxy " (Standard: 0)"
-ElageR läuft hinter einem Reverse-Proxy wie nginx: jede Anfrage gilt als aus dem Netz, auch wenn Bind eine Loopback-Adresse ist. Dazu ein Token setzen. Wirkt nach einem Neustart.
+ElagER läuft hinter einem Reverse-Proxy wie nginx: jede Anfrage gilt als aus dem Netz, auch wenn Bind eine Loopback-Adresse ist. Dazu ein Token setzen. Wirkt nach einem Neustart.
 .TP
 .BR Token " (geheim; Standard: leer)"
 Bearer-Token, das für
@@ -254,7 +254,7 @@ Durch
 getrennte Ordner, deren Dateien (Projektordner, PDFs, KiCad- und
 Gerber-Dateien, Datenblätter) an Oberfläche und KI ausgeliefert werden dürfen.
 Leer: Es wird keine Datei ausgeliefert.
-Jeder Ordner muss existieren, sonst startet ElageR nicht.
+Jeder Ordner muss existieren, sonst startet ElagER nicht.
 Kommandozeile:
 .BR \-\-doc\-root .
 .TP
@@ -297,7 +297,7 @@ Kommandozeile:
 Handbuch-Ordner auf diesem Rechner, für den EleLas Platzhalter
 .B ($H)
 steht (von EleLa gespeicherte Datenblatt-Pfade).
-ElageR liefert die Dateien darunter selbst aus, die Clients brauchen keinen
+ElagER liefert die Dateien darunter selbst aus, die Clients brauchen keinen
 Zugriff auf die Freigabe; der Ordner zählt als
 .BR DocRoot -Ordner
 und schaltet den Dateizugriff damit auch ohne
@@ -346,7 +346,7 @@ darin ersetzt das eingebaute Rechnungslayout (Typst).
 Leer: im Serverbetrieb
 .B invoices
 neben dem Bibliotheks-Repository oder der Ablage der Projektordner, sonst im
-Zustandsordner von ElageR.
+Zustandsordner von ElagER.
 Kommandozeile:
 .BR \-\-invoice\-dir .
 .SS [Backup]
@@ -374,7 +374,7 @@ Unter Windows und macOS nötig.
 .BR Server " (Liste von Servernamen; Standard: leer)"
 Nur auf dem Arbeitsplatz, für den Link-Helfer
 .RB ( "elager\-cli open\-url" ):
-ElageR-Server, getrennt durch
+ElagER-Server, getrennt durch
 .BR ; ,
 deren Knopf „In KiCad öffnen“ auf diesem Rechner KiCad starten darf, als
 .I Name
@@ -426,7 +426,7 @@ Seiten eines PDFs, die je Beleg gelesen werden.
 .TP
 .BR BelegeKontext " (Tokens; Standard: 32768)"
 Kontextfenster des Modells.
-Je Seite (1600 px) rechnet ElageR etwa 2400 Tokens; Seiten, die nicht passen
+Je Seite (1600 px) rechnet ElagER etwa 2400 Tokens; Seiten, die nicht passen
 (Prompt und Antwort abgezogen), bleiben weg, ein Fenster zu klein für eine
 Seite beendet das Lesen mit einem Hinweis.
 .SS [KI \fIName\fP]
@@ -510,7 +510,7 @@ Distributor-Schnittstellen (Preise, Bestand und Bestellnummern direkt vom
 Distributor; siehe
 .I docs/LIEFERANTEN\-APIS.md
 in den Quellen).
-Die Seite Einstellungen speichert sie; diese Version von ElageR nutzt sie noch
+Die Seite Einstellungen speichert sie; diese Version von ElagER nutzt sie noch
 nicht.
 Sie gehören hierher und nicht in die gemeinsame Datenbank.
 .TP
@@ -541,7 +541,7 @@ Die Seite
 .BR Settings )
 der Web-Oberfläche bearbeitet sowohl die
 .I EleLa.ini
-(die Datei, mit der ElageR läuft, dieselbe, die auch EleLa liest) als auch
+(die Datei, mit der ElagER läuft, dieselbe, die auch EleLa liest) als auch
 die
 .IR ElageR.ini :
 .IP \(bu 2
@@ -550,8 +550,8 @@ Einträge, die das Schema nicht kennt, erscheinen als einfache
 Schlüssel/Wert-Zeilen und bleiben erhalten.
 .IP \(bu 2
 Jedes Ordner- und Dateifeld hat einen Auswahlknopf, mit dem man die Ordner des
-Rechners durchsuchen kann, auf dem ElageR läuft.
-Aus Sicherheitsgründen funktioniert dieser Ordnerbrowser nur, wenn ElageR an
+Rechners durchsuchen kann, auf dem ElagER läuft.
+Aus Sicherheitsgründen funktioniert dieser Ordnerbrowser nur, wenn ElagER an
 Loopback gebunden oder ein Token gesetzt ist.
 .IP \(bu 2
 Geheimnisse (Datenbankpasswort,
@@ -603,16 +603,16 @@ während ein Passwort gespeichert ist, muss das Passwort neu eingegeben (oder
 entfernt) werden; so wird das gespeicherte Passwort nie an einen anderen
 Server gesendet.
 .IP \(bu 2
-Die Seite ist schreibgeschützt, wenn ElageR mit
+Die Seite ist schreibgeschützt, wenn ElagER mit
 .B \-\-readonly
 gestartet wurde, und steht über
 .B "elager \-\-mcp"
 nicht zum Speichern zur Verfügung.
-Änderungen, die ElageR selbst auswertet, wirken nach einem Neustart.
+Änderungen, die ElagER selbst auswertet, wirken nach einem Neustart.
 .SH VON ELAGER AUSGEWERTETE PARAMETER DER EleLa.ini
 Von EleLas eigener
 .I EleLa.ini
-wertet ElageR selbst nur den Abschnitt
+wertet ElagER selbst nur den Abschnitt
 .B [DB]
 aus, um die Datenbankverbindung aufzubauen (außer wenn
 .B \-\-db
@@ -636,7 +636,7 @@ oder
 .B mariadb
 MySQL/MariaDB.
 Andere Protokolle, die EleLa unterstützt (Firebird, MS SQL Server), weist
-ElageR ab.
+ElagER ab.
 .TP
 .BR HostName " (Standard: " localhost )
 Datenbankserver (PostgreSQL, MySQL/MariaDB).

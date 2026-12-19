@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DDL of the incoming documents (extension v35, phase J2 of
@@ -18,7 +18,7 @@
 //!   folder) and its `Status`: `neu` (editable) → `freigegeben` (booked,
 //!   locked) → `storniert` (reversed), or `neu` → `verworfen`.
 //! * `elager_kreditor` – the creditor number of an address (supplier),
-//!   70000–99999, given once by ElageR with the first incoming document of
+//!   70000–99999, given once by ElagER with the first incoming document of
 //!   the supplier; never changed or deleted (DATEV master data). EleLa's
 //!   `adr` stays untouched.
 //! * `elager_eingang_mail` – the mails the IMAP poll took incoming documents
@@ -251,7 +251,7 @@ const MSG_EB_NEW: &str = "Ein neuer Eingangsbeleg beginnt mit Status neu";
 const MSG_EB_NR: &str = "Belegnummer, ID oder Mail-Anhang des Eingangsbelegs ist schon vergeben; die Belegnummer ist fest";
 const MSG_EB_DEL: &str = "Eingangsbelege werden nicht gelöscht (lückenlose Nummern): verwerfen";
 const MSG_EB_FILE: &str = "Datei und Herkunft eines Eingangsbelegs sind nach der Erfassung unveränderbar";
-const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElageR)";
+const MSG_EB_REL: &str = "Eingangsbeleg wird nur zusammen mit seiner Buchung freigegeben (Freigabe in ElagER)";
 const MSG_EB_NEWCANCEL: &str = "Ein neuer Eingangsbeleg wird verworfen, nicht storniert";
 const MSG_AN: &str = "Anhänge eines Eingangsbelegs sind unveränderbar und werden nicht gelöscht";
 const MSG_AN_NEW: &str = "Anhänge nur an einen neuen Eingangsbeleg und nur mit neuer Nummer";

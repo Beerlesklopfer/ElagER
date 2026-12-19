@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Incoming documents – the expenses (phase J2 of `docs/BUCHHALTUNG.md`).
@@ -131,7 +131,7 @@ pub const EXPENSE_CASES: &[(&str, &str)] = &[
     ("nebenkosten_geldverkehr", "Nebenkosten des Geldverkehrs (Bank- und PayPal-Gebühren)"),
 ];
 
-const NEEDS_V35: &str = "Die Eingangsbelege fehlen (ElageR-Erweiterung v35): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V35: &str = "Die Eingangsbelege fehlen (ElagER-Erweiterung v35): ElagER einmal mit beschreibbarer Datenbank starten";
 
 /// The tables exist (DDL v35).
 pub fn available(schema: &crate::db::Schema) -> bool {
@@ -535,7 +535,7 @@ pub const ATTACHMENTS: &str = crate::db::ddl_incoming::ATTACHMENTS;
 pub async fn attachment(db: &Db, id: i64, nr: i64) -> Result<(String, String, Vec<u8>)> {
     require(&*db.schema().await)?;
     if !db.schema().await.has_table(ATTACHMENTS) {
-        return Err(not_found("Anhänge gibt es erst mit der ElageR-Erweiterung v37"));
+        return Err(not_found("Anhänge gibt es erst mit der ElagER-Erweiterung v37"));
     }
     let r = db
         .query_one(&format!("SELECT Datei, Datei_Name, Datei_Typ FROM {ATTACHMENTS} WHERE Eingangsbeleg_ID = ? AND Nr = ?"), &[Value::Int(id), Value::Int(nr)])
@@ -629,8 +629,8 @@ async fn warnings_tx(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
 
 /// Refusal of a credit note on a purchase paid privately (or a contribution):
 /// whether it reduces the private deposit or is a private withdrawal is not
-/// decided – ElageR does not guess.
-const PRIVATE_CREDIT: &str = "Gutschrift zu einem privat bezahlten Einkauf bzw. zu einem Eigen- oder Einlagebeleg: ob sie die Privateinlage mindert oder als Privatentnahme zu buchen ist, ist nicht festgelegt (Steuerberater fragen) – ElageR bucht sie nicht, der Beleg bleibt neu";
+/// decided – ElagER does not guess.
+const PRIVATE_CREDIT: &str = "Gutschrift zu einem privat bezahlten Einkauf bzw. zu einem Eigen- oder Einlagebeleg: ob sie die Privateinlage mindert oder als Privatentnahme zu buchen ist, ist nicht festgelegt (Steuerberater fragen) – ElagER bucht sie nicht, der Beleg bleibt neu";
 
 /// Document `id` with its balance (in `tx`, no lock).
 pub(crate) async fn doc_tx(tx: &mut Tx, id: i64) -> Result<Option<IncomingDoc>> {
@@ -642,14 +642,14 @@ pub(crate) async fn doc_tx(tx: &mut Tx, id: i64) -> Result<Option<IncomingDoc>> 
 }
 
 /// What to know before releasing credit note `d`: its original is still open
-/// (ElageR does not set the two off against each other).
+/// (ElagER does not set the two off against each other).
 async fn credit_warnings(tx: &mut Tx, d: &IncomingDoc) -> Result<Vec<String>> {
     let mut w = Vec::new();
     let Some(b) = d.bezug_id else { return Ok(w) };
     if let Some(o) = doc_tx(tx, b).await? {
         if o.status == RELEASED && o.saldo.is_some_and(|s| s > Decimal::ZERO) {
             w.push(format!(
-                "Der ursprüngliche Beleg {} ist noch offen ({}): ElageR verrechnet die Gutschrift nicht mit ihm – er bleibt offen, die Gutschrift steht als Guthaben beim Lieferanten, bis Zahlung und Erstattung gebucht sind",
+                "Der ursprüngliche Beleg {} ist noch offen ({}): ElagER verrechnet die Gutschrift nicht mit ihm – er bleibt offen, die Gutschrift steht als Guthaben beim Lieferanten, bis Zahlung und Erstattung gebucht sind",
                 o.belegnr,
                 journal::money(o.saldo.unwrap_or_default())
             ));
@@ -1440,7 +1440,7 @@ pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<(
     }
     if let Some(b) = f.bezug_id {
         if !has_reference(&*db.schema().await) {
-            return Err(conflict("Der Bezug einer Gutschrift braucht die ElageR-Erweiterung v39: ElageR einmal mit beschreibbarer Datenbank starten"));
+            return Err(conflict("Der Bezug einer Gutschrift braucht die ElagER-Erweiterung v39: ElagER einmal mit beschreibbarer Datenbank starten"));
         }
         if f.belegtyp.as_deref() != Some(CREDIT_NOTE) {
             return Err(invalid("Bezug auf einen ursprünglichen Beleg nur bei einer Gutschrift (Belegtyp 381)"));
@@ -1481,7 +1481,7 @@ pub(crate) async fn check_form(db: &Db, f: &mut Form, refresh: bool) -> Result<(
     }
     if f.zahlungsart.as_deref() == Some(PRIVATE) {
         if !has_private(&*db.schema().await) {
-            return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37: ElageR einmal mit beschreibbarer Datenbank starten"));
+            return Err(conflict("Zahlungsart privat braucht die ElagER-Erweiterung v37: ElagER einmal mit beschreibbarer Datenbank starten"));
         }
         // paid by the owner with the purchase: the document date unless given
         f.bezahlt_am = f.bezahlt_am.or(f.belegdatum);
@@ -1561,7 +1561,7 @@ pub(crate) async fn insert_kind_tx(
     let private = f.zahlungsart.as_deref() == Some(PRIVATE);
     let zahlungsart = if private { None } else { f.zahlungsart.clone() };
     let (mut pcol, mut pval) = match (private, has_private(&tx.schema)) {
-        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37")),
+        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElagER-Erweiterung v37")),
         (true, true) => (", Zahlung_Privat".to_string(), ", 1".to_string()),
         (false, _) => (String::new(), String::new()),
     };
@@ -1573,7 +1573,7 @@ pub(crate) async fn insert_kind_tx(
     }
     if let Some(b) = f.bezug_id {
         if !has_reference(&tx.schema) {
-            return Err(conflict("Der Bezug einer Gutschrift braucht die ElageR-Erweiterung v39"));
+            return Err(conflict("Der Bezug einer Gutschrift braucht die ElagER-Erweiterung v39"));
         }
         pcol.push_str(", Bezug_ID");
         pval.push_str(", ?");
@@ -1581,7 +1581,7 @@ pub(crate) async fn insert_kind_tx(
     }
     if let Some((art, pos)) = kind {
         if !has_private(&tx.schema) {
-            return Err(conflict("Eigen- und Einlagebelege brauchen die ElageR-Erweiterung v37"));
+            return Err(conflict("Eigen- und Einlagebelege brauchen die ElagER-Erweiterung v37"));
         }
         pcol.push_str(", Art, Positionen");
         pval.push_str(", ?, ?");
@@ -1780,7 +1780,7 @@ pub(crate) async fn update_matched(db: &Db, actor: &Actor, id: i64, input: &Map<
     let private = f.zahlungsart.as_deref() == Some(PRIVATE);
     let zahlungsart = if private { None } else { f.zahlungsart.clone() };
     let pset = match (private, has_private(&tx.schema)) {
-        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElageR-Erweiterung v37")),
+        (true, false) => return Err(conflict("Zahlungsart privat braucht die ElagER-Erweiterung v37")),
         (true, true) => ", Zahlung_Privat = 1",
         (false, true) => ", Zahlung_Privat = NULL",
         (false, false) => "",
@@ -2019,7 +2019,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
     let c = sales_company::valid_on_tx(tx, datum, false).await?.ok_or_else(|| sales_company::none_on(datum))?;
     if !c.kleinunternehmer {
         return Err(invalid(
-            "Regelbesteuerung: Eingangsbelege mit Vorsteuer bucht ElageR noch nicht (Vorsteuer je Satz ist vorbereitet, aber nicht freigegeben) – der Beleg bleibt neu",
+            "Regelbesteuerung: Eingangsbelege mit Vorsteuer bucht ElagER noch nicht (Vorsteuer je Satz ist vorbereitet, aber nicht freigegeben) – der Beleg bleibt neu",
         ));
     }
     if let Some(f) = d.fremd_belegnr.as_deref() {

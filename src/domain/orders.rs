@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bestellwesen (`bestellen`): Vorschlag → bestellt → geliefert → eingelagert.
@@ -128,7 +128,7 @@ async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet
     }
     if inc::has_order_ref(&schema) {
         // the order number is compared in Rust (letters and digits, upper
-        // case): no collation mix between EleLa's and ElageR's columns
+        // case): no collation mix between EleLa's and ElagER's columns
         let mut wanted: std::collections::HashMap<i64, Vec<(i64, String)>> = std::collections::HashMap::new();
         for chunk in ids.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(", ");

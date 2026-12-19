@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Purchase orders to suppliers by e-mail. Tables and lock triggers:
@@ -68,7 +68,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 async fn ensure(db: &Db) -> Result<()> {
     match available(&*db.schema().await) {
         true => Ok(()),
-        false => Err(invalid("Bestellungen brauchen die ElageR-Erweiterung v27 (ElageR einmal mit beschreibbarer Datenbank starten)")),
+        false => Err(invalid("Bestellungen brauchen die ElagER-Erweiterung v27 (ElagER einmal mit beschreibbarer Datenbank starten)")),
     }
 }
 

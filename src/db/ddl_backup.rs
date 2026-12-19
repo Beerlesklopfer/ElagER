@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! DDL of the backup procedure `elager_backup` (extension v42; the CLI side is
@@ -544,7 +544,7 @@ pub fn statements(b: Backend) -> Vec<String> {
         Backend::Sqlite => Vec::new(),
         Backend::Postgres => vec![
             PG_FUNCTION.to_string(),
-            // only the owner (ElageR's database user) and whom it grants it to
+            // only the owner (ElagER's database user) and whom it grants it to
             "REVOKE ALL ON FUNCTION elager_backup(text) FROM PUBLIC".to_string(),
         ],
         Backend::MySql => vec![

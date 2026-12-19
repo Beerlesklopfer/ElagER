@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Mail accounts (`elager_mailkonto`, extension v29; Einstellungen → Mail).
@@ -167,7 +167,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 
 fn need_table(db: &Db, schema: &crate::db::Schema) -> Result<()> {
     if !available(schema) {
-        return Err(invalid("Mailkonten brauchen die ElageR-Erweiterung v29 (ElageR einmal mit beschreibbarer Datenbank starten oder elager db install)"));
+        return Err(invalid("Mailkonten brauchen die ElagER-Erweiterung v29 (ElagER einmal mit beschreibbarer Datenbank starten oder elager db install)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: Mailkonten lassen sich nicht ändern"));
@@ -310,7 +310,7 @@ pub fn apply(a: &mut MailAccount, input: &J) -> Result<()> {
         }
         if key.contains("pass") || key.contains("secret") || key.contains("kennwort") {
             return Err(invalid(
-                "Passwörter nimmt ElageR hier nicht an: sie stehen nur in der elager.ini des Servers (Abschnitt [Mail.<Kurzname>], Passwort=…)",
+                "Passwörter nimmt ElagER hier nicht an: sie stehen nur in der elager.ini des Servers (Abschnitt [Mail.<Kurzname>], Passwort=…)",
             ));
         }
         match key.as_str() {
@@ -498,7 +498,7 @@ pub async fn save(db: &Db, actor: &Actor, input: &J, guard: impl FnOnce(Option<&
         }
         d.insert("benutzer_id".into(), a.benutzer_id.map(Value::Int).unwrap_or(Value::Null));
     } else if a.benutzer_id.is_some() {
-        return Err(invalid("Persönliche Postfächer brauchen die ElageR-Erweiterung v45 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Persönliche Postfächer brauchen die ElagER-Erweiterung v45 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if let Some((col, max)) = d.iter().find_map(|(k, v)| super::misc::too_long(&tx.schema, TABLE, k, v)) {
         return Err(invalid(format!("Feld {col}: höchstens {max} Zeichen")));

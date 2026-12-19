@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 'use strict';
 
-// ElageR Kamera: the live camera picture of an ElageR workstation in a VS Code view,
+// ElagER Kamera: the live camera picture of an ElagER workstation in a VS Code view,
 // e.g. next to the Claude chat. The extension host does all HTTP (token from the
 // SecretStorage); the webview only shows pictures it gets as data: URLs.
 
@@ -380,7 +380,7 @@ class KameraView {
       return await fn();
     } catch (e) {
       const err = /** @type {HttpError} */ (e);
-      void vscode.window.showErrorMessage(`ElageR Kamera: ${err.status === 401 ? '401 Token abgelehnt' : err.message}`);
+      void vscode.window.showErrorMessage(`ElagER Kamera: ${err.status === 401 ? '401 Token abgelehnt' : err.message}`);
       return undefined;
     } finally {
       this.busy = '';
@@ -392,7 +392,7 @@ class KameraView {
   async snapshot() {
     const cfg = config();
     const token = await this.token();
-    if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
+    if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElagER Kamera: Token fehlt' : 'ElagER Kamera: Adresse fehlt');
     const target = this.target();
     await this.withBusy('Snapshot …', async () => {
       await mcpCall(cfg.url, token, 'camera_hold', { hold: true, fresh: true, ...target });
@@ -442,7 +442,7 @@ class KameraView {
 async function askAi(kv) {
   const cfg = config();
   const token = await kv.token();
-  if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElageR Kamera: Token fehlt' : 'ElageR Kamera: Adresse fehlt');
+  if (!cfg.url || !token) return void vscode.window.showWarningMessage(cfg.url ? 'ElagER Kamera: Token fehlt' : 'ElagER Kamera: Adresse fehlt');
   const commands = await vscode.commands.getCommands(true);
   const claude = commands.includes('claude-vscode.addToChat');
   const saved = await kv.withBusy('Bild für die KI …', async () => {
@@ -464,7 +464,7 @@ async function askAi(kv) {
       files.length > 1 ? `${files.length} Kamerabilder an den Claude-Chat angehängt – jetzt die Frage stellen.` : 'Kamerabild an den Claude-Chat angehängt – jetzt die Frage stellen.',
     );
   } catch (e) {
-    void vscode.window.showErrorMessage(`ElageR Kamera: Anhängen an den Claude-Chat fehlgeschlagen (${/** @type {Error} */ (e).message}). Bild: ${files[0].fsPath}`);
+    void vscode.window.showErrorMessage(`ElagER Kamera: Anhängen an den Claude-Chat fehlgeschlagen (${/** @type {Error} */ (e).message}). Bild: ${files[0].fsPath}`);
   }
 }
 
@@ -549,19 +549,19 @@ function activate(context) {
     vscode.commands.registerCommand('elagerKamera.attach', () => askAi(kv)),
     vscode.commands.registerCommand('elagerKamera.setToken', async () => {
       const value = await vscode.window.showInputBox({
-        title: 'ElageR Kamera: Token eintragen',
-        prompt: 'ElageR-API-Token (wie in den ElageR-Einstellungen). Es wird im Schlüsselbund von VS Code gespeichert.',
+        title: 'ElagER Kamera: Token eintragen',
+        prompt: 'ElagER-API-Token (wie in den ElagER-Einstellungen). Es wird im Schlüsselbund von VS Code gespeichert.',
         password: true,
         ignoreFocusOut: true,
         validateInput: (v) => (v.trim() ? undefined : 'Token darf nicht leer sein'),
       });
       if (value === undefined) return;
       await context.secrets.store(SECRET_KEY, value.trim());
-      void vscode.window.showInformationMessage('ElageR Kamera: Token gespeichert.');
+      void vscode.window.showInformationMessage('ElagER Kamera: Token gespeichert.');
     }),
     vscode.commands.registerCommand('elagerKamera.clearToken', async () => {
       await context.secrets.delete(SECRET_KEY);
-      void vscode.window.showInformationMessage('ElageR Kamera: Token gelöscht.');
+      void vscode.window.showInformationMessage('ElagER Kamera: Token gelöscht.');
     }),
     context.secrets.onDidChange((e) => {
       if (e.key === SECRET_KEY) void kv.reload();

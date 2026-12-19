@@ -1,9 +1,9 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Datenbank-unabhängige Werte und Zeilen.
 //!
-//! ElageR arbeitet direkt auf dem EleLa-Schema. Da dieselbe Datenbank je nach
+//! ElagER arbeitet direkt auf dem EleLa-Schema. Da dieselbe Datenbank je nach
 //! Installation als SQLite, PostgreSQL oder MySQL/MariaDB vorliegt, werden alle
 //! Werte in diesen neutralen Typ übersetzt. Zeilen werden mit Spaltennamen in
 //! Kleinbuchstaben geliefert (PostgreSQL faltet unquotierte Bezeichner ohnehin

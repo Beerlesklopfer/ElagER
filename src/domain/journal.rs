@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Booking journal (phase J1 of `docs/BUCHHALTUNG.md`): double-entry
@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, HashMap};
 
 pub const TABLE: &str = "elager_buchung";
 
-/// `Belegart` of the bookings ElageR writes in J1.
+/// `Belegart` of the bookings ElagER writes in J1.
 pub const KIND_INVOICE: &str = "Rechnung";
 pub const KIND_CANCEL: &str = "Storno";
 pub const KIND_PAYMENT: &str = "Zahlung";
@@ -78,7 +78,7 @@ pub const BANK_FEES: &str = "nebenkosten_geldverkehr";
 /// Longest booking text (DATEV).
 pub(crate) const TEXT_MAX: usize = 60;
 
-const NEEDS_V32: &str = "Das Buchungsjournal fehlt (ElageR-Erweiterung v32): ElageR einmal mit beschreibbarer Datenbank starten";
+const NEEDS_V32: &str = "Das Buchungsjournal fehlt (ElagER-Erweiterung v32): ElagER einmal mit beschreibbarer Datenbank starten";
 
 /// The journal exists (DDL v32).
 pub fn available(schema: &Schema) -> bool {
@@ -530,7 +530,7 @@ impl Accounts {
     pub(crate) fn get(&self, case: &str) -> Result<String> {
         self.map.get(case).cloned().ok_or_else(|| {
             invalid(format!(
-                "Kontenzuordnung unvollständig: Buchungsfall „{case}“ hat im Kontenrahmen {} kein Konto. Unter Einstellungen → Betrieb → Kontenzuordnung ergänzen – ohne vollständige Zuordnung bucht ElageR nicht",
+                "Kontenzuordnung unvollständig: Buchungsfall „{case}“ hat im Kontenrahmen {} kein Konto. Unter Einstellungen → Betrieb → Kontenzuordnung ergänzen – ohne vollständige Zuordnung bucht ElagER nicht",
                 self.chart
             ))
         })

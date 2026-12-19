@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Reading scanned incoming invoices with the vision model of the AI chat
@@ -673,7 +673,7 @@ fn parse_at(text: &str, today: NaiveDate) -> Result<Parsed> {
         let w = if w.contains('€') { "EUR".to_string() } else { w.to_uppercase() };
         if w.len() == 3 && w.chars().all(|c| c.is_ascii_uppercase()) {
             if w != "EUR" {
-                h.push(format!("Währung {w}: ElageR bucht nur in Euro, Betrag in EUR eintragen"));
+                h.push(format!("Währung {w}: ElagER bucht nur in Euro, Betrag in EUR eintragen"));
             }
             r.waehrung = Some(w);
         }

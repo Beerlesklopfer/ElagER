@@ -3,10 +3,10 @@ title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
 kurz: "Claude Code und andere MCP-Clients anbinden, die 210 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
-description: "KI-Schnittstelle von ElageR: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
+description: "KI-Schnittstelle von ElagER: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
-ElageR spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
+ElagER spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
 
 {{< bild src="img/screens/ki-mcp.png" alt="Einstellungen, Reiter KI, Teil KI-Schnittstelle (MCP), mit den fertigen Befehlen zum Einrichten von Claude Code" text="Einstellungen → KI → „KI-Schnittstelle (MCP)“ zeigt die fertigen Befehle für den eigenen Server." >}}
 
@@ -38,7 +38,7 @@ claude mcp add --transport http --scope user elager https://elager.example.org/m
 claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.ini
 ```
 
-`elager --mcp` öffnet die Datenbank nicht selbst. Es reicht stdin/stdout an die laufende ElageR-Instanz dieser Datenbank weiter und startet sie bei Bedarf im Hintergrund. Für Claude Desktop:
+`elager --mcp` öffnet die Datenbank nicht selbst. Es reicht stdin/stdout an die laufende ElagER-Instanz dieser Datenbank weiter und startet sie bei Bedarf im Hintergrund. Für Claude Desktop:
 
 ```json
 { "mcpServers": { "elager": { "command": "/usr/bin/elager", "args": ["--mcp", "--ini", "/pfad/EleLa.ini"] } } }
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElageR bietet 210 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElagER bietet 210 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -86,7 +86,7 @@ Einige Hinweise zu einzelnen Werkzeugen:
 
 ## Regeln für ändernde Werkzeuge
 
-- **Rückfrage:** Die Anweisungen, die ElageR jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
+- **Rückfrage:** Die Anweisungen, die ElagER jedem Client mitgibt, verlangen eine Bestätigung des Benutzers, bevor die KI Bestand oder Bestellungen ändert, außer er hat ausdrücklich darum gebeten. Bei Löschen, Freigeben, Drucker einrichten und Wiki-Seiten ersetzen weist zusätzlich die Beschreibung des Werkzeugs die KI an, vorher nachzufragen. Ohne Rückfrage erlaubt ist nur das Anhängen von Erkenntnissen (`wiki_append`, `knowledge_append`).
 - **Nur lesen:** `--ai-readonly` beim Start oder `[Server] AiReadonly=1`: Ändernde Werkzeuge werden weder angeboten noch ausgeführt. `--readonly` am Client `elager --mcp` schränkt nur dessen Sitzung ein.
 - **Netz:** Werkzeuge, mit denen der Server eine frei gewählte Adresse anspricht (etwa einen Drucker an einer neuen Adresse, Datenblätter aus dem internen Netz), gehen im Netz nur mit Token.
 - **Löschen:** `delete_project` legt ein Projekt nur in den Papierkorb (siehe [Löschen, Sichern, Aktualisieren]({{< relref "betrieb.md#projekte-löschen-und-papierkorb" >}})); `restore_project` holt es zurück.
@@ -102,20 +102,20 @@ Die Fernsteuerung schaltet jeder Browser selbst ein: Einstellungen → „KI dar
 
 Kameras teilt man über den Kamera-Knopf oben rechts in der Oberfläche; vorher muss die Fernsteuerung eingeschaltet sein, und der Browser gibt Kameras nur über `https://` oder `localhost` frei. `camera_snapshot` holt ein Bild jeder Kamera, die der Benutzer am Arbeitsplatz eingeschaltet hat, etwa eines USB-Mikroskops. `camera_read_code` liest QR-Codes, Data Matrix und Barcodes im aktuellen Bild direkt auf dem Server, etwa das Tütenetikett eines Lieferanten beim Einsortieren. `camera_hold` friert die Bilder ein, wie der Knopf „Snapshot“.
 
-Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor Versehen, nicht vor jemandem, der den Token hat. ElageR speichert die Bilder nicht; der KI-Client behält sie aber in seinem Gesprächsverlauf.
+Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor Versehen, nicht vor jemandem, der den Token hat. ElagER speichert die Bilder nicht; der KI-Client behält sie aber in seinem Gesprächsverlauf.
 
 ## Fragen aus dem Kamera-Fenster
 
-Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElageR, bis ein externer KI-Client sie abholt – ElageR kann einen Client nicht von sich aus anstoßen.
+Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElagER, bis ein externer KI-Client sie abholt – ElagER kann einen Client nicht von sich aus anstoßen.
 
 1. Der Client fragt regelmäßig `ui_requests` ab. In Claude Code etwa mit
    ```
    /loop 1m Prüfe ui_requests und beantworte Kamera-Anfragen
    ```
-   ElageR schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
+   ElagER schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
 2. Je Anfrage holt die KI mit `camera_snapshot` das Bild des fragenden Tabs, erkennt das Bauteil, sucht es im Lager.
 3. Sie antwortet mit `ui_notify` und der `request_id`. Die Antwort erscheint im Kamera-Fenster unter der Frage; Fragen und Antworten bleiben dort als Verlauf stehen (24 Stunden im Speicher des Servers, nicht in der Datenbank).
 
-Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElageR sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
+Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElagER sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
 
-Für VS Code gibt es im Quelltext die Erweiterung „ElageR Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.
+Für VS Code gibt es im Quelltext die Erweiterung „ElagER Kamera“ (Ordner `vscode-extension`): Sie zeigt das Livebild neben dem Claude-Chat und hängt das aktuelle Bild auf Knopfdruck an die Eingabe an.

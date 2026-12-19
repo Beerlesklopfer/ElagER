@@ -3,14 +3,14 @@ title: "Sicherung mit Bareos / Onesimus"
 linkTitle: "Sicherung mit Bareos"
 weight: 95
 kurz: "Datenbank, Ablage und Konfiguration mit Bareos oder Onesimus sichern: FileSet, Job, Zeitplan, Pools, Rücksicherung und Test."
-description: "ElageR mit Bareos oder Onesimus sichern: elager db backup vor dem Job, FileSet für CSV-Ordner, Ablage und Konfiguration, Zeitplan mit Voll- und inkrementellen Sicherungen, Aufbewahrung, Rücksicherung mit elager db restore."
+description: "ElagER mit Bareos oder Onesimus sichern: elager db backup vor dem Job, FileSet für CSV-Ordner, Ablage und Konfiguration, Zeitplan mit Voll- und inkrementellen Sicherungen, Aufbewahrung, Rücksicherung mit elager db restore."
 ---
 
 Diese Seite baut auf dem Abschnitt [Datensicherung]({{< relref "betrieb.md#datensicherung" >}}) auf: Dort steht, was `elager db backup` schreibt, welche Rechte die Datenbank braucht und wie `elager db restore` arbeitet. Hier geht es darum, das mit [Bareos](https://www.bareos.com/) regelmäßig zu sichern. Onesimus ist eine Oberfläche für den Bareos-Director; die Ressourcen unten sind dieselben, ob man sie in die Konfigurationsdateien des Directors schreibt oder in Onesimus anlegt.
 
 Das Prinzip: Bareos ruft vor jedem Lauf auf dem gesicherten Rechner `elager db backup` auf. Das schreibt einen in sich stimmigen Stand der Datenbank als CSV-Dateien in einen Ordner. Danach sichert Bareos diesen Ordner zusammen mit der Ablage und der Konfiguration wie gewöhnliche Dateien. Eine laufende Datenbank direkt aus ihren Dateien zu sichern, ergibt dagegen keinen brauchbaren Stand.
 
-Die Beispiele gehen von einem Rechner aus, auf dem ElageR, die Datenbank und der Bareos-Client (`bareos-fd`) laufen. Wo die Datenbank auf einem anderen Rechner liegt, steht [weiter unten](#datenbank-auf-einem-anderen-rechner).
+Die Beispiele gehen von einem Rechner aus, auf dem ElagER, die Datenbank und der Bareos-Client (`bareos-fd`) laufen. Wo die Datenbank auf einem anderen Rechner liegt, steht [weiter unten](#datenbank-auf-einem-anderen-rechner).
 
 ## Eigene Werte
 
@@ -21,11 +21,11 @@ Die Beispiele enthalten Platzhalter in spitzen Klammern, etwa &lt;prefix&gt;, &l
 | Platzhalter | Bedeutung | Vorschlag |
 |---|---|---|
 | `<prefix>` | Vorsatz für die Namen der Bareos-Ressourcen; der Client heißt `<prefix>-fd` | `elager` |
-| `<db>`, `<benutzer>`, `<server>` | Datenbank, Datenbankbenutzer von ElageR, Datenbankserver | `elela`, `elager`, `localhost` |
+| `<db>`, `<benutzer>`, `<server>` | Datenbank, Datenbankbenutzer von ElagER, Datenbankserver | `elela`, `elager`, `localhost` |
 | `<sicherung>` | eigener Datenbankbenutzer nur für die Sicherung (PostgreSQL, MySQL/MariaDB) | `elager_sicherung` |
 | `<passwort>` | Passwort von `<sicherung>`; dafür gibt es bewusst kein Eingabefeld, es wird nur im Terminal eingesetzt | – |
 | `<ordner>` | Ordner für die CSV-Dateien, auf dem Datenbankserver | `/var/backups/elager/db` |
-| `<daten>` | Datenordner von ElageR (Projekte, Bibliothek, Rechnungen, Uploads, Datenblätter) | `/var/lib/elager` |
+| `<daten>` | Datenordner von ElagER (Projekte, Bibliothek, Rechnungen, Uploads, Datenblätter) | `/var/lib/elager` |
 | `<konfig>` | Konfigurationsordner | `/etc/elager` |
 | `<storage>` | Storage-Ressource des Directors | `File` |
 | `<aufbewahrung-full>`, `<aufbewahrung-incr>`, `<aufbewahrung-archiv>` | Aufbewahrung der Volumes je Pool | `60 days`, `14 days`, `10 years` |
@@ -35,7 +35,7 @@ Die Beispiele enthalten Platzhalter in spitzen Klammern, etwa &lt;prefix&gt;, &l
 
 ## Vorbereitung auf dem Datenbankserver
 
-Die ElageR-Erweiterung muss mindestens Version 42 haben (`elager db info`); das Upgrade macht ElageR beim Start selbst. Dann einmal einen eigenen Datenbankbenutzer `<sicherung>` für die Sicherung anlegen und den Ordner anlegen. Ein eigener Benutzer, weil das Recht zum Schreiben von Serverdateien (`pg_write_server_files` bzw. `FILE`) beliebige Dateien mit den Rechten des Datenbankdienstes schreiben lässt – das soll nicht das Konto haben, mit dem ElageR ständig arbeitet und dessen Zugangsdaten in der `elager.ini` stehen. `<sicherung>` darf nur lesen und Dateien schreiben.
+Die ElagER-Erweiterung muss mindestens Version 42 haben (`elager db info`); das Upgrade macht ElagER beim Start selbst. Dann einmal einen eigenen Datenbankbenutzer `<sicherung>` für die Sicherung anlegen und den Ordner anlegen. Ein eigener Benutzer, weil das Recht zum Schreiben von Serverdateien (`pg_write_server_files` bzw. `FILE`) beliebige Dateien mit den Rechten des Datenbankdienstes schreiben lässt – das soll nicht das Konto haben, mit dem ElagER ständig arbeitet und dessen Zugangsdaten in der `elager.ini` stehen. `<sicherung>` darf nur lesen und Dateien schreiben.
 
 {{< nur-db "pg" >}}
 ```sh
@@ -43,7 +43,7 @@ sudo -u postgres psql -d <db> <<'SQL'
 CREATE ROLE <sicherung> LOGIN PASSWORD '<passwort>';
 -- Dateien auf dem Server schreiben (gilt für den ganzen Cluster)
 GRANT pg_write_server_files TO <sicherung>;
--- alles lesen, auch Tabellen, die ElageR später anlegt
+-- alles lesen, auch Tabellen, die ElagER später anlegt
 GRANT CONNECT ON DATABASE <db> TO <sicherung>;
 GRANT USAGE ON SCHEMA public TO <sicherung>;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO <sicherung>;
@@ -193,7 +193,7 @@ FileSet {
 Ältere Bareos-Versionen kennen `XXH128` noch nicht, dort `Signature = MD5` eintragen. `<daten>` enthält Projekte (mit ihren Git-Repositories), die Bibliothek, Rechnungen, Uploads und Datenblätter; was davon bei Ihnen woanders liegt (`--doc-root`, `--project-root`, `--library`, `--invoice-dir`), kommt als weitere `File`-Zeile dazu.
 
 {{< nur-db "sqlite" >}}
-Liegt die SQLite-Datei unter `<daten>`, sichert Bareos sie zwar mit, aber während ElageR läuft, ist diese Kopie nicht verlässlich. Zurückgespielt wird deshalb immer aus `<ordner>` (CSV-Dateien oder `datenbank.sq3`). Wer Platz sparen will, nimmt die Datei mit einem `Exclude { File = … }` aus.
+Liegt die SQLite-Datei unter `<daten>`, sichert Bareos sie zwar mit, aber während ElagER läuft, ist diese Kopie nicht verlässlich. Zurückgespielt wird deshalb immer aus `<ordner>` (CSV-Dateien oder `datenbank.sq3`). Wer Platz sparen will, nimmt die Datei mit einem `Exclude { File = … }` aus.
 {{< /nur-db >}}
 
 ### Job
@@ -277,7 +277,7 @@ Pool {
 - `Volume Retention` bestimmt, wann Bareos ein Volume wieder überschreiben darf. Die Einträge im Katalog (welche Datei in welchem Job steckt) räumt Bareos nach `Job Retention` und `File Retention` des Clients ab (Vorgabe meist 180 bzw. 60 Tage); im Archiv-Pool stehen sie deshalb auf derselben Dauer wie die Volumes. Sonst liegen die Daten zwar noch auf dem Volume, für eine Rücksicherung muss man sie aber erst mit `bscan` wieder in den Katalog holen.
 - `Label Format` setzt voraus, dass das Storage-Gerät Volumes selbst beschriften darf (`Label Media = yes`, bei Datei-Storage üblich). Die Größen sind Beispiele.
 
-**Aufbewahrungspflichten (Hinweis, keine Rechtsberatung):** Rechnungen, Buchungsbelege und Buchungen müssen in Deutschland in der Regel zehn Jahre aufbewahrt werden (§ 147 AO, GoBD); bei anderen Unterlagen sind es sechs oder acht Jahre. ElageR löscht ausgestellte Rechnungen nicht; sie bleiben in der Datenbank und als PDF/XML unter `<daten>`. Das Archiv sichert diese Stände zusätzlich gegen Verlust und versehentliches Ändern ab. Ob das für den eigenen Betrieb reicht und wie lange welche Daten aufzubewahren sind, klären Sie mit Ihrer Steuerberatung.
+**Aufbewahrungspflichten (Hinweis, keine Rechtsberatung):** Rechnungen, Buchungsbelege und Buchungen müssen in Deutschland in der Regel zehn Jahre aufbewahrt werden (§ 147 AO, GoBD); bei anderen Unterlagen sind es sechs oder acht Jahre. ElagER löscht ausgestellte Rechnungen nicht; sie bleiben in der Datenbank und als PDF/XML unter `<daten>`. Das Archiv sichert diese Stände zusätzlich gegen Verlust und versehentliches Ändern ab. Ob das für den eigenen Betrieb reicht und wie lange welche Daten aufzubewahren sind, klären Sie mit Ihrer Steuerberatung.
 
 Nach dem Anlegen der Ressourcen in bconsole `reload` eingeben (oder in Onesimus neu laden) und einen ersten Lauf von Hand starten:
 
@@ -303,7 +303,7 @@ yes
 
 In Onesimus geht es genauso: Client `<prefix>-fd` und FileSet `<prefix>-fileset` wählen, den neuesten Stand nehmen, den Ordner `<ordner>` markieren und als Ziel `<ziel>` angeben. Für einen älteren Stand statt `current` einen Zeitpunkt wählen (`before="2026-12-01 00:00:00"`) oder den Job aus der Liste nehmen.
 
-Bareos legt die Dateien unter ihrem vollen Pfad unterhalb von `<ziel>` ab, die Sicherung liegt danach also in `<ziel><ordner>`. Ablage und Konfiguration holt man auf dieselbe Weise zurück (`<daten>`, `<konfig>`); wer sie direkt an ihren alten Platz schreiben will, setzt `where=/`, aber nur bei angehaltenem ElageR.
+Bareos legt die Dateien unter ihrem vollen Pfad unterhalb von `<ziel>` ab, die Sicherung liegt danach also in `<ziel><ordner>`. Ablage und Konfiguration holt man auf dieselbe Weise zurück (`<daten>`, `<konfig>`); wer sie direkt an ihren alten Platz schreiben will, setzt `where=/`, aber nur bei angehaltenem ElagER.
 
 Bareos stellt auch Eigentümer und Rechte wieder her; die Dateien gehören danach meist dem Datenbankdienst. `elager db restore` liest aber nur einen Ordner und Dateien, die dem aufrufenden Benutzer oder root gehören, für niemanden sonst beschreibbar sind und keine symbolischen Links sind – sonst könnte ein anderer Benutzer dort Daten unterschieben. Deshalb vor dem Zurückspielen:
 
@@ -324,7 +324,7 @@ Fehlt `complete=1`, ist die Sicherung unvollständig und taugt nicht zum Zurück
 
 ### In eine leere Datenbank zurückspielen
 
-`elager db restore` spielt nur in eine **leere** Datenbank derselben Art zurück und bricht ab, sobald eine Tabelle der Sicherung dort schon existiert. Für diese Datenbank darf kein ElageR laufen.
+`elager db restore` spielt nur in eine **leere** Datenbank derselben Art zurück und bricht ab, sobald eine Tabelle der Sicherung dort schon existiert. Für diese Datenbank darf kein ElagER laufen.
 
 {{< nur-db "pg" >}}
 ```sh
@@ -359,15 +359,15 @@ elager --db '<adresse der zurückgespielten Datenbank>' db info
 elager --db '<adresse der zurückgespielten Datenbank>' --readonly --bind 127.0.0.1:8099
 ```
 
-Mit `--readonly` ändert ElageR nichts an der zurückgespielten Datenbank. Im Browser unter `http://127.0.0.1:8099` Stichproben ansehen: Lagerwert, ein Projekt mit Revisionen, eine Rechnung mit PDF. Danach die Testdatenbank wieder löschen.
+Mit `--readonly` ändert ElagER nichts an der zurückgespielten Datenbank. Im Browser unter `http://127.0.0.1:8099` Stichproben ansehen: Lagerwert, ein Projekt mit Revisionen, eine Rechnung mit PDF. Danach die Testdatenbank wieder löschen.
 
-Läuft die echte Datenbank auf demselben Server, steht die zurückgespielte daneben unter dem Namen `<db>_rueck`. Soll sie die echte ersetzen: ElageR anhalten, die alte Datenbank umbenennen oder löschen, `elager db restore` in eine neu angelegte Datenbank `<db>` und ElageR wieder starten.
+Läuft die echte Datenbank auf demselben Server, steht die zurückgespielte daneben unter dem Namen `<db>_rueck`. Soll sie die echte ersetzen: ElagER anhalten, die alte Datenbank umbenennen oder löschen, `elager db restore` in eine neu angelegte Datenbank `<db>` und ElagER wieder starten.
 
 ## Datenbank auf einem anderen Rechner
 
-Läuft die Datenbank (PostgreSQL oder MySQL/MariaDB) nicht auf dem ElageR-Server, schreibt `elager_backup` die CSV-Dateien auf den **Datenbankserver**. Dann gibt es zwei Bareos-Clients und zwei Jobs:
+Läuft die Datenbank (PostgreSQL oder MySQL/MariaDB) nicht auf dem ElagER-Server, schreibt `elager_backup` die CSV-Dateien auf den **Datenbankserver**. Dann gibt es zwei Bareos-Clients und zwei Jobs:
 
-- **Datenbankserver:** ein Job mit `Client Run Before Job` und einem FileSet nur mit `<ordner>`. Ist ElageR dort nicht installiert, ruft das Skript die Prozedur direkt auf, als `<sicherung>`: PostgreSQL `psql -h <server> -U <sicherung> -d <db> -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT elager_backup('<ordner>'); COMMIT;"` (ein Stand ohne Tabellensperren; `<sicherung>` dürfte die Tabellen gar nicht sperren), MySQL/MariaDB vorher den Ordner leeren und dann `mysql -h <server> -u <sicherung> <db> -e "CALL elager_backup('<ordner>')"`. Das Passwort gehört dabei in `~/.pgpass` bzw. `~/.my.cnf` des Benutzers, unter dem das Skript läuft (nur für ihn lesbar). Die Datei `SHA256SUMS` fehlt dann; `cd <ordner> && sha256sum MANIFEST schema.txt *.csv > SHA256SUMS` im Skript holt sie nach (als root, der Ordner gehört dem Datenbankdienst).
-- **ElageR-Server:** ein Job ohne Skripte mit einem FileSet aus `<daten>` und `<konfig>`.
+- **Datenbankserver:** ein Job mit `Client Run Before Job` und einem FileSet nur mit `<ordner>`. Ist ElagER dort nicht installiert, ruft das Skript die Prozedur direkt auf, als `<sicherung>`: PostgreSQL `psql -h <server> -U <sicherung> -d <db> -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT elager_backup('<ordner>'); COMMIT;"` (ein Stand ohne Tabellensperren; `<sicherung>` dürfte die Tabellen gar nicht sperren), MySQL/MariaDB vorher den Ordner leeren und dann `mysql -h <server> -u <sicherung> <db> -e "CALL elager_backup('<ordner>')"`. Das Passwort gehört dabei in `~/.pgpass` bzw. `~/.my.cnf` des Benutzers, unter dem das Skript läuft (nur für ihn lesbar). Die Datei `SHA256SUMS` fehlt dann; `cd <ordner> && sha256sum MANIFEST schema.txt *.csv > SHA256SUMS` im Skript holt sie nach (als root, der Ordner gehört dem Datenbankdienst).
+- **ElagER-Server:** ein Job ohne Skripte mit einem FileSet aus `<daten>` und `<konfig>`.
 
 Beide Jobs zur selben Zeit laufen lassen, damit Datenbank und Ablage zueinander passen.

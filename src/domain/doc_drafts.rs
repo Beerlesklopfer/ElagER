@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Document mails stored as drafts (v36, `elager_beleg_entwurf`): the send
@@ -10,7 +10,7 @@
 //!   folder is created (`mailapp::service::ensure_special`).
 //! * It carries the header `X-ElageR-Beleg: <beleg> <id> <art> <token>`
 //!   ([`crate::mail::DocHeader`]); the token is random and stored in the
-//!   row, so only a draft ElageR made links back to a document.
+//!   row, so only a draft ElagER made links back to a document.
 //! * Storing writes no send log row ("versendet"), only this row ("als
 //!   Entwurf abgelegt", time, folder). When the mail app sends the draft
 //!   (`mailapp::api::send_mail`), [`record_send`] writes the send log of the
@@ -273,7 +273,7 @@ pub async fn append_draft<S: MailStore>(s: &mut S, message: &[u8]) -> Result<Str
 #[allow(clippy::too_many_arguments)]
 pub async fn store(db: &Db, cfg: &mail::Config, actor: &Actor, beleg: &str, beleg_id: i64, art: Option<&str>, out: &mail::Outgoing, info: &Info) -> Result<Stored> {
     if !available(&*db.schema().await) {
-        return Err(invalid("Als Entwurf speichern braucht die ElageR-Erweiterung v36 (ElageR einmal mit beschreibbarer Datenbank starten)"));
+        return Err(invalid("Als Entwurf speichern braucht die ElagER-Erweiterung v36 (ElagER einmal mit beschreibbarer Datenbank starten)"));
     }
     if db.readonly {
         return Err(conflict("Datenbank ist schreibgeschützt geöffnet: kein Entwurf"));
@@ -312,7 +312,7 @@ pub async fn store(db: &Db, cfg: &mail::Config, actor: &Actor, beleg: &str, bele
         Ok(id) => id,
         Err(e) => {
             tracing::error!("Entwurf zu {beleg} #{beleg_id} in „{folder}“ abgelegt, aber nicht vermerkt: {e}");
-            return Err(anyhow!("Der Entwurf liegt in „{}“, ließ sich aber nicht am Beleg vermerken ({e}): wird er gesendet, trägt ElageR den Versand nicht ein", crate::imaputf7::display(&folder)));
+            return Err(anyhow!("Der Entwurf liegt in „{}“, ließ sich aber nicht am Beleg vermerken ({e}): wird er gesendet, trägt ElagER den Versand nicht ein", crate::imaputf7::display(&folder)));
         }
     };
     tx.commit().await?;

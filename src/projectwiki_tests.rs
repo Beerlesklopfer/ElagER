@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Tests of the project wiki: names and rendering, then over real HTTP
@@ -294,7 +294,7 @@ async fn write_commit_history_conflict() {
 async fn path_safety() {
     let Some(f) = fixture().await else { return };
     f.init_repo().await;
-    // the .gitignore ElageR writes keeps the wiki in (elager-cli pushes it with the project)
+    // the .gitignore ElagER writes keeps the wiki in (elager-cli pushes it with the project)
     for p in ["wiki/index.md", "wiki/Platine/Aufbau.md", "wiki/bilder/a.png"] {
         let o = crate::gitrepo::run_env(&f.folder, &["check-ignore", "-q", "--no-index", p], None, crate::gitrepo::TIMEOUT, &isolated()).await.unwrap();
         assert!(!o.ok, "{p} ignored");
