@@ -620,6 +620,7 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/plan", get(incoming_plan))
         .route("/sales/incoming/{id}/release", post(incoming_release))
         .route("/sales/incoming/{id}/discard", post(incoming_discard))
+        .route("/sales/incoming/{id}/ki-lesen", post(incoming_ai_read))
         .route("/sales/incoming/{id}/payment", post(incoming_payment))
         .route("/sales/incoming/{id}/refund", post(incoming_refund))
         .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
@@ -1786,7 +1787,8 @@ async fn incoming_prefill(State(st): State<Shared>, Query(q): Query<IncomingFile
     let bytes = axum::body::to_bytes(body, max + 1)
         .await
         .map_err(|_| DomainError::Invalid(format!("Die Datei ist zu groß (höchstens {} MB) oder die Übertragung brach ab", max >> 20)))?;
-    Ok(Json(domain::incoming::prefill(&st.db, &q.name, &bytes).await?))
+    let ocr = crate::belegocr::auto(&st.elager_ini, None).await;
+    Ok(Json(domain::incoming::prefill_with(&st.db, &q.name, &bytes, ocr.as_ref()).await?))
 }
 
 /// Captures a document (status neu, nothing booked): multipart with `felder`
@@ -1816,7 +1818,11 @@ async fn incoming_create(State(st): State<Shared>, User(a): User, mut form: axum
             other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, datei, vorbefuellen)")).into()),
         }
     }
-    Ok(Json(domain::incoming::create(&st.db, &a, &felder, file, prefill).await?))
+    let ocr = match (prefill, &file) {
+        (true, Some(_)) => crate::belegocr::auto(&st.elager_ini, None).await,
+        _ => None,
+    };
+    Ok(Json(domain::incoming::create_with(&st.db, &a, &felder, file, prefill, ocr.as_ref()).await?))
 }
 
 /// Creates an own receipt or a contribution in kind (v37) with its PDF: field
@@ -1888,6 +1894,19 @@ async fn incoming_deposit_suggestions(State(st): State<Shared>, Query(q): Query<
 }
 
 /// Changes a document while it is neu: the keys sent (null clears).
+#[derive(Deserialize)]
+struct AiReadBody {
+    /// also overwrite filled fields (else they are only reported)
+    #[serde(default)]
+    ueberschreiben: bool,
+}
+
+/// „Mit KI lesen“: the AI reads the document's file (status neu) and fills its
+/// empty fields; nothing is booked.
+async fn incoming_ai_read(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AiReadBody>) -> R<crate::belegocr::Reread> {
+    Ok(Json(crate::belegocr::reread(&st.db, &a, &st.elager_ini, id, b.ueberschreiben).await?))
+}
+
 async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<serde_json::Map<String, J>>) -> R<domain::incoming::IncomingDoc> {
     Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
 }

@@ -389,6 +389,33 @@ beginning with
 or
 .BR https:// .
 Empty: no web search.
+.TP
+.BR Belege " (0 or 1; default: 0)"
+1: read scanned incoming invoices (PDF without text layer, photos; never
+ZUGFeRD/XRechnung) with the vision model when mail is fetched and on upload.
+Prefills the document only (status stays new), nothing is booked.
+Scanned PDFs need
+.BR pdftoppm (1)
+(package poppler-utils).
+The button \(lqMit KI lesen\(rq works without this switch.
+.TP
+.BR BelegeServer " (name; default: empty)"
+Server for reading documents; empty: the default server.
+.TP
+.BR BelegeModell " (model; default: empty)"
+Model for reading documents; empty: the server's model with the role
+.BR bild ,
+else its chat model.
+It must read images.
+.TP
+.BR BelegeSeiten " (1\(en5; default: 2)"
+Pages of a PDF read per document.
+.TP
+.BR BelegeKontext " (tokens; default: 32768)"
+Context window of the model.
+About 2400 tokens per page (1600 px) are counted; pages that do not fit
+(prompt and answer kept free) are left out, a window too small for one page
+ends the reading with a note.
 .SS [KI \fIname\fP]
 One section per AI server with an OpenAI-compatible API (for example a local
 server); the section name after

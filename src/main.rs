@@ -7,6 +7,7 @@
 mod aichat;
 mod api;
 mod auth;
+mod belegocr;
 mod buildinfo;
 mod cliapi;
 mod clihelp;

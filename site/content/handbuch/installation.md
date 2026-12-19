@@ -107,6 +107,7 @@ Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüs
 | `[Dateien]` | `PathMap` | alte EleLa-Pfade übersetzen, z. B. `\\server\EleLa\Projekte=/var/lib/elager/projects` |
 | `[KI <Name>]` | `Url`, `ApiKey`, `Modell`, `CA` | ein KI-Server für den KI-Chat (OpenAI-kompatibel); mehrere Modelle als `Modell<N>` mit `Modell<N>.Name` (Anzeigename), `.Kann` (`text,bild,ocr`) und `.Rollen` (`chat`, `bild`, `ocr`, `suche`), Einzelheiten in `man elager.ini` |
 | `[KI]` | `Standard`, `Suche` | Standard-KI-Server; Adresse einer SearXNG-Suchmaschine |
+| `[KI]` | `Belege`, `BelegeServer`, `BelegeModell`, `BelegeSeiten`, `BelegeKontext` | gescannte Eingangsrechnungen per KI lesen (ab Werk aus), Server, Modell, Seiten je Beleg (2), Kontext des Modells (32768 Tokens); gescannte PDFs brauchen `pdftoppm` (Paket poppler-utils, vom Paket empfohlen) |
 | `[Mail]` | `Server`, `Port`, `Sicherheit`, `Benutzer`, `Passwort` oder `PasswortDatei`, `Absender`, `Antwort_An` | E-Mail-Versand von Rechnungen und Bestellungen; ohne `Server` über das lokale Relay auf `localhost:25`, siehe [E-Mail-Versand]({{< relref "firmendaten.md#schritt-6-e-mail-versand" >}}) |
 
 Kommandozeile und Umgebungsvariablen (`ELAGER_*`) haben Vorrang vor der Datei. Die Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]` und `[LCSC]` nehmen Zugangsdaten der Distributoren auf; diese Version von ElageR nutzt sie noch nicht.

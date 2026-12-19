@@ -402,6 +402,33 @@ beginnend mit
 oder
 .BR https:// .
 Leer: keine Websuche.
+.TP
+.BR Belege " (0 oder 1; Standard: 0)"
+1: gescannte Eingangsrechnungen (PDF ohne Textebene, Fotos; nie
+ZUGFeRD/XRechnung) beim Mailabruf und beim Hochladen mit dem Bild-Modell lesen.
+Füllt den Beleg nur vor (Status bleibt neu), gebucht wird nichts.
+Gescannte PDFs brauchen
+.BR pdftoppm (1)
+(Paket poppler-utils).
+Der Knopf \(BqMit KI lesen\(lq geht auch ohne diesen Schalter.
+.TP
+.BR BelegeServer " (Name; Standard: leer)"
+Server für das Lesen der Belege; leer: der Standard-Server.
+.TP
+.BR BelegeModell " (Modell; Standard: leer)"
+Modell für das Lesen der Belege; leer: das Modell des Servers mit der Rolle
+.BR bild ,
+sonst sein Chat-Modell.
+Es muss Bilder lesen können.
+.TP
+.BR BelegeSeiten " (1\(en5; Standard: 2)"
+Seiten eines PDFs, die je Beleg gelesen werden.
+.TP
+.BR BelegeKontext " (Tokens; Standard: 32768)"
+Kontextfenster des Modells.
+Je Seite (1600 px) rechnet ElageR etwa 2400 Tokens; Seiten, die nicht passen
+(Prompt und Antwort abgezogen), bleiben weg, ein Fenster zu klein für eine
+Seite beendet das Lesen mit einem Hinweis.
 .SS [KI \fIName\fP]
 Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (etwa ein
 lokaler Server); der Name nach

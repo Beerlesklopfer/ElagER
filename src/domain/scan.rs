@@ -73,7 +73,7 @@ fn check_size(w: u32, h: u32) -> Result<()> {
 }
 
 /// Reads a PNG row by row straight into grey: no buffer of the whole colour picture.
-fn png_gray(bytes: &[u8]) -> Result<Gray> {
+pub(crate) fn png_gray(bytes: &[u8]) -> Result<Gray> {
     let unreadable = |e: png::DecodingError| invalid(format!("PNG nicht lesbar: {e}"));
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
