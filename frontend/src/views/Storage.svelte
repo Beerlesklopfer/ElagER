@@ -100,7 +100,15 @@
     try { const r = await api.get(`/boxes/${want}/contents`); if (n !== contentsReq || want !== sel) return; contentsFor = want; contents = r; } catch (e) { if (n === contentsReq) fail(e); }
   }
   $effect(() => { loadBoxes(); if (!lookups.boxes.length) loadLookups().catch(() => {}); });
-  $effect(() => { sel; untrack(() => { loadContents(); loadKiste(); }); });
+  $effect(() => { sel; untrack(() => { loadContents(); loadKiste(); loadProjects(); }); });
+  // the projects that use the box as Projektkiste or Bestückerkiste (their own value)
+  let boxProjects = $state([]);
+  let projectsReq = 0;
+  async function loadProjects() {
+    const want = sel, n = ++projectsReq;
+    if (!(want > 0)) { boxProjects = []; return; }
+    try { const r = await api.get(`/boxes/${want}/projects`); if (n === projectsReq) boxProjects = r; } catch { if (n === projectsReq) boxProjects = []; }
+  }
 
   // The box's own text fields are edited right in its header, the compartment labels
   // (bauteilkiste.bezeichnung) right in the tables; Save/Discard appear once changed.
@@ -627,6 +635,12 @@
             <h1>{sel === 0 ? t('storage.without_box') : (box?.bezeichnung ?? '')}</h1>
           {/if}
           <p class="muted">{t('storage.entries')}: {contents.length} · {t('storage.pieces')}: {qty(contents.reduce((s, e) => s + (e.menge ?? 0), 0))}{#if boxValue.places}{' '}· {t('inventory.value')} {euro(boxValue.wert)}{#if boxValue.priced < boxValue.places}{' '}({t('storage.value_coverage', { n: boxValue.priced, of: boxValue.places })}){/if}{/if}</p>
+          {#if boxProjects.length}
+            <p class="small boxprojects">{t('location.box_projects')}:
+              {#each boxProjects as p, i (p.rolle + p.projekt_id)}{#if i}, {/if}<a href={`#/projects/${p.projekt_id}`}>{p.bezeichnung}</a>
+                <span class="muted">({p.rolle === 'projektkiste' ? t('location.project_box') : t('location.kitting_box')}{#if p.fach} · {t('storage.compartment')} {p.fach}{/if}{#if p.status != null} · {t('location.status', { n: p.status })}{/if}{#if p.erben} · {t('location.inherit_n', { n: p.erben })}{/if})</span>{/each}
+            </p>
+          {/if}
           {#if box?.kistenart}
             <!-- the template and where to get another box like it -->
             <p class="muted small">{t('storage.box_kind')}: {box.kistenart}{#if box.bezug_lieferant || box.bezug_bestellnr || box.bezug_produkttyp} · {t('boxkind.source')}: {[box.bezug_lieferant, box.bezug_produkttyp, box.bezug_bestellnr, box.bezug_preis > 0 ? Number(box.bezug_preis).toLocaleString(undefined, { style: 'currency', currency: 'EUR' }) : ''].filter(Boolean).join(' – ')}{/if}{#if box.bezug_hersteller} · {t('boxkind.manufacturer')}: {box.bezug_hersteller}{/if}{#if /^https?:\/\//i.test(box.bezug_url ?? '')} <a href={box.bezug_url} target="_blank" rel="noopener noreferrer">{t('boxkind.shop')}</a>{/if}</p>
