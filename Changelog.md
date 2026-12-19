@@ -13,6 +13,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - **Testbericht:** alle `cargo test`-Läufe der CI (SQLite, PostgreSQL/MariaDB, E-Rechnung, `elager-cli` unter Windows und macOS) als JUnit XML; der Job „Testbericht“ fasst sie als Markdown zusammen (Zahlen je Lauf und Datenbank, fehlgeschlagene Tests, sicherheitsrelevante Gruppen: Anmeldung, Rechte, offener Netzwerkserver, TLS, Pfade/WebDAV, Sicherung, Bank, Audit). Der Server-Testlauf nutzt `--no-fail-fast`.
 - **Release:** vor dem Veröffentlichen läuft die ganze CI; an jedes Release kommen Testbericht (Markdown und JUnit), SBOMs in CycloneDX (Rust, WebAssembly, Oberfläche) und Herkunftsnachweise (`actions/attest-build-provenance`); `SHA256SUMS` deckt alles ab. Handbuch: Abschnitt „Download prüfen“.
 
+### 2026-12-19 – KI-Chat: frühere Fragen mit ↑/↓ (PR `feat/kichat-verlauf`)
+
+- **Verlauf im Eingabefeld des KI-Chats** (Kamerafenster): ↑ holt die vorige Frage zurück, ↓ die nächste; hinter der neuesten erscheint wieder der Text, der vor dem Blättern im Feld stand. Tippen beendet das Blättern. Wie in einer Shell werden direkt wiederholte Fragen nur einmal gemerkt.
+- Gemerkt werden nur die eigenen Fragen (keine Antworten, keine Bilder), höchstens 50, im Browser je Benutzer (`localStorage`, Schlüssel `elager.aichat.history.<Benutzer>`, ohne Anmeldung und Benutzer `elager.aichat.history`); bei vollem oder gesperrtem Speicher bleibt der Verlauf bis zum Neuladen erhalten. Mit Strg/Alt/Umschalt, während einer Texteingabe per IME oder solange die KI antwortet bleibt ↑/↓ unverändert. Ein aus „Code lesen“ übergebener Text gilt als neuer Entwurf. Handbuch: Abschnitt „KI-Chat im Kamera-Fenster“.
+- Test: `frontend/src/lib/inputhistory.test.js` (Blättern, Entwurf, leere und wiederholte Fragen, Grenze, kaputter oder voller Speicher, ein Schlüssel je Benutzer).
+
 ### 2026-12-19 – Umbenennung in ElagER, neues Logo (`feat/umbenennung-elagER`)
 
 - **Anzeigename ElagER:** Überall, wo der Name angezeigt wird, heißt das Programm jetzt „ElagER“ statt „ElageR“: Oberfläche in allen fünf Sprachen, Fenster- und Seitentitel, Kamera-Seite, WebDAV-Liste, PDF- und Mailtexte, MCP-Beschreibungen, Meldungen und Logtexte, Hilfe (`--help`), man-Seiten (alle Sprachen), README, Handbuch und Website, Paketbeschreibungen (deb, rpm, Windows, Paketquellen), VS-Code-Erweiterung, Kommentare und SPDX-Zeilen („ElagER contributors“).
