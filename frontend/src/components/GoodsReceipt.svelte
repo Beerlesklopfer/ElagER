@@ -135,16 +135,22 @@
     error = null;
   }
 
-  // a code read during the put-away (hand scanner into the field, or the camera window)
-  async function onCode(text) {
-    if (!text?.trim()) return;
-    if (!query) { codeIn = text; openDelivery({}, text); return; }
+  // codes read during the put-away (hand scanner into the field, or the camera window,
+  // which may see several codes in one frame: the first that names a line counts)
+  async function onCode(...texts) {
+    texts = texts.filter((x) => x?.trim());
+    if (!texts.length) return;
+    if (!query) { codeIn = texts[0]; openDelivery({}, texts[0]); return; }
+    let named = false;
     try {
-      const m = await api.post('/deliveries/match', { ...query, code: text });
-      const l = nextLine(lines, doneIds, null, m.line_ids);
-      if (m.line_ids.length && l && m.line_ids.includes(l.id)) { select(l, m.label_quantity); }
-      else if (m.line_ids.length) error = t('goods_in.already_done');
-      else error = t('goods_in.no_match');
+      for (const text of texts) {
+        const m = await api.post('/deliveries/match', { ...query, code: text });
+        if (!m.line_ids.length) continue;
+        named = true;
+        const l = nextLine(lines, doneIds, null, m.line_ids);
+        if (l && m.line_ids.includes(l.id)) { select(l, m.label_quantity); return; }
+      }
+      error = named ? t('goods_in.already_done') : t('goods_in.no_match');
     } catch (e) { error = e.message; }
   }
   function scanSubmit(e) {
@@ -159,8 +165,8 @@
     untrack(() => {
       if (k === seenScan) return;
       seenScan = k;
-      const text = scan.hits?.[0]?.text;
-      if (text && !finished) onCode(text);
+      const texts = (scan.hits ?? []).map((h) => h.text);
+      if (texts.length && !finished) onCode(...texts);
     });
   });
 
