@@ -426,9 +426,9 @@ BEGIN
 
   -- schema.txt: "pre" or "post", a tab, the statement with backslash, newline, CR and tab escaped
   SET @elager_q = CONCAT('SELECT CONCAT(IF(ord = 0, ''pre'', ''post''), CHAR(9 USING utf8mb4), ',
-    'REPLACE(REPLACE(REPLACE(REPLACE(l, CHAR(92 USING utf8mb4), CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4))), ',
-    'CHAR(10 USING utf8mb4), CONCAT(CHAR(92 USING utf8mb4), ''n'')), CHAR(13 USING utf8mb4), CONCAT(CHAR(92 USING utf8mb4), ''r'')), ',
-    'CHAR(9 USING utf8mb4), CONCAT(CHAR(92 USING utf8mb4), ''t''))) FROM elager_backup_line WHERE kind = ''s'' ORDER BY ord, n',
+    'REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(l USING utf8mb4) COLLATE utf8mb4_bin, CHAR(92 USING utf8mb4), CHAR(92, 92 USING utf8mb4)), ',
+    'CHAR(10 USING utf8mb4), CHAR(92, 110 USING utf8mb4)), CHAR(13 USING utf8mb4), CHAR(92, 114 USING utf8mb4)), ',
+    'CHAR(9 USING utf8mb4), CHAR(92, 116 USING utf8mb4))) FROM elager_backup_line WHERE kind = ''s'' ORDER BY ord, n',
     ' INTO OUTFILE ', QUOTE(CONCAT(d, '/schema.txt')), opts);
   PREPARE elager_st FROM @elager_q;
   EXECUTE elager_st;
