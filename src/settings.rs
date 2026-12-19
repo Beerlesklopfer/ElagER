@@ -506,6 +506,8 @@ pub const ELAGER: &[Param] = &[
     pe("Mail", "KiBenutzer", TEXT, ""),
     // link helper (`elager open-url`): servers whose elager://kicad links open KiCad here
     pe("KiCad", "Server", TEXT, ""),
+    // KiCad HTTP library: also send stock, places, supplier, ElagER link and the stored datasheet
+    pe("KiCad", "HttpIntern", BOOL, "0"),
     pe("Mouser", "ApiKey", SECRET, ""),
     pe("DigiKey", "ClientId", TEXT, ""),
     pe("DigiKey", "ClientSecret", SECRET, ""),

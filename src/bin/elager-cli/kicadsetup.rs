@@ -471,6 +471,81 @@ pub fn plan(config_dir: &Path, kicad: &str, lib: &Path, keep_stale: bool) -> Res
     Ok(plan)
 }
 
+/// Nickname of ElagER's HTTP library (the stock) in the symbol table.
+pub const HTTP_NICK: &str = "ElagER";
+/// Description of that entry.
+const HTTP_DESCR: &str = "ElagER-Lager (HTTP-Bibliothek, elager-cli)";
+
+/// What `library httplib --apply` changes in KiCad in `config_dir`: the entry
+/// [`HTTP_NICK`] of type `HTTP` pointing at `file` (the `.kicad_httplib`) in
+/// the global symbol table. Same name and same path: nothing to do; same name
+/// and another path: reported, never overwritten. Nothing else changes (no
+/// path variable, no footprint table, no stale entries).
+pub fn plan_httplib(config_dir: &Path, kicad: &str, file: &Path) -> Result<Plan> {
+    if !file.is_absolute() {
+        bail!("{} ist kein absoluter Pfad", file.display());
+    }
+    let common = config_dir.join("kicad_common.json");
+    let common_snap = Snapshot::read(&common).map_err(|e| anyhow!("{}: {e} – KiCad einmal starten und schließen, dann erneut", common.display()))?;
+    let uri = file.to_string_lossy().into_owned();
+    let mut sym = TablePlan { file: config_dir.join("sym-lib-table"), ..Default::default() };
+    let snap = Snapshot::read(&sym.file).map_err(|e| {
+        anyhow!("{}: {e} – KiCad hat seine globalen Bibliothekstabellen noch nicht angelegt. KiCad einmal starten, den Dialog dazu bestätigen und schließen, dann erneut", sym.file.display())
+    })?;
+    let text = String::from_utf8(snap.bytes.clone()).map_err(|_| anyhow!("{} ist kein UTF-8 – nicht angefasst", sym.file.display()))?;
+    let doc = sexpr::parse(&text).map_err(|e| anyhow!("{} ist nicht lesbar ({e}) – nicht angefasst", sym.file.display()))?;
+    if doc.root.head() != Some("sym_lib_table") {
+        bail!("{} ist keine sym_lib_table-Datei – nicht angefasst", sym.file.display());
+    }
+    match lib_items(&doc).into_iter().find(|(_, n, _)| n == HTTP_NICK) {
+        Some((_, _, u)) if u == uri => sym.present.push(HTTP_NICK.into()),
+        Some((_, _, u)) => sym.clashes.push(u),
+        None => sym.add.push(LibEntry { name: HTTP_NICK.into(), uri, kind: "HTTP".into(), descr: HTTP_DESCR.into() }),
+    }
+    sym.text = Some(text);
+    sym.snap = Some(snap);
+    Ok(Plan {
+        config_dir: config_dir.to_path_buf(),
+        kicad: kicad.to_string(),
+        lib: file.parent().map(Path::to_path_buf).unwrap_or_default(),
+        common,
+        common_snap,
+        var_change: None,
+        stale_check: None,
+        sym,
+        fp: TablePlan { file: config_dir.join("fp-lib-table"), ..Default::default() },
+    })
+}
+
+/// [`plan_httplib`] for the user (German).
+pub fn describe_httplib(p: &Plan) -> String {
+    let mut o = format!("KiCad:      {} – Einstellungen in {}\n{}:\n", p.kicad, p.config_dir.display(), p.sym.file.display());
+    for e in &p.sym.add {
+        o += &format!("  + {} (HTTP) → {}\n", e.name, e.uri);
+    }
+    if !p.sym.present.is_empty() {
+        o += &format!("  schon eingetragen: {}\n", p.sym.present.join(", "));
+    }
+    for u in &p.sym.clashes {
+        o += &format!("  ! {HTTP_NICK}: schon eingetragen mit {u} – nicht überschrieben\n");
+    }
+    o
+}
+
+/// Refuses a [`plan_httplib`] whose nickname is taken by another library: the
+/// message says that nothing was added and how to resolve it.
+pub fn check_httplib_clash(p: &Plan) -> Result<()> {
+    match p.sym.clashes.first() {
+        None => Ok(()),
+        Some(u) => bail!(
+            "Nichts eingetragen: In {} gibt es schon eine Bibliothek „{HTTP_NICK}“ mit dem Pfad {u}. \
+             Diesen Eintrag in KiCad unter Einstellungen → Symbolbibliotheken verwalten (Reiter Global) entfernen \
+             oder umbenennen, KiCad schließen und dann erneut: elager-cli library httplib --apply",
+            p.sym.file.display()
+        ),
+    }
+}
+
 /// The plan for the user (German).
 pub fn describe(p: &Plan) -> String {
     let mut o = format!("KiCad:      {} – Einstellungen in {}\nBibliothek: {}\n", p.kicad, p.config_dir.display(), p.lib.display());
@@ -1031,6 +1106,36 @@ mod tests {
         // now nothing to do
         let p = plan(&cfg, "KiCad 9.0", &lib, false).unwrap();
         assert!(!p.changes() && p.sym.stale.is_empty());
+    }
+
+    #[test]
+    fn httplib_entry() {
+        let (d, cfg, _lib, sym, _fp) = world();
+        let file = d.path().join("data/ElagER.kicad_httplib");
+        let p = plan_httplib(&cfg, "KiCad 9.0", &file).unwrap();
+        assert!(p.changes() && !p.fp.changes() && p.var_change.is_none());
+        assert_eq!(p.sym.add.len(), 1);
+        assert!(describe_httplib(&p).contains("+ ElagER (HTTP) → "), "{}", describe_httplib(&p));
+        let backups = commit(&prepare(&p).unwrap(), None).unwrap();
+        assert_eq!(backups.len(), 1, "only the symbol table changes");
+        let new_sym = std::fs::read_to_string(cfg.join("sym-lib-table")).unwrap();
+        // every old entry byte for byte, the new one added as an HTTP library
+        let doc = sexpr::parse(&new_sym).unwrap();
+        let old = sexpr::parse(&sym).unwrap();
+        assert_eq!(&doc.root.items()[..old.root.items().len()], old.root.items());
+        let e = doc.root.items().last().unwrap();
+        assert_eq!((e.field("name"), e.field("type"), e.field("uri")), (Some("ElagER"), Some("HTTP"), Some(file.to_str().unwrap())));
+        // again: nothing to do; another path under the same name is never overwritten
+        assert!(!plan_httplib(&cfg, "KiCad 9.0", &file).unwrap().changes());
+        let p = plan_httplib(&cfg, "KiCad 9.0", &d.path().join("anders.kicad_httplib")).unwrap();
+        assert!(!p.changes() && p.sym.clashes.len() == 1, "{:?}", p.sym.clashes);
+        // refused with its own message naming the entry and the way out (exit code 1)
+        let e = check_httplib_clash(&p).unwrap_err().to_string();
+        assert!(e.starts_with("Nichts eingetragen") && e.contains(file.to_str().unwrap()) && e.contains("Symbolbibliotheken verwalten"), "{e}");
+        assert!(check_httplib_clash(&plan_httplib(&cfg, "KiCad 9.0", &file).unwrap()).is_ok());
+        // a missing table: refused with the hint to start KiCad once
+        std::fs::remove_file(cfg.join("sym-lib-table")).unwrap();
+        assert!(plan_httplib(&cfg, "KiCad 9.0", &file).unwrap_err().to_string().contains("KiCad einmal starten"));
     }
 
     #[test]

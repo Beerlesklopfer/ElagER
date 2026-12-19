@@ -1,6 +1,6 @@
 # Ausbaustufen: ElagER Lager und ElagER ERP
 
-Konzept, Stand 19.12.2026 (`development` bei 9c8ce73, Version 0.5.0, DDL v45;
+Konzept, Stand 19.12.2026 (`development` bei bf275b7, Version 0.5.0, DDL v45;
 erste Fassung bei e67c296/DDL v40, Zahlen in 1.1 wo vermerkt von dort).
 Nur Planung – dieses Dokument ändert keinen Code.
 
@@ -50,19 +50,19 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 
 | Bereich | gesamt | L | E | G / ? |
 | :--- | ---: | ---: | ---: | ---: |
-| `src/domain/*` (Module in `domain/mod.rs`) | 69 | 38 | 29 | 2 (`address_emails` ?, `projectorders` G) |
-| übrige Rust-Module `src/*.rs` (ohne Tests) | 41 | 29 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
+| `src/domain/*` (Module in `domain/mod.rs`) | 70 | 39 | 29 | 2 (`address_emails` ?, `projectorders` G) |
+| übrige Rust-Module `src/*.rs` (ohne Tests) | 42 | 30 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
 | DDL-Dateien `src/db/ddl*.rs` | 14 | 2 (`ddl.rs` Kern, `ddl_backup.rs`) | 12 | – |
-| REST-Routen (`api::router` + `mailapp::api`) | 320 | ≈ 178 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
+| REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 326 | ≈ 184 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
 | MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 210 | 128 | 81 | 1 (`project_orders`) |
-| Svelte-Komponenten `frontend/src/components` | 81 | 58 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
+| Svelte-Komponenten `frontend/src/components` | 82 | 59 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
 | Handbuchseiten `site/content/handbuch` | 16 | 11 | 4 | 1 (`ki-mcp.md`) |
 | Rust-Testfunktionen (`#[test]`/`#[tokio::test]`, Stand e67c296) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
 | Rust-Quelltext (Zeilen, `src/**/*.rs`, Stand e67c296) | ≈ 128 000 | ≈ 90 000 | ≈ 38 000 | (+ ERP-Anteil in `api.rs`, `mcp.rs`) |
 
-Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (304) und
-`src/mailapp/api.rs` (16); ERP = Pfade unter `/sales/` (seit e67c296 dazu
+Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (305),
+`src/mailapp/api.rs` (16) und `src/kicadhttp.rs` (5, KiCad-HTTP-Bibliothek, L); ERP = Pfade unter `/sales/` (seit e67c296 dazu
 Bankabgleich, WE/RE, KI-Lesen von Eingangsbelegen), `/purchase-orders`,
 `/order-confirmations`, `/company`, `/mail-accounts`, `/me/mail-account`,
 `/mail-footer`, `/settings/mail/test`, `/projects/{id}/mail*`,
@@ -83,7 +83,7 @@ Kistenvorlage), `cadfiles`, `codes`, `datasheet_text`, `datasheets`, `ecad`,
 Referenzprüfung), `orders` (EleLa `bestellen`), `parts`, `photos`, `printers`
 (+ `printers/`), `projects`, `projecttrash`, `projectzip`, `render`, `reserve`,
 `revisions`, `scan`, `scancode`, `search`, `sheet`, `stock`, `stockvalue`,
-`delivery` (Wareneingang),
+`delivery` (Wareneingang), `kicadlib` (KiCad-HTTP-Bibliothek),
 `validate` (Prüfziffern USt-IdNr./IBAN/BIC), `variants`, `wiki`.
 
 **ERP (E):** `sales` (Nummernkreise, USt-Sätze), `sales_company` (Betrieb,
@@ -112,7 +112,7 @@ aus `ddl_sales`), `projectorders` (G, siehe 1.9).
 | `src/auth.rs` | L | Recht `mail`, Rolle `buchhaltung` sind Daten der Kern-DDL (v14/v34) und bleiben; Rechtezuordnung der ERP-Pfade in `mapped_right` ist harmlos; Profilfelder aus v45 mit `lettre::Address`-Prüfung (K16, 2.1) |
 | `src/db/backup.rs` (+Tests) | L | `elager db backup/restore`; sichert alle `elager_*`-Tabellen, auch ERP-Tabellen (siehe 1.9) |
 | `src/db/decimal.rs` | L | genaue `DECIMAL`-Spalten; wird von `db/mod.rs` benutzt, keine schweren Abhängigkeiten |
-| alle übrigen (`aichat`, `cliapi`, `dav`, `firmwaregit`, `gerberregen`, `githttp`, `gitrepo`, `instance`, `kicadapp`, `library`, `linkhelper`, `projectgit`, `projectwiki`, `releasefiles`, `uihub`, `web`, `websearch`, `tls`, …) | L | keine ERP-Abhängigkeit gefunden |
+| alle übrigen (`aichat`, `kicadhttp`, `cliapi`, `dav`, `firmwaregit`, `gerberregen`, `githttp`, `gitrepo`, `instance`, `kicadapp`, `library`, `linkhelper`, `projectgit`, `projectwiki`, `releasefiles`, `uihub`, `web`, `websearch`, `tls`, …) | L | keine ERP-Abhängigkeit gefunden |
 | `src/bin/elager-cli/*`, `src/bin/elager-cli-launch.rs` | L | bindet nur Kern-Dateien über `#[path]` ein, fragt `/api/info` – ausbaustufenunabhängig |
 
 ### 1.4 Datenbank-Erweiterung `src/db/ddl*.rs`
@@ -158,7 +158,7 @@ entfernt alle.
   `MailAddressField`, `MailCompose`, `MailSettings`, `ManualBooking`,
   `OfferSettings`, `Offers`, `OwnReceiptDialog`, `ProjectMails`, `ProjectResult`,
   `PurchaseOrders`, `BankReconciliation`, `GoodsNotInvoiced` (WE/RE),
-  `OrderConfirmations` (21). `GoodsReceipt` (Wareneingang) ist L. `PdfPreview` ist generisch
+  `OrderConfirmations` (21). `GoodsReceipt` (Wareneingang) und `KicadHttpLib` sind L. `PdfPreview` ist generisch
   (L), wird heute aber nur von ERP-Komponenten benutzt.
 - **G:** `ProjectOrders` (Reiter „Bestellungen“ im Projekt).
 - **?:** `ProfileSettings` (eigenes Profil: Kontaktdaten aus `elager_benutzer`,
@@ -496,11 +496,10 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 ## 5. Migrationsplan (kleine PRs, jeder einzeln mergebar)
 
 **Voraussetzung:** zuerst landen die offenen PRs, deren Dateien der Umbau
-berührt: #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #198
-(KiCad-HTTP-Bibliothek: `api.rs`, `main.rs`, `settings.rs`, `Settings.svelte`),
-#204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195 (Bankabgleich, v41),
-#199 (Datensicherung, v42) und #205 (KI-Chat-Verlauf) sind bereits in
-`development`; die DDL-Nummern sind in 1.4 zugeordnet.
+berührt: #203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`), #204 und #196/#197
+(nur Doku, `PLAN.md`/`README.md`). #195 (Bankabgleich, v41), #199
+(Datensicherung, v42), #198 (KiCad-HTTP-Bibliothek) und #205 (KI-Chat-Verlauf)
+sind bereits in `development`; die DDL-Nummern sind in 1.4 zugeordnet.
 
 Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und es
 ändert sich nichts am Verhalten.
@@ -510,10 +509,10 @@ Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und
 | 1 | `refactor/edition-grundlage` | `[features] default = ["erp"]`, `erp = []` (noch ohne optionale Abhängigkeiten), `src/edition.rs`, `/api/info.edition`, `--version`, MCP `version`; CI-Job `check-lager` nur `cargo check --no-default-features` als **erlaubter Fehlschlag** | `Cargo.toml`, `buildinfo.rs`, `api.rs` (eine Zeile), `ci.yml` | #203 |
 | 2 | `refactor/ddl-zwei-zaehler` | `db::erp_tables`, ERP-Blöcke aus `upgrade_statements` in `erp_upgrade_statements`, `erp_ddl_version` mit Übernahme der Bestandsdatenbanken, `db uninstall`-Verweigerung, Tests der Tabelle in 2.5 (noch im ERP-Build) | `db/ddl.rs`, `db/schema.rs`, `db/guard.rs`, `main.rs` (`db`-Befehle) | 1 |
 | 3 | `refactor/kern-entkoppeln` | K2, K3 (`line_of` nach `orders`), K4 (Rechnungsordner im Kern), K9 (ERP-Verweise beim Löschen von Adressen), K11, K15 (WE/RE-Haken im Wareneingang), K16 | `domain/orders.rs`, `projectorders.rs`, `files.rs`, `misc.rs`, `validate.rs`, `auth.rs` | 2 |
-| 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3, #198 |
+| 4 | `refactor/api-erp` | ERP-Handler nach `api_erp.rs`, `erp::info_fields`, Test `every_write_route_is_mapped` liest beide Dateien | `api.rs`, neu `api_erp.rs` | 3 |
 | 5 | `refactor/mcp-erp` | ERP-Werkzeuge nach `mcp_erp.rs`; Parameter `mail`/`emails` ERP-only; Werkzeugzahl in Doku je Ausbaustufe | `mcp.rs`, neu `mcp_erp.rs`, `ki-mcp.md`, `README.md`, `funktionen.toml` | 4 |
 | 6 | `feat/feature-erp` | `#[cfg]` an den `mod`-Zeilen, `erp::start` (K5), `settings.rs` (K10), optionale Abhängigkeiten; `check-lager` wird Pflicht; `test-lager` (nur Rust) | `domain/mod.rs`, `main.rs`, `db/mod.rs`, `settings.rs`, `Cargo.toml`, `ci.yml` | 5 |
-| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | #198 |
+| 7 | `refactor/frontend-erweiterungspunkte` | `lib/extensions.svelte.js`, Einhängen von Nav, Einstellungs-Reitern, Projekt-Reitern, Bestell-Panel, Adress-Abschnitten – noch ohne Umzug, Verhalten gleich | `App.svelte`, `Settings.svelte`, `Projects.svelte`, `Orders.svelte`, `AddressDialog.svelte` | 1 |
 | 8 | `feat/frontend-lager-build` | `__ERP__`, Umzug nach `frontend/src/erp/`, ERP-Locales getrennt, `dist-lager`/`dist-erp`, `rust-embed` je Feature, `test-lager` mit Frontend und Marker-Suche, Hinweis „ERP-Daten vorhanden“ | `frontend/**`, `web.rs`, `build.rs`, `ci.yml` | 6, 7 |
 | 9 | `ci/edition-compat` | Job `edition-compat` (Tabelle in Abschnitt 4) | `ci.yml`, `.github/scripts/` | 8 |
 | 10 | `build/pakete-ausbaustufen` | `deploy.sh --edition`, neues Paket `elager-lager`, `prerm` „in-favour“, RPM, Windows-Setups, `release.yml`, `pages.yml` | `deploy.sh`, `packaging/**`, `release.yml`, `pages.yml` | 8 |
