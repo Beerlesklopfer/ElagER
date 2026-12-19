@@ -615,6 +615,23 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
         .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
         .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
+        .route("/sales/bank/preview", post(bank_preview).layer(axum::extract::DefaultBodyLimit::max(domain::bankimport::MAX_FILE + 1024 * 1024)))
+        .route("/sales/bank/import", post(bank_import).layer(axum::extract::DefaultBodyLimit::max(domain::bankimport::MAX_FILE + 1024 * 1024)))
+        .route("/sales/bank/statements", get(bank_statements))
+        .route("/sales/bank/statements/{id}", get(bank_statement))
+        .route("/sales/bank/statements/{id}/balance", get(bank_balance))
+        .route("/sales/bank/statements/{id}/file", get(bank_file))
+        .route("/sales/bank/lines", get(bank_lines))
+        .route("/sales/bank/lines/{id}", get(bank_line))
+        .route("/sales/bank/lines/{id}/suggestions", get(bank_suggestions))
+        .route("/sales/bank/lines/{id}/plan", post(bank_plan))
+        .route("/sales/bank/lines/{id}/confirm", post(bank_confirm))
+        .route("/sales/bank/lines/{id}/book", post(bank_book))
+        .route("/sales/bank/lines/{id}/ignore", post(bank_ignore))
+        .route("/sales/bank/lines/{id}/unlink", post(bank_unlink))
+        .route("/sales/bank/ledger-accounts", get(bank_ledger_accounts))
+        .route("/sales/bank/ledger-accounts/{id}", put(bank_ledger_account_set))
+        .route("/sales/bank/opening", get(bank_opening_proposal).post(bank_opening))
         .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
         .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
         .route("/sales/invoices/{id}/preview", get(invoice_preview))
@@ -1901,6 +1918,185 @@ async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<
 async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
     let (name, typ, bytes) = domain::incoming::attachment(&st.db, id, nr).await?;
     stored_file(name, typ, bytes)
+}
+
+/// A statement file from a multipart form: `datei` plus the text fields `konto`, `bankkonto_id` and `ueberspringen`.
+async fn bank_form(mut form: axum::extract::Multipart) -> Result<(String, Vec<u8>, domain::bank::ImportInput), ApiError> {
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let (mut file, mut input) = (None, domain::bank::ImportInput::default());
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "datei" => {
+                let name = field.file_name().unwrap_or("kontoauszug").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                if bytes.len() > domain::bankimport::MAX_FILE {
+                    return Err(domain::invalid(format!("Die Datei ist zu groß (höchstens {} MB)", domain::bankimport::MAX_FILE >> 20)).into());
+                }
+                file = Some((name, bytes.to_vec()));
+            }
+            "konto" => input.konto = Some(field.text().await.map_err(bad)?).filter(|t| !t.trim().is_empty()),
+            "bankkonto_id" => {
+                let t = field.text().await.map_err(bad)?;
+                input.bankkonto_id = match t.trim() {
+                    "" => None,
+                    t => Some(t.parse().map_err(|_| domain::invalid(format!("bankkonto_id „{t}“ ist keine Zahl")))?),
+                };
+            }
+            // places (0-based, comma separated) of possible duplicates to skip
+            "ueberspringen" => {
+                let t = field.text().await.map_err(bad)?;
+                for x in t.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                    input.ueberspringen.push(x.parse().map_err(|_| domain::invalid(format!("ueberspringen: „{x}“ ist keine Zeilennummer")))?);
+                }
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (datei, konto, bankkonto_id, ueberspringen)")).into()),
+        }
+    }
+    let (name, bytes) = file.ok_or_else(|| domain::invalid("datei fehlt: Kontoauszug (CAMT, MT940) oder PayPal-CSV wählen"))?;
+    Ok((name, bytes, input))
+}
+
+/// What a statement file holds and which payment account fits – nothing is stored.
+async fn bank_preview(State(st): State<Shared>, form: axum::extract::Multipart) -> R<domain::bank::Preview> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let (name, bytes, _) = bank_form(form).await?;
+    Ok(Json(domain::bank::preview(&st.db, &name, &bytes).await?))
+}
+
+/// Imports a statement file (stored unchanged); lines known already are skipped.
+async fn bank_import(State(st): State<Shared>, User(a): User, form: axum::extract::Multipart) -> R<domain::bank::ImportResult> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let (name, bytes, input) = bank_form(form).await?;
+    Ok(Json(domain::bank::import(&st.db, &a, &name, bytes, &input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankStatementsQ {
+    limit: Option<i64>,
+}
+
+async fn bank_statements(State(st): State<Shared>, Query(q): Query<BankStatementsQ>) -> R<Vec<domain::bank::StatementRow>> {
+    Ok(Json(domain::bank::statements(&st.db, q.limit).await?))
+}
+
+async fn bank_statement(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::StatementRow> {
+    Ok(Json(domain::bank::statement(&st.db, id).await?))
+}
+
+async fn bank_balance(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::BalanceCheck> {
+    Ok(Json(domain::bank::balance_check(&st.db, id).await?))
+}
+
+/// The imported file as it came (always a download).
+async fn bank_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (name, bytes) = domain::bank::file(&st.db, id).await?;
+    stored_file(name, "application/octet-stream".into(), bytes)
+}
+
+async fn bank_lines(State(st): State<Shared>, Query(f): Query<domain::bank::LineFilter>) -> R<Vec<domain::bank::LineRow>> {
+    Ok(Json(domain::bank::lines(&st.db, &f).await?))
+}
+
+async fn bank_line(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::LineRow> {
+    Ok(Json(domain::bank::line(&st.db, id).await?))
+}
+
+async fn bank_suggestions(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::bank::Suggestion>> {
+    Ok(Json(domain::bank::suggestions(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct BankConfirmBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::ConfirmInput,
+}
+
+/// What confirming would book (nothing is written).
+async fn bank_plan(State(st): State<Shared>, Path(id): Path<i64>, Json(b): Json<BankConfirmBody>) -> R<domain::bank::Plan> {
+    Ok(Json(domain::bank::plan(&st.db, id, &b.input).await?))
+}
+
+async fn bank_confirm(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankConfirmBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Umsatz zuordnen und buchen")?;
+    Ok(Json(domain::bank::confirm(&st.db, &a, id, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankBookBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::TemplateInput,
+}
+
+async fn bank_book(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankBookBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Umsatz mit Vorlage buchen")?;
+    Ok(Json(domain::bank::book_template(&st.db, &a, id, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankIgnoreBody {
+    #[serde(default)]
+    grund: String,
+}
+
+async fn bank_ignore(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankIgnoreBody>) -> R<domain::bank::LineRow> {
+    Ok(Json(domain::bank::ignore(&st.db, &a, id, &b.grund).await?))
+}
+
+#[derive(Deserialize)]
+struct BankUnlinkBody {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    grund: Option<String>,
+}
+
+/// Undoes a line: an ignored one is open again, a booked one is reversed (never deleted).
+async fn bank_unlink(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankUnlinkBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Zuordnung lösen (Buchung stornieren)")?;
+    Ok(Json(domain::bank::unlink(&st.db, &a, id, b.am, b.grund.as_deref()).await?))
+}
+
+/// The ledger accounts of the own bank accounts and of PayPal (with suggestions).
+async fn bank_ledger_accounts(State(st): State<Shared>) -> R<Vec<domain::bank::LedgerAccount>> {
+    Ok(Json(domain::bank::ledger_accounts(&st.db).await?))
+}
+
+#[derive(Deserialize)]
+struct BankLedgerBody {
+    /// empty: the account of `bank` again
+    konto: Option<String>,
+}
+
+async fn bank_ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankLedgerBody>) -> R<domain::bank::LedgerAccount> {
+    Ok(Json(domain::bank::set_ledger_account(&st.db, &a, id, b.konto.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningQ {
+    konto: String,
+    bankkonto_id: Option<i64>,
+}
+
+async fn bank_opening_proposal(State(st): State<Shared>, Query(q): Query<BankOpeningQ>) -> R<domain::bank::OpeningProposal> {
+    Ok(Json(domain::bank::opening_proposal(&st.db, &q.konto, q.bankkonto_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::OpeningInput,
+}
+
+/// Books the opening balance of a payment account (once; cancel and book again to correct).
+async fn bank_opening(State(st): State<Shared>, User(a): User, Json(b): Json<BankOpeningBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Eröffnungsbuchung buchen")?;
+    Ok(Json(domain::bank::opening(&st.db, &a, &b.input).await?))
 }
 
 /// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
@@ -6609,6 +6805,13 @@ mod login_tests {
             (Method::GET, "/sales/datev/stammdaten.csv"),
             (Method::GET, "/sales/journal/sheet"),
             (Method::POST, "/sales/incoming/7/attachments"),
+            (Method::POST, "/sales/bank/import"),
+            (Method::GET, "/sales/bank/lines"),
+            (Method::POST, "/sales/bank/lines/7/confirm"),
+            (Method::POST, "/sales/bank/lines/7/unlink"),
+            (Method::GET, "/sales/bank/ledger-accounts"),
+            (Method::PUT, "/sales/bank/ledger-accounts/7"),
+            (Method::POST, "/sales/bank/opening"),
         ] {
             assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
         }

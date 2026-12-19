@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Manual booking (own receipt, J3): a free booking debit to credit, or a template
-  // (private withdrawal, private deposit of money, money in transit, correction). The
+  // (private withdrawal, private deposit of money, money in transit, bank fees, correction). The
   // server takes the template accounts from the account mapping, checks date, amount,
   // text (at most 60 characters) and the period lock, and writes it unchangeably.
   import Modal from './Modal.svelte';
@@ -16,7 +16,7 @@
   // onbooked(booking) after the server wrote it
   let { open = $bindable(false), onbooked = () => {} } = $props();
   const uid = Math.random().toString(36).slice(2, 8);
-  const TEMPLATES = ['frei', 'privatentnahme', 'privateinlage', 'geldtransit', 'korrektur'];
+  const TEMPLATES = ['frei', 'privatentnahme', 'privateinlage', 'geldtransit', 'nebenkosten', 'korrektur'];
   const MONEY = ['bank', 'kasse', 'paypal'];
   const TEXT_MAX = 60;
 
@@ -96,7 +96,7 @@
           <label class="field">{t('ledger.from')}<select bind:value={f.von}>{#each MONEY as m}<option value={m}>{t(`ledger.money.${m}`)}</option>{/each}</select></label>
           <label class="field">{t('ledger.to')}<select bind:value={f.nach}>{#each MONEY as m}<option value={m}>{t(`ledger.money.${m}`)}</option>{/each}</select></label>
         {:else}
-          <label class="field wide">{t(f.vorlage === 'privatentnahme' ? 'ledger.from' : 'ledger.to')}<select bind:value={f.konto}>{#each MONEY as m}<option value={m}>{t(`ledger.money.${m}`)}</option>{/each}</select></label>
+          <label class="field wide">{t(f.vorlage === 'privatentnahme' || f.vorlage === 'nebenkosten' ? 'ledger.from' : 'ledger.to')}<select bind:value={f.konto}>{#each MONEY as m}<option value={m}>{t(`ledger.money.${m}`)}</option>{/each}</select></label>
         {/if}
         <label class="field wide">{t('journal.text')} <span class="small muted">({f.text.length}/{TEXT_MAX})</span>
           <input bind:value={f.text} maxlength={TEXT_MAX} required />
