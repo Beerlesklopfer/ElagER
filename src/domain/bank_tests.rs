@@ -503,8 +503,10 @@ async fn collective_and_accounts(db: &Db, store: &Store, p: i64, own_id: i64) {
     let la = ledger_accounts(db).await.unwrap();
     let mine = la.iter().find(|l| l.bankkonto_id == Some(own_id)).unwrap();
     assert!(mine.sachkonto.is_none() && !mine.geteilt_mit.is_empty(), "{mine:?}");
-    let k = mine.vorschlag.clone().expect("a free number");
-    assert_ne!(Some(&k), mapped(db, BANK).await.as_ref());
+    // the standard account (or the first one) is suggested the account of `bank`, the others a free number
+    let bank_k = mapped(db, BANK).await;
+    let k = la.iter().filter_map(|l| l.vorschlag.clone()).find(|v| Some(v) != bank_k.as_ref()).expect("a free number");
+    assert!(la.iter().filter(|l| l.konto == BANK && l.sachkonto.is_none()).all(|l| l.vorschlag.is_some()), "{la:?}");
     err(set_ledger_account(db, &a, own_id, mapped(db, CASH).await.as_deref()).await, "schon dem Buchungsfall");
     let set = set_ledger_account(db, &a, own_id, Some(&k)).await.unwrap();
     assert_eq!((set.sachkonto.as_deref(), set.wirksam.as_deref(), set.geteilt_mit.len()), (Some(k.as_str()), Some(k.as_str()), 0));

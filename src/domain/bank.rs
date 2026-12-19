@@ -2197,6 +2197,15 @@ pub async fn ledger_accounts(db: &Db) -> Result<Vec<LedgerAccount>> {
     let mut tx = db.begin_read().await?;
     let acc = Accounts::on(&mut tx, super::today()).await?;
     let info = ledger::ChartInfo::load(&mut tx).await?;
+    // accounts booked on already (by hand, too) are no free number
+    let mut booked: BTreeSet<String> = BTreeSet::new();
+    if journal::available(&tx.schema) {
+        for side in ["Soll_Konto", "Haben_Konto"] {
+            for r in tx.query(&format!("SELECT DISTINCT {side} AS k FROM {} WHERE Kontenrahmen = ?", journal::TABLE), &[Value::Text(acc.chart.clone())]).await? {
+                booked.extend(r.text("k"));
+            }
+        }
+    }
     drop(tx);
     let chart = acc.chart.clone();
     let bank = acc.get(BANK).ok();
@@ -2225,9 +2234,10 @@ pub async fn ledger_accounts(db: &Db) -> Result<Vec<LedgerAccount>> {
         l.geteilt_mit = eff.iter().filter(|(i, w)| *i != l.bankkonto_id && w.is_some() && *w == l.wirksam).filter_map(|(i, _)| *i).collect();
     }
     // suggestions: the standard account keeps the one of `bank`; the others
-    // the next number after it in the same hundred that no booking case uses
+    // the next number after it in the same hundred that no booking case and no booking uses
     let used: BTreeSet<String> = [BANK, CASH, PAYPAL].iter().filter_map(|c| info.case(&chart, c)).map(str::to_string).chain(out.iter().filter_map(|l| l.sachkonto.clone())).collect();
     taken.extend(used);
+    taken.extend(booked);
     let first_shared = out.iter().position(|l| l.sachkonto.is_none() && l.standard).or_else(|| out.iter().position(|l| l.sachkonto.is_none()));
     for (i, l) in out.iter_mut().enumerate() {
         if l.sachkonto.is_some() {
