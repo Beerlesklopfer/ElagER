@@ -1695,7 +1695,7 @@ where
 /// Issues a draft: number, PDF/A-3 with CII, file, lock – all or nothing.
 pub async fn issue(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
     let (db, store, actor) = (db.clone(), store.clone(), actor.clone());
-    detached(async move { issue_now(&db, &store, &actor, id).await }).await
+    detached(async move { crate::db::retry_deadlock(|| issue_now(&db, &store, &actor, id)).await }).await
 }
 
 async fn issue_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
@@ -1713,7 +1713,7 @@ async fn issue_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Iss
 /// transaction. Returns the cancellation.
 pub async fn cancel(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {
     let (db, store, actor) = (db.clone(), store.clone(), actor.clone());
-    detached(async move { cancel_now(&db, &store, &actor, id).await }).await
+    detached(async move { crate::db::retry_deadlock(|| cancel_now(&db, &store, &actor, id)).await }).await
 }
 
 async fn cancel_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Issued> {

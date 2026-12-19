@@ -88,6 +88,34 @@ pub fn lock_failure(e: &anyhow::Error) -> Option<LockFailure> {
     None
 }
 
+/// Attempts of a write transaction the database aborted as deadlock victim,
+/// see [`retry_deadlock`].
+const DEADLOCK_ATTEMPTS: usize = 3;
+
+/// Runs a whole write transaction (`op` begins and commits it) again when the
+/// database aborted it as deadlock victim (MySQL 1213, PostgreSQL 40P01 /
+/// 40001), up to two more times. The aborted attempt was rolled back
+/// entirely, including a document number it took (`sales::next_number`), so
+/// the retry takes the same number again: no gap. Lock timeouts and all other
+/// errors pass unchanged ([`user_error`] maps them). Stock bookings use
+/// `stock::retrying` instead (lock failures become [`BUSY_MSG`]).
+pub async fn retry_deadlock<T, F, Fut>(mut op: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Err(e) if attempt < DEADLOCK_ATTEMPTS && lock_failure(&e) == Some(LockFailure::Deadlock) => {
+                attempt += 1;
+                tracing::info!("Transaktion nach Deadlock wiederholt (Versuch {attempt}): {e:#}");
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Message for a lock timeout or deadlock outside a booking (bookings use
 /// [`BUSY_MSG`] via `stock::retrying`).
 pub const LOCKED_MSG: &str = "Datensatz ist gerade durch eine andere Änderung gesperrt – bitte erneut versuchen";
