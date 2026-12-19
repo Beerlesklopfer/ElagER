@@ -262,7 +262,7 @@ pub async fn fetch_with<S: MailStore>(db: &Db, s: &mut S, a: &MailAccount, dry_r
                     }
                 };
                 let text_for_detect = parts.plain.clone().or_else(|| parts.html.as_deref().map(parse::html_to_text)).unwrap_or_default();
-                let det = parse::detect(&parts.subject, &text_for_detect, &parts.files);
+                let det = parse::detect_safe(&parts.subject, &text_for_detect, &parts.files);
                 if !det.is_ab() && !(reply.is_some() && !det.other && !parts.pdfs.is_empty()) {
                     out.keine_ab += 1;
                     continue;

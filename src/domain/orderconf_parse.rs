@@ -363,7 +363,7 @@ fn is_currency_at(cs: &[char], i: usize) -> Option<usize> {
 
 /// The amounts of `cs` (German `1.234,56` / `2,4000`, English `2.40`).
 fn scan_money(cs: &[char]) -> Vec<Money> {
-    let mut out = Vec::new();
+    let mut out: Vec<Money> = Vec::new();
     let mut i = 0;
     while i < cs.len() {
         if !cs[i].is_ascii_digit() || (i > 0 && cs[i - 1].is_ascii_digit()) {
@@ -424,17 +424,26 @@ fn scan_money(cs: &[char]) -> Vec<Money> {
         while s < cs.len() && cs[s] == ' ' {
             s += 1;
         }
+        // a mail program may wrap the line between amount and sign (`28,80\n€`)
+        if is_currency_at(cs, s).is_none() && cs.get(s) == Some(&'\n') {
+            s += 1;
+            while s < cs.len() && matches!(cs[s], ' ' | '\t') {
+                s += 1;
+            }
+        }
         if let Some(n) = is_currency_at(cs, s) {
             end = s + n;
             currency = true;
         }
         let mut first = start;
+        let taken = out.last().map_or(0, |m| m.end);
         if !currency {
             let mut b = start;
             while b > 0 && cs[b - 1] == ' ' {
                 b -= 1;
             }
-            if b > 0 && matches!(cs[b - 1], '€' | '$') {
+            // not the sign the amount before already took (`2,40 €28,80`)
+            if b > taken && matches!(cs[b - 1], '€' | '$') {
                 first = b - 1;
                 currency = true;
             }
@@ -710,7 +719,7 @@ fn payment_of(c: &Chars) -> Option<String> {
 }
 
 fn net_of(lc: &str) -> (bool, Option<String>) {
-    let gross = ["inkl. mwst", "inkl. ust", "inkl mwst", "inkl. 19", "inkl. 7", "incl. vat", "including vat", "enthaltene mwst", "enthält mwst", "brutto", "inklusive mwst", "inkl. gesetzl"].iter().any(|k| lc.contains(k));
+    let gross = ["inkl. mwst", "inkl. ust", "inkl mwst", "inkl. 19", "inkl. 7", "incl. vat", "including vat", "enthaltene mwst", "enthält mwst", "brutto", "inklusive mwst", "inklusive mehrwert", "inkl. mehrwert", "inkl mehrwert", "inklusive ust", "inkl. gesetzl"].iter().any(|k| lc.contains(k));
     let net = ["zzgl. mwst", "zzgl. ust", "zzgl mwst", "zuzüglich mwst", "zuzüglich der gesetzlichen", "zzgl. gesetzl", "exkl. mwst", "excl. vat", "excluding vat", "netto-preise", "nettopreise", "preise netto", "plus vat"].iter().any(|k| lc.contains(k));
     match (net, gross) {
         (true, false) => (true, None),
@@ -1119,6 +1128,10 @@ fn rows_by_amounts(c: &Chars, from: usize, to: usize, known: &[String], pos_colu
     let mut k = 0;
     while k + 1 < money.len() {
         let (u, t) = (&money[k], &money[k + 1]);
+        if t.start < u.end {
+            k += 1;
+            continue;
+        }
         let between: String = section[u.end..t.start].iter().collect();
         if !between.trim().is_empty() || u.start < prev_end {
             k += 1;
@@ -1148,8 +1161,24 @@ fn rows_by_amounts(c: &Chars, from: usize, to: usize, known: &[String], pos_colu
 
 /// Reads `text` (mail text or PDF text; `subject` helps with the order
 /// number). `known`: order numbers of the supplier's open order lines (cut
-/// glued article numbers).
+/// glued article numbers). Runs under `catch_unwind` like the e-invoice scan
+/// (`einvoice_read`): a bug in the reader on an odd text costs this one
+/// document (empty result with a note), never the fetch.
 pub fn parse(subject: Option<&str>, text: &str, known: &[String]) -> Parsed {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse_text(subject, text, known))) {
+        Ok(p) => p,
+        Err(_) => Parsed { hinweise: vec!["Der Text der Auftragsbestätigung ließ sich nicht lesen (interner Fehler im Leser); bitte von Hand prüfen".into()], ..Default::default() },
+    }
+}
+
+/// Whether a mail is an order confirmation (under `catch_unwind`; a panic: no).
+pub fn detect_safe(subject: &str, text: &str, files: &[String]) -> Detect {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| detect(subject, text, files))).unwrap_or_default()
+}
+
+fn parse_text(subject: Option<&str>, text: &str, known: &[String]) -> Parsed {
+    // mail bodies come with CRLF: one kind of line break for the reader
+    let text = &text.replace("\r\n", "\n").replace('\r', "\n");
     let full = match subject {
         Some(s) if !s.trim().is_empty() => format!("{}\n\n{text}", s.trim()),
         _ => text.to_string(),

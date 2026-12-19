@@ -3,7 +3,7 @@
 
 //! Order confirmations on SQLite: matching, proposals, apply in one
 //! transaction. PostgreSQL/MariaDB: [`server_suite`], run by
-//! `invoice_tests::server_suite`. Invented data besides the structure of the
+//! `invoice_tests::server_suite`. Order lines invented around the real
 //! Sichtboxen confirmation (`orderconf_parse_tests::SICHTBOXEN`).
 
 use super::*;
@@ -19,8 +19,8 @@ fn d(s: &str) -> Decimal {
 }
 
 /// Supplier 20 (Sichtboxen, web site sichtboxen.com), supplier 21, and order lines:
-/// 101 Quer-Trennstege 10 packs offen, 102 Längs-Trennstege 10 packs bestellt,
-/// 103 Sichtbox blau 4 offen (old price), 104 Sichtbox rot bestellt (not in the AB),
+/// 101 Quer-Trennstege 10 packs offen, 102 Ersatzschublade 10 packs bestellt,
+/// 103 Kleinteilmagazin 1 offen (old price), 104 Sichtbox rot bestellt (not in the AB),
 /// 105 at supplier 21. Prices net per pack.
 pub(crate) async fn seed(db: &Db, sqlite: bool) {
     let mut sql = vec![
@@ -43,10 +43,10 @@ pub(crate) async fn seed(db: &Db, sqlite: bool) {
         )
     };
     sql.push(line(101, "Quer Trennstege E3 (10 St.)", "10", 0, 20, "455533", "2.0168"));
-    sql.push(line(102, "Längs Trennstege E3 (10 St.)", "10", 1, 20, "455610", "1.6387"));
-    sql.push(line(103, "Sichtbox E3 blau", "4", 0, 20, "464660", "3.00"));
+    sql.push(line(102, "Ersatzschublade E3", "10", 1, 20, "455610", "0.2101"));
+    sql.push(line(103, "Kleinteilmagazin PRO 53/100", "1", 0, 20, "464660", "30.00"));
     sql.push(line(104, "Sichtbox E2 rot", "2", 1, 20, "464570", "2.50"));
-    sql.push(line(105, "Sichtbox E3 blau", "4", 0, 21, "464660", "3.00"));
+    sql.push(line(105, "Kleinteilmagazin PRO 53/100", "1", 0, 21, "464660", "30.00"));
     for s in sql {
         db.execute_raw(&s).await.unwrap_or_else(|e| panic!("{s}: {e}"));
     }
@@ -234,7 +234,7 @@ pub(crate) async fn store_and_apply(db: &Db) {
     assert_eq!(v.head.status, NEW);
     assert_eq!(v.head.auftrag.as_deref(), Some("90204"));
     assert_eq!(v.head.kunden_nr.as_deref(), Some("93143"));
-    assert_eq!((v.head.versand, v.head.summe), (Some(d("5.95")), Some(d("70.21"))));
+    assert_eq!((v.head.versand, v.head.summe), (Some(d("9.79")), Some(d("83.09"))));
     assert_eq!(v.head.zahlungsart.as_deref(), Some("PayPal"));
     assert_eq!(v.head.anhaenge.len(), 1);
     assert_eq!(v.ust_satz, Some(d("19")));
@@ -267,8 +267,8 @@ pub(crate) async fn store_and_apply(db: &Db) {
     assert!((l101.float("lief1_gpreis").unwrap() - 2.0168 * 12.0).abs() < 1e-9);
     assert_eq!(l101.text("sdatum").as_deref().map(|s| &s[..10]), Some(today().format("%Y-%m-%d").to_string().as_str()));
     let l103 = line(db, 103).await;
-    assert_eq!((l103.float("lief1_epreis"), l103.int("status"), l103.text("auftrag").as_deref()), (Some(3.3529), Some(0), Some("90204")));
-    assert!((l103.float("lief1_gpreis").unwrap() - 3.3529 * 4.0).abs() < 1e-9);
+    assert_eq!((l103.float("lief1_epreis"), l103.int("status"), l103.text("auftrag").as_deref()), (Some(35.2941), Some(0), Some("90204")));
+    assert!((l103.float("lief1_gpreis").unwrap() - 35.2941).abs() < 1e-9);
     assert_eq!(line(db, 102).await.text("auftrag"), None);
     let v = get(db, id).await.unwrap();
     assert_eq!(v.head.status, APPLIED);

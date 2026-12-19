@@ -11,82 +11,144 @@ fn d(s: &str) -> Decimal {
     Decimal::from_str(s).unwrap()
 }
 
-/// The text of the Sichtboxen confirmation as the mail program makes it from
-/// its HTML: the cells of the Warenkorb table glued together.
-pub(crate) const SICHTBOXEN: &str = "Hallo Jörg Bernau,
-
-vielen Dank für Ihre Bestellung bei Sichtboxen.com.
-
-Bestellnummer: 90204
-Bestelldatum: 18.12.2026
+/// The text of the real Sichtboxen confirmation (order 90204) as the mail
+/// program makes it from its HTML: the cells of the Warenkorb table glued
+/// together, the € after each line total wrapped onto the next line. Only the
+/// customer's name is replaced.
+pub(crate) const SICHTBOXEN: &str = "Bestellung 90204 auf SichtboxenHallo Max Mustermann,
+\t\tvielen Dank, wir haben Ihre Bestellung
+erhalten!Ihre Auftragsdetails:
+\t\t\t
 Kundennummer: 93143
+Bestellnummer: 90204
+Name: Max Mustermann
+Datum: 19.12.2026
+Zahlungsweise: Paypal
+Betrag: 83,09 €
 
-Warenkorb
-ArtnrArtikelAnzahlEinzelpreisGesamtpreis45553310St.
-Quer Trennstege E3122,4000 €28,80 €45561010St.
-Längs Trennstege E3101,9500 €19,50 €464660Sichtbox E3 blau, 5 St.43,9900 €15,96 €
-Zwischensumme64,26 €
-Versandkosten5,95 €
-Gesamtsumme70,21 €
-inkl. 19% MwSt.11,21 €
+\t\t\tIhre Zahlmethode: Paypal
+\t
+\t\tWarenkorb:
+\t\t
+\t\t\tArtnrArtikelAnzahlEinzelpreisGesamtpreis45553310St.
+Quer Trennstege E3122,4000 €28,80
+€455610Ersatzschublade E3100,2500 €2,50
+€464660Kleinteilmagazin PRO 53/100142,0000
+€42,00 €
+\t\t\tSumme: 73,30 €
+\t\t\tVersandkosten: 9,79 €
+\t\t\tGESAMTSUMME: 83,09 €
+\t\t\t\t
+\t\t\t\tPreise inklusive Mehrwertssteuer.
+";
 
-Zahlungsart: PayPal
+/// The same confirmation with every € on the line of its amount (another mail
+/// program, same cells).
+pub(crate) const SICHTBOXEN_GLUED: &str = "Bestellung 90204 auf SichtboxenHallo Max Mustermann,
+\t\tvielen Dank, wir haben Ihre Bestellung
+erhalten!Ihre Auftragsdetails:
+\t\t\t
+Kundennummer: 93143
+Bestellnummer: 90204
+Name: Max Mustermann
+Datum: 19.12.2026
+Zahlungsweise: Paypal
+Betrag: 83,09 €
 
-Ihr Team von Sichtboxen.com";
+\t\t\tIhre Zahlmethode: Paypal
+\t
+\t\tWarenkorb:
+\t\t
+\t\t\tArtnrArtikelAnzahlEinzelpreisGesamtpreis45553310St.
+Quer Trennstege E3122,4000 €28,80 €455610Ersatzschublade E3100,2500 €2,50 €464660Kleinteilmagazin PRO 53/100142,0000 €42,00 €
+\t\t\tSumme: 73,30 €
+\t\t\tVersandkosten: 9,79 €
+\t\t\tGESAMTSUMME: 83,09 €
+\t\t\t\t
+\t\t\t\tPreise inklusive Mehrwertssteuer.
+";
 
 pub(crate) const SICHTBOXEN_SUBJECT: &str = "Bestellung 90204 auf Sichtboxen";
 
+/// The head of the real confirmation (regression: the € wrapped after a line
+/// total made the reader panic, "slice index starts at 40 but ends at 39").
 #[test]
 fn sichtboxen_head() {
-    let p = parse(Some(SICHTBOXEN_SUBJECT), SICHTBOXEN, &[]);
-    assert_eq!(p.auftrag.as_deref(), Some("90204"));
-    assert_eq!(p.kunden_nr.as_deref(), Some("93143"));
-    assert_eq!(p.datum, NaiveDate::from_ymd_opt(2026, 12, 18));
-    assert_eq!(p.versand, Some(d("5.95")));
-    assert_eq!(p.summe, Some(d("70.21")));
-    assert_eq!(p.zahlungsart.as_deref(), Some("PayPal"));
-    assert_eq!(p.waehrung.as_deref(), Some("EUR"));
-    assert!(!p.netto, "inkl. MwSt: gross");
-    assert_eq!(p.bezug, None);
+    for text in [SICHTBOXEN, SICHTBOXEN_GLUED] {
+        let p = parse(Some(SICHTBOXEN_SUBJECT), text, &[]);
+        assert_eq!(p.auftrag.as_deref(), Some("90204"));
+        assert_eq!(p.kunden_nr.as_deref(), Some("93143"));
+        assert_eq!(p.datum, NaiveDate::from_ymd_opt(2026, 12, 19));
+        assert_eq!(p.versand, Some(d("9.79")));
+        assert_eq!(p.summe, Some(d("83.09")));
+        assert_eq!(p.zahlungsart.as_deref(), Some("PayPal"));
+        assert_eq!(p.waehrung.as_deref(), Some("EUR"));
+        assert!(!p.netto, "Preise inklusive Mehrwertsteuer: gross");
+        assert_eq!(p.bezug, None);
+    }
 }
 
-/// Without known numbers: the glued article numbers are cut at the length of
-/// the clear one (464660), the quantity glued to the price found by the total.
-#[test]
-fn sichtboxen_positions_without_known_numbers() {
-    let p = parse(Some(SICHTBOXEN_SUBJECT), SICHTBOXEN, &[]);
+fn assert_sichtboxen_lines(p: &Parsed) {
     assert_eq!(p.positionen.len(), 3, "{:#?}", p.positionen);
     let l = &p.positionen;
     assert_eq!(l[0].artikel_nr.as_deref(), Some("455533"));
     assert_eq!(l[0].bezeichnung.as_deref(), Some("10St. Quer Trennstege E3"));
     assert_eq!((l[0].menge, l[0].einzelpreis, l[0].gesamtpreis), (Some(d("12")), Some(d("2.4")), Some(d("28.80"))));
     assert_eq!(l[1].artikel_nr.as_deref(), Some("455610"));
-    assert_eq!(l[1].bezeichnung.as_deref(), Some("10St. Längs Trennstege E3"));
-    assert_eq!((l[1].menge, l[1].einzelpreis), (Some(d("10")), Some(d("1.95"))));
+    assert_eq!(l[1].bezeichnung.as_deref(), Some("Ersatzschublade E3"));
+    assert_eq!((l[1].menge, l[1].einzelpreis, l[1].gesamtpreis), (Some(d("10")), Some(d("0.25")), Some(d("2.50"))));
     assert_eq!(l[2].artikel_nr.as_deref(), Some("464660"));
-    assert_eq!(l[2].bezeichnung.as_deref(), Some("Sichtbox E3 blau, 5 St."));
-    assert_eq!((l[2].menge, l[2].einzelpreis, l[2].gesamtpreis), (Some(d("4")), Some(d("3.99")), Some(d("15.96"))));
-    assert!(l.iter().all(|x| !x.unklar));
-    assert!(p.hinweise.is_empty(), "{:?}", p.hinweise);
+    assert_eq!(l[2].bezeichnung.as_deref(), Some("Kleinteilmagazin PRO 53/100"));
+    assert_eq!((l[2].menge, l[2].einzelpreis, l[2].gesamtpreis), (Some(d("1")), Some(d("42")), Some(d("42.00"))));
+    assert!(l.iter().all(|x| !x.unklar), "{l:#?}");
+}
+
+/// Without known numbers: the glued article numbers are cut at the length of
+/// the clear ones, the quantity glued to the price found by the total.
+#[test]
+fn sichtboxen_positions_without_known_numbers() {
+    for text in [SICHTBOXEN, SICHTBOXEN_GLUED] {
+        let p = parse(Some(SICHTBOXEN_SUBJECT), text, &[]);
+        assert_sichtboxen_lines(&p);
+        // the same with CRLF line breaks, as in the mail
+        assert_sichtboxen_lines(&parse(Some(SICHTBOXEN_SUBJECT), &text.replace('\n', "\r\n"), &[]));
+        assert!(p.hinweise.is_empty(), "{:?}", p.hinweise);
+    }
 }
 
 /// The known order numbers of the supplier cut the glued numbers as well.
 #[test]
 fn sichtboxen_positions_with_known_numbers() {
     let known = vec!["455533".to_string(), "455610".to_string(), "464660".to_string()];
+    assert_sichtboxen_lines(&parse(Some(SICHTBOXEN_SUBJECT), SICHTBOXEN, &known));
     // only the first row: no clear number to take the length from
-    let one = SICHTBOXEN.replace("45561010St.\nLängs Trennstege E3101,9500 €19,50 €464660Sichtbox E3 blau, 5 St.43,9900 €15,96 €\n", "\n");
-    let p = parse(None, &one, &known);
+    let one = "Warenkorb:\nArtnrArtikelAnzahlEinzelpreisGesamtpreis45553310St.\nQuer Trennstege E3122,4000 €28,80\n€\nSumme: 28,80 €";
+    let p = parse(None, one, &known);
     assert_eq!(p.positionen.len(), 1, "{:#?}", p.positionen);
     assert_eq!(p.positionen[0].artikel_nr.as_deref(), Some("455533"));
     assert_eq!(p.positionen[0].menge, Some(d("12")));
     // without them the number cannot be cut: unklar, raw text kept
-    let p = parse(None, &one, &[]);
+    let p = parse(None, one, &[]);
     assert!(p.positionen[0].unklar);
     assert_eq!(p.positionen[0].artikel_nr, None);
     assert!(p.positionen[0].roh.contains("45553310St."), "{}", p.positionen[0].roh);
     assert_eq!(p.positionen[0].menge, Some(d("12")), "quantity and price stay clear");
     assert!(p.hinweise.iter().any(|h| h.contains("nicht eindeutig")));
+}
+
+/// The reader never panics: cut-off and odd variants of the real text.
+/// A panic in `parse` itself becomes a note.
+#[test]
+fn sichtboxen_variants_do_not_panic() {
+    let cs: Vec<char> = SICHTBOXEN.chars().collect();
+    for n in (0..cs.len()).step_by(7) {
+        let t: String = cs[..n].iter().collect();
+        // parse_text: without the catch_unwind of parse, a panic fails here
+        let _ = parse_text(None, &t, &[]);
+        let _ = parse_text(None, &t.replace('\n', ""), &[]);
+        let _ = parse_text(None, &t.replace('€', "\n€\n"), &[]);
+        let _ = parse_text(None, &t.replace('\t', ""), &["455533".to_string()]);
+    }
 }
 
 /// Two splits of the glued digits fit the total: unklar, never a guess.
