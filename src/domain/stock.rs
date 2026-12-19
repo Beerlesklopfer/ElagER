@@ -459,6 +459,32 @@ fn check_fach_len(tx: &Tx, fach: &Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// The place of variant `vid` (of part `bauteil_id`) in box `kid` at compartment
+/// `lagernr`: the one it has there already, else a new empty one, checked like
+/// [`create_entry`] (length, blocked or joined compartment). The variant must be
+/// locked (lock order variant → box). Used by the goods receipt
+/// (`orders::receive` with box and compartment), inside the booking transaction.
+pub(crate) async fn place_in_box_tx(tx: &mut Tx, vid: i64, bauteil_id: Option<i64>, kid: i64, lagernr: Option<String>) -> Result<i64> {
+    let lagernr = norm_fach(lagernr);
+    if let Some(id) = place_taken(tx, vid, kid, &lagernr, None).await? {
+        return Ok(id);
+    }
+    crud::lock_box(tx, kid).await?;
+    check_fach_len(tx, &lagernr)?;
+    super::fachraster::check_place(tx, kid, lagernr.as_deref()).await?;
+    let mut d = crate::data! {
+        "bauteil_id" => bauteil_id,
+        "bauteilvariante_id" => vid,
+        "kiste_id" => kid,
+        "menge" => 0.0,
+        "status" => 0,
+    };
+    if let Some(f) = lagernr {
+        d.insert("lagernr".into(), Value::Text(f));
+    }
+    crud::insert(tx, "bauteilkiste", &d).await
+}
+
 /// Legt einen leeren Lagerplatz (bauteilkiste, Menge 0) für eine Variante an,
 /// ohne Buchung. Abgelehnt, wenn die Variante in dieser Kiste schon einen
 /// Eintrag mit demselben Fach hat.
