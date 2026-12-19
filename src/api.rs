@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! REST API for the GUI. Thin layer over `domain`.
@@ -36,7 +36,7 @@ pub struct AppState {
     /// Read-only key for picture and file links (`?token=`), new on every start.
     /// Links end up in browser history; this key cannot write anything.
     pub read_token: String,
-    /// ElageR's own settings file (may not exist yet).
+    /// ElagER's own settings file (may not exist yet).
     pub elager_ini: std::path::PathBuf,
     /// Settings files may not be written (read-only mode), with the reason.
     pub settings_locked: Option<String>,
@@ -162,7 +162,9 @@ impl FromRequestParts<Shared> for User {
             })
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| state.default_user.clone());
-        Ok(User(Actor::new(name)))
+        // a name the client sends never acts as a person (mailbox, clerk):
+        // see `acting`
+        Ok(User(Actor::new(name).acting_as(None)))
     }
 }
 
@@ -383,7 +385,23 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         return Some(match seg.as_slice() {
             ["settings"] => Some(Einstellungen),
             ["admin", ..] => Some(Einstellungen),
+            // bank details of customers are sensitive
+            ["addresses", _, "bank-accounts"] => Some(Einstellungen),
+            // stored VAT ids and IBANs of all addresses (customers masked)
+            ["validate", "report"] => Some(Einstellungen),
+            // invoices (customer data, amounts): the owner's business, no own right yet
+            ["sales", ..] => Some(Einstellungen),
+            // purchase order documents and the send dialog (supplier mail addresses)
+            ["purchase-orders", _, "pdf" | "preview" | "mail"] => Some(Bestellungen),
+            // order confirmations: supplier mails, prices, PDF attachments
+            ["order-confirmations", ..] => Some(Bestellungen),
             ["printers", "discover"] => Some(Benutzer),
+            // mail accounts (Einstellungen → Mail): server names and users of the mailboxes
+            ["mail-accounts", ..] => Some(Einstellungen),
+            // the mails of a project folder (correspondence with customers and suppliers)
+            ["projects", _, "mails", ..] => Some(Projekte),
+            // the mail app (crate::mailapp): the mail of all accounts
+            ["mail", ..] => Some(Mail),
             // the server asks the search engine: for those who maintain parts
             ["datasheets", "search"] => Some(Teile),
             ["users", ..] | ["roles", ..] => Some(Benutzer),
@@ -392,9 +410,13 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
     }
     let r = match seg.as_slice() {
         // read-only POSTs: scans, previews, the read-only AI chat, the own password
-        ["scan"] | ["scan", "resolve"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
+        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
+        // the own contact data and the own mailbox: every logged-in user (the handlers check the owner)
+        ["me", "profile"] | ["me", "mail-account"] | ["me", "mail-account", "password"] => None,
+        // the footer of all mails: the administration right (checked in the handler too)
+        ["mail-footer"] => Some(Benutzer),
         // a fresh 3D export keeps kicad-cli busy: for those who maintain projects
         ["board3d", "refresh"] => Some(Projekte),
         // parts and master data
@@ -410,9 +432,15 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         // stock
         ["stock", ..] => Some(Bestand),
         ["orders", _, "receive"] => Some(Bestand),
+        // taking back a goods receipt (stock withdrawal and its WE/RE reversal)
+        ["orders", "receipts", _, "reverse"] => Some(Bestand),
         ["boxes", id, "raster"] | ["boxes", id, "reserve"] if num(id) => Some(Bestand),
         // orders, supplier offers, prices
-        ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] => Some(Bestellungen),
+        ["orders"] | ["orders", _] | ["orders", _, "status"] | ["orders", _, "archive"] | ["orders", _, "gerber"] => Some(Bestellungen),
+        // purchase orders to suppliers (create, change, cancel, send by e-mail)
+        ["purchase-orders", ..] => Some(Bestellungen),
+        // order confirmations: fetch from the mailbox, assign, apply, reject
+        ["order-confirmations", ..] => Some(Bestellungen),
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
         ["boxes", "kinds", _, "offers"] | ["boxes", "kinds", "offers", _] => Some(Bestellungen),
         ["projects", _, "order-missing"] => Some(Bestellungen),
@@ -429,7 +457,17 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["printers", "status"] => Some(Einstellungen),
         ["ai", "test"] | ["ai", "models"] | ["ai", "vision-test"] => Some(Benutzer),
         ["settings", ..] => Some(Einstellungen),
+        // mail accounts: create, change, delete, connection test (the handlers check more)
+        ["mail-accounts", ..] => Some(Einstellungen),
+        // the mail app: send, drafts, flags, move, delete, links (the handlers check more)
+        ["mail", ..] => Some(Mail),
+        // own company data (Einstellungen → Betrieb)
+        ["company", ..] => Some(Einstellungen),
+        ["addresses", _, "bank-accounts"] => Some(Einstellungen),
+        // e-mail addresses per purpose: master data of the address, like adr itself
+        ["addresses", _, "emails"] => Some(Teile),
         ["admin", "reload"] => Some(Einstellungen),
+        ["sales", ..] => Some(Einstellungen),
         // users and roles
         ["users", ..] | ["roles", ..] => Some(Benutzer),
         _ => return None,
@@ -476,7 +514,7 @@ pub(crate) const OPEN_WIKI_WRITE: &str = "Im Netzwerk ohne --token gesperrt: Wis
 /// Open network operation: not only on loopback, no token and no users, so every
 /// client gets [`Access::Open`] (the MCP clients of that server included).
 pub(crate) async fn open_network(st: &AppState) -> bool {
-    !st.loopback_only && st.token.is_none() && !st.auth.login_enabled(&st.db).await
+    crate::auth::open_without_login(st.loopback_only, st.token.is_some(), st.auth.login_enabled(&st.db).await)
 }
 
 /// Writing the knowledge base (`wissen`) refused on an open network server (409).
@@ -541,11 +579,118 @@ pub fn router(state: Shared) -> Router {
         .route("/stock/{id}/reserve", get(reserve_info))
         .route("/stock/{id}/reserve-label", get(reserve_label))
         .route("/stock/{id}/refill", post(reserve_refill))
+        .route("/sales/invoices", get(invoices_list).post(invoice_create))
+        .route("/sales/invoices/{id}", get(invoice_get).put(invoice_update).delete(invoice_delete))
+        .route("/sales/invoices/{id}/issue", post(invoice_issue))
+        .route("/sales/invoices/{id}/paid", post(invoice_paid))
+        .route("/sales/invoices/{id}/payment", post(invoice_payment))
+        .route("/sales/invoices/{id}/refund", post(invoice_refund))
+        .route("/sales/payments/{booking_id}/cancel", post(payment_cancel))
+        .route("/sales/journal", get(journal_list))
+        .route("/sales/journal/open-items", get(journal_open_items))
+        .route("/sales/journal/balance", get(journal_balance))
+        .route("/sales/journal/backfill", post(journal_backfill))
+        .route("/sales/journal/manual", post(journal_manual))
+        .route("/sales/journal/{id}/cancel", post(journal_manual_cancel))
+        .route("/sales/journal/sheet", get(journal_sheet))
+        .route("/sales/journal/trial-balance", get(journal_trial_balance))
+        .route("/sales/accounts", get(ledger_accounts))
+        .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
+        .route("/sales/euer", get(euer_report))
+        .route("/sales/euer.csv", get(euer_csv))
+        .route("/sales/datev/settings", get(datev_settings).put(datev_settings_save))
+        .route("/sales/datev/preview", get(datev_preview))
+        .route("/sales/datev/buchungsstapel.csv", get(datev_batch))
+        .route("/sales/datev/stammdaten.csv", get(datev_master))
+        .route("/sales/periods", get(periods_status))
+        .route("/sales/periods/{periode}/summary", get(periods_summary))
+        .route("/sales/periods/lock", post(periods_lock))
+        .route("/sales/periods/booking-date", get(periods_booking_date))
+        .route("/sales/project-results", get(project_results))
+        .route("/sales/projects/{id}/result", get(project_result))
+        .route("/sales/incoming", get(incoming_list).post(incoming_create).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 1024 * 1024)))
+        .route("/sales/incoming/open", get(incoming_open))
+        .route("/sales/we-re", get(we_re_open))
+        .route("/sales/we-re/backfill", post(we_re_backfill))
+        .route("/sales/we-re/settle", post(we_re_settle))
+        .route("/sales/incoming/prefill", post(incoming_prefill).layer(axum::extract::DefaultBodyLimit::max(domain::incoming::MAX_FILE + 64 * 1024)))
+        .route("/sales/incoming/poll", post(incoming_poll))
+        .route("/sales/incoming/mails", get(incoming_mails))
+        .route("/sales/incoming/mails/{id}/retry", post(incoming_mail_retry))
+        .route("/sales/incoming/payments/{booking_id}/cancel", post(incoming_payment_cancel))
+        .route("/sales/incoming/{id}", get(incoming_get).put(incoming_update))
+        .route("/sales/incoming/{id}/plan", get(incoming_plan))
+        .route("/sales/incoming/{id}/release", post(incoming_release))
+        .route("/sales/incoming/{id}/discard", post(incoming_discard))
+        .route("/sales/incoming/{id}/ki-lesen", post(incoming_ai_read))
+        .route("/sales/incoming/{id}/payment", post(incoming_payment))
+        .route("/sales/incoming/{id}/refund", post(incoming_refund))
+        .route("/sales/incoming/{id}/cancel", post(incoming_cancel))
+        .route("/sales/incoming/{id}/file", get(incoming_file))
+        .route("/sales/incoming/{id}/attachments", post(incoming_add_attachments).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
+        .route("/sales/incoming/{id}/attachments/{nr}", get(incoming_attachment))
+        .route("/sales/incoming/own", post(incoming_own).layer(axum::extract::DefaultBodyLimit::max(domain::ownreceipt::MAX_TOTAL + 1024 * 1024)))
+        .route("/sales/incoming/deposit-suggestions", get(incoming_deposit_suggestions))
+        .route("/sales/bank/preview", post(bank_preview).layer(axum::extract::DefaultBodyLimit::max(domain::bankimport::MAX_FILE + 1024 * 1024)))
+        .route("/sales/bank/import", post(bank_import).layer(axum::extract::DefaultBodyLimit::max(domain::bankimport::MAX_FILE + 1024 * 1024)))
+        .route("/sales/bank/statements", get(bank_statements))
+        .route("/sales/bank/statements/{id}", get(bank_statement))
+        .route("/sales/bank/statements/{id}/balance", get(bank_balance))
+        .route("/sales/bank/statements/{id}/file", get(bank_file))
+        .route("/sales/bank/lines", get(bank_lines))
+        .route("/sales/bank/lines/{id}", get(bank_line))
+        .route("/sales/bank/lines/{id}/suggestions", get(bank_suggestions))
+        .route("/sales/bank/lines/{id}/plan", post(bank_plan))
+        .route("/sales/bank/lines/{id}/confirm", post(bank_confirm))
+        .route("/sales/bank/lines/{id}/book", post(bank_book))
+        .route("/sales/bank/lines/{id}/ignore", post(bank_ignore))
+        .route("/sales/bank/lines/{id}/unlink", post(bank_unlink))
+        .route("/sales/bank/ledger-accounts", get(bank_ledger_accounts))
+        .route("/sales/bank/ledger-accounts/{id}", put(bank_ledger_account_set))
+        .route("/sales/bank/opening", get(bank_opening_proposal).post(bank_opening))
+        .route("/sales/invoices/{id}/cancel", post(invoice_cancel))
+        .route("/sales/invoices/{id}/pdf", get(invoice_pdf))
+        .route("/sales/invoices/{id}/preview", get(invoice_preview))
+        .route("/sales/invoices/{id}/mail", get(invoice_mail_prepare))
+        .route("/sales/invoices/{id}/send", post(invoice_send))
+        .route("/sales/offers", get(offers_list).post(offer_create))
+        .route("/sales/offers/settings", get(offer_settings).put(offer_settings_save))
+        .route("/sales/offers/{id}", get(offer_get).put(offer_update).delete(offer_delete))
+        .route("/sales/offers/{id}/finalize", post(offer_finalize))
+        .route("/sales/offers/{id}/status", post(offer_status))
+        .route("/sales/offers/{id}/version", post(offer_version))
+        .route("/sales/offers/{id}/invoice", post(offer_invoice))
+        .route("/sales/offers/{id}/preview", get(offer_preview))
+        .route("/sales/offers/{id}/pdf", get(offer_pdf))
+        .route("/sales/offers/{id}/mail", get(offer_mail_prepare))
+        .route("/sales/offers/{id}/send", post(offer_send))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
         .route("/orders/{id}/receive", post(order_receive))
+        .route("/orders/{id}/receipts", get(order_receipts))
+        .route("/orders/receipts/{bewegung_id}/reverse", post(order_receipt_reverse))
+        .route("/deliveries", get(deliveries_list))
+        .route("/deliveries/open", post(delivery_open))
+        .route("/deliveries/match", post(delivery_match))
         .route("/orders/{id}/archive", post(order_archive))
+        .route("/orders/{id}/gerber", put(order_gerber))
+        .route("/purchase-orders", get(po_list).post(po_create))
+        .route("/purchase-orders/open", get(po_open))
+        .route("/purchase-orders/{id}", get(po_get).put(po_update))
+        .route("/purchase-orders/{id}/cancel", post(po_cancel))
+        .route("/purchase-orders/{id}/preview", get(po_preview))
+        .route("/purchase-orders/{id}/pdf", get(po_pdf))
+        .route("/purchase-orders/{id}/mail", get(po_mail_prepare))
+        .route("/purchase-orders/{id}/send", post(po_send))
+        .route("/purchase-orders/{id}/finish", post(po_finish))
+        .route("/order-confirmations", get(oc_list))
+        .route("/order-confirmations/fetch", post(oc_fetch))
+        .route("/order-confirmations/{id}", get(oc_get))
+        .route("/order-confirmations/{id}/apply", post(oc_apply))
+        .route("/order-confirmations/{id}/status", post(oc_status))
+        .route("/order-confirmations/{id}/positions/{nr}", put(oc_assign))
+        .route("/order-confirmations/{id}/attachments/{nr}", get(oc_attachment))
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/trash", get(projects_trash))
         .route("/projects/{id}", get(get_project).put(update_project).delete(delete_project))
@@ -556,8 +701,23 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/order-missing", post(project_order_missing))
         .route("/projects/{id}/revisions", get(project_revisions).post(project_release))
         .route("/projects/{id}/revisions/unfreeze", post(project_unfreeze))
+        .route("/projects/{id}/revisions/{vid}", put(project_revision_update))
+        .route("/projects/{id}/variants", get(project_variants).post(project_variant_create))
+        .route("/projects/{id}/variants/{name}", put(project_variant_update).delete(project_variant_delete))
+        .route("/projects/{id}/variants/{name}/snapshot", get(project_variant_snapshot))
+        .route("/projects/{id}/variants/{name}/positions", get(project_variant_positions))
+        .route("/projects/{id}/variants/{name}/positions/{pos}", axum::routing::delete(project_variant_position_delete))
         .route("/projects/{id}/revisions/{vid}/positions", get(project_revision_positions))
         .route("/projects/{id}/revisions/{vid}/archive", get(project_revision_archive))
+        .route("/projects/{id}/gerber-zip", get(project_gerber_zip))
+        .route("/projects/{id}/gerber-zip/info", get(project_gerber_info))
+        .route("/projects/{id}/gerber/regenerate", post(project_gerber_regenerate))
+        .route("/projects/{id}/orders", get(project_orders))
+        .route("/projects/{id}/mail", get(project_mail).put(project_mail_set))
+        .route("/projects/{id}/mail/folder", post(project_mail_folder))
+        .route("/projects/{id}/mails", get(project_mails))
+        .route("/projects/{id}/mails/{uid}", get(project_mail_read))
+        .route("/projects/{id}/mails/{uid}/attachments/{nr}", get(project_mail_attachment))
         .route("/projects/{id}/revisions/{vid}/snapshot", post(project_revision_snapshot))
         .route("/projects/{id}/repo", post(project_repo_init))
         .route("/projects/{id}/firmware", get(firmware_overview))
@@ -651,16 +811,42 @@ pub fn router(state: Shared) -> Router {
         .route("/admin/status", get(crate::cliapi::admin_status))
         .route("/admin/reload", post(crate::cliapi::admin_reload))
         .route("/folder-locks", get(folder_locks))
+        .route("/company", get(company_get).post(company_save))
+        .route("/company/versions", get(company_versions))
+        .route("/company/period-lock", post(company_period_lock))
+        .route("/validate", get(validate_numbers))
+        .route("/validate/report", get(validate_report))
+        .route("/company/accounts", get(company_accounts).post(company_account_set))
+        .route("/company/accounts/import", post(company_accounts_import).layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024)))
+        .route("/company/accounts/{id}", axum::routing::delete(company_account_delete))
+        .route("/company/bank-accounts", get(company_banks).post(company_bank_save))
+        .route("/addresses/{id}/bank-accounts", get(address_banks).post(address_bank_save))
+        .route("/addresses/{id}/emails", get(address_emails).put(address_emails_save))
+        .route("/company/{id}", get(company_one).delete(company_delete))
+        .route(
+            "/company/{id}/logo",
+            get(company_logo).post(company_logo_set).delete(company_logo_delete).layer(axum::extract::DefaultBodyLimit::max(domain::sales_company::LOGO_MAX + 64 * 1024)),
+        )
         .route("/settings", get(settings_get))
         .route("/settings/{file}", put(settings_put))
         .route("/settings/test-db", post(settings_test_db))
+        .route("/settings/mail/test", post(settings_test_mail))
+        .route("/mail-accounts", get(mail_accounts_list).post(mail_account_save))
+        .route("/mail-accounts/{id}", axum::routing::delete(mail_account_delete))
+        .route("/mail-accounts/{id}/test", post(mail_account_test))
         .route("/fs", get(fs_list))
         .route("/me/password", post(me_password))
+        .route("/me/profile", get(me_profile).put(me_profile_save))
+        .route("/me/mail-account", get(me_mail_account).put(me_mail_account_save))
+        .route("/me/mail-account/password", post(me_mail_account_password))
+        .route("/mail-footer", get(mail_footer_get).put(mail_footer_save))
         .route("/users", get(users_list).post(users_create))
         .route("/users/{id}", put(users_update))
         .route("/users/{id}/password", post(users_password))
         .route("/roles", get(roles_list).post(roles_create))
         .route("/roles/{id}", put(roles_update).delete(roles_delete))
+        // the mail app (crate::mailapp), right `mail`
+        .merge(crate::mailapp::api::routes())
         // Unknown API paths answer as JSON, not with the GUI page.
         .fallback(|| async {
             (axum::http::StatusCode::NOT_FOUND, Json(json!({"error": "Unbekannter API-Pfad"})))
@@ -793,7 +979,7 @@ async fn camera_stream(State(st): State<Shared>, User(u): User, Query(q): Query<
     };
     let shutdown = crate::instance::shutdown_watch();
     if *shutdown.borrow() {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "ElageR wird beendet"}))).into_response();
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": "ElagER wird beendet"}))).into_response();
     }
     let viewer = match st.ui.watch_stream(q.client, &u.user, cam) {
         Ok(v) => v,
@@ -869,6 +1055,11 @@ async fn camera_page() -> Response {
 }
 
 async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R<J> {
+    // the logged-in user's personal mailbox, else the account of the purpose
+    let me = person_of(&st, &access).await.unwrap_or_default();
+    let mail = mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND, &me).await;
+    let mail_po = mail_status(&st, domain::mail_accounts::BESTELLUNGEN, &me).await;
+    let mail_an = mail_status(&st, domain::mail_accounts::ANGEBOTE, &me).await;
     let s = st.db.schema().await;
     Ok(Json(json!({
         "app": "ElageR",
@@ -891,6 +1082,17 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         // downloading a datasheet from an address: allowed for this caller, database writable
         "fetch_enabled": !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
         "manuals_enabled": st.files.handbuch.is_some(),
+        // invoices: folder ready, font found (path) or why not
+        "invoices_enabled": st.files.invoice_root.is_some(),
+        // e-mail (SMTP: the mail account of the purpose, else [Mail] of elager.ini): set up,
+        // and the sender; never user or password. "mail" sends invoices, "mail_bestellungen" purchase orders, "mail_angebote" offers
+        "mail": {"configured": mail.configured, "relay": mail.relay, "absender": mail.absender, "konto": mail.konto},
+        "mail_bestellungen": {"configured": mail_po.configured, "relay": mail_po.relay, "absender": mail_po.absender, "konto": mail_po.konto},
+        "mail_angebote": {"configured": mail_an.configured, "relay": mail_an.relay, "absender": mail_an.absender, "konto": mail_an.konto},
+        "invoice_font": match crate::domain::invoicepdf::font_status() {
+            Ok(d) => json!({"ok": true, "ordner": d}),
+            Err(e) => json!({"ok": false, "fehler": e}),
+        },
         // the upload writes onto the server: locally or with a token, not read-only
         "upload_enabled": st.files.handbuch.is_some() && !st.db.readonly && server_tools_allowed(&st, &access, &[crate::auth::Right::Teile]).is_ok(),
         // project folder as ZIP: configured (ProjektRoot), and allowed for this caller
@@ -904,8 +1106,10 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
         "library_git_url": st.files.library.as_ref().map(|_| library_git_url(&st, &headers)),
         // state of the server checkout (ok / behind with the last error), for logged-in callers
         "library_status": st.files.library.as_ref().filter(|_| !matches!(access, Access::Open)).map(|l| l.status()),
-        // ElageR runs on this machine: desktop actions (open in KiCad) make sense
+        // ElagER runs on this machine: desktop actions (open in KiCad) make sense
         "local": st.loopback_only,
+        // reachable from other machines without token and without users: the GUI warns
+        "open_network": open_network(&st).await,
         // the read key (photo URLs for the AI) only for token clients: a session
         // user would keep it after logout or being disabled
         "read_token": st.token.as_ref().filter(|_| matches!(access, Access::Token)).map(|_| st.read_token.clone()),
@@ -913,7 +1117,7 @@ async fn info(State(st): State<Shared>, access: Access, headers: HeaderMap) -> R
     })))
 }
 
-/// Address of the library repository as the client reached ElageR (its Host;
+/// Address of the library repository as the client reached ElagER (its Host;
 /// behind the proxy the scheme it reports); only the path without a Host header.
 fn library_git_url(st: &AppState, headers: &HeaderMap) -> String {
     server_url(st, headers, crate::library::URL_PATH)
@@ -1201,6 +1405,1734 @@ async fn update_stock_entry(State(st): State<Shared>, User(a): User, Path(id): P
     Ok(ok())
 }
 
+// ---------------------------------------------------------------------------
+// Sales: invoices (docs/ANGEBOT-RECHNUNG.md, phase R1)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn invoice_store(st: &AppState) -> Result<domain::invoice::Store, ApiError> {
+    match &st.files.invoice_root {
+        Some(root) => Ok(domain::invoice::Store { root: root.clone() }),
+        None => Err(DomainError::Conflict("Kein Rechnungsordner eingerichtet (--invoice-dir, [Dateien] Rechnungen): Ausstellen nicht möglich".into()).into()),
+    }
+}
+
+async fn invoices_list(State(st): State<Shared>, Query(f): Query<domain::invoice::ListFilter>) -> R<Vec<domain::invoice::ListRow>> {
+    Ok(Json(domain::invoice::list(&st.db, &f).await?))
+}
+
+async fn invoice_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::invoice::NewDraft>) -> R<J> {
+    Ok(Json(json!({"id": domain::invoice::create_draft(&st.db, &a, &b).await?})))
+}
+
+async fn invoice_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::invoice::Invoice> {
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+async fn invoice_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice::DraftPatch>) -> R<domain::invoice::Invoice> {
+    domain::invoice::update_draft(&st.db, &a, id, &b).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+async fn invoice_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::invoice::delete_draft(&st.db, &a, id).await?;
+    Ok(ok())
+}
+
+/// Issuing and cancelling are never implicit: the request must say `confirm: true`.
+#[derive(Deserialize)]
+struct Confirm {
+    #[serde(default)]
+    confirm: bool,
+}
+
+fn confirmed(c: &Confirm, what: &str) -> Result<(), ApiError> {
+    match c.confirm {
+        true => Ok(()),
+        false => Err(domain::invalid(format!("{what} braucht die ausdrückliche Bestätigung (confirm: true)")).into()),
+    }
+}
+
+async fn invoice_issue(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::invoice::Issued> {
+    let a = acting(&st, &access, a).await;
+    confirmed(&c, "Ausstellen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice::issue(&st.db, &store, &a, id).await?))
+}
+
+async fn invoice_cancel(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::invoice::Issued> {
+    let a = acting(&st, &access, a).await;
+    confirmed(&c, "Stornieren")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice::cancel(&st.db, &store, &a, id).await?))
+}
+
+/// "Bezahlt": the full open balance, nothing else (amount, cash discount and
+/// fees go through `/payment`).
+#[derive(Deserialize)]
+struct FullPayment {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    konto: Option<String>,
+    betrag: Option<serde_json::Value>,
+    skonto: Option<serde_json::Value>,
+    gebuehr: Option<serde_json::Value>,
+}
+
+async fn invoice_paid(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<FullPayment>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    if p.betrag.is_some() || p.skonto.is_some() || p.gebuehr.is_some() {
+        return Err(domain::invalid(domain::journal::FULL_ONLY).into());
+    }
+    domain::journal::record_payment(&st.db, &a, id, &domain::journal::PaymentInput::full(p.am, p.konto)).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+/// "Zahlung erfassen": amount, own account, cash discount, fees; bookings are final.
+#[derive(Deserialize)]
+struct PaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    payment: domain::journal::PaymentInput,
+}
+
+async fn invoice_payment(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<PaymentBody>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    domain::invoice::mark_paid(&st.db, &a, id, &p.payment).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+/// "Guthaben erstatten": the customer's credit back (open point 10); bookings are final.
+#[derive(Deserialize)]
+struct RefundBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    refund: domain::journal::RefundInput,
+}
+
+async fn invoice_refund(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<RefundBody>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: p.confirm }, "Guthaben erstatten")?;
+    domain::journal::refund(&st.db, &a, id, &p.refund).await?;
+    Ok(Json(domain::invoice::get(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct PaymentCancel {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+}
+
+/// Reverses one payment (all its bookings); answers with the invoice.
+async fn payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::invoice::Invoice> {
+    confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
+    let r = domain::journal::cancel_payment(&st.db, &a, booking_id, c.am).await?;
+    Ok(Json(domain::invoice::get(&st.db, r.rechnung_id).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Journal (docs/BUCHHALTUNG.md, phase J1)
+// ---------------------------------------------------------------------------
+
+async fn journal_list(State(st): State<Shared>, Query(f): Query<domain::journal::ListFilter>) -> R<Vec<domain::journal::Booking>> {
+    Ok(Json(domain::journal::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct OpenItemsQuery {
+    adr_id: Option<i64>,
+}
+
+async fn journal_open_items(State(st): State<Shared>, Query(q): Query<OpenItemsQuery>) -> R<Vec<domain::journal::OpenItem>> {
+    Ok(Json(domain::journal::open_items(&st.db, q.adr_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BalanceQuery {
+    konto: String,
+    adr_id: Option<i64>,
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+}
+
+async fn journal_balance(State(st): State<Shared>, Query(q): Query<BalanceQuery>) -> R<domain::journal::AccountBalance> {
+    Ok(Json(domain::journal::account_balance(&st.db, &q.konto, q.adr_id, q.von, q.bis).await?))
+}
+
+/// A manual booking (`domain::ledger::post_manual`) with `confirm: true`.
+#[derive(Deserialize)]
+struct ManualBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::ledger::ManualInput,
+}
+
+async fn journal_manual(State(st): State<Shared>, User(a): User, Json(b): Json<ManualBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Manuelle Buchung")?;
+    Ok(Json(domain::ledger::post_manual(&st.db, &a, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct ManualCancelBody {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    grund: Option<String>,
+}
+
+/// Reverses a manual booking (own receipt) by a mirrored booking.
+async fn journal_manual_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<ManualCancelBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Storno der Buchung")?;
+    Ok(Json(domain::ledger::cancel_manual(&st.db, &a, id, b.am, b.grund.as_deref()).await?))
+}
+
+async fn journal_sheet(State(st): State<Shared>, Query(f): Query<domain::ledger::SheetFilter>) -> R<domain::ledger::Sheet> {
+    Ok(Json(domain::ledger::account_sheet(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct TrialQuery {
+    periode: Option<String>,
+    jahr: Option<i32>,
+}
+
+async fn journal_trial_balance(State(st): State<Shared>, Query(q): Query<TrialQuery>) -> R<domain::ledger::TrialBalance> {
+    Ok(Json(domain::ledger::trial_balance(&st.db, q.periode.as_deref(), q.jahr).await?))
+}
+
+async fn ledger_accounts(State(st): State<Shared>, Query(f): Query<domain::ledger::AccountFilter>) -> R<Vec<domain::ledger::Account>> {
+    Ok(Json(domain::ledger::accounts(&st.db, &f).await?))
+}
+
+/// Type and EÜR line of an account (`null` clears; a missing key stays).
+#[derive(Deserialize)]
+struct AccountInfoBody {
+    #[serde(default, deserialize_with = "some_value")]
+    typ: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_value")]
+    euer_zeile: Option<Option<String>>,
+}
+
+/// A present key (also `null`) is `Some`, a missing one `None`.
+fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::<String>::deserialize(d)?))
+}
+
+async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AccountInfoBody>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::ledger::set_account_info(&st.db, &a, id, b.typ, b.euer_zeile).await?))
+}
+
+async fn euer_report(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> R<domain::euer::Euer> {
+    Ok(Json(domain::euer::report(&st.db, &f).await?))
+}
+
+async fn euer_csv(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> Result<Response, ApiError> {
+    let e = domain::euer::report(&st.db, &f).await?;
+    let name = format!("euer-{}-bis-{}.csv", e.von, e.bis);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        domain::euer::csv(&e),
+    )
+        .into_response())
+}
+
+/// Period of the DATEV export (`JJJJ-MM-TT`; empty: the fiscal year of today).
+#[derive(Deserialize)]
+struct DatevQuery {
+    von: Option<String>,
+    bis: Option<String>,
+}
+
+impl DatevQuery {
+    fn dates(&self) -> Result<(Option<chrono::NaiveDate>, Option<chrono::NaiveDate>), ApiError> {
+        let d = |k: &str, v: &Option<String>| -> Result<Option<chrono::NaiveDate>, ApiError> {
+            match v.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                None => Ok(None),
+                Some(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map(Some).map_err(|_| domain::invalid(format!("{k}: Datum JJJJ-MM-TT erwartet")).into()),
+            }
+        };
+        Ok((d("von", &self.von)?, d("bis", &self.bis)?))
+    }
+}
+
+async fn datev_settings(State(st): State<Shared>) -> R<domain::datev::Settings> {
+    Ok(Json(domain::datev::settings(&st.db).await?))
+}
+
+async fn datev_settings_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<domain::datev::Settings> {
+    Ok(Json(domain::datev::save_settings(&st.db, &a, &b).await?))
+}
+
+async fn datev_preview(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> R<domain::datev::Summary> {
+    let (von, bis) = q.dates()?;
+    Ok(Json(domain::datev::summary(&st.db, &a, von, bis).await?))
+}
+
+/// A DATEV file: Windows-1252, as download. The content is never logged.
+fn datev_file(f: domain::datev::File) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=windows-1252".to_string()),
+            (header::CONTENT_DISPOSITION, content_disposition("attachment", &f.name)),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        f.bytes,
+    )
+        .into_response()
+}
+
+async fn datev_batch(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> Result<Response, ApiError> {
+    let (von, bis) = q.dates()?;
+    Ok(datev_file(domain::datev::batch(&st.db, &a, von, bis).await?))
+}
+
+async fn datev_master(State(st): State<Shared>, User(a): User, Query(q): Query<DatevQuery>) -> Result<Response, ApiError> {
+    let (von, bis) = q.dates()?;
+    Ok(datev_file(domain::datev::master_data(&st.db, &a, von, bis).await?))
+}
+
+async fn periods_status(State(st): State<Shared>) -> R<domain::periods::Status> {
+    Ok(Json(domain::periods::status(&st.db).await?))
+}
+
+async fn periods_summary(State(st): State<Shared>, Path(periode): Path<String>) -> R<domain::periods::Summary> {
+    Ok(Json(domain::periods::summary(&st.db, &periode).await?))
+}
+
+#[derive(Deserialize)]
+struct BookingDateQ {
+    datum: chrono::NaiveDate,
+}
+
+/// Where an automatic booking of that date lands (a locked month: the first open one).
+async fn periods_booking_date(State(st): State<Shared>, Query(q): Query<BookingDateQ>) -> R<domain::periods::BookingDate> {
+    Ok(Json(domain::periods::booking_date(&st.db, q.datum).await?))
+}
+
+#[derive(Deserialize)]
+struct LockBody {
+    #[serde(default)]
+    confirm: bool,
+    periode: String,
+}
+
+/// Locks a month for good (GUI only: no MCP tool, concept J3).
+async fn periods_lock(State(st): State<Shared>, User(a): User, Json(b): Json<LockBody>) -> R<domain::periods::Status> {
+    confirmed(&Confirm { confirm: b.confirm }, "Festschreiben")?;
+    Ok(Json(domain::periods::lock(&st.db, &a, &b.periode).await?))
+}
+
+/// Period and sorting of the result per project (`domain::projectresult`).
+#[derive(Deserialize)]
+struct ResultQuery {
+    von: Option<chrono::NaiveDate>,
+    bis: Option<chrono::NaiveDate>,
+    sort: Option<String>,
+    aufsteigend: Option<bool>,
+}
+
+/// Result per project: all projects with documents in the period (read only, right like the bookkeeping).
+async fn project_results(State(st): State<Shared>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::Overview> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    let s = domain::projectresult::Sort { sort: q.sort, aufsteigend: q.aufsteigend };
+    Ok(Json(domain::projectresult::overview(&st.db, &f, &s).await?))
+}
+
+/// Result of one project with its documents.
+async fn project_result(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<ResultQuery>) -> R<domain::projectresult::ProjectResult> {
+    let f = domain::projectresult::Filter { von: q.von, bis: q.bis };
+    Ok(Json(domain::projectresult::project(&st.db, id, &f).await?))
+}
+
+/// Books what invoices issued before the journal lack; idempotent. Explicit only.
+async fn journal_backfill(State(st): State<Shared>, User(a): User, Json(c): Json<Confirm>) -> R<domain::journal::BackfillReport> {
+    confirmed(&c, "Nachbuchen")?;
+    Ok(Json(domain::journal::backfill(&st.db, &a).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Incoming documents (docs/BUCHHALTUNG.md, phase J2)
+// ---------------------------------------------------------------------------
+
+async fn incoming_list(State(st): State<Shared>, Query(f): Query<domain::incoming::ListFilter>) -> R<Vec<domain::incoming::IncomingDoc>> {
+    Ok(Json(domain::incoming::list(&st.db, &f).await?))
+}
+
+async fn incoming_open(State(st): State<Shared>, Query(q): Query<OpenItemsQuery>) -> R<Vec<domain::incoming::OpenPayable>> {
+    Ok(Json(domain::incoming::open_payables(&st.db, q.adr_id).await?))
+}
+
+async fn incoming_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::incoming::IncomingDoc> {
+    Ok(Json(domain::incoming::get(&st.db, id).await?))
+}
+
+async fn incoming_plan(State(st): State<Shared>, Path(id): Path<i64>, Query(o): Query<domain::incoming::ReleaseOptions>) -> R<domain::incoming::ReleasePlan> {
+    Ok(Json(domain::incoming::release_plan_with(&st.db, id, &o).await?))
+}
+
+#[derive(Deserialize)]
+struct IncomingFileQ {
+    name: String,
+}
+
+/// What a file says (supplier, numbers, amounts) – nothing is stored.
+async fn incoming_prefill(State(st): State<Shared>, Query(q): Query<IncomingFileQ>, body: axum::body::Body) -> R<domain::incoming::Prefill> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let max = domain::incoming::MAX_FILE;
+    let bytes = axum::body::to_bytes(body, max + 1)
+        .await
+        .map_err(|_| DomainError::Invalid(format!("Die Datei ist zu groß (höchstens {} MB) oder die Übertragung brach ab", max >> 20)))?;
+    let ocr = crate::belegocr::auto(&st.elager_ini, None).await;
+    Ok(Json(domain::incoming::prefill_with(&st.db, &q.name, &bytes, ocr.as_ref()).await?))
+}
+
+/// Captures a document (status neu, nothing booked): multipart with `felder`
+/// (JSON object of the fields), optionally `datei` (PDF/XML/picture) and
+/// `vorbefuellen` (`true`: what the file says fills the fields not sent).
+async fn incoming_create(State(st): State<Shared>, User(a): User, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut felder = serde_json::Map::new();
+    let mut file = None;
+    let mut prefill = false;
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => {
+                let t = field.text().await.map_err(bad)?;
+                felder = match serde_json::from_str::<J>(&t).map_err(|e| domain::invalid(format!("felder: {e}")))? {
+                    J::Object(m) => m,
+                    _ => return Err(domain::invalid("felder: JSON-Objekt erwartet").into()),
+                };
+            }
+            "vorbefuellen" => prefill = field.text().await.map_err(bad)?.trim() == "true",
+            "datei" => {
+                let name = field.file_name().unwrap_or("beleg").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                file = Some(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, datei, vorbefuellen)")).into()),
+        }
+    }
+    let ocr = match (prefill, &file) {
+        (true, Some(_)) => crate::belegocr::auto(&st.elager_ini, None).await,
+        _ => None,
+    };
+    Ok(Json(domain::incoming::create_with(&st.db, &a, &felder, file, prefill, ocr.as_ref()).await?))
+}
+
+/// Creates an own receipt or a contribution in kind (v37) with its PDF: field
+/// `felder` (JSON of `ownreceipt::Input` plus `art` = eigenbeleg |
+/// einlagebeleg and `confirm: true`), files `anhang` (any number, the private
+/// receipts). Status neu: nothing is booked before the release.
+async fn incoming_own(State(st): State<Shared>, User(a): User, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut felder = None;
+    let mut files = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "felder" => felder = Some(field.text().await.map_err(bad)?),
+            "anhang" => {
+                let name = field.file_name().unwrap_or("anhang").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                files.push(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (felder, anhang)")).into()),
+        }
+    }
+    let felder = felder.ok_or_else(|| domain::invalid("felder fehlt"))?;
+    let body: OwnReceiptBody = serde_json::from_str(&felder).map_err(|e| domain::invalid(format!("felder: {e}")))?;
+    confirmed(&Confirm { confirm: body.confirm }, if body.art == domain::incoming::KIND_DEPOSIT { "Einlagebeleg erstellen" } else { "Eigenbeleg erstellen" })?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::ownreceipt::create(&st.db, &store, &a, &body.art, &body.input, files).await?))
+}
+
+/// Adds attachments to a new own receipt or contribution (files `anhang`,
+/// any number; field `confirm` = true). The rendered PDF stays as it is.
+async fn incoming_add_attachments(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, mut form: axum::extract::Multipart) -> R<domain::incoming::IncomingDoc> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let mut confirm = false;
+    let mut files = Vec::new();
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "confirm" => confirm = field.text().await.map_err(bad)?.trim() == "true",
+            "anhang" => {
+                let name = field.file_name().unwrap_or("anhang").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                files.push(domain::incoming::NewFile { name, bytes: bytes.to_vec() });
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (confirm, anhang)")).into()),
+        }
+    }
+    confirmed(&Confirm { confirm }, "Anhänge hinzufügen")?;
+    Ok(Json(domain::ownreceipt::add_attachments(&st.db, &a, id, files).await?))
+}
+
+#[derive(Deserialize)]
+struct OwnReceiptBody {
+    art: String,
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::ownreceipt::Input,
+}
+
+#[derive(Deserialize)]
+struct SuggestionQuery {
+    projekt_id: Option<i64>,
+}
+
+/// Lines for a contribution from stock movements (see `ownreceipt::suggestions`).
+async fn incoming_deposit_suggestions(State(st): State<Shared>, Query(q): Query<SuggestionQuery>) -> R<Vec<domain::ownreceipt::Suggestion>> {
+    Ok(Json(domain::ownreceipt::suggestions(&st.db, q.projekt_id).await?))
+}
+
+/// Changes a document while it is neu: the keys sent (null clears).
+#[derive(Deserialize)]
+struct AiReadBody {
+    /// also overwrite filled fields (else they are only reported)
+    #[serde(default)]
+    ueberschreiben: bool,
+}
+
+/// „Mit KI lesen“: the AI reads the document's file (status neu) and fills its
+/// empty fields; nothing is booked.
+async fn incoming_ai_read(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AiReadBody>) -> R<crate::belegocr::Reread> {
+    Ok(Json(crate::belegocr::reread(&st.db, &a, &st.elager_ini, id, b.ueberschreiben).await?))
+}
+
+async fn incoming_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<serde_json::Map<String, J>>) -> R<domain::incoming::IncomingDoc> {
+    Ok(Json(domain::incoming::update(&st.db, &a, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct ReleaseBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    options: domain::incoming::ReleaseOptions,
+}
+
+async fn incoming_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<ReleaseBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: b.confirm }, "Eingangsbeleg freigeben und buchen")?;
+    Ok(Json(domain::incoming::release_with(&st.db, &a, id, &b.options).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Goods received not invoiced (Wareneingang ohne Rechnung, WE/RE, v43)
+// ---------------------------------------------------------------------------
+
+async fn we_re_open(State(st): State<Shared>, Query(f): Query<domain::we_re::Filter>) -> R<domain::we_re::OpenList> {
+    Ok(Json(domain::we_re::open_list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct WeReBackfillBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::BackfillInput,
+}
+
+/// Lists (dry_run, the default) or books (dry_run=false with confirm=true) the
+/// WE/RE bookings past receipts lack.
+async fn we_re_backfill(State(st): State<Shared>, User(a): User, Json(b): Json<WeReBackfillBody>) -> R<domain::we_re::BackfillReport> {
+    if !b.input.dry_run {
+        confirmed(&Confirm { confirm: b.confirm }, "WE/RE nachbuchen")?;
+    }
+    Ok(Json(domain::we_re::backfill(&st.db, &a, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct WeReSettleBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::SettleInput,
+}
+
+/// Clears open WE/RE of chosen receipts against their goods account (WE/RE ausgleichen).
+async fn we_re_settle(State(st): State<Shared>, User(a): User, Json(b): Json<WeReSettleBody>) -> R<domain::we_re::SettleReport> {
+    confirmed(&Confirm { confirm: b.confirm }, "WE/RE ausgleichen")?;
+    Ok(Json(domain::we_re::settle(&st.db, &a, &b.input).await?))
+}
+
+async fn incoming_discard(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::incoming::IncomingDoc> {
+    confirmed(&c, "Eingangsbeleg verwerfen")?;
+    Ok(Json(domain::incoming::discard(&st.db, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct IncomingPaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    payment: domain::incoming::PaymentInput,
+}
+
+async fn incoming_payment(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<IncomingPaymentBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: p.confirm }, "Zahlung buchen")?;
+    Ok(Json(domain::incoming::record_payment(&st.db, &a, id, &p.payment).await?))
+}
+
+/// "Erstattung erhalten": money back from the supplier (credit note, over-payment).
+#[derive(Deserialize)]
+struct IncomingRefundBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    refund: domain::incoming::RefundInput,
+}
+
+async fn incoming_refund(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(p): Json<IncomingRefundBody>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: p.confirm }, "Erstattung buchen")?;
+    Ok(Json(domain::incoming::record_refund(&st.db, &a, id, &p.refund).await?))
+}
+
+async fn incoming_payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
+    Ok(Json(domain::incoming::cancel_payment(&st.db, &a, booking_id, c.am).await?))
+}
+
+async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
+    confirmed(&Confirm { confirm: c.confirm }, "Eingangsbeleg stornieren")?;
+    Ok(Json(domain::incoming::cancel(&st.db, &a, id, c.am).await?))
+}
+
+/// The stored file: PDF inline, everything else as download (never rendered).
+async fn incoming_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::incoming::file(&st.db, id).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// A further file of a document (v37: the private receipts of a contribution …).
+async fn incoming_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::incoming::attachment(&st.db, id, nr).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// A statement file from a multipart form: `datei` plus the text fields `konto`, `bankkonto_id` and `ueberspringen`.
+async fn bank_form(mut form: axum::extract::Multipart) -> Result<(String, Vec<u8>, domain::bank::ImportInput), ApiError> {
+    let bad = |e: axum::extract::multipart::MultipartError| DomainError::Invalid(format!("Upload abgebrochen: {}", e.body_text()));
+    let (mut file, mut input) = (None, domain::bank::ImportInput::default());
+    while let Some(field) = form.next_field().await.map_err(bad)? {
+        match field.name().unwrap_or("") {
+            "datei" => {
+                let name = field.file_name().unwrap_or("kontoauszug").to_string();
+                let bytes = field.bytes().await.map_err(bad)?;
+                if bytes.len() > domain::bankimport::MAX_FILE {
+                    return Err(domain::invalid(format!("Die Datei ist zu groß (höchstens {} MB)", domain::bankimport::MAX_FILE >> 20)).into());
+                }
+                file = Some((name, bytes.to_vec()));
+            }
+            "konto" => input.konto = Some(field.text().await.map_err(bad)?).filter(|t| !t.trim().is_empty()),
+            "bankkonto_id" => {
+                let t = field.text().await.map_err(bad)?;
+                input.bankkonto_id = match t.trim() {
+                    "" => None,
+                    t => Some(t.parse().map_err(|_| domain::invalid(format!("bankkonto_id „{t}“ ist keine Zahl")))?),
+                };
+            }
+            // places (0-based, comma separated) of possible duplicates to skip
+            "ueberspringen" => {
+                let t = field.text().await.map_err(bad)?;
+                for x in t.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                    input.ueberspringen.push(x.parse().map_err(|_| domain::invalid(format!("ueberspringen: „{x}“ ist keine Zeilennummer")))?);
+                }
+            }
+            other => return Err(domain::invalid(format!("Unbekanntes Formularfeld „{other}“ (datei, konto, bankkonto_id, ueberspringen)")).into()),
+        }
+    }
+    let (name, bytes) = file.ok_or_else(|| domain::invalid("datei fehlt: Kontoauszug (CAMT, MT940) oder PayPal-CSV wählen"))?;
+    Ok((name, bytes, input))
+}
+
+/// What a statement file holds and which payment account fits – nothing is stored.
+async fn bank_preview(State(st): State<Shared>, form: axum::extract::Multipart) -> R<domain::bank::Preview> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let (name, bytes, _) = bank_form(form).await?;
+    Ok(Json(domain::bank::preview(&st.db, &name, &bytes).await?))
+}
+
+/// Imports a statement file (stored unchanged); lines known already are skipped.
+async fn bank_import(State(st): State<Shared>, User(a): User, form: axum::extract::Multipart) -> R<domain::bank::ImportResult> {
+    let _slot = UPLOADS.acquire().await.map_err(anyhow::Error::from)?;
+    let (name, bytes, input) = bank_form(form).await?;
+    Ok(Json(domain::bank::import(&st.db, &a, &name, bytes, &input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankStatementsQ {
+    limit: Option<i64>,
+}
+
+async fn bank_statements(State(st): State<Shared>, Query(q): Query<BankStatementsQ>) -> R<Vec<domain::bank::StatementRow>> {
+    Ok(Json(domain::bank::statements(&st.db, q.limit).await?))
+}
+
+async fn bank_statement(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::StatementRow> {
+    Ok(Json(domain::bank::statement(&st.db, id).await?))
+}
+
+async fn bank_balance(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::BalanceCheck> {
+    Ok(Json(domain::bank::balance_check(&st.db, id).await?))
+}
+
+/// The imported file as it came (always a download).
+async fn bank_file(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let (name, bytes) = domain::bank::file(&st.db, id).await?;
+    stored_file(name, "application/octet-stream".into(), bytes)
+}
+
+async fn bank_lines(State(st): State<Shared>, Query(f): Query<domain::bank::LineFilter>) -> R<Vec<domain::bank::LineRow>> {
+    Ok(Json(domain::bank::lines(&st.db, &f).await?))
+}
+
+async fn bank_line(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::bank::LineRow> {
+    Ok(Json(domain::bank::line(&st.db, id).await?))
+}
+
+async fn bank_suggestions(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::bank::Suggestion>> {
+    Ok(Json(domain::bank::suggestions(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct BankConfirmBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::ConfirmInput,
+}
+
+/// What confirming would book (nothing is written).
+async fn bank_plan(State(st): State<Shared>, Path(id): Path<i64>, Json(b): Json<BankConfirmBody>) -> R<domain::bank::Plan> {
+    Ok(Json(domain::bank::plan(&st.db, id, &b.input).await?))
+}
+
+async fn bank_confirm(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankConfirmBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Umsatz zuordnen und buchen")?;
+    Ok(Json(domain::bank::confirm(&st.db, &a, id, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankBookBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::TemplateInput,
+}
+
+async fn bank_book(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankBookBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Umsatz mit Vorlage buchen")?;
+    Ok(Json(domain::bank::book_template(&st.db, &a, id, &b.input).await?))
+}
+
+#[derive(Deserialize)]
+struct BankIgnoreBody {
+    #[serde(default)]
+    grund: String,
+}
+
+async fn bank_ignore(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankIgnoreBody>) -> R<domain::bank::LineRow> {
+    Ok(Json(domain::bank::ignore(&st.db, &a, id, &b.grund).await?))
+}
+
+#[derive(Deserialize)]
+struct BankUnlinkBody {
+    #[serde(default)]
+    confirm: bool,
+    am: Option<chrono::NaiveDate>,
+    grund: Option<String>,
+}
+
+/// Undoes a line: an ignored one is open again, a booked one is reversed (never deleted).
+async fn bank_unlink(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankUnlinkBody>) -> R<domain::bank::Done> {
+    confirmed(&Confirm { confirm: b.confirm }, "Zuordnung lösen (Buchung stornieren)")?;
+    Ok(Json(domain::bank::unlink(&st.db, &a, id, b.am, b.grund.as_deref()).await?))
+}
+
+/// The ledger accounts of the own bank accounts and of PayPal (with suggestions).
+async fn bank_ledger_accounts(State(st): State<Shared>) -> R<Vec<domain::bank::LedgerAccount>> {
+    Ok(Json(domain::bank::ledger_accounts(&st.db).await?))
+}
+
+#[derive(Deserialize)]
+struct BankLedgerBody {
+    /// empty: the account of `bank` again
+    konto: Option<String>,
+}
+
+async fn bank_ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<BankLedgerBody>) -> R<domain::bank::LedgerAccount> {
+    Ok(Json(domain::bank::set_ledger_account(&st.db, &a, id, b.konto.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningQ {
+    konto: String,
+    bankkonto_id: Option<i64>,
+}
+
+async fn bank_opening_proposal(State(st): State<Shared>, Query(q): Query<BankOpeningQ>) -> R<domain::bank::OpeningProposal> {
+    Ok(Json(domain::bank::opening_proposal(&st.db, &q.konto, q.bankkonto_id).await?))
+}
+
+#[derive(Deserialize)]
+struct BankOpeningBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::bank::OpeningInput,
+}
+
+/// Books the opening balance of a payment account (once; cancel and book again to correct).
+async fn bank_opening(State(st): State<Shared>, User(a): User, Json(b): Json<BankOpeningBody>) -> R<domain::journal::Booking> {
+    confirmed(&Confirm { confirm: b.confirm }, "Eröffnungsbuchung buchen")?;
+    Ok(Json(domain::bank::opening(&st.db, &a, &b.input).await?))
+}
+
+/// A stored document file as download: PDFs inline, anything else as attachment, sandboxed.
+fn stored_file(name: String, typ: String, bytes: Vec<u8>) -> Result<Response, ApiError> {
+    let pdf = typ == "application/pdf";
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, if pdf { typ.clone() } else { "application/octet-stream".to_string() }),
+        (header::CONTENT_DISPOSITION, content_disposition(if pdf { "inline" } else { "attachment" }, &name)),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+        (header::REFERRER_POLICY, "no-referrer".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static("sandbox"));
+    Ok((headers, bytes).into_response())
+}
+
+/// `Content-Disposition` for any file name: an ASCII fallback (`filename`) and
+/// the name itself percent-encoded (`filename*`, RFC 6266) – a header value
+/// must be visible ASCII, `ü` would otherwise end in a 500.
+fn content_disposition(disp: &str, name: &str) -> String {
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect();
+    let utf8 = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    format!("{disp}; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")
+}
+
+/// Mails of the incoming-invoice account that need a look (not captured, a note, a move failing).
+async fn incoming_mails(State(st): State<Shared>) -> R<Vec<crate::incomingmail::MailProblem>> {
+    Ok(Json(crate::incomingmail::problems(&st.db).await?))
+}
+
+/// Forgets a failed mail: the next fetch looks at it again.
+async fn incoming_mail_retry(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    crate::incomingmail::retry(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Fetches incoming invoices from the mail account now (`crate::incomingmail`).
+async fn incoming_poll(State(st): State<Shared>, User(_a): User) -> R<crate::incomingmail::Fetched> {
+    Ok(Json(crate::incomingmail::poll(&mail_ctx(&st)).await?))
+}
+
+/// A draft rendered as PDF without number and without storing it.
+async fn invoice_preview(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let a = acting(&st, &access, a).await;
+    let store = invoice_store(&st)?;
+    let bytes = domain::invoice::preview_as(&st.db, &store, id, a.person()).await?;
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"Entwurf-{id}.pdf\"")),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
+}
+
+/// The ID of the ElagER user `name` (case-insensitive); None without user
+/// tables, without a name or without such an active user.
+pub(crate) async fn user_id_of(st: &AppState, name: &str) -> Option<i64> {
+    if name.trim().is_empty() || !crate::auth::available(&st.db).await {
+        return None;
+    }
+    let r = st.db.query_one(&format!("SELECT ID FROM {} WHERE LOWER(Name) = LOWER(?) AND Aktiv <> 0", crate::auth::USERS), &[crate::db::Value::Text(name.trim().to_string())]).await;
+    r.ok().flatten().and_then(|r| crate::db::RowExt::int(&r, "id"))
+}
+
+/// `[Mail] KiBenutzer` of the elager.ini: the ElagER user in whose name
+/// access without a login (MCP, token, this computer) sends mail – their
+/// personal mailbox and clerk data. Read on every use; None: not set.
+pub(crate) const BOUND_USER: (&str, &str) = ("Mail", "KiBenutzer");
+
+pub(crate) async fn bound_user(st: &AppState) -> Option<String> {
+    let ini = load_elager_ini(st).await.ok()?;
+    ini.get(BOUND_USER.0, BOUND_USER.1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The person a request acts for in mail (v45): a session the logged-in
+/// user, any other access only [`bound_user`] – never a name the client
+/// sends (`X-ElageR-User`, `--user`). None: company accounts only, no clerk.
+pub(crate) async fn person_of(st: &AppState, access: &Access) -> Option<String> {
+    match access {
+        Access::Session(u) => Some(u.name.clone()),
+        _ => bound_user(st).await,
+    }
+}
+
+/// `a` acting for the person of `access` ([`person_of`]).
+pub(crate) async fn acting(st: &AppState, access: &Access, a: Actor) -> Actor {
+    let p = person_of(st, access).await;
+    a.acting_as(p)
+}
+
+/// Which account sends mail of a purpose for a user ([`mail_choice`]).
+#[derive(Default)]
+pub(crate) struct MailChoice {
+    /// the account; None: `[Mail]` of the elager.ini
+    pub konto: Option<domain::mail_accounts::MailAccount>,
+    /// it is the user's personal mailbox
+    pub persoenlich: bool,
+    /// "BCC an mich" of a personal mailbox: the company's address (the
+    /// sender of the purpose account, else the company e-mail), so the
+    /// company keeps its copy (archive, FiBu) besides the personal Gesendet
+    pub archiv: Option<String>,
+    /// why the personal mailbox is not used (no password …)
+    pub hinweis: Option<String>,
+}
+
+/// The account that sends mail of `purpose` for user `user` (the acting
+/// person, see [`person_of`]): the user's active personal mailbox when it
+/// can send (password set and bound), else the account of the purpose
+/// (`domain::mail_accounts::pick`, never a personal one) with a note; no
+/// account: `[Mail]` of the elager.ini as before.
+pub(crate) async fn mail_choice(st: &AppState, purpose: &str, user: &str) -> anyhow::Result<MailChoice> {
+    let list = domain::mail_accounts::list(&st.db).await?;
+    let company = domain::mail_accounts::pick(&list, purpose).cloned();
+    let mut hinweis = None;
+    if let Some(uid) = user_id_of(st, user).await {
+        if let Some(a) = domain::mail_accounts::personal(&list, uid) {
+            let ini = load_elager_ini(st).await?;
+            match crate::mail::Config::from_account(a, &ini, false) {
+                Ok(_) => {
+                    let archiv = match company.as_ref().map(|c| c.absender_email.trim().to_string()).filter(|e| !e.is_empty()) {
+                        Some(e) => Some(e),
+                        None => company_mail(st).await,
+                    };
+                    // an archive address that is the mailbox's own is no archive
+                    let archiv = archiv.filter(|e| !e.eq_ignore_ascii_case(a.absender_email.trim()));
+                    return Ok(MailChoice { konto: Some(a.clone()), persoenlich: true, archiv, hinweis: None });
+                }
+                Err(e) => {
+                    let h = format!("Persönliches Postfach „{}“ kann nicht senden ({e:#}): gesendet wird über das Postfach des Betriebs", a.kurzname);
+                    tracing::warn!("{h} (Benutzer {user})");
+                    hinweis = Some(h);
+                }
+            }
+        }
+    }
+    Ok(MailChoice { konto: company, hinweis, ..Default::default() })
+}
+
+/// The mail status for `purpose` (`domain::mail_accounts::RECHNUNGSVERSAND`,
+/// `BESTELLUNGEN`) and user `user`: the personal mailbox or the chosen mail
+/// account, else `[Mail]` of the elager.ini (never the password).
+pub(crate) async fn mail_status(st: &AppState, purpose: &str, user: &str) -> crate::mail::Status {
+    let failed = |e: String| crate::mail::Status { fehler: Some(e), ..Default::default() };
+    let c = match mail_choice(st, purpose, user).await {
+        Ok(c) => c,
+        Err(e) => return failed(e.to_string()),
+    };
+    let mut s = match c.konto {
+        None => ini_mail_status(st).await,
+        Some(a) => {
+            let path = st.elager_ini.clone();
+            match tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status_account(&a, &i))).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => failed(e.to_string()),
+                Err(e) => failed(e.to_string()),
+            }
+        }
+    };
+    if c.persoenlich {
+        s.persoenlich = true;
+        if c.archiv.is_some() {
+            s.bcc = c.archiv;
+        }
+    }
+    s.hinweis = c.hinweis;
+    s
+}
+
+/// The mail status of `[Mail]` of elager.ini (the fallback without mail accounts; never the password).
+/// The file is read off the async runtime; a PasswortDatei is only checked for existence.
+pub(crate) async fn ini_mail_status(st: &AppState) -> crate::mail::Status {
+    let path = st.elager_ini.clone();
+    let fallback = company_mail(st).await;
+    let r = tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path).map(|i| crate::mail::status(&i, fallback.as_deref()))).await;
+    let failed = |e: String| crate::mail::Status { fehler: Some(e), ..Default::default() };
+    match r {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => failed(e.to_string()),
+        Err(e) => failed(e.to_string()),
+    }
+}
+
+/// The company e-mail valid today (Einstellungen → Betrieb): the sender when
+/// `[Mail] Absender` is not set. None without sales tables or e-mail.
+async fn company_mail(st: &AppState) -> Option<String> {
+    crate::domain::sales_company::valid_on(&st.db, crate::domain::today()).await.ok().flatten().and_then(|c| c.email).filter(|e| !e.trim().is_empty())
+}
+
+/// The mail settings for sending mail of `purpose` as user `user` (the
+/// acting person, see [`person_of`]): [`mail_choice`] – the personal
+/// mailbox with "BCC an mich" to the company's address, else the account of
+/// the purpose (password from `[Mail.<Kurzname>]`), else `[Mail]` of the
+/// elager.ini (a German error when not set up); the ini is read off the
+/// async runtime.
+pub(crate) async fn mail_config(st: &AppState, purpose: &str, user: &str) -> anyhow::Result<crate::mail::Config> {
+    let c = mail_choice(st, purpose, user).await?;
+    let mut cfg = match c.konto {
+        Some(a) => {
+            let path = st.elager_ini.clone();
+            tokio::task::spawn_blocking(move || crate::mail::Config::from_account(&a, &crate::settings::ElagerIni::load(path)?, true)).await??
+        }
+        None => ini_mail_config(st).await?,
+    };
+    if c.persoenlich {
+        if let Some(m) = c.archiv.as_deref().and_then(|e| crate::mail::mailbox(e).ok()) {
+            cfg.bcc = Some(m);
+            cfg.bcc_archive = true;
+        }
+    }
+    // copies of project-related mails go into the project's mail folder too
+    if domain::projectmail::available(&*st.db.schema().await) {
+        cfg.filer = Some(crate::projectmail::filer(mail_ctx(st)));
+    }
+    Ok(cfg)
+}
+
+/// What the project mail jobs need (`crate::projectmail`).
+pub(crate) fn mail_ctx(st: &AppState) -> crate::projectmail::Ctx {
+    crate::projectmail::Ctx { db: st.db.clone(), ini: st.elager_ini.clone() }
+}
+
+/// The settings of `[Mail]` in the elager.ini (the fallback).
+async fn ini_mail_config(st: &AppState) -> anyhow::Result<crate::mail::Config> {
+    let path = st.elager_ini.clone();
+    let fallback = company_mail(st).await;
+    tokio::task::spawn_blocking(move || crate::mail::require(&crate::settings::ElagerIni::load(path)?, fallback.as_deref())).await?
+}
+
+/// Refusal of sending e-mail on an open network server (no token, no users).
+pub(crate) const OPEN_MAIL_SEND: &str = "Im Netzwerk ohne --token gesperrt: E-Mails versenden nur lokal, mit Token oder angemeldet";
+
+#[derive(Deserialize)]
+struct MailQ {
+    art: Option<String>,
+}
+
+/// The send dialog prefilled (recipient, BCC, subject, text, log).
+async fn invoice_mail_prepare(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Query(q): Query<MailQ>) -> R<domain::invoice_mail::Prepared> {
+    let a = acting(&st, &access, a).await;
+    let kind = domain::invoice_mail::Kind::parse(q.art.as_deref().unwrap_or(""))?;
+    Ok(Json(domain::invoice_mail::prepare(&st.db, mail_status(&st, domain::mail_accounts::RECHNUNGSVERSAND, a.person()).await, &a, id, kind).await?))
+}
+
+/// Sends an issued invoice or its payment reminder (only with `confirm: true`).
+/// Never on an open network server (anyone could send mail in the company's name).
+async fn invoice_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::invoice_mail::SendRequest>) -> R<domain::invoice_mail::Sent> {
+    let a = acting(&st, &access, a).await;
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::invoice_mail::send(&st.db, &store, mail_config(&st, domain::mail_accounts::RECHNUNGSVERSAND, a.person()).await, &a, id, &b).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Sales: offers (domain::offer, kosten/kostenpos)
+// ---------------------------------------------------------------------------
+
+async fn offers_list(State(st): State<Shared>, Query(f): Query<domain::offer::ListFilter>) -> R<Vec<domain::offer::ListRow>> {
+    Ok(Json(domain::offer::list(&st.db, &f).await?))
+}
+
+async fn offer_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::offer::NewOffer>) -> R<J> {
+    Ok(Json(json!({"id": domain::offer::create(&st.db, &a, &b).await?})))
+}
+
+/// The defaults of new offers (Einstellungen → Betrieb) and those of the code.
+async fn offer_settings(State(st): State<Shared>) -> R<J> {
+    let verfuegbar = domain::offer::available(&*st.db.schema().await);
+    let vorgabe = if verfuegbar { Some(domain::offer::settings(&st.db).await?) } else { None };
+    Ok(Json(json!({"verfuegbar": verfuegbar, "vorgabe": vorgabe, "standard": domain::offer::defaults()})))
+}
+
+async fn offer_settings_save(State(st): State<Shared>, User(a): User, Json(b): Json<domain::offer::Settings>) -> R<domain::offer::Settings> {
+    Ok(Json(domain::offer::save_settings(&st.db, &a, &b).await?))
+}
+
+async fn offer_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::offer::Offer> {
+    Ok(Json(domain::offer::get(&st.db, id).await?))
+}
+
+async fn offer_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::offer::DraftPatch>) -> R<domain::offer::Offer> {
+    domain::offer::update_draft(&st.db, &a, id, &b).await?;
+    Ok(Json(domain::offer::get(&st.db, id).await?))
+}
+
+async fn offer_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::offer::delete_draft(&st.db, &a, id).await?;
+    Ok(ok())
+}
+
+/// Finalizes a draft: number, PDF, lock (only with `confirm: true`).
+async fn offer_finalize(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::offer::Finalized> {
+    let a = acting(&st, &access, a).await;
+    confirmed(&c, "Abschließen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::offer::finalize(&st.db, &store, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct OfferStatusB {
+    status: String,
+    #[serde(default)]
+    confirm: bool,
+    /// accept a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
+}
+
+/// Status offen, angenommen, abgelehnt; `offen` on a draft finalizes it and needs `confirm: true`.
+async fn offer_status(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OfferStatusB>) -> R<domain::offer::Offer> {
+    let store = invoice_store(&st).ok();
+    let draft = domain::offer::get(&st.db, id).await?.status == domain::offer::DRAFT;
+    if draft && !b.confirm {
+        return Err(domain::invalid("Abschließen braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(domain::offer::set_status(&st.db, store.as_ref(), &a, id, &b.status, b.trotz_ersetzt).await?))
+}
+
+/// A new version (draft) of a finalized offer.
+async fn offer_version(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(json!({"id": domain::offer::new_version(&st.db, &a, id).await?})))
+}
+
+#[derive(Deserialize)]
+struct OfferInvoiceB {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    erneut: bool,
+    /// invoice a version that a finalized newer one replaces
+    #[serde(default)]
+    trotz_ersetzt: bool,
+}
+
+/// Offer → invoice draft (only with `confirm: true`).
+async fn offer_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OfferInvoiceB>) -> R<J> {
+    if !b.confirm {
+        return Err(domain::invalid("Rechnung aus Angebot braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(json!({"rechnung_id": domain::offer::to_invoice(&st.db, &a, id, b.erneut, b.trotz_ersetzt).await?})))
+}
+
+/// A draft as PDF with "ENTWURF" across every page (nothing stored).
+async fn offer_preview(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let a = acting(&st, &access, a).await;
+    let store = invoice_store(&st)?;
+    let bytes = domain::offer::preview_as(&st.db, &store, id, a.person()).await?;
+    pdf_answer(&format!("Entwurf-Angebot-{id}.pdf"), bytes)
+}
+
+/// The stored PDF of a finalized offer (SHA-256 checked).
+async fn offer_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::offer::pdf(&st.db, &store, id).await?;
+    pdf_answer(&name, bytes)
+}
+
+async fn offer_mail_prepare(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<domain::offer::Prepared> {
+    let a = acting(&st, &access, a).await;
+    Ok(Json(domain::offer::prepare(&st.db, mail_status(&st, domain::mail_accounts::ANGEBOTE, a.person()).await, &a, id).await?))
+}
+
+/// Sends an offer (only with `confirm: true`; a draft only with `abschliessen: true`).
+/// Never on an open network server.
+async fn offer_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::offer::SendRequest>) -> R<domain::offer::Sent> {
+    let a = acting(&st, &access, a).await;
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::offer::send(&st.db, &store, mail_config(&st, domain::mail_accounts::ANGEBOTE, a.person()).await, &a, id, &b).await?))
+}
+
+/// SMTP connection test of `[Mail]` in the elager.ini (the fallback without
+/// mail accounts): connect, TLS, login, no mail (Einstellungen → Betrieb).
+async fn settings_test_mail(State(st): State<Shared>, access: Access) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    let cfg = ini_mail_config(&st).await.map_err(|e| DomainError::Invalid(e.to_string()))?;
+    Ok(Json(match crate::mail::test(&cfg).await {
+        Ok(m) => json!({"ok": true, "meldung": m}),
+        Err(e) => json!({"ok": false, "meldung": e.to_string()}),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Mail accounts (Einstellungen → Mail, domain::mail_accounts)
+// ---------------------------------------------------------------------------
+
+/// Loads the elager.ini off the async runtime.
+async fn load_elager_ini(st: &AppState) -> anyhow::Result<crate::settings::ElagerIni> {
+    let path = st.elager_ini.clone();
+    tokio::task::spawn_blocking(move || crate::settings::ElagerIni::load(path)).await?
+}
+
+/// One account as the GUI and MCP see it: the row, whether its password is in
+/// the elager.ini (never the password), the ini lines to add, and the status of
+/// sending through it.
+fn mail_account_view(a: &domain::mail_accounts::MailAccount, ini: &crate::settings::ElagerIni) -> J {
+    let (present, pw_error) = match crate::mail::account_password_present(ini, &a.kurzname) {
+        Ok(p) => (p, None),
+        Err(e) => (false, Some(e.to_string())),
+    };
+    let mut v = serde_json::to_value(a).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("passwort_in_ini".into(), json!(present));
+        o.insert("passwort_fehler".into(), json!(pw_error));
+        o.insert("ini_abschnitt".into(), json!(crate::mail::account_section(&a.kurzname)));
+        o.insert("ini_zeilen".into(), json!(crate::mail::account_ini_lines(a)));
+        o.insert("versand".into(), serde_json::to_value(crate::mail::status_account(a, ini)).unwrap_or_default());
+    }
+    v
+}
+
+/// All mail accounts, which account sends for which purpose, and the fallback
+/// `[Mail]` of the elager.ini (GUI and MCP `list_mail_accounts`; no secrets).
+pub(crate) async fn mail_accounts_overview(st: &AppState) -> anyhow::Result<J> {
+    use domain::mail_accounts as ma;
+    let list = ma::list(&st.db).await?;
+    let ini = load_elager_ini(st).await?;
+    let fallback = ini_mail_status(st).await;
+    // the owners a personal mailbox can have (name only, never more)
+    let users: Vec<J> = match ma::has_owner(&*st.db.schema().await) && crate::auth::available(&st.db).await {
+        true => crate::auth::list_users(&st.db).await?.iter().map(|u| json!({"id": u.id, "name": u.name, "anzeigename": u.anzeigename, "aktiv": u.aktiv})).collect(),
+        false => Vec::new(),
+    };
+    Ok(json!({
+        "verfuegbar": ma::available(&*st.db.schema().await),
+        "schreibgeschuetzt": st.db.readonly,
+        "zwecke": ma::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "konten": list.iter().map(|a| mail_account_view(a, &ini)).collect::<Vec<_>>(),
+        // per purpose the account that is used (null: the fallback [Mail] of the elager.ini)
+        // the project folders need IMAP: their own choice (`pick_imap`)
+        "verwendung": ma::PURPOSES
+            .iter()
+            .map(|(k, _)| {
+                let a = match *k {
+                    ma::PROJEKTE => ma::pick_imap(&list),
+                    _ => ma::pick(&list, k),
+                };
+                json!({"zweck": k, "konto": a.map(|a| a.kurzname.clone())})
+            })
+            .collect::<Vec<_>>(),
+        "fallback": fallback,
+        "ini_datei": st.elager_ini.display().to_string(),
+        // personal mailboxes (v45): who can own one
+        "persoenlich_verfuegbar": ma::has_owner(&*st.db.schema().await),
+        "benutzer": users,
+    }))
+}
+
+/// The footer of the organisation as Einstellungen → Mail shows it: the
+/// stored template (or the default), the placeholders and a preview for
+/// `user` (their clerk data).
+pub(crate) async fn mail_footer_view(st: &AppState, user: &str, may_edit: bool) -> anyhow::Result<J> {
+    use domain::mail_footer as mf;
+    let f = mf::get(&st.db).await?;
+    let clerk = domain::clerk::of_user(&st.db, user).await?;
+    Ok(json!({
+        "verfuegbar": mf::available(&*st.db.schema().await),
+        "text": f.text,
+        "aktiv": f.aktiv,
+        "geaendert_von": f.geaendert_von,
+        "geaendert_am": f.geaendert_am,
+        "standard": mf::DEFAULT,
+        "max": mf::MAX,
+        "platzhalter": mf::placeholders().iter().map(|(k, v)| json!({"name": format!("{{{{{k}}}}}"), "bedeutung": v})).collect::<Vec<_>>(),
+        "vorschau": mf::rendered(&st.db, clerk.as_ref()).await?,
+        "darf_aendern": may_edit && !st.db.readonly,
+    }))
+}
+
+/// Changing the footer: only with the administration right („Benutzer“).
+fn footer_allowed(st: &AppState, access: &Access) -> Result<(), ApiError> {
+    server_tools_allowed(st, access, &[crate::auth::Right::Benutzer])
+}
+
+async fn mail_footer_get(State(st): State<Shared>, access: Access, User(a): User) -> R<J> {
+    let may = footer_allowed(&st, &access).is_ok();
+    let a = acting(&st, &access, a).await;
+    Ok(Json(mail_footer_view(&st, a.person(), may).await?))
+}
+
+#[derive(Deserialize)]
+struct FooterB {
+    /// None or empty: the default template
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default = "yes")]
+    aktiv: bool,
+}
+
+async fn mail_footer_save(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<FooterB>) -> R<J> {
+    footer_allowed(&st, &access)?;
+    domain::mail_footer::save(&st.db, &a, b.text.as_deref(), b.aktiv).await?;
+    let a = acting(&st, &access, a).await;
+    Ok(Json(mail_footer_view(&st, a.person(), true).await?))
+}
+
+/// The logged-in user (profile pages: only for a session).
+fn session_user(access: &Access) -> Result<&crate::auth::SessionUser, ApiError> {
+    match access {
+        Access::Session(u) => Ok(u),
+        _ => Err(DomainError::Conflict("Nur für angemeldete Benutzer".into()).into()),
+    }
+}
+
+/// `GET /api/me/profile`: the own contact data and the clerk line documents show.
+async fn me_profile(State(st): State<Shared>, access: Access) -> R<J> {
+    let u = session_user(&access)?;
+    let info = crate::auth::get_user(&st.db, u.id).await?;
+    let clerk = domain::clerk::of_user(&st.db, &u.name).await?;
+    Ok(Json(json!({
+        "verfuegbar": crate::auth::has_profile(&*st.db.schema().await),
+        "benutzer": info,
+        "ansprechpartner": clerk.as_ref().map(domain::clerk::line),
+    })))
+}
+
+/// `PUT /api/me/profile`: the user changes the own contact data (Anzeigename,
+/// E-Mail, Telefon, Funktion; nothing else).
+async fn me_profile_save(State(st): State<Shared>, access: Access, Json(b): Json<crate::auth::ProfilePatch>) -> R<J> {
+    let u = session_user(&access)?.clone();
+    // the own e-mail becomes Reply-To and contact on documents: without the
+    // right "Benutzer" only the own mailbox's address or one of the business
+    // (an address an administrator entered may stay as it is)
+    if let Some(Some(e)) = &b.email {
+        let e = e.trim();
+        let current = crate::auth::get_user(&st.db, u.id).await?.email.unwrap_or_default();
+        if !e.is_empty()
+            && !e.eq_ignore_ascii_case(current.trim())
+            && server_tools_allowed(&st, &access, &[crate::auth::Right::Benutzer]).is_err()
+            && !domain::clerk::email_allowed(&st.db, Some(u.id), e).await?
+        {
+            return Err(DomainError::Invalid(domain::clerk::EMAIL_FOREIGN.into()).into());
+        }
+    }
+    crate::auth::update_profile(&st.db, &Actor::new(u.name.clone()), u.id, &b).await?;
+    me_profile(State(st), access).await
+}
+
+/// The personal mailbox of the logged-in user (any, also inactive).
+async fn own_mail_account(st: &AppState, u: &crate::auth::SessionUser) -> anyhow::Result<Option<domain::mail_accounts::MailAccount>> {
+    if !domain::mail_accounts::available(&*st.db.schema().await) {
+        return Ok(None);
+    }
+    Ok(domain::mail_accounts::list(&st.db).await?.into_iter().find(|a| a.benutzer_id == Some(u.id)))
+}
+
+/// `GET /api/me/mail-account`: the own mailbox (never the password; null: none).
+async fn me_mail_account(State(st): State<Shared>, access: Access) -> R<J> {
+    let u = session_user(&access)?;
+    let ini = load_elager_ini(&st).await?;
+    let acc = own_mail_account(&st, u).await?;
+    Ok(Json(json!({
+        "verfuegbar": domain::mail_accounts::has_owner(&*st.db.schema().await),
+        "konto": acc.as_ref().map(|a| mail_account_view(a, &ini)),
+    })))
+}
+
+/// The fields of the own mailbox its owner may change: the display name of
+/// the sender and the folders (and the password, own endpoint). The sender
+/// address, servers, ports, security, logins, purposes, default, active and
+/// owner are set by an administrator only (no sending in someone else's name).
+const OWN_ACCOUNT_FIELDS: &[&str] = &["absender_name", "ordner_gesendet", "ordner_eingang"];
+
+/// `PUT /api/me/mail-account`: the owner changes the own mailbox. A changed
+/// connection needs the password again (the password lines in the
+/// elager.ini are bound to the server, see `mail::check_bound`).
+async fn me_mail_account_save(State(st): State<Shared>, access: Access, Json(b): Json<J>) -> R<J> {
+    let u = session_user(&access)?.clone();
+    let acc = own_mail_account(&st, &u).await?.ok_or_else(|| domain::not_found("Kein persönliches Postfach: das richtet ein Administrator unter Einstellungen → Mail ein"))?;
+    let obj = b.as_object().ok_or_else(|| domain::invalid("Felder des Postfachs als Objekt erwartet"))?;
+    if let Some(k) = obj.keys().find(|k| !OWN_ACCOUNT_FIELDS.contains(&k.as_str()) && k.as_str() != "id") {
+        return Err(DomainError::Forbidden(format!("Feld {k} des Postfachs ändert nur ein Administrator (Einstellungen → Mail)")).into());
+    }
+    let mut input = serde_json::Map::new();
+    for (k, v) in obj.iter().filter(|(k, _)| OWN_ACCOUNT_FIELDS.contains(&k.as_str())) {
+        input.insert(k.clone(), v.clone());
+    }
+    input.insert("id".into(), json!(acc.id));
+    let a = Actor::new(u.name.clone());
+    let saved = domain::mail_accounts::save(&st.db, &a, &J::Object(input), |old, new| match old.is_some_and(|o| o.benutzer_id == Some(u.id)) && new.benutzer_id == Some(u.id) {
+        true => Ok(()),
+        false => Err(DomainError::Forbidden("Nur das eigene Postfach".into()).into()),
+    })
+    .await?;
+    tracing::info!("Persönliches Postfach „{}“ geändert von {}", saved.kurzname, u.name);
+    let ini = load_elager_ini(&st).await?;
+    Ok(Json(json!({"verfuegbar": true, "konto": mail_account_view(&saved, &ini)})))
+}
+
+#[derive(Deserialize)]
+struct MailboxPasswordB {
+    passwort: String,
+}
+
+/// `POST /api/me/mail-account/password`: the owner sets the password of the
+/// own mailbox. It goes into the elager.ini of the server (`[Mail.<Kurzname>]`,
+/// bound to the server of the account), never into the database, and is
+/// never sent back.
+async fn me_mail_account_password(State(st): State<Shared>, access: Access, Json(b): Json<MailboxPasswordB>) -> R<J> {
+    let u = session_user(&access)?.clone();
+    if st.db.readonly {
+        return Err(DomainError::Conflict("Datenbank ist schreibgeschützt geöffnet".into()).into());
+    }
+    let acc = own_mail_account(&st, &u).await?.ok_or_else(|| domain::not_found("Kein persönliches Postfach: das richtet ein Administrator unter Einstellungen → Mail ein"))?;
+    // a password that is not acceptable: 400; the file not writable: 409
+    crate::mail::check_mailbox_password(&b.passwort).map_err(|e| DomainError::Invalid(format!("{e:#}")))?;
+    let path = st.elager_ini.clone();
+    let a2 = acc.clone();
+    tokio::task::spawn_blocking(move || crate::mail::write_account_password(&path, &a2, &b.passwort))
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(|e| DomainError::Conflict(format!("{e:#}")))?;
+    tracing::info!("Passwort des persönlichen Postfachs „{}“ gesetzt von {}", acc.kurzname, u.name);
+    let ini = load_elager_ini(&st).await?;
+    Ok(Json(json!({"ok": true, "konto": mail_account_view(&acc, &ini)})))
+}
+
+async fn mail_accounts_list(State(st): State<Shared>, access: Access) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    Ok(Json(mail_accounts_overview(&st).await?))
+}
+
+/// Refusal of a connection change of an account whose password is in the ini.
+const MAIL_ACCOUNT_ADMIN: &str = "Für dieses Mailkonto steht ein Passwort in der elager.ini: Server, Port, Verschlüsselung, Benutzer und Kurzname ändert nur, wer das Recht „Benutzer“ hat (sonst ließe sich das Passwort an einen anderen Server schicken)";
+
+/// Refusal of an owner change by someone without the administration right.
+const MAIL_ACCOUNT_OWNER: &str = "Wem ein persönliches Postfach gehört, legt nur fest, wer das Recht „Benutzer“ hat";
+
+/// Refusal of a personal mailbox (change, delete, test) without the administration right.
+const MAIL_ACCOUNT_PERSONAL: &str = "Persönliche Postfächer ändert, löscht und prüft nur, wer das Recht „Benutzer“ hat (der Besitzer selbst unter Einstellungen → Mein Postfach)";
+
+/// Creates or changes a mail account (body: the fields, `id` to change; never
+/// a password). Changing the connection of an account whose password is in the
+/// elager.ini needs the administration right as well.
+async fn mail_account_save(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<J>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    let ini = load_elager_ini(&st).await?;
+    let admin = server_tools_allowed(&st, &access, &[crate::auth::Right::Benutzer]).is_ok();
+    let saved = domain::mail_accounts::save(&st.db, &a, &b, |old, new| {
+        // who owns a personal mailbox decides an administrator
+        if !admin && old.and_then(|o| o.benutzer_id) != new.benutzer_id {
+            return Err(DomainError::Forbidden(MAIL_ACCOUNT_OWNER.into()).into());
+        }
+        // a personal mailbox: only an administrator (no purposes or other
+        // servers for someone's mailbox before its password is bound)
+        if !admin && (old.is_some_and(|o| o.is_personal()) || new.is_personal()) {
+            return Err(DomainError::Forbidden(MAIL_ACCOUNT_PERSONAL.into()).into());
+        }
+        let bound = crate::mail::account_password_present(&ini, &new.kurzname).unwrap_or(true)
+            || old.is_some_and(|o| crate::mail::account_password_present(&ini, &o.kurzname).unwrap_or(true));
+        match !admin && bound && domain::mail_accounts::connection_changed(old, new) {
+            true => Err(DomainError::Forbidden(MAIL_ACCOUNT_ADMIN.into()).into()),
+            false => Ok(()),
+        }
+    })
+    .await?;
+    tracing::info!("Mailkonto „{}“ gespeichert von {}", saved.kurzname, a.user);
+    Ok(Json(mail_account_view(&saved, &ini)))
+}
+
+/// A personal mailbox is deleted or tested only with the administration right.
+async fn personal_needs_admin(st: &AppState, access: &Access, id: i64) -> Result<(), ApiError> {
+    let acc = domain::mail_accounts::get(&st.db, id).await?;
+    if acc.is_personal() && server_tools_allowed(st, access, &[crate::auth::Right::Benutzer]).is_err() {
+        return Err(DomainError::Forbidden(MAIL_ACCOUNT_PERSONAL.into()).into());
+    }
+    Ok(())
+}
+
+async fn mail_account_delete(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    personal_needs_admin(&st, &access, id).await?;
+    domain::mail_accounts::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"ok": true, "geloescht": id})))
+}
+
+#[derive(Deserialize)]
+struct MailTestQ {
+    /// smtp | imap
+    #[serde(default)]
+    art: String,
+}
+
+/// Connection test of a mail account: SMTP (connect, TLS, login, no mail) or
+/// IMAP (login and folder list, nothing read or changed).
+async fn mail_account_test(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(q): Json<MailTestQ>) -> R<J> {
+    server_tools_allowed(&st, &access, SETTINGS)?;
+    personal_needs_admin(&st, &access, id).await?;
+    let acc = domain::mail_accounts::get(&st.db, id).await?;
+    let ini = load_elager_ini(&st).await?;
+    let invalid = |e: anyhow::Error| ApiError::from(DomainError::Invalid(format!("{e:#}")));
+    Ok(Json(match q.art.trim().to_ascii_lowercase().as_str() {
+        "smtp" | "" => {
+            let cfg = crate::mail::Config::from_account(&acc, &ini, true).map_err(invalid)?;
+            match crate::mail::test(&cfg).await {
+                Ok(m) => json!({"ok": true, "meldung": m}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
+            }
+        }
+        "imap" => {
+            let s = crate::mail::account_imap(&acc, &ini).map_err(invalid)?;
+            let mut wanted = vec![];
+            if let Some(f) = &acc.ordner_gesendet {
+                wanted.push(("Gesendet", f.as_str()));
+            }
+            if let Some(f) = &acc.ordner_eingang {
+                wanted.push(("Eingang", f.as_str()));
+            }
+            match crate::imap::test(&s, &wanted).await {
+                Ok(t) => json!({"ok": t.fehlende.is_empty(), "meldung": t.meldung, "ordner": t.ordner, "fehlende": t.fehlende, "fehlende_sonderordner": t.fehlende_sonderordner}),
+                Err(e) => json!({"ok": false, "meldung": format!("{e:#}")}),
+            }
+        }
+        o => return Err(invalid(anyhow::anyhow!("Unbekannte Testart „{o}“: smtp oder imap"))),
+    }))
+}
+
+async fn address_emails(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(json!({
+        "verfuegbar": domain::address_emails::available(&*st.db.schema().await),
+        "zwecke": domain::address_emails::PURPOSES.iter().map(|(k, l)| json!({"zweck": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "anreden": domain::address_emails::SALUTATIONS.iter().map(|(k, l)| json!({"anrede": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "ansprechpartner": domain::address_emails::has_contact(&*st.db.schema().await),
+        "emails": domain::address_emails::list(&st.db, id).await?,
+    })))
+}
+
+/// Replaces the e-mail addresses of an address (body: the full list).
+async fn address_emails_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<Vec<domain::address_emails::AdrEmailInput>>) -> R<J> {
+    Ok(Json(json!({"emails": domain::address_emails::replace(&st.db, &a, id, &b).await?})))
+}
+
+/// The defaults of all e-mail templates (invoice, reminder, purchase order) with their placeholders.
+fn mail_defaults() -> J {
+    let mut d = domain::invoice_mail::defaults();
+    let po = domain::purchase_order::defaults();
+    if let (Some(o), Some(p)) = (d.as_object_mut(), po.as_object()) {
+        for (k, v) in p {
+            match k.as_str() {
+                "platzhalter" => {
+                    o.insert("platzhalter_bestellung".into(), v.clone());
+                }
+                _ => {
+                    o.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    d
+}
+
+/// A PDF answer (shown in the browser, never cached).
+fn pdf_answer(name: &str, bytes: Vec<u8>) -> Result<Response, ApiError> {
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"{}\"", name.replace(['"', '\\', '\r', '\n'], "_"))),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Purchase orders to suppliers (domain::purchase_order)
+// ---------------------------------------------------------------------------
+
+async fn po_list(State(st): State<Shared>, Query(f): Query<domain::purchase_order::ListFilter>) -> R<Vec<domain::purchase_order::ListRow>> {
+    Ok(Json(domain::purchase_order::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct PoOpenQ {
+    lieferant_id: Option<i64>,
+}
+
+/// Without `lieferant_id`: the suppliers with open order lines; with it: that supplier's open lines.
+async fn po_open(State(st): State<Shared>, Query(q): Query<PoOpenQ>) -> R<J> {
+    Ok(Json(match q.lieferant_id {
+        None => json!({"verfuegbar": domain::purchase_order::available(&*st.db.schema().await), "lieferanten": domain::purchase_order::open_suppliers(&st.db).await?}),
+        Some(a) => json!({"verfuegbar": domain::purchase_order::available(&*st.db.schema().await), "positionen": domain::purchase_order::open_lines(&st.db, a).await?}),
+    }))
+}
+
+async fn po_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::purchase_order::NewPurchaseOrder>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::create(&st.db, &a, &b).await?))
+}
+
+async fn po_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::get(&st.db, id).await?))
+}
+
+async fn po_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::purchase_order::DraftPatch>) -> R<domain::purchase_order::PurchaseOrder> {
+    Ok(Json(domain::purchase_order::update_draft(&st.db, &a, id, &b).await?))
+}
+
+async fn po_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::purchase_order::PurchaseOrder> {
+    confirmed(&c, "Stornieren")?;
+    Ok(Json(domain::purchase_order::cancel(&st.db, &a, id).await?))
+}
+
+/// A draft as PDF with "ENTWURF" across every page (nothing stored).
+async fn po_preview(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let a = acting(&st, &access, a).await;
+    let store = invoice_store(&st)?;
+    let bytes = domain::purchase_order::preview_as(&st.db, &store, id, a.person()).await?;
+    pdf_answer(&format!("Entwurf-Bestellung-{id}.pdf"), bytes)
+}
+
+/// The stored PDF of a sent purchase order (SHA-256 checked).
+async fn po_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::purchase_order::pdf(&st.db, &store, id).await?;
+    pdf_answer(&name, bytes)
+}
+
+/// The send dialog prefilled (recipients, BCC, subject, text, log).
+async fn po_mail_prepare(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<domain::purchase_order::Prepared> {
+    let a = acting(&st, &access, a).await;
+    Ok(Json(domain::purchase_order::prepare(&st.db, mail_status(&st, domain::mail_accounts::BESTELLUNGEN, a.person()).await, &a, id).await?))
+}
+
+/// Sends a purchase order (only with `confirm: true`; again only with `erneut: true`).
+/// Never on an open network server (anyone could send mail in the company's name).
+async fn po_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::purchase_order::SendRequest>) -> R<domain::purchase_order::Sent> {
+    let a = acting(&st, &access, a).await;
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::purchase_order::send(&st.db, &store, mail_config(&st, domain::mail_accounts::BESTELLUNGEN, a.person()).await, &a, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct OcListQ {
+    status: Option<String>,
+    limit: Option<i64>,
+}
+
+/// Order confirmations (`domain::orderconf`), newest first; `status` neu | uebernommen | abgelehnt | ignoriert (empty: all).
+async fn oc_list(State(st): State<Shared>, Query(q): Query<OcListQ>) -> R<Vec<domain::orderconf::Summary>> {
+    let status = q.status.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "alle");
+    Ok(Json(domain::orderconf::list(&st.db, status, q.limit).await?))
+}
+
+#[derive(Deserialize, Default)]
+struct OcFetchReq {
+    #[serde(default)]
+    dry_run: bool,
+    /// also mails looked at in earlier runs
+    #[serde(default)]
+    alle: bool,
+}
+
+/// Fetches order confirmations from the mailbox now (`crate::orderconfmail`; nothing is applied).
+async fn oc_fetch(State(st): State<Shared>, User(_a): User, Json(b): Json<OcFetchReq>) -> R<crate::orderconfmail::Fetched> {
+    Ok(Json(crate::orderconfmail::run(&st, b.dry_run, b.alle).await?))
+}
+
+/// One order confirmation with positions, assignment and proposed changes.
+async fn oc_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::orderconf::View> {
+    Ok(Json(domain::orderconf::get(&st.db, id).await?))
+}
+
+/// Applies the ticked changes (`aenderungen`, keys `art:bestellen_id`; `confirm: true`)
+/// in one transaction, then marks the mail read (a failure there is only reported).
+async fn oc_apply(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::orderconf::ApplyInput>) -> R<J> {
+    if !b.confirm {
+        return Err(DomainError::Invalid("Übernehmen nur mit confirm: true".into()).into());
+    }
+    let r = domain::orderconf::apply(&st.db, &a, id, &b.aenderungen).await?;
+    let mail = crate::orderconfmail::mark_read(&st, id).await;
+    Ok(Json(json!({"ergebnis": r, "mail_hinweis": mail})))
+}
+
+#[derive(Deserialize)]
+struct OcStatusReq {
+    status: String,
+    grund: Option<String>,
+}
+
+/// Rejects or ignores an order confirmation, or opens it again (status `neu`).
+async fn oc_status(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OcStatusReq>) -> R<domain::orderconf::Head> {
+    Ok(Json(domain::orderconf::set_status(&st.db, &a, id, b.status.trim(), b.grund.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct OcAssignReq {
+    bestellen_id: Option<i64>,
+}
+
+/// Assigns a position by hand to an open order line of the supplier (null: automatic again).
+async fn oc_assign(State(st): State<Shared>, User(a): User, Path((id, nr)): Path<(i64, i64)>, Json(b): Json<OcAssignReq>) -> R<domain::orderconf::View> {
+    Ok(Json(domain::orderconf::assign_by_hand(&st.db, &a, id, nr, b.bestellen_id).await?))
+}
+
+/// A PDF attachment of an order confirmation.
+async fn oc_attachment(State(st): State<Shared>, Path((id, nr)): Path<(i64, i64)>) -> Result<Response, ApiError> {
+    let (name, typ, bytes) = domain::orderconf::attachment(&st.db, id, nr).await?;
+    stored_file(name, typ, bytes)
+}
+
+/// Completes a draft whose e-mail went out but which was not marked sent
+/// (nothing is sent again; `confirm: true`).
+async fn po_finish(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::purchase_order::Finished> {
+    confirmed(&c, "Versand abschließen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::purchase_order::finish(&st.db, &store, &a, id).await?))
+}
+
+async fn invoice_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::invoice::pdf(&st.db, &store, id).await?;
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        (header::CONTENT_TYPE, "application/pdf".to_string()),
+        (header::CONTENT_DISPOSITION, format!("inline; filename=\"{}\"", name.replace(['"', '\\', '\r', '\n'], "_"))),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
+}
+
+
 async fn list_orders(State(st): State<Shared>, Query(q): Query<OrderQ>) -> R<Vec<crate::db::Row>> {
     let f = orders::OrderFilter {
         archiv: q.archiv,
@@ -1210,6 +3142,7 @@ async fn list_orders(State(st): State<Shared>, Query(q): Query<OrderQ>) -> R<Vec
         variante_id: q.variante_id,
         q: q.q,
         limit: q.limit,
+        anzeige: q.anzeige.map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()),
     };
     Ok(Json(orders::list(&st.db, &f).await?))
 }
@@ -1224,6 +3157,8 @@ struct OrderQ {
     variante_id: Option<i64>,
     q: Option<String>,
     limit: Option<i64>,
+    /// Comma separated display states (`orders::DISPLAY`, e.g. ab_erhalten,abgeschlossen).
+    anzeige: Option<String>,
 }
 
 async fn create_order(State(st): State<Shared>, User(a): User, Json(b): Json<orders::NewOrder>) -> R<orders::OrderCreated> {
@@ -1252,6 +3187,48 @@ async fn order_status(State(st): State<Shared>, User(a): User, Path(id): Path<i6
 
 async fn order_receive(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<orders::Receive>) -> R<orders::Received> {
     Ok(Json(orders::receive(&st.db, &a, id, &b).await?))
+}
+
+/// The receipts of an order line (with what was taken back and their WE/RE).
+async fn order_receipts(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::we_re::LineReceipt>> {
+    Ok(Json(domain::we_re::line_receipts(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct ReverseBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::we_re::ReverseInput,
+}
+
+/// Takes back (part of) a goods receipt: withdrawal, order line, WE/RE reversal.
+async fn order_receipt_reverse(State(st): State<Shared>, User(a): User, Path(bewegung_id): Path<i64>, Json(b): Json<ReverseBody>) -> R<domain::we_re::Reversed> {
+    confirmed(&Confirm { confirm: b.confirm }, "Wareneingang zurücknehmen")?;
+    Ok(Json(domain::we_re::reverse_receipt(&st.db, &a, bewegung_id, &b.input).await?))
+}
+
+/// Goods receipt: the open deliveries (supplier and order number) for the choice.
+async fn deliveries_list(State(st): State<Shared>) -> R<Vec<domain::delivery::Summary>> {
+    Ok(Json(domain::delivery::open_deliveries(&st.db).await?))
+}
+
+/// Goods receipt: one delivery's open lines with suggested places (only reads; POST
+/// because a scanned code may be long and carry control characters).
+async fn delivery_open(State(st): State<Shared>, Json(b): Json<domain::delivery::Query>) -> R<domain::delivery::Delivery> {
+    if b.code.as_ref().is_some_and(|c| c.len() > 4000) {
+        return Err(DomainError::Invalid("Code zu lang".into()).into());
+    }
+    Ok(Json(domain::delivery::open(&st.db, &b).await?))
+}
+
+/// Goods receipt: the lines of the open delivery a code read during the put-away names.
+async fn delivery_match(State(st): State<Shared>, Json(b): Json<domain::delivery::Query>) -> R<domain::delivery::Match> {
+    let code = b.code.clone().unwrap_or_default();
+    if code.trim().is_empty() || code.len() > 4000 {
+        return Err(DomainError::Invalid("Code fehlt oder ist zu lang".into()).into());
+    }
+    Ok(Json(domain::delivery::match_code(&st.db, &b, &code).await?))
 }
 
 #[derive(Deserialize)]
@@ -1295,6 +3272,9 @@ pub async fn project_with_lock(st: &AppState, id: i64) -> anyhow::Result<J> {
         None
     });
     v["lock"] = serde_json::to_value(lock)?;
+    // the locks of the variant lines (elager-cli checkouts of their branches)
+    let all = domain::folderlocks::of_project_all(&st.db, &st.files, id).await.unwrap_or_default();
+    v["variant_locks"] = serde_json::to_value(all.into_iter().filter(|l| l.variant.is_some()).collect::<Vec<_>>())?;
     Ok(v)
 }
 
@@ -1303,7 +3283,7 @@ async fn folder_locks(State(st): State<Shared>) -> R<Vec<domain::folderlocks::Fo
     Ok(Json(domain::folderlocks::list(&st.db, &st.files).await?))
 }
 
-/// The ElageR user writing, for folder locks: None for the token, this computer
+/// The ElagER user writing, for folder locks: None for the token, this computer
 /// and an open server (no user, never the holder of a lock).
 pub fn lock_writer(access: &Access) -> Option<String> {
     match access {
@@ -1312,14 +3292,109 @@ pub fn lock_writer(access: &Access) -> Option<String> {
     }
 }
 
-async fn create_project(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
-    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
-    Ok(Json(json!({"id": id})))
+/// Takes the switch "Mail" (`mail`: true/false) out of a project body.
+fn take_mail_switch(b: &mut J) -> Result<Option<bool>, ApiError> {
+    match b.as_object_mut().and_then(|o| o.remove("mail")) {
+        None | Some(J::Null) => Ok(None),
+        Some(J::Bool(v)) => Ok(Some(v)),
+        // the GUI's form dialog sends checkboxes as 1/0
+        Some(J::Number(n)) if matches!(n.as_i64(), Some(0 | 1)) => Ok(Some(n.as_i64() == Some(1))),
+        Some(_) => Err(domain::invalid("mail: true oder false erwartet").into()),
+    }
 }
 
-async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {
-    projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
+async fn create_project(State(st): State<Shared>, User(a): User, Json(mut b): Json<J>) -> R<J> {
+    let mail = take_mail_switch(&mut b)?;
+    let id = projects::create(&st.db, &a, data_from_json(&b)?).await?;
+    // the switch and the folder after the project's transaction; never blocks the project
+    let mut hinweis = None;
+    if mail == Some(true) {
+        match domain::projectmail::set_active(&st.db, &a, id, true).await {
+            Ok(_) => crate::projectmail::spawn_sync(mail_ctx(&st), id),
+            Err(e) => hinweis = Some(format!("Projekt angelegt, Mail-Schalter nicht gesetzt: {e}")),
+        }
+    }
+    Ok(Json(json!({"id": id, "hinweis": hinweis})))
+}
+
+async fn update_project(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(mut b): Json<J>) -> R<J> {
+    let mail = take_mail_switch(&mut b)?;
+    let renamed = b.get("bezeichnung").is_some();
+    if b.as_object().is_some_and(|o| !o.is_empty()) {
+        projects::update(&st.db, &a, id, data_from_json(&b)?).await?;
+    }
+    if let Some(on) = mail {
+        domain::projectmail::set_active(&st.db, &a, id, on).await?;
+    }
+    // a new name renames the mail folder (switch on), in the background
+    if renamed || mail == Some(true) {
+        crate::projectmail::spawn_sync(mail_ctx(&st), id);
+    }
     Ok(ok())
+}
+
+/// The mail state of a project (switch, folder, last step) and whether an
+/// account can hold project folders.
+async fn project_mail(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    let state = domain::projectmail::get(&st.db, id).await?;
+    let konto = domain::mail_accounts::list(&st.db).await.map(|l| domain::mail_accounts::pick_imap(&l).map(|a| a.kurzname.clone())).unwrap_or(None);
+    Ok(Json(json!({
+        "verfuegbar": domain::projectmail::available(&*st.db.schema().await),
+        "mail": state,
+        "konto": konto,
+        "hinweis": konto.is_none().then_some(crate::projectmail::NO_ACCOUNT_NOTE),
+    })))
+}
+
+#[derive(Deserialize)]
+struct MailSwitch {
+    aktiv: bool,
+}
+
+/// Sets the switch "Mail" of a project; on: the folder is created in the background.
+async fn project_mail_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<MailSwitch>) -> R<domain::projectmail::State> {
+    let s = domain::projectmail::set_active(&st.db, &a, id, b.aktiv).await?;
+    if b.aktiv {
+        crate::projectmail::spawn_sync(mail_ctx(&st), s.projekt_id);
+    }
+    Ok(Json(s))
+}
+
+/// "Mailordner anlegen": the folder step now (idempotent; also the retry).
+async fn project_mail_folder(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::projectmail::State> {
+    let s = domain::projectmail::get(&st.db, id).await?;
+    if !s.aktiv {
+        return Err(domain::invalid("Mail ist für dieses Projekt ausgeschaltet: erst den Schalter „Mail“ einschalten").into());
+    }
+    Ok(Json(crate::projectmail::sync_now(&mail_ctx(&st), s.projekt_id).await?))
+}
+
+/// The mails of the project's folder (newest first).
+async fn project_mails(State(st): State<Shared>, Path(id): Path<i64>) -> R<crate::projectmail::Listing> {
+    Ok(Json(crate::projectmail::list(&mail_ctx(&st), id).await?))
+}
+
+/// One mail of the project's folder as plain text.
+async fn project_mail_read(State(st): State<Shared>, Path((id, uid)): Path<(i64, u32)>) -> R<crate::projectmail::MailText> {
+    Ok(Json(crate::projectmail::read(&mail_ctx(&st), id, uid).await?))
+}
+
+/// An attachment of a mail of the project's folder, always as download.
+async fn project_mail_attachment(State(st): State<Shared>, Path((id, uid, nr)): Path<(i64, u32, u32)>) -> Result<Response, ApiError> {
+    let (name, _, bytes) = crate::projectmail::attachment(&mail_ctx(&st), id, uid, nr).await?;
+    let ascii: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect();
+    let utf8 = percent_encoding::utf8_percent_encode(&name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut headers = HeaderMap::new();
+    for (k, v) in [
+        // never rendered in the browser: a download of bytes
+        (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{utf8}")),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        (header::CACHE_CONTROL, "private, no-store".to_string()),
+    ] {
+        headers.insert(k, v.parse().map_err(anyhow::Error::from)?);
+    }
+    Ok((headers, bytes).into_response())
 }
 
 /// Deleting into the trash and restoring move files on the server: the right
@@ -1365,32 +3440,67 @@ async fn projects_trash(State(st): State<Shared>) -> R<domain::projecttrash::Tra
 struct QtyQ {
     quantity: Option<f64>,
     use_related: Option<bool>,
+    /// `main` (default) or a variant: whose bill of materials.
+    line: Option<String>,
 }
 
 async fn project_availability(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<projects::Availability> {
-    Ok(Json(projects::availability(&st.db, id, q.quantity.unwrap_or(1.0)).await?))
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    Ok(Json(projects::availability_in(&st.db, id, &src, q.quantity.unwrap_or(1.0)).await?))
 }
 
 async fn project_summary(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<projects::Summary> {
-    Ok(Json(projects::summary(&st.db, id, q.quantity.unwrap_or(1.0)).await?))
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    Ok(Json(projects::summary_in(&st.db, id, &src, q.quantity.unwrap_or(1.0)).await?))
 }
 
 async fn project_produce(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(q): Json<QtyQ>) -> R<projects::ProductionResult> {
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
     Ok(Json(
-        projects::produce(&st.db, &a, id, q.quantity.unwrap_or(1.0), q.use_related.unwrap_or(false)).await?,
+        projects::produce_in(&st.db, &a, id, &src, q.quantity.unwrap_or(1.0), q.use_related.unwrap_or(false)).await?,
     ))
 }
 
 async fn project_order_missing(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(q): Json<QtyQ>) -> R<J> {
-    let r = projects::order_missing(&st.db, &a, id, q.quantity.unwrap_or(1.0)).await?;
+    let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
+    let r = projects::order_missing_in(&st.db, &a, id, &src, q.quantity.unwrap_or(1.0)).await?;
     Ok(Json(json!({"created": r})))
 }
 
 async fn project_bom(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(mut b): Json<projects::BomImport>) -> R<projects::BomResult> {
+    line_schematic(&st, id, &mut b).await?;
     let warnings = schematic_rows(&st, &mut b).await?;
     let mut r = projects::import_bom(&st.db, &a, id, &b).await?;
     r.warnings = warnings;
     Ok(Json(r))
+}
+
+/// The BOM import of a variant (`b.line`): without a source the root
+/// schematic of the variant's branch head (its read-only copy,
+/// [`domain::lineview`]); a schematic in such a copy names the commit it
+/// came from. Nothing to do for the main line.
+pub async fn line_schematic(st: &AppState, id: i64, b: &mut projects::BomImport) -> anyhow::Result<()> {
+    if domain::variants::is_main(domain::linebom::line_param(b.line.as_deref())?) {
+        return Ok(());
+    }
+    let given = b.schematic.as_deref().is_some_and(|p| !p.trim().is_empty()) || b.schematic_text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !b.csv.trim().is_empty();
+    if given {
+        if let Some(p) = b.schematic.as_deref().filter(|p| !p.trim().is_empty()) {
+            let name = b.line.clone().unwrap_or_default();
+            b.commit = domain::lineview::commit_of_copy(std::path::Path::new(p.trim()), id, &name);
+        }
+        return Ok(());
+    }
+    let dir = project_folder(st, id).await.map_err(ApiError::into_inner)?.ok_or_else(|| domain::conflict("Für dieses Projekt ist kein Projektordner eingetragen"))?;
+    let cache = st.files.snapshots.clone().ok_or_else(|| domain::conflict("Dateizugriff ist nicht eingerichtet"))?;
+    let snap = domain::lineview::snapshot(&st.db, id, &dir, &cache, b.line.as_deref().unwrap_or_default()).await?;
+    let root = std::path::PathBuf::from(&snap.path);
+    let sch = tokio::task::spawn_blocking(move || domain::lineview::root_schematic(&root))
+        .await?
+        .ok_or_else(|| domain::not_found(format!("Im Stand {} der Variante {} gibt es keinen Schaltplan (.kicad_sch)", &snap.commit[..snap.commit.len().min(7)], snap.line)))?;
+    b.schematic = Some(sch.display().to_string());
+    b.commit = Some(snap.commit);
+    Ok(())
 }
 
 /// Room for an uploaded schematic of MAX_FILE plus JSON escaping (default limit: 2 MB).
@@ -1465,7 +3575,16 @@ async fn project_assign(State(st): State<Shared>, User(a): User, Path(id): Path<
         Some(v) => Some(v.as_i64().ok_or_else(|| domain::invalid("variante_id: Variantennummer oder null"))?),
         None => return Err(domain::invalid("variante_id fehlt (null löst die Zuordnung)").into()),
     };
-    let n = projects::assign_positions(&st.db, &a, id, &ids, vid).await?;
+    // `line`: the positions of a variant's own BOM; given, it must be a name
+    let line = match b.get("line") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(s)) => domain::linebom::line_param(Some(s))?.filter(|l| !domain::variants::is_main(Some(l))),
+        Some(_) => return Err(domain::invalid("line: main oder der Name einer Variante").into()),
+    };
+    let n = match line {
+        Some(l) => domain::linebom::assign(&st.db, &a, id, l, &ids, vid).await?,
+        None => projects::assign_positions(&st.db, &a, id, &ids, vid).await?,
+    };
     Ok(Json(json!({"changed": n})))
 }
 
@@ -1488,7 +3607,7 @@ async fn printers_media(State(st): State<Shared>) -> R<Vec<crate::db::Row>> {
 
 #[derive(Deserialize)]
 struct MediaImport {
-    /// CSV text; without it the catalogue shipped with ElageR
+    /// CSV text; without it the catalogue shipped with ElagER
     csv: Option<String>,
     #[serde(default)]
     dry_run: bool,
@@ -1841,7 +3960,7 @@ async fn generic_get(State(st): State<Shared>, Path((t, id)): Path<(String, i64)
     Ok(Json(misc::generic_get(&st.db, &t, id).await?))
 }
 
-/// Connection and address of a printer decide where ElageR sends data: changed
+/// Connection and address of a printer decide where ElagER sends data: changed
 /// only locally, with the token or with the right `benutzer` (the status request
 /// trusts the table). The same values sent along again (the form sends the whole
 /// row) are no change.
@@ -1908,13 +4027,232 @@ async fn generic_delete(State(st): State<Shared>, access: Access, User(a): User,
 
 async fn photo(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     match misc::photo(&st.db, id).await? {
-        Some((bytes, mime)) => Ok((
-            [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=300".to_string())],
-            bytes,
-        )
-            .into_response()),
+        Some((bytes, mime)) => Ok(picture_response(bytes, mime)),
         None => Ok(StatusCode::NOT_FOUND.into_response()),
     }
+}
+
+/// A stored picture; an SVG (company logo) opened directly may run nothing and
+/// load nothing (sandbox, no sources).
+fn picture_response(bytes: Vec<u8>, mime: String) -> Response {
+    let mut r = ([(header::CONTENT_TYPE, mime.clone()), (header::CACHE_CONTROL, "private, max-age=300".to_string())], bytes).into_response();
+    if mime == "image/svg+xml" {
+        let h = r.headers_mut();
+        h.insert(header::CONTENT_SECURITY_POLICY, axum::http::HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"));
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, axum::http::HeaderValue::from_static("nosniff"));
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------
+// Own company (Einstellungen → Betrieb, table elager_firma)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct CompanyQ {
+    /// the version valid on this date (YYYY-MM-DD), default today
+    date: Option<String>,
+}
+
+/// The version valid today (or on `?date=`), all versions, and whether the
+/// table exists.
+async fn company_get(State(st): State<Shared>, Query(q): Query<CompanyQ>) -> R<J> {
+    use domain::sales_company as sc;
+    if !sc::available(&*st.db.schema().await) {
+        return Ok(Json(json!({"available": false, "firma": null, "versionen": []})));
+    }
+    let date = match q.date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => crate::db::value::parse_date(d).ok_or_else(|| DomainError::Invalid(format!("date: „{d}“ ist kein Datum (JJJJ-MM-TT)")))?,
+        None => domain::today(),
+    };
+    Ok(Json(json!({
+        "available": true,
+        "datum": date,
+        "heute": domain::today(),
+        "firma": sc::view_on(&st.db, date).await?,
+        "versionen": sc::versions(&st.db).await?,
+        "kontenrahmen": sc::charts(&st.db).await?,
+        "buchungsfaelle": sc::booking_cases().into_iter().map(|(k, l)| json!({"buchungsfall": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "konten": sc::accounts(&st.db, None).await?,
+        "bankkonten": sc::bank_accounts(&st.db, None, true).await?,
+        "kleinunternehmer_hinweis": sc::KLEINUNTERNEHMER_HINWEIS,
+        "logo_max": sc::LOGO_MAX,
+        "festschreibung": sc::period_lock(&st.db).await?,
+        // e-mail templates: stored (v25), their defaults and placeholders; mail status (no secrets)
+        "mail_vorlagen": sc::has_mail_templates(&*st.db.schema().await),
+        "mail_standard": mail_defaults(),
+        // the purchase order template (v27)
+        "mail_vorlagen_bestellung": sc::has_order_mail_templates(&*st.db.schema().await),
+        // the fallback [Mail] of the elager.ini; mail accounts: Einstellungen → Mail
+        "mail": ini_mail_status(&st).await,
+        // only a hint in the company form: a broken list must not stop it
+        "mailkonten": domain::mail_accounts::list(&st.db).await.map(|l| l.len()).unwrap_or_else(|e| {
+            tracing::warn!("Mailkonten nicht lesbar: {e:#}");
+            0
+        }),
+    })))
+}
+
+#[derive(Deserialize)]
+struct ValidateQ {
+    vat_id: Option<String>,
+    /// addresses: a VAT id outside the EU only warns
+    #[serde(default)]
+    foreign: bool,
+    iban: Option<String>,
+    bic: Option<String>,
+}
+
+/// Checks typed numbers without saving (form hints): per given key
+/// `{wert, warnung}` or `{fehler}` (`domain::validate`).
+async fn validate_numbers(Query(q): Query<ValidateQ>) -> R<J> {
+    use domain::validate as v;
+    let res = |r: anyhow::Result<v::Checked>| match r {
+        Ok(c) => json!({"wert": c.wert, "warnung": c.warnung}),
+        Err(e) => json!({"fehler": e.to_string()}),
+    };
+    let plain = |r: anyhow::Result<String>| res(r.map(|wert| v::Checked { wert, warnung: None }));
+    let mut out = serde_json::Map::new();
+    if let Some(s) = q.vat_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("vat_id".into(), res(if q.foreign { v::vat_id_foreign_ok(s) } else { v::vat_id(s) }));
+    }
+    if let Some(s) = q.iban.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("iban".into(), plain(v::iban(s)));
+    }
+    if let Some(s) = q.bic.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.insert("bic".into(), plain(v::bic(s)));
+    }
+    Ok(Json(J::Object(out)))
+}
+
+#[derive(Deserialize)]
+struct ReportQ {
+    #[serde(default)]
+    warnings: bool,
+}
+
+/// Stored VAT ids, IBANs and BICs that fail the check (read-only; customer IBANs masked).
+async fn validate_report(State(st): State<Shared>, Query(q): Query<ReportQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::validate::report(&st.db, q.warnings).await?)?))
+}
+
+#[derive(Deserialize)]
+struct PeriodLockB {
+    art: String,
+    #[serde(default)]
+    frist_tage: Option<i64>,
+}
+
+/// Chooses the period-lock mode of the journal, once (`domain::sales_company::set_period_lock`).
+async fn company_period_lock(State(st): State<Shared>, User(a): User, Json(b): Json<PeriodLockB>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::set_period_lock(&st.db, &a, &b.art, b.frist_tage).await?)?))
+}
+
+async fn company_versions(State(st): State<Shared>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::versions(&st.db).await?)?))
+}
+
+async fn company_one(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::get(&st.db, id).await?)?))
+}
+
+/// Saves company data (rules: `domain::sales_company::save`).
+async fn company_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save(&st.db, &a, &b).await?)?))
+}
+
+async fn company_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn company_logo(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    match domain::sales_company::logo(&st.db, id).await? {
+        Some((bytes, mime)) => Ok(picture_response(bytes, mime)),
+        None => Ok(StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+struct LogoQ {
+    file: Option<String>,
+}
+
+/// Upload of the logo: the raw picture (PNG, JPG, SVG) as request body.
+async fn company_logo_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Query(q): Query<LogoQ>, body: axum::body::Bytes) -> R<J> {
+    let f = domain::sales_company::set_logo(&st.db, &a, id, Some((body.to_vec(), q.file))).await?;
+    Ok(Json(json!({"logo_id": f, "firma": domain::sales_company::get(&st.db, id).await?})))
+}
+
+#[derive(Deserialize)]
+struct ChartQ {
+    chart: Option<String>,
+}
+
+async fn company_accounts(State(st): State<Shared>, Query(q): Query<ChartQ>) -> R<J> {
+    use domain::sales_company as sc;
+    Ok(Json(json!({"kontenrahmen": sc::charts(&st.db).await?, "konten": sc::accounts(&st.db, q.chart.as_deref()).await?})))
+}
+
+#[derive(Deserialize)]
+struct AccountB {
+    kontenrahmen: String,
+    buchungsfall: String,
+    konto: Option<String>,
+    bezeichnung: Option<String>,
+}
+
+async fn company_account_set(State(st): State<Shared>, User(a): User, Json(b): Json<AccountB>) -> R<J> {
+    let r = domain::sales_company::set_account(&st.db, &a, &b.kontenrahmen, &b.buchungsfall, b.konto.as_deref(), b.bezeichnung.as_deref()).await?;
+    Ok(Json(serde_json::to_value(r)?))
+}
+
+async fn company_account_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::delete_account(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize)]
+struct ImportB {
+    csv: String,
+    #[serde(default)]
+    overwrite: bool,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Imports an account CSV (a further chart): conflicts are reported, not
+/// overwritten unless `overwrite`.
+async fn company_accounts_import(State(st): State<Shared>, User(a): User, Json(b): Json<ImportB>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::import_accounts(&st.db, &a, &b.csv, b.overwrite, b.dry_run).await?)?))
+}
+
+#[derive(Deserialize)]
+struct BankQ {
+    #[serde(default)]
+    all: bool,
+}
+
+async fn company_banks(State(st): State<Shared>, Query(q): Query<BankQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::bank_accounts(&st.db, None, q.all).await?)?))
+}
+
+async fn company_bank_save(State(st): State<Shared>, User(a): User, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save_bank_account(&st.db, &a, None, &b).await?)?))
+}
+
+/// Bank accounts of an address (customer): only with the right `einstellungen`.
+async fn address_banks(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<BankQ>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::bank_accounts(&st.db, Some(id), q.all).await?)?))
+}
+
+async fn address_bank_save(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<J>) -> R<J> {
+    Ok(Json(serde_json::to_value(domain::sales_company::save_bank_account(&st.db, &a, Some(id), &b).await?)?))
+}
+
+async fn company_logo_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::sales_company::set_logo(&st.db, &a, id, None).await?;
+    Ok(Json(json!({"logo_id": null, "firma": domain::sales_company::get(&st.db, id).await?})))
 }
 
 #[derive(Deserialize)]
@@ -2059,7 +4397,7 @@ async fn files_upload(State(st): State<Shared>, access: Access, User(a): User, Q
     use crate::db::RowExt;
     let Some(dir) = st.files.handbuch.clone() else {
         return Err(DomainError::Conflict(
-            "Kein Handbuch-Ordner eingerichtet: unter Einstellungen → ElageR.ini → Dokumente → Handbuch-Ordner eintragen und ElageR neu starten".into(),
+            "Kein Handbuch-Ordner eingerichtet: unter Einstellungen → ElageR.ini → Dokumente → Handbuch-Ordner eintragen und ElagER neu starten".into(),
         )
         .into());
     };
@@ -2278,7 +4616,7 @@ async fn files_model(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Resul
         return Ok((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(json!({"error": format!(
-                "STEP-Datei ist mit {} MB zu groß für die Anzeige im Browser (höchstens {} MB). Lege daneben ein „{stem}.glb“ ab (Export aus dem CAD-Programm), dann zeigt ElageR dieses.",
+                "STEP-Datei ist mit {} MB zu groß für die Anzeige im Browser (höchstens {} MB). Lege daneben ein „{stem}.glb“ ab (Export aus dem CAD-Programm), dann zeigt ElagER dieses.",
                 len.div_ceil(1024 * 1024),
                 MAX_STEP / (1024 * 1024)
             )})),
@@ -2375,7 +4713,7 @@ async fn files_zip(State(st): State<Shared>, Query(q): Query<FilesQ>) -> Result<
 async fn project_dir(st: &AppState, raw: &str) -> Result<std::path::PathBuf, ApiError> {
     if !st.files.enabled() {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElageR neu starten".into(),
+            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElagER neu starten".into(),
         )
         .into());
     }
@@ -2416,15 +4754,110 @@ async fn project_release(
         None => Vec::new(),
     };
     if dir.is_some() {
-        // the tag is written into the folder's repository
-        domain::folderlocks::check_project(&st.db, &st.files, id, lock_writer(&access).as_deref()).await?;
+        // the tag is written into the folder's repository (on a variant: its branch)
+        check_line_lock(&st, id, b.variante.as_deref(), lock_writer(&access).as_deref()).await?;
     }
     Ok(Json(domain::revisions::release(&st.db, &a, id, &b, dir).await?))
 }
 
-async fn project_unfreeze(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+/// Refuses a release on line `variant` (None: main line) of project `id`
+/// while someone other than `writer` holds that line's lock.
+pub async fn check_line_lock(st: &AppState, id: i64, variant: Option<&str>, writer: Option<&str>) -> anyhow::Result<()> {
+    if domain::variants::is_main(variant) {
+        return domain::folderlocks::check_project(&st.db, &st.files, id, writer).await;
+    }
+    let l = domain::variants::find(&st.db, id, variant).await?;
+    match domain::folderlocks::of_line(&st.db, &st.files, id, Some(&l.name)).await? {
+        Some(lk) if !writer.is_some_and(|w| lk.held_by(w)) => Err(domain::folderlocks::locked_error(&lk)),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct LineQ {
+    #[serde(default)]
+    variant: Option<String>,
+}
+
+async fn project_unfreeze(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Query(q): Query<LineQ>) -> R<J> {
+    if let Some(v) = q.variant.filter(|v| !domain::variants::is_main(Some(v))) {
+        let vid = domain::revisions::unfreeze_variant(&st.db, &a, id, &v).await?;
+        return Ok(Json(json!({"ok": true, "variant": v, "was_frozen_at": vid})));
+    }
     let copy = domain::revisions::unfreeze(&st.db, &a, id).await?;
     Ok(Json(json!({"ok": true, "copy_id": copy})))
+}
+
+/// The lines of a project (main and variants) with the lock of each.
+async fn project_variants(State(st): State<Shared>, Path(id): Path<i64>) -> R<J> {
+    let lines = domain::variants::list(&st.db, id).await?;
+    let locks = domain::folderlocks::of_project_all(&st.db, &st.files, id).await.unwrap_or_default();
+    let out: Vec<J> = lines
+        .into_iter()
+        .map(|l| {
+            let lock = locks.iter().find(|k| k.variant.as_deref().map(str::to_lowercase) == l.variant().map(str::to_lowercase));
+            let mut v = serde_json::to_value(&l).unwrap_or_default();
+            v["lock"] = serde_json::to_value(lock).unwrap_or_default();
+            v
+        })
+        .collect();
+    Ok(Json(json!({"lines": out, "available": domain::variants::available(&*st.db.schema().await)})))
+}
+
+/// Creates a variant: its branch in the project's repository (under the
+/// folder's guard: no push in between), then its row.
+pub async fn create_line_variant(st: &AppState, actor: &domain::Actor, id: i64, nv: &domain::variants::NewVariant) -> Result<domain::variants::Line, ApiError> {
+    let dir = project_folder(st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen – Varianten brauchen sein Git-Repository".into()))?;
+    let _g = domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, &dir).unwrap_or_else(|| dir.clone())]).await;
+    Ok(domain::variants::create(&st.db, actor, id, &dir, nv).await?)
+}
+
+/// Deletes a variant (its branch kept as a ref, see [`domain::variants::delete`]).
+pub async fn delete_line_variant(st: &AppState, actor: &domain::Actor, id: i64, name: &str) -> Result<domain::variants::Deleted, ApiError> {
+    // an unreachable folder is an error, not "no folder": the branch must be
+    // checked and kept, never left behind (variants::delete refuses without it)
+    let dir = project_folder(st, id).await?;
+    let _g = match &dir {
+        Some(d) => domain::folderlocks::guard(&[domain::folderlocks::key(&st.files, d).unwrap_or_else(|| d.clone())]).await,
+        None => Vec::new(),
+    };
+    Ok(domain::variants::delete(&st.db, &st.files, actor, id, dir.as_deref(), name).await?)
+}
+
+async fn project_variant_create(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::variants::NewVariant>) -> R<domain::variants::Line> {
+    Ok(Json(create_line_variant(&st, &a, id, &b).await?))
+}
+
+#[derive(Deserialize)]
+struct VariantUpdate {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+async fn project_variant_update(State(st): State<Shared>, User(a): User, Path((id, name)): Path<(i64, String)>, Json(b): Json<VariantUpdate>) -> R<domain::variants::Line> {
+    Ok(Json(domain::variants::set_display_name(&st.db, &a, id, Some(&name), b.display_name.as_deref()).await?))
+}
+
+async fn project_variant_delete(State(st): State<Shared>, User(a): User, Path((id, name)): Path<(i64, String)>) -> R<domain::variants::Deleted> {
+    Ok(Json(delete_line_variant(&st, &a, id, &name).await?))
+}
+
+/// Metadata (Bezeichnung, Beschreibung, Status, Bearbeiter) of an existing
+/// version, like the MCP tool update_project_revision: frozen projects too,
+/// version, revision, tag and repository untouched. Answered like one version
+/// of the revisions overview.
+async fn project_revision_update(State(st): State<Shared>, User(a): User, Path((id, vid)): Path<(i64, i64)>, Json(m): Json<domain::revisions::MetaChange>) -> R<J> {
+    let row = domain::revisions::update_meta(&st.db, &a, id, vid, &m).await?;
+    // saved: the answer is built from the row; without folder no tag state
+    let dir = project_folder(&st, id).await.ok().flatten();
+    let line = domain::variants::line_of_version(&st.db, vid).await.unwrap_or(None);
+    // the line's frozen state afterwards: "storniert" may have moved it
+    let frozen = domain::revisions::line_frozen(&st.db, id, line.as_deref()).await.ok().flatten();
+    let mut j = domain::revisions::describe(row, line, dir.as_deref()).await;
+    j["line_frozen"] = serde_json::to_value(frozen).unwrap_or_default();
+    Ok(Json(j))
 }
 
 async fn project_revision_positions(State(st): State<Shared>, Path((id, vid)): Path<(i64, i64)>) -> R<Vec<crate::db::Row>> {
@@ -2439,6 +4872,30 @@ async fn project_revision_snapshot(State(st): State<Shared>, Path((id, vid)): Pa
     let cache = st.files.snapshots.clone().ok_or_else(|| DomainError::Conflict("Dateizugriff ist nicht eingerichtet".into()))?;
     let path = domain::revisions::snapshot(&st.db, id, vid, &dir, &cache).await?;
     Ok(Json(json!({"path": path.display().to_string()})))
+}
+
+/// Read-only copy of the head of a variant's branch: its path is used like the
+/// project folder (files, 3D, Gerber view); reading the project is enough.
+async fn project_variant_snapshot(State(st): State<Shared>, Path((id, name)): Path<(i64, String)>) -> R<domain::lineview::LineSnapshot> {
+    let dir = project_folder(&st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
+    let cache = st.files.snapshots.clone().ok_or_else(|| DomainError::Conflict("Dateizugriff ist nicht eingerichtet".into()))?;
+    let mut snap = domain::lineview::snapshot(&st.db, id, &dir, &cache, &name).await?;
+    if !crate::dav::roots(&st.files).is_empty() {
+        snap.dav = Some(crate::dav::variant_location(id, &snap.line));
+    }
+    Ok(Json(snap))
+}
+
+/// The bill of materials of a variant (its own positions).
+async fn project_variant_positions(State(st): State<Shared>, Path((id, name)): Path<(i64, String)>) -> R<Vec<crate::db::Row>> {
+    Ok(Json(domain::linebom::positions(&st.db, id, &name).await?))
+}
+
+async fn project_variant_position_delete(State(st): State<Shared>, User(a): User, Path((id, name, pos)): Path<(i64, String, i64)>) -> R<J> {
+    domain::linebom::delete_position(&st.db, &a, id, &name, pos).await?;
+    Ok(ok())
 }
 
 /// Files of a released revision as ZIP (`git archive` of its tag).
@@ -2470,6 +4927,94 @@ async fn project_revision_archive(State(st): State<Shared>, Path((id, vid)): Pat
         bytes,
     )
         .into_response())
+}
+
+/// State of a Gerber ZIP: `version` = that release's git tag; without it the
+/// head of `line` (default main) – the "Arbeitsstand" of the project view.
+#[derive(Deserialize, Default)]
+struct GerberQ {
+    version: Option<i64>,
+    line: Option<String>,
+}
+
+async fn gerber_plan(st: &AppState, id: i64, q: &GerberQ) -> Result<domain::gerberzip::Plan, ApiError> {
+    let dir = project_folder(st, id)
+        .await?
+        .ok_or_else(|| DomainError::Conflict("Für dieses Projekt ist kein Projektordner eingetragen".into()))?;
+    let line = domain::linebom::line_param(q.line.as_deref())?;
+    Ok(domain::gerberzip::plan(&st.db, &st.files, id, &dir, q.version, line).await?)
+}
+
+/// Name and files of the Gerber ZIP of a state (nothing packed).
+async fn project_gerber_info(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<GerberQ>) -> R<domain::gerberzip::Plan> {
+    Ok(Json(gerber_plan(&st, id, &q).await?))
+}
+
+#[derive(Deserialize, Default)]
+struct RegenerateB {
+    line: Option<String>,
+}
+
+/// "Gerber neu erzeugen": Gerber and drill files of the head of a line made
+/// again with kicad-cli and committed to its branch ([`crate::gerberregen`]).
+async fn project_gerber_regenerate(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, b: Option<Json<RegenerateB>>) -> R<crate::gerberregen::Regenerated> {
+    let line = b.and_then(|Json(b)| b.line);
+    domain::linebom::line_param(line.as_deref())?;
+    Ok(Json(crate::gerberregen::regenerate_project(&st, a, id, line).await?))
+}
+
+/// "Gerber als ZIP": only the Gerber, drill and job files of the state, read
+/// from its git tag (see [`domain::gerberzip`]); 404 when it has none.
+async fn project_gerber_zip(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<GerberQ>) -> Result<Response, ApiError> {
+    let plan = gerber_plan(&st, id, &q).await?;
+    if plan.files.is_empty() {
+        return Ok((StatusCode::NOT_FOUND, Json(json!({"error": domain::gerberzip::NONE}))).into_response());
+    }
+    static ZIPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _permit = ZIPS.acquire().await.map_err(anyhow::Error::from)?;
+    let bytes = domain::gerberzip::build(&plan, MAX_FILE).await?;
+    let enc = percent_encoding::utf8_percent_encode(&plan.name, percent_encoding::NON_ALPHANUMERIC).to_string();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{enc}")),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::REFERRER_POLICY, "no-referrer".to_string()),
+            (header::HeaderName::from_static("x-elager-file"), enc),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// Order history of a project (tab "Bestellungen").
+async fn project_orders(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::projectorders::History> {
+    Ok(Json(domain::projectorders::history(&st.db, id).await?))
+}
+
+#[derive(Deserialize)]
+struct OrderGerberB {
+    /// None: remove the Gerber ZIP from the line
+    project_id: Option<i64>,
+    version_id: Option<i64>,
+    line: Option<String>,
+}
+
+/// The Gerber ZIP (file name only) of an order line: printed in the purchase
+/// order and its e-mail; nothing is attached.
+async fn order_gerber(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OrderGerberB>) -> R<J> {
+    let name = match b.project_id {
+        None => None,
+        Some(pid) => {
+            let plan = gerber_plan(&st, pid, &GerberQ { version: b.version_id, line: b.line.clone() }).await?;
+            if plan.files.is_empty() {
+                return Err(DomainError::NotFound(domain::gerberzip::NONE.into()).into());
+            }
+            Some(plan.name)
+        }
+    };
+    orders::set_gerber(&st.db, &a, id, name.as_deref(), b.project_id).await?;
+    Ok(Json(json!({"ok": true, "gerber": name})))
 }
 
 #[derive(Deserialize)]
@@ -2577,7 +5122,7 @@ async fn project_folder_zip(
 pub fn refuse_doc_root(st: &AppState, dir: &std::path::Path) -> Result<(), ApiError> {
     if st.files.roots.iter().any(|r| std::fs::canonicalize(dir).is_ok_and(|d| &d == r)) {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist ein ganzer freigegebener Dokumentordner – ein Repository legt ElageR nur in einem Projektordner an".into(),
+            "Der Projektordner ist ein ganzer freigegebener Dokumentordner – ein Repository legt ElagER nur in einem Projektordner an".into(),
         )
         .into());
     }
@@ -2686,7 +5231,7 @@ async fn gerbers(State(st): State<Shared>, Query(q): Query<FilesQ>) -> R<J> {
 /// Open the project's Gerber set in KiCad's GerbView on this machine.
 async fn open_gerbview(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("GerbView öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("GerbView öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     let root = project_dir(&st, &b.path).await?;
     let fa = st.files.clone();
@@ -2744,7 +5289,7 @@ async fn login(State(st): State<Shared>, req: axum::extract::Request) -> Respons
         }
         Err(e) => {
             let (code, msg) = match e {
-                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElageR-Erweiterung v14 fehlt)".to_string()),
+                LoginError::NotSetUp => (StatusCode::CONFLICT, "Anmeldung ist nicht eingerichtet (ElagER-Erweiterung v14 fehlt)".to_string()),
                 LoginError::TooMany => (StatusCode::TOO_MANY_REQUESTS, crate::auth::TOO_MANY.to_string()),
                 LoginError::Wait(s) => (StatusCode::TOO_MANY_REQUESTS, format!("Zu viele Fehlversuche für diesen Benutzernamen – nächster Versuch in {s} s möglich")),
                 LoginError::Failed => (StatusCode::UNAUTHORIZED, crate::auth::LOGIN_FAILED.to_string()),
@@ -2871,6 +5416,24 @@ async fn roles_delete(State(st): State<Shared>, access: Access, User(a): User, P
     crate::auth::delete_role(&st.db, &a, id).await?;
     st.auth.changed();
     Ok(ok())
+}
+
+#[cfg(test)]
+mod stored_file_tests {
+    use super::*;
+
+    /// A file name with umlauts gives a valid header (no 500): ASCII fallback plus `filename*`.
+    #[test]
+    fn non_ascii_file_name() {
+        for (typ, disp) in [("image/jpeg", "attachment"), ("application/pdf", "inline")] {
+            let r = stored_file("Quittung_Bäcker.jpg".into(), typ.into(), vec![1, 2, 3]).unwrap_or_else(|_| panic!("{typ}"));
+            let h = r.headers().get(header::CONTENT_DISPOSITION).unwrap().to_str().unwrap().to_string();
+            assert_eq!(h, format!("{disp}; filename=\"Quittung_B_cker.jpg\"; filename*=UTF-8''Quittung%5FB%C3%A4cker%2Ejpg"));
+        }
+        let h = content_disposition("attachment", "a\"b\r\n.pdf");
+        assert!(h.parse::<header::HeaderValue>().is_ok(), "{h}");
+        assert!(h.starts_with("attachment; filename=\"a_b__.pdf\""), "{h}");
+    }
 }
 
 #[cfg(test)]
@@ -3251,15 +5814,15 @@ struct OpenKicad {
 }
 
 /// Opens the KiCad project of a folder/file with the desktop's default program.
-/// Only when ElageR listens on loopback (a remote browser would start KiCad on the
+/// Only when ElagER listens on loopback (a remote browser would start KiCad on the
 /// server, not on its own machine) and only inside the released document folders.
 async fn open_kicad(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("KiCad öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("KiCad öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     if !st.files.enabled() {
         return Err(DomainError::Conflict(
-            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElageR neu starten".into(),
+            "Der Projektordner ist nicht freigegeben: unter Einstellungen → ElageR.ini → Dateien → DocRoot den Ordner eintragen (z. B. ~/Nextcloud/KiCAD) und ElagER neu starten".into(),
         )
         .into());
     }
@@ -3294,11 +5857,11 @@ async fn open_kicad(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> 
 }
 
 /// Opens a SolidCraft design (`.sc`) or a STEP file in SolidCraft. Like KiCad only
-/// when ElageR and the browser are on the same computer, and only inside the released
+/// when ElagER and the browser are on the same computer, and only inside the released
 /// document folders.
 async fn open_solidcraft(State(st): State<Shared>, Json(b): Json<OpenKicad>) -> R<J> {
     if !st.loopback_only {
-        return Err(DomainError::Conflict("SolidCraft öffnen geht nur, wenn ElageR auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
+        return Err(DomainError::Conflict("SolidCraft öffnen geht nur, wenn ElagER auf diesem Rechner läuft (--bind 127.0.0.1)".into()).into());
     }
     let file = resolve_blocking(&st, &b.path)
         .await?
@@ -3491,7 +6054,7 @@ impl tokio::io::AsyncRead for HeldReader {
 async fn datasheets_ready(st: &AppState, write: bool) -> Result<(), ApiError> {
     if !domain::datasheets::available(&*st.db.schema().await) {
         return Err(DomainError::Conflict(format!(
-            "Datenblätter brauchen die ElageR-Erweiterung v{} (Tabelle {})",
+            "Datenblätter brauchen die ElagER-Erweiterung v{} (Tabelle {})",
             domain::datasheets::MIN_DDL_VERSION,
             domain::datasheets::TABLE
         ))
@@ -3580,6 +6143,9 @@ fn settings_proxy_allowed(id: &str, b: &crate::settings::Save) -> bool {
         })
 }
 
+/// Passwords of the mail accounts are never taken over the network.
+const MAIL_PASSWORD_UI: &str = "Passwörter der Mailkonten ([Mail.<Kurzname>] Passwort/PasswortDatei) nimmt ElagER nicht über die Oberfläche an: direkt in der elager.ini des Servers eintragen (z. B. sudoedit)";
+
 async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<String>, Json(b): Json<crate::settings::Save>) -> R<J> {
     server_tools_allowed(&st, &access, SETTINGS)?;
     server_tools_allowed(&st, &access, &[settings_right(&id, &b)])?;
@@ -3589,9 +6155,12 @@ async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, P
     if st.auth.behind_proxy && !settings_proxy_allowed(&id, &b) {
         return Err(DomainError::Forbidden("Hinter einem Reverse-Proxy sind im Browser nur KI-Server, Websuche und Shop-Zugänge änderbar; alles andere per sudoedit an der Datei".into()).into());
     }
+    if id == "elager" && b.changes.iter().any(|c| c.value.is_some() && crate::mail::is_account_section(&c.section) && ["passwort", "passwortdatei"].contains(&c.key.trim().to_ascii_lowercase().as_str())) {
+        return Err(DomainError::Forbidden(MAIL_PASSWORD_UI.into()).into());
+    }
     let (path, schema, private) = settings_file(&st, &id)?;
     let Some(path) = path else {
-        return Err(DomainError::Invalid("Keine EleLa.ini: ElageR wurde mit --db gestartet".into()).into());
+        return Err(DomainError::Invalid("Keine EleLa.ini: ElagER wurde mit --db gestartet".into()).into());
     };
     let shown = path.display().to_string();
     let keys: Vec<String> = b.changes.iter().map(|c| format!("[{}] {}", c.section, c.key)).collect();
@@ -3755,6 +6324,436 @@ mod login_tests {
             ui: Default::default(),
             auth: Arc::new(crate::auth::Auth::new(true, false)),
         })
+    }
+
+    /// A project with the switch "Mail" on is created even when no account
+    /// can hold its folder; the switch goes through REST, off by default.
+    #[tokio::test]
+    async fn project_mail_switch_never_blocks_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), true, None);
+        let Json(r) = create_project(State(st.clone()), User(Actor::new("t")), Json(json!({"bezeichnung": "Mit Mail", "mail": true}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        let id = r["id"].as_i64().unwrap();
+        assert!(r["hinweis"].is_null());
+        assert!(domain::projectmail::state_of(&db, id).await.unwrap().aktiv);
+        // the folder step: no account, a note, never an error
+        let s = crate::projectmail::sync_now(&mail_ctx(&st), id).await.unwrap();
+        assert_eq!(s.status.as_deref(), Some(domain::projectmail::NO_ACCOUNT));
+        let Json(m) = project_mail(State(st.clone()), Path(id)).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(m["mail"]["aktiv"].as_bool().unwrap() && m["konto"].is_null() && m["hinweis"].is_string());
+        // without the flag: off
+        let Json(r) = create_project(State(st.clone()), User(Actor::new("t")), Json(json!({"bezeichnung": "Ohne"}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        let other = r["id"].as_i64().unwrap();
+        assert!(!domain::projectmail::state_of(&db, other).await.unwrap().aktiv);
+        let Json(s) = project_mail_set(State(st.clone()), User(Actor::new("t")), Path(other), Json(MailSwitch { aktiv: true })).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(s.aktiv);
+        // a rename with the switch on is only a background step for the project
+        let _ = update_project(State(st.clone()), User(Actor::new("t")), Path(other), Json(json!({"bezeichnung": "Umbenannt", "mail": false}))).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(!domain::projectmail::state_of(&db, other).await.unwrap().aktiv);
+        assert!(project_mail_folder(State(st.clone()), Path(other)).await.is_err(), "switch off: no folder step");
+        let Json(l) = project_mails(State(st.clone()), Path(other)).await.unwrap_or_else(|e| panic!("{}", e.0));
+        assert!(l.mails.is_empty() && l.hinweis.unwrap().contains("ausgeschaltet"));
+        assert!(create_project(State(st), User(Actor::new("t")), Json(json!({"bezeichnung": "X", "mail": "ja"}))).await.is_err());
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/3/mails"), Some(crate::auth::Right::Projekte));
+        assert_eq!(route_right(&axum::http::Method::PUT, "/projects/3/mail"), Some(crate::auth::Right::Projekte));
+    }
+
+    /// The SMTP password of elager.ini never shows up in any answer (info,
+    /// company, settings, connection test, address e-mails); writing the
+    /// addresses needs the right `teile`, the test `einstellungen`.
+    #[tokio::test]
+    async fn mail_password_never_in_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung, EMail, Kunde) VALUES (5, 'Kunde', 'k@example.com', 1)").await.unwrap();
+        let ini = dir.path().join("elager.ini");
+        // port 9 (discard) on loopback: refused at once, nothing leaves the machine
+        std::fs::write(&ini, "[Mail]\nServer=127.0.0.1\nPort=9\nSicherheit=tls\nBenutzer=werkstatt-login\nPasswort=Sehr-Geheim-42\nAbsender=rechnung@example.org\n").unwrap();
+        let st = state(db, true, Some("tok"));
+        let st = Arc::new(AppState { elager_ini: ini, ..Arc::try_unwrap(st).ok().unwrap() });
+        let addr = serve(st).await;
+        let auth = [("Authorization", "Bearer tok")];
+        let mut seen = String::new();
+        for (m, p, body) in [
+            ("GET", "/api/info", ""),
+            ("GET", "/api/company", ""),
+            ("GET", "/api/settings", ""),
+            ("POST", "/api/settings/mail/test", "{}"),
+            ("PUT", "/api/addresses/5/emails", r#"[{"zweck": "rechnung", "email": "buchhaltung@example.com", "bemerkung": "Frau X"}]"#),
+            ("GET", "/api/addresses/5/emails", ""),
+        ] {
+            let r = http(addr, m, p, &auth, body).await;
+            assert_eq!(r.status, 200, "{m} {p}: {}", r.body);
+            seen.push_str(&r.body);
+        }
+        assert!(!seen.contains("Sehr-Geheim-42"), "{seen}");
+        let info = http(addr, "GET", "/api/info", &auth, "").await.json();
+        assert_eq!(info["mail"], json!({"configured": true, "relay": false, "absender": "rechnung@example.org", "konto": null}));
+        assert!(!info.to_string().contains("werkstatt-login"));
+        let e = http(addr, "GET", "/api/addresses/5/emails", &auth, "").await.json();
+        assert_eq!(e["emails"][0]["email"], "buchhaltung@example.com");
+        let t = http(addr, "POST", "/api/settings/mail/test", &auth, "{}").await.json();
+        assert_eq!(t["ok"], false, "{t}");
+        assert_eq!(route_right(&axum::http::Method::PUT, "/addresses/5/emails"), Some(crate::auth::Right::Teile));
+        assert_eq!(route_right(&axum::http::Method::POST, "/sales/invoices/5/send"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::GET, "/sales/invoices/5/mail"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
+        // offers: the right of invoices, also for reading
+        for m in [axum::http::Method::GET, axum::http::Method::POST, axum::http::Method::PUT, axum::http::Method::DELETE] {
+            for p in ["/sales/offers", "/sales/offers/5", "/sales/offers/5/send", "/sales/offers/5/pdf", "/sales/offers/settings"] {
+                assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
+            }
+        }
+    }
+
+    /// Mail accounts (Einstellungen → Mail): the password stays in the ini and
+    /// never shows up; a user with `einstellungen` edits the account but not its
+    /// connection while a password is in the ini; the generic ini editor refuses
+    /// account passwords; sending picks the account by purpose. No real mail
+    /// server: the tests connect to port 9 on loopback (refused at once).
+    #[tokio::test]
+    async fn mail_accounts_rights_and_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ini = dir.path().join("elager.ini");
+        std::fs::write(&ini, "[Mail.blacksmith]\nServer=127.0.0.1\nPasswort=Konto-Geheim-7\n").unwrap();
+        let a = Actor::new("t");
+        crate::auth::create_role(&db, &a, &crate::auth::RoleInput { name: Some("Buero".into()), rechte: Some(vec!["einstellungen".into()]), info: None }).await.unwrap();
+        add_user(&db, "chef", "admin").await;
+        add_user(&db, "buero", "Buero").await;
+        add_user(&db, "leser", "lesen").await;
+        let st = state(db, true, None);
+        let st = Arc::new(AppState { elager_ini: ini.clone(), ..Arc::try_unwrap(st).ok().unwrap() });
+        let addr = serve(st).await;
+        let origin = format!("http://{addr}");
+        let chef = login(addr, "chef").await;
+        let chef = [("Cookie", chef.as_str()), ("Origin", origin.as_str())];
+        let body = json!({"kurzname": "blacksmith", "absender_email": "blacksmith@example.org", "absender_name": "Schmiede", "smtp_server": "127.0.0.1", "smtp_port": 9,
+            "smtp_sicherheit": "tls", "smtp_benutzer": "blacksmith@example.org", "imap_server": "127.0.0.1", "imap_port": 9, "zwecke": ["rechnungsversand"]});
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &body.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let k = r.json();
+        let id = k["id"].as_i64().unwrap();
+        assert_eq!(k["passwort_in_ini"], true, "{k}");
+        assert_eq!(k["ini_zeilen"][0], "[Mail.blacksmith]");
+        assert_eq!(k["ini_zeilen"][1], "Server=127.0.0.1", "the password is bound to the server");
+        assert_eq!(k["ini_zeilen"][2], "Port=9");
+        assert_eq!(k["ini_zeilen"][3], "TLS=tls");
+        assert_eq!(k["standard"], false, "never the default by itself");
+        // a password is never taken
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &json!({"id": id, "passwort": "neu"}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "PUT", "/api/settings/elager", &chef, &json!({"fingerprint": "", "changes": [{"section": "Mail.blacksmith", "key": "Passwort", "value": "neu"}]}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("Konto-Geheim-7"), "ini unchanged");
+        // sending of invoices uses the account (its purpose); purchase orders stay with the ini (no default)
+        let info = http(addr, "GET", "/api/info", &chef, "").await.json();
+        assert_eq!(info["mail"]["konto"], "blacksmith", "{info}");
+        assert_eq!(info["mail"]["configured"], true, "{info}");
+        assert_eq!(info["mail"]["absender"], "Schmiede <blacksmith@example.org>");
+        assert_eq!(info["mail_bestellungen"]["konto"], json!(null), "{info}");
+        // the office: reads and edits, but not the connection
+        let buero = login(addr, "buero").await;
+        let buero = [("Cookie", buero.as_str()), ("Origin", origin.as_str())];
+        let r = http(addr, "GET", "/api/mail-accounts", &buero, "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let all = r.json();
+        assert_eq!(all["verwendung"][0], json!({"zweck": "rechnungsversand", "konto": "blacksmith"}));
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "bezeichnung": "Versand", "zwecke": ["rechnungsversand", "bestellungen"]}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let info = http(addr, "GET", "/api/info", &chef, "").await.json();
+        assert_eq!(info["mail_bestellungen"]["konto"], "blacksmith", "{info}");
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": id, "smtp_server": "mail.example.com"}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("Benutzer"), "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"kurzname": "BLACKSMITH2", "absender_email": "x@example.org"}).to_string()).await;
+        assert_eq!(r.status, 200, "a new account without a password in the ini: {}", r.body);
+        let neu = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": neu, "kurzname": "blacksmith"}).to_string()).await;
+        assert_eq!(r.status, 409, "the name is taken: {}", r.body);
+        // connection tests: refused port, a clear answer without the password
+        for art in ["smtp", "imap"] {
+            let r = http(addr, "POST", &format!("/api/mail-accounts/{id}/test"), &buero, &json!({"art": art}).to_string()).await;
+            assert_eq!(r.status, 200, "{art}: {}", r.body);
+            assert_eq!(r.json()["ok"], false, "{art}: {}", r.body);
+        }
+        let r = http(addr, "DELETE", &format!("/api/mail-accounts/{neu}"), &buero, "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        // reading only: no access to the accounts
+        let leser = login(addr, "leser").await;
+        let r = http(addr, "GET", "/api/mail-accounts", &[("Cookie", leser.as_str())], "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let mut seen = String::new();
+        for p in ["/api/mail-accounts", "/api/info", "/api/company", "/api/settings"] {
+            seen.push_str(&http(addr, "GET", p, &chef, "").await.body);
+        }
+        assert!(!seen.contains("Konto-Geheim-7"), "{seen}");
+        assert_eq!(route_right(&axum::http::Method::GET, "/mail-accounts"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::POST, "/mail-accounts/3/test"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&axum::http::Method::DELETE, "/mail-accounts/3"), Some(crate::auth::Right::Einstellungen));
+    }
+
+    /// Personal mailbox, profile and footer (v45): an administrator links a
+    /// mailbox to a user, nobody else, and only an administrator changes,
+    /// deletes or tests it; it has no purposes and is never the default; the
+    /// owner sends through it (the others through the purpose account),
+    /// changes only display name and folders, sets its password into the
+    /// elager.ini (never shown, never in an answer; a file that cannot be
+    /// written is a 409) and the own contact data; someone else's mailbox
+    /// stays closed in the mail app; access without a login acts only for
+    /// `[Mail] KiBenutzer`, never for a name it sends; only the
+    /// administration right changes the footer.
+    #[tokio::test]
+    async fn personal_mailbox_profile_and_footer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Kleinunternehmer) VALUES ('2020-01-01', 'Musterwerkstatt Elektronik', 0)").await.unwrap();
+        let conf = dir.path().join("conf");
+        std::fs::create_dir(&conf).unwrap();
+        let ini = conf.join("elager.ini");
+        std::fs::write(&ini, "; ElagER\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n").unwrap();
+        let a = Actor::new("t");
+        crate::auth::create_role(&db, &a, &crate::auth::RoleInput { name: Some("Buero".into()), rechte: Some(vec!["einstellungen".into(), "mail".into()]), info: None }).await.unwrap();
+        add_user(&db, "chef", "admin").await;
+        add_user(&db, "anna", "Buero").await;
+        add_user(&db, "buero", "Buero").await;
+        add_user(&db, "bernd", "Buero").await;
+        let anna_id = crate::auth::list_users(&db).await.unwrap().iter().find(|u| u.name == "anna").unwrap().id;
+        let bernd_id = crate::auth::list_users(&db).await.unwrap().iter().find(|u| u.name == "bernd").unwrap().id;
+        let st = state(db, true, None);
+        let st = Arc::new(AppState { elager_ini: ini.clone(), ..Arc::try_unwrap(st).ok().unwrap() });
+        let st2 = st.clone();
+        let addr = serve(st).await;
+        let origin = format!("http://{addr}");
+        let (chef, anna, buero) = (login(addr, "chef").await, login(addr, "anna").await, login(addr, "buero").await);
+        let chef = [("Cookie", chef.as_str()), ("Origin", origin.as_str())];
+        let anna = [("Cookie", anna.as_str()), ("Origin", origin.as_str())];
+        let buero = [("Cookie", buero.as_str()), ("Origin", origin.as_str())];
+        let mut seen = String::new();
+        let company = json!({"kurzname": "rechnung", "absender_email": "rechnung@example.org", "smtp_server": "127.0.0.1", "smtp_port": 9, "smtp_sicherheit": "tls", "zwecke": ["rechnungsversand"]});
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &company.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let company_id = r.json()["id"].as_i64().unwrap();
+        // a user without the administration right links no mailbox
+        let own = json!({"kurzname": "anna", "absender_email": "anna@example.org", "smtp_server": "127.0.0.1", "smtp_port": 9, "smtp_sicherheit": "tls", "benutzer_id": anna_id});
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &own.to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": company_id, "benutzer_id": anna_id, "zwecke": []}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &own.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let anna_acc = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &json!({"id": company_id, "benutzer_id": anna_id, "zwecke": []}).to_string()).await;
+        assert_eq!(r.status, 409, "one per user: {}", r.body);
+        // a personal mailbox serves only its owner: no purposes, never the default
+        for bad in [json!({"id": anna_acc, "zwecke": ["rechnungsversand"]}), json!({"id": anna_acc, "standard": true})] {
+            let r = http(addr, "POST", "/api/mail-accounts", &chef, &bad.to_string()).await;
+            assert_eq!(r.status, 400, "{bad}: {}", r.body);
+            assert!(r.body.contains("persönliches Postfach"), "{}", r.body);
+        }
+        // only the administration right changes, deletes or tests it
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": anna_acc, "smtp_server": "mail.evil.example"}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": anna_acc, "bezeichnung": "Anna"}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", &format!("/api/mail-accounts/{anna_acc}/test"), &buero, r#"{"art": "smtp"}"#).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "DELETE", &format!("/api/mail-accounts/{anna_acc}"), &buero, "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", "/api/mail-accounts", &buero, &json!({"id": company_id, "bezeichnung": "Rechnungen"}).to_string()).await;
+        assert_eq!(r.status, 200, "a company account stays the office's: {}", r.body);
+        let all = http(addr, "GET", "/api/mail-accounts", &chef, "").await.json();
+        assert!(all["benutzer"].as_array().unwrap().iter().any(|u| u["name"] == "anna"), "{all}");
+        assert!(!all.to_string().contains("passwort_hash") && !all.to_string().contains("$argon2"), "{all}");
+        // the sender: anna's own mailbox, the others the purpose account
+        let info = http(addr, "GET", "/api/info", &anna, "").await.json();
+        assert_eq!(info["mail"]["konto"], "anna", "{info}");
+        let ms = mail_status(&st2, domain::mail_accounts::RECHNUNGSVERSAND, "anna").await;
+        assert_eq!((ms.persoenlich, ms.bcc.as_deref()), (true, Some("rechnung@example.org")), "the company keeps its copy (BCC to the purpose account): {ms:?}");
+        let cfg = mail_config(&st2, domain::mail_accounts::RECHNUNGSVERSAND, "anna").await.unwrap();
+        assert_eq!((cfg.bcc.as_ref().map(|m| m.email.to_string()), cfg.bcc_archive), (Some("rechnung@example.org".into()), true));
+        let info = http(addr, "GET", "/api/info", &buero, "").await.json();
+        assert_eq!(info["mail"]["konto"], "rechnung", "{info}");
+        // a personal mailbox that cannot send (no password yet): the purpose account, with a note
+        let bernd_box = json!({"kurzname": "bernd", "absender_email": "bernd@example.org", "smtp_server": "127.0.0.1", "smtp_port": 9, "smtp_sicherheit": "tls", "smtp_benutzer": "bernd", "benutzer_id": bernd_id});
+        let r = http(addr, "POST", "/api/mail-accounts", &chef, &bernd_box.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let bernd = login(addr, "bernd").await;
+        let info = http(addr, "GET", "/api/info", &[("Cookie", bernd.as_str())], "").await.json();
+        assert_eq!(info["mail"]["konto"], "rechnung", "{info}");
+        let ms = mail_status(&st2, domain::mail_accounts::RECHNUNGSVERSAND, "bernd").await;
+        assert!(ms.hinweis.as_deref().unwrap_or("").contains("Persönliches Postfach „bernd“ kann nicht senden"), "{ms:?}");
+        assert!(!ms.persoenlich && ms.konto.as_deref() == Some("rechnung"), "{ms:?}");
+        // the own profile
+        let p = json!({"anzeigename": "Anna Muster", "funktion": "Inhaberin", "telefon": "0123 456789", "email": "anna@example.org"});
+        let r = http(addr, "PUT", "/api/me/profile", &anna, &p.to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["ansprechpartner"], "Anna Muster, Inhaberin, Tel. 0123 456789, E-Mail anna@example.org");
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "keine adresse"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        // the own e-mail (Reply-To and contact on documents): the own mailbox's
+        // address or one of the business; any other only by an administrator
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "anna@fremd.example"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Absenderadresse des eigenen Postfachs"), "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "a.muster@example.org"}"#).await;
+        assert_eq!(r.status, 200, "a business address: {}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &anna, r#"{"email": "anna@example.org"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &chef, r#"{"anzeigename": "Chef", "email": "chef@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "the right „Benutzer“ enters any: {}", r.body);
+        let bernd_s = login(addr, "bernd").await;
+        let bernd_h = [("Cookie", bernd_s.as_str()), ("Origin", origin.as_str())];
+        let r = http(addr, "PUT", &format!("/api/users/{bernd_id}"), &chef, r#"{"email": "bernd@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &bernd_h, r#"{"anzeigename": "Bernd", "email": "bernd@privat.example"}"#).await;
+        assert_eq!(r.status, 200, "an address the administrator entered stays: {}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &bernd_h, r#"{"email": "bernd@anders.example"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "PUT", "/api/me/profile", &[], r#"{"anzeigename": "X"}"#).await;
+        assert_eq!(r.status, 409, "only for a session: {}", r.body);
+        // the administrator sees and edits the contact data too
+        let r = http(addr, "GET", "/api/users", &chef, "").await;
+        assert!(r.body.contains("\"anzeigename\":\"Anna Muster\""), "{}", r.body);
+        assert!(!r.body.contains("argon2"), "{}", r.body);
+        // the own mailbox: connection and password, nothing else
+        let r = http(addr, "GET", "/api/me/mail-account", &anna, "").await;
+        assert_eq!((r.json()["konto"]["kurzname"].as_str(), r.json()["konto"]["passwort_in_ini"].as_bool()), (Some("anna"), Some(false)), "{}", r.body);
+        assert!(http(addr, "GET", "/api/me/mail-account", &buero, "").await.json()["konto"].is_null());
+        // no sending in someone else's name: address and servers are the administrator's
+        for bad in [
+            json!({"zwecke": ["rechnungsversand"]}), json!({"benutzer_id": null}), json!({"kurzname": "x"}), json!({"standard": true}),
+            json!({"absender_email": "chef@example.org"}), json!({"smtp_server": null}), json!({"smtp_server": "mail.evil.example"}), json!({"smtp_port": 25}), json!({"smtp_benutzer": "x"}),
+        ] {
+            let r = http(addr, "PUT", "/api/me/mail-account", &anna, &bad.to_string()).await;
+            assert_eq!(r.status, 403, "{bad}: {}", r.body);
+        }
+        let r = http(addr, "PUT", "/api/me/mail-account", &anna, r#"{"absender_name": "Anna Muster"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["konto"]["absender_name"], "Anna Muster");
+        let r = http(addr, "PUT", "/api/me/mail-account", &buero, r#"{"absender_name": "X"}"#).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        let r = http(addr, "POST", "/api/me/mail-account/password", &anna, r#"{"passwort": "Anna-Geheim-9"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        seen.push_str(&r.body);
+        assert_eq!(r.json()["konto"]["passwort_in_ini"], true, "{}", r.body);
+        let text = std::fs::read_to_string(&ini).unwrap();
+        assert!(text.starts_with("; ElagER\n[Mail.rechnung]\nServer=127.0.0.1\nPasswort=Firma-Geheim-1\n"), "the rest stays: {text}");
+        assert!(text.contains("[Mail.anna]\nServer=127.0.0.1\nPort=9\nTLS=tls\nPasswort=Anna-Geheim-9"), "{text}");
+        let r = http(addr, "POST", "/api/me/mail-account/password", &anna, r#"{"passwort": "zwei\nzeilen"}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "POST", "/api/me/mail-account/password", &buero, r#"{"passwort": "x"}"#).await;
+        assert_eq!(r.status, 404, "no mailbox, no password: {}", r.body);
+        // the elager.ini cannot be written (here: not even read): a clear 409, nothing changed
+        let keep = conf.join("elager.ini.keep");
+        std::fs::rename(&ini, &keep).unwrap();
+        std::fs::create_dir(&ini).unwrap();
+        let r = http(addr, "POST", "/api/me/mail-account/password", &anna, r#"{"passwort": "Anna-Neu-10"}"#).await;
+        std::fs::remove_dir(&ini).unwrap();
+        std::fs::rename(&keep, &ini).unwrap();
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("nicht lesbar"), "{}", r.body);
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("Passwort=Anna-Geheim-9"));
+        // the mail app: anna starts with her mailbox; nobody else opens it
+        let m = http(addr, "GET", "/api/mail/accounts", &anna, "").await.json();
+        assert_eq!(m["vorgabe"], anna_acc, "{m}");
+        assert_eq!(m["fusszeile"], "Anna Muster\nInhaberin\nTel. 0123 456789\nanna@example.org\n\nMusterwerkstatt Elektronik", "{m}");
+        let m = http(addr, "GET", "/api/mail/accounts", &buero, "").await.json();
+        assert!(m["konten"].as_array().unwrap().iter().all(|k| k["id"] != anna_acc), "{m}");
+        assert_eq!(m["vorgabe"], company_id, "{m}");
+        let r = http(addr, "GET", &format!("/api/mail/accounts/{anna_acc}/folders"), &buero, "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "POST", "/api/mail/send", &buero, &json!({"konto_id": anna_acc, "an": "x@example.com", "betreff": "x", "text": "x"}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        // access without a login (this computer, a token, MCP): a name it sends never acts
+        let claims = [("X-ElageR-User", "anna")];
+        let info = http(addr, "GET", "/api/info", &claims, "").await.json();
+        assert_eq!(info["mail"]["konto"], "rechnung", "{info}");
+        let m = http(addr, "GET", "/api/mail/accounts", &claims, "").await.json();
+        assert!(m["konten"].as_array().unwrap().iter().all(|k| k["id"] != anna_acc), "{m}");
+        let r = http(addr, "GET", &format!("/api/mail/accounts/{anna_acc}/folders"), &claims, "").await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let f = http(addr, "GET", "/api/mail-footer", &claims, "").await.json();
+        assert!(!f["vorschau"].as_str().unwrap_or("").contains("Anna"), "no clerk without a bound user: {f}");
+        // the AI's mail tools (MCP) neither
+        let ai = Actor::new("KI-Test").acting_as(bound_user(&st2).await);
+        let v = crate::mailapp::mcp::call(&st2, None, &ai, "mail_folders", &json!({})).await.unwrap();
+        assert!(v["konten"].as_array().unwrap().iter().all(|k| k["id"] != anna_acc), "{v}");
+        let e = crate::mailapp::mcp::call(&st2, None, &ai, "mail_list", &json!({"account": "anna"})).await.unwrap_err().to_string();
+        assert!(e.contains("nicht gefunden"), "{e}");
+        // bound by the server's elager.ini: then in anna's name
+        let mut text = std::fs::read_to_string(&ini).unwrap();
+        text.push_str("\n[Mail]\nKiBenutzer=anna\n");
+        std::fs::write(&ini, text).unwrap();
+        let info = http(addr, "GET", "/api/info", &[], "").await.json();
+        assert_eq!(info["mail"]["konto"], "anna", "{info}");
+        let m = http(addr, "GET", "/api/mail/accounts", &[], "").await.json();
+        assert_eq!(m["vorgabe"], anna_acc, "{m}");
+        assert!(m["fusszeile"].as_str().unwrap().starts_with("Anna Muster"), "{m}");
+        let ai = Actor::new("KI-Test").acting_as(bound_user(&st2).await);
+        assert_eq!(ai.person(), "anna");
+        let v = crate::mailapp::mcp::call(&st2, None, &ai, "mail_folders", &json!({})).await.unwrap();
+        assert!(v["konten"].as_array().unwrap().iter().any(|k| k["id"] == anna_acc), "{v}");
+        // the footer: everyone reads it, only the administration right changes it
+        let f = http(addr, "GET", "/api/mail-footer", &anna, "").await.json();
+        assert_eq!((f["darf_aendern"].as_bool(), f["text"].is_null()), (Some(false), true), "{f}");
+        assert!(f["vorschau"].as_str().unwrap().starts_with("Anna Muster\nInhaberin"), "{f}");
+        for who in [&anna, &buero] {
+            let r = http(addr, "PUT", "/api/mail-footer", who, r#"{"text": "Gehackt"}"#).await;
+            assert_eq!(r.status, 403, "{}", r.body);
+        }
+        let r = http(addr, "PUT", "/api/mail-footer", &chef, r#"{"text": "{{sachbearbeiter}}\n{{firma}}"}"#).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["darf_aendern"], true);
+        let f = http(addr, "GET", "/api/mail-footer", &anna, "").await.json();
+        assert_eq!((f["text"].as_str(), f["vorschau"].as_str()), (Some("{{sachbearbeiter}}\n{{firma}}"), Some("Anna Muster\nMusterwerkstatt Elektronik")), "{f}");
+        for (who, p) in [(&chef, "/api/mail-accounts"), (&anna, "/api/me/mail-account"), (&chef, "/api/users"), (&anna, "/api/info"), (&anna, "/api/mail/accounts"), (&anna, "/api/me/profile")] {
+            seen.push_str(&http(addr, "GET", p, who, "").await.body);
+        }
+        assert!(!seen.contains("Anna-Geheim-9") && !seen.contains("Firma-Geheim-1"), "{seen}");
+        assert_eq!(route_right(&axum::http::Method::PUT, "/mail-footer"), Some(crate::auth::Right::Benutzer));
+        assert_eq!(route_right(&axum::http::Method::PUT, "/me/profile"), None);
+        assert_eq!(route_right(&axum::http::Method::POST, "/me/mail-account/password"), None);
+    }
+
+    /// Without [Mail] the local relay with the company e-mail as sender.
+    #[tokio::test]
+    async fn mail_relay_with_company_sender() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let addr = serve(state(db.clone(), true, None)).await;
+        let info = http(addr, "GET", "/api/info", &[], "").await.json();
+        assert_eq!(info["mail"]["configured"], false, "{info}");
+        db.execute_raw("INSERT INTO elager_firma (Gueltig_Ab, Name, Email) VALUES ('2020-01-01', 'Werkstatt', 'buero@example.org')").await.unwrap();
+        let info = http(addr, "GET", "/api/info", &[], "").await.json();
+        assert_eq!(info["mail"], json!({"configured": true, "relay": true, "absender": "buero@example.org", "konto": null}));
+    }
+
+    /// No e-mail from an open network server (no token, no users).
+    #[tokio::test]
+    async fn mail_send_refused_on_open_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false, None);
+        let addr = serve(st).await;
+        let r = http(addr, "POST", "/api/sales/invoices/1/send", &[], r#"{"art": "Rechnung", "confirm": true}"#).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("E-Mails versenden nur lokal"), "{}", r.body);
+    }
+
+    /// Refunds book money: never without confirm: true; bookkeeping right.
+    #[tokio::test]
+    async fn refunds_need_confirm() {
+        let dir = tempfile::tempdir().unwrap();
+        let addr = serve(state(crate::db::test_db(dir.path()).await, true, None)).await;
+        for path in ["/api/sales/invoices/1/refund", "/api/sales/incoming/1/refund"] {
+            for body in ["{}", r#"{"confirm": false, "betrag": "1.00"}"#] {
+                let r = http(addr, "POST", path, &[], body).await;
+                assert_eq!(r.status, 400, "{path}: {}", r.body);
+                assert!(r.body.contains("confirm: true"), "{path}: {}", r.body);
+            }
+            assert_eq!(route_right(&axum::http::Method::POST, path.trim_start_matches("/api")), Some(crate::auth::Right::Einstellungen), "{path}");
+        }
     }
 
     async fn serve(st: Shared) -> std::net::SocketAddr {
@@ -3931,6 +6930,74 @@ mod login_tests {
         let addr2 = serve(st2).await;
         let r = http(addr2, "POST", "/api/t/wissen", &[("Authorization", "Bearer geheim")], &json!({"bezeichnung": "Mit Token"}).to_string()).await;
         assert_eq!(r.status, 200, "{}", r.body);
+    }
+
+    /// PUT /api/projects/{id}/revisions/{vid}: metadata of a released version of
+    /// a frozen project (the project stays frozen, version and tag unchanged);
+    /// invalid status, nothing to change and a foreign project are refused;
+    /// writing needs the right `projekte`.
+    #[tokio::test]
+    async fn revision_metadata_over_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), true, None);
+        let addr = serve(st.clone()).await;
+        let r = http(addr, "POST", "/api/projects", &[], &json!({"bezeichnung": "Mini"}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let id = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", "/api/projects", &[], &json!({"bezeichnung": "Andere"}).to_string()).await;
+        let other = r.json()["id"].as_i64().unwrap();
+        let r = http(addr, "POST", &format!("/api/projects/{id}/revisions"), &[], &json!({"version": "1.0", "revision": "A", "ohne_tag": true}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let vid = r.json()["version_id"].as_i64().unwrap();
+        let path = format!("/api/projects/{id}/revisions/{vid}");
+        let body = json!({"bezeichnung": "Serie 1", "beschreibung": "Zeile 1\nZeile 2", "status": 3, "bearbeiter": "Anna"}).to_string();
+        let r = http(addr, "PUT", &path, &[], &body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let j = r.json();
+        assert_eq!((j["row"]["bezeichnung"].as_str(), j["row"]["status"].as_i64(), j["row"]["bearbeiter"].as_str()), (Some("Serie 1"), Some(3), Some("Anna")), "{j}");
+        assert_eq!(j["row"]["beschreibung"], "Zeile 1\nZeile 2");
+        assert_eq!((j["row"]["version"].as_str(), j["row"]["revision"].as_str(), j["tag"].as_str()), (Some("1.0"), Some("A"), Some("v1.0-A")), "{j}");
+        // still frozen at that version, the overview shows the change
+        let ov = http(addr, "GET", &format!("/api/projects/{id}/revisions"), &[], "").await.json();
+        assert_eq!(ov["frozen"]["version_id"].as_i64(), Some(vid), "{ov}");
+        assert!(ov["versions"].as_array().unwrap().iter().any(|v| v["row"]["status"] == 3 && v["row"]["bezeichnung"] == "Serie 1"), "{ov}");
+        // empty editor clears it
+        let r = http(addr, "PUT", &path, &[], &json!({"bearbeiter": ""}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["row"]["bearbeiter"].is_null(), "{}", r.body);
+        // refused: invalid status, nothing to change, empty name, foreign project
+        let r = http(addr, "PUT", &path, &[], &json!({"status": 7}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Status 7 unbekannt"), "{}", r.body);
+        let r = http(addr, "PUT", &path, &[], "{}").await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Nichts zu ändern"), "{}", r.body);
+        let r = http(addr, "PUT", &path, &[], &json!({"bezeichnung": "  "}).to_string()).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        let r = http(addr, "PUT", &format!("/api/projects/{other}/revisions/{vid}"), &[], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        assert!(r.body.contains("gehört nicht zu Projekt"), "{}", r.body);
+        // with users: `lager` lacks the right `projekte`, `entwickler` has it
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lena", "lager").await;
+        add_user(&db, "Ben", "entwickler").await;
+        st.auth.changed();
+        let origin = format!("http://{addr}");
+        let (lena, ben) = (login(addr, "Lena").await, login(addr, "Ben").await);
+        let r = http(addr, "PUT", &path, &[("Cookie", lena.as_str()), ("Origin", origin.as_str())], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let r = http(addr, "PUT", &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &json!({"status": 2}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["row"]["status"], 2);
+        assert_eq!(r.json()["line_frozen"]["version_id"].as_i64(), Some(vid), "{}", r.body);
+        // cancelling the only (frozen) version: listed with `cancelled`, the project no longer frozen
+        let r = http(addr, "PUT", &path, &[("Cookie", ben.as_str()), ("Origin", origin.as_str())], &json!({"status": 4}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(r.json()["line_frozen"].is_null(), "{}", r.body);
+        let ov = http(addr, "GET", &format!("/api/projects/{id}/revisions"), &[("Cookie", ben.as_str())], "").await.json();
+        assert!(ov["frozen"].is_null(), "{ov}");
+        assert_eq!(ov["versions"][0]["cancelled"], true, "{ov}");
     }
 
     /// Datasheet download over REST: locked in an open network without token;
@@ -4432,17 +7499,298 @@ mod login_tests {
         }
         assert!(n > 80, "only {n} write routes found");
         assert_eq!(route_right(&Method::POST, "/unbekannt"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::POST, "/company"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::POST, "/company/3/logo"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::DELETE, "/company/3"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/company"), None, "reading needs no right");
+        assert_eq!(route_right(&Method::GET, "/addresses/5/bank-accounts"), Some(crate::auth::Right::Einstellungen), "customer bank details");
+        assert_eq!(route_right(&Method::POST, "/addresses/5/bank-accounts"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/validate/report"), Some(crate::auth::Right::Einstellungen));
+        assert_eq!(route_right(&Method::GET, "/validate"), None);
+        assert_eq!(route_right(&Method::POST, "/company/period-lock"), Some(crate::auth::Right::Einstellungen));
+        for (m, p) in [
+            (Method::POST, "/sales/periods/lock"),
+            (Method::POST, "/sales/journal/manual"),
+            (Method::POST, "/sales/journal/7/cancel"),
+            (Method::PUT, "/sales/accounts/7"),
+            (Method::GET, "/sales/euer"),
+            (Method::GET, "/sales/datev/preview"),
+            (Method::GET, "/sales/datev/settings"),
+            (Method::PUT, "/sales/datev/settings"),
+            (Method::GET, "/sales/datev/buchungsstapel.csv"),
+            (Method::GET, "/sales/datev/stammdaten.csv"),
+            (Method::GET, "/sales/journal/sheet"),
+            (Method::POST, "/sales/incoming/7/attachments"),
+            (Method::POST, "/sales/bank/import"),
+            (Method::GET, "/sales/bank/lines"),
+            (Method::POST, "/sales/bank/lines/7/confirm"),
+            (Method::POST, "/sales/bank/lines/7/unlink"),
+            (Method::GET, "/sales/bank/ledger-accounts"),
+            (Method::PUT, "/sales/bank/ledger-accounts/7"),
+            (Method::POST, "/sales/bank/opening"),
+        ] {
+            assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
+        }
+        assert_eq!(route_right(&Method::POST, "/company/accounts/import"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::DELETE, "/t/geheim/1"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::GET, "/parts"), None);
         assert_eq!(route_right(&Method::POST, "/stock/book"), Some(crate::auth::Right::Bestand));
         assert_eq!(route_right(&Method::POST, "/variants/3/cad-files"), Some(crate::auth::Right::Projekte));
         assert_eq!(route_right(&Method::POST, "/orders/3/receive"), Some(crate::auth::Right::Bestand));
+        assert_eq!(route_right(&Method::POST, "/orders/receipts/12/reverse"), Some(crate::auth::Right::Bestand));
+        // order confirmations (supplier mails, prices, PDFs): reading needs Bestellungen too
+        for p in ["/order-confirmations", "/order-confirmations/3", "/order-confirmations/3/attachments/1"] {
+            assert_eq!(route_right(&Method::GET, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        for p in ["/order-confirmations/fetch", "/order-confirmations/3/apply", "/order-confirmations/3/status"] {
+            assert_eq!(route_right(&Method::POST, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        assert_eq!(route_right(&Method::PUT, "/order-confirmations/3/positions/1"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders/3/send"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::PUT, "/purchase-orders/3"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&Method::POST, "/purchase-orders/3/finish"), Some(crate::auth::Right::Bestellungen));
+        for p in ["/purchase-orders/3/pdf", "/purchase-orders/3/preview", "/purchase-orders/3/mail"] {
+            assert_eq!(route_right(&Method::GET, p), Some(crate::auth::Right::Bestellungen), "{p}");
+        }
+        assert_eq!(route_right(&Method::GET, "/purchase-orders"), None);
         assert_eq!(route_right(&Method::PUT, "/t/elager_drucker/2"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");
+        // a variant's views and BOM: reading is enough to look, changing needs projekte
+        assert_eq!(mapped_right(&Method::GET, "/projects/3/variants/RPI/snapshot"), Some(None));
+        assert_eq!(mapped_right(&Method::GET, "/projects/3/variants/RPI/positions"), Some(None));
+        assert_eq!(route_right(&Method::DELETE, "/projects/3/variants/RPI/positions/7"), Some(crate::auth::Right::Projekte));
+        assert_eq!(route_right(&Method::POST, "/projects/3/order-missing"), Some(crate::auth::Right::Bestellungen));
         assert_eq!(route_right(&Method::GET, "/board3d"), None);
+    }
+
+    /// The newest release has no Gerber files, the head of the line has:
+    /// without a version (or with `line=main`) info and ZIP give the head; the
+    /// release asked for explicitly stays empty and its ZIP is 404.
+    #[tokio::test]
+    async fn gerber_zip_without_version_packs_the_head() {
+        if !crate::githttp::testutil::git_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Audio");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Audio.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+        let c = crate::gitrepo::create_tag(&folder, "v1.0-B", "Rev B", "Test", "host").await.unwrap();
+        std::fs::write(folder.join("Audio-F_Cu.gbr"), "G04*").unwrap();
+        crate::gitrepo::must_t(&folder, &["add", "-A"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        crate::gitrepo::must_t(&folder, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "Gerber"], None, crate::gitrepo::TIMEOUT).await.unwrap();
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let addr = serve(Arc::new(s)).await;
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Audio", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        db.execute_raw(&format!(
+            "INSERT INTO projektversion (Projekt_ID, Version, Revision, Bezeichnung, Info) VALUES ({id}, '1.0', 'B', 'Version 1.0 Rev. B', 'git v1.0-B {c}')"
+        ))
+        .await
+        .unwrap();
+        let vid = db.scalar("SELECT MAX(ID) FROM projektversion", &[]).await.unwrap().as_i64().unwrap();
+        for q in ["", "?line=main"] {
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.body);
+            assert_eq!((r.json()["source"].clone(), r.json()["files"].clone()), (json!("head"), json!(["Audio-F_Cu.gbr"])), "{}", r.body);
+            let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip{q}"), &[], "").await;
+            assert_eq!(r.status, 200, "{}", r.head);
+            assert!(r.head.to_lowercase().contains("audio%2dmain%2d"), "{}", r.head);
+        }
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info?version={vid}"), &[], "").await;
+        assert_eq!((r.json()["source"].clone(), r.json()["tag"].clone(), r.json()["files"].clone()), (json!("tag"), json!("v1.0-B"), json!([])), "{}", r.body);
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip?version={vid}"), &[], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
+    }
+
+    /// "Gerber neu erzeugen" over REST: `lesen` gets 403, `projekte` reaches
+    /// the handler (a folder without repository: 409 before any kicad-cli).
+    #[tokio::test]
+    async fn gerber_regenerate_rights() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Amp");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Amp.kicad_pcb"), "(kicad_pcb)").unwrap();
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        let mut s = (*state(db.clone(), false, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let st = Arc::new(s);
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Amp", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let origin = format!("http://{addr}");
+        let path = format!("/api/projects/{id}/gerber/regenerate");
+        let body = json!({"line": "main"}).to_string();
+        let lea = login(addr, "Lea").await;
+        let r = http(addr, "POST", &path, &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        let anna = login(addr, "Anna").await;
+        let r = http(addr, "POST", &path, &[("Cookie", anna.as_str()), ("Origin", origin.as_str())], &body).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.body.contains("kein Git-Repository"), "{}", r.body);
+        assert!(!folder.join("gerber").exists());
+    }
+
+    /// A project folder (no repository) with only KiCad files: the Gerber ZIP
+    /// is 404 with the German message; with Gerber files beside them only those go in.
+    #[tokio::test]
+    async fn gerber_zip_404_without_gerbers() {
+        use crate::db::RowExt;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let docs = dir.path().join("docs");
+        let folder = docs.join("projekte/Netzteil");
+        std::fs::create_dir_all(folder.join("Netzteil-backups")).unwrap();
+        std::fs::write(folder.join("Netzteil.kicad_pcb"), "(kicad_pcb)").unwrap();
+        std::fs::write(folder.join("Netzteil.kicad_sch"), "(kicad_sch)").unwrap();
+        std::fs::write(folder.join("Netzteil-backups/Netzteil-F_Cu.gbr"), "alt").unwrap();
+        let mut s = (*state(db.clone(), true, None)).clone();
+        s.files = crate::files::FileAccess::new(std::slice::from_ref(&docs), &[]).unwrap();
+        let addr = serve(Arc::new(s)).await;
+        let folder = std::fs::canonicalize(&folder).unwrap();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip"), &[], "").await;
+        assert_eq!(r.status, 404, "{}", r.body);
+        assert_eq!(r.json()["error"], "Keine Gerber-Dateien in diesem Stand");
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["files"], json!([]));
+        // an order line cannot name a state without Gerber files
+        db.execute_raw("INSERT INTO bestellen (ID, Bezeichnung, Menge, Status) VALUES (7, 'Platine', 1, 0)").await.unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+
+        std::fs::write(folder.join("Netzteil-F_Cu.gbr"), "G04*").unwrap();
+        std::fs::write(folder.join("Netzteil-job.gbrjob"), "{}").unwrap();
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip/info"), &[], "").await;
+        assert_eq!(r.json()["files"], json!(["Netzteil-F_Cu.gbr", "Netzteil-job.gbrjob"]), "{}", r.body);
+        assert_eq!(r.json()["name"], "Netzteil-gerber.zip");
+        let r = http(addr, "GET", &format!("/api/projects/{id}/gerber-zip"), &[], "").await;
+        assert_eq!(r.status, 200, "{}", r.head);
+        assert!(r.head.to_lowercase().contains("filename*=utf-8''netzteil%2dgerber%2ezip"), "{}", r.head);
+        // the order line names the ZIP in its note and gets the project
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let o = crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap();
+        assert_eq!(o.text("bemerkung").as_deref(), Some("Gerber: Netzteil-gerber.zip"));
+        assert_eq!(o.int("projekt_id"), Some(id));
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap().text("bemerkung").filter(|b| !b.is_empty()), None);
+        // a user's own "Gerber:" line stays as it is, the reference goes below it
+        db.execute_raw("UPDATE bestellen SET Bemerkung = 'eilig\r\nGerber: 1,6 mm, HASL' WHERE ID = 7").await.unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let note = || async { crate::db::crud::get(&db, "bestellen", 7).await.unwrap().unwrap().text("bemerkung").unwrap_or_default() };
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL\r\nGerber: Netzteil-gerber.zip");
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL");
+        // a line of another project: 409, nothing changes
+        let other = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Anderes", "handbuch" => folder.to_string_lossy().into_owned()})
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/7/gerber", &[], &json!({"project_id": other}).to_string()).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.json()["error"].as_str().unwrap_or("").contains(&format!("gehört zu Projekt #{id}")), "{}", r.body);
+        assert_eq!(note().await, "eilig\r\nGerber: 1,6 mm, HASL");
+        // a line of a draft may change; once its e-mail went out (or it was sent) no more
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (5, 'Platinenhaus')").await.unwrap();
+        db.execute_raw("INSERT INTO bestellen (ID, Bezeichnung, Menge, Status, Lief1_Adr_ID, Lief1_EPreis, Lief1_MengeVPE) VALUES (8, 'Platine', 5, 0, 5, 2, 1)").await.unwrap();
+        let po = domain::purchase_order::create(&db, &Actor::new("t"), &domain::purchase_order::NewPurchaseOrder { lieferant_id: Some(5), positionen: vec![8], bemerkung: None })
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/8/gerber", &[], &json!({"project_id": id}).to_string()).await;
+        assert_eq!(r.status, 200, "draft: {}", r.body);
+        let doc = domain::purchase_order::get(&db, po.id).await.unwrap();
+        assert_eq!(doc.positionen[0].gerber.as_deref(), Some("Netzteil-gerber.zip"));
+        assert!(doc.positionen[0].beschreibung.contains("Gerber: Netzteil-gerber.zip"), "{}", doc.positionen[0].beschreibung);
+        db.execute_raw(&format!("INSERT INTO elager_bestellung_versand (Bestellung_ID, Zeit, An, Ok) VALUES ({}, '2026-03-01 10:00:00', 'best@example.com', 1)", po.id))
+            .await
+            .unwrap();
+        let r = http(addr, "PUT", "/api/orders/8/gerber", &[], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert!(r.json()["error"].as_str().unwrap_or("").contains(&po.nummer), "{}", r.body);
+        assert_eq!(route_right(&axum::http::Method::PUT, "/orders/7/gerber"), Some(crate::auth::Right::Bestellungen));
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/7/gerber-zip"), None);
+    }
+
+    /// The order history of a project: readable with the right to read,
+    /// sums per revision (Gerber ZIP) and "ohne Revision", net and gross.
+    #[tokio::test]
+    async fn project_orders_rights_and_sums() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false, None);
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lea", "lesen").await;
+        st.auth.changed();
+        let id = projects::create(&db, &Actor::new("t"), crate::data! {"bezeichnung" => "Netzteil"}).await.unwrap();
+        db.execute_raw("INSERT INTO adr (ID, Bezeichnung) VALUES (5, 'Platinenhaus')").await.unwrap();
+        db.execute_raw(&format!(
+            "INSERT INTO bestellen (ID, Projekt_ID, Bezeichnung, Menge, Status, SDatum, Lief1_Adr_ID, Lief1_EPreis, Lief1_MengeVPE, Bemerkung) VALUES \
+             (1, {id}, 'Platine', 2, 1, '2026-03-01', 5, 10, 1, 'eilig\nGerber: Netzteil-v1.0-A-gerber.zip'), \
+             (2, {id}, 'Widerstand', 1, 2, '2026-03-02', 5, 5, 1, NULL), \
+             (3, {id}, 'Kondensator', 1, 0, NULL, 5, 3, 1, NULL), \
+             (4, {id}, 'Storniert', 1, 6, '2026-03-03', 5, 100, 1, NULL), \
+             (5, {id}, 'Ohne Preis', 1, 1, '2026-03-03', 5, NULL, 1, NULL), \
+             (6, {} , 'Fremd', 1, 1, '2026-03-03', 5, 99, 1, NULL), \
+             (8, {id}, 'Platine roh', 1, 2, '2026-03-04', 5, 1, 1, 'eilig\r\nGerber: 1,6 mm, HASL')",
+            id + 1
+        ))
+        .await
+        .unwrap();
+        let path = format!("/api/projects/{id}/orders");
+        let r = http(addr, "GET", &path, &[], "").await;
+        assert_eq!(r.status, 401, "login required: {}", r.body);
+        let lea = login(addr, "Lea").await;
+        let r = http(addr, "GET", &path, &[("Cookie", lea.as_str())], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = r.json();
+        assert_eq!(v["positionen"].as_array().unwrap().len(), 6, "{v}");
+        let boards = v["leiterplatten"].as_array().unwrap();
+        assert_eq!(boards.len(), 1);
+        assert_eq!(boards[0]["stand"], "v1.0-A");
+        assert_eq!(boards[0]["gerber"], "Netzteil-v1.0-A-gerber.zip");
+        assert_eq!(boards[0]["lieferant"], "Platinenhaus");
+        let dec = |x: &J| x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
+        let sums = v["summen"].as_array().unwrap();
+        assert_eq!(sums.len(), 2, "{v}");
+        assert_eq!((dec(&sums[0]["stand"]), dec(&sums[0]["netto"]), dec(&sums[0]["brutto"])), ("v1.0-A".into(), "20".into(), "23.80".into()));
+        assert!(sums[1]["stand"].is_null(), "ohne Revision last: {v}");
+        // the user's own "Gerber: 1,6 mm, HASL" is no reference: ohne Revision
+        assert_eq!((dec(&sums[1]["netto"]), dec(&sums[1]["brutto"]), sums[1]["ohne_preis"].as_i64()), ("6".into(), "7.14".into(), Some(1)));
+        assert_eq!(dec(&sums[1]["geplant_netto"]), "3");
+        assert_eq!((dec(&v["gesamt"]["netto"]), dec(&v["gesamt"]["brutto"]), v["gesamt"]["positionen"].as_i64()), ("26".into(), "30.94".into(), Some(4)));
+        // without any VAT rate the gross sums are empty, not 0
+        db.execute_raw("DELETE FROM elager_ust_satz").await.unwrap();
+        let v = http(addr, "GET", &path, &[("Cookie", lea.as_str())], "").await.json();
+        assert!(v["gesamt"]["brutto"].is_null() && v["summen"][0]["brutto"].is_null(), "{v}");
+        assert_eq!(v["gesamt"]["ohne_ust"].as_i64(), Some(3));
+        // writing the Gerber reference needs the right `bestellungen`
+        let origin = format!("http://{addr}");
+        let r = http(addr, "PUT", "/api/orders/2/gerber", &[("Cookie", lea.as_str()), ("Origin", origin.as_str())], &json!({"project_id": null}).to_string()).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert_eq!(route_right(&axum::http::Method::GET, "/projects/3/orders"), None);
     }
 }
 

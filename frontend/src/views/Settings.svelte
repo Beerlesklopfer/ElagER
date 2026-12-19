@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { t, languages } from '../lib/i18n.svelte.js';
@@ -15,6 +15,9 @@
   import AiSettings from '../components/AiSettings.svelte';
   import AiInterface from './AiInterface.svelte';
   import UserSettings from '../components/UserSettings.svelte';
+  import CompanySettings from '../components/CompanySettings.svelte';
+  import MailSettings from '../components/MailSettings.svelte';
+  import ProfileSettings from '../components/ProfileSettings.svelte';
   import { auth, can, loggedIn, loginName, logout, changePassword } from '../lib/auth.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import Modal from '../components/Modal.svelte';
@@ -31,8 +34,8 @@
   }
 
   // "Benutzer" only where the server would allow it (right benutzer, this computer, the token)
-  const tabs = $derived(['general', 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
-  const allTabs = ['general', 'labels', 'boxes', 'ai', 'elager', 'elela', 'users'];
+  const tabs = $derived(['general', ...(app.info?.elager_ddl_version >= 24 ? ['company'] : []), ...(app.info?.elager_ddl_version >= 29 && (!loggedIn() || can('einstellungen')) ? ['mail'] : []), 'labels', 'boxes', 'ai', 'elager', 'elela', ...(app.info?.elager_ddl_version >= 14 && can('benutzer') ? ['users'] : [])]);
+  const allTabs = ['general', 'company', 'mail', 'labels', 'boxes', 'ai', 'elager', 'elela', 'users'];
   // tab "KI": the AI chat's servers (ElageR.ini) and the AI interface (MCP)
   const aiParts = ['chat', 'mcp'];
   const iniTab = (k) => k === 'elager' || k === 'elela' || k === 'ai';
@@ -71,7 +74,7 @@
     const w = wanted();
     untrack(() => { if (allTabs.includes(w.tab)) switchTab(w.tab, aiParts.includes(w.part) ? w.part : null); });
   });
-  // closing or reloading the page, or going to another page of ElageR, with
+  // closing or reloading the page, or going to another page of ElagER, with
   // unsaved settings asks first
   $effect(() => {
     if (!dirty) return;
@@ -118,6 +121,10 @@
 
   {#if tab === 'users'}
     <UserSettings />
+  {:else if tab === 'company'}
+    <CompanySettings bind:dirty />
+  {:else if tab === 'mail'}
+    <MailSettings />
   {:else if tab === 'labels'}
     <LabelSettings />
   {:else if tab === 'boxes'}
@@ -182,6 +189,9 @@
     </label>
   </section>
 
+  <!-- the own contact data and mailbox (v45, logged in only) -->
+  {#if loggedIn() && app.info?.elager_ddl_version >= 45}<ProfileSettings />{/if}
+
   {#if app.info}
     <section class="panel">
       <h2>{t('settings.database')}</h2>
@@ -189,9 +199,10 @@
         <dt>{t('settings.database')}</dt><dd class="mono">{app.info.db} <span class="chip">{app.info.backend_name}</span>{#if app.info.readonly} <span class="chip warn">{t('common.readonly')}</span>{/if}</dd>
         <dt>{t('settings.elela_version')}</dt><dd class="mono">{app.info.elela_db_version ?? '?'}</dd>
         <dt>{t('settings.extension')}</dt><dd>{app.info.elager_ddl_version ? `v${app.info.elager_ddl_version}` : t('settings.not_installed')}</dd>
-        <dt>ElageR</dt><dd class="mono">{app.info.version}{#if app.info.build?.git_hash} · {app.info.build.git_hash}{#if app.info.build.git_dirty} <span class="chip warn">{t('settings.build_dirty')}</span>{/if}{#if app.info.build.git_branch} <span class="chip">{app.info.build.git_branch}</span>{/if}{/if}</dd>
+        <dt>ElagER</dt><dd class="mono">{app.info.version}{#if app.info.build?.git_hash} · {app.info.build.git_hash}{#if app.info.build.git_dirty} <span class="chip warn">{t('settings.build_dirty')}</span>{/if}{#if app.info.build.git_branch} <span class="chip">{app.info.build.git_branch}</span>{/if}{/if}</dd>
         {#if app.info.build?.build_time}<dt>{t('settings.build_time')}</dt><dd class="mono">{app.info.build.build_time}</dd>{/if}
       </dl>
+      <p class="hint">{t('settings.independent')}</p>
     </section>
     {#if app.info.elager_ddl_version >= 11}
       <DatasheetImport />

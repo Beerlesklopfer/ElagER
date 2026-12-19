@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands of elager-cli.
 
@@ -35,8 +35,10 @@ pub async fn run(cli: Cli, paths: Paths) -> Result<()> {
         },
         Cmd::Projects { cmd } => match cmd {
             ProjectsCmd::Status => projects_status(&paths).await,
-            ProjectsCmd::Push { id } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id).await,
-            ProjectsCmd::Discard { id, yes, force } => projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, yes, force).await,
+            ProjectsCmd::Push { id, variant } => projects_push(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, line_arg(variant.as_deref())?.as_deref()).await,
+            ProjectsCmd::Discard { id, variant, yes, force } => {
+                projects_discard(&paths, &session_creds(&store, &settings, cli.server.as_deref())?, id, line_arg(variant.as_deref())?.as_deref(), yes, force).await
+            }
         },
         Cmd::RegisterUrl { remove } => {
             println!("{}", crate::desktop::register_url(remove)?);
@@ -84,7 +86,7 @@ pub fn login_server(flag: Option<&str>, last: &Last, settings: &Settings) -> Res
     let raw = flag.map(String::from).or_else(|| last.server.clone()).or_else(|| settings.server.clone());
     match raw {
         Some(r) => normalize_server(&r),
-        None => bail!("Kein Server bekannt: elager-cli login --server https://<ElageR-Server>"),
+        None => bail!("Kein Server bekannt: elager-cli login --server https://<ElagER-Server>"),
     }
 }
 
@@ -311,7 +313,7 @@ async fn server_status(srv: &Server) -> Result<()> {
 pub fn status_text(v: &J) -> String {
     let mut o = String::new();
     let up = Duration::from_secs(v["uptime_s"].as_u64().unwrap_or(0));
-    o += &format!("ElageR {} – läuft seit {} ({})\n", v["version"].as_str().unwrap_or("?"), shown(v["started_at"].as_str().unwrap_or("")), span(up));
+    o += &format!("ElagER {} – läuft seit {} ({})\n", v["version"].as_str().unwrap_or("?"), shown(v["started_at"].as_str().unwrap_or("")), span(up));
     o += &format!(
         "Datenbank:     {} ({}){}\n",
         v["db"].as_str().unwrap_or("?"),
@@ -369,7 +371,7 @@ pub fn reload_text(v: &J) -> String {
     if restart.is_empty() {
         o += "  Keine geänderten Startparameter – kein Neustart nötig.\n";
     } else {
-        o += "  Geändert seit dem Start, wirkt erst nach einem Neustart von ElageR (sudo systemctl restart elager-server):\n";
+        o += "  Geändert seit dem Start, wirkt erst nach einem Neustart von ElagER (sudo systemctl restart elager-server):\n";
         for r in restart {
             o += &format!("    {r}\n");
         }
@@ -629,6 +631,19 @@ async fn daemon_active(paths: &Paths) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `--variant`: a variant name, `main` or none for the main line.
+fn line_arg(v: Option<&str>) -> Result<Option<String>> {
+    match v {
+        None => Ok(None),
+        Some(v) => crate::linkhelper::parse_variant(v.trim()).map_err(|_| anyhow::anyhow!("--variant: Variantenname aus Buchstaben, Ziffern, - und _ (höchstens 32 Zeichen)")),
+    }
+}
+
+/// `--variant <Name>` for a command line naming a copy (empty for the main line).
+fn variant_opt(m: &crate::projsync::Checkout) -> String {
+    m.variant.as_deref().map(|v| format!(" --variant {v}")).unwrap_or_default()
+}
+
 /// `elager-cli projects status`
 async fn projects_status(paths: &Paths) -> Result<()> {
     let left = crate::projsync::leftovers(paths);
@@ -654,8 +669,8 @@ async fn projects_status(paths: &Paths) -> Result<()> {
             }
             println!("       Ordner: {}", dir.display());
             recover(&dir);
-            if let Some(id) = crate::projsync::rescued_id(&dir) {
-                println!("       Verwerfen: elager-cli projects discard {id}");
+            if let Some((id, v)) = crate::projsync::rescued_line(&dir) {
+                println!("       Verwerfen: elager-cli projects discard {id}{}", v.map(|v| format!(" --variant {v}")).unwrap_or_default());
             }
             continue;
         }
@@ -675,6 +690,9 @@ async fn projects_status(paths: &Paths) -> Result<()> {
         if let Some(m) = m.as_ref().filter(|m| m.readonly) {
             let st = if busy { "nur lesen – KiCad offen" } else { "nur lesen – wird gelöscht, sobald der Daemon sie sieht" };
             println!("#{:<5} {}  –  {st}", m.project, m.name);
+            if let Some(v) = &m.variant {
+                println!("       Variante {v}");
+            }
             println!("       Server {}, geöffnet {}; wird nie hochgeladen", m.server, m.opened);
             println!("       Kopie: {}", dir.display());
             continue;
@@ -691,13 +709,17 @@ async fn projects_status(paths: &Paths) -> Result<()> {
                     (false, o) => o,
                 };
                 println!("#{:<5} {}  –  {st}", m.project, m.name);
+                if let Some(v) = &m.variant {
+                    println!("       Variante {v} (Zweig {})", m.branch);
+                }
                 println!("       Server {}, geöffnet {}, Arbeitsplatz {}", m.server, m.opened, m.workstation);
                 if let Some(e) = &m.error {
                     println!("       Fehler: {e}");
                 }
                 println!("       Kopie: {}", dir.display());
                 if !busy {
-                    println!("       Hochladen: elager-cli projects push {}   Verwerfen: elager-cli projects discard {}", m.project, m.project);
+                    let v = variant_opt(&m);
+                    println!("       Hochladen: elager-cli projects push {}{v}   Verwerfen: elager-cli projects discard {}{v}", m.project, m.project);
                 }
             }
             None => {
@@ -709,17 +731,18 @@ async fn projects_status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// The copy of project `id` on the session's server (the read-only one
-/// `<id>.ro` only when `readonly_ok` and there is no other); refuses while the
-/// daemon works on it.
-async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, readonly_ok: bool) -> Result<std::path::PathBuf> {
-    let mut dir = crate::projsync::checkout_dir(paths, &creds.server, id);
+/// The copy of line `variant` (None: main line) of project `id` on the
+/// session's server (the read-only one `<id>.ro` only when `readonly_ok` and
+/// there is no other); refuses while the daemon works on it.
+async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, readonly_ok: bool) -> Result<std::path::PathBuf> {
+    let mut dir = crate::projsync::checkout_dir(paths, &creds.server, id, variant);
     if crate::projsync::load_meta(&dir).is_none() {
-        let ro = crate::projsync::readonly_dir(paths, &creds.server, id);
+        let ro = crate::projsync::readonly_dir(paths, &creds.server, id, variant);
+        let what = variant.map(|v| format!(" (Variante {v})")).unwrap_or_default();
         match crate::projsync::load_meta(&ro) {
             Some(m) if !readonly_ok => bail!("{}", crate::projsync::readonly_refusal(&m)),
             Some(_) => dir = ro,
-            None => bail!("Keine Kopie von Projekt #{id} (Server {}) auf diesem Arbeitsplatz", creds.server),
+            None => bail!("Keine Kopie von Projekt #{id}{what} (Server {}) auf diesem Arbeitsplatz", creds.server),
         }
     }
     if daemon_active(paths).await.contains(&dir.display().to_string()) {
@@ -728,9 +751,9 @@ async fn leftover(paths: &Paths, creds: &crate::gitc::Creds, id: i64, readonly_o
     Ok(dir)
 }
 
-/// `elager-cli projects push <id>`
-async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64) -> Result<()> {
-    let dir = leftover(paths, creds, id, false).await?;
+/// `elager-cli projects push <id> [--variant <Name>]`
+async fn projects_push(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>) -> Result<()> {
+    let dir = leftover(paths, creds, id, variant, false).await?;
     let msg = crate::projsync::finish(paths, &dir, creds, true, false).await?;
     println!("{msg}.");
     Ok(())
@@ -773,13 +796,17 @@ pub fn unsaved_text(dir: &std::path::Path, u: &crate::projsync::Unsaved) -> Stri
 /// `projects discard <id>` without a normal or read-only copy: the copies of
 /// the project moved aside (`<id>.rescued-…`). Shows what each still holds,
 /// refuses copies with commits the server lacks unless `force`, asks unless `yes`.
-fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<bool> {
-    let dirs = crate::projsync::rescued_dirs(paths, &creds.server, id);
+fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, yes: bool, force: bool) -> Result<bool> {
+    // only this line's copies (main: `<id>.rescued-…`, variant: `<id>@<Name>.rescued-…`)
+    let dirs = crate::projsync::rescued_dirs(paths, &creds.server, id, variant);
     if dirs.is_empty() {
         return Ok(false);
     }
     let found: Vec<_> = dirs.iter().map(|d| (d.clone(), crate::projsync::unsaved(d))).collect();
-    println!("Beiseitegelegte Kopie(n) von Projekt #{id}:");
+    match variant {
+        Some(v) => println!("Beiseitegelegte Kopie(n) von Projekt #{id}, Variante {v}:"),
+        None => println!("Beiseitegelegte Kopie(n) von Projekt #{id}:"),
+    }
     for (d, u) in &found {
         print!("{}", unsaved_text(d, u));
     }
@@ -800,15 +827,15 @@ fn discard_rescued(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool
     Ok(true)
 }
 
-/// `elager-cli projects discard <id>`
-async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, yes: bool, force: bool) -> Result<()> {
+/// `elager-cli projects discard <id> [--variant <Name>]`
+async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, variant: Option<&str>, yes: bool, force: bool) -> Result<()> {
     // no normal or read-only copy: the rescued ones, if any
-    let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id)).is_some()
-        || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id)).is_some();
-    if !normal && discard_rescued(paths, creds, id, yes, force)? {
+    let normal = crate::projsync::load_meta(&crate::projsync::checkout_dir(paths, &creds.server, id, variant)).is_some()
+        || crate::projsync::load_meta(&crate::projsync::readonly_dir(paths, &creds.server, id, variant)).is_some();
+    if !normal && discard_rescued(paths, creds, id, variant, yes, force)? {
         return Ok(());
     }
-    let dir = leftover(paths, creds, id, true).await?;
+    let dir = leftover(paths, creds, id, variant, true).await?;
     let name = crate::projsync::load_meta(&dir).map(|m| m.name).unwrap_or_default();
     if !yes
         && !crate::projsync::is_readonly_name(&dir)
@@ -822,9 +849,10 @@ async fn projects_discard(paths: &Paths, creds: &crate::gitc::Creds, id: i64, ye
     }
     let msg = crate::projsync::discard(paths, &dir, creds).await?;
     println!("{msg}.");
-    let more = crate::projsync::rescued_dirs(paths, &creds.server, id);
+    let more = crate::projsync::rescued_dirs(paths, &creds.server, id, variant);
     if !more.is_empty() {
-        println!("Dazu {} beiseitegelegte Kopie(n); nochmals verwerfen löscht sie: elager-cli projects discard {id}", more.len());
+        let opt = variant.map(|v| format!(" --variant {v}")).unwrap_or_default();
+        println!("Dazu {} beiseitegelegte Kopie(n); nochmals verwerfen löscht sie: elager-cli projects discard {id}{opt}", more.len());
     }
     Ok(())
 }
@@ -844,14 +872,52 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
     rt.block_on(async {
         let req = json!({"cmd": "ping"});
         let ping = || crate::ipc::ask(paths, &req, Duration::from_secs(2));
-        if ping().await.is_err() {
+        let mut pong = ping().await;
+        if pong.is_err() {
             start_daemon()?;
             let until = std::time::Instant::now() + Duration::from_secs(10);
-            while ping().await.is_err() {
+            loop {
+                pong = ping().await;
+                if pong.is_ok() {
+                    break;
+                }
                 if std::time::Instant::now() > until {
                     bail!("Der elager-cli-Daemon läuft nicht und ließ sich nicht starten – einschalten: elager-cli autostart on");
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        // a daemon of another version (still the old program after an update)
+        // may not know this link: it starts the installed program first
+        let mut outdated = pong.ok().and_then(|p| crate::selfupdate::other_version(&p, crate::buildinfo::VERSION));
+        if let Some(old) = outdated.clone() {
+            let mine = crate::buildinfo::VERSION;
+            match crate::ipc::ask(paths, &json!({"cmd": "restart"}), Duration::from_secs(5)).await {
+                Ok(a) if a["ok"] == true && a["replaced"] == true && a["quiet"] == true => {
+                    eprintln!("Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}) und startet jetzt neu …");
+                    let until = std::time::Instant::now() + Duration::from_secs(20);
+                    while std::time::Instant::now() < until {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        if let Ok(p) = ping().await {
+                            if crate::selfupdate::other_version(&p, mine).is_none() {
+                                outdated = None;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Ok(a) if a["ok"] == true && a["replaced"] == true => eprintln!(
+                    "Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}); er startet neu, sobald kein Projekt mehr in KiCad offen ist."
+                ),
+                // the daemon runs the installed program: this one is another installation
+                Ok(a) if a["ok"] == true => eprintln!(
+                    "Hinweis: Der elager-cli-Daemon hat Version {old}, dieses Programm {mine} (zwei verschiedene Installationen?)."
+                ),
+                // too old to restart itself
+                _ => eprintln!(
+                    "Der elager-cli-Daemon läuft noch in Version {old} (installiert: {mine}). Bitte neu starten: {}",
+                    crate::selfupdate::restart_hint()
+                ),
             }
         }
         // a first clone of a big project may take a while
@@ -866,7 +932,16 @@ fn open_in_daemon(paths: &Paths, link: &str, readonly: bool) -> Result<Opened> {
             Some("login") => Err(CliError::NotLoggedIn(msg).into()),
             Some("forbidden") => Err(CliError::Forbidden(msg).into()),
             Some("unreachable") => Err(CliError::Unreachable(msg).into()),
-            _ => Err(anyhow::anyhow!(msg)),
+            _ => match outdated {
+                // e.g. a link parameter the old daemon does not know
+                Some(old) => Err(anyhow::anyhow!(
+                    "{msg}\nDer elager-cli-Daemon läuft noch in Version {old}, installiert ist {} – er kennt diesen Link vermutlich nicht. \
+                     Bitte den Daemon neu starten ({}) und den Link noch einmal öffnen.",
+                    crate::buildinfo::VERSION,
+                    crate::selfupdate::restart_hint()
+                )),
+                None => Err(anyhow::anyhow!(msg)),
+            },
         }
     })
 }
@@ -939,7 +1014,7 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) 
         let mut answer = open_in_daemon(paths, link, readonly)?;
         if let Opened::Locked(msg) = &answer {
             if !ask_readonly(msg)? {
-                bail!("{msg}\nNur lesen öffnen: in ElageR „Nur lesen öffnen“ oder elager-cli open-url --read-only '{link}'");
+                bail!("{msg}\nNur lesen öffnen: in ElagER „Nur lesen öffnen“ oder elager-cli open-url --read-only '{link}'");
             }
             answer = open_in_daemon(paths, link, true)?;
         }
@@ -956,7 +1031,7 @@ pub fn open_url(paths: &Paths, _flag: Option<&str>, link: &str, readonly: bool) 
         }
     })();
     if let Err(e) = &r {
-        crate::desktop::notify("ElageR: KiCad-Link nicht geöffnet", &format!("{e:#}"), true, true);
+        crate::desktop::notify("ElagER: KiCad-Link nicht geöffnet", &format!("{e:#}"), true, true);
     }
     r
 }

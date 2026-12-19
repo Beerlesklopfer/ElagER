@@ -1,8 +1,12 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Create or edit an address (supplier, manufacturer, customer).
-  // Only changed fields are sent; logins and bank details are neither loaded nor sent.
+  // Only changed fields are sent; logins and EleLa's bank columns are neither loaded
+  // nor sent. Bank accounts are ElagER's own list (elager_bankkonto, extension v24),
+  // shown only with the right einstellungen (or without login, locally).
+  // E-mail addresses per purpose (invoices, reminders, orders …) are ElagER's own
+  // list too (elager_adr_email, extension v25).
   import { untrack } from 'svelte';
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -10,6 +14,13 @@
   import { toast } from '../lib/toast.svelte.js';
   import { loadLookups } from '../lib/lookups.svelte.js';
   import FormDialog from './FormDialog.svelte';
+  import BankAccounts from './BankAccounts.svelte';
+  import AddressEmails from './AddressEmails.svelte';
+  import { app } from '../lib/app.svelte.js';
+  import { can, loggedIn } from '../lib/auth.svelte.js';
+  import { vatIdError } from '../lib/company.js';
+  const banksOk = $derived(!!id && app.info?.elager_ddl_version >= 24 && (!loggedIn() || can('einstellungen')));
+  const emailsOk = $derived(!!id && app.info?.elager_ddl_version >= 25);
 
   // lockRoles: the preset roles cannot be unticked (new address from a supplier /
   // manufacturer / customer picker must stay selectable there).
@@ -36,6 +47,20 @@
     }
   }
 
+  // VAT id: German check digit at once, other countries via the server
+  // (check digit error or a format-only warning); the save checks again.
+  let vatHint = $state('');
+  let vatTimer;
+  function checkVat(now) {
+    clearTimeout(vatTimer);
+    const id = (now?.usstid ?? '').trim();
+    const local = id ? vatIdError(id, true) : null;
+    if (!id || local) { vatHint = local ? t(local) : ''; return; }
+    vatTimer = setTimeout(() => api.get(`/validate?foreign=true&vat_id=${encodeURIComponent(id)}`)
+      .then((r) => (vatHint = r.vat_id?.fehler ?? r.vat_id?.warnung ?? ''))
+      .catch(() => {}), 400);
+  }
+
   // max: column lengths of EleLa's adr table (the server checks them as well).
   const fields = $derived([
     { key: 'bezeichnung', label: t('common.name'), required: true, wide: true, max: 100 },
@@ -46,7 +71,7 @@
     { key: 'plz', label: t('addresses.zip'), max: 15 },
     { key: 'ort', label: t('addresses.city'), max: 50 },
     { key: 'land', label: t('addresses.country'), max: 50 },
-    { key: 'usstid', label: t('addresses.vat_id'), max: 25 },
+    { key: 'usstid', label: t('addresses.vat_id'), max: 25, hint: vatHint || undefined },
     { key: 'telefon', label: t('addresses.phone'), max: 50 },
     { key: 'telefon2', label: t('addresses.phone2'), max: 50 },
     { key: 'mobil', label: t('addresses.mobile'), max: 50 },
@@ -109,4 +134,9 @@
   {error}
   onsave={save}
   ondelete={id ? del : null}
+  extra={banksOk || emailsOk ? extras : null}
+  width={banksOk || emailsOk ? 760 : 560}
+  oninput={checkVat}
 />
+
+{#snippet extras()}{#if emailsOk}<AddressEmails adr={id} />{/if}{#if banksOk}<BankAccounts adr={id} />{/if}{/snippet}

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! WebDAV access to the document roots (`/dav/`), so KiCad on the users' PCs can
@@ -12,7 +12,7 @@
 //!   may start with `.` (`.git` with the released revisions, `.local`, `.ssh` …) or be
 //!   a settings or database file ([`crate::files::sensitive_name`]). Such entries are
 //!   left out of listings, read as 404 and refuse writing with 403.
-//! - Reading needs any access to ElageR; writing needs the right `projekte`
+//! - Reading needs any access to ElagER; writing needs the right `projekte`
 //!   (project folders belong to the projects), or local/token access. An open
 //!   network server (no users, no token) is read-only here. Writing is possible
 //!   only below the folders of `[Dateien] DavSchreibbar` (`--dav-writable`).
@@ -21,7 +21,7 @@
 //! - PUT streams into a temporary file in the target folder and renames it over the
 //!   target when complete (atomic, permissions of a replaced file kept).
 //! - WebDAV locks are faked (Windows and macOS need LOCK to mount writable). Real
-//!   locks are ElageR's project folder locks ([`crate::domain::folderlocks`]):
+//!   locks are ElagER's project folder locks ([`crate::domain::folderlocks`]):
 //!   while another user holds the lock of a project folder, every write into it
 //!   (PUT, DELETE, MKCOL, PROPPATCH, LOCK, MOVE source and target, COPY target)
 //!   answers 423 Locked with the holder's name – also with the token or from this
@@ -31,6 +31,12 @@
 //!   files (DELETE, MOVE away), the lock is released. Besides, they can be taken
 //!   and released over `/api/folder-lock` ([`folder_lock`]), with the same
 //!   credentials as `/dav` (HTTP Basic).
+//! - Variants of a project (git branches `variante/<Name>`) are read-only at
+//!   `/dav/@varianten/<Projekt-ID>/<Name>/`: the files at the head of the
+//!   branch, from the read-only copy of [`crate::domain::lineview`] (never the
+//!   project folder, which stays on the main line). Every write there answers
+//!   403; variants are changed with `elager-cli` (git). A document root named
+//!   `@varianten` is listed as `@varianten-2`.
 
 use crate::api::{Access, Shared};
 use crate::auth::{LoginError, Peer, Right};
@@ -50,6 +56,14 @@ use std::sync::Arc;
 
 /// Largest file accepted by PUT (KiCad boards with 3D models stay far below).
 pub const PUT_MAX: u64 = 256 * 1024 * 1024;
+
+/// Top-level name of the read-only variant views (`/dav/@varianten/<id>/<Name>/`).
+pub const VARIANTS: &str = "@varianten";
+
+/// URL path of the read-only WebDAV view of variant `name` of project `id`.
+pub fn variant_location(id: i64, name: &str) -> String {
+    format!("/dav/{VARIANTS}/{id}/{}/", enc(name))
+}
 
 /// Characters escaped in a path segment of a `/dav/` URL.
 const SEGMENT: &AsciiSet = &CONTROLS
@@ -104,7 +118,8 @@ pub fn roots(fa: &crate::files::FileAccess) -> Vec<(String, PathBuf)> {
             .unwrap_or_else(|| "root".into());
         let mut name = base.clone();
         let mut n = 2;
-        while out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&name)) {
+        // the variant views own their name
+        while out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&name)) || name.eq_ignore_ascii_case(VARIANTS) {
             name = format!("{base}-{n}");
             n += 1;
         }
@@ -631,14 +646,14 @@ pub(crate) struct DavUser {
     pub(crate) name: String,
     pub(crate) write: bool,
     pub(crate) via: &'static str,
-    /// ElageR user id (Basic, session)
+    /// ElagER user id (Basic, session)
     pub(crate) id: Option<i64>,
     /// may release any folder lock: the right `benutzer`, the token, this computer
     pub(crate) admin: bool,
 }
 
 impl DavUser {
-    /// The ElageR user writing, for folder locks: None for the token and this
+    /// The ElagER user writing, for folder locks: None for the token and this
     /// computer (no user), which never hold a lock.
     pub(crate) fn writer(&self) -> Option<&str> {
         matches!(self.via, "basic" | "session" | "cli").then_some(self.name.as_str())
@@ -691,7 +706,7 @@ pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std
         if !basic_transport_ok(&st.auth, headers, peer) {
             return Err(text(
                 StatusCode::FORBIDDEN,
-                "Anmeldung mit Benutzername und Passwort nur über HTTPS: ElageR mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben – über unverschlüsseltes HTTP wird das Passwort nicht angenommen",
+                "Anmeldung mit Benutzername und Passwort nur über HTTPS: ElagER mit --tls-cert/--tls-key oder hinter einem HTTPS-Proxy ([Server] Proxy) betreiben – über unverschlüsseltes HTTP wird das Passwort nicht angenommen",
             ));
         }
         if st.auth.login_enabled(&st.db).await {
@@ -725,7 +740,7 @@ pub(crate) async fn authorize(st: &Shared, headers: &HeaderMap, peer: Option<std
         }
         // network server without users and token: reading as before, never anonymous writes
         Some(Access::Open) => Ok(DavUser { name: "anonym".into(), write: false, via: "open", id: None, admin: false }),
-        None => Err(challenge("Anmeldung erforderlich (ElageR-Benutzer)")),
+        None => Err(challenge("Anmeldung erforderlich (ElagER-Benutzer)")),
     }
 }
 
@@ -765,7 +780,7 @@ fn destination_segments(v: &str) -> Option<Vec<String>> {
 /// Every request below `/dav`.
 pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     let mut resp = serve(st, req).await;
-    // files come from ElageR's own origin: never run them as a page there
+    // files come from ElagER's own origin: never run them as a page there
     let h = resp.headers_mut();
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("content-security-policy", HeaderValue::from_static("sandbox; default-src 'none'"));
@@ -794,7 +809,7 @@ async fn serve(st: Shared, req: Request) -> Response {
     };
     if write && !user.write {
         let msg = if user.via == "open" {
-            "Schreiben über WebDAV nur mit Anmeldung: auf diesem Server gibt es noch keine ElageR-Benutzer (elager user add <name> --role entwickler)".to_string()
+            "Schreiben über WebDAV nur mit Anmeldung: auf diesem Server gibt es noch keine ElagER-Benutzer (elager user add <name> --role entwickler)".to_string()
         } else {
             format!("Keine Berechtigung: zum Schreiben im Projektordner fehlt das Recht „{}“", Right::Projekte.label())
         };
@@ -811,6 +826,9 @@ async fn serve(st: Shared, req: Request) -> Response {
         return if write { text(StatusCode::FORBIDDEN, "Versteckte Ordner und Dateien sind über WebDAV gesperrt") } else { text(StatusCode::NOT_FOUND, "Nicht gefunden") };
     }
     let Some(first) = segs.first() else { return top(&method, req.headers(), &roots) };
+    if first == VARIANTS {
+        return variant_view(&st, req, &segs, write, &user).await;
+    }
     let Some((name, root)) = roots.iter().find(|(n, _)| n == first).cloned() else {
         return text(StatusCode::NOT_FOUND, "Kein freigegebener Ordner dieses Namens");
     };
@@ -1047,6 +1065,42 @@ async fn serve(st: Shared, req: Request) -> Response {
     resp.map(axum::body::Body::new)
 }
 
+/// `/dav/@varianten/<id>/<Name>/…`: the head of a variant's branch, read-only.
+async fn variant_view(st: &Shared, req: Request, segs: &[String], write: bool, user: &DavUser) -> Response {
+    let method = req.method().clone();
+    if write {
+        tracing::warn!("WebDAV {method} {} von {} ({}) abgelehnt: Variante nur lesbar", req.uri().path(), user.name, user.via);
+        return text(StatusCode::FORBIDDEN, "Varianten sind über WebDAV nur lesbar – geändert werden sie mit elager-cli (Git-Zweig der Variante)");
+    }
+    let (Some(id), Some(name)) = (segs.get(1).and_then(|s| s.parse::<i64>().ok()).filter(|i| *i > 0), segs.get(2)) else {
+        return text(StatusCode::NOT_FOUND, "Variantenansicht: /dav/@varianten/<Projekt-ID>/<Variante>/");
+    };
+    let dir = match crate::api::project_folder(st, id).await {
+        Ok(Some(d)) => d,
+        Ok(None) => return text(StatusCode::NOT_FOUND, "Für dieses Projekt ist kein Projektordner eingetragen"),
+        Err(e) => return text(StatusCode::NOT_FOUND, &e.message()),
+    };
+    let Some(cache) = st.files.snapshots.clone() else { return text(StatusCode::NOT_FOUND, "Dateizugriff ist nicht eingerichtet") };
+    let snap = match crate::domain::lineview::snapshot_cached(&st.db, id, &dir, &cache, name).await {
+        Ok(s) => s,
+        Err(e) => {
+            let msg = crate::db::user_error(e).to_string();
+            return text(StatusCode::NOT_FOUND, &msg);
+        }
+    };
+    // dav-server compares the decoded path (`%40` is `@`) with the prefix
+    let prefix = format!("/dav/{VARIANTS}/{}/{name}", segs[1]);
+    let handler = DavHandler::builder()
+        .filesystem(Box::new(GuardedFs::new(&st.files, std::path::Path::new(&snap.path))))
+        .locksystem(FakeLs::new())
+        .strip_prefix(prefix)
+        .build_handler();
+    let (parts, body) = req.into_parts();
+    let body = http_body_util::BodyExt::map_err(http_body_util::Limited::new(body, 64 * 1024), std::io::Error::other);
+    let req = Request::from_parts(parts, body);
+    handler.handle_with(DavConfig::new().principal(user.name.clone()), req).await.map(axum::body::Body::new)
+}
+
 // ---------------------------------------------------------------- folder locks
 
 /// Gives back the locks a KiCad lock file took in this request when it was not
@@ -1161,7 +1215,11 @@ fn lock_folder(fa: &crate::files::FileAccess, raw: &str) -> Result<PathBuf, (Sta
 /// user fails with 423, a release from another workstation with 409 unless
 /// `force=1` ([`crate::domain::folderlocks::acquire_claim`]).
 ///
-/// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElageR
+/// With `project=` a client may name a line: `variant=<Name>` (a variant of the
+/// project, [`crate::domain::variants`]; `main` or none: the main line). A
+/// variant's lock is its own; `git_url` then names the variant's address.
+///
+/// Authenticates like `/dav` itself ([`authorize`]): HTTP Basic with an ElagER
 /// user (only over HTTPS or on this machine, with the login lockout), else the
 /// session cookie, the token, or this computer. Only users take locks: the token
 /// and this computer have no user to hold one. Answers JSON (`error` on failure).
@@ -1206,6 +1264,10 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             _ => return json_error(StatusCode::BAD_REQUEST, "Parameter project: Projekt-ID (Zahl) erwartet"),
         },
     };
+    let variant = param("variant").map(|v| v.trim().to_string()).filter(|v| !crate::domain::variants::is_main(Some(v)));
+    if variant.is_some() && project.is_none() {
+        return json_error(StatusCode::BAD_REQUEST, "Parameter variant nur zusammen mit project=<Projekt-ID>");
+    }
     let folder = match (project, param("path")) {
         (Some(id), None) => match fl::project_key(&st.db, &st.files, id).await {
             Ok(f) => f,
@@ -1231,6 +1293,25 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
         (Some(_), Some(_)) => return json_error(StatusCode::BAD_REQUEST, "Entweder path oder project angeben, nicht beides"),
         (None, None) => return json_error(StatusCode::BAD_REQUEST, "Parameter path fehlt (Pfad des Projektordners unter /dav/, oder project=<Projekt-ID>)"),
     };
+    // the variant by its stored name (404 for an unknown one). Reading and
+    // releasing also work for a variant that no longer exists: a lock taken
+    // while it was deleted must stay releasable (the lock is keyed by the name
+    // without regard to case).
+    let variant = match (project, variant) {
+        (Some(id), Some(v)) => match crate::domain::variants::find(&st.db, id, Some(&v)).await {
+            Ok(l) => Some(l.name),
+            Err(e) => match e.downcast_ref::<DomainError>() {
+                Some(DomainError::NotFound(_)) if !matches!(method, Method::POST | Method::PUT) && crate::domain::variants::check_name(&v).is_ok() => Some(v),
+                Some(DomainError::NotFound(m)) => return json_error(StatusCode::NOT_FOUND, m),
+                Some(DomainError::Conflict(m)) => return json_error(StatusCode::CONFLICT, m),
+                _ => {
+                    tracing::error!("Variante {v} von Projekt #{id}: {e:#}");
+                    return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Ordnersperre: Datenbankfehler");
+                }
+            },
+        },
+        _ => None,
+    };
     let db_error = |e: anyhow::Error| match e.downcast_ref::<DomainError>() {
         Some(DomainError::Forbidden(m)) => json_error(StatusCode::FORBIDDEN, m),
         Some(DomainError::Conflict(m)) => json_error(StatusCode::CONFLICT, m),
@@ -1245,23 +1326,24 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
     let locked = |e: anyhow::Error| {
         let st = st.clone();
         let folder = folder.clone();
+        let variant = variant.clone();
         async move {
             match e.downcast_ref::<DomainError>() {
                 Some(DomainError::Locked(m)) => {
-                    let lock = fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await.ok().flatten();
+                    let lock = fl::find_line(&st.db, &st.files, &folder, variant.as_deref()).await.ok().flatten();
                     json_answer(StatusCode::LOCKED, serde_json::json!({ "error": m, "lock": lock }))
                 }
                 _ => db_error(e),
             }
         }
     };
-    let git_url = project.filter(|_| crate::projectgit::active(&st.files)).map(crate::projectgit::url_path);
+    let git_url = project.filter(|_| crate::projectgit::active(&st.files)).map(|id| crate::projectgit::line_url_path(id, variant.as_deref()));
     match method {
         Method::POST | Method::PUT => {
             let Some(holder) = user.writer() else {
                 return json_error(
                     StatusCode::FORBIDDEN,
-                    "Sperren kann nur ein angemeldeter ElageR-Benutzer (Benutzername und Passwort) – Token und dieser Rechner haben keinen Benutzer",
+                    "Sperren kann nur ein angemeldeter ElagER-Benutzer (Benutzername und Passwort) – Token und dieser Rechner haben keinen Benutzer",
                 );
             };
             if !user.write {
@@ -1275,22 +1357,31 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             // user holds a short lock without workstation that this claim could take over
             let g = fl::guard(std::slice::from_ref(&folder)).await;
             if method == Method::PUT {
-                let r = fl::refresh(&st.db, &st.files, &folder, &claim).await;
+                let r = fl::refresh_line(&st.db, &st.files, &folder, variant.as_deref(), &claim).await;
                 drop(g);
                 return match r {
                     Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "lock": l, "mine": true, "git_url": git_url })),
                     Err(e) => locked(e).await,
                 };
             }
-            let r = fl::acquire_claim(&st.db, &st.files, &folder, &claim).await;
+            // the variant may have been deleted since it was looked up: under the
+            // guard (deleting holds it too) it must still exist, else a lock
+            // would be left for a line nobody can see
+            if let (Some(id), Some(v)) = (project, &variant) {
+                if let Err(e) = crate::domain::variants::find(&st.db, id, Some(v)).await {
+                    drop(g);
+                    return db_error(e);
+                }
+            }
+            let r = fl::acquire_line(&st.db, &st.files, &folder, variant.as_deref(), &claim).await;
             // ensure_for_lock takes the guard itself
             drop(g);
             match r {
                 Ok((l, new)) => {
                     // the project's repository, created with the lock when there is none yet
-                    let repo_error = match project {
-                        Some(id) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
-                        None => None,
+                    let repo_error = match (project, &variant) {
+                        (Some(id), None) => crate::projectgit::ensure_for_lock(&st, id, &claim.user).await.err(),
+                        _ => None,
                     };
                     json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "new": new, "lock": l, "mine": true, "git_url": git_url, "repo_error": repo_error }))
                 }
@@ -1305,12 +1396,12 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
             } else {
                 return json_error(StatusCode::FORBIDDEN, "Sperren aufheben nur mit Anmeldung");
             };
-            match fl::release_from(&st.db, &st.files, &folder, &by, workstation.as_deref(), client_id.as_deref(), force).await {
+            match fl::release_from_line(&st.db, &st.files, &folder, variant.as_deref(), &by, workstation.as_deref(), client_id.as_deref(), force).await {
                 Ok(l) => json_answer(StatusCode::OK, serde_json::json!({ "ok": true, "released": l.is_some(), "lock": l })),
                 Err(e) => db_error(e),
             }
         }
-        _ => match fl::find(&st.db, &st.files, std::slice::from_ref(&folder)).await {
+        _ => match fl::find_line(&st.db, &st.files, &folder, variant.as_deref()).await {
             Ok(l) => {
                 let mine = l.as_ref().is_some_and(|l| user.writer().is_some_and(|w| l.held_by(w)));
                 let may_release = l.is_some() && (mine || user.admin);
@@ -1326,6 +1417,7 @@ pub async fn folder_lock(State(st): State<Shared>, req: Request) -> Response {
                         "may_release": may_release,
                         "user": user.writer(),
                         "project_id": project,
+                        "variant": variant,
                         "git_url": git_url,
                     }),
                 )
@@ -1356,7 +1448,7 @@ fn top(method: &Method, headers: &HeaderMap, roots: &[(String, PathBuf)]) -> Res
                 )
             };
             let mut body = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-            body.push_str(&entry("/dav/", "ElageR", None));
+            body.push_str(&entry("/dav/", "ElagER", None));
             if !depth0 {
                 for (n, r) in roots {
                     body.push_str(&entry(&format!("/dav/{}/", enc(n)), n, std::fs::metadata(r).and_then(|m| m.modified()).ok()));
@@ -1366,7 +1458,7 @@ fn top(method: &Method, headers: &HeaderMap, roots: &[(String, PathBuf)]) -> Res
             (StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
         }
         "GET" | "HEAD" => {
-            let mut html = String::from("<!DOCTYPE html><meta charset=\"utf-8\"><title>ElageR WebDAV</title><h1>ElageR WebDAV</h1><ul>");
+            let mut html = String::from("<!DOCTYPE html><meta charset=\"utf-8\"><title>ElagER WebDAV</title><h1>ElagER WebDAV</h1><ul>");
             for (n, _) in roots {
                 html.push_str(&format!("<li><a href=\"/dav/{}/\">{}</a></li>", enc(n), xml_escape(n)));
             }

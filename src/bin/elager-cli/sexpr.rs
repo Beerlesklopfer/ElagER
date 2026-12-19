@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A small reader and writer for KiCad's S-expression files, as far as the
 //! library tables (`sym-lib-table`, `fp-lib-table`) need it.
@@ -448,12 +448,12 @@ mod tests {
     #[test]
     fn inserting_keeps_everything_else() {
         let d = parse(KICAD9).unwrap();
-        let e = LibEntry { name: "ElageR_Eigen".into(), uri: "${ELAGER_LIB}/sym/Eigen.kicad_sym".into(), kind: "KiCad".into(), descr: "ElageR-Bibliothek".into() };
+        let e = LibEntry { name: "ElageR_Eigen".into(), uri: "${ELAGER_LIB}/sym/Eigen.kicad_sym".into(), kind: "KiCad".into(), descr: "ElagER-Bibliothek".into() };
         let out = insert_entries(KICAD9, &d, std::slice::from_ref(&e));
         // the old text is a prefix (up to the closing parenthesis), the end stays
         assert!(out.starts_with(KICAD9[..d.close].trim_end()));
         assert!(out.ends_with("\n)\n"));
-        assert!(out.contains("\n  (lib (name \"ElageR_Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek\"))\n)"));
+        assert!(out.contains("\n  (lib (name \"ElageR_Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElagER-Bibliothek\"))\n)"));
         let d2 = parse(&out).unwrap();
         let mut want = d.root.items().to_vec();
         want.push(e.to_sexp());

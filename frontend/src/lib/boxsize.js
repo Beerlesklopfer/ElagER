@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// EleLa has only the free-text field kiste.Groesse. ElageR keeps the drawer layout and
+// EleLa has only the free-text field kiste.Groesse. ElagER keeps the drawer layout and
 // the outer front size in it, readable for EleLa users too:
 //   "5x10 Einschübe, 230x420 mm"  →  5 columns × 10 rows, front 230 mm wide × 420 mm high.
 // Everything else in the text is kept as it is.

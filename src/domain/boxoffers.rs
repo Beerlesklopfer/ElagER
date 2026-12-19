@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Supplier offers of a box template (ElageR extension v12, table
+//! Supplier offers of a box template (ElagER extension v12, table
 //! `elager_kistenart_angebot`): a template has one maker but any number of
 //! suppliers, each with its order number, order link, price per pack and pack
 //! size, like the supplier offers of a variant (`bauteiladr`).
@@ -21,7 +21,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 
 fn require(schema: &crate::db::Schema) -> Result<()> {
     if !available(schema) {
-        return Err(super::conflict(format!("Angebote zu Kistenvorlagen brauchen die ElageR-Erweiterung v12 (Tabelle {TABLE})")));
+        return Err(super::conflict(format!("Angebote zu Kistenvorlagen brauchen die ElagER-Erweiterung v12 (Tabelle {TABLE})")));
     }
     Ok(())
 }

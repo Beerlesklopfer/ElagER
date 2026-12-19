@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Links BOM positions to a part variant: search a part, pick one of its
@@ -10,7 +10,8 @@
   import { toast } from '../lib/toast.svelte.js';
 
   // `target`: { positions: [ids], label, query, gehause, variantId } or null
-  let { open = $bindable(false), projectId, target = null, onassigned } = $props();
+  // line: whose BOM the positions belong to (main or a variant)
+  let { open = $bindable(false), projectId, target = null, line = 'main', onassigned } = $props();
 
   let q = $state('');
   let parts = $state([]);
@@ -84,7 +85,7 @@
     busy = true;
     error = null;
     try {
-      const r = await api.post(`/projects/${projectId}/assign`, { positions: target.positions, variante_id: variantId });
+      const r = await api.post(`/projects/${projectId}/assign`, { positions: target.positions, variante_id: variantId, line });
       toast(variantId ? t('assign.done', { n: r.changed }) : t('assign.removed', { n: r.changed }));
       open = false;
       onassigned?.();

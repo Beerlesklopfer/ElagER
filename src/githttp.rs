@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Git's smart HTTP protocol through `git http-backend` (server mode only),
@@ -11,7 +11,7 @@
 //!   query exactly as git sends it, `git-upload-pack`, `git-receive-pack`): no
 //!   other path, no dumb HTTP, nothing outside the repository ([`endpoint`]).
 //! - Authentication like `/dav` ([`crate::dav::authorize`]): HTTP Basic with an
-//!   ElageR user, session (changes only with our own page as `Origin`), token.
+//!   ElagER user, session (changes only with our own page as `Origin`), token.
 //!   A server without users and token hands nothing out ([`prelude`]).
 //! - git runs in a process group of its own with one deadline over the whole
 //!   request, killed as a whole on timeout, oversize or when the client goes
@@ -39,7 +39,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 /// After the response is done or the client is gone, git gets this long to exit.
 const GRACE: Duration = Duration::from_secs(2);
 
-/// Environment of every git call on ElageR's repositories: no system or global configuration.
+/// Environment of every git call on ElagER's repositories: no system or global configuration.
 pub fn isolated() -> [(&'static str, &'static OsStr); 2] {
     [("GIT_CONFIG_NOSYSTEM", OsStr::new("1")), ("GIT_CONFIG_GLOBAL", OsStr::new(crate::gitrepo::NO_HOOKS))]
 }
@@ -108,7 +108,7 @@ async fn prelude_headers(st: &Shared, headers: &axum::http::HeaderMap, peer: Opt
     if user.via == "open" {
         return Err(text(
             StatusCode::FORBIDDEN,
-            "Git gibt es nur mit Anmeldung: auf diesem Server gibt es noch keine ElageR-Benutzer (elager user add <name> --role entwickler)",
+            "Git gibt es nur mit Anmeldung: auf diesem Server gibt es noch keine ElagER-Benutzer (elager user add <name> --role entwickler)",
         ));
     }
     if push && !user.write {

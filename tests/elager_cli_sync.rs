@@ -1,7 +1,7 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The sync of `elager-cli` against a real ElageR server in server mode
+//! The sync of `elager-cli` against a real ElagER server in server mode
 //! (HTTPS with a test CA, `--behind-proxy`, loopback port chosen at run time):
 //! the library clone committed and pushed after saving (with debounce), a
 //! conflict that stops the sync and keeps the local file, "In KiCad öffnen"
@@ -72,7 +72,7 @@ impl World {
             let o = Command::new("openssl").current_dir(env.dir.path()).args(args).output().unwrap();
             assert!(o.status.success(), "openssl {args:?}: {}", text(&o));
         };
-        ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=ElageR Test-CA", "-keyout", "ca.key", "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"]);
+        ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=ElagER Test-CA", "-keyout", "ca.key", "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"]);
         ssl(&["req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1", "-keyout", "key.pem", "-out", "server.csr"]);
         std::fs::write(env.path("ext.cnf"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n").unwrap();
         ssl(&["x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "2", "-days", "2", "-out", "cert.pem", "-extfile", "ext.cnf"]);
@@ -141,7 +141,7 @@ impl World {
             .env("RUST_LOG", "info");
         let n = std::fs::read_dir(self.env.dir.path()).unwrap().count();
         let p = spawn(c, self.env.path(&format!("server-{n}.log")));
-        p.wait_log("ElageR läuft");
+        p.wait_log("ElagER läuft");
         self.server = Some(p);
     }
 
@@ -715,7 +715,7 @@ fn library_setup_dry_run_apply_backup_clash_and_kicad_running() {
     let sym = std::fs::read_to_string(&files[1]).unwrap();
     let old_body = before[1].trim_end().trim_end_matches(')').trim_end();
     assert!(sym.starts_with(old_body), "{sym}");
-    assert!(sym.contains("\n  (lib (name \"Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElageR-Bibliothek (elager-cli)\"))\n)\n"), "{sym}");
+    assert!(sym.contains("\n  (lib (name \"Eigen\")(type \"KiCad\")(uri \"${ELAGER_LIB}/sym/Eigen.kicad_sym\")(options \"\")(descr \"ElagER-Bibliothek (elager-cli)\"))\n)\n"), "{sym}");
     // the clashing name keeps its path, and is not added twice
     assert_eq!(sym.matches("(name \"Fremd\")").count(), 1);
     assert!(sym.contains("/home/x/Fremd.kicad_sym"));

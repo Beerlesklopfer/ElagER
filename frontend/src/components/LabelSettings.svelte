@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Label printing setup: the Brother printers (found on USB, serial ports and
@@ -67,7 +67,7 @@
   let mValues = $state({});
   let mId = $state(null);
   let mError = $state(null);
-  // import: the catalogue shipped with ElageR or a CSV file; a dry run first shows what comes
+  // import: the catalogue shipped with ElagER or a CSV file; a dry run first shows what comes
   let imp = $state({ open: false, csv: null, report: null, busy: false });
   let csvInput;
   async function importPreview(csv = null) {

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Text of a stored datasheet, for AI clients (`read_datasheet`) and the GUI
@@ -87,6 +87,18 @@ const LIMITS: Limits = Limits { time: Duration::from_secs(3), grace: Duration::f
 
 /// PDF children at the same time.
 static EXTRACTIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// Longest wait for a free PDF reader slot: the time limit of one read. Unit
+/// tests run in parallel threads of one process and share the two slots (the
+/// hostile-PDF test holds both for seconds); a wait bounded by the short test
+/// limit (or by 300 ms in `time_limited_result_not_cached`) then ended in
+/// "ausgelastet", so tests wait as long as a slot can be held at most, and more.
+fn slot_wait(time: Duration) -> Duration {
+    if cfg!(test) {
+        Duration::from_secs(120)
+    } else {
+        time
+    }
+}
 /// Text and HTML files read at the same time (blocking threads).
 static TEXT_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 /// Files (SHA-256) whose reader failed hard, with the time and the message.
@@ -211,7 +223,7 @@ fn recent_failure(sha: &str) -> Option<String> {
     map.retain(|_, (at, _)| at.elapsed() < RETRY_AFTER);
     map.get(sha).map(|(at, msg)| {
         let left = (RETRY_AFTER.saturating_sub(at.elapsed()).as_secs() / 60).max(1);
-        format!("{msg} – neuer Versuch mit dieser Datei frühestens in {left} min oder nach einem Neustart von ElageR")
+        format!("{msg} – neuer Versuch mit dieser Datei frühestens in {left} min oder nach einem Neustart von ElagER")
     })
 }
 
@@ -239,7 +251,7 @@ async fn extract_with(bytes: Vec<u8>, mime: &str, name: &str, lim: Limits) -> st
     if mime.starts_with("image/") {
         return Ok(Extracted::failed(
             "image",
-            format!("ein Bild ({mime}) – ElageR liest keinen Text aus Bildern (keine Texterkennung). Das Bild selbst: Download der Datei"),
+            format!("ein Bild ({mime}) – ElagER liest keinen Text aus Bildern (keine Texterkennung). Das Bild selbst: Download der Datei"),
         ));
     }
     let html = matches!(ext.as_str(), "html" | "htm" | "xhtml");
@@ -298,7 +310,7 @@ const CRASHED: &str = "der PDF-Leser ist an dieser Datei abgestürzt (fehlerhaft
 async fn extract_pdf(bytes: Vec<u8>, lim: Limits) -> std::result::Result<Extracted, Stop> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     // the slot is held until the child has exited (or was killed and reaped)
-    let _slot = match tokio::time::timeout(lim.time, EXTRACTIONS.acquire()).await {
+    let _slot = match tokio::time::timeout(slot_wait(lim.time), EXTRACTIONS.acquire()).await {
         Ok(Ok(p)) => p,
         _ => return Err(Stop::Busy),
     };
@@ -731,7 +743,7 @@ fn select(ex: &Extracted, id: i64, req: &Request, out: &mut serde_json::Map<Stri
         out.insert(
             "hint".into(),
             json!(format!(
-                "Das PDF hat {} Seiten, aber keine Textebene (gescannt oder nur Grafik). ElageR liest keinen Text aus Bildern (keine Texterkennung); die Datei selbst: GET /api/datasheets/{id}/file",
+                "Das PDF hat {} Seiten, aber keine Textebene (gescannt oder nur Grafik). ElagER liest keinen Text aus Bildern (keine Texterkennung); die Datei selbst: GET /api/datasheets/{id}/file",
                 ex.total_pages
             )),
         );

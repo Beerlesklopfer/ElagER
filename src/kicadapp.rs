@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The local KiCad programs: finding and starting KiCad, GerbView and kicad-cli,
 //! the 3D export of a board (GLB, cached) and the Gerber set of a project folder.

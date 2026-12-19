@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Project folders as git repositories over HTTP (server mode only), for the
@@ -18,10 +18,10 @@
 //! - **A push never touches the folder by itself:** git receives it into a
 //!   staging repository inside the folder's `.git` (`elager-incoming.git`, bare,
 //!   borrowing the folder's objects), set to the folder's branch before every
-//!   push. Then ElageR decides ([`decide`], under the folder's
+//!   push. Then ElagER decides ([`decide`], under the folder's
 //!   [`folderlocks::guard`], to the end even when the client goes away): lock
 //!   holder and frozen state checked again, fast-forward, no changed path that
-//!   ElageR never hands out ([`crate::gitrepo::withheld_import`]: hidden entries,
+//!   ElagER never hands out ([`crate::gitrepo::withheld_import`]: hidden entries,
 //!   settings/database files, lock and backup files; a damaged staging
 //!   repository is built again) – then it fetches the commit
 //!   into the folder and fast-forwards its branch and files with
@@ -40,13 +40,20 @@
 //!   the folder may be frozen.
 //! - **What a push may change:** only the branch checked out in the folder,
 //!   fast-forward only; no deletions, no tags (those are the revisions, made by
-//!   ElageR), no other branches (`receive.hideRefs`); objects are checked
+//!   ElagER), no other branches (`receive.hideRefs`); objects are checked
 //!   (`receive.fsckObjects`); symlinks and submodules are refused, as is a
 //!   push while the folder has a detached HEAD. The path checks look at the
 //!   final diff (folder state → pushed state), not at every commit in between. Clients see only
 //!   that branch and the `v*` tags (`uploadpack.hideRefs`). All this is passed
 //!   as configuration of the single call, above the repository's own;
 //!   repositories with their own filter drivers are refused.
+//! - **Variants** ([`crate::domain::variants`]): `/git/projects/<id>@<Name>.git`
+//!   serves the branch `variante/<Name>` of the same repository (and the `v*`
+//!   tags); clients clone it with `-b variante/<Name>`. A push there needs the
+//!   variant's own lock (`/api/folder-lock?project=<id>&variant=<Name>`) and an
+//!   unfrozen variant – the main line's lock and frozen state do not matter. It
+//!   passes the same checks but only moves the branch (compare-and-swap of the
+//!   ref): the folder's working tree stays on the main line.
 use crate::api::Shared;
 use crate::dav::text;
 use crate::domain::folderlocks;
@@ -67,16 +74,38 @@ pub fn url_path(id: i64) -> String {
     format!("{URL_PREFIX}{id}.git")
 }
 
+/// Address of line `variant` (None: main line) of project `id`.
+pub fn line_url_path(id: i64, variant: Option<&str>) -> String {
+    match variant.filter(|v| !crate::domain::variants::is_main(Some(v))) {
+        Some(v) => format!("{URL_PREFIX}{id}@{v}.git"),
+        None => url_path(id),
+    }
+}
+
 /// Project ID and the path below the repository: `/git/projects/<id>.git/<rest>`.
 /// The ID is a plain positive decimal number (no sign, no leading zero).
+#[cfg(test)]
 pub(crate) fn parse(path: &str) -> Option<(i64, &str)> {
+    match parse_line(path)? {
+        (id, None, sub) => Some((id, sub)),
+        _ => None,
+    }
+}
+
+/// [`parse`] with a variant: `/git/projects/<id>@<Name>.git/<rest>`; the name
+/// as [`crate::domain::variants::check_name`] allows it.
+pub(crate) fn parse_line(path: &str) -> Option<(i64, Option<String>, &str)> {
     let rest = path.strip_prefix(URL_PREFIX)?;
-    let (num, sub) = rest.split_once(".git")?;
+    let (head, sub) = rest.split_once(".git")?;
+    let (num, variant) = match head.split_once('@') {
+        Some((n, v)) => (n, Some(crate::domain::variants::check_name(v).ok().filter(|c| c == v)?)),
+        None => (head, None),
+    };
     if num.is_empty() || num.len() > 18 || num.starts_with('0') || !num.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let id = num.parse::<i64>().ok().filter(|i| *i > 0)?;
-    Some((id, sub))
+    Some((id, variant, sub))
 }
 
 /// Whether project repositories are served (server mode with a `ProjektRoot`).
@@ -146,7 +175,7 @@ async fn must(dir: &Path, args: &[&str]) -> anyhow::Result<Out> {
     Ok(o)
 }
 
-/// Whether `dir` is a repository ElageR may serve (cheap check, no global configuration).
+/// Whether `dir` is a repository ElagER may serve (cheap check, no global configuration).
 async fn repo_ready(id: i64, dir: &Path) -> Result<bool, Refusal> {
     crate::gitrepo::own_repo(dir, &isolated()).await.map_err(|e| refuse(StatusCode::CONFLICT, format!("Projekt #{id}: {e}")))
 }
@@ -162,7 +191,7 @@ async fn create_repo(st: &Shared, id: i64, dir: &Path, user: &str, writer: Optio
         return Err(refuse(StatusCode::CONFLICT, format!("Der Projektordner von Projekt #{id} liegt in einem anderen Repository ({p}) – Git gibt es nur für ein eigenes Repository je Projekt")));
     }
     folderlocks::check_project(&st.db, &st.files, id, writer).await.map_err(|e| refuse(StatusCode::LOCKED, e.to_string()))?;
-    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into() };
+    let actor = crate::domain::Actor { user: user.to_string(), computer: "ElageR".into(), person: None };
     let commit = crate::domain::revisions::init_repo(&st.db, &actor, id, dir).await.map_err(|e| refuse(StatusCode::CONFLICT, format!("Projekt #{id}: {e}")))?;
     tracing::info!("Projekt #{id}: Repository in {} angelegt (Commit {}, für {user})", dir.display(), &commit[..commit.len().min(12)]);
     Ok(())
@@ -188,11 +217,16 @@ pub async fn ensure_for_lock(st: &Shared, id: i64, user: &str) -> Result<bool, S
 
 /// The current project rows (not older version rows) whose folder is `dir`.
 async fn rows_of_folder(st: &Shared, dir: &Path) -> anyhow::Result<Vec<crate::db::Row>> {
+    rows_of_folder_in(&st.db, &st.files, dir).await
+}
+
+/// [`rows_of_folder`] with database and file access given.
+pub(crate) async fn rows_of_folder_in(db: &crate::db::Db, fa: &crate::files::FileAccess, dir: &Path) -> anyhow::Result<Vec<crate::db::Row>> {
     use crate::db::RowExt;
-    let live = crate::domain::projects::not_trashed(&*st.db.schema().await, "projekt");
-    let rows = st.db.query(&format!("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL{live} ORDER BY ID"), &[]).await?;
-    let ph = crate::domain::projects::placeholders(&st.db).await?;
-    let (fa, dir) = (st.files.clone(), dir.to_path_buf());
+    let live = crate::domain::projects::not_trashed(&*db.schema().await, "projekt");
+    let rows = db.query(&format!("SELECT * FROM projekt WHERE Handbuch IS NOT NULL AND Handbuch <> '' AND ID_ID_Version IS NULL{live} ORDER BY ID"), &[]).await?;
+    let ph = crate::domain::projects::placeholders(db).await?;
+    let (fa, dir) = (fa.clone(), dir.to_path_buf());
     let hits = tokio::task::spawn_blocking(move || {
         rows.into_iter().filter(|r| r.text("handbuch").and_then(|h| fa.resolve(&h, &ph)).is_some_and(|p| p == dir)).collect::<Vec<_>>()
     })
@@ -203,19 +237,30 @@ async fn rows_of_folder(st: &Shared, dir: &Path) -> anyhow::Result<Vec<crate::db
 /// Checks that `writer` may push into project `id` now: logged in as a user, no
 /// project row using the folder frozen, the folder's lock held by them on this
 /// workstation and no lock of someone else around it.
-async fn may_push(st: &Shared, id: i64, dir: &Path, writer: Option<&str>, workstation: Option<&str>) -> Result<(), Refusal> {
+async fn may_push(st: &Shared, id: i64, dir: &Path, variant: Option<&str>, writer: Option<&str>, workstation: Option<&str>) -> Result<(), Refusal> {
     let Some(writer) = writer else {
-        return Err(refuse(StatusCode::FORBIDDEN, "Hochladen in ein Projekt nur als angemeldeter ElageR-Benutzer (Benutzername und Kennwort) mit der Sperre des Projekts – der Token hat keinen Benutzer"));
+        return Err(refuse(StatusCode::FORBIDDEN, "Hochladen in ein Projekt nur als angemeldeter ElagER-Benutzer (Benutzername und Kennwort) mit der Sperre des Projekts – der Token hat keinen Benutzer"));
     };
     let internal = |e: anyhow::Error| {
         tracing::error!("Projekt #{id}: Prüfung vor dem Hochladen: {e:#}");
         refuse(StatusCode::INTERNAL_SERVER_ERROR, "Sperre bzw. Projekt nicht lesbar")
     };
-    for row in rows_of_folder(st, dir).await.map_err(internal)? {
-        if let Some(f) = crate::domain::revisions::frozen(&st.db, &row).await.map_err(internal)? {
-            use crate::db::RowExt;
-            let pid = row.int("id").unwrap_or(id);
-            return Err(refuse(StatusCode::CONFLICT, format!("Projekt #{pid} (Ordner dieses Projekts) ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann hochladen", f.label)));
+    match variant {
+        None => {
+            for row in rows_of_folder(st, dir).await.map_err(internal)? {
+                if let Some(f) = crate::domain::revisions::frozen(&st.db, &row).await.map_err(internal)? {
+                    use crate::db::RowExt;
+                    let pid = row.int("id").unwrap_or(id);
+                    return Err(refuse(StatusCode::CONFLICT, format!("Projekt #{pid} (Ordner dieses Projekts) ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann hochladen", f.label)));
+                }
+            }
+        }
+        // a variant: only its own frozen state counts
+        Some(v) => {
+            let l = crate::domain::variants::find(&st.db, id, Some(v)).await.map_err(|e| refuse(StatusCode::NOT_FOUND, e.to_string()))?;
+            if let Some(f) = crate::domain::revisions::frozen_line(&st.db, &l).await.map_err(internal)? {
+                return Err(refuse(StatusCode::CONFLICT, format!("Variante {} ist als Version {} eingefroren – erst „Neue Revision beginnen“, dann hochladen", l.name, f.label)));
+            }
         }
     }
     let around: Vec<PathBuf> = folderlocks::keys(&st.files, dir).into_iter().filter(|k| k != dir).collect();
@@ -224,17 +269,21 @@ async fn may_push(st: &Shared, id: i64, dir: &Path, writer: Option<&str>, workst
             return Err(refuse(StatusCode::LOCKED, l.message()));
         }
     }
-    let lock = folderlocks::find(&st.db, &st.files, &[dir.to_path_buf()]).await.map_err(internal)?;
+    let lock = folderlocks::find_line(&st.db, &st.files, dir, variant).await.map_err(internal)?;
+    let (what, param) = match variant {
+        Some(v) => (format!("Variante {v} von Projekt #{id}"), format!("&variant={v}")),
+        None => (format!("Projekt #{id}"), String::new()),
+    };
     match lock {
         None => Err(refuse(
             StatusCode::CONFLICT,
-            format!("Projekt #{id} ist nicht gesperrt – vor dem Hochladen sperren (POST /api/folder-lock?project={id}&workstation=<Arbeitsplatz>)"),
+            format!("{what} ist nicht gesperrt – vor dem Hochladen sperren (POST /api/folder-lock?project={id}{param}&workstation=<Arbeitsplatz>)"),
         )),
         Some(l) if !l.held_by(writer) => Err(refuse(StatusCode::LOCKED, l.message())),
         Some(l) if !l.on_workstation(workstation) => Err(refuse(
             StatusCode::LOCKED,
             format!(
-                "Die Sperre von Projekt #{id} gilt für den Arbeitsplatz {} – hochladen nur von dort (Kopfzeile X-ElageR-Workstation, gesendet: {})",
+                "Die Sperre von {what} gilt für den Arbeitsplatz {} – hochladen nur von dort (Kopfzeile X-ElageR-Workstation, gesendet: {})",
                 l.workstation.as_deref().unwrap_or(""),
                 workstation.filter(|w| !w.trim().is_empty()).unwrap_or("keine")
             ),
@@ -352,12 +401,12 @@ async fn upload_config(dir: &Path, branch: &str) -> Vec<(String, String)> {
     c
 }
 
-/// Everything ElageR checks and does after git took a push into the staging
+/// Everything ElagER checks and does after git took a push into the staging
 /// repository; returns the report for the client (refused: `ng` with the reason).
 #[allow(clippy::too_many_arguments)]
-async fn decide(st: Shared, id: i64, dir: PathBuf, branch: String, user: String, writer: Option<String>, ws: Option<String>, report: Vec<u8>) -> Vec<u8> {
+async fn decide(st: Shared, id: i64, dir: PathBuf, branch: String, variant: Option<String>, user: String, writer: Option<String>, ws: Option<String>, report: Vec<u8>) -> Vec<u8> {
     let sp = dir.join(".git").join(STAGING);
-    let out = decide_inner(&st, id, &dir, &sp, &branch, &user, writer.as_deref(), ws.as_deref()).await;
+    let out = decide_inner(&st, id, &dir, &sp, &branch, variant.as_deref(), &user, writer.as_deref(), ws.as_deref()).await;
     clear_staging_objects(&sp).await;
     let _ = git(&dir, &["update-ref", "-d", INCOMING_REF]).await;
     match out {
@@ -378,14 +427,14 @@ async fn decide(st: Shared, id: i64, dir: PathBuf, branch: String, user: String,
 
 /// Ok(None): nothing to do; Ok(Some(head)): the folder is at `head`; Err: refused.
 #[allow(clippy::too_many_arguments)]
-async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str, user: &str, writer: Option<&str>, ws: Option<&str>) -> Result<Option<String>, String> {
+async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str, variant: Option<&str>, user: &str, writer: Option<&str>, ws: Option<&str>) -> Result<Option<String>, String> {
     let Some(new) = branch_head(sp, branch).await else { return Ok(None) };
     let old = branch_head(dir, branch).await;
     if old.as_deref() == Some(new.as_str()) {
         return Ok(None);
     }
     // lock and frozen state again, right before the branch moves
-    may_push(st, id, dir, writer, ws).await.map_err(|(_, m)| m)?;
+    may_push(st, id, dir, variant, writer, ws).await.map_err(|(_, m)| m)?;
     let failed = |e: anyhow::Error| format!("Prüfung fehlgeschlagen: {e}");
     // the checks below look at the change from the folder's state to the pushed
     // one as a whole (the final diff): a path added and removed again in between
@@ -399,7 +448,7 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
         }
         None => ls_tree_entries(&must(sp, &["ls-tree", "-r", "-z", &new]).await.map_err(failed)?.stdout),
     };
-    // (`--ignore-submodules=none`: the git calls of ElageR hide submodules by default)
+    // (`--ignore-submodules=none`: the git calls of ElagER hide submodules by default)
     // symlinks and submodules: the folder would get a plain file or an empty
     // directory instead, and the next revision release would stumble on it
     let links: Vec<&str> = entries.iter().filter(|(m, _)| m == "120000" || m == "160000").map(|(_, p)| p.as_str()).take(3).collect();
@@ -420,6 +469,16 @@ async fn decide_inner(st: &Shared, id: i64, dir: &Path, sp: &Path, branch: &str,
     let o = git(dir, &["fetch", "-q", "--no-tags", &sp_s, &format!("+refs/heads/{branch}:{INCOMING_REF}")]).await.map_err(failed)?;
     if !o.ok {
         return Err(format!("Übernahme in den Projektordner fehlgeschlagen ({})", o.reason()));
+    }
+    if variant.is_some() {
+        // a variant lives in the repository only: its branch moves, the folder's
+        // files (the main line) stay; only from the state checked above
+        let old_s = old.clone().unwrap_or_default();
+        let o = git(dir, &["update-ref", "-m", &format!("ElagER: Push von {user}"), &format!("refs/heads/{branch}"), &new, &old_s]).await.map_err(failed)?;
+        if !o.ok {
+            return Err(format!("Zweig {branch} nicht übernommen ({}) – erst holen", o.reason()));
+        }
+        return Ok(Some(new));
     }
     let mut env: Vec<(&str, std::ffi::OsString)> = isolated().iter().map(|(k, v)| (*k, v.to_os_string())).collect();
     env.push(("GIT_COMMITTER_NAME", user.into()));
@@ -466,8 +525,8 @@ fn ls_tree_entries(out: &[u8]) -> Vec<(String, String)> {
 /// Every request below `/git/projects/`.
 pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     let path = req.uri().path().to_string();
-    let Some((id, rest)) = parse(&path) else {
-        return text(StatusCode::NOT_FOUND, "Nicht gefunden (Projekt-Repositories: /git/projects/<Projekt-ID>.git)");
+    let Some((id, variant, rest)) = parse_line(&path) else {
+        return text(StatusCode::NOT_FOUND, "Nicht gefunden (Projekt-Repositories: /git/projects/<Projekt-ID>.git, Varianten /git/projects/<Projekt-ID>@<Variante>.git)");
     };
     if !active(&st.files) {
         return text(StatusCode::NOT_FOUND, "Keine Projekt-Repositories auf diesem Server (nur im Serverbetrieb mit [Dateien] ProjektRoot)");
@@ -486,7 +545,19 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
         Ok(f) => f,
         Err((s, m)) => return text(s, &m),
     };
-    let label = format!("Projekt #{id}");
+    // a variant by its name as stored (the address may differ in case)
+    let line = match variant.as_deref() {
+        None => None,
+        Some(v) => match crate::domain::variants::find(&st.db, id, Some(v)).await {
+            Ok(l) => Some(l),
+            Err(e) => return text(StatusCode::NOT_FOUND, &e.to_string()),
+        },
+    };
+    let variant = line.as_ref().map(|l| l.name.clone());
+    let label = match &variant {
+        Some(v) => format!("Projekt #{id} (Variante {v})"),
+        None => format!("Projekt #{id}"),
+    };
     if !push {
         // a read never creates anything
         match repo_ready(id, &dir).await {
@@ -494,12 +565,20 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
             Ok(false) => {
                 return text(
                     StatusCode::NOT_FOUND,
-                    &format!("Projekt #{id} hat noch kein Git-Repository – es entsteht, sobald jemand mit dem Recht „Projekte“ das Projekt sperrt (elager-cli) oder in ElageR „Repository anlegen“ wählt"),
+                    &format!("Projekt #{id} hat noch kein Git-Repository – es entsteht, sobald jemand mit dem Recht „Projekte“ das Projekt sperrt (elager-cli) oder in ElagER „Repository anlegen“ wählt"),
                 )
             }
             Err((s, m)) => return text(s, &m),
         }
-        let branch = current_branch(&dir).await;
+        let branch = match &line {
+            Some(l) => {
+                if branch_head(&dir, &l.branch).await.is_none() {
+                    return text(StatusCode::NOT_FOUND, &format!("{label}: den Zweig {} gibt es im Repository nicht", l.branch));
+                }
+                l.branch.clone()
+            }
+            None => current_branch(&dir).await,
+        };
         let target = crate::githttp::Target {
             label: label.clone(),
             root: dir.clone(),
@@ -515,20 +594,32 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     }
     let workstation = req.headers().get(WORKSTATION_HEADER).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let writer = caller.user.writer().map(str::to_string);
-    // no lock change, tag or other push on this folder until ElageR decided
+    // no lock change, tag or other push on this folder until ElagER decided
     let guard = folderlocks::guard(std::slice::from_ref(&dir)).await;
-    if let Err((s, m)) = may_push(&st, id, &dir, writer.as_deref(), workstation.as_deref()).await {
+    if let Err((s, m)) = may_push(&st, id, &dir, variant.as_deref(), writer.as_deref(), workstation.as_deref()).await {
         return text(s, &m);
     }
-    if let Err((s, m)) = create_repo(&st, id, &dir, &caller.user.name, writer.as_deref()).await {
-        return text(s, &m);
-    }
-    // a detached HEAD (someone checked out a revision by hand): no branch a push could move
-    let Some(branch) = checked_out_branch(&dir).await else {
-        return text(
-            StatusCode::CONFLICT,
-            &format!("Der Projektordner von Projekt #{id} auf dem Server hat keinen Zweig ausgecheckt (detached HEAD) – dort erst wieder einen Zweig auschecken (git switch main), dann hochladen"),
-        );
+    let branch = match &line {
+        // a variant's branch exists in the repository since it was created
+        Some(l) => {
+            if branch_head(&dir, &l.branch).await.is_none() {
+                return text(StatusCode::NOT_FOUND, &format!("{label}: den Zweig {} gibt es im Repository nicht", l.branch));
+            }
+            l.branch.clone()
+        }
+        None => {
+            if let Err((s, m)) = create_repo(&st, id, &dir, &caller.user.name, writer.as_deref()).await {
+                return text(s, &m);
+            }
+            // a detached HEAD (someone checked out a revision by hand): no branch a push could move
+            let Some(branch) = checked_out_branch(&dir).await else {
+                return text(
+                    StatusCode::CONFLICT,
+                    &format!("Der Projektordner von Projekt #{id} auf dem Server hat keinen Zweig ausgecheckt (detached HEAD) – dort erst wieder einen Zweig auschecken (git switch main), dann hochladen"),
+                );
+            };
+            branch
+        }
     };
     if let Err(e) = prepare_staging(&dir, &branch).await {
         return crate::githttp::failed(&label, e);
@@ -556,7 +647,7 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
             // runs to the end even when the client goes away; the guard goes with it
             tokio::spawn(async move {
                 let _g = guard;
-                decide(st2, id, dir2, branch, user, writer, workstation, report).await
+                decide(st2, id, dir2, branch, variant, user, writer, workstation, report).await
             })
             .await
             .unwrap_or_else(|e| {

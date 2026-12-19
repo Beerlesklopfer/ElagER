@@ -1,0 +1,19 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Part of a page that only applies to some database types:
+       {{< nur-db "pg my" >}}Markdown …{{< /nur-db >}}
+       Types: pg (PostgreSQL), my (MySQL/MariaDB), sqlite. Without JavaScript
+       every block stays visible under its label; js/backup-parameter.js hides
+       the blocks that do not match the chosen type. */ -}}
+{{- $arten := split (.Get 0) " " }}
+{{- $namen := dict "pg" "PostgreSQL" "my" "MySQL/MariaDB" "sqlite" "SQLite" }}
+{{- $label := slice }}
+{{- range $arten }}
+{{- $n := index $namen . }}
+{{- if not $n }}{{ errorf "nur-db: unbekannte Datenbankart %q in %s" . $.Position }}{{ end }}
+{{- $label = $label | append $n }}
+{{- end }}
+<div class="nur-db" data-db="{{ delimit $arten " " }}">
+<p class="nur-db-label">Nur {{ delimit $label ", " " und " }}:</p>
+{{ .Inner | $.Page.RenderString (dict "display" "block") }}
+</div>

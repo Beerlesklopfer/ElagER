@@ -1,9 +1,9 @@
-{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
 {{ define "main" }}
 <main id="inhalt">
   <section class="abschnitt" aria-labelledby="start-titel">
-    <h1 id="start-titel">Was ist ElageR?</h1>
+    <h1 id="start-titel">Was ist ElagER?</h1>
     {{- range first 1 hugo.Data.galerie.bild }}
     <a class="vorschau" href="#bild-1">
       <img src="{{ printf "img/screens/%s" .datei | relURL }}" alt="{{ .titel }}" width="360" height="225">
@@ -11,9 +11,14 @@
     </a>
     {{- end }}
     <p>
-      ElageR arbeitet direkt auf einer bestehenden <strong>EleLa-Datenbank</strong> (SQLite, PostgreSQL,
+      ElagER arbeitet direkt auf einer bestehenden <strong>EleLa-Datenbank</strong> (SQLite, PostgreSQL,
       MySQL/MariaDB). EleLa kann parallel weiterlaufen: Tabellen, Spalten, IDs und Lagerbuchungen werden
       so geschrieben, wie EleLa sie erwartet.
+    </p>
+    <p>
+      ElagER ist ein <strong>unabhängiges Projekt</strong>. Es ist kein Produkt von MmVisual, dem Autor von
+      EleLa, und wird von dort weder geprüft noch unterstützt. Fragen und Fehlermeldungen zu ElagER bitte in die
+      <a href="{{ site.Params.repo }}/issues">Issues des Projekts auf GitHub</a>, nicht an den EleLa-Autor.
     </p>
     <p>
       Dazu kommen eine Web-Oberfläche für Lager, Bestellungen und Projekte und eine
@@ -21,7 +26,7 @@
       und Etiketten druckt. Ein einzelnes Programm enthält Datenbank-Kern, REST-API, Web-Oberfläche und MCP-Server.
     </p>
     <p>
-      Auf einem zentralen Server hält ElageR außerdem die KiCad-Projekte, die eigenen KiCad-Bibliotheken und
+      Auf einem zentralen Server hält ElagER außerdem die KiCad-Projekte, die eigenen KiCad-Bibliotheken und
       die Firmware als Git-Repositories. Auf jedem Arbeitsplatz holt das kleine Programm <code>elager-cli</code>
       ein Projekt per Klick im Browser, sperrt es, startet KiCad und lädt die Änderungen danach wieder hoch.
       Wie das zusammenspielt, steht im <a href="{{ "handbuch/" | relURL }}">Handbuch</a>.
@@ -44,7 +49,7 @@
   <section id="handbuch" class="abschnitt" aria-labelledby="handbuch-titel">
     <h2 id="handbuch-titel">Handbuch</h2>
     <p>
-      Das <a href="{{ "handbuch/" | relURL }}">Handbuch</a> beschreibt ElageR ausführlich: für alle, die damit ihr
+      Das <a href="{{ "handbuch/" | relURL }}">Handbuch</a> beschreibt ElagER ausführlich: für alle, die damit ihr
       Lager führen und in KiCad entwickeln, und für alle, die den Server einrichten.
     </p>
     {{- with site.GetPage "/handbuch" }}

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Firmware releases of a project (`elager_firmware_release`, extension v18).
@@ -31,7 +31,7 @@ pub fn available(schema: &crate::db::Schema) -> bool {
 
 async fn require(db: &Db) -> Result<()> {
     if !available(&*db.schema().await) {
-        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElageR-Erweiterung v{MIN_DDL_VERSION} nicht installiert) – ElageR einmal mit beschreibbarer Datenbank starten")));
+        return Err(conflict(format!("Die Tabelle {TABLE} fehlt (ElagER-Erweiterung v{MIN_DDL_VERSION} nicht installiert) – ElagER einmal mit beschreibbarer Datenbank starten")));
     }
     Ok(())
 }

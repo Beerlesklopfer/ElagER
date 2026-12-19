@@ -1,5 +1,5 @@
 ---
-title: "ElageR – Elektronik-Lagerverwaltung für EleLa-Datenbanken"
+title: "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik"
 ---
 
 ### Debian und Ubuntu (apt) {#debian-und-ubuntu-apt}
@@ -32,27 +32,27 @@ sudo curl -fsSLo /etc/yum.repos.d/elager.repo https://elager.bernau.family/rpm/e
 sudo dnf install elager
 ```
 
-Pakete und Paketliste sind signiert (`gpgcheck=1`, `repo_gpgcheck=1`); dnf fragt beim ersten Mal, ob es den Schlüssel von `https://elager.bernau.family/elager.asc` übernehmen soll. Die nginx-Site liegt wie bei Debian unter `/etc/nginx/sites-available/elager.conf`; ein nginx, das nur `conf.d/` liest, braucht dort einen Verweis darauf.
+Pakete und Paketliste sind signiert (`gpgcheck=1`, `repo_gpgcheck=1`); dnf fragt beim ersten Mal, ob es den Schlüssel von `https://elager.bernau.family/elager.asc` übernehmen soll. Die nginx-Site liegt wie bei Debian unter `/etc/nginx/sites-available/elager.conf` (Vorlage: `/usr/share/elager/nginx/elager.conf`); ein nginx, das nur `conf.d/` liest, braucht dort einen Verweis darauf.
 
 ### Windows {#windows}
 
 1. Das Installationsprogramm `elager-<version>-windows-x86_64-setup.exe` aus dem Download laden und starten.
 2. Das Programm ist noch nicht signiert. Windows SmartScreen meldet deshalb „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** und dann **Trotzdem ausführen** klicken. Wer sichergehen will, prüft vorher die Prüfsumme (siehe unten).
-3. Das Setup fragt, ob ElageR nur für den eigenen Benutzer (ohne Administratorrechte) oder für alle Benutzer installiert wird, und bietet auf Wunsch eine Verknüpfung auf dem Desktop an.
-4. ElageR aus dem Startmenü starten. Es läuft im Hintergrund und öffnet die Oberfläche im Browser unter `http://127.0.0.1:8484`.
+3. Das Setup fragt, ob ElagER nur für den eigenen Benutzer (ohne Administratorrechte) oder für alle Benutzer installiert wird, und bietet auf Wunsch eine Verknüpfung auf dem Desktop an.
+4. ElagER aus dem Startmenü starten. Es läuft im Hintergrund und öffnet die Oberfläche im Browser unter `http://127.0.0.1:8484`.
 
-ElageR braucht die Datenbank von EleLa. Es liest dazu die `EleLa.ini`: neben dem Programm, sonst im Arbeitsordner. Liegt sie woanders, den Pfad in der eigenen Einstellungsdatei `%APPDATA%\ElageR\ElageR.ini` eintragen:
+ElagER braucht die Datenbank von EleLa. Es liest dazu die `EleLa.ini`: neben dem Programm, sonst im Arbeitsordner. Liegt sie woanders, den Pfad in der eigenen Einstellungsdatei `%APPDATA%\ElageR\ElageR.ini` eintragen:
 
 ```ini
 [EleLa]
 Ini=C:\EleLa\EleLa.ini
 ```
 
-Ohne Installation geht es mit dem `.zip`. Es enthält einen Ordner `elager-<version>-windows-x86_64`; dessen Inhalt in den EleLa-Ordner neben die `EleLa.ini` kopieren und dort `elager.exe` starten. Bleibt der Ordner für sich, findet ElageR die `EleLa.ini` über eine `ElageR.ini` neben `elager.exe` mit demselben Eintrag `[EleLa] Ini=…` wie oben.
+Ohne Installation geht es mit dem `.zip`. Es enthält einen Ordner `elager-<version>-windows-x86_64`; dessen Inhalt in den EleLa-Ordner neben die `EleLa.ini` kopieren und dort `elager.exe` starten. Bleibt der Ordner für sich, findet ElagER die `EleLa.ini` über eine `ElageR.ini` neben `elager.exe` mit demselben Eintrag `[EleLa] Ini=…` wie oben.
 
-Ein neueres Setup ersetzt eine frühere Installation; entfernt wird ElageR unter Einstellungen › Apps. Die Datenbank bleibt dabei unberührt. ElageR läuft ohne Fenster im Hintergrund; beenden mit `taskkill /F /IM elager.exe` (die Prozessnummer steht auch in `%LOCALAPPDATA%\ElageR\elager.pid`).
+Ein neueres Setup ersetzt eine frühere Installation; entfernt wird ElagER unter Einstellungen › Apps. Die Datenbank bleibt dabei unberührt. ElagER läuft ohne Fenster im Hintergrund; beenden mit `taskkill /F /IM elager.exe` (die Prozessnummer steht auch in `%LOCALAPPDATA%\ElageR\elager.pid`).
 
-Unter Windows ElageR nur für einen Benutzer je Rechner einsetzen (Einzelheiten im README).
+Unter Windows ElagER nur für einen Benutzer je Rechner einsetzen (Einzelheiten im README).
 
 ### Paket von Hand {#paket-von-hand}
 
@@ -121,13 +121,13 @@ Nie gegen die Produktivdatenbank ausprobieren – erst auf einer Kopie.
 claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.ini
 ```
 
-Im Netz spricht ElageR MCP über `http://<host>:8484/mcp`.
+Im Netz spricht ElagER MCP über `http://<host>:8484/mcp`.
 
 ### Server hinter nginx
 
 Für einen zentralen Server enthält das Debian-Paket den System-Dienst `elager-server.service` unter dem Benutzer `elager`, die Konfiguration in `/etc/elager`, die Daten in `/var/lib/elager` und eine nginx-Site mit HTTPS. Nichts davon wird automatisch eingeschaltet. Auf den Server gehören außerdem `git` (Bibliothek, Projekte, Firmware; das Paket zieht es nicht nach) und `nginx`: `sudo apt install elager git nginx` bzw. `sudo dnf install elager git nginx`.
 
-Ist die Datenbankverbindung in `/etc/elager/elela.ini` eingetragen, einmal die ElageR-Erweiterung einrichten (bei gestopptem Dienst) – ohne sie gibt es keine Benutzer, Sperren, Sitzungen und keinen Papierkorb – und vor dem Freischalten den ersten Administrator anlegen:
+Ist die Datenbankverbindung in `/etc/elager/elela.ini` eingetragen, einmal die ElagER-Erweiterung einrichten (bei gestopptem Dienst) – ohne sie gibt es keine Benutzer, Sperren, Sitzungen und keinen Papierkorb – und vor dem Freischalten den ersten Administrator anlegen:
 
 ```sh
 sudo install -d -m 0750 -o elager -g elager /var/lib/elager   # legt sonst erst der erste Dienststart an

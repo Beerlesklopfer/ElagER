@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 // The visual wiki editor: TinyMCE (GPL-2.0-or-later), self-hosted and bundled by Vite.
 // Loaded on demand (dynamic import), so the main bundle stays small. No Tiny Cloud,
@@ -24,7 +24,7 @@ import { hasBlankRuns, htmlToMarkdown, LITERAL, ownImage, safeUrl } from './wiki
 export { hasBlankRuns, htmlToMarkdown };
 
 // A few German texts of TinyMCE's own UI (the language packs are a separate download;
-// in the other languages of ElageR TinyMCE's own texts stay English).
+// in the other languages of ElagER TinyMCE's own texts stay English).
 const DE = {
   Undo: 'Rückgängig',
   Redo: 'Wiederholen',

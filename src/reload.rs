@@ -1,15 +1,15 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reloading the configuration of a running server (`elager-cli server reload`,
 //! `POST /api/admin/reload`).
 //!
-//! What ElageR can take over while running, and what not:
+//! What ElagER can take over while running, and what not:
 //! - read on every request anyway (nothing to do, listed as such): the AI
 //!   endpoints `[KI …]`, `[KI] Standard/Suche`, the shop API keys
 //!   (`[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`);
 //! - applied by the reload: `[Server] CliSitzung` (lifetime of new workstation
 //!   sessions);
-//! - everything else ElageR evaluates (`[EleLa] Ini`, `[Server]` bind, token,
+//! - everything else ElagER evaluates (`[EleLa] Ini`, `[Server]` bind, token,
 //!   proxy, TLS, users, `[Dateien]` folders, the database in the EleLa.ini) is
 //!   built into the running server at the start. A reload never pretends to
 //!   apply it: it compares with the values at the start and lists the keys that
@@ -28,8 +28,8 @@ pub const CLI_LIFETIME_KEY: (&str, &str) = ("Server", "CliSitzung");
 /// Groups of keys read on every request (shown by the reload).
 pub const LIVE: &[&str] = &["[KI …] (KI-Server)", "[KI] Standard, Suche", "[Mouser]", "[DigiKey]", "[Farnell]", "[TME]", "[LCSC]"];
 
-/// Sections whose ElageR keys are fixed at the start (see the module text).
-const STARTUP_SECTIONS: &[&str] = &["EleLa", "Server", "Dateien"];
+/// Sections whose ElagER keys are fixed at the start (see the module text).
+const STARTUP_SECTIONS: &[&str] = &["EleLa", "Server", "Dateien", "Rechnung"];
 
 /// The values of the start-only keys, taken when the server started.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -116,7 +116,7 @@ pub struct Outcome {
     pub applied: Vec<String>,
     /// key groups read on every request (nothing to apply)
     pub live: Vec<&'static str>,
-    /// keys changed since the start that need a restart of ElageR
+    /// keys changed since the start that need a restart of ElagER
     pub restart_needed: Vec<String>,
     /// problems found (invalid values; the old value stays in force)
     pub warnings: Vec<String>,

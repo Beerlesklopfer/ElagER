@@ -1,13 +1,13 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! AI chat of the camera window: ElageR itself asks a language model
+//! AI chat of the camera window: ElagER itself asks a language model
 //! (OpenAI-compatible endpoint, e.g. a local server) about the pictures of the
 //! microscope. The model may only read the inventory (the read-only MCP tools),
 //! search the web (SearXNG), ask the user back and propose a place to put the
 //! part away; booking stays with the user.
 //!
-//! Endpoints are sections `[KI <name>]` of ElageR's settings with `Url` (base,
+//! Endpoints are sections `[KI <name>]` of ElagER's settings with `Url` (base,
 //! e.g. `http://host:1234/v1`), `ApiKey` and `Modell`; `[KI] Standard` names the
 //! default one, `[KI] Suche` the SearXNG address. Read on every request.
 //!
@@ -23,7 +23,7 @@
 //! A question with a picture goes, in this order, to the chat model if it reads
 //! images, else to the image model (role `bild`), else the OCR model (role `ocr`)
 //! reads the print and the chat model gets that text, else only the codes read by
-//! ElageR itself (rxing) go along as text.
+//! ElagER itself (rxing) go along as text.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -268,7 +268,7 @@ fn known_vision_at(url: &str, model: &str, now: Instant) -> Option<bool> {
     (can || now.saturating_duration_since(at) < FORGET_NO_IMAGES).then_some(can)
 }
 
-fn remember_vision(url: &str, model: &str, can: bool) {
+pub(crate) fn remember_vision(url: &str, model: &str, can: bool) {
     if !model.trim().is_empty() {
         KNOWN.lock().unwrap_or_else(|e| e.into_inner()).insert(known_key(url, model), (can, Instant::now()));
     }
@@ -276,7 +276,7 @@ fn remember_vision(url: &str, model: &str, can: bool) {
 
 impl Endpoint {
     /// `model` reads images: as set by hand (`Kann`), else what is known.
-    fn vision_of(&self, model: &str) -> Option<bool> {
+    pub(crate) fn vision_of(&self, model: &str) -> Option<bool> {
         if let Some(c) = self.models.iter().find(|m| m.id.eq_ignore_ascii_case(model)).and_then(|m| m.caps) {
             return Some(c.bild);
         }
@@ -293,7 +293,7 @@ impl Endpoint {
 
     /// Asks the server once per session which of its models read images (short
     /// timeout, errors ignored), unless everything needed is known already.
-    async fn probe_once(&self) {
+    pub(crate) async fn probe_once(&self) {
         let mut wanted: Vec<String> = self.models.iter().filter(|m| m.caps.is_none()).map(|m| m.id.clone()).collect();
         if !self.model.is_empty() && !self.models.iter().any(|m| m.id.eq_ignore_ascii_case(&self.model)) {
             wanted.push(self.model.clone());
@@ -553,7 +553,7 @@ pub struct ModelsReq {
 }
 
 /// An error text with the key replaced by `***` (a server may echo it back).
-fn masked(text: String, key: Option<&str>) -> String {
+pub(crate) fn masked(text: String, key: Option<&str>) -> String {
     match key.map(str::trim).filter(|k| k.len() >= 3) {
         Some(k) => text.replace(k, "***"),
         None => text,
@@ -754,7 +754,7 @@ pub struct ChatReq {
     #[serde(default)]
     pub model: Option<String>,
     /// Codes the browser read from the picture of the latest message (rxing,
-    /// `/api/scan`); `None` = not read (ElageR reads PNG pictures itself).
+    /// `/api/scan`); `None` = not read (ElagER reads PNG pictures itself).
     #[serde(default)]
     pub codes: Option<Vec<ChatCode>>,
 }
@@ -807,12 +807,12 @@ pub struct ChatReply {
     pub notice: Option<String>,
 }
 
-const SYSTEM: &str = "Du bist der Bauteil-Assistent der Lagerverwaltung ElageR. Der Benutzer zeigt dir Elektronikbauteile unter dem Mikroskop oder der Kamera \
+const SYSTEM: &str = "Du bist der Bauteil-Assistent von ElagER, der Werkstatt- und Verkaufsverwaltung für Elektrotechnik. Der Benutzer zeigt dir Elektronikbauteile unter dem Mikroskop oder der Kamera \
 (Bilder sind oft schwarz-weiß und kontrastverstärkt, damit der Aufdruck lesbar wird). Deine Aufgaben: \
 1. Bauteil bestimmen: Gehäuse (Pinzahl, Bauform, z. B. SOT-23, SOIC-8, TSSOP-16, 0805), Aufdruck lesen, Hersteller-Logo erkennen. \
 SMD-Codes und Aufdrucke mit web_search nachschlagen (z. B. „SMD code A7 SOT-23“ oder die Teilenummer mit „datasheet“). \
 2. Im Bestand suchen (search, get_part, list_parts) und sagen, ob und wo es liegt (Kiste, Fach, Menge). \
-ElageRs eigene Codes: EL-V<Nr> Kanban-Karte einer Variante, EL-K<Nr> Kistenetikett, EL-P<Nr> Projektetikett (Seite #/projects/<Nr>), EL-R<Nr> Etikett eines Beutels im Reservelager (Lagerplatz <Nr>, Nachfüllen per Umbuchung auf den Stammplatz) – search findet sie. \
+ElagERs eigene Codes: EL-V<Nr> Kanban-Karte einer Variante, EL-K<Nr> Kistenetikett, EL-P<Nr> Projektetikett (Seite #/projects/<Nr>), EL-R<Nr> Etikett eines Beutels im Reservelager (Lagerplatz <Nr>, Nachfüllen per Umbuchung auf den Stammplatz) – search findet sie. \
 3. Beim Einlagern einen Platz vorschlagen: passende vorhandene Variante und Kiste/Fach (box_contents, list_boxes), dann propose_putaway aufrufen. Du buchst nie selbst. \
 Wenn du dir nicht sicher bist (Aufdruck unlesbar, mehrere Kandidaten, Menge unbekannt), frag mit ask_user nach, statt zu raten — z. B. „Bitte schräg beleuchten“ oder „Wie viele Stück?“. \
 Antworte kurz und auf Deutsch. Nenne Unsicherheit offen. Erfinde keine Lagerplätze oder Bestände: nur, was die Werkzeuge liefern.";
@@ -953,7 +953,7 @@ pub fn is_temperature_refusal(e: &anyhow::Error) -> bool {
 }
 
 /// Picture data URL check: only images, so nothing else is passed on.
-fn image_ok(u: &str) -> bool {
+pub(crate) fn image_ok(u: &str) -> bool {
     ["data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,"].iter().any(|p| u.starts_with(p))
 }
 
@@ -1041,9 +1041,9 @@ pub async fn chat(st: &Shared, req: ChatReq) -> Result<ChatReply> {
 }
 
 /// The endpoint named in a request (empty = the default one, the first).
-fn pick_endpoint<'a>(eps: &'a [Endpoint], name: Option<&str>) -> Result<&'a Endpoint> {
+pub(crate) fn pick_endpoint<'a>(eps: &'a [Endpoint], name: Option<&str>) -> Result<&'a Endpoint> {
     if eps.is_empty() {
-        bail!("Keine KI eingerichtet: in den Einstellungen (ElageR) einen Abschnitt [KI <Name>] mit Url, ApiKey und Modell anlegen");
+        bail!("Keine KI eingerichtet: in den Einstellungen (ElagER) einen Abschnitt [KI <Name>] mit Url, ApiKey und Modell anlegen");
     }
     match name.map(str::trim).filter(|s| !s.is_empty()) {
         Some(n) => eps.iter().find(|e| e.name.eq_ignore_ascii_case(n)).ok_or_else(|| anyhow!("KI-Endpunkt „{n}“ ist nicht eingerichtet")),
@@ -1122,7 +1122,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     if !ep.image_model.is_empty() && !ep.image_model.eq_ignore_ascii_case(&ep.model) && ep.vision_of(&ep.image_model) != Some(false) {
         with_pics.push(ep.image_model.clone());
     }
-    // ElageR's own codes the browser read in the picture: what they stand for, beside the picture
+    // ElagER's own codes the browser read in the picture: what they stand for, beside the picture
     let own = match &req.codes {
         Some(c) => own_codes_note(&st.db, &c.iter().take(MAX_CODES).map(ChatCode::clipped).collect::<Vec<_>>()).await,
         None => String::new(),
@@ -1131,7 +1131,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
         let mut messages = build_messages(&req.messages, None)?;
         if !own.is_empty() {
             if let Some(parts) = messages.iter_mut().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_array_mut()) {
-                parts.push(json!({"type": "text", "text": format!("[ElageR-Codes im Bild:{own}]")}));
+                parts.push(json!({"type": "text", "text": format!("[ElagER-Codes im Bild:{own}]")}));
             }
         }
         match model_turn(st, &ini, ep, &model, messages).await {
@@ -1150,7 +1150,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
             Err(e) => return Err(plain(e)),
         }
     }
-    // 3. the OCR model reads the print, 4. the codes read by ElageR
+    // 3. the OCR model reads the print, 4. the codes read by ElagER
     let ocr = if ep.ocr_model.is_empty() {
         None
     } else {
@@ -1176,7 +1176,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
         note.push_str(&format!(" Aufdruck (per OCR gelesen): {}.", if t.is_empty() { "kein Text erkannt" } else { t }));
     }
     note.push_str(&format!(" Im Bild erkannte Codes: {codes_text}."));
-    // ElageR's own codes (Kanban card, box, project label) looked up for the model
+    // ElagER's own codes (Kanban card, box, project label) looked up for the model
     note.push_str(&own_codes_note(&st.db, &codes).await);
     note.push(']');
     let mut shown = if ocr.is_some() {
@@ -1196,7 +1196,7 @@ async fn chat_turn(st: &Shared, req: ChatReq) -> Result<ChatReply> {
     Ok(r)
 }
 
-/// " <code>: <meaning>." for each of ElageR's own codes among `codes`; empty if none.
+/// " <code>: <meaning>." for each of ElagER's own codes among `codes`; empty if none.
 async fn own_codes_note(db: &crate::db::Db, codes: &[ChatCode]) -> String {
     let mut out = String::new();
     for c in codes {
@@ -1207,7 +1207,7 @@ async fn own_codes_note(db: &crate::db::Db, codes: &[ChatCode]) -> String {
     out
 }
 
-/// What one of ElageR's own codes (`EL-V`, `EL-K`, `EL-P`, `EL-R`) stands for, for the model
+/// What one of ElagER's own codes (`EL-V`, `EL-K`, `EL-P`, `EL-R`) stands for, for the model
 /// (German); None for other codes or a failed lookup.
 async fn own_code_text(db: &crate::db::Db, text: &str) -> Option<String> {
     use crate::domain::scancode::Meaning;
@@ -1269,7 +1269,7 @@ async fn ocr_read(ep: &Endpoint, images: &[String]) -> Result<String> {
     Ok(if t.chars().count() > MAX_OCR { format!("{}…", t.chars().take(MAX_OCR).collect::<String>()) } else { t })
 }
 
-/// Codes in the pictures (PNG only: ElageR has no JPEG decoder; the browser reads
+/// Codes in the pictures (PNG only: ElagER has no JPEG decoder; the browser reads
 /// JPEG pictures itself and sends the codes along).
 async fn codes_of(images: &[String]) -> Vec<ChatCode> {
     use base64::Engine;
@@ -1736,10 +1736,19 @@ mod tests {
                     _ => (StatusCode::NOT_FOUND, Json(json!({"error": "not found"}))),
                 }
             }));
+        // a path of its own per server: what this session learned about a
+        // model (KNOWN, PROBED, CONTEXT, NO_TEMPERATURE) is keyed by the
+        // address, and a port freed by an earlier test is handed out again –
+        // "http://127.0.0.1:<port>/v1" alone then inherited e.g. "text-chat
+        // reads no images", the chat dropped the picture up front and the
+        // mock server saw one request less
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let prefix = format!("/s{}", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let app = Router::new().nest(&prefix, app);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
-        (format!("http://127.0.0.1:{port}/v1"), log)
+        (format!("http://127.0.0.1:{port}{prefix}/v1"), log)
     }
 
     use std::sync::Arc;
@@ -1895,7 +1904,7 @@ mod tests {
         assert!(!had_image(&l[0]));
     }
 
-    /// ElageR's own codes read in the picture reach the model with what they stand for:
+    /// ElagER's own codes read in the picture reach the model with what they stand for:
     /// beside the picture for a model that reads images, in the text for one that does not.
     #[tokio::test]
     async fn own_codes_are_looked_up_for_the_model() {
@@ -1915,7 +1924,7 @@ mod tests {
         // a plain code adds nothing beside the picture
         chat(&st, ask(qr("4016138112238"))).await.unwrap();
         let sent = log.lock().unwrap().last().cloned().unwrap();
-        assert!(!sent.to_string().contains("ElageR-Codes im Bild"), "{sent}");
+        assert!(!sent.to_string().contains("ElagER-Codes im Bild"), "{sent}");
         // a model without images: in the text sent instead of the picture
         let mut q = ask(qr(&format!("EL-P{p}")));
         q.endpoint = Some("Text".into());

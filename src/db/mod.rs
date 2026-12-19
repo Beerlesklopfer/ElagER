@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Datenbankschicht: ein Pool für SQLite, PostgreSQL oder MySQL/MariaDB mit
@@ -8,8 +8,23 @@
 //! automatisch in `$1, $2, …` übersetzt. Bezeichner bleiben unquotiert, so wie
 //! EleLa (Zeos) sie anlegt.
 
+pub mod backup;
 pub mod crud;
+pub mod decimal;
 pub mod ddl;
+pub mod ddl_backup;
+pub mod ddl_bank;
+pub mod ddl_datev;
+pub mod ddl_orderconf;
+pub mod ddl_journal;
+pub mod ddl_ledger;
+pub mod ddl_drafts;
+pub mod ddl_incoming;
+pub mod ddl_mail;
+pub mod ddl_projectmail;
+pub mod ddl_offers;
+pub mod ddl_sales;
+pub mod ddl_sender;
 pub mod guard;
 pub mod lock;
 pub mod schema;
@@ -75,6 +90,34 @@ pub fn lock_failure(e: &anyhow::Error) -> Option<LockFailure> {
     None
 }
 
+/// Attempts of a write transaction the database aborted as deadlock victim,
+/// see [`retry_deadlock`].
+const DEADLOCK_ATTEMPTS: usize = 3;
+
+/// Runs a whole write transaction (`op` begins and commits it) again when the
+/// database aborted it as deadlock victim (MySQL 1213, PostgreSQL 40P01 /
+/// 40001), up to two more times. The aborted attempt was rolled back
+/// entirely, including a document number it took (`sales::next_number`), so
+/// the retry takes the same number again: no gap. Lock timeouts and all other
+/// errors pass unchanged ([`user_error`] maps them). Stock bookings use
+/// `stock::retrying` instead (lock failures become [`BUSY_MSG`]).
+pub async fn retry_deadlock<T, F, Fut>(mut op: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Err(e) if attempt < DEADLOCK_ATTEMPTS && lock_failure(&e) == Some(LockFailure::Deadlock) => {
+                attempt += 1;
+                tracing::info!("Transaktion nach Deadlock wiederholt (Versuch {attempt}): {e:#}");
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Message for a lock timeout or deadlock outside a booking (bookings use
 /// [`BUSY_MSG`] via `stock::retrying`).
 pub const LOCKED_MSG: &str = "Datensatz ist gerade durch eine andere Änderung gesperrt – bitte erneut versuchen";
@@ -103,7 +146,7 @@ pub fn user_error(e: anyhow::Error) -> anyhow::Error {
     }
     if mysql_error(&e) == Some(1665) {
         return e.context(
-            "MySQL/MariaDB: ElageR schreibt mit READ COMMITTED; bei eingeschaltetem Binärlog \
+            "MySQL/MariaDB: ElagER schreibt mit READ COMMITTED; bei eingeschaltetem Binärlog \
              muss binlog_format ROW oder MIXED sein (nicht STATEMENT)",
         );
     }
@@ -220,22 +263,22 @@ async fn set_pg_server_timezone(conn: &mut sqlx::PgConnection) -> std::result::R
     Ok(())
 }
 
-/// How long a start waits for the ElageR DDL lock of another session (PostgreSQL).
+/// How long a start waits for the ElagER DDL lock of another session (PostgreSQL).
 const PG_DDL_LOCK_WAIT: Duration = Duration::from_secs(20);
 
-/// Takes the transaction-scoped ElageR DDL lock, trying for at most
+/// Takes the transaction-scoped ElagER DDL lock, trying for at most
 /// [`PG_DDL_LOCK_WAIT`] instead of waiting without limit.
 async fn pg_ddl_lock(c: &mut sqlx::PgConnection) -> Result<()> {
     let until = std::time::Instant::now() + PG_DDL_LOCK_WAIT;
     loop {
-        // fixed key for all ElageR DDL ("ELAGER" in ASCII)
+        // fixed key for all ElagER DDL ("ELAGER" in ASCII)
         let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(76698571698082)").fetch_one(&mut *c).await?;
         if got {
             return Ok(());
         }
         if std::time::Instant::now() >= until {
             bail!(
-                "Sperre für die ElageR-Erweiterung nach {} s nicht erhalten – läuft gerade „elager db install“ oder hält eine andere Sitzung sie?",
+                "Sperre für die ElagER-Erweiterung nach {} s nicht erhalten – läuft gerade „elager db install“ oder hält eine andere Sitzung sie?",
                 PG_DDL_LOCK_WAIT.as_secs()
             );
         }
@@ -295,7 +338,7 @@ impl Db {
                 .create_if_missing(opts.create)
                 // EleLa/Zeos aktiviert keine Fremdschlüssel-Prüfung und nutzt das
                 // klassische Journal; beides bleibt unverändert, damit EleLa und
-                // ElageR parallel auf derselben Datei arbeiten können.
+                // ElagER parallel auf derselben Datei arbeiten können.
                 .foreign_keys(false)
                 .journal_mode(SqliteJournalMode::Delete)
                 .busy_timeout(LOCK_TIMEOUT)
@@ -424,7 +467,7 @@ impl Db {
     /// Runs `statements` under the same database-wide lock as
     /// [`Db::locked_ddl`] unless `probe`, asked under the lock after `pre`,
     /// returns a row. True if they ran. MySQL/MariaDB: DDL commits implicitly,
-    /// so only the `GET_LOCK` serializes ElageR processes there.
+    /// so only the `GET_LOCK` serializes ElagER processes there.
     pub async fn locked_unless(&self, pre: &[String], probe: &str, statements: &[String]) -> Result<bool> {
         Ok(self.locked(None, pre, Some(probe), statements).await?.is_some())
     }
@@ -489,7 +532,7 @@ impl Db {
                 let c = &mut conn;
                 let got: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK('elager_ddl', 10)").fetch_one(&mut *c).await?;
                 if got != Some(1) {
-                    bail!("Sperre elager_ddl nicht erhalten – läuft gerade eine andere ElageR-Installation?");
+                    bail!("Sperre elager_ddl nicht erhalten – läuft gerade eine andere ElagER-Installation?");
                 }
                 let res: Result<Option<i64>> = async {
                     for s in pre {
@@ -521,6 +564,23 @@ impl Db {
     /// table (pgAdmin, a hanging client) must not block a start without limit.
     /// PostgreSQL: `SET LOCAL lock_timeout` in its own transaction; MySQL/MariaDB:
     /// `lock_wait_timeout` for this one statement; SQLite: the busy timeout.
+    /// SQLite: runs a DDL statement on one connection after making that
+    /// connection re-read the schema. SQLite compiles `ALTER TABLE` against the
+    /// schema the connection has cached and only notices a change by another
+    /// process once it reads the database again, so a column just added
+    /// elsewhere is "no such column" there. Other backends: [`Self::execute_bounded`].
+    pub async fn execute_fresh_schema(&self, sql: &str) -> Result<()> {
+        let Pool::Sqlite(p) = &self.pool else { return self.execute_bounded(sql).await };
+        if self.readonly {
+            bail!("Datenbank ist schreibgeschützt geöffnet");
+        }
+        let mut c = p.acquire().await?;
+        // reading sqlite_master checks the schema cookie and reloads a stale schema
+        sqlx::raw_sql("SELECT count(*) FROM sqlite_master").execute(&mut *c).await?;
+        sqlx::raw_sql(sql).execute(&mut *c).await?;
+        Ok(())
+    }
+
     pub async fn execute_bounded(&self, sql: &str) -> Result<()> {
         if self.readonly {
             bail!("Datenbank ist schreibgeschützt geöffnet");
@@ -626,6 +686,25 @@ impl Db {
         })
     }
 
+    /// Starts a transaction for reading only (one consistent view over several
+    /// queries; SQLite: deferred, takes no write lock). Also on a read-only
+    /// database; nothing is meant to be written in it.
+    pub async fn begin_read(&self) -> Result<Tx> {
+        let inner = match &self.pool {
+            Pool::Sqlite(p) => TxInner::Sqlite(p.begin().await?),
+            Pool::Pg(p) => TxInner::Pg(p.begin().await?),
+            Pool::My(p) => TxInner::My(p.begin().await?),
+        };
+        Ok(Tx {
+            inner: Some(inner),
+            backend: self.backend,
+            schema: self.schema.read().await.clone(),
+            has_session: false,
+            user: String::new(),
+            stock_guard: None,
+        })
+    }
+
     /// Starts a write transaction for stock bookings: takes the process-local
     /// stock mutex *before* `BEGIN` and keeps it inside the [`Tx`] until the
     /// transaction ends, so bookings of this process run one after another.
@@ -635,7 +714,7 @@ impl Db {
     /// Other processes and computers are kept out by the database only:
     /// `BEGIN IMMEDIATE` on SQLite; on PostgreSQL and MySQL the booking code
     /// reads every row it changes with a locking read ([`crud::lock_row`]).
-    /// That protects against a second ElageR and any program that locks the
+    /// That protects against a second ElagER and any program that locks the
     /// same rows; whether EleLa does is unverified. On MySQL the transaction
     /// runs with READ COMMITTED (see [`Db::begin`]).
     ///
@@ -1051,7 +1130,7 @@ fn decode_my(row: &MySqlRow) -> Row {
     out
 }
 
-/// New, empty EleLa database (reference schema + ElageR triggers) in `dir`, for tests.
+/// New, empty EleLa database (reference schema + ElagER triggers) in `dir`, for tests.
 #[cfg(test)]
 pub async fn test_db(dir: &std::path::Path) -> Db {
     let url = format!("sqlite://{}", dir.join("test.sq3").display());

@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Manual page for elager-cli(1), man(7) format.
-.TH ELAGER-CLI 1 2026-12-13 "ElageR 0.3.0" "User Commands"
+.TH ELAGER-CLI 1 2026-12-13 "ElagER 0.5.0" "User Commands"
 .nh
 .SH NAME
-elager-cli \- ElageR workstation client: login to an ElageR server, link helper for KiCad, server administration
+elager-cli \- ElagER workstation client: login to an ElagER server, link helper for KiCad, server administration
 .SH SYNOPSIS
 .SY elager-cli
 .RB [ \-\-server
@@ -76,10 +76,10 @@ elager-cli \- ElageR workstation client: login to an ElageR server, link helper 
 .YS
 .SH DESCRIPTION
 .B elager-cli
-is the ElageR program of a workstation (package
+is the ElagER program of a workstation (package
 .BR elager\-cli ).
 It has no database and reads no database configuration; everything goes
-through the HTTP API of an ElageR server (package
+through the HTTP API of an ElagER server (package
 .BR elager ).
 .PP
 The login works like
@@ -127,7 +127,7 @@ of the server's
 says (default 10 hours) and can be renewed up to seven days after the login.
 A previous session on another server is revoked first.
 The server keeps the session across a restart (only a hash of the secret is
-stored, ElageR extension v20).
+stored, ElagER extension v20).
 The server accepts the login only over https (or from its own loopback).
 .TP
 .B status
@@ -145,13 +145,15 @@ The local copy is deleted even when the server cannot be reached.
 .B daemon
 Run the daemon in the foreground.
 A second daemon of the same user ends at once with exit status 6.
+After a package update the daemon starts the new program by itself once no
+project is open in KiCad and nothing is being synchronized or uploaded.
 .TP
 .BI "open\-url " link
 Link helper for
 .B elager://
 links, called by the desktop
 .RI ( elager\-cli\-url.desktop )
-when the button \(lqOpen in KiCad\(rq of an ElageR server is clicked.
+when the button \(lqOpen in KiCad\(rq of an ElagER server is clicked.
 Accepts only
 .BI elager://kicad?url= https\-URL
 whose host is allowed (see
@@ -333,7 +335,7 @@ name the mode; with events it still looks every
 .B Nachsehen
 seconds); after a change and
 .B Ruhezeit
-seconds of quiet it commits (author: the ElageR user,
+seconds of quiet it commits (author: the ElagER user,
 .IR user@workstation ),
 fetches, rebases its own commits onto the server's and pushes, and fetches
 every
@@ -582,7 +584,7 @@ Links without
 .SH OPTIONS
 .TP
 .BI \-\-server " URL"
-Address of the ElageR server, e.g.
+Address of the ElagER server, e.g.
 .BR https://elager.example.org .
 Environment:
 .BR ELAGER_SERVER .

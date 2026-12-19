@@ -1,11 +1,11 @@
-.\" SPDX-FileCopyrightText: 2026 ElageR contributors
+.\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
 .\" Página de manual de elager-cli(1), formato man(7).
-.TH ELAGER-CLI 1 2026-12-13 "ElageR 0.3.0" "Comandos do utilizador"
+.TH ELAGER-CLI 1 2026-12-13 "ElagER 0.5.0" "Comandos do utilizador"
 .nh
 .SH NOME
-elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, assistente de ligações para o KiCad, administração do servidor
+elager-cli \- posto de trabalho ElagER: início de sessão no servidor ElagER, assistente de ligações para o KiCad, administração do servidor
 .SH SINOPSE
 .SY elager-cli
 .RB [ \-\-server
@@ -76,10 +76,10 @@ elager-cli \- posto de trabalho ElageR: início de sessão no servidor ElageR, a
 .YS
 .SH DESCRIÇÃO
 .B elager-cli
-é o programa ElageR de um posto de trabalho (pacote
+é o programa ElagER de um posto de trabalho (pacote
 .BR elager\-cli ).
 Não tem base de dados nem lê a sua configuração; tudo passa pela API HTTP de
-um servidor ElageR (pacote
+um servidor ElagER (pacote
 .BR elager ).
 .PP
 O início de sessão funciona como o
@@ -129,7 +129,7 @@ do servidor (10 horas por omissão) e pode ser renovada até sete dias depois do
 início de sessão.
 Uma sessão anterior noutro servidor é revogada primeiro.
 O servidor mantém a sessão após um reinício (só é guardado um hash do
-segredo, extensão ElageR v20).
+segredo, extensão ElagER v20).
 O servidor só aceita o início de sessão por https (ou a partir da própria máquina).
 .TP
 .B status
@@ -147,13 +147,15 @@ A cópia local é apagada mesmo que o servidor não responda.
 .B daemon
 Executar o serviço em primeiro plano.
 Um segundo serviço do mesmo utilizador termina logo com o estado 6.
+Após uma atualização do pacote, o serviço inicia sozinho o programa novo
+logo que nenhum projeto esteja aberto no KiCad e nada esteja a ser sincronizado ou enviado.
 .TP
 .BI "open\-url " ligação
 Assistente para ligações
 .BR elager:// ,
 chamado pelo ambiente de trabalho
 .RI ( elager\-cli\-url.desktop )
-ao clicar no botão «Abrir no KiCad» de um servidor ElageR.
+ao clicar no botão «Abrir no KiCad» de um servidor ElagER.
 Só aceita
 .BI elager://kicad?url= endereço\-https
 cujo servidor está autorizado (ver
@@ -340,7 +342,7 @@ indicam o modo; com eventos olha mesmo assim a cada
 segundos); após uma alteração
 e
 .B Ruhezeit
-segundos de calma faz commit (autor: o utilizador ElageR,
+segundos de calma faz commit (autor: o utilizador ElagER,
 .IR utilizador@posto ),
 obtém, faz rebase dos seus commits sobre os do servidor e envia; obtém a cada
 .B Abgleich
@@ -594,7 +596,7 @@ As ligações sem
 .SH OPÇÕES
 .TP
 .BI \-\-server " URL"
-Endereço do servidor ElageR, p.\~ex.
+Endereço do servidor ElagER, p.\~ex.
 .BR https://elager.example.org .
 Ambiente:
 .BR ELAGER_SERVER .

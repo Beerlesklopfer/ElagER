@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { partClick, closePart, partPopup } from '../lib/partpopup.svelte.js';
@@ -294,7 +294,7 @@
     { key: 'posy', label: t('storage.box_pos_y'), type: 'int' },
     { key: 'barcode', label: t('variant.barcode') },
     { key: 'status', label: t('common.status'), type: 'int', hint: t('storage.status_hint') },
-    // ElageR's own flag (not in EleLa's table): the box is a reserve store
+    // ElagER's own flag (not in EleLa's table): the box is a reserve store
     { key: 'reservelager', label: t('reserve.box_flag'), type: 'checkbox', hint: t('reserve.box_flag_hint'), wide: true },
     { key: 'handbuch', label: t('storage.manual'), type: 'file', wide: true },
     { key: 'info', label: t('common.info'), wide: true },
@@ -320,11 +320,11 @@
   }
   async function saveBox(input) {
     const v = { ...input };
-    // the template lives in ElageR's own table; one with a grid sets the box's
+    // the template lives in ElagER's own table; one with a grid sets the box's
     // columns × rows (the server copies its layout as well)
     // inline edits shown in the dialog and left as they were: still to be saved
     if (editId && editId === formFor) for (const k of BOX_KEYS) if (!(k in v) && norm(boxValues[k]) !== norm(base[k])) v[k] = norm(boxValues[k]);
-    // the reserve flag lives in ElageR's own table: saved apart
+    // the reserve flag lives in ElagER's own table: saved apart
     const reserveGiven = 'reservelager' in v;
     const reserveOn = !!v.reservelager;
     delete v.reservelager;

@@ -1,4 +1,4 @@
-# ElageR – Programmierschnittstellen der Distributoren
+# ElagER – Programmierschnittstellen der Distributoren
 
 Stand: 2026-12-03 (recherchiert, noch nicht implementiert)
 
@@ -113,10 +113,10 @@ Reichelts Merkzettel-/CSV-Import vorbereiten.
 ## Bezug zu EleLa
 
 EleLa kennt selbst Einstellungen für Farnell und Mouser (`param`, `ParNr 40`).
-ElageR liest diese nicht als Schlüsselquelle, damit Geheimnisse nicht über
+ElagER liest diese nicht als Schlüsselquelle, damit Geheimnisse nicht über
 die gemeinsame Datenbank verteilt werden.
 
-## Geplante Nutzung in ElageR
+## Geplante Nutzung in ElagER
 
 1. Bestellnummer je Lieferant (`bauteiladr.BestellNr`) anhand der
    Herstellernummer (`bauteilvariante.ArtikelNr`) suchen und vorschlagen.

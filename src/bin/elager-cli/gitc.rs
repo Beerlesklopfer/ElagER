@@ -1,6 +1,6 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Running the system's `git` against the ElageR server with the elager-cli
+//! Running the system's `git` against the ElagER server with the elager-cli
 //! session.
 //!
 //! Authentication is the session itself (bearer secret), never a password.
@@ -33,7 +33,7 @@ pub struct Creds {
     pub server: String,
     /// session secret (never logged, never in argv or a file)
     pub token: String,
-    /// ElageR user (commit author)
+    /// ElagER user (commit author)
     pub user: String,
     /// workstation label of the session (header `X-ElageR-Workstation`, commit e-mail)
     pub workstation: String,
@@ -112,7 +112,7 @@ pub fn command(dir: &Path, creds: Option<&Creds>) -> Command {
     c
 }
 
-/// Author and committer of the commits: the ElageR user, `<user>@<workstation>`.
+/// Author and committer of the commits: the ElagER user, `<user>@<workstation>`.
 fn author(c: &mut Command, cr: &Creds) {
     let email = format!("{}@{}", cr.user.replace([' ', '<', '>'], "_"), header_safe(&cr.workstation).replace([' ', '<', '>'], "_"));
     for (k, v) in [("GIT_AUTHOR_NAME", cr.user.as_str()), ("GIT_COMMITTER_NAME", cr.user.as_str()), ("GIT_AUTHOR_EMAIL", email.as_str()), ("GIT_COMMITTER_EMAIL", email.as_str())] {

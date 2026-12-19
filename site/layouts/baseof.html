@@ -1,4 +1,4 @@
-{{- /* SPDX-FileCopyrightText: 2026 ElageR contributors */ -}}
+{{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
 <!DOCTYPE html>
 <html lang="{{ site.Language.Locale }}">
@@ -14,6 +14,7 @@
   <meta property="og:title" content="{{ .Title }}">
   <meta property="og:description" content="{{ with .Description }}{{ . }}{{ else }}{{ site.Params.description }}{{ end }}">
   <meta property="og:url" content="{{ .Permalink }}">
+  {{- /* every line is its own page: older handbooks stay findable */}}
   <link rel="canonical" href="{{ .Permalink }}">
 </head>
 <body>
@@ -27,6 +28,11 @@
   {{- partial "matomo.html" . }}
   {{- with resources.Get "js/kopieren.js" | minify | fingerprint }}
   <script src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}" defer></script>
+  {{- end }}
+  {{- if .HasShortcode "backup-parameter" }}
+  {{- with resources.Get "js/backup-parameter.js" | minify | fingerprint }}
+  <script src="{{ .RelPermalink }}" integrity="{{ .Data.Integrity }}" defer></script>
+  {{- end }}
   {{- end }}
 </body>
 </html>

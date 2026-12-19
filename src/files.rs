@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Access to documents EleLa references by path (project folders, PDFs, datasheets).
 //!
 //! EleLa stores paths as the Windows client saw them (`\\PDC\Users\…`, `H:\…`,
-//! `($P)\Projekt\`). ElageR resolves them in three steps:
+//! `($P)\Projekt\`). ElagER resolves them in three steps:
 //! 1. `($P)` is replaced by the project directory (`param` "VerzProjekt"),
 //!    `($B)` by the parts directory ("VerzBauteil").
 //! 2. `--path-map FROM=TO` rewrites prefixes (case-insensitive, `\` and `/` equal).
@@ -12,8 +12,8 @@
 //!    symlinks and `..`). Without `--doc-root` no file is served at all.
 //!
 //! `($H)` stands for the manuals folder (`--manual-dir`, ElageR.ini `[Dateien] Handbuch`),
-//! a local folder of the machine ElageR runs on; it is a document root by itself.
-//! Clients never see local paths: they ask for the EleLa path and ElageR serves the
+//! a local folder of the machine ElagER runs on; it is a document root by itself.
+//! Clients never see local paths: they ask for the EleLa path and ElagER serves the
 //! file, so `/` versus `\` is settled here, per platform. Paths chosen on the server
 //! go back into the database in EleLa's form ([`FileAccess::stored`]).
 
@@ -25,7 +25,7 @@ pub struct FileAccess {
     pub roots: Vec<PathBuf>,
     /// Prefix rewrites, normalised to `/` and sorted longest first.
     pub maps: Vec<(String, String)>,
-    /// Read-only copies of released project revisions (ElageR's cache), served
+    /// Read-only copies of released project revisions (ElagER's cache), served
     /// like a document root but not offered as one.
     pub snapshots: Option<PathBuf>,
     /// Canonical manuals folder that `($H)` stands for; also a document root.
@@ -53,6 +53,9 @@ pub struct FileAccess {
     /// [`crate::releasefiles`]); served only through their own REST endpoints
     /// (login), never as files, also when it lies inside a document root.
     pub release_root: Option<PathBuf>,
+    /// Canonical folder of the issued invoices (`domain::invoice::Store`); served
+    /// only through the invoice endpoints, never as files.
+    pub invoice_root: Option<PathBuf>,
 }
 
 /// Directory placeholders EleLa uses at the start of a path.
@@ -356,6 +359,10 @@ impl FileAccess {
         if self.release_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
             return false;
         }
+        // invoices go out through /api/sales/invoices/…/pdf only
+        if self.invoice_root.as_ref().is_some_and(|f| canonical.starts_with(f)) {
+            return false;
+        }
         self.roots.iter().chain(self.snapshots.iter()).any(|r| {
             canonical.strip_prefix(r).is_ok_and(|rest| {
                 !rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
@@ -392,7 +399,7 @@ const SEGMENT_MAX: usize = 120;
 pub const UPLOAD_MAX: usize = 64 * 1024 * 1024;
 
 /// File types that may be uploaded into the manuals folder. No HTML or SVG: they
-/// would be served from ElageR's own origin and could run script there.
+/// would be served from ElagER's own origin and could run script there.
 const UPLOAD_EXTS: [&str; 18] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "txt", "csv", "md", "doc", "docx", "xls", "xlsx", "odt", "ods", "zip", "step", "stp",
 ];
@@ -493,8 +500,10 @@ pub fn classify(name: &str) -> &'static str {
         "pdf" => "pdf",
         "kicad_pro" | "kicad_sch" | "kicad_pcb" | "kicad_sym" | "kicad_mod" | "kicad_prl" | "kicad_dru"
         | "kicad_wks" | "pro" | "sch" | "lib" | "net" | "dcm" => "kicad",
-        "gbr" | "gbrjob" | "gtl" | "gbl" | "gto" | "gbo" | "gts" | "gbs" | "gtp" | "gbp" | "gko" | "gm1"
-        | "gml" | "gtd" | "gbd" | "drl" | "xln" | "exc" | "g1" | "g2" | "g3" | "g4" => "gerber",
+        "gbr" | "gbrjob" | "gtl" | "gbl" | "gto" | "gbo" | "gts" | "gbs" | "gtp" | "gbp" | "gko" | "gml"
+        | "gtd" | "gbd" | "gta" | "gba" | "drl" | "xln" | "exc" => "gerber",
+        // Protel: inner layers G1…, mechanical layers GM1…, planes GP1…
+        e if ["g", "gm", "gp"].iter().any(|p| e.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))) => "gerber",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "image",
         "step" | "stp" | "stl" | "wrl" | "3mf" | "f3d" | "fcstd" | "dxf" | "glb" | "obj" | "sc" => "cad",
         "zip" | "7z" | "rar" | "tar" | "gz" => "archive",
@@ -542,6 +551,12 @@ pub fn find_files(fa: &FileAccess, dir: &Path, max_depth: usize, limit: usize) -
 /// Zips all files below `dir` (paths relative to `dir`).
 pub fn zip_dir(fa: &FileAccess, dir: &Path, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
     let files = find_files(fa, dir, 8, 20_000);
+    zip_files(dir, files, max_bytes)
+}
+
+/// Zips `files` (found below `dir`, canonical, with their metadata) with paths
+/// relative to `dir`; refused when they are larger than `max_bytes` together.
+pub fn zip_files(dir: &Path, files: Vec<(PathBuf, std::fs::Metadata)>, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
     let total: u64 = files.iter().map(|(_, m)| m.len()).sum();
     if total > max_bytes {
         anyhow::bail!("Ordner ist zu groß für ein ZIP ({} MB)", total / 1_048_576);
@@ -862,6 +877,12 @@ mod tests {
         assert_eq!(classify("USP.kicad_pcb"), "kicad");
         assert_eq!(classify("USP-F_Cu.GTL"), "gerber");
         assert_eq!(classify("USP-PTH.drl"), "gerber");
+        for g in ["a.G1", "a.g12", "a.gm1", "a.GM13", "a.gp1", "a.gp2", "a.gta", "a.GBA", "a.gbrjob"] {
+            assert_eq!(classify(g), "gerber", "{g}");
+        }
+        for o in ["a.g", "a.gm", "a.gp", "a.gpx", "a.g1x", "a.gif"] {
+            assert_ne!(classify(o), "gerber", "{o}");
+        }
         assert_eq!(classify("Handbuch.PDF"), "pdf");
         assert_eq!(classify("README"), "other");
     }

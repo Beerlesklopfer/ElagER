@@ -1,7 +1,7 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // AI chat in the camera window: ElageR asks the model set up in the settings ([KI <name>])
+  // AI chat in the camera window: ElagER asks the model set up in the settings ([KI <name>])
   // with the pictures of the running cameras; the model reads the inventory, searches the web,
   // asks back and proposes where to put a part away (the user confirms in the put-away dialog).
   import { onMount, tick } from 'svelte';

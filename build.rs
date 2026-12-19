@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::process::Command;
 // makes `cargo build` re-embed it whenever `npm run build` has run.
 //
 // Build identity: git commit, branch, uncommitted changes and build time end up
-// in the program (ELAGER_GIT_*, ELAGER_BUILD_TIME), so a running ElageR can say
+// in the program (ELAGER_GIT_*, ELAGER_BUILD_TIME), so a running ElagER can say
 // which state it was built from. Builds without git (source tarball) may set
 // ELAGER_GIT_HASH / ELAGER_GIT_BRANCH in the environment instead.
 fn main() {
@@ -51,7 +51,7 @@ fn main() {
     let dirty = own && git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
     let date = if own { git(&["log", "-1", "--format=%cI"]) } else { None };
     if hash.is_none() {
-        println!("cargo:warning=ElageR: kein Git-Commit gefunden – das Programm meldet keinen Hash (ELAGER_GIT_HASH setzen)");
+        println!("cargo:warning=ElagER: kein Git-Commit gefunden – das Programm meldet keinen Hash (ELAGER_GIT_HASH setzen)");
     }
     let built = utc_now();
 
@@ -83,17 +83,17 @@ fn windows_resources() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("packaging/windows/elager.ico")
-        .set("ProductName", "ElageR")
-        .set("FileDescription", "ElageR – Elektronik-Lagerverwaltung")
-        .set("CompanyName", "ElageR contributors")
-        .set("LegalCopyright", "© 2026 ElageR contributors, AGPL-3.0-only");
+        .set("ProductName", "ElagER")
+        .set("FileDescription", "ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik")
+        .set("CompanyName", "ElagER contributors")
+        .set("LegalCopyright", "© 2026 ElagER contributors, AGPL-3.0-only");
     if let Err(e) = res.compile() {
         // release builds for signing need the version info (ProductName):
         // ELAGER_REQUIRE_WINRES=1 turns the warning into an error
         if std::env::var("ELAGER_REQUIRE_WINRES").as_deref() == Ok("1") {
-            panic!("ElageR: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden, aber ELAGER_REQUIRE_WINRES=1: {e}");
+            panic!("ElagER: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden, aber ELAGER_REQUIRE_WINRES=1: {e}");
         }
-        println!("cargo:warning=ElageR: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden: {e}");
+        println!("cargo:warning=ElagER: Windows-Ressourcen (Symbol, Versionsangaben) nicht eingebunden: {e}");
     }
 }
 

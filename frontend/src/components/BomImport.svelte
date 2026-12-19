@@ -1,4 +1,4 @@
-<!-- SPDX-FileCopyrightText: 2026 ElageR contributors -->
+<!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   // Bill of materials import: straight from the KiCad schematic (project folder or
@@ -9,7 +9,10 @@
   import { t } from '../lib/i18n.svelte.js';
   import { app } from '../lib/app.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
-  let { open = $bindable(false), projectId, folder = null, ondone } = $props();
+  // line: main or a variant, whose BOM is imported; folder: the line's files
+  // (a variant: the read-only copy of its branch head)
+  let { open = $bindable(false), projectId, folder = null, line = 'main', ondone } = $props();
+  const variant = $derived(line && line !== 'main' ? line : null);
 
   const canFolder = $derived(Boolean(folder && app.info?.files_enabled));
   let source = $state('folder'); // folder | file | csv
@@ -67,7 +70,7 @@
     if (!ready) return;
     busy = true;
     try {
-      const r = await api.post(`/projects/${projectId}/bom`, { ...body, replace, dry_run: dry });
+      const r = await api.post(`/projects/${projectId}/bom`, { ...body, replace, dry_run: dry, line: variant });
       if (dry) preview = r;
       else {
         toast(t('projects.import_result', { n: r.imported, m: r.matched }));
@@ -79,7 +82,7 @@
   function pick(s) { source = s; preview = null; }
 </script>
 
-<Modal bind:open title={t('projects.import_bom')} width={860}>
+<Modal bind:open title={variant ? t('variants.import_bom', { line: variant }) : t('projects.import_bom')} width={860}>
   <div class="seg" role="tablist" aria-label={t('bom.source')}>
     {#if canFolder}<button role="tab" aria-selected={source === 'folder'} class:on={source === 'folder'} onclick={() => pick('folder')}>{t('bom.from_folder')}</button>{/if}
     <button role="tab" aria-selected={source === 'file'} class:on={source === 'file'} onclick={() => pick('file')}>{t('bom.from_file')}</button>

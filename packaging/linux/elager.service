@@ -1,24 +1,24 @@
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# ElageR as a systemd user service (web interface and MCP on localhost:8484).
+# ElagER as a systemd user service (web interface and MCP on localhost:8484).
 # The Debian package enables it for all users (systemctl --global enable);
 # it then starts at the next login. Per user:
 #   systemctl --user start elager           # start now
 #   systemctl --user mask --now elager      # switch off for this user
 #   journalctl --user -u elager             # log
 # Database and options come from ~/.config/elager (ElageR.ini) as usual.
-# The "ElageR" launcher then only opens the browser on the running service.
+# The "ElagER" launcher then only opens the browser on the running service.
 # Several users on one machine: the service never joins the instance of another
 # user on the port. It ends with exit 77 and a message in the journal; give
 # each user an own port ([Server] Bind in ~/.config/elager/ElageR.ini).
-# Stopping the unit stops ElageR for good: open `elager --mcp` sessions (Claude)
+# Stopping the unit stops ElagER for good: open `elager --mcp` sessions (Claude)
 # get "bye" over IPC and wait for a new instance, they never start one again.
 
 [Unit]
-Description=ElageR electronics inventory (web interface and MCP)
+Description=ElagER workshop and sales management for electrical engineering (web interface and MCP)
 Documentation=man:elager(1)
-# KiCad and GerbView started from ElageR need the display of the desktop session
+# KiCad and GerbView started from ElagER need the display of the desktop session
 After=graphical-session.target
 # give up after 5 failed starts in 5 minutes instead of retrying forever
 StartLimitIntervalSec=300
@@ -31,7 +31,7 @@ Restart=on-failure
 RestartSec=5
 # Restarting does not help on these exit codes:
 #   77 = port belongs to another user, 78 = no database configured,
-#   79 = this database (or the port) is already served by another ElageR of
+#   79 = this database (or the port) is already served by another ElagER of
 #        this user, e.g. one an `elager --mcp` started while the unit was stopped,
 #   65 = database refused until somebody acts (extension newer than this
 #        program, upgrade marker left behind, no EleLa database).

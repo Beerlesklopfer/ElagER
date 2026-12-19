@@ -1,0 +1,315 @@
+# Kontenrahmen SKR03 (nicht vollständig): Kontenrahmen, Kontonummer, Bezeichnung, Typ, Klasse, Zeile der Anlage EÜR, Quelle; erzeugt am 18.12.2026.
+# Quellen: Konten der Kontenzuordnung von ElagER (Vorrang), scka-de/german-accounting skr03.json (MIT, Copyright (c) 2026
+# german-accounting contributors), ergänzt um die GnuCash-Vorlage acctchrt_skr03.xea (Beta, GPL-2.0-or-later).
+# Auch die Vereinigung ist NICHT der vollständige DATEV-Kontenrahmen SKR03; fehlende Konten lassen sich importieren.
+# Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
+# Steuerberater prüft. Zeilen nur mit Bezeichnung, ohne Zeilennummer.
+Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle
+SKR03;0001;Aufwendungen für die Ingangsetzung und Erweiterung des Geschäftsbetriebs;aktiv;0;;scka
+SKR03;0010;Grundstücke, grundstücksgleiche Rechte;aktiv;0;;scka
+SKR03;0015;Bauten auf eigenen Grundstücken;aktiv;0;;scka
+SKR03;0027;Gebäude auf eigenen Grundstücken;aktiv;0;;scka
+SKR03;0030;Grundstückseinrichtungen;aktiv;0;;scka
+SKR03;0050;Einbauten in fremde Grundstücke;aktiv;0;;scka
+SKR03;0070;Geleistete Anzahlungen auf immaterielle Vermögensgegenstände;aktiv;0;;scka
+SKR03;0085;Geschäfts- oder Firmenwert (entgeltlich erworben);aktiv;0;;scka
+SKR03;0100;Konzessionen;aktiv;0;;scka
+SKR03;0110;Gewerbliche Schutzrechte;aktiv;0;;scka
+SKR03;0115;Ähnliche Rechte und Werte;aktiv;0;;scka
+SKR03;0120;Lizenzen an gewerblichen Schutzrechten;aktiv;0;;scka
+SKR03;0135;EDV-Software;aktiv;0;;scka
+SKR03;0150;Geschäfts- oder Firmenwert;aktiv;0;;scka
+SKR03;0170;Geleistete Anzahlungen auf immaterielle Vermögensgegenstände;aktiv;0;;scka
+SKR03;0200;Technische Anlagen und Maschinen;aktiv;0;;scka
+SKR03;0210;Maschinen;aktiv;0;;scka
+SKR03;0240;Gebäude anderer Grundstücke;aktiv;0;;scka
+SKR03;0280;Grundstücksgleiche Rechte;aktiv;0;;scka
+SKR03;0300;Andere Anlagen, Betriebs- und Geschäftsausstattung;aktiv;0;;scka
+SKR03;0310;Betriebsvorrichtungen;aktiv;0;;scka
+SKR03;0320;PKW;aktiv;0;;scka
+SKR03;0330;Sonstige Transportmittel;aktiv;0;;scka
+SKR03;0340;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;scka
+SKR03;0350;LKW;aktiv;0;;scka
+SKR03;0400;Betriebsausstattung;aktiv;0;;scka
+SKR03;0410;Geschäftsausstattung;aktiv;0;;scka
+SKR03;0420;Büroeinrichtung;aktiv;0;;scka
+SKR03;0430;Ladeneinrichtung;aktiv;0;;gnucash
+SKR03;0440;Ladeneinrichtung;aktiv;0;;scka
+SKR03;0450;Einbauten in fremde Grundstücke;aktiv;0;;scka
+SKR03;0480;Geringwertige Wirtschaftsgüter (GWG);aktiv;0;;scka
+SKR03;0485;Sammelposten GWG (Pool);aktiv;0;;scka
+SKR03;0490;Geleistete Anzahlungen und Anlagen im Bau;aktiv;0;;scka
+SKR03;0500;Anteile an Unternehmen, mit denen ein Beteiligungsverhältnis besteht;aktiv;0;;scka
+SKR03;0520;Anteile an verbundenen Unternehmen;aktiv;0;;scka
+SKR03;0540;Wertpapiere des Anlagevermögens;aktiv;0;;scka
+SKR03;0550;Beteiligungen;aktiv;0;;scka
+SKR03;0560;Langfristige Ausleihungen an verbundene Unternehmen;aktiv;0;;scka
+SKR03;0565;Darlehen;aktiv;0;;gnucash
+SKR03;0580;Ausleihungen an verbundene Unternehmen;aktiv;0;;scka
+SKR03;0600;Sonstige Vermögensgegenstände;aktiv;0;;scka
+SKR03;0610;Rückdeckungsansprüche aus Lebensversicherungen;aktiv;0;;scka
+SKR03;0631;Mietkaution;aktiv;0;;scka
+SKR03;0650;Kautionen;aktiv;0;;scka
+SKR03;0690;Sonstige Ausleihungen;aktiv;0;;scka
+SKR03;0700;Pensionsrückstellungen;passiv;0;;scka
+SKR03;0710;Steuerrückstellungen;passiv;0;;scka
+SKR03;0720;Sonstige Rückstellungen;passiv;0;;scka
+SKR03;0750;Verbindlichkeiten gegenüber Kreditinstituten (langfristig);passiv;0;;scka
+SKR03;0770;Verbindlichkeiten aus Lieferungen und Leistungen (langfristig);passiv;0;;scka
+SKR03;0790;Sonstige Verbindlichkeiten (langfristig);passiv;0;;scka
+SKR03;0800;Gezeichnetes Kapital;passiv;0;;scka
+SKR03;0810;Gewinnvortrag;passiv;0;;scka
+SKR03;0820;Verlustvortrag;passiv;0;;scka
+SKR03;0830;Entnahmen;aktiv;0;;scka
+SKR03;0840;Kapitalrücklage;passiv;0;;scka
+SKR03;0850;Privatentnahmen allgemein;aktiv;0;;scka
+SKR03;0860;Gewinnrücklage;passiv;0;;scka
+SKR03;0880;Gewinnvortrag vor Verwendung;passiv;0;;scka
+SKR03;0890;Verlustvortrag vor Verwendung;passiv;0;;scka
+SKR03;0900;Eigenkapital Einzelunternehmer (Festkapital);passiv;0;;scka
+SKR03;0920;Privat (Entnahmen);aktiv;0;;scka
+SKR03;0930;Privat (Steuern);aktiv;0;;scka
+SKR03;0950;Privateinlagen;passiv;0;;scka
+SKR03;1000;Kasse;aktiv;1;;elager
+SKR03;1010;Nebenkasse;aktiv;1;;scka
+SKR03;1020;Wechselkasse / Portokasse;aktiv;1;;scka
+SKR03;1100;Postbank;aktiv;1;;scka
+SKR03;1140;Festgeldkonto;aktiv;1;;scka
+SKR03;1200;Bank;aktiv;1;;elager
+SKR03;1210;PayPal (eigenes Finanzkonto wie ein Bankkonto);aktiv;1;;elager
+SKR03;1300;Wechsel;aktiv;1;;scka
+SKR03;1310;Besitzwechsel;aktiv;1;;scka
+SKR03;1350;Schecks;aktiv;1;;scka
+SKR03;1360;Geldtransit;aktiv;1;;scka
+SKR03;1370;Lohn- und Gehaltsvorschüsse;aktiv;1;;scka
+SKR03;1371;Gewinnermittlung §4/3 nicht Ergebniswirksam;aktiv;1;;gnucash
+SKR03;1400;Forderungen aus Lieferungen und Leistungen;aktiv;1;;elager
+SKR03;1406;Forderungen aus L+L (Restlaufzeit >1J);aktiv;1;;scka
+SKR03;1410;Forderungen aus Lieferungen und Leistungen (ohne Kontokorrent);aktiv;1;;scka
+SKR03;1450;Forderungen gegen verbundene Unternehmen;aktiv;1;;scka
+SKR03;1460;Forderungen gegen Gesellschafter;aktiv;1;;scka
+SKR03;1500;Sonstige Vermögensgegenstände;aktiv;1;;scka
+SKR03;1510;Forderungen gegen Personal;aktiv;1;;scka
+SKR03;1518;Vorsteuer laufendes Jahr;aktiv;1;;scka
+SKR03;1520;Forderungen gegen GmbH-Gesellschafter;aktiv;1;;scka
+SKR03;1540;Geldtransit;aktiv;1;;scka
+SKR03;1545;Verrechnungskonto Lohn und Gehalt;aktiv;1;;scka
+SKR03;1548;Vorsteuer im Folgejahr abziehbar;aktiv;1;;scka
+SKR03;1560;Aufzuteilende Vorsteuer;aktiv;1;;scka
+SKR03;1570;Abziehbare Vorsteuer;aktiv;1;;scka
+SKR03;1571;Abziehbare Vorsteuer 7 %;aktiv;1;;elager
+SKR03;1576;Abziehbare Vorsteuer 19 %;aktiv;1;;elager
+SKR03;1577;Abziehbare Vorsteuer §13b UStG;aktiv;1;;scka
+SKR03;1580;Vorsteuer aus innergemeinschaftlichem Erwerb 19%;aktiv;1;;scka
+SKR03;1588;Vorsteuer aus §13b UStG 19%;aktiv;1;;scka
+SKR03;1590;Durchlaufende Posten;aktiv;1;;scka
+SKR03;1600;Verbindlichkeiten aus Lieferungen und Leistungen;passiv;1;;elager
+SKR03;1610;Verbindlichkeiten aus Lieferungen und Leistungen (ohne Kontokorrent);passiv;1;;scka
+SKR03;1700;Sonstige Verbindlichkeiten;passiv;1;;scka
+SKR03;1710;Erhaltene Anzahlungen auf Bestellungen;passiv;1;;scka
+SKR03;1720;Verbindlichkeiten gegen verbundene Unternehmen;passiv;1;;scka
+SKR03;1730;Verbindlichkeiten gegenüber Kreditinstituten (kurzfristig);passiv;1;;scka
+SKR03;1740;Verbindlichkeiten aus Steuern und Abgaben;passiv;1;;scka
+SKR03;1741;Verbindlichkeiten aus Lohn und Gehalt;passiv;1;;scka
+SKR03;1750;Verbindlichkeiten im Rahmen der sozialen Sicherheit;passiv;1;;scka
+SKR03;1755;Lohnsteuer;passiv;1;;scka
+SKR03;1756;Solidaritätszuschlag;passiv;1;;scka
+SKR03;1757;Kirchensteuer;passiv;1;;scka
+SKR03;1760;Umsatzsteuervorauszahlung;passiv;1;;scka
+SKR03;1770;Umsatzsteuer 7%;passiv;1;;scka
+SKR03;1771;Umsatzsteuer 7 %;passiv;1;;elager
+SKR03;1775;Umsatzsteuer 19%;passiv;1;;scka
+SKR03;1776;Umsatzsteuer 19 %;passiv;1;;elager
+SKR03;1780;Umsatzsteuer-Vorauszahlungen;passiv;1;;scka
+SKR03;1781;Umsatzsteuer-Vorauszahlung 1/11;passiv;1;;gnucash
+SKR03;1787;Umsatzsteuer § 13b UStG 19%;passiv;1;;gnucash
+SKR03;1789;Umsatzsteuer laufendes Jahr;passiv;1;;scka
+SKR03;1790;Umsatzsteuer Vorjahr;passiv;1;;scka
+SKR03;1791;Umsatzsteuer frühere Jahre;passiv;1;;gnucash
+SKR03;1792;Sonstige Verrechnungskonten (Interimskonto);passiv;1;;elager
+SKR03;1800;Privatentnahmen allgemein (Steuerberater prüft);passiv;1;;elager
+SKR03;1810;Privatsteuern;aktiv;1;;scka
+SKR03;1820;Sonderausgaben beschränkt abzugsfähig;passiv;1;;gnucash
+SKR03;1830;Sonderausgaben unbeschränkt abzugsfähig;passiv;1;;gnucash
+SKR03;1850;Außergewöhnliche Belastungen;passiv;1;;gnucash
+SKR03;1890;Privateinlagen (Steuerberater prüft);passiv;1;;elager
+SKR03;1900;Privatentnahmen allgemein;aktiv;1;;scka
+SKR03;1910;Privatsteuern;aktiv;1;;scka
+SKR03;1920;Sonderausgaben beschränkt abzugsfähig;aktiv;1;;scka
+SKR03;1930;Sonderausgaben unbeschränkt abzugsfähig;aktiv;1;;scka
+SKR03;1940;Zuführung Investitionsabzugsbetrag;aktiv;1;;scka
+SKR03;1950;Privateinlagen;passiv;1;;scka
+SKR03;2000;Aufwendungen für Roh-, Hilfs- und Betriebsstoffe;aufwand;2;;scka
+SKR03;2010;Bestandsveränderungen Roh-, Hilfs- und Betriebsstoffe;aufwand;2;;scka
+SKR03;2100;Zinsen und ähnliche Aufwendungen;aufwand;2;;scka
+SKR03;2110;Zinsaufwendungen für kurzfristige Verbindlichkeiten;aufwand;2;;scka
+SKR03;2120;Zinsaufwendungen für langfristige Verbindlichkeiten;aufwand;2;;scka
+SKR03;2121;Zinsaufwendungen für KFZ Finanzierung;aufwand;2;;gnucash
+SKR03;2150;Diskontaufwendungen;aufwand;2;;scka
+SKR03;2300;Sonstige Aufwendungen für betrieblich veranlasste Abgaben;aufwand;2;;scka
+SKR03;2400;Forderungsverluste;aufwand;2;;scka
+SKR03;2500;Außerordentliche Aufwendungen;aufwand;2;;scka
+SKR03;2600;Steuern vom Einkommen und Ertrag;aufwand;2;;scka
+SKR03;2650;Körperschaftsteuer;aufwand;2;;scka
+SKR03;2700;Sonstige Zinsen und ähnliche Erträge;ertrag;2;;scka
+SKR03;3000;Roh-, Hilfs- und Betriebsstoffe;aufwand;3;;scka
+SKR03;3100;Fremdleistungen;aufwand;3;Bezogene Fremdleistungen;elager
+SKR03;3120;Bauleistungen eines im Inland ansässigen Unternehmers 19% Vorsteuer und 19% Umsatzsteuer;aufwand;3;;scka
+SKR03;3123;Leistungen eines im anderen EU-Land ansässigen Unternehmens (19% VSt/19% USt);aufwand;3;;scka
+SKR03;3200;Wareneingang;aufwand;3;Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten;elager
+SKR03;3300;Wareneingang 7% Vorsteuer;aufwand;3;;scka
+SKR03;3400;Wareneingang 19% Vorsteuer;aufwand;3;;scka
+SKR03;3425;Innergemeinschaftlicher Erwerb 7% Vorsteuer und 7% Umsatzsteuer;aufwand;3;;scka
+SKR03;3435;Innergemeinschaftlicher Erwerb 19% Vorsteuer und 19% Umsatzsteuer;aufwand;3;;scka
+SKR03;3500;Wareneingang steuerfrei;aufwand;3;;scka
+SKR03;3700;Nachlässe aus Wareneingang;aufwand;3;;scka
+SKR03;3736;Erhaltene Skonti aus Wareneingang 19% Vorsteuer;aufwand;3;;scka
+SKR03;3800;Anschaffungsnebenkosten Wareneingang;aufwand;3;;scka
+SKR03;3960;Bestandsveränderungen fertige Erzeugnisse;aufwand;3;;scka
+SKR03;4100;Löhne;aufwand;4;;scka
+SKR03;4110;Löhne für Minijobber;aufwand;4;;scka
+SKR03;4120;Gehälter;aufwand;4;;scka
+SKR03;4125;Geschäftsführergehälter GmbH;aufwand;4;;scka
+SKR03;4130;Gesetzliche soziale Aufwendungen;aufwand;4;;scka
+SKR03;4138;Beiträge zur Berufsgenossenschaft;aufwand;4;;scka
+SKR03;4140;Freiwillige soziale Aufwendungen;aufwand;4;;scka
+SKR03;4145;Freiwillige Krankenversicherung;aufwand;4;;scka
+SKR03;4150;Vermögenswirksame Leistungen;aufwand;4;;scka
+SKR03;4165;Aufwendungen für Altersvorsorge;aufwand;4;;gnucash
+SKR03;4170;Fahrgeldzuschüsse;aufwand;4;;scka
+SKR03;4190;Aushilfslöhne;aufwand;4;;scka
+SKR03;4199;Lohnsteuer-Nachzahlung, pauschale Lohnsteuer;aufwand;4;;scka
+SKR03;4200;Raumkosten;aufwand;4;;scka
+SKR03;4210;Miete (unbewegliche Wirtschaftsgüter);aufwand;4;;scka
+SKR03;4220;Pacht;aufwand;4;;scka
+SKR03;4230;Heizung;aufwand;4;;scka
+SKR03;4240;Gas, Strom, Wasser;aufwand;4;;scka
+SKR03;4250;Reinigung;aufwand;4;;scka
+SKR03;4260;Instandhaltung betrieblicher Räume;aufwand;4;;scka
+SKR03;4280;Sonstige Raumkosten;aufwand;4;;scka
+SKR03;4320;Gewerbesteuer;aufwand;4;;scka
+SKR03;4360;Versicherungen;aufwand;4;;scka
+SKR03;4380;Beiträge;aufwand;4;;scka
+SKR03;4390;Sonstige Abgaben;aufwand;4;;scka
+SKR03;4396;steuerlich abzugsfähige Verspätungszuschläge und Zwangsgelder;aufwand;4;;gnucash
+SKR03;4500;Fahrzeugkosten;aufwand;4;;scka
+SKR03;4510;Kfz-Steuern;aufwand;4;;scka
+SKR03;4520;Kfz-Versicherungen;aufwand;4;;scka
+SKR03;4530;Laufende Kfz-Betriebskosten;aufwand;4;;scka
+SKR03;4540;Kfz-Reparaturen;aufwand;4;;scka
+SKR03;4550;Kfz-Mietleasing;aufwand;4;;scka
+SKR03;4570;Fremdfahrzeuge;aufwand;4;;scka
+SKR03;4580;Sonstige Fahrzeugkosten;aufwand;4;;scka
+SKR03;4600;Werbekosten;aufwand;4;;scka
+SKR03;4610;Werbekosten (abziehbar);aufwand;4;;scka
+SKR03;4630;Geschenke abziehbar ohne §37b EStG;aufwand;4;;scka
+SKR03;4635;Geschenke nicht abziehbar ohne §37b EStG;aufwand;4;;scka
+SKR03;4640;Repräsentationskosten;aufwand;4;;scka
+SKR03;4650;Bewirtungskosten;aufwand;4;;scka
+SKR03;4653;Aufmerksamkeiten;aufwand;4;;gnucash
+SKR03;4654;Nicht abzugsfähige Bewirtungskosten;aufwand;4;;scka
+SKR03;4660;Reisekosten Arbeitnehmer;aufwand;4;;scka
+SKR03;4663;Reisekosten Arbeitnehmer Fahrtkosten;aufwand;4;;scka
+SKR03;4664;Reisekosten Arbeitnehmer Verpflegung;aufwand;4;;scka
+SKR03;4665;nicht abzugsfähige Betriebsausg. aus Werbe-, Repräs.- u. Reisekosten;aufwand;4;;gnucash
+SKR03;4666;Reisekosten Arbeitnehmer Übernachtung;aufwand;4;;scka
+SKR03;4670;Reisekosten Unternehmer;aufwand;4;;scka
+SKR03;4673;Reisekosten Unternehmer Fahrtkosten;aufwand;4;;scka
+SKR03;4674;Reisekosten Unternehmer Verpflegung;aufwand;4;;scka
+SKR03;4676;Reisekosten Unternehmer Übernachtung;aufwand;4;;scka
+SKR03;4700;Kosten der Warenabgabe;aufwand;4;;scka
+SKR03;4710;Verpackungsmaterial;aufwand;4;;scka
+SKR03;4730;Ausgangsfrachten;aufwand;4;;scka
+SKR03;4750;Aufwendungen für Gewährleistungen;aufwand;4;;scka
+SKR03;4780;Fremdarbeiten (Fremdleistungen);aufwand;4;;scka
+SKR03;4800;Reparaturen und Instandhaltungen;aufwand;4;;scka
+SKR03;4805;Wartungskosten für Hard- und Software;aufwand;4;;scka
+SKR03;4806;Wartungskosten für Software;aufwand;4;;scka
+SKR03;4822;Abschreibungen auf Sachanlagen;aufwand;4;;scka
+SKR03;4824;Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;4;;scka
+SKR03;4830;Abschreibungen auf Sachanlagen (außerplanmäßig);aufwand;4;;scka
+SKR03;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter;aufwand;4;;elager
+SKR03;4900;Sonstige betriebliche Aufwendungen;aufwand;4;;scka
+SKR03;4905;Sonstige Aufwendungen betrieblich und regelmäßig;aufwand;4;;scka
+SKR03;4910;Porto;aufwand;4;;elager
+SKR03;4920;Telefon;aufwand;4;;scka
+SKR03;4921;Mobilfunk;aufwand;4;;scka
+SKR03;4922;Internet;aufwand;4;;gnucash
+SKR03;4925;Internetkosten;aufwand;4;;scka
+SKR03;4930;Bürobedarf;aufwand;4;;elager
+SKR03;4940;Zeitschriften, Bücher;aufwand;4;;scka
+SKR03;4945;Fortbildungskosten;aufwand;4;;scka
+SKR03;4946;Fremdleistungen (Nicht-Wareneingang);aufwand;4;;scka
+SKR03;4950;Rechts- und Beratungskosten;aufwand;4;;scka
+SKR03;4955;Buchführungskosten;aufwand;4;;scka
+SKR03;4957;Abschluss- und Prüfungskosten;aufwand;4;;scka
+SKR03;4960;Mieten für Einrichtungen (bewegliche Wirtschaftsgüter);aufwand;4;;scka
+SKR03;4964;Aufwendungen für die zeitlich befristete Überlassung von Rechten (Lizenzen, Software);aufwand;4;;elager
+SKR03;4969;Aufwendungen für Software (Nutzungsrechte);aufwand;4;;scka
+SKR03;4970;Nebenkosten des Geldverkehrs;aufwand;4;;elager
+SKR03;4980;Werkzeuge und Kleingeräte;aufwand;4;;scka
+SKR03;4985;Werkzeuge und Kleingeräte;aufwand;4;;elager
+SKR03;7000;Bestandsveränderungen fertige Erzeugnisse;aufwand;7;;scka
+SKR03;7010;Bestandsveränderungen unfertige Erzeugnisse;aufwand;7;;scka
+SKR03;7020;Bestandsveränderungen unfertige Leistungen;aufwand;7;;scka
+SKR03;7080;Andere aktivierte Eigenleistungen;aktiv;7;;scka
+SKR03;7100;Bestand fertige Erzeugnisse;aktiv;7;;scka
+SKR03;7110;Bestand unfertige Erzeugnisse;aktiv;7;;scka
+SKR03;7120;Bestand unfertige Leistungen;aktiv;7;;scka
+SKR03;7200;Bestand Waren;aktiv;7;;scka
+SKR03;7300;Erhaltene Anzahlungen auf Bestellungen;passiv;7;;scka
+SKR03;7500;Warenbestand;aktiv;7;;scka
+SKR03;7700;Bestand unfertige Erzeugnisse (Bewertung);aktiv;7;;scka
+SKR03;7800;Bestand fertige Erzeugnisse (Bewertung);aktiv;7;;scka
+SKR03;7900;Aktivierte Eigenleistungen;aktiv;7;;scka
+SKR03;8100;Steuerfreie Umsätze §4 Nr. 1a UStG (Ausfuhrlieferungen);ertrag;8;;scka
+SKR03;8110;Steuerfreie innergemeinschaftliche Lieferungen §4 Nr.1b UStG;ertrag;8;;scka
+SKR03;8120;Steuerfreie Umsätze § 4 Nr. 1a UStG (Ausfuhr Drittland);ertrag;8;;elager
+SKR03;8125;Steuerfreie innergemeinschaftliche Lieferungen § 4 Nr. 1b UStG;ertrag;8;;elager
+SKR03;8130;Steuerfreie Umsätze nach §4 Nr.12 UStG (Vermietung);ertrag;8;;scka
+SKR03;8135;Steuerfreie Umsätze §4 Nr.14 ff UStG (Heilberufe);ertrag;8;;scka
+SKR03;8150;Sonstige steuerfreie Umsätze (Inland);ertrag;8;;scka
+SKR03;8190;Erlöse aus im Inland steuerpflichtigen EU-Lieferungen;ertrag;8;;scka
+SKR03;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG;ertrag;8;Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer;elager
+SKR03;8200;Erlöse;ertrag;8;;scka
+SKR03;8300;Erlöse 7 % USt;ertrag;8;;elager
+SKR03;8310;Erlöse aus Leistungen 7% USt;ertrag;8;;scka
+SKR03;8320;Erlöse Abfallverwertung;ertrag;8;;scka
+SKR03;8335;Erlöse 19% USt (aus Anlagenverkäufen);ertrag;8;;scka
+SKR03;8336;Erlöse aus im anderen EU-Land steuerpflichtigen sonstigen Leistungen, für die der Leistungsempfänger die Umsatzsteuer schuldet;ertrag;8;;elager
+SKR03;8337;Erlöse aus Leistungen, für die der Leistungsempfänger die Umsatzsteuer nach § 13b UStG schuldet;ertrag;8;;elager
+SKR03;8340;Erlöse Provisionsumsätze;ertrag;8;;scka
+SKR03;8400;Erlöse 19 % USt;ertrag;8;;elager
+SKR03;8500;Provisionserlöse;ertrag;8;;scka
+SKR03;8510;Erlöse aus Vermietung und Verpachtung;ertrag;8;;scka
+SKR03;8519;Erlöse aus Vermietung/Verpachtung 19% USt;ertrag;8;;scka
+SKR03;8520;Erlöse aus Vermittlung;ertrag;8;;scka
+SKR03;8591;Sachbezüge 19% USt;ertrag;8;;scka
+SKR03;8600;Erlösschmälerungen;ertrag;8;;scka
+SKR03;8610;Erlösschmälerungen 7% USt;ertrag;8;;scka
+SKR03;8620;Erlösschmälerungen 19% USt;ertrag;8;;scka
+SKR03;8700;Erlöse aus Anlagenverkäufen;ertrag;8;;scka
+SKR03;8710;Gewährte Skonti;ertrag;8;;scka
+SKR03;8720;Gewährte Boni;ertrag;8;;scka
+SKR03;8730;Gewährte Skonti;ertrag;8;;elager
+SKR03;8731;Gewährte Skonti 7 % USt;ertrag;8;;elager
+SKR03;8735;Erlösschmälerungen 7% USt;ertrag;8;;scka
+SKR03;8736;Gewährte Skonti 19 % USt;ertrag;8;;elager
+SKR03;8740;Gutschriften;ertrag;8;;scka
+SKR03;8750;Kapitalerträge;ertrag;8;;scka
+SKR03;8760;Erträge aus Beteiligungen;ertrag;8;;scka
+SKR03;8800;Erlöse Abfallverwertung;ertrag;8;;scka
+SKR03;8820;Erträge aus der Auflösung von Rückstellungen;ertrag;8;;scka
+SKR03;8900;Private Kfz-Nutzung;ertrag;8;;scka
+SKR03;8910;Private Telefonnutzung;ertrag;8;;scka
+SKR03;8920;Verwendung von Gegenständen für Zwecke außerhalb des Unternehmens;ertrag;8;;scka
+SKR03;8940;Erträge aus Kursdifferenzen;ertrag;8;;scka
+SKR03;8950;Sonstige betriebliche Erträge;ertrag;8;;scka
+SKR03;8955;Nicht steuerbare Umsätze;ertrag;8;;scka
+SKR03;8960;Erträge aus Zuschreibungen (Sachanlagen);ertrag;8;;scka
+SKR03;8970;Erträge aus Zuschreibungen (Finanzanlagen);ertrag;8;;scka
+SKR03;8975;Erträge aus der Herabsetzung der Pauschalwertberichtigung;ertrag;8;;scka
+SKR03;8980;Außerordentliche Erträge;ertrag;8;;scka
+SKR03;9000;Saldenvorträge Sachkonten;aktiv;9;;scka
+SKR03;9008;Saldenvorträge Debitoren;aktiv;9;;scka
+SKR03;9009;Saldenvorträge Kreditoren;passiv;9;;scka

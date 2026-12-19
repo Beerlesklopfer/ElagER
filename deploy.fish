@@ -1,8 +1,8 @@
 #!/usr/bin/env fish
-# SPDX-FileCopyrightText: 2026 ElageR contributors
+# SPDX-FileCopyrightText: 2026 ElagER contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Build ElageR (frontend + release binaries), package it into dist/
+# Build ElagER (frontend + release binaries), package it into dist/
 # (tar.gz and .deb, each for the server `elager` and the workstation client
 # `elager-cli`) and install both to /usr/bin.
 # Same behaviour as deploy.sh. fish has no `set -e`: every step is
@@ -24,7 +24,7 @@ Baut die Oberfläche (frontend/dist) und die Programme elager und elager-cli
   --server        mit --deb: auch das Server-Paket elager installieren
   --run           danach /usr/bin/elager im Hintergrund starten, mit den
                   Argumenten nach -- (z. B. -- --ini /opt/EleLa/EleLa.ini)
-  --rerun         laufende ElageR-Server aus /usr/bin/elager beenden und mit
+  --rerun         laufende ElagER-Server aus /usr/bin/elager beenden und mit
                   denselben Argumenten, demselben Arbeitsordner und denselben
                   ELAGER_*-Variablen neu starten (MCP-Instanzen bleiben
                   unberührt); läuft keiner, wie --run. Argumente nach --
@@ -89,7 +89,7 @@ set -g cli_man_pages \
 # elager shipped elager-url.desktop and elager.svg, so the two packages share
 # no file and install in any order, without Breaks/Replaces. The local
 # GUI launcher elager.desktop and the user service elager.service are no longer
-# packaged (ElageR runs as a server; the files stay in packaging/linux/).
+# packaged (ElagER runs as a server; the files stay in packaging/linux/).
 function install_desktop
     set -l root $argv[1]
     set -l cmd install -Dm644
@@ -100,15 +100,23 @@ function install_desktop
 end
 
 # Server pieces below root $argv[1] (Debian package only): system service, its
-# system user, nginx site (a conffile, not enabled) and the example elager.ini.
+# system user, the nginx site template (/usr/share/elager/nginx, not a conffile:
+# postinst copies it to /etc/nginx/sites-available on a fresh install only,
+# never enabled), the example elager.ini and the charts of accounts (data/kontenrahmen, as /usr/share/elager/kontenrahmen).
 function install_server
     set -l root $argv[1]
     install -Dm644 packaging/linux/elager-server.service $root/usr/lib/systemd/system/elager-server.service
     and install -Dm644 packaging/linux/elager.sysusers $root/usr/lib/sysusers.d/elager.conf
-    and install -Dm644 packaging/linux/nginx-elager.conf $root/etc/nginx/sites-available/elager.conf
+    and install -Dm644 packaging/linux/nginx-elager.conf $root/usr/share/elager/nginx/elager.conf
     and install -Dm644 packaging/linux/elager-server.ini $root/usr/share/doc/elager/examples/elager-server.ini
     and install -Dm644 packaging/linux/sudoers-elager $root/usr/share/doc/elager/examples/sudoers-elager
     and install -Dm755 packaging/linux/elager-install-deb $root/usr/sbin/elager-install-deb
+    or return 1
+    # charts of accounts (also built into the binary): for admins to read and adapt
+    for f in data/kontenrahmen/*.csv
+        install -Dm644 $f $root/usr/share/elager/kontenrahmen/(basename $f)
+        or return 1
+    end
 end
 
 # Write the gzipped man pages that exist below $argv[1]; prints their relative paths.
@@ -176,7 +184,7 @@ if test $run -eq 1 -a $rerun -eq 1
     die "--run und --rerun schließen sich aus"
 end
 if test \( $run -eq 1 -o $rerun -eq 1 \) -a (id -u) -eq 0
-    die "--run/--rerun nicht als root: ElageR soll als normaler Benutzer laufen"
+    die "--run/--rerun nicht als root: ElagER soll als normaler Benutzer laufen"
 end
 set -l start_dir $PWD
 if test $build -eq 0 -a $do_install -eq 0
@@ -299,11 +307,11 @@ if test $build -eq 1
         or die "Paketinhalt kann nicht zusammengestellt werden"
         begin
             echo "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/"
-            echo "Upstream-Name: ElageR"
+            echo "Upstream-Name: ElagER"
             echo "Source: https://github.com/Beerlesklopfer/ElageR"
             echo
             echo "Files: *"
-            echo "Copyright: 2026 ElageR contributors"
+            echo "Copyright: 2026 ElagER contributors"
             echo "License: AGPL-3.0-only"
             # Debian has no AGPL text in /usr/share/common-licenses: include it.
             sed -e 's/^[[:space:]]*$/./' -e 's/^/ /' LICENSE
@@ -322,23 +330,23 @@ if test $build -eq 1
             "Package: elager" \
             "Version: $ver" \
             "Architecture: amd64" \
-            "Maintainer: ElageR contributors" \
+            "Maintainer: ElagER contributors" \
             "Installed-Size: $size" \
             "Depends: $depends" \
             "Section: misc" \
             "Priority: optional" \
             "Homepage: https://github.com/Beerlesklopfer/ElageR" \
-            "Description: Elektronik-Lagerverwaltung, drop-in kompatibel zu EleLa (Server)" \
-            " ElageR arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite," \
+            "Description: Werkstatt- und Verkaufsverwaltung für Elektrotechnik, drop-in kompatibel zu EleLa (Server)" \
+            " ElagER arbeitet direkt auf einer bestehenden EleLa-Datenbank (SQLite," \
             " PostgreSQL, MySQL/MariaDB) und bietet eine Web-Oberfläche sowie eine" \
             " KI-Schnittstelle (MCP). Dieses Paket ist der Server (systemd-Dienst" \
             " elager-server, nginx-Site); Arbeitsplätze installieren elager-cli." >$pkg/DEBIAN/control
         chmod 644 $pkg/DEBIAN/control
-        # the nginx site is the admin's to edit: dpkg keeps their changes on upgrades
-        echo /etc/nginx/sites-available/elager.conf >$pkg/DEBIAN/conffiles
-        chmod 644 $pkg/DEBIAN/conffiles
+        # no conffiles: the nginx site in /etc belongs to the admin. Earlier
+        # packages shipped it as a conffile; dpkg keeps such a file in place
+        # (as an obsolete conffile) when a newer version no longer ships it.
         # maintainer scripts: system user, /etc/elager, the server service
-        install -m755 packaging/debian/postinst packaging/debian/prerm $pkg/DEBIAN/
+        install -m755 packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm $pkg/DEBIAN/
         or die "Paketskripte können nicht ins Paket"
         dpkg-deb --build --root-owner-group $pkg $debfile >/dev/null; or die "dpkg-deb fehlgeschlagen"
         echo "  $debfile"
@@ -366,15 +374,15 @@ if test $build -eq 1
             "Package: elager-cli" \
             "Version: $ver" \
             "Architecture: amd64" \
-            "Maintainer: ElageR contributors" \
+            "Maintainer: ElagER contributors" \
             "Installed-Size: $csize" \
             "Depends: $cdepends" \
             "Recommends: libsecret-tools, gvfs-fuse, gvfs-backends, libnotify-bin" \
             "Section: misc" \
             "Priority: optional" \
             "Homepage: https://github.com/Beerlesklopfer/ElageR" \
-            "Description: ElageR-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung" \
-            " elager-cli meldet den Arbeitsplatz befristet an einem ElageR-Server an" \
+            "Description: ElagER-Arbeitsplatz: Anmeldung, Link-Helfer, Serververwaltung" \
+            " elager-cli meldet den Arbeitsplatz befristet an einem ElagER-Server an" \
             " (wie kinit), öffnet elager://-Links aus dem Browser in KiCad und verwaltet" \
             " den Server (Status, Konfiguration neu laden, Sperren aufheben). Ein" \
             " Benutzer-Dienst hält die Anmeldung aktuell. Ohne Datenbank." >$cpkg/DEBIAN/control
@@ -444,7 +452,7 @@ if test $do_install -eq 1
     set -l state_home $HOME/.local/state
     set -q XDG_STATE_HOME; and test -n "$XDG_STATE_HOME"; and set state_home $XDG_STATE_HOME
     test $run -eq 1 -o $rerun -eq 1; or echo "
-Hinweis: Eine bereits laufende ElageR-Instanz im Hintergrund arbeitet noch mit
+Hinweis: Eine bereits laufende ElagER-Instanz im Hintergrund arbeitet noch mit
 dem alten Programm und muss neu gestartet werden. Finden:
   ss -ltnp | grep elager
   cat $state_home/elager/elager.pid
@@ -479,7 +487,7 @@ function shown
     echo (string join ' ' -- $out)
 end
 
-# PIDs of this user's ElageR servers running /usr/bin/elager (also an
+# PIDs of this user's ElagER servers running /usr/bin/elager (also an
 # overwritten, "deleted" one) that listen on a port; MCP-over-stdio instances
 # of Claude Code never listen and are left alone.
 function servers
@@ -522,10 +530,10 @@ if test $run -eq 1 -o $rerun -eq 1
     set -l pids
     test $rerun -eq 1; and set pids (servers)
     if test (count $run_args) -gt 0 -a (count $pids) -gt 1
-        die (count $pids)" ElageR-Server laufen (PID $pids) – Argumente nach -- sind nur bei einem eindeutig"
+        die (count $pids)" ElagER-Server laufen (PID $pids) – Argumente nach -- sind nur bei einem eindeutig"
     end
     if test (count $pids) -eq 0 -a $svc -eq 0
-        test $rerun -eq 1; and echo "Kein laufender ElageR-Server aus /usr/bin/elager gefunden – starte neu."
+        test $rerun -eq 1; and echo "Kein laufender ElagER-Server aus /usr/bin/elager gefunden – starte neu."
         start_server $start_dir 0 $run_args
     end
     for pid in $pids

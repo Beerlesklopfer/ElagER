@@ -1,19 +1,19 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Protection of the ElageR extension in the database (the "ORM" part shared by
-//! all ElageR installations working on it, possibly on several machines):
+//! Protection of the ElagER extension in the database (the "ORM" part shared by
+//! all ElagER installations working on it, possibly on several machines):
 //!
 //! * **Version check** (at start only): a database whose extension is newer
 //!   than this program knows ([`DDL_VERSION`]) is refused with a clear message
-//!   – an older ElageR must not work on (or "repair") a newer schema. The
+//!   – an older ElagER must not work on (or "repair") a newer schema. The
 //!   program version that last raised the extension is kept in `elager_meta`
 //!   (`elager_version`).
-//! * **Upgrade marker**: an ElageR that installs, upgrades or removes the
+//! * **Upgrade marker**: an ElagER that installs, upgrades or removes the
 //!   extension first adds a column `upgrade_v<target>_<host>_<id>_<pid>`
 //!   (removal: `uninstall_v…`) to the helper table `elager_temp` (committed at
 //!   once, visible to everybody), does its work and drops the column again.
-//!   Another ElageR starting meanwhile sees the marker, waits until it is gone
+//!   Another ElagER starting meanwhile sees the marker, waits until it is gone
 //!   and checks the version again. A marker that stays names host and PID.
 //!   `<id>` identifies the PID space (machine id plus PID namespace, see
 //!   [`Identity`]); only a marker of the same PID space can be judged an
@@ -172,7 +172,7 @@ pub struct Marker {
     pub op: Op,
     pub target: i64,
     pub host: String,
-    /// [`Identity::id`] of the setter (None: marker of an older ElageR).
+    /// [`Identity::id`] of the setter (None: marker of an older ElagER).
     pub id: Option<String>,
     pub pid: u32,
 }
@@ -227,11 +227,11 @@ impl Marker {
         }
     }
 
-    /// "Upgrade der ElageR-Erweiterung auf v2 (Rechner pc, PID 12)"
+    /// "Upgrade der ElagER-Erweiterung auf v2 (Rechner pc, PID 12)"
     pub fn describe(&self) -> String {
         let what = match self.op {
-            Op::Upgrade => format!("Upgrade der ElageR-Erweiterung auf v{}", self.target),
-            Op::Uninstall => "Entfernen der ElageR-Erweiterung".to_string(),
+            Op::Upgrade => format!("Upgrade der ElagER-Erweiterung auf v{}", self.target),
+            Op::Uninstall => "Entfernen der ElagER-Erweiterung".to_string(),
         };
         format!("{what} (Rechner {}, PID {})", self.host, self.pid)
     }
@@ -285,7 +285,7 @@ async fn create_table(db: &Db) -> Result<()> {
     match db.execute_bounded(CREATE).await {
         Ok(()) => Ok(()),
         Err(e) if table_exists(db).await.unwrap_or(false) => {
-            tracing::debug!("{TABLE} gleichzeitig von einem anderen ElageR angelegt: {e:#}");
+            tracing::debug!("{TABLE} gleichzeitig von einem anderen ElagER angelegt: {e:#}");
             Ok(())
         }
         Err(e) => Err(e).context("Tabelle elager_temp nicht anlegbar"),
@@ -299,9 +299,23 @@ async fn drop_column(db: &Db, column: &str) -> Result<()> {
         Backend::Postgres => format!("ALTER TABLE {TABLE} DROP COLUMN IF EXISTS {column}"),
         _ => format!("ALTER TABLE {TABLE} DROP COLUMN {column}"),
     };
-    let Err(e) = db.execute_bounded(&sql).await else { return Ok(()) };
-    if !columns(db).await?.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+    let Err(mut e) = db.execute_bounded(&sql).await else { return Ok(()) };
+    let present = |cols: Vec<String>| cols.iter().any(|c| c.eq_ignore_ascii_case(column));
+    if !present(columns(db).await?) {
         return Ok(());
+    }
+    // SQLite: the pooled connection may still hold the schema from before
+    // another process added this column ("no such column" although it is
+    // there) – re-read the schema and try exactly once more
+    if db.backend == Backend::Sqlite && format!("{e:#}").contains("no such column") {
+        match db.execute_fresh_schema(&sql).await {
+            Ok(()) => return Ok(()),
+            Err(again) if !present(columns(db).await?) => {
+                tracing::debug!("Upgrade-Marker {TABLE}.{column} inzwischen von anderer Seite entfernt: {again:#}");
+                return Ok(());
+            }
+            Err(again) => e = again,
+        }
     }
     if db.backend == Backend::Sqlite {
         // sqlx brings its own SQLite (≥ 3.35); only an unusual build lacks DROP COLUMN
@@ -310,7 +324,7 @@ async fn drop_column(db: &Db, column: &str) -> Result<()> {
         if (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) < (3, 35) {
             bail!(
                 "SQLite {v} kennt kein ALTER TABLE … DROP COLUMN (erst ab 3.35): Upgrade-Marker {TABLE}.{column} bitte von Hand \
-                 entfernen (Tabelle {TABLE} löschen, solange kein ElageR sie benutzt)"
+                 entfernen (Tabelle {TABLE} löschen, solange kein ElagER sie benutzt)"
             );
         }
     }
@@ -376,8 +390,8 @@ async fn wait_for_markers(db: &Db, notify: Notify<'_>, deadline: Instant) -> Res
         if Instant::now() >= deadline {
             // lasting: a new start would wait and fail the same way
             return Err(crate::daemon::Lasting::unusable(format!(
-                "{} ist nach {} s Wartezeit nicht abgeschlossen (Markerspalte {TABLE}.{}). Läuft dort kein ElageR mehr, ist der \
-                 Vorgang abgebrochen: die Spalte von Hand entfernen (ALTER TABLE {TABLE} DROP COLUMN {}) und ElageR neu starten.",
+                "{} ist nach {} s Wartezeit nicht abgeschlossen (Markerspalte {TABLE}.{}). Läuft dort kein ElagER mehr, ist der \
+                 Vorgang abgebrochen: die Spalte von Hand entfernen (ALTER TABLE {TABLE} DROP COLUMN {}) und ElagER neu starten.",
                 m.describe(),
                 max_wait().as_secs(),
                 m.column,
@@ -402,9 +416,9 @@ async fn last_program(db: &Db) -> Option<String> {
 pub async fn check_version(db: &Db) -> Result<()> {
     let Some(v) = db.schema().await.elager_ddl_version else { return Ok(()) };
     if v > DDL_VERSION {
-        let by = last_program(db).await.map(|p| format!(" (zuletzt aktualisiert von ElageR {p})")).unwrap_or_default();
+        let by = last_program(db).await.map(|p| format!(" (zuletzt aktualisiert von ElagER {p})")).unwrap_or_default();
         return Err(crate::daemon::Lasting::unusable(format!(
-            "Die Datenbank hat ElageR-Schema v{v}{by}, diese ElageR-Version ({}) kennt nur bis v{DDL_VERSION} – bitte ElageR aktualisieren.",
+            "Die Datenbank hat ElagER-Schema v{v}{by}, diese ElagER-Version ({}) kennt nur bis v{DDL_VERSION} – bitte ElagER aktualisieren.",
             env!("CARGO_PKG_VERSION")
         )));
     }
@@ -432,7 +446,7 @@ fn jitter() -> Duration {
 }
 
 /// Runs `work` (install, upgrade, uninstall of the extension) under a marker.
-/// Only one ElageR at a time gets to set its marker: if another one shows up
+/// Only one ElagER at a time gets to set its marker: if another one shows up
 /// right after ours, ours is taken back and we wait. Waiting and backing off
 /// take at most [`max_wait`] in all.
 pub async fn with_marker<T, F, Fut>(db: &Db, op: Op, target: i64, notify: Notify<'_>, work: F) -> Result<T>
@@ -475,6 +489,16 @@ where
     if let Some(ms) = std::env::var("ELAGER_TEST_MARKER_HOLD_MS").ok().and_then(|v| v.parse().ok()) {
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
+    // tests only: hold the marker while this file exists (at most 60 s), so a
+    // test releases it once the concurrent starter has been seen waiting –
+    // a fixed hold races with a slow start of the other process
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ELAGER_TEST_MARKER_HOLD_WHILE") {
+        let until = Instant::now() + Duration::from_secs(60);
+        while std::path::Path::new(&path).exists() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     let res = work().await;
     let dropped = drop_column(db, &own.column).await;
     if dropped.is_ok() {
@@ -492,7 +516,7 @@ where
 
 /// After `db uninstall --purge`: removes `elager_temp` too, unless a marker
 /// is set – checked under the DDL lock in the same transaction (PostgreSQL
-/// also locks the table; MySQL/MariaDB only serializes ElageR processes).
+/// also locks the table; MySQL/MariaDB only serializes ElagER processes).
 pub async fn drop_table_if_unused(db: &Db) -> Result<bool> {
     if !table_exists(db).await? {
         return Ok(true);
@@ -531,7 +555,7 @@ pub async fn upgrade(db: &Db, notify: Notify<'_>) -> Result<Option<i64>> {
     with_marker(db, Op::Upgrade, DDL_VERSION, notify, || async {
         // somebody else may have done it while we waited
         if !needs(db.schema().await.elager_ddl_version) {
-            tracing::info!("ElageR-Erweiterung wurde inzwischen von einem anderen ElageR aktualisiert");
+            tracing::info!("ElagER-Erweiterung wurde inzwischen von einem anderen ElagER aktualisiert");
             return Ok(None);
         }
         // bounded: the DDL transaction rolls back when dropped (MySQL: the detached
@@ -612,6 +636,34 @@ mod tests {
             let none = machine_id_in(&[], &ro.join("state"));
             std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(none, None);
+        }
+    }
+
+    /// Two processes on one SQLite file: the other one adds a marker column
+    /// after this process's connections have read the schema. Dropping it must
+    /// not fail with "no such column" on a stale connection schema (seen in CI:
+    /// the loser of two concurrent starts could not back off and started
+    /// without waiting).
+    #[tokio::test]
+    async fn sqlite_drops_a_column_added_by_another_process() {
+        use crate::db::ConnectOptions;
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("g.sq3").display());
+        let me = Db::connect(ConnectOptions { url: url.clone(), readonly: false, create: true }).await.unwrap();
+        let other = Db::connect(ConnectOptions { url, readonly: false, create: false }).await.unwrap();
+        create_table(&me).await.unwrap();
+        for round in 0..3 {
+            let col = format!("upgrade_v9_pc_0a1b2c3d_{round}");
+            // warm every pooled connection of `me` with the current schema
+            let sql = format!("SELECT * FROM {TABLE}");
+            let q = || me.query(&sql, &[]);
+            let (a, b, c, d) = tokio::join!(q(), q(), q(), q());
+            for r in [a, b, c, d] {
+                r.unwrap();
+            }
+            other.execute_bounded(&format!("ALTER TABLE {TABLE} ADD COLUMN {col} INTEGER")).await.unwrap();
+            drop_column(&me, &col).await.unwrap();
+            assert!(!columns(&other).await.unwrap().contains(&col), "round {round}");
         }
     }
 }

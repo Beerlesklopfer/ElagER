@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Small outbound HTTP/1.1 client (AI endpoints, web search): one request per
@@ -65,7 +65,7 @@ fn parse(url: &str) -> Result<Target> {
 /// or the system's bundle). Entries that do not parse are skipped (a system
 /// bundle may hold certificates rustls does not take); the file must yield at
 /// least one. Built once per file and kept until the file changes.
-fn tls_config(ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>> {
+pub(crate) fn tls_config(ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     type Cache = Mutex<HashMap<Option<std::path::PathBuf>, (Option<std::time::SystemTime>, Arc<rustls::ClientConfig>)>>;

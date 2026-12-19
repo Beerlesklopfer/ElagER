@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 ElageR contributors
+// SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which paths of a project folder or the library never go into a commit
 //! (pure functions, no database, no server code): shared by the server
@@ -7,7 +7,7 @@
 //! what the server would refuse in a push.
 
 /// A file name that holds settings, secrets or a database (`*.ini`, `*.env`,
-/// `*.pem`, SQLite files, ElageR's temporary upload files).
+/// `*.pem`, SQLite files, ElagER's temporary upload files).
 pub fn sensitive_name(name: &str) -> bool {
     let n = name.to_lowercase();
     n.contains(".elager-tmp") || [".ini", ".ini.bak", ".sq3", ".sqlite", ".sqlite3", ".db", ".env", ".pem"].iter().any(|e| n.ends_with(e))
@@ -18,7 +18,7 @@ pub fn is_lock_file(name: &str) -> bool {
     name.len() > 5 && name.starts_with('~') && name.get(name.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(".lck"))
 }
 
-/// A file of the repository ElageR does not hand out: hidden components
+/// A file of the repository ElagER does not hand out: hidden components
 /// (`.ssh/…`, `.env`; `.gitignore`/`.gitattributes` excepted) and sensitive names.
 pub fn withheld(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
