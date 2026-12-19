@@ -2803,7 +2803,7 @@ export default {
   'bank.kind.eingangsbeleg': "Incoming document",
   'bank.open_item': "Open item",
   'bank.overpay': "Pay more than open or a paid document (over-payment: credit)",
-  'bank.assign_hint': "Booked like a payment recorded by hand – partial payments are possible. Collective payment: add parts; the amounts must add up exactly to the line (the rest with a template). A payment dated before the invoice or document date (prepayment) is not booked by ElageR.",
+  'bank.assign_hint': "Booked like a payment recorded by hand – partial payments are possible. Collective payment: add parts; the amounts must add up exactly to the line (the rest with a template). In a locked month all parts – the template too – are booked in the first open month. A payment dated before the invoice or document date (prepayment) is not booked by ElageR.",
   'bank.template_confirm': "Book {vorlage} of {betrag} on {datum}? Bookings are unchangeable; undo reverses.",
   'bank.template_hint': "The accounts come from the account mapping. In a locked month pick a date in the first open month.",
   'bank.text_default': "empty: from the purpose",
@@ -2847,6 +2847,6 @@ export default {
   'bank.opening_against.saldenvortrag': "Opening balances",
   'bank.opening_against.privateinlage': "Private deposit",
   'bank.opening_source': "Suggestion: {quelle}",
-  'bank.opening_hint': "Once per payment account, not in a locked month. To correct: reverse it in the journal and book again.",
+  'bank.opening_hint': "Once per ledger account, before its other bookings, not in a locked month. To correct: reverse it in the journal and book again.",
   'bank.opening_confirm': "Book the opening balance of {betrag} on {datum} against {gegen}? Bookings are unchangeable.",
 };

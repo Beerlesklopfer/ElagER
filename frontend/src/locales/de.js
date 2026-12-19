@@ -2803,7 +2803,7 @@ export default {
   'bank.kind.eingangsbeleg': "Eingangsbeleg",
   'bank.open_item': "Offener Posten",
   'bank.overpay': "Mehr als offen bzw. einen bezahlten Beleg zahlen (Überzahlung: Guthaben)",
-  'bank.assign_hint': "Gebucht wird wie bei einer Zahlung von Hand – Teilzahlungen sind möglich. Sammelzahlung: Teile hinzufügen, die Beträge müssen den Umsatz genau ergeben (Rest mit Vorlage). Eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung) bucht ElageR nicht.",
+  'bank.assign_hint': "Gebucht wird wie bei einer Zahlung von Hand – Teilzahlungen sind möglich. Sammelzahlung: Teile hinzufügen, die Beträge müssen den Umsatz genau ergeben (Rest mit Vorlage). In einem festgeschriebenen Monat buchen alle Teile – auch die Vorlage – zum ersten offenen Monat. Eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung) bucht ElageR nicht.",
   'bank.template_confirm': "{vorlage} über {betrag} zum {datum} buchen? Buchungen sind unveränderlich; Lösen storniert.",
   'bank.template_hint': "Die Konten kommen aus der Kontenzuordnung. In einem festgeschriebenen Monat ein Datum im ersten offenen Monat wählen.",
   'bank.text_default': "leer: aus dem Verwendungszweck",
@@ -2847,6 +2847,6 @@ export default {
   'bank.opening_against.saldenvortrag': "Saldenvorträge",
   'bank.opening_against.privateinlage': "Privateinlage",
   'bank.opening_source': "Vorschlag: {quelle}",
-  'bank.opening_hint': "Einmal je Zahlungskonto, nicht in einem festgeschriebenen Monat. Korrigieren: im Journal stornieren und neu buchen.",
+  'bank.opening_hint': "Einmal je Sachkonto, vor allen anderen Buchungen des Kontos, nicht in einem festgeschriebenen Monat. Korrigieren: im Journal stornieren und neu buchen.",
   'bank.opening_confirm': "Eröffnungsbuchung über {betrag} zum {datum} gegen {gegen} buchen? Buchungen sind unveränderlich.",
 };

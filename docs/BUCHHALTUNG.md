@@ -924,7 +924,13 @@ ein eigenes Sachkonto, Eröffnungsbuchung je Zahlungskonto.
   Eingangsbeleg oder Vorlage (für den Rest) mit Betrag; die Summe muss genau
   den Umsatz ergeben, jeder Beleg höchstens einmal, höchstens 20 Teile. Jeder
   Teil bucht über dieselben Funktionen, alles in einer Transaktion (ein
-  abgewiesener Teil verwirft alle).
+  abgewiesener Teil verwirft alle). Liegt der Buchungstag in einem
+  festgeschriebenen Monat, buchen alle Teile zum 1. des ersten offenen Monats
+  (`journal::shifted_date`, wie Zahlungen und verspätete Belege) – auch ein
+  Vorlagen-Teil (z. B. Nebenkosten des Geldverkehrs); dessen Text endet dann
+  auf „(Umsatz vom TT.MM.JJJJ)“. Der Probelauf zeigt das verschobene Datum
+  (Inhaber, 19.12.2026). Eine einzelne Vorlagenbuchung („Mit Vorlage buchen“)
+  bleibt eine manuelle Buchung: dort wählt der Nutzer ein offenes Datum.
 - **Vorlagen** für Umsätze ohne Beleg über `ledger::post_manual`:
   Nebenkosten des Geldverkehrs (neue Vorlage `nebenkosten`, Buchungsfall
   `nebenkosten_geldverkehr` an Bank/PayPal; nur Abbuchungen), Privatentnahme
@@ -1241,3 +1247,4 @@ anzeigen ist noch offen.
 30. ~~Bankabgleich: Eröffnungsbuchung~~: einmal je Sachkonto gegen Saldenvorträge (SKR03/SKR04 9000) oder Privateinlage (Nutzer, 19.12.2026). Konto 9000 und die Behandlung in der EÜR (kein Erfolgskonto): Steuerberater prüft.
 31. Bankabgleich: eine Zahlung vor dem Rechnungs- bzw. Belegdatum (Vorauszahlung, Anzahlung) bucht ElageR nicht – der Vorschlag sagt es. Offen, ob Anzahlungen (erhaltene/geleistete Anzahlungen) gebucht werden sollen (Steuerberater).
 32. Bankabgleich: ein nur verknüpfter Geldtransit hängt an der Buchung der Gegenseite. Löst der Nutzer den buchenden Umsatz, löst ElageR die Verknüpfung mit (Review, 19.12.2026); wird die Buchung direkt im Journal storniert, bleibt sie (Warnung nennt den Umsatz). Offen, ob ElageR auch dann selbst lösen soll.
+33. ~~Bankabgleich: Vorlagen-Teil einer Sammelzahlung im festgeschriebenen Monat~~: wandert wie die Zahlungsteile zum 1. des ersten offenen Monats, Text „Umsatz vom …“, alles in einer Transaktion (Inhaber, 19.12.2026).

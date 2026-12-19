@@ -2757,7 +2757,7 @@ export default {
   'bank.kind.eingangsbeleg': "Documento de entrada",
   'bank.open_item': "Partida abierta",
   'bank.overpay': "Pagar más de lo pendiente o un documento ya pagado (pago en exceso: saldo a favor)",
-  'bank.assign_hint': "Se contabiliza como un pago registrado a mano; se admiten pagos parciales. Pago agrupado: añadir partes; los importes deben sumar exactamente el movimiento (el resto con una plantilla). Un pago fechado antes de la factura o del documento (anticipo) no lo contabiliza ElageR.",
+  'bank.assign_hint': "Se contabiliza como un pago registrado a mano; se admiten pagos parciales. Pago agrupado: añadir partes; los importes deben sumar exactamente el movimiento (el resto con una plantilla). En un mes cerrado todas las partes –también la plantilla– se contabilizan en el primer mes abierto. Un pago fechado antes de la factura o del documento (anticipo) no lo contabiliza ElageR.",
   'bank.template_confirm': "¿Contabilizar {vorlage} de {betrag} el {datum}? Los asientos son inalterables; deshacer anula.",
   'bank.template_hint': "Las cuentas vienen de la asignación de cuentas. En un mes cerrado, elija una fecha del primer mes abierto.",
   'bank.text_default': "vacío: del concepto",
@@ -2801,6 +2801,6 @@ export default {
   'bank.opening_against.saldenvortrag': "Saldos de apertura",
   'bank.opening_against.privateinlage': "Aportación privada",
   'bank.opening_source': "Propuesta: {quelle}",
-  'bank.opening_hint': "Una vez por cuenta de pago, no en un mes cerrado. Para corregir: anular en el diario y contabilizar de nuevo.",
+  'bank.opening_hint': "Una vez por cuenta contable, antes de sus demás asientos, no en un mes cerrado. Para corregir: anular en el diario y contabilizar de nuevo.",
   'bank.opening_confirm': "¿Contabilizar la apertura de {betrag} al {datum} contra {gegen}? Los asientos son inalterables.",
 };

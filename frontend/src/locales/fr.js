@@ -2757,7 +2757,7 @@ export default {
   'bank.kind.eingangsbeleg': "Pièce entrante",
   'bank.open_item': "Poste ouvert",
   'bank.overpay': "Payer plus que l'ouvert ou une pièce soldée (trop-perçu : avoir)",
-  'bank.assign_hint': "Comptabilisé comme un paiement saisi à la main – paiements partiels possibles. Paiement groupé : ajouter des parts ; les montants doivent donner exactement l'opération (le reste avec un modèle). Un paiement daté avant la facture ou la pièce (acompte) n'est pas comptabilisé par ElageR.",
+  'bank.assign_hint': "Comptabilisé comme un paiement saisi à la main – paiements partiels possibles. Paiement groupé : ajouter des parts ; les montants doivent donner exactement l'opération (le reste avec un modèle). Dans un mois clôturé, toutes les parts – le modèle aussi – sont comptabilisées dans le premier mois ouvert. Un paiement daté avant la facture ou la pièce (acompte) n'est pas comptabilisé par ElageR.",
   'bank.template_confirm': "Comptabiliser {vorlage} de {betrag} au {datum} ? Les écritures sont immuables ; annuler extourne.",
   'bank.template_hint': "Les comptes viennent de l'affectation des comptes. Dans un mois clôturé, choisir une date du premier mois ouvert.",
   'bank.text_default': "vide : depuis le libellé",
@@ -2801,6 +2801,6 @@ export default {
   'bank.opening_against.saldenvortrag': "Reports à nouveau",
   'bank.opening_against.privateinlage': "Apport personnel",
   'bank.opening_source': "Proposition : {quelle}",
-  'bank.opening_hint': "Une fois par compte de paiement, pas dans un mois clôturé. Pour corriger : extourner dans le journal et comptabiliser à nouveau.",
+  'bank.opening_hint': "Une fois par compte général, avant ses autres écritures, pas dans un mois clôturé. Pour corriger : extourner dans le journal et comptabiliser à nouveau.",
   'bank.opening_confirm': "Comptabiliser l'ouverture de {betrag} au {datum} contre {gegen} ? Les écritures sont immuables.",
 };

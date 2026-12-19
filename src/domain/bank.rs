@@ -1766,11 +1766,23 @@ async fn book_part(tx: &mut Tx, actor: &Actor, l: &LineRow, nr: i64, p: &Part, u
     let amount = p.betrag;
     let (buchungen, warnungen, rechnung, beleg) = match (p.art, money_in, p.id) {
         (TEMPLATE, _, _) => {
+            // part of a confirmation (with the payment parts): in a locked month it moves to the
+            // first open one like the payments, the line's date stays in the text
+            let vorlage = p.vorlage.clone().unwrap_or_default();
+            let moved = journal::shifted_date(tx, l.buchungstag).await?;
+            let text = match moved {
+                Some(_) => {
+                    let base = p.text.clone().filter(|x| !x.trim().is_empty()).unwrap_or_else(|| template_text(&vorlage.trim().to_lowercase(), l));
+                    Some(moved_text(&base, l.buchungstag))
+                }
+                None => p.text.clone(),
+            };
             let t = TemplateInput {
-                vorlage: p.vorlage.clone().unwrap_or_default(),
+                vorlage,
                 gegenkonto: p.gegenkonto.clone(),
                 gegen_bankkonto_id: p.gegen_bankkonto_id,
-                text: p.text.clone(),
+                text,
+                datum: moved,
                 ..Default::default()
             };
             let (b, w) = template_booking(tx, actor, l, &t, amount).await?;
@@ -1909,7 +1921,7 @@ pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
                 offen_vorher: None,
                 offen_nachher: None,
             });
-            hinweise.push(format!("Vorlage {}: als Eigenbeleg gebucht; in einem festgeschriebenen Monat abgewiesen", p.vorlage.as_deref().unwrap_or("")));
+            hinweise.push(format!("Vorlage {}: als Eigenbeleg gebucht, in einem festgeschriebenen Monat wie die Zahlungen zum ersten offenen Monat (Text „Umsatz vom …“)", p.vorlage.as_deref().unwrap_or("")));
             continue;
         }
         let pid = p.id.unwrap_or_default();
@@ -1992,6 +2004,14 @@ pub struct TemplateInput {
 }
 
 /// The default text of a template booking: what and from the line, at most 60 characters.
+/// The text of a template part moved out of a locked month: "… (Umsatz vom <date>)", at most 60 characters.
+fn moved_text(base: &str, datum: NaiveDate) -> String {
+    let note = format!("Umsatz vom {}", de(datum));
+    let room = ledger::TEXT_MAX.saturating_sub(note.chars().count() + 3);
+    let base = base.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(room).collect::<String>();
+    format!("{} ({note})", base.trim_end())
+}
+
 fn template_text(vorlage: &str, l: &LineRow) -> String {
     let what = match vorlage {
         "nebenkosten" => "Gebühr",

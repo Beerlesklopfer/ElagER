@@ -631,13 +631,18 @@ async fn locked_months(db: &Db, sup: i64, own_id: i64) {
     }
     db.execute_raw(&format!("INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land) VALUES ({sup}, 'Altlieferant', 'Weg 9', '11111', 'Musterstadt', 'DE')")).await.unwrap();
     let y = released(db, json!({ "adr_id": sup, "fremd_belegnr": format!("ALT-{sup}"), "belegdatum": "2009-03-02", "brutto": "20.00", "buchungsfall": "porto" })).await;
+    let y2 = released(db, json!({ "adr_id": sup, "fremd_belegnr": format!("ALT2-{sup}"), "belegdatum": "2009-03-05", "brutto": "30.00", "buchungsfall": "porto" })).await;
     let file = camt(
         OWN,
         "2009-3",
         "0.00",
         "0.00",
         date("2009-03-31"),
-        &[e("-20.00", date("2009-03-20"), None, Some("Altlieferant"), None, &format!("Beleg {}", y.belegnr)), e("-3.00", date("2009-03-31"), None, None, None, "Entgelt")],
+        &[
+            e("-20.00", date("2009-03-20"), None, Some("Altlieferant"), None, &format!("Beleg {}", y.belegnr)),
+            e("-3.00", date("2009-03-31"), None, None, None, "Entgelt"),
+            e("-33.00", date("2009-03-25"), None, Some("Altlieferant"), None, &format!("Beleg {} mit Gebuehr", y2.belegnr)),
+        ],
     );
     let r = import(db, &a, "alt.xml", file, &ImportInput { konto: Some("bank".into()), bankkonto_id: Some(own_id), ..Default::default() }).await.unwrap();
     let ls = lines_of(db, r.auszug.id).await;
@@ -667,6 +672,36 @@ async fn locked_months(db: &Db, sup: i64, own_id: i64) {
     assert_eq!(lines_of(db, r.auszug.id).await[1].status, OPEN, "nothing changed");
     let t = book_template(db, &a, fee.id, &TemplateInput { vorlage: "nebenkosten".into(), datum: Some(pl.gebucht_am), ..Default::default() }).await.unwrap();
     assert_eq!(booking_day(db, t.umsatz.buchung_id.unwrap()).await, pl.gebucht_am);
+    // a split payment in the locked month: the payment part and the template part both move to
+    // the first open month in one transaction, the template's text keeps the line's date
+    let split = lines_of(db, r.auszug.id).await[2].clone();
+    let teile = vec![
+        PartInput { art: INCOMING.into(), id: Some(y2.id), betrag: Some(d("30.00")), ..Default::default() },
+        PartInput { art: TEMPLATE.into(), betrag: Some(d("3.00")), vorlage: Some("nebenkosten".into()), ..Default::default() },
+    ];
+    let sp = plan(db, split.id, &ConfirmInput { teile: teile.clone(), ..Default::default() }).await.unwrap();
+    assert_eq!(sp.gebucht_am, pl.gebucht_am, "the dry run shows the moved date");
+    assert!(sp.hinweise.iter().any(|h| h.contains("festgeschriebenen")), "{:?}", sp.hinweise);
+    let n_before = count(db, "SELECT COUNT(*) FROM elager_buchung").await;
+    let done = confirm(db, &a, split.id, &ConfirmInput { teile, ..Default::default() }).await.unwrap();
+    assert_eq!(done.umsatz.teile.len(), 2);
+    for t in &done.umsatz.teile {
+        assert_eq!(booking_day(db, t.buchung_id).await, pl.gebucht_am, "{t:?}");
+    }
+    let fee_part = done.umsatz.teile.iter().find(|t| t.art == TEMPLATE).unwrap();
+    let fee_text = db.scalar("SELECT Text FROM elager_buchung WHERE ID = ?", &[Value::Int(fee_part.buchung_id)]).await.unwrap();
+    assert!(fee_text.as_str().is_some_and(|t| t.contains("Umsatz vom 25.03.2009")), "{fee_text:?}");
+    assert_eq!(open_doc(db, y2.id).await, d("0.00"));
+    assert_eq!(count(db, "SELECT COUNT(*) FROM elager_buchung").await, n_before + 2);
+    let bank_k = mapped(db, BANK).await.unwrap();
+    let out_sum = count(
+        db,
+        &format!("SELECT COUNT(*) FROM elager_buchung WHERE Haben_Konto = '{bank_k}' AND ID IN ({}, {}) AND Bankkonto_ID = {own_id}", done.umsatz.teile[0].buchung_id, done.umsatz.teile[1].buchung_id),
+    )
+    .await;
+    assert_eq!(out_sum, 2, "both parts leave the bank account");
+    assert_eq!(fee_part.betrag + done.umsatz.teile.iter().find(|t| t.art == INCOMING).unwrap().betrag, d("33.00"));
+
     // unlinking reverses with today's date (an open month)
     let un = unlink(db, &a, pay.id, None, None).await.unwrap();
     assert!(!un.buchungen.is_empty());

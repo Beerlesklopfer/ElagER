@@ -2757,7 +2757,7 @@ export default {
   'bank.kind.eingangsbeleg': "Documento de entrada",
   'bank.open_item': "Item em aberto",
   'bank.overpay': "Pagar mais do que o em aberto ou um documento já pago (pagamento em excesso: crédito)",
-  'bank.assign_hint': "Lançado como um pagamento registado à mão – pagamentos parciais são possíveis. Pagamento agrupado: adicionar partes; os valores têm de dar exatamente o movimento (o resto com um modelo). Um pagamento datado antes da fatura ou do documento (adiantamento) não é lançado pelo ElageR.",
+  'bank.assign_hint': "Lançado como um pagamento registado à mão – pagamentos parciais são possíveis. Pagamento agrupado: adicionar partes; os valores têm de dar exatamente o movimento (o resto com um modelo). Num mês fechado todas as partes – também o modelo – são lançadas no primeiro mês aberto. Um pagamento datado antes da fatura ou do documento (adiantamento) não é lançado pelo ElageR.",
   'bank.template_confirm': "Lançar {vorlage} de {betrag} em {datum}? Os lançamentos são inalteráveis; desfazer estorna.",
   'bank.template_hint': "As contas vêm do mapeamento de contas. Num mês fechado, escolha uma data do primeiro mês aberto.",
   'bank.text_default': "vazio: do descritivo",
@@ -2801,6 +2801,6 @@ export default {
   'bank.opening_against.saldenvortrag': "Saldos de abertura",
   'bank.opening_against.privateinlage': "Entrada privada",
   'bank.opening_source': "Sugestão: {quelle}",
-  'bank.opening_hint': "Uma vez por conta de pagamento, não num mês fechado. Para corrigir: estornar no diário e lançar de novo.",
+  'bank.opening_hint': "Uma vez por conta do razão, antes dos seus outros lançamentos, não num mês fechado. Para corrigir: estornar no diário e lançar de novo.",
   'bank.opening_confirm': "Lançar a abertura de {betrag} em {datum} contra {gegen}? Os lançamentos são inalteráveis.",
 };
