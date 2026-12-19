@@ -185,7 +185,7 @@ Bestand wird **pro Variante und Lagerplatz** in `bauteilkiste` geführt. Jede Me
 
 - Projektkiste = `projekt.Kiste_ID` (wo das Projekt liegt), ihr Fach in `elager_projekt_lagerort`; eine andere oder geleerte Kiste leert das Fach. Bestückerkiste = `projekt.BKiste_ID` (wo das Material zum Bauen gesammelt wird). `BKisteStatus` gehört EleLa: ElagER zeigt ihn an und schreibt ihn nie (die Werte sind nicht beschrieben).
 - Vererbung je Art: Ohne eigenen Wert (`NULL` oder ≤ 0) gilt der Wert des nächsten übergeordneten Projekts (`ID_ID`) mit Wert. Ein älterer Versionsstand (`ID_ID_Version`) steht für sein Original. Der Lagerort ist Organisation: änderbar auch bei eingefrorenem Projekt.
-- Bestückerkiste füllen: je Variante der Stückliste Bedarf × Anzahl abzüglich dessen, was der Platz des Projekts in der Bestückerkiste schon hält; Quelle nur verfügbarer Bestand (siehe Lager), nie die Bestückerkiste selbst. Jede Bewegung ist eine gewöhnliche Umlagerung (zwei Zeilen `bauteilbewegung`, ohne `Projekt_ID`). Ein fehlender Zielplatz wird in der Bestückerkiste mit `bauteilkiste.Projekt_ID` = Projekt angelegt.
+- Bestückerkiste füllen: je Variante der Stückliste Bedarf × Anzahl abzüglich dessen, was der Platz des Projekts in der Bestückerkiste schon hält; Quelle nur verfügbarer Bestand (siehe Lager), nie die Bestückerkiste selbst. Jede Bewegung ist eine gewöhnliche Umlagerung (zwei Zeilen `bauteilbewegung`, ohne `Projekt_ID`). Ein fehlender Zielplatz wird in der Bestückerkiste mit `bauteilkiste.Projekt_ID` = Projekt angelegt, ein vorhandener Platz ohne Projekt bekommt sie beim Buchen. Nie Quelle: die Bestückerkiste irgendeines Projekts (`projekt.BKiste_ID`).
 
 **Bedarfsrechnung** (EleLa „Prüfe Menge für Produktion“)
 
