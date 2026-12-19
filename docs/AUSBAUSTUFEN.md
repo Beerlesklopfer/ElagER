@@ -57,7 +57,7 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 | MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 210 | 128 | 81 | 1 (`project_orders`) |
 | Svelte-Komponenten `frontend/src/components` | 82 | 59 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
-| Handbuchseiten `site/content/handbuch` | 16 | 11 | 4 | 1 (`ki-mcp.md`) |
+| Handbuchseiten `site/content/handbuch` | 17 | 11 | 5 | 1 (`ki-mcp.md`) |
 | Rust-Testfunktionen (`#[test]`/`#[tokio::test]`, Stand e67c296) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
 | Rust-Quelltext (Zeilen, `src/**/*.rs`, Stand e67c296) | ≈ 128 000 | ≈ 90 000 | ≈ 38 000 | (+ ERP-Anteil in `api.rs`, `mcp.rs`) |
 
@@ -181,14 +181,14 @@ entfernt alle.
 ### 1.6 Dokumentation
 
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
-  `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“) E; `ki-mcp.md` G
-  (Werkzeugliste nach Bereichen, „210 Werkzeuge“); übrige L, darunter
-  `backup-bareos.md`. Nach #204 kommt `verfahrensdokumentation.md` (E) dazu.
+  `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“),
+  `verfahrensdokumentation.md` E; `ki-mcp.md` G (Werkzeugliste nach Bereichen,
+  „210 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
 - `site/data/funktionen.toml` (Startseite) nennt 210 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).
-- `docs/ANGEBOT-RECHNUNG.md`, `docs/BUCHHALTUNG.md` E; `docs/DATENMODELL.md` G.
+- `docs/ANGEBOT-RECHNUNG.md`, `docs/BUCHHALTUNG.md`, `docs/verfahrensdokumentation/` E; `docs/CRA.md` beide; `docs/DATENMODELL.md` G.
 
 ### 1.7 CI und Pakete
 
@@ -499,10 +499,10 @@ eindeutig und ohne Sonderregeln für Selbstkonflikte. Wechsel per
 ## 5. Migrationsplan (kleine PRs, jeder einzeln mergebar)
 
 **Voraussetzung:** zuerst landen die offenen PRs, deren Dateien der Umbau
-berührt: #204 und #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195
-(Bankabgleich, v41), #199 (Datensicherung, v42), #198 (KiCad-HTTP-Bibliothek),
-#203 (CRA: `ci.yml`, `release.yml`, `Cargo.lock`) und #205 (KI-Chat-Verlauf) sind
-bereits in `development`; die DDL-Nummern sind in 1.4 zugeordnet.
+berührt: #196/#197 (nur Doku, `PLAN.md`/`README.md`). #195 (Bankabgleich, v41),
+#199 (Datensicherung, v42), #198 (KiCad-HTTP-Bibliothek), #203 (CRA: `ci.yml`,
+`release.yml`, `Cargo.lock`), #204 (Verfahrensdokumentation) und #205
+(KI-Chat-Verlauf) sind bereits in `development`; die DDL-Nummern sind in 1.4 zugeordnet.
 
 Jeder Schritt hält beide Ausbaustufen grün; bis Schritt 3 gibt es nur ERP, und es
 ändert sich nichts am Verhalten.
