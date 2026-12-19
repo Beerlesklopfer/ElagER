@@ -4,6 +4,10 @@ Alle relevanten Änderungen an ElageR. Jeder Pull Request ergänzt hier einen Ei
 
 ## [Unreleased]
 
+### 2026-12-19 – Plan: Kontenrahmen-Verwaltung, Anlagevermögen, Datenaustausch mit „tax“ (`docs/plan-kontenrahmen`)
+
+- PLAN.md, Finanzbuchhaltung: **J7 Kontenrahmen-Verwaltung** (Konten suchen, Bezeichnung/Typ/EÜR-Zeile ändern, eigene Konten, deaktivieren statt löschen, „Steuerberater prüft“ als eigenes Feld, Abgleich mit der Vorlage, CSV, Änderungsprotokoll), **Anlagevermögen** (Buchungsfall über der GWG-Grenze, Anlagenverzeichnis, AfA) und **Datenaustausch mit „tax“ von Buhl** als geplante Punkte. Nur Dokumentation.
+
 ### 2026-12-19 – FiBu-Nachzug: Vorkasse, Zahlstatus, eigene Mails, Bestellstatus „AB erhalten“ und „abgeschlossen“ (`feat/fibu-nachzug`)
 
 - **Vorkasse:** Die Zahlung eines Eingangsbelegs darf vor seinem Belegdatum liegen (z. B. Rechnung vom 17.12., per PayPal bezahlt am 09.12.) und wird am Zahlungstag gebucht – nicht in der Zukunft; ein festgeschriebener Monat bucht wie bisher zum 1. des ersten offenen Monats. Neues optionales Feld **Buchungstext** (`text`, höchstens 60 Zeichen) in Domain, REST, MCP `book_incoming_payment` und im Dialog „Zahlung erfassen“; ohne Text der bisherige Standardtext. Der Bankabgleich zeigt bei der Zahlung eines Eingangsbelegs keinen Vorauszahlungs-Hinweis mehr.
