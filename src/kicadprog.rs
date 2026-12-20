@@ -267,12 +267,16 @@ fn try_spawn(list: Vec<Program>, tool: Tool, files: &[PathBuf], env: &[(&str, &s
     Err(last)
 }
 
-/// Per-user cache folder of ElagER.
 /// Locale for a KiCad child process. KiCad (wxWidgets) decodes its arguments
 /// with the C library's locale; under a service without `LANG` that is "C",
 /// and a path such as `Fräslift` arrives as `Fr??slift`. When the current
-/// locale is not UTF-8, the child gets `LC_ALL=C.UTF-8` (Linux, always present
-/// with glibc 2.35+ and musl). Elsewhere nothing is changed.
+/// locale is not UTF-8, the child gets `LC_CTYPE=C.UTF-8` (Linux, always present
+/// with glibc 2.35+, Debian/Ubuntu and RHEL/Fedora long before, and musl; a
+/// system without it falls back to "C" as before). Only the character set
+/// changes: the language of KiCad's messages still follows `LANG`/`LC_MESSAGES`.
+/// A non-UTF-8 `LC_ALL` would override `LC_CTYPE`, so then `LC_ALL` itself
+/// becomes `C.UTF-8` (messages in English; the 3D export reads English
+/// and German kicad-cli output). Elsewhere nothing is changed.
 pub fn utf8_locale() -> Option<(&'static str, &'static str)> {
     utf8_locale_for(|k| std::env::var(k).ok())
 }
@@ -287,9 +291,16 @@ fn utf8_locale_for(get: impl Fn(&str) -> Option<String>) -> Option<(&'static str
         let v = v.to_ascii_lowercase();
         v.contains("utf-8") || v.contains("utf8")
     });
-    if utf8 { None } else { Some(("LC_ALL", "C.UTF-8")) }
+    if utf8 {
+        None
+    } else if get("LC_ALL").is_some_and(|v| !v.is_empty()) {
+        Some(("LC_ALL", "C.UTF-8"))
+    } else {
+        Some(("LC_CTYPE", "C.UTF-8"))
+    }
 }
 
+/// Per-user cache folder of ElagER.
 pub fn cache_dir() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let base = if cfg!(windows) {
@@ -310,7 +321,7 @@ fn natural(r: &str) -> (String, u64, String) {
     (prefix, digits.parse().unwrap_or(0), rest[digits.len()..].to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod locale_tests {
     use super::utf8_locale_for;
 
@@ -319,10 +330,12 @@ mod locale_tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn utf8_forced_only_without_utf8_locale() {
-        assert_eq!(utf8_locale_for(env(&[])), Some(("LC_ALL", "C.UTF-8")));
-        assert_eq!(utf8_locale_for(env(&[("LANG", "C")])), Some(("LC_ALL", "C.UTF-8")));
+        assert_eq!(utf8_locale_for(env(&[])), Some(("LC_CTYPE", "C.UTF-8")));
+        assert_eq!(utf8_locale_for(env(&[("LANG", "C")])), Some(("LC_CTYPE", "C.UTF-8")));
+        // only the charset: LANG keeps the message language
+        assert_eq!(utf8_locale_for(env(&[("LANG", "de_DE.ISO-8859-15")])), Some(("LC_CTYPE", "C.UTF-8")));
+        assert_eq!(utf8_locale_for(env(&[("LC_CTYPE", "C"), ("LANG", "de_DE.UTF-8")])), Some(("LC_CTYPE", "C.UTF-8")));
         assert_eq!(utf8_locale_for(env(&[("LANG", "de_DE.UTF-8")])), None);
         assert_eq!(utf8_locale_for(env(&[("LC_ALL", ""), ("LANG", "C.utf8")])), None);
         // LC_ALL wins over LANG

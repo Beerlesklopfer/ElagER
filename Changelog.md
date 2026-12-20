@@ -8,7 +8,7 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 - **Fehler:** Unter dem Systemdienst (ohne `LANG`) fand kicad-cli Projekte mit Umlauten im Pfad nicht: aus `/var/lib/elager/projects/Fräslift/Fräslift.kicad_pcb` wurde `Fr??slift` („Unable to open … for reading“). 3D-Ansicht und Gerber-Neuerzeugung schlugen fehl.
 - **Ursache:** KiCad liest seine Argumente mit der Locale der C-Bibliothek; ohne `LANG` ist das „C“ (ASCII).
-- **Behebung:** ElagER startet KiCad-Programme (kicad-cli für 3D-Export und Gerber, KiCad und Editoren am Arbeitsplatz) unter Linux mit `LC_ALL=C.UTF-8`, wenn die eigene Locale nicht UTF-8 ist; eine UTF-8-Locale bleibt unverändert. Der Systemdienst `elager-server.service` setzt zusätzlich `LANG=C.UTF-8`.
+- **Behebung:** ElagER startet KiCad-Programme (kicad-cli für 3D-Export und Gerber, KiCad und Editoren am Arbeitsplatz) unter Linux mit `LC_CTYPE=C.UTF-8` (bei gesetztem `LC_ALL` mit `LC_ALL=C.UTF-8`), wenn die eigene Locale nicht UTF-8 ist; eine UTF-8-Locale bleibt unverändert, die Sprache der KiCad-Meldungen folgt weiter `LANG`. Der Systemdienst `elager-server.service` setzt zusätzlich `LANG=C.UTF-8`.
 - Test: Auswahl der Locale (`LC_ALL` vor `LC_CTYPE` vor `LANG`, leere Werte übersprungen).
 
 ### 2026-12-19 – Konzept: Ausbaustufen ElagER Lager und ElagER ERP (`docs/ausbaustufen`)
