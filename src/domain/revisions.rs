@@ -823,13 +823,20 @@ pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Opti
     // KiCad text variables first: the tagged commit holds them
     crate::kicadvars::ensure_closed(&dir).await?;
     let moved = write_text_vars(actor, id, r, &tag, &dir, None, &head).await?;
+    let expected = moved.as_ref().map(|m| m.commit().to_string()).unwrap_or_else(|| head.clone());
     let commit = match crate::gitrepo::create_tag(&dir, &tag, &msg, &actor.user, &actor.computer).await {
-        Ok(c) => c,
-        Err(e) => {
-            if let Some(m) = &moved {
-                crate::kicadvars::undo(&dir, m).await;
+        Ok(c) if c == expected => c,
+        // HEAD moved meanwhile (outside ElagER): that commit must not carry the tag
+        Ok(c) => {
+            if let Err(e2) = crate::gitrepo::delete_tag(&dir, &tag).await {
+                tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
             }
-            return Err(conflict(e.to_string()));
+            let note = undo_vars(&dir, &moved).await;
+            return Err(conflict(format!("Der Projektordner hat sich während der Freigabe geändert (HEAD {} statt {}){note}", &c[..c.len().min(12)], &expected[..expected.len().min(12)])));
+        }
+        Err(e) => {
+            let note = undo_vars(&dir, &moved).await;
+            return Err(conflict(format!("{e}{note}")));
         }
     };
     match freeze(db, actor, id, r, Some((&tag, &commit))).await {
@@ -838,9 +845,7 @@ pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Opti
             if let Err(e2) = crate::gitrepo::delete_tag(&dir, &tag).await {
                 tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
             }
-            if let Some(m) = &moved {
-                crate::kicadvars::undo(&dir, m).await;
-            }
+            undo_vars(&dir, &moved).await;
             Err(e)
         }
     }
@@ -864,6 +869,15 @@ async fn write_text_vars(actor: &Actor, id: i64, r: &NewRevision, tag: &str, dir
         .map_err(|e| conflict(format!("KiCad-Textvariablen nicht übernommen: {e:#}")))?;
     tracing::info!("Projekt #{id}: KiCad-Textvariablen für {tag} in {} geschrieben (Commit {})", files.join(", "), &new[..new.len().min(12)]);
     Ok(Some(m))
+}
+
+/// Takes the commit of [`write_text_vars`] back after a failed release; a
+/// note for the error message when it stays (also logged).
+async fn undo_vars(dir: &std::path::Path, moved: &Option<crate::kicadvars::Moved>) -> String {
+    match moved {
+        Some(m) => crate::kicadvars::undo(dir, m).await.unwrap_or_default(),
+        None => String::new(),
+    }
 }
 
 /// [`release`] on variant line `l`: tag on the head of its branch (the
@@ -895,10 +909,8 @@ async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::L
     let moved = write_text_vars(actor, id, r, tag, &dir, Some(&l.branch), &commit).await?;
     let commit = moved.as_ref().map(|m| m.commit().to_string()).unwrap_or(commit);
     if let Err(e) = crate::gitrepo::create_tag_on(&dir, tag, &commit, &msg, &actor.user, &actor.computer).await {
-        if let Some(m) = &moved {
-            crate::kicadvars::undo(&dir, m).await;
-        }
-        return Err(conflict(e.to_string()));
+        let note = undo_vars(&dir, &moved).await;
+        return Err(conflict(format!("{e}{note}")));
     }
     match freeze_variant(db, actor, id, l, r, Some((tag, &commit))).await {
         Ok(rel) => Ok(rel),
@@ -906,9 +918,7 @@ async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::L
             if let Err(e2) = crate::gitrepo::delete_tag(&dir, tag).await {
                 tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
             }
-            if let Some(m) = &moved {
-                crate::kicadvars::undo(&dir, m).await;
-            }
+            undo_vars(&dir, &moved).await;
             Err(e)
         }
     }
@@ -1448,7 +1458,7 @@ mod tests {
         let (new, _) = crate::kicadvars::commit(&dir, &head, &vars, "x", &("t".into(), "t@x".into())).await.unwrap().unwrap();
         let m = crate::kicadvars::advance(&dir, None, &head, &new).await.unwrap();
         assert_eq!(git(&dir, &["rev-parse", "HEAD"]), new);
-        crate::kicadvars::undo(&dir, &m).await;
+        assert!(crate::kicadvars::undo(&dir, &m).await.is_none());
         assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
         assert_eq!(git(&dir, &["status", "--porcelain"]), "");
         assert_eq!(pro_vars(&std::fs::read_to_string(dir.join("Board.kicad_pro")).unwrap())["ELAGER_TAG"], "v1.1-B");
@@ -1494,7 +1504,7 @@ mod tests {
         let (new, _) = crate::kicadvars::commit(&dir, &tagged, &vars, "x", &("t".into(), "t@x".into())).await.unwrap().unwrap();
         let m = crate::kicadvars::advance(&dir, Some("variante/RPI"), &tagged, &new).await.unwrap();
         assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap().as_deref(), Some(new.as_str()));
-        crate::kicadvars::undo(&dir, &m).await;
+        assert!(crate::kicadvars::undo(&dir, &m).await.is_none());
         assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap(), Some(tagged));
     }
 

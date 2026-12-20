@@ -396,7 +396,8 @@ pub async fn advance(dir: &Path, branch: Option<&str>, base: &str, new: &str) ->
 }
 
 /// Takes [`advance`] back (the release failed); only when nothing moved the line since.
-pub async fn undo(dir: &Path, m: &Moved) {
+/// Returns a note for the user's error message when the commit stays.
+pub async fn undo(dir: &Path, m: &Moved) -> Option<String> {
     let r = match m {
         Moved::Ref { name, base, new } => must(dir, &["update-ref", "-m", "ElagER: Freigabe gescheitert", name, base, new], None, &[]).await.map(|_| ()),
         Moved::Worktree { base, new } => match must(dir, &["rev-parse", "HEAD"], None, &[]).await {
@@ -405,8 +406,12 @@ pub async fn undo(dir: &Path, m: &Moved) {
             Err(e) => Err(e),
         },
     };
-    if let Err(e) = r {
-        tracing::warn!("Commit mit den KiCad-Textvariablen in {} nicht zurückgenommen: {e:#}", dir.display());
+    match r {
+        Ok(()) => None,
+        Err(e) => {
+            tracing::warn!("Commit mit den KiCad-Textvariablen in {} nicht zurückgenommen: {e:#}", dir.display());
+            Some(format!(" (der Commit {} mit den KiCad-Textvariablen blieb stehen: {e:#})", &m.commit()[..m.commit().len().min(12)]))
+        }
     }
 }
 
@@ -466,6 +471,43 @@ mod tests {
         assert!(apply("[1]", &v()).is_err());
         assert!(apply("{\"text_variables\": 3}", &v()).is_err());
         assert!(apply("{nope", &v()).is_err());
+    }
+
+    /// Umlauts in folder and file names; a tracked symlink named `.kicad_pro`
+    /// (pointing outside the repository) and a backup copy are left alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commit_handles_umlauts_and_skips_symlinks() {
+        let git = |dir: &Path, args: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        if !std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside.kicad_pro");
+        std::fs::write(&outside, "{}\n").unwrap();
+        let dir = d.path().join("Fräslift");
+        std::fs::create_dir_all(dir.join("Gehäuse")).unwrap();
+        std::fs::create_dir_all(dir.join("Fräslift-backups")).unwrap();
+        std::fs::write(dir.join("Gehäuse").join("Fräslift.kicad_pro"), "{\n  \"meta\": {\n    \"version\": 1\n  }\n}\n").unwrap();
+        std::fs::write(dir.join("Fräslift-backups").join("alt.kicad_pro"), "{}\n").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("Link.kicad_pro")).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["-c", "user.name=T", "-c", "user.email=t@x", "commit", "-q", "-m", "init"]);
+        let base = git(&dir, &["rev-parse", "HEAD"]);
+        let (new, files) = commit(&dir, &base, &v(), "x", &("t".into(), "t@x".into())).await.unwrap().unwrap();
+        assert_eq!(files, vec!["Gehäuse/Fräslift.kicad_pro".to_string()]);
+        let shown = git(&dir, &["show", &format!("{new}:Gehäuse/Fräslift.kicad_pro")]);
+        assert_eq!(serde_json::from_str::<Value>(&shown).unwrap()["text_variables"]["ELAGER_TAG"], "v1.0-A");
+        assert_eq!(git(&dir, &["-c", "core.quotePath=false", "diff", "--name-only", &base, &new]), "Gehäuse/Fräslift.kicad_pro");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "{}\n", "symlink target untouched");
+        // the temporary index is gone, the folder's own index untouched
+        assert!(!std::fs::read_dir(dir.join(".git")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("elager-textvar-")));
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "");
     }
 
     #[test]
