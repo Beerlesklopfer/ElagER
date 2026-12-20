@@ -99,7 +99,7 @@ Die `elager.ini` enthält die Einstellungen von ElagER, die nicht zu EleLa gehö
 
 Der Dateiname ohne `--config` ist also `ElageR.ini`; auf einem Server heißt die Datei nach der Vorlage `/etc/elager/elager.ini`. Diese Seite schreibt durchgehend `elager.ini` und meint beide.
 
-Relative Pfade in `[EleLa]`, `[Dateien]` und `[Server]` (`TlsCert`, `TlsKey`) gelten vom Ordner der `elager.ini` aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Alle anderen Pfade (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) nimmt ElagER so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
+Relative Pfade in `[EleLa] Ini`, in den Ordnern von `[Dateien]` und in `[Server]` (`TlsCert`, `TlsKey`) gelten vom Ordner der `elager.ini` aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Ausnahme in `[Dateien]`: die Einträge von [`[Dateien] PathMap`](#dateien-pathmap) (Ziele wie Quellen) nimmt ElagER so, wie sie dastehen. Alle anderen Pfade (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) nimmt ElagER ebenfalls so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
 
 `elager-cli`, das Programm der Arbeitsplätze, hat eine eigene Datei `elager-cli.ini` (`[Server] Url`, `[Bibliothek]`, `[Projekte]`, `[KiCad] Server`), beschrieben in `man elager-cli` und im Kapitel [elager-cli]({{< relref "elager-cli.md" >}}). Aus der `elager.ini` liest es nur [`[KiCad] Server`](#kicad-server) einer früheren lokalen Installation.
 
@@ -141,7 +141,7 @@ Bei jedem Schlüssel steht unter **Wirksam**, wann eine Änderung gilt:
 - **Sofort:** ElagER liest den Wert bei jeder Verwendung neu (jede Anfrage, jeder Versand, jeder Abruf).
 - **Beim Aufruf:** gilt für den Befehl, der ihn liest (`elager db backup`, der Link-Helfer).
 
-`elager-cli server reload` vergleicht außerdem die Startwerte von `[EleLa]`, `[Server]`, `[Dateien]`, `[Rechnung]` und `[DB]` der `EleLa.ini` mit der Datei und nennt jeden Schlüssel, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Bei welchen Schlüsseln das geht, steht bei **Wirksam** („Reload meldet die Änderung“).
+`elager-cli server reload` vergleicht außerdem die Startwerte der Schlüssel aus `[EleLa]`, `[Server]`, `[Dateien]` und `[Rechnung]`, die das Formular der Einstellungsseite kennt, und von `[DB]` der `EleLa.ini` mit der Datei und nennt jeden, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Schlüssel außerhalb des Formulars ([`[Server] TlsCert`](#server-tlscert), [`[Server] TlsKey`](#server-tlskey)) meldet er nie, obwohl auch sie einen Neustart brauchen. Bei welchen Schlüsseln die Meldung kommt, steht bei **Wirksam** („Reload meldet die Änderung“).
 
 ## Geheimnisse und Dateirechte {#geheimnisse}
 
@@ -202,7 +202,7 @@ Wie der Server lauscht, wer zugreifen darf und unter welchem Namen Änderungen e
 - **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Bind=127.0.0.1:8484`, wenn der Schlüssel fehlt.
 - **Siehe auch:** [`[Server] Token`](#server-token), [`[Server] Proxy`](#server-proxy)
 
-Adresse und Port, auf denen der Server lauscht. `0.0.0.0:8484` macht ElagER aus dem Netz erreichbar; dann [`[Server] Token`](#server-token) setzen oder Benutzer mit Anmeldung anlegen. Hinter nginx `127.0.0.1:8484` lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
+Adresse und Port, auf denen der Server lauscht. `0.0.0.0:8484` macht ElagER aus dem Netz erreichbar; dann [`[Server] Token`](#server-token) setzen oder Benutzer mit Anmeldung anlegen und für TLS sorgen – [`[Server] TlsCert`](#server-tlscert)/[`[Server] TlsKey`](#server-tlskey) oder ein Reverse-Proxy mit TLS davor –, sonst gehen Token und Daten unverschlüsselt durchs Netz (ElagER warnt beim Start). Hinter nginx `127.0.0.1:8484` lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
 
 ```ini
 [Server]
@@ -326,7 +326,7 @@ Token=<openssl rand -hex 24>
 - **Kommandozeile:** Option `--tls-cert`, Umgebung `ELAGER_TLS_CERT` (gehen der Datei vor)
 - **Siehe auch:** [`[Server] TlsKey`](#server-tlskey)
 
-Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit [`[Server] TlsKey`](#server-tlskey). Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile.
+Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit [`[Server] TlsKey`](#server-tlskey). Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile. Eine Änderung braucht einen Neustart; `elager-cli server reload` meldet sie nicht.
 
 ```ini
 [Server]
@@ -343,7 +343,7 @@ TlsCert=tls/elager.crt
 - **Kommandozeile:** Option `--tls-key`, Umgebung `ELAGER_TLS_KEY` (gehen der Datei vor)
 - **Siehe auch:** [`[Server] TlsCert`](#server-tlscert)
 
-Privater Schlüssel zu [`[Server] TlsCert`](#server-tlscert). Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten.
+Privater Schlüssel zu [`[Server] TlsCert`](#server-tlscert). Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten. Eine Änderung braucht einen Neustart; `elager-cli server reload` meldet sie nicht.
 
 ```ini
 [Server]
@@ -415,7 +415,7 @@ DavSchreibbar=/var/lib/elager/projects
 - **Kommandozeile:** Option `--path-map` (gehen der Datei vor)
 - **Siehe auch:** [`[Dateien] DocRoot`](#dateien-docroot), [`[Dateien] Handbuch`](#dateien-handbuch)
 
-Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt `\` und `/` gleich; der längste passende Anfang gewinnt. `($P)=/srv/projects` bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Die Einstellungsseite lehnt Einträge ohne `=` ab.
+Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt `\` und `/` gleich; der längste passende Anfang gewinnt. `($P)=/srv/projects` bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Beide Seiten nimmt ElagER so, wie sie dastehen (nicht relativ zur `elager.ini`). Die Einstellungsseite lehnt Einträge ohne `=` ab; steht in der Datei ein Eintrag ohne `=` oder mit leerer Seite, startet ElagER nicht.
 
 ```ini
 [Dateien]
@@ -1018,7 +1018,7 @@ Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Siehe auch:** [`[KI <Name>] ApiKey`](#ki-name-apikey), [`[KI] Standard`](#ki-standard)
 
-Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Die Oberfläche zeigt sie nie (sie kann interne Rechner nennen).
+Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [`[KI <Name>] ApiKey`](#ki-name-apikey) verwenden.
 
 ```ini
 [KI Lokal]

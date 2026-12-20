@@ -34,8 +34,9 @@
 #   see_also         [[Section:Key]], page:<file>#<anchor>, man:<name>(<n>), or text
 #   example          lines of the example (the [section] header is added;
 #                    example_section overrides it for named sections)
-#   code             source files that read the key (checked when the reading
-#                    code cannot be found by the scanner, e.g. a computed key)
+#   code             only for keys without a read site the scanner sees (the
+#                    distributor keys live only in the settings schema): files
+#                    that must hold both the section and the key literal
 
 [meta]
 date = "2026-12-20"
@@ -61,7 +62,7 @@ Die `elager.ini` enthält die Einstellungen von ElagER, die nicht zu EleLa gehö
 
 Der Dateiname ohne `--config` ist also `ElageR.ini`; auf einem Server heißt die Datei nach der Vorlage `/etc/elager/elager.ini`. Diese Seite schreibt durchgehend `elager.ini` und meint beide.
 
-Relative Pfade in `[EleLa]`, `[Dateien]` und `[Server]` (`TlsCert`, `TlsKey`) gelten vom Ordner der `elager.ini` aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Alle anderen Pfade (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) nimmt ElagER so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
+Relative Pfade in `[EleLa] Ini`, in den Ordnern von `[Dateien]` und in `[Server]` (`TlsCert`, `TlsKey`) gelten vom Ordner der `elager.ini` aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Ausnahme in `[Dateien]`: die Einträge von [[Dateien:PathMap]] (Ziele wie Quellen) nimmt ElagER so, wie sie dastehen. Alle anderen Pfade (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) nimmt ElagER ebenfalls so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
 
 `elager-cli`, das Programm der Arbeitsplätze, hat eine eigene Datei `elager-cli.ini` (`[Server] Url`, `[Bibliothek]`, `[Projekte]`, `[KiCad] Server`), beschrieben in `man elager-cli` und im Kapitel [elager-cli](elager-cli.md). Aus der `elager.ini` liest es nur [[KiCad:Server]] einer früheren lokalen Installation.
 '''
@@ -76,7 +77,7 @@ The `elager.ini` holds the settings of ElagER that are not part of EleLa: where 
 
 Without `--config` the file name is `ElageR.ini`; on a server it is `/etc/elager/elager.ini` as in the template. This page writes `elager.ini` for both.
 
-Relative paths in `[EleLa]`, `[Dateien]` and `[Server]` (`TlsCert`, `TlsKey`) count from the folder of the `elager.ini`, so a portable installation can be moved as a whole. All other paths (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) are taken as written: relative to the working folder of the process. Use absolute paths there.
+Relative paths in `[EleLa] Ini`, in the folders of `[Dateien]` and in `[Server]` (`TlsCert`, `TlsKey`) count from the folder of the `elager.ini`, so a portable installation can be moved as a whole. Exception in `[Dateien]`: the entries of [[Dateien:PathMap]] (targets and sources) are taken as written. All other paths (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) are taken as written too: relative to the working folder of the process. Use absolute paths there.
 
 `elager-cli`, the workstation program, has a file of its own, `elager-cli.ini` (`[Server] Url`, `[Bibliothek]`, `[Projekte]`, `[KiCad] Server`), described in `man elager-cli`. From the `elager.ini` it reads only [[KiCad:Server]] of a former local installation.
 '''
@@ -160,7 +161,7 @@ Bei jedem Schlüssel steht unter **Wirksam**, wann eine Änderung gilt:
 - **Sofort:** ElagER liest den Wert bei jeder Verwendung neu (jede Anfrage, jeder Versand, jeder Abruf).
 - **Beim Aufruf:** gilt für den Befehl, der ihn liest (`elager db backup`, der Link-Helfer).
 
-`elager-cli server reload` vergleicht außerdem die Startwerte von `[EleLa]`, `[Server]`, `[Dateien]`, `[Rechnung]` und `[DB]` der `EleLa.ini` mit der Datei und nennt jeden Schlüssel, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Bei welchen Schlüsseln das geht, steht bei **Wirksam** („Reload meldet die Änderung“).
+`elager-cli server reload` vergleicht außerdem die Startwerte der Schlüssel aus `[EleLa]`, `[Server]`, `[Dateien]` und `[Rechnung]`, die das Formular der Einstellungsseite kennt, und von `[DB]` der `EleLa.ini` mit der Datei und nennt jeden, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Schlüssel außerhalb des Formulars ([[Server:TlsCert]], [[Server:TlsKey]]) meldet er nie, obwohl auch sie einen Neustart brauchen. Bei welchen Schlüsseln die Meldung kommt, steht bei **Wirksam** („Reload meldet die Änderung“).
 '''
 text_en = '''
 Each key says under **Takes effect** when a change applies:
@@ -170,7 +171,7 @@ Each key says under **Takes effect** when a change applies:
 - **Immediately:** ElagER reads the value anew on every use (every request, every mail sent, every fetch).
 - **On call:** applies to the command that reads it (`elager db backup`, the link helper).
 
-`elager-cli server reload` also compares the start values of `[EleLa]`, `[Server]`, `[Dateien]`, `[Rechnung]` and `[DB]` of the `EleLa.ini` with the file and names every key that changed since the start and needs a restart – secrets by name only. **Takes effect** says for which keys it does ("reload reports the change").
+`elager-cli server reload` also compares the start values of the keys of `[EleLa]`, `[Server]`, `[Dateien]` and `[Rechnung]` that the settings form knows, and of `[DB]` of the `EleLa.ini`, with the file and names every key that changed since the start and needs a restart – secrets by name only. Keys outside the form ([[Server:TlsCert]], [[Server:TlsKey]]) are never reported, although they need a restart too. **Takes effect** says for which keys the report comes ("reload reports the change").
 '''
 
 [[chapter]]
@@ -505,10 +506,10 @@ env = "ELAGER_BIND"
 see_also = ["Server:Token", "Server:Proxy"]
 example = "Bind=0.0.0.0:8484"
 text_de = '''
-Adresse und Port, auf denen der Server lauscht. `0.0.0.0:8484` macht ElagER aus dem Netz erreichbar; dann [[Server:Token]] setzen oder Benutzer mit Anmeldung anlegen. Hinter nginx `127.0.0.1:8484` lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
+Adresse und Port, auf denen der Server lauscht. `0.0.0.0:8484` macht ElagER aus dem Netz erreichbar; dann [[Server:Token]] setzen oder Benutzer mit Anmeldung anlegen und für TLS sorgen – [[Server:TlsCert]]/[[Server:TlsKey]] oder ein Reverse-Proxy mit TLS davor –, sonst gehen Token und Daten unverschlüsselt durchs Netz (ElagER warnt beim Start). Hinter nginx `127.0.0.1:8484` lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
 '''
 text_en = '''
-Address and port the server listens on. `0.0.0.0:8484` makes ElagER reachable from the network; set [[Server:Token]] then, or create users with a login. Behind nginx keep `127.0.0.1:8484`. An address that cannot be read stops the start.
+Address and port the server listens on. `0.0.0.0:8484` makes ElagER reachable from the network; set [[Server:Token]] then, or create users with a login, and provide TLS – [[Server:TlsCert]]/[[Server:TlsKey]] or a reverse proxy with TLS in front – otherwise token and data cross the network unencrypted (ElagER warns at start). Behind nginx keep `127.0.0.1:8484`. An address that cannot be read stops the start.
 '''
 
 [[key]]
@@ -650,10 +651,10 @@ env = "ELAGER_TLS_CERT"
 see_also = ["Server:TlsKey"]
 example = "TlsCert=tls/elager.crt"
 text_de = '''
-Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit [[Server:TlsKey]]. Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile.
+Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit [[Server:TlsKey]]. Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile. Eine Änderung braucht einen Neustart; `elager-cli server reload` meldet sie nicht.
 '''
 text_en = '''
-Certificate chain for HTTPS/WSS served by ElagER itself; only together with [[Server:TlsKey]]. Not needed behind nginx. The settings form does not know the key; it appears there as a plain line.
+Certificate chain for HTTPS/WSS served by ElagER itself; only together with [[Server:TlsKey]]. Not needed behind nginx. The settings form does not know the key; it appears there as a plain line. A change needs a restart; `elager-cli server reload` does not report it.
 '''
 
 [[key]]
@@ -670,10 +671,10 @@ env = "ELAGER_TLS_KEY"
 see_also = ["Server:TlsCert"]
 example = "TlsKey=tls/elager.key"
 text_de = '''
-Privater Schlüssel zu [[Server:TlsCert]]. Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten.
+Privater Schlüssel zu [[Server:TlsCert]]. Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten. Eine Änderung braucht einen Neustart; `elager-cli server reload` meldet sie nicht.
 '''
 text_en = '''
-Private key for [[Server:TlsCert]]. The file itself is a secret: keep it readable by the service only.
+Private key for [[Server:TlsCert]]. The file itself is a secret: keep it readable by the service only. A change needs a restart; `elager-cli server reload` does not report it.
 '''
 
 [[key]]
@@ -753,10 +754,10 @@ cli = "--path-map"
 see_also = ["Dateien:DocRoot", "Dateien:Handbuch"]
 example = '''PathMap=\\PDC\Users=/mnt/pdc;H:=/mnt/h;($P)=/srv/projects'''
 text_de = '''
-Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt `\` und `/` gleich; der längste passende Anfang gewinnt. `($P)=/srv/projects` bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Die Einstellungsseite lehnt Einträge ohne `=` ab.
+Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt `\` und `/` gleich; der längste passende Anfang gewinnt. `($P)=/srv/projects` bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Beide Seiten nimmt ElagER so, wie sie dastehen (nicht relativ zur `elager.ini`). Die Einstellungsseite lehnt Einträge ohne `=` ab; steht in der Datei ein Eintrag ohne `=` oder mit leerer Seite, startet ElagER nicht.
 '''
 text_en = '''
-Translates paths stored by EleLa (as a Windows client saw them) into paths on this computer. The prefix comparison is case-insensitive and treats `\` and `/` alike; the longest matching prefix wins. `($P)=/srv/projects` maps EleLa's placeholder for the project folder when it is not set in EleLa. The settings page refuses entries without `=`.
+Translates paths stored by EleLa (as a Windows client saw them) into paths on this computer. The prefix comparison is case-insensitive and treats `\` and `/` alike; the longest matching prefix wins. `($P)=/srv/projects` maps EleLa's placeholder for the project folder when it is not set in EleLa. Both sides are taken as written (not relative to the `elager.ini`). The settings page refuses entries without `=`; an entry in the file without `=` or with an empty side stops ElagER from starting.
 '''
 
 [[key]]
@@ -1088,7 +1089,6 @@ writes_en = "\"Mein Postfach\" writes the line together with the password."
 see_also = ["Mail.<Kurzname>:TLS"]
 example_section = "Mail.rechnung"
 example = "Port=587"
-code = ["src/mail.rs"]
 text_de = "Optional: bindet das Passwort an den SMTP-Port des Kontos."
 text_en = "Optional: binds the password to the SMTP port of the account."
 
@@ -1108,7 +1108,6 @@ writes_en = "\"Mein Postfach\" writes the line together with the password."
 see_also = ["Mail.<Kurzname>:Port"]
 example_section = "Mail.rechnung"
 example = "TLS=starttls"
-code = ["src/mail.rs"]
 text_de = "Optional: bindet das Passwort an die SMTP-Verschlüsselung des Kontos."
 text_en = "Optional: binds the password to the SMTP encryption of the account."
 
@@ -1147,7 +1146,6 @@ writes_en = "\"Mein Postfach\" writes the line together with the password."
 see_also = ["Mail.<Kurzname>:IMAPTLS"]
 example_section = "Mail.rechnung"
 example = "IMAPPort=993"
-code = ["src/mail.rs"]
 text_de = "Optional: bindet das Passwort an den IMAP-Port des Kontos."
 text_en = "Optional: binds the password to the IMAP port of the account."
 
@@ -1167,7 +1165,6 @@ writes_en = "\"Mein Postfach\" writes the line together with the password."
 see_also = ["Mail.<Kurzname>:IMAPPort"]
 example_section = "Mail.rechnung"
 example = "IMAPTLS=tls"
-code = ["src/mail.rs"]
 text_de = "Optional: bindet das Passwort an die IMAP-Verschlüsselung des Kontos. IMAP geht nur verschlüsselt."
 text_en = "Optional: binds the password to the IMAP encryption of the account. IMAP works only encrypted."
 
@@ -1395,8 +1392,8 @@ reload = "live"
 see_also = ["KI <Name>:ApiKey", "KI:Standard"]
 example_section = "KI Lokal"
 example = "Url=http://ai.example.org:1234/v1"
-text_de = "Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Die Oberfläche zeigt sie nie (sie kann interne Rechner nennen)."
-text_en = "Address of the AI server (OpenAI-compatible, e.g. `…/v1`). Without it the section is ignored. The GUI never shows it (it may name internal hosts)."
+text_de = "Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [[KI <Name>:ApiKey]] verwenden."
+text_en = "Address of the AI server (OpenAI-compatible, e.g. `…/v1`). Without it the section is ignored. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (`user:pass@`, `?key=`); use [[KI <Name>:ApiKey]]."
 
 [[key]]
 section = "KI <Name>"
@@ -1533,6 +1530,7 @@ values_de = "Schlüssel der Mouser Search API"
 values_en = "key of the Mouser Search API"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 example = "ApiKey=<Schlüssel>"
 text_de = "Schlüssel der Mouser Search API."
@@ -1547,6 +1545,7 @@ values_de = "Client-ID der App"
 values_en = "client id of the app"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 see_also = ["DigiKey:ClientSecret"]
 example = "ClientId=<Client-ID>"
 text_de = "OAuth-Client-ID einer DigiKey-App (Product Information v4)."
@@ -1561,6 +1560,7 @@ values_de = "Client-Secret der App"
 values_en = "client secret of the app"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 see_also = ["DigiKey:ClientId"]
 example = "ClientSecret=<Secret>"
@@ -1576,6 +1576,7 @@ values_de = "`0` oder `1`"
 values_en = "`0` or `1`"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 example = "Sandbox=1"
 text_de = "Die Sandbox von DigiKey statt der Produktiv-API verwenden."
 text_en = "Use DigiKey's sandbox instead of the production API."
@@ -1589,6 +1590,7 @@ values_de = "Schlüssel der element14 Product Search API"
 values_en = "key of the element14 Product Search API"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 example = "ApiKey=<Schlüssel>"
 text_de = "Schlüssel der element14 Product Search API."
@@ -1603,6 +1605,7 @@ values_de = "Shop-Domain"
 values_en = "store domain"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 example = "Store=de.farnell.com"
 text_de = "Farnell-Shop; bestimmt Sprache, Preise und Währung."
 text_en = "Farnell store; it determines language, prices and currency."
@@ -1616,6 +1619,7 @@ values_de = "Token der TME-API"
 values_en = "token of the TME API"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 see_also = ["TME:Secret"]
 example = "Token=<Token>"
@@ -1631,6 +1635,7 @@ values_de = "Anwendungsgeheimnis"
 values_en = "application secret"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 see_also = ["TME:Token"]
 example = "Secret=<Secret>"
@@ -1646,6 +1651,7 @@ values_de = "Schlüssel der LCSC Open API"
 values_en = "key of the LCSC Open API"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 see_also = ["LCSC:Secret"]
 example = "Key=<Schlüssel>"
@@ -1661,6 +1667,7 @@ values_de = "Geheimnis zum Schlüssel"
 values_en = "secret for the key"
 reader = "none"
 reload = "unused"
+code = ["src/settings.rs"]
 secret = true
 see_also = ["LCSC:Key"]
 example = "Secret=<Secret>"

@@ -13,12 +13,12 @@
 //! - the source is inconsistent (unknown section, broken reference, a key the
 //!   reload reports as "restart needed" documented otherwise).
 //!
-//! Which keys the code reads is found by scanning `src/` for the reading calls
-//! (`.get/.flag/.list(section, key)`, the `[Mail]` helpers, `const` names and
-//! tuples) plus the schema of the settings page (`settings::ELAGER`,
-//! `settings::ELELA`). Keys computed at run time (e.g. the binding lines of
-//! `[Mail.<Kurzname>]`) name the reading file in `code`; the test then
-//! checks that the file still mentions the key.
+//! Which keys the code reads is found by [`scan`] (fail-closed): literal
+//! reads, consts and the reader helpers count; every read whose section or
+//! key the scanner cannot read must be listed in [`DYNAMIC`] with a reason and
+//! the keys it reads. A documented key needs a real read site; keys that only
+//! live in the settings schema (distributors) name the file holding their
+//! literals in `code`.
 
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -728,11 +728,159 @@ fn render_man(src: &Source, l: Lang) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Which keys the code reads
+// Which keys the code reads (see `scan`)
 // ---------------------------------------------------------------------------
 
-/// A key as (file, section, key); file "elager.ini" or "EleLa.ini".
-type Found = BTreeSet<(String, String, String)>;
+mod scan;
+
+use scan::{Dyn, Helper, Sec};
+
+/// Files that read another ini, not the elager.ini: (file, reason).
+const OTHER_INI: &[(&str, &str)] = &[("src/bin/elager-cli/paths.rs", "elager-cli.ini, beschrieben in elager-cli(1)")];
+
+/// Files that may read `[DB]` of the EleLa.ini.
+const DB_FILES: &[&str] = &["src/config.rs", "src/settings.rs"];
+
+/// Variables holding a known section: (file, function or `*`, variable, section).
+const VARS: &[scan::Var] = &[
+    ("src/aichat.rs", "parse_models", "sec", "KI <Name>"),
+    ("src/aichat.rs", "endpoints", "sec", "KI <Name>"),
+    ("src/mail.rs", "from_account", "section", "Mail.<Kurzname>"),
+    ("src/mail.rs", "check_bound", "section", "Mail.<Kurzname>"),
+    ("src/mail.rs", "account_ca", "section", "Mail.<Kurzname>"),
+    ("src/mail.rs", "account_imap", "section", "Mail.<Kurzname>"),
+    ("src/settings.rs", "check_ki_keys_kept", "sec", "KI <Name>"),
+    ("src/settings.rs", "check_ki_keys_kept", "old_sec", "KI <Name>"),
+];
+
+/// Read sites whose section or key the scanner cannot read, with the keys they read.
+const DYNAMIC: &[Dyn] = &[
+    // generic accessors: the callers are scanned
+    Dyn { file: "src/settings.rs", func: "get", call: "get(section,key)", reason: "ElagerIni::get, Zugriff für alle Leser", keys: &[], helper: None },
+    Dyn { file: "src/settings.rs", func: "flag", call: "get(section,key)", reason: "ElagerIni::flag über get", keys: &[], helper: None },
+    Dyn { file: "src/settings.rs", func: "list", call: "get(section,key)", reason: "ElagerIni::list über get", keys: &[], helper: None },
+    // the schema of the settings page (its keys are checked against settings::ELAGER/ELELA)
+    Dyn { file: "src/settings.rs", func: "fill_defaults", call: "get(p.section,p.key)", reason: "Einstellungsseite schreibt die Standardwerte des Schemas", keys: &[], helper: None },
+    Dyn { file: "src/reload.rs", func: "value_of", call: "get(section,key)", reason: "Reload vergleicht die Startwerte des Schemas", keys: &[], helper: None },
+    // reader helpers
+    Dyn {
+        file: "src/mail.rs",
+        func: "value",
+        call: "get(SECTION,key)",
+        reason: "Helfer value(ini, Schlüssel) für [Mail]",
+        keys: &[],
+        helper: Some(Helper { name: "value", func: "*", arity: 2, section: Sec::Fixed("Mail"), key_arg: 1 }),
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "plain",
+        call: "get(section,key)",
+        reason: "Helfer plain(ini, Abschnitt, Schlüssel) ohne Kommentar",
+        keys: &[],
+        helper: Some(Helper { name: "plain", func: "*", arity: 3, section: Sec::Arg(1), key_arg: 2 }),
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "password_of",
+        call: "get(section,\"PasswortDatei\")",
+        reason: "Passwort für [Mail] und [Mail.<Kurzname>] (Abschnitt als Parameter)",
+        keys: &["Mail:PasswortDatei", "Mail.<Kurzname>:PasswortDatei"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "password_of",
+        call: "get(section,\"Passwort\")",
+        reason: "Passwort für [Mail] und [Mail.<Kurzname>] (Abschnitt als Parameter)",
+        keys: &["Mail:Passwort", "Mail.<Kurzname>:Passwort"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/belegocr.rs",
+        func: "settings",
+        call: "get(SECTION,k)",
+        reason: "Closure t(Schlüssel) für [KI] Belege…",
+        keys: &[],
+        helper: Some(Helper { name: "t", func: "settings", arity: 1, section: Sec::Fixed("KI"), key_arg: 0 }),
+    },
+    Dyn {
+        file: "src/settings.rs",
+        func: "check_password_kept",
+        call: "get(\"DB\",k)",
+        reason: "Closure val(Dokument, Schlüssel) für [DB]",
+        keys: &[],
+        helper: Some(Helper { name: "val", func: "check_password_kept", arity: 2, section: Sec::Fixed("DB"), key_arg: 1 }),
+    },
+    Dyn {
+        file: "src/settings.rs",
+        func: "check_ki_keys_kept",
+        call: "get(s,k)",
+        reason: "Closure val(Dokument, Abschnitt, Schlüssel)",
+        keys: &[],
+        helper: Some(Helper { name: "val", func: "check_ki_keys_kept", arity: 3, section: Sec::Arg(1), key_arg: 2 }),
+    },
+    Dyn {
+        file: "src/belegocr.rs",
+        func: "settings",
+        call: "t(k)",
+        reason: "Closure n(Schlüssel) über t für die Zahlen",
+        keys: &[],
+        helper: Some(Helper { name: "n", func: "settings", arity: 1, section: Sec::Fixed("KI"), key_arg: 0 }),
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "parse",
+        call: "value(ini,k)",
+        reason: "Anmeldung ohne Server prüft eine feste Liste",
+        keys: &["Mail:Benutzer", "Mail:Passwort", "Mail:PasswortDatei"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "check_bound",
+        call: "plain(ini,&section,key)",
+        reason: "Closure raw(Schlüssel) für die Bindungszeilen",
+        keys: &[],
+        helper: Some(Helper { name: "raw", func: "check_bound", arity: 1, section: Sec::Fixed("Mail.<Kurzname>"), key_arg: 0 }),
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "check_bound",
+        call: "raw(port_key)",
+        reason: "Port-Zeile für SMTP oder IMAP",
+        keys: &["Mail.<Kurzname>:Port", "Mail.<Kurzname>:IMAPPort"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/mail.rs",
+        func: "check_bound",
+        call: "raw(tls_key)",
+        reason: "TLS-Zeile für SMTP oder IMAP",
+        keys: &["Mail.<Kurzname>:TLS", "Mail.<Kurzname>:IMAPTLS"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/settings.rs",
+        func: "check_password_kept",
+        call: "val(before,k)",
+        reason: "Server des gespeicherten Datenbankpassworts",
+        keys: &["DB:Protocol", "DB:HostName", "DB:Port", "DB:User"],
+        helper: None,
+    },
+    Dyn {
+        file: "src/settings.rs",
+        func: "check_password_kept",
+        call: "val(after,k)",
+        reason: "Server des gespeicherten Datenbankpassworts",
+        keys: &["DB:Protocol", "DB:HostName", "DB:Port", "DB:User"],
+        helper: None,
+    },
+    // not ini reads (same method names)
+    Dyn { file: "src/domain/printers/raster.rs", func: "thicken", call: "get(x,y)", reason: "Rasterbild, keine ini", keys: &[], helper: None },
+    Dyn { file: "src/domain/printers/raster.rs", func: "line", call: "get(x,y)", reason: "Rasterbild, keine ini", keys: &[], helper: None },
+    Dyn { file: "src/imap.rs", func: "list_folders", call: "list(Some(\"\"),Some(\"*\"))", reason: "IMAP LIST, keine ini", keys: &[], helper: None },
+    Dyn { file: "src/projectmail.rs", func: "folders", call: "list(Some(\"\"),Some(\"*\"))", reason: "IMAP LIST, keine ini", keys: &[], helper: None },
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("src lesbar").flatten() {
@@ -745,237 +893,21 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The non-test code of a file, without line comments.
-fn code_of(text: &str) -> String {
-    let mut out = String::new();
-    let mut lines = text.lines().peekable();
-    while let Some(l) = lines.next() {
-        let t = l.trim();
-        if t == "#[cfg(test)]" && lines.peek().is_some_and(|n| n.trim_start().starts_with("mod ") && n.trim_end().ends_with('{')) {
-            break;
-        }
-        if t.starts_with("//") {
-            continue;
-        }
-        out.push_str(l);
-        out.push('\n');
-    }
-    out
-}
-
-/// Files with their non-test code, relative path with `/`.
+/// The source files (relative path with `/`, text), without `*_tests.rs` and other-ini files.
 fn sources() -> Vec<(String, String)> {
     let mut files = Vec::new();
     rust_files(&root().join("src"), &mut files);
     files.sort();
     files
         .into_iter()
-        .filter(|p| !p.to_string_lossy().ends_with("_tests.rs"))
-        .map(|p| {
-            let rel = p.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");
-            (rel, code_of(&std::fs::read_to_string(&p).unwrap()))
-        })
+        .map(|p| (p.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/"), p))
+        .filter(|(rel, _)| !rel.ends_with("_tests.rs") && !OTHER_INI.iter().any(|(f, _)| f == rel))
+        .map(|(rel, p)| (rel, std::fs::read_to_string(&p).unwrap()))
         .collect()
 }
 
-#[derive(Debug, Clone)]
-enum ConstVal {
-    Str(String),
-    Pair(String, String),
-}
-
-/// `const NAME: &str = "v";` and `const NAME: (&str, &str) = ("a", "b");` of a file.
-fn consts_of(code: &str) -> Vec<(String, ConstVal)> {
-    let mut out = Vec::new();
-    for l in code.lines() {
-        let t = l.trim();
-        let Some(i) = t.find("const ") else { continue };
-        let rest = &t[i + 6..];
-        let Some((name, rest)) = rest.split_once(':') else { continue };
-        let Some((ty, val)) = rest.split_once('=') else { continue };
-        let (name, ty, val) = (name.trim(), ty.trim(), val.trim().trim_end_matches(';').trim());
-        let lits = string_literals(val);
-        if ty == "&str" && lits.len() == 1 && val.starts_with('"') {
-            out.push((name.to_string(), ConstVal::Str(lits[0].clone())));
-        } else if ty.replace(' ', "") == "(&str,&str)" && lits.len() == 2 {
-            out.push((name.to_string(), ConstVal::Pair(lits[0].clone(), lits[1].clone())));
-        }
-    }
-    out
-}
-
-fn string_literals(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = s;
-    while let Some(i) = rest.find('"') {
-        let r = &rest[i + 1..];
-        let Some(j) = r.find('"') else { break };
-        out.push(r[..j].to_string());
-        rest = &r[j + 1..];
-    }
-    out
-}
-
-/// The arguments of the call whose `(` is at `open` (top level commas).
-fn call_args(code: &str, open: usize) -> Option<Vec<String>> {
-    let b = code.as_bytes();
-    let (mut depth, mut i, mut start, mut in_str) = (0i32, open, open + 1, false);
-    let mut args = Vec::new();
-    while i < b.len() {
-        let c = b[i];
-        if in_str {
-            if c == b'\\' {
-                i += 1;
-            } else if c == b'"' {
-                in_str = false;
-            }
-        } else {
-            match c {
-                b'"' => in_str = true,
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        args.push(code[start..i].trim().to_string());
-                        return Some(args.into_iter().filter(|a| !a.is_empty()).collect());
-                    }
-                }
-                b',' if depth == 1 => {
-                    args.push(code[start..i].trim().to_string());
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-#[derive(Debug, PartialEq)]
-enum Arg {
-    Lit(String),
-    /// a variable or expression the scanner cannot read
-    Dynamic(String),
-}
-
-/// Sections given by variables, per file.
-const SECTION_VARS: &[(&str, &str, &str)] = &[("src/aichat.rs", "sec", "KI <Name>"), ("src/mail.rs", "section", "Mail.<Kurzname>")];
-
-/// Helpers reading one section: (file, function, section).
-const SECTION_HELPERS: &[(&str, &str, &str)] = &[("src/mail.rs", "value", "Mail")];
-
-/// Files that read another ini (`elager-cli.ini`), not the elager.ini.
-const OTHER_INI: &[&str] = &["src/bin/elager-cli/paths.rs"];
-
-struct Consts(Vec<(String, String, ConstVal)>);
-
-impl Consts {
-    fn find(&self, file: &str, path: &str) -> Option<&ConstVal> {
-        let segs: Vec<&str> = path.split("::").collect();
-        let name = segs.last()?;
-        let want_file = match segs.len() {
-            1 => file.to_string(),
-            _ => {
-                let m = segs[segs.len() - 2];
-                let a = format!("src/{m}.rs");
-                if self.0.iter().any(|(f, _, _)| *f == a) {
-                    a
-                } else {
-                    format!("src/{m}/mod.rs")
-                }
-            }
-        };
-        self.0.iter().find(|(f, n, _)| *f == want_file && n == name).map(|(_, _, v)| v)
-    }
-}
-
-fn resolve(consts: &Consts, file: &str, arg: &str, section_pos: bool) -> Arg {
-    let a = arg.trim().trim_start_matches('&').trim();
-    if a.starts_with('"') {
-        return Arg::Lit(string_literals(a).into_iter().next().unwrap_or_default());
-    }
-    if let Some(inner) = a.strip_prefix("format!(") {
-        let lit = string_literals(inner).into_iter().next().unwrap_or_default();
-        let lit = lit.replace("{n}", "<N>");
-        return if lit.contains('{') { Arg::Dynamic(a.to_string()) } else { Arg::Lit(lit) };
-    }
-    let ident = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':');
-    if let Some((path, idx)) = a.rsplit_once('.') {
-        if (idx == "0" || idx == "1") && ident(path) {
-            if let Some(ConstVal::Pair(s, k)) = consts.find(file, path) {
-                return Arg::Lit(if idx == "0" { s.clone() } else { k.clone() });
-            }
-        }
-    }
-    if ident(a) {
-        if let Some(ConstVal::Str(v)) = consts.find(file, a) {
-            return Arg::Lit(v.clone());
-        }
-        if section_pos {
-            if let Some((_, _, s)) = SECTION_VARS.iter().find(|(f, v, _)| *f == file && *v == a) {
-                return Arg::Lit(s.to_string());
-            }
-        }
-    }
-    Arg::Dynamic(a.to_string())
-}
-
-/// The keys the code reads, and the calls the scanner could not attribute.
-fn scan() -> (Found, Vec<String>) {
-    let srcs = sources();
-    let consts = Consts(srcs.iter().flat_map(|(f, c)| consts_of(c).into_iter().map(move |(n, v)| (f.clone(), n, v))).collect());
-    let mut found = Found::new();
-    let mut unknown = Vec::new();
-    for (file, code) in &srcs {
-        if OTHER_INI.contains(&file.as_str()) {
-            continue;
-        }
-        let ini = if file == "src/config.rs" { "EleLa.ini" } else { "elager.ini" };
-        let mut add = |s: &str, k: &str| {
-            found.insert((ini.to_string(), s.to_string(), k.to_string()));
-        };
-        // a file's SECTION with its KEY_* consts
-        let cs = consts_of(code);
-        if let Some(ConstVal::Str(sec)) = cs.iter().find(|(n, _)| n == "SECTION").map(|(_, v)| v) {
-            for (n, v) in &cs {
-                if let (true, ConstVal::Str(k)) = (n.starts_with("KEY_"), v) {
-                    add(sec, k);
-                }
-            }
-        }
-        // calls
-        let bytes = code.as_bytes();
-        let mut i = 0;
-        while let Some(pos) = code[i..].find('(').map(|p| p + i) {
-            i = pos + 1;
-            let name_start = code[..pos].char_indices().rev().find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_')).map(|(p, c)| p + c.len_utf8()).unwrap_or(0);
-            let name = &code[name_start..pos];
-            if name.is_empty() {
-                continue;
-            }
-            let dotted = name_start > 0 && bytes[name_start - 1] == b'.';
-            let is_fn_def = code[..name_start].trim_end().ends_with("fn");
-            let Some(args) = call_args(code, pos) else { continue };
-            let (sec_arg, key_arg) = match (name, dotted, args.len()) {
-                ("get" | "flag" | "list", true, 2) => (args[0].clone(), args[1].clone()),
-                (_, false, 3) if !is_fn_def && args[0].trim_start_matches('&') == "ini" => (args[1].clone(), args[2].clone()),
-                (_, false, 2) if !is_fn_def && args[0].trim_start_matches('&') == "ini" => match SECTION_HELPERS.iter().find(|(f, n, _)| f == file && *n == name) {
-                    Some((_, _, s)) => (format!("\"{s}\""), args[1].clone()),
-                    None => continue,
-                },
-                _ => continue,
-            };
-            let key = resolve(&consts, file, &key_arg, false);
-            let sec = resolve(&consts, file, &sec_arg, true);
-            match (sec, key) {
-                (Arg::Lit(s), Arg::Lit(k)) => add(&s, &k),
-                (_, Arg::Dynamic(_)) => {}
-                (Arg::Dynamic(s), Arg::Lit(k)) => unknown.push(format!("{file}: {name}({s}, \"{k}\")")),
-            }
-        }
-    }
-    (found, unknown)
+fn scan_sources() -> scan::Report {
+    scan::scan(&sources(), &scan::Config { dynamic: DYNAMIC, vars: VARS, db_files: DB_FILES })
 }
 
 /// `written` is the key `template` (`<N>` stands for a number).
@@ -1118,41 +1050,48 @@ fn source_is_consistent() {
 #[test]
 fn every_read_key_is_documented_and_every_documented_key_is_read() {
     let src = load();
-    let (mut found, unknown) = scan();
-    assert!(unknown.is_empty(), "Abschnitt nicht zuzuordnen (SECTION_VARS/SECTION_HELPERS in src/inidoc.rs ergänzen):\n{}", unknown.join("\n"));
+    let rep = scan_sources();
+    assert!(rep.errors.is_empty(), "Scanner:\n{}", rep.errors.join("\n"));
     // the scanner must see the well-known reads (guards against a broken scanner)
-    for (s, k) in [("Server", "Bind"), ("KI <Name>", "Modell<N>.Rollen"), ("Mail.<Kurzname>", "IMAPServer"), ("Mail", "Antwortabruf"), ("KI", "BelegeKontext"), ("KiCad", "HttpIntern"), ("Server", "CliSitzung")] {
-        assert!(found.iter().any(|(_, a, b)| same(a, s) && same(b, k)), "Scanner findet [{s}] {k} nicht mehr");
-    }
-    assert!(found.iter().any(|(f, a, b)| f == "EleLa.ini" && same(a, "DB") && same(b, "Password")), "Scanner findet [DB] Password nicht mehr");
-    // the settings page reads and writes its schema
-    for p in crate::settings::ELAGER {
-        found.insert(("elager.ini".into(), p.section.into(), p.key.into()));
-    }
-    for p in crate::settings::ELELA.iter().filter(|p| p.elager) {
-        found.insert(("EleLa.ini".into(), p.section.into(), p.key.into()));
+    for (s, k) in [("Server", "Bind"), ("KI <Name>", "Modell<N>.Rollen"), ("Mail.<Kurzname>", "IMAPServer"), ("Mail", "Antwortabruf"), ("KI", "BelegeKontext"), ("KiCad", "HttpIntern"), ("Server", "CliSitzung"), ("DB", "Password")] {
+        assert!(rep.found.iter().any(|(_, a, b)| same(a, s) && same(b, k)), "Scanner findet [{s}] {k} nicht mehr");
     }
     let file_of = |k: &Key| section_of(&src, &k.section).map(|s| s.file.clone()).unwrap_or_default();
-    let mut missing: Vec<String> = found
-        .iter()
-        .filter(|(f, s, k)| !src.key.iter().any(|d| file_of(d) == *f && same(&d.section, s) && same(&d.key, k)))
-        .map(|(f, s, k)| format!("{f}: [{s}] {k}"))
-        .collect();
+    let documented = |f: &str, s: &str, k: &str| src.key.iter().any(|d| file_of(d) == f && same(&d.section, s) && same(&d.key, k));
+    // read by the code, or part of the settings page's schema → documented
+    let mut claimed: Vec<(String, String, String, &str)> = Vec::new();
+    claimed.extend(rep.found.iter().map(|(f, s, k)| (f.clone(), s.clone(), k.clone(), "gelesen")));
+    claimed.extend(rep.dynamic.iter().map(|(f, s, k)| (f.clone(), s.clone(), k.clone(), "DYNAMIC")));
+    claimed.extend(crate::settings::ELAGER.iter().map(|p| ("elager.ini".to_string(), p.section.to_string(), p.key.to_string(), "Schema")));
+    claimed.extend(crate::settings::ELELA.iter().filter(|p| p.elager).map(|p| ("EleLa.ini".to_string(), p.section.to_string(), p.key.to_string(), "Schema")));
+    let mut missing: Vec<String> = claimed.iter().filter(|(f, s, k, _)| !documented(f, s, k)).map(|(f, s, k, w)| format!("{f}: [{s}] {k} ({w})")).collect();
     missing.sort();
+    missing.dedup();
     assert!(missing.is_empty(), "Im Code gelesen, aber nicht in {SOURCE} beschrieben:\n{}", missing.join("\n"));
-    let srcs = sources();
+    // documented → a real read site: found, an allowlisted dynamic site, or a
+    // `code` file that still holds both literals (the schema alone does not count)
+    let prepared: Vec<(String, String)> = sources().into_iter().map(|(f, t)| (f, scan::prepare(&t))).collect();
     let mut unread = Vec::new();
     for d in &src.key {
-        if found.iter().any(|(f, s, k)| *f == file_of(d) && same(&d.section, s) && same(&d.key, k)) {
+        let f = file_of(d);
+        let hit = |set: &BTreeSet<scan::Key3>| set.iter().any(|(a, s, k)| *a == f && same(&d.section, s) && same(&d.key, k));
+        if hit(&rep.found) || hit(&rep.dynamic) {
+            if !d.code.is_empty() {
+                unread.push(format!("[{}] {}: wird gefunden, `code` überflüssig", d.section, d.key));
+            }
             continue;
         }
-        let lit = format!("\"{}\"", d.key);
-        let mentioned = !d.code.is_empty() && d.code.iter().all(|c| srcs.iter().any(|(f, code)| f == c && code.contains(&lit)));
-        if !mentioned {
+        let (sl, kl) = (format!("\"{}\"", d.section), format!("\"{}\"", d.key));
+        let ok = !d.code.is_empty() && d.code.iter().all(|c| prepared.iter().any(|(p, code)| p == c && code.contains(&sl) && code.contains(&kl)));
+        if !ok {
             unread.push(format!("[{}] {}", d.section, d.key));
         }
     }
-    assert!(unread.is_empty(), "In {SOURCE} beschrieben, aber von keinem Code mehr gelesen (oder `code` fehlt):\n{}", unread.join("\n"));
+    assert!(unread.is_empty(), "In {SOURCE} beschrieben, aber von keinem Code mehr gelesen (oder `code` fehlt/stimmt nicht):\n{}", unread.join("\n"));
+    // every key an allowlist entry names exists in DYNAMIC's own terms
+    for dy in DYNAMIC {
+        assert!(!dy.reason.trim().is_empty(), "DYNAMIC {} {}: Grund fehlt", dy.file, dy.call);
+    }
 }
 
 #[test]

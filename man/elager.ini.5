@@ -38,7 +38,7 @@ the file in the user's configuration folder: \fB$XDG_CONFIG_HOME/elager/ElageR.i
 .PP
 Without \fB\-\-config\fR the file name is \fBElageR.ini\fR; on a server it is \fB/etc/elager/elager.ini\fR as in the template. This page writes \fBelager.ini\fR for both.
 .PP
-Relative paths in \fB[EleLa]\fR, \fB[Dateien]\fR and \fB[Server]\fR (\fBTlsCert\fR, \fBTlsKey\fR) count from the folder of the \fBelager.ini\fR, so a portable installation can be moved as a whole. All other paths (\fB[Rechnung] Schriftordner\fR, \fB[Backup] Ordner\fR, \fBCA\fR, \fBPasswortDatei\fR) are taken as written: relative to the working folder of the process. Use absolute paths there.
+Relative paths in \fB[EleLa] Ini\fR, in the folders of \fB[Dateien]\fR and in \fB[Server]\fR (\fBTlsCert\fR, \fBTlsKey\fR) count from the folder of the \fBelager.ini\fR, so a portable installation can be moved as a whole. Exception in \fB[Dateien]\fR: the entries of \fB[Dateien] PathMap\fR (targets and sources) are taken as written. All other paths (\fB[Rechnung] Schriftordner\fR, \fB[Backup] Ordner\fR, \fBCA\fR, \fBPasswortDatei\fR) are taken as written too: relative to the working folder of the process. Use absolute paths there.
 .PP
 \fBelager\-cli\fR, the workstation program, has a file of its own, \fBelager\-cli.ini\fR (\fB[Server] Url\fR, \fB[Bibliothek]\fR, \fB[Projekte]\fR, \fB[KiCad] Server\fR), described in \fBman elager\-cli\fR. From the \fBelager.ini\fR it reads only \fB[KiCad] Server\fR of a former local installation.
 .SH FORMAT
@@ -91,7 +91,7 @@ Each key says under \fBTakes effect\fR when a change applies:
 .IP \(bu 2
 \fBOn call:\fR applies to the command that reads it (\fBelager db backup\fR, the link helper).
 .PP
-\fBelager\-cli server reload\fR also compares the start values of \fB[EleLa]\fR, \fB[Server]\fR, \fB[Dateien]\fR, \fB[Rechnung]\fR and \fB[DB]\fR of the \fBEleLa.ini\fR with the file and names every key that changed since the start and needs a restart – secrets by name only. \fBTakes effect\fR says for which keys it does ("reload reports the change").
+\fBelager\-cli server reload\fR also compares the start values of the keys of \fB[EleLa]\fR, \fB[Server]\fR, \fB[Dateien]\fR and \fB[Rechnung]\fR that the settings form knows, and of \fB[DB]\fR of the \fBEleLa.ini\fR, with the file and names every key that changed since the start and needs a restart – secrets by name only. Keys outside the form (\fB[Server] TlsCert\fR, \fB[Server] TlsKey\fR) are never reported, although they need a restart too. \fBTakes effect\fR says for which keys the report comes ("reload reports the change").
 .SH SECRETS AND FILE PERMISSIONS
 .PP
 The file holds secrets: \fB[Server] Token\fR, passwords (\fB[Mail] Passwort\fR, \fB[Mail.<Kurzname>] Passwort\fR), API keys of the AI servers (\fB[KI <Name>] ApiKey\fR) and of the distributors. Each such key says \fBSecret: yes\fR.
@@ -172,7 +172,7 @@ Written by ElagER: The settings page writes \fBBind=127.0.0.1:8484\fR when savin
 .br
 See also: \fB[Server] Token\fR, \fB[Server] Proxy\fR
 .IP
-Address and port the server listens on. \fB0.0.0.0:8484\fR makes ElagER reachable from the network; set \fB[Server] Token\fR then, or create users with a login. Behind nginx keep \fB127.0.0.1:8484\fR. An address that cannot be read stops the start.
+Address and port the server listens on. \fB0.0.0.0:8484\fR makes ElagER reachable from the network; set \fB[Server] Token\fR then, or create users with a login, and provide TLS – \fB[Server] TlsCert\fR/\fB[Server] TlsKey\fR or a reverse proxy with TLS in front – otherwise token and data cross the network unencrypted (ElagER warns at start). Behind nginx keep \fB127.0.0.1:8484\fR. An address that cannot be read stops the start.
 .IP
 Example:
 .EX
@@ -343,7 +343,7 @@ Command line: option \fB\-\-tls\-cert\fR, environment \fBELAGER_TLS_CERT\fR (tak
 .br
 See also: \fB[Server] TlsKey\fR
 .IP
-Certificate chain for HTTPS/WSS served by ElagER itself; only together with \fB[Server] TlsKey\fR. Not needed behind nginx. The settings form does not know the key; it appears there as a plain line.
+Certificate chain for HTTPS/WSS served by ElagER itself; only together with \fB[Server] TlsKey\fR. Not needed behind nginx. The settings form does not know the key; it appears there as a plain line. A change needs a restart; \fBelager\-cli server reload\fR does not report it.
 .IP
 Example:
 .EX
@@ -366,7 +366,7 @@ Command line: option \fB\-\-tls\-key\fR, environment \fBELAGER_TLS_KEY\fR (take 
 .br
 See also: \fB[Server] TlsCert\fR
 .IP
-Private key for \fB[Server] TlsCert\fR. The file itself is a secret: keep it readable by the service only.
+Private key for \fB[Server] TlsCert\fR. The file itself is a secret: keep it readable by the service only. A change needs a restart; \fBelager\-cli server reload\fR does not report it.
 .IP
 Example:
 .EX
@@ -461,7 +461,7 @@ Command line: option \fB\-\-path\-map\fR (take precedence over the file)
 .br
 See also: \fB[Dateien] DocRoot\fR, \fB[Dateien] Handbuch\fR
 .IP
-Translates paths stored by EleLa (as a Windows client saw them) into paths on this computer. The prefix comparison is case-insensitive and treats \fB\e\fR and \fB/\fR alike; the longest matching prefix wins. \fB($P)=/srv/projects\fR maps EleLa's placeholder for the project folder when it is not set in EleLa. The settings page refuses entries without \fB=\fR.
+Translates paths stored by EleLa (as a Windows client saw them) into paths on this computer. The prefix comparison is case-insensitive and treats \fB\e\fR and \fB/\fR alike; the longest matching prefix wins. \fB($P)=/srv/projects\fR maps EleLa's placeholder for the project folder when it is not set in EleLa. Both sides are taken as written (not relative to the \fBelager.ini\fR). The settings page refuses entries without \fB=\fR; an entry in the file without \fB=\fR or with an empty side stops ElagER from starting.
 .IP
 Example:
 .EX
@@ -1247,7 +1247,7 @@ Takes effect: immediately: read anew on every use
 .br
 See also: \fB[KI <Name>] ApiKey\fR, \fB[KI] Standard\fR
 .IP
-Address of the AI server (OpenAI-compatible, e.g. \fB…/v1\fR). Without it the section is ignored. The GUI never shows it (it may name internal hosts).
+Address of the AI server (OpenAI-compatible, e.g. \fB…/v1\fR). Without it the section is ignored. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (\fBuser:pass@\fR, \fB?key=\fR); use \fB[KI <Name>] ApiKey\fR.
 .IP
 Example:
 .EX
