@@ -90,9 +90,9 @@ async fn chart(db: &Db) {
     let skr04 = accounts(db, &AccountFilter { kontenrahmen: Some("SKR04".into()), q: Some("2180".into()), ..Default::default() }).await.unwrap();
     assert!(skr04.iter().any(|x| x.konto == "2180" && x.buchungsfaelle.contains(&"privateinlage".to_string())));
     // type and line editable; bad type refused
-    assert!(set_account_info(db, &a, porto.id, Some(Some("irgendwas".into())), None).await.is_err());
-    assert!(set_account_info(db, &a, porto.id, None, None).await.is_err());
-    let got = set_account_info(db, &a, porto.id, Some(Some("aufwand".into())), Some(Some("Porto".into()))).await.unwrap();
+    assert!(crate::domain::chart::update(db, &a, porto.id, &crate::domain::chart::AccountUpdate { typ: Some(Some("irgendwas".into())), euer_zeile: None, ..Default::default() }).await.is_err());
+    assert!(crate::domain::chart::update(db, &a, porto.id, &crate::domain::chart::AccountUpdate { typ: None, euer_zeile: None, ..Default::default() }).await.is_err());
+    let got = crate::domain::chart::update(db, &a, porto.id, &crate::domain::chart::AccountUpdate { typ: Some(Some("aufwand".into())), euer_zeile: Some(Some("Porto".into())), ..Default::default() }).await.unwrap();
     assert_eq!((got.typ.as_deref(), got.euer_zeile.as_deref(), got.bezeichnung.as_deref()), (Some("aufwand"), Some("Porto"), Some("Porto")));
     // a second install run adds nothing and changes nothing
     let probe = match db.backend {

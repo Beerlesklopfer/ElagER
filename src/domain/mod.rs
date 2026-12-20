@@ -11,6 +11,7 @@ pub mod bommatch;
 pub mod boxoffers;
 pub mod boxlabel;
 pub mod cadfiles;
+pub mod chart;
 pub mod codes;
 pub mod delivery;
 pub mod datasheet_text;

@@ -582,6 +582,8 @@ async fn upgrade_adds_the_case_once() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR04' AND Buchungsfall = 'anzahlung' AND Konto = '1180'").await, 1);
     let name = db.scalar(&format!("SELECT Bezeichnung FROM {ledger} WHERE Kontenrahmen = 'SKR03' AND Konto = '1510'"), &[]).await.unwrap();
     assert!(name.as_str().is_some_and(|n| n.starts_with("Geleistete Anzahlungen")), "{name:?}");
+    // the tax adviser flag of v48, not a suffix in the designation
+    assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM {ledger} WHERE Kontenrahmen = 'SKR03' AND Konto = '1510' AND StB_Pruefen = 1 AND Bezeichnung = 'Geleistete Anzahlungen auf Vorräte'")).await, 1);
     // the user deletes the case and renames the account: kept
     db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'anzahlung'").await.unwrap();
     db.execute_raw(&format!("UPDATE {ledger} SET Bezeichnung = 'Forderungen gegen Personal' WHERE Kontenrahmen = 'SKR03' AND Konto = '1510'")).await.unwrap();

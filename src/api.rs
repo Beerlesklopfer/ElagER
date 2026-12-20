@@ -597,8 +597,11 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/{id}/cancel", post(journal_manual_cancel))
         .route("/sales/journal/sheet", get(journal_sheet))
         .route("/sales/journal/trial-balance", get(journal_trial_balance))
-        .route("/sales/accounts", get(ledger_accounts))
-        .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
+        .route("/sales/accounts", get(ledger_accounts).post(chart_account_create))
+        .route("/sales/accounts/export", get(chart_export))
+        .route("/sales/accounts/import", post(chart_import).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
+        .route("/sales/accounts/sync", post(chart_sync))
+        .route("/sales/accounts/{id}", get(chart_account_get).put(ledger_account_set).delete(chart_account_delete))
         .route("/sales/assets", get(assets_list))
         .route("/sales/assets/depreciation", get(depreciation_preview).post(depreciation_book))
         .route("/sales/euer", get(euer_report))
@@ -1618,22 +1621,61 @@ async fn ledger_accounts(State(st): State<Shared>, Query(f): Query<domain::ledge
     Ok(Json(domain::ledger::accounts(&st.db, &f).await?))
 }
 
-/// Type and EÜR line of an account (`null` clears; a missing key stays).
+/// Changes an account of the chart (J7, `domain::chart::update`): a missing
+/// key stays, `null` clears.
+async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::chart::AccountUpdate>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::update(&st.db, &a, id, &b).await?))
+}
+
+async fn chart_account_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::get(&st.db, id).await?))
+}
+
+/// A new own account (origin eigen).
+async fn chart_account_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::chart::NewAccount>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::create(&st.db, &a, &b).await?))
+}
+
+/// Deletes an own account without bookings (others: deactivate).
+async fn chart_account_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::chart::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
 #[derive(Deserialize)]
-struct AccountInfoBody {
-    #[serde(default, deserialize_with = "some_value")]
-    typ: Option<Option<String>>,
-    #[serde(default, deserialize_with = "some_value")]
-    euer_zeile: Option<Option<String>>,
+struct ChartExportQ {
+    kontenrahmen: Option<String>,
 }
 
-/// A present key (also `null`) is `Some`, a missing one `None`.
-fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
-    Ok(Some(Option::<String>::deserialize(d)?))
+/// The accounts of a chart as CSV (the format of the import).
+async fn chart_export(State(st): State<Shared>, Query(q): Query<ChartExportQ>) -> Result<Response, ApiError> {
+    let (chart, csv) = domain::chart::export_csv(&st.db, q.kontenrahmen.as_deref()).await?;
+    let name = format!("kontenrahmen-{}.csv", chart.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
-async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AccountInfoBody>) -> R<domain::ledger::Account> {
-    Ok(Json(domain::ledger::set_account_info(&st.db, &a, id, b.typ, b.euer_zeile).await?))
+#[derive(Deserialize)]
+struct ChartImportB {
+    csv: String,
+    #[serde(flatten)]
+    o: domain::chart::ImportOptions,
+}
+
+/// Imports a chart CSV: a preview (`dry_run`, default) or the import.
+async fn chart_import(State(st): State<Shared>, User(a): User, Json(b): Json<ChartImportB>) -> R<domain::chart::ImportReport> {
+    Ok(Json(domain::chart::import_csv(&st.db, &a, &b.csv, &b.o).await?))
+}
+
+/// Aligns a chart with the shipped template: a preview unless `anwenden`.
+async fn chart_sync(State(st): State<Shared>, User(a): User, Json(b): Json<domain::chart::SyncOptions>) -> R<domain::chart::SyncReport> {
+    Ok(Json(domain::chart::sync(&st.db, &a, &b).await?))
 }
 
 async fn assets_list(State(st): State<Shared>) -> R<Vec<domain::fixedassets::Asset>> {
@@ -4277,7 +4319,12 @@ struct ChartQ {
 
 async fn company_accounts(State(st): State<Shared>, Query(q): Query<ChartQ>) -> R<J> {
     use domain::sales_company as sc;
-    Ok(Json(json!({"kontenrahmen": sc::charts(&st.db).await?, "konten": sc::accounts(&st.db, q.chart.as_deref()).await?})))
+    Ok(Json(json!({
+        "kontenrahmen": sc::charts(&st.db).await?,
+        "konten": sc::accounts(&st.db, q.chart.as_deref()).await?,
+        "buchungsfaelle": sc::booking_cases().into_iter().map(|(k, l)| json!({"buchungsfall": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "aktuell": domain::ledger::current_chart(&st.db).await?,
+    })))
 }
 
 #[derive(Deserialize)]

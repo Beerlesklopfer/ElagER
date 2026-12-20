@@ -3,9 +3,9 @@
 <script>
   // Einstellungen → Betrieb: the own company as printed on invoices (table
   // elager_firma, versioned by "Gültig ab"), its logo, bank accounts and the
-  // chart of accounts (elager_konto_zuordnung). A version an issued invoice
-  // names is never changed: changes then go into a new version.
-  import { untrack } from 'svelte';
+  // chart of accounts it uses (the mapping of the booking cases moved to
+  // Einstellungen → Kontenrahmen, J7). A version an issued invoice names is
+  // never changed: changes then go into a new version.
   import { api, photoUrl } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { fail, toast } from '../lib/toast.svelte.js';
@@ -166,46 +166,6 @@
     } catch (e2) { fail(e2); }
   }
 
-  // chart of accounts
-  let chart = $state('');
-  $effect(() => { const c = data?.kontenrahmen; untrack(() => { if (c?.length && !c.includes(chart)) chart = v.kontenrahmen && c.includes(v.kontenrahmen) ? v.kontenrahmen : c[0]; }); });
-  const rows = $derived((data?.konten ?? []).filter((k) => k.kontenrahmen === chart));
-  const caseLabel = (b) => data?.buchungsfaelle?.find((c) => c.buchungsfall === b)?.bezeichnung ?? b;
-  let edits = $state({});
-  async function saveAccount(k) {
-    const konto = (edits[k.id] ?? k.konto ?? '').trim();
-    try {
-      const r = await api.post('/company/accounts', { kontenrahmen: k.kontenrahmen, buchungsfall: k.buchungsfall, konto });
-      Object.assign(k, r);
-      delete edits[k.id];
-      toast(t('common.saved'));
-    } catch (e) { fail(e); }
-  }
-  let nr = $state({ kontenrahmen: '', buchungsfall: '', konto: '', bezeichnung: '' });
-  async function addAccount(e) {
-    e.preventDefault();
-    try {
-      const r = await api.post('/company/accounts', { ...nr, kontenrahmen: nr.kontenrahmen || chart });
-      nr = { kontenrahmen: '', buchungsfall: '', konto: '', bezeichnung: '' };
-      chart = r.kontenrahmen;
-      await load(sel);
-      toast(t('common.saved'));
-    } catch (e2) { fail(e2); }
-  }
-  let report = $state(null);
-  let lastCsv = '';
-  async function importCsv(ev, overwrite = false) {
-    try {
-      if (ev) {
-        const f = ev.currentTarget.files?.[0];
-        ev.currentTarget.value = '';
-        if (!f) return;
-        lastCsv = await f.text();
-      }
-      report = await api.post('/company/accounts/import', { csv: lastCsv, overwrite, dry_run: false });
-      await load(sel);
-    } catch (e) { fail(e); }
-  }
 </script>
 
 {#if error && !data}<p class="error">{error}</p>
@@ -349,46 +309,8 @@
 </section>
 
 <section class="panel">
-  <header class="bar">
-    <h2>{t('company.accounts')}</h2>
-    <label class="inline">{t('company.chart')}
-      <select bind:value={chart}>{#each data.kontenrahmen as c}<option value={c}>{c}</option>{/each}</select></label>
-    <label class="btn small">{t('company.import_csv')}<input type="file" accept=".csv,text/csv" hidden onchange={(e) => importCsv(e)} /></label>
-  </header>
-  <p class="note">{t('company.accounts_adviser')}</p>
-  <table class="data">
-    <thead><tr><th>{t('company.case')}</th><th>{t('company.account')}</th><th>{t('common.description')}</th><th></th></tr></thead>
-    <tbody>
-      {#each rows as k (k.id)}
-        <tr>
-          <td>{caseLabel(k.buchungsfall)}<div class="muted small mono">{k.buchungsfall}</div></td>
-          <td><input class="mono acc" type="text" inputmode="numeric" maxlength="8" value={edits[k.id] ?? k.konto ?? ''} oninput={(e) => (edits[k.id] = e.currentTarget.value)} aria-label={t('company.account')} /></td>
-          <td class="small">{k.bezeichnung ?? ''}</td>
-          <td>{#if edits[k.id] !== undefined}<button class="btn small" type="button" onclick={() => saveAccount(k)}>{t('common.save')}</button>{/if}</td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-  <form class="addrow" onsubmit={addAccount}>
-    <input type="text" bind:value={nr.kontenrahmen} placeholder={chart} maxlength="20" aria-label={t('company.chart')} />
-    <input type="text" class="mono" bind:value={nr.buchungsfall} required placeholder="erloese_19" maxlength="40" aria-label={t('company.case')} />
-    <input type="text" class="mono" bind:value={nr.konto} placeholder="8400" maxlength="8" aria-label={t('company.account')} />
-    <input type="text" bind:value={nr.bezeichnung} placeholder={t('common.description')} maxlength="150" />
-    <button class="btn small" type="submit">{t('company.add_account')}</button>
-  </form>
-  <span class="hint">{t('company.add_account_hint')}</span>
-  {#if report}
-    <div class="report">
-      <p>{t('company.import_result', { neu: report.angelegt.length, gleich: report.unveraendert, ueber: report.ueberschrieben.length, konflikte: report.konflikte.length })}</p>
-      {#if report.konflikte.length}
-        <table class="data">
-          <thead><tr><th>{t('company.chart')}</th><th>{t('company.case')}</th><th>{t('company.account_old')}</th><th>{t('company.account_new')}</th></tr></thead>
-          <tbody>{#each report.konflikte as c}<tr><td>{c.kontenrahmen}</td><td class="mono">{c.buchungsfall}</td><td class="mono">{c.konto_alt ?? '–'}</td><td class="mono">{c.konto_neu ?? '–'}</td></tr>{/each}</tbody>
-        </table>
-        <button class="btn small danger" type="button" onclick={() => importCsv(null, true)}>{t('company.import_overwrite')}</button>
-      {/if}
-    </div>
-  {/if}
+  <h2>{t('company.accounts')}</h2>
+  <p class="muted small">{t('company.accounts_moved')} <a href="#/settings?tab=accounts">{t('settings.tab.accounts')}</a></p>
 </section>
 {/if}
 
@@ -407,8 +329,4 @@
   .logo { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
   .logo img { max-height: 80px; max-width: 240px; background: #fff; border: 1px solid var(--line); padding: 4px; }
   .actions { display: flex; justify-content: flex-end; max-width: 900px; }
-  .acc { width: 8em; }
-  .addrow { display: flex; gap: var(--s2); flex-wrap: wrap; }
-  .addrow input { min-width: 0; flex: 1 1 120px; }
-  .report { display: grid; gap: var(--s2); }
 </style>

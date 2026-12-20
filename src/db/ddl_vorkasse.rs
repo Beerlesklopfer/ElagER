@@ -59,7 +59,7 @@ pub const NEW_CASES_V49: &[&str] = &["anzahlung"];
 pub const NAMES_V49: &str = "konto_names_v49";
 
 /// SKR03 accounts whose built-in designation changed in v49: (account, old, new).
-pub const RENAMED_V49: &[(&str, &str, &str)] = &[("1510", "Forderungen gegen Personal", "Geleistete Anzahlungen auf Vorräte (Steuerberater prüft)")];
+pub const RENAMED_V49: &[(&str, &str, &str)] = &[("1510", "Forderungen gegen Personal", "Geleistete Anzahlungen auf Vorräte")];
 
 /// Values of `Konto`: the payment account of the prepayment.
 pub const ACCOUNTS: &[&str] = &["bank", "kasse", "paypal", "privat"];
@@ -226,7 +226,7 @@ fn renames(b: Backend) -> Vec<String> {
         .iter()
         .map(|(k, old, new)| {
             format!(
-                "UPDATE elager_konto SET Bezeichnung = '{new}', Quelle = 'elager' WHERE Kontenrahmen = 'SKR03' AND Konto = '{k}' \
+                "UPDATE elager_konto SET Bezeichnung = '{new}', Quelle = 'elager', StB_Pruefen = 1 WHERE Kontenrahmen = 'SKR03' AND Konto = '{k}' \
                  AND Bezeichnung = '{old}' AND (Quelle IS NULL OR Quelle IN ('scka', 'gnucash')) AND {todo}"
             )
         })

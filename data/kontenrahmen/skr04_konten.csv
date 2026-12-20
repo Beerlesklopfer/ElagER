@@ -3,7 +3,8 @@
 # ergänzt um scka-de/german-accounting skr04.json (MIT, Copyright (c) 2026 german-accounting contributors).
 # Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
 # Steuerberater prüft. Zeilen nur mit Bezeichnung, ohne Zeilennummer.
-Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle
+# StB_Pruefen: 1 = Kennzeichen „Steuerberater prüft“ (ab v48 eigene Spalte statt Zusatz in der Bezeichnung).
+Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle;StB_Pruefen
 SKR04;0050;Ausstehende Einlagen auf das Komplementär-Kapital, nicht eingefordert;aktiv;0;;gnucash
 SKR04;0060;Ausstehende Einlagen auf das Komplementär-Kapital, eingefordert;aktiv;0;;gnucash
 SKR04;0070;Ausstehende Einlagen auf das Kommandit-Kapital, nicht eingefordert;aktiv;0;;gnucash
@@ -141,7 +142,7 @@ SKR04;1110;Fertige Erzeugnisse (Bestand);aktiv;1;;gnucash
 SKR04;1120;Bestand unfertige Leistungen;aktiv;1;;scka
 SKR04;1140;Waren (Bestand);aktiv;1;;gnucash
 SKR04;1160;Warenbestand;aktiv;1;;scka
-SKR04;1180;Geleistete Anzahlungen auf Vorräte;aktiv;1;;gnucash
+SKR04;1180;Geleistete Anzahlungen auf Vorräte;aktiv;1;;gnucash;1
 SKR04;1181;Geleistete Anzahlungen 7% Vorsteuer;aktiv;1;;gnucash
 SKR04;1182;Geleistete Anzahlungen 5% Vorsteuer;aktiv;1;;gnucash
 SKR04;1184;Geleistete Anzahlungen 16% Vorsteuer;aktiv;1;;gnucash
@@ -341,7 +342,7 @@ SKR04;2030;Eigenkapital Einzelunternehmer (zur freien Verfügung);passiv;2;;gnuc
 SKR04;2050;Kommandit-Kapital;passiv;2;;gnucash
 SKR04;2060;Verlustausgleichskonto;passiv;2;;gnucash
 SKR04;2070;Gesellschafter-Darlehen;passiv;2;;gnucash
-SKR04;2100;Privatentnahmen allgemein (Steuerberater prüft);passiv;2;;elager
+SKR04;2100;Privatentnahmen allgemein;passiv;2;;elager;1
 SKR04;2101;Privatentnahmen allgemein (nur Einzelunternehmen);passiv;2;;gnucash
 SKR04;2110;Privatentnahmen allgemein;passiv;2;;gnucash
 SKR04;2111;Privatentnahmen allgemein (nur Einzelunternehmen);passiv;2;;gnucash
@@ -357,7 +358,7 @@ SKR04;2160;Privatsteuern;passiv;2;;gnucash
 SKR04;2161;Privatsteuern (nur Einzelunternehmen);passiv;2;;gnucash
 SKR04;2170;Privatsteuern;passiv;2;;gnucash
 SKR04;2171;Privatsteuern (nur Einzelunternehmen);passiv;2;;gnucash
-SKR04;2180;Privateinlagen (Steuerberater prüft);passiv;2;;elager
+SKR04;2180;Privateinlagen;passiv;2;;elager;1
 SKR04;2181;Privateinlagen (nur Einzelunternehmen);passiv;2;;gnucash
 SKR04;2190;Privateinlagen;passiv;2;;gnucash
 SKR04;2191;Privateinlagen (nur Einzelunternehmen);passiv;2;;gnucash

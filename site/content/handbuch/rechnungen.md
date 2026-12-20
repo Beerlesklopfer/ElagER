@@ -131,7 +131,7 @@ Der Dialog füllt alles vor; alles ist änderbar:
 
 ## Buchhaltung: Journal und offene Posten
 
-Der Bereich **Buchhaltung** im Reiter „Verkauf“ (`#/sales/journal`) zeigt das **Journal** (filterbar nach Monat, Konto und Beleg) und die **offenen Posten** (Rechnungen mit Saldo ungleich 0). Jede Buchung hat eine lückenlose Nummer `BU<Jahr>-000001`, Soll- und Habenkonto aus der Kontenzuordnung (Einstellungen → Betrieb → Kontenzuordnung) und den Beleg. ElagER bucht automatisch in derselben Transaktion:
+Der Bereich **Buchhaltung** im Reiter „Verkauf“ (`#/sales/journal`) zeigt das **Journal** (filterbar nach Monat, Konto und Beleg) und die **offenen Posten** (Rechnungen mit Saldo ungleich 0). Jede Buchung hat eine lückenlose Nummer `BU<Jahr>-000001`, Soll- und Habenkonto aus der Kontenzuordnung (Einstellungen → Kontenrahmen) und den Beleg. ElagER bucht automatisch in derselben Transaktion:
 
 - **Ausstellen:** Kleinunternehmer Forderungen an Erlöse Kleinunternehmer (SKR03 8195, SKR04 4185); Regelbesteuerung je Steuersatz Forderungen an Erlöse netto und Forderungen an Umsatzsteuer.
 - **Zahlung:** siehe oben.

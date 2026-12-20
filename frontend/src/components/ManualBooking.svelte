@@ -29,7 +29,7 @@
     if (!open) return;
     f = { vorlage: 'frei', belegdatum: localToday(), betrag: '', text: '', soll: '', haben: '', konto: 'bank', von: 'bank', nach: 'kasse', bezug: '', projekt_id: '' };
     api.get('/projects').then((p) => (projects = p)).catch(() => (projects = []));
-    api.get('/sales/accounts?limit=10000').then((a) => (accounts = a)).catch(() => (accounts = []));
+    api.get('/sales/accounts?limit=10000&aktiv=true').then((a) => (accounts = a)).catch(() => (accounts = []));
   });
 
   const free = $derived(f && (f.vorlage === 'frei' || f.vorlage === 'korrektur'));

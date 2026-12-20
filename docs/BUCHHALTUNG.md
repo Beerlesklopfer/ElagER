@@ -118,6 +118,8 @@ der Anlage EÜR, ohne Nummer), `Quelle` (`elager`, `gnucash`, `scka`,
 `zuordnung`); eindeutig je (`Kontenrahmen`, `Konto`). Die Kontenzuordnung
 `elager_konto_zuordnung` bleibt, wie sie ist (Schlüssel Buchungsfall); ein
 Konto, das man dort neu einträgt, kommt mit Quelle `zuordnung` dazu.
+Ab v48 dazu `Aktiv`, `StB_Pruefen` und die Vorlagenstände `Vorlage_*`
+(siehe „Kontenrahmen-Verwaltung“).
 
 ### Personenkonten (Debitoren)
 
@@ -1136,6 +1138,71 @@ Anzeigereihenfolge der Bestellungen (Liste und Filter): offen → bestellt →
 AB erhalten → geliefert / Teillieferung → eingelagert → abgeschlossen;
 später und storniert unverändert. REST `GET /api/orders?anzeige=ab_erhalten,abgeschlossen`,
 MCP `list_orders` mit `display_status`; jede Zeile trägt `anzeige_status`.
+
+## Kontenrahmen-Verwaltung (DDL v48, `feat/kontenrahmen-verwaltung`, 20.12.2026)
+
+Nutzer (20.12.2026): „Die Kontenrahmen müssen eine Verwaltung bekommen!“
+(Phase J7). Maske **Einstellungen → Kontenrahmen** (Recht `einstellungen`),
+REST unter `/api/sales/accounts`, MCP `list_accounts`, `update_account`,
+`create_account`, `deactivate_account`, `delete_account`, `sync_chart`,
+`export_chart`, `import_chart` (jedes schreibende Werkzeug nur mit
+`confirm: true`; `set_account` und `import_accounts` ohne `dry_run` jetzt
+ebenso).
+
+- **Liste und Filter:** alle Konten des gewählten Kontenrahmens mit Suche
+  (Nummer, Bezeichnung) und Filtern Typ, Klasse, EÜR-Zeile (auch „ohne“),
+  Herkunft (`scka`, `gnucash`, `elager`, `zuordnung`, `eigen`), bebucht
+  ja/nein, aktiv/deaktiviert, „Steuerberater prüft“. Ein Konto ist bebucht,
+  wenn es im Journal als Soll- oder Habenkonto steht.
+- **Ändern:** Bezeichnung, Typ, EÜR-Zeile, Kennzeichen „Steuerberater prüft“.
+  Das Journal speichert nur Kontonummern, eine Umbenennung ändert keine
+  Buchung; Kontoblatt, EÜR und DATEV zeigen den neuen Namen. Der Typ eines
+  bebuchten Kontos ändert sich nur mit ausdrücklicher Bestätigung
+  (`typ_bestaetigt`), weil er Saldenrichtung und EÜR früherer Perioden
+  verschiebt (Steuerberater prüft). Ein Typ, der nicht zu einem zugeordneten
+  Buchungsfall passt, wird abgelehnt.
+- **Eigene Konten:** Herkunft `eigen`, Klasse = erste Ziffer. Die Nummer muss
+  so lang sein wie die meisten Konten des Rahmens (SKR03/SKR04: 4 Stellen),
+  nicht nur aus Nullen bestehen und darf nicht vorhanden sein.
+- **Deaktivieren statt löschen:** `Aktiv = 0`. Ein deaktiviertes Konto ist für
+  neue manuelle Buchungen und Zuordnungen gesperrt, bleibt aber in Kontoblatt,
+  Summen- und Saldenliste, EÜR und DATEV. Deaktivieren lehnt ab, solange ein
+  Buchungsfall auf das Konto zeigt oder eine aktive Anlage es nutzt.
+  **Löschen** nur für eigene, nie bebuchte, nicht zugeordnete Konten ohne
+  Anlage; Vorlagenkonten werden nie gelöscht.
+- **Zuordnung der Buchungsfälle** in derselben Maske (vorher Einstellungen →
+  Betrieb). Abgelehnt: deaktiviertes Konto, Konto mit anderem Typ, als der
+  Buchungsfall verlangt (auch beim CSV-Import der Zuordnung, auch in der
+  Vorschau).
+- **„Steuerberater prüft“** ist die Spalte `StB_Pruefen`. Das Upgrade auf v48
+  verschiebt nur den exakten Zusatz „ (Steuerberater prüft)“ am Ende der
+  Bezeichnung in die Spalte (einmal, Marke `konto_pruefen_v48`; auf MariaDB
+  binär verglichen). Die Vorlagen-CSV haben dafür die Spalte `StB_Pruefen`.
+- **Abgleich mit der Vorlage** (`data/kontenrahmen/*_konten.csv`): ElagER
+  merkt sich je Konto den zuletzt übernommenen Vorlagenstand
+  (`Vorlage_Bezeichnung`, `Vorlage_Typ`, `Vorlage_EUER_Zeile`,
+  `Vorlage_Pruefen`, `Vorlage_Stand`). Der Abgleich zeigt zuerst eine
+  Vorschau: neue Konten, Felder, die die Vorlage geändert hat und der Nutzer
+  nicht (werden übernommen), Felder, die der Nutzer geändert hat (bleiben,
+  einzeln übernehmbar), und Typänderungen bebuchter Konten (nur mit
+  Bestätigung). Ein Typ aus der Vorlage, der nicht zu einem zugeordneten
+  Buchungsfall passt, wird nie geschrieben (Vorschau: „Abgelehnt“), auch
+  nicht mit „übernehmen“. Installationen vor v48 kennen den alten Vorlagenstand nicht;
+  abweichende Felder bleiben dort beim ersten Abgleich stehen.
+- **CSV-Export und -Import:** Spalten `Kontenrahmen;Konto;Bezeichnung;Typ;
+  Klasse;EUER_Zeile;Quelle;StB_Pruefen;Aktiv` (Semikolon, UTF-8). Der Import
+  zeigt erst eine Vorschau (neu, geändert, abgelehnt je Zeile) und schreibt
+  erst nach Bestätigung, in einer Transaktion. Er vergleicht nur die Spalten,
+  die die Datei hat, und ändert den Typ eines bebuchten Kontos nie ohne
+  `typ_bestaetigt`. Steht ein Konto mehrfach in der Datei, wird jede weitere
+  Zeile abgelehnt. Zellen, die eine Tabellenkalkulation als Formel lesen
+  würde (Anfang `=`, `+`, `-`, `@`), exportiert ElagER mit vorangestelltem
+  `'`; der Import nimmt genau dieses `'` wieder weg.
+- **Steuerzeichen** (Zeilenumbruch, Tabulator …) in Bezeichnung und
+  EÜR-Zeile werden abgelehnt (Maske, REST, MCP, Import je Zeile).
+- **GoBD:** Jede Änderung schreibt über die Trigger von `elager_konto` und
+  `elager_konto_zuordnung` eine Zeile in `elager_audit`. Festgeschriebene
+  Perioden und Buchungen bleiben unverändert.
 
 ## Anlagevermögen (DDL v47, `feat/anlagevermoegen`, 20.12.2026)
 

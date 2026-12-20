@@ -1515,6 +1515,16 @@ async fn ensure_in_chart(tx: &mut crate::db::Tx, r: &AccountRow) -> Result<()> {
     }
 }
 
+/// A mapping row of an import may name its account (J7: active, fitting type); also in a dry run.
+async fn check_target(tx: &mut crate::db::Tx, r: &AccountRow) -> Result<()> {
+    match r.konto.as_deref() {
+        Some(k) => super::chart::check_mapping_target(tx, &r.kontenrahmen, &r.buchungsfall, k)
+            .await
+            .map_err(|e| invalid(format!("{} / {}: {e}", r.kontenrahmen, r.buchungsfall))),
+        None => Ok(()),
+    }
+}
+
 pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool, dry_run: bool) -> Result<ImportReport> {
     ensure(db).await?;
     let rows = parse_accounts_csv(csv)?;
@@ -1538,6 +1548,7 @@ pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool,
         };
         match old {
             None => {
+                check_target(&mut tx, &r).await?;
                 if !dry_run {
                     crud::insert(&mut tx, ACCOUNTS, &data).await?;
                     ensure_in_chart(&mut tx, &r).await?;
@@ -1547,6 +1558,9 @@ pub async fn import_accounts(db: &Db, actor: &Actor, csv: &str, overwrite: bool,
             Some(o) if o.konto == r.konto && o.bezeichnung == r.bezeichnung => rep.unveraendert += 1,
             Some(o) if overwrite => {
                 bank_mapping_guard(&mut tx, &r.kontenrahmen, &r.buchungsfall, o.konto.as_deref(), r.konto.as_deref()).await?;
+                if o.konto != r.konto {
+                    check_target(&mut tx, &r).await?;
+                }
                 if !dry_run {
                     crud::update(&mut tx, ACCOUNTS, o.id, &data).await?;
                     ensure_in_chart(&mut tx, &r).await?;
@@ -1704,6 +1718,10 @@ pub async fn set_account(db: &Db, actor: &Actor, chart: &str, case: &str, konto:
     let found = row.as_ref().and_then(|r| r.int("id"));
     let old = row.as_ref().and_then(|r| r.text("konto")).map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
     bank_mapping_guard(&mut tx, &chart, &case, old.as_deref(), konto.as_deref()).await?;
+    // never to a deactivated account or one of another type (J7); an unchanged mapping stays as it is
+    if let Some(k) = konto.as_deref().filter(|k| Some(*k) != old.as_deref()) {
+        super::chart::check_mapping_target(&mut tx, &chart, &case, k).await?;
+    }
     let mut d = crate::data! {"konto" => konto.map(Value::Text).unwrap_or(Value::Null)};
     match bezeichnung {
         Some(b) if b.trim().is_empty() => {
