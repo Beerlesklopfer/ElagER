@@ -9,6 +9,7 @@
 #                                 the link to elager-cli open-url
 #     Contents/MacOS/elager-cli   the program itself (also for the terminal)
 #     Contents/Info.plist         CFBundleURLTypes: elager
+#     Contents/Resources/applet.icns  the ElagER logo (packaging/macos/applet.icns)
 #   elager-cli.1                  man page (English; de/fr/es/pt in man/)
 #
 # packed as dist/elager-cli-<version>-macos-<arch>.tar.gz (and .zip). Unsigned
@@ -55,6 +56,8 @@ end run
 APPLESCRIPT
 osacompile -o "$app" "$work/link.applescript"
 install -m755 "$bin" "$app/Contents/MacOS/elager-cli"
+# the logo instead of the applet's script icon (ICNS from assets/logo/elager-mark.svg)
+install -m644 packaging/macos/applet.icns "$app/Contents/Resources/applet.icns"
 
 plist="$app/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string io.github.beerlesklopfer.elager-cli.link "$plist"

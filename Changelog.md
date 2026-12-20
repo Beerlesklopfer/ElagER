@@ -4,6 +4,11 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Logo auch für macOS und im README (`feat/logo-rest`)
+
+- **macOS:** Die Link-App (`ElageR-Link.app` im macOS-Paket von elager-cli) zeigt das Logo „ER als Leiterbahn“ statt des Skript-Symbols: `packaging/macos/applet.icns` (16–1024 px, aus `assets/logo/elager-mark.svg` gerendert), `build-app.sh` legt es nach `Contents/Resources/applet.icns`.
+- **README:** Logo unter der Überschrift.
+
 ### 2026-12-20 – elager.ini – Referenz (`docs/elager-ini-referenz`)
 
 - **Eine Quelle:** `docs/ini/elager-ini.toml` beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini` (15 Abschnitte, 66 Schlüssel, dazu `[DB]` der `EleLa.ini` mit 6 Schlüsseln): Bedeutung, Typ, Standardwert, erlaubte Werte, welches Programm ihn liest (`elager`, `elager-cli` oder nur gespeichert), wann eine Änderung wirkt (Neustart, `elager-cli server reload`, sofort, beim Aufruf), Kommandozeilenoption und Umgebungsvariable, ob er ein Geheimnis ist, ob ElagER ihn selbst schreibt („Mein Postfach“, Standardwerte der Einstellungsseite), Verweise und ein Beispiel – deutsch und englisch. Dazu Kapitel zu Speicherort, Format, Vorrang, Wirksamkeit, Geheimnissen und Dateirechten und zur Einstellungsseite.
