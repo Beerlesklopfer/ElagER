@@ -26,7 +26,7 @@ Status einer Variante (wie in EleLa): Lager, Freigabe, Leerlauf, Ende, teuer, Wu
 
 ## Kisten, Fächer und Lagerplätze
 
-Eine **Kiste** ist jeder Lagerort: Sortimentskasten, Schubladenmagazin, Schrank, Projektkiste. Ihre Größe (`8x6` …) gibt das Fächer-Raster vor. Ein **Lagerplatz** ist der Bestand einer Variante in einer Kiste, mit Fachnummer, Menge, Mindestmenge und reservierter Menge.
+Eine **Kiste** ist jeder Lagerort: Sortimentskasten, Schubladenmagazin, Schrank, Projektkiste. Ihre Größe (`8x6` …) gibt das Fächer-Raster vor. Ein **Lagerplatz** ist der Bestand einer Variante in einer Kiste, mit Fachnummer, Menge, Mindestmenge und reservierter Menge. Welche Projekte eine Kiste als Lagerort oder Bestückerkiste nutzen, steht im Kopf der Kiste (siehe [KiCad: Lagerort und Bestückerkiste]({{< relref "kicad.md#lagerort-und-bestückerkiste" >}})).
 
 {{< bild src="img/screens/kiste-detail.png" alt="Lageransicht einer Kiste mit Fächer-Raster, Inhalt je Fach und Wert der Kiste" text="Eine Kiste mit Fächer-Raster. Ein Klick auf eine Fachnummer öffnet das Fach." >}}
 

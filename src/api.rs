@@ -444,6 +444,8 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
         ["suppliers"] | ["suppliers", _] => Some(Bestellungen),
         ["boxes", "kinds", _, "offers"] | ["boxes", "kinds", "offers", _] => Some(Bestellungen),
         ["projects", _, "order-missing"] => Some(Bestellungen),
+        // kitting moves stock into the kitting box
+        ["projects", _, "kit"] => Some(Bestand),
         // projects
         ["projects", ..] | ["positions"] | ["positions", _] => Some(Projekte),
         ["cad-files", _] => Some(Projekte),
@@ -700,6 +702,7 @@ pub fn router(state: Shared) -> Router {
         .route("/projects/{id}/summary", get(project_summary))
         .route("/projects/{id}/produce", post(project_produce))
         .route("/projects/{id}/order-missing", post(project_order_missing))
+        .route("/projects/{id}/kit", get(project_kit_preview).post(project_kit))
         .route("/projects/{id}/revisions", get(project_revisions).post(project_release))
         .route("/projects/{id}/revisions/unfreeze", post(project_unfreeze))
         .route("/projects/{id}/revisions/{vid}", put(project_revision_update))
@@ -753,6 +756,7 @@ pub fn router(state: Shared) -> Router {
         .route("/boxes/kinds/{id}/offers", get(box_offers).post(box_offer_create))
         .route("/boxes/kinds/offers/{id}", put(box_offer_update).delete(box_offer_delete))
         .route("/boxes/{id}/contents", get(box_contents))
+        .route("/boxes/{id}/projects", get(box_projects))
         .route("/boxes/{id}/raster", put(box_raster))
         .route("/boxes/{id}/reserve", put(box_reserve))
         .route("/packages", get(packages))
@@ -3447,6 +3451,24 @@ struct QtyQ {
     line: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct KitB {
+    quantity: Option<f64>,
+    /// Books the plan; without it only the preview.
+    #[serde(default)]
+    confirm: bool,
+}
+
+/// Preview of „Material in Bestückerkiste umlagern“ (nothing booked).
+async fn project_kit_preview(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<domain::projectlocation::KitResult> {
+    Ok(Json(domain::projectlocation::kit_plan(&st.db, id, q.quantity.unwrap_or(1.0)).await?))
+}
+
+/// „Material in Bestückerkiste umlagern“: books only with `confirm: true`.
+async fn project_kit(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<KitB>) -> R<domain::projectlocation::KitResult> {
+    Ok(Json(domain::projectlocation::kit(&st.db, &a, id, b.quantity.unwrap_or(1.0), b.confirm).await?))
+}
+
 async fn project_availability(State(st): State<Shared>, Path(id): Path<i64>, Query(q): Query<QtyQ>) -> R<projects::Availability> {
     let src = domain::linebom::source(&st.db, id, q.line.as_deref()).await?;
     Ok(Json(projects::availability_in(&st.db, id, &src, q.quantity.unwrap_or(1.0)).await?))
@@ -3845,6 +3867,11 @@ async fn ai_ocr(State(st): State<Shared>, Json(b): Json<crate::aichat::OcrReq>) 
 async fn box_contents(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<crate::db::Row>> {
     // id 0 = entries without a box
     Ok(Json(misc::box_contents(&st.db, if id == 0 { None } else { Some(id) }).await?))
+}
+
+/// The projects that use a box as Projektkiste or Bestückerkiste.
+async fn box_projects(State(st): State<Shared>, Path(id): Path<i64>) -> R<Vec<domain::projectlocation::BoxProject>> {
+    Ok(Json(domain::projectlocation::projects_of_box(&st.db, id).await?))
 }
 
 async fn box_raster(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::fachraster::LayoutInput>) -> R<domain::fachraster::Layout> {
