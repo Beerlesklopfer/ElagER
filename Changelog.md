@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Gerber-ZIP flach für JLCPCB (`fix/gerber-zip-flach`)
+
+- **Fehler:** Das Gerber-ZIP behielt die Ordner des Projekts (`gerber/Fräslift-F_Cu.gbr`). JLCPCB erwartet alle Gerber- und Bohrdateien oben im ZIP.
+- **Behebung:** Das ZIP (Projekt und Revision, REST `GET /api/projects/{id}/gerber-zip`) enthält jetzt nur Dateinamen ohne Ordner. Hießen zwei Dateien gleich (ohne Rücksicht auf Groß- und Kleinschreibung), kommt der Ordner mit `_` vor den Namen (`a/b/x.gbr` → `a_b_x.gbr`); ist auch dieser Name vergeben, folgt eine Nummer (`a_b_x-2.gbr`), sodass nie zwei Einträge gleich heißen. Eine KiCad-Auftragsdatei (`.gbrjob`) nennt umbenannte Gerber-Dateien mit ihrem neuen Namen. Alle Namen im ZIP und der ZIP-Name sind reines ASCII: Umlaute werden ausgeschrieben (`Fräslift` → `Fraeslift`, ß → ss), andere Sonderzeichen werden zu `_`; ältere Bestellnotizen mit Umlaut im ZIP-Namen werden weiter erkannt. Die übrigen Daten werden ungepackt übernommen. REST `…/gerber-zip/info` und MCP `project_gerber_zip` nennen neben den Pfaden (`files`) die Namen im ZIP (`entries`). Handbuch (Gerber-Ansicht) ergänzt.
+- Tests: flache Namen, Namensgleichheit auch mit schon vergebenem Namen und anderer Schreibung, Auftragsdatei, ASCII-Namen bei Umlauten (Einträge, ZIP-Name, alte Notizen), ZIP aus Git und aus dem Arbeitsstand.
+
 ### 2026-12-20 – KiCad-Textvariablen beim Freigeben einer Revision (`feat/kicad-textvariablen`)
 
 - **Revision auf der Platine:** „Revision freigeben“ (REST `POST /api/projects/{id}/revisions`, MCP `release_project_revision`) schreibt die Angaben der Revision als Textvariablen des KiCad-Projekts in jede `.kicad_pro` der Linie (Schlüssel `text_variables`): `ELAGER_VERSION`, `ELAGER_REV`, `ELAGER_TAG` (`v<Version>-<Rev>`, Variante `v<Version>-<Name>-<Rev>`), `ELAGER_DATE` (Freigabedatum `JJJJ-MM-TT`) und `ELAGER_CODE` (`EL-P<Projekt>`; Varianten nutzen den Code des Projekts). Ein Text `${ELAGER_TAG}` auf B.SilkS zeigt so in KiCad immer die freigegebene Revision.
