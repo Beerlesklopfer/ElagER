@@ -91,7 +91,7 @@ sudo tar -C / -czf /sicherung/elager-daten-$(date +%F).tar.gz var/lib/elager etc
 sudo systemctl start elager-server.service
 ```
 
-Auf einem Einzelplatz ohne Server-Paket gehören statt `/var/lib/elager` die Ordner dazu, die in der `elager.ini` unter `[Dateien]` stehen (`ProjektRoot`, `Library`, `Rechnungen`, `Handbuch`, `DocRoot`), dazu `elager.ini` und `EleLa.ini`. Datenblätter und Bilder, die ElagER in der Datenbank speichert, sind mit der Datenbanksicherung erfasst.
+Auf einem Einzelplatz ohne Server-Paket gehören statt `/var/lib/elager` die Ordner dazu, die in der `elager.ini` unter `[Dateien]` stehen (`ProjektRoot`, `Library`, `Rechnungen`, `Handbuch`, `DocRoot`, siehe [elager.ini – Referenz]({{< relref "elager-ini.md#abschnitt-dateien" >}})), dazu `elager.ini` und `EleLa.ini`. Datenblätter und Bilder, die ElagER in der Datenbank speichert, sind mit der Datenbanksicherung erfasst.
 
 Die Sicherung gehört auf ein anderes Gerät, mindestens eine Kopie außer Haus.
 

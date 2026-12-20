@@ -13,6 +13,6 @@ Das Handbuch richtet sich an drei Gruppen:
 
 Wer EleLa schon kennt, findet dieselben Daten wieder: ElagER arbeitet auf der EleLa-Datenbank und schreibt sie so, wie EleLa sie erwartet. Neu sind die Web-Oberfläche, die KI-Schnittstelle, der Arbeitsablauf mit KiCad und Git (Kapitel [KiCad]({{< relref "kicad.md" >}}) und [Firmware]({{< relref "firmware.md" >}})) und der Verkauf (Kapitel [Betrieb und Adressen]({{< relref "firmendaten.md" >}}) und [Verkauf: Rechnungen]({{< relref "rechnungen.md" >}})).
 
-Die Handbuchseiten der Programme (`man elager`, `man elager-cli`, `man elager.ini`) und die Hilfe (`elager --help`, `elager-cli --help`) gehen weiter ins Detail. Das [README auf GitHub](https://github.com/Beerlesklopfer/ElageR#readme) ist die technische Referenz für Entwickler und Administratoren.
+Jeden Schlüssel der Einstellungsdatei beschreibt die [elager.ini – Referenz]({{< relref "elager-ini.md" >}}). Die Handbuchseiten der Programme (`man elager`, `man elager-cli`, `man elager.ini`) und die Hilfe (`elager --help`, `elager-cli --help`) gehen weiter ins Detail. Das [README auf GitHub](https://github.com/Beerlesklopfer/ElageR#readme) ist die technische Referenz für Entwickler und Administratoren.
 
 ## Kapitel

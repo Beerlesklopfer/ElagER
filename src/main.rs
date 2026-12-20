@@ -27,6 +27,8 @@ mod httpc;
 mod imap;
 mod imaputf7;
 mod incomingmail;
+#[cfg(test)]
+mod inidoc;
 mod instance;
 mod kicadapp;
 mod kicadhttp;

@@ -1,0 +1,1758 @@
+# SPDX-FileCopyrightText: 2026 ElagER contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Single source of the elager.ini reference. From this file the test module
+# src/inidoc.rs generates
+#   site/content/handbuch/elager-ini.md   (handbook page, German)
+#   man/de/elager.ini.5                    (man page, German)
+#   man/elager.ini.5                       (man page, English)
+# Regenerate after a change:
+#   ELAGER_INIDOC_WRITE=1 cargo test --locked --bin elager inidoc
+# The same tests fail when a generated file is out of date, when the code
+# reads an ini key that is not documented here, or when a key documented here
+# is no longer read.
+#
+# Text markup (texts, values, see_also): paragraphs separated by a blank line,
+# lines starting with "- " are bullets, ``` starts and ends a code block,
+# `code`, **bold**, [[Section:Key]] refers to a key of this page (Section
+# "KI <Name>" and "Mail.<Kurzname>" for the named sections), [text](page.md#anchor)
+# links a handbook page. Never write <...> outside `code`.
+#
+# Fields of a key:
+#   section, key     as written in the file
+#   type             text | switch | number | address | file | dir | dirs | list |
+#                    url | hosts | user | model | name | mail | port | choice | path
+#   default          the built-in value ("" = empty / not set); default_de/_en
+#                    describe it when it is not a literal
+#   values_de/_en    allowed values or format
+#   reader           elager | both (elager and elager-cli) | none (stored only)
+#   reload           restart | reload | live | call | unused
+#   cli, env         command line option / environment variable of elager
+#   secret           true: password, token or key
+#   writes_de/_en    when ElagER writes the key itself (the settings page writing
+#                    defaults is added automatically)
+#   see_also         [[Section:Key]], page:<file>#<anchor>, man:<name>(<n>), or text
+#   example          lines of the example (the [section] header is added;
+#                    example_section overrides it for named sections)
+#   code             source files that read the key (checked when the reading
+#                    code cannot be found by the scanner, e.g. a computed key)
+
+[meta]
+date = "2026-12-20"
+version = "ElagER 0.5.0"
+
+# ---------------------------------------------------------------------------
+# Chapters before the keys
+# ---------------------------------------------------------------------------
+
+[[chapter]]
+id = "speicherort"
+place = "before"
+title_de = "Speicherort"
+title_en = "Location"
+text_de = '''
+Die `elager.ini` enthält die Einstellungen von ElagER, die nicht zu EleLa gehören: wo die `EleLa.ini` mit der Datenbankverbindung liegt, wie der Server lauscht, welche Ordner er ausliefern darf, Mailversand, KI-Server und Zugangsdaten. Die Datei ist optional; fehlt sie, gelten die Standardwerte unten.
+
+`elager` nimmt die erste dieser Dateien:
+
+1. die mit `--config` oder der Umgebungsvariablen `ELAGER_CONFIG` genannte Datei. Das Server-Paket startet den Dienst mit `--config /etc/elager/elager.ini`. Eine so genannte Datei muss existieren, sonst startet `elager` nicht (ohne sie fehlten Token, Datenbank und Ordner);
+2. `ElageR.ini` im Ordner des Programms `elager`, wenn sie dort liegt (portable Installation wie bei EleLa);
+3. die Datei im Konfigurationsordner des Benutzers: `$XDG_CONFIG_HOME/elager/ElageR.ini` (Standard `~/.config/elager/ElageR.ini`) unter Linux und anderen Unix-Systemen, `~/Library/Application Support/ElageR/ElageR.ini` unter macOS, `%APPDATA%\ElageR\ElageR.ini` unter Windows.
+
+Der Dateiname ohne `--config` ist also `ElageR.ini`; auf einem Server heißt die Datei nach der Vorlage `/etc/elager/elager.ini`. Diese Seite schreibt durchgehend `elager.ini` und meint beide.
+
+Relative Pfade in `[EleLa]`, `[Dateien]` und `[Server]` (`TlsCert`, `TlsKey`) gelten vom Ordner der `elager.ini` aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Alle anderen Pfade (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) nimmt ElagER so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
+
+`elager-cli`, das Programm der Arbeitsplätze, hat eine eigene Datei `elager-cli.ini` (`[Server] Url`, `[Bibliothek]`, `[Projekte]`, `[KiCad] Server`), beschrieben in `man elager-cli` und im Kapitel [elager-cli](elager-cli.md). Aus der `elager.ini` liest es nur [[KiCad:Server]] einer früheren lokalen Installation.
+'''
+text_en = '''
+The `elager.ini` holds the settings of ElagER that are not part of EleLa: where the `EleLa.ini` with the database connection is, how the server listens, which folders it may serve, mail, AI servers and credentials. The file is optional; without it the defaults below apply.
+
+`elager` uses the first of these files:
+
+1. the file named with `--config` or the environment variable `ELAGER_CONFIG`. The server package starts the service with `--config /etc/elager/elager.ini`. A file named this way must exist, otherwise `elager` does not start (without it the token, database and folders would be missing);
+2. `ElageR.ini` in the folder of the `elager` program, if it is there (portable installation, as with EleLa);
+3. the file in the user's configuration folder: `$XDG_CONFIG_HOME/elager/ElageR.ini` (default `~/.config/elager/ElageR.ini`) on Linux and other Unix systems, `~/Library/Application Support/ElageR/ElageR.ini` on macOS, `%APPDATA%\ElageR\ElageR.ini` on Windows.
+
+Without `--config` the file name is `ElageR.ini`; on a server it is `/etc/elager/elager.ini` as in the template. This page writes `elager.ini` for both.
+
+Relative paths in `[EleLa]`, `[Dateien]` and `[Server]` (`TlsCert`, `TlsKey`) count from the folder of the `elager.ini`, so a portable installation can be moved as a whole. All other paths (`[Rechnung] Schriftordner`, `[Backup] Ordner`, `CA`, `PasswortDatei`) are taken as written: relative to the working folder of the process. Use absolute paths there.
+
+`elager-cli`, the workstation program, has a file of its own, `elager-cli.ini` (`[Server] Url`, `[Bibliothek]`, `[Projekte]`, `[KiCad] Server`), described in `man elager-cli`. From the `elager.ini` it reads only [[KiCad:Server]] of a former local installation.
+'''
+
+[[chapter]]
+id = "format"
+place = "before"
+title_de = "Format"
+title_en = "Format"
+text_de = '''
+Eine klassische INI-Datei:
+
+- Zeilen `[Abschnitt]` beginnen einen Abschnitt, Zeilen `Schlüssel=Wert` setzen einen Wert. Groß-/Kleinschreibung der Abschnitts- und Schlüsselnamen zählt nicht.
+- Zeilen, die mit `;` oder `#` beginnen, sind Kommentare; Leerzeilen zählen nicht. Ein Kommentar hinter einem Wert ist Teil des Wertes – außer bei den Bindungszeilen von `[Mail.<Kurzname>]` (`Server`, `Port`, `TLS`, `IMAPServer`, `IMAPPort`, `IMAPTLS`, `CA`).
+- Steht ein Schlüssel in einem Abschnitt mehrmals, gilt das erste Vorkommen (wie bei EleLa).
+- Leerzeichen am Anfang und Ende eines Wertes fallen weg; ein leerer Wert gilt als nicht gesetzt, es gilt der Standardwert.
+- Schalter sind an mit `1`, `true` oder `yes` (Groß-/Kleinschreibung egal), alles andere ist aus. Die Einstellungsseite schreibt `0` und `1`.
+- Listen trennt `;`.
+- Die Datei wird als UTF-8 (mit oder ohne Byte Order Mark) gelesen, ist sie kein gültiges UTF-8, als Windows-1252. Beim Speichern aus der Oberfläche bleiben Kodierung, Byte Order Mark, Zeilenenden, Kommentare, Reihenfolge und unbekannte Einträge erhalten.
+'''
+text_en = '''
+A classic INI file:
+
+- `[section]` lines start a section, `key=value` lines set a value. Section and key names are case-insensitive.
+- Lines starting with `;` or `#` are comments; empty lines are ignored. A comment after a value is part of the value – except in the binding lines of `[Mail.<Kurzname>]` (`Server`, `Port`, `TLS`, `IMAPServer`, `IMAPPort`, `IMAPTLS`, `CA`).
+- If a key appears more than once in a section, the first occurrence wins (as in EleLa).
+- Leading and trailing blanks of a value are removed; an empty value counts as not set, the default applies.
+- Switches are on with `1`, `true` or `yes` (case-insensitive), anything else is off. The settings page writes `0` and `1`.
+- Lists are separated by `;`.
+- The file is read as UTF-8 (with or without byte order mark) or, if it is not valid UTF-8, as Windows-1252. When the GUI saves it, encoding, byte order mark, line endings, comments, order and unknown entries are kept.
+'''
+
+[[chapter]]
+id = "vorrang"
+place = "before"
+title_de = "Vorrang"
+title_en = "Precedence"
+text_de = '''
+Für jede Einstellung gilt die erste Quelle, die einen Wert liefert:
+
+1. die Option auf der Kommandozeile von `elager`,
+2. die zugehörige Umgebungsvariable `ELAGER_*`,
+3. die `elager.ini`,
+4. der eingebaute Standardwert.
+
+Ausnahmen:
+
+- `Readonly`, `AiReadonly` und `Proxy` in `[Server]` lassen sich nur einschalten: Sie sind an, wenn die Kommandozeile (bzw. Umgebung) oder die Datei es verlangt.
+- `DocRoot`, `PathMap` und `DavSchreibbar` sind Listen: Steht die Option (`--doc-root`, `--path-map`, `--dav-writable`) einmal auf der Kommandozeile, gilt die Liste aus der Datei gar nicht, sie wird nicht zusammengeführt.
+- `[EleLa] Ini` gilt nicht, wenn die Datenbank mit `--db` (bzw. `ELAGER_DB_URL`) angegeben ist.
+
+Bei jedem Schlüssel unten steht, welche Option und welche Umgebungsvariable zu ihm gehören.
+'''
+text_en = '''
+For every setting the first source that provides a value wins:
+
+1. the command line option of `elager`,
+2. the corresponding environment variable `ELAGER_*`,
+3. the `elager.ini`,
+4. the built-in default.
+
+Exceptions:
+
+- `Readonly`, `AiReadonly` and `Proxy` in `[Server]` can only be switched on: they are on if the command line (or environment) or the file says so.
+- `DocRoot`, `PathMap` and `DavSchreibbar` are lists: once the option (`--doc-root`, `--path-map`, `--dav-writable`) is given on the command line, the list from the file does not apply at all; the two are not merged.
+- `[EleLa] Ini` does not apply when the database is given with `--db` (or `ELAGER_DB_URL`).
+
+Each key below names its command line option and environment variable.
+'''
+
+[[chapter]]
+id = "wirksam"
+place = "before"
+title_de = "Wann eine Änderung wirkt"
+title_en = "When a change takes effect"
+text_de = '''
+Bei jedem Schlüssel steht unter **Wirksam**, wann eine Änderung gilt:
+
+- **Neustart:** ElagER liest den Wert beim Start und baut ihn in den laufenden Server ein (Adresse, Token, Ordner, Datenbank). Nach der Änderung den Dienst neu starten (`sudo systemctl restart elager-server` bzw. `elager stop` und neu starten).
+- **Reload:** `elager-cli server reload` (REST `POST /api/admin/reload`, Recht `einstellungen`) übernimmt den Wert ohne Neustart. Derzeit gilt das nur für [[Server:CliSitzung]].
+- **Sofort:** ElagER liest den Wert bei jeder Verwendung neu (jede Anfrage, jeder Versand, jeder Abruf).
+- **Beim Aufruf:** gilt für den Befehl, der ihn liest (`elager db backup`, der Link-Helfer).
+
+`elager-cli server reload` vergleicht außerdem die Startwerte von `[EleLa]`, `[Server]`, `[Dateien]`, `[Rechnung]` und `[DB]` der `EleLa.ini` mit der Datei und nennt jeden Schlüssel, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Bei welchen Schlüsseln das geht, steht bei **Wirksam** („Reload meldet die Änderung“).
+'''
+text_en = '''
+Each key says under **Takes effect** when a change applies:
+
+- **Restart:** ElagER reads the value at start and builds it into the running server (address, token, folders, database). Restart the service after a change (`sudo systemctl restart elager-server`, or `elager stop` and start again).
+- **Reload:** `elager-cli server reload` (REST `POST /api/admin/reload`, right `einstellungen`) applies the value without a restart. Currently only [[Server:CliSitzung]].
+- **Immediately:** ElagER reads the value anew on every use (every request, every mail sent, every fetch).
+- **On call:** applies to the command that reads it (`elager db backup`, the link helper).
+
+`elager-cli server reload` also compares the start values of `[EleLa]`, `[Server]`, `[Dateien]`, `[Rechnung]` and `[DB]` of the `EleLa.ini` with the file and names every key that changed since the start and needs a restart – secrets by name only. **Takes effect** says for which keys it does ("reload reports the change").
+'''
+
+[[chapter]]
+id = "geheimnisse"
+place = "before"
+title_de = "Geheimnisse und Dateirechte"
+title_en = "Secrets and file permissions"
+text_de = '''
+Die Datei enthält Geheimnisse: [[Server:Token]], Passwörter ([[Mail:Passwort]], [[Mail.<Kurzname>:Passwort]]), API-Schlüssel der KI-Server ([[KI <Name>:ApiKey]]) und der Distributoren. Bei jedem solchen Schlüssel steht **Geheimnis: ja**.
+
+- **Einzelplatz:** Eine neue `ElageR.ini` legt die Einstellungsseite nur für den Besitzer lesbar und schreibbar an (Modus 0600).
+- **Server-Paket:** `/etc/elager/elager.ini` gehört `root:elager` mit Modus 0660, damit ElagER das Passwort eines persönlichen Postfachs selbst eintragen kann („Mein Postfach“); wer das nicht will, setzt 0640 und trägt Passwörter selbst ein. Den Ordner `/etc/elager` nie freigeben. Bearbeiten mit `sudoedit /etc/elager/elager.ini` (siehe [Installation](installation.md#konfiguration)).
+- Statt eines Passworts im Klartext kann bei `[Mail]` und `[Mail.<Kurzname>]` eine `PasswortDatei` stehen (z. B. `root:elager`, 0640).
+- Die Einstellungsseite schickt Geheimnisse nie an den Browser; sie zeigt nur, ob sie gesetzt sind. Das gilt auch für unbekannte Schlüssel, deren Name `pass`, `secret`, `token`, `apikey`, `api_key` oder `key` enthält. Ein leeres Feld behält das gespeicherte Geheimnis; nur „Entfernen“ löscht es.
+- Echte Werte gehören nie in Beispiele, Tickets oder Chats. Die Beispiele auf dieser Seite enthalten keine.
+'''
+text_en = '''
+The file holds secrets: [[Server:Token]], passwords ([[Mail:Passwort]], [[Mail.<Kurzname>:Passwort]]), API keys of the AI servers ([[KI <Name>:ApiKey]]) and of the distributors. Each such key says **Secret: yes**.
+
+- **Single workstation:** the settings page creates a new `ElageR.ini` readable and writable by the owner only (mode 0600).
+- **Server package:** `/etc/elager/elager.ini` belongs to `root:elager` with mode 0660, so ElagER can store the password of a personal mailbox itself ("Mein Postfach"); if that is not wanted, set 0640 and enter passwords by hand. Never share the folder `/etc/elager`. Edit with `sudoedit /etc/elager/elager.ini`.
+- Instead of a plain password, `[Mail]` and `[Mail.<Kurzname>]` accept a `PasswortDatei` (e.g. `root:elager`, 0640).
+- The settings page never sends secrets to the browser; it only shows whether they are set. This also applies to unknown keys whose name contains `pass`, `secret`, `token`, `apikey`, `api_key` or `key`. An empty field keeps the stored secret; only "remove" deletes it.
+- Real values never belong in examples, tickets or chats. The examples on this page contain none.
+'''
+
+[[chapter]]
+id = "einstellungsseite"
+place = "before"
+title_de = "Bearbeiten über die Einstellungsseite"
+title_en = "Editing on the settings page"
+text_de = '''
+Die Seite **Einstellungen** der Oberfläche zeigt die `elager.ini` (Reiter **ElageR.ini**) und die `EleLa.ini`:
+
+- Jeder bekannte Schlüssel erscheint als Feld mit seinem Standardwert; Schlüssel, die das Formular nicht kennt (etwa [[Server:TlsCert]], [[Mail:Antwortabruf]], `[Mail.<Kurzname>]`), erscheinen als einfache Zeilen und bleiben erhalten.
+- Jedes Ordner- und Dateifeld hat einen Auswahlknopf, der die Ordner des Rechners zeigt, auf dem ElagER läuft (nur lokal oder mit Token).
+- Beim Speichern schreibt die Seite in die `elager.ini` auch die Standardwerte aller Schlüssel, die einen haben und fehlen, damit die wirksamen Werte in der Datei zu sehen sind. Ein bekannter Schlüssel, der leer gespeichert wird, verschwindet aus der Datei.
+- Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als `ElageR.ini.bak` bzw. `elager.ini.bak` daneben (oder im Ordner `backup` neben der Logdatei, wenn nur die Datei, nicht ihr Ordner schreibbar ist).
+- Speichern braucht das Recht `benutzer`; nur die Distributor-Abschnitte (`[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`) genügen mit `einstellungen`.
+- Hinter einem Reverse-Proxy (Server-Paket, [[Server:Proxy]]) ändert der Browser nur `[KI]`, die `[KI <Name>]`-Abschnitte und die Distributor-Abschnitte; alles andere bleibt `sudoedit` vorbehalten.
+- Passwörter der Mailkonten (`[Mail.<Kurzname>] Passwort`/`PasswortDatei`) nimmt die Seite nie an; das eigene Postfachpasswort setzt „Mein Postfach“.
+- Mit `elager --readonly` gestartet ist die Seite gesperrt.
+'''
+text_en = '''
+The **Settings** page of the GUI shows the `elager.ini` (tab **ElageR.ini**) and the `EleLa.ini`:
+
+- Every known key appears as a field with its default; keys the form does not know (e.g. [[Server:TlsCert]], [[Mail:Antwortabruf]], `[Mail.<Kurzname>]`) appear as plain lines and are kept.
+- Every folder and file field has a chooser button that browses the folders of the computer ElagER runs on (only locally or with a token).
+- When saving, the page also writes the defaults of all keys that have one and are missing into the `elager.ini`, so the effective values are visible in the file. A known key saved empty is removed from the file.
+- If the file was changed meanwhile, saving is refused: reload and try again. The previous version stays next to it as `ElageR.ini.bak` or `elager.ini.bak` (or in the folder `backup` next to the log file when only the file, not its folder, is writable).
+- Saving needs the right `benutzer`; for the distributor sections alone (`[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`) `einstellungen` is enough.
+- Behind a reverse proxy (server package, [[Server:Proxy]]) the browser changes only `[KI]`, the `[KI <Name>]` sections and the distributor sections; everything else is left to `sudoedit`.
+- The page never accepts passwords of mail accounts (`[Mail.<Kurzname>] Passwort`/`PasswortDatei`); the own mailbox password is set under "Mein Postfach".
+- Started with `elager --readonly`, the page is locked.
+'''
+
+# ---------------------------------------------------------------------------
+# Chapters after the keys
+# ---------------------------------------------------------------------------
+
+[[chapter]]
+id = "beispiel"
+place = "after"
+title_de = "Beispiel"
+title_en = "Example"
+text_de = '''
+Eine `elager.ini` für einen Server hinter nginx (Vorlage des Pakets: `/usr/share/doc/elager/examples/elager-server.ini`). Token und Passwörter sind Platzhalter.
+
+```ini
+[EleLa]
+Ini=elela.ini
+
+[Server]
+Bind=127.0.0.1:8484
+Proxy=1
+Token=<openssl rand -hex 24>
+AiUser=KI-Agent
+CliSitzung=10
+
+[Dateien]
+Handbuch=/var/lib/elager/datasheets
+DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs;/var/lib/elager/projects;/var/lib/elager/library
+ProjektRoot=/var/lib/elager/projects
+DavSchreibbar=/var/lib/elager/projects
+Library=/var/lib/elager/library
+PathMap=\\server\share\EleLa\Bauteile=/var/lib/elager/datasheets
+
+[Mail]
+KiBenutzer=anna
+Antwortabruf=5
+
+[Mail.rechnung]
+Server=mail.example.org
+Port=587
+TLS=starttls
+PasswortDatei=/etc/elager/mail-rechnung.pass
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3-vl-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
+```
+'''
+text_en = '''
+An `elager.ini` for a server behind nginx (template of the package: `/usr/share/doc/elager/examples/elager-server.ini`). Token and passwords are placeholders.
+
+```ini
+[EleLa]
+Ini=elela.ini
+
+[Server]
+Bind=127.0.0.1:8484
+Proxy=1
+Token=<openssl rand -hex 24>
+AiUser=KI-Agent
+CliSitzung=10
+
+[Dateien]
+Handbuch=/var/lib/elager/datasheets
+DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs;/var/lib/elager/projects;/var/lib/elager/library
+ProjektRoot=/var/lib/elager/projects
+DavSchreibbar=/var/lib/elager/projects
+Library=/var/lib/elager/library
+PathMap=\\server\share\EleLa\Bauteile=/var/lib/elager/datasheets
+
+[Mail]
+KiBenutzer=anna
+Antwortabruf=5
+
+[Mail.rechnung]
+Server=mail.example.org
+Port=587
+TLS=starttls
+PasswortDatei=/etc/elager/mail-rechnung.pass
+
+[KI]
+Standard=Lokal
+Suche=http://search.example.org:8080
+
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+Modell1=qwen3-vl-8b
+Modell1.Name=Qwen3 VL
+Modell1.Kann=text,bild
+Modell1.Rollen=chat,bild
+```
+'''
+
+[[chapter]]
+id = "dateien"
+place = "after"
+title_de = "Dateien"
+title_en = "Files"
+text_de = '''
+- `/etc/elager/elager.ini` – die Datei des Server-Dienstes (`--config`), `root:elager`.
+- `~/.config/elager/ElageR.ini` – die Datei eines Einzelplatzes unter Linux (macOS und Windows siehe [Speicherort](#speicherort)).
+- `ElageR.ini.bak`, `elager.ini.bak` – die vorige Fassung, geschrieben von der Einstellungsseite.
+- `EleLa.ini`, `/etc/elager/elela.ini` – die Datenbankverbindung, siehe [[DB:Protocol]].
+- `/usr/share/doc/elager/examples/elager-server.ini` – Vorlage für den Server.
+'''
+text_en = '''
+- `/etc/elager/elager.ini` – the file of the server service (`--config`), `root:elager`.
+- `~/.config/elager/ElageR.ini` – the file of a single workstation on Linux (macOS and Windows: see Location).
+- `ElageR.ini.bak`, `elager.ini.bak` – the previous version, written by the settings page.
+- `EleLa.ini`, `/etc/elager/elela.ini` – the database connection, see [[DB:Protocol]].
+- `/usr/share/doc/elager/examples/elager-server.ini` – template for the server.
+'''
+
+# ---------------------------------------------------------------------------
+# Sections
+# ---------------------------------------------------------------------------
+
+[[section]]
+name = "EleLa"
+file = "elager.ini"
+text_de = "Wo die `EleLa.ini` mit der Datenbankverbindung liegt."
+text_en = "Where the `EleLa.ini` with the database connection is."
+
+[[section]]
+name = "Server"
+file = "elager.ini"
+text_de = "Wie der Server lauscht, wer zugreifen darf und unter welchem Namen Änderungen eingetragen werden."
+text_en = "How the server listens, who may access it and under which name changes are recorded."
+
+[[section]]
+name = "Dateien"
+file = "elager.ini"
+text_de = "Ordner, die ElagER ausliefert, beschreibt oder als Git-Repository führt. Ohne `[Dateien]` liefert ElagER keine Datei aus."
+text_en = "Folders ElagER serves, writes or keeps as git repositories. Without `[Dateien]` ElagER serves no file."
+
+[[section]]
+name = "Backup"
+file = "elager.ini"
+text_de = "Datensicherung der Datenbank mit `elager db backup` (siehe [Sichern](betrieb.md))."
+text_en = "Database backup with `elager db backup`."
+
+[[section]]
+name = "Rechnung"
+file = "elager.ini"
+text_de = "Ausstellen von Rechnungen (siehe [Verkauf: Rechnungen](rechnungen.md#vor-der-ersten-rechnung))."
+text_en = "Issuing invoices."
+
+[[section]]
+name = "Mail"
+file = "elager.ini"
+text_de = '''
+E-Mail-Versand von Rechnungen, Angeboten und Bestellungen ohne Mailkonto (der **Rückfall**), dazu zwei Einstellungen für alle Konten. Mailkonten unter Einstellungen → Mail gehen vor; ihre Passwörter stehen in `[Mail.<Kurzname>]`. Ohne [[Mail:Server]] geht die Mail an das lokale Relay (`localhost`, Port 25, ohne TLS und Anmeldung). Siehe [E-Mail-Versand](firmendaten.md#schritt-6-e-mail-versand).
+'''
+text_en = '''
+Sending invoices, offers and orders by e-mail without a mail account (the **fallback**), plus two settings for all accounts. Mail accounts under Settings → Mail take precedence; their passwords are in `[Mail.<Kurzname>]`. Without [[Mail:Server]] mail goes to the local relay (`localhost`, port 25, no TLS, no login).
+'''
+
+[[section]]
+name = "Mail.<Kurzname>"
+file = "elager.ini"
+text_de = '''
+Ein Abschnitt je Mailkonto (Einstellungen → Mail), benannt nach dem Kurznamen des Kontos, z. B. `[Mail.rechnung]`. Die Verbindung (Server, Ports, Verschlüsselung, Benutzer) steht in der Datenbank; hier stehen nur das **Passwort** und die Zeilen, an die es gebunden ist. Passt der Server, Port oder die Verschlüsselung des Kontos nicht zu diesen Zeilen, verwendet ElagER das Passwort nicht und nennt den Unterschied – so geht ein Passwort nie an einen anderen Server. Ein Passwort gilt für SMTP und IMAP des Kontos. Die Seite Einstellungen → Mail zeigt bei fehlendem Passwort genau die Zeilen, die einzutragen sind. Wird ein Konto gelöscht, bleibt sein Abschnitt stehen, bis man ihn entfernt. Siehe [Mailkonten](firmendaten.md#mailkonten-einstellungen--mail).
+'''
+text_en = '''
+One section per mail account (Settings → Mail), named after the account's short name, e.g. `[Mail.rechnung]`. The connection (servers, ports, encryption, user) is in the database; here are only the **password** and the lines it is bound to. If the account's server, port or encryption does not match these lines, ElagER does not use the password and names the difference – a password never goes to another server. One password serves SMTP and IMAP of the account. When the password is missing, Settings → Mail shows exactly the lines to enter. When an account is deleted, its section stays until it is removed.
+'''
+
+[[section]]
+name = "KiCad"
+file = "elager.ini"
+text_de = "KiCad-Anbindung: Link-Helfer und KiCad-HTTP-Bibliothek (siehe [KiCad](kicad.md))."
+text_en = "KiCad: link helper and KiCad HTTP library."
+
+[[section]]
+name = "KI"
+file = "elager.ini"
+text_de = "KI-Chat im Kamerafenster, Websuche und das Lesen gescannter Eingangsrechnungen (siehe [KI und MCP](ki-mcp.md)). Die KI-Server selbst stehen in den Abschnitten `[KI <Name>]`."
+text_en = "AI chat in the camera window, web search and reading scanned incoming invoices. The AI servers themselves are the `[KI <Name>]` sections."
+
+[[section]]
+name = "KI <Name>"
+file = "elager.ini"
+text_de = '''
+Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server); der Name nach `KI ` ist der Name des Servers, z. B. `[KI Lokal]`. Ein Abschnitt ohne [[KI <Name>:Url]] zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+'''
+text_en = '''
+One section per AI server with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server); the name after `KI ` is the server's name, e.g. `[KI Lokal]`. A section without [[KI <Name>:Url]] is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.
+'''
+
+[[section]]
+name = "Mouser"
+file = "elager.ini"
+text_de = "Zugangsdaten der Mouser Search API. Wie alle Distributor-Abschnitte für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus."
+text_en = "Credentials of the Mouser Search API. Like all distributor sections, for the planned distributor interfaces (prices, stock, order numbers; `docs/LIEFERANTEN-APIS.md` in the sources): the settings page stores them, this version of ElagER does not use them yet."
+
+[[section]]
+name = "DigiKey"
+file = "elager.ini"
+text_de = "Zugangsdaten einer DigiKey-App (Product Information v4); gespeichert, noch nicht ausgewertet."
+text_en = "Credentials of a DigiKey app (Product Information v4); stored, not used yet."
+
+[[section]]
+name = "Farnell"
+file = "elager.ini"
+text_de = "Zugangsdaten der element14 Product Search API; gespeichert, noch nicht ausgewertet."
+text_en = "Credentials of the element14 Product Search API; stored, not used yet."
+
+[[section]]
+name = "TME"
+file = "elager.ini"
+text_de = "Zugangsdaten der TME-API; gespeichert, noch nicht ausgewertet."
+text_en = "Credentials of the TME API; stored, not used yet."
+
+[[section]]
+name = "LCSC"
+file = "elager.ini"
+text_de = "Zugangsdaten der LCSC Open API; gespeichert, noch nicht ausgewertet."
+text_en = "Credentials of the LCSC Open API; stored, not used yet."
+
+[[section]]
+name = "DB"
+file = "EleLa.ini"
+text_de = '''
+Nicht in der `elager.ini`, sondern in der `EleLa.ini` (auf dem Server `/etc/elager/elela.ini`, `root:elager` 0640), die ElagER mit EleLa teilt. Von ihr wertet ElagER nur den Abschnitt `[DB]` aus, um die Datenbankverbindung zu bauen (außer mit `--db`); alle anderen EleLa-Parameter zeigt und ändert nur die Einstellungsseite. Gelesen wird sie wie die `elager.ini` (UTF-8 oder Windows-1252, erstes Vorkommen gilt).
+'''
+text_en = '''
+Not in the `elager.ini` but in the `EleLa.ini` (on the server `/etc/elager/elela.ini`, `root:elager` 0640) that ElagER shares with EleLa. Of it, ElagER evaluates only the section `[DB]`, to build the database connection (unless `--db` is given); all other EleLa parameters are only shown and edited by the settings page. It is read like the `elager.ini` (UTF-8 or Windows-1252, the first occurrence wins).
+'''
+
+# ---------------------------------------------------------------------------
+# [EleLa]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "EleLa"
+key = "Ini"
+type = "file"
+default = ""
+default_de = "leer: `EleLa.ini` neben dem Programm, dann im Arbeitsordner"
+default_en = "empty: `EleLa.ini` next to the program, then in the working folder"
+values_de = "Pfad einer `EleLa.ini`; relativ zur `elager.ini`"
+values_en = "path of an `EleLa.ini`; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--ini"
+env = "ELAGER_INI"
+see_also = ["DB:Protocol", "page:installation.md#konfiguration"]
+example = "Ini=elela.ini"
+text_de = '''
+Pfad der `EleLa.ini`, aus der ElagER die Datenbankverbindung liest (Abschnitt `[DB]`). Gilt nicht, wenn die Datenbank mit `--db` angegeben ist.
+'''
+text_en = '''
+Path of the `EleLa.ini` ElagER reads the database connection from (section `[DB]`). Does not apply when the database is given with `--db`.
+'''
+
+# ---------------------------------------------------------------------------
+# [Server]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Server"
+key = "Bind"
+type = "address"
+default = "127.0.0.1:8484"
+values_de = "`IP:Port`, IPv6 als `[::1]:8484`; keine Hostnamen"
+values_en = "`ip:port`, IPv6 as `[::1]:8484`; no host names"
+reader = "elager"
+reload = "restart"
+cli = "--bind"
+env = "ELAGER_BIND"
+see_also = ["Server:Token", "Server:Proxy"]
+example = "Bind=0.0.0.0:8484"
+text_de = '''
+Adresse und Port, auf denen der Server lauscht. `0.0.0.0:8484` macht ElagER aus dem Netz erreichbar; dann [[Server:Token]] setzen oder Benutzer mit Anmeldung anlegen. Hinter nginx `127.0.0.1:8484` lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
+'''
+text_en = '''
+Address and port the server listens on. `0.0.0.0:8484` makes ElagER reachable from the network; set [[Server:Token]] then, or create users with a login. Behind nginx keep `127.0.0.1:8484`. An address that cannot be read stops the start.
+'''
+
+[[key]]
+section = "Server"
+key = "User"
+type = "user"
+default = ""
+default_de = "der Benutzer des Betriebssystems"
+default_en = "the operating system user"
+values_de = "Benutzername"
+values_en = "user name"
+reader = "elager"
+reload = "restart"
+cli = "--user"
+env = "ELAGER_USER"
+see_also = ["Server:AiUser"]
+example = "User=werkstatt"
+text_de = '''
+Standard-Benutzername, den ElagER bei Änderungen über die Oberfläche einträgt (wie `--user`).
+'''
+text_en = '''
+Default user name ElagER records for changes made through the GUI (like `--user`).
+'''
+
+[[key]]
+section = "Server"
+key = "AiUser"
+type = "user"
+default = "KI-Agent"
+values_de = "Benutzername"
+values_en = "user name"
+reader = "elager"
+reload = "restart"
+cli = "--ai-user"
+env = "ELAGER_AI_USER"
+see_also = ["Server:AiReadonly", "Mail:KiBenutzer", "page:ki-mcp.md"]
+example = "AiUser=KI-Agent"
+text_de = '''
+Benutzername, den ElagER bei Änderungen über die KI-Schnittstelle (MCP) einträgt – im Server (`serve`) und im MCP-Server auf stdio (`elager mcp`, `elager --mcp`). In wessen Namen die KI Mails sendet, regelt [[Mail:KiBenutzer]].
+'''
+text_en = '''
+User name ElagER records for changes made through the AI interface (MCP) – in the server (`serve`) and in the stdio MCP server (`elager mcp`, `elager --mcp`). In whose name the AI sends mail is set by [[Mail:KiBenutzer]].
+'''
+
+[[key]]
+section = "Server"
+key = "AiReadonly"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "restart"
+cli = "--ai-readonly"
+see_also = ["Server:AiUser", "Server:Readonly"]
+example = "AiReadonly=1"
+text_de = '''
+Die KI-Schnittstelle darf nur lesen: Schreibende MCP-Werkzeuge werden weder angeboten noch ausgeführt. Gilt für den Server und für `elager --mcp`. Lässt sich nur einschalten: Ist `--ai-readonly` gesetzt, hilft `0` hier nicht.
+'''
+text_en = '''
+The AI interface may only read: writing MCP tools are neither offered nor executed. Applies to the server and to `elager --mcp`. Can only be switched on: with `--ai-readonly`, `0` here does not help.
+'''
+
+[[key]]
+section = "Server"
+key = "Readonly"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "restart"
+cli = "--readonly"
+see_also = ["Server:AiReadonly"]
+example = "Readonly=1"
+text_de = '''
+Öffnet die Datenbank nur lesend. Anders als die Option `--readonly` sperrt der Schlüssel die Einstellungsseite nicht, sodass er sich dort wieder ausschalten lässt.
+'''
+text_en = '''
+Opens the database read-only. Unlike the option `--readonly`, the key does not lock the settings page, so it can be switched off there again.
+'''
+
+[[key]]
+section = "Server"
+key = "Proxy"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "restart"
+cli = "--behind-proxy"
+env = "ELAGER_BEHIND_PROXY"
+see_also = ["Server:Token", "Server:Bind", "page:installation.md#konfiguration"]
+example = "Proxy=1"
+text_de = '''
+ElagER läuft hinter einem Reverse-Proxy wie nginx: Jede Anfrage gilt als aus dem Netz, auch wenn [[Server:Bind]] eine Loopback-Adresse ist. Dann braucht der Zugriff ein Token oder eine Anmeldung, Server-Werkzeuge gehen nur damit, der `Origin` muss zum weitergereichten Host passen, und der Browser ändert in der `elager.ini` nur KI- und Distributor-Abschnitte. Die Vorlage des Server-Pakets setzt `Proxy=1`, der Dienst zusätzlich `--behind-proxy`.
+'''
+text_en = '''
+ElagER runs behind a reverse proxy such as nginx: every request counts as coming from the network, even when [[Server:Bind]] is a loopback address. Access then needs a token or a login, server tools work only with them, the `Origin` must match the forwarded host, and the browser may change only the AI and distributor sections of the `elager.ini`. The server package template sets `Proxy=1`, the service also passes `--behind-proxy`.
+'''
+
+[[key]]
+section = "Server"
+key = "Token"
+type = "text"
+default = ""
+default_de = "leer: kein Token"
+default_en = "empty: no token"
+values_de = "beliebige Zeichenfolge, z. B. `openssl rand -hex 24`"
+values_en = "any string, e.g. `openssl rand -hex 24`"
+reader = "elager"
+reload = "restart"
+cli = "--token"
+env = "ELAGER_TOKEN"
+secret = true
+see_also = ["Server:Bind", "Server:Proxy", "page:ki-mcp.md"]
+example = "Token=<openssl rand -hex 24>"
+text_de = '''
+Bearer-Token für `/api` und `/mcp` (KI-Clients, Skripte). Leer ist nur unbedenklich, solange [[Server:Bind]] eine Loopback-Adresse ist und kein Proxy davor steht. Hier statt auf der Kommandozeile steht das Token nicht in der Prozessliste. Aus dem Token leitet ElagER auch den KiCad-Schlüssel `t.…` ab; ein neues Token macht ihn ungültig.
+'''
+text_en = '''
+Bearer token for `/api` and `/mcp` (AI clients, scripts). Empty is only safe while [[Server:Bind]] is a loopback address and no proxy is in front. Kept here instead of on the command line, the token does not show in the process list. ElagER also derives the KiCad key `t.…` from it; a new token voids that key.
+'''
+
+[[key]]
+section = "Server"
+key = "TlsCert"
+type = "file"
+default = ""
+default_de = "leer: HTTP"
+default_en = "empty: HTTP"
+values_de = "PEM-Datei mit der Zertifikatskette; relativ zur `elager.ini`"
+values_en = "PEM file with the certificate chain; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--tls-cert"
+env = "ELAGER_TLS_CERT"
+see_also = ["Server:TlsKey"]
+example = "TlsCert=tls/elager.crt"
+text_de = '''
+Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit [[Server:TlsKey]]. Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile.
+'''
+text_en = '''
+Certificate chain for HTTPS/WSS served by ElagER itself; only together with [[Server:TlsKey]]. Not needed behind nginx. The settings form does not know the key; it appears there as a plain line.
+'''
+
+[[key]]
+section = "Server"
+key = "TlsKey"
+type = "file"
+default = ""
+values_de = "PEM-Datei mit dem privaten Schlüssel; relativ zur `elager.ini`"
+values_en = "PEM file with the private key; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--tls-key"
+env = "ELAGER_TLS_KEY"
+see_also = ["Server:TlsCert"]
+example = "TlsKey=tls/elager.key"
+text_de = '''
+Privater Schlüssel zu [[Server:TlsCert]]. Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten.
+'''
+text_en = '''
+Private key for [[Server:TlsCert]]. The file itself is a secret: keep it readable by the service only.
+'''
+
+[[key]]
+section = "Server"
+key = "CliSitzung"
+type = "number"
+default = "10"
+values_de = "Stunden, 1 bis 168"
+values_en = "hours, 1 to 168"
+reader = "elager"
+reload = "reload"
+see_also = ["man:elager-cli(1)", "page:elager-cli.md"]
+example = "CliSitzung=12"
+text_de = '''
+Dauer einer Arbeitsplatz-Sitzung (`elager-cli login`). Der Daemon verlängert sie, solange sie gilt, höchstens bis sieben Tage nach der Anmeldung. Ein ungültiger Wert lässt beim Reload den bisherigen Wert stehen (mit Warnung).
+'''
+text_en = '''
+Lifetime of a workstation session (`elager-cli login`). The daemon renews it while it is valid, at most until seven days after the login. An invalid value keeps the previous one on reload (with a warning).
+'''
+
+# ---------------------------------------------------------------------------
+# [Dateien]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Dateien"
+key = "DocRoot"
+type = "dirs"
+default = ""
+default_de = "leer: keine Datei wird ausgeliefert"
+default_en = "empty: no file is served"
+values_de = "Ordner, getrennt durch `;`; relativ zur `elager.ini`"
+values_en = "folders separated by `;`; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--doc-root"
+see_also = ["Dateien:Handbuch", "Dateien:PathMap", "Dateien:DavSchreibbar"]
+example = "DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs"
+text_de = '''
+Ordner, deren Dateien (Projektordner, PDFs, KiCad- und Gerber-Dateien, Datenblätter) an Oberfläche, WebDAV und KI ausgeliefert werden dürfen. Jeder Ordner muss existieren, sonst startet ElagER nicht.
+'''
+text_en = '''
+Folders whose files (project folders, PDFs, KiCad and Gerber files, datasheets) may be served to the GUI, WebDAV and the AI. Every folder must exist, otherwise ElagER does not start.
+'''
+
+[[key]]
+section = "Dateien"
+key = "DavSchreibbar"
+type = "dirs"
+default = ""
+default_de = "leer: WebDAV nur lesbar"
+default_en = "empty: WebDAV read-only"
+values_de = "Ordner innerhalb von [[Dateien:DocRoot]], getrennt durch `;`"
+values_en = "folders inside [[Dateien:DocRoot]], separated by `;`"
+reader = "elager"
+reload = "restart"
+cli = "--dav-writable"
+see_also = ["Dateien:DocRoot", "Dateien:ProjektRoot", "page:kicad.md"]
+example = "DavSchreibbar=/var/lib/elager/projects"
+text_de = '''
+Ordner, unterhalb derer WebDAV (`/dav/`, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht `projekte`. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort liegen Sicherungen der Einstellungen).
+'''
+text_en = '''
+Folders below which WebDAV (`/dav/`, KiCad on the workstations) may write; writing also needs the right `projekte`. Folders outside the served folders and hidden ones are ignored with a warning. Never the service's whole home folder (it holds backups of the settings).
+'''
+
+[[key]]
+section = "Dateien"
+key = "PathMap"
+type = "list"
+default = ""
+values_de = "Einträge `VON=NACH`, getrennt durch `;`"
+values_en = "entries `FROM=TO`, separated by `;`"
+reader = "elager"
+reload = "restart"
+cli = "--path-map"
+see_also = ["Dateien:DocRoot", "Dateien:Handbuch"]
+example = '''PathMap=\\PDC\Users=/mnt/pdc;H:=/mnt/h;($P)=/srv/projects'''
+text_de = '''
+Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt `\` und `/` gleich; der längste passende Anfang gewinnt. `($P)=/srv/projects` bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Die Einstellungsseite lehnt Einträge ohne `=` ab.
+'''
+text_en = '''
+Translates paths stored by EleLa (as a Windows client saw them) into paths on this computer. The prefix comparison is case-insensitive and treats `\` and `/` alike; the longest matching prefix wins. `($P)=/srv/projects` maps EleLa's placeholder for the project folder when it is not set in EleLa. The settings page refuses entries without `=`.
+'''
+
+[[key]]
+section = "Dateien"
+key = "Handbuch"
+type = "dir"
+default = ""
+values_de = "Ordner; relativ zur `elager.ini`"
+values_en = "folder; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--manual-dir"
+see_also = ["Dateien:DocRoot", "Dateien:PathMap"]
+example = "Handbuch=/var/lib/elager/datasheets"
+text_de = '''
+Ordner auf diesem Rechner, für den EleLas Platzhalter `($H)` steht (Datenblatt-Pfade aus EleLa). ElagER liefert die Dateien darunter selbst aus; der Ordner zählt wie ein [[Dateien:DocRoot]]-Ordner und schaltet den Dateizugriff auch ohne `DocRoot` ein. In der Oberfläche hochgeladene Datenblätter landen in der Datenbank, nicht hier.
+'''
+text_en = '''
+Folder on this computer that EleLa's placeholder `($H)` stands for (datasheet paths from EleLa). ElagER serves the files below it itself; the folder counts like a [[Dateien:DocRoot]] folder and switches file access on even without `DocRoot`. Datasheets uploaded in the GUI go into the database, not here.
+'''
+
+[[key]]
+section = "Dateien"
+key = "ProjektRoot"
+type = "dir"
+default = ""
+default_de = "leer: Hochladen von Projekt-ZIPs aus"
+default_en = "empty: project ZIP upload off"
+values_de = "Ordner innerhalb eines [[Dateien:DocRoot]]-Ordners, nicht versteckt; relativ zur `elager.ini`"
+values_en = "folder inside a [[Dateien:DocRoot]] folder, not hidden; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--project-root"
+see_also = ["Dateien:DocRoot", "Dateien:DavSchreibbar", "page:kicad.md"]
+example = "ProjektRoot=/var/lib/elager/projects"
+text_de = '''
+Ablage der Projektordner: Hochgeladene Projekt-ZIPs werden hier entpackt (je Upload ein neuer Ordner, der als Projektordner eingetragen wird); fehlt der Ordner, legt ElagER ihn an. Im Serverbetrieb ist jeder Projektordner direkt darunter ein Git-Repository unter `/git/projects/<id>.git` (Push nur mit der Sperre des Projekts). Unbrauchbar (außerhalb von `DocRoot`, versteckt): Hochladen aus.
+'''
+text_en = '''
+Storage of the project folders: uploaded project ZIPs are unpacked here (one new folder per upload, set as the project's folder); a missing folder is created. In server mode every project folder directly below it is a git repository at `/git/projects/<id>.git` (push only with the project's lock). Unusable (outside `DocRoot`, hidden): upload off.
+'''
+
+[[key]]
+section = "Dateien"
+key = "Library"
+type = "dir"
+default = ""
+values_de = "Ordner; relativ zur `elager.ini`"
+values_en = "folder; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--library"
+see_also = ["Dateien:DocRoot", "page:kicad.md", "man:elager-cli(1)"]
+example = "Library=/var/lib/elager/library"
+text_de = '''
+Ordner der eigenen KiCad-Bibliotheken (Symbole, Footprints, 3D-Modelle). Im Serverbetrieb hält ElagER ihn als Git-Arbeitskopie von `<Ordner>.git` daneben (beim Start angelegt, vorhandene Dateien werden der erste Commit) und stellt das Repository unter `/git/library.git` bereit (Lesen: jede Anmeldung, Push: Recht `projekte`). KiCad findet den Ordner als `${ELAGER_LIB}`; die Arbeitsplätze halten mit `elager-cli` einen Klon.
+'''
+text_en = '''
+Folder of the own KiCad libraries (symbols, footprints, 3D models). In server mode ElagER keeps it as a git checkout of `<folder>.git` next to it (created at start, existing files become the first commit) and serves the repository at `/git/library.git` (read: any login, push: right `projekte`). KiCad finds the folder as `${ELAGER_LIB}`; the workstations keep a clone with `elager-cli`.
+'''
+
+[[key]]
+section = "Dateien"
+key = "Rechnungen"
+type = "dir"
+default = ""
+default_de = "leer: im Serverbetrieb `invoices` neben dem Bibliotheks-Repository bzw. den Projektordnern, sonst `invoices` im Zustandsordner (Linux `~/.local/state/elager/invoices`)"
+default_en = "empty: in server mode `invoices` next to the library repository or the project folders, else `invoices` in the state folder (Linux `~/.local/state/elager/invoices`)"
+values_de = "Ordner; relativ zur `elager.ini`"
+values_en = "folder; relative to the `elager.ini`"
+reader = "elager"
+reload = "restart"
+cli = "--invoice-dir"
+env = "ELAGER_INVOICE_DIR"
+see_also = ["Rechnung:Schriftordner", "page:rechnungen.md#vor-der-ersten-rechnung"]
+example = "Rechnungen=/var/lib/elager/invoices"
+text_de = '''
+Ordner der ausgestellten Rechnungen und versendeten Bestellungen: schreibgeschützte PDF/A-3-Dateien mit eingebetteter E-Rechnung (ZUGFeRD/Factur-X) als `<Jahr>/<Nummer>.pdf`. Gesetzlich aufzubewahren: in die Datensicherung aufnehmen. Eine Datei `vorlage/rechnung.typ` darin ersetzt das eingebaute Rechnungslayout (Typst). Lässt sich der Ordner nicht anlegen, ist Ausstellen nicht möglich.
+'''
+text_en = '''
+Folder of the issued invoices and sent orders: read-only PDF/A-3 files with the embedded e-invoice (ZUGFeRD/Factur-X) as `<year>/<number>.pdf`. Legally kept for years: include it in the backup. A file `vorlage/rechnung.typ` in it replaces the built-in invoice layout (Typst). If the folder cannot be created, no invoice can be issued.
+'''
+
+# ---------------------------------------------------------------------------
+# [Backup], [Rechnung]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Backup"
+key = "Ordner"
+type = "dir"
+default = ""
+default_de = "leer: `elager db backup` verlangt einen Ordner"
+default_en = "empty: `elager db backup` needs a folder"
+values_de = "PostgreSQL, MySQL/MariaDB: absoluter Pfad auf dem Datenbankserver, in den der Datenbankdienst schreiben darf; SQLite: Ordner auf diesem Rechner"
+values_en = "PostgreSQL, MySQL/MariaDB: absolute path on the database server the database service may write to; SQLite: a folder on this computer"
+reader = "elager"
+reload = "call"
+see_also = ["page:betrieb.md", "page:backup-bareos.md"]
+example = "Ordner=/var/backups/elager/db"
+text_de = '''
+Standardordner von `elager db backup` und `elager --backup`, wenn kein Ordner angegeben ist.
+'''
+text_en = '''
+Default folder of `elager db backup` and `elager --backup` when no folder is given.
+'''
+
+[[key]]
+section = "Rechnung"
+key = "Schriftordner"
+type = "dir"
+default = ""
+default_de = "leer: die Ordner der Pakete `fonts-liberation` (Debian/Ubuntu) und `liberation-sans-fonts` (Fedora/RHEL)"
+default_en = "empty: the folders of the packages `fonts-liberation` (Debian/Ubuntu) and `liberation-sans-fonts` (Fedora/RHEL)"
+values_de = "Ordner mit `LiberationSans-*.ttf`; am besten absolut"
+values_en = "folder with `LiberationSans-*.ttf`; preferably absolute"
+reader = "elager"
+reload = "restart"
+see_also = ["Dateien:Rechnungen", "page:rechnungen.md#vor-der-ersten-rechnung"]
+example = "Schriftordner=C:\\Fonts\\Liberation"
+text_de = '''
+Ordner mit der Schrift der Rechnungen, Liberation Sans. Eine andere Schrift nimmt ElagER nie: Ohne sie lässt sich keine Rechnung ausstellen. Unter Windows und macOS nötig. Ein relativer Pfad gilt vom Arbeitsordner des Prozesses aus, nicht von der `elager.ini`.
+'''
+text_en = '''
+Folder with the invoice font, Liberation Sans. ElagER never uses another font: without it no invoice can be issued. Needed on Windows and macOS. A relative path counts from the working folder of the process, not from the `elager.ini`.
+'''
+
+# ---------------------------------------------------------------------------
+# [Mail]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Mail"
+key = "Server"
+type = "text"
+default = ""
+default_de = "leer: lokales Relay `localhost`"
+default_en = "empty: local relay `localhost`"
+values_de = "Hostname des SMTP-Servers"
+values_en = "host name of the SMTP server"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Sicherheit", "Mail:Port", "page:firmendaten.md#schritt-6-e-mail-versand"]
+example = "Server=smtp.example.org"
+text_de = '''
+SMTP-Server für den Versand ohne Mailkonto. Ohne Server geht die Mail an `localhost` (Port 25 oder [[Mail:Port]]), ohne TLS und ohne Anmeldung; [[Mail:Benutzer]] und Passwort sind dann nicht erlaubt.
+'''
+text_en = '''
+SMTP server for sending without a mail account. Without a server mail goes to `localhost` (port 25 or [[Mail:Port]]), without TLS and login; [[Mail:Benutzer]] and a password are not allowed then.
+'''
+
+[[key]]
+section = "Mail"
+key = "Port"
+type = "port"
+default = ""
+default_de = "587 bei `starttls`, 465 bei `tls`, 25 bei `none` und beim Relay"
+default_en = "587 with `starttls`, 465 with `tls`, 25 with `none` and the relay"
+values_de = "1 bis 65535"
+values_en = "1 to 65535"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Sicherheit"]
+example = "Port=587"
+text_de = "Port des SMTP-Servers; gilt auch für das lokale Relay."
+text_en = "Port of the SMTP server; also applies to the local relay."
+
+[[key]]
+section = "Mail"
+key = "Sicherheit"
+type = "choice"
+default = "starttls"
+values_de = "`starttls`, `tls` (auch `ssl`, `smtps`), `none` (auch `keine`, `aus`)"
+values_en = "`starttls`, `tls` (also `ssl`, `smtps`), `none` (also `keine`, `aus`)"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Port", "Mail:Benutzer"]
+example = "Sicherheit=starttls"
+text_de = "Verschlüsselung zum SMTP-Server. Gilt nicht für das lokale Relay (immer ohne TLS). Eine Anmeldung geht nur verschlüsselt."
+text_en = "Encryption to the SMTP server. Does not apply to the local relay (always without TLS). A login works only encrypted."
+
+[[key]]
+section = "Mail"
+key = "Benutzer"
+type = "text"
+default = ""
+default_de = "leer: ohne Anmeldung"
+default_en = "empty: no login"
+values_de = "Anmeldename beim SMTP-Server"
+values_en = "login name at the SMTP server"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Passwort", "Mail:PasswortDatei"]
+example = "Benutzer=rechnung@example.org"
+text_de = "Anmeldung beim SMTP-Server; nur zusammen mit [[Mail:Passwort]] oder [[Mail:PasswortDatei]], nur mit [[Mail:Server]] und nur mit `starttls` oder `tls`."
+text_en = "Login at the SMTP server; only together with [[Mail:Passwort]] or [[Mail:PasswortDatei]], only with [[Mail:Server]] and only with `starttls` or `tls`."
+
+[[key]]
+section = "Mail"
+key = "Passwort"
+type = "text"
+default = ""
+values_de = "Passwort im Klartext"
+values_en = "password in plain text"
+reader = "elager"
+reload = "live"
+secret = true
+see_also = ["Mail:PasswortDatei", "Mail:Benutzer"]
+example = "Passwort=<Passwort>"
+text_de = "Passwort zu [[Mail:Benutzer]]. Geht vor [[Mail:PasswortDatei]]. Steht nie in der Datenbank und erscheint in keiner Antwort von Oberfläche, REST oder KI."
+text_en = "Password for [[Mail:Benutzer]]. Takes precedence over [[Mail:PasswortDatei]]. Never stored in the database and never part of any answer of GUI, REST or AI."
+
+[[key]]
+section = "Mail"
+key = "PasswortDatei"
+type = "file"
+default = ""
+values_de = "Pfad einer Datei, am besten absolut (z. B. `root:elager` 0640)"
+values_en = "path of a file, preferably absolute (e.g. `root:elager` 0640)"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Passwort"]
+example = "PasswortDatei=/etc/elager/mail.pass"
+text_de = "Statt [[Mail:Passwort]]: Datei mit dem Passwort. ElagER nimmt den ganzen Inhalt der Datei ohne abschließende Zeilenumbrüche. Fehlt die Datei, ist der Versand nicht eingerichtet."
+text_en = "Instead of [[Mail:Passwort]]: file holding the password. ElagER takes the whole content of the file without trailing line breaks. If the file is missing, sending is not set up."
+
+[[key]]
+section = "Mail"
+key = "Absender"
+type = "mail"
+default = ""
+default_de = "leer: die E-Mail unter Einstellungen → Betrieb"
+default_en = "empty: the e-mail under Settings → Betrieb"
+values_de = "`adresse` oder `Name <adresse>`"
+values_en = "`address` or `Name <address>`"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Antwort_An", "page:firmendaten.md"]
+example = "Absender=Musterwerkstatt <rechnung@example.org>"
+text_de = "Absender der Mails ohne Mailkonto. Ohne Absender und ohne E-Mail in den Firmendaten ist der Versand nicht eingerichtet („Absender fehlt“)."
+text_en = "Sender of mail without a mail account. Without a sender and without an e-mail in the company data, sending is not set up."
+
+[[key]]
+section = "Mail"
+key = "Antwort_An"
+type = "mail"
+default = ""
+values_de = "`adresse` oder `Name <adresse>`"
+values_en = "`address` or `Name <address>`"
+reader = "elager"
+reload = "live"
+see_also = ["Mail:Absender"]
+example = "Antwort_An=buero@example.org"
+text_de = "Optional: Adresse für Antworten (`Reply-To`) der Mails ohne Mailkonto."
+text_en = "Optional: address for replies (`Reply-To`) of mail without a mail account."
+
+[[key]]
+section = "Mail"
+key = "KiBenutzer"
+type = "user"
+default = ""
+default_de = "leer: nur die Postfächer des Betriebs, kein Sachbearbeiter"
+default_en = "empty: only the company's mailboxes, no clerk"
+values_de = "Anmeldename eines ElagER-Benutzers"
+values_en = "login name of an ElagER user"
+reader = "elager"
+reload = "live"
+see_also = ["Server:AiUser", "page:firmendaten.md#mailkonten-einstellungen--mail"]
+example = "KiBenutzer=anna"
+text_de = '''
+In wessen Namen Zugriffe ohne Anmeldung – die KI (MCP), der Token und dieser Rechner – Mails senden: das persönliche Postfach dieses Benutzers und seine Kontaktdaten als Sachbearbeiter auf Belegen. Ein Benutzername, den ein Client mitschickt (`X-ElageR-User`, `--user`), zählt dafür nie. Gilt für alle Mailkonten, nicht nur den Rückfall.
+'''
+text_en = '''
+In whose name access without a login – the AI (MCP), the token and this computer – sends mail: that user's personal mailbox and their contact data as clerk on documents. A user name sent by a client (`X-ElageR-User`, `--user`) never counts. Applies to all mail accounts, not only the fallback.
+'''
+
+[[key]]
+section = "Mail"
+key = "Antwortabruf"
+type = "number"
+default = "5"
+values_de = "Minuten; `0` = aus"
+values_en = "minutes; `0` = off"
+reader = "elager"
+reload = "live"
+see_also = ["page:firmendaten.md#mailordner-je-projekt"]
+example = "Antwortabruf=5"
+text_de = '''
+Abstand, in dem ElagER in den Posteingang der Konten mit Zweck **Antworten** oder **Projektordner** schaut und Antworten auf Projekt-Mails in den Mailordner des Projekts verschiebt. Vor jedem Lauf neu gelesen. Ein Wert, der keine ganze Zahl ist, zählt wie der Standard. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile.
+'''
+text_en = '''
+Interval in which ElagER looks into the inbox of the accounts with purpose **Antworten** or **Projektordner** and moves replies to project mails into the project's mail folder. Read anew before every run. A value that is not a whole number counts as the default. The settings form does not know the key; it appears there as a plain line.
+'''
+
+# ---------------------------------------------------------------------------
+# [Mail.<Kurzname>]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "Server"
+type = "text"
+default = ""
+values_de = "SMTP-Server des Kontos, wie unter Einstellungen → Mail"
+values_en = "SMTP server of the account, as under Settings → Mail"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile mit dem Passwort."
+writes_en = "\"Mein Postfach\" writes the line together with the password."
+see_also = ["Mail.<Kurzname>:IMAPServer", "Mail.<Kurzname>:Passwort"]
+example_section = "Mail.rechnung"
+example = "Server=mail.example.org"
+text_de = "Der SMTP-Server, für den das Passwort gilt (Groß-/Kleinschreibung egal). Fehlt die Zeile oder passt sie nicht zum Konto, verweigert ElagER die Anmeldung. Gilt auch für IMAP, wenn [[Mail.<Kurzname>:IMAPServer]] fehlt."
+text_en = "The SMTP server the password is meant for (case-insensitive). If the line is missing or does not match the account, ElagER refuses to log in. Also applies to IMAP when [[Mail.<Kurzname>:IMAPServer]] is missing."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "Port"
+type = "port"
+default = ""
+default_de = "leer: nicht gebunden"
+default_en = "empty: not bound"
+values_de = "1 bis 65535; ein leerer Port im Konto zählt als Standardport (587 bei STARTTLS, 465 bei TLS)"
+values_en = "1 to 65535; an empty port in the account counts as the default port (587 with STARTTLS, 465 with TLS)"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile mit dem Passwort."
+writes_en = "\"Mein Postfach\" writes the line together with the password."
+see_also = ["Mail.<Kurzname>:TLS"]
+example_section = "Mail.rechnung"
+example = "Port=587"
+code = ["src/mail.rs"]
+text_de = "Optional: bindet das Passwort an den SMTP-Port des Kontos."
+text_en = "Optional: binds the password to the SMTP port of the account."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "TLS"
+type = "choice"
+default = ""
+default_de = "leer: nicht gebunden"
+default_en = "empty: not bound"
+values_de = "`starttls` oder `tls` (`ssl` gilt als `tls`); unverschlüsselt nie"
+values_en = "`starttls` or `tls` (`ssl` counts as `tls`); never unencrypted"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile mit dem Passwort."
+writes_en = "\"Mein Postfach\" writes the line together with the password."
+see_also = ["Mail.<Kurzname>:Port"]
+example_section = "Mail.rechnung"
+example = "TLS=starttls"
+code = ["src/mail.rs"]
+text_de = "Optional: bindet das Passwort an die SMTP-Verschlüsselung des Kontos."
+text_en = "Optional: binds the password to the SMTP encryption of the account."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "IMAPServer"
+type = "text"
+default = ""
+default_de = "leer: [[Mail.<Kurzname>:Server]] gilt auch für IMAP"
+default_en = "empty: [[Mail.<Kurzname>:Server]] applies to IMAP too"
+values_de = "IMAP-Server des Kontos"
+values_en = "IMAP server of the account"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile, wenn IMAP auf einem anderen Rechner läuft."
+writes_en = "\"Mein Postfach\" writes the line when IMAP runs on another host."
+see_also = ["Mail.<Kurzname>:Server"]
+example_section = "Mail.rechnung"
+example = "IMAPServer=imap.example.org"
+text_de = "Der IMAP-Server, für den das Passwort gilt, wenn er nicht der SMTP-Server ist."
+text_en = "The IMAP server the password is meant for, when it is not the SMTP server."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "IMAPPort"
+type = "port"
+default = ""
+default_de = "leer: nicht gebunden"
+default_en = "empty: not bound"
+values_de = "1 bis 65535; ein leerer Port im Konto zählt als 993 bei TLS, sonst 143"
+values_en = "1 to 65535; an empty port in the account counts as 993 with TLS, else 143"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile mit dem Passwort."
+writes_en = "\"Mein Postfach\" writes the line together with the password."
+see_also = ["Mail.<Kurzname>:IMAPTLS"]
+example_section = "Mail.rechnung"
+example = "IMAPPort=993"
+code = ["src/mail.rs"]
+text_de = "Optional: bindet das Passwort an den IMAP-Port des Kontos."
+text_en = "Optional: binds the password to the IMAP port of the account."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "IMAPTLS"
+type = "choice"
+default = ""
+default_de = "leer: nicht gebunden"
+default_en = "empty: not bound"
+values_de = "`starttls` oder `tls` (`ssl` gilt als `tls`)"
+values_en = "`starttls` or `tls` (`ssl` counts as `tls`)"
+reader = "elager"
+reload = "live"
+writes_de = "„Mein Postfach“ schreibt die Zeile mit dem Passwort."
+writes_en = "\"Mein Postfach\" writes the line together with the password."
+see_also = ["Mail.<Kurzname>:IMAPPort"]
+example_section = "Mail.rechnung"
+example = "IMAPTLS=tls"
+code = ["src/mail.rs"]
+text_de = "Optional: bindet das Passwort an die IMAP-Verschlüsselung des Kontos. IMAP geht nur verschlüsselt."
+text_en = "Optional: binds the password to the IMAP encryption of the account. IMAP works only encrypted."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "Passwort"
+type = "text"
+default = ""
+values_de = "Passwort im Klartext; beim Setzen über „Mein Postfach“ höchstens 256 Zeichen, keine Steuerzeichen, keine Leerzeichen am Anfang oder Ende"
+values_en = "password in plain text; set through \"Mein Postfach\": at most 256 characters, no control characters, no leading or trailing blanks"
+reader = "elager"
+reload = "live"
+secret = true
+writes_de = "„Mein Postfach“ (Einstellungen → Allgemein) schreibt das Passwort des eigenen Postfachs hierher, zusammen mit den Bindungszeilen, und entfernt eine `PasswortDatei`. Dafür muss der Dienst die Datei schreiben dürfen (Server-Paket: 0660)."
+writes_en = "\"Mein Postfach\" (Settings → Allgemein) writes the password of the own mailbox here, together with the binding lines, and removes a `PasswortDatei`. The service must be allowed to write the file (server package: 0660)."
+see_also = ["Mail.<Kurzname>:PasswortDatei", "Mail.<Kurzname>:Server"]
+example_section = "Mail.rechnung"
+example = "Passwort=<Passwort>"
+text_de = "Passwort des Kontos für SMTP und IMAP. Geht vor [[Mail.<Kurzname>:PasswortDatei]]. Über die Einstellungsseite, REST oder KI nimmt ElagER es nie an; ein Kommentar hinter dem Wert wäre Teil des Passworts."
+text_en = "Password of the account for SMTP and IMAP. Takes precedence over [[Mail.<Kurzname>:PasswortDatei]]. ElagER never accepts it through the settings page, REST or the AI; a comment after the value would be part of the password."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "PasswortDatei"
+type = "file"
+default = ""
+values_de = "Pfad einer Datei, am besten absolut"
+values_en = "path of a file, preferably absolute"
+reader = "elager"
+reload = "live"
+see_also = ["Mail.<Kurzname>:Passwort"]
+example_section = "Mail.rechnung"
+example = "PasswortDatei=/etc/elager/mail-rechnung.pass"
+text_de = "Statt [[Mail.<Kurzname>:Passwort]]: Datei mit dem Passwort (ganzer Inhalt ohne abschließende Zeilenumbrüche). Ist sie nicht lesbar, verweigert ElagER Versand mit Anmeldung und IMAP; ohne SMTP-Anmeldung geht die Mail hinaus, nur die Kopie nach Gesendet entfällt."
+text_en = "Instead of [[Mail.<Kurzname>:Passwort]]: file with the password (whole content without trailing line breaks). If it cannot be read, ElagER refuses sending with login and IMAP; without SMTP login the mail goes out and only the copy into Sent is skipped."
+
+[[key]]
+section = "Mail.<Kurzname>"
+key = "CA"
+type = "file"
+default = ""
+values_de = "PEM-Datei, am besten absolut; muss existieren"
+values_en = "PEM file, preferably absolute; must exist"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:CA"]
+example_section = "Mail.rechnung"
+example = "CA=/etc/elager/mail-ca.pem"
+text_de = "Optional: eigene Zertifizierungsstelle, der ElagER für SMTP und IMAP dieses Kontos zusätzlich vertraut (z. B. Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit."
+text_en = "Optional: own certificate authority ElagER additionally trusts for SMTP and IMAP of this account (e.g. an intranet CA). If the file is missing, the account cannot be used."
+
+# ---------------------------------------------------------------------------
+# [KiCad]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "KiCad"
+key = "Server"
+type = "hosts"
+default = ""
+default_de = "leer: kein Server"
+default_en = "empty: no server"
+values_de = "`name` oder `name:port` (auch `https://name/`), getrennt durch `;`"
+values_en = "`host` or `host:port` (also `https://host/`), separated by `;`"
+reader = "both"
+reload = "call"
+see_also = ["man:elager-cli(1)", "page:kicad.md"]
+example = "Server=elager.example.org;elager.example.org:8443"
+text_de = '''
+Nur auf dem Arbeitsplatz, für den Link-Helfer: ElagER-Server, deren Knopf „In KiCad öffnen“ auf diesem Rechner KiCad starten darf; Links aller anderen Server werden abgelehnt. Heute steht die Liste in der `elager-cli.ini`; `elager-cli open-url` liest zusätzlich `[KiCad] Server` aus der `ElageR.ini` einer früheren lokalen Installation, und der alte, versteckte Befehl `elager open-url` liest nur diese. Die Einstellungsseite lehnt Einträge ab, die kein reiner Servername sind.
+'''
+text_en = '''
+Only on the workstation, for the link helper: ElagER servers whose button "Open in KiCad" may start KiCad on this computer; links of any other server are refused. Today the list lives in the `elager-cli.ini`; `elager-cli open-url` also reads `[KiCad] Server` from the `ElageR.ini` of a former local installation, and the old hidden command `elager open-url` reads only that. The settings page refuses entries that are not a plain host name.
+'''
+
+[[key]]
+section = "KiCad"
+key = "HttpIntern"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "live"
+see_also = ["page:kicad.md"]
+example = "HttpIntern=1"
+text_de = '''
+KiCad-HTTP-Bibliothek: schickt zusätzlich die internen Felder – Bestand, Lagerplätze, Lieferant, Link auf ElagER und das gespeicherte Datenblatt. Gilt für alle, die die Bibliothek nutzen; sinnvoll nur, wenn die Schaltpläne im Haus bleiben. Fehlt die Datei oder ist sie nicht lesbar, ist der Schalter aus.
+'''
+text_en = '''
+KiCad HTTP library: also sends the internal fields – stock, storage places, supplier, link to ElagER and the stored datasheet. Applies to everyone using the library; only sensible when the schematics stay in-house. If the file is missing or unreadable, the switch is off.
+'''
+
+# ---------------------------------------------------------------------------
+# [KI]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "KI"
+key = "Standard"
+type = "name"
+default = ""
+default_de = "leer: der erste KI-Server der Datei"
+default_en = "empty: the first AI server in the file"
+values_de = "Name eines Abschnitts `[KI <Name>]`; Groß-/Kleinschreibung egal"
+values_en = "name of a section `[KI <Name>]`; case-insensitive"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Url", "KI:BelegeServer"]
+example = "Standard=Lokal"
+text_de = "KI-Server, den der Chat ohne Auswahl nimmt. Ein unbekannter Name zählt wie leer."
+text_en = "AI server the chat uses unless another is chosen. An unknown name counts as empty."
+
+[[key]]
+section = "KI"
+key = "Suche"
+type = "url"
+default = ""
+default_de = "leer: keine Websuche"
+default_en = "empty: no web search"
+values_de = "Adresse einer SearXNG-Instanz, beginnend mit `http://` oder `https://`"
+values_en = "address of a SearXNG instance, starting with `http://` or `https://`"
+reader = "elager"
+reload = "live"
+see_also = ["page:ki-mcp.md"]
+example = "Suche=http://search.example.org:8080"
+text_de = "Websuche des KI-Chats, des MCP-Werkzeugs `web_search` und der Datenblattsuche."
+text_en = "Web search of the AI chat, the MCP tool `web_search` and the datasheet search."
+
+[[key]]
+section = "KI"
+key = "Belege"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "live"
+see_also = ["KI:BelegeServer", "KI:BelegeModell", "KI:BelegeSeiten", "KI:BelegeKontext", "page:rechnungen.md"]
+example = "Belege=1"
+text_de = '''
+Gescannte Eingangsrechnungen (PDF ohne Textebene, Fotos; nie ZUGFeRD/XRechnung) beim Mailabruf und beim Hochladen mit dem Bild-Modell lesen. Füllt den Beleg nur vor (Status bleibt neu), gebucht wird nichts. Gescannte PDFs brauchen `pdftoppm` (Paket poppler-utils). Der Knopf „Mit KI lesen“ geht auch ohne diesen Schalter.
+'''
+text_en = '''
+Read scanned incoming invoices (PDF without text layer, photos; never ZUGFeRD/XRechnung) with the vision model when mail is fetched and on upload. Prefills the document only (status stays new), nothing is booked. Scanned PDFs need `pdftoppm` (package poppler-utils). The button "Mit KI lesen" works without this switch.
+'''
+
+[[key]]
+section = "KI"
+key = "BelegeServer"
+type = "name"
+default = ""
+default_de = "leer: der Standard-Server ([[KI:Standard]])"
+default_en = "empty: the default server ([[KI:Standard]])"
+values_de = "Name eines Abschnitts `[KI <Name>]`"
+values_en = "name of a section `[KI <Name>]`"
+reader = "elager"
+reload = "live"
+see_also = ["KI:Belege"]
+example = "BelegeServer=Lokal"
+text_de = "KI-Server für das Lesen der Belege."
+text_en = "AI server for reading documents."
+
+[[key]]
+section = "KI"
+key = "BelegeModell"
+type = "model"
+default = ""
+default_de = "leer: das Modell des Servers mit der Rolle `bild`, sonst sein Chat-Modell"
+default_en = "empty: the server's model with the role `bild`, else its chat model"
+values_de = "Modellkennung; das Modell muss Bilder lesen"
+values_en = "model id; the model must read images"
+reader = "elager"
+reload = "live"
+see_also = ["KI:Belege", "KI <Name>:Modell<N>.Rollen"]
+example = "BelegeModell=qwen3-vl-8b"
+text_de = "Modell für das Lesen der Belege. Ist bekannt, dass es keine Bilder liest, lehnt ElagER das Lesen mit Hinweis ab."
+text_en = "Model for reading documents. If it is known not to read images, ElagER refuses with a note."
+
+[[key]]
+section = "KI"
+key = "BelegeSeiten"
+type = "number"
+default = "2"
+values_de = "1 bis 5 (größere Werte zählen als 5)"
+values_en = "1 to 5 (larger values count as 5)"
+reader = "elager"
+reload = "live"
+see_also = ["KI:BelegeKontext"]
+example = "BelegeSeiten=2"
+text_de = "Seiten eines PDFs, die je Beleg gelesen werden."
+text_en = "Pages of a PDF read per document."
+
+[[key]]
+section = "KI"
+key = "BelegeKontext"
+type = "number"
+default = "32768"
+values_de = "Tokens, mindestens 4096 (die Einstellungsseite nimmt 4096 bis 1048576)"
+values_en = "tokens, at least 4096 (the settings page accepts 4096 to 1048576)"
+reader = "elager"
+reload = "live"
+see_also = ["KI:BelegeSeiten"]
+example = "BelegeKontext=32768"
+text_de = '''
+Kontextfenster des Modells. Gerechnet werden etwa 2400 Tokens je Seite (1600 px); Seiten, die nicht hineinpassen (Prompt und Antwort bleiben frei), fallen weg, ein Fenster zu klein für eine Seite beendet das Lesen mit Hinweis.
+'''
+text_en = '''
+Context window of the model. About 2400 tokens per page (1600 px) are counted; pages that do not fit (prompt and answer kept free) are left out, a window too small for one page ends the reading with a note.
+'''
+
+# ---------------------------------------------------------------------------
+# [KI <Name>]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "KI <Name>"
+key = "Url"
+type = "url"
+default = ""
+values_de = "Basisadresse der API, beginnend mit `http://` oder `https://`"
+values_en = "base address of the API, starting with `http://` or `https://`"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:ApiKey", "KI:Standard"]
+example_section = "KI Lokal"
+example = "Url=http://ai.example.org:1234/v1"
+text_de = "Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Die Oberfläche zeigt sie nie (sie kann interne Rechner nennen)."
+text_en = "Address of the AI server (OpenAI-compatible, e.g. `…/v1`). Without it the section is ignored. The GUI never shows it (it may name internal hosts)."
+
+[[key]]
+section = "KI <Name>"
+key = "ApiKey"
+type = "text"
+default = ""
+default_de = "leer: ohne Schlüssel"
+default_en = "empty: no key"
+values_de = "Schlüssel des Servers"
+values_en = "key of the server"
+reader = "elager"
+reload = "live"
+secret = true
+see_also = ["KI <Name>:Url"]
+example_section = "KI Lokal"
+example = "ApiKey=<Schlüssel>"
+text_de = '''
+Schlüssel, der als Bearer-Token mitgeht. Die Oberfläche zeigt ihn nie. Ändert sich bei [[KI <Name>:Url]] Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
+'''
+text_en = '''
+Key sent as bearer token. The GUI never shows it. If scheme, host or port of [[KI <Name>:Url]] change, the settings page saves only when the key is entered again or removed – a stored key never goes to a different server.
+'''
+
+[[key]]
+section = "KI <Name>"
+key = "CA"
+type = "file"
+default = ""
+values_de = "PEM-Datei, am besten absolut"
+values_en = "PEM file, preferably absolute"
+reader = "elager"
+reload = "live"
+see_also = ["Mail.<Kurzname>:CA"]
+example_section = "KI Lokal"
+example = "CA=/etc/elager/ki-ca.pem"
+text_de = "Zusätzlich vertraute Zertifizierungsstelle für einen `https`-Server mit eigenem Zertifikat."
+text_en = "Additionally trusted certificate authority for an `https` server with its own certificate."
+
+[[key]]
+section = "KI <Name>"
+key = "Modell<N>"
+type = "model"
+default = ""
+values_de = "Modellkennung des Servers; `<N>` ist eine Zahl (`Modell1`, `Modell2`, …)"
+values_en = "model id of the server; `<N>` is a number (`Modell1`, `Modell2`, …)"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Modell<N>.Rollen", "KI <Name>:Modell<N>.Kann"]
+example_section = "KI Lokal"
+example = "Modell1=qwen3-vl-8b"
+text_de = "Ein Modell dieses Servers. Die Modelle zählen in der Reihenfolge ihrer Nummern; eine Kennung, die zweimal vorkommt, zählt einmal."
+text_en = "A model of this server. Models count in the order of their numbers; an id that appears twice counts once."
+
+[[key]]
+section = "KI <Name>"
+key = "Modell<N>.Name"
+type = "text"
+default = ""
+values_de = "Anzeigename"
+values_en = "display name"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Modell<N>"]
+example_section = "KI Lokal"
+example = "Modell1.Name=Qwen3 VL"
+text_de = "Name des Modells in der Oberfläche (optional)."
+text_en = "Name of the model shown in the GUI (optional)."
+
+[[key]]
+section = "KI <Name>"
+key = "Modell<N>.Kann"
+type = "list"
+default = ""
+default_de = "leer oder `auto`: wie der Server es meldet oder wie aus einer Ablehnung gelernt"
+default_en = "empty or `auto`: as the server reports it or as learned from a refusal"
+values_de = "`text`, `bild` (auch `image`, `vision`), `ocr`, getrennt durch Komma, `;` oder Leerzeichen"
+values_en = "`text`, `bild` (also `image`, `vision`), `ocr`, separated by comma, `;` or blank"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Modell<N>.Rollen"]
+example_section = "KI Lokal"
+example = "Modell1.Kann=text,bild"
+text_de = "Fähigkeiten des Modells, von Hand gesetzt. `bild` heißt: liest Bilder."
+text_en = "Capabilities of the model, set by hand. `bild` means: reads images."
+
+[[key]]
+section = "KI <Name>"
+key = "Modell<N>.Rollen"
+type = "list"
+default = ""
+default_de = "leer: ohne Modell in der Rolle `chat` chattet das erste Modell"
+default_en = "empty: without a model in the role `chat` the first model chats"
+values_de = "`chat`, `bild` (auch `image`, `vision`), `ocr`, `suche` (auch `search`), getrennt durch Komma, `;` oder Leerzeichen"
+values_en = "`chat`, `bild` (also `image`, `vision`), `ocr`, `suche` (also `search`), separated by comma, `;` or blank"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Modell<N>.Kann", "KI:BelegeModell"]
+example_section = "KI Lokal"
+example = "Modell1.Rollen=chat,bild"
+text_de = '''
+Aufgaben des Modells auf diesem Server: `chat` beantwortet Fragen, `bild` Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), `ocr` liest den Aufdruck eines Bildes für das Chat-Modell, `suche` ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
+'''
+text_en = '''
+Roles of the model on this server: `chat` answers questions, `bild` questions with a picture (when the chat model cannot read images), `ocr` reads the print off a picture for the chat model, `suche` is stored but not used yet. One model per role: the first model with a role keeps it.
+'''
+
+[[key]]
+section = "KI <Name>"
+key = "Modell"
+type = "model"
+default = ""
+values_de = "Modellkennung"
+values_en = "model id"
+reader = "elager"
+reload = "live"
+writes_de = "Die Einstellungsseite hält den Schlüssel gleich dem Chat-Modell, für ältere Versionen."
+writes_en = "The settings page keeps the key equal to the chat model, for older versions."
+see_also = ["KI <Name>:Modell<N>.Rollen"]
+example_section = "KI Lokal"
+example = "Modell=qwen3-vl-8b"
+text_de = "Älterer Einzelschlüssel: das Chat-Modell, wenn kein nummeriertes Modell die Rolle `chat` hat."
+text_en = "Older single key: the chat model when no numbered model has the role `chat`."
+
+# ---------------------------------------------------------------------------
+# Distributors (stored, not used yet)
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "Mouser"
+key = "ApiKey"
+type = "text"
+default = ""
+values_de = "Schlüssel der Mouser Search API"
+values_en = "key of the Mouser Search API"
+reader = "none"
+reload = "unused"
+secret = true
+example = "ApiKey=<Schlüssel>"
+text_de = "Schlüssel der Mouser Search API."
+text_en = "Key of the Mouser Search API."
+
+[[key]]
+section = "DigiKey"
+key = "ClientId"
+type = "text"
+default = ""
+values_de = "Client-ID der App"
+values_en = "client id of the app"
+reader = "none"
+reload = "unused"
+see_also = ["DigiKey:ClientSecret"]
+example = "ClientId=<Client-ID>"
+text_de = "OAuth-Client-ID einer DigiKey-App (Product Information v4)."
+text_en = "OAuth client id of a DigiKey app (Product Information v4)."
+
+[[key]]
+section = "DigiKey"
+key = "ClientSecret"
+type = "text"
+default = ""
+values_de = "Client-Secret der App"
+values_en = "client secret of the app"
+reader = "none"
+reload = "unused"
+secret = true
+see_also = ["DigiKey:ClientId"]
+example = "ClientSecret=<Secret>"
+text_de = "OAuth-Client-Secret zu [[DigiKey:ClientId]]."
+text_en = "OAuth client secret for [[DigiKey:ClientId]]."
+
+[[key]]
+section = "DigiKey"
+key = "Sandbox"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "none"
+reload = "unused"
+example = "Sandbox=1"
+text_de = "Die Sandbox von DigiKey statt der Produktiv-API verwenden."
+text_en = "Use DigiKey's sandbox instead of the production API."
+
+[[key]]
+section = "Farnell"
+key = "ApiKey"
+type = "text"
+default = ""
+values_de = "Schlüssel der element14 Product Search API"
+values_en = "key of the element14 Product Search API"
+reader = "none"
+reload = "unused"
+secret = true
+example = "ApiKey=<Schlüssel>"
+text_de = "Schlüssel der element14 Product Search API."
+text_en = "Key of the element14 Product Search API."
+
+[[key]]
+section = "Farnell"
+key = "Store"
+type = "text"
+default = "de.farnell.com"
+values_de = "Shop-Domain"
+values_en = "store domain"
+reader = "none"
+reload = "unused"
+example = "Store=de.farnell.com"
+text_de = "Farnell-Shop; bestimmt Sprache, Preise und Währung."
+text_en = "Farnell store; it determines language, prices and currency."
+
+[[key]]
+section = "TME"
+key = "Token"
+type = "text"
+default = ""
+values_de = "Token der TME-API"
+values_en = "token of the TME API"
+reader = "none"
+reload = "unused"
+secret = true
+see_also = ["TME:Secret"]
+example = "Token=<Token>"
+text_de = "Token der TME-API."
+text_en = "Token of the TME API."
+
+[[key]]
+section = "TME"
+key = "Secret"
+type = "text"
+default = ""
+values_de = "Anwendungsgeheimnis"
+values_en = "application secret"
+reader = "none"
+reload = "unused"
+secret = true
+see_also = ["TME:Token"]
+example = "Secret=<Secret>"
+text_de = "Anwendungsgeheimnis zu [[TME:Token]]."
+text_en = "Application secret for [[TME:Token]]."
+
+[[key]]
+section = "LCSC"
+key = "Key"
+type = "text"
+default = ""
+values_de = "Schlüssel der LCSC Open API"
+values_en = "key of the LCSC Open API"
+reader = "none"
+reload = "unused"
+secret = true
+see_also = ["LCSC:Secret"]
+example = "Key=<Schlüssel>"
+text_de = "Schlüssel der LCSC Open API."
+text_en = "Key of the LCSC Open API."
+
+[[key]]
+section = "LCSC"
+key = "Secret"
+type = "text"
+default = ""
+values_de = "Geheimnis zum Schlüssel"
+values_en = "secret for the key"
+reader = "none"
+reload = "unused"
+secret = true
+see_also = ["LCSC:Key"]
+example = "Secret=<Secret>"
+text_de = "Geheimnis zu [[LCSC:Key]]."
+text_en = "Secret for [[LCSC:Key]]."
+
+# ---------------------------------------------------------------------------
+# EleLa.ini [DB]
+# ---------------------------------------------------------------------------
+
+[[key]]
+section = "DB"
+key = "Protocol"
+type = "choice"
+default = "sqlite-3"
+values_de = "Werte, die mit `sqlite` beginnen: SQLite; mit `postgres`: PostgreSQL; mit `mysql` oder `mariadb`: MySQL/MariaDB"
+values_en = "values starting with `sqlite`: SQLite; with `postgres`: PostgreSQL; with `mysql` or `mariadb`: MySQL/MariaDB"
+reader = "elager"
+reload = "restart"
+see_also = ["EleLa:Ini", "page:installation.md#konfiguration"]
+example = "Protocol=postgresql"
+text_de = "Datenbanktyp, wie EleLa (Zeos) ihn nennt. Andere Protokolle, die EleLa kennt (Firebird, MS SQL Server), lehnt ElagER ab."
+text_en = "Database type as EleLa (Zeos) names it. Other protocols EleLa supports (Firebird, MS SQL Server) are refused by ElagER."
+
+[[key]]
+section = "DB"
+key = "HostName"
+type = "text"
+default = "localhost"
+values_de = "Hostname des Datenbankservers"
+values_en = "host name of the database server"
+reader = "elager"
+reload = "restart"
+example = "HostName=db.example.org"
+text_de = "Datenbankserver (PostgreSQL, MySQL/MariaDB)."
+text_en = "Database server (PostgreSQL, MySQL/MariaDB)."
+
+[[key]]
+section = "DB"
+key = "Port"
+type = "port"
+default = ""
+default_de = "5432 bei PostgreSQL, 3306 bei MySQL/MariaDB"
+default_en = "5432 for PostgreSQL, 3306 for MySQL/MariaDB"
+values_de = "0 bis 65535"
+values_en = "0 to 65535"
+reader = "elager"
+reload = "restart"
+example = "Port=5432"
+text_de = "Port des Datenbankservers."
+text_en = "Port of the database server."
+
+[[key]]
+section = "DB"
+key = "Database"
+type = "text"
+default = "EleLa.sq3"
+values_de = "SQLite: Datei, relativ zum Ordner der `EleLa.ini`, `\\` erlaubt; sonst Name der Datenbank"
+values_en = "SQLite: file, relative to the folder of the `EleLa.ini`, `\\` accepted; else the database name"
+reader = "elager"
+reload = "restart"
+example = "Database=EleLa"
+text_de = "Bei SQLite die Datenbankdatei, bei Servern der Name der Datenbank."
+text_en = "For SQLite the database file, for servers the database name."
+
+[[key]]
+section = "DB"
+key = "User"
+type = "text"
+default = ""
+values_de = "Benutzername"
+values_en = "user name"
+reader = "elager"
+reload = "restart"
+example = "User=elager"
+text_de = "Benutzer beim Datenbankserver."
+text_en = "User at the database server."
+
+[[key]]
+section = "DB"
+key = "Password"
+type = "text"
+default = ""
+values_de = "Passwort"
+values_en = "password"
+reader = "elager"
+reload = "restart"
+secret = true
+example = "Password=<Passwort>"
+text_de = '''
+Passwort beim Datenbankserver. Erscheint nie in der Oberfläche oder bei der KI. Ändert sich Protokoll, Server, Port oder Benutzer, während ein Passwort gespeichert ist, verlangt die Einstellungsseite das Passwort neu – das gespeicherte geht nie an einen anderen Server.
+'''
+text_en = '''
+Password at the database server. Never shown in the GUI or to the AI. If protocol, host, port or user change while a password is stored, the settings page asks for the password again – the stored one never goes to a different server.
+'''
