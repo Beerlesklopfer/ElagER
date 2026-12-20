@@ -38,6 +38,8 @@ StateDirectory=elager elager/datasheets elager/pictures elager/docs elager/devic
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/elager
 Environment=HOME=/var/lib/elager
+# UTF-8 for file names with umlauts (kicad-cli, git, pdftoppm)
+Environment=LANG=C.UTF-8
 ExecStart=/usr/bin/elager serve --foreground --no-browser --behind-proxy --config /etc/elager/elager.ini
 Restart=on-failure
 RestartSec=5

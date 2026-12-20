@@ -332,6 +332,9 @@ async fn run_cli_export(progs: &[crate::kicadprog::Program], lib: Option<&Path>,
             .arg(pcb)
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        if let Some((k, v)) = crate::kicadprog::utf8_locale() {
+            cmd.env(k, v);
+        }
         // the users' own libraries: models written as ${ELAGER_LIB}/… resolve on the server
         if let Some(lib) = lib {
             cmd.env("ELAGER_LIB", lib);
