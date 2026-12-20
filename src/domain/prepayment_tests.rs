@@ -90,10 +90,11 @@ fn input(adr: i64, auftrag: &str, am: &str, betrag: &str, konto: &str) -> Input 
 
 /// Everything that runs on every backend (`tag` keeps the data apart).
 pub(crate) async fn suite(db: &Db, tag: &str) {
-    early_payment_on_a_released_document(db, tag).await;
-    order_first_then_the_document(db, tag).await;
-    over_payment_and_reversals(db, tag).await;
-    long_multibyte_texts(db, tag).await;
+    // boxed: each state machine on the heap (the server suite runs on a 2 MiB test thread)
+    Box::pin(early_payment_on_a_released_document(db, tag)).await;
+    Box::pin(order_first_then_the_document(db, tag)).await;
+    Box::pin(over_payment_and_reversals(db, tag)).await;
+    Box::pin(long_multibyte_texts(db, tag)).await;
 }
 
 /// A released document paid before its date (Reichelt: PayPal 09.12.,

@@ -1910,7 +1910,7 @@ async fn prepayment_part(tx: &mut Tx, actor: &Actor, l: &LineRow, amount: Decima
         text: text.filter(|t| !t.trim().is_empty()),
         ueberzahlung,
     };
-    let rec = super::prepayment::record_tx(tx, actor, &input).await?;
+    let rec = Box::pin(super::prepayment::record_tx(tx, actor, &input)).await?;
     let bp = BookedPart {
         nr: 1,
         art: TEMPLATE,
@@ -2387,7 +2387,7 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
                 // a prepayment (Vorkasse): reversed as a whole (reclassification, payment, fee)
                 if p.art == TEMPLATE && p.vorlage.as_deref() == Some(PREPAY) {
                     let pid = super::prepayment::by_booking_tx(&mut tx, p.buchung_id).await?.ok_or_else(|| anyhow!("Vorkasse zur Buchung {shown} fehlt"))?;
-                    let r = super::prepayment::cancel_tx(&mut tx, actor, pid, am).await?;
+                    let r = Box::pin(super::prepayment::cancel_tx(&mut tx, actor, pid, am)).await?;
                     buchungen.extend(r.buchungen);
                     warnungen.extend(r.warnungen);
                     continue;

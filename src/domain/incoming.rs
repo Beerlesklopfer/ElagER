@@ -2148,7 +2148,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         anlage = Some(super::fixedassets::plan_release(o.anlage_bezeichnung.as_deref(), &asset_name_of(d), datum, brutto, o.afa_methode.as_deref(), &tx.schema)?);
     }
     // prepayments (v49): only a document released unpaid takes them (the plan refuses the rest)
-    let vorkasse = super::prepayment::plan_release(tx, d, &acc.chart, brutto, o.anzahlungen.as_deref()).await?;
+    let vorkasse = Box::pin(super::prepayment::plan_release(tx, d, &acc.chart, brutto, o.anzahlungen.as_deref())).await?;
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
@@ -2361,7 +2361,7 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         // prepayments (v49): Verbindlichkeiten an Geleistete Anzahlungen, dated the release
         let mut notes = clearing.as_ref().map(|c| c.hinweise.clone()).unwrap_or_default();
         if let Some(c) = plan.vorkasse.as_ref().filter(|c| !c.anzahlungen.is_empty()) {
-            nrs.extend(super::prepayment::release_tx(&mut tx, actor, &d, c, &plan.haben_konto, plan.belegdatum).await?);
+            nrs.extend(Box::pin(super::prepayment::release_tx(&mut tx, actor, &d, c, &plan.haben_konto, plan.belegdatum)).await?);
             notes.extend(c.hinweise.iter().cloned());
         }
         // the final invoice is remembered: receipts after it clear their rest too
@@ -2475,7 +2475,7 @@ pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &P
             ueberzahlung: p.ueberzahlung,
             ..Default::default()
         };
-        let r = super::prepayment::record_tx(tx, actor, &input).await?;
+        let r = Box::pin(super::prepayment::record_tx(tx, actor, &input)).await?;
         return Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: r.saldo, buchungen: r.buchungen, warnungen: r.warnungen });
     }
     let text = payment_text(p.text.as_deref(), &d)?;
@@ -2703,7 +2703,7 @@ pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i6
         .ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;
     // a prepayment (Vorkasse, v49): its booking or reclassification reverses it as a whole
     if let Some(pid) = super::prepayment::by_booking_tx(tx, booking_id).await? {
-        let r = super::prepayment::cancel_tx(tx, actor, pid, am).await?;
+        let r = Box::pin(super::prepayment::cancel_tx(tx, actor, pid, am)).await?;
         let id = r.vorkasse.eingangsbeleg_id.or(head.eingangsbeleg_id).unwrap_or_default();
         let status = match id {
             0 => String::new(),

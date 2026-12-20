@@ -382,7 +382,7 @@ pub async fn record(db: &Db, actor: &Actor, input: &Input) -> Result<Recorded> {
     require(&*db.schema().await)?;
     let r = crate::db::retry_deadlock(|| async {
         let mut tx = db.begin(&actor.user).await?;
-        let r = record_tx(&mut tx, actor, input).await?;
+        let r = Box::pin(record_tx(&mut tx, actor, input)).await?;
         tx.commit().await?;
         Ok(r)
     })
@@ -856,7 +856,7 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
     require(&*db.schema().await)?;
     let r = crate::db::retry_deadlock(|| async {
         let mut tx = db.begin(&actor.user).await?;
-        let r = cancel_tx(&mut tx, actor, id, am).await?;
+        let r = Box::pin(cancel_tx(&mut tx, actor, id, am)).await?;
         tx.commit().await?;
         Ok(r)
     })
