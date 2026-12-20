@@ -473,6 +473,9 @@ async fn run_cli(progs: &[Program], args: &[OsString]) -> Result<String> {
     for p in progs {
         let mut cmd = tokio::process::Command::new(&p.prog);
         cmd.args(&p.pre).args(args).stdin(Stdio::null()).kill_on_drop(true);
+        if let Some((k, v)) = crate::kicadprog::utf8_locale() {
+            cmd.env(k, v);
+        }
         let out = match tokio::time::timeout(CLI_TIMEOUT, cmd.output()).await {
             Err(_) => {
                 err = "kicad-cli hat nach 5 Minuten nicht geantwortet".into();

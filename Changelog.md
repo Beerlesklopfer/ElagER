@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – kicad-cli mit Umlauten im Projektpfad (`fix/kicad-cli-utf8`)
+
+- **Fehler:** Unter dem Systemdienst (ohne `LANG`) fand kicad-cli Projekte mit Umlauten im Pfad nicht: aus `/var/lib/elager/projects/Fräslift/Fräslift.kicad_pcb` wurde `Fr??slift` („Unable to open … for reading“). 3D-Ansicht und Gerber-Neuerzeugung schlugen fehl.
+- **Ursache:** KiCad liest seine Argumente mit der Locale der C-Bibliothek; ohne `LANG` ist das „C“ (ASCII).
+- **Behebung:** ElagER startet KiCad-Programme (kicad-cli für 3D-Export und Gerber, KiCad und Editoren am Arbeitsplatz) unter Linux mit `LC_ALL=C.UTF-8`, wenn die eigene Locale nicht UTF-8 ist; eine UTF-8-Locale bleibt unverändert. Der Systemdienst `elager-server.service` setzt zusätzlich `LANG=C.UTF-8`.
+- Test: Auswahl der Locale (`LC_ALL` vor `LC_CTYPE` vor `LANG`, leere Werte übersprungen).
+
 ### 2026-12-19 – Konzept: Ausbaustufen ElagER Lager und ElagER ERP (`docs/ausbaustufen`)
 
 - **Neues Konzept `docs/AUSBAUSTUFEN.md`** (nur Dokumentation, kein Code): ElagER in zwei Ausbaustufen aus einer Codebasis und einem Zweig (keine getrennten Zweige) – **ElagER Lager** (Lagerverwaltung ohne ERP-Module: kein Verkauf, kein Einkauf mit Bestellscheinen und Auftragsbestätigungen, keine Mail, keine Finanzbuchhaltung; die ElagER-Erweiterung der Datenbank mit Benutzern, Audit und Lager-Zusatztabellen bleibt) und **ElagER ERP** (das volle Programm). Bestandsaufnahme aller Module, Routen (≈ 140 von 328 ERP), MCP-Werkzeuge (81 von 212 ERP), DDL-Blöcke bis v46, Oberfläche, Handbuch, Manpages und CI-Jobs mit Zuordnung Lager/ERP/gemeinsam und den 16 Kopplungsstellen, an denen Lager-Code heute ERP-Code ruft oder ERP Kern-Daten ergänzt (neu u. a. Wareneingang → WE/RE-Buchung und Auftragsbestätigungen in `orders.rs`, Profilspalten von v45 in `elager_benutzer`).
