@@ -103,7 +103,7 @@ Password=…
 
 ### Die wichtigsten Schlüssel der `elager.ini`
 
-Die Vorlage setzt schon das meiste richtig. Vollständig beschreibt alle Schlüssel `man elager.ini`.
+Die Vorlage setzt schon das meiste richtig. Jeden Abschnitt und jeden Schlüssel mit Standardwert, erlaubten Werten, Neustart oder Reload und Beispiel beschreibt die [elager.ini – Referenz]({{< relref "elager-ini.md" >}}) (auch als `man elager.ini`).
 
 | Abschnitt | Schlüssel | Bedeutung |
 |---|---|---|

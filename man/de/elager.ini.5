@@ -2,16 +2,16 @@
 .\" SPDX-FileCopyrightText: 2026 ElagER contributors
 .\" SPDX-License-Identifier: AGPL-3.0-only
 .\"
-.\" Handbuchseite für elager.ini(5), Format man(7).
-.TH ELAGER.INI 5 2026-12-15 "ElagER 0.5.0" "Dateiformate"
+.\" Erzeugt aus docs/ini/elager-ini.toml.
+.\" Nicht von Hand ändern; neu erzeugen: ELAGER_INIDOC_WRITE=1 cargo test --locked --bin elager inidoc
+.TH ELAGER.INI 5 2026-12-20 "ElagER 0.5.0" "Dateiformate"
 .nh
+.ad l
 .SH NAME
-ElageR.ini \- Einstellungsdatei des Servers ElagER (Werkstatt- und Verkaufsverwaltung für Elektrotechnik)
+elager.ini \- Einstellungsdatei von ElagER (Werkstatt- und Verkaufsverwaltung für Elektrotechnik)
 .SH ÜBERSICHT
-.I ElageR.ini
-neben dem Programm
-.B elager
-(portable Installation)
+.I /etc/elager/elager.ini
+(Server\-Paket, mit \-\-config)
 .br
 .I ~/.config/elager/ElageR.ini
 (Linux und andere Unix-Systeme)
@@ -22,656 +22,1779 @@ neben dem Programm
 .I %APPDATA%\(rsElageR\(rsElageR.ini
 (Windows)
 .SH BESCHREIBUNG
-Die
-.I ElageR.ini
-enthält die Einstellungen von
-.BR elager (1),
-die nicht zu EleLa gehören: wo die
-.I EleLa.ini
-liegt, wie der Server lauscht, welche Dokumentordner ausgeliefert werden
-dürfen, die Server des KI-Chats und die Zugangsdaten der Distributor-Schnittstellen.
-Die Datenbankverbindung selbst bleibt in der mit EleLa gemeinsam genutzten
-.I EleLa.ini
-(siehe
-.B "VON ELAGER AUSGEWERTETE PARAMETER DER EleLa.ini"
-weiter unten).
 .PP
-Die Datei ist optional.
-Fehlt sie, gelten die unten genannten Standardwerte.
+Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der \fBelager.ini\fR. Sie entsteht wie die Handbuchseite „elager.ini – Referenz“ aus einer Quelle im Quelltext (\fBdocs/ini/elager\-ini.toml\fR).
 .SH SPEICHERORT
-.B elager
-verwendet die erste der folgenden Dateien:
-.IP 1. 4
-die mit
-.B \-\-config
-oder der Umgebungsvariablen
-.B ELAGER_CONFIG
-angegebene Datei (sie muss noch nicht existieren);
-.IP 2. 4
-.I ElageR.ini
-im Verzeichnis des Programms
-.BR elager ,
-falls dort eine solche Datei existiert (portable Installation, wie bei
-EleLa);
-.IP 3. 4
-die Datei im benutzereigenen Konfigurationsverzeichnis:
-.I $XDG_CONFIG_HOME/elager/ElageR.ini
-(Standard
-.IR ~/.config/elager/ElageR.ini )
-unter Linux und anderen Unix-Systemen,
-.I ~/Library/Application Support/ElageR/ElageR.ini
-unter macOS,
-.I %APPDATA%\(rsElageR\(rsElageR.ini
-unter Windows.
 .PP
-Relative Pfade in der Datei
-.RB ( [EleLa] " Ini" ,
-die Ordner unter
-.BR [Dateien] )
-werden relativ zum Ordner der
-.I ElageR.ini
-selbst aufgelöst, sodass sich eine portable Installation als Ganzes
-verschieben lässt.
+Die \fBelager.ini\fR enthält die Einstellungen von ElagER, die nicht zu EleLa gehören: wo die \fBEleLa.ini\fR mit der Datenbankverbindung liegt, wie der Server lauscht, welche Ordner er ausliefern darf, Mailversand, KI-Server und Zugangsdaten. Die Datei ist optional; fehlt sie, gelten die Standardwerte unten.
+.PP
+\fBelager\fR nimmt die erste dieser Dateien:
+.IP 1. 4
+die mit \fB\-\-config\fR oder der Umgebungsvariablen \fBELAGER_CONFIG\fR genannte Datei. Das Server-Paket startet den Dienst mit \fB\-\-config /etc/elager/elager.ini\fR. Eine so genannte Datei muss existieren, sonst startet \fBelager\fR nicht (ohne sie fehlten Token, Datenbank und Ordner);
+.IP 2. 4
+\fBElageR.ini\fR im Ordner des Programms \fBelager\fR, wenn sie dort liegt (portable Installation wie bei EleLa);
+.IP 3. 4
+die Datei im Konfigurationsordner des Benutzers: \fB$XDG_CONFIG_HOME/elager/ElageR.ini\fR (Standard \fB~/.config/elager/ElageR.ini\fR) unter Linux und anderen Unix-Systemen, \fB~/Library/Application Support/ElageR/ElageR.ini\fR unter macOS, \fB%APPDATA%\eElageR\eElageR.ini\fR unter Windows.
+.PP
+Der Dateiname ohne \fB\-\-config\fR ist also \fBElageR.ini\fR; auf einem Server heißt die Datei nach der Vorlage \fB/etc/elager/elager.ini\fR. Diese Seite schreibt durchgehend \fBelager.ini\fR und meint beide.
+.PP
+Relative Pfade in \fB[EleLa] Ini\fR, in den Ordnern von \fB[Dateien]\fR und in \fB[Server]\fR (\fBTlsCert\fR, \fBTlsKey\fR) gelten vom Ordner der \fBelager.ini\fR aus, sodass sich eine portable Installation als Ganzes verschieben lässt. Ausnahme in \fB[Dateien]\fR: die Einträge von \fB[Dateien] PathMap\fR (Ziele wie Quellen) nimmt ElagER so, wie sie dastehen. Alle anderen Pfade (\fB[Rechnung] Schriftordner\fR, \fB[Backup] Ordner\fR, \fBCA\fR, \fBPasswortDatei\fR) nimmt ElagER ebenfalls so, wie sie dastehen: relativ zum Arbeitsordner des Prozesses. Dort am besten absolute Pfade eintragen.
+.PP
+\fBelager\-cli\fR, das Programm der Arbeitsplätze, hat eine eigene Datei \fBelager\-cli.ini\fR (\fB[Server] Url\fR, \fB[Bibliothek]\fR, \fB[Projekte]\fR, \fB[KiCad] Server\fR), beschrieben in \fBman elager\-cli\fR und im Kapitel elager-cli. Aus der \fBelager.ini\fR liest es nur \fB[KiCad] Server\fR einer früheren lokalen Installation.
 .SH FORMAT
+.PP
 Eine klassische INI-Datei:
 .IP \(bu 2
-Zeilen der Form
-.BI [ Abschnitt ]
-beginnen einen Abschnitt, Zeilen der Form
-.IB Schlüssel = Wert
-setzen einen Wert.
-Bei Abschnitts- und Schlüsselnamen spielt Groß-/Kleinschreibung keine Rolle.
+Zeilen \fB[Abschnitt]\fR beginnen einen Abschnitt, Zeilen \fBSchlüssel=Wert\fR setzen einen Wert. Groß-/Kleinschreibung der Abschnitts- und Schlüsselnamen zählt nicht.
 .IP \(bu 2
-Zeilen, die mit
-.B ;
-oder
-.B #
-beginnen, sind Kommentare.
-Leerzeilen werden ignoriert.
+Zeilen, die mit \fB;\fR oder \fB#\fR beginnen, sind Kommentare; Leerzeilen zählen nicht. Ein Kommentar hinter einem Wert ist Teil des Wertes – außer bei den Bindungszeilen von \fB[Mail.<Kurzname>]\fR (\fBServer\fR, \fBPort\fR, \fBTLS\fR, \fBIMAPServer\fR, \fBIMAPPort\fR, \fBIMAPTLS\fR, \fBCA\fR).
 .IP \(bu 2
-Kommt ein Schlüssel in einem Abschnitt mehrfach vor, gilt das erste Vorkommen.
+Steht ein Schlüssel in einem Abschnitt mehrmals, gilt das erste Vorkommen (wie bei EleLa).
 .IP \(bu 2
-Leerzeichen am Anfang und Ende eines Wertes werden entfernt; ein leerer Wert
-gilt als nicht gesetzt (es gilt der Standardwert).
+Leerzeichen am Anfang und Ende eines Wertes fallen weg; ein leerer Wert gilt als nicht gesetzt, es gilt der Standardwert.
 .IP \(bu 2
-Schalter sind eingeschaltet mit
-.BR 1 ,
-.B true
-oder
-.B yes
-(Groß-/Kleinschreibung egal); alles andere bedeutet aus.
+Schalter sind an mit \fB1\fR, \fBtrue\fR oder \fByes\fR (Groß-/Kleinschreibung egal), alles andere ist aus. Die Einstellungsseite schreibt \fB0\fR und \fB1\fR.
 .IP \(bu 2
-Listen werden durch
-.B ;
-getrennt.
+Listen trennt \fB;\fR.
 .IP \(bu 2
-Die Datei wird als UTF-8 (mit oder ohne Byte Order Mark) gelesen oder, falls
-sie kein gültiges UTF-8 ist, als Windows-1252.
-Beim Speichern aus der Oberfläche bleiben Kodierung, Byte Order Mark,
-Zeilenenden, Kommentare, Reihenfolge und unbekannte Einträge erhalten.
+Die Datei wird als UTF-8 (mit oder ohne Byte Order Mark) gelesen, ist sie kein gültiges UTF-8, als Windows-1252. Beim Speichern aus der Oberfläche bleiben Kodierung, Byte Order Mark, Zeilenenden, Kommentare, Reihenfolge und unbekannte Einträge erhalten.
 .SH VORRANG
+.PP
 Für jede Einstellung gilt die erste Quelle, die einen Wert liefert:
 .IP 1. 4
-die Kommandozeilenoption von
-.BR elager (1);
+die Option auf der Kommandozeile von \fBelager\fR,
 .IP 2. 4
-die zugehörige Umgebungsvariable
-.BR ELAGER_* ;
+die zugehörige Umgebungsvariable \fBELAGER_*\fR,
 .IP 3. 4
-die
-.IR ElageR.ini ;
+die \fBelager.ini\fR,
 .IP 4. 4
 der eingebaute Standardwert.
 .PP
 Ausnahmen:
 .IP \(bu 2
-.B Readonly
-und
-.B AiReadonly
-sind Schalter, die sich nur einschalten lassen: Sie sind an, wenn entweder
-die Kommandozeilenoption oder die Datei es verlangt.
+\fBReadonly\fR, \fBAiReadonly\fR und \fBProxy\fR in \fB[Server]\fR lassen sich nur einschalten: Sie sind an, wenn die Kommandozeile (bzw. Umgebung) oder die Datei es verlangt.
 .IP \(bu 2
-.B DocRoot
-und
-.B PathMap
-sind Listen: Sobald auf der Kommandozeile ein
-.B \-\-doc\-root
-(bzw.\&
-.BR \-\-path\-map )
-angegeben ist, wird die ganze Liste aus der Datei ignoriert, nicht
-zusammengeführt.
+\fBDocRoot\fR, \fBPathMap\fR und \fBDavSchreibbar\fR sind Listen: Steht die Option (\fB\-\-doc\-root\fR, \fB\-\-path\-map\fR, \fB\-\-dav\-writable\fR) einmal auf der Kommandozeile, gilt die Liste aus der Datei gar nicht, sie wird nicht zusammengeführt.
+.IP \(bu 2
+\fB[EleLa] Ini\fR gilt nicht, wenn die Datenbank mit \fB\-\-db\fR (bzw. \fBELAGER_DB_URL\fR) angegeben ist.
 .PP
-Die
-.I ElageR.ini
-wird einmal beim Start gelesen.
-Änderungen wirken erst nach einem Neustart von ElagER, mit diesen Ausnahmen:
-die Abschnitte
-.B [KI]
-und
-.BI "[KI " Name ]
-sowie die Shop-Abschnitte
-.BR [Mouser] ", " [DigiKey] ", " [Farnell] ", " [TME] " und " [LCSC]
-werden bei jeder Anfrage gelesen, und
-.B elager\-cli server reload
-übernimmt
-.B [Server] CliSitzung
-ohne Neustart.
+Bei jedem Schlüssel unten steht, welche Option und welche Umgebungsvariable zu ihm gehören.
+.SH WANN EINE ÄNDERUNG WIRKT
+.PP
+Bei jedem Schlüssel steht unter \fBWirksam\fR, wann eine Änderung gilt:
+.IP \(bu 2
+\fBNeustart:\fR ElagER liest den Wert beim Start und baut ihn in den laufenden Server ein (Adresse, Token, Ordner, Datenbank). Nach der Änderung den Dienst neu starten (\fBsudo systemctl restart elager\-server\fR bzw. \fBelager stop\fR und neu starten).
+.IP \(bu 2
+\fBReload:\fR \fBelager\-cli server reload\fR (REST \fBPOST /api/admin/reload\fR, Recht \fBeinstellungen\fR) übernimmt den Wert ohne Neustart. Derzeit gilt das nur für \fB[Server] CliSitzung\fR.
+.IP \(bu 2
+\fBSofort:\fR ElagER liest den Wert bei jeder Verwendung neu (jede Anfrage, jeder Versand, jeder Abruf).
+.IP \(bu 2
+\fBBeim Aufruf:\fR gilt für den Befehl, der ihn liest (\fBelager db backup\fR, der Link-Helfer).
+.PP
+\fBelager\-cli server reload\fR vergleicht außerdem die Startwerte der Schlüssel aus \fB[EleLa]\fR, \fB[Server]\fR, \fB[Dateien]\fR und \fB[Rechnung]\fR, die das Formular der Einstellungsseite kennt, und von \fB[DB]\fR der \fBEleLa.ini\fR mit der Datei und nennt jeden, der sich seit dem Start geändert hat und einen Neustart braucht – Geheimnisse nur mit Namen. Schlüssel außerhalb des Formulars (\fB[Server] TlsCert\fR, \fB[Server] TlsKey\fR) meldet er nie, obwohl auch sie einen Neustart brauchen. Bei welchen Schlüsseln die Meldung kommt, steht bei \fBWirksam\fR („Reload meldet die Änderung“).
+.SH GEHEIMNISSE UND DATEIRECHTE
+.PP
+Die Datei enthält Geheimnisse: \fB[Server] Token\fR, Passwörter (\fB[Mail] Passwort\fR, \fB[Mail.<Kurzname>] Passwort\fR), API-Schlüssel der KI-Server (\fB[KI <Name>] ApiKey\fR) und der Distributoren. Bei jedem solchen Schlüssel steht \fBGeheimnis: ja\fR.
+.IP \(bu 2
+\fBEinzelplatz:\fR Eine neue \fBElageR.ini\fR legt die Einstellungsseite nur für den Besitzer lesbar und schreibbar an (Modus 0600).
+.IP \(bu 2
+\fBServer\-Paket:\fR \fB/etc/elager/elager.ini\fR gehört \fBroot:elager\fR mit Modus 0660, damit ElagER das Passwort eines persönlichen Postfachs selbst eintragen kann („Mein Postfach“); wer das nicht will, setzt 0640 und trägt Passwörter selbst ein. Den Ordner \fB/etc/elager\fR nie freigeben. Bearbeiten mit \fBsudoedit /etc/elager/elager.ini\fR (siehe Installation).
+.IP \(bu 2
+Statt eines Passworts im Klartext kann bei \fB[Mail]\fR und \fB[Mail.<Kurzname>]\fR eine \fBPasswortDatei\fR stehen (z. B. \fBroot:elager\fR, 0640).
+.IP \(bu 2
+Die Einstellungsseite schickt Geheimnisse nie an den Browser; sie zeigt nur, ob sie gesetzt sind. Das gilt auch für unbekannte Schlüssel, deren Name \fBpass\fR, \fBsecret\fR, \fBtoken\fR, \fBapikey\fR, \fBapi_key\fR oder \fBkey\fR enthält. Ein leeres Feld behält das gespeicherte Geheimnis; nur „Entfernen“ löscht es.
+.IP \(bu 2
+Echte Werte gehören nie in Beispiele, Tickets oder Chats. Die Beispiele auf dieser Seite enthalten keine.
+.SH BEARBEITEN ÜBER DIE EINSTELLUNGSSEITE
+.PP
+Die Seite \fBEinstellungen\fR der Oberfläche zeigt die \fBelager.ini\fR (Reiter \fBElageR.ini\fR) und die \fBEleLa.ini\fR:
+.IP \(bu 2
+Jeder bekannte Schlüssel erscheint als Feld mit seinem Standardwert; Schlüssel, die das Formular nicht kennt (etwa \fB[Server] TlsCert\fR, \fB[Mail] Antwortabruf\fR, \fB[Mail.<Kurzname>]\fR), erscheinen als einfache Zeilen und bleiben erhalten.
+.IP \(bu 2
+Jedes Ordner- und Dateifeld hat einen Auswahlknopf, der die Ordner des Rechners zeigt, auf dem ElagER läuft (nur lokal oder mit Token).
+.IP \(bu 2
+Beim Speichern schreibt die Seite in die \fBelager.ini\fR auch die Standardwerte aller Schlüssel, die einen haben und fehlen, damit die wirksamen Werte in der Datei zu sehen sind. Ein bekannter Schlüssel, der leer gespeichert wird, verschwindet aus der Datei.
+.IP \(bu 2
+Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als \fBElageR.ini.bak\fR bzw. \fBelager.ini.bak\fR daneben (oder im Ordner \fBbackup\fR neben der Logdatei, wenn nur die Datei, nicht ihr Ordner schreibbar ist).
+.IP \(bu 2
+Speichern braucht das Recht \fBbenutzer\fR; nur die Distributor-Abschnitte (\fB[Mouser]\fR, \fB[DigiKey]\fR, \fB[Farnell]\fR, \fB[TME]\fR, \fB[LCSC]\fR) genügen mit \fBeinstellungen\fR.
+.IP \(bu 2
+Hinter einem Reverse-Proxy (Server-Paket, \fB[Server] Proxy\fR) ändert der Browser nur \fB[KI]\fR, die \fB[KI <Name>]\fR-Abschnitte und die Distributor-Abschnitte; alles andere bleibt \fBsudoedit\fR vorbehalten.
+.IP \(bu 2
+Passwörter der Mailkonten (\fB[Mail.<Kurzname>] Passwort\fR/\fBPasswortDatei\fR) nimmt die Seite nie an; das eigene Postfachpasswort setzt „Mein Postfach“.
+.IP \(bu 2
+Mit \fBelager \-\-readonly\fR gestartet ist die Seite gesperrt.
 .SH ABSCHNITTE UND SCHLÜSSEL
 .SS [EleLa]
-.TP
-.BR Ini " (Datei; Standard: leer)"
-Pfad zur
-.IR EleLa.ini ,
-aus der die Datenbankverbindung gelesen wird.
-Leer: Die
-.I EleLa.ini
-wird neben dem Programm gesucht, danach im aktuellen Arbeitsverzeichnis.
-Wird überschrieben durch
-.B \-\-ini
-und
-.BR ELAGER_INI ;
-bleibt ganz unbeachtet, wenn die Datenbank mit
-.B \-\-db
-angegeben ist.
-.SS [Server]
-.TP
-.BR Bind " (Standard: " 127.0.0.1:8484 )
-Adresse und Port, auf denen der Server lauscht, in der Form
-.IB IP : Port
-.RB ( [::1]:8484
-für IPv6; Hostnamen werden nicht akzeptiert).
-.B 0.0.0.0:8484
-macht ElagER aus dem Netz erreichbar; dann sollte
-.B Token
-gesetzt werden.
-Kommandozeile:
-.BR \-\-bind .
-.TP
-.BR User " (Standard: der Benutzer des Betriebssystems)"
-Standard-Benutzername, der bei Änderungen über die Oberfläche eingetragen wird.
-Kommandozeile:
-.BR \-\-user .
-.TP
-.BR AiUser " (Standard: " KI\-Agent )
-Benutzername, der bei Änderungen über die KI-Schnittstelle (MCP) eingetragen
-wird, sowohl bei
-.B serve
-als auch bei
-.BR mcp / \-\-mcp .
-Kommandozeile:
-.BR \-\-ai\-user .
-.TP
-.BR AiReadonly " (Schalter; Standard: " 0 )
-Die KI-Schnittstelle darf nur lesen: Schreibende MCP-Werkzeuge werden weder
-angeboten noch ausgeführt.
-Gilt für den Server und für den MCP-Server auf stdio
-.RB ( "elager \-\-mcp" ).
-Kommandozeile:
-.BR \-\-ai\-readonly .
-.TP
-.BR Readonly " (Schalter; Standard: " 0 )
-Öffnet die Datenbank nur lesend.
-Anders als die Kommandozeilenoption
-.B \-\-readonly
-sperrt dies die Seite Einstellungen nicht, sodass es sich über die
-Oberfläche wieder ausschalten lässt.
-.TP
-.BR Proxy " (Standard: 0)"
-ElagER läuft hinter einem Reverse-Proxy wie nginx: jede Anfrage gilt als aus dem Netz, auch wenn Bind eine Loopback-Adresse ist. Dazu ein Token setzen. Wirkt nach einem Neustart.
-.TP
-.BR Token " (geheim; Standard: leer)"
-Bearer-Token, das für
-.B /api
-und
-.B /mcp
-verlangt wird.
-Leer: kein Token, was nur unbedenklich ist, solange
-.B Bind
-eine Loopback-Adresse ist.
-Kommandozeile:
-.BR \-\-token .
-Steht das Token hier statt auf der Kommandozeile, taucht es nicht in der
-Prozessliste auf.
-.TP
-.BR TlsCert ", " TlsKey " (Pfade; Standard: leer)"
-Zertifikatskette und privater Schlüssel (PEM) für HTTPS/WSS, relativ zu
-dieser Datei.
-Kommandozeile:
-.BR \-\-tls\-cert ", " \-\-tls\-key .
-.TP
-.BR CliSitzung " (Stunden, 1\(en168; Standard: " 10 )
-Dauer einer Arbeitsplatz-Sitzung
-.RB ( "elager\-cli login" ).
-Der Client verlängert sie, solange sie gilt, höchstens bis sieben Tage nach der
-Anmeldung.
-.B elager\-cli server reload
-übernimmt sie ohne Neustart.
-.SS [Dateien]
-.TP
-.BR DocRoot " (Liste von Ordnern; Standard: leer)"
-Durch
-.B ;
-getrennte Ordner, deren Dateien (Projektordner, PDFs, KiCad- und
-Gerber-Dateien, Datenblätter) an Oberfläche und KI ausgeliefert werden dürfen.
-Leer: Es wird keine Datei ausgeliefert.
-Jeder Ordner muss existieren, sonst startet ElagER nicht.
-Kommandozeile:
-.BR \-\-doc\-root .
-.TP
-.BR DavSchreibbar " (Liste von Ordnern; Standard: leer)"
-Durch
-.B ;
-getrennte Ordner innerhalb von
-.BR DocRoot ,
-unterhalb derer WebDAV
-.RB ( /dav/ ,
-KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht
-.BR projekte .
-Leer: WebDAV ist nur lesbar.
-Ordner außerhalb der freigegebenen Ordner oder versteckte werden mit Warnung ignoriert.
-Nie das ganze Heimatverzeichnis des Dienstes.
-Kommandozeile:
-.BR \-\-dav\-writable .
-.TP
-.BR PathMap " (Liste; Standard: leer)"
-Durch
-.B ;
-getrennte Pfadübersetzungen
-.IB von = nach\fR,\fP
-zum Beispiel
-.BR "\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h" .
-Macht aus von EleLa gespeicherten Pfaden (so, wie ein Windows-Client sie
-gesehen hat) lokale Pfade.
-Der Präfixvergleich beachtet keine Groß-/Kleinschreibung und behandelt
-.B \(rs
-und
-.B /
-gleich; das längste passende Präfix gewinnt.
-.B ($P)=/srv/projects
-bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn das
-Projektverzeichnis in EleLa nicht gesetzt ist.
-Kommandozeile:
-.BR \-\-path\-map .
-.TP
-.BR Handbuch " (Ordner; Standard: leer)"
-Handbuch-Ordner auf diesem Rechner, für den EleLas Platzhalter
-.B ($H)
-steht (von EleLa gespeicherte Datenblatt-Pfade).
-ElagER liefert die Dateien darunter selbst aus, die Clients brauchen keinen
-Zugriff auf die Freigabe; der Ordner zählt als
-.BR DocRoot -Ordner
-und schaltet den Dateizugriff damit auch ohne
-.B DocRoot
-ein.
-In der Oberfläche hochgeladene Datenblätter landen in der Datenbank, nicht in
-diesem Ordner.
-Kommandozeile:
-.BR \-\-manual\-dir .
-.TP
-.BR ProjektRoot " (Ordner; Standard: leer)"
-Ordner, in den hochgeladene Projekt-ZIPs entpackt werden (je Upload ein neuer
-Ordner, der als Projektordner eingetragen wird).
-Muss in einem
-.BR DocRoot -Ordner
-liegen und darf nicht versteckt sein; fehlt er, wird er dort angelegt.
-Leer oder unbrauchbar: Das Hochladen ist ausgeschaltet.
-Im Serverbetrieb ist jeder Projektordner direkt darunter ein Git-Repository unter
-.BI /git/projects/ id .git
-(Push nur mit der Sperre des Projekts).
-Kommandozeile:
-.BR \-\-project\-root .
-.TP
-.BR Library " (Ordner; Standard: leer)"
-Ordner der eigenen KiCad-Bibliotheken.
-Im Serverbetrieb eine Git-Arbeitskopie von
-.IB Ordner .git
-daneben, bereitgestellt unter
-.B /git/library.git
-(Anmeldung wie WebDAV; Push mit dem Recht
-.BR projekte );
-in KiCad als
-.BR ${ELAGER_LIB} .
-Die Standardbibliotheken kommen aus dem KiCad-Paket.
-Kommandozeile:
-.BR \-\-library .
-.TP
-.BR Rechnungen " (Ordner; Standard: leer)"
-Ordner der ausgestellten Rechnungen: schreibgeschützte PDF/A-3-Dateien mit
-eingebetteter E-Rechnung (ZUGFeRD/Factur-X) als
-.IB Jahr / Nummer .pdf ;
-10 Jahre aufbewahren und sichern.
-Eine Datei
-.B vorlage/rechnung.typ
-darin ersetzt das eingebaute Rechnungslayout (Typst).
-Leer: im Serverbetrieb
-.B invoices
-neben dem Bibliotheks-Repository oder der Ablage der Projektordner, sonst im
-Zustandsordner von ElagER.
-Kommandozeile:
-.BR \-\-invoice\-dir .
-.SS [Backup]
-.TP
-.BR Ordner " (Ordner; Standard: leer)"
-Standardordner von
-.BR "elager db backup" .
-PostgreSQL und MySQL/MariaDB: ein absoluter Pfad auf dem Datenbankserver, in
-den der Datenbankdienst schreiben darf; SQLite: ein Ordner auf diesem Rechner.
-.SS [Rechnung]
-.TP
-.BR Schriftordner " (Ordner; Standard: leer)"
-Ordner mit der Schrift der Rechnungen, Liberation Sans
-.RB ( LiberationSans\-*.ttf ).
-Leer: die Ordner der Pakete
-.B fonts\-liberation
-(Debian/Ubuntu) und
-.B liberation\-sans\-fonts
-(Fedora/RHEL).
-Eine andere Schrift wird nie genommen: ohne sie lässt sich keine Rechnung
-ausstellen.
-Unter Windows und macOS nötig.
-.SS [KiCad]
-.TP
-.BR Server " (Liste von Servernamen; Standard: leer)"
-Nur auf dem Arbeitsplatz, für den Link-Helfer
-.RB ( "elager\-cli open\-url" ):
-ElagER-Server, getrennt durch
-.BR ; ,
-deren Knopf „In KiCad öffnen“ auf diesem Rechner KiCad starten darf, als
-.I Name
-oder
-.IR Name : Port ,
-z.\~B.
-.BR elager.example.org .
-Links von allen anderen Servern werden abgelehnt.
-Leer: kein Server.
-.SS [KI]
-Einstellungen des KI-Chats im Kamerafenster.
-.TP
-.BR Standard " (Standard: leer)"
-Name des KI-Servers
-.RB ( "[KI " \fIName\fP ] ),
-den der Chat standardmäßig nimmt; Groß-/Kleinschreibung zählt nicht.
-Leer oder unbekannt: der erste Server in der Datei.
-.TP
-.BR Suche " (Adresse; Standard: leer)"
-Adresse einer SearXNG-Instanz für die Websuche des KI-Chats und des
-MCP-Werkzeugs
-.BR web_search ,
-beginnend mit
-.B http://
-oder
-.BR https:// .
-Leer: keine Websuche.
-.TP
-.BR Belege " (0 oder 1; Standard: 0)"
-1: gescannte Eingangsrechnungen (PDF ohne Textebene, Fotos; nie
-ZUGFeRD/XRechnung) beim Mailabruf und beim Hochladen mit dem Bild-Modell lesen.
-Füllt den Beleg nur vor (Status bleibt neu), gebucht wird nichts.
-Gescannte PDFs brauchen
-.BR pdftoppm (1)
-(Paket poppler-utils).
-Der Knopf \(BqMit KI lesen\(lq geht auch ohne diesen Schalter.
-.TP
-.BR BelegeServer " (Name; Standard: leer)"
-Server für das Lesen der Belege; leer: der Standard-Server.
-.TP
-.BR BelegeModell " (Modell; Standard: leer)"
-Modell für das Lesen der Belege; leer: das Modell des Servers mit der Rolle
-.BR bild ,
-sonst sein Chat-Modell.
-Es muss Bilder lesen können.
-.TP
-.BR BelegeSeiten " (1\(en5; Standard: 2)"
-Seiten eines PDFs, die je Beleg gelesen werden.
-.TP
-.BR BelegeKontext " (Tokens; Standard: 32768)"
-Kontextfenster des Modells.
-Je Seite (1600 px) rechnet ElagER etwa 2400 Tokens; Seiten, die nicht passen
-(Prompt und Antwort abgezogen), bleiben weg, ein Fenster zu klein für eine
-Seite beendet das Lesen mit einem Hinweis.
-.SS [KI \fIName\fP]
-Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (etwa ein
-lokaler Server); der Name nach
-.B KI
-ist der Name des Servers.
-Einen zweiten Abschnitt, dessen Name sich nur in Groß-/Kleinschreibung oder
-mehrfachen Leerzeichen unterscheidet, lehnt die Einstellungsseite ab.
-Ein Abschnitt ohne
-.B Url
-wird übergangen.
-.TP
-.BR Url " (Adresse)"
-Basisadresse der Schnittstelle, z.\~B.\&
-.BR http://ai.example.org:1234/v1 ,
-beginnend mit
-.B http://
-oder
-.BR https:// .
-.TP
-.BR ApiKey " (geheim; Standard: leer)"
-Schlüssel, der als Bearer-Token mitgeht.
-Wird in der Oberfläche nie angezeigt.
-Wechselt
-.B Url
-Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der
-Schlüssel neu eingegeben oder entfernt wird; ein gespeicherter Schlüssel geht
-so nie an einen anderen Server.
-.TP
-.BR CA " (Datei; Standard: leer)"
-Zusätzliches vertrauenswürdiges CA-Zertifikat (PEM) für einen
-.BR https -Server
-mit eigenem Zertifikat.
-.TP
-.BI Modell N " (Modellkennung)"
-Ein Modell dieses Servers; die Modelle sind nummeriert
-.RB ( Modell1 ,
-.BR Modell2 ,
-\&...) und gelten in der Reihenfolge ihrer Nummern.
-Eine doppelte Modellkennung zählt einmal.
-.TP
-.BI Modell N .Name
-Anzeigename in der Oberfläche (optional).
-.TP
-.BI Modell N .Kann
-Fähigkeiten, beliebig aus
-.BR text ,
-.BR bild " (liest Bilder) und"
-.BR ocr ,
-durch Kommas getrennt.
-Leer oder
-.BR auto :
-wie der Server es meldet (Modelllisten von LM Studio, Ollama und ähnlichen)
-oder wie aus einer Ablehnung gelernt.
-.TP
-.BI Modell N .Rollen
-Rollen des Modells auf diesem Server, beliebig aus
-.B chat
-(beantwortet Fragen),
-.B bild
-(Fragen mit Bild, wenn das Chat-Modell keine Bilder liest),
-.B ocr
-(liest den Aufdruck eines Bildes für das Chat-Modell) und
-.B suche
-(für die Websuche gespeichert, noch ungenutzt), durch Kommas getrennt.
-Ein Modell je Rolle; das erste Modell mit einer Rolle behält sie.
-Ohne Modell in der Rolle
-.B chat
-chattet das erste Modell.
-.TP
-.BR Modell " (Modellkennung)"
-Älterer Einzelschlüssel: das Chat-Modell, wenn kein nummeriertes Modell die
-Rolle
-.B chat
-hat.
-Die Einstellungsseite hält ihn für ältere Versionen gleich dem Chat-Modell.
-.SS Distributor-Schnittstellen
-Diese Abschnitte enthalten die Zugangsdaten für die geplanten
-Distributor-Schnittstellen (Preise, Bestand und Bestellnummern direkt vom
-Distributor; siehe
-.I docs/LIEFERANTEN\-APIS.md
-in den Quellen).
-Die Seite Einstellungen speichert sie; diese Version von ElagER nutzt sie noch
-nicht.
-Sie gehören hierher und nicht in die gemeinsame Datenbank.
-.TP
-.BR "[Mouser] ApiKey" " (geheim)"
-Schlüssel der Mouser Search API.
-.TP
-.BR "[DigiKey] ClientId" ", " ClientSecret " (geheim)"
-OAuth-Client-Zugangsdaten einer App für DigiKey Product Information v4.
-.TP
-.BR "[DigiKey] Sandbox" " (Schalter; Standard: " 0 )
-Die Sandbox von DigiKey statt der Produktiv-API verwenden.
-.TP
-.BR "[Farnell] ApiKey" " (geheim)"
-Schlüssel der element14 Product Search API.
-.TP
-.BR "[Farnell] Store" " (Standard: " de.farnell.com )
-Farnell-Shop; er bestimmt Sprache, Preise und Währung.
-.TP
-.BR "[TME] Token" ", " Secret " (beide geheim)"
-Token und Anwendungsgeheimnis der TME-API.
-.TP
-.BR "[LCSC] Key" ", " Secret " (beide geheim)"
-Schlüssel und Geheimnis der LCSC Open API.
-.SH EINSTELLUNGSSEITE
-Die Seite
-.B Einstellungen
-(englisch
-.BR Settings )
-der Web-Oberfläche bearbeitet sowohl die
-.I EleLa.ini
-(die Datei, mit der ElagER läuft, dieselbe, die auch EleLa liest) als auch
-die
-.IR ElageR.ini :
-.IP \(bu 2
-Jeder bekannte Parameter erscheint als Formularfeld mit seinem Standardwert;
-Einträge, die das Schema nicht kennt, erscheinen als einfache
-Schlüssel/Wert-Zeilen und bleiben erhalten.
-.IP \(bu 2
-Jedes Ordner- und Dateifeld hat einen Auswahlknopf, mit dem man die Ordner des
-Rechners durchsuchen kann, auf dem ElagER läuft.
-Aus Sicherheitsgründen funktioniert dieser Ordnerbrowser nur, wenn ElagER an
-Loopback gebunden oder ein Token gesetzt ist.
-.IP \(bu 2
-Geheimnisse (Datenbankpasswort,
-.BR Token ,
-API-Schlüssel und -Geheimnisse sowie unbekannte Schlüssel, deren Name
-.BR pass ,
-.BR secret ,
-.B token
-oder
-.B key
-enthält) werden niemals an den Browser gesendet.
-Die Seite zeigt nur, ob sie gesetzt sind; sie können ersetzt oder entfernt
-werden.
-.IP \(bu 2
-Ein dokumentierter Parameter, der leer gelassen wird, wird aus der Datei
-entfernt, sodass das Programm auf seinen Standardwert zurückfällt.
-.IP \(bu 2
-Wurde die Datei zwischenzeitlich geändert (von EleLa oder einem Editor), wird
-das Speichern verweigert; dann die Seite neu laden und es noch einmal
-versuchen.
-.IP \(bu 2
-Die vorherige Fassung bleibt als
-.I EleLa.ini.bak
-bzw.\&
-.I ElageR.ini.bak
-neben der Datei erhalten.
-Der neue Inhalt wird in eine temporäre Datei geschrieben und dann an ihren
-Platz umbenannt; Zugriffsrechte und, wo möglich, Eigentümer und Gruppe bleiben
-erhalten.
-Ist nur die Datei, nicht aber ihr Ordner beschreibbar, wird die Datei an Ort
-und Stelle neu geschrieben, und die Sicherung landet im privaten Ordner
-.I backup
-neben der Standard-Protokolldatei (z.\~B.\&
-.IR ~/.local/state/elager/backup ),
-Modus 0600.
-.IP \(bu 2
-Eine neue
-.I ElageR.ini
-wird nur für den Eigentümer les- und schreibbar angelegt (Modus 0600), weil
-sie Geheimnisse enthält.
-.IP \(bu 2
-Für die
-.I EleLa.ini
-prüft
-.B Verbindung testen
-die Datenbankfelder, ohne zu speichern.
-Werden Protokoll, Host, Port oder Benutzer einer Server-Datenbank geändert,
-während ein Passwort gespeichert ist, muss das Passwort neu eingegeben (oder
-entfernt) werden; so wird das gespeicherte Passwort nie an einen anderen
-Server gesendet.
-.IP \(bu 2
-Die Seite ist schreibgeschützt, wenn ElagER mit
-.B \-\-readonly
-gestartet wurde, und steht über
-.B "elager \-\-mcp"
-nicht zum Speichern zur Verfügung.
-Änderungen, die ElagER selbst auswertet, wirken nach einem Neustart.
-.SH VON ELAGER AUSGEWERTETE PARAMETER DER EleLa.ini
-Von EleLas eigener
-.I EleLa.ini
-wertet ElagER selbst nur den Abschnitt
-.B [DB]
-aus, um die Datenbankverbindung aufzubauen (außer wenn
-.B \-\-db
-angegeben ist).
-Alle anderen EleLa-Parameter werden auf der Seite Einstellungen nur angezeigt
-und bearbeitet.
 .PP
-Die Datei wird als UTF-8 (mit oder ohne Byte Order Mark) oder Windows-1252
-gelesen; bei Abschnitts- und Schlüsselnamen spielt Groß-/Kleinschreibung keine
-Rolle, und das erste Vorkommen eines Schlüssels gilt, wie in EleLa.
+Wo die \fBEleLa.ini\fR mit der Datenbankverbindung liegt.
 .TP
-.BR Protocol " (Standard: " sqlite\-3 )
-Datenbanktyp, wie EleLa (Zeos) ihn benennt.
-Werte, die mit
-.B sqlite
-beginnen, wählen SQLite, mit
-.B postgres
-PostgreSQL, mit
-.B mysql
-oder
-.B mariadb
-MySQL/MariaDB.
-Andere Protokolle, die EleLa unterstützt (Firebird, MS SQL Server), weist
-ElagER ab.
-.TP
-.BR HostName " (Standard: " localhost )
-Datenbankserver (PostgreSQL, MySQL/MariaDB).
-.TP
-.BR Port " (Standard: " 5432 " für PostgreSQL, " 3306 " für MySQL/MariaDB)"
-Port des Datenbankservers.
-.TP
-.BR Database " (Standard: " EleLa.sq3 )
-Bei SQLite die Datenbankdatei; ein relativer Pfad zählt ab dem Ordner der
-.IR EleLa.ini ,
-Backslashes werden akzeptiert.
-Bei Server-Datenbanken der Datenbankname.
-.TP
-.B User
-Benutzername für den Datenbankserver.
-.TP
-.B Password
-Passwort für den Datenbankserver.
-Wird nie in der Oberfläche angezeigt oder an die KI gesendet.
-.SH BEISPIEL
-.in +4n
+.B Ini
+Typ: Datei
+.br
+Standard: leer: \fBEleLa.ini\fR neben dem Programm, dann im Arbeitsordner
+.br
+Werte: Pfad einer \fBEleLa.ini\fR; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-ini\fR, Umgebung \fBELAGER_INI\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[DB] Protocol\fR, Handbuch: Installation und Einrichtung
+.IP
+Pfad der \fBEleLa.ini\fR, aus der ElagER die Datenbankverbindung liest (Abschnitt \fB[DB]\fR). Gilt nicht, wenn die Datenbank mit \fB\-\-db\fR angegeben ist.
+.IP
+Beispiel:
 .EX
-; ElageR.ini
 [EleLa]
-Ini=/srv/elela/EleLa.ini
-
+Ini=elela.ini
+.EE
+.SS [Server]
+.PP
+Wie der Server lauscht, wer zugreifen darf und unter welchem Namen Änderungen eingetragen werden.
+.TP
+.B Bind
+Typ: Adresse
+.br
+Standard: \fB127.0.0.1:8484\fR
+.br
+Werte: \fBIP:Port\fR, IPv6 als \fB[::1]:8484\fR; keine Hostnamen
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-bind\fR, Umgebung \fBELAGER_BIND\fR (gehen der Datei vor)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBBind=127.0.0.1:8484\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Server] Token\fR, \fB[Server] Proxy\fR
+.IP
+Adresse und Port, auf denen der Server lauscht. \fB0.0.0.0:8484\fR macht ElagER aus dem Netz erreichbar; dann \fB[Server] Token\fR setzen oder Benutzer mit Anmeldung anlegen und für TLS sorgen – \fB[Server] TlsCert\fR/\fB[Server] TlsKey\fR oder ein Reverse-Proxy mit TLS davor –, sonst gehen Token und Daten unverschlüsselt durchs Netz (ElagER warnt beim Start). Hinter nginx \fB127.0.0.1:8484\fR lassen. Eine Adresse, die sich nicht lesen lässt, verhindert den Start.
+.IP
+Beispiel:
+.EX
 [Server]
 Bind=0.0.0.0:8484
-Token=4f1c0d7e9a2b...
-AiUser=KI\-Agent
+.EE
+.TP
+.B User
+Typ: Benutzername
+.br
+Standard: der Benutzer des Betriebssystems
+.br
+Werte: Benutzername
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-user\fR, Umgebung \fBELAGER_USER\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Server] AiUser\fR
+.IP
+Standard-Benutzername, den ElagER bei Änderungen über die Oberfläche einträgt (wie \fB\-\-user\fR).
+.IP
+Beispiel:
+.EX
+[Server]
+User=werkstatt
+.EE
+.TP
+.B AiUser
+Typ: Benutzername
+.br
+Standard: \fBKI\-Agent\fR
+.br
+Werte: Benutzername
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-ai\-user\fR, Umgebung \fBELAGER_AI_USER\fR (gehen der Datei vor)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAiUser=KI\-Agent\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Server] AiReadonly\fR, \fB[Mail] KiBenutzer\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Benutzername, den ElagER bei Änderungen über die KI-Schnittstelle (MCP) einträgt – im Server (\fBserve\fR) und im MCP-Server auf stdio (\fBelager mcp\fR, \fBelager \-\-mcp\fR). In wessen Namen die KI Mails sendet, regelt \fB[Mail] KiBenutzer\fR.
+.IP
+Beispiel:
+.EX
+[Server]
+AiUser=KI-Agent
+.EE
+.TP
+.B AiReadonly
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-ai\-readonly\fR (gehen der Datei vor)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAiReadonly=0\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Server] AiUser\fR, \fB[Server] Readonly\fR
+.IP
+Die KI-Schnittstelle darf nur lesen: Schreibende MCP-Werkzeuge werden weder angeboten noch ausgeführt. Gilt für den Server und für \fBelager \-\-mcp\fR. Lässt sich nur einschalten: Ist \fB\-\-ai\-readonly\fR gesetzt, hilft \fB0\fR hier nicht.
+.IP
+Beispiel:
+.EX
+[Server]
 AiReadonly=1
+.EE
+.TP
+.B Readonly
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-readonly\fR (gehen der Datei vor)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBReadonly=0\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Server] AiReadonly\fR
+.IP
+Öffnet die Datenbank nur lesend. Anders als die Option \fB\-\-readonly\fR sperrt der Schlüssel die Einstellungsseite nicht, sodass er sich dort wieder ausschalten lässt.
+.IP
+Beispiel:
+.EX
+[Server]
+Readonly=1
+.EE
+.TP
+.B Proxy
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-behind\-proxy\fR, Umgebung \fBELAGER_BEHIND_PROXY\fR (gehen der Datei vor)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBProxy=0\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Server] Token\fR, \fB[Server] Bind\fR, Handbuch: Installation und Einrichtung
+.IP
+ElagER läuft hinter einem Reverse-Proxy wie nginx: Jede Anfrage gilt als aus dem Netz, auch wenn \fB[Server] Bind\fR eine Loopback-Adresse ist. Dann braucht der Zugriff ein Token oder eine Anmeldung, Server-Werkzeuge gehen nur damit, der \fBOrigin\fR muss zum weitergereichten Host passen, und der Browser ändert in der \fBelager.ini\fR nur KI- und Distributor-Abschnitte. Die Vorlage des Server-Pakets setzt \fBProxy=1\fR, der Dienst zusätzlich \fB\-\-behind\-proxy\fR.
+.IP
+Beispiel:
+.EX
+[Server]
+Proxy=1
+.EE
+.TP
+.B Token
+Typ: Text
+.br
+Standard: leer: kein Token
+.br
+Werte: beliebige Zeichenfolge, z. B. \fBopenssl rand \-hex 24\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-token\fR, Umgebung \fBELAGER_TOKEN\fR (gehen der Datei vor)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[Server] Bind\fR, \fB[Server] Proxy\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Bearer-Token für \fB/api\fR und \fB/mcp\fR (KI-Clients, Skripte). Leer ist nur unbedenklich, solange \fB[Server] Bind\fR eine Loopback-Adresse ist und kein Proxy davor steht. Hier statt auf der Kommandozeile steht das Token nicht in der Prozessliste. Aus dem Token leitet ElagER auch den KiCad-Schlüssel \fBt.…\fR ab; ein neues Token macht ihn ungültig.
+.IP
+Beispiel:
+.EX
+[Server]
+Token=<openssl rand -hex 24>
+.EE
+.TP
+.B TlsCert
+Typ: Datei
+.br
+Standard: leer: HTTP
+.br
+Werte: PEM-Datei mit der Zertifikatskette; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER
+.br
+Kommandozeile: Option \fB\-\-tls\-cert\fR, Umgebung \fBELAGER_TLS_CERT\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Server] TlsKey\fR
+.IP
+Zertifikatskette für HTTPS/WSS direkt in ElagER; nur zusammen mit \fB[Server] TlsKey\fR. Hinter nginx nicht nötig. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile. Eine Änderung braucht einen Neustart; \fBelager\-cli server reload\fR meldet sie nicht.
+.IP
+Beispiel:
+.EX
+[Server]
+TlsCert=tls/elager.crt
+.EE
+.TP
+.B TlsKey
+Typ: Datei
+.br
+Standard: leer
+.br
+Werte: PEM-Datei mit dem privaten Schlüssel; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER
+.br
+Kommandozeile: Option \fB\-\-tls\-key\fR, Umgebung \fBELAGER_TLS_KEY\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Server] TlsCert\fR
+.IP
+Privater Schlüssel zu \fB[Server] TlsCert\fR. Die Datei selbst ist ein Geheimnis: nur für den Dienst lesbar halten. Eine Änderung braucht einen Neustart; \fBelager\-cli server reload\fR meldet sie nicht.
+.IP
+Beispiel:
+.EX
+[Server]
+TlsKey=tls/elager.key
+.EE
+.TP
+.B CliSitzung
+Typ: ganze Zahl
+.br
+Standard: \fB10\fR
+.br
+Werte: Stunden, 1 bis 168
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort mit \fBelager\-cli server reload\fR, sonst nach einem Neustart
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBCliSitzung=10\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fBelager\-cli(1)\fR, Handbuch: elager-cli und elager: Referenz
+.IP
+Dauer einer Arbeitsplatz-Sitzung (\fBelager\-cli login\fR). Der Daemon verlängert sie, solange sie gilt, höchstens bis sieben Tage nach der Anmeldung. Ein ungültiger Wert lässt beim Reload den bisherigen Wert stehen (mit Warnung).
+.IP
+Beispiel:
+.EX
+[Server]
+CliSitzung=12
+.EE
+.SS [Dateien]
+.PP
+Ordner, die ElagER ausliefert, beschreibt oder als Git-Repository führt. Ohne \fB[Dateien]\fR liefert ElagER keine Datei aus.
+.TP
+.B DocRoot
+Typ: Liste von Ordnern
+.br
+Standard: leer: keine Datei wird ausgeliefert
+.br
+Werte: Ordner, getrennt durch \fB;\fR; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-doc\-root\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] Handbuch\fR, \fB[Dateien] PathMap\fR, \fB[Dateien] DavSchreibbar\fR
+.IP
+Ordner, deren Dateien (Projektordner, PDFs, KiCad- und Gerber-Dateien, Datenblätter) an Oberfläche, WebDAV und KI ausgeliefert werden dürfen. Jeder Ordner muss existieren, sonst startet ElagER nicht.
+.IP
+Beispiel:
+.EX
+[Dateien]
+DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs
+.EE
+.TP
+.B DavSchreibbar
+Typ: Liste von Ordnern
+.br
+Standard: leer: WebDAV nur lesbar
+.br
+Werte: Ordner innerhalb von \fB[Dateien] DocRoot\fR, getrennt durch \fB;\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-dav\-writable\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] DocRoot\fR, \fB[Dateien] ProjektRoot\fR, Handbuch: KiCad: Bibliothek, Projekte und Revisionen
+.IP
+Ordner, unterhalb derer WebDAV (\fB/dav/\fR, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht \fBprojekte\fR. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort liegen Sicherungen der Einstellungen).
+.IP
+Beispiel:
+.EX
+[Dateien]
+DavSchreibbar=/var/lib/elager/projects
+.EE
+.TP
+.B PathMap
+Typ: Liste
+.br
+Standard: leer
+.br
+Werte: Einträge \fBVON=NACH\fR, getrennt durch \fB;\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-path\-map\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] DocRoot\fR, \fB[Dateien] Handbuch\fR
+.IP
+Übersetzt Pfade, die EleLa gespeichert hat (so, wie ein Windows-Client sie sah), in Pfade auf diesem Rechner. Der Vergleich des Anfangs beachtet keine Groß-/Kleinschreibung und behandelt \fB\e\fR und \fB/\fR gleich; der längste passende Anfang gewinnt. \fB($P)=/srv/projects\fR bildet EleLas Platzhalter für das Projektverzeichnis ab, wenn es in EleLa nicht gesetzt ist. Beide Seiten nimmt ElagER so, wie sie dastehen (nicht relativ zur \fBelager.ini\fR). Die Einstellungsseite lehnt Einträge ohne \fB=\fR ab; steht in der Datei ein Eintrag ohne \fB=\fR oder mit leerer Seite, startet ElagER nicht.
+.IP
+Beispiel:
+.EX
+[Dateien]
+PathMap=\e\ePDC\eUsers=/mnt/pdc;H:=/mnt/h;($P)=/srv/projects
+.EE
+.TP
+.B Handbuch
+Typ: Ordner
+.br
+Standard: leer
+.br
+Werte: Ordner; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-manual\-dir\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] DocRoot\fR, \fB[Dateien] PathMap\fR
+.IP
+Ordner auf diesem Rechner, für den EleLas Platzhalter \fB($H)\fR steht (Datenblatt-Pfade aus EleLa). ElagER liefert die Dateien darunter selbst aus; der Ordner zählt wie ein \fB[Dateien] DocRoot\fR-Ordner und schaltet den Dateizugriff auch ohne \fBDocRoot\fR ein. In der Oberfläche hochgeladene Datenblätter landen in der Datenbank, nicht hier.
+.IP
+Beispiel:
+.EX
+[Dateien]
+Handbuch=/var/lib/elager/datasheets
+.EE
+.TP
+.B ProjektRoot
+Typ: Ordner
+.br
+Standard: leer: Hochladen von Projekt-ZIPs aus
+.br
+Werte: Ordner innerhalb eines \fB[Dateien] DocRoot\fR-Ordners, nicht versteckt; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-project\-root\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] DocRoot\fR, \fB[Dateien] DavSchreibbar\fR, Handbuch: KiCad: Bibliothek, Projekte und Revisionen
+.IP
+Ablage der Projektordner: Hochgeladene Projekt-ZIPs werden hier entpackt (je Upload ein neuer Ordner, der als Projektordner eingetragen wird); fehlt der Ordner, legt ElagER ihn an. Im Serverbetrieb ist jeder Projektordner direkt darunter ein Git-Repository unter \fB/git/projects/<id>.git\fR (Push nur mit der Sperre des Projekts). Unbrauchbar (außerhalb von \fBDocRoot\fR, versteckt): Hochladen aus.
+.IP
+Beispiel:
+.EX
+[Dateien]
+ProjektRoot=/var/lib/elager/projects
+.EE
+.TP
+.B Library
+Typ: Ordner
+.br
+Standard: leer
+.br
+Werte: Ordner; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-library\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Dateien] DocRoot\fR, Handbuch: KiCad: Bibliothek, Projekte und Revisionen, \fBelager\-cli(1)\fR
+.IP
+Ordner der eigenen KiCad-Bibliotheken (Symbole, Footprints, 3D-Modelle). Im Serverbetrieb hält ElagER ihn als Git-Arbeitskopie von \fB<Ordner>.git\fR daneben (beim Start angelegt, vorhandene Dateien werden der erste Commit) und stellt das Repository unter \fB/git/library.git\fR bereit (Lesen: jede Anmeldung, Push: Recht \fBprojekte\fR). KiCad findet den Ordner als \fB${ELAGER_LIB}\fR; die Arbeitsplätze halten mit \fBelager\-cli\fR einen Klon.
+.IP
+Beispiel:
+.EX
+[Dateien]
+Library=/var/lib/elager/library
+.EE
+.TP
+.B Rechnungen
+Typ: Ordner
+.br
+Standard: leer: im Serverbetrieb \fBinvoices\fR neben dem Bibliotheks-Repository bzw. den Projektordnern, sonst \fBinvoices\fR im Zustandsordner (Linux \fB~/.local/state/elager/invoices\fR)
+.br
+Werte: Ordner; relativ zur \fBelager.ini\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Kommandozeile: Option \fB\-\-invoice\-dir\fR, Umgebung \fBELAGER_INVOICE_DIR\fR (gehen der Datei vor)
+.br
+Siehe auch: \fB[Rechnung] Schriftordner\fR, Handbuch: Verkauf: Rechnungen
+.IP
+Ordner der ausgestellten Rechnungen und versendeten Bestellungen: schreibgeschützte PDF/A-3-Dateien mit eingebetteter E-Rechnung (ZUGFeRD/Factur-X) als \fB<Jahr>/<Nummer>.pdf\fR. Gesetzlich aufzubewahren: in die Datensicherung aufnehmen. Eine Datei \fBvorlage/rechnung.typ\fR darin ersetzt das eingebaute Rechnungslayout (Typst). Lässt sich der Ordner nicht anlegen, ist Ausstellen nicht möglich.
+.IP
+Beispiel:
+.EX
+[Dateien]
+Rechnungen=/var/lib/elager/invoices
+.EE
+.SS [Backup]
+.PP
+Datensicherung der Datenbank mit \fBelager db backup\fR (siehe Sichern).
+.TP
+.B Ordner
+Typ: Ordner
+.br
+Standard: leer: \fBelager db backup\fR verlangt einen Ordner
+.br
+Werte: PostgreSQL, MySQL/MariaDB: absoluter Pfad auf dem Datenbankserver, in den der Datenbankdienst schreiben darf; SQLite: Ordner auf diesem Rechner
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: beim nächsten Aufruf des Befehls
+.br
+Siehe auch: Handbuch: Löschen, Sichern, Aktualisieren, Handbuch: Sicherung mit Bareos / Onesimus
+.IP
+Standardordner von \fBelager db backup\fR und \fBelager \-\-backup\fR, wenn kein Ordner angegeben ist.
+.IP
+Beispiel:
+.EX
+[Backup]
+Ordner=/var/backups/elager/db
+.EE
+.SS [Rechnung]
+.PP
+Ausstellen von Rechnungen (siehe Verkauf: Rechnungen).
+.TP
+.B Schriftordner
+Typ: Ordner
+.br
+Standard: leer: die Ordner der Pakete \fBfonts\-liberation\fR (Debian/Ubuntu) und \fBliberation\-sans\-fonts\fR (Fedora/RHEL)
+.br
+Werte: Ordner mit \fBLiberationSans\-*.ttf\fR; am besten absolut
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Siehe auch: \fB[Dateien] Rechnungen\fR, Handbuch: Verkauf: Rechnungen
+.IP
+Ordner mit der Schrift der Rechnungen, Liberation Sans. Eine andere Schrift nimmt ElagER nie: Ohne sie lässt sich keine Rechnung ausstellen. Unter Windows und macOS nötig. Ein relativer Pfad gilt vom Arbeitsordner des Prozesses aus, nicht von der \fBelager.ini\fR.
+.IP
+Beispiel:
+.EX
+[Rechnung]
+Schriftordner=C:\eFonts\eLiberation
+.EE
+.SS [Mail]
+.PP
+E-Mail-Versand von Rechnungen, Angeboten und Bestellungen ohne Mailkonto (der \fBRückfall\fR), dazu zwei Einstellungen für alle Konten. Mailkonten unter Einstellungen → Mail gehen vor; ihre Passwörter stehen in \fB[Mail.<Kurzname>]\fR. Ohne \fB[Mail] Server\fR geht die Mail an das lokale Relay (\fBlocalhost\fR, Port 25, ohne TLS und Anmeldung). Siehe E-Mail-Versand.
+.TP
+.B Server
+Typ: Text
+.br
+Standard: leer: lokales Relay \fBlocalhost\fR
+.br
+Werte: Hostname des SMTP-Servers
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Sicherheit\fR, \fB[Mail] Port\fR, Handbuch: Betrieb und Adressen einrichten
+.IP
+SMTP-Server für den Versand ohne Mailkonto. Ohne Server geht die Mail an \fBlocalhost\fR (Port 25 oder \fB[Mail] Port\fR), ohne TLS und ohne Anmeldung; \fB[Mail] Benutzer\fR und Passwort sind dann nicht erlaubt.
+.IP
+Beispiel:
+.EX
+[Mail]
+Server=smtp.example.org
+.EE
+.TP
+.B Port
+Typ: Port
+.br
+Standard: 587 bei \fBstarttls\fR, 465 bei \fBtls\fR, 25 bei \fBnone\fR und beim Relay
+.br
+Werte: 1 bis 65535
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Sicherheit\fR
+.IP
+Port des SMTP-Servers; gilt auch für das lokale Relay.
+.IP
+Beispiel:
+.EX
+[Mail]
+Port=587
+.EE
+.TP
+.B Sicherheit
+Typ: Auswahl
+.br
+Standard: \fBstarttls\fR
+.br
+Werte: \fBstarttls\fR, \fBtls\fR (auch \fBssl\fR, \fBsmtps\fR), \fBnone\fR (auch \fBkeine\fR, \fBaus\fR)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBSicherheit=starttls\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Mail] Port\fR, \fB[Mail] Benutzer\fR
+.IP
+Verschlüsselung zum SMTP-Server. Gilt nicht für das lokale Relay (immer ohne TLS). Eine Anmeldung geht nur verschlüsselt.
+.IP
+Beispiel:
+.EX
+[Mail]
+Sicherheit=starttls
+.EE
+.TP
+.B Benutzer
+Typ: Text
+.br
+Standard: leer: ohne Anmeldung
+.br
+Werte: Anmeldename beim SMTP-Server
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Passwort\fR, \fB[Mail] PasswortDatei\fR
+.IP
+Anmeldung beim SMTP-Server; nur zusammen mit \fB[Mail] Passwort\fR oder \fB[Mail] PasswortDatei\fR, nur mit \fB[Mail] Server\fR und nur mit \fBstarttls\fR oder \fBtls\fR.
+.IP
+Beispiel:
+.EX
+[Mail]
+Benutzer=rechnung@example.org
+.EE
+.TP
+.B Passwort
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Passwort im Klartext
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[Mail] PasswortDatei\fR, \fB[Mail] Benutzer\fR
+.IP
+Passwort zu \fB[Mail] Benutzer\fR. Geht vor \fB[Mail] PasswortDatei\fR. Steht nie in der Datenbank und erscheint in keiner Antwort von Oberfläche, REST oder KI.
+.IP
+Beispiel:
+.EX
+[Mail]
+Passwort=<Passwort>
+.EE
+.TP
+.B PasswortDatei
+Typ: Datei
+.br
+Standard: leer
+.br
+Werte: Pfad einer Datei, am besten absolut (z. B. \fBroot:elager\fR 0640)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Passwort\fR
+.IP
+Statt \fB[Mail] Passwort\fR: Datei mit dem Passwort. ElagER nimmt den ganzen Inhalt der Datei ohne abschließende Zeilenumbrüche. Fehlt die Datei, ist der Versand nicht eingerichtet.
+.IP
+Beispiel:
+.EX
+[Mail]
+PasswortDatei=/etc/elager/mail.pass
+.EE
+.TP
+.B Absender
+Typ: E-Mail-Adresse
+.br
+Standard: leer: die E-Mail unter Einstellungen → Betrieb
+.br
+Werte: \fBadresse\fR oder \fBName <adresse>\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Antwort_An\fR, Handbuch: Betrieb und Adressen einrichten
+.IP
+Absender der Mails ohne Mailkonto. Ohne Absender und ohne E-Mail in den Firmendaten ist der Versand nicht eingerichtet („Absender fehlt“).
+.IP
+Beispiel:
+.EX
+[Mail]
+Absender=Musterwerkstatt <rechnung@example.org>
+.EE
+.TP
+.B Antwort_An
+Typ: E-Mail-Adresse
+.br
+Standard: leer
+.br
+Werte: \fBadresse\fR oder \fBName <adresse>\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail] Absender\fR
+.IP
+Optional: Adresse für Antworten (\fBReply\-To\fR) der Mails ohne Mailkonto.
+.IP
+Beispiel:
+.EX
+[Mail]
+Antwort_An=buero@example.org
+.EE
+.TP
+.B KiBenutzer
+Typ: Benutzername
+.br
+Standard: leer: nur die Postfächer des Betriebs, kein Sachbearbeiter
+.br
+Werte: Anmeldename eines ElagER-Benutzers
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Server] AiUser\fR, Handbuch: Betrieb und Adressen einrichten
+.IP
+In wessen Namen Zugriffe ohne Anmeldung – die KI (MCP), der Token und dieser Rechner – Mails senden: das persönliche Postfach dieses Benutzers und seine Kontaktdaten als Sachbearbeiter auf Belegen. Ein Benutzername, den ein Client mitschickt (\fBX\-ElageR\-User\fR, \fB\-\-user\fR), zählt dafür nie. Gilt für alle Mailkonten, nicht nur den Rückfall.
+.IP
+Beispiel:
+.EX
+[Mail]
+KiBenutzer=anna
+.EE
+.TP
+.B Antwortabruf
+Typ: ganze Zahl
+.br
+Standard: \fB5\fR
+.br
+Werte: Minuten; \fB0\fR = aus
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: Handbuch: Betrieb und Adressen einrichten
+.IP
+Abstand, in dem ElagER in den Posteingang der Konten mit Zweck \fBAntworten\fR oder \fBProjektordner\fR schaut und Antworten auf Projekt-Mails in den Mailordner des Projekts verschiebt. Vor jedem Lauf neu gelesen. Ein Wert, der keine ganze Zahl ist, zählt wie der Standard. Das Einstellungsformular kennt den Schlüssel nicht; er erscheint dort als einfache Zeile.
+.IP
+Beispiel:
+.EX
+[Mail]
+Antwortabruf=5
+.EE
+.SS [Mail.<Kurzname>]
+.PP
+Ein Abschnitt je Mailkonto (Einstellungen → Mail), benannt nach dem Kurznamen des Kontos, z. B. \fB[Mail.rechnung]\fR. Die Verbindung (Server, Ports, Verschlüsselung, Benutzer) steht in der Datenbank; hier stehen nur das \fBPasswort\fR und die Zeilen, an die es gebunden ist. Passt der Server, Port oder die Verschlüsselung des Kontos nicht zu diesen Zeilen, verwendet ElagER das Passwort nicht und nennt den Unterschied – so geht ein Passwort nie an einen anderen Server. Ein Passwort gilt für SMTP und IMAP des Kontos. Die Seite Einstellungen → Mail zeigt bei fehlendem Passwort genau die Zeilen, die einzutragen sind. Wird ein Konto gelöscht, bleibt sein Abschnitt stehen, bis man ihn entfernt. Siehe Mailkonten.
+.TP
+.B Server
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: SMTP-Server des Kontos, wie unter Einstellungen → Mail
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile mit dem Passwort.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] IMAPServer\fR, \fB[Mail.<Kurzname>] Passwort\fR
+.IP
+Der SMTP-Server, für den das Passwort gilt (Groß-/Kleinschreibung egal). Fehlt die Zeile oder passt sie nicht zum Konto, verweigert ElagER die Anmeldung. Gilt auch für IMAP, wenn \fB[Mail.<Kurzname>] IMAPServer\fR fehlt.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+Server=mail.example.org
+.EE
+.TP
+.B Port
+Typ: Port
+.br
+Standard: leer: nicht gebunden
+.br
+Werte: 1 bis 65535; ein leerer Port im Konto zählt als Standardport (587 bei STARTTLS, 465 bei TLS)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile mit dem Passwort.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] TLS\fR
+.IP
+Optional: bindet das Passwort an den SMTP-Port des Kontos.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+Port=587
+.EE
+.TP
+.B TLS
+Typ: Auswahl
+.br
+Standard: leer: nicht gebunden
+.br
+Werte: \fBstarttls\fR oder \fBtls\fR (\fBssl\fR gilt als \fBtls\fR); unverschlüsselt nie
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile mit dem Passwort.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] Port\fR
+.IP
+Optional: bindet das Passwort an die SMTP-Verschlüsselung des Kontos.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+TLS=starttls
+.EE
+.TP
+.B IMAPServer
+Typ: Text
+.br
+Standard: leer: \fB[Mail.<Kurzname>] Server\fR gilt auch für IMAP
+.br
+Werte: IMAP-Server des Kontos
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile, wenn IMAP auf einem anderen Rechner läuft.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] Server\fR
+.IP
+Der IMAP-Server, für den das Passwort gilt, wenn er nicht der SMTP-Server ist.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+IMAPServer=imap.example.org
+.EE
+.TP
+.B IMAPPort
+Typ: Port
+.br
+Standard: leer: nicht gebunden
+.br
+Werte: 1 bis 65535; ein leerer Port im Konto zählt als 993 bei TLS, sonst 143
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile mit dem Passwort.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] IMAPTLS\fR
+.IP
+Optional: bindet das Passwort an den IMAP-Port des Kontos.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+IMAPPort=993
+.EE
+.TP
+.B IMAPTLS
+Typ: Auswahl
+.br
+Standard: leer: nicht gebunden
+.br
+Werte: \fBstarttls\fR oder \fBtls\fR (\fBssl\fR gilt als \fBtls\fR)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: „Mein Postfach“ schreibt die Zeile mit dem Passwort.
+.br
+Siehe auch: \fB[Mail.<Kurzname>] IMAPPort\fR
+.IP
+Optional: bindet das Passwort an die IMAP-Verschlüsselung des Kontos. IMAP geht nur verschlüsselt.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+IMAPTLS=tls
+.EE
+.TP
+.B Passwort
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Passwort im Klartext; beim Setzen über „Mein Postfach“ höchstens 256 Zeichen, keine Steuerzeichen, keine Leerzeichen am Anfang oder Ende
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Schreibt ElagER: „Mein Postfach“ (Einstellungen → Allgemein) schreibt das Passwort des eigenen Postfachs hierher, zusammen mit den Bindungszeilen, und entfernt eine \fBPasswortDatei\fR. Dafür muss der Dienst die Datei schreiben dürfen (Server-Paket: 0660).
+.br
+Siehe auch: \fB[Mail.<Kurzname>] PasswortDatei\fR, \fB[Mail.<Kurzname>] Server\fR
+.IP
+Passwort des Kontos für SMTP und IMAP. Geht vor \fB[Mail.<Kurzname>] PasswortDatei\fR. Über die Einstellungsseite, REST oder KI nimmt ElagER es nie an; ein Kommentar hinter dem Wert wäre Teil des Passworts.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+Passwort=<Passwort>
+.EE
+.TP
+.B PasswortDatei
+Typ: Datei
+.br
+Standard: leer
+.br
+Werte: Pfad einer Datei, am besten absolut
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail.<Kurzname>] Passwort\fR
+.IP
+Statt \fB[Mail.<Kurzname>] Passwort\fR: Datei mit dem Passwort (ganzer Inhalt ohne abschließende Zeilenumbrüche). Ist sie nicht lesbar, verweigert ElagER Versand mit Anmeldung und IMAP; ohne SMTP-Anmeldung geht die Mail hinaus, nur die Kopie nach Gesendet entfällt.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+PasswortDatei=/etc/elager/mail-rechnung.pass
+.EE
+.TP
+.B CA
+Typ: Datei
+.br
+Standard: leer
+.br
+Werte: PEM-Datei, am besten absolut; muss existieren
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] CA\fR
+.IP
+Optional: eigene Zertifizierungsstelle, der ElagER für SMTP und IMAP dieses Kontos zusätzlich vertraut (z. B. Hausnetz-CA). Fehlt die Datei, ist das Konto nicht einsatzbereit.
+.IP
+Beispiel:
+.EX
+[Mail.rechnung]
+CA=/etc/elager/mail-ca.pem
+.EE
+.SS [KiCad]
+.PP
+KiCad-Anbindung: Link-Helfer und KiCad-HTTP-Bibliothek (siehe KiCad).
+.TP
+.B Server
+Typ: Liste von Servernamen
+.br
+Standard: leer: kein Server
+.br
+Werte: \fBname\fR oder \fBname:port\fR (auch \fBhttps://name/\fR), getrennt durch \fB;\fR
+.br
+Liest: \fBelager\fR und \fBelager\-cli\fR
+.br
+Wirksam: beim nächsten Aufruf des Befehls
+.br
+Siehe auch: \fBelager\-cli(1)\fR, Handbuch: KiCad: Bibliothek, Projekte und Revisionen
+.IP
+Nur auf dem Arbeitsplatz, für den Link-Helfer: ElagER-Server, deren Knopf „In KiCad öffnen“ auf diesem Rechner KiCad starten darf; Links aller anderen Server werden abgelehnt. Heute steht die Liste in der \fBelager\-cli.ini\fR; \fBelager\-cli open\-url\fR liest zusätzlich \fB[KiCad] Server\fR aus der \fBElageR.ini\fR einer früheren lokalen Installation, und der alte, versteckte Befehl \fBelager open\-url\fR liest nur diese. Die Einstellungsseite lehnt Einträge ab, die kein reiner Servername sind.
+.IP
+Beispiel:
+.EX
+[KiCad]
+Server=elager.example.org;elager.example.org:8443
+.EE
+.TP
+.B HttpIntern
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBHttpIntern=0\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: Handbuch: KiCad: Bibliothek, Projekte und Revisionen
+.IP
+KiCad-HTTP-Bibliothek: schickt zusätzlich die internen Felder – Bestand, Lagerplätze, Lieferant, Link auf ElagER und das gespeicherte Datenblatt. Gilt für alle, die die Bibliothek nutzen; sinnvoll nur, wenn die Schaltpläne im Haus bleiben. Fehlt die Datei oder ist sie nicht lesbar, ist der Schalter aus.
+.IP
+Beispiel:
+.EX
+[KiCad]
+HttpIntern=1
+.EE
+.SS [KI]
+.PP
+KI-Chat im Kamerafenster, Websuche und das Lesen gescannter Eingangsrechnungen (siehe KI und MCP). Die KI-Server selbst stehen in den Abschnitten \fB[KI <Name>]\fR.
+.TP
+.B Standard
+Typ: Name
+.br
+Standard: leer: der erste KI-Server der Datei
+.br
+Werte: Name eines Abschnitts \fB[KI <Name>]\fR; Groß-/Kleinschreibung egal
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Url\fR, \fB[KI] BelegeServer\fR
+.IP
+KI-Server, den der Chat ohne Auswahl nimmt. Ein unbekannter Name zählt wie leer.
+.IP
+Beispiel:
+.EX
+[KI]
+Standard=Lokal
+.EE
+.TP
+.B Suche
+Typ: URL
+.br
+Standard: leer: keine Websuche
+.br
+Werte: Adresse einer SearXNG-Instanz, beginnend mit \fBhttp://\fR oder \fBhttps://\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: Handbuch: KI-Schnittstelle (MCP)
+.IP
+Websuche des KI-Chats, des MCP-Werkzeugs \fBweb_search\fR und der Datenblattsuche.
+.IP
+Beispiel:
+.EX
+[KI]
+Suche=http://search.example.org:8080
+.EE
+.TP
+.B Belege
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] BelegeServer\fR, \fB[KI] BelegeModell\fR, \fB[KI] BelegeSeiten\fR, \fB[KI] BelegeKontext\fR, Handbuch: Verkauf: Rechnungen
+.IP
+Gescannte Eingangsrechnungen (PDF ohne Textebene, Fotos; nie ZUGFeRD/XRechnung) beim Mailabruf und beim Hochladen mit dem Bild-Modell lesen. Füllt den Beleg nur vor (Status bleibt neu), gebucht wird nichts. Gescannte PDFs brauchen \fBpdftoppm\fR (Paket poppler-utils). Der Knopf „Mit KI lesen“ geht auch ohne diesen Schalter.
+.IP
+Beispiel:
+.EX
+[KI]
+Belege=1
+.EE
+.TP
+.B BelegeServer
+Typ: Name
+.br
+Standard: leer: der Standard-Server (\fB[KI] Standard\fR)
+.br
+Werte: Name eines Abschnitts \fB[KI <Name>]\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] Belege\fR
+.IP
+KI-Server für das Lesen der Belege.
+.IP
+Beispiel:
+.EX
+[KI]
+BelegeServer=Lokal
+.EE
+.TP
+.B BelegeModell
+Typ: Modellkennung
+.br
+Standard: leer: das Modell des Servers mit der Rolle \fBbild\fR, sonst sein Chat-Modell
+.br
+Werte: Modellkennung; das Modell muss Bilder lesen
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] Belege\fR, \fB[KI <Name>] Modell<N>.Rollen\fR
+.IP
+Modell für das Lesen der Belege. Ist bekannt, dass es keine Bilder liest, lehnt ElagER das Lesen mit Hinweis ab.
+.IP
+Beispiel:
+.EX
+[KI]
+BelegeModell=qwen3-vl-8b
+.EE
+.TP
+.B BelegeSeiten
+Typ: ganze Zahl
+.br
+Standard: \fB2\fR
+.br
+Werte: 1 bis 5 (größere Werte zählen als 5)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] BelegeKontext\fR
+.IP
+Seiten eines PDFs, die je Beleg gelesen werden.
+.IP
+Beispiel:
+.EX
+[KI]
+BelegeSeiten=2
+.EE
+.TP
+.B BelegeKontext
+Typ: ganze Zahl
+.br
+Standard: \fB32768\fR
+.br
+Werte: Tokens, mindestens 4096 (die Einstellungsseite nimmt 4096 bis 1048576)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] BelegeSeiten\fR
+.IP
+Kontextfenster des Modells. Gerechnet werden etwa 2400 Tokens je Seite (1600 px); Seiten, die nicht hineinpassen (Prompt und Antwort bleiben frei), fallen weg, ein Fenster zu klein für eine Seite beendet das Lesen mit Hinweis.
+.IP
+Beispiel:
+.EX
+[KI]
+BelegeKontext=32768
+.EE
+.SS [KI <Name>]
+.PP
+Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server); der Name nach \fBKI \fR ist der Name des Servers, z. B. \fB[KI Lokal]\fR. Ein Abschnitt ohne \fB[KI <Name>] Url\fR zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+.TP
+.B Url
+Typ: URL
+.br
+Standard: leer
+.br
+Werte: Basisadresse der API, beginnend mit \fBhttp://\fR oder \fBhttps://\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] ApiKey\fR, \fB[KI] Standard\fR
+.IP
+Adresse des KI-Servers (OpenAI-kompatibel, z. B. \fB…/v1\fR). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (\fBuser:pass@\fR, \fB?key=\fR), sondern \fB[KI <Name>] ApiKey\fR verwenden.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Url=http://ai.example.org:1234/v1
+.EE
+.TP
+.B ApiKey
+Typ: Text
+.br
+Standard: leer: ohne Schlüssel
+.br
+Werte: Schlüssel des Servers
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[KI <Name>] Url\fR
+.IP
+Schlüssel, der als Bearer-Token mitgeht. Die Oberfläche zeigt ihn nie. Ändert sich bei \fB[KI <Name>] Url\fR Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+ApiKey=<Schlüssel>
+.EE
+.TP
+.B CA
+Typ: Datei
+.br
+Standard: leer
+.br
+Werte: PEM-Datei, am besten absolut
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[Mail.<Kurzname>] CA\fR
+.IP
+Zusätzlich vertraute Zertifizierungsstelle für einen \fBhttps\fR-Server mit eigenem Zertifikat.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+CA=/etc/elager/ki-ca.pem
+.EE
+.TP
+.B Modell<N>
+Typ: Modellkennung
+.br
+Standard: leer
+.br
+Werte: Modellkennung des Servers; \fB<N>\fR ist eine Zahl (\fBModell1\fR, \fBModell2\fR, …)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Modell<N>.Rollen\fR, \fB[KI <Name>] Modell<N>.Kann\fR
+.IP
+Ein Modell dieses Servers. Die Modelle zählen in der Reihenfolge ihrer Nummern; eine Kennung, die zweimal vorkommt, zählt einmal.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Modell1=qwen3-vl-8b
+.EE
+.TP
+.B Modell<N>.Name
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Anzeigename
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Modell<N>\fR
+.IP
+Name des Modells in der Oberfläche (optional).
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Modell1.Name=Qwen3 VL
+.EE
+.TP
+.B Modell<N>.Kann
+Typ: Liste
+.br
+Standard: leer oder \fBauto\fR: wie der Server es meldet oder wie aus einer Ablehnung gelernt
+.br
+Werte: \fBtext\fR, \fBbild\fR (auch \fBimage\fR, \fBvision\fR), \fBocr\fR, getrennt durch Komma, \fB;\fR oder Leerzeichen
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Modell<N>.Rollen\fR
+.IP
+Fähigkeiten des Modells, von Hand gesetzt. \fBbild\fR heißt: liest Bilder.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Modell1.Kann=text,bild
+.EE
+.TP
+.B Modell<N>.Rollen
+Typ: Liste
+.br
+Standard: leer: ohne Modell in der Rolle \fBchat\fR chattet das erste Modell
+.br
+Werte: \fBchat\fR, \fBbild\fR (auch \fBimage\fR, \fBvision\fR), \fBocr\fR, \fBsuche\fR (auch \fBsearch\fR), getrennt durch Komma, \fB;\fR oder Leerzeichen
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Modell<N>.Kann\fR, \fB[KI] BelegeModell\fR
+.IP
+Aufgaben des Modells auf diesem Server: \fBchat\fR beantwortet Fragen, \fBbild\fR Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), \fBocr\fR liest den Aufdruck eines Bildes für das Chat-Modell, \fBsuche\fR ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Modell1.Rollen=chat,bild
+.EE
+.TP
+.B Modell
+Typ: Modellkennung
+.br
+Standard: leer
+.br
+Werte: Modellkennung
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite hält den Schlüssel gleich dem Chat-Modell, für ältere Versionen.
+.br
+Siehe auch: \fB[KI <Name>] Modell<N>.Rollen\fR
+.IP
+Älterer Einzelschlüssel: das Chat-Modell, wenn kein nummeriertes Modell die Rolle \fBchat\fR hat.
+.IP
+Beispiel:
+.EX
+[KI Lokal]
+Modell=qwen3-vl-8b
+.EE
+.SS [Mouser]
+.PP
+Zugangsdaten der Mouser Search API. Wie alle Distributor-Abschnitte für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; \fBdocs/LIEFERANTEN\-APIS.md\fR in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus.
+.TP
+.B ApiKey
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Schlüssel der Mouser Search API
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.IP
+Schlüssel der Mouser Search API.
+.IP
+Beispiel:
+.EX
+[Mouser]
+ApiKey=<Schlüssel>
+.EE
+.SS [DigiKey]
+.PP
+Zugangsdaten einer DigiKey-App (Product Information v4); gespeichert, noch nicht ausgewertet.
+.TP
+.B ClientId
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Client-ID der App
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Siehe auch: \fB[DigiKey] ClientSecret\fR
+.IP
+OAuth-Client-ID einer DigiKey-App (Product Information v4).
+.IP
+Beispiel:
+.EX
+[DigiKey]
+ClientId=<Client-ID>
+.EE
+.TP
+.B ClientSecret
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Client-Secret der App
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[DigiKey] ClientId\fR
+.IP
+OAuth-Client-Secret zu \fB[DigiKey] ClientId\fR.
+.IP
+Beispiel:
+.EX
+[DigiKey]
+ClientSecret=<Secret>
+.EE
+.TP
+.B Sandbox
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBSandbox=0\fR, wenn der Schlüssel fehlt.
+.IP
+Die Sandbox von DigiKey statt der Produktiv-API verwenden.
+.IP
+Beispiel:
+.EX
+[DigiKey]
+Sandbox=1
+.EE
+.SS [Farnell]
+.PP
+Zugangsdaten der element14 Product Search API; gespeichert, noch nicht ausgewertet.
+.TP
+.B ApiKey
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Schlüssel der element14 Product Search API
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.IP
+Schlüssel der element14 Product Search API.
+.IP
+Beispiel:
+.EX
+[Farnell]
+ApiKey=<Schlüssel>
+.EE
+.TP
+.B Store
+Typ: Text
+.br
+Standard: \fBde.farnell.com\fR
+.br
+Werte: Shop-Domain
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBStore=de.farnell.com\fR, wenn der Schlüssel fehlt.
+.IP
+Farnell-Shop; bestimmt Sprache, Preise und Währung.
+.IP
+Beispiel:
+.EX
+[Farnell]
+Store=de.farnell.com
+.EE
+.SS [TME]
+.PP
+Zugangsdaten der TME-API; gespeichert, noch nicht ausgewertet.
+.TP
+.B Token
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Token der TME-API
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[TME] Secret\fR
+.IP
+Token der TME-API.
+.IP
+Beispiel:
+.EX
+[TME]
+Token=<Token>
+.EE
+.TP
+.B Secret
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Anwendungsgeheimnis
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[TME] Token\fR
+.IP
+Anwendungsgeheimnis zu \fB[TME] Token\fR.
+.IP
+Beispiel:
+.EX
+[TME]
+Secret=<Secret>
+.EE
+.SS [LCSC]
+.PP
+Zugangsdaten der LCSC Open API; gespeichert, noch nicht ausgewertet.
+.TP
+.B Key
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Schlüssel der LCSC Open API
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[LCSC] Secret\fR
+.IP
+Schlüssel der LCSC Open API.
+.IP
+Beispiel:
+.EX
+[LCSC]
+Key=<Schlüssel>
+.EE
+.TP
+.B Secret
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Geheimnis zum Schlüssel
+.br
+Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+.br
+Wirksam: – (wird noch nicht ausgewertet)
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: \fB[LCSC] Key\fR
+.IP
+Geheimnis zu \fB[LCSC] Key\fR.
+.IP
+Beispiel:
+.EX
+[LCSC]
+Secret=<Secret>
+.EE
+.SH VON ELAGER AUSGEWERTETE SCHLÜSSEL DER EleLa.ini
+.SS [DB]
+.PP
+Nicht in der \fBelager.ini\fR, sondern in der \fBEleLa.ini\fR (auf dem Server \fB/etc/elager/elela.ini\fR, \fBroot:elager\fR 0640), die ElagER mit EleLa teilt. Von ihr wertet ElagER nur den Abschnitt \fB[DB]\fR aus, um die Datenbankverbindung zu bauen (außer mit \fB\-\-db\fR); alle anderen EleLa-Parameter zeigt und ändert nur die Einstellungsseite. Gelesen wird sie wie die \fBelager.ini\fR (UTF-8 oder Windows-1252, erstes Vorkommen gilt).
+.TP
+.B Protocol
+Typ: Auswahl
+.br
+Standard: \fBsqlite\-3\fR
+.br
+Werte: Werte, die mit \fBsqlite\fR beginnen: SQLite; mit \fBpostgres\fR: PostgreSQL; mit \fBmysql\fR oder \fBmariadb\fR: MySQL/MariaDB
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Siehe auch: \fB[EleLa] Ini\fR, Handbuch: Installation und Einrichtung
+.IP
+Datenbanktyp, wie EleLa (Zeos) ihn nennt. Andere Protokolle, die EleLa kennt (Firebird, MS SQL Server), lehnt ElagER ab.
+.IP
+Beispiel:
+.EX
+[DB]
+Protocol=postgresql
+.EE
+.TP
+.B HostName
+Typ: Text
+.br
+Standard: \fBlocalhost\fR
+.br
+Werte: Hostname des Datenbankservers
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.IP
+Datenbankserver (PostgreSQL, MySQL/MariaDB).
+.IP
+Beispiel:
+.EX
+[DB]
+HostName=db.example.org
+.EE
+.TP
+.B Port
+Typ: Port
+.br
+Standard: 5432 bei PostgreSQL, 3306 bei MySQL/MariaDB
+.br
+Werte: 0 bis 65535
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.IP
+Port des Datenbankservers.
+.IP
+Beispiel:
+.EX
+[DB]
+Port=5432
+.EE
+.TP
+.B Database
+Typ: Text
+.br
+Standard: \fBEleLa.sq3\fR
+.br
+Werte: SQLite: Datei, relativ zum Ordner der \fBEleLa.ini\fR, \fB\e\fR erlaubt; sonst Name der Datenbank
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.IP
+Bei SQLite die Datenbankdatei, bei Servern der Name der Datenbank.
+.IP
+Beispiel:
+.EX
+[DB]
+Database=EleLa
+.EE
+.TP
+.B User
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Benutzername
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.IP
+Benutzer beim Datenbankserver.
+.IP
+Beispiel:
+.EX
+[DB]
+User=elager
+.EE
+.TP
+.B Password
+Typ: Text
+.br
+Standard: leer
+.br
+Werte: Passwort
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER; \fBelager\-cli server reload\fR meldet die Änderung
+.br
+Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.IP
+Passwort beim Datenbankserver. Erscheint nie in der Oberfläche oder bei der KI. Ändert sich Protokoll, Server, Port oder Benutzer, während ein Passwort gespeichert ist, verlangt die Einstellungsseite das Passwort neu – das gespeicherte geht nie an einen anderen Server.
+.IP
+Beispiel:
+.EX
+[DB]
+Password=<Passwort>
+.EE
+.SH BEISPIEL
+.PP
+Eine \fBelager.ini\fR für einen Server hinter nginx (Vorlage des Pakets: \fB/usr/share/doc/elager/examples/elager\-server.ini\fR). Token und Passwörter sind Platzhalter.
+.PP
+.in +4n
+.EX
+[EleLa]
+Ini=elela.ini
+
+[Server]
+Bind=127.0.0.1:8484
+Proxy=1
+Token=<openssl rand -hex 24>
+AiUser=KI-Agent
+CliSitzung=10
 
 [Dateien]
-DocRoot=/mnt/pdc;/srv/datasheets
-PathMap=\(rs\(rsPDC\(rsUsers=/mnt/pdc;H:=/mnt/h
+Handbuch=/var/lib/elager/datasheets
+DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs;/var/lib/elager/projects;/var/lib/elager/library
+ProjektRoot=/var/lib/elager/projects
+DavSchreibbar=/var/lib/elager/projects
+Library=/var/lib/elager/library
+PathMap=\e\eserver\eshare\eEleLa\eBauteile=/var/lib/elager/datasheets
+
+[Mail]
+KiBenutzer=anna
+Antwortabruf=5
+
+[Mail.rechnung]
+Server=mail.example.org
+Port=587
+TLS=starttls
+PasswortDatei=/etc/elager/mail-rechnung.pass
 
 [KI]
 Standard=Lokal
@@ -679,25 +1802,23 @@ Suche=http://search.example.org:8080
 
 [KI Lokal]
 Url=http://ai.example.org:1234/v1
-Modell1=qwen3\-vl\-8b
+Modell1=qwen3-vl-8b
 Modell1.Name=Qwen3 VL
 Modell1.Kann=text,bild
 Modell1.Rollen=chat,bild
-
-[Farnell]
-Store=de.farnell.com
 .EE
 .in
 .SH DATEIEN
-.TP
-.I ElageR.ini
-Diese Datei; siehe
-.BR SPEICHERORT .
-.TP
-.I ElageR.ini.bak
-Vorherige Fassung, geschrieben von der Seite Einstellungen.
-.TP
-.I EleLa.ini
-Die Einstellungsdatei von EleLa, Quelle der Datenbankverbindung.
+.IP \(bu 2
+\fB/etc/elager/elager.ini\fR – die Datei des Server-Dienstes (\fB\-\-config\fR), \fBroot:elager\fR.
+.IP \(bu 2
+\fB~/.config/elager/ElageR.ini\fR – die Datei eines Einzelplatzes unter Linux (macOS und Windows siehe Speicherort).
+.IP \(bu 2
+\fBElageR.ini.bak\fR, \fBelager.ini.bak\fR – die vorige Fassung, geschrieben von der Einstellungsseite.
+.IP \(bu 2
+\fBEleLa.ini\fR, \fB/etc/elager/elela.ini\fR – die Datenbankverbindung, siehe \fB[DB] Protocol\fR.
+.IP \(bu 2
+\fB/usr/share/doc/elager/examples/elager\-server.ini\fR – Vorlage für den Server.
 .SH SIEHE AUCH
-.BR elager (1)
+.BR elager (1),
+.BR elager\-cli (1)
