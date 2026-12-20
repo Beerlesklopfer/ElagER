@@ -846,6 +846,9 @@ async fn server_suite(db: &Db) {
 
     // v47: fixed assets and the yearly depreciation run
     Box::pin(crate::domain::fixedassets::tests::server_suite(db, &store)).await;
+
+    // v48: the chart administration (rename, own accounts, deactivate, sync, CSV)
+    Box::pin(crate::domain::chart::tests::server_suite(db)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
