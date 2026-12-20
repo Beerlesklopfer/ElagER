@@ -13,6 +13,7 @@
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
+  import { can } from '../lib/auth.svelte.js';
   import { date, dateTime, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import FormDialog from './FormDialog.svelte';
@@ -23,7 +24,8 @@
   import { revView, setShowCancelled } from '../lib/revisionview.svelte.js';
   import { branchGraph } from '../lib/branchgraph.js';
 
-  // kicad: per line { available(l), readonly(), lock(l), open(l, readonly) } from the project view
+  // kicad: from the project view, per line { available(l), readonly(), lock(l), open(l, readonly) }
+  // and per released revision { versionAvailable(), openVersion(id) } (read-only snapshot)
   let { projectId, name = '', line = $bindable('main'), onchange = () => {}, kicad = null } = $props();
   let ov = $state(null);
   let busy = $state(false);
@@ -37,9 +39,13 @@
   let seq = 0;
   async function load() {
     const n = ++seq, id = projectId;
-    try { const r = await api.get(`/projects/${id}/revisions`); if (n === seq) ov = r; } catch (e) { if (n === seq) fail(e); }
+    try { const r = await api.get(`/projects/${id}/revisions`); if (n === seq) { ov = r; loadFailed = false; } } catch (e) { if (n === seq) { loadFailed = true; fail(e); } }
   }
-  $effect(() => { projectId; ov = null; load(); loadFiles(); });
+  // the overview could not be read: the main line still opens in KiCad
+  let loadFailed = $state(false);
+  $effect(() => { projectId; ov = null; loadFailed = false; load(); loadFiles(); });
+  // changing branches, display names and frozen states needs the right "projekte"
+  const mayWrite = $derived(can('projekte'));
 
   // files attached to the releases (hardware and firmware) of the project
   let relfiles = $state(null);
@@ -69,7 +75,10 @@
   const cancelledCount = $derived((ov?.versions ?? []).filter((v) => v.cancelled).length);
   const shown = $derived((ov?.versions ?? []).filter((v) => !v.cancelled || revView.showCancelled));
   // all lines in one list with the branch graph (head rows first, then the revisions, newest first)
-  const graph = $derived(branchGraph(lines, shown, ov?.versions ?? []));
+  // without lines (an older version row, no repository) one head row for the main
+  // line all the same: "In KiCad öffnen" stays reachable
+  const graphLines = $derived(lines.length ? lines : [{ name: 'main', main: true, branch: repo?.branch ?? 'main', head: repo?.head ?? null, frozen: ov?.frozen ?? null, pseudo: true }]);
+  const graph = $derived(branchGraph(graphLines, shown, ov?.versions ?? []));
   const LANE = 14, DOT_Y = 17;
   const laneX = (k) => 8 + k * LANE;
   const LANE_COLORS = ['var(--copper)', 'var(--mask)', 'var(--green)', 'var(--amber)', 'var(--red)', 'var(--ink-2)'];
@@ -261,6 +270,23 @@
   const fwFor = (vid) => (fw?.releases ?? []).filter((r) => r.hardware.some((h) => h.id === vid)).map((r) => r.tag);
 </script>
 
+<!-- "In KiCad öffnen" of a line: the branch itself, read-only when frozen (server), the lock's holder -->
+{#snippet kicadButtons(key, branch, f, lk)}
+  {#if kicad?.available(key)}
+    {@const ro = kicad.readonly()}
+    {#if f && ro}
+      <button class="btn small" onclick={() => kicad.open(key, true)} title={t('branches.open_frozen_hint', { branch })}>{t('projects.open_kicad')} ({t('branches.readonly')})</button>
+    {:else}
+      <button class="btn small" onclick={() => kicad.open(key)} title={lk ? t('projects.locked_by', { user: lk.user, since: dateTime(lk.since) }) : t('branches.open_hint', { branch })}>{t('projects.open_kicad')}</button>
+      {#if lk && ro}<button class="btn small quiet" onclick={() => kicad.open(key, true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>{/if}
+    {/if}
+  {/if}
+{/snippet}
+
+{#if !ov && loadFailed}
+  <p class="row small">{t('branches.no_overview')} {@render kicadButtons('main', 'main', null, kicad?.lock('main') ?? null)}</p>
+{/if}
+
 {#if ov}
   <div class="row">
     <h2 class="grow">{t('projects.tab.revisions')}{#if lines.length > 1 && cur} <span class="muted small">· {lineTitle(cur)}</span>{/if}</h2>
@@ -328,7 +354,7 @@
       {t('revisions.show_cancelled', { n: cancelledCount })}
     </label>
   {/if}
-  {#if ov.versions.length || lines.length}
+  {#if graph.rows.length}
     <table class="data revs">
       <thead><tr><th class="graph" style:width={`${laneX(graph.lanes) + 2}px`}><span class="sr-only">{t('branches.graph')}</span></th><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
       <tbody>
@@ -337,13 +363,11 @@
             {@const l = r.line}
             {@const f = lineFrozen(l)}
             {@const lk = kicad?.lock(lineKey(l)) ?? null}
-            {@const k = kicad?.available(lineKey(l)) ?? false}
-            {@const ro = kicad?.readonly() ?? false}
             <tr class="headrow" class:curline={same(lineKey(l), curName)}>
               <td class="graph">{@render lanes(r)}</td>
               <td colspan="8">
                 <button class="linkbtn" onclick={() => (line = lineKey(l))} title={t('branches.choose_hint')}><strong>{lineTitle(l)}</strong></button>
-                <button class="btn small quiet pencil" onclick={() => openDisplayName(l)} disabled={busy} title={t('variants.rename')} aria-label={`${t('variants.rename')} · ${lineTitle(l)}`}>✎</button>
+                {#if mayVariant && mayWrite && !l.pseudo}<button class="btn small quiet pencil" onclick={() => openDisplayName(l)} disabled={busy} title={t('variants.rename')} aria-label={`${t('variants.rename')} · ${lineTitle(l)}`}>✎</button>{/if}
                 <span class="mono small">{l.branch}{#if l.head} · HEAD {short(l.head)}{/if}{#if l.base} · {t('variants.from', { base: l.base })}{/if}</span>
                 <div class="small">
                   {#if f}<span class="frozenmark">{t('branches.frozen_at', { v: f.label })}</span>{:else}<span class="muted">{t('branches.editable')}</span>{/if}
@@ -351,16 +375,8 @@
                 </div>
               </td>
               <td class="num rowbtns">
-                {#if k}
-                  <!-- a frozen line opens read-only (its own copy, nothing is uploaded) where the server offers it -->
-                  {#if f && ro}
-                    <button class="btn small" onclick={() => kicad.open(lineKey(l), true)} title={t('branches.open_frozen_hint', { branch: l.branch })}>{t('projects.open_kicad')} ({t('branches.readonly')})</button>
-                  {:else}
-                    <button class="btn small" onclick={() => kicad.open(lineKey(l))} title={lk ? t('projects.locked_by', { user: lk.user, since: dateTime(lk.since) }) : t('branches.open_hint', { branch: l.branch })}>{t('projects.open_kicad')}</button>
-                    {#if lk && ro}<button class="btn small quiet" onclick={() => kicad.open(lineKey(l), true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>{/if}
-                  {/if}
-                {/if}
-                {#if f}<button class="btn small" onclick={() => unfreeze(l)} disabled={busy}>{t('revisions.unfreeze')}</button>{/if}
+                {@render kicadButtons(lineKey(l), l.branch, f, lk)}
+                {#if f && mayWrite}<button class="btn small" onclick={() => unfreeze(l)} disabled={busy}>{t('revisions.unfreeze')}</button>{/if}
               </td>
             </tr>
           {:else}
@@ -388,7 +404,8 @@
                 <button class="btn small quiet" onclick={() => openEdit(v)} disabled={busy} title={t('revisions.edit_hint')}>✎ {t('common.edit')}</button>
                 {#if same(v.line, 'main')}<button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>{/if}
                 {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
-                {#if mayVariant && v.tag && v.tag_present}<button class="btn small quiet" onclick={() => openVariant(v.tag)} disabled={busy} title={t('branches.fork_hint', { tag: v.tag })}>{t('branches.fork')}</button>{/if}
+                {#if v.commit && v.tag_present && kicad?.versionAvailable()}<button class="btn small quiet" onclick={() => kicad.openVersion(v.row.id)} title={t('branches.open_version_hint', { tag: v.tag ?? v.label })}>{t('projects.open_kicad')} ({t('branches.readonly')})</button>{/if}
+                {#if mayVariant && mayWrite && v.tag && v.tag_present}<button class="btn small quiet" onclick={() => openVariant(v.tag)} disabled={busy} title={t('branches.fork_hint', { tag: v.tag })}>{t('branches.fork')}</button>{/if}
               </td>
             </tr>
           {/if}

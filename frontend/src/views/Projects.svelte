@@ -291,13 +291,14 @@
   // itself hands the link over (browsers want a user gesture for other schemes)
   let kicadDav = $state(null);
   let kicadLinkOpen = $state(false);
-  let kicadReadonly = $state(false);
-  // the line the dialog's link opens
-  let kicadLine = $state('main');
+  // what the dialog shows: WebDAV address, variant ('' = main), read-only, the elager:// link
+  let kicadDlg = $state({ url: '', variant: '', readonly: false, link: '' });
   // the repository is the original project's (older version rows have none)
   const gitProject = $derived(app.info?.project_git && d?.projekt ? (d.projekt.id_id_version ?? d.projekt.id ?? sel) : null);
   // a variant: `&variant=<Name>` makes elager-cli check out its branch into its own copy (<id>@<Name>)
-  const kicadLinkHref = (url, readonly = false, l = 'main') => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${sameLine(l, 'main') ? '' : `&variant=${encodeURIComponent(l)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
+  // `git` false: a released version's snapshot, opened over WebDAV only (the project's
+  // git checkout would be the branch head, not the version)
+  const kicadLinkHref = (url, readonly = false, l = 'main', git = true) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject && git ? `&project=${gitProject}${sameLine(l, 'main') ? '' : `&variant=${encodeURIComponent(l)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
   $effect(() => {
     const p = kicadPath;
     kicadDav = null;
@@ -306,19 +307,41 @@
   });
   function openKicadLink(l = 'main', readonly = false) {
     if (!kicadDav) return;
-    kicadReadonly = readonly;
-    kicadLine = sameLine(l, 'main') ? 'main' : l;
+    const main = sameLine(l, 'main');
+    // a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it
+    handLink({ url: main ? kicadDav : '', variant: main ? '' : l, readonly, href: kicadLinkHref(kicadDav, readonly, l) });
+  }
+  // hands an elager:// link to elager-cli and shows the dialog
+  function handLink({ url, variant, readonly, href }) {
+    const https = location.protocol === 'https:';
     // the link helper only takes https addresses: over plain http just the dialog with a hint
-    if (location.protocol === 'https:') {
+    if (https) {
       // a hidden frame: without a handler the page stays as it is (no error page); the
       // dialog offers the same link as a plain link for a second try
       const f = document.createElement('iframe');
       f.style.display = 'none';
-      f.src = kicadLinkHref(kicadDav, readonly, l);
+      f.src = href;
       document.body.appendChild(f);
       setTimeout(() => f.remove(), 10000);
     }
+    kicadDlg = { url, variant, readonly, link: https ? href : '' };
     kicadLinkOpen = true;
+  }
+  // a released version (row of the revisions tab): its read-only snapshot, as the
+  // header's "Version" choice opened it before. Locally the snapshot folder itself,
+  // on a server the WebDAV address of its project file
+  async function openVersionKicad(vid) {
+    try {
+      const { path } = await api.post(`/projects/${sel}/revisions/${vid}/snapshot`);
+      if (app.info?.local) {
+        const r = await api.post('/open-kicad', { path });
+        return toast(t('projects.kicad_opened', { file: r.opened }));
+      }
+      const r = await api.get(`/files/dav${qs({ path })}`);
+      if (!r.project) return fail(new Error(t('branches.no_dav')));
+      const url = `${location.origin}${r.project}`;
+      handLink({ url, variant: '', readonly: true, href: kicadLinkHref(url, true, 'main', false) });
+    } catch (e) { fail(e); }
   }
   // what the revisions tab offers per line: the button (as the project header had
   // it: a variant only through elager-cli), a read-only copy (server with project
@@ -329,6 +352,8 @@
     readonly: () => !!(gitProject && kicadDav && !app.info?.local),
     lock: lockOf,
     open: openKicad,
+    versionAvailable: () => !!kicadPath && (!!app.info?.local || !!app.info?.files_enabled),
+    openVersion: openVersionKicad,
   };
   async function saveProject(v) {
     try {
@@ -848,8 +873,8 @@
   </section>
 </div>
 
-<!-- the line opened (kicadLine); a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it -->
-<KicadLinkDialog bind:open={kicadLinkOpen} url={sameLine(kicadLine, 'main') ? (kicadDav ?? '') : ''} variant={sameLine(kicadLine, 'main') ? '' : kicadLine} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly, kicadLine) : ''} />
+<!-- the link of the line or version opened (kicadDlg) -->
+<KicadLinkDialog bind:open={kicadLinkOpen} url={kicadDlg.url} variant={kicadDlg.variant} readonly={kicadDlg.readonly} link={kicadDlg.link} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '', lagerort: labelLocation,
     // the QR code EL-P<project> opens the project when scanned (an older version row: its project)

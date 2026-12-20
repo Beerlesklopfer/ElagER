@@ -97,3 +97,39 @@ test('without lines (no repository) the revisions sit on one lane without head r
   assert.deepEqual(seg(g.rows[1], 0), { up: true, down: false });
   assert.deepEqual(branchGraph([], []).rows, []);
 });
+
+test('fork by date: only parent revisions older than the variant\'s own (dates without time)', () => {
+  // main A 12-01; RPI created 12-10 from main (no base commit match); RPI-A 12-10 (id 5); main B 12-10 (id 6)
+  const vs = [ver(1, 'main', 'v1.0-A', '2026-12-01'), ver(5, 'RPI', 'v1.0-RPI-A', '2026-12-10'), ver(6, 'main', 'v1.0-B', '2026-12-10')];
+  const g = branchGraph([main, rpi('main', { base_commit: 'ffff' })], vs);
+  assert.deepEqual(g.rows.map((r) => (r.kind === 'head' ? `H${r.lane}` : r.v.row.id)), ['H0', 'H1', 6, 5, 1]);
+  const fork = g.rows.find((r) => r.forks.includes(1));
+  assert.equal(fork.v.row.id, 1, 'the fork is at A, not at B (same day, but above RPI-A)');
+  assert.equal(seg(fork, 1), null);
+  assert.deepEqual(seg(g.rows[3], 1), { up: true, down: true });
+});
+
+test('a fork above the variant\'s oldest revision is drawn all the same', () => {
+  // base tag B dated after the variant's own revision (data out of order)
+  const vs = [ver(1, 'main', 'v1.0-A', '2026-12-01'), ver(2, 'RPI', 'v1.0-RPI-A', '2026-12-02'), ver(3, 'main', 'v1.0-B', '2026-12-05')];
+  const g = branchGraph([main, rpi('v1.0-B')], vs);
+  const f = g.rows.find((r) => r.forks.includes(1));
+  assert.equal(f.v.row.id, 3);
+  // the lane runs on to RPI-A
+  const ra = g.rows.findIndex((r) => r.v?.row.id === 2);
+  assert.deepEqual(seg(g.rows[ra], 1), { up: true, down: false });
+});
+
+test('a deleted parent line: the fork goes to the main lane', () => {
+  // RPI2 was branched from RPI, which is deleted; RPI's revision sits on the main lane
+  const vs = [ver(1, 'main', 'v1.0-A', '2026-12-01'), ver(2, 'RPI', 'v1.0-RPI-A', '2026-12-03')];
+  const sub = { name: 'RPI2', main: false, branch: 'variante/RPI2', base: 'RPI', created_at: '2026-12-06' };
+  const g = branchGraph([main, sub], vs);
+  assert.equal(g.rows.find((r) => r.v?.row.id === 2).lane, 0);
+  const f = g.rows.find((r) => r.forks.includes(1));
+  assert.equal(f.v.row.id, 2);
+  // hidden base revision of a deleted line too
+  const hidden = ver(9, 'GONE', 'v1.0-GONE-A', '2026-12-02', { cancelled: true });
+  const g2 = branchGraph([main, { ...sub, base: 'v1.0-GONE-A' }], vs, [...vs, hidden]);
+  assert.equal(g2.rows.find((r) => r.forks.includes(1)).v.row.id, 1);
+});

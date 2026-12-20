@@ -75,25 +75,30 @@ export function branchGraph(lines, versions, all = versions) {
   const rowOf = new Map(revs.map((v, i) => [v, first + i]));
   const rowsOfLane = (k) => rows.map((r, i) => (r.kind === 'rev' && r.lane === k ? i : -1)).filter((i) => i >= 0);
 
-  // fork row of lane k (a revision row of another lane), or null
-  function forkRow(l, k) {
+  // fork row of lane k (a revision row of another lane), or null; `last`: the
+  // lowest row of lane k (its oldest own revision, else its head)
+  function forkRow(l, k, last) {
     const fv = forkVersion(l, all);
     let parent, cutoff;
     if (fv) {
-      if (rowOf.has(fv)) return rowOf.get(fv);
+      if (rowOf.has(fv)) return rows[rowOf.get(fv)].lane === k ? null : rowOf.get(fv);
       // hidden (cancelled): the nearest shown revision of its line at or before it
-      parent = lane.get(key(fv.line));
+      parent = lane.get(key(fv.line)) ?? 0;
       cutoff = (v) => newerFirst(fv, v) <= 0;
     } else {
+      // the head of a line at creation time: `projektversion.datum` is a date only,
+      // so a parent revision counts only when it is also older than the variant's
+      // own revisions (below its oldest row)
       parent = lane.get(key(l.base)) ?? lane.get(tagLine(l.base)) ?? 0;
       const t = String(l.created_at ?? '');
-      cutoff = (v) => !t || String(v.row?.datum ?? '').slice(0, 10) <= t.slice(0, 10);
+      cutoff = (v, i) => i > last && (!t || String(v.row?.datum ?? '').slice(0, 10) <= t.slice(0, 10));
     }
-    if (parent == null || parent === k) return null;
+    // a parent line that was deleted: its revisions sit on the main lane (laneOfV)
+    if (parent === k) return null;
     const own = rowsOfLane(parent);
     if (!own.length) return null;
     // the start of the parent lane when no revision lies before the fork
-    return own.find((i) => cutoff(rows[i].v)) ?? own[own.length - 1];
+    return own.find((i) => cutoff(rows[i].v, i)) ?? own[own.length - 1];
   }
 
   ls.forEach((l, k) => {
@@ -101,12 +106,15 @@ export function branchGraph(lines, versions, all = versions) {
     const head = heads ? k : own[0];
     if (head == null) return;
     const last = own.length ? own[own.length - 1] : head;
-    const f = l.main ? null : forkRow(l, k);
+    const f = l.main ? null : forkRow(l, k, last);
     const end = f != null && f > last ? f : last;
     for (let i = head; i <= end; i++) {
       if (i === f && f === end) { rows[i].forks.push(k); continue; }
       rows[i].segs.set(k, { up: i > head, down: i < end });
     }
+    // a fork above the variant's oldest revision (dates out of order): the curve
+    // is drawn anyway, the lane runs on to its oldest revision
+    if (f != null && f < last) rows[f].forks.push(k);
   });
   return { lanes: ls.length, rows };
 }
