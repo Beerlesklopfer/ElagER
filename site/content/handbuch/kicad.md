@@ -188,8 +188,29 @@ Links ohne `project=` (älterer Server, Projektordner nicht direkt unter `Projek
 Eine **Revision** hält einen freigegebenen Stand fest: als annotierter Git-Tag `v<Version>-<Revision>` im Projektordner (z. B. `v1.0-A`) und als Zeile in der EleLa-Tabelle `projektversion`.
 
 1. **Repository anlegen** (einmal, falls noch keines da ist).
-2. **Revision freigeben** in der Projektansicht (Reiter „Revisionen“, Recht `projekte`). Das verlangt einen sauberen Arbeitsbaum: Alles muss committet sein. ElagER setzt den Tag, legt die Zeile in `projektversion` an und **friert Projekt und Stückliste ein**. Scheitert der Datenbankschritt, entfernt ElagER den Tag wieder. Projekte ohne Projektordner werden ohne Tag eingefroren.
+2. **Revision freigeben** in der Projektansicht (Reiter „Revisionen“, Recht `projekte`). Das verlangt einen sauberen Arbeitsbaum: Alles muss committet sein, und KiCad muss das Projekt geschlossen haben. ElagER schreibt die KiCad-Textvariablen der Revision (siehe unten), setzt den Tag, legt die Zeile in `projektversion` an und **friert Projekt und Stückliste ein**. Scheitert der Datenbankschritt, entfernt ElagER den Tag und den Commit mit den Textvariablen wieder. Projekte ohne Projektordner werden ohne Tag eingefroren.
 3. **Neue Revision beginnen** macht ein eingefrorenes Projekt wieder bearbeitbar (in EleLa „Version ändern“). Der freigegebene Stand bleibt als Version erhalten; das Projekt behält seine ID.
+
+### Revision auf der Platine: KiCad-Textvariablen
+
+Beim Freigeben schreibt ElagER die Angaben der Revision als **Textvariablen des KiCad-Projekts** in jede `.kicad_pro` der Linie (Schlüssel `text_variables`, wie *Datei → Projekteinstellungen → Textvariablen* in KiCad):
+
+| Variable | Inhalt | Beispiel |
+|---|---|---|
+| `${ELAGER_VERSION}` | Version | `1.0` |
+| `${ELAGER_REV}` | Revision | `A` |
+| `${ELAGER_TAG}` | Git-Tag der Revision | `v1.0-A` (Variante: `v1.0-RPI-A`) |
+| `${ELAGER_DATE}` | Datum der Freigabe | `2026-12-20` |
+| `${ELAGER_CODE}` | Code des Projekts (wie auf dem Projektetikett) | `EL-P42` |
+
+Einmal einen Text wie `${ELAGER_TAG} ${ELAGER_DATE}` oder `Rev. ${ELAGER_REV}` auf **B.SilkS** setzen (oder ins Schriftfeld des Schaltplans) – Im Stand einer freigegebenen Revision setzt KiCad beim Anzeigen, Drucken und Plotten (Gerber) deren Werte ein. Vor der ersten Freigabe zeigt KiCad dort den Variablennamen.
+
+- **Reihenfolge:** ElagER schreibt die Werte, checkt sie als eigenen Commit „ElagER: Textvariablen für v1.0-A“ ein und setzt **erst dann** den Tag auf diesen Commit. Der Projektordner rückt mit. Der getaggte Stand enthält also die Werte.
+- **Nur diese Variablen:** Andere Textvariablen und alle übrigen Einstellungen der `.kicad_pro` bleiben unverändert. `.kicad_pcb` und `.kicad_sch` fasst ElagER nicht an. Stehen die Werte schon so in der Datei, entsteht kein Commit.
+- **Welche Werte:** immer die der Revision, die gerade freigegeben wird, auf ihrer Linie. Bei einer Variante landen die Werte auf ihrem Zweig `variante/<Name>` (Tag `v<Version>-<Name>-<Revision>`); der Code ist der des Projekts, Varianten haben keinen eigenen. Ein Unterprojekt mit eigenem Projektordner schreibt seinen eigenen Code.
+- **Erst KiCad schließen:** Solange KiCad das Projekt offen hat, lehnt ElagER die Freigabe ab („Projekt in KiCad schließen, dann freigeben“). KiCad würde beim nächsten Speichern die alten Werte zurückschreiben. Als „offen“ gelten KiCad-Sperrdateien `~*.lck` im Projektordner und eine Sperre der Linie (elager-cli oder WebDAV) – auch die eigene. KiCad schließen, mit elager-cli hochladen (`elager-cli projects push`), dann freigeben.
+- **Schlägt etwas fehl** (Datei kein gültiges JSON, Tag, Datenbank), nimmt ElagER Commit und Tag zurück; nichts wird eingefroren.
+- „Ohne Tag einfrieren“ und Projekte ohne Projektordner schreiben keine Variablen.
 
 Status einer Revision wie in EleLa: nicht freigegeben, Freigabe aktiv, freigegeben, Prototyp, storniert, gesperrt.
 
@@ -218,7 +239,7 @@ Manchmal entwickeln sich aus einem Projekt zwei Linien, die nebeneinander weiter
 - **Version:** Die Auswahl „Version“ bietet nur die freigegebenen Revisionen der gewählten Linie an (z. B. `v1.0-RPI-A`).
 - **WebDAV:** Eine Variante ist unter `/dav/@varianten/<Projekt-ID>/<Name>/` nur lesbar erreichbar (Reiter „Projektordner“ → WebDAV-Adresse). Ändern lässt sie sich nur über elager-cli und ihren Zweig.
 
-**Freigeben.** „Revision freigeben“ wirkt auf die gewählte Linie: Für RPI setzt ElagER den Tag `v1.0-RPI-A` auf den Stand des Zweigs `variante/RPI` und friert nur diese Linie ein; Hauptlinie und andere Varianten bleiben bearbeitbar. „Neue Revision beginnen“ gibt die Linie wieder frei. Die Revisionsliste zeigt die Revisionen je Linie.
+**Freigeben.** „Revision freigeben“ wirkt auf die gewählte Linie: Für RPI schreibt ElagER die KiCad-Textvariablen auf den Zweig `variante/RPI`, setzt den Tag `v1.0-RPI-A` auf diesen Stand und friert nur diese Linie ein; Hauptlinie und andere Varianten bleiben bearbeitbar. „Neue Revision beginnen“ gibt die Linie wieder frei. Die Revisionsliste zeigt die Revisionen je Linie.
 
 **Stückliste je Variante.** Ist eine Variante gewählt, zeigt der Reiter „Stückliste“ ihre eigene Stückliste. „Stückliste importieren“ liest sie aus dem Schaltplan im Kopf ihres Zweigs (Auswahl wie bei der Hauptlinie, aus der schreibgeschützten Kopie), aus einem hochgeladenen Schaltplan oder einer CSV-Datei. Positionen lassen sich Lagervarianten zuordnen und einzeln löschen; neue Positionen von Hand gibt es nur in der Hauptlinie – ein neuer Import („vorhandene ersetzen“) bringt den Stand des Schaltplans. Prüfen, Fehlteile bestellen, Fertigung buchen und die Summenstückliste rechnen mit der Stückliste der gewählten Linie. Ist die Variante eingefroren, bleibt ihre Stückliste, wie sie ist; eine Revision hält aber keinen eigenen Stücklistenstand fest (die Stückliste der Hauptlinie bleibt EleLas `projektpos`). Beim Löschen der Variante geht ihre Stückliste mit.
 

@@ -794,9 +794,11 @@ pub async fn overview(db: &Db, id: i64, dir: std::result::Result<Option<std::pat
     })
 }
 
-/// Releases a revision: git tag on the clean project repository (when the
-/// project has a folder), then the frozen version in the database. A failed
-/// database step removes the tag again.
+/// Releases a revision: the KiCad text variables of the release committed
+/// into the `.kicad_pro` files ([`crate::kicadvars`]; refused while KiCad has
+/// the project open), git tag on that commit of the clean project repository
+/// (when the project has a folder), then the frozen version in the database.
+/// A failed step takes the tag and the commit back again.
 pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Option<std::path::PathBuf>) -> Result<Released> {
     refuse_readonly(db)?;
     let tag = prepare(db, id, r).await?;
@@ -817,18 +819,51 @@ pub async fn release(db: &Db, actor: &Actor, id: i64, r: &NewRevision, dir: Opti
         msg.push_str(b.trim());
     }
     msg.push_str(&format!("\n\nElageR: Projekt #{id}"));
-    let commit = crate::gitrepo::create_tag(&dir, &tag, &msg, &actor.user, &actor.computer)
-        .await
-        .map_err(|e| conflict(e.to_string()))?;
+    let head = crate::gitrepo::check_taggable(&dir, &tag).await.map_err(|e| conflict(e.to_string()))?;
+    // KiCad text variables first: the tagged commit holds them
+    crate::kicadvars::ensure_closed(&dir).await?;
+    let moved = write_text_vars(actor, id, r, &tag, &dir, None, &head).await?;
+    let commit = match crate::gitrepo::create_tag(&dir, &tag, &msg, &actor.user, &actor.computer).await {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(m) = &moved {
+                crate::kicadvars::undo(&dir, m).await;
+            }
+            return Err(conflict(e.to_string()));
+        }
+    };
     match freeze(db, actor, id, r, Some((&tag, &commit))).await {
         Ok(rel) => Ok(rel),
         Err(e) => {
             if let Err(e2) = crate::gitrepo::delete_tag(&dir, &tag).await {
                 tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
             }
+            if let Some(m) = &moved {
+                crate::kicadvars::undo(&dir, m).await;
+            }
             Err(e)
         }
     }
+}
+
+/// Writes the KiCad text variables of the release into the `.kicad_pro`
+/// files of the line at `base` (`branch` None: the folder's HEAD) and moves
+/// the line to that commit ([`crate::kicadvars`]); None when nothing changed.
+async fn write_text_vars(actor: &Actor, id: i64, r: &NewRevision, tag: &str, dir: &std::path::Path, branch: Option<&str>, base: &str) -> Result<Option<crate::kicadvars::Moved>> {
+    let vars = crate::kicadvars::vars(&r.version, &r.revision, tag, chrono::Local::now().date_naive(), id);
+    let who = crate::projectwiki::identity(actor);
+    let msg = format!("ElagER: Textvariablen für {tag}");
+    let Some((new, files)) = crate::kicadvars::commit(dir, base, &vars, &msg, &who)
+        .await
+        .map_err(|e| conflict(format!("KiCad-Textvariablen nicht geschrieben: {e:#}")))?
+    else {
+        return Ok(None);
+    };
+    let m = crate::kicadvars::advance(dir, branch, base, &new)
+        .await
+        .map_err(|e| conflict(format!("KiCad-Textvariablen nicht übernommen: {e:#}")))?;
+    tracing::info!("Projekt #{id}: KiCad-Textvariablen für {tag} in {} geschrieben (Commit {})", files.join(", "), &new[..new.len().min(12)]);
+    Ok(Some(m))
 }
 
 /// [`release`] on variant line `l`: tag on the head of its branch (the
@@ -850,12 +885,29 @@ async fn release_variant(db: &Db, actor: &Actor, id: i64, l: &super::variants::L
         msg.push_str(b.trim());
     }
     msg.push_str(&format!("\n\nElageR: Projekt #{id}, Variante {}", l.name));
-    crate::gitrepo::create_tag_on(&dir, tag, &commit, &msg, &actor.user, &actor.computer).await.map_err(|e| conflict(e.to_string()))?;
+    if crate::gitrepo::tag_commit(&dir, tag).await?.is_some() {
+        return Err(conflict(format!("Tag {tag} gibt es im Repository schon")));
+    }
+    // the variant's branch checked out in the folder: its working tree changes too
+    if crate::gitrepo::checked_out_branch(&dir).await?.as_deref() == Some(l.branch.as_str()) {
+        crate::kicadvars::ensure_closed(&dir).await?;
+    }
+    let moved = write_text_vars(actor, id, r, tag, &dir, Some(&l.branch), &commit).await?;
+    let commit = moved.as_ref().map(|m| m.commit().to_string()).unwrap_or(commit);
+    if let Err(e) = crate::gitrepo::create_tag_on(&dir, tag, &commit, &msg, &actor.user, &actor.computer).await {
+        if let Some(m) = &moved {
+            crate::kicadvars::undo(&dir, m).await;
+        }
+        return Err(conflict(e.to_string()));
+    }
     match freeze_variant(db, actor, id, l, r, Some((tag, &commit))).await {
         Ok(rel) => Ok(rel),
         Err(e) => {
             if let Err(e2) = crate::gitrepo::delete_tag(&dir, tag).await {
                 tracing::warn!("Tag {tag} nach Fehler nicht entfernt: {e2}");
+            }
+            if let Some(m) = &moved {
+                crate::kicadvars::undo(&dir, m).await;
             }
             Err(e)
         }
@@ -1303,6 +1355,147 @@ mod tests {
         git(work, &["commit", "-q", "-am", text]);
         git(work, &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
         git(work, &["rev-parse", "HEAD"])
+    }
+
+    const PRO: &str = "{\n  \"meta\": {\n    \"filename\": \"Board.kicad_pro\",\n    \"version\": 1\n  },\n  \"net_settings\": {\n    \"classes\": [\n      {\n        \"clearance\": 0.2,\n        \"track_width\": 0.25\n      }\n    ]\n  },\n  \"text_variables\": {\n    \"BOARD\": \"Mic\"\n  }\n}\n";
+
+    fn pro_vars(text: &str) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(text).unwrap()["text_variables"].clone()
+    }
+
+    /// KiCad text variables at a release: written and committed before the
+    /// tag, refused while KiCad has the project open, nothing left when it fails.
+    #[tokio::test]
+    async fn release_writes_kicad_text_variables() {
+        if !std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        let (d, db, a) = setup().await;
+        let dir = d.path().join("Board");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("Board.kicad_pro"), PRO).unwrap();
+        std::fs::write(dir.join("Board.kicad_pcb"), "(kicad_pcb (gr_text \"${ELAGER_TAG}\" (layer \"B.SilkS\")))").unwrap();
+        std::fs::write(dir.join("sub").join("Panel.kicad_pro"), "{\n  \"meta\": {\n    \"version\": 1\n  }\n}\n").unwrap();
+        let pj = ins(&db, "projekt", data! {"bezeichnung" => "Board"}).await;
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        let mut actor = a.clone();
+        actor.computer = "pc".into();
+        init_repo(&db, &actor, pj, &dir).await.unwrap();
+        let first = git(&dir, &["rev-parse", "HEAD"]);
+
+        // KiCad has the project open: refused, nothing written, tagged or frozen
+        std::fs::write(dir.join("~Board.kicad_pro.lck"), "{}").unwrap();
+        let e = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap_err();
+        assert!(e.to_string().contains("Projekt in KiCad schließen, dann freigeben"), "{e}");
+        assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::Conflict(_))), "409: {e}");
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), first);
+        assert_eq!(std::fs::read_to_string(dir.join("Board.kicad_pro")).unwrap(), PRO);
+        assert!(crate::gitrepo::tag_commit(&dir, "v1.0-A").await.unwrap().is_none());
+        assert!(list(&db, pj).await.unwrap().is_empty());
+        std::fs::remove_file(dir.join("~Board.kicad_pro.lck")).unwrap();
+
+        // a .kicad_pro that is no JSON: the release fails, nothing tagged or frozen
+        std::fs::write(dir.join("sub").join("Panel.kicad_pro"), "{kaputt").unwrap();
+        git(&dir, &["commit", "-q", "-am", "kaputt"]);
+        let broken = git(&dir, &["rev-parse", "HEAD"]);
+        let e = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap_err().to_string();
+        assert!(e.contains("Textvariablen") && e.contains("Panel.kicad_pro"), "{e}");
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), broken);
+        assert!(crate::gitrepo::tag_commit(&dir, "v1.0-A").await.unwrap().is_none());
+        assert!(list(&db, pj).await.unwrap().is_empty());
+        let p = crud::get(&db, "projekt", pj).await.unwrap().unwrap();
+        assert!(frozen(&db, &p).await.unwrap().is_none());
+        std::fs::write(dir.join("sub").join("Panel.kicad_pro"), "{\n  \"meta\": {\n    \"version\": 1\n  }\n}\n").unwrap();
+        git(&dir, &["commit", "-q", "-am", "heil"]);
+        let base = git(&dir, &["rev-parse", "HEAD"]);
+
+        // release: one commit with the variables, tagged; the folder follows
+        let today = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+        let r1 = release(&db, &actor, pj, &rev("1.0", "A"), Some(dir.clone())).await.unwrap();
+        let tagged = crate::gitrepo::tag_commit(&dir, "v1.0-A").await.unwrap().unwrap();
+        assert_eq!(r1.commit.as_deref(), Some(tagged.as_str()));
+        assert_ne!(tagged, base);
+        assert_eq!(git(&dir, &["rev-parse", "HEAD^"]), base, "one commit on top");
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s", "v1.0-A"]), "ElagER: Textvariablen für v1.0-A");
+        assert_eq!(git(&dir, &["diff", "--name-only", &base, "v1.0-A"]), "Board.kicad_pro\nsub/Panel.kicad_pro");
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "", "folder clean");
+        let tv = pro_vars(&git(&dir, &["show", "v1.0-A:Board.kicad_pro"]));
+        let want = serde_json::json!({"BOARD": "Mic", "ELAGER_CODE": format!("EL-P{pj}"), "ELAGER_DATE": today, "ELAGER_REV": "A", "ELAGER_TAG": "v1.0-A", "ELAGER_VERSION": "1.0"});
+        assert_eq!(tv, want);
+        assert_eq!(pro_vars(&git(&dir, &["show", "v1.0-A:sub/Panel.kicad_pro"]))["ELAGER_TAG"], "v1.0-A");
+        let on_disk = std::fs::read_to_string(dir.join("Board.kicad_pro")).unwrap();
+        assert_eq!(pro_vars(&on_disk), want);
+        // other keys byte for byte, the board untouched
+        assert!(on_disk.starts_with(&PRO[..PRO.find("  \"text_variables\"").unwrap()]), "{on_disk}");
+        assert!(std::fs::read_to_string(dir.join("Board.kicad_pcb")).unwrap().contains("${ELAGER_TAG}"));
+        // unchanged values: no further commit
+        let vars = crate::kicadvars::vars("1.0", "A", "v1.0-A", chrono::Local::now().date_naive(), pj);
+        assert!(crate::kicadvars::commit(&dir, &tagged, &vars, "x", &("t".into(), "t@x".into())).await.unwrap().is_none());
+
+        // next revision: only the changed values
+        unfreeze(&db, &actor, pj).await.unwrap();
+        let r2 = release(&db, &actor, pj, &rev("1.1", "B"), Some(dir.clone())).await.unwrap();
+        let tv = pro_vars(&git(&dir, &["show", "v1.1-B:Board.kicad_pro"]));
+        assert_eq!((tv["ELAGER_TAG"].as_str(), tv["ELAGER_VERSION"].as_str(), tv["ELAGER_REV"].as_str(), tv["BOARD"].as_str()), (Some("v1.1-B"), Some("1.1"), Some("B"), Some("Mic")));
+        assert_eq!(r2.commit, crate::gitrepo::tag_commit(&dir, "v1.1-B").await.unwrap());
+        let diff = git(&dir, &["diff", "v1.0-A", "v1.1-B", "--", "Board.kicad_pro"]);
+        assert_eq!(diff.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")).count(), 3, "{diff}");
+
+        // rollback of the commit (as after a failed database step)
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        unfreeze(&db, &actor, pj).await.unwrap();
+        let vars = crate::kicadvars::vars("2.0", "A", "v2.0-A", chrono::Local::now().date_naive(), pj);
+        let (new, _) = crate::kicadvars::commit(&dir, &head, &vars, "x", &("t".into(), "t@x".into())).await.unwrap().unwrap();
+        let m = crate::kicadvars::advance(&dir, None, &head, &new).await.unwrap();
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), new);
+        crate::kicadvars::undo(&dir, &m).await;
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+        assert_eq!(pro_vars(&std::fs::read_to_string(dir.join("Board.kicad_pro")).unwrap())["ELAGER_TAG"], "v1.1-B");
+    }
+
+    /// A variant line gets its own values on its branch; the folder (main) stays.
+    #[tokio::test]
+    async fn variant_release_writes_text_variables_on_its_branch() {
+        if !std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        use super::super::variants::{self, NewVariant};
+        let (d, db, a) = setup().await;
+        let dir = d.path().join("Board");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("Board.kicad_pro"), PRO).unwrap();
+        std::fs::write(dir.join("Board.kicad_sch"), "rev A").unwrap();
+        let pj = ins(&db, "projekt", data! {"bezeichnung" => "Board"}).await;
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        let mut actor = a.clone();
+        actor.computer = "pc".into();
+        init_repo(&db, &actor, pj, &dir).await.unwrap();
+        let main_head = git(&dir, &["rev-parse", "HEAD"]);
+        let nv = NewVariant { name: "RPI".into(), base: Some("main".into()), display_name: None };
+        variants::create(&db, &actor, pj, &dir, &nv).await.unwrap();
+        let work = d.path().join("work");
+        let head = commit_on(&dir, &work, "variante/RPI", "RPI 1");
+        // KiCad lock files in the folder belong to the main line's working tree
+        std::fs::write(dir.join("~Board.kicad_pro.lck"), "{}").unwrap();
+        let r = NewRevision { variante: Some("RPI".into()), ..rev("1.0", "A") };
+        let rel = release(&db, &actor, pj, &r, Some(dir.clone())).await.unwrap();
+        let tagged = crate::gitrepo::tag_commit(&dir, "v1.0-RPI-A").await.unwrap().unwrap();
+        assert_eq!(rel.commit.as_deref(), Some(tagged.as_str()));
+        assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap(), Some(tagged.clone()));
+        assert_eq!(git(&dir, &["rev-parse", &format!("{tagged}^")]), head);
+        let tv = pro_vars(&git(&dir, &["show", "v1.0-RPI-A:Board.kicad_pro"]));
+        assert_eq!((tv["ELAGER_TAG"].as_str(), tv["ELAGER_REV"].as_str(), tv["ELAGER_CODE"].as_str()), (Some("v1.0-RPI-A"), Some("A"), Some(format!("EL-P{pj}").as_str())));
+        // the folder stays on main, untouched
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), main_head);
+        assert_eq!(std::fs::read_to_string(dir.join("Board.kicad_pro")).unwrap(), PRO);
+        // rollback of a branch move
+        let vars = crate::kicadvars::vars("2.0", "A", "v2.0-RPI-A", chrono::Local::now().date_naive(), pj);
+        let (new, _) = crate::kicadvars::commit(&dir, &tagged, &vars, "x", &("t".into(), "t@x".into())).await.unwrap().unwrap();
+        let m = crate::kicadvars::advance(&dir, Some("variante/RPI"), &tagged, &new).await.unwrap();
+        assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap().as_deref(), Some(new.as_str()));
+        crate::kicadvars::undo(&dir, &m).await;
+        assert_eq!(crate::gitrepo::branch_commit(&dir, "variante/RPI").await.unwrap(), Some(tagged));
     }
 
     /// Variants: a branch from a tag, releases per line with their own tags,

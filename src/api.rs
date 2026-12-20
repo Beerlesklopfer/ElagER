@@ -4786,8 +4786,24 @@ async fn project_release(
     if dir.is_some() {
         // the tag is written into the folder's repository (on a variant: its branch)
         check_line_lock(&st, id, b.variante.as_deref(), lock_writer(&access).as_deref()).await?;
+        check_kicad_closed(&st, id, b.variante.as_deref()).await?;
     }
     Ok(Json(domain::revisions::release(&st.db, &a, id, &b, dir).await?))
+}
+
+/// Refuses a release while line `variant` of project `id` is locked at all,
+/// also by the releasing user: the lock means KiCad has the project open (an
+/// elager-cli checkout or KiCad over WebDAV), and KiCad would write the old
+/// text variables back when saving ([`crate::kicadvars`]).
+pub async fn check_kicad_closed(st: &AppState, id: i64, variant: Option<&str>) -> anyhow::Result<()> {
+    let name = match domain::variants::is_main(variant) {
+        true => None,
+        false => Some(domain::variants::find(&st.db, id, variant).await?.name),
+    };
+    match domain::folderlocks::of_line(&st.db, &st.files, id, name.as_deref()).await? {
+        Some(lk) => Err(domain::conflict(format!("Projekt in KiCad schließen, dann freigeben (Sperre {} von {} seit {})", lk.shown(), lk.holder_shown(), lk.since_shown()))),
+        None => Ok(()),
+    }
 }
 
 /// Refuses a release on line `variant` (None: main line) of project `id`
