@@ -696,6 +696,9 @@ async fn check_credit(tx: &mut Tx, d: &IncomingDoc, brutto: Decimal) -> Result<(
     if o.art.is_some() || o.zahlungsart.as_deref() == Some(PRIVATE) {
         return Err(invalid(format!("Eingangsbeleg {nr}: {PRIVATE_CREDIT}")));
     }
+    if o.buchungsfall.as_deref() == Some(ASSET) {
+        return Err(invalid(format!("Eingangsbeleg {nr}: Gutschrift zu Anlagevermögen ({}) noch nicht unterstützt, siehe PLAN.md", o.belegnr)));
+    }
     if has_reference(&tx.schema) {
         let others = tx
             .query(
@@ -2278,12 +2281,17 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
             projekt_id: None,
             bewegung_id: None,
         };
+        let mut main_nr = None;
         if rest > Decimal::ZERO {
-            nrs.push(journal::post(&mut tx, actor, &p).await?);
+            let n = journal::post(&mut tx, actor, &p).await?;
+            main_nr = Some(n.clone());
+            nrs.push(n);
         }
-        // a fixed asset: its entry in the asset register, in the same transaction
+        // a fixed asset: its entry in the asset register, in the same transaction,
+        // with the journal date of the asset booking (the depreciation year follows it)
         if let Some(a) = &plan.anlage {
-            super::fixedassets::insert_tx(&mut tx, a, id, &plan.kontenrahmen, &plan.soll_konto).await?;
+            let n = main_nr.as_deref().ok_or_else(|| anyhow!("Eingangsbeleg {}: keine Buchung auf das Anlagekonto", d.belegnr))?;
+            super::fixedassets::insert_tx(&mut tx, a, id, &plan.kontenrahmen, &plan.soll_konto, n).await?;
         }
         // final invoice: the rest of the order against the booking case
         if let Some(c) = &clearing {

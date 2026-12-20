@@ -2825,6 +2825,7 @@ export default {
   'assets.amount': "Amortización",
   'assets.accounts': "Debe → haber",
   'assets.total': "Total",
+  'assets.booked_on': "contabilizado el {datum} (año de amortización)",
   'assets.booking_date': "Fecha de contabilización {datum}",
   'ledger.bookings_n': "{n} asientos",
   'ledger.account_missing': "La cuenta {konto} falta en el plan de cuentas",

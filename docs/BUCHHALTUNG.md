@@ -1166,11 +1166,19 @@ je Geschäftsjahr; Abgänge (Verkauf, Verschrottung, Entnahme) später.
   Gebucht wird je Anlage **AfA an Anlagekonto**, Belegart `Eigenbeleg`
   (Belegnummer = Buchungsnummer), Text „AfA <Jahr> <Belegnr> <Bezeichnung>“,
   Datum 31.12. des Jahres, im laufenden Jahr heute (nie in der Zukunft).
-  Digitales Wirtschaftsgut: die ganze AfA im Anschaffungsjahr; fehlt sie
-  in einem späteren Lauf, bucht ElagER sie nicht dort, sondern nennt die
-  Anlage („zuerst AfA buchen für <Anschaffungsjahr>“). Liegt das
-  Buchungsdatum in einer festgeschriebenen Periode, lehnt ElagER ab (die AfA
-  gehört in ihr Jahr; kein Verschieben in den ersten offenen Monat).
+  Digitales Wirtschaftsgut: die ganze AfA im Jahr der **Buchung auf das
+  Anlagekonto** (`elager_anlage.Buchungsdatum` = Journaldatum der Freigabe:
+  Belegdatum, Zahlungstag bei „schon bezahlt“/privat, bzw. der 1. des ersten
+  offenen Monats, wenn die Freigabe aus einer festgeschriebenen Periode
+  verschoben wurde) – nie vor der Anlagebuchung, sonst stünde das
+  Anlagekonto im Vorjahr negativ. Das `Anschaffungsdatum` (Belegdatum) bleibt
+  fürs Verzeichnis. Fehlt die AfA in einem späteren Lauf und ist ihr Jahr
+  noch offen, bucht ElagER sie nicht dort, sondern nennt die Anlage („zuerst
+  AfA buchen für <Jahr>“). Liegt das Buchungsdatum eines Laufs in einer
+  festgeschriebenen Periode, lehnt ElagER den Lauf ab; die AfA einer Anlage,
+  deren Jahr festgeschrieben ist, bucht der Lauf des **ersten offenen
+  Jahres** danach mit Hinweis („nachgeholt“, Steuerberater prüft) – keine
+  Sackgasse.
   Konto des Aufwands: Buchungsfall `afa` des Kontenrahmens der Anlage. Nie
   automatisch.
 - **Idempotent:** Jede AfA-Buchung steht mit Anlage und Jahr in
@@ -1702,5 +1710,5 @@ anzeigen ist noch offen.
 38. ~~Rücknahme einer Einlagerung~~: „Wareneingang zurücknehmen“ mit Gegenbuchung (Nutzer, 19.12.2026). Rücknahme nach der Rechnung lässt WE/RE im Soll, bis eine Gutschrift oder „WE/RE ausgleichen“ es ausgleicht: Steuerberater prüft.
 39. Nachbuchen alter Wareneingänge: nur ausgewählte, „prüfen“ bei freigegebenen Belegen des Lieferanten ab dem Eingangstag. Ob Eingänge vor Einführung der Buchhaltung überhaupt nachgebucht werden sollen (Aufwand schon über die Rechnung gebucht): Nutzer und Steuerberater entscheiden je Fall.
 40. ~~Anlagevermögen~~: Buchungsfall `anlage`, Anlagenverzeichnis, „AfA buchen“ je Jahr, nur „Digitales Wirtschaftsgut, Nutzungsdauer 1 Jahr“ (Nutzer, 20.12.2026; v47). Steuerberater prüft: die Methode (BMF 26.02.2021/22.02.2022, volle AfA im Anschaffungsjahr), welche Güter darunter fallen, die Konten SKR03 0490/4830 (lokale Quelle nennt sie anders) und SKR04 0690/6220, die EÜR-Zeile „AfA auf bewegliche Wirtschaftsgüter“, die Bewertung einer Sacheinlage als Anlage (privater Kaufpreis, bei Einlage binnen drei Jahren nach Anschaffung ggf. fortgeführte Kosten, § 6 Abs. 1 Nr. 5 EStG).
-41. Abgänge von Anlagen (Verkauf, Verschrottung, Entnahme ins Privatvermögen mit Restbuchwert), Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab.
-42. AfA in einem festgeschriebenen Jahr: ElagER lehnt ab statt in den ersten offenen Monat zu verschieben. Ob eine vergessene AfA nachgeholt werden darf und wie: Steuerberater prüft.
+41. Abgänge von Anlagen (Verkauf, Verschrottung, Entnahme ins Privatvermögen mit Restbuchwert), Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab, ebenso eine Gutschrift (gleich welcher Fall), deren ursprünglicher Beleg als Anlage gebucht ist („Gutschrift zu Anlagevermögen noch nicht unterstützt, siehe PLAN.md“).
+42. AfA in einem festgeschriebenen Jahr: der Lauf dieses Jahres wird abgelehnt; die AfA bucht der Lauf des ersten offenen Jahres danach (Hinweis „nachgeholt“). Ob eine so nachgeholte AfA steuerlich in diesem Jahr anzusetzen ist: Steuerberater prüft. Die AfA folgt dem Jahr der Anlagebuchung (Journaldatum), nicht dem Belegdatum – bei Rechnung im Dezember und Zahlung bzw. verschobener Freigabe im Januar also dem Folgejahr; ob das zum Zeitpunkt der Anschaffung (Lieferung) passt: Steuerberater prüft.

@@ -2871,6 +2871,7 @@ export default {
   'assets.amount': "AfA",
   'assets.accounts': "Soll → Haben",
   'assets.total': "Summe",
+  'assets.booked_on': "gebucht {datum} (AfA-Jahr)",
   'assets.booking_date': "Buchungsdatum {datum}",
   'ledger.bookings_n': "{n} Buchungen",
   'ledger.account_missing': "Konto {konto} fehlt im Kontenrahmen",

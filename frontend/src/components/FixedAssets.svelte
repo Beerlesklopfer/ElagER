@@ -59,7 +59,7 @@
           {#each assets as a (a.id)}
             <tr class:gone={a.status !== 'aktiv'}>
               <td>{a.bezeichnung}<div class="small muted">{a.afa_methode_text}</div></td>
-              <td>{date(a.anschaffungsdatum)}</td>
+              <td>{date(a.anschaffungsdatum)}{#if a.buchungsdatum && a.buchungsdatum !== a.anschaffungsdatum}<br /><span class="small muted">{t('assets.booked_on', { datum: date(a.buchungsdatum) })}</span>{/if}</td>
               <td class="mono">{#if a.belegnr}<a href={`#/sales/journal?eingangsbeleg=${a.eingangsbeleg_id}`}>{a.belegnr}</a>{:else}–{/if}</td>
               <td class="mono">{a.konto}</td>
               <td class="num mono">{euro(a.anschaffungskosten)}</td>

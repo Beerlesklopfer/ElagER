@@ -10,12 +10,19 @@
 //!   and cost of acquisition, the asset account the release debited, the
 //!   depreciation method and useful life, `Status` (`aktiv`; `storniert`
 //!   when the document is cancelled; `abgegangen` reserved for disposals,
-//!   not built yet). The book value is never stored: cost less the
+//!   not built yet), `Buchungsdatum` = the journal date of the asset
+//!   booking (the depreciation year follows it, not the document date).
+//!   The book value is never stored: cost less the
 //!   depreciation bookings not reversed.
 //! * `elager_anlage_afa` – which depreciation booking (journal row,
 //!   `Buchung_ID`, unique) belongs to which asset and fiscal year: the mark
 //!   that keeps the yearly run from booking an asset twice. A reversed
 //!   booking (storno in the journal) no longer counts.
+//! * The designations of SKR03 0490 and 4830 of an older seed (scka:
+//!   "Geleistete Anzahlungen und Anlagen im Bau", "Abschreibungen auf
+//!   Sachanlagen (außerplanmäßig)") become the new ones, once (marker
+//!   `konto_names_v47`) and only while the row still has the old built-in
+//!   name: a designation the user changed stays.
 //! * Booking cases `anlage` (asset account) and `afa` (depreciation expense)
 //!   for charts seeded before, once (marker `konto_cases_v47`); the EÜR line
 //!   of the depreciation account is set once where it is empty (marker
@@ -42,6 +49,9 @@ pub const CASES_V47: &str = "konto_cases_v47";
 pub const NEW_CASES_V47: &[&str] = &["anlage", "afa"];
 /// Marker in `elager_meta`: the EÜR line of the depreciation account was set.
 pub const AFA_LINE_V47: &str = "konto_afa_euer_v47";
+
+/// Marker in `elager_meta`: the designations of [`RENAMED_V47`] were checked.
+pub const NAMES_V47: &str = "konto_names_v47";
 /// The line of the Anlage EÜR the depreciation counts on (by name only, no
 /// line number – BUCHHALTUNG open point 16; Steuerberater prüft).
 pub const AFA_EUER_LINE: &str = "AfA auf bewegliche Wirtschaftsgüter";
@@ -50,6 +60,9 @@ const ANLAGE: &[Col] = &[
     ("Bezeichnung", Ty::Str(250), "NOT NULL"),
     // the document date (supplier's invoice, day of the contribution)
     ("Anschaffungsdatum", Ty::Date, "NOT NULL"),
+    // the journal date of the asset booking (payment day, or the first open
+    // month when the period was locked): the depreciation year follows it
+    ("Buchungsdatum", Ty::Date, ""),
     // what the release debited the asset account (small business: gross)
     ("Anschaffungskosten", Ty::Money, "NOT NULL"),
     ("Eingangsbeleg_ID", Ty::Int, "NOT NULL"),
@@ -111,6 +124,30 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
     TABLES.iter().flat_map(|t| s.iter().map(move |s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"))).collect()
 }
 
+/// SKR03 accounts whose built-in designation changed in v47: (account, old, new).
+pub const RENAMED_V47: &[(&str, &str, &str)] = &[
+    ("0490", "Geleistete Anzahlungen und Anlagen im Bau", "Sonstige Betriebs- und Geschäftsausstattung (Steuerberater prüft)"),
+    ("4830", "Abschreibungen auf Sachanlagen (außerplanmäßig)", "Abschreibungen auf Sachanlagen (Steuerberater prüft)"),
+];
+
+/// Renames the SKR03 rows of [`RENAMED_V47`] once, only where the old
+/// built-in designation is unchanged (the user's own name stays).
+fn renames(b: Backend) -> Vec<String> {
+    let dual = if b == Backend::MySql { " FROM DUAL" } else { "" };
+    let todo = format!("NOT EXISTS (SELECT 1 FROM elager_meta WHERE name = '{NAMES_V47}')");
+    let mut v: Vec<String> = RENAMED_V47
+        .iter()
+        .map(|(k, old, new)| {
+            format!(
+                "UPDATE elager_konto SET Bezeichnung = '{new}', Quelle = 'elager' WHERE Kontenrahmen = 'SKR03' AND Konto = '{k}' \
+                 AND Bezeichnung = '{old}' AND (Quelle IS NULL OR Quelle IN ('scka', 'gnucash')) AND {todo}"
+            )
+        })
+        .collect();
+    v.push(format!("INSERT INTO elager_meta (name, val, txt) SELECT '{NAMES_V47}', 1, 'Bezeichnungen SKR03 0490/4830 v47 angepasst'{dual} WHERE {todo}"));
+    v
+}
+
 /// The EÜR line of the account mapped to `afa`, once and only where the
 /// account has none yet (a user's own line stays; the chart rows of a new
 /// installation bring it along).
@@ -148,6 +185,7 @@ pub fn statements(b: Backend) -> Vec<String> {
     // the cases first: the EÜR line follows the account mapped to afa
     v.extend(add_cases(b, CASES_V47, NEW_CASES_V47, "Buchungsfälle v47 (Anlagevermögen, AfA) ergänzt"));
     v.extend(afa_line(b));
+    v.extend(renames(b));
     v
 }
 
@@ -163,7 +201,7 @@ mod tests {
                 assert!(s.contains(&format!("CREATE TABLE IF NOT EXISTS {t} (")), "{t} on {b:?}");
             }
             assert!(s.contains("elager_anlage_beleg_ux") && s.contains("elager_anlage_afa_buchung_ux"), "{b:?}");
-            assert!(s.contains(CASES_V47) && s.contains(AFA_LINE_V47), "{b:?}");
+            assert!(s.contains(CASES_V47) && s.contains(AFA_LINE_V47) && s.contains(NAMES_V47), "{b:?}");
             // no EleLa table: the CI runs it on databases without the EleLa schema
             assert!(!s.contains(" projekt ") && !s.contains(" adr "), "{b:?}");
             assert_eq!(uninstall_statements(b).is_empty(), b == Backend::Postgres);

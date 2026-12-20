@@ -2871,6 +2871,7 @@ export default {
   'assets.amount': "Depreciation",
   'assets.accounts': "Debit → credit",
   'assets.total': "Total",
+  'assets.booked_on': "booked {datum} (depreciation year)",
   'assets.booking_date': "Booking date {datum}",
   'ledger.bookings_n': "{n} bookings",
   'ledger.account_missing': "Account {konto} is missing from the chart",

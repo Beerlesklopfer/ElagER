@@ -140,18 +140,24 @@ pub(crate) fn plan_release(name: Option<&str>, fallback: &str, datum: NaiveDate,
     })
 }
 
-/// Writes the register entry of a released document (in the release's transaction).
-pub(crate) async fn insert_tx(tx: &mut Tx, p: &AssetPlan, eingangsbeleg_id: i64, chart: &str, konto: &str) -> Result<i64> {
+/// Writes the register entry of a released document (in the release's
+/// transaction); `buchungsnr` is the journal row that debited the asset
+/// account: its date (payment day, or moved out of a locked period) is the
+/// booking date the depreciation year follows.
+pub(crate) async fn insert_tx(tx: &mut Tx, p: &AssetPlan, eingangsbeleg_id: i64, chart: &str, konto: &str, buchungsnr: &str) -> Result<i64> {
+    let rows = tx.query(&format!("SELECT Belegdatum FROM {} WHERE Buchungsnr = ?", journal::TABLE), &[Value::Text(buchungsnr.into())]).await?;
+    let gebucht = rows.first().and_then(|r| super::invoice::date(r, "belegdatum")).ok_or_else(|| anyhow!("Buchung {buchungsnr} der Anlage nicht gefunden"))?;
     insert(
         tx,
         &format!(
-            "INSERT INTO {TABLE} (Bezeichnung, Anschaffungsdatum, Anschaffungskosten, Eingangsbeleg_ID, Kontenrahmen, Konto, AfA_Methode, Nutzungsdauer_Monate, Status) \
-             VALUES (?, ?, {}, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO {TABLE} (Bezeichnung, Anschaffungsdatum, Buchungsdatum, Anschaffungskosten, Eingangsbeleg_ID, Kontenrahmen, Konto, AfA_Methode, Nutzungsdauer_Monate, Status) \
+             VALUES (?, ?, ?, {}, ?, ?, ?, ?, ?, ?)",
             decimal::param(Scale::Money)
         ),
         vec![
             Value::Text(p.bezeichnung.clone()),
             Value::Date(p.anschaffungsdatum),
+            Value::Date(gebucht),
             dval(p.anschaffungskosten),
             Value::Int(eingangsbeleg_id),
             Value::Text(chart.into()),
@@ -207,6 +213,8 @@ pub struct Asset {
     pub id: i64,
     pub bezeichnung: String,
     pub anschaffungsdatum: Option<NaiveDate>,
+    /// journal date of the asset booking; the depreciation year follows it
+    pub buchungsdatum: Option<NaiveDate>,
     pub anschaffungskosten: Decimal,
     pub eingangsbeleg_id: i64,
     pub belegnr: Option<String>,
@@ -272,6 +280,7 @@ fn asset_of(r: &Row) -> Result<Asset> {
         id: r.int("id").ok_or_else(|| anyhow!("Anlage ohne ID"))?,
         bezeichnung: text(r, "bezeichnung"),
         anschaffungsdatum: super::invoice::date(r, "anschaffungsdatum"),
+        buchungsdatum: super::invoice::date(r, "buchungsdatum"),
         anschaffungskosten: m2(dec(r, "anschaffungskosten")?.unwrap_or_default()),
         eingangsbeleg_id: r.int("eingangsbeleg_id").unwrap_or_default(),
         belegnr: r.text("belegnr").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
@@ -297,7 +306,7 @@ async fn assets_tx(tx: &mut Tx, only_active: bool, lock: bool) -> Result<Vec<Ass
         tx.query(&format!("SELECT a.ID FROM {TABLE} a{cond} ORDER BY a.ID{suffix}"), &[]).await?;
     }
     let sql = format!(
-        "SELECT a.ID, a.Bezeichnung, a.Anschaffungsdatum, {}, a.Eingangsbeleg_ID, e.Belegnr, a.Kontenrahmen, a.Konto, a.AfA_Methode, \
+        "SELECT a.ID, a.Bezeichnung, a.Anschaffungsdatum, a.Buchungsdatum, {}, a.Eingangsbeleg_ID, e.Belegnr, a.Kontenrahmen, a.Konto, a.AfA_Methode, \
          a.Nutzungsdauer_Monate, a.Status, a.Abgang_Am FROM {TABLE} a LEFT JOIN {} e ON e.ID = a.Eingangsbeleg_ID{cond} \
          ORDER BY a.Anschaffungsdatum, a.ID",
         dcol(tx.backend, "a.Anschaffungskosten"),
@@ -383,6 +392,12 @@ pub struct Depreciation {
     pub buchungen: Vec<String>,
 }
 
+/// Whether 31.12. of `jahr` lies in a locked period.
+async fn year_locked(tx: &mut Tx, jahr: i32) -> Result<bool> {
+    let end = NaiveDate::from_ymd_opt(jahr, 12, 31).ok_or_else(|| invalid(format!("Jahr {jahr} ungültig")))?;
+    Ok(journal::shifted_date(tx, end).await?.is_some())
+}
+
 /// The run of year `jahr` without writing (in `tx`; `lock`: assets under row lock).
 async fn plan_tx(tx: &mut Tx, jahr: i32, lock: bool) -> Result<Depreciation> {
     require(&tx.schema)?;
@@ -406,7 +421,7 @@ async fn plan_tx(tx: &mut Tx, jahr: i32, lock: bool) -> Result<Depreciation> {
     if journal::shifted_date(tx, belegdatum).await?.is_some() {
         out.gesperrt = true;
         out.hinweise.push(format!(
-            "Der {} liegt in einer festgeschriebenen Periode: die AfA {jahr} lässt sich nicht mehr buchen (GoBD) – Steuerberater fragen",
+            "Der {} liegt in einer festgeschriebenen Periode: die AfA {jahr} lässt sich nicht mehr buchen (GoBD) – offene AfA bucht der Lauf des nächsten offenen Jahres nach (Steuerberater prüft)",
             super::einvoice::de_date(belegdatum)
         ));
     }
@@ -426,22 +441,39 @@ async fn plan_tx(tx: &mut Tx, jahr: i32, lock: bool) -> Result<Depreciation> {
         if rest <= Decimal::ZERO {
             continue;
         }
-        let Some(acquired) = a.anschaffungsdatum else { continue };
+        // the year of the asset booking (journal date), never the earlier document date
+        let Some(gebucht) = a.buchungsdatum.or(a.anschaffungsdatum) else { continue };
         let nr = a.belegnr.clone().unwrap_or_else(|| format!("Anlage {}", a.id));
+        let due = gebucht.year();
         let betrag = match a.afa_methode.as_str() {
-            // digital asset: everything in the year of acquisition
-            DIGITAL if acquired.year() == jahr => rest,
-            DIGITAL if acquired.year() < jahr => {
-                out.hinweise.push(format!(
-                    "{} ({nr}): die AfA des Anschaffungsjahres {} fehlt ({} offen) – zuerst „AfA buchen“ für {}",
-                    a.bezeichnung,
-                    acquired.year(),
-                    journal::money(rest),
-                    acquired.year()
-                ));
+            // digital asset: everything in the year of the asset booking …
+            DIGITAL if due > jahr => continue,
+            DIGITAL if gebucht > belegdatum => {
+                out.hinweise.push(format!("{} ({nr}): gebucht am {} – die AfA folgt danach", a.bezeichnung, super::einvoice::de_date(gebucht)));
                 continue;
             }
-            DIGITAL => continue,
+            DIGITAL => {
+                // … or, when that year is locked, in the first open year after it
+                let mut first_open = due;
+                while first_open < jahr && year_locked(tx, first_open).await? {
+                    first_open += 1;
+                }
+                if first_open < jahr {
+                    out.hinweise.push(format!(
+                        "{} ({nr}): die AfA {first_open} fehlt ({} offen) – zuerst „AfA buchen“ für {first_open}",
+                        a.bezeichnung,
+                        journal::money(rest)
+                    ));
+                    continue;
+                }
+                if due < jahr {
+                    out.hinweise.push(format!(
+                        "{} ({nr}): gebucht {due}, das Jahr ist festgeschrieben – die AfA wird {jahr} nachgeholt (Steuerberater prüft)",
+                        a.bezeichnung
+                    ));
+                }
+                rest
+            }
             other => {
                 out.hinweise.push(format!("{} ({nr}): AfA-Methode „{other}“ kennt ElagER noch nicht – nicht gebucht", a.bezeichnung));
                 continue;

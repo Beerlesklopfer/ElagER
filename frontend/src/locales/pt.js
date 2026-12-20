@@ -2825,6 +2825,7 @@ export default {
   'assets.amount': "Depreciação",
   'assets.accounts': "Débito → crédito",
   'assets.total': "Total",
+  'assets.booked_on': "lançado em {datum} (ano de depreciação)",
   'assets.booking_date': "Data do lançamento {datum}",
   'ledger.bookings_n': "{n} lançamentos",
   'ledger.account_missing': "A conta {konto} falta no plano de contas",

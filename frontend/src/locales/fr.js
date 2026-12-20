@@ -2825,6 +2825,7 @@ export default {
   'assets.amount': "Amortissement",
   'assets.accounts': "Débit → crédit",
   'assets.total': "Total",
+  'assets.booked_on': "comptabilisé le {datum} (année d’amortissement)",
   'assets.booking_date': "Date de comptabilisation {datum}",
   'ledger.bookings_n': "{n} écritures",
   'ledger.account_missing': "Le compte {konto} manque dans le plan comptable",

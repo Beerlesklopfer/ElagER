@@ -195,6 +195,27 @@ pub(crate) async fn suite(db: &Db, store: &Store, p: i64) {
     let cn = inc::create(db, &a, &f, None, false).await.unwrap();
     assert!(inc::release(db, &a, cn.id).await.unwrap_err().to_string().contains("Gutschrift zu einer Anlage"));
     inc::discard(db, &a, cn.id).await.unwrap();
+    // … and so is a credit note with another case referring to an asset's document
+    let mut f = doc(p, &nr("C2"), "2025-10-02", "50.00", "gwg", "Gutschrift Laptop");
+    f.insert("belegtyp".into(), json!("381"));
+    f.insert("bezug_id".into(), json!(laptop.id));
+    let cn = inc::create(db, &a, &f, None, false).await.unwrap();
+    let e = inc::release(db, &a, cn.id).await.unwrap_err().to_string();
+    assert!(e.contains("Gutschrift zu Anlagevermögen") && e.contains("PLAN.md"), "{e}");
+    inc::discard(db, &a, cn.id).await.unwrap();
+
+    // invoice of December, paid in January: the asset is booked in January,
+    // its depreciation follows that year (never before the asset booking)
+    let mut f = doc(p, &nr("J"), "2025-12-15", "800.00", "anlage", "Drucker");
+    f.insert("zahlungsart".into(), json!("privat"));
+    f.insert("bezahlt_am".into(), json!("2026-01-10"));
+    let jan = inc::create(db, &a, &f, None, false).await.unwrap();
+    inc::release(db, &a, jan.id).await.unwrap();
+    let x = super::list(db).await.unwrap().into_iter().find(|x| x.eingangsbeleg_id == jan.id).unwrap();
+    assert_eq!((x.anschaffungsdatum, x.buchungsdatum), (Some(date("2025-12-15")), Some(date("2026-01-10"))));
+    assert!(!preview(db, 2025).await.unwrap().positionen.iter().any(|l| l.anlage_id == x.id), "not before the asset booking");
+    assert!(preview(db, 2026).await.unwrap().positionen.iter().any(|l| l.anlage_id == x.id && l.betrag == d("800.00")));
+    inc::cancel(db, &a, jan.id, None).await.unwrap();
 }
 
 #[tokio::test]
@@ -231,6 +252,24 @@ async fn locked_year_is_refused() {
     let e = book(&db, &a, 2025).await.unwrap_err().to_string();
     assert!(e.contains("festgeschrieben"), "{e}");
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM {AFA_TABLE}")).await, 0);
+
+    // no dead end: the run of the next open year books what 2025 could not
+    // (with a note), and a document of December 2025 released after the lock
+    // (booked in January 2026) is depreciated in 2026
+    let y = inc::create(&db, &a, &doc(80, "L-10", "2025-12-15", "700.00", "anlage", "Server"), None, false).await.unwrap();
+    inc::release(&db, &a, y.id).await.unwrap();
+    let list = super::list(&db).await.unwrap();
+    let (nb, sv) = (list.iter().find(|l| l.eingangsbeleg_id == x.id).unwrap(), list.iter().find(|l| l.eingangsbeleg_id == y.id).unwrap());
+    assert_eq!((sv.anschaffungsdatum, sv.buchungsdatum), (Some(date("2025-12-15")), Some(date("2026-01-01"))));
+    let pv = preview(&db, 2026).await.unwrap();
+    assert!(!pv.gesperrt, "{pv:?}");
+    assert!(pv.positionen.iter().any(|l| l.anlage_id == nb.id && l.betrag == d("999.00")), "{pv:?}");
+    assert!(pv.positionen.iter().any(|l| l.anlage_id == sv.id && l.betrag == d("700.00")), "{pv:?}");
+    assert!(pv.hinweise.iter().any(|h| h.contains("Notebook") && h.contains("nachgeholt")), "{pv:?}");
+    assert!(!pv.hinweise.iter().any(|h| h.contains("Server")), "{pv:?}");
+    let done = book(&db, &a, 2026).await.unwrap();
+    assert_eq!(done.buchungen.len(), 2);
+    assert!(super::list(&db).await.unwrap().iter().all(|l| l.restbuchwert == d("0.00")));
 }
 
 /// v46 → v47: tables, the cases anlage/afa once (a user's deletion stays),
@@ -243,7 +282,11 @@ async fn upgrade_adds_fixed_assets() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR04' AND Buchungsfall = 'afa' AND Konto = '6220'").await, 1);
     db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Buchungsfall IN ('anlage', 'afa')").await.unwrap();
     db.execute_raw("UPDATE elager_konto SET EUER_Zeile = NULL WHERE Konto IN ('4830', '6220')").await.unwrap();
-    db.execute_raw(&format!("DELETE FROM elager_meta WHERE name IN ('{}', '{}')", ddl_anlage::CASES_V47, ddl_anlage::AFA_LINE_V47)).await.unwrap();
+    db.execute_raw(&format!("DELETE FROM elager_meta WHERE name IN ('{}', '{}', '{}')", ddl_anlage::CASES_V47, ddl_anlage::AFA_LINE_V47, ddl_anlage::NAMES_V47)).await.unwrap();
+    // an older seed: SKR03 0490/4830 with the old scka names
+    for (k, old, _) in ddl_anlage::RENAMED_V47 {
+        db.execute_raw(&format!("UPDATE elager_konto SET Bezeichnung = '{old}', Quelle = 'scka' WHERE Kontenrahmen = 'SKR03' AND Konto = '{k}'")).await.unwrap();
+    }
     db.execute_raw("UPDATE elager_meta SET val = 46 WHERE name = 'ddl_version'").await.unwrap();
     db.reload_schema().await.unwrap();
     assert_eq!(ddl::upgrade(&db).await.unwrap(), Some(46));
@@ -251,6 +294,12 @@ async fn upgrade_adds_fixed_assets() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Buchungsfall IN ('anlage', 'afa')").await, 4);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'anlage' AND Konto = '0490'").await, 1);
     assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM elager_konto WHERE Konto IN ('4830', '6220') AND EUER_Zeile = '{}'", ddl_anlage::AFA_EUER_LINE)).await, 2);
+    for (k, _, new) in ddl_anlage::RENAMED_V47 {
+        assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '{k}' AND Bezeichnung = '{new}' AND Quelle = 'elager'")).await, 1, "{k}");
+    }
+    // a name the user changed stays (even when the upgrade runs again without its marker)
+    db.execute_raw("UPDATE elager_konto SET Bezeichnung = 'Mein Anlagekonto' WHERE Kontenrahmen = 'SKR03' AND Konto = '0490'").await.unwrap();
+    db.execute_raw(&format!("DELETE FROM elager_meta WHERE name = '{}'", ddl_anlage::NAMES_V47)).await.unwrap();
     // the user's changes stay: a deleted case, an own EÜR line
     db.execute_raw("DELETE FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'anlage'").await.unwrap();
     db.execute_raw("UPDATE elager_konto SET EUER_Zeile = 'Eigene Zeile' WHERE Kontenrahmen = 'SKR03' AND Konto = '4830'").await.unwrap();
@@ -259,6 +308,7 @@ async fn upgrade_adds_fixed_assets() {
     ddl::upgrade(&db).await.unwrap();
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto_zuordnung WHERE Kontenrahmen = 'SKR03' AND Buchungsfall = 'anlage'").await, 0);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '4830' AND EUER_Zeile = 'Eigene Zeile'").await, 1);
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_konto WHERE Kontenrahmen = 'SKR03' AND Konto = '0490' AND Bezeichnung = 'Mein Anlagekonto'").await, 1);
     assert!(available(&*db.schema().await));
 }
 
