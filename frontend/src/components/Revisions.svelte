@@ -5,11 +5,16 @@
   // v<Version>-<Revision> in the git repository of the project folder.
   // Variants (lines beside main) are branches variante/<Name>; their versions are
   // tagged v<Version>-<Name>-<Revision> and released/frozen per line. `line` is the
-  // line the buttons act on (chosen in the project header).
+  // line the toolbar acts on (chosen in the project header or by a line's title).
+  // The revisions of all lines form one list, newest first, with a branch graph on
+  // the left (lib/branchgraph.js): a lane per line, its head row on top with the
+  // line's own actions (In KiCad öffnen, Neue Revision beginnen), a fork from the
+  // revision a variant was branched from; every revision can start a new branch.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
-  import { date, qty } from '../lib/format.js';
+  import { can } from '../lib/auth.svelte.js';
+  import { date, dateTime, qty } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import FormDialog from './FormDialog.svelte';
   import Modal from './Modal.svelte';
@@ -17,8 +22,11 @@
   import ReleaseFiles from './ReleaseFiles.svelte';
   import { checkFiles, uploadFiles } from '../lib/releasefiles.js';
   import { revView, setShowCancelled } from '../lib/revisionview.svelte.js';
+  import { branchGraph } from '../lib/branchgraph.js';
 
-  let { projectId, name = '', line = $bindable('main'), onchange = () => {} } = $props();
+  // kicad: from the project view, per line { available(l), readonly(), lock(l), open(l, readonly) }
+  // and per released revision { versionAvailable(), openVersion(id) } (read-only snapshot)
+  let { projectId, name = '', line = $bindable('main'), onchange = () => {}, kicad = null } = $props();
   let ov = $state(null);
   let busy = $state(false);
   let relOpen = $state(false);
@@ -31,9 +39,13 @@
   let seq = 0;
   async function load() {
     const n = ++seq, id = projectId;
-    try { const r = await api.get(`/projects/${id}/revisions`); if (n === seq) ov = r; } catch (e) { if (n === seq) fail(e); }
+    try { const r = await api.get(`/projects/${id}/revisions`); if (n === seq) { ov = r; loadFailed = false; } } catch (e) { if (n === seq) { loadFailed = true; fail(e); } }
   }
-  $effect(() => { projectId; ov = null; load(); loadFiles(); });
+  // the overview could not be read: the main line still opens in KiCad
+  let loadFailed = $state(false);
+  $effect(() => { projectId; ov = null; loadFailed = false; load(); loadFiles(); });
+  // changing branches, display names and frozen states needs the right "projekte"
+  const mayWrite = $derived(can('projekte'));
 
   // files attached to the releases (hardware and firmware) of the project
   let relfiles = $state(null);
@@ -62,12 +74,16 @@
   // cancelled revisions (status 4) stay in database and git, hidden unless shown
   const cancelledCount = $derived((ov?.versions ?? []).filter((v) => v.cancelled).length);
   const shown = $derived((ov?.versions ?? []).filter((v) => !v.cancelled || revView.showCancelled));
-  // versions grouped per line (one group without heading as long as there are no variants)
-  const groups = $derived(
-    lines.length > 1
-      ? lines.map((l) => ({ l, all: (ov?.versions ?? []).filter((v) => same(v.line, l.main ? 'main' : l.name)), vs: shown.filter((v) => same(v.line, l.main ? 'main' : l.name)) }))
-      : [{ l: null, all: ov?.versions ?? [], vs: shown }],
-  );
+  // all lines in one list with the branch graph (head rows first, then the revisions, newest first)
+  // without lines (an older version row, no repository) one head row for the main
+  // line all the same: "In KiCad öffnen" stays reachable
+  const graphLines = $derived(lines.length ? lines : [{ name: 'main', main: true, branch: repo?.branch ?? 'main', head: repo?.head ?? null, frozen: ov?.frozen ?? null, pseudo: true }]);
+  const graph = $derived(branchGraph(graphLines, shown, ov?.versions ?? []));
+  const LANE = 14, DOT_Y = 17;
+  const laneX = (k) => 8 + k * LANE;
+  const LANE_COLORS = ['var(--copper)', 'var(--mask)', 'var(--green)', 'var(--amber)', 'var(--red)', 'var(--ink-2)'];
+  const laneColor = (k) => LANE_COLORS[k % LANE_COLORS.length];
+  const lineFrozen = (l) => l?.frozen ?? (l?.main ? ov?.frozen : null) ?? null;
   const statusOpts = $derived((ov?.status_codes ?? []).map((c) => ({ value: c.code, label: `${c.kurz} – ${c.text}` })));
   const statusText = (s) => ov?.status_codes.find((c) => c.code === s)?.text ?? '';
   // next revision letter after the newest version
@@ -114,10 +130,14 @@
     }
     try { await load(); await loadFiles(); onchange(); } catch (e) { fail(e); }
   }
-  async function unfreeze() {
-    if (!(await ask({ title: t('revisions.unfreeze'), text: t('revisions.unfreeze_confirm', { v: frozenNow.label }), ok: t('revisions.unfreeze') }))) return;
+  // "Neue Revision beginnen" for line `l` (toolbar: the chosen line; head row: that line)
+  async function unfreeze(l = cur) {
+    const f = l === cur ? frozenNow : lineFrozen(l);
+    if (!f) return;
+    const main = !l || l.main;
+    if (!(await ask({ title: t('revisions.unfreeze'), text: main ? t('revisions.unfreeze_confirm', { v: f.label }) : t('branches.unfreeze_confirm', { v: f.label, branch: l.branch }), ok: t('revisions.unfreeze') }))) return;
     busy = true;
-    try { await api.post(`/projects/${projectId}/revisions/unfreeze${qs({ variant: isMain ? null : curName })}`); toast(t('revisions.unfrozen')); await load(); onchange(); }
+    try { await api.post(`/projects/${projectId}/revisions/unfreeze${qs({ variant: main ? null : l.name })}`); toast(t('revisions.unfrozen')); await load(); onchange(); }
     catch (e) { fail(e); } finally { busy = false; }
   }
   async function initRepo() {
@@ -157,11 +177,14 @@
     { key: 'base', label: t('variants.base'), type: 'select', options: baseOpts, required: true, hint: t('variants.base_hint') },
     { key: 'display_name', label: t('variants.display_name'), max: 50, hint: t('variants.display_name_hint') },
   ]);
-  function openVariant() {
+  // `base`: a revision's tag ("Branch abzweigen" in its row); default: the newest
+  // released tag of the chosen line, else its head
+  let varBase = $state('');
+  function openVariant(base = null) {
     varError = null;
-    // default base: the newest released tag of the chosen line, else its head
     const tagged = (ov?.versions ?? []).find((v) => same(v.line, curName) && v.tag && v.tag_present);
-    varValues = { base: tagged ? tagged.tag : curName };
+    varBase = base ?? '';
+    varValues = { base: base ?? (tagged ? tagged.tag : curName) };
     varOpen = true;
   }
   async function createVariant(v) {
@@ -179,7 +202,7 @@
   const dnFields = $derived([{ key: 'display_name', label: t('variants.display_name'), max: 50, hint: t('variants.display_name_hint') }]);
   // line whose display name the dialog changes (toolbar: the chosen line, heading: that line)
   let dnLine = $state(null);
-  const lineKey = (l) => (!l || l.main ? 'main' : l.name);
+  const lineKey = (l) => (!l || l.main ? 'main' : l.name);  // the name as the server gives it (the address keeps its case)
   function openDisplayName(l = cur) { dnError = null; dnLine = l; dnValues = { display_name: l?.display_name ?? '' }; dnOpen = true; }
   async function saveDisplayName(v) {
     dnError = null;
@@ -247,18 +270,35 @@
   const fwFor = (vid) => (fw?.releases ?? []).filter((r) => r.hardware.some((h) => h.id === vid)).map((r) => r.tag);
 </script>
 
+<!-- "In KiCad öffnen" of a line: the branch itself, read-only when frozen (server), the lock's holder -->
+{#snippet kicadButtons(key, branch, f, lk)}
+  {#if kicad?.available(key)}
+    {@const ro = kicad.readonly()}
+    {#if f && ro}
+      <button class="btn small" onclick={() => kicad.open(key, true)} title={t('branches.open_frozen_hint', { branch })}>{t('projects.open_kicad')} ({t('branches.readonly')})</button>
+    {:else}
+      <button class="btn small" onclick={() => kicad.open(key)} title={lk ? t('projects.locked_by', { user: lk.user, since: dateTime(lk.since) }) : t('branches.open_hint', { branch })}>{t('projects.open_kicad')}</button>
+      {#if lk && ro}<button class="btn small quiet" onclick={() => kicad.open(key, true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>{/if}
+    {/if}
+  {/if}
+{/snippet}
+
+{#if !ov && loadFailed}
+  <p class="row small">{t('branches.no_overview')} {@render kicadButtons('main', 'main', null, kicad?.lock('main') ?? null)}</p>
+{/if}
+
 {#if ov}
   <div class="row">
     <h2 class="grow">{t('projects.tab.revisions')}{#if lines.length > 1 && cur} <span class="muted small">· {lineTitle(cur)}</span>{/if}</h2>
     {#if mayVariant}
-      <button class="btn" onclick={openVariant} disabled={busy} title={t('variants.new_hint')}>{t('variants.new')}</button>
+      <button class="btn" onclick={() => openVariant()} disabled={busy} title={t('variants.new_hint')}>{t('variants.new')}</button>
       <button class="btn" onclick={() => openDisplayName()} disabled={busy}>{t('variants.rename')}</button>
     {/if}
     {#if !isMain}
       <button class="btn" onclick={deleteVariant} disabled={busy} title={t('variants.delete_hint')}>{t('variants.delete')}</button>
     {/if}
     {#if frozenNow}
-      <button class="btn" onclick={unfreeze} disabled={busy}>{t('revisions.unfreeze')}</button>
+      <button class="btn" onclick={() => unfreeze()} disabled={busy}>{t('revisions.unfreeze')}</button>
     {:else if isMain}
       {#if noTag}
         <button class="btn" onclick={() => openRelease(true)} disabled={busy} title={t('revisions.without_tag_hint')}>{t('revisions.without_tag')}</button>
@@ -314,46 +354,65 @@
       {t('revisions.show_cancelled', { n: cancelledCount })}
     </label>
   {/if}
-  {#if ov.versions.length}
-    {#each groups as g (g.l?.name ?? '')}
-    {#if g.l}<h3 class:curline={same(g.l.main ? 'main' : g.l.name, curName)}>{lineTitle(g.l)}{#if !g.l.main} <span class="muted small mono">{g.l.branch}</span>{/if}
-      <button class="btn small quiet pencil" onclick={() => openDisplayName(g.l)} disabled={busy} title={t('variants.rename')} aria-label={`${t('variants.rename')} · ${lineTitle(g.l)}`}>✎</button></h3>{/if}
-    {#if g.vs.length}
-    <table class="data">
-      <thead><tr><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
+  {#if graph.rows.length}
+    <table class="data revs">
+      <thead><tr><th class="graph" style:width={`${laneX(graph.lanes) + 2}px`}><span class="sr-only">{t('branches.graph')}</span></th><th>{t('revisions.version')}</th><th>{t('revisions.tag')}</th><th>{t('common.status')}</th><th>{t('common.date')}</th><th>{t('docs.editor')}</th><th>{t('common.name')}</th><th>{t('revisions.firmware')}</th><th>{t('relfiles.title')}</th><th></th></tr></thead>
       <tbody>
-        {#each g.vs as v (v.row.id)}
-          <tr class:current={wasFrozen(v.row.id)} class:cancelled={v.cancelled}>
-            <td class="mono"><strong>{v.label}</strong></td>
-            <td class="mono small">
-              {#if v.tag}
-                {v.tag}
-                {#if repo?.repo}
-                  {#if !v.tag_present}<span class="bad" title={t('revisions.tag_missing_hint')}> ⚠ {t('revisions.tag_missing')}</span>
-                  {:else if v.tag_moved}<span class="bad" title={t('revisions.tag_moved_hint')}> ⚠ {t('revisions.tag_moved')}</span>{/if}
-                {/if}
-                {#if v.commit}<div class="muted">{short(v.commit)}</div>{/if}
-              {:else}–{/if}
-            </td>
-            <td>{statusText(v.row.status)}</td>
-            <td class="mono small">{date(v.row.datum)}</td>
-            <td>{v.row.bearbeiter ?? ''}</td>
-            <td>{v.row.bezeichnung ?? ''}{#if v.row.beschreibung}<div class="muted small pre">{v.row.beschreibung}</div>{/if}</td>
-            <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
-            <td class="small"><ReleaseFiles {projectId} kind="hw" refId={v.row.id} overview={relfiles} label={v.tag ?? v.label} projectName={name} onchange={loadFiles} /></td>
-            <td class="num rowbtns">
-              <button class="btn small quiet" onclick={() => openEdit(v)} disabled={busy} title={t('revisions.edit_hint')}>✎ {t('common.edit')}</button>
-              {#if same(v.line, 'main')}<button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>{/if}
-              {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
-            </td>
-          </tr>
+        {#each graph.rows as r (r.kind === 'head' ? `h-${r.lane}` : `v-${r.v.row.id}`)}
+          {#if r.kind === 'head'}
+            {@const l = r.line}
+            {@const f = lineFrozen(l)}
+            {@const lk = kicad?.lock(lineKey(l)) ?? null}
+            <tr class="headrow" class:curline={same(lineKey(l), curName)}>
+              <td class="graph">{@render lanes(r)}</td>
+              <td colspan="8">
+                <button class="linkbtn" onclick={() => (line = lineKey(l))} title={t('branches.choose_hint')}><strong>{lineTitle(l)}</strong></button>
+                {#if mayVariant && mayWrite && !l.pseudo}<button class="btn small quiet pencil" onclick={() => openDisplayName(l)} disabled={busy} title={t('variants.rename')} aria-label={`${t('variants.rename')} · ${lineTitle(l)}`}>✎</button>{/if}
+                <span class="mono small">{l.branch}{#if l.head} · HEAD {short(l.head)}{/if}{#if l.base} · {t('variants.from', { base: l.base })}{/if}</span>
+                <div class="small">
+                  {#if f}<span class="frozenmark">{t('branches.frozen_at', { v: f.label })}</span>{:else}<span class="muted">{t('branches.editable')}</span>{/if}
+                  {#if lk}<span class="lockmark" title={lk.path ?? ''}>🔒 {t('projects.locked_by', { user: lk.user, since: dateTime(lk.since) })}{#if lk.workstation} {t('projects.locked_at', { workstation: lk.workstation })}{/if}</span>{/if}
+                </div>
+              </td>
+              <td class="num rowbtns">
+                {@render kicadButtons(lineKey(l), l.branch, f, lk)}
+                {#if f && mayWrite}<button class="btn small" onclick={() => unfreeze(l)} disabled={busy}>{t('revisions.unfreeze')}</button>{/if}
+              </td>
+            </tr>
+          {:else}
+            {@const v = r.v}
+            <tr class:current={wasFrozen(v.row.id)} class:cancelled={v.cancelled}>
+              <td class="graph">{@render lanes(r)}</td>
+              <td class="mono"><strong>{v.label}</strong></td>
+              <td class="mono small">
+                {#if v.tag}
+                  {v.tag}
+                  {#if repo?.repo}
+                    {#if !v.tag_present}<span class="bad" title={t('revisions.tag_missing_hint')}> ⚠ {t('revisions.tag_missing')}</span>
+                    {:else if v.tag_moved}<span class="bad" title={t('revisions.tag_moved_hint')}> ⚠ {t('revisions.tag_moved')}</span>{/if}
+                  {/if}
+                  {#if v.commit}<div class="muted">{short(v.commit)}</div>{/if}
+                {:else}–{/if}
+              </td>
+              <td>{statusText(v.row.status)}</td>
+              <td class="mono small">{date(v.row.datum)}</td>
+              <td>{v.row.bearbeiter ?? ''}</td>
+              <td>{v.row.bezeichnung ?? ''}{#if v.row.beschreibung}<div class="muted small pre">{v.row.beschreibung}</div>{/if}</td>
+              <td class="mono small" title={t('revisions.firmware_hint')}>{fwFor(v.row.id).join(', ') || '–'}</td>
+              <td class="small"><ReleaseFiles {projectId} kind="hw" refId={v.row.id} overview={relfiles} label={v.tag ?? v.label} projectName={name} onchange={loadFiles} /></td>
+              <td class="num rowbtns">
+                <button class="btn small quiet" onclick={() => openEdit(v)} disabled={busy} title={t('revisions.edit_hint')}>✎ {t('common.edit')}</button>
+                {#if same(v.line, 'main')}<button class="btn small quiet" onclick={() => showBom(v)}>{t('projects.bom')}</button>{/if}
+                {#if v.commit && v.tag_present}<button class="btn small quiet" onclick={() => download(v)} disabled={busy}>ZIP</button>{/if}
+                {#if v.commit && v.tag_present && kicad?.versionAvailable()}<button class="btn small quiet" onclick={() => kicad.openVersion(v.row.id)} title={t('branches.open_version_hint', { tag: v.tag ?? v.label })}>{t('projects.open_kicad')} ({t('branches.readonly')})</button>{/if}
+                {#if mayVariant && mayWrite && v.tag && v.tag_present}<button class="btn small quiet" onclick={() => openVariant(v.tag)} disabled={busy} title={t('branches.fork_hint', { tag: v.tag })}>{t('branches.fork')}</button>{/if}
+              </td>
+            </tr>
+          {/if}
         {/each}
       </tbody>
     </table>
-    {:else}
-    <p class="empty small">{g.all.length ? t('revisions.only_cancelled') : t('revisions.empty')}</p>
-    {/if}
-    {/each}
+    {#if !ov.versions.length}<p class="empty small">{t('revisions.empty')}</p>{:else if !shown.length}<p class="empty small">{t('revisions.only_cancelled')}</p>{/if}
   {:else}
     <p class="empty">{t('revisions.empty')}</p>
   {/if}
@@ -367,10 +426,35 @@
   <Firmware {projectId} refresh={ov.versions.length} onload={(r) => (fw = r)} {relfiles} onfiles={loadFiles} projectName={name} />
 {/if}
 
-<FormDialog bind:open={varOpen} title={t('variants.new')} fields={varFields} values={varValues} onsave={createVariant} saveLabel={t('variants.new')} error={varError} />
+<FormDialog bind:open={varOpen} title={varBase ? t('branches.fork_title', { tag: varBase }) : t('variants.new')} fields={varFields} values={varValues} onsave={createVariant} saveLabel={t('variants.new')} error={varError} />
 <FormDialog bind:open={dnOpen} title={`${t('variants.rename')} · ${dnLine ? lineTitle(dnLine) : ''}`} fields={dnFields} values={dnValues} onsave={saveDisplayName} error={dnError} />
 <FormDialog bind:open={edOpen} title={t('revisions.edit_title', { v: edVersion?.label ?? '' })} fields={edFields} values={edValues} onsave={saveEdit} error={edError} />
 <FormDialog bind:open={relOpen} title={withoutTag ? t('revisions.without_tag') : isMain ? t('revisions.release') : `${t('revisions.release')} · ${curName}`} fields={relFields} values={relValues} onsave={release} saveLabel={t('revisions.release')} error={relError} extra={relfiles?.upload_allowed ? pickFiles : null} />
+
+<!-- the branch graph of one row: lanes passing by, the dot (head ring or revision), forks leaving upwards -->
+{#snippet lanes(r)}
+  {@const head = r.kind === 'head'}
+  {@const f = head ? lineFrozen(r.line) : null}
+  {@const lbl = head
+    ? `${t('branches.head')} ${r.line.branch}${r.line.head ? ` ${short(r.line.head)}` : ''}${f ? ` · ${t('branches.frozen_at', { v: f.label })}` : ''}`
+    : `${r.v.label}${r.v.tag ? ` · ${r.v.tag}` : ''} · ${statusText(r.v.row.status)}${r.v.cancelled ? ` (${t('revisions.cancelled_mark')})` : ''}`}
+  <svg class="lanes" role="img" aria-label={lbl}>
+    <title>{lbl}</title>
+    {#each [...r.segs] as [k, sg] (k)}
+      {#if sg.up}<line x1={laneX(k)} x2={laneX(k)} y1="0" y2={DOT_Y} stroke={laneColor(k)} />{/if}
+      {#if sg.down}<line x1={laneX(k)} x2={laneX(k)} y1={DOT_Y} y2="100%" stroke={laneColor(k)} />{/if}
+    {/each}
+    {#each r.forks as k (k)}
+      <path d={`M ${laneX(r.lane)} ${DOT_Y} C ${laneX(r.lane)} ${DOT_Y - 9}, ${laneX(k)} ${DOT_Y - 8}, ${laneX(k)} 0`} fill="none" stroke={laneColor(k)} />
+    {/each}
+    {#if head}
+      <circle class="headdot" cx={laneX(r.lane)} cy={DOT_Y} r="5" stroke={laneColor(r.lane)} />
+      {#if f}<circle cx={laneX(r.lane)} cy={DOT_Y} r="2" fill={laneColor(r.lane)} />{/if}
+    {:else}
+      <circle class:dim={r.v.cancelled} class:frozendot={wasFrozen(r.v.row.id)} cx={laneX(r.lane)} cy={DOT_Y} r={wasFrozen(r.v.row.id) ? 5 : 4} fill={laneColor(r.lane)} />
+    {/if}
+  </svg>
+{/snippet}
 
 {#snippet pickFiles()}
   <label class="pickfiles">
@@ -414,7 +498,20 @@
   .showcancelled { display: inline-flex; gap: var(--s2); align-items: center; margin: var(--s3) 0 0; color: var(--ink-2); }
   .rowbtns { white-space: nowrap; }
   .pre { white-space: pre-line; }
-  h3.curline { color: var(--copper); }
-  h3 .pencil { margin-left: var(--s2); vertical-align: middle; }
+  /* branch graph: a narrow column left of the revision columns, one lane per line */
+  table.revs td.graph, table.revs th.graph { padding: 0; position: relative; }
+  .lanes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .lanes line, .lanes path { stroke-width: 2; }
+  .lanes .headdot { fill: var(--silk); stroke-width: 2; }
+  .lanes .frozendot { stroke: var(--ink); stroke-width: 1.5; }
+  .lanes .dim { opacity: 0.35; }
+  tr.headrow td { background: var(--silk); }
+  tr.headrow.curline .linkbtn { color: var(--copper); }
+  .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+  .linkbtn:hover { text-decoration: underline; }
+  .pencil { margin: 0 var(--s2) 0 2px; vertical-align: middle; }
+  .frozenmark { color: var(--copper-2); font-weight: 700; margin-right: var(--s3); }
+  .lockmark { color: var(--red); }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .pickfiles { display: grid; gap: 2px; font-size: 0.86rem; color: var(--ink-2); margin-top: var(--s3); }
 </style>

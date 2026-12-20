@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Branching in der Revisionsansicht (`feat/branching-ui`)
+
+- **„In KiCad öffnen“ wandert in den Branch:** Der Knopf im Projektkopf entfällt. Im Reiter „Revisionen“ hat jeder Branch (Hauptlinie `main`, Varianten `variante/<Name>`) eine eigene Kopfzeile mit Zweig, `HEAD`-Commit, Ausgangsstand, Zustand (eingefroren/in Bearbeitung) und Sperre sowie den eigenen Knöpfen **In KiCad öffnen** (genau dieser Branch, `&variant=<Name>`; eingefroren nur lesend, gesperrt zusätzlich „Nur lesen öffnen“) und **Neue Revision beginnen** (wenn eingefroren). Die Link-Logik (`kicadLinkHref`, `KicadLinkDialog`) bleibt eine, sie bekommt nur die Linie als Parameter. Die Auswahl „Linie“ im Kopf bleibt für Stückliste, 3D, Gerber und Dateien; ein Klick auf den Branch-Titel wählt sie ebenfalls.
+- **Branch abzweigen:** Jede Revision mit Tag (auch stornierte, wenn eingeblendet) hat **Branch abzweigen** – der Dialog zum Anlegen öffnet mit ihr als Ausgangsstand (z. B. `v1.1-B`), Tooltip „Neuer Branch ab v1.1-B (Variante)“. „Variante anlegen“ heißt jetzt **Branch anlegen** (alle fünf Sprachen).
+- **Branch-Graph:** Die Revisionen aller Linien stehen in einer gemeinsamen Liste, neueste oben, mit einem Graphen links neben den Spalten: eine farbige Spur je Branch, ein Punkt je Revision, ein Ring für den `HEAD` (mit Punkt: eingefroren), ein Bogen von der Revision, aus der eine Variante abzweigt (Basis-Tag, sonst Basis-Commit, sonst die letzte Revision der Elternlinie vor dem Anlegen). Stornierte Revisionen blass; jeder Punkt hat Titel/`aria-label` mit Version, Tag und Status. Reines SVG, keine neue Abhängigkeit; Berechnung in `frontend/src/lib/branchgraph.js` mit Tests (`branchgraph.test.js`).
+- **Kopf-Knopf umgezogen:** „In KiCad öffnen“ und „Nur lesen öffnen“ stehen nicht mehr im Projektkopf, sondern in den Kopfzeilen der Branches. Ohne Linien (ältere Versionszeile) gibt es eine Kopfzeile für die Hauptlinie, bei nicht lesbarer Übersicht einen Hinweis mit dem Knopf.
+- **Freigegebenen Stand öffnen:** Jede Revision mit Tag hat „In KiCad öffnen (nur lesen)“ – öffnet ihre schreibgeschützte Kopie (lokal den Ordner, auf dem Server über WebDAV), wie bisher die gewählte „Version“ im Kopf.
+- **Rechte:** „Branch abzweigen“, „Neue Revision beginnen“ (Kopfzeile) und ✎ nur mit Recht `projekte`; ✎ nur mit Repository.
+- **Handbuch:** KiCad → „Branches in der Revisionsansicht“, „In KiCad öffnen“ und „Nur lesen“ angepasst.
+
 ### 2026-12-20 – Kontenrahmen-Verwaltung (`feat/kontenrahmen-verwaltung`)
 
 - **Einstellungen → Kontenrahmen** (neuer Reiter, Recht `einstellungen`): alle Konten des Kontenrahmens mit Suche und Filtern (Typ, Klasse, EÜR-Zeile, Herkunft scka/GnuCash/ElagER/Zuordnung/eigen, bebucht ja/nein, aktiv, „Steuerberater prüft“), Abzeichen für „StB prüft“, „deaktiviert“ und „geändert“ (weicht von der Vorlage ab).
