@@ -1,6 +1,6 @@
 # Ausbaustufen: ElagER Lager und ElagER ERP
 
-Konzept, Stand 19.12.2026 (`development` bei bf275b7, Version 0.5.0, DDL v45;
+Konzept, Stand 19.12.2026 (`development` bei 291d022, Version 0.5.0, DDL v46;
 erste Fassung bei e67c296/DDL v40, Zahlen in 1.1 wo vermerkt von dort).
 Nur Planung – dieses Dokument ändert keinen Code.
 
@@ -50,18 +50,18 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 
 | Bereich | gesamt | L | E | G / ? |
 | :--- | ---: | ---: | ---: | ---: |
-| `src/domain/*` (Module in `domain/mod.rs`) | 70 | 39 | 29 | 2 (`address_emails` ?, `projectorders` G) |
+| `src/domain/*` (Module in `domain/mod.rs`) | 71 | 40 | 29 | 2 (`address_emails` ?, `projectorders` G) |
 | übrige Rust-Module `src/*.rs` (ohne Tests) | 42 | 30 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
-| DDL-Dateien `src/db/ddl*.rs` | 14 | 2 (`ddl.rs` Kern, `ddl_backup.rs`) | 12 | – |
-| REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 326 | ≈ 184 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
-| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 210 | 128 | 81 | 1 (`project_orders`) |
-| Svelte-Komponenten `frontend/src/components` | 82 | 59 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
+| DDL-Dateien `src/db/ddl*.rs` | 15 | 3 (`ddl.rs` Kern, `ddl_backup.rs`, `ddl_location.rs`) | 12 | – |
+| REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 328 | ≈ 186 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
+| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 212 | 130 | 81 | 1 (`project_orders`) |
+| Svelte-Komponenten `frontend/src/components` | 83 | 60 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
 | Handbuchseiten `site/content/handbuch` | 17 | 11 | 5 | 1 (`ki-mcp.md`) |
 | Rust-Testfunktionen (`#[test]`/`#[tokio::test]`, Stand e67c296) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
 | Rust-Quelltext (Zeilen, `src/**/*.rs`, Stand e67c296) | ≈ 128 000 | ≈ 90 000 | ≈ 38 000 | (+ ERP-Anteil in `api.rs`, `mcp.rs`) |
 
-Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (305),
+Zählweise: Routen aus den `.route("…")`-Aufrufen in `src/api.rs` (307),
 `src/mailapp/api.rs` (16) und `src/kicadhttp.rs` (5, KiCad-HTTP-Bibliothek, L); ERP = Pfade unter `/sales/` (seit e67c296 dazu
 Bankabgleich, WE/RE, KI-Lesen von Eingangsbelegen), `/purchase-orders`,
 `/order-confirmations`, `/company`, `/mail-accounts`, `/me/mail-account`,
@@ -71,7 +71,8 @@ Bankabgleich, WE/RE, KI-Lesen von Eingangsbelegen), `/purchase-orders`,
 MCP-Werkzeuge aus `tools()` in `src/mcp.rs`; seit e67c296 neu im ERP
 `*_order_confirmation(s)`, `bank_*`, `goods_received_not_invoiced`,
 `settle_goods_receipts`, `backfill_goods_receipts`, `read_incoming_document_ai`,
-im Lager `delivery_lines`, `reverse_goods_receipt`. Der ERP-Anteil von
+im Lager `delivery_lines`, `reverse_goods_receipt`, `set_project_location`, `kit_project`;
+Lager-Routen neu `/projects/{id}/kit`, `/boxes/{id}/projects` (Lagerort und Bestückerkiste von Projekten). Der ERP-Anteil von
 `api.rs` (6 953 Zeilen) und `mcp.rs` (5 743 Zeilen) liegt grob bei einem Drittel.
 
 ### 1.2 Rust: Fachlogik `src/domain/`
@@ -83,7 +84,7 @@ Kistenvorlage), `cadfiles`, `codes`, `datasheet_text`, `datasheets`, `ecad`,
 Referenzprüfung), `orders` (EleLa `bestellen`), `parts`, `photos`, `printers`
 (+ `printers/`), `projects`, `projecttrash`, `projectzip`, `render`, `reserve`,
 `revisions`, `scan`, `scancode`, `search`, `sheet`, `stock`, `stockvalue`,
-`delivery` (Wareneingang), `kicadlib` (KiCad-HTTP-Bibliothek),
+`delivery` (Wareneingang), `kicadlib` (KiCad-HTTP-Bibliothek), `projectlocation` (Lagerort von Projekten),
 `validate` (Prüfziffern USt-IdNr./IBAN/BIC), `variants`, `wiki`.
 
 **ERP (E):** `sales` (Nummernkreise, USt-Sätze), `sales_company` (Betrieb,
@@ -117,7 +118,7 @@ aus `ddl_sales`), `projectorders` (G, siehe 1.9).
 
 ### 1.4 Datenbank-Erweiterung `src/db/ddl*.rs`
 
-Heute ein linearer Zähler `elager_meta.ddl_version` (= `DDL_VERSION` 45);
+Heute ein linearer Zähler `elager_meta.ddl_version` (= `DDL_VERSION` 46);
 `upgrade_statements` führt **alle** Blöcke idempotent aus, `uninstall_statements`
 entfernt alle.
 
@@ -145,6 +146,7 @@ entfernt alle.
 | v43 | WE/RE: `elager_buchung.Bewegung_ID`, Buchungsfall `we_re_verrechnung` (`ddl_journal.rs`) | E |
 | v44 | Auftragsbestätigungen `elager_auftragsbestaetigung*` (`ddl_orderconf.rs`) | E |
 | v45 | `elager_beleg_bearbeiter`, `elager_mail_vorlage`, `elager_mailkonto.Benutzer_ID`, `Konto` in den Versandprotokollen; **Profilspalten in der Kern-Tabelle `elager_benutzer`** (`Anzeigename`, `Email`, `Telefon`, `Funktion`) (`ddl_sender.rs`) | E (Kern-Spalten: K16) |
+| v46 | `elager_projekt_lagerort` (Fach der Projektkiste, `ddl_location.rs`) | L |
 
 ### 1.5 Frontend `frontend/src/`
 
@@ -158,7 +160,7 @@ entfernt alle.
   `MailAddressField`, `MailCompose`, `MailSettings`, `ManualBooking`,
   `OfferSettings`, `Offers`, `OwnReceiptDialog`, `ProjectMails`, `ProjectResult`,
   `PurchaseOrders`, `BankReconciliation`, `GoodsNotInvoiced` (WE/RE),
-  `OrderConfirmations` (21). `GoodsReceipt` (Wareneingang) und `KicadHttpLib` sind L. `PdfPreview` ist generisch
+  `OrderConfirmations` (21). `GoodsReceipt` (Wareneingang), `KicadHttpLib` und `ProjectKit` sind L. `PdfPreview` ist generisch
   (L), wird heute aber nur von ERP-Komponenten benutzt.
 - **G:** `ProjectOrders` (Reiter „Bestellungen“ im Projekt).
 - **?:** `ProfileSettings` (eigenes Profil: Kontaktdaten aus `elager_benutzer`,
@@ -183,8 +185,8 @@ entfernt alle.
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
   `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“),
   `verfahrensdokumentation.md` E; `ki-mcp.md` G (Werkzeugliste nach Bereichen,
-  „210 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
-- `site/data/funktionen.toml` (Startseite) nennt 210 Werkzeuge.
+  „212 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
+- `site/data/funktionen.toml` (Startseite) nennt 212 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).
@@ -305,7 +307,7 @@ erp = [
 - **Router:** `#[cfg(feature = "erp")] let api = api.merge(crate::api_erp::routes());`
 - **MCP:** `tools()` hängt im ERP `mcp_erp::tools()` an; der Aufruf eines
   unbekannten Werkzeugs liefert wie heute „unbekanntes Werkzeug“. Werkzeugzahl:
-  Lager 128 (+ `project_orders`), ERP 210. Server-Hinweistext und Beschreibung von
+  Lager 130 (+ `project_orders`), ERP 212. Server-Hinweistext und Beschreibung von
   `version` nennen die Ausbaustufe.
 - **Daueraufgaben** (Perioden, Mail-Poller, Eingangsmail) nur im ERP (K5).
 - **Prüfung im CI:** `cargo check --no-default-features --all-targets` und
@@ -315,7 +317,7 @@ erp = [
 
 ```json
 "edition": "lager",          // oder "erp"
-"erp_ddl_version": 45,        // aus elager_meta, null = keine ERP-Tabellen
+"erp_ddl_version": 46,        // aus elager_meta, null = keine ERP-Tabellen
 "erp_tables": true            // DB enthält ERP-Daten (auch wenn diese Ausgabe sie nicht nutzt)
 ```
 
@@ -359,8 +361,8 @@ erp = [
 - Beide wie heute mit `GREATEST`/`MAX` hochgesetzt, nie gesenkt.
 
 **Bis zum Umbau** (PR 2) zählen Kern und ERP weiter linear in einem Zähler
-(heute v45). Jeder lineare Schritt ist fest einer Seite zugeordnet (Tabelle 1.4):
-Kern sind v1–v22, v28, v30 und v42, alle anderen ERP. Der Lager-Build führt von den
+(heute v46). Jeder lineare Schritt ist fest einer Seite zugeordnet (Tabelle 1.4):
+Kern sind v1–v22, v28, v30, v42 und v46, alle anderen ERP. Der Lager-Build führt von den
 linearen Schritten nur die Kern-Schritte aus und setzt danach `ddl_version` auf
 die Umstellungsversion N (die letzte lineare Nummer) – die dazwischen liegenden
 ERP-Nummern sind für ihn leer.

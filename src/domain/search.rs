@@ -126,6 +126,13 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
                     subtitle: r.text("lagerort").unwrap_or_default(),
                 });
             }
+            // the projects that live in the box or collect their material there
+            for p in super::projectlocation::projects_of_box(db, id).await? {
+                if hits.iter().any(|h| h.kind == "projekt" && h.id == p.projekt_id) {
+                    continue;
+                }
+                hits.push(Hit { kind: "projekt", id: p.projekt_id, bauteil_id: None, title: p.bezeichnung.clone(), subtitle: box_role(&p) });
+            }
         }
         None => {}
     }
@@ -225,8 +232,36 @@ pub async fn search(db: &Db, q: &str, limit: i64) -> Result<Vec<Hit>> {
         let rows = db.query(&format!("{sql} ORDER BY Bezeichnung LIMIT {lim}"), &params).await?;
         add(&mut hits, rows, kind, &|r| r.text("sub").unwrap_or_default());
     }
+    // projects by the name of their Projektkiste or Bestückerkiste (own value)
+    let rows = db
+        .query(
+            &format!(
+                "SELECT p.ID, p.Bezeichnung, k.Bezeichnung AS kiste, b.Bezeichnung AS bkiste FROM projekt p \
+                 LEFT JOIN kiste k ON k.ID = p.Kiste_ID LEFT JOIN kiste b ON b.ID = p.BKiste_ID \
+                 WHERE p.ID_ID_Version IS NULL{} AND (LOWER(k.Bezeichnung) LIKE ? OR LOWER(b.Bezeichnung) LIKE ?) \
+                 ORDER BY p.Bezeichnung LIMIT {lim}",
+                super::projects::not_trashed(&*db.schema().await, "p")
+            ),
+            &[like(q), like(q)],
+        )
+        .await?;
+    add(&mut hits, rows, "projekt", &|r| match (r.text("kiste"), r.text("bkiste")) {
+        (Some(k), _) if k.to_lowercase().contains(&q.to_lowercase()) => format!("Projektkiste {k}"),
+        (_, Some(b)) => format!("Bestückerkiste {b}"),
+        (Some(k), None) => format!("Projektkiste {k}"),
+        (None, None) => String::new(),
+    });
     hits.truncate((lim * 4) as usize);
     Ok(hits)
+}
+
+/// Subtitle of a project found by its box: „Projektkiste · Fach 3“ / „Bestückerkiste“.
+fn box_role(p: &super::projectlocation::BoxProject) -> String {
+    match (p.rolle, &p.fach) {
+        ("projektkiste", Some(f)) => format!("Projektkiste · Fach {f}"),
+        ("projektkiste", None) => "Projektkiste".into(),
+        _ => "Bestückerkiste".into(),
+    }
 }
 
 #[cfg(test)]

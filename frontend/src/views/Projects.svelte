@@ -35,6 +35,7 @@
   import ProjectZipUpload from '../components/ProjectZipUpload.svelte';
   import ProjectDelete from '../components/ProjectDelete.svelte';
   import ProjectTrash from '../components/ProjectTrash.svelte';
+  import ProjectKit from '../components/ProjectKit.svelte';
   import { uploadProjectZip, zipBlocked, zipResultText } from '../lib/projectzip.js';
   import { revView } from '../lib/revisionview.svelte.js';
 
@@ -61,6 +62,8 @@
   let moveOpen = $state(false);
   let deleteOpen = $state(false);
   let trashOpen = $state(false);
+  let kitOpen = $state(false);
+  let locOpen = $state(false);
   // deleting and restoring need the right "projekte" and a writable database
   const mayTrash = $derived(can('projekte') && !app.info?.readonly);
   function deleted() { go('projects'); loadList(); }
@@ -515,6 +518,30 @@
     const where = l.path ? { path: l.path } : { project: sel };
     try { await api.del(`/folder-lock${qs(where)}`); toast(t('projects.lock_released')); loadDetail(); } catch (e) { fail(e); }
   }
+  // storage location: Projektkiste (with compartment) and Bestückerkiste, own or
+  // inherited from a parent; changed in its own dialog (also when frozen: organisation)
+  const loc = $derived(d?.lagerort ?? null);
+  const boxOpts = $derived(opts(lookups.boxes));
+  const locFields = $derived([
+    { key: 'kiste_id', label: t('location.project_box'), type: 'select', options: boxOpts, numeric: true, wide: true, hint: t('location.project_box_hint') },
+    { key: 'kiste_fach', label: t('storage.compartment'), max: 40, hint: t('location.fach_hint') },
+    { key: 'bkiste_id', label: t('location.kitting_box'), type: 'select', options: boxOpts, numeric: true, wide: true,
+      hint: loc?.bestueckerkiste.eigen?.status != null ? `${t('location.kitting_hint')} ${t('location.status_ro', { n: loc.bestueckerkiste.eigen.status })}` : t('location.kitting_hint') },
+  ]);
+  const locValues = $derived({
+    // an id: only changed fields are sent
+    id: sel,
+    kiste_id: loc?.projektkiste.eigen?.kiste_id ?? null,
+    kiste_fach: loc?.projektkiste.eigen?.fach ?? '',
+    bkiste_id: loc?.bestueckerkiste.eigen?.kiste_id ?? null,
+  });
+  function editLocation() { if (!lookups.boxes.length) loadLookups().catch(() => {}); locOpen = true; }
+  async function saveLocation(v) {
+    // a cleared box goes as null; an emptied compartment too
+    if ('kiste_fach' in v) v.kiste_fach = String(v.kiste_fach ?? '').trim() || null;
+    try { await api.put(`/projects/${sel}`, v); toast(t('common.saved')); loadDetail(); } catch (e) { fail(e); throw e; }
+  }
+  const labelLocation = $derived(loc?.projektkiste.wirksam ? t('location.label', { text: loc.projektkiste.wirksam.text }) : '');
   const count = (k) => (k === 'bom' ? bomRows.length : k === 'docs' ? d?.dokumente.length : k === 'pictures' ? fotos.length : 0);
   const short = $derived(avail ? avail.lines.filter((l) => l.missing > 0).length : 0);
 </script>
@@ -576,6 +603,19 @@
             {#if d.projekt.info}<p class="info">{d.projekt.info}</p>{/if}
             {#if d.projekt.beschreibung}<p class="desc">{d.projekt.beschreibung}</p>{/if}
             {#if d.projekt.auftrag}<p class="muted small">{t('orders.order_no')}: {d.projekt.auftrag}</p>{/if}
+          {/if}
+          {#if loc}
+            <p class="loc small">
+              <span>{t('location.project_box')}:
+                {#if loc.projektkiste.wirksam}<a href={`#/storage/${loc.projektkiste.wirksam.kiste_id}`} class:inherited={!!loc.projektkiste.ueber}>{loc.projektkiste.wirksam.text}</a>{#if loc.projektkiste.ueber} <span class="muted">{t('location.via', { name: loc.projektkiste.ueber.bezeichnung })}</span>{/if}
+                {:else}<span class="muted">{t('location.none')}</span>{/if}
+              </span>
+              <span>{t('location.kitting_box')}:
+                {#if loc.bestueckerkiste.wirksam}<a href={`#/storage/${loc.bestueckerkiste.wirksam.kiste_id}`} class:inherited={!!loc.bestueckerkiste.ueber}>{loc.bestueckerkiste.wirksam.text}</a>{#if loc.bestueckerkiste.wirksam.status != null} <span class="muted" title={t('location.status_hint')}>({t('location.status', { n: loc.bestueckerkiste.wirksam.status })})</span>{/if}{#if loc.bestueckerkiste.ueber} <span class="muted">{t('location.via', { name: loc.bestueckerkiste.ueber.bezeichnung })}</span>{/if}
+                {:else}<span class="muted">{t('location.none')}</span>{/if}
+              </span>
+              {#if can('projekte') && !app.info?.readonly}<button class="btn small quiet" onclick={editLocation}>{t('location.edit')}</button>{/if}
+            </p>
           {/if}
           {#if d.frozen}<p class="frozen small">{t('revisions.frozen', { v: d.frozen.label })}{#if d.frozen.cancelled} <span class="bad">({t('revisions.cancelled_mark')})</span>{/if}</p>{/if}
           {#if folderLock}
@@ -647,6 +687,9 @@
             <label class="row small"><input type="checkbox" bind:checked={useRelated} />{t('projects.use_related')}</label>
             <button class="btn" onclick={produce} disabled={busy || (!avail.complete && !useRelated)}>{t('projects.produce')}</button>
             <button class="btn" onclick={orderMissing} disabled={busy || avail.complete}>{t('projects.order_missing')}</button>
+          {/if}
+          {#if isMainLine && can('bestand') && !app.info?.readonly}
+            <button class="btn" onclick={() => (kitOpen = true)} disabled={!loc?.bestueckerkiste.wirksam} title={loc?.bestueckerkiste.wirksam ? t('kit.hint') : t('kit.no_box')}>{t('kit.action')}</button>
           {/if}
         </div>
         {#if avail}
@@ -797,7 +840,7 @@
 <!-- a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it -->
 <KicadLinkDialog bind:open={kicadLinkOpen} url={isMainLine ? (kicadDav ?? '') : ''} variant={isMainLine ? '' : line} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
-  defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '',
+  defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '', lagerort: labelLocation,
     // the QR code EL-P<project> opens the project when scanned (an older version row: its project)
     code: `EL-P${d.projekt.id_id_version || d.projekt.id}` }} />{/if}
 {#snippet zipField()}
@@ -812,6 +855,8 @@
 <FormDialog bind:open={posOpen} title={posId ? t('common.edit') : t('projects.new_position')} fields={posFields} values={posValues} onsave={savePos} />
 <FormDialog bind:open={docOpen} title={docId ? t('common.edit') : t('docs.new')} fields={docFields} values={docValues} onsave={saveDoc} ondelete={docId ? deleteDoc : null} />
 <ProjectDelete bind:open={deleteOpen} project={d?.projekt} ondeleted={deleted} />
+<FormDialog bind:open={locOpen} title={t('location.title')} fields={locFields} values={locValues} onsave={saveLocation} />
+<ProjectKit bind:open={kitOpen} projectId={sel} {boards} ondone={() => { loadDetail(); avail = null; }} />
 <ProjectTrash bind:open={trashOpen} writable={mayTrash} onrestored={(id) => { loadList(); go('projects', id); }} />
 <BomImport bind:open={importOpen} projectId={sel} folder={isMainLine ? d?.projekt.handbuch : linePath} line={isMainLine ? 'main' : line} ondone={bomChanged} />
 
@@ -824,6 +869,8 @@
   .node { display: flex; align-items: stretch; padding-left: calc(var(--depth) * 14px); border-bottom: 1px solid var(--line); }
   .tog { flex: 0 0 22px; border: 0; background: none; cursor: pointer; color: var(--ink-3); padding: 0; }
   .crumbs a { color: var(--ink-2); }
+  .loc { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); align-items: baseline; margin: var(--s1) 0 0; }
+  .loc a.inherited { color: var(--ink-3); }
   .subs ul { margin: 0; padding-left: 1.2em; display: grid; gap: 2px; }
   .prow { display: grid; flex: 1; min-width: 0; width: 100%; text-align: left; border: 0; background: none; padding: var(--s2) var(--s3); cursor: pointer; border-left: 3px solid transparent; overflow-wrap: anywhere; }
   .prow:hover { background: #eef2f0; }
