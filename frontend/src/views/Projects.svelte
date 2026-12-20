@@ -118,7 +118,7 @@
   }
   // lines of the project: main and its variants (git branches variante/<Name>);
   // `line` is the one every view shows (BOM, 3D, Gerber, files), "open in KiCad"
-  // and the revisions tab act on; kept in the address (#/projects/24?line=RPI)
+  // and the revisions tab's toolbar act on; kept in the address (#/projects/24?line=RPI)
   let lines = $state([]);
   let line = $state('main');
   const sameLine = (a, b) => (a || 'main').toLowerCase() === (b || 'main').toLowerCase();
@@ -196,8 +196,9 @@
   const linePath = $derived(!isMainLine && lineSnap && lineSnap.id === sel && sameLine(lineSnap.line, line) ? lineSnap.path : null);
   // folder the views work on: a released version, the variant's head or the project folder (main)
   const viewPath = $derived(ver ? verPath : isMainLine ? d?.projekt.handbuch : linePath);
-  // "open in KiCad" always starts from the project folder (a variant: elager-cli checks out its branch)
-  const kicadPath = $derived(ver ? verPath : d?.projekt.handbuch);
+  // "open in KiCad" (per line in the revisions tab) always starts from the project
+  // folder (a variant: elager-cli checks out its branch)
+  const kicadPath = $derived(d?.projekt.handbuch);
 
   const sel = $derived(route.id ? Number(route.id) : null);
 
@@ -278,8 +279,12 @@
   // (elager://kicad?url=…&project=<id>). A project someone holds (folder lock) can be
   // opened read-only besides: `&readonly=1` makes elager-cli clone it without the lock
   // into its own copy, which is deleted after KiCad and never uploaded.
-  async function openKicad() {
-    if (!app.info?.local) return openKicadLink();
+  // `l`: the line (branch) to open, 'main' or a variant's name; each line of the
+  // revisions tab has its own button
+  async function openKicad(l = 'main', readonly = false) {
+    if (!app.info?.local) return openKicadLink(l, readonly);
+    // locally the folder is the main line; variants open only through elager-cli
+    if (!sameLine(l, 'main')) return;
     try { const r = await api.post('/open-kicad', { path: kicadPath }); toast(t('projects.kicad_opened', { file: r.opened })); } catch (e) { fail(e); }
   }
   // WebDAV address of the project file (server mode only), fetched ahead so the click
@@ -287,31 +292,44 @@
   let kicadDav = $state(null);
   let kicadLinkOpen = $state(false);
   let kicadReadonly = $state(false);
+  // the line the dialog's link opens
+  let kicadLine = $state('main');
   // the repository is the original project's (older version rows have none)
   const gitProject = $derived(app.info?.project_git && d?.projekt ? (d.projekt.id_id_version ?? d.projekt.id ?? sel) : null);
   // a variant: `&variant=<Name>` makes elager-cli check out its branch into its own copy (<id>@<Name>)
-  const kicadLinkHref = (url, readonly = false) => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${isMainLine ? '' : `&variant=${encodeURIComponent(line)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
+  const kicadLinkHref = (url, readonly = false, l = 'main') => `elager://kicad?url=${encodeURIComponent(url)}${gitProject ? `&project=${gitProject}${sameLine(l, 'main') ? '' : `&variant=${encodeURIComponent(l)}`}${readonly ? '&readonly=1' : ''}` : ''}`;
   $effect(() => {
     const p = kicadPath;
     kicadDav = null;
     if (!p || app.info?.local !== false || !app.info?.files_enabled) return;
     api.get(`/files/dav${qs({ path: p })}`).then((r) => { if (p === kicadPath) kicadDav = r.project ? `${location.origin}${r.project}` : null; }).catch(() => {});
   });
-  function openKicadLink(readonly = false) {
+  function openKicadLink(l = 'main', readonly = false) {
     if (!kicadDav) return;
     kicadReadonly = readonly;
+    kicadLine = sameLine(l, 'main') ? 'main' : l;
     // the link helper only takes https addresses: over plain http just the dialog with a hint
     if (location.protocol === 'https:') {
       // a hidden frame: without a handler the page stays as it is (no error page); the
       // dialog offers the same link as a plain link for a second try
       const f = document.createElement('iframe');
       f.style.display = 'none';
-      f.src = kicadLinkHref(kicadDav, readonly);
+      f.src = kicadLinkHref(kicadDav, readonly, l);
       document.body.appendChild(f);
       setTimeout(() => f.remove(), 10000);
     }
     kicadLinkOpen = true;
   }
+  // what the revisions tab offers per line: the button (as the project header had
+  // it: a variant only through elager-cli), a read-only copy (server with project
+  // repositories) and the lock of the line
+  const lockOf = (l) => (sameLine(l, 'main') ? folderLock : ((d?.variant_locks ?? []).find((x) => sameLine(x.variant, l)) ?? null));
+  const kicad = {
+    available: (l) => !!kicadPath && (app.info?.local ? sameLine(l, 'main') : !!kicadDav && (sameLine(l, 'main') || !!gitProject)),
+    readonly: () => !!(gitProject && kicadDav && !app.info?.local),
+    lock: lockOf,
+    open: openKicad,
+  };
   async function saveProject(v) {
     try {
       if (projId) {
@@ -501,7 +519,6 @@
   const folderLock = $derived(d?.lock ?? null);
   // the lock of the chosen variant line (elager-cli checkout of its branch)
   const variantLock = $derived(isMainLine ? null : ((d?.variant_locks ?? []).find((l) => sameLine(l.variant, line)) ?? null));
-  const lineLock = $derived(isMainLine ? folderLock : variantLock);
   const mayUnlockVariant = $derived(!!variantLock && (can('benutzer') || (loginName() ?? '').toLowerCase() === variantLock.user.toLowerCase()));
   async function releaseVariantLock() {
     const l = variantLock;
@@ -650,13 +667,7 @@
             </select>
           </label>
         {/if}
-        <!-- a variant opens only through elager-cli (its branch); locally the folder is the main line -->
-        {#if kicadPath && (app.info?.local ? isMainLine : kicadDav && (isMainLine || gitProject))}
-          <button class="btn" onclick={openKicad}>{t('projects.open_kicad')}{#if !isMainLine} ({line}){/if}</button>
-        {/if}
-        {#if lineLock && gitProject && kicadDav && !app.info?.local}
-          <button class="btn" onclick={() => openKicadLink(true)} title={t('projects.open_kicad_readonly_hint')}>{t('projects.open_kicad_readonly')}</button>
-        {/if}
+        <!-- "In KiCad öffnen" sits per line (branch) in the revisions tab -->
         <button class="btn" onclick={() => (printOpen = true)}>{t('print.label')}</button>
         <button class="btn" onclick={() => (moveOpen = true)}>{t('projects.move')}</button>
         <button class="btn" onclick={() => newProject(sel)}>{t('projects.new_sub')}</button>
@@ -763,7 +774,7 @@
         {#key line}<SumBom projectId={sel} {boards} name={d.projekt.bezeichnung} locked={bomLocked} line={isMainLine ? 'main' : line} onassigned={bomChanged} />{/key}
 
       {:else if tab === 'revisions'}
-        <Revisions projectId={sel} name={d.projekt.bezeichnung} bind:line onchange={refresh} />
+        <Revisions projectId={sel} name={d.projekt.bezeichnung} bind:line onchange={refresh} {kicad} />
 
       {:else if tab === 'orders'}
         {#key sel}<ProjectOrders projectId={sel} />{/key}
@@ -837,8 +848,8 @@
   </section>
 </div>
 
-<!-- a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it -->
-<KicadLinkDialog bind:open={kicadLinkOpen} url={isMainLine ? (kicadDav ?? '') : ''} variant={isMainLine ? '' : line} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly) : ''} />
+<!-- the line opened (kicadLine); a variant line: never the WebDAV address (that is the main line's folder); only elager-cli opens it -->
+<KicadLinkDialog bind:open={kicadLinkOpen} url={sameLine(kicadLine, 'main') ? (kicadDav ?? '') : ''} variant={sameLine(kicadLine, 'main') ? '' : kicadLine} readonly={kicadReadonly} link={kicadDav && location.protocol === 'https:' ? kicadLinkHref(kicadDav, kicadReadonly, kicadLine) : ''} />
 {#if d}<LabelPrint bind:open={printOpen} kind="projekt" owner={{ tabelle: 'projekt', id: d.projekt.id }}
   defaults={{ name: d.projekt.bezeichnung, subtitle: (d.projekt.beschreibung ?? '').split('\n')[0].slice(0, 60), version: d.frozen?.label ?? tagged[0]?.label ?? '', lagerort: labelLocation,
     // the QR code EL-P<project> opens the project when scanned (an older version row: its project)
