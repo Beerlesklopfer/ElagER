@@ -232,6 +232,8 @@ und Lieferant gesperrt; Korrektur nur per Storno-Buchung und neuem Beleg.
 | Freigabe eines Belegs mit zugeordneten offenen Wareneingängen (v43) | WE/RE-Verrechnung | Verbindlichkeiten (bzw. Geld, Privateinlagen) | verrechneter Teil; der Rest wie oben auf den Aufwand |
 | Wareneingang zurücknehmen (v43) | WE/RE-Verrechnung | Wareneingang | Anteil der Eingangsbuchung (`we_re_ruecknahme`) |
 | WE/RE ausgleichen, keine Rechnung mehr (v43) | WE/RE-Verrechnung | Wareneingang | offener Betrag (`we_re_ausgleich`) |
+| Freigabe mit Buchungsfall `anlage` (v47) | Anlagekonto (`anlage`) | Verbindlichkeiten, Bank/Kasse/PayPal bzw. Privateinlagen (wie oben) | Brutto (Kleinunternehmer); keine Betriebsausgabe, Eintrag im Anlagenverzeichnis |
+| „AfA buchen“ je Geschäftsjahr (v47) | AfA (`afa`) | Anlagekonto | AfA des Jahres je Anlage, Belegart `Eigenbeleg` |
 
 Bei Regelbesteuerung (später) zusätzlich Vorsteuer je Satz. Kreditorennummer:
 eigener Nummernkreis 70000–99999, von ElagER beim ersten Eingangsbeleg eines
@@ -625,7 +627,8 @@ offenen Monats, das Datum des Belegs steht nur im Text):
   aus keiner lokal vorhandenen Quelle zu belegen. Vorbelegt sind nur
   „Betriebseinnahmen als umsatzsteuerlicher Kleinunternehmer“ (8195/4185),
   „Waren, Rohstoffe und Hilfsstoffe einschließlich der Nebenkosten“
-  (`wareneingang`) und „Bezogene Fremdleistungen“ (`fremdleistung`); alles
+  (`wareneingang`), „Bezogene Fremdleistungen“ (`fremdleistung`) und seit
+  v47 „AfA auf bewegliche Wirtschaftsgüter“ (`afa`, siehe „Anlagevermögen“); alles
   andere steht zunächst unter „ohne Zuordnung“ und wird in der Oberfläche je
   Konto zugeordnet (Hinweis in der EÜR-Ansicht). **Steuerberater prüft.**
 - REST `GET /api/sales/euer?jahr=` bzw. `?von=&bis=`, CSV
@@ -1116,6 +1119,116 @@ AB erhalten → geliefert / Teillieferung → eingelagert → abgeschlossen;
 später und storniert unverändert. REST `GET /api/orders?anzeige=ab_erhalten,abgeschlossen`,
 MCP `list_orders` mit `display_status`; jede Zeile trägt `anzeige_status`.
 
+## Anlagevermögen (DDL v47, `feat/anlagevermoegen`, 20.12.2026)
+
+Entscheidungen des Nutzers (20.12.2026): ein Buchungsfall für abnutzbares
+Anlagevermögen mit Anlagenverzeichnis; **nur eine AfA-Art**, „Digitales
+Wirtschaftsgut, Nutzungsdauer 1 Jahr“; die AfA bucht ein Knopf „AfA buchen“
+je Geschäftsjahr; Abgänge (Verkauf, Verschrottung, Entnahme) später.
+**Interne Auswertung – Steuerberater prüft** (Methode, Konten, EÜR-Zeile).
+
+- **Buchungsfall `anlage`** („Anlagevermögen (abnutzbar, Abschreibung)“):
+  wählbar an Eingangsbelegen, Eigenbelegen und Einlagebelegen wie ein
+  Aufwand. Die Freigabe bucht **kein Aufwand**, sondern **Anlagekonto an**
+  die Gegenseite, die sie sonst auch nähme: Verbindlichkeiten (offen),
+  Bank/Kasse/PayPal (schon bezahlt) bzw. Privateinlagen (privat bezahlt,
+  Einlagebeleg = Sacheinlage aus dem Privatvermögen). Betrag wie bei jedem
+  Beleg der Bruttobetrag (Kleinunternehmer: keine Vorsteuer, also sind die
+  Anschaffungskosten brutto); Regelbesteuerung lehnt die Freigabe weiter ab.
+  Zahlung, Zahlungsstorno und offene Verbindlichkeiten wie bei jedem Beleg.
+- **Anlagenverzeichnis** (`elager_anlage`): in derselben Transaktion wie die
+  Freigabe genau eine Zeile je Beleg (eindeutiger Index auf
+  `Eingangsbeleg_ID`): `Bezeichnung` (Vorgabe der Text des Belegs, beim Eigen-
+  oder Einlagebeleg die erste Position, sonst Lieferant und Rechnungsnummer;
+  bei der Freigabe änderbar, `anlage_bezeichnung`), `Anschaffungsdatum` =
+  Belegdatum (beim Einlagebeleg der Tag der Einlage), `Anschaffungskosten` =
+  gebuchter Betrag, `Kontenrahmen`, `Konto` (das bebuchte Anlagekonto),
+  `AfA_Methode`, `Nutzungsdauer_Monate`, `Status` (`aktiv`; `storniert`, wenn
+  der Beleg storniert wird; `abgegangen` und `Abgang_Am` reserviert für
+  Abgänge). Der **Restbuchwert** wird nie gespeichert: Anschaffungskosten
+  minus die nicht stornierten AfA-Buchungen.
+- **AfA-Methode `digital_1j`** (BMF-Schreiben vom 26.02.2021 und 22.02.2022
+  zur Nutzungsdauer von Computerhardware und Software): Nutzungsdauer ein
+  Jahr, **AfA im Jahr der Anschaffung in voller Höhe, nicht zeitanteilig**.
+  Nur für Computerhardware, Peripherie und Software – die Oberfläche sagt
+  es; ob ein Gut darunter fällt, entscheidet der Nutzer mit dem
+  Steuerberater. Die Methode ist eine Spalte (ohne CHECK, SQLite könnte ihn
+  nicht ändern), lineare AfA und Sammelposten kommen später.
+- **GWG:** Ein Beleg mit Buchungsfall `gwg` über 800 € netto wird weiter
+  abgewiesen; die Meldung verweist jetzt auf den Buchungsfall `anlage` und
+  „AfA buchen“.
+- **„AfA buchen“** (Verkauf → Buchhaltung → Anlagen; REST
+  `GET /api/sales/assets/depreciation?jahr=` Vorschau, `POST …` mit
+  `confirm: true`; MCP `book_depreciation`, ohne `confirm: true` nur
+  Vorschau): je Geschäftsjahr, nur für abgelaufene Jahre und das laufende.
+  Die Vorschau nennt je Anlage Anschaffungskosten, AfA des Jahres, Konten und
+  Restbuchwert danach, dazu schon gebuchte Anlagen des Jahres und Hinweise.
+  Gebucht wird je Anlage **AfA an Anlagekonto**, Belegart `Eigenbeleg`
+  (Belegnummer = Buchungsnummer), Text „AfA <Jahr> <Belegnr> <Bezeichnung>“,
+  Datum 31.12. des Jahres, im laufenden Jahr heute (nie in der Zukunft).
+  Digitales Wirtschaftsgut: die ganze AfA im Jahr der **Buchung auf das
+  Anlagekonto** (`elager_anlage.Buchungsdatum` = Journaldatum der Freigabe:
+  Belegdatum, Zahlungstag bei „schon bezahlt“/privat, bzw. der 1. des ersten
+  offenen Monats, wenn die Freigabe aus einer festgeschriebenen Periode
+  verschoben wurde) – nie vor der Anlagebuchung, sonst stünde das
+  Anlagekonto im Vorjahr negativ. Das `Anschaffungsdatum` (Belegdatum) bleibt
+  fürs Verzeichnis. Fehlt die AfA in einem späteren Lauf und ist ihr Jahr
+  noch offen, bucht ElagER sie nicht dort, sondern nennt die Anlage („zuerst
+  AfA buchen für <Jahr>“). Liegt das Buchungsdatum eines Laufs in einer
+  festgeschriebenen Periode, lehnt ElagER den Lauf ab; die AfA einer Anlage,
+  deren Jahr festgeschrieben ist, bucht der Lauf des **ersten offenen
+  Jahres** danach mit Hinweis („nachgeholt“, Steuerberater prüft) – keine
+  Sackgasse.
+  Konto des Aufwands: Buchungsfall `afa` des Kontenrahmens der Anlage. Nie
+  automatisch.
+- **Idempotent:** Jede AfA-Buchung steht mit Anlage und Jahr in
+  `elager_anlage_afa` (eindeutig je `Buchung_ID`); der Lauf sperrt die
+  Anlagen (`FOR UPDATE`) und bucht für eine Anlage kein Jahr zweimal. Eine
+  stornierte AfA-Buchung zählt nicht mehr: der nächste Lauf bucht sie neu.
+- **Storno** der AfA über den vorhandenen Weg der manuellen Buchungen
+  (Journal → Storno, REST `POST /api/sales/journal/{id}/cancel`, MCP
+  `cancel_manual_booking`). Ein Beleg mit gebuchter, nicht stornierter AfA
+  lässt sich nicht stornieren (Meldung nennt die Buchungen); ohne AfA setzt
+  sein Storno die Anlage auf `storniert`. Eine Lieferantengutschrift mit
+  Buchungsfall `anlage` (Minderung der Anschaffungskosten oder Abgang) lehnt
+  die Freigabe ab; eine Anlage verrechnet keine Wareneingänge (WE/RE): stehen
+  zur Bestellung offene Eingänge, lehnt die Freigabe ab.
+- **EÜR:** Der Kauf ist keine Betriebsausgabe – Geld gegen das Anlagekonto
+  (bei der Freigabe bezahlt oder Zahlung der Verbindlichkeit) steht unter
+  „nicht erfasst“ (`anlage`, „Anlagenkauf“), Anlagekonto gegen Privateinlagen
+  zählt nicht. Die **AfA** (AfA an Anlagekonto) ist Betriebsausgabe zum
+  Buchungsdatum, ihr Storno mindert sie. Zeile der Anlage EÜR des AfA-Kontos:
+  „AfA auf bewegliche Wirtschaftsgüter“ (nur Bezeichnung, offener Punkt 16;
+  Steuerberater prüft). **Ergebnis je Projekt:** die Freigabe einer Anlage
+  zählt nicht als Aufwand des Projekts (bezahlt/offen wie sonst); die AfA hat
+  kein Projekt.
+- **Konten** (vorbelegt in `skr03.csv`/`skr04.csv`, bestehende Installationen
+  bekommen die Fälle einmal ergänzt, Marker `konto_cases_v47`, ohne
+  Änderungen des Nutzers zu überschreiben; die EÜR-Zeile des AfA-Kontos wird
+  einmal gesetzt, nur wo keine steht, Marker `konto_afa_euer_v47`):
+
+  | Buchungsfall | SKR03 | SKR04 | Bemerkung |
+  | --- | --- | --- | --- |
+  | `anlage` | 0490 | 0690 | „Sonstige Betriebs- und Geschäftsausstattung“; SKR04 gegen die GnuCash-Vorlage geprüft. SKR03 0490 nach der DATEV-Systematik – die lokale Quelle (scka) nennt 0490 „Geleistete Anzahlungen und Anlagen im Bau“; **Steuerberater prüft** |
+  | `afa` | 4830 | 6220 | SKR04 „Abschreibungen auf das Anlagevermögen“ (GnuCash); SKR03 4830 „Abschreibungen auf Sachanlagen“ nach DATEV-Systematik – scka nennt 4830 „außerplanmäßig“ und 4822 „Abschreibungen auf Sachanlagen“; **Steuerberater prüft** |
+
+  In `skr03_konten.csv`/`skr04_konten.csv` tragen 0490/4830 bzw. 0690/6220
+  (Quelle `elager`, Vorrang der Kontenzuordnung) Bezeichnung, Typ (`aktiv`
+  bzw. `aufwand`) und beim AfA-Konto die EÜR-Zeile. Bestehende Installationen
+  behalten die Bezeichnung ihres Kontenrahmens (vorhandene Konten werden nie
+  geändert). Ohne Kontenrahmen-Typ ergibt sich der Typ aus dem Buchungsfall
+  (`anlage` aktiv, `afa` Aufwand).
+- **Abgänge** (Verkauf, Verschrottung, Entnahme ins Privatvermögen mit
+  Restbuchwert): nicht in diesem Schritt (`PLAN.md`).
+- Oberfläche: Buchungsfall im Beleg wählbar, bei `anlage` die AfA-Methode
+  (nur die eine) und ein Hinweis; die Freigabe nennt den Eintrag ins
+  Anlagenverzeichnis. Reiter **Anlagen** (`#/sales/journal?tab=anlagen`):
+  Anlagenverzeichnis (Bezeichnung, Anschaffung, Beleg, Konto,
+  Anschaffungskosten, AfA bisher, Restbuchwert, Status) und „AfA buchen“ mit
+  Vorschau und Sicherheitsabfrage. REST `GET /api/sales/assets`; MCP
+  `list_fixed_assets` (lesend), `release_incoming_document` mit
+  `anlage_bezeichnung` und `afa_methode`.
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt
@@ -1515,6 +1628,10 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   `POST …/lines/{id}/confirm`, `…/book`, `…/unlink` (je `confirm: true`),
   `POST …/lines/{id}/ignore` (`grund`).
 
+- Anlagevermögen (v47): Reiter „Anlagen“ mit Anlagenverzeichnis und „AfA
+  buchen“ (Vorschau, Sicherheitsabfrage); MCP `list_fixed_assets` lesend,
+  `book_depreciation` ohne `confirm: true` nur Vorschau; REST
+  `GET /api/sales/assets`, `GET|POST /api/sales/assets/depreciation`.
 - Wareneingang ohne Rechnung (v43): Reiter „WE ohne Rechnung“ mit Ausgleichen
   und Nachbuchen (Auswahl); Freigabe ordnet über Bestellschein,
   Auftragsnummer oder Auswahl zu und fragt nach der Schlussrechnung;
@@ -1561,7 +1678,7 @@ anzeigen ist noch offen.
 9. ~~Aufwandskonten~~: Wareneingang/Material, Werkzeug, GWG, Bürobedarf, Porto, Software, Fremdleistung, Nebenkosten des Geldverkehrs, dazu Verbindlichkeiten (Nutzer, 18.12.2026; Tabelle unter „Umsetzung J2“).
 10. ~~Erstattung eines Guthabens~~: „Guthaben erstatten“, Forderungen an Bank, Kasse bzw. PayPal (v39, siehe „Erstattungen, Lieferantengutschriften, Überzahlung“).
 11. ~~Gutschrift oder Erstattung eines Lieferanten~~ (Typ 381): Freigabe Verbindlichkeiten an Aufwand, optional mit Bezug; „Erstattung erhalten“ (v39).
-12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto (AfA) lehnt die Freigabe als GWG ab; Anlagenbuchhaltung ist nicht im Umfang.
+12. Werkzeug und GWG als zwei Buchungsfälle (`werkzeug` = Werkzeuge und Kleingeräte, `gwg` = Sofortabschreibung bis 800 € netto); Abgrenzung und die Nummern SKR03 1210, 3100, 4964, 1571, 1576: Steuerberater prüft. Anlagen über 800 € netto lehnt die Freigabe als GWG ab und verweist auf den Buchungsfall `anlage` (v47, siehe „Anlagevermögen“).
 13. Vorsteuer bei Regelbesteuerung buchen (Aufwand netto + Vorsteuer je Satz an Verbindlichkeiten); bis dahin lehnt die Freigabe ab.
 14. ~~Überzahlung an einen Lieferanten~~: nur ausdrücklich (`ueberzahlung`), Guthaben negativ in den offenen Verbindlichkeiten, Ausgleich per „Erstattung erhalten“ (v39). Verrechnung siehe 21.
 15. ~~Kontenrahmen vollständig~~: GnuCash SKR04 + scka, SKR03 aus scka + GnuCash-Beta (Nutzer, 18.12.2026). SKR03 bleibt unvollständig gegenüber DATEV.
@@ -1592,3 +1709,6 @@ anzeigen ist noch offen.
 37. ~~Ware nach der Rechnung~~: automatisch ausgeglichen, Antwort und Oberfläche nennen Beleg und Betrag (Nutzer, 19.12.2026: „Automatisch, im Hinweis zeigen“).
 38. ~~Rücknahme einer Einlagerung~~: „Wareneingang zurücknehmen“ mit Gegenbuchung (Nutzer, 19.12.2026). Rücknahme nach der Rechnung lässt WE/RE im Soll, bis eine Gutschrift oder „WE/RE ausgleichen“ es ausgleicht: Steuerberater prüft.
 39. Nachbuchen alter Wareneingänge: nur ausgewählte, „prüfen“ bei freigegebenen Belegen des Lieferanten ab dem Eingangstag. Ob Eingänge vor Einführung der Buchhaltung überhaupt nachgebucht werden sollen (Aufwand schon über die Rechnung gebucht): Nutzer und Steuerberater entscheiden je Fall.
+40. ~~Anlagevermögen~~: Buchungsfall `anlage`, Anlagenverzeichnis, „AfA buchen“ je Jahr, nur „Digitales Wirtschaftsgut, Nutzungsdauer 1 Jahr“ (Nutzer, 20.12.2026; v47). Steuerberater prüft: die Methode (BMF 26.02.2021/22.02.2022, volle AfA im Anschaffungsjahr), welche Güter darunter fallen, die Konten SKR03 0490/4830 (lokale Quelle nennt sie anders) und SKR04 0690/6220, die EÜR-Zeile „AfA auf bewegliche Wirtschaftsgüter“, die Bewertung einer Sacheinlage als Anlage (privater Kaufpreis, bei Einlage binnen drei Jahren nach Anschaffung ggf. fortgeführte Kosten, § 6 Abs. 1 Nr. 5 EStG).
+41. Abgänge von Anlagen (Verkauf, Verschrottung, Entnahme ins Privatvermögen mit Restbuchwert), Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab, ebenso eine Gutschrift (gleich welcher Fall), deren ursprünglicher Beleg als Anlage gebucht ist („Gutschrift zu Anlagevermögen noch nicht unterstützt, siehe PLAN.md“).
+42. AfA in einem festgeschriebenen Jahr: der Lauf dieses Jahres wird abgelehnt; die AfA bucht der Lauf des ersten offenen Jahres danach (Hinweis „nachgeholt“). Ob eine so nachgeholte AfA steuerlich in diesem Jahr anzusetzen ist: Steuerberater prüft. Die AfA folgt dem Jahr der Anlagebuchung (Journaldatum), nicht dem Belegdatum – bei Rechnung im Dezember und Zahlung bzw. verschobener Freigabe im Januar also dem Folgejahr; ob das zum Zeitpunkt der Anschaffung (Lieferung) passt: Steuerberater prüft.

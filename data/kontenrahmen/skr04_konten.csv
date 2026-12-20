@@ -79,7 +79,7 @@ SKR04;0660;Gerüst- und Schalungsmaterial;aktiv;0;;gnucash
 SKR04;0670;Geringwertige Wirtschaftsgüter;aktiv;0;;gnucash
 SKR04;0675;Wirtschaftsgüter (Sammelposten);aktiv;0;;gnucash
 SKR04;0680;Einbauten in fremde Grundstücke;aktiv;0;;gnucash
-SKR04;0690;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;gnucash
+SKR04;0690;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;elager
 SKR04;0700;Geleistete Anzahlungen und Anlagen im Bau;aktiv;0;;gnucash
 SKR04;0705;Anzahlungen auf Grundstücke und grundstücksgleiche Rechte ohne Bauten;aktiv;0;;gnucash
 SKR04;0710;Geschäfts-, Fabrik- und andere Bauten im Bau auf eigenen Grundstücken;aktiv;0;;gnucash
@@ -1081,7 +1081,7 @@ SKR04;6205;Abschreibungen auf den Geschäfts- oder Firmenwert;aufwand;6;;gnucash
 SKR04;6209;Außerplanmäßige Abschreibungen auf den Geschäfts- oder Firmenwert;aufwand;6;;gnucash
 SKR04;6210;Außerplanmäßige Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;6;;gnucash
 SKR04;6211;Außerplanmäßige Abschreibungen auf selbst geschaffene immaterielle Vermögensgegenstände;aufwand;6;;gnucash
-SKR04;6220;Abschreibungen auf das Anlagevermögen;aufwand;6;;gnucash
+SKR04;6220;Abschreibungen auf das Anlagevermögen;aufwand;6;AfA auf bewegliche Wirtschaftsgüter;elager
 SKR04;6221;Abschreibungen auf Gebäude;aufwand;6;;gnucash
 SKR04;6222;Abschreibungen auf Kfz;aufwand;6;;gnucash
 SKR04;6223;Abschreibungen auf Gebäudeteil des häuslichen Arbeitszimmers;aufwand;6;;gnucash

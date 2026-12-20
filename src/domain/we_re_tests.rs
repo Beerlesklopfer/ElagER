@@ -195,7 +195,7 @@ async fn material(db: &Db, p: i64) -> Decimal {
 }
 
 fn opts(bewegungen: Option<Vec<i64>>, schlussrechnung: bool) -> incoming::ReleaseOptions {
-    incoming::ReleaseOptions { schlussrechnung, bewegungen }
+    incoming::ReleaseOptions { schlussrechnung, bewegungen, ..Default::default() }
 }
 
 /// The whole flow on one database (small business: gross with 19 %).

@@ -599,6 +599,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/trial-balance", get(journal_trial_balance))
         .route("/sales/accounts", get(ledger_accounts))
         .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
+        .route("/sales/assets", get(assets_list))
+        .route("/sales/assets/depreciation", get(depreciation_preview).post(depreciation_book))
         .route("/sales/euer", get(euer_report))
         .route("/sales/euer.csv", get(euer_csv))
         .route("/sales/datev/settings", get(datev_settings).put(datev_settings_save))
@@ -1630,6 +1632,33 @@ fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<St
 
 async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AccountInfoBody>) -> R<domain::ledger::Account> {
     Ok(Json(domain::ledger::set_account_info(&st.db, &a, id, b.typ, b.euer_zeile).await?))
+}
+
+async fn assets_list(State(st): State<Shared>) -> R<Vec<domain::fixedassets::Asset>> {
+    Ok(Json(domain::fixedassets::list(&st.db).await?))
+}
+
+#[derive(Deserialize)]
+struct DepreciationQuery {
+    jahr: i32,
+}
+
+/// What the depreciation run of a year would book (nothing written).
+async fn depreciation_preview(State(st): State<Shared>, Query(q): Query<DepreciationQuery>) -> R<domain::fixedassets::Depreciation> {
+    Ok(Json(domain::fixedassets::preview(&st.db, q.jahr).await?))
+}
+
+#[derive(Deserialize)]
+struct DepreciationBody {
+    #[serde(default)]
+    confirm: bool,
+    jahr: i32,
+}
+
+/// Books the depreciation of a year (explicit, `confirm: true`).
+async fn depreciation_book(State(st): State<Shared>, User(a): User, Json(b): Json<DepreciationBody>) -> R<domain::fixedassets::Depreciation> {
+    confirmed(&Confirm { confirm: b.confirm }, "AfA buchen")?;
+    Ok(Json(domain::fixedassets::book(&st.db, &a, b.jahr).await?))
 }
 
 async fn euer_report(State(st): State<Shared>, Query(f): Query<domain::euer::Filter>) -> R<domain::euer::Euer> {
@@ -7560,6 +7589,9 @@ mod login_tests {
             (Method::POST, "/sales/journal/7/cancel"),
             (Method::PUT, "/sales/accounts/7"),
             (Method::GET, "/sales/euer"),
+            (Method::GET, "/sales/assets"),
+            (Method::GET, "/sales/assets/depreciation"),
+            (Method::POST, "/sales/assets/depreciation"),
             (Method::GET, "/sales/datev/preview"),
             (Method::GET, "/sales/datev/settings"),
             (Method::PUT, "/sales/datev/settings"),

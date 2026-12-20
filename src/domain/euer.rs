@@ -46,6 +46,11 @@
 //!   private deposits); that part counts as expense of the `wareneingang`
 //!   account of the chart when it is paid – like any other expense of the
 //!   document (Steuerberater prüft).
+//! * Fixed assets (v47, `domain::fixedassets`): buying one is no expense –
+//!   money against the asset account (paid at the release, or the payment of
+//!   its payables) is listed under `nicht_erfasst` (`anlage`). The
+//!   depreciation (AfA expense against the asset account) is an expense on
+//!   the date of its booking, its reversal reduces it (Steuerberater prüft).
 
 use super::journal::{self, Booking};
 use super::we_re;
@@ -57,7 +62,7 @@ use anyhow::Result;
 use chrono::{Datelike, Months, NaiveDate};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Name of the group of accounts without an EÜR line.
 pub const NO_LINE: &str = "Ohne Zuordnung zu einer Zeile der Anlage EÜR";
@@ -114,7 +119,7 @@ pub struct Month {
 /// Money flows that are no income or expense.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Neutral {
-    /// privat | geldtransit | sonstige
+    /// privat | geldtransit | anlage (buying a fixed asset) | sonstige
     pub art: &'static str,
     pub kontenrahmen: String,
     /// the account the money came from or went to
@@ -189,15 +194,23 @@ impl Acc {
 /// amount)), (document id → (account, amount)).
 type Parts = HashMap<i64, Vec<(String, Decimal)>>;
 
-async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
+/// The asset accounts (chart, account) the journal has booked releases of
+/// fixed assets on (also after the mapping changed).
+type AssetAccounts = HashSet<(String, String)>;
+
+async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts, AssetAccounts)> {
     let incoming = journal::has_incoming(&tx.schema);
     let cond = if incoming { "(Rechnung_ID IS NOT NULL OR Eingangsbeleg_ID IS NOT NULL)" } else { "Rechnung_ID IS NOT NULL" };
     // a supplier's credit note (`Gutschrift`, payables to expense) is a negative part of its document
     let sql = format!("{} WHERE Belegart IN ('Rechnung', 'Gutschrift') AND Storno_Von_ID IS NULL AND {cond} ORDER BY ID", journal::select_for(tx.backend, &tx.schema));
     let (mut inv, mut doc): (Parts, Parts) = (HashMap::new(), HashMap::new());
+    let mut assets = AssetAccounts::new();
     for r in tx.query(&sql, &[]).await? {
         let b = journal::booking_of(&r)?;
         let c = &b.kontenrahmen;
+        if b.buchungsfall == super::fixedassets::ASSET_CASE && b.belegart == journal::KIND_INVOICE {
+            assets.insert((c.clone(), b.soll_konto.clone()));
+        }
         if let Some(e) = b.eingangsbeleg_id {
             if info.is(c, &b.haben_konto, PAYABLES) {
                 doc.entry(e).or_default().push((goods_of(info, c, &b.soll_konto), b.betrag));
@@ -214,7 +227,12 @@ async fn parts(tx: &mut Tx, info: &ChartInfo) -> Result<(Parts, Parts)> {
             }
         }
     }
-    Ok((inv, doc))
+    Ok((inv, doc, assets))
+}
+
+/// An asset account: mapped to `anlage` or booked by the release of a fixed asset.
+fn asset(info: &ChartInfo, assets: &AssetAccounts, c: &str, k: &str) -> bool {
+    info.is(c, k, super::fixedassets::ASSET_CASE) || assets.contains(&(c.to_string(), k.to_string()))
 }
 
 /// WE/RE clearing account (v43): an expense of the goods account once paid.
@@ -236,7 +254,7 @@ fn private(info: &ChartInfo, c: &str, k: &str) -> bool {
 }
 
 /// Books one journal row into the EÜR.
-fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, warn: &mut Vec<String>) {
+fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, assets: &AssetAccounts, b: &Booking, warn: &mut Vec<String>) {
     let c = b.kontenrahmen.as_str();
     let month = b.periode.as_str();
     let money = info.money(c);
@@ -247,6 +265,9 @@ fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, 
             let (other, inflow) = if sf { (&b.haben_konto, b.betrag) } else { (&b.soll_konto, -b.betrag) };
             if private(info, c, other) {
                 acc.neutral("privat", c, other, inflow);
+            } else if asset(info, assets, c, other) {
+                // a fixed asset paid at the release: no expense (its depreciation is)
+                acc.neutral("anlage", c, other, inflow);
             } else if info.is(c, other, journal::RECEIVABLES) {
                 match b.rechnung_id.and_then(|i| inv.get(&i)).and_then(|p| split(inflow, p)) {
                     Some(s) => s.iter().for_each(|(k, v)| acc.add(IN, c, k, month, *v)),
@@ -257,7 +278,11 @@ fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, 
                 }
             } else if info.is(c, other, PAYABLES) {
                 match b.eingangsbeleg_id.and_then(|i| doc.get(&i)).and_then(|p| split(-inflow, p)) {
-                    Some(s) => s.iter().for_each(|(k, v)| acc.add(OUT, c, k, month, *v)),
+                    Some(s) => s.iter().for_each(|(k, v)| match asset(info, assets, c, k) {
+                        // the payment of a fixed asset: no expense
+                        true => acc.neutral("anlage", c, k, -*v),
+                        false => acc.add(OUT, c, k, month, *v),
+                    }),
                     None => {
                         acc.neutral("sonstige", c, other, inflow);
                         warn.push(format!("Buchung {}: Zahlung auf Verbindlichkeiten ohne freigegebenen Beleg – nicht als Ausgabe gezählt", b.buchungsnr));
@@ -299,6 +324,12 @@ fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, b: &Booking, 
                 book(&goods_of(info, c, h), Some(EXPENSE), false);
             } else if pl(ts) && pl(th) {
                 book(s, ts, true);
+                book(h, th, false);
+            } else if pl(ts) && asset(info, assets, c, h) {
+                // depreciation (AfA an Anlagekonto) is an expense when booked
+                book(s, ts, true);
+            } else if asset(info, assets, c, s) && pl(th) {
+                // its reversal
                 book(h, th, false);
             }
         }
@@ -349,13 +380,13 @@ pub async fn report(db: &Db, f: &Filter) -> Result<Euer> {
     }
     let mut tx = db.begin_read().await?;
     let info = ChartInfo::load(&mut tx).await?;
-    let (inv, doc) = parts(&mut tx, &info).await?;
+    let (inv, doc, assets) = parts(&mut tx, &info).await?;
     let sql = format!("{} WHERE Belegdatum >= ? AND Belegdatum <= ? ORDER BY Belegdatum, ID", journal::select_for(tx.backend, &tx.schema));
     let rows = tx.query(&sql, &[Value::Date(von), Value::Date(bis)]).await?;
     let mut acc = Acc::default();
     for r in rows {
         let b = journal::booking_of(&r)?;
-        take(&mut acc, &info, &inv, &doc, &b, &mut out.warnungen);
+        take(&mut acc, &info, &inv, &doc, &assets, &b, &mut out.warnungen);
     }
     let mut lines: BTreeMap<(&'static str, String), Decimal> = BTreeMap::new();
     for ((art, chart, konto), per) in acc.pl {

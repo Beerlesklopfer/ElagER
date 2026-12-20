@@ -10,6 +10,7 @@
   // opens that incoming document. J3: "Manuelle Buchung" (own receipt, ManualBooking) and
   // its reversal; the tabs account sheet, trial balance, EÜR and periods are Ledger.
   // J4: "Bankabgleich" (#/sales/journal?tab=bank) is BankReconciliation.
+  // v47: "Anlagen" (#/sales/journal?tab=anlagen) is FixedAssets (register, "AfA buchen").
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask, askText } from '../lib/confirm.svelte.js';
@@ -22,11 +23,12 @@
   import DatevExport from './DatevExport.svelte';
   import BankReconciliation from './BankReconciliation.svelte';
   import GoodsNotInvoiced from './GoodsNotInvoiced.svelte';
+  import FixedAssets from './FixedAssets.svelte';
   import { route, replaceHash } from '../lib/router.svelte.js';
 
   // tabs: the tab bar of the sales view (invoices / offers / bookkeeping)
   let { tabs } = $props();
-  // 'journal' | 'open' | 'incoming' | 'payables' | 'wenr' | 'bank' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
+  // 'journal' | 'open' | 'incoming' | 'payables' | 'wenr' | 'anlagen' | 'bank' | 'results' | 'sheet' | 'trial' | 'euer' | 'periods' | 'datev'
   let mode = $state('journal');
   const LEDGER = ['sheet', 'trial', 'euer', 'periods'];
   // A deep link #/sales/journal?eingangsbeleg=<id> opens the document once: the id is
@@ -54,6 +56,7 @@
     else if (route.query.tab === 'datev') mode = 'datev';
     else if (route.query.tab === 'bank') mode = 'bank';
     else if (route.query.tab === 'wenr') mode = 'wenr';
+    else if (route.query.tab === 'anlagen') mode = 'anlagen';
   });
   let manualOpen = $state(false);
   // a manual booking (own receipt) is reversed by a mirrored booking, never changed
@@ -124,6 +127,7 @@
       <button role="tab" aria-selected={mode === 'incoming'} class:on={mode === 'incoming'} onclick={() => (mode = 'incoming')}>{t('incoming.title')}</button>
       <button role="tab" aria-selected={mode === 'payables'} class:on={mode === 'payables'} onclick={() => (mode = 'payables')}>{t('incoming.payables')}</button>
       <button role="tab" aria-selected={mode === 'wenr'} class:on={mode === 'wenr'} onclick={() => (mode = 'wenr')} title={t('wenr.hint')}>{t('wenr.tab')}</button>
+      <button role="tab" aria-selected={mode === 'anlagen'} class:on={mode === 'anlagen'} onclick={() => (mode = 'anlagen')} title={t('assets.tab_hint')}>{t('assets.tab')}</button>
       <button role="tab" aria-selected={mode === 'bank'} class:on={mode === 'bank'} onclick={() => (mode = 'bank')}>{t('bank.tab')}</button>
       <button role="tab" aria-selected={mode === 'results'} class:on={mode === 'results'} onclick={() => (mode = 'results')}>{t('journal.results')}</button>
       {#each LEDGER as m (m)}
@@ -131,7 +135,7 @@
       {/each}
       <button role="tab" aria-selected={mode === 'datev'} class:on={mode === 'datev'} onclick={() => (mode = 'datev')}>{t('datev.tab')}</button>
     </div>
-    {#if mode === 'incoming' || mode === 'payables' || mode === 'wenr' || mode === 'bank' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)}
+    {#if mode === 'incoming' || mode === 'payables' || mode === 'wenr' || mode === 'anlagen' || mode === 'bank' || mode === 'results' || mode === 'datev' || LEDGER.includes(mode)}
       <span class="grow"></span>
     {:else if mode === 'journal'}
       <label class="inline">{t('journal.period')} <input type="month" bind:value={periode} /></label>
@@ -152,6 +156,8 @@
     <BankReconciliation />
   {:else if mode === 'wenr'}
     <GoodsNotInvoiced />
+  {:else if mode === 'anlagen'}
+    <FixedAssets />
   {:else if mode === 'results'}
     <section class="panel"><ProjectResult /></section>
   {:else if mode === 'incoming' || mode === 'payables'}

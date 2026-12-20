@@ -332,7 +332,10 @@ fn incoming_line(rows: &[Booking], paid_at_release: bool, credit: bool, f: &Filt
             if credit && b.buchungsfall != BANK_FEES {
                 sign = -sign;
             }
-            exp.add(group_of(&b.buchungsfall), sign * b.betrag);
+            // a fixed asset (v47) is no expense of the project (its depreciation is a manual booking without project)
+            if b.buchungsfall != incoming::ASSET {
+                exp.add(group_of(&b.buchungsfall), sign * b.betrag);
+            }
             // paid at release: the release (expense to bank, cash, PayPal) is the payment
             if paid_at_release && release {
                 paid += sign * b.betrag;

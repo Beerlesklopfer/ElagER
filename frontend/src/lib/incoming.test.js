@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toForm, fromForm, amountsOk, EXPENSE_CASES, ownLines, suggestionLine } from './incoming.js';
+import { toForm, fromForm, amountsOk, EXPENSE_CASES, DOC_CASES, ASSET_CASE, AFA_METHODS, ownLines, suggestionLine } from './incoming.js';
 import { decInput } from './sales.js';
 
 test('a document becomes a form and back', () => {
@@ -47,6 +47,9 @@ test('amounts per rate add up', () => {
   assert.ok(!amountsOk({ brutto: '22,50', netto_19: '10', ust_19: '1,90', netto_7: '10', ust_7: '0,70' }, decInput));
   assert.ok(amountsOk({ brutto: '5' }, decInput));
   assert.equal(EXPENSE_CASES.length, 8);
+  // the fixed asset is a case of a document, but no expense
+  assert.ok(DOC_CASES.includes(ASSET_CASE) && !EXPENSE_CASES.includes(ASSET_CASE));
+  assert.deepEqual(AFA_METHODS, ['digital_1j']);
 });
 
 test('own receipt lines: exact cents, empty rows skipped, bad rows refused', () => {

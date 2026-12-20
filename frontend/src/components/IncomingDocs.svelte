@@ -20,7 +20,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { decInput, localToday } from '../lib/sales.js';
-  import { EXPENSE_CASES, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
+  import { DOC_CASES, ASSET_CASE, AFA_METHODS, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
 
   // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
   // onopened: called once openId was taken over, so the parent can forget it (the same
@@ -251,12 +251,16 @@
       rahmen: plan.kontenrahmen, kreditor: plan.kreditor_nr ?? '–',
     };
     // with WE/RE the document's amount is split: the cleared part debits WE/RE, only the rest the expense
+    // a fixed asset: no expense now, an entry in the asset register; the depreciation follows yearly
+    const asset = plan.anlage
+      ? `${t('assets.release_text', { name: plan.anlage.bezeichnung, methode: t(`assets.method.${plan.anlage.afa_methode}`), ak: euro(plan.anlage.anschaffungskosten) })}\n\n`
+      : '';
     const main = cleared && !plan.gutschrift
       ? t('incoming.release_text_we_re', { ...args, verrechnet: euro(c.verrechnet), we: c.positionen[0]?.konto ?? '', aufwand: euro(c.aufwand) })
       : t('incoming.release_text', args);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + clearing + hints + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
+      text: warn + clearing + hints + asset + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
       ok: t('incoming.release_ok'),
       danger: !!warn,
     });
@@ -495,10 +499,19 @@
     <label class="field wide">{t('incoming.case_label')}
       <select bind:value={f.buchungsfall} disabled={!editable}>
         <option value="">—</option>
-        {#each EXPENSE_CASES as c}<option value={c}>{caseLabel(c)}</option>{/each}
-        {#if f.buchungsfall && !EXPENSE_CASES.includes(f.buchungsfall)}<option value={f.buchungsfall}>{f.buchungsfall}</option>{/if}
+        {#each DOC_CASES as c}<option value={c}>{caseLabel(c)}</option>{/each}
+        {#if f.buchungsfall && !DOC_CASES.includes(f.buchungsfall)}<option value={f.buchungsfall}>{f.buchungsfall}</option>{/if}
       </select>
     </label>
+    {#if f.buchungsfall === ASSET_CASE}
+      <!-- a fixed asset (v47): one depreciation method for now; booked yearly by "AfA buchen" -->
+      <label class="field wide">{t('assets.method')}
+        <select value={AFA_METHODS[0]} disabled>
+          {#each AFA_METHODS as m}<option value={m}>{t(`assets.method.${m}`)}</option>{/each}
+        </select>
+      </label>
+      <p class="small muted wide">{t('assets.hint')}</p>
+    {/if}
     <details class="wide" open={MONEY_FIELDS.slice(1).some((k) => f[k])}>
       <summary class="small">{t('incoming.per_rate')}</summary>
       <div class="grid3">

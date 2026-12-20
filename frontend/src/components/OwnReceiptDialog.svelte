@@ -12,7 +12,7 @@
   import { fail } from '../lib/toast.svelte.js';
   import { lookups } from '../lib/lookups.svelte.js';
   import { decInput, localToday } from '../lib/sales.js';
-  import { EXPENSE_CASES, ownLines, suggestionLine } from '../lib/incoming.js';
+  import { DOC_CASES, ownLines, suggestionLine } from '../lib/incoming.js';
 
   // kind: 'eigenbeleg' | 'einlagebeleg'; oncreated(doc) after the server stored it
   let { open = $bindable(false), kind = 'eigenbeleg', oncreated = () => {} } = $props();
@@ -99,7 +99,7 @@
         <label class="field">{t('incoming.case_label')}
           <select bind:value={f.buchungsfall} required={!deposit}>
             {#if !deposit}<option value="">—</option>{/if}
-            {#each EXPENSE_CASES as c}<option value={c}>{t(`incoming.case.${c}`)}</option>{/each}
+            {#each DOC_CASES as c}<option value={c}>{t(`incoming.case.${c}`)}</option>{/each}
           </select>
         </label>
         {#if deposit}
