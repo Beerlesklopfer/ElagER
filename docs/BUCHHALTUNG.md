@@ -1235,10 +1235,15 @@ Eine Auftragsbestätigung (`elager_kundenab`, Nummer `AB<Jahr>-<NNNN>`) ist
 **kein Buchungsbeleg**: Bestätigen, Senden, Stornieren und die
 Materialreservierung buchen nichts – weder im Journal noch im Lager. Erst die
 Rechnung aus der AB („Bezug: Auftragsbestätigung AB…“) bucht wie jede
-Rechnung beim Ausstellen. Die Anzahlung steht nur auf der AB; eine
-Anzahlungsrechnung (§ 14 Abs. 5 UStG) mit Buchung über erhaltene Anzahlungen
-ist geplant (PLAN.md), bis dahin wird eine erhaltene Anzahlung wie heute über
-die Rechnung bzw. als Zahlung erfasst. Die AB-PDFs liegen unter
+Rechnung beim Ausstellen. Eine Anzahlungsrechnung (§ 14 Abs. 5 UStG) mit
+Buchung über erhaltene Anzahlungen ist geplant (PLAN.md). **Übergangslösung:**
+Die Rechnung aus der AB zieht die Anzahlung als Minusposition „abzüglich
+Anzahlung laut Auftragsbestätigung AB…“ ab, je Steuersatz anteilig (netto =
+brutto / (1 + Satz)); die Rechnung bucht damit nur den Restbetrag als
+Forderung und Erlös. Eine vorab erhaltene Anzahlung wird bis dahin als
+Zahlung auf diese Rechnung bzw. nach Rücksprache erfasst. **Steuerberater
+prüft** (insbesondere die Umsatzsteuer der Anzahlung bei Zufluss, § 13 Abs. 1
+Nr. 1 a Satz 4 UStG). Die AB-PDFs liegen unter
 `auftragsbestaetigungen/<Jahr>/` im Rechnungsordner (Handelsbrief,
 Aufbewahrung 6 Jahre nach § 257 HGB).
 

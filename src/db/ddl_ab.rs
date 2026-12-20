@@ -175,6 +175,8 @@ const RESERVIERUNG: &[Col] = &[
     ("Quelle", Ty::Str(12), "NOT NULL"),
     // aktiv | aufgeloest
     ("Status", Ty::Str(12), "NOT NULL DEFAULT 'aktiv'"),
+    // when the claim was made: withdrawals for the AB's project count from here
+    ("Erstellt_Am", Ty::Ts, ""),
     ("Aufgeloest_Am", Ty::Ts, ""),
     // berechnet | storniert | manuell
     ("Grund", Ty::Str(20), ""),

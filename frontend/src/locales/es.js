@@ -3227,4 +3227,7 @@ export default {
   'cab.settings': "Confirmaciones de pedido",
   'cab.settings_intro': "Valores por defecto de las confirmaciones de pedido: textos antes y después de las líneas, plantilla de correo. Los campos vacíos usan el valor en gris.",
   'cab.settings_upgrade': "Las confirmaciones de pedido necesitan la extensión ElagER v50 (iniciar ElagER una vez con una base de datos editable).",
+  'cab.taken': "retirado",
+  'cab.deduct_down_payment': "Descontar el anticipo {amount} (línea negativa «menos anticipo según confirmación»)",
+  'cab.deduct_off_warn': "El anticipo no se descuenta: tenlo en cuenta en la factura antes de emitirla.",
 };

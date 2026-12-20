@@ -3227,4 +3227,7 @@ export default {
   'cab.settings': "Confirmations de commande",
   'cab.settings_intro': "Valeurs par défaut des confirmations de commande : textes avant et après les lignes, modèle d'e-mail. Les champs vides prennent la valeur grisée.",
   'cab.settings_upgrade': "Les confirmations de commande nécessitent l'extension ElagER v50 (démarrer ElagER une fois avec une base modifiable).",
+  'cab.taken': "prélevé",
+  'cab.deduct_down_payment': "Déduire l'acompte {amount} (ligne négative « moins acompte selon confirmation »)",
+  'cab.deduct_off_warn': "L'acompte n'est pas déduit – en tenir compte dans la facture avant l'émission.",
 };

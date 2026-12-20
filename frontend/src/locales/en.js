@@ -3273,4 +3273,7 @@ export default {
   'cab.settings': "Order confirmations",
   'cab.settings_intro': "Defaults of order confirmations to customers: texts before and after the lines, e-mail template. Empty fields use the default shown in grey.",
   'cab.settings_upgrade': "Order confirmations need the ElagER extension v50 (start ElagER once with a writable database).",
+  'cab.taken': "withdrawn",
+  'cab.deduct_down_payment': "Deduct the down payment {amount} (negative line “less down payment as per order confirmation”)",
+  'cab.deduct_off_warn': "The down payment is not deducted – take it into account in the invoice before issuing.",
 };

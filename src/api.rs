@@ -2694,14 +2694,17 @@ struct CustomerAbInvoiceB {
     confirm: bool,
     #[serde(default)]
     erneut: bool,
+    /// deduct the AB's down payment (default: yes when it names one)
+    #[serde(default)]
+    anzahlung_abziehen: Option<bool>,
 }
 
 /// AB → invoice draft (only with `confirm: true`).
-async fn customer_ab_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<CustomerAbInvoiceB>) -> R<J> {
+async fn customer_ab_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<CustomerAbInvoiceB>) -> R<domain::customer_ab::Invoiced> {
     if !b.confirm {
         return Err(domain::invalid("Rechnung aus Auftragsbestätigung braucht die ausdrückliche Bestätigung (confirm: true)").into());
     }
-    Ok(Json(json!({"rechnung_id": domain::customer_ab::to_invoice(&st.db, &a, id, b.erneut).await?})))
+    Ok(Json(domain::customer_ab::to_invoice(&st.db, &a, id, b.erneut, b.anzahlung_abziehen).await?))
 }
 
 #[derive(Deserialize)]

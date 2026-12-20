@@ -36,7 +36,7 @@
           <td class="mono">{date(r.datum)}</td>
           <td class="mono">{date(r.liefertermin)}</td>
           <td>{r.kunde_name}</td>
-          <td class="num mono">{r.betrag != null ? euro(r.betrag) : ''}</td>
+          <td class="num mono">{r.brutto != null ? euro(r.brutto) : ''}</td>
           <td><span class="chip {statusClass(r.status)}">{t(`cab.status.${r.status}`)}</span>
             {#if r.rechnung_id}<div class="small"><a href={`#/sales/${r.rechnung_id}`}>{t('offer.has_invoice')}</a></div>{/if}</td>
         </tr>

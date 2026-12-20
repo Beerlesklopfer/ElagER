@@ -3227,4 +3227,7 @@ export default {
   'cab.settings': "Confirmações de encomenda",
   'cab.settings_intro': "Predefinições das confirmações de encomenda: textos antes e depois das linhas, modelo de e-mail. Campos vazios usam o valor a cinzento.",
   'cab.settings_upgrade': "As confirmações de encomenda precisam da extensão ElagER v50 (iniciar o ElagER uma vez com uma base de dados gravável).",
+  'cab.taken': "retirado",
+  'cab.deduct_down_payment': "Descontar o sinal {amount} (linha negativa «menos sinal conforme confirmação»)",
+  'cab.deduct_off_warn': "O sinal não é descontado – considerá-lo na fatura antes de a emitir.",
 };

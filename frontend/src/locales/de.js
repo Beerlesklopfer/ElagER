@@ -3241,7 +3241,7 @@ export default {
   'cab.cancel_reason': "Grund (optional)",
   'cab.cancel_checked': "Ja, stornieren",
   'cab.cancelled': "Auftragsbestätigung storniert",
-  'cab.to_invoice_text': "Legt einen Rechnungsentwurf mit allen Positionen von Auftragsbestätigung {nr} an („Bezug: Auftragsbestätigung“). Das reservierte Material wird frei.",
+  'cab.to_invoice_text': "Legt einen Rechnungsentwurf mit allen Positionen von Auftragsbestätigung {nr} an („Bezug: Auftragsbestätigung“). Das reservierte Material wird frei. Ist das Angebot schon direkt berechnet, fragt ElagER nach.",
   'cab.has_invoice_already': "Zu dieser Auftragsbestätigung gibt es schon eine Rechnung.",
   'cab.invoice_made': "Rechnungsentwurf aus Auftragsbestätigung angelegt",
   'cab.invoice_ref': "Bezug: Auftragsbestätigung",
@@ -3273,4 +3273,7 @@ export default {
   'cab.settings': "Auftragsbestätigungen",
   'cab.settings_intro': "Vorgaben für Auftragsbestätigungen an Kunden: Texte vor und nach den Positionen, E-Mail-Vorlage. Leere Felder nehmen den grau gezeigten Standard.",
   'cab.settings_upgrade': "Auftragsbestätigungen brauchen die ElagER-Erweiterung v50 (ElagER einmal mit beschreibbarer Datenbank starten).",
+  'cab.taken': "entnommen",
+  'cab.deduct_down_payment': "Anzahlung {amount} abziehen (Minusposition „abzüglich Anzahlung laut Auftragsbestätigung“)",
+  'cab.deduct_off_warn': "Die Anzahlung wird nicht abgezogen – vor dem Ausstellen in der Rechnung berücksichtigen.",
 };

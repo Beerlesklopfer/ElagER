@@ -836,11 +836,27 @@ pub(crate) async fn unlink_invoice(tx: &mut Tx, rechnung_id: i64) -> Result<()> 
             .as_i64()
             .unwrap_or(0);
         if left == 0 {
+            let h = header(tx, ab, true).await?;
+            if text(&h, "status") != INVOICED {
+                continue;
+            }
             tx.execute(
                 &format!("UPDATE {TABLE} SET Status = 'bestaetigt', Status_Am = ? WHERE ID = ? AND Status = 'berechnet'"),
                 &[Value::Date(super::today()), Value::Int(ab)],
             )
             .await?;
+            // the order is open again: claim its material anew (first come first served
+            // from now on – what others claimed meanwhile comes first; the material
+            // check shows what is missing)
+            let active = tx
+                .scalar(&format!("SELECT COUNT(*) FROM {RESERVATIONS} WHERE KundenAB_ID = ? AND Status = 'aktiv'"), &[Value::Int(ab)])
+                .await?
+                .as_i64()
+                .unwrap_or(0);
+            if active == 0 {
+                let n = reserve_tx(tx, &h, ab).await?;
+                tracing::info!("Auftragsbestätigung #{ab} wieder bestätigt (Rechnungsentwurf #{rechnung_id} gelöscht): {n} Reservierungen neu");
+            }
         }
     }
     Ok(())
@@ -873,8 +889,10 @@ pub struct ListRow {
     pub adr_id: Option<i64>,
     pub projekt_id: Option<i64>,
     pub angebot_id: Option<i64>,
-    /// confirmed: the gross total; draft: the net sum of its lines
+    /// the gross total (a draft: as it would be now)
     pub betrag: Option<Decimal>,
+    pub netto: Option<Decimal>,
+    pub brutto: Option<Decimal>,
     /// the newest invoice made from it (not cancelled)
     pub rechnung_id: Option<i64>,
     pub versand_anzahl: i64,
@@ -886,10 +904,10 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
     ensure(db).await?;
     let b = db.backend;
     let mut sql = format!(
-        "SELECT a.ID, a.Nummer, a.Bezeichnung, a.Status, a.Datum, a.Liefertermin, a.Kunde_Name, a.Adr_ID, a.Projekt_ID, a.Angebot_ID, {}, \
-         (SELECT {} FROM {POS} p WHERE p.KundenAB_ID = a.ID) AS entwurf_netto FROM {TABLE} a WHERE 1 = 1",
+        "SELECT a.ID, a.Nummer, a.Bezeichnung, a.Status, a.Datum, a.Liefertermin, a.Kunde_Name, a.Adr_ID, a.Projekt_ID, a.Angebot_ID, {}, {} \
+         FROM {TABLE} a WHERE 1 = 1",
         dcol(b, "a.Summe_Brutto"),
-        decimal::text(b, "SUM(p.Netto)")
+        dcol(b, "a.Summe_Netto"),
     );
     let mut params = Vec::new();
     match f.status.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -930,14 +948,44 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
             invoices.insert(k, i);
         }
     }
+    // drafts: net and gross from their lines (VAT per rate on the sum, like the totals)
+    let mut drafts: std::collections::HashMap<i64, BTreeMap<String, (Decimal, Decimal)>> = std::collections::HashMap::new();
+    for r in db
+        .query(
+            &format!(
+                "SELECT p.KundenAB_ID AS k, {}, {} FROM {POS} p JOIN {TABLE} a ON a.ID = p.KundenAB_ID WHERE a.Status = 'Entwurf'",
+                dcol(b, "p.Netto"),
+                dcol(b, "p.USt_Satz")
+            ),
+            &[],
+        )
+        .await?
+    {
+        let (Some(k), Some(n)) = (r.int("k"), dec(&r, "netto")?) else { continue };
+        let satz = dec(&r, "ust_satz")?.unwrap_or_default();
+        let e = drafts.entry(k).or_default().entry(satz.normalize().to_string()).or_insert((satz, Decimal::ZERO));
+        e.1 += n;
+    }
+    let draft_sums = |k: i64| -> (Decimal, Decimal) {
+        let mut netto = Decimal::ZERO;
+        let mut steuer = Decimal::ZERO;
+        for (satz, n) in drafts.get(&k).map(|m| m.values().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+            netto += n;
+            steuer += einvoice::round2(n * satz / Decimal::ONE_HUNDRED);
+        }
+        (einvoice::round2(netto), einvoice::round2(netto) + steuer)
+    };
     let sent = summary(db).await?;
     rows.iter()
         .map(|r| {
             let id = r.int("id").unwrap_or_default();
             let status = text(r, "status");
-            let betrag = match status.as_str() {
-                DRAFT => dec(r, "entwurf_netto")?.map(einvoice::round2),
-                _ => dec(r, "summe_brutto")?,
+            let (netto, brutto) = match status.as_str() {
+                DRAFT => {
+                    let (n, b) = draft_sums(id);
+                    (Some(n), Some(b))
+                }
+                _ => (dec(r, "summe_netto")?, dec(r, "summe_brutto")?),
             };
             let (versand_anzahl, versendet_am) = sent.get(&id).cloned().unwrap_or((0, None));
             Ok(ListRow {
@@ -951,7 +999,9 @@ pub async fn list(db: &Db, f: &ListFilter) -> Result<Vec<ListRow>> {
                 adr_id: r.int("adr_id"),
                 projekt_id: r.int("projekt_id"),
                 angebot_id: r.int("angebot_id"),
-                betrag,
+                betrag: brutto,
+                netto,
+                brutto,
                 rechnung_id: invoices.get(&id).copied(),
                 versand_anzahl,
                 versendet_am,
@@ -1071,12 +1121,17 @@ pub async fn create(db: &Db, actor: &Actor, n: &NewAb) -> Result<i64> {
     let mut lines_in: Vec<AbLineInput> = n.positionen.clone().unwrap_or_default();
     let mut fertigung = n.fertigung_menge;
     if let Some(p) = n.projekt_id {
+        // BOM lines are the material already: a device count on top would count it twice
+        if n.projekt_positionen == ProjectLines::Stueckliste && n.fertigung_menge.is_some_and(|m| m > Decimal::ZERO) {
+            return Err(invalid("Positionen aus der Stückliste und „Geräte zu fertigen“ schließen sich aus: das Material stünde doppelt im Bedarf"));
+        }
         let (padr, plines) = invoice::project_lines(&mut tx, p, n.projekt_positionen, &c).await?;
         adr_id = adr_id.or(padr);
         lines_in.extend(plines.iter().map(AbLineInput::of));
-        // the device line: its material is the project's BOM
+        // the device line: its quantity is the number of devices built from the BOM
         if n.projekt_positionen == ProjectLines::Geraet && fertigung.is_none() {
-            fertigung = Some(Decimal::ONE);
+            let dev = device_variant(&mut tx, p).await?;
+            fertigung = device_count(&lines_in, dev).or(Some(Decimal::ONE));
         }
     }
     let fertigung = check_count(fertigung)?;
@@ -1115,6 +1170,18 @@ pub async fn create(db: &Db, actor: &Actor, n: &NewAb) -> Result<i64> {
     write_lines(&mut tx, id, None, &lines_in, &c, super::today()).await?;
     tx.commit().await?;
     Ok(id)
+}
+
+/// The device variant of project `p` (`projekt.BauteilVariante_ID`).
+async fn device_variant(tx: &mut Tx, p: i64) -> Result<Option<i64>> {
+    Ok(tx.scalar("SELECT BauteilVariante_ID FROM projekt WHERE ID = ?", &[Value::Int(p)]).await?.as_i64().filter(|v| *v > 0))
+}
+
+/// How many devices the lines order: the quantity of the device variant's lines.
+fn device_count(lines: &[AbLineInput], device: Option<i64>) -> Option<Decimal> {
+    let d = device?;
+    let m: Decimal = lines.iter().filter(|l| l.bauteilvariante_id == Some(d) && l.menge > Decimal::ZERO).map(|l| l.menge).sum();
+    (m > Decimal::ZERO).then(|| m.round_dp(4))
 }
 
 /// The header of a new draft.
@@ -1384,6 +1451,16 @@ pub async fn update_draft(db: &Db, actor: &Actor, id: i64, p: &DraftPatch) -> Re
     if let Some(lines) = &p.positionen {
         let ids = offer_line_ids(&mut tx, &h).await?;
         write_lines(&mut tx, id, ids.as_deref(), lines, &c, super::today()).await?;
+        // the device line's quantity is the number of devices (unless given explicitly)
+        let projekt = match p.projekt_id {
+            Some(pid) => pid,
+            None => h.int("projekt_id").filter(|x| *x > 0),
+        };
+        if let (None, Some(pid)) = (p.fertigung_menge, projekt) {
+            if let Some(m) = device_count(lines, device_variant(&mut tx, pid).await?) {
+                tx.execute_owned(&format!("UPDATE {TABLE} SET Fertigung_Menge = {} WHERE ID = ?", decimal::param(Scale::Qty)), vec![dval(m), Value::Int(id)]).await?;
+            }
+        }
     }
     tx.commit().await?;
     Ok(())
@@ -1409,6 +1486,19 @@ pub async fn delete_draft(db: &Db, actor: &Actor, id: i64) -> Result<()> {
 /// row locked, so two clicks at once make one AB. A second AB of the same
 /// offer only with `erneut` (cancelled ones do not count); a version replaced
 /// by a finalized newer one only with `trotz_ersetzt`. Returns the AB id.
+/// A valid invoice made from offer `kosten_id` (number, or "im Entwurf #id"),
+/// leaving out those linked to AB `except`.
+async fn offer_invoice(tx: &mut Tx, kosten_id: i64, except: Option<i64>) -> Result<Option<String>> {
+    let mut sql = "SELECT r.ID, r.Nummer FROM elager_rechnung r WHERE r.Kosten_ID = ? AND r.Status <> 'storniert'".to_string();
+    let mut params = vec![Value::Int(kosten_id)];
+    if let Some(ab) = except {
+        sql.push_str(&format!(" AND r.ID NOT IN (SELECT l.Rechnung_ID FROM {INVOICES} l WHERE l.KundenAB_ID = ?)"));
+        params.push(Value::Int(ab));
+    }
+    sql.push_str(" ORDER BY r.ID");
+    Ok(tx.query_one(&sql, &params).await?.map(|r| r.text("nummer").unwrap_or_else(|| format!("im Entwurf #{}", r.int("id").unwrap_or_default()))))
+}
+
 pub async fn from_offer(db: &Db, actor: &Actor, kosten_id: i64, erneut: bool, trotz_ersetzt: bool) -> Result<i64> {
     ensure(db).await?;
     if !db.schema().await.has_table(super::offer::TABLE) {
@@ -1449,6 +1539,15 @@ pub async fn from_offer(db: &Db, actor: &Actor, kosten_id: i64, erneut: bool, tr
                     text(&n, "nummer")
                 )));
             }
+        }
+    }
+    // invoiced directly from the offer already: an AB (and its invoice) would bill it twice
+    if let Some(r) = offer_invoice(&mut tx, kosten_id, None).await? {
+        if !erneut {
+            return Err(conflict(format!(
+                "Angebot {nummer} ist schon mit der Rechnung {} berechnet – eine Auftragsbestätigung dazu nur nach Rückfrage (erneut: true)",
+                r
+            )));
         }
     }
     // checked under the lock: a parallel call waits and then sees the first AB
@@ -1538,7 +1637,10 @@ pub async fn from_offer(db: &Db, actor: &Actor, kosten_id: i64, erneut: bool, tr
 async fn needs(tx: &mut Tx, h: &Row, pos: &[AbLine]) -> Result<(BTreeMap<(i64, &'static str), Decimal>, Vec<String>)> {
     let mut need: BTreeMap<(i64, &'static str), Decimal> = BTreeMap::new();
     let mut unlinked = Vec::new();
-    let fertigung = dec(h, "fertigung_menge")?.filter(|m| *m > Decimal::ZERO);
+    // BOM lines (taken over with projekt_positionen stueckliste) are the material
+    // already: the device count would count the BOM twice
+    let bom_lines = pos.iter().any(|l| l.projektpos_id.is_some());
+    let fertigung = dec(h, "fertigung_menge")?.filter(|m| *m > Decimal::ZERO && !bom_lines);
     let projekt = h.int("projekt_id").filter(|p| *p > 0);
     // the device itself is built, not taken from stock
     let device = match (projekt, fertigung) {
@@ -1598,8 +1700,10 @@ pub struct MaterialLine {
     pub bestand: f64,
     /// claimed before by other ABs (confirmed earlier)
     pub reserviert_andere: Decimal,
-    /// claimed by this AB (active reservations)
+    /// claimed by this AB and not yet withdrawn (active reservations)
     pub reserviert: Decimal,
+    /// withdrawn from stock for the AB's project since the claim (consumes it)
+    pub entnommen: Decimal,
     /// pieces still missing for this AB
     pub fehlt: Decimal,
 }
@@ -1657,10 +1761,13 @@ pub async fn material(db: &Db, id: i64) -> Result<Material> {
             )
             .await?;
         let bestand = info.as_ref().and_then(|r| r.float("bestand")).unwrap_or(0.0);
-        // own first claim on this variant: only claims made before count against it
-        let first_own = active.iter().filter(|r| r.variante_id == v).map(|r| r.id).min();
-        let others = claims_before(&mut tx, v, id, first_own).await?;
-        let mine: Decimal = active.iter().filter(|r| r.variante_id == v).map(|r| r.menge).sum();
+        // first come first served: only claims made before this AB's first one count against it;
+        // withdrawals for an AB's project consume its claims (the stock left already)
+        let claims = open_claims(&mut tx, v).await?;
+        let first_own = claims.iter().filter(|c| c.ab == id).map(|c| c.id).min();
+        let others: Decimal = claims.iter().filter(|c| c.ab != id && first_own.is_none_or(|f| c.id < f)).map(|c| c.open).sum();
+        let mine: Decimal = claims.iter().filter(|c| c.ab == id).map(|c| c.open).sum();
+        let taken: Decimal = claims.iter().filter(|c| c.ab == id).map(|c| c.menge - c.open).sum();
         let free = (Decimal::try_from(bestand).unwrap_or_default().round_dp(4) - others).max(Decimal::ZERO);
         zeilen.push(MaterialLine {
             variante_id: v,
@@ -1671,24 +1778,77 @@ pub async fn material(db: &Db, id: i64) -> Result<Material> {
             bestand,
             reserviert_andere: others,
             reserviert: mine,
-            fehlt: (bedarf - free).max(Decimal::ZERO),
+            entnommen: taken,
+            fehlt: (bedarf - taken - free).max(Decimal::ZERO),
         });
     }
     let vollstaendig = zeilen.iter().all(|z| z.fehlt.is_zero()) && unlinked.is_empty();
     Ok(Material { kundenab_id: id, status, reserviert: !active.is_empty(), zeilen, vollstaendig, ohne_variante: unlinked })
 }
 
-/// Active claims of other ABs on variant `v` made before reservation `first`
-/// (None: all of them).
-async fn claims_before(tx: &mut Tx, v: i64, id: i64, first: Option<i64>) -> Result<Decimal> {
-    let mut sql = format!("SELECT {} AS s FROM {RESERVATIONS} WHERE Status = 'aktiv' AND BauteilVariante_ID = ? AND KundenAB_ID <> ?", decimal::text(tx.backend, "SUM(Menge)"));
-    let mut params = vec![Value::Int(v), Value::Int(id)];
-    if let Some(f) = first {
-        sql.push_str(" AND ID < ?");
-        params.push(Value::Int(f));
+/// An active claim on a variant with what is still open of it.
+struct Claim {
+    id: i64,
+    ab: i64,
+    menge: Decimal,
+    /// not yet withdrawn for the AB's project
+    open: Decimal,
+}
+
+/// Active claims on variant `v` (oldest first). Withdrawals booked for an
+/// AB's project since its claims were made (net, `bauteilbewegung.PMMenge`)
+/// consume the claims of that project in the order they were made.
+async fn open_claims(tx: &mut Tx, v: i64) -> Result<Vec<Claim>> {
+    let rows = tx
+        .query(
+            &format!(
+                "SELECT r.ID, r.KundenAB_ID, {}, a.Projekt_ID FROM {RESERVATIONS} r JOIN {TABLE} a ON a.ID = r.KundenAB_ID \
+                 WHERE r.Status = 'aktiv' AND r.BauteilVariante_ID = ? ORDER BY r.ID",
+                dcol(tx.backend, "r.Menge")
+            ),
+            &[Value::Int(v)],
+        )
+        .await?;
+    let mut claims = Vec::new();
+    let mut projects: Vec<i64> = Vec::new();
+    let mut of_project = Vec::new();
+    for r in &rows {
+        let menge = dec(r, "menge")?.unwrap_or_default();
+        let p = r.int("projekt_id").filter(|p| *p > 0);
+        if let Some(p) = p {
+            if !projects.contains(&p) {
+                projects.push(p);
+            }
+        }
+        of_project.push(p);
+        claims.push(Claim { id: r.int("id").unwrap_or_default(), ab: r.int("kundenab_id").unwrap_or_default(), menge, open: menge });
     }
-    let r = tx.query_one(&sql, &params).await?;
-    Ok(r.as_ref().map(|r| dec(r, "s")).transpose()?.flatten().unwrap_or_default())
+    let journal = tx.schema.has_table("bauteilbewegung") && tx.schema.has_col("bauteilbewegung", "Projekt_ID");
+    if !journal {
+        return Ok(claims);
+    }
+    for p in projects {
+        let s = tx
+            .scalar(
+                &format!(
+                    "SELECT SUM(m.PMMenge) FROM bauteilbewegung m WHERE m.Projekt_ID = ? AND m.BauteilVariante_ID = ? AND COALESCE(m.Geloescht, 0) = 0 \
+                     AND m.Datum >= (SELECT MIN(r.Erstellt_Am) FROM {RESERVATIONS} r JOIN {TABLE} a ON a.ID = r.KundenAB_ID \
+                     WHERE r.Status = 'aktiv' AND r.BauteilVariante_ID = ? AND a.Projekt_ID = ?)"
+                ),
+                &[Value::Int(p), Value::Int(v), Value::Int(v), Value::Int(p)],
+            )
+            .await?;
+        let net = s.as_f64().unwrap_or(0.0);
+        let mut left = Decimal::try_from(-net).unwrap_or_default().round_dp(4).max(Decimal::ZERO);
+        for (c, cp) in claims.iter_mut().zip(&of_project) {
+            if *cp == Some(p) && left > Decimal::ZERO {
+                let used = left.min(c.open);
+                c.open -= used;
+                left -= used;
+            }
+        }
+    }
+    Ok(claims)
 }
 
 /// Claims the material of AB `id` (inside the caller's transaction, AB locked).
@@ -1697,8 +1857,11 @@ async fn reserve_tx(tx: &mut Tx, h: &Row, id: i64) -> Result<usize> {
     let (need, _) = needs(tx, h, &pos).await?;
     for ((v, q), m) in &need {
         tx.execute_owned(
-            &format!("INSERT INTO {RESERVATIONS} (KundenAB_ID, BauteilVariante_ID, Menge, Quelle, Status) VALUES (?, ?, {}, ?, 'aktiv')", decimal::param(Scale::Qty)),
-            vec![Value::Int(id), Value::Int(*v), dval(*m), Value::Text((*q).into())],
+            &format!(
+                "INSERT INTO {RESERVATIONS} (KundenAB_ID, BauteilVariante_ID, Menge, Quelle, Status, Erstellt_Am) VALUES (?, ?, {}, ?, 'aktiv', ?)",
+                decimal::param(Scale::Qty)
+            ),
+            vec![Value::Int(id), Value::Int(*v), dval(*m), Value::Text((*q).into()), Value::DateTime(crate::db::value::now())],
         )
         .await?;
     }
@@ -1748,8 +1911,10 @@ pub async fn release(db: &Db, actor: &Actor, id: i64) -> Result<Material> {
 /// the cheapest supplier offer, the project of the AB.
 pub async fn order_missing(db: &Db, actor: &Actor, id: i64, nur: Option<&[i64]>) -> Result<Vec<super::orders::OrderCreated>> {
     let m = material(db, id).await?;
-    if m.status == CANCELLED {
-        return Err(invalid("Die Auftragsbestätigung ist storniert"));
+    match m.status.as_str() {
+        CANCELLED => return Err(invalid("Die Auftragsbestätigung ist storniert: nichts zu bestellen")),
+        INVOICED => return Err(invalid("Die Auftragsbestätigung ist berechnet, ihre Reservierung aufgelöst: nichts zu bestellen")),
+        _ => {}
     }
     let projekt_id = {
         let mut tx = db.begin_read().await?;
@@ -2072,13 +2237,71 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, grund: Option<&str>) -> Res
     get(db, id).await
 }
 
+/// Result of AB → invoice.
+#[derive(Debug, Clone, Serialize)]
+pub struct Invoiced {
+    pub rechnung_id: i64,
+    /// the down payment deducted (gross), None: none deducted
+    pub anzahlung_abgezogen: Option<Decimal>,
+    pub warnung: Option<String>,
+}
+
+/// The lines deducting the down payment `amount` (gross) from an invoice of
+/// `pos`: one negative line per VAT group, the amount split by the groups'
+/// gross shares, net = gross / (1 + rate) (interim solution until a real
+/// down-payment invoice exists – checked by the tax adviser).
+fn down_payment_lines(pos: &[AbLine], amount: Decimal, nummer: &str, small: bool) -> Vec<LineInput> {
+    let text = format!("abzüglich Anzahlung laut Auftragsbestätigung {nummer}");
+    let line = |kat: &str, stufe: Option<String>, net: Decimal| LineInput {
+        bezeichnung: text.clone(),
+        beschreibung: None,
+        menge: -Decimal::ONE,
+        einheit: Some("C62".into()),
+        einzelpreis: net,
+        ust_kategorie: Some(kat.to_string()),
+        ust_stufe: stufe,
+        bauteilvariante_id: None,
+        projektpos_id: None,
+    };
+    if small {
+        return vec![line("E", None, amount)];
+    }
+    // gross per (category, level, rate), in the order of the lines
+    let mut groups: Vec<(String, Option<String>, Decimal, Decimal)> = Vec::new();
+    for l in pos.iter().filter(|l| l.netto > Decimal::ZERO) {
+        let gross = l.netto + einvoice::round2(l.netto * l.ust_satz / Decimal::ONE_HUNDRED);
+        match groups.iter_mut().find(|g| g.0 == l.ust_kategorie && g.1 == l.ust_stufe && g.2 == l.ust_satz) {
+            Some(g) => g.3 += gross,
+            None => groups.push((l.ust_kategorie.clone(), l.ust_stufe.clone(), l.ust_satz, gross)),
+        }
+    }
+    let total: Decimal = groups.iter().map(|g| g.3).sum();
+    if groups.is_empty() || total <= Decimal::ZERO {
+        return vec![line("S", None, amount)];
+    }
+    let mut left = amount;
+    let n = groups.len();
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(i, (kat, stufe, satz, gross))| {
+            let share = if i + 1 == n { left } else { einvoice::round2(amount * gross / total) };
+            left -= share;
+            let net = einvoice::round2(share * Decimal::ONE_HUNDRED / (Decimal::ONE_HUNDRED + satz));
+            line(&kat, stufe, net)
+        })
+        .collect()
+}
+
 /// AB → invoice: an invoice draft with the AB's customer snapshot, project
 /// and all lines, referencing the AB ("Bezug: Auftragsbestätigung AB…") and
 /// its offer; the AB becomes `berechnet` and its material is released. One
-/// transaction with the AB locked, so two clicks at once make one invoice. A
-/// second invoice only with `erneut` (cancelled ones do not count). Returns
-/// the invoice id.
-pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool) -> Result<i64> {
+/// transaction with the AB (and its offer) locked, so two clicks at once make
+/// one invoice. A second invoice – of the AB, or of its offer made directly –
+/// only with `erneut` (cancelled ones do not count). `anzahlung_abziehen`
+/// (default: when the AB names a down payment) adds the negative line
+/// "abzüglich Anzahlung laut Auftragsbestätigung AB…".
+pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool, anzahlung_abziehen: Option<bool>) -> Result<Invoiced> {
     ensure(db).await?;
     let mut tx = db.begin(&actor.user).await?;
     header(&mut tx, id, true).await?;
@@ -2097,13 +2320,33 @@ pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool) -> Result
             )));
         }
     }
+    // the offer invoiced directly (or through another AB): the same offer twice
+    if let Some(k) = ab.angebot_id {
+        if tx.schema.has_table(super::offer::TABLE) {
+            tx.query(&format!("SELECT ID FROM {} WHERE Kosten_ID = ?{}", super::offer::TABLE, invoice::lock_suffix(tx.backend)), &[Value::Int(k)]).await?;
+        }
+        if let Some(r) = offer_invoice(&mut tx, k, Some(id)).await? {
+            if !erneut {
+                return Err(conflict(format!(
+                    "Angebot {} ist schon mit der Rechnung {r} berechnet – eine weitere Rechnung zu Auftragsbestätigung {nummer} nur nach Rückfrage (erneut: true)",
+                    ab.angebot_nummer.clone().unwrap_or_default()
+                )));
+            }
+        }
+    }
+    let anzahlung = ab.anzahlung_betrag.filter(|a| *a > Decimal::ZERO);
+    let abziehen = anzahlung.is_some() && anzahlung_abziehen.unwrap_or(true);
+    let mut positionen: Vec<LineInput> = ab.positionen.iter().map(AbLine::to_invoice_input).collect();
+    if let (true, Some(a)) = (abziehen, anzahlung) {
+        positionen.extend(down_payment_lines(&ab.positionen, a, &nummer, ab.kleinunternehmer));
+    }
     let n = invoice::NewDraft {
         adr_id: ab.adr_id,
         projekt_id: None,
         projekt_positionen: ProjectLines::Keine,
         leistung_von: None,
         leistung_bis: None,
-        positionen: Some(ab.positionen.iter().map(AbLine::to_invoice_input).collect()),
+        positionen: Some(positionen),
         kosten_id: ab.angebot_id,
     };
     let ext = invoice::Ext::of_tx(&tx);
@@ -2120,7 +2363,17 @@ pub async fn to_invoice(db: &Db, actor: &Actor, id: i64, erneut: bool) -> Result
     }
     tx.commit().await?;
     tracing::info!("Auftragsbestätigung {nummer} → Rechnungsentwurf #{rid} ({})", actor.user);
-    Ok(rid)
+    let warnung = match (anzahlung, abziehen) {
+        (Some(a), false) => Some(format!(
+            "Die Anzahlung von {} laut Auftragsbestätigung {nummer} ist in der Rechnung nicht abgezogen – vor dem Ausstellen prüfen",
+            super::invoice_mail::de_amount(a, "EUR")
+        )),
+        (Some(_), true) if !ab.kleinunternehmer => {
+            Some("Anzahlung als Minusposition je Steuersatz abgezogen (Übergangslösung bis zur Anzahlungsrechnung) – Beträge und Steuer vor dem Ausstellen prüfen".into())
+        }
+        _ => None,
+    };
+    Ok(Invoiced { rechnung_id: rid, anzahlung_abgezogen: anzahlung.filter(|_| abziehen), warnung })
 }
 
 // ---------------------------------------------------------------------------

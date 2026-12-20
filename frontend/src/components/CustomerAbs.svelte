@@ -208,16 +208,21 @@
   // ---- invoice, cancel ----
   let invOpen = $state(false);
   let invAgain = $state(false);
+  let invDeduct = $state(true);
   const validInvoices = $derived((ab?.rechnungen ?? []).filter((r) => r.status !== 'storniert'));
-  function toInvoice() { invAgain = false; invOpen = true; }
+  function toInvoice() { invAgain = false; invDeduct = true; invOpen = true; }
   async function doInvoice(e) {
     e?.preventDefault();
     if (busy) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/customer-abs/${ab.id}/invoice`, { confirm: true, erneut: validInvoices.length > 0 && invAgain });
+      const r = await api.post(`/sales/customer-abs/${ab.id}/invoice`, {
+        confirm: true, erneut: validInvoices.length > 0 && invAgain,
+        anzahlung_abziehen: ab.anzahlung_betrag != null ? invDeduct : null,
+      });
       invOpen = false;
       toast(t('cab.invoice_made'));
+      if (r.warnung) toast(r.warnung, 'warn', 10000);
       go('sales', r.rechnung_id);
     } catch (err) { fail(err); } finally { busy = false; }
   }
@@ -343,7 +348,7 @@
                   <div class="small muted cust">{r.bezeichnung}</div></td>
                 <td class="mono">{date(r.datum)}{#if r.liefertermin}<div class="small muted">{t('cab.delivery_short')} {date(r.liefertermin)}</div>{/if}</td>
                 <td class="cust">{r.kunde_name}</td>
-                <td class="num mono">{r.betrag != null ? euro(r.betrag) : ''}{#if r.status === 'Entwurf'}<div class="small muted">{t('sales.net')}</div>{/if}</td>
+                <td class="num mono">{r.brutto != null ? euro(r.brutto) : ''}</td>
                 <td><span class="chip {statusClass(r.status)}">{t(`cab.status.${r.status}`)}</span>
                   {#if r.rechnung_id}<div class="small"><a href={`#/sales/${r.rechnung_id}`} onclick={(e) => e.stopPropagation()}>{t('offer.has_invoice')}</a></div>{/if}
                   {#if r.versand_anzahl}<div class="small muted">✉ {t('sales.sent_on', { date: dateTime(r.versendet_am) })}</div>{/if}</td>
@@ -514,12 +519,12 @@
           <details class="material" open>
             <summary>{t('cab.material')} {#if material.reserviert}<span class="chip ok">{t('cab.reserved')}</span>{/if}{#if !material.vollstaendig}<span class="chip bad">{t('cab.incomplete')}</span>{/if}</summary>
             <table class="data">
-              <thead><tr><th>{t('cab.part')}</th><th class="num">{t('cab.need')}</th><th class="num">{t('cab.stock')}</th><th class="num">{t('cab.claimed_others')}</th><th class="num">{t('cab.claimed')}</th><th class="num">{t('cab.missing')}</th></tr></thead>
+              <thead><tr><th>{t('cab.part')}</th><th class="num">{t('cab.need')}</th><th class="num">{t('cab.stock')}</th><th class="num">{t('cab.claimed_others')}</th><th class="num">{t('cab.claimed')}</th><th class="num">{t('cab.taken')}</th><th class="num">{t('cab.missing')}</th></tr></thead>
               <tbody>
                 {#each material.zeilen as z (z.variante_id)}
                   <tr><td>{#if z.bauteil_id}<a href={`#/parts/${z.bauteil_id}`}>{z.bezeichnung}</a>{:else}{z.bezeichnung}{/if}{#if Number(z.davon_stueckliste) > 0}<div class="small muted">{t('cab.from_bom', { n: qty(z.davon_stueckliste) })}</div>{/if}</td>
                     <td class="num mono">{qty(z.bedarf)}</td><td class="num mono">{qty(z.bestand)}</td><td class="num mono">{qty(z.reserviert_andere)}</td>
-                    <td class="num mono">{qty(z.reserviert)}</td><td class="num mono" class:miss={Number(z.fehlt) > 0}>{qty(z.fehlt)}</td></tr>
+                    <td class="num mono">{qty(z.reserviert)}</td><td class="num mono">{qty(z.entnommen)}</td><td class="num mono" class:miss={Number(z.fehlt) > 0}>{qty(z.fehlt)}</td></tr>
                 {/each}
               </tbody>
             </table>
@@ -632,6 +637,10 @@
   {#if ab}
     <form id={`cinv-${uid}`} class="form" onsubmit={doInvoice}>
       <p>{t('cab.to_invoice_text', { nr: ab.nummer ?? '' })}</p>
+      {#if ab.anzahlung_betrag != null}
+        <label class="check"><input type="checkbox" bind:checked={invDeduct} /> {t('cab.deduct_down_payment', { amount: euro(ab.anzahlung_betrag) })}</label>
+        {#if !invDeduct}<div class="note warn">{t('cab.deduct_off_warn')}</div>{/if}
+      {/if}
       {#if validInvoices.length}
         <div class="note warn">{t('cab.has_invoice_already')}</div>
         <label class="check"><input type="checkbox" bind:checked={invAgain} /> {t('offer.invoice_again')}</label>

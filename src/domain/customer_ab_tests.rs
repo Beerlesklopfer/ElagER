@@ -216,7 +216,7 @@ async fn from_offer_with_deviations_lock_and_cancel() {
     assert_eq!((s.status.as_str(), s.storno_grund.as_deref()), (CANCELLED, Some("Kunde hat abgesagt")));
     assert!(cancel(&db, &actor(), id, None).await.is_err(), "once");
     assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Status = 'bestaetigt' WHERE ID = {id}")).await.is_err(), "storniert is final");
-    assert!(to_invoice(&db, &actor(), id, false).await.is_err(), "no invoice from a cancelled AB");
+    assert!(to_invoice(&db, &actor(), id, false, None).await.is_err(), "no invoice from a cancelled AB");
     // a cancelled AB does not block a new one for the offer
     let next = from_offer(&db, &actor(), oid, false, false).await.unwrap();
     assert!(cancel(&db, &actor(), next, None).await.unwrap_err().to_string().contains("gelöscht"), "a draft is deleted, not cancelled");
@@ -279,9 +279,9 @@ async fn project_material_reservation_and_invoice() {
     assert!(reserve(&db, &actor(), a).await.unwrap().reserviert);
     // AB → invoice: two clicks make one invoice
     let who = actor();
-    let (x, y) = tokio::join!(to_invoice(&db, &who, a, false), to_invoice(&db, &who, a, false));
+    let (x, y) = tokio::join!(to_invoice(&db, &who, a, false, None), to_invoice(&db, &who, a, false, None));
     assert!(x.is_ok() != y.is_ok(), "exactly one invoice: {x:?} {y:?}");
-    let rid = x.or(y).unwrap();
+    let rid = x.or(y).unwrap().rechnung_id;
     let inv = invoice::get(&db, rid).await.unwrap();
     assert_eq!(inv.status, invoice::DRAFT);
     assert_eq!(inv.auftrag_nummer.as_deref(), Some(c.nummer.as_str()));
@@ -299,12 +299,164 @@ async fn project_material_reservation_and_invoice() {
     // deleting the invoice draft brings the AB back
     invoice::delete_draft(&db, &actor(), rid).await.unwrap();
     assert_eq!(get(&db, a).await.unwrap().status, CONFIRMED);
-    let rid = to_invoice(&db, &actor(), a, false).await.unwrap();
+    let m = material(&db, a).await.unwrap();
+    assert!(m.reserviert, "the claims are made anew: {m:?}");
+    assert_eq!((mat(&m, 11).reserviert, mat(&m, 12).reserviert), (d("4"), d("2")));
+    // claimed after AB b now: b comes first for the 5 pieces of variant 11
+    assert_eq!((mat(&m, 11).reserviert_andere, mat(&m, 11).fehlt), (d("3"), d("2")));
+    let rid = to_invoice(&db, &actor(), a, false, None).await.unwrap().rechnung_id;
     let issued = invoice::issue(&db, &store, &actor(), rid).await.unwrap();
     assert!(issued.nummer.starts_with("RE"));
-    assert!(to_invoice(&db, &actor(), a, false).await.is_err(), "second invoice only on request");
+    assert!(to_invoice(&db, &actor(), a, false, None).await.is_err(), "second invoice only on request");
+    let err = order_missing(&db, &actor(), a, None).await.unwrap_err();
+    assert!(err.to_string().contains("berechnet"), "nothing to order for an invoiced AB: {err}");
     let rows = list(&db, &ListFilter { projekt_id: Some(40), ..Default::default() }).await.unwrap();
     assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a]);
+}
+
+#[tokio::test]
+async fn offer_is_never_invoiced_twice_unasked() {
+    let (_dir, db, store) = setup(true).await;
+    let offer = |name: &'static str| offer::NewOffer { adr_id: Some(1), positionen: Some(vec![li(name, "1", "100")]), ..Default::default() };
+    // order 1: offer → invoice directly, then offer → AB → invoice
+    let o1 = offer::create(&db, &actor(), &offer("Gerät A")).await.unwrap();
+    offer::finalize(&db, &store, &actor(), o1).await.unwrap();
+    let re1 = offer::to_invoice(&db, &actor(), o1, false, false).await.unwrap();
+    let err = from_offer(&db, &actor(), o1, false, false).await.unwrap_err();
+    assert!(err.to_string().contains("schon mit der Rechnung") && err.to_string().contains("erneut"), "{err}");
+    let ab1 = from_offer(&db, &actor(), o1, true, false).await.unwrap();
+    confirm(&db, &store, &actor(), ab1).await.unwrap();
+    let err = to_invoice(&db, &actor(), ab1, false, None).await.unwrap_err();
+    assert!(err.to_string().contains("schon mit der Rechnung"), "{err}");
+    let r = to_invoice(&db, &actor(), ab1, true, None).await.unwrap();
+    assert_ne!(r.rechnung_id, re1);
+    // the AB's own invoice does not count against it: a deleted draft makes room again
+    invoice::delete_draft(&db, &actor(), r.rechnung_id).await.unwrap();
+    invoice::delete_draft(&db, &actor(), re1).await.unwrap();
+    assert!(to_invoice(&db, &actor(), ab1, false, None).await.is_ok(), "no other invoice of the offer left");
+    // order 2: offer → AB → invoice, then the offer directly
+    let o2 = offer::create(&db, &actor(), &offer("Gerät B")).await.unwrap();
+    offer::finalize(&db, &store, &actor(), o2).await.unwrap();
+    let ab2 = from_offer(&db, &actor(), o2, false, false).await.unwrap();
+    confirm(&db, &store, &actor(), ab2).await.unwrap();
+    to_invoice(&db, &actor(), ab2, false, None).await.unwrap();
+    let err = offer::to_invoice(&db, &actor(), o2, false, false).await.unwrap_err();
+    assert!(err.to_string().contains("erneut"), "{err}");
+    // a second AB of an invoiced offer asks, too
+    assert!(from_offer(&db, &actor(), o2, false, false).await.is_err());
+}
+
+#[tokio::test]
+async fn withdrawals_consume_the_claims() {
+    let (_dir, db, store) = setup(true).await;
+    db.execute_raw(
+        "INSERT INTO bauteil (ID, tree_typ_ID, Bezeichnung) VALUES (2, 1, 'Widerstand'); \
+         INSERT INTO bauteilvariante (ID, Bauteil_ID, Bezeichnung) VALUES (11, 2, '10k 0603'); \
+         INSERT INTO kiste (ID, Bezeichnung) VALUES (1, 'Kiste 1'); \
+         INSERT INTO bauteilkiste (ID, Bauteil_ID, BauteilVariante_ID, Kiste_ID, Menge, Status) VALUES (1, 2, 11, 1, 20, 0); \
+         INSERT INTO projekt (ID, Bezeichnung, VPreis, Adr_ID) VALUES (50, 'Lichtsteuerung', 10, 1)",
+    )
+    .await
+    .unwrap();
+    let mut l = ab_li("Widerstand 10k", "10", "0.10");
+    l.bauteilvariante_id = Some(11);
+    let a1 = create(&db, &actor(), &NewAb { projekt_id: Some(50), projekt_positionen: ProjectLines::Keine, positionen: Some(vec![l.clone()]), ..Default::default() }).await.unwrap();
+    let a2 = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![l]), ..Default::default() }).await.unwrap();
+    confirm(&db, &store, &actor(), a1).await.unwrap();
+    confirm(&db, &store, &actor(), a2).await.unwrap();
+    assert_eq!(mat(&material(&db, a2).await.unwrap(), 11).fehlt, d("0"));
+    // 10 pieces taken out for AB 1's project: its claim is used up, not counted twice
+    crate::domain::stock::book(
+        &db,
+        &actor(),
+        &crate::domain::stock::Booking { bauteilkiste_id: Some(1), delta: -10.0, projekt_id: Some(50), reason: Some("Fertigung".into()), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    let m1 = material(&db, a1).await.unwrap();
+    assert_eq!((mat(&m1, 11).entnommen, mat(&m1, 11).reserviert, mat(&m1, 11).fehlt), (d("10"), d("0"), d("0")), "{m1:?}");
+    let m2 = material(&db, a2).await.unwrap();
+    assert_eq!((mat(&m2, 11).reserviert_andere, mat(&m2, 11).fehlt), (d("0"), d("0")), "{m2:?}");
+    assert!(order_missing(&db, &actor(), a2, None).await.unwrap().is_empty(), "nothing over-ordered");
+    // a withdrawal without the project consumes nothing
+    crate::domain::stock::book(&db, &actor(), &crate::domain::stock::Booking { bauteilkiste_id: Some(1), delta: -5.0, ..Default::default() }).await.unwrap();
+    assert_eq!(mat(&material(&db, a2).await.unwrap(), 11).fehlt, d("5"));
+}
+
+#[tokio::test]
+async fn down_payment_is_deducted_on_the_invoice() {
+    let (_dir, db, store) = setup(false).await;
+    let mut red = ab_li("Fachbuch", "1", "50");
+    red.ust_stufe = Some("ermaessigt".into());
+    let id = create(
+        &db,
+        &actor(),
+        &NewAb { adr_id: Some(1), anzahlung_art: Some("prozent".into()), anzahlung_wert: Some(d("30")), positionen: Some(vec![ab_li("Reparatur", "1", "100"), red]), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    let c = confirm(&db, &store, &actor(), id).await.unwrap();
+    // 119.00 + 53.50 = 172.50, 30 % = 51.75
+    assert_eq!((c.summe_brutto, c.anzahlung_betrag), (d("172.50"), Some(d("51.75"))));
+    let r = to_invoice(&db, &actor(), id, false, None).await.unwrap();
+    assert_eq!(r.anzahlung_abgezogen, Some(d("51.75")));
+    assert!(r.warnung.as_deref().unwrap_or("").contains("prüfen"), "{r:?}");
+    let inv = invoice::get(&db, r.rechnung_id).await.unwrap();
+    assert_eq!(inv.positionen.len(), 4, "one deduction line per VAT rate");
+    let ded: Vec<_> = inv.positionen.iter().filter(|p| p.menge < Decimal::ZERO).collect();
+    assert!(ded.iter().all(|p| p.bezeichnung == format!("abzüglich Anzahlung laut Auftragsbestätigung {}", c.nummer)));
+    let rest = inv.summen.brutto;
+    assert!((rest - d("120.75")).abs() <= d("0.02"), "172.50 − 51.75 ≈ {rest}");
+    // without the deduction: a warning
+    invoice::delete_draft(&db, &actor(), r.rechnung_id).await.unwrap();
+    let r = to_invoice(&db, &actor(), id, false, Some(false)).await.unwrap();
+    assert_eq!(r.anzahlung_abgezogen, None);
+    assert!(r.warnung.as_deref().unwrap_or("").contains("nicht abgezogen"), "{r:?}");
+    assert_eq!(invoice::get(&db, r.rechnung_id).await.unwrap().summen.brutto, d("172.50"));
+}
+
+#[tokio::test]
+async fn device_count_follows_the_device_line() {
+    let (_dir, db, _store) = setup(true).await;
+    device(&db).await;
+    let id = create(&db, &actor(), &NewAb { projekt_id: Some(40), ..Default::default() }).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().fertigung_menge, Some(d("1")));
+    let mut lines: Vec<AbLineInput> = get(&db, id)
+        .await
+        .unwrap()
+        .positionen
+        .iter()
+        .map(|l| AbLineInput { bauteilvariante_id: l.bauteilvariante_id, ..ab_li(&l.bezeichnung, "3", &l.einzelpreis.to_string()) })
+        .collect();
+    update_draft(&db, &actor(), id, &DraftPatch { positionen: Some(lines.clone()), ..Default::default() }).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().fertigung_menge, Some(d("3")), "synced from the device line");
+    let m = material(&db, id).await.unwrap();
+    assert_eq!(mat(&m, 11).bedarf, d("6"));
+    // an explicit count wins
+    lines[0].menge = d("4");
+    update_draft(&db, &actor(), id, &DraftPatch { positionen: Some(lines), fertigung_menge: Some(Some(d("2"))), ..Default::default() }).await.unwrap();
+    assert_eq!(get(&db, id).await.unwrap().fertigung_menge, Some(d("2")));
+    // BOM lines and a device count exclude each other
+    let err = create(&db, &actor(), &NewAb { projekt_id: Some(40), projekt_positionen: ProjectLines::Stueckliste, fertigung_menge: Some(d("2")), ..Default::default() }).await.unwrap_err();
+    assert!(err.to_string().contains("doppelt"), "{err}");
+    let bom = create(&db, &actor(), &NewAb { projekt_id: Some(40), projekt_positionen: ProjectLines::Stueckliste, ..Default::default() }).await.unwrap();
+    update_draft(&db, &actor(), bom, &DraftPatch { fertigung_menge: Some(Some(d("5"))), ..Default::default() }).await.unwrap();
+    let m = material(&db, bom).await.unwrap();
+    assert_eq!(mat(&m, 11).bedarf, d("2"), "the BOM lines once, the count ignored: {m:?}");
+    assert_eq!(mat(&m, 11).davon_stueckliste, d("0"));
+}
+
+#[tokio::test]
+async fn list_shows_gross_for_drafts_too() {
+    let (_dir, db, store) = setup(false).await;
+    let a = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![ab_li("Reparatur", "1", "100")]), ..Default::default() }).await.unwrap();
+    let b = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![ab_li("Gerät", "2", "50")]), ..Default::default() }).await.unwrap();
+    confirm(&db, &store, &actor(), b).await.unwrap();
+    let rows = list(&db, &Default::default()).await.unwrap();
+    let ra = rows.iter().find(|r| r.id == a).unwrap();
+    let rb = rows.iter().find(|r| r.id == b).unwrap();
+    assert_eq!((ra.netto, ra.brutto, ra.betrag), (Some(d("100")), Some(d("119")), Some(d("119"))));
+    assert_eq!((rb.netto, rb.brutto, rb.betrag), (Some(d("100")), Some(d("119")), Some(d("119"))));
 }
 
 #[tokio::test]
@@ -413,8 +565,12 @@ pub(crate) async fn server_suite(db: &Db, store: &Store) {
     db.execute_raw("UPDATE adr SET EMail = 'erika@example.com' WHERE ID = 1").await.unwrap();
     send(db, store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, ..Default::default() }).await.unwrap();
     assert_eq!(stub.messages().await.len(), 1);
-    let rid = to_invoice(db, &actor(), id, false).await.unwrap();
-    assert_eq!(invoice::get(db, rid).await.unwrap().auftrag_nummer.as_deref(), Some(c.nummer.as_str()));
+    let r = to_invoice(db, &actor(), id, false, None).await.unwrap();
+    assert_eq!(r.anzahlung_abgezogen, Some(d("50")));
+    let rid = r.rechnung_id;
+    let inv = invoice::get(db, rid).await.unwrap();
+    assert_eq!(inv.auftrag_nummer.as_deref(), Some(c.nummer.as_str()));
+    assert_eq!(inv.summen.brutto, d("130.75"), "180.75 less the down payment of 50");
     assert_eq!(get(db, id).await.unwrap().status, INVOICED);
     invoice::delete_draft(db, &actor(), rid).await.unwrap();
     assert_eq!(get(db, id).await.unwrap().status, CONFIRMED);
