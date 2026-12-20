@@ -97,6 +97,25 @@ async fn suite(db: &Db) {
     replace_bypass(db).await;
     concurrent_issue(db).await;
     audit(db).await;
+    project_location(db).await;
+}
+
+/// The v46 table of a project's compartment (`db::ddl_location`) on every
+/// backend: created twice (idempotent), stamped, one row per project.
+async fn project_location(db: &Db) {
+    use crate::db::ddl_location::{statements, TABLE};
+    let probe = match db.backend {
+        Backend::MySql => "SELECT 1 FROM DUAL WHERE 1 = 0",
+        _ => "SELECT 1 WHERE 1 = 0",
+    };
+    for _ in 0..2 {
+        assert!(db.locked_unless(&[], probe, &statements(db.backend)).await.unwrap());
+    }
+    ok(db, &format!("DELETE FROM {TABLE} WHERE Projekt_ID = 900001")).await;
+    ok(db, &format!("INSERT INTO {TABLE} (Projekt_ID, Projekt_GUID, Fach) VALUES (900001, '{{G}}', '3')")).await;
+    assert_eq!(int(db, &format!("SELECT COUNT(*) FROM {TABLE} WHERE Projekt_ID = 900001 AND IDGUID IS NOT NULL AND AendDatum IS NOT NULL")).await, 1);
+    assert!(exec(db, &format!("INSERT INTO {TABLE} (Projekt_ID, Fach) VALUES (900001, '4')")).await.is_err(), "one row per project");
+    ok(db, &format!("DELETE FROM {TABLE} WHERE Projekt_ID = 900001")).await;
 }
 
 /// New draft invoice; returns its ID.

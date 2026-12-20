@@ -497,9 +497,16 @@ pub async fn create_entry(
     mengemin: Option<f64>,
     bezeichnung: Option<String>,
 ) -> Result<i64> {
-    retrying(|| create_entry_once(db, actor, variante_id, kiste_id, lagernr.clone(), mengemin, bezeichnung.clone())).await
+    retrying(|| create_entry_once(db, actor, variante_id, kiste_id, lagernr.clone(), mengemin, bezeichnung.clone(), None)).await
 }
 
+/// Like [`create_entry`] for the place of a project's material (kitting box):
+/// the new empty place carries `Projekt_ID` (EleLa: reserved for the project).
+pub async fn create_project_entry(db: &Db, actor: &Actor, variante_id: i64, kiste_id: i64, lagernr: Option<String>, projekt_id: i64) -> Result<i64> {
+    retrying(|| create_entry_once(db, actor, variante_id, kiste_id, lagernr.clone(), None, None, Some(projekt_id))).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn create_entry_once(
     db: &Db,
     actor: &Actor,
@@ -508,6 +515,7 @@ async fn create_entry_once(
     lagernr: Option<String>,
     mengemin: Option<f64>,
     bezeichnung: Option<String>,
+    projekt_id: Option<i64>,
 ) -> Result<i64> {
     let lagernr = norm_fach(lagernr);
     let bezeichnung = norm_fach(bezeichnung);
@@ -540,6 +548,9 @@ async fn create_entry_once(
     }
     if let Some(m) = mengemin {
         d.insert("mengemin".into(), Value::Float(m));
+    }
+    if let Some(p) = projekt_id {
+        d.insert("projekt_id".into(), Value::Int(p));
     }
     if let Some(b) = bezeichnung {
         let v = Value::Text(b);

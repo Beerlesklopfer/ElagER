@@ -520,7 +520,7 @@
 
   const fields = $derived(
     kind === 'projekt'
-      ? [['name', t('print.name')], ['subtitle', t('print.subtitle')], ['version', t('print.version')]]
+      ? [['name', t('print.name')], ['subtitle', t('print.subtitle')], ['version', t('print.version')], ['lagerort', t('print.location')]]
       : kind === 'fach' ? [] : card ? [['title', t('kanban.part')]] : [['title', t('print.text')], ...(kind === 'kiste' ? [['subtitle', t('print.subtitle')]] : [])],
   );
   // the main text of project and box labels can be broken into lines by hand

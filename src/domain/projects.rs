@@ -47,6 +47,9 @@ pub struct ProjectDetail {
     pub pfad: Vec<Row>,
     /// Direct sub-projects.
     pub kinder: Vec<Row>,
+    /// Storage locations (Projektkiste, Bestückerkiste): own and in effect
+    /// (inherited from a parent), see [`super::projectlocation`].
+    pub lagerort: super::projectlocation::Locations,
 }
 
 /// Directory placeholders `($P)`/`($B)` from `param` (VerzProjekt / VerzBauteil).
@@ -205,7 +208,8 @@ pub async fn detail(db: &Db, id: i64) -> Result<ProjectDetail> {
             &[Value::Int(id)],
         )
         .await?;
-    Ok(ProjectDetail { projekt, positionen, dokumente, fotos, frozen, pfad, kinder })
+    let lagerort = super::projectlocation::get(db, id).await?;
+    Ok(ProjectDetail { projekt, positionen, dokumente, fotos, frozen, pfad, kinder, lagerort })
 }
 
 /// Stores `bytes` (JPG/PNG/GIF/BMP, see [`super::photos::sniff`]) as the main
@@ -868,6 +872,7 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
         Some(v) => parent_arg(&v)?,
         None => None,
     };
+    let location = location_input(&mut data)?;
     let mut tx = db.begin(&actor.user).await?;
     if let Some(parent) = parent {
         // a sub-project without its own type joins the parent's tree
@@ -880,6 +885,7 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
         data.insert("id_id".into(), Value::Int(parent));
     }
     let id = crud::insert(&mut tx, "projekt", &data).await?;
+    super::projectlocation::set_in_tx(&mut tx, id, &location).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -901,6 +907,8 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<(
         Some(v) => Some(parent_arg(&v)?),
         None => None,
     };
+    // the storage location too (Projektkiste with compartment, Bestückerkiste)
+    let location = location_input(&mut data)?;
     let mut tx = db.begin(&actor.user).await?;
     if let Some(t) = data.get("typ") {
         // the type decides the tree (projects / devices): changed only with EleLa
@@ -912,12 +920,47 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<(
     if let Some(parent) = parent {
         move_in_tx(&mut tx, id, parent).await?;
     }
+    if !location.is_empty() {
+        // an older version row stands for its project
+        let owner = crud::get_tx(&mut tx, "projekt", id).await?.and_then(|r| r.int("id_id_version")).filter(|o| *o > 0).unwrap_or(id);
+        super::projectlocation::set_in_tx(&mut tx, owner, &location).await?;
+    }
     if !data.is_empty() {
         super::revisions::ensure_editable(&mut tx, id).await?;
         crud::update(&mut tx, "projekt", id, &data).await?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Takes the storage location out of a project body: `kiste_id`
+/// (Projektkiste), `kiste_fach` (its compartment), `bkiste_id`
+/// (Bestückerkiste); null clears. EleLa's `bkistestatus` is never written.
+fn location_input(data: &mut Data) -> Result<super::projectlocation::LocationInput> {
+    if data.shift_remove("bkistestatus").is_some() {
+        return Err(invalid("Den Status der Bestückerkiste (BKisteStatus) ändert ElagER nicht – er gehört EleLa"));
+    }
+    let id_of = |v: Value, what: &str| -> Result<Option<i64>> {
+        match v {
+            Value::Null => Ok(None),
+            Value::Text(t) if t.trim().is_empty() => Ok(None),
+            v => match v.as_i64().or_else(|| v.to_text().and_then(|t| t.trim().parse().ok())) {
+                Some(k) if k > 0 => Ok(Some(k)),
+                _ => Err(invalid(format!("{what}: Kisten-ID erwartet"))),
+            },
+        }
+    };
+    let mut l = super::projectlocation::LocationInput::default();
+    if let Some(v) = data.shift_remove("kiste_id") {
+        l.kiste_id = Some(id_of(v, "Projektkiste")?);
+    }
+    if let Some(v) = data.shift_remove("bkiste_id") {
+        l.bkiste_id = Some(id_of(v, "Bestückerkiste")?);
+    }
+    if let Some(v) = data.shift_remove("kiste_fach") {
+        l.fach = Some(v.to_text());
+    }
+    Ok(l)
 }
 
 pub async fn upsert_position(db: &Db, actor: &Actor, id: Option<i64>, mut data: Data) -> Result<i64> {
