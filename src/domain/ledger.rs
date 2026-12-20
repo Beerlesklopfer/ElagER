@@ -180,6 +180,9 @@ fn type_of_case(case: &str) -> Option<&'static str> {
         c if c.starts_with("erloese_") || c.starts_with("skonto_") => Some(INCOME),
         c if c.starts_with("aufwand_") => Some(EXPENSE),
         "wareneingang" | "werkzeug" | "gwg" | "buerobedarf" | "porto" | "software" | "fremdleistung" | "nebenkosten_geldverkehr" => Some(EXPENSE),
+        // fixed assets (v47): the asset account and the depreciation
+        "afa" => Some(EXPENSE),
+        "anlage" => Some(ASSET),
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
         c if is_bank_case(c) => Some(ASSET),
         "verbindlichkeiten" | "umsatzsteuer_19" | "umsatzsteuer_7" | "privateinlage" | "privatentnahme" => Some(LIABILITY),

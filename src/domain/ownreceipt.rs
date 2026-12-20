@@ -325,7 +325,7 @@ pub async fn create(db: &Db, store: &Store, actor: &Actor, kind: &str, input: &I
         "grund": grund,
         "projekt": projekt,
         "zahlungsart": pay_text(form.zahlungsart.as_deref(), form.bezahlt_am),
-        "buchungsfall": incoming::EXPENSE_CASES.iter().find(|c| c.0 == case).map(|c| c.1.to_string()).unwrap_or_else(|| case.clone()),
+        "buchungsfall": incoming::case_label(&case),
         "einlage": deposit,
         "hinweis": if deposit {
             Some("Sacheinlage aus dem Privatvermögen: Die aufgeführten Waren hat der Inhaber privat gekauft und dem Betrieb überlassen. Die privaten Kaufbelege liegen als Anlagen bei.")

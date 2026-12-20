@@ -7,6 +7,15 @@ import { decShow, lineNet } from './sales.js';
 /** The expense cases a document may book (keys of the account mapping). */
 export const EXPENSE_CASES = ['wareneingang', 'werkzeug', 'gwg', 'buerobedarf', 'porto', 'software', 'fremdleistung', 'nebenkosten_geldverkehr'];
 
+/** Booking case of a fixed asset (v47): the release books the asset account, no expense; "AfA buchen" depreciates it. */
+export const ASSET_CASE = 'anlage';
+
+/** The cases a document may book: the expense cases and the fixed asset. */
+export const DOC_CASES = [...EXPENSE_CASES, ASSET_CASE];
+
+/** The depreciation methods of a fixed asset (only one for now: digital asset, useful life one year). */
+export const AFA_METHODS = ['digital_1j'];
+
 /** Type code of a supplier's credit note (UNTDID 1001). */
 export const CREDIT_NOTE = '381';
 

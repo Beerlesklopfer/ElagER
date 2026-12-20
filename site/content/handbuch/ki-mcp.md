@@ -2,7 +2,7 @@
 title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
-kurz: "Claude Code und andere MCP-Clients anbinden, die 212 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
+kurz: "Claude Code und andere MCP-Clients anbinden, die 214 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
 description: "KI-Schnittstelle von ElagER: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
 ---
 
@@ -46,7 +46,7 @@ claude mcp add --scope user elager -- /usr/bin/elager --mcp --ini /pfad/EleLa.in
 
 ## Werkzeuge nach Bereichen
 
-ElagER bietet 212 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
+ElagER bietet 214 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nur lesend) und `destructiveHint` (löscht oder überschreibt), damit der Client vor ändernden Aufrufen fragen kann. Fett: ändernde Werkzeuge; mit „!“: als zerstörend gekennzeichnet.
 
 | Bereich | Werkzeuge |
 |---|---|
@@ -63,7 +63,7 @@ ElagER bietet 212 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Betrieb, Konten | `get_company`, **`set_company`**, `list_bank_accounts`, **`set_bank_account`**, `list_mail_accounts`, **`set_account`**, **`import_accounts`** !, `check_numbers` |
 | Rechnungen | `list_invoices`, `get_invoice`, `invoice_pdf`, **`create_invoice`**, **`update_invoice_draft`**, **`delete_invoice_draft`** !, **`issue_invoice`** !, **`mark_invoice_paid`** !, **`book_payment`** !, **`refund_credit`** !, **`cancel_payment`** !, **`cancel_invoice`** !, `list_bookings`, `open_items`, `account_balance`, `project_result`, **`backfill_bookings`** !, `invoice_send_log`, **`send_invoice_email`** ! |
 | Eingangsbelege | `list_incoming_documents`, `get_incoming_document`, `open_payables`, `prefill_incoming_document`, **`create_incoming_document`** !, **`update_incoming_document`** !, **`discard_incoming_document`** !, **`release_incoming_document`** !, **`book_incoming_payment`** !, **`book_incoming_refund`** !, **`cancel_incoming_payment`** !, **`cancel_incoming_document`** !, **`fetch_incoming_mail`** !, **`read_incoming_document_ai`** !, **`create_own_receipt`** !, **`create_deposit_receipt`** !, **`add_incoming_attachments`** !, `deposit_suggestions`, `goods_received_not_invoiced`, **`backfill_goods_receipts`** ! (ohne `dry_run: false` und `confirm: true` nur Probelauf), **`settle_goods_receipts`** ! |
-| Buchhaltung (J3) | `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`, `period_status`, `datev_export_summary`, **`post_manual_booking`** !, **`cancel_manual_booking`** ! (Perioden festschreiben nur in der Oberfläche, nie per KI; DATEV-Dateien nur in der Oberfläche, die KI sieht nur Kennzahlen) |
+| Buchhaltung (J3) | `account_sheet`, `trial_balance`, `euer_report`, `list_accounts`, `period_status`, `datev_export_summary`, **`post_manual_booking`** !, **`cancel_manual_booking`** !, `list_fixed_assets`, **`book_depreciation`** ! (ohne Bestätigung nur Vorschau der AfA eines Jahres) (Perioden festschreiben nur in der Oberfläche, nie per KI; DATEV-Dateien nur in der Oberfläche, die KI sieht nur Kennzahlen) |
 | Bankabgleich (J4) | `bank_statements`, `bank_open_lines` (mit Vorschlägen, Gegen-IBAN maskiert), **`bank_confirm_line`** ! (ohne `confirm: true` nur Probelauf; auch Sammelzahlung mit `teile`; Kontoauszüge importieren, mit Vorlage buchen, Geldtransit verknüpfen, ignorieren, lösen, Sachkonten und Eröffnungsbuchung nur in der Oberfläche) |
 | Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
 | Mail | `mail_folders`, `mail_list`, `mail_read`, **`mail_send`** ! (nur mit dem Recht `mail`, siehe [Mail]({{< relref "mail.md" >}})) |

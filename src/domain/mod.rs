@@ -17,6 +17,7 @@ pub mod datasheet_text;
 pub mod datasheets;
 pub mod ecad;
 pub mod fachraster;
+pub mod fixedassets;
 pub mod firmware;
 pub mod folderlocks;
 pub mod kanban;

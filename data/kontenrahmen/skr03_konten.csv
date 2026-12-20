@@ -38,7 +38,7 @@ SKR03;0440;Ladeneinrichtung;aktiv;0;;scka
 SKR03;0450;Einbauten in fremde Grundstücke;aktiv;0;;scka
 SKR03;0480;Geringwertige Wirtschaftsgüter (GWG);aktiv;0;;scka
 SKR03;0485;Sammelposten GWG (Pool);aktiv;0;;scka
-SKR03;0490;Geleistete Anzahlungen und Anlagen im Bau;aktiv;0;;scka
+SKR03;0490;Sonstige Betriebs- und Geschäftsausstattung (Steuerberater prüft);aktiv;0;;elager
 SKR03;0500;Anteile an Unternehmen, mit denen ein Beteiligungsverhältnis besteht;aktiv;0;;scka
 SKR03;0520;Anteile an verbundenen Unternehmen;aktiv;0;;scka
 SKR03;0540;Wertpapiere des Anlagevermögens;aktiv;0;;scka
@@ -227,7 +227,7 @@ SKR03;4805;Wartungskosten für Hard- und Software;aufwand;4;;scka
 SKR03;4806;Wartungskosten für Software;aufwand;4;;scka
 SKR03;4822;Abschreibungen auf Sachanlagen;aufwand;4;;scka
 SKR03;4824;Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;4;;scka
-SKR03;4830;Abschreibungen auf Sachanlagen (außerplanmäßig);aufwand;4;;scka
+SKR03;4830;Abschreibungen auf Sachanlagen (Steuerberater prüft);aufwand;4;AfA auf bewegliche Wirtschaftsgüter;elager
 SKR03;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter;aufwand;4;;elager
 SKR03;4900;Sonstige betriebliche Aufwendungen;aufwand;4;;scka
 SKR03;4905;Sonstige Aufwendungen betrieblich und regelmäßig;aufwand;4;;scka

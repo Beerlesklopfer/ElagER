@@ -841,6 +841,9 @@ async fn server_suite(db: &Db) {
 
     // v44: order confirmations (uses the bestellen tables of the purchase order suite)
     Box::pin(crate::domain::orderconf::tests::server_suite(db)).await;
+
+    // v47: fixed assets and the yearly depreciation run
+    Box::pin(crate::domain::fixedassets::tests::server_suite(db, &store)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

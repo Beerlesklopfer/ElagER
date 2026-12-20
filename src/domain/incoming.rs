@@ -145,15 +145,27 @@ fn require(schema: &crate::db::Schema) -> Result<()> {
     }
 }
 
+/// Booking case of a fixed asset (v47, `domain::fixedassets`): the release
+/// books the asset account, no expense; the depreciation follows yearly.
+pub const ASSET: &str = super::fixedassets::ASSET_CASE;
+
 pub(crate) fn check_case(case: &str) -> Result<String> {
     let c = case.trim().to_lowercase();
-    if EXPENSE_CASES.iter().any(|(k, _)| *k == c) || (c.starts_with("aufwand_") && c.len() > 8) {
+    if EXPENSE_CASES.iter().any(|(k, _)| *k == c) || (c.starts_with("aufwand_") && c.len() > 8) || c == ASSET {
         return Ok(c);
     }
     Err(invalid(format!(
-        "Buchungsfall „{case}“ ist kein Aufwand: {} (oder ein eigener Fall aufwand_… der Kontenzuordnung)",
+        "Buchungsfall „{case}“ ist kein Aufwand: {} (oder ein eigener Fall aufwand_… der Kontenzuordnung), für Anlagevermögen {ASSET}",
         EXPENSE_CASES.iter().map(|c| c.0).collect::<Vec<_>>().join(", ")
     )))
+}
+
+/// The German label of a document's booking case (the key itself when unknown).
+pub(crate) fn case_label(case: &str) -> String {
+    if case == ASSET {
+        return super::fixedassets::ASSET_LABEL.to_string();
+    }
+    EXPENSE_CASES.iter().find(|c| c.0 == case).map(|c| c.1.to_string()).unwrap_or_else(|| case.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -1926,6 +1938,9 @@ pub struct ReleasePlan {
     /// document with a purchase order whose receipts were booked, v43)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub we_re: Option<we_re::ReleaseClearing>,
+    /// a fixed asset (case `anlage`, v47): the entry of the asset register
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anlage: Option<super::fixedassets::AssetPlan>,
 }
 
 /// Options of a release.
@@ -1940,6 +1955,14 @@ pub struct ReleaseOptions {
     /// by the supplier's order number (`lieferant_auftrag`)
     #[serde(default, deserialize_with = "id_list")]
     pub bewegungen: Option<Vec<i64>>,
+    /// a fixed asset (case `anlage`): its name in the asset register
+    /// (default the document's text, else its first line, else supplier and number)
+    #[serde(default)]
+    pub anlage_bezeichnung: Option<String>,
+    /// a fixed asset: the depreciation method (default and for now the only
+    /// one: `digital_1j`, digital asset with a useful life of one year)
+    #[serde(default)]
+    pub afa_methode: Option<String>,
 }
 
 /// A list of ids as JSON array or as text `1,2,3` (query string).
@@ -1993,6 +2016,11 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
     if d.waehrung != "EUR" {
         return Err(invalid(format!("Eingangsbeleg {nr}: nur Euro wird gebucht")));
     }
+    if d.gutschrift && case == ASSET {
+        return Err(invalid(format!(
+            "Eingangsbeleg {nr}: eine Gutschrift zu einer Anlage ist ein Abgang bzw. eine Minderung der Anschaffungskosten – noch nicht umgesetzt, Steuerberater fragen"
+        )));
+    }
     if d.gutschrift {
         check_credit(tx, d, brutto).await?;
     }
@@ -2011,7 +2039,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         let netto: Decimal = if parts.iter().any(Option::is_some) { [d.netto_19, d.netto_7, d.netto_0].iter().map(|x| x.unwrap_or_default()).sum() } else { brutto };
         if netto > Decimal::from(GWG_LIMIT) {
             return Err(invalid(format!(
-                "Eingangsbeleg {nr}: {} netto liegt über der GWG-Grenze von {GWG_LIMIT} € – Anlagenbuchhaltung ist nicht im Umfang, Steuerberater fragen",
+                "Eingangsbeleg {nr}: {} netto liegt über der GWG-Grenze von {GWG_LIMIT} € – als Anlagevermögen buchen (Buchungsfall {ASSET}, AfA dann mit „AfA buchen“); ob es ein digitales Wirtschaftsgut ist: Steuerberater fragen",
                 journal::money(netto)
             )));
         }
@@ -2031,6 +2059,11 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
             .await?;
         if let Some(r) = dup {
             return Err(conflict(format!("Rechnung {f} dieses Lieferanten ist schon als {} gebucht – doppelt? Den neuen Beleg verwerfen", text(&r, "belegnr"))));
+        }
+    }
+    if case == ASSET {
+        if o.schlussrechnung || o.bewegungen.as_ref().is_some_and(|b| !b.is_empty()) {
+            return Err(invalid(format!("Eingangsbeleg {nr}: eine Anlage verrechnet keine Wareneingänge (WE/RE)")));
         }
     }
     if d.art.as_deref() == Some(KIND_DEPOSIT) && d.zahlungsart.as_deref() != Some(PRIVATE) {
@@ -2064,7 +2097,19 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         false => (acc.get(&case)?, gegen_konto),
         true => (gegen_konto, acc.get(&case)?),
     };
-    let we_re = we_re::plan_release(tx, d, &acc.chart, brutto, o.schlussrechnung, o.bewegungen.as_deref()).await?;
+    let mut we_re = we_re::plan_release(tx, d, &acc.chart, brutto, o.schlussrechnung, o.bewegungen.as_deref()).await?;
+    let mut anlage = None;
+    if case == ASSET {
+        // a fixed asset books its whole amount on the asset account: goods received of
+        // its purchase order would stay on WE/RE – refused instead of left open silently
+        if we_re.as_ref().is_some_and(|c| !c.positionen.is_empty()) {
+            return Err(invalid(format!(
+                "Eingangsbeleg {nr}: zur Bestellung sind Wareneingänge auf WE/RE gebucht – eine Anlage verrechnet sie nicht. Zuerst den Wareneingang zurücknehmen oder einen anderen Buchungsfall wählen"
+            )));
+        }
+        we_re = None;
+        anlage = Some(super::fixedassets::plan_release(o.anlage_bezeichnung.as_deref(), &asset_name_of(d), datum, brutto, o.afa_methode.as_deref(), &tx.schema)?);
+    }
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
@@ -2095,7 +2140,27 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
             w
         },
         we_re,
+        anlage,
     })
+}
+
+/// The default name of a fixed asset: the document's text, else the first
+/// line of an own receipt or contribution, else supplier and number.
+fn asset_name_of(d: &IncomingDoc) -> String {
+    let text = d.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let lines = d.positionen.as_ref().and_then(J::as_array);
+    let first = lines.and_then(|l| l.first()).and_then(|p| p.get("bezeichnung")).and_then(J::as_str).map(str::trim).filter(|t| !t.is_empty()).map(|first| {
+        match lines.map(|l| l.len()).unwrap_or(0) > 1 {
+            true => format!("{first} u. a."),
+            false => first.to_string(),
+        }
+    });
+    // an own receipt or contribution names its goods in the lines (its text is a generic title)
+    let named = match d.art.is_some() {
+        true => first.or(text.map(str::to_string)),
+        false => text.map(str::to_string).or(first),
+    };
+    named.unwrap_or_else(|| booking_text_of(d))
 }
 
 /// What the release of document `id` would book (nothing written).
@@ -2215,6 +2280,10 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         };
         if rest > Decimal::ZERO {
             nrs.push(journal::post(&mut tx, actor, &p).await?);
+        }
+        // a fixed asset: its entry in the asset register, in the same transaction
+        if let Some(a) = &plan.anlage {
+            super::fixedassets::insert_tx(&mut tx, a, id, &plan.kontenrahmen, &plan.soll_konto).await?;
         }
         // final invoice: the rest of the order against the booking case
         if let Some(c) = &clearing {
@@ -2613,6 +2682,8 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
         }
         let last = rows.iter().filter_map(|b| b.belegdatum).max();
         let am = check_reversal_date(am, last, "der letzten Buchung vom")?;
+        // a fixed asset: refused while depreciation is booked, else the asset is cancelled too
+        super::fixedassets::on_cancel_tx(&mut tx, id, &d.belegnr).await?;
         let reversed: Vec<i64> = rows.iter().filter_map(|b| b.storno_von_id).collect();
         let v = payable_account(&rows);
         let mut done = Vec::new();

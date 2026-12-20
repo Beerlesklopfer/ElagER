@@ -50,12 +50,12 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 
 | Bereich | gesamt | L | E | G / ? |
 | :--- | ---: | ---: | ---: | ---: |
-| `src/domain/*` (Module in `domain/mod.rs`) | 71 | 40 | 29 | 2 (`address_emails` ?, `projectorders` G) |
+| `src/domain/*` (Module in `domain/mod.rs`) | 72 | 40 | 30 | 2 (`address_emails` ?, `projectorders` G) |
 | übrige Rust-Module `src/*.rs` (ohne Tests) | 42 | 30 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
-| DDL-Dateien `src/db/ddl*.rs` | 15 | 3 (`ddl.rs` Kern, `ddl_backup.rs`, `ddl_location.rs`) | 12 | – |
-| REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 328 | ≈ 186 | ≈ 140 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
-| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 212 | 130 | 81 | 1 (`project_orders`) |
-| Svelte-Komponenten `frontend/src/components` | 83 | 60 | 21 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
+| DDL-Dateien `src/db/ddl*.rs` | 16 | 3 (`ddl.rs` Kern, `ddl_backup.rs`, `ddl_location.rs`) | 13 | – |
+| REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 331 | ≈ 186 | ≈ 143 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
+| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 214 | 130 | 83 | 1 (`project_orders`) |
+| Svelte-Komponenten `frontend/src/components` | 84 | 60 | 22 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
 | Handbuchseiten `site/content/handbuch` | 17 | 11 | 5 | 1 (`ki-mcp.md`) |
 | Rust-Testfunktionen (`#[test]`/`#[tokio::test]`, Stand e67c296) | 886 | 656 | 230 | (+ ERP-Tests in `api.rs`/`mcp.rs`) |
@@ -147,6 +147,7 @@ entfernt alle.
 | v44 | Auftragsbestätigungen `elager_auftragsbestaetigung*` (`ddl_orderconf.rs`) | E |
 | v45 | `elager_beleg_bearbeiter`, `elager_mail_vorlage`, `elager_mailkonto.Benutzer_ID`, `Konto` in den Versandprotokollen; **Profilspalten in der Kern-Tabelle `elager_benutzer`** (`Anzeigename`, `Email`, `Telefon`, `Funktion`) (`ddl_sender.rs`) | E (Kern-Spalten: K16) |
 | v46 | `elager_projekt_lagerort` (Fach der Projektkiste, `ddl_location.rs`) | L |
+| v47 | Anlagevermögen `elager_anlage`, `elager_anlage_afa`, Buchungsfälle `anlage`/`afa` (`ddl_anlage.rs`) | E |
 
 ### 1.5 Frontend `frontend/src/`
 
@@ -185,8 +186,8 @@ entfernt alle.
 - **Handbuch** `site/content/handbuch/`: `angebote.md`, `rechnungen.md`,
   `mail.md`, `firmendaten.md` („Betrieb und Adressen einrichten“),
   `verfahrensdokumentation.md` E; `ki-mcp.md` G (Werkzeugliste nach Bereichen,
-  „212 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
-- `site/data/funktionen.toml` (Startseite) nennt 212 Werkzeuge.
+  „214 Werkzeuge“); übrige L, darunter `backup-bareos.md`.
+- `site/data/funktionen.toml` (Startseite) nennt 214 Werkzeuge.
 - **Manpages** `man/{,de,es,fr,pt}/`: `elager.1` (G: `--invoice-dir`, MCP),
   `elager.ini.5` (G: `[Dateien] Rechnungen`, `[Rechnung]`, `[Mail]`),
   `elager-cli.1` (L).
