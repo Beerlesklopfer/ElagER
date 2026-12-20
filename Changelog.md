@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Gerber-ZIP flach für JLCPCB (`fix/gerber-zip-flach`)
+
+- **Fehler:** Das Gerber-ZIP behielt die Ordner des Projekts (`gerber/Fräslift-F_Cu.gbr`). JLCPCB und andere Fertiger erwarten alle Gerber- und Bohrdateien oben im ZIP.
+- **Behebung:** Das ZIP (Projekt und Revision, REST `GET /api/projects/{id}/gerber-zip`) enthält jetzt nur Dateinamen ohne Ordner. Hießen zwei Dateien gleich, kommt der Ordner mit `_` vor den Namen (`a/b/x.gbr` → `a_b_x.gbr`). Die Daten werden ungepackt übernommen. Handbuch (Gerber-Ansicht) ergänzt.
+- Tests: flache Namen, Namensgleichheit, ZIP aus Git und aus dem Arbeitsstand.
+
 ### 2026-12-20 – KiCad-Textvariablen beim Freigeben einer Revision (`feat/kicad-textvariablen`)
 
 - **Revision auf der Platine:** „Revision freigeben“ (REST `POST /api/projects/{id}/revisions`, MCP `release_project_revision`) schreibt die Angaben der Revision als Textvariablen des KiCad-Projekts in jede `.kicad_pro` der Linie (Schlüssel `text_variables`): `ELAGER_VERSION`, `ELAGER_REV`, `ELAGER_TAG` (`v<Version>-<Rev>`, Variante `v<Version>-<Name>-<Rev>`), `ELAGER_DATE` (Freigabedatum `JJJJ-MM-TT`) und `ELAGER_CODE` (`EL-P<Projekt>`; Varianten nutzen den Code des Projekts). Ein Text `${ELAGER_TAG}` auf B.SilkS zeigt so in KiCad immer die freigegebene Revision.

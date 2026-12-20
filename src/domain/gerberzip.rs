@@ -295,13 +295,52 @@ pub async fn build(plan: &Plan, max_bytes: u64) -> Result<Vec<u8>> {
     if plan.bytes > max_bytes {
         return Err(invalid(format!("Die Gerber-Dateien sind zu groß für ein ZIP ({} MB)", plan.bytes / 1_048_576)));
     }
-    match &plan.rev {
-        Some(rev) => crate::gitrepo::archive_paths_zip(&plan.dir, rev, &plan.files).await,
+    let nested = match &plan.rev {
+        Some(rev) => crate::gitrepo::archive_paths_zip(&plan.dir, rev, &plan.files).await?,
         None => {
             let (dir, found) = (plan.dir.clone(), plan.found.clone());
-            tokio::task::spawn_blocking(move || crate::files::zip_files(&dir, found, max_bytes)).await?
+            tokio::task::spawn_blocking(move || crate::files::zip_files(&dir, found, max_bytes)).await??
+        }
+    };
+    tokio::task::spawn_blocking(move || flatten(&nested)).await?
+}
+
+/// Flat names for the ZIP: fabs (JLCPCB, PCBWay, Aisler …) expect every
+/// Gerber and drill file at the top of the archive, not in `gerber/`. A file
+/// keeps its own name; only when two files would get the same name are the
+/// folders put in front (`a/b/x.gbr` → `a_b_x.gbr`).
+pub fn flat_names(paths: &[String]) -> Vec<String> {
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let mut count = std::collections::HashMap::new();
+    for p in paths {
+        *count.entry(base(p)).or_insert(0) += 1;
+    }
+    paths.iter().map(|p| if count[&base(p)] > 1 { p.replace('/', "_") } else { base(p) }).collect()
+}
+
+/// Rewrites a ZIP with flat entry names ([`flat_names`]); folder entries are
+/// dropped, the compressed data is copied as is.
+fn flatten(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut src = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(anyhow::Error::from)?;
+    let mut names = Vec::new();
+    for i in 0..src.len() {
+        let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
+        if !f.is_dir() {
+            names.push(f.name().map_err(anyhow::Error::from)?.replace('\\', "/"));
         }
     }
+    let flat = flat_names(&names);
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut k = 0;
+    for i in 0..src.len() {
+        let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
+        if f.is_dir() {
+            continue;
+        }
+        out.raw_copy_file_rename(f, &flat[k]).map_err(anyhow::Error::from)?;
+        k += 1;
+    }
+    Ok(out.finish().map_err(anyhow::Error::from)?.into_inner())
 }
 
 #[cfg(test)]

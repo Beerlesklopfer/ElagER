@@ -87,6 +87,19 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
     v
 }
 
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+/// Fabs want the files at the top of the ZIP; folders only on a name clash.
+#[test]
+fn flat_names_drop_folders_unless_names_clash() {
+    let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(super::flat_names(&p(&["gerber/Fräslift-F_Cu.gbr", "Fräslift-PTH.drl"])), ["Fräslift-F_Cu.gbr", "Fräslift-PTH.drl"]);
+    assert_eq!(super::flat_names(&p(&["a/x.gbr", "b/x.gbr", "y.drl"])), ["a_x.gbr", "b_x.gbr", "y.drl"]);
+}
+
 fn zip_text(bytes: &[u8], name: &str) -> String {
     use std::io::Read;
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -133,7 +146,7 @@ async fn packs_the_released_tag_from_git() {
     assert_eq!(p.source, "folder");
     assert_eq!(p.name, "PiZero-gerber.zip");
     assert_eq!(p.files, ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
-    assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), p.files);
+    assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(super::flat_names(&p.files)));
 
     // a symlink in the repository (mode 120000) never goes in
     #[cfg(unix)]
@@ -168,7 +181,7 @@ async fn packs_the_released_tag_from_git() {
     assert_eq!(p.version_id, Some(vid));
     assert_eq!(p.name, "PiZero-v1.0-A-gerber.zip");
     let z = build(&p, 1 << 20).await.unwrap();
-    assert_eq!(zip_names(&z), ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
+    assert_eq!(zip_names(&z), ["PiZero-B_Cu.gbr", "PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob"]);
     assert_eq!(zip_text(&z, "PiZero-F_Cu.gbr"), "rev A");
     // no version ("Arbeitsstand"): the head of the line, not the newer release
     // and not the uncommitted change
@@ -178,7 +191,7 @@ async fn packs_the_released_tag_from_git() {
         assert_eq!(p.commit.as_deref(), Some(head.as_str()));
         assert_eq!(p.name, format!("PiZero-main-{}-gerber.zip", &head[..7]));
         let z = build(&p, 1 << 20).await.unwrap();
-        assert_eq!(zip_names(&z), ["PiZero-F_Cu.gbr", "PiZero-In1_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
+        assert_eq!(zip_names(&z), ["PiZero-B_Cu.gbr", "PiZero-F_Cu.gbr", "PiZero-In1_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob"]);
         assert_eq!(zip_text(&z, "PiZero-F_Cu.gbr"), "rev B");
     }
     // too large: refused
@@ -230,7 +243,7 @@ async fn working_state_packs_the_head_when_the_release_has_no_gerbers() {
         assert_eq!(p.source, "head", "{p:?}");
         assert_eq!(p.files, ["gerber/Audio-F_Cu.gbr", "gerber/Audio-PTH.drl"]);
         assert!(p.name.starts_with("Audio-main-") && p.name.ends_with("-gerber.zip"), "{}", p.name);
-        assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), p.files);
+        assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(super::flat_names(&p.files)));
     }
     // a variant branch checked out in the folder: the main line stays main
     let git = |args: &'static [&'static str]| {
