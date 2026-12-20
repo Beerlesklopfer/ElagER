@@ -46,9 +46,46 @@ pub fn is_gerber(rel: &str) -> bool {
     crate::files::classify(name) == "gerber" && !crate::gitpaths::withheld_import(&rel)
 }
 
+/// ASCII for names sent to a fab: German umlauts and ß spelled out
+/// (`Fräslift` → `Fraeslift`), any other non-ASCII character `_` (runs
+/// collapsed). JLCPCB support asks to remove "special characters" from
+/// Gerber file names, so nothing else goes into the ZIP.
+pub fn ascii(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let rep = match c {
+            'ä' => "ae",
+            'ö' => "oe",
+            'ü' => "ue",
+            'Ä' => "Ae",
+            'Ö' => "Oe",
+            'Ü' => "Ue",
+            'ß' => "ss",
+            c if c.is_ascii() => {
+                out.push(c);
+                continue;
+            }
+            _ => "_",
+        };
+        if rep == "_" && out.ends_with('_') {
+            continue;
+        }
+        out.push_str(rep);
+    }
+    out
+}
+
 /// A part of a file name: whitespace and characters file systems refuse
-/// become `_` (runs collapsed), no dots at the ends; never empty.
+/// become `_` (runs collapsed), no dots at the ends, ASCII only ([`ascii`]);
+/// never empty.
 pub fn file_part(s: &str) -> String {
+    let out = ascii(&file_part_raw(s));
+    let out = out.trim_matches(|c| c == '.' || c == '_').to_string();
+    if out.is_empty() { "projekt".into() } else { out }
+}
+
+/// [`file_part`] as it was before ASCII names: ZIP names in older order notes.
+fn file_part_raw(s: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
     for c in s.trim().chars() {
@@ -84,7 +121,9 @@ pub fn zip_name(project: &str, tag: Option<&str>, line: &str, commit: Option<&st
 /// The state a ZIP name of project `project` stands for (`v1.0-B`,
 /// `RPI-1a2b3c4`); None when the name is not one of that project.
 pub fn state_of(project: &str, name: &str) -> Option<String> {
-    let rest = name.strip_prefix(&format!("{}-", file_part(project)))?;
+    let rest = name
+        .strip_prefix(&format!("{}-", file_part(project)))
+        .or_else(|| name.strip_prefix(&format!("{}-", file_part_raw(project))))?;
     rest.strip_suffix(SUFFIX).filter(|s| !s.is_empty()).map(String::from)
 }
 
@@ -321,8 +360,10 @@ pub async fn build(plan: &Plan, max_bytes: u64) -> Result<Vec<u8>> {
 /// folders put in front (`a/b/x.gbr` → `a_b_x.gbr`). Should such a name be
 /// taken as well (`a_x.gbr` beside `a/x.gbr`), a number goes before the
 /// extension (`a_x-2.gbr`). Plain names win; the result depends only on
-/// `paths` and never repeats a name.
+/// `paths` and never repeats a name. Every name is ASCII ([`ascii`]).
 pub fn flat_names(paths: &[String]) -> Vec<String> {
+    let paths: Vec<String> = paths.iter().map(|p| p.split('/').map(ascii).collect::<Vec<_>>().join("/")).collect();
+    let paths = &paths;
     let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
     let key = |s: &str| s.to_lowercase();
     let mut count = std::collections::HashMap::new();
