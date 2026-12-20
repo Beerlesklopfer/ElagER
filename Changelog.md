@@ -4,6 +4,8 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+- **PLAN.md: Lager-Ausbau (0.3).** Zehn Vorhaben aus dem Vergleich mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree aufgenommen (KiCad-HTTP-Bibliothek, Bauteil aus Shop-URL, Händler-APIs, Staffelpreis-Kalkulation, Fertigungsreservierung, Bestellimport, Handy-Scan, Bestandsschnappschüsse, OpenAPI/Docker/Demo, Import aus anderen Lagerprogrammen). Unter „EleLa-Kompatibilität“ dazu die Anmeldung über die EleLa-Tabelle `recht` (V4.3; ElagER liest nur, schreibt nie) mit offenen Fragen und CI-Testkette.
+
 - **README und Webseite: Abschnitt „Über dieses Projekt“.** Offenlegung, wofür ElagER gedacht ist (Werkzeug für den eigenen Bedarf eines Freiberuflers, kein allgemeines ERP, kein kommerzielles Produkt), dass es unabhängig von EleLa und dessen Autor ist, dass es mit KI-Unterstützung entwickelt wird, dass es keine Steuer- oder Rechtsberatung ist (nicht GoBD-zertifiziert), welche Eingriffe es in die EleLa-Datenbank vornimmt (eigene Tabellen, Trigger, Prozeduren; EleLa läuft parallel weiter; `elager db uninstall` entfernt Trigger und Prozeduren, Tabellen mit Nutzdaten bleiben) und dass Nutzung ohne Gewähr bei eingeschränktem Support erfolgt. Der bisherige Hinweis „unabhängiges Projekt“ ist Teil des Abschnitts.
 
 ### 2026-12-19 – Lagerort und Bestückerkiste für Projekte (`feat/projekt-lagerort`)
