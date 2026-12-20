@@ -18,6 +18,7 @@ pub mod ddl_bank;
 pub mod ddl_datev;
 pub mod ddl_orderconf;
 pub mod ddl_journal;
+pub mod ddl_konten;
 pub mod ddl_location;
 pub mod ddl_ledger;
 pub mod ddl_drafts;

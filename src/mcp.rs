@@ -83,8 +83,8 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_bank_accounts", description: "Bank accounts: without address_id the own company's (full IBAN, auf_rechnung = printed on invoices, standard = default, aktiv); with address_id those of that address (customer), IBAN masked (country code and last four characters) – full customer bank details are never shown here. inactive=true also lists deactivated ones.", schema: || obj(json!({"address_id": {"type": "integer"}, "inactive": {"type": "boolean", "default": false}}), &[]), read_only: true, destructive: false },
         Tool { name: "list_mail_accounts", description: "The mail accounts (Einstellungen → Mail, read-only): kurzname, sender (absender_email, absender_name), SMTP and IMAP server, port, security and user, folders (ordner_gesendet, ordner_eingang), purposes (zwecke: rechnungsversand, bestellungen, eingangsrechnungen, antworten, allgemein), standard, aktiv; passwort_in_ini = whether the server's elager.ini holds its password (never the password itself), ini_zeilen = the lines an administrator adds there, versand = status of sending through it. verwendung names the account used per purpose (null: the fallback [Mail] of the elager.ini, shown in fallback). Accounts are changed only in the GUI.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "set_bank_account", description: "Create (no id) or change (id) a bank account of the OWN company: bezeichnung, bank, kontoinhaber, iban (checksum checked), bic, auf_rechnung (printed on invoices), standard (the default; clears it elsewhere), aktiv (false deactivates; accounts are never deleted), reihenfolge, gueltig_ab, gueltig_bis. Customer bank accounts cannot be changed through MCP. Ask the user before calling.", schema: || obj(json!({"id": {"type": "integer"}, "bezeichnung": {"type": ["string", "null"]}, "bank": {"type": ["string", "null"]}, "kontoinhaber": {"type": ["string", "null"]}, "iban": {"type": "string"}, "bic": {"type": ["string", "null"]}, "auf_rechnung": {"type": "boolean"}, "standard": {"type": "boolean"}, "aktiv": {"type": "boolean"}, "reihenfolge": {"type": ["integer", "null"]}, "gueltig_ab": {"type": ["string", "null"]}, "gueltig_bis": {"type": ["string", "null"]}}), &[]), read_only: false, destructive: false },
-        Tool { name: "set_account", description: "Set the account number (4–8 digits, empty clears) of a booking case (buchungsfall, e.g. erloese_19, erloese_kleinunternehmer, forderungen, bank) in a chart of accounts (kontenrahmen, e.g. SKR03; a new value starts a new chart). The accounts should be confirmed with the tax adviser. Ask the user before calling.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "buchungsfall": {"type": "string"}, "konto": {"type": ["string", "null"]}, "bezeichnung": {"type": ["string", "null"]}}), &["kontenrahmen", "buchungsfall"]), read_only: false, destructive: false },
-        Tool { name: "import_accounts", description: "Import a chart of accounts from CSV text (UTF-8, separator ; with header Kontenrahmen;Buchungsfall;Konto;Bezeichnung). New pairs of chart and booking case are created; a pair already stored with another account is reported as conflict and kept unless overwrite=true. dry_run (default true) changes nothing. Ask the user before calling with dry_run=false.", schema: || obj(json!({"csv": {"type": "string"}, "overwrite": {"type": "boolean", "default": false}, "dry_run": {"type": "boolean", "default": true}}), &["csv"]), read_only: false, destructive: true },
+        Tool { name: "set_account", description: "Set the account number (4–8 digits, empty clears) of a booking case (buchungsfall, e.g. erloese_19, erloese_kleinunternehmer, forderungen, bank) in a chart of accounts (kontenrahmen, e.g. SKR03; a new value starts a new chart) – the account mapping, not the account itself (update_account renames an account). Refused for a deactivated account or one whose type does not fit the booking case. The accounts should be confirmed with the tax adviser. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "buchungsfall": {"type": "string"}, "konto": {"type": ["string", "null"]}, "bezeichnung": {"type": ["string", "null"]}, "confirm": {"type": "boolean"}}), &["kontenrahmen", "buchungsfall", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "import_accounts", description: "Import a chart of accounts from CSV text (UTF-8, separator ; with header Kontenrahmen;Buchungsfall;Konto;Bezeichnung). New pairs of chart and booking case are created; a pair already stored with another account is reported as conflict and kept unless overwrite=true. dry_run (default true) changes nothing. dry_run=false needs confirm=true and the user's explicit consent.", schema: || obj(json!({"csv": {"type": "string"}, "overwrite": {"type": "boolean", "default": false}, "dry_run": {"type": "boolean", "default": true}, "confirm": {"type": "boolean"}}), &["csv"]), read_only: false, destructive: true },
         Tool { name: "create_label_medium", description: "Create a label roll or tape (table elager_medium) by hand; the Brother catalogue comes with import_label_media. Name (unique) and series are required. Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, None), &["name", "series"]), read_only: false, destructive: false },
         Tool { name: "update_label_medium", description: "Change fields of a label medium by id; only the given fields change (null clears a field; name and series cannot be cleared). Ask the user before calling.", schema: || obj(field_props(MEDIUM_FIELDS, Some("medium_id")), &["medium_id"]), read_only: false, destructive: false },
         Tool { name: "delete_label_medium", description: "Delete a label medium by id. Refused while a printer has it loaded or a label is printed on it. Ask the user before calling.", schema: || obj(json!({"medium_id": {"type": "integer"}}), &["medium_id"]), read_only: false, destructive: true },
@@ -198,7 +198,14 @@ fn tools() -> Vec<Tool> {
         Tool { name: "list_fixed_assets", description: "Asset register (Anlagenverzeichnis, v47): every fixed asset released with booking case anlage – name, date and cost of acquisition, incoming document (belegnr), asset account, depreciation method (only digital_1j: digital asset, useful life 1 year, BMF 22.02.2022), status (aktiv, storniert), depreciation booked so far (afa_bisher, per year with booking number; reversed ones marked storniert) and book value (restbuchwert = cost less depreciation not reversed). Internal evaluation, the tax adviser checks. Reads only.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "book_depreciation", description: "Depreciation run (AfA buchen) of a fiscal year jahr. WITHOUT confirm=true only a preview (nothing booked): which assets, which amounts, booking date (31.12. of the year, today in the running year), assets booked already for that year (schon_gebucht) and notes (depreciation of the acquisition year missing, locked period). With confirm=true books per asset AfA expense (case afa) to the asset account as an own receipt (Eigenbeleg) and notes it per asset and year: a second run of the same year books nothing (idempotent); cancel_manual_booking reverses one, a later run books it again. Method digital_1j: the whole cost in the year of acquisition, no pro rata. Refused in a locked period (Festschreibung). Never automatic. NEVER call with confirm=true without the user's explicit consent for exactly this year.", schema: || obj(json!({"jahr": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to book the depreciation of this year; otherwise a preview"}}), &["jahr"]), read_only: false, destructive: true },
         Tool { name: "euer_report", description: "EÜR (Einnahmen-Überschuss-Rechnung, cash principle) from the journal for a year (jahr, default this year) or von/bis: income and expense per account and month, sums, result, and the sums per line of the Anlage EÜR (assigned by name only, no line numbers – the tax adviser checks). Invoices count when paid (split onto their revenue accounts), incoming documents when paid; paid privately or contributed in kind (Einlagebeleg) at the release; private deposits/withdrawals and money in transit are listed under nicht_erfasst. Internal evaluation – no tax advice. Reads only.", schema: || obj(json!({"jahr": {"type": "integer"}, "von": {"type": "string"}, "bis": {"type": "string"}}), &[]), read_only: true, destructive: false },
-        Tool { name: "list_accounts", description: "Accounts of the full chart (Kontenrahmen SKR03/SKR04; default the one valid today) with designation, type (aktiv, passiv, ertrag, aufwand), the line of the Anlage EÜR and the booking cases of the account mapping that use it. q: number prefix or part of the designation; typ; limit. Reads only.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "q": {"type": "string"}, "typ": {"type": "string", "enum": ["aktiv", "passiv", "ertrag", "aufwand"]}, "limit": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "list_accounts", description: "Accounts of the full chart (Kontenrahmen SKR03/SKR04; default the one valid today) with designation, type (aktiv, passiv, ertrag, aufwand), class, the line of the Anlage EÜR, origin (quelle: scka, gnucash, elager = template; eigen = created by the user; zuordnung, import), aktiv (false: deactivated – not for new bookings or mappings, reports keep it), stb_pruefen (the tax adviser should check it), bebucht (has journal bookings), vorlage (from the shipped template), geaendert (fields the user changed against the template) and the booking cases of the account mapping that use it. Filters: q (number prefix or part of the designation), typ (\"-\" = none), klasse, euer_zeile (exact, \"-\" = none), herkunft, bebucht, aktiv, stb_pruefen; limit. Reads only.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "q": {"type": "string"}, "typ": {"type": "string", "enum": ["aktiv", "passiv", "ertrag", "aufwand", "-"]}, "klasse": {"type": "integer"}, "euer_zeile": {"type": "string"}, "herkunft": {"type": "string"}, "bebucht": {"type": "boolean"}, "aktiv": {"type": "boolean"}, "stb_pruefen": {"type": "boolean"}, "limit": {"type": "integer"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "update_account", description: "CHANGE an account of the full chart (Einstellungen → Kontenrahmen): bezeichnung (designation; bookings store numbers only, so a new name changes what reports and the DATEV export show, never a booking), typ (aktiv, passiv, ertrag, aufwand; null clears; an account with bookings only with typ_bestaetigt=true because the reports classify its bookings anew – ask the user), euer_zeile (line of the Anlage EÜR by name; null clears), stb_pruefen (flag: the tax adviser should check), aktiv (false deactivates: refused while a booking case is mapped to it or an active fixed asset is on it). The account by konto_id, or konto (+ kontenrahmen, default the chart valid today). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"konto_id": {"type": "integer"}, "konto": {"type": "string"}, "kontenrahmen": {"type": "string"}, "bezeichnung": {"type": "string"}, "typ": {"type": ["string", "null"], "enum": ["aktiv", "passiv", "ertrag", "aufwand", null]}, "euer_zeile": {"type": ["string", "null"]}, "stb_pruefen": {"type": "boolean"}, "aktiv": {"type": "boolean"}, "typ_bestaetigt": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
+        Tool { name: "create_account", description: "CREATE an own account (origin eigen) in a chart (kontenrahmen, default the one valid today): konto with the length of the chart's accounts (4 digits for SKR03/SKR04; longer numbers are personal accounts), not existing yet; bezeichnung required; optional typ, euer_zeile, stb_pruefen. The tax adviser should confirm own accounts. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "konto": {"type": "string"}, "bezeichnung": {"type": "string"}, "typ": {"type": "string", "enum": ["aktiv", "passiv", "ertrag", "aufwand"]}, "euer_zeile": {"type": "string"}, "stb_pruefen": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &["konto", "bezeichnung", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "deactivate_account", description: "DEACTIVATE (aktiv=false, default) or reactivate (aktiv=true) an account of the full chart: deactivated accounts are refused for new manual bookings and mappings, reports keep them. Refused while a booking case is mapped to it or an active fixed asset is on it. Accounts are deactivated, not deleted. The account by konto_id or konto (+ kontenrahmen). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"konto_id": {"type": "integer"}, "konto": {"type": "string"}, "kontenrahmen": {"type": "string"}, "aktiv": {"type": "boolean", "default": false}, "confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
+        Tool { name: "delete_account", description: "DELETE an own account (origin not the shipped template) that has no bookings, no booking case mapped to it and no fixed asset; every other account can only be deactivated (deactivate_account). The account by konto_id or konto (+ kontenrahmen). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"konto_id": {"type": "integer"}, "konto": {"type": "string"}, "kontenrahmen": {"type": "string"}, "confirm": {"type": "boolean"}}), &["confirm"]), read_only: false, destructive: true },
+        Tool { name: "sync_chart", description: "Align a chart (kontenrahmen, default the one valid today; only SKR03/SKR04 ship a template) with the template shipped with ElagER. WITHOUT anwenden=true only a preview: neu (template accounts the chart lacks), aktualisiert (fields the template changed and the user did not), behalten (the user's own values – they stay), typ_bebucht (a new type of an account with bookings, only with typ_bestaetigt=true). uebernehmen: account numbers whose own values should take the template's anyway. With anwenden=true and confirm=true it applies exactly what the preview shows. NEVER apply without the user's explicit consent.", schema: || obj(json!({"kontenrahmen": {"type": "string"}, "anwenden": {"type": "boolean", "default": false}, "uebernehmen": {"type": "array", "items": {"type": "string"}}, "typ_bestaetigt": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &[]), read_only: false, destructive: true },
+        Tool { name: "export_chart", description: "Export the accounts of a chart (kontenrahmen, default the one valid today) as CSV text (UTF-8, ;, header Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle;StB_Pruefen;Aktiv) – the format import_chart reads. Reads only.", schema: || obj(json!({"kontenrahmen": {"type": "string"}}), &[]), read_only: true, destructive: false },
+        Tool { name: "import_chart", description: "Import accounts of the full chart from CSV text (the export_chart format; StB_Pruefen and Aktiv optional). New accounts are created (number length of the chart checked), existing ones take the file's designation, type, EÜR line, flag and active; columns the file lacks stay. The type of an account with bookings changes only with typ_bestaetigt=true (listed in typ_bebucht); deactivating or retyping against a mapping is refused per row (abgelehnt). dry_run (default true) changes nothing – show the preview to the user first. dry_run=false needs confirm=true and the user's explicit consent.", schema: || obj(json!({"csv": {"type": "string"}, "dry_run": {"type": "boolean", "default": true}, "typ_bestaetigt": {"type": "boolean"}, "confirm": {"type": "boolean"}}), &["csv"]), read_only: false, destructive: true },
         Tool { name: "period_status", description: "State of the period lock (Festschreibung) of the journal: chosen mode (manuell/automatisch with deadline), locked months, the month locked next and whether it can be locked, open months older than two months (warning) or due in automatic mode, and auto_hinweis (why the automatic mode locks nothing: no month locked by hand yet, or new incoming documents or drafts in the next month). Locking itself is only possible in the GUI (Verkauf → Buchhaltung → Perioden), never through MCP. Reads only.", schema: || obj(json!({}), &[]), read_only: true, destructive: false },
         Tool { name: "datev_export_summary", description: "Preview of the DATEV export (Buchungsstapel EXTF and Debitoren/Kreditoren master data) for von/bis (JJJJ-MM-TT, one fiscal year; default the fiscal year of today): number of bookings, debit/credit sums, chart, how many are in locked months, months not locked (warning), number of debtors and creditors, file names, errors that refuse the export (missing consultant/client number, customer numbers unsuitable as debtor numbers, accounts not matching the account length) and warnings. Metadata only: the files themselves (with addresses and IBANs) are downloaded in the GUI (Verkauf → Buchhaltung → DATEV-Export), never through MCP. The DATEV format is not yet checked with the DATEV checking program. Reads only.", schema: || obj(json!({"von": {"type": "string"}, "bis": {"type": "string"}}), &[]), read_only: true, destructive: false },
         Tool { name: "bank_statements", description: "Imported bank statements and PayPal exports (Bankabgleich, J4), newest first: format (camt.053, camt.052, mt940, paypal), payment account (konto bank/paypal, own bankkonto_id), period von/bis, opening and closing balance, lines in the file, new lines stored, lines still open, notes of the import; umsaetze_je_status counts all lines per status. Files are imported only in the GUI (Buchhaltung → Bankabgleich). With auszug_id: one statement plus its balance check (closing balance against the journal balance of the payment account on that day; a difference is a warning, not an error).", schema: || obj(json!({"auszug_id": {"type": "integer"}, "limit": {"type": "integer", "default": 50}}), &[]), read_only: true, destructive: false },
@@ -881,6 +888,78 @@ fn split_options(a: &J) -> domain::reserve::SplitOptions {
 
 /// The bookkeeping tools of J3 (`domain::ledger`, `euer`, `periods`). No
 /// tool locks a period (concept: GUI only).
+/// The chart administration (J7, `domain::chart`): every writing tool needs confirm=true.
+async fn chart_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    use domain::chart;
+    let confirm = |what: &str| -> Result<()> {
+        match arg_b(a, "confirm") {
+            Some(true) => Ok(()),
+            _ => Err(domain::invalid(format!("{what} nur mit confirm=true – und nur, wenn der Nutzer genau dem ausdrücklich zugestimmt hat"))),
+        }
+    };
+    // the account: konto_id, or konto (+ kontenrahmen)
+    let id = || async {
+        match (arg_i(a, "konto_id"), arg_s(a, "konto")) {
+            (Some(id), _) => Ok(id),
+            (None, Some(k)) => chart::find(db, arg_s(a, "kontenrahmen").as_deref(), &k).await,
+            (None, None) => Err(domain::invalid("Konto angeben: konto_id oder konto (mit kontenrahmen)")),
+        }
+    };
+    Ok(match name {
+        "update_account" => {
+            confirm("Konto ändern")?;
+            let id = id().await?;
+            let mut m = a.as_object().cloned().unwrap_or_default();
+            for k in ["confirm", "konto_id", "konto", "kontenrahmen"] {
+                m.remove(k);
+            }
+            let u: chart::AccountUpdate = serde_json::from_value(J::Object(m)).map_err(|e| domain::invalid(format!("Eingaben: {e}")))?;
+            serde_json::to_value(chart::update(db, actor, id, &u).await?)?
+        }
+        "create_account" => {
+            confirm("Konto anlegen")?;
+            let mut m = a.as_object().cloned().unwrap_or_default();
+            m.remove("confirm");
+            let n: chart::NewAccount = serde_json::from_value(J::Object(m)).map_err(|e| domain::invalid(format!("Eingaben: {e}")))?;
+            serde_json::to_value(chart::create(db, actor, &n).await?)?
+        }
+        "deactivate_account" => {
+            let aktiv = arg_b(a, "aktiv").unwrap_or(false);
+            confirm(if aktiv { "Konto aktivieren" } else { "Konto deaktivieren" })?;
+            let id = id().await?;
+            serde_json::to_value(chart::set_active(db, actor, id, aktiv).await?)?
+        }
+        "delete_account" => {
+            confirm("Konto löschen")?;
+            let id = id().await?;
+            chart::delete(db, actor, id).await?;
+            json!({"geloescht": id})
+        }
+        "sync_chart" => {
+            let mut m = a.as_object().cloned().unwrap_or_default();
+            m.remove("confirm");
+            let o: chart::SyncOptions = serde_json::from_value(J::Object(m)).map_err(|e| domain::invalid(format!("Eingaben: {e}")))?;
+            if o.anwenden {
+                confirm("Abgleich mit der Vorlage anwenden")?;
+            }
+            serde_json::to_value(chart::sync(db, actor, &o).await?)?
+        }
+        "export_chart" => {
+            let (k, csv) = chart::export_csv(db, arg_s(a, "kontenrahmen").as_deref()).await?;
+            json!({"kontenrahmen": k, "csv": csv})
+        }
+        "import_chart" => {
+            let csv = a.get("csv").and_then(J::as_str).ok_or_else(|| domain::invalid("Parameter csv fehlt"))?;
+            let o = chart::ImportOptions { dry_run: arg_b(a, "dry_run").unwrap_or(true), typ_bestaetigt: arg_b(a, "typ_bestaetigt").unwrap_or(false) };
+            if !o.dry_run {
+                confirm("Kontenrahmen importieren")?;
+            }
+            serde_json::to_value(chart::import_csv(db, actor, csv, &o).await?)?
+        }
+        _ => unreachable!("chart_tool: {name}"),
+    })
+}
+
 async fn ledger_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     let confirm = |what: &str| -> Result<()> {
         match arg_b(a, "confirm") {
@@ -917,7 +996,18 @@ async fn ledger_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Re
             serde_json::to_value(domain::euer::report(db, &f).await?)?
         }
         "list_accounts" => {
-            let f = domain::ledger::AccountFilter { kontenrahmen: arg_s(a, "kontenrahmen"), q: arg_s(a, "q"), typ: arg_s(a, "typ"), limit: arg_i(a, "limit") };
+            let f = domain::ledger::AccountFilter {
+                kontenrahmen: arg_s(a, "kontenrahmen"),
+                q: arg_s(a, "q"),
+                typ: arg_s(a, "typ"),
+                klasse: arg_i(a, "klasse"),
+                euer_zeile: arg_s(a, "euer_zeile"),
+                herkunft: arg_s(a, "herkunft"),
+                bebucht: arg_b(a, "bebucht"),
+                aktiv: arg_b(a, "aktiv"),
+                stb_pruefen: arg_b(a, "stb_pruefen"),
+                limit: arg_i(a, "limit"),
+            };
             serde_json::to_value(domain::ledger::accounts(db, &f).await?)?
         }
         "period_status" => serde_json::to_value(domain::periods::status(db).await?)?,
@@ -2034,6 +2124,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         | "fetch_incoming_mail" | "create_own_receipt" | "create_deposit_receipt" | "deposit_suggestions" | "add_incoming_attachments" | "read_incoming_document_ai" => Box::pin(incoming_tool(st, db, &actor, name, a)).await?,
         "post_manual_booking" | "cancel_manual_booking" | "account_sheet" | "trial_balance" | "euer_report" | "list_accounts" | "period_status" | "datev_export_summary"
         | "list_fixed_assets" | "book_depreciation" => Box::pin(ledger_tool(db, &actor, name, a)).await?,
+        "update_account" | "create_account" | "deactivate_account" | "delete_account" | "sync_chart" | "export_chart" | "import_chart" => Box::pin(chart_tool(db, &actor, name, a)).await?,
         "bank_statements" | "bank_open_lines" | "bank_confirm_line" => Box::pin(bank_tool(db, &actor, name, a)).await?,
         "goods_received_not_invoiced" => {
             let f = domain::we_re::Filter { adr_id: arg_i(a, "adr_id"), bestellung_id: arg_i(a, "bestellung_id") };
@@ -3235,6 +3326,9 @@ async fn company_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> R
             serde_json::to_value(domain::sales_company::save_bank_account(db, &actor, None, a).await?)?
         }
         "set_account" => {
+            if arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Kontenzuordnung ändern nur mit confirm=true – und nur, wenn der Nutzer genau dem ausdrücklich zugestimmt hat"));
+            }
             let r = domain::sales_company::set_account(
                 db,
                 &actor,
@@ -3248,7 +3342,11 @@ async fn company_tool(db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> R
         }
         "import_accounts" => {
             let csv = a.get("csv").and_then(J::as_str).ok_or_else(|| domain::invalid("Parameter csv fehlt"))?;
-            serde_json::to_value(domain::sales_company::import_accounts(db, &actor, csv, arg_b(a, "overwrite").unwrap_or(false), arg_b(a, "dry_run").unwrap_or(true)).await?)?
+            let dry_run = arg_b(a, "dry_run").unwrap_or(true);
+            if !dry_run && arg_b(a, "confirm") != Some(true) {
+                return Err(domain::invalid("Import der Kontenzuordnung nur mit confirm=true – und nur, wenn der Nutzer genau dem ausdrücklich zugestimmt hat"));
+            }
+            serde_json::to_value(domain::sales_company::import_accounts(db, &actor, csv, arg_b(a, "overwrite").unwrap_or(false), dry_run).await?)?
         }
         _ => unreachable!("company_tool: {name}"),
     })
@@ -3982,6 +4080,66 @@ mod tests {
         assert!(!err && v["text"] == "Briefmarken", "{v}");
         let (err, v) = call(&st, "list_incoming_documents", json!({"status": "neu"})).await;
         assert!(!err && v.as_array().unwrap().len() == 1, "{v}");
+    }
+
+    /// The chart administration (J7): reading and previews are free, every
+    /// change needs confirm=true; the mapping tools need it too now.
+    #[tokio::test]
+    async fn chart_tools_need_confirm() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false);
+        for name in ["update_account", "create_account", "deactivate_account", "delete_account", "set_account"] {
+            let t = tools().into_iter().find(|t| t.name == name).unwrap();
+            assert!(t.destructive && !t.read_only, "{name}");
+            assert!((t.schema)()["required"].as_array().unwrap().iter().any(|r| r == "confirm"), "{name}");
+        }
+        for name in ["sync_chart", "import_chart", "import_accounts"] {
+            assert!(tools().iter().any(|t| t.name == name && t.destructive && !t.read_only), "{name}");
+        }
+        for name in ["list_accounts", "export_chart"] {
+            assert!(tools().iter().any(|t| t.name == name && t.read_only && !t.destructive), "{name}");
+        }
+        for (name, args) in [
+            ("update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "X"})),
+            ("create_account", json!({"konto": "4999", "bezeichnung": "X"})),
+            ("deactivate_account", json!({"konto": "4910"})),
+            ("delete_account", json!({"konto": "4910"})),
+            ("set_account", json!({"kontenrahmen": "SKR03", "buchungsfall": "porto", "konto": "4910"})),
+            ("sync_chart", json!({"anwenden": true})),
+            ("import_chart", json!({"csv": "Kontenrahmen;Konto;Bezeichnung\nSKR03;4998;X\n", "dry_run": false})),
+            ("import_accounts", json!({"csv": "Kontenrahmen;Buchungsfall;Konto\nSKR03;porto;4910\n", "dry_run": false})),
+        ] {
+            let (err, v) = call(&st, name, args).await;
+            assert!(err && v.to_string().contains("confirm=true"), "{name}: {v}");
+        }
+        // reading, previews
+        let (err, v) = call(&st, "list_accounts", json!({"kontenrahmen": "SKR03", "stb_pruefen": true})).await;
+        assert!(!err && v.as_array().unwrap().iter().any(|a| a["konto"] == "1890" && a["stb_pruefen"] == true), "{v}");
+        let (err, v) = call(&st, "sync_chart", json!({"kontenrahmen": "SKR03"})).await;
+        assert!(!err && v["angewendet"] == false, "{v}");
+        let (err, v) = call(&st, "export_chart", json!({"kontenrahmen": "SKR04"})).await;
+        assert!(!err && v["csv"].as_str().unwrap().contains("SKR04;2180;Privateinlagen;passiv;2;;elager;1;1"), "{v}");
+        let (err, v) = call(&st, "import_chart", json!({"csv": "Kontenrahmen;Konto;Bezeichnung\nSKR03;4998;Neu\n"})).await;
+        assert!(!err && v["dry_run"] == true && v["neu"].as_array().unwrap().len() == 1, "{v}");
+        // control characters are refused (one line per account in the CSV)
+        let (err, v) = call(&st, "update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "Porto\nInland", "confirm": true})).await;
+        assert!(err && v.to_string().contains("Steuerzeichen"), "{v}");
+        let (err, v) = call(&st, "create_account", json!({"kontenrahmen": "SKR03", "konto": "4997", "bezeichnung": "A\tB", "confirm": true})).await;
+        assert!(err && v.to_string().contains("Steuerzeichen"), "{v}");
+        // with confirm: rename by number, create, deactivate, delete
+        let (err, v) = call(&st, "update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "Privateinlagen Inhaber", "confirm": true})).await;
+        assert!(!err && v["bezeichnung"] == "Privateinlagen Inhaber", "{v}");
+        let (err, v) = call(&st, "create_account", json!({"kontenrahmen": "SKR03", "konto": "4998", "bezeichnung": "Messekosten", "typ": "aufwand", "confirm": true})).await;
+        assert!(!err && v["quelle"] == "eigen", "{v}");
+        let (err, v) = call(&st, "deactivate_account", json!({"konto": "4998", "kontenrahmen": "SKR03", "confirm": true})).await;
+        assert!(!err && v["aktiv"] == false, "{v}");
+        let (err, v) = call(&st, "delete_account", json!({"konto": "4998", "kontenrahmen": "SKR03", "confirm": true})).await;
+        assert!(!err, "{v}");
+        let (err, v) = call(&st, "delete_account", json!({"konto": "4910", "kontenrahmen": "SKR03", "confirm": true})).await;
+        assert!(err && v.to_string().contains("Vorlage"), "{v}");
+        let ro = state(st.db.clone(), true);
+        let (err, _) = call(&ro, "update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "Y", "confirm": true})).await;
+        assert!(err, "read-only");
     }
 
     /// Bank reconciliation: reading is free, confirming without confirm=true is a dry run.
