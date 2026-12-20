@@ -15,6 +15,8 @@
 //!   the newest release came before the Gerber files. Always read from the
 //!   git objects, never from the working tree. A folder without its own
 //!   repository: the files on disk.
+//! - **Inside the ZIP:** flat, no folders, as fabs expect it ([`flat_names`]);
+//!   a KiCad job file follows renamed Gerber files ([`job_renamed`]).
 //! - **File name:** `<Projekt>-<Tag>-gerber.zip`, without a tag
 //!   `<Projekt>-<Linie>-<Commit7>-gerber.zip`, without a repository
 //!   `<Projekt>-gerber.zip`.
@@ -149,6 +151,8 @@ pub struct Plan {
     pub source: &'static str,
     /// Paths relative to the project folder.
     pub files: Vec<String>,
+    /// Names of `files` in the ZIP, same order ([`flat_names`]).
+    pub entries: Vec<String>,
     /// Size of the files together.
     pub bytes: u64,
     #[serde(skip)]
@@ -225,6 +229,7 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
         None => commit.clone().unwrap_or_default(),
     };
     let files = git_files(dir, &rev).await?;
+    let paths: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
     Ok(Plan {
         name: zip_name(&project, tag.as_deref(), &line_name, commit.as_deref()),
         line: line_name,
@@ -233,7 +238,8 @@ pub async fn plan(db: &Db, fa: &FileAccess, id: i64, dir: &Path, version: Option
         tag,
         commit,
         bytes: files.iter().map(|f| f.1).sum(),
-        files: files.into_iter().map(|f| f.0).collect(),
+        entries: flat_names(&paths),
+        files: paths,
         dir: dir.to_path_buf(),
         rev: Some(rev),
         found: Vec::new(),
@@ -272,6 +278,7 @@ async fn folder_plan(fa: &FileAccess, project: &str, dir: &Path) -> Result<Plan>
     .await?;
     found.sort_by(|a, b| a.0.cmp(&b.0));
     let rel = |p: &Path| p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/");
+    let files: Vec<String> = found.iter().map(|(p, _)| rel(p)).collect();
     Ok(Plan {
         name: zip_name(project, None, super::variants::MAIN, None),
         line: super::variants::MAIN.into(),
@@ -279,7 +286,8 @@ async fn folder_plan(fa: &FileAccess, project: &str, dir: &Path) -> Result<Plan>
         tag: None,
         commit: None,
         source: "folder",
-        files: found.iter().map(|(p, _)| rel(p)).collect(),
+        entries: flat_names(&files),
+        files,
         bytes: found.iter().map(|(_, m)| m.len()).sum(),
         dir: dir.to_path_buf(),
         rev: None,
@@ -302,43 +310,110 @@ pub async fn build(plan: &Plan, max_bytes: u64) -> Result<Vec<u8>> {
             tokio::task::spawn_blocking(move || crate::files::zip_files(&dir, found, max_bytes)).await??
         }
     };
-    tokio::task::spawn_blocking(move || flatten(&nested)).await?
+    let paths = plan.files.clone();
+    tokio::task::spawn_blocking(move || flatten(&nested, &paths)).await?
 }
 
-/// Flat names for the ZIP: fabs (JLCPCB, PCBWay, Aisler …) expect every
-/// Gerber and drill file at the top of the archive, not in `gerber/`. A file
-/// keeps its own name; only when two files would get the same name are the
-/// folders put in front (`a/b/x.gbr` → `a_b_x.gbr`).
+/// Flat names for the ZIP, one per path of `paths` (same order): fabs
+/// (JLCPCB) expect every Gerber and drill file at the top
+/// of the archive, not in `gerber/`. A file keeps its own name; only when
+/// two files would get the same name (case ignored, as on Windows) are the
+/// folders put in front (`a/b/x.gbr` → `a_b_x.gbr`). Should such a name be
+/// taken as well (`a_x.gbr` beside `a/x.gbr`), a number goes before the
+/// extension (`a_x-2.gbr`). Plain names win; the result depends only on
+/// `paths` and never repeats a name.
 pub fn flat_names(paths: &[String]) -> Vec<String> {
     let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+    let key = |s: &str| s.to_lowercase();
     let mut count = std::collections::HashMap::new();
     for p in paths {
-        *count.entry(base(p)).or_insert(0) += 1;
+        *count.entry(key(&base(p))).or_insert(0) += 1;
     }
-    paths.iter().map(|p| if count[&base(p)] > 1 { p.replace('/', "_") } else { base(p) }).collect()
+    let plain = |p: &str| count[&key(&base(p))] == 1;
+    let mut used: std::collections::HashSet<String> = paths.iter().filter(|p| plain(p)).map(|p| key(&base(p))).collect();
+    paths
+        .iter()
+        .map(|p| {
+            if plain(p) {
+                return base(p);
+            }
+            let joined = p.replace('/', "_");
+            let (stem, ext) = match joined.rfind('.') {
+                Some(i) if i > 0 => joined.split_at(i),
+                _ => (joined.as_str(), ""),
+            };
+            let mut name = joined.clone();
+            let mut n = 2;
+            while !used.insert(key(&name)) {
+                name = format!("{stem}-{n}{ext}");
+                n += 1;
+            }
+            name
+        })
+        .collect()
 }
 
-/// Rewrites a ZIP with flat entry names ([`flat_names`]); folder entries are
-/// dropped, the compressed data is copied as is.
-fn flatten(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut src = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(anyhow::Error::from)?;
-    let mut names = Vec::new();
-    for i in 0..src.len() {
-        let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
-        if !f.is_dir() {
-            names.push(f.name().map_err(anyhow::Error::from)?.replace('\\', "/"));
-        }
-    }
-    let flat = flat_names(&names);
-    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let mut k = 0;
-    for i in 0..src.len() {
-        let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
-        if f.is_dir() {
+/// A KiCad job file (`.gbrjob`) names its Gerber files in
+/// `FilesAttributes[].Path`, relative to its own folder. The job file `job`
+/// (path in the project) with those paths changed to the flat names of
+/// `flat` (project path → name); None when nothing changes or it is no
+/// JSON KiCad would write (it then goes in as it is).
+fn job_renamed(job: &str, text: &[u8], flat: &std::collections::HashMap<&str, &str>) -> Option<Vec<u8>> {
+    let mut v: serde_json::Value = serde_json::from_slice(text).ok()?;
+    let folder = job.rsplit_once('/').map(|(d, _)| d);
+    let mut changed = false;
+    for f in v.get_mut("FilesAttributes")?.as_array_mut()? {
+        let Some(path) = f.get("Path").and_then(|p| p.as_str()) else { continue };
+        let rel = path.replace('\\', "/");
+        if rel.split('/').any(|c| c == ".." || c == ".") || rel.starts_with('/') {
             continue;
         }
-        out.raw_copy_file_rename(f, &flat[k]).map_err(anyhow::Error::from)?;
-        k += 1;
+        let full = match folder {
+            Some(d) => format!("{d}/{rel}"),
+            None => rel,
+        };
+        if let Some(name) = flat.get(full.as_str()) {
+            if *name != path {
+                f["Path"] = serde_json::Value::String((*name).to_string());
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| serde_json::to_vec_pretty(&v).ok()).flatten()
+}
+
+/// Rewrites a ZIP of the project paths `paths` with flat entry names
+/// ([`flat_names`]); folder entries are dropped, the compressed data is
+/// copied as is. A job file whose Gerber files were renamed is written
+/// anew with the new names ([`job_renamed`]).
+fn flatten(bytes: &[u8], paths: &[String]) -> Result<Vec<u8>> {
+    use std::io::{Read, Write};
+    let names = flat_names(paths);
+    let flat: std::collections::HashMap<&str, &str> = paths.iter().map(String::as_str).zip(names.iter().map(String::as_str)).collect();
+    let mut src = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(anyhow::Error::from)?;
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let (orig, name) = {
+            let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
+            if f.is_dir() {
+                continue;
+            }
+            let orig = f.name().map_err(anyhow::Error::from)?.replace('\\', "/");
+            let name = flat.get(orig.as_str()).ok_or_else(|| anyhow::anyhow!("Unerwartete Datei im Gerber-ZIP: {orig}"))?.to_string();
+            (orig, name)
+        };
+        if orig.to_ascii_lowercase().ends_with(".gbrjob") {
+            let mut text = Vec::new();
+            src.by_index(i).map_err(anyhow::Error::from)?.read_to_end(&mut text)?;
+            if let Some(job) = job_renamed(&orig, &text, &flat) {
+                let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+                out.start_file(name, opts).map_err(anyhow::Error::from)?;
+                out.write_all(&job)?;
+                continue;
+            }
+        }
+        let f = src.by_index_raw(i).map_err(anyhow::Error::from)?;
+        out.raw_copy_file_rename(f, &name).map_err(anyhow::Error::from)?;
     }
     Ok(out.finish().map_err(anyhow::Error::from)?.into_inner())
 }

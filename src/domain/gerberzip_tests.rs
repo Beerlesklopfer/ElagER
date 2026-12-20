@@ -98,6 +98,66 @@ fn flat_names_drop_folders_unless_names_clash() {
     let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(super::flat_names(&p(&["gerber/Fräslift-F_Cu.gbr", "Fräslift-PTH.drl"])), ["Fräslift-F_Cu.gbr", "Fräslift-PTH.drl"]);
     assert_eq!(super::flat_names(&p(&["a/x.gbr", "b/x.gbr", "y.drl"])), ["a_x.gbr", "b_x.gbr", "y.drl"]);
+    // a joined name that is taken already gets a number; plain names win
+    assert_eq!(super::flat_names(&p(&["a/x.gbr", "a_x.gbr", "b/x.gbr"])), ["a_x-2.gbr", "a_x.gbr", "b_x.gbr"]);
+    assert_eq!(super::flat_names(&p(&["a_b/x.gbr", "a/b/x.gbr", "x.gbr"])), ["a_b_x.gbr", "a_b_x-2.gbr", "x.gbr"]);
+    // case is ignored (Windows unpacks X.GBR over x.gbr)
+    assert_eq!(super::flat_names(&p(&["a/X.GBR", "x.gbr"])), ["a_X.GBR", "x.gbr"]);
+    let many = p(&["a/x.gbr", "a_x.gbr", "a_x-2.gbr", "A/x.gbr", "b/x", "b_x", "c/b/x"]);
+    let flat = super::flat_names(&many);
+    let mut lower: Vec<String> = flat.iter().map(|n| n.to_lowercase()).collect();
+    lower.sort();
+    lower.dedup();
+    assert_eq!(lower.len(), many.len(), "{flat:?}");
+    assert!(flat.iter().all(|n| !n.contains('/')), "{flat:?}");
+}
+
+fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    w.add_directory("gerber/", opts).unwrap();
+    for (n, c) in files {
+        w.start_file(*n, opts).unwrap();
+        w.write_all(c.as_bytes()).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+/// Folder entries go, names are flat and flagged UTF-8; the job file follows
+/// renamed Gerber files and stays byte for byte when nothing was renamed.
+#[test]
+fn flatten_renames_entries_and_job_paths() {
+    let job = r#"{"Header":{"x":1},"FilesAttributes":[{"Path":"Fräslift-F_Cu.gbr","FileFunction":"Copper,L1,Top"},{"Path":"Fräslift-B_Cu.gbr"}]}"#;
+    let files = [
+        ("Fräslift-F_Cu.gbr", "alt"),
+        ("gerber/Fräslift-F_Cu.gbr", "F"),
+        ("gerber/Fräslift-B_Cu.gbr", "B"),
+        ("gerber/Fräslift-job.gbrjob", job),
+    ];
+    let paths: Vec<String> = files.iter().map(|f| f.0.to_string()).collect();
+    let z = super::flatten(&zip_of(&files), &paths).unwrap();
+    assert_eq!(zip_names(&z), ["Fräslift-B_Cu.gbr", "Fräslift-F_Cu.gbr", "Fräslift-job.gbrjob", "gerber_Fräslift-F_Cu.gbr"]);
+    assert_eq!(zip_text(&z, "gerber_Fräslift-F_Cu.gbr"), "F");
+    // central directory: a non-ASCII name carries the UTF-8 flag (bit 11)
+    let mut seen = 0;
+    for at in (0..z.len() - 46).filter(|&i| z[i..i + 4] == [0x50, 0x4b, 0x01, 0x02]) {
+        let flags = u16::from_le_bytes([z[at + 8], z[at + 9]]);
+        let len = u16::from_le_bytes([z[at + 28], z[at + 29]]) as usize;
+        let name = &z[at + 46..at + 46 + len];
+        assert!(name.is_ascii() || flags & 0x0800 != 0, "{}", String::from_utf8_lossy(name));
+        seen += 1;
+    }
+    assert_eq!(seen, 4);
+    let v: serde_json::Value = serde_json::from_str(&zip_text(&z, "Fräslift-job.gbrjob")).unwrap();
+    assert_eq!(v["FilesAttributes"][0]["Path"], "gerber_Fräslift-F_Cu.gbr");
+    assert_eq!(v["FilesAttributes"][0]["FileFunction"], "Copper,L1,Top");
+    assert_eq!(v["FilesAttributes"][1]["Path"], "Fräslift-B_Cu.gbr");
+    // nothing renamed: the job file goes in unchanged
+    let z = super::flatten(&zip_of(&files[1..]), &paths[1..]).unwrap();
+    assert_eq!(zip_text(&z, "Fräslift-job.gbrjob"), job);
+    // an entry the plan does not name is refused
+    assert!(super::flatten(&zip_of(&files), &paths[1..]).is_err());
 }
 
 fn zip_text(bytes: &[u8], name: &str) -> String {
@@ -146,7 +206,7 @@ async fn packs_the_released_tag_from_git() {
     assert_eq!(p.source, "folder");
     assert_eq!(p.name, "PiZero-gerber.zip");
     assert_eq!(p.files, ["PiZero-F_Cu.gbr", "PiZero-PTH.drl", "PiZero-job.gbrjob", "gerber/PiZero-B_Cu.gbr"]);
-    assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(super::flat_names(&p.files)));
+    assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(p.entries.clone()));
 
     // a symlink in the repository (mode 120000) never goes in
     #[cfg(unix)]
@@ -243,7 +303,7 @@ async fn working_state_packs_the_head_when_the_release_has_no_gerbers() {
         assert_eq!(p.source, "head", "{p:?}");
         assert_eq!(p.files, ["gerber/Audio-F_Cu.gbr", "gerber/Audio-PTH.drl"]);
         assert!(p.name.starts_with("Audio-main-") && p.name.ends_with("-gerber.zip"), "{}", p.name);
-        assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(super::flat_names(&p.files)));
+        assert_eq!(zip_names(&build(&p, 1 << 20).await.unwrap()), sorted(p.entries.clone()));
     }
     // a variant branch checked out in the folder: the main line stays main
     let git = |args: &'static [&'static str]| {
@@ -271,4 +331,23 @@ async fn working_state_packs_the_head_when_the_release_has_no_gerbers() {
     assert!(p.files.is_empty());
     let e = build(&p, 1 << 20).await.unwrap_err();
     assert!(matches!(e.downcast_ref::<super::super::DomainError>(), Some(super::super::DomainError::NotFound(_))), "{e}");
+}
+
+/// `git archive` names a non-ASCII path in UTF-8; the flat ZIP keeps it.
+#[tokio::test]
+async fn flatten_keeps_umlaut_names_from_git() {
+    if !crate::githttp::testutil::git_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("Fräslift");
+    std::fs::create_dir_all(folder.join("gerber")).unwrap();
+    std::fs::write(folder.join("gerber/Fräslift-F_Cu.gbr"), "F").unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    crate::gitrepo::init(&folder, "Test", "host", "Start").await.unwrap();
+    let paths = vec!["gerber/Fräslift-F_Cu.gbr".to_string()];
+    let nested = crate::gitrepo::archive_paths_zip(&folder, "HEAD", &paths).await.unwrap();
+    let z = super::flatten(&nested, &paths).unwrap();
+    assert_eq!(zip_names(&z), ["Fräslift-F_Cu.gbr"]);
+    assert_eq!(zip_text(&z, "Fräslift-F_Cu.gbr"), "F");
 }

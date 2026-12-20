@@ -6,9 +6,9 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ### 2026-12-20 – Gerber-ZIP flach für JLCPCB (`fix/gerber-zip-flach`)
 
-- **Fehler:** Das Gerber-ZIP behielt die Ordner des Projekts (`gerber/Fräslift-F_Cu.gbr`). JLCPCB und andere Fertiger erwarten alle Gerber- und Bohrdateien oben im ZIP.
-- **Behebung:** Das ZIP (Projekt und Revision, REST `GET /api/projects/{id}/gerber-zip`) enthält jetzt nur Dateinamen ohne Ordner. Hießen zwei Dateien gleich, kommt der Ordner mit `_` vor den Namen (`a/b/x.gbr` → `a_b_x.gbr`). Die Daten werden ungepackt übernommen. Handbuch (Gerber-Ansicht) ergänzt.
-- Tests: flache Namen, Namensgleichheit, ZIP aus Git und aus dem Arbeitsstand.
+- **Fehler:** Das Gerber-ZIP behielt die Ordner des Projekts (`gerber/Fräslift-F_Cu.gbr`). JLCPCB erwartet alle Gerber- und Bohrdateien oben im ZIP.
+- **Behebung:** Das ZIP (Projekt und Revision, REST `GET /api/projects/{id}/gerber-zip`) enthält jetzt nur Dateinamen ohne Ordner. Hießen zwei Dateien gleich (ohne Rücksicht auf Groß- und Kleinschreibung), kommt der Ordner mit `_` vor den Namen (`a/b/x.gbr` → `a_b_x.gbr`); ist auch dieser Name vergeben, folgt eine Nummer (`a_b_x-2.gbr`), sodass nie zwei Einträge gleich heißen. Eine KiCad-Auftragsdatei (`.gbrjob`) nennt umbenannte Gerber-Dateien mit ihrem neuen Namen. Die übrigen Daten werden ungepackt übernommen. REST `…/gerber-zip/info` und MCP `project_gerber_zip` nennen neben den Pfaden (`files`) die Namen im ZIP (`entries`). Handbuch (Gerber-Ansicht) ergänzt.
+- Tests: flache Namen, Namensgleichheit auch mit schon vergebenem Namen und anderer Schreibung, Auftragsdatei, UTF-8-Kennung bei Umlauten, ZIP aus Git und aus dem Arbeitsstand.
 
 ### 2026-12-20 – KiCad-Textvariablen beim Freigeben einer Revision (`feat/kicad-textvariablen`)
 
