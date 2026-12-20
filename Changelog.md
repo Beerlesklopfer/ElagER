@@ -4,6 +4,19 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Kontenrahmen-Verwaltung (`feat/kontenrahmen-verwaltung`)
+
+- **Einstellungen → Kontenrahmen** (neuer Reiter, Recht `einstellungen`): alle Konten des Kontenrahmens mit Suche und Filtern (Typ, Klasse, EÜR-Zeile, Herkunft scka/GnuCash/ElagER/Zuordnung/eigen, bebucht ja/nein, aktiv, „Steuerberater prüft“), Abzeichen für „StB prüft“, „deaktiviert“ und „geändert“ (weicht von der Vorlage ab).
+- **Ändern:** Bezeichnung, Typ, EÜR-Zeile und Kennzeichen. Behebt, dass `PUT /api/sales/accounts/{id}` nicht umbenennen konnte (z. B. 1890). Buchungen bleiben unverändert, sie speichern nur die Kontonummer. Der Typ eines bebuchten Kontos ändert sich nur nach Rückfrage; ein Typ, der nicht zu einem zugeordneten Buchungsfall passt, wird abgelehnt.
+- **Eigene Konten** (Herkunft `eigen`, Nummernlänge des Kontenrahmens, keine Doppelten), **deaktivieren statt löschen** (gesperrt für neue Buchungen und Zuordnungen, bleibt in Auswertungen; nicht solange ein Buchungsfall oder eine aktive Anlage darauf zeigt), **löschen** nur eigener, nie bebuchter Konten.
+- **Zuordnung der Buchungsfälle** zieht aus Einstellungen → Betrieb in diese Maske um; Zuordnung auf ein deaktiviertes Konto oder eines mit falschem Typ wird abgelehnt (auch REST, MCP `set_account` und CSV-Import der Zuordnung).
+- **„Steuerberater prüft“** ist eine eigene Spalte: Das Upgrade verschiebt nur den exakten Zusatz „(Steuerberater prüft)“ aus der Bezeichnung (SKR03 0490, 1800, 1890, 4830; SKR04 2100, 2180 in den Vorlagen).
+- **Abgleich mit der Vorlage** (`data/kontenrahmen`) mit Vorschau: neue Konten übernehmen, Vorlagenänderungen übernehmen, eigene Änderungen behalten (einzeln übernehmbar), Typ bebuchter Konten nur mit Bestätigung.
+- **CSV-Export und -Import** (Vorlagenspalten + `StB_Pruefen`, `Aktiv`, `Quelle`); der Import zeigt erst eine Vorschau und ändert den Typ eines bebuchten Kontos nie stillschweigend.
+- Jede Änderung im Änderungsprotokoll (`elager_audit`). REST `POST/GET/PUT/DELETE /api/sales/accounts…`, `…/export`, `…/import`, `…/sync`; MCP `update_account`, `create_account`, `deactivate_account`, `delete_account`, `sync_chart`, `import_chart` (nur mit `confirm: true`), `export_chart`; `list_accounts` mit den neuen Filtern; `set_account` verlangt jetzt `confirm: true` (221 Werkzeuge).
+- **DDL v48** (`db/ddl_konten.rs`): `elager_konto` bekommt `Aktiv`, `StB_Pruefen`, `Vorlage_*` auf PostgreSQL, MariaDB und SQLite. Texte in allen fünf Sprachen, Handbuch (Firmendaten → „Kontenrahmen“, KI/MCP), `docs/BUCHHALTUNG.md`, `docs/DATENMODELL.md`, `PLAN.md` (J7 erledigt).
+- Tests: Umbenennen (Journal, Kontoblatt, EÜR, DATEV), eigenes Konto (Nummernbereich, Doppelte), deaktivieren und löschen, Zuordnungsregeln, Verschieben des Kennzeichens (Upgrade v47 → v48), Abgleich behält Nutzeränderungen, CSV-Rundlauf und Vorschau, Audit-Zeilen, Rechte, MCP nur mit `confirm` – SQLite und über die Server-Suite PostgreSQL/MariaDB.
+
 ### 2026-12-20 – Logo auch für macOS und im README (`feat/logo-rest`)
 
 - **macOS:** Die Link-App (`ElageR-Link.app` im macOS-Paket von elager-cli) zeigt das Logo „ER als Leiterbahn“ statt des Skript-Symbols: `packaging/macos/applet.icns` (16–1024 px, aus `assets/logo/elager-mark.svg` gerendert), `build-app.sh` legt es nach `Contents/Resources/applet.icns`.
