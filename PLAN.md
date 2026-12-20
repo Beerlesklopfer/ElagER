@@ -56,6 +56,21 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 - [x] Gerber als ZIP aus dem Tag einer Revision; Dateiname an der Bestellposition, auf Bestellschein und im Mailtext.
 - [x] Reiter „Bestellungen“ im Projekt: Positionen, Bestellscheine, Leiterplatten-Bestellungen, Summen je Revision.
 
+### Lager-Ausbau (0.3) – geplant
+Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki-nTree (19.12.2026). Lagerfunktionen entstehen auf `release/0.3` und werden danach nach `development` gemergt.
+
+- [x] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElagER (Vorbild Part-DB, inventree_kicad). Erledigt mit PR #198; Bestand, Lagerort und Lieferant gehen nur mit `[KiCad] HttpIntern=1` hinaus.
+- [ ] **Bauteil aus Shop-URL anlegen:** Link einfügen, Daten, Datenblatt und Preis werden ausgelesen (strukturierte Daten der Seite, sonst KI); Vorbild Part-DB „AI Web Extractor“.
+- [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB).
+- [ ] **Stückliste mit Staffelpreisen kalkulieren:** günstigster Lieferant je Losgröße, Übernahme ins Angebot (Vorbild KiCost).
+- [ ] **Bestand für eine Fertigung vormerken:** Reservierung zu `produce_project`, Verfügbarkeit abzüglich Vormerkungen (Vorbild Part-DB „Planned builds“, InvenTree Build Orders).
+- [ ] **Bestellimport aus Shop-Bestellungen** (DigiKey, Mouser, AliExpress) als Wareneingang (Vorbild Binner).
+- [ ] **Scan-Oberfläche fürs Handy** als PWA: am Regal suchen, ein- und ausbuchen, Lieferanten-Barcode scannen (Vorbild InvenTree-App).
+- [ ] **Regelmäßige Bestandsstände** (Schnappschüsse) für die Inventur zum Jahresende, ergänzend zur vorhandenen Inventur (Vorbild InvenTree Stocktake).
+- [ ] **OpenAPI-Dokumentation, Docker-Image, öffentliche Demo** (Vorbild Part-DB, InvenTree).
+- [ ] **Import aus Part-DB, InvenTree und PartKeepr** (PartKeepr ist seit 07/2025 archiviert).
+- Vorhanden und daher nicht aufgenommen: Lieferanten-Barcodes nach ISO 15434 (DigiKey, Mouser), LCSC und TME beim Wareneingang (`src/domain/scancode.rs`), Inventur. Ein Plugin-System lohnt erst mit weiteren Nutzern.
+
 ### Sicherheit und Lieferkette
 - [x] `SECURITY.md` (Meldeweg, unterstützte Versionen), Einordnung unter den CRA (`docs/CRA.md`, Stand 19.12.2026).
 - [x] CI: `cargo deny` (RustSec, Lizenzen, Quellen) und `npm audit`; JUnit-Testbericht je Job und Datenbank mit Markdown-Zusammenfassung.
@@ -65,6 +80,9 @@ Releases und Tags entstehen nur auf ausdrückliche Anordnung.
 
 ### EleLa-Kompatibilität – offen
 - [ ] **EleLa V4.3** (vom EleLa-Autor angekündigt, „ein paar Felder mehr“): sobald veröffentlicht, die neuen Felder und Tabellen sichten, einen Schematest gegen eine V4.3-Datenbank ergänzen (alle drei Dialekte), die Kompatibilitätsangaben aktualisieren (`docs/DATENMODELL.md`, Handbuch „Überblick“, README). ElagER muss mit unbekannten zusätzlichen Spalten weiterlaufen (Lesen per Spaltenname, `INSERT`/`UPDATE` nur mit bekannten Spalten); zu prüfen sind besonders neue `NOT NULL`-Spalten ohne Vorgabewert und neue Tabellen ohne Stempel-Trigger der Erweiterung.
+- [ ] **Anmeldung über die EleLa-Tabelle `recht`** (kommt laut EleLa-Doku mit V4.3; Bitte des EleLa-Autors: ein Webfrontend nutzt `recht` für die Anmeldung und ändert sie nie). Trigger gleichen EleLa → ElagER ab (Benutzername, E-Mail, gesperrt bei `Aktiv` = 0 oder `Geloescht` ≠ 0); ElagER schreibt nie in `recht`. Das EleLa-Passwort wird erst genutzt, wenn seine Speicherform geklärt ist (Klartext wird nicht übernommen). ElagER erkennt, ob `recht` vorhanden ist, und arbeitet ohne sie wie bisher mit `elager_benutzer`.
+  - Offen: Speicherform von `Passwort`, Format von `Rechte`, Bedeutung von `Status`, Unterscheidung Gruppen-/Personenzeilen (beim EleLa-Autor erfragen). Ob V4.3 öffentlich herunterladbar wird, ist offen (Hinweis auf mmvisual.de zu CRA); ohne V4.3-Datenbank kein Test.
+  - Testkette in der CI (SQLite, PostgreSQL, MariaDB): Abgleich bei Anlegen, Ändern, Sperren, Löschen, Umbenennen durch direkte SQL-Schreibzugriffe; kein Schreibweg von ElagER (REST, MCP, Trigger) ändert `recht` (Prüfsumme vorher/nachher); gesperrte Benutzer verlieren Anmeldung und Sitzung; Passwortprüfung ohne Benutzer-Aufzählung, Sperre nach Fehlversuchen; kein Passwort in Logs, Antworten, Audit oder Backups; Upgrade und `db uninstall` entfernen die Trigger, `recht` bleibt unverändert. Die CI erzeugt einen Testbericht (JUnit + Markdown je Datenbank), der bei Releases an die Release-Notes angehängt wird.
 
 ### Rechnungsstellung, Einkauf und Bestellung (0.4) – offen
 - [x] Paket `elager-cli` startet den Arbeitsplatz-Dienst nach einem Update selbst neu.
