@@ -183,6 +183,8 @@ fn type_of_case(case: &str) -> Option<&'static str> {
         // fixed assets (v47): the asset account and the depreciation
         "afa" => Some(EXPENSE),
         "anlage" => Some(ASSET),
+        // prepayments to suppliers (Geleistete Anzahlungen, v49)
+        "anzahlung" => Some(ASSET),
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
         c if is_bank_case(c) => Some(ASSET),
         "verbindlichkeiten" | "umsatzsteuer_19" | "umsatzsteuer_7" | "privateinlage" | "privatentnahme" => Some(LIABILITY),

@@ -66,6 +66,9 @@ pub const LINK: &str = "verknuepfen";
 
 /// Templates for unmatched lines (`ledger::TEMPLATES`).
 pub const TEMPLATES: &[&str] = &["nebenkosten", "privatentnahme", "privateinlage", "geldtransit"];
+/// Template (and suggestion kind) of a prepayment to a supplier (Vorkasse,
+/// v49): stored as a part of kind `vorlage` with this template.
+pub const PREPAY: &str = "vorkasse";
 
 const NEEDS_V41: &str = "Der Bankabgleich fehlt (ElagER-Erweiterung v41): ElagER einmal mit beschreibbarer Datenbank starten";
 
@@ -1026,6 +1029,9 @@ pub struct Suggestion {
     /// kombination: the parts to confirm with
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub teile: Vec<SuggestionPart>,
+    /// vorkasse: the reference to confirm with (a part of art vorkasse)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vorkasse: Option<PrepayRef>,
 }
 
 /// A part of a combination suggestion.
@@ -1066,8 +1072,22 @@ struct Transit {
 }
 
 /// What suggestions are made from (loaded once per request).
+/// An order a prepayment may be for (suggestion "Vorkasse zu Bestellung …"):
+/// a sent purchase order `BE…` or the supplier's order number of order lines,
+/// not invoiced by a released document yet.
+struct OrderRef {
+    /// the number looked for in the purpose
+    nummer: String,
+    /// a purchase order (else an order number)
+    bestellung_id: Option<i64>,
+    adr_id: i64,
+    partner: String,
+    summe: Option<Decimal>,
+}
+
 struct Context {
     docs: Vec<Doc>,
+    orders: Vec<OrderRef>,
     transits: Vec<Transit>,
     /// the account mapping valid today (the ledger account of a line's payment account)
     acc: Option<Accounts>,
@@ -1176,6 +1196,49 @@ async fn transits_tx(tx: &mut Tx) -> Result<Vec<Transit>> {
     Ok(out)
 }
 
+/// Orders for prepayment suggestions: sent purchase orders and the
+/// supplier's order numbers of order lines – without a released document of
+/// that purchase order or order number.
+async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
+    let mut out = Vec::new();
+    let mut invoiced_po: BTreeSet<i64> = BTreeSet::new();
+    let mut invoiced_nr: BTreeSet<(i64, String)> = BTreeSet::new();
+    for r in tx.query(&format!("SELECT Adr_ID, Bestellung_ID, Lieferant_Auftrag FROM {} WHERE Status = 'freigegeben'", incoming::TABLE), &[]).await? {
+        if let Some(b) = r.int("bestellung_id") {
+            invoiced_po.insert(b);
+        }
+        if let (Some(a), Some(n)) = (r.int("adr_id"), r.text("lieferant_auftrag")) {
+            invoiced_nr.insert((a, super::we_re::norm_order(&n)));
+        }
+    }
+    let po = super::purchase_order::TABLE;
+    if tx.schema.has_table(po) {
+        let sql = format!("SELECT b.ID, b.Nummer, b.Adr_ID, COALESCE(b.Lieferant_Name, a.Firma, a.Bezeichnung) AS partner, {} FROM {po} b LEFT JOIN adr a ON a.ID = b.Adr_ID WHERE b.Status = 'versendet'", dcol(tx.backend, "b.Summe"));
+        for r in tx.query(&sql, &[]).await? {
+            let (Some(id), Some(adr)) = (r.int("id"), r.int("adr_id")) else { continue };
+            if invoiced_po.contains(&id) {
+                continue;
+            }
+            out.push(OrderRef { nummer: text(&r, "nummer"), bestellung_id: Some(id), adr_id: adr, partner: text(&r, "partner"), summe: dec(&r, "summe")? });
+        }
+    }
+    if tx.schema.has_table("bestellen") {
+        let sql = "SELECT l.Auftrag, CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END AS adr_id, COALESCE(a.Firma, a.Bezeichnung) AS partner \
+                   FROM bestellen l LEFT JOIN adr a ON a.ID = CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END \
+                   WHERE l.Auftrag IS NOT NULL AND l.Auftrag <> ''";
+        let mut seen: BTreeSet<(i64, String)> = BTreeSet::new();
+        for r in tx.query(sql, &[]).await? {
+            let (Some(adr), Some(n)) = (r.int("adr_id").filter(|a| *a > 0), r.text("auftrag")) else { continue };
+            let key = (adr, super::we_re::norm_order(&n));
+            if invoiced_nr.contains(&key) || !seen.insert(key) {
+                continue;
+            }
+            out.push(OrderRef { nummer: n.trim().to_string(), bestellung_id: None, adr_id: adr, partner: text(&r, "partner"), summe: None });
+        }
+    }
+    Ok(out)
+}
+
 impl Transit {
     /// Line `l` (ledger account `sachkonto` of its payment account) may be the
     /// other side of this transfer: same amount, the money on the right side,
@@ -1260,8 +1323,9 @@ impl Context {
         let mut tx = db.begin_read().await?;
         let transits = transits_tx(&mut tx).await?;
         let acc = Accounts::on(&mut tx, super::today()).await.ok();
+        let orders = if super::prepayment::available(&schema) { order_refs(&mut tx).await? } else { Vec::new() };
         drop(tx);
-        Ok(Context { docs, transits, acc })
+        Ok(Context { docs, orders, transits, acc })
     }
 
     /// The suggestions for line `l`, best first (at most 6).
@@ -1349,6 +1413,7 @@ impl Context {
                 ueberzahlung: aktion == PAYMENT && amount > open,
                 hinweis: early(d, l, aktion == PAYMENT),
                 teile: Vec::new(),
+                vorkasse: None,
             });
         }
         // a collective payment: several numbers in the purpose, or the amount is
@@ -1367,6 +1432,46 @@ impl Context {
                 if let Some(c) = subset_sum(docs, amount) {
                     out.extend(combination(&c, amount, false));
                 }
+            }
+        }
+        // a prepayment (Vorkasse): money out naming an order not invoiced yet
+        if !money_in {
+            for o in &self.orders {
+                let named = match o.bestellung_id {
+                    Some(_) => has_own_number(&purpose, &o.nummer),
+                    None => has_foreign_number(&purpose, &o.nummer),
+                };
+                if !named {
+                    continue;
+                }
+                let exact = o.summe.is_some_and(|s| decimal::fixed(s, Scale::Money) == decimal::fixed(amount, Scale::Money));
+                let what = if o.bestellung_id.is_some() { "Bestellung" } else { "Auftragsnummer" };
+                out.push(Suggestion {
+                    art: PREPAY.into(),
+                    id: o.bestellung_id.unwrap_or_default(),
+                    aktion: PAYMENT.into(),
+                    nummer: o.nummer.clone(),
+                    partner: o.partner.clone(),
+                    offen: decimal::fixed(o.summe.unwrap_or(amount), Scale::Money),
+                    betrag: decimal::fixed(amount, Scale::Money),
+                    konfidenz: if exact { 75 } else { 65 },
+                    grund: format!(
+                        "Vorkasse zu {what} {} ({}) – noch keine Rechnung: {what} im Verwendungszweck{}",
+                        o.nummer,
+                        o.partner,
+                        if exact { "; Betrag stimmt mit der Bestellsumme überein" } else { "" }
+                    ),
+                    teilzahlung: false,
+                    ueberzahlung: false,
+                    hinweis: None,
+                    teile: Vec::new(),
+                    vorkasse: Some(PrepayRef {
+                        adr_id: Some(o.adr_id),
+                        lieferant_auftrag: if o.bestellung_id.is_none() { Some(o.nummer.clone()) } else { None },
+                        bestellung_id: o.bestellung_id,
+                        ..Default::default()
+                    }),
+                });
             }
         }
         // the other side of a transfer between own accounts that is booked already
@@ -1393,6 +1498,7 @@ impl Context {
                     ueberzahlung: false,
                     hinweis: None,
                     teile: Vec::new(),
+                    vorkasse: None,
                 });
             }
         }
@@ -1505,6 +1611,7 @@ fn combination(docs: &[&Doc], amount: Decimal, named: bool) -> Option<Suggestion
         ueberzahlung: false,
         hinweis: None,
         teile,
+        vorkasse: None,
     })
 }
 
@@ -1546,6 +1653,20 @@ pub struct PartInput {
     pub gegen_bankkonto_id: Option<i64>,
     /// vorlage: booking text (default from the line)
     pub text: Option<String>,
+    /// vorkasse (or vorlage vorkasse): the prepayment's reference – supplier,
+    /// the supplier's order number, purchase order, order line or document
+    #[serde(flatten)]
+    pub vorkasse: PrepayRef,
+}
+
+/// What a prepayment booked from a bank line refers to (`prepayment::Input`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct PrepayRef {
+    pub adr_id: Option<i64>,
+    pub lieferant_auftrag: Option<String>,
+    pub bestellung_id: Option<i64>,
+    pub bestellen_id: Option<i64>,
+    pub eingangsbeleg_id: Option<i64>,
 }
 
 /// Result of a confirmation, template booking or unlink.
@@ -1562,8 +1683,8 @@ fn kind(art: &str) -> Result<&'static str> {
     match art.trim().to_lowercase().as_str() {
         INVOICE => Ok(INVOICE),
         INCOMING => Ok(INCOMING),
-        TEMPLATE => Ok(TEMPLATE),
-        a => Err(invalid(format!("Art „{a}“ unbekannt: rechnung, eingangsbeleg oder vorlage"))),
+        TEMPLATE | PREPAY => Ok(TEMPLATE),
+        a => Err(invalid(format!("Art „{a}“ unbekannt: rechnung, eingangsbeleg, vorlage oder vorkasse"))),
     }
 }
 
@@ -1587,6 +1708,7 @@ struct Part {
     gegenkonto: Option<String>,
     gegen_bankkonto_id: Option<i64>,
     text: Option<String>,
+    vorkasse: PrepayRef,
 }
 
 /// The parts of a confirmation of line `l`: one for the whole amount without
@@ -1598,7 +1720,7 @@ fn parts(l: &LineRow, input: &ConfirmInput) -> Result<Vec<Part>> {
         if art == TEMPLATE {
             return Err(invalid("Vorlage ohne Teile: „Mit Vorlage buchen“ verwenden"));
         }
-        return Ok(vec![Part { art, id: Some(input.id), betrag: amount, vorlage: None, gegenkonto: None, gegen_bankkonto_id: None, text: None }]);
+        return Ok(vec![Part { art, id: Some(input.id), betrag: amount, vorlage: None, gegenkonto: None, gegen_bankkonto_id: None, text: None, vorkasse: PrepayRef::default() }]);
     }
     if input.teile.len() > 20 {
         return Err(invalid("Höchstens 20 Teile je Umsatz"));
@@ -1618,9 +1740,12 @@ fn parts(l: &LineRow, input: &ConfirmInput) -> Result<Vec<Part>> {
         }
         let (id, vorlage) = match art {
             TEMPLATE => {
-                let v = t.vorlage.as_deref().map(|v| v.trim().to_lowercase()).unwrap_or_default();
-                if !TEMPLATES.contains(&v.as_str()) {
-                    return Err(invalid(format!("Teil {n}: Vorlage „{v}“ unbekannt: nebenkosten, privatentnahme, privateinlage oder geldtransit")));
+                let v = match t.art.trim().eq_ignore_ascii_case(PREPAY) {
+                    true => PREPAY.to_string(),
+                    false => t.vorlage.as_deref().map(|v| v.trim().to_lowercase()).unwrap_or_default(),
+                };
+                if !TEMPLATES.contains(&v.as_str()) && v != PREPAY {
+                    return Err(invalid(format!("Teil {n}: Vorlage „{v}“ unbekannt: nebenkosten, privatentnahme, privateinlage, geldtransit oder vorkasse")));
                 }
                 (None, Some(v))
             }
@@ -1629,7 +1754,7 @@ fn parts(l: &LineRow, input: &ConfirmInput) -> Result<Vec<Part>> {
         if id.is_some() && out.iter().any(|p| p.art == art && p.id == id) {
             return Err(invalid(format!("Teil {n}: derselbe Beleg zweimal – einen Teil mit dem ganzen Betrag angeben")));
         }
-        out.push(Part { art, id, betrag, vorlage, gegenkonto: t.gegenkonto.clone(), gegen_bankkonto_id: t.gegen_bankkonto_id, text: t.text.clone() });
+        out.push(Part { art, id, betrag, vorlage, gegenkonto: t.gegenkonto.clone(), gegen_bankkonto_id: t.gegen_bankkonto_id, text: t.text.clone(), vorkasse: t.vorkasse.clone() });
     }
     let sum: Decimal = out.iter().map(|p| p.betrag).sum();
     if sum != amount {
@@ -1765,12 +1890,50 @@ async fn invoice_guard(tx: &mut Tx, id: i64, betrag: Decimal, ueberzahlung: bool
     Ok(())
 }
 
+/// Books `amount` of line `l` (money out) as a prepayment to a supplier
+/// (`prepayment::record_tx`, dated the line's booking day).
+async fn prepayment_part(tx: &mut Tx, actor: &Actor, l: &LineRow, amount: Decimal, r: &PrepayRef, text: Option<String>, ueberzahlung: bool) -> Result<(BookedPart, Vec<String>, Vec<String>)> {
+    if l.betrag > Decimal::ZERO {
+        return Err(invalid("Vorkasse nur für Abbuchungen (Betrag negativ)"));
+    }
+    let input = super::prepayment::Input {
+        adr_id: r.adr_id,
+        lieferant_auftrag: r.lieferant_auftrag.clone(),
+        bestellung_id: r.bestellung_id,
+        bestellen_id: r.bestellen_id,
+        eingangsbeleg_id: r.eingangsbeleg_id,
+        am: Some(l.buchungstag),
+        betrag: Some(amount),
+        konto: Some(l.konto.clone()),
+        bankkonto_id: if l.konto == BANK { l.bankkonto_id } else { None },
+        gebuehr: None,
+        text: text.filter(|t| !t.trim().is_empty()),
+        ueberzahlung,
+    };
+    let rec = super::prepayment::record_tx(tx, actor, &input).await?;
+    let bp = BookedPart {
+        nr: 1,
+        art: TEMPLATE,
+        buchung_id: rec.vorkasse.buchung_id,
+        rechnung: None,
+        beleg: rec.vorkasse.eingangsbeleg_id,
+        vorlage: Some(PREPAY.into()),
+        betrag: amount,
+        fremd: false,
+    };
+    Ok((bp, rec.buchungen, rec.warnungen))
+}
+
 /// Books part `p` of line `l` with the existing functions.
 async fn book_part(tx: &mut Tx, actor: &Actor, l: &LineRow, nr: i64, p: &Part, ueberzahlung: bool) -> Result<(BookedPart, Vec<String>, Vec<String>)> {
     let bank = if l.konto == BANK { l.bankkonto_id } else { None };
     let money_in = l.betrag > Decimal::ZERO;
     let amount = p.betrag;
     let (buchungen, warnungen, rechnung, beleg) = match (p.art, money_in, p.id) {
+        (TEMPLATE, _, _) if p.vorlage.as_deref() == Some(PREPAY) => {
+            let (bp, nrs, w) = prepayment_part(tx, actor, l, amount, &p.vorkasse, p.text.clone(), ueberzahlung).await?;
+            return Ok((BookedPart { nr, ..bp }, nrs, w));
+        }
         (TEMPLATE, _, _) => {
             // part of a confirmation (with the payment parts): in a locked month it moves to the
             // first open one like the payments, the line's date stays in the text
@@ -1927,7 +2090,13 @@ pub async fn plan(db: &Db, id: i64, input: &ConfirmInput) -> Result<Plan> {
                 offen_vorher: None,
                 offen_nachher: None,
             });
-            hinweise.push(format!("Vorlage {}: als Eigenbeleg gebucht, in einem festgeschriebenen Monat wie die Zahlungen zum ersten offenen Monat (Text „Umsatz vom …“)", p.vorlage.as_deref().unwrap_or("")));
+            hinweise.push(match p.vorlage.as_deref() {
+                Some(PREPAY) => "Vorkasse: Geleistete Anzahlungen an das Zahlungskonto am Buchungstag des Umsatzes; die Freigabe der passenden Rechnung verrechnet sie (Verbindlichkeiten an Geleistete Anzahlungen)".to_string(),
+                v => format!("Vorlage {}: als Eigenbeleg gebucht, in einem festgeschriebenen Monat wie die Zahlungen zum ersten offenen Monat (Text „Umsatz vom …“)", v.unwrap_or("")),
+            });
+            if p.vorlage.as_deref() == Some(PREPAY) && money_in {
+                hinweise.push("Vorkasse nur für Abbuchungen – wird abgewiesen".into());
+            }
             continue;
         }
         let pid = p.id.unwrap_or_default();
@@ -2007,6 +2176,9 @@ pub struct TemplateInput {
     /// geldtransit: book although a matching transfer booking exists
     #[serde(default)]
     pub doppelt: bool,
+    /// vorkasse: what the prepayment refers to
+    #[serde(flatten)]
+    pub vorkasse: PrepayRef,
 }
 
 /// The default text of a template booking: what and from the line, at most 60 characters.
@@ -2125,14 +2297,20 @@ async fn link_transit(tx: &mut Tx, l: &LineRow, booking: i64) -> Result<Transit>
 pub async fn book_template(db: &Db, actor: &Actor, id: i64, input: &TemplateInput) -> Result<Done> {
     require(&*db.schema().await)?;
     let vorlage = input.vorlage.trim().to_lowercase();
-    if !TEMPLATES.contains(&vorlage.as_str()) {
-        return Err(invalid(format!("Vorlage „{vorlage}“ für Umsätze unbekannt: nebenkosten, privatentnahme, privateinlage oder geldtransit")));
+    if !TEMPLATES.contains(&vorlage.as_str()) && vorlage != PREPAY {
+        return Err(invalid(format!("Vorlage „{vorlage}“ für Umsätze unbekannt: nebenkosten, privatentnahme, privateinlage, geldtransit oder vorkasse")));
     }
     let mut tx = db.begin(&actor.user).await?;
     let l = locked_line(&mut tx, id).await?;
     check_open(&l)?;
     let amount = l.betrag.abs();
     let (part, buchungen, warnungen) = match input.buchung_id {
+        _ if vorlage == PREPAY => {
+            if input.buchung_id.is_some() || input.gegenkonto.is_some() || input.datum.is_some() || input.projekt_id.is_some() {
+                return Err(invalid("Vorkasse: nur Bezug (adr_id, lieferant_auftrag, bestellung_id, bestellen_id, eingangsbeleg_id) und Text angeben – Datum und Konto kommen vom Umsatz"));
+            }
+            prepayment_part(&mut tx, actor, &l, amount, &input.vorkasse, input.text.clone(), false).await?
+        }
         Some(b) => {
             if vorlage != "geldtransit" {
                 return Err(invalid("buchung_id nur bei der Vorlage geldtransit"));
@@ -2204,6 +2382,14 @@ pub async fn unlink(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>, grun
                 }
                 if p.buchung_storniert {
                     warnungen.push(format!("Die Buchung {shown} war schon storniert: nur die Zuordnung wird gelöst"));
+                    continue;
+                }
+                // a prepayment (Vorkasse): reversed as a whole (reclassification, payment, fee)
+                if p.art == TEMPLATE && p.vorlage.as_deref() == Some(PREPAY) {
+                    let pid = super::prepayment::by_booking_tx(&mut tx, p.buchung_id).await?.ok_or_else(|| anyhow!("Vorkasse zur Buchung {shown} fehlt"))?;
+                    let r = super::prepayment::cancel_tx(&mut tx, actor, pid, am).await?;
+                    buchungen.extend(r.buchungen);
+                    warnungen.extend(r.warnungen);
                     continue;
                 }
                 // a transfer this line booked may be linked from the other account's line

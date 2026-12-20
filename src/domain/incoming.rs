@@ -246,6 +246,9 @@ pub struct IncomingDoc {
     pub letzte_zahlung_konto: Option<String>,
     /// the bookings of the document (detail only)
     pub buchungen: Vec<Booking>,
+    /// prepayments (Vorkasse, v49) assigned to or cleared with the document
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vorkasse: Vec<super::prepayment::Prepayment>,
     /// what to check before the release (detail only): supplier found by
     /// name only, IBAN of the invoice unknown at the supplier, credit note,
     /// own receipt
@@ -378,7 +381,7 @@ fn doc_of(r: &Row) -> Result<IncomingDoc> {
 }
 
 /// Bookings of document `id`, in order.
-async fn rows_of(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
+pub(crate) async fn rows_of(tx: &mut Tx, id: i64) -> Result<Vec<Booking>> {
     // every column: a reversal mirrors the movement of a WE/RE booking (v43)
     let sql = format!("{} WHERE Eingangsbeleg_ID = ? ORDER BY ID", journal::select_for(tx.backend, &tx.schema));
     tx.query(&sql, &[Value::Int(id)]).await?.iter().map(journal::booking_of).collect()
@@ -418,6 +421,10 @@ fn paid_on(rows: &[Booking], v: &str) -> Decimal {
 }
 
 /// Open payable on account `v`: credit +, debit −.
+pub(crate) fn balance_of(rows: &[Booking], v: &str) -> Decimal {
+    balance(rows, v)
+}
+
 fn balance(rows: &[Booking], v: &str) -> Decimal {
     rows.iter()
         .map(|b| match (b.haben_konto == v, b.soll_konto == v) {
@@ -490,12 +497,18 @@ fn last_payment(d: &IncomingDoc, rows: &[Booking]) -> Option<(NaiveDate, String)
         return Some((d.bezahlt_am.or(rel.belegdatum)?, z.to_string()));
     }
     let v = payable_account(rows)?;
-    rows.iter()
+    let pays = rows
+        .iter()
         .filter(|b| b.belegart == journal::KIND_PAYMENT && [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str()) && b.soll_konto == v)
         .filter(|b| !rows.iter().any(|x| x.storno_von_id == Some(b.id)))
-        .filter_map(|b| b.belegdatum.map(|am| (b.text.as_deref().and_then(|t| journal::late_date(t, am)).unwrap_or(am), b.id, b.buchungsfall.clone())))
-        .max()
-        .map(|(am, _, k)| (am, k))
+        .filter_map(|b| b.belegdatum.map(|am| (b.text.as_deref().and_then(|t| journal::late_date(t, am)).unwrap_or(am), b.id, b.buchungsfall.clone())));
+    // a prepayment cleared with the document (Vorkasse, v49): its own day and account
+    let pre = rows
+        .iter()
+        .filter(|b| b.belegart == journal::KIND_PAYMENT && b.buchungsfall == super::prepayment::CASE && b.soll_konto == v)
+        .filter(|b| !rows.iter().any(|x| x.storno_von_id == Some(b.id)))
+        .filter_map(|b| d.vorkasse.iter().find(|p| p.verrechnung_id == Some(b.id)).and_then(|p| p.am.map(|am| (am, b.id, p.konto.clone()))));
+    pays.chain(pre).max().map(|(am, _, k)| (am, k))
 }
 
 /// Fills what is derived from the bookings: balance, paid, payment status, last payment.
@@ -505,8 +518,10 @@ fn fill_derived(d: &mut IncomingDoc, rows: &[Booking]) {
     (d.letzte_zahlung_am, d.letzte_zahlung_konto) = last_payment(d, rows).map(|(a, k)| (Some(a), Some(k))).unwrap_or_default();
 }
 
+/// A payment (or refund) and its reversal – also the reclassification of a
+/// prepayment (Verbindlichkeiten an Geleistete Anzahlungen, v49), which pays the document.
 fn is_payment_head(b: &Booking) -> bool {
-    (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) && [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str())
+    (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) && [BANK, CASH, PAYPAL, super::prepayment::CASE].contains(&b.buchungsfall.as_str())
 }
 
 /// One document with its bookings and balance.
@@ -516,6 +531,7 @@ pub async fn get(db: &Db, id: i64) -> Result<IncomingDoc> {
     let r = tx.query_one(&format!("{} WHERE e.ID = ?", select_for(tx.backend, &tx.schema)), &[Value::Int(id)]).await?.ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
     let mut d = doc_of(&r)?;
     let rows = rows_of(&mut tx, id).await?;
+    d.vorkasse = super::prepayment::of_docs_tx(&mut tx, &[id]).await?.remove(&id).unwrap_or_default();
     fill_derived(&mut d, &rows);
     d.buchungen = rows;
     if let Some(b) = d.bezug_id {
@@ -783,7 +799,9 @@ async fn list_upto(db: &Db, f: &ListFilter, limit: Option<i64>) -> Result<Vec<In
     }
     let mut docs: Vec<IncomingDoc> = db.query(&sql, &p).await?.iter().map(doc_of).collect::<Result<_>>()?;
     let by = bookings_by_doc(db, docs.iter().filter(|d| d.status != NEW && d.status != DISCARDED).map(|d| d.id).collect()).await?;
+    let mut pre = super::prepayment::of_docs(db, &docs.iter().map(|d| d.id).collect::<Vec<_>>()).await?;
     for d in &mut docs {
+        d.vorkasse = pre.remove(&d.id).unwrap_or_default();
         if let Some(rows) = by.get(&d.id) {
             fill_derived(d, rows);
         }
@@ -820,7 +838,9 @@ pub(crate) async fn docs_by_id(db: &Db, ids: &[i64]) -> Result<BTreeMap<i64, Inc
         }
     }
     let by = bookings_by_doc(db, out.values().filter(|d| d.status != NEW && d.status != DISCARDED).map(|d| d.id).collect()).await?;
+    let mut pre = super::prepayment::of_docs(db, &out.keys().copied().collect::<Vec<_>>()).await?;
     for d in out.values_mut() {
+        d.vorkasse = pre.remove(&d.id).unwrap_or_default();
         if let Some(rows) = by.get(&d.id) {
             fill_derived(d, rows);
         }
@@ -1909,6 +1929,11 @@ pub async fn discard(db: &Db, actor: &Actor, id: i64) -> Result<IncomingDoc> {
         return Err(conflict(format!("Eingangsbeleg {nr} ist {st}: nur neue Belege lassen sich verwerfen (gebuchte per Storno)")));
     }
     tx.execute(&format!("UPDATE {TABLE} SET Status = 'verworfen' WHERE ID = ?"), &[Value::Int(id)]).await?;
+    // prepayments assigned to it (v49) are open again for the next document
+    let d = IncomingDoc { id, belegnr: nr.clone(), ..Default::default() };
+    if let Some(n) = super::prepayment::on_doc_cancel_tx(&mut tx, &d).await? {
+        tracing::info!("{n}");
+    }
     tx.commit().await?;
     tracing::info!("Eingangsbeleg {nr} verworfen ({})", actor.user);
     get(db, id).await
@@ -1944,6 +1969,10 @@ pub struct ReleasePlan {
     /// a fixed asset (case `anlage`, v47): the entry of the asset register
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anlage: Option<super::fixedassets::AssetPlan>,
+    /// prepayments (Vorkasse, v49) the release reclassifies (Verbindlichkeiten
+    /// an Geleistete Anzahlungen), and further open ones of the supplier
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vorkasse: Option<super::prepayment::ReleaseClearing>,
 }
 
 /// Options of a release.
@@ -1966,6 +1995,11 @@ pub struct ReleaseOptions {
     /// one: `digital_1j`, digital asset with a useful life of one year)
     #[serde(default)]
     pub afa_methode: Option<String>,
+    /// prepayments (Vorkasse, v49) to reclassify, chosen by the user (an empty
+    /// list: none); without: those assigned to the document and the open ones
+    /// of the supplier with its purchase order or order number
+    #[serde(default, deserialize_with = "id_list")]
+    pub anzahlungen: Option<Vec<i64>>,
 }
 
 /// A list of ids as JSON array or as text `1,2,3` (query string).
@@ -1983,13 +2017,13 @@ pub(crate) fn id_list<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Re
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| s.parse::<i64>().map_err(|_| serde::de::Error::custom(format!("bewegungen: Zahl erwartet statt „{s}“"))))
+            .map(|s| s.parse::<i64>().map_err(|_| serde::de::Error::custom(format!("ID-Liste: Zahl erwartet statt „{s}“"))))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map(Some),
     }
 }
 
-fn booking_text_of(d: &IncomingDoc) -> String {
+pub(crate) fn booking_text_of(d: &IncomingDoc) -> String {
     let mut t = d.belegnr.clone();
     if let Some(n) = d.lieferant_name.as_deref() {
         t.push(' ');
@@ -2113,6 +2147,8 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         we_re = None;
         anlage = Some(super::fixedassets::plan_release(o.anlage_bezeichnung.as_deref(), &asset_name_of(d), datum, brutto, o.afa_methode.as_deref(), &tx.schema)?);
     }
+    // prepayments (v49): only a document released unpaid takes them (the plan refuses the rest)
+    let vorkasse = super::prepayment::plan_release(tx, d, &acc.chart, brutto, o.anzahlungen.as_deref()).await?;
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
@@ -2140,10 +2176,14 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
             if let Some(c) = &we_re {
                 w.extend(c.hinweise.iter().cloned());
             }
+            if let Some(c) = &vorkasse {
+                w.extend(c.hinweise.iter().cloned());
+            }
             w
         },
         we_re,
         anlage,
+        vorkasse,
     })
 }
 
@@ -2318,6 +2358,12 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
                 nrs.push(journal::post(&mut tx, actor, &p).await?);
             }
         }
+        // prepayments (v49): Verbindlichkeiten an Geleistete Anzahlungen, dated the release
+        let mut notes = clearing.as_ref().map(|c| c.hinweise.clone()).unwrap_or_default();
+        if let Some(c) = plan.vorkasse.as_ref().filter(|c| !c.anzahlungen.is_empty()) {
+            nrs.extend(super::prepayment::release_tx(&mut tx, actor, &d, c, &plan.haben_konto, plan.belegdatum).await?);
+            notes.extend(c.hinweise.iter().cloned());
+        }
         // the final invoice is remembered: receipts after it clear their rest too
         let fin = if o.schlussrechnung && !plan.gutschrift && has_order_ref(&tx.schema) { ", Schlussrechnung = 1" } else { "" };
         tx.execute_owned(
@@ -2327,7 +2373,7 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         .await?;
         tx.commit().await?;
         tracing::info!("Eingangsbeleg {} freigegeben und gebucht ({}, {})", d.belegnr, nrs.join(", "), actor.user);
-        Ok((nrs, clearing.map(|c| c.hinweise).unwrap_or_default()))
+        Ok((nrs, notes))
     })
     .await?;
     let (nrs, warnungen) = nr;
@@ -2369,7 +2415,7 @@ fn payment_text(given: Option<&str>, d: &IncomingDoc) -> Result<String> {
 }
 
 /// Locks document `id` and reads it with its bookings (in `tx`).
-async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
+pub(crate) async fn locked(tx: &mut Tx, id: i64) -> Result<(IncomingDoc, Vec<Booking>)> {
     tx.query_one(&format!("SELECT ID FROM {TABLE} WHERE ID = ?{}", lock_suffix(tx.backend)), &[Value::Int(id)])
         .await?
         .ok_or_else(|| not_found(format!("Eingangsbeleg {id} nicht gefunden")))?;
@@ -2413,8 +2459,25 @@ pub(crate) async fn record_payment_tx(tx: &mut Tx, actor: &Actor, id: i64, p: &P
         return Err(invalid(format!("Zahlungsdatum {} liegt in der Zukunft", super::einvoice::de_date(am))));
     }
     // a payment before the document date is a prepayment (Vorkasse: paid with
-    // the order, invoiced on delivery) and booked on its own date; a date in a
-    // locked month moves to the first open one (`journal::post`)
+    // the order, invoiced on delivery): Geleistete Anzahlungen an Geld on its
+    // own date, reclassified at once against the payables (v49, user
+    // 20.12.2026); a date in a locked month moves to the first open one
+    // (`journal::post`). Without v49 (read-only older database) as before.
+    if d.belegdatum.is_some_and(|b| am < b) && super::prepayment::available(&tx.schema) {
+        let input = super::prepayment::Input {
+            eingangsbeleg_id: Some(id),
+            am: Some(am),
+            betrag: p.betrag,
+            konto: p.konto.clone(),
+            bankkonto_id: p.bankkonto_id,
+            gebuehr: p.gebuehr,
+            text: p.text.clone(),
+            ueberzahlung: p.ueberzahlung,
+            ..Default::default()
+        };
+        let r = super::prepayment::record_tx(tx, actor, &input).await?;
+        return Ok(Booked { eingangsbeleg_id: id, status: RELEASED.into(), saldo: r.saldo, buchungen: r.buchungen, warnungen: r.warnungen });
+    }
     let text = payment_text(p.text.as_deref(), &d)?;
     let own = journal::payment_account(p.konto.as_deref())?;
     let gebuehr = journal::positive(p.gebuehr, "Gebühr")?;
@@ -2638,6 +2701,16 @@ pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i6
         .map(|r| journal::booking_of(&r))
         .transpose()?
         .ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;
+    // a prepayment (Vorkasse, v49): its booking or reclassification reverses it as a whole
+    if let Some(pid) = super::prepayment::by_booking_tx(tx, booking_id).await? {
+        let r = super::prepayment::cancel_tx(tx, actor, pid, am).await?;
+        let id = r.vorkasse.eingangsbeleg_id.or(head.eingangsbeleg_id).unwrap_or_default();
+        let status = match id {
+            0 => String::new(),
+            i => locked(tx, i).await?.0.status,
+        };
+        return Ok(Booked { eingangsbeleg_id: id, status, saldo: r.saldo, buchungen: r.buchungen, warnungen: r.warnungen });
+    }
     let id = head.eingangsbeleg_id.ok_or_else(|| invalid(format!("Buchung {} gehört zu keinem Eingangsbeleg", head.buchungsnr)))?;
     let (d, rows) = locked(tx, id).await?;
     let i = rows.iter().position(|b| b.id == booking_id).ok_or_else(|| anyhow!("Buchung {} fehlt beim Beleg", head.buchungsnr))?;
@@ -2705,7 +2778,9 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
             done.push(journal::post(&mut tx, actor, &mirror(b, am, kind, txt)).await?);
         }
         tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
-        let warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
+        let mut warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
+        // its prepayments (v49): the reclassification was mirrored above, they are open again
+        warnungen.extend(super::prepayment::on_doc_cancel_tx(&mut tx, &d).await?);
         tx.commit().await?;
         tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
         Ok((done, warnungen))

@@ -54,7 +54,7 @@ Grenzfall (Empfehlung in 1.9, Entscheidung in Abschnitt 6).
 | übrige Rust-Module `src/*.rs` (ohne Tests) | 42 | 30 | 7 + `mailapp/` (8 Dateien) | 5 (`api.rs`, `mcp.rs`, `main.rs`, `files.rs`, `settings.rs`) |
 | DDL-Dateien `src/db/ddl*.rs` | 16 | 3 (`ddl.rs` Kern, `ddl_backup.rs`, `ddl_location.rs`) | 13 | – |
 | REST-Routen (`api::router` + `mailapp::api` + `kicadhttp`) | 331 | ≈ 186 | ≈ 143 | 2 (`/projects/{id}/orders` G, `/me/profile` ?) |
-| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 214 | 130 | 83 | 1 (`project_orders`) |
+| MCP-Werkzeuge (`mcp.rs` + `mailapp/mcp.rs`) | 217 | 130 | 86 | 1 (`project_orders`) |
 | Svelte-Komponenten `frontend/src/components` | 84 | 60 | 22 | 2 (`ProjectOrders` G, `ProfileSettings` ?) |
 | Svelte-Ansichten `frontend/src/views` | 13 | 11 | 2 (`Sales`, `Mail`) | – |
 | Handbuchseiten `site/content/handbuch` | 17 | 11 | 5 | 1 (`ki-mcp.md`) |

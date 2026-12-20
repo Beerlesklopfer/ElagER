@@ -121,3 +121,27 @@ export function suggestionLine(s) {
     bauteilvariante_id: s.bauteilvariante_id ?? null, verkaeufer: '', kaufdatum: '', lager_datum: s.datum ?? '', bewegung_id: s.bewegung_id,
   };
 }
+
+/** Status of a prepayment (Vorkasse, v49): derived by the server from its bookings. */
+export const PREPAY_STATES = ['offen', 'verrechnet', 'storniert'];
+
+/**
+ * The body of POST /api/sales/prepayments from reference `ref` (order line, purchase
+ * order, document or supplier) and form `f` (am, betrag, konto, bankkonto_id, gebuehr,
+ * text, auftrag); `dec` turns an input into a decimal string. Null: an amount is not a
+ * positive number. The order number of the form is sent only without another reference.
+ */
+export function prepaymentBody(ref, f, dec) {
+  const r = ref ?? {};
+  const betrag = dec(String(f.betrag ?? '').trim());
+  if (betrag === null || !(Number(betrag) > 0)) return null;
+  const fee = String(f.gebuehr ?? '').trim();
+  const gebuehr = fee && (f.konto === 'bank' || f.konto === 'paypal') ? dec(fee) : null;
+  if (fee && (f.konto === 'bank' || f.konto === 'paypal') && (gebuehr === null || gebuehr.startsWith('-'))) return null;
+  const out = { am: f.am || null, betrag, konto: f.konto || 'bank', gebuehr, text: String(f.text ?? '').trim() || null };
+  if (out.konto === 'bank' && f.bankkonto_id) out.bankkonto_id = Number(f.bankkonto_id);
+  for (const k of ['adr_id', 'bestellung_id', 'bestellen_id', 'eingangsbeleg_id']) if (r[k]) out[k] = r[k];
+  const auftrag = String(f.auftrag ?? r.lieferant_auftrag ?? '').trim();
+  if (auftrag && !r.bestellen_id && !r.bestellung_id && !r.eingangsbeleg_id) out.lieferant_auftrag = auftrag;
+  return out;
+}

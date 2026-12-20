@@ -7,6 +7,7 @@
 # J4 (19.12.2026): saldenvortrag für die Eröffnungsbuchung eines Zahlungskontos (SKR03 9000 / SKR04 9000 Saldenvorträge Sachkonten, Steuerberater prüft).
 # WE/RE (19.12.2026): we_re_verrechnung für Wareneingang ohne Rechnung (SKR03 1792 / SKR04 3630 Sonstige Verrechnungskonten (Interimskonto); kein eigenes WE/RE-Konto im Standard, Steuerberater prüft).
 # Anlagevermögen (20.12.2026): anlage = Anlagekonto (SKR03 0490 / SKR04 0690 Sonstige Betriebs- und Geschäftsausstattung), afa = Abschreibungen (SKR03 4830 / SKR04 6220); SKR03-Nummern nach DATEV-Systematik, die lokale Quelle (scka) nennt 0490/4830 anders: Steuerberater prüft.
+# Vorkasse (20.12.2026): anzahlung = Geleistete Anzahlungen auf Vorräte (SKR03 1510 / SKR04 1180) für Zahlungen vor der Rechnung; Kleinunternehmer ohne Vorsteuer, daher nicht die Konten „… 19 % Vorsteuer“ (SKR03 1518 / SKR04 1186). SKR04 gegen die GnuCash-Vorlage geprüft, SKR03 1510 nach DATEV-Systematik (scka nennt 1510 anders): Steuerberater prüft.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR03;erloese_19;8400;Erlöse 19 % USt
@@ -41,3 +42,4 @@ SKR03;saldenvortrag;9000;Saldenvorträge Sachkonten (Eröffnungsbuchung, Steuerb
 SKR03;we_re_verrechnung;1792;WE/RE-Verrechnung (Wareneingang ohne Rechnung, Steuerberater prüft)
 SKR03;anlage;0490;Sonstige Betriebs- und Geschäftsausstattung (Steuerberater prüft)
 SKR03;afa;4830;Abschreibungen auf Sachanlagen (Steuerberater prüft)
+SKR03;anzahlung;1510;Geleistete Anzahlungen auf Vorräte (Vorkasse, Steuerberater prüft)

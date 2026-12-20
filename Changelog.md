@@ -4,6 +4,17 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Vorkasse und Zahlstatus (`feat/vorkasse`)
+
+- **Vorkasse an Lieferanten (DDL v49, Tabelle `elager_vorkasse`):** Eine Zahlung vor der Rechnung ist eine geleistete Anzahlung – gebucht am Zahltag *Geleistete Anzahlungen an Bank/Kasse/PayPal* bzw. *an Privateinlagen* (privat bezahlt), neuer Buchungsfall `anzahlung`: SKR03 1510 / SKR04 1180 „Geleistete Anzahlungen auf Vorräte“ (ohne Vorsteuer, Kleinunternehmer; **Steuerberater prüft**). Steht in den Kontenrahmen-CSV und kommt einmal in bestehende Kontenzuordnungen (Marker `konto_cases_v49`); SKR03 1510 heißt in der scka-Quelle „Forderungen gegen Personal“ und wird einmal umbenannt (`konto_names_v49`). Die Zeile ist gesperrt (Betrag, Tag, Konto, Lieferant fest, kein Löschen), der Status offen/verrechnet/storniert abgeleitet.
+- **An der Bestellung ohne Beleg:** Bezug Bestellposition, Bestellschein `BE…`, Auftragsnummer des Lieferanten mit Lieferant oder ein neuer Eingangsbeleg. REST `GET/POST /api/sales/prepayments`, `POST /api/sales/prepayments/{id}/cancel`; MCP `list_prepayments`, `book_prepayment`, `cancel_prepayment` (`confirm: true`) – jetzt 217 Werkzeuge; Oberfläche „Vorkasse erfassen“ an Bestellung und neuem Beleg, „Vorkasse …“ in der Bestellliste.
+- **Verrechnung bei der Freigabe:** Die Freigabe einer Rechnung desselben Lieferanten, die die Bestellung oder Auftragsnummer nennt (oder der die Vorkasse zugeordnet ist), bucht *Verbindlichkeiten an Geleistete Anzahlungen* zum Freigabedatum; Freigabeplan und Sicherheitsabfrage zeigen es (`vorkasse`, Auswahl über `anzahlungen`). Teilbetrag lässt den Rest offen, mehr wird Guthaben beim Lieferanten. Die Zahlung eines freigegebenen Belegs vor seinem Belegdatum läuft genauso (Vorkasse und Verrechnung sofort).
+- **Storno in beide Richtungen:** Vorkasse stornieren spiegelt Verrechnung, Zahlung und Gebühr (auch über `cancel_incoming_payment` und „Lösen“ im Bankabgleich); Storno oder Verwerfen des Belegs macht die Vorkasse wieder offen für den korrigierten Beleg.
+- **Bankabgleich:** Vorschlag „Vorkasse zu Bestellung/Auftragsnummer …“, wenn eine Abbuchung eine noch nicht berechnete Bestellung nennt; Teil `art: vorkasse` und Vorlage „Vorkasse“.
+- **EÜR:** Die Vorkasse zählt im Monat der Zahlung – ohne Rechnung auf dem Anzahlungskonto (Warnung), danach auf den Aufwandskonten der Rechnung; Freigabe und Verrechnung zählen nicht (Steuerberater prüft).
+- **Buchungstext 60 Zeichen:** Auf PostgreSQL-Datenbanken mit `server_encoding` SQL_ASCII zählt `VARCHAR(60)` Bytes – „Amazon EU S.à r.l., …“ scheiterte bei der Freigabe. ElagER erkennt die Kodierung und kürzt dort auf 60 Bytes, ohne ein Zeichen zu zerteilen; Tests mit Mehrbyte-Namen auf SQLite, PostgreSQL und MariaDB.
+- Zahlstatus, USt-IdNr. aus der Adresse, einmaliger Schlussrechnungs-Hinweis und die Bestellstatus-Kette gab es schon (FiBu-Nachzug); die Verrechnung einer Vorkasse zählt jetzt als Zahlung, die Hinweise zur Vorkasse stehen im Freigabedialog einmal. Merge nach der Kontenrahmen-Verwaltung (v48).
+
 ### 2026-12-20 – Logo auch für macOS und im README (`feat/logo-rest`)
 
 - **macOS:** Die Link-App (`ElageR-Link.app` im macOS-Paket von elager-cli) zeigt das Logo „ER als Leiterbahn“ statt des Skript-Symbols: `packaging/macos/applet.icns` (16–1024 px, aus `assets/logo/elager-mark.svg` gerendert), `build-app.sh` legt es nach `Contents/Resources/applet.icns`.

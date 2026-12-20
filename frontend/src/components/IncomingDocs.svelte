@@ -13,6 +13,7 @@
   import PdfPreview from './PdfPreview.svelte';
   import SearchSelect from './SearchSelect.svelte';
   import OwnReceiptDialog from './OwnReceiptDialog.svelte';
+  import PrepaymentDialog from './PrepaymentDialog.svelte';
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
@@ -238,9 +239,16 @@
       ? `${t('wenr.release_text', { what: clearingWhat(c), verrechnet: euro(c.verrechnet), aufwand: euro(c.aufwand), ausgleich: euro(c.ausgleich), offen: euro(c.offen_nachher) })}\n\n`
       : '';
     const hints = c?.hinweise?.length ? `${c.hinweise.map((h) => `ℹ ${h}`).join('\n')}\n\n` : '';
+    // prepayments (Vorkasse, v49) the release reclassifies: Verbindlichkeiten an Geleistete Anzahlungen
+    const v = plan.vorkasse;
+    const prepaid = v?.anzahlungen?.length
+      ? `${t('prepay.release_text', { summe: euro(v.summe), offen: euro(v.offen_nachher), liste: v.anzahlungen.map((p) => `${date(p.am)} ${euro(p.betrag)} (${t(`prepay.rule.${p.regel}`)})`).join(', ') })}\n\n`
+      : '';
+    const prepaidHints = v?.hinweise?.length ? `${v.hinweise.map((h) => `ℹ ${h}`).join('\n')}\n\n` : '';
     // what to check first (supplier by name only, IBAN not the supplier's) comes before the booking;
-    // the WE/RE notes are part of the plan's warnings too: shown once, as notes (ℹ)
-    const warnings = (plan.warnungen ?? []).filter((w) => !(c?.hinweise ?? []).includes(w));
+    // the WE/RE and prepayment notes are part of the plan's warnings too: shown once, as notes (ℹ)
+    const notes = [...(c?.hinweise ?? []), ...(v?.hinweise ?? [])];
+    const warnings = (plan.warnungen ?? []).filter((w) => !notes.includes(w));
     const warn = warnings.length ? `${t('incoming.warnings')}\n${warnings.map((w) => `⚠ ${w}`).join('\n')}\n\n` : '';
     // a credit note books the other way round: payables (or the money refunded) to the expense
     const against = t(`incoming.against.${plan.gegen_buchungsfall}`);
@@ -260,7 +268,7 @@
       : t('incoming.release_text', args);
     const yes = await ask({
       title: t('incoming.release'),
-      text: warn + clearing + hints + asset + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
+      text: warn + clearing + hints + prepaid + prepaidHints + asset + (plan.gutschrift ? `${t('incoming.credit_release')}\n\n` : '') + main,
       ok: t('incoming.release_ok'),
       danger: !!warn,
     });
@@ -329,6 +337,27 @@
       toast(t('sales.payment_cancelled', { saldo: euro(r.saldo ?? 0) }));
       for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
+    } catch (err) { fail(err); } finally { busy = false; }
+  }
+
+  // ---- prepayments (Vorkasse, v49) ----
+  let prepayOpen = $state(false);
+  let prepayRef = $state(null);
+  // on a new document (not a credit note, not paid at the release): the release reclassifies it
+  const canPrepay = (d) => d?.status === 'neu' && !!d.adr_id && !d.gutschrift && !d.zahlungsart;
+  function openPrepay() {
+    prepayRef = { eingangsbeleg_id: doc.id, label: [doc.belegnr, doc.lieferant_name].filter(Boolean).join(' · ') };
+    prepayOpen = true;
+  }
+  async function prepaid() { if (doc) setDoc(await api.get(`/sales/incoming/${doc.id}`)); }
+  async function cancelPrepay(p) {
+    const text = t('prepay.cancel_text', { nr: p.buchungsnr ?? p.id, betrag: euro(p.betrag), am: date(p.am) }) + (p.status === 'verrechnet' ? `\n\n⚠ ${t('prepay.cancel_cleared', { nr: p.eingangsbeleg_nr ?? '' })}` : '');
+    if (!(await ask({ title: t('prepay.cancel'), text, ok: t('prepay.cancel'), danger: true }))) return;
+    busy = true;
+    try {
+      const r = await api.post(`/sales/prepayments/${p.id}/cancel`, { confirm: true });
+      toast(t('prepay.cancelled', { nr: r.buchungen.join(', ') }));
+      await prepaid();
     } catch (err) { fail(err); } finally { busy = false; }
   }
 
@@ -683,6 +712,21 @@
         {/if}
       {/if}
       {#if doc.status === 'neu'}<p class="small muted">{t('incoming.release_hint')}</p>{/if}
+      {#if doc.vorkasse?.length}
+        <h4>{t('prepay.section')}</h4>
+        <table class="data small">
+          <tbody>
+            {#each doc.vorkasse as p (p.id)}
+              <tr class:rev={p.status === 'storniert'}>
+                <td class="mono">{p.buchungsnr ?? ''}</td><td class="mono">{date(p.am)}</td><td>{payAccount(p.konto)}</td>
+                <td class="num mono">{euro(p.betrag)}</td>
+                <td><span class={p.status === 'verrechnet' ? 'ok' : p.status === 'offen' ? 'copper' : 'muted'}>{t(`prepay.state.${p.status}`)}</span>{#if p.verrechnung_nr} <span class="small muted mono">{p.verrechnung_nr}</span>{/if}</td>
+                <td>{#if p.status !== 'storniert'}<button type="button" class="btn small" onclick={() => cancelPrepay(p)} disabled={busy}>{t('prepay.cancel')}</button>{/if}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
       {#if doc.buchungen?.length}
         <h4>{t('journal.bookings')}</h4>
         <table class="data small">
@@ -706,6 +750,7 @@
     {/if}
     {#if doc?.status === 'neu'}
       <button class="btn danger" type="button" onclick={discard} disabled={busy || aiBusy}>{t('incoming.discard')}</button>
+      {#if canPrepay(doc)}<button class="btn" type="button" onclick={openPrepay} disabled={busy || aiBusy} title={t('prepay.hint')}>{t('prepay.record')}</button>{/if}
       <button class="btn" type="submit" form={`doc-${uid}`} disabled={busy || aiBusy}>{t('common.save')}</button>
       <button class="btn primary" type="button" onclick={release} disabled={busy || aiBusy}>{t('incoming.release')}</button>
     {:else if doc?.status === 'freigegeben'}
@@ -748,6 +793,8 @@
     <button class="btn primary" type="submit" form={`ipay-${uid}`} disabled={busy}>{t(payFor?.refund ? 'sales.refund_book' : 'sales.book_payment')}</button>
   {/snippet}
 </Modal>
+
+<PrepaymentDialog bind:open={prepayOpen} reference={prepayRef} onbooked={prepaid} />
 
 <OwnReceiptDialog bind:open={ownOpen} kind={ownKind} oncreated={ownCreated} />
 

@@ -41,7 +41,7 @@ async fn count(db: &Db, sql: &str) -> i64 {
     db.scalar(sql, &[]).await.unwrap().as_i64().unwrap()
 }
 
-async fn setup(small_business: bool, from: &str) -> (tempfile::TempDir, Db) {
+pub(crate) async fn setup(small_business: bool, from: &str) -> (tempfile::TempDir, Db) {
     let dir = tempfile::tempdir().unwrap();
     let db = test_db(dir.path()).await;
     db.execute_raw(&format!(
@@ -61,8 +61,8 @@ async fn setup(small_business: bool, from: &str) -> (tempfile::TempDir, Db) {
 }
 
 /// A supplier and a part with two places in one box.
-struct Fx {
-    sup: i64,
+pub(crate) struct Fx {
+    pub(crate) sup: i64,
     var: i64,
     place: i64,
     place2: i64,
@@ -80,7 +80,7 @@ async fn supplier(db: &Db, name: &str) -> i64 {
     id
 }
 
-async fn fx(db: &Db, a: &Actor, tag: &str) -> Fx {
+pub(crate) async fn fx(db: &Db, a: &Actor, tag: &str) -> Fx {
     let sup = supplier(db, &format!("WE/RE Versand {tag}")).await;
     let mut tx = db.begin("t").await.unwrap();
     let typ = crud::insert(&mut tx, "tree_typ", &data! {"bezeichnung" => format!("WE/RE-Test {tag}"), "id_id" => 0}).await.unwrap();
@@ -95,7 +95,7 @@ async fn fx(db: &Db, a: &Actor, tag: &str) -> Fx {
 
 /// An open order line at the supplier with the supplier's order number
 /// `auftrag`: `menge` packs of `vpe` pieces at `preis` per pack (None: no price).
-async fn line_at(db: &Db, f: &Fx, menge: f64, vpe: f64, preis: Option<f64>, auftrag: &str) -> i64 {
+pub(crate) async fn line_at(db: &Db, f: &Fx, menge: f64, vpe: f64, preis: Option<f64>, auftrag: &str) -> i64 {
     let mut tx = db.begin("t").await.unwrap();
     let part = crud::get_tx(&mut tx, "bauteilvariante", f.var).await.unwrap().unwrap().int("bauteil_id");
     let id = crud::insert(

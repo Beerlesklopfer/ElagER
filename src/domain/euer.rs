@@ -51,6 +51,16 @@
 //!   its payables) is listed under `nicht_erfasst` (`anlage`). The
 //!   depreciation (AfA expense against the asset account) is an expense on
 //!   the date of its booking, its reversal reduces it (Steuerberater prüft).
+//! * Prepayments (Vorkasse, v49, `domain::prepayment`): the payment
+//!   (Geleistete Anzahlungen an Bank, Kasse, PayPal or Privateinlagen) is the
+//!   outflow – an expense in the month of the payment, split on the expense
+//!   accounts of the document it is cleared with (a fixed asset: listed
+//!   under `nicht_erfasst`); while no document has taken it, on the
+//!   prepayment account itself with a warning. Its reversal reduces it. The
+//!   release of the document and the reclassification (Verbindlichkeiten an
+//!   Geleistete Anzahlungen) move no money and do not count – so a prepaid
+//!   document counts once, in the month of the payment (Steuerberater
+//!   prüft).
 
 use super::journal::{self, Booking};
 use super::we_re;
@@ -253,10 +263,44 @@ fn private(info: &ChartInfo, c: &str, k: &str) -> bool {
     info.is(c, k, PRIVATE_DEPOSIT) || info.is(c, k, PRIVATE_WITHDRAWAL)
 }
 
-/// Books one journal row into the EÜR.
-fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, assets: &AssetAccounts, b: &Booking, warn: &mut Vec<String>) {
+/// Prepayment bookings (v49) → the document each is cleared with (None while open).
+type Prepaid = HashMap<i64, Option<i64>>;
+
+/// A prepayment or its reversal (v49): an expense in its own month, split on
+/// the document's expense accounts; open, on the prepayment account.
+fn take_prepayment(acc: &mut Acc, info: &ChartInfo, doc: &Parts, assets: &AssetAccounts, b: &Booking, cleared: Option<i64>, warn: &mut Vec<String>) {
     let c = b.kontenrahmen.as_str();
     let month = b.periode.as_str();
+    // the prepayment debits the prepayment account, its reversal credits it
+    let (konto, out) = match b.storno_von_id {
+        None => (&b.soll_konto, b.betrag),
+        Some(_) => (&b.haben_konto, -b.betrag),
+    };
+    match cleared.and_then(|i| doc.get(&i)).and_then(|p| split(out, p)) {
+        Some(s) => s.iter().for_each(|(k, v)| match asset(info, assets, c, k) {
+            true => acc.neutral("anlage", c, k, -*v),
+            false => acc.add(OUT, c, k, month, *v),
+        }),
+        None => {
+            acc.add(OUT, c, konto, month, out);
+            warn.push(format!(
+                "Buchung {}: Vorkasse ohne verrechneten Beleg – als Ausgabe auf dem Anzahlungskonto gezählt, die Aufteilung auf die Aufwandskonten folgt mit der Freigabe des Belegs (Steuerberater prüft)",
+                b.buchungsnr
+            ));
+        }
+    }
+}
+
+/// Books one journal row into the EÜR.
+fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, assets: &AssetAccounts, pre: &Prepaid, b: &Booking, warn: &mut Vec<String>) {
+    let c = b.kontenrahmen.as_str();
+    let month = b.periode.as_str();
+    // a prepayment (Vorkasse) or its reversal; not its fee (an expense of its own)
+    if b.buchungsfall != journal::BANK_FEES {
+        if let Some(cleared) = pre.get(&b.id).or_else(|| b.storno_von_id.and_then(|s| pre.get(&s))) {
+            return take_prepayment(acc, info, doc, assets, b, *cleared, warn);
+        }
+    }
     let money = info.money(c);
     let (sf, hf) = (money.contains(&b.soll_konto), money.contains(&b.haben_konto));
     match (sf, hf) {
@@ -381,12 +425,13 @@ pub async fn report(db: &Db, f: &Filter) -> Result<Euer> {
     let mut tx = db.begin_read().await?;
     let info = ChartInfo::load(&mut tx).await?;
     let (inv, doc, assets) = parts(&mut tx, &info).await?;
+    let pre = super::prepayment::bookings_for_euer(&mut tx).await?;
     let sql = format!("{} WHERE Belegdatum >= ? AND Belegdatum <= ? ORDER BY Belegdatum, ID", journal::select_for(tx.backend, &tx.schema));
     let rows = tx.query(&sql, &[Value::Date(von), Value::Date(bis)]).await?;
     let mut acc = Acc::default();
     for r in rows {
         let b = journal::booking_of(&r)?;
-        take(&mut acc, &info, &inv, &doc, &assets, &b, &mut out.warnungen);
+        take(&mut acc, &info, &inv, &doc, &assets, &pre, &b, &mut out.warnungen);
     }
     let mut lines: BTreeMap<(&'static str, String), Decimal> = BTreeMap::new();
     for ((art, chart, konto), per) in acc.pl {

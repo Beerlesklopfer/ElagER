@@ -27,6 +27,7 @@ pub mod ddl_projectmail;
 pub mod ddl_offers;
 pub mod ddl_sales;
 pub mod ddl_sender;
+pub mod ddl_vorkasse;
 pub mod guard;
 pub mod lock;
 pub mod schema;
