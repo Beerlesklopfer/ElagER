@@ -374,6 +374,15 @@ pub fn tag_name(version: &str, revision: &str) -> Result<String> {
 /// Tag `name` on HEAD (annotated). The working tree must be clean and the tag new.
 /// Returns the commit.
 pub async fn create_tag(dir: &Path, name: &str, message: &str, user: &str, computer: &str) -> Result<String> {
+    let head = check_taggable(dir, name).await?;
+    let id = identity_for(dir, user, computer).await?;
+    must(dir, &["tag", "-a", name, "-m", message, &head], id.as_ref()).await?;
+    Ok(head)
+}
+
+/// What [`create_tag`] needs: the folder's own repository with a commit, a
+/// clean working tree, tag `name` new and valid. Returns HEAD.
+pub async fn check_taggable(dir: &Path, name: &str) -> Result<String> {
     let st = state(dir).await?;
     if !st.repo {
         return Err(match st.parent_repo {
@@ -397,8 +406,6 @@ pub async fn create_tag(dir: &Path, name: &str, message: &str, user: &str, compu
         bail!("Tag {name} gibt es im Repository schon");
     }
     must(dir, &["check-ref-format", &format!("refs/tags/{name}")], None).await?;
-    let id = identity_for(dir, user, computer).await?;
-    must(dir, &["tag", "-a", name, "-m", message, &head], id.as_ref()).await?;
     Ok(head)
 }
 

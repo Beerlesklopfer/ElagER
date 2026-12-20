@@ -579,8 +579,15 @@ async fn variant_lines_push_side_by_side() {
     // the project detail names the variant's lock; release over the API
     let d = crate::api::project_with_lock(&f.st, f.id).await.unwrap();
     assert_eq!(d["variant_locks"][0]["variant"], "RPI", "{d}");
+    // a locked line means KiCad is open: no release, also not for the holder (409)
+    let e = crate::api::check_kicad_closed(&f.st, f.id, Some("rpi")).await.unwrap_err();
+    assert!(e.to_string().contains("Projekt in KiCad schließen, dann freigeben") && e.to_string().contains("Ben"), "{e}");
+    assert!(matches!(e.downcast_ref::<crate::domain::DomainError>(), Some(crate::domain::DomainError::Conflict(_))), "{e}");
+    let e = crate::api::check_kicad_closed(&f.st, f.id, None).await.unwrap_err().to_string();
+    assert!(e.contains("Projekt in KiCad schließen") && e.contains("Anna"), "{e}");
     let (st, v) = f.lock("DELETE", "Ben", "&variant=RPI&workstation=PC-B").await;
     assert_eq!((st, v["released"].as_bool()), (200, Some(true)), "{v}");
+    crate::api::check_kicad_closed(&f.st, f.id, Some("RPI")).await.unwrap();
     let (st, v) = f.lock("GET", "Ben", "").await;
     assert_eq!((st, v["lock"]["user"].as_str()), (200, Some("Anna")), "main lock stays: {v}");
 

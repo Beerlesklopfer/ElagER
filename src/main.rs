@@ -31,6 +31,7 @@ mod instance;
 mod kicadapp;
 mod kicadhttp;
 mod kicadprog;
+mod kicadvars;
 mod library;
 mod linkhelper;
 mod mail;
