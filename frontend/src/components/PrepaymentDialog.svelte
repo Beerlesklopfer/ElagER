@@ -25,7 +25,7 @@
   $effect(() => {
     if (!open) { f = null; return; }
     if (f) return;
-    f = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '', text: '', auftrag: reference?.lieferant_auftrag ?? '' };
+    f = { am: localToday(), betrag: '', konto: 'bank', bankkonto_id: '', gebuehr: '', text: '', auftrag: reference?.lieferant_auftrag ?? '', anlage: false };
     api.get('/company/bank-accounts').then((b) => {
       ownBanks = b.filter((x) => x.aktiv);
       const std = ownBanks.find((x) => x.standard) ?? ownBanks[0];
@@ -80,6 +80,7 @@
       {/if}
       {#if f.konto === 'bank' || f.konto === 'paypal'}<label class="field">{t('sales.pay_fee')}<input bind:value={f.gebuehr} inputmode="decimal" /></label>{/if}
       <label class="field">{t('incoming.pay_text')}<input bind:value={f.text} maxlength="60" placeholder={t('prepay.text_default')} /></label>
+      <label class="check" title={t('prepay.asset_hint')}><input type="checkbox" bind:checked={f.anlage} /> {t('prepay.asset')}</label>
       <p class="small muted">{t('prepay.hint')}</p>
     </form>
   {/if}

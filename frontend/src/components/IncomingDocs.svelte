@@ -21,7 +21,7 @@
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { decInput, localToday } from '../lib/sales.js';
-  import { DOC_CASES, ASSET_CASE, AFA_METHODS, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk } from '../lib/incoming.js';
+  import { DOC_CASES, ASSET_CASE, AFA_METHODS, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk, prepaymentChoices, prepaymentQuery } from '../lib/incoming.js';
 
   // openId: a document to open on arrival (#/sales/journal?eingangsbeleg=<id>, links of the result per project)
   // onopened: called once openId was taken over, so the parent can forget it (the same
@@ -206,7 +206,29 @@
     if (c.regel === 'auftrag') return t('wenr.rule_number', { nr: c.auftrag ?? '' });
     return t('wenr.rule_selection');
   }
-  const planUrl = (id, schlussrechnung, bewegungen) => `/sales/incoming/${id}/plan${qs({ schlussrechnung, bewegungen: bewegungen?.length ? bewegungen.join(',') : null })}`;
+  const planUrl = (id, schlussrechnung, bewegungen, anzahlungen = null) => {
+    const q = qs({ schlussrechnung, bewegungen: bewegungen?.length ? bewegungen.join(',') : null });
+    const more = prepaymentQuery(anzahlungen);
+    return `/sales/incoming/${id}/plan${q || (more ? '?_=1' : '')}${more}`;
+  };
+  // prepayments (Vorkasse, v49): the planned ones checked, the supplier's further open ones to add
+  let ppick = $state(null); // { list, chosen, resolve }
+  let ppickOpen = $state(false);
+  function choosePrepay(v) {
+    const list = prepaymentChoices(v);
+    return new Promise((resolve) => { ppick = { list, chosen: list.filter((p) => p.gewaehlt).map((p) => p.id), resolve }; ppickOpen = true; });
+  }
+  function ppickDone(v) {
+    const p = ppick;
+    ppick = null;
+    ppickOpen = false;
+    p?.resolve(v);
+  }
+  $effect(() => { if (!ppickOpen && ppick) ppickDone(null); });
+  function togglePrepay(id, on) {
+    if (!ppick) return;
+    ppick.chosen = on ? [...ppick.chosen, id] : ppick.chosen.filter((x) => x !== id);
+  }
   async function release() {
     if (!(await save())) return;
     let plan;
@@ -232,6 +254,14 @@
       if (schlussrechnung) {
         try { plan = await api.get(planUrl(doc.id, true, bewegungen)); } catch (err) { fail(err); return; }
       }
+    }
+    // prepayments: which ones this release uses (at most its gross; the rest of each stays open)
+    let anzahlungen = null;
+    if (!plan.gutschrift && (plan.vorkasse?.anzahlungen?.length || plan.vorkasse?.weitere?.length)) {
+      const ids = await choosePrepay(plan.vorkasse);
+      if (ids === null) return;
+      anzahlungen = ids;
+      try { plan = await api.get(planUrl(doc.id, schlussrechnung, bewegungen, anzahlungen)); } catch (err) { fail(err); return; }
     }
     const c = plan.we_re;
     const cleared = c && (Number(c.verrechnet) > 0 || Number(c.ausgleich) > 0);
@@ -275,7 +305,7 @@
     if (!yes) return;
     busy = true;
     try {
-      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung, ...(bewegungen ? { bewegungen } : {}) });
+      const r = await api.post(`/sales/incoming/${doc.id}/release`, { confirm: true, schlussrechnung, ...(bewegungen ? { bewegungen } : {}), ...(anzahlungen ? { anzahlungen } : {}) });
       toast(t('incoming.released', { nr: r.buchungen.join(', ') }));
       for (const w of r.warnungen ?? []) toast(w, 'warn', 10000);
       setDoc(await api.get(`/sales/incoming/${doc.id}`));
@@ -351,7 +381,8 @@
   }
   async function prepaid() { if (doc) setDoc(await api.get(`/sales/incoming/${doc.id}`)); }
   async function cancelPrepay(p) {
-    const text = t('prepay.cancel_text', { nr: p.buchungsnr ?? p.id, betrag: euro(p.betrag), am: date(p.am) }) + (p.status === 'verrechnet' ? `\n\n⚠ ${t('prepay.cancel_cleared', { nr: p.eingangsbeleg_nr ?? '' })}` : '');
+    const used = (p.verrechnungen ?? []).filter((c) => !c.storno_id).map((c) => c.eingangsbeleg_nr ?? '').filter(Boolean);
+    const text = t('prepay.cancel_text', { nr: p.buchungsnr ?? p.id, betrag: euro(p.betrag), am: date(p.am) }) + (used.length ? `\n\n⚠ ${t('prepay.cancel_cleared', { nr: used.join(', ') })}` : '');
     if (!(await ask({ title: t('prepay.cancel'), text, ok: t('prepay.cancel'), danger: true }))) return;
     busy = true;
     try {
@@ -720,7 +751,9 @@
               <tr class:rev={p.status === 'storniert'}>
                 <td class="mono">{p.buchungsnr ?? ''}</td><td class="mono">{date(p.am)}</td><td>{payAccount(p.konto)}</td>
                 <td class="num mono">{euro(p.betrag)}</td>
-                <td><span class={p.status === 'verrechnet' ? 'ok' : p.status === 'offen' ? 'copper' : 'muted'}>{t(`prepay.state.${p.status}`)}</span>{#if p.verrechnung_nr} <span class="small muted mono">{p.verrechnung_nr}</span>{/if}</td>
+                <td><span class={p.status === 'verrechnet' ? 'ok' : p.status === 'storniert' ? 'muted' : 'copper'}>{t(`prepay.state.${p.status}`)}</span>{#if p.anlage} <span class="small muted">{t('prepay.asset_short')}</span>{/if}
+                  {#each (p.verrechnungen ?? []).filter((c) => !c.storno_id) as c (c.id)} <span class="small muted mono" title={t('prepay.use_title')}>{c.eingangsbeleg_nr ?? ''} {euro(c.betrag)}</span>{/each}
+                  {#if p.status === 'teilweise'} <span class="small">{t('prepay.rest', { betrag: euro(p.rest) })}</span>{/if}</td>
                 <td>{#if p.status !== 'storniert'}<button type="button" class="btn small" onclick={() => cancelPrepay(p)} disabled={busy}>{t('prepay.cancel')}</button>{/if}</td>
               </tr>
             {/each}
@@ -800,6 +833,31 @@
 
 {#if doc}<PdfPreview bind:open={pdfOpen} path={`/sales/incoming/${doc.id}/file`} filename={doc.datei_name ?? `${doc.belegnr}.pdf`} title={doc.belegnr} />{/if}
 
+
+<Modal bind:open={ppickOpen} title={t('prepay.pick_title')} width={640} name="prepay-pick">
+  {#if ppick}
+    <p class="small">{t('prepay.pick_text')}</p>
+    <table class="data">
+      <thead><tr><th></th><th>{t('sales.paid_on')}</th><th>{t('prepay.order_no')}</th><th class="num">{t('prepay.open')}</th><th class="num">{t('prepay.use')}</th></tr></thead>
+      <tbody>
+        {#each ppick.list as p (p.id)}
+          <tr>
+            <td><input type="checkbox" aria-label={t('prepay.pick_one', { nr: p.buchungsnr ?? p.id })} checked={ppick.chosen.includes(p.id)} onchange={(e) => togglePrepay(p.id, e.currentTarget.checked)} /></td>
+            <td>{date(p.am)}</td>
+            <td class="mono">{p.lieferant_auftrag ?? p.buchungsnr ?? '–'}{#if p.anlage} <span class="small muted">{t('prepay.asset_short')}</span>{/if}</td>
+            <td class="num mono">{euro(p.offen)}</td>
+            <td class="num mono">{p.gewaehlt ? euro(p.betrag) : '–'}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+  {#snippet actions()}
+    <button class="btn" type="button" onclick={() => ppickDone(null)}>{t('common.cancel')}</button>
+    <button class="btn" type="button" onclick={() => ppickDone([])}>{t('prepay.pick_none')}</button>
+    <button class="btn primary" type="button" onclick={() => ppickDone([...ppick.chosen])}>{t('prepay.pick_ok')}</button>
+  {/snippet}
+</Modal>
 
 <Modal bind:open={pickOpen} title={t('wenr.pick_title')} width={680} name="wenr-pick">
   {#if pick}

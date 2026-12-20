@@ -123,12 +123,12 @@ export function suggestionLine(s) {
 }
 
 /** Status of a prepayment (Vorkasse, v49): derived by the server from its bookings. */
-export const PREPAY_STATES = ['offen', 'verrechnet', 'storniert'];
+export const PREPAY_STATES = ['offen', 'teilweise', 'verrechnet', 'storniert'];
 
 /**
  * The body of POST /api/sales/prepayments from reference `ref` (order line, purchase
  * order, document or supplier) and form `f` (am, betrag, konto, bankkonto_id, gebuehr,
- * text, auftrag); `dec` turns an input into a decimal string. Null: an amount is not a
+ * text, auftrag, anlage); `dec` turns an input into a decimal string. Null: an amount is not a
  * positive number. The order number of the form is sent only without another reference.
  */
 export function prepaymentBody(ref, f, dec) {
@@ -140,8 +140,28 @@ export function prepaymentBody(ref, f, dec) {
   if (fee && (f.konto === 'bank' || f.konto === 'paypal') && (gebuehr === null || gebuehr.startsWith('-'))) return null;
   const out = { am: f.am || null, betrag, konto: f.konto || 'bank', gebuehr, text: String(f.text ?? '').trim() || null };
   if (out.konto === 'bank' && f.bankkonto_id) out.bankkonto_id = Number(f.bankkonto_id);
+  // paid for a fixed asset: no expense in the EÜR (fixed once booked)
+  if (f.anlage) out.anlage = true;
   for (const k of ['adr_id', 'bestellung_id', 'bestellen_id', 'eingangsbeleg_id']) if (r[k]) out[k] = r[k];
   const auftrag = String(f.auftrag ?? r.lieferant_auftrag ?? '').trim();
   if (auftrag && !r.bestellen_id && !r.bestellung_id && !r.eingangsbeleg_id) out.lieferant_auftrag = auftrag;
   return out;
+}
+
+/**
+ * The prepayments a release may use (Vorkasse, v49): those of the plan `v`
+ * (`anzahlungen`, checked) and the supplier's further open ones (`weitere`), each once;
+ * `offen` is what is open on it before the release.
+ */
+export function prepaymentChoices(v) {
+  const out = [];
+  for (const p of [...(v?.anzahlungen ?? []), ...(v?.weitere ?? [])]) {
+    if (!out.some((x) => x.id === p.id)) out.push({ ...p, gewaehlt: (v?.anzahlungen ?? []).some((a) => a.id === p.id) });
+  }
+  return out;
+}
+
+/** The query value of `anzahlungen` (comma list; an empty choice is sent as "" = none). */
+export function prepaymentQuery(ids) {
+  return ids == null ? '' : `&anzahlungen=${ids.join(',')}`;
 }

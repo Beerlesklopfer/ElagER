@@ -10,15 +10,24 @@
 //!   an incoming document `Eingangsbeleg_ID`), day, amount and payment
 //!   account, and the journal rows: the prepayment itself (`Buchung_ID`,
 //!   "Geleistete Anzahlungen an Bank/Kasse/PayPal/Privateinlagen", unique),
-//!   its fee (`Gebuehr_ID`), the reclassification at the document's release
-//!   (`Verrechnung_ID`, "Verbindlichkeiten an Geleistete Anzahlungen") and
-//!   the reversal (`Storno_ID`). Whether it is open, cleared or cancelled
-//!   follows from these columns and is never stored.
-//! * Lock triggers: amount, day, account, supplier and the prepayment
-//!   booking are fixed from the insert on; only the assignment (document,
-//!   order references) and the reclassification/reversal columns change, and
-//!   a cancelled row not at all. Rows are never deleted (TRUNCATE refused on
-//!   PostgreSQL). A new row needs its booking in the journal.
+//!   its fee (`Gebuehr_ID`) and the reversal (`Storno_ID`); `Anlage`: paid
+//!   for a fixed asset (no expense in the EÜR, the depreciation is).
+//!   `Eingangsbeleg_ID` is the assignment to a document not released yet;
+//!   it is cleared when a release uses the prepayment or passes it over.
+//! * `elager_vorkasse_verrechnung` – one row per use of a prepayment by a
+//!   released document: the reclassification ("Verbindlichkeiten an
+//!   Geleistete Anzahlungen", `Buchung_ID`, unique), its amount (a part of
+//!   the prepayment: a document takes at most its gross, the rest stays
+//!   open for later documents) and its reversal (`Storno_ID`: the document
+//!   cancelled, the clearing taken back or the prepayment cancelled).
+//!   Whether a prepayment is open, partly or fully cleared or cancelled
+//!   follows from these rows and is never stored.
+//! * Lock triggers: amount, day, account, supplier, asset flag and the
+//!   prepayment booking are fixed from the insert on; only the assignment
+//!   (document, order references) and the reversal change, and a cancelled
+//!   row not at all. A clearing row changes only its reversal, once. Rows
+//!   are never deleted (TRUNCATE refused on PostgreSQL). A new row needs its
+//!   booking in the journal, a clearing row a prepayment not cancelled.
 //! * Booking case `anzahlung` for charts seeded before (marker
 //!   `konto_cases_v49`): SKR03 1510, SKR04 1180 "Geleistete Anzahlungen auf
 //!   Vorräte" (Steuerberater prüft). The SKR03 row 1510 of an older seed
@@ -38,6 +47,9 @@ use super::ddl_sales::{create_table, index, lock_triggers, protected_changed, Co
 use super::Backend;
 
 pub const TABLE: &str = "elager_vorkasse";
+/// The uses of the prepayments by released documents.
+pub const CLEARING: &str = "elager_vorkasse_verrechnung";
+pub const TABLES: &[&str] = &[TABLE, CLEARING];
 
 /// Marker in `elager_meta`: the booking case of v49 was added.
 pub const CASES_V49: &str = "konto_cases_v49";
@@ -70,21 +82,38 @@ pub(super) const VORKASSE: &[Col] = &[
     ("Bankkonto_ID", Ty::Int, ""),
     // the chart of the prepayment booking (a reclassification stays in it)
     ("Kontenrahmen", Ty::Str(20), "NOT NULL"),
+    // paid for a fixed asset (1; NULL/0: goods, services)
+    ("Anlage", Ty::Flag, ""),
     // journal rows (elager_buchung.ID): the prepayment, its fee, the
-    // reclassification at the release, the reversal of the prepayment
+    // reversal of the prepayment
     ("Buchung_ID", Ty::Int, "NOT NULL"),
     ("Gebuehr_ID", Ty::Int, ""),
-    ("Verrechnung_ID", Ty::Int, ""),
     ("Storno_ID", Ty::Int, ""),
     ("Text", Ty::Str(60), ""),
     ("Erfasst_Am", Ty::Ts, ""),
     ("Erfasst_Von", Ty::Str(50), ""),
 ];
 
-/// Columns that may change while the prepayment is not cancelled.
-const FREE: &[&str] = &["Lieferant_Auftrag", "Bestellung_ID", "Bestellen_ID", "Eingangsbeleg_ID", "Verrechnung_ID", "Storno_ID"];
+pub(super) const VERRECHNUNG: &[Col] = &[
+    // the prepayment (elager_vorkasse.ID)
+    ("Vorkasse_ID", Ty::Int, "NOT NULL"),
+    // the released document that used it (elager_eingangsbeleg.ID)
+    ("Eingangsbeleg_ID", Ty::Int, "NOT NULL"),
+    // the reclassification (elager_buchung.ID)
+    ("Buchung_ID", Ty::Int, "NOT NULL"),
+    ("Betrag", Ty::Money, "NOT NULL"),
+    // its reversal (elager_buchung.ID)
+    ("Storno_ID", Ty::Int, ""),
+    ("Erfasst_Am", Ty::Ts, ""),
+    ("Erfasst_Von", Ty::Str(50), ""),
+];
 
-const MSG_NEW: &str = "Eine neue Vorkasse braucht ihre Buchung im Journal und ist weder verrechnet noch storniert";
+/// Columns that may change while the prepayment is not cancelled.
+const FREE: &[&str] = &["Lieferant_Auftrag", "Bestellung_ID", "Bestellen_ID", "Eingangsbeleg_ID", "Storno_ID"];
+
+const MSG_NEW: &str = "Eine neue Vorkasse braucht ihre Buchung im Journal und ist nicht storniert";
+const MSG_CL_NEW: &str = "Eine Verrechnung braucht ihre Buchung im Journal und eine nicht stornierte Vorkasse";
+const MSG_CL_FIXED: &str = "Verrechnung der Vorkasse ist gebucht (GoBD): nur ihr Storno wird einmal eingetragen";
 const MSG_FIXED: &str = "Vorkasse ist gebucht (GoBD): Betrag, Tag, Konto, Lieferant und Buchung sind fest, eine stornierte Vorkasse ganz";
 const MSG_DEL: &str = "Vorkassen werden nicht gelöscht (GoBD): stornieren";
 
@@ -102,7 +131,7 @@ fn rules(b: Backend) -> Vec<Rule> {
         Rule::new(
             "INSERT",
             format!(
-                "NEW.Verrechnung_ID IS NOT NULL OR NEW.Storno_ID IS NOT NULL OR EXISTS (SELECT 1 FROM {TABLE} o WHERE o.ID = NEW.ID OR o.Buchung_ID = NEW.Buchung_ID) \
+                "NEW.Storno_ID IS NOT NULL OR EXISTS (SELECT 1 FROM {TABLE} o WHERE o.ID = NEW.ID OR o.Buchung_ID = NEW.Buchung_ID) \
                  OR NOT EXISTS (SELECT 1 FROM elager_buchung x WHERE x.ID = NEW.Buchung_ID)"
             ),
             MSG_NEW,
@@ -113,8 +142,28 @@ fn rules(b: Backend) -> Vec<Rule> {
     ]
 }
 
+fn clearing_rules(b: Backend) -> Vec<Rule> {
+    vec![
+        Rule::new(
+            "INSERT",
+            format!(
+                "NEW.Storno_ID IS NOT NULL OR EXISTS (SELECT 1 FROM {CLEARING} o WHERE o.ID = NEW.ID OR o.Buchung_ID = NEW.Buchung_ID) \
+                 OR NOT EXISTS (SELECT 1 FROM elager_buchung x WHERE x.ID = NEW.Buchung_ID) \
+                 OR NOT EXISTS (SELECT 1 FROM {TABLE} v WHERE v.ID = NEW.Vorkasse_ID AND v.Storno_ID IS NULL)"
+            ),
+            MSG_CL_NEW,
+        ),
+        Rule::new("UPDATE", protected_changed(b, VERRECHNUNG, &["Storno_ID"]), MSG_CL_FIXED),
+        Rule::new("UPDATE", format!("OLD.Storno_ID IS NOT NULL AND {}", protected_changed(b, VERRECHNUNG, &[])), MSG_CL_FIXED),
+        Rule::new("DELETE", "1 = 1", MSG_DEL),
+    ]
+}
+
 fn stamp_triggers(b: Backend) -> Vec<String> {
-    let t = TABLE;
+    TABLES.iter().flat_map(|t| stamp_triggers_of(b, t)).collect()
+}
+
+fn stamp_triggers_of(b: Backend, t: &str) -> Vec<String> {
     let mut v = Vec::new();
     match b {
         Backend::Sqlite => {
@@ -146,9 +195,15 @@ fn pg_truncate_guard() -> Vec<String> {
             "CREATE OR REPLACE FUNCTION elager_vorkasse_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $f$\n\
              BEGIN\n  RAISE EXCEPTION '{MSG_DEL}' USING ERRCODE = 'check_violation';\nEND\n$f$"
         ),
-        format!("DROP TRIGGER IF EXISTS elager_{TABLE}_no_truncate ON {TABLE}"),
-        format!("CREATE TRIGGER elager_{TABLE}_no_truncate BEFORE TRUNCATE ON {TABLE} FOR EACH STATEMENT EXECUTE FUNCTION elager_vorkasse_no_truncate()"),
     ]
+    .into_iter()
+    .chain(TABLES.iter().flat_map(|t| {
+        [
+            format!("DROP TRIGGER IF EXISTS elager_{t}_no_truncate ON {t}"),
+            format!("CREATE TRIGGER elager_{t}_no_truncate BEFORE TRUNCATE ON {t} FOR EACH STATEMENT EXECUTE FUNCTION elager_vorkasse_no_truncate()"),
+        ]
+    }))
+    .collect()
 }
 
 /// Removes the stamp/audit triggers of v49 (uninstall; PostgreSQL: they go
@@ -159,7 +214,7 @@ pub fn uninstall_statements(b: Backend) -> Vec<String> {
         Backend::Postgres => &[],
         Backend::MySql => &["bi", "bu", "ai", "au", "ad"],
     };
-    s.iter().map(|s| format!("DROP TRIGGER IF EXISTS elager_{TABLE}_{s}")).collect()
+    TABLES.iter().flat_map(|t| s.iter().map(move |s| format!("DROP TRIGGER IF EXISTS elager_{t}_{s}"))).collect()
 }
 
 /// Renames the SKR03 rows of [`RENAMED_V49`] once, only where the old
@@ -190,15 +245,24 @@ pub fn statements(b: Backend) -> Vec<String> {
         index(b, true, "elager_vorkasse_buchung_ux", TABLE, "Buchung_ID"),
         index(b, false, "elager_vorkasse_adr_ix", TABLE, "Adr_ID"),
         index(b, false, "elager_vorkasse_beleg_ix", TABLE, "Eingangsbeleg_ID"),
+        create_table(b, CLEARING, VERRECHNUNG, &["CHECK (Betrag > 0)"]),
+        index(b, true, "elager_vorkasse_vr_buchung_ux", CLEARING, "Buchung_ID"),
+        index(b, false, "elager_vorkasse_vr_vorkasse_ix", CLEARING, "Vorkasse_ID"),
+        index(b, false, "elager_vorkasse_vr_beleg_ix", CLEARING, "Eingangsbeleg_ID"),
     ];
     if b == Backend::MySql {
         v.push(format!(
             "{}Eindeutiger Index elager_vorkasse_buchung_ux fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {TABLE} FORCE INDEX (elager_vorkasse_buchung_ux) WHERE 1 = 0",
             super::ddl::CHECK
         ));
+        v.push(format!(
+            "{}Eindeutiger Index elager_vorkasse_vr_buchung_ux fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {CLEARING} FORCE INDEX (elager_vorkasse_vr_buchung_ux) WHERE 1 = 0",
+            super::ddl::CHECK
+        ));
     }
     v.extend(stamp_triggers(b));
     v.extend(lock_triggers(b, TABLE, &rules(b)));
+    v.extend(lock_triggers(b, CLEARING, &clearing_rules(b)));
     if b == Backend::Postgres {
         v.extend(pg_truncate_guard());
     }
@@ -215,7 +279,9 @@ mod tests {
     fn statements_create_the_table() {
         for b in [Backend::Sqlite, Backend::Postgres, Backend::MySql] {
             let s = statements(b).join("\n");
-            assert!(s.contains(&format!("CREATE TABLE IF NOT EXISTS {TABLE} (")), "{b:?}");
+            for t in TABLES {
+                assert!(s.contains(&format!("CREATE TABLE IF NOT EXISTS {t} (")), "{b:?} {t}");
+            }
             assert!(s.contains("elager_vorkasse_buchung_ux") && s.contains(CASES_V49) && s.contains(NAMES_V49), "{b:?}");
             // no EleLa table: the CI runs it on databases without the EleLa schema
             assert!(!s.contains(" projekt ") && !s.contains(" adr ") && !s.contains(" bestellen "), "{b:?}");

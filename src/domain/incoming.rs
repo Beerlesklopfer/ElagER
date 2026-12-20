@@ -507,7 +507,7 @@ fn last_payment(d: &IncomingDoc, rows: &[Booking]) -> Option<(NaiveDate, String)
         .iter()
         .filter(|b| b.belegart == journal::KIND_PAYMENT && b.buchungsfall == super::prepayment::CASE && b.soll_konto == v)
         .filter(|b| !rows.iter().any(|x| x.storno_von_id == Some(b.id)))
-        .filter_map(|b| d.vorkasse.iter().find(|p| p.verrechnung_id == Some(b.id)).and_then(|p| p.am.map(|am| (am, b.id, p.konto.clone()))));
+        .filter_map(|b| d.vorkasse.iter().find(|p| p.verrechnungen.iter().any(|c| c.buchung_id == b.id)).and_then(|p| p.am.map(|am| (am, b.id, p.konto.clone()))));
     pays.chain(pre).max().map(|(am, _, k)| (am, k))
 }
 
@@ -1793,6 +1793,10 @@ pub(crate) async fn update_matched(db: &Db, actor: &Actor, id: i64, input: &Map<
     }
     let refresh = input.contains_key("adr_id") && f.adr_id != d.adr_id && !input.contains_key("lieferant_name");
     let ustid = given_ustid(input, &f);
+    if refresh {
+        // another address: its VAT id, also when it has none
+        f.lieferant_ustidnr = None;
+    }
     check_form(db, &mut f, refresh).await?;
     if let Some(u) = ustid {
         f.lieferant_ustidnr = u;
@@ -1872,8 +1876,26 @@ pub(crate) async fn update_matched(db: &Db, actor: &Actor, id: i64, input: &Map<
         .collect(),
     )
     .await?;
+    // another supplier: prepayments assigned to the document (v49) belong to the old one – no longer assigned
+    let mut released = None;
+    if f.adr_id != d.adr_id {
+        let mine: Vec<&super::prepayment::Prepayment> = d.vorkasse.iter().filter(|p| p.eingangsbeleg_id == Some(id) && p.storno_id.is_none()).collect();
+        if !mine.is_empty() {
+            tx.execute(&format!("UPDATE {} SET Eingangsbeleg_ID = NULL WHERE Eingangsbeleg_ID = ? AND Storno_ID IS NULL", super::prepayment::TABLE), &[Value::Int(id)]).await?;
+            released = Some(format!(
+                "Anderer Lieferant: die Vorkasse des bisherigen Lieferanten ist {} nicht mehr zugeordnet und bleibt offen ({})",
+                d.belegnr,
+                mine.iter().map(|p| format!("{} vom {}", journal::money(p.betrag), p.am.map(super::einvoice::de_date).unwrap_or_default())).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
     tx.commit().await?;
-    get(db, id).await
+    let mut out = get(db, id).await?;
+    if let Some(w) = released {
+        tracing::info!("{w}");
+        out.warnungen.insert(0, w);
+    }
+    Ok(out)
 }
 
 /// An own receipt or contribution (`d.art`): what its PDF shows stays – the
@@ -1931,7 +1953,7 @@ pub async fn discard(db: &Db, actor: &Actor, id: i64) -> Result<IncomingDoc> {
     tx.execute(&format!("UPDATE {TABLE} SET Status = 'verworfen' WHERE ID = ?"), &[Value::Int(id)]).await?;
     // prepayments assigned to it (v49) are open again for the next document
     let d = IncomingDoc { id, belegnr: nr.clone(), ..Default::default() };
-    if let Some(n) = super::prepayment::on_doc_cancel_tx(&mut tx, &d).await? {
+    if let Some(n) = super::prepayment::on_doc_cancel_tx(&mut tx, actor, &d).await? {
         tracing::info!("{n}");
     }
     tx.commit().await?;
@@ -2148,7 +2170,7 @@ async fn plan_tx(tx: &mut Tx, d: &IncomingDoc, o: &ReleaseOptions) -> Result<Rel
         anlage = Some(super::fixedassets::plan_release(o.anlage_bezeichnung.as_deref(), &asset_name_of(d), datum, brutto, o.afa_methode.as_deref(), &tx.schema)?);
     }
     // prepayments (v49): only a document released unpaid takes them (the plan refuses the rest)
-    let vorkasse = Box::pin(super::prepayment::plan_release(tx, d, &acc.chart, brutto, o.anzahlungen.as_deref())).await?;
+    let vorkasse = Box::pin(super::prepayment::plan_release(tx, d, &acc.chart, brutto, o.anzahlungen.as_deref(), case == ASSET, belegdatum)).await?;
     Ok(ReleasePlan {
         eingangsbeleg_id: d.id,
         belegnr: nr.clone(),
@@ -2360,10 +2382,13 @@ pub async fn release_with(db: &Db, actor: &Actor, id: i64, o: &ReleaseOptions) -
         }
         // prepayments (v49): Verbindlichkeiten an Geleistete Anzahlungen, dated the release
         let mut notes = clearing.as_ref().map(|c| c.hinweise.clone()).unwrap_or_default();
+        // and every assignment to this document ends (a prepayment not taken stays open, with a warning)
+        let (n, w) = Box::pin(super::prepayment::release_tx(&mut tx, actor, &d, plan.vorkasse.as_ref(), &plan.haben_konto, plan.belegdatum)).await?;
+        nrs.extend(n);
         if let Some(c) = plan.vorkasse.as_ref().filter(|c| !c.anzahlungen.is_empty()) {
-            nrs.extend(Box::pin(super::prepayment::release_tx(&mut tx, actor, &d, c, &plan.haben_konto, plan.belegdatum)).await?);
             notes.extend(c.hinweise.iter().cloned());
         }
+        notes.extend(w);
         // the final invoice is remembered: receipts after it clear their rest too
         let fin = if o.schlussrechnung && !plan.gutschrift && has_order_ref(&tx.schema) { ", Schlussrechnung = 1" } else { "" };
         tx.execute_owned(
@@ -2701,10 +2726,17 @@ pub(crate) async fn cancel_payment_tx(tx: &mut Tx, actor: &Actor, booking_id: i6
         .map(|r| journal::booking_of(&r))
         .transpose()?
         .ok_or_else(|| not_found(format!("Buchung {booking_id} nicht gefunden")))?;
-    // a prepayment (Vorkasse, v49): its booking or reclassification reverses it as a whole
-    if let Some(pid) = super::prepayment::by_booking_tx(tx, booking_id).await? {
-        let r = Box::pin(super::prepayment::cancel_tx(tx, actor, pid, am)).await?;
-        let id = r.vorkasse.eingangsbeleg_id.or(head.eingangsbeleg_id).unwrap_or_default();
+    // a prepayment (Vorkasse, v49): its reclassification takes back that one use,
+    // its booking or fee reverses it as a whole
+    let pre = match super::prepayment::clearing_by_booking_tx(tx, booking_id).await? {
+        Some(c) => Some(Box::pin(super::prepayment::unclear_tx(tx, actor, c, am)).await?),
+        None => match super::prepayment::by_booking_tx(tx, booking_id).await? {
+            Some(pid) => Some(Box::pin(super::prepayment::cancel_tx(tx, actor, pid, am)).await?),
+            None => None,
+        },
+    };
+    if let Some(r) = pre {
+        let id = r.eingangsbeleg_id.or(head.eingangsbeleg_id).unwrap_or_default();
         let status = match id {
             0 => String::new(),
             i => locked(tx, i).await?.0.status,
@@ -2780,7 +2812,7 @@ pub async fn cancel(db: &Db, actor: &Actor, id: i64, am: Option<NaiveDate>) -> R
         tx.execute(&format!("UPDATE {TABLE} SET Status = ? WHERE ID = ?"), &[Value::Text(CANCELLED.into()), Value::Int(id)]).await?;
         let mut warnungen = credits_on_tx(&mut tx, id).await?.map(|c| format!("Freigegebene Gutschriften beziehen sich auf {} ({c}): sie bleiben gebucht – bei Bedarf einzeln stornieren", d.belegnr)).into_iter().collect::<Vec<_>>();
         // its prepayments (v49): the reclassification was mirrored above, they are open again
-        warnungen.extend(super::prepayment::on_doc_cancel_tx(&mut tx, &d).await?);
+        warnungen.extend(super::prepayment::on_doc_cancel_tx(&mut tx, actor, &d).await?);
         tx.commit().await?;
         tracing::info!("Eingangsbeleg {} storniert ({})", d.belegnr, actor.user);
         Ok((done, warnungen))

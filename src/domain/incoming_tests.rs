@@ -485,9 +485,9 @@ async fn prepayment_and_payment_state() {
     assert!(list(&db, &ListFilter { status: Some("offen".into()), ..Default::default() }).await.unwrap().is_empty());
 
     // reversing the PayPal payment: partly paid again, the last payment is the other one
-    // the reclassification of the PayPal prepayment (the document's row) reverses it as a whole
+    // the reclassification of the PayPal prepayment (the document's row) takes back that use
     let pp = g.vorkasse.iter().find(|p| p.konto == "paypal").unwrap();
-    let head = g.buchungen.iter().find(|b| Some(b.id) == pp.verrechnung_id).unwrap().id;
+    let head = g.buchungen.iter().find(|b| pp.verrechnungen.iter().any(|c| c.buchung_id == b.id)).unwrap().id;
     cancel_payment(&db, &a, head, None).await.unwrap();
     let g = get(&db, doc.id).await.unwrap();
     assert_eq!((g.saldo, g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(d("10.00")), Some(PAY_PARTLY), Some(date("2025-11-20")), Some("bank")), "the real payment day, not the booking day 01.12.");
@@ -512,7 +512,8 @@ async fn prepayment_and_payment_state() {
 }
 
 /// The VAT id of the address fills an empty `lieferant_ustidnr` (also when
-/// the address stays the same); one given by the caller is kept.
+/// the address stays the same); one given by the caller is kept; another
+/// address brings its own (also none).
 #[tokio::test]
 async fn vat_id_from_the_address() {
     let (_dir, db) = setup(true).await;
@@ -533,7 +534,7 @@ async fn vat_id_from_the_address() {
     let g = update(&db, &a, other.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "ATU12345678" }))).await.unwrap();
     assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"));
     let g = update(&db, &a, other.id, &map(json!({ "adr_id": 61 }))).await.unwrap();
-    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"), "an address without a VAT id does not clear it");
+    assert_eq!(g.lieferant_ustidnr, None, "another address: its VAT id, also when it has none");
     // an empty string clears it even with the address set; null fills it again
     let g = update(&db, &a, doc.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "" }))).await.unwrap();
     assert_eq!(g.lieferant_ustidnr, None, "cleared on purpose");

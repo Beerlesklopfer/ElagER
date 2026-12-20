@@ -6,16 +6,20 @@
 //! and MariaDB: a payment before the document's date is booked on its day to
 //! Geleistete Anzahlungen and reclassified (Verbindlichkeiten an Geleistete
 //! Anzahlungen); a prepayment on an order is taken over by the release of the
-//! supplier's document (order number, purchase order); partial and
-//! over-payment, reversal of the prepayment and of the document, discard,
-//! 60-character booking texts with multibyte names, lock triggers. On SQLite
-//! only: EÜR timing, bank reconciliation, upgrade. Invented data.
+//! supplier's document (order number, purchase order); partial invoices
+//! using one prepayment (at most each document's gross, the rest open),
+//! one use taken back, more than the document, reversal of the prepayment
+//! and of the document, discard, assignments ending with the release or a
+//! change of supplier, 60-character booking texts with multibyte names,
+//! lock triggers. On SQLite only: EÜR timing (as of the period's end, fixed
+//! assets), bank reconciliation and suggestions, upgrade; the order list
+//! without a database. Invented data.
 
 use super::*;
 use crate::db::{crud, ddl, Row, Value};
 use crate::domain::bank::{self, ConfirmInput, PartInput, PrepayRef, TemplateInput};
 use crate::domain::incoming::{self as inc, PaymentInput, ReleaseOptions, PAY_CREDIT, PAY_PAID, PAY_PARTLY};
-use crate::domain::we_re::tests::{fx, line_at, setup};
+use crate::domain::we_re::tests::{fx, line_at, order, setup};
 use crate::domain::{euer, orders};
 use serde_json::{json, Map, Value as J};
 use std::str::FromStr;
@@ -95,6 +99,8 @@ pub(crate) async fn suite(db: &Db, tag: &str) {
     Box::pin(order_first_then_the_document(db, tag)).await;
     Box::pin(over_payment_and_reversals(db, tag)).await;
     Box::pin(long_multibyte_texts(db, tag)).await;
+    Box::pin(partial_invoices(db, tag)).await;
+    Box::pin(assignments_end(db, tag)).await;
 }
 
 /// A released document paid before its date (Reichelt: PayPal 09.12.,
@@ -178,9 +184,10 @@ async fn order_first_then_the_document(db: &Db, tag: &str) {
     assert_eq!(inc::get(db, x.id).await.unwrap().zahlstatus.as_deref(), Some(PAY_PAID));
 }
 
-/// More than the document (credit), the document cancelled (prepayment open
-/// again, taken by the corrected one), the prepayment cancelled (document
-/// open again), a document discarded; the row is locked.
+/// More than the document (the rest stays on the prepayment, no credit),
+/// the document cancelled (its use reversed, the prepayment open again,
+/// taken by the corrected one), the prepayment cancelled (document open
+/// again), a document discarded; the rows are locked.
 async fn over_payment_and_reversals(db: &Db, tag: &str) {
     let a = actor();
     let f = fx(db, &a, &format!("VK-C{tag}")).await;
@@ -190,18 +197,26 @@ async fn over_payment_and_reversals(db: &Db, tag: &str) {
     assert_eq!(booking(db, &rec.buchungen[0]).await.haben, "1000");
     let x = doc(db, f.sup, &format!("VC-1{tag}"), "2025-10-05", "40.00", Some(&auftrag)).await;
     let plan = inc::release_plan(db, x.id).await.unwrap();
-    assert_eq!(plan.vorkasse.as_ref().map(|c| c.offen_nachher), Some(d("-10.00")));
-    assert!(plan.warnungen.iter().any(|w| w.contains("Guthaben")), "{:?}", plan.warnungen);
+    assert_eq!(plan.vorkasse.as_ref().map(|c| (c.summe, c.offen_nachher)), Some((d("40.00"), d("0.00"))));
+    assert!(plan.warnungen.iter().any(|w| w.contains("10,00") && w.contains("offen")), "{:?}", plan.warnungen);
     inc::release(db, &a, x.id).await.unwrap();
     let g = inc::get(db, x.id).await.unwrap();
-    assert_eq!((g.saldo, g.zahlstatus.as_deref()), (Some(d("-10.00")), Some(PAY_CREDIT)));
+    assert_eq!((g.saldo, g.zahlstatus.as_deref()), (Some(d("0.00")), Some(PAY_PAID)));
+    assert_ne!(g.zahlstatus.as_deref(), Some(PAY_CREDIT));
     let cleared = get(db, id).await.unwrap();
+    assert_eq!((cleared.status.as_str(), cleared.verrechnet, cleared.rest), (PARTLY, d("40.00"), d("10.00")));
     // the document cancelled: its reclassification mirrored, the prepayment open again
     let c = inc::cancel(db, &a, x.id, Some(day("2025-10-10"))).await.unwrap();
     assert!(c.warnungen.iter().any(|w| w.contains("wieder offen")), "{:?}", c.warnungen);
     let p = get(db, id).await.unwrap();
-    assert_eq!((p.status.as_str(), p.eingangsbeleg_id, p.verrechnung_id), (OPEN, None, None));
-    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {}", cleared.verrechnung_id.unwrap())).await, 1);
+    assert_eq!((p.status.as_str(), p.eingangsbeleg_id, p.rest), (OPEN, None, d("50.00")));
+    assert!(p.verrechnungen.iter().all(|c| c.storno_id.is_some()), "{:?}", p.verrechnungen);
+    assert_eq!(count(db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Storno_Von_ID = {}", cleared.verrechnungen[0].buchung_id)).await, 1);
+    // a reversed use is fixed
+    let u = p.verrechnungen[0].id;
+    for sql in [format!("UPDATE {CLEARING} SET Storno_ID = NULL WHERE ID = {u}"), format!("UPDATE {CLEARING} SET Betrag = 1 WHERE ID = {u}"), format!("DELETE FROM {CLEARING} WHERE ID = {u}")] {
+        assert!(db.execute_raw(&sql).await.is_err(), "must be refused: {sql}");
+    }
     // the corrected document takes it
     let y = doc(db, f.sup, &format!("VC-2{tag}"), "2025-10-06", "50.00", Some(&auftrag)).await;
     inc::release(db, &a, y.id).await.unwrap();
@@ -210,12 +225,12 @@ async fn over_payment_and_reversals(db: &Db, tag: &str) {
     let e = cancel(db, &a, id, Some(day("2025-10-02"))).await.unwrap_err();
     assert!(e.to_string().contains("vor der Buchung"), "{e}");
     let r = cancel(db, &a, id, Some(day("2025-10-12"))).await.unwrap();
-    assert_eq!((r.buchungen.len(), r.saldo, r.vorkasse.status.as_str()), (2, Some(d("50.00")), CANCELLED), "{r:?}");
+    assert_eq!((r.buchungen.len(), r.saldo, r.vorkasse.status.as_str(), r.eingangsbeleg_id), (2, Some(d("50.00")), CANCELLED, Some(y.id)), "{r:?}");
     let e = cancel(db, &a, id, None).await.unwrap_err();
     assert!(e.to_string().contains("schon storniert"), "{e}");
     assert_eq!(inc::get(db, y.id).await.unwrap().zahlstatus.as_deref(), Some(inc::PAY_OPEN));
     // locked: amount, delete; a cancelled row not at all
-    for sql in [format!("UPDATE {TABLE} SET Betrag = 1 WHERE ID = {id}"), format!("DELETE FROM {TABLE} WHERE ID = {id}"), format!("UPDATE {TABLE} SET Eingangsbeleg_ID = NULL WHERE ID = {id}")] {
+    for sql in [format!("UPDATE {TABLE} SET Betrag = 1 WHERE ID = {id}"), format!("DELETE FROM {TABLE} WHERE ID = {id}"), format!("UPDATE {TABLE} SET Eingangsbeleg_ID = {} WHERE ID = {id}", y.id)] {
         assert!(db.execute_raw(&sql).await.is_err(), "must be refused: {sql}");
     }
     // on a document still neu, which is discarded: open again, no longer assigned
@@ -230,6 +245,104 @@ async fn over_payment_and_reversals(db: &Db, tag: &str) {
     let n = doc(db, f.sup, &format!("VC-4{tag}"), "2025-10-09", "5.00", None).await;
     let e = record(db, &a, &Input { eingangsbeleg_id: Some(n.id), am: Some(day("2025-10-12")), betrag: Some(d("1.00")), konto: Some("sparbuch".into()), ..Default::default() }).await.unwrap_err();
     assert!(e.to_string().contains("unbekannt"), "{e}");
+}
+
+/// Partial invoices: 1000 € prepaid on an order, invoices of 300 € and
+/// 700 € – each takes what it needs, both are paid, the prepayment is used
+/// up; one use taken back (its reclassification cancelled), a third invoice
+/// takes part of the rest; the prepayment cancelled reverses the uses left.
+async fn partial_invoices(db: &Db, tag: &str) {
+    let a = actor();
+    let f = fx(db, &a, &format!("VK-D{tag}")).await;
+    let auftrag = format!("TEIL-1{tag}");
+    let id = record(db, &a, &input(f.sup, &auftrag, "2025-08-01", "1000.00", "bank")).await.unwrap().vorkasse.id;
+    let x = doc(db, f.sup, &format!("VD-1{tag}"), "2025-08-10", "300.00", Some(&auftrag)).await;
+    let plan = inc::release_plan(db, x.id).await.unwrap();
+    let c = plan.vorkasse.clone().expect("prepayment in the plan");
+    assert_eq!((c.anzahlungen.len(), c.anzahlungen[0].betrag, c.anzahlungen[0].offen, c.summe, c.offen_nachher), (1, d("300.00"), d("1000.00"), d("300.00"), d("0.00")), "{c:?}");
+    assert!(plan.warnungen.iter().any(|w| w.contains("700,00")), "{:?}", plan.warnungen);
+    inc::release(db, &a, x.id).await.unwrap();
+    let g = inc::get(db, x.id).await.unwrap();
+    assert_eq!((g.saldo, g.zahlstatus.as_deref()), (Some(d("0.00")), Some(PAY_PAID)));
+    let p = get(db, id).await.unwrap();
+    assert_eq!((p.status.as_str(), p.verrechnet, p.rest, p.eingangsbeleg_id), (PARTLY, d("300.00"), d("700.00"), None));
+    assert_eq!(list(db, &Filter { adr_id: Some(f.sup), status: Some(PARTLY.into()), ..Default::default() }).await.unwrap().len(), 1);
+    // the second invoice takes the rest
+    let y = doc(db, f.sup, &format!("VD-2{tag}"), "2025-08-20", "700.00", Some(&auftrag)).await;
+    inc::release(db, &a, y.id).await.unwrap();
+    assert_eq!(inc::get(db, y.id).await.unwrap().zahlstatus.as_deref(), Some(PAY_PAID));
+    let p = get(db, id).await.unwrap();
+    assert_eq!((p.status.as_str(), p.rest, p.verrechnungen.len()), (CLEARED, d("0.00"), 2));
+    let re = booking(db, &p.verrechnungen[1].buchungsnr.clone().unwrap()).await;
+    assert_eq!((re.soll.as_str(), re.haben.as_str(), re.beleg, re.am), ("1600", "1510", Some(y.id), day("2025-08-20")));
+    for e in [x.id, y.id] {
+        assert_eq!(inc::get(db, e).await.unwrap().vorkasse.iter().map(|p| p.id).collect::<Vec<_>>(), vec![id], "document {e}");
+    }
+    assert_eq!(list(db, &Filter { eingangsbeleg_id: Some(y.id), ..Default::default() }).await.unwrap().len(), 1);
+    // a third invoice: nothing left
+    let z = doc(db, f.sup, &format!("VD-3{tag}"), "2025-08-25", "50.00", Some(&auftrag)).await;
+    assert!(inc::release_plan(db, z.id).await.unwrap().vorkasse.is_none_or(|c| c.anzahlungen.is_empty()));
+    // taking back the use of the second invoice: 700 open again on both
+    let use_y = p.verrechnungen.iter().find(|c| c.eingangsbeleg_id == y.id).unwrap().buchung_id;
+    let e = inc::cancel_payment(db, &a, use_y, Some(day("2025-08-19"))).await.unwrap_err();
+    assert!(e.to_string().contains("vor der Verrechnung"), "{e}");
+    let r = inc::cancel_payment(db, &a, use_y, Some(day("2025-08-21"))).await.unwrap();
+    assert_eq!((r.eingangsbeleg_id, r.saldo, r.buchungen.len()), (y.id, Some(d("700.00")), 1), "{r:?}");
+    assert!(r.warnungen.iter().any(|w| w.contains("bleibt gebucht")), "{:?}", r.warnungen);
+    let p = get(db, id).await.unwrap();
+    assert_eq!((p.status.as_str(), p.rest), (PARTLY, d("700.00")));
+    assert!(inc::cancel_payment(db, &a, use_y, Some(day("2025-08-22"))).await.unwrap_err().to_string().contains("schon storniert"));
+    // the third invoice, chosen explicitly: 50 of the 700
+    let o = ReleaseOptions { anzahlungen: Some(vec![id]), ..Default::default() };
+    let plan = inc::release_plan_with(db, z.id, &o).await.unwrap();
+    assert_eq!(plan.vorkasse.as_ref().map(|c| (c.anzahlungen[0].betrag, c.anzahlungen[0].regel)), Some((d("50.00"), RULE_CHOSEN)));
+    inc::release_with(db, &a, z.id, &o).await.unwrap();
+    assert_eq!(get(db, id).await.unwrap().rest, d("650.00"));
+    // cancelled: the uses left (300 of x, 50 of z) reversed, both open again
+    let r = cancel(db, &a, id, Some(day("2025-08-30"))).await.unwrap();
+    assert_eq!((r.buchungen.len(), r.eingangsbeleg_id, r.saldo), (3, Some(z.id), Some(d("50.00"))), "{r:?}");
+    assert!(r.warnungen.iter().any(|w| w.contains(&x.belegnr)), "{:?}", r.warnungen);
+    assert_eq!(inc::get(db, x.id).await.unwrap().saldo, Some(d("300.00")));
+    assert_eq!(inc::get(db, y.id).await.unwrap().saldo, Some(d("700.00")));
+}
+
+/// No open prepayment points to a released document: a release that does
+/// not take the assigned prepayment ends the assignment (warning); another
+/// supplier on the document ends it too, and takes the new address's VAT id.
+async fn assignments_end(db: &Db, tag: &str) {
+    let a = actor();
+    let f = fx(db, &a, &format!("VK-E{tag}")).await;
+    let x = doc(db, f.sup, &format!("VE-1{tag}"), "2025-07-10", "30.00", None).await;
+    let p = record(db, &a, &Input { eingangsbeleg_id: Some(x.id), am: Some(day("2025-07-01")), betrag: Some(d("20.00")), ..Default::default() }).await.unwrap().vorkasse;
+    assert_eq!((p.eingangsbeleg_id, p.status.as_str()), (Some(x.id), OPEN));
+    let none = ReleaseOptions { anzahlungen: Some(vec![]), ..Default::default() };
+    let plan = inc::release_plan_with(db, x.id, &none).await.unwrap();
+    let c = plan.vorkasse.clone().unwrap();
+    assert_eq!((c.anzahlungen.len(), c.freigegeben.len()), (0, 1), "{c:?}");
+    let r = inc::release_with(db, &a, x.id, &none).await.unwrap();
+    assert!(r.warnungen.iter().any(|w| w.contains("nicht mehr zugeordnet")), "{:?}", r.warnungen);
+    let p = get(db, p.id).await.unwrap();
+    assert_eq!((p.eingangsbeleg_id, p.status.as_str()), (None, OPEN));
+    assert_eq!(inc::get(db, x.id).await.unwrap().saldo, Some(d("30.00")));
+    let stuck = format!(
+        "SELECT COUNT(*) FROM {TABLE} v JOIN elager_eingangsbeleg e ON e.ID = v.Eingangsbeleg_ID WHERE e.Status <> 'neu' AND v.Storno_ID IS NULL"
+    );
+    assert_eq!(count(db, &stuck).await, 0);
+    // another supplier on a document with a prepayment of the old one
+    let other = fx(db, &a, &format!("VK-F{tag}")).await;
+    let mut form = json!({ "adr_id": f.sup, "fremd_belegnr": format!("VE-2{tag}"), "belegdatum": "2025-07-12", "brutto": "9.00", "buchungsfall": "wareneingang", "lieferant_ustidnr": "DE123456789" });
+    form["lieferant_name"] = J::from("Versand alt");
+    let y = inc::create(db, &a, &map(form), None, false).await.unwrap();
+    assert_eq!(y.lieferant_ustidnr.as_deref(), Some("DE123456789"));
+    let q = record(db, &a, &Input { eingangsbeleg_id: Some(y.id), am: Some(day("2025-07-02")), betrag: Some(d("9.00")), ..Default::default() }).await.unwrap().vorkasse;
+    let g = inc::update(db, &a, y.id, &map(json!({ "adr_id": other.sup }))).await.unwrap();
+    assert!(g.warnungen.iter().any(|w| w.contains("Anderer Lieferant")), "{:?}", g.warnungen);
+    assert_eq!(g.lieferant_ustidnr, None, "the new address has no VAT id");
+    assert_eq!(get(db, q.id).await.unwrap().eingangsbeleg_id, None);
+    inc::release(db, &a, y.id).await.unwrap();
+    assert_eq!(count(db, &stuck).await, 0);
+    cancel(db, &a, q.id, None).await.unwrap();
+    cancel(db, &a, p.id, None).await.unwrap();
 }
 
 /// Booking texts stay within 60 characters (on SQL_ASCII 60 bytes) with a
@@ -265,35 +378,79 @@ async fn prepayments_on_sqlite() {
 }
 
 /// EÜR (cash principle): the expense counts in the month of the payment –
-/// before the release on the prepayment account, after it on the document's
-/// expense account – never at the release; the reversal reduces it in its month.
+/// before a use on the prepayment account, after it on the document's
+/// expense account – never at the release; the reversal reduces it in its
+/// month, split as the payment was counted.
 #[tokio::test]
 async fn euer_counts_the_payment_month() {
     let (_dir, db) = setup(true, "2020-01-01").await;
     let a = actor();
     let f = fx(&db, &a, "EÜR").await;
-    let rec = record(&db, &a, &input(f.sup, "EU-1", "2025-12-09", "30.00", "bank")).await.unwrap();
+    let line = |e: &euer::Euer, k: &str| e.ausgaben.iter().find(|l| l.konto == k).map(|l| (l.betrag, l.monate.keys().cloned().collect::<Vec<_>>()));
     let y = |j: i32| {
         let db = &db;
         async move { euer::report(db, &euer::Filter { jahr: Some(j), ..Default::default() }).await.unwrap() }
     };
+    // used in the same year: on the document's expense account in the month of the payment
+    record(&db, &a, &input(f.sup, "EU-0", "2025-03-03", "12.00", "bank")).await.unwrap();
+    let w = doc(&db, f.sup, "EU-R0", "2025-03-20", "12.00", Some("EU-0")).await;
+    inc::release(&db, &a, w.id).await.unwrap();
     let e = y(2025).await;
-    let line = |e: &euer::Euer, k: &str| e.ausgaben.iter().find(|l| l.konto == k).map(|l| (l.betrag, l.monate.keys().cloned().collect::<Vec<_>>()));
+    assert_eq!((line(&e, "3200"), line(&e, "1510")), (Some((d("12.00"), vec!["2025-03".to_string()])), None), "{:?}", e.ausgaben);
+    // not used in its year: on the prepayment account
+    let rec = record(&db, &a, &input(f.sup, "EU-1", "2025-12-09", "30.00", "bank")).await.unwrap();
+    let e = y(2025).await;
     assert_eq!(line(&e, "1510"), Some((d("30.00"), vec!["2025-12".to_string()])), "{:?}", e.ausgaben);
-    assert!(e.warnungen.iter().any(|w| w.contains("Vorkasse ohne verrechneten Beleg")), "{:?}", e.warnungen);
-    // the invoice of January takes it: the expense stays in December, on Wareneingang
+    assert!(e.warnungen.iter().any(|w| w.contains("nicht mit einem Beleg verrechnet")), "{:?}", e.warnungen);
+    // the invoice of January takes it: 2025 stays as it was, the release in 2026 counts nothing
     let x = doc(&db, f.sup, "EU-R1", "2026-01-10", "30.00", Some("EU-1")).await;
     inc::release(&db, &a, x.id).await.unwrap();
-    let e = y(2025).await;
-    assert_eq!((line(&e, "3200"), line(&e, "1510"), e.summe_ausgaben), (Some((d("30.00"), vec!["2025-12".to_string()])), None, d("30.00")), "{:?}", e.ausgaben);
+    assert_eq!(y(2025).await.ausgaben, e.ausgaben);
     assert_eq!(y(2026).await.summe_ausgaben, d("0.00"), "the release moves no money");
-    // reversed in January: less expense in January
+    // reversed in January: less expense in January, on the account it was counted on in 2025
     cancel(&db, &a, rec.vorkasse.id, Some(day("2026-01-15"))).await.unwrap();
-    let e = y(2026).await;
-    assert_eq!((e.summe_ausgaben, line(&e, "3200").map(|l| l.0)), (d("-30.00"), Some(d("-30.00"))), "{:?}", e.ausgaben);
-    assert_eq!(y(2025).await.summe_ausgaben, d("30.00"));
+    let e26 = y(2026).await;
+    assert_eq!((e26.summe_ausgaben, line(&e26, "1510").map(|l| l.0), line(&e26, "3200")), (d("-30.00"), Some(d("-30.00")), None), "{:?}", e26.ausgaben);
+    assert_eq!(y(2025).await.summe_ausgaben, d("42.00"));
 }
 
+/// A report of a closed year never changes: the 2025 EÜR before and after
+/// the uses booked in 2026 is identical. A prepayment for a fixed asset is
+/// no expense, neither in the year of the payment nor at the release.
+#[tokio::test]
+async fn euer_of_a_past_year_stays() {
+    let (_dir, db) = setup(true, "2020-01-01").await;
+    let a = actor();
+    let f = fx(&db, &a, "EÜR-J").await;
+    let y = |j: i32| {
+        let db = &db;
+        async move { euer::report(db, &euer::Filter { jahr: Some(j), ..Default::default() }).await.unwrap() }
+    };
+    let figures = |e: &euer::Euer| serde_json::to_value((&e.einnahmen, &e.ausgaben, &e.summe_ausgaben, &e.ergebnis, &e.monate, &e.zeilen, &e.nicht_erfasst)).unwrap();
+    record(&db, &a, &input(f.sup, "J-1", "2025-11-04", "1000.00", "bank")).await.unwrap();
+    let asset = record(&db, &a, &Input { anlage: true, ..input(f.sup, "J-2", "2025-11-05", "500.00", "bank") }).await.unwrap().vorkasse;
+    assert!(asset.anlage);
+    let before = y(2025).await;
+    assert_eq!(before.summe_ausgaben, d("1000.00"), "{:?}", before.ausgaben);
+    assert!(before.nicht_erfasst.iter().any(|n| n.art == "anlage" && n.konto == "1510" && n.betrag == d("-500.00")), "{:?}", before.nicht_erfasst);
+    // 2026: partial invoices use the prepayment, the asset is released (a fixed asset document)
+    for (nr, betrag) in [("J-R1", "300.00"), ("J-R2", "700.00")] {
+        let x = doc(&db, f.sup, nr, "2026-02-10", betrag, Some("J-1")).await;
+        inc::release(&db, &a, x.id).await.unwrap();
+    }
+    let form = json!({ "adr_id": f.sup, "fremd_belegnr": "J-A1", "belegdatum": "2026-03-01", "brutto": "500.00", "buchungsfall": "anlage", "lieferant_auftrag": "J-2", "text": "Messplatz" });
+    let z = inc::create(&db, &a, &map(form), None, false).await.unwrap();
+    // a prepayment for an asset is not taken by a document that is no asset
+    let w = doc(&db, f.sup, "J-W1", "2026-03-02", "5.00", Some("J-2")).await;
+    let e = inc::release_plan_with(&db, w.id, &ReleaseOptions { anzahlungen: Some(vec![asset.id]), ..Default::default() }).await.unwrap_err();
+    assert!(e.to_string().contains("Anlage"), "{e}");
+    inc::release(&db, &a, z.id).await.unwrap();
+    assert_eq!(get(&db, asset.id).await.unwrap().status, CLEARED);
+    let after = y(2025).await;
+    assert_eq!(figures(&after), figures(&before));
+    let e26 = y(2026).await;
+    assert_eq!(e26.summe_ausgaben, d("0.00"), "uses and the asset's release move no money: {:?}", e26.ausgaben);
+}
 /// Bank reconciliation: a debit naming an order number is suggested as
 /// "Vorkasse zu Auftragsnummer …", confirmed as a prepayment on the line's
 /// day; unlinking reverses it; the template books it as well.
@@ -339,6 +496,73 @@ async fn bank_line_as_prepayment() {
     assert_eq!(list(&db, &Filter { adr_id: Some(f.sup), status: Some(OPEN.into()), ..Default::default() }).await.unwrap().len(), 1);
     let e = bank::book_template(&db, &a, ls[0].id, &TemplateInput { datum: Some(before), ..t }).await.unwrap_err();
     assert!(e.to_string().contains("kommen vom Umsatz"), "{e}");
+}
+
+/// Bank suggestions for prepayments: only orders still open (a stored or
+/// cancelled order line is none) without a released document; the amount
+/// compared with the gross sum of the purchase order (regular taxation:
+/// net × 1.19).
+#[tokio::test]
+async fn bank_suggests_open_orders_gross() {
+    use crate::domain::bank::tests::{camt, e};
+    let (_dir, db) = setup(false, "2020-01-01").await;
+    let a = actor();
+    let f = fx(&db, &a, "Brutto").await;
+    let l1 = line_at(&db, &f, 1.0, 5.0, Some(10.0), "PO-OPEN-1").await;
+    let be = order(&db, &a, &[l1]).await;
+    let nummer = crate::domain::purchase_order::get(&db, be).await.unwrap().nummer;
+    let l2 = line_at(&db, &f, 1.0, 5.0, Some(4.0), "AUF-DONE-2").await;
+    db.execute_raw(&format!("UPDATE bestellen SET Status = {} WHERE ID = {l2}", crate::domain::codes::BEST_EINGELAGERT)).await.unwrap();
+    let today = crate::domain::today();
+    let before = today - chrono::Duration::days(3);
+    let file = camt(
+        crate::domain::bankimport::tests::OWN_IBAN,
+        "vk2",
+        "100.00",
+        "83.34",
+        today,
+        &[e("-11.90", before, None, Some("Versand"), None, &format!("Bestellung {nummer}")), e("-4.76", before, None, Some("Versand"), None, "Order AUF-DONE-2")],
+    );
+    let r = bank::import(&db, &a, "vk2.xml", file, &bank::ImportInput { konto: Some("bank".into()), ..Default::default() }).await.unwrap();
+    let get_lines = || {
+        let db = &db;
+        async move {
+            let mut ls = bank::lines(db, &bank::LineFilter { auszug_id: Some(r.auszug.id), vorschlaege: true, ..Default::default() }).await.unwrap();
+            ls.sort_by_key(|l| l.id);
+            ls
+        }
+    };
+    let ls = get_lines().await;
+    let s = ls[0].vorschlaege.iter().find(|s| s.art == bank::PREPAY).unwrap_or_else(|| panic!("{:?}", ls[0].vorschlaege));
+    assert_eq!((s.konfidenz, s.offen), (75, d("11.90")), "{s:?}");
+    assert!(s.grund.contains("Betrag stimmt"), "{}", s.grund);
+    assert!(!ls[1].vorschlaege.iter().any(|s| s.art == bank::PREPAY), "stored order line: {:?}", ls[1].vorschlaege);
+    // all lines of the purchase order stored: no longer suggested
+    db.execute_raw(&format!("UPDATE bestellen SET Status = {} WHERE ID = {l1}", crate::domain::codes::BEST_EINGELAGERT)).await.unwrap();
+    let ls = get_lines().await;
+    assert!(!ls[0].vorschlaege.iter().any(|s| s.art == bank::PREPAY), "{:?}", ls[0].vorschlaege);
+}
+
+/// The order list shows a prepayment once: on its own line, else on the
+/// first line of its purchase order or order number – never on every line.
+#[test]
+fn order_list_counts_a_prepayment_once() {
+    let p = |id: i64, betrag: &str, be: Option<i64>, line: Option<i64>, auftrag: Option<&str>| Prepayment {
+        id,
+        adr_id: 5,
+        betrag: d(betrag),
+        bestellung_id: be,
+        bestellen_id: line,
+        lieferant_auftrag: auftrag.map(str::to_string),
+        ..Default::default()
+    };
+    let all = [p(1, "100.00", Some(10), None, None), p(2, "20.00", None, None, Some("a 1")), p(3, "7.00", None, Some(2), None), p(4, "9.00", None, Some(99), None), Prepayment { storno_id: Some(1), ..p(5, "1.00", Some(10), None, None) }];
+    let lines = [(2, Some(5), Some("A-1".to_string()), Some(10)), (1, Some(5), Some("A-1".to_string()), Some(10)), (3, Some(5), Some("B".to_string()), None)];
+    let got = of_lines(&all, &lines);
+    assert_eq!(got.get(&1), Some(&d("120.00")), "{got:?}");
+    assert_eq!(got.get(&2), Some(&d("7.00")), "{got:?}");
+    assert_eq!(got.get(&3), None, "{got:?}");
+    assert_eq!(got.values().copied().sum::<Decimal>(), d("127.00"));
 }
 
 /// Upgrade from v47: the booking case is added and SKR03 1510 renamed once;

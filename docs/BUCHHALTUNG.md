@@ -624,14 +624,18 @@ offenen Monats, das Datum des Belegs steht nur im Text):
   ohne Rechnung“).
 - **Vorkasse (v49):** Die Zahlung an den Lieferanten (Geleistete Anzahlungen
   an Bank, Kasse, PayPal bzw. Privateinlagen) ist der Abfluss: Ausgabe im
-  **Monat der Zahlung**, anteilig auf den Aufwandskonten des Belegs, mit dem
-  sie verrechnet ist (eine Anlage: unter „nicht erfasst“). Solange kein Beleg
-  sie übernommen hat, steht sie auf dem Anzahlungskonto (SKR03 1510 / SKR04
-  1180) mit Warnung; nach der Freigabe rechnet dieselbe Auswertung sie den
-  Aufwandskonten zu. Freigabe und Umbuchung (Verbindlichkeiten an Geleistete
-  Anzahlungen) bewegen kein Geld und zählen nicht – ein vorab bezahlter Beleg
-  zählt genau einmal. Ihr Storno mindert die Ausgabe in seinem Monat.
-  Steuerberater prüft.
+  **Monat der Zahlung**, anteilig auf den Aufwandskonten der Belege, die sie
+  **bis zum Ende des Auswertungszeitraums** verrechnet haben (eine Anlage:
+  unter „nicht erfasst“); der bis dahin nicht verrechnete Teil steht auf dem
+  Anzahlungskonto (SKR03 1510 / SKR04 1180) mit Warnung. Eine spätere
+  Verrechnung (im Folgejahr) ändert die EÜR früherer Zeiträume nicht – eine
+  festgeschriebene Auswertung bleibt gleich. Eine Vorkasse **für
+  Anlagevermögen** (`Anlage`) ist nie Ausgabe (unter „nicht erfasst“,
+  `anlage`); die AfA zählt. Freigabe und Umbuchung (Verbindlichkeiten an
+  Geleistete Anzahlungen) bewegen kein Geld und zählen nicht – ein vorab
+  bezahlter Beleg zählt genau einmal. Ihr Storno mindert die Ausgabe in
+  seinem Monat, aufgeteilt wie die Zahlung gezählt wurde (im Folgejahr wie
+  am Ende des Zahlungsjahres). Steuerberater prüft.
 - Je Monat und Jahr, gegliedert nach Konten; dazu Summen je **Zeile der Anlage
   EÜR** (Spalte `EUER_Zeile`). Die Zeilen werden **nur mit Bezeichnung, ohne
   Zeilennummer** geführt – die Nummern ändern sich von Jahr zu Jahr und waren
@@ -1265,19 +1269,34 @@ den alten mitgelieferten Namen trägt. Der Buchungsfall kommt in
 Kontenzuordnungen (Marker `konto_cases_v49`; vom Nutzer Gelöschtes kommt
 nicht wieder). **Steuerberater prüft** Kontonummer und Bezeichnung.
 
-### Tabelle `elager_vorkasse`
+### Tabellen `elager_vorkasse` und `elager_vorkasse_verrechnung`
 
-Eine Zeile je Vorkasse: Lieferant (`Adr_ID`), Bezug (`Lieferant_Auftrag` =
-Auftragsnummer des Lieferanten, `Bestellung_ID` = Bestellschein `BE…`,
-`Bestellen_ID` = EleLa-Bestellposition, `Eingangsbeleg_ID`), `Am`, `Betrag`,
-`Konto` (bank, kasse, paypal, privat), `Bankkonto_ID`, `Kontenrahmen`, die
-Buchungen `Buchung_ID` (eindeutig), `Gebuehr_ID`, `Verrechnung_ID`
-(Umbuchung bei der Freigabe), `Storno_ID`, `Text`. Der **Status** – offen,
-verrechnet, storniert – folgt aus diesen Spalten und wird nie gespeichert.
-Sperr-Trigger: Betrag, Tag, Konto, Lieferant und Buchung sind ab dem Insert
-fest; nur Zuordnung und Verrechnungs-/Stornospalten ändern sich, eine
-stornierte Zeile gar nicht; kein DELETE, PostgreSQL ohne TRUNCATE. Ein neuer
-Datensatz braucht seine Buchung im Journal.
+`elager_vorkasse` – eine Zeile je Vorkasse: Lieferant (`Adr_ID`), Bezug
+(`Lieferant_Auftrag` = Auftragsnummer des Lieferanten, `Bestellung_ID` =
+Bestellschein `BE…`, `Bestellen_ID` = EleLa-Bestellposition,
+`Eingangsbeleg_ID` = Zuordnung zu einem noch nicht freigegebenen Beleg),
+`Am`, `Betrag`, `Konto` (bank, kasse, paypal, privat), `Bankkonto_ID`,
+`Kontenrahmen`, `Anlage` (für Anlagevermögen, fest), die Buchungen
+`Buchung_ID` (eindeutig), `Gebuehr_ID`, `Storno_ID`, `Text`.
+
+`elager_vorkasse_verrechnung` – eine Zeile je Verwendung durch einen
+freigegebenen Beleg: `Vorkasse_ID`, `Eingangsbeleg_ID`, die Umbuchung
+`Buchung_ID` (eindeutig), `Betrag` (ein Teil der Vorkasse) und `Storno_ID`
+(die Verwendung ist zurückgenommen).
+
+Der **Status** – offen, teilweise (verrechnet, Rest offen), verrechnet,
+storniert – folgt aus diesen Zeilen und wird nie gespeichert; `verrechnet`
+und `rest` ebenso. Sperr-Trigger: Betrag, Tag, Konto, Lieferant, `Anlage`
+und Buchung sind ab dem Insert fest; nur Zuordnung und Storno ändern sich,
+eine stornierte Zeile gar nicht; eine Verrechnung ändert nur einmal ihr
+`Storno_ID`; kein DELETE, PostgreSQL ohne TRUNCATE. Ein neuer Datensatz
+braucht seine Buchung im Journal, eine Verrechnung zudem eine nicht
+stornierte Vorkasse.
+
+**Invariante:** Keine offene Vorkasse zeigt auf einen freigegebenen Beleg –
+die Freigabe beendet jede Zuordnung zu ihrem Beleg (verrechnet oder mit
+Warnung „nicht mehr zugeordnet“), ebenso der Wechsel des Lieferanten am
+neuen Beleg (Hinweis, die Vorkasse bleibt offen).
 
 ### Buchungen
 
@@ -1297,53 +1316,73 @@ Datensatz braucht seine Buchung im Journal.
    Anzahlungen**, datiert wie die Freigabebuchung (nie vor der Zahlung),
    `Belegart` `Zahlung`, Buchungsfall `anzahlung`, mit `Eingangsbeleg_ID` –
    so gleicht sie die Verbindlichkeit aus und zählt im Zahlstatus mit
-   (`letzte_zahlung_am`/`_konto` = Tag und Konto der Vorkasse). Immer die
-   ganze Vorkasse: weniger als der Beleg lässt den Rest offen, **mehr** lässt
-   ein **Guthaben beim Lieferanten** (negativer Saldo, Zahlstatus
-   `guthaben`, Ausgleich über „Erstattung erhalten“) – der Freigabeplan sagt
-   es vorher.
-3. **Welche Vorkasse eine Freigabe übernimmt** (`plan_release`, im Plan
-   `vorkasse` mit `anzahlungen`, `summe`, `offen_nachher`, `weitere`,
-   `hinweise`): ausdrücklich gewählte (`anzahlungen`, leere Liste = keine),
-   sonst die offenen Vorkassen desselben Lieferanten, die dem Beleg
-   zugeordnet sind (`beleg`), seinen Bestellschein nennen (`bestellung`)
-   oder seine Auftragsnummer (`auftrag`, verglichen nur nach Buchstaben und
-   Ziffern wie WE/RE). Weitere offene Vorkassen des Lieferanten nennt der
-   Plan als Hinweis. Eine Vorkasse in einem anderen Kontenrahmen als die
-   Freigabe wird nicht verrechnet (Hinweis). Eine Lieferantengutschrift und
-   ein „bei der Freigabe bezahlter“ Beleg verrechnen keine Vorkasse; ist dem
-   Beleg eine zugeordnet, lehnt die Freigabe „bei der Freigabe bezahlt“ ab
-   (sonst doppelt bezahlt).
+   (`letzte_zahlung_am`/`_konto` = Tag und Konto der Vorkasse); eine Zeile
+   in `elager_vorkasse_verrechnung`. Ein Beleg nimmt **höchstens seinen
+   Bruttobetrag**: Vorkassen in der Reihenfolge ihrer Zahlung, jede bis zu
+   ihrem Rest. Was von einer Vorkasse übrig bleibt, bleibt **offen für
+   weitere Belege** des Lieferanten (**Teilrechnungen**: 1.000 € Vorkasse,
+   Rechnungen über 300 € und 700 € – beide bezahlt, die Vorkasse danach ganz
+   verrechnet). Weniger Vorkasse als der Beleg lässt den Rest des Belegs
+   offen. Eine Vorkasse ergibt so kein Guthaben auf den Verbindlichkeiten;
+   ihr Rest steht auf dem Anzahlungskonto (Erstattung eines Rests:
+   Steuerberater prüft, offener Punkt 45).
+3. **Welche Vorkasse eine Freigabe verwendet** (`plan_release`, im Plan
+   `vorkasse` mit `anzahlungen` – je `betrag` (jetzt) und `offen` (vorher) –,
+   `summe`, `offen_nachher`, `weitere`, `freigegeben`, `hinweise`):
+   ausdrücklich gewählte (`anzahlungen`, leere Liste = keine; die Oberfläche
+   fragt mit Häkchen, weitere offene des Lieferanten wählbar), sonst die
+   offenen Vorkassen desselben Lieferanten, die dem Beleg zugeordnet sind
+   (`beleg`), seinen Bestellschein nennen (`bestellung`) oder seine
+   Auftragsnummer (`auftrag`, verglichen nur nach Buchstaben und Ziffern wie
+   WE/RE). Eine Vorkasse in einem anderen Kontenrahmen oder eine
+   Anlage-Vorkasse zu einem Beleg ohne Buchungsfall Anlage wird nicht
+   verrechnet (Hinweis; gewählt: abgelehnt). Eine nicht als Anlage gebuchte
+   Vorkasse aus einem früheren Jahr an einem Anlagebeleg: Hinweis
+   (Steuerberater prüft – in der EÜR des Zahlungsjahres als Ausgabe
+   gezählt). Eine dem Beleg zugeordnete, nicht verwendete Vorkasse
+   (`freigegeben`) ist nach der Freigabe nicht mehr zugeordnet (Warnung).
+   Eine Lieferantengutschrift und ein „bei der Freigabe bezahlter“ Beleg
+   verrechnen keine Vorkasse; ist dem Beleg eine zugeordnet, lehnt die
+   Freigabe „bei der Freigabe bezahlt“ ab (sonst doppelt bezahlt).
 4. **Zahlung eines freigegebenen Belegs vor seinem Belegdatum** (REST
    `…/payment`, MCP `book_incoming_payment`, Bankabgleich mit Art
    `eingangsbeleg`): Vorkasse und Verrechnung sofort in einem Zug (Punkt 1
-   und 2); Überzahlung nur mit `ueberzahlung`.
+   und 2), verrechnet höchstens der offene Betrag; mehr nur mit
+   `ueberzahlung`, der Rest bleibt offene Vorkasse.
 5. **Storno der Vorkasse** (REST `POST /api/sales/prepayments/{id}/cancel`,
-   MCP `cancel_prepayment`, auch `cancel_incoming_payment` mit einer ihrer
-   Buchungen, „Lösen“ im Bankabgleich): Verrechnung (falls nicht schon mit dem
-   Beleg storniert), Zahlung und Gebühr werden je gespiegelt
-   (`Zahlungsstorno`), nicht vor Zahlung bzw. Verrechnung; der Beleg ist um
-   den Betrag wieder offen. Höchstens einmal.
+   MCP `cancel_prepayment`, auch `cancel_incoming_payment` mit ihrer
+   Zahlungs- oder Gebührenbuchung, „Lösen“ im Bankabgleich): alle noch
+   gültigen Verrechnungen, Zahlung und Gebühr werden je gespiegelt
+   (`Zahlungsstorno`), nicht vor Zahlung bzw. letzter Verrechnung; die
+   Belege sind um ihren Betrag wieder offen. Höchstens einmal.
+   **Eine Verrechnung allein** zurücknehmen: `cancel_incoming_payment` bzw.
+   „Zahlung stornieren“ mit ihrer Umbuchung – die Vorkasse bleibt gebucht
+   und ist um den Betrag wieder offen.
 6. **Storno bzw. Verwerfen des Belegs**: die Verrechnung wird mit den übrigen
-   Buchungen des Belegs gespiegelt; die Vorkasse ist **wieder offen** und
-   keinem Beleg mehr zugeordnet (Hinweis), sodass der korrigierte Beleg sie
-   übernimmt.
+   Buchungen des Belegs gespiegelt und als storniert vermerkt; die Vorkasse
+   ist um den Betrag **wieder offen** und keinem Beleg mehr zugeordnet
+   (Hinweis), sodass der korrigierte Beleg sie übernimmt.
 
 ### EÜR
 
 Siehe „EÜR (Zuflussprinzip)“: Ausgabe im Monat der Zahlung, auf den
-Aufwandskonten des verrechneten Belegs, vorher auf dem Anzahlungskonto mit
-Warnung. **Steuerberater prüft**, insbesondere ob eine am Jahresende noch
-nicht verrechnete Vorkasse als Betriebsausgabe des Zahlungsjahres gilt (§ 11
-Abs. 2 EStG) und wie eine Vorkasse für ein Anlagegut zu behandeln ist (dann
-nur AfA, keine Sofortausgabe).
+Aufwandskonten der Belege, die sie bis zum Ende des Auswertungszeitraums
+verrechnet haben, der Rest auf dem Anzahlungskonto mit Warnung; eine
+spätere Verrechnung ändert frühere Zeiträume nicht. Vorkasse für
+Anlagevermögen: keine Ausgabe, nur AfA. **Steuerberater prüft**,
+insbesondere ob eine am Jahresende noch nicht verrechnete Vorkasse als
+Betriebsausgabe des Zahlungsjahres gilt (§ 11 Abs. 2 EStG).
 
 ### Bankabgleich
 
 Vorschlag „Vorkasse zu Bestellung/Auftragsnummer …“ bei Abbuchungen, deren
 Verwendungszweck die Nummer eines versendeten Bestellscheins ohne
 freigegebenen Beleg bzw. die Auftragsnummer einer Bestellposition nennt, zu
-der noch kein Beleg freigegeben ist. Bestätigen mit dem Teil
+der noch kein Beleg freigegeben ist – nur noch **offene** Bestellungen: eine
+eingelagerte oder stornierte Position zählt nicht, ein Bestellschein nur mit
+mindestens einer offenen Position (oder ohne verknüpfte). Die Bestellsumme
+(netto, Preise laut Angebot) wird als **Brutto** verglichen: × 1,19, als
+Kleinunternehmer (`elager_firma`, heute) netto (Steuerberater prüft). Bestätigen mit dem Teil
 `{art: "vorkasse", …Bezug}` (gespeichert als Teil der Art `vorlage` mit
 Vorlage `vorkasse`, weil die Art-Prüfung der Teile-Tabelle auf SQLite nicht
 änderbar ist) oder über „Mit Vorlage buchen“ → Vorkasse (Lieferant und
@@ -1353,8 +1392,10 @@ Vorkasse ganz.
 ### Bestellungen
 
 Die Bestellliste (`GET /api/orders`, MCP `list_orders`) trägt je Position
-`vorkasse` (Summe der nicht stornierten Vorkassen auf der Position, ihrem
-Bestellschein oder mit Lieferant und Auftragsnummer); die Oberfläche zeigt
+`vorkasse` (Summe der nicht stornierten Vorkassen; jede Vorkasse zählt nur
+an **einer** Position: an ihrer eigenen, sonst an der ersten Position ihres
+Bestellscheins bzw. mit Lieferant und Auftragsnummer – nicht an jeder Position
+der Bestellung); die Oberfläche zeigt
 „Vorkasse …“ an der Bestellung und bietet „Vorkasse erfassen“. Die
 Statuskette offen → bestellt → AB erhalten → geliefert/Teillieferung →
 eingelagert → abgeschlossen (mit Filter) gibt es seit dem FiBu-Nachzug;
@@ -1803,8 +1844,9 @@ im Code mit `ASSUMPTION` markiert, Feldlisten als Konstanten in
   mit `anzahlungen`; REST `GET/POST /api/sales/prepayments`,
   `POST /api/sales/prepayments/{id}/cancel`, `anzahlungen` am Freigabeplan
   und an der Freigabe; Oberfläche: „Vorkasse erfassen“ am neuen Beleg und an
-  der Bestellung, Abschnitt „Vorkasse“ im Beleg mit Storno, Hinweis im
-  Freigabedialog, Kennzeichen „Vorkasse …“ in der Bestellliste.
+  der Bestellung (Häkchen „Für Anlagevermögen“), Abschnitt „Vorkasse“ im
+  Beleg mit Verrechnungen, Rest und Storno, Auswahl der Vorkasse mit Häkchen
+  vor der Freigabe, Kennzeichen „Vorkasse …“ in der Bestellliste.
 
 ## Phasen
 
@@ -1878,5 +1920,6 @@ anzeigen ist noch offen.
 40. ~~Anlagevermögen~~: Buchungsfall `anlage`, Anlagenverzeichnis, „AfA buchen“ je Jahr, nur „Digitales Wirtschaftsgut, Nutzungsdauer 1 Jahr“ (Nutzer, 20.12.2026; v47). Steuerberater prüft: die Methode (BMF 26.02.2021/22.02.2022, volle AfA im Anschaffungsjahr), welche Güter darunter fallen, die Konten SKR03 0490/4830 (lokale Quelle nennt sie anders) und SKR04 0690/6220, die EÜR-Zeile „AfA auf bewegliche Wirtschaftsgüter“, die Bewertung einer Sacheinlage als Anlage (privater Kaufpreis, bei Einlage binnen drei Jahren nach Anschaffung ggf. fortgeführte Kosten, § 6 Abs. 1 Nr. 5 EStG).
 41. Abgänge von Anlagen (Verkauf, Verschrottung, Entnahme ins Privatvermögen mit Restbuchwert), Lieferantengutschrift zu einer Anlage (Minderung der Anschaffungskosten), lineare AfA und Sammelposten: nicht umgesetzt (Nutzer, 20.12.2026: später). Bis dahin lehnt die Freigabe eine Gutschrift mit Buchungsfall `anlage` ab, ebenso eine Gutschrift (gleich welcher Fall), deren ursprünglicher Beleg als Anlage gebucht ist („Gutschrift zu Anlagevermögen noch nicht unterstützt, siehe PLAN.md“).
 42. AfA in einem festgeschriebenen Jahr: der Lauf dieses Jahres wird abgelehnt; die AfA bucht der Lauf des ersten offenen Jahres danach (Hinweis „nachgeholt“). Ob eine so nachgeholte AfA steuerlich in diesem Jahr anzusetzen ist: Steuerberater prüft. Die AfA folgt dem Jahr der Anlagebuchung (Journaldatum), nicht dem Belegdatum – bei Rechnung im Dezember und Zahlung bzw. verschobener Freigabe im Januar also dem Folgejahr; ob das zum Zeitpunkt der Anschaffung (Lieferung) passt: Steuerberater prüft.
-43. Vorkasse (v49): Konten SKR03 1510 / SKR04 1180 „Geleistete Anzahlungen auf Vorräte“ (ohne Vorsteuer, Kleinunternehmer), Ausgabe in der EÜR im Monat der Zahlung auch ohne verrechneten Beleg, Vorkasse für ein Anlagegut (Sofortausgabe oder nur AfA?), Zählen im Ergebnis je Projekt zum Verrechnungstag: Steuerberater prüft.
+43. Vorkasse (v49): Konten SKR03 1510 / SKR04 1180 „Geleistete Anzahlungen auf Vorräte“ (ohne Vorsteuer, Kleinunternehmer), Ausgabe in der EÜR im Monat der Zahlung auch ohne verrechneten Beleg (Stand am Ende des Auswertungszeitraums), Vorkasse für ein Anlagegut nur mit Kennzeichen `Anlage` keine Ausgabe (ohne Kennzeichen im Vorjahr gezahlt und im Folgejahr als Anlage verrechnet: Ausgabe im Zahlungsjahr und AfA – Hinweis), Zählen im Ergebnis je Projekt zum Verrechnungstag: Steuerberater prüft.
 44. Erhaltene Anzahlungen von Kunden (Vorauszahlung auf eine eigene Rechnung): weiter nicht gebucht.
+45. Vorkasse: Erstattet der Lieferant den nicht verbrauchten Rest einer Vorkasse, gibt es noch keine Buchung dafür (nur Storno der ganzen Vorkasse); die Bank-Vorschläge vergleichen die Bestellsumme brutto mit 19 % (7 % und gemischte Sätze nicht): Steuerberater prüft.

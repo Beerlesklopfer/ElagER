@@ -1082,6 +1082,7 @@ struct OrderRef {
     bestellung_id: Option<i64>,
     adr_id: i64,
     partner: String,
+    /// gross (see [`order_refs`])
     summe: Option<Decimal>,
 }
 
@@ -1197,8 +1198,12 @@ async fn transits_tx(tx: &mut Tx) -> Result<Vec<Transit>> {
 }
 
 /// Orders for prepayment suggestions: sent purchase orders and the
-/// supplier's order numbers of order lines – without a released document of
-/// that purchase order or order number.
+/// supplier's order numbers of order lines – still open (an order line not
+/// stored or cancelled; a purchase order with such a line or without any)
+/// and without a released document of that purchase order or order number.
+/// The sum of a purchase order is net (prices of the offers): compared as
+/// gross, net × 1.19 – net when the own business is a Kleinunternehmer
+/// (`elager_firma`, today; Steuerberater prüft).
 async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
     let mut out = Vec::new();
     let mut invoiced_po: BTreeSet<i64> = BTreeSet::new();
@@ -1211,23 +1216,44 @@ async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
             invoiced_nr.insert((a, super::we_re::norm_order(&n)));
         }
     }
+    let done = format!("({}, {})", super::codes::BEST_EINGELAGERT, super::codes::BEST_STORNIERT);
+    let small = sales_company::valid_on_tx(tx, super::today(), false).await?.is_some_and(|c| c.kleinunternehmer);
+    let gross = |net: Decimal| match small {
+        true => net,
+        false => net * Decimal::new(119, 2),
+    };
     let po = super::purchase_order::TABLE;
     if tx.schema.has_table(po) {
+        // purchase orders whose order lines are all stored or cancelled
+        let mut closed: BTreeSet<i64> = BTreeSet::new();
+        if tx.schema.has_table(super::purchase_order::POS) && tx.schema.has_table("bestellen") {
+            let sql = format!(
+                "SELECT bp.Bestellung_ID, SUM(CASE WHEN l.Status IN {done} THEN 0 ELSE 1 END) AS offen FROM {} bp JOIN bestellen l ON l.ID = bp.Bestellen_ID GROUP BY bp.Bestellung_ID",
+                super::purchase_order::POS
+            );
+            for r in tx.query(&sql, &[]).await? {
+                if let (Some(b), Some(0)) = (r.int("bestellung_id"), r.int("offen")) {
+                    closed.insert(b);
+                }
+            }
+        }
         let sql = format!("SELECT b.ID, b.Nummer, b.Adr_ID, COALESCE(b.Lieferant_Name, a.Firma, a.Bezeichnung) AS partner, {} FROM {po} b LEFT JOIN adr a ON a.ID = b.Adr_ID WHERE b.Status = 'versendet'", dcol(tx.backend, "b.Summe"));
         for r in tx.query(&sql, &[]).await? {
             let (Some(id), Some(adr)) = (r.int("id"), r.int("adr_id")) else { continue };
-            if invoiced_po.contains(&id) {
+            if invoiced_po.contains(&id) || closed.contains(&id) {
                 continue;
             }
-            out.push(OrderRef { nummer: text(&r, "nummer"), bestellung_id: Some(id), adr_id: adr, partner: text(&r, "partner"), summe: dec(&r, "summe")? });
+            out.push(OrderRef { nummer: text(&r, "nummer"), bestellung_id: Some(id), adr_id: adr, partner: text(&r, "partner"), summe: dec(&r, "summe")?.map(gross) });
         }
     }
     if tx.schema.has_table("bestellen") {
-        let sql = "SELECT l.Auftrag, CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END AS adr_id, COALESCE(a.Firma, a.Bezeichnung) AS partner \
-                   FROM bestellen l LEFT JOIN adr a ON a.ID = CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END \
-                   WHERE l.Auftrag IS NOT NULL AND l.Auftrag <> ''";
+        let sql = format!(
+            "SELECT l.Auftrag, CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END AS adr_id, COALESCE(a.Firma, a.Bezeichnung) AS partner \
+             FROM bestellen l LEFT JOIN adr a ON a.ID = CASE WHEN l.UseLief12 = 2 THEN l.Lief2_Adr_ID ELSE l.Lief1_Adr_ID END \
+             WHERE l.Auftrag IS NOT NULL AND l.Auftrag <> '' AND (l.Status IS NULL OR l.Status NOT IN {done})"
+        );
         let mut seen: BTreeSet<(i64, String)> = BTreeSet::new();
-        for r in tx.query(sql, &[]).await? {
+        for r in tx.query(&sql, &[]).await? {
             let (Some(adr), Some(n)) = (r.int("adr_id").filter(|a| *a > 0), r.text("auftrag")) else { continue };
             let key = (adr, super::we_re::norm_order(&n));
             if invoiced_nr.contains(&key) || !seen.insert(key) {
@@ -1667,6 +1693,9 @@ pub struct PrepayRef {
     pub bestellung_id: Option<i64>,
     pub bestellen_id: Option<i64>,
     pub eingangsbeleg_id: Option<i64>,
+    /// paid for a fixed asset (no expense in the EÜR)
+    #[serde(default)]
+    pub anlage: bool,
 }
 
 /// Result of a confirmation, template booking or unlink.
@@ -1909,6 +1938,7 @@ async fn prepayment_part(tx: &mut Tx, actor: &Actor, l: &LineRow, amount: Decima
         gebuehr: None,
         text: text.filter(|t| !t.trim().is_empty()),
         ueberzahlung,
+        anlage: r.anlage,
     };
     let rec = Box::pin(super::prepayment::record_tx(tx, actor, &input)).await?;
     let bp = BookedPart {
@@ -1916,7 +1946,7 @@ async fn prepayment_part(tx: &mut Tx, actor: &Actor, l: &LineRow, amount: Decima
         art: TEMPLATE,
         buchung_id: rec.vorkasse.buchung_id,
         rechnung: None,
-        beleg: rec.vorkasse.eingangsbeleg_id,
+        beleg: rec.eingangsbeleg_id,
         vorlage: Some(PREPAY.into()),
         betrag: amount,
         fremd: false,

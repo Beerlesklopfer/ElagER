@@ -119,7 +119,7 @@ async fn receive(db: &Db, a: &Actor, id: i64, menge: f64) -> orders::Received {
 }
 
 /// A purchase order of `lines`, marked sent (only sent ones count for WE/RE).
-async fn order(db: &Db, a: &Actor, lines: &[i64]) -> i64 {
+pub(crate) async fn order(db: &Db, a: &Actor, lines: &[i64]) -> i64 {
     db.execute_raw(&format!("UPDATE bestellen SET Status = 0 WHERE ID IN ({})", lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(","))).await.unwrap();
     let id = po::create(db, a, &po::NewPurchaseOrder { positionen: lines.to_vec(), ..Default::default() }).await.unwrap().id;
     db.execute_raw(&format!(
