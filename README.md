@@ -1,5 +1,7 @@
 # ElagER
 
+<img src="assets/logo/elager-mark.svg" width="96" alt="ElagER-Logo: E und R als Leiterbahnen mit Kupfer-Vias">
+
 Plattformunabhängige Werkstatt- und Verkaufsverwaltung für Elektrotechnik, **drop-in kompatibel zu EleLa** (MmVisual), mit moderner Web-Oberfläche und **KI-Schnittstelle (MCP)**.
 
 ## Über dieses Projekt
