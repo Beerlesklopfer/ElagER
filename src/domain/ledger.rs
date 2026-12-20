@@ -127,6 +127,26 @@ pub(crate) fn check_type(t: &str) -> Result<Option<String>> {
 /// are comments). A designation ending in " (Steuerberater prüft)" sets the
 /// flag instead. Err names the line.
 pub fn parse_chart_csv(text: &str) -> Result<Vec<ChartRow>> {
+    parse_chart_rows(text, false)
+}
+
+/// A cell a spreadsheet would take for a formula.
+pub(crate) fn formula_like(s: &str) -> bool {
+    s.starts_with(['=', '+', '-', '@'])
+}
+
+/// Takes off the `'` the export puts before a formula-like cell (see
+/// `chart::csv_field`): only a `'` followed by `=`, `+`, `-`, `@` or `'` + one of those.
+pub(crate) fn unguard_cell(s: &str) -> &str {
+    match s.strip_prefix('\'') {
+        Some(r) if formula_like(r) || r.strip_prefix('\'').is_some_and(formula_like) => r,
+        _ => s,
+    }
+}
+
+/// [`parse_chart_csv`]; `dup_ok`: a chart/account pair may come twice (the
+/// import refuses the later rows one by one).
+pub(crate) fn parse_chart_rows(text: &str, dup_ok: bool) -> Result<Vec<ChartRow>> {
     let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
     let (_, head) = lines.next().ok_or_else(|| invalid("CSV ist leer"))?;
     let cols: Vec<String> = sales_company::csv_fields(head, ';').into_iter().map(|c| c.to_lowercase()).collect();
@@ -138,7 +158,7 @@ pub fn parse_chart_csv(text: &str) -> Result<Vec<ChartRow>> {
     let mut seen = std::collections::HashSet::new();
     for (n, line) in lines {
         let f = sales_company::csv_fields(line, ';');
-        let get = |i: Option<usize>| i.and_then(|i| f.get(i)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let get = |i: Option<usize>| i.and_then(|i| f.get(i)).map(|s| unguard_cell(s.trim()).trim().to_string()).filter(|s| !s.is_empty());
         let row = (|| -> Result<ChartRow> {
             Ok(ChartRow {
                 kontenrahmen: sales_company::check_chart(&get(Some(ik)).unwrap_or_default())?,
@@ -153,7 +173,7 @@ pub fn parse_chart_csv(text: &str) -> Result<Vec<ChartRow>> {
             })
         })()
         .map_err(|e| invalid(format!("CSV Zeile {}: {e}", n + 1)))?;
-        if !seen.insert((row.kontenrahmen.clone(), row.konto.clone())) {
+        if !seen.insert((row.kontenrahmen.clone(), row.konto.clone())) && !dup_ok {
             return Err(invalid(format!("CSV Zeile {}: {} / {} steht doppelt", n + 1, row.kontenrahmen, row.konto)));
         }
         out.push(row);

@@ -4121,6 +4121,11 @@ mod tests {
         assert!(!err && v["csv"].as_str().unwrap().contains("SKR04;2180;Privateinlagen;passiv;2;;elager;1;1"), "{v}");
         let (err, v) = call(&st, "import_chart", json!({"csv": "Kontenrahmen;Konto;Bezeichnung\nSKR03;4998;Neu\n"})).await;
         assert!(!err && v["dry_run"] == true && v["neu"].as_array().unwrap().len() == 1, "{v}");
+        // control characters are refused (one line per account in the CSV)
+        let (err, v) = call(&st, "update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "Porto\nInland", "confirm": true})).await;
+        assert!(err && v.to_string().contains("Steuerzeichen"), "{v}");
+        let (err, v) = call(&st, "create_account", json!({"kontenrahmen": "SKR03", "konto": "4997", "bezeichnung": "A\tB", "confirm": true})).await;
+        assert!(err && v.to_string().contains("Steuerzeichen"), "{v}");
         // with confirm: rename by number, create, deactivate, delete
         let (err, v) = call(&st, "update_account", json!({"konto": "1890", "kontenrahmen": "SKR03", "bezeichnung": "Privateinlagen Inhaber", "confirm": true})).await;
         assert!(!err && v["bezeichnung"] == "Privateinlagen Inhaber", "{v}");

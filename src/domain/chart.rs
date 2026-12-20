@@ -127,7 +127,17 @@ pub struct AccountUpdate {
     pub typ_bestaetigt: bool,
 }
 
+/// Err when `s` holds a control character (line break, tab …): one line
+/// per account in the CSV export, no hidden characters in reports.
+fn no_control(s: &str, what: &str) -> Result<()> {
+    match s.chars().find(|c| c.is_control()) {
+        Some(c) => Err(invalid(format!("{what}: Steuerzeichen (U+{:04X}, z. B. Zeilenumbruch oder Tabulator) sind nicht erlaubt", c as u32))),
+        None => Ok(()),
+    }
+}
+
 fn check_name(b: &str) -> Result<(String, bool)> {
+    no_control(b, "Bezeichnung")?;
     let (name, flag) = ledger::split_flag(b);
     if name.is_empty() {
         return Err(invalid("Bezeichnung darf nicht leer sein"));
@@ -139,6 +149,9 @@ fn check_name(b: &str) -> Result<(String, bool)> {
 }
 
 fn check_line(z: Option<&str>) -> Result<Option<String>> {
+    if let Some(z) = z {
+        no_control(z, "Zeile der Anlage EÜR")?;
+    }
     let z = z.map(str::trim).filter(|z| !z.is_empty()).map(str::to_string);
     if z.as_ref().is_some_and(|z| z.chars().count() > 150) {
         return Err(invalid("Zeile der Anlage EÜR: höchstens 150 Zeichen"));
@@ -443,6 +456,8 @@ pub struct SyncReport {
     pub behalten: Vec<FieldDiff>,
     /// a new type of an account with bookings: only with `typ_bestaetigt`
     pub typ_bebucht: Vec<FieldDiff>,
+    /// template types that conflict with the account's booking cases: never written
+    pub abgelehnt: Vec<Refusal>,
     pub unveraendert: usize,
     pub angewendet: bool,
 }
@@ -467,6 +482,7 @@ pub async fn sync(db: &Db, actor: &Actor, o: &SyncOptions) -> Result<SyncReport>
     let mut rep = SyncReport { kontenrahmen: chart.clone(), angewendet: o.anwenden, ..Default::default() };
     let mut tx = db.begin(&actor.user).await?;
     let booked = ledger::booked(&mut tx, &chart).await?;
+    let info = ChartInfo::load(&mut tx).await?;
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     for r in tx.query(&format!("SELECT {} FROM {TABLE} WHERE Kontenrahmen = ?{}", ledger::cols(&tx.schema), tx.for_update()), &[Value::Text(chart.clone())]).await? {
         if let Some(k) = text_of(&r, "konto") {
@@ -499,6 +515,8 @@ pub async fn sync(db: &Db, actor: &Actor, o: &SyncOptions) -> Result<SyncReport>
         let bebucht = booked.contains(&t.konto);
         let take_all = take.contains(&t.konto);
         let name = text_of(r, "bezeichnung");
+        let mut acc = ledger::account_of(r);
+        ledger::complete(&mut acc, &info, &booked);
         // (field, column, stored, base, template)
         let fields: [(&str, &str, Option<String>, Option<String>, Option<String>); 4] = [
             ("bezeichnung", "vorlage_bezeichnung", name.clone(), text_of(r, "vorlage_bezeichnung"), t.bezeichnung.clone()),
@@ -526,6 +544,22 @@ pub async fn sync(db: &Db, actor: &Actor, o: &SyncOptions) -> Result<SyncReport>
             if own && !take_all {
                 rep.behalten.push(diff);
                 base.insert(col.into(), val(&tpl));
+                continue;
+            }
+            let bad = if f == "typ" { misfit_cases(&acc.buchungsfaelle, tpl.as_deref()) } else { Vec::new() };
+            if !bad.is_empty() {
+                rep.abgelehnt.push(Refusal {
+                    kontenrahmen: chart.clone(),
+                    konto: t.konto.clone(),
+                    grund: format!(
+                        "Typ {} aus der Vorlage passt nicht zum zugeordneten Buchungsfall {}: der Typ bleibt {} (erst die Zuordnung ändern)",
+                        tpl.as_deref().unwrap_or("leer"),
+                        bad.join(", "),
+                        cur.as_deref().unwrap_or("leer")
+                    ),
+                });
+                // stays pending: the base keeps the stored type
+                base.insert(col.into(), val(&cur));
                 continue;
             }
             if f == "typ" && bebucht && !o.typ_bestaetigt {
@@ -568,8 +602,15 @@ pub async fn sync(db: &Db, actor: &Actor, o: &SyncOptions) -> Result<SyncReport>
 // CSV export and import
 // ---------------------------------------------------------------------------
 
+/// Text cell of the export. A cell a spreadsheet would read as a formula
+/// (starting with `=`, `+`, `-`, `@`) gets a leading `'` and quotes, as
+/// does one that already starts with `'` before such a character;
+/// [`ledger::unguard_cell`] takes exactly that `'` off again on import.
+/// Control characters (only in rows stored before v48) become spaces.
 fn csv_field(s: &str) -> String {
-    if s.contains(';') || s.contains('"') || s.starts_with('#') || s.starts_with(' ') || s.ends_with(' ') {
+    let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let s = if ledger::formula_like(&s) || s.strip_prefix('\'').is_some_and(ledger::formula_like) { format!("'{s}") } else { s };
+    if s.contains(';') || s.contains('"') || s.starts_with('#') || s.starts_with('\'') || s.starts_with(' ') || s.ends_with(' ') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
@@ -668,7 +709,7 @@ pub async fn import_csv(db: &Db, actor: &Actor, csv: &str, o: &ImportOptions) ->
     if let Some(n) = csv.lines().position(|l| l.contains('\u{fffd}')) {
         return Err(invalid(format!("CSV Zeile {}: Zeichen „\u{fffd}“ – die Datei ist kein UTF-8; bitte als UTF-8 speichern", n + 1)));
     }
-    let rows = ledger::parse_chart_csv(csv)?;
+    let rows = ledger::parse_chart_rows(csv, true)?;
     if rows.is_empty() {
         return Err(invalid("CSV enthält keine Konten"));
     }
@@ -679,6 +720,7 @@ pub async fn import_csv(db: &Db, actor: &Actor, csv: &str, o: &ImportOptions) ->
     let info = ChartInfo::load(&mut tx).await?;
     let mut booked_of: BTreeMap<String, HashSet<String>> = BTreeMap::new();
     let mut length_of: BTreeMap<String, Option<usize>> = BTreeMap::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
     for row in rows {
         let chart = row.kontenrahmen.clone();
         if !booked_of.contains_key(&chart) {
@@ -688,6 +730,18 @@ pub async fn import_csv(db: &Db, actor: &Actor, csv: &str, o: &ImportOptions) ->
             length_of.insert(chart.clone(), l);
         }
         let refuse = |grund: String| Refusal { kontenrahmen: chart.clone(), konto: row.konto.clone(), grund };
+        if !seen.insert((chart.clone(), row.konto.clone())) {
+            rep.abgelehnt.push(refuse("steht mehrfach in der Datei – nur die erste Zeile zählt".into()));
+            continue;
+        }
+        let bad = [("Bezeichnung", &row.bezeichnung), ("EÜR-Zeile", &row.euer_zeile)]
+            .into_iter()
+            .chain(std::iter::once(("Quelle", &Some(row.quelle.clone()))))
+            .find_map(|(what, v)| v.as_deref().and_then(|v| no_control(v, what).err()));
+        if let Some(e) = bad {
+            rep.abgelehnt.push(refuse(e.to_string()));
+            continue;
+        }
         let old = tx
             .query_one(
                 &format!("SELECT {} FROM {TABLE} WHERE Kontenrahmen = ? AND Konto = ?{}", ledger::cols(&tx.schema), tx.for_update()),

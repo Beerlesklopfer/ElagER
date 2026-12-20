@@ -250,6 +250,73 @@ pub(crate) async fn suite(db: &Db) {
     ledger::cancel_manual(db, &a, b2.id, None, None).await.unwrap();
     ledger::cancel_manual(db, &a, b.id, None, None).await.unwrap();
 
+    // control characters: refused when editing, creating and per row on import
+    let e = update(db, &a, pe.id, &AccountUpdate { bezeichnung: Some(Some("Porto\nInland".into())), ..upd() }).await.unwrap_err().to_string();
+    assert!(e.contains("Steuerzeichen"), "{e}");
+    let e = update(db, &a, pe.id, &AccountUpdate { euer_zeile: Some(Some("Zeile\r1".into())), ..upd() }).await.unwrap_err().to_string();
+    assert!(e.contains("Steuerzeichen"), "{e}");
+    let e = create(db, &a, &NewAccount { kontenrahmen: Some("SKR03".into()), konto: free_number(db).await, bezeichnung: "A\tB".into(), ..Default::default() }).await.unwrap_err().to_string();
+    assert!(e.contains("Steuerzeichen"), "{e}");
+    let n3 = free_number(db).await;
+    let pv = import_csv(db, &a, &format!("Kontenrahmen;Konto;Bezeichnung\nSKR03;{n3};A\x0bB\n"), &ImportOptions { dry_run: false, typ_bestaetigt: false }).await.unwrap();
+    assert!(pv.neu.is_empty() && pv.abgelehnt.iter().any(|r| r.konto == n3 && r.grund.contains("Steuerzeichen")), "{pv:?}");
+    assert!(find(db, Some("SKR03"), &n3).await.is_err());
+
+    // the same new account twice in a file: the later row refused already in the preview
+    let dup = format!("Kontenrahmen;Konto;Bezeichnung;Typ\nSKR03;{n3};Erste;aufwand\nSKR03;{n3};Zweite;aufwand\n");
+    let pv = import_csv(db, &a, &dup, &ImportOptions::default()).await.unwrap();
+    assert_eq!(pv.neu.len(), 1, "{pv:?}");
+    assert!(pv.abgelehnt.iter().any(|r| r.konto == n3 && r.grund.contains("mehrfach")), "{pv:?}");
+    let done = import_csv(db, &a, &dup, &ImportOptions { dry_run: false, typ_bestaetigt: false }).await.unwrap();
+    assert_eq!((done.neu.len(), done.abgelehnt.len()), (1, 1), "{done:?}");
+    let own3 = acc(db, &n3).await;
+    assert_eq!(own3.bezeichnung.as_deref(), Some("Erste"));
+
+    // CSV injection: a formula-like cell gets a leading ' on export and comes back unchanged
+    let formula = "=HYPERLINK(\"http://example.invalid\";\"x\")";
+    update(db, &a, own3.id, &AccountUpdate { bezeichnung: Some(Some(formula.into())), euer_zeile: Some(Some("-".into())), ..upd() }).await.unwrap();
+    let (_, csv) = export_csv(db, Some("SKR03")).await.unwrap();
+    let line = csv.lines().find(|l| l.starts_with(&format!("SKR03;{n3};"))).unwrap().to_string();
+    assert_eq!(line, format!("SKR03;{n3};\"'=HYPERLINK(\"\"http://example.invalid\"\";\"\"x\"\")\";aufwand;4;\"'-\";import;0;1"));
+    assert!(csv.lines().all(|l| !l.split(';').any(|c| c.starts_with(['=', '+', '@']))), "no raw formula cell");
+    let rep = import_csv(db, &a, &csv, &ImportOptions::default()).await.unwrap();
+    assert!(rep.geaendert.is_empty() && rep.abgelehnt.is_empty() && rep.neu.is_empty(), "round trip: {rep:?}");
+    // a name that itself starts with ' before a formula character keeps it
+    update(db, &a, own3.id, &AccountUpdate { bezeichnung: Some(Some("'+1".into())), ..upd() }).await.unwrap();
+    let (_, csv) = export_csv(db, Some("SKR03")).await.unwrap();
+    assert!(csv.contains(&format!("SKR03;{n3};\"''+1\";")), "{csv}");
+    let rep = import_csv(db, &a, &csv, &ImportOptions::default()).await.unwrap();
+    assert!(rep.geaendert.is_empty(), "{rep:?}");
+    delete(db, &a, own3.id).await.unwrap();
+
+    // template sync never sets a type that conflicts with the mapped booking case
+    // (an account mapped to erloese_19 that the user made ertrag, the template says aufwand)
+    let x = ledger::accounts(db, &AccountFilter { kontenrahmen: Some("SKR03".into()), typ: Some("aufwand".into()), bebucht: Some(false), aktiv: Some(true), ..Default::default() })
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|x| x.vorlage && x.buchungsfaelle.is_empty() && x.geaendert.is_empty() && ![&t.konto, &t2.konto, &gone.konto, &k].contains(&&x.konto))
+        .expect("an unmapped template expense account");
+    let x = update(db, &a, x.id, &AccountUpdate { typ: Some(Some("ertrag".into())), ..upd() }).await.unwrap();
+    let erl = acc(db, "8400").await;
+    sales_company::set_account(db, &a, "SKR03", "erloese_19", Some(&x.konto), None).await.unwrap();
+    let take_x = SyncOptions { kontenrahmen: Some("SKR03".into()), uebernehmen: vec![x.konto.clone()], ..Default::default() };
+    let pv = sync(db, &a, &take_x).await.unwrap();
+    assert!(pv.abgelehnt.iter().any(|r| r.konto == x.konto && r.grund.contains("erloese_19")), "{:?}", pv.abgelehnt);
+    assert!(!pv.aktualisiert.iter().any(|f| f.konto == x.konto && f.feld == "typ"), "{:?}", pv.aktualisiert);
+    sync(db, &a, &SyncOptions { anwenden: true, ..take_x.clone() }).await.unwrap();
+    assert_eq!(acc(db, &x.konto).await.typ.as_deref(), Some("ertrag"), "taking the template never writes the conflicting type");
+    // also without any user action: the stored type equals the old template type
+    db.execute_raw(&format!("UPDATE elager_konto SET Vorlage_Typ = 'ertrag', Vorlage_Stand = 1 WHERE ID = {}", x.id)).await.unwrap();
+    let o = SyncOptions { kontenrahmen: Some("SKR03".into()), anwenden: true, typ_bestaetigt: true, ..Default::default() };
+    let done = sync(db, &a, &o).await.unwrap();
+    assert!(done.abgelehnt.iter().any(|r| r.konto == x.konto), "{:?}", done.abgelehnt);
+    assert_eq!(acc(db, &x.konto).await.typ.as_deref(), Some("ertrag"));
+    sales_company::set_account(db, &a, "SKR03", "erloese_19", Some(&erl.konto), None).await.unwrap();
+    update(db, &a, x.id, &AccountUpdate { typ: Some(Some("aufwand".into())), ..upd() }).await.unwrap();
+    db.execute_raw(&format!("UPDATE elager_konto SET Vorlage_Typ = 'aufwand' WHERE ID = {}", x.id)).await.unwrap();
+    assert!(acc(db, &x.konto).await.geaendert.is_empty());
+
     // the shared account back to its template name for the following suites
     update(db, &a, pe.id, &AccountUpdate { bezeichnung: Some(Some("Privateinlagen".into())), ..upd() }).await.unwrap();
 
@@ -320,6 +387,20 @@ fn flag_and_csv_helpers() {
     assert!(ledger::parse_chart_csv(&format!("{CSV_HEADER}\nSKR03;4939;A;aufwand;4;;eigen;vielleicht;1\n")).is_err());
     assert_eq!(csv_field("A; B"), "\"A; B\"");
     assert_eq!(csv_field("say \"x\""), "\"say \"\"x\"\"\"");
+    // formula-like cells: a guarding ' that the parser takes off again; numbers stay as they are
+    assert_eq!(csv_field("=1+2"), "\"'=1+2\"");
+    assert_eq!(csv_field("-"), "\"'-\"");
+    assert_eq!(csv_field("@SUM"), "\"'@SUM\"");
+    assert_eq!(csv_field("'=x"), "\"''=x\"");
+    assert_eq!(csv_field("'abc"), "\"'abc\"");
+    assert_eq!(csv_field("Zeile\nzwei"), "Zeile zwei");
+    assert_eq!(ledger::unguard_cell("'=1+2"), "=1+2");
+    assert_eq!(ledger::unguard_cell("''=x"), "'=x");
+    assert_eq!(ledger::unguard_cell("'abc"), "'abc");
+    for v in ["=1+2", "-", "+49", "@x", "'=x", "'abc", "Normal", "-5"] {
+        let rows = ledger::parse_chart_csv(&format!("{CSV_HEADER}\nSKR03;4939;{};aufwand;4;;eigen;0;1\n", csv_field(v))).unwrap();
+        assert_eq!(rows[0].bezeichnung.as_deref(), Some(v), "round trip of {v:?}");
+    }
     // the template carries the flag in its own column, never in a name
     let all = ledger::builtin_chart();
     assert!(all.iter().all(|r| !r.bezeichnung.as_deref().unwrap_or("").ends_with("(Steuerberater prüft)")));

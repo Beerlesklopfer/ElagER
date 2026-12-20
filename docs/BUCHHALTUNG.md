@@ -1167,14 +1167,21 @@ ebenso).
   Vorschau: neue Konten, Felder, die die Vorlage geändert hat und der Nutzer
   nicht (werden übernommen), Felder, die der Nutzer geändert hat (bleiben,
   einzeln übernehmbar), und Typänderungen bebuchter Konten (nur mit
-  Bestätigung). Installationen vor v48 kennen den alten Vorlagenstand nicht;
+  Bestätigung). Ein Typ aus der Vorlage, der nicht zu einem zugeordneten
+  Buchungsfall passt, wird nie geschrieben (Vorschau: „Abgelehnt“), auch
+  nicht mit „übernehmen“. Installationen vor v48 kennen den alten Vorlagenstand nicht;
   abweichende Felder bleiben dort beim ersten Abgleich stehen.
 - **CSV-Export und -Import:** Spalten `Kontenrahmen;Konto;Bezeichnung;Typ;
   Klasse;EUER_Zeile;Quelle;StB_Pruefen;Aktiv` (Semikolon, UTF-8). Der Import
   zeigt erst eine Vorschau (neu, geändert, abgelehnt je Zeile) und schreibt
   erst nach Bestätigung, in einer Transaktion. Er vergleicht nur die Spalten,
   die die Datei hat, und ändert den Typ eines bebuchten Kontos nie ohne
-  `typ_bestaetigt`.
+  `typ_bestaetigt`. Steht ein Konto mehrfach in der Datei, wird jede weitere
+  Zeile abgelehnt. Zellen, die eine Tabellenkalkulation als Formel lesen
+  würde (Anfang `=`, `+`, `-`, `@`), exportiert ElagER mit vorangestelltem
+  `'`; der Import nimmt genau dieses `'` wieder weg.
+- **Steuerzeichen** (Zeilenumbruch, Tabulator …) in Bezeichnung und
+  EÜR-Zeile werden abgelehnt (Maske, REST, MCP, Import je Zeile).
 - **GoBD:** Jede Änderung schreibt über die Trigger von `elager_konto` und
   `elager_konto_zuordnung` eine Zeile in `elager_audit`. Festgeschriebene
   Perioden und Buchungen bleiben unverändert.

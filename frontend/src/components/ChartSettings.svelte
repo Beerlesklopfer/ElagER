@@ -389,6 +389,10 @@
       <table class="data small"><tbody>{#each syncPv.typ_bebucht as d}<tr><td class="mono">{d.konto}</td><td>{typeLabel(d.wert)}</td><td>→ {typeLabel(d.neu)}</td></tr>{/each}</tbody></table>
       <label class="small"><input type="checkbox" bind:checked={syncType} /> {t('chart.type_confirm')}</label>
     {/if}
+    {#if syncPv.abgelehnt?.length}
+      <h3>{t('chart.import_refused')}</h3>
+      <ul class="small">{#each syncPv.abgelehnt as r}<li><span class="mono">{r.kontenrahmen} {r.konto}</span>: {r.grund}</li>{/each}</ul>
+    {/if}
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (syncOpen = false)}>{t('common.cancel')}</button>
