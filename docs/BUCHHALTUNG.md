@@ -1229,6 +1229,19 @@ je Geschäftsjahr; Abgänge (Verkauf, Verschrottung, Entnahme) später.
   `list_fixed_assets` (lesend), `release_incoming_document` mit
   `anlage_bezeichnung` und `afa_methode`.
 
+## Auftragsbestätigungen an Kunden (DDL v50, `feat/kunden-ab`, 20.12.2026)
+
+Eine Auftragsbestätigung (`elager_kundenab`, Nummer `AB<Jahr>-<NNNN>`) ist
+**kein Buchungsbeleg**: Bestätigen, Senden, Stornieren und die
+Materialreservierung buchen nichts – weder im Journal noch im Lager. Erst die
+Rechnung aus der AB („Bezug: Auftragsbestätigung AB…“) bucht wie jede
+Rechnung beim Ausstellen. Die Anzahlung steht nur auf der AB; eine
+Anzahlungsrechnung (§ 14 Abs. 5 UStG) mit Buchung über erhaltene Anzahlungen
+ist geplant (PLAN.md), bis dahin wird eine erhaltene Anzahlung wie heute über
+die Rechnung bzw. als Zahlung erfasst. Die AB-PDFs liegen unter
+`auftragsbestaetigungen/<Jahr>/` im Rechnungsordner (Handelsbrief,
+Aufbewahrung 6 Jahre nach § 257 HGB).
+
 ## Unverbindliche Prognosen
 
 Rechtsverbindlich ist nur, was der Steuerberater bzw. das Finanzamt

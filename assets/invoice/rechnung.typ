@@ -151,6 +151,10 @@
   #v(-0.3em)
   Bezug: Angebot #data.angebot
 ]
+#if data.at("auftrag", default: none) != none [
+  #v(-0.3em)
+  Bezug: Auftragsbestätigung #data.auftrag
+]
 #if data.at("ansprechpartner", default: none) != none [
   #v(-0.3em)
   Ihr Ansprechpartner: #data.ansprechpartner

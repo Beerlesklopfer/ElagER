@@ -220,6 +220,18 @@ fn tools() -> Vec<Tool> {
         Tool { name: "send_offer_email", description: "SENDS A REAL E-MAIL to the customer with the offer PDF attached. A draft is FINALIZED first (number AN…, PDF stored, locked for good). ALWAYS ask the user first and show recipient, subject and text (get_offer with mail=true, vorschlag); call only after the user explicitly agreed for exactly this offer, then pass confirm=true. an: recipients separated by comma (default: the address's e-mails for offers, else general, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the template (placeholders {{nummer}}, {{anrede}}, {{gueltig_bis}} … are filled, also in given texts). erneut=true only when the user agreed to send it again. Every attempt is logged. A version replaced by a finalized newer one is refused with a warning naming it: tell the user and only with their explicit consent repeat with trotz_ersetzt=true.", schema: || obj(json!({"offer_id": {"type": "integer"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}, "trotz_ersetzt": {"type": "boolean", "description": "only after the user explicitly agreed although a finalized newer version replaces this offer (the refusal names it)"}}), &["offer_id", "confirm"]), read_only: false, destructive: true },
         Tool { name: "set_offer_status", description: "Set the status of an offer: offen on a DRAFT finalizes it (number AN…, PDF stored, locked for good; needs confirm=true after the user agreed); offen on an accepted/rejected offer takes that back; angenommen or abgelehnt only for a finalized offer. abgelaufen is never set: it follows from gueltig_bis. Ask the user before calling. Accepting a version replaced by a finalized newer one is refused with a warning naming it: tell the user and only with their explicit consent repeat with trotz_ersetzt=true.", schema: || obj(json!({"offer_id": {"type": "integer"}, "status": {"type": "string", "enum": ["offen", "angenommen", "abgelehnt"]}, "confirm": {"type": "boolean", "description": "needed when this finalizes a draft"}, "trotz_ersetzt": {"type": "boolean", "description": "only after the user explicitly agreed although a finalized newer version replaces this offer (the refusal names it)"}}), &["offer_id", "status"]), read_only: false, destructive: true },
         Tool { name: "offer_to_invoice", description: "Create an invoice DRAFT from a finalized offer: its customer and all lines, with the reference \"Bezug: Angebot AN…\" on the invoice; an open offer becomes angenommen. Nothing is issued (see issue_invoice). A second invoice from the same offer only with erneut=true. NEVER call this without the user's explicit consent for exactly this offer; then pass confirm=true. A version replaced by a finalized newer one is refused with a warning naming it: tell the user and only with their explicit consent repeat with trotz_ersetzt=true.", schema: || obj(json!({"offer_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}, "erneut": {"type": "boolean", "default": false}, "trotz_ersetzt": {"type": "boolean", "description": "only after the user explicitly agreed although a finalized newer version replaces this offer (the refusal names it)"}}), &["offer_id", "confirm"]), read_only: false, destructive: false },
+        Tool { name: "list_customer_abs", description: "Order confirmations TO CUSTOMERS (Verkauf → Auftragsbestätigungen, own numbers AB<year>-<nnnn>; not the suppliers' ABs of list_order_confirmations): id, nummer, bezeichnung, status (Entwurf, bestaetigt, berechnet = invoice made, storniert), datum, liefertermin, customer, betrag, angebot (offer number), projekt_id, versendet. Filters status, adr_id, projekt_id, angebot_id (kosten.ID), q (number, title, customer).", schema: || obj(json!({"status": {"type": "string", "enum": ["Entwurf", "bestaetigt", "berechnet", "storniert"]}, "adr_id": {"type": "integer"}, "projekt_id": {"type": "integer"}, "angebot_id": {"type": "integer"}, "q": {"type": "string"}, "limit": {"type": "integer", "default": 200}}), &[]), read_only: true, destructive: false },
+        Tool { name: "get_customer_ab", description: "One order confirmation to a customer: header, customer snapshot, the customer's order number/date, Liefertermin (whole AB and per line), down payment (anzahlung_art betrag|prozent, wert, betrag), lines with their deviations from the offer (abweichungen: menge, preis, artikel, neu; entfallen = offer lines left out), totals, invoices made from it, reservations, the send log and, for a draft, pruefung (what still prevents confirming). With mail=true also whether e-mail is set up and the prefilled e-mail send_customer_ab_email would send (vorschlag).", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "mail": {"type": "boolean", "default": false}}), &["customer_ab_id"]), read_only: true, destructive: false },
+        Tool { name: "create_customer_ab", description: "Create an order confirmation DRAFT to a customer, free or from a project (no number yet, nothing sent, nothing reserved). For one from an accepted offer use offer_to_customer_ab. adr_id: customer (default: the project's); projekt_id + projekt_positionen like create_invoice (geraet = one line with the project's name and price, default; stueckliste; keine); fertigung_menge: devices built from the project's BOM (material check and reservation; default 1 with geraet). kunde_bestellnr/kunde_bestelldatum: the customer's order; liefertermin (YYYY-MM-DD, also per line); anzahlung_art betrag|prozent with anzahlung_wert. Prices NET. Returns the id.", schema: || obj(json!({"adr_id": {"type": "integer"}, "projekt_id": {"type": "integer"}, "projekt_positionen": {"type": "string", "enum": ["geraet", "stueckliste", "keine"]}, "fertigung_menge": {"type": ["string", "number"]}, "bezeichnung": {"type": "string"}, "kunde_bestellnr": {"type": "string"}, "kunde_bestelldatum": {"type": "string"}, "liefertermin": {"type": "string"}, "anzahlung_art": {"type": "string", "enum": ["betrag", "prozent"]}, "anzahlung_wert": {"type": ["string", "number"]}, "einleitung": {"type": "string"}, "schluss": {"type": "string"}, "positionen": {"type": "array", "items": json!({"type": "object", "properties": {"bezeichnung": {"type": "string"}, "beschreibung": {"type": "string"}, "menge": {"type": ["string", "number"]}, "einheit": {"type": "string", "description": "UN/ECE Rec 20 code: C62 piece (default), HUR hour, DAY day, LS lump sum, MTR metre, KGM kg, SET set"}, "einzelpreis": {"type": ["string", "number"], "description": "NET unit price in euro (send as string, e.g. \"12.50\")"}, "ust_kategorie": {"type": "string"}, "ust_stufe": {"type": "string", "enum": ["normal", "ermaessigt"]}, "bauteilvariante_id": {"type": "integer"}, "projektpos_id": {"type": "integer"}, "angebotpos_id": {"type": "integer", "description": "the offer line it comes from (keep it: the comparison with the offer uses it)"}, "liefertermin": {"type": "string", "description": "delivery date of this line (YYYY-MM-DD)"}}, "required": ["bezeichnung", "menge", "einzelpreis"]})}}), &[]), read_only: false, destructive: false },
+        Tool { name: "update_customer_ab_draft", description: "Change a DRAFT order confirmation (confirmed ones are locked: only cancel_customer_ab; a changed order needs a new AB). Only the given fields change; null clears. positionen REPLACES all lines in the given order (keep angebotpos_id so deviations from the offer stay visible).", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "adr_id": {"type": "integer"}, "bezeichnung": {"type": "string"}, "kunde_name": {"type": "string"}, "kunde_zusatz": {"type": "string"}, "kunde_strasse": {"type": "string"}, "kunde_plz": {"type": "string"}, "kunde_ort": {"type": "string"}, "kunde_land": {"type": "string"}, "kunde_ustidnr": {"type": "string"}, "kunde_bestellnr": {"type": ["string", "null"]}, "kunde_bestelldatum": {"type": ["string", "null"]}, "liefertermin": {"type": ["string", "null"]}, "anzahlung_art": {"type": ["string", "null"], "enum": ["betrag", "prozent", null]}, "anzahlung_wert": {"type": ["string", "number", "null"]}, "fertigung_menge": {"type": ["string", "number", "null"]}, "projekt_id": {"type": ["integer", "null"]}, "einleitung": {"type": ["string", "null"]}, "schluss": {"type": ["string", "null"]}, "positionen": {"type": "array", "items": json!({"type": "object", "properties": {"bezeichnung": {"type": "string"}, "beschreibung": {"type": "string"}, "menge": {"type": ["string", "number"]}, "einheit": {"type": "string", "description": "UN/ECE Rec 20 code: C62 piece (default), HUR hour, DAY day, LS lump sum, MTR metre, KGM kg, SET set"}, "einzelpreis": {"type": ["string", "number"], "description": "NET unit price in euro (send as string, e.g. \"12.50\")"}, "ust_kategorie": {"type": "string"}, "ust_stufe": {"type": "string", "enum": ["normal", "ermaessigt"]}, "bauteilvariante_id": {"type": "integer"}, "projektpos_id": {"type": "integer"}, "angebotpos_id": {"type": "integer", "description": "the offer line it comes from (keep it: the comparison with the offer uses it)"}, "liefertermin": {"type": "string", "description": "delivery date of this line (YYYY-MM-DD)"}}, "required": ["bezeichnung", "menge", "einzelpreis"]})}}), &["customer_ab_id"]), read_only: false, destructive: false },
+        Tool { name: "customer_ab_pdf", description: "The PDF of an order confirmation: for a confirmed one the stored file (path on the server, REST download /api/sales/customer-abs/<id>/pdf, size, SHA-256 checked); for a draft a preview with ENTWURF across every page (REST /api/sales/customer-abs/<id>/preview; nothing stored). with_content=true also returns the PDF as base64.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["customer_ab_id"]), read_only: true, destructive: false },
+        Tool { name: "confirm_customer_ab", description: "CONFIRM a draft order confirmation without sending it: number AB<year>-<nnnn> (gap-free), PDF stored, locked for good, the material reserved (lines with a part variant and the project's BOM × fertigung_menge; first come first served) and an open offer set to angenommen. Returns the material check (what is missing: see customer_ab_order_missing). NEVER call this without the user's explicit consent for exactly this AB; then pass confirm=true.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["customer_ab_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "send_customer_ab_email", description: "SENDS A REAL E-MAIL to the customer with the order confirmation PDF attached. A draft is only sent with bestaetigen=true and is CONFIRMED first (number, PDF, reservation, locked). ALWAYS ask the user first and show recipient, subject and text (get_customer_ab with mail=true, vorschlag); call only after the user explicitly agreed for exactly this AB, then pass confirm=true. an: recipients separated by comma (default: the address's e-mails for offers, else general, else its e-mail); bcc: blind copy to the company's own e-mail (default true); betreff/text: default from the template (placeholders {{nummer}}, {{anrede}}, {{liefertermin}} …). erneut=true only when the user agreed to send it again. Every attempt is logged.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "an": {"type": "string"}, "bcc": {"type": "boolean", "default": true}, "betreff": {"type": "string"}, "text": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to send this e-mail"}, "erneut": {"type": "boolean", "default": false}, "bestaetigen": {"type": "boolean", "default": false, "description": "a draft: confirm it before sending"}}), &["customer_ab_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "offer_to_customer_ab", description: "Create an order confirmation DRAFT from a finalized offer (open or accepted; not a draft, not rejected): customer, project and all lines with prices and texts, \"Bezug: Angebot AN…\" on the AB. Changes against the offer (quantity, price, substitute article, left-out lines) are shown on the AB and in get_customer_ab. A second AB from the same offer (one not cancelled exists) only with erneut=true. NEVER call this without the user's explicit consent for exactly this offer; then pass confirm=true. A version replaced by a finalized newer one is refused naming it: only with the user's explicit consent repeat with trotz_ersetzt=true.", schema: || obj(json!({"offer_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}, "erneut": {"type": "boolean", "default": false}, "trotz_ersetzt": {"type": "boolean"}}), &["offer_id", "confirm"]), read_only: false, destructive: false },
+        Tool { name: "customer_ab_to_invoice", description: "Create an invoice DRAFT from a confirmed order confirmation: its customer, project and lines, with \"Bezug: Auftragsbestätigung AB…\" (and the offer, if any) on the invoice. The AB becomes berechnet and its reservations are released. Nothing is issued (see issue_invoice). A second invoice only with erneut=true. NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}, "erneut": {"type": "boolean", "default": false}}), &["customer_ab_id", "confirm"]), read_only: false, destructive: false },
+        Tool { name: "cancel_customer_ab", description: "CANCEL a confirmed order confirmation (storniert, final; the number stays used, reservations are released). Not possible while a valid invoice made from it exists. A draft is deleted in the GUI instead. NEVER call this without the user's explicit consent for exactly this AB; then pass confirm=true.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "grund": {"type": "string"}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed to cancel this AB"}}), &["customer_ab_id", "confirm"]), read_only: false, destructive: true },
+        Tool { name: "customer_ab_material", description: "Material check of an order confirmation: per part variant the need in pieces (lines + project BOM × fertigung_menge), stock, what other ABs confirmed earlier claim, what this AB has reserved and what is missing; BOM positions without a variant. Changes nothing.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}}), &["customer_ab_id"]), read_only: true, destructive: false },
+        Tool { name: "customer_ab_order_missing", description: "Put the material missing for an order confirmation on the order list (status open, cheapest supplier offer, packs rounded up, note naming the AB); varianten: only these variant ids (default: all missing). NEVER call this without the user's explicit consent; then pass confirm=true.", schema: || obj(json!({"customer_ab_id": {"type": "integer"}, "varianten": {"type": "array", "items": {"type": "integer"}}, "confirm": {"type": "boolean", "description": "true only after the user explicitly agreed"}}), &["customer_ab_id", "confirm"]), read_only: false, destructive: false },
         Tool { name: "list_purchase_orders", description: "Purchase orders to suppliers (documents BE<year>-<nnnn> that group open order lines of one supplier; status Entwurf = draft, versendet = sent by e-mail, storniert = cancelled draft): id, nummer, status, datum, lieferant, positionen (count), summe, versendet_am, versand_anzahl. With purchase_order_id: that document with its lines (draft: the current data of the order lines and probleme why it cannot be sent as it is), the send log, whether e-mail is set up on the server (never credentials) and the prefilled e-mail send_purchase_order_email would send (vorschlag: an, betreff, text, or grund). Changes nothing.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "status": {"type": "string", "enum": ["Entwurf", "versendet", "storniert"]}, "supplier_id": {"type": "integer"}}), &[]), read_only: true, destructive: false },
         Tool { name: "create_purchase_order", description: "Create a purchase order (draft with its own number BE<year>-<nnnn>, gap-free) from open order lines (status 0, see list_orders) of ONE supplier – the supplier a line is ordered from. order_ids: the lines in print order; supplier_id: optional check (adr id); note: optional text printed on the order. A line can be in only one draft. Nothing is sent: see purchase_order_pdf (preview) and send_purchase_order_email.", schema: || obj(json!({"order_ids": {"type": "array", "items": {"type": "integer"}}, "supplier_id": {"type": "integer"}, "note": {"type": "string"}}), &["order_ids"]), read_only: false, destructive: false },
         Tool { name: "purchase_order_pdf", description: "The PDF of a purchase order: for a sent one the stored file (path on the server, REST download /api/purchase-orders/<id>/pdf, size, SHA-256 checked); for a draft a preview with ENTWURF across every page (REST /api/purchase-orders/<id>/preview; nothing stored). with_content=true also returns the PDF as base64.", schema: || obj(json!({"purchase_order_id": {"type": "integer"}, "with_content": {"type": "boolean", "default": false}}), &["purchase_order_id"]), read_only: true, destructive: false },
@@ -1163,7 +1175,7 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         return Err(domain::conflict(crate::api::OPEN_WIKI_WRITE));
     }
     // no e-mail in the company's name from an open network server
-    if matches!(name, "send_invoice_email" | "send_purchase_order_email" | "send_offer_email") && crate::api::open_network(st).await {
+    if matches!(name, "send_invoice_email" | "send_purchase_order_email" | "send_offer_email" | "send_customer_ab_email") && crate::api::open_network(st).await {
         return Err(domain::conflict(crate::api::OPEN_MAIL_SEND));
     }
     let v = match name {
@@ -2073,6 +2085,9 @@ async fn call_tool(st: &Shared, sess: &Session, name: &str, a: &J) -> Result<J> 
         "fetch_order_confirmations" | "list_order_confirmations" | "apply_order_confirmation" => Box::pin(order_confirmation_tool(st, db, &actor, name, a)).await?,
         "list_offers" | "get_offer" | "create_offer" | "update_offer_draft" | "offer_pdf" | "send_offer_email" | "set_offer_status" | "offer_to_invoice" => {
             Box::pin(offer_tool(st, db, &actor, name, a)).await?
+        }
+        "list_customer_abs" | "get_customer_ab" | "create_customer_ab" | "update_customer_ab_draft" | "customer_ab_pdf" | "confirm_customer_ab" | "send_customer_ab_email" | "offer_to_customer_ab" | "customer_ab_to_invoice" | "cancel_customer_ab" | "customer_ab_material" | "customer_ab_order_missing" => {
+            Box::pin(customer_ab_tool(st, db, &actor, name, a)).await?
         }
         "set_order_status" => {
             orders::set_status(db, &actor, need_i(a, "order_id")?, need_i(a, "status")?).await?;
@@ -3104,6 +3119,121 @@ async fn offer_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, 
     })
 }
 
+/// The tools of order confirmations to customers (`domain::customer_ab`).
+async fn customer_ab_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
+    use domain::customer_ab as ab;
+    let actor = actor.clone();
+    let parse = |what: &str| domain::invalid(format!("Ungültige Angaben: {what}"));
+    let confirmed = |what: &str| -> Result<()> {
+        if arg_b(a, "confirm") != Some(true) {
+            return Err(domain::invalid(format!("{what} nur mit confirm=true – und nur, wenn der Nutzer genau dem ausdrücklich zugestimmt hat")));
+        }
+        Ok(())
+    };
+    Ok(match name {
+        "list_customer_abs" => {
+            let f = ab::ListFilter { status: arg_s(a, "status"), adr_id: arg_i(a, "adr_id"), projekt_id: arg_i(a, "projekt_id"), angebot_id: arg_i(a, "angebot_id"), q: arg_s(a, "q"), limit: Some(arg_i(a, "limit").unwrap_or(200)) };
+            serde_json::to_value(ab::list(db, &f).await?)?
+        }
+        "get_customer_ab" => {
+            let id = need_i(a, "customer_ab_id")?;
+            let o = ab::get(db, id).await?;
+            if arg_b(a, "mail") == Some(true) {
+                let status = crate::api::mail_status(st, domain::mail_accounts::ANGEBOTE, actor.person()).await;
+                let vorschlag = match ab::prepare(db, status.clone(), &actor, id).await {
+                    Ok(p) => json!({"an": p.an, "an_quelle": p.an_quelle, "bcc": p.bcc, "betreff": p.betreff, "text": p.text, "anhang": p.anhang, "entwurf": p.entwurf, "schon_versendet": p.schon_versendet}),
+                    Err(e) => json!({"grund": e.to_string()}),
+                };
+                json!({"auftragsbestaetigung": o, "mail": {"configured": status.configured, "relay": status.relay, "absender": status.absender, "fehler": status.fehler}, "vorschlag": vorschlag})
+            } else {
+                serde_json::to_value(o)?
+            }
+        }
+        "create_customer_ab" => {
+            let n: ab::NewAb = serde_json::from_value(a.clone()).map_err(|e| parse(&e.to_string()))?;
+            let id = ab::create(db, &actor, &n).await?;
+            json!({"id": id, "auftragsbestaetigung": ab::get(db, id).await?})
+        }
+        "update_customer_ab_draft" => {
+            let id = need_i(a, "customer_ab_id")?;
+            let p: ab::DraftPatch = serde_json::from_value(a.clone()).map_err(|e| parse(&e.to_string()))?;
+            ab::update_draft(db, &actor, id, &p).await?;
+            serde_json::to_value(ab::get(db, id).await?)?
+        }
+        "customer_ab_pdf" => {
+            let id = need_i(a, "customer_ab_id")?;
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            let o = ab::get(db, id).await?;
+            let (mut v, bytes) = if o.status == ab::DRAFT {
+                let bytes = ab::preview(db, &store, id, actor.person()).await?;
+                (json!({"entwurf": true, "datei": format!("Entwurf-Auftragsbestaetigung-{id}.pdf"), "download": format!("/api/sales/customer-abs/{id}/preview"), "bytes": bytes.len()}), bytes)
+            } else {
+                let (name, bytes) = ab::pdf(db, &store, id).await?;
+                let v = json!({
+                    "entwurf": false,
+                    "datei": name,
+                    "pfad": store.path(o.datei.as_deref().unwrap_or_default())?.display().to_string(),
+                    "download": format!("/api/sales/customer-abs/{id}/pdf"),
+                    "bytes": bytes.len(),
+                    "sha256": domain::datasheets::sha256_hex(&bytes),
+                });
+                (v, bytes)
+            };
+            if arg_b(a, "with_content") == Some(true) {
+                use base64::Engine;
+                v["content_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&bytes));
+            }
+            v
+        }
+        "confirm_customer_ab" => {
+            let id = need_i(a, "customer_ab_id")?;
+            confirmed("Bestätigen")?;
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            serde_json::to_value(ab::confirm(db, &store, &actor, id).await?)?
+        }
+        "send_customer_ab_email" => {
+            let id = need_i(a, "customer_ab_id")?;
+            confirmed("E-Mail-Versand")?;
+            let req = ab::SendRequest {
+                an: arg_s(a, "an"),
+                bcc: arg_b(a, "bcc"),
+                betreff: a.get("betreff").and_then(J::as_str).map(str::to_string),
+                text: a.get("text").and_then(J::as_str).map(str::to_string),
+                confirm: true,
+                erneut: arg_b(a, "erneut") == Some(true),
+                bestaetigen: arg_b(a, "bestaetigen") == Some(true),
+            };
+            let store = crate::api::invoice_store(st).map_err(crate::api::ApiError::into_inner)?;
+            serde_json::to_value(ab::send(db, &store, crate::api::mail_config(st, domain::mail_accounts::ANGEBOTE, actor.person()).await, &actor, id, &req).await?)?
+        }
+        "offer_to_customer_ab" => {
+            let id = need_i(a, "offer_id")?;
+            confirmed("Auftragsbestätigung aus Angebot")?;
+            let nid = ab::from_offer(db, &actor, id, arg_b(a, "erneut") == Some(true), arg_b(a, "trotz_ersetzt") == Some(true)).await?;
+            json!({"id": nid, "auftragsbestaetigung": ab::get(db, nid).await?})
+        }
+        "customer_ab_to_invoice" => {
+            let id = need_i(a, "customer_ab_id")?;
+            confirmed("Rechnung aus Auftragsbestätigung")?;
+            let rid = ab::to_invoice(db, &actor, id, arg_b(a, "erneut") == Some(true)).await?;
+            json!({"rechnung_id": rid, "rechnung": domain::invoice::get(db, rid).await?})
+        }
+        "cancel_customer_ab" => {
+            let id = need_i(a, "customer_ab_id")?;
+            confirmed("Stornieren")?;
+            serde_json::to_value(ab::cancel(db, &actor, id, arg_s(a, "grund").as_deref()).await?)?
+        }
+        "customer_ab_material" => serde_json::to_value(ab::material(db, need_i(a, "customer_ab_id")?).await?)?,
+        "customer_ab_order_missing" => {
+            let id = need_i(a, "customer_ab_id")?;
+            confirmed("Bestellen")?;
+            let nur: Option<Vec<i64>> = a.get("varianten").and_then(J::as_array).map(|v| v.iter().filter_map(J::as_i64).collect());
+            json!({"angelegt": ab::order_missing(db, &actor, id, nur.as_deref()).await?})
+        }
+        _ => unreachable!("customer ab tool {name}"),
+    })
+}
+
 /// The purchase order tools (`domain::purchase_order`).
 async fn purchase_order_tool(st: &Shared, db: &crate::db::Db, actor: &Actor, name: &str, a: &J) -> Result<J> {
     use domain::purchase_order as po;
@@ -3891,6 +4021,35 @@ mod tests {
         for name in ["mail_folders", "mail_list", "mail_read"] {
             assert!(call_readonly(&st, name, &json!({})).await.is_err(), "{name}");
         }
+    }
+
+    /// Order confirmations to customers: every writing or sending tool needs
+    /// confirm=true; the reading ones change nothing.
+    #[tokio::test]
+    async fn customer_ab_tools_need_confirm() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(crate::db::test_db(dir.path()).await, false);
+        for name in ["confirm_customer_ab", "send_customer_ab_email", "offer_to_customer_ab", "customer_ab_to_invoice", "cancel_customer_ab", "customer_ab_order_missing"] {
+            let t = tools().into_iter().find(|t| t.name == name).unwrap();
+            assert!(!t.read_only, "{name}");
+            assert!((t.schema)()["required"].as_array().unwrap().iter().any(|r| r == "confirm"), "{name}");
+        }
+        for name in ["list_customer_abs", "get_customer_ab", "customer_ab_pdf", "customer_ab_material"] {
+            assert!(tools().into_iter().find(|t| t.name == name).unwrap().read_only, "{name}");
+        }
+        for (name, args) in [
+            ("confirm_customer_ab", json!({"customer_ab_id": 1})),
+            ("send_customer_ab_email", json!({"customer_ab_id": 1, "confirm": false})),
+            ("offer_to_customer_ab", json!({"offer_id": 1})),
+            ("customer_ab_to_invoice", json!({"customer_ab_id": 1})),
+            ("cancel_customer_ab", json!({"customer_ab_id": 1})),
+            ("customer_ab_order_missing", json!({"customer_ab_id": 1})),
+        ] {
+            let (err, v) = call(&st, name, args).await;
+            assert!(err && v.to_string().contains("confirm=true"), "{name}: {v}");
+        }
+        let (err, v) = call(&st, "list_customer_abs", json!({})).await;
+        assert!(!err && v.as_array().unwrap().is_empty(), "{v}");
     }
 
     /// Payments through MCP are never implicit: confirm=true for every booking

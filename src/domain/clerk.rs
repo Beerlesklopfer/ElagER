@@ -86,7 +86,8 @@ pub async fn of_user(db: &Db, user: &str) -> Result<Option<Clerk>> {
     Ok(r.as_ref().and_then(|r| of_row(r, "id", "name")))
 }
 
-async fn of_user_tx(tx: &mut Tx, user: &str) -> Result<Option<Clerk>> {
+/// [`of_user`] inside a transaction.
+pub(crate) async fn of_user_tx(tx: &mut Tx, user: &str) -> Result<Option<Clerk>> {
     if !has_profile(&tx.schema) || user.trim().is_empty() {
         return Ok(None);
     }

@@ -88,6 +88,11 @@ impl Store {
         self.own_template("angebot.typ", invoicepdf::OFFER_TEMPLATE)
     }
 
+    /// The template of order confirmations to customers: `vorlage/auftragsbestaetigung.typ`, else the built-in one.
+    pub fn customer_ab_template(&self) -> Result<String> {
+        self.own_template("auftragsbestaetigung.typ", invoicepdf::CUSTOMER_AB_TEMPLATE)
+    }
+
     /// The template of own receipts and contributions: `vorlage/eigenbeleg.typ`, else the built-in one.
     pub fn own_receipt_template(&self) -> Result<String> {
         self.own_template("eigenbeleg.typ", invoicepdf::OWN_RECEIPT_TEMPLATE)
@@ -514,6 +519,9 @@ pub struct Invoice {
     /// the offer the invoice comes from (`kosten.ID`) and its number
     pub angebot_id: Option<i64>,
     pub angebot_nummer: Option<String>,
+    /// the order confirmation the invoice comes from (`elager_kundenab.ID`, v50) and its number
+    pub auftrag_id: Option<i64>,
+    pub auftrag_nummer: Option<String>,
     /// cancelled invoice: its cancellation
     pub storno_id: Option<i64>,
     pub storno_nummer: Option<String>,
@@ -716,6 +724,7 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         .await?;
     let angebot_id = h.int("kosten_id").filter(|k| *k > 0);
     let angebot_nummer = offer_number(tx, angebot_id).await?;
+    let ab = super::customer_ab::number_of_invoice(tx, id).await?;
     Ok(Invoice {
         id,
         nummer: h.text("nummer"),
@@ -741,6 +750,8 @@ async fn load(tx: &mut Tx, ext: &Ext, id: i64) -> Result<Invoice> {
         bezug_nummer,
         angebot_id,
         angebot_nummer,
+        auftrag_id: ab.as_ref().map(|(i, _)| *i),
+        auftrag_nummer: ab.map(|(_, n)| n),
         storno_id: storno.as_ref().and_then(|r| r.int("id")),
         storno_nummer: storno.as_ref().and_then(|r| r.text("nummer")),
         summe_netto: dec(&h, "summe_netto")?,
@@ -806,6 +817,7 @@ fn draft_doc(
         projekt,
         einleitung,
         angebot: None,
+        auftrag: None,
         kontakt: None,
         ansprechpartner: None,
     }
@@ -1351,6 +1363,8 @@ pub async fn delete_draft(db: &Db, actor: &Actor, id: i64) -> Result<()> {
     let ext = Ext::of(db).await;
     let mut tx = db.begin(&actor.user).await?;
     locked_draft(&mut tx, &ext, id).await?;
+    // the link to an order confirmation goes with the draft (v50)
+    super::customer_ab::unlink_invoice(&mut tx, id).await?;
     tx.execute("DELETE FROM elager_rechnungpos WHERE Rechnung_ID = ?", &[Value::Int(id)]).await?;
     tx.execute("DELETE FROM elager_rechnung WHERE ID = ?", &[Value::Int(id)]).await?;
     tx.commit().await?;
@@ -1598,6 +1612,7 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     };
     let mut probe = draft_doc(&h, &pos, &c, small, today, "ENTWURF", bezug.clone(), projekt, kunde_nr);
     probe.angebot = offer_number(tx, h.int("kosten_id").filter(|k| *k > 0)).await?;
+    probe.auftrag = super::customer_ab::number_of_invoice(tx, id).await?.map(|(_, n)| n);
     let problems = einvoice::check(&probe);
     if !problems.is_empty() {
         return Err(invalid(format!("Nicht ausstellbar: {}", problems.join("; "))));
@@ -1812,6 +1827,7 @@ pub async fn preview_as(db: &Db, store: &Store, id: i64, user: &str) -> Result<V
     };
     let mut doc = draft_doc(&h, &pos, &c, small, today, "ENTWURF", None, projekt, kunde_nr);
     doc.angebot = offer_number(&mut tx, h.int("kosten_id").filter(|k| *k > 0)).await?;
+    doc.auftrag = super::customer_ab::number_of_invoice(&mut tx, id).await?.map(|(_, n)| n);
     doc.ansprechpartner = clerk.as_ref().map(super::clerk::line);
     let logo = load_logo(&mut tx, c.logo_id).await?;
     drop(tx);

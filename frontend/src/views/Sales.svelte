@@ -20,6 +20,7 @@
   import Modal from '../components/Modal.svelte';
   import PdfPreview from '../components/PdfPreview.svelte';
   import Offers from '../components/Offers.svelte';
+  import CustomerAbs from '../components/CustomerAbs.svelte';
   import Journal from '../components/Journal.svelte';
   import { app } from '../lib/app.svelte.js';
 
@@ -107,7 +108,8 @@
   }
   const offersTab = $derived(route.view === 'sales' && route.id === 'offers');
   const journalTab = $derived(route.view === 'sales' && route.id === 'journal');
-  $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' && route.id !== 'journal' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
+  const abTab = $derived(route.view === 'sales' && route.id === 'abs');
+  $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' && route.id !== 'journal' && route.id !== 'abs' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
   $effect(() => (dirty ? setLeaveGuard(leaveGuard(t('sales.unsaved'), () => (dirty = false))) : undefined));
   const touch = () => (dirty = true);
 
@@ -398,14 +400,17 @@
 
 {#snippet tabs()}
   <div class="seg tabs" role="tablist" aria-label={t('sales.area')}>
-    <button role="tab" aria-selected={!offersTab && !journalTab} class:on={!offersTab && !journalTab} onclick={() => go('sales')}>{t('sales.title')}</button>
+    <button role="tab" aria-selected={!offersTab && !journalTab && !abTab} class:on={!offersTab && !journalTab && !abTab} onclick={() => go('sales')}>{t('sales.title')}</button>
     <button role="tab" aria-selected={offersTab} class:on={offersTab} onclick={() => go('sales', 'offers')}>{t('offer.title')}</button>
+    <button role="tab" aria-selected={abTab} class:on={abTab} onclick={() => go('sales', 'abs')}>{t('cab.title')}</button>
     <button role="tab" aria-selected={journalTab} class:on={journalTab} onclick={() => go('sales', 'journal')}>{t('journal.title')}</button>
   </div>
 {/snippet}
 
 {#if offersTab}
   <Offers {tabs} />
+{:else if abTab}
+  <CustomerAbs {tabs} />
 {:else if journalTab}
   <Journal {tabs} />
 {:else}
@@ -497,6 +502,7 @@
             <p class="small">{t('sales.project')}: {inv.projekt_name}</p>
           {/if}
           {#if inv.angebot_nummer}<p class="small">{t('sales.offer_ref')}: <a href={`#/sales/offers/${inv.angebot_id}`}>{inv.angebot_nummer}</a></p>{/if}
+          {#if inv.auftrag_nummer}<p class="small">{t('cab.invoice_ref')}: <a href={`#/sales/abs/${inv.auftrag_id}`}>{inv.auftrag_nummer}</a></p>{/if}
 
           <table class="data lines">
             <thead><tr>
@@ -555,6 +561,7 @@
               {#if inv.bezug_nummer}<dt>{t('sales.cancels')}</dt><dd><a href={`#/sales/${inv.bezug_id}`}>{inv.bezug_nummer}</a></dd>{/if}
               {#if inv.storno_nummer}<dt>{t('sales.cancelled_by')}</dt><dd><a href={`#/sales/${inv.storno_id}`}>{inv.storno_nummer}</a></dd>{/if}
               {#if inv.angebot_nummer}<dt>{t('sales.offer_ref')}</dt><dd><a href={`#/sales/offers/${inv.angebot_id}`}>{inv.angebot_nummer}</a></dd>{/if}
+              {#if inv.auftrag_nummer}<dt>{t('cab.invoice_ref')}</dt><dd><a href={`#/sales/abs/${inv.auftrag_id}`}>{inv.auftrag_nummer}</a></dd>{/if}
               <dt>{t('sales.issued_by')}</dt><dd>{inv.ausgestellt_von ?? ''}</dd>
             </dl>
           </div>

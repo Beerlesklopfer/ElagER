@@ -44,6 +44,7 @@ pub(crate) fn supplier_doc() -> Doc {
         projekt: None,
         einleitung: einvoice::default_intro(DocType::Rechnung).into(),
         angebot: None,
+        auftrag: None,
         kontakt: None,
         ansprechpartner: None,
     }

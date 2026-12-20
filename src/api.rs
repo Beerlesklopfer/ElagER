@@ -669,6 +669,21 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/offers/{id}/pdf", get(offer_pdf))
         .route("/sales/offers/{id}/mail", get(offer_mail_prepare))
         .route("/sales/offers/{id}/send", post(offer_send))
+        .route("/sales/offers/{id}/customer-ab", post(offer_customer_ab))
+        .route("/sales/customer-abs", get(customer_abs_list).post(customer_ab_create))
+        .route("/sales/customer-abs/settings", get(customer_ab_settings).put(customer_ab_settings_save))
+        .route("/sales/customer-abs/{id}", get(customer_ab_get).put(customer_ab_update).delete(customer_ab_delete))
+        .route("/sales/customer-abs/{id}/confirm", post(customer_ab_confirm))
+        .route("/sales/customer-abs/{id}/cancel", post(customer_ab_cancel))
+        .route("/sales/customer-abs/{id}/invoice", post(customer_ab_invoice))
+        .route("/sales/customer-abs/{id}/preview", get(customer_ab_preview))
+        .route("/sales/customer-abs/{id}/pdf", get(customer_ab_pdf))
+        .route("/sales/customer-abs/{id}/mail", get(customer_ab_mail_prepare))
+        .route("/sales/customer-abs/{id}/send", post(customer_ab_send))
+        .route("/sales/customer-abs/{id}/material", get(customer_ab_material))
+        .route("/sales/customer-abs/{id}/reserve", post(customer_ab_reserve))
+        .route("/sales/customer-abs/{id}/release", post(customer_ab_release))
+        .route("/sales/customer-abs/{id}/order-missing", post(customer_ab_order_missing))
         .route("/orders", get(list_orders).post(create_order))
         .route("/orders/{id}", put(update_order).delete(delete_order))
         .route("/orders/{id}/status", post(order_status))
@@ -2610,6 +2625,167 @@ async fn offer_send(State(st): State<Shared>, access: Access, User(a): User, Pat
     }
     let store = invoice_store(&st)?;
     Ok(Json(domain::offer::send(&st.db, &store, mail_config(&st, domain::mail_accounts::ANGEBOTE, a.person()).await, &a, id, &b).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Sales: order confirmations to customers (domain::customer_ab, v50)
+// ---------------------------------------------------------------------------
+
+async fn customer_abs_list(State(st): State<Shared>, Query(f): Query<domain::customer_ab::ListFilter>) -> R<Vec<domain::customer_ab::ListRow>> {
+    Ok(Json(domain::customer_ab::list(&st.db, &f).await?))
+}
+
+async fn customer_ab_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::customer_ab::NewAb>) -> R<J> {
+    Ok(Json(json!({"id": domain::customer_ab::create(&st.db, &a, &b).await?})))
+}
+
+/// The defaults of order confirmations (Einstellungen → Betrieb) and those of the code.
+async fn customer_ab_settings(State(st): State<Shared>) -> R<J> {
+    let verfuegbar = domain::customer_ab::available(&*st.db.schema().await);
+    let vorgabe = if verfuegbar { Some(domain::customer_ab::settings(&st.db).await?) } else { None };
+    Ok(Json(json!({"verfuegbar": verfuegbar, "vorgabe": vorgabe, "standard": domain::customer_ab::defaults()})))
+}
+
+async fn customer_ab_settings_save(State(st): State<Shared>, User(a): User, Json(b): Json<domain::customer_ab::Settings>) -> R<domain::customer_ab::Settings> {
+    Ok(Json(domain::customer_ab::save_settings(&st.db, &a, &b).await?))
+}
+
+async fn customer_ab_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::customer_ab::CustomerAb> {
+    Ok(Json(domain::customer_ab::get(&st.db, id).await?))
+}
+
+async fn customer_ab_update(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::customer_ab::DraftPatch>) -> R<domain::customer_ab::CustomerAb> {
+    domain::customer_ab::update_draft(&st.db, &a, id, &b).await?;
+    Ok(Json(domain::customer_ab::get(&st.db, id).await?))
+}
+
+async fn customer_ab_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::customer_ab::delete_draft(&st.db, &a, id).await?;
+    Ok(ok())
+}
+
+/// Confirms a draft: number, PDF, reservation, lock (only with `confirm: true`).
+async fn customer_ab_confirm(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::customer_ab::Confirmed> {
+    let a = acting(&st, &access, a).await;
+    confirmed(&c, "Bestätigen")?;
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::customer_ab::confirm(&st.db, &store, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct CustomerAbCancelB {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    grund: Option<String>,
+}
+
+/// Cancels a confirmed AB and releases its material (only with `confirm: true`).
+async fn customer_ab_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<CustomerAbCancelB>) -> R<domain::customer_ab::CustomerAb> {
+    if !b.confirm {
+        return Err(domain::invalid("Stornieren braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(domain::customer_ab::cancel(&st.db, &a, id, b.grund.as_deref()).await?))
+}
+
+#[derive(Deserialize)]
+struct CustomerAbInvoiceB {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    erneut: bool,
+}
+
+/// AB → invoice draft (only with `confirm: true`).
+async fn customer_ab_invoice(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<CustomerAbInvoiceB>) -> R<J> {
+    if !b.confirm {
+        return Err(domain::invalid("Rechnung aus Auftragsbestätigung braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(json!({"rechnung_id": domain::customer_ab::to_invoice(&st.db, &a, id, b.erneut).await?})))
+}
+
+#[derive(Deserialize)]
+struct OfferCustomerAbB {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(default)]
+    erneut: bool,
+    #[serde(default)]
+    trotz_ersetzt: bool,
+}
+
+/// Offer → AB draft (only with `confirm: true`).
+async fn offer_customer_ab(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<OfferCustomerAbB>) -> R<J> {
+    if !b.confirm {
+        return Err(domain::invalid("Auftragsbestätigung aus Angebot braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    Ok(Json(json!({"id": domain::customer_ab::from_offer(&st.db, &a, id, b.erneut, b.trotz_ersetzt).await?})))
+}
+
+/// A draft as PDF with "ENTWURF" across every page (nothing stored).
+async fn customer_ab_preview(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let a = acting(&st, &access, a).await;
+    let store = invoice_store(&st)?;
+    let bytes = domain::customer_ab::preview(&st.db, &store, id, a.person()).await?;
+    pdf_answer(&format!("Entwurf-Auftragsbestaetigung-{id}.pdf"), bytes)
+}
+
+/// The stored PDF of a confirmed AB (SHA-256 checked).
+async fn customer_ab_pdf(State(st): State<Shared>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let store = invoice_store(&st)?;
+    let (name, bytes) = domain::customer_ab::pdf(&st.db, &store, id).await?;
+    pdf_answer(&name, bytes)
+}
+
+async fn customer_ab_mail_prepare(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>) -> R<domain::customer_ab::Prepared> {
+    let a = acting(&st, &access, a).await;
+    Ok(Json(domain::customer_ab::prepare(&st.db, mail_status(&st, domain::mail_accounts::ANGEBOTE, a.person()).await, &a, id).await?))
+}
+
+/// Sends an AB (only with `confirm: true`; a draft only with `bestaetigen: true`).
+/// Never on an open network server.
+async fn customer_ab_send(State(st): State<Shared>, access: Access, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::customer_ab::SendRequest>) -> R<domain::customer_ab::Sent> {
+    let a = acting(&st, &access, a).await;
+    if matches!(access, Access::Open) {
+        return Err(DomainError::Conflict(OPEN_MAIL_SEND.into()).into());
+    }
+    let store = invoice_store(&st)?;
+    Ok(Json(domain::customer_ab::send(&st.db, &store, mail_config(&st, domain::mail_accounts::ANGEBOTE, a.person()).await, &a, id, &b).await?))
+}
+
+/// Need, stock, claims of others and what is missing.
+async fn customer_ab_material(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::customer_ab::Material> {
+    Ok(Json(domain::customer_ab::material(&st.db, id).await?))
+}
+
+/// Claims the material of a confirmed AB again (only with `confirm: true`).
+async fn customer_ab_reserve(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::customer_ab::Material> {
+    confirmed(&c, "Reservieren")?;
+    Ok(Json(domain::customer_ab::reserve(&st.db, &a, id).await?))
+}
+
+/// Releases the material of an AB (only with `confirm: true`).
+async fn customer_ab_release(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<Confirm>) -> R<domain::customer_ab::Material> {
+    confirmed(&c, "Reservierung lösen")?;
+    Ok(Json(domain::customer_ab::release(&st.db, &a, id).await?))
+}
+
+#[derive(Deserialize)]
+struct CustomerAbOrderB {
+    #[serde(default)]
+    confirm: bool,
+    /// only these variants (default: all missing)
+    #[serde(default)]
+    varianten: Option<Vec<i64>>,
+}
+
+/// Puts the missing material on the order list (only with `confirm: true`).
+async fn customer_ab_order_missing(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<CustomerAbOrderB>) -> R<J> {
+    if !b.confirm {
+        return Err(domain::invalid("Bestellen braucht die ausdrückliche Bestätigung (confirm: true)").into());
+    }
+    let created = domain::customer_ab::order_missing(&st.db, &a, id, b.varianten.as_deref()).await?;
+    Ok(Json(json!({"angelegt": created})))
 }
 
 /// SMTP connection test of `[Mail]` in the elager.ini (the fallback without
@@ -6476,7 +6652,21 @@ mod login_tests {
         assert_eq!(route_right(&axum::http::Method::POST, "/settings/mail/test"), Some(crate::auth::Right::Einstellungen));
         // offers: the right of invoices, also for reading
         for m in [axum::http::Method::GET, axum::http::Method::POST, axum::http::Method::PUT, axum::http::Method::DELETE] {
-            for p in ["/sales/offers", "/sales/offers/5", "/sales/offers/5/send", "/sales/offers/5/pdf", "/sales/offers/settings"] {
+            for p in [
+                "/sales/offers",
+                "/sales/offers/5",
+                "/sales/offers/5/send",
+                "/sales/offers/5/pdf",
+                "/sales/offers/settings",
+                "/sales/offers/5/customer-ab",
+                "/sales/customer-abs",
+                "/sales/customer-abs/5",
+                "/sales/customer-abs/5/confirm",
+                "/sales/customer-abs/5/send",
+                "/sales/customer-abs/5/material",
+                "/sales/customer-abs/5/order-missing",
+                "/sales/customer-abs/settings",
+            ] {
                 assert_eq!(route_right(&m, p), Some(crate::auth::Right::Einstellungen), "{m} {p}");
             }
         }

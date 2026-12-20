@@ -1,0 +1,426 @@
+// SPDX-FileCopyrightText: 2026 ElagER contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Order confirmations to customers on SQLite: from an offer with its
+//! deviations, free and from a project, gap-free numbers, PDF, locks,
+//! reservation and missing parts, AB → invoice, cancellation and e-mail
+//! through the stub transport. Invented data, no network.
+
+use super::*;
+use crate::db::{test_db, Backend};
+use crate::domain::invoice::DIR_NAME;
+use crate::domain::offer;
+use std::str::FromStr;
+
+fn d(s: &str) -> Decimal {
+    Decimal::from_str(s).unwrap()
+}
+
+fn actor() -> Actor {
+    Actor::new("test")
+}
+
+fn year() -> i32 {
+    crate::domain::today().year()
+}
+
+fn li(name: &str, menge: &str, preis: &str) -> LineInput {
+    LineInput {
+        bezeichnung: name.into(),
+        beschreibung: None,
+        menge: d(menge),
+        einheit: None,
+        einzelpreis: d(preis),
+        ust_kategorie: None,
+        ust_stufe: None,
+        bauteilvariante_id: None,
+        projektpos_id: None,
+    }
+}
+
+fn ab_li(name: &str, menge: &str, preis: &str) -> AbLineInput {
+    AbLineInput::of(&li(name, menge, preis))
+}
+
+async fn setup(small_business: bool) -> (tempfile::TempDir, Db, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = test_db(dir.path()).await;
+    db.execute_raw(&format!(
+        "INSERT INTO elager_firma (Gueltig_Ab, Name, Strasse, PLZ, Ort, Land, Email, Steuernummer, Kleinunternehmer, Zahlungsziel_Tage) VALUES \
+         ('2020-01-01', 'Musterwerkstatt Elektronik', 'Beispielweg 1', '12345', 'Musterstadt', 'DE', 'auftrag@example.org', '123/456/78901', {}, 14)",
+        small_business as i32
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(
+        "INSERT INTO adr (ID, Bezeichnung, Strasse, PLZ, Ort, Land, EMail, KundNr, Kunde) VALUES \
+         (1, 'Erika Mustermann', 'Hauptstraße 5', '54321', 'Beispielheim', 'Deutschland', 'erika@example.com', 'K-7', 1), \
+         (2, 'Nur Lieferant', 'Weg 2', '11111', 'Ort', 'DE', NULL, NULL, 0)",
+    )
+    .await
+    .unwrap();
+    db.execute_raw(
+        "INSERT INTO elager_bankkonto (Bezeichnung, Bank, IBAN, BIC, Auf_Rechnung, Standard, Aktiv, Reihenfolge) VALUES \
+         ('Geschäftskonto', 'Beispielbank', 'DE02120300000000202051', 'BYLADEM1001', 1, 1, 1, 1)",
+    )
+    .await
+    .unwrap();
+    let store = Store { root: dir.path().join(DIR_NAME) };
+    (dir, db, store)
+}
+
+/// A device (project 40, variant 10) with a BOM: 2 × variant 11 per device,
+/// 1 × variant 12, labour and a position without variant. Stock: 5 × 11.
+async fn device(db: &Db) {
+    db.execute_raw(
+        "INSERT INTO bauteil (ID, tree_typ_ID, Bezeichnung) VALUES (1, 1, 'Verstärker'), (2, 1, 'Widerstand'), (3, 1, 'Kondensator'); \
+         INSERT INTO bauteilvariante (ID, Bauteil_ID, Bezeichnung) VALUES (10, 1, 'Fertiggerät'), (11, 2, '10k 0603'), (12, 3, '100n 0603'); \
+         INSERT INTO kiste (ID, Bezeichnung) VALUES (1, 'Kiste 1'); \
+         INSERT INTO bauteilkiste (ID, Bauteil_ID, BauteilVariante_ID, Kiste_ID, Menge, Status) VALUES (1, 2, 11, 1, 5, 0); \
+         INSERT INTO projekt (ID, Bezeichnung, VPreis, Adr_ID, BauteilVariante_ID) VALUES (40, 'Gitarrenverstärker', 499.5, 1, 10); \
+         INSERT INTO projektpos (ID, Projekt_ID, Bauteil_ID, BauteilVariante_ID, Bezeichnung, Symbol, Menge, Art) VALUES \
+         (1, 40, 2, 11, NULL, 'R1, R2', 2, 0), (2, 40, 3, 12, NULL, 'C1', 1, 0), (3, 40, NULL, NULL, 'Bestückung', NULL, 1.5, 1), \
+         (4, 40, NULL, NULL, 'Spezialbuchse', 'J1', 1, 0)",
+    )
+    .await
+    .unwrap();
+}
+
+async fn count(db: &Db, sql: &str) -> i64 {
+    db.scalar(sql, &[]).await.unwrap().as_i64().unwrap_or(0)
+}
+
+fn mat(m: &Material, v: i64) -> &MaterialLine {
+    m.zeilen.iter().find(|z| z.variante_id == v).unwrap_or_else(|| panic!("variant {v} in {m:?}"))
+}
+
+#[test]
+fn down_payment_of_kinds() {
+    assert_eq!(down_payment(Some("prozent"), Some(d("30")), d("499.50")), Some(d("149.85")));
+    assert_eq!(down_payment(Some("betrag"), Some(d("100")), d("499.50")), Some(d("100")));
+    assert_eq!(down_payment(None, None, d("1")), None);
+    assert!(check_down_payment(Some("prozent"), Some(d("101"))).is_err());
+    assert!(check_down_payment(Some("rate"), Some(d("1"))).is_err());
+    assert!(check_down_payment(None, Some(d("5"))).is_err());
+    assert_eq!(check_down_payment(None, Some(Decimal::ZERO)).unwrap(), (None, None));
+}
+
+#[tokio::test]
+async fn from_offer_with_deviations_lock_and_cancel() {
+    let (_dir, db, store) = setup(true).await;
+    let oid = offer::create(
+        &db,
+        &actor(),
+        &offer::NewOffer { adr_id: Some(1), bezeichnung: Some("Reparatur Verstärker".into()), positionen: Some(vec![li("Arbeitszeit", "2", "45"), li("Röhre EL34", "4", "20"), li("Kabel", "1", "5")]), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    assert!(from_offer(&db, &actor(), oid, false, false).await.unwrap_err().to_string().contains("Entwurf"), "a draft offer is finalized first");
+    let an = offer::finalize(&db, &store, &actor(), oid).await.unwrap().nummer;
+    let id = from_offer(&db, &actor(), oid, false, false).await.unwrap();
+    let ab = get(&db, id).await.unwrap();
+    assert_eq!(ab.status, DRAFT);
+    assert_eq!(ab.angebot_id, Some(oid));
+    assert_eq!(ab.angebot_nummer.as_deref(), Some(an.as_str()));
+    assert_eq!(ab.kunde.name, "Erika Mustermann");
+    assert_eq!(ab.positionen.len(), 3);
+    assert!(!ab.abweichungen && ab.entfallen.is_empty(), "taken over as offered");
+    assert!(ab.pruefung.is_empty(), "{:?}", ab.pruefung);
+    let err = from_offer(&db, &actor(), oid, false, false).await.unwrap_err();
+    assert!(err.to_string().contains("erneut"), "{err}");
+    let second = from_offer(&db, &actor(), oid, true, false).await.unwrap();
+    delete_draft(&db, &actor(), second).await.unwrap();
+    // the customer orders 3 hours, a substitute valve, no cable, and a new line
+    let mut lines: Vec<AbLineInput> = ab
+        .positionen
+        .iter()
+        .map(|l| AbLineInput {
+            bezeichnung: l.bezeichnung.clone(),
+            beschreibung: None,
+            menge: l.menge,
+            einheit: Some(l.einheit.clone()),
+            einzelpreis: l.einzelpreis,
+            ust_kategorie: None,
+            ust_stufe: None,
+            bauteilvariante_id: l.bauteilvariante_id,
+            projektpos_id: None,
+            angebotpos_id: l.angebotpos_id,
+            liefertermin: None,
+        })
+        .collect();
+    lines[0].menge = d("3");
+    lines[1].bezeichnung = "Röhre 6CA7".into();
+    lines[1].einzelpreis = d("22");
+    lines.pop();
+    let mut extra = ab_li("Versand", "1", "7.90");
+    extra.liefertermin = Some(crate::domain::today() + chrono::Days::new(14));
+    lines.push(extra);
+    // an offer line of another offer is refused
+    let mut foreign = lines.clone();
+    foreign[0].angebotpos_id = Some(999_999);
+    assert!(update_draft(&db, &actor(), id, &DraftPatch { positionen: Some(foreign), ..Default::default() }).await.is_err());
+    update_draft(
+        &db,
+        &actor(),
+        id,
+        &DraftPatch {
+            positionen: Some(lines),
+            kunde_bestellnr: Some(Some("PO-4711".into())),
+            liefertermin: Some(Some(crate::domain::today() + chrono::Days::new(21))),
+            anzahlung_art: Some(Some("prozent".into())),
+            anzahlung_wert: Some(Some(d("50"))),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let ab = get(&db, id).await.unwrap();
+    assert!(ab.abweichungen);
+    assert_eq!(ab.positionen[0].abweichung.as_ref().unwrap().art, vec!["menge"]);
+    assert_eq!(ab.positionen[1].abweichung.as_ref().unwrap().art, vec!["preis", "artikel"]);
+    assert!(ab.positionen[1].abweichung.as_ref().unwrap().text.contains("Ersatz für „Röhre EL34“"));
+    assert_eq!(ab.positionen[2].abweichung.as_ref().unwrap().art, vec!["neu"]);
+    assert_eq!(ab.entfallen, vec!["Pos. 3 Kabel".to_string()]);
+    // 3 × 45 + 4 × 22 + 7.90 = 230.90, half of it as down payment
+    assert_eq!(ab.summen.brutto, d("230.90"));
+    assert_eq!(ab.anzahlung_betrag, Some(d("115.45")));
+    // a past delivery date blocks confirming
+    db.execute_raw(&format!("UPDATE elager_kundenab SET Liefertermin = '2000-01-01' WHERE ID = {id}")).await.unwrap();
+    assert!(get(&db, id).await.unwrap().pruefung.iter().any(|p| p.contains("Vergangenheit")));
+    assert!(confirm(&db, &store, &actor(), id).await.is_err());
+    update_draft(&db, &actor(), id, &DraftPatch { liefertermin: Some(Some(crate::domain::today() + chrono::Days::new(21))), ..Default::default() }).await.unwrap();
+    let pv = preview(&db, &store, id, "test").await.unwrap();
+    assert!(pv.starts_with(b"%PDF-"));
+    let c = confirm(&db, &store, &actor(), id).await.unwrap();
+    assert_eq!(c.nummer, format!("AB{}-0001", year()));
+    assert_eq!(c.anzahlung_betrag, Some(d("115.45")));
+    assert_eq!(c.reservierungen, 0, "no part variants");
+    let (name, bytes) = pdf(&db, &store, id).await.unwrap();
+    assert_eq!(name, format!("AB{}-0001.pdf", year()));
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert_eq!(offer::get(&db, oid).await.unwrap().status, offer::ACCEPTED, "the offer is accepted with the AB");
+    let ab = get(&db, id).await.unwrap();
+    assert_eq!((ab.status.as_str(), ab.summe_brutto), (CONFIRMED, Some(d("230.90"))));
+    assert_eq!(ab.einleitung.as_deref(), Some(DEFAULT_INTRO), "the printed text is kept");
+    assert!(ab.abweichungen, "deviations stay visible after confirming");
+    // locked: no change through ElagER or SQL
+    assert!(update_draft(&db, &actor(), id, &DraftPatch { bezeichnung: Some("Neu".into()), ..Default::default() }).await.is_err());
+    assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Kunde_Name = 'X' WHERE ID = {id}")).await.is_err(), "header locked");
+    assert!(db.execute_raw("UPDATE elager_kundenabpos SET Menge = 9").await.is_err(), "lines locked");
+    assert!(db.execute_raw(&format!("DELETE FROM elager_kundenab WHERE ID = {id}")).await.is_err(), "never deleted");
+    assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Status = 'Entwurf' WHERE ID = {id}")).await.is_err(), "no way back");
+    assert!(delete_draft(&db, &actor(), id).await.is_err());
+    assert!(confirm(&db, &store, &actor(), id).await.is_err(), "only once");
+    // cancelling: final, the number stays used
+    let s = cancel(&db, &actor(), id, Some("Kunde hat abgesagt")).await.unwrap();
+    assert_eq!((s.status.as_str(), s.storno_grund.as_deref()), (CANCELLED, Some("Kunde hat abgesagt")));
+    assert!(cancel(&db, &actor(), id, None).await.is_err(), "once");
+    assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Status = 'bestaetigt' WHERE ID = {id}")).await.is_err(), "storniert is final");
+    assert!(to_invoice(&db, &actor(), id, false).await.is_err(), "no invoice from a cancelled AB");
+    // a cancelled AB does not block a new one for the offer
+    let next = from_offer(&db, &actor(), oid, false, false).await.unwrap();
+    assert!(cancel(&db, &actor(), next, None).await.unwrap_err().to_string().contains("gelöscht"), "a draft is deleted, not cancelled");
+    assert_eq!(confirm(&db, &store, &actor(), next).await.unwrap().nummer, format!("AB{}-0002", year()));
+    let rows = list(&db, &ListFilter { angebot_id: Some(oid), ..Default::default() }).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let rows = list(&db, &ListFilter { status: Some(CANCELLED.into()), ..Default::default() }).await.unwrap();
+    assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![id]);
+}
+
+#[tokio::test]
+async fn project_material_reservation_and_invoice() {
+    let (_dir, db, store) = setup(false).await;
+    device(&db).await;
+    assert!(create(&db, &actor(), &NewAb { adr_id: Some(2), positionen: Some(vec![ab_li("X", "1", "1")]), ..Default::default() }).await.unwrap_err().to_string().contains("nicht als Kunde"));
+    // two devices from the project: the BOM twice
+    let a = create(&db, &actor(), &NewAb { projekt_id: Some(40), kunde_bestellnr: Some("B-1".into()), ..Default::default() }).await.unwrap();
+    update_draft(&db, &actor(), a, &DraftPatch { fertigung_menge: Some(Some(d("2"))), ..Default::default() }).await.unwrap();
+    let ab = get(&db, a).await.unwrap();
+    assert_eq!(ab.adr_id, Some(1), "the project's customer");
+    assert_eq!(ab.positionen.len(), 1);
+    assert_eq!(ab.positionen[0].bauteilvariante_id, Some(10));
+    assert!(ab.positionen[0].abweichung.is_none(), "no offer, nothing to compare");
+    let m = material(&db, a).await.unwrap();
+    assert!(!m.reserviert);
+    assert!(m.zeilen.iter().all(|z| z.variante_id != 10), "the device itself is built: {m:?}");
+    assert_eq!((mat(&m, 11).bedarf, mat(&m, 11).fehlt), (d("4"), d("0")));
+    assert_eq!((mat(&m, 12).bedarf, mat(&m, 12).fehlt), (d("2"), d("2")));
+    assert_eq!(m.ohne_variante, vec!["Spezialbuchse".to_string()]);
+    assert!(!m.vollstaendig);
+    let c = confirm(&db, &store, &actor(), a).await.unwrap();
+    assert_eq!(c.reservierungen, 2);
+    assert!(c.material.as_ref().unwrap().reserviert);
+    assert_eq!(count(&db, &format!("SELECT COUNT(*) FROM elager_kundenab_reservierung WHERE KundenAB_ID = {a} AND Status = 'aktiv'")).await, 2);
+    // EleLa's reserved quantity is not touched
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM bauteilkiste WHERE MengeRes IS NOT NULL").await, 0);
+    // a second AB: first come first served
+    let mut l = ab_li("Widerstand 10k", "3", "0.10");
+    l.bauteilvariante_id = Some(11);
+    let b = create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![l]), ..Default::default() }).await.unwrap();
+    let m = material(&db, b).await.unwrap();
+    assert_eq!((mat(&m, 11).reserviert_andere, mat(&m, 11).fehlt), (d("4"), d("2")));
+    confirm(&db, &store, &actor(), b).await.unwrap();
+    let m = material(&db, b).await.unwrap();
+    assert_eq!((mat(&m, 11).reserviert, mat(&m, 11).fehlt), (d("3"), d("2")));
+    let m = material(&db, a).await.unwrap();
+    assert_eq!(mat(&m, 11).fehlt, d("0"), "the earlier AB keeps its claim");
+    // missing parts go on the order list only on request
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM bestellen").await, 0);
+    let created = order_missing(&db, &actor(), a, Some(&[12])).await.unwrap();
+    assert_eq!(created.len(), 1);
+    let o = db.query_one("SELECT BauteilVariante_ID, Projekt_ID, Status FROM bestellen", &[]).await.unwrap().unwrap();
+    assert_eq!((o.int("bauteilvariante_id"), o.int("projekt_id"), o.int("status")), (Some(12), Some(40), Some(0)));
+    // reservation rows only end, never change otherwise
+    assert!(db.execute_raw("UPDATE elager_kundenab_reservierung SET Menge = 1").await.is_err());
+    assert!(db.execute_raw("DELETE FROM elager_kundenab_reservierung").await.is_err());
+    assert!(reserve(&db, &actor(), a).await.is_err(), "already reserved");
+    let m = release(&db, &actor(), a).await.unwrap();
+    assert!(!m.reserviert);
+    assert!(reserve(&db, &actor(), a).await.unwrap().reserviert);
+    // AB → invoice: two clicks make one invoice
+    let who = actor();
+    let (x, y) = tokio::join!(to_invoice(&db, &who, a, false), to_invoice(&db, &who, a, false));
+    assert!(x.is_ok() != y.is_ok(), "exactly one invoice: {x:?} {y:?}");
+    let rid = x.or(y).unwrap();
+    let inv = invoice::get(&db, rid).await.unwrap();
+    assert_eq!(inv.status, invoice::DRAFT);
+    assert_eq!(inv.auftrag_nummer.as_deref(), Some(c.nummer.as_str()));
+    assert_eq!(inv.projekt_id, Some(40));
+    assert_eq!(inv.summen.brutto, get(&db, a).await.unwrap().summe_brutto.unwrap());
+    let ab = get(&db, a).await.unwrap();
+    assert_eq!(ab.status, INVOICED);
+    assert_eq!(ab.rechnungen.iter().map(|r| r.id).collect::<Vec<_>>(), vec![rid]);
+    assert!(ab.reservierungen.iter().all(|r| r.status == "aufgeloest"), "released with the invoice");
+    let m = material(&db, b).await.unwrap();
+    assert_eq!(mat(&m, 11).fehlt, d("0"), "the stock is free for the next AB");
+    assert!(cancel(&db, &actor(), a, None).await.unwrap_err().to_string().contains("Rechnung"), "not while its invoice is valid");
+    let pv = invoice::preview_as(&db, &store, rid, "test").await.unwrap();
+    assert!(pv.starts_with(b"%PDF-"));
+    // deleting the invoice draft brings the AB back
+    invoice::delete_draft(&db, &actor(), rid).await.unwrap();
+    assert_eq!(get(&db, a).await.unwrap().status, CONFIRMED);
+    let rid = to_invoice(&db, &actor(), a, false).await.unwrap();
+    let issued = invoice::issue(&db, &store, &actor(), rid).await.unwrap();
+    assert!(issued.nummer.starts_with("RE"));
+    assert!(to_invoice(&db, &actor(), a, false).await.is_err(), "second invoice only on request");
+    let rows = list(&db, &ListFilter { projekt_id: Some(40), ..Default::default() }).await.unwrap();
+    assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a]);
+}
+
+#[tokio::test]
+async fn numbers_are_gap_free_under_load() {
+    let (_dir, db, store) = setup(true).await;
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        ids.push(create(&db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![ab_li(&format!("Teil {i}"), "1", "10")]), ..Default::default() }).await.unwrap());
+    }
+    // a refused confirmation takes no number
+    let empty = create(&db, &actor(), &NewAb { adr_id: Some(1), ..Default::default() }).await.unwrap();
+    assert!(confirm(&db, &store, &actor(), empty).await.unwrap_err().to_string().contains("keine Positionen"));
+    let who = actor();
+    let (a, b, c, e) = tokio::join!(
+        confirm(&db, &store, &who, ids[0]),
+        confirm(&db, &store, &who, ids[1]),
+        confirm(&db, &store, &who, ids[2]),
+        confirm(&db, &store, &who, ids[3])
+    );
+    let mut n: Vec<String> = [a, b, c, e].into_iter().map(|r| r.unwrap().nummer).collect();
+    n.sort();
+    assert_eq!(n, (1..=4).map(|i| format!("AB{}-{i:04}", year())).collect::<Vec<_>>());
+    // offers and invoices keep their own ranges
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM elager_rechnung").await, 0);
+}
+
+#[tokio::test]
+async fn settings_and_mail() {
+    let (_dir, db, store) = setup(true).await;
+    assert_eq!(settings(&db).await.unwrap(), Settings::default());
+    let s = Settings { mail_betreff: Some("Ihre Bestellung – AB {{nummer}}".into()), ..Default::default() };
+    assert_eq!(save_settings(&db, &actor(), &s).await.unwrap(), s);
+    let id = create(
+        &db,
+        &actor(),
+        &NewAb { adr_id: Some(1), liefertermin: Some(crate::domain::today() + chrono::Days::new(7)), positionen: Some(vec![ab_li("Gerät", "1", "50")]), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    let p = prepare(&db, Default::default(), &actor(), id).await.unwrap();
+    assert!(p.entwurf);
+    assert_eq!((p.an.as_str(), p.an_quelle.as_str()), ("erika@example.com", "adresse"));
+    assert_eq!(p.betreff, "Ihre Bestellung – AB {{nummer}}");
+    let (cfg, stub) = crate::mail::Config::stub("auftrag@example.org", true);
+    let req = SendRequest { confirm: true, ..Default::default() };
+    assert!(send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { confirm: false, ..req.clone() }).await.is_err());
+    let err = send(&db, &store, Ok(cfg.clone()), &actor(), id, &req).await.unwrap_err();
+    assert!(err.to_string().contains("bestaetigen"), "{err}");
+    // a bad recipient never confirms the draft
+    assert!(send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { an: Some("kein-empfaenger".into()), bestaetigen: true, ..req.clone() }).await.is_err());
+    assert_eq!(get(&db, id).await.unwrap().status, DRAFT);
+    let r = send(&db, &store, Ok(cfg.clone()), &actor(), id, &SendRequest { bestaetigen: true, ..req.clone() }).await.unwrap();
+    assert_eq!(r.nummer, format!("AB{}-0001", year()));
+    assert_eq!(r.bcc.as_deref(), Some("auftrag@example.org"));
+    let msgs = stub.messages().await;
+    assert_eq!(msgs.len(), 1);
+    assert!(msgs[0].1.contains(&format!("AB AB{}-0001", year())), "placeholders filled after confirming");
+    assert!(msgs[0].0.to().iter().any(|a| a.to_string() == "auftrag@example.org"), "BCC in the envelope");
+    let o = get(&db, id).await.unwrap();
+    assert_eq!(o.status, CONFIRMED);
+    assert!(o.versendet);
+    assert_eq!(o.versand.len(), 1);
+    assert!(send(&db, &store, Ok(cfg.clone()), &actor(), id, &req).await.is_err(), "again only on request");
+    let (bad, _) = crate::mail::Config::stub("auftrag@example.org", false);
+    assert!(send(&db, &store, Ok(bad), &actor(), id, &SendRequest { erneut: true, bcc: Some(false), ..req.clone() }).await.is_err());
+    let l = get(&db, id).await.unwrap().versand;
+    assert!(l.len() == 2 && !l[0].ok && l[1].ok, "{l:?}");
+    assert!(db.execute_raw("DELETE FROM elager_kundenab_versand").await.is_err(), "append-only");
+    cancel(&db, &actor(), id, None).await.unwrap();
+    assert!(send(&db, &store, Ok(cfg), &actor(), id, &SendRequest { erneut: true, ..req }).await.unwrap_err().to_string().contains("storniert"));
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL and MariaDB (called by invoice_tests::server_suite after the
+// offer suite: company, adr 1 and EleLa's kosten exist)
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn server_suite(db: &Db, store: &Store) {
+    assert!(matches!(db.backend, Backend::Postgres | Backend::MySql));
+    let oid = offer::create(db, &actor(), &offer::NewOffer { adr_id: Some(1), positionen: Some(vec![li("Reparatur", "2", "60.25"), li("Kabel", "1", "5")]), ..Default::default() })
+        .await
+        .unwrap();
+    offer::finalize(db, store, &actor(), oid).await.unwrap();
+    let id = from_offer(db, &actor(), oid, false, false).await.unwrap();
+    let ab = get(db, id).await.unwrap();
+    let mut lines: Vec<AbLineInput> = ab
+        .positionen
+        .iter()
+        .map(|l| AbLineInput { angebotpos_id: l.angebotpos_id, ..ab_li(&l.bezeichnung, &l.menge.to_string(), &l.einzelpreis.to_string()) })
+        .collect();
+    lines[0].menge = d("3");
+    lines.pop();
+    update_draft(db, &actor(), id, &DraftPatch { positionen: Some(lines), anzahlung_art: Some(Some("betrag".into())), anzahlung_wert: Some(Some(d("50"))), ..Default::default() })
+        .await
+        .unwrap();
+    let ab = get(db, id).await.unwrap();
+    assert_eq!(ab.positionen[0].abweichung.as_ref().unwrap().art, vec!["menge"]);
+    assert_eq!(ab.entfallen.len(), 1);
+    let c = confirm(db, store, &actor(), id).await.unwrap();
+    assert_eq!(c.nummer, format!("AB{}-0001", year()));
+    assert_eq!(c.anzahlung_betrag, Some(d("50")));
+    assert_eq!(get(db, id).await.unwrap().summe_brutto, Some(d("180.75")));
+    assert!(db.execute_raw(&format!("UPDATE elager_kundenab SET Kunde_Name = 'X' WHERE ID = {id}")).await.is_err(), "locked");
+    assert!(db.execute_raw("UPDATE elager_kundenabpos SET Menge = 9").await.is_err(), "lines locked");
+    let (cfg, stub) = crate::mail::Config::stub("rechnung@example.org", true);
+    db.execute_raw("UPDATE adr SET EMail = 'erika@example.com' WHERE ID = 1").await.unwrap();
+    send(db, store, Ok(cfg), &actor(), id, &SendRequest { confirm: true, ..Default::default() }).await.unwrap();
+    assert_eq!(stub.messages().await.len(), 1);
+    let rid = to_invoice(db, &actor(), id, false).await.unwrap();
+    assert_eq!(invoice::get(db, rid).await.unwrap().auftrag_nummer.as_deref(), Some(c.nummer.as_str()));
+    assert_eq!(get(db, id).await.unwrap().status, INVOICED);
+    invoice::delete_draft(db, &actor(), rid).await.unwrap();
+    assert_eq!(get(db, id).await.unwrap().status, CONFIRMED);
+    assert_eq!(cancel(db, &actor(), id, Some("Test")).await.unwrap().status, CANCELLED);
+    let draft = create(db, &actor(), &NewAb { adr_id: Some(1), positionen: Some(vec![ab_li("X", "1", "1")]), ..Default::default() }).await.unwrap();
+    assert!(material(db, draft).await.unwrap().zeilen.is_empty());
+    delete_draft(db, &actor(), draft).await.unwrap();
+    assert!(list(db, &Default::default()).await.unwrap().iter().all(|r| r.id != draft));
+}

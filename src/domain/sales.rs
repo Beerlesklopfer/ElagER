@@ -33,6 +33,8 @@ pub enum DocKind {
     Booking,
     /// incoming document, an expense (`domain::incoming`)
     IncomingDoc,
+    /// order confirmation to a customer (`domain::customer_ab`)
+    CustomerAb,
 }
 
 impl DocKind {
@@ -46,6 +48,7 @@ impl DocKind {
             DocKind::Offer => "Angebot",
             DocKind::Booking => "Buchung",
             DocKind::IncomingDoc => "Eingangsbeleg",
+            DocKind::CustomerAb => "Auftragsbestätigung",
         }
     }
 
@@ -59,6 +62,7 @@ impl DocKind {
             DocKind::Offer => "AN",
             DocKind::Booking => "BU",
             DocKind::IncomingDoc => "EB",
+            DocKind::CustomerAb => "AB",
         }
     }
 

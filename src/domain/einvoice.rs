@@ -184,6 +184,9 @@ pub struct Doc {
     pub einleitung: String,
     /// number of the offer the invoice comes from (printed as "Bezug: Angebot …")
     pub angebot: Option<String>,
+    /// number of the order confirmation the invoice comes from (printed as
+    /// "Bezug: Auftragsbestätigung …", `domain::customer_ab`)
+    pub auftrag: Option<String>,
     /// the clerk (printed as "Ihr Ansprechpartner: …", seller contact in the XML)
     pub kontakt: Option<Contact>,
     /// the text after "Ihr Ansprechpartner:" (`clerk::line`, also the function)
@@ -797,6 +800,7 @@ pub fn template_data(doc: &Doc) -> serde_json::Value {
         "projekt": doc.projekt.as_deref().map(str::trim).filter(|p| !p.is_empty()),
         "einleitung": doc.einleitung.trim(),
         "angebot": doc.angebot.as_deref().map(str::trim).filter(|a| !a.is_empty()),
+        "auftrag": doc.auftrag.as_deref().map(str::trim).filter(|a| !a.is_empty()),
         "ansprechpartner": doc.ansprechpartner.as_deref().map(str::trim).filter(|a| !a.is_empty()),
         "kundennr": Some(doc.kaeufer.id.trim()).filter(|k| !k.is_empty()),
         // abroad: last line of the address, country name in capitals (DIN 5008)

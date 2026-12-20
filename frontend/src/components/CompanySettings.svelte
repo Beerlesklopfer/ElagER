@@ -13,6 +13,7 @@
   import { vatIdError, taxNumberError } from '../lib/company.js';
   import BankAccounts from './BankAccounts.svelte';
   import OfferSettings from './OfferSettings.svelte';
+  import CustomerAbSettings from './CustomerAbSettings.svelte';
   import DatevSettings from './DatevSettings.svelte';
 
   let { dirty = $bindable(0) } = $props();
@@ -316,6 +317,10 @@
 
 <section class="panel">
   <OfferSettings />
+</section>
+
+<section class="panel">
+  <CustomerAbSettings />
 </section>
 
 <section class="panel">

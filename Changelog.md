@@ -4,6 +4,22 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-20 – Auftragsbestätigung an Kunden (`feat/kunden-ab`)
+
+- **Verkauf → Auftragsbestätigungen** (neuer Reiter neben Angebote und Rechnungen, `#/sales/abs`): Auftragsbestätigungen **an Kunden** mit Liste, Editor, PDF-Vorschau, Versand. Getrennt von den Auftragsbestätigungen der Lieferanten (`list_order_confirmations`).
+- **Aus dem Angebot mit einem Klick:** Im abgeschlossenen Angebot legt **Auftragsbestätigung erstellen** einen Entwurf mit Kunde, Projekt, Positionen, Preisen und Texten an („Unser Angebot AN…“); eine zweite AB zum selben Angebot nur nach Rückfrage. Frei oder aus einem Projekt wie bei Rechnungen (Gerät, Stückliste, keine).
+- **Inhalt:** Bestellnummer und -datum des Kunden, **Liefertermin** für die ganze AB und je Position, **Anzahlung** als Betrag oder Prozent (auf der AB ausgewiesen), Geräte zu fertigen (Stückliste des Projekts).
+- **Abweichungen vom Angebot** (Menge, Preis, Ersatzartikel, neue und entfallene Positionen) werden beim Lesen verglichen und in Oberfläche und PDF mit ◆ markiert.
+- **Bestätigen:** lückenloser Nummernkreis `AB<Jahr>-<NNNN>` (wie Rechnungen und Angebote), heutige Steuersätze, Sachbearbeiter, PDF `auftragsbestaetigungen/<Jahr>/<Nummer>.pdf` (Vorlage `assets/invoice/auftragsbestaetigung.typ`, eigene unter `vorlage/auftragsbestaetigung.typ`), offenes Angebot → angenommen. Danach gesperrt (auch per SQL); Status `bestaetigt` → `berechnet` / `storniert`; ein geänderter Auftrag ist eine neue AB.
+- **Material:** Beim Bestätigen reserviert ElagER den Bedarf (Positionen mit Variante, Stückliste × Stückzahl) in einer eigenen Tabelle, wer zuerst bestätigt, hat Vorrang; keine Lagerbuchung, EleLas `MengeRes` bleibt unberührt. Abschnitt **Material** mit Bedarf, Bestand, Ansprüchen anderer ABs und Fehlmengen; **Fehlendes bestellen** setzt nur auf Knopfdruck Bestellzeilen an. Rechnung und Storno lösen die Reservierung.
+- **E-Mail** wie bei Angeboten: Vorlage mit `{{…}}`-Platzhaltern (Einstellungen → Betrieb → Auftragsbestätigungen), BCC, Versandprotokoll, persönliches Postfach und Sachbearbeiter, Ablage im Projektordner; ein Entwurf wird vor dem Versand bestätigt.
+- **Rechnung aus der AB:** Rechnungsentwurf mit allen Positionen und „Bezug: Auftragsbestätigung AB…“ im PDF (neben dem Angebotsbezug); die AB wird `berechnet`. Wird der Entwurf gelöscht, ist die AB wieder `bestaetigt`.
+- **Projekt:** Reiter **Auftragsbestätigungen** zeigt die ABs des Projekts.
+- **Buchhaltung:** Eine AB bucht nichts (docs/BUCHHALTUNG.md); Anzahlungsrechnung als offener Punkt in PLAN.md.
+- **REST** `/api/sales/customer-abs…`, `POST /api/sales/offers/{id}/customer-ab`; **MCP** 12 neue Werkzeuge (`list_customer_abs`, `get_customer_ab`, `create_customer_ab`, `update_customer_ab_draft`, `customer_ab_pdf`, `confirm_customer_ab`, `send_customer_ab_email`, `offer_to_customer_ab`, `customer_ab_to_invoice`, `cancel_customer_ab`, `customer_ab_material`, `customer_ab_order_missing`; schreibende und sendende nur mit `confirm: true`), zusammen 226.
+- **DDL v50** (`src/db/ddl_ab.rs`): `elager_kundenab`, `elager_kundenabpos`, `elager_kundenab_versand`, `elager_kundenab_vorgabe`, `elager_kundenab_reservierung`, `elager_kundenab_rechnung` mit Sperr-Triggern; Nummernkreis-Art `Auftragsbestätigung`.
+- **Handbuch:** neue Seite „Verkauf: Auftragsbestätigungen“; Angebote, Rechnungen, KI und MCP ergänzt; docs/DATENMODELL.md.
+
 ### 2026-12-20 – Logo auch für macOS und im README (`feat/logo-rest`)
 
 - **macOS:** Die Link-App (`ElageR-Link.app` im macOS-Paket von elager-cli) zeigt das Logo „ER als Leiterbahn“ statt des Skript-Symbols: `packaging/macos/applet.icns` (16–1024 px, aus `assets/logo/elager-mark.svg` gerendert), `build-app.sh` legt es nach `Contents/Resources/applet.icns`.
