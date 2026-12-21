@@ -8,8 +8,10 @@
 //! * **Chart** (`elager_konto`, DDL v38, `db::ddl_ledger`): every account of a
 //!   chart with designation, type and the line of the Anlage EÜR. Built in:
 //!   `data/kontenrahmen/*_konten.csv`; missing accounts are added at every
-//!   install and upgrade, existing ones are never changed. Only the type and
-//!   the EÜR line are editable (the tax adviser checks both).
+//!   install and upgrade, existing ones are never changed by an upgrade. The
+//!   administration (designation, type, EÜR line, own accounts, deactivating,
+//!   the flag "Steuerberater prüft", template sync, CSV) is `domain::chart`
+//!   (PLAN J7, DDL v48).
 //! * **Manual bookings** (own receipt, `Belegart` `Eigenbeleg`, the booking
 //!   number is the document number): a free booking debit to credit, or one
 //!   of the templates (private withdrawal, private deposit of money, money in
@@ -85,9 +87,33 @@ pub struct ChartRow {
     pub klasse: Option<i64>,
     pub euer_zeile: Option<String>,
     pub quelle: String,
+    /// the tax adviser should check the account (column `StB_Pruefen`, or the
+    /// suffix " (Steuerberater prüft)" of an older file)
+    pub pruefen: bool,
+    /// column `Aktiv` of an export (None: not given)
+    pub aktiv: Option<bool>,
 }
 
-fn check_type(t: &str) -> Result<Option<String>> {
+/// A yes/no field of a CSV: 1, ja, j, yes, y, true, x → true; 0, nein, n, no,
+/// false, empty → false.
+pub(crate) fn csv_flag(s: &str) -> Result<bool> {
+    match s.trim().to_lowercase().as_str() {
+        "1" | "ja" | "j" | "yes" | "y" | "true" | "wahr" | "x" => Ok(true),
+        "" | "0" | "nein" | "n" | "no" | "false" | "falsch" => Ok(false),
+        x => Err(invalid(format!("„{x}“ ist kein Ja/Nein-Wert (1 oder 0)"))),
+    }
+}
+
+/// Splits the suffix " (Steuerberater prüft)" off a designation (exactly that
+/// text at the end): (designation, flag).
+pub fn split_flag(name: &str) -> (String, bool) {
+    match name.trim().strip_suffix(crate::db::ddl_konten::SUFFIX) {
+        Some(n) if !n.trim().is_empty() => (n.trim_end().to_string(), true),
+        _ => (name.trim().to_string(), false),
+    }
+}
+
+pub(crate) fn check_type(t: &str) -> Result<Option<String>> {
     let t = t.trim().to_lowercase();
     match t.as_str() {
         "" => Ok(None),
@@ -97,8 +123,30 @@ fn check_type(t: &str) -> Result<Option<String>> {
 }
 
 /// Parses a full-chart CSV (`;`, header `Kontenrahmen;Konto;Bezeichnung;Typ;
-/// Klasse;EUER_Zeile;Quelle`, `#` lines are comments). Err names the line.
+/// Klasse;EUER_Zeile;Quelle`, optional `StB_Pruefen` and `Aktiv`; `#` lines
+/// are comments). A designation ending in " (Steuerberater prüft)" sets the
+/// flag instead. Err names the line.
 pub fn parse_chart_csv(text: &str) -> Result<Vec<ChartRow>> {
+    parse_chart_rows(text, false)
+}
+
+/// A cell a spreadsheet would take for a formula.
+pub(crate) fn formula_like(s: &str) -> bool {
+    s.starts_with(['=', '+', '-', '@'])
+}
+
+/// Takes off the `'` the export puts before a formula-like cell (see
+/// `chart::csv_field`): only a `'` followed by `=`, `+`, `-`, `@` or `'` + one of those.
+pub(crate) fn unguard_cell(s: &str) -> &str {
+    match s.strip_prefix('\'') {
+        Some(r) if formula_like(r) || r.strip_prefix('\'').is_some_and(formula_like) => r,
+        _ => s,
+    }
+}
+
+/// [`parse_chart_csv`]; `dup_ok`: a chart/account pair may come twice (the
+/// import refuses the later rows one by one).
+pub(crate) fn parse_chart_rows(text: &str, dup_ok: bool) -> Result<Vec<ChartRow>> {
     let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
     let (_, head) = lines.next().ok_or_else(|| invalid("CSV ist leer"))?;
     let cols: Vec<String> = sales_company::csv_fields(head, ';').into_iter().map(|c| c.to_lowercase()).collect();
@@ -110,20 +158,22 @@ pub fn parse_chart_csv(text: &str) -> Result<Vec<ChartRow>> {
     let mut seen = std::collections::HashSet::new();
     for (n, line) in lines {
         let f = sales_company::csv_fields(line, ';');
-        let get = |i: Option<usize>| i.and_then(|i| f.get(i)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let get = |i: Option<usize>| i.and_then(|i| f.get(i)).map(|s| unguard_cell(s.trim()).trim().to_string()).filter(|s| !s.is_empty());
         let row = (|| -> Result<ChartRow> {
             Ok(ChartRow {
                 kontenrahmen: sales_company::check_chart(&get(Some(ik)).unwrap_or_default())?,
                 konto: sales_company::check_account(&get(Some(ikt)).unwrap_or_default())?,
-                bezeichnung: get(at("bezeichnung")).map(|b| b.chars().take(250).collect()),
+                bezeichnung: get(at("bezeichnung")).map(|b| split_flag(&b).0.chars().take(250).collect()),
                 typ: check_type(&get(at("typ")).unwrap_or_default())?,
                 klasse: get(at("klasse")).map(|k| k.parse::<i64>().map_err(|_| invalid(format!("Klasse „{k}“ ist keine Zahl")))).transpose()?,
                 euer_zeile: get(at("euer_zeile")).map(|b| b.chars().take(150).collect()),
                 quelle: get(at("quelle")).unwrap_or_else(|| "import".into()).chars().take(20).collect(),
+                pruefen: csv_flag(&get(at("stb_pruefen")).unwrap_or_default())? || get(at("bezeichnung")).is_some_and(|b| split_flag(&b).1),
+                aktiv: get(at("aktiv")).map(|a| csv_flag(&a)).transpose()?,
             })
         })()
         .map_err(|e| invalid(format!("CSV Zeile {}: {e}", n + 1)))?;
-        if !seen.insert((row.kontenrahmen.clone(), row.konto.clone())) {
+        if !seen.insert((row.kontenrahmen.clone(), row.konto.clone())) && !dup_ok {
             return Err(invalid(format!("CSV Zeile {}: {} / {} steht doppelt", n + 1, row.kontenrahmen, row.konto)));
         }
         out.push(row);
@@ -149,11 +199,38 @@ pub struct Account {
     pub quelle: Option<String>,
     /// booking cases of the mapping that use the account
     pub buchungsfaelle: Vec<String>,
+    /// false: deactivated (v48) – not for new bookings or mappings, the reports keep it
+    pub aktiv: bool,
+    /// the tax adviser should check it (v48, `StB_Pruefen`)
+    pub stb_pruefen: bool,
+    /// the journal has bookings on it (filled by [`accounts`] and `chart`)
+    pub bebucht: bool,
+    /// the account comes from the shipped template (`data/kontenrahmen`)
+    pub vorlage: bool,
+    /// fields that differ from the template values the row was last aligned
+    /// with (bezeichnung, typ, euer_zeile, stb_pruefen): the user's own changes
+    pub geaendert: Vec<String>,
 }
 
 const COLS: &str = "ID, Kontenrahmen, Konto, Bezeichnung, Typ, Klasse, EUER_Zeile, Quelle";
+const COLS_V48: &str = ", Aktiv, StB_Pruefen, Vorlage_Stand, Vorlage_Bezeichnung, Vorlage_Typ, Vorlage_EUER_Zeile, Vorlage_Pruefen";
 
-fn account_of(r: &Row) -> Account {
+/// The columns of `elager_konto` this schema has (without v48 on an older,
+/// read-only database).
+pub(crate) fn cols(schema: &Schema) -> String {
+    if has_v48(schema) {
+        format!("{COLS}{COLS_V48}")
+    } else {
+        COLS.to_string()
+    }
+}
+
+/// The chart administration columns exist (DDL v48).
+pub fn has_v48(schema: &Schema) -> bool {
+    schema.has_col(TABLE, "aktiv") && schema.has_col(TABLE, "vorlage_stand")
+}
+
+pub(crate) fn account_of(r: &Row) -> Account {
     let t = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     Account {
         id: r.int("id").unwrap_or_default(),
@@ -165,7 +242,31 @@ fn account_of(r: &Row) -> Account {
         euer_zeile: t("euer_zeile"),
         quelle: t("quelle"),
         buchungsfaelle: Vec::new(),
+        aktiv: r.int("aktiv").is_none_or(|a| a != 0),
+        stb_pruefen: r.int("stb_pruefen").is_some_and(|a| a != 0),
+        bebucht: false,
+        vorlage: false,
+        geaendert: changed_fields(r),
     }
+}
+
+/// The fields of a row that differ from its stored template values (none
+/// while they are unknown, `Vorlage_Stand` 0).
+fn changed_fields(r: &Row) -> Vec<String> {
+    if r.int("vorlage_stand").unwrap_or(0) == 0 {
+        return Vec::new();
+    }
+    let t = |k: &str| r.text(k).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let mut v = Vec::new();
+    for (f, cur, tpl) in [("bezeichnung", "bezeichnung", "vorlage_bezeichnung"), ("typ", "typ", "vorlage_typ"), ("euer_zeile", "euer_zeile", "vorlage_euer_zeile")] {
+        if t(cur) != t(tpl) {
+            v.push(f.to_string());
+        }
+    }
+    if (r.int("stb_pruefen").unwrap_or(0) != 0) != (r.int("vorlage_pruefen").unwrap_or(0) != 0) {
+        v.push("stb_pruefen".into());
+    }
+    v
 }
 
 /// Type of an account from the booking cases it serves in the mapping (for
@@ -175,7 +276,7 @@ pub(crate) fn is_bank_case(case: &str) -> bool {
     case.strip_prefix("bank_").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-fn type_of_case(case: &str) -> Option<&'static str> {
+pub(crate) fn type_of_case(case: &str) -> Option<&'static str> {
     match case {
         c if c.starts_with("erloese_") || c.starts_with("skonto_") => Some(INCOME),
         c if c.starts_with("aufwand_") => Some(EXPENSE),
@@ -183,6 +284,8 @@ fn type_of_case(case: &str) -> Option<&'static str> {
         // fixed assets (v47): the asset account and the depreciation
         "afa" => Some(EXPENSE),
         "anlage" => Some(ASSET),
+        // prepayments to suppliers (Geleistete Anzahlungen, v49)
+        "anzahlung" => Some(ASSET),
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
         c if is_bank_case(c) => Some(ASSET),
         "verbindlichkeiten" | "umsatzsteuer_19" | "umsatzsteuer_7" | "privateinlage" | "privatentnahme" => Some(LIABILITY),
@@ -210,7 +313,7 @@ impl ChartInfo {
     pub(crate) async fn load(tx: &mut Tx) -> Result<ChartInfo> {
         let mut info = ChartInfo::default();
         if available(&tx.schema) {
-            for r in tx.query(&format!("SELECT {COLS} FROM {TABLE}"), &[]).await? {
+            for r in tx.query(&format!("SELECT {} FROM {TABLE}", cols(&tx.schema)), &[]).await? {
                 let a = account_of(&r);
                 info.accounts.insert((a.kontenrahmen.clone(), a.konto.clone()), a);
             }
@@ -357,6 +460,24 @@ pub struct AccountFilter {
     /// number or part of the designation
     pub q: Option<String>,
     pub typ: Option<String>,
+    /// class (first digit)
+    #[serde(default)]
+    pub klasse: Option<i64>,
+    /// line of the Anlage EÜR (exact; "-" = none)
+    #[serde(default)]
+    pub euer_zeile: Option<String>,
+    /// origin (`Quelle`: scka, gnucash, elager, eigen, zuordnung, import …)
+    #[serde(default)]
+    pub herkunft: Option<String>,
+    /// with (true) or without (false) bookings in the journal
+    #[serde(default)]
+    pub bebucht: Option<bool>,
+    /// active (true) or deactivated (false); default all
+    #[serde(default)]
+    pub aktiv: Option<bool>,
+    /// only accounts flagged (true) or not flagged (false) "Steuerberater prüft"
+    #[serde(default)]
+    pub stb_pruefen: Option<bool>,
     pub limit: Option<i64>,
 }
 
@@ -372,16 +493,47 @@ pub async fn current_chart(db: &Db) -> Result<String> {
         .unwrap_or_else(|| DEFAULT_CHART.into()))
 }
 
+/// (chart, account) of the shipped templates.
+pub(crate) fn template_keys() -> &'static std::collections::HashSet<(String, String)> {
+    static KEYS: std::sync::OnceLock<std::collections::HashSet<(String, String)>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| builtin_chart().into_iter().map(|r| (r.kontenrahmen, r.konto)).collect())
+}
+
+/// The accounts of `chart` the journal has booked on (debit or credit).
+pub(crate) async fn booked(tx: &mut Tx, chart: &str) -> Result<std::collections::HashSet<String>> {
+    let mut out = std::collections::HashSet::new();
+    if !journal::available(&tx.schema) {
+        return Ok(out);
+    }
+    let t = journal::TABLE;
+    let sql = format!("SELECT DISTINCT Soll_Konto AS k FROM {t} WHERE Kontenrahmen = ? UNION SELECT DISTINCT Haben_Konto AS k FROM {t} WHERE Kontenrahmen = ?");
+    for r in tx.query(&sql, &[Value::Text(chart.into()), Value::Text(chart.into())]).await? {
+        if let Some(k) = r.text("k") {
+            out.insert(k.trim().to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Fills the derived fields of `a` (cases, booked, template).
+pub(crate) fn complete(a: &mut Account, info: &ChartInfo, booked: &std::collections::HashSet<String>) {
+    a.buchungsfaelle = info.cases_of(&a.kontenrahmen, &a.konto);
+    a.bebucht = booked.contains(&a.konto);
+    a.vorlage = template_keys().contains(&(a.kontenrahmen.clone(), a.konto.clone()));
+}
+
 /// Accounts of a chart (default: the one valid today), by number.
 pub async fn accounts(db: &Db, f: &AccountFilter) -> Result<Vec<Account>> {
-    if !available(&*db.schema().await) {
+    let schema = db.schema().await.clone();
+    if !available(&schema) {
         return Err(conflict(NEEDS_V38));
     }
     let chart = match f.kontenrahmen.as_deref().filter(|c| !c.trim().is_empty()) {
         Some(c) => sales_company::check_chart(c)?,
         None => current_chart(db).await?,
     };
-    let mut sql = format!("SELECT {COLS} FROM {TABLE} WHERE Kontenrahmen = ?");
+    let v48 = has_v48(&schema);
+    let mut sql = format!("SELECT {} FROM {TABLE} WHERE Kontenrahmen = ?", cols(&schema));
     let mut p = vec![Value::Text(chart.clone())];
     if let Some(q) = f.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
         sql.push_str(" AND (Konto LIKE ? OR LOWER(Bezeichnung) LIKE ?)");
@@ -389,45 +541,59 @@ pub async fn accounts(db: &Db, f: &AccountFilter) -> Result<Vec<Account>> {
         p.push(super::like(q));
     }
     if let Some(t) = f.typ.as_deref().filter(|t| !t.trim().is_empty()) {
-        sql.push_str(" AND Typ = ?");
-        p.push(Value::Text(check_type(t)?.unwrap_or_default()));
+        match t.trim() {
+            "-" => sql.push_str(" AND (Typ IS NULL OR Typ = '')"),
+            t => {
+                sql.push_str(" AND Typ = ?");
+                p.push(Value::Text(check_type(t)?.unwrap_or_default()));
+            }
+        }
     }
-    sql.push_str(&format!(" ORDER BY Konto LIMIT {}", f.limit.unwrap_or(5000).clamp(1, 10000)));
+    if let Some(k) = f.klasse {
+        sql.push_str(" AND Klasse = ?");
+        p.push(Value::Int(k));
+    }
+    if let Some(z) = f.euer_zeile.as_deref().map(str::trim).filter(|z| !z.is_empty()) {
+        match z {
+            "-" => sql.push_str(" AND (EUER_Zeile IS NULL OR EUER_Zeile = '')"),
+            z => {
+                sql.push_str(" AND EUER_Zeile = ?");
+                p.push(Value::Text(z.into()));
+            }
+        }
+    }
+    if let Some(h) = f.herkunft.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+        sql.push_str(" AND LOWER(Quelle) = ?");
+        p.push(Value::Text(h.to_lowercase()));
+    }
+    if v48 {
+        if let Some(a) = f.aktiv {
+            sql.push_str(if a { " AND Aktiv <> 0" } else { " AND Aktiv = 0" });
+        }
+        if let Some(a) = f.stb_pruefen {
+            sql.push_str(if a { " AND StB_Pruefen <> 0" } else { " AND StB_Pruefen = 0" });
+        }
+    } else if f.aktiv == Some(false) || f.stb_pruefen == Some(true) {
+        return Ok(Vec::new());
+    }
+    sql.push_str(" ORDER BY Konto");
+    let limit = f.limit.unwrap_or(5000).clamp(1, 10000) as usize;
     let mut tx = db.begin_read().await?;
     let info = ChartInfo::load(&mut tx).await?;
-    let mut v: Vec<Account> = tx.query(&sql, &p).await?.iter().map(account_of).collect();
-    for a in &mut v {
-        a.buchungsfaelle = info.cases_of(&a.kontenrahmen, &a.konto);
+    let booked = booked(&mut tx, &chart).await?;
+    let mut v: Vec<Account> = Vec::new();
+    for r in tx.query(&sql, &p).await? {
+        let mut a = account_of(&r);
+        complete(&mut a, &info, &booked);
+        if f.bebucht.is_some_and(|b| b != a.bebucht) {
+            continue;
+        }
+        v.push(a);
+        if v.len() >= limit {
+            break;
+        }
     }
     Ok(v)
-}
-
-/// Sets type and/or EÜR line of account `id` (`Some(None)` clears it). The
-/// number and designation stay.
-pub async fn set_account_info(db: &Db, actor: &Actor, id: i64, typ: Option<Option<String>>, euer_zeile: Option<Option<String>>) -> Result<Account> {
-    if !available(&*db.schema().await) {
-        return Err(conflict(NEEDS_V38));
-    }
-    let mut d = crate::db::crud::Data::new();
-    if let Some(t) = typ {
-        d.insert("typ".into(), check_type(t.as_deref().unwrap_or(""))?.map(Value::Text).unwrap_or(Value::Null));
-    }
-    if let Some(z) = euer_zeile {
-        let z = z.map(|z| z.trim().to_string()).filter(|z| !z.is_empty());
-        if z.as_ref().is_some_and(|z| z.chars().count() > 150) {
-            return Err(invalid("Zeile der Anlage EÜR: höchstens 150 Zeichen"));
-        }
-        d.insert("euer_zeile".into(), z.map(Value::Text).unwrap_or(Value::Null));
-    }
-    if d.is_empty() {
-        return Err(invalid("Nichts zu ändern: typ oder euer_zeile angeben"));
-    }
-    let mut tx = db.begin(&actor.user).await?;
-    crate::db::crud::lock_row(&mut tx, TABLE, id).await?.ok_or_else(|| not_found(format!("Konto #{id} nicht gefunden")))?;
-    crate::db::crud::update(&mut tx, TABLE, id, &d).await?;
-    let r = tx.query_one(&format!("SELECT {COLS} FROM {TABLE} WHERE ID = ?"), &[Value::Int(id)]).await?.ok_or_else(|| not_found("Konto verschwunden"))?;
-    tx.commit().await?;
-    Ok(account_of(&r))
 }
 
 /// Adds account `konto` to chart `chart` when it lacks it (an account the
@@ -442,11 +608,15 @@ pub(crate) async fn ensure_account_tx(tx: &mut Tx, chart: &str, konto: &str, bez
         .as_i64()
         .unwrap_or(0);
     if there == 0 {
-        let d = crate::data! {
+        let (name, flag) = bezeichnung.map(split_flag).unwrap_or_default();
+        let mut d = crate::data! {
             "kontenrahmen" => chart.to_string(), "konto" => konto.to_string(),
-            "bezeichnung" => bezeichnung.map(|b| Value::Text(b.chars().take(250).collect())).unwrap_or(Value::Null),
+            "bezeichnung" => Some(name).filter(|n| !n.is_empty()).map(|b| Value::Text(b.chars().take(250).collect())).unwrap_or(Value::Null),
             "quelle" => "zuordnung",
         };
+        if has_v48(&tx.schema) && flag {
+            d.insert("stb_pruefen".into(), Value::Int(1));
+        }
         crate::db::crud::insert(tx, TABLE, &d).await?;
     }
     Ok(())
@@ -660,6 +830,11 @@ pub(crate) async fn post_manual_tx(tx: &mut Tx, actor: &Actor, input: &ManualInp
             for k in [&s, &h] {
                 if !info.exists(&chart, k) {
                     return Err(invalid(format!("Konto {k} gibt es im Kontenrahmen {chart} nicht (Kontenrahmen des Belegdatums)")));
+                }
+                if info.account(&chart, k).is_some_and(|a| !a.aktiv) {
+                    return Err(invalid(format!(
+                        "Konto {k} ist deaktiviert (Einstellungen → Kontenrahmen): für neue Buchungen ein anderes Konto wählen oder das Konto wieder aktivieren"
+                    )));
                 }
                 // open items and payables are kept per document
                 if info.is(&chart, k, RECEIVABLES) || info.is(&chart, k, PAYABLES) {

@@ -67,6 +67,19 @@ pub struct ColumnInfo {
     pub max_len: Option<usize>,
 }
 
+/// `s` cut to `n` characters – or, `bytes`, to at most `n` bytes without
+/// splitting a character; trailing blanks removed.
+pub fn fit_text(s: &str, n: usize, bytes: bool) -> String {
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i >= n || (bytes && out.len() + c.len_utf8() > n) {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_string()
+}
+
 /// Length limit of a `VARCHAR(n)`/`CHAR(n)` type name (SQLite declared type).
 fn declared_len(ty: &str) -> Option<usize> {
     let t = ty.trim().to_lowercase();
@@ -105,6 +118,9 @@ pub struct Schema {
     pub elela_version: Option<String>,
     /// Version der ElagER-Erweiterung (Trigger/Audit), falls installiert.
     pub elager_ddl_version: Option<i64>,
+    /// PostgreSQL with `server_encoding` `SQL_ASCII`: a `VARCHAR(n)` holds n
+    /// bytes, not n characters (UTF-8 umlauts count twice).
+    pub byte_text: bool,
 }
 
 impl Schema {
@@ -116,6 +132,12 @@ impl Schema {
     }
     pub fn has_col(&self, table: &str, col: &str) -> bool {
         self.table(table).map(|t| t.has(col)).unwrap_or(false)
+    }
+
+    /// `s` cut to what a `VARCHAR(n)` of this database holds: n characters,
+    /// or n bytes (at a character boundary) when [`Schema::byte_text`].
+    pub fn fit(&self, s: &str, n: usize) -> String {
+        fit_text(s, n, self.byte_text)
     }
 
     /// Ist das eine EleLa-Datenbank? (Kerntabellen vorhanden)
@@ -265,6 +287,11 @@ pub async fn load(db: &Db) -> Result<Schema> {
             }
         }
     }
+    if db.backend == Backend::Postgres {
+        if let Ok(Some(r)) = db.query_one("SHOW server_encoding", &[]).await {
+            s.byte_text = r.get("server_encoding").and_then(Value::to_text).is_some_and(|e| e.eq_ignore_ascii_case("SQL_ASCII"));
+        }
+    }
     if s.has_table("param") {
         if let Ok(Some(r)) = db
             .query_one("SELECT ValText FROM param WHERE ParNr = 1", &[])
@@ -322,6 +349,24 @@ pub fn stamp_trigger(backend: Backend, l: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A text for `VARCHAR(60)`: 60 characters, on SQL_ASCII 60 bytes
+    /// without splitting a character (the "Amazon EU S.à r.l." release).
+    #[test]
+    fn fit_text_by_chars_or_bytes() {
+        let name = "EB2026-0034 Amazon EU S.à r.l., Niederlassung Deutschland Grafikkarte";
+        let c = fit_text(name, 60, false);
+        assert_eq!(c.chars().count(), 60);
+        assert!(c.len() > 60, "the à takes two bytes");
+        let b = fit_text(name, 60, true);
+        assert!(b.len() <= 60 && b.chars().count() == 59, "{b}");
+        // never half a character
+        assert_eq!(fit_text("ääää", 3, true), "ä");
+        assert_eq!(fit_text("äöü  x", 4, false), "äöü");
+        let s = Schema { byte_text: true, ..Default::default() };
+        assert!(s.fit(&"€".repeat(30), 60).len() <= 60);
+        assert_eq!(Schema::default().fit(&"€".repeat(70), 60).chars().count(), 60);
+    }
 
     #[test]
     fn kinds() {

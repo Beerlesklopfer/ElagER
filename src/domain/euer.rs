@@ -51,6 +51,20 @@
 //!   its payables) is listed under `nicht_erfasst` (`anlage`). The
 //!   depreciation (AfA expense against the asset account) is an expense on
 //!   the date of its booking, its reversal reduces it (Steuerberater prüft).
+//! * Prepayments (Vorkasse, v49, `domain::prepayment`): the payment
+//!   (Geleistete Anzahlungen an Bank, Kasse, PayPal or Privateinlagen) is the
+//!   outflow – an expense in the month of the payment, split on the expense
+//!   accounts of the documents that used it **by the end of the report
+//!   period** (a fixed asset's part: listed under `nicht_erfasst`); the part
+//!   not used by then on the prepayment account itself with a warning. A
+//!   use booked later (next year) changes no report of an earlier period, a
+//!   locked year's figures stay. A prepayment flagged as paid for a fixed
+//!   asset is no expense at all (`nicht_erfasst`, `anlage`; the
+//!   depreciation is). Its reversal reduces it in its own month, split like
+//!   the uses valid on that day. The release of the document and the
+//!   reclassification (Verbindlichkeiten an Geleistete Anzahlungen) move no
+//!   money and do not count – so a prepaid document counts once, in the
+//!   month of the payment (Steuerberater prüft).
 
 use super::journal::{self, Booking};
 use super::we_re;
@@ -253,10 +267,67 @@ fn private(info: &ChartInfo, c: &str, k: &str) -> bool {
     info.is(c, k, PRIVATE_DEPOSIT) || info.is(c, k, PRIVATE_WITHDRAWAL)
 }
 
-/// Books one journal row into the EÜR.
-fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, assets: &AssetAccounts, b: &Booking, warn: &mut Vec<String>) {
+/// Prepayment bookings (v49) → asset flag and uses.
+type Prepaid = HashMap<i64, super::prepayment::EuerPrepaid>;
+
+/// A prepayment or its reversal (v49): an expense in its own month, split
+/// on the expense accounts of the documents that used it by `bis` (the end
+/// of the report period; a reversal in a later year: as the payment was
+/// counted at the end of its year), the rest on the prepayment account; a
+/// fixed asset's prepayment no expense.
+#[allow(clippy::too_many_arguments)]
+fn take_prepayment(acc: &mut Acc, info: &ChartInfo, doc: &Parts, assets: &AssetAccounts, b: &Booking, pre: &super::prepayment::EuerPrepaid, bis: NaiveDate, warn: &mut Vec<String>) {
     let c = b.kontenrahmen.as_str();
     let month = b.periode.as_str();
+    // the prepayment debits the prepayment account, its reversal credits it
+    let (konto, out, sign) = match b.storno_von_id {
+        None => (&b.soll_konto, b.betrag, Decimal::ONE),
+        Some(_) => (&b.haben_konto, -b.betrag, -Decimal::ONE),
+    };
+    if pre.anlage {
+        acc.neutral("anlage", c, konto, -out);
+        return;
+    }
+    let on = match (b.storno_von_id, b.belegdatum) {
+        (Some(_), Some(d)) => pre.reversal_asof(d, bis),
+        _ => bis,
+    };
+    let mut rest = out;
+    for u in pre.valid_on(on) {
+        let share = u.betrag * sign;
+        match doc.get(&u.doc).and_then(|p| split(share, p)) {
+            Some(s) => {
+                rest -= share;
+                s.iter().for_each(|(k, v)| match asset(info, assets, c, k) {
+                    true => acc.neutral("anlage", c, k, -*v),
+                    false => acc.add(OUT, c, k, month, *v),
+                });
+            }
+            None => warn.push(format!("Buchung {}: Vorkasse mit Beleg ohne Freigabebuchung verrechnet – auf dem Anzahlungskonto gezählt", b.buchungsnr)),
+        }
+    }
+    if !rest.is_zero() {
+        acc.add(OUT, c, konto, month, rest);
+        warn.push(format!(
+            "Buchung {}: Vorkasse ({}) bis {} nicht mit einem Beleg verrechnet – als Ausgabe auf dem Anzahlungskonto gezählt; eine spätere Verrechnung ändert diesen Zeitraum nicht (Steuerberater prüft)",
+            b.buchungsnr,
+            journal::money(rest.abs()),
+            super::einvoice::de_date(on)
+        ));
+    }
+}
+
+/// Books one journal row into the EÜR.
+#[allow(clippy::too_many_arguments)]
+fn take(acc: &mut Acc, info: &ChartInfo, inv: &Parts, doc: &Parts, assets: &AssetAccounts, pre: &Prepaid, bis: NaiveDate, b: &Booking, warn: &mut Vec<String>) {
+    let c = b.kontenrahmen.as_str();
+    let month = b.periode.as_str();
+    // a prepayment (Vorkasse) or its reversal; not its fee (an expense of its own)
+    if b.buchungsfall != journal::BANK_FEES {
+        if let Some(p) = pre.get(&b.id).or_else(|| b.storno_von_id.and_then(|s| pre.get(&s))) {
+            return take_prepayment(acc, info, doc, assets, b, p, bis, warn);
+        }
+    }
     let money = info.money(c);
     let (sf, hf) = (money.contains(&b.soll_konto), money.contains(&b.haben_konto));
     match (sf, hf) {
@@ -381,12 +452,13 @@ pub async fn report(db: &Db, f: &Filter) -> Result<Euer> {
     let mut tx = db.begin_read().await?;
     let info = ChartInfo::load(&mut tx).await?;
     let (inv, doc, assets) = parts(&mut tx, &info).await?;
+    let pre = super::prepayment::bookings_for_euer(&mut tx).await?;
     let sql = format!("{} WHERE Belegdatum >= ? AND Belegdatum <= ? ORDER BY Belegdatum, ID", journal::select_for(tx.backend, &tx.schema));
     let rows = tx.query(&sql, &[Value::Date(von), Value::Date(bis)]).await?;
     let mut acc = Acc::default();
     for r in rows {
         let b = journal::booking_of(&r)?;
-        take(&mut acc, &info, &inv, &doc, &assets, &b, &mut out.warnungen);
+        take(&mut acc, &info, &inv, &doc, &assets, &pre, bis, &b, &mut out.warnungen);
     }
     let mut lines: BTreeMap<(&'static str, String), Decimal> = BTreeMap::new();
     for ((art, chart, konto), per) in acc.pl {

@@ -297,7 +297,7 @@ fn invoice_line(rows: &[Booking], f: &Filter) -> Option<(Decimal, Expenses, Deci
 }
 
 fn is_money_case(case: &str) -> bool {
-    [BANK, CASH, PAYPAL, incoming::PAYABLES, incoming::PRIVATE_DEPOSIT, RECEIVABLES].contains(&case) || case.starts_with("vorsteuer_")
+    [BANK, CASH, PAYPAL, incoming::PAYABLES, incoming::PRIVATE_DEPOSIT, RECEIVABLES, super::prepayment::CASE].contains(&case) || case.starts_with("vorsteuer_")
 }
 
 /// The sums of one incoming document in the period: (expense per group, paid,
@@ -340,8 +340,9 @@ fn incoming_line(rows: &[Booking], paid_at_release: bool, credit: bool, f: &Filt
             if paid_at_release && release {
                 paid += sign * b.betrag;
             }
-        } else if [BANK, CASH, PAYPAL].contains(&b.buchungsfall.as_str()) && (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) {
-            // payments debit the payables, refunds received (and reversed payments) credit them
+        } else if [BANK, CASH, PAYPAL, super::prepayment::CASE].contains(&b.buchungsfall.as_str()) && (b.belegart == journal::KIND_PAYMENT || b.belegart == journal::KIND_PAYMENT_CANCEL) {
+            // payments debit the payables, refunds received (and reversed payments) credit them;
+            // a prepayment cleared with the document (Vorkasse, v49) pays it on the day of clearing
             match &v {
                 Some(v) if &b.soll_konto == v => paid += b.betrag,
                 Some(v) if &b.haben_konto == v => paid -= b.betrag,

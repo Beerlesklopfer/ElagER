@@ -82,3 +82,29 @@ test('the supplier order number travels as text, empty as null', () => {
   assert.equal(fromForm(toForm({ lieferant_auftrag: ' I-189846 ' }), decInput).lieferant_auftrag, 'I-189846');
   assert.equal(fromForm(toForm({}), decInput).lieferant_auftrag, null);
 });
+
+test('a prepayment: on an order line, or by supplier and order number', async () => {
+  const { prepaymentBody, PREPAY_STATES } = await import('./incoming.js');
+  assert.deepEqual(PREPAY_STATES, ['offen', 'teilweise', 'verrechnet', 'storniert']);
+  const f = { am: '2026-12-09', betrag: '25,50', konto: 'bank', bankkonto_id: '3', gebuehr: '0,35', text: ' ', auftrag: '' };
+  assert.deepEqual(prepaymentBody({ bestellen_id: 7, lieferant_auftrag: 'SO-1' }, f, decInput), { am: '2026-12-09', betrag: '25.50', konto: 'bank', gebuehr: '0.35', text: null, bankkonto_id: 3, bestellen_id: 7 });
+  // supplier and order number: the number goes along; cash has no fee and no bank account
+  const b = prepaymentBody({ adr_id: 60 }, { ...f, konto: 'kasse', auftrag: ' JLC-998877 ' }, decInput);
+  assert.deepEqual(b, { am: '2026-12-09', betrag: '25.50', konto: 'kasse', gebuehr: null, text: null, adr_id: 60, lieferant_auftrag: 'JLC-998877' });
+  assert.equal(prepaymentBody({ adr_id: 60 }, { ...f, betrag: '0' }, decInput), null);
+  assert.equal(prepaymentBody({ adr_id: 60 }, { ...f, betrag: 'x' }, decInput), null);
+  assert.equal(prepaymentBody({ adr_id: 60 }, { ...f, gebuehr: '-1' }, decInput), null);
+  assert.equal(prepaymentBody({ eingangsbeleg_id: 5 }, { ...f, konto: 'privat' }, decInput).eingangsbeleg_id, 5);
+  assert.equal(prepaymentBody({ adr_id: 60 }, { ...f, auftrag: 'A', anlage: true }, decInput).anlage, true);
+  assert.equal('anlage' in prepaymentBody({ adr_id: 60 }, { ...f, auftrag: 'A' }, decInput), false);
+});
+
+test('the release offers the planned and the further prepayments, each once', async () => {
+  const { prepaymentChoices, prepaymentQuery } = await import('./incoming.js');
+  const v = { anzahlungen: [{ id: 1, betrag: '300.00', offen: '1000.00' }], weitere: [{ id: 1, betrag: '1000.00' }, { id: 2, betrag: '5.00', offen: '5.00' }] };
+  assert.deepEqual(prepaymentChoices(v).map((p) => [p.id, p.gewaehlt]), [[1, true], [2, false]]);
+  assert.deepEqual(prepaymentChoices(null), []);
+  assert.equal(prepaymentQuery(null), '');
+  assert.equal(prepaymentQuery([]), '&anzahlungen=');
+  assert.equal(prepaymentQuery([3, 4]), '&anzahlungen=3,4');
+});

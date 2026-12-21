@@ -19,6 +19,9 @@
 //! * v38 also adds the booking case `privatentnahme` (manual bookings) to the
 //!   built-in charts already seeded, once (marker [`CASES_V38`]).
 //!
+//! * v48 (`db::ddl_konten`): `Aktiv`, `StB_Pruefen` and the template values
+//!   `Vorlage_*`; the seed writes them for the rows it adds.
+//!
 //! The table follows EleLa's conventions (ID, IDGUID, IDGUIDT, AendDatum) and
 //! gets the stamp/audit triggers of the sales tables; `db uninstall` removes
 //! them and keeps the table.
@@ -49,6 +52,14 @@ const KONTO: &[Col] = &[
     // line of the Anlage EÜR, by name (no line number); the tax adviser checks it
     ("EUER_Zeile", Ty::Str(150), ""),
     ("Quelle", Ty::Str(20), ""),
+    // v48 (see ddl_konten): active, the tax adviser's flag and the template values
+    ("Aktiv", Ty::Flag, "NOT NULL DEFAULT 1"),
+    ("StB_Pruefen", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Vorlage_Stand", Ty::Flag, "NOT NULL DEFAULT 0"),
+    ("Vorlage_Bezeichnung", Ty::Str(250), ""),
+    ("Vorlage_Typ", Ty::Str(10), ""),
+    ("Vorlage_EUER_Zeile", Ty::Str(150), ""),
+    ("Vorlage_Pruefen", Ty::Flag, ""),
 ];
 
 fn checks() -> Vec<&'static str> {
@@ -106,11 +117,12 @@ fn seed(b: Backend) -> Vec<String> {
                 .enumerate()
                 .map(|(i, r)| {
                     let klasse = r.klasse.map(|k| k.to_string()).unwrap_or_else(|| "NULL".into());
+                    let pr = i32::from(r.pruefen);
                     if i == 0 {
                         // the first row fixes the column types of the UNION
                         format!(
                             "SELECT CAST('{}' AS {ty}(20)) AS kr, CAST('{}' AS {ty}(10)) AS kt, CAST({} AS {ty}(250)) AS bz, CAST({} AS {ty}(10)) AS tp, \
-                             {klasse} AS kl, CAST({} AS {ty}(150)) AS ez, CAST('{}' AS {ty}(20)) AS qu{dual}",
+                             {klasse} AS kl, CAST({} AS {ty}(150)) AS ez, CAST('{}' AS {ty}(20)) AS qu, {pr} AS pr{dual}",
                             q(&r.kontenrahmen),
                             q(&r.konto),
                             opt(&r.bezeichnung),
@@ -120,7 +132,7 @@ fn seed(b: Backend) -> Vec<String> {
                         )
                     } else {
                         format!(
-                            "SELECT '{}', '{}', {}, {}, {klasse}, {}, '{}'{dual}",
+                            "SELECT '{}', '{}', {}, {}, {klasse}, {}, '{}', {pr}{dual}",
                             q(&r.kontenrahmen),
                             q(&r.konto),
                             opt(&r.bezeichnung),
@@ -133,8 +145,9 @@ fn seed(b: Backend) -> Vec<String> {
                 .collect::<Vec<_>>()
                 .join(" UNION ALL ");
             format!(
-                "INSERT INTO {TABLE} (Kontenrahmen, Konto, Bezeichnung, Typ, Klasse, EUER_Zeile, Quelle) \
-                 SELECT kr, kt, bz, tp, kl, ez, qu FROM ({sel}) seed \
+                "INSERT INTO {TABLE} (Kontenrahmen, Konto, Bezeichnung, Typ, Klasse, EUER_Zeile, Quelle, StB_Pruefen, \
+                 Vorlage_Stand, Vorlage_Bezeichnung, Vorlage_Typ, Vorlage_EUER_Zeile, Vorlage_Pruefen) \
+                 SELECT kr, kt, bz, tp, kl, ez, qu, pr, 1, bz, tp, ez, pr FROM ({sel}) seed \
                  WHERE NOT EXISTS (SELECT 1 FROM {TABLE} k WHERE k.Kontenrahmen = seed.kr AND k.Konto = seed.kt)"
             )
         })
@@ -161,6 +174,8 @@ pub fn statements(b: Backend) -> Vec<String> {
             "{CHECK}Eindeutiger Index elager_konto_ux fehlt nach dem Upgrade (CREATE INDEX fehlgeschlagen?), Version nicht erhöht\nSELECT 1 FROM {TABLE} FORCE INDEX (elager_konto_ux) WHERE 1 = 0"
         ));
     }
+    // v48: the columns of the chart administration, before the seed writes them
+    v.extend(super::ddl_konten::columns(b));
     v.extend(stamp_triggers(b));
     // the new booking case first: its account then comes into the chart too
     v.extend(add_cases(b, CASES_V38, NEW_CASES_V38, "Buchungsfall v38 (Privatentnahme) ergänzt"));

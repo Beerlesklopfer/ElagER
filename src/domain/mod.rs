@@ -11,6 +11,7 @@ pub mod bommatch;
 pub mod boxoffers;
 pub mod boxlabel;
 pub mod cadfiles;
+pub mod chart;
 pub mod codes;
 pub mod customer_ab;
 pub mod delivery;
@@ -76,6 +77,7 @@ pub mod stockvalue;
 pub mod validate;
 pub mod variants;
 pub mod we_re;
+pub mod prepayment;
 pub mod wiki;
 
 use crate::db::{Row, Value};

@@ -4,7 +4,8 @@
 # Auch die Vereinigung ist NICHT der vollständige DATEV-Kontenrahmen SKR03; fehlende Konten lassen sich importieren.
 # Übernommen sind nur Nummer, Bezeichnung, Typ (aktiv, passiv, ertrag, aufwand) und Klasse. Typ und Zeile der Anlage EÜR:
 # Steuerberater prüft. Zeilen nur mit Bezeichnung, ohne Zeilennummer.
-Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle
+# StB_Pruefen: 1 = Kennzeichen „Steuerberater prüft“ (ab v48 eigene Spalte statt Zusatz in der Bezeichnung).
+Kontenrahmen;Konto;Bezeichnung;Typ;Klasse;EUER_Zeile;Quelle;StB_Pruefen
 SKR03;0001;Aufwendungen für die Ingangsetzung und Erweiterung des Geschäftsbetriebs;aktiv;0;;scka
 SKR03;0010;Grundstücke, grundstücksgleiche Rechte;aktiv;0;;scka
 SKR03;0015;Bauten auf eigenen Grundstücken;aktiv;0;;scka
@@ -38,7 +39,7 @@ SKR03;0440;Ladeneinrichtung;aktiv;0;;scka
 SKR03;0450;Einbauten in fremde Grundstücke;aktiv;0;;scka
 SKR03;0480;Geringwertige Wirtschaftsgüter (GWG);aktiv;0;;scka
 SKR03;0485;Sammelposten GWG (Pool);aktiv;0;;scka
-SKR03;0490;Sonstige Betriebs- und Geschäftsausstattung (Steuerberater prüft);aktiv;0;;elager
+SKR03;0490;Sonstige Betriebs- und Geschäftsausstattung;aktiv;0;;elager;1
 SKR03;0500;Anteile an Unternehmen, mit denen ein Beteiligungsverhältnis besteht;aktiv;0;;scka
 SKR03;0520;Anteile an verbundenen Unternehmen;aktiv;0;;scka
 SKR03;0540;Wertpapiere des Anlagevermögens;aktiv;0;;scka
@@ -89,7 +90,7 @@ SKR03;1410;Forderungen aus Lieferungen und Leistungen (ohne Kontokorrent);aktiv;
 SKR03;1450;Forderungen gegen verbundene Unternehmen;aktiv;1;;scka
 SKR03;1460;Forderungen gegen Gesellschafter;aktiv;1;;scka
 SKR03;1500;Sonstige Vermögensgegenstände;aktiv;1;;scka
-SKR03;1510;Forderungen gegen Personal;aktiv;1;;scka
+SKR03;1510;Geleistete Anzahlungen auf Vorräte;aktiv;1;;elager;1
 SKR03;1518;Vorsteuer laufendes Jahr;aktiv;1;;scka
 SKR03;1520;Forderungen gegen GmbH-Gesellschafter;aktiv;1;;scka
 SKR03;1540;Geldtransit;aktiv;1;;scka
@@ -127,12 +128,12 @@ SKR03;1789;Umsatzsteuer laufendes Jahr;passiv;1;;scka
 SKR03;1790;Umsatzsteuer Vorjahr;passiv;1;;scka
 SKR03;1791;Umsatzsteuer frühere Jahre;passiv;1;;gnucash
 SKR03;1792;Sonstige Verrechnungskonten (Interimskonto);passiv;1;;elager
-SKR03;1800;Privatentnahmen allgemein (Steuerberater prüft);passiv;1;;elager
+SKR03;1800;Privatentnahmen allgemein;passiv;1;;elager;1
 SKR03;1810;Privatsteuern;aktiv;1;;scka
 SKR03;1820;Sonderausgaben beschränkt abzugsfähig;passiv;1;;gnucash
 SKR03;1830;Sonderausgaben unbeschränkt abzugsfähig;passiv;1;;gnucash
 SKR03;1850;Außergewöhnliche Belastungen;passiv;1;;gnucash
-SKR03;1890;Privateinlagen (Steuerberater prüft);passiv;1;;elager
+SKR03;1890;Privateinlagen;passiv;1;;elager;1
 SKR03;1900;Privatentnahmen allgemein;aktiv;1;;scka
 SKR03;1910;Privatsteuern;aktiv;1;;scka
 SKR03;1920;Sonderausgaben beschränkt abzugsfähig;aktiv;1;;scka
@@ -227,7 +228,7 @@ SKR03;4805;Wartungskosten für Hard- und Software;aufwand;4;;scka
 SKR03;4806;Wartungskosten für Software;aufwand;4;;scka
 SKR03;4822;Abschreibungen auf Sachanlagen;aufwand;4;;scka
 SKR03;4824;Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;4;;scka
-SKR03;4830;Abschreibungen auf Sachanlagen (Steuerberater prüft);aufwand;4;AfA auf bewegliche Wirtschaftsgüter;elager
+SKR03;4830;Abschreibungen auf Sachanlagen;aufwand;4;AfA auf bewegliche Wirtschaftsgüter;elager;1
 SKR03;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter;aufwand;4;;elager
 SKR03;4900;Sonstige betriebliche Aufwendungen;aufwand;4;;scka
 SKR03;4905;Sonstige Aufwendungen betrieblich und regelmäßig;aufwand;4;;scka

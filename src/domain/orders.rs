@@ -182,6 +182,36 @@ async fn lines_settled(db: &Db, ids: &[i64]) -> Result<std::collections::HashSet
     Ok(out)
 }
 
+/// Key of the prepayments paid for a line (Vorkasse, v49; decimal text, only when > 0).
+pub const PREPAID_KEY: &str = "vorkasse";
+
+/// The prepayments (not cancelled) of the order lines `rows`: on the line, on
+/// its purchase order, or of its active supplier with its order number.
+async fn prepaid_lines(db: &Db, rows: &[Row]) -> Result<std::collections::HashMap<i64, rust_decimal::Decimal>> {
+    let all = super::prepayment::for_orders(db).await?;
+    if all.is_empty() || rows.is_empty() {
+        return Ok(Default::default());
+    }
+    let ids: Vec<i64> = rows.iter().filter_map(|r| r.int("id")).collect();
+    let mut be: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    if all.iter().any(|p| p.bestellung_id.is_some()) && db.schema().await.has_table(super::purchase_order::POS) {
+        let sql = format!(
+            "SELECT bp.Bestellen_ID AS line, bp.Bestellung_ID AS other FROM {} bp WHERE bp.Bestellen_ID IN ({{ids}})",
+            super::purchase_order::POS
+        );
+        be.extend(pairs(db, &sql, &ids).await?);
+    }
+    let lines: Vec<(i64, Option<i64>, Option<String>, Option<i64>)> = rows
+        .iter()
+        .filter_map(|r| {
+            let id = r.int("id")?;
+            let pre = if r.int("uselief12") == Some(2) { "lief2_adr_id" } else { "lief1_adr_id" };
+            Some((id, r.int(pre).filter(|a| *a > 0), r.text("auftrag"), be.get(&id).copied()))
+        })
+        .collect();
+    Ok(super::prepayment::of_lines(&all, &lines))
+}
+
 /// Sets the display state of every row ([`DISPLAY_KEY`]): the EleLa status,
 /// `ab_erhalten` for an ordered line with an order confirmation,
 /// `abgeschlossen` for a stored line whose supplier invoices are paid.
@@ -190,6 +220,7 @@ pub async fn annotate(db: &Db, rows: &mut [Row]) -> Result<()> {
     let of = |code: i64| rows.iter().filter(|r| r.int("status").unwrap_or(0) == code).filter_map(|r| r.int("id")).collect::<Vec<i64>>();
     let ab = lines_with_ab(db, &of(codes::BEST_BESTELLT)).await?;
     let done = lines_settled(db, &of(BEST_EINGELAGERT)).await?;
+    let prepaid = prepaid_lines(db, rows).await?;
     for r in rows.iter_mut() {
         let id = r.int("id").unwrap_or(0);
         let code = r.int("status").unwrap_or(0);
@@ -199,6 +230,9 @@ pub async fn annotate(db: &Db, rows: &mut [Row]) -> Result<()> {
             c => base_display(c),
         };
         r.insert(DISPLAY_KEY.into(), Value::Text(show.into()));
+        if let Some(v) = prepaid.get(&id) {
+            r.insert(PREPAID_KEY.into(), Value::Text(v.to_string()));
+        }
     }
     Ok(())
 }

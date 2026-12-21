@@ -436,9 +436,10 @@ async fn upgrade_adds_private_deposit() {
     assert!(has_private(&*db.schema().await));
 }
 
-/// Prepayment (Vorkasse, Nutzer 19.12.2026): an invoice of 17.12. paid by
-/// PayPal on 09.12. is booked on the payment date with its own text; a date in
-/// a locked month moves to the first open one. The payment state follows the
+/// Prepayment (Vorkasse, Nutzer 19./20.12.2026): an invoice of 17.12. paid by
+/// PayPal on 09.12. is booked on the payment date with its own text to
+/// Geleistete Anzahlungen (v49) and reclassified at once; a date in a locked
+/// month moves to the first open one. The payment state follows the
 /// bookings (partial, paid, back to open after a reversal) and so do the date
 /// and account of the last payment; the list filters by it.
 #[tokio::test]
@@ -460,8 +461,10 @@ async fn prepayment_and_payment_state() {
     let p = PaymentInput { am: Some(date("2025-12-09")), betrag: Some(d("10.00")), konto: Some("paypal".into()), text: Some(" PayPal Vorkasse Bestellung 4711 ".into()), ..Default::default() };
     let r = record_payment(&db, &a, doc.id, &p).await.unwrap();
     assert_eq!(r.saldo, Some(d("20.00")));
-    let n = count(&db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Eingangsbeleg_ID = {} AND Belegdatum = '2025-12-09' AND Text = 'PayPal Vorkasse Bestellung 4711' AND Buchungsfall = 'paypal'", doc.id)).await;
-    assert_eq!(n, 1);
+    let n = count(&db, "SELECT COUNT(*) FROM elager_buchung WHERE Eingangsbeleg_ID IS NULL AND Belegdatum = '2025-12-09' AND Text = 'PayPal Vorkasse Bestellung 4711' AND Buchungsfall = 'paypal' AND Soll_Konto = '1510'").await;
+    assert_eq!(n, 1, "Geleistete Anzahlungen an PayPal");
+    let n = count(&db, &format!("SELECT COUNT(*) FROM elager_buchung WHERE Eingangsbeleg_ID = {} AND Buchungsfall = 'anzahlung' AND Soll_Konto = '1600' AND Haben_Konto = '1510'", doc.id)).await;
+    assert_eq!(n, 1, "reclassified with the document");
     let g = get(&db, doc.id).await.unwrap();
     assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PARTLY), Some(date("2025-12-09")), Some("paypal")));
     let part = list(&db, &ListFilter { status: Some(PAY_PARTLY.into()), ..Default::default() }).await.unwrap();
@@ -475,14 +478,16 @@ async fn prepayment_and_payment_state() {
     let rows = db.query(&format!("SELECT Belegdatum, Text FROM elager_buchung WHERE Buchungsnr = '{}'", r.buchungen[0]), &[]).await.unwrap();
     assert_eq!(rows[0].text("belegdatum").as_deref().map(|s| &s[..10]), Some("2025-12-01"));
     let text = rows[0].text("text").unwrap_or_default();
-    assert!(text.starts_with(&format!("Zahlung {}", doc.belegnr)) && text.contains("Beleg vom 20.11.2025"), "{text}");
+    assert!(text.starts_with(&format!("Vorkasse {}", doc.belegnr)) && text.contains("Beleg vom 20.11.2025"), "{text}");
     let g = get(&db, doc.id).await.unwrap();
     assert_eq!((g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(PAY_PAID), Some(date("2025-12-09")), Some("paypal")), "the newest payment date");
     assert_eq!(list(&db, &ListFilter { status: Some(PAY_PAID.into()), ..Default::default() }).await.unwrap().len(), 1);
     assert!(list(&db, &ListFilter { status: Some("offen".into()), ..Default::default() }).await.unwrap().is_empty());
 
     // reversing the PayPal payment: partly paid again, the last payment is the other one
-    let head = g.buchungen.iter().find(|b| b.buchungsfall == "paypal").unwrap().id;
+    // the reclassification of the PayPal prepayment (the document's row) takes back that use
+    let pp = g.vorkasse.iter().find(|p| p.konto == "paypal").unwrap();
+    let head = g.buchungen.iter().find(|b| pp.verrechnungen.iter().any(|c| c.buchung_id == b.id)).unwrap().id;
     cancel_payment(&db, &a, head, None).await.unwrap();
     let g = get(&db, doc.id).await.unwrap();
     assert_eq!((g.saldo, g.zahlstatus.as_deref(), g.letzte_zahlung_am, g.letzte_zahlung_konto.as_deref()), (Some(d("10.00")), Some(PAY_PARTLY), Some(date("2025-11-20")), Some("bank")), "the real payment day, not the booking day 01.12.");
@@ -507,7 +512,8 @@ async fn prepayment_and_payment_state() {
 }
 
 /// The VAT id of the address fills an empty `lieferant_ustidnr` (also when
-/// the address stays the same); one given by the caller is kept.
+/// the address stays the same); one given by the caller is kept; another
+/// address brings its own (also none).
 #[tokio::test]
 async fn vat_id_from_the_address() {
     let (_dir, db) = setup(true).await;
@@ -528,7 +534,7 @@ async fn vat_id_from_the_address() {
     let g = update(&db, &a, other.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "ATU12345678" }))).await.unwrap();
     assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"));
     let g = update(&db, &a, other.id, &map(json!({ "adr_id": 61 }))).await.unwrap();
-    assert_eq!(g.lieferant_ustidnr.as_deref(), Some("ATU12345678"), "an address without a VAT id does not clear it");
+    assert_eq!(g.lieferant_ustidnr, None, "another address: its VAT id, also when it has none");
     // an empty string clears it even with the address set; null fills it again
     let g = update(&db, &a, doc.id, &map(json!({ "adr_id": 60, "lieferant_ustidnr": "" }))).await.unwrap();
     assert_eq!(g.lieferant_ustidnr, None, "cleared on purpose");

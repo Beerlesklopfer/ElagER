@@ -597,8 +597,11 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/journal/{id}/cancel", post(journal_manual_cancel))
         .route("/sales/journal/sheet", get(journal_sheet))
         .route("/sales/journal/trial-balance", get(journal_trial_balance))
-        .route("/sales/accounts", get(ledger_accounts))
-        .route("/sales/accounts/{id}", axum::routing::put(ledger_account_set))
+        .route("/sales/accounts", get(ledger_accounts).post(chart_account_create))
+        .route("/sales/accounts/export", get(chart_export))
+        .route("/sales/accounts/import", post(chart_import).layer(axum::extract::DefaultBodyLimit::max(4 * 1024 * 1024)))
+        .route("/sales/accounts/sync", post(chart_sync))
+        .route("/sales/accounts/{id}", get(chart_account_get).put(ledger_account_set).delete(chart_account_delete))
         .route("/sales/assets", get(assets_list))
         .route("/sales/assets/depreciation", get(depreciation_preview).post(depreciation_book))
         .route("/sales/euer", get(euer_report))
@@ -623,6 +626,8 @@ pub fn router(state: Shared) -> Router {
         .route("/sales/incoming/mails", get(incoming_mails))
         .route("/sales/incoming/mails/{id}/retry", post(incoming_mail_retry))
         .route("/sales/incoming/payments/{booking_id}/cancel", post(incoming_payment_cancel))
+        .route("/sales/prepayments", get(prepayment_list).post(prepayment_book))
+        .route("/sales/prepayments/{id}/cancel", post(prepayment_cancel))
         .route("/sales/incoming/{id}", get(incoming_get).put(incoming_update))
         .route("/sales/incoming/{id}/plan", get(incoming_plan))
         .route("/sales/incoming/{id}/release", post(incoming_release))
@@ -1631,22 +1636,61 @@ async fn ledger_accounts(State(st): State<Shared>, Query(f): Query<domain::ledge
     Ok(Json(domain::ledger::accounts(&st.db, &f).await?))
 }
 
-/// Type and EÜR line of an account (`null` clears; a missing key stays).
+/// Changes an account of the chart (J7, `domain::chart::update`): a missing
+/// key stays, `null` clears.
+async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<domain::chart::AccountUpdate>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::update(&st.db, &a, id, &b).await?))
+}
+
+async fn chart_account_get(State(st): State<Shared>, Path(id): Path<i64>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::get(&st.db, id).await?))
+}
+
+/// A new own account (origin eigen).
+async fn chart_account_create(State(st): State<Shared>, User(a): User, Json(b): Json<domain::chart::NewAccount>) -> R<domain::ledger::Account> {
+    Ok(Json(domain::chart::create(&st.db, &a, &b).await?))
+}
+
+/// Deletes an own account without bookings (others: deactivate).
+async fn chart_account_delete(State(st): State<Shared>, User(a): User, Path(id): Path<i64>) -> R<J> {
+    domain::chart::delete(&st.db, &a, id).await?;
+    Ok(Json(json!({"deleted": id})))
+}
+
 #[derive(Deserialize)]
-struct AccountInfoBody {
-    #[serde(default, deserialize_with = "some_value")]
-    typ: Option<Option<String>>,
-    #[serde(default, deserialize_with = "some_value")]
-    euer_zeile: Option<Option<String>>,
+struct ChartExportQ {
+    kontenrahmen: Option<String>,
 }
 
-/// A present key (also `null`) is `Some`, a missing one `None`.
-fn some_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
-    Ok(Some(Option::<String>::deserialize(d)?))
+/// The accounts of a chart as CSV (the format of the import).
+async fn chart_export(State(st): State<Shared>, Query(q): Query<ChartExportQ>) -> Result<Response, ApiError> {
+    let (chart, csv) = domain::chart::export_csv(&st.db, q.kontenrahmen.as_deref()).await?;
+    let name = format!("kontenrahmen-{}.csv", chart.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
-async fn ledger_account_set(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(b): Json<AccountInfoBody>) -> R<domain::ledger::Account> {
-    Ok(Json(domain::ledger::set_account_info(&st.db, &a, id, b.typ, b.euer_zeile).await?))
+#[derive(Deserialize)]
+struct ChartImportB {
+    csv: String,
+    #[serde(flatten)]
+    o: domain::chart::ImportOptions,
+}
+
+/// Imports a chart CSV: a preview (`dry_run`, default) or the import.
+async fn chart_import(State(st): State<Shared>, User(a): User, Json(b): Json<ChartImportB>) -> R<domain::chart::ImportReport> {
+    Ok(Json(domain::chart::import_csv(&st.db, &a, &b.csv, &b.o).await?))
+}
+
+/// Aligns a chart with the shipped template: a preview unless `anwenden`.
+async fn chart_sync(State(st): State<Shared>, User(a): User, Json(b): Json<domain::chart::SyncOptions>) -> R<domain::chart::SyncReport> {
+    Ok(Json(domain::chart::sync(&st.db, &a, &b).await?))
 }
 
 async fn assets_list(State(st): State<Shared>) -> R<Vec<domain::fixedassets::Asset>> {
@@ -2050,6 +2094,31 @@ async fn incoming_refund(State(st): State<Shared>, User(a): User, Path(id): Path
 async fn incoming_payment_cancel(State(st): State<Shared>, User(a): User, Path(booking_id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
     confirmed(&Confirm { confirm: c.confirm }, "Zahlung stornieren")?;
     Ok(Json(domain::incoming::cancel_payment(&st.db, &a, booking_id, c.am).await?))
+}
+
+/// Prepayments to suppliers (Vorkasse, v49).
+async fn prepayment_list(State(st): State<Shared>, Query(f): Query<domain::prepayment::Filter>) -> R<Vec<domain::prepayment::Prepayment>> {
+    Ok(Json(domain::prepayment::list(&st.db, &f).await?))
+}
+
+#[derive(Deserialize)]
+struct PrepaymentBody {
+    #[serde(default)]
+    confirm: bool,
+    #[serde(flatten)]
+    input: domain::prepayment::Input,
+}
+
+/// Books a prepayment (on an order, an order number or a document).
+async fn prepayment_book(State(st): State<Shared>, User(a): User, Json(p): Json<PrepaymentBody>) -> R<domain::prepayment::Recorded> {
+    confirmed(&Confirm { confirm: p.confirm }, "Vorkasse buchen")?;
+    Ok(Json(domain::prepayment::record(&st.db, &a, &p.input).await?))
+}
+
+/// Reverses a prepayment as a whole (its reclassification, payment and fee).
+async fn prepayment_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::prepayment::Recorded> {
+    confirmed(&Confirm { confirm: c.confirm }, "Vorkasse stornieren")?;
+    Ok(Json(domain::prepayment::cancel(&st.db, &a, id, c.am).await?))
 }
 
 async fn incoming_cancel(State(st): State<Shared>, User(a): User, Path(id): Path<i64>, Json(c): Json<PaymentCancel>) -> R<domain::incoming::Booked> {
@@ -4429,7 +4498,12 @@ struct ChartQ {
 
 async fn company_accounts(State(st): State<Shared>, Query(q): Query<ChartQ>) -> R<J> {
     use domain::sales_company as sc;
-    Ok(Json(json!({"kontenrahmen": sc::charts(&st.db).await?, "konten": sc::accounts(&st.db, q.chart.as_deref()).await?})))
+    Ok(Json(json!({
+        "kontenrahmen": sc::charts(&st.db).await?,
+        "konten": sc::accounts(&st.db, q.chart.as_deref()).await?,
+        "buchungsfaelle": sc::booking_cases().into_iter().map(|(k, l)| json!({"buchungsfall": k, "bezeichnung": l})).collect::<Vec<_>>(),
+        "aktuell": domain::ledger::current_chart(&st.db).await?,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -7792,6 +7866,9 @@ mod login_tests {
             (Method::GET, "/sales/datev/stammdaten.csv"),
             (Method::GET, "/sales/journal/sheet"),
             (Method::POST, "/sales/incoming/7/attachments"),
+            (Method::GET, "/sales/prepayments"),
+            (Method::POST, "/sales/prepayments"),
+            (Method::POST, "/sales/prepayments/7/cancel"),
             (Method::POST, "/sales/bank/import"),
             (Method::GET, "/sales/bank/lines"),
             (Method::POST, "/sales/bank/lines/7/confirm"),
