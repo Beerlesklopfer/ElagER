@@ -890,6 +890,10 @@ pub async fn create(db: &Db, actor: &Actor, mut data: Data) -> Result<i64> {
     Ok(id)
 }
 
+/// The columns a frozen project may still change: name (Bezeichnung),
+/// subtitle (Info) and description (Beschreibung).
+pub const RENAMABLE: [&str; 3] = ["bezeichnung", "info", "beschreibung"];
+
 pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<()> {
     // the name may be left out (partial update) but not emptied (EleLa: Bezeichnung NOT NULL)
     if let Some(v) = data.get("bezeichnung") {
@@ -926,7 +930,15 @@ pub async fn update(db: &Db, actor: &Actor, id: i64, mut data: Data) -> Result<(
         super::projectlocation::set_in_tx(&mut tx, owner, &location).await?;
     }
     if !data.is_empty() {
-        super::revisions::ensure_editable(&mut tx, id).await?;
+        // name, subtitle and description are organisation too: a frozen project
+        // may be renamed (user decision 2026-12-21); everything else stays locked.
+        // The project folder (Handbuch), the git repository, its tags and the
+        // released files keep their names: nothing on disk follows the name.
+        if data.keys().all(|k| RENAMABLE.contains(&k.as_str())) {
+            super::revisions::ensure_renamable(&mut tx, id).await?;
+        } else {
+            super::revisions::ensure_editable(&mut tx, id).await?;
+        }
         crud::update(&mut tx, "projekt", id, &data).await?;
     }
     tx.commit().await?;
@@ -1364,6 +1376,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rename_frozen() {
+        use super::*;
+        use crate::data;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let a = Actor::new("tester");
+        let p = create(&db, &a, data! {"bezeichnung" => "Abraham Box", "info" => "alt", "auftrag" => "A-1", "handbuch" => "/srv/projekte/Abraham Box"}).await.unwrap();
+        super::super::revisions::freeze(&db, &a, p, &super::super::revisions::NewRevision { version: "2.0".into(), revision: "C".into(), ..Default::default() }, None).await.unwrap();
+        let audits = || async {
+            db.scalar("SELECT COUNT(*) FROM elager_audit WHERE tabelle = 'projekt' AND op = 'U' AND row_id = ? AND username = 'tester'", &[Value::Int(p)]).await.unwrap().as_i64().unwrap()
+        };
+        let before = audits().await;
+
+        // name, subtitle and description change although frozen; the change is in the audit
+        update(&db, &a, p, data! {"bezeichnung" => "PiZero-Audio", "info" => "Netzwerk-Lautsprecher", "beschreibung" => "Zeile 1\nZeile 2"}).await.unwrap();
+        let r = crud::get(&db, "projekt", p).await.unwrap().unwrap();
+        assert_eq!(r.text("bezeichnung").as_deref(), Some("PiZero-Audio"));
+        assert_eq!(r.text("info").as_deref(), Some("Netzwerk-Lautsprecher"));
+        assert_eq!(r.text("beschreibung").as_deref(), Some("Zeile 1\nZeile 2"));
+        assert!(audits().await > before, "rename of a frozen project is in the audit");
+        // still frozen, the folder keeps its name
+        assert!(r.int("projektversion_id").is_some());
+        assert_eq!(r.text("handbuch").as_deref(), Some("/srv/projekte/Abraham Box"));
+        assert!(detail(&db, p).await.unwrap().frozen.is_some());
+
+        // the same validation as a normal rename: the name cannot be emptied
+        let e = update(&db, &a, p, data! {"bezeichnung" => "  "}).await.unwrap_err();
+        assert!(e.to_string().contains("Bezeichnung fehlt"), "{e}");
+
+        // everything else stays locked, also mixed with a new name (nothing changes then)
+        for d in [data! {"auftrag" => "A-2"}, data! {"handbuch" => "/srv/x"}, data! {"bezeichnung" => "Neu", "termin" => "2027-01-01"}] {
+            let e = update(&db, &a, p, d).await.unwrap_err();
+            assert!(e.to_string().contains("eingefroren"), "{e}");
+        }
+        let r = crud::get(&db, "projekt", p).await.unwrap().unwrap();
+        assert_eq!((r.text("bezeichnung").as_deref(), r.text("auftrag").as_deref()), (Some("PiZero-Audio"), Some("A-1")));
+
+        // an older version row (version copy) cannot be renamed
+        let copy = super::super::revisions::unfreeze(&db, &a, p).await.unwrap();
+        let e = update(&db, &a, copy, data! {"bezeichnung" => "Alt"}).await.unwrap_err();
+        assert!(e.to_string().contains("älterer Versionsstand"), "{e}");
+    }
+
+    #[tokio::test]
     async fn tree() {
         use super::*;
         use crate::data;
@@ -1401,7 +1457,7 @@ mod tests {
         super::super::revisions::freeze(&db, &a, mini, &super::super::revisions::NewRevision { version: "1".into(), revision: "A".into(), ..Default::default() }, None).await.unwrap();
         move_to(&db, &a, mini, None).await.unwrap();
         update(&db, &a, mini, data! {"id_id" => esp}).await.unwrap();
-        assert!(update(&db, &a, mini, data! {"beschreibung" => "x"}).await.is_err());
+        assert!(update(&db, &a, mini, data! {"auftrag" => "x"}).await.is_err());
         assert_eq!(crud::get(&db, "projekt", mini).await.unwrap().unwrap().int("id_id"), Some(esp));
 
         // version copies are not listed and cannot be parents

@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – Eingefrorene Projekte umbenennen (`feat/projekt-name-eingefroren`)
+
+- **Name, Untertitel und Beschreibung** eines als Version eingefrorenen Projekts lassen sich ändern: Knopf **Umbenennen** in der Projektansicht (neben dem gesperrten „Bearbeiten“), über die API `PUT /api/projects/<ID>` mit nur `bezeichnung`, `info`, `beschreibung`. Wie Verschieben und Lagerort gilt das als Organisation, nicht als Inhalt der Version.
+- Alles andere bleibt gesperrt: Stückliste, Positionen, Kunde, Termin, Auftrag, Projektordner, Version, Tags, Dateien; ein Body mit weiteren Feldern wird ganz abgelehnt. Ältere Versionszeilen und Projekte im Papierkorb lassen sich weiterhin nicht umbenennen. Der Name darf nicht leer sein; die Änderung steht im Änderungsprotokoll (`elager_audit`).
+- Projektordner, Git-Repository, Tags und freigegebene Dateien behalten ihre Namen – keiner davon leitet sich beim Umbenennen vom Namen ab. Der Mailordner des Projekts wird wie bisher mit umbenannt.
+- Handbuch (KiCad-Kapitel, Revisionen) ergänzt; Texte in allen fünf Sprachen.
+
 ### 2026-12-21 – Sicherung der elager.ini außerhalb der DocRoot (`feat/ini-sicherung`)
 
 - **Neuer Ort beim Server-Paket:** Schreibt ElagER eine Einstellungsdatei an Ort und Stelle (ihr Ordner ist nicht schreibbar, z. B. `/etc/elager`), landet die vorige Fassung unter Linux in `/var/backups/elager/ini`, wenn der Ordner existiert und ElagER dort schreiben darf. Bisher lag sie unter `$HOME/.local/state/elager/backup`, beim Dienstbenutzer `elager` also in `/var/lib/elager` – der DocRoot des Servers. Entwicklerläufe, andere Benutzer, Windows und macOS behalten den Zustandsordner neben der Logdatei.

@@ -87,6 +87,24 @@ pub fn label(v: &Row) -> String {
 /// Checks that project `id` may be changed: it exists, is the original (not a
 /// version copy) and is not frozen. Takes a row lock on the project.
 pub async fn ensure_editable(tx: &mut Tx, id: i64) -> Result<Row> {
+    let p = ensure_renamable(tx, id).await?;
+    if let Some(vid) = p.int("projektversion_id") {
+        let v = crud::get_tx(tx, "projektversion", vid).await?;
+        let l = v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}"));
+        return Err(conflict(format!(
+            "Projekt ist als Version {l} eingefroren – erst „Neue Revision beginnen“, dann ändern"
+        )));
+    }
+    Ok(p)
+}
+
+/// Checks that project `id` may get a new name, subtitle or description: like
+/// [`ensure_editable`], but a frozen project passes. These texts are
+/// organisation, not content of the release (as the tree position): the BOM,
+/// the version and the released files stay as they are. An older version row
+/// (version copy) and a project in the trash are still refused. Takes a row
+/// lock on the project.
+pub async fn ensure_renamable(tx: &mut Tx, id: i64) -> Result<Row> {
     let p = crud::lock_row(tx, "projekt", id).await?.ok_or_else(|| not_found(format!("Projekt #{id} nicht gefunden")))?;
     if let Some(orig) = p.int("id_id_version") {
         return Err(conflict(format!(
@@ -95,13 +113,6 @@ pub async fn ensure_editable(tx: &mut Tx, id: i64) -> Result<Row> {
     }
     if super::projects::trashed_tx(tx, &p).await? {
         return Err(super::projects::in_trash(id, p.text("bezeichnung")));
-    }
-    if let Some(vid) = p.int("projektversion_id") {
-        let v = crud::get_tx(tx, "projektversion", vid).await?;
-        let l = v.as_ref().map(label).unwrap_or_else(|| format!("#{vid}"));
-        return Err(conflict(format!(
-            "Projekt ist als Version {l} eingefroren – erst „Neue Revision beginnen“, dann ändern"
-        )));
     }
     Ok(p)
 }
