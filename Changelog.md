@@ -4,6 +4,13 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – KI sieht die ausgewählte Kamera (`feat/kamera-auswahl`)
+
+- **Ausgewählte Kamera an den Server:** Die Oberfläche meldet in ihrem Fernsteuerungs-Zustand, welche Kamera der Benutzer im Kamera-Fenster links als Hauptbild gewählt hat (`camera_selected`: Index in `cameras`, ab 0; `camera_selected_name`: ihr Name) – bei jedem Wechsel und wenn eine Kamera an- oder ausgeht. `ui_status` zeigt beides, `/api/camera/tabs` den Index.
+- **`camera_snapshot` ohne `camera`** liefert jetzt nur das Bild der ausgewählten Kamera (Antwort mit `selected_camera`) statt aller Kameras – spart Tokens und vermeidet die falsche Kamera. Alle Kameras gibt es mit `camera: "all"` oder wenn der Tab keine Auswahl meldet (ältere Oberfläche). Ein Index wählt wie bisher eine Kamera.
+- **`camera_read_code`** nimmt ohne `camera` ebenfalls die ausgewählte Kamera; **`/api/camera/stream`** ohne `camera` zeigt die ausgewählte Kamera (fest für diesen Stream), sonst alle. Die Live-Seite `/camera` und die VS-Code-Erweiterung fragen „alle“ ausdrücklich an und verhalten sich wie bisher. `camera_hold` hält weiterhin alle Kameras fest.
+- Werkzeugbeschreibungen und Handbuch (KI und MCP → Kamera) angepasst; Tests für Server, Oberfläche (`camerasel.test.js`) und Erweiterung.
+
 ### 2026-12-21 – Anlagenabgänge (`feat/anlagenabgang`)
 
 - **Abgang einer Anlage** (DDL v51): im Anlagenverzeichnis je aktiver Anlage **Abgang** mit den Arten Verkauf, Verschrottung, Verlust/Defekt (Diebstahl, Verlust, Defekt – außerplanmäßige Abschreibung, Grund Pflicht, Versicherungsentschädigung gesondert) und Entnahme ins Privatvermögen (Teilwert, den der Nutzer eingibt). Erst die Vorschau, dann Buchung nach Sicherheitsabfrage, optional mit Beleg (Kaufvertrag, Anzeige, Foto). Die Anlage steht danach auf **abgegangen** mit Datum, Art, Betrag und Beleg.

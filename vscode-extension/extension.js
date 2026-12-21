@@ -364,7 +364,8 @@ class KameraView {
   }
 
   cameraArg() {
-    return this.camera === 'all' ? {} : { camera: Number(this.camera) };
+    // "all" explicitly: without camera the server takes only the camera the user selected
+    return this.camera === 'all' ? { camera: 'all' } : { camera: Number(this.camera) };
   }
 
   /**

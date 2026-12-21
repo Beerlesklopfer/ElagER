@@ -7,7 +7,8 @@ import { route, go, hasUnsaved } from './router.svelte.js';
 import { session } from './session.svelte.js';
 import { toast } from './toast.svelte.js';
 import { t } from './i18n.svelte.js';
-import { camera, streamFrame, cameraNames, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
+import { selectedFields } from './camerasel.js';
+import { camera, streamFrame, cameraNames, selectedCameraInfo, takePictures, held, heldPictures, holdPictures, keepPictures, releasePictures, isHolding } from './camera.svelte.js';
 
 export const remote = $state({ connected: false, clientId: null, error: '', active: false, camera: false });
 /** the last request to the AI from this tab: {id, state: queued|taken|expired|error, error} */
@@ -36,6 +37,8 @@ function where() {
     visible: document.visibilityState === 'visible', focused: document.hasFocus(),
     // cameras this tab shares (switched on with the camera button)
     cameras: cameraNames(),
+    // the camera the user picked as the main picture (index into cameras, name): the AI's default
+    ...selectedFields(selectedCameraInfo()),
     // pictures frozen for the AI (Snapshot, or for a question): camera_read_code reads those
     held: held.pics.length > 0,
   };
