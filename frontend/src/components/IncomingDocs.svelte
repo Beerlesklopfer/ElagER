@@ -48,7 +48,7 @@
   // live refresh: incoming documents changed elsewhere (mail fetch, another workstation, the AI);
   // the forms keep their own values
   $effect(() => liveReload(['incoming'], load));
-  $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  $effect(() => { if (!lookups.loaded) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 250); }
 
   const supplierOptions = $derived(

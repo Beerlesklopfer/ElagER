@@ -3,7 +3,10 @@
 // Cached selection lists for forms (boxes, packages, addresses, categories).
 import { api } from './api.js';
 
-export const lookups = $state({ boxes: [], packages: [], addresses: [], types: [] });
+// loaded: the lists came at least once. Effects that load on demand must ask this, not
+// whether a list is empty: an empty database stays empty, and every load writes the
+// lists anew, so `!lookups.packages.length` in an $effect reloads without end.
+export const lookups = $state({ boxes: [], packages: [], addresses: [], types: [], loaded: false });
 
 function flatten(nodes, prefix = '', out = []) {
   for (const n of nodes) {
@@ -22,6 +25,7 @@ export async function loadLookups() {
   lookups.packages = packages;
   lookups.addresses = addresses;
   lookups.types = flatten(tree);
+  lookups.loaded = true;
   return tree;
 }
 

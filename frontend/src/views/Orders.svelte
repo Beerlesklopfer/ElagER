@@ -89,7 +89,7 @@
   $effect(() => { archive; shownState; load(); });
   // live refresh: order lines, stock or parts changed elsewhere (dialogs keep their own values)
   $effect(() => liveReload(['order', 'stock', 'variant', 'part'], () => { load(); poPanel?.reload(); }));
-  $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
+  $effect(() => { if (!lookups.loaded) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 
   // Which supplier the line is ordered from (UseLief12 = 2 → supplier 2).

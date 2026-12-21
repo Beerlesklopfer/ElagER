@@ -13,3 +13,4 @@ EleLa.ini
 /site/.hugo_build.lock
 /vscode-extension/node_modules
 /vscode-extension/*.vsix
+/frontend/e2e/.out/

@@ -387,12 +387,96 @@ jobs:
           codesign --verify --deep "$app"
           "$app/Contents/MacOS/elager-cli" --version
 
+  # The GUI in a real browser (frontend/e2e, Playwright with Chromium): a fresh
+  # SQLite test database with seed data, the real server on a free loopback port,
+  # then a smoke test of every view, settings tab and detail page (every tab
+  # clicked) and about a dozen core flows. Fails on any console error, uncaught
+  # exception or failed /api request – the unit tests miss errors that only show
+  # when Svelte runs a page (TDZ of a shadowed rune, effect_update_depth_exceeded).
+  # No network services: no mail server, AI servers only on a closed port.
+  e2e:
+    name: Oberfläche im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-11
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e
+
+      # the camera's WebAssembly code reader is not needed here (ELAGER_SKIP_WASM:
+      # the camera window reads codes on the server); the debug binary serves
+      # frontend/dist from the disk
+      - name: Oberfläche bauen
+        working-directory: frontend
+        env:
+          ELAGER_SKIP_WASM: "1"
+        run: |
+          npm ci
+          npm run build
+
+      - name: Server bauen
+        run: cargo build --locked --bin elager
+
+      # the browser of the Playwright version in package-lock.json, cached per version
+      - name: Playwright-Version
+        id: pw
+        working-directory: frontend
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+
+      # the system libraries of Chromium (apt) every time, the browser only when not cached;
+      # Liberation Sans: the font of the invoice PDFs (as in the job above)
+      - name: Chromium und Schriften installieren
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          sudo apt-get install -y --no-install-recommends fonts-liberation
+
+      - name: Browsertests (npm run e2e)
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_JUNIT_SUITE_NAME: "Browser: Oberfläche (Playwright, Chromium)"
+        run: npm run e2e
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: junit-e2e
+          path: frontend/e2e/.out/junit-e2e.xml
+          if-no-files-found: warn
+
+      # report with screenshots and traces of the failed tests
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: e2e-bericht
+          path: frontend/e2e/.out/
+          if-no-files-found: ignore
+
   # Test report: the JUnit files of all test jobs as Markdown (job summary
   # and artifact "testbericht"; the release workflow attaches it). Runs also
   # when tests failed, so the report shows which ones.
   testbericht:
     name: Testbericht
-    needs: [test, sales-db, einvoice, cli]
+    needs: [test, sales-db, einvoice, cli, e2e]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -409,7 +493,7 @@ jobs:
 
       - name: Zusammenfassung
         env:
-          NOTE: "Commit `${{ github.sha }}` (${{ github.ref_name }}), Lauf ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}; Ergebnisse der Jobs: Oberfläche/cargo test ${{ needs.test.result }}, PostgreSQL/MariaDB ${{ needs.sales-db.result }}, E-Rechnung ${{ needs.einvoice.result }}, elager-cli Windows/macOS ${{ needs.cli.result }}."
+          NOTE: "Commit `${{ github.sha }}` (${{ github.ref_name }}), Lauf ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}; Ergebnisse der Jobs: Oberfläche/cargo test ${{ needs.test.result }}, PostgreSQL/MariaDB ${{ needs.sales-db.result }}, E-Rechnung ${{ needs.einvoice.result }}, elager-cli Windows/macOS ${{ needs.cli.result }}, Oberfläche im Browser ${{ needs.e2e.result }}."
         run: |
           mkdir -p testbericht
           python3 .github/scripts/testbericht.py summary testbericht/*.xml \

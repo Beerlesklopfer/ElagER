@@ -38,7 +38,7 @@
   $effect(() => { kiste; filter; seit; load(); });
   // live refresh: stock or boxes changed elsewhere (the count dialog keeps its own values)
   $effect(() => liveReload(['stock', 'box', 'variant', 'part'], load));
-  $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
+  $effect(() => { if (!lookups.loaded) loadLookups().catch(() => {}); });
 
   // the places grouped by box, in the order the server sends them
   const groups = $derived.by(() => {

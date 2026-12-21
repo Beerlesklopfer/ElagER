@@ -130,7 +130,7 @@
   });
   const dirty = $derived(partDirty || varEdits.dirty || supEdits.dirty);
   // the selects of the variant rows need the packages and addresses
-  $effect(() => { if (d?.varianten.length && !lookups.packages.length) untrack(() => loadLookups().catch(() => {})); });
+  $effect(() => { if (d?.varianten.length && !lookups.loaded) untrack(() => loadLookups().catch(() => {})); });
   // several part windows may be open (page and popup): ids per instance
   const uid = $props.id();
   // leaving the popup (✕, Esc, back, menu) with unsaved changes asks first
