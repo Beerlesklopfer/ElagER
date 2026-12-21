@@ -277,8 +277,10 @@ pub struct Backup {
 pub const KEEP_BACKUPS: usize = 10;
 
 /// Backup folder of a package installation on Linux, created by the package
-/// (elager:elager, 0700).
-pub const SYSTEM_BACKUP_DIR: &str = "/var/backups/elager";
+/// (elager:elager, 0700). A subfolder of its own: /var/backups/elager also
+/// holds database dumps (`elager db backup`, owned by postgres/mysql/root)
+/// that neither the service user may control nor a purge may delete.
+pub const SYSTEM_BACKUP_DIR: &str = "/var/backups/elager/ini";
 
 /// UTC, fixed width: the name order is the time order.
 const BACKUP_STAMP: &str = "%Y%m%d-%H%M%S-%9f";
@@ -296,11 +298,13 @@ impl Backup {
     fn refuse_inside_doc_root(&self) -> Result<()> {
         let dir = resolve_existing_prefix(&self.dir);
         for r in &self.forbidden {
-            let root = std::fs::canonicalize(r).unwrap_or_else(|_| r.clone());
+            // resolved the same way: a root given through a symlink or not
+            // created yet must not slip by
+            let root = resolve_existing_prefix(r);
             if dir.starts_with(&root) {
                 bail!(crate::domain::DomainError::Invalid(format!(
                     "Sicherungsordner {} liegt im freigegebenen Ordner {} (DocRoot): dorthin legt ElagER keine Kopie der Einstellungen (sie enthält Zugangsdaten). \
-                     Bei einer Paketinstallation {SYSTEM_BACKUP_DIR} anlegen (elager:elager, 0700) bzw. das Paket neu konfigurieren, sonst XDG_STATE_HOME außerhalb setzen.",
+                     Bei einer Paketinstallation das Paket neu konfigurieren (legt {SYSTEM_BACKUP_DIR} an, elager:elager, 0700; der Dienst muss den Ordner erreichen), sonst XDG_STATE_HOME außerhalb setzen.",
                     self.dir.display(),
                     root.display()
                 )));
@@ -1624,6 +1628,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "alt");
     }
 
+    /// The package folder is a subfolder of its own (database dumps live in
+    /// /var/backups/elager/db); package scripts and unit name exactly it, and
+    /// purge never removes the shared parent recursively.
+    #[cfg(unix)]
+    #[test]
+    fn package_backup_dir_consistent() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        assert_eq!(SYSTEM_BACKUP_DIR, "/var/backups/elager/ini");
+        assert!(read("packaging/linux/elager-server.service").contains(&format!(" -{SYSTEM_BACKUP_DIR}\n")));
+        for p in ["packaging/debian/postinst", "packaging/rpm/build-rpm.sh"] {
+            assert!(read(p).contains(&format!("install -d -m 0700 -o elager -g elager {SYSTEM_BACKUP_DIR}\n")), "{p}");
+            assert!(!read(p).contains("-o elager -g elager /var/backups/elager\n"), "{p}");
+        }
+        let postrm = read("packaging/debian/postrm");
+        assert!(postrm.contains(&format!("rm -rf {SYSTEM_BACKUP_DIR}\n")));
+        assert!(!postrm.contains("rm -rf /var/backups/elager\n"));
+    }
+
     /// Pruning touches only this file's timestamped copies.
     #[test]
     fn prune_keeps_newest_of_this_file_only() {
@@ -1702,6 +1725,10 @@ mod tests {
             assert!(format!("{err:#}").contains("DocRoot"), "{err:#}");
             assert!(!bdir.exists() || bdir == root, "{}", bdir.display());
         }
+        // the root given through a symlink, the backup folder by its real path
+        let backup = Backup { dir: root.join("b"), keep: KEEP_BACKUPS, forbidden: vec![dir.path().join("link")] };
+        assert!(format!("{:#}", write_file(&f, b"neu", true, Some(&backup)).unwrap_err()).contains("DocRoot"));
+        assert!(!root.join("b").exists());
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[Mail]\nPasswort=geheim\n");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);

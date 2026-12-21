@@ -143,9 +143,13 @@ if command -v systemd-sysusers >/dev/null 2>&1; then
 fi
 install -d -m 0755 -o root -g root /etc/elager
 # backups of elager.ini (written by the service when saving settings in
-# place): outside the document root /var/lib/elager, for the service user only
+# place): outside the document root /var/lib/elager, for the service user only.
+# Own subfolder ini: /var/backups/elager may hold database dumps (db), it stays
 if getent passwd elager >/dev/null 2>&1; then
-    install -d -m 0700 -o elager -g elager /var/backups/elager
+    [ -e /var/backups/elager ] || install -d -m 0755 -o root -g root /var/backups/elager
+    if [ -d /var/backups/elager ] && [ ! -L /var/backups/elager/ini ]; then
+        install -d -m 0700 -o elager -g elager /var/backups/elager/ini
+    fi
 fi
 # personal mailboxes (v45): users set their mailbox password themselves, the
 # service writes it into elager.ini (in place, root stays owner); once per
