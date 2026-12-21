@@ -68,13 +68,12 @@ ElagER connects to other systems only when you, or the person installing or oper
 
 - the database server (PostgreSQL, MySQL/MariaDB) from `EleLa.ini`,
 - mail servers (IMAP, SMTP) of the configured mail accounts,
-- supplier interfaces (such as Mouser, DigiKey, Farnell, TME, LCSC) when credentials for them are entered,
-- AI servers: a local language model through an OpenAI-compatible interface or, if configured, Anthropic (Claude); then the request and the data it needs (such as a camera picture or a receipt) go to that provider,
+- AI servers: a local language model through an OpenAI-compatible interface or, if configured, Anthropic (Claude); then the request and the data it needs (such as a camera picture or a receipt) go to that provider. The model may also read inventory data through read-only tools (search, parts, boxes, knowledge base, datasheets); that data then goes to the provider as well. If reading receipts with AI is switched on, ElagER sends scanned incoming receipts (PDFs without text, photos) to the configured AI server on its own when mail is fetched or a file is uploaded,
 - a web search (SearXNG) and addresses from which you have datasheets downloaded,
 - network printers for labels,
 - for `elager-cli`, your own ElagER server and its Git repositories.
 
-The terms of these providers apply to the data transferred to them. Links to shops are opened by your browser. How the Windows files are to be signed is described in the [code signing policy](/en/code-signing-policy/).
+Credentials for suppliers (Mouser, DigiKey, Farnell, TME, LCSC) can be stored in the settings, but the current version does not call these interfaces. The terms of the respective providers apply to the data transferred to them. Links to shops are opened by your browser. How the Windows files are to be signed is described in the [code signing policy](/en/code-signing-policy/).
 
 ### Your rights {#rechte}
 

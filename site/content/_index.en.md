@@ -9,7 +9,7 @@ einleitung: |
   written exactly the way EleLa expects them.
 projekt_titel: "About this project"
 projekt:
-  - "**A tool for one freelancer.** ElagER was written for the own needs of a freelancer in electrical engineering: workshop, inventory, projects, quotations, invoices, purchase orders and cash-basis accounting (German EÜR). It is not a general-purpose ERP and not a commercial product."
+  - "**A tool for one freelancer.** ElagER was written for a freelancer's own needs in electrical engineering: workshop, inventory, projects, quotations, invoices, purchase orders and cash-basis accounting (German EÜR). It is not a general-purpose ERP and not a commercial product."
   - "**Independent project.** ElagER is not a product of MmVisual, the author of EleLa, and is neither reviewed nor supported by them. Please send questions and bug reports about ElagER to the [issues of the project on GitHub](https://github.com/Beerlesklopfer/ElageR/issues), not to the author of EleLa."
   - "**Developed with AI.** Large parts of the code, tests and documentation were written with an AI assistant (Claude by Anthropic); the author reviews the changes and is responsible for them."
   - "**No tax or legal advice.** Accounting, EÜR, DATEV export and forecasts are tools; the assignment of accounts has to be agreed with your tax adviser. ElagER is not GoBD-certified; every business writes its own process documentation ([template, German](/handbuch/verfahrensdokumentation/))."
@@ -18,10 +18,10 @@ projekt:
 einleitung2: |
   On top of that come a web interface for inventory, purchase orders and projects and an
   **AI interface (MCP)** through which a language model searches parts, books stock
-  and prints labels. One single program contains the database core, REST API, web interface and MCP server.
+  and prints labels. A single program contains the database core, REST API, web interface and MCP server.
   The user interface speaks English, German, French, Spanish and Portuguese.
 
-  On a central server ElagER also keeps the KiCad projects, the own KiCad libraries and
+  On a central server ElagER also keeps the KiCad projects, its own KiCad libraries and
   the firmware as Git repositories. On every workstation the small program `elager-cli`
   fetches a project with one click in the browser, locks it, starts KiCad and uploads the changes afterwards.
   How this fits together is described in the [manual](/handbuch/) (currently in German).
@@ -61,9 +61,9 @@ Packages and package metadata are signed (`gpgcheck=1`, `repo_gpgcheck=1`); the 
 
 ### Windows {#windows}
 
-1. Download the setup program `elager-<version>-windows-x86_64-setup.exe` and start it.
+1. Download the installer `elager-<version>-windows-x86_64-setup.exe` and start it.
 2. The program is not signed yet (signing via the SignPath Foundation has been applied for, see the [code signing policy](/en/code-signing-policy/)). Windows SmartScreen therefore reports “Windows protected your PC”: click **More info** and then **Run anyway**. If you want to be sure, verify the checksum first (see below).
-3. The setup asks whether ElagER is installed for your own user only (without administrator rights) or for all users, and offers a desktop shortcut if you want one.
+3. The installer asks whether ElagER is installed for your own user only (without administrator rights) or for all users, and offers a desktop shortcut if you want one.
 4. Start ElagER from the Start menu. It runs in the background and opens the user interface in the browser at `http://127.0.0.1:8484`.
 
 ElagER needs the EleLa database. For that it reads `EleLa.ini`: next to the program, otherwise in the working directory. If it is somewhere else, enter the path in ElagER's own settings file `%APPDATA%\ElageR\ElageR.ini`:
@@ -75,7 +75,7 @@ Ini=C:\EleLa\EleLa.ini
 
 Without installation, use the `.zip`. It contains a folder `elager-<version>-windows-x86_64`; copy its contents into the EleLa folder next to `EleLa.ini` and start `elager.exe` there. If the folder stays on its own, ElagER finds `EleLa.ini` through an `ElageR.ini` next to `elager.exe` with the same entry `[EleLa] Ini=…` as above.
 
-A newer setup replaces an earlier installation; ElagER is removed under Settings › Apps. The database is not touched. ElagER runs in the background without a window; stop it with `taskkill /F /IM elager.exe` (the process ID is also in `%LOCALAPPDATA%\ElageR\elager.pid`).
+A newer installer replaces an earlier installation; ElagER is removed under Settings › Apps. The database is not touched. ElagER runs in the background without a window; stop it with `taskkill /F /IM elager.exe` (the process ID is also in `%LOCALAPPDATA%\ElageR\elager.pid`).
 
 On Windows, use ElagER for only one user per computer (details in the README).
 
@@ -86,7 +86,7 @@ Every release on GitHub contains:
 - `elager_<version>_amd64.deb` – install with `sudo dpkg -i elager_<version>_amd64.deb`
 - `elager-<version>-1.x86_64.rpm`
 - `elager-<version>-linux-x86_64.tar.gz` – program, README, LICENSE, changelog, manual pages (`man/`), launchers and systemd services (`linux/`)
-- `elager-<version>-windows-x86_64-setup.exe` – setup program for Windows, and the same program as `.zip`
+- `elager-<version>-windows-x86_64-setup.exe` – installer for Windows, and the same program as `.zip`
 - `elager-cli_<version>_amd64.deb`, `elager-cli-<version>-1.x86_64.rpm`, `elager-cli-<version>-linux-x86_64.tar.gz` – the workstation program `elager-cli` for Linux
 - `elager-cli-<version>-windows-x86_64-setup.exe` and `elager-cli-<version>-macos-arm64.tar.gz`/`.zip` – `elager-cli` for Windows and macOS
 - `SHA256SUMS` – checksums of all files

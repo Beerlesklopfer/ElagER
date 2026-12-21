@@ -67,7 +67,7 @@ a:hover { color: var(--red-dark); }
   display: flex; flex-wrap: wrap;
   list-style: none; margin: 0; padding: 0.4rem 0;
 }
-.menue li + li::before { content: "|"; color: var(--line); padding: 0 0.6rem; }
+.menue li + li::before { content: "|"; content: "|" / ""; color: var(--line); padding: 0 0.6rem; }
 .menue a, .menue a:visited { color: var(--blue); font-weight: bold; text-decoration: none; }
 .menue a:hover { text-decoration: underline; color: var(--red-dark); }
 
@@ -366,7 +366,7 @@ strong { color: inherit; }
 
 .sprachen { margin-left: auto; align-self: flex-start; padding-top: 0.2rem; }
 .sprachen ul { display: flex; list-style: none; margin: 0; padding: 0; }
-.sprachen li + li::before { content: "|"; color: var(--line); padding: 0 0.4rem; }
+.sprachen li + li::before { content: "|"; content: "|" / ""; color: var(--line); padding: 0 0.4rem; }
 .sprachen a, .sprachen a:visited { color: var(--blue); font-weight: bold; text-decoration: none; }
 .sprachen a:hover { text-decoration: underline; color: var(--red-dark); }
 .sprachen a[aria-current="true"] { color: var(--ink); }

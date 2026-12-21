@@ -23,7 +23,7 @@
   <ul>
     <li><a href="{{ $home }}#inhalt">{{ T "menue_start" }}</a></li>
     <li><a href="{{ $home }}#funktionen">{{ T "menue_funktionen" }}</a></li>
-    <li><a href="{{ "handbuch/" | relURL }}"{{ if not $de }} hreflang="de"{{ end }}{{ if eq .Section "handbuch" }} aria-current="page"{{ end }}>{{ T "menue_handbuch" }}</a>{{ with T "menue_handbuch_titel" }} <span class="menue-notiz">({{ . }})</span>{{ end }}</li>
+    <li><a href="{{ "handbuch/" | relURL }}"{{ if not $de }} hreflang="de"{{ end }}{{ if eq .Section "handbuch" }} aria-current="page"{{ end }}>{{ T "menue_handbuch" }}</a>{{ if not $de }}{{ with T "menue_handbuch_titel" }} <span class="menue-notiz">({{ . }})</span>{{ end }}{{ end }}</li>
     <li><a href="{{ $home }}#galerie">{{ T "menue_galerie" }}</a></li>
     <li><a href="{{ $home }}#download">{{ T "menue_download" }}</a></li>
     <li><a href="{{ $home }}#installation">{{ T "menue_installation" }}</a></li>

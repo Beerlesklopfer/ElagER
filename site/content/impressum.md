@@ -63,13 +63,12 @@ Verbindungen zu anderen Systemen baut ElagER nur auf, wenn Sie oder die Person, 
 
 - zum Datenbankserver (PostgreSQL, MySQL/MariaDB) aus der `EleLa.ini`,
 - zu Mailservern (IMAP, SMTP) der eingetragenen Mailkonten,
-- zu Schnittstellen von Lieferanten (etwa Mouser, DigiKey, Farnell, TME, LCSC), wenn dafür Zugangsdaten eingetragen sind,
-- zu KI-Servern: einem lokalen Sprachmodell über eine OpenAI-kompatible Schnittstelle oder, wenn eingerichtet, zu Anthropic (Claude); dann gehen die Anfrage und die dafür nötigen Daten (etwa ein Kamerabild oder ein Beleg) an diesen Anbieter,
+- zu KI-Servern: einem lokalen Sprachmodell über eine OpenAI-kompatible Schnittstelle oder, wenn eingerichtet, zu Anthropic (Claude); dann gehen die Anfrage und die dafür nötigen Daten (etwa ein Kamerabild oder ein Beleg) an diesen Anbieter. Das Modell kann dabei über lesende Werkzeuge auch Lagerdaten abfragen (Suche, Bauteile, Kisten, Wissen, Datenblätter), und diese gehen dann ebenfalls an den Anbieter. Ist das Lesen von Belegen mit KI eingeschaltet, schickt ElagER eingescannte Eingangsbelege (PDF ohne Text, Fotos) beim Mailabruf oder Hochladen von sich aus an den eingestellten KI-Server,
 - zu einer Websuche (SearXNG) und zu Adressen, von denen Sie Datenblätter herunterladen lassen,
 - zu Netzwerkdruckern für Etiketten,
 - bei `elager-cli` zum eigenen ElagER-Server und seinen Git-Repositories.
 
-Für die dabei übermittelten Daten gelten die Bedingungen dieser Anbieter. Links zu Händlern öffnet Ihr Browser. Wie die Windows-Dateien signiert werden sollen, beschreibt die [Code signing policy](/code-signing-policy/).
+Zugangsdaten für Lieferanten (Mouser, DigiKey, Farnell, TME, LCSC) lassen sich in den Einstellungen hinterlegen; die aktuelle Version ruft diese Schnittstellen aber nicht auf. Für die übermittelten Daten gelten die Bedingungen der jeweiligen Anbieter. Links zu Händlern öffnet Ihr Browser. Wie die Windows-Dateien signiert werden sollen, beschreibt die [Code signing policy](/code-signing-policy/).
 
 ### Ihre Rechte {#rechte}
 

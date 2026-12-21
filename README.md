@@ -21,7 +21,7 @@ Website: https://elager.bernau.family (Deutsch, English: https://elager.bernau.f
 
 ## Download
 
-Pakete für Linux (.deb, .rpm, tar.gz) und Windows (Setup, .zip) liegen bei den [Releases auf GitHub](https://github.com/Beerlesklopfer/ElageR/releases/latest), Paketquellen für apt und dnf und die Anleitung auf der [Website](https://elager.bernau.family/#download). Die Windows-Programme und -Installer sollen künftig kostenlos über die [SignPath Foundation](https://signpath.org/) signiert werden; der Antrag läuft noch, die bisherigen Versionen bis einschließlich 0.5.0 sind **nicht signiert**. Was signiert wird und wer freigibt: [Code signing policy](https://elager.bernau.family/en/code-signing-policy/) ([deutsch](https://elager.bernau.family/code-signing-policy/)), technische Einzelheiten: [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
+Pakete für Linux (.deb, .rpm, tar.gz) und Windows (Setup, .zip) liegen bei den [Releases auf GitHub](https://github.com/Beerlesklopfer/ElageR/releases/latest), Paketquellen für apt und dnf und die Anleitung auf der [Website](https://elager.bernau.family/#download). Die Windows-Programme und -Installer sollen künftig kostenlos über die [SignPath Foundation](https://signpath.org/) signiert werden; das ist in Vorbereitung, die Aufnahme ist beantragt; alle bisher veröffentlichten Versionen sind **nicht signiert**. Was signiert wird und wer freigibt: [Code signing policy](https://elager.bernau.family/en/code-signing-policy/) ([deutsch](https://elager.bernau.family/code-signing-policy/)), technische Einzelheiten: [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
 
 ## Screenshots
 
