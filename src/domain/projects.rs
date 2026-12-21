@@ -1404,6 +1404,11 @@ mod tests {
         // the same validation as a normal rename: the name cannot be emptied
         let e = update(&db, &a, p, data! {"bezeichnung" => "  "}).await.unwrap_err();
         assert!(e.to_string().contains("Bezeichnung fehlt"), "{e}");
+        let e = update(&db, &a, p, data! {"bezeichnung" => Value::Null}).await.unwrap_err();
+        assert!(e.to_string().contains("Bezeichnung fehlt"), "{e}");
+        // the subtitle may be cleared
+        update(&db, &a, p, data! {"info" => Value::Null}).await.unwrap();
+        assert_eq!(crud::get(&db, "projekt", p).await.unwrap().unwrap().text("info"), None);
 
         // everything else stays locked, also mixed with a new name (nothing changes then)
         for d in [data! {"auftrag" => "A-2"}, data! {"handbuch" => "/srv/x"}, data! {"bezeichnung" => "Neu", "termin" => "2027-01-01"}] {
@@ -1417,6 +1422,20 @@ mod tests {
         let copy = super::super::revisions::unfreeze(&db, &a, p).await.unwrap();
         let e = update(&db, &a, copy, data! {"bezeichnung" => "Alt"}).await.unwrap_err();
         assert!(e.to_string().contains("älterer Versionsstand"), "{e}");
+
+        // a project in the trash cannot be renamed
+        let guid = crud::get(&db, "projekt", p).await.unwrap().unwrap().text("idguid").unwrap_or_default();
+        let mut tx = db.begin("tester").await.unwrap();
+        tx.execute(
+            "INSERT INTO elager_projekt_papierkorb (Projekt_ID, Projekt_GUID, Bezeichnung, Schluessel, Geloescht_Am) VALUES (?, ?, 'PiZero-Audio', 'k', '2026-12-21 10:00:00')",
+            &[Value::Int(p), Value::Text(guid)],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let e = update(&db, &a, p, data! {"bezeichnung" => "Papierkorb"}).await.unwrap_err();
+        assert!(e.to_string().contains("Papierkorb"), "{e}");
+        assert_eq!(crud::get(&db, "projekt", p).await.unwrap().unwrap().text("bezeichnung").as_deref(), Some("PiZero-Audio"));
     }
 
     #[tokio::test]

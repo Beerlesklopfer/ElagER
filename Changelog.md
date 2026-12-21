@@ -10,6 +10,7 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 - Alles andere bleibt gesperrt: Stückliste, Positionen, Kunde, Termin, Auftrag, Projektordner, Version, Tags, Dateien; ein Body mit weiteren Feldern wird ganz abgelehnt. Ältere Versionszeilen und Projekte im Papierkorb lassen sich weiterhin nicht umbenennen. Der Name darf nicht leer sein; die Änderung steht im Änderungsprotokoll (`elager_audit`).
 - Projektordner, Git-Repository, Tags und freigegebene Dateien behalten ihre Namen – keiner davon leitet sich beim Umbenennen vom Namen ab. Der Mailordner des Projekts wird wie bisher mit umbenannt.
 - Handbuch (KiCad-Kapitel, Revisionen) ergänzt; Texte in allen fünf Sprachen.
+- Review: Knopf „Umbenennen“ nur mit Recht „Projekte“ und nicht im Nur-Lese-Betrieb (wie „Löschen“); der Mailordner folgt dem neuen Namen auch bei `Bezeichnung` in anderer Schreibweise im Body; Tests für leeren Namen als `null`, leeren Untertitel und Projekt im Papierkorb ergänzt.
 
 ### 2026-12-21 – KI fragen über Anthropic (Claude) und Auswahl rechts im Chat (`feat/ki-anthropic`)
 

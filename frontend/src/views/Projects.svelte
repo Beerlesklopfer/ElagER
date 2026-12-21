@@ -712,7 +712,7 @@
         <button class="btn" onclick={() => (moveOpen = true)}>{t('projects.move')}</button>
         <button class="btn" onclick={() => newProject(sel)}>{t('projects.new_sub')}</button>
         <button class="btn" onclick={editProject} disabled={locked} title={locked ? t('revisions.locked') : ''}>{t('common.edit')}</button>
-        {#if locked && !d.projekt.id_id_version}<button class="btn" onclick={() => (renameOpen = true)} title={t('projects.rename_title')}>{t('projects.rename')}</button>{/if}
+        {#if locked && mayTrash && !d.projekt.id_id_version}<button class="btn" onclick={() => (renameOpen = true)} title={t('projects.rename_title')}>{t('projects.rename')}</button>{/if}
         {#if mayTrash && !d.projekt.id_id_version}
           <button class="btn danger" onclick={() => (deleteOpen = true)} disabled={!!folderLock || d.kinder.length > 0}
             title={folderLock ? t('projects.delete_locked') : d.kinder.length ? t('projects.delete_children') : t('projects.delete_hint')}>{t('projects.delete')}</button>
