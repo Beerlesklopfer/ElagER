@@ -1,0 +1,23 @@
+{{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
+{{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- /* Languages of the site as seen from one page; returns a slice of dicts
+       in language order (German first):
+         lang, locale, label  of the language
+         url                  same page in that language if it is translated,
+                              else the home page of that language
+         genau                url is the translation of this page
+         hier                 the language of this page
+       Used by the language switch (header.html) and the hreflang links
+       (baseof.html). */ -}}
+{{- $seite := . }}
+{{- $liste := slice }}
+{{- range hugo.Sites }}
+  {{- $lang := .Language.Lang }}
+  {{- $url := .Home.Permalink }}
+  {{- $genau := false }}
+  {{- range (cond (eq $seite.Kind "404") slice $seite.AllTranslations) }}
+    {{- if eq .Language.Lang $lang }}{{ $url = .Permalink }}{{ $genau = true }}{{ end }}
+  {{- end }}
+  {{- $liste = $liste | append (dict "lang" $lang "locale" .Language.Locale "label" .Language.Label "url" $url "genau" $genau "hier" (eq $lang site.Language.Lang)) }}
+{{- end }}
+{{- return $liste }}

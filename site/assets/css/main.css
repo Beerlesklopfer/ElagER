@@ -361,3 +361,13 @@ strong { color: inherit; }
 .bp-knoepfe button:hover { border-color: var(--red); color: var(--red-dark); }
 .nur-db { border-left: 3px solid var(--line); padding-left: 0.75rem; margin: 0 0 1rem; }
 .nur-db-label { font-size: 0.9rem; color: var(--ink-soft); font-weight: bold; margin-bottom: 0.3rem; }
+
+/* --- language switch (header, right) ------------------------------------ */
+
+.sprachen { margin-left: auto; align-self: flex-start; padding-top: 0.2rem; }
+.sprachen ul { display: flex; list-style: none; margin: 0; padding: 0; }
+.sprachen li + li::before { content: "|"; color: var(--line); padding: 0 0.4rem; }
+.sprachen a, .sprachen a:visited { color: var(--blue); font-weight: bold; text-decoration: none; }
+.sprachen a:hover { text-decoration: underline; color: var(--red-dark); }
+.sprachen a[aria-current="true"] { color: var(--ink); }
+.menue-notiz { color: var(--ink-soft); font-size: 0.85rem; }

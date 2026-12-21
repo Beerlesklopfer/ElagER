@@ -57,7 +57,19 @@ Wer per E-Mail oder Telefon Kontakt aufnimmt, dessen Angaben werden nur zur Bear
 
 ### Das Programm selbst {#programm}
 
-ElagER läuft auf Ihrem eigenen Rechner oder Server und speichert Ihre Daten in Ihrer eigenen Datenbank. Es fragt nicht von sich aus im Netz nach neuen Versionen und sendet keine Nutzungsdaten. Verbindungen zu einer KI, einer Websuche (SearXNG) oder zu Netzwerkdruckern entstehen nur, wenn Sie diese selbst einrichten; dann gelten die Bedingungen dieser Anbieter. Links zu Händlern öffnet Ihr Browser.
+ElagER läuft auf Ihrem eigenen Rechner oder Server und speichert Ihre Daten in Ihrer eigenen Datenbank. Es sendet keine Nutzungsdaten (keine Telemetrie) und fragt nicht von sich aus im Netz nach neuen Versionen. Das gilt für `elager` und `elager-cli` auf allen Systemen.
+
+Verbindungen zu anderen Systemen baut ElagER nur auf, wenn Sie oder die Person, die es installiert oder betreibt, sie ausdrücklich einrichten oder anstoßen, etwa:
+
+- zum Datenbankserver (PostgreSQL, MySQL/MariaDB) aus der `EleLa.ini`,
+- zu Mailservern (IMAP, SMTP) der eingetragenen Mailkonten,
+- zu Schnittstellen von Lieferanten (etwa Mouser, DigiKey, Farnell, TME, LCSC), wenn dafür Zugangsdaten eingetragen sind,
+- zu KI-Servern: einem lokalen Sprachmodell über eine OpenAI-kompatible Schnittstelle oder, wenn eingerichtet, zu Anthropic (Claude); dann gehen die Anfrage und die dafür nötigen Daten (etwa ein Kamerabild oder ein Beleg) an diesen Anbieter,
+- zu einer Websuche (SearXNG) und zu Adressen, von denen Sie Datenblätter herunterladen lassen,
+- zu Netzwerkdruckern für Etiketten,
+- bei `elager-cli` zum eigenen ElagER-Server und seinen Git-Repositories.
+
+Für die dabei übermittelten Daten gelten die Bedingungen dieser Anbieter. Links zu Händlern öffnet Ihr Browser. Wie die Windows-Dateien signiert werden sollen, beschreibt die [Code signing policy](/code-signing-policy/).
 
 ### Ihre Rechte {#rechte}
 

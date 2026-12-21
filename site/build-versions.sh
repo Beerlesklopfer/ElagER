@@ -67,7 +67,7 @@ for l in linien:
         if pfad:
             fehler(f"Linie {v}: die aktuelle Linie hat keinen pfad (sie liegt unter /handbuch/)")
     else:
-        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.-]*", pfad) or pfad in ("handbuch", "img", "css", "js", "apt", "rpm", "impressum"):
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.-]*", pfad) or pfad in ("handbuch", "img", "css", "js", "apt", "rpm", "impressum", "en", "code-signing-policy"):
             fehler(f"Linie {v}: pfad {pfad!r} fehlt oder ist ungültig")
         if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._/-]*", ref) or ".." in ref:
             fehler(f"Linie {v}: ref {ref!r} fehlt oder ist ungültig")

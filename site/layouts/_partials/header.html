@@ -1,22 +1,32 @@
 {{- /* SPDX-FileCopyrightText: 2026 ElagER contributors */ -}}
 {{- /* SPDX-License-Identifier: AGPL-3.0-only */ -}}
+{{- $home := site.Home.RelPermalink }}
+{{- $de := site.Language.Lang | eq "de" }}
 <header class="kopf">
-  <a class="logo" href="{{ "" | relURL }}" aria-label="ElagER, Startseite">
+  <a class="logo" href="{{ $home }}" aria-label="{{ T "startseite_label" }}">
     <img src="{{ "favicon.svg" | relURL }}" width="72" height="72" alt="">
   </a>
   <div class="titelblock">
-    <p class="name"><a href="{{ "" | relURL }}">ElagER – Werkstatt- und Verkaufsverwaltung für Elektrotechnik</a></p>
-    <p class="motto">Das Lager für EleLa-Datenbanken, mit Web-Oberfläche und KI-Schnittstelle</p>
+    <p class="name"><a href="{{ $home }}">{{ T "kopf_name" }}</a></p>
+    <p class="motto">{{ T "kopf_motto" }}</p>
   </div>
+  {{- /* DE | EN: the same page in the other language, else its home page */}}
+  <nav class="sprachen" aria-label="{{ T "sprachwahl" }}">
+    <ul>
+      {{- range partial "sprachen.html" . }}
+      <li><a href="{{ .url }}" lang="{{ .locale }}" hreflang="{{ .locale }}" aria-label="{{ upper .lang }} – {{ .label }}" title="{{ .label }}"{{ if .hier }} aria-current="true"{{ end }}>{{ upper .lang }}</a></li>
+      {{- end }}
+    </ul>
+  </nav>
 </header>
-<nav class="menue" aria-label="Hauptmenü">
+<nav class="menue" aria-label="{{ T "hauptmenue" }}">
   <ul>
-    <li><a href="{{ "" | relURL }}#inhalt">Start</a></li>
-    <li><a href="{{ "" | relURL }}#funktionen">Funktionen</a></li>
-    <li><a href="{{ "handbuch/" | relURL }}"{{ if eq .Section "handbuch" }} aria-current="page"{{ end }}>Handbuch</a></li>
-    <li><a href="{{ "" | relURL }}#galerie">Galerie</a></li>
-    <li><a href="{{ "" | relURL }}#download">Download</a></li>
-    <li><a href="{{ "" | relURL }}#installation">Installation</a></li>
-    <li><a href="{{ site.Params.repo }}">Quelltext</a></li>
+    <li><a href="{{ $home }}#inhalt">{{ T "menue_start" }}</a></li>
+    <li><a href="{{ $home }}#funktionen">{{ T "menue_funktionen" }}</a></li>
+    <li><a href="{{ "handbuch/" | relURL }}"{{ if not $de }} hreflang="de"{{ end }}{{ if eq .Section "handbuch" }} aria-current="page"{{ end }}>{{ T "menue_handbuch" }}</a>{{ with T "menue_handbuch_titel" }} <span class="menue-notiz">({{ . }})</span>{{ end }}</li>
+    <li><a href="{{ $home }}#galerie">{{ T "menue_galerie" }}</a></li>
+    <li><a href="{{ $home }}#download">{{ T "menue_download" }}</a></li>
+    <li><a href="{{ $home }}#installation">{{ T "menue_installation" }}</a></li>
+    <li><a href="{{ site.Params.repo }}">{{ T "menue_quelltext" }}</a></li>
   </ul>
 </nav>
