@@ -61,7 +61,7 @@ Ergebnis des Vergleichs mit Part-DB, InvenTree, Binner, PartKeepr, KiCost und Ki
 
 - [x] **KiCad-HTTP-Bibliothek** mit Bestand und Fach: KiCad (ab Version 8) liest Bauteile, Symbole, Footprints und Lagerbestand direkt von ElagER (Vorbild Part-DB, inventree_kicad). Erledigt mit PR #198; Bestand, Lagerort und Lieferant gehen nur mit `[KiCad] HttpIntern=1` hinaus.
 - [ ] **Bauteil aus Shop-URL anlegen:** Link einfügen, Daten, Datenblatt und Preis werden ausgelesen (strukturierte Daten der Seite, sonst KI); Vorbild Part-DB „AI Web Extractor“.
-- [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB). DigiKey ist umgesetzt (`src/shops/`, Lieferantenangebote, Neuanlage, Abgleich, MCP `supplier_lookup`); Mouser, TME, LCSC, Farnell folgen im selben Rahmen.
+- [ ] **Händler-APIs** für Daten, Preise und Bestand (Nexar/Octopart, DigiKey, Mouser, LCSC, Reichelt) als Info-Quellen bei Neuanlage und Angebotspreisen (Vorbild Part-DB). DigiKey und Mouser sind umgesetzt (`src/shops/`, Lieferantenangebote, Neuanlage, Abgleich, MCP `supplier_lookup`); TME, LCSC, Farnell folgen im selben Rahmen.
 - [ ] **Stückliste mit Staffelpreisen kalkulieren:** günstigster Lieferant je Losgröße, Übernahme ins Angebot (Vorbild KiCost).
 - [ ] **Bestand für eine Fertigung vormerken:** Reservierung zu `produce_project`, Verfügbarkeit abzüglich Vormerkungen (Vorbild Part-DB „Planned builds“, InvenTree Build Orders).
 - [ ] **Bestellimport aus Shop-Bestellungen** (DigiKey, Mouser, AliExpress) als Wareneingang (Vorbild Binner).

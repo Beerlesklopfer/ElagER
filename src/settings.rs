@@ -641,6 +641,11 @@ pub const ELAGER: &[Param] = &[
     // KiCad HTTP library: also send stock, places, supplier, ElagER link and the stored datasheet
     pe("KiCad", "HttpIntern", BOOL, "0"),
     pe("Mouser", "ApiKey", SECRET, ""),
+    // calls per day ElagER allows itself, nightly refresh of the offers (crate::shops::mouser)
+    pe("Mouser", "Tageslimit", Kind::Int { min: 0, max: 100_000 }, "1000"),
+    pe("Mouser", "Abgleich", BOOL, "0"),
+    pe("Mouser", "AbgleichStunde", Kind::Int { min: 0, max: 23 }, "3"),
+    pe("Mouser", "AbgleichMax", Kind::Int { min: 0, max: 100_000 }, "200"),
     pe("DigiKey", "ClientId", TEXT, ""),
     pe("DigiKey", "ClientSecret", SECRET, ""),
     pe("DigiKey", "Sandbox", BOOL, "0"),

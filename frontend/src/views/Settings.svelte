@@ -135,7 +135,8 @@
   {:else if tab === 'boxes'}
     <BoxKindSettings />
   {:else if tab === 'shops'}
-    <ShopSettings onini={() => switchTab('elager')} />
+    <ShopSettings shop="digikey" onini={() => switchTab('elager')} />
+    <ShopSettings shop="mouser" onini={() => switchTab('elager')} />
   {:else if tab === 'ai'}
     <div class="seg" role="tablist" aria-label={t('settings.tab.ai')}>
       {#each aiParts as p}

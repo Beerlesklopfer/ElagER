@@ -1,21 +1,24 @@
 <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // "Bei DigiKey suchen" in the supplier tab of a part: search, pick a hit,
-  // choose variant, packaging, price break and pack size, then store it as a
-  // supplier offer (POST /api/shops/digikey/offer, right `bestellungen`). Only
-  // the click writes; a missing DigiKey address is created only after asking.
+  // "Bei DigiKey/Mouser suchen" in the supplier tab of a part: search, pick a
+  // hit, choose variant, packaging, price break and pack size, then store it as
+  // a supplier offer (POST /api/shops/<shop>/offer, right `bestellungen`). Only
+  // the click writes; a missing shop address is created only after asking.
+  // Prices in another currency than euro are shown but not taken over.
   import { untrack } from 'svelte';
   import Modal from './Modal.svelte';
-  import DigikeySearch from './DigikeySearch.svelte';
+  import ShopSearch from './ShopSearch.svelte';
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { qty, money } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { variationOf, offerPreview, offerDefaults } from '../lib/shops.js';
+  import { shopName } from '../lib/shops.svelte.js';
 
-  let { open = $bindable(false), part, onsaved } = $props();
+  let { open = $bindable(false), shop = 'digikey', part, onsaved } = $props();
+  const name = $derived(shopName(shop));
   const vlabel = (v) => [v.bezeichnung, v.gehause, v.artikelnr].filter(Boolean).join(' · ') || v.info || `#${v.id}`;
   // start text: the manufacturer part number of the first variant, else name and package
   const startQuery = $derived.by(() => {
@@ -46,20 +49,22 @@
   const variation = $derived(variationOf(product, orderNo));
   // another packaging: its first break, the pack size stays
   function changePackaging() { breakQty = variation?.breaks?.[0]?.qty ?? null; }
+  // offers are stored in euro only (the server refuses others as well)
+  const notEur = $derived(!!product && product.currency !== 'EUR');
   const preview = $derived(variation && breakQty != null ? offerPreview(variation, breakQty, pack) : null);
 
   async function save(createSupplier = false) {
     if (!product || !variantId || busy) return;
     busy = true;
     try {
-      const r = await api.post('/shops/digikey/offer', { variant_id: variantId, order_no: orderNo, break_qty: allBreaks ? null : Number(breakQty), pack: Math.max(1, Math.floor(Number(pack) || 1)), all_breaks: allBreaks, create_supplier: createSupplier });
-      toast(t('shops.offer_saved', { n: r.offers.length }));
+      const r = await api.post(`/shops/${encodeURIComponent(shop)}/offer`, { variant_id: variantId, order_no: orderNo, break_qty: allBreaks ? null : Number(breakQty), pack: Math.max(1, Math.floor(Number(pack) || 1)), all_breaks: allBreaks, create_supplier: createSupplier });
+      toast(t('shops.offer_saved', { n: r.offers.length, shop: name }));
       open = false;
       onsaved?.();
     } catch (e) {
       busy = false;
       if (e.code === 'supplier_missing' && !createSupplier) {
-        if (await ask({ title: t('shops.supplier_missing_title'), text: e.message, ok: t('shops.create_supplier') })) return save(true);
+        if (await ask({ title: t('shops.supplier_missing_title', { shop: name }), text: e.message, ok: t('shops.create_supplier') })) return save(true);
         return;
       }
       fail(e);
@@ -69,8 +74,8 @@
   }
 </script>
 
-<Modal bind:open title={t('shops.digikey_search')} width={980} name="digikey-offer">
-  <DigikeySearch query={startQuery} onpick={pick} picked={product?.mpn} />
+<Modal bind:open title={t('shops.search_at', { shop: name })} width={980} name={`${shop}-offer`}>
+  <ShopSearch {shop} query={startQuery} onpick={pick} picked={product?.mpn} />
   {#if product}
     <section class="panel offer">
       <h3>{t('shops.offer_for', { mpn: product.mpn })}</h3>
@@ -99,12 +104,13 @@
       {#if preview && !allBreaks}
         <p class="small">{t('shops.preview', { price: money(preview.epreis), cur: product.currency, pack: qty(preview.vpemenge), from: qty(preview.epmenge) })}</p>
       {/if}
-      {#if variation?.stock != null}<p class="small muted">{t('shops.stock_at', { n: qty(variation.stock) })}</p>{/if}
+      {#if notEur}<p class="small warn" role="alert">{t('shops.not_eur', { cur: product.currency || '?' })}</p>{/if}
+      {#if variation?.stock != null}<p class="small muted">{t('shops.stock_at', { n: qty(variation.stock), shop: name })}</p>{/if}
     </section>
   {/if}
   {#snippet actions()}
     <button class="btn" type="button" onclick={() => (open = false)}>{t('common.cancel')}</button>
-    <button class="btn primary" type="button" disabled={!product || !variantId || busy || (!allBreaks && breakQty == null)} onclick={() => save()}>{t('shops.take_offer')}</button>
+    <button class="btn primary" type="button" disabled={!product || notEur || !variantId || busy || (!allBreaks && breakQty == null)} onclick={() => save()}>{t('shops.take_offer')}</button>
   {/snippet}
 </Modal>
 
@@ -115,4 +121,5 @@
   .field { display: grid; gap: 4px; }
   .check { display: flex; gap: var(--s2); align-items: center; }
   .hint { color: var(--ink-3); font-size: 0.82rem; }
+  .warn { color: var(--danger, #b00020); margin: 0; }
 </style>

@@ -1495,7 +1495,7 @@ Modell=qwen3-vl-8b
 .EE
 .SS [Mouser]
 .PP
-Credentials of the Mouser Search API. Like all distributor sections, for the planned distributor interfaces (prices, stock, order numbers; \fBdocs/LIEFERANTEN\-APIS.md\fR in the sources): the settings page stores them, this version of ElagER does not use them yet.
+Mouser interface (Search API v1): search, prices and stock for supplier offers, data and datasheet of a new part, MCP tool \fBsupplier_lookup\fR, refresh of the offers. All keys apply without a restart. Setup in the handbook chapter Händler-Schnittstellen.
 .TP
 .B ApiKey
 Type: text
@@ -1504,18 +1504,108 @@ Default: empty
 .br
 Values: key of the Mouser Search API
 .br
-Read by: nobody – only stored (settings page), not used yet
+Read by: \fBelager\fR (the server and its commands)
 .br
-Takes effect: – (not used yet)
+Takes effect: immediately: read anew on every use
+.br
+Command line: environment \fBELAGER_MOUSER_KEY\fR (take precedence over the file)
 .br
 Secret: yes – never pass it on; the GUI only shows whether it is set
+.br
+See also: handbook (German): Händler-Schnittstellen – DigiKey
 .IP
-Key of the Mouser Search API.
+Key of the Mouser \fBSearch API\fR (MyMouser → APIs; not the key of the Cart/Order API). Without a key the Mouser interface stays off. Mouser expects it as a parameter in the address of each call; ElagER sends it only to \fBapi.mouser.com\fR, never shows it and removes it from every error message. Mouser fixes country and currency of the prices with the key: ElagER takes offers over in euro only. The environment variable wins over the file.
 .IP
 Example:
 .EX
 [Mouser]
 ApiKey=<Schlüssel>
+.EE
+.TP
+.B Tageslimit
+Type: whole number
+.br
+Default: \fB1000\fR
+.br
+Values: calls per day, \fB0\fR to \fB100000\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBTageslimit=1000\fR when saving if the key is missing.
+.IP
+This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short \fBRetry\-After\fR and stops until midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart.
+.IP
+Example:
+.EX
+[Mouser]
+Tageslimit=800
+.EE
+.TP
+.B Abgleich
+Type: switch
+.br
+Default: \fB0\fR
+.br
+Values: \fB0\fR or \fB1\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleich=0\fR when saving if the key is missing.
+.br
+See also: \fB[Mouser] AbgleichStunde\fR, \fB[Mouser] AbgleichMax\fR
+.IP
+Nightly refresh of the Mouser offers (supplier offers with the address "Mouser"): new price and date of the last web query (\fBWDatum\fR), one call per order number. Runs only in the server with the GUI and not with \fB\-\-readonly\fR.
+.IP
+Example:
+.EX
+[Mouser]
+Abgleich=1
+.EE
+.TP
+.B AbgleichStunde
+Type: whole number
+.br
+Default: \fB3\fR
+.br
+Values: hour \fB0\fR to \fB23\fR (local time)
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleichStunde=3\fR when saving if the key is missing.
+.IP
+Hour in which the nightly refresh (\fB[Mouser] Abgleich\fR) runs once a day.
+.IP
+Example:
+.EX
+[Mouser]
+AbgleichStunde=2
+.EE
+.TP
+.B AbgleichMax
+Type: whole number
+.br
+Default: \fB200\fR
+.br
+Values: number of calls, \fB0\fR to \fB100000\fR
+.br
+Read by: \fBelager\fR (the server and its commands)
+.br
+Takes effect: immediately: read anew on every use
+.br
+Written by ElagER: The settings page writes \fBAbgleichMax=200\fR when saving if the key is missing.
+.IP
+At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with "Alle Mouser-Angebote abgleichen"); the rest follows next time. It also stops when \fB[Mouser] Tageslimit\fR or Mouser's daily limit is reached.
+.IP
+Example:
+.EX
+[Mouser]
+AbgleichMax=300
 .EE
 .SS [DigiKey]
 .PP

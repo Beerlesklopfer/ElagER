@@ -74,7 +74,11 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI <Name>]` | [`Modell<N>.Rollen`](#ki-name-modell-n-rollen) | Liste | – | elager | sofort |
 | `[KI <Name>]` | [`Modell<N>.Effort`](#ki-name-modell-n-effort) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Modell`](#ki-name-modell) | Modellkennung | – | elager | sofort |
-| `[Mouser]` | [`ApiKey`](#mouser-apikey) | Text, geheim | – | – | – |
+| `[Mouser]` | [`ApiKey`](#mouser-apikey) | Text, geheim | – | elager | sofort |
+| `[Mouser]` | [`Tageslimit`](#mouser-tageslimit) | ganze Zahl | `1000` | elager | sofort |
+| `[Mouser]` | [`Abgleich`](#mouser-abgleich) | Schalter | `0` | elager | sofort |
+| `[Mouser]` | [`AbgleichStunde`](#mouser-abgleichstunde) | ganze Zahl | `3` | elager | sofort |
+| `[Mouser]` | [`AbgleichMax`](#mouser-abgleichmax) | ganze Zahl | `200` | elager | sofort |
 | `[DigiKey]` | [`ClientId`](#digikey-clientid) | Text | – | elager | sofort |
 | `[DigiKey]` | [`ClientSecret`](#digikey-clientsecret) | Text, geheim | – | elager | sofort |
 | `[DigiKey]` | [`Sandbox`](#digikey-sandbox) | Schalter | `0` | elager | sofort |
@@ -1217,22 +1221,89 @@ Modell=qwen3-vl-8b
 
 ## `[Mouser]` {#abschnitt-mouser}
 
-Zugangsdaten der Mouser Search API. Wie die übrigen Distributor-Abschnitte (außer `[DigiKey]`) für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus.
+Mouser-Schnittstelle (Search API v1): Suche, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, MCP-Werkzeug `supplier_lookup`, Abgleich der Angebote. Alle Schlüssel gelten ohne Neustart. Einrichtung im Handbuch [Händler-Schnittstellen]({{< relref "haendler.md" >}}).
 
 ### `ApiKey` {#mouser-apikey}
 
 - **Typ:** Text
 - **Standard:** leer
 - **Werte:** Schlüssel der Mouser Search API
-- **Liest:** niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
-- **Wirksam:** – (wird noch nicht ausgewertet)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Kommandozeile:** Umgebung `ELAGER_MOUSER_KEY` (gehen der Datei vor)
 - **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+- **Siehe auch:** Handbuch: [Händler-Schnittstellen – DigiKey]({{< relref "haendler.md" >}})
 
-Schlüssel der Mouser Search API.
+Schlüssel der Mouser **Search API** (MyMouser → APIs; nicht der Schlüssel der Cart/Order API). Ohne Schlüssel bleibt die Mouser-Schnittstelle aus. Mouser erwartet ihn als Parameter in der Adresse jedes Aufrufs; ElagER schickt ihn nur an `api.mouser.com`, zeigt ihn nie an und entfernt ihn aus jeder Fehlermeldung. Land und Währung der Preise legt Mouser mit dem Schlüssel fest: Angebote übernimmt ElagER nur in Euro. Die Umgebungsvariable hat Vorrang vor der Datei.
 
 ```ini
 [Mouser]
 ApiKey=<Schlüssel>
+```
+
+### `Tageslimit` {#mouser-tageslimit}
+
+- **Typ:** ganze Zahl
+- **Standard:** `1000`
+- **Werte:** Anzahl Abfragen je Tag, `0` bis `100000`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Tageslimit=1000`, wenn der Schlüssel fehlt.
+
+So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
+
+```ini
+[Mouser]
+Tageslimit=800
+```
+
+### `Abgleich` {#mouser-abgleich}
+
+- **Typ:** Schalter
+- **Standard:** `0`
+- **Werte:** `0` oder `1`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `Abgleich=0`, wenn der Schlüssel fehlt.
+- **Siehe auch:** [`[Mouser] AbgleichStunde`](#mouser-abgleichstunde), [`[Mouser] AbgleichMax`](#mouser-abgleichmax)
+
+Nächtlicher Abgleich der Mouser-Angebote (Lieferantenangebote mit der Adresse „Mouser“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`.
+
+```ini
+[Mouser]
+Abgleich=1
+```
+
+### `AbgleichStunde` {#mouser-abgleichstunde}
+
+- **Typ:** ganze Zahl
+- **Standard:** `3`
+- **Werte:** Stunde `0` bis `23` (Ortszeit)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `AbgleichStunde=3`, wenn der Schlüssel fehlt.
+
+Stunde, in der der nächtliche Abgleich ([`[Mouser] Abgleich`](#mouser-abgleich)) einmal am Tag läuft.
+
+```ini
+[Mouser]
+AbgleichStunde=2
+```
+
+### `AbgleichMax` {#mouser-abgleichmax}
+
+- **Typ:** ganze Zahl
+- **Standard:** `200`
+- **Werte:** Anzahl Abfragen, `0` bis `100000`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Schreibt ElagER:** Die Einstellungsseite schreibt beim Speichern `AbgleichMax=200`, wenn der Schlüssel fehlt.
+
+Höchstens so viele Bestellnummern fragt ein Abgleich aller Mouser-Angebote ab (nachts oder mit „Alle Mouser-Angebote abgleichen“; ein Aufruf je Nummer, eine Wiederholung nach 429 kommt hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [`[Mouser] Tageslimit`](#mouser-tageslimit) oder das Tageslimit von Mouser erreicht ist.
+
+```ini
+[Mouser]
+AbgleichMax=300
 ```
 
 ## `[DigiKey]` {#abschnitt-digikey}

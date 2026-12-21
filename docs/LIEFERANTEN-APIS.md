@@ -1,6 +1,6 @@
 # ElagER – Programmierschnittstellen der Distributoren
 
-Stand: 2026-12-21 (recherchiert; DigiKey umgesetzt, die übrigen noch nicht)
+Stand: 2026-12-21 (recherchiert; DigiKey und Mouser umgesetzt, die übrigen noch nicht)
 
 Grundlage für die geplante Anbindung: Preise, Lagerbestand und Bestellnummern
 direkt beim Distributor abfragen, Datenblatt-Links übernehmen, Warenkörbe für
@@ -11,8 +11,8 @@ angelegt (`Lieferant = 1`).
 Repository, sondern in die `ElageR.ini` des Benutzers (Einstellungen →
 ElageR.ini, Abschnitte `[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`;
 nur für den Eigentümer lesbar). Gelesen werden sie erst mit der Anbindung
-(bisher nur DigiKey); die Umgebungsvariablen in der Tabelle haben dann
-Vorrang vor der ElageR.ini (umgesetzt für DigiKey). Abfragen über die KI-Schnittstelle (MCP) dürfen die Schlüssel nie
+(bisher DigiKey und Mouser); die Umgebungsvariablen in der Tabelle haben dann
+Vorrang vor der ElageR.ini (umgesetzt für DigiKey und Mouser). Abfragen über die KI-Schnittstelle (MCP) dürfen die Schlüssel nie
 zurückgeben.
 
 Mit „ungeprüft“ markierte Angaben stammen aus Sekundärquellen und müssen bei
@@ -20,7 +20,7 @@ der Implementierung gegen die offizielle Dokumentation geprüft werden.
 
 ## Übersicht
 
-| Anbieter | API | Authentifizierung | Zugang | Variablen (geplant) |
+| Anbieter | API | Authentifizierung | Zugang | Variablen |
 |---|---|---|---|---|
 | Mouser | Search API v1/v2 (REST, JSON/XML) | API-Key als Query-Parameter | MyMouser-Konto + Antrag | `ELAGER_MOUSER_KEY` |
 | DigiKey | Product Information v4 (REST, JSON) | OAuth 2.0, 2-legged (client credentials) | Developer-Portal, App anlegen | `ELAGER_DIGIKEY_CLIENT_ID`, `ELAGER_DIGIKEY_CLIENT_SECRET` |
@@ -31,18 +31,61 @@ der Implementierung gegen die offizielle Dokumentation geprüft werden.
 
 ## Mouser
 
-- Übersicht: <https://www.mouser.com/api-hub/> bzw. <https://www.mouser.de/apihome/>,
-  Referenz: <https://api.mouser.com/api/docs/ui/index>
-- Schlüssel: im MyMouser-Konto unter „APIs“ beantragen. Für Suche und für
-  Warenkorb/Bestellung gibt es **getrennte** Schlüssel.
-- Basis: `https://api.mouser.com/api/v1/` (v2 mit Herstellerfilter)
-- Aufruf: Schlüssel als `?apiKey=…`
-  - `POST /search/keyword` – Body `{"SearchByKeywordRequest": {"keyword": "…", "records": 50, "startingRecord": 0}}`
-  - `POST /search/partnumber` – Body `{"SearchByPartRequest": {"mouserPartNumber": "…"}}`
-    (Mouser- oder Herstellernummer, mehrere mit `|` getrennt)
-- Antwort enthält u. a. Mouser-Nummer, Herstellernummer, Preisstaffeln,
-  Lagerbestand, Datenblatt-URL, Produkt-URL.
-- Grenzen: 50 Treffer je Aufruf, 30 Aufrufe/Minute, 1000 Aufrufe/Tag.
+**Umgesetzt** in `src/shops/mouser.rs` (Tests gegen einen lokalen Nachbau:
+`src/shops/mouser_tests.rs`; Handbuch „Händler-Schnittstellen“, Abschnitt
+Mouser). Geprüft am 2026-12-21:
+
+- Schnittstellenbeschreibung (Swagger 2.0, maschinenlesbar):
+  <https://api.mouser.com/api/docs/v1> und <https://api.mouser.com/api/docs/v2>;
+  Oberfläche dazu: <https://api.mouser.com/api/docs/ui/index>. Übersicht:
+  <https://www.mouser.de/api-hub/> (für automatische Abrufe gesperrt, Inhalt
+  daher nur über Sekundärquellen, s. u.).
+- Schlüssel: im MyMouser-Konto auf der API-Seite für die **Search API**
+  beantragen. Für Warenkorb/Bestellung (Cart/Order API) gibt es einen
+  **getrennten** Schlüssel; die Suche braucht den Search-Schlüssel.
+  Beim Beantragen wählt man Land, Sprache und Währung der Antworten
+  (Part-DB-Dokumentation: <https://docs.part-db.de/usage/information_provider_system.html>).
+- Aufruf (v1, Swagger): Schlüssel als Query-Parameter `apiKey`, Body JSON
+  - `POST /api/v1/search/keyword` – `{"SearchByKeywordRequest": {"keyword",
+    "records", "startingRecord", "searchOptions" (None|Rohs|InStock|RohsAndInStock),
+    "searchWithYourSignUpLanguage", "mouserPaysCustomsAndDuties"}}`; höchstens 50 Teile.
+  - `POST /api/v1/search/partnumber` – `{"SearchByPartRequest":
+    {"mouserPartNumber", "partSearchOptions" (None|Exact)}}`; bis zu 10
+    Nummern mit `|`, je 3–40 Zeichen (ElagER schickt genau eine, `Exact`).
+  - v2 ergänzt nur Suchen mit Herstellerfilter (`keywordandmanufacturer`,
+    `partnumberandmanufacturer`, `manufacturerlist`); ElagER braucht sie nicht.
+- Antwort `SearchResponseRoot`: `Errors[]` (`Code`, `Message`, …) und
+  `SearchResults` mit `NumberOfResult` und `Parts[]` (`MouserPart`):
+  `MouserPartNumber`, `ManufacturerPartNumber`, `Manufacturer`,
+  `Description`, `Category`, `DataSheetUrl`, `ImagePath`, `ProductDetailUrl`,
+  `Availability` (Text), `AvailabilityInStock` (Text), `Min`, `Mult`,
+  `LifecycleStatus`, `IsDiscontinued`, `ProductAttributes[]`
+  (`AttributeName`, `AttributeValue`), `PriceBreaks[]` mit `Quantity`
+  (Zahl), `Price` (**Text**), `RawPrice` (Zahl) und `Currency`.
+- **Währung:** Die Suchaufrufe haben **keinen** Parameter für Land oder
+  Währung (anders als Cart/Order mit `countryCode`/`currencyCode`). `Price`
+  ist im Format des Kontos geschrieben, für ein deutsches Konto z. B.
+  `"6,85 €"` mit `"Currency": "EUR"`, und `RawPrice` fehlt dort in der
+  Praxis (Fehlerbericht mit echter Antwort:
+  <https://github.com/oaslananka/kicad-mcp-pro/issues/905>). ElagER nimmt
+  `RawPrice`, sonst den Text (Komma/Punkt, Symbol vor oder nach der Zahl),
+  behält die Währung und übernimmt bzw. gleicht Angebote **nur in EUR** ab;
+  andere Währungen werden angezeigt, nicht umgerechnet.
+- **Netto/brutto: nicht belegt.** Weder die Schnittstellenbeschreibung noch
+  eine erreichbare Mouser-Seite sagt, ob die Preise Mehrwertsteuer enthalten.
+  ElagER behandelt sie wie DigiKeys als netto; das ist beim ersten echten
+  Schlüssel gegen mouser.de zu prüfen.
+- Grenzen: 50 Treffer je Aufruf (Swagger), **30 Aufrufe je Minute, 1000 je
+  Tag** (Mouser-Seite der Search API, z. B. <https://www.mouser.in/api-search/>,
+  nur über Suchergebnis lesbar). Mouser schickt keine Zähler-Header;
+  ElagER zählt selbst (`[Mouser] Tageslimit`), hält ≥ 2,1 s Abstand und
+  sperrt bis Mitternacht, wenn eine Antwort das Tageslimit meldet. Wie
+  Mouser Überschreitungen meldet (HTTP 429 oder 200 mit `Errors`), ist
+  nicht dokumentiert; ElagER behandelt beides.
+- Nicht dokumentiert und daher nur vorsichtig ausgewertet: die Texte der
+  Fehlermeldungen (ungültiger Schlüssel u. a. „Invalid unique
+  identifier“), die Namen der `ProductAttributes` (Verpackung, „Standard
+  Pack Qty“; ein Gehäuse nennt die Suche nicht).
 
 ## DigiKey
 

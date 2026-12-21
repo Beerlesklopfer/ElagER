@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! REST endpoints of the supplier interfaces (`/api/shops/…`), merged into the
+//! REST endpoints of the supplier interfaces (`/api/shops/…`, shop `digikey`
+//! or `mouser`), merged into the
 //! `/api` router inside its login layer. Rights ([`crate::api::route_right`]):
 //! searching and product details need a login (reading); status and the
 //! connection test `einstellungen` (and, like the other server tools, only
@@ -16,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value as J};
 
 use super::apply::{self, AdoptRequest, OfferRequest, Scope};
-use super::digikey::{self, Client};
+use super::{digikey, mouser, Client, ShopClient};
 use crate::api::{server_tools_allowed, Access, ApiError, Shared, User};
 use crate::auth::Right;
 use crate::domain::DomainError;
@@ -40,10 +41,13 @@ fn ini(st: &Shared) -> Result<ElagerIni, ApiError> {
     Ok(ElagerIni::load(st.elager_ini.clone())?)
 }
 
-/// The client of shop `shop` (only DigiKey so far) or a clear refusal.
+/// The client of shop `shop` (DigiKey, Mouser) or a clear refusal.
 fn client(st: &Shared, shop: &str) -> Result<Client, ApiError> {
-    super::shop_name(shop)?;
-    Ok(Client::new(digikey::require(&ini(st)?)?))
+    Ok(Client::from_ini(&ini(st)?, shop)?)
+}
+
+fn is_mouser(shop: &str) -> bool {
+    shop.trim().eq_ignore_ascii_case(mouser::SHOP)
 }
 
 fn writable(st: &Shared) -> Result<(), ApiError> {
@@ -55,22 +59,38 @@ fn writable(st: &Shared) -> Result<(), ApiError> {
 
 /// The shops and whether they are set up (no keys, no counters).
 async fn list(State(st): State<Shared>) -> R<J> {
-    let s = digikey::settings(&ini(&st)?);
-    Ok(Json(json!([{"id": digikey::SHOP, "name": "DigiKey", "configured": s.configured, "sandbox": s.sandbox}])))
+    let ini = ini(&st)?;
+    let d = digikey::settings(&ini);
+    let m = mouser::settings(&ini);
+    Ok(Json(json!([
+        {"id": digikey::SHOP, "name": "DigiKey", "configured": d.configured, "sandbox": d.sandbox},
+        {"id": mouser::SHOP, "name": "Mouser", "configured": m.configured, "sandbox": false},
+    ])))
 }
 
-async fn status(State(st): State<Shared>, access: Access, Path(shop): Path<String>) -> R<digikey::Status> {
+async fn status(State(st): State<Shared>, access: Access, Path(shop): Path<String>) -> R<J> {
     server_tools_allowed(&st, &access, &[Right::Einstellungen])?;
     super::shop_name(&shop)?;
-    Ok(Json(digikey::status(&ini(&st)?).await))
+    let ini = ini(&st)?;
+    let v = if is_mouser(&shop) { serde_json::to_value(mouser::status(&ini).await) } else { serde_json::to_value(digikey::status(&ini).await) };
+    Ok(Json(v.map_err(anyhow::Error::from)?))
 }
 
-/// Fetches a new token: proves client id, secret and the subscription.
+/// DigiKey: fetches a new token (proves client id, secret and the
+/// subscription, no product call). Mouser: one part number search (proves the
+/// Search API key, counts as one call).
 async fn test(State(st): State<Shared>, access: Access, Path(shop): Path<String>) -> R<J> {
     server_tools_allowed(&st, &access, &[Right::Einstellungen])?;
-    let c = client(&st, &shop)?;
-    let valid = c.test().await?;
-    Ok(Json(json!({"ok": true, "sandbox": c.config().sandbox, "token_valid_s": valid.as_secs()})))
+    match client(&st, &shop)? {
+        Client::DigiKey(c) => {
+            let valid = c.test().await?;
+            Ok(Json(json!({"ok": true, "shop": digikey::SHOP, "sandbox": c.config().sandbox, "token_valid_s": valid.as_secs()})))
+        }
+        Client::Mouser(c) => {
+            let currency = c.test().await?;
+            Ok(Json(json!({"ok": true, "shop": mouser::SHOP, "currency": currency})))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -121,13 +141,12 @@ struct RefreshB {
 async fn refresh(State(st): State<Shared>, User(a): User, Path(shop): Path<String>, Json(b): Json<RefreshB>) -> R<apply::RefreshReport> {
     writable(&st)?;
     let ini = ini(&st)?;
-    super::shop_name(&shop)?;
-    let c = Client::new(digikey::require(&ini)?);
+    let c = Client::from_ini(&ini, &shop)?;
     let (scope, max) = match (b.variant_id, b.part_id) {
         (Some(v), _) => (Scope::Variant(v), u32::MAX),
         (None, Some(p)) => (Scope::Part(p), u32::MAX),
         // all offers: at most as many calls as a nightly run
-        (None, None) => (Scope::All, digikey::settings(&ini).nightly_max),
+        (None, None) => (Scope::All, super::nightly(&ini, super::ShopClient::shop(&c)).max),
     };
     Ok(Json(apply::refresh(&st.db, &a, &c, scope, max).await?))
 }
@@ -135,6 +154,12 @@ async fn refresh(State(st): State<Shared>, User(a): User, Path(shop): Path<Strin
 /// Tests: the offer handler with a given access (rights of a session).
 #[cfg(test)]
 pub(crate) async fn offer_for_test(st: Shared, access: Access, b: J) -> Result<apply::OfferResult, ApiError> {
+    offer_for_test_at(st, access, "digikey", b).await
+}
+
+/// Tests: the offer handler of shop `shop` with a given access.
+#[cfg(test)]
+pub(crate) async fn offer_for_test_at(st: Shared, access: Access, shop: &str, b: J) -> Result<apply::OfferResult, ApiError> {
     let b: OfferRequest = serde_json::from_value(b).map_err(anyhow::Error::from)?;
-    offer(State(st), access, User(crate::domain::Actor::new("t")), Path("digikey".into()), Json(b)).await.map(|j| j.0)
+    offer(State(st), access, User(crate::domain::Actor::new("t")), Path(shop.into()), Json(b)).await.map(|j| j.0)
 }

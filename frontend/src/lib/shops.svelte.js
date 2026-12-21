@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ElagER contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Supplier interfaces (DigiKey): which shops are set up, loaded once per page.
+// Supplier interfaces (DigiKey, Mouser): which shops are set up, loaded once per page.
 import { api } from './api.js';
 
 export const shops = $state({ list: [], loaded: false });
@@ -19,6 +19,13 @@ export function loadShops(force = false) {
   return pending;
 }
 
-/** DigiKey is set up (client id and secret). */
-export const digikeyReady = () => shops.list.some((s) => s.id === 'digikey' && s.configured);
+/** The shops that are set up ({ id, name }), in the server's order. */
+export const readyShops = () => shops.list.filter((s) => s.configured);
+
+/** Display name of shop `id`. */
+export const shopName = (id) => shops.list.find((s) => s.id === id)?.name ?? id;
+
+/** Supplier names (address of an offer) that belong to shop `id`, as the server finds them. */
+const SUPPLIER = { digikey: /^digi-?\s*key/i, mouser: /^mouser/i };
+export const isShopSupplier = (id, name) => !!SUPPLIER[id]?.test((name ?? '').trim());
 

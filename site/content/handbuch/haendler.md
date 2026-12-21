@@ -1,19 +1,19 @@
 ---
-title: "Händler-Schnittstellen – DigiKey"
+title: "Händler-Schnittstellen – DigiKey und Mouser"
 linkTitle: "Händler-Schnittstellen"
 weight: 75
-kurz: "DigiKey anbinden: App anlegen, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, Abgleich, MCP-Werkzeug supplier_lookup, Grenzen."
-description: "Händler-Schnittstellen von ElagER: DigiKey Product Information API v4 einrichten, Angebote mit Preisstaffeln übernehmen, neue Bauteile mit Datenblatt und Bild anlegen, Preise abgleichen, Tageslimit und Datenschutz."
+kurz: "DigiKey und Mouser anbinden: App bzw. Search-API-Schlüssel, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, Abgleich, MCP-Werkzeug supplier_lookup, Grenzen."
+description: "Händler-Schnittstellen von ElagER: DigiKey Product Information API v4 und Mouser Search API einrichten, Angebote mit Preisstaffeln übernehmen, neue Bauteile mit Datenblatt und Bild anlegen, Preise abgleichen, Tageslimit, Währung und Datenschutz."
 ---
 
-ElagER fragt Distributoren über ihre Programmierschnittstelle nach Produktdaten, Preisen und Lagerbestand. Als Erstes ist **DigiKey** angebunden (Product Information API v4); Mouser, TME, LCSC und Farnell folgen mit demselben Unterbau. Die Schnittstelle schreibt nie von selbst: Gesucht und angezeigt wird ohne Folgen, gespeichert wird erst auf Klick (oder im nächtlichen Abgleich, wenn er eingeschaltet ist).
+ElagER fragt Distributoren über ihre Programmierschnittstelle nach Produktdaten, Preisen und Lagerbestand. Angebunden sind **DigiKey** (Product Information API v4) und **Mouser** (Search API v1, [eigener Abschnitt](#mouser)); TME, LCSC und Farnell folgen mit demselben Unterbau. Beide können gleichzeitig eingerichtet sein – die Knöpfe erscheinen je eingerichtetem Händler. Die Schnittstelle schreibt nie von selbst: Gesucht und angezeigt wird ohne Folgen, gespeichert wird erst auf Klick (oder im nächtlichen Abgleich, wenn er eingeschaltet ist).
 
 Was sie kann:
 
 - **Preise für Angebote:** im Bauteil unter **Lieferanten** „Bei DigiKey suchen“, einen Treffer wählen und als Lieferantenangebot der Variante speichern.
 - **Daten bei der Neuanlage:** im Dialog **Neues Bauteil** „Von DigiKey übernehmen …“ füllt Name und Beschreibung und legt beim Speichern Variante (Hersteller, Herstellernummer, Gehäuse, SMD), Datenblatt und Produktbild an.
 - **Abgleich:** Preis und Datum der DigiKey-Angebote neu holen – je Bauteil, alle auf einmal oder nachts.
-- **KI-Schnittstelle:** das Werkzeug `supplier_lookup` sucht nur lesend bei DigiKey.
+- **KI-Schnittstelle:** das Werkzeug `supplier_lookup` sucht nur lesend bei DigiKey oder Mouser.
 
 ## DigiKey-App anlegen
 
@@ -42,7 +42,7 @@ ClientSecret=<Client-Secret der App>
 - Wer das Secret nicht in der Datei haben will, setzt die Umgebungsvariablen `ELAGER_DIGIKEY_CLIENT_ID` und `ELAGER_DIGIKEY_CLIENT_SECRET` (beim Serverdienst z. B. per `systemctl edit elager-server` mit `Environment=`); sie haben Vorrang vor der Datei.
 - Alle Schlüssel gelten ohne Neustart.
 
-Danach Einstellungen → Reiter **Händler**: Dort steht, ob DigiKey eingerichtet ist, ob ein gültiges Anmelde-Token vorliegt, wie viele Abfragen heute gemacht sind (und wie viele DigiKey laut seiner letzten Antwort noch erlaubt), der letzte Fehler und der letzte Abgleich. **Verbindung testen** holt ein neues Token und prüft damit Client-ID, Secret und das Abonnement von „Product Information V4“; es kostet keine Produktabfrage.
+Danach Einstellungen → Reiter **Händler** (je Händler ein Abschnitt): Dort steht, ob DigiKey eingerichtet ist, ob ein gültiges Anmelde-Token vorliegt, wie viele Abfragen heute gemacht sind (und wie viele DigiKey laut seiner letzten Antwort noch erlaubt), der letzte Fehler und der letzte Abgleich. **Verbindung testen** holt ein neues Token und prüft damit Client-ID, Secret und das Abonnement von „Product Information V4“; es kostet keine Produktabfrage.
 
 ## Preise für Angebote
 
@@ -81,7 +81,7 @@ Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) u
 
 ## KI-Schnittstelle: supplier_lookup
 
-`supplier_lookup` (nur lesend, auch mit `--ai-readonly`): mit `query` eine Stichwortsuche (1–50 Treffer), mit `part_no` die Details einer DigiKey-Bestellnummer oder Herstellernummer. Die Antwort enthält dieselben Angaben wie die Oberfläche samt Vorschlag für ein Angebot. Gespeichert wird mit den vorhandenen Werkzeugen (`add_supplier_offer`, `create_part`, `create_variant`, `add_datasheet`). Die Beschreibung des Werkzeugs nennt das Tageslimit, damit die KI nicht in Schleifen fragt.
+`supplier_lookup` (nur lesend, auch mit `--ai-readonly`): `shop` wählt `digikey` (Standard) oder `mouser`; mit `query` eine Stichwortsuche (1–50 Treffer), mit `part_no` die Details einer Bestellnummer des Händlers (DigiKey-Produktnummer, Mouser-Nummer) oder einer Herstellernummer. Die Antwort enthält dieselben Angaben wie die Oberfläche samt Vorschlag für ein Angebot. Gespeichert wird mit den vorhandenen Werkzeugen (`add_supplier_offer`, `create_part`, `create_variant`, `add_datasheet`). Die Beschreibung des Werkzeugs nennt das Tageslimit, damit die KI nicht in Schleifen fragt.
 
 ## Grenzen, Zwischenspeicher, Datenschutz
 
@@ -91,6 +91,40 @@ Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) u
 - **Verbindungen:** nur zu `api.digikey.com` (bzw. `sandbox-api.digikey.com`) und zu den Datenblatt- und Bildadressen, die DigiKey nennt. Diese Downloads gehen nie an Adressen im internen Netz und haben dieselben Größen- und Zeitgrenzen wie die übrigen Datenblatt- und Bild-Downloads.
 - **Das Secret** steht nur in der `elager.ini` (nur für den Eigentümer lesbar) oder in der Umgebung, geht nur an den Anmeldeendpunkt von DigiKey und erscheint weder in der Oberfläche noch in Antworten, Protokollen oder der KI-Schnittstelle.
 
+## Mouser {#mouser}
+
+Mouser hat eine eigene Programmierschnittstelle, die **Search API** (Version 1). Sie braucht keine App, sondern nur einen **Schlüssel**. Alles oben Beschriebene gilt für Mouser genauso – die Knöpfe heißen „Bei Mouser suchen“, „Von Mouser übernehmen …“, „Mit Mouser abgleichen“ und „Alle Mouser-Angebote abgleichen“ –, mit den folgenden Unterschieden.
+
+### Schlüssel der Search API beantragen
+
+1. Auf [mouser.de](https://www.mouser.de/) mit dem **MyMouser**-Konto anmelden (ein Kundenkonto genügt; sonst „Registrieren“).
+2. Die API-Seite von Mouser öffnen („API Hub“, <https://www.mouser.de/api-hub/>; im Konto unter **APIs**).
+3. Bei der **Search API** auf **Registrieren / Sign up** klicken und das Formular ausfüllen. Dabei wählt man **Land, Sprache und Währung** der Antworten – für ElagER **Deutschland** bzw. ein Land mit **Euro** wählen.
+4. Den **API-Schlüssel der Search API** kopieren (er steht danach auch unter MyMouser → APIs). **Nicht** den Schlüssel der **Cart/Order API** nehmen: Das ist ein anderer Schlüssel für Warenkorb und Bestellungen; mit ihm lehnt die Suche ab.
+
+### Eintragen
+
+Einstellungen → Reiter **ElageR.ini** → Abschnitt `[Mouser]`:
+
+```ini
+[Mouser]
+ApiKey=<Schlüssel der Search API>
+```
+
+Statt der Datei geht die Umgebungsvariable `ELAGER_MOUSER_KEY` (Vorrang vor der Datei). Unter Einstellungen → **Händler** → Mouser stehen Zustand, Abfragen des Tages, der letzte Fehler und der letzte Abgleich. **Verbindung testen** macht bei Mouser eine echte Abfrage (eine Suche nach „NE555P“): Sie zählt als eine der 1000 Abfragen des Tages und meldet, in welcher **Währung** Mouser die Preise nennt.
+
+### Was bei Mouser anders ist
+
+- **Eine Bestellnummer je Teil:** Mouser hat für ein Teil meist **eine** Mouser-Nummer (z. B. `595-NE555P`), unter der die Verpackungen (Cut Tape, MouseReel, Reel) zusammen geführt werden. Diese Nummer wird die Bestellnummer des Angebots; als „Verpackung“ zeigt ElagER die Verpackungsarten, die Mouser nennt. Teile, die Mouser nur listet, aber nicht verkauft (Mouser-Nummer „N/A“), haben keine Preise und lassen sich nicht übernehmen.
+- **Gehäuse:** Die Search API nennt kein Gehäuse. Bei „Von Mouser übernehmen …“ bleibt das Gehäuse der Variante leer und wird in der Variante gewählt. **SMD/THT** liest ElagER aus Kategorie und Beschreibung („… - SMD“, „bedrahtet“, „Through Hole“); die Regel für SMD-Widerstände, -Kondensatoren und -Induktivitäten (Packung zu 100 zur Staffel ab 100) gilt wie bei DigiKey.
+- **Währung:** Die Search API kennt **keinen** Parameter für Land oder Währung – Mouser antwortet in der Währung, die beim Beantragen des Schlüssels gewählt wurde, und schreibt die Preise im Format des Landes („0,123 €“). ElagER liest beides, zeigt Preise in anderer Währung an, **übernimmt Angebote aber nur in Euro**: Ein Angebot in Dollar würde in EleLa als Euro gelesen. Der Abgleich lässt solche Angebote unverändert und meldet den Grund. Abhilfe: einen Schlüssel mit Land/Währung Euro beantragen.
+- **Netto:** ElagER behandelt Mouser-Preise wie die von DigiKey als Nettopreise und speichert sie so. Belegt ist das nicht: Die Beschreibung der Search API sagt nichts zur Mehrwertsteuer. Wer sichergehen will, vergleicht einmal einen Preis aus ElagER mit derselben Staffel auf mouser.de.
+- **Grenzen:** Mouser erlaubt **1000 Abfragen am Tag** und **30 je Minute**. ElagER lässt zwischen zwei Abfragen gut 2 Sekunden, zählt seine Abfragen bis [`Tageslimit`]({{< relref "elager-ini.md#mouser-tageslimit" >}}), wartet bei einer kurzen Sperre (HTTP 429 mit `Retry-After` bis 10 Sekunden) einmal und hört bis Mitternacht auf, wenn Mouser das Tageslimit meldet. Anders als DigiKey nennt Mouser keinen Rest an Abfragen. Zwischenspeicher wie bei DigiKey: 24 Stunden.
+- **Der Schlüssel steht in der Adresse:** Mouser erwartet ihn als Parameter `apiKey` jeder Abfrage. ElagER schickt ihn nur an `api.mouser.com`, zeigt die Adresse nie an und ersetzt den Schlüssel in jeder Fehlermeldung durch `***` – er erscheint weder in der Oberfläche noch in Antworten, Protokollen oder der KI-Schnittstelle.
+- **Was zu Mouser geht:** der Schlüssel, die Suchbegriffe und Bestellnummern. Keine Lagerdaten, keine Adressen, keine Benutzernamen.
+- **Datenblatt und Bild:** kommen von den Adressen, die Mouser nennt (oft Herstellerseiten bzw. `mouser.com/images`), mit denselben Grenzen wie bei DigiKey. Lehnt ein Server automatische Downloads ab, meldet ElagER das; der Rest wird trotzdem gespeichert.
+- **Adresse:** Gefunden wird „Mouser“ oder „Mouser Electronics“ (in Bezeichnung oder Firma). Fehlt sie, legt ElagER nach Rückfrage „Mouser“ an (Firma „Mouser Electronics“, Webadresse `https://www.mouser.de/c/?q=<BESTELLNR>`). Im Änderungsprotokoll steht der nächtliche Abgleich als Benutzer „Mouser-Abgleich“.
+
 ## Rechte
 
 | Aktion | Recht |
@@ -98,11 +132,13 @@ Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) u
 | Suchen, Produktdetails, `supplier_lookup` | angemeldet (lesen) |
 | Status, Verbindung testen | `einstellungen` (wie alle Verbindungstests nur lokal, mit Token oder angemeldet) |
 | Angebot übernehmen, Abgleich | `bestellungen` (wie Lieferantenangebote) |
-| Adresse „DigiKey“ dabei anlegen | zusätzlich `teile` |
+| Adresse „DigiKey“ bzw. „Mouser“ dabei anlegen | zusätzlich `teile` |
 | Daten bei der Neuanlage (Variante, Datenblatt, Bild, Hersteller) | `teile` |
 | Zugangsdaten in der `elager.ini` | `einstellungen` |
 
 ## Schlüssel der elager.ini
+
+`[DigiKey]`:
 
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
@@ -113,3 +149,13 @@ Je Bestellnummer fragt der Abgleich DigiKey einmal neu (ohne Zwischenspeicher) u
 | [`Abgleich`]({{< relref "elager-ini.md#digikey-abgleich" >}}) | `0` | nächtlicher Abgleich der Angebote |
 | [`AbgleichStunde`]({{< relref "elager-ini.md#digikey-abgleichstunde" >}}) | `3` | Stunde des nächtlichen Abgleichs |
 | [`AbgleichMax`]({{< relref "elager-ini.md#digikey-abgleichmax" >}}) | `200` | höchstens so viele Abfragen je Abgleich aller Angebote |
+
+`[Mouser]`:
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| [`ApiKey`]({{< relref "elager-ini.md#mouser-apikey" >}}) | – | Schlüssel der Mouser Search API (`ELAGER_MOUSER_KEY` hat Vorrang) |
+| [`Tageslimit`]({{< relref "elager-ini.md#mouser-tageslimit" >}}) | `1000` | Abfragen je Tag, die ElagER sich erlaubt |
+| [`Abgleich`]({{< relref "elager-ini.md#mouser-abgleich" >}}) | `0` | nächtlicher Abgleich der Angebote |
+| [`AbgleichStunde`]({{< relref "elager-ini.md#mouser-abgleichstunde" >}}) | `3` | Stunde des nächtlichen Abgleichs |
+| [`AbgleichMax`]({{< relref "elager-ini.md#mouser-abgleichmax" >}}) | `200` | höchstens so viele Abfragen je Abgleich aller Angebote |

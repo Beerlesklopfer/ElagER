@@ -1495,7 +1495,7 @@ Modell=qwen3-vl-8b
 .EE
 .SS [Mouser]
 .PP
-Zugangsdaten der Mouser Search API. Wie die übrigen Distributor-Abschnitte (außer \fB[DigiKey]\fR) für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; \fBdocs/LIEFERANTEN\-APIS.md\fR in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus.
+Mouser-Schnittstelle (Search API v1): Suche, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, MCP-Werkzeug \fBsupplier_lookup\fR, Abgleich der Angebote. Alle Schlüssel gelten ohne Neustart. Einrichtung im Handbuch Händler-Schnittstellen.
 .TP
 .B ApiKey
 Typ: Text
@@ -1504,18 +1504,108 @@ Standard: leer
 .br
 Werte: Schlüssel der Mouser Search API
 .br
-Liest: niemand – nur gespeichert (Einstellungsseite), noch nicht ausgewertet
+Liest: \fBelager\fR (Server und seine Befehle)
 .br
-Wirksam: – (wird noch nicht ausgewertet)
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Kommandozeile: Umgebung \fBELAGER_MOUSER_KEY\fR (gehen der Datei vor)
 .br
 Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
+.br
+Siehe auch: Handbuch: Händler-Schnittstellen – DigiKey
 .IP
-Schlüssel der Mouser Search API.
+Schlüssel der Mouser \fBSearch API\fR (MyMouser → APIs; nicht der Schlüssel der Cart/Order API). Ohne Schlüssel bleibt die Mouser-Schnittstelle aus. Mouser erwartet ihn als Parameter in der Adresse jedes Aufrufs; ElagER schickt ihn nur an \fBapi.mouser.com\fR, zeigt ihn nie an und entfernt ihn aus jeder Fehlermeldung. Land und Währung der Preise legt Mouser mit dem Schlüssel fest: Angebote übernimmt ElagER nur in Euro. Die Umgebungsvariable hat Vorrang vor der Datei.
 .IP
 Beispiel:
 .EX
 [Mouser]
 ApiKey=<Schlüssel>
+.EE
+.TP
+.B Tageslimit
+Typ: ganze Zahl
+.br
+Standard: \fB1000\fR
+.br
+Werte: Anzahl Abfragen je Tag, \fB0\fR bis \fB100000\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBTageslimit=1000\fR, wenn der Schlüssel fehlt.
+.IP
+So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen \fBRetry\-After\fR einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu.
+.IP
+Beispiel:
+.EX
+[Mouser]
+Tageslimit=800
+.EE
+.TP
+.B Abgleich
+Typ: Schalter
+.br
+Standard: \fB0\fR
+.br
+Werte: \fB0\fR oder \fB1\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAbgleich=0\fR, wenn der Schlüssel fehlt.
+.br
+Siehe auch: \fB[Mouser] AbgleichStunde\fR, \fB[Mouser] AbgleichMax\fR
+.IP
+Nächtlicher Abgleich der Mouser-Angebote (Lieferantenangebote mit der Adresse „Mouser“): Preis und Datum der letzten Webabfrage (\fBWDatum\fR) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit \fB\-\-readonly\fR.
+.IP
+Beispiel:
+.EX
+[Mouser]
+Abgleich=1
+.EE
+.TP
+.B AbgleichStunde
+Typ: ganze Zahl
+.br
+Standard: \fB3\fR
+.br
+Werte: Stunde \fB0\fR bis \fB23\fR (Ortszeit)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAbgleichStunde=3\fR, wenn der Schlüssel fehlt.
+.IP
+Stunde, in der der nächtliche Abgleich (\fB[Mouser] Abgleich\fR) einmal am Tag läuft.
+.IP
+Beispiel:
+.EX
+[Mouser]
+AbgleichStunde=2
+.EE
+.TP
+.B AbgleichMax
+Typ: ganze Zahl
+.br
+Standard: \fB200\fR
+.br
+Werte: Anzahl Abfragen, \fB0\fR bis \fB100000\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Schreibt ElagER: Die Einstellungsseite schreibt beim Speichern \fBAbgleichMax=200\fR, wenn der Schlüssel fehlt.
+.IP
+Höchstens so viele Bestellnummern fragt ein Abgleich aller Mouser-Angebote ab (nachts oder mit „Alle Mouser-Angebote abgleichen“; ein Aufruf je Nummer, eine Wiederholung nach 429 kommt hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn \fB[Mouser] Tageslimit\fR oder das Tageslimit von Mouser erreicht ist.
+.IP
+Beispiel:
+.EX
+[Mouser]
+AbgleichMax=300
 .EE
 .SS [DigiKey]
 .PP

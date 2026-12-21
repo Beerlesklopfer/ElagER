@@ -427,8 +427,8 @@ One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama
 [[section]]
 name = "Mouser"
 file = "elager.ini"
-text_de = "Zugangsdaten der Mouser Search API. Wie die übrigen Distributor-Abschnitte (außer `[DigiKey]`) für die geplanten Distributor-Schnittstellen (Preise, Bestand, Bestellnummern; `docs/LIEFERANTEN-APIS.md` in den Quellen): Die Einstellungsseite speichert sie, diese Version von ElagER wertet sie noch nicht aus."
-text_en = "Credentials of the Mouser Search API. Like all distributor sections, for the planned distributor interfaces (prices, stock, order numbers; `docs/LIEFERANTEN-APIS.md` in the sources): the settings page stores them, this version of ElagER does not use them yet."
+text_de = "Mouser-Schnittstelle (Search API v1): Suche, Preise und Bestand für Lieferantenangebote, Daten und Datenblatt bei der Neuanlage, MCP-Werkzeug `supplier_lookup`, Abgleich der Angebote. Alle Schlüssel gelten ohne Neustart. Einrichtung im Handbuch [Händler-Schnittstellen](haendler.md)."
+text_en = "Mouser interface (Search API v1): search, prices and stock for supplier offers, data and datasheet of a new part, MCP tool `supplier_lookup`, refresh of the offers. All keys apply without a restart. Setup in the handbook chapter [Händler-Schnittstellen](haendler.md)."
 
 [[section]]
 name = "DigiKey"
@@ -1604,7 +1604,7 @@ text_de = "Älterer Einzelschlüssel: das Chat-Modell, wenn kein nummeriertes Mo
 text_en = "Older single key: the chat model when no numbered model has the role `chat`."
 
 # ---------------------------------------------------------------------------
-# Distributors (stored, not used yet)
+# Distributors (DigiKey and Mouser in use; the others stored, not used yet)
 # ---------------------------------------------------------------------------
 
 [[key]]
@@ -1614,13 +1614,67 @@ type = "text"
 default = ""
 values_de = "Schlüssel der Mouser Search API"
 values_en = "key of the Mouser Search API"
-reader = "none"
-reload = "unused"
-code = ["src/settings.rs"]
+reader = "elager"
+reload = "live"
+env = "ELAGER_MOUSER_KEY"
 secret = true
+see_also = ["page:haendler.md"]
 example = "ApiKey=<Schlüssel>"
-text_de = "Schlüssel der Mouser Search API."
-text_en = "Key of the Mouser Search API."
+text_de = "Schlüssel der Mouser **Search API** (MyMouser → APIs; nicht der Schlüssel der Cart/Order API). Ohne Schlüssel bleibt die Mouser-Schnittstelle aus. Mouser erwartet ihn als Parameter in der Adresse jedes Aufrufs; ElagER schickt ihn nur an `api.mouser.com`, zeigt ihn nie an und entfernt ihn aus jeder Fehlermeldung. Land und Währung der Preise legt Mouser mit dem Schlüssel fest: Angebote übernimmt ElagER nur in Euro. Die Umgebungsvariable hat Vorrang vor der Datei."
+text_en = "Key of the Mouser **Search API** (MyMouser → APIs; not the key of the Cart/Order API). Without a key the Mouser interface stays off. Mouser expects it as a parameter in the address of each call; ElagER sends it only to `api.mouser.com`, never shows it and removes it from every error message. Mouser fixes country and currency of the prices with the key: ElagER takes offers over in euro only. The environment variable wins over the file."
+
+[[key]]
+section = "Mouser"
+key = "Tageslimit"
+type = "number"
+default = "1000"
+values_de = "Anzahl Abfragen je Tag, `0` bis `100000`"
+values_en = "calls per day, `0` to `100000`"
+reader = "elager"
+reload = "live"
+example = "Tageslimit=800"
+text_de = "So viele Abfragen (Suche, Produktdetails, Verbindungstest) erlaubt sich ElagER je Tag bei Mouser; Mouser selbst erlaubt 1000 am Tag und 30 je Minute. ElagER zählt seine Abfragen, lässt zwischen zwei Abfragen gut 2 Sekunden, wartet bei einem kurzen `Retry-After` einmal und stoppt bis Mitternacht, wenn Mouser das Tageslimit meldet. Antworten bleiben 24 Stunden gespeichert und kosten dann keine Abfrage. Der Zähler beginnt mit jedem Tag und nach einem Neustart neu."
+text_en = "This many calls (search, product details, connection test) ElagER allows itself per day at Mouser; Mouser itself allows 1000 a day and 30 a minute. ElagER counts its calls, leaves a little over 2 seconds between two calls, waits once for a short `Retry-After` and stops until midnight when Mouser reports the daily limit. Answers are kept for 24 hours and then cost no call. The counter starts anew each day and after a restart."
+
+[[key]]
+section = "Mouser"
+key = "Abgleich"
+type = "switch"
+default = "0"
+values_de = "`0` oder `1`"
+values_en = "`0` or `1`"
+reader = "elager"
+reload = "live"
+see_also = ["Mouser:AbgleichStunde", "Mouser:AbgleichMax"]
+example = "Abgleich=1"
+text_de = "Nächtlicher Abgleich der Mouser-Angebote (Lieferantenangebote mit der Adresse „Mouser“): Preis und Datum der letzten Webabfrage (`WDatum`) neu, eine Abfrage je Bestellnummer. Läuft im Server, nicht mit `--readonly`."
+text_en = "Nightly refresh of the Mouser offers (supplier offers with the address \"Mouser\"): new price and date of the last web query (`WDatum`), one call per order number. Runs only in the server with the GUI and not with `--readonly`."
+
+[[key]]
+section = "Mouser"
+key = "AbgleichStunde"
+type = "number"
+default = "3"
+values_de = "Stunde `0` bis `23` (Ortszeit)"
+values_en = "hour `0` to `23` (local time)"
+reader = "elager"
+reload = "live"
+example = "AbgleichStunde=2"
+text_de = "Stunde, in der der nächtliche Abgleich ([[Mouser:Abgleich]]) einmal am Tag läuft."
+text_en = "Hour in which the nightly refresh ([[Mouser:Abgleich]]) runs once a day."
+
+[[key]]
+section = "Mouser"
+key = "AbgleichMax"
+type = "number"
+default = "200"
+values_de = "Anzahl Abfragen, `0` bis `100000`"
+values_en = "number of calls, `0` to `100000`"
+reader = "elager"
+reload = "live"
+example = "AbgleichMax=300"
+text_de = "Höchstens so viele Bestellnummern fragt ein Abgleich aller Mouser-Angebote ab (nachts oder mit „Alle Mouser-Angebote abgleichen“; ein Aufruf je Nummer, eine Wiederholung nach 429 kommt hinzu). Die am längsten nicht geprüften Angebote kommen zuerst, der Rest folgt beim nächsten Mal. Er hört auch auf, wenn [[Mouser:Tageslimit]] oder das Tageslimit von Mouser erreicht ist."
+text_en = "At most this many order numbers are asked by a refresh of all Mouser offers (nightly or with \"Alle Mouser-Angebote abgleichen\"); the rest follows next time. It also stops when [[Mouser:Tageslimit]] or Mouser's daily limit is reached."
 
 [[key]]
 section = "DigiKey"

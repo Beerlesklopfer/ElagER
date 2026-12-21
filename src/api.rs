@@ -913,7 +913,7 @@ pub fn router(state: Shared) -> Router {
         .route("/roles/{id}", put(roles_update).delete(roles_delete))
         // the mail app (crate::mailapp), right `mail`
         .merge(crate::mailapp::api::routes())
-        // supplier interfaces (crate::shops): DigiKey
+        // supplier interfaces (crate::shops): DigiKey, Mouser
         .merge(crate::shops::http::routes())
         // Unknown API paths answer as JSON, not with the GUI page.
         .fallback(|| async {
