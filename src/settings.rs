@@ -261,19 +261,143 @@ fn create_with_mode(path: &Path, mode: u32, exact: bool) -> std::io::Result<std:
     Ok(f)
 }
 
+/// Where the previous content of a settings file goes when it is written in
+/// place (its folder is not writable, e.g. /etc/elager owned by root).
+#[derive(Debug, Clone)]
+pub struct Backup {
+    pub dir: PathBuf,
+    /// copies kept per original file (the oldest beyond go)
+    pub keep: usize,
+    /// folders a backup must never lie in: the document roots ([Dateien]
+    /// DocRoot), served over HTTP/WebDAV
+    pub forbidden: Vec<PathBuf>,
+}
+
+/// Copies of a settings file kept in the backup folder.
+pub const KEEP_BACKUPS: usize = 10;
+
+/// Backup folder of a package installation on Linux, created by the package
+/// (elager:elager, 0700). A subfolder of its own: /var/backups/elager also
+/// holds database dumps (`elager db backup`, owned by postgres/mysql/root)
+/// that neither the service user may control nor a purge may delete.
+pub const SYSTEM_BACKUP_DIR: &str = "/var/backups/elager/ini";
+
+/// UTC, fixed width: the name order is the time order.
+const BACKUP_STAMP: &str = "%Y%m%d-%H%M%S-%9f";
+
+impl Backup {
+    /// The backup folder of this process (see [`backup_dir_from`]).
+    pub fn new(forbidden: &[PathBuf]) -> Backup {
+        let fallback = crate::daemon::default_log().with_file_name("backup");
+        let system = cfg!(target_os = "linux").then(|| Path::new(SYSTEM_BACKUP_DIR));
+        Backup { dir: backup_dir_from(system, fallback), keep: KEEP_BACKUPS, forbidden: forbidden.to_vec() }
+    }
+
+    /// Refuses a backup folder inside a document root: copies of the
+    /// settings carry secrets and must never be served.
+    fn refuse_inside_doc_root(&self) -> Result<()> {
+        let dir = resolve_existing_prefix(&self.dir);
+        for r in &self.forbidden {
+            // resolved the same way: a root given through a symlink or not
+            // created yet must not slip by
+            let root = resolve_existing_prefix(r);
+            if dir.starts_with(&root) {
+                bail!(crate::domain::DomainError::Invalid(format!(
+                    "Sicherungsordner {} liegt im freigegebenen Ordner {} (DocRoot): dorthin legt ElagER keine Kopie der Einstellungen (sie enthält Zugangsdaten). \
+                     Bei einer Paketinstallation das Paket neu konfigurieren (legt {SYSTEM_BACKUP_DIR} an, elager:elager, 0700; der Dienst muss den Ordner erreichen), sonst XDG_STATE_HOME außerhalb setzen.",
+                    self.dir.display(),
+                    root.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Package installation (Linux): `system` exists as a folder and this process
+/// may write there – then it is the backup folder. Otherwise (developer runs,
+/// other users, Windows, macOS) `fallback`, the user's state folder.
+fn backup_dir_from(system: Option<&Path>, fallback: PathBuf) -> PathBuf {
+    match system {
+        Some(s) if s.is_dir() && dir_is_writable(s) => s.to_path_buf(),
+        _ => fallback,
+    }
+}
+
+/// `path` resolved as far as it exists (symlinks, `..`); parts that do not
+/// exist yet are applied as they will be created (`..` goes up one). A folder
+/// not created yet is judged by where it will be.
+fn resolve_existing_prefix(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut cur = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::Prefix(_) | Component::RootDir => cur.push(c.as_os_str()),
+            Component::CurDir => {}
+            _ => {
+                let next = cur.join(c.as_os_str());
+                match std::fs::canonicalize(&next) {
+                    Ok(r) => cur = r,
+                    Err(_) if c == Component::ParentDir => {
+                        cur.pop();
+                    }
+                    Err(_) => cur = next,
+                }
+            }
+        }
+    }
+    cur
+}
+
+/// Creates the folder (and missing parents) readable by the owner only.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// Keeps the newest `keep` backups `<prefix><stamp>.bak`; older ones go.
+/// Other files (also the single `<name>.<tag>.bak` of earlier versions) stay.
+fn prune_backups(dir: &Path, prefix: &str, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut found: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            n.strip_prefix(prefix)
+                .and_then(|r| r.strip_suffix(".bak"))
+                .is_some_and(|stamp| stamp.len() == 25 && stamp.bytes().enumerate().all(|(i, c)| if i == 8 || i == 15 { c == b'-' } else { c.is_ascii_digit() }))
+        })
+        .collect();
+    found.sort();
+    let n = found.len().saturating_sub(keep);
+    for old in &found[..n] {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
+}
+
 /// Writes the settings file safely:
 /// - normally next to the original (temp file, fsync, rename), the previous
 ///   content as `<name>.bak`, permissions and (best effort) owner kept;
 /// - if only the file but not its folder is writable (e.g. /opt/EleLa owned by
-///   root), in place; the backup then goes to `backup_dir`, readable by the owner only.
+///   root), in place; the backup then goes to the backup folder (see
+///   [`Backup`]): timestamped, readable by the owner only, the last
+///   `keep` copies per original file.
 ///
 /// New files with secrets (ElageR.ini) are created readable only by the owner.
-/// `backup_dir` None: no backup at all (neither `<name>.bak` nor in a backup
+/// `backup` None: no backup at all (neither `<name>.bak` nor in a backup
 /// folder) – for writing a password, whose file copy would spread every
 /// secret of the file; in place the previous content is then only kept in
 /// memory and written back if the new one cannot be written completely.
-pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: Option<&Path>) -> Result<()> {
+pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup: Option<&Backup>) -> Result<()> {
     use std::io::Write;
+    let backup_dir = backup.map(|b| b.dir.as_path());
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let dir = target.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "settings.ini".into());
@@ -346,16 +470,24 @@ pub fn write_file(path: &Path, bytes: &[u8], private: bool, backup_dir: Option<&
             }));
         }
         Ok(())
-    } else if let (Some(backup_dir), true) = (backup_dir, existing.is_some()) {
-        std::fs::create_dir_all(backup_dir).with_context(|| format!("Sicherungsordner {} nicht anlegbar", backup_dir.display()))?;
-        // one backup per original file (two EleLa.ini from different folders do not collide)
+    } else if let (Some(backup), true) = (backup, existing.is_some()) {
+        backup.refuse_inside_doc_root()?;
+        create_private_dir(&backup.dir).with_context(|| format!("Sicherungsordner {} nicht anlegbar", backup.dir.display()))?;
+        // own copies per original file (two EleLa.ini from different folders do not collide)
         let tag = &fingerprint(dir.as_os_str().to_string_lossy().as_bytes())[..8];
-        let bak = backup_dir.join(format!("{name}.{tag}.bak"));
-        let _ = std::fs::remove_file(&bak);
+        let prefix = format!("{name}.{tag}.");
         let old = std::fs::read(&target)?;
-        let mut b = create_with_mode(&bak, 0o600, true).with_context(|| format!("Sicherung {} nicht schreibbar", bak.display()))?;
+        let (bak, mut b) = loop {
+            let stamp = chrono::Utc::now().format(BACKUP_STAMP);
+            let bak = backup.dir.join(format!("{prefix}{stamp}.bak"));
+            match create_with_mode(&bak, 0o600, true) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => std::thread::sleep(std::time::Duration::from_millis(1)),
+                r => break (bak.clone(), r.with_context(|| format!("Sicherung {} nicht schreibbar", bak.display()))?),
+            }
+        };
         b.write_all(&old)?;
         b.sync_all()?;
+        prune_backups(&backup.dir, &prefix, backup.keep);
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -880,7 +1012,9 @@ fn fill_defaults(doc: &mut IniDoc, schema: &[Param]) -> Result<()> {
 }
 
 /// Applies the changes; returns the number of entries changed.
-pub fn save(path: &Path, schema: &[Param], s: &Save, private: bool) -> Result<usize> {
+///
+/// `doc_roots`: the served document roots; a backup is never written inside one.
+pub fn save(path: &Path, schema: &[Param], s: &Save, private: bool, doc_roots: &[PathBuf]) -> Result<usize> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -979,8 +1113,7 @@ pub fn save(path: &Path, schema: &[Param], s: &Save, private: bool) -> Result<us
     if n > 0 {
         let out = doc.to_bytes().map_err(|e| crate::domain::DomainError::Invalid(format!("{e:#}")))?;
         if out != bytes {
-            let backup = crate::daemon::default_log().with_file_name("backup");
-            write_file(path, &out, private, Some(&backup))?;
+            write_file(path, &out, private, Some(&Backup::new(doc_roots)))?;
         }
     }
     Ok(n)
@@ -1233,13 +1366,13 @@ mod tests {
         assert!(pw.secret && pw.set && pw.value.is_none());
         assert!(v.writable);
         let ok = Save { fingerprint: v.fingerprint.clone(), changes: vec![Change { section: "DB".into(), key: "Port".into(), value: Some("5432".into()) }], renames: vec![] };
-        assert_eq!(save(&f, ELELA, &ok, false).unwrap(), 1);
+        assert_eq!(save(&f, ELELA, &ok, false, &[]).unwrap(), 1);
         assert!(std::fs::read_to_string(&f).unwrap().contains("Port=5432\r\n"));
         assert!(dir.path().join("EleLa.ini.bak").is_file());
         // second save with the old fingerprint: conflict
-        assert!(save(&f, ELELA, &ok, false).is_err());
+        assert!(save(&f, ELELA, &ok, false, &[]).is_err());
         let bad = Save { fingerprint: view("elela", Some(&f), ELELA, None).unwrap().fingerprint, changes: vec![Change { section: "DB".into(), key: "Port".into(), value: Some("x".into()) }], renames: vec![] };
-        assert!(save(&f, ELELA, &bad, false).is_err());
+        assert!(save(&f, ELELA, &bad, false, &[]).is_err());
     }
 
     #[test]
@@ -1250,7 +1383,7 @@ mod tests {
         let fp = fingerprint(&std::fs::read(&f).unwrap());
         // clearing a key with a default writes the default back
         let s = Save { fingerprint: fp, changes: vec![Change { section: "Server".into(), key: "AiUser".into(), value: Some("".into()) }], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let ini = ElagerIni::load(f.clone()).unwrap();
         assert_eq!(ini.get("EleLa", "Ini").as_deref(), Some("/x/EleLa.ini"));
         assert_eq!(ini.get("Server", "Bind").as_deref(), Some("127.0.0.1:8484"));
@@ -1265,7 +1398,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("sub/ElageR.ini");
         let s = Save { fingerprint: fingerprint(b""), changes: vec![Change { section: "Mouser".into(), key: "ApiKey".into(), value: Some("k".into()) }], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let ini = ElagerIni::load(f.clone()).unwrap();
         assert_eq!(ini.get("mouser", "apikey").as_deref(), Some("k"));
         #[cfg(unix)]
@@ -1289,16 +1422,16 @@ mod tests {
         std::fs::write(&f, "[DB]\nProtocol=postgresql\nHostName=db.lan\nUser=EleLa\nPassword=geheim\n").unwrap();
         // moving the server without a new password is refused …
         let bad = Save { fingerprint: fp(&f), changes: vec![ch("db", "hostname", Some("evil.example"))], renames: vec![] };
-        assert!(save(&f, ELELA, &bad, false).is_err());
+        assert!(save(&f, ELELA, &bad, false, &[]).is_err());
         let bad = Save { fingerprint: fp(&f), changes: vec![ch("DB", "User", Some("root"))], renames: vec![] };
-        assert!(save(&f, ELELA, &bad, false).is_err());
+        assert!(save(&f, ELELA, &bad, false, &[]).is_err());
         // … unchanged value, new password or removed password are fine
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("DB", "HostName", Some("DB.lan "))], renames: vec![] };
-        assert!(save(&f, ELELA, &ok, false).is_ok());
+        assert!(save(&f, ELELA, &ok, false, &[]).is_ok());
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("DB", "HostName", Some("neu.lan")), ch("DB", "Password", Some("neu"))], renames: vec![] };
-        assert!(save(&f, ELELA, &ok, false).is_ok());
+        assert!(save(&f, ELELA, &ok, false, &[]).is_ok());
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("DB", "HostName", Some("x.lan")), ch("DB", "Password", None)], renames: vec![] };
-        assert!(save(&f, ELELA, &ok, false).is_ok());
+        assert!(save(&f, ELELA, &ok, false, &[]).is_ok());
         assert!(!std::fs::read_to_string(&f).unwrap().contains("Password"));
         // repeated changes in one request: what counts is the result
         std::fs::write(&f, "[DB]\nProtocol=sqlite-3\nPassword=alt\n").unwrap();
@@ -1307,7 +1440,7 @@ mod tests {
             changes: vec![ch("DB", "Protocol", Some("sqlite-3")), ch("DB", "Protocol", Some("postgresql")), ch("DB", "HostName", Some("evil"))],
             renames: vec![],
         };
-        assert!(save(&f, ELELA, &bad, false).is_err());
+        assert!(save(&f, ELELA, &bad, false, &[]).is_err());
         assert!(std::fs::read_to_string(&f).unwrap().contains("sqlite-3"));
     }
 
@@ -1317,7 +1450,7 @@ mod tests {
         let f = dir.path().join("EleLa.ini");
         std::fs::write(&f, "[Programm]\nTempDir=/tmp\nEigenes=1\n").unwrap();
         let s = Save { fingerprint: fp(&f), changes: vec![ch("Programm", "TempDir", Some("")), ch("Programm", "Codierung", Some("")), ch("Programm", "Eigenes", Some(""))], renames: vec![] };
-        save(&f, ELELA, &s, false).unwrap();
+        save(&f, ELELA, &s, false, &[]).unwrap();
         // documented: removed (EleLa uses its default); unknown: kept empty
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[Programm]\nEigenes=\n");
     }
@@ -1335,26 +1468,26 @@ mod tests {
         assert!(!serde_json::to_string(&v.entries).unwrap().contains("geheim-1"));
         // empty key on save keeps the stored one; other keys and the comment stay
         let s = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Modell", Some("m2")), ch("KI Lokal", "ApiKey", Some(""))], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let out = std::fs::read_to_string(&f).unwrap();
         assert!(out.contains("[KI Lokal]\n; eigener Kommentar\nUrl=http://127.0.0.1:1/v1\nModell=m2\nApiKey=geheim-1\nTemperatur=0.3\n"), "{out}");
         // a new key replaces it, an explicit removal deletes it
         let s = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "ApiKey", Some("neu"))], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         assert_eq!(ElagerIni::load(f.clone()).unwrap().get("KI Lokal", "ApiKey").as_deref(), Some("neu"));
         let s = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "ApiKey", None)], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let out = std::fs::read_to_string(&f).unwrap();
         assert!(!out.contains("ApiKey=neu") && out.contains("Temperatur=0.3") && out.contains("; eigener Kommentar"), "{out}");
         // removing every key of an endpoint removes its header, neighbours stay
         let s = Save { fingerprint: fp(&f), changes: vec![ch("KI Weg", "Url", None), ch("KI Weg", "ApiKey", None)], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let out = std::fs::read_to_string(&f).unwrap();
         assert!(!out.contains("[KI Weg]") && !out.contains("k2") && out.contains("[Server]\nBind=127.0.0.1:8630"), "{out}");
         assert!(out.contains("[KI]\nStandard=Lokal\n"), "{out}");
         // an endpoint address must be http(s)
         let s = Save { fingerprint: fp(&f), changes: vec![ch("KI Neu", "Url", Some("file:///etc/passwd"))], renames: vec![] };
-        assert!(save(&f, ELAGER, &s, true).is_err());
+        assert!(save(&f, ELAGER, &s, true, &[]).is_err());
         assert_eq!(ki_endpoint_name("ki  Zwei "), Some("Zwei"));
         assert_eq!(ki_endpoint_name("KI"), None);
         assert_eq!(ki_endpoint_name("Kiste"), None);
@@ -1368,25 +1501,25 @@ mod tests {
         // another host, port or scheme with the stored key: refused, file unchanged
         for url in ["http://evil.example:1234/v1", "http://eliezer:9999/v1", "https://eliezer:1234/v1"] {
             let bad = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Url", Some(url))], renames: vec![] };
-            let e = save(&f, ELAGER, &bad, true).unwrap_err().to_string();
+            let e = save(&f, ELAGER, &bad, true, &[]).unwrap_err().to_string();
             assert!(e.contains("Adresse geändert: bitte den API-Schlüssel neu eingeben (oder entfernen)"), "{e}");
         }
         // an empty key field does not count as "entered anew"
         let bad = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Url", Some("http://evil/v1")), ch("KI Lokal", "ApiKey", Some(""))], renames: vec![] };
-        assert!(save(&f, ELAGER, &bad, true).is_err());
+        assert!(save(&f, ELAGER, &bad, true, &[]).is_err());
         assert!(std::fs::read_to_string(&f).unwrap().contains("Url=http://eliezer:1234/v1"));
         // a section spelled in other case is the same server: refused as duplicate
         let bad = Save { fingerprint: fp(&f), changes: vec![ch("KI lokal", "Url", Some("http://evil/v1"))], renames: vec![] };
-        let e = save(&f, ELAGER, &bad, true).unwrap_err().to_string();
+        let e = save(&f, ELAGER, &bad, true, &[]).unwrap_err().to_string();
         assert!(e.contains("gibt es schon als [KI Lokal]"), "{e}");
         // same origin (other path, explicit default port, case) is fine
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Url", Some("http://Eliezer:1234/api/v1"))], renames: vec![] };
-        save(&f, ELAGER, &ok, true).unwrap();
+        save(&f, ELAGER, &ok, true, &[]).unwrap();
         // a new key or a removed key with the move is fine
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Url", Some("http://neu:1234/v1")), ch("KI Lokal", "ApiKey", Some("neu"))], renames: vec![] };
-        save(&f, ELAGER, &ok, true).unwrap();
+        save(&f, ELAGER, &ok, true, &[]).unwrap();
         let ok = Save { fingerprint: fp(&f), changes: vec![ch("KI Lokal", "Url", Some("http://anders/v1")), ch("KI Lokal", "ApiKey", None)], renames: vec![] };
-        save(&f, ELAGER, &ok, true).unwrap();
+        save(&f, ELAGER, &ok, true, &[]).unwrap();
         let ini = ElagerIni::load(f.clone()).unwrap();
         assert!(ini.get("KI Lokal", "ApiKey").is_none());
         assert_eq!(url_origin("http://h/v1"), url_origin("HTTP://h:80/x"));
@@ -1394,7 +1527,7 @@ mod tests {
         assert_eq!(url_origin("http://[::1]/v1").as_deref(), Some("http://[::1]:80"));
         // [KI] Suche must be http(s) too
         let bad = Save { fingerprint: fp(&f), changes: vec![ch("KI", "Suche", Some("file:///etc"))], renames: vec![] };
-        assert!(save(&f, ELAGER, &bad, true).is_err());
+        assert!(save(&f, ELAGER, &bad, true, &[]).is_err());
     }
 
     #[test]
@@ -1403,7 +1536,7 @@ mod tests {
         let f = dir.path().join("ElageR.ini");
         std::fs::write(&f, "[Mouser]\nApiKey=m\n[Eigenes]\nHotkey=F5\n").unwrap();
         let s = Save { fingerprint: fp(&f), changes: vec![ch("Mouser", "ApiKey", Some("")), ch("Eigenes", "Hotkey", Some(""))], renames: vec![] };
-        save(&f, ELAGER, &s, true).unwrap();
+        save(&f, ELAGER, &s, true, &[]).unwrap();
         let ini = ElagerIni::load(f.clone()).unwrap();
         assert_eq!(ini.get("Mouser", "ApiKey").as_deref(), Some("m"), "a real secret stays");
         assert!(ini.get("Eigenes", "Hotkey").is_none(), "a name that only looks secret can be cleared");
@@ -1433,7 +1566,7 @@ mod tests {
         }
         assert!(can_write(&f));
         let backup = dir.path().join("backup");
-        write_file(&f, b"[DB]\nPort=2\n", false, Some(&backup)).unwrap();
+        write_file(&f, b"[DB]\nPort=2\n", false, Some(&Backup { dir: backup.clone(), keep: KEEP_BACKUPS, forbidden: vec![] })).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[DB]\nPort=2\n");
         let bak = std::fs::read_dir(&backup).unwrap().flatten().next().unwrap().path();
@@ -1450,9 +1583,162 @@ mod tests {
         let f = dir.path().join("ElageR.ini");
         std::fs::write(&f, "").unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o640)).unwrap();
-        write_file(&f, b"[A]\nb=c\n", true, Some(dir.path())).unwrap();
+        write_file(&f, b"[A]\nb=c\n", true, Some(&Backup { dir: dir.path().to_path_buf(), keep: KEEP_BACKUPS, forbidden: vec![] })).unwrap();
         assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o640);
         assert!(!std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("elager-tmp")));
+    }
+
+    /// Every save in place leaves a timestamped copy; only the newest `keep`
+    /// stay, the oldest go first. The single `.bak` of earlier versions stays.
+    #[cfg(unix)]
+    #[test]
+    fn backups_rotate() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("etc");
+        std::fs::create_dir(&locked).unwrap();
+        let f = locked.join("elager.ini");
+        std::fs::write(&f, "v0").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if dir_is_writable(&locked) {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return; // running as root: nothing to test
+        }
+        let bdir = dir.path().join("state/backup");
+        std::fs::create_dir_all(&bdir).unwrap();
+        let tag = &fingerprint(std::fs::canonicalize(&locked).unwrap().as_os_str().to_string_lossy().as_bytes())[..8];
+        let legacy = bdir.join(format!("elager.ini.{tag}.bak"));
+        std::fs::write(&legacy, "alt").unwrap();
+        let backup = Backup { dir: bdir.clone(), keep: 3, forbidden: vec![] };
+        for i in 1..=5 {
+            write_file(&f, format!("v{i}").as_bytes(), true, Some(&backup)).unwrap();
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "v5");
+        let mut names: Vec<String> = std::fs::read_dir(&bdir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert!(names.contains(&format!("elager.ini.{tag}.bak")), "{names:?}");
+        let copies: Vec<&String> = names.iter().filter(|n| **n != format!("elager.ini.{tag}.bak")).collect();
+        assert_eq!(copies.len(), 3, "{names:?}");
+        let content: Vec<String> = copies.iter().map(|n| std::fs::read_to_string(bdir.join(n)).unwrap()).collect();
+        assert_eq!(content, vec!["v2", "v3", "v4"]);
+        for n in &copies {
+            assert_eq!(std::fs::metadata(bdir.join(n)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "alt");
+    }
+
+    /// The package folder is a subfolder of its own (database dumps live in
+    /// /var/backups/elager/db); package scripts and unit name exactly it, and
+    /// purge never removes the shared parent recursively.
+    #[cfg(unix)]
+    #[test]
+    fn package_backup_dir_consistent() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        assert_eq!(SYSTEM_BACKUP_DIR, "/var/backups/elager/ini");
+        assert!(read("packaging/linux/elager-server.service").contains(&format!(" -{SYSTEM_BACKUP_DIR}\n")));
+        for p in ["packaging/debian/postinst", "packaging/rpm/build-rpm.sh"] {
+            assert!(read(p).contains(&format!("install -d -m 0700 -o elager -g elager {SYSTEM_BACKUP_DIR}\n")), "{p}");
+            assert!(!read(p).contains("-o elager -g elager /var/backups/elager\n"), "{p}");
+        }
+        let postrm = read("packaging/debian/postrm");
+        assert!(postrm.contains(&format!("rm -rf {SYSTEM_BACKUP_DIR}\n")));
+        assert!(!postrm.contains("rm -rf /var/backups/elager\n"));
+    }
+
+    /// Pruning touches only this file's timestamped copies.
+    #[test]
+    fn prune_keeps_newest_of_this_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |n: &str| std::fs::write(dir.path().join(n), "").unwrap();
+        for d in ["20261201", "20261202", "20261203"] {
+            mk(&format!("elager.ini.abcdef12.{d}-120000-000000000.bak"));
+            mk(&format!("elela.ini.abcdef12.{d}-120000-000000000.bak"));
+        }
+        mk("elager.ini.abcdef12.bak");
+        mk("elager.ini.abcdef12.irgendwas.bak");
+        prune_backups(dir.path(), "elager.ini.abcdef12.", 1);
+        let mut names: Vec<String> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "elager.ini.abcdef12.20261203-120000-000000000.bak",
+                "elager.ini.abcdef12.bak",
+                "elager.ini.abcdef12.irgendwas.bak",
+                "elela.ini.abcdef12.20261201-120000-000000000.bak",
+                "elela.ini.abcdef12.20261202-120000-000000000.bak",
+                "elela.ini.abcdef12.20261203-120000-000000000.bak",
+            ]
+        );
+    }
+
+    /// The package folder is taken only when it exists and is writable;
+    /// otherwise the user's state folder.
+    #[test]
+    fn backup_dir_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let fallback = dir.path().join("state/elager/backup");
+        let system = dir.path().join("var/backups/elager");
+        assert_eq!(backup_dir_from(None, fallback.clone()), fallback);
+        assert_eq!(backup_dir_from(Some(&system), fallback.clone()), fallback, "missing folder");
+        std::fs::create_dir_all(&system).unwrap();
+        assert_eq!(backup_dir_from(Some(&system), fallback.clone()), system);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let readonly = dir_is_writable(&system);
+            let chosen = backup_dir_from(Some(&system), fallback.clone());
+            std::fs::set_permissions(&system, std::fs::Permissions::from_mode(0o700)).unwrap();
+            if !readonly {
+                assert_eq!(chosen, fallback, "not writable for this process");
+            }
+        }
+    }
+
+    /// A backup folder inside a document root (e.g. HOME=/var/lib/elager =
+    /// DocRoot) is refused; the settings file stays unchanged and no copy is
+    /// written anywhere.
+    #[cfg(unix)]
+    #[test]
+    fn backup_never_inside_doc_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("etc");
+        std::fs::create_dir(&locked).unwrap();
+        let f = locked.join("elager.ini");
+        std::fs::write(&f, "[Mail]\nPasswort=geheim\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if dir_is_writable(&locked) {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return; // running as root: nothing to test
+        }
+        let root = dir.path().join("lib");
+        std::fs::create_dir(&root).unwrap();
+        // not created yet, reached through a symlink and ".."
+        std::os::unix::fs::symlink(&root, dir.path().join("link")).unwrap();
+        for bdir in [root.join(".local/state/elager/backup"), dir.path().join("link/x/../backup"), dir.path().join("nix/x/../../lib/b"), root.clone()] {
+            let backup = Backup { dir: bdir.clone(), keep: KEEP_BACKUPS, forbidden: vec![root.clone()] };
+            let err = write_file(&f, b"neu", true, Some(&backup)).unwrap_err();
+            assert!(format!("{err:#}").contains("DocRoot"), "{err:#}");
+            assert!(!bdir.exists() || bdir == root, "{}", bdir.display());
+        }
+        // the root given through a symlink, the backup folder by its real path
+        let backup = Backup { dir: root.join("b"), keep: KEEP_BACKUPS, forbidden: vec![dir.path().join("link")] };
+        assert!(format!("{:#}", write_file(&f, b"neu", true, Some(&backup)).unwrap_err()).contains("DocRoot"));
+        assert!(!root.join("b").exists());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[Mail]\nPasswort=geheim\n");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        // outside the root it is written
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let outside = Backup { dir: dir.path().join("backups"), keep: KEEP_BACKUPS, forbidden: vec![root.clone()] };
+        write_file(&f, b"neu", true, Some(&outside)).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path().join("backups")).unwrap().count(), 1);
+        assert_eq!(std::fs::metadata(dir.path().join("backups")).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     /// Without a backup folder (writing a password) no copy of the file is
@@ -1513,7 +1799,7 @@ mod tests {
         std::fs::write(&f, "[KI A B]\nUrl=http://a/v1\n[KI C]\nUrl=http://c/v1\n").unwrap();
         let fp = |f: &Path| fingerprint(&std::fs::read(f).unwrap());
         let ren = |from: &str, to: &str| Rename { from: from.into(), to: to.into() };
-        let try_save = |changes: Vec<Change>, renames: Vec<Rename>| save(&f, ELAGER, &Save { fingerprint: fp(&f), changes, renames }, true);
+        let try_save = |changes: Vec<Change>, renames: Vec<Rename>| save(&f, ELAGER, &Save { fingerprint: fp(&f), changes, renames }, true, &[]);
         // a rename onto an existing server spelled with other blanks or case
         assert!(try_save(vec![], vec![ren("KI C", "KI a b")]).is_err());
         assert!(try_save(vec![], vec![ren("KI C", "KI A  B")]).is_err(), "double blanks in a new name");

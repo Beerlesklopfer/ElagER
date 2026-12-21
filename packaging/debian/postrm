@@ -22,5 +22,9 @@ if [ "$1" = purge ]; then
         fi
     fi
     rm -f "$sum" /etc/elager/.elager-ini-schreibbar
+    # backups of elager.ini (secrets): they go with the configuration. Only
+    # the own subfolder: database dumps (/var/backups/elager/db) stay
+    rm -rf /var/backups/elager/ini
+    rmdir /var/backups/elager 2>/dev/null || true
 fi
 exit 0

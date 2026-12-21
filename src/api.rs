@@ -6560,7 +6560,8 @@ async fn settings_put(State(st): State<Shared>, access: Access, User(a): User, P
     };
     let shown = path.display().to_string();
     let keys: Vec<String> = b.changes.iter().map(|c| format!("[{}] {}", c.section, c.key)).collect();
-    let n = tokio::task::spawn_blocking(move || crate::settings::save(&path, schema, &b, private)).await??;
+    let roots = st.files.roots.clone();
+    let n = tokio::task::spawn_blocking(move || crate::settings::save(&path, schema, &b, private, &roots)).await??;
     // Names only: values may be secrets.
     tracing::info!("Einstellungen {shown} geändert von {}: {}", a.user, keys.join(", "));
     Ok(Json(json!({ "ok": true, "changed": n })))

@@ -814,14 +814,26 @@ ist, ihr Ordner aber nicht (etwa eine
 .I EleLa.ini
 in einem Ordner, der root gehört): Die Datei wird dann an Ort und Stelle
 neu geschrieben, und die vorherige Fassung landet hier als
-.IB Name .bak
-mit Modus 0600.
+.IB Name . Kennung . UTC-Zeit .bak
+mit Modus 0600; je Datei bleiben die letzten 10, ältere werden gelöscht.
 Unter macOS
 .IR ~/Library/Logs/ElageR/backup ,
 unter Windows
 .IR %LOCALAPPDATA%\(rsElageR\(rsbackup .
 Dieser Ort richtet sich nicht nach
 .BR \-\-log .
+Sicherungen früherer Versionen
+.RI ( Name . Kennung .bak)
+bleiben hier liegen; nach dem Prüfen löschen.
+.TP
+.I /var/backups/elager/ini/
+Sicherungsverzeichnis des Server-Pakets unter Linux (vom Paket angelegt,
+Besitzer elager:elager, Modus 0700): wird statt des obigen genommen, wenn es
+existiert und ElagER dort schreiben darf.
+Ein Sicherungsverzeichnis in einem freigegebenen Ordner
+.RB ( "[Dateien] DocRoot" )
+wird abgelehnt: Das Speichern scheitert mit einer Meldung, statt Zugangsdaten
+dorthin zu kopieren.
 .SH HINTERGRUNDBETRIEB
 .B elager serve
 (und

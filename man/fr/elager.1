@@ -791,14 +791,27 @@ modifiable mais pas son dossier (par exemple un
 .I EleLa.ini
 dans un dossier appartenant à root)\~: le fichier est alors réécrit sur place
 et la version précédente est rangée ici sous le nom
-.IB nom .bak
-avec le mode 0600.
+.IB nom . marque . heure-UTC .bak
+avec le mode 0600\~; les 10 dernières par fichier sont conservées, les plus
+anciennes supprimées.
 Sous macOS
 .IR ~/Library/Logs/ElageR/backup ,
 sous Windows
 .IR %LOCALAPPDATA%\(rsElageR\(rsbackup .
 Cet emplacement ne suit pas
 .BR \-\-log .
+Les sauvegardes des versions antérieures
+.RI ( nom . marque .bak)
+restent ici\~; les supprimer après vérification.
+.TP
+.I /var/backups/elager/ini/
+Répertoire de sauvegarde du paquet serveur sous Linux (créé par le paquet,
+propriétaire elager:elager, mode 0700)\~: utilisé à la place du précédent
+s'il existe et qu'ElagER peut y écrire.
+Un répertoire de sauvegarde situé dans un dossier partagé
+.RB ( "[Dateien] DocRoot" )
+est refusé\~: l'enregistrement échoue avec un message au lieu d'y copier des
+identifiants.
 .SH FONCTIONNEMENT EN ARRIÈRE-PLAN
 .B elager serve
 (et

@@ -800,14 +800,25 @@ Backup directory used when a settings file is writable but its folder is not
 .I EleLa.ini
 in a folder owned by root): the file is then rewritten in place and the
 previous version is stored here as
-.IB name .bak
-with mode 0600.
+.IB name . tag . UTC-time .bak
+with mode 0600; the last 10 per file are kept, older ones are deleted.
 On macOS
 .IR ~/Library/Logs/ElageR/backup ,
 on Windows
 .IR %LOCALAPPDATA%\(rsElageR\(rsbackup .
 This location does not follow
 .BR \-\-log .
+Backups of earlier versions
+.RI ( name . tag .bak)
+are left here; delete them after checking.
+.TP
+.I /var/backups/elager/ini/
+Backup directory of the server package on Linux (created by the package,
+owner elager:elager, mode 0700): used instead of the one above when it
+exists and ElagER may write there.
+A backup directory inside a served folder
+.RB ( "[Dateien] DocRoot" )
+is refused: saving fails with a message instead of copying credentials there.
 .SH BACKGROUND OPERATION
 .B elager serve
 (and

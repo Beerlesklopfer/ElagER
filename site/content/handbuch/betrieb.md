@@ -93,6 +93,8 @@ sudo systemctl start elager-server.service
 
 Auf einem Einzelplatz ohne Server-Paket gehören statt `/var/lib/elager` die Ordner dazu, die in der `elager.ini` unter `[Dateien]` stehen (`ProjektRoot`, `Library`, `Rechnungen`, `Handbuch`, `DocRoot`, siehe [elager.ini – Referenz]({{< relref "elager-ini.md#abschnitt-dateien" >}})), dazu `elager.ini` und `EleLa.ini`. Datenblätter und Bilder, die ElagER in der Datenbank speichert, sind mit der Datenbanksicherung erfasst.
 
+`/var/backups/elager/ini` enthält die letzten Fassungen der `elager.ini`, die der Dienst beim Speichern der Einstellungen ablegt (nur für den Dienstbenutzer lesbar, sie enthalten Zugangsdaten); `/etc/elager` im Archiv genügt für die Rücksicherung. Ältere ElagER-Versionen legten diese Kopien unter `/var/lib/elager/.local/state/elager/backup` ab; sie werden nicht verschoben – nach dem Prüfen löschen: `sudo rm -r /var/lib/elager/.local/state/elager/backup`.
+
 Die Sicherung gehört auf ein anderes Gerät, mindestens eine Kopie außer Haus.
 
 **Rücksicherung prüfen**, etwa einmal im Quartal: die Sicherung auf einem Testrechner zurückspielen (SQLite-Datei kopieren, `pg_restore`, `mysql < …`, Archiv entpacken), ElagER dort mit `--readonly` starten (Rechner nur im LAN, Port nach Wahl) und Stichproben ansehen: Lagerwert, ein Projekt mit Revisionen, eine Rechnung mit PDF. `elager db info` zeigt dabei EleLa-Version und Stand der Erweiterung.

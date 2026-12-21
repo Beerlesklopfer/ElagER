@@ -12,6 +12,21 @@ fi
 # elager-install-deb: owned by root, the service only reads
 if [ "$1" = configure ]; then
     install -d -m 0755 -o root -g root /etc/elager
+    # backups of elager.ini that the service writes when saving settings in
+    # place (/etc/elager is root's): outside /var/lib/elager, the document
+    # root it serves. Only the service user may read them (they hold secrets).
+    # Own subfolder ini: /var/backups/elager may already hold database dumps
+    # (db, owned by postgres/mysql/root) – that folder stays as it is.
+    if getent passwd elager >/dev/null 2>&1; then
+        [ -e /var/backups/elager ] || install -d -m 0755 -o root -g root /var/backups/elager
+        if [ -d /var/backups/elager ] && [ ! -L /var/backups/elager/ini ]; then
+            install -d -m 0700 -o elager -g elager /var/backups/elager/ini
+        fi
+        if command -v runuser >/dev/null 2>&1 && ! runuser -u elager -- test -w /var/backups/elager/ini 2>/dev/null; then
+            echo "ElagER-Server: /var/backups/elager/ini für den Dienstbenutzer nicht erreichbar (Rechte von /var/backups/elager prüfen) –"
+            echo "Einstellungen in /etc/elager/elager.ini speichert der Dienst dann nicht."
+        fi
+    fi
     # move from the place of earlier packages (/var/lib/elager/ElageR.ini and
     # EleLa.ini): before try-restart below, which starts with the new path
     old=/var/lib/elager
