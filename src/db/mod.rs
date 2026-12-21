@@ -9,6 +9,7 @@
 //! EleLa (Zeos) sie anlegt.
 
 pub mod backup;
+pub mod changes;
 pub mod crud;
 pub mod decimal;
 pub mod ddl;
@@ -209,6 +210,9 @@ pub struct Db {
     stock_lock: Arc<tokio::sync::Mutex<()>>,
     /// How long [`Db::begin_stock`] waits for `stock_lock`.
     pub(crate) stock_wait: Duration,
+    /// Committed changes of watched tables (stock, boxes, parts, …) for the open GUIs
+    /// ([`changes`]); every write transaction of this process reports here.
+    changes: changes::Sender,
 }
 
 pub struct ConnectOptions {
@@ -412,6 +416,7 @@ impl Db {
             schema: Arc::new(RwLock::new(Schema::default())),
             stock_lock: Arc::new(tokio::sync::Mutex::new(())),
             stock_wait: STOCK_WAIT,
+            changes: changes::channel(),
         };
         db.reload_schema().await?;
         Ok(db)
@@ -689,6 +694,8 @@ impl Db {
             has_session,
             user: user.to_string(),
             stock_guard: None,
+            changes: Some(self.changes.clone()),
+            touched: Vec::new(),
         })
     }
 
@@ -708,6 +715,8 @@ impl Db {
             has_session: false,
             user: String::new(),
             stock_guard: None,
+            changes: None,
+            touched: Vec::new(),
         })
     }
 
@@ -781,6 +790,11 @@ impl Db {
     fn prepare_sql(&self, sql: &str) -> String {
         prepare_sql(self.backend, sql)
     }
+
+    /// Committed changes of watched tables from now on (see [`changes`]).
+    pub fn subscribe_changes(&self) -> changes::Receiver {
+        self.changes.subscribe()
+    }
 }
 
 fn prepare_sql(backend: Backend, sql: &str) -> String {
@@ -830,6 +844,10 @@ pub struct Tx {
     /// (SQLite write lock, PostgreSQL/MySQL row locks) stay until the rollback
     /// is done, so the next booking waits for them in the database.
     stock_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    /// Where committed changes are reported (None: a read transaction).
+    changes: Option<changes::Sender>,
+    /// Watched tables written in this transaction, reported on `commit()` only.
+    touched: Vec<changes::Change>,
 }
 
 pub struct ExecResult {
@@ -903,7 +921,23 @@ impl Tx {
     }
 
     /// [`Tx::execute`] taking its parameters (BLOBs are moved, not copied).
+    /// A write to a watched table is noted (without the row: [`changes::written_table`]).
     pub async fn execute_owned(&mut self, sql: &str, params: Vec<Value>) -> Result<ExecResult> {
+        if let Some(t) = changes::written_table(sql) {
+            self.note_change(&t, None);
+        }
+        self.execute_quiet(sql, params).await
+    }
+
+    /// Notes a change of `table` (row `id`, None: any row) for the report on commit.
+    pub fn note_change(&mut self, table: &str, id: Option<i64>) {
+        if self.changes.is_some() {
+            changes::note(&mut self.touched, table, id);
+        }
+    }
+
+    /// Runs a statement without noting a change (`crud` notes the row itself).
+    pub(crate) async fn execute_quiet(&mut self, sql: &str, params: Vec<Value>) -> Result<ExecResult> {
         let sql = prepare_sql(self.backend, sql);
         let r = match self.inner()? {
             TxInner::Sqlite(c) => bind_all_sqlite(sqlx::query(&sql), params)
@@ -945,6 +979,10 @@ impl Tx {
             Some(TxInner::Pg(c)) => c.commit().await?,
             Some(TxInner::My(c)) => c.commit().await?,
             None => {}
+        }
+        // only what is committed reaches the GUIs
+        if let Some(tx) = self.changes.take() {
+            changes::send(&tx, std::mem::take(&mut self.touched));
         }
         Ok(())
     }

@@ -604,8 +604,29 @@ async fn transfer_once(
     nach_lagernr: Option<String>,
     whole_place: bool,
 ) -> Result<(BookingResult, BookingResult)> {
-    let missing = || not_found(format!("Lagereintrag #{von_bauteilkiste_id} nicht gefunden"));
     let mut tx = db.begin_stock(&actor.user).await?;
+    let r = transfer_in_tx(&mut tx, actor, von_bauteilkiste_id, nach_kiste_id, menge, nach_lagernr, whole_place).await?;
+    tx.commit().await?;
+    Ok(r)
+}
+
+/// The transfer of [`transfer_place`] inside the booking transaction `tx`
+/// (opened with [`Db::begin_stock`]); the caller commits. Also used by the
+/// transfer card of the AI chat, which checks more in the same transaction.
+pub async fn transfer_in_tx(
+    tx: &mut Tx,
+    actor: &Actor,
+    von_bauteilkiste_id: i64,
+    nach_kiste_id: i64,
+    menge: f64,
+    nach_lagernr: Option<String>,
+    whole_place: bool,
+) -> Result<(BookingResult, BookingResult)> {
+    if !(menge > 0.0 || (whole_place && menge == 0.0)) {
+        return Err(invalid("Menge muss positiv sein"));
+    }
+    let mut tx = tx;
+    let missing = || not_found(format!("Lagereintrag #{von_bauteilkiste_id} nicht gefunden"));
     let peek = crud::get_tx(&mut tx, "bauteilkiste", von_bauteilkiste_id).await?.ok_or_else(missing)?;
     let vid = peek
         .int("bauteilvariante_id")
@@ -687,7 +708,6 @@ async fn transfer_once(
             }
         }
         crud::update(&mut tx, "bauteilkiste", von_bauteilkiste_id, &d).await?;
-        tx.commit().await?;
         let r = BookingResult { bauteilkiste_id: von_bauteilkiste_id, bewegung_id: 0, menge_vorher: stock, menge_nachher: stock };
         return Ok((r.clone(), r));
     }
@@ -742,7 +762,6 @@ async fn transfer_once(
         },
     )
     .await?;
-    tx.commit().await?;
     Ok((a, b))
 }
 

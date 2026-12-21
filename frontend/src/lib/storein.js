@@ -42,3 +42,34 @@ export function canStore(card) {
 
 /** The chat line the model reads in its next turn after the card was executed. */
 export const storedLine = (stored) => `Eingelagert: ${stored.text}`;
+
+/** The fields of a transfer card the server takes ("umlagern": stock that is booked already). */
+export const TRANSFER_FIELDS = ['from_place_id', 'box_id', 'compartment', 'quantity', 'reason'];
+
+/** The transfer card to send (like cardOf, its own fields). */
+export function transferOf(view) {
+  const out = {};
+  for (const k of TRANSFER_FIELDS) {
+    let v = view?.[k];
+    if (v == null) continue;
+    if (k === 'compartment' || k === 'reason') {
+      v = String(v).trim();
+      if (!v) continue;
+    } else {
+      if (v === '') continue;
+      v = Number(String(v).replace(',', '.'));
+      if (!Number.isFinite(v)) continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Is the transfer card complete enough for the button "Umlagern". */
+export function canTransfer(card) {
+  const c = transferOf(card);
+  return c.from_place_id != null && c.box_id != null && c.quantity > 0;
+}
+
+/** The chat line the model reads after a transfer card was executed. */
+export const transferredLine = (stored) => `Umgelagert: ${stored.text}`;

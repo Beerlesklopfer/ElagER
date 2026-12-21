@@ -12,6 +12,8 @@
   import { pickFields, fieldChanges, reloadForm } from '../lib/headedit.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups, opts } from '../lib/lookups.svelte.js';
+  import { watchChanges } from '../lib/changes.js';
+  import StaleHint from '../components/StaleHint.svelte';
   import { createAddress } from '../lib/addressDialog.svelte.js';
   import FormDialog from '../components/FormDialog.svelte';
   import Photo from '../components/Photo.svelte';
@@ -228,6 +230,19 @@
   $effect(() => { if (sel && route.query.tab === 'ergebnis' && can('einstellungen')) tab = 'result'; });
   function onQ() { clearTimeout(timer); timer = setTimeout(loadList, 200); }
   const refresh = () => { loadList(); loadDetail(); };
+  // live refresh: projects changed elsewhere (another workstation, the AI). The list holds no
+  // input; the shown project with unsaved header fields only gets a hint.
+  let stale = $state(false);
+  const reloadDetail = () => { stale = false; loadDetail(); };
+  $effect(() => watchChanges(['project'], (b) => {
+    loadList();
+    if (!sel) return;
+    const mine = b.all || b.changes.some((c) => c.table !== 'projekt' || c.id == null || c.id === sel);
+    if (!mine) return;
+    if (headDirty) stale = true;
+    else reloadDetail();
+  }));
+  $effect(() => { if (stale && !headDirty) untrack(reloadDetail); });
 
   async function check() {
     try { avail = await api.get(`/projects/${sel}/availability${qs({ quantity: boards, line: isMainLine ? null : line })}`); } catch (e) { fail(e); }
@@ -692,6 +707,7 @@
           <button class="btn primary" type="submit" form={headFormId} disabled={savingHead || nameBlank}>{t('common.save')}</button>
           <button class="btn" type="button" onclick={discardHead}>{t('common.discard')}</button>
         {/if}
+        <StaleHint {stale} onreload={reloadDetail} />
         {#if lineTagged.length}
           <label class="row small vsel">{t('revisions.version')}
             <select value={ver} onchange={(e) => pickVersion(e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))} disabled={verBusy}>

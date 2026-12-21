@@ -550,6 +550,7 @@ pub mod testutil {
             elager_ini: PathBuf::from("/nonexistent/ElageR.ini"),
             settings_locked: None,
             ui: Default::default(),
+            chats: Default::default(),
             auth: Arc::new(crate::auth::Auth::new(false, false)),
         })
     }

@@ -20,6 +20,7 @@
   import { euro, date, dateTime } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { liveReload } from '../lib/changes.js';
   import { decInput, localToday } from '../lib/sales.js';
   import { DOC_CASES, ASSET_CASE, AFA_METHODS, MONEY_FIELDS, CREDIT_NOTE, toForm, fromForm, amountsOk, prepaymentChoices, prepaymentQuery } from '../lib/incoming.js';
 
@@ -44,6 +45,9 @@
     } catch (e) { fail(e); }
   }
   $effect(() => { view; status; load(); });
+  // live refresh: incoming documents changed elsewhere (mail fetch, another workstation, the AI);
+  // the forms keep their own values
+  $effect(() => liveReload(['incoming'], load));
   $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 250); }
 

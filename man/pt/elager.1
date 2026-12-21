@@ -811,6 +811,20 @@ ElagER pode escrever nele.
 Um diretório de cópias dentro de uma pasta partilhada
 .RB ( "[Dateien] DocRoot" )
 é recusado: guardar falha com uma mensagem em vez de copiar credenciais para lá.
+.TP
+.I /var/cache/elager/chat.sqlite
+Histórico do chat de IA da janela da câmara (pacote de servidor em Linux;
+pasta criada pelo pacote e por
+.B CacheDirectory=
+da unidade, dono elager:elager, modo 0700).
+Sem o serviço:
+.I chat.sqlite
+na pasta de cache do utilizador.
+Outro local:
+.BR "[KI] ChatDatei" ;
+quanto tempo ficam as conversas:
+.BR "[KI] ChatTage" .
+Nunca imagens da câmara; removido ao purgar o pacote.
 .SH FUNCIONAMENTO EM SEGUNDO PLANO
 .B elager serve
 (e

@@ -26,5 +26,9 @@ if [ "$1" = purge ]; then
     # the own subfolder: database dumps (/var/backups/elager/db) stay
     rm -rf /var/backups/elager/ini
     rmdir /var/backups/elager 2>/dev/null || true
+    # the chat history of the AI chat: only its own file (and SQLite's journal);
+    # the folder only when nothing else is left in it
+    rm -f /var/cache/elager/chat.sqlite /var/cache/elager/chat.sqlite-journal
+    rmdir /var/cache/elager 2>/dev/null || true
 fi
 exit 0

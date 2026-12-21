@@ -19,6 +19,16 @@
 //!   compartment holding another variant is refused unless confirmed; a new
 //!   part whose name exists is refused. The answer is a read-back line
 //!   („Bauteil X, Variante Y, Kiste Z, Fach 07: 0 → 20“).
+//!
+//! A transfer card („umlagern“, `propose_transfer`) moves pieces that are
+//! already booked from a storage entry (`from_place_id`) into a box and
+//! compartment instead – a second store-in would double the stock.
+//! [`check_transfer`] names source and target, takes the whole stock of the
+//! source when no quantity is given and proposes the variant's own compartment
+//! in the target box, else a free one. [`execute_transfer`] books it like
+//! `transfer_stock` (out at the source, in at the target, both journaled) in
+//! ONE transaction together with its checks; a compartment holding another
+//! variant needs the user's confirmation.
 
 use super::{conflict, invalid, not_found, Actor};
 use crate::db::{crud, Db, RowExt, Tx, Value};
@@ -89,6 +99,31 @@ pub struct CardView {
     pub occupied: Option<String>,
     /// hints for the user (German)
     pub warnings: Vec<String>,
+}
+
+/// A card the model proposed in the chat: store in (new stock) or transfer
+/// (stock that is already booked); serialised with `"kind": "store_in" | "transfer"`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Proposal {
+    StoreIn(CardView),
+    Transfer(TransferView),
+}
+
+/// A card as the chat column gets it: the proposal and the id the server gave
+/// it. The id is sent back when the card is run; each id runs once per owner
+/// (`aichat::store::run_card`), so a card restored in two tabs books once.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Proposed {
+    pub card_id: String,
+    #[serde(flatten)]
+    pub proposal: Proposal,
+}
+
+impl Proposed {
+    pub fn new(proposal: Proposal) -> Self {
+        Proposed { card_id: uuid::Uuid::new_v4().simple().to_string(), proposal }
+    }
 }
 
 /// What [`execute`] did.
@@ -412,6 +447,186 @@ async fn execute_tx(tx: &mut Tx, actor: &Actor, card: &Card, confirm_occupied: b
     Ok(Stored { part_id, variant_id, bauteilkiste_id: entry, before: b.menge_vorher, after: b.menge_nachher, text })
 }
 
+/// Transfer card: pieces of a storage entry into another box / compartment.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct TransferCard {
+    /// the storage entry (bauteilkiste) the pieces come from
+    #[serde(default)]
+    pub from_place_id: Option<i64>,
+    #[serde(default)]
+    pub box_id: Option<i64>,
+    #[serde(default)]
+    pub compartment: Option<String>,
+    /// pieces; empty = the whole stock of the source
+    #[serde(default)]
+    pub quantity: Option<f64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A transfer card with what the database says about it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TransferView {
+    #[serde(flatten)]
+    pub card: TransferCard,
+    pub part_id: Option<i64>,
+    pub variant_id: Option<i64>,
+    pub part: String,
+    pub variant: String,
+    /// the source place as text („Kiste „Sortiment“, Fach 01“), "" = unknown
+    pub from: String,
+    pub from_box_id: Option<i64>,
+    /// pieces at the source
+    pub available: f64,
+    pub r#box: String,
+    pub free: Vec<String>,
+    pub occupied: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+/// The transfer card with names, the quantity (whole stock) and a compartment
+/// when none is given, and the warnings.
+pub async fn check_transfer(db: &Db, card: &TransferCard) -> Result<TransferView> {
+    let mut tx = db.begin_read().await?;
+    let r = check_transfer_tx(&mut tx, card).await;
+    drop(tx);
+    r
+}
+
+async fn check_transfer_tx(tx: &mut Tx, card: &TransferCard) -> Result<TransferView> {
+    let mut c = card.clone();
+    c.from_place_id = id(c.from_place_id);
+    c.box_id = id(c.box_id);
+    c.compartment = norm_compartment(&c.compartment);
+    let mut warnings = Vec::new();
+    let (mut part_id, mut variant_id, mut part, mut variant, mut from, mut from_box_id, mut from_fach, mut available) = (None, None, String::new(), String::new(), String::new(), None, None, 0.0);
+    match c.from_place_id {
+        Some(f) => match crud::get_tx(tx, "bauteilkiste", f).await? {
+            Some(r) => {
+                variant_id = r.int("bauteilvariante_id");
+                part_id = r.int("bauteil_id");
+                from_box_id = r.int("kiste_id");
+                from_fach = norm_compartment(&r.text("lagernr"));
+                available = r.float("menge").unwrap_or(0.0);
+                from = super::stock::place_text(tx, from_box_id, &from_fach, None).await;
+                match variant_id {
+                    Some(v) => {
+                        variant = super::stock::variant_name(tx, v).await;
+                        if let Some(p) = crud::get_tx(tx, "bauteilvariante", v).await?.and_then(|r| r.int("bauteil_id")) {
+                            part_id = Some(p);
+                        }
+                    }
+                    None => warnings.push(format!("Lagerplatz #{f} hat keine Variante – nicht umlagerbar")),
+                }
+                part = name_of(tx, "bauteil", part_id).await?.unwrap_or_default();
+            }
+            None => {
+                warnings.push(format!("Lagerplatz #{f} gibt es nicht"));
+                c.from_place_id = None;
+            }
+        },
+        None => warnings.push("Quelle fehlt: welcher Lagerplatz (bauteilkiste_id)?".into()),
+    }
+    if c.quantity.is_none() && available > 0.0 {
+        c.quantity = Some(available);
+    }
+    let mut boxname = String::new();
+    let mut free = Vec::new();
+    let mut occupied = None;
+    if let Some(b) = c.box_id {
+        match name_of(tx, "kiste", Some(b)).await? {
+            Some(n) => {
+                boxname = n;
+                free = free_in_tx(tx, b, MAX_FREE).await?;
+                if c.compartment.is_none() {
+                    // the variant's own place in that box (not the source), else the first free one
+                    let own = match variant_id {
+                        Some(v) => tx.query("SELECT ID, LagerNr AS f FROM bauteilkiste WHERE BauteilVariante_ID = ? AND Kiste_ID = ? ORDER BY ID", &[Value::Int(v), Value::Int(b)]).await?,
+                        None => vec![],
+                    };
+                    c.compartment = own.iter().find(|r| r.int("id") != c.from_place_id).and_then(|r| norm_compartment(&r.text("f"))).or_else(|| free.first().cloned());
+                }
+                occupied = occupant(tx, b, &c.compartment, variant_id).await?;
+                if c.box_id == from_box_id && same_fach(c.compartment.as_deref(), from_fach.as_deref()) {
+                    warnings.push("Ziel ist derselbe Lagerplatz wie die Quelle".into());
+                }
+            }
+            None => {
+                warnings.push(format!("Kiste #{b} gibt es nicht"));
+                c.box_id = None;
+            }
+        }
+    } else {
+        warnings.push("Zielkiste fehlt".into());
+    }
+    match c.quantity {
+        Some(q) if q.is_finite() && q > 0.0 => {
+            if c.from_place_id.is_some() && q > available + 1e-9 {
+                warnings.push(format!("Am Quellplatz liegen nur {} Stück", fmt_qty(available)));
+            }
+        }
+        _ => warnings.push("Menge fehlt".into()),
+    }
+    Ok(TransferView { card: c, part_id, variant_id, part, variant, from, from_box_id, available, r#box: boxname, free, occupied, warnings })
+}
+
+fn fmt_qty(x: f64) -> String {
+    if x.fract() == 0.0 {
+        format!("{x:.0}")
+    } else {
+        format!("{x}")
+    }
+}
+
+/// Runs a transfer card in one booking transaction as `actor` (see the module text).
+pub async fn execute_transfer(db: &Db, actor: &Actor, card: &TransferCard, confirm_occupied: bool) -> Result<Stored> {
+    super::stock::retrying(|| async {
+        let mut tx = db.begin_stock(&actor.user).await?;
+        let r = execute_transfer_tx(&mut tx, actor, card, confirm_occupied).await?;
+        tx.commit().await?;
+        Ok(r)
+    })
+    .await
+}
+
+async fn execute_transfer_tx(tx: &mut Tx, actor: &Actor, card: &TransferCard, confirm_occupied: bool) -> Result<Stored> {
+    let from = id(card.from_place_id).ok_or_else(|| invalid("Quelle fehlt: welcher Lagerplatz?"))?;
+    let box_id = id(card.box_id).ok_or_else(|| invalid("Zielkiste fehlt"))?;
+    let qty = card.quantity.filter(|q| q.is_finite() && *q > 0.0).ok_or_else(|| invalid("Menge (Stück) fehlt oder ist nicht größer als 0"))?;
+    if qty > MAX_QTY {
+        return Err(invalid(format!("Menge {qty} ist unplausibel groß (höchstens {MAX_QTY:.0} Stück je Karte)")));
+    }
+    let fach = norm_compartment(&card.compartment);
+    let src = crud::get_tx(tx, "bauteilkiste", from).await?.ok_or_else(|| not_found(format!("Lagerplatz #{from} nicht gefunden")))?;
+    let variant_id = src.int("bauteilvariante_id").ok_or_else(|| invalid(format!("Lagerplatz #{from} hat keine Variante")))?;
+    let from_text = super::stock::place_text(tx, src.int("kiste_id"), &norm_compartment(&src.text("lagernr")), None).await;
+    let (a, b) = super::stock::transfer_in_tx(tx, actor, from, box_id, qty, fach.clone(), false).await?;
+    // checked with the variant, its places and the target box locked (an error rolls the transfer back)
+    if let Some(o) = occupant(tx, box_id, &fach, Some(variant_id)).await? {
+        if !confirm_occupied {
+            return Err(conflict(format!("{o} – zum Umlagern trotzdem bestätigen oder ein anderes Fach wählen")));
+        }
+    }
+    // the source may not go below zero (the booking checks the stock as locked)
+    if a.menge_nachher < -1e-9 {
+        return Err(invalid(format!("Am Quellplatz liegen nur {} Stück", fmt_qty(a.menge_vorher))));
+    }
+    let part_id = crud::get_tx(tx, "bauteilvariante", variant_id).await?.and_then(|r| r.int("bauteil_id")).unwrap_or(0);
+    let part = name_of(tx, "bauteil", Some(part_id)).await?.unwrap_or_default();
+    let var = super::stock::variant_name(tx, variant_id).await;
+    let place = super::stock::place_text(tx, Some(box_id), &fach, None).await;
+    let n = fmt_qty;
+    let text = format!(
+        "Bauteil {part}, Variante {var}: {} Stück von {from_text} ({} → {}) nach {place} ({} → {})",
+        n(qty),
+        n(a.menge_vorher),
+        n(a.menge_nachher),
+        n(b.menge_vorher),
+        n(b.menge_nachher)
+    );
+    Ok(Stored { part_id, variant_id, bauteilkiste_id: b.bauteilkiste_id, before: b.menge_vorher, after: b.menge_nachher, text })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,6 +734,66 @@ mod tests {
         // confirmed: the occupied compartment is used
         let s = execute(&db, &actor(), &Card { compartment: Some("01".into()), ..new_card() }, true).await.unwrap();
         assert!(s.text.contains("Fach 01: 0 → 20"), "{}", s.text);
+    }
+
+    #[tokio::test]
+    async fn transfer_card_checks_and_moves_booked_stock() {
+        let d = tempfile::tempdir().unwrap();
+        let db = db(d.path()).await;
+        db.execute_raw("INSERT INTO kiste (ID, Bezeichnung, Groesse) VALUES (6, 'ESP Module', '2x2');").await.unwrap();
+        // check: names, whole stock as quantity, the first free compartment
+        let v = check_transfer(&db, &TransferCard { from_place_id: Some(30), box_id: Some(6), ..Default::default() }).await.unwrap();
+        assert_eq!((v.part.as_str(), v.r#box.as_str(), v.available), ("Stiftleiste 2x12", "ESP Module", 4.0));
+        assert_eq!(v.card.quantity, Some(4.0));
+        assert_eq!(v.card.compartment.as_deref(), Some("01"));
+        assert!(v.warnings.is_empty() && v.occupied.is_none(), "{v:?}");
+        assert!(v.from.contains("Sortiment") && v.from.contains("01"), "{}", v.from);
+        // too many pieces, the source itself as target
+        let v = check_transfer(&db, &TransferCard { from_place_id: Some(30), box_id: Some(5), compartment: Some("1".into()), quantity: Some(9.0), ..Default::default() }).await.unwrap();
+        assert!(v.warnings.iter().any(|w| w.contains("nur 4")), "{v:?}");
+        assert!(v.warnings.iter().any(|w| w.contains("derselbe")), "{v:?}");
+        // execute: out at the source, in at the target, both journaled, nothing new stored
+        let s = execute_transfer(&db, &actor(), &TransferCard { from_place_id: Some(30), box_id: Some(6), compartment: Some("2".into()), quantity: Some(3.0), ..Default::default() }, false).await.unwrap();
+        assert_eq!((s.before, s.after, s.variant_id), (0.0, 3.0, 20));
+        assert!(s.text.contains("3 Stück von") && s.text.contains("(4 → 1)") && s.text.contains("Fach 02 (0 → 3)"), "{}", s.text);
+        let total = db.query("SELECT SUM(Menge) AS m FROM bauteilkiste WHERE BauteilVariante_ID = 20", &[]).await.unwrap()[0].float("m").unwrap();
+        assert_eq!(total, 4.0, "moved, not doubled");
+        let mv = db.query("SELECT Grund AS g, UserName AS u FROM bauteilbewegung ORDER BY ID", &[]).await.unwrap();
+        assert_eq!(mv.len(), 2);
+        assert!(mv.iter().all(|r| r.text("g").unwrap_or_default().starts_with("Umlagerung") && r.text("u").as_deref() == Some("anna")));
+        // again without a compartment: the check proposes the variant's own place in that box
+        let v = check_transfer(&db, &TransferCard { from_place_id: Some(30), box_id: Some(6), ..Default::default() }).await.unwrap();
+        assert_eq!(v.card.compartment.as_deref(), Some("02"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_transfer_leaves_nothing_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let db = db(d.path()).await;
+        db.execute_raw(
+            "INSERT INTO kiste (ID, Bezeichnung, Groesse) VALUES (6, 'ESP Module', '2x2');
+             INSERT INTO bauteilvariante (ID, Bauteil_ID, Bezeichnung, SMD, Status) VALUES (21, 10, 'RM 1.27', 0, 0);
+             INSERT INTO bauteilkiste (ID, Bauteil_ID, BauteilVariante_ID, Kiste_ID, LagerNr, Menge, Status) VALUES (31, 10, 21, 6, '01', 2, 0);",
+        )
+        .await
+        .unwrap();
+        let rows = |db: Db| async move { (count(&db, "bauteilkiste").await, count(&db, "bauteilbewegung").await) };
+        let before = rows(db.clone()).await;
+        let card = |q: f64, f: &str| TransferCard { from_place_id: Some(30), box_id: Some(6), compartment: Some(f.into()), quantity: Some(q), ..Default::default() };
+        // more than the source holds: the target place created in the transaction goes again
+        let e = execute_transfer(&db, &actor(), &card(9.0, "03"), false).await.unwrap_err();
+        assert!(format!("{e:#}").contains("4"), "{e:#}");
+        // a compartment with another variant, unconfirmed
+        let e = execute_transfer(&db, &actor(), &card(1.0, "01"), false).await.unwrap_err();
+        assert!(format!("{e:#}").contains("belegt"), "{e:#}");
+        // no such box / no such place
+        assert!(execute_transfer(&db, &actor(), &TransferCard { box_id: Some(99), ..card(1.0, "03") }, false).await.is_err());
+        assert!(execute_transfer(&db, &actor(), &TransferCard { from_place_id: Some(999), ..card(1.0, "03") }, false).await.is_err());
+        assert_eq!(rows(db.clone()).await, before, "rolled back");
+        let stock = db.query("SELECT Menge AS m FROM bauteilkiste WHERE ID = 30", &[]).await.unwrap()[0].float("m").unwrap();
+        assert_eq!(stock, 4.0);
+        // confirmed: into the occupied compartment
+        execute_transfer(&db, &actor(), &card(1.0, "01"), true).await.unwrap();
     }
 
     #[test]

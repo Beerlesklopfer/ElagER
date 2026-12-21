@@ -27,6 +27,8 @@
   import LabelPrint from '../components/LabelPrint.svelte';
   import Datasheets from '../components/Datasheets.svelte';
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
+  import { watchChanges, partTouched } from '../lib/changes.js';
+  import StaleHint from '../components/StaleHint.svelte';
 
   let { id, onchange, onclose = null } = $props();
   let d = $state(null);
@@ -79,9 +81,20 @@
       // a late answer for the part shown before must not land in this one (a save would write it here)
       if (want !== id) return;
       dFor = want; d = r;
+      stale = false;
     } catch (e) { if (want === id) fail(e); }
   }
   $effect(() => { load(); });
+  // live refresh: this part, its variants, storage places or orders changed elsewhere (not
+  // those of other parts). With unsaved edits only a hint (the reload keeps them, but the user
+  // decides when); saved or discarded meanwhile, it catches up by itself.
+  let stale = $state(false);
+  $effect(() => watchChanges(['part', 'variant', 'stock', 'order'], (b) => {
+    if (!partTouched(b, id, d)) return;
+    if (dirty) stale = true;
+    else load();
+  }));
+  $effect(() => { if (stale && !dirty) untrack(load); });
 
   // the part's own fields are edited right in the popup; Save/Discard appear once changed
   // same list as the server (files::UPLOAD_EXTS)
@@ -197,7 +210,8 @@
     ro.observe(descEl);
     return () => ro.disconnect();
   });
-  const discard = () => { form = { ...base }; varEdits.discard(); supEdits.discard(); };
+  // discarding shows the current state again (another workstation may have changed it)
+  const discard = () => { form = { ...base }; varEdits.discard(); supEdits.discard(); load(); };
   // a changed variant (e.g. its package) changes its CAD data too
   const refresh = () => { load(); onchange?.(); if (cadFor !== null) loadCad(); };
 
@@ -473,6 +487,7 @@
         <button class="btn primary" type="submit" form={`${uid}-form`} disabled={saving || !form.bezeichnung}>{t('common.save')}</button>
         <button class="btn" type="button" onclick={discard}>{t('common.discard')}</button>
       {/if}
+      <StaleHint {stale} onreload={load} />
       <span class="grow"></span>
       <button class="btn quiet" onclick={mergePart} disabled={!d.varianten.length} title={t('move.title_part')}>{t('move.action_part')}</button>
       <button class="btn quiet danger" onclick={deletePart}>{t('common.delete')}</button>

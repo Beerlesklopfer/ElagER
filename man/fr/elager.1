@@ -812,6 +812,20 @@ Un répertoire de sauvegarde situé dans un dossier partagé
 .RB ( "[Dateien] DocRoot" )
 est refusé\~: l'enregistrement échoue avec un message au lieu d'y copier des
 identifiants.
+.TP
+.I /var/cache/elager/chat.sqlite
+Historique du chat IA de la fenêtre caméra (paquet serveur sous Linux\~;
+dossier créé par le paquet et par
+.B CacheDirectory=
+de l'unité, propriétaire elager:elager, mode 0700).
+Sans le service\~:
+.I chat.sqlite
+dans le dossier cache de l'utilisateur.
+Autre emplacement\~:
+.BR "[KI] ChatDatei" \~;
+durée de conservation des conversations\~:
+.BR "[KI] ChatTage" .
+Jamais d'images de caméra\~; supprimé lors de la purge du paquet.
 .SH FONCTIONNEMENT EN ARRIÈRE-PLAN
 .B elager serve
 (et

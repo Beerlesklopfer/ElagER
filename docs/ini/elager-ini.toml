@@ -1378,6 +1378,44 @@ text_en = '''
 Context window of the model. About 2400 tokens per page (1600 px) are counted; pages that do not fit (prompt and answer kept free) are left out, a window too small for one page ends the reading with a note.
 '''
 
+[[key]]
+section = "KI"
+key = "ChatTage"
+type = "number"
+default = "30"
+values_de = "1 bis 3650 Tage"
+values_en = "1 to 3650 days"
+reader = "elager"
+reload = "live"
+see_also = ["KI:ChatDatei", "page:ki-mcp.md"]
+example = "ChatTage=30"
+text_de = '''
+So viele Tage nach der letzten Änderung bleibt ein Gespräch des KI-Chats im Kamerafenster gespeichert. Ältere Gespräche löscht der Server selbst: beim Start und einmal am Tag. Einstellbar unter Einstellungen → KI.
+'''
+text_en = '''
+Days a conversation of the AI chat in the camera window is kept after its last change. The server deletes older conversations itself: at start and once a day. Set in Settings → KI.
+'''
+
+[[key]]
+section = "KI"
+key = "ChatDatei"
+type = "file"
+default = ""
+default_de = "leer: `chat.sqlite` im Cache-Ordner des Dienstes (`/var/cache/elager` beim Serverdienst), sonst im Cache-Ordner des Benutzers (`~/.cache/elager`, Windows `%LOCALAPPDATA%\\elager`, macOS `~/Library/Caches/elager`)"
+default_en = "empty: `chat.sqlite` in the service's cache folder (`/var/cache/elager` for the server service), else in the user's cache folder (`~/.cache/elager`, Windows `%LOCALAPPDATA%\\elager`, macOS `~/Library/Caches/elager`)"
+values_de = "Pfad einer SQLite-Datei; relativ zur `elager.ini`; nie in einem freigegebenen Ordner (DocRoot)"
+values_en = "path of an SQLite file; relative to the `elager.ini`; never inside a served folder (DocRoot)"
+reader = "elager"
+reload = "restart"
+see_also = ["KI:ChatTage", "page:ki-mcp.md"]
+example = "ChatDatei=/var/cache/elager/chat.sqlite"
+text_de = '''
+Eigene SQLite-Datei mit dem Chatverlauf des KI-Chats im Kamerafenster – nicht die EleLa-Datenbank. Gespeichert werden Text, Werkzeugschritte und die Einlager-/Umlagerkarten mit ihrem Stand, nie Kamerabilder. Jeder angemeldete Benutzer sieht nur seine eigenen Gespräche, an jedem Arbeitsplatz; ohne Anmeldung gehören die Gespräche einem festen Besitzer je Zugang (dieser Rechner, Token). Nur ein ElagER-Prozess öffnet die Datei (exklusive Sperre). Ein Pfad in einem freigegebenen Ordner wird abgelehnt; hinter dem Proxy nicht über die Einstellungsseite änderbar.
+'''
+text_en = '''
+Own SQLite file with the history of the AI chat in the camera window – not the EleLa database. Kept are text, tool steps and the store-in/transfer cards with their state, never camera pictures. Every logged-in user sees only their own conversations, on any workstation; without a login the conversations belong to one fixed owner per access (this computer, token). Only one ElagER process opens the file (exclusive lock). A path inside a served folder is refused; behind the proxy it cannot be changed on the settings page.
+'''
+
 # ---------------------------------------------------------------------------
 # [KI <Name>]
 # ---------------------------------------------------------------------------

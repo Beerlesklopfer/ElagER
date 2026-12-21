@@ -9,9 +9,10 @@
   import { t } from '../lib/i18n.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
   import { cardOf, canStore } from '../lib/storein.js';
+  import { watchChanges } from '../lib/changes.js';
 
   // view: the card as the server checked it (CardView); state: '' | 'stored' | 'discarded'
-  let { view = $bindable(), ondone, disabled = false } = $props();
+  let { view = $bindable(), ondone, onstate, disabled = false } = $props();
   const uid = $props.id();
   let busy = $state(false);
   let error = $state('');
@@ -32,10 +33,21 @@
     error = '';
     try {
       const v = await api.post('/ai/store-in/check', { card: cardOf(view) });
-      view = { ...v, state: view.state ?? '' };
+      view = { ...v, kind: view.kind, card_id: view.card_id, state: view.state ?? '' };
       confirm = false;
     } catch (e) { error = e.message; }
   }
+  // stock or boxes changed elsewhere (another workstation, the AI): the box list follows by
+  // itself (lookups, changes.js); free compartments and the occupied warning are asked again.
+  // Only those: what the user typed into the card stays.
+  async function refreshLists() {
+    if (done || busy || view.box_id == null) return;
+    try {
+      const v = await api.post('/ai/store-in/check', { card: cardOf(view) });
+      Object.assign(view, { free: v.free, occupied: v.occupied, box: v.box || view.box });
+    } catch { /* the next change tries again */ }
+  }
+  $effect(() => watchChanges(['stock', 'box'], refreshLists));
   function newPart() { view.part_id = null; view.variant_id = null; view.part_name = view.part_name || view.part; view.part = ''; }
   function newVariant() { view.variant_id = null; view.variant_name = view.variant_name || view.variant; view.variant = ''; }
   function makerTyped() { view.manufacturer_id = null; view.manufacturer = ''; }
@@ -45,14 +57,21 @@
     busy = true;
     error = '';
     try {
-      const r = await api.post('/ai/store-in', { card: cardOf(view), confirm_occupied: confirm });
+      const r = await api.post('/ai/store-in', { card: cardOf(view), confirm_occupied: confirm, card_id: view.card_id });
       view.state = 'stored';
       view.result = r.text;
       window.dispatchEvent(new Event('elager:stock'));
       ondone?.(r);
-    } catch (e) { error = e.message; } finally { busy = false; }
+    } catch (e) {
+      // run before (another tab, another workstation, a save that got lost): shown as done
+      if (e.code === 'card_executed') {
+        view.state = 'stored';
+        view.result = e.data?.result || e.message;
+        onstate?.();
+      } else error = e.message;
+    } finally { busy = false; }
   }
-  function discard() { view.state = 'discarded'; }
+  function discard() { view.state = 'discarded'; onstate?.(); }
   const id = (f) => `${uid}-${f}`;
 </script>
 

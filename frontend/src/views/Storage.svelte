@@ -24,6 +24,8 @@
   import { parseLayout, parseNames, layoutTexts, drawers, members, growRect, joinOf, fitLayout, fillDrawers, derivedText, drawerText, fachLabelCells, drawerLabelPick } from '../lib/fachraster.js';
   import { boxFromTemplate } from '../lib/boxtemplate.svelte.js';
   import { rowEdits, norm } from '../lib/rowedits.svelte.js';
+  import { watchChanges } from '../lib/changes.js';
+  import StaleHint from '../components/StaleHint.svelte';
 
   let boxes = $state([]);
   let filter = $state('');
@@ -213,6 +215,19 @@
     go('storage', id);
   }
   const refresh = () => { loadBoxes(); loadContents(); };
+  // live refresh: boxes, stock, parts or projects changed elsewhere (another workstation, the
+  // AI). The box list holds no input; the shown box with unsaved fields or labels only gets a hint.
+  let stale = $state(false);
+  const reloadBox = () => { stale = false; loadContents(); loadKiste(); loadProjects(); };
+  $effect(() => watchChanges(['box', 'stock', 'part', 'variant', 'project'], (b) => {
+    loadBoxes();
+    const mine = b.all || b.changes.some((c) => c.kind !== 'box' || c.id == null || c.table !== 'kiste' || c.id === sel);
+    if (!mine) return;
+    if (dirty) stale = true;
+    else reloadBox();
+  }));
+  // saved or discarded meanwhile: catch up
+  $effect(() => { if (stale && !dirty) untrack(reloadBox); });
   // stock changed elsewhere (e.g. put away from the AI chat of the camera window)
   $effect(() => { const on = () => refresh(); window.addEventListener('elager:stock', on); return () => window.removeEventListener('elager:stock', on); });
 
@@ -650,6 +665,7 @@
           <button class="btn primary" type="submit" form={formId} disabled={savingEdit || nameBlank}>{t('common.save')}</button>
           <button class="btn" type="button" onclick={discard}>{t('common.discard')}</button>
         {/if}
+        <StaleHint {stale} onreload={reloadBox} />
         {#if sel > 0}
           <button class="btn" onclick={() => printLabel('kiste')}>{t('print.box_label')}</button>
           {#if sorter}<button class="btn" onclick={() => printLabel('inhalt')}>{t('print.contents')}</button>

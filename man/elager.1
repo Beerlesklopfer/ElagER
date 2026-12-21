@@ -819,6 +819,20 @@ exists and ElagER may write there.
 A backup directory inside a served folder
 .RB ( "[Dateien] DocRoot" )
 is refused: saving fails with a message instead of copying credentials there.
+.TP
+.I /var/cache/elager/chat.sqlite
+Chat history of the AI chat in the camera window (server package on Linux;
+folder created by the package and by
+.B CacheDirectory=
+of the unit, owner elager:elager, mode 0700).
+Without the service:
+.I chat.sqlite
+in the user's cache folder.
+Another place:
+.BR "[KI] ChatDatei" ;
+how long conversations are kept:
+.BR "[KI] ChatTage" .
+Never camera pictures; removed on purge of the package.
 .SH BACKGROUND OPERATION
 .B elager serve
 (and

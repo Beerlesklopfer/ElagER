@@ -1230,6 +1230,48 @@ Beispiel:
 [KI]
 BelegeKontext=32768
 .EE
+.TP
+.B ChatTage
+Typ: ganze Zahl
+.br
+Standard: \fB30\fR
+.br
+Werte: 1 bis 3650 Tage
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI] ChatDatei\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+So viele Tage nach der letzten Änderung bleibt ein Gespräch des KI-Chats im Kamerafenster gespeichert. Ältere Gespräche löscht der Server selbst: beim Start und einmal am Tag. Einstellbar unter Einstellungen → KI.
+.IP
+Beispiel:
+.EX
+[KI]
+ChatTage=30
+.EE
+.TP
+.B ChatDatei
+Typ: Datei
+.br
+Standard: leer: \fBchat.sqlite\fR im Cache-Ordner des Dienstes (\fB/var/cache/elager\fR beim Serverdienst), sonst im Cache-Ordner des Benutzers (\fB~/.cache/elager\fR, Windows \fB%LOCALAPPDATA%\eelager\fR, macOS \fB~/Library/Caches/elager\fR)
+.br
+Werte: Pfad einer SQLite-Datei; relativ zur \fBelager.ini\fR; nie in einem freigegebenen Ordner (DocRoot)
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: nach einem Neustart von ElagER
+.br
+Siehe auch: \fB[KI] ChatTage\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Eigene SQLite-Datei mit dem Chatverlauf des KI-Chats im Kamerafenster – nicht die EleLa-Datenbank. Gespeichert werden Text, Werkzeugschritte und die Einlager-/Umlagerkarten mit ihrem Stand, nie Kamerabilder. Jeder angemeldete Benutzer sieht nur seine eigenen Gespräche, an jedem Arbeitsplatz; ohne Anmeldung gehören die Gespräche einem festen Besitzer je Zugang (dieser Rechner, Token). Nur ein ElagER-Prozess öffnet die Datei (exklusive Sperre). Ein Pfad in einem freigegebenen Ordner wird abgelehnt; hinter dem Proxy nicht über die Einstellungsseite änderbar.
+.IP
+Beispiel:
+.EX
+[KI]
+ChatDatei=/var/cache/elager/chat.sqlite
+.EE
 .SS [KI <Name>]
 .PP
 Ein Abschnitt je KI-Server: mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server) oder mit \fB[KI <Name>] Typ\fR\fB=Anthropic\fR die Claude API; der Name nach \fBKI \fR ist der Name des Servers, z. B. \fB[KI Lokal]\fR oder \fB[KI Claude]\fR. Ein OpenAI-kompatibler Abschnitt ohne \fB[KI <Name>] Url\fR zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.

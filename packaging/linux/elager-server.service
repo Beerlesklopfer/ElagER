@@ -36,6 +36,10 @@ Group=elager
 # /var/lib/elager plus the file folders, owned by elager
 StateDirectory=elager elager/datasheets elager/pictures elager/docs elager/devices elager/manuals elager/library elager/projects elager/templates
 StateDirectoryMode=0750
+# /var/cache/elager: the chat history of the AI chat (chat.sqlite, [KI]
+# ChatDatei), outside the document root; ElagER finds it as $CACHE_DIRECTORY
+CacheDirectory=elager
+CacheDirectoryMode=0700
 WorkingDirectory=/var/lib/elager
 Environment=HOME=/var/lib/elager
 # UTF-8 for file names with umlauts (kicad-cli, git, pdftoppm)
@@ -70,7 +74,8 @@ LockPersonality=yes
 # /var/backups/elager/ini: backups of elager.ini made when it is written in
 # place (created by the package, elager:elager 0700; never inside the DocRoot).
 # Only that subfolder: database dumps in /var/backups/elager/db stay read-only.
-ReadWritePaths=/var/lib/elager -/etc/elager/elager.ini -/var/backups/elager/ini
+# /var/cache/elager: the chat history (also CacheDirectory= above).
+ReadWritePaths=/var/lib/elager -/var/cache/elager -/etc/elager/elager.ini -/var/backups/elager/ini
 
 [Install]
 WantedBy=multi-user.target

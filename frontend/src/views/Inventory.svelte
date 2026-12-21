@@ -11,6 +11,7 @@
   import { route, replaceHash } from '../lib/router.svelte.js';
   import { fail } from '../lib/toast.svelte.js';
   import { lookups, loadLookups } from '../lib/lookups.svelte.js';
+  import { liveReload } from '../lib/changes.js';
   import StockDialog from '../components/StockDialog.svelte';
 
   // filters live in the address (#/inventory?kiste=3&filter=nicht_gezaehlt&seit=2026-01-01)
@@ -35,6 +36,8 @@
     } catch (e) { if (n === req) fail(e); }
   }
   $effect(() => { kiste; filter; seit; load(); });
+  // live refresh: stock or boxes changed elsewhere (the count dialog keeps its own values)
+  $effect(() => liveReload(['stock', 'box', 'variant', 'part'], load));
   $effect(() => { if (!lookups.boxes.length) loadLookups().catch(() => {}); });
 
   // the places grouped by box, in the order the server sends them

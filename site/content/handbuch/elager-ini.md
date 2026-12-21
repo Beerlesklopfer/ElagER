@@ -62,6 +62,8 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI]` | [`BelegeModell`](#ki-belegemodell) | Modellkennung | – | elager | sofort |
 | `[KI]` | [`BelegeSeiten`](#ki-belegeseiten) | ganze Zahl | `2` | elager | sofort |
 | `[KI]` | [`BelegeKontext`](#ki-belegekontext) | ganze Zahl | `32768` | elager | sofort |
+| `[KI]` | [`ChatTage`](#ki-chattage) | ganze Zahl | `30` | elager | sofort |
+| `[KI]` | [`ChatDatei`](#ki-chatdatei) | Datei | – | elager | Neustart |
 | `[KI <Name>]` | [`Typ`](#ki-name-typ) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Url`](#ki-name-url) | URL | – | elager | sofort |
 | `[KI <Name>]` | [`ApiKey`](#ki-name-apikey) | Text, geheim | – | elager | sofort |
@@ -1005,6 +1007,38 @@ Kontextfenster des Modells. Gerechnet werden etwa 2400 Tokens je Seite (1600 px)
 ```ini
 [KI]
 BelegeKontext=32768
+```
+
+### `ChatTage` {#ki-chattage}
+
+- **Typ:** ganze Zahl
+- **Standard:** `30`
+- **Werte:** 1 bis 3650 Tage
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Siehe auch:** [`[KI] ChatDatei`](#ki-chatdatei), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md" >}})
+
+So viele Tage nach der letzten Änderung bleibt ein Gespräch des KI-Chats im Kamerafenster gespeichert. Ältere Gespräche löscht der Server selbst: beim Start und einmal am Tag. Einstellbar unter Einstellungen → KI.
+
+```ini
+[KI]
+ChatTage=30
+```
+
+### `ChatDatei` {#ki-chatdatei}
+
+- **Typ:** Datei
+- **Standard:** leer: `chat.sqlite` im Cache-Ordner des Dienstes (`/var/cache/elager` beim Serverdienst), sonst im Cache-Ordner des Benutzers (`~/.cache/elager`, Windows `%LOCALAPPDATA%\elager`, macOS `~/Library/Caches/elager`)
+- **Werte:** Pfad einer SQLite-Datei; relativ zur `elager.ini`; nie in einem freigegebenen Ordner (DocRoot)
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** nach einem Neustart von ElagER
+- **Siehe auch:** [`[KI] ChatTage`](#ki-chattage), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md" >}})
+
+Eigene SQLite-Datei mit dem Chatverlauf des KI-Chats im Kamerafenster – nicht die EleLa-Datenbank. Gespeichert werden Text, Werkzeugschritte und die Einlager-/Umlagerkarten mit ihrem Stand, nie Kamerabilder. Jeder angemeldete Benutzer sieht nur seine eigenen Gespräche, an jedem Arbeitsplatz; ohne Anmeldung gehören die Gespräche einem festen Besitzer je Zugang (dieser Rechner, Token). Nur ein ElagER-Prozess öffnet die Datei (exklusive Sperre). Ein Pfad in einem freigegebenen Ordner wird abgelehnt; hinter dem Proxy nicht über die Einstellungsseite änderbar.
+
+```ini
+[KI]
+ChatDatei=/var/cache/elager/chat.sqlite
 ```
 
 ## `[KI <Name>]` {#abschnitt-ki-name}
