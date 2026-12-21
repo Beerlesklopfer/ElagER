@@ -4,8 +4,8 @@
 # Build the release packages and attach them to the GitHub release
 # v<version from Cargo.toml>:
 #  - push of a tag v*: the tag must match Cargo.toml. Packages carry the plain
-#    version; the release is created when missing (notes from the Changelog
-#    section of that version); assets of the same name are replaced; SHA256SUMS.
+#    version; the release is created when missing (short notes, see job
+#    "publish"); assets of the same name are replaced; SHA256SUMS.
 #  - push to main: packages of the version "<version>+git<N>.<hash>" (N =
 #    commits since the tag v<version>), so they sort after the tag build and
 #    before the next version (deb and rpm). They are added to the existing
@@ -215,6 +215,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    # "true" only when this run signed the Windows files (release notes)
+    outputs:
+      signed: ${{ steps.signpath.outputs.enabled }}
     env:
       PKGVERSION: ${{ needs.check.outputs.pkgversion }}
       FILEVER: ${{ needs.check.outputs.filever }}
@@ -540,6 +543,7 @@ jobs:
       TAG: ${{ needs.check.outputs.tag }}
       KIND: ${{ needs.check.outputs.kind }}
       FILEVER: ${{ needs.check.outputs.filever }}
+      SIGNED: ${{ needs.windows.outputs.signed == 'true' && 'true' || 'false' }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v4
@@ -582,7 +586,9 @@ jobs:
           sha256sum -- * >"$RUNNER_TEMP/$sums"
           mv "$RUNNER_TEMP/$sums" .
           cat "$sums"
-      # notes: the "## [<version>]" section of Changelog.md, else a pointer to it
+      # short notes (.github/scripts/release-notes.py): intro of the
+      # "## [<version>]" section of Changelog.md, packages, Windows signature
+      # of this run, link to the Changelog at the tag
       - name: Release anlegen, falls es fehlt
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -593,26 +599,9 @@ jobs:
             echo "::error::Release $TAG fehlt"
             exit 1
           fi
-          awk -v v="$VERSION" '
-            /^## / { if (p) exit; p = ($0 ~ "^## \\[v?" v "\\]") ; next }
-            p
-          ' Changelog.md >"$RUNNER_TEMP/notes.md"
-          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
-            echo "Änderungen siehe [Changelog.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/Changelog.md)." >"$RUNNER_TEMP/notes.md"
-          fi
-          # GitHub refuses release notes over 125000 characters: cut at a line
-          # end below that (bytes >= characters) and point to the Changelog
-          if [ "$(wc -c <"$RUNNER_TEMP/notes.md")" -gt 120000 ]; then
-            LC_ALL=C awk '{ n += length($0) + 1; if (n > 118000) exit; print }' \
-              "$RUNNER_TEMP/notes.md" >"$RUNNER_TEMP/notes-cut.md"
-            # cut inside a code block: close it
-            if [ $(( $(grep -c '^ *```' "$RUNNER_TEMP/notes-cut.md" || true) % 2 )) -eq 1 ]; then
-              echo '```' >>"$RUNNER_TEMP/notes-cut.md"
-            fi
-            printf '\n…\n\nVollständige Liste der Änderungen: [Changelog.md](https://github.com/%s/blob/%s/Changelog.md)\n' \
-              "$GITHUB_REPOSITORY" "$TAG" >>"$RUNNER_TEMP/notes-cut.md"
-            mv "$RUNNER_TEMP/notes-cut.md" "$RUNNER_TEMP/notes.md"
-          fi
+          python3 .github/scripts/release-notes.py --changelog Changelog.md --version "$VERSION" \
+            --tag "$TAG" --repo "$GITHUB_REPOSITORY" --signed "$SIGNED" --out "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --verify-tag --title "ElagER $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
       - name: Dateien hochladen
         run: gh release upload "$TAG" upload/* --clobber

@@ -35,6 +35,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # release notes of release.yml (.github/scripts/release-notes.py)
+      - name: Release-Notizen prüfen
+        run: python3 .github/scripts/test-release-notes.py
+
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
