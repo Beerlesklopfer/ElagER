@@ -356,12 +356,15 @@ pub async fn create(pool: &SqlitePool, owner: &str) -> Result<Summary> {
         return Ok(s);
     }
     ensure_room(pool, MAX_FILE_BYTES).await?;
-    let t = now();
     let mut tx = pool.begin().await?;
+    // the new one is the newest of the owner, also when others carry a later time (a clock
+    // set back, `updated + 1` of quick saves): else the cap below could drop it at once
+    let t: i64 = sqlx::query("SELECT MAX(?, COALESCE(MAX(updated), 0) + 1) FROM conversation WHERE owner = ?").bind(now()).bind(owner).fetch_one(&mut *tx).await?.get(0);
     let id: i64 = sqlx::query("INSERT INTO conversation (owner, title, created, updated) VALUES (?, '', ?, ?) RETURNING id").bind(owner).bind(t).bind(t).fetch_one(&mut *tx).await?.get(0);
-    let old = "SELECT id FROM conversation WHERE owner = ? ORDER BY updated DESC, id DESC LIMIT -1 OFFSET ?";
-    sqlx::query(&format!("DELETE FROM message WHERE conversation_id IN ({old})")).bind(owner).bind(MAX_CONVERSATIONS).execute(&mut *tx).await?;
-    sqlx::query(&format!("DELETE FROM conversation WHERE id IN ({old})")).bind(owner).bind(MAX_CONVERSATIONS).execute(&mut *tx).await?;
+    // the oldest beyond the cap go, never the new one (it counts as one of the cap)
+    let old = "SELECT id FROM conversation WHERE owner = ? AND id <> ? ORDER BY updated DESC, id DESC LIMIT -1 OFFSET ?";
+    sqlx::query(&format!("DELETE FROM message WHERE conversation_id IN ({old})")).bind(owner).bind(id).bind(MAX_CONVERSATIONS - 1).execute(&mut *tx).await?;
+    sqlx::query(&format!("DELETE FROM conversation WHERE id IN ({old})")).bind(owner).bind(id).bind(MAX_CONVERSATIONS - 1).execute(&mut *tx).await?;
     tx.commit().await?;
     one(pool, owner, id).await
 }
@@ -748,6 +751,35 @@ mod tests {
         let text = String::from_utf8_lossy(&raw);
         assert!(!text.contains("data:image") && !text.contains("blob:") && !text.contains("AAAA") && !text.contains("BBBB"));
         assert!(text.contains("nanoESP32-C6"));
+    }
+
+    #[tokio::test]
+    async fn a_new_conversation_survives_the_cap_when_others_are_dated_later() {
+        let d = tempfile::tempdir().unwrap();
+        let p = pool(d.path()).await;
+        let later = now() + 1000;
+        for i in 0..MAX_CONVERSATIONS {
+            let id: i64 = sqlx::query("INSERT INTO conversation (owner, title, created, updated) VALUES ('user:anna', ?, ?, ?) RETURNING id")
+                .bind(format!("alt {i}"))
+                .bind(later)
+                .bind(later)
+                .fetch_one(&p)
+                .await
+                .unwrap()
+                .get(0);
+            sqlx::query("INSERT INTO message (conversation_id, pos, role, content) VALUES (?, 0, 'user', 'x')").bind(id).execute(&p).await.unwrap();
+        }
+        let n = create(&p, "user:anna").await.unwrap();
+        assert!(n.updated > later, "the new one is the newest");
+        let list = summaries(&p, "user:anna").await.unwrap();
+        assert_eq!(list[0].id, n.id, "first in the list");
+        assert!(load(&p, "user:anna", n.id).await.is_ok(), "the cap did not drop it");
+        let count: i64 = sqlx::query("SELECT COUNT(*) FROM conversation WHERE owner = 'user:anna'").fetch_one(&p).await.unwrap().get(0);
+        assert_eq!(count, MAX_CONVERSATIONS);
+        let orphans: i64 = sqlx::query("SELECT COUNT(*) FROM message WHERE conversation_id NOT IN (SELECT id FROM conversation)").fetch_one(&p).await.unwrap().get(0);
+        assert_eq!(orphans, 0, "the dropped one's messages went too");
+        // still empty: "Neues Gespräch" again gives the same one
+        assert_eq!(create(&p, "user:anna").await.unwrap().id, n.id);
     }
 
     #[tokio::test]

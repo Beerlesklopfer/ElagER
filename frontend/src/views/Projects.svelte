@@ -222,7 +222,7 @@
       d = r; loadVersions();
     } catch (e) { if (seq === loadSeq && want === sel) fail(e); }
   }
-  $effect(() => { loadList(); if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  $effect(() => { loadList(); if (!lookups.loaded) loadLookups().catch(() => {}); });
   $effect(() => { sel; tab = 'bom'; ver = ''; verPath = null; tagged = []; loadDetail(); });
   // #/projects/<id>?wiki=<page> (links of wiki pages, the AI's ui_navigate): the wiki tab
   $effect(() => { if (sel && route.query.wiki) tab = 'wiki'; });
@@ -607,7 +607,7 @@
     kiste_fach: loc?.projektkiste.eigen?.fach ?? '',
     bkiste_id: loc?.bestueckerkiste.eigen?.kiste_id ?? null,
   });
-  function editLocation() { if (!lookups.boxes.length) loadLookups().catch(() => {}); locOpen = true; }
+  function editLocation() { if (!lookups.loaded) loadLookups().catch(() => {}); locOpen = true; }
   async function saveLocation(v) {
     // a cleared box goes as null; an emptied compartment too
     if ('kiste_fach' in v) v.kiste_fach = String(v.kiste_fach ?? '').trim() || null;

@@ -4,7 +4,7 @@
   // Refill a home place from its reserve place (the bag in the reserve store, code EL-R<place>):
   // an ordinary transfer reserve → home place, prefilled with what fits there. The bag's
   // label can be printed again from here.
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
   import Modal from './Modal.svelte';
   import LabelPrint from './LabelPrint.svelte';
   import { api } from '../lib/api.js';
@@ -36,7 +36,11 @@
     try {
       info = await api.get(`/stock/${id}/reserve`);
       amount = info.vorschlag > 0 ? String(info.vorschlag) : '';
-      setTimeout(() => input?.select(), 50);
+      // the proposal selected once it is on screen; not when the user is already in
+      // another field of the dialog (a later select would take the focus from it)
+      await tick();
+      const a = document.activeElement;
+      if (open && input && (a === input || !a?.matches('input, select, textarea'))) input.select();
     } catch (e) { error = e.message; }
   }
   const where = (p) => [p.kiste ?? t('storage.without_box'), p.lagernr ? `${t('storage.compartment')} ${p.lagernr}` : ''].filter(Boolean).join(' · ');

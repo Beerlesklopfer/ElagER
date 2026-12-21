@@ -8,7 +8,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { qty } from '../lib/format.js';
   import { toast } from '../lib/toast.svelte.js';
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
   import { knownStock, parseAmount, initialAmount, scanGuard, splitAmount } from '../lib/stockinput.js';
 
   // variant mode (no entry): `variants` are the part's variants to choose from (a selector
@@ -111,7 +111,11 @@
         splitOn = true;
         homeEdited = false;
       });
-      setTimeout(() => input?.select(), 50);
+      // the quantity selected once Modal has shown the dialog and the value is on screen:
+      // right after this update, still in the same task, never later by a timer, which
+      // could take the focus from a field the user (or a test) already went on to and
+      // send the next keys into the quantity (the flaky transfer of the browser tests)
+      tick().then(() => { if (open) input?.select(); });
     }
   });
   function pickVariant(vid) {

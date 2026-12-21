@@ -33,7 +33,7 @@
     try { rows = await api.get(`/sales/customer-abs${qs({ status, q })}`); } catch (e) { fail(e); }
   }
   $effect(() => { status; load(); });
-  $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  $effect(() => { if (!lookups.loaded) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 
   const statusClass = (s) => ({ bestaetigt: 'copper', berechnet: 'ok', storniert: 'bad' }[s] ?? '');

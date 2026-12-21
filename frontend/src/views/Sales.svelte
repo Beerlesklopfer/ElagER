@@ -35,7 +35,7 @@
     try { rows = await api.get(`/sales/invoices${qs({ status, q })}`); } catch (e) { fail(e); }
   }
   $effect(() => { status; load(); });
-  $effect(() => { if (!lookups.addresses.length) loadLookups().catch(() => {}); });
+  $effect(() => { if (!lookups.loaded) loadLookups().catch(() => {}); });
   function onQ() { clearTimeout(timer); timer = setTimeout(load, 200); }
 
   const statusText = (r) => (r.ueberfaellig ? t('sales.overdue') : t(`sales.status.${r.status}`));

@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
-const { affects, applyChanges, watchChanges, liveReload, partTouched } = await import('../../lib/changes.js');
+const { affects, applyChanges, watchChanges, liveReload, partTouched, refreshBoxes } = await import('../../lib/changes.js');
+const { lookups } = await import('../../lib/lookups.svelte.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('a batch touches the kinds and rows asked for', () => {
@@ -59,4 +60,30 @@ test('a part window reloads for its own part, variants, places and orders only',
   assert.ok(partTouched(b({ kind: 'order', table: 'bestellen', id: 40 }), 10, d));
   assert.ok(!partTouched(b({ kind: 'order', table: 'bestellen', id: 39 }), 10, d));
   assert.ok(partTouched({ changes: [], all: true }, 10, d));
+});
+
+test('the box list follows changes once the lookups were loaded, an empty list too', async () => {
+  const asked = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(JSON.stringify([{ id: 1, bezeichnung: 'Erste Kiste' }]), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    lookups.loaded = false;
+    lookups.boxes = [];
+    applyChanges({ type: 'changed', changes: [{ kind: 'box', table: 'kiste', id: 1 }] });
+    assert.equal(refreshBoxes(), null, 'not loaded yet: the form loads them itself when it opens');
+    assert.deepEqual(asked, []);
+    // loaded on an empty database: the first box created elsewhere arrives live
+    lookups.loaded = true;
+    applyChanges({ type: 'changed', changes: [{ kind: 'box', table: 'kiste', id: 1 }] });
+    await refreshBoxes();
+    assert.deepEqual(asked, ['/api/boxes']);
+    assert.deepEqual(lookups.boxes.map((b) => b.bezeichnung), ['Erste Kiste']);
+  } finally {
+    globalThis.fetch = real;
+    lookups.loaded = false;
+    lookups.boxes = [];
+  }
 });

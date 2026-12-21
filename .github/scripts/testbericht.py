@@ -185,19 +185,36 @@ def counts(cases):
             sum(1 for c in cases if c[1] == "skipped"))
 
 
-def summary(paths, title, note=""):
+def gaps(suites, jobs=(), required=()):
+    """What keeps the report from "bestanden" besides failed tests: a job that did not
+    succeed (jobs: (name, result) of GitHub's needs.<job>.result) and a required test run
+    without a JUnit file or without a single test (e.g. the browser tests when their
+    global setup failed: Playwright then writes no or an empty report)."""
+    out = [f"Job „{name}“: {result or 'kein Ergebnis'}" for name, result in jobs if result != "success"]
+    ran = {}
+    for suite, cs in suites:
+        ran[suite] = ran.get(suite, 0) + len(cs)
+    out += [f"Testlauf „{name}“: keine Tests gelaufen" for name in required if not ran.get(name)]
+    return out
+
+
+def summary(paths, title, note="", jobs=(), required=()):
     suites = [read_junit(p) for p in sorted(paths)]
     out = [f"# {title}", ""]
     if note:
         out += [note, ""]
+    missing = gaps(suites, jobs, required)
     if not suites:
         out += ["Keine JUnit-Dateien gefunden – die Testjobs haben keinen Bericht hochgeladen.", ""]
+        out += [f"- {m}" for m in missing]
         return "\n".join(out), True
     total = counts([c for _, cs in suites for c in cs])
-    state = "bestanden" if total[1] == 0 else "FEHLGESCHLAGEN"
+    state = "bestanden" if total[1] == 0 and not missing else "FEHLGESCHLAGEN"
     out += [f"**{state}:** {total[0]} bestanden, {total[1]} fehlgeschlagen, {total[2]} übersprungen "
-            f"in {len(suites)} Testläufen.", "",
-            "| Testlauf (Job/Datenbank) | bestanden | fehlgeschlagen | übersprungen |",
+            f"in {len(suites)} Testläufen.", ""]
+    if missing:
+        out += ["Ohne Ergebnis oder nicht erfolgreich:", ""] + [f"- {m}" for m in missing] + [""]
+    out += ["| Testlauf (Job/Datenbank) | bestanden | fehlgeschlagen | übersprungen |",
             "|---|---:|---:|---:|"]
     for suite, cs in suites:
         p, f, s = counts(cs)
@@ -247,7 +264,7 @@ def summary(paths, title, note=""):
         details += ["", "</details>"]
     out += details
     out.append("")
-    return "\n".join(out), total[1] > 0
+    return "\n".join(out), total[1] > 0 or bool(missing)
 
 
 def main():
@@ -263,6 +280,10 @@ def main():
     s.add_argument("--out", required=True)
     s.add_argument("--title", default="Testbericht")
     s.add_argument("--note", default="", help="line below the title (commit, workflow run)")
+    s.add_argument("--job", action="append", default=[], metavar="NAME=RESULT",
+                   help="result of a test job (needs.<job>.result); anything but success fails the report")
+    s.add_argument("--require", action="append", default=[], metavar="SUITE",
+                   help="a test run that must have run at least one test")
     a = ap.parse_args()
 
     if a.cmd == "junit":
@@ -278,7 +299,8 @@ def main():
             print(f"::warning::{a.suite}: {problem}")
         return 0
 
-    md, _ = summary([f for f in a.files if f.endswith(".xml")], a.title, a.note)
+    jobs = [tuple(j.split("=", 1)) if "=" in j else (j, "") for j in a.job]
+    md, _ = summary([f for f in a.files if f.endswith(".xml")], a.title, a.note, jobs, a.require)
     with open(a.out, "w", encoding="utf-8") as fh:
         fh.write(md)
     step = os.environ.get("GITHUB_STEP_SUMMARY")

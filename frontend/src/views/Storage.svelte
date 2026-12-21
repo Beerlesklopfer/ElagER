@@ -101,7 +101,7 @@
     if (want === null) { contents = []; contentsFor = null; return; }
     try { const r = await api.get(`/boxes/${want}/contents`); if (n !== contentsReq || want !== sel) return; contentsFor = want; contents = r; } catch (e) { if (n === contentsReq) fail(e); }
   }
-  $effect(() => { loadBoxes(); if (!lookups.boxes.length) loadLookups().catch(() => {}); });
+  $effect(() => { loadBoxes(); if (!lookups.loaded) loadLookups().catch(() => {}); });
   $effect(() => { sel; untrack(() => { loadContents(); loadKiste(); loadProjects(); }); });
   // the projects that use the box as Projektkiste or Bestückerkiste (their own value)
   let boxProjects = $state([]);

@@ -95,7 +95,7 @@
     untrack(() => {
       reset();
       seenScan = scan.n;
-      if (!lookups.boxes.length) loadLookups().catch(() => {});
+      if (!lookups.loaded) loadLookups().catch(() => {});
       api.get('/deliveries').then((d) => (deliveries = d)).catch(fail);
       if (preset && (preset.order || preset.supplier_id)) openDelivery({ ...preset });
     });
