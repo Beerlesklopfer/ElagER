@@ -95,6 +95,7 @@
         einzelpreis: decShow(p.einzelpreis),
         ust_stufe: p.ust_kategorie === 'S' && Number(p.ust_satz) < 10 ? 'ermaessigt' : 'normal',
         bauteilvariante_id: p.bauteilvariante_id, projektpos_id: p.projektpos_id,
+        anlage_id: p.anlage_id ?? null,
       })),
     };
   }
@@ -103,6 +104,7 @@
     try {
       inv = await api.get(`/sales/invoices/${id}`);
       form = toForm(inv);
+      loadAssets(inv);
       dirty = false;
     } catch (e) { fail(e); inv = null; }
   }
@@ -112,6 +114,17 @@
   $effect(() => { const id = route.view === 'sales' && route.id !== 'offers' && route.id !== 'journal' && route.id !== 'abs' ? route.id : null; if (id) open(id); else { inv = null; form = null; } });
   $effect(() => (dirty ? setLeaveGuard(leaveGuard(t('sales.unsaved'), () => (dirty = false))) : undefined));
   const touch = () => (dirty = true);
+
+  // Anlagenabgang (v51): a line may sell a fixed asset (Kleinunternehmer only);
+  // issuing books it on "Erlöse aus Anlagenverkäufen" and disposes of the asset
+  let assets = $state([]);
+  function loadAssets(i) {
+    if (!i?.kleinunternehmer && !i?.positionen?.some((p) => p.anlage_id)) { assets = []; return; }
+    api.get('/sales/assets').then((r) => (assets = r)).catch(() => (assets = []));
+  }
+  const assetName = (id) => assets.find((a) => a.id === Number(id))?.bezeichnung ?? `#${id}`;
+  // active assets, plus the one a line already names
+  const assetChoices = (p) => assets.filter((a) => a.status === 'aktiv' || a.id === Number(p.anlage_id));
 
   function addLine(kind) {
     form.positionen = [...form.positionen, kind === 'time'
@@ -138,7 +151,8 @@
       const menge = decInput(p.menge), einzelpreis = decInput(p.einzelpreis);
       if (menge === null || einzelpreis === null) { fail(new Error(t('sales.bad_number', { n: i + 1 }))); return false; }
       pos.push({ bezeichnung: p.bezeichnung, beschreibung: p.beschreibung || null, menge, einheit: p.einheit, einzelpreis,
-        ust_stufe: inv.kleinunternehmer ? null : p.ust_stufe, bauteilvariante_id: p.bauteilvariante_id ?? null, projektpos_id: p.projektpos_id ?? null });
+        ust_stufe: inv.kleinunternehmer ? null : p.ust_stufe, bauteilvariante_id: p.bauteilvariante_id ?? null, projektpos_id: p.projektpos_id ?? null,
+        anlage_id: inv.kleinunternehmer && p.anlage_id ? Number(p.anlage_id) : null });
     }
     try {
       inv = await api.put(`/sales/invoices/${inv.id}`, {
@@ -516,6 +530,14 @@
                   <td class="wide">
                     <input bind:value={p.bezeichnung} oninput={touch} maxlength="255" aria-label={t('sales.item')} placeholder={t('sales.item')} />
                     <textarea bind:value={p.beschreibung} oninput={touch} rows="1" aria-label={t('sales.description')} placeholder={t('sales.description')}></textarea>
+                    {#if inv.kleinunternehmer && (assets.some((a) => a.status === 'aktiv') || p.anlage_id)}
+                      <label class="asset small" title={t('sales.asset_hint')}>{t('sales.asset')}
+                        <select bind:value={p.anlage_id} onchange={touch}>
+                          <option value={null}>{t('sales.asset_none')}</option>
+                          {#each assetChoices(p) as a (a.id)}<option value={a.id}>{a.bezeichnung} ({euro(a.restbuchwert)})</option>{/each}
+                        </select>
+                      </label>
+                    {/if}
                   </td>
                   <td><input class="n" bind:value={p.menge} oninput={touch} inputmode="decimal" aria-label={t('sales.qty')} /></td>
                   <td>
@@ -569,7 +591,7 @@
             <thead><tr><th>#</th><th>{t('sales.item')}</th><th class="num">{t('sales.qty')}</th><th>{t('sales.unit')}</th><th class="num">{t('sales.unit_price')}</th><th class="num">{t('sales.total')}</th></tr></thead>
             <tbody>
               {#each inv.positionen as p}
-                <tr><td class="mono">{p.nr}</td><td>{p.bezeichnung}{#if p.beschreibung}<div class="small muted">{p.beschreibung}</div>{/if}</td>
+                <tr><td class="mono">{p.nr}</td><td>{p.bezeichnung}{#if p.beschreibung}<div class="small muted">{p.beschreibung}</div>{/if}{#if p.anlage_id}<div class="small muted">{t('sales.asset')}: <a href="#/sales/journal?tab=anlagen">{assetName(p.anlage_id)}</a></div>{/if}</td>
                   <td class="num mono">{qty(p.menge)}</td><td>{t(`sales.unit.${p.einheit}`) === `sales.unit.${p.einheit}` ? p.einheit : t(`sales.unit.${p.einheit}`)}</td>
                   <td class="num mono">{euro(p.einzelpreis)}</td><td class="num mono">{euro(p.netto)}</td></tr>
               {/each}
@@ -813,6 +835,8 @@
   .lines textarea { margin-top: 2px; font-size: 0.88rem; resize: vertical; }
   .lines input.n { width: 6em; text-align: right; font-family: var(--mono); }
   .rowbtns { white-space: nowrap; }
+  .asset { display: flex; gap: var(--s2); align-items: center; margin-top: var(--s1); }
+  .asset select { flex: 1; }
   .btns { display: flex; gap: var(--s2); margin-top: var(--s3); flex-wrap: wrap; }
   .btns.end { justify-content: flex-end; }
   .totals { display: grid; grid-template-columns: auto 9em; justify-content: end; gap: 4px var(--s4); margin-top: var(--s3); }

@@ -284,6 +284,10 @@ pub(crate) fn type_of_case(case: &str) -> Option<&'static str> {
         // fixed assets (v47): the asset account and the depreciation
         "afa" => Some(EXPENSE),
         "anlage" => Some(ASSET),
+        // disposals of fixed assets (v51): proceeds, withdrawal and compensation
+        // are income, the book value written off and the unscheduled depreciation expense
+        "anlage_erloes" | "entnahme_gegenstand" | "anlage_entschaedigung" => Some(INCOME),
+        "anlage_abgang" | "anlage_afaa" => Some(EXPENSE),
         // prepayments to suppliers (Geleistete Anzahlungen, v49)
         "anzahlung" => Some(ASSET),
         "bank" | "kasse" | "paypal" | "forderungen" | "vorsteuer_19" | "vorsteuer_7" => Some(ASSET),
@@ -944,6 +948,20 @@ pub(crate) async fn cancel_manual_tx(tx: &mut Tx, actor: &Actor, booking_id: i64
         Some(g) => manual_text(&format!("Storno {}: {g}", b.buchungsnr)).map_err(|_| invalid(format!("Storno-Text ist länger als {TEXT_MAX} Zeichen – Grund kürzen")))?,
         None => format!("Storno {}", b.buchungsnr),
     };
+    // a booking of a disposal of a fixed asset reverses the whole disposal (v51)
+    let disposal = super::disposal::guard_manual_cancel_tx(tx, &b).await?;
+    let nr = mirror_tx(tx, actor, &b, am, text).await?;
+    if let Some(id) = disposal {
+        super::disposal::revert_tx(tx, actor, id, am).await?;
+    }
+    let out = one_tx(tx, &nr).await?;
+    tracing::debug!("Manuelle Buchung {} storniert durch {nr} ({})", b.buchungsnr, actor.user);
+    Ok(out)
+}
+
+/// Writes the reversal of booking `b` (`Storno`, accounts swapped,
+/// `Storno_Von_ID`) dated `am` with `text` – no checks (the caller's).
+pub(crate) async fn mirror_tx(tx: &mut Tx, actor: &Actor, b: &Booking, am: NaiveDate, text: String) -> Result<String> {
     let p = Post {
         belegdatum: am,
         soll: b.haben_konto.clone(),
@@ -963,10 +981,7 @@ pub(crate) async fn cancel_manual_tx(tx: &mut Tx, actor: &Actor, booking_id: i64
         projekt_id: b.projekt_id,
         bewegung_id: None,
     };
-    let nr = journal::post(tx, actor, &p).await?;
-    let out = one_tx(tx, &nr).await?;
-    tracing::debug!("Manuelle Buchung {} storniert durch {nr} ({})", b.buchungsnr, actor.user);
-    Ok(out)
+    journal::post(tx, actor, &p).await
 }
 
 // ---------------------------------------------------------------------------

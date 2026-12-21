@@ -25,8 +25,8 @@
 //! * The book value (Restbuchwert) is derived: cost less the depreciation
 //!   bookings not reversed. A cancelled document sets the asset to
 //!   `storniert`; it is refused while depreciation of it is booked.
-//! * Disposals (sale, scrapping, private withdrawal) are not built yet
-//!   (`Status` `abgegangen` reserved; PLAN.md).
+//! * Disposals (sale, scrapping, loss/defect, private withdrawal; v51):
+//!   `domain::disposal` – the asset becomes `abgegangen`, the run skips it.
 //!
 //! Tax facts (method, accounts, EÜR line): Steuerberater prüft.
 
@@ -61,8 +61,7 @@ pub const METHODS: &[(&str, &str, i64)] =
 /// `Status` of an asset.
 pub const ACTIVE: &str = "aktiv";
 pub const CANCELLED: &str = "storniert";
-/// reserved for disposals (not built yet)
-#[allow(dead_code)]
+/// disposed of (v51, `domain::disposal`)
 pub const DISPOSED: &str = "abgegangen";
 
 /// Longest name of an asset (column width).
@@ -231,6 +230,8 @@ pub struct Asset {
     /// cost less `afa_bisher`; 0 for a cancelled asset
     pub restbuchwert: Decimal,
     pub afa: Vec<AfaBooking>,
+    /// its disposals (v51; a reversed one with `storno_am`), oldest first
+    pub abgaenge: Vec<super::disposal::Disposal>,
 }
 
 struct AfaRow {
@@ -294,11 +295,12 @@ fn asset_of(r: &Row) -> Result<Asset> {
         afa_bisher: m2(Decimal::ZERO),
         restbuchwert: m2(Decimal::ZERO),
         afa: vec![],
+        abgaenge: vec![],
     })
 }
 
 /// The assets (all, or only active ones; `lock`: under row lock), with their depreciation.
-async fn assets_tx(tx: &mut Tx, only_active: bool, lock: bool) -> Result<Vec<Asset>> {
+pub(crate) async fn assets_tx(tx: &mut Tx, only_active: bool, lock: bool) -> Result<Vec<Asset>> {
     let cond = if only_active { " WHERE a.Status = 'aktiv'" } else { "" };
     let suffix = if lock { lock_suffix(tx.backend) } else { "" };
     // the row lock on the assets alone (PostgreSQL refuses FOR UPDATE on the nullable side of a join)
@@ -334,7 +336,13 @@ pub async fn list(db: &Db) -> Result<Vec<Asset>> {
         return Ok(vec![]);
     }
     let mut tx = db.begin_read().await?;
-    assets_tx(&mut tx, false, false).await
+    let mut list = assets_tx(&mut tx, false, false).await?;
+    for d in super::disposal::all_tx(&mut tx).await? {
+        if let Some(a) = list.iter_mut().find(|a| a.id == d.anlage_id) {
+            a.abgaenge.push(d);
+        }
+    }
+    Ok(list)
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +406,59 @@ async fn year_locked(tx: &mut Tx, jahr: i32) -> Result<bool> {
     Ok(journal::shifted_date(tx, end).await?.is_some())
 }
 
+/// What the depreciation of `jahr` (booked on `belegdatum`) means for asset
+/// `a` (its AfA of that year not booked yet).
+pub(crate) enum Due {
+    /// nothing to book (fully depreciated, not due yet)
+    Nothing,
+    /// not booked, with the reason (AfA of an earlier year missing, unknown method …)
+    Note(String),
+    /// the amount, with a note (made up for a locked year)
+    Book(Decimal, Option<String>),
+}
+
+/// The depreciation of `jahr` due for `a` (shared by the yearly run and the disposal).
+pub(crate) async fn due_tx(tx: &mut Tx, a: &Asset, jahr: i32, belegdatum: NaiveDate) -> Result<Due> {
+    let rest = a.restbuchwert;
+    if rest <= Decimal::ZERO || a.afa.iter().any(|b| b.jahr == jahr && !b.storniert) {
+        return Ok(Due::Nothing);
+    }
+    // the year of the asset booking (journal date), never the earlier document date
+    let Some(gebucht) = a.buchungsdatum.or(a.anschaffungsdatum) else { return Ok(Due::Nothing) };
+    let nr = a.belegnr.clone().unwrap_or_else(|| format!("Anlage {}", a.id));
+    let due = gebucht.year();
+    Ok(match a.afa_methode.as_str() {
+        // digital asset: everything in the year of the asset booking …
+        DIGITAL if due > jahr => Due::Nothing,
+        DIGITAL if gebucht > belegdatum => {
+            Due::Note(format!("{} ({nr}): gebucht am {} – die AfA folgt danach", a.bezeichnung, super::einvoice::de_date(gebucht)))
+        }
+        DIGITAL => {
+            // … or, when that year is locked, in the first open year after it
+            let mut first_open = due;
+            while first_open < jahr && year_locked(tx, first_open).await? {
+                first_open += 1;
+            }
+            if a.afa.iter().any(|b| !b.storniert && b.jahr >= first_open && b.jahr <= jahr) {
+                // the year's depreciation is booked (in part, by hand): nothing more is due
+                Due::Nothing
+            } else if first_open < jahr {
+                Due::Note(format!(
+                    "{} ({nr}): die AfA {first_open} fehlt ({} offen) – zuerst „AfA buchen“ für {first_open}",
+                    a.bezeichnung,
+                    journal::money(rest)
+                ))
+            } else {
+                let note = (due < jahr).then(|| {
+                    format!("{} ({nr}): gebucht {due}, das Jahr ist festgeschrieben – die AfA wird {jahr} nachgeholt (Steuerberater prüft)", a.bezeichnung)
+                });
+                Due::Book(rest, note)
+            }
+        }
+        other => Due::Note(format!("{} ({nr}): AfA-Methode „{other}“ kennt ElagER noch nicht – nicht gebucht", a.bezeichnung)),
+    })
+}
+
 /// The run of year `jahr` without writing (in `tx`; `lock`: assets under row lock).
 async fn plan_tx(tx: &mut Tx, jahr: i32, lock: bool) -> Result<Depreciation> {
     require(&tx.schema)?;
@@ -437,48 +498,18 @@ async fn plan_tx(tx: &mut Tx, jahr: i32, lock: bool) -> Result<Depreciation> {
             });
             continue;
         }
-        let rest = a.restbuchwert;
-        if rest <= Decimal::ZERO {
-            continue;
-        }
-        // the year of the asset booking (journal date), never the earlier document date
-        let Some(gebucht) = a.buchungsdatum.or(a.anschaffungsdatum) else { continue };
-        let nr = a.belegnr.clone().unwrap_or_else(|| format!("Anlage {}", a.id));
-        let due = gebucht.year();
-        let betrag = match a.afa_methode.as_str() {
-            // digital asset: everything in the year of the asset booking …
-            DIGITAL if due > jahr => continue,
-            DIGITAL if gebucht > belegdatum => {
-                out.hinweise.push(format!("{} ({nr}): gebucht am {} – die AfA folgt danach", a.bezeichnung, super::einvoice::de_date(gebucht)));
+        let betrag = match due_tx(tx, &a, jahr, belegdatum).await? {
+            Due::Nothing => continue,
+            Due::Note(h) => {
+                out.hinweise.push(h);
                 continue;
             }
-            DIGITAL => {
-                // … or, when that year is locked, in the first open year after it
-                let mut first_open = due;
-                while first_open < jahr && year_locked(tx, first_open).await? {
-                    first_open += 1;
-                }
-                if first_open < jahr {
-                    out.hinweise.push(format!(
-                        "{} ({nr}): die AfA {first_open} fehlt ({} offen) – zuerst „AfA buchen“ für {first_open}",
-                        a.bezeichnung,
-                        journal::money(rest)
-                    ));
-                    continue;
-                }
-                if due < jahr {
-                    out.hinweise.push(format!(
-                        "{} ({nr}): gebucht {due}, das Jahr ist festgeschrieben – die AfA wird {jahr} nachgeholt (Steuerberater prüft)",
-                        a.bezeichnung
-                    ));
-                }
-                rest
-            }
-            other => {
-                out.hinweise.push(format!("{} ({nr}): AfA-Methode „{other}“ kennt ElagER noch nicht – nicht gebucht", a.bezeichnung));
-                continue;
+            Due::Book(b, note) => {
+                out.hinweise.extend(note);
+                b
             }
         };
+        let rest = a.restbuchwert;
         if !charts.contains_key(&a.kontenrahmen) {
             let acc = Accounts::of_chart(tx, &a.kontenrahmen).await?;
             charts.insert(a.kontenrahmen.clone(), acc);
@@ -517,6 +548,44 @@ fn booking_text(jahr: i32, l: &DepreciationLine) -> String {
     }
 }
 
+/// Books one depreciation (AfA expense `soll` to the asset account `haben`
+/// in `chart`) as an own receipt and notes it for asset and year.
+pub(crate) async fn post_afa_tx(tx: &mut Tx, actor: &Actor, anlage_id: i64, jahr: i32, belegdatum: NaiveDate, (soll, haben, chart): (&str, &str, &str), betrag: Decimal, text: String) -> Result<String> {
+    let p = Post {
+        belegdatum,
+        soll: soll.into(),
+        haben: haben.into(),
+        kontenrahmen: chart.into(),
+        betrag,
+        buchungsfall: AFA_CASE.into(),
+        // an own receipt: reversed like a manual booking (journal → Storno)
+        belegart: journal::KIND_OWN,
+        belegnr: String::new(),
+        rechnung_id: None,
+        adr_id: None,
+        bankkonto_id: None,
+        gegen_bankkonto_id: None,
+        storno_von_id: None,
+        text,
+        eingangsbeleg_id: None,
+        projekt_id: None,
+        bewegung_id: None,
+    };
+    let nr = journal::post(tx, actor, &p).await?;
+    let id = tx
+        .scalar(&format!("SELECT ID FROM {} WHERE Buchungsnr = ?", journal::TABLE), &[Value::Text(nr.clone())])
+        .await?
+        .as_i64()
+        .ok_or_else(|| anyhow!("Buchung {nr} nicht gefunden"))?;
+    insert(
+        tx,
+        &format!("INSERT INTO {AFA_TABLE} (Anlage_ID, Jahr, Betrag, Buchung_ID) VALUES (?, ?, {}, ?)", decimal::param(Scale::Money)),
+        vec![Value::Int(anlage_id), Value::Int(jahr as i64), dval(betrag), Value::Int(id)],
+    )
+    .await?;
+    Ok(nr)
+}
+
 /// Books the depreciation of `jahr` (explicit only): AfA expense to the asset
 /// account per asset, noted per asset and year. Books nothing that is booked
 /// already; refused in a locked period.
@@ -529,38 +598,8 @@ pub async fn book(db: &Db, actor: &Actor, jahr: i32) -> Result<Depreciation> {
             return Err(conflict(plan.hinweise.first().cloned().unwrap_or_else(|| "Periode festgeschrieben".into())));
         }
         for l in &mut plan.positionen {
-            let p = Post {
-                belegdatum: plan.belegdatum,
-                soll: l.soll_konto.clone(),
-                haben: l.haben_konto.clone(),
-                kontenrahmen: l.kontenrahmen.clone(),
-                betrag: l.betrag,
-                buchungsfall: AFA_CASE.into(),
-                // an own receipt: reversed like a manual booking (journal → Storno)
-                belegart: journal::KIND_OWN,
-                belegnr: String::new(),
-                rechnung_id: None,
-                adr_id: None,
-                bankkonto_id: None,
-                gegen_bankkonto_id: None,
-                storno_von_id: None,
-                text: booking_text(jahr, l),
-                eingangsbeleg_id: None,
-                projekt_id: None,
-                bewegung_id: None,
-            };
-            let nr = journal::post(&mut tx, actor, &p).await?;
-            let id = tx
-                .scalar(&format!("SELECT ID FROM {} WHERE Buchungsnr = ?", journal::TABLE), &[Value::Text(nr.clone())])
-                .await?
-                .as_i64()
-                .ok_or_else(|| anyhow!("Buchung {nr} nicht gefunden"))?;
-            insert(
-                &mut tx,
-                &format!("INSERT INTO {AFA_TABLE} (Anlage_ID, Jahr, Betrag, Buchung_ID) VALUES (?, ?, {}, ?)", decimal::param(Scale::Money)),
-                vec![Value::Int(l.anlage_id), Value::Int(jahr as i64), dval(l.betrag), Value::Int(id)],
-            )
-            .await?;
+            let text = booking_text(jahr, l);
+            let nr = post_afa_tx(&mut tx, actor, l.anlage_id, jahr, plan.belegdatum, (&l.soll_konto, &l.haben_konto, &l.kontenrahmen), l.betrag, text).await?;
             l.buchungsnr = Some(nr.clone());
             plan.buchungen.push(nr);
         }

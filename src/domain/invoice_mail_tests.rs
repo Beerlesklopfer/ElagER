@@ -41,6 +41,7 @@ async fn setup() -> (tempfile::TempDir, Db, Store) {
 
 fn line(name: &str, preis: &str) -> LineInput {
     LineInput {
+        anlage_id: None,
         bezeichnung: name.into(),
         beschreibung: None,
         menge: Decimal::ONE,

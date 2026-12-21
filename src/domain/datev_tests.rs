@@ -419,6 +419,7 @@ async fn debtor_warnings() {
     let a = actor();
     save_settings(&db, &a, &json!({"beraternummer": 1001, "mandantennummer": 1})).await.unwrap();
     let line = LineInput {
+        anlage_id: None,
         bezeichnung: "Reparatur".into(),
         beschreibung: None,
         menge: d("1"),

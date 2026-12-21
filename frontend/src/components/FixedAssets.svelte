@@ -7,11 +7,16 @@
   // "AfA buchen": preview first, then booking only after asking (the server needs
   // confirm: true). A second run of the same year books nothing; a depreciation is
   // reversed in the journal (Storno), the next run books it again.
+  // Disposals (v51): "Abgang" per active asset (DisposalDialog); a direct disposal is
+  // reversed here (Storno), one by invoice with the storno of its invoice.
   import { api, qs } from '../lib/api.js';
   import { t } from '../lib/i18n.svelte.js';
   import { ask } from '../lib/confirm.svelte.js';
   import { euro, date } from '../lib/format.js';
   import { fail, toast } from '../lib/toast.svelte.js';
+  import { localToday } from '../lib/sales.js';
+  import { liveDisposals } from '../lib/disposal.js';
+  import DisposalDialog from './DisposalDialog.svelte';
 
   let assets = $state(null);
   let jahr = $state(new Date().getFullYear());
@@ -43,6 +48,20 @@
     } catch (e) { fail(e); } finally { busy = false; }
   }
   const status = (s) => t(`assets.status.${s}`);
+
+  let disposing = $state(null);
+  let disposalOpen = $state(false);
+  function dispose(a) { disposing = a; disposalOpen = true; }
+  async function cancelDisposal(a, d) {
+    const text = t('disposal.cancel_text', { name: a.bezeichnung, art: d.art_text, am: date(d.am) });
+    if (!(await ask({ title: t('disposal.cancel'), text, ok: t('disposal.cancel') }))) return;
+    busy = true;
+    try {
+      await api.post(`/sales/assets/disposals/${d.id}/cancel`, { confirm: true, am: localToday() });
+      toast(t('disposal.cancelled', { name: a.bezeichnung }));
+      load();
+    } catch (e) { fail(e); } finally { busy = false; }
+  }
 </script>
 
 <p class="small muted">{t('assets.intro')}</p>
@@ -53,7 +72,7 @@
       <table class="data">
         <thead><tr>
           <th>{t('assets.name')}</th><th>{t('assets.acquired')}</th><th>{t('assets.document')}</th><th>{t('assets.account')}</th>
-          <th class="num">{t('assets.cost')}</th><th class="num">{t('assets.afa_so_far')}</th><th class="num">{t('assets.book_value')}</th><th>{t('assets.status')}</th>
+          <th class="num">{t('assets.cost')}</th><th class="num">{t('assets.afa_so_far')}</th><th class="num">{t('assets.book_value')}</th><th>{t('assets.status')}</th><th></th>
         </tr></thead>
         <tbody>
           {#each assets as a (a.id)}
@@ -65,7 +84,25 @@
               <td class="num mono">{euro(a.anschaffungskosten)}</td>
               <td class="num mono" title={a.afa.map((x) => `${x.jahr}: ${euro(x.betrag)} ${x.buchungsnr}${x.storniert ? ` (${t('assets.reversed')})` : ''}`).join('\n')}>{euro(a.afa_bisher)}</td>
               <td class="num mono"><strong>{euro(a.restbuchwert)}</strong></td>
-              <td>{status(a.status)}</td>
+              <td>{status(a.status)}
+                {#each liveDisposals(a) as d (d.id)}
+                  <div class="small">
+                    {d.art_text} {date(d.am)}{#if d.betrag != null} · {euro(d.betrag)}{/if}{#if d.entschaedigung != null} · {t('disposal.compensation_short')} {euro(d.entschaedigung)}{/if}
+                    {#if d.rechnung_nr}· <a class="mono" href={`#/sales/${d.rechnung_id}`}>{d.rechnung_nr}</a>{:else if d.belegnr}· <span class="mono">{d.belegnr}</span>{/if}
+                    {#if d.datei_name}· <a href={`/api/sales/assets/disposals/${d.id}/file`} target="_blank" rel="noopener">{d.datei_name}</a>{/if}
+                    {#if d.grund}<div class="muted">{d.grund}</div>{/if}
+                  </div>
+                {/each}
+              </td>
+              <td class="actions">
+                {#if a.status === 'aktiv'}
+                  <button class="btn small" onclick={() => dispose(a)} disabled={busy}>{t('disposal.button')}</button>
+                {:else}
+                  {#each liveDisposals(a).filter((d) => !d.rechnung_id) as d (d.id)}
+                    <button class="btn small" onclick={() => cancelDisposal(a, d)} disabled={busy} title={t('disposal.cancel_hint')}>{t('disposal.cancel')}</button>
+                  {/each}
+                {/if}
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -114,6 +151,8 @@
   {/if}
 </section>
 
+<DisposalDialog bind:open={disposalOpen} asset={disposing} onbooked={load} />
+
 <style>
   .bar { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; }
   .inline { display: inline-flex; gap: var(--s2); align-items: center; }
@@ -122,6 +161,7 @@
   .note { padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 1px solid var(--line-2); background: var(--silk); margin: 0 0 var(--s3); }
   .num { text-align: right; }
   .gone td { color: var(--ink-2); }
+  .actions { white-space: nowrap; }
   .warn { color: var(--amber-ink, #8a5a00); }
   .muted { color: var(--ink-2); }
   h3 { margin: var(--s4) 0 var(--s1); }

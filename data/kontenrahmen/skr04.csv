@@ -7,6 +7,7 @@
 # WE/RE (19.12.2026): we_re_verrechnung für Wareneingang ohne Rechnung (SKR03 1792 / SKR04 3630 Sonstige Verrechnungskonten (Interimskonto); kein eigenes WE/RE-Konto im Standard, Steuerberater prüft).
 # Anlagevermögen (20.12.2026): anlage = Anlagekonto (SKR03 0490 / SKR04 0690 Sonstige Betriebs- und Geschäftsausstattung), afa = Abschreibungen (SKR03 4830 / SKR04 6220); SKR03-Nummern nach DATEV-Systematik, die lokale Quelle (scka) nennt 0490/4830 anders: Steuerberater prüft.
 # Vorkasse (20.12.2026): anzahlung = Geleistete Anzahlungen auf Vorräte (SKR03 1510 / SKR04 1180) für Zahlungen vor der Rechnung; Kleinunternehmer ohne Vorsteuer, daher nicht die Konten „… 19 % Vorsteuer“ (SKR03 1518 / SKR04 1186). SKR04 gegen die GnuCash-Vorlage geprüft, SKR03 1510 nach DATEV-Systematik (scka nennt 1510 anders): Steuerberater prüft.
+# Anlagenabgänge (21.12.2026): anlage_erloes 4849, anlage_abgang 6895 (Restbuchwert), anlage_afaa 6230 (außerplanmäßige AfA), entnahme_gegenstand 4605, anlage_entschaedigung 4970; Nummern und Bezeichnungen aus der GnuCash-Vorlage SKR04. Buchgewinn/Buchverlust-Konten der DATEV nicht unterschieden. Steuerberater prüft.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR04;erloese_kleinunternehmer;4185;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR04;erloese_19;4400;Erlöse 19 % USt
@@ -42,3 +43,8 @@ SKR04;we_re_verrechnung;3630;WE/RE-Verrechnung (Wareneingang ohne Rechnung, Steu
 SKR04;anlage;0690;Sonstige Betriebs- und Geschäftsausstattung
 SKR04;afa;6220;Abschreibungen auf das Anlagevermögen
 SKR04;anzahlung;1180;Geleistete Anzahlungen auf Vorräte (Vorkasse, Steuerberater prüft)
+SKR04;anlage_erloes;4849;Erlöse Sachanlageverkäufe (Anlagenverkauf, Steuerberater prüft)
+SKR04;anlage_abgang;6895;Anlagenabgänge Sachanlagen (Restbuchwert, Steuerberater prüft)
+SKR04;anlage_afaa;6230;Außerplanmäßige Abschreibungen auf Sachanlagen (Verlust, Defekt, Steuerberater prüft)
+SKR04;entnahme_gegenstand;4605;Entnahme von Gegenständen ohne USt (Entnahme ins Privatvermögen, Steuerberater prüft)
+SKR04;anlage_entschaedigung;4970;Versicherungsentschädigungen (Steuerberater prüft)

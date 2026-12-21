@@ -4,6 +4,17 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – Anlagenabgänge (`feat/anlagenabgang`)
+
+- **Abgang einer Anlage** (DDL v51): im Anlagenverzeichnis je aktiver Anlage **Abgang** mit den Arten Verkauf, Verschrottung, Verlust/Defekt (Diebstahl, Verlust, Defekt – außerplanmäßige Abschreibung, Grund Pflicht, Versicherungsentschädigung gesondert) und Entnahme ins Privatvermögen (Teilwert, den der Nutzer eingibt). Erst die Vorschau, dann Buchung nach Sicherheitsabfrage, optional mit Beleg (Kaufvertrag, Anzeige, Foto). Die Anlage steht danach auf **abgegangen** mit Datum, Art, Betrag und Beleg.
+- **Buchungen** als Eigenbeleg: Verkauf *Bank/Kasse/PayPal an Erlöse aus Anlagenverkäufen*, Restbuchwert *Anlagenabgang an Anlagekonto*; Verlust/Defekt *AfaA an Anlagekonto*, Entschädigung *an Versicherungsentschädigungen*; Entnahme *Privatentnahmen an Entnahme von Gegenständen* (EÜR-Einnahme, ohne USt als Kleinunternehmer). Restbuchwert 0 € ohne Geld: nur vermerkt.
+- **Verkauf per Rechnung:** im Rechnungseditor je Position optional **Anlagegut** (aktive Anlagen, Kleinunternehmer). Das Ausstellen bucht die Position auf *Erlöse aus Anlagenverkäufen* statt Umsatzerlöse (kein doppelter Erlös) und bucht den Abgang; der Storno der Rechnung nimmt ihn zurück.
+- **AfA:** Die AfA früherer Jahre muss gebucht sein (sonst Hinweis auf „AfA buchen“); die fällige AfA des Abgangsjahres bucht der Abgang mit. „AfA buchen“ übergeht abgegangene Anlagen. Ein zweiter Abgang wird abgelehnt.
+- **Storno** eines direkten Abgangs im Anlagenverzeichnis oder über den Storno einer seiner Buchungen im Journal: die Anlage ist wieder aktiv.
+- **REST und MCP:** `POST /api/sales/assets/{id}/disposal/preview`, `POST /api/sales/assets/{id}/disposal` (multipart, `confirm: true`), `POST /api/sales/assets/disposals/{id}/cancel`, `GET …/file`; MCP `dispose_asset` (ohne `confirm` nur Vorschau) und `cancel_asset_disposal`, `anlage_id` an Rechnungspositionen. 238 Werkzeuge.
+- **Konten** (neue Buchungsfälle, bestehende Installationen einmal ergänzt, alle „Steuerberater prüft“): `anlage_erloes` SKR03 8829 / SKR04 4849, `anlage_abgang` 2310 / 6895, `anlage_afaa` 4840 / 6230, `entnahme_gegenstand` 8905 / 4605, `anlage_entschaedigung` 2742 / 4970; EÜR-Zeilen „Veräußerung oder Entnahme von Anlagevermögen“ und „Restbuchwert der ausgeschiedenen Anlagegüter“. Die SKR03-Nummern sind lokal nicht belegt.
+- Handbuch (Rechnungen → Anlagenabgang), `docs/BUCHHALTUNG.md` (neuer Abschnitt, offene Punkte 41, 46–50), `docs/DATENMODELL.md`, `PLAN.md`; Texte in allen fünf Sprachen.
+
 ### 2026-12-20 – Auftragsbestätigung an Kunden (`feat/kunden-ab`)
 
 - **Verkauf → Auftragsbestätigungen** (neuer Reiter neben Angebote und Rechnungen, `#/sales/abs`): Auftragsbestätigungen **an Kunden** mit Liste, Editor, PDF-Vorschau, Versand. Getrennt von den Auftragsbestätigungen der Lieferanten (`list_order_confirmations`).

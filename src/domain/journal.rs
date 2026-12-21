@@ -562,7 +562,9 @@ struct Entry {
 /// The bookings of an invoice with totals `t`: revenue per VAT group, VAT per
 /// rate, each against the receivables. `land`: country of the customer
 /// (reverse charge inland or EU).
-fn invoice_entries(acc: &Accounts, t: &Totals, small: bool, land: &str) -> Result<(String, Vec<Entry>)> {
+/// `asset_net`: the part of the revenue that sells fixed assets (lines with
+/// an asset, v51): booked on `anlage_erloes` instead (small business only).
+fn invoice_entries(acc: &Accounts, t: &Totals, small: bool, land: &str, asset_net: Decimal) -> Result<(String, Vec<Entry>)> {
     let f = acc.get(RECEIVABLES)?;
     let mut out: Vec<Entry> = Vec::new();
     let mut add = |case: String, amount: Decimal| -> Result<()> {
@@ -593,6 +595,14 @@ fn invoice_entries(acc: &Accounts, t: &Totals, small: bool, land: &str) -> Resul
             add(format!("umsatzsteuer_{}", rate_key(g.satz)), g.steuer)?;
         }
     }
+    if !asset_net.is_zero() {
+        if !small {
+            return Err(invalid(super::disposal::REGULAR_REFUSED));
+        }
+        let e = out.iter_mut().find(|e| e.case == REVENUE_SMALL).filter(|e| e.amount >= asset_net).ok_or_else(|| anyhow!("Anlagenverkauf ({asset_net}) größer als die Erlöse der Rechnung"))?;
+        e.amount -= asset_net;
+        out.push(Entry { case: super::disposal::CASE_PROCEEDS.into(), account: acc.get(super::disposal::CASE_PROCEEDS)?, amount: asset_net });
+    }
     out.retain(|e| !e.amount.is_zero());
     let sum: Decimal = out.iter().map(|e| e.amount).sum();
     if sum != t.brutto {
@@ -609,7 +619,7 @@ pub(crate) async fn check_invoice(tx: &mut Tx, on: NaiveDate, t: &Totals, small:
         return Ok(());
     }
     let acc = Accounts::on(tx, on).await?;
-    invoice_entries(&acc, t, small, land).map(|_| ())
+    invoice_entries(&acc, t, small, land, Decimal::ZERO).map(|_| ())
 }
 
 // ---------------------------------------------------------------------------
@@ -653,15 +663,18 @@ pub(crate) async fn sync_invoice(tx: &mut Tx, actor: &Actor, id: i64) -> Result<
 
     // 1. the issue
     if !rows.iter().any(is_issue) {
-        let lines: Vec<einvoice::Line> = invoice::lines(tx, id).await?.iter().map(invoice::InvoiceLine::to_line).collect();
+        let stored = invoice::lines(tx, id).await?;
+        let lines: Vec<einvoice::Line> = stored.iter().map(invoice::InvoiceLine::to_line).collect();
         let t = einvoice::totals(&lines, small);
+        // lines selling a fixed asset (v51): their amount on anlage_erloes
+        let asset_net: Decimal = stored.iter().filter(|l| l.anlage_id.is_some()).map(|l| einvoice::round2(l.menge * l.einzelpreis)).sum();
         if let Some(stored) = dec(&h, "summe_brutto")? {
             if einvoice::round2(stored) != t.brutto {
                 return Err(anyhow!("Rechnung {nummer}: Summe der Positionen {} weicht vom Rechnungsbetrag {} ab – nicht gebucht", t.brutto, stored));
             }
         }
         let acc = Accounts::on(tx, datum).await?;
-        let (f, entries) = invoice_entries(&acc, &t, small, &text(&h, "kunde_land"))?;
+        let (f, entries) = invoice_entries(&acc, &t, small, &text(&h, "kunde_land"), asset_net)?;
         for e in entries {
             let (soll, haben) = if e.amount > Decimal::ZERO { (f.clone(), e.account.clone()) } else { (e.account.clone(), f.clone()) };
             let p = Post {

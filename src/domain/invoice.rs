@@ -469,6 +469,8 @@ pub struct InvoiceLine {
     pub netto: Decimal,
     pub bauteilvariante_id: Option<i64>,
     pub projektpos_id: Option<i64>,
+    /// the fixed asset this line sells (v51, `domain::disposal`)
+    pub anlage_id: Option<i64>,
 }
 
 impl InvoiceLine {
@@ -580,12 +582,13 @@ pub(crate) async fn header(tx: &mut Tx, ext: &Ext, id: i64, lock: bool) -> Resul
 pub(crate) async fn lines(tx: &mut Tx, id: i64) -> Result<Vec<InvoiceLine>> {
     let b = tx.backend;
     let sql = format!(
-        "SELECT ID, Nr, Bezeichnung, Beschreibung, {}, Einheit, {}, {}, USt_Kategorie, UstSatz_ID, {}, BauteilVariante_ID, ProjektPos_ID \
+        "SELECT ID, Nr, Bezeichnung, Beschreibung, {}, Einheit, {}, {}, USt_Kategorie, UstSatz_ID, {}, BauteilVariante_ID, ProjektPos_ID, {} AS Anlage_ID \
          FROM elager_rechnungpos WHERE Rechnung_ID = ? ORDER BY Nr, ID",
         dcol(b, "Menge"),
         dcol(b, "Einzelpreis"),
         dcol(b, "USt_Satz"),
-        dcol(b, "Netto")
+        dcol(b, "Netto"),
+        if super::disposal::has_line_column(&tx.schema) { "Anlage_ID" } else { "NULL" }
     );
     let rows = tx.query(&sql, &[Value::Int(id)]).await?;
     rows.iter()
@@ -604,6 +607,7 @@ pub(crate) async fn lines(tx: &mut Tx, id: i64) -> Result<Vec<InvoiceLine>> {
                 netto: dec(r, "netto")?.unwrap_or_default().round_dp(2),
                 bauteilvariante_id: r.int("bauteilvariante_id"),
                 projektpos_id: r.int("projektpos_id"),
+                anlage_id: r.int("anlage_id"),
             })
         })
         .collect()
@@ -1000,6 +1004,10 @@ pub struct LineInput {
     pub bauteilvariante_id: Option<i64>,
     #[serde(default)]
     pub projektpos_id: Option<i64>,
+    /// sells this fixed asset (v51; quantity 1, small business only): its
+    /// amount is booked on "Erlöse aus Anlagenverkäufen", the issue disposes of it
+    #[serde(default)]
+    pub anlage_id: Option<i64>,
 }
 
 /// Changes of a draft; missing fields stay, `null` clears.
@@ -1114,6 +1122,7 @@ pub(crate) async fn project_lines(tx: &mut Tx, id: i64, which: ProjectLines, c: 
         ProjectLines::Geraet => {
             let variante = text(&p, "variante");
             out.push(LineInput {
+                anlage_id: None,
                 bezeichnung: text(&p, "bezeichnung"),
                 beschreibung: (!variante.is_empty()).then_some(variante),
                 menge: Decimal::ONE,
@@ -1161,6 +1170,7 @@ pub(crate) async fn project_lines(tx: &mut Tx, id: i64, which: ProjectLines, c: 
                 };
                 let menge = from_float(r.float("menge"));
                 out.push(LineInput {
+                    anlage_id: None,
                     bezeichnung: name,
                     beschreibung: (!detail.is_empty()).then(|| detail.join(", ")),
                     menge: if menge.is_zero() { Decimal::ONE } else { menge },
@@ -1227,15 +1237,14 @@ async fn write_lines(tx: &mut Tx, id: i64, input: &[LineInput], c: &Company, on:
             return Err(invalid(format!("Position {nr}: Einzelpreis ist negativ (für Abzüge eine negative Menge eingeben)")));
         }
         let (kat, satz, ust_id) = line_vat(tx, l, c, on).await?;
-        tx.execute_owned(
-            &format!(
-                "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, USt_Satz, USt_Kategorie, \
-                 UstSatz_ID, Netto, BauteilVariante_ID, ProjektPos_ID) VALUES (?, ?, ?, ?, {qty}, ?, {qty}, {pct}, ?, ?, {money}, ?, ?)",
-                qty = decimal::param(Scale::Qty),
-                pct = decimal::param(Scale::Pct),
-                money = decimal::param(Scale::Money)
-            ),
-            vec![
+        if let Some(a) = l.anlage_id {
+            super::disposal::check_line_tx(tx, nr, a, menge).await?;
+            if !c.kleinunternehmer {
+                return Err(invalid(format!("Position {nr}: {}", super::disposal::REGULAR_REFUSED)));
+            }
+        }
+        let (asset_col, asset_val) = if super::disposal::has_line_column(&tx.schema) { (", Anlage_ID", ", ?") } else { ("", "") };
+        let mut vals = vec![
                 Value::Int(id),
                 Value::Int(nr),
                 Value::Text(name.to_string()),
@@ -1249,7 +1258,19 @@ async fn write_lines(tx: &mut Tx, id: i64, input: &[LineInput], c: &Company, on:
                 dval(einvoice::round2(menge * preis)),
                 opt_int(l.bauteilvariante_id),
                 opt_int(l.projektpos_id),
-            ],
+            ];
+        if !asset_col.is_empty() {
+            vals.push(opt_int(l.anlage_id));
+        }
+        tx.execute_owned(
+            &format!(
+                "INSERT INTO elager_rechnungpos (Rechnung_ID, Nr, Bezeichnung, Beschreibung, Menge, Einheit, Einzelpreis, USt_Satz, USt_Kategorie, \
+                 UstSatz_ID, Netto, BauteilVariante_ID, ProjektPos_ID{asset_col}) VALUES (?, ?, ?, ?, {qty}, ?, {qty}, {pct}, ?, ?, {money}, ?, ?{asset_val})",
+                qty = decimal::param(Scale::Qty),
+                pct = decimal::param(Scale::Pct),
+                money = decimal::param(Scale::Money)
+            ),
+            vals,
         )
         .await?;
     }
@@ -1700,6 +1721,8 @@ async fn issue_in_tx(tx: &mut Tx, ext: &Ext, store: &Store, actor: &Actor, id: i
     // cancellation is booked by `cancel_now` on the original
     if !storno && super::journal::available(&tx.schema) {
         super::journal::sync_invoice(tx, actor, id).await?;
+        // lines selling a fixed asset: its disposal (v51)
+        super::disposal::by_invoice_tx(tx, actor, id, &nummer, today, small).await?;
     }
     Ok((Issued { id, nummer, datei, sha256, summe_brutto: t.brutto, warnungen }, written))
 }
@@ -1783,6 +1806,8 @@ async fn cancel_now(db: &Db, store: &Store, actor: &Actor, id: i64) -> Result<Is
     // the journal: reverse the issue bookings (booked first if the invoice predates J1)
     if super::journal::available(&tx.schema) {
         super::journal::sync_invoice(&mut tx, actor, id).await?;
+        // a fixed asset sold by the invoice is active again (v51)
+        super::disposal::on_invoice_cancel_tx(&mut tx, actor, id, super::today()).await?;
     }
     tx.commit().await?;
     written.keep();

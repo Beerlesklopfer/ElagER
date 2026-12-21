@@ -148,11 +148,13 @@ SKR03;2120;Zinsaufwendungen für langfristige Verbindlichkeiten;aufwand;2;;scka
 SKR03;2121;Zinsaufwendungen für KFZ Finanzierung;aufwand;2;;gnucash
 SKR03;2150;Diskontaufwendungen;aufwand;2;;scka
 SKR03;2300;Sonstige Aufwendungen für betrieblich veranlasste Abgaben;aufwand;2;;scka
+SKR03;2310;Anlagenabgänge Sachanlagen (Restbuchwert);aufwand;2;Restbuchwert der ausgeschiedenen Anlagegüter;elager;1
 SKR03;2400;Forderungsverluste;aufwand;2;;scka
 SKR03;2500;Außerordentliche Aufwendungen;aufwand;2;;scka
 SKR03;2600;Steuern vom Einkommen und Ertrag;aufwand;2;;scka
 SKR03;2650;Körperschaftsteuer;aufwand;2;;scka
 SKR03;2700;Sonstige Zinsen und ähnliche Erträge;ertrag;2;;scka
+SKR03;2742;Versicherungsentschädigungen und Schadenersatzleistungen;ertrag;2;;elager;1
 SKR03;3000;Roh-, Hilfs- und Betriebsstoffe;aufwand;3;;scka
 SKR03;3100;Fremdleistungen;aufwand;3;Bezogene Fremdleistungen;elager
 SKR03;3120;Bauleistungen eines im Inland ansässigen Unternehmers 19% Vorsteuer und 19% Umsatzsteuer;aufwand;3;;scka
@@ -229,6 +231,7 @@ SKR03;4806;Wartungskosten für Software;aufwand;4;;scka
 SKR03;4822;Abschreibungen auf Sachanlagen;aufwand;4;;scka
 SKR03;4824;Abschreibungen auf immaterielle Vermögensgegenstände;aufwand;4;;scka
 SKR03;4830;Abschreibungen auf Sachanlagen;aufwand;4;AfA auf bewegliche Wirtschaftsgüter;elager;1
+SKR03;4840;Außerplanmäßige Abschreibungen auf Sachanlagen;aufwand;4;AfA auf bewegliche Wirtschaftsgüter;elager;1
 SKR03;4855;Sofortabschreibung geringwertiger Wirtschaftsgüter;aufwand;4;;elager
 SKR03;4900;Sonstige betriebliche Aufwendungen;aufwand;4;;scka
 SKR03;4905;Sonstige Aufwendungen betrieblich und regelmäßig;aufwand;4;;scka
@@ -301,7 +304,9 @@ SKR03;8750;Kapitalerträge;ertrag;8;;scka
 SKR03;8760;Erträge aus Beteiligungen;ertrag;8;;scka
 SKR03;8800;Erlöse Abfallverwertung;ertrag;8;;scka
 SKR03;8820;Erträge aus der Auflösung von Rückstellungen;ertrag;8;;scka
+SKR03;8829;Erlöse aus Verkäufen Sachanlagevermögen;ertrag;8;Veräußerung oder Entnahme von Anlagevermögen;elager;1
 SKR03;8900;Private Kfz-Nutzung;ertrag;8;;scka
+SKR03;8905;Entnahme von Gegenständen ohne USt;ertrag;8;Veräußerung oder Entnahme von Anlagevermögen;elager;1
 SKR03;8910;Private Telefonnutzung;ertrag;8;;scka
 SKR03;8920;Verwendung von Gegenständen für Zwecke außerhalb des Unternehmens;ertrag;8;;scka
 SKR03;8940;Erträge aus Kursdifferenzen;ertrag;8;;scka

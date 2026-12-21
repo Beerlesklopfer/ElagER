@@ -56,6 +56,7 @@ async fn setup(small_business: bool) -> (tempfile::TempDir, Db, Store) {
 
 fn li(name: &str, menge: &str, preis: &str) -> LineInput {
     LineInput {
+        anlage_id: None,
         bezeichnung: name.into(),
         beschreibung: None,
         menge: d(menge),
@@ -851,6 +852,9 @@ async fn server_suite(db: &Db) {
 
     // v47: fixed assets and the yearly depreciation run
     Box::pin(crate::domain::fixedassets::tests::server_suite(db, &store)).await;
+
+    // v51: disposals of fixed assets (sale by invoice and directly, scrapping, loss, withdrawal)
+    Box::pin(crate::domain::disposal::tests::server_suite(db, &store)).await;
 
     // v48: the chart administration (rename, own accounts, deactivate, sync, CSV)
     Box::pin(crate::domain::chart::tests::server_suite(db)).await;

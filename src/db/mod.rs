@@ -13,6 +13,7 @@ pub mod crud;
 pub mod decimal;
 pub mod ddl;
 pub mod ddl_ab;
+pub mod ddl_abgang;
 pub mod ddl_anlage;
 pub mod ddl_backup;
 pub mod ddl_bank;

@@ -8,6 +8,7 @@
 # WE/RE (19.12.2026): we_re_verrechnung für Wareneingang ohne Rechnung (SKR03 1792 / SKR04 3630 Sonstige Verrechnungskonten (Interimskonto); kein eigenes WE/RE-Konto im Standard, Steuerberater prüft).
 # Anlagevermögen (20.12.2026): anlage = Anlagekonto (SKR03 0490 / SKR04 0690 Sonstige Betriebs- und Geschäftsausstattung), afa = Abschreibungen (SKR03 4830 / SKR04 6220); SKR03-Nummern nach DATEV-Systematik, die lokale Quelle (scka) nennt 0490/4830 anders: Steuerberater prüft.
 # Vorkasse (20.12.2026): anzahlung = Geleistete Anzahlungen auf Vorräte (SKR03 1510 / SKR04 1180) für Zahlungen vor der Rechnung; Kleinunternehmer ohne Vorsteuer, daher nicht die Konten „… 19 % Vorsteuer“ (SKR03 1518 / SKR04 1186). SKR04 gegen die GnuCash-Vorlage geprüft, SKR03 1510 nach DATEV-Systematik (scka nennt 1510 anders): Steuerberater prüft.
+# Anlagenabgänge (21.12.2026): anlage_erloes 8829, anlage_abgang 2310 (Restbuchwert), anlage_afaa 4840 (außerplanmäßige AfA), entnahme_gegenstand 8905, anlage_entschaedigung 2742; nach DATEV-Systematik in Entsprechung zu den SKR04-Konten der GnuCash-Vorlage, in keiner lokalen Quelle für SKR03 belegt (scka nennt 8700 „Erlöse aus Anlagenverkäufen“, nach DATEV Erlösschmälerungen). Buchgewinn/Buchverlust-Konten der DATEV nicht unterschieden. Steuerberater prüft.
 Kontenrahmen;Buchungsfall;Konto;Bezeichnung
 SKR03;erloese_kleinunternehmer;8195;Erlöse als Kleinunternehmer i. S. d. § 19 Abs. 1 UStG
 SKR03;erloese_19;8400;Erlöse 19 % USt
@@ -43,3 +44,8 @@ SKR03;we_re_verrechnung;1792;WE/RE-Verrechnung (Wareneingang ohne Rechnung, Steu
 SKR03;anlage;0490;Sonstige Betriebs- und Geschäftsausstattung (Steuerberater prüft)
 SKR03;afa;4830;Abschreibungen auf Sachanlagen (Steuerberater prüft)
 SKR03;anzahlung;1510;Geleistete Anzahlungen auf Vorräte (Vorkasse, Steuerberater prüft)
+SKR03;anlage_erloes;8829;Erlöse aus Verkäufen Sachanlagevermögen (Anlagenverkauf, Steuerberater prüft)
+SKR03;anlage_abgang;2310;Anlagenabgänge Sachanlagen (Restbuchwert, Steuerberater prüft)
+SKR03;anlage_afaa;4840;Außerplanmäßige Abschreibungen auf Sachanlagen (Verlust, Defekt, Steuerberater prüft)
+SKR03;entnahme_gegenstand;8905;Entnahme von Gegenständen ohne USt (Entnahme ins Privatvermögen, Steuerberater prüft)
+SKR03;anlage_entschaedigung;2742;Versicherungsentschädigungen und Schadenersatzleistungen (Steuerberater prüft)
