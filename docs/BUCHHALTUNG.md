@@ -1448,8 +1448,13 @@ freigegebenen Beleg bzw. die Auftragsnummer einer Bestellposition nennt, zu
 der noch kein Beleg freigegeben ist – nur noch **offene** Bestellungen: eine
 eingelagerte oder stornierte Position zählt nicht, ein Bestellschein nur mit
 mindestens einer offenen Position (oder ohne verknüpfte). Die Bestellsumme
-(netto, Preise laut Angebot) wird als **Brutto** verglichen: × 1,19, als
-Kleinunternehmer (`elager_firma`, heute) netto (Steuerberater prüft). Bestätigen mit dem Teil
+(netto, Preise laut Angebot) wird immer als **Brutto** verglichen, auch als
+Kleinunternehmer (der Lieferant berechnet ihm trotzdem Umsatzsteuer): je
+Position mit Preis netto × (1 + Steuersatz), auf Cent gerundet, summiert;
+Treffer (Konfidenz 75) bei höchstens 1 Cent Abweichung. Weder die Position
+des Bestellscheins noch das Lieferantenangebot speichert einen Steuersatz:
+jede Position nimmt den Regelsatz am Datum des Bestellscheins
+(`elager_ust_satz`), sonst 19 %. Bestätigen mit dem Teil
 `{art: "vorkasse", …Bezug}` (gespeichert als Teil der Art `vorlage` mit
 Vorlage `vorkasse`, weil die Art-Prüfung der Teile-Tabelle auf SQLite nicht
 änderbar ist) oder über „Mit Vorlage buchen“ → Vorkasse (Lieferant und
@@ -1989,4 +1994,4 @@ anzeigen ist noch offen.
 42. AfA in einem festgeschriebenen Jahr: der Lauf dieses Jahres wird abgelehnt; die AfA bucht der Lauf des ersten offenen Jahres danach (Hinweis „nachgeholt“). Ob eine so nachgeholte AfA steuerlich in diesem Jahr anzusetzen ist: Steuerberater prüft. Die AfA folgt dem Jahr der Anlagebuchung (Journaldatum), nicht dem Belegdatum – bei Rechnung im Dezember und Zahlung bzw. verschobener Freigabe im Januar also dem Folgejahr; ob das zum Zeitpunkt der Anschaffung (Lieferung) passt: Steuerberater prüft.
 43. Vorkasse (v49): Konten SKR03 1510 / SKR04 1180 „Geleistete Anzahlungen auf Vorräte“ (ohne Vorsteuer, Kleinunternehmer), Ausgabe in der EÜR im Monat der Zahlung auch ohne verrechneten Beleg (Stand am Ende des Auswertungszeitraums), Vorkasse für ein Anlagegut nur mit Kennzeichen `Anlage` keine Ausgabe (ohne Kennzeichen im Vorjahr gezahlt und im Folgejahr als Anlage verrechnet: Ausgabe im Zahlungsjahr und AfA – Hinweis), Zählen im Ergebnis je Projekt zum Verrechnungstag: Steuerberater prüft.
 44. Erhaltene Anzahlungen von Kunden (Vorauszahlung auf eine eigene Rechnung): weiter nicht gebucht.
-45. Vorkasse: Erstattet der Lieferant den nicht verbrauchten Rest einer Vorkasse, gibt es noch keine Buchung dafür (nur Storno der ganzen Vorkasse); die Bank-Vorschläge vergleichen die Bestellsumme brutto mit 19 % (7 % und gemischte Sätze nicht): Steuerberater prüft.
+45. Vorkasse: Erstattet der Lieferant den nicht verbrauchten Rest einer Vorkasse, gibt es noch keine Buchung dafür (nur Storno der ganzen Vorkasse); die Bank-Vorschläge vergleichen die Bestellsumme brutto mit dem Regelsatz je Position, weil weder Bestellposition noch Lieferantenangebot einen Steuersatz speichern (eine 7-%-Position, z. B. Bücher, trifft nicht genau): Steuerberater prüft.

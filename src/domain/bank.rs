@@ -1201,9 +1201,12 @@ async fn transits_tx(tx: &mut Tx) -> Result<Vec<Transit>> {
 /// supplier's order numbers of order lines – still open (an order line not
 /// stored or cancelled; a purchase order with such a line or without any)
 /// and without a released document of that purchase order or order number.
-/// The sum of a purchase order is net (prices of the offers): compared as
-/// gross, net × 1.19 – net when the own business is a Kleinunternehmer
-/// (`elager_firma`, today; Steuerberater prüft).
+/// The lines of a purchase order are net (prices of the offers); suppliers
+/// charge VAT to a Kleinunternehmer too, so the payment is always compared
+/// with the gross: the sum of each priced line's net × (1 + its rate), each
+/// line rounded to cents. Neither a purchase order line nor a supplier offer
+/// stores a rate: every line takes the standard rate valid on the order's
+/// date (`elager_ust_satz`), else 19 %.
 async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
     let mut out = Vec::new();
     let mut invoiced_po: BTreeSet<i64> = BTreeSet::new();
@@ -1217,13 +1220,23 @@ async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
         }
     }
     let done = format!("({}, {})", super::codes::BEST_EINGELAGERT, super::codes::BEST_STORNIERT);
-    let small = sales_company::valid_on_tx(tx, super::today(), false).await?.is_some_and(|c| c.kleinunternehmer);
-    let gross = |net: Decimal| match small {
-        true => net,
-        false => net * Decimal::new(119, 2),
-    };
     let po = super::purchase_order::TABLE;
     if tx.schema.has_table(po) {
+        // the net line totals of the sent purchase orders
+        let mut nets: HashMap<i64, Vec<Decimal>> = HashMap::new();
+        if tx.schema.has_table(super::purchase_order::POS) {
+            let sql = format!(
+                "SELECT p.Bestellung_ID, {} FROM {} p JOIN {po} b ON b.ID = p.Bestellung_ID WHERE b.Status = 'versendet' AND p.Gesamt IS NOT NULL",
+                dcol(tx.backend, "p.Gesamt"),
+                super::purchase_order::POS
+            );
+            for r in tx.query(&sql, &[]).await? {
+                if let (Some(b), Some(n)) = (r.int("bestellung_id"), dec(&r, "gesamt")?) {
+                    nets.entry(b).or_default().push(n);
+                }
+            }
+        }
+        let mut rates: HashMap<NaiveDate, Decimal> = HashMap::new();
         // purchase orders whose order lines are all stored or cancelled
         let mut closed: BTreeSet<i64> = BTreeSet::new();
         if tx.schema.has_table(super::purchase_order::POS) && tx.schema.has_table("bestellen") {
@@ -1237,13 +1250,28 @@ async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
                 }
             }
         }
-        let sql = format!("SELECT b.ID, b.Nummer, b.Adr_ID, COALESCE(b.Lieferant_Name, a.Firma, a.Bezeichnung) AS partner, {} FROM {po} b LEFT JOIN adr a ON a.ID = b.Adr_ID WHERE b.Status = 'versendet'", dcol(tx.backend, "b.Summe"));
+        let sql = format!("SELECT b.ID, b.Nummer, b.Datum, b.Adr_ID, COALESCE(b.Lieferant_Name, a.Firma, a.Bezeichnung) AS partner, {} FROM {po} b LEFT JOIN adr a ON a.ID = b.Adr_ID WHERE b.Status = 'versendet'", dcol(tx.backend, "b.Summe"));
         for r in tx.query(&sql, &[]).await? {
             let (Some(id), Some(adr)) = (r.int("id"), r.int("adr_id")) else { continue };
             if invoiced_po.contains(&id) || closed.contains(&id) {
                 continue;
             }
-            out.push(OrderRef { nummer: text(&r, "nummer"), bestellung_id: Some(id), adr_id: adr, partner: text(&r, "partner"), summe: dec(&r, "summe")?.map(gross) });
+            let on = date(&r, "datum").unwrap_or_else(super::today);
+            let rate = match rates.get(&on) {
+                Some(v) => *v,
+                None => {
+                    let v = standard_rate(tx, on).await?;
+                    rates.insert(on, v);
+                    v
+                }
+            };
+            // the priced lines; a purchase order without them: its stored sum
+            let lines = match nets.remove(&id) {
+                Some(l) => l,
+                None => dec(&r, "summe")?.into_iter().collect(),
+            };
+            let summe = (!lines.is_empty()).then(|| lines.iter().map(|n| gross_of(*n, rate)).sum());
+            out.push(OrderRef { nummer: text(&r, "nummer"), bestellung_id: Some(id), adr_id: adr, partner: text(&r, "partner"), summe });
         }
     }
     if tx.schema.has_table("bestellen") {
@@ -1263,6 +1291,25 @@ async fn order_refs(tx: &mut Tx) -> Result<Vec<OrderRef>> {
         }
     }
     Ok(out)
+}
+
+/// Gross of the net line total `net` at `rate` percent, rounded to cents.
+pub(crate) fn gross_of(net: Decimal, rate: Decimal) -> Decimal {
+    decimal::fixed(net * (Decimal::ONE + rate / Decimal::ONE_HUNDRED), Scale::Money)
+}
+
+/// The standard VAT rate (percent) valid on `on`, else 19.
+async fn standard_rate(tx: &mut Tx, on: NaiveDate) -> Result<Decimal> {
+    let stored = match tx.schema.has_table("elager_ust_satz") {
+        true => super::sales::vat_rate(tx, "S", super::sales::LEVEL_NORMAL, on).await?.map(|v| v.rate),
+        false => None,
+    };
+    Ok(stored.unwrap_or(Decimal::new(19, 0)))
+}
+
+/// A payment matches a gross order sum within a cent (each line is rounded).
+pub(crate) fn same_gross(summe: Decimal, amount: Decimal) -> bool {
+    (decimal::fixed(summe, Scale::Money) - decimal::fixed(amount, Scale::Money)).abs() <= Decimal::new(1, 2)
 }
 
 impl Transit {
@@ -1470,7 +1517,7 @@ impl Context {
                 if !named {
                     continue;
                 }
-                let exact = o.summe.is_some_and(|s| decimal::fixed(s, Scale::Money) == decimal::fixed(amount, Scale::Money));
+                let exact = o.summe.is_some_and(|s| same_gross(s, amount));
                 let what = if o.bestellung_id.is_some() { "Bestellung" } else { "Auftragsnummer" };
                 out.push(Suggestion {
                     art: PREPAY.into(),

@@ -500,16 +500,19 @@ async fn bank_line_as_prepayment() {
 
 /// Bank suggestions for prepayments: only orders still open (a stored or
 /// cancelled order line is none) without a released document; the amount
-/// compared with the gross sum of the purchase order (regular taxation:
-/// net × 1.19).
+/// compared with the gross sum of the purchase order – also for a
+/// Kleinunternehmer (suppliers charge VAT to it): each line's net × 1.19,
+/// rounded per line, matched within a cent.
 #[tokio::test]
 async fn bank_suggests_open_orders_gross() {
     use crate::domain::bank::tests::{camt, e};
-    let (_dir, db) = setup(false, "2020-01-01").await;
+    // a Kleinunternehmer: the supplier's invoice still carries VAT
+    let (_dir, db) = setup(true, "2020-01-01").await;
     let a = actor();
     let f = fx(&db, &a, "Brutto").await;
     let l1 = line_at(&db, &f, 1.0, 5.0, Some(10.0), "PO-OPEN-1").await;
-    let be = order(&db, &a, &[l1]).await;
+    let l3 = line_at(&db, &f, 1.0, 5.0, Some(1.25), "PO-OPEN-1").await;
+    let be = order(&db, &a, &[l1, l3]).await;
     let nummer = crate::domain::purchase_order::get(&db, be).await.unwrap().nummer;
     let l2 = line_at(&db, &f, 1.0, 5.0, Some(4.0), "AUF-DONE-2").await;
     db.execute_raw(&format!("UPDATE bestellen SET Status = {} WHERE ID = {l2}", crate::domain::codes::BEST_EINGELAGERT)).await.unwrap();
@@ -519,9 +522,14 @@ async fn bank_suggests_open_orders_gross() {
         crate::domain::bankimport::tests::OWN_IBAN,
         "vk2",
         "100.00",
-        "83.34",
+        "61.72",
         today,
-        &[e("-11.90", before, None, Some("Versand"), None, &format!("Bestellung {nummer}")), e("-4.76", before, None, Some("Versand"), None, "Order AUF-DONE-2")],
+        // 10.00 + 1.25 net: 11.90 + 1.49 gross (per line; 13.3875 on the total)
+        &[
+            e("-13.40", before, None, Some("Versand"), None, &format!("Bestellung {nummer}")),
+            e("-4.76", before, None, Some("Versand"), None, "Order AUF-DONE-2"),
+            e("-20.12", before, None, Some("Versand"), None, &format!("Bestellung {nummer} Teil")),
+        ],
     );
     let r = bank::import(&db, &a, "vk2.xml", file, &bank::ImportInput { konto: Some("bank".into()), ..Default::default() }).await.unwrap();
     let get_lines = || {
@@ -534,13 +542,29 @@ async fn bank_suggests_open_orders_gross() {
     };
     let ls = get_lines().await;
     let s = ls[0].vorschlaege.iter().find(|s| s.art == bank::PREPAY).unwrap_or_else(|| panic!("{:?}", ls[0].vorschlaege));
-    assert_eq!((s.konfidenz, s.offen), (75, d("11.90")), "{s:?}");
+    // 13.40 against 13.39: within a cent
+    assert_eq!((s.konfidenz, s.offen), (75, d("13.39")), "{s:?}");
     assert!(s.grund.contains("Betrag stimmt"), "{}", s.grund);
     assert!(!ls[1].vorschlaege.iter().any(|s| s.art == bank::PREPAY), "stored order line: {:?}", ls[1].vorschlaege);
+    // another amount: still the order, without the exact match
+    let s = ls[2].vorschlaege.iter().find(|s| s.art == bank::PREPAY).unwrap_or_else(|| panic!("{:?}", ls[2].vorschlaege));
+    assert_eq!((s.konfidenz, s.offen), (65, d("13.39")), "{s:?}");
     // all lines of the purchase order stored: no longer suggested
-    db.execute_raw(&format!("UPDATE bestellen SET Status = {} WHERE ID = {l1}", crate::domain::codes::BEST_EINGELAGERT)).await.unwrap();
+    db.execute_raw(&format!("UPDATE bestellen SET Status = {} WHERE ID IN ({l1}, {l3})", crate::domain::codes::BEST_EINGELAGERT)).await.unwrap();
     let ls = get_lines().await;
     assert!(!ls[0].vorschlaege.iter().any(|s| s.art == bank::PREPAY), "{:?}", ls[0].vorschlaege);
+}
+
+/// Gross per line at its own rate, rounded to cents; mixed rates add up line
+/// by line; a payment matches within a cent.
+#[test]
+fn gross_per_line_and_rate() {
+    use crate::domain::bank::{gross_of, same_gross};
+    let lines = [(d("10.00"), d("19")), (d("10.00"), d("7")), (d("1.25"), d("19"))];
+    let sum: Decimal = lines.iter().map(|(n, r)| gross_of(*n, *r)).sum();
+    assert_eq!(sum, d("24.09"));
+    assert!(same_gross(sum, d("24.10")) && same_gross(sum, d("24.08")));
+    assert!(!same_gross(sum, d("24.11")));
 }
 
 /// The order list shows a prepayment once: on its own line, else on the
