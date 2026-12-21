@@ -64,3 +64,21 @@ export function liveReload(kinds, reload, { dirty = () => false, onstale = () =>
     else reload(batch);
   }, opts);
 }
+
+/**
+ * Does a batch touch the part shown in a part window (`id`, its data `d` from GET /parts/:id):
+ * the part itself, one of its variants, storage places or orders. A row of these tables not
+ * known yet (an id above the part's own ones: ids grow) may be a new variant, place or order of
+ * this part and counts too; journal rows (bauteilbewegung) come with their storage place.
+ */
+export function partTouched(batch, id, d) {
+  if (batch.all) return true;
+  const ids = (list) => (list ?? []).map((x) => x.id).filter((x) => x != null);
+  const own = { bauteil: [id], bauteilvariante: ids(d?.varianten), bauteilkiste: ids(d?.lager), bestellen: ids(d?.bestellungen) };
+  return batch.changes.some((c) => {
+    const mine = own[c.table];
+    if (!mine) return false;
+    if (c.id == null || mine.includes(c.id)) return true;
+    return c.table !== 'bauteil' && c.id > Math.max(0, ...mine);
+  });
+}

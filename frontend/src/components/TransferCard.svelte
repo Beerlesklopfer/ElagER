@@ -28,7 +28,7 @@
     error = '';
     try {
       const v = await api.post('/ai/transfer/check', { card: transferOf(view) });
-      view = { ...v, kind: 'transfer', state: view.state ?? '' };
+      view = { ...v, kind: 'transfer', card_id: view.card_id, state: view.state ?? '' };
       confirm = false;
     } catch (e) { error = e.message; }
   }
@@ -47,12 +47,19 @@
     busy = true;
     error = '';
     try {
-      const r = await api.post('/ai/transfer', { card: transferOf(view), confirm_occupied: confirm });
+      const r = await api.post('/ai/transfer', { card: transferOf(view), confirm_occupied: confirm, card_id: view.card_id });
       view.state = 'stored';
       view.result = r.text;
       window.dispatchEvent(new Event('elager:stock'));
       ondone?.(r);
-    } catch (e) { error = e.message; } finally { busy = false; }
+    } catch (e) {
+      // run before (another tab, another workstation, a save that got lost): shown as done
+      if (e.code === 'card_executed') {
+        view.state = 'stored';
+        view.result = e.data?.result || e.message;
+        onstate?.();
+      } else error = e.message;
+    } finally { busy = false; }
   }
   function discard() { view.state = 'discarded'; onstate?.(); }
   const id = (f) => `${uid}-${f}`;

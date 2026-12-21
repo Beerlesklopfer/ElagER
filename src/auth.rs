@@ -1321,6 +1321,17 @@ impl Auth {
         }
     }
 
+    /// Is the browser session `id` still open (not logged out, idle or too old)?
+    /// Unlike [`Auth::lookup`] this does not count as use (a passive tab
+    /// checking it would keep the session alive forever).
+    pub fn is_open(&self, id: &str) -> bool {
+        if id.len() != 64 {
+            return false;
+        }
+        let m = self.sessions.lock().unwrap();
+        m.get(&key_of(id)).is_some_and(|s| s.cli.is_none() && s.last.elapsed() < IDLE && s.created.elapsed() < MAX_AGE)
+    }
+
     /// The user of a valid browser session (cookie); refreshes user, role and
     /// rights from the database now and then (a disabled or deleted user ends the session).
     pub async fn lookup(&self, db: &Db, id: &str) -> Option<SessionUser> {

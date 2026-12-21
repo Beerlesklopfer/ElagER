@@ -651,7 +651,11 @@ mod tests {
         let st = chat_state(dir.path(), &format!("[KI Claude]\nTyp=Anthropic\nUrl={url}\nApiKey=k-123\nModell1=claude-opus-5-5\n")).await;
         let r = chat(&st, ChatReq { messages: vec![Msg { role: "user".into(), content: "24 Pol, 20 Stk, bitte einlagern".into(), images: vec![] }], ..ask() }).await.unwrap();
         assert_eq!(r.cards.len(), 2);
-        let crate::domain::storein::Proposal::StoreIn(c) = &r.cards[0] else { panic!("{:?}", r.cards[0]) };
+        let crate::domain::storein::Proposal::StoreIn(c) = &r.cards[0].proposal else { panic!("{:?}", r.cards[0]) };
+        // every card has its own id (it runs once)
+        assert_eq!(r.cards[0].card_id.len(), 32);
+        assert_ne!(r.cards[0].card_id, r.cards[1].card_id);
+        assert_eq!(serde_json::to_value(&r.cards[0]).unwrap()["card_id"], r.cards[0].card_id.as_str());
         assert_eq!(c.card.quantity, Some(20.0));
         assert_eq!(c.card.compartment.as_deref(), Some("07"));
         // the transfer card: shown with its kind (the place does not exist here: a warning)

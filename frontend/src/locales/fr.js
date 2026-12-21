@@ -310,6 +310,7 @@ export default {
   'aiset.chat_days_hint': "Le serveur conserve les conversations du chat IA de la fenêtre caméra par utilisateur dans un fichier propre (sans images de caméra, pas dans la base EleLa) et les supprime ce nombre de jours après leur dernière modification. Vide : 30 jours. L’emplacement du fichier se règle dans elager.ini ([KI] ChatDatei).",
   'aiset.chat_days_err': "Jours : nombre entier de 1 à 3650",
   'aichat.placeholder': "Qu'est-ce que c'est ? Où le ranger ?",
+  'aichat.tab_suggest': "Tab : « {text} »",
   'aichat.with_pictures': "Envoyer l'image caméra",
   'aichat.not_configured': "Aucun serveur IA configuré. Le chat a besoin d'un serveur compatible OpenAI, p. ex. une IA locale.",
   'aichat.setup': "Configurer le chat IA",

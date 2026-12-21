@@ -5,9 +5,9 @@
   // here (all [KI <name>] servers, Claude included; remembered in this browser) with the
   // pictures of the running cameras. The model reads the inventory, searches the web, asks
   // back and proposes store-in cards; the user edits a card and runs it ("Einlagern").
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
-  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision, noteStored, noteTransferred, restoreChat, openConversation, persist } from '../lib/aichat.svelte.js';
+  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision, noteStored, noteTransferred, restoreChat, openConversation, persist, identity, checkOwner } from '../lib/aichat.svelte.js';
   import { choiceGroups, choiceLabel, choiceValue, parseChoice } from '../lib/aichoice.js';
   import { camera, takePictures, heldPictures, held, currentIndex } from '../lib/camera.svelte.js';
   import StoreInCard from './StoreInCard.svelte';
@@ -42,6 +42,12 @@
   // read again on every opening: a [KI] section added meanwhile shows up; the conversation
   // kept on the server comes back on the first opening in this tab (after F5, another PC)
   onMount(() => { loadEndpoints(); restoreChat(); });
+  // another login or token typed into the settings (no reload): the chat of the one before
+  // goes and the new owner's conversation comes
+  $effect(() => {
+    identity();
+    untrack(() => { if (checkOwner()) restoreChat(); });
+  });
   // older conversations of this user (newest first), the shown one marked
   const older = $derived(chat.conversations.filter((c) => c.messages > 0 || c.id === chat.conversationId));
   const when = (s) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '');
@@ -124,10 +130,21 @@
   const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const fmt = (x) => esc(x).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/`([^`\n]+)`/g, '<code>$1</code>');
 
+  // Tab in the empty input fills in the usual start ("Neues Bauteil "); with text Tab moves on
+  const suggestion = $derived(t('parts.new'));
+  const placeholder = $derived(`${t('aichat.placeholder')} · ${t('aichat.tab_suggest', { text: suggestion })}`);
   // Up/Down in the input: earlier questions; typing ends browsing
   function onkey(e) {
     // 229: IME still composing (Safari reports isComposing late); readonly while the chat is busy
     if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || chat.busy) return;
+    if (e.key === 'Tab') {
+      if (text !== '') return;
+      e.preventDefault();
+      text = `${suggestion} `;
+      history.reset();
+      tick().then(() => input?.setSelectionRange(text.length, text.length));
+      return;
+    }
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     const next = e.key === 'ArrowUp' ? history.up(text) : history.down();
     if (next == null) return;
@@ -189,7 +206,7 @@
       <p class="muted small">{t('aichat.intro')}</p>
     {/if}
     <form class="ask" onsubmit={submit}>
-      <input type="text" bind:this={input} bind:value={text} maxlength="1000" onkeydown={onkey} oninput={() => history.reset()} placeholder={t('aichat.placeholder')} aria-label={t('aichat.placeholder')} readonly={chat.busy} aria-busy={chat.busy} />
+      <input type="text" bind:this={input} bind:value={text} maxlength="1000" onkeydown={onkey} oninput={() => history.reset()} {placeholder} aria-label={t('aichat.placeholder')} readonly={chat.busy} aria-busy={chat.busy} />
       <button type="submit" class="btn primary" disabled={chat.busy || grabbing || (!text.trim() && !(withPics && canPics))} title={t('aichat.choice_hint', { choice: chosenLabel })}>{t('camera.ask_ai')}</button>
       {#if canOcr}<button type="button" class="btn" disabled={chat.busy || grabbing} aria-busy={chat.reading} title={t('aichat.ocr_hint', { model: ep.ocr_model })} onclick={ocr}>{t('aichat.ocr')}</button>{/if}
     </form>

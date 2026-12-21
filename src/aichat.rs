@@ -887,7 +887,7 @@ pub struct ChatReply {
     /// The model asks the user something (answer in the next message).
     pub question: bool,
     /// cards the model proposed (`propose_store_in`, `propose_transfer`); the user edits and runs them
-    pub cards: Vec<crate::domain::storein::Proposal>,
+    pub cards: Vec<crate::domain::storein::Proposed>,
     /// Tools used, for the user to follow: name and a short argument text.
     pub steps: Vec<J>,
     pub endpoint: String,
@@ -1415,7 +1415,7 @@ fn plain(e: TurnError) -> anyhow::Error {
 }
 
 /// Runs one tool call of the model (read-only tools, web search, a put-away proposal).
-async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mut Vec<crate::domain::storein::Proposal>) -> Result<J> {
+async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mut Vec<crate::domain::storein::Proposed>) -> Result<J> {
     match name {
         "web_search" => web_search(ini, args.get("query").and_then(J::as_str).unwrap_or("")).await,
         "free_compartments" => {
@@ -1426,14 +1426,14 @@ async fn run_tool(st: &Shared, ini: &ElagerIni, name: &str, args: &J, cards: &mu
             let card: crate::domain::storein::Card = serde_json::from_value(args.clone()).map_err(|e| anyhow!("Karte nicht lesbar: {e}"))?;
             let view = crate::domain::storein::check(&st.db, &card).await?;
             let v = json!({"ok": true, "shown_to_user": &view, "next": "Der Benutzer prüft die Karte und lagert per Knopf ein; nicht noch einmal fragen."});
-            cards.push(crate::domain::storein::Proposal::StoreIn(view));
+            cards.push(crate::domain::storein::Proposed::new(crate::domain::storein::Proposal::StoreIn(view)));
             Ok(v)
         }
         "propose_transfer" => {
             let card: crate::domain::storein::TransferCard = serde_json::from_value(args.clone()).map_err(|e| anyhow!("Karte nicht lesbar: {e}"))?;
             let view = crate::domain::storein::check_transfer(&st.db, &card).await?;
             let v = json!({"ok": true, "shown_to_user": &view, "next": "Der Benutzer prüft die Umlagerung und führt sie per Knopf aus; nicht noch einmal fragen."});
-            cards.push(crate::domain::storein::Proposal::Transfer(view));
+            cards.push(crate::domain::storein::Proposed::new(crate::domain::storein::Proposal::Transfer(view)));
             Ok(v)
         }
         // a datasheet in pieces that fit the cut tool result (a cut JSON loses the hint for the next pages)

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.fetch = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
-const { affects, applyChanges, watchChanges, liveReload } = await import('../../lib/changes.js');
+const { affects, applyChanges, watchChanges, liveReload, partTouched } = await import('../../lib/changes.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('a batch touches the kinds and rows asked for', () => {
@@ -43,4 +43,20 @@ test('quick batches arrive together; unsaved input gets a hint instead of a relo
   await wait(30);
   assert.equal(reloads, 1);
   off2();
+});
+
+test('a part window reloads for its own part, variants, places and orders only', () => {
+  const d = { varianten: [{ id: 20 }, { id: 21 }], lager: [{ id: 30 }], bestellungen: [{ id: 40 }] };
+  const b = (...changes) => ({ changes, all: false });
+  assert.ok(partTouched(b({ kind: 'part', table: 'bauteil', id: 10 }), 10, d));
+  assert.ok(!partTouched(b({ kind: 'part', table: 'bauteil', id: 11 }), 10, d), 'another part');
+  assert.ok(partTouched(b({ kind: 'variant', table: 'bauteilvariante', id: 21 }), 10, d));
+  assert.ok(!partTouched(b({ kind: 'variant', table: 'bauteilvariante', id: 5 }), 10, d), 'a variant of another part');
+  assert.ok(partTouched(b({ kind: 'variant', table: 'bauteilvariante', id: 99 }), 10, d), 'a new variant may be this part\'s');
+  assert.ok(partTouched(b({ kind: 'stock', table: 'bauteilkiste', id: 30 }), 10, d));
+  assert.ok(!partTouched(b({ kind: 'stock', table: 'bauteilkiste', id: 3 }, { kind: 'stock', table: 'bauteilbewegung', id: 500 }), 10, d), 'another part\'s stock and its journal');
+  assert.ok(partTouched(b({ kind: 'stock', table: 'bauteilkiste', id: null }), 10, d), 'some place');
+  assert.ok(partTouched(b({ kind: 'order', table: 'bestellen', id: 40 }), 10, d));
+  assert.ok(!partTouched(b({ kind: 'order', table: 'bestellen', id: 39 }), 10, d));
+  assert.ok(partTouched({ changes: [], all: true }, 10, d));
 });

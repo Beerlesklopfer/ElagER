@@ -310,6 +310,7 @@ export default {
   'aiset.chat_days_hint': "Der Server speichert die Gespräche des KI-Chats im Kamerafenster je Benutzer in einer eigenen Datei (ohne Kamerabilder, nicht in der EleLa-Datenbank) und löscht sie so viele Tage nach der letzten Änderung. Leer: 30 Tage. Wo die Datei liegt, steht in der elager.ini ([KI] ChatDatei).",
   'aiset.chat_days_err': "Tage: ganze Zahl von 1 bis 3650",
   'aichat.placeholder': "Was ist das? Wo einlagern?",
+  'aichat.tab_suggest': "Tab: „{text}“",
   'aichat.with_pictures': "Kamerabild mitsenden",
   'aichat.not_configured': "Noch kein KI-Server eingerichtet. Der Chat braucht einen OpenAI-kompatiblen Server, z. B. eine lokale KI.",
   'aichat.setup': "KI-Chat einrichten",

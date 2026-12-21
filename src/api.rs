@@ -79,6 +79,17 @@ impl IntoResponse for ApiError {
         if let Some(c) = e.downcast_ref::<stock::StockChanged>() {
             return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "stock_changed", "menge": c.menge }))).into_response();
         }
+        // a card of the AI chat ran before (other tab, other workstation): its read-back
+        if let Some(c) = e.downcast_ref::<crate::aichat::store::CardExecuted>() {
+            return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "card_executed", "result": c.result }))).into_response();
+        }
+        if e.downcast_ref::<crate::aichat::store::CardRunning>().is_some() {
+            return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "card_running" }))).into_response();
+        }
+        // a chat conversation saved meanwhile by another tab: reload and merge
+        if let Some(c) = e.downcast_ref::<crate::aichat::store::ConversationChanged>() {
+            return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "conversation_changed", "updated": c.updated }))).into_response();
+        }
         if let Some(f) = e.downcast_ref::<domain::projecttrash::NeedsForce>() {
             return (StatusCode::CONFLICT, Json(json!({ "error": format!("{e:#}"), "code": "needs_force", "revisions": f.revisions, "firmware": f.firmware }))).into_response();
         }
@@ -947,12 +958,15 @@ async fn ui_ws(State(st): State<Shared>, headers: HeaderMap, ws: axum::extract::
         return (StatusCode::FORBIDDEN, Json(json!({"error": "Fernsteuerung nur von der eigenen Oberfläche"}))).into_response();
     }
     // a logged-in tab needs no token in its hello and is its user's tab
-    let session = match crate::auth::cookie_value(&headers) {
-        Some(id) => st.auth.lookup(&st.db, &id).await,
+    let cookie = crate::auth::cookie_value(&headers);
+    let session = match &cookie {
+        Some(id) => st.auth.lookup(&st.db, id).await,
         None => None,
     };
+    // the session id only with a session (a passive tab ends with its logout)
+    let session_id = cookie.filter(|_| session.is_some());
     // live frames come as binary messages up to 1 MiB; text stays limited in serve_tab
-    ws.max_message_size(crate::uihub::WS_MESSAGE_MAX).max_frame_size(crate::uihub::WS_MESSAGE_MAX).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session))
+    ws.max_message_size(crate::uihub::WS_MESSAGE_MAX).max_frame_size(crate::uihub::WS_MESSAGE_MAX).on_upgrade(move |socket| crate::uihub::serve_tab(st, socket, session, session_id))
 }
 
 #[derive(Deserialize)]
@@ -4225,6 +4239,9 @@ struct StoreInB {
     /// the user agreed to a compartment holding another variant
     #[serde(default)]
     confirm_occupied: bool,
+    /// the id the server gave the card (`Proposed`): it runs once
+    #[serde(default)]
+    card_id: Option<String>,
 }
 
 /// Runs a store-in card of the AI chat (button „Einlagern“): one transaction as
@@ -4241,7 +4258,8 @@ async fn ai_store_in(State(st): State<Shared>, access: Access, User(a): User, Js
             .into());
         }
     }
-    Ok(Json(domain::storein::execute(&st.db, &a, &b.card, b.confirm_occupied).await?))
+    let owner = crate::aichat::store::owner(&access);
+    Ok(Json(st.chats.run_card(&st, &owner, b.card_id.as_deref(), domain::storein::execute(&st.db, &a, &b.card, b.confirm_occupied)).await?))
 }
 
 /// The card again after the user edited it (names, free compartment, warnings); reads only.
@@ -4255,12 +4273,16 @@ struct TransferB {
     /// the user agreed to a compartment holding another variant
     #[serde(default)]
     confirm_occupied: bool,
+    /// the id the server gave the card (`Proposed`): it runs once
+    #[serde(default)]
+    card_id: Option<String>,
 }
 
 /// Runs a transfer card of the AI chat (button „Umlagern“): one booking
-/// transaction as the logged-in user, journaled like `transfer_stock`.
-async fn ai_transfer(State(st): State<Shared>, User(a): User, Json(b): Json<TransferB>) -> R<domain::storein::Stored> {
-    Ok(Json(domain::storein::execute_transfer(&st.db, &a, &b.card, b.confirm_occupied).await?))
+/// transaction as the logged-in user, journaled like `transfer_stock`; each card once.
+async fn ai_transfer(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<TransferB>) -> R<domain::storein::Stored> {
+    let owner = crate::aichat::store::owner(&access);
+    Ok(Json(st.chats.run_card(&st, &owner, b.card_id.as_deref(), domain::storein::execute_transfer(&st.db, &a, &b.card, b.confirm_occupied)).await?))
 }
 
 /// The transfer card again after the user edited it; reads only.
@@ -4285,11 +4307,14 @@ async fn ai_conversation(State(st): State<Shared>, access: Access, Path(id): Pat
 #[derive(Deserialize)]
 struct ConversationB {
     messages: Vec<J>,
+    /// the `updated` the tab saw last: another one means another tab saved meanwhile (409)
+    #[serde(default)]
+    updated: Option<i64>,
 }
 
 /// Stores the messages of a conversation (all of them; pictures are left out).
 async fn ai_conversation_save(State(st): State<Shared>, access: Access, Path(id): Path<i64>, Json(b): Json<ConversationB>) -> R<crate::aichat::store::Summary> {
-    Ok(Json(st.chats.save(&st, &crate::aichat::store::owner(&access), id, &b.messages).await?))
+    Ok(Json(st.chats.save(&st, &crate::aichat::store::owner(&access), id, &b.messages, b.updated).await?))
 }
 
 async fn ai_conversation_delete(State(st): State<Shared>, access: Access, Path(id): Path<i64>) -> R<J> {
@@ -7888,6 +7913,137 @@ mod login_tests {
         let r = http(addr, "POST", "/api/logout", &anna_hdr, "").await;
         assert!(r.cookie().unwrap().contains("Max-Age=0"));
         assert_eq!(http(addr, "GET", "/api/overview", &anna_hdr, "").await.status, 401);
+    }
+
+    /// The next text message of a WebSocket (pings skipped), within 5 s.
+    async fn ws_text<S>(ws: &mut S) -> J
+    where
+        S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        use futures_util::StreamExt;
+        loop {
+            let m = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await.expect("a message in time").expect("socket open").unwrap();
+            if let tokio_tungstenite::tungstenite::Message::Text(t) = m {
+                return serde_json::from_str(&t).unwrap();
+            }
+        }
+    }
+
+    /// Passive tabs (live refresh, no remote control) on a network server: without
+    /// token only with a login; each hears only what its rights let it read; after the
+    /// logout it hears nothing more. With a token, a tab without login needs it.
+    #[tokio::test]
+    async fn passive_tabs_hear_changes_by_their_rights() {
+        use futures_util::SinkExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let st = state(db.clone(), false, None);
+        let addr = serve(st.clone()).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lars", "lager").await;
+        let origin = format!("http://{addr}");
+        let req = |addr: std::net::SocketAddr, cookie: Option<&str>| {
+            let mut r = format!("ws://{addr}/api/ui/ws").into_client_request().unwrap();
+            r.headers_mut().insert("Origin", format!("http://{addr}").parse().unwrap());
+            if let Some(c) = cookie {
+                r.headers_mut().insert("Cookie", c.parse().unwrap());
+            }
+            r
+        };
+        let hello = |token: &str| Message::text(json!({"type": "hello", "passive": true, "token": token}).to_string());
+        // no login, no token: refused
+        let (mut nobody, _) = tokio_tungstenite::connect_async(req(addr, None)).await.unwrap();
+        nobody.send(hello("")).await.unwrap();
+        assert_eq!(ws_text(&mut nobody).await["code"], "network");
+        // logged in: welcome as passive tab
+        let anna = login(addr, "Anna").await;
+        let lars = login(addr, "Lars").await;
+        let (mut a, _) = tokio_tungstenite::connect_async(req(addr, Some(&anna))).await.unwrap();
+        a.send(hello("")).await.unwrap();
+        assert_eq!(ws_text(&mut a).await, json!({"type": "welcome", "client_id": null, "passive": true}));
+        let (mut l, _) = tokio_tungstenite::connect_async(req(addr, Some(&lars))).await.unwrap();
+        l.send(hello("")).await.unwrap();
+        assert_eq!(ws_text(&mut l).await["passive"], true);
+        // a box and an order change: the admin hears both, the store keeper (no `bestellungen`) only the box
+        let mut tx = db.begin("t").await.unwrap();
+        let k = crate::db::crud::insert(&mut tx, "kiste", &crate::data! {"bezeichnung" => "ESP Module"}).await.unwrap();
+        tx.execute("DELETE FROM bestellen WHERE ID = -1", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        let m = ws_text(&mut a).await;
+        let kinds: Vec<&str> = m["changes"].as_array().unwrap().iter().map(|c| c["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"box") && kinds.contains(&"order"), "{m}");
+        let m = ws_text(&mut l).await;
+        assert_eq!(m["changes"], json!([{"kind": "box", "table": "kiste", "id": k}]), "{m}");
+        // an order change alone: nothing at all for the store keeper
+        let mut tx = db.begin("t").await.unwrap();
+        tx.execute("DELETE FROM bestellen WHERE ID = -2", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(ws_text(&mut a).await["changes"][0]["kind"], "order");
+        // logout: the next change closes the store keeper's tab instead of reaching it
+        let r = http(addr, "POST", "/api/logout", &[("Cookie", lars.as_str()), ("Origin", origin.as_str())], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let mut tx = db.begin("t").await.unwrap();
+        crate::db::crud::update(&mut tx, "kiste", k, &crate::data! {"bezeichnung" => "ESP"}).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(ws_text(&mut l).await["code"], "session");
+        assert_eq!(ws_text(&mut a).await["changes"][0]["kind"], "box", "the other session goes on");
+
+        // with a token: a tab without login needs it
+        let dir2 = tempfile::tempdir().unwrap();
+        let st2 = state(crate::db::test_db(dir2.path()).await, false, Some("geheim"));
+        let addr2 = serve(st2).await;
+        let (mut t, _) = tokio_tungstenite::connect_async(req(addr2, None)).await.unwrap();
+        t.send(hello("falsch")).await.unwrap();
+        assert_eq!(ws_text(&mut t).await["code"], "token");
+        let (mut t, _) = tokio_tungstenite::connect_async(req(addr2, None)).await.unwrap();
+        t.send(hello("geheim")).await.unwrap();
+        assert_eq!(ws_text(&mut t).await["passive"], true);
+    }
+
+    /// The chat history over REST: user B neither lists, reads, saves nor deletes
+    /// A's conversation (404, as if it did not exist); a stale save is refused (409);
+    /// a card without id does not run.
+    #[tokio::test]
+    async fn chat_history_is_per_user_over_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_db(dir.path()).await;
+        let ini = dir.path().join("elager.ini");
+        std::fs::write(&ini, "[KI]\nChatDatei=chat/chat.sqlite\n").unwrap();
+        let st = state(db.clone(), false, None);
+        let st = Arc::new(AppState { elager_ini: ini, ..Arc::try_unwrap(st).ok().unwrap() });
+        let addr = serve(st).await;
+        add_user(&db, "Anna", "admin").await;
+        add_user(&db, "Lars", "lager").await;
+        let origin = format!("http://{addr}");
+        let (anna, lars) = (login(addr, "Anna").await, login(addr, "Lars").await);
+        let ah: Vec<(&str, &str)> = vec![("Cookie", anna.as_str()), ("Origin", origin.as_str())];
+        let lh: Vec<(&str, &str)> = vec![("Cookie", lars.as_str()), ("Origin", origin.as_str())];
+        let r = http(addr, "POST", "/api/ai/conversations", &ah, "{}").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let (id, v0) = (r.json()["id"].as_i64().unwrap(), r.json()["updated"].as_i64().unwrap());
+        let path = format!("/api/ai/conversations/{id}");
+        let body = json!({"messages": [{"role": "user", "content": "Geheimes Projekt"}], "updated": v0}).to_string();
+        let r = http(addr, "PUT", &path, &ah, &body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v1 = r.json()["updated"].as_i64().unwrap();
+        // Lars: not there for him
+        for (m, b) in [("GET", ""), ("PUT", body.as_str()), ("DELETE", "")] {
+            let r = http(addr, m, &path, &lh, b).await;
+            assert_eq!(r.status, 404, "{m}: {}", r.body);
+        }
+        let r = http(addr, "GET", "/api/ai/conversations", &lh, "").await;
+        assert!(r.status == 200 && !r.body.contains("Geheimes"), "{}", r.body);
+        // Anna's other tab saves with the old version: refused, with the current one
+        let r = http(addr, "PUT", &path, &ah, &body).await;
+        assert_eq!(r.status, 409, "{}", r.body);
+        assert_eq!((r.json()["code"].as_str(), r.json()["updated"].as_i64()), (Some("conversation_changed"), Some(v1)));
+        let r = http(addr, "GET", &path, &ah, "").await;
+        assert!(r.status == 200 && r.body.contains("Geheimes"), "{}", r.body);
+        // a card without its id is not run
+        let r = http(addr, "POST", "/api/ai/transfer", &ah, r#"{"card":{"from_place_id":1,"box_id":1,"quantity":1}}"#).await;
+        assert_eq!(r.status, 400, "{}", r.body);
+        assert!(r.body.contains("Kennung"), "{}", r.body);
     }
 
     /// After the review: `einstellungen` is no admin, fs stays in the shared

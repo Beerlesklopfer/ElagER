@@ -110,6 +110,22 @@ pub enum Proposal {
     Transfer(TransferView),
 }
 
+/// A card as the chat column gets it: the proposal and the id the server gave
+/// it. The id is sent back when the card is run; each id runs once per owner
+/// (`aichat::store::run_card`), so a card restored in two tabs books once.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Proposed {
+    pub card_id: String,
+    #[serde(flatten)]
+    pub proposal: Proposal,
+}
+
+impl Proposed {
+    pub fn new(proposal: Proposal) -> Self {
+        Proposed { card_id: uuid::Uuid::new_v4().simple().to_string(), proposal }
+    }
+}
+
 /// What [`execute`] did.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Stored {

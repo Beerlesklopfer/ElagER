@@ -9,6 +9,8 @@ import { api } from './api.js';
 import { t } from './i18n.svelte.js';
 import { validChoice } from './aichoice.js';
 import { storedLine, transferredLine } from './storein.js';
+import { loginName } from './auth.svelte.js';
+import { session } from './session.svelte.js';
 
 export const chat = $state({
   /** [{role: 'user'|'assistant', content, pics: [objectURL], steps, cards, question, error, note}] */
@@ -58,8 +60,44 @@ export async function listConversations() {
   try { chat.conversations = await api.get('/ai/conversations'); } catch (e) { chat.historyError = e.message || String(e); }
 }
 
+// The conversation shown, as the target of its saves: {id, updated}. A new object on every
+// open, reset or owner switch, so a save queued before still lands in ITS conversation
+// (a new conversation made by that save fills the same holder). `updated` is the version
+// the server gave the last save: a save over another one is refused (409) and merged.
+let target = { id: null, updated: null };
+function setTarget(id = null, updated = null) {
+  target = { id, updated };
+  chat.conversationId = id;
+}
+
+/** Who the conversations on the server belong to, as this tab sees it (login, token, none). */
+export const identity = () => {
+  const name = loginName();
+  if (name) return `user:${name.trim().toLowerCase()}`;
+  return session.token ? `token:${session.token}` : 'anon';
+};
+let owner = null;
+/**
+ * Another login or token in this tab (no reload): the chat of the one before goes, so the
+ * new owner neither sees nor writes into it. True when it was reset.
+ */
+export function checkOwner() {
+  const now = identity();
+  if (owner === null || owner === now) { owner = now; return false; }
+  owner = now;
+  for (const m of chat.messages) for (const u of m.pics ?? []) URL.revokeObjectURL(u);
+  chat.messages = [];
+  chat.conversations = [];
+  chat.restored = false;
+  chat.historyError = '';
+  lastImages = [];
+  setTarget();
+  return true;
+}
+
 /** Shows the newest conversation again (first opening in this tab, e.g. after F5). */
 export async function restoreChat() {
+  checkOwner();
   if (chat.restored) return;
   chat.restored = true;
   await listConversations();
@@ -67,44 +105,93 @@ export async function restoreChat() {
   if (chat.messages.length || chat.busy) return;
   const last = chat.conversations[0];
   if (last?.messages) await openConversation(last.id);
-  else if (last) chat.conversationId = last.id;
+  else if (last) setTarget(last.id, last.updated ?? null);
 }
 
 /** Opens an older conversation (instead of the one shown). */
 export async function openConversation(id) {
   if (chat.busy) return;
+  checkOwner();
+  // what was said so far is saved into its own conversation first
+  await saving;
   try {
     const c = await api.get(`/ai/conversations/${id}`);
     for (const m of chat.messages) for (const u of m.pics ?? []) URL.revokeObjectURL(u);
     chat.messages = (c.messages ?? []).map(shownMessage);
-    chat.conversationId = c.id;
+    setTarget(c.id, c.updated ?? null);
     lastImages = [];
     chat.historyError = '';
   } catch (e) { chat.historyError = e.message || String(e); }
+}
+
+/** Card states that are final: executed beats discarded beats proposed. */
+const RANK = { '': 0, discarded: 1, stored: 2 };
+/**
+ * The cards of `messages` with the state the server knows of them (by card_id), where that
+ * is further (another tab executed or discarded one). Changes the cards in place; returns
+ * how many changed.
+ */
+export function mergeCardStates(messages, serverMessages) {
+  const known = new Map();
+  for (const m of serverMessages ?? []) for (const c of m.cards ?? []) if (c.card_id) known.set(c.card_id, c);
+  let n = 0;
+  for (const m of messages) {
+    for (const c of m.cards ?? []) {
+      const k = c.card_id && known.get(c.card_id);
+      if (k && (RANK[k.state ?? ''] ?? 0) > (RANK[c.state ?? ''] ?? 0)) {
+        c.state = k.state;
+        if (k.result) c.result = k.result;
+        n++;
+      }
+    }
+  }
+  return n;
 }
 
 // saves one after the other (a later save never overtakes an earlier one)
 let saving = Promise.resolve();
 /** Keeps the shown conversation on the server (all messages, no pictures). */
 export function persist() {
+  checkOwner();
+  const to = target;
   const messages = chat.messages.map(storedMessage);
-  saving = saving.then(async () => {
-    try {
-      if (chat.conversationId == null) {
-        if (!messages.length) return;
-        chat.conversationId = (await api.post('/ai/conversations')).id;
-      }
-      const s = await api.put(`/ai/conversations/${chat.conversationId}`, { messages });
-      const i = chat.conversations.findIndex((c) => c.id === s.id);
-      chat.conversations = [s, ...chat.conversations.filter((_, k) => k !== i)];
-      chat.historyError = '';
-    } catch (e) {
-      // the conversation went meanwhile (other tab, purged): start a new one next time
-      if (e.status === 404) chat.conversationId = null;
-      chat.historyError = e.message || String(e);
-    }
-  });
+  saving = saving.then(() => saveTo(to, messages));
   return saving;
+}
+
+async function saveTo(to, messages) {
+  try {
+    if (to.id == null) {
+      if (!messages.length) return;
+      const n = await api.post('/ai/conversations');
+      to.id = n.id;
+      to.updated = n.updated ?? null;
+      if (to === target) chat.conversationId = n.id;
+    }
+    let s;
+    try {
+      s = await api.put(`/ai/conversations/${to.id}`, { messages, updated: to.updated });
+    } catch (e) {
+      if (e.code !== 'conversation_changed') throw e;
+      // another tab saved meanwhile: take over what its cards did, then save again
+      const c = await api.get(`/ai/conversations/${to.id}`);
+      mergeCardStates(messages, c.messages);
+      if (to === target) mergeCardStates(chat.messages, c.messages);
+      s = await api.put(`/ai/conversations/${to.id}`, { messages, updated: c.updated ?? null });
+    }
+    to.updated = s.updated ?? null;
+    const i = chat.conversations.findIndex((c) => c.id === s.id);
+    chat.conversations = [s, ...chat.conversations.filter((_, k) => k !== i)];
+    chat.historyError = '';
+  } catch (e) {
+    // the conversation went meanwhile (other tab, purged): start a new one next time
+    if (e.status === 404) {
+      to.id = null;
+      to.updated = null;
+      if (to === target) chat.conversationId = null;
+    }
+    chat.historyError = e.message || String(e);
+  }
 }
 
 /** Puts `text` into the chat's input (the user still sends it). */
@@ -180,13 +267,20 @@ async function codesOf(blob) {
 /** "Neues Gespräch": the shown one stays on the server (listed), a new one begins. */
 export async function resetChat() {
   if (chat.busy) return;
+  checkOwner();
   for (const m of chat.messages) for (const u of m.pics ?? []) URL.revokeObjectURL(u);
   chat.messages = [];
   lastImages = [];
-  chat.conversationId = null;
+  // saves queued before go into the old conversation (their own holder)
+  setTarget();
+  const to = target;
   await saving;
   try {
     const s = await api.post('/ai/conversations');
+    // nothing said meanwhile (else the first save made its own conversation)
+    if (to !== target || to.id != null) return;
+    to.id = s.id;
+    to.updated = s.updated ?? null;
     chat.conversationId = s.id;
     if (!chat.conversations.some((c) => c.id === s.id)) chat.conversations = [s, ...chat.conversations];
   } catch (e) { chat.historyError = e.message || String(e); }
@@ -209,6 +303,7 @@ const toDataUrl = (blob) => new Promise((ok, bad) => {
  */
 export async function readPrint(blob, extra = '', onsend = null) {
   if (chat.busy) return null;
+  checkOwner();
   chat.busy = true;
   try {
     let r;
@@ -234,6 +329,7 @@ export async function readPrint(blob, extra = '', onsend = null) {
  */
 export async function send(text, blobs = [], shown = null) {
   if (chat.busy) return;
+  checkOwner();
   chat.busy = true;
   try {
     await turn(text, blobs, shown);
