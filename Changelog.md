@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – KI-Server hinzufügen repariert (`fix/ki-server-hinzufuegen`)
+
+- **„KI-Server hinzufügen“ wirkt wieder:** In Einstellungen → KI → KI-Chat lief das Laden der Server-Liste in einer Endlosschleife (Browser-Konsole: `effect_update_depth_exceeded`), weil es einen Zustand (`orig`) erst schrieb und dann wieder las und sich damit selbst neu auslöste. Folgen: Ein Klick auf „KI-Server hinzufügen“ zeigte keinen neuen Server, die Auswahl „Anthropic (Claude)“ bei „Art“ sprang zurück, und die Meldung kam bei offener Seite immer wieder.
+- **Ursache behoben:** Das Laden läuft jetzt ohne Abhängigkeitsverfolgung und hängt nur noch am Fingerabdruck der `ElageR.ini`. Dieselbe Datei noch einmal geliefert (gleicher Inhalt) verwirft keine ungespeicherten Änderungen mehr, eine geänderte Datei (z. B. nach dem Speichern) wird wie bisher neu geladen.
+- **Tests:** Erster Komponententest der Oberfläche (`npm run test:ui`, Teil von `npm test`): `AiSettings` wird in jsdom eingehängt und prüft Hinzufügen, Wechsel auf Anthropic und erneute Lieferung derselben Datei. Neue Entwicklungsabhängigkeit `jsdom` (nur für Tests, MIT).
+
 ### 2026-12-21 – KI fragen über Anthropic (Claude) und Auswahl rechts im Chat (`feat/ki-anthropic`)
 
 - **Claude API als KI-Server:** Ein Abschnitt `[KI <Name>]` mit dem neuen Schlüssel `Typ=Anthropic` spricht die Claude API (Messages API) statt einer OpenAI-kompatiblen Schnittstelle; ohne `Typ` bleibt alles wie bisher. `Url` ist dort optional (Standard `https://api.anthropic.com`), `ApiKey` nötig und wie bisher geheim: nie in der Oberfläche, in keinem Log, nie an eine geänderte Adresse (ohne `Url` gilt bei Claude die Standardadresse als Ziel). Umgesetzt mit dem offiziellen Rust-SDK `anthropic` (0.3, Apache-2.0) ohne eigene TLS-Abhängigkeiten: Die Anfragen gehen über den vorhandenen HTTP-Client von ElagER (hyper, rustls).
