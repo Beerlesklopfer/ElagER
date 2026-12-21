@@ -391,9 +391,11 @@ jobs:
   # SQLite test database with seed data, the real server on a free loopback port,
   # then a smoke test of every view, settings tab and detail page (every tab
   # clicked) and about a dozen core flows. Fails on any console error, uncaught
-  # exception or failed /api request – the unit tests miss errors that only show
-  # when Svelte runs a page (TDZ of a shadowed rune, effect_update_depth_exceeded).
-  # No network services: no mail server, AI servers only on a closed port.
+  # exception, failed request to the test server or request storm – the unit tests
+  # miss errors that only show when Svelte runs a page (TDZ of a shadowed rune,
+  # effect_update_depth_exceeded). The browser's egress is blocked (only the test
+  # server's origin); the server points its mail account and AI servers to a
+  # closed port. The test folder goes to $RUNNER_TEMP.
   e2e:
     name: Oberfläche im Browser
     runs-on: ubuntu-latest
@@ -496,8 +498,16 @@ jobs:
           NOTE: "Commit `${{ github.sha }}` (${{ github.ref_name }}), Lauf ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}; Ergebnisse der Jobs: Oberfläche/cargo test ${{ needs.test.result }}, PostgreSQL/MariaDB ${{ needs.sales-db.result }}, E-Rechnung ${{ needs.einvoice.result }}, elager-cli Windows/macOS ${{ needs.cli.result }}, Oberfläche im Browser ${{ needs.e2e.result }}."
         run: |
           mkdir -p testbericht
+          # a job that did not succeed or browser tests that never ran (global setup
+          # failed: no or an empty JUnit file) never read as "bestanden"
           python3 .github/scripts/testbericht.py summary testbericht/*.xml \
-            --title "Testbericht ElagER" --note "$NOTE" --out testbericht/testbericht.md >/dev/null
+            --title "Testbericht ElagER" --note "$NOTE" --out testbericht/testbericht.md \
+            --job "Oberfläche/cargo test=${{ needs.test.result }}" \
+            --job "PostgreSQL/MariaDB=${{ needs.sales-db.result }}" \
+            --job "E-Rechnung=${{ needs.einvoice.result }}" \
+            --job "elager-cli Windows/macOS=${{ needs.cli.result }}" \
+            --job "Oberfläche im Browser=${{ needs.e2e.result }}" \
+            --require "Browser: Oberfläche (Playwright, Chromium)" >/dev/null
 
       - uses: actions/upload-artifact@v4
         with:

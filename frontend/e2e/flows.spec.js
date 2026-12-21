@@ -9,6 +9,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect, ids } from './fixtures.js';
 
+// The flows build on each other in this order on one database (the goods receipt
+// finds the order of the flow before, the release of the incoming document the goods
+// receipt …): serial, so a failed flow skips the rest instead of failing them as
+// follow-up errors. Where it is cheap a flow reads the state first (the transfer).
+test.describe.configure({ mode: 'serial' });
+
 const toast = (page, text) => page.locator('.toasts .toast').filter({ hasText: text });
 const dialog = (page, name) => page.getByRole('dialog', { name });
 // the open part (popup over the list or the page of its own)
@@ -18,6 +24,12 @@ const total = (page) => partWindow(page).locator('text=Gesamtbestand').locator('
 async function stockRow(page, box) {
   await partWindow(page).getByRole('tab', { name: /^Lager\d*$/ }).click();
   return partWindow(page).getByRole('row').filter({ has: page.getByRole('link', { name: box, exact: true }) });
+}
+
+// pieces of the part in one box (all its places there), as the table shows them
+async function stockIn(page, box) {
+  const cells = await (await stockRow(page, box)).locator('td:nth-child(4)').allTextContents();
+  return cells.reduce((sum, c) => sum + Number((/^[\d.]+/.exec(c.trim())?.[0] ?? '0').replace(/\./g, '')), 0);
 }
 
 test('Bauteil mit Variante anlegen und in ein Fach einbuchen', async ({ app, page }) => {
@@ -65,24 +77,60 @@ test('Bauteil mit Variante anlegen und in ein Fach einbuchen', async ({ app, pag
 
 test('Bestand umlagern in eine andere Kiste', async ({ app, page }) => {
   await app.open(`parts/${ids.part}`);
-  const from = await stockRow(page, 'Testkiste A');
-  await expect(from).toContainText('100');
-  await from.getByRole('button', { name: 'Umlagern' }).click();
+  // the stock as it is: a second run on the same database (E2E_KEEP, --repeat-each)
+  // finds less in A and more in B
+  const a0 = await stockIn(page, 'Testkiste A');
+  const b0 = await stockIn(page, 'Testkiste B');
+  expect(a0, 'Testkiste A hat genug zum Umlagern').toBeGreaterThanOrEqual(30);
+  await (await stockRow(page, 'Testkiste A')).first().getByRole('button', { name: 'Umlagern' }).click();
   const ud = dialog(page, 'Umlagern');
-  await ud.getByRole('textbox', { name: 'Menge' }).fill('30');
   await ud.getByRole('combobox', { name: 'Zielkiste' }).selectOption({ label: 'Testkiste B' });
-  await ud.getByRole('textbox', { name: 'Fach' }).fill('4');
+  // Fach first, Menge last, both checked before booking: the quantity once took the
+  // focus back 50 ms after opening and got the "4" meant for Fach (to_lagernr null)
+  const fach = ud.getByRole('textbox', { name: 'Fach' });
+  const menge = ud.getByRole('textbox', { name: 'Menge' });
+  await fach.fill('4');
+  await menge.fill('30');
+  await expect(fach).toHaveValue('4');
+  await expect(menge).toHaveValue('30');
   await ud.getByRole('button', { name: 'Umlagern' }).click();
   await expect(ud).toBeHidden();
 
   await page.reload();
   await app.settle();
-  await expect(await stockRow(page, 'Testkiste A')).toContainText('70');
-  await expect(await stockRow(page, 'Testkiste B')).toContainText('30');
-  await expect(total(page)).toHaveText('100');
+  expect(await stockIn(page, 'Testkiste A')).toBe(a0 - 30);
+  expect(await stockIn(page, 'Testkiste B')).toBe(b0 + 30);
+  const into = (await stockRow(page, 'Testkiste B')).filter({ has: page.getByRole('cell', { name: /^0?4$/ }) });
+  await expect(into).toHaveCount(1);
   // the box shows the part in its new compartment
   await app.open(`storage/${ids.boxB}`);
   await expect(page.locator('main')).toContainText('Widerstand 10k');
+});
+
+test('Lagerdialog: ein Feld, in das schon getippt wird, behält den Fokus', async ({ app, page }) => {
+  // the page's clock stands still after opening: a timer of the dialog (the old
+  // select() 50 ms after opening) fires only at runFor below, after the typing
+  await page.clock.install();
+  await app.open(`parts/${ids.part}`);
+  const from = (await stockRow(page, 'Testkiste A')).first();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await from.getByRole('button', { name: 'Umlagern' }).click();
+  const ud = dialog(page, 'Umlagern');
+  const menge = ud.getByRole('textbox', { name: 'Menge' });
+  // opened: the quantity has the focus with its text selected
+  await expect(menge).toBeFocused();
+  const preset = await menge.inputValue();
+  const fach = ud.getByRole('textbox', { name: 'Fach' });
+  await fach.focus();
+  await page.keyboard.type('7');
+  await page.clock.runFor(500);
+  await page.keyboard.type('8');
+  await expect(fach).toBeFocused();
+  await expect(fach).toHaveValue('78');
+  await expect(menge).toHaveValue(preset);
+  await page.clock.resume();
+  await ud.getByRole('button', { name: 'Abbrechen' }).click();
+  await expect(ud).toBeHidden();
 });
 
 test('Bestellungen öffnen und eine Bestellung aufklappen', async ({ app, page }) => {

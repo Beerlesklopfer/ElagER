@@ -20,7 +20,7 @@
   let makers = $state([]);
 
   onMount(async () => {
-    try { if (!lookups.boxes.length) await loadLookups(); } catch { /* the selects stay short */ }
+    try { if (!lookups.loaded) await loadLookups(); } catch { /* the selects stay short */ }
     try { makers = await api.get('/addresses?role=hersteller'); } catch { makers = []; }
   });
 

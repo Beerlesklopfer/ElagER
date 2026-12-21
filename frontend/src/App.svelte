@@ -214,18 +214,19 @@
       </div>
     {/if}
     <main class="view">
-      {#if route.view === 'overview'}<Overview />
-      {:else if route.view === 'parts'}<Parts />
-      {:else if route.view === 'storage'}<Storage />
-      {:else if route.view === 'inventory'}<Inventory />
-      {:else if route.view === 'orders'}<Orders />
-      {:else if route.view === 'projects'}<Projects />
-      {:else if route.view === 'sales' && can('einstellungen')}<Sales />
-      {:else if route.view === 'mail' && can('mail')}<Mail />
-      {:else if route.view === 'categories'}<Categories />
-      {:else if route.view === 'addresses' || route.view === 'packages' || route.view === 'knowledge'}<Directory kind={route.view} />
-      {:else if route.view === 'settings' || route.view === 'ai'}<Settings />
-      {:else}<Overview />{/if}
+      <!-- data-view: which branch shows (the browser tests tell a view from the fallback) -->
+      {#if route.view === 'overview'}<span hidden data-view="overview"></span><Overview />
+      {:else if route.view === 'parts'}<span hidden data-view="parts"></span><Parts />
+      {:else if route.view === 'storage'}<span hidden data-view="storage"></span><Storage />
+      {:else if route.view === 'inventory'}<span hidden data-view="inventory"></span><Inventory />
+      {:else if route.view === 'orders'}<span hidden data-view="orders"></span><Orders />
+      {:else if route.view === 'projects'}<span hidden data-view="projects"></span><Projects />
+      {:else if route.view === 'sales' && can('einstellungen')}<span hidden data-view="sales"></span><Sales />
+      {:else if route.view === 'mail' && can('mail')}<span hidden data-view="mail"></span><Mail />
+      {:else if route.view === 'categories'}<span hidden data-view="categories"></span><Categories />
+      {:else if route.view === 'addresses' || route.view === 'packages' || route.view === 'knowledge'}<span hidden data-view={route.view}></span><Directory kind={route.view} />
+      {:else if route.view === 'settings' || route.view === 'ai'}<span hidden data-view="settings"></span><Settings />
+      {:else}<span hidden data-view="fallback"></span><Overview />{/if}
     </main>
   </div>
 </div>

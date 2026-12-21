@@ -10,8 +10,9 @@ import { VIEWS, settingsTabs } from './views.js';
 // tabs of the open window (dialog) if there is one, else of the page
 const scope = async (page) => ((await page.locator('dialog[open]').count()) ? page.locator('dialog[open]').last() : page.locator('main'));
 const tabsIn = async (page) => (await scope(page)).locator('[role="tab"]:visible');
-const visibleTabs = async (page) =>
-  (await (await tabsIn(page)).evaluateAll((els) => els.map((e) => (e.textContent || '').trim()))).filter(Boolean);
+// labels of the visible tabs in page order (empty ones kept, so an index fits the locator)
+const tabLabels = async (page) => (await tabsIn(page)).evaluateAll((els) => els.map((e) => (e.textContent || '').trim()));
+const visibleTabs = async (page) => (await tabLabels(page)).filter(Boolean);
 
 /**
  * Clicks every tab of the page once, depth first: after a click the tabs that
@@ -20,11 +21,15 @@ const visibleTabs = async (page) =>
 async function clickAllTabs(app, clicked = new Set(), only = null, depth = 0) {
   const { page, watchdog } = app;
   for (let guard = 0; guard < 120; guard++) {
-    const now = await visibleTabs(page);
-    const next = now.find((l) => !clicked.has(l) && (!only || only.has(l)));
+    const now = await tabLabels(page);
+    const next = now.find((l) => l && !clicked.has(l) && (!only || only.has(l)));
     if (!next) return clicked;
     clicked.add(next);
-    await (await tabsIn(page)).filter({ hasText: next }).first().click();
+    // by position, the label compared exactly ("Lager" must not click "Lagerplätze")
+    const at = now.indexOf(next);
+    const tab = (await tabsIn(page)).nth(at);
+    await expect(tab).toHaveText(next);
+    await tab.click();
     await settle(page, watchdog);
     await watchdog.flush();
     const problems = watchdog.take();
@@ -36,11 +41,14 @@ async function clickAllTabs(app, clicked = new Set(), only = null, depth = 0) {
 }
 
 // skip: tab labels not to click (e.g. the other settings tabs, each has its own test)
-async function visit(app, hash, skip = []) {
+// view: the branch of App.svelte that must show (data-view), so a view that falls back
+// to the overview (unknown route, missing right) fails instead of passing as "Übersicht"
+async function visit(app, hash, skip = [], view = null) {
   await app.open(hash);
   const problems = await app.problems();
   expect(problems, `${hash}:\n${problems.join('\n')}`).toEqual([]);
   await expect(app.page.locator('main.view')).not.toBeEmpty();
+  if (view) await expect(app.page.locator('main.view > [data-view]'), `#/${hash} zeigt die Ansicht ${view}`).toHaveAttribute('data-view', view);
   const tabs = await clickAllTabs(app, new Set(skip));
   return [...tabs].filter((t) => !skip.includes(t));
 }
@@ -48,7 +56,7 @@ async function visit(app, hash, skip = []) {
 for (const [view, name] of Object.entries(VIEWS)) {
   if (view === 'settings') continue;
   test(`Ansicht ${name} (#/${view}) mit allen Reitern`, async ({ app }) => {
-    const tabs = await visit(app, view);
+    const tabs = await visit(app, view, [], view);
     test.info().annotations.push({ type: 'Reiter', description: tabs.join(', ') || '–' });
   });
 }
@@ -62,7 +70,7 @@ for (const tab of settingTabs) {
       // the settings tabs themselves: each has its own test; nested tabs are clicked
       await app.open(hash);
       const top = await app.page.locator('main [role="tab"]').evaluateAll((els) => els.map((e) => (e.textContent || '').trim()));
-      const tabs = await visit(app, hash, top);
+      const tabs = await visit(app, hash, top, 'settings');
       await expect(app.page.locator(`main [role="tab"][aria-selected="true"]`).first()).toBeVisible();
       test.info().annotations.push({ type: 'Reiter', description: tabs.join(', ') || '–' });
     });
@@ -91,7 +99,7 @@ for (const [name, d] of Object.entries(details)) {
       await app.open(d.hash());
       skip = await visibleTabs(app.page);
     }
-    const tabs = await visit(app, d.hash(), skip);
+    const tabs = await visit(app, d.hash(), skip, d.hash().split(/[/?]/)[0]);
     // the detail really shows the entity of the seed
     if (d.text) await expect(app.page.locator('body')).toContainText(d.text);
     test.info().annotations.push({ type: 'Reiter', description: tabs.join(', ') || '–' });

@@ -20,7 +20,7 @@
   let confirm = $state(false);
 
   onMount(async () => {
-    try { if (!lookups.boxes.length) await loadLookups(); } catch { /* the select stays short */ }
+    try { if (!lookups.loaded) await loadLookups(); } catch { /* the select stays short */ }
   });
   const done = $derived(view.state === 'stored' || view.state === 'discarded');
 

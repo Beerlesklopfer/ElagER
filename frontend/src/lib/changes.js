@@ -28,9 +28,12 @@ export function applyChanges(m) {
 }
 
 let boxesBusy = null;
-/** Loads the box list again if it was loaded before (lookups.boxes). */
+/**
+ * Loads the box list again if the lookups were loaded before (lookups.loaded): also when
+ * the list was empty then, so the first box created elsewhere shows up live.
+ */
 export function refreshBoxes() {
-  if (!lookups.boxes.length || boxesBusy) return boxesBusy;
+  if (!lookups.loaded || boxesBusy) return boxesBusy;
   boxesBusy = api.get('/boxes').then((b) => { lookups.boxes = b; }).catch(() => {}).finally(() => { boxesBusy = null; });
   return boxesBusy;
 }

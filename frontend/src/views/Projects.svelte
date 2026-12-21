@@ -607,7 +607,7 @@
     kiste_fach: loc?.projektkiste.eigen?.fach ?? '',
     bkiste_id: loc?.bestueckerkiste.eigen?.kiste_id ?? null,
   });
-  function editLocation() { if (!lookups.boxes.length) loadLookups().catch(() => {}); locOpen = true; }
+  function editLocation() { if (!lookups.loaded) loadLookups().catch(() => {}); locOpen = true; }
   async function saveLocation(v) {
     // a cleared box goes as null; an emptied compartment too
     if ('kiste_fach' in v) v.kiste_fach = String(v.kiste_fach ?? '').trim() || null;
