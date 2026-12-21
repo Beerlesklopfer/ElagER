@@ -15,6 +15,8 @@ Der Release-Workflow (`.github/workflows/release.yml`, Job `windows`) signiert b
 
 Nach jeder Anfrage prüft der Workflow mit `Get-AuthenticodeSignature`, dass jede Datei eine gültige Signatur trägt, sonst bricht er ab. `SHA256SUMS` berechnet der Job `publish` über die heruntergeladenen, also die signierten Dateien.
 
+Der Text eines neu angelegten Release (`.github/scripts/release-notes.py`) nennt die Windows-Dateien nur dann signiert, wenn dieser Lauf wirklich signiert hat (Ausgabe `signed` des Jobs `windows`); sonst steht dort „nicht signiert“ mit dem Hinweis auf Fehlalarme von Windows Defender.
+
 **Nicht signiert:**
 
 - **main-Builds** (`<version>+git<N>.<hash>`): Jede Signieranfrage braucht eine Freigabe von Hand (Bedingung der Foundation); die Builds bleiben unsigniert, der Lauf warnt.
