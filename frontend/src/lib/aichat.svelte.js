@@ -5,17 +5,19 @@
 // window keeps it, "new conversation" clears it); ElagER asks the model on the server.
 import { api } from './api.js';
 import { t } from './i18n.svelte.js';
+import { validChoice } from './aichoice.js';
+import { storedLine } from './storein.js';
 
 export const chat = $state({
-  /** [{role: 'user'|'assistant', content, pics: [objectURL], steps, putaway, question, error}] */
+  /** [{role: 'user'|'assistant', content, pics: [objectURL], steps, cards, question, error, note}] */
   messages: [],
   busy: false,
   /** the OCR model is reading a picture (OCR button) */
   reading: false,
   endpoints: [],
   endpoint: '',
-  /** chat model chosen in the chat window for this session ('' = the server's chat model);
-   * remembered in localStorage only (works with a read-only ElageR.ini) */
+  /** chat model chosen in the chat column ('' = the server's chat model); with the server
+   * remembered per browser in localStorage only (works with a read-only ElageR.ini) */
   model: '',
   loaded: false,
   /** the list of endpoints could not be loaded (not the same as "none set up") */
@@ -65,9 +67,9 @@ export async function loadEndpoints() {
       if (c.endpoint) chat.endpoint = c.endpoint;
       if (c.model) chat.model = c.model;
     }
-    if (!chat.endpoints.some((e) => e.name === chat.endpoint)) { chat.endpoint = chat.endpoints[0]?.name ?? ''; chat.model = ''; }
-    const ep = currentEndpoint();
-    if (chat.model && !ep?.models?.some((m) => m.id === chat.model)) chat.model = '';
+    const c = validChoice(chat.endpoints, chat.endpoint, chat.model);
+    chat.endpoint = c.endpoint;
+    chat.model = c.model;
   } catch (e) { chat.endpoints = []; chat.loadError = e.message || String(e); }
   chat.loaded = true;
 }
@@ -170,10 +172,18 @@ async function turn(text, blobs, shown) {
       .filter((m) => !m.error)
       .map((m, i, all) => ({ role: m.role, content: m.content, images: i === all.length - 1 && m.role === 'user' ? lastImages : [] }));
     const r = await api.post('/ai/chat', { endpoint: chat.endpoint || null, model: chat.model || null, messages, codes });
-    chat.messages.push({ role: 'assistant', content: r.reply, steps: r.steps, putaway: r.putaway, question: r.question, model: r.model, notice: r.notice });
+    chat.messages.push({ role: 'assistant', content: r.reply, steps: r.steps, cards: (r.cards ?? []).map((c) => ({ ...c, state: '' })), question: r.question, model: r.model, endpoint: r.endpoint, notice: r.notice });
     // learned "no pictures" on the server: the checkbox shows it from now on
     if (r.image_dropped) loadEndpoints();
   } catch (e) {
     chat.messages.push({ role: 'assistant', content: e.message, error: true, about: last });
   }
+}
+
+/**
+ * A store-in card was executed: its read-back goes into the conversation as a line of the
+ * user ("Eingelagert: …"), so the model sees it with the next question.
+ */
+export function noteStored(stored) {
+  chat.messages.push({ role: 'user', content: storedLine(stored), note: true });
 }

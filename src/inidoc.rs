@@ -751,6 +751,7 @@ const VARS: &[scan::Var] = &[
     ("src/mail.rs", "account_imap", "section", "Mail.<Kurzname>"),
     ("src/settings.rs", "check_ki_keys_kept", "sec", "KI <Name>"),
     ("src/settings.rs", "check_ki_keys_kept", "old_sec", "KI <Name>"),
+    ("src/settings.rs", "check_ki_keys_kept", "s", "KI <Name>"),
 ];
 
 /// Read sites whose section or key the scanner cannot read, with the keys they read.

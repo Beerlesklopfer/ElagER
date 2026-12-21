@@ -1232,7 +1232,32 @@ BelegeKontext=32768
 .EE
 .SS [KI <Name>]
 .PP
-Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server); der Name nach \fBKI \fR ist der Name des Servers, z. B. \fB[KI Lokal]\fR. Ein Abschnitt ohne \fB[KI <Name>] Url\fR zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+Ein Abschnitt je KI-Server: mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server) oder mit \fB[KI <Name>] Typ\fR\fB=Anthropic\fR die Claude API; der Name nach \fBKI \fR ist der Name des Servers, z. B. \fB[KI Lokal]\fR oder \fB[KI Claude]\fR. Ein OpenAI-kompatibler Abschnitt ohne \fB[KI <Name>] Url\fR zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+.TP
+.B Typ
+Typ: Auswahl
+.br
+Standard: leer: OpenAI-kompatibel
+.br
+Werte: \fBAnthropic\fR (auch \fBClaude\fR, Groß-/Kleinschreibung egal); alles andere: OpenAI-kompatibel
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Url\fR, \fB[KI <Name>] Modell<N>.Effort\fR, Handbuch: KI-Schnittstelle (MCP)
+.IP
+Welche Schnittstelle der Server spricht. \fBAnthropic\fR: die Claude API (Messages API). Dann ist \fB[KI <Name>] Url\fR optional (Standard \fBhttps://api.anthropic.com\fR), \fB[KI <Name>] ApiKey\fR nötig, und die Modelle lesen Bilder (\fBKann\fR = \fBtext,bild\fR). ElagER fragt mit adaptivem Denken, ohne Temperatur, mit Prompt-Caching für Systemtext und Werkzeugliste; der Aufwand kommt aus \fB[KI <Name>] Modell<N>.Effort\fR.
+.IP
+Für \fBclaude\-opus\-5\-5\fR und \fBclaude\-sonnet\-5\-5\fR sind die serverseitigen Ersatzmodelle bei einer Ablehnung eingeschaltet (Beta \fBserver\-side\-fallback\-2026\-07\-01\fR): Lehnt das Modell ab, antwortet ein Ersatzmodell, und der Chat sagt es dazu. Eine Ablehnung ohne Ersatz zeigt der Chat auf Deutsch mit ihrer Kategorie.
+.IP
+Jede Frage kostet Tokens, eine Frage mit Kamerabild mehr. Auch das Lesen gescannter Belege (\fB[KI] Belege\fR) kann einen solchen Server nehmen.
+.IP
+Beispiel:
+.EX
+[KI Claude]
+Typ=Anthropic
+.EE
 .TP
 .B Url
 Typ: URL
@@ -1247,7 +1272,7 @@ Wirksam: sofort: bei jeder Verwendung neu gelesen
 .br
 Siehe auch: \fB[KI <Name>] ApiKey\fR, \fB[KI] Standard\fR
 .IP
-Adresse des KI-Servers (OpenAI-kompatibel, z. B. \fB…/v1\fR). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (\fBuser:pass@\fR, \fB?key=\fR), sondern \fB[KI <Name>] ApiKey\fR verwenden.
+Adresse des KI-Servers (OpenAI-kompatibel, z. B. \fB…/v1\fR). Ohne sie zählt der Abschnitt nicht – außer bei \fB[KI <Name>] Typ\fR\fB=Anthropic\fR, dort gilt leer als \fBhttps://api.anthropic.com\fR. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (\fBuser:pass@\fR, \fB?key=\fR), sondern \fB[KI <Name>] ApiKey\fR verwenden.
 .IP
 Beispiel:
 .EX
@@ -1270,7 +1295,7 @@ Geheimnis: ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 .br
 Siehe auch: \fB[KI <Name>] Url\fR
 .IP
-Schlüssel, der als Bearer-Token mitgeht. Die Oberfläche zeigt ihn nie. Ändert sich bei \fB[KI <Name>] Url\fR Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
+Schlüssel, der als Bearer-Token mitgeht (auch bei \fB[KI <Name>] Typ\fR\fB=Anthropic\fR: der API-Schlüssel der Claude Platform). Die Oberfläche zeigt ihn nie, er steht in keinem Log und in keiner Fehlermeldung. Ändert sich bei \fB[KI <Name>] Url\fR Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
 .IP
 Beispiel:
 .EX
@@ -1375,12 +1400,33 @@ Wirksam: sofort: bei jeder Verwendung neu gelesen
 .br
 Siehe auch: \fB[KI <Name>] Modell<N>.Kann\fR, \fB[KI] BelegeModell\fR
 .IP
-Aufgaben des Modells auf diesem Server: \fBchat\fR beantwortet Fragen, \fBbild\fR Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), \fBocr\fR liest den Aufdruck eines Bildes für das Chat-Modell, \fBsuche\fR ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
+Aufgaben des Modells auf diesem Server: \fBchat\fR beantwortet Fragen (im Kamerafenster lässt sich rechts im Chat jedes Modell jedes Servers wählen), \fBbild\fR Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), \fBocr\fR liest den Aufdruck eines Bildes für das Chat-Modell, \fBsuche\fR ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
 .IP
 Beispiel:
 .EX
 [KI Lokal]
 Modell1.Rollen=chat,bild
+.EE
+.TP
+.B Modell<N>.Effort
+Typ: Auswahl
+.br
+Standard: leer: Standard des Modells (Opus 5.5: \fBmedium\fR)
+.br
+Werte: \fBlow\fR, \fBmedium\fR, \fBhigh\fR, \fBxhigh\fR, \fBmax\fR
+.br
+Liest: \fBelager\fR (Server und seine Befehle)
+.br
+Wirksam: sofort: bei jeder Verwendung neu gelesen
+.br
+Siehe auch: \fB[KI <Name>] Typ\fR
+.IP
+Nur bei \fB[KI <Name>] Typ\fR\fB=Anthropic\fR: wie gründlich das Claude-Modell nachdenkt (\fBoutput_config.effort\fR). Höher heißt gründlicher, langsamer und teurer. Ein unbekannter Wert zählt wie leer; bei anderen Servern bleibt der Schlüssel unbeachtet.
+.IP
+Beispiel:
+.EX
+[KI Claude]
+Modell1.Effort=high
 .EE
 .TP
 .B Modell

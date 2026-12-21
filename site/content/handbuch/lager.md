@@ -205,13 +205,30 @@ Der Kamera-Knopf oben rechts schaltet am Arbeitsplatz eine Kamera ein, etwa ein 
 
 ## KI-Chat im Kamera-Fenster
 
-Im Kamera-Fenster fragt ElagER selbst ein Sprachmodell, ohne externen Agenten. Eingerichtet wird es unter Einstellungen → KI → „KI-Chat (lokale KI)“: Name, Adresse eines OpenAI-kompatiblen Servers (etwa LM Studio oder ein eigener Server), Modell, API-Schlüssel, optional eine CA-Datei. Der Schlüssel verlässt den Server nie.
+Im Kamera-Fenster fragt ElagER selbst ein Sprachmodell, ohne externen Agenten. Der Chat steht in der **rechten Spalte**; dort sitzen auch die Auswahl der KI und der Knopf **„KI fragen“**.
 
-- Das Bild der groß gezeigten Kamera geht mit der Frage mit (abschaltbar).
-- Die KI darf **nur lesen**: Suche, Bauteil, Kisteninhalt, Gehäuse, Wissen. Mit eingerichteter SearXNG-Suche sucht sie auch im Web, etwa nach SMD-Codes.
-- Ist sie unsicher, fragt sie nach.
-- Sie kann einen Lagerplatz vorschlagen: Der Vorschlag erscheint als Knopf „Einlagern: Bauteil → Kiste, Fach“ und öffnet den Einlagern-Dialog vorausgefüllt. Gebucht wird erst dort, durch den Menschen.
+**Einrichten** unter Einstellungen → KI, je Server ein Abschnitt `[KI <Name>]`:
+
+- **Art „OpenAI-kompatibel“** (Standard): ein lokaler oder eigener Server wie LM Studio oder Ollama – Name, Adresse (`…/v1`), Modelle, optional API-Schlüssel und CA-Datei.
+- **Art „Anthropic (Claude)“** (`Typ=Anthropic`): die Claude API der Claude Platform. Die Adresse darf leer bleiben (`https://api.anthropic.com`), nötig ist der API-Schlüssel. Mit Schlüssel holt „Modelle abfragen“ die Liste über die Models API, sonst die Modell-IDs von Hand eintragen. Für einen neuen Server ist `claude-opus-5-5` vorgeschlagen; **+ Opus 5.5**, **+ Sonnet 5.5** und **+ Haiku 5.5** fügen die Modelle mit einem Klick an. Je Modell lässt sich der **Aufwand** wählen (`Modell<N>.Effort`: low … max; leer = Standard des Modells, bei Opus 5.5 `medium`). Claude-Modelle lesen Bilder. Jede Frage kostet Tokens, eine mit Kamerabild mehr.
+
+Der Schlüssel verlässt den Server nie: Die Oberfläche zeigt ihn nicht, er steht in keinem Log und keiner Fehlermeldung, und an eine geänderte Adresse geht ein gespeicherter Schlüssel nicht.
+
+**Fragen:**
+
+- Über dem Chat wählt man **Server und Modell** in einer Liste – alle eingerichteten Server, Claude eingeschlossen. Die Wahl merkt sich der Browser; unter dem Eingabefeld steht, wohin die Frage geht. Ohne Wahl gilt der Standard-Server mit seinem Chat-Modell.
+- **„KI fragen“** schickt die Frage mit dem Bild der groß gezeigten Kamera (**„Kamerabild mitsenden“**, ab Werk an – auch bei der ersten Frage, damit die KI das Teil gleich sieht; abschaltbar). Ein festgehaltener Snapshot geht vor.
+- Die KI **liest nur**: Suche, Bauteil, Kisteninhalt, Gehäuse, Typen, freie Fächer, Wissen. Mit eingerichteter SearXNG-Suche sucht sie auch im Web, etwa nach SMD-Codes. Sie fragt höchstens einmal kurz nach, wenn eine nötige Angabe wirklich fehlt.
 - Hat der KI-Server ein Modell mit der Rolle OCR, liest „Aufdruck lesen“ den Aufdruck eines Bauteils und gibt den Text an den Chat.
 - Im Eingabefeld holen **↑** und **↓** frühere Fragen zurück wie in einer Shell; hinter der neuesten steht wieder der angefangene Text. Gemerkt werden die letzten 50 eigenen Fragen, im Browser und je Benutzer.
+- Bei Claude: Lehnt das Modell ab, zeigt der Chat das auf Deutsch mit der Kategorie. Bei Opus 5.5 und Sonnet 5.5 springt vorher ein **Ersatzmodell** der Claude Platform ein; der Chat sagt dann dazu, welches geantwortet hat. Ist die Antwort an der Längengrenze abgeschnitten, steht das dabei.
 
-Daneben gibt es „KI fragen“ für einen **externen** KI-Client wie Claude Code; das beschreibt [KI-Schnittstelle]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).
+**Einlagern per Karte:** Soll ein Teil eingelagert werden („lag das ein“, „20 Stück in Kiste 22“), schlägt die KI eine **Einlagern-Karte** vor, statt lange nachzufragen. Sie sucht vorher im Bestand und nimmt ein vorhandenes Bauteil oder eine vorhandene Variante, wenn es passt; sonst schlägt sie neue vor. Unklares steht als „unsicher“ im Namen oder in der Info der Variante.
+
+- Die Karte zeigt **Bauteil** (vorhanden oder neu mit Name, Typ, Info), **Variante** (vorhanden oder neu mit Name, Gehäuse, Hersteller, Artikelnummer), **Kiste und Fach** (ElagER schlägt ein freies Fach vor und nennt weitere freie), **Menge** in Stück und optional ein **Datenblatt** (die Adresse kommt in die Info der Variante). Jedes Feld lässt sich ändern; „Prüfen“ lässt ElagER die Karte neu prüfen.
+- **„Einlagern“** führt die Karte in **einer** Transaktion aus, unter dem angemeldeten Benutzer und mit seinen Rechten: Hersteller, Bauteil, Variante und Lagerplatz anlegen, soweit neu, und die Menge buchen (Grund „Einsortiert (KI-Chat)“). Für Neues braucht es das Recht **Teile**, für die Buchung **Bestand**. Scheitert ein Schritt, bleibt nichts zurück.
+- Abgelehnt wird: ein Fach, in dem schon eine **andere** Variante liegt (außer man bestätigt es auf der Karte), und ein neues Bauteil mit dem Namen eines vorhandenen.
+- Danach steht das Ergebnis im Chat, z. B. „Eingelagert: Bauteil NE555, Variante DIP-8, Kiste „Kiste 22“, Fach 07: 0 → 20“. Die KI liest es bei der nächsten Frage mit. **„Verwerfen“** lässt die Karte fallen.
+- Die KI selbst schreibt nie: Sie schlägt nur vor, ausgeführt wird erst mit dem Knopf.
+
+Der frühere Weg, Fragen aus dem Kamera-Fenster für einen **externen** KI-Client wie Claude Code einzureihen (`ui_requests`), ist aus der Oberfläche entfernt; siehe [KI-Schnittstelle]({{< relref "ki-mcp.md#fragen-aus-dem-kamera-fenster" >}}).

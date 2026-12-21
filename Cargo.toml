@@ -94,6 +94,10 @@ ammonia = "4"
 # Incoming e-invoices (ZUGFeRD/XRechnung, CII and UBL; domain::einvoice_read): read-only XML
 # tree, refuses any DTD (no entities, no external references); MIT OR Apache-2.0
 roxmltree = "0.21"
+# AI chat over the Claude API (Anthropic Messages API, [KI <Name>] Typ=Anthropic);
+# official SDK, Apache-2.0. No reqwest/TLS of its own: requests go through
+# src/httpc.rs (hyper, rustls with ring, Mozilla roots) as an SDK transport
+anthropic = { version = "0.3", default-features = false, features = ["rt-tokio"] }
 
 # Detaching from the terminal (setsid) for background operation
 [target.'cfg(unix)'.dependencies]
@@ -126,6 +130,8 @@ tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # tests draw the codes they read
 rxing = { version = "0.9", default-features = false, features = ["encoders"] }
+# the SDK's test doubles (MockHttpClient)
+anthropic = { version = "0.3", default-features = false, features = ["rt-tokio", "test-util"] }
 
 # icon and version info of elager.exe (build.rs, Windows builds only)
 [target.'cfg(windows)'.build-dependencies]

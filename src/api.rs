@@ -410,7 +410,9 @@ fn mapped_right(method: &axum::http::Method, path: &str) -> Option<Option<crate:
     }
     let r = match seg.as_slice() {
         // read-only POSTs: scans, previews, the read-only AI chat, the own password
-        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ui", "frame"] => None,
+        ["scan"] | ["scan", "resolve"] | ["deliveries", "open"] | ["deliveries", "match"] | ["knowledge", "preview"] | ["ai", "chat"] | ["ai", "ocr"] | ["ai", "store-in", "check"] | ["ui", "frame"] => None,
+        // the store-in card of the AI chat books stock (new master data: `teile` too, in the handler)
+        ["ai", "store-in"] => Some(Bestand),
         ["printers", "media", id, "preview"] | ["printers", id, "preview"] if num(id) => None,
         ["me", "password"] => None,
         // the own contact data and the own mailbox: every logged-in user (the handlers check the owner)
@@ -831,6 +833,8 @@ pub fn router(state: Shared) -> Router {
         .route("/ai/vision-test", post(ai_vision_test))
         .route("/ai/chat", post(ai_chat).layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024)))
         .route("/ai/ocr", post(ai_ocr).layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
+        .route("/ai/store-in", post(ai_store_in))
+        .route("/ai/store-in/check", post(ai_store_in_check))
         .route("/camera/stream", get(camera_stream))
         .route("/camera/tabs", get(camera_tabs))
         .route("/ui/frame", post(ui_frame).layer(axum::extract::DefaultBodyLimit::max(crate::uihub::FRAME_MAX + 64 * 1024)))
@@ -4202,6 +4206,36 @@ async fn ai_models(State(st): State<Shared>, access: Access, Json(b): Json<crate
 
 async fn ai_chat(State(st): State<Shared>, Json(b): Json<crate::aichat::ChatReq>) -> R<crate::aichat::ChatReply> {
     Ok(Json(crate::aichat::chat(&st, b).await?))
+}
+
+#[derive(Deserialize)]
+struct StoreInB {
+    card: domain::storein::Card,
+    /// the user agreed to a compartment holding another variant
+    #[serde(default)]
+    confirm_occupied: bool,
+}
+
+/// Runs a store-in card of the AI chat (button „Einlagern“): one transaction as
+/// the logged-in user. Booking needs `bestand` (route), creating a maker, part
+/// or variant also `teile`.
+async fn ai_store_in(State(st): State<Shared>, access: Access, User(a): User, Json(b): Json<StoreInB>) -> R<domain::storein::Stored> {
+    if let Access::Session(u) = &access {
+        if domain::storein::creates_master_data(&b.card) && !u.may(crate::auth::Right::Teile) {
+            return Err(DomainError::Forbidden(format!(
+                "Keine Berechtigung: für ein neues Bauteil, eine neue Variante oder einen neuen Hersteller fehlt das Recht „{}“ (Rolle {})",
+                crate::auth::Right::Teile.label(),
+                u.rolle.as_deref().unwrap_or("keine")
+            ))
+            .into());
+        }
+    }
+    Ok(Json(domain::storein::execute(&st.db, &a, &b.card, b.confirm_occupied).await?))
+}
+
+/// The card again after the user edited it (names, free compartment, warnings); reads only.
+async fn ai_store_in_check(State(st): State<Shared>, Json(b): Json<StoreInB>) -> R<domain::storein::CardView> {
+    Ok(Json(domain::storein::check(&st.db, &b.card).await?))
 }
 
 /// The print of a camera picture, read by the OCR model (button in the chat window).
@@ -7977,6 +8011,8 @@ mod login_tests {
         assert_eq!(route_right(&Method::GET, "/purchase-orders"), None);
         assert_eq!(route_right(&Method::PUT, "/t/elager_drucker/2"), Some(crate::auth::Right::Einstellungen));
         assert_eq!(route_right(&Method::POST, "/ai/models"), Some(crate::auth::Right::Benutzer), "the server reaches a chosen address");
+        assert_eq!(route_right(&Method::POST, "/ai/store-in"), Some(crate::auth::Right::Bestand), "the store-in card books stock");
+        assert_eq!(route_right(&Method::POST, "/ai/store-in/check"), None, "checking a card only reads");
         assert_eq!(route_right(&Method::POST, "/printers/status"), Some(crate::auth::Right::Einstellungen), "a free address: benutzer, in the handler");
         assert_eq!(route_right(&Method::GET, "/printers/discover"), Some(crate::auth::Right::Benutzer));
         assert_eq!(route_right(&Method::POST, "/board3d/refresh"), Some(crate::auth::Right::Projekte), "a 3D export keeps kicad-cli busy");

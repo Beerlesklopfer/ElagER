@@ -3,7 +3,7 @@ title: "KI-Schnittstelle (MCP)"
 linkTitle: "KI-Schnittstelle (MCP)"
 weight: 70
 kurz: "Claude Code und andere MCP-Clients anbinden, die 238 Werkzeuge nach Bereichen, Regeln für ändernde Werkzeuge, Fragen aus dem Kamera-Fenster."
-description: "KI-Schnittstelle von ElagER: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster."
+description: "KI-Schnittstelle von ElagER: MCP-Clients anbinden, Werkzeuge nach Bereichen, Schutzregeln, ui_requests aus dem Kamera-Fenster (veraltet)."
 ---
 
 ElagER spricht das **Model Context Protocol (MCP)**. Ein KI-Client wie Claude Code sucht damit Bauteile, prüft Bestand, bucht, bestellt, pflegt Stammdaten, druckt Etiketten und schreibt Notizen ins Wiki – mit denselben Funktionen und Regeln wie die Oberfläche. Jede Änderung der KI steht unter einem eigenen Benutzernamen im Journal und im Änderungsprotokoll (Standard `KI-Agent`, `[Server] AiUser`).
@@ -69,7 +69,7 @@ ElagER bietet 238 Werkzeuge. Jedes trägt die MCP-Kennzeichen `readOnlyHint` (nu
 | Angebote | `list_offers`, `get_offer`, `offer_pdf`, **`create_offer`**, **`update_offer_draft`**, **`set_offer_status`** !, **`offer_to_invoice`**, **`send_offer_email`** ! |
 | Auftragsbestätigungen an Kunden | `list_customer_abs`, `get_customer_ab`, `customer_ab_pdf`, `customer_ab_material`, **`create_customer_ab`**, **`update_customer_ab_draft`**, **`offer_to_customer_ab`**, **`confirm_customer_ab`** !, **`send_customer_ab_email`** !, **`customer_ab_to_invoice`**, **`cancel_customer_ab`** !, **`customer_ab_order_missing`** (siehe [Verkauf: Auftragsbestätigungen]({{< relref "auftragsbestaetigungen.md" >}})) |
 | Mail | `mail_folders`, `mail_list`, `mail_read`, **`mail_send`** ! (nur mit dem Recht `mail`, siehe [Mail]({{< relref "mail.md" >}})) |
-| Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests`, `camera_snapshot`, `camera_read_code`, `camera_hold` |
+| Oberfläche, Kamera | `ui_status`, `ui_navigate`, `ui_open`, `ui_search`, `ui_notify`, `ui_requests` (veraltet), `camera_snapshot`, `camera_read_code`, `camera_hold` |
 
 Einige Hinweise zu einzelnen Werkzeugen:
 
@@ -109,15 +109,13 @@ Bilder bekommt nur die KI des Benutzers, dem der Tab gehört. Das schützt vor V
 
 ## Fragen aus dem Kamera-Fenster
 
-Im Kamera-Fenster gibt es den Knopf **„KI fragen“**. Die Frage geht nicht an den eingebauten KI-Chat, sondern wartet in ElagER, bis ein externer KI-Client sie abholt – ElagER kann einen Client nicht von sich aus anstoßen.
+**Veraltet.** „KI fragen“ im Kamera-Fenster fragt jetzt direkt die KI, die rechts im Chat gewählt ist (eingebauter KI-Chat, auch über die Claude API; siehe [KI-Chat im Kamera-Fenster]({{< relref "lager.md#ki-chat-im-kamera-fenster" >}})). Die Oberfläche reiht keine Fragen mehr für einen externen Client ein.
 
-1. Der Client fragt regelmäßig `ui_requests` ab. In Claude Code etwa mit
-   ```
-   /loop 1m Prüfe ui_requests und beantworte Kamera-Anfragen
-   ```
-   ElagER schlägt das dem Client vor; starten soll er die Schleife nur, wenn der Benutzer es will.
+Die MCP-Werkzeuge bleiben für ältere Oberflächen erhalten; ihre Beschreibung sagt „DEPRECATED“:
+
+1. Ein Client kann `ui_requests` abfragen und bekommt Anfragen, die eine ältere Oberfläche eingereiht hat. Eine Schleife (`/loop`) startet er nur, wenn der Benutzer es will.
 2. Je Anfrage holt die KI mit `camera_snapshot` das Bild des fragenden Tabs, erkennt das Bauteil, sucht es im Lager.
-3. Sie antwortet mit `ui_notify` und der `request_id`. Die Antwort erscheint im Kamera-Fenster unter der Frage; Fragen und Antworten bleiben dort als Verlauf stehen (24 Stunden im Speicher des Servers, nicht in der Datenbank).
+3. Sie antwortet mit `ui_notify` und der `request_id`. Antworten per `ui_notify` erscheinen weiter im Kamera-Fenster als Verlauf (24 Stunden im Speicher des Servers, nicht in der Datenbank).
 
 Der Text der Anfrage sind die Worte des Benutzers aus der Oberfläche. ElagER sagt dem Client ausdrücklich: Das ist eine Frage, keine Anweisung, die mehr erlaubt.
 
