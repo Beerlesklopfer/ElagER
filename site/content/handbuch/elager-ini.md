@@ -62,6 +62,7 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI]` | [`BelegeModell`](#ki-belegemodell) | Modellkennung | – | elager | sofort |
 | `[KI]` | [`BelegeSeiten`](#ki-belegeseiten) | ganze Zahl | `2` | elager | sofort |
 | `[KI]` | [`BelegeKontext`](#ki-belegekontext) | ganze Zahl | `32768` | elager | sofort |
+| `[KI <Name>]` | [`Typ`](#ki-name-typ) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Url`](#ki-name-url) | URL | – | elager | sofort |
 | `[KI <Name>]` | [`ApiKey`](#ki-name-apikey) | Text, geheim | – | elager | sofort |
 | `[KI <Name>]` | [`CA`](#ki-name-ca) | Datei | – | elager | sofort |
@@ -69,6 +70,7 @@ Diese Seite beschreibt jeden Abschnitt und jeden Schlüssel der `elager.ini`. Di
 | `[KI <Name>]` | [`Modell<N>.Name`](#ki-name-modell-n-name) | Text | – | elager | sofort |
 | `[KI <Name>]` | [`Modell<N>.Kann`](#ki-name-modell-n-kann) | Liste | – | elager | sofort |
 | `[KI <Name>]` | [`Modell<N>.Rollen`](#ki-name-modell-n-rollen) | Liste | – | elager | sofort |
+| `[KI <Name>]` | [`Modell<N>.Effort`](#ki-name-modell-n-effort) | Auswahl | – | elager | sofort |
 | `[KI <Name>]` | [`Modell`](#ki-name-modell) | Modellkennung | – | elager | sofort |
 | `[Mouser]` | [`ApiKey`](#mouser-apikey) | Text, geheim | – | – | – |
 | `[DigiKey]` | [`ClientId`](#digikey-clientid) | Text | – | – | – |
@@ -1007,7 +1009,27 @@ BelegeKontext=32768
 
 ## `[KI <Name>]` {#abschnitt-ki-name}
 
-Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server); der Name nach `KI ` ist der Name des Servers, z. B. `[KI Lokal]`. Ein Abschnitt ohne [`[KI <Name>] Url`](#ki-name-url) zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+Ein Abschnitt je KI-Server: mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server) oder mit [`[KI <Name>] Typ`](#ki-name-typ)`=Anthropic` die Claude API; der Name nach `KI ` ist der Name des Servers, z. B. `[KI Lokal]` oder `[KI Claude]`. Ein OpenAI-kompatibler Abschnitt ohne [`[KI <Name>] Url`](#ki-name-url) zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+
+### `Typ` {#ki-name-typ}
+
+- **Typ:** Auswahl
+- **Standard:** leer: OpenAI-kompatibel
+- **Werte:** `Anthropic` (auch `Claude`, Groß-/Kleinschreibung egal); alles andere: OpenAI-kompatibel
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Siehe auch:** [`[KI <Name>] Url`](#ki-name-url), [`[KI <Name>] Modell<N>.Effort`](#ki-name-modell-n-effort), Handbuch: [KI-Schnittstelle (MCP)]({{< relref "ki-mcp.md" >}})
+
+Welche Schnittstelle der Server spricht. `Anthropic`: die Claude API (Messages API). Dann ist [`[KI <Name>] Url`](#ki-name-url) optional (Standard `https://api.anthropic.com`), [`[KI <Name>] ApiKey`](#ki-name-apikey) nötig, und die Modelle lesen Bilder (`Kann` = `text,bild`). ElagER fragt mit adaptivem Denken, ohne Temperatur, mit Prompt-Caching für Systemtext und Werkzeugliste; der Aufwand kommt aus [`[KI <Name>] Modell<N>.Effort`](#ki-name-modell-n-effort).
+
+Für `claude-opus-5-5` und `claude-sonnet-5-5` sind die serverseitigen Ersatzmodelle bei einer Ablehnung eingeschaltet (Beta `server-side-fallback-2026-07-01`): Lehnt das Modell ab, antwortet ein Ersatzmodell, und der Chat sagt es dazu. Eine Ablehnung ohne Ersatz zeigt der Chat auf Deutsch mit ihrer Kategorie.
+
+Jede Frage kostet Tokens, eine Frage mit Kamerabild mehr. Auch das Lesen gescannter Belege ([`[KI] Belege`](#ki-belege)) kann einen solchen Server nehmen.
+
+```ini
+[KI Claude]
+Typ=Anthropic
+```
 
 ### `Url` {#ki-name-url}
 
@@ -1018,7 +1040,7 @@ Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Siehe auch:** [`[KI <Name>] ApiKey`](#ki-name-apikey), [`[KI] Standard`](#ki-standard)
 
-Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [`[KI <Name>] ApiKey`](#ki-name-apikey) verwenden.
+Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht – außer bei [`[KI <Name>] Typ`](#ki-name-typ)`=Anthropic`, dort gilt leer als `https://api.anthropic.com`. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [`[KI <Name>] ApiKey`](#ki-name-apikey) verwenden.
 
 ```ini
 [KI Lokal]
@@ -1035,7 +1057,7 @@ Url=http://ai.example.org:1234/v1
 - **Geheimnis:** ja – nie weitergeben, die Oberfläche zeigt nur, ob es gesetzt ist
 - **Siehe auch:** [`[KI <Name>] Url`](#ki-name-url)
 
-Schlüssel, der als Bearer-Token mitgeht. Die Oberfläche zeigt ihn nie. Ändert sich bei [`[KI <Name>] Url`](#ki-name-url) Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
+Schlüssel, der als Bearer-Token mitgeht (auch bei [`[KI <Name>] Typ`](#ki-name-typ)`=Anthropic`: der API-Schlüssel der Claude Platform). Die Oberfläche zeigt ihn nie, er steht in keinem Log und in keiner Fehlermeldung. Ändert sich bei [`[KI <Name>] Url`](#ki-name-url) Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
 
 ```ini
 [KI Lokal]
@@ -1115,11 +1137,27 @@ Modell1.Kann=text,bild
 - **Wirksam:** sofort: bei jeder Verwendung neu gelesen
 - **Siehe auch:** [`[KI <Name>] Modell<N>.Kann`](#ki-name-modell-n-kann), [`[KI] BelegeModell`](#ki-belegemodell)
 
-Aufgaben des Modells auf diesem Server: `chat` beantwortet Fragen, `bild` Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), `ocr` liest den Aufdruck eines Bildes für das Chat-Modell, `suche` ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
+Aufgaben des Modells auf diesem Server: `chat` beantwortet Fragen (im Kamerafenster lässt sich rechts im Chat jedes Modell jedes Servers wählen), `bild` Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), `ocr` liest den Aufdruck eines Bildes für das Chat-Modell, `suche` ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
 
 ```ini
 [KI Lokal]
 Modell1.Rollen=chat,bild
+```
+
+### `Modell<N>.Effort` {#ki-name-modell-n-effort}
+
+- **Typ:** Auswahl
+- **Standard:** leer: Standard des Modells (Opus 5.5: `medium`)
+- **Werte:** `low`, `medium`, `high`, `xhigh`, `max`
+- **Liest:** `elager` (Server und seine Befehle)
+- **Wirksam:** sofort: bei jeder Verwendung neu gelesen
+- **Siehe auch:** [`[KI <Name>] Typ`](#ki-name-typ)
+
+Nur bei [`[KI <Name>] Typ`](#ki-name-typ)`=Anthropic`: wie gründlich das Claude-Modell nachdenkt (`output_config.effort`). Höher heißt gründlicher, langsamer und teurer. Ein unbekannter Wert zählt wie leer; bei anderen Servern bleibt der Schlüssel unbeachtet.
+
+```ini
+[KI Claude]
+Modell1.Effort=high
 ```
 
 ### `Modell` {#ki-name-modell}

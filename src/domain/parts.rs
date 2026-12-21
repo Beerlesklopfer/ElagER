@@ -393,7 +393,7 @@ pub async fn part_detail(db: &Db, id: i64) -> Result<PartDetail> {
 // Anlegen / Ändern
 // ---------------------------------------------------------------------------
 
-async fn ensure_unique(tx: &mut crate::db::Tx, table: &str, bez: &str, except: Option<i64>) -> Result<()> {
+pub(crate) async fn ensure_unique(tx: &mut crate::db::Tx, table: &str, bez: &str, except: Option<i64>) -> Result<()> {
     let r = tx
         .scalar(
             &format!("SELECT ID FROM {table} WHERE LOWER(Bezeichnung) = LOWER(?) AND ID <> ?"),
@@ -439,7 +439,7 @@ pub fn whole(v: &Value) -> Option<i64> {
 }
 
 /// The category exists (`bauteil.tree_typ_ID` is NOT NULL and must name a `tree_typ` row).
-async fn check_type(tx: &mut crate::db::Tx, typ: i64) -> Result<()> {
+pub(crate) async fn check_type(tx: &mut crate::db::Tx, typ: i64) -> Result<()> {
     // share-locked: the category cannot be deleted before this part is saved
     if crud::lock_ref(tx, "tree_typ", typ).await?.is_none() {
         return Err(invalid(format!("Typ #{typ} gibt es nicht – einen Typ aus dem Typ-Baum wählen")));
@@ -670,7 +670,7 @@ pub async fn update_variant_with(db: &Db, actor: &Actor, id: i64, data: Data, pk
 /// variant `id` was written with `data`, a package new to it (`old` = the package
 /// before) hands its picture over ([`super::photos::take_package_photo`]).
 /// A picture given in the same change (`foto_id`) wins.
-async fn package_photo(tx: &mut crate::db::Tx, id: i64, old: Option<i64>, data: &Data) -> Result<()> {
+pub(crate) async fn package_photo(tx: &mut crate::db::Tx, id: i64, old: Option<i64>, data: &Data) -> Result<()> {
     if data.contains_key("foto_id") {
         return Ok(());
     }

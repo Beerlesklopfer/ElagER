@@ -10,12 +10,10 @@
   import { session, saveSession } from '../lib/session.svelte.js';
   import { camera, askPermission, refreshDevices, toggleCamera, cameraStream, held, holdPictures, releasePictures, setEnhance, currentId, showCamera, roleOf, roleDevice, setRole, showRole } from '../lib/camera.svelte.js';
   import { scan, readNow, setContinuous, run, refreshHits, prepareScanner, stopScanner } from '../lib/scan.svelte.js';
-  import { remote, askState, askAI, chat, loadChat, clearChat } from '../lib/remote.svelte.js';
+  import { remote, chat, loadChat, clearChat } from '../lib/remote.svelte.js';
   import { ask as confirmAsk } from '../lib/confirm.svelte.js';
-  let question = $state('');
   let snapError = $state('');
   let snapping = $state(false);
-  const canAsk = $derived(remote.connected && !snapping && askState.state !== 'sending' && askState.state !== 'queued');
   /** the frozen picture of camera `id`, if one is held */
   const frozen = (id) => held.pics.find((p) => p.id === id);
   async function snapshot() {
@@ -23,22 +21,9 @@
     snapping = true;
     try { await holdPictures(false); } catch (e) { snapError = String(e?.message || e); } finally { snapping = false; }
   }
-  // the question goes with the pictures of this moment: without a Snapshot of the user, a new one
-  // is taken for every question (never the picture of an earlier one)
-  async function ask() {
-    if (!canAsk) return;
-    snapError = '';
-    if (!held.pics.length || held.auto) {
-      snapping = true;
-      try { await holdPictures(true); } catch (e) { snapError = String(e?.message || e); return; } finally { snapping = false; }
-    }
-    if (askAI(question.trim() || t('camera.ask_ai_default'))) question = '';
-    else if (held.auto) releasePictures();
-  }
-  const askHint = $derived(
-    askState.state === 'error' ? askState.error
-    : askState.state ? t(`camera.ask_${askState.state}`)
-    : remote.connected ? t('camera.ask_ai_hint') : t('camera.ask_offline'));
+  // "KI fragen" sits in the chat column on the right (AiChat): it asks the AI server chosen
+  // there. The old way (queued for an AI session that polls ui_requests) is gone from the GUI;
+  // answers such a session still sends (ui_notify) show in the camera chat below.
   let { open = $bindable(false) } = $props();
   // the window's size is kept under "camera-chat" now; the old key (720px, no chat column) goes
   try { localStorage.removeItem('elager.window.camera'); } catch { /* storage off */ }
@@ -200,15 +185,8 @@
           <span class="hint">{snapError || (held.pics.length ? t('camera.snap_question') : t('camera.snap_hint'))}</span>
         {/if}
       </div>
-      {@render chatlog()}
-      <div class="ask">
-        <input type="text" bind:value={question} placeholder={t('camera.ask_ai_default')} maxlength="200" onkeydown={(e) => e.key === 'Enter' && !e.isComposing && ask()} />
-        <button type="button" class="btn" disabled={!canAsk} onclick={ask}>{t('camera.ask_ai')}</button>
-      </div>
-      <span class="hint" class:copper={askState.state === 'taken'} role="status">{askHint}</span>
-    {:else if chat.entries.length}
-      {@render chatlog()}
     {/if}
+    {#if chat.entries.length}{@render chatlog()}{/if}
   {/if}
   </div>
   <div class="chatcol"><AiChat onsetup={() => (open = false)} /></div>
@@ -235,7 +213,6 @@
   }
   .cams { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s3); }
   .cams li { display: flex; flex-direction: column; gap: 0.35rem; }
-  .ask { display: flex; gap: var(--s2); }
   .camchat { display: grid; gap: var(--s1); }
   .chathead { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
   .log { list-style: none; margin: 0; padding: var(--s2); display: flex; flex-direction: column; gap: var(--s2); max-height: 18rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
@@ -246,7 +223,6 @@
   .log .meta, .log .reply, .log .state { font-size: 0.78em; opacity: 0.75; }
   .log .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .snap { display: flex; gap: var(--s2); align-items: center; }
-  .ask input { flex: 1; }
   .copper { color: var(--copper-2); }
   .cams video, .cams img { width: 160px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; background: #000; display: block; }
   .cams video.enhanced, .stage video.enhanced { filter: url(#elager-enhance); }

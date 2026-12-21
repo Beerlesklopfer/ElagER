@@ -418,10 +418,10 @@ text_en = "AI chat in the camera window, web search and reading scanned incoming
 name = "KI <Name>"
 file = "elager.ini"
 text_de = '''
-Ein Abschnitt je KI-Server mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server); der Name nach `KI ` ist der Name des Servers, z. B. `[KI Lokal]`. Ein Abschnitt ohne [[KI <Name>:Url]] zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
+Ein Abschnitt je KI-Server: mit OpenAI-kompatibler Schnittstelle (z. B. LM Studio, Ollama, ein lokaler Server) oder mit [[KI <Name>:Typ]]`=Anthropic` die Claude API; der Name nach `KI ` ist der Name des Servers, z. B. `[KI Lokal]` oder `[KI Claude]`. Ein OpenAI-kompatibler Abschnitt ohne [[KI <Name>:Url]] zählt nicht. Die Einstellungsseite lehnt einen zweiten Abschnitt ab, dessen Name sich nur in Groß-/Kleinschreibung oder doppelten Leerzeichen unterscheidet.
 '''
 text_en = '''
-One section per AI server with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server); the name after `KI ` is the server's name, e.g. `[KI Lokal]`. A section without [[KI <Name>:Url]] is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.
+One section per AI server: with an OpenAI-compatible API (e.g. LM Studio, Ollama, a local server) or, with [[KI <Name>:Typ]]`=Anthropic`, the Claude API; the name after `KI ` is the server's name, e.g. `[KI Lokal]` or `[KI Claude]`. An OpenAI-compatible section without [[KI <Name>:Url]] is ignored. The settings page refuses a second section whose name differs only in case or repeated blanks.
 '''
 
 [[section]]
@@ -1384,6 +1384,35 @@ Context window of the model. About 2400 tokens per page (1600 px) are counted; p
 
 [[key]]
 section = "KI <Name>"
+key = "Typ"
+type = "choice"
+default = ""
+default_de = "leer: OpenAI-kompatibel"
+default_en = "empty: OpenAI-compatible"
+values_de = "`Anthropic` (auch `Claude`, Groß-/Kleinschreibung egal); alles andere: OpenAI-kompatibel"
+values_en = "`Anthropic` (also `Claude`, case-insensitive); anything else: OpenAI-compatible"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Url", "KI <Name>:Modell<N>.Effort", "page:ki-mcp.md"]
+example_section = "KI Claude"
+example = "Typ=Anthropic"
+text_de = '''
+Welche Schnittstelle der Server spricht. `Anthropic`: die Claude API (Messages API). Dann ist [[KI <Name>:Url]] optional (Standard `https://api.anthropic.com`), [[KI <Name>:ApiKey]] nötig, und die Modelle lesen Bilder (`Kann` = `text,bild`). ElagER fragt mit adaptivem Denken, ohne Temperatur, mit Prompt-Caching für Systemtext und Werkzeugliste; der Aufwand kommt aus [[KI <Name>:Modell<N>.Effort]].
+
+Für `claude-opus-5-5` und `claude-sonnet-5-5` sind die serverseitigen Ersatzmodelle bei einer Ablehnung eingeschaltet (Beta `server-side-fallback-2026-07-01`): Lehnt das Modell ab, antwortet ein Ersatzmodell, und der Chat sagt es dazu. Eine Ablehnung ohne Ersatz zeigt der Chat auf Deutsch mit ihrer Kategorie.
+
+Jede Frage kostet Tokens, eine Frage mit Kamerabild mehr. Auch das Lesen gescannter Belege ([[KI:Belege]]) kann einen solchen Server nehmen.
+'''
+text_en = '''
+Which API the server speaks. `Anthropic`: the Claude API (Messages API). Then [[KI <Name>:Url]] is optional (default `https://api.anthropic.com`), [[KI <Name>:ApiKey]] is needed, and the models read images (`Kann` = `text,bild`). ElagER asks with adaptive thinking, no temperature, prompt caching on system text and tool list; the effort comes from [[KI <Name>:Modell<N>.Effort]].
+
+For `claude-opus-5-5` and `claude-sonnet-5-5` the server-side refusal fallbacks are on (beta `server-side-fallback-2026-07-01`): when the model refuses, a fallback model answers and the chat says so. A refusal without fallback is shown in German with its category.
+
+Every question costs tokens, a question with a camera picture more. Reading scanned receipts ([[KI:Belege]]) can use such a server too.
+'''
+
+[[key]]
+section = "KI <Name>"
 key = "Url"
 type = "url"
 default = ""
@@ -1394,8 +1423,8 @@ reload = "live"
 see_also = ["KI <Name>:ApiKey", "KI:Standard"]
 example_section = "KI Lokal"
 example = "Url=http://ai.example.org:1234/v1"
-text_de = "Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [[KI <Name>:ApiKey]] verwenden."
-text_en = "Address of the AI server (OpenAI-compatible, e.g. `…/v1`). Without it the section is ignored. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (`user:pass@`, `?key=`); use [[KI <Name>:ApiKey]]."
+text_de = "Adresse des KI-Servers (OpenAI-kompatibel, z. B. `…/v1`). Ohne sie zählt der Abschnitt nicht – außer bei [[KI <Name>:Typ]]`=Anthropic`, dort gilt leer als `https://api.anthropic.com`. Der KI-Chat gibt sie nicht an den Browser, die Einstellungsseite zeigt sie aber im Klartext (kein Geheimnis, auch hinter dem Proxy änderbar). Deshalb keine Zugangsdaten in die Adresse schreiben (`user:pass@`, `?key=`), sondern [[KI <Name>:ApiKey]] verwenden."
+text_en = "Address of the AI server (OpenAI-compatible, e.g. `…/v1`). Without it the section is ignored – except with [[KI <Name>:Typ]]`=Anthropic`, where empty means `https://api.anthropic.com`. The AI chat does not pass it to the browser, but the settings page shows it in clear (not a secret, editable behind the proxy too). So put no credentials into the address (`user:pass@`, `?key=`); use [[KI <Name>:ApiKey]]."
 
 [[key]]
 section = "KI <Name>"
@@ -1413,10 +1442,10 @@ see_also = ["KI <Name>:Url"]
 example_section = "KI Lokal"
 example = "ApiKey=<Schlüssel>"
 text_de = '''
-Schlüssel, der als Bearer-Token mitgeht. Die Oberfläche zeigt ihn nie. Ändert sich bei [[KI <Name>:Url]] Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
+Schlüssel, der als Bearer-Token mitgeht (auch bei [[KI <Name>:Typ]]`=Anthropic`: der API-Schlüssel der Claude Platform). Die Oberfläche zeigt ihn nie, er steht in keinem Log und in keiner Fehlermeldung. Ändert sich bei [[KI <Name>:Url]] Schema, Host oder Port, speichert die Einstellungsseite erst, wenn der Schlüssel neu eingegeben oder entfernt wird – ein gespeicherter Schlüssel geht nie an einen anderen Server.
 '''
 text_en = '''
-Key sent as bearer token. The GUI never shows it. If scheme, host or port of [[KI <Name>:Url]] change, the settings page saves only when the key is entered again or removed – a stored key never goes to a different server.
+Key sent as bearer token (also with [[KI <Name>:Typ]]`=Anthropic`: the Claude Platform API key). The GUI never shows it; it is in no log and no error message. If scheme, host or port of [[KI <Name>:Url]] change, the settings page saves only when the key is entered again or removed – a stored key never goes to a different server.
 '''
 
 [[key]]
@@ -1496,11 +1525,28 @@ see_also = ["KI <Name>:Modell<N>.Kann", "KI:BelegeModell"]
 example_section = "KI Lokal"
 example = "Modell1.Rollen=chat,bild"
 text_de = '''
-Aufgaben des Modells auf diesem Server: `chat` beantwortet Fragen, `bild` Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), `ocr` liest den Aufdruck eines Bildes für das Chat-Modell, `suche` ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
+Aufgaben des Modells auf diesem Server: `chat` beantwortet Fragen (im Kamerafenster lässt sich rechts im Chat jedes Modell jedes Servers wählen), `bild` Fragen mit Bild (wenn das Chat-Modell keine Bilder liest), `ocr` liest den Aufdruck eines Bildes für das Chat-Modell, `suche` ist gespeichert, wird aber noch nicht genutzt. Je Rolle ein Modell: Das erste Modell mit der Rolle behält sie.
 '''
 text_en = '''
-Roles of the model on this server: `chat` answers questions, `bild` questions with a picture (when the chat model cannot read images), `ocr` reads the print off a picture for the chat model, `suche` is stored but not used yet. One model per role: the first model with a role keeps it.
+Roles of the model on this server: `chat` answers questions (in the camera window any model of any server can be chosen in the chat column), `bild` questions with a picture (when the chat model cannot read images), `ocr` reads the print off a picture for the chat model, `suche` is stored but not used yet. One model per role: the first model with a role keeps it.
 '''
+
+[[key]]
+section = "KI <Name>"
+key = "Modell<N>.Effort"
+type = "choice"
+default = ""
+default_de = "leer: Standard des Modells (Opus 5.5: `medium`)"
+default_en = "empty: the model's default (Opus 5.5: `medium`)"
+values_de = "`low`, `medium`, `high`, `xhigh`, `max`"
+values_en = "`low`, `medium`, `high`, `xhigh`, `max`"
+reader = "elager"
+reload = "live"
+see_also = ["KI <Name>:Typ"]
+example_section = "KI Claude"
+example = "Modell1.Effort=high"
+text_de = "Nur bei [[KI <Name>:Typ]]`=Anthropic`: wie gründlich das Claude-Modell nachdenkt (`output_config.effort`). Höher heißt gründlicher, langsamer und teurer. Ein unbekannter Wert zählt wie leer; bei anderen Servern bleibt der Schlüssel unbeachtet."
+text_en = "Only with [[KI <Name>:Typ]]`=Anthropic`: how thoroughly the Claude model thinks (`output_config.effort`). Higher means more thorough, slower and more expensive. An unknown value counts as empty; other servers ignore the key."
 
 [[key]]
 section = "KI <Name>"

@@ -1,15 +1,16 @@
 <!-- SPDX-FileCopyrightText: 2026 ElagER contributors -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  // AI chat in the camera window: ElagER asks the model set up in the settings ([KI <name>])
-  // with the pictures of the running cameras; the model reads the inventory, searches the web,
-  // asks back and proposes where to put a part away (the user confirms in the put-away dialog).
+  // AI chat in the camera window (right column): "KI fragen" asks the server and model chosen
+  // here (all [KI <name>] servers, Claude included; remembered in this browser) with the
+  // pictures of the running cameras. The model reads the inventory, searches the web, asks
+  // back and proposes store-in cards; the user edits a card and runs it ("Einlagern").
   import { onMount, tick } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
-  import { qty } from '../lib/format.js';
-  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision } from '../lib/aichat.svelte.js';
+  import { chat, loadEndpoints, resetChat, send, readPrint, saveChoice, currentEndpoint, currentModel, currentVision, noteStored } from '../lib/aichat.svelte.js';
+  import { choiceGroups, choiceLabel, choiceValue, parseChoice } from '../lib/aichoice.js';
   import { camera, takePictures, heldPictures, held, currentIndex } from '../lib/camera.svelte.js';
-  import PutAway from './PutAway.svelte';
+  import StoreInCard from './StoreInCard.svelte';
   import { createHistory, historyKey } from '../lib/inputhistory.js';
   import { loginName } from '../lib/auth.svelte.js';
   import { session } from '../lib/session.svelte.js';
@@ -36,10 +37,6 @@
       tick().then(() => { input?.focus(); input?.scrollIntoView({ block: 'nearest' }); });
     }
   });
-  let putOpen = $state(false);
-  let putBox = $state(null);
-  let putPlaces = $state([]);
-  let putPreset = $state(null);
 
   // read again on every opening: a [KI] section added meanwhile shows up
   onMount(() => { loadEndpoints(); });
@@ -54,9 +51,17 @@
     if (ep.ocr_model) return t('aichat.pics_ocr', { model: ep.ocr_model });
     return t('aichat.pics_codes');
   });
-  const modelLabel = (m) => (m.name ? `${m.name} (${m.id})` : m.id);
-  function chooseEndpoint(name) { chat.endpoint = name; chat.model = ''; saveChoice(); }
-  function chooseModel(id) { chat.model = id === ep?.model ? '' : id; saveChoice(); }
+  // one selector for server and model (grouped by server)
+  const groups = $derived(choiceGroups(chat.endpoints));
+  const chosen = $derived(ep ? choiceValue(ep.name, currentModel()) : '');
+  const chosenLabel = $derived(choiceLabel(chat.endpoints, chat.endpoint, chat.model));
+  function choose(v) {
+    const c = parseChoice(v);
+    const e = chat.endpoints.find((x) => x.name === c.endpoint);
+    chat.endpoint = c.endpoint;
+    chat.model = c.model === e?.model ? '' : c.model;
+    saveChoice();
+  }
 
   // the log follows new messages
   $effect(() => {
@@ -126,34 +131,27 @@
     tick().then(() => input?.setSelectionRange(text.length, text.length));
   }
 
-  function putaway(p) {
-    putBox = { id: p.box_id, bezeichnung: p.box };
-    putPlaces = p.compartment ? [p.compartment] : [''];
-    putPreset = { part_id: p.part_id, variant_id: p.variant_id, quantity: p.quantity };
-    putOpen = true;
-  }
 </script>
 
 {#if chat.loaded && chat.endpoints.length}
   <section class="aichat" aria-label={t('aichat.title')}>
     <div class="head">
       <strong>{t('aichat.title')}</strong>
-      {#if chat.endpoints.length > 1}
-        <select value={ep?.name} onchange={(e) => chooseEndpoint(e.currentTarget.value)} aria-label={t('aichat.endpoint')} disabled={chat.busy}>
-          {#each chat.endpoints as x (x.name)}<option value={x.name}>{x.name}</option>{/each}
+      <label class="choice small">{t('aichat.choice')}
+        <select value={chosen} onchange={(e) => choose(e.currentTarget.value)} aria-label={t('aichat.choice')} title={t('aichat.choice_hint', { choice: chosenLabel })} disabled={chat.busy}>
+          {#each groups as g (g.name)}
+            <optgroup label={g.typ === 'anthropic' ? `${g.name} (Claude)` : g.name}>
+              {#each g.options as o (o.value)}<option value={o.value}>{o.label}{o.isDefault ? ` – ${t('aichat.model_default')}` : ''}</option>{/each}
+            </optgroup>
+          {/each}
         </select>
-      {:else}<span class="muted small">{ep?.name} ·</span>{/if}
-      {#if (ep?.models?.length ?? 0) > 1}
-        <select class="model" value={currentModel()} onchange={(e) => chooseModel(e.currentTarget.value)} aria-label={t('aichat.model')} title={t('aichat.model_hint')} disabled={chat.busy}>
-          {#each ep.models as m (m.id)}<option value={m.id}>{modelLabel(m)}{m.id === ep.model ? ` – ${t('aichat.model_default')}` : ''}</option>{/each}
-        </select>
-      {:else}<span class="muted small">{currentModel()}</span>{/if}
+      </label>
       {#if chat.messages.length}<button type="button" class="btn small quiet" disabled={chat.busy} onclick={resetChat}>{t('aichat.reset')}</button>{/if}
     </div>
     {#if chat.messages.length || chat.busy}
       <div class="log" bind:this={log} aria-live="polite">
         {#each chat.messages as m, i (i)}
-          <div class="msg {m.role}" class:err={m.error} class:question={m.question}>
+          <div class="msg {m.role}" class:err={m.error} class:question={m.question} class:note={m.note}>
             {#if m.pics?.length}<div class="pics">{#each m.pics as u}<img src={u} alt={t('aichat.picture')} />{/each}</div>{/if}
             {#if m.notice}<div class="notice small" role="note">{m.notice}</div>{/if}
             <div class="text">{@html fmt(m.content)}</div>
@@ -162,11 +160,10 @@
                 <ul>{#each m.steps as s}<li><span class="mono">{s.tool}</span> <span class="muted">{s.args}</span></li>{/each}</ul>
               </details>
             {/if}
-            {#each m.putaway ?? [] as p}
-              <button type="button" class="btn small primary" onclick={() => putaway(p)}>
-                {t('aichat.putaway', { part: p.part, box: p.box, fach: p.compartment ?? '–' })}{#if p.quantity != null} · {qty(p.quantity)} {t('assign.pcs')}{/if}
-              </button>
+            {#each m.cards ?? [] as _, k (k)}
+              <StoreInCard bind:view={m.cards[k]} disabled={chat.busy} ondone={noteStored} />
             {/each}
+            {#if m.role === 'assistant' && m.model && !m.error}<span class="muted tiny">{m.endpoint ? `${m.endpoint} · ` : ''}{m.model}</span>{/if}
           </div>
         {/each}
         {#if chat.busy}<div class="msg assistant muted">{chat.reading ? t('aichat.ocr_reading') : t('aichat.thinking')}</div>{/if}
@@ -176,16 +173,16 @@
     {/if}
     <form class="ask" onsubmit={submit}>
       <input type="text" bind:this={input} bind:value={text} maxlength="1000" onkeydown={onkey} oninput={() => history.reset()} placeholder={t('aichat.placeholder')} aria-label={t('aichat.placeholder')} readonly={chat.busy} aria-busy={chat.busy} />
-      <button type="submit" class="btn primary" disabled={chat.busy || grabbing || (!text.trim() && !(withPics && canPics))}>{t('aichat.send')}</button>
+      <button type="submit" class="btn primary" disabled={chat.busy || grabbing || (!text.trim() && !(withPics && canPics))} title={t('aichat.choice_hint', { choice: chosenLabel })}>{t('camera.ask_ai')}</button>
       {#if canOcr}<button type="button" class="btn" disabled={chat.busy || grabbing} aria-busy={chat.reading} title={t('aichat.ocr_hint', { model: ep.ocr_model })} onclick={ocr}>{t('aichat.ocr')}</button>{/if}
     </form>
     {#if canPics}
       <label class="check small" title={picHint}><input type="checkbox" bind:checked={withPics} /> {t('aichat.with_pictures')}</label>
       {#if picHint && withPics}<p class="muted small pichint">{picHint}</p>{/if}
     {/if}
+    <p class="muted tiny" role="status">{t('aichat.asks', { choice: chosenLabel })}</p>
     {#if error}<p class="err small" role="alert">{error}</p>{/if}
   </section>
-  {#if putBox}<PutAway bind:open={putOpen} box={putBox} places={putPlaces} preset={putPreset} ondone={() => window.dispatchEvent(new Event('elager:stock'))} />{/if}
 {:else if chat.loaded}
   <!-- no AI server set up yet: say where to do it instead of hiding the chat -->
   <section class="aichat" aria-label={t('aichat.title')}>
@@ -204,7 +201,8 @@
   /* fills the chat column of the camera window: only the log scrolls, the input stays at the bottom */
   .aichat { display: flex; flex-direction: column; gap: var(--s2); flex: 1; min-height: 0; }
   .head { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
-  .head select { max-width: 60%; }
+  .choice { display: flex; gap: 0.3rem; align-items: center; min-width: 0; flex: 1 1 12rem; }
+  .choice select { min-width: 0; flex: 1; }
   .head .btn { margin-left: auto; }
   .log { display: grid; gap: var(--s2); align-content: start; flex: 1 1 auto; min-height: 2.5rem; overflow: auto; padding: var(--s2); border: 1px solid var(--line); border-radius: var(--r-m); background: #fff; }
   .msg { display: grid; gap: 0.3rem; padding: var(--s2) var(--s3); border-radius: var(--r-m); max-width: 92%; }
@@ -212,6 +210,8 @@
   .msg.assistant { justify-self: start; background: var(--paper-2, #f3f4f2); }
   .msg.question { outline: 2px solid var(--copper-2); }
   .msg.err { color: var(--red); }
+  .msg.note { justify-self: center; background: none; border: 1px dashed var(--line); font-size: 0.9em; }
+  .tiny { font-size: 0.75em; margin: 0; }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .pics { display: flex; gap: 0.3rem; }
   .pics img { width: 96px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 3px; }

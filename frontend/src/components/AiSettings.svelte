@@ -6,8 +6,11 @@
   // SearXNG address ([KI] Suche). Written through the settings writer (PUT /settings/elager):
   // only changed keys are sent, other keys and comments of a section stay; a renamed
   // server is moved by the server (its stored key goes along).
+  // Typ=Anthropic: the Claude API (Url optional, default https://api.anthropic.com; models
+  // listed by the Models API when a key is set, else typed by hand); absent = OpenAI-compatible.
   // Models: Modell<N>=<id>, Modell<N>.Name, Modell<N>.Kann (text,bild,ocr; missing =
-  // automatic), Modell<N>.Rollen (chat,bild,ocr,suche; one model per role). The old key
+  // automatic), Modell<N>.Rollen (chat,bild,ocr,suche; one model per role),
+  // Modell<N>.Effort (Claude only: low … max; missing = the model's default). The old key
   // Modell stays the chat model when no numbered model has the role chat, and is kept
   // equal to the chat model (older versions read it).
   // Reading scanned incoming invoices ([KI] Belege=1, BelegeServer, BelegeModell; empty =
@@ -30,7 +33,15 @@
   const FIELDS = [['url', 'Url'], ['ca', 'CA']];
   const ROLES = ['chat', 'bild', 'ocr', 'suche'];
   const CAPS = ['text', 'bild', 'ocr'];
-  // the local AI (LM Studio style) listens on port 1234 under /v1: a bare host
+  const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+  // Claude models offered with one click (Typ=Anthropic); the first one is prefilled
+  const CLAUDE = [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5', 'Sonnet 5.5'], ['claude-haiku-5-5', 'Haiku 5.5']];
+  const CLAUDE_URL = 'https://api.anthropic.com';
+  const isClaude = (s) => s?.typ === 'anthropic';
+  const parseTyp = (v) => (['anthropic', 'claude'].includes(lc(v)) ? 'anthropic' : 'openai');
+  // the address as it is stored: Claude takes it as typed (empty = the default address)
+  const urlOf = (s) => (isClaude(s) ? String(s.url ?? '').trim() : completeUrl(s.url));
+  const urlOk = (s) => (isClaude(s) && !urlOf(s)) || /^https?:\/\/\S+$/i.test(urlOf(s));  // the local AI (LM Studio style) listens on port 1234 under /v1: a bare host
   // ("eliezer", "http://eliezer") becomes http://eliezer:1234/v1, a host with
   // port but without path gets /v1; an address with a path stays as it is
   function completeUrl(v) {
@@ -86,15 +97,15 @@
     for (const n of nums) {
       const id = val(`Modell${n}`);
       if (!id || rows.some((r) => lc(r.id) === lc(id))) continue;
-      const o = { id, name: val(`Modell${n}.Name`), kann: val(`Modell${n}.Kann`), rollen: val(`Modell${n}.Rollen`) };
-      const ex = ['', '.Name', '.Kann', '.Rollen'].filter((x) => first(sec, `Modell${n}${x}`)).map((x) => `Modell${n}${x}`);
-      rows.push({ rid: nextId++, num: n, id, name: o.name, caps: parseCaps(o.kann), roles: parseRoles(o.rollen), orig: o, origKeys: ex, legacy: false, deleted: false });
+      const o = { id, name: val(`Modell${n}.Name`), kann: val(`Modell${n}.Kann`), rollen: val(`Modell${n}.Rollen`), effort: lc(val(`Modell${n}.Effort`)) };
+      const ex = ['', '.Name', '.Kann', '.Rollen', '.Effort'].filter((x) => first(sec, `Modell${n}${x}`)).map((x) => `Modell${n}${x}`);
+      rows.push({ rid: nextId++, num: n, id, name: o.name, caps: parseCaps(o.kann), roles: parseRoles(o.rollen), effort: EFFORTS.includes(o.effort) ? o.effort : '', orig: o, origKeys: ex, legacy: false, deleted: false });
     }
     const legacy = val('Modell');
     if (legacy && !rows.some((r) => r.roles.includes('chat'))) {
       const r = rows.find((x) => lc(x.id) === lc(legacy));
       if (r) r.roles.unshift('chat');
-      else rows.unshift({ rid: nextId++, num: null, id: legacy, name: '', caps: null, roles: ['chat'], orig: null, origKeys: [], legacy: true, deleted: false });
+      else rows.unshift({ rid: nextId++, num: null, id: legacy, name: '', caps: null, roles: ['chat'], effort: '', orig: null, origKeys: [], legacy: true, deleted: false });
     }
     for (const role of ROLES) {
       let seen = false;
@@ -114,7 +125,7 @@
       if (!name || seen.has(lc(e.section))) continue;
       seen.add(lc(e.section));
       const val = (k) => (first(e.section, k)?.value ?? '').trim();
-      const orig = { url: val('Url'), ca: val('CA') };
+      const orig = { url: val('Url'), ca: val('CA'), typ: parseTyp(val('Typ')) };
       const m = loadModels(e.section);
       list.push({
         id: nextId++, section: e.section, saved: true, name, origName: name, ...orig, orig,
@@ -158,7 +169,7 @@
   const roleRow = (s, role) => live(s).find((r) => r.roles.includes(role)) ?? null;
 
   // a model row needs numbered keys unless it is the bare old "Modell" chat entry
-  const needsNum = (r) => !r.legacy || r.num != null || r.name.trim() || r.caps || !(r.roles.length === 1 && r.roles[0] === 'chat');
+  const needsNum = (r) => !r.legacy || r.num != null || r.name.trim() || r.caps || r.effort || !(r.roles.length === 1 && r.roles[0] === 'chat');
 
   function modelChanges(s, sec) {
     const out = [];
@@ -170,8 +181,10 @@
       }
       if (!needsNum(r)) continue;
       const n = r.num ?? ++next;
-      const o = r.orig ?? { id: '', name: '', kann: '', rollen: '' };
-      const want = { id: r.id.trim(), name: r.name.trim(), kann: capsText(r.caps) || (r.caps ? 'keine' : ''), rollen: r.roles.join(',') };
+      const o = r.orig ?? { id: '', name: '', kann: '', rollen: '', effort: '' };
+      // the effort counts only for Claude (kept as written for other servers)
+      const effort = isClaude(s) ? r.effort ?? '' : EFFORTS.includes(o.effort) ? o.effort : '';
+      const want = { id: r.id.trim(), name: r.name.trim(), kann: capsText(r.caps) || (r.caps ? 'keine' : ''), rollen: r.roles.join(','), effort };
       // "Kann" set by hand without any capability is written as "keine" (not automatic)
       const same = (a, b) => (a || '') === (b || '');
       const origKann = r.orig ? capsText(parseCaps(o.kann)) || (parseCaps(o.kann) ? 'keine' : '') : '';
@@ -181,12 +194,14 @@
         out.push({ section: sec, key: `Modell${n}.Name`, value: want.name || null });
         out.push({ section: sec, key: `Modell${n}.Kann`, value: want.kann || null });
         out.push({ section: sec, key: `Modell${n}.Rollen`, value: want.rollen || null });
+        out.push({ section: sec, key: `Modell${n}.Effort`, value: want.effort || null });
         continue;
       }
       if (!same(want.id, o.id)) out.push({ section: sec, key: `Modell${n}`, value: want.id || null });
       if (!same(want.name, o.name)) out.push({ section: sec, key: `Modell${n}.Name`, value: want.name || null });
       if (!same(want.kann, origKann)) out.push({ section: sec, key: `Modell${n}.Kann`, value: want.kann || null });
       if (!same(want.rollen, r.orig ? parseRoles(o.rollen).join(',') : '')) out.push({ section: sec, key: `Modell${n}.Rollen`, value: want.rollen || null });
+      if (!same(want.effort, EFFORTS.includes(o.effort) ? o.effort : '')) out.push({ section: sec, key: `Modell${n}.Effort`, value: want.effort || null });
     }
     return out;
   }
@@ -199,9 +214,10 @@
       return out;
     }
     for (const [f, k] of FIELDS) {
-      const v = f === 'url' ? completeUrl(s[f]) : s[f].trim();
+      const v = f === 'url' ? urlOf(s) : s[f].trim();
       if (!s.saved ? v : v !== s.orig[f]) out.push({ section: sec, key: k, value: v || null });
     }
+    if (!s.saved ? isClaude(s) : s.typ !== s.orig.typ) out.push({ section: sec, key: 'Typ', value: isClaude(s) ? 'Anthropic' : null });
     if (s.key.trim()) out.push({ section: sec, key: 'ApiKey', value: s.key.trim() });
     else if (s.removeKey && s.keySet) out.push({ section: sec, key: 'ApiKey', value: null });
     const mc = modelChanges(s, sec);
@@ -246,7 +262,7 @@
     const n = s.name.trim();
     if (!n || /[[\]=;#\r\n]/.test(n)) return t('aiset.err_name');
     if (visible.some((x) => x !== s && lc(x.name) === lc(n))) return t('aiset.err_dup', { name: n });
-    if (!/^https?:\/\/\S+$/i.test(completeUrl(s.url))) return t('aiset.err_url');
+    if (!urlOk(s)) return t('aiset.err_url');
     if (live(s).some((r) => rowError(s, r))) return t('aiset.err_models');
     if (!chatRow(s)) return t('aiset.err_model');
     return '';
@@ -257,7 +273,7 @@
   const invalid = $derived(visible.some((s) => error(s)) || !!searchError || !!docsError);
 
   function add() {
-    const s = { id: nextId++, section: '', saved: false, name: '', origName: '', url: '', ca: '', orig: { url: '', ca: '' }, keySet: false, key: '', removeKey: false, deleted: false, keys: [], models: [], legacyModel: '', maxNum: 0 };
+    const s = { id: nextId++, section: '', saved: false, typ: 'openai', name: '', origName: '', url: '', ca: '', orig: { url: '', ca: '', typ: 'openai' }, keySet: false, key: '', removeKey: false, deleted: false, keys: [], models: [], legacyModel: '', maxNum: 0 };
     servers.push(s);
     addModel(servers[servers.length - 1]);
   }
@@ -277,7 +293,7 @@
 
   // ---- models of a server ----
   function addModel(s, id = '', roles = null) {
-    const r = { rid: nextId++, num: null, id, name: '', caps: null, roles: roles ?? (chatRow(s) ? [] : ['chat']), orig: null, origKeys: [], legacy: false, deleted: false };
+    const r = { rid: nextId++, num: null, id, name: '', caps: null, roles: roles ?? (chatRow(s) ? [] : ['chat']), effort: '', orig: null, origKeys: [], legacy: false, deleted: false };
     s.models.push(r);
     for (const role of r.roles) setRole(s, s.models[s.models.length - 1], role, true);
     const rid = r.rid;
@@ -301,8 +317,9 @@
   // OCR model: as the server says (Eliezer `capabilities.ocr`), else guessed from the name
   const ocrOf = (s, id) => models[s.id]?.ocr?.[id] ?? (/ocr/i.test(id) && visionOf(s, id) !== false);
   function detected(s, r) {
-    const v = visionOf(s, r.id);
-    return { text: !/embed/i.test(r.id), bild: v, ocr: ocrOf(s, r.id) };
+    // Claude models read images
+    const v = isClaude(s) ? true : visionOf(s, r.id);
+    return { text: !/embed/i.test(r.id), bild: v, ocr: isClaude(s) ? false : ocrOf(s, r.id) };
   }
   // what the server reports for a model id: {vision, ocr} (undefined = nothing)
   function reported(s, id) {
@@ -395,12 +412,12 @@
   async function queryModels(s) {
     const prev = models[s.id] ?? {};
     models[s.id] = { busy: true, list: prev.list ?? [], vision: prev.vision ?? {}, ocr: prev.ocr ?? {}, error: '', tried: true };
-    const url = completeUrl(s.url);
+    const url = urlOf(s);
     // a saved, unchanged address is asked by name (with the stored key); otherwise
     // the form's address, the typed key only in the request body
-    const body = s.saved && !renamed(s) && url === s.orig.url && !s.key.trim() && s.ca.trim() === s.orig.ca
+    const body = s.saved && !renamed(s) && url === s.orig.url && s.typ === s.orig.typ && !s.key.trim() && s.ca.trim() === s.orig.ca
       ? { name: s.name }
-      : { name: s.saved ? s.origName : null, url, key: s.key.trim() || null, ca: s.ca.trim() || null };
+      : { name: s.saved ? s.origName : null, url, key: s.key.trim() || null, ca: s.ca.trim() || null, typ: s.typ };
     try {
       const r = await api.post('/ai/models', body);
       models[s.id] = { busy: false, list: r.ok ? r.models : prev.list ?? [], vision: { ...(prev.vision ?? {}), ...(r.vision ?? {}) }, ocr: { ...(prev.ocr ?? {}), ...(r.ocr ?? {}) }, error: r.ok ? (r.models.length ? '' : t('aiset.models_none')) : r.message, tried: true };
@@ -411,7 +428,9 @@
   // focusing a model field loads the list once, if it is still empty and an address is there
   function autoModels(s) {
     const m = models[s.id];
-    if (!m?.tried && !m?.list?.length && /^https?:\/\/\S+$/i.test(completeUrl(s.url))) queryModels(s);
+    // Claude: only with a key (without one the model ids are typed by hand)
+    if (isClaude(s) && !s.key.trim() && !(s.keySet && !s.removeKey)) return;
+    if (!m?.tried && !m?.list?.length && urlOk(s)) queryModels(s);
   }
 
   async function test(s) {
@@ -438,7 +457,23 @@
   }
   const fid = (s, f) => `${uid}-${s.id}-${f}`;
   // the server refuses to send the stored key to a changed address
-  const keyStale = (s) => s.saved && s.keySet && !s.key.trim() && !s.removeKey && completeUrl(s.url) !== s.orig.url;
+  const keyStale = (s) => s.saved && s.keySet && !s.key.trim() && !s.removeKey && ((urlOf(s) || (isClaude(s) ? CLAUDE_URL : '')) !== (s.orig.url || (s.orig.typ === 'anthropic' ? CLAUDE_URL : '')));
+  // Typ changed: a new Claude server gets the suggested model, the address field stays empty
+  function setTyp(s, typ) {
+    s.typ = typ;
+    if (typ !== 'anthropic') return;
+    if (!s.saved && /^http:\/\/[^/]*:1234\/v1$/.test(s.url.trim())) s.url = '';
+    const blank = live(s).find((r) => !r.id.trim());
+    if (!live(s).some((r) => r.id.trim()) && blank) blank.id = CLAUDE[0][0];
+    for (const r of live(s)) if (r.caps) r.caps = { ...r.caps, bild: true };
+  }
+  // one click on a Claude model: an empty row takes it, else a new row
+  function pickClaude(s, id) {
+    if (live(s).some((r) => lc(r.id) === id)) return;
+    const blank = live(s).find((r) => !r.id.trim());
+    if (blank) blank.id = id;
+    else addModel(s, id);
+  }
   const chatServer = $derived(visible.find((s) => s.id === effectiveDefault) ?? null);
   // the chat model cannot read images: where the pictures go instead
   function imageAdvice(s) {
@@ -519,10 +554,18 @@
           {#if renamed(s)}<span class="hint">{t('aiset.renamed', { old: s.origName })}</span>{/if}
         </div>
         <div class="f">
+          <label for={fid(s, 'typ')}>{t('aiset.typ')} <span class="mono key">Typ</span></label>
+          <select id={fid(s, 'typ')} value={s.typ} disabled={ro} title={roTitle} onchange={(e) => setTyp(s, e.currentTarget.value)}>
+            <option value="openai">{t('aiset.typ_openai')}</option>
+            <option value="anthropic">{t('aiset.typ_anthropic')}</option>
+          </select>
+          <span class="hint">{isClaude(s) ? t('aiset.typ_anthropic_hint') : t('aiset.typ_openai_hint')}</span>
+        </div>
+        <div class="f">
           <label for={fid(s, 'url')}>{t('aiset.url')}</label>
-          <input id={fid(s, 'url')} type="text" class="mono" bind:value={s.url} disabled={ro} title={roTitle} placeholder="http://<host>:1234/v1" spellcheck="false"
-            onchange={() => { s.url = completeUrl(s.url); }} />
-          <span class="hint">{t('aiset.url_hint')}</span>
+          <input id={fid(s, 'url')} type="text" class="mono" bind:value={s.url} disabled={ro} title={roTitle} placeholder={isClaude(s) ? CLAUDE_URL : 'http://<host>:1234/v1'} spellcheck="false"
+            onchange={() => { s.url = urlOf(s); }} />
+          <span class="hint">{isClaude(s) ? t('aiset.url_hint_anthropic') : t('aiset.url_hint')}</span>
         </div>
         <div class="f">
           <label for={fid(s, 'key')}>{t('aiset.key')}</label>
@@ -548,7 +591,7 @@
       <div class="models">
         <div class="row mhead">
           <h4>{t('aiset.models')}</h4>
-          <button type="button" class="btn small" disabled={ml?.busy || !/^https?:\/\/\S+$/i.test(completeUrl(s.url))} title={t('aiset.models_query')} aria-label={t('aiset.models_query')} onclick={() => queryModels(s)}>{ml?.busy ? '…' : '↻'} {t('aiset.models_query')}</button>
+          <button type="button" class="btn small" disabled={ml?.busy || !urlOk(s) || (isClaude(s) && !s.key.trim() && !(s.keySet && !s.removeKey))} title={t('aiset.models_query')} aria-label={t('aiset.models_query')} onclick={() => queryModels(s)}>{ml?.busy ? '…' : '↻'} {t('aiset.models_query')}</button>
           {#if ml?.error}<span class="bad small" role="alert">{ml.error}</span>
           {:else if ml?.list?.length}<span class="hint">{t('aiset.models_count', { n: ml.list.length })}</span>{/if}
         </div>
@@ -562,6 +605,7 @@
                   <th>{t('aiset.model_name')}</th>
                   <th>{t('aiset.caps')}</th>
                   <th>{t('aiset.roles')}</th>
+                  {#if isClaude(s)}<th>{t('aiset.effort')}</th>{/if}
                   <th></th>
                 </tr>
               </thead>
@@ -596,6 +640,12 @@
                           onchange={(e) => { r.rolesTouched = true; setRole(s, r, role, e.currentTarget.checked); }} /> {t(`aiset.role_${role}`)}</label>
                       {/each}
                     </div></td>
+                    {#if isClaude(s)}
+                      <td><select bind:value={r.effort} disabled={ro} title={roTitle || t('aiset.effort_hint')} aria-label={t('aiset.effort')}>
+                        <option value="">{t('aiset.effort_default')}</option>
+                        {#each EFFORTS as e}<option value={e}>{e}</option>{/each}
+                      </select></td>
+                    {/if}
                     <td><button type="button" class="btn small quiet danger" disabled={ro} title={roTitle || t('aiset.model_delete')} aria-label={t('aiset.model_delete')} onclick={() => askDeleteModel(s, r)}>✕</button></td>
                   </tr>
                 {/each}
@@ -603,7 +653,15 @@
             </table>
           </div>
         {/if}
-        <div><button type="button" class="btn small" disabled={ro} title={roTitle} onclick={() => { addModel(s); autoModels(s); }}>{t('aiset.model_add')}</button></div>
+        <div class="row wrap">
+          <button type="button" class="btn small" disabled={ro} title={roTitle} onclick={() => { addModel(s); autoModels(s); }}>{t('aiset.model_add')}</button>
+          {#if isClaude(s)}
+            {#each CLAUDE as [id, label]}
+              <button type="button" class="btn small quiet" disabled={ro || live(s).some((r) => lc(r.id) === id)} title={id} onclick={() => pickClaude(s, id)}>+ {label}</button>
+            {/each}
+            {#if !(ml?.list?.length)}<span class="hint">{t('aiset.models_manual')}</span>{/if}
+          {/if}
+        </div>
         {#if adv}
           <div class="advice" role="alert">
             {#if adv.img}<p>{t('aiset.vision_to_image', { model: adv.img.id })}</p>

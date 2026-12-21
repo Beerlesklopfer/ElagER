@@ -154,6 +154,14 @@ pub const USER_AGENT: &str = concat!("ElageR/", env!("CARGO_PKG_VERSION"));
 
 /// One request; returns status and body.
 pub async fn request(method: &str, url: &str, headers: &[(&str, String)], body: Option<Vec<u8>>, o: Opts<'_>) -> Result<(u16, Bytes)> {
+    let headers: Vec<(String, String)> = headers.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    let (status, _, bytes) = exchange(method, url, &headers, body.unwrap_or_default(), o).await?;
+    Ok((status, bytes))
+}
+
+/// One request with the response headers too (the transport of the Claude API
+/// SDK, `aichat::claude`, reads e.g. `retry-after` and `request-id`).
+pub async fn exchange(method: &str, url: &str, headers: &[(String, String)], body: Vec<u8>, o: Opts<'_>) -> Result<(u16, Vec<(String, String)>, Bytes)> {
     let t = parse(url)?;
     let timeout = o.timeout;
     // the connection task is ended with the request (a timeout must not leave the
@@ -163,13 +171,18 @@ pub async fn request(method: &str, url: &str, headers: &[(&str, String)], body: 
     let fut = async {
         let mut req = builder(&t, method);
         for (k, v) in headers {
-            req = req.header(*k, v.as_str());
+            // Host and User-Agent are ours
+            if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("user-agent") {
+                continue;
+            }
+            req = req.header(k.as_str(), v.as_str());
         }
-        let req = req.body(Full::new(Bytes::from(body.unwrap_or_default())))?;
+        let req = req.body(Full::new(Bytes::from(body)))?;
         let resp = send(&t, None, req, o.ca, conns_slot).await?;
         let status = resp.status().as_u16();
+        let head: Vec<(String, String)> = resp.headers().iter().filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();
         let bytes = Limited::new(resp.into_body(), MAX_BODY).collect().await.map_err(|e| anyhow!("Antwort nicht lesbar: {e}"))?.to_bytes();
-        Ok::<_, anyhow::Error>((status, bytes))
+        Ok::<_, anyhow::Error>((status, head, bytes))
     };
     let r = tokio::time::timeout(timeout, fut).await;
     for c in conns {
