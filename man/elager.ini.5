@@ -115,7 +115,7 @@ Every folder and file field has a chooser button that browses the folders of the
 .IP \(bu 2
 When saving, the page also writes the defaults of all keys that have one and are missing into the \fBelager.ini\fR, so the effective values are visible in the file. A known key saved empty is removed from the file.
 .IP \(bu 2
-If the file was changed meanwhile, saving is refused: reload and try again. The previous version stays next to it as \fBElageR.ini.bak\fR or \fBelager.ini.bak\fR (or in the folder \fBbackup\fR next to the log file when only the file, not its folder, is writable).
+If the file was changed meanwhile, saving is refused: reload and try again. The previous version stays next to it as \fBElageR.ini.bak\fR or \fBelager.ini.bak\fR. When only the file, not its folder, is writable (server package: \fB/etc/elager\fR belongs to root), ElagER rewrites the file in place and stores the previous version with a timestamp (\fB<name>.<tag>.<UTC time>.bak\fR, mode 0600) in the backup folder: with the server package on Linux \fB/var/backups/elager\fR (created by the package, \fBelager:elager\fR, 0700; used when the folder exists and ElagER may write there), otherwise the folder \fBbackup\fR next to the log file (Linux \fB~/.local/state/elager/backup\fR). The last 10 versions per file are kept, older ones are deleted. If the backup folder lies inside a served folder (\fB[Dateien] DocRoot\fR), saving is refused with a message: a copy holding credentials never belongs in the file store. Setting a password makes no copy.
 .IP \(bu 2
 Saving needs the right \fBbenutzer\fR; for the distributor sections alone (\fB[Mouser]\fR, \fB[DigiKey]\fR, \fB[Farnell]\fR, \fB[TME]\fR, \fB[LCSC]\fR) \fBeinstellungen\fR is enough.
 .IP \(bu 2
@@ -438,7 +438,7 @@ Command line: option \fB\-\-dav\-writable\fR (take precedence over the file)
 .br
 See also: \fB[Dateien] DocRoot\fR, \fB[Dateien] ProjektRoot\fR, handbook (German): KiCad: Bibliothek, Projekte und Revisionen
 .IP
-Folders below which WebDAV (\fB/dav/\fR, KiCad on the workstations) may write; writing also needs the right \fBprojekte\fR. Folders outside the served folders and hidden ones are ignored with a warning. Never the service's whole home folder (it holds backups of the settings).
+Folders below which WebDAV (\fB/dav/\fR, KiCad on the workstations) may write; writing also needs the right \fBprojekte\fR. Folders outside the served folders and hidden ones are ignored with a warning. Never the service's whole home folder (until 2026-12 it held backups of the settings; today ElagER never puts them into a served folder).
 .IP
 Example:
 .EX
@@ -1815,6 +1815,8 @@ Modell1.Rollen=chat,bild
 \fB~/.config/elager/ElageR.ini\fR – the file of a single workstation on Linux (macOS and Windows: see Location).
 .IP \(bu 2
 \fBElageR.ini.bak\fR, \fBelager.ini.bak\fR – the previous version, written by the settings page.
+.IP \(bu 2
+\fB/var/backups/elager/elager.ini.<tag>.<UTC time>.bak\fR – the last 10 versions when the service rewrites the file in place (server package; single workstation: \fB~/.local/state/elager/backup/\fR). Backups of earlier versions (\fB~/.local/state/elager/backup/<name>.<tag>.bak\fR, with the server package under \fB/var/lib/elager\fR) are left alone: delete them after checking.
 .IP \(bu 2
 \fBEleLa.ini\fR, \fB/etc/elager/elela.ini\fR – the database connection, see \fB[DB] Protocol\fR.
 .IP \(bu 2

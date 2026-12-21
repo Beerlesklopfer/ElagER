@@ -115,7 +115,7 @@ Jedes Ordner- und Dateifeld hat einen Auswahlknopf, der die Ordner des Rechners 
 .IP \(bu 2
 Beim Speichern schreibt die Seite in die \fBelager.ini\fR auch die Standardwerte aller Schlüssel, die einen haben und fehlen, damit die wirksamen Werte in der Datei zu sehen sind. Ein bekannter Schlüssel, der leer gespeichert wird, verschwindet aus der Datei.
 .IP \(bu 2
-Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als \fBElageR.ini.bak\fR bzw. \fBelager.ini.bak\fR daneben (oder im Ordner \fBbackup\fR neben der Logdatei, wenn nur die Datei, nicht ihr Ordner schreibbar ist).
+Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als \fBElageR.ini.bak\fR bzw. \fBelager.ini.bak\fR daneben. Ist nur die Datei, nicht ihr Ordner schreibbar (Server-Paket: \fB/etc/elager\fR gehört root), schreibt ElagER die Datei an Ort und Stelle und legt die vorige Fassung mit Zeitstempel (\fB<Name>.<Kennung>.<UTC\-Zeit>.bak\fR, Modus 0600) in den Sicherungsordner: beim Server-Paket unter Linux \fB/var/backups/elager\fR (legt das Paket an, \fBelager:elager\fR, 0700; genommen, wenn der Ordner existiert und ElagER dort schreiben darf), sonst der Ordner \fBbackup\fR neben der Logdatei (Linux \fB~/.local/state/elager/backup\fR). Je Datei bleiben die letzten 10 Fassungen, ältere löscht ElagER. Liegt der Sicherungsordner in einem freigegebenen Ordner (\fB[Dateien] DocRoot\fR), speichert die Seite nicht und meldet das: eine Kopie mit Zugangsdaten gehört nie in die Ablage. Beim Eintragen eines Passworts entsteht keine Kopie.
 .IP \(bu 2
 Speichern braucht das Recht \fBbenutzer\fR; nur die Distributor-Abschnitte (\fB[Mouser]\fR, \fB[DigiKey]\fR, \fB[Farnell]\fR, \fB[TME]\fR, \fB[LCSC]\fR) genügen mit \fBeinstellungen\fR.
 .IP \(bu 2
@@ -438,7 +438,7 @@ Kommandozeile: Option \fB\-\-dav\-writable\fR (gehen der Datei vor)
 .br
 Siehe auch: \fB[Dateien] DocRoot\fR, \fB[Dateien] ProjektRoot\fR, Handbuch: KiCad: Bibliothek, Projekte und Revisionen
 .IP
-Ordner, unterhalb derer WebDAV (\fB/dav/\fR, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht \fBprojekte\fR. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort liegen Sicherungen der Einstellungen).
+Ordner, unterhalb derer WebDAV (\fB/dav/\fR, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht \fBprojekte\fR. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort lagen bis 2026-12 Sicherungen der Einstellungen; heute legt ElagER sie nie in einen freigegebenen Ordner).
 .IP
 Beispiel:
 .EX
@@ -1815,6 +1815,8 @@ Modell1.Rollen=chat,bild
 \fB~/.config/elager/ElageR.ini\fR – die Datei eines Einzelplatzes unter Linux (macOS und Windows siehe Speicherort).
 .IP \(bu 2
 \fBElageR.ini.bak\fR, \fBelager.ini.bak\fR – die vorige Fassung, geschrieben von der Einstellungsseite.
+.IP \(bu 2
+\fB/var/backups/elager/elager.ini.<Kennung>.<UTC\-Zeit>.bak\fR – die letzten 10 Fassungen, wenn der Dienst die Datei an Ort und Stelle schreibt (Server-Paket; Einzelplatz: \fB~/.local/state/elager/backup/\fR). Sicherungen früherer Versionen (\fB~/.local/state/elager/backup/<Name>.<Kennung>.bak\fR, beim Server-Paket also unter \fB/var/lib/elager\fR) lässt ElagER liegen: nach dem Prüfen löschen.
 .IP \(bu 2
 \fBEleLa.ini\fR, \fB/etc/elager/elela.ini\fR – die Datenbankverbindung, siehe \fB[DB] Protocol\fR.
 .IP \(bu 2

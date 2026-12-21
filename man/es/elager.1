@@ -793,14 +793,26 @@ puede escribirse pero su carpeta no (por ejemplo, un
 .I EleLa.ini
 en una carpeta propiedad de root): el archivo se reescribe entonces en su
 sitio y la versión anterior se guarda aquí como
-.IB nombre .bak
-con modo 0600.
+.IB nombre . marca . hora-UTC .bak
+con modo 0600; se conservan las 10 últimas por archivo y se borran las más
+antiguas.
 En macOS
 .IR ~/Library/Logs/ElageR/backup ,
 en Windows
 .IR %LOCALAPPDATA%\(rsElageR\(rsbackup .
 Esta ubicación no sigue a
 .BR \-\-log .
+Las copias de versiones anteriores
+.RI ( nombre . marca .bak)
+se quedan aquí; bórrelas tras revisarlas.
+.TP
+.I /var/backups/elager/
+Directorio de copias del paquete de servidor en Linux (creado por el
+paquete, propietario elager:elager, modo 0700): se usa en lugar del anterior
+cuando existe y ElagER puede escribir en él.
+Un directorio de copias dentro de una carpeta publicada
+.RB ( "[Dateien] DocRoot" )
+se rechaza: guardar falla con un mensaje en vez de copiar allí credenciales.
 .SH FUNCIONAMIENTO EN SEGUNDO PLANO
 .B elager serve
 (y

@@ -1603,7 +1603,7 @@ mod tests {
             changes: vec![ch("Modell1", Some("qwen")), ch("Modell1.Rollen", Some("chat")), ch("Modell2", Some("vl")), ch("Modell2.Kann", Some("text,bild")), ch("Modell2.Rollen", Some("bild")), ch("Modell3", Some("ocr")), ch("Modell3.Name", Some("Aufdruck")), ch("Modell3.Rollen", Some("ocr"))],
             renames: vec![],
         };
-        crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap();
+        crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap();
         let e = &endpoints(&ElagerIni::load(f.clone()).unwrap())[0];
         assert_eq!((e.model.as_str(), e.image_model.as_str(), e.ocr_model.as_str()), ("qwen", "vl", "ocr"));
         assert_eq!(e.models.len(), 3);
@@ -1611,13 +1611,13 @@ mod tests {
         assert_eq!(e.models[2].name, "Aufdruck");
         // delete a model: its keys go
         let save = crate::settings::Save { fingerprint: fp(&f), changes: vec![ch("Modell3", None), ch("Modell3.Name", None), ch("Modell3.Rollen", None)], renames: vec![] };
-        crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap();
+        crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap();
         let text = std::fs::read_to_string(&f).unwrap();
         assert!(!text.contains("Modell3"), "{text}");
         // rename the server: every key moves, the stored key too
         let ren = |from: &str, to: &str| crate::settings::Rename { from: from.into(), to: to.into() };
         let save = crate::settings::Save { fingerprint: fp(&f), changes: vec![], renames: vec![ren("KI Eliezer", "KI Lokal")] };
-        crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap();
+        crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap();
         let i = ElagerIni::load(f.clone()).unwrap();
         let e = &endpoints(&i)[0];
         assert_eq!((e.name.as_str(), e.key.as_deref(), e.models.len()), ("Lokal", Some("geheim"), 2));
@@ -1627,20 +1627,20 @@ mod tests {
             changes: vec![crate::settings::Change { section: "KI Anders".into(), key: "Url".into(), value: Some("http://evil.example/v1".into()) }],
             renames: vec![ren("KI Lokal", "KI Anders")],
         };
-        let err = crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap_err();
+        let err = crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap_err();
         assert!(format!("{err:#}").contains("API-Schlüssel neu eingeben"), "{err:#}");
         // no chains, no other sections, no taking over an existing server
         std::fs::write(&f, "[KI A]\nUrl=http://a/v1\n[KI B]\nUrl=http://b/v1\n[Server]\nBind=x\n").unwrap();
         for r in [vec![ren("KI A", "KI B")], vec![ren("KI A", "KI C"), ren("KI C", "KI D")], vec![ren("Server", "KI S")]] {
-            assert!(crate::settings::save(&f, crate::settings::ELAGER, &crate::settings::Save { fingerprint: fp(&f), changes: vec![], renames: r }, true).is_err());
+            assert!(crate::settings::save(&f, crate::settings::ELAGER, &crate::settings::Save { fingerprint: fp(&f), changes: vec![], renames: r }, true, &[]).is_err());
         }
         // create a server, then delete it with all its keys
         let new = |k: &str, v: Option<&str>| crate::settings::Change { section: "KI Neu".into(), key: k.into(), value: v.map(str::to_string) };
         let save = crate::settings::Save { fingerprint: fp(&f), changes: vec![new("Url", Some("http://n/v1")), new("Modell1", Some("m")), new("Modell1.Rollen", Some("chat")), new("ApiKey", Some("k"))], renames: vec![] };
-        crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap();
+        crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap();
         assert_eq!(endpoints(&ElagerIni::load(f.clone()).unwrap()).len(), 3);
         let save = crate::settings::Save { fingerprint: fp(&f), changes: ["Url", "Modell1", "Modell1.Rollen", "ApiKey"].iter().map(|k| new(k, None)).collect(), renames: vec![] };
-        crate::settings::save(&f, crate::settings::ELAGER, &save, true).unwrap();
+        crate::settings::save(&f, crate::settings::ELAGER, &save, true, &[]).unwrap();
         assert!(!std::fs::read_to_string(&f).unwrap().contains("KI Neu"));
     }
 

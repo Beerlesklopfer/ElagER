@@ -160,7 +160,7 @@ Die Seite **Einstellungen** der Oberfläche zeigt die `elager.ini` (Reiter **Ela
 - Jeder bekannte Schlüssel erscheint als Feld mit seinem Standardwert; Schlüssel, die das Formular nicht kennt (etwa [`[Server] TlsCert`](#server-tlscert), [`[Mail] Antwortabruf`](#mail-antwortabruf), `[Mail.<Kurzname>]`), erscheinen als einfache Zeilen und bleiben erhalten.
 - Jedes Ordner- und Dateifeld hat einen Auswahlknopf, der die Ordner des Rechners zeigt, auf dem ElagER läuft (nur lokal oder mit Token).
 - Beim Speichern schreibt die Seite in die `elager.ini` auch die Standardwerte aller Schlüssel, die einen haben und fehlen, damit die wirksamen Werte in der Datei zu sehen sind. Ein bekannter Schlüssel, der leer gespeichert wird, verschwindet aus der Datei.
-- Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als `ElageR.ini.bak` bzw. `elager.ini.bak` daneben (oder im Ordner `backup` neben der Logdatei, wenn nur die Datei, nicht ihr Ordner schreibbar ist).
+- Hat jemand die Datei inzwischen geändert, lehnt die Seite das Speichern ab: neu laden und noch einmal. Die vorige Fassung bleibt als `ElageR.ini.bak` bzw. `elager.ini.bak` daneben. Ist nur die Datei, nicht ihr Ordner schreibbar (Server-Paket: `/etc/elager` gehört root), schreibt ElagER die Datei an Ort und Stelle und legt die vorige Fassung mit Zeitstempel (`<Name>.<Kennung>.<UTC-Zeit>.bak`, Modus 0600) in den Sicherungsordner: beim Server-Paket unter Linux `/var/backups/elager` (legt das Paket an, `elager:elager`, 0700; genommen, wenn der Ordner existiert und ElagER dort schreiben darf), sonst der Ordner `backup` neben der Logdatei (Linux `~/.local/state/elager/backup`). Je Datei bleiben die letzten 10 Fassungen, ältere löscht ElagER. Liegt der Sicherungsordner in einem freigegebenen Ordner ([`[Dateien] DocRoot`](#dateien-docroot)), speichert die Seite nicht und meldet das: eine Kopie mit Zugangsdaten gehört nie in die Ablage. Beim Eintragen eines Passworts entsteht keine Kopie.
 - Speichern braucht das Recht `benutzer`; nur die Distributor-Abschnitte (`[Mouser]`, `[DigiKey]`, `[Farnell]`, `[TME]`, `[LCSC]`) genügen mit `einstellungen`.
 - Hinter einem Reverse-Proxy (Server-Paket, [`[Server] Proxy`](#server-proxy)) ändert der Browser nur `[KI]`, die `[KI <Name>]`-Abschnitte und die Distributor-Abschnitte; alles andere bleibt `sudoedit` vorbehalten.
 - Passwörter der Mailkonten (`[Mail.<Kurzname>] Passwort`/`PasswortDatei`) nimmt die Seite nie an; das eigene Postfachpasswort setzt „Mein Postfach“.
@@ -398,7 +398,7 @@ DocRoot=/var/lib/elager/manuals;/var/lib/elager/docs
 - **Kommandozeile:** Option `--dav-writable` (gehen der Datei vor)
 - **Siehe auch:** [`[Dateien] DocRoot`](#dateien-docroot), [`[Dateien] ProjektRoot`](#dateien-projektroot), Handbuch: [KiCad: Bibliothek, Projekte und Revisionen]({{< relref "kicad.md" >}})
 
-Ordner, unterhalb derer WebDAV (`/dav/`, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht `projekte`. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort liegen Sicherungen der Einstellungen).
+Ordner, unterhalb derer WebDAV (`/dav/`, KiCad auf den Arbeitsplätzen) schreiben darf; Schreiben braucht zudem das Recht `projekte`. Ordner außerhalb der freigegebenen Ordner und versteckte ignoriert ElagER mit Warnung. Nie das ganze Heimatverzeichnis des Dienstes (dort lagen bis 2026-12 Sicherungen der Einstellungen; heute legt ElagER sie nie in einen freigegebenen Ordner).
 
 ```ini
 [Dateien]
@@ -1472,6 +1472,7 @@ Modell1.Rollen=chat,bild
 - `/etc/elager/elager.ini` – die Datei des Server-Dienstes (`--config`), `root:elager`.
 - `~/.config/elager/ElageR.ini` – die Datei eines Einzelplatzes unter Linux (macOS und Windows siehe [Speicherort](#speicherort)).
 - `ElageR.ini.bak`, `elager.ini.bak` – die vorige Fassung, geschrieben von der Einstellungsseite.
+- `/var/backups/elager/elager.ini.<Kennung>.<UTC-Zeit>.bak` – die letzten 10 Fassungen, wenn der Dienst die Datei an Ort und Stelle schreibt (Server-Paket; Einzelplatz: `~/.local/state/elager/backup/`). Sicherungen früherer Versionen (`~/.local/state/elager/backup/<Name>.<Kennung>.bak`, beim Server-Paket also unter `/var/lib/elager`) lässt ElagER liegen: nach dem Prüfen löschen.
 - `EleLa.ini`, `/etc/elager/elela.ini` – die Datenbankverbindung, siehe [`[DB] Protocol`](#db-protocol).
 - `/usr/share/doc/elager/examples/elager-server.ini` – Vorlage für den Server.
 

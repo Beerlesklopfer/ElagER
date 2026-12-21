@@ -67,7 +67,9 @@ LockPersonality=yes
 # The mount follows the file present at start: after replacing it (install,
 # sed -i) or creating it later, restart the service. Behind the proxy the
 # settings page only changes the [KI …] and shop sections.
-ReadWritePaths=/var/lib/elager -/etc/elager/elager.ini
+# /var/backups/elager: backups of elager.ini made when it is written in place
+# (created by the package, elager:elager 0700; never inside the DocRoot).
+ReadWritePaths=/var/lib/elager -/etc/elager/elager.ini -/var/backups/elager
 
 [Install]
 WantedBy=multi-user.target

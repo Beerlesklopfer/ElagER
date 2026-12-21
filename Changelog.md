@@ -4,6 +4,16 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – Sicherung der elager.ini außerhalb der DocRoot (`feat/ini-sicherung`)
+
+- **Neuer Ort beim Server-Paket:** Schreibt ElagER eine Einstellungsdatei an Ort und Stelle (ihr Ordner ist nicht schreibbar, z. B. `/etc/elager`), landet die vorige Fassung unter Linux in `/var/backups/elager`, wenn der Ordner existiert und ElagER dort schreiben darf. Bisher lag sie unter `$HOME/.local/state/elager/backup`, beim Dienstbenutzer `elager` also in `/var/lib/elager` – der DocRoot des Servers. Entwicklerläufe, andere Benutzer, Windows und macOS behalten den Zustandsordner neben der Logdatei.
+- **Paket:** postinst (deb) und `%post` (rpm) legen `/var/backups/elager` an (`elager:elager`, 0700); `elager-server.service` erlaubt dort das Schreiben (`ReadWritePaths=-/var/backups/elager`); `purge` löscht den Ordner. Die Kopien selbst sind 0600, ein neu angelegter Sicherungsordner 0700.
+- **Rotation:** statt einer überschriebenen `<Name>.<Kennung>.bak` je Speichern eine Kopie mit UTC-Zeitstempel (`<Name>.<Kennung>.<JJJJMMTT-hhmmss-Nanosekunden>.bak`); je Originaldatei bleiben die letzten 10, ältere löscht ElagER (älteste zuerst).
+- **Nie in die DocRoot:** Liegt der Sicherungsordner in einem freigegebenen Ordner (`[Dateien] DocRoot`, auch über Symlinks oder noch nicht angelegte Unterordner), lehnt ElagER das Speichern mit einer Meldung ab, statt die Kopie samt Zugangsdaten dort abzulegen; die Datei bleibt unverändert.
+- Unverändert: Beim Eintragen eines Passworts entsteht keine Kopie (#213); die `.bak` neben der Datei, wenn ihr Ordner schreibbar ist.
+- **Alte Sicherungen** (`/var/lib/elager/.local/state/elager/backup/*.bak`) verschiebt ElagER nicht und löscht sie nicht: nach dem Prüfen von Hand löschen (Handbuch: Betrieb → Datensicherung, `elager.ini`-Referenz, `man elager`).
+- Tests für Rotation, Wahl des Ordners und die Ablehnung in der DocRoot.
+
 ### 2026-12-21 – KI sieht die ausgewählte Kamera (`feat/kamera-auswahl`)
 
 - **Ausgewählte Kamera an den Server:** Die Oberfläche meldet in ihrem Fernsteuerungs-Zustand, welche Kamera der Benutzer im Kamera-Fenster links als Hauptbild gewählt hat (`camera_selected`: Index in `cameras`, ab 0; `camera_selected_name`: ihr Name) – bei jedem Wechsel und wenn eine Kamera an- oder ausgeht. `ui_status` zeigt beides, `/api/camera/tabs` den Index.
