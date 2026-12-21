@@ -4,6 +4,12 @@ Alle relevanten Änderungen an ElagER (bis 2026-12-19 „ElageR“). Jeder Pull 
 
 ## [Unreleased]
 
+### 2026-12-21 – Planung Onlineshop (`docs/shop-planung`)
+
+- **Neuer Plan `docs/SHOP.md`:** Onlineshop als Weiterführung von Projekt, Lager, Verkauf und Buchhaltung in ElagER, eigener Dienst `elager-shop` (eigenes Repository) auf dem vServer mit Kundenkonto, Templatesystem mit Themes, nginx, CRA und DSGVO; Entscheidungen des Nutzers und offene Vorschläge gekennzeichnet. Nur Dokumentation, kein Code.
+- **Review eingearbeitet (Steuer):** Vorkasse ist in der EÜR Einnahme im Monat des Geldeingangs; die heutige Übergangslösung (Anzahlung als Minusposition) ergäbe bei 100 % Vorkasse eine Schlussrechnung ohne Erlös. Anzahlungsrechnung nur bei Rechnungspflicht (B2B), Kleinunternehmergrenzen nach § 19 UStG, Fernverkauf/OSS – jeweils „Steuerberater prüft“.
+- **Review eingearbeitet (Recht, Sicherheit, Ablauf):** CE nach EMV, RoHS und RED (EN 18031 seit 01.08.2025) schon vor dem CRA, CRA-Meldewege präzisiert, DSGVO-Formulierungen korrigiert („Anwalt prüft“); bevorzugt umgekehrte Verbindungsrichtung (ElagER schiebt Katalog, holt Bestellungen) ohne ElagER-Zugang auf dem vServer, sonst Default-Deny für die Rolle `shop`; Lieferschein (S6) als Voraussetzung für den Echtbetrieb; `/projects/{id}/kit` richtig eingeordnet; Hugo statt Zola als vorhandenes Werkzeug.
+
 ### 2026-12-21 – KI-Server hinzufügen repariert (`fix/ki-server-hinzufuegen`)
 
 - **„KI-Server hinzufügen“ wirkt wieder:** In Einstellungen → KI → KI-Chat lief das Laden der Server-Liste in einer Endlosschleife (Browser-Konsole: `effect_update_depth_exceeded`), weil es einen Zustand (`orig`) erst schrieb und dann wieder las und sich damit selbst neu auslöste. Folgen: Ein Klick auf „KI-Server hinzufügen“ zeigte keinen neuen Server, die Auswahl „Anthropic (Claude)“ bei „Art“ sprang zurück, und die Meldung kam bei offener Seite immer wieder.
