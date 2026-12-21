@@ -22,6 +22,9 @@ ElagER, so als wäre es dort von Hand erfasst worden.
 | `elager-shop` in Rust (Axum, SQLx/SQLite), wie ElagER | Vorschlag, offen |
 | Rechnung erst **beim Versand**; die Zahlung davor ist eine erhaltene Anzahlung | (Nutzer, 21.12.2026) |
 | Shopseiten statisch (Zola), Warenkorb und Checkout im `elager-shop` | Vorschlag, offen |
+| Anpassung je Shop über ein Templatesystem mit Themes | (Nutzer, 21.12.2026) |
+| Webserver/Reverse-Proxy **nginx**, wie bei ElagER | (Nutzer, 21.12.2026) |
+| Template-Engine Tera (wie Zola), Laden zur Laufzeit | Vorschlag, offen |
 | Zahlung nur über einen Zahlungsanbieter; keine Kartendaten auf eigenen Servern | Vorschlag, offen |
 | Shop-Schnittstelle in ElagER gehört zur Ausbaustufe **ERP** (Feature `erp`, `docs/AUSBAUSTUFEN.md`) | Vorschlag, offen |
 
@@ -80,7 +83,7 @@ nicht verwenden.
 
 ```
 Internet ── vServer ───────────────────────────────────────────┐
-            Caddy (TLS)                                        │
+            nginx (TLS, statische Seiten, Reverse-Proxy)       │
              ├─ statische Shopseiten (Zola, Katalog als JSON)  │
              └─ elager-shop (Axum)                             │
                  · Warenkorb, Checkout, Rechtstexte            │
@@ -177,8 +180,9 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
 
 ## `elager-shop` (eigenes Repository, Nutzer, 21.12.2026)
 
-- Axum, SQLx mit SQLite, Askama oder Zola-Templates; ein Binary, ein
-  systemd-Dienst bzw. ein Container hinter Caddy.
+- Axum, SQLx mit SQLite; ein Binary, ein systemd-Dienst bzw. ein
+  Container hinter nginx (siehe „Betrieb mit nginx“). Aussehen und Texte über das Templatesystem
+  (nächster Abschnitt), nicht im Code.
 - Warenkorb im Browser (localStorage) oder serverseitig mit Cookie; ohne
   Kundenkonto.
 - Zahlungsanbieter hinter einer kleinen Schnittstelle. Vorschlag für den
@@ -189,13 +193,83 @@ Die Shop-Routen rufen die vorhandene Fachlogik (`domain::customer_ab`,
 - Mails an den Kunden: Bestelleingang aus dem Shop; AB-PDF und Rechnung aus
   ElagER (vorhandener Versand).
 
+### Templatesystem (Vorschlag, offen)
+
+Jeder Shop (lemgo-makers.de und spätere Anwender) muss Aussehen, Texte und
+Mails anpassen können, ohne `elager-shop` neu zu bauen. Deshalb ein
+Templatesystem mit Themes:
+
+- **Engine: Tera** (Jinja2-ähnlich, Rust). Zola nutzt Tera ebenfalls, damit
+  gilt **eine** Syntax für die statischen Katalogseiten (Zola) und die
+  dynamischen Seiten des Dienstes (Warenkorb, Checkout, Bestellstatus,
+  Fehlerseiten) und für die Mails. Templates werden zur Laufzeit geladen,
+  nicht einkompiliert (Askama scheidet deshalb aus).
+- **Theme als Verzeichnis:**
+
+  ```
+  themes/<name>/
+    theme.toml        Name, Version, Theme-API-Version, Farben, Schriften, Logo
+    templates/        base.html, katalog/*.html, artikel.html, warenkorb.html,
+                      checkout.html, bestellung.html, mail/*.txt, mail/*.html
+    static/           CSS, Bilder, Schriften
+    i18n/<sprache>.toml  Texte der Oberfläche (DE zuerst; EN/FR/ES/PT wie ElagER)
+  ```
+
+- **Überschreiben statt kopieren:** Gesucht wird in der Reihenfolge
+  Installation (`/etc/elager-shop/site/…`) → gewähltes Theme →
+  eingebautes Standard-Theme (per `rust-embed` im Binary, wie das Frontend
+  von ElagER). Wer nur Logo und Farben ändern will, legt nur `theme.toml`
+  und `static/logo.svg` an; wer eine Seite anders braucht, überschreibt nur
+  diese eine Datei.
+- **Festgelegter Kontext (Theme-API):** Jede Seite bekommt dokumentierte,
+  versionierte Variablen (`shop`, `firma`, `artikel`, `katalog`,
+  `warenkorb`, `bestellung`, `rechtstexte`, `t` für Übersetzungen). Ein
+  Theme nennt die Theme-API-Version, mit der es gebaut ist; der Dienst
+  meldet beim Start, wenn es nicht passt, statt Seiten kaputt
+  auszuliefern.
+- **Sicherheit:** Autoescape für HTML immer an; Templates kommen vom
+  Betreiber, nicht von Kunden, haben keinen Zugriff auf Dateien oder Netz
+  und sehen nur den Kontext. Pflichtteile (Button „zahlungspflichtig
+  bestellen“, Preisangaben inkl. USt bzw. Kleinunternehmerhinweis, Links
+  auf Rechtstexte) kommen als fertige Bausteine (`{% include "pflicht/…" %}`
+  bzw. Makros) aus dem Standard-Theme; der Dienst prüft beim Start, dass
+  `checkout.html` sie enthält.
+- **Entwicklung:** `elager-shop theme check` (Templates parsen, Kontext
+  gegen Beispieldaten rendern) und ein Modus mit Neuladen bei Änderungen.
+- **Abgrenzung:** AB, Rechnung und deren Mails entstehen in ElagER mit den
+  vorhandenen Typst-Vorlagen (`assets/invoice/*.typ`) und Mail-Vorlagen;
+  ihr Aussehen wird dort angepasst, nicht im Shop-Theme.
+
+### Betrieb mit nginx (Nutzer, 21.12.2026)
+
+nginx wie bei ElagER (`packaging/linux/nginx-elager.conf`, Handbuch
+„Betrieb“). Vorschlag für die Site `elager-shop`:
+
+- **Statische Seiten** (Zola-Ausgabe, Bilder, Theme-`static/`) liefert nginx
+  selbst aus (`root`, lange `Cache-Control` für Dateien mit Hash im Namen);
+  nur Warenkorb, Checkout, Bestellstatus und Webhook gehen per
+  `proxy_pass` an `elager-shop` (`upstream` auf `127.0.0.1`).
+- **TLS** mit Let's Encrypt (certbot), HTTP → HTTPS, HSTS.
+- **Log ohne Query-String** wie bei ElagER (`log_format … $uri`), weil
+  Bestellnummern und Rückgabe-Parameter des Zahlungsanbieters in der URL
+  stehen können.
+- **`limit_req`** für Checkout und Webhook; `client_max_body_size` klein
+  (der Shop nimmt keine Uploads an).
+- Sicherheits-Header (`Content-Security-Policy`, `X-Content-Type-Options`,
+  `Referrer-Policy`) in der Site, damit Themes sie nicht vergessen können.
+- Das Paket bringt die Site als **Vorlage** mit
+  (`/usr/share/elager-shop/nginx/elager-shop.conf`) und legt sie nur bei der
+  Erstinstallation an; Updates ändern sie nicht, wie bei ElagER.
+- ElagER selbst bleibt hinter seinem eigenen nginx in der Werkstatt; der
+  vServer erreicht es nur über WireGuard.
+
 ## Phasen
 
 | Phase | Inhalt | Exitkriterium |
 | --- | --- | --- |
 | S0 | Recht `verkauf` ersetzt `einstellungen` für Angebot/AB/Rechnung/Zahlung | Tests: Rolle mit nur `verkauf` kann AB und Rechnung, aber weder Journal noch Bank noch Einstellungen |
 | S1 | Recht `shop` mit beschränktem Lesen; `elager_shopartikel`; `GET /api/shop/catalog`; Reiter „Shop“ (Freigabe, Texte) | Katalog enthält nie `EPreis`, Lieferanten, Lagerplätze oder Adressen (Test über alle Felder); Rolle `shop` bekommt auf jede andere Route 403; Tabellen auf SQLite, PostgreSQL, MariaDB |
-| S2 | `elager-shop` mit Katalog, Zola-Seiten, Warenkorb, Checkout ohne Zahlung (Testmodus) | Katalog-Job baut die Seiten aus der Demo-Datenbank |
+| S2 | `elager-shop` mit Templatesystem (Tera, Standard-Theme, Überschreiben, `theme check`), Katalog, Zola-Seiten, Warenkorb, Checkout ohne Zahlung (Testmodus) | Katalog-Job baut die Seiten aus der Demo-Datenbank; ein zweites Theme, das nur `theme.toml`, Logo und eine Seite überschreibt, rendert alle Seiten und Mails; fehlender Pflichtbaustein im Checkout bricht den Start ab |
 | S3 | Erhaltene Anzahlung auf die AB (Punkt „Anzahlungsrechnung“ in `PLAN.md`): Zahlung buchen, Anzahlungsrechnung bei Regelbesteuerung, Verrechnung in der Schlussrechnung, Erstattung | Journal und EÜR auf den Cent für Kleinunternehmer und Regelbesteuerung, Zahlung und Rechnung in verschiedenen Monaten; Buchungssätze von der Steuerberatung bestätigt |
 | S4 | `POST /api/shop/orders` (Kunde, AB, Zahlung als Anzahlung) und Anbindung PayPal | doppelter Webhook legt nichts doppelt an; abgebrochene Zahlung legt nichts an; Widerruf vor Versand storniert die AB und erstattet die Anzahlung |
 | S5 | Lieferschein (R2), Versand aus dem Shop: Lagerabgang, Rechnung mit verrechneter Anzahlung, Sendungsnummer | Bestand und `bauteilbewegung` nach Versand und Retoure exakt wie erwartet; Rechnung mit Restbetrag 0 und Leistungsdatum = Lieferdatum; EÜR und Journal wie bei einem von Hand erfassten Verkauf |
